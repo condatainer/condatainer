@@ -21,6 +21,7 @@ type Match struct {
 // Lookup resolves a name against the catalog, earlier sources winning. A name is
 // either an index key or a full target match, and not found is an outcome rather
 // than an error.
+//   - A name a source's skipped recipe claims is ErrSkippedRecipe, so no later source answers for it.
 func (c Catalog) Lookup(ctx context.Context, name string) (*Match, bool, error) {
 	name = utils.NormalizeModule(name)
 	if name == "" {
@@ -37,6 +38,9 @@ func (c Catalog) Lookup(ctx context.Context, name string) (*Match, bool, error) 
 		}
 		if m := matchTemplates(name, entries, s); m != nil {
 			return m, true, nil
+		}
+		if err := s.claimed(name); err != nil {
+			return nil, false, err
 		}
 	}
 	return nil, false, nil

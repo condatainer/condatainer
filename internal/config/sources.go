@@ -201,9 +201,9 @@ func withSourceTokens(specs []catalog.Spec) []catalog.Spec {
 
 var warnSourcesOnce sync.Once
 
-// WarnUnreachableSources reports sources that could not be read, once per
-// process however many names get resolved. Call it after the catalog has been
-// consulted.
+// WarnUnreachableSources reports sources that could not be read, and recipes a
+// source skipped, once per process however many names get resolved. Call it
+// after the catalog has been consulted.
 func WarnUnreachableSources(ctx context.Context, cat catalog.Catalog) {
 	warnSourcesOnce.Do(func() {
 		log := logging.FromContext(ctx)
@@ -213,6 +213,9 @@ func WarnUnreachableSources(ctx context.Context, cat catalog.Catalog) {
 				log.Warn("Source unreachable, skipping it", "source", s.Name, "err", s.Err)
 			case s.Stale:
 				log.Warn("Source not refreshed, using the cached index", "source", s.Name)
+			}
+			for _, skipped := range s.Skipped {
+				log.Warn("Recipe skipped: it cannot be read, and its names are not built from elsewhere", "source", s.Name, "recipe", skipped.Key, "err", skipped.Err)
 			}
 			if s.TokenRefused {
 				log.Warn("Source refused its stored token, reading it without one", "source", s.Name, "token", s.Token.String())

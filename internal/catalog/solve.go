@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 
@@ -95,7 +96,13 @@ func (c Catalog) SolveNameFor(ctx context.Context, have, family Have, distro, ra
 		return res, found, err
 	}
 	if distro != "" && strings.Count(normalized, "/") <= 1 {
-		return c.solveGiven(ctx, have, family, distro+"/"+normalized)
+		if res, found, err := c.solveGiven(ctx, have, family, distro+"/"+normalized); found || err != nil {
+			return res, found, err
+		}
+	}
+	// A bare or partial name no recipe answered may belong to a skipped one, and then it does not fall to conda.
+	if err := c.claimed(ctx, normalized); err != nil {
+		return Resolved{}, false, err
 	}
 	return Resolved{}, false, nil
 }
@@ -107,10 +114,14 @@ func (c Catalog) SolveNameFor(ctx context.Context, have, family Have, distro, ra
 func (c Catalog) solveGiven(ctx context.Context, have, family Have, name string) (Resolved, bool, error) {
 	if dep, err := utils.ParseDep(name); err == nil && have != nil && dep.Version != "" && slices.Contains(have(dep.Name), dep.Version) {
 		res, _, err := c.lookupExact(ctx, name)
+		if errors.Is(err, ErrSkippedRecipe) {
+			err = nil // an installed overlay runs without its recipe
+		}
 		res.Name, res.Installed = utils.NormalizeModule(name), dep.Version
 		return res, true, err
 	}
-	if res, found, err := c.lookupExact(ctx, name); found || err != nil {
+	// A skipped recipe leaves the fill steps to answer: an installed version runs without it, and otherwise they return the same error.
+	if res, found, err := c.lookupExact(ctx, name); found || err != nil && !errors.Is(err, ErrSkippedRecipe) {
 		return res, found, err
 	}
 	slashes := strings.Count(name, "/")
@@ -184,7 +195,7 @@ func (c Catalog) solveApp(ctx context.Context, have Have, name string) (Resolved
 
 	full := dep.Name + "/" + version
 	res, found, err := c.lookupExact(ctx, full)
-	if err != nil {
+	if err != nil && (installed == "" || !errors.Is(err, ErrSkippedRecipe)) {
 		return Resolved{}, false, err
 	}
 	if fromCatalog && !found {
@@ -233,7 +244,7 @@ func (c Catalog) solveOS(ctx context.Context, have Have, name string) (Resolved,
 
 	full := base + "/" + version
 	res, found, err := c.lookupExact(ctx, full)
-	if err != nil {
+	if err != nil && (installed == "" || !errors.Is(err, ErrSkippedRecipe)) {
 		return Resolved{}, false, err
 	}
 	if fromCatalog && !found {

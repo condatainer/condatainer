@@ -106,19 +106,19 @@ func (h *httpBackend) httpClient() *http.Client {
 }
 
 // entries reads the generated index, preferring the compressed copy.
-func (h *httpBackend) entries(ctx context.Context) (map[string]*Entry, error) {
+func (h *httpBackend) entries(ctx context.Context) (map[string]*Entry, []SkippedRecipe, error) {
 	data, err := h.readIndex(ctx, indexDir+"/recipes.json")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var raw map[string]*Entry
 	if err := DecodeIndex(data, "recipes", &raw); err != nil {
-		return nil, fmt.Errorf("%s index: %w", h.src.Name, err)
+		return nil, nil, fmt.Errorf("%s index: %w", h.src.Name, err)
 	}
 	for name, e := range raw {
 		e.Name = name
 	}
-	return raw, nil
+	return raw, nil, nil
 }
 
 // readIndex tries path.gz first, since that is what a collection publishes for

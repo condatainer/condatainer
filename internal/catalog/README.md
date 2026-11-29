@@ -63,6 +63,12 @@ Resolves a module name to a recipe.
 - An unreachable source keeps its place. Dropping it would let first-wins promote the next source's recipes while the build looks normal.
   - It stays in the list carrying its error. Lookups skip it and the caller reports it once.
   - A catalog where every source failed is empty, not an error.
+- A directory source skips a recipe that does not read and keeps the rest. Each recipe is read on its own, so one file's error says nothing about another.
+- A skipped recipe keeps its names claimed. A lookup of one returns the recipe's error, and no later source and no conda fallback answers for it.
+  - A template claims every name its `#TARGET:` fits, with any value, and the bare family name. `#TARGET:` is read alone, so a template whose other headers are broken still claims.
+  - A template whose `#TARGET:` cannot be read claims by its file name without `-template`.
+  - An installed overlay still resolves past it, since it runs without its recipe.
+- A remote source skips nothing. Its index is built ahead, and a recipe is read only when a build fetches it, so a bad one fails that build alone.
 - A stale index beats a failed fetch. An expired entry with no route out is served with a flag set. That is a compute node, not an error.
 - A private HTTP source is one read with a token, tested on GitHub's raw host only.
   - No token on a private repository gives 404, as does a wrong URL. A bad token gives 401, retried once without it, and a refusal after that is reported as the token's.

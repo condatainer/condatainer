@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io/fs"
@@ -22,10 +23,11 @@ func (d *dirBackend) readFresh(ctx context.Context, path string) ([]byte, error)
 	return d.read(ctx, path)
 }
 
-// entries walks recipes/ and parses each file's headers.
-func (d *dirBackend) entries(_ context.Context) (map[string]*Entry, error) {
+// entries walks recipes/ and parses each file's headers. A recipe that does not read is skipped, and the rest are kept.
+func (d *dirBackend) entries(_ context.Context) (map[string]*Entry, []SkippedRecipe, error) {
 	root := filepath.Join(d.src.Base, recipesDir)
 	out := map[string]*Entry{}
+	var skipped []SkippedRecipe
 
 	err := filepath.WalkDir(root, func(p string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() || skipName(entry.Name()) {
@@ -35,23 +37,23 @@ func (d *dirBackend) entries(_ context.Context) (map[string]*Entry, error) {
 		if err != nil {
 			return err
 		}
-		f, err := os.Open(p)
+		text, err := os.ReadFile(p)
 		if err != nil {
 			return err
 		}
-		defer f.Close()
-
-		rec, err := ParseRecipe(recipesDir+"/"+filepath.ToSlash(rel), f)
+		path := recipesDir + "/" + filepath.ToSlash(rel)
+		rec, err := ParseRecipe(path, bytes.NewReader(text))
 		if err != nil {
-			return err
+			skipped = append(skipped, skip(recipeKey(path), text, err))
+			return nil
 		}
 		out[rec.Name] = &rec.Entry
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return out, nil
+	return out, skipped, nil
 }
 
 // HelperFiles lists the helper scripts of a directory source: the files directly in helpers/.

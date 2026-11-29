@@ -159,6 +159,11 @@ func (e EnvVar) Value(vars map[string]string) string {
 	return b.String()
 }
 
+// recipeKey is the index key of the recipe at path: the path under recipes/, without .def.
+func recipeKey(path string) string {
+	return strings.TrimPrefix(strings.TrimSuffix(path, ".def"), recipesDir+"/")
+}
+
 // ParseRecipe reads a recipe's headers and body. path is relative to the source
 // root and carries what the file cannot: the module name, and whether it is a
 // .def. A leading recipes/ is optional, so an index path and a bare module path
@@ -172,7 +177,7 @@ func ParseRecipe(path string, r io.Reader) (*Recipe, error) {
 	isDef := strings.HasSuffix(path, ".def")
 	rec := &Recipe{Text: text}
 	rec.Path = path
-	rec.Name = strings.TrimPrefix(strings.TrimSuffix(path, ".def"), recipesDir+"/")
+	rec.Name = recipeKey(path)
 
 	var declared string
 	utils.WarnStray(path, utils.StrayAnnotations(text, recipeKeys...))

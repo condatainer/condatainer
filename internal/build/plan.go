@@ -92,6 +92,9 @@ func (r *resolver) visit(ctx context.Context, dep utils.Dep, vars map[string]str
 
 	node, err := r.resolveOne(ctx, dep)
 	if err != nil {
+		if parent != "" {
+			err = fmt.Errorf("%w (needed by %s)", err, parent)
+		}
 		return err
 	}
 	// Refused from the index, before any recipe is fetched: a build that cannot

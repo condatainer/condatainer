@@ -220,7 +220,7 @@ func runAvail(cmd *cobra.Command, args []string) error {
 	})
 
 	if availJSON {
-		return report.Write(cmd.OutOrStdout(), availDoc(filtered, aliasOf))
+		return report.Write(cmd.OutOrStdout(), availDoc(filtered, aliasOf, skippedRecipes(cat)))
 	}
 
 	if len(filtered) == 0 {
@@ -280,9 +280,12 @@ func runAvail(cmd *cobra.Command, args []string) error {
 }
 
 // availDoc is the recipes document for the listed recipes. With --expand it
-// holds the variants and not the templates they came from.
-func availDoc(listed []PackageInfo, aliasOf func(string) string) *report.Recipes {
+// holds the variants and not the templates they came from. Each skipped recipe is a problem.
+func availDoc(listed []PackageInfo, aliasOf func(string) string, skipped []catalog.SkippedRecipe) *report.Recipes {
 	doc := &report.Recipes{Recipes: report.List[report.Recipe]{}}
+	for _, s := range skipped {
+		doc.Problems = append(doc.Problems, report.Problem{Name: s.Key, Message: s.Err.Error()})
+	}
 	for _, pkg := range listed {
 		if availExpand && pkg.IsTemplate {
 			continue
@@ -482,4 +485,13 @@ func formatPackageLine(pkg PackageInfo, showDescription bool) string {
 	}
 
 	return line
+}
+
+// skippedRecipes are the recipes the catalog's sources could not read, in search order.
+func skippedRecipes(cat catalog.Catalog) []catalog.SkippedRecipe {
+	var out []catalog.SkippedRecipe
+	for _, src := range cat {
+		out = append(out, src.Skipped...)
+	}
+	return out
 }

@@ -82,7 +82,7 @@ func TestAvailDocListsTemplatesAndVariants(t *testing.T) {
 
 	defer func(old bool) { availExpand = old }(availExpand)
 	availExpand = false
-	doc := availDoc([]PackageInfo{template, variant}, noAlias)
+	doc := availDoc([]PackageInfo{template, variant}, noAlias, nil)
 	if len(doc.Recipes) != 2 {
 		t.Fatalf("recipes = %+v", doc.Recipes)
 	}
@@ -94,7 +94,7 @@ func TestAvailDocListsTemplatesAndVariants(t *testing.T) {
 	}
 
 	availExpand = true
-	doc = availDoc([]PackageInfo{template, variant}, noAlias)
+	doc = availDoc([]PackageInfo{template, variant}, noAlias, nil)
 	if len(doc.Recipes) != 1 {
 		t.Fatalf("expanded recipes = %+v", doc.Recipes)
 	}

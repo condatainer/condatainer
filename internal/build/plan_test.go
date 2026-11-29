@@ -296,3 +296,28 @@ func TestResolveRefusesARecipeThatDoesNotBuildHere(t *testing.T) {
 		t.Errorf("an installed tool was refused: %v", err)
 	}
 }
+
+// A dependency whose recipe is skipped stops the plan with the recipe's error, and is not handed to the conda fallback.
+func TestResolveStopsAtASkippedDependency(t *testing.T) {
+	root := t.TempDir()
+	for rel, body := range map[string]string{
+		"grch38/index/gencode":  "#TYPE:data\n#DEP:grch38/genome/gencode\n",
+		"grch38/genome/gencode": "#TYPE:data\n#DEP: star colour=red\n",
+	} {
+		p := filepath.Join(root, "recipes", filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cat, err := catalog.Open(t.Context(), []catalog.Spec{{Name: "local", Base: root}}, catalog.Cache{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = resolveDeps(t.Context(), cat, []string{"grch38/index/gencode"}, nil)
+	if !errors.Is(err, catalog.ErrSkippedRecipe) || !strings.Contains(err.Error(), "grch38/genome/gencode") || !strings.Contains(err.Error(), "needed by grch38/index/gencode") {
+		t.Errorf("err = %v, want ErrSkippedRecipe naming the dependency and what needs it", err)
+	}
+}

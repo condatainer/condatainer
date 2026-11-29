@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -116,6 +117,7 @@ func runSourceAdd(cmd *cobra.Command, args []string) error {
 	}
 	utils.PrintMessage("Added source %s (%s layer)", name, utils.StyleName(layer))
 	warnDescriptor(name, src.DescriptorErr)
+	warnSkipped(cmd.Context(), name, src)
 
 	if token != "" {
 		saveSourceRegistry(cmd, name, base, file, src.Desc.OCI.Registry)
@@ -230,4 +232,14 @@ func readRawSecret(cmd *cobra.Command, prompt string, fromStdin bool) (secret st
 		return "", false, fmt.Errorf("cannot read the token: %w", err)
 	}
 	return strings.TrimSpace(string(data)), true, nil
+}
+
+// warnSkipped names each recipe of a directory source that cannot be read. The source is saved, and those recipes are skipped until fixed.
+func warnSkipped(ctx context.Context, name string, src *catalog.Source) {
+	if _, err := src.Entries(ctx); err != nil {
+		return
+	}
+	for _, skipped := range src.Skipped {
+		utils.PrintWarning("Source %s: %s is skipped until it is fixed: %v", name, skipped.Key, skipped.Err)
+	}
 }

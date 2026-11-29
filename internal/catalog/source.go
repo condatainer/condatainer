@@ -90,6 +90,9 @@ type Source struct {
 	// Err is set when the source could not be reached and had nothing cached.
 	// It does not remove the source from the catalog, so list can say so.
 	Err error
+	// Skipped are the recipes the source could not read. Each keeps its names
+	// claimed, so no later source and no conda fallback answers for them.
+	Skipped []SkippedRecipe
 
 	// Token is what reads send, or nil for a source read without one.
 	Token *Token
@@ -114,7 +117,7 @@ func (s *Source) Entries(ctx context.Context) (map[string]*Entry, error) {
 		return s.cached, s.Err
 	}
 	s.loaded = true
-	s.cached, s.Err = s.b.entries(ctx)
+	s.cached, s.Skipped, s.Err = s.b.entries(ctx)
 	return s.cached, s.Err
 }
 
@@ -125,7 +128,7 @@ type Catalog []*Source
 // backend is how a source is read. Open picks one from the shape of Base and
 // nothing switches on it afterwards.
 type backend interface {
-	entries(ctx context.Context) (map[string]*Entry, error)
+	entries(ctx context.Context) (map[string]*Entry, []SkippedRecipe, error)
 	read(ctx context.Context, path string) ([]byte, error)
 	readFresh(ctx context.Context, path string) ([]byte, error)
 }
@@ -171,7 +174,7 @@ func Probe(ctx context.Context, spec Spec) (*Source, error) {
 	s.Token = spec.Token
 	h := &httpBackend{src: s}
 	s.b = h
-	if _, err := h.entries(ctx); err != nil {
+	if _, _, err := h.entries(ctx); err != nil {
 		return nil, err
 	}
 	s.loadDescriptor(ctx)
@@ -289,15 +292,19 @@ func NormalizeRepository(coordinate string) (string, error) {
 //   - Why a source came back empty is on the source (Err, Stale), so a caller reports it once.
 func (c Catalog) Entries(ctx context.Context) map[string]*Entry {
 	out := map[string]*Entry{}
+	reserved := map[string]bool{}
 	for _, s := range c {
 		found, err := s.Entries(ctx)
 		if err != nil {
 			continue
 		}
 		for name, e := range found {
-			if _, taken := out[name]; !taken {
+			if _, taken := out[name]; !taken && !reserved[name] {
 				out[name] = e
 			}
+		}
+		for _, skipped := range s.Skipped {
+			reserved[skipped.Key] = true
 		}
 	}
 	return out

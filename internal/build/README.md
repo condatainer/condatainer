@@ -94,6 +94,7 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
 
 - Script and Conda builds install inside a container, so each has an implicit edge to the root, separate from `#DEP:`.
 - The graph resolves it once before any node runs, and builds the configured default first if none is installed. The root is an ordinary `.def` recipe of type `os`.
+- Only a `.def` can build the root. A root no source offers is refused, not handed to Conda, since a Conda or script build would need the root it is building.
 - The install runs in a container because `$CNT_BUILD_PREFIX` is baked into the result. Shebangs, activation scripts and some RPATHs are not relocatable. The root supplies the path, not the tools.
 - Packing runs on the host. Conda runs through the `internal/libexec` toolchain, not what the root carries.
 - A `.def` build bootstraps its own root. Any `.def` may become someone's root, so each checks its sandbox for `/bin/bash`, asked of the container because `command -v` answers with the PATH it will run under.

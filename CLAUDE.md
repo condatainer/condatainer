@@ -32,6 +32,7 @@ go test -v ./internal/build -run TestParseScriptMetadata
 - `image/`: overlay CRUD (ext3, SquashFS, sif), freeze, resize, locking.
 - `libexec/`: self-provisioned toolchain: micromamba, and the Apptainer bundle (`apptainer`, `mksquashfs`, `squashfuse_ll`, `fuse-overlayfs`, `fuse2fs`) downloaded from the `condatainer/libexec` release.
 - `logging/`: context-carried logger and raw-output writer.
+- `notation/`: the `#KEY: value options ## comment` header lines. Scans a header block and decodes each line into a reader's struct.
 - `project/`: `cnt-lock/`, a project's pinned identities and vendored recipes.
 - `registry/`: OCI transport. Publish, resolve, verify, pull, login.
 - `report/`: the `--json` document of the overlay commands, and the record parts they share.

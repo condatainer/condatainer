@@ -1,0 +1,85 @@
+# internal/notation
+
+Reads the `#KEY: value options ## comment` header lines of recipes, run scripts and helper scripts, and decodes each line into a struct.
+
+## Decisions
+
+- It imports only `utils`, so every reader package can import it.
+  - The header block boundary is `utils.HeaderEnd`, which the scheduler packages share.
+- A reader declares the headers it reads as structs, with tags naming the options. The struct is the one list of what a header accepts.
+- A reader declares its whole header block as one struct too, a field for each key it reads. `DecodeHeader` fills it, so that struct is the one list of what a file reads.
+  - A key with no field is refused, unless the reader passes it over because another reader of the same file reads it. A typo is never skipped silently.
+  - A field that is not a slice takes one line, so a second `#DESC:` is refused instead of losing one of the two.
+  - Every problem in the block is reported at once, so an author fixes a file in one pass.
+  - An option the struct does not name is refused. An option is never dropped silently, since a client that dropped one would build or run something other than the file says.
+- A value type parses its own grammar, with its default unit and range. The decoder knows strings, booleans, whole numbers, lists and `UnmarshalText`, and nothing about memory, time or overlays.
+- A struct the tags cannot describe panics the first time it is decoded. It is a mistake in the code, and any test that reads the header finds it.
+- A header has one of two shapes, and a struct declares which.
+  - A text header is kept as written, quotes included, so a shell command in `#TEST:` keeps its quoting.
+  - A declaration is a first word and `name=value` options.
+- A single quote opens a span only right after the first `=` of a word. Prose such as `Anthropic's` in a `#DESC:` stays text, and an unclosed quote there is not an error.
+  - The `##` note and the words follow one rule for quoted spans, so the two cannot disagree.
+- A list keeps the order written and is never sorted.
+  - `sort=up` or `sort=down` declares the order a value list keeps. Reading never checks it, since order changes nothing that is built or resolved, and lint does.
+- Scanning never fails. A broken line continuation is reported by the reader that reads that header.
+- An error names the key and the line, and the message can be had without them, for a caller that reports the position its own way.
+
+## Examples
+
+### A header block
+
+```bash
+#!/bin/bash
+#DEP: samtools/1.25 min=1.10
+#PARAM: auth default=github values=github,microsoft,* desc='Authentication provider' ## shown in the form
+#MEM: 48G slot.genome=grch38
+#TEST: samtools --version | grep -q '1.25'
+#DESC: Anthropic's agent
+#PH: version \
+#   values=4.145.2,4.145.0,\
+#   4.144.0
+echo start
+```
+
+- The shebang is a comment, and `echo start` ends the block. A header after it declares nothing.
+- `## shown in the form` is for people. No program reads it.
+- The three `#PH:` lines are one header, reported at its first line.
+
+### Declarations
+
+A first word, then `name=value` options.
+
+| Line | Read as |
+|---|---|
+| `#DEP: samtools/1.25 min=1.10` | `samtools/1.25`, with `min` = `1.10` |
+| `#PARAM: auth default=github values=github,microsoft,* desc='Authentication provider'` | `auth`, with `default` = `github`, `values` = `github`, `microsoft` and any other, `desc` = `Authentication provider` |
+| `#PARAM: x desc='it''s ## not a note'` | `x`, with `desc` = `it's ## not a note` |
+| `#MEM: 48G slot.genome=grch38` | `48G`, with the condition `genome` = `grch38` |
+| `#ENV: MSG value='hello world'` | `MSG`, with `value` = `hello world` |
+| `#PH: v values=50-22` | `v`, with `values` = `50-22` as written, never sorted |
+| `#PH: v values=50-22 sort=down` | the same list, declared to count down |
+
+### Text headers
+
+The whole value, as written.
+
+| Line | Read as |
+|---|---|
+| `#TEST: samtools --version \| grep -q '1.25'` | the command, quotes kept |
+| `#DESC: Anthropic's agent ## for people` | `Anthropic's agent`: a quote after no `=` is text |
+| `#TEST: env X='##' true` | `env X='##' true`: a `##` in quotes is not a note |
+
+### Refused
+
+Each refusal names the key and the line.
+
+| Line | Refused because |
+|---|---|
+| `#DEP: samtools bogus=1` | The header takes no such option. The refusal lists the options it takes. |
+| `#DEP: samtools min=1.10 min=1.12` | An option is written twice. |
+| `#DEP: samtools min=` | An option has no value. |
+| `#DEP: samtools min=1.10 extra` | A plain word follows an option. |
+| `#DEP: samtools optional=yes` | The value does not fit its option: a boolean is `true` or `false`. |
+| `#PARAM: auth desc='never closed` | A quote never closes. |
+| `#PARAM: auth values=a,*,b` | A list has `*` before its end. |
+| `#DEP: samtools \` then `echo hi` | A continued line does not continue onto a comment line. |

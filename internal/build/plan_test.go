@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/condatainer/condatainer/internal/build/recipe"
 	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/utils"
 )
@@ -299,8 +300,8 @@ func TestResolveRefusesARecipeThatDoesNotBuildHere(t *testing.T) {
 	}
 
 	_, err = resolveDeps(t.Context(), cat, []string{"app/1.0"}, nil)
-	if !errors.Is(err, catalog.ErrUnsupportedArch) || !strings.Contains(err.Error(), "needed by app/1.0") {
-		t.Fatalf("err = %v, want catalog.ErrUnsupportedArch naming app/1.0", err)
+	if !errors.Is(err, recipe.ErrUnsupportedArch) || !strings.Contains(err.Error(), "needed by app/1.0") {
+		t.Fatalf("err = %v, want recipe.ErrUnsupportedArch naming app/1.0", err)
 	}
 
 	installed := func(name string) []string {

@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/condatainer/condatainer/internal/build/recipe"
+	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
@@ -21,8 +23,14 @@ type SkippedRecipe struct {
 
 // skip records a recipe that failed to read, with the #TARGET: read alone from its text.
 func skip(key string, text []byte, err error) SkippedRecipe {
-	target, _ := utils.FindAnnotation(utils.ScanAnnotations(text), "#TARGET")
-	return SkippedRecipe{Key: key, Target: strings.TrimSpace(target), Err: err}
+	target := ""
+	for _, a := range notation.Scan(text) {
+		if a.Key == "#TARGET" {
+			target = a.Value
+			break
+		}
+	}
+	return SkippedRecipe{Key: key, Target: target, Err: err}
 }
 
 // Claims reports whether name is one the recipe would have served.
@@ -35,7 +43,7 @@ func (s SkippedRecipe) Claims(name string) bool {
 		return true
 	}
 	if strings.Contains(s.Target, "{") {
-		t := NewTemplate(s.Target)
+		t := recipe.NewTemplate(s.Target)
 		open := map[string][]string{}
 		for _, token := range t.Names() {
 			open[token] = []string{"*"}
@@ -43,7 +51,7 @@ func (s SkippedRecipe) Claims(name string) bool {
 		if _, ok := t.Match(name, open); ok {
 			return true
 		}
-		return underFamily(name, t.leadingLiteral())
+		return underFamily(name, t.LeadingLiteral())
 	}
 	if family, ok := strings.CutSuffix(s.Key, "-template"); ok && s.Target == "" {
 		return underFamily(name, family+"/")

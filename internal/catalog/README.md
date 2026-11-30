@@ -38,64 +38,12 @@ Resolves a module name to a recipe.
 - `have` and `distro` are parameters, never ambient state, so a name means the same thing for every caller.
 - The architecture rides on the context, defaulting to this machine. A plan for another machine sets it once, and every lookup under that plan must serve the same lists, which a parameter on each call could get wrong.
 
-## Recipes
+## Choosing for a template
 
-- A build recipe's headers are one struct, `buildHeader`. A header it has no field for is refused, a run script's or helper's header included, so a typo is never dropped.
-  - The resource headers and `#AUTOUPDATE:` are passed over: the scheduler and cnt's updater read them from the same file.
-- Every rule one file can decide is checked when it is read, across its lines too. A bad recipe is one thing: a directory source skips it, and a build never meets one.
-- The `#DEP:` type rules are the exception, and live in the build. A recipe's type comes from its module name and file format, which a source's layout puts in the recipe's path, and a recipe embedded in an artifact is read without its path.
-- A `{name}` in a header is filled from `#PH:`, and one with no axis is refused. `{prefix}` is filled only when an image is loaded, so only an `#ENV:` line takes it.
-- The fill is text, in the headers and the script alike. A `${name}` for an axis is refused anywhere, since the fill would silently change the shell variable.
-- Nothing lints a near-miss glued version such as `star2.7.11b`. A data dependency's name is often several components deep, and requiring all of it to reappear would false-positive on ordinary compact naming.
-- Expanding a template leaves `Text` alone. `Expand` sets `Rendered`, the copy a build runs. `Text` is what an artifact embeds, so every variant shares one recipe digest, told apart by the recorded placeholder values.
-- Placeholder key order is not stored. It derives from the `#TARGET:` token order. Value order is stored, because it is the order a person is offered the values in.
-- A template match is not a wildcard. Names match the declared `#PH:` values, and only an explicit `*` is permissive. A half-filled name determines nothing.
-- A value list is never sorted. It keeps the order written, and a range `lo-hi` counts in the direction written.
-- `sort=` declares the order a list keeps. The reader takes any order, since order changes nothing that is built or resolved, and lint checks it.
 - The default offered for an axis left open depends on what the axis is.
   - A tool's version, an axis a `#DEP:` uses as one, offers the newest installed version its list admits, else `default=`, else the newest listed. A bare tool name on the command line resolves the same way.
   - Every other axis offers `default=` alone. An annotation release or a read length has no answer the tool could pick, so without `default=` it must be answered, and `--yes` refuses it.
   - The first value is never a default, so the order of a list changes nothing that is chosen.
-- A `#PH:` value fills a token in a name, so it follows the character rule of a name's part.
-
-### `#PH:` per architecture
-
-- `arch=` on a `#PH:` gives an axis its own list for each machine. An axis without it has one list, for every machine the recipe builds for, and never changes which those are.
-- With `#SOURCE:` lines, they decide where the recipe builds and `#PH:` only narrows it per version, so a `#PH:` line names only machines they build for.
-- Without `#SOURCE:` lines, the `#PH:` lines written with `arch=` decide. A recipe that installs from conda or npm has no download line, and still needs to say where a version works.
-- `#PH:` never makes a recipe `noarch`. That describes the content, which only a file the recipe downloads can vouch for.
-- `arch=` on `#PH:` says which machines can build a version, not what the content is. A `noarch` recipe builds on every machine, so its `#PH:` lines may differ per machine and the result stays `noarch`.
-- An axis written with `arch=` has a line for every machine the recipe builds for. One whose lines disagree with another's is refused, not narrowed, so a forgotten line is not a machine silently dropped.
-- A source hands out its entries as one machine sees them. Every caller that reads a template's lists sees that machine's, and none passes an architecture.
-- A name only another machine's list holds is `ErrUnsupportedArch`, not a miss. A miss would let a later source or the conda fallback build a version the recipe withholds from this machine.
-- The index keeps the `#PH:` lines as written: under `ph`, each axis is a list of lines, each with its `arch=`, values and `default=`. One shape serves an axis with and without `arch=`, and a default stays beside its own list.
-- A machine's lists are derived when a source is read, and never stored. The index is built from the recipes, never from one machine's view of them.
-- One file holds every architecture, so every variant keeps one recipe digest.
-
-### `#SOURCE:`
-
-- `#SOURCE:` declares a file the build fetches: a name, `arch=`, and either `url=`, a download, or `prompt=`, a question put to the user. Two ways to get one file are never written on one line.
-- A `url=` is an http or https link with a host, checked when the recipe is read, so a link the build could never fetch fails before any build starts.
-- A URL and a prompt expand with the template. The name survives expansion unchanged, and the identity records the fetched digest against it.
-- `arch=` is required: `noarch`, or `amd64` and `arm64` in Go's spelling. Vendors spell architectures too many ways for a placeholder, so each architecture's file is its own line.
-- Where a recipe builds is derived from its lines, so it is stated once: the architectures every name has a line for. All lines `noarch` make the result `noarch`. With no line, the `#PH:` lines written with `arch=` decide, and without those it builds anywhere.
-- A name's lines never share an architecture, so which line applies never depends on order. A name with lines only for other architectures is an error, not an unset variable.
-- `Recipe.Prompts` is the asked sources for the machine, in declaration order. Answers split by count alone.
-- A definition declares no `#SOURCE:`, because nothing would fetch it.
-- The header is a comment, so changing a URL moves no key. Only the bytes it served can, through the recorded digests.
-
-### `#ENV:`
-
-- `#ENV:` names its variable first and takes `value=` and `desc=`, the shape of every other named header, so no first word has to look like an option.
-- The description is `desc=`, not the `##` note, since no program reads a comment.
-- The `.env` beside a writable overlay keeps `NAME=value  ## note`. It is a user's file, not notation.
-
-### `#TEST:`
-
-- `#TEST:` is a text header, one shell command per line, kept with its quoting as written.
-- `{prefix}` is filled only when an image is loaded, after every test has run, so a test reads `$CNT_BUILD_PREFIX`.
-- The header is a comment, so adding or rewording a test moves no key.
-- A definition declares no `#TEST:`, because apptainer builds it and nothing would run one.
 
 ## Sources
 
@@ -116,6 +64,11 @@ Resolves a module name to a recipe.
   - `type` is stored only when `#TYPE:` changes what `DeriveType` gives. Otherwise it is derived when the entry is read, by the function the recipe reader uses, so there is one rule.
   - A lookup needs the type without the recipe: only an app answers a bare name, and `min=` on a data dependency is refused from the index.
   - `env` names the variables the `#ENV:` lines export, without their values. A slot that requires variables can then offer an overlay that is not installed.
+- `#PH:` lists per architecture:
+  - A source hands out its entries as one machine sees them. Every caller that reads a template's lists sees that machine's, and none passes an architecture.
+  - A name only another machine's list holds is `ErrUnsupportedArch`, not a miss. A miss would let a later source or the conda fallback build a version the recipe withholds from this machine.
+  - The index keeps the `#PH:` lines as written: under `ph`, each axis is a list of lines, each with its `arch=`, values and `default=`. One shape serves an axis with and without `arch=`, and a default stays beside its own list.
+  - A machine's lists are derived when a source is read, and never stored. The index is built from the recipes, never from one machine's view of them.
 - A remote source skips nothing. Its index is built ahead, and a recipe is read only when a build fetches it, so a bad one fails that build alone.
 - A stale index beats a failed fetch. An expired entry with no route out is served with a flag set. That is a compute node, not an error.
 - A private HTTP source is one read with a token, tested on GitHub's raw host only.

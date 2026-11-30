@@ -6,7 +6,7 @@ import (
 
 	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
-	"github.com/condatainer/condatainer/internal/catalog"
+	"github.com/condatainer/condatainer/internal/build/recipe"
 	"github.com/condatainer/condatainer/internal/image/producer"
 	"github.com/condatainer/condatainer/internal/scheduler"
 )
@@ -314,7 +314,7 @@ func (s Spec) Runtime() meta.Runtime {
 
 // envFromRecipe converts a recipe's #ENV: declarations. Values keep {prefix}
 // intact, for the loader to substitute at mount time.
-func envFromRecipe(env []catalog.EnvVar) []meta.EnvVar {
+func envFromRecipe(env []recipe.EnvVar) []meta.EnvVar {
 	var out []meta.EnvVar
 	for _, e := range env {
 		out = append(out, meta.EnvVar{

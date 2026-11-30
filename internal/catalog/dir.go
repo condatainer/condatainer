@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/condatainer/condatainer/internal/build/recipe"
 )
 
 // dirBackend reads a filesystem source directly. There is no index to keep
@@ -24,9 +26,9 @@ func (d *dirBackend) readFresh(ctx context.Context, path string) ([]byte, error)
 }
 
 // entries walks recipes/ and parses each file's headers. A recipe that does not read is skipped, and the rest are kept.
-func (d *dirBackend) entries(_ context.Context) (map[string]*Entry, []SkippedRecipe, error) {
+func (d *dirBackend) entries(_ context.Context) (map[string]*recipe.Entry, []SkippedRecipe, error) {
 	root := filepath.Join(d.src.Base, recipesDir)
-	out := map[string]*Entry{}
+	out := map[string]*recipe.Entry{}
 	var skipped []SkippedRecipe
 
 	err := filepath.WalkDir(root, func(p string, entry fs.DirEntry, err error) error {
@@ -42,9 +44,9 @@ func (d *dirBackend) entries(_ context.Context) (map[string]*Entry, []SkippedRec
 			return err
 		}
 		path := recipesDir + "/" + filepath.ToSlash(rel)
-		rec, err := ParseRecipe(path, bytes.NewReader(text))
+		rec, err := recipe.Parse(path, bytes.NewReader(text))
 		if err != nil {
-			skipped = append(skipped, skip(recipeKey(path), text, err))
+			skipped = append(skipped, skip(recipe.Key(path), text, err))
 			return nil
 		}
 		out[rec.Name] = &rec.Entry

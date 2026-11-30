@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/condatainer/condatainer/internal/artifact"
+	"github.com/condatainer/condatainer/internal/build/recipe"
 )
 
 func openFake(t *testing.T) Catalog {
@@ -223,8 +224,8 @@ func TestLookupServesTheMachinesLists(t *testing.T) {
 	if m, found, err := cat.Lookup(amd, "tool/10.1.0"); !found || err != nil || m.Vars["version"] != "10.1.0" || m.Source.Name != "a" {
 		t.Errorf("amd64 Lookup(tool/10.1.0) = %+v, %v, %v", m, found, err)
 	}
-	if _, _, err := cat.Lookup(arm, "tool/10.1.0"); !errors.Is(err, ErrUnsupportedArch) || !strings.Contains(err.Error(), "offered for amd64 only") {
-		t.Errorf("arm64 Lookup(tool/10.1.0) = %v, want ErrUnsupportedArch naming amd64, not the later source", err)
+	if _, _, err := cat.Lookup(arm, "tool/10.1.0"); !errors.Is(err, recipe.ErrUnsupportedArch) || !strings.Contains(err.Error(), "offered for amd64 only") {
+		t.Errorf("arm64 Lookup(tool/10.1.0) = %v, want recipe.ErrUnsupportedArch naming amd64, not the later source", err)
 	}
 	if _, found, err := cat.Lookup(arm, "tool/9.0"); found || err != nil {
 		t.Errorf("arm64 Lookup(tool/9.0) = %v, %v; want a plain miss", found, err)

@@ -3,9 +3,9 @@ package cmd
 import (
 	"strings"
 
-	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/project/lock"
 	"github.com/condatainer/condatainer/internal/project/publish"
+	"github.com/condatainer/condatainer/internal/registry/coord"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/spf13/cobra"
 )
@@ -32,7 +32,7 @@ func newProjectRegistrySetCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			destination, err := catalog.NormalizeRepository(args[0])
+			destination, err := coord.NormalizeRepository(args[0])
 			if err != nil {
 				return err
 			}

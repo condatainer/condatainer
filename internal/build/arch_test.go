@@ -12,6 +12,7 @@ import (
 
 	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
+	"github.com/condatainer/condatainer/internal/build/recipe"
 	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/registry"
 )
@@ -111,7 +112,7 @@ func TestResolveChecksThePlannedArchitecture(t *testing.T) {
 	if _, err := resolveDeps(ForArch(t.Context(), otherArch()), cat, []string{"tool/1.0"}, nil); err != nil {
 		t.Errorf("a recipe for the planned architecture was refused: %v", err)
 	}
-	if _, err := resolveDeps(t.Context(), cat, []string{"tool/1.0"}, nil); !errors.Is(err, catalog.ErrUnsupportedArch) {
+	if _, err := resolveDeps(t.Context(), cat, []string{"tool/1.0"}, nil); !errors.Is(err, recipe.ErrUnsupportedArch) {
 		t.Errorf("err = %v, want this machine refused", err)
 	}
 }

@@ -16,6 +16,7 @@ import (
 
 	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
+	"github.com/condatainer/condatainer/internal/build/recipe"
 	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/conda"
 	"github.com/condatainer/condatainer/internal/config"
@@ -704,11 +705,11 @@ func (b *BuildObject) parseRecipeHeaders(ctx context.Context) error {
 		return fmt.Errorf("failed to open %s: %w", b.buildSource, err)
 	}
 	defer file.Close()
-	recipe, err := catalog.ParseRecipe(b.buildSource, file)
+	rec, err := recipe.Parse(b.buildSource, file)
 	if err != nil {
 		return fmt.Errorf("failed to parse inputs: %w", err)
 	}
-	b.inputPrompts, b.tests = recipe.Prompts(planArch(ctx)), recipe.Tests
+	b.inputPrompts, b.tests = rec.Prompts(planArch(ctx)), rec.Tests
 	return nil
 }
 
@@ -816,7 +817,7 @@ func newBuildObject(ctx context.Context, nameVersion string, external bool, imag
 	// Provisional type from the name shape. The recipe's entry is authoritative
 	// and may override it via #TYPE:, but the workspace has to be sited before
 	// anything is looked up — createConcreteType re-points it if the type moves.
-	typ := catalog.DeriveType(normalized, "", false, "")
+	typ := recipe.DeriveType(normalized, "", false, "")
 
 	// Use fast local storage for app builds; keep a stable path for data.
 	// A definition build re-sites this in asDefinitionBuild once its type is known.
@@ -985,18 +986,18 @@ func (b *BuildObject) captureLocalSourceSpec(isDef bool) {
 	}
 	b.embedSource(SourceFile{Name: meta.RecipeFileName, Data: data})
 
-	recipe, err := catalog.ParseRecipe(b.buildSource, bytes.NewReader(data))
+	rec, err := recipe.Parse(b.buildSource, bytes.NewReader(data))
 	if err != nil {
 		slog.Default().Debug("could not parse build source for metadata", "path", b.buildSource, "err", err)
 		return
 	}
-	b.spec.Image.Description = recipe.Description
-	b.spec.Image.URL = recipe.URL
-	b.spec.Image.License = recipe.License
-	b.spec.Image.Redistribute = recipe.Redistributable()
+	b.spec.Image.Description = rec.Description
+	b.spec.Image.URL = rec.URL
+	b.spec.Image.License = rec.License
+	b.spec.Image.Redistribute = rec.Redistributable()
 	b.spec.Image.Prefix = meta.Prefix(b.spec.Image.Name, b.spec.Image.Type)
-	b.spec.Image.Env = envFromRecipe(recipe.Env)
-	b.spec.Image.Noarch = recipe.Noarch()
+	b.spec.Image.Env = envFromRecipe(rec.Env)
+	b.spec.Image.Noarch = rec.Noarch()
 }
 
 // FromExternalSource creates a BuildObject from an external build script or def file: the `-f <script>.sh` / `.def` path.
@@ -1039,7 +1040,7 @@ func FromExternalSource(ctx context.Context, targetPrefix, source string, isAppt
 
 	// A definition is always os; a shell build follows the declared or
 	// derived type.
-	externalTyp := catalog.DeriveType(nameVersion, "", isDef, externalType)
+	externalTyp := recipe.DeriveType(nameVersion, "", isDef, externalType)
 
 	// The same rules a catalog recipe answers to: only data may depend on
 	// anything, and an edge is a name/version rather than an overlay path.
@@ -1210,15 +1211,15 @@ func resolveBuildSource(ctx context.Context, base *BuildObject, tmpDir string) (
 		return false, isContainer, nil
 	}
 
-	recipe, err := cat.Open(ctx, base.spec.Image.Name, base.vars)
+	rec, err := cat.Open(ctx, base.spec.Image.Name, base.vars)
 	if err != nil {
 		return false, false, fmt.Errorf("failed to read recipe for %s: %w", base.spec.Image.Name, err)
 	}
 	// The #DEP: rules need the artifact's type. It comes from the recipe's name and file format, which only a recipe read from its source path carries.
-	if err := validateDeps(recipe.Name, recipe.Type, recipe.Deps); err != nil {
+	if err := validateDeps(rec.Name, rec.Type, rec.Deps); err != nil {
 		return false, false, err
 	}
-	if err := recipe.BuildableOn(planArch(ctx)); err != nil {
+	if err := rec.BuildableOn(planArch(ctx)); err != nil {
 		return false, false, err
 	}
 
@@ -1227,42 +1228,42 @@ func resolveBuildSource(ctx context.Context, base *BuildObject, tmpDir string) (
 	} else {
 		base.retargetWorkspace()
 	}
-	path, err := writeRecipeFile(recipe, base.ws.Source)
+	path, err := writeRecipeFile(rec, base.ws.Source)
 	if err != nil {
 		return false, false, err
 	}
 	base.buildSource = path
 	base.tempSource = true
-	base.inputPrompts, base.tests = recipe.Prompts(planArch(ctx)), recipe.Tests
+	base.inputPrompts, base.tests = rec.Prompts(planArch(ctx)), rec.Tests
 
 	// The recipe is authoritative over the index entry, which can be stale.
-	base.spec.Image.Type = recipe.Type
-	base.spec.Image.Description = recipe.Description
-	base.spec.Image.URL = recipe.URL
-	base.spec.Image.License = recipe.License
-	base.spec.Image.Redistribute = recipe.Redistributable()
-	base.spec.Dependencies = recipe.Deps
-	base.spec.Image.Prefix = meta.Prefix(base.spec.Image.Name, recipe.Type)
-	base.spec.Image.Env = envFromRecipe(recipe.Env)
-	base.spec.Image.Noarch = recipe.Noarch()
-	// recipe.Text is the template, tokens intact — what the image embeds and what
+	base.spec.Image.Type = rec.Type
+	base.spec.Image.Description = rec.Description
+	base.spec.Image.URL = rec.URL
+	base.spec.Image.License = rec.License
+	base.spec.Image.Redistribute = rec.Redistributable()
+	base.spec.Dependencies = rec.Deps
+	base.spec.Image.Prefix = meta.Prefix(base.spec.Image.Name, rec.Type)
+	base.spec.Image.Env = envFromRecipe(rec.Env)
+	base.spec.Image.Noarch = rec.Noarch()
+	// rec.Text is the template, tokens intact — what the image embeds and what
 	// a rebuild starts from. The expansion went to the workspace file above and
 	// is never recorded; the variant is recorded as its selected values.
 	source := SourceSpec{Script: &ScriptSource{
-		File:    SourceFile{Name: filepath.Base(path), Data: recipe.Text},
-		Prompts: recipe.Prompts(planArch(ctx)),
+		File:    SourceFile{Name: filepath.Base(path), Data: rec.Text},
+		Prompts: rec.Prompts(planArch(ctx)),
 	}}
 	if isContainer {
 		source = SourceSpec{Definition: &DefinitionSource{
-			File: SourceFile{Name: filepath.Base(path), Data: recipe.Text},
+			File: SourceFile{Name: filepath.Base(path), Data: rec.Text},
 		}}
 	}
-	source.Placeholders = selectedPlaceholders(recipe)
-	source.TargetTemplate = recipe.TargetTemplate
-	source.RequiresInput = len(recipe.Prompts(planArch(ctx))) > 0
+	source.Placeholders = selectedPlaceholders(rec)
+	source.TargetTemplate = rec.TargetTemplate
+	source.RequiresInput = len(rec.Prompts(planArch(ctx))) > 0
 	source.Collection = match.Source.Desc.Source
 	base.spec.Source = source
-	base.embedSource(SourceFile{Name: meta.RecipeFileName, Data: recipe.Text})
+	base.embedSource(SourceFile{Name: meta.RecipeFileName, Data: rec.Text})
 	slog.Default().Debug("materialized recipe", "path", path, "source", match.Source.Name)
 
 	return false, isContainer, nil
@@ -1271,14 +1272,14 @@ func resolveBuildSource(ctx context.Context, base *BuildObject, tmpDir string) (
 // selectedPlaceholders reduces an expanded recipe's PH map to the one value each
 // placeholder was resolved to. Expand leaves a single-element list per name, so
 // anything else is a recipe that was never a template.
-func selectedPlaceholders(recipe *catalog.Recipe) map[string]string {
+func selectedPlaceholders(rec *recipe.Recipe) map[string]string {
 	// Only an expanded variant has selections: it is no longer a template, and
 	// keeps its #TARGET: as written.
-	if recipe.IsTemplate || recipe.TargetTemplate == "" || len(recipe.PH) == 0 {
+	if rec.IsTemplate || rec.TargetTemplate == "" || len(rec.PH) == 0 {
 		return nil
 	}
-	out := make(map[string]string, len(recipe.PH))
-	for name, values := range recipe.PH {
+	out := make(map[string]string, len(rec.PH))
+	for name, values := range rec.PH {
 		if len(values) == 1 {
 			out[name] = values[0]
 		}
@@ -1291,7 +1292,7 @@ func selectedPlaceholders(recipe *catalog.Recipe) map[string]string {
 
 // writeRecipeFile writes the runnable recipe to a temp file the build executes.
 // A template is written expanded; what the image embeds is the template itself.
-func writeRecipeFile(recipe *catalog.Recipe, path string) (string, error) {
+func writeRecipeFile(rec *recipe.Recipe, path string) (string, error) {
 	if err := utils.MkdirAllShared(filepath.Dir(path)); err != nil {
 		return "", fmt.Errorf("failed to create tmp directory: %w", err)
 	}
@@ -1301,7 +1302,7 @@ func writeRecipeFile(recipe *catalog.Recipe, path string) (string, error) {
 		return "", fmt.Errorf("failed to create %s: %w", path, err)
 	}
 	defer file.Close()
-	if _, err := file.Write(recipe.Script()); err != nil {
+	if _, err := file.Write(rec.Script()); err != nil {
 		return "", fmt.Errorf("failed to write %s: %w", path, err)
 	}
 	utils.ShareWithParentGroup(path)

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/build"
+	"github.com/condatainer/condatainer/internal/build/recipe"
 	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/conda"
 	"github.com/condatainer/condatainer/internal/config"
@@ -77,7 +78,7 @@ func (s *srv) handleAvail(w http.ResponseWriter, r *http.Request) {
 			}
 			var phNames []string
 			if e.IsTemplate {
-				phNames = catalog.NewTemplate(e.TargetTemplate).Names()
+				phNames = recipe.NewTemplate(e.TargetTemplate).Names()
 			}
 			entries = append(entries, availEntry{
 				Name:           name,
@@ -88,7 +89,7 @@ func (s *srv) handleAvail(w http.ResponseWriter, r *http.Request) {
 				IsTemplate:     e.IsTemplate,
 				TargetTemplate: e.TargetTemplate,
 				PH:             e.PH,
-				PHDefault:      e.AxisDefaults(have),
+				PHDefault:      catalog.AxisDefaults(e, have),
 				PHNames:        phNames,
 				Installed:      isInstalled,
 			})
@@ -138,13 +139,13 @@ func (s *srv) handleAvailInspect(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// The recipe arrives expanded, so prompts and directives read straight off it.
-	recipe, err := cat.Open(r.Context(), name, nil)
+	rec, err := cat.Open(r.Context(), name, nil)
 	if err != nil {
 		http.Error(w, "failed to read recipe: "+err.Error(), http.StatusBadGateway)
 		return
 	}
-	resp.Prompts = recipe.Prompts(runtime.GOARCH)
-	resp.SchedulerDirectives = len(recipe.Directives) > 0
+	resp.Prompts = rec.Prompts(runtime.GOARCH)
+	resp.SchedulerDirectives = len(rec.Directives) > 0
 	if sched := scheduler.ActiveScheduler(); sched != nil {
 		resp.Scheduler = string(sched.GetType())
 	}

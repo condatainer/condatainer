@@ -4,7 +4,7 @@
 
 - `utils` imports no other condatainer package, so any package may import it.
 - Parsers of text conventions that many packages share live here: versions, header lines and module names. Durations and memory sizes are in `utils/units`.
-- A reader that needs a package's own rules stays in that package. Recipes are `catalog`'s, build rules are `build`'s.
+- A reader that needs a package's own rules stays in that package. Recipes are `build/recipe`'s, build rules are `build`'s.
 - A group of parsers with a rule of its own is a subpackage of `utils`, which imports no other condatainer package either.
 
 ## File lock

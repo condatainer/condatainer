@@ -21,7 +21,7 @@ import (
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/artifact/meta"
-	"github.com/condatainer/condatainer/internal/catalog"
+	"github.com/condatainer/condatainer/internal/registry/coord"
 )
 
 // SchemaVersion is the lock format this build reads and writes.
@@ -466,7 +466,7 @@ func validProjectPath(p string) error {
 func (o OCI) validate() error {
 	push := strings.TrimSpace(o.Push)
 	switch strings.ToLower(strings.TrimSpace(o.Audience)) {
-	case "", "public", "restricted":
+	case "", coord.Public, coord.Restricted:
 	default:
 		return fmt.Errorf("audience %q is not public or restricted", o.Audience)
 	}
@@ -501,7 +501,7 @@ func (o OCI) validate() error {
 // carries. The rule is catalog's, because a project's source.json and a lock's
 // fill the same annotation and two definitions would drift.
 func validSourceURL(raw string) error {
-	return catalog.ValidSourceURL(raw)
+	return coord.ValidSourceURL(raw)
 }
 
 func (o Remote) validate() error {

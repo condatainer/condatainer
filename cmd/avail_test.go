@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/condatainer/condatainer/internal/artifact"
-	"github.com/condatainer/condatainer/internal/catalog"
+	"github.com/condatainer/condatainer/internal/build/recipe"
 )
 
 func TestFormatPackageLinePutsDescriptionOnSecondLine(t *testing.T) {
@@ -68,7 +68,7 @@ func TestAvailMarksARecipeThisMachineCannotBuild(t *testing.T) {
 // --expand its variants replace it, each with the one value it was expanded
 // with and its dependencies filled in.
 func TestAvailDocListsTemplatesAndVariants(t *testing.T) {
-	entry := &catalog.Entry{Type: artifact.TypeData, Deps: []string{"star/{star_version}"}, Arch: []catalog.Arch{"amd64"}}
+	entry := &recipe.Entry{Type: artifact.TypeData, Deps: []string{"star/{star_version}"}, Arch: []recipe.Arch{"amd64"}}
 	template := PackageInfo{
 		Name: "grch38/star", Source: "cnt", Path: "recipes/star.sh", IsTemplate: true, Entry: entry,
 		TargetTemplate: "grch38/star/{star_version}", PHNames: []string{"star_version"},

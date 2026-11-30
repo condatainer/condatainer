@@ -19,7 +19,42 @@ import (
 	"time"
 
 	"github.com/condatainer/condatainer/internal/artifact"
+	"github.com/condatainer/condatainer/internal/build/recipe"
 )
+
+const starRecipe = `#!/usr/bin/env bash
+# Build a STAR index. This comment must not end the header block.
+#DESC:STAR {star_version} index for GENCODE {gencode_version}
+#URL:https://github.com/alexdobin/STAR
+
+#TARGET:grch38/star/{star_version}/gencode{gencode_version}-{read_length}
+#PH: star_version values=2.7.11b,2.7.11a,2.7.9a
+#PH: gencode_version values=47-49
+#PH: read_length values=101,151,*
+
+#DEP:star/{star_version}
+#DEP:samtools/1.23.1 min=1.10
+#ENV: STAR_INDEX value={prefix}/index desc='pass to --genomeDir'
+
+#SBATCH --cpus-per-task=8
+#SBATCH --mem=64G
+
+set -euo pipefail
+cat > "$CNT_BUILD_TMPDIR/job.sh" <<'EOF'
+#SBATCH --this-is-not-a-directive
+#DEP:not/a/dep
+EOF
+STAR --runThreadN "$NCPU" --genomeDir "$CNT_BUILD_PREFIX/index"
+`
+
+// perArchTemplate offers 10.1.0 on amd64 only, and 12.0.1 on both machines.
+const perArchTemplate = `#!/bin/bash
+#TARGET: tool/{version}
+#SOURCE: pkg arch=amd64 url=https://example.org/tool-{version}-x86_64.tar.gz
+#SOURCE: pkg arch=arm64 url=https://example.org/tool-{version}-aarch64.tar.gz
+#PH: version arch=amd64 values=12.0.1,10.1.0 default=10.1.0
+#PH: version arch=arm64 values=12.0.1
+`
 
 // fakeSource writes a minimal collection: a descriptor, two recipes, and the
 // index an HTTP source would be served from.
@@ -300,7 +335,7 @@ func TestBackendsAgree(t *testing.T) {
 			t.Errorf("%s: axes walk=%v index=%v", name, l.Axes, r.Axes)
 		}
 		for k, lines := range l.Axes {
-			if !slices.EqualFunc(lines, r.Axes[k], func(a, b AxisLine) bool {
+			if !slices.EqualFunc(lines, r.Axes[k], func(a, b recipe.AxisLine) bool {
 				return slices.Equal(a.Arch, b.Arch) && slices.Equal(a.Values, b.Values) && a.Default == b.Default
 			}) {
 				t.Errorf("%s: axis %s walk=%+v index=%+v", name, k, lines, r.Axes[k])
@@ -440,7 +475,7 @@ func TestTokenNeverPrintsItsSecret(t *testing.T) {
 }
 
 func TestDecodeIndexRequiresTheVersionAndTheMember(t *testing.T) {
-	var entries map[string]*Entry
+	var entries map[string]*recipe.Entry
 	if err := DecodeIndex([]byte(`{"schema_version":1,"recipes":{"a/b":{"path":"recipes/a/b"}}}`), "recipes", &entries); err != nil || entries["a/b"] == nil {
 		t.Fatalf("entries = %v, err = %v", entries, err)
 	}
@@ -497,36 +532,4 @@ func readFile(t *testing.T, path string) []byte {
 		t.Fatal(err)
 	}
 	return data
-}
-
-// The index stores type only for a #TYPE: that changes what DeriveType gives, and reading it back gives the recipe's type either way.
-func TestIndexStoresOnlyAnUnexpectedType(t *testing.T) {
-	for _, tc := range []struct {
-		path, text string
-		stored     bool
-		want       artifact.Type
-	}{
-		{"recipes/tool/1.0", "echo\n", false, artifact.TypeApp},
-		{"recipes/tool/1.0", "#TYPE: app\necho\n", false, artifact.TypeApp},
-		{"recipes/tool/1.0", "#TYPE: data\necho\n", true, artifact.TypeData},
-		{"recipes/grch38/genome/x", "echo\n", false, artifact.TypeData},
-		{"recipes/ubuntu24/base.def", "Bootstrap: docker\n", false, artifact.TypeOS},
-	} {
-		rec := parse(t, tc.path, tc.text)
-		data, err := json.Marshal(rec.Entry)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if stored := bytes.Contains(data, []byte(`"type"`)); stored != tc.stored {
-			t.Errorf("%s %q: index %s, want type stored = %v", tc.path, tc.text, data, tc.stored)
-		}
-		var read Entry
-		if err := json.Unmarshal(data, &read); err != nil {
-			t.Fatal(err)
-		}
-		read.fromIndex(rec.Name)
-		if read.Type != tc.want || read.Type != rec.Type {
-			t.Errorf("%s %q: read back %s, recipe %s, want %s", tc.path, tc.text, read.Type, rec.Type, tc.want)
-		}
-	}
 }

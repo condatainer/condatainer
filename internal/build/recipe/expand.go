@@ -1,4 +1,4 @@
-package catalog
+package recipe
 
 import (
 	"fmt"
@@ -13,7 +13,7 @@ import (
 //   - The variant is recorded as its selected values in PH.
 func Expand(r *Recipe, vars map[string]string) (*Recipe, error) {
 	if !r.IsTemplate {
-		return nil, fmt.Errorf("catalog: %s is not a template", r.Name)
+		return nil, fmt.Errorf("%s is not a template", r.Name)
 	}
 	t := NewTemplate(r.TargetTemplate)
 	name, err := t.Fill(vars)
@@ -51,7 +51,7 @@ func Expand(r *Recipe, vars map[string]string) (*Recipe, error) {
 	// A source URL is where a template varies most: one recipe covers the whole
 	// grid and its URL carries the release, so the name is all that survives
 	// expansion unchanged.
-	out.Sources = make([]SourceURL, len(r.Sources))
+	out.Sources = make([]Source, len(r.Sources))
 	for i, src := range r.Sources {
 		src.URL, src.Prompt = ReplaceVars(src.URL, vars), ReplaceVars(src.Prompt, vars)
 		out.Sources[i] = src

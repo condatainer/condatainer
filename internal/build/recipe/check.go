@@ -1,7 +1,6 @@
-package catalog
+package recipe
 
 import (
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -9,12 +8,6 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/notation"
 )
-
-// ErrInvalidRecipe reports a recipe that does not read, or that declares something its type may not.
-var ErrInvalidRecipe = errors.New("catalog: invalid recipe")
-
-// ErrUnsupportedArch reports a recipe that does not build on this machine's architecture.
-var ErrUnsupportedArch = errors.New("catalog: recipe does not build on this architecture")
 
 // problems reports the rules the recipe breaks across its lines, after every line has read.
 //   - They are checked when the file is read, so a recipe that breaks one is skipped by a directory source and never reaches a build.

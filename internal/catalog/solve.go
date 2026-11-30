@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/artifact"
+	"github.com/condatainer/condatainer/internal/build/recipe"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
@@ -35,8 +36,8 @@ func (h Have) Newest(dep utils.Dep) string {
 // Resolved is what SolveName found for a raw name: the concrete name it
 // means, what the catalog offers for it, and what the caller already has.
 type Resolved struct {
-	Name      string // concrete module name/version the raw name means
-	Entry     *Entry // nil when no source provides Name
+	Name      string        // concrete module name/version the raw name means
+	Entry     *recipe.Entry // nil when no source provides Name
 	Source    *Source
 	Vars      map[string]string // set when Name came from a template
 	Installed string            // the version Have reported, when one satisfies the request
@@ -333,7 +334,7 @@ func haveFromReleased[V any](installed map[string]V) Have {
 // AxisDefaults is the default offered for each axis of a template a person leaves open, from the lists e serves.
 //   - An axis a #DEP: uses as a tool's version, as star_version in star/{star_version}, offers the newest installed version its list admits, else its default=, else the newest in its list.
 //   - Every other axis offers its default=, or nothing, and must be answered.
-func (e *Entry) AxisDefaults(have Have) map[string]string {
+func AxisDefaults(e *recipe.Entry, have Have) map[string]string {
 	out := map[string]string{}
 	for axis, value := range e.PHDefault {
 		out[axis] = value

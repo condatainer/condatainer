@@ -7,8 +7,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"strings"
 	"time"
+
+	"github.com/condatainer/condatainer/internal/build/recipe"
 )
 
 // maxIndexSize bounds what a fetch will read, so a wrong URL cannot pull an
@@ -107,7 +108,7 @@ func (h *httpBackend) httpClient() *http.Client {
 }
 
 // entries reads the generated index, which a source publishes compressed only.
-func (h *httpBackend) entries(ctx context.Context) (map[string]*Entry, []SkippedRecipe, error) {
+func (h *httpBackend) entries(ctx context.Context) (map[string]*recipe.Entry, []SkippedRecipe, error) {
 	gz, err := h.read(ctx, recipeIndex)
 	if err != nil {
 		return nil, nil, err
@@ -116,27 +117,14 @@ func (h *httpBackend) entries(ctx context.Context) (map[string]*Entry, []Skipped
 	if err != nil {
 		return nil, nil, fmt.Errorf("%s: %s: %w", h.src.Name, recipeIndex, err)
 	}
-	var raw map[string]*Entry
+	var raw map[string]*recipe.Entry
 	if err := DecodeIndex(data, "recipes", &raw); err != nil {
 		return nil, nil, fmt.Errorf("%s index: %w", h.src.Name, err)
 	}
 	for name, e := range raw {
-		e.fromIndex(name)
+		e.Derive(name)
 	}
 	return raw, nil, nil
-}
-
-// fromIndex fills what an index entry does not store, since it is derivable.
-//   - The name is the index key.
-//   - The type is DeriveType's, unless the entry stores a #TYPE: that differs.
-//   - It is a template when its target has a token.
-func (e *Entry) fromIndex(name string) {
-	e.Name = name
-	e.Type = e.TypeOverride
-	if e.Type == "" {
-		e.Type = DeriveType(name, e.TargetTemplate, strings.HasSuffix(e.Path, ".def"), "")
-	}
-	e.IsTemplate = isTemplateTarget(e.TargetTemplate)
 }
 
 // gunzip reads a gzip file, up to maxIndexSize.

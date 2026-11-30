@@ -9,7 +9,7 @@ import (
 
 	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
-	"github.com/condatainer/condatainer/internal/catalog"
+	"github.com/condatainer/condatainer/internal/build/recipe"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
@@ -98,18 +98,18 @@ func TestSynthesizedDefCarriesMetadata(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	recipe, err := catalog.ParseRecipe("myubuntu.def", bytes.NewReader(data))
+	rec, err := recipe.Parse("myubuntu.def", bytes.NewReader(data))
 	if err != nil {
 		t.Fatalf("synthesized def does not parse as a recipe: %v\n%s", err, data)
 	}
-	if !strings.Contains(recipe.Description, uri) {
-		t.Errorf("description = %q, want it to name %s", recipe.Description, uri)
+	if !strings.Contains(rec.Description, uri) {
+		t.Errorf("description = %q, want it to name %s", rec.Description, uri)
 	}
-	if recipe.URL != uri {
-		t.Errorf("url = %q, want %q", recipe.URL, uri)
+	if rec.URL != uri {
+		t.Errorf("url = %q, want %q", rec.URL, uri)
 	}
-	if recipe.Type != artifact.TypeOS {
-		t.Errorf("type = %q, want %q — a bare image is a root layer, not an app", recipe.Type, artifact.TypeOS)
+	if rec.Type != artifact.TypeOS {
+		t.Errorf("type = %q, want %q — a bare image is a root layer, not an app", rec.Type, artifact.TypeOS)
 	}
 
 	// The directives still have to be readable — Apptainer parses a def header

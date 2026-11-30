@@ -1,4 +1,4 @@
-package catalog
+package recipe
 
 import (
 	"fmt"
@@ -49,7 +49,7 @@ func (t *Template) Fill(vars map[string]string) (string, error) {
 		}
 		v, ok := vars[p.Text]
 		if !ok {
-			return "", fmt.Errorf("catalog: %s has no value for {%s}", t.Raw, p.Text)
+			return "", fmt.Errorf("%s has no value for {%s}", t.Raw, p.Text)
 		}
 		b.WriteString(v)
 	}
@@ -60,7 +60,7 @@ func (t *Template) Fill(vars map[string]string) (string, error) {
 // value sets rather than a wildcard: a closed set is its own pattern, and only
 // a * branch is permissive. An axis with an empty list matches nothing.
 func (t *Template) Match(name string, ph map[string][]string) (map[string]string, bool) {
-	if len(t.parts) == 0 || !strings.HasPrefix(name, t.leadingLiteral()) {
+	if len(t.parts) == 0 || !strings.HasPrefix(name, t.LeadingLiteral()) {
 		return nil, false
 	}
 	for _, key := range t.Names() {
@@ -148,9 +148,9 @@ func (t *Template) Enumerate(ph map[string][]string) []Variant {
 	return out
 }
 
-// leadingLiteral is the fixed prefix every match must start with, used to skip
+// LeadingLiteral is the fixed prefix every match must start with, used to skip
 // compiling a pattern that cannot match.
-func (t *Template) leadingLiteral() string {
+func (t *Template) LeadingLiteral() string {
 	if len(t.parts) > 0 && !t.parts[0].IsToken {
 		return t.parts[0].Text
 	}

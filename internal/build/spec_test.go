@@ -15,7 +15,7 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact/capsule"
 	"github.com/condatainer/condatainer/internal/artifact/key"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
-	"github.com/condatainer/condatainer/internal/catalog"
+	"github.com/condatainer/condatainer/internal/build/recipe"
 	"github.com/condatainer/condatainer/internal/conda"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/runtime/container"
@@ -145,16 +145,16 @@ func TestSpecMetadataCannotCarryAnswers(t *testing.T) {
 }
 
 func TestEnvFromRecipeKeepsPrefixToken(t *testing.T) {
-	recipe, err := catalog.ParseRecipe("samtools/1.23.1", strings.NewReader(
+	rec, err := recipe.Parse("samtools/1.23.1", strings.NewReader(
 		"#DESC:SAMtools\n"+
 			"#ENV: SAMTOOLS_DIR value={prefix} desc='install root'\n"+
 			"#ENV: PATH_EXTRA value={prefix}/bin\n",
 	))
 	if err != nil {
-		t.Fatalf("ParseRecipe: %v", err)
+		t.Fatalf("recipe.Parse: %v", err)
 	}
 
-	env := envFromRecipe(recipe.Env)
+	env := envFromRecipe(rec.Env)
 	if len(env) != 2 {
 		t.Fatalf("env = %+v", env)
 	}
@@ -282,8 +282,8 @@ func TestResolvedSpecDependencies(t *testing.T) {
 		setTestSource(t, writeRecipe(t, "samtools/1.23.1", "#DEP:zlib/1.3\necho build\n"))
 
 		_, err := NewBuildObject(context.Background(), "samtools/1.23.1", false, t.TempDir(), false)
-		if !errors.Is(err, catalog.ErrInvalidRecipe) {
-			t.Fatalf("err = %v, want ErrInvalidRecipe", err)
+		if !errors.Is(err, recipe.ErrInvalid) {
+			t.Fatalf("err = %v, want recipe.ErrInvalid", err)
 		}
 	})
 }
@@ -897,7 +897,7 @@ func TestArchListRefusesAnotherMachine(t *testing.T) {
 	}
 	setTestSource(t, writeRecipe(t, "picard/3.1", "#DESC:compiled\n#SOURCE: bin arch="+other+" url=https://example.invalid/bin\necho build\n"))
 	_, err := NewBuildObject(context.Background(), "picard/3.1", false, t.TempDir(), false)
-	if !errors.Is(err, catalog.ErrUnsupportedArch) {
+	if !errors.Is(err, recipe.ErrUnsupportedArch) {
 		t.Fatalf("err = %v, want ErrUnsupportedArch", err)
 	}
 }

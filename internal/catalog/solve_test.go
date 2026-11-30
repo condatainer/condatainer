@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/condatainer/condatainer/internal/build/recipe"
 )
 
 // solveSource writes a distro-qualified template (two versions) and a bare
@@ -349,7 +351,7 @@ func TestSolveInstalledCompletesOnlyToANumberedVersion(t *testing.T) {
 
 // A tool's version offers the newest installed in its list, else default=, else the newest listed; any other axis offers only default=.
 func TestAxisDefaults(t *testing.T) {
-	entry := &Entry{
+	entry := &recipe.Entry{
 		Deps: []string{"star/{star_version}", "grch38/gtf/gencode/{gencode_version}"},
 		PH: map[string][]string{
 			"star_version":    {"2.7.9a", "2.7.11b", "2.7.10a"},
@@ -378,7 +380,7 @@ func TestAxisDefaults(t *testing.T) {
 		{"other axes offer default= only", nil, map[string]string{"read_length": "151"}, map[string]string{"star_version": "2.7.11b", "read_length": "151"}},
 	} {
 		entry.PHDefault = tc.defaults
-		if got := entry.AxisDefaults(tc.have); !maps.Equal(got, tc.want) {
+		if got := AxisDefaults(entry, tc.have); !maps.Equal(got, tc.want) {
 			t.Errorf("%s: AxisDefaults = %v, want %v", tc.name, got, tc.want)
 		}
 	}

@@ -8,7 +8,7 @@ import (
 
 	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
-	"github.com/condatainer/condatainer/internal/catalog"
+	"github.com/condatainer/condatainer/internal/build/recipe"
 	"github.com/condatainer/condatainer/internal/conda"
 )
 
@@ -292,12 +292,12 @@ func recipeArtifact(m meta.Manifest, sources Sources) (Artifact, error) {
 	if !ok {
 		return Artifact{}, fmt.Errorf("missing %s", meta.RecipeFileName)
 	}
-	recipe, err := catalog.ParseRecipe(meta.RecipeFileName, bytes.NewReader(recipeData))
+	rec, err := recipe.Parse(meta.RecipeFileName, bytes.NewReader(recipeData))
 	if err != nil {
 		return Artifact{}, fmt.Errorf("cannot parse %s: %w", meta.RecipeFileName, err)
 	}
 	if len(m.Source.Placeholders) > 0 {
-		recipe, err = catalog.Expand(recipe, m.Source.Placeholders)
+		rec, err = recipe.Expand(rec, m.Source.Placeholders)
 		if err != nil {
 			return Artifact{}, fmt.Errorf("cannot apply recorded placeholders: %w", err)
 		}
@@ -311,7 +311,7 @@ func recipeArtifact(m meta.Manifest, sources Sources) (Artifact, error) {
 		From:         upstreamDigest(m),
 		Fetched:      m.Source.Fetched,
 	}
-	for _, env := range recipe.Env {
+	for _, env := range rec.Env {
 		artifact.Env = append(artifact.Env, meta.EnvVar{
 			Key: env.Key, Value: env.Value(nil), Note: env.Note,
 		})

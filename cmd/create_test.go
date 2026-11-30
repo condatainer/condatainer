@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/condatainer/condatainer/internal/build"
+	"github.com/condatainer/condatainer/internal/build/recipe"
 	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/settings"
@@ -346,7 +347,7 @@ func TestResolveTemplateWithYesTakesTheDefaults(t *testing.T) {
 	utils.YesMode = true
 	t.Cleanup(func() { utils.YesMode = old })
 
-	entry := &catalog.Entry{
+	entry := &recipe.Entry{
 		Name:           "grch38/star-gencode",
 		TargetTemplate: "grch38/star/{star_version}/gencode-{read_length}",
 		PH:             map[string][]string{"star_version": {"2.7.11b", "2.7.11a"}, "read_length": {"100", "150"}},

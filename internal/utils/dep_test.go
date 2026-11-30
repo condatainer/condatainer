@@ -228,7 +228,7 @@ func TestScriptDependenciesReadsTheHeaderOnly(t *testing.T) {
 // A running script mounts what it names and records nothing, so an overlay path
 // or an external .sqf is a legitimate declaration there. Only a build's #DEP:
 // becomes an edge that has to mean the same thing on another machine, and that
-// rule lives in catalog.ValidateDeps — never here.
+// rule is the build's, never this reader's.
 func TestScriptDependenciesKeepsPathDeclarations(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "run.sh")
 	content := "#!/bin/bash\n#DEP: samtools/1.21\n#DEP: env.img\n#DEP: env.ext3\n" +

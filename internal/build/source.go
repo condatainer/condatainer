@@ -18,7 +18,7 @@ import (
 	"time"
 
 	"github.com/condatainer/condatainer/internal/artifact/meta"
-	"github.com/condatainer/condatainer/internal/catalog"
+	"github.com/condatainer/condatainer/internal/build/recipe"
 	"github.com/condatainer/condatainer/internal/logging"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/condatainer/condatainer/internal/utils/units"
@@ -48,22 +48,22 @@ var errSourceStalled = errors.New("no data received")
 // declaredSources reads the #SOURCE: lines this build will fetch, with template placeholders already substituted.
 //   - Parsed from the embedded recipe rather than carried from resolution, for the reason recipeKeyArtifact exists: one spelling of the build's inputs.
 //   - A second copy is a second answer waiting to disagree.
-func (b *BuildObject) declaredSources() ([]catalog.SourceURL, error) {
+func (b *BuildObject) declaredSources() ([]recipe.Source, error) {
 	file, ok := b.spec.Source.RecipeFile()
 	if !ok || b.spec.Source.Script == nil {
 		return nil, nil
 	}
-	recipe, err := catalog.ParseRecipe(meta.RecipeFileName, bytes.NewReader(file.Data))
+	rec, err := recipe.Parse(meta.RecipeFileName, bytes.NewReader(file.Data))
 	if err != nil {
 		return nil, fmt.Errorf("cannot read the recipe's sources: %w", err)
 	}
 	if len(b.spec.Source.Placeholders) > 0 {
-		recipe, err = catalog.Expand(recipe, b.spec.Source.Placeholders)
+		rec, err = recipe.Expand(rec, b.spec.Source.Placeholders)
 		if err != nil {
 			return nil, fmt.Errorf("cannot apply placeholders to the recipe's sources: %w", err)
 		}
 	}
-	return recipe.SourcesFor(runtime.GOARCH)
+	return rec.SourcesFor(runtime.GOARCH)
 }
 
 // fetchDeclaredSources downloads what the recipe declared and records the digests on
@@ -94,8 +94,8 @@ func (b *BuildObject) fetchDeclaredSources(ctx context.Context) error {
 //   - An answer is an http or https link, or the path of a file that exists, made absolute.
 //   - Anything else is refused, and the refusal does not echo it: an answered link is a per-user secret.
 //   - --yes supplies empty answers, which is this refusal rather than a fetch of "".
-func resolveAsked(sources []catalog.SourceURL, answers []string) ([]catalog.SourceURL, error) {
-	out := make([]catalog.SourceURL, len(sources))
+func resolveAsked(sources []recipe.Source, answers []string) ([]recipe.Source, error) {
+	out := make([]recipe.Source, len(sources))
 	next := 0
 	for i, src := range sources {
 		out[i] = src
@@ -179,7 +179,7 @@ func (b *BuildObject) sourceDir() string { return filepath.Join(b.ws.Root, "sour
 // fetchSources downloads every declared source into dir and returns what arrived, in declaration order.
 //   - Sources are fetched one at a time.
 //   - There are rarely more than three, and concurrent transfers would put several progress readers on one terminal line.
-func fetchSources(ctx context.Context, sources []catalog.SourceURL, dir string) ([]meta.SourceFile, error) {
+func fetchSources(ctx context.Context, sources []recipe.Source, dir string) ([]meta.SourceFile, error) {
 	if len(sources) == 0 {
 		return nil, nil
 	}
@@ -200,7 +200,7 @@ func fetchSources(ctx context.Context, sources []catalog.SourceURL, dir string) 
 
 // fetchSource downloads one source to destPath, or copies it when an answer named a local file, and returns the SHA-256 of what arrived.
 //   - A local file is copied, not linked, so the build reads the bytes the digest was taken of.
-func fetchSource(ctx context.Context, src catalog.SourceURL, destPath string) (string, error) {
+func fetchSource(ctx context.Context, src recipe.Source, destPath string) (string, error) {
 	if filepath.IsAbs(src.URL) {
 		logging.FromContext(ctx).Info(fmt.Sprintf("Copying source %s from %s", src.Name, src.URL), "kind", "note")
 		sum, err := copyHashed(ctx, src.URL, destPath, src.Name)

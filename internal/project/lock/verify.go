@@ -13,7 +13,7 @@ import (
 
 	"github.com/condatainer/condatainer/internal/artifact/capsule"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
-	"github.com/condatainer/condatainer/internal/catalog"
+	"github.com/condatainer/condatainer/internal/build/recipe"
 )
 
 // MaxSourceBytes bounds any file read out of a lock. A vendored source is a
@@ -32,7 +32,7 @@ type Entry struct {
 	Equiv    meta.KeyRef
 	// Archs are the architectures the vendored recipe's #SOURCE: lines build for,
 	// empty for an entry with no recipe or one with no source.
-	Archs []catalog.Arch
+	Archs []recipe.Arch
 }
 
 // Verified is a checkout's artifact closure, keyed by relative artifact path.
@@ -244,7 +244,7 @@ func (v *Verified) Select(l *Lock, arch string) Selection {
 }
 
 // recipeArchs reports the architectures of a pin's vendored recipe, and whether it has any.
-func (v *Verified) recipeArchs(pin PinEntry) ([]catalog.Arch, bool) {
+func (v *Verified) recipeArchs(pin PinEntry) ([]recipe.Arch, bool) {
 	for _, artifact := range pin.Paths() {
 		if entry, ok := v.Entries[artifact]; ok && len(entry.Archs) > 0 {
 			return entry.Archs, true
@@ -256,10 +256,10 @@ func (v *Verified) recipeArchs(pin PinEntry) ([]catalog.Arch, bool) {
 // excludes reports that the pin's recipe lists architectures and not arch.
 func (v *Verified) excludes(pin PinEntry, arch string) bool {
 	allowed, listed := v.recipeArchs(pin)
-	return listed && !slices.Contains(allowed, catalog.Arch(arch))
+	return listed && !slices.Contains(allowed, recipe.Arch(arch))
 }
 
-func joinArchs(archs []catalog.Arch) string {
+func joinArchs(archs []recipe.Arch) string {
 	out := make([]string, len(archs))
 	for i, arch := range archs {
 		out[i] = string(arch)
@@ -345,16 +345,16 @@ func readEntry(lockDir, relative string) (*Entry, []Problem) {
 }
 
 // recipeArchs returns the architectures the vendored recipe builds for, if the entry has a recipe.
-func recipeArchs(sources map[string][]byte) []catalog.Arch {
+func recipeArchs(sources map[string][]byte) []recipe.Arch {
 	text, ok := sources[meta.RecipeFileName]
 	if !ok {
 		return nil
 	}
-	recipe, err := catalog.ParseRecipe(meta.RecipeFileName, bytes.NewReader(text))
+	rec, err := recipe.Parse(meta.RecipeFileName, bytes.NewReader(text))
 	if err != nil {
 		return nil
 	}
-	return recipe.Arch
+	return rec.Arch
 }
 
 // Sources reads one verified entry's vendored build inputs, keyed as

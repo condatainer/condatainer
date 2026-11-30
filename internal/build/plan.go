@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/artifact"
+	"github.com/condatainer/condatainer/internal/build/recipe"
 	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/conda"
 	"github.com/condatainer/condatainer/internal/utils"
@@ -16,7 +17,7 @@ import (
 // depNode is one module in a dependency plan.
 type depNode struct {
 	Dep    utils.Dep
-	Entry  *catalog.Entry // nil when no source provides it
+	Entry  *recipe.Entry // nil when no source provides it
 	Source *catalog.Source
 	Vars   map[string]string // set when the name came from a template
 
@@ -108,7 +109,7 @@ type resolver struct {
 // substituted before it has a name at all. parent is the name that depended on
 // this one, empty for a root.
 func (r *resolver) visit(ctx context.Context, dep utils.Dep, vars map[string]string, parent string) error {
-	name := catalog.ReplaceVars(dep.String(), vars)
+	name := recipe.ReplaceVars(dep.String(), vars)
 	dep, err := utils.ParseDep(name)
 	if err != nil {
 		return err

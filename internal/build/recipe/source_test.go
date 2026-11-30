@@ -1,4 +1,4 @@
-package catalog
+package recipe
 
 import (
 	"errors"
@@ -17,11 +17,11 @@ func TestReadSource(t *testing.T) {
 		"echo build",
 	}, "\n"))
 
-	want := []SourceURL{
+	want := []Source{
 		{Name: "gtf", Arch: Arches{ArchNoarch}, URL: "https://example.invalid/a.gtf.gz?x=1", Line: 1},
 		{Name: "crx", Arch: Arches{ArchAMD64, ArchARM64}, Prompt: "10x links expire after one day. Paste the link", Line: 2},
 	}
-	if !slices.EqualFunc(rec.Sources, want, func(a, b SourceURL) bool {
+	if !slices.EqualFunc(rec.Sources, want, func(a, b Source) bool {
 		return a.Name == b.Name && slices.Equal(a.Arch, b.Arch) && a.URL == b.URL && a.Prompt == b.Prompt && a.Line == b.Line
 	}) {
 		t.Errorf("Sources = %+v, want %+v", rec.Sources, want)
@@ -49,9 +49,9 @@ func TestReadSourceRefuses(t *testing.T) {
 		"#SOURCE: gtf arch=noarch url=example.org/a.gtf":                                "not an http or https link",
 		"#SOURCE: gtf arch=noarch url=https:///a.gtf":                                   "not an http or https link",
 	} {
-		_, err := ParseRecipe("recipes/tool/1", strings.NewReader(line+"\necho build\n"))
-		if !errors.Is(err, ErrInvalidRecipe) || !strings.Contains(err.Error(), want) {
-			t.Errorf("%q: err = %v, want ErrInvalidRecipe containing %q", line, err, want)
+		_, err := Parse("recipes/tool/1", strings.NewReader(line+"\necho build\n"))
+		if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: err = %v, want ErrInvalid containing %q", line, err, want)
 		}
 	}
 }
@@ -150,9 +150,9 @@ func TestDefinitionRefusesSourceAndTest(t *testing.T) {
 		{"test", "#TEST: true", "#TEST"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := ParseRecipe("recipes/ubuntu24/thing.def",
+			_, err := Parse("recipes/ubuntu24/thing.def",
 				strings.NewReader(tc.header+"\nBootstrap: docker\nFrom: ubuntu:24.04\n"))
-			if !errors.Is(err, ErrInvalidRecipe) || !strings.Contains(err.Error(), tc.key+":") ||
+			if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), tc.key+":") ||
 				!strings.Contains(err.Error(), "definition") {
 				t.Errorf("err = %v, want a refusal naming %s on a definition", err, tc.key)
 			}

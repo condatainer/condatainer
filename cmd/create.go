@@ -11,6 +11,7 @@ import (
 
 	"github.com/chzyer/readline"
 	"github.com/condatainer/condatainer/internal/build"
+	"github.com/condatainer/condatainer/internal/build/recipe"
 	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/conda"
 	"github.com/condatainer/condatainer/internal/config"
@@ -418,7 +419,7 @@ func readLineWithCompletion(ctx context.Context, prompt string, completions []st
 // resolveTemplateInteractively prompts for each placeholder of a template and returns the concrete name its #TARGET: makes.
 //   - The default offered is catalog.AxisDefaults: a tool's version offers the newest installed, else default=, else the newest listed. Any other axis offers default=, and without one must be answered.
 //   - With --yes, each default is taken without asking, and an axis without one is refused.
-func resolveTemplateInteractively(ctx context.Context, info *catalog.Entry) (string, error) {
+func resolveTemplateInteractively(ctx context.Context, info *recipe.Entry) (string, error) {
 	utils.PrintMessage("Placeholder template: %s", info.Name)
 	if info.Description != "" {
 		utils.PrintMessage("%s", info.Description)
@@ -426,10 +427,10 @@ func resolveTemplateInteractively(ctx context.Context, info *catalog.Entry) (str
 	if info.TargetTemplate != "" {
 		fmt.Fprintf(os.Stdout, "Target: %s\n", info.TargetTemplate)
 	}
-	tmpl := catalog.NewTemplate(info.TargetTemplate)
+	tmpl := recipe.NewTemplate(info.TargetTemplate)
 	names := tmpl.Names()
 	chosenVars := make(map[string]string, len(names))
-	defaults := info.AxisDefaults(build.InstalledVersions(nil))
+	defaults := catalog.AxisDefaults(info, build.InstalledVersions(nil))
 
 	for _, key := range names {
 		vals, ok := info.PH[key]

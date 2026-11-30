@@ -9,7 +9,7 @@ import (
 	"slices"
 
 	"github.com/condatainer/condatainer/internal/artifact/meta"
-	"github.com/condatainer/condatainer/internal/catalog"
+	"github.com/condatainer/condatainer/internal/build/recipe"
 	"github.com/condatainer/condatainer/internal/conda"
 	"github.com/condatainer/condatainer/internal/scheduler"
 	"github.com/condatainer/condatainer/internal/utils"
@@ -170,13 +170,13 @@ func (b *BuildObject) lockRecipeSource(manifest meta.Manifest, sources map[strin
 	if !ok {
 		return fmt.Errorf("%w: %s vendors no %s", ErrLockedInvalid, manifest.Name, meta.RecipeFileName)
 	}
-	recipe, err := catalog.ParseRecipe(meta.RecipeFileName, bytes.NewReader(text))
+	rec, err := recipe.Parse(meta.RecipeFileName, bytes.NewReader(text))
 	if err != nil {
 		return fmt.Errorf("%w: cannot parse the vendored recipe for %s: %v", ErrLockedInvalid, manifest.Name, err)
 	}
-	runnable := recipe
-	if recipe.IsTemplate {
-		if runnable, err = catalog.Expand(recipe, manifest.Source.Placeholders); err != nil {
+	runnable := rec
+	if rec.IsTemplate {
+		if runnable, err = recipe.Expand(rec, manifest.Source.Placeholders); err != nil {
 			return fmt.Errorf("%w: cannot expand the vendored recipe for %s: %v", ErrLockedInvalid, manifest.Name, err)
 		}
 	}
@@ -186,7 +186,7 @@ func (b *BuildObject) lockRecipeSource(manifest meta.Manifest, sources map[strin
 	}
 
 	isDef := manifest.BuildType == BuildTypeDef
-	file := SourceFile{Name: meta.RecipeFileName, Data: recipe.Text}
+	file := SourceFile{Name: meta.RecipeFileName, Data: rec.Text}
 	source := SourceSpec{Script: &ScriptSource{File: file, Prompts: runnable.Prompts(meta.NativeArch())}}
 	if isDef {
 		source = SourceSpec{Definition: &DefinitionSource{File: file, From: manifest.Build.From}}

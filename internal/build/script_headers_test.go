@@ -36,7 +36,7 @@ func TestGetTypeFromScript(t *testing.T) {
 			wantErr: true,
 		},
 		// Aliases are gone: #TYPE: has to mean the same thing here as it does to
-		// catalog.DeriveType, which only ever accepted app and data.
+		// recipe.DeriveType, which only ever accepted app and data.
 		{
 			name:    "RejectsFormerRefAlias",
 			content: "#!/bin/bash\n#TYPE:ref\n",

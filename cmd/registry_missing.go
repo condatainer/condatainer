@@ -17,6 +17,7 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/build"
+	"github.com/condatainer/condatainer/internal/build/recipe"
 	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/logging"
@@ -244,7 +245,7 @@ func listRecipes(ctx context.Context, cat catalog.Catalog, kinds []artifact.Type
 					list(key)
 					continue
 				}
-				for _, v := range catalog.NewTemplate(e.TargetTemplate).Enumerate(e.PH) {
+				for _, v := range recipe.NewTemplate(e.TargetTemplate).Enumerate(e.PH) {
 					list(v.Name)
 				}
 			}
@@ -338,7 +339,7 @@ func checkName(ctx context.Context, raw string, archs []string, dir string) ([]r
 	found := false
 	for _, arch := range archs {
 		step, err := planCopy(build.TagOnly(build.PlanOnly(build.ForArch(ctx, arch))), name, dir)
-		if errors.Is(err, catalog.ErrUnsupportedArch) {
+		if errors.Is(err, recipe.ErrUnsupportedArch) {
 			continue
 		}
 		if registryStopped(err) {
@@ -379,7 +380,7 @@ func recipeKnown(ctx context.Context, name string) (bool, error) {
 		return false, err
 	}
 	m, found, err := cat.Lookup(ctx, name)
-	if errors.Is(err, catalog.ErrUnsupportedArch) {
+	if errors.Is(err, recipe.ErrUnsupportedArch) {
 		return true, nil
 	}
 	if err != nil || !found {

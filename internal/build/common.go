@@ -239,6 +239,12 @@ func isCancelledByUser(err error) bool {
 	return false
 }
 
+// exitedWith reports whether err is a process that exited with code.
+func exitedWith(err error, code int) bool {
+	var exitErr *exec.ExitError
+	return errors.As(err, &exitErr) && exitErr.ExitCode() == code
+}
+
 // hostname returns this host's full name, which is what a build lock records.
 func hostname() string {
 	return producer.Hostname()

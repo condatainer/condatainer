@@ -110,7 +110,7 @@ func TestDependencyKeysKeepsAnUnreadablePathIntact(t *testing.T) {
 // A name dependency is still normalized: a constraint is a build-time request,
 // never part of the edge an artifact records.
 func TestDependencyKeysNormalizesANameDependency(t *testing.T) {
-	b := &BuildObject{spec: Spec{Dependencies: []string{"samtools/1.21>=1.19"}}}
+	b := &BuildObject{spec: Spec{Dependencies: []string{"samtools/1.21 min=1.19"}}}
 	deps := b.dependencyKeys(context.Background())
 
 	if len(deps) != 1 {
@@ -144,7 +144,7 @@ func TestDependencyKeysRecordsTheVersionAConstraintResolvesTo(t *testing.T) {
 	InvalidateInstalledOverlays()
 	t.Cleanup(func() { config.InitDataPaths(); InvalidateInstalledOverlays() })
 
-	b := &BuildObject{spec: Spec{Dependencies: []string{"samtools/1.24>=1.10"}}}
+	b := &BuildObject{spec: Spec{Dependencies: []string{"samtools/1.24 min=1.10"}}}
 	deps := b.dependencyKeys(context.Background())
 
 	if len(deps) != 1 {

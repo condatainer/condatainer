@@ -38,7 +38,7 @@ func TestCheckAndInstallNamedOverlaysReusesInstalled(t *testing.T) {
 		}
 	}
 	write("recipes/ubuntu24/rstudio-server.def",
-		"#DESC:RStudio Server {version}\n#TARGET:ubuntu24/rstudio-server/{version}\n#PH:version:2025.05.0-160,2026.09.0-174\n")
+		"#DESC:RStudio Server {version}\n#TARGET:ubuntu24/rstudio-server/{version}\n#PH: version values=2025.05.0-160,2026.09.0-174\n")
 
 	imagesDir := t.TempDir()
 	installedName := "ubuntu24--rstudio-server--2026.09.0-174.sqf"

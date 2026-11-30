@@ -158,7 +158,7 @@ func read(t *testing.T, b build) Artifact {
 	return a
 }
 
-const starRecipe = "#TARGET:grch38/star/2.7.11b/gencode{gencode_version}\n#PH:gencode_version:47,49\n#ENV:STAR_INDEX={prefix}/index  ## for --genomeDir\n#DESC:index\nSTAR --runMode genomeGenerate\n"
+const starRecipe = "#TARGET:grch38/star/2.7.11b/gencode{gencode_version}\n#PH: gencode_version values=47,49\n#ENV: STAR_INDEX value={prefix}/index desc='for --genomeDir'\n#DESC:index\nSTAR --runMode genomeGenerate\n"
 
 // depKey is a dependency's complete key. Comparison holds an edge to both
 // halves, so a fixture that supplied only a digest would not exercise it.

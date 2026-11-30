@@ -93,14 +93,14 @@ func TestFindPrebuiltTagOnlyReportsARefusal(t *testing.T) {
 	}
 }
 
-// The resolver checks a recipe's #ARCH: against the planned architecture.
+// The resolver checks the architectures a recipe's #SOURCE: lines build for against the planned architecture.
 func TestResolveChecksThePlannedArchitecture(t *testing.T) {
 	root := t.TempDir()
 	p := filepath.Join(root, "recipes", "tool", "1.0")
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(p, []byte("#DESC:tool\n#ARCH:"+otherArch()+"\n"), 0o644); err != nil {
+	if err := os.WriteFile(p, []byte("#DESC:tool\n#SOURCE: bin arch="+otherArch()+" url=https://example.invalid/bin\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	cat, err := catalog.Open(t.Context(), []catalog.Spec{{Name: "local", Base: root}}, catalog.Cache{})

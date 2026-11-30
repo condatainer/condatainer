@@ -1,9 +1,12 @@
 package catalog
 
 import (
+	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -38,20 +41,38 @@ func fakeSource(t *testing.T) string {
 	write("recipes/cellranger/9.0.1", "#DESC:cellranger\n#URL:https://example.invalid\n")
 	write("recipes/ubuntu24/base.def", "#DESC:base\n\nBootstrap: docker\n")
 	write("recipes/grch38/star-gencode", starRecipe)
+	write("recipes/tool-template", perArchTemplate)
 	write("recipes/README.md", "not a recipe")
 
-	// The index an HTTP backend reads, built from the same files.
+	// The index an HTTP backend reads, built from the same files as written, not as one machine sees them.
 	cat, err := Open(t.Context(), []Spec{{Name: "local", Base: root}}, Cache{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	entries := cat.Entries(t.Context())
+	entries, _, err := cat[0].b.entries(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
 	data, err := json.Marshal(map[string]any{"schema_version": IndexSchemaVersion, "recipes": entries})
 	if err != nil {
 		t.Fatal(err)
 	}
-	write("index/recipes.json", string(data))
+	write(recipeIndex, string(gzipped(t, data)))
 	return root
+}
+
+// gzipped compresses data as a source publishes its index.
+func gzipped(t *testing.T, data []byte) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := gzip.NewWriter(&buf)
+	if _, err := zw.Write(data); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
 }
 
 func TestOpenDirSource(t *testing.T) {
@@ -75,7 +96,7 @@ func TestOpenDirSource(t *testing.T) {
 	}
 
 	entries := cat.Entries(t.Context())
-	want := []string{"cellranger/9.0.1", "grch38/star-gencode", "ubuntu24/base"}
+	want := []string{"cellranger/9.0.1", "grch38/star-gencode", "tool-template", "ubuntu24/base"}
 	if got := slices.Sorted(maps.Keys(entries)); !slices.Equal(got, want) {
 		t.Errorf("entries = %v, want %v (README.md skipped)", got, want)
 	}
@@ -264,12 +285,25 @@ func TestBackendsAgree(t *testing.T) {
 		}
 		if l.Type != r.Type || l.Path != r.Path || l.Description != r.Description || l.URL != r.URL ||
 			l.IsTemplate != r.IsTemplate || l.TargetTemplate != r.TargetTemplate ||
-			!slices.Equal(l.Deps, r.Deps) {
+			!slices.Equal(l.Deps, r.Deps) || !slices.Equal(l.EnvNames, r.EnvNames) {
 			t.Errorf("%s:\n walk  %+v\n index %+v", name, l, r)
 		}
 		for k, v := range l.PH {
 			if !slices.Equal(r.PH[k], v) {
 				t.Errorf("%s: ph[%s] walk=%v index=%v", name, k, v, r.PH[k])
+			}
+		}
+		if !maps.Equal(l.PHDefault, r.PHDefault) {
+			t.Errorf("%s: ph defaults walk=%v index=%v", name, l.PHDefault, r.PHDefault)
+		}
+		if len(l.Axes) != len(r.Axes) {
+			t.Errorf("%s: axes walk=%v index=%v", name, l.Axes, r.Axes)
+		}
+		for k, lines := range l.Axes {
+			if !slices.EqualFunc(lines, r.Axes[k], func(a, b AxisLine) bool {
+				return slices.Equal(a.Arch, b.Arch) && slices.Equal(a.Values, b.Values) && a.Default == b.Default
+			}) {
+				t.Errorf("%s: axis %s walk=%+v index=%+v", name, k, lines, r.Axes[k])
 			}
 		}
 	}
@@ -426,5 +460,73 @@ func TestParseDescriptorIgnoresAnAddedKey(t *testing.T) {
 	desc, err := parseDescriptor([]byte(`{"schema_version":1,"mirrors":["https://m.example"],"oci":{"registry":"ghcr.io/lab/cnt","note":"x"}}`))
 	if err != nil || desc.OCI.Registry != "ghcr.io/lab/cnt" {
 		t.Fatalf("descriptor = %+v, err = %v; a key this build does not know must not matter", desc, err)
+	}
+}
+
+// The index stores no is_template, since a target with a token makes a template, and it carries the names #ENV: exports.
+func TestIndexDerivesTemplatesAndCarriesEnvNames(t *testing.T) {
+	root := fakeSource(t)
+	zr, err := gzip.NewReader(bytes.NewReader(readFile(t, filepath.Join(root, filepath.FromSlash(recipeIndex)))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := io.ReadAll(zr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(doc, []byte("is_template")) {
+		t.Error("the index stores is_template")
+	}
+
+	srv := httptest.NewServer(http.FileServer(http.Dir(root)))
+	defer srv.Close()
+	remote, err := Open(t.Context(), []Spec{{Name: "remote", Base: srv.URL}}, Cache{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	star := remote.Entries(t.Context())["grch38/star-gencode"]
+	if star == nil || !star.IsTemplate || !slices.Equal(star.EnvNames, []string{"STAR_INDEX"}) {
+		t.Errorf("star = %+v, want a template exporting STAR_INDEX", star)
+	}
+}
+
+func readFile(t *testing.T, path string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+// The index stores type only for a #TYPE: that changes what DeriveType gives, and reading it back gives the recipe's type either way.
+func TestIndexStoresOnlyAnUnexpectedType(t *testing.T) {
+	for _, tc := range []struct {
+		path, text string
+		stored     bool
+		want       artifact.Type
+	}{
+		{"recipes/tool/1.0", "echo\n", false, artifact.TypeApp},
+		{"recipes/tool/1.0", "#TYPE: app\necho\n", false, artifact.TypeApp},
+		{"recipes/tool/1.0", "#TYPE: data\necho\n", true, artifact.TypeData},
+		{"recipes/grch38/genome/x", "echo\n", false, artifact.TypeData},
+		{"recipes/ubuntu24/base.def", "Bootstrap: docker\n", false, artifact.TypeOS},
+	} {
+		rec := parse(t, tc.path, tc.text)
+		data, err := json.Marshal(rec.Entry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stored := bytes.Contains(data, []byte(`"type"`)); stored != tc.stored {
+			t.Errorf("%s %q: index %s, want type stored = %v", tc.path, tc.text, data, tc.stored)
+		}
+		var read Entry
+		if err := json.Unmarshal(data, &read); err != nil {
+			t.Fatal(err)
+		}
+		read.fromIndex(rec.Name)
+		if read.Type != tc.want || read.Type != rec.Type {
+			t.Errorf("%s %q: read back %s, recipe %s, want %s", tc.path, tc.text, read.Type, rec.Type, tc.want)
+		}
 	}
 }

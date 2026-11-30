@@ -92,7 +92,7 @@ type Step struct {
 	Remotes []lock.Remote
 	// DependsOn are the artifacts that must exist first, sorted.
 	DependsOn []string
-	// RequiresInput reports that a rebuild would prompt, for #SOURCE: ask: answers.
+	// RequiresInput reports that a rebuild would prompt, for asked #SOURCE: answers.
 	RequiresInput bool
 	// Arch is the artifact's recorded architecture, or "noarch".
 	Arch string
@@ -177,7 +177,7 @@ type Options struct {
 	// and leaves every other artifact to whoever asked for that one.
 	Only string
 	// Answers are the answers to a recipe's prompts per artifact path, one per
-	// #SOURCE: ask: in declaration order.
+	// asked #SOURCE: in declaration order.
 	// Supplied per invocation because they are never recorded, and their
 	// presence is what makes an interactive rebuild plannable at all.
 	Answers map[string][]string
@@ -531,7 +531,7 @@ func (p *Plan) classify(step Step, keys meta.Keys, hostArch string, opts Options
 		step.Action = ActionBuild
 		if step.RequiresInput && len(opts.Answers[step.Artifact]) == 0 {
 			problems = append(problems, fmt.Sprintf(
-				"%s must be rebuilt and its recipe asks for input (a #SOURCE: ask:), which needs a terminal", step.Name))
+				"%s must be rebuilt and its recipe asks for input (an asked #SOURCE:), which needs a terminal", step.Name))
 		}
 	}
 	return step, problems

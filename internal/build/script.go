@@ -2,6 +2,7 @@ package build
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/artifact"
+	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/conda"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/libexec"
@@ -195,19 +197,28 @@ func (b *BuildObject) buildDependencies(ctx context.Context, buildDeps bool) err
 		return fmt.Errorf("no writable images directory found: %w", err)
 	}
 
+	// Each is resolved to one release as the plan resolves a #DEP:, and built under that name.
+	cat, err := config.OpenCatalog(ctx)
+	if err != nil {
+		return err
+	}
+	r := newResolver(cat, InstalledVersions(nil))
 	for _, dep := range missingDeps {
-		// Strip any version constraint (e.g. "samtools/1.21>=1.16" → "samtools/1.21")
-		// before passing to NewBuildObject, which expects a plain name/version.
-		preferredNV := dep
-		if parsed, err := utils.ParseDep(dep); err == nil {
-			preferredNV = parsed.NameVersion()
-		}
-		depObj, err := NewBuildObject(ctx, preferredNV, false, writableImagesDir, false)
+		parsed, err := utils.ParseDep(dep)
 		if err != nil {
-			return fmt.Errorf("failed to create build object for dependency %s: %w", preferredNV, err)
+			return err
+		}
+		node, err := r.resolveOne(ctx, parsed, false)
+		if err != nil {
+			return fmt.Errorf("failed to resolve dependency %s: %w", dep, err)
+		}
+		release := node.Name()
+		depObj, err := NewBuildObject(ctx, release, false, writableImagesDir, false)
+		if err != nil {
+			return fmt.Errorf("failed to create build object for dependency %s: %w", release, err)
 		}
 		if err := depObj.Build(ctx, false); err != nil {
-			return fmt.Errorf("failed to build dependency %s: %w", preferredNV, err)
+			return fmt.Errorf("failed to build dependency %s: %w", release, err)
 		}
 	}
 
@@ -234,6 +245,50 @@ func toolchainPathLine(bin string) string {
 		return ""
 	}
 	return `export PATH="$PATH":` + shellQuote(bin)
+}
+
+// ErrTestFailed reports a #TEST: command that exited non-zero, so the build produced no overlay.
+var ErrTestFailed = errors.New("a #TEST: command failed")
+
+// testFailedExit is the exit status the container script gives a failed test, so it is told apart from a failed build script.
+const testFailedExit = 86
+
+// testScript runs each #TEST: command after the build script, stopping at the first that exits non-zero.
+//   - A test sees the overlay as it will be loaded: an app's bin/ first on PATH, and the recipe's #ENV: variables with {prefix} filled.
+//   - Each runs in its own bash, so a test cannot change what the next one sees.
+func testScript(tests []string, kind artifact.Type, prefix string, env []meta.EnvVar) string {
+	if len(tests) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("(\n")
+	if kind == artifact.TypeApp {
+		fmt.Fprintf(&b, "export PATH=%s:\"$PATH\"\n", shellQuote(prefix+"/bin"))
+	}
+	for _, e := range env {
+		if validEnvName(e.Key) {
+			fmt.Fprintf(&b, "export %s=%s\n", e.Key, shellQuote(strings.ReplaceAll(e.Value, "{prefix}", prefix)))
+		}
+	}
+	for _, test := range tests {
+		quoted := shellQuote(test)
+		fmt.Fprintf(&b, "echo \"Test: \"%s\nbash -c %s || { echo \"Test failed: \"%s; exit %d; }\n", quoted, quoted, quoted, testFailedExit)
+	}
+	b.WriteString(")\n")
+	return b.String()
+}
+
+// validEnvName reports whether name can be exported by a shell.
+func validEnvName(name string) bool {
+	if name == "" || name[0] >= '0' && name[0] <= '9' {
+		return false
+	}
+	for _, r := range name {
+		if r != '_' && (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') {
+			return false
+		}
+	}
+	return true
 }
 
 // buildExecOpts constructs the exec.Options for running the build script inside
@@ -265,7 +320,7 @@ if [ $? -ne 0 ]; then
     echo "Build script %s failed."
     exit 1
 fi
-`, toolchainPathLine(toolchainBin), b.buildSource, b.buildSource)
+`, toolchainPathLine(toolchainBin), b.buildSource, b.buildSource) + testScript(b.tests, b.spec.Image.Type, prefix, b.spec.Image.Env)
 
 	depOverlays, err := dependencyOverlays(b.spec.Dependencies)
 	if err != nil {
@@ -331,6 +386,9 @@ func (b *BuildObject) runBuildScript(ctx context.Context) error {
 	if err != nil {
 		if isCancelledByUser(err) {
 			return ErrBuildCancelled
+		}
+		if exitedWith(err, testFailedExit) {
+			return fmt.Errorf("%w: %s", ErrTestFailed, b.spec.Image.Name)
 		}
 		return fmt.Errorf("build script %s failed: %w", b.buildSource, err)
 	}

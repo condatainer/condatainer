@@ -14,7 +14,7 @@ import (
 const (
 	recipesDir     = "recipes"
 	helpersDir     = "helpers"
-	indexDir       = "index"
+	recipeIndex    = "index/recipes.json.gz"
 	descriptorFile = "source.json"
 )
 
@@ -105,20 +105,35 @@ type Source struct {
 	mu     sync.Mutex
 	loaded bool
 	cached map[string]*Entry
+	views  map[string]map[string]*Entry // cached as each architecture sees it
 }
 
-// Entries reads what this source offers, once. A walk or an index fetch is
-// repeated for every lookup otherwise, and a collection does not change under a
-// running command.
+// Entries reads what this source offers, once, as the architecture of ctx sees it.
+//   - A walk or an index fetch is repeated for every lookup otherwise, and a collection does not change under a running command.
+//   - A template with #PH: lists per architecture offers the lists of ArchOf(ctx). The others are shared by every architecture.
 func (s *Source) Entries(ctx context.Context) (map[string]*Entry, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.loaded {
+	if !s.loaded {
+		s.loaded = true
+		s.cached, s.Skipped, s.Err = s.b.entries(ctx)
+	}
+	if s.Err != nil {
 		return s.cached, s.Err
 	}
-	s.loaded = true
-	s.cached, s.Skipped, s.Err = s.b.entries(ctx)
-	return s.cached, s.Err
+	arch := ArchOf(ctx)
+	if view, ok := s.views[arch]; ok {
+		return view, nil
+	}
+	view := make(map[string]*Entry, len(s.cached))
+	for name, e := range s.cached {
+		view[name] = e.ForArch(arch)
+	}
+	if s.views == nil {
+		s.views = map[string]map[string]*Entry{}
+	}
+	s.views[arch] = view
+	return view, nil
 }
 
 // Catalog is the configured sources in order. Earlier entries shadow later

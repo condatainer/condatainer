@@ -22,7 +22,7 @@ Runs the lifecycle of a helper service job: resolve params, check overlays, subm
 
 ## Source index
 
-- An HTTP source lists its helpers in `index/helpers.json`. A directory source has no index, and its helpers are read from their files.
+- An HTTP source lists its helpers in `index/helpers.json.gz`, the only copy a client reads. A directory source has no index, and its helpers are read from their files.
 - Each entry carries `sha256` of the script bytes. A client then tells whether an added copy is current without downloading it.
 - An entry with no `sha256` makes that source's helper index unreadable. A half-read index would report every helper as changed.
 - `description` is optional. A script with no `#DESC:` is searched by name only.

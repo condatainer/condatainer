@@ -266,8 +266,8 @@ func TestSolveCreateTakesAnInstalledVersionUnlessLatest(t *testing.T) {
 		"tool/1.0":        "#DESC:test\n",
 		"tool/1.2":        "#DESC:test\n",
 		"other/2.0":       "#DESC:test\n",
-		"vendor":          "#DESC:test\n#TARGET:vendor/{version}\n#PH:version:1.0,2.0\n",
-		"vendor-template": "#DESC:test\n#TARGET:vendor/{version}\n#PH:version:1.0,2.0\n",
+		"vendor":          "#DESC:test\n#TARGET:vendor/{version}\n#PH: version values=1.0,2.0\n",
+		"vendor-template": "#DESC:test\n#TARGET:vendor/{version}\n#PH: version values=1.0,2.0\n",
 	} {
 		path := filepath.Join(root, "recipes", filepath.FromSlash(rel))
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -337,5 +337,30 @@ func TestSubmittedBuildCarriesTheUsageFlag(t *testing.T) {
 	createUsage = true
 	if got := strings.Join(createJobFlags(), " "); !strings.Contains(got, "--usage") {
 		t.Errorf("a typed flag = %q", got)
+	}
+}
+
+// With --yes, each axis takes the default offered: a tool's version the newest listed when none is installed, any other axis its default=. An axis without one is refused, naming it.
+func TestResolveTemplateWithYesTakesTheDefaults(t *testing.T) {
+	old := utils.YesMode
+	utils.YesMode = true
+	t.Cleanup(func() { utils.YesMode = old })
+
+	entry := &catalog.Entry{
+		Name:           "grch38/star-gencode",
+		TargetTemplate: "grch38/star/{star_version}/gencode-{read_length}",
+		PH:             map[string][]string{"star_version": {"2.7.11b", "2.7.11a"}, "read_length": {"100", "150"}},
+		Deps:           []string{"star/{star_version}"},
+		PHDefault:      map[string]string{"read_length": "150"},
+	}
+	got, err := resolveTemplateInteractively(t.Context(), entry)
+	if err != nil || got != "grch38/star/2.7.11b/gencode-150" {
+		t.Fatalf("got %q, %v; want the newest STAR listed and read_length's default=", got, err)
+	}
+
+	delete(entry.PHDefault, "read_length")
+	_, err = resolveTemplateInteractively(t.Context(), entry)
+	if err == nil || !strings.Contains(err.Error(), "read_length has no default") || !strings.Contains(err.Error(), "100, 150") {
+		t.Fatalf("err = %v, want read_length refused with its values", err)
 	}
 }

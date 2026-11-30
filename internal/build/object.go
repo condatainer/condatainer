@@ -83,10 +83,13 @@ type BuildObject struct {
 	description string
 
 	// Every question the build puts to the user and the answers, same order: one
-	// per #SOURCE: ask:, consumed by the fetch. None is in Spec, so none can enter
-	// the manifest.
+	// per asked #SOURCE:, consumed by the fetch. None is in Spec, so none can
+	// enter the manifest.
 	inputPrompts []string
 	inputAnswers []string
+
+	// tests are the recipe's #TEST: commands, placeholders filled, run in order after the script.
+	tests []string
 
 	// Placeholder values for a template recipe, e.g. {"star_version": "2.7.11b"}.
 	// Handed to the catalog, which expands the recipe before it is written out.
@@ -556,11 +559,11 @@ func (b *BuildObject) IsInstalled() bool {
 	return err == nil
 }
 
-// GetMissingDependencies lists the dependencies that are not installed. An
+// GetMissingDependencies lists the dependencies that are not installed, as written. An
 // overlay path is satisfied by the file being there, a name by an installed
-// version that satisfies it.
+// release in its range.
 func (b *BuildObject) GetMissingDependencies() ([]string, error) {
-	installed := getInstalledOverlays()
+	have := InstalledVersions(nil)
 	var missing []string
 	for _, dep := range b.spec.Dependencies {
 		// An overlay path is satisfied by the file being there. The installed map
@@ -576,26 +579,8 @@ func (b *BuildObject) GetMissingDependencies() ([]string, error) {
 		if err != nil {
 			continue
 		}
-		if parsed.Op == "" {
-			// Exact match.
-			if !installed[parsed.NameVersion()] {
-				missing = append(missing, dep)
-			}
-			continue
-		}
-		// Constraint present: accept any installed version of the same package
-		// that the dep admits — at or above the minimum, never above the
-		// preferred version.
-		prefix := parsed.Name + "/"
-		satisfied := false
-		for key := range installed {
-			if version, ok := strings.CutPrefix(key, prefix); ok && parsed.Satisfies(version) {
-				satisfied = true
-				break
-			}
-		}
-		if !satisfied {
-			missing = append(missing, parsed.NameVersion()) // build the preferred version
+		if have.Newest(parsed) == "" {
+			missing = append(missing, dep)
 		}
 	}
 	return missing, nil
@@ -684,7 +669,7 @@ func (b *BuildObject) parseScriptMetadata(ctx context.Context) error {
 	if err := b.parseDependencies(); err != nil {
 		return err
 	}
-	if err := b.parseInputPrompts(ctx); err != nil {
+	if err := b.parseRecipeHeaders(ctx); err != nil {
 		return err
 	}
 	if err := b.collectInputAnswers(ctx); err != nil {
@@ -708,9 +693,9 @@ func (b *BuildObject) parseDependencies() error {
 	return nil
 }
 
-// parseInputPrompts reads the #SOURCE: ask: prompts from the build source and sets b.inputPrompts.
+// parseRecipeHeaders reads the asked #SOURCE: prompts and the #TEST: commands from the build source.
 // Skips parsing when the catalog already materialized the recipe.
-func (b *BuildObject) parseInputPrompts(ctx context.Context) error {
+func (b *BuildObject) parseRecipeHeaders(ctx context.Context) error {
 	if b.inputPrompts != nil || b.tempSource {
 		return nil
 	}
@@ -723,11 +708,11 @@ func (b *BuildObject) parseInputPrompts(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("failed to parse inputs: %w", err)
 	}
-	b.inputPrompts = recipe.Prompts(planArch(ctx))
+	b.inputPrompts, b.tests = recipe.Prompts(planArch(ctx)), recipe.Tests
 	return nil
 }
 
-// collectInputAnswers asks for every question the recipe declares: each #SOURCE: ask:, in order.
+// collectInputAnswers asks for every question the recipe declares: each asked #SOURCE:, in order.
 func (b *BuildObject) collectInputAnswers(ctx context.Context) error {
 	b.inputAnswers = []string{}
 	if len(b.inputPrompts) == 0 || planOnly(ctx) {
@@ -776,7 +761,7 @@ func (b *BuildObject) collectInputAnswers(ctx context.Context) error {
 
 // resolveResourceSpec parses the resources the build script asks for and sets b.scriptSpecs.
 //   - The script is read from one source, as a run script is: the current scheduler's directives, else the #KEY: resource headers, else another scheduler's directives.
-//   - Container headers (#BIND:, #WRITABLE:, #FAKEROOT:) mean nothing to a build and are ignored. A build writes its own logs, so #OUTPUT: and #ERROR: have no effect.
+//   - The recipe reader has already refused every header a build recipe does not read, container and job-control headers included.
 //
 // Applies the priority chain: DefaultSpec() → script → current job resources.
 func (b *BuildObject) resolveResourceSpec() error {
@@ -1229,9 +1214,8 @@ func resolveBuildSource(ctx context.Context, base *BuildObject, tmpDir string) (
 	if err != nil {
 		return false, false, fmt.Errorf("failed to read recipe for %s: %w", base.spec.Image.Name, err)
 	}
-	// Validation happens here rather than while indexing, so one bad recipe stops
-	// its own build instead of taking a whole collection out of every listing.
-	if err := validateRecipe(recipe); err != nil {
+	// The #DEP: rules need the artifact's type. It comes from the recipe's name and file format, which only a recipe read from its source path carries.
+	if err := validateDeps(recipe.Name, recipe.Type, recipe.Deps); err != nil {
 		return false, false, err
 	}
 	if err := recipe.BuildableOn(planArch(ctx)); err != nil {
@@ -1249,7 +1233,7 @@ func resolveBuildSource(ctx context.Context, base *BuildObject, tmpDir string) (
 	}
 	base.buildSource = path
 	base.tempSource = true
-	base.inputPrompts = recipe.Prompts(planArch(ctx))
+	base.inputPrompts, base.tests = recipe.Prompts(planArch(ctx)), recipe.Tests
 
 	// The recipe is authoritative over the index entry, which can be stale.
 	base.spec.Image.Type = recipe.Type
@@ -1288,8 +1272,8 @@ func resolveBuildSource(ctx context.Context, base *BuildObject, tmpDir string) (
 // placeholder was resolved to. Expand leaves a single-element list per name, so
 // anything else is a recipe that was never a template.
 func selectedPlaceholders(recipe *catalog.Recipe) map[string]string {
-	// Only an expanded template has selections. A recipe declaring #PH: without a
-	// #TARGET: is not a template at all, and its PH still holds whole menus.
+	// Only an expanded variant has selections: it is no longer a template, and
+	// keeps its #TARGET: as written.
 	if recipe.IsTemplate || recipe.TargetTemplate == "" || len(recipe.PH) == 0 {
 		return nil
 	}

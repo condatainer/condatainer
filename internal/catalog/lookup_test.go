@@ -92,7 +92,7 @@ func TestVersions(t *testing.T) {
 		}
 	}
 	write("recipes/cellranger/10.0.0", "#DESC:newer\n")
-	write("recipes/ubuntu24/r.def", "#DESC:R {version}\n#TARGET:ubuntu24/r/{version}\n#PH:version:4.5.3,4.6.1,4.4.0\n")
+	write("recipes/ubuntu24/r.def", "#DESC:R {version}\n#TARGET:ubuntu24/r/{version}\n#PH: version values=4.5.3,4.6.1,4.4.0\n")
 
 	cat, err := Open(t.Context(), []Spec{{Name: "local", Base: root}}, Cache{})
 	if err != nil {
@@ -210,5 +210,29 @@ func TestLookupFirstSourceWins(t *testing.T) {
 	// Shadowing is per item: what only the later source has still resolves.
 	if _, ok, _ := cat.Lookup(t.Context(), "ubuntu24/base"); !ok {
 		t.Error("the later source should still provide what the earlier lacks")
+	}
+}
+
+// A machine resolves only its own #PH: lists. A value another machine's list holds is refused as not for this one, not reported as not found.
+func TestLookupServesTheMachinesLists(t *testing.T) {
+	cat := openSources(t,
+		dirSource(t, map[string]string{"tool-template": perArchTemplate}),
+		dirSource(t, map[string]string{"tool/10.1.0": "#DESC: theirs\n"}),
+	)
+	amd, arm := ForArch(t.Context(), "amd64"), ForArch(t.Context(), "arm64")
+	if m, found, err := cat.Lookup(amd, "tool/10.1.0"); !found || err != nil || m.Vars["version"] != "10.1.0" || m.Source.Name != "a" {
+		t.Errorf("amd64 Lookup(tool/10.1.0) = %+v, %v, %v", m, found, err)
+	}
+	if _, _, err := cat.Lookup(arm, "tool/10.1.0"); !errors.Is(err, ErrUnsupportedArch) || !strings.Contains(err.Error(), "offered for amd64 only") {
+		t.Errorf("arm64 Lookup(tool/10.1.0) = %v, want ErrUnsupportedArch naming amd64, not the later source", err)
+	}
+	if _, found, err := cat.Lookup(arm, "tool/9.0"); found || err != nil {
+		t.Errorf("arm64 Lookup(tool/9.0) = %v, %v; want a plain miss", found, err)
+	}
+	if got, _ := cat[:1].Versions(arm, "tool"); !slices.Equal(got, []string{"12.0.1"}) {
+		t.Errorf("arm64 Versions = %v, want [12.0.1]", got)
+	}
+	if res, found, err := cat.SolveName(amd, nil, "", "tool/10"); !found || err != nil || res.Name != "tool/10.1.0" {
+		t.Errorf("amd64 SolveName(tool/10) = %+v, %v, %v", res, found, err)
 	}
 }

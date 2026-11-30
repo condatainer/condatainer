@@ -21,6 +21,7 @@ type Match struct {
 // Lookup resolves a name against the catalog, earlier sources winning. A name is
 // either an index key or a full target match, and not found is an outcome rather
 // than an error.
+//   - A name a source offers only for other architectures is ErrUnsupportedArch, so no later source answers for it.
 //   - A name a source's skipped recipe claims is ErrSkippedRecipe, so no later source answers for it.
 func (c Catalog) Lookup(ctx context.Context, name string) (*Match, bool, error) {
 	name = utils.NormalizeModule(name)
@@ -38,6 +39,9 @@ func (c Catalog) Lookup(ctx context.Context, name string) (*Match, bool, error) 
 		}
 		if m := matchTemplates(name, entries, s); m != nil {
 			return m, true, nil
+		}
+		if err := otherArch(ctx, name, entries); err != nil {
+			return nil, false, err
 		}
 		if err := s.claimed(name); err != nil {
 			return nil, false, err
@@ -57,6 +61,21 @@ func matchTemplates(name string, entries map[string]*Entry, s *Source) *Match {
 		}
 		if vars, ok := NewTemplate(e.TargetTemplate).Match(name, e.PH); ok {
 			return &Match{Entry: e, Source: s, Vars: vars}
+		}
+	}
+	return nil
+}
+
+// otherArch refuses a name that a template of entries offers only in the #PH: lists of other architectures.
+func otherArch(ctx context.Context, name string, entries map[string]*Entry) error {
+	arch := ArchOf(ctx)
+	for _, key := range slices.Sorted(maps.Keys(entries)) {
+		e := entries[key]
+		if !e.IsTemplate || len(e.axisArches()) == 0 {
+			continue
+		}
+		if others := e.archesOffering(name, arch); len(others) > 0 {
+			return fmt.Errorf("%w: %s is offered for %s only; this machine is %s", ErrUnsupportedArch, name, joinArch(others), arch)
 		}
 	}
 	return nil

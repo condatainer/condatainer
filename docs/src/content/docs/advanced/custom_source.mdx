@@ -111,11 +111,12 @@ condatainer config source add lab https://recipes.example.org/lab
 ```
 
 - The URL points to the root directory that contains `recipes/`.
-- A source served over HTTP requires an `index/` directory with `index/recipes.json`. This index lists every recipe along with its path, type, and description. It is generated rather than written by hand.
-  - Both index files are an object with `"schema_version": 1` and the entries under `"recipes"` (or `"helpers"` in `index/helpers.json`). A file without the version is refused.
+- A source served over HTTP requires an `index/` directory with `index/recipes.json.gz`. This index lists every recipe with what a lookup needs: its path, description, dependencies and placeholder values. It is generated rather than written by hand.
+  - Both index files are an object with `"schema_version": 1` and the entries under `"recipes"` (or `"helpers"` in `index/helpers.json.gz`). A file without the version is refused.
   - The public `cnt` repository generates its index with `scripts/generate_recipe_index.py` and verifies recipes with `scripts/validate_recipes.py`.
 - Remote indices are cached locally for `metadata_cache_ttl` days (1 day by default). Run `condatainer update` to refresh them immediately.
-- A source that serves helper scripts also needs `index/helpers.json`. See [Share Helpers](#share-helpers).
+- A source that serves helper scripts also needs `index/helpers.json.gz`. See [Share Helpers](#share-helpers).
+- A plain `index/recipes.json` or `index/helpers.json` beside them is only for reading changes in the source's history. CondaTainer reads the `.gz` files.
 
 ## Share Helpers
 
@@ -133,7 +134,7 @@ condatainer helper upgrade                   # Bring added helpers up to date
 - Every file directly in `helpers/` is offered, except names that start with a dot. `add` refuses a file whose first line is not an allowed interpreter line, listed in [Custom Helper](custom_helper.mdx#add-a-helper).
 - When two sources offer the same name, the earlier source in the [search order](#search-order-and-layers) wins.
 - `add` copies the script into a `helper-scripts/` directory and records it there. A name that is already added is refused, and `upgrade` replaces it with the newer version.
-- In `index/helpers.json`, each entry has the `path` of the script and the `sha256` of its bytes, so a client can tell whether an added copy is current without downloading it. A `description`, taken from the script's `#DESC:`, is optional. An entry without `sha256` makes that source's helper index unreadable: it offers no helpers, and its recipes still work.
+- In `index/helpers.json.gz`, each entry has the `path` of the script and the `sha256` of its bytes, so a client can tell whether an added copy is current without downloading it. A `description`, taken from the script's `#DESC:`, is optional. An entry without `sha256` makes that source's helper index unreadable: it offers no helpers, and its recipes still work.
 - `condatainer helper path` prints the directories.
 
 ## Private Sources

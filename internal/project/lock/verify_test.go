@@ -204,7 +204,7 @@ func TestVerifyRefusesAConstrainedPinKey(t *testing.T) {
 	appPath := vendor(t, root, app, appFiles)
 
 	l := New()
-	l.Pins["star/2.7.11b>=2.7.0"] = pinOf(appPath)
+	l.Pins["star/2.7.11b min=2.7.0"] = pinOf(appPath)
 	_, problems := Verify(root, l)
 	if len(problems) == 0 {
 		t.Fatal("a constrained pin key was accepted")

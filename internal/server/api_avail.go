@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/condatainer/condatainer/internal/build"
 	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/conda"
 	"github.com/condatainer/condatainer/internal/config"
@@ -29,6 +30,7 @@ func (s *srv) handleAvail(w http.ResponseWriter, r *http.Request) {
 		IsTemplate     bool                `json:"is_template,omitempty"`
 		TargetTemplate string              `json:"target_template,omitempty"`
 		PH             map[string][]string `json:"ph,omitempty"`
+		PHDefault      map[string]string   `json:"ph_default,omitempty"` // catalog.AxisDefaults; an axis without one must be chosen
 		PHNames        []string            `json:"ph_names,omitempty"`
 		Installed      bool                `json:"installed,omitempty"`
 	}
@@ -37,6 +39,7 @@ func (s *srv) handleAvail(w http.ResponseWriter, r *http.Request) {
 	if m, err := container.InstalledOverlays(); err == nil {
 		installed = m
 	}
+	have := build.InstalledVersions(nil)
 
 	// Scripts under the default distro can be addressed by their bare name
 	// (e.g. ubuntu24/build-essential → build-essential), matching `condatainer avail`.
@@ -85,6 +88,7 @@ func (s *srv) handleAvail(w http.ResponseWriter, r *http.Request) {
 				IsTemplate:     e.IsTemplate,
 				TargetTemplate: e.TargetTemplate,
 				PH:             e.PH,
+				PHDefault:      e.AxisDefaults(have),
 				PHNames:        phNames,
 				Installed:      isInstalled,
 			})

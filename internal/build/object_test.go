@@ -40,14 +40,14 @@ func setTestSource(t *testing.T, root string) {
 }
 
 func TestParseScriptMetadata_RequiresTTY(t *testing.T) {
-	// Create a temp script with an ask: source
+	// Create a temp script with an asked source
 	tmp, err := os.CreateTemp("", "script-*.sh")
 	if err != nil {
 		t.Fatalf("failed to create temp file: %v", err)
 	}
 	defer os.Remove(tmp.Name())
 
-	content := "#SOURCE:crx ask:Paste the download link\n"
+	content := "#SOURCE: crx arch=amd64,arm64 prompt='Paste the download link'\n"
 	if _, err := tmp.WriteString(content); err != nil {
 		t.Fatalf("failed to write to temp file: %v", err)
 	}
@@ -151,10 +151,10 @@ func TestParseScriptMetadata_NcpusFromPBS(t *testing.T) {
 func TestNewBuildObject_DoesNotParseInteractiveWhenInstalled(t *testing.T) {
 	imagesDir := t.TempDir()
 
-	// Point the catalog at a collection providing a recipe with an ask: source,
+	// Point the catalog at a collection providing a recipe with an asked source,
 	// so parsing it would block on a prompt if it were attempted.
 	setTestSource(t, writeRecipe(t, "cellranger/8.0.1",
-		"#!/bin/bash\n#SOURCE:crx ask:Paste the download link\n"))
+		"#!/bin/bash\n#SOURCE: crx arch=amd64,arm64 prompt='Paste the download link'\n"))
 
 	// Create an overlay file in imagesDir to simulate already-installed overlay
 	nameVersion := "cellranger/8.0.1"
@@ -180,10 +180,10 @@ func TestNewBuildObject_DoesNotParseInteractiveWhenInstalled(t *testing.T) {
 func TestNewBuildObject_ErrorsWhenBuildLockExists(t *testing.T) {
 	imagesDir := t.TempDir()
 
-	// Point the catalog at a collection providing a recipe with an ask: source,
+	// Point the catalog at a collection providing a recipe with an asked source,
 	// so parsing it would block on a prompt if it were attempted.
 	setTestSource(t, writeRecipe(t, "cellranger/8.0.1",
-		"#!/bin/bash\n#SOURCE:crx ask:Paste the download link\n"))
+		"#!/bin/bash\n#SOURCE: crx arch=amd64,arm64 prompt='Paste the download link'\n"))
 
 	// Simulate a build in progress: claim and hold the lock next to the target
 	// image, as a running build does, so isBuildLockStale() treats it as active.
@@ -375,17 +375,25 @@ func TestExternalSourceRefusesAPathDependency(t *testing.T) {
 	}
 }
 
-// A build reads the resource headers like a run script does. A container header means
-// nothing to a build, so it is ignored.
+// A build reads the resource headers like a run script does. A container header is
+// a run script's, and a build recipe refuses it.
 func TestParseScriptMetadata_ResourceHeaders(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "recipe.sh")
-	text := "#!/bin/bash\n#NCPU: 8\n#MEM: 16G\n#TIME: 3h\n#BIND: /a:/b\n#WRITABLE:\n#FAKEROOT:\necho hi\n"
+	text := "#!/bin/bash\n#NCPU: 8\n#MEM: 16G\n#TIME: 3h\necho hi\n"
 	if err := os.WriteFile(path, []byte(text), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	b := &BuildObject{spec: Spec{Image: ImageSpec{Name: "foo/bar"}}, buildSource: path}
 	if err := b.parseScriptMetadata(context.Background()); err != nil || b.effectiveNcpus() != 8 {
 		t.Fatalf("ncpus=%d err=%v, want 8 and no error", b.effectiveNcpus(), err)
+	}
+
+	if err := os.WriteFile(path, []byte("#!/bin/bash\n#NCPU: 8\n#BIND: /a:/b\necho hi\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	b = &BuildObject{spec: Spec{Image: ImageSpec{Name: "foo/bar"}}, buildSource: path}
+	if err := b.parseScriptMetadata(context.Background()); err == nil || !strings.Contains(err.Error(), "#BIND on line 3") {
+		t.Errorf("err = %v, want #BIND refused", err)
 	}
 }
 

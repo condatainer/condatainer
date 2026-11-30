@@ -30,8 +30,8 @@ type Entry struct {
 	// taken on trust from the manifest.
 	Identity meta.KeyRef
 	Equiv    meta.KeyRef
-	// Archs are the #ARCH: values of the vendored recipe, empty for an entry with
-	// no recipe or one that declares none.
+	// Archs are the architectures the vendored recipe's #SOURCE: lines build for,
+	// empty for an entry with no recipe or one with no source.
 	Archs []catalog.Arch
 }
 
@@ -243,7 +243,7 @@ func (v *Verified) Select(l *Lock, arch string) Selection {
 	return selection
 }
 
-// recipeArchs reports the #ARCH: list of a pin's vendored recipe, and whether it has one.
+// recipeArchs reports the architectures of a pin's vendored recipe, and whether it has any.
 func (v *Verified) recipeArchs(pin PinEntry) ([]catalog.Arch, bool) {
 	for _, artifact := range pin.Paths() {
 		if entry, ok := v.Entries[artifact]; ok && len(entry.Archs) > 0 {
@@ -344,7 +344,7 @@ func readEntry(lockDir, relative string) (*Entry, []Problem) {
 		Archs: recipeArchs(record.Sources)}, nil
 }
 
-// recipeArchs reads #ARCH: out of the vendored recipe, if the entry has one.
+// recipeArchs returns the architectures the vendored recipe builds for, if the entry has a recipe.
 func recipeArchs(sources map[string][]byte) []catalog.Arch {
 	text, ok := sources[meta.RecipeFileName]
 	if !ok {

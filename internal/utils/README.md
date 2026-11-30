@@ -34,14 +34,21 @@
   - The reader names the options it accepts. An option it does not name is unknown.
   - `#NCPU:`, `#MEM:`, `#TIME:` and `#GPU:` take the names of slots as options, which only the reader knows, so each reader passes them in.
   - The recipe scripts read no options, so this is the only parser of them.
-- `ParseValueList` reads a `#PH:` or `#VALUE:` list. A comma sorts newest first, a pipe keeps the order written, `*` is always last, and `values[0]` is the default offered.
+- `ParseValueList` reads a helper's `#VALUE:` list. A comma sorts newest first, a pipe keeps the order written, `*` is always last, and `values[0]` is the default offered.
 
 ## Module names
 
 - `NormalizeModule` folds `name=version` and `name--version` into `name/version`. Index keys use this form, so a second implementation would make one string resolve two ways.
-- A constraint suffix (`>=`, `>`) and a trailing `@<identity>` survive. `@` separates a name from an identity and never a version.
+- A trailing `@<identity>` survives. `@` separates a name from an identity and never a version.
+- `ParseDep` reads a dependency in its `#DEP:` form, `name/version min=floor`, which `Dep.String` writes. The build passes dependencies on as that text.
 - `ParseDep` takes the last path component as the version, so a template dependency keeps its token there.
-- The preferred version is the implicit upper bound. `2.7.0` as the minimum with `2.7.11b` as the version admits `[2.7.0, 2.7.11b]`.
-- With no constraint, a version admits any version that shares it as a dot-component prefix. `17` admits `17.0.18`, the family match conda gives a bare `=17`.
+- `CheckName` holds the character rule. Parts are letters, digits, `.`, `_`, `-` and `+`, each starting with a letter or a digit, and the first with a letter. No part holds `--`, which separates parts in a file name.
+  - The first part names a tool, a distribution or a genome. A later part may be a version, such as `2.7.11b` in a data name, so it may start with a digit.
+  - `+` is in the set for a semver build part, as in `1.2.3-rc.1+build.5`.
+- The rule is checked where a person writes a name: a header, through `Module` and `Version`, and a declaration or a command-line name, after `=` and `--` are folded.
+  - `ParseDep` does not check it. It also reads installed names and the text the build passes on, and an image built before the rule must keep running.
+- `CompareVersions` decides which version is newer everywhere a version is picked. Its cases are in `testdata/versions.json`, which cnt's scripts read too, so the two cannot disagree about the newest version.
+- The preferred version is the implicit upper bound. `min=2.7.0` with `2.7.11b` as the version admits `[2.7.0, 2.7.11b]`.
+- A version admits any version that shares it as a dot-component prefix. `17` admits `17.0.18`, the family match conda gives a bare `=17`. So `samtools/1 min=1.10` admits 1.10 and later within 1.x.
 - `ScriptDependencies` reads a script's `#DEP:` lines with that grammar. A name is normalized, and an overlay path (`IsPathDep`) is kept as written.
 - `run`, `create --needed-by` and a build all read through it. What a dependency may be is each caller's rule: a running script may name a path, and a build may not.

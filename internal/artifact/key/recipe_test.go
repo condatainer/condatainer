@@ -11,10 +11,10 @@ const templateRecipe = `#!/usr/bin/env bash
 # Build a STAR index.
 #DESC:STAR {star_version} index for GENCODE {gencode_version}
 #TARGET:grch38/star/{star_version}/gencode{gencode_version}
-#PH:star_version:2.7.11b,2.7.11a
-#PH:gencode_version:47-49
+#PH: star_version values=2.7.11b,2.7.11a
+#PH: gencode_version values=47-49
 #DEP:star/{star_version}
-#ENV:STAR_INDEX={prefix}/index   ## pass to --genomeDir
+#ENV: STAR_INDEX value={prefix}/index desc='pass to --genomeDir'
 #SBATCH --mem=64G
 
 set -euo pipefail
@@ -31,7 +31,7 @@ func TestRecipeDigestIgnoresDescription(t *testing.T) {
 
 	unchanged := map[string]string{
 		"a #PH: menu autoupdate grew": strings.Replace(templateRecipe,
-			"#PH:star_version:2.7.11b,2.7.11a", "#PH:star_version:2.7.12,2.7.11b,2.7.11a", 1),
+			"#PH: star_version values=2.7.11b,2.7.11a", "#PH: star_version values=2.7.12,2.7.11b,2.7.11a", 1),
 		"a reworded #DESC:": strings.Replace(templateRecipe,
 			"#DESC:STAR {star_version} index", "#DESC:STAR {star_version} genome index", 1),
 		"a changed directive": strings.Replace(templateRecipe, "--mem=64G", "--mem=128G", 1),

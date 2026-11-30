@@ -2,6 +2,7 @@ package build
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -25,6 +26,10 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	os.Setenv("CNT_TMPDIR", dir)
+	// No test lists conda's channels over the network. One that needs a listing sets its own.
+	condaVersions = func(name string) ([]string, error) {
+		return nil, fmt.Errorf("no conda listing in tests: %s", name)
+	}
 	code := m.Run()
 	os.RemoveAll(dir)
 	cleanup()

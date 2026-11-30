@@ -13,15 +13,21 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
 
 - `#DEP:` is a build dependency and nothing else. It names what is mounted while the recipe runs, and there is no runtime dependency tree.
 - Only `data` may declare one. An `app` is self-contained, and an `os` is by definition.
-- A version range admits any installed version up to the preferred one. With none installed, the preferred version is built.
-  - `>=` is for reuse, not widening. `samtools/1.23.1>=1.10` admits `[1.10, 1.23.1]`.
-  - Handing micromamba a range would let two machines resolve one recipe to different versions.
-  - With no preferred version, the newest installed version in range wins, so a bare `#DEP:` does not rebuild when upstream moves.
+- The plan resolves each `#DEP:` to one release, in order: the newest installed in range, the version as written when a recipe source has it, the newest a recipe source offers in range, then for a tool the newest conda's channels list in range, the version as written first.
+  - Installed comes first, so a `#DEP:` does not rebuild when upstream moves.
+  - A version admits its family: `samtools/1 min=1.10` admits 1.10 and later within 1.x, and `samtools/1.23.1 min=1.10` admits `[1.10, 1.23.1]`. `min=` is a floor, for reuse.
+  - The overlay is named after the release found. A family or a bare name is never handed to conda as written, which would build an overlay named by a partial version.
+  - Nothing in range is refused when the plan is made, naming the dependency, since there is no release to name the overlay after.
+  - The listing is made on the host that plans, so a job asks nothing. A build mounts the newest installed release in range, which is the one the plan built or chose.
+  - A root was resolved from what a person typed, so it is not listed again.
+  - A moving version is fine here: a data recipe's `#DEP:` is build history and never enters the equivalence key, and each artifact records the release it mounted.
+  - `min=` on a data dependency is refused when the plan resolves it. A data name's last part is a label, and the text cannot tell `grch38/genome/gencode` from `ubuntu24/r/4.6.1`.
 - The dependency edge in the keys is read from the image that was mounted, so it never records a tool that did not run.
 - A build's `#DEP:` is a `name/version`, never a path. A running script's may be either.
   - A running script mounts what it names and records nothing.
   - A build's declaration becomes an edge in an artifact that must mean the same thing on another machine, and a path is neither resolvable there nor a key anything can regenerate.
-- `validateDeps` holds both rules. `validateRecipe` and `FromExternalSource` call it, never `run` or `create --needed-by`.
+- `validateDeps` holds both rules. A catalog recipe's build and `FromExternalSource` call it, never `run` or `create --needed-by`.
+- They stay in the build, not the recipe reader. The type a recipe reads as depends on its source path, and a recipe embedded in an artifact is read without one.
 - A `.sif` is a root-only, literal-path reference. It never stacks and carries no build identity.
 
 ## `#TARGET:` names the artifact
@@ -57,13 +63,21 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
 - The file is bound read-only, so a recipe cannot alter a file whose digest is recorded.
 - The fetch sits after the prebuilt check and before the installed check, so nothing is downloaded to answer a question equivalence could answer.
 - It stays below the lock step. On a compute node the lock moves the workspace root, and the source directory is resolved from it.
-- `ask:` prompts are asked before the build is submitted, and the answers go to the job, so a submitted build needs no terminal.
-- An `ask:` answer may name a local file instead of a link. It is copied, not linked, so the build reads the bytes the digest was taken of.
+- The prompts of asked sources are asked before the build is submitted, and the answers go to the job, so a submitted build needs no terminal.
+- An answer may name a local file instead of a link. It is copied, not linked, so the build reads the bytes the digest was taken of.
 - A path is made absolute where it is typed, so a submitted job finds the same file.
 - A short read fails and deletes the partial file, since the digest of a truncated file is still a valid digest.
 - Logs name the host only. The transport error has the request URL stripped.
 - A transfer that receives nothing for five minutes fails.
 - Sources are transient and go with the workspace.
+
+## Tests
+
+- Each `#TEST:` command runs after the build script, in the same container, and the first non-zero exit fails the build with no overlay.
+- A test sees the overlay as it will be loaded: an app's `bin/` first on `PATH`, and the recipe's `#ENV:` variables with `{prefix}` filled. A test checks what a user gets, not what the script left in its shell.
+- Each test runs in its own `bash`, so one test cannot change what the next sees.
+- A failed test exits the container script with its own status, so it is reported as a failed test and not as a failed build script.
+- A pulled prebuilt is not tested again, since its builder ran the tests.
 
 ## Staging and packing
 
@@ -112,6 +126,7 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
 
 - Solving walks the graph from the index alone: transitive dependencies, cycles and order, without fetching a recipe.
 - A name no source provides is a leaf, built as Conda. Its own package tree is micromamba's, so the graph never holds it.
+- An edge follows the release the plan resolved a `#DEP:` to, not the text as written, so a job waits for the build that produces what it mounts.
 - Prebuilts are decided at plan time, so a pull is never queued behind a scheduler job and opens none of its build dependencies.
 - Each node derives its equivalence from its recipe, placeholders and what its dependencies contribute. A dependency still to be acquired contributes the key derived for it earlier, so none has to be installed to decide.
 - A dependency that is neither installed nor planned leaves the node undecided. It looks when it builds.
@@ -130,8 +145,8 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
 ## Plans that are read, not run
 
 - A plan can be made for an architecture this machine is not, so one runner can ask what each architecture is missing.
-- The architecture travels in the context. Build objects are made before the graph, and the recipe's `#ARCH:` check runs while they are made.
-- Every check reads it: the recipe's `#ARCH:`, the resolver, the prebuilt lookup, and which `#SOURCE: ask:` lines count as questions.
+- The architecture travels in the context. Build objects are made before the graph, and the recipe's architecture check runs while they are made.
+- Every check reads it: the architectures the recipe's `#SOURCE:` lines build for, the `#PH:` lists the catalog serves, the resolver, the prebuilt lookup, and which asked sources count as questions.
 - A plan-only context asks none of a recipe's questions, which are also asked while the object is made.
   - The answers choose what is downloaded, which enters identity only, so equivalence is the same without them.
 - A plan says where it looked for a published copy, and whether the registry could not be reached.

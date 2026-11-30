@@ -1,0 +1,217 @@
+[
+ {
+  "rule": "Digit runs compare as numbers, not as text, and leading zeros do not count.",
+  "cases": [
+   {
+    "a": "1.10",
+    "b": "1.9",
+    "want": 1
+   },
+   {
+    "a": "1.2.3.10",
+    "b": "1.2.3.4",
+    "want": 1
+   },
+   {
+    "a": "1.23.1",
+    "b": "1.10",
+    "want": 1
+   },
+   {
+    "a": "10",
+    "b": "9",
+    "want": 1
+   },
+   {
+    "a": "49",
+    "b": "48",
+    "want": 1
+   },
+   {
+    "a": "M36",
+    "b": "M9",
+    "want": 1
+   },
+   {
+    "a": "01",
+    "b": "1",
+    "want": 0
+   },
+   {
+    "a": "4.6.1",
+    "b": "4.5.3",
+    "want": 1
+   },
+   {
+    "a": "4.6.1",
+    "b": "4.6.0",
+    "want": 1
+   },
+   {
+    "a": "2026.06.0-242",
+    "b": "2025.12.1-100",
+    "want": 1
+   }
+  ]
+ },
+ {
+  "rule": "A letter suffix is part of the version, not a separator, so every 2.7.x STAR release is ordered.",
+  "cases": [
+   {
+    "a": "2.7.11b",
+    "b": "2.7.11a",
+    "want": 1
+   },
+   {
+    "a": "2.7.11a",
+    "b": "2.7.9a",
+    "want": 1
+   },
+   {
+    "a": "2.7.11b",
+    "b": "2.7.9a",
+    "want": 1
+   },
+   {
+    "a": "2.7.10b",
+    "b": "2.7.10a",
+    "want": 1
+   },
+   {
+    "a": "2.7.9a",
+    "b": "2.7.8a",
+    "want": 1
+   }
+  ]
+ },
+ {
+  "rule": "A prefix sorts below what extends it.",
+  "cases": [
+   {
+    "a": "1.16",
+    "b": "1.16.0",
+    "want": -1
+   },
+   {
+    "a": "1.16rc1",
+    "b": "1.16",
+    "want": 1
+   },
+   {
+    "a": "",
+    "b": "1.0",
+    "want": -1
+   }
+  ]
+ },
+ {
+  "rule": "A dash and a letter start a pre-release, which sorts below its own release. Labels order alphabetically, upper case included.",
+  "cases": [
+   {
+    "a": "1.1.0",
+    "b": "1.1.0-alpha",
+    "want": 1
+   },
+   {
+    "a": "1.1.0",
+    "b": "1.1.0-rc2",
+    "want": 1
+   },
+   {
+    "a": "1.1.0-rc1",
+    "b": "1.1.0-rc2",
+    "want": -1
+   },
+   {
+    "a": "1.1.0-alpha",
+    "b": "1.1.0-beta",
+    "want": -1
+   },
+   {
+    "a": "1.1.0-rc1",
+    "b": "1.1.0-beta",
+    "want": 1
+   },
+   {
+    "a": "1.1.0-alpha",
+    "b": "1.0.9",
+    "want": 1
+   },
+   {
+    "a": "1.1.0-dev",
+    "b": "1.1.0-alpha",
+    "want": 1
+   },
+   {
+    "a": "1.1.0-rc1",
+    "b": "1.1.0-dev",
+    "want": 1
+   },
+   {
+    "a": "1.1.0",
+    "b": "1.1.0-RC1",
+    "want": 1
+   },
+   {
+    "a": "1.1.0",
+    "b": "1.1.0-Alpha",
+    "want": 1
+   },
+   {
+    "a": "1.1.0-RC2",
+    "b": "1.1.0-RC1",
+    "want": 1
+   },
+   {
+    "a": "2024",
+    "b": "2024-A",
+    "want": 1
+   },
+   {
+    "a": "2024-B",
+    "b": "2024-A",
+    "want": 1
+   }
+  ]
+ },
+ {
+  "rule": "A dash and a digit are a build number, not a pre-release: they sort on the digits.",
+  "cases": [
+   {
+    "a": "2026.06.0-242",
+    "b": "2026.06.0",
+    "want": 1
+   },
+   {
+    "a": "2026.06.0-242",
+    "b": "2026.06.0-243",
+    "want": -1
+   },
+   {
+    "a": "2026.06.0-242",
+    "b": "2026.06.0-99",
+    "want": 1
+   }
+  ]
+ },
+ {
+  "rule": "Equal is equal.",
+  "cases": [
+   {
+    "a": "1.0",
+    "b": "1.0",
+    "want": 0
+   },
+   {
+    "a": "2.7.11b",
+    "b": "2.7.11b",
+    "want": 0
+   },
+   {
+    "a": "",
+    "b": "",
+    "want": 0
+   }
+  ]
+ }
+]

@@ -11,10 +11,9 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact"
 )
 
-// DeriveType reports the type of a recipe from its path and headers.
-//   - A .def is always os; everything else takes #TYPE: when declared, else data at two or more name components.
-//   - A template counts the components of target, its module path.
-//   - Only "app" and "data" are accepted.
+// DeriveType reports the type of a recipe from its module name and file format.
+//   - A source's layout puts both in the recipe's path: recipes/<name> for a script, recipes/<name>.def for a definition. A template's name is its #TARGET:.
+//   - A .def is always os. A script takes #TYPE: when it declares app or data, else data at three or more name parts, else app.
 func DeriveType(name, target string, isDef bool, declared string) artifact.Type {
 	if isDef {
 		return artifact.TypeOS

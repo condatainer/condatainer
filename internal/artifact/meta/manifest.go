@@ -221,7 +221,7 @@ type Source struct {
 	// TargetTemplate is the #TARGET: the name was rendered from, empty for a
 	// recipe that is not a template.
 	TargetTemplate string `json:"target_template,omitempty"`
-	// RequiresInput reports that the recipe declared #SOURCE: ask: prompts, so a
+	// RequiresInput reports that the recipe declared asked #SOURCE: prompts, so a
 	// rebuild needs a human. The answers themselves are never
 	// recorded.
 	RequiresInput bool `json:"requires_input,omitempty"`

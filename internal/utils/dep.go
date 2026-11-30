@@ -10,21 +10,26 @@ import (
 // ErrEmptyDep is returned by ParseDep for a blank dependency.
 var ErrEmptyDep = errors.New("empty dependency")
 
+// ErrDepOption is returned by ParseDep for a word after the name that is not one min=.
+var ErrDepOption = errors.New("a dependency takes only one min= after its name")
+
 // Dep is one #DEP: edge. The preferred version is the implicit upper bound, so
 // Min "2.7.0" with Version "2.7.11b" admits [2.7.0, 2.7.11b].
 type Dep struct {
 	Name    string // module name, e.g. "star" or "grch38/genome"
 	Version string // preferred version; empty when the dep names none
-	Min     string // from >= or >; empty when unconstrained
-	Op      string // ">=" or ">"; empty when unconstrained
+	Min     string // the floor from min=; empty when unconstrained
 }
 
-// String renders the dep back to its #DEP: form.
+// String renders the dep back to its #DEP: form, which ParseDep reads.
 func (d Dep) String() string {
-	return d.NameVersion() + d.Op + d.Min
+	if d.Min == "" {
+		return d.NameVersion()
+	}
+	return d.NameVersion() + " min=" + d.Min
 }
 
-// NameVersion is the module path without the constraint: what names an artifact,
+// NameVersion is the module path without the floor: what names an artifact,
 // as against what a dep will accept.
 func (d Dep) NameVersion() string {
 	if d.Version == "" {
@@ -34,61 +39,47 @@ func (d Dep) NameVersion() string {
 }
 
 // NormalizeModule folds the spellings of one module into name/version form, converting = and -- to / and trimming space.
-//   - Constraint suffixes survive.
 //   - A trailing @<identity> survives: @ separates a name from an identity, never a version.
 //   - Exported because it decides what a name is: index keys use this form, so a second implementation elsewhere would make one string resolve two ways.
 func NormalizeModule(nameVersion string) string {
-	nv, op, min := splitConstraint(strings.TrimSpace(nameVersion))
+	nv := strings.TrimSpace(nameVersion)
 	nv = strings.ReplaceAll(nv, "--", "/")
-	nv = strings.ReplaceAll(nv, "=", "/")
-	return nv + op + min
+	return strings.ReplaceAll(nv, "=", "/")
 }
 
-// ParseDep parses a #DEP: value such as "star/2.7.11b>=2.7.0". The last path
-// component is the version, so a template dep keeps its token there.
+// ParseDep parses a dependency in its #DEP: form, such as "star/2.7.11b min=2.7.0".
+//   - The last path component is the version, so a template dep keeps its token there.
+//   - It checks no character rule. It also reads installed names and the text the build passes on.
 func ParseDep(raw string) (Dep, error) {
-	nv, op, min := splitConstraint(NormalizeModule(raw))
-	if nv == "" {
+	words := strings.Fields(raw)
+	if len(words) == 0 {
 		return Dep{}, ErrEmptyDep
 	}
-	d := Dep{Name: nv, Op: op, Min: min}
-	if i := strings.LastIndex(nv, "/"); i >= 0 {
-		d.Name, d.Version = nv[:i], nv[i+1:]
+	d := Dep{Name: NormalizeModule(words[0])}
+	for _, w := range words[1:] {
+		floor, ok := strings.CutPrefix(w, "min=")
+		if !ok || floor == "" || d.Min != "" {
+			return Dep{}, fmt.Errorf("%w: %s", ErrDepOption, raw)
+		}
+		d.Min = floor
+	}
+	if i := strings.LastIndex(d.Name, "/"); i >= 0 {
+		d.Name, d.Version = d.Name[:i], d.Name[i+1:]
 	}
 	return d, nil
 }
 
-// splitConstraint separates a spec from its >= or > suffix.
-func splitConstraint(raw string) (nameVersion, op, min string) {
-	for _, sep := range []string{">=", ">"} {
-		if before, after, ok := strings.Cut(raw, sep); ok {
-			return strings.TrimSpace(before), sep, strings.TrimSpace(after)
-		}
-	}
-	return raw, "", ""
-}
-
-// Satisfies reports whether version falls in the range the dep admits: at or
-// above Min per Op, never above Version. Unconstrained admits any version
-// sharing Version as a dot-component prefix — "17" admits "17.0.18" the same
-// family match Conda's own MatchSpec syntax gives a bare "=17".
+// Satisfies reports whether version falls in the range the dep admits.
+//   - Version admits itself and every version it is a dot-component prefix of: "17" admits "17.0.18", the family match Conda's MatchSpec gives a bare "=17".
+//   - With Min, version must also be at or above Min, and a version above Version is admitted only within its family.
 func (d Dep) Satisfies(version string) bool {
-	if d.Op == "" {
-		return d.Version == "" || versionHasPrefix(version, d.Version)
-	}
-	switch cmp := CompareVersions(version, d.Min); d.Op {
-	case ">=":
-		if cmp < 0 {
-			return false
-		}
-	case ">":
-		if cmp <= 0 {
-			return false
-		}
-	default:
+	if d.Min != "" && CompareVersions(version, d.Min) < 0 {
 		return false
 	}
-	return d.Version == "" || CompareVersions(version, d.Version) <= 0
+	if d.Version == "" || versionHasPrefix(version, d.Version) {
+		return true
+	}
+	return d.Min != "" && CompareVersions(version, d.Version) <= 0
 }
 
 // versionHasPrefix reports whether every dot-separated component of prefix

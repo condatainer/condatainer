@@ -34,6 +34,7 @@ func Expand(r *Recipe, vars map[string]string) (*Recipe, error) {
 	for _, key := range t.Names() {
 		out.PH[key] = []string{vars[key]}
 	}
+	out.Axes, out.PHDefault = nil, nil
 
 	out.Deps = make([]string, len(r.Deps))
 	for i, dep := range r.Deps {
@@ -52,9 +53,14 @@ func Expand(r *Recipe, vars map[string]string) (*Recipe, error) {
 	// expansion unchanged.
 	out.Sources = make([]SourceURL, len(r.Sources))
 	for i, src := range r.Sources {
-		out.Sources[i] = SourceURL{Name: src.Name, Arch: src.Arch, URL: ReplaceVars(src.URL, vars), Prompt: ReplaceVars(src.Prompt, vars)}
+		src.URL, src.Prompt = ReplaceVars(src.URL, vars), ReplaceVars(src.Prompt, vars)
+		out.Sources[i] = src
 	}
 
+	out.Tests = make([]string, len(r.Tests))
+	for i, test := range r.Tests {
+		out.Tests[i] = ReplaceVars(test, vars)
+	}
 	out.Directives = slices.Clone(r.Directives)
 	return &out, nil
 }

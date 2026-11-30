@@ -3,12 +3,15 @@ package cmd
 import (
 	"bytes"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
 	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/build"
+	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/report"
 )
 
@@ -130,5 +133,28 @@ func TestPatternMatcher(t *testing.T) {
 		if got := patternMatcher(tc.pattern).MatchString(tc.name); got != tc.want {
 			t.Errorf("%q against %q = %v, want %v", tc.pattern, tc.name, got, tc.want)
 		}
+	}
+}
+
+// A template with a list per architecture is listed with the variants of every architecture checked, once each.
+func TestListRecipesTakesEachArchitecturesVariants(t *testing.T) {
+	root := t.TempDir()
+	p := filepath.Join(root, "recipes", "tool-template")
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	recipe := "#!/bin/bash\n#TARGET: tool/{v}\n" +
+		"#SOURCE: pkg arch=amd64 url=https://example.org/{v}-x86_64\n#SOURCE: pkg arch=arm64 url=https://example.org/{v}-aarch64\n" +
+		"#PH: v arch=amd64 values=2,1\n#PH: v arch=arm64 values=3,2\n"
+	if err := os.WriteFile(p, []byte(recipe), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cat, err := catalog.Open(t.Context(), []catalog.Spec{{Name: "local", Base: root}}, catalog.Cache{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := listRecipes(t.Context(), cat, nil, []string{"amd64", "arm64"})
+	if want := []string{"tool/2", "tool/1", "tool/3"}; err != nil || !slices.Equal(got, want) {
+		t.Errorf("listRecipes = %v, %v; want %v", got, err, want)
 	}
 }

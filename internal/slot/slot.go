@@ -60,7 +60,7 @@ var (
 // Parse reads every #SLOT: annotation of a script, in the order written. optional= is not an option there: a script's slot is always bound.
 //   - A problem is an error naming the line. What did parse is returned with it.
 //   - The value is the slot name, and a name written twice is refused.
-//   - default= and each choices= entry are overlay names or files. A version constraint or a {KEY} token is refused.
+//   - default= and each choices= entry are overlay names or files. A name that breaks the character rule or holds a {KEY} token is refused.
 //   - The default must be one of choices=, strict= needs choices=, and optional=true cannot have a default.
 //   - group= joins slots that one --slot value binds by short name. Such a slot needs a short name on every choice. A helper does not read it.
 //   - The slots of a group list the same short names, and their defaults are all given or all left out, each with one short name. A group name is not a slot name.
@@ -257,7 +257,7 @@ func splitList(s string) ([]string, error) {
 	return out, nil
 }
 
-// checkOverlayName refuses what a slot cannot bind: a version constraint, a {KEY} token or a `=`, which introduces a short name. A file passes as written.
+// checkOverlayName refuses what a slot cannot bind: a name that breaks the character rule, a {KEY} token or a `=`, which introduces a short name. A file passes as written.
 func checkOverlayName(v string) error {
 	if utils.IsPathDep(v) {
 		return nil
@@ -265,17 +265,10 @@ func checkOverlayName(v string) error {
 	if strings.ContainsAny(v, "{}") {
 		return errors.New("a {KEY} token is filled by a helper parameter, which a slot does not take")
 	}
-	dep, err := utils.ParseDep(v)
-	if err != nil {
-		return err
-	}
-	if dep.Op != "" {
-		return errors.New("a version constraint is for a build recipe; name the overlay or its version")
-	}
 	if strings.Contains(v, "=") {
 		return errors.New("write the overlay as name/version; = introduces a short name in choices=")
 	}
-	return nil
+	return utils.CheckName(v, false)
 }
 
 // Takes reports whether overlay is exactly one of the choices. A slot with no choices takes any overlay.

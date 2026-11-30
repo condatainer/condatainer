@@ -57,7 +57,7 @@ func (d *dirBackend) entries(_ context.Context) (map[string]*Entry, []SkippedRec
 }
 
 // HelperFiles lists the helper scripts of a directory source: the files directly in helpers/.
-//   - local is false for a source served over HTTP, which lists its helpers in index/helpers.json.
+//   - local is false for a source served over HTTP, which lists its helpers in index/helpers.json.gz.
 //   - Subdirectories and names that start with a dot are left out.
 //   - A directory source without helpers/ offers none.
 func (s *Source) HelperFiles() (files []string, local bool, err error) {

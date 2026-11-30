@@ -349,12 +349,12 @@ function _ocShowDetail() {
 function ocSelect(i) {
   const e = _ocShown[i];
   if (!e) return;
-  // vars hold user-entered values; empty means "use the default (latest)".
+  // vars hold user-entered values; empty means "use the axis's default=".
+  // An axis without default= has no default and must be chosen.
   _ocSel = { kind: 'script', entry: e, vars: {}, defaults: {} };
   if (e.is_template) {
     for (const k of (e.ph_names || [])) {
-      const vals = (e.ph || {})[k] || [];
-      _ocSel.defaults[k] = vals.find(v => v !== '*') || '';
+      _ocSel.defaults[k] = (e.ph_default || {})[k] || '';
       _ocSel.vars[k] = '';
     }
   }
@@ -374,7 +374,8 @@ function ocSelectConda(i) {
 }
 
 // _ocConcreteName returns the name/version spec that will be passed to `create`.
-// Empty placeholder/version inputs fall back to their default (latest) value.
+// An empty version falls back to the latest, and an empty placeholder to its
+// default=; a placeholder with neither stays as {name}.
 function _ocConcreteName() {
   if (!_ocSel) return '';
   if (_ocSel.kind === 'conda') {
@@ -411,7 +412,7 @@ function _ocRenderDetail() {
       for (const k of (e.ph_names || [])) {
         const dflt = _ocSel.defaults[k];
         html += '<div class="field"><label class="field-label">' + escHtml(k) + '</label>' +
-          makeComboboxHtml('oc-ph-' + k, '', dflt ? dflt + ' (default)' : 'value') +
+          makeComboboxHtml('oc-ph-' + k, '', dflt ? dflt + ' (default)' : 'choose a value') +
           '</div>';
       }
     }
@@ -445,17 +446,31 @@ function ocSetVar(k, v) {
   _ocScheduleInspect();
 }
 
+// _ocUnchosen lists the placeholders with no value typed and no default=.
+function _ocUnchosen() {
+  if (!_ocSel || _ocSel.kind !== 'script' || !_ocSel.entry.is_template) return [];
+  return (_ocSel.entry.ph_names || []).filter(k => !_ocSel.vars[k] && !_ocSel.defaults[k]);
+}
+
 // _ocScheduleInspect re-checks the concrete name against /api/avail/inspect
 // (interactive prompts, scheduler submission) after placeholder changes.
-// The Create button stays disabled while the check is in flight.
+// The Create button stays disabled while the check is in flight, and nothing
+// is checked until every placeholder has a value.
 function _ocScheduleInspect() {
   if (!_ocSel || _ocSel.kind === 'conda') return;
   clearTimeout(_ocInspectTimer);
   _ocInspectRes = null;
+  const box = gid('oc-inspect');
+  const unchosen = _ocUnchosen();
+  if (unchosen.length) {
+    _ocInspectPending = false;
+    if (box) box.innerHTML = '<div class="td-muted">Choose ' + unchosen.map(escHtml).join(', ') + '.</div>';
+    ocValidate();
+    return;
+  }
   _ocInspectPending = true;
   ocValidate();
   const name = _ocConcreteName();
-  const box = gid('oc-inspect');
   if (box) box.innerHTML = '<div class="td-muted">Checking build script…</div>';
   _ocInspectTimer = setTimeout(async () => {
     let info = null;
@@ -499,13 +514,14 @@ function _ocRenderInspect(info) {
 }
 
 // ocValidate enables the Create button only when the selection is ready:
-// no inspect in flight and every interactive prompt answered.
+// every placeholder has a value, no inspect is in flight, and every
+// interactive prompt is answered.
 function ocValidate() {
   const btn = gid('oc-create-btn');
   if (!btn || !_ocSel) return;
   let ok = true;
   if (_ocSel.kind === 'script') {
-    if (_ocInspectPending) ok = false;
+    if (_ocInspectPending || _ocUnchosen().length) ok = false;
     const n = (_ocInspectRes && _ocInspectRes.prompts) ? _ocInspectRes.prompts.length : 0;
     for (let i = 0; i < n; i++) {
       const el = gid('oc-ans-' + i);
@@ -519,7 +535,7 @@ function ocValidate() {
 
 async function ocCreate() {
   const name = _ocConcreteName();
-  if (!name) return;
+  if (!name || _ocUnchosen().length) return;
   const answers = [];
   const nPrompts = (_ocInspectRes && _ocInspectRes.prompts) ? _ocInspectRes.prompts.length : 0;
   for (let i = 0; i < nPrompts; i++) {

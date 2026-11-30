@@ -14,7 +14,7 @@ import (
 // for one tool, a modulefile tree for another.
 //
 // It answers with versions, not with a verdict. Newest decides whether
-// 1.23.1>=1.10 is satisfied, so that every caller applies one rule.
+// 1.23.1 with min=1.10 is satisfied, so that every caller applies one rule.
 type Have func(name string) []string
 
 // Newest returns the newest version h reports for dep.Name that dep admits.
@@ -328,4 +328,45 @@ func haveFromReleased[V any](installed map[string]V) Have {
 		}
 		return out
 	}
+}
+
+// AxisDefaults is the default offered for each axis of a template a person leaves open, from the lists e serves.
+//   - An axis a #DEP: uses as a tool's version, as star_version in star/{star_version}, offers the newest installed version its list admits, else its default=, else the newest in its list.
+//   - Every other axis offers its default=, or nothing, and must be answered.
+func (e *Entry) AxisDefaults(have Have) map[string]string {
+	out := map[string]string{}
+	for axis, value := range e.PHDefault {
+		out[axis] = value
+	}
+	for _, raw := range e.Deps {
+		dep, err := utils.ParseDep(raw)
+		if err != nil || strings.Contains(dep.Name, "/") || len(dep.Version) < 3 || dep.Version[0] != '{' || dep.Version[len(dep.Version)-1] != '}' {
+			continue
+		}
+		axis := dep.Version[1 : len(dep.Version)-1]
+		values, ok := e.PH[axis]
+		if !ok {
+			continue
+		}
+		open := slices.Contains(values, "*")
+		installed := ""
+		if have != nil {
+			for _, v := range have(dep.Name) {
+				if (open || slices.Contains(values, v)) && (installed == "" || utils.CompareVersions(v, installed) > 0) {
+					installed = v
+				}
+			}
+		}
+		switch {
+		case installed != "":
+			out[axis] = installed
+		case out[axis] == "":
+			for _, v := range values {
+				if v != "*" && (out[axis] == "" || utils.CompareVersions(v, out[axis]) > 0) {
+					out[axis] = v
+				}
+			}
+		}
+	}
+	return out
 }

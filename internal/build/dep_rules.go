@@ -43,8 +43,3 @@ func validateDeps(name string, typ artifact.Type, deps []string) error {
 
 	return errors.Join(errs...)
 }
-
-// validateRecipe reports why a catalog recipe may not be built: the dependency rules, then the headers its type may not declare.
-func validateRecipe(r *catalog.Recipe) error {
-	return errors.Join(validateDeps(r.Name, r.Type, r.Deps), r.Validate())
-}

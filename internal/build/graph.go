@@ -29,6 +29,7 @@ type BuildGraph struct {
 	localBuilds     []*BuildObject          // Builds to run locally (no scheduler)
 	schedulerBuilds []*BuildObject          // Builds to submit via scheduler
 	jobIDs          map[string]string       // Job IDs for scheduler builds (name/version -> job ID)
+	resolved        map[string]string       // each #DEP: as written to the node the plan resolved it to
 	scheduler       scheduler.Scheduler     // Active scheduler (SLURM, PBS, etc.)
 
 	// Config
@@ -127,9 +128,16 @@ func (bg *BuildGraph) resolvePlan(ctx context.Context, roots []string, hidden ma
 		return err
 	}
 
+	bg.resolved = plan.Resolved
 	order := make([]*BuildObject, 0, len(plan.Order))
+	ordered := map[string]bool{}
 	for _, node := range plan.Order {
 		name := node.Name()
+		// Two #DEP: lines written differently may resolve to one release.
+		if ordered[name] {
+			continue
+		}
+		ordered[name] = true
 		obj, seeded := bg.graph[name]
 		if !seeded {
 			// Installed and not a root: nothing to build. It is mounted into
@@ -202,7 +210,7 @@ func (bg *BuildGraph) dependencyPlan(obj *BuildObject) (map[string]plannedDep, b
 			}
 			requested, constrained = parsed.NameVersion(), parsed.String()
 		}
-		if depObj, inGraph := bg.graph[requested]; inGraph && !bg.installedAlready(depObj) {
+		if depObj, inGraph := bg.graph[bg.nodeName(raw)]; inGraph && !bg.installedAlready(depObj) {
 			dep, ok := depObj.plannedAs()
 			if !ok {
 				return nil, false
@@ -252,14 +260,26 @@ func (bg *BuildGraph) pruneDependencies(order []*BuildObject, roots []string) []
 	return kept
 }
 
+// nodeName is the graph node a dependency of a build is: the release the plan resolved it to, else its name/version as written, else a path as given.
+func (bg *BuildGraph) nodeName(raw string) string {
+	if utils.IsPathDep(raw) {
+		return raw
+	}
+	parsed, err := utils.ParseDep(raw)
+	if err != nil {
+		return raw
+	}
+	if name, ok := bg.resolved[parsed.String()]; ok {
+		return name
+	}
+	return parsed.NameVersion()
+}
+
 // graphDependencies names the dependencies of obj that are nodes of this graph.
 func (bg *BuildGraph) graphDependencies(obj *BuildObject) []string {
 	var out []string
 	for _, raw := range obj.Dependencies() {
-		name := raw
-		if parsed, err := utils.ParseDep(raw); err == nil {
-			name = parsed.NameVersion()
-		}
+		name := bg.nodeName(raw)
 		if depObj, ok := bg.graph[name]; ok && !bg.installedAlready(depObj) {
 			out = append(out, name)
 		}
@@ -372,10 +392,7 @@ func (bg *BuildGraph) runSchedulerStep() error {
 		// Collect dependency job IDs
 		depIDs := []string{}
 		for _, rawDep := range obj.Dependencies() {
-			dep := rawDep
-			if parsed, err := utils.ParseDep(rawDep); err == nil {
-				dep = parsed.NameVersion()
-			}
+			dep := bg.nodeName(rawDep)
 			// Absent from the graph means the resolver satisfied it with an
 			// installed version, so there is no job to wait on.
 			if _, inGraph := bg.graph[dep]; !inGraph {

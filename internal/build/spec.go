@@ -35,8 +35,8 @@ type ImageSpec struct {
 	// intact, substituted when the image is loaded.
 	Prefix string
 	Env    []meta.EnvVar
-	// Noarch is the recipe's #ARCH: noarch declaration. Without it the artifact
-	// runs only where it was built.
+	// Noarch is set when every #SOURCE: line of the recipe is arch=noarch. Without it
+	// the artifact runs only where it was built.
 	Noarch bool
 	// License is the recipe's #LICENSE:, verbatim. Redistribute is its
 	// #REDISTRIBUTE: answer, nil when it did not answer. Both are recorded and
@@ -60,7 +60,7 @@ type SourceSpec struct {
 	// TargetTemplate is the #TARGET: the name was rendered from; empty when the
 	// recipe is not a template.
 	TargetTemplate string
-	// RequiresInput reports that the recipe declared #SOURCE: ask: prompts. The
+	// RequiresInput reports that the recipe declared asked #SOURCE: prompts. The
 	// answers are execution input and are never recorded — this
 	// says only that a rebuild needs a human.
 	RequiresInput bool
@@ -233,8 +233,8 @@ func buildEnv(spec Spec, opts Options) []string {
 }
 
 // Manifest renders what the image records about itself and where it came from. A
-// projection of Spec and nothing else, so no host, job ID, local path or ask:
-// answer can reach it — none of them is in Spec to begin with.
+// projection of Spec and nothing else, so no host, job ID, local path or
+// asked answer can reach it — none of them is in Spec to begin with.
 func (s Spec) Manifest() meta.Manifest {
 	return meta.Manifest{
 		SchemaVersion: meta.SchemaVersion,
@@ -252,8 +252,8 @@ func (s Spec) Manifest() meta.Manifest {
 }
 
 // platform is where this artifact was built and where it may run. Only a recipe
-// that declared #ARCH:noarch is portable — nothing infers portability, because
-// getting it wrong does not crash, it silently returns wrong answers.
+// whose #SOURCE: lines are all arch=noarch is portable. Nothing infers portability,
+// because getting it wrong does not crash, it silently returns wrong answers.
 func (s Spec) platform() meta.Platform {
 	if s.Image.Noarch {
 		return meta.Platform{OS: "linux", Arch: meta.ArchNone}

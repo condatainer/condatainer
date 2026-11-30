@@ -6,8 +6,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-
-	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // Template is a #TARGET: pattern: the module path a recipe builds, with {name}
@@ -60,10 +58,15 @@ func (t *Template) Fill(vars map[string]string) (string, error) {
 
 // Match recovers the values that would produce name, matching against the #PH:
 // value sets rather than a wildcard: a closed set is its own pattern, and only
-// a * branch is permissive.
+// a * branch is permissive. An axis with an empty list matches nothing.
 func (t *Template) Match(name string, ph map[string][]string) (map[string]string, bool) {
 	if len(t.parts) == 0 || !strings.HasPrefix(name, t.leadingLiteral()) {
 		return nil, false
+	}
+	for _, key := range t.Names() {
+		if values, ok := ph[key]; ok && len(values) == 0 {
+			return nil, false
+		}
 	}
 
 	var pattern strings.Builder
@@ -189,13 +192,13 @@ func ValidateTemplate(target string, ph map[string][]string) []string {
 	for _, name := range slices.Sorted(maps.Keys(ph)) {
 		if !slices.Contains(inTarget, name) {
 			problems = append(problems,
-				fmt.Sprintf("#PH:%s is declared but {%s} is missing from #TARGET:", name, name))
+				fmt.Sprintf("#PH: %s is declared but {%s} is missing from #TARGET:", name, name))
 		}
 	}
 	for _, name := range inTarget {
 		if _, ok := ph[name]; !ok {
 			problems = append(problems,
-				fmt.Sprintf("#TARGET: uses {%s} but there is no #PH:%s declaration", name, name))
+				fmt.Sprintf("#TARGET: uses {%s} but there is no #PH: %s declaration", name, name))
 		}
 	}
 
@@ -217,39 +220,4 @@ func isOpen(values []string) bool { return slices.Contains(values, "*") }
 // #PH: of that name would be replaced too early.
 const reservedPH = "prefix"
 
-// parsePH parses a "#PH:name:values" body into its name and concrete values. A
-// body that cannot be used returns a problem saying why, and no name.
-func parsePH(value string) (name string, values []string, problem string) {
-	name, raw, ok := strings.Cut(value, ":")
-	name = strings.TrimSpace(name)
-	values = utils.ParseValueList(raw)
-	switch {
-	case !ok || name == "" || len(values) == 0:
-		return "", nil, fmt.Sprintf("#PH:%s is malformed; the form is #PH:<name>:<values>", value)
-	case name == reservedPH:
-		return "", nil, fmt.Sprintf("#PH:%s is reserved: {%s} is substituted when the image is loaded, not at build time", name, name)
-	case strings.Contains(raw, ",") && strings.Contains(raw, "|"):
-		return "", nil, fmt.Sprintf("#PH:%s mixes , and |; the separator sets the ordering, so a list may use only one", name)
-	}
-	return name, values, ""
-}
-
 var placeholderToken = regexp.MustCompile(`\{([A-Za-z_][A-Za-z0-9_]*)\}`)
-
-// sourcePlaceholderProblems reports a {name} in a #SOURCE: with no #PH: behind
-// it. It would be left standing in the URL, which then fetches nothing.
-func sourcePlaceholderProblems(sources []SourceURL, ph map[string][]string) []string {
-	var problems []string
-	seen := map[string]bool{}
-	for _, src := range sources {
-		for _, m := range placeholderToken.FindAllStringSubmatch(src.URL+" "+src.Prompt, -1) {
-			token := m[1]
-			if _, declared := ph[token]; declared || seen[src.Name+"{"+token+"}"] {
-				continue
-			}
-			seen[src.Name+"{"+token+"}"] = true
-			problems = append(problems, fmt.Sprintf("#SOURCE:%s uses {%s} with no matching #PH:%s", src.Name, token, token))
-		}
-	}
-	return problems
-}

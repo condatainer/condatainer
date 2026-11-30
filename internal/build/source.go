@@ -90,7 +90,7 @@ func (b *BuildObject) fetchDeclaredSources(ctx context.Context) error {
 	return nil
 }
 
-// resolveAsked gives each ask: source the link or file its answer supplied, taking answers in declaration order.
+// resolveAsked gives each asked source the link or file its answer supplied, taking answers in declaration order.
 //   - An answer is an http or https link, or the path of a file that exists, made absolute.
 //   - Anything else is refused, and the refusal does not echo it: an answered link is a per-user secret.
 //   - --yes supplies empty answers, which is this refusal rather than a fetch of "".

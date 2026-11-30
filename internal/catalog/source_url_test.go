@@ -3,71 +3,80 @@ package catalog
 import (
 	"errors"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
-func TestParseSourceTakesNameThenURLs(t *testing.T) {
-	rec := parse(t, "recipes/grch38/idx", strings.Join([]string{
-		"#TYPE:data",
-		"#SOURCE:gtf https://example.invalid/a.gtf.gz",
-		"#SOURCE:genome https://example.invalid/g.fa.gz",
+func TestReadSource(t *testing.T) {
+	rec := parse(t, "recipes/cellranger/9.0.1", strings.Join([]string{
+		"#SOURCE: gtf arch=noarch url=https://example.invalid/a.gtf.gz?x=1",
+		"#SOURCE: crx arch=amd64,arm64 prompt='10x links expire after one day. Paste the link'",
 		"echo build",
 	}, "\n"))
 
-	if len(rec.Sources) != 2 {
-		t.Fatalf("parsed %d sources, want 2: %+v", len(rec.Sources), rec.Sources)
+	want := []SourceURL{
+		{Name: "gtf", Arch: Arches{ArchNoarch}, URL: "https://example.invalid/a.gtf.gz?x=1", Line: 1},
+		{Name: "crx", Arch: Arches{ArchAMD64, ArchARM64}, Prompt: "10x links expire after one day. Paste the link", Line: 2},
 	}
-	if got := rec.Sources[0]; got.Name != "gtf" || got.URL != "https://example.invalid/a.gtf.gz" {
-		t.Errorf("first source = %+v", got)
-	}
-	if got := rec.Sources[1]; got.Name != "genome" || got.URL != "https://example.invalid/g.fa.gz" {
-		t.Errorf("second source = %+v", got)
+	if !slices.EqualFunc(rec.Sources, want, func(a, b SourceURL) bool {
+		return a.Name == b.Name && slices.Equal(a.Arch, b.Arch) && a.URL == b.URL && a.Prompt == b.Prompt && a.Line == b.Line
+	}) {
+		t.Errorf("Sources = %+v, want %+v", rec.Sources, want)
 	}
 }
 
-func TestMalformedSourceIsSkippedThenReported(t *testing.T) {
-	for _, tc := range []struct{ name, line string }{
-		{"no url", "#SOURCE:gtf"},
-		{"two urls", "#SOURCE:gtf https://example.invalid/a https://mirror.invalid/a"},
-		{"name with a dash", "#SOURCE:my-gtf https://example.invalid/a"},
-		{"name starting with a digit", "#SOURCE:1gtf https://example.invalid/a"},
-		{"empty", "#SOURCE:"},
+// A #SOURCE: line that breaks a rule of its own is refused on its line.
+func TestReadSourceRefuses(t *testing.T) {
+	for line, want := range map[string]string{
+		"#SOURCE: gtf url=https://a":                                                    "arch= is required",
+		"#SOURCE: gtf arch=x86_64 url=https://a":                                        "not an architecture",
+		"#SOURCE: gtf arch=amd64,amd64 url=https://a":                                   "listed twice",
+		"#SOURCE: gtf arch=noarch,amd64 url=https://a":                                  "listed alone",
+		"#SOURCE: gtf arch=noarch":                                                      "url= or prompt= is required",
+		"#SOURCE: gtf arch=noarch url=https://a prompt=p":                               "write one",
+		"#SOURCE: crx arch=amd64 ask=true prompt=p":                                     "ask",
+		"#SOURCE: my-gtf arch=noarch url=https://a":                                     "not a source name",
+		"#SOURCE: 1gtf arch=noarch url=https://a":                                       "not a source name",
+		"#SOURCE: gtf arch=noarch url=https://a url=https://b":                          "url",
+		"#SOURCE: gtf arch=noarch url=https://a mirror=https://b":                       "mirror",
+		"#SOURCE: bin arch=amd64 url=https://a\n#SOURCE: bin arch=amd64 url=https://b":  "lines 1 and 2",
+		"#SOURCE: bin arch=noarch url=https://a\n#SOURCE: bin arch=arm64 url=https://b": "lines 1 and 2",
+		"#SOURCE: a arch=amd64 url=https://a\n#SOURCE: b arch=arm64 url=https://b":      "no architecture",
+		"#SOURCE: gtf arch=noarch url=ftp://example.org/a.gtf":                          "not an http or https link",
+		"#SOURCE: gtf arch=noarch url=example.org/a.gtf":                                "not an http or https link",
+		"#SOURCE: gtf arch=noarch url=https:///a.gtf":                                   "not an http or https link",
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			rec := parse(t, "recipes/grch38/idx", "#TYPE:data\n"+tc.line+"\necho build\n")
-			if len(rec.Sources) != 0 {
-				t.Fatalf("parsing kept %+v; a malformed line must be skipped", rec.Sources)
-			}
-			err := rec.Validate()
-			if err == nil || !strings.Contains(err.Error(), "#SOURCE:") {
-				t.Errorf("Validate() = %v, want it to name the bad declaration", err)
-			}
-		})
+		_, err := ParseRecipe("recipes/tool/1", strings.NewReader(line+"\necho build\n"))
+		if !errors.Is(err, ErrInvalidRecipe) || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: err = %v, want ErrInvalidRecipe containing %q", line, err, want)
+		}
 	}
 }
 
-func TestDuplicateSourceNameIsRejected(t *testing.T) {
-	rec := parse(t, "recipes/grch38/idx", strings.Join([]string{
-		"#TYPE:data",
-		"#SOURCE:gtf https://example.invalid/a",
-		"#SOURCE:gtf https://example.invalid/b",
-		"echo build",
-	}, "\n"))
-
-	err := rec.Validate()
-	if err == nil || !strings.Contains(err.Error(), "twice") {
-		t.Errorf("Validate() = %v, want a duplicate-name rejection", err)
+// A recipe builds where every source name has a line, with noarch covering all.
+func TestRecipeArchIsDerivedFromItsSources(t *testing.T) {
+	for text, want := range map[string][]Arch{
+		"echo build\n": nil,
+		"#SOURCE: jar arch=noarch url=https://a\n":                                         {ArchNoarch},
+		"#SOURCE: bin arch=amd64 url=https://a\n":                                          {ArchAMD64},
+		"#SOURCE: bin arch=amd64 url=https://a\n#SOURCE: bin arch=arm64 url=https://b\n":   {ArchAMD64, ArchARM64},
+		"#SOURCE: bin arch=amd64,arm64 prompt=p\n#SOURCE: gtf arch=noarch url=https://g\n": {ArchAMD64, ArchARM64},
+		"#SOURCE: bin arch=amd64 url=https://a\n#SOURCE: gtf arch=noarch url=https://g\n":  {ArchAMD64},
+	} {
+		if got := parse(t, "recipes/tool/1", text).Arch; !slices.Equal(got, want) {
+			t.Errorf("%q: Arch = %v, want %v", text, got, want)
+		}
 	}
 }
 
 func TestExpandSubstitutesSourceURLs(t *testing.T) {
 	rec := parse(t, "recipes/grch38/gtf-gencode", strings.Join([]string{
 		"#TARGET:grch38/gtf-gencode/{gencode_version}",
-		"#PH:gencode_version:49,48",
-		"#SOURCE:gtf https://example.invalid/release_{gencode_version}/v{gencode_version}.gtf.gz",
+		"#PH: gencode_version values=49,48",
+		"#SOURCE: gtf arch=noarch url=https://example.invalid/release_{gencode_version}/v{gencode_version}.gtf.gz",
 		"echo build",
 	}, "\n"))
 
@@ -92,7 +101,7 @@ func TestExpandSubstitutesSourceURLs(t *testing.T) {
 // other annotation. Changing a URL must not move a key by itself — only the
 // bytes it served can, through the src= lines.
 func TestSourceLineLeavesTheRecipePreimage(t *testing.T) {
-	const body = "#TYPE:data\n#SOURCE:gtf %s\necho build\n"
+	const body = "#TYPE:data\n#SOURCE: gtf arch=noarch url=%s\necho build\n"
 	a := utils.StripComments([]byte(strings.ReplaceAll(body, "%s", "https://example.invalid/a")))
 	b := utils.StripComments([]byte(strings.ReplaceAll(body, "%s", "https://mirror.invalid/a")))
 	if string(a) != string(b) {
@@ -100,33 +109,13 @@ func TestSourceLineLeavesTheRecipePreimage(t *testing.T) {
 	}
 }
 
-func TestParseSourceAskTakesAPromptNotURLs(t *testing.T) {
-	rec := parse(t, "recipes/cellranger/9.0.1", strings.Join([]string{
-		"#TYPE:app",
-		"#SOURCE:crx ask:10x links expire after one day. Paste the tar.gz link",
-		"#SOURCE:gtf https://example.invalid/a.gtf",
-		"echo build",
-	}, "\n"))
-
-	if len(rec.Sources) != 2 {
-		t.Fatalf("parsed %d sources, want 2: %+v", len(rec.Sources), rec.Sources)
-	}
-	if got := rec.Sources[0]; got.Name != "crx" || got.URL != "" ||
-		got.Prompt != "10x links expire after one day. Paste the tar.gz link" {
-		t.Errorf("ask source = %+v, want the whole prompt and no URLs", got)
-	}
-	if got := rec.Sources[1]; got.Prompt != "" || got.URL == "" {
-		t.Errorf("literal source = %+v, want a URL and no prompt", got)
-	}
-}
-
-// The prompts are the ask: sources in declaration order, so answers split by count alone.
+// The prompts are the asked sources in declaration order, so answers split by count alone.
 func TestPromptsListTheAsksInOrder(t *testing.T) {
 	rec := parse(t, "recipes/cellranger/9.0.1", strings.Join([]string{
 		"#TYPE:app",
-		"#SOURCE:crx ask:first ask",
-		"#SOURCE:gtf https://example.invalid/a.gtf",
-		"#SOURCE:idx ask:second ask",
+		"#SOURCE: crx arch=amd64,arm64 prompt='first ask'",
+		"#SOURCE: gtf arch=noarch url=https://example.invalid/a.gtf",
+		"#SOURCE: idx arch=amd64,arm64 prompt='second ask'",
 		"echo build",
 	}, "\n"))
 
@@ -136,21 +125,11 @@ func TestPromptsListTheAsksInOrder(t *testing.T) {
 	}
 }
 
-func TestAskWithNoPromptIsMalformed(t *testing.T) {
-	rec := parse(t, "recipes/cellranger/9.0.1", "#TYPE:app\n#SOURCE:crx ask:\necho build\n")
-	if len(rec.Sources) != 0 {
-		t.Fatalf("parsing kept %+v; an ask with no prompt must be skipped", rec.Sources)
-	}
-	if err := rec.Validate(); err == nil || !strings.Contains(err.Error(), "#SOURCE:") {
-		t.Errorf("Validate() = %v, want it to name the bad declaration", err)
-	}
-}
-
 func TestExpandSubstitutesTheAskPrompt(t *testing.T) {
 	rec := parse(t, "recipes/grch38/x", strings.Join([]string{
 		"#TARGET:grch38/x/{v}",
-		"#PH:v:1,2",
-		"#SOURCE:crx ask:paste the link for release {v}",
+		"#PH: v values=1,2",
+		"#SOURCE: crx arch=noarch prompt='paste the link for release {v}'",
 		"echo build",
 	}, "\n"))
 	out, err := Expand(rec, map[string]string{"v": "2"})
@@ -163,62 +142,47 @@ func TestExpandSubstitutesTheAskPrompt(t *testing.T) {
 }
 
 // A definition is built by apptainer, not run as a script, so nothing would
-// fetch a #SOURCE:. Declaring one is refused rather than silently ignored.
-func TestDefinitionRefusesSource(t *testing.T) {
+// fetch a #SOURCE: or run a #TEST:. Declaring one is refused rather than silently ignored.
+func TestDefinitionRefusesSourceAndTest(t *testing.T) {
 	for _, tc := range []struct{ name, header, key string }{
-		{"source", "#SOURCE:gtf https://example.invalid/a", "#SOURCE"},
-		{"ask source", "#SOURCE:crx ask:paste the link", "#SOURCE"},
-		{"malformed source", "#SOURCE:gtf", "#SOURCE"},
+		{"source", "#SOURCE: gtf arch=noarch url=https://example.invalid/a", "#SOURCE"},
+		{"ask source", "#SOURCE: crx arch=amd64 prompt='paste the link'", "#SOURCE"},
+		{"test", "#TEST: true", "#TEST"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			rec := parse(t, "recipes/ubuntu24/thing.def",
-				tc.header+"\nBootstrap: docker\nFrom: ubuntu:24.04\n")
-			err := rec.Validate()
-			if err == nil || !strings.Contains(err.Error(), tc.key+":") ||
+			_, err := ParseRecipe("recipes/ubuntu24/thing.def",
+				strings.NewReader(tc.header+"\nBootstrap: docker\nFrom: ubuntu:24.04\n"))
+			if !errors.Is(err, ErrInvalidRecipe) || !strings.Contains(err.Error(), tc.key+":") ||
 				!strings.Contains(err.Error(), "definition") {
-				t.Errorf("Validate() = %v, want a refusal naming %s on a definition", err, tc.key)
+				t.Errorf("err = %v, want a refusal naming %s on a definition", err, tc.key)
 			}
 		})
 	}
 
 	// The same header stays legal in a script recipe.
-	script := parse(t, "recipes/grch38/idx",
-		"#TYPE:data\n#SOURCE:gtf https://example.invalid/a\necho build\n")
-	if err := script.Validate(); err != nil {
-		t.Errorf("a script recipe was refused: %v", err)
-	}
+	parse(t, "recipes/grch38/idx",
+		"#TYPE:data\n#SOURCE: gtf arch=noarch url=https://example.invalid/a\necho build\n")
 }
 
-func TestSourcePerArchitecture(t *testing.T) {
+func TestSourcesFor(t *testing.T) {
 	rec := parse(t, "recipes/tool/1", strings.Join([]string{
-		"#SOURCE:bin amd64 https://example.invalid/tool-x64",
-		"#SOURCE:bin arm64 https://example.invalid/tool-a64",
-		"#SOURCE:pkg arm64 ask:paste the arm64 link",
+		"#SOURCE: bin arch=amd64 url=https://example.invalid/tool-x64",
+		"#SOURCE: bin arch=arm64 url=https://example.invalid/tool-a64",
+		"#SOURCE: pkg arch=arm64 prompt='paste the arm64 link'",
+		"#SOURCE: gtf arch=noarch url=https://example.invalid/a.gtf",
 	}, "\n")+"\n")
 	got, err := rec.SourcesFor("arm64")
-	if err != nil || len(got) != 2 || got[0].URL != "https://example.invalid/tool-a64" || got[1].Prompt != "paste the arm64 link" {
+	if err != nil || len(got) != 3 || got[0].URL != "https://example.invalid/tool-a64" || got[1].Prompt != "paste the arm64 link" || got[2].Name != "gtf" {
 		t.Fatalf("SourcesFor(arm64) = %+v, %v", got, err)
-	}
-	if _, err := rec.SourcesFor("amd64"); !errors.Is(err, ErrNoSourceForArch) {
-		t.Errorf("SourcesFor(amd64) error = %v, want ErrNoSourceForArch", err)
-	}
-	for _, text := range []string{
-		"#SOURCE:bin amd64 https://a\n#SOURCE:bin amd64 https://b\n",
-		"#SOURCE:bin https://a\n#SOURCE:bin arm64 https://b\n",
-		"#SOURCE:bin x86_64 https://a\n",
-	} {
-		if err := parse(t, "recipes/tool/1", text).Validate(); !errors.Is(err, ErrInvalidRecipe) {
-			t.Errorf("Validate(%q) = %v, want ErrInvalidRecipe", text, err)
-		}
 	}
 }
 
-// An ask: for one architecture is a question only on that architecture.
+// An asked source for one architecture is a question only on that architecture.
 func TestPromptsCountOnlyTheAsksOfTheArchitecture(t *testing.T) {
 	rec := parse(t, "recipes/tool/1.0", strings.Join([]string{
 		"#TYPE:app",
-		"#SOURCE:pkg arm64 ask:arm64 link",
-		"#SOURCE:pkg amd64 https://example.invalid/tool-amd64.tar.gz",
+		"#SOURCE: pkg arch=arm64 prompt='arm64 link'",
+		"#SOURCE: pkg arch=amd64 url=https://example.invalid/tool-amd64.tar.gz",
 		"echo build",
 	}, "\n"))
 

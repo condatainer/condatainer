@@ -78,24 +78,17 @@ func TestScanFindsDeclarationsAcrossScripts(t *testing.T) {
 	}
 }
 
-// A range is a build-recipe feature. An analysis names one exact version, so a
-// constrained declaration is a finding that says what to write instead.
-func TestScanRejectsAVersionConstraint(t *testing.T) {
+// A declaration that breaks the character rule is a finding that names the character.
+func TestScanRejectsAnInvalidName(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, "run.sh", "#!/bin/bash\n#DEP: star/2.7.11b>=2.7.0\nrun\n")
 
 	result := scan(t, root)
-	if len(result.Requests) != 0 {
-		t.Fatalf("requests = %v, want the constrained declaration refused", keys(result))
+	if len(result.Requests) != 0 || len(result.Findings) != 1 {
+		t.Fatalf("requests = %v, findings = %#v; want the declaration refused", keys(result), result.Findings)
 	}
-	if len(result.Findings) != 1 {
-		t.Fatalf("findings = %#v, want one", result.Findings)
-	}
-	if !strings.Contains(result.Findings[0].Reason, "star/2.7.11b") {
-		t.Errorf("finding does not name the exact version to write: %q", result.Findings[0].Reason)
-	}
-	if !strings.Contains(result.Findings[0].Reason, "build recipe") {
-		t.Errorf("finding does not say where a range belongs: %q", result.Findings[0].Reason)
+	if !strings.Contains(result.Findings[0].Reason, "'>' is not allowed") {
+		t.Errorf("finding does not name the character: %q", result.Findings[0].Reason)
 	}
 }
 
@@ -633,9 +626,9 @@ func TestScanScriptMountsNoSlotOnlyRequest(t *testing.T) {
 
 func TestScanReportsABadSlot(t *testing.T) {
 	root := t.TempDir()
-	write(t, root, "quant.sh", "#!/bin/bash\n#SLOT: genome default=a/b>=1\nquant\n")
+	write(t, root, "quant.sh", "#!/bin/bash\n#SLOT: genome default=a/b>1\nquant\n")
 	result := scan(t, root)
-	if len(result.Findings) != 1 || !strings.Contains(result.Findings[0].Reason, "version constraint") {
+	if len(result.Findings) != 1 || !strings.Contains(result.Findings[0].Reason, "'>' is not allowed") {
 		t.Fatalf("findings = %+v", result.Findings)
 	}
 }

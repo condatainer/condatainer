@@ -6,7 +6,7 @@ import (
 	"fmt"
 )
 
-// IndexSchemaVersion is the format of index/recipes.json and index/helpers.json.
+// IndexSchemaVersion is the format of index/recipes.json.gz and index/helpers.json.gz.
 const IndexSchemaVersion = 1
 
 // ErrIndexSchema reports an index this build does not read.

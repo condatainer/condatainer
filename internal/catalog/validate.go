@@ -3,136 +3,99 @@ package catalog
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/artifact"
-	"github.com/condatainer/condatainer/internal/utils"
+	"github.com/condatainer/condatainer/internal/notation"
 )
 
-// ErrInvalidRecipe reports a recipe that declares something its type may not.
+// ErrInvalidRecipe reports a recipe that does not read, or that declares something its type may not.
 var ErrInvalidRecipe = errors.New("catalog: invalid recipe")
 
 // ErrUnsupportedArch reports a recipe that does not build on this machine's architecture.
 var ErrUnsupportedArch = errors.New("catalog: recipe does not build on this architecture")
 
-// Validate reports headers a recipe of this type may not declare.
-//   - It runs once the recipe is fetched for a build, not while indexing: one bad recipe must not take a whole collection out of a listing.
-//   - The rules only a recipe has:
-//   - #ARCH: only app and data, and only noarch or a list of amd64 and arm64: an os is a root
-//     filesystem and always architecture-specific.
-//   - A definition declares no #SOURCE:. Apptainer builds it from its own bootstrap,
-//     so nothing would fetch it.
-//   - #PH:, #TARGET: and #SOURCE: placeholders agree.
-//   - #REDISTRIBUTE: is rejected unless yes or no. A typo read as "unanswered" would
-//     fall back to the type default and publish what the author meant to hold back.
-func (r *Recipe) Validate() error {
-	var errs []error
-
-	for _, problem := range r.placeholderProblems {
-		errs = append(errs, fmt.Errorf("%w: %s: %s", ErrInvalidRecipe, r.Name, problem))
+// problems reports the rules the recipe breaks across its lines, after every line has read.
+//   - They are checked when the file is read, so a recipe that breaks one is skipped by a directory source and never reaches a build.
+//   - #TARGET: and #PH: agree, and every {name} in a header is a #PH: axis.
+//   - The script never writes ${name} for an axis, which the fill would change.
+//   - A definition declares no #SOURCE: and no #TEST:. Apptainer builds it from its own bootstrap, so nothing would fetch or run them.
+//   - #TYPE: agrees with the type, and #REDISTRIBUTE: is yes or no. A typo read as silence would build or publish what the author did not mean.
+func (rec *Recipe) problems(isDef bool) []string {
+	axes := make([]string, 0, len(rec.Axes))
+	for name := range rec.Axes {
+		axes = append(axes, name)
 	}
+	out := placeholderProblems(rec)
+	out = append(out, tokenProblems(rec.Text, axes)...)
+	out = append(out, shellVarProblems(rec.Text, axes)...)
 
-	if len(r.Arch) > 0 {
-		switch r.Type {
-		case artifact.TypeApp, artifact.TypeData:
-			if problem := archProblem(r.Arch); problem != "" {
-				errs = append(errs, fmt.Errorf("%w: %s declares #ARCH:%s; %s",
-					ErrInvalidRecipe, r.Name, joinArch(r.Arch), problem))
-			}
-		default:
-			errs = append(errs, fmt.Errorf("%w: %s is type %s and may not declare #ARCH:; a root filesystem is always architecture-specific",
-				ErrInvalidRecipe, r.Name, r.Type))
+	if isDef {
+		if len(rec.Sources) > 0 {
+			out = append(out, "a definition may not declare #SOURCE:; only a script recipe fetches sources")
+		}
+		if len(rec.Tests) > 0 {
+			out = append(out, "a definition may not declare #TEST:; only a script recipe runs tests")
 		}
 	}
 
-	// #SOURCE: belongs to a script build, which fetches before its body. A
-	// definition has no such step, so declaring one would be silently ignored.
-	if strings.HasSuffix(r.Path, ".def") {
-		for _, a := range utils.ScanAnnotations(r.Text) {
-			if a.Key == "#SOURCE" {
-				errs = append(errs, fmt.Errorf("%w: %s is a definition and may not declare #SOURCE:; only a script recipe fetches sources",
-					ErrInvalidRecipe, r.Name))
-				break
-			}
-		}
-	}
-
-	// A #TYPE: that disagrees with the derived type is rejected rather than
-	// ignored, for the reason #REDISTRIBUTE: is: silence and a wrong answer must
-	// not look the same. DeriveType accepts only app and data, and a .def takes
-	// its type from its path, so anything else read as silence and built as
-	// whatever the default happened to be. Restating the type a recipe already
-	// has stays legal.
-	//
-	// #TYPE: env is the case this exists for. env is what `overlay freeze`
-	// produces from a writable overlay; no recipe can produce one, and DeriveType
-	// never returns it, so the declaration could only ever have built an app.
-	if r.DeclaredType != "" && artifact.Type(r.DeclaredType) != r.Type {
-		if artifact.Type(r.DeclaredType) == artifact.TypeEnv {
-			errs = append(errs, fmt.Errorf("%w: %s declares #TYPE:env; env is what `overlay freeze` produces from a writable overlay and cannot be declared by a recipe",
-				ErrInvalidRecipe, r.Name))
+	// #TYPE: env is what `overlay freeze` produces from a writable overlay. No
+	// recipe produces one, and DeriveType never returns it.
+	if rec.DeclaredType != "" && artifact.Type(rec.DeclaredType) != rec.Type {
+		if artifact.Type(rec.DeclaredType) == artifact.TypeEnv {
+			out = append(out, "#TYPE: env is what `overlay freeze` produces from a writable overlay, and a recipe cannot declare it")
 		} else {
-			errs = append(errs, fmt.Errorf("%w: %s declares #TYPE:%s but is %s; a recipe may declare %s or %s",
-				ErrInvalidRecipe, r.Name, r.DeclaredType, r.Type, artifact.TypeApp, artifact.TypeData))
+			out = append(out, fmt.Sprintf("#TYPE: %s, but the recipe is %s; a recipe may declare %s or %s",
+				rec.DeclaredType, rec.Type, artifact.TypeApp, artifact.TypeData))
 		}
 	}
-
-	// A source name becomes $CNT_BUILD_SRC_<name> and addresses one record in the
-	// identity, so a malformed or repeated one is rejected rather than skipped:
-	// the body would otherwise run against an unset variable.
-	type sourceKey struct{ name, arch string }
-	seenSource := make(map[sourceKey]bool, len(r.Sources))
-	qualified := make(map[string]bool, len(r.Sources))
-	plain := make(map[string]bool, len(r.Sources))
-	for _, src := range r.Sources {
-		key := sourceKey{src.Name, src.Arch}
-		if seenSource[key] {
-			errs = append(errs, fmt.Errorf("%w: %s declares #SOURCE:%s twice for the same architecture; one name is one input",
-				ErrInvalidRecipe, r.Name, src.Name))
-		}
-		seenSource[key] = true
-		if src.Arch == "" {
-			plain[src.Name] = true
-		} else {
-			qualified[src.Name] = true
-		}
+	if rec.Redistribute != "" && rec.Redistribute != "yes" && rec.Redistribute != "no" {
+		out = append(out, fmt.Sprintf("#REDISTRIBUTE: %s; the values are yes and no", rec.Redistribute))
 	}
-	for name := range qualified {
-		if plain[name] {
-			errs = append(errs, fmt.Errorf("%w: %s declares #SOURCE:%s both with and without an architecture; use one form",
-				ErrInvalidRecipe, r.Name, name))
-		}
-	}
-	for _, raw := range scanMalformedSources(r.Text) {
-		errs = append(errs, fmt.Errorf("%w: %s declares #SOURCE:%s; the form is a name, an optional architecture (%s), then one URL, or ask: and a prompt; the name may hold only letters, digits and underscore",
-			ErrInvalidRecipe, r.Name, raw, strings.Join(SourceArches, ", ")))
-	}
-
-	if r.Redistribute != "" && r.Redistribute != "yes" && r.Redistribute != "no" {
-		errs = append(errs, fmt.Errorf("%w: %s declares #REDISTRIBUTE:%s; the values are yes and no",
-			ErrInvalidRecipe, r.Name, r.Redistribute))
-	}
-
-	return errors.Join(errs...)
+	return out
 }
 
-// archProblem says why a #ARCH: list is not valid, or "".
-//   - The values are noarch alone, or amd64 and arm64 each at most once.
-func archProblem(archs []Arch) string {
-	seen := map[Arch]bool{}
-	for _, a := range archs {
-		switch a {
-		case ArchAMD64, ArchARM64, ArchNoarch:
-		default:
-			return fmt.Sprintf("%s is not an architecture; the values are noarch, or amd64 and arm64", a)
+// tokenProblems reports a {name} in a header that no #PH: axis fills, which would stay in the value as written.
+//   - #TARGET: and #PH: are checked against each other elsewhere, and a ## comment is not read.
+//   - {prefix} is filled when the image is loaded, so only an #ENV: value takes it. A build and its tests read $CNT_BUILD_PREFIX.
+func tokenProblems(text []byte, axes []string) []string {
+	var out []string
+	for _, a := range notation.Scan(text) {
+		if a.Key == "#TARGET" || a.Key == "#PH" || !slices.Contains(buildKeys, a.Key) {
+			continue
 		}
-		if seen[a] {
-			return fmt.Sprintf("%s is listed twice", a)
+		for _, m := range placeholderToken.FindAllStringSubmatchIndex(a.Value, -1) {
+			token := a.Value[m[2]:m[3]]
+			var problem error
+			switch {
+			case m[0] > 0 && a.Value[m[0]-1] == '$':
+				continue
+			case token == reservedPH && a.Key == "#ENV", slices.Contains(axes, token):
+				continue
+			case token == reservedPH:
+				problem = notation.Errorf(a, "uses {prefix}, which is filled only when the image is loaded; read $CNT_BUILD_PREFIX")
+			default:
+				problem = notation.Errorf(a, "uses {%s}, which no #PH: declares", token)
+			}
+			if !slices.Contains(out, problem.Error()) {
+				out = append(out, problem.Error())
+			}
 		}
-		seen[a] = true
 	}
-	if seen[ArchNoarch] && len(archs) > 1 {
-		return "noarch cannot be listed with architectures"
+	return out
+}
+
+// shellVarProblems reports a ${name} anywhere in the recipe whose name is a #PH: axis.
+//   - The fill replaces every {name}, so the shell variable would silently become $ and the value.
+func shellVarProblems(text []byte, axes []string) []string {
+	var out []string
+	for i, line := range strings.Split(string(text), "\n") {
+		for _, axis := range axes {
+			if strings.Contains(line, "${"+axis+"}") {
+				out = append(out, fmt.Sprintf("line %d: ${%s} is a shell variable, but {%s} is filled from #PH: %s; rename the variable", i+1, axis, axis, axis))
+			}
+		}
 	}
-	return ""
+	return out
 }

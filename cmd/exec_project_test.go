@@ -83,7 +83,7 @@ func TestProjectOverlaysKeepsTheMountMode(t *testing.T) {
 
 // A range is a build-recipe feature. Inside a project the lock says which
 // version, so "any version in this range" is not a request.
-func TestProjectOverlaysRefusesAVersionConstraint(t *testing.T) {
+func TestProjectOverlaysRefusesAnInvalidName(t *testing.T) {
 	root := newProject(t)
 	if err := lock.Publish(root, lock.New()); err != nil {
 		t.Fatal(err)
@@ -91,9 +91,9 @@ func TestProjectOverlaysRefusesAVersionConstraint(t *testing.T) {
 
 	_, err := projectOverlays(context.Background(), []string{"star/2.7.11b>=2.7.0"})
 	if err == nil {
-		t.Fatal("a constrained overlay was accepted inside a project")
+		t.Fatal("an invalid name was accepted inside a project")
 	}
-	if !strings.Contains(err.Error(), "constraint") {
+	if !strings.Contains(err.Error(), "'>' is not allowed") {
 		t.Errorf("error does not explain the refusal: %v", err)
 	}
 }
@@ -308,7 +308,7 @@ func TestCompletionProjectReadsThePinnedNames(t *testing.T) {
 	l := lock.New()
 	l.Pins["fastp/1.1.0"] = pinOf(vendorArtifact(t, root, "fastp/1.1.0", "echo fastp\n"))
 	l.Pins["ubuntu24/r/4.6.1"] = pinOf(vendorArtifact(t, root, "ubuntu24/r/4.6.1", "echo r\n"))
-	l.Pins["samtools/1.24>=1.20"] = pinOf(vendorArtifact(t, root, "samtools/1.24", "echo samtools\n"))
+	l.Pins["samtools/1.24 min=1.20"] = pinOf(vendorArtifact(t, root, "samtools/1.24", "echo samtools\n"))
 	l.Pins["star"] = pinOf(vendorArtifact(t, root, "star/2.7.11b", "echo star\n"))
 	l.Pins[lock.BaseKey] = pinOf(vendorArtifact(t, root, "rocky9/base", "echo base\n"))
 	l.Pins[lock.PathPrefix+"overlays/tool.sqf"] = pinOf(vendorArtifact(t, root, "tool/1", "echo tool\n"))

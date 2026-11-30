@@ -142,8 +142,8 @@ func (b *BuildObject) composeCapsule(ctx context.Context) error {
 //   - An unreadable dependency contributes its name and type alone, marked unrecorded.
 //   - An edge records the name the dependency's own manifest declares, never the
 //     string that located it: a path is machine-local and could not match its child.
-//   - It reads the image the build mounts. For a constrained #DEP: that is the
-//     installed version that satisfies it, not the preferred one.
+//   - It reads the image the build mounts: the newest installed release in the
+//     #DEP:'s range.
 func (b *BuildObject) dependencyKeys(ctx context.Context) []key.Dep {
 	if len(b.spec.Dependencies) == 0 {
 		return nil
@@ -171,7 +171,7 @@ func (b *BuildObject) dependencyKeys(ctx context.Context) []key.Dep {
 
 		// Read from what the build mounts: a constraint picks the highest installed
 		// version it admits, so the edge names that one and carries its keys.
-		path, manifest, err := readDependencyManifest(constrained)
+		path, manifest, err := readDependencyManifest(installedRelease(constrained))
 		if err != nil {
 			if planned, ok := b.plannedDeps[requested]; ok {
 				out = append(out, key.Dep{Name: planned.Name, Type: planned.Type, Equiv: planned.Equiv})

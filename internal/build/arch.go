@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/condatainer/condatainer/internal/artifact/meta"
+	"github.com/condatainer/condatainer/internal/catalog"
 )
 
 // ErrForeignArch reports a plan made for another architecture that was asked to run.
@@ -14,21 +15,17 @@ var ErrForeignArch = errors.New("plan is for another architecture")
 // ErrPlanOnly reports a plan that skipped the recipes' questions and was asked to run.
 var ErrPlanOnly = errors.New("plan was made without asking the recipes' questions")
 
-type planArchKey struct{}
-
 // ForArch returns a context that plans for arch: recipes are checked against it,
-// and prebuilts are looked up for it. A graph planned this way can be read but
-// not run unless arch is this machine's. Empty is this machine's.
+// the catalog serves its #PH: lists, and prebuilts are looked up for it. A graph
+// planned this way can be read but not run unless arch is this machine's. Empty
+// is this machine's.
 func ForArch(ctx context.Context, arch string) context.Context {
-	return context.WithValue(ctx, planArchKey{}, arch)
+	return catalog.ForArch(ctx, arch)
 }
 
 // planArch is the architecture ctx plans for.
 func planArch(ctx context.Context) string {
-	if arch, _ := ctx.Value(planArchKey{}).(string); arch != "" {
-		return arch
-	}
-	return meta.NativeArch()
+	return catalog.ArchOf(ctx)
 }
 
 type planOnlyKey struct{}

@@ -52,7 +52,7 @@ func TestParseRefuses(t *testing.T) {
 		"strict alone":          {"#SLOT: g strict=false\n", "strict= needs choices="},
 		"optional with default": {"#SLOT: g optional=true default=a/b\n", "cannot have a default"},
 		"default not a choice":  {"#SLOT: g default=a/b choices=c/d\n", "is not one of choices="},
-		"constraint":            {"#SLOT: g default=a/b>=1\n", "version constraint"},
+		"invalid character":     {"#SLOT: g default=a/b>1\n", "'>' is not allowed"},
 		"token":                 {"#SLOT: g default=a/{X}\n", "{KEY} token"},
 		"empty entry":           {"#SLOT: g env=A,,B\n", "an entry is empty"},
 		"bad variable":          {"#SLOT: g env=1BAD\n", "not a variable name"},

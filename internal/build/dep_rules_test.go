@@ -28,7 +28,7 @@ func TestValidateRecipeDependencyDeclarations(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		err = validateRecipe(rec)
+		err = validateDeps(rec.Name, rec.Type, rec.Deps)
 		if tt.wantErr && err == nil {
 			t.Errorf("%s (%s) accepted a #DEP:", tt.path, rec.Type)
 		}

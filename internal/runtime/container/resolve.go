@@ -93,9 +93,9 @@ func ResolveOverlayPaths(inputs []string) ([]string, error) {
 		}
 		normalized := dep.NameVersion()
 
-		// With a constraint: pick the highest installed version that satisfies it,
+		// With a floor: pick the highest installed version that satisfies it,
 		// up to and including the preferred version (upper bound).
-		if dep.Op != "" {
+		if dep.Min != "" {
 			prefix := dep.Name + "/"
 			bestVer := ""
 			bestPath := ""

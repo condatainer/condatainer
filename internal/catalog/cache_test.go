@@ -68,7 +68,7 @@ func TestStaleBeatsFailing(t *testing.T) {
 	}
 
 	// Expire everything cached for this source, then cut the network.
-	dir := filepath.Dir(cache.file(srv.URL, "index/recipes.json"))
+	dir := filepath.Dir(cache.file(srv.URL, recipeIndex))
 	old := time.Now().Add(-2 * time.Hour)
 	entries, err := os.ReadDir(dir)
 	if err != nil {

@@ -17,7 +17,6 @@ func TestNormalize(t *testing.T) {
 		{"samtools--1.2", "samtools/1.2"},
 		{"  samtools=1.2  ", "samtools/1.2"},
 		{"samtools", "samtools"},
-		{"samtools=1.21>=1.16", "samtools/1.21>=1.16"},
 		{"star/2.7.11b@9f2c1ab4d3e8", "star/2.7.11b@9f2c1ab4d3e8"},
 		{"grch38/star/2.7.11b/gencode47-101", "grch38/star/2.7.11b/gencode47-101"},
 		{"", ""},
@@ -34,10 +33,10 @@ func TestParseDep(t *testing.T) {
 		raw  string
 		want Dep
 	}{
-		{"samtools/1.23.1>=1.10", Dep{Name: "samtools", Version: "1.23.1", Op: ">=", Min: "1.10"}},
+		{"samtools/1.23.1 min=1.10", Dep{Name: "samtools", Version: "1.23.1", Min: "1.10"}},
 		{"star/2.7.11b", Dep{Name: "star", Version: "2.7.11b"}},
-		{"star/2.7.11b>2.7.0", Dep{Name: "star", Version: "2.7.11b", Op: ">", Min: "2.7.0"}},
 		{"samtools", Dep{Name: "samtools"}},
+		{"samtools min=1.10", Dep{Name: "samtools", Min: "1.10"}},
 		// A data dep: the last component is the version, so the name keeps two.
 		{"grch38/genome/gencode", Dep{Name: "grch38/genome", Version: "gencode"}},
 		// A template dep is unsubstituted until the parent expands.
@@ -52,8 +51,8 @@ func TestParseDep(t *testing.T) {
 		if got != tt.want {
 			t.Errorf("ParseDep(%q) = %+v, want %+v", tt.raw, got, tt.want)
 		}
-		if s := got.String(); s != NormalizeModule(tt.raw) {
-			t.Errorf("ParseDep(%q).String() = %q, want %q", tt.raw, s, NormalizeModule(tt.raw))
+		if s := got.String(); s != tt.raw {
+			t.Errorf("ParseDep(%q).String() = %q, want it back", tt.raw, s)
 		}
 	}
 	if _, err := ParseDep("  "); err != ErrEmptyDep {
@@ -61,9 +60,17 @@ func TestParseDep(t *testing.T) {
 	}
 }
 
+func TestParseDepRefusesAnotherWord(t *testing.T) {
+	for _, raw := range []string{"star optional=true", "star min=1 min=2", "star min=", "star extra"} {
+		if _, err := ParseDep(raw); !errors.Is(err, ErrDepOption) {
+			t.Errorf("ParseDep(%q) error = %v, want ErrDepOption", raw, err)
+		}
+	}
+}
+
 func TestDepSatisfies(t *testing.T) {
 	// The preferred version is the implicit upper bound: [1.10, 1.23.1].
-	ranged, _ := ParseDep("samtools/1.23.1>=1.10")
+	ranged, _ := ParseDep("samtools/1.23.1 min=1.10")
 	for _, tt := range []struct {
 		version string
 		want    bool
@@ -76,6 +83,14 @@ func TestDepSatisfies(t *testing.T) {
 	} {
 		if got := ranged.Satisfies(tt.version); got != tt.want {
 			t.Errorf("%s.Satisfies(%q) = %v, want %v", ranged, tt.version, got, tt.want)
+		}
+	}
+
+	// A floor with a partial version keeps the family: 1.x from 1.10.
+	family, _ := ParseDep("samtools/1 min=1.10")
+	for version, want := range map[string]bool{"1.10": true, "1.22": true, "1.9": false, "2.0": false} {
+		if got := family.Satisfies(version); got != want {
+			t.Errorf("%s.Satisfies(%q) = %v, want %v", family, version, got, want)
 		}
 	}
 
@@ -241,7 +256,7 @@ func TestIsPathDepCoversEveryOverlayExtension(t *testing.T) {
 			t.Errorf("IsPathDep(%q) = false, want true", value)
 		}
 	}
-	for _, value := range []string{"samtools/1.21", "grch38/genome/gencode", "star/2.7.11b>=2.3"} {
+	for _, value := range []string{"samtools/1.21", "grch38/genome/gencode", "star/2.7.11b min=2.3"} {
 		if IsPathDep(value) {
 			t.Errorf("IsPathDep(%q) = true, want false", value)
 		}

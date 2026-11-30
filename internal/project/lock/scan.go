@@ -75,7 +75,7 @@ func (r Request) PathCandidates() []string {
 //   - A range is a build-recipe feature. A result should name the exact version it used.
 //   - A range would give one module two keys, and so two possible pins.
 func ConstraintReason(dep utils.Dep, declaration string) string {
-	if dep.Op == "" {
+	if dep.Min == "" {
 		return ""
 	}
 	return fmt.Sprintf("%s carries a version constraint, which only a build recipe may use; declare %s exactly",
@@ -318,6 +318,7 @@ func IsBuildRecipe(text []byte) bool {
 // ParseDeclaration turns one declaration into a Request, or returns why it cannot be one.
 //   - The reason is empty exactly when the request is usable.
 //   - It is the grammar of `#DEP:` and `exec -o`, so a name classifies the same on the command line and in a script.
+//   - A name follows the character rule once `=` and `--` are folded into `/`.
 func ParseDeclaration(value string) (Request, string) {
 	if utils.IsOverlay(value) || utils.IsSif(value) {
 		clean := filepath.ToSlash(filepath.Clean(value))
@@ -336,6 +337,9 @@ func ParseDeclaration(value string) (Request, string) {
 		return Request{}, "a {placeholder} is filled by a helper script, so a project cannot pin it"
 	}
 	dep, err := utils.ParseDep(value)
+	if err == nil {
+		err = utils.CheckName(dep.NameVersion(), false)
+	}
 	if err != nil {
 		return Request{}, "not a usable dependency: " + err.Error()
 	}

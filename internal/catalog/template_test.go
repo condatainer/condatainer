@@ -86,6 +86,10 @@ func TestTemplateMatch(t *testing.T) {
 	if _, ok := tmpl.Match("grch38/star/2.7.9a/gencode48-75/deeper", starPH); ok {
 		t.Error("open-ended value matched across a /")
 	}
+	// An axis with an empty list, as on a machine it offers nothing for, matches nothing.
+	if _, ok := NewTemplate("tool/{v}").Match("tool/1.0", map[string][]string{"v": {}}); ok {
+		t.Error("an empty list matched")
+	}
 }
 
 func TestTemplateEnumerate(t *testing.T) {
@@ -136,19 +140,19 @@ func TestValidateTemplate(t *testing.T) {
 			name:   "declared but not in target",
 			target: "grch38/star/{star_version}",
 			ph:     map[string][]string{"star_version": {"2.7.11b"}, "unused": {"1"}},
-			want:   "#PH:unused is declared",
+			want:   "#PH: unused is declared",
 		},
 		{
 			name:   "in target but not declared",
 			target: "grch38/star/{star_version}/{missing}",
 			ph:     map[string][]string{"star_version": {"2.7.11b"}},
-			want:   "there is no #PH:missing",
+			want:   "there is no #PH: missing",
 		},
 		{
 			name:   "token with no PH at all",
 			target: "foo/{version}",
 			ph:     nil,
-			want:   "there is no #PH:version",
+			want:   "there is no #PH: version",
 		},
 		{
 			name:   "PH without TARGET",

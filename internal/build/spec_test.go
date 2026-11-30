@@ -115,8 +115,8 @@ func TestSpecManifest(t *testing.T) {
 	}
 }
 
-// Both documents are projections of Spec, and Spec has nowhere to put an ask:
-// answer. This pins that: answers are execution input and must never be
+// Both documents are projections of Spec, and Spec has nowhere to put an
+// asked answer. This pins that: answers are execution input and must never be
 // embedded, because they routinely carry tokens and licence keys.
 func TestSpecMetadataCannotCarryAnswers(t *testing.T) {
 	const secret = "s3cret-license-key"
@@ -147,8 +147,8 @@ func TestSpecMetadataCannotCarryAnswers(t *testing.T) {
 func TestEnvFromRecipeKeepsPrefixToken(t *testing.T) {
 	recipe, err := catalog.ParseRecipe("samtools/1.23.1", strings.NewReader(
 		"#DESC:SAMtools\n"+
-			"#ENV:SAMTOOLS_DIR={prefix}  ## install root\n"+
-			"#ENV:PATH_EXTRA={prefix}/bin\n",
+			"#ENV: SAMTOOLS_DIR value={prefix} desc='install root'\n"+
+			"#ENV: PATH_EXTRA value={prefix}/bin\n",
 	))
 	if err != nil {
 		t.Fatalf("ParseRecipe: %v", err)
@@ -202,8 +202,8 @@ func TestResolvedSpecRendersValidManifest(t *testing.T) {
 		"#!/usr/bin/env bash",
 		"#DESC:SAMtools alignment toolkit",
 		"#URL:https://www.htslib.org/",
-		"#ENV:SAMTOOLS_DIR={prefix}  ## install root",
-		"#ENV:PATH_EXTRA={prefix}/bin",
+		"#ENV: SAMTOOLS_DIR value={prefix} desc='install root'",
+		"#ENV: PATH_EXTRA value={prefix}/bin",
 		"echo build",
 		"",
 	}, "\n")))
@@ -441,8 +441,8 @@ func TestResolvedTemplateEmbedsTheTemplate(t *testing.T) {
 	setTestSource(t, writeRecipe(t, "grch38/star-gencode", strings.Join([]string{
 		"#DESC:STAR {star_version} index for GENCODE {gencode_version}",
 		"#TARGET:grch38/star/{star_version}/gencode{gencode_version}",
-		"#PH:star_version:2.7.11b,2.7.11a",
-		"#PH:gencode_version:47-49",
+		"#PH: star_version values=2.7.11b,2.7.11a",
+		"#PH: gencode_version values=47-49",
 		"echo building {star_version} against {gencode_version}",
 		"",
 	}, "\n")))
@@ -506,7 +506,7 @@ func TestResolvedNonTemplateSourceBlock(t *testing.T) {
 }
 
 // requires_input records that a rebuild needs a human, and that is the *only*
-// thing an ask: source may leave behind: the prompt is not embedded and neither is
+// thing an asked source may leave behind: the prompt is not embedded and neither is
 // the answer.
 func TestSourceBlockRecordsOnlyThatInputIsNeeded(t *testing.T) {
 	spec := Spec{
@@ -525,7 +525,7 @@ func TestSourceBlockRecordsOnlyThatInputIsNeeded(t *testing.T) {
 		t.Fatal(err)
 	}
 	if strings.Contains(string(data), "licence key") {
-		t.Errorf("an ask: prompt reached the manifest:\n%s", data)
+		t.Errorf("an asked prompt reached the manifest:\n%s", data)
 	}
 }
 
@@ -600,7 +600,7 @@ func TestManifestNamesOnlyStagedSources(t *testing.T) {
 func TestRecipeBuildRecordsKeys(t *testing.T) {
 	setTestSource(t, writeRecipe(t, "samtools/1.23.1", strings.Join([]string{
 		"#DESC:SAMtools",
-		"#ENV:SAMTOOLS_DIR={prefix}  ## install root",
+		"#ENV: SAMTOOLS_DIR value={prefix} desc='install root'",
 		"echo build",
 		"",
 	}, "\n")))
@@ -856,7 +856,7 @@ func TestDataBuildComposesACapsule(t *testing.T) {
 	}
 }
 
-// #ARCH:noarch is the only way an artifact claims portability. Nothing infers
+// arch=noarch on every #SOURCE: line is the only way an artifact claims portability. Nothing infers
 // it: getting it wrong does not crash, it silently returns wrong answers.
 func TestArchReachesTheRecordedPlatform(t *testing.T) {
 	tests := []struct {
@@ -864,9 +864,9 @@ func TestArchReachesTheRecordedPlatform(t *testing.T) {
 		recipe string
 		want   string
 	}{
-		{"portable", "#DESC:jars\n#ARCH:noarch\necho build\n", meta.ArchNone},
+		{"portable", "#DESC:jars\n#SOURCE: jar arch=noarch url=https://example.invalid/a.jar\necho build\n", meta.ArchNone},
 		{"default is strict", "#DESC:compiled\necho build\n", meta.NativeArch()},
-		{"a list with this machine", "#DESC:compiled\n#ARCH:" + meta.NativeArch() + "\necho build\n", meta.NativeArch()},
+		{"a list with this machine", "#DESC:compiled\n#SOURCE: bin arch=" + meta.NativeArch() + " url=https://example.invalid/bin\necho build\n", meta.NativeArch()},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -895,32 +895,10 @@ func TestArchListRefusesAnotherMachine(t *testing.T) {
 	if meta.NativeArch() == "amd64" {
 		other = "arm64"
 	}
-	setTestSource(t, writeRecipe(t, "picard/3.1", "#DESC:compiled\n#ARCH:"+other+"\necho build\n"))
+	setTestSource(t, writeRecipe(t, "picard/3.1", "#DESC:compiled\n#SOURCE: bin arch="+other+" url=https://example.invalid/bin\necho build\n"))
 	_, err := NewBuildObject(context.Background(), "picard/3.1", false, t.TempDir(), false)
 	if !errors.Is(err, catalog.ErrUnsupportedArch) {
 		t.Fatalf("err = %v, want ErrUnsupportedArch", err)
-	}
-}
-
-// Adding #ARCH: later must not invalidate images already built: it is a
-// compatibility assertion about the artifact, not a statement about its contents.
-func TestArchEntersNoKey(t *testing.T) {
-	keyOf := func(t *testing.T, recipe string) string {
-		t.Helper()
-		setTestSource(t, writeRecipe(t, "picard/3.1", recipe))
-		obj, err := NewBuildObject(context.Background(), "picard/3.1", false, t.TempDir(), false)
-		if err != nil {
-			t.Fatalf("NewBuildObject: %v", err)
-		}
-		if err := obj.deriveKeys(context.Background()); err != nil {
-			t.Fatalf("deriveKeys: %v", err)
-		}
-		return obj.Manifest().Keys.Identity.SHA256
-	}
-	before := keyOf(t, "#DESC:jars\necho build\n")
-	after := keyOf(t, "#DESC:jars\n#ARCH:noarch\necho build\n")
-	if before != after {
-		t.Error("adding #ARCH: moved the identity, invalidating every image built before it")
 	}
 }
 

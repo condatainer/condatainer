@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -105,38 +106,40 @@ func (h *httpBackend) httpClient() *http.Client {
 	return &http.Client{Timeout: 60 * time.Second}
 }
 
-// entries reads the generated index, preferring the compressed copy.
+// entries reads the generated index, which a source publishes compressed only.
 func (h *httpBackend) entries(ctx context.Context) (map[string]*Entry, []SkippedRecipe, error) {
-	data, err := h.readIndex(ctx, indexDir+"/recipes.json")
+	gz, err := h.read(ctx, recipeIndex)
 	if err != nil {
 		return nil, nil, err
+	}
+	data, err := gunzip(gz)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%s: %s: %w", h.src.Name, recipeIndex, err)
 	}
 	var raw map[string]*Entry
 	if err := DecodeIndex(data, "recipes", &raw); err != nil {
 		return nil, nil, fmt.Errorf("%s index: %w", h.src.Name, err)
 	}
 	for name, e := range raw {
-		e.Name = name
+		e.fromIndex(name)
 	}
 	return raw, nil, nil
 }
 
-// readIndex tries path.gz first, since that is what a collection publishes for
-// a fetch, and falls back to the plain file.
-func (h *httpBackend) readIndex(ctx context.Context, path string) ([]byte, error) {
-	gz, gzErr := h.read(ctx, path+".gz")
-	if gzErr == nil {
-		if data, err := gunzip(gz); err == nil {
-			return data, nil
-		}
+// fromIndex fills what an index entry does not store, since it is derivable.
+//   - The name is the index key.
+//   - The type is DeriveType's, unless the entry stores a #TYPE: that differs.
+//   - It is a template when its target has a token.
+func (e *Entry) fromIndex(name string) {
+	e.Name = name
+	e.Type = e.TypeOverride
+	if e.Type == "" {
+		e.Type = DeriveType(name, e.TargetTemplate, strings.HasSuffix(e.Path, ".def"), "")
 	}
-	data, err := h.read(ctx, path)
-	if err != nil && gzErr != nil {
-		return nil, gzErr
-	}
-	return data, err
+	e.IsTemplate = isTemplateTarget(e.TargetTemplate)
 }
 
+// gunzip reads a gzip file, up to maxIndexSize.
 func gunzip(data []byte) ([]byte, error) {
 	zr, err := gzip.NewReader(bytes.NewReader(data))
 	if err != nil {

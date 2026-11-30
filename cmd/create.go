@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/chzyer/readline"
@@ -17,7 +16,6 @@ import (
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/runtime/apptainer"
-	"github.com/condatainer/condatainer/internal/runtime/container"
 	"github.com/condatainer/condatainer/internal/runtime/usage"
 	"github.com/condatainer/condatainer/internal/scheduler"
 	"github.com/condatainer/condatainer/internal/settings"
@@ -417,9 +415,9 @@ func readLineWithCompletion(ctx context.Context, prompt string, completions []st
 	}
 }
 
-// resolveTemplateInteractively prompts the user to choose a value for each placeholder
-// in a PH template script and returns the interpolated concrete name (from #TARGET:).
-// When --yes is set, defaults are used without prompting.
+// resolveTemplateInteractively prompts for each placeholder of a template and returns the concrete name its #TARGET: makes.
+//   - The default offered is catalog.AxisDefaults: a tool's version offers the newest installed, else default=, else the newest listed. Any other axis offers default=, and without one must be answered.
+//   - With --yes, each default is taken without asking, and an axis without one is refused.
 func resolveTemplateInteractively(ctx context.Context, info *catalog.Entry) (string, error) {
 	utils.PrintMessage("Placeholder template: %s", info.Name)
 	if info.Description != "" {
@@ -431,30 +429,7 @@ func resolveTemplateInteractively(ctx context.Context, info *catalog.Entry) (str
 	tmpl := catalog.NewTemplate(info.TargetTemplate)
 	names := tmpl.Names()
 	chosenVars := make(map[string]string, len(names))
-
-	// Build per-placeholder installed defaults from single-slash tool #DEP: patterns.
-	installedDefaults := map[string]string{}
-	if overlays, err := container.InstalledOverlays(); err == nil {
-		installedVals := map[string][]string{}
-		for _, dep := range info.Deps {
-			if !strings.Contains(dep, "{") || strings.Count(dep, "/") != 1 {
-				continue
-			}
-			depTmpl := catalog.NewTemplate(dep)
-			for name := range overlays {
-				// The dep's tokens are the parent's placeholders, so its declared
-				// values are what an installed name has to be one of.
-				if vars, ok := depTmpl.Match(name, info.PH); ok {
-					for k, v := range vars {
-						installedVals[k] = append(installedVals[k], v)
-					}
-				}
-			}
-		}
-		for k, vals := range installedVals {
-			installedDefaults[k] = utils.SortVersionsDescending(vals)[0]
-		}
-	}
+	defaults := info.AxisDefaults(build.InstalledVersions(nil))
 
 	for _, key := range names {
 		vals, ok := info.PH[key]
@@ -472,45 +447,33 @@ func resolveTemplateInteractively(ctx context.Context, info *catalog.Entry) (str
 				concrete = append(concrete, v)
 			}
 		}
+		defaultVal := defaults[key]
 
-		// Determine the default: prefer latest installed, fall back to latest available.
-		var defaultVal string
-		if len(concrete) > 0 {
-			defaultVal = concrete[0]
+		// A long list shows its two ends, in the order written.
+		shown := strings.Join(concrete, ", ")
+		if n := len(concrete); n > 8 {
+			shown = concrete[0] + ", ..., " + concrete[n-1]
 		}
-		if iv, ok := installedDefaults[key]; ok {
-			if hasOpen || slices.Contains(concrete, iv) {
-				defaultVal = iv
-			}
-		}
-
-		// Build the prompt string
 		var prompt string
-		n := len(concrete)
 		switch {
-		case hasOpen && n > 0:
-			if n > 8 {
-				prompt = fmt.Sprintf("  %s [suggested: %s-%s, or any value] (default: %s): ",
-					key, concrete[n-1], concrete[0], defaultVal)
-			} else {
-				prompt = fmt.Sprintf("  %s [suggested: %s, or any value] (default: %s): ",
-					key, strings.Join(concrete, ", "), defaultVal)
-			}
-		case hasOpen && n == 0:
-			prompt = fmt.Sprintf("  %s [any value]: ", key)
-		case n > 8:
-			prompt = fmt.Sprintf("  %s [%s-%s] (default: %s): ",
-				key, concrete[n-1], concrete[0], defaultVal)
+		case hasOpen && len(concrete) > 0:
+			prompt = fmt.Sprintf("  %s [suggested: %s, or any value]", key, shown)
+		case hasOpen:
+			prompt = fmt.Sprintf("  %s [any value]", key)
 		default:
-			prompt = fmt.Sprintf("  %s [%s] (default: %s): ",
-				key, strings.Join(concrete, ", "), defaultVal)
+			prompt = fmt.Sprintf("  %s [%s]", key, shown)
 		}
+		if defaultVal != "" {
+			prompt += fmt.Sprintf(" (default: %s)", defaultVal)
+		}
+		prompt += ": "
 
 		if utils.ShouldAnswerYes() {
-			if defaultVal != "" {
-				fmt.Printf("%s%s\n", prompt, defaultVal)
-				chosenVars[key] = defaultVal
+			if defaultVal == "" {
+				return "", fmt.Errorf("%s has no default, so --yes cannot choose it; give the full name, with %s one of: %s", key, key, strings.Join(vals, ", "))
 			}
+			fmt.Printf("%s%s\n", prompt, defaultVal)
+			chosenVars[key] = defaultVal
 			continue
 		}
 
@@ -676,7 +639,10 @@ func buildPackages(ctx context.Context, packages []string) (*build.BuildGraph, i
 				}
 				resolved, err := resolveTemplateInteractively(ctx, m.Entry)
 				if err != nil {
-					ExitWithError("Template resolution cancelled for %s: %v", pkg, err)
+					if errors.Is(err, context.Canceled) {
+						ExitWithError("Template resolution cancelled for %s", pkg)
+					}
+					ExitWithError("Cannot choose a variant of %s: %v", pkg, err)
 				}
 				pkg = resolved
 			}

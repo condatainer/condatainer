@@ -10,15 +10,17 @@ import (
 	"testing"
 
 	"github.com/condatainer/condatainer/internal/catalog"
+	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // depSource writes a collection with a small dependency graph:
 //
 //	app/1.0 -> lib/2.0 -> base-tool/1.0
 //	other/1.0 -> lib/2.0            (a diamond)
-//	app/1.0 -> samtools/1.23.1>=1.10 (no recipe: a fallback's problem)
+//	app/1.0 -> samtools/1.23.1 min=1.10 (no recipe: conda lists it)
 func depSource(t *testing.T) catalog.Catalog {
 	t.Helper()
+	listConda(t, map[string][]string{"samtools": {"1.23.1", "1.22", "1.9"}})
 	root := t.TempDir()
 	write := func(rel, body string) {
 		p := filepath.Join(root, "recipes", filepath.FromSlash(rel))
@@ -29,7 +31,7 @@ func depSource(t *testing.T) catalog.Catalog {
 			t.Fatal(err)
 		}
 	}
-	write("app/1.0", "#DESC:app\n#DEP:lib/2.0\n#DEP:samtools/1.23.1>=1.10\n")
+	write("app/1.0", "#DESC:app\n#DEP:lib/2.0\n#DEP:samtools/1.23.1 min=1.10\n")
 	write("other/1.0", "#DESC:other\n#DEP:lib/2.0\n")
 	write("lib/2.0", "#DESC:lib\n#DEP:base-tool/1.0\n")
 	write("lib/1.0", "#DESC:old lib\n")
@@ -40,6 +42,22 @@ func depSource(t *testing.T) catalog.Catalog {
 		t.Fatal(err)
 	}
 	return cat
+}
+
+// listConda makes conda's channels list versions for each package, and nothing else, for one test. It returns how many listings were made.
+func listConda(t *testing.T, versions map[string][]string) *int {
+	t.Helper()
+	calls := new(int)
+	old := condaVersions
+	condaVersions = func(name string) ([]string, error) {
+		*calls++
+		if v, ok := versions[name]; ok {
+			return v, nil
+		}
+		return nil, errors.New("no conda package named " + name)
+	}
+	t.Cleanup(func() { condaVersions = old })
+	return calls
 }
 
 func names(nodes []depNode) []string {
@@ -68,7 +86,7 @@ func TestResolveOrder(t *testing.T) {
 	}
 }
 
-// A name no source provides is a node with a nil Entry, not a failed walk.
+// A tool no source provides is a node with a nil Entry, named after the release conda lists.
 func TestResolveNotProvided(t *testing.T) {
 	cat := depSource(t)
 	plan, err := resolveDeps(t.Context(), cat, []string{"app/1.0"}, nil)
@@ -88,9 +106,8 @@ func TestResolveNotProvided(t *testing.T) {
 	if conda.Entry != nil || conda.Source != nil {
 		t.Errorf("unprovided node carries an entry: %+v", conda)
 	}
-	// The dep survives intact, since it is what the caller hands its fallback.
-	if conda.Dep.Version != "1.23.1" || conda.Dep.Op != ">=" || conda.Dep.Min != "1.10" {
-		t.Errorf("dep = %+v, want the constraint preserved", conda.Dep)
+	if conda.Dep.Version != "1.23.1" || conda.Dep.Min != "1.10" {
+		t.Errorf("dep = %+v, want the version as written, which conda lists, and its floor", conda.Dep)
 	}
 }
 
@@ -209,7 +226,7 @@ func TestResolveConstraintBounds(t *testing.T) {
 	cat := depSource(t)
 	have := func(string) []string { return []string{"1.09", "1.30"} }
 
-	plan, err := resolveDeps(t.Context(), cat, []string{"samtools/1.23.1>=1.10"}, have)
+	plan, err := resolveDeps(t.Context(), cat, []string{"samtools/1.23.1 min=1.10"}, have)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,10 +250,10 @@ func TestResolveTemplateDep(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write("grch38/gtf-gencode", "#TARGET:grch38/gtf/{gencode_version}\n#PH:gencode_version:47-49\n")
+	write("grch38/gtf-gencode", "#TARGET:grch38/gtf/{gencode_version}\n#PH: gencode_version values=47-49\n")
 	write("grch38/star-gencode",
 		"#TARGET:grch38/star/{star_version}/gencode{gencode_version}\n"+
-			"#PH:star_version:2.7.11b\n#PH:gencode_version:47-49\n"+
+			"#PH: star_version values=2.7.11b\n#PH: gencode_version values=47-49\n"+
 			"#DEP:grch38/gtf/{gencode_version}\n")
 
 	cat, err := catalog.Open(t.Context(), []catalog.Spec{{Name: "local", Base: root}}, catalog.Cache{})
@@ -266,7 +283,7 @@ func TestResolveRefusesARecipeThatDoesNotBuildHere(t *testing.T) {
 	root := t.TempDir()
 	for rel, body := range map[string]string{
 		"app/1.0":  "#DESC:app\n#DEP:tool/1.0\n",
-		"tool/1.0": "#DESC:tool\n#ARCH:" + other + "\n",
+		"tool/1.0": "#DESC:tool\n#SOURCE: bin arch=" + other + " url=https://example.invalid/bin\n",
 	} {
 		p := filepath.Join(root, "recipes", filepath.FromSlash(rel))
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
@@ -297,13 +314,11 @@ func TestResolveRefusesARecipeThatDoesNotBuildHere(t *testing.T) {
 	}
 }
 
-// A dependency whose recipe is skipped stops the plan with the recipe's error, and is not handed to the conda fallback.
-func TestResolveStopsAtASkippedDependency(t *testing.T) {
+// dirCatalog opens a catalog of one directory source holding recipes.
+func dirCatalog(t *testing.T, recipes map[string]string) catalog.Catalog {
+	t.Helper()
 	root := t.TempDir()
-	for rel, body := range map[string]string{
-		"grch38/index/gencode":  "#TYPE:data\n#DEP:grch38/genome/gencode\n",
-		"grch38/genome/gencode": "#TYPE:data\n#DEP: star colour=red\n",
-	} {
+	for rel, body := range recipes {
 		p := filepath.Join(root, "recipes", filepath.FromSlash(rel))
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
@@ -316,8 +331,110 @@ func TestResolveStopsAtASkippedDependency(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = resolveDeps(t.Context(), cat, []string{"grch38/index/gencode"}, nil)
+	return cat
+}
+
+// A dependency whose recipe is skipped stops the plan with the recipe's error, and is not handed to the conda fallback.
+func TestResolveStopsAtASkippedDependency(t *testing.T) {
+	cat := dirCatalog(t, map[string]string{
+		"grch38/index/gencode":  "#TYPE:data\n#DEP:grch38/genome/gencode\n",
+		"grch38/genome/gencode": "#TYPE:data\n#DEP: star colour=red\n",
+	})
+	_, err := resolveDeps(t.Context(), cat, []string{"grch38/index/gencode"}, nil)
 	if !errors.Is(err, catalog.ErrSkippedRecipe) || !strings.Contains(err.Error(), "grch38/genome/gencode") || !strings.Contains(err.Error(), "needed by grch38/index/gencode") {
 		t.Errorf("err = %v, want ErrSkippedRecipe naming the dependency and what needs it", err)
+	}
+}
+
+// min= is a version floor, so on a #DEP: that names a data overlay it is refused, naming the line and the recipe.
+func TestResolveRefusesAFloorOnData(t *testing.T) {
+	cat := dirCatalog(t, map[string]string{
+		"grch38/index/gencode":  "#TYPE:data\n#DEP:grch38/genome/gencode min=47\n",
+		"grch38/genome/gencode": "#TYPE:data\n",
+	})
+	_, err := resolveDeps(t.Context(), cat, []string{"grch38/index/gencode"}, nil)
+	if !errors.Is(err, ErrDataFloor) || !strings.Contains(err.Error(), "grch38/genome/gencode min=47") || !strings.Contains(err.Error(), "grch38/index/gencode") {
+		t.Errorf("err = %v, want ErrDataFloor naming the #DEP: and the recipe", err)
+	}
+}
+
+// familySource is a recipe whose #DEP: names a family and a floor, and no recipe for the tool.
+func familySource(t *testing.T, dep string) catalog.Catalog {
+	t.Helper()
+	root := t.TempDir()
+	p := filepath.Join(root, "recipes", "idx", "1.0")
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte("#DESC:index\n#DEP:"+dep+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cat, err := catalog.Open(t.Context(), []catalog.Spec{{Name: "local", Base: root}}, catalog.Cache{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cat
+}
+
+// A #DEP: no recipe answers resolves to one release: installed in range first, else the version as written when conda lists it, else the newest conda lists in range.
+func TestResolveDepToARelease(t *testing.T) {
+	listed := []string{"1.9", "1.24.0", "1.23.1.1", "1.23.1", "2.0"}
+	for _, tc := range []struct {
+		name, dep string
+		have      []string
+		want      string
+	}{
+		{"a family takes the newest in range", "samtools/1 min=1.10", nil, "samtools/1.24.0"},
+		{"a bare name takes the newest above its floor", "samtools min=1.10", nil, "samtools/2.0"},
+		{"an installed release in range is reused", "samtools/1 min=1.10", []string{"1.22", "2.1"}, "samtools/1.22"},
+		{"the version as written wins when listed", "samtools/1.23.1", nil, "samtools/1.23.1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			listConda(t, map[string][]string{"samtools": listed})
+			have := func(name string) []string {
+				if name == "samtools" {
+					return tc.have
+				}
+				return nil
+			}
+			plan, err := resolveDeps(t.Context(), familySource(t, tc.dep), []string{"idx/1.0"}, have)
+			if err != nil {
+				t.Fatal(err)
+			}
+			dep, _ := utils.ParseDep(tc.dep)
+			if got := plan.Resolved[dep.String()]; got != tc.want {
+				t.Errorf("Resolved[%s] = %q, want %q (order %v)", dep, got, tc.want, names(plan.Order))
+			}
+			if !slices.Contains(names(plan.Order), tc.want) {
+				t.Errorf("Order = %v, want %s in it", names(plan.Order), tc.want)
+			}
+		})
+	}
+}
+
+// A #DEP: with nothing in range, or whose listing fails, is refused at plan time, naming it.
+func TestResolveDepWithNoRelease(t *testing.T) {
+	for dep, want := range map[string]string{
+		"samtools/1.30":        "conda lists 1.9 to 1.24.0",
+		"bowtie2/2 min=2.5":    "no conda package named bowtie2",
+		"samtools/1 min=1.100": "conda lists 1.9 to 1.24.0",
+	} {
+		listConda(t, map[string][]string{"samtools": {"1.9", "1.24.0"}})
+		_, err := resolveDeps(t.Context(), familySource(t, dep), []string{"idx/1.0"}, nil)
+		if !errors.Is(err, ErrNoRelease) || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "needed by idx/1.0") {
+			t.Errorf("%s: err = %v, want ErrNoRelease with %q", dep, err, want)
+		}
+	}
+}
+
+// A root was resolved from what a person typed, so only the #DEP: is listed.
+func TestResolveListsCondaForADepOnly(t *testing.T) {
+	calls := listConda(t, map[string][]string{"samtools": {"1.24.0"}})
+	cat := familySource(t, "samtools/1")
+	if _, err := resolveDeps(t.Context(), cat, []string{"samtools/1.24.0", "idx/1.0"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if *calls != 1 {
+		t.Errorf("conda was listed %d times, want once, for the #DEP:", *calls)
 	}
 }

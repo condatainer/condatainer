@@ -2,10 +2,14 @@ package build
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
+	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/catalog"
+	"github.com/condatainer/condatainer/internal/conda"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
@@ -20,8 +24,8 @@ type depNode struct {
 	Installed string
 }
 
-// Name is the module path this node resolves to. The constraint is not part of
-// it: ">=1.16" selected the version, it does not name the module.
+// Name is the module path this node resolves to. The floor is not part of
+// it: "min=1.16" selected the version, it does not name the module.
 func (n depNode) Name() string {
 	if n.Entry != nil && !n.Entry.IsTemplate {
 		return n.Entry.Name
@@ -32,17 +36,39 @@ func (n depNode) Name() string {
 	return n.Dep.Name + "/" + n.Dep.Version
 }
 
+// ErrDataFloor reports a min= on a #DEP: that names a data overlay, whose last part is a label, not a version.
+var ErrDataFloor = errors.New("min= is a version floor, and a data overlay has no versions")
+
+// ErrNoRelease reports a #DEP: that nothing installed, no recipe source and no conda channel answers in range.
+var ErrNoRelease = errors.New("no release satisfies the dependency")
+
+// condaVersions lists the versions conda's configured channels offer for a package, newest first. Tests replace it.
+var condaVersions = func(name string) ([]string, error) {
+	channels := conda.Channels()
+	results, _, err := conda.SearchCondaPackages(name, channels, false, 0)
+	if err != nil {
+		return nil, err
+	}
+	if len(results) == 0 {
+		return nil, fmt.Errorf("no conda package named %s in %s", name, strings.Join(channels, ", "))
+	}
+	return results[0].Versions, nil
+}
+
 // depPlan is a build order and the subset of it still to act on.
 type depPlan struct {
 	Order   []depNode // topological, dependencies first
 	Missing []depNode // the nodes to build, pull or hand to a fallback
+
+	// Resolved maps each #DEP: as written, in its utils.Dep form, to the node it resolved to.
+	Resolved map[string]string
 }
 
 // resolveDeps walks the dependency graph of roots and returns it in build order.
 //   - It runs over Entry, so a whole tree is computed from the index without fetching a recipe.
 //   - A node no source provides carries a nil Entry rather than failing the walk — that is the normal path for a conda package.
 func resolveDeps(ctx context.Context, cat catalog.Catalog, roots []string, have catalog.Have) (*depPlan, error) {
-	r := &resolver{cat: cat, have: have, seen: map[string]bool{}, onStack: map[string]bool{}}
+	r := newResolver(cat, have)
 	for _, root := range roots {
 		dep, err := utils.ParseDep(root)
 		if err != nil {
@@ -53,7 +79,7 @@ func resolveDeps(ctx context.Context, cat catalog.Catalog, roots []string, have 
 		}
 	}
 
-	plan := &depPlan{Order: r.order}
+	plan := &depPlan{Order: r.order, Resolved: r.resolved}
 	for _, n := range r.order {
 		if n.Installed == "" {
 			plan.Missing = append(plan.Missing, n)
@@ -62,13 +88,19 @@ func resolveDeps(ctx context.Context, cat catalog.Catalog, roots []string, have 
 	return plan, nil
 }
 
+func newResolver(cat catalog.Catalog, have catalog.Have) *resolver {
+	return &resolver{cat: cat, have: have, placed: map[string]string{}, onStack: map[string]bool{}, resolved: map[string]string{}}
+}
+
 type resolver struct {
-	cat     catalog.Catalog
-	have    catalog.Have
-	seen    map[string]bool
-	onStack map[string]bool
-	order   []depNode
-	stack   []string
+	cat      catalog.Catalog
+	have     catalog.Have
+	placed   map[string]string // the node each name/version as written resolved to
+	onStack  map[string]bool
+	order    []depNode
+	stack    []string
+	resolved map[string]string
+	listed   map[string][]string // conda's versions, one listing per package
 }
 
 // visit resolves one dep and everything below it, appending in dependency-first
@@ -86,16 +118,20 @@ func (r *resolver) visit(ctx context.Context, dep utils.Dep, vars map[string]str
 	if r.onStack[key] {
 		return fmt.Errorf("dependency cycle: %s", strings.Join(append(r.stack, key), " -> "))
 	}
-	if r.seen[key] {
+	if name, ok := r.placed[key]; ok {
+		r.resolved[dep.String()] = name
 		return nil // diamond: already placed, and placed before its dependents
 	}
 
-	node, err := r.resolveOne(ctx, dep)
+	node, err := r.resolveOne(ctx, dep, parent == "")
 	if err != nil {
 		if parent != "" {
 			err = fmt.Errorf("%w (needed by %s)", err, parent)
 		}
 		return err
+	}
+	if dep.Min != "" && node.Entry != nil && node.Entry.Type == artifact.TypeData {
+		return fmt.Errorf("%w: #DEP: %s in %s", ErrDataFloor, dep, parent)
 	}
 	// Refused from the index, before any recipe is fetched: a build that cannot
 	// run here is not worth starting the ones before it.
@@ -122,29 +158,30 @@ func (r *resolver) visit(ctx context.Context, dep utils.Dep, vars map[string]str
 	}
 	r.onStack[key], r.stack = false, r.stack[:len(r.stack)-1]
 
-	r.seen[key] = true
+	r.placed[key] = node.Name()
+	r.resolved[dep.String()] = node.Name()
 	r.order = append(r.order, node)
 	return nil
 }
 
-// resolveOne picks the version a dep gets and finds what provides it.
-//   - The preferred version wins when it resolves.
-//   - Otherwise the newest installed in range, so a bare #DEP: does not rebuild the moment upstream moves; then the newest available; then nothing provides it, and the caller's fallback picks its own.
-func (r *resolver) resolveOne(ctx context.Context, dep utils.Dep) (depNode, error) {
+// resolveOne picks the release a dep gets and finds what provides it.
+//   - The newest installed in range, so an installed release is reused and nothing rebuilds the moment upstream moves.
+//   - Then the version as written, when a recipe source has that exact name.
+//   - Then the newest a recipe source offers in range.
+//   - Then, for a #DEP: of a tool, the newest conda's channels list in range, the version as written first. Nothing in range is ErrNoRelease, since there is no release to name the overlay after.
+//   - A root was resolved from what a person typed, so it never reaches conda here, and a node no source provides is the caller's conda build.
+func (r *resolver) resolveOne(ctx context.Context, dep utils.Dep, root bool) (depNode, error) {
 	node := depNode{Dep: dep}
 
 	if v := r.have.Newest(dep); v != "" {
-		node.Installed = v
-		if dep.Version == "" {
-			node.Dep.Version = v
-		}
+		node.Installed, node.Dep.Version = v, v
 	}
 
 	m, found, err := r.cat.Lookup(ctx, dep.Name+"/"+node.Dep.Version)
 	if err != nil {
 		return node, err
 	}
-	if !found && node.Dep.Version == "" {
+	if !found && node.Installed == "" {
 		if v := r.newestAvailable(ctx, dep); v != "" {
 			node.Dep.Version = v
 			m, found, err = r.cat.Lookup(ctx, dep.Name+"/"+v)
@@ -155,8 +192,56 @@ func (r *resolver) resolveOne(ctx context.Context, dep utils.Dep) (depNode, erro
 	}
 	if found {
 		node.Entry, node.Source, node.Vars = m.Entry, m.Source, m.Vars
+		return node, nil
+	}
+	if node.Installed == "" && !root && !strings.Contains(dep.Name, "/") {
+		v, err := r.newestConda(dep)
+		if err != nil {
+			return node, err
+		}
+		node.Dep.Version = v
 	}
 	return node, nil
+}
+
+// newestConda returns the release conda's channels list for dep: the version as written when it is listed, else the newest in range.
+func (r *resolver) newestConda(dep utils.Dep) (string, error) {
+	versions, ok := r.listed[dep.Name]
+	if !ok {
+		var err error
+		if versions, err = condaVersions(dep.Name); err != nil {
+			return "", fmt.Errorf("%w: #DEP: %s: %w", ErrNoRelease, dep, err)
+		}
+		if r.listed == nil {
+			r.listed = map[string][]string{}
+		}
+		r.listed[dep.Name] = versions
+	}
+	if dep.Version != "" && slices.Contains(versions, dep.Version) && dep.Satisfies(dep.Version) {
+		return dep.Version, nil
+	}
+	best := ""
+	for _, v := range versions {
+		if dep.Satisfies(v) && (best == "" || utils.CompareVersions(v, best) > 0) {
+			best = v
+		}
+	}
+	if best == "" {
+		return "", fmt.Errorf("%w: #DEP: %s; conda lists %s", ErrNoRelease, dep, listedRange(versions))
+	}
+	return best, nil
+}
+
+// listedRange names the oldest and newest of versions, for an error.
+func listedRange(versions []string) string {
+	if len(versions) == 0 {
+		return "no version"
+	}
+	sorted := utils.SortVersionsDescending(slices.Clone(versions))
+	if len(sorted) == 1 {
+		return sorted[0]
+	}
+	return sorted[len(sorted)-1] + " to " + sorted[0]
 }
 
 // newestAvailable returns the newest version the catalog offers in range.

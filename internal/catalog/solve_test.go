@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"context"
+	"maps"
 	"os"
 	"path/filepath"
 	"testing"
@@ -22,14 +23,14 @@ func solveSource(t *testing.T) Catalog {
 		}
 	}
 	write("recipes/ubuntu24/rstudio-server.def",
-		"#DESC:RStudio Server {version}\n#TARGET:ubuntu24/rstudio-server/{version}\n#PH:version:2025.05.0-160,2026.09.0-174\n")
+		"#DESC:RStudio Server {version}\n#TARGET:ubuntu24/rstudio-server/{version}\n#PH: version values=2025.05.0-160,2026.09.0-174\n")
 	write("recipes/ubuntu24/xfce4.def", "#DESC:XFCE4\n")
 	write("recipes/openjdk/17.0.15", "#DESC:OpenJDK 17.0.15\n")
 	write("recipes/openjdk/17.0.18", "#DESC:OpenJDK 17.0.18\n")
-	write("recipes/vendor", "#DESC:Vendor {version}\n#TARGET:vendor/{version}\n#PH:version:1.0,2.0\n")
-	write("recipes/vendor-template", "#DESC:Vendor {version}\n#TARGET:vendor/{version}\n#PH:version:1.0,2.0\n")
-	write("recipes/grch38/gtf-gencode-template", "#DESC:GTF {version}\n#TARGET:grch38/gtf/gencode/{version}\n#PH:version:45,46\n")
-	write("recipes/ubuntu24/tool-template.def", "#DESC:Tool {version}\n#TARGET:ubuntu24/tool/{version}\n#PH:version:1.0,2.0\n")
+	write("recipes/vendor", "#DESC:Vendor {version}\n#TARGET:vendor/{version}\n#PH: version values=1.0,2.0\n")
+	write("recipes/vendor-template", "#DESC:Vendor {version}\n#TARGET:vendor/{version}\n#PH: version values=1.0,2.0\n")
+	write("recipes/grch38/gtf-gencode-template", "#DESC:GTF {version}\n#TARGET:grch38/gtf/gencode/{version}\n#PH: version values=45,46\n")
+	write("recipes/ubuntu24/tool-template.def", "#DESC:Tool {version}\n#TARGET:ubuntu24/tool/{version}\n#PH: version values=1.0,2.0\n")
 	write("recipes/cellranger/9.0.1", "#DESC:cellranger\n")
 
 	cat, err := Open(t.Context(), []Spec{{Name: "local", Base: root}}, Cache{})
@@ -342,6 +343,43 @@ func TestSolveInstalledCompletesOnlyToANumberedVersion(t *testing.T) {
 	for _, raw := range []string{"grch38/genome", "grch38", "grch38/genome/gen"} {
 		if name, found := solve(raw); found {
 			t.Errorf("%q completed to %q", raw, name)
+		}
+	}
+}
+
+// A tool's version offers the newest installed in its list, else default=, else the newest listed; any other axis offers only default=.
+func TestAxisDefaults(t *testing.T) {
+	entry := &Entry{
+		Deps: []string{"star/{star_version}", "grch38/gtf/gencode/{gencode_version}"},
+		PH: map[string][]string{
+			"star_version":    {"2.7.9a", "2.7.11b", "2.7.10a"},
+			"gencode_version": {"48", "49", "50"},
+			"read_length":     {"101", "151", "*"},
+		},
+	}
+	have := func(installed ...string) Have {
+		return func(name string) []string {
+			if name == "star" {
+				return installed
+			}
+			return nil
+		}
+	}
+	for _, tc := range []struct {
+		name     string
+		have     Have
+		defaults map[string]string
+		want     map[string]string
+	}{
+		{"nothing installed takes the newest listed, whatever the order", nil, nil, map[string]string{"star_version": "2.7.11b"}},
+		{"the newest installed in the list", have("2.7.10a", "2.7.9a", "2.8.0"), nil, map[string]string{"star_version": "2.7.10a"}},
+		{"default= when nothing listed is installed", have("2.8.0"), map[string]string{"star_version": "2.7.9a"}, map[string]string{"star_version": "2.7.9a"}},
+		{"installed beats default=", have("2.7.10a"), map[string]string{"star_version": "2.7.9a"}, map[string]string{"star_version": "2.7.10a"}},
+		{"other axes offer default= only", nil, map[string]string{"read_length": "151"}, map[string]string{"star_version": "2.7.11b", "read_length": "151"}},
+	} {
+		entry.PHDefault = tc.defaults
+		if got := entry.AxisDefaults(tc.have); !maps.Equal(got, tc.want) {
+			t.Errorf("%s: AxisDefaults = %v, want %v", tc.name, got, tc.want)
 		}
 	}
 }

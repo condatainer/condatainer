@@ -300,7 +300,7 @@ func (s *srv) handleHelperSlots(w http.ResponseWriter, r *http.Request, name str
 		installed, _ := image.ScanOverlays(image.ScanOptions{})
 		for _, d := range meta.Slots {
 			out = append(out, slotValue{
-				Name: d.Name, Default: d.Default, Optional: d.Optional, Strict: d.Strict,
+				Name: d.Name, Default: d.Default, Optional: d.Optional, Strict: !d.Open,
 				Env: d.Env, Bin: d.Bin, Options: slot.Options(d, installed),
 			})
 		}

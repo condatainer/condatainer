@@ -5,26 +5,25 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/condatainer/condatainer/internal/utils"
 )
 
+// parse reads slots as a run script does.
 func parse(t *testing.T, text string) ([]Decl, error) {
 	t.Helper()
-	return ParseHelper(utils.ScanAnnotations([]byte(text)))
+	return Parse([]byte(text))
 }
 
-// parseScript reads slots as a script does, where optional= is not an option.
-func parseScript(t *testing.T, text string) ([]Decl, error) {
+// parseHelper reads slots as a helper does, where optional= is an option and desc= is required.
+func parseHelper(t *testing.T, text string) ([]Decl, error) {
 	t.Helper()
-	return Parse(utils.ScanAnnotations([]byte(text)))
+	return ParseHelper([]byte(text))
 }
 
 func TestParseReadsEveryOption(t *testing.T) {
-	decls, err := parse(t, "#!/bin/bash\n"+
-		"#SLOT: genome default=grch38/genome/gencode choices=grch38/genome/gencode,grcm39/genome/gencode env=GENOME_FASTA,GENOME_FAI ## note\n"+
-		"#SLOT: trimmer bin=trim_galore optional=true\n"+
-		"#SLOT: annotation default=grch38/gtf/gencode/47 choices=grch38/gtf/gencode/47 strict=false\n")
+	decls, err := parseHelper(t, "#!/bin/bash\n"+
+		"#SLOT: genome default=grch38/genome/gencode choices=grch38/genome/gencode,grcm39/genome/gencode env=GENOME_FASTA,GENOME_FAI desc='reference genome' sort=up ## note\n"+
+		"#SLOT: trimmer bin=trim_galore optional=true desc=trimmer\n"+
+		"#SLOT: annotation default=grch38/gtf/gencode/47 choices=grch38/gtf/gencode/47,* desc=annotation\n")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,7 +31,7 @@ func TestParseReadsEveryOption(t *testing.T) {
 		t.Fatalf("decls = %+v", decls)
 	}
 	g := decls[0]
-	if g.Name != "genome" || g.Default != "grch38/genome/gencode" || !g.Strict || g.Line != 2 ||
+	if g.Name != "genome" || g.Default != "grch38/genome/gencode" || g.Open || g.Desc != "reference genome" || g.Line != 2 ||
 		!slices.Equal(g.Choices, []string{"grch38/genome/gencode", "grcm39/genome/gencode"}) ||
 		!slices.Equal(g.Env, []string{"GENOME_FASTA", "GENOME_FAI"}) {
 		t.Errorf("genome = %+v", g)
@@ -40,32 +39,46 @@ func TestParseReadsEveryOption(t *testing.T) {
 	if tr := decls[1]; !tr.Optional || !slices.Equal(tr.Bin, []string{"trim_galore"}) || tr.Default != "" {
 		t.Errorf("trimmer = %+v", tr)
 	}
-	if decls[2].Strict {
-		t.Errorf("annotation strict = true, want strict=false to turn it off")
+	if !decls[2].Open || !slices.Equal(decls[2].Choices, []string{"grch38/gtf/gencode/47"}) {
+		t.Errorf("annotation = %+v, want the list open after its trailing *", decls[2])
 	}
 }
 
 func TestParseRefuses(t *testing.T) {
 	for name, tc := range map[string]struct{ text, want string }{
-		"bad name":              {"#SLOT: Genome\n", "not a slot name"},
-		"duplicate":             {"#SLOT: g\n#SLOT: g\n", "already declared on line 2"},
-		"strict alone":          {"#SLOT: g strict=false\n", "strict= needs choices="},
-		"optional with default": {"#SLOT: g optional=true default=a/b\n", "cannot have a default"},
-		"default not a choice":  {"#SLOT: g default=a/b choices=c/d\n", "is not one of choices="},
-		"invalid character":     {"#SLOT: g default=a/b>1\n", "'>' is not allowed"},
-		"token":                 {"#SLOT: g default=a/{X}\n", "{KEY} token"},
-		"empty entry":           {"#SLOT: g env=A,,B\n", "an entry is empty"},
-		"bad variable":          {"#SLOT: g env=1BAD\n", "not a variable name"},
-		"bad command":           {"#SLOT: g bin=bin/tool\n", "not a command name"},
-		"unknown option":        {"#SLOT: g colour=red\n", "not an option"},
-		"bare option":           {"#SLOT: g optional\n", "write optional=true"},
+		"bad name":             {"#SLOT: Genome\n", "not a slot name"},
+		"duplicate":            {"#SLOT: g\n#SLOT: g\n", "already declared on line 2"},
+		"strict=":              {"#SLOT: g choices=a/b strict=false\n", "unknown option strict="},
+		"default not a choice": {"#SLOT: g default=a/b choices=c/d\n", "is not one of choices="},
+		"bare name":            {"#SLOT: g default=samtools\n", `"samtools" is a bare name`},
+		"bare choice":          {"#SLOT: g choices=samtools,samtools/1.22\n", `"samtools" is a bare name`},
+		"invalid character":    {"#SLOT: g default=a/b>1\n", "'>' is not allowed"},
+		"token":                {"#SLOT: g default=a/{X}\n", "{KEY} token"},
+		"empty entry":          {"#SLOT: g env=A,,B\n", "empty entry"},
+		"star alone":           {"#SLOT: g choices=*\n", "no entry besides *"},
+		"bad sort":             {"#SLOT: g choices=a/1,a/2 sort=asc\n", "sort="},
+		"bad variable":         {"#SLOT: g env=1BAD\n", "not a variable name"},
+		"bad command":          {"#SLOT: g bin=bin/tool\n", "not a command name"},
+		"unknown option":       {"#SLOT: g colour=red\n", "unknown option colour="},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := parse(t, "#!/bin/bash\n"+tc.text)
-			if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("err = %v, want it to contain %q", err, tc.want)
+			if err == nil || !errors.Is(err, ErrInvalidSlot) || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want ErrInvalidSlot containing %q", err, tc.want)
 			}
 		})
+	}
+}
+
+// A helper slot needs desc=, and its optional=true takes no default.
+func TestParseHelperRefuses(t *testing.T) {
+	for text, want := range map[string]string{
+		"#SLOT: g\n": "desc= is required",
+		"#SLOT: g optional=true default=a/b desc=x\n": "cannot have a default",
+	} {
+		if _, err := parseHelper(t, "#!/bin/bash\n"+text); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: err = %v, want it to contain %q", text, err, want)
+		}
 	}
 }
 
@@ -86,8 +99,8 @@ func TestCoversMatchesWholeParts(t *testing.T) {
 }
 
 func TestBind(t *testing.T) {
-	decls, err := parse(t, "#SLOT: genome default=grch38/genome/gencode choices=grch38/genome/gencode,grcm39/genome/gencode\n"+
-		"#SLOT: index\n#SLOT: extra optional=true\n")
+	decls, err := parseHelper(t, "#SLOT: genome default=grch38/genome/gencode choices=grch38/genome/gencode,grcm39/genome/gencode desc=g\n"+
+		"#SLOT: index desc=i\n#SLOT: extra optional=true desc=e\n")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +133,7 @@ func TestBindReportsUnboundSlots(t *testing.T) {
 }
 
 func TestBindRefuses(t *testing.T) {
-	decls, _ := parse(t, "#SLOT: genome default=a/g choices=a/g,b/g\n#SLOT: open strict=false choices=a/x default=a/x\n")
+	decls, _ := parse(t, "#SLOT: genome default=a/g choices=a/g,b/g\n#SLOT: open choices=a/x,* default=a/x\n")
 	for name, tc := range map[string]struct {
 		values []string
 		want   string
@@ -136,9 +149,9 @@ func TestBindRefuses(t *testing.T) {
 			}
 		})
 	}
-	// strict=false lets any overlay in.
+	// A list that ends in * lets any overlay in.
 	if bound, err := Bind(decls, []string{"open=zzz/anything"}); err != nil || bound[1].Unlisted {
-		t.Errorf("strict=false refused an unlisted overlay: %v", err)
+		t.Errorf("an open list refused an unlisted overlay: %v", err)
 	}
 	if _, err := Bind(nil, []string{"x=y"}); err == nil || !strings.Contains(err.Error(), "declares no slots") {
 		t.Errorf("a flag with no slots declared: %v", err)
@@ -180,9 +193,8 @@ func TestShortNamesRefuse(t *testing.T) {
 	for name, tc := range map[string]struct{ text, want string }{
 		"bad short name":   {"#SLOT: g choices=Mouse=a/b\n", "not a short name"},
 		"written twice":    {"#SLOT: g choices=m=a/b,m=c/d\n", "written twice"},
-		"name is overlay":  {"#SLOT: g choices=star,star=a/b\n", "also an overlay in the list"},
-		"name=version":     {"#SLOT: g choices=star=2.7.11b=x\n", "write the overlay as name/version"},
-		"default= with =":  {"#SLOT: g default=a=b choices=a/b\n", "write the overlay as name/version"},
+		"name=version":     {"#SLOT: g choices=star=2.7.11b=x\n", "= introduces a short name"},
+		"default= with =":  {"#SLOT: g default=a=b choices=a/b\n", "= introduces a short name"},
 		"default unlisted": {"#SLOT: g default=rat choices=m=a/b\n", "is not one of choices="},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -194,9 +206,9 @@ func TestShortNamesRefuse(t *testing.T) {
 	}
 }
 
-// A strict slot takes a choice by its full name or its short name. Any other value is checked after it resolves, so a
+// A slot whose list is not open takes a choice by its full name or its short name. Any other value is checked after it resolves, so a
 // partial tool or os name can still reach a choice, and what it resolves to must be exactly one of the choices.
-func TestStrictLimitsTheChoicesNotTheCompletion(t *testing.T) {
+func TestAClosedListLimitsTheChoicesNotTheCompletion(t *testing.T) {
 	decls, err := parse(t, "#!/bin/bash\n#SLOT: genome choices=human=grch38/genome/gencode,grcm39/genome/gencode\n#SLOT: tool choices=samtools/1.24\n")
 	if err != nil {
 		t.Fatal(err)
@@ -231,22 +243,22 @@ func TestStrictLimitsTheChoicesNotTheCompletion(t *testing.T) {
 	if err := bound[0].CheckResolved("anything/else"); err != nil {
 		t.Errorf("a listed value was checked again: %v", err)
 	}
-	// strict=false takes any overlay.
-	open, _ := parse(t, "#!/bin/bash\n#SLOT: genome choices=human=grch38/genome/gencode strict=false\n")
+	// A list that ends in * takes any overlay.
+	open, _ := parse(t, "#!/bin/bash\n#SLOT: genome choices=human=grch38/genome/gencode,*\n")
 	if bound, err := Bind(open, []string{"genome=grch38/genome/gencode/49"}); err != nil || bound[0].Unlisted {
-		t.Errorf("strict=false: bound = %+v, err = %v", bound, err)
+		t.Errorf("an open list: bound = %+v, err = %v", bound, err)
 	}
 }
 
 // optional=true is for helpers. A script's slot is always bound, so the option is unknown there.
 func TestOptionalIsForHelpersOnly(t *testing.T) {
-	text := "#!/bin/bash\n#SLOT: extra optional=true\n"
-	_, err := parseScript(t, text)
-	if err == nil || !strings.Contains(err.Error(), `"optional" is not an option`) ||
-		!strings.Contains(err.Error(), "valid options are bin, choices, default, env, group, strict") {
+	text := "#!/bin/bash\n#SLOT: extra optional=true desc=extra\n"
+	_, err := parse(t, text)
+	if err == nil || !strings.Contains(err.Error(), "unknown option optional=") ||
+		!strings.Contains(err.Error(), "valid options are bin=, choices=, default=, desc=, env=, group=, sort=") {
 		t.Fatalf("a script: err = %v, want optional refused as an unknown option", err)
 	}
-	decls, err := parse(t, text)
+	decls, err := parseHelper(t, text)
 	if err != nil || len(decls) != 1 || !decls[0].Optional {
 		t.Errorf("a helper: decls = %+v, err = %v, want an optional slot", decls, err)
 	}
@@ -268,21 +280,21 @@ func TestGroupDeclarationsAreChecked(t *testing.T) {
 		"defaults differ":             {"#SLOT: a group=g default=human" + choices + "\n#SLOT: b group=g default=mouse" + choices, "defaults must have one short name"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, err := parseScript(t, "#!/bin/bash\n"+tc.text+"\n"); err == nil || !strings.Contains(err.Error(), tc.want) {
+			if _, err := parse(t, "#!/bin/bash\n"+tc.text+"\n"); err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("err = %v, want it to contain %q", err, tc.want)
 			}
 		})
 	}
-	if decls, err := parseScript(t, groupScript); err != nil || len(decls) != 2 || decls[0].Group != "species" {
+	if decls, err := parse(t, groupScript); err != nil || len(decls) != 2 || decls[0].Group != "species" {
 		t.Fatalf("a valid group: %+v, %v", decls, err)
 	}
-	if _, err := parse(t, groupScript); err == nil || !strings.Contains(err.Error(), `"group" is not an option`) {
+	if _, err := parseHelper(t, groupScript); err == nil || !strings.Contains(err.Error(), "unknown option group=") {
 		t.Fatalf("a helper read group=: %v", err)
 	}
 }
 
 func TestBindGroup(t *testing.T) {
-	decls, err := parseScript(t, groupScript)
+	decls, err := parse(t, groupScript)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -315,7 +327,7 @@ func TestBindGroup(t *testing.T) {
 }
 
 func TestGroupValues(t *testing.T) {
-	decls, _ := parseScript(t, groupScript)
+	decls, _ := parse(t, groupScript)
 	mouse := map[string]string{"genome": "grcm39/genome/gencode", "star_index": "grcm39/star/2.7.11b/gencodeM36-151"}
 	if got := GroupValues(decls, mouse); got["species"] != "mouse" {
 		t.Errorf("both on mouse: %v", got)

@@ -142,7 +142,7 @@ func TestSlotSubjectsKnowDeclaredSlotsWhenUnbound(t *testing.T) {
 	}
 }
 
-// Strict limits the choices, not the completion: a partial tool name resolves first, and what it resolves to must be a choice.
+// A closed list limits the choices, not the completion: a partial tool name resolves first, and what it resolves to must be a choice.
 func TestPlanSlotsCompletesAToolThenChecksTheChoices(t *testing.T) {
 	dir := installSlotImages(t)
 	old := slottest.App(t, dir, "samtools/1.24", nil)

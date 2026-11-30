@@ -221,7 +221,7 @@ func ParseHelperScriptMeta(scriptPath string) (HelperScriptMeta, error) {
 	utils.WarnStray(scriptPath, utils.StrayAnnotations(data, helperKeys...))
 	resources, problem := scheduler.ParseResourceHeaders(annotations)
 	depLines, depProblem := utils.DependencyLines(annotations, utils.OptionOptional)
-	slots, slotProblem := slot.ParseHelper(annotations)
+	slots, slotProblem := slot.ParseHelper(data)
 	problems := []error{problem, depProblem, slotProblem}
 	meta := HelperScriptMeta{
 		ParamValues:  make(map[string][]string),

@@ -23,7 +23,7 @@ type Binding struct {
 	// Requested is the overlay as typed or declared. Empty for an optional slot left unbound.
 	Requested string
 	Source    Source
-	// Unlisted is set when a strict slot was given an overlay its choices do not list as written.
+	// Unlisted is set when a slot whose choices are not open was given an overlay its choices do not list as written.
 	// The overlay the value resolves to is checked once it is known, so a partial tool or os name can still reach a choice.
 	Unlisted bool
 }
@@ -55,7 +55,7 @@ func (b Binding) Refusal(resolved string) error {
 	if resolved != "" && resolved != b.Requested {
 		what += " (" + resolved + ")"
 	}
-	return fmt.Errorf("slot %q cannot be bound to %s; it takes %s (strict=false allows any overlay)",
+	return fmt.Errorf("slot %q cannot be bound to %s; it takes %s",
 		b.Name, what, strings.Join(b.ChoiceLabels(), ", "))
 }
 
@@ -74,7 +74,7 @@ func (b Binding) CheckResolved(resolved string) error {
 //   - A group is not written with one of its slots, and if one slot of a group is written, all of them are.
 //   - An unbound slot takes its default. With none it stays unbound when optional, and is returned with no overlay. Otherwise it is reported in an *UnboundError.
 //   - A short name from choices= stands for its overlay.
-//   - A strict slot takes a choice by its full name or its short name. Any other value is marked Unlisted, and its resolved overlay must be a choice: strict limits the choices, not how a name is completed.
+//   - A slot whose choices are not open takes a choice by its full name or its short name. Any other value is marked Unlisted, and its resolved overlay must be a choice: the list limits the choices, not how a name is completed.
 //   - The bindings are returned in the order the slots are declared. With an *UnboundError they hold every slot that did bind.
 func Bind(decls []Decl, values []string) ([]Binding, error) {
 	given := map[string]string{}
@@ -122,7 +122,7 @@ func Bind(decls []Decl, values []string) ([]Binding, error) {
 			if full, short := d.Aliases[overlay]; short {
 				overlay = full
 			}
-			b.Unlisted = d.Strict && !d.Takes(overlay)
+			b.Unlisted = !d.Open && !d.Takes(overlay)
 			b.Requested, b.Source = overlay, FromFlag
 		case d.Default != "":
 			b.Requested, b.Source = d.Default, FromDefault

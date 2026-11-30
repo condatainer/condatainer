@@ -67,11 +67,11 @@
   - It walks up to the project from a subdirectory, because a path is naturally typed there.
   - It rewrites the file sorted, so the diff is the lines that changed.
 - A script that is not a member is read as a script outside the project: its `#DEP:` are resolved, and nothing is pinned.
-- A `#SLOT:` pins its default and every `choices=` entry, whatever `strict=` says. Listing an overlay says the project uses it, so a restored project must have it. An overlay the author does not list is not recorded.
+- A `#SLOT:` pins its default and every `choices=` entry, open list or not. Listing an overlay says the project uses it, so a restored project must have it. An overlay the author does not list is not recorded.
   - A request only a slot names is `SlotOnly`. A run mounts the other requests alone, since the slot binds one of its overlays.
   - A slot with no default and no choices pins nothing.
   - What a slot lists is `slot.Decl.Listed()`. `create --needed-by` installs the same set.
-  - A slot follows its script in a project. An overlay no pin covers, such as one a `strict=false` slot is bound to or one the lock was not rebuilt for, resolves from what is installed, is not recorded, and `run` says it is not pinned.
+  - A slot follows its script in a project. An overlay no pin covers, such as one a slot with an open list is bound to or one the lock was not rebuilt for, resolves from what is installed, is not recorded, and `run` says it is not pinned.
 
 ### Reading `.gitignore`
 

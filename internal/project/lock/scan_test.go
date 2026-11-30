@@ -584,12 +584,12 @@ func TestScanReportsAnOptionalDeclaration(t *testing.T) {
 	}
 }
 
-// A slot pins its default and every choice, whatever strict says, and a run mounts none of them unless a #DEP: names it.
+// A slot pins its default and every choice, open list or not, and a run mounts none of them unless a #DEP: names it.
 func TestScanPinsSlotDefaultsAndChoices(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, "quant.sh", "#!/bin/bash\n#DEP: salmon/1.10.0\n"+
 		"#SLOT: genome default=grch38/genome/gencode/49 choices=grch38/genome/gencode/49,grcm39/genome/gencode/37\n"+
-		"#SLOT: ann default=grch38/gtf/gencode/49 choices=grch38/gtf/gencode/49,grcm39/gtf/gencode/37 strict=false\n"+
+		"#SLOT: ann default=grch38/gtf/gencode/49 choices=grch38/gtf/gencode/49,grcm39/gtf/gencode/37,*\n"+
 		"#SLOT: index\n"+
 		"#SLOT: extra choices=x/y/1\n"+
 		"quant\n")
@@ -638,7 +638,7 @@ func TestScanReportsAnOptionalSlot(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, "svc.sh", "#!/bin/bash\n#SLOT: genome default=a/g/1\n#SLOT: extra optional=true\nrun\n")
 	result := scan(t, root)
-	if len(result.Findings) != 1 || !strings.Contains(result.Findings[0].Reason, `"optional" is not an option`) {
+	if len(result.Findings) != 1 || !strings.Contains(result.Findings[0].Reason, "unknown option optional=") {
 		t.Fatalf("findings = %+v", result.Findings)
 	}
 	if got := keys(result); !reflect.DeepEqual(got, []string{"a/g/1"}) {

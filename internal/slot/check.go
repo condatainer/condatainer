@@ -118,11 +118,11 @@ func Provides(d Decl, path string) bool {
 }
 
 // Options lists the overlays that can fill the slot, sorted.
-//   - A strict slot with choices lists exactly its choices.
+//   - A slot whose choices are not open lists exactly its choices.
 //   - Otherwise the choices come first, then every installed overlay that has what the slot needs.
 //   - installed maps an overlay name to its files, as the scan of installed overlays returns it. A slot with no env= and no bin= lists nothing but its choices, since any overlay would fit.
 func Options(d Decl, installed map[string][]string) []string {
-	if d.Strict && len(d.Choices) > 0 {
+	if !d.Open && len(d.Choices) > 0 {
 		return append([]string(nil), d.Choices...)
 	}
 	out := append([]string(nil), d.Choices...)

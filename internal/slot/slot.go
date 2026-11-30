@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
@@ -22,20 +23,22 @@ type Decl struct {
 	Name string
 	// Default is the overlay used when nothing is bound. Empty when the slot has none.
 	Default string
-	// Choices are the overlays the script supports. Empty means the slot is open.
+	// Choices are the overlays the script supports, each named in full. Empty means the slot takes any overlay.
 	Choices []string
 	// Aliases maps a short name written in choices= to its overlay. A short name stands for that overlay in --slot and default=.
 	Aliases map[string]string
+	// Open is set when choices= ends in *: the choices are offered, and any other overlay is taken too.
+	Open bool
 	// Group names the set of slots that one --slot value binds together by short name. Empty when the slot is in none.
 	Group string
-	// Strict is true unless strict=false. A strict slot with choices binds only those.
-	Strict bool
 	// Env lists the variables the bound overlay must export.
 	Env []string
 	// Bin lists the commands the bound overlay must put on PATH.
 	Bin []string
 	// Optional lets the slot stay unbound.
 	Optional bool
+	// Desc is desc=, what the slot is for.
+	Desc string
 	// Line is the 1-based line of the header.
 	Line int
 }
@@ -57,34 +60,181 @@ var (
 	envName  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 )
 
-// Parse reads every #SLOT: annotation of a script, in the order written. optional= is not an option there: a script's slot is always bound.
+// RunLine is a run script's #SLOT: line.
+type RunLine struct {
+	Name    string        `part:",value"`
+	Default string        `part:"default"`
+	Choices *Choices      `part:"choices"`
+	Env     []string      `part:"env"`
+	Bin     []string      `part:"bin"`
+	Group   string        `part:"group"`
+	Desc    string        `part:"desc"`
+	Sort    notation.Sort `part:"sort"` // the order choices= keeps, which lint and the updater read
+	Line    int           `part:",line"`
+}
+
+// HelperLine is a helper's #SLOT: line. It takes optional= where a run slot takes group=, and its desc= is required.
+type HelperLine struct {
+	Name     string        `part:",value"`
+	Default  string        `part:"default"`
+	Choices  *Choices      `part:"choices"`
+	Env      []string      `part:"env"`
+	Bin      []string      `part:"bin"`
+	Optional bool          `part:"optional"`
+	Desc     string        `part:"desc"`
+	Sort     notation.Sort `part:"sort"`
+	Line     int           `part:",line"`
+}
+
+// Choices is the choices= of a slot: a list of overlays, each written in full or as short=overlay, and a trailing * that leaves the slot open.
+type Choices struct {
+	Overlays []string
+	Aliases  map[string]string // short name to overlay
+	Open     bool
+}
+
+// UnmarshalText reads a choices= list.
+//   - A short name is lower case letters, digits and underscores, and is written once.
+//   - An overlay is named in full, by the character rule, or is an overlay file.
+func (c *Choices) UnmarshalText(b []byte) error {
+	var list notation.List
+	if err := list.UnmarshalText(b); err != nil {
+		return err
+	}
+	out := Choices{Open: list.Open}
+	for _, entry := range list.Entries {
+		short, overlay, named := strings.Cut(entry, "=")
+		if !named {
+			overlay = entry
+		} else if !slotName.MatchString(short) {
+			return fmt.Errorf("%s: %q is not a short name; use lower case letters, digits and underscores", entry, short)
+		}
+		if err := checkOverlayName(overlay); err != nil {
+			return fmt.Errorf("%s: %w", entry, err)
+		}
+		out.Overlays = append(out.Overlays, overlay)
+		if named {
+			if out.Aliases == nil {
+				out.Aliases = map[string]string{}
+			}
+			if _, dup := out.Aliases[short]; dup {
+				return fmt.Errorf("the short name %q is written twice", short)
+			}
+			out.Aliases[short] = overlay
+		}
+	}
+	*c = out
+	return nil
+}
+
+// Parse reads every #SLOT: line of a run script's header block, in the order written.
 //   - A problem is an error naming the line. What did parse is returned with it.
 //   - The value is the slot name, and a name written twice is refused.
-//   - default= and each choices= entry are overlay names or files. A name that breaks the character rule or holds a {KEY} token is refused.
-//   - The default must be one of choices=, strict= needs choices=, and optional=true cannot have a default.
-//   - group= joins slots that one --slot value binds by short name. Such a slot needs a short name on every choice. A helper does not read it.
+//   - default= and each choices= entry name one overlay in full, or an overlay file. A bare name, a {KEY} token and a name that breaks the character rule are refused.
+//   - The default must be one of choices=. A list that ends in * leaves the slot open to any other overlay.
+//   - group= joins slots that one --slot value binds by short name. Such a slot needs a short name on every choice.
 //   - The slots of a group list the same short names, and their defaults are all given or all left out, each with one short name. A group name is not a slot name.
-func Parse(annotations []utils.Annotation) ([]Decl, error) {
-	return parseAll(annotations, false)
+func Parse(text []byte) ([]Decl, error) {
+	return parseAll(text, func(a notation.Annotation) (Decl, error) {
+		var l RunLine
+		if err := notation.Decode(a, &l); err != nil {
+			return Decl{}, fmt.Errorf("%w: %w", ErrInvalidSlot, err)
+		}
+		d, err := newDecl(l.Name, l.Default, l.Choices, l.Env, l.Bin, l.Desc, l.Line)
+		if err != nil {
+			return Decl{}, err
+		}
+		if l.Group != "" {
+			if !slotName.MatchString(l.Group) {
+				return Decl{}, invalid(l.Line, "group=%s is not a group name; use lower case letters, digits and underscores", l.Group)
+			}
+			if len(d.Choices) == 0 || len(d.Aliases) != len(d.Choices) {
+				return Decl{}, invalid(l.Line, "group=%s needs choices= with a short name on every choice", l.Group)
+			}
+			d.Group = l.Group
+		}
+		return d, nil
+	})
 }
 
-// ParseHelper is Parse for a helper, where optional=true lets a slot stay unbound and group= is not an option.
-func ParseHelper(annotations []utils.Annotation) ([]Decl, error) {
-	return parseAll(annotations, true)
+// ParseHelper is Parse for a helper, whose slot takes optional=true and no group=, and needs a desc=.
+//   - optional=true lets the slot stay unbound, and cannot have a default, which would bind it.
+func ParseHelper(text []byte) ([]Decl, error) {
+	return parseAll(text, func(a notation.Annotation) (Decl, error) {
+		var l HelperLine
+		if err := notation.Decode(a, &l); err != nil {
+			return Decl{}, fmt.Errorf("%w: %w", ErrInvalidSlot, err)
+		}
+		d, err := newDecl(l.Name, l.Default, l.Choices, l.Env, l.Bin, l.Desc, l.Line)
+		if err != nil {
+			return Decl{}, err
+		}
+		switch {
+		case l.Desc == "":
+			return Decl{}, invalid(l.Line, "desc= is required on a helper slot")
+		case l.Optional && d.Default != "":
+			return Decl{}, invalid(l.Line, "optional=true cannot have a default=, since a default would bind the slot")
+		}
+		d.Optional = l.Optional
+		return d, nil
+	})
 }
 
-func parseAll(annotations []utils.Annotation, helper bool) ([]Decl, error) {
+// invalid is the error for a slot line that breaks a rule of its own.
+func invalid(line int, format string, args ...any) error {
+	return fmt.Errorf("%w: line %d: %s", ErrInvalidSlot, line, fmt.Sprintf(format, args...))
+}
+
+// newDecl checks what both kinds of slot line share and makes the declaration.
+func newDecl(name, def string, choices *Choices, env, bin []string, desc string, line int) (Decl, error) {
+	if !slotName.MatchString(name) {
+		return Decl{}, invalid(line, "%q is not a slot name; use lower case letters, digits and underscores", name)
+	}
+	d := Decl{Name: name, Env: env, Bin: bin, Desc: desc, Line: line}
+	if choices != nil {
+		d.Choices, d.Aliases, d.Open = choices.Overlays, choices.Aliases, choices.Open
+	}
+	if def != "" {
+		v := def
+		if overlay, ok := d.Aliases[v]; ok {
+			v = overlay
+		}
+		if len(d.Choices) > 0 && !d.Takes(v) {
+			return Decl{}, invalid(line, "default=%s is not one of choices=%s", def, strings.Join(d.Choices, ","))
+		}
+		if err := checkOverlayName(v); err != nil {
+			return Decl{}, invalid(line, "default=%s: %v", def, err)
+		}
+		d.Default = v
+	}
+	for _, v := range d.Env {
+		if !envName.MatchString(v) {
+			return Decl{}, invalid(line, "env=%s is not a variable name", v)
+		}
+	}
+	for _, c := range d.Bin {
+		if strings.ContainsAny(c, "/ \t") {
+			return Decl{}, invalid(line, "bin=%s is not a command name", c)
+		}
+	}
+	return d, nil
+}
+
+func parseAll(text []byte, read func(notation.Annotation) (Decl, error)) ([]Decl, error) {
 	var decls []Decl
 	var problems []error
 	seen := map[string]int{}
-	for _, a := range utils.SelectAnnotations(annotations, "#SLOT") {
-		d, err := parseOne(a, helper)
+	for _, a := range notation.Scan(text) {
+		if a.Key != "#SLOT" {
+			continue
+		}
+		d, err := read(a)
 		if err != nil {
 			problems = append(problems, err)
 			continue
 		}
 		if first, dup := seen[d.Name]; dup {
-			problems = append(problems, fmt.Errorf("%w: line %d: slot %q is already declared on line %d", ErrInvalidSlot, a.Line, d.Name, first))
+			problems = append(problems, invalid(a.Line, "slot %q is already declared on line %d", d.Name, first))
 			continue
 		}
 		seen[d.Name] = a.Line
@@ -142,122 +292,8 @@ func checkGroups(decls []Decl) []error {
 	return problems
 }
 
-func parseOne(a utils.Annotation, helper bool) (Decl, error) {
-	fail := func(format string, args ...any) (Decl, error) {
-		return Decl{}, fmt.Errorf("%w: line %d: %s", ErrInvalidSlot, a.Line, fmt.Sprintf(format, args...))
-	}
-	accepts := []string{"default", "choices", "strict", "env", "bin"}
-	if helper {
-		accepts = append(accepts, utils.OptionOptional)
-	} else {
-		accepts = append(accepts, "group")
-	}
-	name, opts, err := utils.SplitOptions(a, accepts...)
-	if err != nil {
-		return Decl{}, err
-	}
-	if !slotName.MatchString(name) {
-		return fail("%q is not a slot name; use lower case letters, digits and underscores", name)
-	}
-	d := Decl{Name: name, Strict: true, Optional: opts.Bool(utils.OptionOptional), Line: a.Line}
-	if v, ok := opts["strict"]; ok {
-		d.Strict = v == "true"
-	}
-	if _, ok := opts["strict"]; ok && opts["choices"] == "" {
-		return fail("strict= needs choices=, since there is nothing to restrict")
-	}
-	if list, ok := opts["choices"]; ok {
-		entries, err := splitList(list)
-		if err != nil {
-			return fail("choices=: %v", err)
-		}
-		for _, entry := range entries {
-			short, overlay, named := strings.Cut(entry, "=")
-			if !named {
-				overlay = entry
-			} else if !slotName.MatchString(short) {
-				return fail("choices=%s: %q is not a short name; use lower case letters, digits and underscores", entry, short)
-			}
-			if err := checkOverlayName(overlay); err != nil {
-				return fail("choices=%s: %v", entry, err)
-			}
-			d.Choices = append(d.Choices, overlay)
-			if named {
-				if d.Aliases == nil {
-					d.Aliases = map[string]string{}
-				}
-				if _, dup := d.Aliases[short]; dup {
-					return fail("choices=: the short name %q is written twice", short)
-				}
-				d.Aliases[short] = overlay
-			}
-		}
-		for short := range d.Aliases {
-			if slices.Contains(d.Choices, short) {
-				return fail("choices=: the short name %q is also an overlay in the list", short)
-			}
-		}
-	}
-	if v := opts["default"]; v != "" {
-		if overlay, ok := d.Aliases[v]; ok {
-			v = overlay
-		}
-		if err := checkOverlayName(v); err != nil {
-			return fail("default=%s: %v", opts["default"], err)
-		}
-		d.Default = v
-		if len(d.Choices) > 0 && !d.Takes(d.Default) {
-			return fail("default=%s is not one of choices=%s", opts["default"], strings.Join(d.Choices, ","))
-		}
-	}
-	if d.Optional && d.Default != "" {
-		return fail("optional=true cannot have a default=, since a default would bind the slot")
-	}
-	if group, ok := opts["group"]; ok {
-		switch {
-		case !slotName.MatchString(group):
-			return fail("group=%s is not a group name; use lower case letters, digits and underscores", group)
-		case len(d.Choices) == 0 || len(d.Aliases) != len(d.Choices):
-			return fail("group=%s needs choices= with a short name on every choice", group)
-		}
-		d.Group = group
-	}
-	if list, ok := opts["env"]; ok {
-		if d.Env, err = splitList(list); err != nil {
-			return fail("env=: %v", err)
-		}
-		for _, v := range d.Env {
-			if !envName.MatchString(v) {
-				return fail("env=%s is not a variable name", v)
-			}
-		}
-	}
-	if list, ok := opts["bin"]; ok {
-		if d.Bin, err = splitList(list); err != nil {
-			return fail("bin=: %v", err)
-		}
-		for _, c := range d.Bin {
-			if strings.ContainsAny(c, "/ \t") {
-				return fail("bin=%s is not a command name", c)
-			}
-		}
-	}
-	return d, nil
-}
-
-// splitList splits a comma list and refuses an empty entry.
-func splitList(s string) ([]string, error) {
-	var out []string
-	for _, item := range strings.Split(s, ",") {
-		if item = strings.TrimSpace(item); item == "" {
-			return nil, errors.New("an entry is empty")
-		}
-		out = append(out, item)
-	}
-	return out, nil
-}
-
-// checkOverlayName refuses what a slot cannot bind: a name that breaks the character rule, a {KEY} token or a `=`, which introduces a short name. A file passes as written.
+// checkOverlayName refuses what a slot cannot bind: a bare name, a name that breaks the character rule, a {KEY} token or a `=`, which introduces a short name. A file passes as written.
+//   - A slot entry names one overlay in full. A bare name such as samtools names a tool, not an overlay.
 func checkOverlayName(v string) error {
 	if utils.IsPathDep(v) {
 		return nil
@@ -266,9 +302,15 @@ func checkOverlayName(v string) error {
 		return errors.New("a {KEY} token is filled by a helper parameter, which a slot does not take")
 	}
 	if strings.Contains(v, "=") {
-		return errors.New("write the overlay as name/version; = introduces a short name in choices=")
+		return errors.New("= introduces a short name in choices=, not a version")
 	}
-	return utils.CheckName(v, false)
+	if err := utils.CheckName(v, false); err != nil {
+		return err
+	}
+	if !strings.Contains(v, "/") {
+		return fmt.Errorf("%q is a bare name, and a slot entry names one overlay in full", v)
+	}
+	return nil
 }
 
 // Takes reports whether overlay is exactly one of the choices. A slot with no choices takes any overlay.
@@ -336,8 +378,8 @@ func ParseScript(path string) ([]Decl, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to read script: %w", err)
 	}
-	utils.WarnStray(path, utils.StrayAnnotations(data, "#SLOT"))
-	decls, err := Parse(utils.ScanAnnotations(data))
+	notation.WarnStray(path, notation.Stray(data, "#SLOT"))
+	decls, err := Parse(data)
 	if err != nil {
 		return decls, fmt.Errorf("%s: %w", path, err)
 	}

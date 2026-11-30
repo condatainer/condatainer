@@ -294,7 +294,7 @@ func scanScript(path, rel string, merged map[string]*Request, result *ScanResult
 		}
 	}
 	// A slot pins its default and every overlay it lists in choices=: listing one says the project uses it.
-	decls, err := slot.Parse(annotations)
+	decls, err := slot.Parse(text)
 	if err != nil {
 		result.Findings = append(result.Findings, Finding{Script: rel, Text: "#SLOT:", Reason: err.Error()})
 	}

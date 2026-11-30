@@ -206,7 +206,7 @@ func printSlots(w io.Writer, slots []slot.Decl) {
 		}
 		if len(d.Choices) > 0 {
 			label := "choices"
-			if !d.Strict {
+			if d.Open {
 				label = "suggested"
 			}
 			fmt.Fprintf(w, "  %-12s %s: %s\n", "", label, strings.Join(d.ChoiceLabels(), ", "))

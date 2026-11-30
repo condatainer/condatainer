@@ -41,7 +41,7 @@ func ResolveSlots(ctx context.Context, cwd string, decls []slot.Decl, values []s
 	if len(bound) == 0 {
 		return nil, nil
 	}
-	// A value a strict slot does not list is resolved first, with nothing built, so a name the slot does not take is never built.
+	// A value a closed list does not name is resolved first, with nothing built, so a name the slot does not take is never built.
 	// The rest are built when missing, as a required #DEP: is.
 	paths := make([]string, len(bound))
 	var build []int
@@ -147,7 +147,7 @@ func RestoreSlots(decls []slot.Decl, recorded map[string]string) []string {
 }
 
 // FilterSlots keeps the recorded slots the script declares now and still takes. It is nil when none is kept.
-//   - A slot the script no longer declares, and an overlay a strict slot no longer takes, are dropped.
+//   - A slot the script no longer declares, and an overlay a closed list no longer takes, are dropped.
 func FilterSlots(decls []slot.Decl, recorded map[string]string) map[string]string {
 	var kept map[string]string
 	for _, d := range decls {
@@ -162,5 +162,5 @@ func FilterSlots(decls []slot.Decl, recorded map[string]string) map[string]strin
 }
 
 func restorable(d slot.Decl, overlay string) bool {
-	return !d.Strict || d.Takes(overlay)
+	return d.Open || d.Takes(overlay)
 }

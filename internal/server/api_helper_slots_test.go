@@ -24,7 +24,7 @@ func TestSlotValuesKeepsOnlyChosenSlots(t *testing.T) {
 	}
 }
 
-// The page offers the choices of a strict slot, and for an open one the installed overlays that export what it needs.
+// The page offers the choices of a closed list, and for a slot with no list the installed overlays that export what it needs.
 func TestHandleHelperSlotsListsTheOverlaysThatFit(t *testing.T) {
 	images := t.TempDir()
 	slottest.Image(t, images, "grch38/genome/gencode", []meta.EnvVar{{Key: "GENOME_FASTA", Value: "{prefix}/g.fa"}})
@@ -32,7 +32,7 @@ func TestHandleHelperSlotsListsTheOverlaysThatFit(t *testing.T) {
 	slottest.Image(t, images, "grch38/gtf/gencode/47", []meta.EnvVar{{Key: "ANNOTATION_GTF", Value: "{prefix}/a.gtf"}})
 
 	scripts := t.TempDir()
-	script := "#!/bin/bash\n#SLOT: genome env=GENOME_FASTA\n#SLOT: annotation default=grch38/gtf/gencode/47 choices=grch38/gtf/gencode/47\n"
+	script := "#!/bin/bash\n#SLOT: genome env=GENOME_FASTA desc=genome\n#SLOT: annotation default=grch38/gtf/gencode/47 choices=grch38/gtf/gencode/47 desc=annotation\n"
 	if err := os.WriteFile(filepath.Join(scripts, "viewer"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}

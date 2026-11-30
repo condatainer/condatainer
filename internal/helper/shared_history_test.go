@@ -31,14 +31,14 @@ func TestListReusableOffersSlotsTheHelperStillTakes(t *testing.T) {
 	if err := RecordUsed(root, "igv", ".", nil, nil, slots); err != nil {
 		t.Fatal(err)
 	}
-	decls := slotDecls(t, "#SLOT: genome choices=grch38/genome/gencode/49\n")
+	decls := slotDecls(t, "#SLOT: genome choices=grch38/genome/gencode/49 desc=genome\n")
 	got, err := ListReusable(root, "igv", ".", nil, decls)
 	if err != nil || len(got) != 1 || len(got[0].Slots) != 1 || got[0].Slots["genome"] != "grch38/genome/gencode/49" {
 		t.Fatalf("ListReusable = %+v, %v", got, err)
 	}
-	strict := slotDecls(t, "#SLOT: genome choices=grcm39/genome/gencode\n")
-	if got, _ := ListReusable(root, "igv", ".", nil, strict); len(got) != 0 {
-		t.Errorf("an overlay outside the strict choices was offered: %+v", got)
+	closed := slotDecls(t, "#SLOT: genome choices=grcm39/genome/gencode desc=genome\n")
+	if got, _ := ListReusable(root, "igv", ".", nil, closed); len(got) != 0 {
+		t.Errorf("an overlay outside a closed list was offered: %+v", got)
 	}
 }
 

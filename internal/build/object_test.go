@@ -40,14 +40,14 @@ func setTestSource(t *testing.T, root string) {
 }
 
 func TestParseScriptMetadata_RequiresTTY(t *testing.T) {
-	// Create a temp script with an #INPUT: declaration
+	// Create a temp script with an ask: source
 	tmp, err := os.CreateTemp("", "script-*.sh")
 	if err != nil {
 		t.Fatalf("failed to create temp file: %v", err)
 	}
 	defer os.Remove(tmp.Name())
 
-	content := "#INPUT:Please enter something\n"
+	content := "#SOURCE:crx ask:Paste the download link\n"
 	if _, err := tmp.WriteString(content); err != nil {
 		t.Fatalf("failed to write to temp file: %v", err)
 	}
@@ -65,7 +65,7 @@ func TestParseScriptMetadata_RequiresTTY(t *testing.T) {
 }
 
 func TestParseScriptMetadata_NoInteractive(t *testing.T) {
-	// Create a temp script with no #INPUT: declaration
+	// Create a temp script that asks nothing
 	tmp, err := os.CreateTemp("", "script-*.sh")
 	if err != nil {
 		t.Fatalf("failed to create temp file: %v", err)
@@ -151,10 +151,10 @@ func TestParseScriptMetadata_NcpusFromPBS(t *testing.T) {
 func TestNewBuildObject_DoesNotParseInteractiveWhenInstalled(t *testing.T) {
 	imagesDir := t.TempDir()
 
-	// Point the catalog at a collection providing a recipe with an #INPUT:
-	// prompt, so parsing it would block on a prompt if it were attempted.
+	// Point the catalog at a collection providing a recipe with an ask: source,
+	// so parsing it would block on a prompt if it were attempted.
 	setTestSource(t, writeRecipe(t, "cellranger/8.0.1",
-		"#!/bin/bash\n#INPUT:Please enter the license key\n"))
+		"#!/bin/bash\n#SOURCE:crx ask:Paste the download link\n"))
 
 	// Create an overlay file in imagesDir to simulate already-installed overlay
 	nameVersion := "cellranger/8.0.1"
@@ -180,10 +180,10 @@ func TestNewBuildObject_DoesNotParseInteractiveWhenInstalled(t *testing.T) {
 func TestNewBuildObject_ErrorsWhenBuildLockExists(t *testing.T) {
 	imagesDir := t.TempDir()
 
-	// Point the catalog at a collection providing a recipe with an #INPUT:
-	// prompt, so parsing it would block on a prompt if it were attempted.
+	// Point the catalog at a collection providing a recipe with an ask: source,
+	// so parsing it would block on a prompt if it were attempted.
 	setTestSource(t, writeRecipe(t, "cellranger/8.0.1",
-		"#!/bin/bash\n#INPUT:Please enter the license key\n"))
+		"#!/bin/bash\n#SOURCE:crx ask:Paste the download link\n"))
 
 	// Simulate a build in progress: claim and hold the lock next to the target
 	// image, as a running build does, so isBuildLockStale() treats it as active.

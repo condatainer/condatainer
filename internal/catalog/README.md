@@ -52,9 +52,9 @@ Resolves a module name to a recipe.
 - A URL and a prompt expand with the template. The name survives expansion unchanged, and the identity records the fetched digest against it.
 - The architecture is `amd64` or `arm64`, Go's spelling. Vendors spell architectures too many ways for a placeholder, so each architecture is a literal line.
 - A name is all qualified or all plain, so "which wins" never depends on declaration order. A name with lines only for other architectures is an error, not an unset variable.
-- `Recipe.Prompts` is one ordered list: the `#INPUT:` prompts, then each `ask:`. Answers split by count alone.
+- `Recipe.Prompts` is the `ask:` sources for the machine, in declaration order. Answers split by count alone.
 - A malformed `#SOURCE:` is skipped at parse and reported by `Validate`. At build time it is an error, since the body would otherwise run against an unset variable.
-- A definition declares neither `#SOURCE:` nor `#INPUT:`, because nothing would fetch or read them.
+- A definition declares no `#SOURCE:`, because nothing would fetch it.
 - The header is a comment, so changing a URL moves no key. Only the bytes it served can, through the recorded digests.
 
 ## Sources

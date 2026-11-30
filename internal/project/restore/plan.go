@@ -92,7 +92,7 @@ type Step struct {
 	Remotes []lock.Remote
 	// DependsOn are the artifacts that must exist first, sorted.
 	DependsOn []string
-	// RequiresInput reports that a rebuild would prompt, for #INPUT: or #SOURCE: ask: answers.
+	// RequiresInput reports that a rebuild would prompt, for #SOURCE: ask: answers.
 	RequiresInput bool
 	// Arch is the artifact's recorded architecture, or "noarch".
 	Arch string
@@ -176,8 +176,8 @@ type Options struct {
 	// submitted job carries it so the job produces exactly what it was sent for
 	// and leaves every other artifact to whoever asked for that one.
 	Only string
-	// Answers are the answers to a recipe's prompts per artifact path, #INPUT: first and then
-	// each #SOURCE: ask: in declaration order.
+	// Answers are the answers to a recipe's prompts per artifact path, one per
+	// #SOURCE: ask: in declaration order.
 	// Supplied per invocation because they are never recorded, and their
 	// presence is what makes an interactive rebuild plannable at all.
 	Answers map[string][]string
@@ -495,7 +495,7 @@ func split(selection lock.Selection) (named map[string][]string, destinations ma
 // follow if it is kept.
 //
 //   - found is the only difference between a named artifact and a project path: images roots versus the declared path. A miss is handled the same either way.
-//   - Problems are returned, not recorded, because a closure-only step may be pruned. A platform mismatch or a missing #INPUT: for an artifact nothing needs must not refuse the plan.
+//   - Problems are returned, not recorded, because a closure-only step may be pruned. A platform mismatch or a missing answer for an artifact nothing needs must not refuse the plan.
 func (p *Plan) classify(step Step, keys meta.Keys, hostArch string, opts Options,
 	found func() (store.Candidate, bool)) (Step, []string) {
 
@@ -531,7 +531,7 @@ func (p *Plan) classify(step Step, keys meta.Keys, hostArch string, opts Options
 		step.Action = ActionBuild
 		if step.RequiresInput && len(opts.Answers[step.Artifact]) == 0 {
 			problems = append(problems, fmt.Sprintf(
-				"%s must be rebuilt and its recipe asks for input (#INPUT: or a #SOURCE: ask:), which needs a terminal", step.Name))
+				"%s must be rebuilt and its recipe asks for input (a #SOURCE: ask:), which needs a terminal", step.Name))
 		}
 	}
 	return step, problems

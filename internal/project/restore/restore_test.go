@@ -230,11 +230,11 @@ func TestPlaceAtRefusesANonRegularDestination(t *testing.T) {
 	}
 }
 
-// #INPUT: answers make an interactive rebuild plannable; without them the plan
+// ask: answers make an interactive rebuild plannable; without them the plan
 // refuses, because there is no terminal inside a restore.
 func TestAnswersMakeAnInteractiveRebuildPlannable(t *testing.T) {
 	root := projectRoot(t)
-	recipe := "#INPUT: which release?\nread -r a\n"
+	recipe := "#SOURCE:rel ask:paste the release link\necho build\n"
 	app := newArtifact(t, "star/2.7.11b", recipe)
 	app.Source.RequiresInput = true
 	appPath := vendor(t, root, app, recipe)
@@ -246,7 +246,7 @@ func TestAnswersMakeAnInteractiveRebuildPlannable(t *testing.T) {
 		t.Fatal("an interactive rebuild was planned with no answers")
 	}
 	plan := Compute(root, l, Options{lookup: nothingInstalled,
-		Answers: map[string][]string{appPath: {"49"}}})
+		Answers: map[string][]string{appPath: {"https://vendor.invalid/rel.tar.gz"}}})
 	if !plan.Complete() {
 		t.Fatalf("problems: %v", plan.Problems)
 	}

@@ -31,7 +31,6 @@ type Recipe struct {
 	Entry
 	Env        []EnvVar
 	Sources    []SourceURL // #SOURCE: declarations, in order
-	Inputs     []string    // #INPUT: prompts, in order
 	Directives []string    // #SBATCH / #PBS / #BSUB, verbatim
 	// License is #LICENSE: as written — an SPDX expression, kept verbatim and
 	// never parsed. Deriving redistribution permission from a licence
@@ -219,10 +218,6 @@ func ParseRecipe(path string, r io.Reader) (*Recipe, error) {
 			if src, ok := parseSource(value); ok {
 				rec.Sources = append(rec.Sources, src)
 			}
-		case "#INPUT":
-			if prompt := strings.TrimSpace(value); prompt != "" {
-				rec.Inputs = append(rec.Inputs, prompt)
-			}
 		case "#PH":
 			name, values, problem := parsePH(value)
 			if problem != "" {
@@ -246,7 +241,7 @@ func ParseRecipe(path string, r io.Reader) (*Recipe, error) {
 }
 
 // recipeKeys are the headers ParseRecipe reads. One after the header block is reported, not dropped silently.
-var recipeKeys = []string{"#TYPE", "#ARCH", "#DESC", "#URL", "#LICENSE", "#REDISTRIBUTE", "#TARGET", "#DEP", "#ENV", "#SOURCE", "#INPUT", "#PH"}
+var recipeKeys = []string{"#TYPE", "#ARCH", "#DESC", "#URL", "#LICENSE", "#REDISTRIBUTE", "#TARGET", "#DEP", "#ENV", "#SOURCE", "#PH"}
 
 // scanDirectives returns every scheduler directive line of the header block, verbatim.
 //   - These are not annotations: `#SBATCH --time=01:00:00` has no `#KEY: value` shape, and cutting it on the first colon would split the value.
@@ -350,12 +345,11 @@ func hasSourceName(sources []SourceURL, name string) bool {
 	return false
 }
 
-// Prompts returns every question a build on arch must put to the user, in the
-// order the answers are supplied: the #INPUT: prompts, then each #SOURCE: ask:
-// that applies on arch, in declaration order. #INPUT: answers reach the recipe;
-// the rest are consumed by the fetch and never reach it.
+// Prompts returns every question a build on arch must put to the user: each
+// #SOURCE: ask: that applies on arch, in declaration order. The answers are
+// consumed by the fetch and never reach the recipe.
 func (r *Recipe) Prompts(arch string) []string {
-	out := append([]string(nil), r.Inputs...)
+	var out []string
 	sources, _ := r.SourcesFor(arch)
 	for _, src := range sources {
 		if src.Prompt != "" {

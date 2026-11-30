@@ -103,7 +103,6 @@ func TestSourceLineLeavesTheRecipePreimage(t *testing.T) {
 func TestParseSourceAskTakesAPromptNotURLs(t *testing.T) {
 	rec := parse(t, "recipes/cellranger/9.0.1", strings.Join([]string{
 		"#TYPE:app",
-		"#INPUT:Accept the licence, then enter y",
 		"#SOURCE:crx ask:10x links expire after one day. Paste the tar.gz link",
 		"#SOURCE:gtf https://example.invalid/a.gtf",
 		"echo build",
@@ -121,23 +120,19 @@ func TestParseSourceAskTakesAPromptNotURLs(t *testing.T) {
 	}
 }
 
-// #INPUT: answers reach the recipe and ask: answers do not, so the two must stay
-// distinguishable by position: recipe prompts first, then asks in order.
-func TestPromptsListInputThenAsks(t *testing.T) {
+// The prompts are the ask: sources in declaration order, so answers split by count alone.
+func TestPromptsListTheAsksInOrder(t *testing.T) {
 	rec := parse(t, "recipes/cellranger/9.0.1", strings.Join([]string{
 		"#TYPE:app",
 		"#SOURCE:crx ask:first ask",
-		"#INPUT:the recipe's own question",
+		"#SOURCE:gtf https://example.invalid/a.gtf",
 		"#SOURCE:idx ask:second ask",
 		"echo build",
 	}, "\n"))
 
-	want := []string{"the recipe's own question", "first ask", "second ask"}
+	want := []string{"first ask", "second ask"}
 	if got := rec.Prompts(runtime.GOARCH); strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Errorf("Prompts() = %v, want %v", got, want)
-	}
-	if len(rec.Inputs) != 1 {
-		t.Errorf("Inputs = %v, want only the recipe's own", rec.Inputs)
 	}
 }
 
@@ -168,14 +163,12 @@ func TestExpandSubstitutesTheAskPrompt(t *testing.T) {
 }
 
 // A definition is built by apptainer, not run as a script, so nothing would
-// fetch a #SOURCE: or read an #INPUT: answer. Declaring either is refused
-// rather than silently ignored.
-func TestDefinitionRefusesSourceAndInput(t *testing.T) {
+// fetch a #SOURCE:. Declaring one is refused rather than silently ignored.
+func TestDefinitionRefusesSource(t *testing.T) {
 	for _, tc := range []struct{ name, header, key string }{
 		{"source", "#SOURCE:gtf https://example.invalid/a", "#SOURCE"},
 		{"ask source", "#SOURCE:crx ask:paste the link", "#SOURCE"},
 		{"malformed source", "#SOURCE:gtf", "#SOURCE"},
-		{"input", "#INPUT:accept the licence", "#INPUT"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rec := parse(t, "recipes/ubuntu24/thing.def",
@@ -188,9 +181,9 @@ func TestDefinitionRefusesSourceAndInput(t *testing.T) {
 		})
 	}
 
-	// The same headers stay legal in a script recipe.
+	// The same header stays legal in a script recipe.
 	script := parse(t, "recipes/grch38/idx",
-		"#TYPE:data\n#SOURCE:gtf https://example.invalid/a\n#INPUT:go on\necho build\n")
+		"#TYPE:data\n#SOURCE:gtf https://example.invalid/a\necho build\n")
 	if err := script.Validate(); err != nil {
 		t.Errorf("a script recipe was refused: %v", err)
 	}

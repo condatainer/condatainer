@@ -60,8 +60,8 @@ type SourceSpec struct {
 	// TargetTemplate is the #TARGET: the name was rendered from; empty when the
 	// recipe is not a template.
 	TargetTemplate string
-	// RequiresInput reports that the recipe declared #INPUT: or #SOURCE: ask:
-	// prompts. The answers are execution input and are never recorded — this
+	// RequiresInput reports that the recipe declared #SOURCE: ask: prompts. The
+	// answers are execution input and are never recorded — this
 	// says only that a rebuild needs a human.
 	RequiresInput bool
 	// Fetched are the #SOURCE: inputs this build downloaded, by name and digest,
@@ -233,7 +233,7 @@ func buildEnv(spec Spec, opts Options) []string {
 }
 
 // Manifest renders what the image records about itself and where it came from. A
-// projection of Spec and nothing else, so no host, job ID, local path or #INPUT:
+// projection of Spec and nothing else, so no host, job ID, local path or ask:
 // answer can reach it — none of them is in Spec to begin with.
 func (s Spec) Manifest() meta.Manifest {
 	return meta.Manifest{

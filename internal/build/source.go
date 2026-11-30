@@ -75,7 +75,7 @@ func (b *BuildObject) fetchDeclaredSources(ctx context.Context) error {
 	if err != nil || len(sources) == 0 {
 		return err
 	}
-	sources, err = resolveAsked(sources, b.sourceAnswers())
+	sources, err = resolveAsked(sources, b.inputAnswers)
 	if err != nil {
 		return err
 	}

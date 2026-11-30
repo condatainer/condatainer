@@ -224,21 +224,6 @@ func TestResolveAskedRefusesWithoutEchoingTheAnswer(t *testing.T) {
 	}
 }
 
-// The first #INPUT: answers reach the recipe and the rest go to the fetch.
-func TestAnswersSplitBetweenRecipeAndFetch(t *testing.T) {
-	b := &BuildObject{inputAnswers: []string{"y", "https://vendor.invalid/x"}, recipeInputs: 1}
-	if got := b.recipeAnswers(); len(got) != 1 || got[0] != "y" {
-		t.Errorf("recipe answers = %v, want the #INPUT: one only", got)
-	}
-	if got := b.sourceAnswers(); len(got) != 1 || got[0] != "https://vendor.invalid/x" {
-		t.Errorf("source answers = %v, want the ask: one only", got)
-	}
-	none := &BuildObject{}
-	if len(none.recipeAnswers()) != 0 || len(none.sourceAnswers()) != 0 {
-		t.Error("a build with no prompts produced answers")
-	}
-}
-
 // net/http puts the full request URL in its errors, and a pasted vendor link
 // carries an auth token. A failed fetch must not print it.
 func TestFetchErrorDoesNotLeakTheLink(t *testing.T) {

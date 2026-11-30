@@ -55,10 +55,6 @@ func Expand(r *Recipe, vars map[string]string) (*Recipe, error) {
 		out.Sources[i] = SourceURL{Name: src.Name, Arch: src.Arch, URL: ReplaceVars(src.URL, vars), Prompt: ReplaceVars(src.Prompt, vars)}
 	}
 
-	out.Inputs = slices.Clone(r.Inputs)
-	for i := range out.Inputs {
-		out.Inputs[i] = ReplaceVars(out.Inputs[i], vars)
-	}
 	out.Directives = slices.Clone(r.Directives)
 	return &out, nil
 }

@@ -234,10 +234,10 @@ func TestNewLockedObjectRefusesAnUnvendoredRecipe(t *testing.T) {
 	}
 }
 
-// #INPUT: answers are supplied per invocation because they are never recorded.
-// A count that does not match the prompts would feed answers to the wrong reads.
+// ask: answers are supplied per invocation because they are never recorded.
+// A count that does not match the prompts would fetch the wrong file for a source.
 func TestNewLockedObjectChecksInputAnswersAgainstThePrompts(t *testing.T) {
-	recipe := "#TYPE: app\n#INPUT: which release?\n#INPUT: which build?\nread -r a\n"
+	recipe := "#TYPE: app\n#SOURCE:rel ask:which release?\n#SOURCE:bld ask:which build?\necho build\n"
 	spec := lockedSpec(t, recipe)
 	spec.Manifest.Source.RequiresInput = true
 

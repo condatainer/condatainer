@@ -127,7 +127,7 @@ func bindDest(spec string) string {
 }
 
 // envPrefixed rewrites KEY=VALUE settings as APPTAINERENV_KEY=VALUE for the apptainer process's own environment.
-//   - It does not use --env, which is parsed with CSV rules. A comma or quote in a value fails the launch, and a signed download URL from an #INPUT: routinely has both.
+//   - It does not use --env, which is parsed with CSV rules. A comma or quote in a value fails the launch, and a signed download URL from an ask: answer routinely has both.
 //   - The prefixed form passes values verbatim.
 //   - It also keeps them off the command line, where any user's ps would show them.
 func envPrefixed(bin Bin, settings []string) []string {

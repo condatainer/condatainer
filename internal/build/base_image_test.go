@@ -1,8 +1,10 @@
 package build
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/condatainer/condatainer/internal/config"
@@ -85,5 +87,34 @@ func TestResolveBaseKeepsAnAlreadyChosenBase(t *testing.T) {
 	}
 	if b.spec.Base != "/somewhere/else.sif" {
 		t.Errorf("Base = %q, want the one already chosen", b.spec.Base)
+	}
+}
+
+// A root no source offers is refused by name. Built by name it would fall back to
+// Conda, which runs inside the root it is building, and resolve the root again forever.
+func TestResolveBaseRefusesARootNoSourceOffers(t *testing.T) {
+	prevPaths := config.GlobalDataPaths
+	config.GlobalDataPaths.ImagesDirs = []string{t.TempDir()}
+	t.Cleanup(func() { config.GlobalDataPaths = prevPaths })
+	settingstest.Override(t, "default_distro", "ubuntu24")
+	setTestSource(t, writeRecipe(t, "samtools/1.23.1", "#DESC:SAMtools\necho build\n"))
+
+	_, err := ResolveBase(t.Context())
+	if !errors.Is(err, ErrNoRootRecipe) || !strings.Contains(err.Error(), "ubuntu24/base") {
+		t.Fatalf("err = %v, want ErrNoRootRecipe naming ubuntu24/base", err)
+	}
+}
+
+// A root whose recipe is a script would run inside the root it builds, so it is refused too.
+func TestResolveBaseRefusesARootThatIsNotADefinition(t *testing.T) {
+	prevPaths := config.GlobalDataPaths
+	config.GlobalDataPaths.ImagesDirs = []string{t.TempDir()}
+	t.Cleanup(func() { config.GlobalDataPaths = prevPaths })
+	settingstest.Override(t, "default_distro", "ubuntu24")
+	setTestSource(t, writeRecipe(t, "ubuntu24/base", "#DESC:not a definition\necho build\n"))
+
+	_, err := ResolveBase(t.Context())
+	if !errors.Is(err, ErrNoRootRecipe) || !strings.Contains(err.Error(), "not a definition") {
+		t.Fatalf("err = %v, want ErrNoRootRecipe saying the recipe is not a definition", err)
 	}
 }

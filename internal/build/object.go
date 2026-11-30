@@ -759,6 +759,10 @@ func (b *BuildObject) collectInputAnswers(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		// A path is made absolute where it was typed, so a submitted job finds the same file.
+		if path, ok := localFile(strings.TrimSpace(input)); ok {
+			input = path
+		}
 		b.inputAnswers = append(b.inputAnswers, input)
 
 		// Only where someone is being asked: a job reading piped answers on a

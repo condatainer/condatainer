@@ -229,12 +229,17 @@ Some software downloads require temporary and signed URLs tied to a user account
 #!/bin/bash
 #DESC: 10x Genomics single-cell RNA-seq pipeline
 #TARGET: cellranger/9.0.1
-#SOURCE: crx ask:Paste the cellranger-9.0.1.tar.gz link from the 10x Genomics downloads page
+#SOURCE: crx ask:Paste the cellranger-9.0.1.tar.gz link from the 10x Genomics downloads page, or the path of the file
 
 tar -xf "$CNT_BUILD_SRC_crx" -C "$CNT_BUILD_PREFIX" --strip-components=1 --no-same-owner
 ```
 
-When `condatainer create` runs, it displays the prompt, downloads the URL provided, and exposes the file at `$CNT_BUILD_SRC_crx`.
+When `condatainer create` runs, it displays the prompt and takes one of two answers:
+
+- An `http` or `https` link. CondaTainer downloads the file.
+- The path of a file you already downloaded. CondaTainer copies it.
+
+Either way, the recipe reads the file at `$CNT_BUILD_SRC_crx`. A build submitted as a job reads the path on a compute node, so give a path the compute nodes can see.
 
 ## Best Practices
 

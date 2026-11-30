@@ -90,12 +90,10 @@ func (b *BuildObject) fetchDeclaredSources(ctx context.Context) error {
 	return nil
 }
 
-// resolveAsked gives each ask: source the link its answer supplied, taking
-// answers in declaration order.
-//
-// An empty or non-http answer is refused, and the refusal does not echo it: an
-// answered link is a per-user secret. --yes supplies empty answers, which is
-// this refusal rather than a fetch of "".
+// resolveAsked gives each ask: source the link or file its answer supplied, taking answers in declaration order.
+//   - An answer is an http or https link, or the path of a file that exists, made absolute.
+//   - Anything else is refused, and the refusal does not echo it: an answered link is a per-user secret.
+//   - --yes supplies empty answers, which is this refusal rather than a fetch of "".
 func resolveAsked(sources []catalog.SourceURL, answers []string) ([]catalog.SourceURL, error) {
 	out := make([]catalog.SourceURL, len(sources))
 	next := 0
@@ -105,16 +103,41 @@ func resolveAsked(sources []catalog.SourceURL, answers []string) ([]catalog.Sour
 			continue
 		}
 		if next >= len(answers) {
-			return nil, fmt.Errorf("source %s needs a download link, but none was supplied", src.Name)
+			return nil, fmt.Errorf("source %s needs a download link or the path of a file, but none was supplied", src.Name)
 		}
-		link := strings.TrimSpace(answers[next])
+		answer := strings.TrimSpace(answers[next])
 		next++
-		if !strings.HasPrefix(link, "http://") && !strings.HasPrefix(link, "https://") {
-			return nil, fmt.Errorf("source %s needs an http or https download link", src.Name)
+		if !isLink(answer) {
+			path, ok := localFile(answer)
+			if !ok {
+				return nil, fmt.Errorf("source %s needs an http or https download link, or the path of a file that exists", src.Name)
+			}
+			answer = path
 		}
-		out[i].URL = link
+		out[i].URL = answer
 	}
 	return out, nil
+}
+
+// isLink reports whether an answer is an http or https link.
+func isLink(answer string) bool {
+	return strings.HasPrefix(answer, "http://") || strings.HasPrefix(answer, "https://")
+}
+
+// localFile returns the absolute path of answer when it names a regular file, following a symlink.
+func localFile(answer string) (string, bool) {
+	if answer == "" {
+		return "", false
+	}
+	path, err := filepath.Abs(answer)
+	if err != nil {
+		return "", false
+	}
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return "", false
+	}
+	return path, true
 }
 
 // warnIfLinkLacksVersion flags a pasted link that never mentions the artifact's version, before a multi-gigabyte download rather than after it.
@@ -125,7 +148,7 @@ func warnIfLinkLacksVersion(log *slog.Logger, name, link string) {
 	if version == "" || linkMentionsVersion(link, version) {
 		return
 	}
-	log.Warn(fmt.Sprintf("The link does not mention version %s of %s; check it is the right download", version, name))
+	log.Warn(fmt.Sprintf("The answer does not mention version %s of %s; check it is the right file", version, name))
 }
 
 // versionOf is the last component of a name, or "" when that is not a version:
@@ -175,9 +198,18 @@ func fetchSources(ctx context.Context, sources []catalog.SourceURL, dir string) 
 	return out, nil
 }
 
-// fetchSource downloads one source to destPath and returns the SHA-256 of what
-// arrived.
+// fetchSource downloads one source to destPath, or copies it when an answer named a local file, and returns the SHA-256 of what arrived.
+//   - A local file is copied, not linked, so the build reads the bytes the digest was taken of.
 func fetchSource(ctx context.Context, src catalog.SourceURL, destPath string) (string, error) {
+	if filepath.IsAbs(src.URL) {
+		logging.FromContext(ctx).Info(fmt.Sprintf("Copying source %s from %s", src.Name, src.URL), "kind", "note")
+		sum, err := copyHashed(ctx, src.URL, destPath, src.Name)
+		if err != nil {
+			return "", fmt.Errorf("cannot copy source %s from %s: %w", src.Name, src.URL, err)
+		}
+		logging.FromContext(ctx).Info("Source ready", "source", src.Name, "sha256", sum[:12])
+		return sum, nil
+	}
 	logging.FromContext(ctx).Info(
 		fmt.Sprintf("Fetching source %s from %s", src.Name, hostOf(src.URL)), "kind", "note")
 	sum, err := downloadHashed(ctx, src.URL, destPath, src.Name)
@@ -236,6 +268,29 @@ func downloadHashed(ctx context.Context, url, destPath, label string) (string, e
 		return "", fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
 
+	body := &idleReader{r: resp.Body, timer: idle}
+	return writeHashed(newSourceProgress(ctx, "Downloading", label, resp.ContentLength, body), resp.ContentLength, destPath,
+		func(err error) error { return stalledOr(ctx, err) })
+}
+
+// copyHashed copies the local file at path to destPath, hashing on the way past, and returns the hex SHA-256.
+func copyHashed(ctx context.Context, path, destPath, label string) (string, error) {
+	src, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer src.Close()
+	info, err := src.Stat()
+	if err != nil {
+		return "", err
+	}
+	return writeHashed(newSourceProgress(ctx, "Copying", label, info.Size(), src), info.Size(), destPath,
+		func(err error) error { return err })
+}
+
+// writeHashed writes r to destPath through a .part file, hashing on the way past, and returns the hex SHA-256.
+//   - wrap names a failure of r. A count other than a known total fails, so a short read is never recorded.
+func writeHashed(r io.Reader, total int64, destPath string, wrap func(error) error) (string, error) {
 	tmpPath := destPath + ".part"
 	file, err := utils.CreateFileWritable(tmpPath)
 	if err != nil {
@@ -243,15 +298,14 @@ func downloadHashed(ctx context.Context, url, destPath, label string) (string, e
 	}
 
 	digest := sha256.New()
-	body := &idleReader{r: resp.Body, timer: idle}
-	written, err := io.Copy(io.MultiWriter(file, digest), newSourceProgress(ctx, label, resp.ContentLength, body))
+	written, err := io.Copy(io.MultiWriter(file, digest), r)
 	closeErr := file.Close()
 	if err == nil {
 		err = closeErr
 	}
-	err = stalledOr(ctx, err)
-	if err == nil && resp.ContentLength >= 0 && written != resp.ContentLength {
-		err = fmt.Errorf("received %d bytes, server said %d", written, resp.ContentLength)
+	err = wrap(err)
+	if err == nil && total >= 0 && written != total {
+		err = fmt.Errorf("received %d bytes, expected %d", written, total)
 	}
 	if err != nil {
 		os.Remove(tmpPath) //nolint:errcheck — the partial is being discarded anyway
@@ -299,6 +353,7 @@ const (
 // No lock: sources are fetched one at a time and io.Copy reads on one goroutine.
 type sourceProgress struct {
 	log        *slog.Logger
+	verb       string // what the line says is happening: Downloading or Copying
 	label      string
 	total      int64
 	reader     io.Reader
@@ -309,9 +364,9 @@ type sourceProgress struct {
 	start      time.Time
 }
 
-func newSourceProgress(ctx context.Context, label string, total int64, r io.Reader) io.Reader {
+func newSourceProgress(ctx context.Context, verb, label string, total int64, r io.Reader) io.Reader {
 	return &sourceProgress{
-		log: logging.FromContext(ctx), label: label, total: total, reader: r,
+		log: logging.FromContext(ctx), verb: verb, label: label, total: total, reader: r,
 		nextReport: sourceProgressStep, lastReport: time.Now(), start: time.Now(),
 	}
 }
@@ -351,7 +406,7 @@ func (p *sourceProgress) report(final bool) {
 		args = append(args, "speed", speed)
 	}
 	args = append(args, "final", final, "last", final)
-	p.log.Info("Downloading "+p.label, args...)
+	p.log.Info(p.verb+" "+p.label, args...)
 }
 
 // sourceEnvFor renders the $CNT_BUILD_SRC_<name> settings a recipe body reads, from

@@ -200,6 +200,43 @@ func TestResolveAskedTakesAnswersInDeclarationOrder(t *testing.T) {
 	}
 }
 
+// An answer that names a file is taken as its absolute path, so a submitted job finds the same file. A directory is not a file.
+func TestResolveAskedTakesTheAbsolutePathOfAFile(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "crx.tar.gz"), []byte("payload"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	ask := []catalog.SourceURL{{Name: "crx", Prompt: "link or path"}}
+	got, err := resolveAsked(ask, []string{" crx.tar.gz "})
+	if err != nil || got[0].URL != filepath.Join(dir, "crx.tar.gz") {
+		t.Errorf("resolveAsked = %+v, %v; want the absolute path", got, err)
+	}
+	if _, err := resolveAsked(ask, []string{dir}); err == nil {
+		t.Error("a directory was accepted as a file")
+	}
+}
+
+// A local file is copied into the source directory, and its digest is recorded like a download's.
+func TestFetchSourcesCopiesALocalFile(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "crx.tar.gz")
+	if err := os.WriteFile(src, []byte("payload"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	got, err := fetchSources(context.Background(), []catalog.SourceURL{{Name: "crx", URL: src}}, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256([]byte("payload"))
+	if len(got) != 1 || got[0].SHA256 != hex.EncodeToString(sum[:]) {
+		t.Errorf("fetched = %+v, want the file's digest", got)
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, "crx")); err != nil || string(data) != "payload" {
+		t.Errorf("copy = %q, %v", data, err)
+	}
+}
+
 // --yes supplies empty answers. That must be a refusal, not a fetch of "".
 // Neither refusal may echo the answer: a pasted link is a per-user secret.
 func TestResolveAskedRefusesWithoutEchoingTheAnswer(t *testing.T) {
@@ -211,6 +248,7 @@ func TestResolveAskedRefusesWithoutEchoingTheAnswer(t *testing.T) {
 		{"empty", []string{""}},
 		{"none supplied", nil},
 		{"not http", []string{"ftp://vendor.invalid/x?Signature=SECRET"}},
+		{"no such file", []string{"/nonexistent/SECRET.tar.gz"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := resolveAsked(ask, tc.answers)

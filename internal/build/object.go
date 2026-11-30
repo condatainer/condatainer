@@ -667,9 +667,6 @@ func (b *BuildObject) parseScriptMetadata(ctx context.Context) error {
 	if b.buildSource == "" {
 		return nil
 	}
-	if err := b.parseDependencies(); err != nil {
-		return err
-	}
 	if err := b.parseRecipeHeaders(ctx); err != nil {
 		return err
 	}
@@ -679,23 +676,8 @@ func (b *BuildObject) parseScriptMetadata(ctx context.Context) error {
 	return b.resolveResourceSpec()
 }
 
-// parseDependencies reads #DEP: lines from the build script into the Spec.
-// Skips parsing when the catalog already materialized the recipe, whose deps
-// arrive expanded.
-func (b *BuildObject) parseDependencies() error {
-	if b.spec.Dependencies != nil {
-		return nil
-	}
-	deps, err := utils.ScriptDependencies(b.buildSource)
-	if err != nil {
-		return fmt.Errorf("failed to parse dependencies: %w", err)
-	}
-	b.spec.Dependencies = deps
-	return nil
-}
-
-// parseRecipeHeaders reads the asked #SOURCE: prompts and the #TEST: commands from the build source.
-// Skips parsing when the catalog already materialized the recipe.
+// parseRecipeHeaders reads the #DEP: lines, the asked #SOURCE: prompts and the #TEST: commands from the build source.
+// Skips parsing when the catalog already materialized the recipe, whose deps arrive expanded.
 func (b *BuildObject) parseRecipeHeaders(ctx context.Context) error {
 	if b.inputPrompts != nil || b.tempSource {
 		return nil
@@ -710,6 +692,9 @@ func (b *BuildObject) parseRecipeHeaders(ctx context.Context) error {
 		return fmt.Errorf("failed to parse inputs: %w", err)
 	}
 	b.inputPrompts, b.tests = rec.Prompts(planArch(ctx)), rec.Tests
+	if b.spec.Dependencies == nil {
+		b.spec.Dependencies = rec.Deps
+	}
 	return nil
 }
 
@@ -1012,26 +997,15 @@ func FromExternalSource(ctx context.Context, targetPrefix, source string, isAppt
 	// Determine build type from source file extension
 	isDef := isApptainer || strings.HasSuffix(source, ".def")
 	isShell := strings.HasSuffix(source, ".sh") || strings.HasSuffix(source, ".bash")
-	externalType := "app"
-	var target string
+	var declared, target string
 	var deps []string
-	if isShell {
-		parsedType, err := GetTypeFromScript(source)
-		if err != nil {
-			return nil, fmt.Errorf("failed to parse external build type: %w", err)
-		}
-		externalType = parsedType
-
-		if deps, err = utils.ScriptDependencies(source); err != nil {
-			return nil, fmt.Errorf("failed to parse external build dependencies: %w", err)
-		}
-	}
-	// A definition declares its name the same way; a remote URI has no file to read.
+	// A script and a definition are read as a recipe is; a remote URI has no file to read.
 	if isShell || strings.HasSuffix(source, ".def") {
-		var err error
-		if target, err = GetTargetFromScript(source); err != nil {
-			return nil, fmt.Errorf("failed to parse external build target: %w", err)
+		rec, name, err := readExternal(source)
+		if err != nil {
+			return nil, err
 		}
+		declared, target, deps = rec.DeclaredType, name, rec.Deps
 	}
 	if target != "" {
 		nameVersion = target
@@ -1040,7 +1014,7 @@ func FromExternalSource(ctx context.Context, targetPrefix, source string, isAppt
 
 	// A definition is always os; a shell build follows the declared or
 	// derived type.
-	externalTyp := recipe.DeriveType(nameVersion, "", isDef, externalType)
+	externalTyp := recipe.DeriveType(nameVersion, "", isDef, declared)
 
 	// The same rules a catalog recipe answers to: only data may depend on
 	// anything, and an edge is a name/version rather than an overlay path.

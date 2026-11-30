@@ -709,7 +709,7 @@ func scriptTarget(file string) string {
 	if !isExternalBuildFile(file) {
 		return ""
 	}
-	target, _ := build.GetTargetFromScript(file)
+	target, _ := build.ExternalTarget(file)
 	return target
 }
 

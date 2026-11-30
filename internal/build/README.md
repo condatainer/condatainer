@@ -32,6 +32,8 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
 
 ## `#TARGET:` names the artifact
 
+- An external script or definition is read by the recipe reader, so it answers to a recipe's rules. There is one reader, and a header means the same in both.
+- An external build refuses a template. It is built once, to the path `-p` names, so no `#PH:` value is chosen.
 - Without a `#PH:`, `#TARGET:` is not a template. It is how an external build gets a name.
 - Without a name, `key.Role` never matches a dependency and silently downgrades every `#DEP:` to build history. So an external script that declares a dependency must have one.
 - The name and the file path are separate. `#TARGET:` fixes `/cnt/<name>` and the role. `-p` fixes where the `.sqf` lands.

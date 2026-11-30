@@ -25,7 +25,7 @@ type depNode struct {
 	Installed string
 }
 
-// Name is the module path this node resolves to. The floor is not part of
+// Name is the module path this node resolves to. The range is not part of
 // it: "min=1.16" selected the version, it does not name the module.
 func (n depNode) Name() string {
 	if n.Entry != nil && !n.Entry.IsTemplate {
@@ -37,8 +37,8 @@ func (n depNode) Name() string {
 	return n.Dep.Name + "/" + n.Dep.Version
 }
 
-// ErrDataFloor reports a min= on a #DEP: that names a data overlay, whose last part is a label, not a version.
-var ErrDataFloor = errors.New("min= is a version floor, and a data overlay has no versions")
+// ErrDataRange reports a min= or max= on a #DEP: that names a data overlay, whose last part is a label, not a version.
+var ErrDataRange = errors.New("min= and max= bound a version, and a data overlay has no versions")
 
 // ErrNoRelease reports a #DEP: that nothing installed, no recipe source and no conda channel answers in range.
 var ErrNoRelease = errors.New("no release satisfies the dependency")
@@ -131,8 +131,8 @@ func (r *resolver) visit(ctx context.Context, dep utils.Dep, vars map[string]str
 		}
 		return err
 	}
-	if dep.Min != "" && node.Entry != nil && node.Entry.Type == artifact.TypeData {
-		return fmt.Errorf("%w: #DEP: %s in %s", ErrDataFloor, dep, parent)
+	if dep.Ranged() && node.Entry != nil && node.Entry.Type == artifact.TypeData {
+		return fmt.Errorf("%w: #DEP: %s in %s", ErrDataRange, dep, parent)
 	}
 	// Refused from the index, before any recipe is fetched: a build that cannot
 	// run here is not worth starting the ones before it.

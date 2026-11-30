@@ -22,7 +22,7 @@ const starRecipe = `#!/usr/bin/env bash
 #PH: read_length values=101,151,*
 
 #DEP:star/{star_version}
-#DEP:samtools/1.23.1 min=1.10
+#DEP:samtools/1 min=1.10
 #ENV: STAR_INDEX value={prefix}/index desc='pass to --genomeDir'
 
 #SBATCH --cpus-per-task=8
@@ -64,7 +64,7 @@ func TestParse(t *testing.T) {
 		t.Errorf("URL = %q", r.URL)
 	}
 
-	wantDeps := []string{"star/{star_version}", "samtools/1.23.1 min=1.10"}
+	wantDeps := []string{"star/{star_version}", "samtools/1 min=1.10"}
 	if !slices.Equal(r.Deps, wantDeps) {
 		t.Errorf("Deps = %v, want %v", r.Deps, wantDeps)
 	}
@@ -229,15 +229,30 @@ func TestParseRefusesABrokenContinuation(t *testing.T) {
 	}
 }
 
-// min= is the one option a recipe's #DEP: takes, and it is the floor of the range.
-func TestParseReadsADepFloor(t *testing.T) {
-	r, err := Parse("recipes/x/1.0", strings.NewReader("#!/bin/bash\n#DEP: samtools min=1.10\n"))
-	if err != nil || !slices.Equal(r.Deps, []string{"samtools min=1.10"}) {
+// min= and max= are the range of a recipe's #DEP:, and each must lie inside the version's family.
+func TestParseReadsADepRange(t *testing.T) {
+	r, err := Parse("recipes/x/1.0", strings.NewReader("#!/bin/bash\n#DEP: samtools/1 min=1.10 max=1.25\n"))
+	if err != nil || !slices.Equal(r.Deps, []string{"samtools/1 min=1.10 max=1.25"}) {
 		t.Errorf("Deps = %v, err = %v", r.Deps, err)
+	}
+	for text, want := range map[string]string{
+		"#DEP: samtools/1.25 min=1.10\n":     "min=1.10 is outside samtools/1.25",
+		"#DEP: samtools/1 max=2\n":           "max=2 is outside samtools/1",
+		"#DEP: samtools min=1.30 max=1.25\n": "min=1.30 is above max=1.25",
+	} {
+		_, err := Parse("recipes/x/1.0", strings.NewReader("#!/bin/bash\n"+text))
+		if !errors.Is(err, utils.ErrDepRange) || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "line 2") {
+			t.Errorf("%q: err = %v, want ErrDepRange %q on line 2", text, err, want)
+		}
+	}
+	// A token version is chosen from #PH:, so a range on it is refused.
+	_, err = Parse("recipes/x-template", strings.NewReader("#!/bin/bash\n#DEP: star/{v} min=2.7\n#PH: v values=2.7.11b\n#TARGET: x/{v}\n"))
+	if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "{v} is filled from #PH:") || !strings.Contains(err.Error(), "line 2") {
+		t.Errorf("err = %v, want a range on {v} refused on line 2", err)
 	}
 }
 
-// A #DEP: name and its min= follow the character rule, and a break is refused on its line.
+// A #DEP: name and its bounds follow the character rule, and a break is refused on its line.
 func TestParseRefusesAnInvalidDepName(t *testing.T) {
 	for _, text := range []string{"#DEP: samtools/1.25>=1.10\n", "#DEP: samtools=1.25\n", "#DEP: samtools min=1.10>\n"} {
 		_, err := Parse("recipes/x/1.0", strings.NewReader("#!/bin/bash\n"+text))

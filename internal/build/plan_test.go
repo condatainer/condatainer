@@ -18,7 +18,7 @@ import (
 //
 //	app/1.0 -> lib/2.0 -> base-tool/1.0
 //	other/1.0 -> lib/2.0            (a diamond)
-//	app/1.0 -> samtools/1.23.1 min=1.10 (no recipe: conda lists it)
+//	app/1.0 -> samtools/1 min=1.10      (no recipe: conda lists it)
 func depSource(t *testing.T) catalog.Catalog {
 	t.Helper()
 	listConda(t, map[string][]string{"samtools": {"1.23.1", "1.22", "1.9"}})
@@ -32,7 +32,7 @@ func depSource(t *testing.T) catalog.Catalog {
 			t.Fatal(err)
 		}
 	}
-	write("app/1.0", "#DESC:app\n#DEP:lib/2.0\n#DEP:samtools/1.23.1 min=1.10\n")
+	write("app/1.0", "#DESC:app\n#DEP:lib/2.0\n#DEP:samtools/1 min=1.10\n")
 	write("other/1.0", "#DESC:other\n#DEP:lib/2.0\n")
 	write("lib/2.0", "#DESC:lib\n#DEP:base-tool/1.0\n")
 	write("lib/1.0", "#DESC:old lib\n")
@@ -222,17 +222,17 @@ func TestResolveNewestInRange(t *testing.T) {
 	}
 }
 
-// A constraint bounds both ends: [min, preferred].
+// min= and max= bound both ends of what an installed release may be.
 func TestResolveConstraintBounds(t *testing.T) {
 	cat := depSource(t)
 	have := func(string) []string { return []string{"1.09", "1.30"} }
 
-	plan, err := resolveDeps(t.Context(), cat, []string{"samtools/1.23.1 min=1.10"}, have)
+	plan, err := resolveDeps(t.Context(), cat, []string{"samtools/1 min=1.10 max=1.23"}, have)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 1.30 exceeds the preferred version and 1.09 is below the minimum, so
-	// neither satisfies and the node stays unprovided.
+	// 1.30 is above max= and 1.09 below min=, so neither satisfies and the
+	// node stays unprovided.
 	if plan.Order[0].Installed != "" {
 		t.Errorf("Installed = %q, want neither candidate accepted", plan.Order[0].Installed)
 	}
@@ -347,15 +347,15 @@ func TestResolveStopsAtASkippedDependency(t *testing.T) {
 	}
 }
 
-// min= is a version floor, so on a #DEP: that names a data overlay it is refused, naming the line and the recipe.
-func TestResolveRefusesAFloorOnData(t *testing.T) {
+// min= and max= bound a version, so on a #DEP: that names a data overlay they are refused, naming the line and the recipe, even when the label reads as a version.
+func TestResolveRefusesARangeOnData(t *testing.T) {
 	cat := dirCatalog(t, map[string]string{
-		"grch38/index/gencode":  "#TYPE:data\n#DEP:grch38/genome/gencode min=47\n",
-		"grch38/genome/gencode": "#TYPE:data\n",
+		"grch38/index/gencode":     "#TYPE:data\n#DEP:grch38/genome/gencode/47 max=47.1\n",
+		"grch38/genome/gencode/47": "#TYPE:data\n",
 	})
 	_, err := resolveDeps(t.Context(), cat, []string{"grch38/index/gencode"}, nil)
-	if !errors.Is(err, ErrDataFloor) || !strings.Contains(err.Error(), "grch38/genome/gencode min=47") || !strings.Contains(err.Error(), "grch38/index/gencode") {
-		t.Errorf("err = %v, want ErrDataFloor naming the #DEP: and the recipe", err)
+	if !errors.Is(err, ErrDataRange) || !strings.Contains(err.Error(), "grch38/genome/gencode/47 max=47.1") || !strings.Contains(err.Error(), "grch38/index/gencode") {
+		t.Errorf("err = %v, want ErrDataRange naming the #DEP: and the recipe", err)
 	}
 }
 

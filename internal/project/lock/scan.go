@@ -75,7 +75,7 @@ func (r Request) PathCandidates() []string {
 //   - A range is a build-recipe feature. A result should name the exact version it used.
 //   - A range would give one module two keys, and so two possible pins.
 func ConstraintReason(dep utils.Dep, declaration string) string {
-	if dep.Min == "" {
+	if !dep.Ranged() {
 		return ""
 	}
 	return fmt.Sprintf("%s carries a version constraint, which only a build recipe may use; declare %s exactly",

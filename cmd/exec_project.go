@@ -61,7 +61,7 @@ func completionProject() (distro string, pinned []string) {
 		if key == lock.BaseKey || strings.HasPrefix(key, lock.PathPrefix) {
 			continue
 		}
-		if dep, err := utils.ParseDep(key); err == nil && dep.Min == "" && dep.Version != "" {
+		if dep, err := utils.ParseDep(key); err == nil && !dep.Ranged() && dep.Version != "" {
 			pinned = append(pinned, key)
 		}
 	}

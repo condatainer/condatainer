@@ -93,9 +93,8 @@ func ResolveOverlayPaths(inputs []string) ([]string, error) {
 		}
 		normalized := dep.NameVersion()
 
-		// With a floor: pick the highest installed version that satisfies it,
-		// up to and including the preferred version (upper bound).
-		if dep.Min != "" {
+		// With a range: pick the highest installed version in it.
+		if dep.Ranged() {
 			prefix := dep.Name + "/"
 			bestVer := ""
 			bestPath := ""
@@ -115,7 +114,7 @@ func ResolveOverlayPaths(inputs []string) ([]string, error) {
 				resolved = append(resolved, bestPath+suffix)
 				continue
 			}
-			// No satisfying version installed — fall through to exact preferred version.
+			// No installed version in range: fall through to the name as written.
 		}
 
 		slog.Default().Debug("looking up overlay", "name", normalized)

@@ -15,13 +15,13 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
 - Only `data` may declare one. An `app` is self-contained, and an `os` is by definition.
 - The plan resolves each `#DEP:` to one release, in order: the newest installed in range, the version as written when a recipe source has it, the newest a recipe source offers in range, then for a tool the newest conda's channels list in range, the version as written first.
   - Installed comes first, so a `#DEP:` does not rebuild when upstream moves.
-  - A version admits its family: `samtools/1 min=1.10` admits 1.10 and later within 1.x, and `samtools/1.23.1 min=1.10` admits `[1.10, 1.23.1]`. `min=` is a floor, for reuse.
+  - A version admits its family, and `min=` and `max=` bound it: `samtools/1 min=1.10 max=1.25` admits 1.10 through 1.25.x. A bound outside the family is refused when the recipe is read.
   - The overlay is named after the release found. A family or a bare name is never handed to conda as written, which would build an overlay named by a partial version.
   - Nothing in range is refused when the plan is made, naming the dependency, since there is no release to name the overlay after.
   - The listing is made on the host that plans, so a job asks nothing. A build mounts the newest installed release in range, which is the one the plan built or chose.
   - A root was resolved from what a person typed, so it is not listed again.
   - A moving version is fine here: a data recipe's `#DEP:` is build history and never enters the equivalence key, and each artifact records the release it mounted.
-  - `min=` on a data dependency is refused when the plan resolves it. A data name's last part is a label, and the text cannot tell `grch38/genome/gencode` from `ubuntu24/r/4.6.1`.
+  - `min=` or `max=` on a data dependency is refused when the plan resolves it. A data name's last part is a label, and the text cannot tell `grch38/genome/gencode` from `ubuntu24/r/4.6.1`.
 - The dependency edge in the keys is read from the image that was mounted, so it never records a tool that did not run.
 - A build's `#DEP:` is a `name/version`, never a path. A running script's may be either.
   - A running script mounts what it names and records nothing.

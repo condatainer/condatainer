@@ -33,7 +33,7 @@ const starRecipe = `#!/usr/bin/env bash
 #PH: read_length values=101,151,*
 
 #DEP:star/{star_version}
-#DEP:samtools/1.23.1 min=1.10
+#DEP:samtools/1 min=1.10
 #ENV: STAR_INDEX value={prefix}/index desc='pass to --genomeDir'
 
 #SBATCH --cpus-per-task=8

@@ -110,7 +110,7 @@ func TestDependencyKeysKeepsAnUnreadablePathIntact(t *testing.T) {
 // A name dependency is still normalized: a constraint is a build-time request,
 // never part of the edge an artifact records.
 func TestDependencyKeysNormalizesANameDependency(t *testing.T) {
-	b := &BuildObject{spec: Spec{Dependencies: []string{"samtools/1.21 min=1.19"}}}
+	b := &BuildObject{spec: Spec{Dependencies: []string{"samtools/1.21 max=1.21.5"}}}
 	deps := b.dependencyKeys(context.Background())
 
 	if len(deps) != 1 {
@@ -121,8 +121,8 @@ func TestDependencyKeysNormalizesANameDependency(t *testing.T) {
 	}
 }
 
-// A constraint picks the installed version the build mounts, so the edge names
-// that version and carries its keys — not the preferred version, which may not be
+// A range picks the installed version the build mounts, so the edge names that
+// version and carries its keys, not the newest in range, which may not be
 // installed at all.
 func TestDependencyKeysRecordsTheVersionAConstraintResolvesTo(t *testing.T) {
 	path, manifest := packDependency(t, "samtools--1.20.sqf", "samtools/1.20", "#TYPE:app\necho samtools\n")
@@ -144,7 +144,7 @@ func TestDependencyKeysRecordsTheVersionAConstraintResolvesTo(t *testing.T) {
 	InvalidateInstalledOverlays()
 	t.Cleanup(func() { config.InitDataPaths(); InvalidateInstalledOverlays() })
 
-	b := &BuildObject{spec: Spec{Dependencies: []string{"samtools/1.24 min=1.10"}}}
+	b := &BuildObject{spec: Spec{Dependencies: []string{"samtools/1 min=1.10"}}}
 	deps := b.dependencyKeys(context.Background())
 
 	if len(deps) != 1 {

@@ -62,7 +62,7 @@ Resolves a module name to a recipe.
 - An entry stores what a lookup needs without fetching the recipe, and nothing derivable.
   - A recipe is a template when its `#TARGET:` has a token, so `is_template` is not stored. A variant keeps its target as written and is not a template, so the flag stays a field set when an entry is read.
   - `type` is stored only when `#TYPE:` changes what `DeriveType` gives. Otherwise it is derived when the entry is read, by the function the recipe reader uses, so there is one rule.
-  - A lookup needs the type without the recipe: only an app answers a bare name, and `min=` on a data dependency is refused from the index.
+  - A lookup needs the type without the recipe: only an app answers a bare name, and `min=` or `max=` on a data dependency is refused from the index.
   - `env` names the variables the `#ENV:` lines export, without their values. A slot that requires variables can then offer an overlay that is not installed.
 - `#PH:` lists per architecture:
   - A source hands out its entries as one machine sees them. Every caller that reads a template's lists sees that machine's, and none passes an architecture.

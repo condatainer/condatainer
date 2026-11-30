@@ -15,7 +15,7 @@ import (
 // for one tool, a modulefile tree for another.
 //
 // It answers with versions, not with a verdict. Newest decides whether
-// 1.23.1 with min=1.10 is satisfied, so that every caller applies one rule.
+// 1.23.1 is in samtools/1 min=1.10, so that every caller applies one rule.
 type Have func(name string) []string
 
 // Newest returns the newest version h reports for dep.Name that dep admits.

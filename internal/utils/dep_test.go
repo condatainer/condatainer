@@ -33,7 +33,8 @@ func TestParseDep(t *testing.T) {
 		raw  string
 		want Dep
 	}{
-		{"samtools/1.23.1 min=1.10", Dep{Name: "samtools", Version: "1.23.1", Min: "1.10"}},
+		{"samtools/1 min=1.10 max=1.25", Dep{Name: "samtools", Version: "1", Min: "1.10", Max: "1.25"}},
+		{"samtools max=1.25", Dep{Name: "samtools", Max: "1.25"}},
 		{"star/2.7.11b", Dep{Name: "star", Version: "2.7.11b"}},
 		{"samtools", Dep{Name: "samtools"}},
 		{"samtools min=1.10", Dep{Name: "samtools", Min: "1.10"}},
@@ -61,7 +62,7 @@ func TestParseDep(t *testing.T) {
 }
 
 func TestParseDepRefusesAnotherWord(t *testing.T) {
-	for _, raw := range []string{"star optional=true", "star min=1 min=2", "star min=", "star extra"} {
+	for _, raw := range []string{"star optional=true", "star min=1 min=2", "star max=1 max=2", "star min=", "star max=", "star extra"} {
 		if _, err := ParseDep(raw); !errors.Is(err, ErrDepOption) {
 			t.Errorf("ParseDep(%q) error = %v, want ErrDepOption", raw, err)
 		}
@@ -69,28 +70,11 @@ func TestParseDepRefusesAnotherWord(t *testing.T) {
 }
 
 func TestDepSatisfies(t *testing.T) {
-	// The preferred version is the implicit upper bound: [1.10, 1.23.1].
-	ranged, _ := ParseDep("samtools/1.23.1 min=1.10")
-	for _, tt := range []struct {
-		version string
-		want    bool
-	}{
-		{"1.10", true},
-		{"1.21", true},
-		{"1.23.1", true},
-		{"1.9", false},
-		{"1.24", false},
-	} {
-		if got := ranged.Satisfies(tt.version); got != tt.want {
-			t.Errorf("%s.Satisfies(%q) = %v, want %v", ranged, tt.version, got, tt.want)
-		}
-	}
-
-	// A floor with a partial version keeps the family: 1.x from 1.10.
-	family, _ := ParseDep("samtools/1 min=1.10")
-	for version, want := range map[string]bool{"1.10": true, "1.22": true, "1.9": false, "2.0": false} {
-		if got := family.Satisfies(version); got != want {
-			t.Errorf("%s.Satisfies(%q) = %v, want %v", family, version, got, want)
+	// The version is a partial match, min= a floor, and max= a ceiling that admits its own family.
+	ranged, _ := ParseDep("samtools/1 min=1.10 max=1.25")
+	for version, want := range map[string]bool{"1.10": true, "1.22": true, "1.25": true, "1.25.3": true, "1.9": false, "1.26": false, "2.0": false} {
+		if got := ranged.Satisfies(version); got != want {
+			t.Errorf("%s.Satisfies(%q) = %v, want %v", ranged, version, got, want)
 		}
 	}
 
@@ -300,5 +284,22 @@ func TestScriptDependenciesTreatsOptionalAsUnknown(t *testing.T) {
 	if !errors.Is(err, ErrHeaderOption) || !strings.Contains(err.Error(), "line 3") ||
 		!strings.Contains(err.Error(), `"optional" is not an option`) {
 		t.Fatalf("err = %v, want line 3 refused as an unknown option", err)
+	}
+}
+
+// A bound outside the version's family, or a floor above the ceiling, admits nothing and is refused.
+func TestDepCheckRange(t *testing.T) {
+	for raw, ok := range map[string]bool{
+		"samtools/1 min=1.10 max=1.25": true,
+		"samtools min=1.10 max=2":      true,
+		"samtools/1.25 max=1.25.3":     true,
+		"samtools/1.25 min=1.10":       false,
+		"samtools/1 max=2":             false,
+		"samtools min=1.30 max=1.25":   false,
+	} {
+		dep, _ := ParseDep(raw)
+		if err := dep.CheckRange(); (err == nil) != ok || err != nil && !errors.Is(err, ErrDepRange) {
+			t.Errorf("%s.CheckRange() = %v, want ok %v", raw, err, ok)
+		}
 	}
 }

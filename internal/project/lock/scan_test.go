@@ -107,7 +107,7 @@ func TestScanReadsTheHeaderOnly(t *testing.T) {
 	}
 }
 
-// A {placeholder} belongs to a helper script, which fills it, so the scan reports it and pins nothing.
+// A run script has no placeholder, so a {KEY} in a #DEP: name breaks the character rule, and the scan reports it and pins nothing.
 func TestScanReportsAPlaceholderDeclaration(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, "helper.sh", "#!/bin/bash\n#DEP: igv/{IGV}\nrun\n")
@@ -116,8 +116,8 @@ func TestScanReportsAPlaceholderDeclaration(t *testing.T) {
 	if got := keys(result); len(got) != 0 {
 		t.Errorf("requests = %v, want none", got)
 	}
-	if len(result.Findings) != 1 || !strings.Contains(result.Findings[0].Reason, "placeholder") {
-		t.Errorf("findings = %#v, want one naming the placeholder", result.Findings)
+	if len(result.Findings) != 1 || result.Findings[0].Line != 2 || !strings.Contains(result.Findings[0].Reason, `"{IGV}" starts with '{'`) {
+		t.Errorf("findings = %#v, want line 2 refused by the character rule", result.Findings)
 	}
 }
 
@@ -569,7 +569,7 @@ func TestScanSkipsBuildRecipes(t *testing.T) {
 	}
 }
 
-// A script takes no #DEP: options, so optional is an unknown option and a finding.
+// A run script's #DEP: takes min= and max= only, so optional is an unknown option and a finding.
 func TestScanReportsAnOptionalDeclaration(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, "svc.sh", "#!/bin/bash\n#DEP: cloudcli\n#DEP: opencode optional=true\nrun\n")
@@ -579,7 +579,7 @@ func TestScanReportsAnOptionalDeclaration(t *testing.T) {
 		t.Fatalf("requests = %v, want only the plain line", got)
 	}
 	if len(result.Findings) != 1 || result.Findings[0].Line != 3 ||
-		!strings.Contains(result.Findings[0].Reason, `"optional" is not an option`) {
+		!strings.Contains(result.Findings[0].Reason, "unknown option optional=") {
 		t.Errorf("findings = %+v, want line 3 refused as an unknown option", result.Findings)
 	}
 }
@@ -643,5 +643,16 @@ func TestScanReportsAnOptionalSlot(t *testing.T) {
 	}
 	if got := keys(result); !reflect.DeepEqual(got, []string{"a/g/1"}) {
 		t.Errorf("requests = %v, want the other slot's default still pinned", got)
+	}
+}
+
+// A declaration takes a range, kept in its key, and a range that admits nothing is refused.
+func TestParseDeclarationTakesARange(t *testing.T) {
+	request, reason := ParseDeclaration("samtools/1 min=1.10 max=1.25")
+	if reason != "" || request.Key != "samtools/1 min=1.10 max=1.25" || request.Dep.Max != "1.25" {
+		t.Errorf("request = %+v, reason = %q", request, reason)
+	}
+	if _, reason := ParseDeclaration("samtools/1.22 min=1.10"); !strings.Contains(reason, "outside samtools/1.22") {
+		t.Errorf("a range outside the family: reason = %q", reason)
 	}
 }

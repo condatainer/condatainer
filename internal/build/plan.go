@@ -165,6 +165,15 @@ func (r *resolver) visit(ctx context.Context, dep utils.Dep, vars map[string]str
 	return nil
 }
 
+// ReleaseFor names the release a dependency with a range resolves to when nothing installed satisfies it, as a recipe's #DEP: resolves: the newest a recipe source offers in range, else the newest conda's channels list in range.
+func ReleaseFor(ctx context.Context, cat catalog.Catalog, dep utils.Dep) (string, error) {
+	node, err := newResolver(cat, nil).resolveOne(ctx, dep, false)
+	if err != nil {
+		return "", err
+	}
+	return node.Name(), nil
+}
+
 // resolveOne picks the release a dep gets and finds what provides it.
 //   - The newest installed in range, so an installed release is reused and nothing rebuilds the moment upstream moves.
 //   - Then the version as written, when a recipe source has that exact name.

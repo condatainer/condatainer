@@ -14,7 +14,7 @@ import (
 	"github.com/condatainer/condatainer/internal/conda"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/report"
-	"github.com/condatainer/condatainer/internal/runtime/mount"
+	"github.com/condatainer/condatainer/internal/runtime/runscript"
 	"github.com/condatainer/condatainer/internal/runtime/usage"
 	"github.com/condatainer/condatainer/internal/scheduler"
 	"github.com/condatainer/condatainer/internal/utils"
@@ -155,6 +155,9 @@ func neededKey(value string) (key, request string) {
 		}
 		return abs, abs
 	}
+	if dep, err := utils.ParseDep(value); err == nil {
+		return dep.String(), dep.String()
+	}
 	name := utils.NormalizeModule(value)
 	return name, name
 }
@@ -166,24 +169,22 @@ func neededKey(value string) (key, request string) {
 func neededOverlays(ctx context.Context, scripts []string) ([]scriptDep, error) {
 	var depValues, slotValues []string
 	seenDep, seenSlot := map[string]bool{}, map[string]bool{}
-	for _, script := range scripts {
-		deps, err := utils.ScriptDependencies(script)
+	headers := make([]runscript.Header, len(scripts))
+	for i, script := range scripts {
+		header, err := runscript.Read(script)
 		if err != nil {
 			return nil, err
 		}
-		for _, value := range deps {
+		headers[i] = header
+		for _, value := range header.DepValues() {
 			if key, request := neededKey(value); !seenDep[key] {
 				seenDep[key] = true
 				depValues = append(depValues, request)
 			}
 		}
 	}
-	for _, script := range scripts {
-		decls, err := mount.ParseScript(script)
-		if err != nil {
-			return nil, err
-		}
-		for _, decl := range decls {
+	for _, header := range headers {
+		for _, decl := range header.Slots {
 			for _, value := range decl.Listed() {
 				if key, request := neededKey(value); !seenDep[key] && !seenSlot[key] {
 					seenSlot[key] = true
@@ -328,6 +329,16 @@ func findSiblingSourceFile(overlayPath string) string {
 // neededName expands a missing name to the module create builds, as `create <name>` does.
 //   - A template family names no module, so it is refused and a variant is asked for.
 func neededName(ctx context.Context, request string) (name, reason string) {
+	if dep, err := utils.ParseDep(request); err == nil && dep.Ranged() {
+		cat, err := config.OpenCatalog(ctx)
+		if err != nil {
+			return "", err.Error()
+		}
+		if name, err = build.ReleaseFor(ctx, cat, dep); err != nil {
+			return "", err.Error()
+		}
+		return name, ""
+	}
 	name, _, err := solveCreateName(ctx, request)
 	if err != nil {
 		return "", err.Error()
@@ -404,21 +415,17 @@ func scriptNeedsOf(scripts []string) ([]scriptNeeds, error) {
 	for _, script := range scripts {
 		entry := scriptNeeds{Script: script}
 		seen := map[string]bool{}
-		deps, err := utils.ScriptDependencies(script)
+		header, err := runscript.Read(script)
 		if err != nil {
 			return nil, err
 		}
-		for _, value := range deps {
+		for _, value := range header.DepValues() {
 			if key, request := neededKey(value); !seen[key] {
 				seen[key] = true
 				entry.Needs = append(entry.Needs, scriptNeed{Request: request})
 			}
 		}
-		decls, err := mount.ParseScript(script)
-		if err != nil {
-			return nil, err
-		}
-		for _, decl := range decls {
+		for _, decl := range header.Slots {
 			for _, value := range decl.Listed() {
 				key, request := neededKey(value)
 				if seen[key] {

@@ -439,3 +439,12 @@ func TestResolveListsCondaForADepOnly(t *testing.T) {
 		t.Errorf("conda was listed %d times, want once, for the #DEP:", *calls)
 	}
 }
+
+// A dependency with a range that nothing installed satisfies names the release a recipe's #DEP: would: here the newest conda lists in range.
+func TestReleaseForNamesTheNewestInRange(t *testing.T) {
+	listConda(t, map[string][]string{"samtools": {"1.9", "1.22", "1.24.0", "2.0"}})
+	got, err := ReleaseFor(t.Context(), familySource(t, "samtools/1 min=1.10"), utils.Dep{Name: "samtools", Version: "1", Min: "1.10", Max: "1.23"})
+	if err != nil || got != "samtools/1.22" {
+		t.Errorf("ReleaseFor = %q, %v; want samtools/1.22", got, err)
+	}
+}

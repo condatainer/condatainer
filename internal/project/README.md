@@ -248,7 +248,10 @@ A pin answers for its own keys. A build dependency only has to leave its depende
 - Reads walk up to an ancestor project. Write commands do not.
 - A write reaching an ancestor project from an empty-looking subdirectory is a hazard an ambient read never is.
 - `--project DIR` relocates the whole invocation. `--no-project` disables lookup. They are mutually exclusive.
-- A request classifies through `ParseDeclaration`, the grammar of `#DEP:`. A version constraint is refused, and a project path answers to the lock.
+- A request classifies through `ParseDeclaration`, the grammar of `#DEP:`. A project path answers to the lock.
+- A declaration may carry `min=` and `max=`. A pin names one release, so a ranged declaration is answered by a pin of a release in range, and `project pin` on one is refused like a partial name, listing the installed releases in range.
+  - With no pin in range, `run` resolves the newest installed release in range and says it is not pinned, as for a partial name.
+  - A pin key never carries a range. Verification refuses one a hand-edited lock carries.
 - `Standing` sits above `ResolveOverlayPaths`. Other callers there resolve a build's own `#DEP:` or a base image, and none may pick up the lock of the directory the user stands in.
 - Resolve never acquires. An absent artifact is an error naming `project restore`.
 - A `name:` request is held to an exact identity when it is pinned, not when it runs.

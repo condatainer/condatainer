@@ -1,10 +1,17 @@
 # internal/runtime/mount
 
-Reads `#SLOT:` headers, binds each slot to an overlay, and checks what the overlay provides.
+Reads what a script mounts: its `#DEP:` lines, its `#SLOT:` headers and its `#BIND:` lines. Binds each slot to an overlay, and checks what the overlay provides.
 
-## Decisions
+## `#DEP:` and `#BIND:`
 
-- `run` and a helper share this package, so one declaration means one thing in both.
+- A run script and a helper read these lines here, so one line means one thing in both. Each kind's header struct names the line type as a field.
+- A recipe's `#DEP:` is not read here. It takes a `#PH:` token and no overlay file, and is a build dependency rather than a mount.
+- A `#DEP:` is a name with `min=` and `max=`, or an overlay file kept as written. A file takes no range, and a name takes no token, since a script has no `#PH:` to fill one.
+- A helper's `#DEP:` also takes `optional=true`. A run script's refuses it as an unknown option.
+- A `#BIND:` is read as text, since a path may hold `=` or a quote. A `$VAR` is kept as written and expanded where the container starts, so a submitted job expands it on its node.
+
+## `#SLOT:`
+
 - Each kind reads its own struct, `RunLine` or `HelperLine`, decoded by `notation`. An option the other kind owns is refused as unknown: `group=` on a helper, `optional=` on a run slot.
 - A helper slot needs `desc=`, since the dashboard shows each slot in its form. A run slot may omit it.
 - `default=` and each `choices=` entry name one overlay in full, or an overlay file. `choices=` is the menu, and what a run records is one of its entries.

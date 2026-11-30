@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/condatainer/condatainer/internal/build/recipe"
+	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // solveSource writes a distro-qualified template (two versions) and a bare
@@ -382,6 +383,30 @@ func TestAxisDefaults(t *testing.T) {
 		entry.PHDefault = tc.defaults
 		if got := AxisDefaults(entry, tc.have); !maps.Equal(got, tc.want) {
 			t.Errorf("%s: AxisDefaults = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// A dependency with a range takes the newest installed release in it, the distro tried for a bare tool name.
+func TestSolveInstalledDepTakesTheNewestInRange(t *testing.T) {
+	installed := map[string][]string{
+		"samtools/1.9":     {"/images/s19.sqf"},
+		"samtools/1.22":    {"/images/s122.sqf"},
+		"samtools/1.30":    {"/images/s130.sqf"},
+		"ubuntu24/r/4.5.1": {"/images/r451.sqf"},
+	}
+	for _, tc := range []struct {
+		dep  utils.Dep
+		want string
+	}{
+		{utils.Dep{Name: "samtools", Version: "1", Min: "1.10", Max: "1.25"}, "samtools/1.22"},
+		{utils.Dep{Name: "samtools", Min: "1.25"}, "samtools/1.30"},
+		{utils.Dep{Name: "r", Min: "4.5"}, "ubuntu24/r/4.5.1"},
+		{utils.Dep{Name: "samtools", Min: "2"}, ""},
+	} {
+		name, _, found := SolveInstalledDep(installed, "ubuntu24", tc.dep)
+		if name != tc.want || found != (tc.want != "") {
+			t.Errorf("%s = %q, %v; want %q", tc.dep, name, found, tc.want)
 		}
 	}
 }

@@ -373,7 +373,8 @@ func ResolveUnlocked(ctx context.Context, requests []lock.Request, opts ResolveO
 // resolveLive answers a KindName request no pin matched, through the same
 // catalog.SolveName an unpinned name resolves through outside a project — an
 // installed version first, the catalog's own candidates only once nothing is
-// installed. found is false, with no error, for everything short of "on disk
+// installed. A request with min= or max= takes the newest installed release in
+// its range. found is false, with no error, for everything short of "on disk
 // right now": a catalog-only hit has nothing to mount, so it is treated the
 // same as no hit at all rather than triggering a build.
 func resolveLive(ctx context.Context, opts ResolveOptions, request lock.Request) (Mount, bool, error) {
@@ -381,9 +382,15 @@ func resolveLive(ctx context.Context, opts ResolveOptions, request lock.Request)
 	if err != nil {
 		return Mount{}, false, err
 	}
-	name, path, found, err := catalog.SolveInstalled(ctx, scan, opts.Distro, request.Dep.NameVersion())
-	if err != nil || !found {
+	var name, path string
+	var found bool
+	if request.Dep.Ranged() {
+		name, path, found = catalog.SolveInstalledDep(scan, opts.Distro, request.Dep)
+	} else if name, path, found, err = catalog.SolveInstalled(ctx, scan, opts.Distro, request.Dep.NameVersion()); err != nil {
 		return Mount{}, false, err
+	}
+	if !found {
+		return Mount{}, false, nil
 	}
 	return Mount{Request: request.Key, Name: name, Path: path, Live: true}, true, nil
 }

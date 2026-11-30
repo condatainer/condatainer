@@ -13,6 +13,8 @@ Reads the `#KEY: value options ## comment` header lines of recipes, run scripts 
   - Every problem in the block is reported at once, so an author fixes a file in one pass.
   - An option the struct does not name is refused. An option is never dropped silently, since a client that dropped one would build or run something other than the file says.
 - A value type parses its own grammar, with its default unit and range. The decoder knows strings, booleans, whole numbers, lists and `UnmarshalText`, and nothing about memory, time or overlays.
+  - A header field may be such a type too, read from the whole value, as a text header is.
+- `Flag` is a header that is on when its line is present, written bare or as `true`. Any other value is refused, so `false` cannot read as on.
 - A struct the tags cannot describe panics the first time it is decoded. It is a mistake in the code, and any test that reads the header finds it.
 - A header has one of two shapes, and a struct declares which.
   - A text header is kept as written, quotes included, so a shell command in `#TEST:` keeps its quoting.

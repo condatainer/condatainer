@@ -1,6 +1,7 @@
 package lock
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -9,7 +10,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/condatainer/condatainer/internal/runtime/mount"
+	"github.com/condatainer/condatainer/internal/notation"
+	"github.com/condatainer/condatainer/internal/runtime/runscript"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
@@ -67,19 +69,6 @@ func (r Request) PathCandidates() []string {
 		return []string{r.Key}
 	}
 	return []string{r.Key, r.Fallback}
-}
-
-// ConstraintReason reports why a version constraint cannot appear in a project
-// declaration, or "".
-//
-//   - A range is a build-recipe feature. A result should name the exact version it used.
-//   - A range would give one module two keys, and so two possible pins.
-func ConstraintReason(dep utils.Dep, declaration string) string {
-	if !dep.Ranged() {
-		return ""
-	}
-	return fmt.Sprintf("%s carries a version constraint, which only a build recipe may use; declare %s exactly",
-		declaration, dep.NameVersion())
 }
 
 // unpinnableReason explains why a declaration cannot be pinned and what closes
@@ -258,8 +247,8 @@ func scanScript(path, rel string, merged map[string]*Request, result *ScanResult
 		return false, nil
 	}
 
-	utils.WarnStray(rel, utils.StrayAnnotations(text, "#DEP", "#SLOT"))
-	annotations := utils.ScanAnnotations(text)
+	header, err := runscript.Parse(rel, text)
+	result.Findings = append(result.Findings, findingsOf(rel, err)...)
 	declare := func(value string, line int, slotOnly bool) {
 		request, reason := ParseDeclaration(value)
 		if reason != "" {
@@ -282,28 +271,41 @@ func scanScript(path, rel string, merged map[string]*Request, result *ScanResult
 			have.Scripts = append(have.Scripts, rel)
 		}
 	}
-	for _, a := range utils.SelectAnnotations(annotations, "#DEP") {
-		name, _, err := utils.SplitOptions(a)
-		if err != nil {
-			result.Findings = append(result.Findings, Finding{
-				Script: rel, Line: a.Line, Text: a.Value, Reason: err.Error()})
-			continue
-		}
-		if name != "" {
-			declare(name, a.Line, false)
-		}
+	for _, d := range header.Deps {
+		declare(d.String(), d.Line, false)
 	}
 	// A slot pins its default and every overlay it lists in choices=: listing one says the project uses it.
-	decls, err := mount.Parse(text)
-	if err != nil {
-		result.Findings = append(result.Findings, Finding{Script: rel, Text: "#SLOT:", Reason: err.Error()})
-	}
-	for _, d := range decls {
+	for _, d := range header.Slots {
 		for _, name := range d.Listed() {
 			declare(name, d.Line, true)
 		}
 	}
 	return true, nil
+}
+
+// findingsOf turns what a script's run header refused into findings, one for each problem, with its line when the reader named one.
+func findingsOf(rel string, err error) []Finding {
+	var out []Finding
+	var walk func(error)
+	walk = func(e error) {
+		if e == nil {
+			return
+		}
+		if many, ok := e.(interface{ Unwrap() []error }); ok {
+			for _, each := range many.Unwrap() {
+				walk(each)
+			}
+			return
+		}
+		f := Finding{Script: rel, Reason: e.Error()}
+		var at *notation.Error
+		if errors.As(e, &at) {
+			f.Line, f.Text = at.Line, at.Key+":"
+		}
+		out = append(out, f)
+	}
+	walk(errors.Unwrap(err)) // the problems under the script's name, which each finding carries
+	return out
 }
 
 // IsBuildRecipe reports whether a script builds an artifact rather than analysing with one.
@@ -343,8 +345,8 @@ func ParseDeclaration(value string) (Request, string) {
 	if err != nil {
 		return Request{}, "not a usable dependency: " + err.Error()
 	}
-	if why := ConstraintReason(dep, value); why != "" {
-		return Request{}, why
+	if err := dep.CheckRange(); err != nil {
+		return Request{}, err.Error()
 	}
 	return Request{Key: dep.String(), Kind: KindName, Dep: dep}, ""
 }

@@ -2,15 +2,32 @@ package mount
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/condatainer/condatainer/internal/notation"
 )
 
-// parse reads slots as a run script does.
+// parse reads slots as a run script does: each #SLOT: line decoded, then checked by Run.
 func parse(t *testing.T, text string) ([]Decl, error) {
 	t.Helper()
-	return Parse([]byte(text))
+	var lines []RunLine
+	var problems []error
+	for _, a := range notation.Scan([]byte(text)) {
+		if a.Key != "#SLOT" {
+			continue
+		}
+		var l RunLine
+		if err := notation.Decode(a, &l); err != nil {
+			problems = append(problems, fmt.Errorf("%w: %w", ErrInvalidSlot, err))
+			continue
+		}
+		lines = append(lines, l)
+	}
+	decls, err := Run(lines)
+	return decls, errors.Join(append(problems, err)...)
 }
 
 // parseHelper reads slots as a helper does, where optional= is an option and desc= is required.

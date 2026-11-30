@@ -10,6 +10,7 @@ import (
 	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/project/lock"
 	"github.com/condatainer/condatainer/internal/runtime/mount"
+	"github.com/condatainer/condatainer/internal/runtime/runscript"
 	"github.com/condatainer/condatainer/internal/scheduler"
 	"github.com/condatainer/condatainer/internal/utils"
 )
@@ -59,8 +60,8 @@ func (p *slotPlan) Flags() []string {
 func slotSubjects(script string, plan *slotPlan) scheduler.Subjects {
 	subjects := scheduler.Subjects{Bound: map[string]string{}}
 	if plan == nil {
-		decls, _ := mount.ParseScript(script)
-		return declareSubjects(subjects, decls)
+		header, _ := runscript.Read(script)
+		return declareSubjects(subjects, header.Slots)
 	}
 	decls := make([]mount.Decl, len(plan.Bindings))
 	for i, b := range plan.Bindings {
@@ -100,10 +101,11 @@ func (e *errSlotMissing) Error() string {
 //   - Each overlay is then checked for the variables and commands the slot needs, and two slots may not export one variable differently.
 //   - Standing in a project, a name resolves through the project's pins, and one no pin answers resolves by what is installed.
 func planSlots(ctx context.Context, script string, values []string, inProject bool) (*slotPlan, error) {
-	decls, err := mount.ParseScript(script)
+	header, err := runscript.Read(script)
 	if err != nil {
 		return nil, err
 	}
+	decls := header.Slots
 	if len(decls) == 0 && len(values) == 0 {
 		return nil, nil
 	}
@@ -228,7 +230,8 @@ func reportSlotError(err error) bool {
 
 // printDryRunSlots lists each slot, the overlay it binds to and why. A slot that cannot bind is listed with the reason.
 func printDryRunSlots(ctx context.Context, script string, inProject bool) {
-	decls, err := mount.ParseScript(script)
+	header, err := runscript.Read(script)
+	decls := header.Slots
 	if err != nil {
 		fmt.Printf("%s %v\n", utils.StyleError("[ERR]"), err)
 		return

@@ -6,7 +6,7 @@ import (
 
 	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/project/lock"
-	"github.com/condatainer/condatainer/internal/utils"
+	"github.com/condatainer/condatainer/internal/runtime/runscript"
 )
 
 // projectContext is a resolved project run: what to mount, and where the job
@@ -102,7 +102,7 @@ func outsideProject(root, script string) (bool, error) {
 
 // announceUnlocked prints the project line for a script the lock does not cover, marked, when the script declares anything to resolve.
 func announceUnlocked(root, script string) {
-	if deps, _ := utils.ScriptDependencies(script); len(deps) > 0 {
+	if header, _ := runscript.Read(script); len(header.Deps) > 0 {
 		announceProjectMarked(root, "script not locked")
 	}
 }

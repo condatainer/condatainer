@@ -16,9 +16,9 @@ import (
 	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/image/sif"
 	"github.com/condatainer/condatainer/internal/runtime/apptainer"
-	"github.com/condatainer/condatainer/internal/runtime/container"
 	execpkg "github.com/condatainer/condatainer/internal/runtime/exec"
 	"github.com/condatainer/condatainer/internal/runtime/hostrun"
+	"github.com/condatainer/condatainer/internal/runtime/runscript"
 	"github.com/condatainer/condatainer/internal/runtime/usage"
 	"github.com/condatainer/condatainer/internal/scheduler"
 	"github.com/condatainer/condatainer/internal/settings"
@@ -92,7 +92,9 @@ The first line picks the interpreter:
   Interpreter: #!/bin/env  or #!/usr/bin/env <interpreter>
 
 The script can contain these comment tags in its header:
+  - #DESC: text           Describes the script, shown by --dry-run
   - #DEP: name/version    Declares a dependency, loaded automatically
+  - #DEP: name min=1.10   A range: the newest installed release in it
   - #DEP: /path/env.img   Declares an overlay file (.sqf or .img)
   - #SLOT: name default=o An overlay chosen with --slot NAME=OVERLAY
   - #BIND: host:container Extra bind mount, repeatable
@@ -105,6 +107,7 @@ The script can contain these comment tags in its header:
   - #NAME:                Job name
   - #OUTPUT: #ERROR:      Log files (stdout, stderr)
   - #PARTITION: #ACCOUNT: Partition and account
+A tag not in this list is refused.
 
 A script with any resource or job tag is submitted as a job with shell env.
 Resources come from the first source that sets one:
@@ -670,20 +673,21 @@ func resolveScriptAndSpecs(scriptPath string, subjects scheduler.Subjects) (stri
 	return contentScript, specs
 }
 
-// applyScriptHeaders adds the script's #BIND:, #WRITABLE: and #FAKEROOT: headers to the run options.
+// applyScriptHeaders reads the script's run header and adds its #BIND:, #WRITABLE: and #FAKEROOT: to the run options.
+//   - A header the run does not read is refused here, before anything is resolved or submitted.
+//   - A bind's $VAR is expanded here, in the process that starts the container, so a submitted job expands it on its node.
 func applyScriptHeaders(scriptPath string) error {
-	text, err := os.ReadFile(scriptPath)
+	header, err := runscript.Read(scriptPath)
 	if err != nil {
-		return fmt.Errorf("failed to read script: %w", err)
+		return err
 	}
-	utils.WarnStray(scriptPath, utils.StrayAnnotations(text, "#BIND", "#WRITABLE", "#FAKEROOT"))
-	headers, err := container.ParseHeaders(utils.ScanAnnotations(text))
-	if err != nil {
-		return fmt.Errorf("%s: %w", scriptPath, err)
+	binds := make([]string, len(header.Binds))
+	for i, b := range header.Binds {
+		binds[i] = os.ExpandEnv(b)
 	}
-	runBindPaths = append(headers.Binds, runBindPaths...) // before --bind, so an explicit flag wins
-	runWritableImg = runWritableImg || headers.Writable
-	runFakeroot = runFakeroot || headers.Fakeroot
+	runBindPaths = append(binds, runBindPaths...) // before --bind, so an explicit flag wins
+	runWritableImg = runWritableImg || header.Writable
+	runFakeroot = runFakeroot || header.Fakeroot
 	return nil
 }
 
@@ -748,11 +752,11 @@ func dryRunRefusals(ctx context.Context, contentScript string, specs *scheduler.
 	if projectRun != nil {
 		return reasons
 	}
-	deps, err := utils.ScriptDependencies(contentScript)
+	header, err := runscript.Read(contentScript)
 	if err != nil {
-		return append(reasons, fmt.Sprintf("its dependencies could not be parsed: %v", err))
+		return append(reasons, err.Error())
 	}
-	resolved, _, err := scriptDeps(ctx, deps)
+	resolved, _, err := scriptDeps(ctx, header.DepValues())
 	if err != nil {
 		return append(reasons, err.Error())
 	}
@@ -771,13 +775,13 @@ func dryRunRefusals(ctx context.Context, contentScript string, specs *scheduler.
 // resolveDeps parses #DEP dependencies, checks installed overlays, and returns resolved paths.
 // Returns errRunAborted (message already printed) if any dependencies are missing.
 func resolveDeps(ctx context.Context, contentScript, originScriptPath string) (overlays []string, err error) {
-	deps, err := utils.ScriptDependencies(contentScript)
+	header, err := runscript.Read(contentScript)
 	if err != nil {
-		utils.PrintError("Failed to parse dependencies: %v", err)
+		utils.PrintError("%v", err)
 		return nil, errRunAborted
 	}
 
-	resolved, mounts, err := scriptDeps(ctx, deps)
+	resolved, mounts, err := scriptDeps(ctx, header.DepValues())
 	if err != nil {
 		utils.PrintError("%v", err)
 		return nil, errRunAborted
@@ -991,10 +995,13 @@ func printDryRunSummary(ctx context.Context, contentScript, originScript string,
 		}
 	}
 
-	deps, err := utils.ScriptDependencies(contentScript)
+	header, err := runscript.Read(contentScript)
+	if header.Desc != "" {
+		fmt.Printf("  %s\n", header.Desc)
+	}
 	var resolved []scriptDep
 	if projectRun == nil && err == nil {
-		resolved, _, err = scriptDeps(ctx, deps)
+		resolved, _, err = scriptDeps(ctx, header.DepValues())
 	}
 	if projectRun != nil {
 		printProjectDependencies(baseImg, projectRun)

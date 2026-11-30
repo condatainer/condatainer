@@ -52,5 +52,4 @@
 - `min=` is an inclusive floor and `max=` an inclusive ceiling, and `max=` admits its own family: `samtools/1 min=1.10 max=1.25` admits 1.10 through 1.25.x.
   - A bound outside the version's family, or a floor above the ceiling, admits nothing. `CheckRange` refuses it, so a reader never accepts a range that matches nothing.
   - `max=` ships with `min=`. An option added later is refused by every older client, so a ceiling added later would stop those clients building any recipe that used it.
-- `ScriptDependencies` reads a script's `#DEP:` lines with that grammar. A name is normalized, and an overlay path (`IsPathDep`) is kept as written.
-- `run`, `create --needed-by` and a build all read through it. What a dependency may be is each caller's rule: a running script may name a path, and a build may not.
+- `DependencyLines` reads a helper's `#DEP:` lines with that grammar, until the helper is ported to `notation`. A run script's are read by `runtime/runscript`, and a recipe's by `build/recipe`.

@@ -168,9 +168,9 @@ func resolveCandidate(root, request, target string, opts PinOptions) (store.Cand
 	return candidate, nil
 }
 
-// installedVersionsAdmitted lists the installed artifacts, as name/version and oldest first, that a shorter version prefix such as star/2.7 admits.
-func installedVersionsAdmitted(nameVersion string, opts PinOptions) []string {
-	want, err := utils.ParseDep(nameVersion)
+// installedVersionsAdmitted lists the installed artifacts, as name/version and oldest first, that a request admits: a shorter version prefix such as star/2.7, or a range.
+func installedVersionsAdmitted(request string, opts PinOptions) []string {
+	want, err := utils.ParseDep(request)
 	if err != nil {
 		return nil
 	}
@@ -202,7 +202,7 @@ func resolveByName(request string, opts PinOptions) (store.Candidate, []store.Ca
 	}
 	report := store.Scan(store.ScanOptions{Dirs: opts.SearchDirs, Name: name})
 	if len(report.Candidates) == 0 {
-		if versions := installedVersionsAdmitted(name, opts); len(versions) > 0 {
+		if versions := installedVersionsAdmitted(request, opts); len(versions) > 0 {
 			return store.Candidate{}, nil, fmt.Errorf("%w: %s is not a full version. Installed: %s. Write one in the script",
 				ErrNoCandidate, name, strings.Join(versions, ", "))
 		}
@@ -296,9 +296,6 @@ func requestName(request string) (string, error) {
 	dep, err := parseRequest(request)
 	if err != nil {
 		return "", fmt.Errorf("%w: %v", ErrInvalid, err)
-	}
-	if why := ConstraintReason(dep, request); why != "" {
-		return "", fmt.Errorf("%w: %s", ErrInvalid, why)
 	}
 	return dep.NameVersion(), nil
 }

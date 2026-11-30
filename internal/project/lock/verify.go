@@ -14,6 +14,7 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact/capsule"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/build/recipe"
+	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // MaxSourceBytes bounds any file read out of a lock. A vendored source is a
@@ -426,7 +427,7 @@ func satisfies(request, name string) string {
 	if err != nil {
 		return fmt.Sprintf("pin key is not a usable dependency: %v", err)
 	}
-	if reason := ConstraintReason(dep, request); reason != "" {
+	if reason := rangedPinKey(dep, request); reason != "" {
 		return reason
 	}
 	if dep.NameVersion() != name {
@@ -457,4 +458,13 @@ func short(sha string) string {
 		return sha[:capsule.IdentityChars]
 	}
 	return sha
+}
+
+// rangedPinKey reports why a pin key carries a range, or "".
+//   - A pin names one release, so its key is that release's name. A declaration with a range is answered by a pin of a release in range.
+func rangedPinKey(dep utils.Dep, key string) string {
+	if !dep.Ranged() {
+		return ""
+	}
+	return fmt.Sprintf("pin key %s carries a range, and a pin names one release", key)
 }

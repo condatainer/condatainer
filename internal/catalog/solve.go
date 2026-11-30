@@ -315,6 +315,27 @@ func SolveInstalled(ctx context.Context, installed map[string][]string, distro, 
 	return res.Name, copies[0], true, nil
 }
 
+// SolveInstalledDep is SolveInstalled for a dependency with a range: the newest installed release of its name that dep admits.
+//   - The distro is tried as SolveName tries it, for a bare tool name.
+//   - It takes a utils.Dep rather than text, since a raw name is normalized and would read min= as a part.
+func SolveInstalledDep(installed map[string][]string, distro string, dep utils.Dep) (name, path string, found bool) {
+	names := []string{dep.Name}
+	if distro != "" && !strings.Contains(dep.Name, "/") {
+		names = append(names, distro+"/"+dep.Name)
+	}
+	have := haveFrom(installed)
+	for _, n := range names {
+		d := dep
+		d.Name = n
+		if v := have.Newest(d); v != "" {
+			if copies := installed[n+"/"+v]; len(copies) > 0 {
+				return n + "/" + v, copies[0], true
+			}
+		}
+	}
+	return "", "", false
+}
+
 // haveFromReleased is haveFrom for the steps that complete a bare or partial name: only a version that starts with a digit counts.
 //   - A bare or partial name reaches a released version, such as `4.6.1` or `1.24`. A name like `grch38/genome/gencode` ends in a label, so it is named in full and never completed from `grch38/genome`.
 //   - The name has at most three parts, since a version holds no `/`. An exact name still resolves, through the other Have.

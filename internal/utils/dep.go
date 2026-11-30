@@ -3,7 +3,6 @@ package utils
 import (
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 )
 
@@ -197,26 +196,4 @@ func namesWhere(lines []DepLine, optional bool) []string {
 		}
 	}
 	return names
-}
-
-// ScriptDependencies returns the dependencies a script's #DEP: annotations declare, deduplicated.
-//   - A name is normalized, and a path is kept as written.
-//   - Only the header block is read. A #DEP: after the first command is ignored and warned about.
-//   - Only #DEP: counts. A `module load` line names the site's module tree, not an artifact.
-//   - An option on a #DEP: line is refused, since a script takes none.
-func ScriptDependencies(scriptPath string) ([]string, error) {
-	text, err := os.ReadFile(scriptPath)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, fmt.Errorf("script not found at %s", scriptPath)
-		}
-		return nil, fmt.Errorf("failed to open script: %w", err)
-	}
-
-	WarnStray(scriptPath, StrayAnnotations(text, "#DEP"))
-	lines, err := DependencyLines(ScanAnnotations(text))
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", scriptPath, err)
-	}
-	return RequiredNames(lines), nil
 }

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -127,57 +126,89 @@ func (c *Choices) UnmarshalText(b []byte) error {
 	return nil
 }
 
-// Parse reads every #SLOT: line of a run script's header block, in the order written.
-//   - A problem is an error naming the line. What did parse is returned with it.
+// Run checks a run script's #SLOT: lines, decoded by its header struct, and returns their declarations in the order written.
+//   - A problem is an error naming the line. What did check is returned with it.
 //   - The value is the slot name, and a name written twice is refused.
 //   - default= and each choices= entry name one overlay in full, or an overlay file. A bare name, a {KEY} token and a name that breaks the character rule are refused.
 //   - The default must be one of choices=. A list that ends in * leaves the slot open to any other overlay.
 //   - group= joins slots that one --slot value binds by short name. Such a slot needs a short name on every choice.
 //   - The slots of a group list the same short names, and their defaults are all given or all left out, each with one short name. A group name is not a slot name.
-func Parse(text []byte) ([]Decl, error) {
-	return parseAll(text, func(a notation.Annotation) (Decl, error) {
-		var l RunLine
-		if err := notation.Decode(a, &l); err != nil {
-			return Decl{}, fmt.Errorf("%w: %w", ErrInvalidSlot, err)
-		}
-		d, err := newDecl(l.Name, l.Default, l.Choices, l.Env, l.Bin, l.Desc, l.Line)
+func Run(lines []RunLine) ([]Decl, error) {
+	decls := make([]Decl, 0, len(lines))
+	var problems []error
+	for _, l := range lines {
+		d, err := l.decl()
 		if err != nil {
-			return Decl{}, err
+			problems = append(problems, err)
+			continue
 		}
-		if l.Group != "" {
-			if !slotName.MatchString(l.Group) {
-				return Decl{}, invalid(l.Line, "group=%s is not a group name; use lower case letters, digits and underscores", l.Group)
-			}
-			if len(d.Choices) == 0 || len(d.Aliases) != len(d.Choices) {
-				return Decl{}, invalid(l.Line, "group=%s needs choices= with a short name on every choice", l.Group)
-			}
-			d.Group = l.Group
-		}
-		return d, nil
-	})
+		decls = append(decls, d)
+	}
+	return checkAll(decls, problems)
 }
 
-// ParseHelper is Parse for a helper, whose slot takes optional=true and no group=, and needs a desc=.
+func (l RunLine) decl() (Decl, error) {
+	d, err := newDecl(l.Name, l.Default, l.Choices, l.Env, l.Bin, l.Desc, l.Line)
+	if err != nil || l.Group == "" {
+		return d, err
+	}
+	if !slotName.MatchString(l.Group) {
+		return Decl{}, invalid(l.Line, "group=%s is not a group name; use lower case letters, digits and underscores", l.Group)
+	}
+	if len(d.Choices) == 0 || len(d.Aliases) != len(d.Choices) {
+		return Decl{}, invalid(l.Line, "group=%s needs choices= with a short name on every choice", l.Group)
+	}
+	d.Group = l.Group
+	return d, nil
+}
+
+// Helper is Run for a helper's lines, whose slot takes optional=true and no group=, and needs a desc=.
 //   - optional=true lets the slot stay unbound, and cannot have a default, which would bind it.
+func Helper(lines []HelperLine) ([]Decl, error) {
+	decls := make([]Decl, 0, len(lines))
+	var problems []error
+	for _, l := range lines {
+		d, err := l.decl()
+		if err != nil {
+			problems = append(problems, err)
+			continue
+		}
+		decls = append(decls, d)
+	}
+	return checkAll(decls, problems)
+}
+
+func (l HelperLine) decl() (Decl, error) {
+	d, err := newDecl(l.Name, l.Default, l.Choices, l.Env, l.Bin, l.Desc, l.Line)
+	switch {
+	case err != nil:
+		return Decl{}, err
+	case l.Desc == "":
+		return Decl{}, invalid(l.Line, "desc= is required on a helper slot")
+	case l.Optional && d.Default != "":
+		return Decl{}, invalid(l.Line, "optional=true cannot have a default=, since a default would bind the slot")
+	}
+	d.Optional = l.Optional
+	return d, nil
+}
+
+// ParseHelper reads the #SLOT: lines of a helper's header block and checks them as Helper does.
 func ParseHelper(text []byte) ([]Decl, error) {
-	return parseAll(text, func(a notation.Annotation) (Decl, error) {
+	var lines []HelperLine
+	var problems []error
+	for _, a := range notation.Scan(text) {
+		if a.Key != "#SLOT" {
+			continue
+		}
 		var l HelperLine
 		if err := notation.Decode(a, &l); err != nil {
-			return Decl{}, fmt.Errorf("%w: %w", ErrInvalidSlot, err)
+			problems = append(problems, fmt.Errorf("%w: %w", ErrInvalidSlot, err))
+			continue
 		}
-		d, err := newDecl(l.Name, l.Default, l.Choices, l.Env, l.Bin, l.Desc, l.Line)
-		if err != nil {
-			return Decl{}, err
-		}
-		switch {
-		case l.Desc == "":
-			return Decl{}, invalid(l.Line, "desc= is required on a helper slot")
-		case l.Optional && d.Default != "":
-			return Decl{}, invalid(l.Line, "optional=true cannot have a default=, since a default would bind the slot")
-		}
-		d.Optional = l.Optional
-		return d, nil
-	})
+		lines = append(lines, l)
+	}
+	decls, err := Helper(lines)
+	return decls, errors.Join(append(problems, err)...)
 }
 
 // invalid is the error for a slot line that breaks a rule of its own.
@@ -220,28 +251,20 @@ func newDecl(name, def string, choices *Choices, env, bin []string, desc string,
 	return d, nil
 }
 
-func parseAll(text []byte, read func(notation.Annotation) (Decl, error)) ([]Decl, error) {
-	var decls []Decl
-	var problems []error
+// checkAll refuses a slot name written twice and the group rules, after each line has checked.
+func checkAll(decls []Decl, problems []error) ([]Decl, error) {
 	seen := map[string]int{}
-	for _, a := range notation.Scan(text) {
-		if a.Key != "#SLOT" {
-			continue
-		}
-		d, err := read(a)
-		if err != nil {
-			problems = append(problems, err)
-			continue
-		}
+	kept := decls[:0]
+	for _, d := range decls {
 		if first, dup := seen[d.Name]; dup {
-			problems = append(problems, invalid(a.Line, "slot %q is already declared on line %d", d.Name, first))
+			problems = append(problems, invalid(d.Line, "slot %q is already declared on line %d", d.Name, first))
 			continue
 		}
-		seen[d.Name] = a.Line
-		decls = append(decls, d)
+		seen[d.Name] = d.Line
+		kept = append(kept, d)
 	}
-	problems = append(problems, checkGroups(decls)...)
-	return decls, errors.Join(problems...)
+	problems = append(problems, checkGroups(kept)...)
+	return kept, errors.Join(problems...)
 }
 
 // checkGroups reports the rules that tie the slots of a group together.
@@ -369,19 +392,4 @@ func normalize(v string) string {
 		return v
 	}
 	return utils.NormalizeModule(v)
-}
-
-// ParseScript reads the #SLOT: headers of the script at path.
-//   - Only the header block is read, and a #SLOT: after the first command is warned about and ignored.
-func ParseScript(path string) ([]Decl, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read script: %w", err)
-	}
-	notation.WarnStray(path, notation.Stray(data, "#SLOT"))
-	decls, err := Parse(data)
-	if err != nil {
-		return decls, fmt.Errorf("%s: %w", path, err)
-	}
-	return decls, nil
 }

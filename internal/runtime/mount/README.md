@@ -1,4 +1,4 @@
-# internal/slot
+# internal/runtime/mount
 
 Reads `#SLOT:` headers, binds each slot to an overlay, and checks what the overlay provides.
 
@@ -38,6 +38,6 @@ Reads `#SLOT:` headers, binds each slot to an overlay, and checks what the overl
 - Two slots that list one variable in `env=` must export the same value. Otherwise one overlay would overwrite the other's variable.
 - A submitted `run` job repeats each slot by exact name, so a newer overlay installed while it waits cannot change what it mounts.
 - A missing overlay is built by a helper launch and reported by `run`, the same as for `#DEP:`.
-- `subject` matches a condition against a bound overlay's exact name. It is a package of its own because `scheduler` reads conditions, and `slot` imports a package that imports `scheduler`.
+- `subject` matches a condition against a bound overlay's exact name. It is a package of its own because `scheduler` reads conditions, and `mount` imports a package that imports `scheduler`.
 - A plain condition value matches by whole parts, after a `/` or a `.`, so `gencode/4` matches `gencode/4.1` and not `gencode/47`.
 - `regex:` marks a regular expression, which is used as written and matches anywhere in the name unless it holds `^` or `$`. A module name never holds `:`, so the prefix is unambiguous.

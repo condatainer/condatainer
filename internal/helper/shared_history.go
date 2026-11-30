@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/condatainer/condatainer/internal/helperhistory"
-	"github.com/condatainer/condatainer/internal/slot"
+	"github.com/condatainer/condatainer/internal/runtime/mount"
 )
 
 // RecordUsed records that name was run at location (project-root-relative,
@@ -29,7 +29,7 @@ type ReuseOption struct {
 //   - Something to apply is added overlays, slots the helper still declares, or params recovered from the recorded required names.
 //   - Params are recovered by matching the helper's #DEP: names.
 //   - #ENV_PACKAGES: params are never recorded or recovered.
-func ListReusable(root, name, location string, deps []string, decls []slot.Decl) ([]ReuseOption, error) {
+func ListReusable(root, name, location string, deps []string, decls []mount.Decl) ([]ReuseOption, error) {
 	used, err := helperhistory.ListUsed(root, name, location)
 	if err != nil {
 		return nil, err

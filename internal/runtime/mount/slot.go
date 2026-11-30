@@ -1,5 +1,5 @@
-// Package slot reads the #SLOT: headers of a script, binds each slot to an overlay, and checks what the bound overlay provides.
-package slot
+// Package mount reads the #SLOT: headers of a script, binds each slot to an overlay, and checks what the bound overlay provides.
+package mount
 
 import (
 	"errors"

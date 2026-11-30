@@ -1,17 +1,17 @@
-package slot
+package mount
 
 import (
 	"strings"
 	"testing"
 
 	"github.com/condatainer/condatainer/internal/artifact/meta"
-	"github.com/condatainer/condatainer/internal/slot/slottest"
+	"github.com/condatainer/condatainer/internal/runtime/mount/mounttest"
 )
 
 // image packs a .sqf with a runtime document and the files under its prefix, as a build does.
 func image(t *testing.T, name string, env []meta.EnvVar, files ...string) string {
 	t.Helper()
-	return slottest.Image(t, t.TempDir(), name, env, files...)
+	return mounttest.Image(t, t.TempDir(), name, env, files...)
 }
 
 func resolved(name string, path string, env, bin []string) Resolved {

@@ -14,9 +14,9 @@ import (
 	"github.com/condatainer/condatainer/internal/conda"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/report"
+	"github.com/condatainer/condatainer/internal/runtime/mount"
 	"github.com/condatainer/condatainer/internal/runtime/usage"
 	"github.com/condatainer/condatainer/internal/scheduler"
-	"github.com/condatainer/condatainer/internal/slot"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
@@ -179,7 +179,7 @@ func neededOverlays(ctx context.Context, scripts []string) ([]scriptDep, error) 
 		}
 	}
 	for _, script := range scripts {
-		decls, err := slot.ParseScript(script)
+		decls, err := mount.ParseScript(script)
 		if err != nil {
 			return nil, err
 		}
@@ -221,11 +221,11 @@ func slotOverlayStates(ctx context.Context, requests []string) ([]scriptDep, err
 		return nil, fmt.Errorf("resolved %d of %d slot overlays", len(mounts), len(requests))
 	}
 	out := make([]scriptDep, len(requests))
-	for i, mount := range mounts {
+	for i, m := range mounts {
 		d := scriptDep{Request: requests[i], Path: requests[i]}
 		switch {
-		case !slotMountMissing(mount):
-			d.Path = mount.Path
+		case !slotMountMissing(m):
+			d.Path = m.Path
 		case d.IsFile():
 			d.State = depMissingFile
 		default:
@@ -414,7 +414,7 @@ func scriptNeedsOf(scripts []string) ([]scriptNeeds, error) {
 				entry.Needs = append(entry.Needs, scriptNeed{Request: request})
 			}
 		}
-		decls, err := slot.ParseScript(script)
+		decls, err := mount.ParseScript(script)
 		if err != nil {
 			return nil, err
 		}

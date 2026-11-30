@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/condatainer/condatainer/internal/slot/subject"
+	"github.com/condatainer/condatainer/internal/runtime/mount/subject"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/condatainer/condatainer/internal/utils/units"
 )

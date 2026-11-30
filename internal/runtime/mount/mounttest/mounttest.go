@@ -1,5 +1,5 @@
-// Package slottest builds the small overlays that slot tests bind.
-package slottest
+// Package mounttest builds the small overlays that tests of a slot bind.
+package mounttest
 
 import (
 	"os"

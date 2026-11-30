@@ -9,14 +9,14 @@ import (
 
 	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/project/lock"
+	"github.com/condatainer/condatainer/internal/runtime/mount"
 	"github.com/condatainer/condatainer/internal/scheduler"
-	"github.com/condatainer/condatainer/internal/slot"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // slotMount is a bound slot and the overlay it mounts.
 type slotMount struct {
-	Binding slot.Binding
+	Binding mount.Binding
 	// Name is the exact overlay name, repeated by the job so it mounts what was resolved here.
 	Name string
 	Path string
@@ -26,7 +26,7 @@ type slotMount struct {
 
 // slotPlan is a script's slots, bound to installed overlays and checked.
 type slotPlan struct {
-	Bindings []slot.Binding
+	Bindings []mount.Binding
 	Mounts   []slotMount
 }
 
@@ -59,10 +59,10 @@ func (p *slotPlan) Flags() []string {
 func slotSubjects(script string, plan *slotPlan) scheduler.Subjects {
 	subjects := scheduler.Subjects{Bound: map[string]string{}}
 	if plan == nil {
-		decls, _ := slot.ParseScript(script)
+		decls, _ := mount.ParseScript(script)
 		return declareSubjects(subjects, decls)
 	}
-	decls := make([]slot.Decl, len(plan.Bindings))
+	decls := make([]mount.Decl, len(plan.Bindings))
 	for i, b := range plan.Bindings {
 		decls[i] = b.Decl
 	}
@@ -70,14 +70,14 @@ func slotSubjects(script string, plan *slotPlan) scheduler.Subjects {
 	for _, m := range plan.Mounts {
 		subjects.Bound[m.Binding.Name] = m.Name
 	}
-	for group, short := range slot.GroupValues(decls, subjects.Bound) {
+	for group, short := range mount.GroupValues(decls, subjects.Bound) {
 		subjects.Bound[group] = short
 	}
 	return subjects
 }
 
 // declareSubjects adds the slot and group names of decls to the names a condition may use.
-func declareSubjects(subjects scheduler.Subjects, decls []slot.Decl) scheduler.Subjects {
+func declareSubjects(subjects scheduler.Subjects, decls []mount.Decl) scheduler.Subjects {
 	for _, d := range decls {
 		subjects.Declared = append(subjects.Declared, d.Name)
 		if d.Group != "" && !slices.Contains(subjects.Declared, d.Group) {
@@ -96,23 +96,23 @@ func (e *errSlotMissing) Error() string {
 
 // planSlots reads the script's #SLOT: headers, binds them from the --slot values, and resolves each to an installed overlay.
 //   - It returns nil when the script declares no slots and none was given.
-//   - A slot with no default and no value is an *slot.UnboundError, and an overlay that is not installed is an *errSlotMissing.
+//   - A slot with no default and no value is an *mount.UnboundError, and an overlay that is not installed is an *errSlotMissing.
 //   - Each overlay is then checked for the variables and commands the slot needs, and two slots may not export one variable differently.
 //   - Standing in a project, a name resolves through the project's pins, and one no pin answers resolves by what is installed.
 func planSlots(ctx context.Context, script string, values []string, inProject bool) (*slotPlan, error) {
-	decls, err := slot.ParseScript(script)
+	decls, err := mount.ParseScript(script)
 	if err != nil {
 		return nil, err
 	}
 	if len(decls) == 0 && len(values) == 0 {
 		return nil, nil
 	}
-	bindings, err := slot.Bind(decls, values)
+	bindings, err := mount.Bind(decls, values)
 	if err != nil {
 		return nil, err
 	}
 
-	var bound []slot.Binding
+	var bound []mount.Binding
 	var requests []string
 	for _, b := range bindings {
 		if b.Bound() {
@@ -130,7 +130,7 @@ func planSlots(ctx context.Context, script string, values []string, inProject bo
 		return nil, err
 	}
 	var missing []string
-	var resolved []slot.Resolved
+	var resolved []mount.Resolved
 	for i, m := range mounts {
 		if slotMountMissing(m) {
 			if bound[i].Unlisted {
@@ -139,13 +139,13 @@ func planSlots(ctx context.Context, script string, values []string, inProject bo
 			missing = append(missing, requests[i])
 			continue
 		}
-		resolved = append(resolved, slot.Resolved{Binding: bound[i], Path: m.Path})
+		resolved = append(resolved, mount.Resolved{Binding: bound[i], Path: m.Path})
 	}
 	if len(missing) > 0 {
 		return nil, &errSlotMissing{Names: missing}
 	}
 	for i, r := range resolved {
-		name, err := slot.Check(r)
+		name, err := mount.Check(r)
 		if err != nil {
 			return nil, err
 		}
@@ -154,7 +154,7 @@ func planSlots(ctx context.Context, script string, values []string, inProject bo
 		}
 		plan.Mounts = append(plan.Mounts, slotMount{Binding: bound[i], Name: name, Path: r.Path, NotPinned: inLock && mounts[i].Live})
 	}
-	if err := slot.Collisions(resolved); err != nil {
+	if err := mount.Collisions(resolved); err != nil {
 		return nil, err
 	}
 	return plan, nil
@@ -209,7 +209,7 @@ func noteUnpinnedSlots(plan *slotPlan) {
 
 // reportSlotError prints why the slots of a script cannot be used, with what to do, and reports whether it did.
 func reportSlotError(err error) bool {
-	var unbound *slot.UnboundError
+	var unbound *mount.UnboundError
 	var missing *errSlotMissing
 	switch {
 	case errors.As(err, &unbound):
@@ -228,7 +228,7 @@ func reportSlotError(err error) bool {
 
 // printDryRunSlots lists each slot, the overlay it binds to and why. A slot that cannot bind is listed with the reason.
 func printDryRunSlots(ctx context.Context, script string, inProject bool) {
-	decls, err := slot.ParseScript(script)
+	decls, err := mount.ParseScript(script)
 	if err != nil {
 		fmt.Printf("%s %v\n", utils.StyleError("[ERR]"), err)
 		return
@@ -247,7 +247,7 @@ func printDryRunSlots(ctx context.Context, script string, inProject bool) {
 		}
 		for _, m := range plan.Mounts {
 			note := string(m.Binding.Source)
-			if m.Binding.Source == slot.FromGroup {
+			if m.Binding.Source == mount.FromGroup {
 				note += " " + m.Binding.Group
 			}
 			if m.NotPinned {

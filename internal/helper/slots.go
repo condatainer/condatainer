@@ -6,31 +6,31 @@ import (
 
 	"github.com/condatainer/condatainer/internal/logging"
 	"github.com/condatainer/condatainer/internal/project"
-	"github.com/condatainer/condatainer/internal/slot"
+	"github.com/condatainer/condatainer/internal/runtime/mount"
 )
 
 // SlotMount is a bound slot and the overlay it mounts.
 type SlotMount struct {
-	Binding slot.Binding
+	Binding mount.Binding
 	// Name is the exact overlay name.
 	Name string
 	Path string
 }
 
 // ResolveSlots binds the helper's slots from values, written SLOT=OVERLAY, and resolves each to an overlay file.
-//   - A slot with no default and no value is a *slot.UnboundError.
+//   - A slot with no default and no value is a *mount.UnboundError.
 //   - A missing overlay is built before the job starts, as for a required #DEP:.
 //   - Each overlay is checked for the variables and commands its slot needs, and two slots may not export one variable differently.
 //   - The mounts come in the order the slots are declared. A slot left unbound mounts nothing.
-func ResolveSlots(ctx context.Context, cwd string, decls []slot.Decl, values []string, noProject bool) ([]SlotMount, error) {
+func ResolveSlots(ctx context.Context, cwd string, decls []mount.Decl, values []string, noProject bool) ([]SlotMount, error) {
 	if len(decls) == 0 && len(values) == 0 {
 		return nil, nil
 	}
-	bindings, err := slot.Bind(decls, values)
+	bindings, err := mount.Bind(decls, values)
 	if err != nil {
 		return nil, err
 	}
-	var bound []slot.Binding
+	var bound []mount.Binding
 	var requests []string
 	for _, b := range bindings {
 		if b.Bound() {
@@ -72,11 +72,11 @@ func ResolveSlots(ctx context.Context, cwd string, decls []slot.Decl, values []s
 			paths[i] = got[k]
 		}
 	}
-	resolved := make([]slot.Resolved, len(bound))
+	resolved := make([]mount.Resolved, len(bound))
 	mounts := make([]SlotMount, len(bound))
 	for i, b := range bound {
-		resolved[i] = slot.Resolved{Binding: b, Path: paths[i]}
-		name, err := slot.Check(resolved[i])
+		resolved[i] = mount.Resolved{Binding: b, Path: paths[i]}
+		name, err := mount.Check(resolved[i])
 		if err != nil {
 			return nil, err
 		}
@@ -85,7 +85,7 @@ func ResolveSlots(ctx context.Context, cwd string, decls []slot.Decl, values []s
 		}
 		mounts[i] = SlotMount{Binding: b, Name: name, Path: paths[i]}
 	}
-	if err := slot.Collisions(resolved); err != nil {
+	if err := mount.Collisions(resolved); err != nil {
 		return nil, err
 	}
 	noteUnpinnedSlots(ctx, cwd, bound, requests, noProject)
@@ -93,7 +93,7 @@ func ResolveSlots(ctx context.Context, cwd string, decls []slot.Decl, values []s
 }
 
 // noteUnpinnedSlots says which slot overlays no pin of the standing project answers. They mount from what is installed and are not recorded.
-func noteUnpinnedSlots(ctx context.Context, cwd string, bound []slot.Binding, requests []string, noProject bool) {
+func noteUnpinnedSlots(ctx context.Context, cwd string, bound []mount.Binding, requests []string, noProject bool) {
 	if noProject {
 		return
 	}
@@ -136,7 +136,7 @@ func (p *RunPlan) SlotNames() map[string]string {
 
 // RestoreSlots turns the slots a past run mounted into --slot values for the slots the script declares now.
 //   - The values come in the order the slots are declared, each with the exact overlay that run mounted.
-func RestoreSlots(decls []slot.Decl, recorded map[string]string) []string {
+func RestoreSlots(decls []mount.Decl, recorded map[string]string) []string {
 	var values []string
 	for _, d := range decls {
 		if overlay, ok := recorded[d.Name]; ok && restorable(d, overlay) {
@@ -148,7 +148,7 @@ func RestoreSlots(decls []slot.Decl, recorded map[string]string) []string {
 
 // FilterSlots keeps the recorded slots the script declares now and still takes. It is nil when none is kept.
 //   - A slot the script no longer declares, and an overlay a closed list no longer takes, are dropped.
-func FilterSlots(decls []slot.Decl, recorded map[string]string) map[string]string {
+func FilterSlots(decls []mount.Decl, recorded map[string]string) map[string]string {
 	var kept map[string]string
 	for _, d := range decls {
 		if overlay, ok := recorded[d.Name]; ok && restorable(d, overlay) {
@@ -161,6 +161,6 @@ func FilterSlots(decls []slot.Decl, recorded map[string]string) map[string]strin
 	return kept
 }
 
-func restorable(d slot.Decl, overlay string) bool {
+func restorable(d mount.Decl, overlay string) bool {
 	return d.Open || d.Takes(overlay)
 }

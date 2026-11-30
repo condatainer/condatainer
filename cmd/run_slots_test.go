@@ -12,10 +12,10 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/config"
+	"github.com/condatainer/condatainer/internal/runtime/mount"
+	"github.com/condatainer/condatainer/internal/runtime/mount/mounttest"
 	"github.com/condatainer/condatainer/internal/scheduler"
 	"github.com/condatainer/condatainer/internal/settings/settingstest"
-	"github.com/condatainer/condatainer/internal/slot"
-	"github.com/condatainer/condatainer/internal/slot/slottest"
 )
 
 // installSlotImages makes the overlays the installed set and returns their folder.
@@ -46,8 +46,8 @@ func slotScript(t *testing.T, text string) string {
 
 func TestPlanSlotsMountsAndRepeatsExactNames(t *testing.T) {
 	dir := installSlotImages(t)
-	human := slottest.Image(t, dir, "grch38/genome/gencode", []meta.EnvVar{{Key: "GENOME_FASTA", Value: "{prefix}/h.fa"}})
-	mouse := slottest.Image(t, dir, "grcm39/genome/gencode", []meta.EnvVar{{Key: "GENOME_FASTA", Value: "{prefix}/m.fa"}})
+	human := mounttest.Image(t, dir, "grch38/genome/gencode", []meta.EnvVar{{Key: "GENOME_FASTA", Value: "{prefix}/h.fa"}})
+	mouse := mounttest.Image(t, dir, "grcm39/genome/gencode", []meta.EnvVar{{Key: "GENOME_FASTA", Value: "{prefix}/m.fa"}})
 	script := slotScript(t, "#SLOT: genome default=grch38/genome/gencode env=GENOME_FASTA\n")
 
 	plan, err := planSlots(context.Background(), script, nil, false)
@@ -59,14 +59,14 @@ func TestPlanSlotsMountsAndRepeatsExactNames(t *testing.T) {
 	}
 
 	plan, err = planSlots(context.Background(), script, []string{"genome=grcm39/genome/gencode"}, false)
-	if err != nil || !slices.Equal(plan.Paths(), []string{mouse}) || plan.Mounts[0].Binding.Source != slot.FromFlag {
+	if err != nil || !slices.Equal(plan.Paths(), []string{mouse}) || plan.Mounts[0].Binding.Source != mount.FromFlag {
 		t.Errorf("plan = %+v, err = %v, want the flag to win over the default", plan, err)
 	}
 }
 
 func TestPlanSlotsRefuses(t *testing.T) {
 	dir := installSlotImages(t)
-	slottest.Image(t, dir, "grch38/genome/gencode", []meta.EnvVar{{Key: "GENOME_FASTA", Value: "{prefix}/h.fa"}})
+	mounttest.Image(t, dir, "grch38/genome/gencode", []meta.EnvVar{{Key: "GENOME_FASTA", Value: "{prefix}/h.fa"}})
 	script := slotScript(t, "#SLOT: genome default=grch38/genome/gencode env=GENOME_FASTA,GENOME_FAI\n")
 
 	if _, err := planSlots(context.Background(), script, nil, false); err == nil || !strings.Contains(err.Error(), "does not export GENOME_FAI") {
@@ -82,7 +82,7 @@ func TestPlanSlotsRefuses(t *testing.T) {
 
 	script = slotScript(t, "#SLOT: index\n")
 	_, err = planSlots(context.Background(), script, nil, false)
-	var unbound *slot.UnboundError
+	var unbound *mount.UnboundError
 	if !errors.As(err, &unbound) {
 		t.Errorf("a slot with nothing to bind: err = %v", err)
 	}
@@ -102,8 +102,8 @@ func TestPlanSlotsWithNoSlotsIsNil(t *testing.T) {
 
 func TestSlotSubjectsFeedConditionalHeaders(t *testing.T) {
 	dir := installSlotImages(t)
-	slottest.Image(t, dir, "grch38/genome/gencode/49", nil)
-	slottest.Image(t, dir, "grcm39/genome/gencode/37", nil)
+	mounttest.Image(t, dir, "grch38/genome/gencode/49", nil)
+	mounttest.Image(t, dir, "grcm39/genome/gencode/37", nil)
 	script := slotScript(t, "#SLOT: genome default=grch38/genome/gencode/49\n#MEM: 8G\n#MEM: 32G genome=grcm39\n#TIME: 2h\n")
 
 	for _, tc := range []struct {
@@ -145,8 +145,8 @@ func TestSlotSubjectsKnowDeclaredSlotsWhenUnbound(t *testing.T) {
 // A closed list limits the choices, not the completion: a partial tool name resolves first, and what it resolves to must be a choice.
 func TestPlanSlotsCompletesAToolThenChecksTheChoices(t *testing.T) {
 	dir := installSlotImages(t)
-	old := slottest.App(t, dir, "samtools/1.24", nil)
-	slottest.App(t, dir, "samtools/1.25", nil)
+	old := mounttest.App(t, dir, "samtools/1.24", nil)
+	mounttest.App(t, dir, "samtools/1.25", nil)
 	script := slotScript(t, "#SLOT: tool default=samtools/1.24 choices=samtools/1.24\n")
 
 	plan, err := planSlots(context.Background(), script, []string{"tool=samtools/1.24"}, false)
@@ -172,7 +172,7 @@ func TestPlanSlotsCompletesAToolThenChecksTheChoices(t *testing.T) {
 // A data overlay is named in full: a shorter name finds nothing, so a slot cannot be bound to it that way.
 func TestPlanSlotsDoesNotCompleteADataName(t *testing.T) {
 	dir := installSlotImages(t)
-	slottest.Image(t, dir, "grch38/genome/gencode", nil)
+	mounttest.Image(t, dir, "grch38/genome/gencode", nil)
 	script := slotScript(t, "#SLOT: genome\n")
 	_, err := planSlots(context.Background(), script, []string{"genome=grch38/genome"}, false)
 	var missing *errSlotMissing

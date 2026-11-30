@@ -6,8 +6,8 @@ import (
 	"os"
 	"strings"
 
+	"github.com/condatainer/condatainer/internal/runtime/mount"
 	"github.com/condatainer/condatainer/internal/scheduler"
-	"github.com/condatainer/condatainer/internal/slot"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/condatainer/condatainer/internal/utils/units"
 )
@@ -151,7 +151,7 @@ func PrintRunFlags(w io.Writer, spec *scheduler.ResourceSpec) {
 
 // PrintHelperUsage prints the combined --help text for a helper.
 // versions is the map from ParseHelperScriptMeta().ParamValues; pass nil if unavailable.
-func PrintHelperUsage(scriptName string, params []HelperParam, slots []slot.Decl, spec *scheduler.ResourceSpec, versions map[string][]string) {
+func PrintHelperUsage(scriptName string, params []HelperParam, slots []mount.Decl, spec *scheduler.ResourceSpec, versions map[string][]string) {
 	fmt.Printf("Usage: condatainer helper run %s [flags]\n\n", scriptName)
 	if spec == nil {
 		spec = &scheduler.ResourceSpec{}
@@ -190,7 +190,7 @@ func PrintHelperUsage(scriptName string, params []HelperParam, slots []slot.Decl
 }
 
 // printSlots lists each slot with its default, its choices and what its overlay must provide.
-func printSlots(w io.Writer, slots []slot.Decl) {
+func printSlots(w io.Writer, slots []mount.Decl) {
 	if len(slots) == 0 {
 		return
 	}

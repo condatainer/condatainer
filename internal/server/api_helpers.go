@@ -26,8 +26,8 @@ import (
 	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/runtime/container"
 	cntexec "github.com/condatainer/condatainer/internal/runtime/exec"
+	"github.com/condatainer/condatainer/internal/runtime/mount"
 	"github.com/condatainer/condatainer/internal/scheduler"
-	"github.com/condatainer/condatainer/internal/slot"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/condatainer/condatainer/internal/utils/units"
 )
@@ -301,7 +301,7 @@ func (s *srv) handleHelperSlots(w http.ResponseWriter, r *http.Request, name str
 		for _, d := range meta.Slots {
 			out = append(out, slotValue{
 				Name: d.Name, Default: d.Default, Optional: d.Optional, Strict: !d.Open,
-				Env: d.Env, Bin: d.Bin, Options: slot.Options(d, installed),
+				Env: d.Env, Bin: d.Bin, Options: mount.Options(d, installed),
 			})
 		}
 	}

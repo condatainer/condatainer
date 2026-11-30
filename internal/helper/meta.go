@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/condatainer/condatainer/internal/runtime/mount"
 	"github.com/condatainer/condatainer/internal/scheduler"
-	"github.com/condatainer/condatainer/internal/slot"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
@@ -38,7 +38,7 @@ type HelperScriptMeta struct {
 	// {KEY} tokens are substituted from resolved #PARAM: values (e.g. "r/{POSIT_R}").
 	Deps []string
 	// Slots are the #SLOT: declarations, in the order written.
-	Slots []slot.Decl
+	Slots []mount.Decl
 	// DepLines are every #DEP: line, required and optional, in the order written. Deps and OptionalDeps split it.
 	DepLines []utils.DepLine
 	// OptionalDeps are the #DEP: lines marked optional=true, in the order written. Each is mounted when an installed overlay satisfies it.
@@ -221,7 +221,7 @@ func ParseHelperScriptMeta(scriptPath string) (HelperScriptMeta, error) {
 	utils.WarnStray(scriptPath, utils.StrayAnnotations(data, helperKeys...))
 	resources, problem := scheduler.ParseResourceHeaders(annotations)
 	depLines, depProblem := utils.DependencyLines(annotations, utils.OptionOptional)
-	slots, slotProblem := slot.ParseHelper(data)
+	slots, slotProblem := mount.ParseHelper(data)
 	problems := []error{problem, depProblem, slotProblem}
 	meta := HelperScriptMeta{
 		ParamValues:  make(map[string][]string),

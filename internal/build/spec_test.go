@@ -115,7 +115,7 @@ func TestSpecManifest(t *testing.T) {
 	}
 }
 
-// Both documents are projections of Spec, and Spec has nowhere to put an #INPUT:
+// Both documents are projections of Spec, and Spec has nowhere to put an ask:
 // answer. This pins that: answers are execution input and must never be
 // embedded, because they routinely carry tokens and licence keys.
 func TestSpecMetadataCannotCarryAnswers(t *testing.T) {
@@ -483,7 +483,7 @@ func TestResolvedTemplateEmbedsTheTemplate(t *testing.T) {
 		t.Errorf("source files = %v, want the embedded recipe named", m.Source.Files)
 	}
 	if m.Source.RequiresInput {
-		t.Error("a recipe with no #INPUT: should not claim it needs one")
+		t.Error("a recipe that asks nothing should not claim it needs input")
 	}
 }
 
@@ -501,12 +501,12 @@ func TestResolvedNonTemplateSourceBlock(t *testing.T) {
 		t.Errorf("source = %+v, want no template fields", m.Source)
 	}
 	if m.Source.RequiresInput {
-		t.Error("a recipe with no #INPUT: should not claim it needs one")
+		t.Error("a recipe that asks nothing should not claim it needs input")
 	}
 }
 
 // requires_input records that a rebuild needs a human, and that is the *only*
-// thing an #INPUT: may leave behind: the prompt is not embedded and neither is
+// thing an ask: source may leave behind: the prompt is not embedded and neither is
 // the answer.
 func TestSourceBlockRecordsOnlyThatInputIsNeeded(t *testing.T) {
 	spec := Spec{
@@ -525,7 +525,7 @@ func TestSourceBlockRecordsOnlyThatInputIsNeeded(t *testing.T) {
 		t.Fatal(err)
 	}
 	if strings.Contains(string(data), "licence key") {
-		t.Errorf("an #INPUT: prompt reached the manifest:\n%s", data)
+		t.Errorf("an ask: prompt reached the manifest:\n%s", data)
 	}
 }
 

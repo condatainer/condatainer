@@ -46,7 +46,7 @@ type LockedSpec struct {
 	// Output is where the finished image lands. The caller owns it: nothing
 	// here installs, and a flat name is never claimed.
 	Output string
-	// Answers are the recipe's #INPUT: answers, in declaration order. Supplied
+	// Answers are the recipe's #SOURCE: ask: answers, in declaration order. Supplied
 	// per invocation because they are never recorded.
 	Answers []string
 	// TmpRoot overrides where the build works. Empty uses the configured root
@@ -210,7 +210,7 @@ func (b *BuildObject) lockRecipeSource(manifest meta.Manifest, sources map[strin
 	b.spec.Image.Noarch = runnable.Noarch()
 	b.embedSource(file)
 
-	b.inputPrompts, b.recipeInputs = runnable.Prompts(meta.NativeArch()), len(runnable.Inputs)
+	b.inputPrompts = runnable.Prompts(meta.NativeArch())
 	if b.spec.Source.RequiresInput && len(b.inputAnswers) != len(b.inputPrompts) {
 		return fmt.Errorf("%w: %s asks %d questions but %d answers were supplied",
 			ErrLockedInvalid, manifest.Name, len(b.inputPrompts), len(b.inputAnswers))

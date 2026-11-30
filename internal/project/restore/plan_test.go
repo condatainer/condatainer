@@ -419,7 +419,7 @@ func TestComputeReportsInteractiveRebuilds(t *testing.T) {
 	}
 	// Adopting it needs no rebuild, so the prompt never arises.
 	if plan := Compute(root, l, Options{lookup: installed("star/2.7.11b")}); !plan.Complete() {
-		t.Fatalf("an adopted artifact was blocked on #INPUT:: %v", plan.Problems)
+		t.Fatalf("an adopted artifact was blocked on its prompt: %v", plan.Problems)
 	}
 }
 

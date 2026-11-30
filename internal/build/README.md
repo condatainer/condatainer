@@ -57,7 +57,9 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
 - The file is bound read-only, so a recipe cannot alter a file whose digest is recorded.
 - The fetch sits after the prebuilt check and before the installed check, so nothing is downloaded to answer a question equivalence could answer.
 - It stays below the lock step. On a compute node the lock moves the workspace root, and the source directory is resolved from it.
-- `ask:` prompts join the `#INPUT:` prompts in one list, so a submitted build needs no terminal.
+- `ask:` prompts are asked before the build is submitted, and the answers go to the job, so a submitted build needs no terminal.
+- An `ask:` answer may name a local file instead of a link. It is copied, not linked, so the build reads the bytes the digest was taken of.
+- A path is made absolute where it is typed, so a submitted job finds the same file.
 - A short read fails and deletes the partial file, since the digest of a truncated file is still a valid digest.
 - Logs name the host only. The transport error has the request URL stripped.
 - A transfer that receives nothing for five minutes fails.

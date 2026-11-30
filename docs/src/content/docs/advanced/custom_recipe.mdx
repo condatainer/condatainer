@@ -166,7 +166,7 @@ condatainer exec -o ./r-tools.sqf bash
 - A `.def` always builds an OS overlay.
 - Its name is its path under `recipes/`, without `.def`: `recipes/ubuntu24/xfce4.def` builds `ubuntu24/xfce4`. A template names itself with `#TARGET:` and `#PH:`, as in [Recipe Path and `#TARGET:`](custom_source.mdx#recipe-path-and-target).
 - `Bootstrap:` and `From:` choose the image to start from. The exact upstream image used is recorded in the overlay.
-- `#SOURCE:`, `#INPUT:`, `#DEP:` and `#ARCH:` are refused in a `.def`, while `#DESC:`, `#URL:`, `#TARGET:` and `#PH:` work. 
+- `#SOURCE:`, `#DEP:` and `#ARCH:` are refused in a `.def`, while `#DESC:`, `#URL:`, `#TARGET:` and `#PH:` work. 
 
 ## Headers
 
@@ -180,7 +180,6 @@ Headers are directive lines written as `#KEY: value` at the top of the recipe. T
 | `#TYPE:` | Explicitly sets overlay type to `app` or `data`. |
 | `#ARCH:` | Where the recipe builds: `noarch`, or a list of `amd64` and `arm64`. See [Architecture](#architecture). |
 | `#SOURCE:` | Declares a remote file to download and verify before running the recipe. |
-| `#INPUT:` | Prompts for interactive input before starting the build. |
 | `#DEP:` | Declares overlays required to run the build (data recipes only). |
 | `#ENV:` | Environment variable exported by the overlay when mounted. |
 | `#LICENSE:` | SPDX license identifier (e.g., `MIT`), recorded in the overlay metadata. |
@@ -190,7 +189,7 @@ Headers are directive lines written as `#KEY: value` at the top of the recipe. T
 
 - A header key is upper case, written straight after the `#`.
 - Headers are read from the comment lines at the top of the recipe, before its first command. A header below the first command, such as one inside a heredoc, is ignored.
-- `#INPUT:` and `#SOURCE:` directives are not supported in Singularity `.def` recipes.
+- `#SOURCE:` directives are not supported in Singularity `.def` recipes.
 
 ## Architecture
 
@@ -230,21 +229,17 @@ Some software downloads require temporary and signed URLs tied to a user account
 #!/bin/bash
 #DESC: 10x Genomics single-cell RNA-seq pipeline
 #TARGET: cellranger/9.0.1
-#SOURCE: crx ask:Paste the cellranger-9.0.1.tar.gz link from the 10x Genomics downloads page
+#SOURCE: crx ask:Paste the cellranger-9.0.1.tar.gz link from the 10x Genomics downloads page, or the path of the file
 
 tar -xf "$CNT_BUILD_SRC_crx" -C "$CNT_BUILD_PREFIX" --strip-components=1 --no-same-owner
 ```
 
-When `condatainer create` runs, it displays the prompt, downloads the URL provided, and exposes the file at `$CNT_BUILD_SRC_crx`.
+When `condatainer create` runs, it displays the prompt and takes one of two answers:
 
-For interactive configuration values (such as license confirmations), use `#INPUT: <question>`. Each answer is delivered via standard input in the order declared:
+- An `http` or `https` link. CondaTainer downloads the file.
+- The path of a file you already downloaded. CondaTainer copies it.
 
-```bash
-#INPUT: Type yes to accept the license agreement
-read -r ACCEPT
-```
-
-User input from `#INPUT:` must not alter the build output or package variant. Dynamic variant selection belongs in `#PH:` template placeholders instead.
+Either way, the recipe reads the file at `$CNT_BUILD_SRC_crx`. A build submitted as a job reads the path on a compute node, so give a path the compute nodes can see.
 
 ## Best Practices
 

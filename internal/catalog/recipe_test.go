@@ -23,7 +23,6 @@ const starRecipe = `#!/usr/bin/env bash
 #DEP:star/{star_version}
 #DEP:samtools/1.23.1>=1.10
 #ENV:STAR_INDEX={prefix}/index   ## pass to --genomeDir
-#INPUT:paste the download link
 
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=64G
@@ -78,9 +77,6 @@ func TestParseRecipe(t *testing.T) {
 	}
 	if got := r.Env[0].Value(nil); got != "{prefix}/index" {
 		t.Errorf("Env value = %q, want the token intact", got)
-	}
-	if len(r.Inputs) != 1 || r.Inputs[0] != "paste the download link" {
-		t.Errorf("Inputs = %+v", r.Inputs)
 	}
 }
 

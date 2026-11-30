@@ -115,7 +115,7 @@ func TestHandleAvail(t *testing.T) {
 func TestHandleAvailInspect(t *testing.T) {
 	scriptsDir := t.TempDir()
 	writeScript(t, scriptsDir, "baz/1.0",
-		"#!/usr/bin/bash\n#INPUT:Enter download URL\necho hi\n")
+		"#!/usr/bin/bash\n#SOURCE:pkg ask:Enter download URL\necho hi\n")
 	setTestSource(t, scriptsDir)
 	setTestImagesDir(t, t.TempDir())
 

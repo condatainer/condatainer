@@ -2,6 +2,7 @@ package server
 
 import (
 	"net/http"
+	"runtime"
 	"sort"
 	"strings"
 
@@ -138,7 +139,7 @@ func (s *srv) handleAvailInspect(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "failed to read recipe: "+err.Error(), http.StatusBadGateway)
 		return
 	}
-	resp.Prompts = append(resp.Prompts, recipe.Inputs...)
+	resp.Prompts = recipe.Prompts(runtime.GOARCH)
 	resp.SchedulerDirectives = len(recipe.Directives) > 0
 	if sched := scheduler.ActiveScheduler(); sched != nil {
 		resp.Scheduler = string(sched.GetType())

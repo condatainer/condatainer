@@ -237,7 +237,7 @@ func toolchainPathLine(bin string) string {
 }
 
 // buildExecOpts constructs the exec.Options for running the build script inside
-// the container, plus the IO carrying any #INPUT: answers on stdin.
+// the container, and the IO it runs with.
 func (b *BuildObject) buildExecOpts() (execpkg.Options, execpkg.IO, error) {
 	// The recipe's whole environment is a projection of Spec and Options — see
 	// buildEnv. A backend does not assemble it, so every launch path agrees.
@@ -306,16 +306,8 @@ fi
 		ApptainerFlags: []string{"--writable-tmpfs"},
 	}
 
-	// #INPUT: answers go in on stdin, one line each, for the recipe to `read`.
-	// Not an env var: apptainer shell-evaluates env values, so a $ or backtick
-	// in a pasted URL would be mangled or executed.
-	opts.PassThruStdin = true
-	var ioStreams execpkg.IO
-	if recipeAnswers := b.recipeAnswers(); len(recipeAnswers) > 0 {
-		ioStreams.Stdin = strings.NewReader(strings.Join(recipeAnswers, "\n") + "\n")
-	}
-
-	return opts, ioStreams, nil
+	// The recipe reads nothing on stdin.
+	return opts, execpkg.IO{}, nil
 }
 
 // runBuildScript sets up a context watcher and runs the build script.

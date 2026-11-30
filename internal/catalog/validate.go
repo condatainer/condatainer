@@ -20,8 +20,8 @@ var ErrUnsupportedArch = errors.New("catalog: recipe does not build on this arch
 //   - The rules only a recipe has:
 //   - #ARCH: only app and data, and only noarch or a list of amd64 and arm64: an os is a root
 //     filesystem and always architecture-specific.
-//   - A definition declares neither #SOURCE: nor #INPUT:. Apptainer builds it from its
-//     own bootstrap, so nothing would fetch or read them.
+//   - A definition declares no #SOURCE:. Apptainer builds it from its own bootstrap,
+//     so nothing would fetch it.
 //   - #PH:, #TARGET: and #SOURCE: placeholders agree.
 //   - #REDISTRIBUTE: is rejected unless yes or no. A typo read as "unanswered" would
 //     fall back to the type default and publish what the author meant to hold back.
@@ -45,16 +45,14 @@ func (r *Recipe) Validate() error {
 		}
 	}
 
-	// #SOURCE: and #INPUT: belong to a script build, which fetches before its body
-	// and reads answers on stdin. A definition has neither, so declaring one would
-	// be silently ignored.
+	// #SOURCE: belongs to a script build, which fetches before its body. A
+	// definition has no such step, so declaring one would be silently ignored.
 	if strings.HasSuffix(r.Path, ".def") {
-		seen := map[string]bool{}
 		for _, a := range utils.ScanAnnotations(r.Text) {
-			if (a.Key == "#SOURCE" || a.Key == "#INPUT") && !seen[a.Key] {
-				seen[a.Key] = true
-				errs = append(errs, fmt.Errorf("%w: %s is a definition and may not declare %s:; only a script recipe fetches sources or asks for input",
-					ErrInvalidRecipe, r.Name, a.Key))
+			if a.Key == "#SOURCE" {
+				errs = append(errs, fmt.Errorf("%w: %s is a definition and may not declare #SOURCE:; only a script recipe fetches sources",
+					ErrInvalidRecipe, r.Name))
+				break
 			}
 		}
 	}

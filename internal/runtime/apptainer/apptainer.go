@@ -24,6 +24,9 @@ import (
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
+// EnvPrefixes start the names of the variables Apptainer reads: its settings, and the variables it passes into a container.
+var EnvPrefixes = []string{"APPTAINER_", "APPTAINERENV_", "SINGULARITY_", "SINGULARITYENV_"}
+
 // Bin is one resolved apptainer binary. A launch carries the
 // Bin its caller resolved, so nothing about which binary runs is package state.
 type Bin struct {

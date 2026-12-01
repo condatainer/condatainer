@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/condatainer/condatainer/internal/scheduler/jobenv"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/condatainer/condatainer/internal/utils/units"
 )
@@ -90,7 +91,7 @@ func jobAdExpr(attr string) string {
 
 // jobAdValue reads an attribute of the job ad file, $_CONDOR_JOB_AD, or "" outside a job.
 func jobAdValue(attr string) string {
-	data, err := os.ReadFile(os.Getenv("_CONDOR_JOB_AD"))
+	data, err := os.ReadFile(os.Getenv(jobenv.HTCondor.Job))
 	if err != nil {
 		return ""
 	}
@@ -120,7 +121,7 @@ func (h *HTCondorScheduler) NodeNameEnvExpr() string {
 }
 
 // TmpDirVar returns the name of the HTCondor per-job node-local tmpdir env var.
-func (h *HTCondorScheduler) TmpDirVar() string { return "_CONDOR_SCRATCH_DIR" }
+func (h *HTCondorScheduler) TmpDirVar() string { return jobenv.HTCondor.TmpDir }
 
 // GetTmpDir returns the HTCondor node-local tmp directory for the current job, or "".
 func (h *HTCondorScheduler) GetTmpDir() string { return os.Getenv(h.TmpDirVar()) }
@@ -135,7 +136,7 @@ func (h *HTCondorScheduler) IsAvailable() bool {
 
 // IsInsideJob returns true if the current process is running inside an HTCondor job.
 func (h *HTCondorScheduler) IsInsideJob() bool {
-	_, ok := os.LookupEnv("_CONDOR_JOB_AD")
+	_, ok := os.LookupEnv(jobenv.HTCondor.Job)
 	return ok
 }
 
@@ -782,7 +783,7 @@ func (h *HTCondorScheduler) getConfigValue(param string) (string, error) {
 //   - A vanilla job is one rank on one node, so Nodes and TasksPerNode are not set.
 //   - https://htcondor.readthedocs.io/en/latest/users-manual/env-of-job.html
 func (h *HTCondorScheduler) GetJobResources() *ResourceSpec {
-	if _, ok := os.LookupEnv("_CONDOR_JOB_AD"); !ok {
+	if _, ok := os.LookupEnv(jobenv.HTCondor.Job); !ok {
 		return nil
 	}
 	res := &ResourceSpec{}

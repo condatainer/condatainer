@@ -12,8 +12,8 @@ import (
 
 	"github.com/condatainer/condatainer/internal/artifact/key"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
+	"github.com/condatainer/condatainer/internal/config"
 	execpkg "github.com/condatainer/condatainer/internal/runtime/exec"
-	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // TreeIdentity hashes the payload of a packed artifact into its payload key.
@@ -30,7 +30,7 @@ func TreeIdentity(ctx context.Context, artifact string) (meta.KeyRef, error) {
 		return meta.KeyRef{}, fmt.Errorf("locating condatainer binary: %w", err)
 	}
 
-	scratch := utils.GetTmpDir()
+	scratch := config.GetTmpDir()
 	if err := os.MkdirAll(scratch, 0o755); err != nil {
 		return meta.KeyRef{}, fmt.Errorf("stage identity mount: %w", err)
 	}

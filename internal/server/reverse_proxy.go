@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/helper"
 	internalproxy "github.com/condatainer/condatainer/internal/runtime/proxy"
 	"github.com/condatainer/condatainer/internal/scheduler"
@@ -242,7 +243,7 @@ func (r *proxyRegistry) establishExec(jobID string) (internalproxy.DialFunc, fun
 // establishTunnel opens an SSH tunnel to node with a socket path of its own, so
 // tunnels to several nodes never share one. stop also removes the socket's directory.
 func (r *proxyRegistry) establishTunnel(node string) (internalproxy.DialFunc, func(), <-chan struct{}, error) {
-	base := utils.GetTmpDir()
+	base := config.GetTmpDir()
 	if err := utils.MkdirAllShared(base); err != nil {
 		return nil, nil, nil, err
 	}

@@ -8,8 +8,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/condatainer/condatainer/internal/runtime/apptainer"
 	"github.com/condatainer/condatainer/internal/runtime/mount"
 	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/jobenv"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
@@ -68,24 +70,23 @@ type HelperScriptMeta struct {
 // paramKeyPattern is the shape of a #PARAM: key. The key is exported into the helper's environment.
 var paramKeyPattern = regexp.MustCompile(`^[A-Z_][A-Z0-9_]*$`)
 
-// reservedParamKeys are variables a #PARAM: key may not name: the job's resources and the process
-// environment every tool reads.
-var reservedParamKeys = map[string]bool{
-	"NCPU": true, "MEM": true, "MEM_GB": true, "NNODE": true, "NRANK": true,
-	"NRANK_PER_NODE": true, "OMP_NUM_THREADS": true, "PATH": true, "HOME": true, "TMPDIR": true,
-}
-
 // validateParamKey reports why key cannot name a #PARAM:, or nil.
 //   - A key is upper case letters, digits and underscores, and does not start with a digit.
-//   - CNT_ is CondaTainer's prefix, and the resource and process variables are reserved.
+//   - A variable of the helper's job environment is reserved: CondaTainer's, the scheduler's and Apptainer's.
 func validateParamKey(key string) error {
-	switch {
-	case !paramKeyPattern.MatchString(key):
+	if !paramKeyPattern.MatchString(key) {
 		return fmt.Errorf("KEY %q must be upper case letters, digits and underscores, not starting with a digit", key)
-	case strings.HasPrefix(key, "CNT_"):
-		return fmt.Errorf("KEY %q starts with CNT_, which CondaTainer uses", key)
-	case reservedParamKeys[key]:
-		return fmt.Errorf("KEY %q is a reserved variable", key)
+	}
+	if strings.HasPrefix(key, "CNT_") {
+		return fmt.Errorf("KEY %q is reserved for CondaTainer", key)
+	}
+	if owner := jobenv.Owner(key); owner != "" {
+		return fmt.Errorf("KEY %q is reserved for %s", key, owner)
+	}
+	for _, prefix := range apptainer.EnvPrefixes {
+		if strings.HasPrefix(key, prefix) {
+			return fmt.Errorf("KEY %q is reserved for Apptainer", key)
+		}
 	}
 	return nil
 }

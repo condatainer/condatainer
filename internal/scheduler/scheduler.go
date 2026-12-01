@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/condatainer/condatainer/internal/scheduler/jobenv"
 	"github.com/condatainer/condatainer/internal/scheduler/jobrequest"
 )
 
@@ -654,21 +655,10 @@ func ActiveTmpDir() string {
 // IsInsideJob checks if we're currently running inside a scheduler job.
 // This is useful to avoid nested job submission.
 func IsInsideJob() bool {
-	// Check SLURM
-	if _, ok := os.LookupEnv("SLURM_JOB_ID"); ok {
-		return true
-	}
-	// Check PBS
-	if _, ok := os.LookupEnv("PBS_JOBID"); ok {
-		return true
-	}
-	// Check LSF
-	if _, ok := os.LookupEnv("LSB_JOBID"); ok {
-		return true
-	}
-	// Check HTCondor
-	if _, ok := os.LookupEnv("_CONDOR_JOB_AD"); ok {
-		return true
+	for _, s := range jobenv.Schedulers {
+		if _, ok := os.LookupEnv(s.Job); ok {
+			return true
+		}
 	}
 	return false
 }
@@ -780,7 +770,7 @@ func getEnvInt64(key string) *int64 {
 //   - An HTCondor job's count is GpusProvisioned in its job ad. HTCondor sets CUDA_VISIBLE_DEVICES=10000 in a job without GPUs, to hide them.
 //   - Any other job's count is the entries of CUDA_VISIBLE_DEVICES.
 func jobGpuCount() *int {
-	if _, ok := os.LookupEnv("_CONDOR_JOB_AD"); ok {
+	if _, ok := os.LookupEnv(jobenv.HTCondor.Job); ok {
 		if n, ok := jobAdInt("GpusProvisioned", "RequestGPUs"); ok {
 			count := int(n)
 			return &count

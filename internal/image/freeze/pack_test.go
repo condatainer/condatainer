@@ -163,7 +163,7 @@ mknod deleted c 0 0`)
 	if devices != 2 {
 		t.Errorf("archive carries %d char devices, want 2 (one per deletion):\n%s", devices, out)
 	}
-	left, err := os.ReadDir(utils.GetTmpDir())
+	left, err := os.ReadDir(config.GetTmpDir())
 	if err != nil {
 		t.Fatal(err)
 	}

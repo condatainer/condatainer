@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/image/ext3"
 	"github.com/condatainer/condatainer/internal/image/tool"
 	"github.com/condatainer/condatainer/internal/libexec"
@@ -46,7 +47,7 @@ func CreateCondaOverlay(ctx context.Context, opts *ext3.CreateOptions, pkgs []st
 		return err
 	}
 
-	tmpDir := utils.GetTmpDir()
+	tmpDir := config.GetTmpDir()
 	if err := utils.EnsureTmpSubdir(tmpDir); err != nil {
 		return fmt.Errorf("failed to create tmp dir %s: %w", tmpDir, err)
 	}

@@ -13,10 +13,10 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/libexec"
 	"github.com/condatainer/condatainer/internal/runtime/apptainer"
 	execpkg "github.com/condatainer/condatainer/internal/runtime/exec"
-	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // jobStopGrace is how long the job's apptainer gets to stop after a cancel before it is killed.
@@ -45,7 +45,7 @@ func runJob(ctx context.Context, mounts []Mount, binds []string, work string, io
 	if err != nil {
 		return fmt.Errorf("locating condatainer binary: %w", err)
 	}
-	scratch := utils.GetTmpDir()
+	scratch := config.GetTmpDir()
 	if err := os.MkdirAll(scratch, 0o755); err != nil {
 		return fmt.Errorf("stage job: %w", err)
 	}

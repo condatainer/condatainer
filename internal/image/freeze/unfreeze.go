@@ -14,12 +14,12 @@ import (
 	"time"
 
 	"github.com/condatainer/condatainer/internal/artifact/meta"
+	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/image/ext3"
 	"github.com/condatainer/condatainer/internal/image/tool"
 	"github.com/condatainer/condatainer/internal/logging"
 	execpkg "github.com/condatainer/condatainer/internal/runtime/exec"
 	"github.com/condatainer/condatainer/internal/toolpath"
-	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // Errors a caller distinguishes.
@@ -121,7 +121,7 @@ func Unfreeze(ctx context.Context, opts UnfreezeOptions) (UnfreezeResult, error)
 
 	stageRoot := opts.StageDir
 	if stageRoot == "" {
-		stageRoot = utils.GetTmpDir()
+		stageRoot = config.GetTmpDir()
 	}
 	if err := os.MkdirAll(stageRoot, 0o755); err != nil {
 		return UnfreezeResult{}, fmt.Errorf("stage skeleton: %w", err)

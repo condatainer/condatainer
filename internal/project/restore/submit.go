@@ -14,6 +14,7 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/build"
 	"github.com/condatainer/condatainer/internal/build/recipe"
+	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/image/producer"
 	"github.com/condatainer/condatainer/internal/logging"
 	"github.com/condatainer/condatainer/internal/project"
@@ -231,7 +232,7 @@ func recipeSpecs(root string, entry *lock.Entry) (*scheduler.ScriptSpecs, error)
 	if err != nil {
 		return nil, fmt.Errorf("cannot parse the vendored recipe for %s: %w", entry.Manifest.Name, err)
 	}
-	dir, err := os.MkdirTemp(utils.GetTmpDir(), "cnt-directives-")
+	dir, err := os.MkdirTemp(config.GetTmpDir(), "cnt-directives-")
 	if err != nil {
 		return nil, err
 	}

@@ -6,8 +6,8 @@ import (
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
-// A build works under one of two roots — fast local scratch (utils.GetTmpDir,
-// which CNT_TMPDIR and then TMPDIR select) or the stable writable tmp
+// A build works under one of two roots — fast local scratch (config.GetTmpDir,
+// which CNT_TMPDIR, the scheduler, then TMPDIR select) or the stable writable tmp
 // (config.GetWritableTmpDir).
 
 // tmpRootForType picks the root for a catalog build: the stable writable tmp for
@@ -17,7 +17,7 @@ func tmpRootForType(typ artifact.Type) string {
 	if typ == artifact.TypeData {
 		return config.GetWritableTmpDir()
 	}
-	scratch := utils.GetTmpDir()
+	scratch := config.GetTmpDir()
 	utils.WarnNetworkScratch(scratch, "build")
 	return scratch
 }
@@ -27,7 +27,7 @@ func tmpRootForType(typ artifact.Type) string {
 // Lustre, GPFS and PanFS do not support, so this is fast local scratch and the
 // warning says the build will fail rather than merely run slowly.
 func tmpRootForDef() string {
-	scratch := utils.GetTmpDir()
+	scratch := config.GetTmpDir()
 	utils.WarnUnfakerootableScratch(scratch, "building a container")
 	return scratch
 }
@@ -43,7 +43,7 @@ func tmpRootForExternal(targetDir string, typ artifact.Type, isDef bool) string 
 	if typ == artifact.TypeData {
 		return targetDir
 	}
-	scratch := utils.GetTmpDir()
+	scratch := config.GetTmpDir()
 	utils.WarnNetworkScratch(scratch, "build")
 	return scratch
 }

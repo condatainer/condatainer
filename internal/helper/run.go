@@ -506,7 +506,7 @@ func buildHelperCommandBody(id, name, cwd, stateDir string, walltime time.Durati
 		}
 	} else {
 		// Headless: generated and executed on the same login node, so resolve at generation time.
-		fmt.Fprintf(&sb, "export CNT_HELPER_TMPDIR=%s\n", shellQuote(filepath.Join(utils.GetTmpDir(), id)))
+		fmt.Fprintf(&sb, "export CNT_HELPER_TMPDIR=%s\n", shellQuote(filepath.Join(config.GetTmpDir(), id)))
 	}
 	fmt.Fprintln(&sb, `mkdir -p "$CNT_HELPER_TMPDIR"`)
 
@@ -549,7 +549,7 @@ func buildHelperCommandBody(id, name, cwd, stateDir string, walltime time.Durati
 	// and the /tmp fallback (scheduler-assigned dirs being wiped twice is harmless).
 	cleanupTrap := `condatainer _helper done --exit-code 130`
 	if sched == nil {
-		parentDir := utils.GetTmpDir()
+		parentDir := config.GetTmpDir()
 		jobTmpDir := filepath.Join(parentDir, id)
 		cleanupTrap += `; kill -KILL -$_cnt_watchdog_pid 2>/dev/null`
 		cleanupTrap += fmt.Sprintf(`; rm -rf %s; rmdir %s 2>/dev/null || true`,
@@ -608,7 +608,7 @@ func buildHelperCommandBody(id, name, cwd, stateDir string, walltime time.Durati
 	}
 	fmt.Fprintln(&sb, `condatainer _helper done --exit-code $_cnt_exit`)
 	if sched == nil {
-		parentDir := utils.GetTmpDir()
+		parentDir := config.GetTmpDir()
 		jobTmpDir := filepath.Join(parentDir, id)
 		fmt.Fprintf(&sb, "rm -rf %s\n", shellQuote(jobTmpDir))
 		fmt.Fprintf(&sb, "rmdir %s 2>/dev/null || true\n", shellQuote(parentDir))
@@ -624,7 +624,7 @@ func buildHelperCommandBody(id, name, cwd, stateDir string, walltime time.Durati
 //   - Handles SIGKILL leaks where the bash wrapper's trap never fired.
 //   - Called in a goroutine — errors are ignored.
 func pruneStaleTmpdirs() {
-	parentDir := utils.GetTmpDir()
+	parentDir := config.GetTmpDir()
 	entries, err := os.ReadDir(parentDir)
 	if err != nil {
 		return

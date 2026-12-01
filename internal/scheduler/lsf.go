@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/condatainer/condatainer/internal/scheduler/jobenv"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/condatainer/condatainer/internal/utils/units"
 )
@@ -75,7 +76,7 @@ func newLsfSchedulerWithBinary(bsubBin string) (*LsfScheduler, error) {
 }
 
 // JobIDVar returns the name of the LSF job ID environment variable.
-func (l *LsfScheduler) JobIDVar() string { return "LSB_JOBID" }
+func (l *LsfScheduler) JobIDVar() string { return jobenv.LSF.JobID }
 
 // GetCurrentJobID returns the LSF job ID of the currently running job, or "".
 func (l *LsfScheduler) GetCurrentJobID() string { return os.Getenv(l.JobIDVar()) }
@@ -85,7 +86,7 @@ func (l *LsfScheduler) JobIDEnvExpr() string    { return "${" + l.JobIDVar() + "
 func (l *LsfScheduler) NodeNameEnvExpr() string { return "${LSB_HOSTS%% *}" }
 
 // TmpDirVar returns the name of the LSF per-job node-local tmpdir env var.
-func (l *LsfScheduler) TmpDirVar() string { return "LSF_TMPDIR" }
+func (l *LsfScheduler) TmpDirVar() string { return jobenv.LSF.TmpDir }
 
 // GetTmpDir returns the LSF node-local tmp directory for the current job, or "".
 func (l *LsfScheduler) GetTmpDir() string { return os.Getenv(l.TmpDirVar()) }
@@ -100,7 +101,7 @@ func (l *LsfScheduler) IsAvailable() bool {
 
 // IsInsideJob returns true if the current process is running inside an LSF job.
 func (l *LsfScheduler) IsInsideJob() bool {
-	_, ok := os.LookupEnv("LSB_JOBID")
+	_, ok := os.LookupEnv(jobenv.LSF.Job)
 	return ok
 }
 
@@ -1164,7 +1165,7 @@ func formatLsfTime(d time.Duration) string {
 //   - A job CondaTainer submitted also exports its geometry, which CurrentJobResources reads first.
 //   - https://www.ibm.com/docs/en/spectrum-lsf/10.1.0?topic=variables-environment-set-job-execution
 func (s *LsfScheduler) GetJobResources() *ResourceSpec {
-	if _, ok := os.LookupEnv("LSB_JOBID"); !ok {
+	if _, ok := os.LookupEnv(jobenv.LSF.Job); !ok {
 		return nil
 	}
 	res := &ResourceSpec{}

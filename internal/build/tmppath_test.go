@@ -11,7 +11,6 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/testenv"
-	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // TestMain confines every test's build workspace to a scratch dir removed at
@@ -106,7 +105,7 @@ func TestCreateBuildDirs_ForceRemovesStale(t *testing.T) {
 // a definition because --fakeroot has to work where its sandbox is written.
 func TestTmpRootForExternal(t *testing.T) {
 	targetDir := t.TempDir()
-	scratch := utils.GetTmpDir()
+	scratch := config.GetTmpDir()
 
 	tests := []struct {
 		name  string
@@ -135,11 +134,11 @@ func TestCNTTmpDirMovesOnlyTheFastRoot(t *testing.T) {
 	override := t.TempDir()
 	t.Setenv("CNT_TMPDIR", override)
 
-	if got := tmpRootForType(artifact.TypeApp); got != utils.GetTmpDir() {
-		t.Errorf("app root = %q, want the fast root %q", got, utils.GetTmpDir())
+	if got := tmpRootForType(artifact.TypeApp); got != config.GetTmpDir() {
+		t.Errorf("app root = %q, want the fast root %q", got, config.GetTmpDir())
 	}
-	if !strings.HasPrefix(utils.GetTmpDir(), override) {
-		t.Errorf("fast root %q does not sit under CNT_TMPDIR %q", utils.GetTmpDir(), override)
+	if !strings.HasPrefix(config.GetTmpDir(), override) {
+		t.Errorf("fast root %q does not sit under CNT_TMPDIR %q", config.GetTmpDir(), override)
 	}
 
 	stable := config.GetWritableTmpDir()

@@ -161,7 +161,13 @@ A writable [environment overlay](../guides/environments.md) is the project's own
 
 - Syntax format: `KEY=default --long,-s "Description"`. Either flag may be omitted.
 - The resolved value is exported to the script environment as `$KEY`, and substitutes dynamically for `{KEY}` in `#DEP:`, `#ENV_PACKAGES:`, and `#BIND:` headers.
-- `KEY` is upper case letters, digits and underscores, and does not start with a digit. It cannot start with `CNT_`, and it cannot be `NCPU`, `MEM`, `MEM_GB`, `NNODE`, `NRANK`, `NRANK_PER_NODE`, `OMP_NUM_THREADS`, `PATH`, `HOME` or `TMPDIR`.
+- `KEY` is upper case letters, digits and underscores, and does not start with a digit.
+- `KEY` cannot name a variable that the helper's job already uses:
+  - CondaTainer's: `CNT_*`, and the resource variables `NCPU`, `MEM`, `MEM_GB`, `NNODE`, `NRANK` and `NRANK_PER_NODE`.
+  - SLURM's: `SLURM_*`, `SBATCH_*`, `SALLOC_*` and `SRUN_*`.
+  - PBS's: `PBS_*`.
+  - LSF's: `LSB_*`.
+  - Apptainer's: `APPTAINER_*`, `APPTAINERENV_*`, `SINGULARITY_*` and `SINGULARITYENV_*`.
 
 Key and value setup:
 

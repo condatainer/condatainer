@@ -15,10 +15,10 @@ import (
 
 	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
+	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/logging"
 	"github.com/condatainer/condatainer/internal/runtime/container"
 	"github.com/condatainer/condatainer/internal/toolpath"
-	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // Errors a caller distinguishes.
@@ -110,7 +110,7 @@ func Freeze(ctx context.Context, opts Options) (Result, error) {
 		log.Info("Carrying environment from the sidecar", "variables", len(env))
 	}
 
-	scratch := utils.GetTmpDir()
+	scratch := config.GetTmpDir()
 	if err := os.MkdirAll(scratch, 0o755); err != nil {
 		return Result{}, fmt.Errorf("stage metadata: %w", err)
 	}

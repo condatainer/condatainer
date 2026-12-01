@@ -23,10 +23,11 @@ func TestParseHelperParamLineKeys(t *testing.T) {
 		{"CNT_HELPER_PORT", false},
 		{"NCPU", false},
 		{"MEM_GB", false},
-		{"OMP_NUM_THREADS", false},
-		{"PATH", false},
-		{"HOME", false},
-		{"TMPDIR", false},
+		{"OMP_NUM_THREADS", true},
+		{"SBATCH_ACCOUNT", false},
+		{"NCPUS", true},
+		{"APPTAINERENV_X", false},
+		{"PATH", true},
 	}
 	for _, c := range cases {
 		_, err := parseHelperParamLine(c.key + `=x --opt "A param"`)

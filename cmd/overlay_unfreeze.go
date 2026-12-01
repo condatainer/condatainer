@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 
+	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/image/freeze"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/condatainer/condatainer/internal/utils/units"
@@ -61,7 +62,7 @@ var overlayUnfreezeCmd = &cobra.Command{
 			UID:      os.Getuid(),
 			GID:      os.Getgid(),
 			Sparse:   unfreezeSparse,
-			StageDir: utils.GetTmpDir(),
+			StageDir: config.GetTmpDir(),
 		})
 		if err != nil {
 			if errors.Is(err, freeze.ErrNotFrozen) {

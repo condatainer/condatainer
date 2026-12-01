@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/catalog"
-	"github.com/condatainer/condatainer/internal/utils"
+	"github.com/condatainer/condatainer/internal/scheduler/jobenv"
 )
 
 // ExitCodeJobsSubmitted is returned by condatainer commands when build jobs are
@@ -112,6 +112,33 @@ func GetBaseImage() (string, error) {
 		name, strings.Join(GetImageSearchPaths(), ", "))
 }
 
+// GetTmpDir returns the fast tmp directory for builds and node-local work, under the first of these that is set:
+//  1. CNT_TMPDIR
+//  2. the scheduler's node-local directory
+//  3. TMPDIR
+//  4. /tmp
+//
+// cnt-$USER is appended so users do not collide.
+func GetTmpDir() string {
+	user := os.Getenv("USER")
+	if user == "" {
+		user = "condatainer"
+	}
+	sub := "cnt-" + user
+
+	vars := []string{"CNT_TMPDIR"}
+	for _, s := range jobenv.Schedulers {
+		vars = append(vars, s.TmpDir)
+	}
+	vars = append(vars, "TMPDIR")
+	for _, name := range vars {
+		if v := os.Getenv(name); v != "" {
+			return filepath.Join(v, sub)
+		}
+	}
+	return filepath.Join("/tmp", sub)
+}
+
 // GetWritableTmpDir returns the first writable tmp directory under the data dirs: the stable root, for work too large or too long-lived for node-local scratch.
 //   - Shared dirs (extra-root, root) create tmp only when the parent already exists.
 //   - Personal dirs (scratch, user) always create it on first use.
@@ -137,5 +164,5 @@ func GetWritableTmpDir() string {
 
 	// No writable data dir at all: fall back to the fast root rather than a
 	// relative path, which would put the workspace wherever the caller stood.
-	return utils.GetTmpDir()
+	return GetTmpDir()
 }

@@ -12,6 +12,7 @@ import (
 
 	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
+	"github.com/condatainer/condatainer/internal/scheduler/jobenv"
 	"github.com/condatainer/condatainer/internal/settings/settingstest"
 )
 
@@ -440,8 +441,11 @@ func TestIsRootEligibleAcceptsAForeignSif(t *testing.T) {
 func TestSetupBindsLibexecWithNoEnvironment(t *testing.T) {
 	// A bound temp dir would cover a libexec made under t.TempDir() and the
 	// bind would be deduplicated away.
-	for _, env := range append(tmpDirEnvVars, "SLURM_TMPDIR", "PBS_TMPDIR", "LSF_TMPDIR") {
+	for _, env := range tmpDirEnvVars {
 		t.Setenv(env, "")
+	}
+	for _, s := range jobenv.Schedulers {
+		t.Setenv(s.TmpDir, "")
 	}
 	dir := filepath.Join(t.TempDir(), "libexec")
 	if err := os.MkdirAll(filepath.Join(dir, "bin"), 0o755); err != nil {

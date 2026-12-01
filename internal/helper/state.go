@@ -336,6 +336,7 @@ func HistoryPath() string {
 }
 
 // AppendHistory appends a HelperRun record to the JSONL history file.
+//   - The file is created 0600 and never shared with the group, since a run records the parameters it was given, such as a password.
 func AppendHistory(run *HelperRun) error {
 	path := HistoryPath()
 	if path == "" {
@@ -345,7 +346,7 @@ func AppendHistory(run *HelperRun) error {
 	if err := utils.MkdirAllShared(dir); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, utils.PermFile)
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, utils.PermPrivate)
 	if err != nil {
 		return err
 	}
@@ -581,12 +582,13 @@ func removeStateDirs(ids []string) {
 }
 
 // rewriteHistory writes all runs back to the JSONL file atomically (tmp then rename).
+//   - The temporary file is created 0600 under a fresh name, so the history is left 0600 whatever mode it had.
 func rewriteHistory(path string, runs []*HelperRun) error {
-	tmp := path + ".tmp"
-	f, err := utils.CreateFileWritable(tmp)
+	f, err := os.CreateTemp(filepath.Dir(path), ".helper-history-*")
 	if err != nil {
 		return err
 	}
+	tmp := f.Name()
 	for _, r := range runs {
 		data, err := json.Marshal(r)
 		if err != nil {
@@ -600,8 +602,15 @@ func rewriteHistory(path string, runs []*HelperRun) error {
 			return err
 		}
 	}
-	f.Close()
-	return os.Rename(tmp, path)
+	if err := f.Close(); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
 // isActiveStatus reports whether a status is in-flight (not yet finished).

@@ -96,3 +96,30 @@ func TestHistoryLimitRefusesANegativeValue(t *testing.T) {
 		t.Error("a negative helper.history_limit was accepted")
 	}
 }
+
+// The history holds the parameters a run was given, so it is only its owner's: created 0600, and left 0600 by a rewrite.
+func TestHistoryIsPrivate(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	mode := func() os.FileMode {
+		t.Helper()
+		info, err := os.Stat(HistoryPath())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info.Mode().Perm()
+	}
+	addHistoryRun(t, "a", "running", 0)
+	if got := mode(); got != 0o600 {
+		t.Errorf("created %o, want 600", got)
+	}
+	// A history written before is tightened by its next rewrite.
+	if err := os.Chmod(HistoryPath(), 0o664); err != nil {
+		t.Fatal(err)
+	}
+	if err := UpdateHistoryRun("a", func(r *HelperRun) { r.Status = "done" }); err != nil {
+		t.Fatal(err)
+	}
+	if got := mode(); got != 0o600 {
+		t.Errorf("rewritten %o, want 600", got)
+	}
+}

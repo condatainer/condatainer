@@ -137,6 +137,8 @@ Runs the lifecycle of a helper service job: resolve params, check overlays, subm
 
 ## Run records
 
+- `helper-history.jsonl` is created `0600` and never shared with the group, even in a group-writable directory, since a run records the parameters it was given, such as a password.
+  - Every rewrite goes through a new temporary file, so a history written with wider bits is tightened on its next rewrite.
 - `helper-history.jsonl` and each run's `events` file are read by any build, including one older than the writer.
 - A field is added, never retyped or given a new meaning.
 - A reader ignores a field it does not know.

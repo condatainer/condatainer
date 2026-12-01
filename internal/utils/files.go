@@ -19,6 +19,9 @@ import (
 // File: u=rw, g=rw, o=r
 const PermFile os.FileMode = 0664
 
+// Private file: u=rw only, for a record that may hold secrets. It is never shared with the group.
+const PermPrivate os.FileMode = 0600
+
 // Dir:  u=rwx, g=rwx, o=rx (Requires +x to traverse)
 const PermDir os.FileMode = 0775
 

@@ -805,21 +805,12 @@ func getCudaDeviceCount() *int {
 	return &count
 }
 
-// ReadScriptSpecsFromPath reads a script's scheduler specs, translating from whichever scheduler wrote it.
+// ReadScriptSpecsFor reads a script's scheduler specs, translating from whichever scheduler wrote it.
+//   - request is the script's job headers, as its kind's reader decoded them. A conditional header chooses its line by the slots subjects binds.
 //   - The result is never nil.
 //   - A different script scheduler gives a warning, not an error.
-//   - Without directives HasDirectives is false and Spec holds GetSpecDefaults().
+//   - Without directives or headers HasDirectives is false and Spec holds GetSpecDefaults().
 //   - HasDirectives and IsUnparsed tell the three states apart.
-//   - The job headers are read from the file, one line each and with no condition, as a recipe and a helper write them.
-func ReadScriptSpecsFromPath(scriptPath string) (*ScriptSpecs, error) {
-	headers, err := readFileHeaders(scriptPath)
-	if err != nil {
-		return nil, err
-	}
-	return readScriptSpecs(scriptPath, headers)
-}
-
-// ReadScriptSpecsFor is ReadScriptSpecsFromPath for a run script, whose job headers run has read: a conditional header chooses its line by the bound slots.
 func ReadScriptSpecsFor(scriptPath string, request jobrequest.Request, subjects jobrequest.Subjects) (*ScriptSpecs, error) {
 	return readScriptSpecs(scriptPath, jobHeaders{request: request, subjects: subjects})
 }

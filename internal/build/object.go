@@ -25,6 +25,7 @@ import (
 	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/runtime/apptainer"
 	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/jobrequest"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
@@ -64,7 +65,9 @@ type BuildObject struct {
 	// named by the catalog.
 	jobArgs    []string
 	tempSource bool // Whether buildSource is a temp file this object wrote
-	update     bool // If true, rebuild even if overlay already exists (atomic .new swap)
+	// resources are the recipe's #NCPU:, #MEM:, #TIME: and #GPU:, as the recipe reader decoded them.
+	resources jobrequest.Resources
+	update    bool // If true, rebuild even if overlay already exists (atomic .new swap)
 	// storeOverflow files the finished build under its identity instead of the
 	// bare name, so a second build of a name is kept beside the first rather
 	// than skipped. Set per object: it is what the user asked to build, never
@@ -692,7 +695,7 @@ func (b *BuildObject) parseRecipeHeaders(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("failed to parse inputs: %w", err)
 	}
-	b.inputPrompts, b.tests = rec.Prompts(planArch(ctx)), rec.Tests
+	b.inputPrompts, b.tests, b.resources = rec.Prompts(planArch(ctx)), rec.Tests, rec.Resources
 	if b.spec.Dependencies == nil {
 		b.spec.Dependencies = rec.Deps
 	}
@@ -748,11 +751,11 @@ func (b *BuildObject) collectInputAnswers(ctx context.Context) error {
 
 // resolveResourceSpec parses the resources the build script asks for and sets b.scriptSpecs.
 //   - The script is read from one source, as a run script is: the current scheduler's directives, else the #KEY: resource headers, else another scheduler's directives.
-//   - The recipe reader has already refused every header a build recipe does not read, container and job-control headers included.
+//   - The resource headers come from the recipe reader, which has already refused every header a build recipe does not read, container and job-control headers included.
 //
 // Applies the priority chain: DefaultSpec() → script → current job resources.
 func (b *BuildObject) resolveResourceSpec() error {
-	specs, err := scheduler.ReadScriptSpecsFromPath(b.buildSource)
+	specs, err := scheduler.ReadScriptSpecsFor(b.buildSource, b.resources.Request(), jobrequest.Subjects{})
 	if err != nil {
 		return err
 	}
@@ -1209,7 +1212,7 @@ func resolveBuildSource(ctx context.Context, base *BuildObject, tmpDir string) (
 	}
 	base.buildSource = path
 	base.tempSource = true
-	base.inputPrompts, base.tests = rec.Prompts(planArch(ctx)), rec.Tests
+	base.inputPrompts, base.tests, base.resources = rec.Prompts(planArch(ctx)), rec.Tests, rec.Resources
 
 	// The recipe is authoritative over the index entry, which can be stale.
 	base.spec.Image.Type = rec.Type

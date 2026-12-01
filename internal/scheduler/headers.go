@@ -37,7 +37,7 @@ type jobHeaders struct {
 	subjects jobrequest.Subjects
 }
 
-// resourceHeaderKeys are the headers the plain reader reads.
+// resourceHeaderKeys are the headers readPlainHeaders reads.
 var resourceHeaderKeys = []string{"#NCPU", "#MEM", "#TIME", "#GPU", "#NAME", "#OUTPUT", "#ERROR", "#PARTITION", "#ACCOUNT"}
 
 // ParseResourceHeaders reads the resource headers of a helper script from its annotations: one line each, and no condition.
@@ -47,24 +47,7 @@ func ParseResourceHeaders(annotations []utils.Annotation) (ResourceHeaders, erro
 	return resourcesOf(chosen), err
 }
 
-// readFileHeaders reads the job headers of a script whose kind has no reader of its own yet, such as a build recipe.
-//   - A submit description file has its own resource lines, and no header is read from it.
-func readFileHeaders(path string) (jobHeaders, error) {
-	if strings.HasSuffix(path, ".sub") {
-		return jobHeaders{}, nil
-	}
-	lines, err := readFileLines(path)
-	if err != nil {
-		return jobHeaders{}, err
-	}
-	request, err := readPlainHeaders(utils.ScanAnnotations([]byte(strings.Join(lines, "\n"))))
-	if err != nil {
-		return jobHeaders{}, fmt.Errorf("%w: %s: %w", ErrInvalidHeader, path, err)
-	}
-	return jobHeaders{request: request}, nil
-}
-
-// readPlainHeaders reads the job headers of a recipe or a helper: one line for each, with no condition.
+// readPlainHeaders reads the job headers of a helper: one line for each, with no condition.
 //   - An empty value is the same as no header.
 //   - A value that does not parse, an option, or a header written twice is an error naming its line.
 //   - What did parse is returned with the error.
@@ -340,6 +323,32 @@ func warnIgnoredResourceHeaders(path string, parsed *ParsedScript, written []job
 	utils.PrintWarning("%s: ignoring %s; the %s directives set resources", path, strings.Join(ignored, ", "), parsed.ScriptType)
 }
 
+// nativePrefixes are the directive prefixes a script holds, with the source each names in a note.
+var nativePrefixes = []struct{ prefix, label string }{
+	{"#SBATCH", "SLURM directives"},
+	{"#PBS", "PBS directives"},
+	{"#BSUB", "LSF directives"},
+}
+
+// nativeLines maps each kind of native directive in the header block to the first line it is on.
+func nativeLines(lines []string) map[string]int {
+	first := map[string]int{}
+	for i, line := range lines[:utils.HeaderEnd(lines)] {
+		line = strings.TrimSpace(line)
+		for _, p := range nativePrefixes {
+			if strings.HasPrefix(line, p.prefix) && first[p.label] == 0 {
+				first[p.label] = i + 1
+			}
+		}
+	}
+	return first
+}
+
+// HasNativeDirectives reports whether the header block of a script's text holds a scheduler directive, such as #SBATCH.
+func HasNativeDirectives(text []byte) bool {
+	return len(nativeLines(strings.Split(strings.ReplaceAll(string(text), "\r\n", "\n"), "\n"))) > 0
+}
+
 // headerSource names the #KEY: headers in a note.
 const headerSource = "#KEY: headers"
 
@@ -359,8 +368,6 @@ func noteIgnoredSources(path string, parsed *ParsedScript, err error) (*ParsedSc
 	if readErr != nil {
 		return parsed, nil
 	}
-	lines = lines[:utils.HeaderEnd(lines)]
-
 	var read []string
 	if parsed.Native {
 		read = append(read, fmt.Sprintf("%s directives", parsed.ScriptType))
@@ -368,19 +375,11 @@ func noteIgnoredSources(path string, parsed *ParsedScript, err error) (*ParsedSc
 	if parsed.FromHeaders {
 		read = append(read, headerSource)
 	}
-	first := map[string]int{}
-	for i, line := range lines {
-		line = strings.TrimSpace(line)
-		for prefix, label := range map[string]string{"#SBATCH": "SLURM directives", "#PBS": "PBS directives", "#BSUB": "LSF directives"} {
-			if strings.HasPrefix(line, prefix) && first[label] == 0 {
-				first[label] = i + 1
-			}
-		}
-	}
+	first := nativeLines(lines)
 	var ignored []string
-	for _, label := range []string{"SLURM directives", "PBS directives", "LSF directives"} {
-		if line := first[label]; line > 0 && !slices.Contains(read, label) {
-			ignored = append(ignored, fmt.Sprintf("%s on line %d", label, line))
+	for _, p := range nativePrefixes {
+		if line := first[p.label]; line > 0 && !slices.Contains(read, p.label) {
+			ignored = append(ignored, fmt.Sprintf("%s on line %d", p.label, line))
 		}
 	}
 	if len(ignored) > 0 {

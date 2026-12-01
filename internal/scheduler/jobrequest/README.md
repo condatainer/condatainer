@@ -5,7 +5,7 @@ What a script's job headers ask a scheduler for, before any job exists: `#NCPU:`
 ## Decisions
 
 - The headers are parts that each kind's header struct embeds, so one decode reads the whole block and reports every problem at once.
-  - A run script embeds `RunResources` and `Control`.
+  - A run script embeds `RunResources` and `Control`. A recipe embeds `Resources`, one line each, which the scheduler takes as a request with no condition.
 - It is a leaf under `scheduler`, not part of it. A recipe embeds a part, `catalog` imports `build/recipe`, and `catalog` and `scheduler` never import each other.
   - It imports nothing that leads to `scheduler`, so a recipe can embed its parts without `catalog` depending on `scheduler`.
 - The native directives, such as `#SBATCH`, are not read here. The scheduler reads them and compares them with the parts.

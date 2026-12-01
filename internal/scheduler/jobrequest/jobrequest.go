@@ -39,6 +39,36 @@ type RunResources struct {
 	Gpu  []SlotLine[GPU]            `key:"#GPU"`
 }
 
+// Resources is the part of a recipe's or a helper's header that says what the job needs: one line each, and no condition.
+type Resources struct {
+	Ncpu Line[CPUs]           `key:"#NCPU"`
+	Mem  Line[units.Size]     `key:"#MEM"`
+	Time Line[units.Duration] `key:"#TIME"`
+	Gpu  Line[GPU]            `key:"#GPU"`
+}
+
+// Request is what the resources ask for, as the scheduler takes it: each header written becomes its one line, with no condition.
+func (r Resources) Request() Request {
+	var out Request
+	out.Resources.Ncpu = plain(r.Ncpu)
+	out.Resources.Mem = plain(r.Mem)
+	out.Resources.Time = plain(r.Time)
+	out.Resources.Gpu = plain(r.Gpu)
+	return out
+}
+
+// Set reports whether any resource header is written.
+func (r Resources) Set() bool {
+	return r.Ncpu.Line > 0 || r.Mem.Line > 0 || r.Time.Line > 0 || r.Gpu.Line > 0
+}
+
+func plain[T any](l Line[T]) []SlotLine[T] {
+	if l.Line == 0 {
+		return nil
+	}
+	return []SlotLine[T]{{Value: l.Value, Line: l.Line}}
+}
+
 // Control is the part of a run script's header that names the job and says where it goes.
 type Control struct {
 	Name      Line[Name] `key:"#NAME"`

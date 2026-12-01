@@ -69,10 +69,6 @@ func TestParse(t *testing.T) {
 	if !slices.Equal(r.Deps, wantDeps) {
 		t.Errorf("Deps = %v, want %v", r.Deps, wantDeps)
 	}
-	wantDirectives := []string{"#SBATCH --cpus-per-task=8", "#SBATCH --mem=64G"}
-	if !slices.Equal(r.Directives, wantDirectives) {
-		t.Errorf("Directives = %v, want %v", r.Directives, wantDirectives)
-	}
 
 	if len(r.Env) != 1 || r.Env[0].Key != "STAR_INDEX" || r.Env[0].Note != "pass to --genomeDir" {
 		t.Fatalf("Env = %+v", r.Env)
@@ -89,9 +85,6 @@ func TestParseReadsTheHeaderOnly(t *testing.T) {
 	if slices.Contains(r.Deps, "not/a/dep") {
 		t.Errorf("Deps = %v, want the heredoc's #DEP: ignored", r.Deps)
 	}
-	if slices.Contains(r.Directives, "#SBATCH --this-is-not-a-directive") {
-		t.Errorf("Directives = %v, want the heredoc's #SBATCH ignored", r.Directives)
-	}
 
 	below := parse(t, "x/y", "#DESC:kept\nBootstrap: docker\n#URL:below\n")
 	if below.Description != "kept" || below.URL != "" {
@@ -105,18 +98,19 @@ func TestParseReadsTheHeaderOnly(t *testing.T) {
 	}
 }
 
-// A directive carries colons in its value, so it is matched by prefix rather
-// than cut on the first colon like an annotation.
-func TestDirectivesAreNotAnnotations(t *testing.T) {
-	recipe, err := Parse("x/1.0", strings.NewReader("#SBATCH --time=01:00:00\n#DEP: star/2.7\n"))
-	if err != nil {
-		t.Fatal(err)
+// The resource headers are read as the recipe's Resources: one line each, with no condition. A native directive is not a header.
+func TestParseReadsTheResources(t *testing.T) {
+	r := parse(t, "x/1.0", "#SBATCH --time=01:00:00\n#NCPU: 8\n#MEM: 64G\n#DEP: star/2.7\n")
+	if r.Resources.Ncpu.Value != 8 || r.Resources.Mem.Value != 64<<10 || r.Resources.Mem.Line != 3 || r.Resources.Time.Line != 0 {
+		t.Errorf("resources = %+v", r.Resources)
 	}
-	if len(recipe.Directives) != 1 || recipe.Directives[0] != "#SBATCH --time=01:00:00" {
-		t.Errorf("directives = %#v", recipe.Directives)
+	if len(r.Deps) != 1 || r.Deps[0] != "star/2.7" {
+		t.Errorf("deps = %#v", r.Deps)
 	}
-	if len(recipe.Deps) != 1 || recipe.Deps[0] != "star/2.7" {
-		t.Errorf("deps = %#v", recipe.Deps)
+	for _, text := range []string{"#MEM: lots\n", "#MEM: 8G slot.genome=x\n", "#MEM: 8G\n#MEM: 9G\n", "#NAME: job\n"} {
+		if _, err := Parse("x/1.0", strings.NewReader(text)); err == nil {
+			t.Errorf("%q was read", text)
+		}
 	}
 }
 

@@ -12,7 +12,7 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/notation"
-	"github.com/condatainer/condatainer/internal/utils"
+	"github.com/condatainer/condatainer/internal/scheduler/jobrequest"
 )
 
 // ErrInvalid reports a recipe that does not read, or that declares something its type may not.
@@ -21,10 +21,11 @@ var ErrInvalid = errors.New("invalid recipe")
 // Recipe is an Entry plus everything only reading the file can tell.
 type Recipe struct {
 	Entry
-	Env        []EnvVar
-	Sources    []Source // #SOURCE: declarations, in order
-	Tests      []string // #TEST: commands, in order, with their shell quoting as written
-	Directives []string // #SBATCH / #PBS / #BSUB, verbatim
+	Env     []EnvVar
+	Sources []Source // #SOURCE: declarations, in order
+	Tests   []string // #TEST: commands, in order, with their shell quoting as written
+	// Resources are #NCPU:, #MEM:, #TIME: and #GPU:, which the scheduler compares with the native directives.
+	Resources jobrequest.Resources
 	// License is #LICENSE: as written — an SPDX expression, kept verbatim and
 	// never parsed. Deriving redistribution permission from a licence
 	// expression is a judgement a tool gets wrong in the permissive direction,
@@ -94,7 +95,6 @@ func Parse(path string, r io.Reader) (*Recipe, error) {
 
 	var h buildHeader
 	notation.WarnStray(path, notation.Stray(text, buildKeys...))
-	rec.Directives = scanDirectives(text)
 	if err := notation.DecodeHeader(text, &h, passedRecipeKeys...); err != nil {
 		return nil, fmt.Errorf("%w: %s: %w", ErrInvalid, path, err)
 	}
@@ -135,22 +135,23 @@ type buildHeader struct {
 	Sources      []sourceLine `key:"#SOURCE"`
 	PH           []phAxis     `key:"#PH"`
 	Tests        []testLine   `key:"#TEST"`
+	jobrequest.Resources
 }
 
 // buildKeys are the headers a build recipe reads. One after the header block is reported, not dropped silently.
 var buildKeys = notation.Keys(buildHeader{})
 
 // passedRecipeKeys are the headers a build recipe carries for another reader, which Parse passes over.
-//   - The scheduler reads the resource headers from the same file in its own pass.
 //   - cnt's updater reads #AUTOUPDATE:, and nothing in this client does.
 //   - Any other header is refused, so a typo or a header of another kind of file is never dropped silently.
-var passedRecipeKeys = []string{"#NCPU", "#MEM", "#TIME", "#GPU", "#AUTOUPDATE"}
+var passedRecipeKeys = []string{"#AUTOUPDATE"}
 
 // readHeader checks each decoded line by its own rules and records it, reporting every problem.
 func (rec *Recipe) readHeader(h buildHeader) error {
 	rec.DeclaredType = strings.ToLower(strings.TrimSpace(h.Type))
 	rec.Description, rec.URL, rec.License, rec.TargetTemplate = h.Desc, h.URL, h.License, h.Target
 	rec.Redistribute = strings.ToLower(strings.TrimSpace(h.Redistribute))
+	rec.Resources = h.Resources
 
 	var errs []error
 	for _, line := range h.Deps {
@@ -218,24 +219,6 @@ func readDep(line recipeDep) (module.Dep, error) {
 		return module.Dep{}, notation.ErrorAt("#DEP", line.Line, "%w", err)
 	}
 	return dep, nil
-}
-
-// scanDirectives returns every scheduler directive line of the header block, verbatim.
-//   - These are not annotations: `#SBATCH --time=01:00:00` has no `#KEY: value` shape, and cutting it on the first colon would split the value.
-//   - They are matched by prefix and handed to the scheduler packages to parse.
-func scanDirectives(text []byte) []string {
-	var out []string
-	lines := strings.Split(string(text), "\n")
-	for _, line := range lines[:utils.HeaderEnd(lines)] {
-		line = strings.TrimSpace(strings.TrimSuffix(line, "\r"))
-		switch {
-		case strings.HasPrefix(line, "#SBATCH"),
-			strings.HasPrefix(line, "#PBS"),
-			strings.HasPrefix(line, "#BSUB"):
-			out = append(out, line)
-		}
-	}
-	return out
 }
 
 // DeriveType reports the type of a recipe from its module name and file format.

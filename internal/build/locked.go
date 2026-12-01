@@ -210,7 +210,7 @@ func (b *BuildObject) lockRecipeSource(manifest meta.Manifest, sources map[strin
 	b.spec.Image.Noarch = runnable.Noarch()
 	b.embedSource(file)
 
-	b.inputPrompts, b.tests = runnable.Prompts(meta.NativeArch()), runnable.Tests
+	b.inputPrompts, b.tests, b.resources = runnable.Prompts(meta.NativeArch()), runnable.Tests, runnable.Resources
 	if b.spec.Source.RequiresInput && len(b.inputAnswers) != len(b.inputPrompts) {
 		return fmt.Errorf("%w: %s asks %d questions but %d answers were supplied",
 			ErrLockedInvalid, manifest.Name, len(b.inputPrompts), len(b.inputAnswers))

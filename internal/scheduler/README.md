@@ -91,10 +91,11 @@ Both sides.
 ## Resource headers
 
 - `#NCPU:`, `#MEM:`, `#TIME:` and `#GPU:` ask for resources without naming a scheduler. `scheduler/jobrequest` holds their grammar and the line choice.
-- A run script's headers come decoded by its reader, with the slots bound by the caller. The scheduler never reads them again from the file, so a run and its dry run read one model.
+- The headers come decoded by the reader of the script's kind, a run script's with the slots bound by the caller. The scheduler never reads them again from the file, so a run and its dry run read one model.
   - A conditional header chooses its line only when the headers are the source of the resources.
   - A script whose directives set resources refuses a conditional header, since ignoring it would hide the condition.
-- A recipe or a helper has no header reader on `jobrequest` yet. The scheduler reads its headers from the file, one line each and with no condition.
+- Only the scheduler knows the directive prefixes. The dashboard asks it whether a recipe's text holds one.
+- A helper has no header reader on `jobrequest` yet. `ParseResourceHeaders` reads its lines, one each and with no condition.
   - An empty value there is the same as no header, and a value that does not parse is an error naming its line.
 
 ## Which source a script is read from

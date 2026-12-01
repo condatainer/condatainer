@@ -2,7 +2,6 @@ package recipe
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 )
 
@@ -61,7 +60,6 @@ func Expand(r *Recipe, vars map[string]string) (*Recipe, error) {
 	for i, test := range r.Tests {
 		out.Tests[i] = ReplaceVars(test, vars)
 	}
-	out.Directives = slices.Clone(r.Directives)
 	return &out, nil
 }
 

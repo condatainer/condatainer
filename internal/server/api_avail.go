@@ -101,7 +101,7 @@ func (s *srv) handleAvail(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleAvailInspect serves GET /api/avail/inspect?name=<name/version> —
-// pre-install info for one recipe: interactive prompts, scheduler directives,
+// pre-install info for one recipe: interactive prompts, whether it asks for a job,
 // and whether the name would fall back to a conda install.
 func (s *srv) handleAvailInspect(w http.ResponseWriter, r *http.Request) {
 	name := module.Normalize(r.URL.Query().Get("name"))
@@ -111,13 +111,13 @@ func (s *srv) handleAvailInspect(w http.ResponseWriter, r *http.Request) {
 	}
 
 	type inspectResp struct {
-		Name                string   `json:"name"`
-		Found               bool     `json:"found"`
-		CondaFallback       bool     `json:"conda_fallback"`
-		Prompts             []string `json:"prompts,omitempty"`
-		SchedulerDirectives bool     `json:"scheduler_directives,omitempty"`
-		Scheduler           string   `json:"scheduler,omitempty"`
-		WillSubmit          bool     `json:"will_submit,omitempty"`
+		Name          string   `json:"name"`
+		Found         bool     `json:"found"`
+		CondaFallback bool     `json:"conda_fallback"`
+		Prompts       []string `json:"prompts,omitempty"`
+		AsksForJob    bool     `json:"asks_for_job,omitempty"`
+		Scheduler     string   `json:"scheduler,omitempty"`
+		WillSubmit    bool     `json:"will_submit,omitempty"`
 	}
 	resp := inspectResp{Name: name}
 
@@ -145,11 +145,11 @@ func (s *srv) handleAvailInspect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp.Prompts = rec.Prompts(runtime.GOARCH)
-	resp.SchedulerDirectives = len(rec.Directives) > 0
+	resp.AsksForJob = rec.Resources.Set() || scheduler.HasNativeDirectives(rec.Text)
 	if sched := scheduler.ActiveScheduler(); sched != nil {
 		resp.Scheduler = string(sched.GetType())
 	}
-	resp.WillSubmit = resp.SchedulerDirectives && resp.Scheduler != "" && scheduler.Enabled()
+	resp.WillSubmit = resp.AsksForJob && resp.Scheduler != "" && scheduler.Enabled()
 
 	writeJSON(w, resp)
 }

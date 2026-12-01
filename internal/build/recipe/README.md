@@ -4,12 +4,14 @@ Reads one build recipe file: its headers, the checks across them, its `#TARGET:`
 
 ## Imports
 
-- It imports only `artifact`, `module`, `notation` and `utils`, so any reader of a recipe can import it without a cycle.
+- It imports only leaf packages, so any reader of a recipe can import it without a cycle.
+  - `scheduler/jobrequest` is one: the recipe embeds its `Resources`, and it never leads to `scheduler`, so `catalog` still never depends on `scheduler`.
 
 ## Headers
 
 - A build recipe's headers are one struct, `buildHeader`. A header it has no field for is refused, a run script's or helper's header included, so a typo is never dropped.
-  - The resource headers and `#AUTOUPDATE:` are passed over: the scheduler and cnt's updater read them from the same file.
+  - `#NCPU:`, `#MEM:`, `#TIME:` and `#GPU:` are `jobrequest.Resources`, one line each and no condition. The native directives, such as `#SBATCH`, are not headers, and only the scheduler reads them.
+  - `#AUTOUPDATE:` is passed over, since cnt's updater reads it.
 - Every rule one file can decide is checked when it is read, across its lines too. A bad recipe is one thing: a directory source skips it, and a build never meets one.
 - The `#DEP:` type rules are the exception, and live in the build. A recipe's type comes from its module name and file format, which a source's layout puts in the recipe's path, and a recipe embedded in an artifact is read without its path.
 - A `{name}` in a header is filled from `#PH:`, and one with no axis is refused. `{prefix}` is filled only when an image is loaded, so only an `#ENV:` line takes it.

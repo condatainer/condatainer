@@ -1,6 +1,7 @@
 package restore
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -12,12 +13,14 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/build"
+	"github.com/condatainer/condatainer/internal/build/recipe"
 	"github.com/condatainer/condatainer/internal/image/producer"
 	"github.com/condatainer/condatainer/internal/logging"
 	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/project/lock"
 	"github.com/condatainer/condatainer/internal/runtime/usage"
 	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/jobrequest"
 	"github.com/condatainer/condatainer/internal/store"
 	"github.com/condatainer/condatainer/internal/utils"
 )
@@ -210,8 +213,9 @@ func partition(steps []Step, needs, transient map[string]bool) (submit, deferred
 	return submit, deferred
 }
 
-// recipeSpecs reads the scheduler directives a rebuild would run under.
-//   - The vendored recipe is written to a scratch file because the parsers read paths rather than bytes.
+// recipeSpecs reads the resources a rebuild would run under: the recipe's resource headers, and its scheduler directives.
+//   - The vendored recipe is read as a locked build reads it, so the two agree on its resource headers.
+//   - It is written to a scratch file because the directive parsers read paths rather than bytes.
 //   - Nothing else about the build is set up, so this stays cheap enough to run over every step before the first one starts.
 //   - A Conda build has no recipe and never carries directives.
 func recipeSpecs(root string, entry *lock.Entry) (*scheduler.ScriptSpecs, error) {
@@ -223,6 +227,10 @@ func recipeSpecs(root string, entry *lock.Entry) (*scheduler.ScriptSpecs, error)
 	if !ok {
 		return nil, nil
 	}
+	rec, err := recipe.Parse(meta.RecipeFileName, bytes.NewReader(text))
+	if err != nil {
+		return nil, fmt.Errorf("cannot parse the vendored recipe for %s: %w", entry.Manifest.Name, err)
+	}
 	dir, err := os.MkdirTemp(utils.GetTmpDir(), "cnt-directives-")
 	if err != nil {
 		return nil, err
@@ -232,7 +240,7 @@ func recipeSpecs(root string, entry *lock.Entry) (*scheduler.ScriptSpecs, error)
 	if err := os.WriteFile(path, text, utils.PermFile); err != nil {
 		return nil, err
 	}
-	return scheduler.ReadScriptSpecsFromPath(path)
+	return scheduler.ReadScriptSpecsFor(path, rec.Resources.Request(), jobrequest.Subjects{})
 }
 
 // submitStep hands one rebuild to the scheduler and reserves where it will land.

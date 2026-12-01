@@ -68,7 +68,7 @@ func readHeaderScript(t *testing.T, text string) (*ScriptSpecs, error) {
 	if err := os.WriteFile(path, []byte(text), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	return ReadScriptSpecsFromPath(path)
+	return readScriptSpecs(path, runHeaders(t, text, nil))
 }
 
 // The resources come from the current scheduler's directives when one sets a resource, else the
@@ -114,11 +114,6 @@ func TestHeaderScriptSpecs(t *testing.T) {
 	}
 	if c.JobName != "align" || c.Stdout != "out.log" || c.Stderr != "err.log" || c.Account != "lab" {
 		t.Errorf("control = %+v", c)
-	}
-
-	_, err = readHeaderScript(t, "#NCPU: many\n")
-	if !errors.Is(err, ErrInvalidHeader) || !strings.Contains(err.Error(), "#NCPU on line 1") {
-		t.Errorf("a bad value: %v", err)
 	}
 }
 
@@ -205,15 +200,6 @@ func TestJobControlNamedTwiceIsRefused(t *testing.T) {
 	}
 }
 
-// A malformed job control header is an error even beside directives that set resources.
-func TestBadJobControlHeaderIsRefusedBesideDirectives(t *testing.T) {
-	withHost(t, "sbatch")
-	_, err := readHeaderScript(t, "#!/bin/bash\n#SBATCH --cpus-per-task=2\n#NAME: not a name!\n")
-	if !errors.Is(err, ErrInvalidHeader) || !strings.Contains(err.Error(), "#NAME on line 3") {
-		t.Fatalf("err = %v, want #NAME on line 3 refused", err)
-	}
-}
-
 // Directives whose resources do not parse stay unparsed, with or without headers.
 func TestUnparsedDirectivesStayUnparsedWithHeaders(t *testing.T) {
 	withHost(t, "sbatch")
@@ -288,5 +274,19 @@ func TestConditionalHeaderBesideNativeResourcesIsRefused(t *testing.T) {
 	if !errors.Is(err, ErrInvalidHeader) || !strings.Contains(err.Error(), "#MEM on line 3") ||
 		!strings.Contains(err.Error(), "move the resources into the headers") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// A native directive is found in the header block only, so a heredoc's #SBATCH is not one.
+func TestHasNativeDirectives(t *testing.T) {
+	for text, want := range map[string]bool{
+		"#!/bin/bash\n#SBATCH --mem=8G\necho\n":                        true,
+		"#!/bin/bash\r\n#BSUB -n 4\r\necho\r\n":                        true,
+		"#!/bin/bash\n#NCPU: 4\necho\n":                                false,
+		"#!/bin/bash\ncat > job.sh <<'EOF'\n#PBS -l walltime=1\nEOF\n": false,
+	} {
+		if got := HasNativeDirectives([]byte(text)); got != want {
+			t.Errorf("%q: %v, want %v", text, got, want)
+		}
 	}
 }

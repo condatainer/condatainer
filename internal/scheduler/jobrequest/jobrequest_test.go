@@ -197,3 +197,20 @@ func TestPartsRefuseABadCondition(t *testing.T) {
 		})
 	}
 }
+
+// A recipe's resources read one line each, refuse a condition, and become the request the scheduler takes.
+func TestResourcesReadOneLineEach(t *testing.T) {
+	var h struct{ Resources }
+	if err := notation.DecodeHeader([]byte("#NCPU: 4\n#MEM: 8G\n"), &h); err != nil {
+		t.Fatal(err)
+	}
+	c, err := h.Request().Resources.Choose(Subjects{})
+	if err != nil || c.Ncpu != 4 || c.Mem != 8192 || c.Time != 0 || c.Lines["#MEM"] != 2 || !h.Set() {
+		t.Errorf("chosen = %+v, %v", c, err)
+	}
+	for _, text := range []string{"#MEM: 8G slot.genome=x\n", "#MEM: 8G\n#MEM: 9G\n"} {
+		if err := notation.DecodeHeader([]byte(text), &h); err == nil {
+			t.Errorf("%q was read", text)
+		}
+	}
+}

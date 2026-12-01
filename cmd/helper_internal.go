@@ -17,7 +17,7 @@ var helperJobCmd = &cobra.Command{
 func init() {
 	// A helper job script written by one build can run against a newer binary, so these
 	// commands ignore flags they do not know.
-	for _, c := range []*cobra.Command{serverReadyCmd, serverMessageCmd, serverDoneCmd, serverStartedCmd, pickPortCmd, helperHoldCmd, helperStateDirCmd} {
+	for _, c := range []*cobra.Command{serverReadyCmd, serverMessageCmd, serverDoneCmd, serverStartedCmd, pickPortCmd, helperHoldCmd, helperStateDirCmd, helperConfigSetCmd} {
 		c.FParseErrWhitelist.UnknownFlags = true
 		helperJobCmd.AddCommand(c)
 	}

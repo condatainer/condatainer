@@ -21,12 +21,15 @@ Runs the lifecycle of a helper service job: resolve params, check overlays, subm
 
 ## Saved config
 
-- A slot's choice is saved as `slot.NAME`, so it cannot meet a parameter of the same name.
+- A key is a run setting (`cpu`, `mem`, `time`, `gpu`, `account`, `partition`), `slot.NAME` or `param.NAME`, as the flags are `--cpu`, `--slot` and `--param`.
+  - The prefixes keep a slot, a parameter and a run setting apart, so `#PARAM: cpu` never meets the saved `cpu`.
+  - A key is kept and matched in its exact case, as every name is. Any other key, or a slot or parameter the helper does not declare, is refused, so a mistyped key is never saved.
+  - A parameter's value is checked against its `values=`.
 - It stands below `--slot`, the form and a reused run, since those are choices made for this run.
 - When it is saved, a closed `choices=` takes a choice as written, by its full or short name.
   - A partial name is refused there: what it resolves to depends on what is installed when the helper runs.
 - When the helper runs, it is checked as a `--slot` value is. One the slot no longer takes is refused, not dropped, since the user saved it on purpose.
-- Keys are lower case and slot names keep their case, so two slots differing only in case share one key.
+- A helper job saves a default with `condatainer _helper config-set`, since the public `helper` commands refuse to run inside a job. A value saved on a first run, such as a computed tunnel name, is passed in on the next.
 
 ## Source index
 

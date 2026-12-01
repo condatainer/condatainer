@@ -119,7 +119,10 @@ func TestParseRefuses(t *testing.T) {
 		"#PARAM: auth sort=up desc=x":                             "sort= is the order of values=",
 		"#PARAM: auth default=a optional=true desc=x":             "cannot have a default=",
 		"#PARAM: auth default=c values=a,b desc=x":                "default=c is not one of values=",
-		"#PARAM: auth export=AUTH desc=x":                         "#PARAM on line 1",
+		"#PARAM: auth export=1AUTH desc=x":                        "export=1AUTH is not a variable name",
+		"#PARAM: auth export=CNT_AUTH desc=x":                     "CNT_AUTH is reserved for CondaTainer",
+		"#PARAM: a export=X desc=x\n#PARAM: b export=X desc=y":    "$X is exported by line 1 too",
+		"#PARAM: X desc=x\n#PARAM: b export=X desc=y":             "$X is exported by line 1 too",
 		"#PARAM: auth desc=x\n#PARAM: auth desc=y":                "auth is declared on line 1 too",
 		"#PARAM: CNT_PORT desc=x":                                 "CNT_PORT is reserved for CondaTainer",
 		"#PARAM: NCPU desc=x":                                     "NCPU is reserved for CondaTainer",
@@ -147,6 +150,17 @@ func TestParseSkipsAnUnknownHeader(t *testing.T) {
 	}
 	if h.Desc != "x" || !h.Singleton {
 		t.Errorf("header = %+v, want the headers around the unknown ones read", h)
+	}
+}
+
+// export= names the variable the script reads, so the name the user types can differ from it.
+func TestParamExport(t *testing.T) {
+	h, err := Parse("h", []byte("#PARAM: password optional=true export=PASSWORD desc=x\n#PARAM: auth desc=x\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.Params[0].Name != "password" || h.Params[0].Variable() != "PASSWORD" || h.Params[1].Variable() != "auth" {
+		t.Errorf("params = %+v, want password exported as PASSWORD and auth as auth", h.Params)
 	}
 }
 

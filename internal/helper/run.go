@@ -9,9 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -443,9 +445,9 @@ func buildHelperCommandBody(id, name, cwd, stateDir string, walltime time.Durati
 	}
 	fmt.Fprintln(&sb, `mkdir -p "$CNT_HELPER_TMPDIR"`)
 
-	// #PARAM: values resolved from flags + prompts
-	for k, v := range params {
-		fmt.Fprintf(&sb, "export %s=%s\n", k, shellQuote(v))
+	// #PARAM: values, by the variable each exports, in a fixed order.
+	for _, k := range slices.Sorted(maps.Keys(params)) {
+		fmt.Fprintf(&sb, "export %s=%s\n", k, shellQuote(params[k]))
 	}
 
 	// State dir is pre-created on the login node; redirect all output there.

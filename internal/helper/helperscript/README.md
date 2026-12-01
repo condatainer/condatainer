@@ -14,8 +14,10 @@ Reads the header block of a helper script.
 
 ## Parameters
 
-- A parameter's name is the variable the script reads, as written. With no `export=` and no change of case, the name alone says what the script reads, and no two parameters meet as one variable.
-- Its variable is refused when the helper's job already holds it. The owners are named by what can be listed completely: `CNT_*`, the resource variables in `scheduler/jobenv`, the scheduler prefixes, and `apptainer.EnvPrefixes`.
+- A parameter's name is what the user types and what config and history keep, in its exact case. cnt writes it in lower case.
+- `export=` names the variable the script reads, so the name need not be one: `#PARAM: password export=PASSWORD`. Without it, the variable is the name as written.
+- Two parameters exporting one variable are refused, so one variable always has one source.
+- The variable is refused when the helper's job already holds it. The owners are named by what can be listed completely: `CNT_*`, the resource variables in `scheduler/jobenv`, the scheduler prefixes, and `apptainer.EnvPrefixes`.
   - A single name a scheduler or the system sets, such as `NCPUS` or `PATH`, is not refused. No list of them is complete.
 - `values=` is closed. A parameter is fixed choices or free text, and no helper needs both.
 - `desc=` is required, since the form and `helper run --help` show it as the label.

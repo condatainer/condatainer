@@ -248,7 +248,7 @@ func PromptSettings(ctx context.Context,
 		if _, ok := result[p.Name]; ok {
 			continue
 		}
-		if v, ok := saved[strings.ToLower(p.Name)]; ok && v != "" {
+		if v, ok := saved[helper.ParamConfigKey(p.Name)]; ok && v != "" {
 			result[p.Name] = v
 		} else if v, ok := opts.Params[p.Name]; ok {
 			result[p.Name] = v

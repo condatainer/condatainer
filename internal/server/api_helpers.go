@@ -435,7 +435,7 @@ func helperConfigReplyOf(cfg map[string]string) helperConfigReply {
 // handleHelperConfig serves GET/POST /api/helpers/{name}/config.
 //   - GET returns the saved per-helper key=value config, as helperConfigReply.
 //   - POST accepts a JSON object of updates; empty string value deletes the key. A mem or time is stored with its unit, and one that does not parse is a 400.
-//   - A slot.NAME choice the helper does not take is a 400.
+//   - A key that is not a run setting, slot.NAME or param.NAME the helper declares, or a value it does not take, is a 400.
 func (s *srv) handleHelperConfig(w http.ResponseWriter, r *http.Request, name string) {
 	switch r.Method {
 	case http.MethodGet:
@@ -454,18 +454,16 @@ func (s *srv) handleHelperConfig(w http.ResponseWriter, r *http.Request, name st
 		if cfg == nil {
 			cfg = map[string]string{}
 		}
-		var slots []mount.Decl
+		var h helperscript.Header
 		if scriptPath, err := config.FindHelperScript(name); err == nil {
-			h, _ := helperscript.Read(scriptPath)
-			slots = h.Slots
+			h, _ = helperscript.Read(scriptPath)
 		}
-		for k, v := range updates {
-			lk := strings.ToLower(k)
+		for lk, v := range updates {
 			if v == "" {
 				delete(cfg, lk)
 				continue
 			}
-			if err := helper.CheckSlotConfig(slots, lk, v); err != nil {
+			if err := helper.CheckConfigKey(h, lk, v); err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
 			}
@@ -607,7 +605,7 @@ func (s *srv) handleHelperStart(w http.ResponseWriter, r *http.Request, name str
 		h, _ := helperscript.Read(scriptPath)
 		slots = helper.WithSavedSlots(h.Slots, saved, slots)
 		for _, p := range h.Params {
-			if v, ok := saved[strings.ToLower(p.Name)]; ok && v != "" {
+			if v, ok := saved[helper.ParamConfigKey(p.Name)]; ok && v != "" {
 				if _, exists := params[p.Name]; !exists {
 					params[p.Name] = v
 				}

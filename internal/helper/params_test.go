@@ -132,3 +132,12 @@ func TestPrintPackages(t *testing.T) {
 		}
 	}
 }
+
+// A job exports each value under the variable the parameter names.
+func TestExportedParams(t *testing.T) {
+	declared := []helperscript.Param{{Name: "password", Export: "PASSWORD"}, {Name: "auth"}, {Name: "unset"}}
+	got := exportedParams(declared, map[string]string{"password": "pw", "auth": "github"})
+	if !maps.Equal(got, map[string]string{"PASSWORD": "pw", "auth": "github"}) {
+		t.Errorf("exportedParams = %v", got)
+	}
+}

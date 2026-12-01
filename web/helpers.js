@@ -512,7 +512,7 @@ function openHelperConfigModal() {
     html += '<div class="f-divider" style="grid-column:1/-1;margin:10px 0 2px">Slots</div>';
   }
   _helperSlots.forEach(s => {
-    const key   = 'slot.' + s.name.toLowerCase();
+    const key   = 'slot.' + s.name;
     const saved = _helperSavedConfig[key] || '';
     const ph    = s.default || (s.optional ? '(none)' : '');
     html += '<span class="param-name">' + escHtml(s.name) + '</span>' +
@@ -532,7 +532,7 @@ function openHelperConfigModal() {
   }
 
   paramComputed.forEach(({ p, opts }) => {
-    const saved = _helperSavedConfig[p.name.toLowerCase()] || '';
+    const saved = _helperSavedConfig['param.' + p.name] || '';
     const ph    = _paramPlaceholder(p);
     html += '<span class="param-name">' + escHtml(p.name) + '</span>' +
       '<div class="param-cell">' +
@@ -559,7 +559,7 @@ function openHelperConfigModal() {
     refresh();
     ['input', 'change'].forEach(ev => gid('hcfg-partition').addEventListener(ev, refresh));
   }
-  _helperSlots.forEach(s => initCombobox('hcfg-slot.' + s.name.toLowerCase(), s.options || [], !s.strict, null));
+  _helperSlots.forEach(s => initCombobox('hcfg-slot.' + s.name, s.options || [], !s.strict, null));
   paramComputed.forEach(({ p, opts, isOpen }) => {
     if (opts.length) initCombobox('hcfg-' + p.name, opts, isOpen, null);
   });
@@ -575,14 +575,14 @@ async function saveHelperConfigModal() {
     if (el) data[k] = el.value.trim();
   });
   _helperSlots.forEach(s => {
-    const key = 'slot.' + s.name.toLowerCase();
+    const key = 'slot.' + s.name;
     const el  = gid('hcfg-' + key);
     if (el) data[key] = (el.dataset.value !== undefined ? el.dataset.value : el.value).trim();
   });
   (selectedHelper.params || []).forEach(p => {
     const el = gid('hcfg-' + p.name);
     if (!el) return;
-    data[p.name.toLowerCase()] = (el.dataset.value !== undefined ? el.dataset.value : el.value).trim();
+    data['param.' + p.name] = (el.dataset.value !== undefined ? el.dataset.value : el.value).trim();
   });
   try {
     const r = await fetch('api/helpers/' + encodeURIComponent(selectedHelper.name) + '/config', {
@@ -1009,7 +1009,7 @@ function _applyParamPlaceholders() {
   (selectedHelper?.params || []).forEach(p => {
     const el = gid('hparam-' + p.name);
     if (!el) return;
-    const saved = _helperSavedConfig[p.name.toLowerCase()] || '';
+    const saved = _helperSavedConfig['param.' + p.name] || '';
     el.placeholder = saved || _paramPlaceholder(p);
     if (!p.optional && !p.default && !saved) el.dataset.required = '1';
     else {
@@ -1078,7 +1078,7 @@ function _applySlotPlaceholders() {
   _helperSlots.forEach(s => {
     const el = gid('hslot-' + s.name);
     if (!el) return;
-    const saved = _helperSavedConfig['slot.' + s.name.toLowerCase()] || '';
+    const saved = _helperSavedConfig['slot.' + s.name] || '';
     el.placeholder = saved || s.default || (s.optional ? '(none)' : 'required');
     if (!saved && !s.default && !s.optional) el.dataset.required = '1';
     else delete el.dataset.required;

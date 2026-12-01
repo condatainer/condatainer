@@ -91,6 +91,17 @@ func givenParams(declared []helperscript.Param, given map[string]string) map[str
 	return out
 }
 
+// exportedParams keys each parameter's value by the variable the script reads it as.
+func exportedParams(declared []helperscript.Param, values map[string]string) map[string]string {
+	out := make(map[string]string, len(values))
+	for _, p := range declared {
+		if v, ok := values[p.Name]; ok {
+			out[p.Variable()] = v
+		}
+	}
+	return out
+}
+
 // RunFlagRoutes says, for every flag `helper run` accepts, where it takes effect.
 //   - RouteExec: buildCondatainerCmd writes it into the `condatainer exec` line the job runs.
 //   - RouteJob: it sets the job's resources or scheduler options, not the exec line.

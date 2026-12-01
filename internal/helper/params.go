@@ -176,6 +176,9 @@ func printSlots(w io.Writer, slots []mount.Decl, width int) {
 		default:
 			fmt.Fprintf(w, "  %-12s required\n", "")
 		}
+		if d.Ranged() {
+			fmt.Fprintf(w, "  %-12s range: %s\n", "", d.Range())
+		}
 		if len(d.Choices) > 0 {
 			label := "choices: "
 			if d.Open {
@@ -274,7 +277,8 @@ func FormatChoices(choices []string, width, indent int) string {
 		}
 		switch {
 		case col > 0 && col+1+n > width:
-			sb.WriteString("\n" + strings.Repeat(" ", indent))
+			sb.WriteString("\n")
+			sb.WriteString(strings.Repeat(" ", indent))
 			col = 0
 		case col > 0:
 			sb.WriteString(" ")

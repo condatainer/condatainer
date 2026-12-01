@@ -40,7 +40,7 @@ func ResolveSlots(ctx context.Context, cwd string, decls []mount.Decl, values []
 	for _, b := range bindings {
 		if b.Bound() {
 			bound = append(bound, b)
-			requests = append(requests, b.Requested)
+			requests = append(requests, b.Request())
 		}
 	}
 	if len(bound) == 0 {
@@ -53,10 +53,10 @@ func ResolveSlots(ctx context.Context, cwd string, decls []mount.Decl, values []
 	var buildNames []string
 	for i, b := range bound {
 		if !b.Optional {
-			toBuild, buildNames = append(toBuild, i), append(buildNames, b.Requested)
+			toBuild, buildNames = append(toBuild, i), append(buildNames, b.Request())
 			continue
 		}
-		found, err := ResolveOptionalOverlays(ctx, cwd, []string{b.Requested}, noProject)
+		found, err := ResolveOptionalOverlays(ctx, cwd, []string{b.Request()}, noProject)
 		if err != nil {
 			return nil, err
 		}

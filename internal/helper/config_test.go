@@ -35,6 +35,13 @@ func TestCheckSlotConfig(t *testing.T) {
 			t.Errorf("CheckSlotConfig(%q, %q) = %v", c[0], c[1], err)
 		}
 	}
+	ranged := slotDecls(t, "#SLOT: star min=2.5 bin=STAR desc=star\n")
+	if err := CheckSlotConfig(ranged, "slot.star", "star/2.7.11b"); err != nil {
+		t.Errorf("a release in range: %v", err)
+	}
+	if err := CheckSlotConfig(ranged, "slot.star", "star/2.4"); err == nil {
+		t.Errorf("a release outside the range was saved")
+	}
 	for _, c := range [][2]string{{"slot.r", "r/4.2"}, {"slot.genome", "g"}} {
 		if err := CheckSlotConfig(decls, c[0], c[1]); err == nil {
 			t.Errorf("CheckSlotConfig(%q, %q) is not an error", c[0], c[1])

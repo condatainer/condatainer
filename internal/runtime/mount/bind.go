@@ -6,6 +6,8 @@ import (
 	"maps"
 	"slices"
 	"strings"
+
+	"github.com/condatainer/condatainer/internal/module"
 )
 
 // Source says where a binding came from.
@@ -46,6 +48,24 @@ func (e *UnboundError) Error() string {
 
 func (e *UnboundError) Is(target error) bool { return target == ErrUnbound }
 
+// Request is what resolves the binding, in the #DEP: grammar: the overlay, with the slot's range when the value is not one of its choices.
+//   - A bound outside the value's version family is left out. CheckValue has shown the whole family is on its side, and a #DEP: refuses such a bound.
+func (b Binding) Request() string {
+	if !b.Ranged() || module.IsPathDep(b.Requested) || len(b.Choices) > 0 && b.Takes(b.Requested) {
+		return b.Requested
+	}
+	dep, err := module.ParseDep(b.Requested)
+	if err != nil {
+		return b.Requested
+	}
+	for _, bound := range []struct{ from, to *string }{{&b.Min, &dep.Min}, {&b.Max, &dep.Max}} {
+		if *bound.from != "" && (dep.Version == "" || (module.Dep{Version: dep.Version}).Satisfies(*bound.from)) {
+			*bound.to = *bound.from
+		}
+	}
+	return dep.String()
+}
+
 // Refusal is the error for a value the slot does not take.
 func (b Binding) Refusal() error {
 	return fmt.Errorf("slot %q cannot be bound to %s; it takes %s",
@@ -60,6 +80,7 @@ func (b Binding) Refusal() error {
 //   - An unbound slot takes its default. With none it stays unbound when optional, and is returned with no overlay. Otherwise it is reported in an *UnboundError.
 //   - A short name from choices= stands for its overlay.
 //   - A slot whose choices are closed takes a choice by its full name or its short name. Any other value completes against the choices, as Complete does, and one that completes to none is refused.
+//   - A slot with min= or max= refuses a file, and a value whose own version lies outside the range.
 //   - pinned reports whether a project pins an overlay. It is nil outside a project.
 //   - The bindings are returned in the order the slots are declared. With an *UnboundError they hold every slot that did bind.
 func Bind(decls []Decl, values []string, pinned func(overlay string) bool) ([]Binding, error) {
@@ -109,6 +130,9 @@ func Bind(decls []Decl, values []string, pinned func(overlay string) bool) ([]Bi
 				overlay = full
 			}
 			b.Requested, b.Source = overlay, FromFlag
+			if err := d.CheckValue(overlay); err != nil && !(len(d.Choices) > 0 && d.Takes(overlay)) {
+				return nil, err
+			}
 			if !d.Open && !d.Takes(overlay) {
 				choice, found := d.Complete(overlay, pinned)
 				if !found {

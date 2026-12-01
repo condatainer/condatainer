@@ -23,10 +23,14 @@ type Resolved struct {
 //   - bin= is checked against the PATH folders of the overlay: <prefix>/bin and the PATH entries its #ENV: adds. A command is found when the name is a file or a symlink there.
 //   - Only a .sqf is listed for bin=. A slot that needs a command does not bind any other kind of overlay.
 //   - A missing variable or command is an error that names the slot and the overlay.
+//   - A slot with min= or max= refuses an overlay outside its range.
 func Check(r Resolved) (string, error) {
 	rt, err := meta.ReadRuntime(r.Path)
 	if err != nil {
 		return "", fmt.Errorf("slot %q: %s: %w", r.Name, r.Path, err)
+	}
+	if !r.InRange(rt.Name) {
+		return rt.Name, fmt.Errorf("slot %q: %s is outside %s", r.Name, rt.Name, r.Range())
 	}
 	exports := map[string]bool{}
 	for _, e := range rt.Env {
@@ -120,13 +124,14 @@ func Provides(d Decl, path string) bool {
 // Options lists the overlays that can fill the slot, sorted.
 //   - A slot whose choices are not open lists exactly its choices.
 //   - Otherwise the choices come first, then every installed overlay that has what the slot needs.
-//   - installed maps an overlay name to its files, as the scan of installed overlays returns it. A slot with no env= and no bin= lists nothing but its choices, since any overlay would fit.
+//   - installed maps an overlay name to its files, as the scan of installed overlays returns it. A slot with no env=, no bin= and no range lists nothing but its choices, since any overlay would fit.
+//   - A slot with min= or max= lists only the installed releases in its range.
 func Options(d Decl, installed map[string][]string) []string {
 	if !d.Open && len(d.Choices) > 0 {
 		return append([]string(nil), d.Choices...)
 	}
 	out := append([]string(nil), d.Choices...)
-	if len(d.Env) == 0 && len(d.Bin) == 0 {
+	if len(d.Env) == 0 && len(d.Bin) == 0 && !d.Ranged() {
 		return out
 	}
 	names := make([]string, 0, len(installed))
@@ -135,7 +140,7 @@ func Options(d Decl, installed map[string][]string) []string {
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		if Covers(out, name) || len(installed[name]) == 0 {
+		if Covers(out, name) || len(installed[name]) == 0 || !d.InRange(name) {
 			continue
 		}
 		if Provides(d, installed[name][0]) {

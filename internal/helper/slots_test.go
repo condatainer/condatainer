@@ -98,7 +98,8 @@ func TestResolveSlotsLeavesAnOptionalSlotUnbound(t *testing.T) {
 
 func TestPrintSlotsListsDefaultsChoicesAndNeeds(t *testing.T) {
 	decls := slotDecls(t, "#SLOT: genome default=a/g choices=a/g,b/g env=GENOME_FASTA desc=genome\n"+
-		"#SLOT: index desc=index\n#SLOT: extra optional=true bin=tool desc=extra\n#SLOT: ann default=a/x choices=a/x,* desc=ann\n")
+		"#SLOT: index desc=index\n#SLOT: extra optional=true bin=tool desc=extra\n#SLOT: ann default=a/x choices=a/x,* desc=ann\n"+
+		"#SLOT: star min=2.5 bin=STAR desc=star\n")
 
 	var out strings.Builder
 	printSlots(&out, decls, 80)
@@ -113,6 +114,7 @@ func TestPrintSlotsListsDefaultsChoicesAndNeeds(t *testing.T) {
 		"extra        extra\n               optional",
 		"needs: tool on PATH",
 		"suggested: a/x",
+		"star         star\n               required\n               range: min=2.5",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("slots help lacks %q:\n%s", want, got)

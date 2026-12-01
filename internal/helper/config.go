@@ -80,7 +80,7 @@ func SlotConfigKey(name string) string { return "slot." + strings.ToLower(name) 
 // CheckSlotConfig refuses a saved slot choice the helper does not take.
 //   - A key that is not slot.NAME returns nil.
 //   - The slot must be declared.
-//   - A closed choices= takes a choice by its full or short name. An open one takes any value.
+//   - A closed choices= takes a choice by its full or short name. An open one, or a slot with none, takes any value its range admits.
 func CheckSlotConfig(decls []mount.Decl, key, value string) error {
 	name, ok := strings.CutPrefix(strings.ToLower(key), "slot.")
 	if !ok {
@@ -90,8 +90,11 @@ func CheckSlotConfig(decls []mount.Decl, key, value string) error {
 		if strings.ToLower(d.Name) != name {
 			continue
 		}
-		if _, short := d.Aliases[value]; d.Open || short || d.Takes(value) {
+		if _, short := d.Aliases[value]; short || len(d.Choices) > 0 && d.Takes(value) {
 			return nil
+		}
+		if d.Open || len(d.Choices) == 0 {
+			return d.CheckValue(value)
 		}
 		return mount.Binding{Decl: d, Requested: value}.Refusal()
 	}

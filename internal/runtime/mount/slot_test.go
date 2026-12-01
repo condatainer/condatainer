@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/notation"
 )
 
@@ -270,7 +271,7 @@ func TestOptionalIsForHelpersOnly(t *testing.T) {
 	text := "#!/bin/bash\n#SLOT: extra optional=true desc=extra\n"
 	_, err := parse(t, text)
 	if err == nil || !strings.Contains(err.Error(), "unknown option optional=") ||
-		!strings.Contains(err.Error(), "valid options are bin=, choices=, default=, desc=, env=, group=, sort=") {
+		!strings.Contains(err.Error(), "valid options are bin=, choices=, default=, desc=, env=, group=, max=, min=, sort=") {
 		t.Fatalf("a script: err = %v, want optional refused as an unknown option", err)
 	}
 	decls, err := parseHelper(t, text)
@@ -370,6 +371,87 @@ func TestListedNamesTheDefaultThenEachChoice(t *testing.T) {
 	} {
 		if got := tc.decl.Listed(); !slices.Equal(got, tc.want) {
 			t.Errorf("%+v: Listed() = %v, want %v", tc.decl, got, tc.want)
+		}
+	}
+}
+
+// min= and max= bound the release a slot takes: the default and every choice must be releases in range.
+func TestASlotRange(t *testing.T) {
+	decls, err := parse(t, "#!/bin/bash\n#SLOT: star default=star/2.7.11b min=2.5 bin=STAR\n#SLOT: r choices=r/4.5.1,r/4.4.3,* max=4.5\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	star, r := decls[0], decls[1]
+	if star.Range() != "min=2.5" || r.Range() != "max=4.5" {
+		t.Errorf("ranges = %q, %q", star.Range(), r.Range())
+	}
+	for overlay, want := range map[string]bool{"star/2.7.11b": true, "star/2.5.0": true, "star/2.4.2": false, "grch38/genome/gencode": false, "a.sqf": false} {
+		if got := star.InRange(overlay); got != want {
+			t.Errorf("InRange(%s) = %v, want %v", overlay, got, want)
+		}
+	}
+
+	for name, text := range map[string]string{
+		"a default outside":     "#SLOT: star default=star/2.4.2 min=2.5\n",
+		"a choice outside":      "#SLOT: r choices=r/4.6.1,r/4.5.1 max=4.5\n",
+		"a data choice":         "#SLOT: g choices=grch38/genome/gencode min=1\n",
+		"a floor above ceiling": "#SLOT: star min=3 max=2\n",
+	} {
+		if _, err := parse(t, "#!/bin/bash\n"+text); err == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+
+	// A value outside the range, or a file, is refused when bound. One outside the list carries the range to resolve.
+	if _, err := Bind(decls, []string{"star=star/2.4"}, nil); err == nil || !strings.Contains(err.Error(), "star/2.4 is outside min=2.5") {
+		t.Errorf("star=star/2.4: err = %v", err)
+	}
+	if _, err := Bind(decls, []string{"star=star.sqf"}, nil); err == nil || !strings.Contains(err.Error(), "is a file") {
+		t.Errorf("star=star.sqf: err = %v", err)
+	}
+	bound, err := Bind(decls, []string{"star=star/2.7", "r=r/4.4.3"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Every 2.7.x is above 2.5, so the floor is left out, as a #DEP: refuses a bound outside the family.
+	if got := bound[0].Request(); got != "star/2.7" {
+		t.Errorf("star=star/2.7: Request = %q", got)
+	}
+	if bound, err := Bind(decls, []string{"star=star", "r=r/4.4.3"}, nil); err != nil || bound[0].Request() != "star min=2.5" {
+		t.Errorf("star=star: Request = %q, %v", bound[0].Request(), err)
+	}
+	if bound, err := Bind(decls, []string{"star=star/2", "r=r/4.4.3"}, nil); err != nil || bound[0].Request() != "star/2 min=2.5" {
+		t.Errorf("star=star/2: Request = %q, %v", bound[0].Request(), err)
+	}
+	// Every request is a #DEP: declaration whose range admits some version.
+	for _, value := range []string{"star", "star/2", "star/2.7", "star/2.5", "star/2.7.11b"} {
+		bound, err := Bind(decls, []string{"star=" + value, "r=r/4.4.3"}, nil)
+		if err != nil {
+			t.Fatalf("star=%s: %v", value, err)
+		}
+		dep, err := module.ParseDep(bound[0].Request())
+		if err == nil {
+			err = dep.CheckRange()
+		}
+		if err != nil {
+			t.Errorf("star=%s: Request %q: %v", value, bound[0].Request(), err)
+		}
+	}
+	if got := bound[1].Request(); got != "r/4.4.3" {
+		t.Errorf("a listed choice carries no range: Request = %q", got)
+	}
+}
+
+// A value fits a range when some version of its family does.
+func TestCheckValueFamily(t *testing.T) {
+	decls, err := parse(t, "#!/bin/bash\n#SLOT: star min=2.5 max=2.7\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for value, ok := range map[string]bool{"star": true, "star/2": true, "star/2.7": true, "star/2.7.11b": true, "star/2.5": true,
+		"star/2.4": false, "star/2.8": false, "star/3": false, "star/1": false} {
+		if err := decls[0].CheckValue(value); (err == nil) != ok {
+			t.Errorf("CheckValue(%s) = %v, want ok %v", value, err, ok)
 		}
 	}
 }

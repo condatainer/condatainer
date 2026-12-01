@@ -34,6 +34,11 @@ Reads what a script mounts: its `#DEP:` lines, its `#SLOT:` headers and its `#BI
   - A bare or partial name completes only to a version that starts with a digit, so a data overlay such as `grch38/genome/gencode` is written in full.
   - A value no choice answers is refused, naming the choices, and nothing is built.
   - Reusing a past run's slots is exact. A recorded overlay that is no longer one of the choices is dropped.
+- `min=` and `max=` bound the release a slot takes, as on `#DEP:`, for a tool slot whose versions are not all listed.
+  - The default and every choice must be releases in range, checked when the script is read. A data overlay or a file has no release version, so a ranged slot cannot list one.
+  - A value outside the list fits when some version of its family is in range: `star/2.7` fits `min=2.5`, `star/2.4` does not.
+  - It resolves as a `#DEP:` with the range. A bound outside the value's family is left out, since a `#DEP:` refuses one and the whole family is already on its side.
+  - The overlay it resolves to is checked against the range again, so a pin or a stale install outside it is refused.
 - A slot follows its script in a project too. The lock pins the default and the choices, and a slot with an open list bound to another overlay mounts it unpinned, with a note.
 - `group=` binds slots that must change together, such as a genome and its index, with one `--slot GROUP=SHORT_NAME`.
   - It exists because pairing a genome with an index of another species is silent and wrong. One value cannot make that mistake.

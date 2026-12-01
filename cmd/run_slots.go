@@ -115,7 +115,7 @@ func planSlots(ctx context.Context, header runscript.Header, values []string, in
 	for _, b := range bindings {
 		if b.Bound() {
 			bound = append(bound, b)
-			requests = append(requests, b.Requested)
+			requests = append(requests, b.Request())
 		}
 	}
 	plan := &slotPlan{Bindings: bindings}

@@ -34,6 +34,8 @@ type Decl struct {
 	Env []string
 	// Bin lists the commands the bound overlay must put on PATH.
 	Bin []string
+	// Min and Max are min= and max=, the range the bound release must be in. Empty when the slot has none.
+	Min, Max string
 	// Optional lets the slot stay unbound.
 	Optional bool
 	// Desc is desc=, what the slot is for.
@@ -56,28 +58,32 @@ func (d Decl) Listed() []string {
 
 // RunLine is a run script's #SLOT: line.
 type RunLine struct {
-	Name    string        `part:",value"`
-	Default string        `part:"default"`
-	Choices *Choices      `part:"choices"`
-	Env     []string      `part:"env"`
-	Bin     []string      `part:"bin"`
-	Group   string        `part:"group"`
-	Desc    string        `part:"desc"`
-	Sort    notation.Sort `part:"sort"` // the order choices= keeps, which lint and the updater read
-	Line    int           `part:",line"`
+	Name    string         `part:",value"`
+	Default string         `part:"default"`
+	Choices *Choices       `part:"choices"`
+	Env     []string       `part:"env"`
+	Bin     []string       `part:"bin"`
+	Min     module.Version `part:"min"`
+	Max     module.Version `part:"max"`
+	Group   string         `part:"group"`
+	Desc    string         `part:"desc"`
+	Sort    notation.Sort  `part:"sort"` // the order choices= keeps, which lint and the updater read
+	Line    int            `part:",line"`
 }
 
 // HelperLine is a helper's #SLOT: line. It takes optional= where a run slot takes group=, and its desc= is required.
 type HelperLine struct {
-	Name     string        `part:",value"`
-	Default  string        `part:"default"`
-	Choices  *Choices      `part:"choices"`
-	Env      []string      `part:"env"`
-	Bin      []string      `part:"bin"`
-	Optional bool          `part:"optional"`
-	Desc     string        `part:"desc"`
-	Sort     notation.Sort `part:"sort"`
-	Line     int           `part:",line"`
+	Name     string         `part:",value"`
+	Default  string         `part:"default"`
+	Choices  *Choices       `part:"choices"`
+	Env      []string       `part:"env"`
+	Bin      []string       `part:"bin"`
+	Min      module.Version `part:"min"`
+	Max      module.Version `part:"max"`
+	Optional bool           `part:"optional"`
+	Desc     string         `part:"desc"`
+	Sort     notation.Sort  `part:"sort"`
+	Line     int            `part:",line"`
 }
 
 // Choices is the choices= of a slot: a list of overlays, each written in full or as short=overlay, and a trailing * that leaves the slot open.
@@ -143,7 +149,7 @@ func Run(lines []RunLine) ([]Decl, error) {
 }
 
 func (l RunLine) decl() (Decl, error) {
-	d, err := newDecl(l.Name, l.Default, l.Choices, l.Env, l.Bin, l.Desc, l.Line)
+	d, err := newDecl(l.Name, l.Default, l.Choices, l.Env, l.Bin, string(l.Min), string(l.Max), l.Desc, l.Line)
 	if err != nil || l.Group == "" {
 		return d, err
 	}
@@ -174,7 +180,7 @@ func Helper(lines []HelperLine) ([]Decl, error) {
 }
 
 func (l HelperLine) decl() (Decl, error) {
-	d, err := newDecl(l.Name, l.Default, l.Choices, l.Env, l.Bin, l.Desc, l.Line)
+	d, err := newDecl(l.Name, l.Default, l.Choices, l.Env, l.Bin, string(l.Min), string(l.Max), l.Desc, l.Line)
 	switch {
 	case err != nil:
 		return Decl{}, err
@@ -212,11 +218,12 @@ func invalid(line int, format string, args ...any) error {
 }
 
 // newDecl checks what both kinds of slot line share and makes the declaration.
-func newDecl(name, def string, choices *Choices, env, bin []string, desc string, line int) (Decl, error) {
+//   - With min= or max=, the default and every choice must be a release in range, so a data overlay or a file cannot be listed.
+func newDecl(name, def string, choices *Choices, env, bin []string, lo, hi, desc string, line int) (Decl, error) {
 	if !utils.IsName(name) {
 		return Decl{}, invalid(line, "%q is not a slot name: letters, digits and underscores, starting with a letter", name)
 	}
-	d := Decl{Name: name, Env: env, Bin: bin, Desc: desc, Line: line}
+	d := Decl{Name: name, Env: env, Bin: bin, Min: lo, Max: hi, Desc: desc, Line: line}
 	if choices != nil {
 		d.Choices, d.Aliases, d.Open = choices.Overlays, choices.Aliases, choices.Open
 	}
@@ -243,7 +250,75 @@ func newDecl(name, def string, choices *Choices, env, bin []string, desc string,
 			return Decl{}, invalid(line, "bin=%s is not a command name", c)
 		}
 	}
+	if d.Ranged() {
+		if err := (module.Dep{Name: name, Min: lo, Max: hi}).CheckRange(); err != nil {
+			return Decl{}, invalid(line, "%v", err)
+		}
+		for _, o := range d.Listed() {
+			if !d.InRange(o) {
+				return Decl{}, invalid(line, "%s is not a release in %s", o, d.Range())
+			}
+		}
+	}
 	return d, nil
+}
+
+// Ranged reports whether the slot has min= or max=.
+func (d Decl) Ranged() bool { return d.Min != "" || d.Max != "" }
+
+// Range is the slot's range as written: "min=2.5", "max=3" or "min=2.5 max=3". Empty when it has none.
+func (d Decl) Range() string {
+	var parts []string
+	if d.Min != "" {
+		parts = append(parts, "min="+d.Min)
+	}
+	if d.Max != "" {
+		parts = append(parts, "max="+d.Max)
+	}
+	return strings.Join(parts, " ")
+}
+
+// InRange reports whether overlay is a release the slot's range admits. A slot with no range admits any overlay.
+//   - A release has a version that starts with a digit, so a data overlay or a file is never in a range.
+func (d Decl) InRange(overlay string) bool {
+	if !d.Ranged() {
+		return true
+	}
+	if module.IsPathDep(overlay) {
+		return false
+	}
+	dep, err := module.ParseDep(overlay)
+	if err != nil || dep.Version == "" || dep.Version[0] < '0' || dep.Version[0] > '9' {
+		return false
+	}
+	return module.Dep{Name: dep.Name, Min: d.Min, Max: d.Max}.Satisfies(dep.Version)
+}
+
+// CheckValue refuses a value a ranged slot cannot take before it resolves: a file, or a name no version of whose family lies in the range.
+//   - star/2.7 fits min=2.5, since every 2.7.x is above it. star/2.4 does not. star/2 fits, since 2.5 is a 2.x.
+func (d Decl) CheckValue(value string) error {
+	if !d.Ranged() {
+		return nil
+	}
+	if module.IsPathDep(value) {
+		return fmt.Errorf("slot %q takes a release in %s, and %s is a file", d.Name, d.Range(), value)
+	}
+	dep, err := module.ParseDep(value)
+	if err != nil {
+		return fmt.Errorf("slot %q: %s: %w", d.Name, value, err)
+	}
+	family := dep.Version
+	if family == "" {
+		return nil
+	}
+	// in reports whether version is of the family fam, as a #DEP: admits it.
+	in := func(fam, version string) bool { return module.Dep{Version: fam}.Satisfies(version) }
+	below := d.Min != "" && utils.CompareVersions(family, d.Min) < 0 && !in(family, d.Min)
+	above := d.Max != "" && utils.CompareVersions(family, d.Max) > 0 && !in(d.Max, family) && !in(family, d.Max)
+	if below || above {
+		return fmt.Errorf("slot %q: %s is outside %s", d.Name, value, d.Range())
+	}
+	return nil
 }
 
 // checkAll refuses a slot name written twice and the group rules, after each line has checked.

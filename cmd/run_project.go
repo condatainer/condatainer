@@ -24,7 +24,7 @@ type projectContext struct {
 //   - The script may live anywhere: declarations resolve against the project root.
 //   - The working directory is left to the script and the scheduler.
 //   - A #DEP: with no pin resolves live, as outside a project.
-func projectRunContext(ctx context.Context, contentScript string, list bool) (*projectContext, error) {
+func projectRunContext(ctx context.Context, contentScript string, header runscript.Header, list bool) (*projectContext, error) {
 	standing, err := standingProjectHere()
 	if err != nil || standing == nil {
 		return nil, err
@@ -38,7 +38,7 @@ func projectRunContext(ctx context.Context, contentScript string, list bool) (*p
 		return nil, err
 	}
 	if outside {
-		announceUnlocked(standing.Root, script)
+		announceUnlocked(standing.Root, header)
 		return nil, nil
 	}
 	announceProject(standing.Root)
@@ -101,8 +101,8 @@ func outsideProject(root, script string) (bool, error) {
 }
 
 // announceUnlocked prints the project line for a script the lock does not cover, marked, when the script declares anything to resolve.
-func announceUnlocked(root, script string) {
-	if header, _ := runscript.Read(script); len(header.Deps) > 0 {
+func announceUnlocked(root string, header runscript.Header) {
+	if len(header.Deps) > 0 {
 		announceProjectMarked(root, "script not locked")
 	}
 }

@@ -50,7 +50,7 @@ func TestPlanSlotsMountsAndRepeatsExactNames(t *testing.T) {
 	mouse := mounttest.Image(t, dir, "grcm39/genome/gencode", []meta.EnvVar{{Key: "GENOME_FASTA", Value: "{prefix}/m.fa"}})
 	script := slotScript(t, "#SLOT: genome default=grch38/genome/gencode env=GENOME_FASTA\n")
 
-	plan, err := planSlots(context.Background(), script, nil, false)
+	plan, err := planSlots(context.Background(), readRunHeader(t, script), nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +58,7 @@ func TestPlanSlotsMountsAndRepeatsExactNames(t *testing.T) {
 		t.Errorf("paths = %v, flags = %v, want the default and its exact name", plan.Paths(), plan.Flags())
 	}
 
-	plan, err = planSlots(context.Background(), script, []string{"genome=grcm39/genome/gencode"}, false)
+	plan, err = planSlots(context.Background(), readRunHeader(t, script), []string{"genome=grcm39/genome/gencode"}, false)
 	if err != nil || !slices.Equal(plan.Paths(), []string{mouse}) || plan.Mounts[0].Binding.Source != mount.FromFlag {
 		t.Errorf("plan = %+v, err = %v, want the flag to win over the default", plan, err)
 	}
@@ -69,19 +69,19 @@ func TestPlanSlotsRefuses(t *testing.T) {
 	mounttest.Image(t, dir, "grch38/genome/gencode", []meta.EnvVar{{Key: "GENOME_FASTA", Value: "{prefix}/h.fa"}})
 	script := slotScript(t, "#SLOT: genome default=grch38/genome/gencode env=GENOME_FASTA,GENOME_FAI\n")
 
-	if _, err := planSlots(context.Background(), script, nil, false); err == nil || !strings.Contains(err.Error(), "does not export GENOME_FAI") {
+	if _, err := planSlots(context.Background(), readRunHeader(t, script), nil, false); err == nil || !strings.Contains(err.Error(), "does not export GENOME_FAI") {
 		t.Errorf("a missing variable: err = %v", err)
 	}
 
 	script = slotScript(t, "#SLOT: genome default=grch38/genome/gencode\n")
-	_, err := planSlots(context.Background(), script, []string{"genome=nothing/here"}, false)
+	_, err := planSlots(context.Background(), readRunHeader(t, script), []string{"genome=nothing/here"}, false)
 	var missing *errSlotMissing
 	if !errors.As(err, &missing) || !slices.Equal(missing.Names, []string{"nothing/here"}) {
 		t.Errorf("an overlay that is not installed: err = %v", err)
 	}
 
 	script = slotScript(t, "#SLOT: index\n")
-	_, err = planSlots(context.Background(), script, nil, false)
+	_, err = planSlots(context.Background(), readRunHeader(t, script), nil, false)
 	var unbound *mount.UnboundError
 	if !errors.As(err, &unbound) {
 		t.Errorf("a slot with nothing to bind: err = %v", err)
@@ -90,11 +90,11 @@ func TestPlanSlotsRefuses(t *testing.T) {
 
 func TestPlanSlotsWithNoSlotsIsNil(t *testing.T) {
 	installSlotImages(t)
-	plan, err := planSlots(context.Background(), slotScript(t, "#DEP: samtools\n"), nil, false)
+	plan, err := planSlots(context.Background(), readRunHeader(t, slotScript(t, "#DEP: samtools\n")), nil, false)
 	if err != nil || plan != nil || plan.Paths() != nil || plan.Flags() != nil {
 		t.Errorf("plan = %v, err = %v, want nothing", plan, err)
 	}
-	if _, err := planSlots(context.Background(), slotScript(t, ""), []string{"genome=a/b"}, false); err == nil ||
+	if _, err := planSlots(context.Background(), readRunHeader(t, slotScript(t, "")), []string{"genome=a/b"}, false); err == nil ||
 		!strings.Contains(err.Error(), "declares no slots") {
 		t.Errorf("a --slot for a script with no slots: err = %v", err)
 	}
@@ -114,11 +114,11 @@ func TestSlotSubjectsFeedConditionalHeaders(t *testing.T) {
 		{nil, 8 << 10, "no condition matched"},
 		{[]string{"genome=grcm39/genome/gencode/37"}, 32 << 10, "genome matched grcm39"},
 	} {
-		plan, err := planSlots(context.Background(), script, tc.values, false)
+		plan, err := planSlots(context.Background(), readRunHeader(t, script), tc.values, false)
 		if err != nil {
 			t.Fatal(err)
 		}
-		specs, err := scheduler.ReadScriptSpecsFor(script, slotSubjects(script, plan))
+		specs, err := scheduler.ReadScriptSpecsFor(script, slotSubjects(readRunHeader(t, script), plan))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -132,11 +132,11 @@ func TestSlotSubjectsFeedConditionalHeaders(t *testing.T) {
 func TestSlotSubjectsKnowDeclaredSlotsWhenUnbound(t *testing.T) {
 	installSlotImages(t)
 	script := slotScript(t, "#SLOT: genome\n#MEM: 8G\n#MEM: 32G genome=grcm39\n")
-	plan, err := planSlots(context.Background(), script, nil, false)
+	plan, err := planSlots(context.Background(), readRunHeader(t, script), nil, false)
 	if err == nil || plan != nil {
 		t.Fatalf("plan = %v, err = %v, want an unbound slot", plan, err)
 	}
-	specs, err := scheduler.ReadScriptSpecsFor(script, slotSubjects(script, plan))
+	specs, err := scheduler.ReadScriptSpecsFor(script, slotSubjects(readRunHeader(t, script), plan))
 	if err != nil || specs.Spec.MemPerNodeMB != 8<<10 {
 		t.Fatalf("specs = %+v, err = %v", specs, err)
 	}
@@ -149,12 +149,12 @@ func TestPlanSlotsCompletesAToolThenChecksTheChoices(t *testing.T) {
 	mounttest.App(t, dir, "samtools/1.25", nil)
 	script := slotScript(t, "#SLOT: tool default=samtools/1.24 choices=samtools/1.24\n")
 
-	plan, err := planSlots(context.Background(), script, []string{"tool=samtools/1.24"}, false)
+	plan, err := planSlots(context.Background(), readRunHeader(t, script), []string{"tool=samtools/1.24"}, false)
 	if err != nil || !slices.Equal(plan.Paths(), []string{old}) {
 		t.Fatalf("a choice as written: plan = %v, err = %v", plan, err)
 	}
 	// samtools/1 completes to the newest installed, 1.25, which is not a choice.
-	_, err = planSlots(context.Background(), script, []string{"tool=samtools/1"}, false)
+	_, err = planSlots(context.Background(), readRunHeader(t, script), []string{"tool=samtools/1"}, false)
 	if err == nil || !strings.Contains(err.Error(), "cannot be bound to samtools/1 (samtools/1.25)") {
 		t.Errorf("a partial name that completes outside the choices: err = %v", err)
 	}
@@ -163,7 +163,7 @@ func TestPlanSlotsCompletesAToolThenChecksTheChoices(t *testing.T) {
 		t.Fatal(err)
 	}
 	config.ResetCatalog()
-	plan, err = planSlots(context.Background(), script, []string{"tool=samtools/1"}, false)
+	plan, err = planSlots(context.Background(), readRunHeader(t, script), []string{"tool=samtools/1"}, false)
 	if err != nil || !slices.Equal(plan.Paths(), []string{old}) || plan.Mounts[0].Name != "samtools/1.24" {
 		t.Errorf("a partial name that completes to a choice: plan = %v, err = %v", plan, err)
 	}
@@ -174,12 +174,12 @@ func TestPlanSlotsDoesNotCompleteADataName(t *testing.T) {
 	dir := installSlotImages(t)
 	mounttest.Image(t, dir, "grch38/genome/gencode", nil)
 	script := slotScript(t, "#SLOT: genome\n")
-	_, err := planSlots(context.Background(), script, []string{"genome=grch38/genome"}, false)
+	_, err := planSlots(context.Background(), readRunHeader(t, script), []string{"genome=grch38/genome"}, false)
 	var missing *errSlotMissing
 	if !errors.As(err, &missing) {
 		t.Fatalf("a partial data name: err = %v, want it reported as not installed", err)
 	}
-	if _, err := planSlots(context.Background(), script, []string{"genome=grch38/genome/gencode"}, false); err != nil {
+	if _, err := planSlots(context.Background(), readRunHeader(t, script), []string{"genome=grch38/genome/gencode"}, false); err != nil {
 		t.Errorf("the full data name: %v", err)
 	}
 }

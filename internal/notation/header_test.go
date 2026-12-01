@@ -2,6 +2,7 @@ package notation
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -70,4 +71,74 @@ func TestDecodeHeaderPanicsOnABadStruct(t *testing.T) {
 		N int `key:"#NCPU"`
 	}
 	_ = DecodeHeader([]byte("#NCPU: 4\n"), &bad)
+}
+
+type mountPart struct {
+	Deps []lineDep `key:"#DEP"`
+	Last lineDep   `key:"#MAIN"`
+}
+
+type jobPart struct {
+	Tests []string `key:"#TEST"`
+	Last  string   `key:"#NAME"`
+}
+
+type composedFile struct {
+	Desc string `key:"#DESC"`
+	mountPart
+	jobPart
+	Note string `key:"#NOTE"`
+}
+
+// A part embedded with no tag reads its keys beside the struct's own, and Keys lists them where the part sits.
+func TestDecodeHeaderReadsEachPart(t *testing.T) {
+	var f composedFile
+	text := "#DEP: a/1\n#NAME: job\n#DESC: d\n#MAIN: m\n#TEST: true\n#NOTE: n\n#DEP: b/2\n"
+	if err := DecodeHeader([]byte(text), &f); err != nil {
+		t.Fatal(err)
+	}
+	if f.Desc != "d" || f.Note != "n" || len(f.Deps) != 2 || f.Deps[1].Name != "b/2" || f.mountPart.Last.Name != "m" || f.jobPart.Last != "job" || !slices.Equal(f.Tests, []string{"true"}) {
+		t.Errorf("read %+v", f)
+	}
+	if want := []string{"#DESC", "#DEP", "#MAIN", "#TEST", "#NAME", "#NOTE"}; !slices.Equal(Keys(f), want) {
+		t.Errorf("Keys = %v, want %v", Keys(f), want)
+	}
+	err := DecodeHeader([]byte("#DEP: a/1 bogus=1\n#NAME: x\n#NAME: y\n"), &composedFile{})
+	if !errors.Is(err, ErrOption) || !errors.Is(err, ErrHeader) {
+		t.Errorf("err = %v, want a problem from each part", err)
+	}
+}
+
+type deepPart struct{ mountPart }
+
+type twicePart struct {
+	Desc string `key:"#DESC"`
+}
+
+// An embedded field that is not an untagged part by value, or a key two fields claim, panics when the struct is planned.
+func TestDecodeHeaderPanicsOnABadPart(t *testing.T) {
+	cases := []struct {
+		dst  any
+		want string
+	}{
+		{&struct{ *mountPart }{}, "embedded by value"},
+		{&struct {
+			mountPart `key:"#DEP"`
+		}{}, "has no key tag"},
+		{&struct{ deepPart }{}, "a part embeds no part"},
+		{&struct {
+			Desc string `key:"#DESC"`
+			twicePart
+		}{}, "#DESC is tagged twice"},
+	}
+	for _, c := range cases {
+		func() {
+			defer func() {
+				if r := recover(); r == nil || !strings.Contains(fmt.Sprint(r), c.want) {
+					t.Errorf("%T: panic %v, want one saying %q", c.dst, r, c.want)
+				}
+			}()
+			_ = DecodeHeader([]byte("#DESC: d\n"), c.dst)
+		}()
+	}
 }

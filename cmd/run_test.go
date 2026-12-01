@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/condatainer/condatainer/internal/runtime/hostrun"
+	"github.com/condatainer/condatainer/internal/runtime/runscript"
 	"github.com/condatainer/condatainer/internal/scheduler"
 	"github.com/condatainer/condatainer/internal/settings/settingstest"
 	"github.com/condatainer/condatainer/internal/testenv"
@@ -537,7 +538,7 @@ func TestDryRunTimeLine(t *testing.T) {
 				scheduler.SetActiveScheduler(slurmStub{})
 			}
 			out := captureFile(t, &os.Stdout, func() {
-				printDryRunSummary(context.Background(), script, script, specs, nil, nil, nil)
+				printDryRunSummary(context.Background(), readRunHeader(t, script), script, script, specs, nil, nil, nil)
 			})
 			if got := strings.Contains(out, "Time:       03:00:00"); got != tc.want {
 				t.Errorf("Time line shown = %v, want %v\n%s", got, tc.want, out)
@@ -699,4 +700,14 @@ func TestMemoryGuessWarning(t *testing.T) {
 			}
 		})
 	}
+}
+
+// readRunHeader reads the run header of the script at path, as run does once.
+func readRunHeader(t *testing.T, path string) runscript.Header {
+	t.Helper()
+	header, err := runscript.Read(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return header
 }

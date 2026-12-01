@@ -4,7 +4,9 @@ Reads what a script mounts: its `#DEP:` lines, its `#SLOT:` headers and its `#BI
 
 ## `#DEP:` and `#BIND:`
 
-- A run script and a helper read these lines here, so one line means one thing in both. Each kind's header struct names the line type as a field.
+- A run script and a helper read these lines here, so one line means one thing in both.
+- `RunHeader` is the part a run script's header struct embeds: its `#DEP:`, `#SLOT:` and `#BIND:` lines, read in the script's one decode.
+- A helper's header struct names the line types as fields.
 - A recipe's `#DEP:` is not read here. It takes a `#PH:` token and no overlay file, and is a build dependency rather than a mount.
 - A `#DEP:` is a name with `min=` and `max=`, or an overlay file kept as written. A file takes no range, and a name takes no token, since a script has no `#PH:` to fill one.
 - A helper's `#DEP:` also takes `optional=true`. A run script's refuses it as an unknown option.

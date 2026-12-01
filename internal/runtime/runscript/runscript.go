@@ -24,12 +24,10 @@ type Header struct {
 
 // header is every header a run script reads, one field for each key.
 type header struct {
-	Desc     string           `key:"#DESC"`
-	Deps     []mount.RunDep   `key:"#DEP"`
-	Slots    []mount.RunLine  `key:"#SLOT"`
-	Binds    []mount.BindLine `key:"#BIND"`
-	Writable notation.Flag    `key:"#WRITABLE"`
-	Fakeroot notation.Flag    `key:"#FAKEROOT"`
+	Desc string `key:"#DESC"`
+	mount.RunHeader
+	Writable notation.Flag `key:"#WRITABLE"`
+	Fakeroot notation.Flag `key:"#FAKEROOT"`
 }
 
 // keys are the headers a run script reads. One after the header block is reported, not dropped silently.

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	osexec "os/exec"
 	"path/filepath"
@@ -250,25 +249,24 @@ func runScript(cmd *cobra.Command, args []string) error {
 		ExitWithError("Failed to get absolute path: %v", err)
 	}
 
-	// Slots are bound first, since a conditional resource header chooses its line by the overlay a slot is bound to.
+	// The run header is read once, here. Slots are bound first, since a conditional resource header chooses its line by the overlay a slot is bound to.
 	// A .sub file has no headers, and its content script is not known until its specs are read.
+	var header runscript.Header
 	var slots *slotPlan
 	var slotErr error
 	slotsPlanned := !strings.HasSuffix(scriptPath, ".sub")
 	subjects := scheduler.Subjects{}
 	if slotsPlanned {
-		slots, slotErr = planSlots(cmd.Context(), scriptPath, runSlots, projectCoversScript(scriptPath))
-		subjects = slotSubjects(scriptPath, slots)
+		header = readRunScript(scriptPath)
+		slots, slotErr = planSlots(cmd.Context(), header, runSlots, projectCoversScript(scriptPath))
+		subjects = slotSubjects(header, slots)
 	}
 	subjects.Skip = flagResourceHeaders()
 
 	// 1. Read specs → resolve the content script (HTCondor: .sub → .sh; others: identity)
 	contentScript, scriptSpecs := resolveScriptAndSpecs(scriptPath, subjects)
-	if err := requireInterpreterLine(contentScript); err != nil {
-		ExitWithError("%v", err)
-	}
-	if err := requireNotBuildRecipe(contentScript); err != nil {
-		ExitWithError("%v", err)
+	if !slotsPlanned {
+		header = readRunScript(contentScript)
 	}
 	if runSubmit {
 		scriptSpecs = submitDefaultSpecs(scriptSpecs)
@@ -343,21 +341,19 @@ func runScript(cmd *cobra.Command, args []string) error {
 	containerFlags := submittedFlagArgs(cmd.Flags())
 
 	// 2. Container headers + dependency check/install
-	if err := applyScriptHeaders(contentScript); err != nil {
-		return err
-	}
+	applyScriptHeaders(header)
 	// A project's lock governs what this script mounts. Resolved before the dry
 	// run so a preview reports the identities the run would actually mount, not
 	// whatever currently answers to their names.
-	projectRun, err := projectRunContext(cmd.Context(), contentScript, !runDryRun && !willSubmitRun(scriptSpecs))
+	projectRun, err := projectRunContext(cmd.Context(), contentScript, header, !runDryRun && !willSubmitRun(scriptSpecs))
 	if err != nil {
 		return err
 	}
 
 	// Dry run: print summary and exit without executing
 	if runDryRun {
-		printDryRunSummary(cmd.Context(), contentScript, originScriptPath, scriptSpecs, scriptArgs, arraySpec, projectRun)
-		if reasons := dryRunRefusals(cmd.Context(), contentScript, scriptSpecs, arraySpec, projectRun); len(reasons) > 0 {
+		printDryRunSummary(cmd.Context(), header, contentScript, originScriptPath, scriptSpecs, scriptArgs, arraySpec, projectRun)
+		if reasons := dryRunRefusals(cmd.Context(), header, scriptSpecs, arraySpec, projectRun); len(reasons) > 0 {
 			return fmt.Errorf("the run would not start: %s", strings.Join(reasons, "; "))
 		}
 		return nil
@@ -373,7 +369,7 @@ func runScript(cmd *cobra.Command, args []string) error {
 		// only the script's own directory is bound, and apptainer's automatic
 		// binds cover $HOME and the working directory alone.
 		runBindPaths = append(runBindPaths, projectRun.Root)
-	} else if overlays, err = resolveDeps(cmd.Context(), contentScript, originScriptPath); err != nil {
+	} else if overlays, err = resolveDeps(cmd.Context(), header, originScriptPath); err != nil {
 		if errors.Is(err, errRunAborted) {
 			exit(ExitCodeError)
 		}
@@ -382,7 +378,7 @@ func runScript(cmd *cobra.Command, args []string) error {
 
 	// Slots mount on top of every #DEP:, in the order they are declared. A submitted job repeats them by exact name.
 	if !slotsPlanned {
-		slots, slotErr = planSlots(cmd.Context(), contentScript, runSlots, projectRun != nil)
+		slots, slotErr = planSlots(cmd.Context(), header, runSlots, projectRun != nil)
 	}
 	if slotErr != nil {
 		if reportSlotError(slotErr) {
@@ -673,14 +669,25 @@ func resolveScriptAndSpecs(scriptPath string, subjects scheduler.Subjects) (stri
 	return contentScript, specs
 }
 
-// applyScriptHeaders reads the script's run header and adds its #BIND:, #WRITABLE: and #FAKEROOT: to the run options.
+// readRunScript refuses a script that is not a run script, and reads its run header.
 //   - A header the run does not read is refused here, before anything is resolved or submitted.
-//   - A bind's $VAR is expanded here, in the process that starts the container, so a submitted job expands it on its node.
-func applyScriptHeaders(scriptPath string) error {
-	header, err := runscript.Read(scriptPath)
-	if err != nil {
-		return err
+func readRunScript(script string) runscript.Header {
+	if err := requireInterpreterLine(script); err != nil {
+		ExitWithError("%v", err)
 	}
+	if err := requireNotBuildRecipe(script); err != nil {
+		ExitWithError("%v", err)
+	}
+	header, err := runscript.Read(script)
+	if err != nil {
+		ExitWithError("%v", err)
+	}
+	return header
+}
+
+// applyScriptHeaders adds the script's #BIND:, #WRITABLE: and #FAKEROOT: to the run options.
+//   - A bind's $VAR is expanded here, in the process that starts the container, so a submitted job expands it on its node.
+func applyScriptHeaders(header runscript.Header) {
 	binds := make([]string, len(header.Binds))
 	for i, b := range header.Binds {
 		binds[i] = os.ExpandEnv(b)
@@ -688,7 +695,6 @@ func applyScriptHeaders(scriptPath string) error {
 	runBindPaths = append(binds, runBindPaths...) // before --bind, so an explicit flag wins
 	runWritableImg = runWritableImg || header.Writable
 	runFakeroot = runFakeroot || header.Fakeroot
-	return nil
 }
 
 // runRefusals lists what stops a run once the script's headers are read, in the order the run checks it.
@@ -739,9 +745,9 @@ func writableRefusal(specs *scheduler.ScriptSpecs, arraySpec *scheduler.ArraySpe
 // dryRunRefusals lists what would stop the real run before it starts, in the
 // order the run checks it: runRefusals, then the slots and the dependencies.
 // A project run has already resolved its dependencies.
-func dryRunRefusals(ctx context.Context, contentScript string, specs *scheduler.ScriptSpecs, arraySpec *scheduler.ArraySpec, projectRun *projectContext) []string {
+func dryRunRefusals(ctx context.Context, header runscript.Header, specs *scheduler.ScriptSpecs, arraySpec *scheduler.ArraySpec, projectRun *projectContext) []string {
 	reasons := runRefusals(specs, arraySpec)
-	if _, err := planSlots(ctx, contentScript, runSlots, projectRun != nil); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if _, err := planSlots(ctx, header, runSlots, projectRun != nil); err != nil {
 		var missing *errSlotMissing
 		if errors.As(err, &missing) {
 			reasons = append(reasons, "missing slot overlays: "+strings.Join(missing.Names, ", "))
@@ -751,10 +757,6 @@ func dryRunRefusals(ctx context.Context, contentScript string, specs *scheduler.
 	}
 	if projectRun != nil {
 		return reasons
-	}
-	header, err := runscript.Read(contentScript)
-	if err != nil {
-		return append(reasons, err.Error())
 	}
 	resolved, _, err := scriptDeps(ctx, header.DepValues())
 	if err != nil {
@@ -772,15 +774,9 @@ func dryRunRefusals(ctx context.Context, contentScript string, specs *scheduler.
 	return reasons
 }
 
-// resolveDeps parses #DEP dependencies, checks installed overlays, and returns resolved paths.
+// resolveDeps resolves the script's #DEP: lines, checks installed overlays, and returns resolved paths.
 // Returns errRunAborted (message already printed) if any dependencies are missing.
-func resolveDeps(ctx context.Context, contentScript, originScriptPath string) (overlays []string, err error) {
-	header, err := runscript.Read(contentScript)
-	if err != nil {
-		utils.PrintError("%v", err)
-		return nil, errRunAborted
-	}
-
+func resolveDeps(ctx context.Context, header runscript.Header, originScriptPath string) (overlays []string, err error) {
 	resolved, mounts, err := scriptDeps(ctx, header.DepValues())
 	if err != nil {
 		utils.PrintError("%v", err)
@@ -972,7 +968,7 @@ func printProjectDependencies(baseImg string, projectRun *projectContext) {
 	}
 }
 
-func printDryRunSummary(ctx context.Context, contentScript, originScript string, specs *scheduler.ScriptSpecs, scriptArgs []string, arraySpec *scheduler.ArraySpec, projectRun *projectContext) {
+func printDryRunSummary(ctx context.Context, header runscript.Header, contentScript, originScript string, specs *scheduler.ScriptSpecs, scriptArgs []string, arraySpec *scheduler.ArraySpec, projectRun *projectContext) {
 	fmt.Printf("Dry run: %s\n", specs.ScriptPath)
 
 	// Dependencies. A dry run reports the base rather than building it, so an
@@ -995,12 +991,12 @@ func printDryRunSummary(ctx context.Context, contentScript, originScript string,
 		}
 	}
 
-	header, err := runscript.Read(contentScript)
 	if header.Desc != "" {
 		fmt.Printf("  %s\n", header.Desc)
 	}
 	var resolved []scriptDep
-	if projectRun == nil && err == nil {
+	var err error
+	if projectRun == nil {
 		resolved, _, err = scriptDeps(ctx, header.DepValues())
 	}
 	if projectRun != nil {
@@ -1085,7 +1081,7 @@ func printDryRunSummary(ctx context.Context, contentScript, originScript string,
 		}
 	}
 
-	printDryRunSlots(ctx, contentScript, projectRun != nil)
+	printDryRunSlots(ctx, header, projectRun != nil)
 
 	// Scheduler specs
 	if specs != nil && specs.Spec == nil && specs.HasDirectives {

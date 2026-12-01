@@ -56,11 +56,10 @@ func (p *slotPlan) Flags() []string {
 }
 
 // slotSubjects is what a script's conditional headers match against: every declared slot and group, the exact overlay of each bound slot, and the short name of each bound group.
-//   - plan is nil when the script declares no slots, or when they could not be bound. Declared slots are then read again so a condition on one is still known.
-func slotSubjects(script string, plan *slotPlan) scheduler.Subjects {
+//   - plan is nil when the script declares no slots, or when they could not be bound. The declared slots are then taken from the header, so a condition on one is still known.
+func slotSubjects(header runscript.Header, plan *slotPlan) scheduler.Subjects {
 	subjects := scheduler.Subjects{Bound: map[string]string{}}
 	if plan == nil {
-		header, _ := runscript.Read(script)
 		return declareSubjects(subjects, header.Slots)
 	}
 	decls := make([]mount.Decl, len(plan.Bindings))
@@ -95,16 +94,12 @@ func (e *errSlotMissing) Error() string {
 	return "slot overlays not installed: " + strings.Join(e.Names, ", ")
 }
 
-// planSlots reads the script's #SLOT: headers, binds them from the --slot values, and resolves each to an installed overlay.
+// planSlots binds the script's #SLOT: headers from the --slot values, and resolves each to an installed overlay.
 //   - It returns nil when the script declares no slots and none was given.
 //   - A slot with no default and no value is an *mount.UnboundError, and an overlay that is not installed is an *errSlotMissing.
 //   - Each overlay is then checked for the variables and commands the slot needs, and two slots may not export one variable differently.
 //   - Standing in a project, a name resolves through the project's pins, and one no pin answers resolves by what is installed.
-func planSlots(ctx context.Context, script string, values []string, inProject bool) (*slotPlan, error) {
-	header, err := runscript.Read(script)
-	if err != nil {
-		return nil, err
-	}
+func planSlots(ctx context.Context, header runscript.Header, values []string, inProject bool) (*slotPlan, error) {
 	decls := header.Slots
 	if len(decls) == 0 && len(values) == 0 {
 		return nil, nil
@@ -229,18 +224,12 @@ func reportSlotError(err error) bool {
 }
 
 // printDryRunSlots lists each slot, the overlay it binds to and why. A slot that cannot bind is listed with the reason.
-func printDryRunSlots(ctx context.Context, script string, inProject bool) {
-	header, err := runscript.Read(script)
-	decls := header.Slots
-	if err != nil {
-		fmt.Printf("%s %v\n", utils.StyleError("[ERR]"), err)
-		return
-	}
-	if len(decls) == 0 && len(runSlots) == 0 {
+func printDryRunSlots(ctx context.Context, header runscript.Header, inProject bool) {
+	if len(header.Slots) == 0 && len(runSlots) == 0 {
 		return
 	}
 	fmt.Printf("%s\n", utils.StyleTitle("Slots:"))
-	plan, err := planSlots(ctx, script, runSlots, inProject)
+	plan, err := planSlots(ctx, header, runSlots, inProject)
 	switch {
 	case err == nil:
 		for _, b := range plan.Bindings {

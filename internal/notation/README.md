@@ -11,6 +11,9 @@ Reads the `#KEY: value options ## comment` header lines of recipes, run scripts 
   - A key with no field is refused, unless the reader passes it over because another reader of the same file reads it. A typo is never skipped silently.
   - A field that is not a slice takes one line, so a second `#DESC:` is refused instead of losing one of the two.
   - Every problem in the block is reported at once, so an author fixes a file in one pass.
+  - The struct is built from parts: a struct embedded by value with no tag adds its keys. Each package owns the part for its headers, and one decode reads the whole block.
+  - The file stays flat. Parts only group the Go fields, so two parts may hold fields of one name, but never one key.
+  - A part embeds no part. One level is all the readers need, and a key is always found in its part or the struct.
   - An option the struct does not name is refused. An option is never dropped silently, since a client that dropped one would build or run something other than the file says.
 - A value type parses its own grammar, with its default unit and range. The decoder knows strings, booleans, whole numbers, lists and `UnmarshalText`, and nothing about memory, time or overlays.
   - A header field may be such a type too, read from the whole value, as a text header is.

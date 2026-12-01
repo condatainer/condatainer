@@ -2,15 +2,21 @@ package cmd
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/condatainer/condatainer/internal/project/lock"
+	"github.com/condatainer/condatainer/internal/runtime/runscript"
 	"github.com/condatainer/condatainer/internal/scheduler"
 )
+
+// runContext reads the script's run header, as run does, and resolves it through the standing project.
+func runContext(t *testing.T, script string, list bool) (*projectContext, error) {
+	t.Helper()
+	return projectRunContext(context.Background(), script, readRunHeader(t, script), list)
+}
 
 // A script outside any project keeps today's behaviour untouched.
 func TestProjectRunContextIgnoresANonProjectScript(t *testing.T) {
@@ -19,7 +25,7 @@ func TestProjectRunContextIgnoresANonProjectScript(t *testing.T) {
 	writeScript(t, dir, "run.sh", "#DEP: star/2.7.11b\nrun\n")
 	t.Chdir(dir)
 
-	got, err := projectRunContext(context.Background(), script, true)
+	got, err := runContext(t, script, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +40,7 @@ func TestProjectRunContextIgnoresAScriptTheProjectIgnores(t *testing.T) {
 	writeScript(t, root, "legacy/run.sh", "#DEP: star/2.7.11b\nrun\n")
 	writeScript(t, root, lock.DirName+"/ignore", "/legacy\n")
 
-	got, err := projectRunContext(context.Background(), filepath.Join(root, "legacy/run.sh"), true)
+	got, err := runContext(t, filepath.Join(root, "legacy/run.sh"), true)
 	if err != nil || got != nil {
 		t.Fatalf("context = %#v, %v; want none", got, err)
 	}
@@ -48,7 +54,7 @@ func TestProjectRunContextIgnoresAScriptNamedFromOutside(t *testing.T) {
 	writeScript(t, root, "run.sh", "#DEP: star/2.7.11b\nrun\n")
 	t.Chdir(t.TempDir())
 
-	got, err := projectRunContext(context.Background(), filepath.Join(root, "run.sh"), true)
+	got, err := runContext(t, filepath.Join(root, "run.sh"), true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +72,7 @@ func TestProjectRunContextFindsAProjectFromASubdirectory(t *testing.T) {
 	}
 	t.Chdir(filepath.Join(root, "scripts"))
 
-	got, err := projectRunContext(context.Background(), "run.sh", true)
+	got, err := runContext(t, "run.sh", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +91,7 @@ func TestProjectRunContextFailsWithTheRestoreRemedy(t *testing.T) {
 	writeScript(t, root, "run.sh", "#DEP: star/2.7.11b\nrun\n")
 	t.Chdir(root)
 
-	_, err := projectRunContext(context.Background(), filepath.Join(root, "run.sh"), true)
+	_, err := runContext(t, filepath.Join(root, "run.sh"), true)
 	if err == nil {
 		t.Fatal("a project with nothing selected was allowed to run")
 	}
@@ -107,7 +113,7 @@ func TestProjectRunContextMountsUnpinnableDeclarations(t *testing.T) {
 	}
 	t.Chdir(root)
 
-	got, err := projectRunContext(context.Background(), filepath.Join(root, "run.sh"), true)
+	got, err := runContext(t, filepath.Join(root, "run.sh"), true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +136,7 @@ func TestProjectRunContextAnchorsASubdirectoryScriptOnTheRoot(t *testing.T) {
 	}
 	t.Chdir(root)
 
-	got, err := projectRunContext(context.Background(), filepath.Join(root, "scripts", "align.sh"), true)
+	got, err := runContext(t, filepath.Join(root, "scripts", "align.sh"), true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,21 +149,12 @@ func TestProjectRunContextAnchorsASubdirectoryScriptOnTheRoot(t *testing.T) {
 	}
 }
 
-func TestResolveDepsRefusesAVersionConstraint(t *testing.T) {
-	dir := t.TempDir()
-	writeScript(t, dir, "run.sh", "#DEP: samtools>=1.20\nrun\n")
-
-	if _, err := resolveDeps(context.Background(), filepath.Join(dir, "run.sh"), "run.sh"); !errors.Is(err, errRunAborted) {
-		t.Fatalf("err = %v, want the run to abort on a constrained #DEP:", err)
-	}
-}
-
 // A dry run names a dependency the real run would stop at.
 func TestDryRunRefusalsNamesAMissingDependency(t *testing.T) {
 	dir := t.TempDir()
 	writeScript(t, dir, "run.sh", "#DEP: star/2.7.11b\nrun\n")
 
-	got := dryRunRefusals(context.Background(), filepath.Join(dir, "run.sh"), nil, nil, nil)
+	got := dryRunRefusals(context.Background(), readRunHeader(t, filepath.Join(dir, "run.sh")), nil, nil, nil)
 	if len(got) != 1 || got[0] != "missing dependencies: star/2.7.11b" {
 		t.Fatalf("refusals = %q, want the missing star/2.7.11b", got)
 	}
@@ -168,7 +165,7 @@ func TestDryRunRefusalsNamesWhatStopsTheRunBeforeItsDependencies(t *testing.T) {
 	specs := &scheduler.ScriptSpecs{HasDirectives: true}
 	array := &scheduler.ArraySpec{BlankLines: []int{3}}
 
-	got := dryRunRefusals(context.Background(), "unread.sh", specs, array, &projectContext{})
+	got := dryRunRefusals(context.Background(), runscript.Header{}, specs, array, &projectContext{})
 	if len(got) != 2 || !strings.Contains(got[0], "directives") || !strings.Contains(got[1], "blank lines at [3]") {
 		t.Fatalf("refusals = %q, want the directives, then the blank lines", got)
 	}
@@ -178,7 +175,7 @@ func TestDryRunRefusalsAcceptsARunnableScript(t *testing.T) {
 	dir := t.TempDir()
 	writeScript(t, dir, "run.sh", "run\n")
 
-	if got := dryRunRefusals(context.Background(), filepath.Join(dir, "run.sh"), nil, nil, nil); len(got) != 0 {
+	if got := dryRunRefusals(context.Background(), readRunHeader(t, filepath.Join(dir, "run.sh")), nil, nil, nil); len(got) != 0 {
 		t.Fatalf("refusals = %q, want none", got)
 	}
 }
@@ -197,7 +194,7 @@ func TestProjectRunContextFollowsASymlinkedScript(t *testing.T) {
 		}
 	}
 	for name, covered := range map[string]bool{"in.sh": true, "out.sh": false} {
-		got, err := projectRunContext(context.Background(), filepath.Join(root, name), false)
+		got, err := runContext(t, filepath.Join(root, name), false)
 		if err != nil || (got != nil) != covered {
 			t.Errorf("%s: context %#v, %v; covered should be %v", name, got, err, covered)
 		}
@@ -213,7 +210,7 @@ func TestProjectRunContextMountsNoSlotOverlay(t *testing.T) {
 	}
 	t.Chdir(root)
 
-	got, err := projectRunContext(context.Background(), filepath.Join(root, "run.sh"), true)
+	got, err := runContext(t, filepath.Join(root, "run.sh"), true)
 	if err != nil {
 		t.Fatal(err)
 	}

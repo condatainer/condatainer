@@ -17,6 +17,7 @@ import (
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/project/lock"
+	"github.com/condatainer/condatainer/internal/runtime/mount"
 	"github.com/condatainer/condatainer/internal/scheduler"
 	"github.com/condatainer/condatainer/internal/settings/settingstest"
 	"github.com/condatainer/condatainer/internal/utils"
@@ -93,11 +94,11 @@ func TestResolveOptionalOverlaysSkipsWhatIsNotInstalled(t *testing.T) {
 	installed := filepath.Join(installOverlays(t, "opencode--1.19.6.sqf"), "opencode--1.19.6.sqf")
 
 	got, err := ResolveOptionalOverlays(context.Background(), t.TempDir(),
-		[]string{"opencode/1", "codex", "{AGENT}"}, map[string]string{"AGENT": "opencode"}, true)
+		[]string{"opencode/1", "codex", "opencode min=1.19"}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []OptionalMount{{"opencode/1", installed}, {"codex", ""}, {"opencode", installed}}
+	want := []OptionalMount{{"opencode/1", installed}, {"codex", ""}, {"opencode min=1.19", installed}}
 	if !slices.Equal(got, want) {
 		t.Errorf("mounts = %v, want %v", got, want)
 	}
@@ -114,7 +115,7 @@ func TestResolveOptionalOverlaysInAProject(t *testing.T) {
 		t.Fatalf("StandingAt: standing = %v, err = %v; the test must stand in a project", standing, err)
 	}
 
-	got, err := ResolveOptionalOverlays(context.Background(), root, []string{"opencode", "codex"}, nil, false)
+	got, err := ResolveOptionalOverlays(context.Background(), root, []string{"opencode", "codex"}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +134,7 @@ func TestResolveOptionalOverlaysReadsPaths(t *testing.T) {
 	}
 	missing := filepath.Join(dir, "gone.sqf")
 
-	got, err := ResolveOptionalOverlays(context.Background(), t.TempDir(), []string{present, missing}, nil, true)
+	got, err := ResolveOptionalOverlays(context.Background(), t.TempDir(), []string{present, missing}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,8 +146,8 @@ func TestResolveOptionalOverlaysReadsPaths(t *testing.T) {
 
 // The #DEP: lines mount in the order written, required and optional together, and a skipped optional line leaves no gap.
 func TestDepOverlaysFollowTheWrittenOrder(t *testing.T) {
-	lines := []DepLine{
-		{Name: "a"}, {Name: "b", Optional: true}, {Name: "c"}, {Name: "d", Optional: true}, {Name: "e", Optional: true},
+	lines := []mount.DepLine{
+		{Path: "a"}, {Path: "b", Optional: true}, {Path: "c"}, {Path: "d", Optional: true}, {Path: "e", Optional: true},
 	}
 	required := []string{"/img/a", "/img/c"}
 	optional := []OptionalMount{{"b", "/img/b"}, {"d", ""}, {"e", "/img/e"}}

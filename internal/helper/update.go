@@ -101,7 +101,7 @@ func readHelperIndex(ctx context.Context, cat catalog.Catalog, src *catalog.Sour
 				return nil, err
 			}
 			sum := sha256.Sum256(data)
-			scripts[filepath.Base(file)] = RemoteScriptEntry{Path: file, Description: descriptionOf(data), SHA256: hex.EncodeToString(sum[:])}
+			scripts[filepath.Base(file)] = RemoteScriptEntry{Path: file, Description: descriptionOf(file, data), SHA256: hex.EncodeToString(sum[:])}
 		}
 		return scripts, nil
 	}

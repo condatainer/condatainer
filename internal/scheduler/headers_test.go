@@ -11,42 +11,17 @@ import (
 
 	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/scheduler/jobrequest"
-	"github.com/condatainer/condatainer/internal/utils"
 )
 
-func TestParseResourceHeaders(t *testing.T) {
-	text := "#!/bin/bash\n#NCPU: 8 ## threads\n#MEM: 16\n#TIME: 2\n#GPU: a100:2\n#DESC: ignored\n"
-	h, err := ParseResourceHeaders(utils.ScanAnnotations([]byte(text)))
-	if err != nil {
+// Resource headers with one line each are taken as written, a bare size as GiB and a bare time as hours.
+func TestPlainResources(t *testing.T) {
+	var h struct{ jobrequest.Resources }
+	if err := notation.DecodeHeader([]byte("#NCPU: 8\n#MEM: 1.5\n#TIME: 1-12\n#GPU: a100:2\n"), &h); err != nil {
 		t.Fatal(err)
 	}
-	if h.CpusPerTask != 8 || h.MemPerNodeMB != 16*1024 || h.Time != 2*time.Hour || h.Gpu == nil || h.Gpu.Count != 2 {
-		t.Errorf("headers = %+v", h)
-	}
-
-	// A header is read as a person types it: the first number of a time is hours, a bare size is GiB.
-	h, err = ParseResourceHeaders(utils.ScanAnnotations([]byte("#MEM: 1.5\n#TIME: 1-12\n")))
-	if err != nil || h.MemPerNodeMB != 1536 || h.Time != 36*time.Hour {
-		t.Errorf("headers = %+v, %v; want 1536 MB and 36 h", h, err)
-	}
-
-	text = "#NCPU: many\n#MEM: 4G\n#TIME: soon\n#GPU: a100:0\n#MEM:\n"
-	h, err = ParseResourceHeaders(utils.ScanAnnotations([]byte(text)))
-	if err == nil {
-		t.Fatal("bad values were accepted")
-	}
-	for _, want := range []string{"#NCPU on line 1", "#TIME on line 3", "#GPU on line 4"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("error lacks %q: %v", want, err)
-		}
-	}
-	if h.MemPerNodeMB != 4096 {
-		t.Errorf("the headers that parsed were dropped: %+v", h)
-	}
-
-	_, err = ParseResourceHeaders(utils.ScanAnnotations([]byte("#MEM: 4G\n#MEM: 8G\n")))
-	if err == nil || !strings.Contains(err.Error(), "#MEM on line 2: already set on line 1") {
-		t.Errorf("a repeated header: %v", err)
+	r := PlainResources(h.Resources)
+	if r.CpusPerTask != 8 || r.MemPerNodeMB != 1536 || r.Time != 36*time.Hour || r.Gpu == nil || r.Gpu.Count != 2 {
+		t.Errorf("resources = %+v", r)
 	}
 }
 
@@ -250,15 +225,6 @@ func TestRunHeadersChooseByTheBoundSlots(t *testing.T) {
 	}
 	if want := []string{"#MEM: 56G slot.genome=grch38", "#NAME: align"}; !slices.Equal(specs.RawFlags, want) {
 		t.Errorf("raw = %q, want %q", specs.RawFlags, want)
-	}
-}
-
-// A recipe's or a helper's reader takes no condition.
-func TestPlainHeadersRefuseACondition(t *testing.T) {
-	for _, line := range []string{"#MEM: 8G slot.genome=x", "#MEM: 8G genome=x"} {
-		if _, err := ParseResourceHeaders(utils.ScanAnnotations([]byte(line + "\n"))); err == nil || !strings.Contains(err.Error(), "#MEM on line 1") {
-			t.Errorf("%s: err = %v", line, err)
-		}
 	}
 }
 

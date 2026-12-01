@@ -1,6 +1,9 @@
 package helper
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 // A saved mem or time is stored with its unit; any other key as given.
 func TestNormalizeConfigValue(t *testing.T) {
@@ -21,5 +24,30 @@ func TestNormalizeConfigValue(t *testing.T) {
 		if _, err := NormalizeConfigValue(c[0], c[1]); err == nil {
 			t.Errorf("NormalizeConfigValue(%q, %q) is not an error", c[0], c[1])
 		}
+	}
+}
+
+// A saved slot choice names a declared slot, and a closed list takes a choice by its full or short name.
+func TestCheckSlotConfig(t *testing.T) {
+	decls := slotDecls(t, "#SLOT: R choices=r/4.5.1,old=r/4.4.3 desc=r\n#SLOT: ann choices=a/x,* desc=ann\n")
+	for _, c := range [][2]string{{"slot.r", "r/4.5.1"}, {"slot.r", "old"}, {"slot.ann", "b/y"}, {"cpu", "4"}} {
+		if err := CheckSlotConfig(decls, c[0], c[1]); err != nil {
+			t.Errorf("CheckSlotConfig(%q, %q) = %v", c[0], c[1], err)
+		}
+	}
+	for _, c := range [][2]string{{"slot.r", "r/4.2"}, {"slot.genome", "g"}} {
+		if err := CheckSlotConfig(decls, c[0], c[1]); err == nil {
+			t.Errorf("CheckSlotConfig(%q, %q) is not an error", c[0], c[1])
+		}
+	}
+}
+
+// A saved choice fills only a slot the values leave unbound.
+func TestWithSavedSlots(t *testing.T) {
+	decls := slotDecls(t, "#SLOT: R choices=r/4.5.1,r/4.4.3 desc=r\n#SLOT: ann choices=a/x,* desc=ann\n")
+	saved := map[string]string{"slot.r": "r/4.4.3", "slot.ann": "a/x"}
+	got := WithSavedSlots(decls, saved, []string{"ann=b/y"})
+	if !slices.Equal(got, []string{"ann=b/y", "R=r/4.4.3"}) {
+		t.Errorf("WithSavedSlots = %v", got)
 	}
 }

@@ -17,8 +17,10 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/condatainer/condatainer/internal/build"
 	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/config"
+	"github.com/condatainer/condatainer/internal/helper/helperscript"
 	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/image/ext3"
 	"github.com/condatainer/condatainer/internal/logging"
@@ -27,6 +29,7 @@ import (
 	"github.com/condatainer/condatainer/internal/runtime/container"
 	"github.com/condatainer/condatainer/internal/runtime/hostrun"
 	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/jobrequest"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/condatainer/condatainer/internal/utils/units"
 )
@@ -59,13 +62,11 @@ type RunOptions struct {
 	ExcludeNodes []string
 	// Behaviour
 	ForceNew bool
-	// ExtraBinds is the resolved list of extra bind-mount specs ("src:dest") from
-	// #BIND: headers, with {KEY} tokens already substituted from params.
+	// ExtraBinds is the list of extra bind-mount specs ("src:dest") from #BIND: headers.
 	// $VAR references are left as-is for shell expansion when the wrapper runs.
 	ExtraBinds []string
-	// #PARAM: values resolved from flags + prompts (raw args passed through)
-	FlagArgs []string
-	Params   map[string]string
+	// Params are the #PARAM: values given, by name: by --param, the form, the saved config or a reused run.
+	Params map[string]string
 }
 
 func detectScheduler(noSubmit bool) (scheduler.Scheduler, error) {
@@ -104,37 +105,17 @@ func FormatGpuSpec(spec *scheduler.ResourceSpec) string {
 	return spec.Gpu.Type
 }
 
-// ResolveHelperSpec returns the effective ResourceSpec for a helper script, merging script headers with global build defaults.
-//   - Used for display and prompts.
-//   - Never errors — missing values are left as zero.
-func ResolveHelperSpec(scriptPath string) *scheduler.ResourceSpec {
-	return resolveSpec(scriptPath, nil)
+// ResolveHelperSpec returns the effective ResourceSpec of a helper, its resource headers over the scheduler defaults.
+//   - Used for display and prompts. A value not set is left zero.
+func ResolveHelperSpec(h helperscript.Header) *scheduler.ResourceSpec {
+	return resolveSpec(h.Resources, nil)
 }
 
-// resolveSpec merges resources with priority: scheduler defaults < script headers < overrides.
-// Recognised script headers: #NCPU:, #MEM:, #TIME:, #GPU:.
-func resolveSpec(scriptPath string, overrides *scheduler.ResourceSpec) *scheduler.ResourceSpec {
+// resolveSpec merges resources with priority: scheduler defaults < the helper's resource headers < overrides.
+func resolveSpec(resources jobrequest.Resources, overrides *scheduler.ResourceSpec) *scheduler.ResourceSpec {
 	base := scheduler.DefaultSpec()
-
-	// Script headers (#NCPU:/#MEM:/#TIME:/#GPU:) override config defaults.
-	meta, err := ParseHelperScriptMeta(scriptPath)
-	if err != nil {
-		slog.Default().Debug("helper: could not parse script meta", "err", err)
-	}
-	scriptDefaults := &scheduler.ResourceSpec{}
-	if meta.NCPU > 0 {
-		scriptDefaults.CpusPerTask = meta.NCPU
-	}
-	if meta.MemMB > 0 {
-		scriptDefaults.MemPerNodeMB = meta.MemMB
-	}
-	if meta.Walltime > 0 {
-		scriptDefaults.Time = meta.Walltime
-	}
-	scriptDefaults.Gpu = meta.GPU
-	base.Override(scriptDefaults)
-
-	// User overrides (CLI flags or server request) take highest priority.
+	r := scheduler.PlainResources(resources)
+	base.Override(&scheduler.ResourceSpec{CpusPerTask: r.CpusPerTask, MemPerNodeMB: r.MemPerNodeMB, Time: r.Time, Gpu: r.Gpu})
 	base.Override(overrides)
 	return &base
 }
@@ -248,225 +229,181 @@ func checkOverlayIntegrity(ctx context.Context, imgPath string) error {
 	return ext3.CheckIntegrity(ctx, imgPath, false)
 }
 
-// fillDeps substitutes {KEY} tokens in the #DEP: names with values from params.
-func fillDeps(deps []string, params map[string]string) []string {
-	out := make([]string, len(deps))
-	for i, dep := range deps {
-		for k, v := range params {
-			dep = strings.ReplaceAll(dep, "{"+k+"}", v)
+// SolveInstalled resolves one #DEP: declaration against what is installed, and builds nothing.
+//   - A file is used as written when it exists.
+//   - A ranged declaration takes the newest installed release in its range. Any other takes what `exec -o` would.
+//   - found is false when nothing installed answers it.
+func SolveInstalled(ctx context.Context, installed map[string][]string, distro, decl string) (name, path string, found bool, err error) {
+	if module.IsPathDep(decl) {
+		if abs, err := filepath.Abs(decl); err == nil && utils.FileExists(abs) {
+			return decl, abs, true, nil
 		}
-		out[i] = dep
+		return "", "", false, nil
 	}
-	return out
+	if dep, err := module.ParseDep(decl); err == nil && dep.Ranged() {
+		name, path, found = catalog.SolveInstalledDep(installed, distro, dep)
+		return name, path, found, nil
+	}
+	return catalog.SolveInstalled(ctx, installed, distro, decl)
 }
 
-// installedOverlays resolves each name against what is installed and builds nothing.
-//   - It returns one path per name, in order. A name no installed overlay satisfies has an empty path.
-//   - A path is used as written when the file exists.
-func installedOverlays(ctx context.Context, names []string, distro string) ([]string, error) {
+// buildName is the module `condatainer create` builds for a missing #DEP: declaration.
+//   - A ranged declaration builds the newest release a recipe source or conda offers in its range.
+//   - Any other is built as declared, as `create` resolves a name.
+func buildName(ctx context.Context, decl string) (string, error) {
+	dep, err := module.ParseDep(decl)
+	if err != nil || !dep.Ranged() {
+		return decl, nil
+	}
+	cat, err := config.OpenCatalog(ctx)
+	if err != nil {
+		return "", err
+	}
+	return build.ReleaseFor(ctx, cat, dep)
+}
+
+// installedOverlays resolves each #DEP: declaration against what is installed and builds nothing.
+//   - It returns one path per declaration, in order. One that nothing installed answers has an empty path.
+func installedOverlays(ctx context.Context, decls []string, distro string) ([]string, error) {
 	installed, err := image.ScanOverlays(image.ScanOptions{})
 	if err != nil {
 		return nil, err
 	}
 	logger := logging.FromContext(ctx)
-	paths := make([]string, len(names))
-	for i, name := range names {
-		if module.IsPathDep(name) {
-			if abs, err := filepath.Abs(name); err == nil && utils.FileExists(abs) {
-				paths[i] = abs
-			}
-			continue
-		}
-		resolved, path, ok, err := catalog.SolveInstalled(ctx, installed, distro, name)
+	paths := make([]string, len(decls))
+	for i, decl := range decls {
+		name, path, ok, err := SolveInstalled(ctx, installed, distro, decl)
 		if err != nil {
 			return nil, err
 		}
 		if ok {
 			paths[i] = path
-			if resolved != module.Normalize(name) {
-				logger.Info(fmt.Sprintf("%s -> %s", name, resolved), "kind", "note")
+			if name != decl && name != module.Normalize(decl) {
+				logger.Info(fmt.Sprintf("%s -> %s", decl, name), "kind", "note")
 			}
 		}
 	}
 	return paths, nil
 }
 
-// checkAndInstallNamedOverlays makes sure each named overlay exists and returns the resolved absolute paths.
-//   - A name is first resolved against what is installed, with no network call.
-//   - Only a name nothing installed satisfies is built, by `condatainer create` with the name as declared.
+// checkAndInstallNamedOverlays makes sure each #DEP: declaration has an overlay and returns the resolved absolute paths, in order.
+//   - A declaration is first resolved against what is installed, with no network call.
+//   - Only one nothing installed answers is built, by one `condatainer create` of the release buildName names.
 //   - `create` also reports a name nothing could satisfy before any build starts.
 //   - distro is what a bare name expands under. No prompt is shown.
-func checkAndInstallNamedOverlays(ctx context.Context, names []string, distro string) ([]string, error) {
-	condaBin := utils.SelfPath()
+func checkAndInstallNamedOverlays(ctx context.Context, decls []string, distro string) ([]string, error) {
 	logger := logging.FromContext(ctx)
-
-	resolveAll := func(pending []string, installed map[string][]string) (map[string][]string, []string, error) {
-		found := make(map[string][]string, len(pending))
-		var stillMissing []string
-		for _, name := range pending {
-			resolvedName, path, ok, err := catalog.SolveInstalled(ctx, installed, distro, name)
-			if err != nil {
-				return nil, nil, err
-			}
-			if !ok {
-				stillMissing = append(stillMissing, name)
-				continue
-			}
-			if resolvedName != module.Normalize(name) {
-				logger.Info(fmt.Sprintf("%s -> %s", name, resolvedName), "kind", "note")
-			}
-			found[name] = []string{path}
-		}
-		return found, stillMissing, nil
-	}
-
 	installed, err := image.ScanOverlays(image.ScanOptions{})
 	if err != nil {
 		return nil, err
 	}
-	resolved, missing, err := resolveAll(names, installed)
-	if err != nil {
+	paths := make([]string, len(decls))
+	var missing []int
+	for i, decl := range decls {
+		name, path, ok, err := SolveInstalled(ctx, installed, distro, decl)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			missing = append(missing, i)
+			continue
+		}
+		if name != decl && name != module.Normalize(decl) {
+			logger.Info(fmt.Sprintf("%s -> %s", decl, name), "kind", "note")
+		}
+		paths[i] = path
+	}
+	if len(missing) == 0 {
+		return paths, nil
+	}
+
+	names := make([]string, len(missing))
+	for n, i := range missing {
+		if names[n], err = buildName(ctx, decls[i]); err != nil {
+			return nil, fmt.Errorf("%s: %w", decls[i], err)
+		}
+	}
+	logger.Info("Required overlays not found, building now", "overlays", strings.Join(names, " "))
+	cmd := exec.CommandContext(ctx, utils.SelfPath(), append([]string{"create"}, names...)...)
+	cmdOut := logging.WriterFromCtx(ctx)
+	if cmdOut == nil {
+		cmdOut = os.Stdout
+	}
+	cmd.Stdout = cmdOut
+	cmd.Stderr = cmdOut
+	if err := cmd.Run(); err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == config.ExitCodeJobsSubmitted {
+			return nil, fmt.Errorf("overlay build(s) submitted to scheduler: %s — wait for them to finish, then re-run the helper",
+				strings.Join(names, ", "))
+		}
+		return nil, fmt.Errorf("condatainer create %s failed: %w", strings.Join(names, " "), err)
+	}
+	container.InvalidateInstalledOverlaysCache()
+	if installed, err = image.ScanOverlays(image.ScanOptions{}); err != nil {
 		return nil, err
 	}
-
-	// Second pass: build all missing overlays in one condatainer create call.
-	if len(missing) > 0 {
-		logger.Info("Required overlays not found, building now", "overlays", strings.Join(missing, " "))
-		args := append([]string{"create"}, missing...)
-		cmd := exec.CommandContext(ctx, condaBin, args...)
-		cmdOut := logging.WriterFromCtx(ctx)
-		if cmdOut == nil {
-			cmdOut = os.Stdout
-		}
-		cmd.Stdout = cmdOut
-		cmd.Stderr = cmdOut
-		if err := cmd.Run(); err != nil {
-			var exitErr *exec.ExitError
-			if errors.As(err, &exitErr) && exitErr.ExitCode() == config.ExitCodeJobsSubmitted {
-				return nil, fmt.Errorf("overlay build(s) submitted to scheduler: %s — wait for them to finish, then re-run the helper",
-					strings.Join(missing, ", "))
-			}
-			return nil, fmt.Errorf("condatainer create %s failed: %w", strings.Join(missing, " "), err)
-		}
-		container.InvalidateInstalledOverlaysCache()
-		installed, err = image.ScanOverlays(image.ScanOptions{})
+	var stillMissing []string
+	for n, i := range missing {
+		_, path, ok, err := SolveInstalled(ctx, installed, distro, names[n])
 		if err != nil {
 			return nil, err
 		}
-		built, stillMissing, err := resolveAll(missing, installed)
-		if err != nil {
-			return nil, err
+		if !ok {
+			stillMissing = append(stillMissing, names[n])
+			continue
 		}
-		if len(stillMissing) > 0 {
-			return nil, fmt.Errorf("overlay(s) not found after build: %s", strings.Join(stillMissing, ", "))
-		}
-		for name, p := range built {
-			resolved[name] = p
-		}
+		paths[i] = path
 	}
-
-	// Reconstruct in original order so overlay precedence matches the #DEP: order.
-	var out []string
-	for _, name := range names {
-		out = append(out, resolved[name]...)
+	if len(stillMissing) > 0 {
+		return nil, fmt.Errorf("overlay(s) not found after build: %s", strings.Join(stillMissing, ", "))
 	}
-	return out, nil
+	return paths, nil
 }
 
-// checkPackages verifies every package in meta.EnvPackages is installed in envImg's conda environment.
-//   - {KEY} tokens are filled from params first. An empty EnvPackages or envImg returns nil.
-//   - It reads the image and its paired snapshot, without launching a container.
-//   - The conda constraints =, ==, >=, <=, >, < and != are accepted.
-func checkPackages(meta HelperScriptMeta, envImg string, params map[string]string) error {
-	if meta.EnvPackages == "" || envImg == "" {
+// checkPackages checks each #ENV_PACKAGE: package against envImg's conda environment, and returns *ErrMissingPackages for the ones missing or outside their range.
+//   - A package is found by name. Its version is checked only against min= and max=.
+//   - It reads the image and its paired snapshot, without launching a container. No package or no envImg returns nil.
+func checkPackages(pkgs []helperscript.Package, envImg string) error {
+	if len(pkgs) == 0 || envImg == "" {
 		return nil
 	}
-
-	// Substitute {KEY} tokens with resolved param values.
-	resolved := meta.EnvPackages
-	for k, v := range params {
-		resolved = strings.ReplaceAll(resolved, "{"+k+"}", v)
-	}
-
 	installed, err := container.PairedPackages(envImg)
 	if err != nil {
 		return fmt.Errorf("reading conda packages from %s: %w", envImg, err)
 	}
 	if installed == nil {
-		return fmt.Errorf("no conda environment found in %s — run guided overlay setup first", envImg)
+		return fmt.Errorf("no conda environment found in %s", envImg)
 	}
-
-	var badSpecs, badMsgs []string
-	var versionChoices map[string][]string
-	for _, spec := range strings.Fields(resolved) {
-		name, op, ver := splitPkgConstraint(spec)
-		// If the version value still contains an unresolved {TOKEN}, skip the version
-		// check and treat it as a name-only requirement. If the token has a known #VALUE:
-		// list, record it so the UI can prompt the user to pick a concrete version.
-		if strings.Contains(ver, "{") {
-			if strings.HasPrefix(ver, "{") && strings.HasSuffix(ver, "}") {
-				tokenName := ver[1 : len(ver)-1]
-				if vlist := meta.ParamValues[tokenName]; len(vlist) > 0 {
-					if versionChoices == nil {
-						versionChoices = make(map[string][]string)
-					}
-					versionChoices[name] = vlist
-				}
-			}
-			op, ver = "", ""
-			spec = name
-		}
-		instVer, ok := installed[name]
-		if !ok {
-			badSpecs = append(badSpecs, spec)
-			badMsgs = append(badMsgs, name+" (not installed)")
-			continue
-		}
-		if op != "" && !checkPkgConstraint(instVer, op, ver) {
-			badSpecs = append(badSpecs, spec)
-			badMsgs = append(badMsgs, fmt.Sprintf("%s (installed: %s, need: %s%s)", name, instVer, op, ver))
+	var bad []helperscript.Package
+	var msgs []string
+	for _, p := range pkgs {
+		version, ok := installed[p.Name]
+		switch {
+		case !ok:
+			bad = append(bad, p)
+			msgs = append(msgs, p.Name+" (not installed)")
+		case !p.Admits(version):
+			bad = append(bad, p)
+			msgs = append(msgs, fmt.Sprintf("%s %s (outside %s)", p.Name, version, packageRange(p)))
 		}
 	}
-	if len(badSpecs) == 0 {
+	if len(bad) == 0 {
 		return nil
 	}
-	return &ErrMissingPackages{EnvImg: envImg, Specs: badSpecs, Messages: badMsgs, VersionChoices: versionChoices}
+	return &ErrMissingPackages{EnvImg: envImg, Packages: bad, Messages: msgs}
 }
 
-// splitPkgConstraint splits a conda package spec (e.g. "python>=3.12", "jupyterlab=4.2.1") into (name, op, version).
-//   - Single "=" is treated as exact match "==".
-//   - Returns (spec, "", "") when no operator is found.
-func splitPkgConstraint(spec string) (name, op, ver string) {
-	for _, sep := range []string{">=", "<=", "!=", "==", ">", "<"} {
-		if idx := strings.Index(spec, sep); idx >= 0 {
-			return spec[:idx], sep, spec[idx+len(sep):]
-		}
+// packageRange is a package's range as written: "min=3", "max=4" or "min=3 max=4".
+func packageRange(p helperscript.Package) string {
+	var parts []string
+	if p.Min != "" {
+		parts = append(parts, "min="+p.Min)
 	}
-	// conda single "=" means exact version
-	if idx := strings.Index(spec, "="); idx >= 0 {
-		return spec[:idx], "==", spec[idx+1:]
+	if p.Max != "" {
+		parts = append(parts, "max="+p.Max)
 	}
-	return spec, "", ""
-}
-
-// checkPkgConstraint reports whether installedVer satisfies op+requiredVer.
-func checkPkgConstraint(installedVer, op, requiredVer string) bool {
-	cmp := utils.CompareVersions(installedVer, requiredVer)
-	switch op {
-	case ">=":
-		return cmp >= 0
-	case ">":
-		return cmp > 0
-	case "<=":
-		return cmp <= 0
-	case "<":
-		return cmp < 0
-	case "==":
-		return cmp == 0
-	case "!=":
-		return cmp != 0
-	}
-	return true
+	return strings.Join(parts, " ")
 }
 
 // buildHelperCommandBody builds the bash body CreateScriptWithSpec places between its header and footer.

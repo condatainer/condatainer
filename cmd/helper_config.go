@@ -6,6 +6,8 @@ import (
 
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/helper"
+	"github.com/condatainer/condatainer/internal/helper/helperscript"
+	"github.com/condatainer/condatainer/internal/runtime/mount"
 	"github.com/condatainer/condatainer/internal/scheduler"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/condatainer/condatainer/internal/utils/units"
@@ -39,19 +41,25 @@ func runHelperConfig(name, scriptPath string, args []string) error {
 		sub = args[0]
 	}
 
-	// Load params and spec once (needed for list and -h).
-	var params []helper.HelperParam
+	// Load slots, params and spec once (needed for list, set and -h).
+	var slots []mount.Decl
+	var params []helperscript.Param
 	var spec *scheduler.ResourceSpec
 	if scriptPath != "" {
-		params, _ = helper.ParseHelperParams(scriptPath)
-		spec = helper.ResolveHelperSpec(scriptPath)
+		h, _ := helperscript.Read(scriptPath)
+		slots = h.Slots
+		params = h.Params
+		spec = helper.ResolveHelperSpec(h)
 	}
 
 	switch sub {
 	case "-h", "--help", "":
 		keys := []string{"cpu", "mem", "time", "gpu", "account", "partition"}
+		for _, d := range slots {
+			keys = append(keys, helper.SlotConfigKey(d.Name))
+		}
 		for _, p := range params {
-			keys = append(keys, p.Key)
+			keys = append(keys, strings.ToLower(p.Name))
 		}
 		// Laid out to match cobra's help format; this cannot be a real cobra
 		// command because the helper name is only known at runtime.
@@ -88,6 +96,9 @@ func runHelperConfig(name, scriptPath string, args []string) error {
 	case "set":
 		if len(args) < 3 {
 			return fmt.Errorf("usage: `condatainer helper config %s set <key> <value>`", name)
+		}
+		if err := helper.CheckSlotConfig(slots, args[1], args[2]); err != nil {
+			return err
 		}
 		if err := helper.SetHelperConfigKey(name, args[1], args[2]); err != nil {
 			return fmt.Errorf("saving config: %w", err)
@@ -132,8 +143,11 @@ func runHelperConfig(name, scriptPath string, args []string) error {
 			configRow{"account", resDefault(scheduler.Account())},
 			configRow{"partition", resDefault(scheduler.Partition())},
 		)
+		for _, d := range slots {
+			rows = append(rows, configRow{helper.SlotConfigKey(d.Name), d.Default})
+		}
 		for _, pp := range params {
-			rows = append(rows, configRow{strings.ToLower(pp.Key), pp.Default})
+			rows = append(rows, configRow{strings.ToLower(pp.Name), pp.Default})
 		}
 
 		maxKey := 4 // len("time")

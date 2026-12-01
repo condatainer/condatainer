@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -98,42 +96,21 @@ func TestResolveSlotsLeavesAnOptionalSlotUnbound(t *testing.T) {
 	}
 }
 
-func TestHelperMetaReadsSlots(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "svc")
-	text := "#!/bin/bash\n#DEP: igv\n#SLOT: genome optional=true env=GENOME_FASTA desc=genome\n"
-	if err := os.WriteFile(path, []byte(text), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	meta, err := ParseHelperScriptMeta(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(meta.Slots) != 1 || meta.Slots[0].Name != "genome" || !meta.Slots[0].Optional {
-		t.Errorf("Slots = %+v", meta.Slots)
-	}
-
-	if err := os.WriteFile(path, []byte("#!/bin/bash\n#SLOT: genome\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := ParseHelperScriptMeta(path); err == nil || !strings.Contains(err.Error(), "desc= is required") {
-		t.Errorf("a bad slot: err = %v, want it named", err)
-	}
-}
-
 func TestPrintSlotsListsDefaultsChoicesAndNeeds(t *testing.T) {
 	decls := slotDecls(t, "#SLOT: genome default=a/g choices=a/g,b/g env=GENOME_FASTA desc=genome\n"+
 		"#SLOT: index desc=index\n#SLOT: extra optional=true bin=tool desc=extra\n#SLOT: ann default=a/x choices=a/x,* desc=ann\n")
 
 	var out strings.Builder
-	printSlots(&out, decls)
+	printSlots(&out, decls, 80)
 	got := out.String()
 	for _, want := range []string{
 		"Slots (--slot NAME=OVERLAY):",
-		"genome       default: a/g",
+		"genome       genome",
+		"default: a/g",
 		"choices: a/g, b/g",
 		"needs: $GENOME_FASTA",
-		"index        required",
-		"extra        optional",
+		"index        index\n               required",
+		"extra        extra\n               optional",
 		"needs: tool on PATH",
 		"suggested: a/x",
 	} {
@@ -147,7 +124,7 @@ func TestPrintSlotsListsDefaultsChoicesAndNeeds(t *testing.T) {
 		}
 	}
 	var none strings.Builder
-	printSlots(&none, nil)
+	printSlots(&none, nil, 80)
 	if none.Len() != 0 {
 		t.Errorf("no slots printed %q", none.String())
 	}

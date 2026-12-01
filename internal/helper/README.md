@@ -12,13 +12,21 @@ Runs the lifecycle of a helper service job: resolve params, check overlays, subm
 - Every run records `Connect`, the `helper.connect` value at submission.
   - The bind address is fixed at submission. Only `direct` binds all interfaces.
   - The dashboard that connects later may be a restarted process, so it reads the run, not current config.
-- Headers are read by `utils.ScanAnnotations`, as in a recipe, and resources by `scheduler.ParseResourceHeaders`. A resource header or `#SINGLETON:` value that does not parse refuses the run and names its line.
-- Headers a helper has no use for are not read.
+- Headers are read by `helperscript`, one decode of the whole block. A line that does not read refuses the run and names its line.
 - Account and partition resolve the same way on every entry point: flag or dashboard field, then config.
   - A rerun from history fills them as a typed flag does, so they win over the saved config.
   - A scheduler run records them in its history. A headless run ignores them, so it records neither.
   - They are applied once, in `buildHelperScriptSpecs`.
   - There is no script-header tier. `#NCPU:` and `#MEM:` describe what the workload needs. Account and partition describe the user's own cluster access, which a script cannot know.
+
+## Saved config
+
+- A slot's choice is saved as `slot.NAME`, so it cannot meet a parameter of the same name.
+- It stands below `--slot`, the form and a reused run, since those are choices made for this run.
+- When it is saved, a closed `choices=` takes a choice as written, by its full or short name.
+  - A partial name is refused there: what it resolves to depends on what is installed when the helper runs.
+- When the helper runs, it is checked as a `--slot` value is. One the slot no longer takes is refused, not dropped, since the user saved it on purpose.
+- Keys are lower case and slot names keep their case, so two slots differing only in case share one key.
 
 ## Source index
 
@@ -49,7 +57,7 @@ Runs the lifecycle of a helper service job: resolve params, check overlays, subm
 ## Binds
 
 - A `#BIND:` value reaches the wrapper's shell as one word. Only `$VAR` and `${VAR}` in it expand, on the node the job runs on.
-- A space, a quote or a command substitution in it, or in a `#PARAM:` default, is text and never runs.
+- A space, a quote or a command substitution in it, or in a parameter's value, is text and never runs.
 - A source under `$CNT_HELPER_STATE_DIR` is created before submission, since the state directory is known on the login node.
 
 ## Overlays
@@ -59,15 +67,18 @@ Runs the lifecycle of a helper service job: resolve params, check overlays, subm
 - A name nothing installed answers is built as it is outside a project.
 - A pinned artifact absent on this machine is refused with a pointer to `project restore`.
 - A named overlay is a fixed requirement. It is built without a prompt.
+- A line with `min=` or `max=` takes the newest installed release in its range. Missing, the newest release a source offers in range is built, as `create --needed-by` builds one.
 - An `optional=true` line is mounted when an installed overlay satisfies it, and skipped otherwise.
   - It never builds or pulls, so a site decides what a helper offers by what it installs.
   - It resolves like a required name, including through a project's pins.
 - A `#SLOT:` is bound with `--slot SLOT=OVERLAY`, and its overlay mounts on top of the optional lines.
   - A slot with no default and no value refuses the launch. The overlay is built like a required name and then checked for the variables and commands the slot needs.
 - Names resolve against what is installed before anything is built, so a satisfied name costs no network call.
-- `#ENV_PACKAGES:` is two requirements: the packages are installed, and a writable form exists to install into.
+- `#ENV_PACKAGE:` is two requirements: the packages are installed, and a writable form exists to install into. `#ENV_REQUIRED:` is the second alone.
   - A bare `.sqf` snapshot can satisfy the first. It cannot satisfy the second, so the plan refuses it and guided creation runs.
   - Guided creation still mounts the paired snapshot during the install. Only the difference lands in the new `.img`.
+- A package is checked by name, and its version only against `min=` and `max=`.
+  - A range reaches micromamba only as an exact version, the newest listed in range, since a `>` in a spec is read by the shell.
 - The package check reads the `.img` and its paired snapshot together.
   - A thin `.img` on a frozen snapshot holds only the newest delta. Checking it alone would block every helper on a good environment.
 - `CheckEnv` reports size and snapshot through the paired lookups for the same reason.
@@ -133,6 +144,8 @@ Runs the lifecycle of a helper service job: resolve params, check overlays, subm
   - A run that finishes prunes the file, and removes the state folder of each run it drops.
   - A pending, starting or running run is never pruned and never counts.
 - `no_project` is set when the run ignored the project. A rerun ignores it again, since the overlays it recorded were solved without the project.
+- `params` holds the values given, by `--param`, the form, the saved config or a reused run, and leaves out one equal to its default, so a changed `default=` reaches a rerun.
+  - A reuse drops a parameter the helper no longer declares, or a value no longer in its `values=`, and that parameter takes its default.
 - `slots` maps each bound slot to the exact overlay name it mounted. A reuse restores the slots the script still declares, and drops one it no longer declares or a strict slot no longer takes. The exact name keeps a newer overlay from changing what a reused run mounts.
 
 ## Shared history
@@ -144,13 +157,11 @@ Runs the lifecycle of a helper service job: resolve params, check overlays, subm
   - A project's presence already changes overlay resolution, so creating one could break the launch.
 - Dedup is by content and recency is the file mtime. A repeat bumps the mtime.
   - The bump uses `UTIME_NOW`, not `os.Chtimes`, so any member of a group-writable `cnt-lock/` can do it.
-- What is offered back is what the user chose: the `-o` overlays, the slots and the params behind the `#DEP:` names.
+- What is offered back is what the user chose: the `-o` overlays and the slots.
   - A slot is stored as the exact overlay it mounted, so a reuse mounts the same one. A slot the helper no longer declares, or a strict slot no longer takes, is not offered.
-  - The params are not stored. They are recovered by matching the recorded names against the helper's current template.
-  - `r/4.4.3` against `r/{POSIT_R}` gives `POSIT_R=4.4.3`, so the same version is restored.
-  - `#ENV_PACKAGES:` params are never recorded or recovered. They control the env overlay's content.
-  - A bare required name such as `rstudio-server` is recorded as declared, so it still follows the latest.
-- A run with no added overlays, no slot and no recoverable param has nothing to offer, so it is skipped.
+  - No parameter is stored. The history is the project's, shared and maybe committed, and a parameter changes nothing that is mounted.
+  - A required `#DEP:` is recorded as declared, so a bare name still follows the latest.
+- A run with no added overlays and no slot has nothing to offer, so it is skipped.
 - Reuse is offered, never applied silently. The CLI offers the newest on a fresh start. The web UI has an "Overlay history" button, enabled only when there is something to reuse, that opens a list to choose from.
 - The same records feed the project's "used but not pinned" signals, slot overlays included.
 - It is a separate package, `internal/helperhistory`, because `internal/project` reads it and `internal/helper` already imports `internal/project`.

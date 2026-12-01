@@ -95,8 +95,7 @@ Both sides.
   - A conditional header chooses its line only when the headers are the source of the resources.
   - A script whose directives set resources refuses a conditional header, since ignoring it would hide the condition.
 - Only the scheduler knows the directive prefixes. The dashboard asks it whether a recipe's text holds one.
-- A helper has no header reader on `jobrequest` yet. `ParseResourceHeaders` reads its lines, one each and with no condition.
-  - An empty value there is the same as no header, and a value that does not parse is an error naming its line.
+- A helper's resource headers come decoded as `jobrequest.Resources`, one line each. `PlainResources` turns them into the defaults its flags and the dashboard override, since a helper submits no script with them.
 
 ## Which source a script is read from
 

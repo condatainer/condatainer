@@ -421,18 +421,9 @@ function _applyPendingStartSelection(clear) {
 }
 
 /* ── Apply saved-config as placeholders ───── */
-function _parseParamOpts(pv, key) {
-  const values = (pv || {})[key] || [];
-  const isOpen = values.length > 0 && values[values.length - 1] === '*';
-  const opts   = isOpen ? values.slice(0, -1) : values;
-  return { opts, isOpen };
-}
-
-function _computeParams(params, pv) {
-  return (params || []).map(p => {
-    const { opts, isOpen } = _parseParamOpts(pv, p.key);
-    return { p, opts, isOpen };
-  });
+// A parameter's menu is its values=, a closed list.
+function _computeParams(params) {
+  return (params || []).map(p => ({ p, opts: p.values || [], isOpen: false }));
 }
 
 function _rdPh(rd) {
@@ -446,10 +437,9 @@ function _rdPh(rd) {
   };
 }
 
-function _paramPlaceholder(param, opts) {
+function _paramPlaceholder(param) {
   if (!param) return '';
   if (param.default) return param.default;
-  if (opts && opts.length) return opts[0];
   return param.optional ? '(optional)' : '';
 }
 
@@ -463,13 +453,7 @@ function _applyConfigPlaceholders() {
   gid('cfg-account').placeholder   = cfg.account   || ph.account;
   gid('cfg-partition').placeholder = cfg.partition || ph.partition;
   _refreshGpuSuggestions();
-  _helperParamKeys.forEach(key => {
-    const el = gid('hparam-' + key);
-    if (!el) return;
-    const param = (selectedHelper?.params || []).find(p => p.key === key);
-    const { opts } = _parseParamOpts(selectedHelper?.param_values, key);
-    el.placeholder = cfg[key.toLowerCase()] || _paramPlaceholder(param, opts);
-  });
+  _applyParamPlaceholders();
   renderModuleChips();
 }
 
@@ -489,7 +473,6 @@ function openHelperConfigModal() {
   const body   = gid('hcfg-body');
   const rd     = selectedHelper.resource_defaults || {};
   const params = selectedHelper.params || [];
-  const pv     = selectedHelper.param_values || {};
 
   const rph = _rdPh(rd);
   const resRows = [
@@ -501,7 +484,7 @@ function openHelperConfigModal() {
     { key: 'partition', label: 'Partition',     ph: rph.partition },
   ];
 
-  const paramComputed = _computeParams(params, pv);
+  const paramComputed = _computeParams(params);
 
   let html = '<div class="param-grid">';
 
@@ -525,23 +508,42 @@ function openHelperConfigModal() {
       '</div>';
   });
 
+  if (_helperSlots.length) {
+    html += '<div class="f-divider" style="grid-column:1/-1;margin:10px 0 2px">Slots</div>';
+  }
+  _helperSlots.forEach(s => {
+    const key   = 'slot.' + s.name.toLowerCase();
+    const saved = _helperSavedConfig[key] || '';
+    const ph    = s.default || (s.optional ? '(none)' : '');
+    html += '<span class="param-name">' + escHtml(s.name) + '</span>' +
+      '<div class="param-cell">' +
+        '<div class="combo-wrap" id="combo-hcfg-' + escHtml(key) + '">' +
+          '<input class="field-input combo-input" id="hcfg-' + escHtml(key) + '" autocomplete="off"' +
+          ' value="' + escHtml(saved) + '" data-value="' + escHtml(saved) + '"' +
+          ' placeholder="' + escHtml(ph) + '">' +
+          '<div class="combo-list" id="combo-list-hcfg-' + escHtml(key) + '"></div>' +
+        '</div>' +
+        (s.description ? '<span class="param-desc">' + escHtml(s.description) + '</span>' : '') +
+      '</div>';
+  });
+
   if (params.length) {
     html += '<div class="f-divider" style="grid-column:1/-1;margin:10px 0 2px">Helper params</div>';
   }
 
   paramComputed.forEach(({ p, opts }) => {
-    const saved = _helperSavedConfig[p.key.toLowerCase()] || '';
-    const ph    = _paramPlaceholder(p, opts);
-    html += '<span class="param-name">' + escHtml(p.key) + '</span>' +
+    const saved = _helperSavedConfig[p.name.toLowerCase()] || '';
+    const ph    = _paramPlaceholder(p);
+    html += '<span class="param-name">' + escHtml(p.name) + '</span>' +
       '<div class="param-cell">' +
         (opts.length
-          ? '<div class="combo-wrap" id="combo-hcfg-' + escHtml(p.key) + '">' +
-              '<input class="field-input combo-input" id="hcfg-' + escHtml(p.key) + '" autocomplete="off"' +
+          ? '<div class="combo-wrap" id="combo-hcfg-' + escHtml(p.name) + '">' +
+              '<input class="field-input combo-input" id="hcfg-' + escHtml(p.name) + '" autocomplete="off"' +
               ' value="' + escHtml(saved) + '" data-value="' + escHtml(saved) + '"' +
               ' placeholder="' + escHtml(ph) + '">' +
-              '<div class="combo-list" id="combo-list-hcfg-' + escHtml(p.key) + '"></div>' +
+              '<div class="combo-list" id="combo-list-hcfg-' + escHtml(p.name) + '"></div>' +
             '</div>'
-          : '<input class="field-input" id="hcfg-' + escHtml(p.key) + '" value="' + escHtml(saved) +
+          : '<input class="field-input" id="hcfg-' + escHtml(p.name) + '" value="' + escHtml(saved) +
               '" placeholder="' + escHtml(ph) + '">') +
         (p.description ? '<span class="param-desc">' + escHtml(p.description) + '</span>' : '') +
       '</div>';
@@ -557,8 +559,9 @@ function openHelperConfigModal() {
     refresh();
     ['input', 'change'].forEach(ev => gid('hcfg-partition').addEventListener(ev, refresh));
   }
+  _helperSlots.forEach(s => initCombobox('hcfg-slot.' + s.name.toLowerCase(), s.options || [], !s.strict, null));
   paramComputed.forEach(({ p, opts, isOpen }) => {
-    if (opts.length) initCombobox('hcfg-' + p.key, opts, isOpen, null);
+    if (opts.length) initCombobox('hcfg-' + p.name, opts, isOpen, null);
   });
 
   gid('hcfg-modal').classList.add('open');
@@ -571,10 +574,15 @@ async function saveHelperConfigModal() {
     const el = gid('hcfg-' + k);
     if (el) data[k] = el.value.trim();
   });
+  _helperSlots.forEach(s => {
+    const key = 'slot.' + s.name.toLowerCase();
+    const el  = gid('hcfg-' + key);
+    if (el) data[key] = (el.dataset.value !== undefined ? el.dataset.value : el.value).trim();
+  });
   (selectedHelper.params || []).forEach(p => {
-    const el = gid('hcfg-' + p.key);
+    const el = gid('hcfg-' + p.name);
     if (!el) return;
-    data[p.key.toLowerCase()] = (el.dataset.value !== undefined ? el.dataset.value : el.value).trim();
+    data[p.name.toLowerCase()] = (el.dataset.value !== undefined ? el.dataset.value : el.value).trim();
   });
   try {
     const r = await fetch('api/helpers/' + encodeURIComponent(selectedHelper.name) + '/config', {
@@ -587,6 +595,7 @@ async function saveHelperConfigModal() {
     _helperSavedConfig = reply.values || {};
     _helperSavedNums   = reply;
     _applyConfigPlaceholders();
+    _applySlotPlaceholders();
     closeModal('hcfg-modal');
   } catch {}
 }
@@ -628,15 +637,11 @@ function resetStartForm(helper) {
   gid('ov-pkgs').value = '';
   gid('ov-create-btn').disabled = true;
 
-  const _pv = (h && h.param_values) || {};
   _ovTokenKeys.forEach(key => {
     const input = gid('ovtok-' + key);
     if (!input) return;
-    const { opts } = _parseParamOpts(_pv, key);
-    const param = (h?.params || []).find(p => p.key === key);
-    const value = (param && param.default) || (opts[0] || '');
-    input.value = value;
-    input.dataset.value = value;
+    input.value = '';
+    input.dataset.value = '';
     input.classList.remove('combo-invalid');
   });
   updateOvPreview();
@@ -749,24 +754,20 @@ function selectHelper(name, overrides) {
 
   // Helper-specific params
   const params    = selectedHelper.params || [];
-  _helperParamKeys = params.map(p => p.key);
+  _helperParamKeys = params.map(p => p.name);
   const paramWrap  = gid('helper-params-wrap');
   if (params.length) {
-    const pv = selectedHelper.param_values || {};
-    const computed = _computeParams(params, pv);
+    const computed = _computeParams(params);
     paramWrap.innerHTML =
       '<div class="f-divider">Helper params</div>' +
       '<div class="param-grid">' +
       computed.map(({ p, opts }) => {
-        const ph      = _paramPlaceholder(p, opts);
-        const isRequired = !p.optional && !p.default;
-        const initVal = (p.optional && opts.length) ? opts[0] : '';
+        const ph      = _paramPlaceholder(p);
         const input  = opts.length
-          ? makeComboboxHtml('hparam-' + p.key, initVal, ph)
-          : '<input class="field-input" id="hparam-' + escHtml(p.key) + '"' +
-              (isRequired ? ' data-required="1"' : '') +
+          ? makeComboboxHtml('hparam-' + p.name, '', ph)
+          : '<input class="field-input" id="hparam-' + escHtml(p.name) + '"' +
               ' placeholder="' + escHtml(ph) + '">';
-        return '<span class="param-name">' + escHtml(p.key) + '</span>' +
+        return '<span class="param-name">' + escHtml(p.name) + '</span>' +
           '<div class="param-cell">' +
             input +
             (p.description ? '<span class="param-desc">' + escHtml(p.description) + '</span>' : '') +
@@ -775,17 +776,16 @@ function selectHelper(name, overrides) {
       '</div>';
     // Wire comboboxes after HTML is in the DOM
     computed.forEach(({ p, opts, isOpen }) => {
-      if (opts.length) initCombobox('hparam-' + p.key, opts, isOpen, () => { renderModuleChips(); _markRequiredParams(); });
+      if (opts.length) initCombobox('hparam-' + p.name, opts, isOpen, () => { renderModuleChips(); _markRequiredParams(); });
       const isRequired = !p.optional && !p.default;
-      const el = gid('hparam-' + p.key);
+      const el = gid('hparam-' + p.name);
       if (!el) return;
       el.addEventListener('input', () => { renderModuleChips(); _saveSelection(); _markRequiredParams(); });
-      if (!isRequired) return;
-      el.dataset.required = '1';
+      if (isRequired) el.dataset.required = '1';
       // Plain inputs need their own blur listener; combobox inputs use initCombobox's
       if (!opts.length) {
         el.addEventListener('blur', () =>
-          el.classList.toggle('combo-invalid', !el.value.trim()));
+          el.classList.toggle('combo-invalid', !!el.dataset.required && !el.value.trim()));
       }
     });
     // Restore param values when rerunning
@@ -833,6 +833,9 @@ function selectHelper(name, overrides) {
       if (!overrides) {
         _applyConfigPlaceholders();
       }
+      // A rerun fills values; the placeholders behind them still show the saved config.
+      _applySlotPlaceholders();
+      _applyParamPlaceholders();
       _renderHelperConfigWrap();
     }).catch(() => {});
 
@@ -959,7 +962,7 @@ async function checkProjectReuse() {
 
 function _reuseSummary(c) {
   const pairs = o => Object.entries(o || {}).sort().map(([k, v]) => k + '=' + v);
-  return pairs(c.params).concat(pairs(c.slots), c.overlays || []).map(escHtml).join(', ');
+  return pairs(c.slots).concat(c.overlays || []).map(escHtml).join(', ');
 }
 
 function openReuseModal() {
@@ -972,18 +975,12 @@ function openReuseModal() {
   gid('rh-modal').classList.add('open');
 }
 
-// applyReuseOverlays sets the helper params and slots and fills the added overlays from the
-// chosen combination.
+// applyReuseOverlays sets the slots and fills the added overlays from the chosen combination.
 async function applyReuseOverlays(i) {
   closeModal('rh-modal');
   const combo = _reuseCombos[i];
   if (!combo) return;
   await ensureOverlaysLoaded();
-  Object.entries(combo.params || {}).forEach(([k, v]) => {
-    const el = gid('hparam-' + k);
-    if (el) { el.value = v; el.dataset.value = v; }
-  });
-  _markRequiredParams();
   Object.entries(combo.slots || {}).forEach(([k, v]) => {
     const el = gid('hslot-' + k);
     if (el) { el.value = v; el.dataset.value = v; el.classList.remove('combo-invalid'); }
@@ -1006,6 +1003,23 @@ function _addExternalOverlay(path) {
 }
 
 // A required param is red until it has a value, not only after it was visited.
+// _applyParamPlaceholders shows each parameter's saved value, else its default, as its placeholder.
+// A parameter with a saved value is not required, since the server fills it on start.
+function _applyParamPlaceholders() {
+  (selectedHelper?.params || []).forEach(p => {
+    const el = gid('hparam-' + p.name);
+    if (!el) return;
+    const saved = _helperSavedConfig[p.name.toLowerCase()] || '';
+    el.placeholder = saved || _paramPlaceholder(p);
+    if (!p.optional && !p.default && !saved) el.dataset.required = '1';
+    else {
+      delete el.dataset.required;
+      el.classList.remove('combo-invalid');
+    }
+  });
+  _markRequiredParams();
+}
+
 function _markRequiredParams() {
   _helperParamKeys.forEach(key => {
     const el = gid('hparam-' + key);
@@ -1017,12 +1031,14 @@ function _markRequiredParams() {
 // A #SLOT: is a place the user fills with an overlay. The server lists the installed
 // overlays that have what the slot needs, so the form offers only what would launch.
 let _helperSlotNames = [];
+let _helperSlots     = []; // the /slots reply, which the Defaults modal reuses
 
 async function renderHelperSlots() {
   const wrap = gid('helper-slots-wrap');
   if (!wrap) return;
   const helperName = selectedHelper?.name;
   _helperSlotNames = [];
+  _helperSlots     = [];
   wrap.innerHTML = '';
   if (!helperName) return;
   let slots = [];
@@ -1033,27 +1049,40 @@ async function renderHelperSlots() {
   if (selectedHelper?.name !== helperName || !slots.length) return;
 
   _helperSlotNames = slots.map(s => s.name);
+  _helperSlots     = slots;
   wrap.innerHTML =
     '<div class="f-divider">Slots</div>' +
     '<div class="param-grid">' +
     slots.map(s => {
-      const ph = s.default ? s.default : (s.optional ? '(none)' : 'required');
       const needs = [].concat((s.env || []).map(v => '$' + v), (s.bin || []).map(c => c + ' on PATH')).join(', ');
       return '<span class="param-name">' + escHtml(s.name) + '</span>' +
         '<div class="param-cell">' +
-          makeComboboxHtml('hslot-' + s.name, '', ph) +
+          makeComboboxHtml('hslot-' + s.name, '', '') +
+          (s.description ? '<span class="param-desc">' + escHtml(s.description) + '</span>' : '') +
           (needs ? '<span class="param-desc">Needs ' + escHtml(needs) + '</span>' : '') +
         '</div>';
     }).join('') +
     '</div>';
   slots.forEach(s => {
     const el = gid('hslot-' + s.name);
-    const required = !!el && !s.default && !s.optional;
-    // A slot that must be filled is red until it has a value, not only after it was visited.
-    const mark = () => el.classList.toggle('combo-invalid', !el.value.trim());
-    if (required) el.dataset.required = '1';
-    initCombobox('hslot-' + s.name, s.options || [], !s.strict, required ? mark : null);
-    if (required) mark();
+    if (!el) return;
+    const mark = () => el.classList.toggle('combo-invalid', !!el.dataset.required && !el.value.trim());
+    initCombobox('hslot-' + s.name, s.options || [], !s.strict, mark);
+  });
+  _applySlotPlaceholders();
+}
+
+// _applySlotPlaceholders shows each slot's saved choice, else its default, as its placeholder.
+// A slot with neither, and not optional, must be filled, and is red until it has a value.
+function _applySlotPlaceholders() {
+  _helperSlots.forEach(s => {
+    const el = gid('hslot-' + s.name);
+    if (!el) return;
+    const saved = _helperSavedConfig['slot.' + s.name.toLowerCase()] || '';
+    el.placeholder = saved || s.default || (s.optional ? '(none)' : 'required');
+    if (!saved && !s.default && !s.optional) el.dataset.required = '1';
+    else delete el.dataset.required;
+    el.classList.toggle('combo-invalid', !!el.dataset.required && !el.value.trim());
   });
 }
 
@@ -1159,7 +1188,6 @@ async function useSnapshotOverlay(path) {
     cwd:              gid('cfg-cwd').value.trim(),
     base_packages:    '',
     extra_packages:   '',
-    post_install_cmd: '',
   }; // size omitted — the server applies its own default
   _opRunning = true;
   _applyStartLock();
@@ -1300,89 +1328,79 @@ function toggleOverlayCreate() {
   }
 }
 
-// Renders token inputs (comboboxes/text) driven by env_packages {KEY} tokens.
+// The versions conda lists for each #ENV_PACKAGE: that needs one, within its range, newest first, by package name.
+let _ovVersions = {};
+
+// A package needs a version chosen when prompt= asks one or a range limits it, so micromamba never gets a range.
+function _needsVersion(p) { return !!(p.prompt || p.min || p.max); }
+
+async function _loadPackageVersions(h) {
+  const out = {};
+  await Promise.all((h.packages || []).filter(_needsVersion).map(async p => {
+    try {
+      const r = await fetch('api/helpers/' + encodeURIComponent(h.name) +
+        '/package-versions?package=' + encodeURIComponent(p.name));
+      out[p.name] = r.ok ? await r.json() : [];
+    } catch { out[p.name] = []; }
+  }));
+  return out;
+}
+
+// Renders one version menu for each #ENV_PACKAGE: with prompt=, labelled by its question.
 function renderOverlayCreateForm() {
   _ovTokenKeys = [];
+  _ovVersions = {};
   const wrap = gid('ov-token-wrap');
   const prevWrap = gid('ov-pkg-preview-wrap');
-  if (!selectedHelper) {
+  const pkgs = (selectedHelper && selectedHelper.packages) || [];
+  if (!pkgs.length) {
     wrap.innerHTML = '';
     prevWrap.style.display = 'none';
     return;
   }
-  if (!selectedHelper.env_packages) {
-    wrap.innerHTML = '';
-    prevWrap.style.display = 'none';
-    return;
-  }
 
-  const tokens = extractTokens(selectedHelper.env_packages);
-  _ovTokenKeys = tokens;
-
-  if (!tokens.length) {
-    wrap.innerHTML = '';
-    prevWrap.style.display = 'block';
-    gid('ov-pkgs').addEventListener('input', updateOvPreview);
-    updateOvPreview();
-    return;
-  }
-
-  const paramValues = selectedHelper.param_values || {};
-  const params      = selectedHelper.params || [];
-
-  const computed = tokens.map(key => {
-    const { opts, isOpen } = _parseParamOpts(paramValues, key);
-    const param  = params.find(p => p.key === key);
-    return { key, opts, isOpen, param };
-  });
-
-  wrap.innerHTML = '<div class="form-grid">' +
-    computed.map(({ key, opts, param }) => {
-      const defVal = (param && param.default) || (opts[0] || '');
-      const desc   = param ? param.description : '';
-      return '<div class="field">' +
-        '<label class="field-label">' + escHtml(key) + '</label>' +
-        (opts.length
-          ? makeComboboxHtml('ovtok-' + key, '', defVal)
-          : '<input class="field-input" id="ovtok-' + escHtml(key) + '" placeholder="' + escHtml(defVal) + '">') +
-        (desc ? '<span class="param-desc">' + escHtml(desc) + '</span>' : '') +
-      '</div>';
-    }).join('') +
-  '</div>';
-
-  // Wire comboboxes and inputs to preview updates
-  computed.forEach(({ key, opts, isOpen }) => {
-    if (opts.length) {
-      initCombobox('ovtok-' + key, opts, isOpen, updateOvPreview);
-    } else {
-      const el = gid('ovtok-' + key);
-      if (el) el.addEventListener('input', updateOvPreview);
-    }
-  });
+  const asked = pkgs.filter(p => p.prompt);
+  _ovTokenKeys = asked.map(p => p.name);
+  wrap.innerHTML = asked.length ? '<div class="form-grid">' +
+    asked.map(p =>
+      '<div class="field">' +
+        '<label class="field-label">' + escHtml(p.prompt) + '</label>' +
+        makeComboboxHtml('ovtok-' + p.name, '', '') +
+      '</div>').join('') +
+  '</div>' : '';
 
   prevWrap.style.display = 'block';
   gid('ov-pkgs').addEventListener('input', updateOvPreview);
   updateOvPreview();
+
+  const h = selectedHelper;
+  _loadPackageVersions(h).then(versions => {
+    if (selectedHelper !== h) return;
+    _ovVersions = versions;
+    asked.forEach(p => {
+      const list = versions[p.name] || [];
+      const el = gid('ovtok-' + p.name);
+      if (el) el.placeholder = list[0] || '';
+      initCombobox('ovtok-' + p.name, list, false, updateOvPreview);
+    });
+    updateOvPreview();
+  });
 }
 
-function extractTokens(tmpl) {
-  const seen = new Set(), result = [];
-  let m; const re = /\{([A-Z][A-Z0-9_]*)\}/g;
-  while ((m = re.exec(tmpl)) !== null) {
-    if (!seen.has(m[1])) { seen.add(m[1]); result.push(m[1]); }
-  }
-  return result;
+// The spec that installs each #ENV_PACKAGE:: the version asked or the newest in range, else the package as written.
+function _ovSpecs() {
+  return ((selectedHelper && selectedHelper.packages) || []).map(p => {
+    if (!_needsVersion(p)) return p.spec;
+    const el = gid('ovtok-' + p.name);
+    const typed = el ? (el.dataset.value !== undefined ? el.dataset.value : el.value).trim() : '';
+    const v = typed || (_ovVersions[p.name] || [])[0] || '';
+    return v ? p.spec + '=' + v : p.spec;
+  });
 }
 
 function updateOvPreview() {
   if (!selectedHelper) return;
-  let s = selectedHelper.env_packages || '';
-  _ovTokenKeys.forEach(k => {
-    const el       = gid('ovtok-' + k);
-    const v        = el ? (el.dataset.value !== undefined ? el.dataset.value : el.value) : '';
-    const fallback = el ? (el.placeholder || ('{' + k + '}')) : ('{' + k + '}');
-    s = s.replaceAll('{' + k + '}', v || fallback);
-  });
+  let s = _ovSpecs().join(' ');
   const extra = (gid('ov-pkgs')?.value || '').trim();
   if (extra) s += ' ' + extra;
   gid('ov-pkg-preview').textContent = s;
@@ -1531,45 +1549,26 @@ async function createOverlay() {
   const name = gid('ov-name').value || 'my-env.img';
   const size  = gid('ov-size').value; // "" defers to the server's own default
 
-  // Validate closed comboboxes — non-empty values must be from the list.
+  // A version asked must be one conda lists within the package's range.
   for (const key of _ovTokenKeys) {
-    const paramValues = (selectedHelper && selectedHelper.param_values) || {};
-    const values = paramValues[key] || [];
-    const isOpen = values.length > 0 && values[values.length - 1] === '*';
-    const opts   = isOpen ? values.slice(0, -1) : values;
-    if (!isOpen && opts.length) {
-      const el = gid('ovtok-' + key);
-      const v  = el ? el.value : '';
-      if (v && !opts.includes(v)) {
-        el && el.classList.add('combo-invalid');
-        showProgressError('Creating ' + name, key + ': select a value from the list.');
-        return;
-      }
+    const opts = _ovVersions[key] || [];
+    const el = gid('ovtok-' + key);
+    const v  = el ? el.value : '';
+    if (v && opts.length && !opts.includes(v)) {
+      el && el.classList.add('combo-invalid');
+      showProgressError('Creating ' + name, key + ': select a version from the list.');
+      return;
     }
-  }
-
-  // Resolve {KEY} tokens in env_packages; empty → fall back to placeholder (default).
-  const params = _collectParams();
-  let basePkgs = selectedHelper?.env_packages || '';
-  _ovTokenKeys.forEach(k => {
-    const el       = gid('ovtok-' + k);
-    const v        = el ? (el.dataset.value !== undefined ? el.dataset.value : el.value) : '';
-    const fallback = el ? (el.placeholder || ('{' + k + '}')) : ('{' + k + '}');
-    basePkgs = basePkgs.replaceAll('{' + k + '}', v || fallback);
-  });
-  // Also resolve helper params ({KEY} in env_packages that come from #PARAM:)
-  for (const [k, v] of Object.entries(params)) {
-    basePkgs = basePkgs.replaceAll('{' + k + '}', v);
   }
 
   const extraPkgs = gid('ov-pkgs').value;
   const body = {
     name,
     size,
-    cwd:              gid('cfg-cwd').value.trim(),
-    base_packages:    basePkgs,
-    extra_packages:   extraPkgs,
-    post_install_cmd: selectedHelper?.env_post_install || '',
+    cwd:            gid('cfg-cwd').value.trim(),
+    base_packages:  _ovSpecs().join(' '),
+    extra_packages: extraPkgs,
+    helper:         selectedHelper?.name || '',
   };
 
   const createUseBtn = gid('ov-create-btn');
@@ -1828,22 +1827,8 @@ function renderModuleChips() {
   if (!list) return;
 
   // Required and optional overlays from the helper script — greyed out, not removable.
-  // Resolve {KEY} tokens using current param values (or defaults).
-  const params = _collectParams();
-  const pv     = selectedHelper?.param_values || {};
-  (selectedHelper?.params || []).forEach(p => {
-    if (!(p.key in params)) {
-      const vals = pv[p.key] || [];
-      params[p.key] = _helperSavedConfig[p.key.toLowerCase()] || p.default || (vals[0] || '');
-    }
-  });
-  const fill = name => {
-    let resolved = name;
-    Object.entries(params).forEach(([k, v]) => { resolved = resolved.replaceAll('{' + k + '}', v); });
-    return resolved;
-  };
   // The #DEP: lines in the order written, required and optional together.
-  const depLines = (selectedHelper?.dep_lines || []).map(l => ({ name: fill(l.name), optional: !!l.optional }));
+  const depLines = (selectedHelper?.dep_lines || []).map(l => ({ name: l.name, optional: !!l.optional }));
   const requiredResolved = depLines.filter(l => !l.optional).map(l => l.name);
   const optionalResolved = depLines.filter(l => l.optional).map(l => l.name);
   _syncProjectInfo(requiredResolved, optionalResolved);

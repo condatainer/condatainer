@@ -15,6 +15,7 @@ import (
 	ui "github.com/condatainer/condatainer/cmd/internal/ui"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/helper"
+	"github.com/condatainer/condatainer/internal/helper/helperscript"
 	"github.com/condatainer/condatainer/internal/runtime/apptainer"
 	"github.com/condatainer/condatainer/internal/scheduler"
 	"github.com/condatainer/condatainer/internal/server"
@@ -32,7 +33,7 @@ var helperRunCmd = &cobra.Command{
 
 - It submits a job, starts the app, and opens an SSH tunnel to your browser.
 - It returns after submitting, and prints the access URL when the app is ready.
-- Each helper has its own flags, shown by ` + "`condatainer helper run <name> -h`" + `.
+- ` + "`condatainer helper run <name> -h`" + ` shows what a helper takes.
 - Per-run scheduler options: cpu, mem, time, gpu, account, partition.
 - They can also be saved as defaults.`,
 	Example: `  condatainer helper run code-server
@@ -59,6 +60,8 @@ type postScriptHelperFlags struct {
 	overlays     []string
 	slotSet      bool
 	slots        []string
+	paramSet     bool
+	params       []string
 	cwdSet       bool
 	cwd          string
 	accountSet   bool
@@ -152,7 +155,7 @@ func parsePostScriptHelperFlags(args []string) (postScriptHelperFlags, []string,
 				}
 				flags.gpuSet = true
 				flags.gpu = v
-			case "--env-img":
+			case "--env-overlay":
 				v, err := valueFor(name, &i, val, hasVal)
 				if err != nil {
 					return flags, nil, err
@@ -173,6 +176,13 @@ func parsePostScriptHelperFlags(args []string) (postScriptHelperFlags, []string,
 				}
 				flags.slotSet = true
 				flags.slots = append(flags.slots, v)
+			case "--param":
+				v, err := valueFor(name, &i, val, hasVal)
+				if err != nil {
+					return flags, nil, err
+				}
+				flags.paramSet = true
+				flags.params = append(flags.params, v)
 			case "--cwd":
 				v, err := valueFor(name, &i, val, hasVal)
 				if err != nil {
@@ -338,14 +348,21 @@ func runHelperRun(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	if len(scriptArgs) > 0 {
+		return fmt.Errorf("unknown argument %s", scriptArgs[0])
+	}
+	given, err := helper.ParseParamValues(postFlags.params)
+	if err != nil {
+		return err
+	}
 
 	// startedWithArgs is true when the user supplied explicit resource/path/param flags,
 	// meaning we skip the history-reuse menu and go straight to settings.
 	startedWithArgs := postFlags.cpusSet || postFlags.memSet ||
 		postFlags.timeSet || postFlags.gpuSet ||
-		postFlags.envSet || postFlags.overlaySet || postFlags.slotSet || postFlags.cwdSet ||
+		postFlags.envSet || postFlags.overlaySet || postFlags.slotSet || postFlags.paramSet || postFlags.cwdSet ||
 		postFlags.accountSet || postFlags.partitionSet || postFlags.excludeSet ||
-		postFlags.newSet || postFlags.noProjectSet || len(scriptArgs) > 0
+		postFlags.newSet || postFlags.noProjectSet
 
 	// Find script in all search paths.
 	scriptPath, err := config.FindHelperScript(scriptName)
@@ -400,8 +417,10 @@ func runHelperRun(cmd *cobra.Command, args []string) error {
 		cwd = abs
 	}
 
-	meta, _ := helper.ParseHelperScriptMeta(scriptPath)
-	versions := meta.ParamValues
+	h, err := helperscript.Read(scriptPath)
+	if err != nil {
+		return err
+	}
 
 	// -e - means "no env overlay; skip auto-resolve".
 	noEnv := postFlags.envSet && postFlags.env == "-"
@@ -428,7 +447,6 @@ func runHelperRun(cmd *cobra.Command, args []string) error {
 		ForceNew:     postFlags.newSet,
 		ExcludeNodes: excludeNodes,
 		NoProject:    postFlags.noProjectSet,
-		FlagArgs:     scriptArgs,
 	}
 
 	ctx := cmd.Context()
@@ -437,7 +455,7 @@ func runHelperRun(cmd *cobra.Command, args []string) error {
 	// Check for running instances; enforce singleton.
 	if !opts.ForceNew {
 		running, _ := helper.RunningHelpers(opts.ScriptName)
-		if helper.SingletonBlocked(meta, running) {
+		if helper.SingletonBlocked(h, running) {
 			return ui.OfferSingletonBlocked(opts.ScriptName, running, config.GetRunningServerPort())
 		}
 		if !startedWithArgs {
@@ -494,31 +512,20 @@ func runHelperRun(cmd *cobra.Command, args []string) error {
 	// Offer to reuse this project's shared history for this helper at this
 	// location, ahead of the settings prompt. A no-op outside a project or when
 	// -o already set opts.Overlays.
-	reused, err := ui.OfferProjectReuse(ctx, opts.ScriptName, &opts)
-	if err != nil {
+	if err := ui.OfferProjectReuse(ctx, opts.ScriptName, &opts); err != nil {
 		if errors.Is(err, context.Canceled) {
 			return nil
 		}
 		return err
 	}
 
-	// Resolve params and resources together in one combined prompt.
-	scriptParams, _ := helper.ParseHelperParams(opts.ScriptPath)
-	if err := helper.ValidateHelperParamConflicts(scriptParams); err != nil {
-		return err
-	}
-	flagValues, _, err := helper.ApplyParamFlags(scriptParams, opts.FlagArgs)
-	if err != nil {
-		return fmt.Errorf("parsing param flags: %w", err)
-	}
-	for k, v := range reused {
-		if _, ok := flagValues[k]; !ok {
-			flagValues[k] = v
-		}
-	}
+	// A saved slot choice fills a slot that neither --slot nor the reused run bound.
 	saved, _ := helper.LoadHelperConfig(opts.ScriptName)
-	spec := helper.ResolveHelperSpec(opts.ScriptPath)
-	filled, err := ui.PromptSettings(ctx, scriptParams, flagValues, saved, versions, &opts, spec)
+	opts.Slots = helper.WithSavedSlots(h.Slots, saved, opts.Slots)
+
+	// Resolve params and resources together in one combined prompt.
+	spec := helper.ResolveHelperSpec(h)
+	filled, err := ui.PromptSettings(ctx, h.Params, given, saved, &opts, spec)
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
 			return nil
@@ -531,8 +538,8 @@ func runHelperRun(cmd *cobra.Command, args []string) error {
 	// A resolved env.sqf (no .img yet) does not count as writable, so this
 	// still runs the wizard — CreateCondaOverlay itself is snapshot-aware, so
 	// installing here does not duplicate what the snapshot already has.
-	if meta.EnvPackages != "" && !utils.IsImg(opts.EnvImg) {
-		created, err := ui.GuidedOverlayCreate(ctx, opts.ScriptName, meta, opts.Params, versions, opts.CWD)
+	if len(h.Packages) > 0 && !utils.IsImg(opts.EnvImg) {
+		created, err := ui.GuidedOverlayCreate(ctx, opts.ScriptName, h, opts.CWD)
 		if err != nil {
 			if errors.Is(err, context.Canceled) {
 				return nil
@@ -646,15 +653,11 @@ func startHelperWatcher(id, tty string) error {
 }
 
 func showHelperHelp(scriptName, scriptPath string) error {
-	params, err := helper.ParseHelperParams(scriptPath)
+	h, err := helperscript.Read(scriptPath)
 	if err != nil {
 		return err
 	}
-	if err := helper.ValidateHelperParamConflicts(params); err != nil {
-		return err
-	}
-	meta, _ := helper.ParseHelperScriptMeta(scriptPath)
-	helper.PrintHelperUsage(scriptName, params, meta.Slots, helper.ResolveHelperSpec(scriptPath), meta.ParamValues)
+	helper.PrintHelperUsage(os.Stdout, scriptName, h, helper.ResolveHelperSpec(h), terminalWidth())
 	return nil
 }
 

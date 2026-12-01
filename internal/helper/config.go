@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/config"
+	"github.com/condatainer/condatainer/internal/runtime/mount"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/condatainer/condatainer/internal/utils/units"
 )
@@ -71,6 +72,45 @@ func NormalizeConfigValue(key, value string) (string, error) {
 		return units.FormatDuration(d), nil
 	}
 	return value, nil
+}
+
+// SlotConfigKey is the saved-config key of a slot's choice: slot.NAME, in lower case as every key is.
+func SlotConfigKey(name string) string { return "slot." + strings.ToLower(name) }
+
+// CheckSlotConfig refuses a saved slot choice the helper does not take.
+//   - A key that is not slot.NAME returns nil.
+//   - The slot must be declared.
+//   - A closed choices= takes a choice by its full or short name. An open one takes any value.
+func CheckSlotConfig(decls []mount.Decl, key, value string) error {
+	name, ok := strings.CutPrefix(strings.ToLower(key), "slot.")
+	if !ok {
+		return nil
+	}
+	for _, d := range decls {
+		if strings.ToLower(d.Name) != name {
+			continue
+		}
+		if _, short := d.Aliases[value]; d.Open || short || d.Takes(value) {
+			return nil
+		}
+		return mount.Binding{Decl: d, Requested: value}.Refusal("")
+	}
+	return fmt.Errorf("%s: the helper declares no slot %q", key, name)
+}
+
+// WithSavedSlots adds a saved choice for each slot the values do not bind, as NAME=OVERLAY, so a saved choice stands below --slot and a reused run.
+func WithSavedSlots(decls []mount.Decl, saved map[string]string, values []string) []string {
+	bound := map[string]bool{}
+	for _, v := range values {
+		name, _, _ := strings.Cut(v, "=")
+		bound[strings.TrimSpace(name)] = true
+	}
+	for _, d := range decls {
+		if v := saved[SlotConfigKey(d.Name)]; v != "" && !bound[d.Name] {
+			values = append(values, d.Name+"="+v)
+		}
+	}
+	return values
 }
 
 // LoadHelperConfig reads the saved KEY=value config for a helper.

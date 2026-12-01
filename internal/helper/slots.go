@@ -50,7 +50,7 @@ func ResolveSlots(ctx context.Context, cwd string, decls []mount.Decl, values []
 			build = append(build, i)
 			continue
 		}
-		found, err := ResolveOptionalOverlays(ctx, cwd, []string{b.Requested}, nil, noProject)
+		found, err := ResolveOptionalOverlays(ctx, cwd, []string{b.Requested}, noProject)
 		if err != nil {
 			return nil, err
 		}
@@ -64,7 +64,7 @@ func ResolveSlots(ctx context.Context, cwd string, decls []mount.Decl, values []
 		for k, i := range build {
 			names[k] = requests[i]
 		}
-		got, err := CheckRequiredOverlays(ctx, cwd, names, nil, noProject)
+		got, err := CheckRequiredOverlays(ctx, cwd, names, noProject)
 		if err != nil {
 			return nil, err
 		}

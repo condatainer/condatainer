@@ -1,8 +1,6 @@
 package scheduler
 
 import (
-	"encoding"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -11,7 +9,6 @@ import (
 
 	"github.com/condatainer/condatainer/internal/scheduler/jobrequest"
 	"github.com/condatainer/condatainer/internal/utils"
-	"github.com/condatainer/condatainer/internal/utils/units"
 )
 
 // ResourceHeaders is what a script's resource headers ask for, from the lines chosen. A field a script does not set is zero or nil.
@@ -37,83 +34,10 @@ type jobHeaders struct {
 	subjects jobrequest.Subjects
 }
 
-// resourceHeaderKeys are the headers readPlainHeaders reads.
-var resourceHeaderKeys = []string{"#NCPU", "#MEM", "#TIME", "#GPU", "#NAME", "#OUTPUT", "#ERROR", "#PARTITION", "#ACCOUNT"}
-
-// ParseResourceHeaders reads the resource headers of a helper script from its annotations: one line each, and no condition.
-func ParseResourceHeaders(annotations []utils.Annotation) (ResourceHeaders, error) {
-	request, err := readPlainHeaders(annotations)
-	chosen, _ := request.Resources.Choose(jobrequest.Subjects{})
-	return resourcesOf(chosen), err
-}
-
-// readPlainHeaders reads the job headers of a helper: one line for each, with no condition.
-//   - An empty value is the same as no header.
-//   - A value that does not parse, an option, or a header written twice is an error naming its line.
-//   - What did parse is returned with the error.
-func readPlainHeaders(annotations []utils.Annotation) (jobrequest.Request, error) {
-	var r jobrequest.Request
-	var problems []error
-	first := map[string]int{}
-	for _, a := range annotations {
-		if !slices.Contains(resourceHeaderKeys, a.Key) || a.Value == "" {
-			continue
-		}
-		if line, seen := first[a.Key]; seen {
-			problems = append(problems, fmt.Errorf("%s on line %d: already set on line %d", a.Key, a.Line, line))
-			continue
-		}
-		first[a.Key] = a.Line
-		if err := setPlain(&r, a); err != nil {
-			problems = append(problems, err)
-		}
-	}
-	return r, errors.Join(problems...)
-}
-
-// setPlain reads one plain header line into r, through the value type a run script's header reads it with.
-func setPlain(r *jobrequest.Request, a utils.Annotation) error {
-	value := a.Value
-	if a.Key == "#NCPU" || a.Key == "#MEM" || a.Key == "#TIME" || a.Key == "#GPU" {
-		head, _, err := utils.SplitOptions(a)
-		if err != nil {
-			return err
-		}
-		value = head
-	}
-	read := func(v encoding.TextUnmarshaler, want string) error {
-		if err := v.UnmarshalText([]byte(value)); err != nil {
-			return fmt.Errorf("%s on line %d: %q is not %s", a.Key, a.Line, value, want)
-		}
-		return nil
-	}
-	c := &r.Control
-	switch a.Key {
-	case "#NCPU":
-		r.Resources.Ncpu = []jobrequest.SlotLine[jobrequest.CPUs]{{Line: a.Line}}
-		return read(&r.Resources.Ncpu[0].Value, "a positive whole number")
-	case "#MEM":
-		r.Resources.Mem = []jobrequest.SlotLine[units.Size]{{Line: a.Line}}
-		return read(&r.Resources.Mem[0].Value, "a memory size such as 16 (GiB) or 8G")
-	case "#TIME":
-		r.Resources.Time = []jobrequest.SlotLine[units.Duration]{{Line: a.Line}}
-		return read(&r.Resources.Time[0].Value, "a walltime such as 4 (hours), 4h or 01:30:00")
-	case "#GPU":
-		r.Resources.Gpu = []jobrequest.SlotLine[jobrequest.GPU]{{Line: a.Line}}
-		return read(&r.Resources.Gpu[0].Value, "a GPU request such as 1, a100 or a100:2")
-	case "#NAME":
-		c.Name.Line = a.Line
-		return read(&c.Name.Value, "a name of "+jobrequest.NameChars)
-	case "#OUTPUT":
-		c.Output = jobrequest.TextLine{Text: jobrequest.Text(value), Line: a.Line}
-	case "#ERROR":
-		c.Error = jobrequest.TextLine{Text: jobrequest.Text(value), Line: a.Line}
-	case "#PARTITION":
-		c.Partition = jobrequest.Line[jobrequest.Text]{Value: jobrequest.Text(value), Line: a.Line}
-	case "#ACCOUNT":
-		c.Account = jobrequest.Line[jobrequest.Text]{Value: jobrequest.Text(value), Line: a.Line}
-	}
-	return nil
+// PlainResources is what resource headers with one line each ask for, as a helper's are written.
+func PlainResources(r jobrequest.Resources) ResourceHeaders {
+	chosen, _ := r.Request().Resources.Choose(jobrequest.Subjects{})
+	return resourcesOf(chosen)
 }
 
 // parseHeaderScript reads a script's job headers as the specs of a job.

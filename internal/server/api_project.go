@@ -9,8 +9,8 @@ import (
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/artifact/capsule"
-	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/config"
+	"github.com/condatainer/condatainer/internal/helper"
 	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/project/lock"
@@ -109,7 +109,7 @@ func resolveRequired(r *http.Request, standing *project.Standing, distro, name s
 	if err != nil {
 		return out
 	}
-	if resolved, _, found, err := catalog.SolveInstalled(r.Context(), installed, distro, name); err == nil && found {
+	if resolved, _, found, err := helper.SolveInstalled(r.Context(), installed, distro, name); err == nil && found {
 		out.Resolved = resolved
 	}
 	return out

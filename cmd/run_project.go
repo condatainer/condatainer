@@ -2,10 +2,12 @@ package cmd
 
 import (
 	"context"
+	"math"
 	"path/filepath"
 
 	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/project/lock"
+	"github.com/condatainer/condatainer/internal/runtime/mount"
 	"github.com/condatainer/condatainer/internal/runtime/runscript"
 )
 
@@ -13,8 +15,10 @@ import (
 // must run. Nil when the command was not run from a project root.
 type projectContext struct {
 	Root string
-	// Overlays are absolute paths, in declaration order.
+	// Overlays are absolute paths, in the order the #DEP: lines are written.
 	Overlays []string
+	// Placed is the same files with the line of each #DEP:, so slots can be placed among them.
+	Placed []mount.Placed
 }
 
 // projectRunContext resolves a script's declarations through its project lock, or reports that there is no project to resolve against.
@@ -54,13 +58,37 @@ func projectRunContext(ctx context.Context, contentScript string, header runscri
 	}
 
 	projectRun := &projectContext{Root: standing.Root}
-	for _, mount := range resolution.Mounts {
-		projectRun.Overlays = append(projectRun.Overlays, mount.Path)
-	}
+	projectRun.Placed = placeDeclared(header, resolution.Mounts)
+	projectRun.Overlays = mount.InHeaderOrder(projectRun.Placed)
 	if list {
 		printMounts(resolution.Mounts, true)
 	}
 	return projectRun, nil
+}
+
+// placeDeclared puts the mounts of a project run back in the order the script writes its #DEP: lines.
+//   - The lock resolves each declaration once and sorts them by key, so the written order is found again through each line's key.
+//   - A line a mount answers twice is placed once. A mount no line names keeps its place after the written ones.
+func placeDeclared(header runscript.Header, mounts []project.Mount) []mount.Placed {
+	byKey := make(map[string]string, len(mounts))
+	for _, m := range mounts {
+		byKey[m.Request] = m.Path
+	}
+	var placed []mount.Placed
+	used := map[string]bool{}
+	for _, d := range header.Deps {
+		request, reason := lock.ParseDeclaration(d.String())
+		if path, ok := byKey[request.Key]; reason == "" && ok && !used[request.Key] {
+			placed = append(placed, mount.Placed{Line: d.Line, Path: path})
+			used[request.Key] = true
+		}
+	}
+	for _, m := range mounts {
+		if !used[m.Request] {
+			placed = append(placed, mount.Placed{Line: math.MaxInt, Path: m.Path})
+		}
+	}
+	return placed
 }
 
 // projectCoversScript reports whether a run of the script resolves through the standing project, with nothing printed.

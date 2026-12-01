@@ -4,10 +4,13 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/project/lock"
+	"github.com/condatainer/condatainer/internal/runtime/mount"
 	"github.com/condatainer/condatainer/internal/runtime/runscript"
 	"github.com/condatainer/condatainer/internal/scheduler"
 )
@@ -216,5 +219,19 @@ func TestProjectRunContextMountsNoSlotOverlay(t *testing.T) {
 	}
 	if want := filepath.Join(root, "env.img"); got == nil || len(got.Overlays) != 1 || got.Overlays[0] != want {
 		t.Fatalf("overlays = %v, want only %q", got, want)
+	}
+}
+
+// The lock resolves declarations sorted by key, and a project run mounts them in the order the script writes them.
+func TestPlaceDeclaredRestoresTheWrittenOrder(t *testing.T) {
+	script := filepath.Join(t.TempDir(), "run.sh")
+	if err := os.WriteFile(script, []byte("#!/bin/bash\n#DEP: zeta/2\n#DEP: alpha/1\n#DEP: zeta/2\necho hi\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	header := readRunHeader(t, script)
+	mounts := []project.Mount{{Request: "alpha/1", Path: "/img/alpha.sqf"}, {Request: "extra/3", Path: "/img/extra.sqf"}, {Request: "zeta/2", Path: "/img/zeta.sqf"}}
+	got := mount.InHeaderOrder(placeDeclared(header, mounts))
+	if want := []string{"/img/zeta.sqf", "/img/alpha.sqf", "/img/extra.sqf"}; !slices.Equal(got, want) {
+		t.Errorf("overlays = %v, want %v", got, want)
 	}
 }

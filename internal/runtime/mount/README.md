@@ -20,6 +20,8 @@ Reads what a script mounts: its `#DEP:` lines, its `#SLOT:` headers and its `#BI
   - A bare name such as `samtools` names a tool, not an overlay, and is refused when the script is read. A partial version such as `samtools/1` cannot be told from a release by its text, so it is not refused there. A slot binds it like any value, and a closed list completes it against its choices.
   - A partial name belongs in `#DEP:`, which resolves it to a release.
 - `sort=` declares the order `choices=` keeps, for lint and cnt's updater. The reader checks its value only and never reorders the list.
+- A slot mounts where its line is written among the `#DEP:` lines, in both kinds of script. `InHeaderOrder` sorts the files of all of them by line.
+  - A project resolves its declarations sorted by key, so a project run puts them back in the written order before the slots join.
 - A slot is a place, not a name. The script reads a variable, and the overlay bound to the slot sets it.
 - A slot with no default must be bound, since a `#DEP:` always names an overlay. `optional=true` is the only way to leave one empty, and only a helper may write it.
 - A choice can carry a short name, `choices=mouse=grcm39/genome/gencode`, which `--slot` and `default=` accept.

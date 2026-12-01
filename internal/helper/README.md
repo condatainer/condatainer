@@ -65,7 +65,9 @@ Runs the lifecycle of a helper service job: resolve params, check overlays, subm
 
 ## Overlays
 
-- The `#DEP:` lines are the overlays to load, one per line, in the order written. Required and optional lines are mixed as written, and the last name is topmost and wins file conflicts.
+- The `#DEP:` and `#SLOT:` lines are the overlays to load, one per line, in the order written. Required, optional and slot lines are mixed as written, and the last of a type is topmost and wins file conflicts.
+  - Types are layered first (`os`, then `app` and `data`, then the env snapshot, then the writable `.img`), so the written order decides only among overlays of one type.
+  - It matters between two `os` overlays: `dpkg` reads the status file of the topmost, so an `r` slot is written before `r-build-essential` to leave the packages that one installed visible.
 - Standing in a project, a name resolves as `exec -o` does, and a helper never adds a pin.
 - A name nothing installed answers is built as it is outside a project.
 - A pinned artifact absent on this machine is refused with a pointer to `project restore`.
@@ -74,7 +76,7 @@ Runs the lifecycle of a helper service job: resolve params, check overlays, subm
 - An `optional=true` line is mounted when an installed overlay satisfies it, and skipped otherwise.
   - It never builds or pulls, so a site decides what a helper offers by what it installs.
   - It resolves like a required name, including through a project's pins.
-- A `#SLOT:` is bound with `--slot SLOT=OVERLAY`, and its overlay mounts on top of the optional lines.
+- A `#SLOT:` is bound with `--slot SLOT=OVERLAY`, and its overlay mounts where its line is written among the `#DEP:` lines.
   - A slot with no default and no value refuses the launch.
   - A closed list completes a value against its choices, a pinned choice first, so only a choice is ever built.
   - A missing overlay is built like a required name, then checked for the variables and commands the slot needs.

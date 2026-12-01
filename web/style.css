@@ -273,6 +273,10 @@ input,button,select{font-family:inherit;font-size:inherit;}
 .param-name{font-size:12px;font-weight:600;color:var(--text);text-transform:uppercase;letter-spacing:.04em;white-space:nowrap;text-align:right;padding-top:7px;}
 .param-cell{display:flex;flex-direction:column;gap:3px;}
 .param-desc{font-size:12px;color:var(--muted);}
+/* The slots and the parameters of the start form share one label column, so their inputs line up. */
+.field-grid{display:grid;grid-template-columns:max-content 1fr;gap:6px 10px;align-items:start;}
+.field-grid>div,.field-grid .param-grid{display:contents;}
+.field-grid .f-divider{grid-column:1/-1;margin-top:6px;}
 
 /* ── Searchable combobox ─────────────────── */
 .combo-wrap{position:relative;}

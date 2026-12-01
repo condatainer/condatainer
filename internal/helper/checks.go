@@ -191,26 +191,29 @@ func ResolveOptionalOverlays(ctx context.Context, cwd string, names []string, no
 	return out, nil
 }
 
-// depOverlays lists the overlay files of the #DEP: lines in the order the lines are written.
+// declaredOverlays lists the overlay files of the #DEP: and #SLOT: lines in the order the lines are written, so the last of a type is topmost.
 //   - required holds one path per required line, and optional one entry per optional line, each in the order written.
-//   - An optional line that no installed overlay answers leaves nothing in its place.
-func depOverlays(lines []mount.DepLine, required []string, optional []OptionalMount) []string {
-	var out []string
+//   - An optional line that no installed overlay answers leaves nothing in its place, and so does a slot left unbound or skipped.
+func declaredOverlays(lines []mount.DepLine, required []string, optional []OptionalMount, slots []SlotMount) []string {
+	var placed []mount.Placed
 	r, o := 0, 0
 	for _, l := range lines {
 		if l.Optional {
-			if o < len(optional) && optional[o].Path != "" {
-				out = append(out, optional[o].Path)
+			if o < len(optional) {
+				placed = append(placed, mount.Placed{Line: l.Line, Path: optional[o].Path})
 			}
 			o++
 			continue
 		}
 		if r < len(required) {
-			out = append(out, required[r])
+			placed = append(placed, mount.Placed{Line: l.Line, Path: required[r]})
 		}
 		r++
 	}
-	return out
+	for _, s := range slots {
+		placed = append(placed, mount.Placed{Line: s.Binding.Line, Path: s.Path})
+	}
+	return mount.InHeaderOrder(placed)
 }
 
 // CheckHelperPackages checks the #ENV_PACKAGE: packages against envImg's conda environment, so the server can check before it submits.

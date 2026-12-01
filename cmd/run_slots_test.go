@@ -178,3 +178,20 @@ func TestPlanSlotsDoesNotCompleteADataName(t *testing.T) {
 		t.Errorf("the full data name: %v", err)
 	}
 }
+
+// The #DEP: and #SLOT: lines mount in the order the header writes them, so the overlay a script lists last is topmost in its type.
+func TestDeclaredOverlaysFollowTheHeader(t *testing.T) {
+	script := slotScript(t, "#DEP: alpha/1\n#SLOT: r choices=r/4.5.1 desc=r\n#DEP: zeta/2\n#SLOT: tool choices=samtools/1.24\n")
+	header := readRunHeader(t, script)
+	slots := &slotPlan{Mounts: []slotMount{
+		{Binding: mount.Binding{Decl: header.Slots[1]}, Path: "/img/samtools.sqf"},
+		{Binding: mount.Binding{Decl: header.Slots[0]}, Path: "/img/r.sqf"},
+	}}
+	got := declaredOverlays(header, []string{"/img/alpha.sqf", "/img/zeta.sqf"}, nil, slots)
+	if want := []string{"/img/alpha.sqf", "/img/r.sqf", "/img/zeta.sqf", "/img/samtools.sqf"}; !slices.Equal(got, want) {
+		t.Errorf("overlays = %v, want %v", got, want)
+	}
+	if got := declaredOverlays(header, []string{"/img/alpha.sqf", "/img/zeta.sqf"}, nil, nil); !slices.Equal(got, []string{"/img/alpha.sqf", "/img/zeta.sqf"}) {
+		t.Errorf("no slots: overlays = %v", got)
+	}
+}

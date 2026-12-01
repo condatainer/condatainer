@@ -152,12 +152,11 @@ func PlanRun(ctx context.Context, opts RunOptions) (*RunPlan, error) {
 		}
 		logger.Info("Optional overlay mounted", "overlay", o.Name, "path", o.Path)
 	}
-	mounted := depOverlays(h.Deps, namedOverlays, optional)
 	slots, err := ResolveSlots(ctx, cwd, h.Slots, opts.Slots, opts.NoProject)
 	if err != nil {
 		return nil, err
 	}
-	mounted = append(mounted, slotPaths(slots)...)
+	mounted := declaredOverlays(h.Deps, namedOverlays, optional, slots)
 	if len(mounted) > 0 {
 		opts.Overlays = append(mounted, opts.Overlays...)
 	}

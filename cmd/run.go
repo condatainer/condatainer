@@ -8,6 +8,7 @@ import (
 	osexec "os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/condatainer/condatainer/internal/runtime/apptainer"
 	execpkg "github.com/condatainer/condatainer/internal/runtime/exec"
 	"github.com/condatainer/condatainer/internal/runtime/hostrun"
+	"github.com/condatainer/condatainer/internal/runtime/mount"
 	"github.com/condatainer/condatainer/internal/runtime/runscript"
 	"github.com/condatainer/condatainer/internal/runtime/usage"
 	"github.com/condatainer/condatainer/internal/scheduler"
@@ -377,7 +379,7 @@ func runScript(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	// Slots mount on top of every #DEP:, in the order they are declared. A submitted job repeats them by exact name.
+	// The slots mount among the #DEP: lines, in the order the header writes them all. A submitted job repeats the slots by exact name.
 	if !slotsPlanned {
 		slots, slotErr = planSlots(cmd.Context(), header, runSlots, projectRun != nil)
 	}
@@ -388,7 +390,7 @@ func runScript(cmd *cobra.Command, args []string) error {
 		return slotErr
 	}
 	noteUnpinnedSlots(slots)
-	overlays = append(overlays, slots.Paths()...)
+	overlays = declaredOverlays(header, overlays, projectRun, slots)
 	containerFlags = append(containerFlags, slots.Flags()...)
 
 	// After the dependencies, which may already supply a root, and after the
@@ -774,6 +776,27 @@ func dryRunRefusals(ctx context.Context, header runscript.Header, specs *schedul
 		reasons = append(reasons, "missing dependencies: "+strings.Join(missing, ", "))
 	}
 	return reasons
+}
+
+// declaredOverlays lists the overlays of the #DEP: and #SLOT: lines in the order the header writes them, so the last of a type is topmost.
+//   - deps are the resolved #DEP: files, one per line outside a project. In a project the project run holds them with their lines.
+func declaredOverlays(header runscript.Header, deps []string, projectRun *projectContext, slots *slotPlan) []string {
+	var placed []mount.Placed
+	if projectRun != nil {
+		placed = slices.Clone(projectRun.Placed)
+	} else {
+		for i, d := range header.Deps {
+			if i < len(deps) {
+				placed = append(placed, mount.Placed{Line: d.Line, Path: deps[i]})
+			}
+		}
+	}
+	if slots != nil {
+		for _, m := range slots.Mounts {
+			placed = append(placed, mount.Placed{Line: m.Binding.Line, Path: m.Path})
+		}
+	}
+	return mount.InHeaderOrder(placed)
 }
 
 // resolveDeps resolves the script's #DEP: lines, checks installed overlays, and returns resolved paths.

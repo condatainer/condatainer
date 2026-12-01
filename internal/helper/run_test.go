@@ -144,19 +144,23 @@ func TestResolveOptionalOverlaysReadsPaths(t *testing.T) {
 	}
 }
 
-// The #DEP: lines mount in the order written, required and optional together, and a skipped optional line leaves no gap.
-func TestDepOverlaysFollowTheWrittenOrder(t *testing.T) {
+// The #DEP: and #SLOT: lines mount in the order written, required and optional together, and a skipped line leaves no gap.
+func TestDeclaredOverlaysFollowTheWrittenOrder(t *testing.T) {
 	lines := []mount.DepLine{
-		{Path: "a"}, {Path: "b", Optional: true}, {Path: "c"}, {Path: "d", Optional: true}, {Path: "e", Optional: true},
+		{Path: "a", Line: 2}, {Path: "b", Optional: true, Line: 3}, {Path: "c", Line: 6}, {Path: "d", Optional: true, Line: 7}, {Path: "e", Optional: true, Line: 8},
 	}
 	required := []string{"/img/a", "/img/c"}
 	optional := []OptionalMount{{"b", "/img/b"}, {"d", ""}, {"e", "/img/e"}}
+	slot := func(line int, path string) SlotMount {
+		return SlotMount{Binding: mount.Binding{Decl: mount.Decl{Line: line}}, Path: path}
+	}
 
-	got := depOverlays(lines, required, optional)
-	if want := []string{"/img/a", "/img/b", "/img/c", "/img/e"}; !slices.Equal(got, want) {
+	// A slot written between two lines mounts between them: here r sits before the line of c, as r sits before r-build-essential.
+	got := declaredOverlays(lines, required, optional, []SlotMount{slot(5, "/img/r"), slot(9, "/img/last")})
+	if want := []string{"/img/a", "/img/b", "/img/r", "/img/c", "/img/e", "/img/last"}; !slices.Equal(got, want) {
 		t.Errorf("overlays = %v, want %v", got, want)
 	}
-	if got := depOverlays(nil, nil, nil); len(got) != 0 {
+	if got := declaredOverlays(nil, nil, nil, nil); len(got) != 0 {
 		t.Errorf("no lines = %v, want nothing", got)
 	}
 }

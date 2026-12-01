@@ -52,12 +52,12 @@ func TestCheckNameRefuses(t *testing.T) {
 
 // A build recipe's names hold {name} tokens, filled before the name is used.
 func TestCheckNameTakesTokens(t *testing.T) {
-	for _, name := range []string{"star/{star_version}", "grch38/star/{star_version}/gencode{gencode_version}-{read_length}"} {
+	for _, name := range []string{"star/{star_version}", "star/{Version}", "grch38/star/{star_version}/gencode{gencode_version}-{read_length}"} {
 		if err := CheckName(name, true); err != nil {
 			t.Errorf("CheckName(%q, tokens): %v", name, err)
 		}
 	}
-	for _, name := range []string{"star/{Version}", "star/{v", "star/v}", "star/{}"} {
+	for _, name := range []string{"star/{2bit}", "star/{v", "star/v}", "star/{}"} {
 		if err := CheckName(name, true); !errors.Is(err, ErrInvalidName) {
 			t.Errorf("CheckName(%q, tokens) = %v, want ErrInvalidName", name, err)
 		}

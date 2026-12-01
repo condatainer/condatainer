@@ -267,7 +267,7 @@ func testScript(tests []string, kind artifact.Type, prefix string, env []meta.En
 		fmt.Fprintf(&b, "export PATH=%s:\"$PATH\"\n", shellQuote(prefix+"/bin"))
 	}
 	for _, e := range env {
-		if validEnvName(e.Key) {
+		if utils.IsVariableName(e.Key) {
 			fmt.Fprintf(&b, "export %s=%s\n", e.Key, shellQuote(strings.ReplaceAll(e.Value, "{prefix}", prefix)))
 		}
 	}
@@ -277,19 +277,6 @@ func testScript(tests []string, kind artifact.Type, prefix string, env []meta.En
 	}
 	b.WriteString(")\n")
 	return b.String()
-}
-
-// validEnvName reports whether name can be exported by a shell.
-func validEnvName(name string) bool {
-	if name == "" || name[0] >= '0' && name[0] <= '9' {
-		return false
-	}
-	for _, r := range name {
-		if r != '_' && (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') {
-			return false
-		}
-	}
-	return true
 }
 
 // buildExecOpts constructs the exec.Options for running the build script inside

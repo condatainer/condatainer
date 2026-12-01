@@ -5,12 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/notation"
+	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // ErrInvalidSlot is returned for a #SLOT: header that is not usable.
@@ -53,11 +53,6 @@ func (d Decl) Listed() []string {
 	}
 	return out
 }
-
-var (
-	slotName = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
-	envName  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
-)
 
 // RunLine is a run script's #SLOT: line.
 type RunLine struct {
@@ -105,8 +100,8 @@ func (c *Choices) UnmarshalText(b []byte) error {
 		short, overlay, named := strings.Cut(entry, "=")
 		if !named {
 			overlay = entry
-		} else if !slotName.MatchString(short) {
-			return fmt.Errorf("%s: %q is not a short name; use lower case letters, digits and underscores", entry, short)
+		} else if !utils.IsName(short) {
+			return fmt.Errorf("%s: %q is not a short name: letters, digits and underscores, starting with a letter", entry, short)
 		}
 		if err := checkOverlayName(overlay); err != nil {
 			return fmt.Errorf("%s: %w", entry, err)
@@ -152,8 +147,8 @@ func (l RunLine) decl() (Decl, error) {
 	if err != nil || l.Group == "" {
 		return d, err
 	}
-	if !slotName.MatchString(l.Group) {
-		return Decl{}, invalid(l.Line, "group=%s is not a group name; use lower case letters, digits and underscores", l.Group)
+	if !utils.IsName(l.Group) {
+		return Decl{}, invalid(l.Line, "group=%s is not a group name: letters, digits and underscores, starting with a letter", l.Group)
 	}
 	if len(d.Choices) == 0 || len(d.Aliases) != len(d.Choices) {
 		return Decl{}, invalid(l.Line, "group=%s needs choices= with a short name on every choice", l.Group)
@@ -218,8 +213,8 @@ func invalid(line int, format string, args ...any) error {
 
 // newDecl checks what both kinds of slot line share and makes the declaration.
 func newDecl(name, def string, choices *Choices, env, bin []string, desc string, line int) (Decl, error) {
-	if !slotName.MatchString(name) {
-		return Decl{}, invalid(line, "%q is not a slot name; use lower case letters, digits and underscores", name)
+	if !utils.IsName(name) {
+		return Decl{}, invalid(line, "%q is not a slot name: letters, digits and underscores, starting with a letter", name)
 	}
 	d := Decl{Name: name, Env: env, Bin: bin, Desc: desc, Line: line}
 	if choices != nil {
@@ -239,7 +234,7 @@ func newDecl(name, def string, choices *Choices, env, bin []string, desc string,
 		d.Default = v
 	}
 	for _, v := range d.Env {
-		if !envName.MatchString(v) {
+		if !utils.IsVariableName(v) {
 			return Decl{}, invalid(line, "env=%s is not a variable name", v)
 		}
 	}

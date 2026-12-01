@@ -171,7 +171,7 @@ func TestDecodePanicsOnABadStruct(t *testing.T) {
 	}
 	type badName struct {
 		A string `part:",value"`
-		B string `part:"Big"`
+		B string `part:"2big"`
 	}
 	type prefixClash struct {
 		A string            `part:",value"`

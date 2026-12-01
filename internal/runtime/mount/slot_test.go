@@ -63,7 +63,7 @@ func TestParseReadsEveryOption(t *testing.T) {
 
 func TestParseRefuses(t *testing.T) {
 	for name, tc := range map[string]struct{ text, want string }{
-		"bad name":             {"#SLOT: Genome\n", "not a slot name"},
+		"bad name":             {"#SLOT: 2genome\n", "not a slot name"},
 		"duplicate":            {"#SLOT: g\n#SLOT: g\n", "already declared on line 2"},
 		"strict=":              {"#SLOT: g choices=a/b strict=false\n", "unknown option strict="},
 		"default not a choice": {"#SLOT: g default=a/b choices=c/d\n", "is not one of choices="},
@@ -208,7 +208,7 @@ func TestShortNamesStandForTheirOverlay(t *testing.T) {
 
 func TestShortNamesRefuse(t *testing.T) {
 	for name, tc := range map[string]struct{ text, want string }{
-		"bad short name":   {"#SLOT: g choices=Mouse=a/b\n", "not a short name"},
+		"bad short name":   {"#SLOT: g choices=_mouse=a/b\n", "not a short name"},
 		"written twice":    {"#SLOT: g choices=m=a/b,m=c/d\n", "written twice"},
 		"name=version":     {"#SLOT: g choices=star=2.7.11b=x\n", "= introduces a short name"},
 		"default= with =":  {"#SLOT: g default=a=b choices=a/b\n", "= introduces a short name"},
@@ -288,7 +288,7 @@ const groupScript = "#!/bin/bash\n" +
 func TestGroupDeclarationsAreChecked(t *testing.T) {
 	const choices = " choices=human=grch38/genome/gencode,mouse=grcm39/genome/gencode"
 	for name, tc := range map[string]struct{ text, want string }{
-		"bad name":                    {"#SLOT: a group=Bad" + choices, "not a group name"},
+		"bad name":                    {"#SLOT: a group=2bad" + choices, "not a group name"},
 		"no choices":                  {"#SLOT: a group=g", "needs choices="},
 		"a choice with no short name": {"#SLOT: a group=g choices=human=grch38/genome/gencode,grcm39/genome/gencode", "short name on every choice"},
 		"group is a slot":             {"#SLOT: g\n#SLOT: a group=g" + choices, "also the slot"},

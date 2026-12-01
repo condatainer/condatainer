@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // ErrInvalidName is returned for a name or a version that breaks the character rule.
@@ -101,26 +103,13 @@ func fillTokens(part string) (string, error) {
 			return b.String() + part, nil
 		}
 		end := strings.IndexByte(part[open:], '}')
-		if part[open] != '{' || end < 0 || !IsTokenName(part[open+1:open+end]) {
+		if part[open] != '{' || end < 0 || !utils.IsName(part[open+1:open+end]) {
 			return "", fmt.Errorf("%w: %q is not a {name} token", ErrInvalidName, part)
 		}
 		b.WriteString(part[:open])
 		b.WriteByte('x')
 		part = part[open+end+1:]
 	}
-}
-
-// IsTokenName reports whether s is lower-case letters, digits and underscores: the name of a {name} token and of the #PH: axis behind it.
-func IsTokenName(s string) bool {
-	if s == "" {
-		return false
-	}
-	for _, r := range s {
-		if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '_' {
-			return false
-		}
-	}
-	return true
 }
 
 func isDigit(c byte) bool  { return c >= '0' && c <= '9' }

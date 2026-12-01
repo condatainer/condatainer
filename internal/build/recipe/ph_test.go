@@ -32,7 +32,8 @@ func TestParseRefusesABadAxis(t *testing.T) {
 	for text, want := range map[string]string{
 		"#PH: prefix values=1\n":             "filled when the image is loaded",
 		"#PH: v\n":                           "values= is required",
-		"#PH: Version values=1\n":            "not an axis name",
+		"#PH: kmer-length values=1\n":        "not an axis name",
+		"#PH: 2bit values=1\n":               "not an axis name",
 		"#PH: v values=1,2 default=3\n":      "default=3 is not one of the values",
 		"#PH: v values=1\n#PH: v values=2\n": "declared on line 2 too",
 		"#PH: v values=1.0>\n":               "'>' is not allowed",

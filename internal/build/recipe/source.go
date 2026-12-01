@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/condatainer/condatainer/internal/notation"
+	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // Source is one #SOURCE: declaration: a name the recipe body refers to as
@@ -49,8 +50,8 @@ func readSource(line sourceLine) (Source, error) {
 		return Source{}, notation.ErrorAt("#SOURCE", line.Line, format, args...)
 	}
 	switch {
-	case !isVariableName(line.Name):
-		return fail("%q is not a source name: letters, digits and underscores, not starting with a digit", line.Name)
+	case !utils.IsName(line.Name):
+		return fail("%q is not a source name: letters, digits and underscores, starting with a letter", line.Name)
 	case len(line.Arch) == 0:
 		return fail("arch= is required: noarch, or amd64 and arm64")
 	case line.URL != "" && line.Prompt != "":

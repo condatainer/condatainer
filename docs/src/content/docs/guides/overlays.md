@@ -287,7 +287,7 @@ condatainer run --slot gtf=mouse align.sh
 ```
 
 - `--slot gtf=mouse` and `default=mouse` stand for `grcm39/gtf/gencode/M36`, and the full name still works.
-- A short name uses lower case letters, digits and underscores. Any other overlay in `choices=` and `default=` is written as `name/version`, without an `=`.
+- A short name uses letters, digits and underscores, and starts with a letter. Any other overlay in `choices=` and `default=` is written as `name/version`, without an `=`.
 - A tool or OS overlay can be written with a shorter version. `samtools/1` stands for the newest installed `samtools/1.x`.
 - A data overlay, such as `grch38/gtf/gencode/47`, is always written in full.
 - By default only the choices can fill the slot, and any other overlay is refused with the list of allowed ones. Write `strict=false` to make the list a suggestion.

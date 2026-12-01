@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // Decode fills dst, a pointer to a struct, from annotation a. The struct's tags say what it reads:
@@ -101,7 +103,7 @@ func buildPlan(t reflect.Type) *plan {
 			*slot = i
 		case strings.HasSuffix(tag, ".*"):
 			prefix := strings.TrimSuffix(tag, ".*")
-			if !isName(prefix) {
+			if !utils.IsName(prefix) {
 				fail(f, "%q is not a prefix name", prefix)
 			}
 			if f.Type.Kind() != reflect.Map || f.Type.Key().Kind() != reflect.String || !decodable(f.Type.Elem()) {
@@ -112,7 +114,7 @@ func buildPlan(t reflect.Type) *plan {
 			}
 			p.prefixes[prefix] = i
 		default:
-			if !isName(tag) {
+			if !utils.IsName(tag) {
 				fail(f, "%q is not an option name", tag)
 			}
 			if !decodable(f.Type) {
@@ -281,19 +283,6 @@ func setText(v reflect.Value, text string) error {
 	return nil
 }
 
-// isName reports whether s is lower-case letters, digits and underscores.
-func isName(s string) bool {
-	if s == "" {
-		return false
-	}
-	for _, r := range s {
-		if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '_' {
-			return false
-		}
-	}
-	return true
-}
-
 // isOption reports whether word is shaped name=..., where name may be prefix.name.
 func isOption(word string) bool {
 	name, _, ok := strings.Cut(word, "=")
@@ -301,7 +290,7 @@ func isOption(word string) bool {
 		return false
 	}
 	if prefix, rest, dotted := strings.Cut(name, "."); dotted {
-		return isName(prefix) && isName(rest)
+		return utils.IsName(prefix) && utils.IsName(rest)
 	}
-	return isName(name)
+	return utils.IsName(name)
 }

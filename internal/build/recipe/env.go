@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/notation"
+	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // EnvVar is one #ENV: contribution. Segments keep {prefix} intact, since the
@@ -39,21 +40,6 @@ func (e EnvVar) Value(vars map[string]string) string {
 	return b.String()
 }
 
-// isVariableName reports whether name can be an environment variable, or the tail of one such as $CNT_BUILD_SRC_<name>.
-func isVariableName(name string) bool {
-	if name == "" {
-		return false
-	}
-	for _, r := range name {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '_':
-		default:
-			return false
-		}
-	}
-	return name[0] < '0' || name[0] > '9'
-}
-
 // envLine is an #ENV: line: the variable, value= for what it is set to, and desc= for what it holds.
 type envLine struct {
 	Name  string `part:",value"`
@@ -70,7 +56,7 @@ func readEnv(line envLine, lines map[string]int) (EnvVar, error) {
 		return EnvVar{}, notation.ErrorAt("#ENV", line.Line, format, args...)
 	}
 	switch {
-	case !isVariableName(line.Name):
+	case !utils.IsVariableName(line.Name):
 		return fail("%q is not a variable name: letters, digits and underscores, not starting with a digit", line.Name)
 	case line.Value == "":
 		return fail("value= is required")

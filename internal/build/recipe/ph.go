@@ -7,6 +7,7 @@ import (
 
 	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/notation"
+	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // phAxis is a #PH: line: one axis of a template's name, the values it takes, and the machines the list is for.
@@ -20,7 +21,7 @@ type phAxis struct {
 }
 
 // readPH checks one #PH: line and adds it to Axes.
-//   - The name is a token name, and not the reserved prefix.
+//   - The name follows the name rule, and is not the reserved prefix.
 //   - values= is required. Each value follows the character rule of a name's part, since it fills a token.
 //   - default= is one of the values.
 //   - arch= is amd64 and arm64. An axis repeats only for other architectures, so two of its lines never share one, and a line without arch= stands alone.
@@ -28,8 +29,8 @@ type phAxis struct {
 func (rec *Recipe) readPH(axis phAxis) error {
 	fail := func(format string, args ...any) error { return notation.ErrorAt("#PH", axis.Line, format, args...) }
 	switch {
-	case !module.IsTokenName(axis.Name):
-		return fail("%q is not an axis name: lower-case letters, digits and underscores", axis.Name)
+	case !utils.IsName(axis.Name):
+		return fail("%q is not an axis name: letters, digits and underscores, starting with a letter", axis.Name)
 	case axis.Name == reservedPH:
 		return fail("{%s} is filled when the image is loaded, not at build time", reservedPH)
 	case len(axis.Values.Entries) == 0:

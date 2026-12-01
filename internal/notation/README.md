@@ -36,7 +36,7 @@ Reads the `#KEY: value options ## comment` header lines of recipes, run scripts 
 ```bash
 #!/bin/bash
 #DEP: samtools/1 min=1.10
-#PARAM: auth default=github values=github,microsoft,* desc='Authentication provider' ## shown in the form
+#PARAM: auth default=github values=github,microsoft desc='Authentication provider' ## shown in the form
 #MEM: 48G slot.genome=grch38
 #TEST: samtools --version | grep -q '1.25'
 #DESC: Anthropic's agent
@@ -57,7 +57,7 @@ A first word, then `name=value` options.
 | Line | Read as |
 |---|---|
 | `#DEP: samtools/1 min=1.10` | `samtools/1`, with `min` = `1.10` |
-| `#PARAM: auth default=github values=github,microsoft,* desc='Authentication provider'` | `auth`, with `default` = `github`, `values` = `github`, `microsoft` and any other, `desc` = `Authentication provider` |
+| `#PARAM: auth default=github values=github,microsoft desc='Authentication provider'` | `auth`, with `default` = `github`, `values` = `github` and `microsoft`, `desc` = `Authentication provider` |
 | `#PARAM: x desc='it''s ## not a note'` | `x`, with `desc` = `it's ## not a note` |
 | `#MEM: 48G slot.genome=grch38` | `48G`, with the condition `genome` = `grch38` |
 | `#ENV: MSG value='hello world'` | `MSG`, with `value` = `hello world` |
@@ -86,5 +86,5 @@ Each refusal names the key and the line.
 | `#DEP: samtools min=1.10 extra` | A plain word follows an option. |
 | `#DEP: samtools optional=yes` | The value does not fit its option: a boolean is `true` or `false`. |
 | `#PARAM: auth desc='never closed` | A quote never closes. |
-| `#PARAM: auth values=a,*,b` | A list has `*` before its end. |
+| `#SLOT: genome choices=a,*,b` | A list has `*` before its end. |
 | `#DEP: samtools \` then `echo hi` | A continued line does not continue onto a comment line. |

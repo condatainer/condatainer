@@ -6,3 +6,10 @@ type RunHeader struct {
 	Slots []RunLine  `key:"#SLOT"`
 	Binds []BindLine `key:"#BIND"`
 }
+
+// HelperHeader is the part of a helper's header that says what it mounts. Its #DEP: takes optional=true, and its #SLOT: optional=true and a required desc=.
+type HelperHeader struct {
+	Deps  []HelperDep  `key:"#DEP"`
+	Slots []HelperLine `key:"#SLOT"`
+	Binds []BindLine   `key:"#BIND"`
+}

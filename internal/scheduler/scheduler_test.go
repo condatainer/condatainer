@@ -226,7 +226,7 @@ func TestScriptsTakeMissingResourcesFromTheConfig(t *testing.T) {
 			if err := os.WriteFile(path, []byte("#!/bin/bash\n"+tc.script+"true\n"), 0o755); err != nil {
 				t.Fatal(err)
 			}
-			specs, err := ReadScriptSpecsFor(path, Subjects{})
+			specs, err := ReadScriptSpecsFromPath(path)
 			if err != nil {
 				t.Fatal(err)
 			}

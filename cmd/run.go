@@ -20,6 +20,7 @@ import (
 	"github.com/condatainer/condatainer/internal/runtime/runscript"
 	"github.com/condatainer/condatainer/internal/runtime/usage"
 	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/jobrequest"
 	"github.com/condatainer/condatainer/internal/settings"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/condatainer/condatainer/internal/utils/units"
@@ -216,7 +217,7 @@ func runScript(cmd *cobra.Command, args []string) error {
 	}
 
 	if runName != "" {
-		if _, err := scheduler.ParseJobName(runName); err != nil {
+		if _, err := jobrequest.ParseName(runName); err != nil {
 			ExitWithError("--name: %v", err)
 		}
 	}
@@ -255,16 +256,16 @@ func runScript(cmd *cobra.Command, args []string) error {
 	var slots *slotPlan
 	var slotErr error
 	slotsPlanned := !strings.HasSuffix(scriptPath, ".sub")
-	subjects := scheduler.Subjects{}
+	subjects := jobrequest.Subjects{}
 	if slotsPlanned {
 		header = readRunScript(scriptPath)
 		slots, slotErr = planSlots(cmd.Context(), header, runSlots, projectCoversScript(scriptPath))
-		subjects = slotSubjects(header, slots)
+		subjects = slotSubjects(slots)
 	}
 	subjects.Skip = flagResourceHeaders()
 
 	// 1. Read specs → resolve the content script (HTCondor: .sub → .sh; others: identity)
-	contentScript, scriptSpecs := resolveScriptAndSpecs(scriptPath, subjects)
+	contentScript, scriptSpecs := resolveScriptAndSpecs(scriptPath, header.Job, subjects)
 	if !slotsPlanned {
 		header = readRunScript(contentScript)
 	}
@@ -644,12 +645,13 @@ func flagResourceHeaders() []string {
 	return keys
 }
 
-// resolveScriptAndSpecs tries to read scheduler specs and resolves the content script path.
+// resolveScriptAndSpecs tries to read scheduler specs, with the script's job headers as run read them, and resolves the content script path.
 //   - For HTCondor .sub files: specs.ScriptPath is the bash executable — returned as contentScript.
 //   - For SLURM/PBS/LSF: contentScript == scriptPath.
-//   - On failure: prints a warning and returns (scriptPath, nil).
-func resolveScriptAndSpecs(scriptPath string, subjects scheduler.Subjects) (string, *scheduler.ScriptSpecs) {
-	specs, err := scheduler.ReadScriptSpecsFor(scriptPath, subjects)
+//   - A job header the directives conflict with, or a conditional header no line answers, exits.
+//   - On another failure: prints a warning and returns (scriptPath, nil).
+func resolveScriptAndSpecs(scriptPath string, job jobrequest.Request, subjects jobrequest.Subjects) (string, *scheduler.ScriptSpecs) {
+	specs, err := scheduler.ReadScriptSpecsFor(scriptPath, job, subjects)
 	if errors.Is(err, scheduler.ErrInvalidHeader) {
 		ExitWithError("%v", err)
 	}

@@ -90,19 +90,12 @@ Both sides.
 
 ## Resource headers
 
-- `#NCPU:`, `#MEM:`, `#TIME:` and `#GPU:` ask for resources without naming a scheduler.
-- One reader serves every script type, so a value means the same everywhere.
-- A bare `#MEM:` number is GiB and a bare `#TIME:` number is hours.
-- A GPU request is `N`, `TYPE` or `TYPE:N`. A bare count has no type, and the type is lower case.
-- An empty value is the same as no header.
-- A value that does not parse, or a header written twice, is an error naming its line. What did parse is still returned.
-- A resource header can be conditional on overlay slots: `#MEM: 56G genome=grch38`.
-  - The caller binds the overlay slots first and passes the exact overlay names. The reader never resolves an overlay.
-  - The first conditional line whose overlay slots all match wins, wherever it is written. The unconditional line is the fallback, so its position does not matter.
-  - A header whose conditional lines all fail and that has no unconditional line is refused, since falling back to the scheduler's default would hide that the overlay has no entry.
-  - Every line is checked, chosen or not, so a typo is caught whichever overlay is bound.
+- `#NCPU:`, `#MEM:`, `#TIME:` and `#GPU:` ask for resources without naming a scheduler. `scheduler/jobrequest` holds their grammar and the line choice.
+- A run script's headers come decoded by its reader, with the slots bound by the caller. The scheduler never reads them again from the file, so a run and its dry run read one model.
+  - A conditional header chooses its line only when the headers are the source of the resources.
   - A script whose directives set resources refuses a conditional header, since ignoring it would hide the condition.
-  - A reader given no overlay slots, such as a build recipe, refuses any condition.
+- A recipe or a helper has no header reader on `jobrequest` yet. The scheduler reads its headers from the file, one line each and with no condition.
+  - An empty value there is the same as no header, and a value that does not parse is an error naming its line.
 
 ## Which source a script is read from
 

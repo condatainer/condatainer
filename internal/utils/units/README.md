@@ -17,3 +17,4 @@
 - The first number of a time is hours, so `30:00` is 30 hours.
   - Slurm reads `30` as minutes and `30:00` as minutes and seconds. Nobody sizes a job in seconds, and one rule for everything typed is easier to hold.
   - What a scheduler wrote is read by that scheduler's own reader, with its meaning.
+- `Size` and `Duration` read a value from a header through the same rules. A value written there is never empty.

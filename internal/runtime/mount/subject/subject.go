@@ -47,6 +47,16 @@ func Parse(value string) (Subject, error) {
 	return Subject{values: values}, nil
 }
 
+// UnmarshalText reads a condition value as Parse does, so a header line can hold one as an option.
+func (s *Subject) UnmarshalText(text []byte) error {
+	v, err := Parse(string(text))
+	if err != nil {
+		return err
+	}
+	*s = v
+	return nil
+}
+
 // Match reports whether the overlay name satisfies the subject, and which entry did.
 //   - A plain entry matches the name itself, or a name that continues it after a `/` or a `.`.
 //     `gencode/4` matches `gencode/4.1` and `gencode/4/x`, and not `gencode/47`.

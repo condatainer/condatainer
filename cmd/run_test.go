@@ -13,6 +13,7 @@ import (
 	"github.com/condatainer/condatainer/internal/runtime/hostrun"
 	"github.com/condatainer/condatainer/internal/runtime/runscript"
 	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/jobrequest"
 	"github.com/condatainer/condatainer/internal/settings/settingstest"
 	"github.com/condatainer/condatainer/internal/testenv"
 	"github.com/spf13/cobra"
@@ -308,7 +309,7 @@ func TestEffectiveResourceSpecOfAScriptWithNoResources(t *testing.T) {
 	if err := os.WriteFile(path, []byte("#!/bin/bash\ntrue\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	specs, err := scheduler.ReadScriptSpecsFor(path, scheduler.Subjects{})
+	specs, err := scheduler.ReadScriptSpecsFor(path, readRunHeader(t, path).Job, jobrequest.Subjects{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -529,7 +530,7 @@ func TestDryRunTimeLine(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			setPlace(t, tc.job, false)
 			setRunSubmit(t, tc.submit)
-			specs, err := scheduler.ReadScriptSpecsFor(script, scheduler.Subjects{})
+			specs, err := scheduler.ReadScriptSpecsFor(script, readRunHeader(t, script).Job, jobrequest.Subjects{})
 			if err != nil {
 				t.Fatal(err)
 			}

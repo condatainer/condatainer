@@ -9,28 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/condatainer/condatainer/internal/notation"
+	"github.com/condatainer/condatainer/internal/scheduler/jobrequest"
 	"github.com/condatainer/condatainer/internal/utils"
 )
-
-func TestParseGPU(t *testing.T) {
-	for in, want := range map[string]GpuSpec{
-		"2":       {Count: 2},
-		"a100":    {Type: "a100", Count: 1},
-		"A100:2":  {Type: "a100", Count: 2},
-		" h100 ":  {Type: "h100", Count: 1},
-		"a100: 4": {Type: "a100", Count: 4},
-	} {
-		got, err := ParseGPU(in)
-		if err != nil || *got != want {
-			t.Errorf("ParseGPU(%q) = %+v, %v; want %+v", in, got, err, want)
-		}
-	}
-	for _, bad := range []string{"", "0", "-1", "a100:0", "a100:x", "a100:", ":2"} {
-		if _, err := ParseGPU(bad); err == nil {
-			t.Errorf("ParseGPU(%q) was accepted", bad)
-		}
-	}
-}
 
 func TestParseResourceHeaders(t *testing.T) {
 	text := "#!/bin/bash\n#NCPU: 8 ## threads\n#MEM: 16\n#TIME: 2\n#GPU: a100:2\n#DESC: ignored\n"
@@ -41,9 +23,6 @@ func TestParseResourceHeaders(t *testing.T) {
 	if h.CpusPerTask != 8 || h.MemPerNodeMB != 16*1024 || h.Time != 2*time.Hour || h.Gpu == nil || h.Gpu.Count != 2 {
 		t.Errorf("headers = %+v", h)
 	}
-	if h.Lines["#NCPU"] != 2 || h.Lines["#GPU"] != 5 || len(h.Lines) != 4 {
-		t.Errorf("lines = %v", h.Lines)
-	}
 
 	// A header is read as a person types it: the first number of a time is hours, a bare size is GiB.
 	h, err = ParseResourceHeaders(utils.ScanAnnotations([]byte("#MEM: 1.5\n#TIME: 1-12\n")))
@@ -51,7 +30,7 @@ func TestParseResourceHeaders(t *testing.T) {
 		t.Errorf("headers = %+v, %v; want 1536 MB and 36 h", h, err)
 	}
 
-	text = "#NCPU: many\n#MEM: 4G\n#TIME: soon\n#GPU: a100:0\n#NCPU: 2\n#MEM:\n"
+	text = "#NCPU: many\n#MEM: 4G\n#TIME: soon\n#GPU: a100:0\n#MEM:\n"
 	h, err = ParseResourceHeaders(utils.ScanAnnotations([]byte(text)))
 	if err == nil {
 		t.Fatal("bad values were accepted")
@@ -61,7 +40,7 @@ func TestParseResourceHeaders(t *testing.T) {
 			t.Errorf("error lacks %q: %v", want, err)
 		}
 	}
-	if h.MemPerNodeMB != 4096 || h.CpusPerTask != 2 {
+	if h.MemPerNodeMB != 4096 {
 		t.Errorf("the headers that parsed were dropped: %+v", h)
 	}
 
@@ -195,7 +174,7 @@ func TestJobControlDirectiveDoesNotHideHeaders(t *testing.T) {
 // A directive that sets a resource wins, and a resource header beside it is ignored.
 func TestResourceDirectiveBeatsResourceHeaders(t *testing.T) {
 	withHost(t, "sbatch")
-	specs, err := readHeaderScript(t, "#!/bin/bash\n#SBATCH --cpus-per-task=2\n#NCPU: 8\n#MEM: lots\n")
+	specs, err := readHeaderScript(t, "#!/bin/bash\n#SBATCH --cpus-per-task=2\n#NCPU: 8\n#MEM: 4G\n")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,137 +226,65 @@ func TestUnparsedDirectivesStayUnparsedWithHeaders(t *testing.T) {
 	}
 }
 
-func conditionalScript() []utils.Annotation {
-	return utils.ScanAnnotations([]byte("#!/bin/bash\n" +
-		"#NCPU: 8\n" +
-		"#MEM: 40G\n" +
-		"#MEM: 56G genome=grch38 star_index=regex:^grch38/star/\n" +
-		"#MEM: 48G star_index=grch38\n" +
-		"#MEM: 44G star_index=grcm39,mm10\n" +
-		"#TIME: 4h\n" +
-		"#TIME: 8h genome=grch38,grcm39\n"))
+// runHeaders decodes a run script's job headers, as runscript does, with the slots bound.
+func runHeaders(t *testing.T, text string, bound map[string]string) jobHeaders {
+	t.Helper()
+	var h struct {
+		jobrequest.RunResources
+		jobrequest.Control
+	}
+	if err := notation.DecodeHeader([]byte(text), &h, "#SBATCH"); err != nil {
+		t.Fatal(err)
+	}
+	return jobHeaders{request: jobrequest.Request{Resources: h.RunResources, Control: h.Control}, subjects: jobrequest.Subjects{Bound: bound}}
 }
 
-func TestConditionalHeadersChooseTheFirstMatchingLine(t *testing.T) {
-	declared := []string{"genome", "star_index"}
-	for name, tc := range map[string]struct {
-		bound map[string]string
-		mem   int64
-		time  time.Duration
-		line  int
-		why   string
-	}{
-		"two subjects":     {map[string]string{"genome": "grch38/genome/gencode/49", "star_index": "grch38/star/2.7"}, 56 << 10, 8 * time.Hour, 4, "genome matched grch38, star_index matched regex:^grch38/star/"},
-		"one subject":      {map[string]string{"genome": "grcm39/genome/gencode", "star_index": "grch38/star/2.7"}, 48 << 10, 8 * time.Hour, 5, "star_index matched grch38"},
-		"a list":           {map[string]string{"genome": "x", "star_index": "mm10/star/2.7"}, 44 << 10, 4 * time.Hour, 6, "star_index matched mm10"},
-		"nothing matched":  {map[string]string{"genome": "x", "star_index": "y"}, 40 << 10, 4 * time.Hour, 3, "no condition matched"},
-		"slots unbound":    {nil, 40 << 10, 4 * time.Hour, 3, "no condition matched"},
-		"a slot is absent": {map[string]string{"genome": "grch38/genome"}, 40 << 10, 8 * time.Hour, 3, "no condition matched"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			h, err := ParseResourceHeadersFor(conditionalScript(), Subjects{Declared: declared, Bound: tc.bound})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if h.MemPerNodeMB != tc.mem || h.Time != tc.time || h.CpusPerTask != 8 {
-				t.Errorf("mem %d, time %v, cpus %d", h.MemPerNodeMB, h.Time, h.CpusPerTask)
-			}
-			if h.Lines["#MEM"] != tc.line {
-				t.Errorf("#MEM chose line %d, want %d", h.Lines["#MEM"], tc.line)
-			}
-			var mem Condition
-			for _, c := range h.Conditions {
-				if c.Key == "#MEM" {
-					mem = c
-				}
-			}
-			if mem.Because != tc.why {
-				t.Errorf("condition = %+v, want because %q", mem, tc.why)
-			}
-		})
+func writeJob(t *testing.T, text string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "job.sh")
+	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
 	}
+	return path
 }
 
-func TestConditionalHeaderWithNoMatchAndNoFallbackIsRefused(t *testing.T) {
-	text := "#MEM: 40G star_index=grch38\n#MEM: 32G star_index=grcm39\n#NCPU: 2\n"
-	declared := []string{"star_index"}
-	for name, bound := range map[string]map[string]string{
-		"another index": {"star_index": "hg19/star/2.7"},
-		"unbound":       nil,
-	} {
-		t.Run(name, func(t *testing.T) {
-			_, err := ParseResourceHeadersFor(utils.ScanAnnotations([]byte(text)), Subjects{Declared: declared, Bound: bound})
-			if err == nil || !strings.Contains(err.Error(), "#MEM on line 1, 2: no line matches") ||
-				!strings.Contains(err.Error(), "add a #MEM line with no condition") {
-				t.Fatalf("err = %v", err)
-			}
-			if bound != nil && !strings.Contains(err.Error(), "star_index is hg19/star/2.7") {
-				t.Errorf("err = %v, want it to say what the slot is bound to", err)
-			}
-			if bound == nil && !strings.Contains(err.Error(), "star_index is not bound") {
-				t.Errorf("err = %v, want it to say the slot is not bound", err)
-			}
-		})
-	}
-	if _, err := ParseResourceHeadersFor(utils.ScanAnnotations([]byte(text+"#MEM: 8G\n")), Subjects{Declared: declared}); err != nil {
-		t.Errorf("with an unconditional line: %v", err)
-	}
-}
-
-func TestFlagGivenHeaderIsNotRefusedForMatchingNothing(t *testing.T) {
-	text := "#MEM: 32G star_index=grcm39\n#NCPU: 2\n"
-	subjects := Subjects{Declared: []string{"star_index"}, Bound: map[string]string{"star_index": "grch38/star/2.7"}}
-	if _, err := ParseResourceHeadersFor(utils.ScanAnnotations([]byte(text)), subjects); err == nil {
-		t.Fatal("a header that matches nothing was accepted")
-	}
-	subjects.Skip = []string{"#MEM"}
-	h, err := ParseResourceHeadersFor(utils.ScanAnnotations([]byte(text)), subjects)
+// A run script's headers choose their line by the bound slots, and the specs say which line and why, with the lines chosen as written.
+func TestRunHeadersChooseByTheBoundSlots(t *testing.T) {
+	withHost(t)
+	text := "#!/bin/bash\n#MEM: 40G\n#MEM: 56G slot.genome=grch38\n#NAME: align\n"
+	specs, err := readScriptSpecs(writeJob(t, text), runHeaders(t, text, map[string]string{"genome": "grch38/genome/gencode"}))
 	if err != nil {
-		t.Fatalf("a header a flag sets was refused: %v", err)
+		t.Fatal(err)
 	}
-	if h.MemPerNodeMB != 0 || len(h.Conditions) != 0 {
-		t.Errorf("a skipped header was read: %+v", h)
+	if specs.Spec.MemPerNodeMB != 56<<10 || specs.Control.JobName != "align" {
+		t.Errorf("spec = %+v, control = %+v", specs.Spec, specs.Control)
+	}
+	if len(specs.Conditions) != 1 || specs.Conditions[0].Line != 3 || specs.Conditions[0].Because != "genome matched grch38" {
+		t.Errorf("conditions = %+v", specs.Conditions)
+	}
+	if want := []string{"#MEM: 56G slot.genome=grch38", "#NAME: align"}; !slices.Equal(specs.RawFlags, want) {
+		t.Errorf("raw = %q, want %q", specs.RawFlags, want)
 	}
 }
 
-func TestConditionalHeadersAreRefused(t *testing.T) {
-	declared := Subjects{Declared: []string{"genome"}}
-	for name, tc := range map[string]struct{ text, want string }{
-		"undeclared slot":  {"#MEM: 8G refgenome=x\n", `"refgenome" is not an option`},
-		"two plain lines":  {"#MEM: 8G\n#MEM: 9G\n", "already set on line 1"},
-		"bad value":        {"#MEM: lots genome=x\n", "not a memory size"},
-		"bad value unused": {"#MEM: 8G\n#MEM: lots genome=nothing\n", "not a memory size"},
-		"bad regex":        {"#MEM: 8G genome=regex:(\n", "invalid condition"},
-		"empty list entry": {"#MEM: 8G genome=a,,b\n", "an entry is empty"},
-		"same slot twice":  {"#MEM: 8G genome=a genome=b\n", "written twice"},
-		"name":             {"#NAME: job genome=a\n", "not a name"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			_, err := ParseResourceHeadersFor(utils.ScanAnnotations([]byte(tc.text)), declared)
-			if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("err = %v, want it to contain %q", err, tc.want)
-			}
-		})
-	}
-	if _, err := ParseResourceHeaders(utils.ScanAnnotations([]byte("#MEM: 8G genome=x\n"))); err == nil ||
-		!strings.Contains(err.Error(), "this reader takes no options") {
-		t.Errorf("a reader with no slots: err = %v", err)
+// A recipe's or a helper's reader takes no condition.
+func TestPlainHeadersRefuseACondition(t *testing.T) {
+	for _, line := range []string{"#MEM: 8G slot.genome=x", "#MEM: 8G genome=x"} {
+		if _, err := ParseResourceHeaders(utils.ScanAnnotations([]byte(line + "\n"))); err == nil || !strings.Contains(err.Error(), "#MEM on line 1") {
+			t.Errorf("%s: err = %v", line, err)
+		}
 	}
 }
 
 // A script whose directives set resources refuses a conditional header, since ignoring it would hide the condition.
 func TestConditionalHeaderBesideNativeResourcesIsRefused(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "job.sh")
-	text := "#!/bin/bash\n#SBATCH --mem=8G\n#MEM: 56G genome=grch38\n"
-	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	text := "#!/bin/bash\n#SBATCH --mem=8G\n#MEM: 56G slot.genome=grch38\n"
+	path := writeJob(t, text)
 	parsed, err := parseNativeScript(path, SchedulerSLURM)
 	if err != nil || parsed == nil {
 		t.Fatalf("native parse = %v, %v", parsed, err)
 	}
-	_, err = withHeaders(path, parsed, nil, Subjects{Declared: []string{"genome"}, Bound: map[string]string{"genome": "grch38"}})
+	_, err = withHeaders(path, parsed, nil, runHeaders(t, text, map[string]string{"genome": "grch38"}))
 	if !errors.Is(err, ErrInvalidHeader) || !strings.Contains(err.Error(), "#MEM on line 3") ||
 		!strings.Contains(err.Error(), "move the resources into the headers") {
 		t.Fatalf("err = %v", err)

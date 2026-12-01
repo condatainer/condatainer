@@ -104,7 +104,7 @@ func TestSlotSubjectsFeedConditionalHeaders(t *testing.T) {
 	dir := installSlotImages(t)
 	mounttest.Image(t, dir, "grch38/genome/gencode/49", nil)
 	mounttest.Image(t, dir, "grcm39/genome/gencode/37", nil)
-	script := slotScript(t, "#SLOT: genome default=grch38/genome/gencode/49\n#MEM: 8G\n#MEM: 32G genome=grcm39\n#TIME: 2h\n")
+	script := slotScript(t, "#SLOT: genome default=grch38/genome/gencode/49\n#MEM: 8G\n#MEM: 32G slot.genome=grcm39\n#TIME: 2h\n")
 
 	for _, tc := range []struct {
 		values []string
@@ -114,11 +114,12 @@ func TestSlotSubjectsFeedConditionalHeaders(t *testing.T) {
 		{nil, 8 << 10, "no condition matched"},
 		{[]string{"genome=grcm39/genome/gencode/37"}, 32 << 10, "genome matched grcm39"},
 	} {
-		plan, err := planSlots(context.Background(), readRunHeader(t, script), tc.values, false)
+		header := readRunHeader(t, script)
+		plan, err := planSlots(context.Background(), header, tc.values, false)
 		if err != nil {
 			t.Fatal(err)
 		}
-		specs, err := scheduler.ReadScriptSpecsFor(script, slotSubjects(readRunHeader(t, script), plan))
+		specs, err := scheduler.ReadScriptSpecsFor(script, header.Job, slotSubjects(plan))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -128,15 +129,16 @@ func TestSlotSubjectsFeedConditionalHeaders(t *testing.T) {
 	}
 }
 
-// A script whose slots cannot bind still knows which slots it declares, so a condition on one is read and not refused as unknown.
-func TestSlotSubjectsKnowDeclaredSlotsWhenUnbound(t *testing.T) {
+// A script whose slots cannot bind binds nothing, so a conditional header takes its line with no condition.
+func TestSlotSubjectsTakeTheFallbackWhenUnbound(t *testing.T) {
 	installSlotImages(t)
-	script := slotScript(t, "#SLOT: genome\n#MEM: 8G\n#MEM: 32G genome=grcm39\n")
-	plan, err := planSlots(context.Background(), readRunHeader(t, script), nil, false)
+	script := slotScript(t, "#SLOT: genome\n#MEM: 8G\n#MEM: 32G slot.genome=grcm39\n")
+	header := readRunHeader(t, script)
+	plan, err := planSlots(context.Background(), header, nil, false)
 	if err == nil || plan != nil {
 		t.Fatalf("plan = %v, err = %v, want an unbound slot", plan, err)
 	}
-	specs, err := scheduler.ReadScriptSpecsFor(script, slotSubjects(readRunHeader(t, script), plan))
+	specs, err := scheduler.ReadScriptSpecsFor(script, header.Job, slotSubjects(plan))
 	if err != nil || specs.Spec.MemPerNodeMB != 8<<10 {
 		t.Fatalf("specs = %+v, err = %v", specs, err)
 	}

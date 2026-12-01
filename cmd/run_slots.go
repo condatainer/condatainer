@@ -4,14 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/project/lock"
 	"github.com/condatainer/condatainer/internal/runtime/mount"
 	"github.com/condatainer/condatainer/internal/runtime/runscript"
-	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/jobrequest"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
@@ -55,34 +54,22 @@ func (p *slotPlan) Flags() []string {
 	return flags
 }
 
-// slotSubjects is what a script's conditional headers match against: every declared slot and group, the exact overlay of each bound slot, and the short name of each bound group.
-//   - plan is nil when the script declares no slots, or when they could not be bound. The declared slots are then taken from the header, so a condition on one is still known.
-func slotSubjects(header runscript.Header, plan *slotPlan) scheduler.Subjects {
-	subjects := scheduler.Subjects{Bound: map[string]string{}}
+// slotSubjects is what a script's conditional headers match against: the exact overlay of each bound slot, and the short name of each bound group.
+//   - plan is nil when the script declares no slots, or when they could not be bound. Nothing is bound then, so a conditional header takes its fallback.
+func slotSubjects(plan *slotPlan) jobrequest.Subjects {
+	subjects := jobrequest.Subjects{Bound: map[string]string{}}
 	if plan == nil {
-		return declareSubjects(subjects, header.Slots)
+		return subjects
 	}
 	decls := make([]mount.Decl, len(plan.Bindings))
 	for i, b := range plan.Bindings {
 		decls[i] = b.Decl
 	}
-	subjects = declareSubjects(subjects, decls)
 	for _, m := range plan.Mounts {
 		subjects.Bound[m.Binding.Name] = m.Name
 	}
 	for group, short := range mount.GroupValues(decls, subjects.Bound) {
 		subjects.Bound[group] = short
-	}
-	return subjects
-}
-
-// declareSubjects adds the slot and group names of decls to the names a condition may use.
-func declareSubjects(subjects scheduler.Subjects, decls []mount.Decl) scheduler.Subjects {
-	for _, d := range decls {
-		subjects.Declared = append(subjects.Declared, d.Name)
-		if d.Group != "" && !slices.Contains(subjects.Declared, d.Group) {
-			subjects.Declared = append(subjects.Declared, d.Group)
-		}
 	}
 	return subjects
 }
@@ -253,7 +240,7 @@ func printDryRunSlots(ctx context.Context, header runscript.Header, inProject bo
 }
 
 // printDryRunConditions lists the line each conditional resource header chose, and why.
-func printDryRunConditions(conditions []scheduler.Condition) {
+func printDryRunConditions(conditions []jobrequest.Condition) {
 	if len(conditions) == 0 {
 		return
 	}

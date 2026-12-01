@@ -8,6 +8,7 @@ import (
 
 	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/build/recipe"
+	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
@@ -19,7 +20,7 @@ import (
 type Have func(name string) []string
 
 // Newest returns the newest version h reports for dep.Name that dep admits.
-func (h Have) Newest(dep utils.Dep) string {
+func (h Have) Newest(dep module.Dep) string {
 	if h == nil {
 		return ""
 	}
@@ -62,7 +63,7 @@ func (c Catalog) SolveNameOrFamily(ctx context.Context, have Have, distro, raw s
 	if res, found, err := c.SolveName(ctx, have, distro, raw); found || err != nil {
 		return res, found, err
 	}
-	normalized := utils.NormalizeModule(raw)
+	normalized := module.Normalize(raw)
 	if normalized == "" || strings.Contains(normalized, "::") {
 		return Resolved{}, false, nil
 	}
@@ -81,14 +82,14 @@ func (c Catalog) lookupFamily(ctx context.Context, name string) (Resolved, bool,
 	if err != nil || !found || !m.Entry.IsTemplate || len(m.Vars) != 0 {
 		return Resolved{}, false, err
 	}
-	return Resolved{Name: utils.NormalizeModule(name), Entry: m.Entry, Source: m.Source}, true, nil
+	return Resolved{Name: module.Normalize(name), Entry: m.Entry, Source: m.Source}, true, nil
 }
 
 // SolveNameFor is SolveName with a second Have for the auto-fill steps.
 //   - have answers the exact check, so any installed name resolves as written.
 //   - family answers a bare or partial name, so it can leave out a version that a shorter name must never reach.
 func (c Catalog) SolveNameFor(ctx context.Context, have, family Have, distro, raw string) (Resolved, bool, error) {
-	normalized := utils.NormalizeModule(raw)
+	normalized := module.Normalize(raw)
 	if normalized == "" || strings.Contains(normalized, "::") {
 		return Resolved{}, false, nil
 	}
@@ -113,12 +114,12 @@ func (c Catalog) SolveNameFor(ctx context.Context, have, family Have, distro, ra
 // name has at most one slash, an os name two). Data never reaches an auto-fill step:
 // past the exact match, a name with more segments than either pool admits is not found.
 func (c Catalog) solveGiven(ctx context.Context, have, family Have, name string) (Resolved, bool, error) {
-	if dep, err := utils.ParseDep(name); err == nil && have != nil && dep.Version != "" && slices.Contains(have(dep.Name), dep.Version) {
+	if dep, err := module.ParseDep(name); err == nil && have != nil && dep.Version != "" && slices.Contains(have(dep.Name), dep.Version) {
 		res, _, err := c.lookupExact(ctx, name)
 		if errors.Is(err, ErrSkippedRecipe) {
 			err = nil // an installed overlay runs without its recipe
 		}
-		res.Name, res.Installed = utils.NormalizeModule(name), dep.Version
+		res.Name, res.Installed = module.Normalize(name), dep.Version
 		return res, true, err
 	}
 	// A skipped recipe leaves the fill steps to answer: an installed version runs without it, and otherwise they return the same error.
@@ -153,7 +154,7 @@ func (c Catalog) lookupExact(ctx context.Context, name string) (Resolved, bool, 
 	if !found {
 		return Resolved{}, false, nil
 	}
-	return Resolved{Name: utils.NormalizeModule(name), Entry: m.Entry, Source: m.Source, Vars: m.Vars}, true, nil
+	return Resolved{Name: module.Normalize(name), Entry: m.Entry, Source: m.Source, Vars: m.Vars}, true, nil
 }
 
 // solveApp resolves name as an app, bare ("openjdk") or name/version ("openjdk/17"),
@@ -167,7 +168,7 @@ func (c Catalog) lookupExact(ctx context.Context, name string) (Resolved, bool, 
 //   - Picking the newest is safe: an app's candidates are the same tool at different
 //     times, never a different tool sharing a name prefix.
 func (c Catalog) solveApp(ctx context.Context, have Have, name string) (Resolved, bool, error) {
-	dep, err := utils.ParseDep(name)
+	dep, err := module.ParseDep(name)
 	if err != nil {
 		return Resolved{}, false, nil
 	}
@@ -225,7 +226,7 @@ func (c Catalog) solveOS(ctx context.Context, have Have, name string) (Resolved,
 	if len(parts) == 3 {
 		versionQuery = parts[2]
 	}
-	dep := utils.Dep{Name: base, Version: versionQuery}
+	dep := module.Dep{Name: base, Version: versionQuery}
 
 	installed := have.Newest(dep)
 	version, fromCatalog := installed, false
@@ -257,7 +258,7 @@ func (c Catalog) solveOS(ctx context.Context, have Have, name string) (Resolved,
 
 // pickNewest returns candidate in place of best when it satisfies dep and
 // outranks whatever best already holds.
-func pickNewest(dep utils.Dep, best, candidate string) string {
+func pickNewest(dep module.Dep, best, candidate string) string {
 	if dep.Satisfies(candidate) && (best == "" || utils.CompareVersions(candidate, best) > 0) {
 		return candidate
 	}
@@ -317,8 +318,8 @@ func SolveInstalled(ctx context.Context, installed map[string][]string, distro, 
 
 // SolveInstalledDep is SolveInstalled for a dependency with a range: the newest installed release of its name that dep admits.
 //   - The distro is tried as SolveName tries it, for a bare tool name.
-//   - It takes a utils.Dep rather than text, since a raw name is normalized and would read min= as a part.
-func SolveInstalledDep(installed map[string][]string, distro string, dep utils.Dep) (name, path string, found bool) {
+//   - It takes a module.Dep rather than text, since a raw name is normalized and would read min= as a part.
+func SolveInstalledDep(installed map[string][]string, distro string, dep module.Dep) (name, path string, found bool) {
 	names := []string{dep.Name}
 	if distro != "" && !strings.Contains(dep.Name, "/") {
 		names = append(names, distro+"/"+dep.Name)
@@ -361,7 +362,7 @@ func AxisDefaults(e *recipe.Entry, have Have) map[string]string {
 		out[axis] = value
 	}
 	for _, raw := range e.Deps {
-		dep, err := utils.ParseDep(raw)
+		dep, err := module.ParseDep(raw)
 		if err != nil || strings.Contains(dep.Name, "/") || len(dep.Version) < 3 || dep.Version[0] != '{' || dep.Version[len(dep.Version)-1] != '}' {
 			continue
 		}

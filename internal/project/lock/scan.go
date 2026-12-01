@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/runtime/runscript"
 	"github.com/condatainer/condatainer/internal/utils"
@@ -41,12 +42,12 @@ func (k Kind) Pinnable() bool { return k == KindName || k == KindPath }
 // Request is one declaration a project makes, merged across every script that
 // makes it.
 type Request struct {
-	// Key is the canonical pin key: utils.Dep.String() for a name, and
+	// Key is the canonical pin key: module.Dep.String() for a name, and
 	// PathPrefix plus the cleaned relative path for a path.
 	Key  string
 	Kind Kind
 	// Dep is the parsed declaration, set for KindName only.
-	Dep utils.Dep
+	Dep module.Dep
 	// Path is the cleaned project-relative path, set for the path kinds.
 	Path string
 	// Fallback is the root-relative pin key a path declaration also answers to when nothing is pinned under Key. Empty when Key is the only reading.
@@ -338,9 +339,9 @@ func ParseDeclaration(value string) (Request, string) {
 	if strings.ContainsAny(value, "{}") {
 		return Request{}, "a {placeholder} is filled by a helper script, so a project cannot pin it"
 	}
-	dep, err := utils.ParseDep(value)
+	dep, err := module.ParseDep(value)
 	if err == nil {
-		err = utils.CheckName(dep.NameVersion(), false)
+		err = module.CheckName(dep.NameVersion(), false)
 	}
 	if err != nil {
 		return Request{}, "not a usable dependency: " + err.Error()
@@ -354,11 +355,11 @@ func ParseDeclaration(value string) (Request, string) {
 // parseRequest turns a canonical pin key back into the dependency it
 // renders. It is Request.Key's inverse for a named request, and the one place
 // that knows a key is not simply a name.
-func parseRequest(key string) (utils.Dep, error) {
+func parseRequest(key string) (module.Dep, error) {
 	if path, ok := strings.CutPrefix(key, PathPrefix); ok {
-		return utils.Dep{}, fmt.Errorf("%q addresses a path, not a name", path)
+		return module.Dep{}, fmt.Errorf("%q addresses a path, not a name", path)
 	}
-	return utils.ParseDep(key)
+	return module.ParseDep(key)
 }
 
 // walkScripts calls visit for every script, and symlink for every symlink it skips of the project: a regular file, not a symlink, that the members rules keep and whose first line is an interpreter line `run` accepts.

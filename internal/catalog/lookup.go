@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/build/recipe"
+	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
@@ -25,7 +26,7 @@ type Match struct {
 //   - A name a source offers only for other architectures is recipe.ErrUnsupportedArch, so no later source answers for it.
 //   - A name a source's skipped recipe claims is ErrSkippedRecipe, so no later source answers for it.
 func (c Catalog) Lookup(ctx context.Context, name string) (*Match, bool, error) {
-	name = utils.NormalizeModule(name)
+	name = module.Normalize(name)
 	if name == "" {
 		return nil, false, nil
 	}
@@ -82,7 +83,7 @@ func otherArch(ctx context.Context, name string, entries map[string]*recipe.Entr
 //   - It serves completion rather than creation: what could be typed next.
 //   - A name with no version axis has no answer — grch38/star-gencode expands over three placeholders and none of them is "the version" — so it comes back empty and a caller wanting the family uses Enumerate.
 func (c Catalog) Versions(ctx context.Context, name string) ([]string, error) {
-	name = strings.TrimSuffix(utils.NormalizeModule(name), "/")
+	name = strings.TrimSuffix(module.Normalize(name), "/")
 	if name == "" {
 		return nil, nil
 	}
@@ -140,7 +141,7 @@ func (c Catalog) Open(ctx context.Context, name string, vars map[string]string) 
 		return nil, err
 	}
 	if !found {
-		return nil, fmt.Errorf("%w: %s", ErrNotProvided, utils.NormalizeModule(name))
+		return nil, fmt.Errorf("%w: %s", ErrNotProvided, module.Normalize(name))
 	}
 
 	data, err := c.ReadPath(ctx, m.Source, m.Entry.Path)

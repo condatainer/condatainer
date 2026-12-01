@@ -1,4 +1,4 @@
-package utils
+package module
 
 import (
 	"errors"
@@ -9,18 +9,18 @@ import (
 // ErrInvalidName is returned for a name or a version that breaks the character rule.
 var ErrInvalidName = errors.New("invalid name")
 
-// Module is a module name as a header writes it: parts separated by /, each by the character rule, or an overlay path as written.
-type Module string
+// Name is a module name as a header writes it: parts separated by /, each by the character rule, or an overlay path as written.
+type Name string
 
 // UnmarshalText reads a module name. A {name} token is accepted, for a build recipe to fill.
-func (m *Module) UnmarshalText(text []byte) error {
+func (m *Name) UnmarshalText(text []byte) error {
 	s := string(text)
 	if !IsPathDep(s) {
 		if err := CheckName(s, true); err != nil {
 			return err
 		}
 	}
-	*m = Module(s)
+	*m = Name(s)
 	return nil
 }
 
@@ -122,3 +122,6 @@ func IsTokenName(s string) bool {
 	}
 	return true
 }
+
+func isDigit(c byte) bool  { return c >= '0' && c <= '9' }
+func isLetter(c byte) bool { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }

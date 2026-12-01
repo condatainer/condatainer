@@ -22,6 +22,7 @@ import (
 	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/image/ext3"
 	"github.com/condatainer/condatainer/internal/logging"
+	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/runtime/container"
 	"github.com/condatainer/condatainer/internal/runtime/hostrun"
@@ -270,7 +271,7 @@ func installedOverlays(ctx context.Context, names []string, distro string) ([]st
 	logger := logging.FromContext(ctx)
 	paths := make([]string, len(names))
 	for i, name := range names {
-		if utils.IsPathDep(name) {
+		if module.IsPathDep(name) {
 			if abs, err := filepath.Abs(name); err == nil && utils.FileExists(abs) {
 				paths[i] = abs
 			}
@@ -282,7 +283,7 @@ func installedOverlays(ctx context.Context, names []string, distro string) ([]st
 		}
 		if ok {
 			paths[i] = path
-			if resolved != utils.NormalizeModule(name) {
+			if resolved != module.Normalize(name) {
 				logger.Info(fmt.Sprintf("%s -> %s", name, resolved), "kind", "note")
 			}
 		}
@@ -311,7 +312,7 @@ func checkAndInstallNamedOverlays(ctx context.Context, names []string, distro st
 				stillMissing = append(stillMissing, name)
 				continue
 			}
-			if resolvedName != utils.NormalizeModule(name) {
+			if resolvedName != module.Normalize(name) {
 				logger.Info(fmt.Sprintf("%s -> %s", name, resolvedName), "kind", "note")
 			}
 			found[name] = []string{path}

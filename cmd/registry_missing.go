@@ -21,6 +21,7 @@ import (
 	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/logging"
+	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/registry"
 	"github.com/condatainer/condatainer/internal/report"
 	"github.com/condatainer/condatainer/internal/utils"
@@ -184,7 +185,7 @@ func selectRecipes(ctx context.Context, args []string, kinds []artifact.Type, ar
 	for _, arg := range args {
 		if isPattern(arg) {
 			patterns = append(patterns, arg)
-		} else if name := utils.NormalizeModule(arg); !slices.Contains(names, name) {
+		} else if name := module.Normalize(arg); !slices.Contains(names, name) {
 			names = append(names, name)
 		}
 	}
@@ -206,7 +207,7 @@ func selectRecipes(ctx context.Context, args []string, kinds []artifact.Type, ar
 		return appendNew(names, listed), nil, nil
 	}
 	for _, pattern := range patterns {
-		match := patternMatcher(utils.NormalizeModule(pattern))
+		match := patternMatcher(module.Normalize(pattern))
 		before := len(names)
 		for _, name := range listed {
 			if match.MatchString(name) && !slices.Contains(names, name) {
@@ -326,7 +327,7 @@ func checkCopies(ctx context.Context, names, archs []string) ([]report.Copy, []r
 
 // checkName is checkCopies for one name.
 func checkName(ctx context.Context, raw string, archs []string, dir string) ([]report.Copy, []report.Problem, error) {
-	name := utils.NormalizeModule(raw)
+	name := module.Normalize(raw)
 	known, err := recipeKnown(ctx, name)
 	if err != nil {
 		return nil, nil, err

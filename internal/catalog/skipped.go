@@ -7,8 +7,8 @@ import (
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/build/recipe"
+	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/notation"
-	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // ErrSkippedRecipe reports a name whose recipe could not be read. Nothing else answers for it until the recipe is fixed.
@@ -38,7 +38,7 @@ func skip(key string, text []byte, err error) SkippedRecipe {
 //   - For a template, every name its #TARGET: fits with any value, and every name under the target's fixed leading parts, the bare family name included.
 //   - For a template whose #TARGET: could not be read, the names under its file name without "-template".
 func (s SkippedRecipe) Claims(name string) bool {
-	name = strings.TrimSuffix(utils.NormalizeModule(name), "/")
+	name = strings.TrimSuffix(module.Normalize(name), "/")
 	if name == s.Key {
 		return true
 	}

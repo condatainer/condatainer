@@ -16,6 +16,7 @@ import (
 	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/image"
+	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/report"
 	"github.com/condatainer/condatainer/internal/store"
 	"github.com/condatainer/condatainer/internal/utils"
@@ -279,7 +280,7 @@ func scanOverlaysByDir(dirs []string, query *SearchQuery) []DirOverlays {
 				continue
 			}
 			nameVersion := strings.TrimSuffix(entry.Name(), filepath.Ext(entry.Name()))
-			normalized := strings.ToLower(utils.NormalizeModule(nameVersion))
+			normalized := strings.ToLower(module.Normalize(nameVersion))
 			overlayPath := filepath.Join(imageDir, entry.Name())
 			runtime, runtimeErr := meta.ReadRuntimeWithCache(overlayPath, cacheBatch)
 			presentation := presentListOverlay(nameVersion, runtime, runtimeErr == nil)

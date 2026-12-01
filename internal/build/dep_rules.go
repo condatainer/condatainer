@@ -7,7 +7,7 @@ import (
 
 	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/build/recipe"
-	"github.com/condatainer/condatainer/internal/utils"
+	"github.com/condatainer/condatainer/internal/module"
 )
 
 // validateDeps reports why a build of this type may not declare these dependencies, or nil.
@@ -32,7 +32,7 @@ func validateDeps(name string, typ artifact.Type, deps []string) error {
 
 	var paths []string
 	for _, dep := range deps {
-		if utils.IsPathDep(dep) {
+		if module.IsPathDep(dep) {
 			paths = append(paths, dep)
 		}
 	}

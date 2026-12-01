@@ -15,6 +15,7 @@ import (
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/libexec"
 	"github.com/condatainer/condatainer/internal/logging"
+	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/runtime/container"
 	execpkg "github.com/condatainer/condatainer/internal/runtime/exec"
 	"github.com/condatainer/condatainer/internal/utils"
@@ -204,7 +205,7 @@ func (b *BuildObject) buildDependencies(ctx context.Context, buildDeps bool) err
 	}
 	r := newResolver(cat, InstalledVersions(nil))
 	for _, dep := range missingDeps {
-		parsed, err := utils.ParseDep(dep)
+		parsed, err := module.ParseDep(dep)
 		if err != nil {
 			return err
 		}

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/condatainer/condatainer/internal/artifact"
+	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/utils"
 )
@@ -241,7 +242,7 @@ func TestParseReadsADepRange(t *testing.T) {
 		"#DEP: samtools min=1.30 max=1.25\n": "min=1.30 is above max=1.25",
 	} {
 		_, err := Parse("recipes/x/1.0", strings.NewReader("#!/bin/bash\n"+text))
-		if !errors.Is(err, utils.ErrDepRange) || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "line 2") {
+		if !errors.Is(err, module.ErrDepRange) || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "line 2") {
 			t.Errorf("%q: err = %v, want ErrDepRange %q on line 2", text, err, want)
 		}
 	}
@@ -256,7 +257,7 @@ func TestParseReadsADepRange(t *testing.T) {
 func TestParseRefusesAnInvalidDepName(t *testing.T) {
 	for _, text := range []string{"#DEP: samtools/1.25>=1.10\n", "#DEP: samtools=1.25\n", "#DEP: samtools min=1.10>\n"} {
 		_, err := Parse("recipes/x/1.0", strings.NewReader("#!/bin/bash\n"+text))
-		if !errors.Is(err, ErrInvalid) || !errors.Is(err, utils.ErrInvalidName) || !strings.Contains(err.Error(), "line 2") {
+		if !errors.Is(err, ErrInvalid) || !errors.Is(err, module.ErrInvalidName) || !strings.Contains(err.Error(), "line 2") {
 			t.Errorf("%q: err = %v, want ErrInvalidName on line 2", text, err)
 		}
 	}

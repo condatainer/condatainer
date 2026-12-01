@@ -7,6 +7,7 @@ import (
 
 	"github.com/condatainer/condatainer/internal/artifact/key"
 	"github.com/condatainer/condatainer/internal/config"
+	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/registry"
 	"github.com/condatainer/condatainer/internal/report"
 	"github.com/condatainer/condatainer/internal/utils"
@@ -118,7 +119,7 @@ func registryPullDestination(prefix, name, title string) (string, error) {
 	}
 
 	if name == "" {
-		name = utils.NormalizeModule(title)
+		name = module.Normalize(title)
 	}
 	if name == "" {
 		return "", fmt.Errorf("cannot choose an install name from this address; use --prefix")

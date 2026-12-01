@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/build/recipe"
-	"github.com/condatainer/condatainer/internal/utils"
+	"github.com/condatainer/condatainer/internal/module"
 )
 
 // readExternal reads an external build script or definition through the recipe reader, so it answers to a recipe's rules.
@@ -29,7 +29,7 @@ func readExternal(path string) (*recipe.Recipe, string, error) {
 	// Trimmed and checked for empty components, because key.Role splits the name
 	// on "/". An empty component would quietly stop a dependency matching and
 	// downgrade it to build history.
-	target := strings.Trim(utils.NormalizeModule(rec.TargetTemplate), "/")
+	target := strings.Trim(module.Normalize(rec.TargetTemplate), "/")
 	for _, component := range strings.Split(target, "/") {
 		if target != "" && component == "" {
 			return nil, "", fmt.Errorf("%s: #TARGET: %s has an empty path component", path, rec.TargetTemplate)

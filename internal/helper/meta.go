@@ -40,7 +40,7 @@ type HelperScriptMeta struct {
 	// Slots are the #SLOT: declarations, in the order written.
 	Slots []mount.Decl
 	// DepLines are every #DEP: line, required and optional, in the order written. Deps and OptionalDeps split it.
-	DepLines []utils.DepLine
+	DepLines []DepLine
 	// OptionalDeps are the #DEP: lines marked optional=true, in the order written. Each is mounted when an installed overlay satisfies it.
 	OptionalDeps []string
 	// EnvPostInstall is run inside the container after micromamba installs EnvPackages.
@@ -220,14 +220,14 @@ func ParseHelperScriptMeta(scriptPath string) (HelperScriptMeta, error) {
 	annotations := utils.ScanAnnotations(data)
 	utils.WarnStray(scriptPath, utils.StrayAnnotations(data, helperKeys...))
 	resources, problem := scheduler.ParseResourceHeaders(annotations)
-	depLines, depProblem := utils.DependencyLines(annotations, utils.OptionOptional)
+	depLines, depProblem := DependencyLines(annotations, utils.OptionOptional)
 	slots, slotProblem := mount.ParseHelper(data)
 	problems := []error{problem, depProblem, slotProblem}
 	meta := HelperScriptMeta{
 		ParamValues:  make(map[string][]string),
 		DepLines:     depLines,
-		Deps:         utils.RequiredNames(depLines),
-		OptionalDeps: utils.OptionalNames(depLines),
+		Deps:         RequiredNames(depLines),
+		OptionalDeps: OptionalNames(depLines),
 		Slots:        slots,
 		NCPU:         resources.CpusPerTask,
 		MemMB:        resources.MemPerNodeMB,
@@ -252,7 +252,7 @@ func ParseHelperScriptMeta(scriptPath string) (HelperScriptMeta, error) {
 			key, spec, ok := strings.Cut(a.Value, "=")
 			if ok && strings.TrimSpace(key) != "" {
 				// An empty spec yields a nil list: the param simply has no choices.
-				meta.ParamValues[strings.TrimSpace(key)] = utils.ParseValueList(spec)
+				meta.ParamValues[strings.TrimSpace(key)] = ParseValueList(spec)
 			}
 		}
 	}

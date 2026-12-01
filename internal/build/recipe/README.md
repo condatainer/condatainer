@@ -4,7 +4,7 @@ Reads one build recipe file: its headers, the checks across them, its `#TARGET:`
 
 ## Imports
 
-- It imports only `artifact`, `notation` and `utils`, so any reader of a recipe can import it without a cycle.
+- It imports only `artifact`, `module`, `notation` and `utils`, so any reader of a recipe can import it without a cycle.
 
 ## Headers
 

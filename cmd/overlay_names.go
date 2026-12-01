@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 
+	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/project/lock"
 	"github.com/condatainer/condatainer/internal/runtime/container"
@@ -127,7 +128,7 @@ func scriptDeps(ctx context.Context, deps []string) ([]scriptDep, []project.Moun
 		case solved[i] != dep:
 			d.Path = solved[i]
 		default:
-			if path, ok := installed[utils.NormalizeModule(dep)]; ok {
+			if path, ok := installed[module.Normalize(dep)]; ok {
 				d.Path = path
 			} else {
 				d.State = depMissingName

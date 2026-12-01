@@ -145,7 +145,7 @@ func TestResolveOptionalOverlaysReadsPaths(t *testing.T) {
 
 // The #DEP: lines mount in the order written, required and optional together, and a skipped optional line leaves no gap.
 func TestDepOverlaysFollowTheWrittenOrder(t *testing.T) {
-	lines := []utils.DepLine{
+	lines := []DepLine{
 		{Name: "a"}, {Name: "b", Optional: true}, {Name: "c"}, {Name: "d", Optional: true}, {Name: "e", Optional: true},
 	}
 	required := []string{"/img/a", "/img/c"}

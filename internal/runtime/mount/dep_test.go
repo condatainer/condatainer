@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/notation"
-	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // decodeLine decodes the one header of text into dst.
@@ -30,9 +30,9 @@ func readRunDep(t *testing.T, text string) (DepLine, error) {
 // A run script's #DEP: is a name with its range, or an overlay file as written.
 func TestRunDepReads(t *testing.T) {
 	for text, want := range map[string]DepLine{
-		"#DEP: samtools/1.22":                {Dep: utils.Dep{Name: "samtools", Version: "1.22"}, Line: 2},
-		"#DEP: samtools/1 min=1.10 max=1.25": {Dep: utils.Dep{Name: "samtools", Version: "1", Min: "1.10", Max: "1.25"}, Line: 2},
-		"#DEP: grch38/genome/gencode":        {Dep: utils.Dep{Name: "grch38/genome", Version: "gencode"}, Line: 2},
+		"#DEP: samtools/1.22":                {Dep: module.Dep{Name: "samtools", Version: "1.22"}, Line: 2},
+		"#DEP: samtools/1 min=1.10 max=1.25": {Dep: module.Dep{Name: "samtools", Version: "1", Min: "1.10", Max: "1.25"}, Line: 2},
+		"#DEP: grch38/genome/gencode":        {Dep: module.Dep{Name: "grch38/genome", Version: "gencode"}, Line: 2},
 		"#DEP: ./overlays/tools.sqf":         {Path: "./overlays/tools.sqf", Line: 2},
 		"#DEP: /shared/vendor/reference.sqf": {Path: "/shared/vendor/reference.sqf", Line: 2},
 	} {

@@ -16,6 +16,7 @@ import (
 	"github.com/condatainer/condatainer/internal/conda"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/image"
+	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/runtime/apptainer"
 	"github.com/condatainer/condatainer/internal/runtime/usage"
 	"github.com/condatainer/condatainer/internal/scheduler"
@@ -222,7 +223,7 @@ Exits with code 3 if build jobs were submitted to a scheduler.`,
 				if err != nil {
 					ExitWithError("%v", err)
 				}
-				typedName(solved.Name, utils.NormalizeModule(arg))
+				typedName(solved.Name, module.Normalize(arg))
 				if solved.Newer != "" {
 					createNewer[solved.Name] = solved.Newer
 				}
@@ -539,7 +540,7 @@ type createSolved struct {
 //   - A template's index key that is not a module name is returned as the key, for the variant prompt that follows.
 //   - A channel-annotated or fully qualified name that resolves nowhere is returned unchanged for the normal Conda fallback.
 func solveCreate(ctx context.Context, nameVersion string, latest bool) (createSolved, error) {
-	normalized := utils.NormalizeModule(nameVersion)
+	normalized := module.Normalize(nameVersion)
 	if normalized == "" || strings.Contains(normalized, "::") {
 		return createSolved{Name: normalized}, nil
 	}
@@ -582,8 +583,8 @@ func newerVersion(ctx context.Context, cat catalog.Catalog, distro, normalized, 
 	if err != nil || !found || res.Name == installed {
 		return ""
 	}
-	have, errHave := utils.ParseDep(installed)
-	want, errWant := utils.ParseDep(res.Name)
+	have, errHave := module.ParseDep(installed)
+	want, errWant := module.ParseDep(res.Name)
 	if errHave != nil || errWant != nil || have.Name != want.Name || utils.CompareVersions(want.Version, have.Version) <= 0 {
 		return ""
 	}
@@ -594,7 +595,7 @@ func newerVersion(ctx context.Context, cat catalog.Catalog, distro, normalized, 
 //   - It returns "" when the search fails, so a network hiccup does not block an install, or when name carries its own version.
 //   - A miss on a name with no version is an error: micromamba could not resolve it either, and this fails faster.
 func solveCondaName(name string) (string, error) {
-	dep, err := utils.ParseDep(name)
+	dep, err := module.ParseDep(name)
 	if err != nil {
 		return "", nil
 	}
@@ -730,10 +731,10 @@ func resolvePrefix(prefix, name, file string) (resolved, note string, err error)
 		name = scriptTarget(file)
 	}
 	if name != "" {
-		return prefix, "", checkImageDirPrefix(prefix, utils.NormalizeModule(name))
+		return prefix, "", checkImageDirPrefix(prefix, module.Normalize(name))
 	}
 	base := filepath.Base(prefix)
-	named := utils.NormalizeModule(base)
+	named := module.Normalize(base)
 	if named == base {
 		return prefix, "", nil
 	}
@@ -791,7 +792,7 @@ func prefixJobArgs(absPrefix, absFile string) []string {
 //   - Any depth is allowed: a restore recreates the catalog's own names, and a data image is several levels deep (grch38/star/2.7.11b/gencode47-101).
 //   - `/` becomes `--` in the filename and Normalize turns it back.
 func normalizedTargetName() string {
-	return utils.NormalizeModule(createName)
+	return module.Normalize(createName)
 }
 
 // isExternalBuildFile reports whether a file builds through the external-source

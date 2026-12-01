@@ -12,6 +12,7 @@ import (
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/credential"
 	"github.com/condatainer/condatainer/internal/logging"
+	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/registry"
 	"github.com/condatainer/condatainer/internal/report"
 	"github.com/condatainer/condatainer/internal/utils"
@@ -196,15 +197,15 @@ func parseRegistryAddress(spec, arch string) (registry.Address, error) {
 		if err != nil {
 			return registry.Address{}, err
 		}
-		return registry.Address{Name: utils.NormalizeModule(name), Identity: query.SHA256, Scheme: query.Scheme, Arch: arch}, nil
+		return registry.Address{Name: module.Normalize(name), Identity: query.SHA256, Scheme: query.Scheme, Arch: arch}, nil
 	}
 	if name, key, ok := strings.Cut(spec, ":eq-"); ok {
-		return registry.Address{Name: utils.NormalizeModule(name), Equiv: key, Arch: arch}, nil
+		return registry.Address{Name: module.Normalize(name), Equiv: key, Arch: arch}, nil
 	}
 	if strings.Contains(spec, ":") {
 		return registry.Address{}, fmt.Errorf("%q is not an address; give a name, name@identity or name:eq-key", spec)
 	}
-	return registry.Address{Name: utils.NormalizeModule(spec), Arch: arch}, nil
+	return registry.Address{Name: module.Normalize(spec), Arch: arch}, nil
 }
 
 // resolveRegistryArtifact locates the manifest an address or --digest names.
@@ -226,7 +227,7 @@ func resolveRegistryArtifact(cmd *cobra.Command, opts *registryOptions, spec str
 			return out, ep, fmt.Errorf("--digest %q is not a sha256:<hex> digest", opts.digest)
 		}
 		if strings.TrimSpace(spec) != "" {
-			out.name = utils.NormalizeModule(spec)
+			out.name = module.Normalize(spec)
 			want.Name = out.name
 		}
 		out.desc, out.annotations, err = registry.ResolveArtifact(ep.ctx, base, repo, opts.digest)

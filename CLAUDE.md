@@ -32,6 +32,7 @@ go test -v ./internal/build -run TestParseScriptMetadata
 - `image/`: overlay CRUD (ext3, SquashFS, sif), freeze, resize, locking.
 - `libexec/`: self-provisioned toolchain: micromamba, and the Apptainer bundle (`apptainer`, `mksquashfs`, `squashfuse_ll`, `fuse-overlayfs`, `fuse2fs`) downloaded from the `condatainer/libexec` release.
 - `logging/`: context-carried logger and raw-output writer.
+- `module/`: a module name (`samtools/1.22`) and a dependency on one: normalizing, the character rule, and the `#DEP:` version family and range.
 - `notation/`: the `#KEY: value options ## comment` header lines. Scans a header block and decodes each line into a reader's struct.
 - `project/`: `cnt-lock/`, a project's pinned identities and vendored recipes.
 - `registry/`: OCI transport. Publish, resolve, verify, pull, login.
@@ -40,7 +41,7 @@ go test -v ./internal/build -run TestParseScriptMetadata
 - `scheduler/`: SLURM, PBS, LSF, HTCondor. Detection, directives, translation.
 - `shell/`: the setup in a user's rc files: `PATH`, completion and the `mm` hook, as a marked block.
 - `server/`: dashboard HTTP server. `store/`: immutable overflow store, addressed by name plus key.
-- `toolpath/`: finds a runnable path for a host tool. `utils/`: console output, files, downloads, version parsing, and the `#KEY: value ## note` header and `name/version` module name parsers. `utils/units`: duration and memory size parsing and formatting. Neither imports another condatainer package.
+- `toolpath/`: finds a runnable path for a host tool. `utils/`: console output, files, downloads, version parsing, and the old `#KEY: value ## note` header parser. `utils/units`: duration and memory size parsing and formatting. Neither imports another condatainer package.
 
 ## Domain rules
 

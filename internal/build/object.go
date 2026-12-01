@@ -22,6 +22,7 @@ import (
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/image/producer"
 	"github.com/condatainer/condatainer/internal/logging"
+	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/runtime/apptainer"
 	"github.com/condatainer/condatainer/internal/scheduler"
 	"github.com/condatainer/condatainer/internal/utils"
@@ -576,7 +577,7 @@ func (b *BuildObject) GetMissingDependencies() ([]string, error) {
 			}
 			continue
 		}
-		parsed, err := utils.ParseDep(dep)
+		parsed, err := module.ParseDep(dep)
 		if err != nil {
 			continue
 		}
@@ -783,7 +784,7 @@ func NewStoreBuildObject(ctx context.Context, nameVersion string, imagesDir stri
 }
 
 func newBuildObject(ctx context.Context, nameVersion string, external bool, imagesDir string, update, store bool) (*BuildObject, error) {
-	normalized := utils.NormalizeModule(nameVersion)
+	normalized := module.Normalize(nameVersion)
 
 	// Handle channel annotation (e.g. "bioconda::star/2.7.11b"):
 	// strip the channel prefix for path/naming; keep it for the micromamba spec.
@@ -866,7 +867,7 @@ type sourceOptions struct{ name, description string }
 // WithName names the artifact, whatever the target path is called. It also
 // overrides a script's #TARGET:.
 func WithName(name string) Option {
-	return func(o *sourceOptions) { o.name = utils.NormalizeModule(name) }
+	return func(o *sourceOptions) { o.name = module.Normalize(name) }
 }
 
 // WithDescription sets the artifact's description, over any #DESC: the source
@@ -903,7 +904,7 @@ func nameFor(fallback string, opts []Option) string {
 // list, into imagesDir/<nameVersion>.sqf. With WithName, nameVersion only
 // spells the file, verbatim, and the option is the artifact's name.
 func NewCondaObjectWithSource(nameVersion, buildSource, imagesDir string, update bool, opts ...Option) (*BuildObject, error) {
-	normalized := utils.NormalizeModule(nameVersion)
+	normalized := module.Normalize(nameVersion)
 	name, fileStem := normalized, strings.ReplaceAll(normalized, "/", "--")
 	if o := applyOptions(opts); o.name != "" {
 		name, fileStem = o.name, nameVersion
@@ -992,7 +993,7 @@ func (b *BuildObject) captureLocalSourceSpec(isDef bool) {
 //   - A path artifact's filename carries no naming claim.
 func FromExternalSource(ctx context.Context, targetPrefix, source string, isApptainer bool, imagesDir string, update bool, opts ...Option) (*BuildObject, error) {
 	nameVersion := filepath.Base(targetPrefix)
-	nameVersion = utils.NormalizeModule(nameVersion)
+	nameVersion = module.Normalize(nameVersion)
 
 	// Determine build type from source file extension
 	isDef := isApptainer || strings.HasSuffix(source, ".def")

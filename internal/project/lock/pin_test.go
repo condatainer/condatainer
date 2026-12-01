@@ -12,8 +12,8 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/artifact/capsule"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
+	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/store"
-	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // fakeImage is an extracted /.cnt: what an image would yield, without needing
@@ -394,7 +394,7 @@ func TestMatchPinLooseNameMatchesExistingSatisfyingPin(t *testing.T) {
 	l.Pins["openjdk/17.0.15"] = pinOf("provenance/openjdk--17.0.15@abc")
 	l.Pins["openjdk/17.0.18"] = pinOf("provenance/openjdk--17.0.18@def")
 	l.Pins["openjdk/16.0.2"] = pinOf("provenance/openjdk--16.0.2@ghi")
-	dep, err := utils.ParseDep("openjdk/17")
+	dep, err := module.ParseDep("openjdk/17")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -411,7 +411,7 @@ func TestMatchPinLooseNameMatchesExistingSatisfyingPin(t *testing.T) {
 func TestMatchPinExactNameDoesNotMatchADifferentVersion(t *testing.T) {
 	l := New()
 	l.Pins["star/2.7.10"] = pinOf("provenance/star--2.7.10@abc")
-	dep, err := utils.ParseDep("star/2.7.11b")
+	dep, err := module.ParseDep("star/2.7.11b")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -595,7 +595,7 @@ func TestMatchPinForReadsAShortNameUnderTheDistro(t *testing.T) {
 	l.Pins["ubuntu24/r/4.6.1"] = pinOf("provenance/ubuntu24--r--4.6.1@abc")
 	l.Pins["samtools/1.24"] = pinOf("provenance/samtools--1.24@def")
 	request := func(key string) Request {
-		dep, err := utils.ParseDep(key)
+		dep, err := module.ParseDep(key)
 		if err != nil {
 			t.Fatal(err)
 		}

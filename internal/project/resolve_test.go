@@ -14,9 +14,9 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact/key"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/config"
+	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/project/lock"
 	"github.com/condatainer/condatainer/internal/store"
-	"github.com/condatainer/condatainer/internal/utils"
 )
 
 func projectRoot(t *testing.T) string {
@@ -181,7 +181,7 @@ func TestResolveLiveResolvesALooseNameWhenEnabled(t *testing.T) {
 	})
 
 	l := lock.New()
-	requests := []lock.Request{{Key: "samtools", Kind: lock.KindName, Dep: utils.Dep{Name: "samtools"}}}
+	requests := []lock.Request{{Key: "samtools", Kind: lock.KindName, Dep: module.Dep{Name: "samtools"}}}
 
 	got, err := Resolve(context.Background(), root, l, requests,
 		ResolveOptions{lookup: absent, LiveResolve: true, SearchDirs: []string{imagesDir}})
@@ -211,7 +211,7 @@ func TestResolveRefusesALooseNameWhenLiveResolveDisabled(t *testing.T) {
 	}
 
 	l := lock.New()
-	requests := []lock.Request{{Key: "samtools", Kind: lock.KindName, Dep: utils.Dep{Name: "samtools"}}}
+	requests := []lock.Request{{Key: "samtools", Kind: lock.KindName, Dep: module.Dep{Name: "samtools"}}}
 
 	got, err := Resolve(context.Background(), root, l, requests,
 		ResolveOptions{lookup: absent, SearchDirs: []string{imagesDir}})

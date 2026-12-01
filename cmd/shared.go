@@ -14,6 +14,7 @@ import (
 	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/image"
+	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/project/lock"
 	"github.com/condatainer/condatainer/internal/runtime/container"
 	"github.com/condatainer/condatainer/internal/runtime/usage"
@@ -235,7 +236,7 @@ func normalizeFilters(filters []string) []string {
 		if trimmed == "" {
 			continue
 		}
-		normalized = append(normalized, strings.ToLower(utils.NormalizeModule(trimmed)))
+		normalized = append(normalized, strings.ToLower(module.Normalize(trimmed)))
 	}
 	return normalized
 }

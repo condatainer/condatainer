@@ -8,6 +8,7 @@ import (
 
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/image"
+	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
@@ -87,7 +88,7 @@ func ResolveOverlayPaths(inputs []string) ([]string, error) {
 			continue
 		}
 
-		dep, err := utils.ParseDep(pathToResolve)
+		dep, err := module.ParseDep(pathToResolve)
 		if err != nil {
 			return nil, fmt.Errorf("invalid overlay specification %q", entry)
 		}

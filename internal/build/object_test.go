@@ -10,7 +10,7 @@ import (
 
 	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/config"
-	"github.com/condatainer/condatainer/internal/utils"
+	"github.com/condatainer/condatainer/internal/module"
 )
 
 // writeRecipe creates a one-recipe collection and returns its root.
@@ -158,7 +158,7 @@ func TestNewBuildObject_DoesNotParseInteractiveWhenInstalled(t *testing.T) {
 
 	// Create an overlay file in imagesDir to simulate already-installed overlay
 	nameVersion := "cellranger/8.0.1"
-	fileName := strings.ReplaceAll(utils.NormalizeModule(nameVersion), "/", "--") + ".sqf"
+	fileName := strings.ReplaceAll(module.Normalize(nameVersion), "/", "--") + ".sqf"
 	overlayPath := filepath.Join(imagesDir, fileName)
 	if err := os.WriteFile(overlayPath, []byte{}, 0o664); err != nil {
 		t.Fatalf("failed to create overlay file: %v", err)
@@ -188,7 +188,7 @@ func TestNewBuildObject_ErrorsWhenBuildLockExists(t *testing.T) {
 	// Simulate a build in progress: claim and hold the lock next to the target
 	// image, as a running build does, so isBuildLockStale() treats it as active.
 	nameVersion := "cellranger/8.0.1"
-	sqfName := strings.ReplaceAll(utils.NormalizeModule(nameVersion), "/", "--") + ".sqf"
+	sqfName := strings.ReplaceAll(module.Normalize(nameVersion), "/", "--") + ".sqf"
 	lockPath := filepath.Join(imagesDir, sqfName+".lock")
 	liveLock := BuildLockInfo{
 		Runner:    "local",

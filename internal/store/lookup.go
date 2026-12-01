@@ -13,7 +13,7 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/image"
-	"github.com/condatainer/condatainer/internal/utils"
+	"github.com/condatainer/condatainer/internal/module"
 )
 
 var (
@@ -87,7 +87,7 @@ func scan(opts ScanOptions, read artifactReader, cache artifactcache.Access) Rep
 	if !opts.Flat && !opts.Stored {
 		opts.Flat, opts.Stored = true, true
 	}
-	wanted := utils.NormalizeModule(opts.Name)
+	wanted := module.Normalize(opts.Name)
 	var report Report
 	for _, root := range dirs {
 		if opts.Flat {
@@ -253,10 +253,10 @@ func ResolveIdentityIn(name string, q IdentityQuery, report Report) (Candidate, 
 		}
 	}
 	if len(matches) == 0 {
-		return Candidate{}, fmt.Errorf("%w: %s %s", ErrNotFound, utils.NormalizeModule(name), queryString(q))
+		return Candidate{}, fmt.Errorf("%w: %s %s", ErrNotFound, module.Normalize(name), queryString(q))
 	}
 	if len(identities) > 1 {
-		return Candidate{}, fmt.Errorf("%w: %s %s matches %d complete identities", ErrAmbiguous, utils.NormalizeModule(name), queryString(q), len(identities))
+		return Candidate{}, fmt.Errorf("%w: %s %s matches %d complete identities", ErrAmbiguous, module.Normalize(name), queryString(q), len(identities))
 	}
 	return matches[0], nil
 }
@@ -276,7 +276,7 @@ func EquivalentIn(name string, q IdentityQuery, report Report) (Report, error) {
 	}
 	report.Candidates = filtered
 	if len(filtered) == 0 {
-		return report, fmt.Errorf("%w: no equivalent candidate for %s", ErrNotFound, utils.NormalizeModule(name))
+		return report, fmt.Errorf("%w: no equivalent candidate for %s", ErrNotFound, module.Normalize(name))
 	}
 	return report, nil
 }

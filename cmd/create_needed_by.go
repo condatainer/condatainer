@@ -13,6 +13,7 @@ import (
 	"github.com/condatainer/condatainer/internal/build"
 	"github.com/condatainer/condatainer/internal/conda"
 	"github.com/condatainer/condatainer/internal/config"
+	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/report"
 	"github.com/condatainer/condatainer/internal/runtime/runscript"
 	"github.com/condatainer/condatainer/internal/runtime/usage"
@@ -148,17 +149,17 @@ func refuseProjectScripts(scripts []string) error {
 
 // neededKey is how a request is told apart from another: an overlay file by its absolute path, a name by its normalized form.
 func neededKey(value string) (key, request string) {
-	if utils.IsPathDep(value) {
+	if module.IsPathDep(value) {
 		abs, err := filepath.Abs(value)
 		if err != nil {
 			return value, value
 		}
 		return abs, abs
 	}
-	if dep, err := utils.ParseDep(value); err == nil {
+	if dep, err := module.ParseDep(value); err == nil {
 		return dep.String(), dep.String()
 	}
-	name := utils.NormalizeModule(value)
+	name := module.Normalize(value)
 	return name, name
 }
 
@@ -329,7 +330,7 @@ func findSiblingSourceFile(overlayPath string) string {
 // neededName expands a missing name to the module create builds, as `create <name>` does.
 //   - A template family names no module, so it is refused and a variant is asked for.
 func neededName(ctx context.Context, request string) (name, reason string) {
-	if dep, err := utils.ParseDep(request); err == nil && dep.Ranged() {
+	if dep, err := module.ParseDep(request); err == nil && dep.Ranged() {
 		cat, err := config.OpenCatalog(ctx)
 		if err != nil {
 			return "", err.Error()
@@ -392,7 +393,7 @@ func neededFileStep(f neededFile) report.Step {
 // neededRefusalStep is the step of an overlay that cannot be installed.
 func neededRefusalStep(r neededRefusal) report.Step {
 	step := report.Step{Action: report.ActionUnavailable, Reason: r.Reason}
-	if utils.IsPathDep(r.Request) {
+	if module.IsPathDep(r.Request) {
 		step.Location = plannedLocation(r.Request, false)
 	} else {
 		step.Name = r.Request
@@ -489,7 +490,7 @@ func writeNeeded(w io.Writer, needs []scriptNeeds, plan neededPlan) {
 		width := 0
 		for i, n := range sn.Needs {
 			shown[i] = n.Request
-			if utils.IsPathDep(n.Request) {
+			if module.IsPathDep(n.Request) {
 				shown[i] = planPath(n.Request)
 			}
 			width = max(width, len(shown[i]))

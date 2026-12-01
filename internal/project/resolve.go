@@ -11,6 +11,7 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/image"
+	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/project/lock"
 	"github.com/condatainer/condatainer/internal/store"
 	"github.com/condatainer/condatainer/internal/utils"
@@ -93,7 +94,7 @@ func LookupInput(dep meta.Dependency, match Match, dirs []string) (store.Candida
 
 	// Any build of the recorded name/version, which is all an app contributes and
 	// is closer to the record than another version would be.
-	name := utils.NormalizeModule(dep.Name)
+	name := module.Normalize(dep.Name)
 	report := store.Scan(store.ScanOptions{Dirs: dirs, Name: name})
 	if len(report.Candidates) > 0 {
 		return report.Candidates[0], true
@@ -106,7 +107,7 @@ func LookupInput(dep meta.Dependency, match Match, dirs []string) (store.Candida
 
 // toolName drops the version component, so "samtools/1.21" matches any samtools.
 func toolName(nameVersion string) string {
-	parsed, err := utils.ParseDep(nameVersion)
+	parsed, err := module.ParseDep(nameVersion)
 	if err != nil {
 		return nameVersion
 	}
@@ -120,7 +121,7 @@ func newestOf(tool string, dirs []string) (store.Candidate, bool) {
 	var best store.Candidate
 	var bestVersion string
 	for _, candidate := range store.Scan(store.ScanOptions{Dirs: dirs}).Candidates {
-		parsed, err := utils.ParseDep(candidate.Name)
+		parsed, err := module.ParseDep(candidate.Name)
 		if err != nil || parsed.Name != tool || parsed.Version == "" {
 			continue
 		}

@@ -14,6 +14,7 @@ import (
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/image/producer"
+	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
@@ -60,7 +61,7 @@ func Begin(name string, identity meta.KeyRef, opts BeginOptions) (*Transaction, 
 }
 
 func begin(name string, identity meta.KeyRef, opts BeginOptions, read artifactReader) (*Transaction, error) {
-	name = utils.NormalizeModule(name)
+	name = module.Normalize(name)
 	if name == "" {
 		return nil, errors.New("overlay name is empty")
 	}

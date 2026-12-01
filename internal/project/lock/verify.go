@@ -14,7 +14,7 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact/capsule"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/build/recipe"
-	"github.com/condatainer/condatainer/internal/utils"
+	"github.com/condatainer/condatainer/internal/module"
 )
 
 // MaxSourceBytes bounds any file read out of a lock. A vendored source is a
@@ -462,7 +462,7 @@ func short(sha string) string {
 
 // rangedPinKey reports why a pin key carries a range, or "".
 //   - A pin names one release, so its key is that release's name. A declaration with a range is answered by a pin of a release in range.
-func rangedPinKey(dep utils.Dep, key string) string {
+func rangedPinKey(dep module.Dep, key string) string {
 	if !dep.Ranged() {
 		return ""
 	}

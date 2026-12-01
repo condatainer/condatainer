@@ -4,7 +4,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/condatainer/condatainer/internal/utils"
+	"github.com/condatainer/condatainer/internal/module"
 )
 
 // hasComponents reports whether dep's slash-separated components occur as a contiguous
@@ -13,8 +13,8 @@ import (
 // inside star2.7.11b-old. Role uses it: an app or os dependency
 // contributes to equivalence only when this is true, otherwise it is build history.
 func hasComponents(name, dep string) bool {
-	n := strings.Split(utils.NormalizeModule(name), "/")
-	d := strings.Split(utils.NormalizeModule(dep), "/")
+	n := strings.Split(module.Normalize(name), "/")
+	d := strings.Split(module.Normalize(dep), "/")
 	if len(d) == 0 || len(d) > len(n) {
 		return false
 	}

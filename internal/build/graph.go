@@ -14,6 +14,7 @@ import (
 	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/logging"
+	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/registry"
 	"github.com/condatainer/condatainer/internal/runtime/usage"
 	"github.com/condatainer/condatainer/internal/scheduler"
@@ -203,8 +204,8 @@ func (bg *BuildGraph) dependencyPlan(obj *BuildObject) (map[string]plannedDep, b
 	planned := make(map[string]plannedDep)
 	for _, raw := range obj.Dependencies() {
 		requested, constrained := raw, raw
-		if !utils.IsPathDep(raw) {
-			parsed, err := utils.ParseDep(raw)
+		if !module.IsPathDep(raw) {
+			parsed, err := module.ParseDep(raw)
 			if err != nil {
 				continue
 			}
@@ -262,10 +263,10 @@ func (bg *BuildGraph) pruneDependencies(order []*BuildObject, roots []string) []
 
 // nodeName is the graph node a dependency of a build is: the release the plan resolved it to, else its name/version as written, else a path as given.
 func (bg *BuildGraph) nodeName(raw string) string {
-	if utils.IsPathDep(raw) {
+	if module.IsPathDep(raw) {
 		return raw
 	}
-	parsed, err := utils.ParseDep(raw)
+	parsed, err := module.ParseDep(raw)
 	if err != nil {
 		return raw
 	}

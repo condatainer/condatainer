@@ -9,8 +9,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/notation"
-	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // ErrInvalidSlot is returned for a #SLOT: header that is not usable.
@@ -318,7 +318,7 @@ func checkGroups(decls []Decl) []error {
 // checkOverlayName refuses what a slot cannot bind: a bare name, a name that breaks the character rule, a {KEY} token or a `=`, which introduces a short name. A file passes as written.
 //   - A slot entry names one overlay in full. A bare name such as samtools names a tool, not an overlay.
 func checkOverlayName(v string) error {
-	if utils.IsPathDep(v) {
+	if module.IsPathDep(v) {
 		return nil
 	}
 	if strings.ContainsAny(v, "{}") {
@@ -327,7 +327,7 @@ func checkOverlayName(v string) error {
 	if strings.Contains(v, "=") {
 		return errors.New("= introduces a short name in choices=, not a version")
 	}
-	if err := utils.CheckName(v, false); err != nil {
+	if err := module.CheckName(v, false); err != nil {
 		return err
 	}
 	if !strings.Contains(v, "/") {
@@ -388,8 +388,8 @@ func Covers(choices []string, name string) bool {
 }
 
 func normalize(v string) string {
-	if utils.IsPathDep(v) {
+	if module.IsPathDep(v) {
 		return v
 	}
-	return utils.NormalizeModule(v)
+	return module.Normalize(v)
 }

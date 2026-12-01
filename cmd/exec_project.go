@@ -5,9 +5,9 @@ import (
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/config"
+	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/project/lock"
-	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // standingProject reports the project the caller is standing in, or nil when
@@ -61,7 +61,7 @@ func completionProject() (distro string, pinned []string) {
 		if key == lock.BaseKey || strings.HasPrefix(key, lock.PathPrefix) {
 			continue
 		}
-		if dep, err := utils.ParseDep(key); err == nil && !dep.Ranged() && dep.Version != "" {
+		if dep, err := module.ParseDep(key); err == nil && !dep.Ranged() && dep.Version != "" {
 			pinned = append(pinned, key)
 		}
 	}

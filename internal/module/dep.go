@@ -1,9 +1,11 @@
-package utils
+package module
 
 import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // ErrEmptyDep is returned by ParseDep for a blank dependency.
@@ -49,10 +51,10 @@ func (d Dep) NameVersion() string {
 	return d.Name + "/" + d.Version
 }
 
-// NormalizeModule folds the spellings of one module into name/version form, converting = and -- to / and trimming space.
+// Normalize folds the spellings of one module into name/version form, converting = and -- to / and trimming space.
 //   - A trailing @<identity> survives: @ separates a name from an identity, never a version.
 //   - Exported because it decides what a name is: index keys use this form, so a second implementation elsewhere would make one string resolve two ways.
-func NormalizeModule(nameVersion string) string {
+func Normalize(nameVersion string) string {
 	nv := strings.TrimSpace(nameVersion)
 	nv = strings.ReplaceAll(nv, "--", "/")
 	return strings.ReplaceAll(nv, "=", "/")
@@ -66,7 +68,7 @@ func ParseDep(raw string) (Dep, error) {
 	if len(words) == 0 {
 		return Dep{}, ErrEmptyDep
 	}
-	d := Dep{Name: NormalizeModule(words[0])}
+	d := Dep{Name: Normalize(words[0])}
 	for _, w := range words[1:] {
 		key, value, _ := strings.Cut(w, "=")
 		var bound *string
@@ -94,9 +96,9 @@ func (d Dep) Satisfies(version string) bool {
 	switch {
 	case d.Version != "" && !versionHasPrefix(version, d.Version):
 		return false
-	case d.Min != "" && CompareVersions(version, d.Min) < 0:
+	case d.Min != "" && utils.CompareVersions(version, d.Min) < 0:
 		return false
-	case d.Max != "" && CompareVersions(version, d.Max) > 0 && !versionHasPrefix(version, d.Max):
+	case d.Max != "" && utils.CompareVersions(version, d.Max) > 0 && !versionHasPrefix(version, d.Max):
 		return false
 	}
 	return true
@@ -109,7 +111,7 @@ func (d Dep) CheckRange() error {
 			return fmt.Errorf("%w: %s=%s is outside %s", ErrDepRange, bound.key, bound.value, d.NameVersion())
 		}
 	}
-	if d.Min != "" && d.Max != "" && CompareVersions(d.Min, d.Max) > 0 && !versionHasPrefix(d.Min, d.Max) {
+	if d.Min != "" && d.Max != "" && utils.CompareVersions(d.Min, d.Max) > 0 && !versionHasPrefix(d.Min, d.Max) {
 		return fmt.Errorf("%w: min=%s is above max=%s", ErrDepRange, d.Min, d.Max)
 	}
 	return nil
@@ -134,66 +136,9 @@ func versionHasPrefix(version, prefix string) bool {
 }
 
 // IsPathDep reports whether a #DEP: value names an overlay file rather than a module name/version.
-//   - It decides which grammar a dependency is read with: NormalizeModule and ParseDep apply to names only, and a second answer elsewhere would let one string be a name in one place and a path in another.
+//   - It decides which grammar a dependency is read with: Normalize and ParseDep apply to names only, and a second answer elsewhere would let one string be a name in one place and a path in another.
 //   - The extensions are IsOverlay's plus .sif.
 func IsPathDep(value string) bool {
 	value = strings.TrimSpace(value)
-	return IsOverlay(value) || IsSif(value)
-}
-
-// DepLine is one #DEP: line.
-type DepLine struct {
-	// Name is the module name, normalized, or an overlay path as written. A {KEY} token survives.
-	Name string
-	// Optional is set by `optional=true`.
-	Optional bool
-	// Line is the 1-based line the declaration was written on.
-	Line int
-}
-
-// DependencyLines returns the #DEP: lines in the order written, deduplicated by name. The reader names the options it accepts.
-//   - A name is normalized, and a path is kept as written. A {KEY} token survives, for a reader that fills it.
-//   - A name written twice keeps its first place, and is required when any of its lines is.
-//   - A line whose options are refused is left out, and its error is returned with the lines that did read.
-func DependencyLines(annotations []Annotation, accepts ...string) ([]DepLine, error) {
-	var lines []DepLine
-	var problems []error
-	index := map[string]int{}
-	for _, a := range SelectAnnotations(annotations, "#DEP") {
-		name, opts, err := SplitOptions(a, accepts...)
-		if err != nil {
-			problems = append(problems, err)
-			continue
-		}
-		if name == "" {
-			continue
-		}
-		if !IsPathDep(name) {
-			name = NormalizeModule(name)
-		}
-		optional := opts.Bool(OptionOptional)
-		if i, seen := index[name]; seen {
-			lines[i].Optional = lines[i].Optional && optional
-			continue
-		}
-		index[name] = len(lines)
-		lines = append(lines, DepLine{Name: name, Optional: optional, Line: a.Line})
-	}
-	return lines, errors.Join(problems...)
-}
-
-// RequiredNames returns the names of the lines that are not optional, in order.
-func RequiredNames(lines []DepLine) []string { return namesWhere(lines, false) }
-
-// OptionalNames returns the names of the optional lines, in order.
-func OptionalNames(lines []DepLine) []string { return namesWhere(lines, true) }
-
-func namesWhere(lines []DepLine, optional bool) []string {
-	names := []string{}
-	for _, l := range lines {
-		if l.Optional == optional {
-			names = append(names, l.Name)
-		}
-	}
-	return names
+	return utils.IsOverlay(value) || utils.IsSif(value)
 }

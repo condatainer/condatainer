@@ -7,7 +7,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/condatainer/condatainer/internal/utils"
+	"github.com/condatainer/condatainer/internal/module"
 )
 
 // ErrInvalid is returned for a condition value that cannot be read.
@@ -88,8 +88,8 @@ func splitList(s string) ([]string, error) {
 }
 
 func normalize(v string) string {
-	if utils.IsPathDep(v) {
+	if module.IsPathDep(v) {
 		return v
 	}
-	return utils.NormalizeModule(v)
+	return module.Normalize(v)
 }

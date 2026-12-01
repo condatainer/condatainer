@@ -3,8 +3,8 @@ package build
 import (
 	"fmt"
 
+	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/runtime/container"
-	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // dependencyOverlays resolves each build dependency to the overlay providing it,
@@ -32,10 +32,10 @@ func dependencyOverlays(dependencies []string) ([]string, error) {
 
 // installedRelease names the overlay a #DEP: mounts: the newest installed release in its range, which is the one the plan built or chosen, else the dependency as written.
 func installedRelease(raw string) string {
-	if utils.IsPathDep(raw) {
+	if module.IsPathDep(raw) {
 		return raw
 	}
-	dep, err := utils.ParseDep(raw)
+	dep, err := module.ParseDep(raw)
 	if err != nil {
 		return raw
 	}

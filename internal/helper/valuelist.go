@@ -1,10 +1,12 @@
-package utils
+package helper
 
 import (
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/condatainer/condatainer/internal/utils"
 )
 
 var phRange = regexp.MustCompile(`^(\d+)-(\d+)$`)
@@ -40,7 +42,7 @@ func ParseValueList(raw string) []string {
 	}
 
 	if sorted {
-		slices.SortStableFunc(values, func(a, b string) int { return CompareVersions(b, a) })
+		slices.SortStableFunc(values, func(a, b string) int { return utils.CompareVersions(b, a) })
 	}
 	if open {
 		values = append(values, "*")

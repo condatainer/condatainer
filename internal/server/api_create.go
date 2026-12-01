@@ -13,8 +13,8 @@ import (
 	"time"
 
 	"github.com/condatainer/condatainer/internal/config"
+	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/runtime/container"
-	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // createExecutable returns the binary to run for install tasks.
@@ -50,7 +50,7 @@ func (s *srv) handleCreate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid name", http.StatusBadRequest)
 		return
 	}
-	name := utils.NormalizeModule(raw)
+	name := module.Normalize(raw)
 
 	exe, err := createExecutable()
 	if err != nil {

@@ -1,4 +1,4 @@
-package utils
+package module
 
 import (
 	"errors"
@@ -65,7 +65,7 @@ func TestCheckNameTakesTokens(t *testing.T) {
 }
 
 func TestModuleTakesAnOverlayPath(t *testing.T) {
-	var m Module
+	var m Name
 	if err := m.UnmarshalText([]byte("./overlays/env.img")); err != nil || m != "./overlays/env.img" {
 		t.Errorf("Module = %q, %v; want the path as written", m, err)
 	}

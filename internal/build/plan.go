@@ -11,12 +11,13 @@ import (
 	"github.com/condatainer/condatainer/internal/build/recipe"
 	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/conda"
+	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // depNode is one module in a dependency plan.
 type depNode struct {
-	Dep    utils.Dep
+	Dep    module.Dep
 	Entry  *recipe.Entry // nil when no source provides it
 	Source *catalog.Source
 	Vars   map[string]string // set when the name came from a template
@@ -61,7 +62,7 @@ type depPlan struct {
 	Order   []depNode // topological, dependencies first
 	Missing []depNode // the nodes to build, pull or hand to a fallback
 
-	// Resolved maps each #DEP: as written, in its utils.Dep form, to the node it resolved to.
+	// Resolved maps each #DEP: as written, in its module.Dep form, to the node it resolved to.
 	Resolved map[string]string
 }
 
@@ -71,7 +72,7 @@ type depPlan struct {
 func resolveDeps(ctx context.Context, cat catalog.Catalog, roots []string, have catalog.Have) (*depPlan, error) {
 	r := newResolver(cat, have)
 	for _, root := range roots {
-		dep, err := utils.ParseDep(root)
+		dep, err := module.ParseDep(root)
 		if err != nil {
 			return nil, err
 		}
@@ -108,9 +109,9 @@ type resolver struct {
 // order. vars carries the parent's expansion, since a template dep is
 // substituted before it has a name at all. parent is the name that depended on
 // this one, empty for a root.
-func (r *resolver) visit(ctx context.Context, dep utils.Dep, vars map[string]string, parent string) error {
+func (r *resolver) visit(ctx context.Context, dep module.Dep, vars map[string]string, parent string) error {
 	name := recipe.ReplaceVars(dep.String(), vars)
-	dep, err := utils.ParseDep(name)
+	dep, err := module.ParseDep(name)
 	if err != nil {
 		return err
 	}
@@ -148,7 +149,7 @@ func (r *resolver) visit(ctx context.Context, dep utils.Dep, vars map[string]str
 	r.onStack[key], r.stack = true, append(r.stack, key)
 	if node.Entry != nil && node.Installed == "" {
 		for _, raw := range node.Entry.Deps {
-			child, err := utils.ParseDep(raw)
+			child, err := module.ParseDep(raw)
 			if err != nil {
 				return err
 			}
@@ -166,7 +167,7 @@ func (r *resolver) visit(ctx context.Context, dep utils.Dep, vars map[string]str
 }
 
 // ReleaseFor names the release a dependency with a range resolves to when nothing installed satisfies it, as a recipe's #DEP: resolves: the newest a recipe source offers in range, else the newest conda's channels list in range.
-func ReleaseFor(ctx context.Context, cat catalog.Catalog, dep utils.Dep) (string, error) {
+func ReleaseFor(ctx context.Context, cat catalog.Catalog, dep module.Dep) (string, error) {
 	node, err := newResolver(cat, nil).resolveOne(ctx, dep, false)
 	if err != nil {
 		return "", err
@@ -180,7 +181,7 @@ func ReleaseFor(ctx context.Context, cat catalog.Catalog, dep utils.Dep) (string
 //   - Then the newest a recipe source offers in range.
 //   - Then, for a #DEP: of a tool, the newest conda's channels list in range, the version as written first. Nothing in range is ErrNoRelease, since there is no release to name the overlay after.
 //   - A root was resolved from what a person typed, so it never reaches conda here, and a node no source provides is the caller's conda build.
-func (r *resolver) resolveOne(ctx context.Context, dep utils.Dep, root bool) (depNode, error) {
+func (r *resolver) resolveOne(ctx context.Context, dep module.Dep, root bool) (depNode, error) {
 	node := depNode{Dep: dep}
 
 	if v := r.have.Newest(dep); v != "" {
@@ -215,7 +216,7 @@ func (r *resolver) resolveOne(ctx context.Context, dep utils.Dep, root bool) (de
 }
 
 // newestConda returns the release conda's channels list for dep: the version as written when it is listed, else the newest in range.
-func (r *resolver) newestConda(dep utils.Dep) (string, error) {
+func (r *resolver) newestConda(dep module.Dep) (string, error) {
 	versions, ok := r.listed[dep.Name]
 	if !ok {
 		var err error
@@ -255,7 +256,7 @@ func listedRange(versions []string) string {
 }
 
 // newestAvailable returns the newest version the catalog offers in range.
-func (r *resolver) newestAvailable(ctx context.Context, dep utils.Dep) string {
+func (r *resolver) newestAvailable(ctx context.Context, dep module.Dep) string {
 	versions, err := r.cat.Versions(ctx, dep.Name)
 	if err != nil {
 		return ""

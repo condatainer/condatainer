@@ -11,7 +11,7 @@ import (
 
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/image"
-	"github.com/condatainer/condatainer/internal/utils"
+	"github.com/condatainer/condatainer/internal/module"
 )
 
 const (
@@ -98,7 +98,7 @@ func Filename(name string, identity meta.KeyRef, prefixChars int) (string, error
 	if prefixChars < DefaultPrefixChars || prefixChars > len(identity.SHA256) {
 		return "", fmt.Errorf("identity prefix length must be between %d and %d", DefaultPrefixChars, len(identity.SHA256))
 	}
-	name = utils.NormalizeModule(name)
+	name = module.Normalize(name)
 	if name == "" || strings.ContainsAny(name, `\\`) {
 		return "", fmt.Errorf("invalid overlay name %q", name)
 	}

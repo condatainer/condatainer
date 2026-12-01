@@ -62,7 +62,7 @@ func packDependency(t *testing.T, filename, name, recipe string) (string, meta.M
 	return out, manifest
 }
 
-// A path is recognized before it is parsed, never after. utils.ParseDep
+// A path is recognized before it is parsed, never after. module.ParseDep
 // *succeeds* on an overlay path and normalizes it into a name, turning
 // .../hello--1.0.sqf into ".../hello/1.0.sqf" — which names nothing, so no
 // manifest is read and the edge carries no keys at all. A locked rebuild

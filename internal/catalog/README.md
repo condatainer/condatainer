@@ -83,7 +83,7 @@ Resolves a module name to a recipe.
 
 ## Invariants worth not breaking
 
-- There is one spelling of a name. `utils.NormalizeModule` decides it, and index keys use that form. A second implementation would make one string resolve two ways, and the same holds for `CompareVersions`.
+- There is one spelling of a name. `module.Normalize` decides it, and index keys use that form. A second implementation would make one string resolve two ways, and the same holds for `utils.CompareVersions`.
 - The two source backends must return identical entries for the same collection. A test builds one on disk, serves it over HTTP and diffs the results. That test is the contract.
 - Every format a source serves carries a required `schema_version`: `source.json` and both index files.
   - An index wraps its entries in an object, since a bare object keyed by name has no room for a version.

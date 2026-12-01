@@ -13,6 +13,7 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact/compare"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/image"
+	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/store"
 	"github.com/condatainer/condatainer/internal/utils"
 )
@@ -170,14 +171,14 @@ func resolveCandidate(root, request, target string, opts PinOptions) (store.Cand
 
 // installedVersionsAdmitted lists the installed artifacts, as name/version and oldest first, that a request admits: a shorter version prefix such as star/2.7, or a range.
 func installedVersionsAdmitted(request string, opts PinOptions) []string {
-	want, err := utils.ParseDep(request)
+	want, err := module.ParseDep(request)
 	if err != nil {
 		return nil
 	}
 	seen := map[string]bool{}
 	var found []string
 	for _, candidate := range store.Scan(store.ScanOptions{Dirs: opts.SearchDirs}).Candidates {
-		have, err := utils.ParseDep(candidate.Name)
+		have, err := module.ParseDep(candidate.Name)
 		if err != nil || have.Name != want.Name || seen[candidate.Name] || !want.Satisfies(have.Version) {
 			continue
 		}
@@ -185,8 +186,8 @@ func installedVersionsAdmitted(request string, opts PinOptions) []string {
 		found = append(found, candidate.Name)
 	}
 	sort.Slice(found, func(i, j int) bool {
-		a, _ := utils.ParseDep(found[i])
-		b, _ := utils.ParseDep(found[j])
+		a, _ := module.ParseDep(found[i])
+		b, _ := module.ParseDep(found[j])
 		return utils.CompareVersions(a.Version, b.Version) < 0
 	})
 	return found
@@ -570,7 +571,7 @@ func matchPin(l *Lock, request Request, prefix string) (key string, entry PinEnt
 	}
 	bestKey, bestEntry, bestVersion := "", PinEntry{}, ""
 	for key, entry := range l.Pins {
-		dep, err := utils.ParseDep(key)
+		dep, err := module.ParseDep(key)
 		if err != nil || dep.Name != request.Dep.Name || !request.Dep.Satisfies(dep.Version) {
 			continue
 		}

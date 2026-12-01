@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/condatainer/condatainer/internal/build/recipe"
-	"github.com/condatainer/condatainer/internal/utils"
+	"github.com/condatainer/condatainer/internal/module"
 )
 
 // solveSource writes a distro-qualified template (two versions) and a bare
@@ -396,13 +396,13 @@ func TestSolveInstalledDepTakesTheNewestInRange(t *testing.T) {
 		"ubuntu24/r/4.5.1": {"/images/r451.sqf"},
 	}
 	for _, tc := range []struct {
-		dep  utils.Dep
+		dep  module.Dep
 		want string
 	}{
-		{utils.Dep{Name: "samtools", Version: "1", Min: "1.10", Max: "1.25"}, "samtools/1.22"},
-		{utils.Dep{Name: "samtools", Min: "1.25"}, "samtools/1.30"},
-		{utils.Dep{Name: "r", Min: "4.5"}, "ubuntu24/r/4.5.1"},
-		{utils.Dep{Name: "samtools", Min: "2"}, ""},
+		{module.Dep{Name: "samtools", Version: "1", Min: "1.10", Max: "1.25"}, "samtools/1.22"},
+		{module.Dep{Name: "samtools", Min: "1.25"}, "samtools/1.30"},
+		{module.Dep{Name: "r", Min: "4.5"}, "ubuntu24/r/4.5.1"},
+		{module.Dep{Name: "samtools", Min: "2"}, ""},
 	} {
 		name, _, found := SolveInstalledDep(installed, "ubuntu24", tc.dep)
 		if name != tc.want || found != (tc.want != "") {

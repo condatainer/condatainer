@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/artifact"
+	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/utils"
 )
@@ -195,26 +196,26 @@ type testLine struct {
 
 // recipeDep is a build recipe's #DEP: line: a module name, and min= and max= for the lowest and highest versions it admits.
 type recipeDep struct {
-	Name utils.Module  `part:",value"`
-	Min  utils.Version `part:"min"`
-	Max  utils.Version `part:"max"`
-	Line int           `part:",line"`
+	Name module.Name    `part:",value"`
+	Min  module.Version `part:"min"`
+	Max  module.Version `part:"max"`
+	Line int            `part:",line"`
 }
 
 // readDep checks one #DEP: line and returns the dependency it names.
 //   - A bound outside the version's family, or a floor above the ceiling, admits no version and is refused.
 //   - A version that is a token takes no range: its #PH: list already says which versions it is.
-func readDep(line recipeDep) (utils.Dep, error) {
-	dep, err := utils.ParseDep(string(line.Name))
+func readDep(line recipeDep) (module.Dep, error) {
+	dep, err := module.ParseDep(string(line.Name))
 	if err != nil {
-		return utils.Dep{}, notation.ErrorAt("#DEP", line.Line, "%w", err)
+		return module.Dep{}, notation.ErrorAt("#DEP", line.Line, "%w", err)
 	}
 	dep.Min, dep.Max = string(line.Min), string(line.Max)
 	if isTemplateTarget(dep.Version) && dep.Ranged() {
-		return utils.Dep{}, notation.ErrorAt("#DEP", line.Line, "%s is filled from #PH:, which takes no min= or max=", dep.Version)
+		return module.Dep{}, notation.ErrorAt("#DEP", line.Line, "%s is filled from #PH:, which takes no min= or max=", dep.Version)
 	}
 	if err := dep.CheckRange(); err != nil {
-		return utils.Dep{}, notation.ErrorAt("#DEP", line.Line, "%w", err)
+		return module.Dep{}, notation.ErrorAt("#DEP", line.Line, "%w", err)
 	}
 	return dep, nil
 }

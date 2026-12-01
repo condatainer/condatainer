@@ -11,7 +11,7 @@ import (
 
 	"github.com/condatainer/condatainer/internal/build/recipe"
 	"github.com/condatainer/condatainer/internal/catalog"
-	"github.com/condatainer/condatainer/internal/utils"
+	"github.com/condatainer/condatainer/internal/module"
 )
 
 // depSource writes a collection with a small dependency graph:
@@ -402,7 +402,7 @@ func TestResolveDepToARelease(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			dep, _ := utils.ParseDep(tc.dep)
+			dep, _ := module.ParseDep(tc.dep)
 			if got := plan.Resolved[dep.String()]; got != tc.want {
 				t.Errorf("Resolved[%s] = %q, want %q (order %v)", dep, got, tc.want, names(plan.Order))
 			}
@@ -443,7 +443,7 @@ func TestResolveListsCondaForADepOnly(t *testing.T) {
 // A dependency with a range that nothing installed satisfies names the release a recipe's #DEP: would: here the newest conda lists in range.
 func TestReleaseForNamesTheNewestInRange(t *testing.T) {
 	listConda(t, map[string][]string{"samtools": {"1.9", "1.22", "1.24.0", "2.0"}})
-	got, err := ReleaseFor(t.Context(), familySource(t, "samtools/1 min=1.10"), utils.Dep{Name: "samtools", Version: "1", Min: "1.10", Max: "1.23"})
+	got, err := ReleaseFor(t.Context(), familySource(t, "samtools/1 min=1.10"), module.Dep{Name: "samtools", Version: "1", Min: "1.10", Max: "1.23"})
 	if err != nil || got != "samtools/1.22" {
 		t.Errorf("ReleaseFor = %q, %v; want samtools/1.22", got, err)
 	}

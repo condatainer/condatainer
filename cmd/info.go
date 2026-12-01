@@ -21,6 +21,7 @@ import (
 	"github.com/condatainer/condatainer/internal/image/freeze"
 	"github.com/condatainer/condatainer/internal/image/sif"
 	"github.com/condatainer/condatainer/internal/image/squashfs"
+	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/report"
 	"github.com/condatainer/condatainer/internal/runtime/container"
 	"github.com/condatainer/condatainer/internal/store"
@@ -65,7 +66,7 @@ func runInfoOverlay(cmd *cobra.Command, args []string) error {
 	overlayArg := args[0]
 
 	overlayPath, err := installedOverlayFile(cmd.Context(), overlayArg)
-	if err != nil && utils.NormalizeModule(overlayArg) == config.BaseRecipeName() {
+	if err != nil && module.Normalize(overlayArg) == config.BaseRecipeName() {
 		overlayPath, err = config.FindBaseImage(), nil
 	}
 	if err != nil {

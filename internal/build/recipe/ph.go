@@ -5,8 +5,8 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/notation"
-	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // phAxis is a #PH: line: one axis of a template's name, the values it takes, and the machines the list is for.
@@ -28,7 +28,7 @@ type phAxis struct {
 func (rec *Recipe) readPH(axis phAxis) error {
 	fail := func(format string, args ...any) error { return notation.ErrorAt("#PH", axis.Line, format, args...) }
 	switch {
-	case !utils.IsTokenName(axis.Name):
+	case !module.IsTokenName(axis.Name):
 		return fail("%q is not an axis name: lower-case letters, digits and underscores", axis.Name)
 	case axis.Name == reservedPH:
 		return fail("{%s} is filled when the image is loaded, not at build time", reservedPH)
@@ -53,7 +53,7 @@ func (rec *Recipe) readPH(axis phAxis) error {
 		}
 	}
 	for _, v := range axis.Values.Entries {
-		if err := utils.CheckPart(v); err != nil {
+		if err := module.CheckPart(v); err != nil {
 			return fail("values=: %w", err)
 		}
 	}

@@ -8,6 +8,7 @@ import (
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/logging"
+	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/runtime/container"
 	"github.com/condatainer/condatainer/internal/scheduler"
@@ -137,7 +138,7 @@ func CheckRequiredOverlays(ctx context.Context, cwd string, deps []string, param
 	for i, mount := range mounts {
 		if mount.Path == "" {
 			missing = append(missing, names[i])
-		} else if mount.Live && mount.Name != utils.NormalizeModule(names[i]) {
+		} else if mount.Live && mount.Name != module.Normalize(names[i]) {
 			logger.Info(fmt.Sprintf("%s -> %s", names[i], mount.Name), "kind", "note")
 		}
 	}
@@ -209,7 +210,7 @@ func ResolveOptionalOverlays(ctx context.Context, cwd string, names []string, pa
 // depOverlays lists the overlay files of the #DEP: lines in the order the lines are written.
 //   - required holds one path per required line, and optional one entry per optional line, each in the order written.
 //   - An optional line that no installed overlay answers leaves nothing in its place.
-func depOverlays(lines []utils.DepLine, required []string, optional []OptionalMount) []string {
+func depOverlays(lines []DepLine, required []string, optional []OptionalMount) []string {
 	var out []string
 	r, o := 0, 0
 	for _, l := range lines {

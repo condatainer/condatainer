@@ -11,6 +11,7 @@ import (
 	"github.com/condatainer/condatainer/internal/build/recipe"
 	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/conda"
+	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/utils"
 )
@@ -173,6 +174,19 @@ func ReleaseFor(ctx context.Context, cat catalog.Catalog, dep module.Dep) (strin
 		return "", err
 	}
 	return node.Name(), nil
+}
+
+// OfferedRelease is ReleaseFor for a name as written, over the configured recipe sources: the release a name gets when nothing installed answers it.
+func OfferedRelease(ctx context.Context, name string) (string, error) {
+	dep, err := module.ParseDep(name)
+	if err != nil {
+		return "", err
+	}
+	cat, err := config.OpenCatalog(ctx)
+	if err != nil {
+		return "", err
+	}
+	return ReleaseFor(ctx, cat, dep)
 }
 
 // resolveOne picks the release a dep gets and finds what provides it.

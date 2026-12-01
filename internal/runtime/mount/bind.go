@@ -23,9 +23,6 @@ type Binding struct {
 	// Requested is the overlay as typed or declared. Empty for an optional slot left unbound.
 	Requested string
 	Source    Source
-	// Unlisted is set when a slot whose choices are not open was given an overlay its choices do not list as written.
-	// The overlay the value resolves to is checked once it is known, so a partial tool or os name can still reach a choice.
-	Unlisted bool
 }
 
 // Bound reports whether the slot has an overlay.
@@ -49,22 +46,10 @@ func (e *UnboundError) Error() string {
 
 func (e *UnboundError) Is(target error) bool { return target == ErrUnbound }
 
-// Refusal is the error for a value that resolved to an overlay the slot does not take. resolved is empty when nothing installed answers the value.
-func (b Binding) Refusal(resolved string) error {
-	what := b.Requested
-	if resolved != "" && resolved != b.Requested {
-		what += " (" + resolved + ")"
-	}
+// Refusal is the error for a value the slot does not take.
+func (b Binding) Refusal() error {
 	return fmt.Errorf("slot %q cannot be bound to %s; it takes %s",
-		b.Name, what, strings.Join(b.ChoiceLabels(), ", "))
-}
-
-// CheckResolved refuses an unlisted value whose resolved overlay is not one of the choices.
-func (b Binding) CheckResolved(resolved string) error {
-	if !b.Unlisted || b.Takes(resolved) {
-		return nil
-	}
-	return b.Refusal(resolved)
+		b.Name, b.Requested, strings.Join(b.ChoiceLabels(), ", "))
 }
 
 // Bind chooses an overlay for each slot from the --slot values, written NAME=OVERLAY.
@@ -74,9 +59,10 @@ func (b Binding) CheckResolved(resolved string) error {
 //   - A group is not written with one of its slots, and if one slot of a group is written, all of them are.
 //   - An unbound slot takes its default. With none it stays unbound when optional, and is returned with no overlay. Otherwise it is reported in an *UnboundError.
 //   - A short name from choices= stands for its overlay.
-//   - A slot whose choices are not open takes a choice by its full name or its short name. Any other value is marked Unlisted, and its resolved overlay must be a choice: the list limits the choices, not how a name is completed.
+//   - A slot whose choices are closed takes a choice by its full name or its short name. Any other value completes against the choices, as Complete does, and one that completes to none is refused.
+//   - pinned reports whether a project pins an overlay. It is nil outside a project.
 //   - The bindings are returned in the order the slots are declared. With an *UnboundError they hold every slot that did bind.
-func Bind(decls []Decl, values []string) ([]Binding, error) {
+func Bind(decls []Decl, values []string, pinned func(overlay string) bool) ([]Binding, error) {
 	given := map[string]string{}
 	groups := map[string]string{}
 	for _, v := range values {
@@ -122,8 +108,14 @@ func Bind(decls []Decl, values []string) ([]Binding, error) {
 			if full, short := d.Aliases[overlay]; short {
 				overlay = full
 			}
-			b.Unlisted = !d.Open && !d.Takes(overlay)
 			b.Requested, b.Source = overlay, FromFlag
+			if !d.Open && !d.Takes(overlay) {
+				choice, found := d.Complete(overlay, pinned)
+				if !found {
+					return nil, b.Refusal()
+				}
+				b.Requested = choice
+			}
 		case d.Default != "":
 			b.Requested, b.Source = d.Default, FromDefault
 		case d.Optional:

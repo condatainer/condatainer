@@ -122,7 +122,7 @@ func TestBind(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	bound, err := Bind(decls, []string{"genome=grcm39/genome/gencode", "index=star/2.7"})
+	bound, err := Bind(decls, []string{"genome=grcm39/genome/gencode", "index=star/2.7"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +131,7 @@ func TestBind(t *testing.T) {
 		t.Errorf("bound = %+v, want the two flags and the optional slot left unbound", bound)
 	}
 
-	bound, err = Bind(decls, []string{"index=star/2.7"})
+	bound, err = Bind(decls, []string{"index=star/2.7"}, nil)
 	if err != nil || bound[0].Requested != "grch38/genome/gencode" || bound[0].Source != FromDefault {
 		t.Errorf("bound = %+v, err = %v, want the default", bound, err)
 	}
@@ -139,7 +139,7 @@ func TestBind(t *testing.T) {
 
 func TestBindReportsUnboundSlots(t *testing.T) {
 	decls, _ := parse(t, "#SLOT: genome\n#SLOT: index\n")
-	bound, err := Bind(decls, []string{"genome=a/b"})
+	bound, err := Bind(decls, []string{"genome=a/b"}, nil)
 	var unbound *UnboundError
 	if !errors.As(err, &unbound) || !errors.Is(err, ErrUnbound) || len(unbound.Slots) != 1 || unbound.Slots[0].Name != "index" {
 		t.Fatalf("err = %v, want index reported unbound", err)
@@ -160,17 +160,17 @@ func TestBindRefuses(t *testing.T) {
 		"twice":            {[]string{"genome=a/g", "genome=b/g"}, "bound twice"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, err := Bind(decls, tc.values)
+			_, err := Bind(decls, tc.values, nil)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("err = %v, want it to contain %q", err, tc.want)
 			}
 		})
 	}
 	// A list that ends in * lets any overlay in.
-	if bound, err := Bind(decls, []string{"open=zzz/anything"}); err != nil || bound[1].Unlisted {
+	if bound, err := Bind(decls, []string{"open=zzz/anything"}, nil); err != nil || bound[1].Requested != "zzz/anything" {
 		t.Errorf("an open list refused an unlisted overlay: %v", err)
 	}
-	if _, err := Bind(nil, []string{"x=y"}); err == nil || !strings.Contains(err.Error(), "declares no slots") {
+	if _, err := Bind(nil, []string{"x=y"}, nil); err == nil || !strings.Contains(err.Error(), "declares no slots") {
 		t.Errorf("a flag with no slots declared: %v", err)
 	}
 }
@@ -189,20 +189,19 @@ func TestShortNamesStandForTheirOverlay(t *testing.T) {
 		t.Errorf("labels = %v", got)
 	}
 
-	bound, err := Bind(decls, []string{"genome=mouse"})
+	bound, err := Bind(decls, []string{"genome=mouse"}, nil)
 	if err != nil || bound[0].Requested != "grcm39/genome/gencode" || bound[0].Source != FromFlag {
 		t.Errorf("--slot genome=mouse: bound = %+v, err = %v", bound, err)
 	}
-	if bound, err = Bind(decls, nil); err != nil || bound[0].Requested != "grch38/genome/gencode" || bound[0].Source != FromDefault {
+	if bound, err = Bind(decls, nil, nil); err != nil || bound[0].Requested != "grch38/genome/gencode" || bound[0].Source != FromDefault {
 		t.Errorf("the default: bound = %+v, err = %v", bound, err)
 	}
 	// The full name still works, and a short name the slot does not define is refused as any other overlay.
-	if bound, err = Bind(decls, []string{"genome=grcm39/genome/gencode"}); err != nil || bound[0].Requested != "grcm39/genome/gencode" {
+	if bound, err = Bind(decls, []string{"genome=grcm39/genome/gencode"}, nil); err != nil || bound[0].Requested != "grcm39/genome/gencode" {
 		t.Errorf("the full name: bound = %+v, err = %v", bound, err)
 	}
-	if bound, err = Bind(decls, []string{"genome=rat"}); err != nil || !bound[0].Unlisted ||
-		!strings.Contains(bound[0].Refusal("").Error(), "mouse=grcm39/genome/gencode") {
-		t.Errorf("an unknown short name: bound = %+v, err = %v, want it unlisted and refused with the labels", bound, err)
+	if _, err = Bind(decls, []string{"genome=rat"}, nil); err == nil || !strings.Contains(err.Error(), "mouse=grcm39/genome/gencode") {
+		t.Errorf("an unknown short name: err = %v, want it refused with the labels", err)
 	}
 }
 
@@ -223,46 +222,45 @@ func TestShortNamesRefuse(t *testing.T) {
 	}
 }
 
-// A slot whose list is not open takes a choice by its full name or its short name. Any other value is checked after it resolves, so a
-// partial tool or os name can still reach a choice, and what it resolves to must be exactly one of the choices.
-func TestAClosedListLimitsTheChoicesNotTheCompletion(t *testing.T) {
-	decls, err := parse(t, "#!/bin/bash\n#SLOT: genome choices=human=grch38/genome/gencode,grcm39/genome/gencode\n#SLOT: tool choices=samtools/1.24\n")
+// A closed list completes a value against its own choices: the newest choice the value admits, or the newest the project pins.
+func TestAClosedListCompletesAgainstItsChoices(t *testing.T) {
+	decls, err := parse(t, "#!/bin/bash\n#SLOT: genome choices=human=grch38/genome/gencode,grcm39/genome/gencode\n#SLOT: r choices=r/4.5.1,r/4.4.3,r/4.4.2\n")
 	if err != nil {
 		t.Fatal(err)
 	}
-	listed := func(value string) bool {
-		bound, err := Bind(decls, []string{"genome=" + value, "tool=samtools/1.24"})
+	bindR := func(value string, pinned func(string) bool) (string, error) {
+		bound, err := Bind(decls, []string{"genome=human", "r=" + value}, pinned)
 		if err != nil {
-			t.Fatalf("genome=%s: %v", value, err)
+			return "", err
 		}
-		return !bound[0].Unlisted
+		return bound[1].Requested, nil
 	}
-	for _, value := range []string{"human", "grch38/genome/gencode", "grcm39/genome/gencode"} {
-		if !listed(value) {
-			t.Errorf("genome=%s is a choice as written, but was marked unlisted", value)
-		}
-	}
-	for _, value := range []string{"grch38/genome/gencode/49", "grch38", "hg19"} {
-		if listed(value) {
-			t.Errorf("genome=%s is not a choice as written, but was not marked unlisted", value)
+	for value, want := range map[string]string{"r/4.4.2": "r/4.4.2", "r/4.4": "r/4.4.3", "r/4": "r/4.5.1", "r": "r/4.5.1"} {
+		if got, err := bindR(value, nil); err != nil || got != want {
+			t.Errorf("r=%s: %q, %v; want %q", value, got, err, want)
 		}
 	}
-
-	// A partial tool name resolves to a choice and passes. What resolves to anything else is refused.
-	bound, _ := Bind(decls, []string{"genome=human", "tool=samtools/1"})
-	if !bound[1].Unlisted || bound[1].CheckResolved("samtools/1.24") != nil {
-		t.Errorf("samtools/1 resolved to the choice samtools/1.24 and should pass")
+	// A pinned choice wins over a newer one.
+	pinned := func(o string) bool { return o == "r/4.4.2" }
+	if got, err := bindR("r/4.4", pinned); err != nil || got != "r/4.4.2" {
+		t.Errorf("r=r/4.4 with r/4.4.2 pinned: %q, %v", got, err)
 	}
-	if err := bound[1].CheckResolved("samtools/1.25"); err == nil || !strings.Contains(err.Error(), "cannot be bound to samtools/1 (samtools/1.25)") {
-		t.Errorf("samtools/1 resolved to a version the slot does not list: err = %v", err)
+	if got, err := bindR("r", pinned); err != nil || got != "r/4.4.2" {
+		t.Errorf("r=r with r/4.4.2 pinned: %q, %v", got, err)
 	}
-	// A listed value is not checked again.
-	if err := bound[0].CheckResolved("anything/else"); err != nil {
-		t.Errorf("a listed value was checked again: %v", err)
+	// A value no choice answers is refused, naming the choices.
+	if _, err := bindR("r/4.3", nil); err == nil || !strings.Contains(err.Error(), `slot "r" cannot be bound to r/4.3; it takes r/4.5.1, r/4.4.3, r/4.4.2`) {
+		t.Errorf("r=r/4.3: err = %v", err)
 	}
-	// A list that ends in * takes any overlay.
+	// A data overlay is written in full: a shorter name completes to nothing.
+	for _, value := range []string{"grch38", "grch38/genome", "hg19"} {
+		if _, err := Bind(decls, []string{"genome=" + value, "r=r"}, nil); err == nil {
+			t.Errorf("genome=%s was taken", value)
+		}
+	}
+	// A list that ends in * takes any overlay as written.
 	open, _ := parse(t, "#!/bin/bash\n#SLOT: genome choices=human=grch38/genome/gencode,*\n")
-	if bound, err := Bind(open, []string{"genome=grch38/genome/gencode/49"}); err != nil || bound[0].Unlisted {
+	if bound, err := Bind(open, []string{"genome=grch38/genome/gencode/49"}, nil); err != nil || bound[0].Requested != "grch38/genome/gencode/49" {
 		t.Errorf("an open list: bound = %+v, err = %v", bound, err)
 	}
 }
@@ -315,14 +313,14 @@ func TestBindGroup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := Bind(decls, []string{"species=mouse"})
+	got, err := Bind(decls, []string{"species=mouse"}, nil)
 	if err != nil || got[0].Requested != "grcm39/genome/gencode" || got[1].Requested != "grcm39/star/2.7.11b/gencodeM36-151" || got[0].Source != FromGroup {
 		t.Fatalf("species=mouse: %+v, %v", got, err)
 	}
-	if got, err = Bind(decls, nil); err != nil || got[0].Requested != "grch38/genome/gencode" || got[1].Source != FromDefault {
+	if got, err = Bind(decls, nil, nil); err != nil || got[0].Requested != "grch38/genome/gencode" || got[1].Source != FromDefault {
 		t.Fatalf("defaults: %+v, %v", got, err)
 	}
-	if got, err = Bind(decls, []string{"genome=grch38/genome/gencode", "star_index=mouse"}); err != nil || got[0].Source != FromFlag {
+	if got, err = Bind(decls, []string{"genome=grch38/genome/gencode", "star_index=mouse"}, nil); err != nil || got[0].Source != FromFlag {
 		t.Fatalf("every slot written: %+v, %v", got, err)
 	}
 	for name, tc := range map[string]struct {
@@ -336,7 +334,7 @@ func TestBindGroup(t *testing.T) {
 		"unknown":             {[]string{"nope=x"}, `no slot or group "nope" is declared; the script declares genome, star_index, species (group)`},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, err := Bind(decls, tc.values); err == nil || !strings.Contains(err.Error(), tc.want) {
+			if _, err := Bind(decls, tc.values, nil); err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("err = %v, want it to contain %q", err, tc.want)
 			}
 		})

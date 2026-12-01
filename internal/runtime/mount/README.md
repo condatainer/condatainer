@@ -17,7 +17,7 @@ Reads what a script mounts: its `#DEP:` lines, its `#SLOT:` headers and its `#BI
 - Each kind reads its own struct, `RunLine` or `HelperLine`, decoded by `notation`. An option the other kind owns is refused as unknown: `group=` on a helper, `optional=` on a run slot.
 - A helper slot needs `desc=`, since the dashboard shows each slot in its form. A run slot may omit it.
 - `default=` and each `choices=` entry name one overlay in full, or an overlay file. `choices=` is the menu, and what a run records is one of its entries.
-  - A bare name such as `samtools` names a tool, not an overlay, and is refused when the script is read. A partial version such as `samtools/1` cannot be told from a release by its text, so it is not refused there. A slot binds it like any value, and a closed list then needs what it resolves to to be one of the choices.
+  - A bare name such as `samtools` names a tool, not an overlay, and is refused when the script is read. A partial version such as `samtools/1` cannot be told from a release by its text, so it is not refused there. A slot binds it like any value, and a closed list completes it against its choices.
   - A partial name belongs in `#DEP:`, which resolves it to a release.
 - `sort=` declares the order `choices=` keeps, for lint and cnt's updater. The reader checks its value only and never reorders the list.
 - A slot is a place, not a name. The script reads a variable, and the overlay bound to the slot sets it.
@@ -27,9 +27,12 @@ Reads what a script mounts: its `#DEP:` lines, its `#SLOT:` headers and its `#BI
   - Everything after parsing holds the full overlay: the default, the pins, the history, a submitted job and a condition. Only `--slot` and `default=` read a short name.
   - `=` always introduces a short name in these two options, so the old `name=version` spelling is not read there.
 - A list that ends in `*` is open: the choices are offered, and any other overlay is taken too. A list without it is closed.
-- A closed list limits the choices, not how a name is completed. A value that is a choice as written (its full name or short name) binds at once. Any other value resolves like a `#DEP:` name first, so `samtools/1` can reach `samtools/1.24`, and the overlay it resolves to must be exactly a choice.
+- A closed list completes a value against its own choices. A value that is a choice as written (its full name or short name) binds at once.
+  - Any other value takes the newest choice it admits, as a `#DEP:` admits a release: `samtools/1` reaches `samtools/1.24`, and `r` the newest `r`.
+  - The list decides, not what is installed, so a partial value never fails while a choice matches it.
+  - In a project, a choice the project pins wins over a newer one, so packages built against the pinned release still match.
   - A bare or partial name completes only to a version that starts with a digit, so a data overlay such as `grch38/genome/gencode` is written in full.
-  - An unlisted value that nothing installed answers is refused and is never built.
+  - A value no choice answers is refused, naming the choices, and nothing is built.
   - Reusing a past run's slots is exact. A recorded overlay that is no longer one of the choices is dropped.
 - A slot follows its script in a project too. The lock pins the default and the choices, and a slot with an open list bound to another overlay mounts it unpinned, with a note.
 - `group=` binds slots that must change together, such as a genome and its index, with one `--slot GROUP=SHORT_NAME`.

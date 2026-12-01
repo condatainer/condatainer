@@ -144,30 +144,23 @@ func TestSlotSubjectsTakeTheFallbackWhenUnbound(t *testing.T) {
 	}
 }
 
-// A closed list limits the choices, not the completion: a partial tool name resolves first, and what it resolves to must be a choice.
-func TestPlanSlotsCompletesAToolThenChecksTheChoices(t *testing.T) {
+// A closed list completes a value against its choices: a partial tool name reaches a choice, though a newer release is installed.
+func TestPlanSlotsCompletesAgainstTheChoices(t *testing.T) {
 	dir := installSlotImages(t)
 	old := mounttest.App(t, dir, "samtools/1.24", nil)
 	mounttest.App(t, dir, "samtools/1.25", nil)
 	script := slotScript(t, "#SLOT: tool default=samtools/1.24 choices=samtools/1.24\n")
 
-	plan, err := planSlots(context.Background(), readRunHeader(t, script), []string{"tool=samtools/1.24"}, false)
-	if err != nil || !slices.Equal(plan.Paths(), []string{old}) {
-		t.Fatalf("a choice as written: plan = %v, err = %v", plan, err)
-	}
-	// samtools/1 completes to the newest installed, 1.25, which is not a choice.
-	_, err = planSlots(context.Background(), readRunHeader(t, script), []string{"tool=samtools/1"}, false)
-	if err == nil || !strings.Contains(err.Error(), "cannot be bound to samtools/1 (samtools/1.25)") {
-		t.Errorf("a partial name that completes outside the choices: err = %v", err)
-	}
-	// Once only 1.24 is a choice and 1.25 is gone, the partial name reaches it.
-	if err := os.Remove(filepath.Join(dir, "samtools--1.25.sqf")); err != nil {
-		t.Fatal(err)
-	}
-	config.ResetCatalog()
-	plan, err = planSlots(context.Background(), readRunHeader(t, script), []string{"tool=samtools/1"}, false)
+	plan, err := planSlots(context.Background(), readRunHeader(t, script), []string{"tool=samtools/1"}, false)
 	if err != nil || !slices.Equal(plan.Paths(), []string{old}) || plan.Mounts[0].Name != "samtools/1.24" {
-		t.Errorf("a partial name that completes to a choice: plan = %v, err = %v", plan, err)
+		t.Fatalf("a partial name that completes to a choice: plan = %v, err = %v", plan, err)
+	}
+	// A choice that is not installed is reported missing by its name.
+	header := readRunHeader(t, slotScript(t, "#SLOT: r choices=r/4.5.1,r/4.4.3\n"))
+	_, err = planSlots(context.Background(), header, []string{"r=r/4.4"}, false)
+	var missing *errSlotMissing
+	if !errors.As(err, &missing) || !slices.Equal(missing.Names, []string{"r/4.4.3"}) {
+		t.Errorf("a choice not installed: err = %v", err)
 	}
 }
 

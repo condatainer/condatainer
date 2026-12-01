@@ -93,7 +93,7 @@ func CheckSlotConfig(decls []mount.Decl, key, value string) error {
 		if _, short := d.Aliases[value]; d.Open || short || d.Takes(value) {
 			return nil
 		}
-		return mount.Binding{Decl: d, Requested: value}.Refusal("")
+		return mount.Binding{Decl: d, Requested: value}.Refusal()
 	}
 	return fmt.Errorf("%s: the helper declares no slot %q", key, name)
 }

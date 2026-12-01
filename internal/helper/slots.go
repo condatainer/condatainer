@@ -19,14 +19,19 @@ type SlotMount struct {
 
 // ResolveSlots binds the helper's slots from values, written SLOT=OVERLAY, and resolves each to an overlay file.
 //   - A slot with no default and no value is a *mount.UnboundError.
-//   - A missing overlay is built before the job starts, as for a required #DEP:.
+//   - A closed list completes a value against its choices, preferring one the project pins, as mount.Bind does.
+//   - A missing overlay is built before the job starts, as for a required #DEP:. An optional slot is never built, and one whose overlay is not installed is skipped.
 //   - Each overlay is checked for the variables and commands its slot needs, and two slots may not export one variable differently.
-//   - The mounts come in the order the slots are declared. A slot left unbound mounts nothing.
+//   - The mounts come in the order the slots are declared. A slot left unbound or skipped mounts nothing.
 func ResolveSlots(ctx context.Context, cwd string, decls []mount.Decl, values []string, noProject bool) ([]SlotMount, error) {
 	if len(decls) == 0 && len(values) == 0 {
 		return nil, nil
 	}
-	bindings, err := mount.Bind(decls, values)
+	pinned, err := projectPins(cwd, noProject)
+	if err != nil {
+		return nil, err
+	}
+	bindings, err := mount.Bind(decls, values, pinned)
 	if err != nil {
 		return nil, err
 	}
@@ -41,55 +46,72 @@ func ResolveSlots(ctx context.Context, cwd string, decls []mount.Decl, values []
 	if len(bound) == 0 {
 		return nil, nil
 	}
-	// A value a closed list does not name is resolved first, with nothing built, so a name the slot does not take is never built.
-	// The rest are built when missing, as a required #DEP: is.
+	// An optional slot resolves from what is installed, with nothing built. The rest are built when missing, as a required #DEP: is.
+	logger := logging.FromContext(ctx)
 	paths := make([]string, len(bound))
-	var build []int
+	var toBuild []int
+	var buildNames []string
 	for i, b := range bound {
-		if !b.Unlisted {
-			build = append(build, i)
+		if !b.Optional {
+			toBuild, buildNames = append(toBuild, i), append(buildNames, b.Requested)
 			continue
 		}
 		found, err := ResolveOptionalOverlays(ctx, cwd, []string{b.Requested}, noProject)
 		if err != nil {
 			return nil, err
 		}
-		if len(found) == 0 || found[0].Path == "" {
-			return nil, b.Refusal("")
+		if len(found) > 0 && found[0].Path != "" {
+			paths[i] = found[0].Path
+			continue
 		}
-		paths[i] = found[0].Path
+		logger.Info(fmt.Sprintf("slot %s: %s is not installed, skipped", b.Name, b.Requested), "kind", "note")
 	}
-	if len(build) > 0 {
-		names := make([]string, len(build))
-		for k, i := range build {
-			names[k] = requests[i]
-		}
-		got, err := CheckRequiredOverlays(ctx, cwd, names, noProject)
+	if len(toBuild) > 0 {
+		got, err := CheckRequiredOverlays(ctx, cwd, buildNames, noProject)
 		if err != nil {
 			return nil, err
 		}
-		for k, i := range build {
+		for k, i := range toBuild {
 			paths[i] = got[k]
 		}
 	}
-	resolved := make([]mount.Resolved, len(bound))
-	mounts := make([]SlotMount, len(bound))
+	var resolved []mount.Resolved
+	var mounts []SlotMount
+	var mounted []mount.Binding
+	var mountedRequests []string
 	for i, b := range bound {
-		resolved[i] = mount.Resolved{Binding: b, Path: paths[i]}
-		name, err := mount.Check(resolved[i])
+		if paths[i] == "" {
+			continue
+		}
+		r := mount.Resolved{Binding: b, Path: paths[i]}
+		name, err := mount.Check(r)
 		if err != nil {
 			return nil, err
 		}
-		if err := b.CheckResolved(name); err != nil {
-			return nil, err
-		}
-		mounts[i] = SlotMount{Binding: b, Name: name, Path: paths[i]}
+		resolved = append(resolved, r)
+		mounts = append(mounts, SlotMount{Binding: b, Name: name, Path: paths[i]})
+		mounted, mountedRequests = append(mounted, b), append(mountedRequests, requests[i])
 	}
 	if err := mount.Collisions(resolved); err != nil {
 		return nil, err
 	}
-	noteUnpinnedSlots(ctx, cwd, bound, requests, noProject)
+	noteUnpinnedSlots(ctx, cwd, mounted, mountedRequests, noProject)
 	return mounts, nil
+}
+
+// projectPins reports whether the project standing at cwd pins an overlay, or is nil outside a project or with noProject.
+func projectPins(cwd string, noProject bool) (func(string) bool, error) {
+	if noProject {
+		return nil, nil
+	}
+	standing, err := project.StandingAt(cwd)
+	if err != nil || standing == nil {
+		return nil, err
+	}
+	return func(overlay string) bool {
+		_, ok := standing.Lock.Pins[overlay]
+		return ok
+	}, nil
 }
 
 // noteUnpinnedSlots says which slot overlays no pin of the standing project answers. They mount from what is installed and are not recorded.

@@ -83,7 +83,8 @@ func (e *errSlotMissing) Error() string {
 
 // planSlots binds the script's #SLOT: headers from the --slot values, and resolves each to an installed overlay.
 //   - It returns nil when the script declares no slots and none was given.
-//   - A slot with no default and no value is an *mount.UnboundError, and an overlay that is not installed is an *errSlotMissing.
+//   - A slot with no default and no value is an *mount.UnboundError, and an overlay that is not installed is an *errSlotMissing. It never builds.
+//   - A closed list completes a value against its choices, preferring one the project pins, as mount.Bind does.
 //   - Each overlay is then checked for the variables and commands the slot needs, and two slots may not export one variable differently.
 //   - Standing in a project, a name resolves through the project's pins, and one no pin answers resolves by what is installed.
 func planSlots(ctx context.Context, header runscript.Header, values []string, inProject bool) (*slotPlan, error) {
@@ -91,7 +92,20 @@ func planSlots(ctx context.Context, header runscript.Header, values []string, in
 	if len(decls) == 0 && len(values) == 0 {
 		return nil, nil
 	}
-	bindings, err := mount.Bind(decls, values)
+	var pinned func(string) bool
+	if inProject {
+		standing, err := standingProjectHere()
+		if err != nil {
+			return nil, err
+		}
+		if standing != nil {
+			pinned = func(overlay string) bool {
+				_, ok := standing.Lock.Pins[overlay]
+				return ok
+			}
+		}
+	}
+	bindings, err := mount.Bind(decls, values, pinned)
 	if err != nil {
 		return nil, err
 	}
@@ -117,9 +131,6 @@ func planSlots(ctx context.Context, header runscript.Header, values []string, in
 	var resolved []mount.Resolved
 	for i, m := range mounts {
 		if slotMountMissing(m) {
-			if bound[i].Unlisted {
-				return nil, bound[i].Refusal("")
-			}
 			missing = append(missing, requests[i])
 			continue
 		}
@@ -131,9 +142,6 @@ func planSlots(ctx context.Context, header runscript.Header, values []string, in
 	for i, r := range resolved {
 		name, err := mount.Check(r)
 		if err != nil {
-			return nil, err
-		}
-		if err := bound[i].CheckResolved(name); err != nil {
 			return nil, err
 		}
 		plan.Mounts = append(plan.Mounts, slotMount{Binding: bound[i], Name: name, Path: r.Path, NotPinned: inLock && mounts[i].Live})

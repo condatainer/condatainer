@@ -341,6 +341,42 @@ func (d Decl) Takes(overlay string) bool {
 	return slices.ContainsFunc(d.Choices, func(c string) bool { return normalize(c) == overlay })
 }
 
+// Complete is the choice a value that is not a choice as written stands for.
+//   - A choice of the value's name whose version the value admits is a candidate, as a #DEP: admits a release: samtools/1 admits samtools/1.24, and r admits every r.
+//   - Only a version that starts with a digit is a candidate, so a data overlay such as grch38/genome/gencode is written in full.
+//   - Of the candidates, the newest a project pins wins, else the newest. pinned may be nil.
+func (d Decl) Complete(value string, pinned func(overlay string) bool) (string, bool) {
+	want, err := module.ParseDep(value)
+	if err != nil || module.IsPathDep(value) {
+		return "", false
+	}
+	var best, bestPinned string
+	newer := func(a, b string) bool {
+		if b == "" {
+			return true
+		}
+		av, _ := module.ParseDep(a)
+		bv, _ := module.ParseDep(b)
+		return utils.CompareVersions(av.Version, bv.Version) > 0
+	}
+	for _, c := range d.Choices {
+		have, err := module.ParseDep(c)
+		if err != nil || have.Name != want.Name || have.Version == "" || have.Version[0] < '0' || have.Version[0] > '9' || !want.Satisfies(have.Version) {
+			continue
+		}
+		if newer(c, best) {
+			best = c
+		}
+		if pinned != nil && pinned(c) && newer(c, bestPinned) {
+			bestPinned = c
+		}
+	}
+	if bestPinned != "" {
+		return bestPinned, true
+	}
+	return best, best != ""
+}
+
 // ShortName is the short name of overlay among the choices. It reports false for an overlay that is not a choice or has none.
 func (d Decl) ShortName(overlay string) (string, bool) {
 	overlay = normalize(overlay)

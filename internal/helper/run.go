@@ -255,11 +255,7 @@ func buildName(ctx context.Context, decl string) (string, error) {
 	if err != nil || !dep.Ranged() {
 		return decl, nil
 	}
-	cat, err := config.OpenCatalog(ctx)
-	if err != nil {
-		return "", err
-	}
-	return build.ReleaseFor(ctx, cat, dep)
+	return build.OfferedRelease(ctx, decl)
 }
 
 // installedOverlays resolves each #DEP: declaration against what is installed and builds nothing.

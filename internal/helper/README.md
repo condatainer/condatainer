@@ -72,7 +72,10 @@ Runs the lifecycle of a helper service job: resolve params, check overlays, subm
   - It never builds or pulls, so a site decides what a helper offers by what it installs.
   - It resolves like a required name, including through a project's pins.
 - A `#SLOT:` is bound with `--slot SLOT=OVERLAY`, and its overlay mounts on top of the optional lines.
-  - A slot with no default and no value refuses the launch. The overlay is built like a required name and then checked for the variables and commands the slot needs.
+  - A slot with no default and no value refuses the launch.
+  - A closed list completes a value against its choices, a pinned choice first, so only a choice is ever built.
+  - A missing overlay is built like a required name, then checked for the variables and commands the slot needs.
+  - An optional slot is never built, as an optional line is not. One whose overlay is not installed is skipped.
 - Names resolve against what is installed before anything is built, so a satisfied name costs no network call.
 - `#ENV_PACKAGE:` is two requirements: the packages are installed, and a writable form exists to install into. `#ENV_REQUIRED:` is the second alone.
   - A bare `.sqf` snapshot can satisfy the first. It cannot satisfy the second, so the plan refuses it and guided creation runs.

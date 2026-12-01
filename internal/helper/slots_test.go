@@ -178,26 +178,36 @@ func TestHelperRunRecordsSlotsInHistory(t *testing.T) {
 	}
 }
 
-// A closed list limits the choices, not the completion. An unlisted value is resolved without building, then checked against the choices.
-func TestResolveSlotsChecksWhatAnUnlistedValueResolvesTo(t *testing.T) {
+// A closed list completes a value against its choices, whatever else is installed.
+func TestResolveSlotsCompletesAgainstTheChoices(t *testing.T) {
 	dir := installOverlays(t)
 	old := mounttest.App(t, dir, "samtools/1.24", nil)
+	mounttest.App(t, dir, "samtools/1.25", nil)
 	decls := slotDecls(t, "#SLOT: tool default=samtools/1.24 choices=samtools/1.24 desc=tool\n")
 
+	// samtools/1 completes to the one choice, though a newer samtools is installed.
 	got, err := ResolveSlots(context.Background(), t.TempDir(), decls, []string{"tool=samtools/1"}, true)
 	if err != nil || !slices.Equal(slotPaths(got), []string{old}) || got[0].Name != "samtools/1.24" {
 		t.Fatalf("a partial name that completes to a choice: %+v, err = %v", got, err)
 	}
-
-	mounttest.App(t, dir, "samtools/1.25", nil)
-	if _, err = ResolveSlots(context.Background(), t.TempDir(), decls, []string{"tool=samtools/1"}, true); err == nil ||
-		!strings.Contains(err.Error(), "cannot be bound to samtools/1 (samtools/1.25)") {
-		t.Errorf("a partial name that completes outside the choices: err = %v", err)
-	}
-	// A value nothing installed answers is refused, not built.
 	if _, err = ResolveSlots(context.Background(), t.TempDir(), decls, []string{"tool=nothing/1.0"}, true); err == nil ||
 		!strings.Contains(err.Error(), "cannot be bound to nothing/1.0") {
-		t.Errorf("an unlisted overlay nothing installed answers: err = %v", err)
+		t.Errorf("a value no choice answers: err = %v", err)
+	}
+}
+
+// An optional slot is never built: a choice that is not installed is skipped.
+func TestResolveSlotsSkipsAnOptionalSlotNotInstalled(t *testing.T) {
+	installOverlays(t)
+	decls := slotDecls(t, "#SLOT: igv optional=true choices=igv/2.19.9 desc=igv\n")
+	var log strings.Builder
+	ctx := logging.WithLogger(context.Background(), slog.New(slog.NewTextHandler(&log, nil)))
+	got, err := ResolveSlots(ctx, t.TempDir(), decls, []string{"igv=igv/2.19.9"}, true)
+	if err != nil || len(got) != 0 {
+		t.Fatalf("mounts = %v, err = %v, want nothing mounted", got, err)
+	}
+	if !strings.Contains(log.String(), "slot igv: igv/2.19.9 is not installed, skipped") {
+		t.Errorf("log = %q, want the skipped note", log.String())
 	}
 }
 

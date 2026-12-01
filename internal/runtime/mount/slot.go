@@ -71,7 +71,7 @@ type RunLine struct {
 	Line    int            `part:",line"`
 }
 
-// HelperLine is a helper's #SLOT: line. It takes optional= where a run slot takes group=, and its desc= is required.
+// HelperLine is a helper's #SLOT: line. It takes optional= where a run slot takes group=.
 type HelperLine struct {
 	Name     string         `part:",value"`
 	Default  string         `part:"default"`
@@ -163,7 +163,7 @@ func (l RunLine) decl() (Decl, error) {
 	return d, nil
 }
 
-// Helper is Run for a helper's lines, whose slot takes optional=true and no group=, and needs a desc=.
+// Helper is Run for a helper's lines, whose slot takes optional=true and no group=.
 //   - optional=true lets the slot stay unbound, and cannot have a default, which would bind it.
 func Helper(lines []HelperLine) ([]Decl, error) {
 	decls := make([]Decl, 0, len(lines))
@@ -184,8 +184,6 @@ func (l HelperLine) decl() (Decl, error) {
 	switch {
 	case err != nil:
 		return Decl{}, err
-	case l.Desc == "":
-		return Decl{}, invalid(l.Line, "desc= is required on a helper slot")
 	case l.Optional && d.Default != "":
 		return Decl{}, invalid(l.Line, "optional=true cannot have a default=, since a default would bind the slot")
 	}

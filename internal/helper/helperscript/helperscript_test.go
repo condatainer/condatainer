@@ -111,7 +111,6 @@ func TestParseRefuses(t *testing.T) {
 	for text, want := range map[string]string{
 		"#NCPU: 4 slot.r=r/4.5.1":                                 "#NCPU on line 1",
 		"#DEP: r/{POSIT_R}":                                       "#DEP on line 1",
-		"#SLOT: r choices=r/4.5.1":                                "desc= is required",
 		"#PARAM: auth":                                            "desc= is required",
 		"#PARAM: _auth desc=x":                                    "not a parameter name",
 		"#PARAM: 1x desc=x":                                       "not a parameter name",

@@ -178,7 +178,7 @@ func printSlots(w io.Writer, slots []mount.Decl, width int) {
 	}
 	fmt.Fprintln(w, "\nSlots (--slot NAME=OVERLAY):")
 	for _, d := range slots {
-		fmt.Fprintf(w, "  %-12s %s\n", d.Name, d.Desc)
+		fmt.Fprintln(w, strings.TrimRight(fmt.Sprintf("  %-12s %s", d.Name, d.Desc), " "))
 		switch {
 		case d.Default != "":
 			fmt.Fprintf(w, "  %-12s default: %s\n", "", d.Default)

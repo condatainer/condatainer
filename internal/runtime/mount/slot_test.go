@@ -31,7 +31,7 @@ func parse(t *testing.T, text string) ([]Decl, error) {
 	return decls, errors.Join(append(problems, err)...)
 }
 
-// parseHelper reads slots as a helper does, where optional= is an option and desc= is required.
+// parseHelper reads slots as a helper does, where optional= is an option.
 func parseHelper(t *testing.T, text string) ([]Decl, error) {
 	t.Helper()
 	return ParseHelper([]byte(text))
@@ -88,10 +88,17 @@ func TestParseRefuses(t *testing.T) {
 	}
 }
 
-// A helper slot needs desc=, and its optional=true takes no default.
+// A helper slot may leave out desc=, as a run slot does.
+func TestHelperSlotDescIsOptional(t *testing.T) {
+	decls, err := parseHelper(t, "#!/bin/bash\n#SLOT: r choices=r/4.5.1,r/4.4.3\n")
+	if err != nil || len(decls) != 1 || decls[0].Desc != "" {
+		t.Errorf("decls = %+v, err = %v", decls, err)
+	}
+}
+
+// A helper slot's optional=true takes no default.
 func TestParseHelperRefuses(t *testing.T) {
 	for text, want := range map[string]string{
-		"#SLOT: g\n": "desc= is required",
 		"#SLOT: g optional=true default=a/b desc=x\n": "cannot have a default",
 	} {
 		if _, err := parseHelper(t, "#!/bin/bash\n"+text); err == nil || !strings.Contains(err.Error(), want) {

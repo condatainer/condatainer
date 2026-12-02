@@ -103,7 +103,7 @@ func CheckRequiredOverlays(ctx context.Context, cwd string, names []string, noPr
 	logger := logging.FromContext(ctx)
 	if noProject {
 		logger.Info("Checking required overlays")
-		return checkAndInstallNamedOverlays(ctx, names, config.ResolvedDefaultDistro())
+		return checkAndInstallNamedOverlays(ctx, names, config.ResolvedDefaultDistro(), cwd, noProject)
 	}
 	standing, err := project.StandingAt(cwd)
 	if err != nil {
@@ -111,7 +111,7 @@ func CheckRequiredOverlays(ctx context.Context, cwd string, names []string, noPr
 	}
 	if standing == nil {
 		logger.Info("Checking required overlays")
-		return checkAndInstallNamedOverlays(ctx, names, config.ResolvedDefaultDistro())
+		return checkAndInstallNamedOverlays(ctx, names, config.ResolvedDefaultDistro(), cwd, noProject)
 	}
 	logger.Info("Checking required overlays", "project", standing.Root)
 	mounts, err := standing.ResolveNames(ctx, names)
@@ -128,7 +128,7 @@ func CheckRequiredOverlays(ctx context.Context, cwd string, names []string, noPr
 	}
 	built := map[string]string{}
 	if len(missing) > 0 {
-		paths, err := checkAndInstallNamedOverlays(ctx, missing, standing.DefaultDistro())
+		paths, err := checkAndInstallNamedOverlays(ctx, missing, standing.DefaultDistro(), cwd, noProject)
 		if err != nil {
 			return nil, err
 		}

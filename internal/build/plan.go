@@ -167,8 +167,17 @@ func (r *resolver) visit(ctx context.Context, dep module.Dep, vars map[string]st
 	return nil
 }
 
-// ReleaseFor names the release a dependency with a range resolves to when nothing installed satisfies it, as a recipe's #DEP: resolves: the newest a recipe source offers in range, else the newest conda's channels list in range.
-func ReleaseFor(ctx context.Context, cat catalog.Catalog, dep module.Dep) (string, error) {
+// ReleaseFor names the release a dependency with a range, written by a run script or a helper, gets when nothing installed satisfies it.
+//   - The recipes answer first, as SolveName completes a name, so a bare name reaches the one under distro.
+//   - With no recipe under either name it is the newest conda's channels list in range, as a recipe's #DEP: resolves.
+func ReleaseFor(ctx context.Context, cat catalog.Catalog, distro string, dep module.Dep) (string, error) {
+	res, found, err := cat.SolveDep(ctx, nil, distro, dep)
+	if err != nil {
+		return "", err
+	}
+	if found {
+		return res.Name, nil
+	}
 	node, err := newResolver(cat, nil).resolveOne(ctx, dep, false)
 	if err != nil {
 		return "", err
@@ -176,9 +185,9 @@ func ReleaseFor(ctx context.Context, cat catalog.Catalog, dep module.Dep) (strin
 	return node.Name(), nil
 }
 
-// OfferedRelease is ReleaseFor for a name as written, over the configured recipe sources: the release a name gets when nothing installed answers it.
-func OfferedRelease(ctx context.Context, name string) (string, error) {
-	dep, err := module.ParseDep(name)
+// OfferedRelease is ReleaseFor for a declaration as written, over the configured recipe sources.
+func OfferedRelease(ctx context.Context, distro, declaration string) (string, error) {
+	dep, err := module.ParseDep(declaration)
 	if err != nil {
 		return "", err
 	}
@@ -186,7 +195,7 @@ func OfferedRelease(ctx context.Context, name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return ReleaseFor(ctx, cat, dep)
+	return ReleaseFor(ctx, cat, distro, dep)
 }
 
 // resolveOne picks the release a dep gets and finds what provides it.

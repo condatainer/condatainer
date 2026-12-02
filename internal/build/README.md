@@ -13,6 +13,7 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
 
 - `#DEP:` is a build dependency and nothing else. It names what is mounted while the recipe runs, and there is no runtime dependency tree.
 - Only `data` may declare one. An `app` is self-contained, and an `os` is by definition.
+- A ranged `#DEP:` of a run script or a helper is not a recipe's. It writes bare names, so the recipes answer it through `catalog.SolveDep` with the distro, and conda only when no recipe has either name.
 - The plan resolves each `#DEP:` to one release, in order: the newest installed in range, the version as written when a recipe source has it, the newest a recipe source offers in range, then for a tool the newest conda's channels list in range, the version as written first.
   - Installed comes first, so a `#DEP:` does not rebuild when upstream moves.
   - A version admits its family, and `min=` and `max=` bound it: `samtools/1 min=1.10 max=1.25` admits 1.10 through 1.25.x. A bound outside the family is refused when the recipe is read.

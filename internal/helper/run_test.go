@@ -59,7 +59,7 @@ func TestCheckAndInstallNamedOverlaysReusesInstalled(t *testing.T) {
 		config.ResetCatalog()
 	})
 
-	paths, err := checkAndInstallNamedOverlays(context.Background(), []string{"rstudio-server"}, "ubuntu24")
+	paths, err := checkAndInstallNamedOverlays(context.Background(), []string{"rstudio-server"}, "ubuntu24", t.TempDir(), false)
 	if err != nil {
 		t.Fatalf("checkAndInstallNamedOverlays: %v", err)
 	}
@@ -372,5 +372,29 @@ func TestNewHelperRunRecordsNoProject(t *testing.T) {
 		if run.NoProject != noProject {
 			t.Errorf("NoProject = %v, want %v", run.NoProject, noProject)
 		}
+	}
+}
+
+// The create a launch starts carries the launch's --no-project, and the root check then reads no project.
+func TestNoProjectReachesCreateAndTheRootCheck(t *testing.T) {
+	if got := createArgs([]string{"samtools/1.24"}, true); !slices.Equal(got, []string{"create", "--no-project", "samtools/1.24"}) {
+		t.Errorf("createArgs = %v", got)
+	}
+	if got := createArgs([]string{"samtools/1.24"}, false); !slices.Equal(got, []string{"create", "samtools/1.24"}) {
+		t.Errorf("createArgs = %v", got)
+	}
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "cnt-lock"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "cnt-lock", "lock.json"), []byte("{"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	read := checkRoot(context.Background(), root, false)
+	if read == nil {
+		t.Fatal("a broken lock was not read")
+	}
+	if err := checkRoot(context.Background(), root, true); err != nil && err.Error() == read.Error() {
+		t.Errorf("--no-project read the project: %v", err)
 	}
 }

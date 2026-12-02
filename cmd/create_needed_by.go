@@ -335,7 +335,7 @@ func neededName(ctx context.Context, request string) (name, reason string) {
 		if err != nil {
 			return "", err.Error()
 		}
-		if name, err = build.ReleaseFor(ctx, cat, dep); err != nil {
+		if name, err = build.ReleaseFor(ctx, cat, projectDefaultDistro(), dep); err != nil {
 			return "", err.Error()
 		}
 		return name, ""

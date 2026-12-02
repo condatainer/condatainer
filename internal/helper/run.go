@@ -122,11 +122,14 @@ func resolveSpec(resources jobrequest.Resources, overrides *scheduler.ResourceSp
 
 // checkRoot fails a launch whose container root is missing, so the error
 // surfaces here rather than in the job log on a compute node. The node's exec
-// takes the root from the project cwd stands in, else the default.
-func checkRoot(ctx context.Context, cwd string) error {
-	standing, err := project.StandingAt(cwd)
-	if err != nil {
-		return err
+// takes the root from the project cwd stands in, else the default. With noProject it is the default.
+func checkRoot(ctx context.Context, cwd string, noProject bool) error {
+	var standing *project.Standing
+	if !noProject {
+		var err error
+		if standing, err = project.StandingAt(cwd); err != nil {
+			return err
+		}
 	}
 	if standing != nil {
 		root, err := standing.Base(ctx)
@@ -137,7 +140,7 @@ func checkRoot(ctx context.Context, cwd string) error {
 			return nil
 		}
 	}
-	_, err = config.GetBaseImage()
+	_, err := config.GetBaseImage()
 	return err
 }
 
@@ -230,14 +233,23 @@ func checkOverlayIntegrity(ctx context.Context, imgPath string) error {
 }
 
 // buildName is the module `condatainer create` builds for a missing #DEP: declaration.
-//   - A ranged declaration builds the newest release a recipe source or conda offers in its range.
+//   - A ranged declaration builds the newest release a recipe source or conda offers in its range, a bare name under distro.
 //   - Any other is built as declared, as `create` resolves a name.
-func buildName(ctx context.Context, decl string) (string, error) {
+func buildName(ctx context.Context, distro, decl string) (string, error) {
 	dep, err := module.ParseDep(decl)
 	if err != nil || !dep.Ranged() {
 		return decl, nil
 	}
-	return build.OfferedRelease(ctx, decl)
+	return build.OfferedRelease(ctx, distro, decl)
+}
+
+// createArgs is the command line that builds names for a launch, which carries --no-project when the launch does.
+func createArgs(names []string, noProject bool) []string {
+	args := []string{"create"}
+	if noProject {
+		args = append(args, "--no-project")
+	}
+	return append(args, names...)
 }
 
 // installedOverlays resolves each #DEP: declaration against what is installed and builds nothing.
@@ -263,8 +275,8 @@ func installedOverlays(ctx context.Context, decls []string, distro string) ([]st
 //   - A declaration is first resolved against what is installed, with no network call.
 //   - Only one nothing installed answers is built, by one `condatainer create` of the release buildName names.
 //   - `create` also reports a name nothing could satisfy before any build starts.
-//   - distro is what a bare name expands under. No prompt is shown.
-func checkAndInstallNamedOverlays(ctx context.Context, decls []string, distro string) ([]string, error) {
+//   - distro is what a bare name expands under. `create` runs at cwd and ignores the project with noProject, so it expands a name under the same distro. No prompt is shown.
+func checkAndInstallNamedOverlays(ctx context.Context, decls []string, distro, cwd string, noProject bool) ([]string, error) {
 	logger := logging.FromContext(ctx)
 	paths, err := installedOverlays(ctx, decls, distro)
 	if err != nil {
@@ -282,12 +294,15 @@ func checkAndInstallNamedOverlays(ctx context.Context, decls []string, distro st
 
 	names := make([]string, len(missing))
 	for n, i := range missing {
-		if names[n], err = buildName(ctx, decls[i]); err != nil {
+		if names[n], err = buildName(ctx, distro, decls[i]); err != nil {
 			return nil, fmt.Errorf("%s: %w", decls[i], err)
 		}
 	}
 	logger.Info("Required overlays not found, building now", "overlays", strings.Join(names, " "))
-	cmd := exec.CommandContext(ctx, utils.SelfPath(), append([]string{"create"}, names...)...)
+	cmd := exec.CommandContext(ctx, utils.SelfPath(), createArgs(names, noProject)...)
+	if utils.DirExists(cwd) {
+		cmd.Dir = cwd
+	}
 	cmdOut := logging.WriterFromCtx(ctx)
 	if cmdOut == nil {
 		cmdOut = os.Stdout

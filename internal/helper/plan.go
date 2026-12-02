@@ -181,7 +181,7 @@ func PlanRun(ctx context.Context, opts RunOptions) (*RunPlan, error) {
 		return nil, fmt.Errorf("walltime is required for helpers — set #TIME: in the script or pass walltime explicitly")
 	}
 
-	if err := checkRoot(ctx, cwd); err != nil {
+	if err := checkRoot(ctx, cwd, opts.NoProject); err != nil {
 		return nil, err
 	}
 	containerCmd, err := buildCondatainerCmd(opts, spec)

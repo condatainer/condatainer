@@ -33,7 +33,11 @@ func (c Catalog) SolveName(ctx context.Context, have module.Have, distro, raw st
 	if err != nil {
 		return Resolved{}, false, nil
 	}
+	return c.SolveDep(ctx, have, distro, want)
+}
 
+// SolveDep is SolveName for a dependency already read, which may have a range: min= and max= bound what completion reaches.
+func (c Catalog) SolveDep(ctx context.Context, have module.Have, distro string, want module.Dep) (Resolved, bool, error) {
 	installed := module.Pool{
 		Has: func(d module.Dep) (bool, error) {
 			return !d.Ranged() && d.Version != "" && have != nil && slices.Contains(have(d.Name), d.Version), nil
@@ -43,6 +47,9 @@ func (c Catalog) SolveName(ctx context.Context, have module.Have, distro, raw st
 	offered := module.Pool{
 		// A skipped recipe leaves the fill steps to answer: an installed version runs without it, and otherwise they return the same error.
 		Has: func(d module.Dep) (bool, error) {
+			if d.Ranged() {
+				return false, nil
+			}
 			_, found, err := c.lookupExact(ctx, d.NameVersion())
 			if errors.Is(err, ErrSkippedRecipe) {
 				err = nil
@@ -62,7 +69,7 @@ func (c Catalog) SolveName(ctx context.Context, have module.Have, distro, raw st
 	}
 	if !found {
 		// A bare or partial name no recipe answered may belong to a skipped one, and then it does not fall to conda.
-		return Resolved{}, false, c.claimed(ctx, normalized)
+		return Resolved{}, false, c.claimed(ctx, want.NameVersion())
 	}
 	res, _, err := c.lookupExact(ctx, m.Name)
 	if m.Pool == fromInstalled && errors.Is(err, ErrSkippedRecipe) {

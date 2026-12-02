@@ -443,8 +443,29 @@ func TestResolveListsCondaForADepOnly(t *testing.T) {
 // A dependency with a range that nothing installed satisfies names the release a recipe's #DEP: would: here the newest conda lists in range.
 func TestReleaseForNamesTheNewestInRange(t *testing.T) {
 	listConda(t, map[string][]string{"samtools": {"1.9", "1.22", "1.24.0", "2.0"}})
-	got, err := ReleaseFor(t.Context(), familySource(t, "samtools/1 min=1.10"), module.Dep{Name: "samtools", Version: "1", Min: "1.10", Max: "1.23"})
+	got, err := ReleaseFor(t.Context(), familySource(t, "samtools/1 min=1.10"), "", module.Dep{Name: "samtools", Version: "1", Min: "1.10", Max: "1.23"})
 	if err != nil || got != "samtools/1.22" {
 		t.Errorf("ReleaseFor = %q, %v; want samtools/1.22", got, err)
+	}
+}
+
+// A bare ranged name is answered by a recipe under the distro before conda is asked.
+func TestReleaseForReachesARecipeUnderTheDistro(t *testing.T) {
+	calls := listConda(t, map[string][]string{"r": {"4.3.2", "4.5.0"}})
+	root := t.TempDir()
+	p := filepath.Join(root, "recipes", "ubuntu24", "r-template.def")
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte("#DESC: R {version}\n#TARGET: ubuntu24/r/{version}\n#PH: version values=4.5.2,4.3.3\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cat, err := catalog.Open(t.Context(), []catalog.Spec{{Name: "local", Base: root}}, catalog.Cache{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := ReleaseFor(t.Context(), cat, "ubuntu24", module.Dep{Name: "r", Max: "4.3"})
+	if err != nil || got != "ubuntu24/r/4.3.3" || *calls != 0 {
+		t.Errorf("ReleaseFor = %q, %v, conda listed %d times; want ubuntu24/r/4.3.3 and no listing", got, err, *calls)
 	}
 }

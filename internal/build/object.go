@@ -23,6 +23,7 @@ import (
 	"github.com/condatainer/condatainer/internal/image/producer"
 	"github.com/condatainer/condatainer/internal/logging"
 	"github.com/condatainer/condatainer/internal/module"
+	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/runtime/apptainer"
 	"github.com/condatainer/condatainer/internal/scheduler"
 	"github.com/condatainer/condatainer/internal/scheduler/jobrequest"
@@ -338,7 +339,7 @@ func (b *BuildObject) setCondaSpec() {
 			slog.Default().Debug("could not capture conda input file", "path", b.buildSource, "err", err)
 		}
 		src.File = &SourceFile{Name: filepath.Base(b.buildSource), Data: data}
-		b.spec.Image.Description, _ = utils.FindAnnotation(utils.ScanAnnotations(data), "#DESC")
+		b.spec.Image.Description = descOf(data)
 	case b.buildSource != "":
 		src.Packages = strings.Split(b.buildSource, ",")
 	default:
@@ -678,6 +679,16 @@ func (b *BuildObject) parseScriptMetadata(ctx context.Context) error {
 		return err
 	}
 	return b.resolveResourceSpec()
+}
+
+// descOf is the value of the first #DESC: of text's header block, or "".
+func descOf(text []byte) string {
+	for _, a := range notation.Scan(text) {
+		if a.Key == "#DESC" {
+			return a.Value
+		}
+	}
+	return ""
 }
 
 // parseRecipeHeaders reads the #DEP: lines, the asked #SOURCE: prompts and the #TEST: commands from the build source.

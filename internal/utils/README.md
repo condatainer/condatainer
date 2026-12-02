@@ -25,26 +25,13 @@
 - A write lock opens `O_RDWR`, because an exclusive `fcntl` lock needs a writable descriptor. An image with its write bit cleared is therefore protected.
 - A shared lock opens `O_RDONLY`, so a protected image can still be read.
 
-## Header lines
+## Header blocks
 
-- `ScanAnnotations` is the one place a `#KEY: value ## note` line is tokenized. Recipes, user scripts, helper scripts and project scanning all read through it, so a key means the same everywhere.
-- A package owns the meaning of its own keys. This package knows the shape of a line and nothing about what a key does.
-- Only the header block declares: the leading blank and comment lines, up to the first line of code. A later line is ignored and warned about, never silently dropped.
-  - One warning names all of a file's ignored lines.
-  - A recipe that writes a job script in a heredoc declares nothing of that script's.
+- Only the header block declares: the leading blank and comment lines, up to the first line of code.
   - Schedulers read their directives the same way, and `HeaderEnd` is the one place the boundary is decided.
-- A value ends at the first `##`, which starts a comment. A single `#` is part of the value, so a URL fragment or a colour code survives.
-- An upper-case key keeps prose out: `# note: rerun weekly` is a comment, `#DEP: star/2.7.11b` is a declaration.
-- Scheduler directives are not annotations. `#SBATCH --time=01:00:00` has colons in its value, so they are matched by prefix and handed to the scheduler packages verbatim.
+- A line after the block is ignored and warned about, never silently dropped. One warning names all of a file's ignored lines.
+- Scheduler directives are matched by prefix and handed to the scheduler packages verbatim, since `#SBATCH --time=01:00:00` has colons in its value.
 - `StripComments` is what the keys hash. It removes whole-line comments only, since a trailing `#` may belong to shell (`echo "a # b"`, `${v#pre}`). It never touches what is stored or what runs.
-- A flag header is on when its line is present. `Flag` accepts no value or `true`, so `false` cannot read as on.
-- `SplitOptions` reads the `name=value` options after a header's value: `#DEP: star optional=true`.
-  - Only a header listed in `headerOptions` takes options. `=` is common in other values (`#ENV: NAME=x`, `#PARAM: KEY=default`, a URL query), so every other header is read as written.
-  - The first word is always the value. Options start at the first later word shaped `name=...`, and every word after that must be an option.
-  - A boolean is written `name=true`. Quotes are not special, and a `##` ends the value even inside quotes.
-  - The reader names the options it accepts. An option it does not name is unknown.
-  - `#NCPU:`, `#MEM:`, `#TIME:` and `#GPU:` take the names of slots as options, which only the reader knows, so each reader passes them in.
-  - The recipe scripts read no options, so this is the only parser of them.
 
 ## Versions
 

@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
+	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/project/lock"
 	"github.com/condatainer/condatainer/internal/runtime/mount"
@@ -20,8 +22,28 @@ type slotMount struct {
 	// Name is the exact overlay name, repeated by the job so it mounts what was resolved here.
 	Name string
 	Path string
-	// NotPinned is set in a project when no pin answers the overlay, so it was resolved from what is installed.
-	NotPinned bool
+	// Mount is what the bound value resolved to, and InProject is set when the lock was consulted.
+	Mount     project.Mount
+	InProject bool
+}
+
+// written is the slot's overlay as a #DEP: line is written, and what a reader must know of it.
+//   - A name is followed by what it mounts: in a project name@identity, outside one the name when it became another.
+//   - A file is written as the path.
+func (m slotMount) written() (text string, notes []string) {
+	value := m.Binding.Requested
+	mounted := m.Mount
+	mounted.Name = m.Name
+	var target string
+	if m.InProject {
+		target, notes = mountParts(mounted)
+	} else if m.Name != value {
+		target = m.Name
+	}
+	if module.IsPathDep(value) || target == "" {
+		return value, notes
+	}
+	return value + " → " + target, notes
 }
 
 // slotPlan is a script's slots, bound to installed overlays and checked.
@@ -86,12 +108,15 @@ func (e *errSlotMissing) Error() string {
 //   - A slot with no default and no value is an *mount.UnboundError, and an overlay that is not installed is an *errSlotMissing. It never builds.
 //   - A closed list completes a value against its choices, preferring one the project pins, as mount.Bind does.
 //   - Each overlay is then checked for the variables and commands the slot needs, and two slots may not export one variable differently.
-//   - Standing in a project, a name resolves through the project's pins, and one no pin answers resolves by what is installed.
-func planSlots(ctx context.Context, header runscript.Header, values []string, inProject bool) (*slotPlan, error) {
+//   - script is the script's path under the standing project, and empty when the run does not resolve through it.
+//   - In a project, a value resolves through the pins, and a name no pin answers resolves by what is installed.
+//   - A default or a listed choice is read as the script's #DEP: is. Any other value is read as one typed.
+func planSlots(ctx context.Context, header runscript.Header, values []string, script string) (*slotPlan, error) {
 	decls := header.Slots
 	if len(decls) == 0 && len(values) == 0 {
 		return nil, nil
 	}
+	inProject := script != ""
 	var pinned func(string) bool
 	if inProject {
 		standing, err := standingProjectHere()
@@ -111,12 +136,20 @@ func planSlots(ctx context.Context, header runscript.Header, values []string, in
 	}
 
 	var bound []mount.Binding
-	var requests []string
+	var requests []lock.Request
 	for _, b := range bindings {
-		if b.Bound() {
-			bound = append(bound, b)
-			requests = append(requests, b.Request())
+		if !b.Bound() {
+			continue
 		}
+		written := ""
+		if slices.Contains(b.Listed(), b.Requested) {
+			written = script
+		}
+		request, reason := lock.ParseWritten(b.Request(), written)
+		if reason != "" {
+			return nil, fmt.Errorf("%s: %s", b.Request(), reason)
+		}
+		bound, requests = append(bound, b), append(requests, request)
 	}
 	plan := &slotPlan{Bindings: bindings}
 	if len(bound) == 0 {
@@ -131,7 +164,7 @@ func planSlots(ctx context.Context, header runscript.Header, values []string, in
 	var resolved []mount.Resolved
 	for i, m := range mounts {
 		if slotMountMissing(m) {
-			missing = append(missing, requests[i])
+			missing = append(missing, bound[i].Request())
 			continue
 		}
 		resolved = append(resolved, mount.Resolved{Binding: bound[i], Path: m.Path})
@@ -144,7 +177,10 @@ func planSlots(ctx context.Context, header runscript.Header, values []string, in
 		if err != nil {
 			return nil, err
 		}
-		plan.Mounts = append(plan.Mounts, slotMount{Binding: bound[i], Name: name, Path: r.Path, NotPinned: inLock && mounts[i].Live})
+		found := mounts[i]
+		// The pin of the very overlay bound is the slot's own, though a range made the request another key.
+		found.Borrowed = found.Borrowed && found.Unrecorded(bound[i].Requested)
+		plan.Mounts = append(plan.Mounts, slotMount{Binding: bound[i], Name: name, Path: r.Path, Mount: found, InProject: inLock})
 	}
 	if err := mount.Collisions(resolved); err != nil {
 		return nil, err
@@ -157,18 +193,9 @@ func slotMountMissing(m project.Mount) bool {
 	return m.Path == "" || m.Unpinned && !utils.FileExists(m.Path)
 }
 
-// resolveSlotMounts resolves overlay names as `#DEP:` does, with nothing printed.
-//   - A constraint or a {placeholder} is refused, by the same grammar.
+// resolveSlotMounts resolves slot overlays as `#DEP:` does, with nothing printed.
 //   - The second result is true when the project's lock was consulted.
-func resolveSlotMounts(ctx context.Context, requests []string, inProject bool) ([]project.Mount, bool, error) {
-	parsed := make([]lock.Request, len(requests))
-	for i, value := range requests {
-		request, reason := lock.ParseDeclaration(value)
-		if reason != "" {
-			return nil, false, fmt.Errorf("%s: %s", value, reason)
-		}
-		parsed[i] = request
-	}
+func resolveSlotMounts(ctx context.Context, requests []lock.Request, inProject bool) ([]project.Mount, bool, error) {
 	opts := project.ResolveOptions{LiveResolve: true, Distro: projectDefaultDistro(), Uncached: true}
 	if inProject {
 		standing, err := standingProjectHere()
@@ -176,25 +203,27 @@ func resolveSlotMounts(ctx context.Context, requests []string, inProject bool) (
 			return nil, false, err
 		}
 		if standing != nil {
-			resolution, err := standing.ResolveComplete(ctx, parsed, opts)
+			resolution, err := standing.ResolveComplete(ctx, requests, opts)
 			if err != nil {
 				return nil, false, err
 			}
 			return resolution.Mounts, true, nil
 		}
 	}
-	mounts, err := project.ResolveUnlocked(ctx, parsed, opts)
+	mounts, err := project.ResolveUnlocked(ctx, requests, opts)
 	return mounts, false, err
 }
 
-// noteUnpinnedSlots says which slot overlays no pin of the project answers. They mount from what is installed and are not recorded.
-func noteUnpinnedSlots(plan *slotPlan) {
+// printSlots says what each slot mounts, as printMounts says it for a #DEP:.
+//   - In a project every slot is shown. Outside one, only a value that became a different name.
+func printSlots(plan *slotPlan) {
 	if plan == nil {
 		return
 	}
 	for _, m := range plan.Mounts {
-		if m.NotPinned {
-			utils.PrintNote("slot %s: %s is not pinned in the project, so the installed overlay is mounted", m.Binding.Name, m.Name)
+		text, notes := m.written()
+		if m.InProject || text != m.Binding.Requested {
+			utils.PrintMessage("slot %s: %s", m.Binding.Name, withNotes(text, notes))
 		}
 	}
 }
@@ -219,12 +248,12 @@ func reportSlotError(err error) bool {
 }
 
 // printDryRunSlots lists each slot, the overlay it binds to and why. A slot that cannot bind is listed with the reason.
-func printDryRunSlots(ctx context.Context, header runscript.Header, inProject bool) {
+func printDryRunSlots(ctx context.Context, header runscript.Header, script string) {
 	if len(header.Slots) == 0 && len(runSlots) == 0 {
 		return
 	}
 	fmt.Printf("%s\n", utils.StyleTitle("Slots:"))
-	plan, err := planSlots(ctx, header, runSlots, inProject)
+	plan, err := planSlots(ctx, header, runSlots, script)
 	switch {
 	case err == nil:
 		for _, b := range plan.Bindings {
@@ -237,10 +266,8 @@ func printDryRunSlots(ctx context.Context, header runscript.Header, inProject bo
 			if m.Binding.Source == mount.FromGroup {
 				note += " " + m.Binding.Group
 			}
-			if m.NotPinned {
-				note += ", not pinned"
-			}
-			fmt.Printf("  %-12s %s  (%s)\n", m.Binding.Name, m.Name, note)
+			text, notes := m.written()
+			fmt.Printf("  %-12s %s\n", m.Binding.Name, withNotes(text, append([]string{note}, notes...)))
 		}
 	default:
 		fmt.Printf("  %s %v\n", utils.StyleError("✗"), err)

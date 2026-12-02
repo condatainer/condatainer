@@ -71,7 +71,7 @@
   - A request only a slot names is `SlotOnly`. A run mounts the other requests alone, since the slot binds one of its overlays.
   - A slot with no default and no choices pins nothing.
   - What a slot lists is `slot.Decl.Listed()`. `create --needed-by` installs the same set.
-  - A slot follows its script in a project. An overlay no pin covers, such as one a slot with an open list is bound to or one the lock was not rebuilt for, resolves from what is installed, is not recorded, and `run` says it is not pinned.
+  - A slot follows the rules of a `#DEP:` in a project. An overlay with no pin of its own, such as one a slot with an open list is bound to, resolves as an unpinned name does, is not recorded, and is marked.
 
 ### Reading `.gitignore`
 
@@ -163,8 +163,12 @@
 - A recipe is identified by `$CNT_BUILD_PREFIX`. That is a property of the file itself.
   - `run` and `create --needed-by` refuse a recipe by the same rule (`lock.IsBuildRecipe`). A recipe run as a script has no `$CNT_BUILD_PREFIX`, and in a project its `#DEP:` would be dropped.
 - A folder convention or a sibling `.sqf` would make a script's meaning depend on something outside it.
-- An analysis script must name an exact version. A result should say which version produced it.
-- That also keeps one module from having two keys.
+- An analysis script is locked when every line has its own pin under its own full name. A result should say which version produced it.
+  - An analysis has no update step, so the version a script ran with stays written in it.
+- A short line is a partial version, no version, a range, or a name that needs the distro.
+  - `lock` creates no pin for it, and `status` and `validate` report it even when another line's pin fits.
+  - `run` still resolves it, for convenience: the newest pin that fits, else what is installed. It can move, so it is always marked.
+- `lock` fills in no distro. What is recorded leaves nothing to guess.
 - A declaration is one of four kinds:
   - A name pins. It resolves by identity.
   - A project-relative `.sqf` pins. Restore owns that path.
@@ -185,6 +189,7 @@
 ## Where a relative path points
 
 - A relative path in a declaration is read from the declaring script's folder first, then from the project root. It is never read from the working directory.
+- A declaration is a `#DEP:`, or a value a `#SLOT:` lists. A `--slot` value the script does not list is typed, as an `exec -o` value is.
 - Each script gets its own request for a relative path, so `step1/run.sh` and `step2/run.sh` both writing `x.sqf` pin two files.
 - `lock` checks the filesystem to pick the reading. `run` only looks the choice up in the pins.
 - Mounts are resolved to absolute paths, so where a job runs does not matter to them.
@@ -193,7 +198,7 @@
 - The stored key is always root-relative, whichever reading answered.
 - Only pinning checks the filesystem for candidates.
 - Reconcile and Resolve check pin membership only, so a fresh checkout resolves before anything is restored.
-- A `name:` request also matches an existing pin whose version it admits, newest first. Two scripts naming one dependency at different precision then agree.
+- A run mounts, for a name with no pin of its own, an existing pin whose version it admits, newest first. Two scripts naming one dependency at different precision then agree. `lock` and `status` do not count it.
 
 ## Where a restored artifact lands
 

@@ -12,6 +12,7 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/config"
+	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/runtime/mount"
 	"github.com/condatainer/condatainer/internal/runtime/mount/mounttest"
 	"github.com/condatainer/condatainer/internal/scheduler"
@@ -50,7 +51,7 @@ func TestPlanSlotsMountsAndRepeatsExactNames(t *testing.T) {
 	mouse := mounttest.Image(t, dir, "grcm39/genome/gencode", []meta.EnvVar{{Key: "GENOME_FASTA", Value: "{prefix}/m.fa"}})
 	script := slotScript(t, "#SLOT: genome default=grch38/genome/gencode env=GENOME_FASTA\n")
 
-	plan, err := planSlots(context.Background(), readRunHeader(t, script), nil, false)
+	plan, err := planSlots(context.Background(), readRunHeader(t, script), nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +59,7 @@ func TestPlanSlotsMountsAndRepeatsExactNames(t *testing.T) {
 		t.Errorf("paths = %v, flags = %v, want the default and its exact name", plan.Paths(), plan.Flags())
 	}
 
-	plan, err = planSlots(context.Background(), readRunHeader(t, script), []string{"genome=grcm39/genome/gencode"}, false)
+	plan, err = planSlots(context.Background(), readRunHeader(t, script), []string{"genome=grcm39/genome/gencode"}, "")
 	if err != nil || !slices.Equal(plan.Paths(), []string{mouse}) || plan.Mounts[0].Binding.Source != mount.FromFlag {
 		t.Errorf("plan = %+v, err = %v, want the flag to win over the default", plan, err)
 	}
@@ -69,19 +70,19 @@ func TestPlanSlotsRefuses(t *testing.T) {
 	mounttest.Image(t, dir, "grch38/genome/gencode", []meta.EnvVar{{Key: "GENOME_FASTA", Value: "{prefix}/h.fa"}})
 	script := slotScript(t, "#SLOT: genome default=grch38/genome/gencode env=GENOME_FASTA,GENOME_FAI\n")
 
-	if _, err := planSlots(context.Background(), readRunHeader(t, script), nil, false); err == nil || !strings.Contains(err.Error(), "does not export GENOME_FAI") {
+	if _, err := planSlots(context.Background(), readRunHeader(t, script), nil, ""); err == nil || !strings.Contains(err.Error(), "does not export GENOME_FAI") {
 		t.Errorf("a missing variable: err = %v", err)
 	}
 
 	script = slotScript(t, "#SLOT: genome default=grch38/genome/gencode\n")
-	_, err := planSlots(context.Background(), readRunHeader(t, script), []string{"genome=nothing/here"}, false)
+	_, err := planSlots(context.Background(), readRunHeader(t, script), []string{"genome=nothing/here"}, "")
 	var missing *errSlotMissing
 	if !errors.As(err, &missing) || !slices.Equal(missing.Names, []string{"nothing/here"}) {
 		t.Errorf("an overlay that is not installed: err = %v", err)
 	}
 
 	script = slotScript(t, "#SLOT: index\n")
-	_, err = planSlots(context.Background(), readRunHeader(t, script), nil, false)
+	_, err = planSlots(context.Background(), readRunHeader(t, script), nil, "")
 	var unbound *mount.UnboundError
 	if !errors.As(err, &unbound) {
 		t.Errorf("a slot with nothing to bind: err = %v", err)
@@ -90,11 +91,11 @@ func TestPlanSlotsRefuses(t *testing.T) {
 
 func TestPlanSlotsWithNoSlotsIsNil(t *testing.T) {
 	installSlotImages(t)
-	plan, err := planSlots(context.Background(), readRunHeader(t, slotScript(t, "#DEP: samtools\n")), nil, false)
+	plan, err := planSlots(context.Background(), readRunHeader(t, slotScript(t, "#DEP: samtools\n")), nil, "")
 	if err != nil || plan != nil || plan.Paths() != nil || plan.Flags() != nil {
 		t.Errorf("plan = %v, err = %v, want nothing", plan, err)
 	}
-	if _, err := planSlots(context.Background(), readRunHeader(t, slotScript(t, "")), []string{"genome=a/b"}, false); err == nil ||
+	if _, err := planSlots(context.Background(), readRunHeader(t, slotScript(t, "")), []string{"genome=a/b"}, ""); err == nil ||
 		!strings.Contains(err.Error(), "declares no slots") {
 		t.Errorf("a --slot for a script with no slots: err = %v", err)
 	}
@@ -115,7 +116,7 @@ func TestSlotSubjectsFeedConditionalHeaders(t *testing.T) {
 		{[]string{"genome=grcm39/genome/gencode/37"}, 32 << 10, "genome matched grcm39"},
 	} {
 		header := readRunHeader(t, script)
-		plan, err := planSlots(context.Background(), header, tc.values, false)
+		plan, err := planSlots(context.Background(), header, tc.values, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -134,7 +135,7 @@ func TestSlotSubjectsTakeTheFallbackWhenUnbound(t *testing.T) {
 	installSlotImages(t)
 	script := slotScript(t, "#SLOT: genome\n#MEM: 8G\n#MEM: 32G slot.genome=grcm39\n")
 	header := readRunHeader(t, script)
-	plan, err := planSlots(context.Background(), header, nil, false)
+	plan, err := planSlots(context.Background(), header, nil, "")
 	if err == nil || plan != nil {
 		t.Fatalf("plan = %v, err = %v, want an unbound slot", plan, err)
 	}
@@ -151,13 +152,13 @@ func TestPlanSlotsCompletesAgainstTheChoices(t *testing.T) {
 	mounttest.App(t, dir, "samtools/1.25", nil)
 	script := slotScript(t, "#SLOT: tool default=samtools/1.24 choices=samtools/1.24\n")
 
-	plan, err := planSlots(context.Background(), readRunHeader(t, script), []string{"tool=samtools/1"}, false)
+	plan, err := planSlots(context.Background(), readRunHeader(t, script), []string{"tool=samtools/1"}, "")
 	if err != nil || !slices.Equal(plan.Paths(), []string{old}) || plan.Mounts[0].Name != "samtools/1.24" {
 		t.Fatalf("a partial name that completes to a choice: plan = %v, err = %v", plan, err)
 	}
 	// A choice that is not installed is reported missing by its name.
 	header := readRunHeader(t, slotScript(t, "#SLOT: r choices=r/4.5.1,r/4.4.3\n"))
-	_, err = planSlots(context.Background(), header, []string{"r=r/4.4"}, false)
+	_, err = planSlots(context.Background(), header, []string{"r=r/4.4"}, "")
 	var missing *errSlotMissing
 	if !errors.As(err, &missing) || !slices.Equal(missing.Names, []string{"r/4.4.3"}) {
 		t.Errorf("a choice not installed: err = %v", err)
@@ -169,12 +170,12 @@ func TestPlanSlotsDoesNotCompleteADataName(t *testing.T) {
 	dir := installSlotImages(t)
 	mounttest.Image(t, dir, "grch38/genome/gencode", nil)
 	script := slotScript(t, "#SLOT: genome\n")
-	_, err := planSlots(context.Background(), readRunHeader(t, script), []string{"genome=grch38/genome"}, false)
+	_, err := planSlots(context.Background(), readRunHeader(t, script), []string{"genome=grch38/genome"}, "")
 	var missing *errSlotMissing
 	if !errors.As(err, &missing) {
 		t.Fatalf("a partial data name: err = %v, want it reported as not installed", err)
 	}
-	if _, err := planSlots(context.Background(), readRunHeader(t, script), []string{"genome=grch38/genome/gencode"}, false); err != nil {
+	if _, err := planSlots(context.Background(), readRunHeader(t, script), []string{"genome=grch38/genome/gencode"}, ""); err != nil {
 		t.Errorf("the full data name: %v", err)
 	}
 }
@@ -193,5 +194,22 @@ func TestDeclaredOverlaysFollowTheHeader(t *testing.T) {
 	}
 	if got := declaredOverlays(header, []string{"/img/alpha.sqf", "/img/zeta.sqf"}, nil, nil); !slices.Equal(got, []string{"/img/alpha.sqf", "/img/zeta.sqf"}) {
 		t.Errorf("no slots: overlays = %v", got)
+	}
+}
+
+// A slot is written as a #DEP: line is: what was bound, what it mounts, and whether it has a pin of its own.
+func TestSlotIsWrittenAsADependency(t *testing.T) {
+	identity := "sha256:b18aa0da7937f2935760ec73462653c0260563da70f07d3369656316c62ec51d"
+	bound := func(value string) mount.Binding { return mount.Binding{Requested: value} }
+	for want, m := range map[string]slotMount{
+		"samtools/1 → samtools/1.24@b18aa0da7937  (not pinned)": {Binding: bound("samtools/1"), Name: "samtools/1.24", InProject: true, Mount: project.Mount{Identity: identity, Borrowed: true}},
+		"samtools/1.24 → samtools/1.24@b18aa0da7937":            {Binding: bound("samtools/1.24"), Name: "samtools/1.24", InProject: true, Mount: project.Mount{Identity: identity}},
+		"samtools → samtools/1.24":                              {Binding: bound("samtools"), Name: "samtools/1.24"},
+		"samtools/1.24":                                         {Binding: bound("samtools/1.24"), Name: "samtools/1.24"},
+		"./ref.sqf  (not pinned)":                               {Binding: bound("./ref.sqf"), Name: "star/2.7.11b", InProject: true, Mount: project.Mount{Unpinned: true}},
+	} {
+		if got := withNotes(m.written()); got != want {
+			t.Errorf("written = %q, want %q", got, want)
+		}
 	}
 }

@@ -93,7 +93,7 @@ func (m *members) gitignore(dir string) *gitIgnore {
 //   - It applies the rules `Scan` walks with, to the script and each directory above it.
 //   - The script must be inside root.
 func IsMember(root, script string) (bool, error) {
-	rel, err := scriptRel(root, script)
+	rel, err := ScriptRel(root, script)
 	if err != nil {
 		return false, err
 	}
@@ -119,8 +119,8 @@ func (m *members) member(rel string) bool {
 	return true
 }
 
-// scriptRel returns the slash-separated path of script under root.
-func scriptRel(root, script string) (string, error) {
+// ScriptRel returns the slash-separated path of script under root, and refuses a script outside it.
+func ScriptRel(root, script string) (string, error) {
 	root, err := filepath.Abs(root)
 	if err != nil {
 		return "", err

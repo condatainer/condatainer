@@ -132,7 +132,7 @@ type ScanResult struct {
 //   - Execution reads a script through this rather than through its own parse, so a run and a lock cannot disagree about what the script declares — which is the only reason a lock means anything at run time.
 //   - The script must be inside root.
 func ScanScript(root, script string) (*ScanResult, error) {
-	rel, err := scriptRel(root, script)
+	rel, err := ScriptRel(root, script)
 	if err != nil {
 		return nil, err
 	}
@@ -220,6 +220,17 @@ func finalize(merged map[string]*Request, result *ScanResult) {
 	})
 }
 
+// ParseWritten turns a value a script writes, in a #DEP: or a #SLOT:, into the Request the project locks it as.
+//   - It is ParseDeclaration, with a relative path read from the script's folder first.
+//   - script is the script's path under the project root, slash-separated. Empty, the value is read as ParseDeclaration reads it.
+func ParseWritten(value, script string) (Request, string) {
+	request, reason := ParseDeclaration(value)
+	if reason != "" {
+		return request, reason
+	}
+	return anchorToScript(request, script), ""
+}
+
 // anchorToScript reads a relative path declaration from the folder of the script that wrote it.
 //   - The path is then Key; the root-relative reading becomes Fallback when it stays inside the project.
 //   - A script at the root, an absolute path and a path that leaves the project from the script's folder are left as written.
@@ -253,13 +264,12 @@ func scanScript(path, rel string, merged map[string]*Request, result *ScanResult
 	header, err := runscript.Parse(rel, text)
 	result.Findings = append(result.Findings, findingsOf(rel, err)...)
 	declare := func(value string, line int, slotOnly bool) {
-		request, reason := ParseDeclaration(value)
+		request, reason := ParseWritten(value, rel)
 		if reason != "" {
 			result.Findings = append(result.Findings, Finding{
 				Script: rel, Line: line, Text: value, Reason: reason})
 			return
 		}
-		request = anchorToScript(request, rel)
 		request.SlotOnly = slotOnly
 		mergeKey := request.Key + "\x00" + request.Fallback
 		have, ok := merged[mergeKey]

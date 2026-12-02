@@ -19,7 +19,7 @@ func newProjectIgnoreCmd() *cobra.Command {
 		Short: "Leave scripts out of the lock",
 		Long: `Leave scripts out of the lock. They stay in git.
 
-- Their #DEP: lines are not pinned, and ` + "`run`" + ` resolves them by name.
+- Their #DEP: and #SLOT: lines are not pinned; ` + "`run`" + ` resolves them by name.
 - A path is relative to the current directory. A leading / is the project root.
 - Quote a wildcard, or the shell expands it first.
 - The list is cnt-lock/ignore. A path .gitignore already ignores is not added.`,

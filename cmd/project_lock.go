@@ -18,15 +18,15 @@ func newProjectLockCmd() *cobra.Command {
 	var jsonOutput bool
 	cmd := &cobra.Command{
 		Use:   "lock",
-		Short: "Create or update the lock from #DEP: declarations",
-		Long: `Pin the overlay named by each #DEP: in the project's scripts.
+		Short: "Create or update the lock from #DEP: and #SLOT: lines",
+		Long: `Pin the overlays the project's scripts name in #DEP: and #SLOT: lines.
 
 - A script is a file that starts with #!/bin/bash or #!/bin/env <interpreter>.
 - Creates cnt-lock/ if needed, and drops pins that no script declares any more.
 - It pins this architecture and keeps the others. Run it on each to cover all.
 - Skips dot directories and what .gitignore and ` + "`project ignore`" + ` list.
 - Never follows a symlink.
-- Fails if a declared overlay is not installed.`,
+- Fails on a #DEP: or #SLOT: overlay not installed under its full name.`,
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {

@@ -208,9 +208,15 @@ func resolveByName(request string, opts PinOptions) (store.Candidate, []store.Ca
 		}
 		if versions := installedVersionsAdmitted(request, opts); len(versions) > 0 {
 			return store.Candidate{}, nil, fmt.Errorf("%w: %s is not a full version. Installed: %s. Write one in the script",
-				ErrNoCandidate, name, strings.Join(versions, ", "))
+				ErrNoCandidate, request, strings.Join(versions, ", "))
 		}
-		return store.Candidate{}, nil, fmt.Errorf("%w: %s is not installed", ErrNoCandidate, name)
+		if dep, err := module.ParseDep(request); err == nil && dep.Ranged() {
+			if versions := installedVersionsAdmitted(dep.NameVersion(), opts); len(versions) > 0 {
+				return store.Candidate{}, nil, fmt.Errorf("%w: no installed release satisfies %s. Installed: %s",
+					ErrNoCandidate, request, strings.Join(versions, ", "))
+			}
+		}
+		return store.Candidate{}, nil, fmt.Errorf("%w: %s is not installed", ErrNoCandidate, request)
 	}
 
 	chosen := report.Candidates[0]
@@ -538,17 +544,19 @@ func joinProblems(problems []Problem) string {
 	return strings.Join(out, "\n  ")
 }
 
-// MatchPin finds the pin, if any, that already answers request. Reconcile and
-// Resolve share it, and it never reads the filesystem.
-//
+// MatchPin finds the pin recorded for request itself, the one that makes its line locked. It never reads the filesystem.
 //   - Each of PathCandidates is tried against l.Pins, in order.
-//   - A name request then completes over the pins, as module.Complete does.
-//   - So a loose declaration reuses a pin from another script instead of resolving to a new version.
+//   - Another line's pin never answers, even one a run mounts for this line.
 func MatchPin(l *Lock, request Request) (key string, entry PinEntry, ok bool) {
-	return MatchPinFor(l, request, "")
+	for _, candidate := range request.PathCandidates() {
+		if entry, ok := l.Pins[candidate]; ok {
+			return candidate, entry, true
+		}
+	}
+	return "", PinEntry{}, false
 }
 
-// MatchPinFor is MatchPin for a project whose distro is known.
+// MatchPinFor finds the pin a run mounts for request: its own, else one of another line that the name completes to under distro.
 //   - A name completes over the pin keys as module.Complete completes it over what is installed: `r/4.6` finds `ubuntu24/r/4.6.1`.
 //   - A name that matches as written is never matched under the distro. A pin whose version is a label is reached only when written in full.
 //   - A path matches its own keys alone.

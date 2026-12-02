@@ -9,7 +9,6 @@ import (
 	"github.com/condatainer/condatainer/internal/helper/helperscript"
 	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/logging"
-	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/runtime/container"
 	"github.com/condatainer/condatainer/internal/runtime/mount"
@@ -122,8 +121,8 @@ func CheckRequiredOverlays(ctx context.Context, cwd string, names []string, noPr
 	for i, mount := range mounts {
 		if mount.Path == "" {
 			missing = append(missing, names[i])
-		} else if mount.Live && mount.Name != module.Normalize(names[i]) {
-			logger.Info(fmt.Sprintf("%s -> %s", names[i], mount.Name), "kind", "note")
+		} else {
+			noteUnpinned(ctx, names[i], mount)
 		}
 	}
 	built := map[string]string{}
@@ -144,6 +143,13 @@ func CheckRequiredOverlays(ctx context.Context, cwd string, names []string, noPr
 		}
 	}
 	return out, nil
+}
+
+// noteUnpinned says that a #DEP: of a helper in a project has no pin of its own, and what is mounted for it.
+func noteUnpinned(ctx context.Context, declaration string, m project.Mount) {
+	if m.Live || m.Borrowed {
+		logging.FromContext(ctx).Info(fmt.Sprintf("%s -> %s (not pinned)", declaration, m.Name), "kind", "note")
+	}
 }
 
 // OptionalMount is one optional #DEP: line and what it resolved to.
@@ -180,7 +186,10 @@ func ResolveOptionalOverlays(ctx context.Context, cwd string, names []string, no
 		if err != nil {
 			return nil, err
 		}
-		for _, m := range mounts {
+		for i, m := range mounts {
+			if m.Path != "" {
+				noteUnpinned(ctx, filled[i], m)
+			}
 			paths = append(paths, m.Path)
 		}
 	}

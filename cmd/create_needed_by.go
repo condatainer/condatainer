@@ -14,6 +14,7 @@ import (
 	"github.com/condatainer/condatainer/internal/conda"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/module"
+	"github.com/condatainer/condatainer/internal/project/lock"
 	"github.com/condatainer/condatainer/internal/report"
 	"github.com/condatainer/condatainer/internal/runtime/runscript"
 	"github.com/condatainer/condatainer/internal/runtime/usage"
@@ -133,7 +134,7 @@ func scriptsInDir(dir string) ([]string, error) {
 // A project pins exact identities, so it is installed by `project lock` and `project restore`, not by name.
 func refuseProjectScripts(scripts []string) error {
 	for _, script := range scripts {
-		if !projectCoversScript(script) {
+		if projectScript(script) == "" {
 			continue
 		}
 		standing, err := standingProjectHere()
@@ -215,7 +216,15 @@ func neededOverlays(ctx context.Context, scripts []string) ([]scriptDep, error) 
 
 // slotOverlayStates says where each overlay a slot lists stands, by the rule a run binds a slot by.
 func slotOverlayStates(ctx context.Context, requests []string) ([]scriptDep, error) {
-	mounts, _, err := resolveSlotMounts(ctx, requests, false)
+	parsed := make([]lock.Request, len(requests))
+	for i, value := range requests {
+		request, reason := lock.ParseDeclaration(value)
+		if reason != "" {
+			return nil, fmt.Errorf("%s: %s", value, reason)
+		}
+		parsed[i] = request
+	}
+	mounts, _, err := resolveSlotMounts(ctx, parsed, false)
 	if err != nil {
 		return nil, err
 	}
@@ -227,7 +236,7 @@ func slotOverlayStates(ctx context.Context, requests []string) ([]scriptDep, err
 		d := scriptDep{Request: requests[i], Path: requests[i]}
 		switch {
 		case !slotMountMissing(m):
-			d.Path = m.Path
+			d.Path, d.Name = m.Path, m.Name
 		case d.IsFile():
 			d.State = depMissingFile
 		default:
@@ -448,14 +457,16 @@ func scriptNeedsOf(scripts []string) ([]scriptNeeds, error) {
 // needLine is how one declared overlay stands: ✓ when it is installed, else ✗ and what is done about it.
 type needLine struct {
 	Installed bool
-	Detail    string
+	// Name is the overlay an installed request resolved to.
+	Name   string
+	Detail string
 }
 
 // lineOf says how a declared overlay stands in the plan.
 func (p neededPlan) lineOf(request string) needLine {
 	for _, d := range p.Installed {
 		if d.Request == request {
-			return needLine{Installed: true}
+			return needLine{Installed: true, Name: d.Name}
 		}
 	}
 	for _, f := range p.Files {
@@ -498,7 +509,11 @@ func writeNeeded(w io.Writer, needs []scriptNeeds, plan neededPlan) {
 		for i, n := range sn.Needs {
 			l := plan.lineOf(n.Request)
 			if l.Installed {
-				fmt.Fprintf(w, "  %s %s\n", utils.StyleSuccess("✓"), shown[i])
+				line := shown[i]
+				if l.Name != "" && l.Name != n.Request && !module.IsPathDep(n.Request) {
+					line += " → " + l.Name
+				}
+				fmt.Fprintf(w, "  %s %s\n", utils.StyleSuccess("✓"), line)
 				continue
 			}
 			line := fmt.Sprintf("  %s %s", utils.StyleError("✗"), shown[i])

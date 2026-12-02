@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/artifact/meta"
@@ -54,7 +55,7 @@ func StandingAt(cwd string) (*Standing, error) {
 	return &Standing{Root: root, Lock: current}, nil
 }
 
-// ResolveComplete is Resolve against the standing project, refusing with an error naming `project restore` when anything is unresolved.
+// ResolveComplete is Resolve against the standing project, refusing when anything is unresolved.
 //   - It resolves and never acquires.
 //   - Whether an unpinned name may fall back to what is installed is the caller's choice, through opts.LiveResolve.
 func (s *Standing) ResolveComplete(ctx context.Context, requests []lock.Request, opts ResolveOptions) (*Resolution, error) {
@@ -62,8 +63,8 @@ func (s *Standing) ResolveComplete(ctx context.Context, requests []lock.Request,
 	if err != nil {
 		return nil, err
 	}
-	if !resolution.Complete() {
-		return nil, unresolvedError(s.Root, resolution)
+	if err := resolution.Refusal(); err != nil {
+		return nil, err
 	}
 	return resolution, nil
 }
@@ -81,7 +82,7 @@ func (s *Standing) DefaultDistro() string {
 
 // ResolveNames resolves each of names — parsed with the same grammar a `#DEP:` uses — the way `exec -o` does: a pinned name through its pin, any other name live against what is installed.
 //   - It returns one Mount per name, in order; a name nothing installed answers has an empty Path, for the caller to acquire.
-//   - A pinned artifact absent here, and an unpinned path, refuse naming `project restore`.
+//   - A pinned artifact absent here refuses naming `project restore`, and an unpinned path refuses.
 //   - Candidate keys are read from the images, never from the disk cache.
 func (s *Standing) ResolveNames(ctx context.Context, names []string) ([]Mount, error) {
 	if len(names) == 0 {
@@ -175,17 +176,16 @@ func (s *Standing) SelectedDistro() string {
 	return distro
 }
 
-// unresolvedError explains why a resolution came back incomplete and names
-// the one remedy. Shared wording for every caller standing in a project: an
-// unresolved declaration always means the same thing, whether it came from a
-// script scan, a manual -o, a helper's required overlays, or the reserved
-// base pin.
+// unresolvedError explains why a resolution came back incomplete, one line for each declaration.
+//   - It names `project restore` only when a pinned artifact is absent, which is what restore supplies.
 func unresolvedError(root string, resolution *Resolution) error {
 	var out strings.Builder
 	fmt.Fprintf(&out, "this project cannot supply what was asked of it:")
 	for _, unresolved := range resolution.Unresolved {
 		fmt.Fprintf(&out, "\n  %s: %s", unresolved.Request, unresolved.Reason)
 	}
-	fmt.Fprintf(&out, "\n\nrun `condatainer project restore --project %s` to make them available", root)
+	if slices.ContainsFunc(resolution.Unresolved, func(u Unresolved) bool { return u.Restorable }) {
+		fmt.Fprintf(&out, "\n\nrun `condatainer project restore --project %s` to make what is locked available", root)
+	}
 	return errors.New(out.String())
 }

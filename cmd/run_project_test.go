@@ -18,7 +18,7 @@ import (
 // runContext reads the script's run header, as run does, and resolves it through the standing project.
 func runContext(t *testing.T, script string, list bool) (*projectContext, error) {
 	t.Helper()
-	return projectRunContext(context.Background(), script, readRunHeader(t, script), list)
+	return projectRunContext(context.Background(), script, readRunHeader(t, script), list, false)
 }
 
 // A script outside any project keeps today's behaviour untouched.
@@ -87,9 +87,8 @@ func TestProjectRunContextFindsAProjectFromASubdirectory(t *testing.T) {
 	}
 }
 
-// Inside a project an unsatisfiable declaration is fatal, and the message names
-// the one remedy rather than leaving the reader to guess.
-func TestProjectRunContextFailsWithTheRestoreRemedy(t *testing.T) {
+// Inside a project a declaration nothing pins or installs is fatal. `project restore` supplies only what is pinned, so it is not named.
+func TestProjectRunContextRefusesAnUnansweredDeclaration(t *testing.T) {
 	root := newProject(t)
 	writeScript(t, root, "run.sh", "#DEP: star/2.7.11b\nrun\n")
 	t.Chdir(root)
@@ -98,8 +97,8 @@ func TestProjectRunContextFailsWithTheRestoreRemedy(t *testing.T) {
 	if err == nil {
 		t.Fatal("a project with nothing selected was allowed to run")
 	}
-	if !strings.Contains(err.Error(), "project restore") {
-		t.Errorf("error does not name the remedy: %v", err)
+	if strings.Contains(err.Error(), "project restore") || !strings.Contains(err.Error(), "not pinned") {
+		t.Errorf("err = %v, want the line reported as not pinned, with no restore", err)
 	}
 	if !strings.Contains(err.Error(), "star/2.7.11b") {
 		t.Errorf("error does not name the declaration: %v", err)
@@ -230,8 +229,80 @@ func TestPlaceDeclaredRestoresTheWrittenOrder(t *testing.T) {
 	}
 	header := readRunHeader(t, script)
 	mounts := []project.Mount{{Request: "alpha/1", Path: "/img/alpha.sqf"}, {Request: "extra/3", Path: "/img/extra.sqf"}, {Request: "zeta/2", Path: "/img/zeta.sqf"}}
-	got := mount.InHeaderOrder(placeDeclared(header, mounts))
+	got := mount.InHeaderOrder(placeDeclared(header, "run.sh", mounts))
 	if want := []string{"/img/zeta.sqf", "/img/alpha.sqf", "/img/extra.sqf"}; !slices.Equal(got, want) {
 		t.Errorf("overlays = %v, want %v", got, want)
+	}
+}
+
+// A script in a subfolder mounts its relative file in the line's place.
+func TestPlaceDeclaredPlacesAFileOfTheScriptFolder(t *testing.T) {
+	script := filepath.Join(t.TempDir(), "run.sh")
+	if err := os.WriteFile(script, []byte("#!/bin/bash\n#DEP: ref.sqf\n#DEP: alpha/1\necho hi\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mounts := []project.Mount{{Request: "alpha/1", Path: "/img/alpha.sqf"}, {Request: "path:step01/ref.sqf", Path: "/p/step01/ref.sqf"}}
+	got := mount.InHeaderOrder(placeDeclared(readRunHeader(t, script), "step01/run.sh", mounts))
+	if want := []string{"/p/step01/ref.sqf", "/img/alpha.sqf"}; !slices.Equal(got, want) {
+		t.Errorf("overlays = %v, want %v", got, want)
+	}
+}
+
+// A file a slot lists is read from the script's folder, as a #DEP: file is. Any other file is read as typed.
+func TestPlanSlotsReadsAListedFileFromTheScriptFolder(t *testing.T) {
+	root := newProject(t)
+	writeScript(t, root, "step01/run.sh", "#SLOT: ref default=./ref.sqf\nrun\n")
+	if err := lock.Publish(root, lock.New()); err != nil {
+		t.Fatal(err)
+	}
+	header := readRunHeader(t, filepath.Join(root, "step01", "run.sh"))
+
+	for value, want := range map[string]string{"": "path:step01/ref.sqf", "ref=./other.sqf": "path:other.sqf"} {
+		var values []string
+		if value != "" {
+			values = []string{value}
+		}
+		if _, err := planSlots(context.Background(), header, values, "step01/run.sh"); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: err = %v, want it to ask for %s", value, err, want)
+		}
+	}
+}
+
+// A dry run in a project lists a line nothing answers beside the others, instead of stopping at it.
+func TestProjectDryRunListsAMissingLine(t *testing.T) {
+	root := newProject(t)
+	writeScript(t, root, "run.sh", "#DEP: star/2.7.11b\nrun\n")
+	t.Chdir(root)
+	script := filepath.Join(root, "run.sh")
+	header := readRunHeader(t, script)
+
+	projectRun, err := projectRunContext(context.Background(), script, header, false, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := captureFile(t, &os.Stdout, func() { projectDryDependencies(dryLine{ok: true, text: "base"}, header, projectRun) })
+	for _, want := range []string{"0 pinned, 0 not pinned, 1 missing", "star/2.7.11b", "not pinned, and nothing installed satisfies it"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("dry run lacks %q:\n%s", want, out)
+		}
+	}
+	reasons := dryRunRefusals(context.Background(), header, nil, nil, projectRun)
+	if len(reasons) != 1 || reasons[0] != "missing dependencies: star/2.7.11b" {
+		t.Errorf("refusals = %q", reasons)
+	}
+}
+
+// A line with no pin of its own is marked, whether its mount borrows a pin or takes what is installed.
+func TestMountTargetMarksALineWithNoPinOfItsOwn(t *testing.T) {
+	identity := "sha256:b18aa0da7937f2935760ec73462653c0260563da70f07d3369656316c62ec51d"
+	for want, m := range map[string]project.Mount{
+		"samtools/1.24@b18aa0da7937":                     {Name: "samtools/1.24", Identity: identity},
+		"samtools/1.24@b18aa0da7937  (not pinned)":       {Name: "samtools/1.24", Identity: identity, Borrowed: true},
+		"samtools/1.24  (not pinned)":                    {Name: "samtools/1.24", Live: true},
+		"samtools/1.24@b18aa0da7937  (equivalent build)": {Name: "samtools/1.24", Identity: "sha256:0", Found: identity},
+	} {
+		if got := mountTarget(m); got != want {
+			t.Errorf("mountTarget(%+v) = %q, want %q", m, got, want)
+		}
 	}
 }

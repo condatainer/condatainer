@@ -117,7 +117,7 @@ func slotContext(cwd string, noProject bool) (distro string, pinned func(string)
 	return standing.DefaultDistro(), pinned, nil
 }
 
-// noteUnpinnedSlots says which slot overlays no pin of the standing project answers. They mount from what is installed and are not recorded.
+// noteUnpinnedSlots says which slot overlays have no pin of their own in the standing project, and what each mounts.
 func noteUnpinnedSlots(ctx context.Context, cwd string, bound []mount.Binding, requests []string, noProject bool) {
 	if noProject {
 		return
@@ -132,8 +132,8 @@ func noteUnpinnedSlots(ctx context.Context, cwd string, bound []mount.Binding, r
 	}
 	logger := logging.FromContext(ctx)
 	for i, m := range found {
-		if m.Live {
-			logger.Info(fmt.Sprintf("slot %s: %s is not pinned in the project, so the installed overlay is mounted", bound[i].Name, m.Name), "kind", "note")
+		if m.Unrecorded(bound[i].Requested) {
+			logger.Info(fmt.Sprintf("slot %s: %s -> %s (not pinned)", bound[i].Name, bound[i].Requested, m.Name), "kind", "note")
 		}
 	}
 }

@@ -539,7 +539,7 @@ func TestDryRunTimeLine(t *testing.T) {
 				scheduler.SetActiveScheduler(slurmStub{})
 			}
 			out := captureFile(t, &os.Stdout, func() {
-				printDryRunSummary(context.Background(), readRunHeader(t, script), script, script, specs, nil, nil, nil)
+				printDryRunSummary(context.Background(), readRunHeader(t, script), script, script, specs, nil, nil, nil, true)
 			})
 			if got := strings.Contains(out, "Time:       03:00:00"); got != tc.want {
 				t.Errorf("Time line shown = %v, want %v\n%s", got, tc.want, out)

@@ -145,7 +145,7 @@ func TestResolveRefusesRatherThanFallingBackToTheName(t *testing.T) {
 	}
 }
 
-// A declaration nothing selected cannot be mounted, and the remedy is to pin it.
+// A declaration with no pin that is not resolved live cannot be mounted, and `project restore` cannot supply it.
 func TestResolveReportsAnUnpinnedDeclaration(t *testing.T) {
 	root := projectRoot(t)
 	l := lock.New()
@@ -158,8 +158,8 @@ func TestResolveReportsAnUnpinnedDeclaration(t *testing.T) {
 	if got.Complete() {
 		t.Fatal("an unpinned declaration resolved")
 	}
-	if !strings.Contains(got.Unresolved[0].Reason, "project pin") {
-		t.Errorf("reason does not name the remedy: %q", got.Unresolved[0].Reason)
+	if got.Unresolved[0].Reason != "not pinned" || strings.Contains(got.Refusal().Error(), "project restore") {
+		t.Errorf("unresolved = %+v, refusal = %v, want not pinned and no restore", got.Unresolved[0], got.Refusal())
 	}
 }
 
@@ -490,5 +490,23 @@ func TestResolverFollowsTheUncachedOption(t *testing.T) {
 	}
 	if !same(ResolveOptions{Uncached: true, lookup: absent}.resolver(), absent) {
 		t.Error("an injected lookup did not win")
+	}
+}
+
+// A line mounted from another line's pin is marked as borrowing it, and a line with its own pin is not.
+func TestResolveMarksABorrowedPin(t *testing.T) {
+	root := projectRoot(t)
+	relative, _ := vendor(t, root, "star/2.7.11b", "echo star\n")
+	l := lock.New()
+	l.Pins["star/2.7.11b"] = pinOf(relative)
+	for line, borrowed := range map[string]bool{"star/2.7.11b": false, "star": true, "star min=2.7": true} {
+		request, reason := lock.ParseDeclaration(line)
+		if reason != "" {
+			t.Fatal(reason)
+		}
+		got, err := Resolve(context.Background(), root, l, []lock.Request{request}, ResolveOptions{lookup: present("star/2.7.11b", "/images/star.sqf")})
+		if err != nil || len(got.Mounts) != 1 || got.Mounts[0].Borrowed != borrowed {
+			t.Errorf("%q: resolution = %+v, %v, want Borrowed %v", line, got, err, borrowed)
+		}
 	}
 }

@@ -91,7 +91,9 @@ const (
 type scriptDep struct {
 	Request string
 	// Path is the overlay a run mounts. It is the request itself while the dependency is missing.
-	Path  string
+	Path string
+	// Name is the overlay name a name resolved to, empty for a file and while missing.
+	Name  string
 	State depState
 }
 
@@ -121,6 +123,9 @@ func scriptDeps(ctx context.Context, deps []string) ([]scriptDep, []project.Moun
 			}
 		case solved[i] != dep:
 			d.Path = solved[i]
+			if len(mounts) == len(deps) {
+				d.Name = mounts[i].Name
+			}
 		default:
 			d.State = depMissingName
 		}

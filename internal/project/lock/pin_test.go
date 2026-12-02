@@ -384,12 +384,8 @@ func TestMatchPinHasOneCandidateForAName(t *testing.T) {
 	}
 }
 
-// A loose name request (no pin under its own key) matches an existing pin
-// whose name agrees and whose version the request's Dep admits — the newest
-// one, when more than one qualifies — so a second script's looser reference
-// to an already-pinned floating dependency reuses that pin instead of
-// reporting unpinned.
-func TestMatchPinLooseNameMatchesExistingSatisfyingPin(t *testing.T) {
+// A loose name has no pin of its own, so the lock still has to pin it. A run mounts the newest pin it admits.
+func TestALooseNameBorrowsAPinOnlyInARun(t *testing.T) {
 	l := New()
 	l.Pins["openjdk/17.0.15"] = pinOf("provenance/openjdk--17.0.15@abc")
 	l.Pins["openjdk/17.0.18"] = pinOf("provenance/openjdk--17.0.18@def")
@@ -400,9 +396,12 @@ func TestMatchPinLooseNameMatchesExistingSatisfyingPin(t *testing.T) {
 	}
 	request := Request{Key: "openjdk/17", Kind: KindName, Dep: dep}
 
-	key, entry, ok := MatchPin(l, request)
+	if key, _, ok := MatchPin(l, request); ok {
+		t.Errorf("MatchPin = %q, want another line's pin not to answer", key)
+	}
+	key, entry, ok := MatchPinFor(l, request, "")
 	if !ok || key != "openjdk/17.0.18" || entry.Paths()[0] != "provenance/openjdk--17.0.18@def" {
-		t.Errorf("MatchPin = (%q, %#v, %v), want the newest satisfying pin openjdk/17.0.18", key, entry, ok)
+		t.Errorf("MatchPinFor = (%q, %#v, %v), want the newest satisfying pin openjdk/17.0.18", key, entry, ok)
 	}
 }
 
@@ -631,5 +630,21 @@ func TestMatchPinForReadsAShortNameUnderTheDistro(t *testing.T) {
 	other := request("ubuntu24/r/4.6.1")
 	if got, _, ok := MatchPinFor(l, other, "debian12"); !ok || got != "ubuntu24/r/4.6.1" {
 		t.Errorf("a distro-qualified name was matched as written: %q, %v", got, ok)
+	}
+}
+
+// A refused range is reported as the whole line, and says whether another release is installed.
+func TestResolveByNameReportsTheWholeRange(t *testing.T) {
+	path, _ := packArtifact(t, "samtools--1.24.sqf", "samtools/1.24", "#TYPE:app\necho one\n")
+	opts := PinOptions{SearchDirs: []string{filepath.Dir(path)}}
+	for request, want := range map[string]string{
+		"samtools min=1.20": "samtools min=1.20 is not a full version. Installed: samtools/1.24",
+		"samtools min=1.30": "no installed release satisfies samtools min=1.30. Installed: samtools/1.24",
+		"bcftools min=1.30": "bcftools min=1.30 is not installed",
+	} {
+		_, _, err := resolveByName(request, opts)
+		if !errors.Is(err, ErrNoCandidate) || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: err = %v, want %q", request, err, want)
+		}
 	}
 }

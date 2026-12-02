@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/artifact/compare"
@@ -197,12 +198,21 @@ type Mount struct {
 	// for that fallback. Identity is empty: nothing was pinned, so there is
 	// nothing recorded to compare against.
 	Live bool
+	// Borrowed marks a mount of a pin recorded for another line. The line has no pin of its own.
+	Borrowed bool
+}
+
+// Unrecorded reports that value, the overlay a slot was bound to, has no pin: the mount is live, or borrows the pin of another name.
+func (m Mount) Unrecorded(value string) bool {
+	return m.Live || m.Borrowed && m.Name != module.Normalize(value)
 }
 
 // Unresolved is one declaration that cannot be mounted, and why.
 type Unresolved struct {
 	Request string
 	Reason  string
+	// Restorable is set when `project restore` can supply it: it is pinned, and no copy is here.
+	Restorable bool
 }
 
 // Resolution is everything one script's declarations resolve to.
@@ -215,6 +225,14 @@ type Resolution struct {
 
 // Complete reports whether every declaration resolved.
 func (r *Resolution) Complete() bool { return len(r.Unresolved) == 0 }
+
+// Refusal is why the project cannot run as locked, or nil when every declaration resolved.
+func (r *Resolution) Refusal() error {
+	if r.Complete() {
+		return nil
+	}
+	return unresolvedError(r.Root, r)
+}
 
 // ResolveOptions tunes resolution.
 type ResolveOptions struct {
@@ -310,8 +328,11 @@ func Resolve(ctx context.Context, root string, l *lock.Lock, requests []lock.Req
 					continue
 				}
 			}
-			resolution.Unresolved = append(resolution.Unresolved, Unresolved{Request: request.Key,
-				Reason: "declared but not pinned; run `condatainer project pin` to pin it"})
+			reason := "not pinned"
+			if request.Kind == lock.KindName && opts.LiveResolve {
+				reason = "not pinned, and nothing installed satisfies it"
+			}
+			resolution.Unresolved = append(resolution.Unresolved, Unresolved{Request: request.Key, Reason: reason})
 			continue
 		}
 		artifact, ok := pin.For(host)
@@ -327,7 +348,8 @@ func Resolve(ctx context.Context, root string, l *lock.Lock, requests []lock.Req
 			continue
 		}
 		keys := meta.Keys{Identity: entry.Identity, Equiv: entry.Equiv}
-		mount := Mount{Request: request.Key, Name: entry.Manifest.Name, Identity: entry.Identity.Digest()}
+		mount := Mount{Request: request.Key, Name: entry.Manifest.Name, Identity: entry.Identity.Digest(),
+			Borrowed: !slices.Contains(request.PathCandidates(), matchedKey)}
 
 		var candidate store.Candidate
 		var at string
@@ -342,7 +364,7 @@ func Resolve(ctx context.Context, root string, l *lock.Lock, requests []lock.Req
 			candidate, ok = resolve(entry.Manifest.Name, keys, match, opts.SearchDirs)
 		}
 		if !ok {
-			resolution.Unresolved = append(resolution.Unresolved, Unresolved{Request: request.Key,
+			resolution.Unresolved = append(resolution.Unresolved, Unresolved{Request: request.Key, Restorable: true,
 				Reason: fmt.Sprintf("%s is locked at %s but no %s copy is available here",
 					entry.Manifest.Name, short(entry.Identity.Digest()), match) +
 					UnusableNote(entry.Manifest.Name, at, opts.SearchDirs)})

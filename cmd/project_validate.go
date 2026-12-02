@@ -82,7 +82,6 @@ func newProjectValidateCmd() *cobra.Command {
 			}
 			printSymlinks(scanned.SymlinkedScripts, scanned.SymlinkedDirs)
 			if total > 0 {
-				utils.PrintHint("Run `condatainer project pin <request> <identity>` to choose an overlay for each unpinned request.")
 				return fmt.Errorf("project is not valid: %d problem(s)", total)
 			}
 			utils.PrintSuccess("Project is valid: %d pin(s), %d script(s)",

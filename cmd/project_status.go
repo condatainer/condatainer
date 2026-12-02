@@ -19,7 +19,7 @@ func newProjectStatusCmd() *cobra.Command {
 		Long: `Show whether the current directory (or --project DIR) is a project.
 
 - Number of pinned overlays.
-- #DEP: declarations that have no pin yet.
+- #DEP: and #SLOT: overlays that have no pin yet.
 - Read-only. Use ` + "`condatainer project lock`" + ` to update the lock.`,
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
@@ -56,7 +56,6 @@ func newProjectStatusCmd() *cobra.Command {
 				for _, key := range status.Unpinned {
 					utils.PrintMessage("  %s", key)
 				}
-				utils.PrintHint("Run `condatainer project lock` to pin them.")
 			}
 			printUnpinnedHelperOverlays(status.UnpinnedHelperOverlays)
 			printManualPinUsage(status.ManualPinUsage)

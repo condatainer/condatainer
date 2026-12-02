@@ -24,7 +24,7 @@ var projectCmd = &cobra.Command{
 	Long: `Pin, restore and publish the overlays a project's scripts depend on.
 
 - A project is a folder holding a cnt-lock/ directory.
-- Locking pins every #DEP: in its scripts to one exact overlay.
+- Locking pins each #DEP: and #SLOT: overlay of its scripts to one build.
 - The same scripts then run the same way on another machine.
 
 Every overlay has two keys:

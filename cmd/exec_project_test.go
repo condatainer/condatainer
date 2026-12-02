@@ -25,8 +25,7 @@ func TestProjectOverlaysPassesThroughOutsideAProject(t *testing.T) {
 	}
 }
 
-// Standing in a project, a name that is not locked is refused rather than
-// resolved to whatever currently answers to it.
+// Standing in a project, a name nothing pins or installs is refused, and is not called declared.
 func TestProjectOverlaysRefusesAnUnselectedName(t *testing.T) {
 	root := newProject(t)
 	if err := lock.Publish(root, lock.New()); err != nil {
@@ -40,8 +39,8 @@ func TestProjectOverlaysRefusesAnUnselectedName(t *testing.T) {
 	if !strings.Contains(err.Error(), "star/2.7.11b") {
 		t.Errorf("error does not name the overlay: %v", err)
 	}
-	if !strings.Contains(err.Error(), "project pin") {
-		t.Errorf("error does not name the remedy: %v", err)
+	if !strings.Contains(err.Error(), "not pinned, and nothing installed satisfies it") || strings.Contains(err.Error(), "declared") {
+		t.Errorf("err = %v, want it reported as not pinned and not installed", err)
 	}
 }
 

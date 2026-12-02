@@ -239,7 +239,7 @@ func TestResolveSlotsNotesAnUnpinnedOverlayInAProject(t *testing.T) {
 	if _, err := ResolveSlots(ctx, root, decls, nil, false); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(log.String(), "slot genome: grch38/genome/gencode is not pinned in the project") {
+	if !strings.Contains(log.String(), "slot genome: grch38/genome/gencode -> grch38/genome/gencode (not pinned)") {
 		t.Errorf("log = %q, want the unpinned note", log.String())
 	}
 

@@ -12,9 +12,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/image/sif"
+	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/runtime/apptainer"
 	execpkg "github.com/condatainer/condatainer/internal/runtime/exec"
 	"github.com/condatainer/condatainer/internal/runtime/hostrun"
@@ -86,8 +88,8 @@ var jobIDRe = regexp.MustCompile(`^\d+(\.\S+)?$`)
 
 var runCmd = &cobra.Command{
 	Use:   "run [flags] <script> [script-args...]",
-	Short: "Run a script with the overlays its #DEP: lines name",
-	Long: `Run a script with the overlays its #DEP: lines name.
+	Short: "Run a script with the overlays its #DEP: and #SLOT: lines name",
+	Long: `Run a script with the overlays its #DEP: and #SLOT: lines name.
 
 The first line picks the interpreter:
   Bash       : #!/bin/bash or #!/usr/bin/bash
@@ -261,7 +263,7 @@ func runScript(cmd *cobra.Command, args []string) error {
 	subjects := jobrequest.Subjects{}
 	if slotsPlanned {
 		header = readRunScript(scriptPath, originScriptPath)
-		slots, slotErr = planSlots(cmd.Context(), header, runSlots, projectCoversScript(scriptPath))
+		slots, slotErr = planSlots(cmd.Context(), header, runSlots, projectScript(scriptPath))
 		subjects = slotSubjects(slots)
 	}
 	subjects.Skip = flagResourceHeaders()
@@ -348,15 +350,16 @@ func runScript(cmd *cobra.Command, args []string) error {
 	// A project's lock governs what this script mounts. Resolved before the dry
 	// run so a preview reports the identities the run would actually mount, not
 	// whatever currently answers to their names.
-	projectRun, err := projectRunContext(cmd.Context(), contentScript, header, !runDryRun && !willSubmitRun(scriptSpecs))
+	projectRun, err := projectRunContext(cmd.Context(), contentScript, header, !runDryRun && !willSubmitRun(scriptSpecs), runDryRun)
 	if err != nil {
 		return err
 	}
 
 	// Dry run: print summary and exit without executing
 	if runDryRun {
-		printDryRunSummary(cmd.Context(), header, contentScript, originScriptPath, scriptSpecs, scriptArgs, arraySpec, projectRun)
-		if reasons := dryRunRefusals(cmd.Context(), header, scriptSpecs, arraySpec, projectRun); len(reasons) > 0 {
+		reasons := dryRunRefusals(cmd.Context(), header, scriptSpecs, arraySpec, projectRun)
+		printDryRunSummary(cmd.Context(), header, contentScript, originScriptPath, scriptSpecs, scriptArgs, arraySpec, projectRun, len(reasons) == 0)
+		if len(reasons) > 0 {
 			return fmt.Errorf("the run would not start: %s", strings.Join(reasons, "; "))
 		}
 		return nil
@@ -381,7 +384,7 @@ func runScript(cmd *cobra.Command, args []string) error {
 
 	// The slots mount among the #DEP: lines, in the order the header writes them all. A submitted job repeats the slots by exact name.
 	if !slotsPlanned {
-		slots, slotErr = planSlots(cmd.Context(), header, runSlots, projectRun != nil)
+		slots, slotErr = planSlots(cmd.Context(), header, runSlots, projectRun.script())
 	}
 	if slotErr != nil {
 		if reportSlotError(slotErr) {
@@ -389,7 +392,10 @@ func runScript(cmd *cobra.Command, args []string) error {
 		}
 		return slotErr
 	}
-	noteUnpinnedSlots(slots)
+	// As for the #DEP: lines, a run in a project that submits a job leaves the list to the job.
+	if projectRun == nil || !willSubmitRun(scriptSpecs) {
+		printSlots(slots)
+	}
 	overlays = declaredOverlays(header, overlays, projectRun, slots)
 	containerFlags = append(containerFlags, slots.Flags()...)
 
@@ -756,7 +762,7 @@ func writableRefusal(specs *scheduler.ScriptSpecs, arraySpec *scheduler.ArraySpe
 // A project run has already resolved its dependencies.
 func dryRunRefusals(ctx context.Context, header runscript.Header, specs *scheduler.ScriptSpecs, arraySpec *scheduler.ArraySpec, projectRun *projectContext) []string {
 	reasons := runRefusals(specs, arraySpec)
-	if _, err := planSlots(ctx, header, runSlots, projectRun != nil); err != nil {
+	if _, err := planSlots(ctx, header, runSlots, projectRun.script()); err != nil {
 		var missing *errSlotMissing
 		if errors.As(err, &missing) {
 			reasons = append(reasons, "missing slot overlays: "+strings.Join(missing.Names, ", "))
@@ -765,6 +771,13 @@ func dryRunRefusals(ctx context.Context, header runscript.Header, specs *schedul
 		}
 	}
 	if projectRun != nil {
+		if len(projectRun.Unresolved) > 0 {
+			missing := make([]string, len(projectRun.Unresolved))
+			for i, u := range projectRun.Unresolved {
+				missing[i] = u.Request
+			}
+			reasons = append(reasons, "missing dependencies: "+strings.Join(missing, ", "))
+		}
 		return reasons
 	}
 	resolved, _, err := scriptDeps(ctx, header.DepValues())
@@ -804,6 +817,12 @@ func declaredOverlays(header runscript.Header, deps []string, projectRun *projec
 	return mount.InHeaderOrder(placed)
 }
 
+// isRanged reports a #DEP: declaration with a min= or a max=.
+func isRanged(declaration string) bool {
+	dep, err := module.ParseDep(declaration)
+	return err == nil && dep.Ranged()
+}
+
 // resolveDeps resolves the script's #DEP: lines, checks installed overlays, and returns resolved paths.
 // Returns errRunAborted (message already printed) if any dependencies are missing.
 func resolveDeps(ctx context.Context, header runscript.Header, originScriptPath string) (overlays []string, err error) {
@@ -831,7 +850,8 @@ func resolveDeps(ctx context.Context, header runscript.Header, originScriptPath 
 		if len(externalFiles) > 0 {
 			fileList := strings.Join(externalFiles, ", ")
 			utils.PrintError("External overlay(s) %s not found - use `condatainer create --needed-by %s` to create them.", fileList, originScriptPath)
-		} else {
+		} else if !slices.ContainsFunc(missingDeps, isRanged) {
+			// A range may be one nothing offers, which create refuses.
 			utils.PrintHint("Please run `condatainer create --needed-by %s` to install missing dependencies.", originScriptPath)
 		}
 		return nil, errRunAborted
@@ -978,140 +998,110 @@ func scriptCommand(script string, args []string) ([]string, error) {
 	return append(append(command, script), args...), nil
 }
 
-// printDryRunSummary prints what condatainer run would do without executing.
-// printProjectDependencies lists what a project run will mount.
-//
-// Nothing is checked here: every path came from the lock, and resolution has
-// already failed if any declaration could not be satisfied. baseImg is the
-// caller's own resolution (see printDryRunSummary), not derived again here.
-func printProjectDependencies(baseImg string, projectRun *projectContext) {
-	check, cross := utils.StyleSuccess("✓"), utils.StyleError("✗")
-	fmt.Printf("Project: %s\n", projectRun.Root)
-	fmt.Printf("%s (%d locked):\n", utils.StyleTitle("Dependencies:"), len(projectRun.Overlays))
-	if utils.FileExists(baseImg) {
-		fmt.Printf("  Base:       %s %s\n", check, baseImg)
-	} else {
-		fmt.Printf("  Base:       %s %s %s\n", cross, baseImg, utils.StyleWarning("(not found)"))
+// dryLine is one overlay of a dry run: whether a run would mount it, what is written for it, and why not when it would not.
+type dryLine struct {
+	ok    bool
+	text  string
+	cause string
+}
+
+func (l dryLine) String() string {
+	mark := utils.StyleSuccess("✓")
+	if !l.ok {
+		mark = utils.StyleError("✗")
 	}
-	for _, overlay := range projectRun.Overlays {
-		fmt.Printf("    %s %s\n", check, overlay)
+	if l.cause != "" {
+		return fmt.Sprintf("%s %s  %s", mark, l.text, utils.StyleWarning("("+l.cause+")"))
+	}
+	return mark + " " + l.text
+}
+
+// dryBase is the root a run would use, read without building anything.
+//   - A --base is written as typed. An installed root is written by its name, and in a project by the pin's name@identity.
+func dryBase(ctx context.Context, projectRun *projectContext) dryLine {
+	if runBaseImage != "" {
+		if !utils.FileExists(runBaseImage) {
+			return dryLine{text: runBaseImage, cause: "not found"}
+		}
+		return dryLine{ok: true, text: runBaseImage}
+	}
+	var overlays []string
+	if projectRun != nil {
+		overlays = projectRun.Overlays
+	}
+	path, err := previewRootBaseImage(ctx, overlays)
+	switch {
+	case err != nil:
+		return dryLine{text: "base", cause: err.Error()}
+	case path == "":
+		return dryLine{ok: true, text: "(supplied by one of the mounted overlays)"}
+	case !utils.FileExists(path):
+		return dryLine{text: path, cause: "not found"}
+	}
+	if projectRun != nil {
+		if m, ok := projectBaseMount(ctx); ok {
+			return dryLine{ok: true, text: mountTarget(m)}
+		}
+	}
+	if rt, err := meta.ReadRuntime(path); err == nil && rt.Name != "" {
+		return dryLine{ok: true, text: rt.Name}
+	}
+	return dryLine{ok: true, text: path}
+}
+
+// writeDryDependencies prints the root and one line for each #DEP:, under a count.
+func writeDryDependencies(count string, base dryLine, lines []dryLine) {
+	fmt.Printf("%s (%s)\n", utils.StyleTitle("Dependencies:"), count)
+	fmt.Printf("  Base:       %s\n", base)
+	for _, line := range lines {
+		fmt.Printf("    %s\n", line)
 	}
 }
 
-func printDryRunSummary(ctx context.Context, header runscript.Header, contentScript, originScript string, specs *scheduler.ScriptSpecs, scriptArgs []string, arraySpec *scheduler.ArraySpec, projectRun *projectContext) {
-	fmt.Printf("Dry run: %s\n", specs.ScriptPath)
-
-	// Dependencies. A dry run reports the base rather than building it, so an
-	// uninstalled one shows as the error the real run would hit. Standing in a
-	// project this is its pinned root, not the configured default_distro —
-	// previewRootBaseImage is ensureRootBaseImage's read-only counterpart.
-	baseImg := runBaseImage
-	if baseImg == "" {
-		var overlays []string
-		if projectRun != nil {
-			overlays = projectRun.Overlays
+// dryDependencies prints the dependencies of a dry run outside a project, in the order the script writes them. The root is counted with them.
+func dryDependencies(base dryLine, resolved []scriptDep) {
+	lines := make([]dryLine, len(resolved))
+	found, missing := 0, 0
+	for i, d := range resolved {
+		line := dryLine{ok: !d.Missing(), text: d.Request}
+		switch {
+		case d.State == depMissingFile:
+			line.cause = "not found"
+		case d.Missing():
+			line.cause = "not installed"
+		case !d.IsFile() && d.Name != "" && d.Name != d.Request:
+			line.text += " → " + d.Name
 		}
-		switch resolved, err := previewRootBaseImage(ctx, overlays); {
-		case err != nil:
-			baseImg = "(" + err.Error() + ")"
-		case resolved == "":
-			baseImg = "(supplied by one of the mounted overlays)"
-		default:
-			baseImg = resolved
-		}
+		lines[i] = line
 	}
-
-	if header.Desc != "" {
-		fmt.Printf("  %s\n", header.Desc)
-	}
-	var resolved []scriptDep
-	var err error
-	if projectRun == nil {
-		resolved, _, err = scriptDeps(ctx, header.DepValues())
-	}
-	if projectRun != nil {
-		printProjectDependencies(baseImg, projectRun)
-	} else if err != nil {
-		fmt.Printf("%s Could not read dependencies: %v\n", utils.StyleError("[ERR]"), err)
-	} else {
-		check := utils.StyleSuccess("✓")
-		cross := utils.StyleError("✗")
-
-		// First pass: collect results and compute max dep name width for alignment
-		type depEntry struct {
-			dep, path string
-			ok        bool
-		}
-		entries := make([]depEntry, 0, len(resolved))
-		for _, d := range resolved {
-			entries = append(entries, depEntry{dep: d.Request, path: d.Path, ok: !d.Missing()})
-		}
-
-		found, missing := 0, 0
-		if utils.FileExists(baseImg) {
+	for _, line := range append([]dryLine{base}, lines...) {
+		if line.ok {
 			found++
 		} else {
 			missing++
 		}
-		for _, e := range entries {
-			if e.ok {
-				found++
-			} else {
-				missing++
-			}
-		}
-		fmt.Printf("%s (%d found, %d missing):\n", utils.StyleTitle("Dependencies:"), found, missing)
+	}
+	writeDryDependencies(fmt.Sprintf("%d found, %d missing", found, missing), base, lines)
+}
 
-		// Base image
-		if utils.FileExists(baseImg) {
-			fmt.Printf("  Base:       %s %s\n", check, baseImg)
-		} else {
-			fmt.Printf("  Base:       %s %s %s\n", cross, baseImg, utils.StyleWarning("(not found)"))
-		}
+// printDryRunSummary prints what `condatainer run` would do without executing. starts is false when the run would be refused, and then no action is named.
+func printDryRunSummary(ctx context.Context, header runscript.Header, contentScript, originScript string, specs *scheduler.ScriptSpecs, scriptArgs []string, arraySpec *scheduler.ArraySpec, projectRun *projectContext, starts bool) {
+	fmt.Printf("Dry run: %s\n", specs.ScriptPath)
 
-		// External overlays (direct path): show under "External:" header; installed: group by folder
-		var externals []string
-		dirOrder := []string{}
-		dirDeps := map[string][]string{}
-		for _, e := range entries {
-			if !e.ok {
-				continue
-			}
-			if utils.IsOverlay(e.dep) || utils.IsSif(e.dep) {
-				externals = append(externals, e.dep)
-			} else {
-				dir := filepath.Dir(e.path)
-				if _, exists := dirDeps[dir]; !exists {
-					dirOrder = append(dirOrder, dir)
-				}
-				dirDeps[dir] = append(dirDeps[dir], e.dep)
-			}
-		}
-		if len(externals) > 0 {
-			fmt.Printf("  %s\n", "External:")
-			for _, dep := range externals {
-				fmt.Printf("    %s %s\n", check, dep)
-			}
-		}
-		for _, dir := range dirOrder {
-			fmt.Printf("  %s\n", (dir + "/"))
-			for _, dep := range dirDeps[dir] {
-				fmt.Printf("    %s %s\n", check, dep)
-			}
-		}
-		// Missing deps listed after found
-		for _, e := range entries {
-			if !e.ok {
-				suffix := utils.StyleWarning("(not installed)")
-				if utils.IsOverlay(e.dep) || utils.IsSif(e.dep) {
-					suffix = utils.StyleWarning("(not found)")
-				}
-				fmt.Printf("  %s %s  %s\n", cross, e.dep, suffix)
-			}
-		}
+	if header.Desc != "" {
+		fmt.Printf("  %s\n", header.Desc)
+	}
+	// A dry run reports the base rather than building it, so an uninstalled one shows as the error the real run would hit.
+	base := dryBase(ctx, projectRun)
+	if projectRun != nil {
+		projectDryDependencies(base, header, projectRun)
+	} else if resolved, _, err := scriptDeps(ctx, header.DepValues()); err != nil {
+		fmt.Printf("%s Could not read dependencies: %v\n", utils.StyleError("[ERR]"), err)
+	} else {
+		dryDependencies(base, resolved)
 	}
 
-	printDryRunSlots(ctx, header, projectRun != nil)
+	printDryRunSlots(ctx, header, projectRun.script())
 
 	// Scheduler specs
 	if specs != nil && specs.Spec == nil && specs.HasDirectives {
@@ -1304,6 +1294,9 @@ func printDryRunSummary(ctx context.Context, header runscript.Header, contentScr
 		}
 	}
 
+	if !starts {
+		return
+	}
 	// Action
 	if scheduler.IsInsideJob() && !runSubmit {
 		fmt.Printf("Action: Would run locally (in job)\n")

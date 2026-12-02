@@ -415,39 +415,50 @@ func (d Decl) Takes(overlay string) bool {
 }
 
 // Complete is the choice a value that is not a choice as written stands for.
-//   - A choice of the value's name whose version the value admits is a candidate, as a #DEP: admits a release: samtools/1 admits samtools/1.24, and r admits every r.
-//   - Only a version that starts with a digit is a candidate, so a data overlay such as grch38/genome/gencode is written in full.
+//   - The value completes against the choices as module.Complete completes a name: as written, then under distro. A value written under distro also reaches a choice written without it.
+//   - It returns the choice as the script writes it.
 //   - Of the candidates, the newest a project pins wins, else the newest. pinned may be nil.
-func (d Decl) Complete(value string, pinned func(overlay string) bool) (string, bool) {
+func (d Decl) Complete(value, distro string, pinned func(overlay string) bool) (string, bool) {
 	want, err := module.ParseDep(value)
 	if err != nil || module.IsPathDep(value) {
 		return "", false
 	}
-	var best, bestPinned string
-	newer := func(a, b string) bool {
-		if b == "" {
-			return true
-		}
-		av, _ := module.ParseDep(a)
-		bv, _ := module.ParseDep(b)
-		return utils.CompareVersions(av.Version, bv.Version) > 0
-	}
+	// choices maps each choice that is a name to the choice as written.
+	choices := map[string]string{}
 	for _, c := range d.Choices {
-		have, err := module.ParseDep(c)
-		if err != nil || have.Name != want.Name || have.Version == "" || have.Version[0] < '0' || have.Version[0] > '9' || !want.Satisfies(have.Version) {
-			continue
-		}
-		if newer(c, best) {
-			best = c
-		}
-		if pinned != nil && pinned(c) && newer(c, bestPinned) {
-			bestPinned = c
+		if !module.IsPathDep(c) {
+			choices[module.Normalize(c)] = c
 		}
 	}
-	if bestPinned != "" {
-		return bestPinned, true
+	pool := module.Pool{
+		Has: func(dep module.Dep) (bool, error) {
+			_, ok := choices[dep.NameVersion()]
+			return ok && !dep.Ranged(), nil
+		},
+		Released: module.HaveFrom(choices).Released(),
 	}
-	return best, best != ""
+	type spelling struct {
+		dep    module.Dep
+		distro string
+	}
+	spellings := []spelling{{want, distro}}
+	if short := module.ShortForm(distro, want.NameVersion()); short != want.NameVersion() {
+		if dep, err := module.ParseDep(short); err == nil {
+			spellings = append(spellings, spelling{dep: dep})
+		}
+	}
+	admits := []module.Admit{nil}
+	if pinned != nil {
+		admits = []module.Admit{func(name string) (bool, error) { return pinned(choices[name]), nil }, nil}
+	}
+	for _, admit := range admits {
+		for _, s := range spellings {
+			if m, found, err := module.Complete(s.dep, s.distro, admit, pool); err == nil && found {
+				return choices[m.Name], true
+			}
+		}
+	}
+	return "", false
 }
 
 // ShortName is the short name of overlay among the choices. It reports false for an overlay that is not a choice or has none.

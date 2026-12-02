@@ -17,25 +17,14 @@ Resolves a module name to a recipe.
 
 ## Resolving a raw name
 
-- `Lookup` needs an exact index key. `SolveName` extends that to what a person types: a bare name, a partial version, or a missing distro prefix.
-- It tries `raw` as given, then `distro/raw` once the first came up empty. Using the name as typed is not a guess. Prepending a distro is.
-- Each attempt stops at the first of three steps: a complete module (an exact key, or a template with its placeholders filled), the app pool, then the os pool.
-- Installed beats a catalog lookup entirely. When `have` answers, the catalog is never consulted, so an overlay keeps resolving after its recipe moved or was dropped.
-- The caller picks the rule by what it passes as `have`. Lookups that use an overlay (`load`, `exec`, `run`, helper `#DEP:`) pass what is installed. `create` passes what is installed too, so a bare or partial name takes an installed version, and `--latest` passes nil for the newest.
+- `Lookup` needs an exact index key. `SolveName` extends that to what a person types, with `module.Complete` over what is installed and then what the recipes offer.
+- Installed beats the recipes at each step, so an overlay keeps resolving after its recipe moved or was dropped.
+- The caller picks the rule by what it passes as installed. `create` passes it, so a bare or partial name takes an installed version, and `--latest` passes nothing for the newest.
   - A flag decides it, not the kind of tool: nothing in the catalog tells a CLI tool, where an installed version fits, from an editor, where the newest is wanted.
+- What the recipes offer below a name is one list, `Offered`: flat index keys one level below it, and a template's version axis. The type of an entry decides nothing there.
 - A template's own index key names a family, not a module. `SolveName` never returns one, so a caller that needs a module cannot mistake it for one.
   - `SolveNameOrFamily` returns it, with `IsFamily` true, for a caller that can ask which variant is wanted. `create` is the one.
   - A module always wins: the key is tried only after the module steps, with and without the distro, found nothing.
-- The newest app candidate is safe to pick, because an app's candidates are the same tool at different times.
-- An os candidate is only a template's own declared version list. Its second component names a different app, not a version.
-- Data gets no autofill. Sibling entries under `grch38/genome` are alternative sources, not versions, so comparing them would compare arbitrary strings.
-- Completing a name over what is installed reads the name alone and opens no image.
-  - A bare or partial name reaches an installed version only when that version starts with a digit, and the name has at most three parts: `samtools/1.24`, `ubuntu24/r/4.6.1`.
-  - A name that ends in a label, such as `grch38/genome/gencode`, or that has more than three parts, resolves only when written in full. `grch38/genome` finds nothing.
-  - An exact name always resolves, whatever its last part. A version without a digit first, such as `devel`, is reached by writing it in full.
-  - The check is a name test and not a read of the overlay's type, so it costs nothing at launch.
-- A bare distro name has no versions. `create ubuntu24` reports not found instead of guessing.
-- `have` and `distro` are parameters, never ambient state, so a name means the same thing for every caller.
 - The architecture rides on the context, defaulting to this machine. A plan for another machine sets it once, and every lookup under that plan must serve the same lists, which a parameter on each call could get wrong.
 
 ## Choosing for a template
@@ -62,7 +51,7 @@ Resolves a module name to a recipe.
 - An entry stores what a lookup needs without fetching the recipe, and nothing derivable.
   - A recipe is a template when its `#TARGET:` has a token, so `is_template` is not stored. A variant keeps its target as written and is not a template, so the flag stays a field set when an entry is read.
   - `type` is stored only when `#TYPE:` changes what `DeriveType` gives. Otherwise it is derived when the entry is read, by the function the recipe reader uses, so there is one rule.
-  - A lookup needs the type without the recipe: only an app answers a bare name, and `min=` or `max=` on a data dependency is refused from the index.
+  - A lookup needs the type without the recipe: `min=` or `max=` on a data dependency is refused from the index.
   - `env` names the variables the `#ENV:` lines export, without their values. A slot that requires variables can then offer an overlay that is not installed.
 - `#PH:` lists per architecture:
   - A source hands out its entries as one machine sees them. Every caller that reads a template's lists sees that machine's, and none passes an architecture.

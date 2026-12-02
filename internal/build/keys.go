@@ -12,7 +12,6 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/logging"
 	"github.com/condatainer/condatainer/internal/module"
-	"github.com/condatainer/condatainer/internal/runtime/container"
 	"github.com/condatainer/condatainer/internal/store"
 )
 
@@ -198,7 +197,7 @@ func (b *BuildObject) dependencyKeys(ctx context.Context) []key.Dep {
 // the capsule is then composed from, so provenance is read out of the same
 // image the keys came from.
 func readDependencyManifest(nameVersion string) (string, meta.Manifest, error) {
-	paths, err := container.ResolveOverlayPaths([]string{nameVersion})
+	paths, err := releasePaths([]string{nameVersion})
 	if err != nil {
 		return "", meta.Manifest{}, err
 	}

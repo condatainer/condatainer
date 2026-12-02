@@ -22,3 +22,18 @@ A module name, such as `samtools/1.22` or `grch38/genome/gencode`, and a depende
 - `min=` is an inclusive floor and `max=` an inclusive ceiling, and `max=` admits its own family: `samtools/1 min=1.10 max=1.25` admits 1.10 through 1.25.x.
   - A bound outside the version's family, or a floor above the ceiling, admits nothing. `CheckRange` refuses it, so a reader never accepts a range that matches nothing.
   - `max=` ships with `min=`. An option added later is refused by every older client, so a ceiling added later would stop those clients building any recipe that used it.
+
+## Completing a name
+
+- One function, `Complete`, turns what a person or a script wrote into one name, over pools of candidates: what is installed, what the recipes offer, what a project pins, a slot's choices. One name must not resolve two ways by who asked.
+- It tries the name as written, and then under the distro once that came up empty. Using the name as typed is not a guess. Prepending a distro is.
+- Each of the two goes exact, then app, then os. Every pool answers a step before the next step starts, so an installed release never beats an offered one a step earlier.
+- A bare or partial name completes only to a version that starts with a digit, and the name has at most three parts: `samtools/1.24`, `ubuntu24/r/4.6.1`.
+  - A name that ends in a label, such as `grch38/genome/gencode`, resolves only when written in full. Sibling entries there are alternative sources, not versions.
+  - An exact name always resolves, whatever its last part.
+- A range reaches what a partial name reaches, and drops what it does not admit.
+- The newest app candidate is safe to pick, because an app's candidates are the same tool at different times.
+- A bare distro name has no versions, so it is not found instead of guessed.
+- Completion follows the name alone and opens no image. A caller that must filter candidates passes a function, asked only for a candidate whose name matches, newest first.
+- The distro and the pools are parameters, never ambient state, so a name means the same thing for every caller.
+

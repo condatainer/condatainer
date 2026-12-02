@@ -41,15 +41,12 @@ func InvalidateInstalledOverlaysCache() {
 	cachedInstalledOverlays = nil
 }
 
-// ResolveOverlayPaths coerces user input into absolute overlay paths that exist on disk.
+// ResolveOverlayPaths makes each overlay path absolute and checks that it exists, keeping a :ro or :rw suffix.
+//   - It takes paths only. A name is resolved to its path before it comes here.
+//   - An absolute path to an existing file is taken whatever its extension, and so is a staging directory.
 func ResolveOverlayPaths(inputs []string) ([]string, error) {
 	if len(inputs) == 0 {
 		return nil, nil
-	}
-
-	installed, err := InstalledOverlays()
-	if err != nil {
-		return nil, err
 	}
 
 	resolved := make([]string, 0, len(inputs))
@@ -69,8 +66,7 @@ func ResolveOverlayPaths(inputs []string) ([]string, error) {
 			pathToResolve = strings.TrimSuffix(entry, ":rw")
 		}
 
-		// An absolute path to an existing file is used directly (regardless of extension), as is
-		// a staging directory (see exec.CreateCondaOverlay).
+		// A staging directory is what exec.CreateCondaOverlay mounts.
 		if filepath.IsAbs(pathToResolve) && (utils.FileExists(pathToResolve) || (utils.DirExists(pathToResolve) && utils.IsWritableLayer(pathToResolve))) {
 			resolved = append(resolved, pathToResolve+suffix)
 			continue
@@ -88,49 +84,7 @@ func ResolveOverlayPaths(inputs []string) ([]string, error) {
 			continue
 		}
 
-		dep, err := module.ParseDep(pathToResolve)
-		if err != nil {
-			return nil, fmt.Errorf("invalid overlay specification %q", entry)
-		}
-		normalized := dep.NameVersion()
-
-		// With a range: pick the highest installed version in it.
-		if dep.Ranged() {
-			prefix := dep.Name + "/"
-			bestVer := ""
-			bestPath := ""
-			for key, path := range installed {
-				if strings.HasPrefix(key, prefix) {
-					ver := strings.TrimPrefix(key, prefix)
-					if dep.Satisfies(ver) {
-						if bestVer == "" || utils.CompareVersions(ver, bestVer) > 0 {
-							bestVer = ver
-							bestPath = path
-						}
-					}
-				}
-			}
-			if bestPath != "" {
-				slog.Default().Debug("constraint satisfied", "spec", dep.String(), "by", dep.Name+"/"+bestVer)
-				resolved = append(resolved, bestPath+suffix)
-				continue
-			}
-			// No installed version in range: fall through to the name as written.
-		}
-
-		slog.Default().Debug("looking up overlay", "name", normalized)
-		if mapped, ok := installed[normalized]; ok {
-			slog.Default().Debug("found overlay", "name", normalized, "path", mapped)
-			resolved = append(resolved, mapped+suffix)
-			continue
-		}
-
-		slog.Default().Debug("overlay not in installed map, trying buildOverlayPathFromSpec", "name", normalized)
-		pathFromSpec, err := buildOverlayPathFromSpec(normalized)
-		if err != nil {
-			return nil, err
-		}
-		resolved = append(resolved, pathFromSpec+suffix)
+		return nil, fmt.Errorf("overlay %s not found (searched: %v)", module.Normalize(pathToResolve), config.GetImageSearchPaths())
 	}
 
 	return resolved, nil
@@ -149,30 +103,4 @@ func missingOverlayError(absPath string) error {
 	}
 	return fmt.Errorf("overlay file %s not found; a snapshot %s exists here — `overlay create %s` to continue from it, or `exec -o %s` to run against it read-only",
 		absPath, lookup.Path, filepath.Base(absPath), lookup.Path)
-}
-
-func buildOverlayPathFromSpec(normalized string) (string, error) {
-	// Search all image directories for the overlay
-	overlayName := fmt.Sprintf("%s.sqf", strings.ReplaceAll(normalized, "/", "--"))
-
-	for _, dir := range config.GetImageSearchPaths() {
-		path := filepath.Join(dir, overlayName)
-		if utils.FileExists(path) {
-			return path, nil
-		}
-	}
-
-	// Fallback: bare name (no "/") → try <base>--<name>.sqf
-	if !strings.Contains(normalized, "/") && config.ResolvedDefaultDistro() != "" {
-		prefixed := config.ResolvedDefaultDistro() + "--" + normalized + ".sqf"
-		for _, dir := range config.GetImageSearchPaths() {
-			path := filepath.Join(dir, prefixed)
-			if utils.FileExists(path) {
-				slog.Default().Debug("found overlay via OS-prefix fallback", "path", path)
-				return path, nil
-			}
-		}
-	}
-
-	return "", fmt.Errorf("overlay %s not found (searched: %v)", normalized, config.GetImageSearchPaths())
 }

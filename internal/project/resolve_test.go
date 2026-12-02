@@ -389,23 +389,6 @@ func TestResolveRequiresAPinForAPinnablePath(t *testing.T) {
 	}
 }
 
-func TestHigherComparesVersions(t *testing.T) {
-	for _, tc := range []struct {
-		a, b string
-		want bool
-	}{
-		{"1.25", "1.21", true},
-		{"1.21", "1.25", false},
-		{"1.21", "1.21", false},
-		{"2.7.11b", "2.7.11a", true},
-		{"2.7.9a", "2.7.11b", false},
-	} {
-		if got := higher(tc.a, tc.b); got != tc.want {
-			t.Errorf("higher(%q, %q) = %v, want %v", tc.a, tc.b, got, tc.want)
-		}
-	}
-}
-
 // The tool name is the dependency name without its version, which is what a
 // history edge is allowed to match at any version.
 func TestToolNameDropsTheVersion(t *testing.T) {

@@ -2,6 +2,10 @@
 
 Turns a request for overlays into what an Apptainer launch needs.
 
+## Overlays come as paths
+
+- Setup takes overlay paths. Names are resolved to paths before it, by the project's resolver, so the container holds no second rule for what a name means.
+
 ## What Setup refuses
 
 Checks run before anything is locked or mounted. Each describes a container that cannot be what the caller asked for.

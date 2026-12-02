@@ -10,6 +10,7 @@ import (
 	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/image"
+	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/report"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/spf13/cobra"
@@ -132,7 +133,7 @@ func runAvail(cmd *cobra.Command, args []string) error {
 	distroLower := strings.ToLower(projectDefaultDistro())
 	aliasOf := func(name string) string {
 		lower := strings.ToLower(name)
-		if alias := catalog.ShortForm(distroLower, lower); alias != lower {
+		if alias := module.ShortForm(distroLower, lower); alias != lower {
 			return alias
 		}
 		return ""
@@ -453,7 +454,7 @@ func formatPackageLine(pkg PackageInfo, showDescription bool) string {
 	// Compute alias before highlighting (e.g. "ubuntu24/build-essential" → "[build-essential]")
 	var alias string
 	if distro := projectDefaultDistro(); distro != "" {
-		if a := catalog.ShortForm(distro, pkg.Name); a != pkg.Name {
+		if a := module.ShortForm(distro, pkg.Name); a != pkg.Name {
 			alias = a
 		}
 	}

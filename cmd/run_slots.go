@@ -105,7 +105,7 @@ func planSlots(ctx context.Context, header runscript.Header, values []string, in
 			}
 		}
 	}
-	bindings, err := mount.Bind(decls, values, pinned)
+	bindings, err := mount.Bind(decls, values, projectDefaultDistro(), pinned)
 	if err != nil {
 		return nil, err
 	}

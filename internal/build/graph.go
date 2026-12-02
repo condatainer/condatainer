@@ -11,7 +11,6 @@ import (
 
 	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
-	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/logging"
 	"github.com/condatainer/condatainer/internal/module"
@@ -101,7 +100,7 @@ func NewBuildGraph(ctx context.Context, buildObjects []*BuildObject, imagesDir s
 // catalog resolver — and catalog.SolveName — asks with. The version is the
 // last segment and nothing deeper counts. hidden drops entries the graph
 // intends to rebuild, as --update does; pass nil outside a build graph.
-func InstalledVersions(hidden map[string]bool) catalog.Have {
+func InstalledVersions(hidden map[string]bool) module.Have {
 	return func(name string) []string {
 		prefix := name + "/"
 		var out []string

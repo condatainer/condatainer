@@ -548,7 +548,7 @@ func solveCreate(ctx context.Context, nameVersion string, latest bool) (createSo
 	if err != nil {
 		return createSolved{Name: normalized}, nil
 	}
-	var have catalog.Have
+	var have module.Have
 	if !latest {
 		have = build.InstalledVersions(nil)
 	}
@@ -604,10 +604,8 @@ func solveCondaName(name string) (string, error) {
 		return "", nil
 	}
 	if len(results) > 0 {
-		for _, v := range results[0].Versions {
-			if dep.Satisfies(v) {
-				return dep.Name + "/" + v, nil
-			}
+		if v := module.ListOf(results[0].Versions).Newest(dep); v != "" {
+			return dep.Name + "/" + v, nil
 		}
 	}
 	if dep.Version != "" {

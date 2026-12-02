@@ -68,11 +68,13 @@ func (s *Standing) ResolveComplete(ctx context.Context, requests []lock.Request,
 	return resolution, nil
 }
 
-// DefaultDistro is the distro a bare name expands under here: the project's
-// selected root, else the configured default_distro.
+// DefaultDistro is the distro a bare name expands under: the standing project's
+// selected root, else the configured default_distro. A nil Standing, outside any project, answers the configured one.
 func (s *Standing) DefaultDistro() string {
-	if distro := s.SelectedDistro(); distro != "" {
-		return distro
+	if s != nil {
+		if distro := s.SelectedDistro(); distro != "" {
+			return distro
+		}
 	}
 	return config.ResolvedDefaultDistro()
 }

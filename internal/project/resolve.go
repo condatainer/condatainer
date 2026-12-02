@@ -9,7 +9,6 @@ import (
 
 	"github.com/condatainer/condatainer/internal/artifact/compare"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
-	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/project/lock"
@@ -118,24 +117,17 @@ func toolName(nameVersion string) string {
 //   - Scan visits the image roots in order, so an earlier root's copy wins a version tie and the nearest one is preferred.
 //   - Newest rather than first because any version is correct by the scheme, and the newest is what a person reaching for the tool would expect.
 func newestOf(tool string, dirs []string) (store.Candidate, bool) {
-	var best store.Candidate
-	var bestVersion string
+	found := map[string]store.Candidate{}
 	for _, candidate := range store.Scan(store.ScanOptions{Dirs: dirs}).Candidates {
-		parsed, err := module.ParseDep(candidate.Name)
-		if err != nil || parsed.Name != tool || parsed.Version == "" {
-			continue
-		}
-		if bestVersion == "" || higher(parsed.Version, bestVersion) {
-			best, bestVersion = candidate, parsed.Version
+		if _, nearer := found[candidate.Name]; !nearer {
+			found[candidate.Name] = candidate
 		}
 	}
-	return best, bestVersion != ""
-}
-
-// higher reports whether version a sorts above b. Equal versions are not higher,
-// which is what leaves the nearest root's copy in place on a tie.
-func higher(a, b string) bool {
-	return a != b && utils.SortVersionsDescending([]string{a, b})[0] == a
+	version := module.HaveFrom(found).Newest(module.Dep{Name: tool})
+	if version == "" {
+		return store.Candidate{}, false
+	}
+	return found[tool+"/"+version], true
 }
 
 // LookupAt reports whether the artifact a project path declares is there and
@@ -371,29 +363,53 @@ func ResolveUnlocked(ctx context.Context, requests []lock.Request, opts ResolveO
 	return mounts, nil
 }
 
-// resolveLive answers a KindName request no pin matched, through the same
-// catalog.SolveName an unpinned name resolves through outside a project — an
-// installed version first, the catalog's own candidates only once nothing is
-// installed. A request with min= or max= takes the newest installed release in
-// its range. found is false, with no error, for everything short of "on disk
-// right now": a catalog-only hit has nothing to mount, so it is treated the
-// same as no hit at all rather than triggering a build.
+// ResolveInstalled resolves each of names, written as a #DEP: writes it, for a caller outside any project, and builds nothing.
+//   - It returns one Mount per name, in order. A name nothing installed answers has an empty Path.
+//   - A file is made absolute when it exists, and is unanswered when it does not.
+func ResolveInstalled(ctx context.Context, names []string, distro string) ([]Mount, error) {
+	requests := make([]lock.Request, len(names))
+	for i, name := range names {
+		request, reason := lock.ParseDeclaration(name)
+		if reason != "" {
+			return nil, fmt.Errorf("%s: %s", name, reason)
+		}
+		requests[i] = request
+	}
+	mounts, err := ResolveUnlocked(ctx, requests, ResolveOptions{Distro: distro})
+	if err != nil {
+		return nil, err
+	}
+	for i, request := range requests {
+		if request.Kind == lock.KindName {
+			continue
+		}
+		mounts[i].Path = ""
+		if abs, err := filepath.Abs(names[i]); err == nil && utils.FileExists(abs) {
+			mounts[i].Path = abs
+		}
+	}
+	return mounts, nil
+}
+
+// resolveLive answers a KindName request no pin matched, by what is installed, as module.Complete completes the name.
+//   - An installed name written in full is taken as written. A range takes the newest release in it.
+//   - found is false, with no error, when nothing installed answers. It reads no recipe and builds nothing.
 func resolveLive(ctx context.Context, opts ResolveOptions, request lock.Request) (Mount, bool, error) {
 	scan, err := image.ScanOverlays(image.ScanOptions{Dirs: opts.SearchDirs})
 	if err != nil {
 		return Mount{}, false, err
 	}
-	var name, path string
-	var found bool
-	if request.Dep.Ranged() {
-		name, path, found = catalog.SolveInstalledDep(scan, opts.Distro, request.Dep)
-	} else if name, path, found, err = catalog.SolveInstalled(ctx, scan, opts.Distro, request.Dep.NameVersion()); err != nil {
+	installed := module.Pool{
+		Has: func(d module.Dep) (bool, error) {
+			return !d.Ranged() && len(scan[d.NameVersion()]) > 0, nil
+		},
+		Released: module.HaveFrom(scan).Released(),
+	}
+	m, found, err := module.Complete(request.Dep, opts.Distro, nil, installed)
+	if err != nil || !found || len(scan[m.Name]) == 0 {
 		return Mount{}, false, err
 	}
-	if !found {
-		return Mount{}, false, nil
-	}
-	return Mount{Request: request.Key, Name: name, Path: path, Live: true}, true, nil
+	return Mount{Request: request.Key, Name: m.Name, Path: scan[m.Name][0], Live: true}, true, nil
 }
 
 // literalPath is where an unpinnable declaration points. A project-relative one

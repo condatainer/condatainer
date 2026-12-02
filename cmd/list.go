@@ -13,7 +13,6 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact"
 	artifactcache "github.com/condatainer/condatainer/internal/artifact/cache"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
-	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/module"
@@ -100,7 +99,7 @@ func runList(cmd *cobra.Command, args []string) error {
 	for name := range installedMap {
 		lower := strings.ToLower(name)
 		installedLower[lower] = true
-		if alias := catalog.ShortForm(distroLower, lower); alias != lower {
+		if alias := module.ShortForm(distroLower, lower); alias != lower {
 			installedLower[alias] = true
 		}
 	}
@@ -171,7 +170,7 @@ func runList(cmd *cobra.Command, args []string) error {
 				plain[i] = name
 				styled[i] = name
 				if distro := projectDefaultDistro(); distro != "" {
-					if alias := catalog.ShortForm(distro, name); alias != name {
+					if alias := module.ShortForm(distro, name); alias != name {
 						plain[i] += "  [" + alias + "]"
 						styled[i] += "  " + ("[" + alias + "]")
 					}
@@ -307,7 +306,7 @@ func scanOverlaysByDir(dirs []string, query *SearchQuery) []DirOverlays {
 
 			// App overlay
 			if !query.Matches(normalized) {
-				alias := catalog.ShortForm(distroLower, normalized)
+				alias := module.ShortForm(distroLower, normalized)
 				if alias == normalized || !query.Matches(alias) {
 					continue
 				}
@@ -508,7 +507,7 @@ func listDoc(results []DirOverlays, distro string, keysOf func(path string) (*me
 				}
 			}
 			lower := strings.ToLower(rec.Name)
-			if alias := catalog.ShortForm(distroLower, lower); alias != lower {
+			if alias := module.ShortForm(distroLower, lower); alias != lower {
 				rec.Alias = alias
 			}
 			rec.Shadowed = seen[rec.Name]

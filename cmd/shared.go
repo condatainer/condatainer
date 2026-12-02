@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/build"
-	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/module"
@@ -618,7 +617,7 @@ func addDistroAliasChoices(distro string, installed map[string]bool, choices map
 		return
 	}
 	for name := range installed {
-		alias := catalog.ShortForm(distro, name)
+		alias := module.ShortForm(distro, name)
 		if alias == name {
 			continue
 		}

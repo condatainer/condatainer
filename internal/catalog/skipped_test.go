@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"errors"
+	"github.com/condatainer/condatainer/internal/module"
 	"os"
 	"path/filepath"
 	"strings"
@@ -125,7 +126,7 @@ func TestASkippedNameDoesNotFallToConda(t *testing.T) {
 // An installed overlay runs without its recipe, so a skipped recipe does not stop it.
 func TestAnInstalledOverlayResolvesPastASkippedRecipe(t *testing.T) {
 	cat := openSources(t, dirSource(t, map[string]string{"cytoscape-template": "#TARGET: cytoscape/{version}\n" + badDep}))
-	have := Have(func(name string) []string {
+	have := module.Have(func(name string) []string {
 		if name == "cytoscape" {
 			return []string{"3.10.2"}
 		}

@@ -1,7 +1,6 @@
 package catalog
 
 import (
-	"context"
 	"maps"
 	"os"
 	"path/filepath"
@@ -301,55 +300,6 @@ func TestSolveNameBareDistroNotFound(t *testing.T) {
 	}
 }
 
-func TestSolveInstalledFlatOverlayWithoutRecipe(t *testing.T) {
-	installed := map[string][]string{"ubuntu24/xfce4": {"/images/ubuntu24--xfce4.sqf"}}
-
-	name, path, found, err := SolveInstalled(context.Background(), installed, "ubuntu24", "xfce4")
-	if err != nil || !found || name != "ubuntu24/xfce4" || path != "/images/ubuntu24--xfce4.sqf" {
-		t.Fatalf("got %q %q %v %v", name, path, found, err)
-	}
-	if _, _, found, _ := SolveInstalled(context.Background(), installed, "ubuntu24", "nothing"); found {
-		t.Error("an uninstalled name resolved")
-	}
-}
-
-// A bare or partial name completes only to a version that starts with a digit. A data overlay ends in a label, so it is named in full.
-func TestSolveInstalledCompletesOnlyToANumberedVersion(t *testing.T) {
-	installed := map[string][]string{
-		"grch38/genome/gencode": {"/images/data.sqf"},
-		"samtools/1.24":         {"/images/samtools.sqf"},
-		"ubuntu24/r/4.6.1":      {"/images/r461.sqf"},
-		"ubuntu24/r/4.6.0":      {"/images/r460.sqf"},
-		"ubuntu24/xfce4":        {"/images/xfce4.sqf"},
-	}
-	solve := func(raw string) (string, bool) {
-		name, _, found, err := SolveInstalled(context.Background(), installed, "ubuntu24", raw)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return name, found
-	}
-
-	for raw, want := range map[string]string{
-		"samtools":              "samtools/1.24",
-		"samtools/1":            "samtools/1.24",
-		"ubuntu24/r/4.6":        "ubuntu24/r/4.6.1",
-		"r/4.6":                 "ubuntu24/r/4.6.1",
-		"r":                     "ubuntu24/r/4.6.1",
-		"xfce4":                 "ubuntu24/xfce4", // no version: found as written
-		"grch38/genome/gencode": "grch38/genome/gencode",
-	} {
-		if name, found := solve(raw); !found || name != want {
-			t.Errorf("%q = %q, found=%v, want %q", raw, name, found, want)
-		}
-	}
-	for _, raw := range []string{"grch38/genome", "grch38", "grch38/genome/gen"} {
-		if name, found := solve(raw); found {
-			t.Errorf("%q completed to %q", raw, name)
-		}
-	}
-}
-
 // A tool's version offers the newest installed in its list, else default=, else the newest listed; any other axis offers only default=.
 func TestAxisDefaults(t *testing.T) {
 	entry := &recipe.Entry{
@@ -360,7 +310,7 @@ func TestAxisDefaults(t *testing.T) {
 			"read_length":     {"101", "151", "*"},
 		},
 	}
-	have := func(installed ...string) Have {
+	have := func(installed ...string) module.Have {
 		return func(name string) []string {
 			if name == "star" {
 				return installed
@@ -370,7 +320,7 @@ func TestAxisDefaults(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name     string
-		have     Have
+		have     module.Have
 		defaults map[string]string
 		want     map[string]string
 	}{
@@ -383,30 +333,6 @@ func TestAxisDefaults(t *testing.T) {
 		entry.PHDefault = tc.defaults
 		if got := AxisDefaults(entry, tc.have); !maps.Equal(got, tc.want) {
 			t.Errorf("%s: AxisDefaults = %v, want %v", tc.name, got, tc.want)
-		}
-	}
-}
-
-// A dependency with a range takes the newest installed release in it, the distro tried for a bare tool name.
-func TestSolveInstalledDepTakesTheNewestInRange(t *testing.T) {
-	installed := map[string][]string{
-		"samtools/1.9":     {"/images/s19.sqf"},
-		"samtools/1.22":    {"/images/s122.sqf"},
-		"samtools/1.30":    {"/images/s130.sqf"},
-		"ubuntu24/r/4.5.1": {"/images/r451.sqf"},
-	}
-	for _, tc := range []struct {
-		dep  module.Dep
-		want string
-	}{
-		{module.Dep{Name: "samtools", Version: "1", Min: "1.10", Max: "1.25"}, "samtools/1.22"},
-		{module.Dep{Name: "samtools", Min: "1.25"}, "samtools/1.30"},
-		{module.Dep{Name: "r", Min: "4.5"}, "ubuntu24/r/4.5.1"},
-		{module.Dep{Name: "samtools", Min: "2"}, ""},
-	} {
-		name, _, found := SolveInstalledDep(installed, "ubuntu24", tc.dep)
-		if name != tc.want || found != (tc.want != "") {
-			t.Errorf("%s = %q, %v; want %q", tc.dep, name, found, tc.want)
 		}
 	}
 }

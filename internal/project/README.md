@@ -176,6 +176,12 @@
 - The remedy differs by kind. Freeze a writable `.img`. Copy an external `.sqf` under the project.
 - One finding is reported per dependency, decided after every script is read.
 
+## Names to mounts
+
+- This package is the one entry from names to mounts, inside a project and out: `exec`, `run`, slots, the helper and the dashboard. With a lock a name answers to its pin, then live. Without one, live.
+- Live means what is installed, completed by `module.Complete`. It reads no recipe and builds nothing.
+- The distro a bare name expands under is one answer: the standing project's root, else the configured default.
+
 ## Where a relative path points
 
 - A relative path in a declaration is read from the declaring script's folder first, then from the project root. It is never read from the working directory.

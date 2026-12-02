@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"path/filepath"
 
-	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/project/lock"
 	"github.com/condatainer/condatainer/internal/runtime/container"
@@ -106,13 +105,8 @@ func (d scriptDep) IsFile() bool { return utils.IsOverlay(d.Request) || utils.Is
 //   - The mounts are what the resolver answered, for a caller that names them.
 //   - A file is installed when it exists, relative to the current directory.
 //   - A name the resolver answers is that overlay. A bare or partial name resolves to the newest installed one.
-//   - A name it leaves unchanged is installed when the installed map holds its exact name.
-//   - A version constraint is refused.
+//   - A name it leaves unanswered is missing.
 func scriptDeps(ctx context.Context, deps []string) ([]scriptDep, []project.Mount, error) {
-	installed, err := getInstalledOverlaysMap()
-	if err != nil {
-		return nil, nil, err
-	}
 	solved, mounts, err := resolveOverlayMounts(ctx, deps, nil)
 	if err != nil {
 		return nil, nil, err
@@ -128,11 +122,7 @@ func scriptDeps(ctx context.Context, deps []string) ([]scriptDep, []project.Moun
 		case solved[i] != dep:
 			d.Path = solved[i]
 		default:
-			if path, ok := installed[module.Normalize(dep)]; ok {
-				d.Path = path
-			} else {
-				d.State = depMissingName
-			}
+			d.State = depMissingName
 		}
 		out[i] = d
 	}

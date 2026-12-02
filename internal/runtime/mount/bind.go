@@ -81,9 +81,10 @@ func (b Binding) Refusal() error {
 //   - A short name from choices= stands for its overlay.
 //   - A slot whose choices are closed takes a choice by its full name or its short name. Any other value completes against the choices, as Complete does, and one that completes to none is refused.
 //   - A slot with min= or max= refuses a file, and a value whose own version lies outside the range.
+//   - distro is what a bare name expands under here.
 //   - pinned reports whether a project pins an overlay. It is nil outside a project.
 //   - The bindings are returned in the order the slots are declared. With an *UnboundError they hold every slot that did bind.
-func Bind(decls []Decl, values []string, pinned func(overlay string) bool) ([]Binding, error) {
+func Bind(decls []Decl, values []string, distro string, pinned func(overlay string) bool) ([]Binding, error) {
 	given := map[string]string{}
 	groups := map[string]string{}
 	for _, v := range values {
@@ -134,7 +135,7 @@ func Bind(decls []Decl, values []string, pinned func(overlay string) bool) ([]Bi
 				return nil, err
 			}
 			if !d.Open && !d.Takes(overlay) {
-				choice, found := d.Complete(overlay, pinned)
+				choice, found := d.Complete(overlay, distro, pinned)
 				if !found {
 					return nil, b.Refusal()
 				}

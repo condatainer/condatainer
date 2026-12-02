@@ -536,53 +536,50 @@ func joinProblems(problems []Problem) string {
 // Resolve share it, and it never reads the filesystem.
 //
 //   - Each of PathCandidates is tried against l.Pins, in order.
-//   - A name request then matches any pin whose name and version the request admits, newest first.
+//   - A name request then completes over the pins, as module.Complete does.
 //   - So a loose declaration reuses a pin from another script instead of resolving to a new version.
 func MatchPin(l *Lock, request Request) (key string, entry PinEntry, ok bool) {
 	return MatchPinFor(l, request, "")
 }
 
 // MatchPinFor is MatchPin for a project whose distro is known.
-//   - A short name, with at most one slash, matches a pin written under the distro when nothing matches as written: `r/4.6` finds `ubuntu24/r/4.6.1`.
-//   - A name that matches as written is never matched under the distro.
+//   - A name completes over the pin keys as module.Complete completes it over what is installed: `r/4.6` finds `ubuntu24/r/4.6.1`.
+//   - A name that matches as written is never matched under the distro. A pin whose version is a label is reached only when written in full.
+//   - A path matches its own keys alone.
 func MatchPinFor(l *Lock, request Request, distro string) (key string, entry PinEntry, ok bool) {
-	if key, entry, ok = matchPin(l, request, ""); ok || distro == "" || request.Kind != KindName || strings.Count(request.Key, "/") > 1 {
-		return key, entry, ok
+	for _, candidate := range request.PathCandidates() {
+		if entry, ok := l.Pins[candidate]; ok {
+			return candidate, entry, true
+		}
 	}
-	return matchPin(l, request, distro)
-}
-
-// matchPin is the match of MatchPin. A non-empty prefix is the distro a short name is read under.
-func matchPin(l *Lock, request Request, prefix string) (key string, entry PinEntry, ok bool) {
-	if prefix == "" {
-		for _, candidate := range request.PathCandidates() {
-			if entry, ok := l.Pins[candidate]; ok {
-				return candidate, entry, true
+	if request.Kind != KindName || request.Dep.Name == "" {
+		return "", PinEntry{}, false
+	}
+	// keys maps each pinned name/version to its pin key, which is the name/version itself when both exist.
+	keys := map[string]string{}
+	for key := range l.Pins {
+		if dep, err := module.ParseDep(key); err == nil && dep.Version != "" {
+			if name := dep.NameVersion(); keys[name] == "" || key == name {
+				keys[name] = key
 			}
 		}
-	} else {
-		if entry, ok := l.Pins[prefix+"/"+request.Key]; ok {
-			return prefix + "/" + request.Key, entry, true
-		}
-		request.Dep.Name = prefix + "/" + request.Dep.Name
 	}
-	if request.Kind != KindName {
+	pins := module.Pool{
+		Has: func(d module.Dep) (bool, error) {
+			_, ok := l.Pins[d.String()]
+			return ok, nil
+		},
+		Released: module.HaveFrom(keys).Released(),
+	}
+	m, found, err := module.Complete(request.Dep, distro, nil, pins)
+	if err != nil || !found {
 		return "", PinEntry{}, false
 	}
-	bestKey, bestEntry, bestVersion := "", PinEntry{}, ""
-	for key, entry := range l.Pins {
-		dep, err := module.ParseDep(key)
-		if err != nil || dep.Name != request.Dep.Name || !request.Dep.Satisfies(dep.Version) {
-			continue
-		}
-		if bestKey == "" || utils.CompareVersions(dep.Version, bestVersion) > 0 {
-			bestKey, bestEntry, bestVersion = key, entry, dep.Version
-		}
+	if key = keys[m.Name]; m.Exact {
+		key = m.Name + strings.TrimPrefix(request.Dep.String(), request.Dep.NameVersion())
 	}
-	if bestKey == "" {
-		return "", PinEntry{}, false
-	}
-	return bestKey, bestEntry, true
+	entry, ok = l.Pins[key]
+	return key, entry, ok
 }
 
 // StalePins lists the pins no script declares any more, sorted.

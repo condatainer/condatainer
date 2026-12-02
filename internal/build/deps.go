@@ -3,6 +3,7 @@ package build
 import (
 	"fmt"
 
+	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/runtime/container"
 )
@@ -18,7 +19,7 @@ func dependencyOverlays(dependencies []string) ([]string, error) {
 	for i, dep := range dependencies {
 		releases[i] = installedRelease(dep)
 	}
-	depPaths, err := container.ResolveOverlayPaths(releases)
+	depPaths, err := releasePaths(releases)
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve dependency paths: %w", err)
 	}
@@ -28,6 +29,28 @@ func dependencyOverlays(dependencies []string) ([]string, error) {
 		overlays[i] = depPath + ":ro"
 	}
 	return overlays, nil
+}
+
+// releasePaths finds the installed overlay of each exact release, the nearest copy. A path is taken as a path.
+func releasePaths(releases []string) ([]string, error) {
+	scan, err := image.ScanOverlays(image.ScanOptions{})
+	if err != nil {
+		return nil, err
+	}
+	installed := image.FirstPaths(scan)
+	paths := make([]string, len(releases))
+	for i, release := range releases {
+		if path, ok := installed[module.Normalize(release)]; ok && !module.IsPathDep(release) {
+			paths[i] = path
+			continue
+		}
+		resolved, err := container.ResolveOverlayPaths([]string{release})
+		if err != nil {
+			return nil, err
+		}
+		paths[i] = resolved[0]
+	}
+	return paths, nil
 }
 
 // installedRelease names the overlay a #DEP: mounts: the newest installed release in its range, which is the one the plan built or chosen, else the dependency as written.

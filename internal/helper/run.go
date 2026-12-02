@@ -20,10 +20,8 @@ import (
 	"time"
 
 	"github.com/condatainer/condatainer/internal/build"
-	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/helper/helperscript"
-	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/image/ext3"
 	"github.com/condatainer/condatainer/internal/logging"
 	"github.com/condatainer/condatainer/internal/module"
@@ -231,24 +229,6 @@ func checkOverlayIntegrity(ctx context.Context, imgPath string) error {
 	return ext3.CheckIntegrity(ctx, imgPath, false)
 }
 
-// SolveInstalled resolves one #DEP: declaration against what is installed, and builds nothing.
-//   - A file is used as written when it exists.
-//   - A ranged declaration takes the newest installed release in its range. Any other takes what `exec -o` would.
-//   - found is false when nothing installed answers it.
-func SolveInstalled(ctx context.Context, installed map[string][]string, distro, decl string) (name, path string, found bool, err error) {
-	if module.IsPathDep(decl) {
-		if abs, err := filepath.Abs(decl); err == nil && utils.FileExists(abs) {
-			return decl, abs, true, nil
-		}
-		return "", "", false, nil
-	}
-	if dep, err := module.ParseDep(decl); err == nil && dep.Ranged() {
-		name, path, found = catalog.SolveInstalledDep(installed, distro, dep)
-		return name, path, found, nil
-	}
-	return catalog.SolveInstalled(ctx, installed, distro, decl)
-}
-
 // buildName is the module `condatainer create` builds for a missing #DEP: declaration.
 //   - A ranged declaration builds the newest release a recipe source or conda offers in its range.
 //   - Any other is built as declared, as `create` resolves a name.
@@ -262,23 +242,18 @@ func buildName(ctx context.Context, decl string) (string, error) {
 
 // installedOverlays resolves each #DEP: declaration against what is installed and builds nothing.
 //   - It returns one path per declaration, in order. One that nothing installed answers has an empty path.
+//   - A name that resolved to another is noted.
 func installedOverlays(ctx context.Context, decls []string, distro string) ([]string, error) {
-	installed, err := image.ScanOverlays(image.ScanOptions{})
+	mounts, err := project.ResolveInstalled(ctx, decls, distro)
 	if err != nil {
 		return nil, err
 	}
 	logger := logging.FromContext(ctx)
 	paths := make([]string, len(decls))
-	for i, decl := range decls {
-		name, path, ok, err := SolveInstalled(ctx, installed, distro, decl)
-		if err != nil {
-			return nil, err
-		}
-		if ok {
-			paths[i] = path
-			if name != decl && name != module.Normalize(decl) {
-				logger.Info(fmt.Sprintf("%s -> %s", decl, name), "kind", "note")
-			}
+	for i, mount := range mounts {
+		paths[i] = mount.Path
+		if mount.Name != "" && mount.Name != decls[i] && mount.Name != module.Normalize(decls[i]) {
+			logger.Info(fmt.Sprintf("%s -> %s", decls[i], mount.Name), "kind", "note")
 		}
 	}
 	return paths, nil
@@ -291,25 +266,15 @@ func installedOverlays(ctx context.Context, decls []string, distro string) ([]st
 //   - distro is what a bare name expands under. No prompt is shown.
 func checkAndInstallNamedOverlays(ctx context.Context, decls []string, distro string) ([]string, error) {
 	logger := logging.FromContext(ctx)
-	installed, err := image.ScanOverlays(image.ScanOptions{})
+	paths, err := installedOverlays(ctx, decls, distro)
 	if err != nil {
 		return nil, err
 	}
-	paths := make([]string, len(decls))
 	var missing []int
-	for i, decl := range decls {
-		name, path, ok, err := SolveInstalled(ctx, installed, distro, decl)
-		if err != nil {
-			return nil, err
-		}
-		if !ok {
+	for i, path := range paths {
+		if path == "" {
 			missing = append(missing, i)
-			continue
 		}
-		if name != decl && name != module.Normalize(decl) {
-			logger.Info(fmt.Sprintf("%s -> %s", decl, name), "kind", "note")
-		}
-		paths[i] = path
 	}
 	if len(missing) == 0 {
 		return paths, nil
@@ -338,20 +303,17 @@ func checkAndInstallNamedOverlays(ctx context.Context, decls []string, distro st
 		return nil, fmt.Errorf("condatainer create %s failed: %w", strings.Join(names, " "), err)
 	}
 	container.InvalidateInstalledOverlaysCache()
-	if installed, err = image.ScanOverlays(image.ScanOptions{}); err != nil {
+	built, err := project.ResolveInstalled(ctx, names, distro)
+	if err != nil {
 		return nil, err
 	}
 	var stillMissing []string
 	for n, i := range missing {
-		_, path, ok, err := SolveInstalled(ctx, installed, distro, names[n])
-		if err != nil {
-			return nil, err
-		}
-		if !ok {
+		if built[n].Path == "" {
 			stillMissing = append(stillMissing, names[n])
 			continue
 		}
-		paths[i] = path
+		paths[i] = built[n].Path
 	}
 	if len(stillMissing) > 0 {
 		return nil, fmt.Errorf("overlay(s) not found after build: %s", strings.Join(stillMissing, ", "))

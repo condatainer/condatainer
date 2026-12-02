@@ -73,7 +73,7 @@ func (s *srv) handleAvail(w http.ResponseWriter, r *http.Request) {
 			seen[name] = true
 			_, isInstalled := installed[name]
 			alias := ""
-			if a := catalog.ShortForm(distro, name); a != name {
+			if a := module.ShortForm(distro, name); a != name {
 				alias = a
 			}
 			var phNames []string

@@ -10,8 +10,6 @@ import (
 
 	"github.com/condatainer/condatainer/internal/artifact/capsule"
 	"github.com/condatainer/condatainer/internal/config"
-	"github.com/condatainer/condatainer/internal/helper"
-	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/project/lock"
 	"github.com/condatainer/condatainer/internal/project/orchestrate"
@@ -105,12 +103,12 @@ func resolveRequired(r *http.Request, standing *project.Standing, distro, name s
 		out.Ident = shortIdentity(mounts[0].Identity)
 		return out
 	}
-	installed, err := image.ScanOverlays(image.ScanOptions{})
-	if err != nil {
+	mounts, err := project.ResolveInstalled(r.Context(), []string{name}, distro)
+	if err != nil || len(mounts) != 1 || mounts[0].Path == "" {
 		return out
 	}
-	if resolved, _, found, err := helper.SolveInstalled(r.Context(), installed, distro, name); err == nil && found {
-		out.Resolved = resolved
+	if out.Resolved = mounts[0].Name; out.Resolved == "" {
+		out.Resolved = name // a file is named as written
 	}
 	return out
 }

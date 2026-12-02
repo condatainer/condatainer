@@ -27,11 +27,11 @@ func ResolveSlots(ctx context.Context, cwd string, decls []mount.Decl, values []
 	if len(decls) == 0 && len(values) == 0 {
 		return nil, nil
 	}
-	pinned, err := projectPins(cwd, noProject)
+	distro, pinned, err := slotContext(cwd, noProject)
 	if err != nil {
 		return nil, err
 	}
-	bindings, err := mount.Bind(decls, values, pinned)
+	bindings, err := mount.Bind(decls, values, distro, pinned)
 	if err != nil {
 		return nil, err
 	}
@@ -99,19 +99,22 @@ func ResolveSlots(ctx context.Context, cwd string, decls []mount.Decl, values []
 	return mounts, nil
 }
 
-// projectPins reports whether the project standing at cwd pins an overlay, or is nil outside a project or with noProject.
-func projectPins(cwd string, noProject bool) (func(string) bool, error) {
-	if noProject {
-		return nil, nil
+// slotContext is what a slot value completes under at cwd: the distro, and whether the standing project pins an overlay.
+//   - pinned is nil outside a project or with noProject, and the distro is then the configured one.
+func slotContext(cwd string, noProject bool) (distro string, pinned func(string) bool, err error) {
+	var standing *project.Standing
+	if !noProject {
+		if standing, err = project.StandingAt(cwd); err != nil {
+			return "", nil, err
+		}
 	}
-	standing, err := project.StandingAt(cwd)
-	if err != nil || standing == nil {
-		return nil, err
+	if standing != nil {
+		pinned = func(overlay string) bool {
+			_, ok := standing.Lock.Pins[overlay]
+			return ok
+		}
 	}
-	return func(overlay string) bool {
-		_, ok := standing.Lock.Pins[overlay]
-		return ok
-	}, nil
+	return standing.DefaultDistro(), pinned, nil
 }
 
 // noteUnpinnedSlots says which slot overlays no pin of the standing project answers. They mount from what is installed and are not recorded.

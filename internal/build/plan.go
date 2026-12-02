@@ -70,7 +70,7 @@ type depPlan struct {
 // resolveDeps walks the dependency graph of roots and returns it in build order.
 //   - It runs over Entry, so a whole tree is computed from the index without fetching a recipe.
 //   - A node no source provides carries a nil Entry rather than failing the walk — that is the normal path for a conda package.
-func resolveDeps(ctx context.Context, cat catalog.Catalog, roots []string, have catalog.Have) (*depPlan, error) {
+func resolveDeps(ctx context.Context, cat catalog.Catalog, roots []string, have module.Have) (*depPlan, error) {
 	r := newResolver(cat, have)
 	for _, root := range roots {
 		dep, err := module.ParseDep(root)
@@ -91,13 +91,13 @@ func resolveDeps(ctx context.Context, cat catalog.Catalog, roots []string, have 
 	return plan, nil
 }
 
-func newResolver(cat catalog.Catalog, have catalog.Have) *resolver {
+func newResolver(cat catalog.Catalog, have module.Have) *resolver {
 	return &resolver{cat: cat, have: have, placed: map[string]string{}, onStack: map[string]bool{}, resolved: map[string]string{}}
 }
 
 type resolver struct {
 	cat      catalog.Catalog
-	have     catalog.Have
+	have     module.Have
 	placed   map[string]string // the node each name/version as written resolved to
 	onStack  map[string]bool
 	order    []depNode
@@ -245,12 +245,7 @@ func (r *resolver) newestConda(dep module.Dep) (string, error) {
 	if dep.Version != "" && slices.Contains(versions, dep.Version) && dep.Satisfies(dep.Version) {
 		return dep.Version, nil
 	}
-	best := ""
-	for _, v := range versions {
-		if dep.Satisfies(v) && (best == "" || utils.CompareVersions(v, best) > 0) {
-			best = v
-		}
-	}
+	best := module.ListOf(versions).Newest(dep)
 	if best == "" {
 		return "", fmt.Errorf("%w: #DEP: %s; conda lists %s", ErrNoRelease, dep, listedRange(versions))
 	}
@@ -271,14 +266,5 @@ func listedRange(versions []string) string {
 
 // newestAvailable returns the newest version the catalog offers in range.
 func (r *resolver) newestAvailable(ctx context.Context, dep module.Dep) string {
-	versions, err := r.cat.Versions(ctx, dep.Name)
-	if err != nil {
-		return ""
-	}
-	for _, v := range versions {
-		if dep.Satisfies(v) {
-			return v
-		}
-	}
-	return ""
+	return r.cat.Offered(ctx).Newest(dep)
 }

@@ -146,10 +146,7 @@ func (p problems) join(path string, mountsOnly bool) error {
 			errs = append(errs, q.err)
 		}
 	}
-	if err := errors.Join(errs...); err != nil {
-		return fmt.Errorf("%s: %w", path, err)
-	}
-	return nil
+	return notation.InFile(path, errs...)
 }
 
 // declared lists the slot and group names a condition may use.

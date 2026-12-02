@@ -13,6 +13,7 @@ import (
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/helper/helperscript"
 	"github.com/condatainer/condatainer/internal/logging"
+	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/runtime/mount"
 	"github.com/condatainer/condatainer/internal/scheduler"
@@ -93,6 +94,10 @@ func PlanRun(ctx context.Context, opts RunOptions) (*RunPlan, error) {
 	logger := logging.FromContext(ctx)
 
 	h, err := helperscript.Read(opts.ScriptPath)
+	var bad *notation.FileError
+	if errors.As(err, &bad) {
+		return nil, bad // it names the script itself
+	}
 	if err != nil {
 		return nil, fmt.Errorf("helper %s: %w", opts.ScriptName, err)
 	}

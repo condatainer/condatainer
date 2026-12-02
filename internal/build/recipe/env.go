@@ -1,6 +1,7 @@
 package recipe
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/notation"
@@ -57,7 +58,7 @@ func readEnv(line envLine, lines map[string]int) (EnvVar, error) {
 	}
 	switch {
 	case !utils.IsVariableName(line.Name):
-		return fail("%q is not a variable name: letters, digits and underscores, not starting with a digit", line.Name)
+		return fail("%w", utils.Accepting(fmt.Errorf("%q is not a variable name", line.Name), ": letters, digits and underscores, not starting with a digit"))
 	case line.Value == "":
 		return fail("value= is required")
 	}

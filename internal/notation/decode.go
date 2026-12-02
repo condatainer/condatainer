@@ -179,15 +179,15 @@ func (p *plan) declaration(a Annotation, s reflect.Value) error {
 	seen := map[string]bool{}
 	for _, w := range words[first:] {
 		if !isOption(w) {
-			return fail("", fmt.Errorf("%w: %q follows an option, so it must be name=value too", ErrSyntax, w))
+			return fail("", utils.Refuse(ErrSyntax, "%q follows an option, so it must be name=value too", w))
 		}
 		name, text, _ := strings.Cut(w, "=")
 		if seen[name] {
-			return fail(name, fmt.Errorf("%w: %s= is written twice", ErrOption, name))
+			return fail(name, utils.Refuse(ErrOption, "%s= is written twice", name))
 		}
 		seen[name] = true
 		if text == "" {
-			return fail(name, fmt.Errorf("%w: %s= has no value", ErrOption, name))
+			return fail(name, utils.Refuse(ErrOption, "%s= has no value", name))
 		}
 		if err := p.setOption(s, name, text); err != nil {
 			return fail(name, err)
@@ -232,10 +232,10 @@ func (p *plan) unknown(name string) error {
 		valid = append(valid, prefix+".NAME=")
 	}
 	if len(valid) == 0 {
-		return fmt.Errorf("%w: unknown option %s=; this header takes no options", ErrOption, name)
+		return utils.Accepting(utils.Refuse(ErrOption, "unknown option %s=", name), "; this header takes no options")
 	}
 	slices.Sort(valid)
-	return fmt.Errorf("%w: unknown option %s=; valid options are %s", ErrOption, name, strings.Join(valid, ", "))
+	return utils.Accepting(utils.Refuse(ErrOption, "unknown option %s=", name), "; valid options are "+strings.Join(valid, ", "))
 }
 
 // setText decodes text into v, which is addressable.
@@ -261,18 +261,18 @@ func setText(v reflect.Value, text string) error {
 		case "false":
 			v.SetBool(false)
 		default:
-			return fmt.Errorf("%w: %q is not true or false", ErrValue, text)
+			return utils.Refuse(ErrValue, "%q is not true or false", text)
 		}
 	case reflect.Int:
 		n, err := strconv.Atoi(text)
 		if err != nil {
-			return fmt.Errorf("%w: %q is not a whole number", ErrValue, text)
+			return utils.Refuse(ErrValue, "%q is not a whole number", text)
 		}
 		v.SetInt(int64(n))
 	case reflect.Slice:
 		entries := strings.Split(text, ",")
 		if slices.Contains(entries, "") {
-			return fmt.Errorf("%w: %q has an empty entry", ErrValue, text)
+			return utils.Refuse(ErrValue, "%q has an empty entry", text)
 		}
 		out := reflect.MakeSlice(v.Type(), len(entries), len(entries))
 		for i, e := range entries {

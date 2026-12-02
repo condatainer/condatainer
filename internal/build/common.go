@@ -152,6 +152,11 @@ func (b *BuildObject) publishToStore(preparedPath, targetPath string) (string, e
 		return "", fmt.Errorf("cannot file %s by identity: %w", filepath.Base(targetPath), err)
 	}
 
+	if reason := artifact.Unusable(); reason != "" {
+		os.Remove(preparedPath) //nolint:errcheck
+		return "", fmt.Errorf("cannot file %s by identity:\n%s", filepath.Base(targetPath), reason)
+	}
+
 	tx, err := store.Begin(artifact.Name, artifact.IdentityRef(), store.BeginOptions{
 		ImagesDir: filepath.Dir(targetPath),
 		Equiv:     artifact.EquivRef(),

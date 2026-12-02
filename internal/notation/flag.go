@@ -1,6 +1,6 @@
 package notation
 
-import "fmt"
+import "github.com/condatainer/condatainer/internal/utils"
 
 // Flag is a header that is on when its line is present: written bare, or with the value true.
 //   - Any other value is refused, so `false` cannot read as on.
@@ -12,5 +12,5 @@ func (f *Flag) UnmarshalText(b []byte) error {
 		*f = true
 		return nil
 	}
-	return fmt.Errorf("%w: %q; a flag is written bare, or as true", ErrValue, b)
+	return utils.Accepting(utils.Refuse(ErrValue, "%q is not a flag value", b), "; a flag is written bare, or as true")
 }

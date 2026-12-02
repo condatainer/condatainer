@@ -50,11 +50,13 @@ func readFileLines(path string) ([]string, error) {
 //   - A directive after the first command is ignored and warned about, as the scheduler ignores it.
 func headerLines(path string, lines []string, extract func([]string) []string) []string {
 	end := utils.HeaderEnd(lines)
+	var ignored []utils.IgnoredLine
 	for i := end; i < len(lines); i++ {
 		if len(extract([]string{lines[i]})) > 0 {
-			utils.WarnIgnoredLine(path, i+1, "a scheduler directive")
+			ignored = append(ignored, utils.AfterHeader(i+1, "a scheduler directive"))
 		}
 	}
+	utils.WarnIgnoredLines(path, ignored)
 	return lines[:end]
 }
 

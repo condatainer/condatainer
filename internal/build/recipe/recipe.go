@@ -5,7 +5,6 @@ package recipe
 
 import (
 	"errors"
-	"fmt"
 	"io"
 	"strings"
 
@@ -95,18 +94,16 @@ func Parse(path string, r io.Reader) (*Recipe, error) {
 
 	var h buildHeader
 	notation.WarnStray(path, notation.Stray(text, buildKeys...))
-	if err := notation.DecodeHeader(text, &h, passedRecipeKeys...); err != nil {
-		return nil, fmt.Errorf("%w: %s: %w", ErrInvalid, path, err)
-	}
-	if err := rec.readHeader(h); err != nil {
-		return nil, fmt.Errorf("%w: %s: %w", ErrInvalid, path, err)
-	}
+	problems := []error{notation.DecodeHeader(text, &h, passedRecipeKeys...), rec.readHeader(h)}
+	// A check across lines is left out when a line it reads did not, so one mistake is not reported twice.
+	failed := failedKeys(problems)
 
-	if rec.Arch, err = deriveArch(rec.Sources); err != nil {
-		return nil, fmt.Errorf("%w: %s: %w", ErrInvalid, path, err)
-	}
-	if err := rec.phArch(); err != nil {
-		return nil, fmt.Errorf("%w: %s: %w", ErrInvalid, path, err)
+	if !failed["#SOURCE"] {
+		rec.Arch, err = deriveArch(rec.Sources)
+		problems = append(problems, err)
+		if err == nil && !failed["#PH"] {
+			problems = append(problems, rec.phArch())
+		}
 	}
 	rec.IsTemplate = isTemplateTarget(rec.TargetTemplate)
 	for _, env := range rec.Env {
@@ -116,10 +113,23 @@ func Parse(path string, r io.Reader) (*Recipe, error) {
 	if rec.Type != DeriveType(rec.Name, rec.TargetTemplate, isDef, "") {
 		rec.TypeOverride = rec.Type
 	}
-	if problems := rec.problems(isDef); len(problems) > 0 {
-		return nil, fmt.Errorf("%w: %s: %s", ErrInvalid, path, strings.Join(problems, "; "))
+	problems = append(problems, rec.problems(isDef, !failed["#PH"] && !failed["#TARGET"])...)
+	if bad, ok := notation.InFile(path, problems...).(*notation.FileError); ok {
+		bad.Kind = ErrInvalid
+		return nil, bad
 	}
 	return rec, nil
+}
+
+// failedKeys is the keys the problems name.
+func failedKeys(problems []error) map[string]bool {
+	out := map[string]bool{}
+	if bad, ok := notation.InFile("", problems...).(*notation.FileError); ok {
+		for _, p := range bad.Problems {
+			out[p.Key] = true
+		}
+	}
+	return out
 }
 
 // buildHeader is every header a build recipe reads, one field for each key.

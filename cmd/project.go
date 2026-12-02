@@ -209,7 +209,7 @@ func projectProblems(l *lock.Lock, scanned *lock.ScanResult, problems []lock.Pro
 		out = append(out, reason)
 	}
 	for _, finding := range scanned.Findings {
-		out = append(out, fmt.Sprintf("%s:%d: %s", finding.Script, finding.Line, finding.Reason))
+		out = append(out, findingLine(finding))
 	}
 	for _, request := range requestsNeedingPin(l, scanned) {
 		out = append(out, fmt.Sprintf("%s is declared but not pinned (%s)",
@@ -219,6 +219,44 @@ func projectProblems(l *lock.Lock, scanned *lock.ScanResult, problems []lock.Pro
 		out = append(out, stalePinProblem(key))
 	}
 	return out
+}
+
+// findingLine is a finding as "script:line: reason", without the line for a problem of the whole script.
+func findingLine(f lock.Finding) string {
+	if f.Line == 0 {
+		return f.Script + ": " + f.Reason
+	}
+	return fmt.Sprintf("%s:%d: %s", f.Script, f.Line, f.Reason)
+}
+
+// splitFindings separates the headers a reader refused from the other findings.
+func splitFindings(found []lock.Finding) (headers, others []lock.Finding) {
+	for _, f := range found {
+		if f.Header {
+			headers = append(headers, f)
+		} else {
+			others = append(others, f)
+		}
+	}
+	return headers, others
+}
+
+// printHeaderErrors prints the refused headers together, under one headline.
+func printHeaderErrors(print func(string, ...any), headers []lock.Finding) {
+	if len(headers) == 0 {
+		return
+	}
+	var lines []string
+	scripts := map[string]bool{}
+	for _, f := range headers {
+		lines = append(lines, findingLine(f))
+		scripts[f.Script] = true
+	}
+	noun := "scripts"
+	if len(scripts) == 1 {
+		noun = "script"
+	}
+	print("Header errors in %d %s:\n%s", len(scripts), noun, strings.Join(lines, "\n"))
 }
 
 // stalePinProblem is the line for a pin no script declares any more.

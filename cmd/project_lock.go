@@ -138,8 +138,10 @@ func reportLockState(cmd *cobra.Command, result *orchestrate.LockResult, jsonOut
 				strings.Join(scriptsOf[entry.Request], ", "), shadowed, pinnedPath, shadowed, pinnedPath)
 		}
 	}
-	for _, finding := range scanned.Findings {
-		utils.PrintWarning("%s:%d: %s", finding.Script, finding.Line, finding.Reason)
+	headers, others := splitFindings(scanned.Findings)
+	printHeaderErrors(utils.PrintWarning, headers)
+	for _, finding := range others {
+		utils.PrintWarning("%s", findingLine(finding))
 	}
 	for _, reason := range result.NotBuiltHere {
 		utils.PrintWarning("%s", reason)

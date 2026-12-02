@@ -3,7 +3,6 @@
 package notation
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 
@@ -53,9 +52,11 @@ func Stray(text []byte, keys ...string) []Annotation {
 
 // WarnStray warns once for each annotation in stray, naming the file and the line.
 func WarnStray(path string, stray []Annotation) {
-	for _, a := range stray {
-		utils.WarnIgnoredLine(path, a.Line, a.Key+":")
+	lines := make([]utils.IgnoredLine, len(stray))
+	for i, a := range stray {
+		lines[i] = utils.AfterHeader(a.Line, a.Key+":")
 	}
+	utils.WarnIgnoredLines(path, lines)
 }
 
 func scanLines(lines []string, from, to int) []Annotation {
@@ -88,14 +89,14 @@ func trimLine(s string) string {
 // continuation returns line j without its leading `#` and blanks, when it may continue a header in a block that ends at line to.
 func continuation(lines []string, j, to int) (string, error) {
 	if j >= len(lines) || j == len(lines)-1 && lines[j] == "" {
-		return "", fmt.Errorf("%w: the line ends in a backslash, but nothing follows it", ErrContinuation)
+		return "", utils.Refuse(ErrContinuation, "the line ends in a backslash, but nothing follows it")
 	}
 	line := trimLine(lines[j])
 	if j >= to || !strings.HasPrefix(line, "#") {
-		return "", fmt.Errorf("%w: the line ends in a backslash, but line %d is not a comment line", ErrContinuation, j+1)
+		return "", utils.Refuse(ErrContinuation, "the line ends in a backslash, but line %d is not a comment line", j+1)
 	}
 	if _, _, header := cutKey(line); header {
-		return "", fmt.Errorf("%w: the line ends in a backslash, but line %d is a header of its own", ErrContinuation, j+1)
+		return "", utils.Refuse(ErrContinuation, "the line ends in a backslash, but line %d is a header of its own", j+1)
 	}
 	return strings.TrimLeft(line[1:], " \t"), nil
 }
@@ -166,10 +167,10 @@ func splitWords(s string) ([]string, error) {
 		case opensSpan(s, i, wordStart):
 			end := spanEnd(s, i)
 			if end < 0 {
-				return nil, fmt.Errorf("%w: a quote after %q never closes", ErrSyntax, s[wordStart:i])
+				return nil, utils.Refuse(ErrSyntax, "a quote after %q never closes", s[wordStart:i])
 			}
 			if end+1 < len(s) && s[end+1] != ' ' && s[end+1] != '\t' {
-				return nil, fmt.Errorf("%w: text follows the closing quote of %q", ErrSyntax, s[wordStart:end+1])
+				return nil, utils.Refuse(ErrSyntax, "text follows the closing quote of %q", s[wordStart:end+1])
 			}
 			word.WriteString(strings.ReplaceAll(s[i+1:end], "''", "'"))
 			i = end

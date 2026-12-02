@@ -20,6 +20,7 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/build/recipe"
 	"github.com/condatainer/condatainer/internal/logging"
+	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/condatainer/condatainer/internal/utils/units"
 )
@@ -54,6 +55,9 @@ func (b *BuildObject) declaredSources() ([]recipe.Source, error) {
 		return nil, nil
 	}
 	rec, err := recipe.Parse(meta.RecipeFileName, bytes.NewReader(file.Data))
+	if bad, ok := notation.Embedded(err, "embedded recipe"); ok {
+		return nil, fmt.Errorf("cannot read the recipe's sources:\n%s", bad.Lines())
+	}
 	if err != nil {
 		return nil, fmt.Errorf("cannot read the recipe's sources: %w", err)
 	}

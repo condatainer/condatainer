@@ -172,7 +172,7 @@ func neededOverlays(ctx context.Context, scripts []string) ([]scriptDep, error) 
 	seenDep, seenSlot := map[string]bool{}, map[string]bool{}
 	headers := make([]runscript.Header, len(scripts))
 	for i, script := range scripts {
-		header, err := runscript.ReadMounts(script)
+		header, err := runscript.ReadMounts(displayPath(script))
 		if err != nil {
 			return nil, err
 		}
@@ -416,7 +416,7 @@ func scriptNeedsOf(scripts []string) ([]scriptNeeds, error) {
 	for _, script := range scripts {
 		entry := scriptNeeds{Script: script}
 		seen := map[string]bool{}
-		header, err := runscript.ReadMounts(script)
+		header, err := runscript.ReadMounts(displayPath(script))
 		if err != nil {
 			return nil, err
 		}

@@ -51,7 +51,7 @@ func readSource(line sourceLine) (Source, error) {
 	}
 	switch {
 	case !utils.IsName(line.Name):
-		return fail("%q is not a source name: letters, digits and underscores, starting with a letter", line.Name)
+		return fail("%w", utils.Accepting(fmt.Errorf("%q is not a source name", line.Name), ": letters, digits and underscores, starting with a letter"))
 	case len(line.Arch) == 0:
 		return fail("arch= is required: noarch, or amd64 and arm64")
 	case line.URL != "" && line.Prompt != "":
@@ -84,7 +84,7 @@ func deriveArch(sources []Source) ([]Arch, error) {
 	for _, src := range sources {
 		for _, other := range byName[src.Name] {
 			if slices.Contains(src.Arch, ArchNoarch) || slices.Contains(other.Arch, ArchNoarch) || slices.ContainsFunc(src.Arch, func(a Arch) bool { return slices.Contains(other.Arch, a) }) {
-				return nil, fmt.Errorf("#SOURCE: %s on lines %d and %d is for one architecture twice", src.Name, other.Line, src.Line)
+				return nil, notation.ErrorAt("#SOURCE", src.Line, "%s is for one architecture twice, here and on line %d", src.Name, other.Line)
 			}
 		}
 		if _, seen := byName[src.Name]; !seen {
@@ -105,7 +105,7 @@ func deriveArch(sources []Source) ([]Arch, error) {
 		}
 	}
 	if len(out) == 0 {
-		return nil, errors.New("#SOURCE: no architecture has a line for every source name")
+		return nil, notation.ErrorAt("#SOURCE", 0, "no architecture has a line for every source name")
 	}
 	return out, nil
 }

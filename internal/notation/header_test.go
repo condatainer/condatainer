@@ -47,7 +47,7 @@ func TestDecodeHeaderRefusesWhatItDoesNotRead(t *testing.T) {
 	var f headerFile
 	text := "#DEPS: a/1\n#DESC: one\n#DESC: two\n#NCPU: 4\n#DEP: a/1 bogus=1\n"
 	err := DecodeHeader([]byte(text), &f, "#NCPU")
-	for _, want := range []string{"#DEPS on line 1: invalid header: it is not read here", "#DESC on line 3: invalid header: it is written on line 2 too", "#DEP on line 5: invalid option"} {
+	for _, want := range []string{"line 1: #DEPS: it is not read here", "line 3: #DESC: it is written on line 2 too", "line 5: #DEP: unknown option bogus="} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("err = %v, want it to contain %q", err, want)
 		}

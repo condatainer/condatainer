@@ -28,6 +28,11 @@ Reads the `#KEY: value options ## comment` header lines of recipes, run scripts 
   - `sort=up` or `sort=down` declares the order a value list keeps. Reading never checks it, since order changes nothing that is built or resolved, and lint does.
 - Scanning never fails. A broken line continuation is reported by the reader that reads that header.
 - An error names the key and the line, and the message can be had without them, for a caller that reports the position its own way.
+- The problems of a file print as one headline and a `file:line: #KEY: problem` line each, sorted by line.
+  - Each line stands alone, and an editor opens it.
+  - Only the headline carries the program's marker.
+- The category of a problem is matched with `errors.Is` and never printed, since it says nothing the problem does not.
+- A file nobody can edit, such as a recipe inside an image, leaves out what is accepted instead.
 
 ## Examples
 

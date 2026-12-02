@@ -4,11 +4,9 @@
 package helperscript
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"slices"
-	"sync"
 
 	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/runtime/mount"
@@ -48,9 +46,6 @@ var keys = notation.Keys(header{})
 // passed are the headers a helper carries for another reader, which Parse passes over silently.
 //   - cnt's updater reads #AUTOUPDATE:, and nothing in this client does.
 var passed = []string{"#AUTOUPDATE"}
-
-// warned holds the script lines already warned about, so a script read many times warns once per line.
-var warned sync.Map
 
 // Read reads the header of the helper script at path.
 func Read(path string) (Header, error) {
@@ -102,24 +97,21 @@ func Parse(path string, text []byte) (Header, error) {
 	out.Packages, err = readPackages(h.Packages)
 	add(err)
 
-	if err := errors.Join(problems...); err != nil {
-		return out, fmt.Errorf("%s: %w", path, err)
-	}
-	return out, nil
+	return out, notation.InFile(path, problems...)
 }
 
 // unknown warns about each header a helper does not read, and returns their keys.
 func unknown(path string, text []byte) []string {
 	var out []string
+	var ignored []utils.IgnoredLine
 	for _, a := range notation.Scan(text) {
 		if slices.Contains(keys, a.Key) || slices.Contains(passed, a.Key) {
 			continue
 		}
 		out = append(out, a.Key)
-		if _, seen := warned.LoadOrStore(fmt.Sprintf("%s:%d", path, a.Line), true); !seen {
-			utils.PrintWarning("%s line %d: %s: is not a helper header and is ignored", path, a.Line, a.Key)
-		}
+		ignored = append(ignored, utils.IgnoredLine{Line: a.Line, Text: a.Key + ": is not a helper header"})
 	}
+	utils.WarnIgnoredLines(path, ignored)
 	return out
 }
 

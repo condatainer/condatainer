@@ -27,7 +27,7 @@ func TestScriptDescription(t *testing.T) {
 func TestPlanRunRefusesAnUnparsableHeader(t *testing.T) {
 	path := writeHelper(t, "#MEM: lots\n")
 	_, err := PlanRun(t.Context(), RunOptions{ScriptPath: path, ScriptName: "demo"})
-	if err == nil || !strings.Contains(err.Error(), "helper demo") || !strings.Contains(err.Error(), "#MEM on line 1") {
+	if err == nil || !strings.HasPrefix(err.Error(), "Cannot parse "+path+":\n") || !strings.Contains(err.Error(), "demo:1: #MEM: ") {
 		t.Fatalf("error = %v, want the helper and the bad line named", err)
 	}
 }

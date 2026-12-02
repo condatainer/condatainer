@@ -321,8 +321,12 @@ func verifyPayload(path string, annotations map[string]string) (compare.Artifact
 // under. An absent claim is not checked — only a wrong one is a failure.
 func checkRegeneratedKeys(got compare.Artifact, identity, equiv meta.KeyRef, claimant string) error {
 	if got.Identity == "" {
-		return fmt.Errorf("%w: its payload regenerates no identity, so nothing about it can be verified",
+		err := fmt.Errorf("%w: its payload regenerates no identity, so nothing about it can be verified",
 			ErrInvalidArtifact)
+		if reason := got.Unusable(); reason != "" {
+			err = fmt.Errorf("%w:\n%s", err, reason)
+		}
+		return err
 	}
 	for _, check := range []struct {
 		what      string

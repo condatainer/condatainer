@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // DecodeHeader fills dst, a pointer to a struct, from every header line of text's header block. Each field names the key it reads with `key:"#KEY"`.
@@ -31,14 +33,14 @@ func DecodeHeader(text []byte, dst any, pass ...string) error {
 		path, ok := hp.fields[a.Key]
 		if !ok {
 			if !slices.Contains(pass, a.Key) {
-				errs = append(errs, &Error{Key: a.Key, Line: a.Line, Err: fmt.Errorf("%w: it is not read here; the headers read are %s", ErrHeader, strings.Join(hp.keys, ", "))})
+				errs = append(errs, &Error{Key: a.Key, Line: a.Line, Err: utils.Accepting(utils.Refuse(ErrHeader, "it is not read here"), "; the headers read are "+strings.Join(hp.keys, ", "))})
 			}
 			continue
 		}
 		f := s.FieldByIndex(path)
 		if f.Kind() != reflect.Slice {
 			if line, dup := first[a.Key]; dup {
-				errs = append(errs, &Error{Key: a.Key, Line: a.Line, Err: fmt.Errorf("%w: it is written on line %d too, and takes one line", ErrHeader, line)})
+				errs = append(errs, &Error{Key: a.Key, Line: a.Line, Err: utils.Refuse(ErrHeader, "it is written on line %d too, and takes one line", line)})
 				continue
 			}
 			first[a.Key] = a.Line

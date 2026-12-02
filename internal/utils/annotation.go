@@ -79,21 +79,40 @@ func scanLines(lines []string, from, to int) []Annotation {
 	return out
 }
 
-var warnedStray sync.Map
-
-// WarnStray prints one warning for each annotation in stray, once per file and line.
+// WarnStray warns about the annotations in stray, which are after the header block.
 func WarnStray(path string, stray []Annotation) {
-	for _, a := range stray {
-		WarnIgnoredLine(path, a.Line, a.Key+":")
+	lines := make([]IgnoredLine, len(stray))
+	for i, a := range stray {
+		lines[i] = AfterHeader(a.Line, a.Key+":")
 	}
+	WarnIgnoredLines(path, lines)
 }
 
-// WarnIgnoredLine says a line after the header block is ignored, once per file and line.
-func WarnIgnoredLine(path string, line int, what string) {
-	if _, seen := warnedStray.LoadOrStore(fmt.Sprintf("%s:%d", path, line), true); seen {
-		return
+// IgnoredLine is a line no reader honors, and Text says what it is and why.
+type IgnoredLine struct {
+	Line int
+	Text string
+}
+
+// AfterHeader is the ignored line what, written after the header block.
+func AfterHeader(line int, what string) IgnoredLine {
+	return IgnoredLine{Line: line, Text: what + " after the first command; move it up into the header"}
+}
+
+var warnedIgnored sync.Map
+
+// WarnIgnoredLines prints one warning naming the ignored lines of path, each once per process.
+func WarnIgnoredLines(path string, lines []IgnoredLine) {
+	var out []string
+	for _, l := range lines {
+		line := fmt.Sprintf("%s:%d: %s", path, l.Line, l.Text)
+		if _, seen := warnedIgnored.LoadOrStore(line, true); !seen {
+			out = append(out, line)
+		}
 	}
-	PrintWarning("%s line %d: %s is after the first command and is ignored; move it up into the header", path, line, what)
+	if len(out) > 0 {
+		PrintWarning("Ignored lines in %s:\n%s", path, strings.Join(out, "\n"))
+	}
 }
 
 // Flag reads a flag header: it is on when the line is present, with no value or `true`.

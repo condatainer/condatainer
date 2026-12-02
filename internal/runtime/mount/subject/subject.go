@@ -3,11 +3,11 @@ package subject
 
 import (
 	"errors"
-	"fmt"
 	"regexp"
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/module"
+	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // ErrInvalid is returned for a condition value that cannot be read.
@@ -29,17 +29,17 @@ type Subject struct {
 func Parse(value string) (Subject, error) {
 	if pattern, ok := strings.CutPrefix(value, regexPrefix); ok {
 		if pattern == "" {
-			return Subject{}, fmt.Errorf("%w: %s needs a pattern", ErrInvalid, regexPrefix)
+			return Subject{}, utils.Refuse(ErrInvalid, "%s needs a pattern", regexPrefix)
 		}
 		re, err := regexp.Compile(pattern)
 		if err != nil {
-			return Subject{}, fmt.Errorf("%w: %s%s: %v", ErrInvalid, regexPrefix, pattern, err)
+			return Subject{}, utils.Refuse(ErrInvalid, "%s%s: %v", regexPrefix, pattern, err)
 		}
 		return Subject{values: []string{value}, re: re}, nil
 	}
 	values, err := splitList(value)
 	if err != nil {
-		return Subject{}, fmt.Errorf("%w: %v", ErrInvalid, err)
+		return Subject{}, utils.Refuse(ErrInvalid, "%v", err)
 	}
 	for i, v := range values {
 		values[i] = normalize(v)

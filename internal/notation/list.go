@@ -1,11 +1,12 @@
 package notation
 
 import (
-	"fmt"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // List is a comma list in the order written. A trailing `*` makes it open: any other entry is also accepted.
@@ -23,9 +24,9 @@ func (l *List) UnmarshalText(b []byte) error {
 	for i, e := range entries {
 		switch {
 		case e == "":
-			return fmt.Errorf("%w: %q has an empty entry", ErrValue, text)
+			return utils.Refuse(ErrValue, "%q has an empty entry", text)
 		case e == "*" && i != len(entries)-1:
-			return fmt.Errorf("%w: %q has a * that is not last", ErrValue, text)
+			return utils.Refuse(ErrValue, "%q has a * that is not last", text)
 		case e == "*":
 			out.Open = true
 		default:
@@ -33,7 +34,7 @@ func (l *List) UnmarshalText(b []byte) error {
 		}
 	}
 	if len(out.Entries) == 0 {
-		return fmt.Errorf("%w: %q lists no entry besides *", ErrValue, text)
+		return utils.Refuse(ErrValue, "%q lists no entry besides *", text)
 	}
 	*l = out
 	return nil
@@ -59,7 +60,7 @@ func (s *Sort) UnmarshalText(b []byte) error {
 		*s = v
 		return nil
 	}
-	return fmt.Errorf("%w: sort=%s; the values are up and down", ErrValue, string(b))
+	return utils.Accepting(utils.Refuse(ErrValue, "sort=%s is not an order", string(b)), "; the values are up and down")
 }
 
 var valueRange = regexp.MustCompile(`^(\d+)-(\d+)$`)
@@ -73,7 +74,7 @@ func (v *Values) UnmarshalText(b []byte) error {
 	for _, e := range l.Entries {
 		for _, value := range expandRange(e) {
 			if slices.Contains(out, value) {
-				return fmt.Errorf("%w: %q lists %s twice", ErrValue, string(b), value)
+				return utils.Refuse(ErrValue, "%q lists %s twice", string(b), value)
 			}
 			out = append(out, value)
 		}

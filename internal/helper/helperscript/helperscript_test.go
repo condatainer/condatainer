@@ -109,8 +109,8 @@ func TestEnvRequired(t *testing.T) {
 // What a helper header refuses names the script and the line.
 func TestParseRefuses(t *testing.T) {
 	for text, want := range map[string]string{
-		"#NCPU: 4 slot.r=r/4.5.1":                                 "#NCPU on line 1",
-		"#DEP: r/{POSIT_R}":                                       "#DEP on line 1",
+		"#NCPU: 4 slot.r=r/4.5.1":                                 "1: #NCPU",
+		"#DEP: r/{POSIT_R}":                                       "1: #DEP",
 		"#PARAM: auth":                                            "desc= is required",
 		"#PARAM: _auth desc=x":                                    "not a parameter name",
 		"#PARAM: 1x desc=x":                                       "not a parameter name",
@@ -129,13 +129,13 @@ func TestParseRefuses(t *testing.T) {
 		"#PARAM: APPTAINERENV_X desc=x":                           "APPTAINERENV_X is reserved for Apptainer",
 		"#ENV_PACKAGE: python=3.11":                               "no version",
 		"#ENV_PACKAGE: jupyterlab>=4":                             "no version",
-		"#ENV_PACKAGE: python prompt=":                            "#ENV_PACKAGE on line 1",
-		"#ENV_PACKAGE: py thon":                                   "#ENV_PACKAGE on line 1",
+		"#ENV_PACKAGE: python prompt=":                            "1: #ENV_PACKAGE",
+		"#ENV_PACKAGE: py thon":                                   "1: #ENV_PACKAGE",
 		"#ENV_PACKAGE: python\n#ENV_PACKAGE: conda-forge::python": "python is declared on line 1 too",
-		"#ENV_REQUIRED: no":                                       "#ENV_REQUIRED on line 1",
+		"#ENV_REQUIRED: no":                                       "1: #ENV_REQUIRED",
 	} {
 		_, err := Parse("demo", []byte(text+"\n"))
-		if err == nil || !strings.Contains(err.Error(), want) || !strings.HasPrefix(err.Error(), "demo: ") {
+		if err == nil || !strings.Contains(err.Error(), want) || !strings.HasPrefix(err.Error(), "Cannot parse demo:\n") {
 			t.Errorf("%q: err = %v, want the script and %q", text, err, want)
 		}
 	}

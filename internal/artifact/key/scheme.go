@@ -10,6 +10,7 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/build/recipe"
 	"github.com/condatainer/condatainer/internal/conda"
+	"github.com/condatainer/condatainer/internal/notation"
 )
 
 // Scheme identifies one immutable key derivation algorithm.
@@ -293,6 +294,9 @@ func recipeArtifact(m meta.Manifest, sources Sources) (Artifact, error) {
 		return Artifact{}, fmt.Errorf("missing %s", meta.RecipeFileName)
 	}
 	rec, err := recipe.Parse(meta.RecipeFileName, bytes.NewReader(recipeData))
+	if bad, ok := notation.Embedded(err, "embedded recipe"); ok {
+		return Artifact{}, bad
+	}
 	if err != nil {
 		return Artifact{}, fmt.Errorf("cannot parse %s: %w", meta.RecipeFileName, err)
 	}

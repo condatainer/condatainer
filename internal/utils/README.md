@@ -30,6 +30,7 @@
 - `ScanAnnotations` is the one place a `#KEY: value ## note` line is tokenized. Recipes, user scripts, helper scripts and project scanning all read through it, so a key means the same everywhere.
 - A package owns the meaning of its own keys. This package knows the shape of a line and nothing about what a key does.
 - Only the header block declares: the leading blank and comment lines, up to the first line of code. A later line is ignored and warned about, never silently dropped.
+  - One warning names all of a file's ignored lines.
   - A recipe that writes a job script in a heredoc declares nothing of that script's.
   - Schedulers read their directives the same way, and `HeaderEnd` is the one place the boundary is decided.
 - A value ends at the first `##`, which starts a comment. A single `#` is part of the value, so a URL fragment or a colour code survives.

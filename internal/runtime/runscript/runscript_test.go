@@ -57,9 +57,9 @@ func TestParseReadsARunScript(t *testing.T) {
 // What a run header refuses names the script and the line.
 func TestParseRefuses(t *testing.T) {
 	for text, want := range map[string]string{
-		"#SLOTS: genome":                         "#SLOTS on line 2",
-		"#SOURCE: ref url=https://x.org/a":       "#SOURCE on line 2",
-		"#TODO: pin the index":                   "#TODO on line 2",
+		"#SLOTS: genome":                         "2: #SLOTS",
+		"#SOURCE: ref url=https://x.org/a":       "2: #SOURCE",
+		"#TODO: pin the index":                   "2: #TODO",
 		"#DEP: samtools optional=true":           "unknown option optional=",
 		"#DEP: samtools/1.22 min=1.10":           "min=1.10 is outside samtools/1.22",
 		"#DEP: ./tools.sqf max=2":                "takes no min= or max=",
@@ -68,12 +68,12 @@ func TestParseRefuses(t *testing.T) {
 		"#WRITABLE: yes":                         "a flag is written bare, or as true",
 		"#DESC: one\n#DESC: two":                 "written on line 2 too",
 		"#BIND:":                                 "a bind is required",
-		"#MEM: lots":                             "#MEM on line 2",
+		"#MEM: lots":                             "2: #MEM",
 		"#MEM: 8G slot.genome=grch38":            "slot.genome: the script declares no slot or group genome",
-		"#NAME: a\n#NAME: b":                     "#NAME on line 3: invalid header: it is written on line 2 too",
+		"#NAME: a\n#NAME: b":                     "3: #NAME: it is written on line 2 too",
 	} {
 		_, err := Parse("job.sh", []byte("#!/bin/bash\n"+text+"\necho\n"))
-		if err == nil || !strings.HasPrefix(err.Error(), "job.sh: ") || !strings.Contains(err.Error(), want) {
+		if err == nil || !strings.HasPrefix(err.Error(), "Cannot parse job.sh:\njob.sh:") || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: err = %v, want job.sh and %q", text, err, want)
 		}
 	}

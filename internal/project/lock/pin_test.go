@@ -551,6 +551,15 @@ func TestApplyEntryRepinsAtANewIdentity(t *testing.T) {
 	}
 }
 
+// An installed image whose recipe cannot be read is not reported as missing: the refusal says why it cannot be pinned.
+func TestResolveByNameSaysWhyAnInstalledImageCannotBePinned(t *testing.T) {
+	path, _ := packArtifactStoring(t, "star--2.7.11b.sqf", "star/2.7.11b", "#TYPE:app\necho one\n", "#TYPE:app\n#PH:version:1,2\necho one\n")
+	_, _, err := resolveByName("star/2.7.11b", PinOptions{SearchDirs: []string{filepath.Dir(path)}})
+	if !errors.Is(err, ErrNoCandidate) || !strings.Contains(err.Error(), "installed but cannot be pinned") || !strings.Contains(err.Error(), "\nembedded recipe:2: #PH: ") {
+		t.Errorf("err = %v", err)
+	}
+}
+
 // A shorter version prefix names no build. The error lists the installed versions it could mean.
 func TestResolveByNameExplainsAPartialVersion(t *testing.T) {
 	path, _ := packArtifact(t, "star--2.7.11b.sqf", "star/2.7.11b", "#TYPE:app\necho one\n")

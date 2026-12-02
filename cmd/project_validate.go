@@ -70,9 +70,13 @@ func newProjectValidateCmd() *cobra.Command {
 				}
 				return nil
 			}
-			for _, problem := range projectProblems(current, scanned, problems) {
+			headers, others := splitFindings(scanned.Findings)
+			rest := *scanned
+			rest.Findings = others
+			for _, problem := range projectProblems(current, &rest, problems) {
 				utils.PrintError("%s", problem)
 			}
+			printHeaderErrors(utils.PrintError, headers)
 			for _, problem := range notInstalled {
 				utils.PrintError("%s", problem)
 			}

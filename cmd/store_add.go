@@ -48,6 +48,10 @@ func newStoreAddCmd() *cobra.Command {
 				return fmt.Errorf("%s is a snapshot: it belongs to its project and is addressed by path, so it is never filed in the store", source)
 			}
 
+			if reason := artifact.Unusable(); reason != "" {
+				return fmt.Errorf("cannot read the identity of %s:\n%s", source, reason)
+			}
+
 			// A named layer scopes the search for an existing copy to that layer.
 			// Left to search every root, an identity installed anywhere would be
 			// adopted and nothing written — which is right when no destination was

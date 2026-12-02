@@ -2,7 +2,6 @@ package module
 
 import (
 	"errors"
-	"fmt"
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/utils"
@@ -33,7 +32,7 @@ type Version string
 func (v *Version) UnmarshalText(text []byte) error {
 	s := string(text)
 	if s == "" {
-		return fmt.Errorf("%w: an empty version", ErrInvalidName)
+		return utils.Refuse(ErrInvalidName, "an empty version")
 	}
 	if err := checkPart(s, false, false); err != nil {
 		return err
@@ -48,7 +47,7 @@ func (v *Version) UnmarshalText(text []byte) error {
 //   - With tokens, a {name} token stands in a part, for a build recipe to fill.
 func CheckName(name string, tokens bool) error {
 	if name == "" {
-		return fmt.Errorf("%w: an empty name", ErrInvalidName)
+		return utils.Refuse(ErrInvalidName, "an empty name")
 	}
 	for i, part := range strings.Split(name, "/") {
 		if err := checkPart(part, i == 0, tokens); err != nil {
@@ -64,10 +63,10 @@ func CheckPart(part string) error { return checkPart(part, false, false) }
 // checkPart checks one part of a name. A token counts as a letter.
 func checkPart(part string, first, tokens bool) error {
 	if part == "" {
-		return fmt.Errorf("%w: an empty part", ErrInvalidName)
+		return utils.Refuse(ErrInvalidName, "an empty part")
 	}
 	if strings.Contains(part, "--") {
-		return fmt.Errorf("%w: -- separates parts in a file name", ErrInvalidName)
+		return utils.Refuse(ErrInvalidName, "-- separates parts in a file name")
 	}
 	if tokens {
 		var err error
@@ -77,18 +76,18 @@ func checkPart(part string, first, tokens bool) error {
 	}
 	for _, r := range part {
 		if r > 0x7f {
-			return fmt.Errorf("%w: %q contains a non-ASCII character", ErrInvalidName, part)
+			return utils.Refuse(ErrInvalidName, "%q contains a non-ASCII character", part)
 		}
 	}
 	switch c := part[0]; {
 	case first && !isLetter(c):
-		return fmt.Errorf("%w: %q starts with %q, and a name starts with a letter", ErrInvalidName, part, c)
+		return utils.Refuse(ErrInvalidName, "%q starts with %q, and a name starts with a letter", part, c)
 	case !isLetter(c) && !isDigit(c):
-		return fmt.Errorf("%w: %q starts with %q, and a part starts with a letter or a digit", ErrInvalidName, part, c)
+		return utils.Refuse(ErrInvalidName, "%q starts with %q, and a part starts with a letter or a digit", part, c)
 	}
 	for _, r := range part {
 		if !isLetter(byte(r)) && !isDigit(byte(r)) && !strings.ContainsRune("._-+", r) {
-			return fmt.Errorf("%w: %q is not allowed", ErrInvalidName, r)
+			return utils.Refuse(ErrInvalidName, "%q is not allowed in a name", r)
 		}
 	}
 	return nil
@@ -104,7 +103,7 @@ func fillTokens(part string) (string, error) {
 		}
 		end := strings.IndexByte(part[open:], '}')
 		if part[open] != '{' || end < 0 || !utils.IsName(part[open+1:open+end]) {
-			return "", fmt.Errorf("%w: %q is not a {name} token", ErrInvalidName, part)
+			return "", utils.Refuse(ErrInvalidName, "%q is not a {name} token", part)
 		}
 		b.WriteString(part[:open])
 		b.WriteByte('x')

@@ -2,6 +2,7 @@ package config
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/credential"
 	"github.com/condatainer/condatainer/internal/logging"
+	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/settings"
 )
 
@@ -215,6 +217,11 @@ func WarnUnreachableSources(ctx context.Context, cat catalog.Catalog) {
 				log.Warn("Source not refreshed, using the cached index", "source", s.Name)
 			}
 			for _, skipped := range s.Skipped {
+				var bad *notation.FileError
+				if errors.As(skipped.Err, &bad) {
+					log.Warn(fmt.Sprintf("Source %s: %s is skipped until it is fixed:\n%s", s.Name, skipped.Key, bad.Lines()))
+					continue
+				}
 				log.Warn("Recipe skipped: it cannot be read, and its names are not built from elsewhere", "source", s.Name, "recipe", skipped.Key, "err", skipped.Err)
 			}
 			if s.TokenRefused {

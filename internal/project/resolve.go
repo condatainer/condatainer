@@ -44,6 +44,22 @@ func LookupLocalUncached(name string, keys meta.Keys, match Match, dirs []string
 	return lookupIn(store.Scan(store.ScanOptions{Dirs: dirs, Name: name, Uncached: true}), name, keys, match)
 }
 
+// UnusableNote says why a copy that is here could not be taken, as a clause to add to a "not available" message, or "".
+//   - at is the one path a project keeps the artifact at. When empty, the copies of name in dirs are read.
+//   - It reads the images again, so it is for the failure alone.
+func UnusableNote(name, at string, dirs []string) string {
+	var note string
+	if at == "" {
+		note = store.Scan(store.ScanOptions{Dirs: dirs, Name: name, Uncached: true}).Unusable()
+	} else if artifact, err := compare.Read(at); err == nil && artifact.Unusable() != "" {
+		note = artifact.Unusable()
+	}
+	if note == "" {
+		return ""
+	}
+	return "; installed and not usable:\n" + note
+}
+
 // lookupIn picks from one scan of name: the exact identity, then under MatchEquivalence an equivalent build.
 func lookupIn(report store.Report, name string, keys meta.Keys, match Match) (store.Candidate, bool) {
 	exact := store.IdentityQuery{Scheme: keys.Identity.Scheme, SHA256: keys.Identity.SHA256}
@@ -314,12 +330,13 @@ func Resolve(ctx context.Context, root string, l *lock.Lock, requests []lock.Req
 		mount := Mount{Request: request.Key, Name: entry.Manifest.Name, Identity: entry.Identity.Digest()}
 
 		var candidate store.Candidate
+		var at string
 		if request.Kind == lock.KindPath {
 			// matchedKey, not request.Path: a fallback candidate answers under
 			// a different suffix than the one as scanned, and that is where
 			// restore actually placed the file.
 			suffix := strings.TrimPrefix(matchedKey, lock.PathPrefix)
-			at := filepath.Join(root, filepath.FromSlash(suffix))
+			at = filepath.Join(root, filepath.FromSlash(suffix))
 			candidate, ok = resolveAt(at, entry.Manifest.Name, keys, match)
 		} else {
 			candidate, ok = resolve(entry.Manifest.Name, keys, match, opts.SearchDirs)
@@ -327,7 +344,8 @@ func Resolve(ctx context.Context, root string, l *lock.Lock, requests []lock.Req
 		if !ok {
 			resolution.Unresolved = append(resolution.Unresolved, Unresolved{Request: request.Key,
 				Reason: fmt.Sprintf("%s is locked at %s but no %s copy is available here",
-					entry.Manifest.Name, short(entry.Identity.Digest()), match)})
+					entry.Manifest.Name, short(entry.Identity.Digest()), match) +
+					UnusableNote(entry.Manifest.Name, at, opts.SearchDirs)})
 			continue
 		}
 		mount.Path = candidate.Path

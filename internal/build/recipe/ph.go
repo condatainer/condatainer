@@ -30,7 +30,7 @@ func (rec *Recipe) readPH(axis phAxis) error {
 	fail := func(format string, args ...any) error { return notation.ErrorAt("#PH", axis.Line, format, args...) }
 	switch {
 	case !utils.IsName(axis.Name):
-		return fail("%q is not an axis name: letters, digits and underscores, starting with a letter", axis.Name)
+		return fail("%w", utils.Accepting(fmt.Errorf("%q is not an axis name", clip(axis.Name)), ": letters, digits and underscores, starting with a letter"))
 	case axis.Name == reservedPH:
 		return fail("{%s} is filled when the image is loaded, not at build time", reservedPH)
 	case len(axis.Values.Entries) == 0:
@@ -92,13 +92,13 @@ func (rec *Recipe) phArch() error {
 		for _, line := range lines {
 			for _, arch := range line.Arch {
 				if !slices.Contains(builds, arch) {
-					return fmt.Errorf("#PH: %s on line %d is for %s, and no #SOURCE: line builds for it", name, line.Line, arch)
+					return notation.ErrorAt("#PH", line.Line, "%s is for %s, and no #SOURCE: line builds for it", name, arch)
 				}
 			}
 		}
 		for _, arch := range builds {
 			if !slices.ContainsFunc(lines, func(l AxisLine) bool { return l.For(string(arch)) }) {
-				return fmt.Errorf("#PH: %s has no line for %s, which %s", name, arch, basis)
+				return notation.ErrorAt("#PH", lines[0].Line, "%s has no line for %s, which %s", name, arch, basis)
 			}
 		}
 	}
@@ -106,7 +106,8 @@ func (rec *Recipe) phArch() error {
 }
 
 // placeholderProblems checks #TARGET: and #PH: against each other, once for every machine's lists.
-func placeholderProblems(rec *Recipe) []string {
+//   - A problem of one axis is on its #PH: line, and any other on the #TARGET: line.
+func placeholderProblems(rec *Recipe) []error {
 	arches := []string{""}
 	if named := rec.axisArches(); len(named) > 0 {
 		arches = nil
@@ -114,14 +115,25 @@ func placeholderProblems(rec *Recipe) []string {
 			arches = append(arches, string(arch))
 		}
 	}
-	var out []string
+	var out []error
 	for _, arch := range arches {
 		ph := rec.Entry.ForArch(arch).PH
-		for _, problem := range ValidateTemplate(rec.TargetTemplate, ph) {
-			if !slices.Contains(out, problem) {
-				out = append(out, problem)
+		for _, problem := range validateTemplate(rec.TargetTemplate, ph) {
+			line := lineOf(rec.Text, problem.key)
+			if lines := rec.Axes[problem.axis]; len(lines) > 0 {
+				line = lines[0].Line
 			}
+			out = append(out, notation.ErrorAt(problem.key, line, "%s", problem.text))
 		}
 	}
 	return out
+}
+
+// clip shortens a word quoted in an error. A line in the wrong form can make its whole value list the first word.
+func clip(word string) string {
+	const most = 30
+	if runes := []rune(word); len(runes) > most {
+		return string(runes[:most]) + "..."
+	}
+	return word
 }

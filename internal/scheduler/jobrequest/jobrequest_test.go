@@ -54,7 +54,7 @@ func TestPartsReadEachHeader(t *testing.T) {
 // A value that does not read is refused with its key and line, every one at once, and an empty value is refused.
 func TestPartsRefuseABadValue(t *testing.T) {
 	_, err := decode(t, "#NCPU: many\n#MEM: 4G\n#TIME: soon\n#GPU: a100:0\n#NCPU: 0\n#MEM:\n#NAME: two words\n#PARTITION:\n#MEM: 8G genome=x\n")
-	for _, want := range []string{"#NCPU on line 1", "#TIME on line 3", "#GPU on line 4", "#NCPU on line 5", "#MEM on line 6", "#NAME on line 7", "#PARTITION on line 8", "#MEM on line 9"} {
+	for _, want := range []string{"1: #NCPU", "3: #TIME", "4: #GPU", "5: #NCPU", "6: #MEM", "7: #NAME", "8: #PARTITION", "9: #MEM"} {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("err = %v, want %q refused", err, want)
 		}
@@ -71,7 +71,7 @@ func TestCheckRefusesWhatCannotBeChosen(t *testing.T) {
 		t.Fatal(err)
 	}
 	err = r.Resources.Check([]string{"genome", "ref"})
-	for _, want := range []string{"#MEM on line 2: slot.refgenome", "#TIME on line 4: it is written on line 3 too"} {
+	for _, want := range []string{"2: #MEM: slot.refgenome", "4: #TIME: it is written on line 3 too"} {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("err = %v, want %q", err, want)
 		}
@@ -186,7 +186,7 @@ func TestChooseSkipsAHeaderAFlagSets(t *testing.T) {
 // A condition value that does not read is refused when the line is read.
 func TestPartsRefuseABadCondition(t *testing.T) {
 	for name, tc := range map[string]struct{ text, want string }{
-		"bad regex":        {"#MEM: 8G slot.genome=regex:(\n", "invalid condition"},
+		"bad regex":        {"#MEM: 8G slot.genome=regex:(\n", "error parsing regexp"},
 		"empty list entry": {"#MEM: 8G slot.genome=a,,b\n", "an entry is empty"},
 		"same slot twice":  {"#MEM: 8G slot.genome=a slot.genome=b\n", "twice"},
 	} {

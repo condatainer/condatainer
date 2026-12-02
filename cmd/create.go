@@ -17,6 +17,7 @@ import (
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/module"
+	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/runtime/apptainer"
 	"github.com/condatainer/condatainer/internal/runtime/usage"
 	"github.com/condatainer/condatainer/internal/scheduler"
@@ -659,7 +660,7 @@ func buildPackages(ctx context.Context, packages []string) (*build.BuildGraph, i
 			bo, err = build.NewBuildObject(ctx, pkg, false, imagesDir, createUpdate)
 		}
 		if err != nil {
-			ExitWithError("Failed to create build object for %s: %v", pkg, err)
+			exitUnreadable(fmt.Sprintf("Failed to create build object for %s", pkg), err)
 		}
 		if createDesc != "" {
 			if bo.BuildType() != build.BuildTypeConda && !bo.IsInstalled() {
@@ -843,13 +844,34 @@ func applyStoreOverflow(bo *build.BuildObject) {
 	bo.SetStoreOverflow(true)
 }
 
+// exitUnreadable exits with why a build could not be set up. A recipe that cannot be read says so itself, and anything else follows what.
+func exitUnreadable(what string, err error) {
+	var bad *notation.FileError
+	switch {
+	case errors.As(err, &bad):
+		ExitWithError("%v", bad)
+	case errors.Is(err, catalog.ErrSkippedRecipe):
+		ExitWithError("%v", err)
+	}
+	ExitWithError("%s: %v", what, err)
+}
+
+// asTyped names the file of a parse error as the user typed it, when typed is the file at path.
+func asTyped(err error, path, typed string) error {
+	var bad *notation.FileError
+	if abs, absErr := filepath.Abs(typed); typed == "" || absErr != nil || abs != path || !errors.As(err, &bad) {
+		return err
+	}
+	return notation.InFile(typed, bad)
+}
+
 // buildExternalSource builds one script or definition into targetPrefix, exiting
 // on failure. outputDir holds the image and its scratch space. jobArgs are the
 // create arguments that rebuild it, for a script that a scheduler job is to run.
 func buildExternalSource(ctx context.Context, targetPrefix, source string, isApptainer bool, outputDir string, jobArgs []string) {
 	bo, err := build.FromExternalSource(ctx, targetPrefix, source, isApptainer, outputDir, createUpdate, sourceBuildOptions()...)
 	if err != nil {
-		ExitWithError("Failed to create build object from %s: %v", source, err)
+		exitUnreadable(fmt.Sprintf("Failed to create build object from %s", source), asTyped(err, source, createFile))
 	}
 	applyStoreOverflow(bo)
 	bo.SetJobArgs(jobArgs)

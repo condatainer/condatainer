@@ -201,7 +201,11 @@ func ParseHelper(text []byte) ([]Decl, error) {
 		}
 		var l HelperLine
 		if err := notation.Decode(a, &l); err != nil {
-			problems = append(problems, fmt.Errorf("%w: %w", ErrInvalidSlot, err))
+			var at *notation.Error
+			if errors.As(err, &at) {
+				at.Err = utils.Refuse(ErrInvalidSlot, "%w", at.Err)
+			}
+			problems = append(problems, err)
 			continue
 		}
 		lines = append(lines, l)
@@ -212,7 +216,7 @@ func ParseHelper(text []byte) ([]Decl, error) {
 
 // invalid is the error for a slot line that breaks a rule of its own.
 func invalid(line int, format string, args ...any) error {
-	return fmt.Errorf("%w: line %d: %s", ErrInvalidSlot, line, fmt.Sprintf(format, args...))
+	return &notation.Error{Key: "#SLOT", Line: line, Err: utils.Refuse(ErrInvalidSlot, format, args...)}
 }
 
 // newDecl checks what both kinds of slot line share and makes the declaration.
@@ -352,7 +356,7 @@ func checkGroups(decls []Decl) []error {
 	for _, group := range order {
 		list := members[group]
 		fail := func(d Decl, format string, args ...any) {
-			problems = append(problems, fmt.Errorf("%w: line %d: group %q: %s", ErrInvalidSlot, d.Line, group, fmt.Sprintf(format, args...)))
+			problems = append(problems, invalid(d.Line, "group %q: %s", group, fmt.Sprintf(format, args...)))
 		}
 		if slices.ContainsFunc(decls, func(d Decl) bool { return d.Name == group }) {
 			fail(list[0], "the name is also the slot %q", group)

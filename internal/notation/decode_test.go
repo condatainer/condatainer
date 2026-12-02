@@ -2,6 +2,7 @@ package notation
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -142,7 +143,7 @@ func TestText(t *testing.T) {
 func TestErrorf(t *testing.T) {
 	err := Errorf(Annotation{Key: "#PH", Line: 7}, "default %q is not in values", "x")
 	var e *Error
-	if !errors.As(err, &e) || e.Line != 7 || err.Error() != `#PH on line 7: default "x" is not in values` {
+	if !errors.As(err, &e) || e.Line != 7 || err.Error() != `line 7: #PH: default "x" is not in values` {
 		t.Errorf("Errorf = %#v", err)
 	}
 }
@@ -228,5 +229,30 @@ func TestSort(t *testing.T) {
 		if err := new(Sort).UnmarshalText([]byte(bad)); !errors.Is(err, ErrValue) {
 			t.Errorf("Sort(%q) error = %v, want ErrValue", bad, err)
 		}
+	}
+}
+
+// The problems of one file print under one headline, sorted by line, and an embedded file's leave out what is accepted.
+func TestInFile(t *testing.T) {
+	var f struct {
+		Main Flag   `key:"#MAIN"`
+		Desc string `key:"#DESC"`
+	}
+	text := "#DESC: a\n#MAIN: no\n#NOPE: x\n"
+	err := InFile("bad.sh", ErrorAt("#DESC", 3, "late"), DecodeHeader([]byte(text), &f), errors.New("of the whole file"))
+	want := "Cannot parse bad.sh:\n" +
+		"bad.sh: of the whole file\n" +
+		`bad.sh:2: #MAIN: "no" is not a flag value; a flag is written bare, or as true` + "\n" +
+		"bad.sh:3: #DESC: late\n" +
+		"bad.sh:3: #NOPE: it is not read here; the headers read are #MAIN, #DESC"
+	if err == nil || err.Error() != want || !errors.Is(err, ErrValue) || !errors.Is(err, ErrHeader) {
+		t.Errorf("InFile =\n%v\nwant\n%s", err, want)
+	}
+	embedded, ok := Embedded(fmt.Errorf("read: %w", err), "embedded recipe")
+	if !ok || !strings.Contains(embedded.Lines(), `embedded recipe:2: #MAIN: "no" is not a flag value`+"\n") || strings.Contains(embedded.Lines(), "is written bare") {
+		t.Errorf("Embedded = %v", embedded)
+	}
+	if InFile("bad.sh", nil) != nil {
+		t.Error("a file with no problem has an error")
 	}
 }

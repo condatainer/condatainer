@@ -260,7 +260,7 @@ func runScript(cmd *cobra.Command, args []string) error {
 	slotsPlanned := !strings.HasSuffix(scriptPath, ".sub")
 	subjects := jobrequest.Subjects{}
 	if slotsPlanned {
-		header = readRunScript(scriptPath)
+		header = readRunScript(scriptPath, originScriptPath)
 		slots, slotErr = planSlots(cmd.Context(), header, runSlots, projectCoversScript(scriptPath))
 		subjects = slotSubjects(slots)
 	}
@@ -269,7 +269,7 @@ func runScript(cmd *cobra.Command, args []string) error {
 	// 1. Read specs → resolve the content script (HTCondor: .sub → .sh; others: identity)
 	contentScript, scriptSpecs := resolveScriptAndSpecs(scriptPath, header.Job, subjects)
 	if !slotsPlanned {
-		header = readRunScript(contentScript)
+		header = readRunScript(contentScript, contentScript)
 	}
 	if runSubmit {
 		scriptSpecs = submitDefaultSpecs(scriptSpecs)
@@ -675,14 +675,19 @@ func resolveScriptAndSpecs(scriptPath string, job jobrequest.Request, subjects j
 
 // readRunScript refuses a script that is not a run script, and reads its run header.
 //   - A header the run does not read is refused here, before anything is resolved or submitted.
-func readRunScript(script string) runscript.Header {
+//   - shown names the script in what is printed.
+func readRunScript(script, shown string) runscript.Header {
 	if err := requireInterpreterLine(script); err != nil {
 		ExitWithError("%v", err)
 	}
 	if err := requireNotBuildRecipe(script); err != nil {
 		ExitWithError("%v", err)
 	}
-	header, err := runscript.Read(script)
+	text, err := os.ReadFile(script)
+	if err != nil {
+		ExitWithError("failed to read script: %v", err)
+	}
+	header, err := runscript.Parse(shown, text)
 	if err != nil {
 		ExitWithError("%v", err)
 	}

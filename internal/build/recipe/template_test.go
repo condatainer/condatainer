@@ -173,7 +173,10 @@ func TestValidateTemplate(t *testing.T) {
 		},
 	}
 	for _, tt := range tests {
-		got := ValidateTemplate(tt.target, tt.ph)
+		var got []string
+		for _, p := range validateTemplate(tt.target, tt.ph) {
+			got = append(got, p.key+": "+p.text)
+		}
 		if tt.want == "" {
 			if got != nil {
 				t.Errorf("%s: got problems %v, want none", tt.name, got)

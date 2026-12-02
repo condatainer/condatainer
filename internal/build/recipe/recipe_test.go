@@ -219,7 +219,7 @@ func TestParseJoinsAContinuedLine(t *testing.T) {
 // A backslash with no comment line after it is refused, naming the line, not read as part of the value.
 func TestParseRefusesABrokenContinuation(t *testing.T) {
 	_, err := Parse("recipes/x/1.0", strings.NewReader("#!/bin/bash\n#DESC: a \\\nmake\n"))
-	if !errors.Is(err, ErrInvalid) || !errors.Is(err, notation.ErrContinuation) || !strings.Contains(err.Error(), "line 2") {
+	if !errors.Is(err, ErrInvalid) || !errors.Is(err, notation.ErrContinuation) || !strings.Contains(err.Error(), ":2: ") {
 		t.Errorf("err = %v, want ErrInvalid and ErrContinuation on line 2", err)
 	}
 }
@@ -236,13 +236,13 @@ func TestParseReadsADepRange(t *testing.T) {
 		"#DEP: samtools min=1.30 max=1.25\n": "min=1.30 is above max=1.25",
 	} {
 		_, err := Parse("recipes/x/1.0", strings.NewReader("#!/bin/bash\n"+text))
-		if !errors.Is(err, module.ErrDepRange) || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "line 2") {
+		if !errors.Is(err, module.ErrDepRange) || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), ":2: ") {
 			t.Errorf("%q: err = %v, want ErrDepRange %q on line 2", text, err, want)
 		}
 	}
 	// A token version is chosen from #PH:, so a range on it is refused.
 	_, err = Parse("recipes/x-template", strings.NewReader("#!/bin/bash\n#DEP: star/{v} min=2.7\n#PH: v values=2.7.11b\n#TARGET: x/{v}\n"))
-	if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "{v} is filled from #PH:") || !strings.Contains(err.Error(), "line 2") {
+	if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "{v} is filled from #PH:") || !strings.Contains(err.Error(), ":2: ") {
 		t.Errorf("err = %v, want a range on {v} refused on line 2", err)
 	}
 }
@@ -251,7 +251,7 @@ func TestParseReadsADepRange(t *testing.T) {
 func TestParseRefusesAnInvalidDepName(t *testing.T) {
 	for _, text := range []string{"#DEP: samtools/1.25>=1.10\n", "#DEP: samtools=1.25\n", "#DEP: samtools min=1.10>\n"} {
 		_, err := Parse("recipes/x/1.0", strings.NewReader("#!/bin/bash\n"+text))
-		if !errors.Is(err, ErrInvalid) || !errors.Is(err, module.ErrInvalidName) || !strings.Contains(err.Error(), "line 2") {
+		if !errors.Is(err, ErrInvalid) || !errors.Is(err, module.ErrInvalidName) || !strings.Contains(err.Error(), ":2: ") {
 			t.Errorf("%q: err = %v, want ErrInvalidName on line 2", text, err)
 		}
 	}
@@ -294,11 +294,11 @@ func TestParseReadsTests(t *testing.T) {
 func TestParseChecksTokens(t *testing.T) {
 	template := "#!/bin/bash\n#TARGET: tool/{v}\n#PH: v values=1.0\n"
 	for text, want := range map[string]string{
-		"#TEST: tool --version | grep -q {release}\n":  "#TEST on line 4: uses {release}, which no #PH: declares",
-		"#DEP: other/{release}\n":                      "#DEP on line 4: uses {release}",
-		"#DESC: tool {release}\n":                      "#DESC on line 4: uses {release}",
+		"#TEST: tool --version | grep -q {release}\n":  "4: #TEST: uses {release}, which no #PH: declares",
+		"#DEP: other/{release}\n":                      "4: #DEP: uses {release}",
+		"#DESC: tool {release}\n":                      "4: #DESC: uses {release}",
 		"#TEST: test -d {prefix}/bin\n":                "read $CNT_BUILD_PREFIX",
-		"echo \"${v}\"\n":                              "line 4: ${v} is a shell variable",
+		"echo \"${v}\"\n":                              "tool-template:4: ${v} is a shell variable",
 		"#TEST: test -d \"${CNT_BUILD_PREFIX}/bin\"\n": "",
 		"#ENV: TOOL_HOME value={prefix}/share\n":       "",
 		"#DESC: tool {v}\n#TEST: tool | grep -q {v}\n": "",
@@ -315,14 +315,14 @@ func TestParseChecksTokens(t *testing.T) {
 func TestParseRefusesAHeaderItDoesNotRead(t *testing.T) {
 	for _, key := range []string{"#DEPS: samtools/1.22", "#ARCH: amd64", "#INPUT: which release?", "#SLOT: genome", "#BIND: /a:/b"} {
 		_, err := Parse("recipes/tool/1.0", strings.NewReader("#!/bin/bash\n"+key+"\necho build\n"))
-		if !errors.Is(err, ErrInvalid) || !errors.Is(err, notation.ErrHeader) || !strings.Contains(err.Error(), "line 2") {
+		if !errors.Is(err, ErrInvalid) || !errors.Is(err, notation.ErrHeader) || !strings.Contains(err.Error(), ":2: ") {
 			t.Errorf("%q: err = %v, want refused on line 2", key, err)
 		}
 	}
 	parse(t, "recipes/tool/1.0", "#!/bin/bash\n#NCPU: 4\n#MEM: 8G\n#TIME: 1h\n#GPU: a100\n#AUTOUPDATE: version source=npm query=x\necho build\n")
 
 	_, err := Parse("recipes/tool/1.0", strings.NewReader("#!/bin/bash\n#DESC: one\n#DESC: two\n#DEPS: x\necho build\n"))
-	if err == nil || !strings.Contains(err.Error(), "#DESC on line 3") || !strings.Contains(err.Error(), "#DEPS on line 4") {
+	if err == nil || !strings.Contains(err.Error(), "3: #DESC") || !strings.Contains(err.Error(), "4: #DEPS") {
 		t.Errorf("err = %v, want the repeated #DESC: and the unknown #DEPS: both reported", err)
 	}
 }

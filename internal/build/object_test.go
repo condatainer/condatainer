@@ -392,7 +392,7 @@ func TestParseScriptMetadata_ResourceHeaders(t *testing.T) {
 		t.Fatal(err)
 	}
 	b = &BuildObject{spec: Spec{Image: ImageSpec{Name: "foo/bar"}}, buildSource: path}
-	if err := b.parseScriptMetadata(context.Background()); err == nil || !strings.Contains(err.Error(), "#BIND on line 3") {
+	if err := b.parseScriptMetadata(context.Background()); err == nil || !strings.Contains(err.Error(), "3: #BIND") {
 		t.Errorf("err = %v, want #BIND refused", err)
 	}
 }

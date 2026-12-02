@@ -203,6 +203,9 @@ func resolveByName(request string, opts PinOptions) (store.Candidate, []store.Ca
 	}
 	report := store.Scan(store.ScanOptions{Dirs: opts.SearchDirs, Name: name})
 	if len(report.Candidates) == 0 {
+		if note := report.Unusable(); note != "" {
+			return store.Candidate{}, nil, utils.Refuse(ErrNoCandidate, "%s is installed but cannot be pinned:\n%s", name, note)
+		}
 		if versions := installedVersionsAdmitted(request, opts); len(versions) > 0 {
 			return store.Candidate{}, nil, fmt.Errorf("%w: %s is not a full version. Installed: %s. Write one in the script",
 				ErrNoCandidate, name, strings.Join(versions, ", "))
@@ -266,6 +269,9 @@ func candidateFromPath(target string) (store.Candidate, error) {
 	}
 	identity, equiv := artifact.IdentityRef(), artifact.EquivRef()
 	if identity.Empty() || equiv.Empty() {
+		if reason := artifact.Unusable(); reason != "" {
+			return store.Candidate{}, utils.Refuse(ErrNoCandidate, "%s carries no verifiable keys:\n%s", absolute, reason)
+		}
 		return store.Candidate{}, fmt.Errorf("%w: %s carries no verifiable keys", ErrNoCandidate, absolute)
 	}
 	return store.Candidate{

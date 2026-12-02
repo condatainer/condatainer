@@ -17,6 +17,7 @@ import (
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/image/producer"
 	"github.com/condatainer/condatainer/internal/logging"
+	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/project/lock"
 	"github.com/condatainer/condatainer/internal/runtime/usage"
@@ -229,6 +230,9 @@ func recipeSpecs(root string, entry *lock.Entry) (*scheduler.ScriptSpecs, error)
 		return nil, nil
 	}
 	rec, err := recipe.Parse(meta.RecipeFileName, bytes.NewReader(text))
+	if bad, ok := notation.Embedded(err, "vendored recipe"); ok {
+		return nil, fmt.Errorf("cannot parse the vendored recipe for %s:\n%s", entry.Manifest.Name, bad.Lines())
+	}
 	if err != nil {
 		return nil, fmt.Errorf("cannot parse the vendored recipe for %s: %w", entry.Manifest.Name, err)
 	}

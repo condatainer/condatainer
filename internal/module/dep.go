@@ -108,11 +108,11 @@ func (d Dep) Satisfies(version string) bool {
 func (d Dep) CheckRange() error {
 	for _, bound := range []struct{ key, value string }{{"min", d.Min}, {"max", d.Max}} {
 		if bound.value != "" && d.Version != "" && !versionHasPrefix(bound.value, d.Version) {
-			return fmt.Errorf("%w: %s=%s is outside %s", ErrDepRange, bound.key, bound.value, d.NameVersion())
+			return utils.Refuse(ErrDepRange, "%s=%s is outside %s", bound.key, bound.value, d.NameVersion())
 		}
 	}
 	if d.Min != "" && d.Max != "" && utils.CompareVersions(d.Min, d.Max) > 0 && !versionHasPrefix(d.Min, d.Max) {
-		return fmt.Errorf("%w: min=%s is above max=%s", ErrDepRange, d.Min, d.Max)
+		return utils.Refuse(ErrDepRange, "min=%s is above max=%s", d.Min, d.Max)
 	}
 	return nil
 }

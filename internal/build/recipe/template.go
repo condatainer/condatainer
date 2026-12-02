@@ -174,31 +174,34 @@ func valuePattern(values []string) string {
 	return strings.Join(alts, "|")
 }
 
-// ValidateTemplate reports disagreements between a #TARGET: and its #PH: declarations.
+// templateProblem is one disagreement between a #TARGET: and its #PH: lines: the header at fault, the axis when it is one #PH: line, and what is wrong.
+type templateProblem struct{ key, axis, text string }
+
+// validateTemplate reports disagreements between a #TARGET: and its #PH: declarations.
 //   - Returns one message per problem, or nil when the template is sound.
 //   - A #TARGET: token with no #PH: at all is a problem too: the recipe is then not a template, and its name would be the literal pattern.
-func ValidateTemplate(target string, ph map[string][]string) []string {
+func validateTemplate(target string, ph map[string][]string) []templateProblem {
 	if target == "" {
 		if len(ph) == 0 {
 			return nil
 		}
-		return []string{"#PH: is declared but there is no #TARGET:"}
+		return []templateProblem{{key: "#PH", text: "is declared but there is no #TARGET:"}}
 	}
 
 	t := NewTemplate(target)
 	inTarget := t.Names()
 
-	var problems []string
+	var problems []templateProblem
 	for _, name := range slices.Sorted(maps.Keys(ph)) {
 		if !slices.Contains(inTarget, name) {
 			problems = append(problems,
-				fmt.Sprintf("#PH: %s is declared but {%s} is missing from #TARGET:", name, name))
+				templateProblem{"#PH", name, fmt.Sprintf("%s is declared but {%s} is missing from #TARGET:", name, name)})
 		}
 	}
 	for _, name := range inTarget {
 		if _, ok := ph[name]; !ok {
 			problems = append(problems,
-				fmt.Sprintf("#TARGET: uses {%s} but there is no #PH: %s declaration", name, name))
+				templateProblem{key: "#TARGET", text: fmt.Sprintf("uses {%s} but there is no #PH: %s declaration", name, name)})
 		}
 	}
 
@@ -208,7 +211,7 @@ func ValidateTemplate(target string, ph map[string][]string) []string {
 		a, b := t.parts[i], t.parts[i+1]
 		if a.IsToken && b.IsToken && isOpen(ph[a.Text]) && isOpen(ph[b.Text]) {
 			problems = append(problems,
-				fmt.Sprintf("#TARGET: has {%s}{%s} adjacent and both are open-ended", a.Text, b.Text))
+				templateProblem{key: "#TARGET", text: fmt.Sprintf("has {%s}{%s} adjacent and both are open-ended", a.Text, b.Text)})
 		}
 	}
 	return problems

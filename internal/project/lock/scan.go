@@ -100,6 +100,8 @@ type Finding struct {
 	Line   int
 	Text   string
 	Reason string
+	// Header marks a header the script's reader refused. Its Reason starts with the key.
+	Header bool
 }
 
 // Mounted is the requests a run of the scanned scripts mounts: every request a #DEP: names.
@@ -286,26 +288,17 @@ func scanScript(path, rel string, merged map[string]*Request, result *ScanResult
 
 // findingsOf turns what a script's run header refused into findings, one for each problem, with its line when the reader named one.
 func findingsOf(rel string, err error) []Finding {
-	var out []Finding
-	var walk func(error)
-	walk = func(e error) {
-		if e == nil {
-			return
-		}
-		if many, ok := e.(interface{ Unwrap() []error }); ok {
-			for _, each := range many.Unwrap() {
-				walk(each)
-			}
-			return
-		}
-		f := Finding{Script: rel, Reason: e.Error()}
-		var at *notation.Error
-		if errors.As(e, &at) {
-			f.Line, f.Text = at.Line, at.Key+":"
-		}
-		out = append(out, f)
+	var bad *notation.FileError
+	if !errors.As(err, &bad) {
+		return nil
 	}
-	walk(errors.Unwrap(err)) // the problems under the script's name, which each finding carries
+	out := make([]Finding, len(bad.Problems))
+	for i, p := range bad.Problems {
+		out[i] = Finding{Script: rel, Line: p.Line, Reason: p.Message(), Header: true}
+		if p.Key != "" {
+			out[i].Text = p.Key + ":"
+		}
+	}
 	return out
 }
 

@@ -342,6 +342,10 @@ func displayKeys(imagePath string) {
 	// FormatKeyRef, not Empty: a half-recorded key renders as "" and is not a key.
 	identity, equiv := store.FormatKeyRef(artifact.IdentityRef()), store.FormatKeyRef(artifact.EquivRef())
 	if identity == "" && equiv == "" {
+		// An image that records keys its own files no longer reproduce is said so. One that records none has nothing to show.
+		if m, err := meta.ReadManifest(imagePath); err == nil && !m.Keys.Identity.Empty() && artifact.Unusable() != "" {
+			utils.PrintWarning("Keys cannot be regenerated:\n%s", artifact.Unusable())
+		}
 		return
 	}
 

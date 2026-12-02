@@ -11,6 +11,7 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/build/recipe"
 	"github.com/condatainer/condatainer/internal/conda"
+	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/scheduler"
 	"github.com/condatainer/condatainer/internal/utils"
 )
@@ -171,6 +172,9 @@ func (b *BuildObject) lockRecipeSource(manifest meta.Manifest, sources map[strin
 		return fmt.Errorf("%w: %s vendors no %s", ErrLockedInvalid, manifest.Name, meta.RecipeFileName)
 	}
 	rec, err := recipe.Parse(meta.RecipeFileName, bytes.NewReader(text))
+	if bad, ok := notation.Embedded(err, "vendored recipe"); ok {
+		return fmt.Errorf("%w: cannot parse the vendored recipe for %s:\n%s", ErrLockedInvalid, manifest.Name, bad.Lines())
+	}
 	if err != nil {
 		return fmt.Errorf("%w: cannot parse the vendored recipe for %s: %v", ErrLockedInvalid, manifest.Name, err)
 	}

@@ -13,6 +13,8 @@ Reads one build recipe file: its headers, the checks across them, its `#TARGET:`
   - `#NCPU:`, `#MEM:`, `#TIME:` and `#GPU:` are `jobrequest.Resources`, one line each and no condition. The native directives, such as `#SBATCH`, are not headers, and only the scheduler reads them.
   - `#AUTOUPDATE:` is passed over, since cnt's updater reads it.
 - Every rule one file can decide is checked when it is read, across its lines too. A bad recipe is one thing: a directory source skips it, and a build never meets one.
+- Every problem of a recipe is reported at once.
+  - A check across lines is left out when a line it reads did not read, so one mistake is not reported twice.
 - The `#DEP:` type rules are the exception, and live in the build. A recipe's type comes from its module name and file format, which a source's layout puts in the recipe's path, and a recipe embedded in an artifact is read without its path.
 - A `{name}` in a header is filled from `#PH:`, and one with no axis is refused. `{prefix}` is filled only when an image is loaded, so only an `#ENV:` line takes it.
 - The fill is text, in the headers and the script alike. A `${name}` for an axis is refused anywhere, since the fill would silently change the shell variable.

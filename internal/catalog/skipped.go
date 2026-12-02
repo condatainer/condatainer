@@ -9,6 +9,7 @@ import (
 	"github.com/condatainer/condatainer/internal/build/recipe"
 	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/notation"
+	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // ErrSkippedRecipe reports a name whose recipe could not be read. Nothing else answers for it until the recipe is fixed.
@@ -67,7 +68,12 @@ func underFamily(name, leading string) bool {
 
 // claimError is the error a lookup of a claimed name returns.
 func (s SkippedRecipe) claimError(name string) error {
-	return fmt.Errorf("%w: %s: its recipe %s cannot be read: %w", ErrSkippedRecipe, strings.TrimSuffix(name, "/"), s.Key, s.Err)
+	name = strings.TrimSuffix(name, "/")
+	var bad *notation.FileError
+	if errors.As(s.Err, &bad) {
+		return utils.Refuse(ErrSkippedRecipe, "%s cannot be used until its recipe is fixed:\n%s", name, bad.Lines())
+	}
+	return fmt.Errorf("%w: %s: its recipe %s cannot be read: %w", ErrSkippedRecipe, name, s.Key, s.Err)
 }
 
 // claimed returns the error of the first skipped recipe of s that claims name, or nil.

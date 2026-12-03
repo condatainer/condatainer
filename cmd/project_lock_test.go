@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/condatainer/condatainer/internal/project/lock"
@@ -80,44 +81,21 @@ func TestProjectLockDropsAStaleSelection(t *testing.T) {
 	}
 }
 
-// Scanning a directory for declarations is what makes it a project, so lock has
-// nothing to refuse. Every other subcommand acts on selections that must already
-// exist, and must not seed a project from a mistyped path.
-func TestOnlyLockCreatesAProject(t *testing.T) {
+// A command makes no project of a folder, named by --project or not.
+func TestAProjectCommandNeedsAProject(t *testing.T) {
 	prev := projectDir
 	t.Cleanup(func() { projectDir = prev })
-	projectDir = ""
+	dir := t.TempDir()
+	t.Chdir(dir)
 
-	chdir := func(t *testing.T) string {
-		t.Helper()
-		dir := t.TempDir()
-		wd, err := os.Getwd()
-		if err != nil {
-			t.Fatal(err)
+	for _, named := range []string{"", dir} {
+		projectDir = named
+		if _, err := projectRoot(false); !errors.Is(err, lock.ErrNoProject) || !strings.Contains(err.Error(), "project init") {
+			t.Errorf("projectRoot with --project %q = %v, want ErrNoProject naming init", named, err)
 		}
-		if err := os.Chdir(dir); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = os.Chdir(wd) })
-		// macOS hands out a symlinked temp path; Getwd resolves it.
-		resolved, err := os.Getwd()
-		if err != nil {
-			t.Fatal(err)
-		}
-		return resolved
-	}
-
-	dir := chdir(t)
-	root, err := projectRootOrInit(false)
-	if err != nil || root != dir {
-		t.Fatalf("projectRootOrInit = (%q, %v), want %q", root, err, dir)
-	}
-
-	if _, err := projectRoot(false); !errors.Is(err, lock.ErrNoProject) {
-		t.Fatalf("projectRoot = %v, want ErrNoProject", err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, lock.DirName)); !os.IsNotExist(err) {
-		t.Error("resolving a root created cnt-lock/; only publishing should")
+		t.Error("resolving a root created cnt-lock/")
 	}
 }
 

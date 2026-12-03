@@ -64,7 +64,7 @@
 - `run`, `create --needed-by` and `project lock` decide membership with the same rules (`IsMember`). A run and a lock cannot disagree about which scripts a project owns.
 - `project ignore` stores each line anchored at the root, so a line means the same from any directory.
   - It skips a path `.gitignore` already covers, since that file is already out of the project.
-  - It walks up to the project from a subdirectory, because a path is naturally typed there.
+  - A typed path is read from the current directory, because it is naturally typed there.
   - It rewrites the file sorted, so the diff is the lines that changed.
 - A script that is not a member is read as a script outside the project: its `#DEP:` are resolved, and nothing is pinned.
 - A `#SLOT:` pins its default and every `choices=` entry, open list or not. Listing an overlay says the project uses it, so a restored project must have it. An overlay the author does not list is not recorded.
@@ -98,6 +98,7 @@
   - It also scans the scripts, only to mark a pin that a `#SLOT:` alone names. The lock does not record why a pin exists, because a build rejects a lock field it does not know.
   - A failed scan marks nothing, and the listing still works.
 - Overlays a helper used but the project does not pin are reported apart from `#DEP:` findings. They are never written as pins.
+  - A name is suggested only when an overlay of exactly that name is installed. A short name says the version has no effect on the analysis.
 - No recorded helper usage is reported as a fact. It is never a suggestion to unpin: a helper that has not run since recording began looks the same as one that no longer needs the pin.
 
 ## The project's root
@@ -105,7 +106,7 @@
 - `base:` is a reserved pin key. It holds the artifact restore treats as the container root.
 - Without it, a project would mean whichever `default_distro` the restoring machine has.
 - It is an ordinary pin at a fixed key. No manifest type says "this is a root", because `os` covers both.
-- `project lock` writes it when there is none, from the configured default distro. There is no closure to walk to decide, and recording one costs nothing.
+- `project init` and `project lock` write it when there is none, from the configured default distro. There is no closure to walk to decide, and recording one costs nothing.
 - An existing base is never replaced by `project lock`. One machine's `default_distro` must not change another's choice.
 - `project set-distro` changes it, and `--auto` goes back to the configured default distro.
 - `project set-distro` takes `distro`, `distro@identity` or `distro identity`. Two builds of one base can be installed, and the first found is not a choice the user made.
@@ -261,8 +262,9 @@ A pin answers for its own keys. A build dependency only has to leave its depende
 
 - `run`, `exec`, `create --needed-by` and a helper's required overlays act in the project the caller stands in. Standing elsewhere is the opt-out.
 - `Standing` is the one implementation. Every caller finds the root, loads the lock and refuses the same way.
-- Reads walk up to an ancestor project. Write commands do not.
-- A write reaching an ancestor project from an empty-looking subdirectory is a hazard an ambient read never is.
+- Only `project init` creates a project, so a command typed in a subfolder never makes a second one.
+- Every command but `project init` acts on the nearest project at or above, and a `project` command says which.
+- A file typed to `project pin` or `unpin` is read from the working directory. A `path:` key is from the root, so a printed command that uses one works anywhere.
 - `--project DIR` relocates the whole invocation. `--no-project` disables lookup. They are mutually exclusive.
 - A request classifies through `ParseDeclaration`, the grammar of `#DEP:`. A project path answers to the lock.
 - A declaration may carry `min=` and `max=`. A pin names one release, so a ranged declaration is answered by a pin of a release in range, and `project pin` on one is refused like a partial name, listing the installed releases in range.

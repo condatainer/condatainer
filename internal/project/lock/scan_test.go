@@ -341,8 +341,8 @@ func TestRootAtRequiresTheLockInTheDirectoryItself(t *testing.T) {
 	}
 }
 
-// Naming a project means naming it: an explicit root is never walked past.
-func TestRootForDoesNotSearchAboveAnExplicitDirectory(t *testing.T) {
+// With no name the nearest project above is taken. A named directory is never walked past.
+func TestRootForSearchesAboveOnlyWithNoName(t *testing.T) {
 	root := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, DirName), 0o775); err != nil {
 		t.Fatal(err)
@@ -351,12 +351,12 @@ func TestRootForDoesNotSearchAboveAnExplicitDirectory(t *testing.T) {
 	if err := os.MkdirAll(child, 0o775); err != nil {
 		t.Fatal(err)
 	}
-	got, err := RootFor(child, root)
-	if err != nil {
-		t.Fatal(err)
+	got, err := RootFor("", child)
+	if err != nil || mustEval(t, got) != mustEval(t, root) {
+		t.Fatalf("RootFor from a subdirectory = (%q, %v), want %q", got, err, root)
 	}
-	if mustEval(t, got) != mustEval(t, child) {
-		t.Fatalf("RootFor = %q, want the explicit %q", got, child)
+	if _, err := RootFor(child, root); !errors.Is(err, ErrNoProject) {
+		t.Fatalf("RootFor naming a subdirectory = %v, want ErrNoProject", err)
 	}
 }
 

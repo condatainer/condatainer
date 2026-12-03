@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -44,24 +43,12 @@ func newProjectIgnoreCmd() *cobra.Command {
 	return cmd
 }
 
-// ignoreProjectRoot is the project root for the current directory or the one --project names. Without --project it walks up from a subdirectory.
-func ignoreProjectRoot() (root, cwd string, err error) {
-	if cwd, err = os.Getwd(); err != nil {
-		return "", "", err
-	}
-	if projectDir != "" {
-		root, err = lock.RootFor(projectDir, cwd)
-	} else {
-		root, err = lock.RootAbove(cwd)
-	}
-	if errors.Is(err, lock.ErrNoProject) {
-		return "", "", fmt.Errorf("%w\na project is a directory containing cnt-lock/; name it with --project DIR", err)
-	}
-	return root, cwd, err
-}
-
 func runProjectIgnore(cmd *cobra.Command, args []string, remove, list bool) error {
-	root, cwd, err := ignoreProjectRoot()
+	cwd, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	root, err := projectRoot(true)
 	if err != nil {
 		return err
 	}

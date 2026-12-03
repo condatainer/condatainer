@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 
 	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/project/lock"
@@ -16,7 +17,7 @@ func newProjectStatusCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "status",
 		Short: "Show project state and unpinned declarations",
-		Long: `Show whether the current directory (or --project DIR) is a project.
+		Long: `Show the project the current directory is in, or the one --project names.
 
 - Number of pinned overlays.
 - #DEP: and #SLOT: overlays that have no pin yet.
@@ -25,25 +26,14 @@ func newProjectStatusCmd() *cobra.Command {
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(_ *cobra.Command, _ []string) error {
-			// Resolved without walking up, like every other subcommand in this
-			// family: a --project directory that looks empty must not reach an
-			// ancestor project. Only ambient callers walk up.
 			root, err := projectRoot(false)
-			if err != nil && !errors.Is(err, lock.ErrNoProject) {
-				return err
-			}
-			if err != nil {
-				return printNoProjectStatus(jsonOutput)
-			}
-			// projectRoot's --project branch takes the directory as named
-			// without verifying cnt-lock/ is actually there (RootFor's own
-			// contract); StatusAt is what actually checks, so a --project
-			// pointing at a bare subdirectory still reports "no project"
-			// instead of walking up to an unrelated ancestor.
-			status, err := project.StatusAt(root)
 			if errors.Is(err, lock.ErrNoProject) {
 				return printNoProjectStatus(jsonOutput)
 			}
+			if err != nil {
+				return err
+			}
+			status, err := project.StatusAt(root)
 			if err != nil {
 				return err
 			}
@@ -59,6 +49,7 @@ func newProjectStatusCmd() *cobra.Command {
 				}
 			}
 			printChangedFiles(status.ChangedFiles)
+			printWritableOverlays(status.WritableOverlays)
 			printUnpinnedHelperOverlays(status.UnpinnedHelperOverlays)
 			printManualPinUsage(status.ManualPinUsage)
 			printSymlinks(status.SymlinkedScripts, status.SymlinkedDirs)
@@ -70,15 +61,31 @@ func newProjectStatusCmd() *cobra.Command {
 }
 
 // printNoProjectStatus reports "no project" for `project status`, in
-// whichever format was asked for — shared by projectRoot's ambient
-// ErrNoProject and StatusAt's --project-directory ErrNoProject, so the two
-// ways of finding out there is no project here read identically.
+// whichever format was asked for.
+//   - With no --project, nothing is at or above the current directory. A named directory is not searched above, so a project there is pointed out.
 func printNoProjectStatus(jsonOutput bool) error {
 	if jsonOutput {
 		return printJSON(&project.ProjectStatus{})
 	}
-	utils.PrintMessage("No project here.")
-	utils.PrintHint("Run `condatainer project lock` to create one.")
+	if projectDir == "" {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return err
+		}
+		utils.PrintMessage("No project at or above %s.", cwd)
+		utils.PrintHint("Run `condatainer project init` to create one.")
+		return nil
+	}
+	dir, err := filepath.Abs(projectDir)
+	if err != nil {
+		return err
+	}
+	utils.PrintMessage("No project at %s.", dir)
+	if above, err := lock.RootAbove(dir); err == nil {
+		utils.PrintMessage("It is inside the project at %s.", above)
+		return nil
+	}
+	utils.PrintHint("Run `condatainer project init %s` to create one.", dir)
 	return nil
 }
 

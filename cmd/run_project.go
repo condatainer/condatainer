@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -228,6 +229,37 @@ func outsideProject(root, script string) (bool, error) {
 	}
 	member, err = lock.IsMember(realRoot, realScript)
 	return !member || err != nil, nil
+}
+
+// warnOtherProject says when the lock of a project the run does not use covers the script. shown is the script as it was typed.
+//   - Nothing is said with --project or --no-project, where the project was chosen.
+func warnOtherProject(script, shown string) {
+	if projectRootFlag != "" || noProjectRequested {
+		return
+	}
+	abs, err := filepath.Abs(script)
+	if err != nil {
+		return
+	}
+	owner, err := lock.RootAbove(filepath.Dir(abs))
+	if err != nil {
+		return
+	}
+	standing, err := standingProjectHere()
+	if err != nil || standing != nil && sameFile(standing.Root, owner) {
+		return
+	}
+	if outside, err := outsideProject(owner, abs); err != nil || outside {
+		return
+	}
+	utils.PrintWarning("%s belongs to the project at %s, which is not used from here", shown, owner)
+}
+
+// sameFile reports whether two paths reach one file or directory.
+func sameFile(a, b string) bool {
+	infoA, errA := os.Stat(a)
+	infoB, errB := os.Stat(b)
+	return errA == nil && errB == nil && os.SameFile(infoA, infoB)
 }
 
 // announceUnlocked prints the project line for a script the lock does not cover, marked, when the script declares anything to resolve.

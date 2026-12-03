@@ -46,7 +46,7 @@ func TestAChangedPinnedFile(t *testing.T) {
 		t.Errorf("changed = %v, want x.sqf", got)
 	}
 	got := refusal()
-	for _, want := range []string{"differs from the pinned testdata/old/1.0", "project pin --project " + root + " x.sqf", "--replace"} {
+	for _, want := range []string{"differs from the pinned testdata/old/1.0", "project pin --project " + root + " path:x.sqf", "--replace"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("changed file: missing %q in %s", want, got)
 		}

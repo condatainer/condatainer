@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -333,5 +334,42 @@ func TestUnresolvedReasonsTellAChangedFileFromAMissingOne(t *testing.T) {
 	want := []string{"missing dependencies: samtools/1.24", "changed files: ref.sqf"}
 	if !slices.Equal(got, want) {
 		t.Errorf("reasons = %q, want %q", got, want)
+	}
+}
+
+// A run says when the lock of a project it does not use covers the script, and says nothing where the project was chosen.
+func TestWarnOtherProject(t *testing.T) {
+	other := newProject(t)
+	writeScript(t, other, "names.sh", "echo hi\n")
+	script := filepath.Join(other, "names.sh")
+	said := func() string {
+		read, write, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		stderr := os.Stderr
+		os.Stderr = write
+		warnOtherProject(script, "names.sh")
+		os.Stderr = stderr
+		write.Close()
+		out, err := io.ReadAll(read)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(out)
+	}
+
+	if got := said(); got != "" {
+		t.Errorf("inside its own project: %q", got)
+	}
+	t.Chdir(t.TempDir())
+	if got := said(); !strings.Contains(got, "belongs to the project at") {
+		t.Errorf("from outside: %q", got)
+	}
+	prev := noProjectRequested
+	t.Cleanup(func() { noProjectRequested = prev })
+	noProjectRequested = true
+	if got := said(); got != "" {
+		t.Errorf("with --no-project: %q", got)
 	}
 }

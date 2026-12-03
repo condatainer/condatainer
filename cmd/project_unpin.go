@@ -31,7 +31,7 @@ func newProjectUnpinCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			request, err := lock.CanonicalRequest(args[0])
+			request, err := typedRequest(root, l, args[0])
 			if err != nil {
 				return err
 			}

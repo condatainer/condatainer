@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/condatainer/condatainer/internal/logging"
+	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/runtime/mount"
 	"github.com/condatainer/condatainer/internal/utils"
@@ -152,7 +153,7 @@ func slotPaths(mounts []SlotMount) []string {
 	return out
 }
 
-// SlotNames maps each bound slot to the exact overlay it mounts. It is nil when no slot is bound.
+// SlotNames maps each bound slot to the exact overlay it mounts, and a file to the value it was bound with. It is nil when no slot is bound.
 func (p *RunPlan) SlotNames() map[string]string {
 	if len(p.Slots) == 0 {
 		return nil
@@ -160,6 +161,9 @@ func (p *RunPlan) SlotNames() map[string]string {
 	names := make(map[string]string, len(p.Slots))
 	for _, m := range p.Slots {
 		names[m.Binding.Name] = m.Name
+		if module.IsPathDep(m.Binding.Requested) {
+			names[m.Binding.Name] = m.Binding.Requested
+		}
 	}
 	return names
 }

@@ -199,7 +199,7 @@ func unresolvedError(root string, resolution *Resolution) error {
 		slices.Sort(changed)
 		out.WriteString("\n\nto keep a changed file, pin it again:")
 		for _, file := range slices.Compact(changed) {
-			fmt.Fprintf(&out, "\n  condatainer project pin --project %s %s", root, file)
+			fmt.Fprintf(&out, "\n  condatainer project pin --project %s %s%s", root, lock.PathPrefix, file)
 		}
 		fmt.Fprintf(&out, "\nor bring back what is locked:\n  condatainer project restore --project %s --replace", root)
 	}

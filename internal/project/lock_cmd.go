@@ -11,6 +11,8 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact/key"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/helperhistory"
+	"github.com/condatainer/condatainer/internal/image"
+	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/project/lock"
 	"github.com/condatainer/condatainer/internal/runtime/container"
 	"github.com/condatainer/condatainer/internal/utils"
@@ -27,6 +29,8 @@ type ProjectStatus struct {
 	Unpinned []string `json:"unpinned,omitempty"`
 	// ChangedFiles are the project files that differ from their pins.
 	ChangedFiles []string `json:"changed_files,omitempty"`
+	// WritableOverlays are the writable overlays helpers use, which no pin can cover.
+	WritableOverlays []string `json:"writable_overlays,omitempty"`
 	// UnpinnedHelperOverlays and ManualPinUsage are the same two
 	// usageIndex-derived signals project/orchestrate.Lock returns.
 	UnpinnedHelperOverlays []string            `json:"unpinned_helper_overlays,omitempty"`
@@ -66,12 +70,17 @@ func statusAt(root string, l *lock.Lock) (*ProjectStatus, error) {
 	if err != nil {
 		return nil, err
 	}
+	writable, err := WritableOverlays(root)
+	if err != nil {
+		return nil, err
+	}
 	return &ProjectStatus{
 		HasProject:             true,
 		Root:                   root,
 		PinCount:               len(l.Pins),
 		Unpinned:               unpinnedRequests(l, scanned),
 		ChangedFiles:           ChangedFiles(root, l),
+		WritableOverlays:       writable,
 		UnpinnedHelperOverlays: unpinnedOverlays,
 		ManualPinUsage:         usage,
 		SymlinkedScripts:       scanned.SymlinkedScripts,
@@ -198,7 +207,9 @@ func usageIndex(root string) (map[string][]string, error) {
 //   - A catalog name/version (no overlay extension) is its own key.
 //   - A project-relative path that stays under the root once joined with location is a KindPath key.
 //   - An absolute path, a writable .img or an escaping path is never pinnable and contributes no key.
+//   - A :ro or :rw suffix is not part of the overlay.
 func classifyOverlay(overlay, location string) (string, bool) {
+	overlay = withoutMode(overlay)
 	if !utils.IsOverlay(overlay) {
 		return overlay, true
 	}
@@ -212,40 +223,85 @@ func classifyOverlay(overlay, location string) (string, bool) {
 	return lock.PathPrefix + candidate, true
 }
 
-// frozenEnvKey resolves location's frozen env.sqf, never the writable .img,
-// which has no identity to pin, to the same KindPath key classifyOverlay would
-// give an ordinary recorded overlay at that path. It isn't a fourth, special
-// case, once it's the frozen form.
+// withoutMode is overlay without its :ro or :rw suffix.
+func withoutMode(overlay string) string {
+	return strings.TrimSuffix(strings.TrimSuffix(overlay, ":ro"), ":rw")
+}
+
+// frozenEnvKey is the KindPath key of location's frozen env.sqf, which a writable .img on top leaves to be pinned.
 func frozenEnvKey(root, location string) (string, bool) {
 	dir := filepath.Join(root, filepath.FromSlash(location))
-	resolved := container.ResolveEnvOverlay("", dir)
-	if resolved == "" || utils.IsImg(resolved) {
+	snapshot := container.FindEnvSnapshot(dir)
+	if snapshot == "" {
 		return "", false
 	}
-	rel, err := filepath.Rel(root, resolved)
+	rel, ok := underRoot(root, snapshot)
+	return lock.PathPrefix + rel, ok
+}
+
+// underRoot is path relative to root, slash-separated, and false for a path outside it.
+func underRoot(root, path string) (string, bool) {
+	rel, err := filepath.Rel(root, path)
 	if err != nil {
 		return "", false
 	}
 	rel = filepath.ToSlash(rel)
-	if rel == ".." || strings.HasPrefix(rel, "../") {
-		return "", false
-	}
-	return lock.PathPrefix + path.Clean(rel), true
+	return rel, rel != ".." && !strings.HasPrefix(rel, "../")
 }
 
-// UnpinnedHelperOverlays is usageIndex's keys with no matching entry in
-// l.Pins — a suggestion, never a fallback. It never writes a pin and never
-// becomes a scan Finding.
+// WritableOverlays lists the writable overlays under root that helpers use, sorted. One has no identity, so what it holds is not pinned until it is frozen.
+//   - It is the environment .img of a folder a helper ran in, and an .img a recorded run added.
+func WritableOverlays(root string) ([]string, error) {
+	all, err := helperhistory.ListAll(root)
+	if err != nil {
+		return nil, err
+	}
+	found := map[string]bool{}
+	add := func(path string) {
+		if rel, ok := underRoot(root, path); ok && utils.IsImg(path) && utils.FileExists(path) {
+			found[rel] = true
+		}
+	}
+	for _, byLocation := range all {
+		for location, combos := range byLocation {
+			dir := filepath.Join(root, filepath.FromSlash(location))
+			add(utils.FindEnvOverlay("", dir))
+			for _, combo := range combos {
+				for _, overlay := range combo.Overlays {
+					if file := withoutMode(overlay); !filepath.IsAbs(file) {
+						add(filepath.Join(dir, file))
+					}
+				}
+			}
+		}
+	}
+	return slices.Sorted(maps.Keys(found)), nil
+}
+
+// UnpinnedHelperOverlays is usageIndex's keys with no pin that could be pinned as they are — a suggestion, never a fallback.
+//   - A name is suggested only when an overlay of exactly that name is installed. A short name says the version does not matter.
+//   - It never writes a pin and never becomes a scan Finding.
 func UnpinnedHelperOverlays(root string, l *lock.Lock) ([]string, error) {
 	index, err := usageIndex(root)
 	if err != nil {
 		return nil, err
 	}
+	installed, err := image.ScanOverlays(image.ScanOptions{})
+	if err != nil {
+		return nil, err
+	}
 	var out []string
 	for pinKey := range index {
-		if _, pinned := l.Pins[pinKey]; !pinned {
-			out = append(out, pinKey)
+		if _, pinned := l.Pins[pinKey]; pinned {
+			continue
 		}
+		if !strings.HasPrefix(pinKey, lock.PathPrefix) {
+			dep, err := module.ParseDep(pinKey)
+			if err != nil || dep.String() != dep.NameVersion() || len(installed[dep.NameVersion()]) == 0 {
+				continue
+			}
+		}
+		out = append(out, pinKey)
 	}
 	sort.Strings(out)
 	return out, nil

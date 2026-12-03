@@ -351,6 +351,7 @@ func runScript(cmd *cobra.Command, args []string) error {
 	// A project's lock governs what this script mounts. Resolved before the dry
 	// run so a preview reports the identities the run would actually mount, not
 	// whatever currently answers to their names.
+	warnOtherProject(contentScript, originScriptPath)
 	projectRun, err := projectRunContext(cmd.Context(), contentScript, header, !runDryRun && !willSubmitRun(scriptSpecs), runDryRun)
 	if err != nil {
 		return err

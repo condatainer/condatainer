@@ -75,6 +75,7 @@ func TestFrozenEnvKeyNoneFound(t *testing.T) {
 // name.
 func TestUsageIndexIncludesFrozenEnvOnceAHelperHasRunThere(t *testing.T) {
 	requireSquashfsTools(t)
+	installOverlays(t, "build-essential")
 	root := projectRoot(t)
 	packEnvSqf(t, filepath.Join(root, "env.sqf"))
 	if err := helperhistory.RecordUsed(root, "rstudio-server", ".", nil, []string{"build-essential"}, nil); err != nil {

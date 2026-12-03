@@ -1,9 +1,7 @@
 package cmd
 
 import (
-	"errors"
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/artifact/meta"
@@ -22,14 +20,14 @@ func newProjectLockCmd() *cobra.Command {
 		Long: `Pin the overlays the project's scripts name in #DEP: and #SLOT: lines.
 
 - A script is a file that starts with #!/bin/bash or #!/bin/env <interpreter>.
-- Creates cnt-lock/ if needed, and drops pins that no script declares any more.
+- Needs a project, made by ` + "`project init`" + `. Drops pins no script declares.
 - It pins this architecture and keeps the others. Run it on each to cover all.
 - Skips dot directories, symlinks, and what .gitignore or ` + "`project ignore`" + ` list.
 - Fails on a #DEP: or #SLOT: overlay not installed under its full name.`,
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			root, err := projectRootOrInit(!jsonOutput)
+			root, err := projectRoot(!jsonOutput)
 			if err != nil {
 				return err
 			}
@@ -42,30 +40,6 @@ func newProjectLockCmd() *cobra.Command {
 	}
 	jsonFlag(cmd.Flags(), &jsonOutput)
 	return cmd
-}
-
-// projectRootOrInit resolves the root like projectRoot, but treats a directory with no cnt-lock/ as one to create.
-//   - Only `project lock` uses it: scanning for declarations is what makes a directory a project.
-//   - Every other subcommand acts on existing pins, and would create an empty project from a mistyped path.
-func projectRootOrInit(announce bool) (string, error) {
-	root, err := projectRoot(false)
-	if err != nil && !errors.Is(err, lock.ErrNoProject) {
-		return "", err
-	}
-	created := err != nil
-	if created {
-		if root, err = os.Getwd(); err != nil {
-			return "", err
-		}
-	}
-	if announce {
-		if created {
-			utils.PrintMessage("New project: %s", root)
-		} else {
-			utils.PrintMessage("Project: %s", root)
-		}
-	}
-	return root, nil
 }
 
 // pinAddress is where a request went, written as the store writes an address, name@identity.
@@ -147,6 +121,7 @@ func reportLockState(cmd *cobra.Command, result *orchestrate.LockResult, jsonOut
 	}
 	printChangedFiles(result.ChangedFiles)
 	printUnpublishedNote(l, pinned)
+	printWritableOverlays(result.WritableOverlays)
 	printUnpinnedHelperOverlays(result.UnpinnedHelperOverlays)
 	printManualPinUsage(result.ManualPinUsage)
 	printSymlinks(scanned.SymlinkedScripts, scanned.SymlinkedDirs)
@@ -194,6 +169,7 @@ func lockDoc(result *orchestrate.LockResult) *report.ProjectLock {
 		Requests:               report.List[report.Declaration]{},
 		Findings:               findings(scanned.Findings),
 		ChangedFiles:           result.ChangedFiles,
+		WritableOverlays:       result.WritableOverlays,
 		UnpinnedHelperOverlays: result.UnpinnedHelperOverlays,
 		ManualPinUsage:         result.ManualPinUsage,
 		SymlinkedScripts:       scanned.SymlinkedScripts,

@@ -25,8 +25,6 @@ func RootAt(dir string) (string, error) {
 }
 
 // RootAbove walks up from dir to the nearest directory containing cnt-lock/, or ErrNoProject.
-//   - It serves ambient reads (Standing.StandingAt).
-//   - RootFor keeps RootAt: a write command must not reach an ancestor project from a subdirectory.
 func RootAbove(dir string) (string, error) {
 	absolute, err := filepath.Abs(dir)
 	if err != nil {
@@ -45,11 +43,11 @@ func RootAbove(dir string) (string, error) {
 }
 
 // RootFor resolves the project root a command should act on: the explicit
-// --project directory when given, otherwise the current one. An explicit
-// directory is taken as named, never re-derived.
+// --project directory when given, otherwise the nearest at or above start.
+//   - An explicit directory holds cnt-lock/ itself, and nothing above it is searched.
 func RootFor(explicit, start string) (string, error) {
 	if explicit == "" {
-		return RootAt(start)
+		return RootAbove(start)
 	}
 	dir, err := filepath.Abs(explicit)
 	if err != nil {
@@ -62,7 +60,7 @@ func RootFor(explicit, start string) (string, error) {
 	if !info.IsDir() {
 		return "", fmt.Errorf("project path is not a directory: %s", dir)
 	}
-	return dir, nil
+	return RootAt(dir)
 }
 
 // Dir is the lock directory inside a project root.

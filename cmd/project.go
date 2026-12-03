@@ -24,6 +24,7 @@ var projectCmd = &cobra.Command{
 	Long: `Pin, restore and publish the overlays a project's scripts depend on.
 
 - A project is a folder holding a cnt-lock/ directory.
+- ` + "`project init`" + ` makes one.
 - Locking pins each #DEP: and #SLOT: overlay of its scripts to one build.
 - The same scripts then run the same way on another machine.
 
@@ -70,15 +71,15 @@ type stepAt struct{ artifact, destination string }
 
 func init() {
 	rootCmd.AddCommand(projectCmd)
-	projectCmd.PersistentFlags().StringVar(&projectDir, "project", "", "Project root (default: the current directory)")
-	projectCmd.AddCommand(newProjectLockCmd(), newProjectStatusCmd(), newProjectPinCmd(), newProjectUnpinCmd(),
+	projectCmd.PersistentFlags().StringVar(&projectDir, "project", "", "Project root (default: the nearest project at or above the current directory)")
+	projectCmd.AddCommand(newProjectInitCmd(), newProjectLockCmd(), newProjectStatusCmd(), newProjectPinCmd(), newProjectUnpinCmd(),
 		newProjectIgnoreCmd(),
 		newProjectSelectDistroCmd(), newProjectSelectMatchCmd(), newProjectListCmd(), newProjectValidateCmd(),
 		newProjectRestoreCmd(), newProjectRegistryCmd())
 }
 
-// projectRoot resolves the root a command acts on — the current directory, or
-// the one --project names — and reports it once.
+// projectRoot resolves the root a command acts on — the nearest project at or
+// above the current directory, or the one --project names — and reports it once.
 func projectRoot(announce bool) (string, error) {
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -86,8 +87,7 @@ func projectRoot(announce bool) (string, error) {
 	}
 	root, err := lock.RootFor(projectDir, cwd)
 	if errors.Is(err, lock.ErrNoProject) {
-		return "", fmt.Errorf("%w\na project is a directory containing %s; create one with %s, or name it with %s",
-			err, "cnt-lock/", "condatainer project lock", "--project DIR")
+		return "", noProjectError(err, projectDir)
 	}
 	if err != nil {
 		return "", err
@@ -96,6 +96,32 @@ func projectRoot(announce bool) (string, error) {
 		utils.PrintMessage("Project: %s", root)
 	}
 	return root, nil
+}
+
+// noProjectError is why there is no project to act on. A directory --project named that lies inside one is told which.
+func noProjectError(err error, named string) error {
+	if named != "" {
+		if above, aboveErr := lock.RootAbove(named); aboveErr == nil {
+			return fmt.Errorf("%w\nit is inside the project at %s", err, above)
+		}
+	}
+	return fmt.Errorf("%w\na project is a directory containing cnt-lock/; create one with `condatainer project init`, or name it with --project DIR", err)
+}
+
+// typedRequest is the pin key for what was typed to a project command.
+//   - A file is read from the current directory and keyed by where it is under the root.
+//   - A name, and a `path:` key, which is relative to the root, are taken as written.
+func typedRequest(root string, current *lock.Lock, value string) (string, error) {
+	value = strings.TrimSpace(value)
+	if strings.HasPrefix(value, lock.PathPrefix) {
+		return lock.CanonicalRequest(value)
+	}
+	standing := &project.Standing{Root: root, Lock: current}
+	request, reason := standing.Declare(value, "", "")
+	if reason != "" {
+		return "", fmt.Errorf("%w: %s", lock.ErrInvalid, reason)
+	}
+	return request.Key, nil
 }
 
 // printSymlinks reports what the scan skipped as symlinks: a script is a warning, since its #DEP: is never pinned, and a directory is a note.
@@ -115,7 +141,7 @@ func printChangedFiles(files []string) {
 	}
 	utils.PrintWarning("%d file(s) differ from their pins:", len(files))
 	for _, file := range files {
-		utils.PrintMessage("  %s", file)
+		utils.PrintMessage("  %s%s", lock.PathPrefix, file)
 	}
 	utils.PrintHint("Run `condatainer project pin <file>` to lock a file as it is now.")
 }
@@ -130,7 +156,18 @@ func printUnpinnedHelperOverlays(names []string) {
 	for _, name := range names {
 		utils.PrintMessage("  %s", name)
 	}
-	utils.PrintHint("Run `condatainer project pin <name> <identity>` to pin one, if it should be locked.")
+	utils.PrintHint("Run `condatainer project pin <name or file>` to pin one, if it should be locked.")
+}
+
+// printWritableOverlays lists the writable overlays helpers use, which no pin can cover.
+func printWritableOverlays(files []string) {
+	if len(files) == 0 {
+		return
+	}
+	utils.PrintMessage("Writable overlays used by helpers, not pinned until frozen:")
+	for _, file := range files {
+		utils.PrintMessage("  %s", file)
+	}
 }
 
 // printManualPinUsage prints, next to the manual pins report, which

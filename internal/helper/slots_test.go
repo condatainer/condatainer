@@ -159,6 +159,7 @@ func TestHelperRunRecordsSlotsInHistory(t *testing.T) {
 	plan := &RunPlan{Slots: []SlotMount{
 		{Binding: mount.Binding{Decl: mount.Decl{Name: "genome"}}, Name: "grch38/genome/gencode/49"},
 		{Binding: mount.Binding{Decl: mount.Decl{Name: "index"}}, Name: "grch38/star/2.7.11b"},
+		{Binding: mount.Binding{Decl: mount.Decl{Name: "ref"}, Requested: "./ref.sqf"}, Name: "samtools/1.24"},
 	}}
 	run := HelperRun{ID: "x", Slots: plan.SlotNames()}
 	data, err := json.Marshal(run)
@@ -169,7 +170,7 @@ func TestHelperRunRecordsSlotsInHistory(t *testing.T) {
 	if err := json.Unmarshal(data, &back); err != nil {
 		t.Fatal(err)
 	}
-	if back.Slots["genome"] != "grch38/genome/gencode/49" || back.Slots["index"] != "grch38/star/2.7.11b" {
+	if back.Slots["genome"] != "grch38/genome/gencode/49" || back.Slots["index"] != "grch38/star/2.7.11b" || back.Slots["ref"] != "./ref.sqf" {
 		t.Errorf("slots = %v", back.Slots)
 	}
 	if (&RunPlan{}).SlotNames() != nil {

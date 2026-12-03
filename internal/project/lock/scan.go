@@ -52,8 +52,9 @@ type Request struct {
 	Path string
 	// Fallback is the root-relative pin key a path declaration also answers to when nothing is pinned under Key. Empty when Key is the only reading.
 	Fallback string
+	// Written is the value as a run was given it, set for a file a run declares. A scan leaves it empty.
+	Written string
 	// SlotOnly is true when only a #SLOT: names this, as its default or one of its choices.
-	// A run mounts it only when the slot binds it, so a run mounts the other requests alone.
 	SlotOnly bool
 	// Scripts are the project-relative scripts that declared this, sorted.
 	// Displayed, never serialized: rescanning finds them again.
@@ -104,17 +105,6 @@ type Finding struct {
 	Header bool
 }
 
-// Mounted is the requests a run of the scanned scripts mounts: every request a #DEP: names.
-func (r *ScanResult) Mounted() []Request {
-	var out []Request
-	for _, request := range r.Requests {
-		if !request.SlotOnly {
-			out = append(out, request)
-		}
-	}
-	return out
-}
-
 // ScanResult is what a project declares.
 type ScanResult struct {
 	// Requests are unique declarations, sorted by key.
@@ -126,30 +116,6 @@ type ScanResult struct {
 	SymlinkedScripts []string
 	// SymlinkedDirs are symlinks to directories. Their contents are never read.
 	SymlinkedDirs []string
-}
-
-// ScanScript reads one script's declarations, merged and finalized exactly as Scan does for a whole project.
-//   - Execution reads a script through this rather than through its own parse, so a run and a lock cannot disagree about what the script declares — which is the only reason a lock means anything at run time.
-//   - The script must be inside root.
-func ScanScript(root, script string) (*ScanResult, error) {
-	rel, err := ScriptRel(root, script)
-	if err != nil {
-		return nil, err
-	}
-	if script, err = filepath.Abs(script); err != nil {
-		return nil, err
-	}
-	result := &ScanResult{}
-	merged := map[string]*Request{}
-	scanned, err := scanScript(script, rel, merged, result)
-	if err != nil {
-		return nil, err
-	}
-	if scanned {
-		result.Scripts = append(result.Scripts, rel)
-	}
-	finalize(merged, result)
-	return result, nil
 }
 
 // ScanOptions tunes discovery.
@@ -220,17 +186,6 @@ func finalize(merged map[string]*Request, result *ScanResult) {
 	})
 }
 
-// ParseWritten turns a value a script writes, in a #DEP: or a #SLOT:, into the Request the project locks it as.
-//   - It is ParseDeclaration, with a relative path read from the script's folder first.
-//   - script is the script's path under the project root, slash-separated. Empty, the value is read as ParseDeclaration reads it.
-func ParseWritten(value, script string) (Request, string) {
-	request, reason := ParseDeclaration(value)
-	if reason != "" {
-		return request, reason
-	}
-	return anchorToScript(request, script), ""
-}
-
 // anchorToScript reads a relative path declaration from the folder of the script that wrote it.
 //   - The path is then Key; the root-relative reading becomes Fallback when it stays inside the project.
 //   - A script at the root, an absolute path and a path that leaves the project from the script's folder are left as written.
@@ -264,12 +219,13 @@ func scanScript(path, rel string, merged map[string]*Request, result *ScanResult
 	header, err := runscript.Parse(rel, text)
 	result.Findings = append(result.Findings, findingsOf(rel, err)...)
 	declare := func(value string, line int, slotOnly bool) {
-		request, reason := ParseWritten(value, rel)
+		request, reason := ParseDeclaration(value)
 		if reason != "" {
 			result.Findings = append(result.Findings, Finding{
 				Script: rel, Line: line, Text: value, Reason: reason})
 			return
 		}
+		request = anchorToScript(request, rel)
 		request.SlotOnly = slotOnly
 		mergeKey := request.Key + "\x00" + request.Fallback
 		have, ok := merged[mergeKey]

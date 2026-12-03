@@ -25,7 +25,7 @@ func TestStandingAtNilOutsideAProject(t *testing.T) {
 func TestStandingResolveNamesEmptyWithNoNames(t *testing.T) {
 	standing := &Standing{Root: projectRoot(t), Lock: lock.New()}
 
-	if mounts, err := standing.ResolveNames(context.Background(), nil); mounts != nil || err != nil {
+	if mounts, err := standing.ResolveNames(context.Background(), "", nil); mounts != nil || err != nil {
 		t.Fatalf("mounts = %v, err = %v, want nil and no error with no names", mounts, err)
 	}
 }
@@ -42,7 +42,7 @@ func TestStandingResolveNamesLeavesAnUnpinnedNameEmpty(t *testing.T) {
 		t.Fatalf("StandingAt: standing = %v, err = %v", standing, err)
 	}
 
-	mounts, err := standing.ResolveNames(context.Background(), []string{"ubuntu24/build-essential"})
+	mounts, err := standing.ResolveNames(context.Background(), "", []string{"ubuntu24/build-essential"})
 	if err != nil {
 		t.Fatalf("an unpinned required overlay was refused: %v", err)
 	}
@@ -65,7 +65,7 @@ func TestStandingResolveNamesRefusesAMissingArtifact(t *testing.T) {
 		t.Fatalf("StandingAt: standing = %v, err = %v", standing, err)
 	}
 
-	if _, err := standing.ResolveNames(context.Background(), []string{"ubuntu24/build-essential"}); err == nil {
+	if _, err := standing.ResolveNames(context.Background(), "", []string{"ubuntu24/build-essential"}); err == nil {
 		t.Fatal("a pin with no vendored artifact was accepted")
 	}
 }

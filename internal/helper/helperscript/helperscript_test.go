@@ -133,6 +133,9 @@ func TestParseRefuses(t *testing.T) {
 		"#ENV_PACKAGE: py thon":                                   "1: #ENV_PACKAGE",
 		"#ENV_PACKAGE: python\n#ENV_PACKAGE: conda-forge::python": "python is declared on line 1 too",
 		"#ENV_REQUIRED: no":                                       "1: #ENV_REQUIRED",
+		"#DEP: overlays/tool.sqf":                                 "a helper names overlays, and overlays/tool.sqf is a file",
+		"#SLOT: r default=./r.sqf":                                "a helper names overlays, and ./r.sqf is a file",
+		"#SLOT: r choices=r/4.5.1,env.img":                        "a helper names overlays, and env.img is a file",
 	} {
 		_, err := Parse("demo", []byte(text+"\n"))
 		if err == nil || !strings.Contains(err.Error(), want) || !strings.HasPrefix(err.Error(), "Cannot parse demo:\n") {

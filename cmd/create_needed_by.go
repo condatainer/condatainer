@@ -14,6 +14,7 @@ import (
 	"github.com/condatainer/condatainer/internal/conda"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/module"
+	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/project/lock"
 	"github.com/condatainer/condatainer/internal/report"
 	"github.com/condatainer/condatainer/internal/runtime/runscript"
@@ -134,7 +135,7 @@ func scriptsInDir(dir string) ([]string, error) {
 // A project pins exact identities, so it is installed by `project lock` and `project restore`, not by name.
 func refuseProjectScripts(scripts []string) error {
 	for _, script := range scripts {
-		if projectScript(script) == "" {
+		if !projectCoversScript(script) {
 			continue
 		}
 		standing, err := standingProjectHere()
@@ -148,14 +149,11 @@ func refuseProjectScripts(scripts []string) error {
 	return nil
 }
 
-// neededKey is how a request is told apart from another: an overlay file by its absolute path, a name by its normalized form.
-func neededKey(value string) (key, request string) {
+// neededKey is how a request of the script in scriptDir is told apart from another: an overlay file by the path it means, a name by its normalized form.
+func neededKey(value, scriptDir string) (key, request string) {
 	if module.IsPathDep(value) {
-		abs, err := filepath.Abs(value)
-		if err != nil {
-			return value, value
-		}
-		return abs, abs
+		path := neededPath(value, scriptDir)
+		return path, path
 	}
 	if dep, err := module.ParseDep(value); err == nil {
 		return dep.String(), dep.String()
@@ -164,10 +162,23 @@ func neededKey(value string) (key, request string) {
 	return name, name
 }
 
+// neededPath is the overlay file a script's value means: the one a run finds, beside the script and then in the current directory.
+//   - A file in neither is built, beside the first of the two that has its source. With no source it is the script folder's.
+func neededPath(value, scriptDir string) string {
+	path, found := project.FindFile(value, scriptDir, "")
+	if found || findSiblingSourceFile(path) != "" {
+		return path
+	}
+	if here, _ := project.FindFile(value, "", ""); findSiblingSourceFile(here) != "" {
+		return here
+	}
+	return path
+}
+
 // neededOverlays is every overlay the scripts declare, once, with where each stands.
 //   - A #DEP: is read by the rule a run mounts it by.
 //   - A #SLOT: lists its default and every choice. One no #DEP: names is read by the rule a run binds a slot by.
-//   - A relative overlay file is read against the current directory, as a run reads it.
+//   - A relative overlay file is looked for beside its script, then in the current directory, as a run looks.
 func neededOverlays(ctx context.Context, scripts []string) ([]scriptDep, error) {
 	var depValues, slotValues []string
 	seenDep, seenSlot := map[string]bool{}, map[string]bool{}
@@ -179,16 +190,16 @@ func neededOverlays(ctx context.Context, scripts []string) ([]scriptDep, error) 
 		}
 		headers[i] = header
 		for _, value := range header.DepValues() {
-			if key, request := neededKey(value); !seenDep[key] {
+			if key, request := neededKey(value, filepath.Dir(script)); !seenDep[key] {
 				seenDep[key] = true
 				depValues = append(depValues, request)
 			}
 		}
 	}
-	for _, header := range headers {
+	for i, header := range headers {
 		for _, decl := range header.Slots {
 			for _, value := range decl.Listed() {
-				if key, request := neededKey(value); !seenDep[key] && !seenSlot[key] {
+				if key, request := neededKey(value, filepath.Dir(scripts[i])); !seenDep[key] && !seenSlot[key] {
 					seenSlot[key] = true
 					slotValues = append(slotValues, request)
 				}
@@ -198,7 +209,7 @@ func neededOverlays(ctx context.Context, scripts []string) ([]scriptDep, error) 
 
 	var wanted []scriptDep
 	if len(depValues) > 0 {
-		resolved, _, err := scriptDeps(ctx, depValues)
+		resolved, _, err := scriptDeps(ctx, depValues, "")
 		if err != nil {
 			return nil, err
 		}
@@ -217,14 +228,15 @@ func neededOverlays(ctx context.Context, scripts []string) ([]scriptDep, error) 
 // slotOverlayStates says where each overlay a slot lists stands, by the rule a run binds a slot by.
 func slotOverlayStates(ctx context.Context, requests []string) ([]scriptDep, error) {
 	parsed := make([]lock.Request, len(requests))
+	var outside *project.Standing
 	for i, value := range requests {
-		request, reason := lock.ParseDeclaration(value)
+		request, reason := outside.Declare(value, "", "")
 		if reason != "" {
 			return nil, fmt.Errorf("%s: %s", value, reason)
 		}
 		parsed[i] = request
 	}
-	mounts, _, err := resolveSlotMounts(ctx, parsed, false)
+	mounts, err := resolveSlotMounts(ctx, parsed, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -430,14 +442,14 @@ func scriptNeedsOf(scripts []string) ([]scriptNeeds, error) {
 			return nil, err
 		}
 		for _, value := range header.DepValues() {
-			if key, request := neededKey(value); !seen[key] {
+			if key, request := neededKey(value, filepath.Dir(script)); !seen[key] {
 				seen[key] = true
 				entry.Needs = append(entry.Needs, scriptNeed{Request: request})
 			}
 		}
 		for _, decl := range header.Slots {
 			for _, value := range decl.Listed() {
-				key, request := neededKey(value)
+				key, request := neededKey(value, filepath.Dir(script))
 				if seen[key] {
 					continue
 				}

@@ -606,22 +606,6 @@ func TestScanPinsSlotDefaultsAndChoices(t *testing.T) {
 	if find(t, result, "grcm39/genome/gencode/37").SlotOnly {
 		t.Error("a #DEP: elsewhere makes the request a mounted one")
 	}
-	var mounted []string
-	for _, r := range result.Mounted() {
-		mounted = append(mounted, r.Key)
-	}
-	if want := []string{"grcm39/genome/gencode/37", "salmon/1.10.0"}; !reflect.DeepEqual(mounted, want) {
-		t.Errorf("mounted = %v, want %v", mounted, want)
-	}
-}
-
-func TestScanScriptMountsNoSlotOnlyRequest(t *testing.T) {
-	root := t.TempDir()
-	script := write(t, root, "quant.sh", "#!/bin/bash\n#SLOT: genome default=grch38/genome/gencode/49\n#DEP: grch38/genome/gencode/49\n#DEP: salmon/1.10.0\n")
-	result, err := ScanScript(root, script)
-	if err != nil || len(result.Mounted()) != 2 {
-		t.Fatalf("mounted = %v, err = %v: a #DEP: before or after the slot keeps the request mounted", result.Mounted(), err)
-	}
 }
 
 func TestScanReportsABadSlot(t *testing.T) {

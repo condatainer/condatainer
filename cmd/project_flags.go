@@ -94,13 +94,20 @@ func standingProjectHere() (*project.Standing, error) {
 // printMounts says what each dependency resolved to, as `request → name`.
 //   - Outside a project only a request that became a different name is shown.
 //   - In a project every dependency is shown, as mountTarget writes it.
-//   - A file has no name to expand and is not shown.
+//   - A file is written as it was given. One with no pin has no name to expand, and in a project is marked, unless it is writable.
 func printMounts(mounts []project.Mount, inProject bool) {
 	for _, mount := range mounts {
+		written := mount.Request
+		if mount.Written != "" {
+			written = mount.Written
+		}
 		switch {
 		case mount.Name == "":
+			if inProject && mount.Unpinned && !utils.IsImg(mount.Path) {
+				utils.PrintMessage("%s  (not pinned)", written)
+			}
 		case inProject:
-			utils.PrintMessage("%s → %s", mount.Request, mountTarget(mount))
+			utils.PrintMessage("%s → %s", written, mountTarget(mount))
 		case mount.Name != mount.Request:
 			utils.PrintMessage("%s → %s", mount.Request, mount.Name)
 		}
@@ -115,7 +122,7 @@ func mountTarget(m project.Mount) string {
 
 // mountParts is mountTarget before its notes are written.
 //   - An equivalent build shows its own identity and is noted.
-//   - A line with no pin of its own is noted, whether it borrows another line's pin or takes what is installed.
+//   - A line with no pin of its own is noted, whether it borrows another line's pin or takes what is installed. A writable file is not, since it has nothing to pin.
 func mountParts(m project.Mount) (target string, notes []string) {
 	target = m.Name
 	switch {
@@ -125,7 +132,7 @@ func mountParts(m project.Mount) (target string, notes []string) {
 	case m.Identity != "":
 		target += "@" + identityPrefix(m.Identity)
 	}
-	if m.Live || m.Borrowed || m.Unpinned {
+	if m.Live || m.Borrowed || m.Unpinned && !utils.IsImg(m.Path) {
 		notes = append(notes, "not pinned")
 	}
 	return target, notes

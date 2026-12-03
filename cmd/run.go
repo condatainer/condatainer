@@ -17,6 +17,7 @@ import (
 	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/image/sif"
 	"github.com/condatainer/condatainer/internal/module"
+	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/runtime/apptainer"
 	execpkg "github.com/condatainer/condatainer/internal/runtime/exec"
 	"github.com/condatainer/condatainer/internal/runtime/hostrun"
@@ -263,7 +264,7 @@ func runScript(cmd *cobra.Command, args []string) error {
 	subjects := jobrequest.Subjects{}
 	if slotsPlanned {
 		header = readRunScript(scriptPath, originScriptPath)
-		slots, slotErr = planSlots(cmd.Context(), header, runSlots, projectScript(scriptPath))
+		slots, slotErr = planSlots(cmd.Context(), header, runSlots, scriptPath, projectCoversScript(scriptPath))
 		subjects = slotSubjects(slots)
 	}
 	subjects.Skip = flagResourceHeaders()
@@ -357,7 +358,7 @@ func runScript(cmd *cobra.Command, args []string) error {
 
 	// Dry run: print summary and exit without executing
 	if runDryRun {
-		reasons := dryRunRefusals(cmd.Context(), header, scriptSpecs, arraySpec, projectRun)
+		reasons := dryRunRefusals(cmd.Context(), contentScript, header, scriptSpecs, arraySpec, projectRun)
 		printDryRunSummary(cmd.Context(), header, contentScript, originScriptPath, scriptSpecs, scriptArgs, arraySpec, projectRun, len(reasons) == 0)
 		if len(reasons) > 0 {
 			return fmt.Errorf("the run would not start: %s", strings.Join(reasons, "; "))
@@ -375,7 +376,7 @@ func runScript(cmd *cobra.Command, args []string) error {
 		// only the script's own directory is bound, and apptainer's automatic
 		// binds cover $HOME and the working directory alone.
 		runBindPaths = append(runBindPaths, projectRun.Root)
-	} else if overlays, err = resolveDeps(cmd.Context(), header, originScriptPath); err != nil {
+	} else if overlays, err = resolveDeps(cmd.Context(), header, contentScript, originScriptPath); err != nil {
 		if errors.Is(err, errRunAborted) {
 			exit(ExitCodeError)
 		}
@@ -384,7 +385,7 @@ func runScript(cmd *cobra.Command, args []string) error {
 
 	// The slots mount among the #DEP: lines, in the order the header writes them all. A submitted job repeats the slots by exact name.
 	if !slotsPlanned {
-		slots, slotErr = planSlots(cmd.Context(), header, runSlots, projectRun.script())
+		slots, slotErr = planSlots(cmd.Context(), header, runSlots, contentScript, projectRun != nil)
 	}
 	if slotErr != nil {
 		if reportSlotError(slotErr) {
@@ -757,12 +758,32 @@ func writableRefusal(specs *scheduler.ScriptSpecs, arraySpec *scheduler.ArraySpe
 	return ""
 }
 
+// unresolvedReasons names the lines a project run cannot mount: those that are missing, and the files that differ from their pins.
+func unresolvedReasons(unresolved []project.Unresolved) []string {
+	var missing, changed []string
+	for _, u := range unresolved {
+		if u.Changed != "" {
+			changed = append(changed, u.Changed)
+		} else {
+			missing = append(missing, u.Request)
+		}
+	}
+	var reasons []string
+	if len(missing) > 0 {
+		reasons = append(reasons, "missing dependencies: "+strings.Join(missing, ", "))
+	}
+	if len(changed) > 0 {
+		reasons = append(reasons, "changed files: "+strings.Join(changed, ", "))
+	}
+	return reasons
+}
+
 // dryRunRefusals lists what would stop the real run before it starts, in the
 // order the run checks it: runRefusals, then the slots and the dependencies.
 // A project run has already resolved its dependencies.
-func dryRunRefusals(ctx context.Context, header runscript.Header, specs *scheduler.ScriptSpecs, arraySpec *scheduler.ArraySpec, projectRun *projectContext) []string {
+func dryRunRefusals(ctx context.Context, script string, header runscript.Header, specs *scheduler.ScriptSpecs, arraySpec *scheduler.ArraySpec, projectRun *projectContext) []string {
 	reasons := runRefusals(specs, arraySpec)
-	if _, err := planSlots(ctx, header, runSlots, projectRun.script()); err != nil {
+	if _, err := planSlots(ctx, header, runSlots, script, projectRun != nil); err != nil {
 		var missing *errSlotMissing
 		if errors.As(err, &missing) {
 			reasons = append(reasons, "missing slot overlays: "+strings.Join(missing.Names, ", "))
@@ -771,16 +792,9 @@ func dryRunRefusals(ctx context.Context, header runscript.Header, specs *schedul
 		}
 	}
 	if projectRun != nil {
-		if len(projectRun.Unresolved) > 0 {
-			missing := make([]string, len(projectRun.Unresolved))
-			for i, u := range projectRun.Unresolved {
-				missing[i] = u.Request
-			}
-			reasons = append(reasons, "missing dependencies: "+strings.Join(missing, ", "))
-		}
-		return reasons
+		return append(reasons, unresolvedReasons(projectRun.Unresolved)...)
 	}
-	resolved, _, err := scriptDeps(ctx, header.DepValues())
+	resolved, _, err := scriptDeps(ctx, header.DepValues(), filepath.Dir(script))
 	if err != nil {
 		return append(reasons, err.Error())
 	}
@@ -825,8 +839,8 @@ func isRanged(declaration string) bool {
 
 // resolveDeps resolves the script's #DEP: lines, checks installed overlays, and returns resolved paths.
 // Returns errRunAborted (message already printed) if any dependencies are missing.
-func resolveDeps(ctx context.Context, header runscript.Header, originScriptPath string) (overlays []string, err error) {
-	resolved, mounts, err := scriptDeps(ctx, header.DepValues())
+func resolveDeps(ctx context.Context, header runscript.Header, contentScript, originScriptPath string) (overlays []string, err error) {
+	resolved, mounts, err := scriptDeps(ctx, header.DepValues(), filepath.Dir(contentScript))
 	if err != nil {
 		utils.PrintError("%v", err)
 		return nil, errRunAborted
@@ -1094,14 +1108,14 @@ func printDryRunSummary(ctx context.Context, header runscript.Header, contentScr
 	// A dry run reports the base rather than building it, so an uninstalled one shows as the error the real run would hit.
 	base := dryBase(ctx, projectRun)
 	if projectRun != nil {
-		projectDryDependencies(base, header, projectRun)
-	} else if resolved, _, err := scriptDeps(ctx, header.DepValues()); err != nil {
+		projectDryDependencies(base, projectRun)
+	} else if resolved, _, err := scriptDeps(ctx, header.DepValues(), filepath.Dir(contentScript)); err != nil {
 		fmt.Printf("%s Could not read dependencies: %v\n", utils.StyleError("[ERR]"), err)
 	} else {
 		dryDependencies(base, resolved)
 	}
 
-	printDryRunSlots(ctx, header, projectRun.script())
+	printDryRunSlots(ctx, header, contentScript, projectRun != nil)
 
 	// Scheduler specs
 	if specs != nil && specs.Spec == nil && specs.HasDirectives {

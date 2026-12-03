@@ -3,6 +3,7 @@ package lock
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -690,21 +691,33 @@ func PinAll(root string, l *Lock, needPin []Request, opts PinOptions) (pinned []
 //   - It is the only place resolution checks a file, which is sound because a pinned file must exist.
 //   - When the script-relative file wins and the root-relative file exists too, the pin records the root key as Shadowed.
 //   - Every other kind has one candidate.
-//   - The error returned is the first candidate's.
+//   - The error returned is that of the first candidate with a file. With no file at any, it says so.
 func pinFirstCandidate(root string, request Request, opts PinOptions) (*Pinned, error) {
-	var err error
+	var refused error
+	var absent []string
 	for i, key := range request.PathCandidates() {
-		var pinned *Pinned
-		if pinned, err = Pin(root, key, "", opts); err != nil {
-			continue
+		pinned, err := Pin(root, key, "", opts)
+		if err == nil {
+			if i == 0 && request.Fallback != "" {
+				rel := strings.TrimPrefix(request.Fallback, PathPrefix)
+				if _, statErr := os.Stat(filepath.Join(root, filepath.FromSlash(rel))); statErr == nil {
+					pinned.Shadowed = request.Fallback
+				}
+			}
+			return pinned, nil
 		}
-		if i == 0 && request.Fallback != "" {
-			rel := strings.TrimPrefix(request.Fallback, PathPrefix)
-			if _, statErr := os.Stat(filepath.Join(root, filepath.FromSlash(rel))); statErr == nil {
-				pinned.Shadowed = request.Fallback
+		if rel, isPath := strings.CutPrefix(key, PathPrefix); isPath {
+			if _, statErr := os.Lstat(filepath.Join(root, filepath.FromSlash(rel))); errors.Is(statErr, fs.ErrNotExist) {
+				absent = append(absent, rel)
+				continue
 			}
 		}
-		return pinned, nil
+		if refused == nil {
+			refused = err
+		}
 	}
-	return nil, err
+	if refused == nil {
+		refused = fmt.Errorf("%w: no file at %s", ErrNoCandidate, strings.Join(absent, " or "))
+	}
+	return nil, refused
 }

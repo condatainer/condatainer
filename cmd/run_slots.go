@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -19,7 +20,7 @@ import (
 // slotMount is a bound slot and the overlay it mounts.
 type slotMount struct {
 	Binding mount.Binding
-	// Name is the exact overlay name, repeated by the job so it mounts what was resolved here.
+	// Name is the exact overlay name the mounted overlay records.
 	Name string
 	Path string
 	// Mount is what the bound value resolved to, and InProject is set when the lock was consulted.
@@ -65,13 +66,18 @@ func (p *slotPlan) Paths() []string {
 }
 
 // Flags are the --slot arguments a submitted job runs with: every bound slot, by exact name.
+//   - A file is repeated as it was bound, since its overlay's name would mount an installed one.
 func (p *slotPlan) Flags() []string {
 	if p == nil {
 		return nil
 	}
 	flags := make([]string, len(p.Mounts))
 	for i, m := range p.Mounts {
-		flags[i] = "--slot=" + shellQuote(m.Binding.Name+"="+m.Name)
+		value := m.Name
+		if module.IsPathDep(m.Binding.Requested) {
+			value = m.Binding.Requested
+		}
+		flags[i] = "--slot=" + shellQuote(m.Binding.Name+"="+value)
 	}
 	return flags
 }
@@ -108,19 +114,19 @@ func (e *errSlotMissing) Error() string {
 //   - A slot with no default and no value is an *mount.UnboundError, and an overlay that is not installed is an *errSlotMissing. It never builds.
 //   - A closed list completes a value against its choices, preferring one the project pins, as mount.Bind does.
 //   - Each overlay is then checked for the variables and commands the slot needs, and two slots may not export one variable differently.
-//   - script is the script's path under the standing project, and empty when the run does not resolve through it.
-//   - In a project, a value resolves through the pins, and a name no pin answers resolves by what is installed.
-//   - A default or a listed choice is read as the script's #DEP: is. Any other value is read as one typed.
-func planSlots(ctx context.Context, header runscript.Header, values []string, script string) (*slotPlan, error) {
+//   - script is the script's path, and inProject is set when the run resolves through the standing project.
+//   - In a project, a value resolves through the pins, and what no pin answers mounts as outside one.
+//   - A relative file the script lists, as a default or a choice, is read as its #DEP: is. Any other is read as typed.
+func planSlots(ctx context.Context, header runscript.Header, values []string, script string, inProject bool) (*slotPlan, error) {
 	decls := header.Slots
 	if len(decls) == 0 && len(values) == 0 {
 		return nil, nil
 	}
-	inProject := script != ""
+	var standing *project.Standing
 	var pinned func(string) bool
 	if inProject {
-		standing, err := standingProjectHere()
-		if err != nil {
+		var err error
+		if standing, err = standingProjectHere(); err != nil {
 			return nil, err
 		}
 		if standing != nil {
@@ -141,11 +147,11 @@ func planSlots(ctx context.Context, header runscript.Header, values []string, sc
 		if !b.Bound() {
 			continue
 		}
-		written := ""
-		if slices.Contains(b.Listed(), b.Requested) {
-			written = script
+		scriptDir := ""
+		if script != "" && slices.Contains(b.Listed(), b.Requested) {
+			scriptDir = filepath.Dir(script)
 		}
-		request, reason := lock.ParseWritten(b.Request(), written)
+		request, reason := standing.Declare(b.Request(), scriptDir, "")
 		if reason != "" {
 			return nil, fmt.Errorf("%s: %s", b.Request(), reason)
 		}
@@ -156,7 +162,7 @@ func planSlots(ctx context.Context, header runscript.Header, values []string, sc
 		return plan, nil
 	}
 
-	mounts, inLock, err := resolveSlotMounts(ctx, requests, inProject)
+	mounts, err := resolveSlotMounts(ctx, requests, standing)
 	if err != nil {
 		return nil, err
 	}
@@ -180,7 +186,7 @@ func planSlots(ctx context.Context, header runscript.Header, values []string, sc
 		found := mounts[i]
 		// The pin of the very overlay bound is the slot's own, though a range made the request another key.
 		found.Borrowed = found.Borrowed && found.Unrecorded(bound[i].Requested)
-		plan.Mounts = append(plan.Mounts, slotMount{Binding: bound[i], Name: name, Path: r.Path, Mount: found, InProject: inLock})
+		plan.Mounts = append(plan.Mounts, slotMount{Binding: bound[i], Name: name, Path: r.Path, Mount: found, InProject: standing != nil})
 	}
 	if err := mount.Collisions(resolved); err != nil {
 		return nil, err
@@ -193,25 +199,17 @@ func slotMountMissing(m project.Mount) bool {
 	return m.Path == "" || m.Unpinned && !utils.FileExists(m.Path)
 }
 
-// resolveSlotMounts resolves slot overlays as `#DEP:` does, with nothing printed.
-//   - The second result is true when the project's lock was consulted.
-func resolveSlotMounts(ctx context.Context, requests []lock.Request, inProject bool) ([]project.Mount, bool, error) {
+// resolveSlotMounts resolves slot overlays as `#DEP:` does, with nothing printed. standing is nil outside a project.
+func resolveSlotMounts(ctx context.Context, requests []lock.Request, standing *project.Standing) ([]project.Mount, error) {
 	opts := project.ResolveOptions{LiveResolve: true, Distro: projectDefaultDistro(), Uncached: true}
-	if inProject {
-		standing, err := standingProjectHere()
-		if err != nil {
-			return nil, false, err
-		}
-		if standing != nil {
-			resolution, err := standing.ResolveComplete(ctx, requests, opts)
-			if err != nil {
-				return nil, false, err
-			}
-			return resolution.Mounts, true, nil
-		}
+	if standing == nil {
+		return project.ResolveUnlocked(ctx, requests, opts)
 	}
-	mounts, err := project.ResolveUnlocked(ctx, requests, opts)
-	return mounts, false, err
+	resolution, err := standing.ResolveComplete(ctx, requests, opts)
+	if err != nil {
+		return nil, err
+	}
+	return resolution.Mounts, nil
 }
 
 // printSlots says what each slot mounts, as printMounts says it for a #DEP:.
@@ -240,7 +238,11 @@ func reportSlotError(err error) bool {
 		for _, n := range missing.Names {
 			utils.PrintMessage("  - %s", n)
 		}
-		utils.PrintHint("Install them with `condatainer create <name>`, or bind another overlay with --slot.")
+		if slices.ContainsFunc(missing.Names, module.IsPathDep) {
+			utils.PrintHint("Bind another overlay with --slot.")
+		} else {
+			utils.PrintHint("Install them with `condatainer create <name>`, or bind another overlay with --slot.")
+		}
 	default:
 		return false
 	}
@@ -248,12 +250,12 @@ func reportSlotError(err error) bool {
 }
 
 // printDryRunSlots lists each slot, the overlay it binds to and why. A slot that cannot bind is listed with the reason.
-func printDryRunSlots(ctx context.Context, header runscript.Header, script string) {
+func printDryRunSlots(ctx context.Context, header runscript.Header, script string, inProject bool) {
 	if len(header.Slots) == 0 && len(runSlots) == 0 {
 		return
 	}
 	fmt.Printf("%s\n", utils.StyleTitle("Slots:"))
-	plan, err := planSlots(ctx, header, runSlots, script)
+	plan, err := planSlots(ctx, header, runSlots, script, inProject)
 	switch {
 	case err == nil:
 		for _, b := range plan.Bindings {

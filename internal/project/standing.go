@@ -82,15 +82,16 @@ func (s *Standing) DefaultDistro() string {
 
 // ResolveNames resolves each of names — parsed with the same grammar a `#DEP:` uses — the way `exec -o` does: a pinned name through its pin, any other name live against what is installed.
 //   - It returns one Mount per name, in order; a name nothing installed answers has an empty Path, for the caller to acquire.
-//   - A pinned artifact absent here refuses naming `project restore`, and an unpinned path refuses.
+//   - A name is typed, so a relative file is read from cwd, empty for the process's own working directory.
+//   - A pinned artifact absent here refuses naming `project restore`, and a file that does not exist refuses.
 //   - Candidate keys are read from the images, never from the disk cache.
-func (s *Standing) ResolveNames(ctx context.Context, names []string) ([]Mount, error) {
+func (s *Standing) ResolveNames(ctx context.Context, cwd string, names []string) ([]Mount, error) {
 	if len(names) == 0 {
 		return nil, nil
 	}
 	requests := make([]lock.Request, len(names))
 	for i, name := range names {
-		request, reason := lock.ParseDeclaration(name)
+		request, reason := s.Declare(name, "", cwd)
 		if reason != "" {
 			return nil, fmt.Errorf("%s: %s", name, reason)
 		}
@@ -178,6 +179,7 @@ func (s *Standing) SelectedDistro() string {
 
 // unresolvedError explains why a resolution came back incomplete, one line for each declaration.
 //   - It names `project restore` only when a pinned artifact is absent, which is what restore supplies.
+//   - A changed file names `project pin`, which keeps it, and `project restore --replace`.
 func unresolvedError(root string, resolution *Resolution) error {
 	var out strings.Builder
 	fmt.Fprintf(&out, "this project cannot supply what was asked of it:")
@@ -186,6 +188,20 @@ func unresolvedError(root string, resolution *Resolution) error {
 	}
 	if slices.ContainsFunc(resolution.Unresolved, func(u Unresolved) bool { return u.Restorable }) {
 		fmt.Fprintf(&out, "\n\nrun `condatainer project restore --project %s` to make what is locked available", root)
+	}
+	var changed []string
+	for _, unresolved := range resolution.Unresolved {
+		if unresolved.Changed != "" {
+			changed = append(changed, unresolved.Changed)
+		}
+	}
+	if len(changed) > 0 {
+		slices.Sort(changed)
+		out.WriteString("\n\nto keep a changed file, pin it again:")
+		for _, file := range slices.Compact(changed) {
+			fmt.Fprintf(&out, "\n  condatainer project pin --project %s %s", root, file)
+		}
+		fmt.Fprintf(&out, "\nor bring back what is locked:\n  condatainer project restore --project %s --replace", root)
 	}
 	return errors.New(out.String())
 }

@@ -16,7 +16,7 @@ Reads what a script mounts: its `#DEP:` lines, its `#SLOT:` headers and its `#BI
 
 - Each kind reads its own struct, `RunLine` or `HelperLine`, decoded by `notation`. An option the other kind owns is refused as unknown: `group=` on a helper, `optional=` on a run slot.
 - `desc=` is optional on both kinds. A slot's name is its label, and `desc=` adds to it where the name alone does not say enough.
-- `default=` and each `choices=` entry name one overlay in full, or an overlay file. `choices=` is the menu, and what a run records is one of its entries.
+- `default=` and each `choices=` entry name one overlay in full, or, in a run script, an overlay file. `choices=` is the menu, and what a run records is one of its entries.
   - A bare name such as `samtools` names a tool, not an overlay, and is refused when the script is read. A partial version such as `samtools/1` cannot be told from a release by its text, so it is not refused there. A slot binds it like any value, and a closed list completes it against its choices.
   - A partial name belongs in `#DEP:`, which resolves it to a release.
 - `sort=` declares the order `choices=` keeps, for lint and cnt's updater. The reader checks its value only and never reorders the list.

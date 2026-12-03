@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/artifact/key"
+	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/helperhistory"
 	"github.com/condatainer/condatainer/internal/project/lock"
 	"github.com/condatainer/condatainer/internal/runtime/container"
@@ -24,6 +25,8 @@ type ProjectStatus struct {
 	PinCount   int    `json:"pin_count"`
 	// Unpinned lists #DEP:-derived declarations with no pin yet.
 	Unpinned []string `json:"unpinned,omitempty"`
+	// ChangedFiles are the project files that differ from their pins.
+	ChangedFiles []string `json:"changed_files,omitempty"`
 	// UnpinnedHelperOverlays and ManualPinUsage are the same two
 	// usageIndex-derived signals project/orchestrate.Lock returns.
 	UnpinnedHelperOverlays []string            `json:"unpinned_helper_overlays,omitempty"`
@@ -68,6 +71,7 @@ func statusAt(root string, l *lock.Lock) (*ProjectStatus, error) {
 		Root:                   root,
 		PinCount:               len(l.Pins),
 		Unpinned:               unpinnedRequests(l, scanned),
+		ChangedFiles:           ChangedFiles(root, l),
 		UnpinnedHelperOverlays: unpinnedOverlays,
 		ManualPinUsage:         usage,
 		SymlinkedScripts:       scanned.SymlinkedScripts,
@@ -85,6 +89,38 @@ func unpinnedRequests(l *lock.Lock, scanned *lock.ScanResult) []string {
 		}
 		if _, _, ok := lock.MatchPin(l, request); !ok {
 			out = append(out, request.Key)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// ChangedFiles lists the root-relative files that are there and are not what the lock pins at their path, sorted.
+//   - A file is accepted as a run accepts it, under the lock's match mode.
+//   - A missing file is not listed.
+func ChangedFiles(root string, l *lock.Lock) []string {
+	verified, _ := lock.Verify(root, l)
+	var out []string
+	for _, key := range l.Requests() {
+		rel, isPath := strings.CutPrefix(key, lock.PathPrefix)
+		if !isPath {
+			continue
+		}
+		artifact, ok := l.Pins[key].For(meta.NativeArch())
+		if !ok {
+			continue
+		}
+		entry, ok := verified.Entries[artifact]
+		if !ok {
+			continue
+		}
+		at := filepath.Join(root, filepath.FromSlash(rel))
+		if !utils.FileExists(at) {
+			continue
+		}
+		keys := meta.Keys{Identity: entry.Identity, Equiv: entry.Equiv}
+		if _, same := LookupAt(at, entry.Manifest.Name, keys, l.Match.Normalize()); !same {
+			out = append(out, rel)
 		}
 	}
 	sort.Strings(out)

@@ -165,6 +165,7 @@ func (l RunLine) decl() (Decl, error) {
 
 // Helper is Run for a helper's lines, whose slot takes optional=true and no group=.
 //   - optional=true lets the slot stay unbound, and cannot have a default, which would bind it.
+//   - Its default and choices are names. A file is refused.
 func Helper(lines []HelperLine) ([]Decl, error) {
 	decls := make([]Decl, 0, len(lines))
 	var problems []error
@@ -186,6 +187,9 @@ func (l HelperLine) decl() (Decl, error) {
 		return Decl{}, err
 	case l.Optional && d.Default != "":
 		return Decl{}, invalid(l.Line, "optional=true cannot have a default=, since a default would bind the slot")
+	}
+	if i := slices.IndexFunc(d.Listed(), module.IsPathDep); i >= 0 {
+		return Decl{}, invalid(l.Line, "a helper names overlays, and %s is a file", d.Listed()[i])
 	}
 	d.Optional = l.Optional
 	return d, nil

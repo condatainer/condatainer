@@ -113,7 +113,7 @@ func CheckRequiredOverlays(ctx context.Context, cwd string, names []string, noPr
 		return checkAndInstallNamedOverlays(ctx, names, config.ResolvedDefaultDistro(), cwd, noProject)
 	}
 	logger.Info("Checking required overlays", "project", standing.Root)
-	mounts, err := standing.ResolveNames(ctx, names)
+	mounts, err := standing.ResolveNames(ctx, cwd, names)
 	if err != nil {
 		return nil, err
 	}
@@ -147,8 +147,12 @@ func CheckRequiredOverlays(ctx context.Context, cwd string, names []string, noPr
 
 // noteUnpinned says that a #DEP: of a helper in a project has no pin of its own, and what is mounted for it.
 func noteUnpinned(ctx context.Context, declaration string, m project.Mount) {
-	if m.Live || m.Borrowed {
-		logging.FromContext(ctx).Info(fmt.Sprintf("%s -> %s (not pinned)", declaration, m.Name), "kind", "note")
+	logger := logging.FromContext(ctx)
+	switch {
+	case m.Live || m.Borrowed:
+		logger.Info(fmt.Sprintf("%s -> %s (not pinned)", declaration, m.Name), "kind", "note")
+	case m.Unpinned && !utils.IsImg(m.Path):
+		logger.Info(declaration+" (not pinned)", "kind", "note")
 	}
 }
 
@@ -182,7 +186,7 @@ func ResolveOptionalOverlays(ctx context.Context, cwd string, names []string, no
 			return nil, err
 		}
 	} else {
-		mounts, err := standing.ResolveNames(ctx, filled)
+		mounts, err := standing.ResolveNames(ctx, cwd, filled)
 		if err != nil {
 			return nil, err
 		}

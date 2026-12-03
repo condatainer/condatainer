@@ -70,6 +70,7 @@ func TestProjectRunContextIgnoresAScriptNamedFromOutside(t *testing.T) {
 func TestProjectRunContextFindsAProjectFromASubdirectory(t *testing.T) {
 	root := newProject(t)
 	writeScript(t, root, "scripts/run.sh", "#DEP: env.img\nrun\n")
+	writeScript(t, root, "scripts/env.img", "")
 	if err := lock.Publish(root, lock.New()); err != nil {
 		t.Fatal(err)
 	}
@@ -105,11 +106,12 @@ func TestProjectRunContextRefusesAnUnansweredDeclaration(t *testing.T) {
 	}
 }
 
-// An unpinnable declaration is mounted as the literal path it names, so a
+// An unpinnable declaration is mounted as the file it names, so a
 // project carrying only those runs with no selections at all.
 func TestProjectRunContextMountsUnpinnableDeclarations(t *testing.T) {
 	root := newProject(t)
 	writeScript(t, root, "run.sh", "#DEP: env.img\nrun\n")
+	writeScript(t, root, "env.img", "")
 	if err := lock.Publish(root, lock.New()); err != nil {
 		t.Fatal(err)
 	}
@@ -124,15 +126,15 @@ func TestProjectRunContextMountsUnpinnableDeclarations(t *testing.T) {
 	}
 	want := filepath.Join(root, "env.img")
 	if len(got.Overlays) != 1 || got.Overlays[0] != want {
-		t.Fatalf("overlays = %v, want %q anchored on the root", got.Overlays, want)
+		t.Fatalf("overlays = %v, want %q", got.Overlays, want)
 	}
 }
 
-// The script may live anywhere; the root is what declarations anchor on. Run
-// from the root, `run scripts/align.sh` is an ordinary project run.
-func TestProjectRunContextAnchorsASubdirectoryScriptOnTheRoot(t *testing.T) {
+// A relative file that is not beside the script is read from the working directory.
+func TestProjectRunContextReadsAFileFromTheWorkingDirectory(t *testing.T) {
 	root := newProject(t)
 	writeScript(t, root, "scripts/align.sh", "#DEP: overlays/tool.img\nrun\n")
+	writeScript(t, root, "overlays/tool.img", "")
 	if err := lock.Publish(root, lock.New()); err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +149,7 @@ func TestProjectRunContextAnchorsASubdirectoryScriptOnTheRoot(t *testing.T) {
 	}
 	want := filepath.Join(root, "overlays", "tool.img")
 	if len(got.Overlays) != 1 || got.Overlays[0] != want {
-		t.Fatalf("overlays = %v, want %q — the root, not the script directory", got.Overlays, want)
+		t.Fatalf("overlays = %v, want %q", got.Overlays, want)
 	}
 }
 
@@ -156,7 +158,7 @@ func TestDryRunRefusalsNamesAMissingDependency(t *testing.T) {
 	dir := t.TempDir()
 	writeScript(t, dir, "run.sh", "#DEP: star/2.7.11b\nrun\n")
 
-	got := dryRunRefusals(context.Background(), readRunHeader(t, filepath.Join(dir, "run.sh")), nil, nil, nil)
+	got := dryRunRefusals(context.Background(), "", readRunHeader(t, filepath.Join(dir, "run.sh")), nil, nil, nil)
 	if len(got) != 1 || got[0] != "missing dependencies: star/2.7.11b" {
 		t.Fatalf("refusals = %q, want the missing star/2.7.11b", got)
 	}
@@ -167,7 +169,7 @@ func TestDryRunRefusalsNamesWhatStopsTheRunBeforeItsDependencies(t *testing.T) {
 	specs := &scheduler.ScriptSpecs{HasDirectives: true}
 	array := &scheduler.ArraySpec{BlankLines: []int{3}}
 
-	got := dryRunRefusals(context.Background(), runscript.Header{}, specs, array, &projectContext{})
+	got := dryRunRefusals(context.Background(), "", runscript.Header{}, specs, array, &projectContext{})
 	if len(got) != 2 || !strings.Contains(got[0], "directives") || !strings.Contains(got[1], "blank lines at [3]") {
 		t.Fatalf("refusals = %q, want the directives, then the blank lines", got)
 	}
@@ -177,7 +179,7 @@ func TestDryRunRefusalsAcceptsARunnableScript(t *testing.T) {
 	dir := t.TempDir()
 	writeScript(t, dir, "run.sh", "run\n")
 
-	if got := dryRunRefusals(context.Background(), readRunHeader(t, filepath.Join(dir, "run.sh")), nil, nil, nil); len(got) != 0 {
+	if got := dryRunRefusals(context.Background(), "", readRunHeader(t, filepath.Join(dir, "run.sh")), nil, nil, nil); len(got) != 0 {
 		t.Fatalf("refusals = %q, want none", got)
 	}
 }
@@ -189,6 +191,7 @@ func TestProjectRunContextFollowsASymlinkedScript(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeScript(t, root, "real.sh", "#DEP: env.img\nrun\n")
+	writeScript(t, root, "env.img", "")
 	writeScript(t, outside, "away.sh", "#DEP: env.img\nrun\n")
 	for name, target := range map[string]string{"in.sh": filepath.Join(root, "real.sh"), "out.sh": filepath.Join(outside, "away.sh")} {
 		if err := os.Symlink(target, filepath.Join(root, name)); err != nil {
@@ -207,6 +210,7 @@ func TestProjectRunContextFollowsASymlinkedScript(t *testing.T) {
 func TestProjectRunContextMountsNoSlotOverlay(t *testing.T) {
 	root := newProject(t)
 	writeScript(t, root, "run.sh", "#SLOT: genome default=a/genome/1 choices=a/genome/1,c/genome/2\n#DEP: env.img\nrun\n")
+	writeScript(t, root, "env.img", "")
 	if err := lock.Publish(root, lock.New()); err != nil {
 		t.Fatal(err)
 	}
@@ -221,49 +225,61 @@ func TestProjectRunContextMountsNoSlotOverlay(t *testing.T) {
 	}
 }
 
-// The lock resolves declarations sorted by key, and a project run mounts them in the order the script writes them.
-func TestPlaceDeclaredRestoresTheWrittenOrder(t *testing.T) {
-	script := filepath.Join(t.TempDir(), "run.sh")
-	if err := os.WriteFile(script, []byte("#!/bin/bash\n#DEP: zeta/2\n#DEP: alpha/1\n#DEP: zeta/2\necho hi\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	header := readRunHeader(t, script)
-	mounts := []project.Mount{{Request: "alpha/1", Path: "/img/alpha.sqf"}, {Request: "extra/3", Path: "/img/extra.sqf"}, {Request: "zeta/2", Path: "/img/zeta.sqf"}}
-	got := mount.InHeaderOrder(placeDeclared(header, "run.sh", mounts))
-	if want := []string{"/img/zeta.sqf", "/img/alpha.sqf", "/img/extra.sqf"}; !slices.Equal(got, want) {
+// Each mount takes the place of its #DEP: line, and a file named twice mounts once.
+func TestPlaceDeclaredFollowsTheLines(t *testing.T) {
+	lines := []projectLine{{Written: "zeta/2", Key: "zeta/2", Line: 2}, {Written: "ref.sqf", Key: "path:step01/ref.sqf", Line: 3},
+		{Written: "alpha/1", Key: "alpha/1", Line: 4}, {Written: "zeta/2", Key: "zeta/2", Line: 5}}
+	mounts := []project.Mount{{Request: "alpha/1", Path: "/img/alpha.sqf"}, {Request: "path:step01/ref.sqf", Path: "/p/ref.sqf"}, {Request: "zeta/2", Path: "/img/zeta.sqf"}}
+	got := mount.InHeaderOrder(placeDeclared(lines, mounts))
+	if want := []string{"/img/zeta.sqf", "/p/ref.sqf", "/img/alpha.sqf"}; !slices.Equal(got, want) {
 		t.Errorf("overlays = %v, want %v", got, want)
 	}
 }
 
-// A script in a subfolder mounts its relative file in the line's place.
-func TestPlaceDeclaredPlacesAFileOfTheScriptFolder(t *testing.T) {
-	script := filepath.Join(t.TempDir(), "run.sh")
-	if err := os.WriteFile(script, []byte("#!/bin/bash\n#DEP: ref.sqf\n#DEP: alpha/1\necho hi\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	mounts := []project.Mount{{Request: "alpha/1", Path: "/img/alpha.sqf"}, {Request: "path:step01/ref.sqf", Path: "/p/step01/ref.sqf"}}
-	got := mount.InHeaderOrder(placeDeclared(readRunHeader(t, script), "step01/run.sh", mounts))
-	if want := []string{"/p/step01/ref.sqf", "/img/alpha.sqf"}; !slices.Equal(got, want) {
-		t.Errorf("overlays = %v, want %v", got, want)
-	}
-}
-
-// A file a slot lists is read from the script's folder, as a #DEP: file is. Any other file is read as typed.
-func TestPlanSlotsReadsAListedFileFromTheScriptFolder(t *testing.T) {
+// A file a script writes is looked for beside the script, then in the working directory, and with no pin it mounts marked. A typed one is read from the working directory.
+func TestPlanSlotsFindsAFileBesideTheScript(t *testing.T) {
 	root := newProject(t)
 	writeScript(t, root, "step01/run.sh", "#SLOT: ref default=./ref.sqf\nrun\n")
 	if err := lock.Publish(root, lock.New()); err != nil {
 		t.Fatal(err)
 	}
-	header := readRunHeader(t, filepath.Join(root, "step01", "run.sh"))
+	script := filepath.Join(root, "step01", "run.sh")
+	header := readRunHeader(t, script)
 
-	for value, want := range map[string]string{"": "path:step01/ref.sqf", "ref=./other.sqf": "path:other.sqf"} {
+	for value, want := range map[string]string{"": "path:step01/ref.sqf: not found", "ref=./other.sqf": "path:other.sqf: not found"} {
 		var values []string
 		if value != "" {
 			values = []string{value}
 		}
-		if _, err := planSlots(context.Background(), header, values, "step01/run.sh"); err == nil || !strings.Contains(err.Error(), want) {
-			t.Errorf("%q: err = %v, want it to ask for %s", value, err, want)
+		if _, err := planSlots(context.Background(), header, values, script, true); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: err = %v, want %s", value, err, want)
+		}
+	}
+}
+
+// A project run mounts a file with no pin, from beside the script before the working directory, and marks it unless it is writable.
+func TestProjectRunContextMountsAFileWithNoPin(t *testing.T) {
+	root := newProject(t)
+	writeScript(t, root, "step01/run.sh", "#DEP: ref.sqf\n#DEP: shared.sqf\n#DEP: env.img\nrun\n")
+	for _, file := range []string{"step01/ref.sqf", "ref.sqf", "shared.sqf", "env.img"} {
+		writeScript(t, root, file, "")
+	}
+	if err := lock.Publish(root, lock.New()); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := runContext(t, filepath.Join(root, "step01", "run.sh"), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{filepath.Join(root, "step01", "ref.sqf"), filepath.Join(root, "shared.sqf"), filepath.Join(root, "env.img")}
+	if !slices.Equal(got.Overlays, want) {
+		t.Errorf("overlays = %v, want %v", got.Overlays, want)
+	}
+	out := captureFile(t, &os.Stdout, func() { projectDryDependencies(dryLine{ok: true, text: "base"}, got) })
+	for _, line := range []string{"0 pinned, 2 not pinned", "ref.sqf  (not pinned)", "shared.sqf  (not pinned)", "env.img\n"} {
+		if !strings.Contains(out, line) {
+			t.Errorf("dry run lacks %q:\n%s", line, out)
 		}
 	}
 }
@@ -280,13 +296,13 @@ func TestProjectDryRunListsAMissingLine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out := captureFile(t, &os.Stdout, func() { projectDryDependencies(dryLine{ok: true, text: "base"}, header, projectRun) })
+	out := captureFile(t, &os.Stdout, func() { projectDryDependencies(dryLine{ok: true, text: "base"}, projectRun) })
 	for _, want := range []string{"0 pinned, 0 not pinned, 1 missing", "star/2.7.11b", "not pinned, and nothing installed satisfies it"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("dry run lacks %q:\n%s", want, out)
 		}
 	}
-	reasons := dryRunRefusals(context.Background(), header, nil, nil, projectRun)
+	reasons := dryRunRefusals(context.Background(), script, header, nil, nil, projectRun)
 	if len(reasons) != 1 || reasons[0] != "missing dependencies: star/2.7.11b" {
 		t.Errorf("refusals = %q", reasons)
 	}
@@ -299,10 +315,23 @@ func TestMountTargetMarksALineWithNoPinOfItsOwn(t *testing.T) {
 		"samtools/1.24@b18aa0da7937":                     {Name: "samtools/1.24", Identity: identity},
 		"samtools/1.24@b18aa0da7937  (not pinned)":       {Name: "samtools/1.24", Identity: identity, Borrowed: true},
 		"samtools/1.24  (not pinned)":                    {Name: "samtools/1.24", Live: true},
+		"tool/1":                                         {Name: "tool/1", Path: "/p/env.img", Unpinned: true},
 		"samtools/1.24@b18aa0da7937  (equivalent build)": {Name: "samtools/1.24", Identity: "sha256:0", Found: identity},
 	} {
 		if got := mountTarget(m); got != want {
 			t.Errorf("mountTarget(%+v) = %q, want %q", m, got, want)
 		}
+	}
+}
+
+// A changed file is there, so a dry run does not call it missing.
+func TestUnresolvedReasonsTellAChangedFileFromAMissingOne(t *testing.T) {
+	got := unresolvedReasons([]project.Unresolved{
+		{Request: "samtools/1.24"},
+		{Request: "path:ref.sqf", Changed: "ref.sqf"},
+	})
+	want := []string{"missing dependencies: samtools/1.24", "changed files: ref.sqf"}
+	if !slices.Equal(got, want) {
+		t.Errorf("reasons = %q, want %q", got, want)
 	}
 }

@@ -108,6 +108,18 @@ func printSymlinks(scripts, dirs []string) {
 	}
 }
 
+// printChangedFiles warns about the project files that differ from their pins.
+func printChangedFiles(files []string) {
+	if len(files) == 0 {
+		return
+	}
+	utils.PrintWarning("%d file(s) differ from their pins:", len(files))
+	for _, file := range files {
+		utils.PrintMessage("  %s", file)
+	}
+	utils.PrintHint("Run `condatainer project pin <file>` to lock a file as it is now.")
+}
+
 // printUnpinnedHelperOverlays prints the overlays used by helpers but not
 // pinned, under a heading apart from the unpinned #DEP: list.
 func printUnpinnedHelperOverlays(names []string) {

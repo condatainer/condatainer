@@ -37,6 +37,8 @@ type LockResult struct {
 	// recorded remote yet — noteUnpublished's old condition, minus the
 	// printing.
 	UnpublishedFrozenEnv []string
+	// ChangedFiles are the project files that differ from their pins, which are kept.
+	ChangedFiles []string
 	// UnpinnedHelperOverlays and ManualPinUsage are project's two
 	// usageIndex-derived signals: overlays a helper has used but nobody has
 	// pinned, and which helpers are recorded using each manual pin.
@@ -112,6 +114,7 @@ func Lock(ctx context.Context, root string, opts LockOptions) (*LockResult, erro
 	return &LockResult{
 		Root: root, Current: current, Pinned: pinned, Failed: failed, Scanned: scanned,
 		Upstream: upstream, UnpublishedFrozenEnv: unpublished,
+		ChangedFiles:           project.ChangedFiles(root, current),
 		UnpinnedHelperOverlays: unpinnedOverlays, ManualPinUsage: usage,
 		NotBuiltHere: notBuiltHere,
 	}, nil

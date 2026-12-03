@@ -80,10 +80,10 @@ func (s *srv) handleProjectInfo(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	for _, name := range q["name"] {
-		info.Required = append(info.Required, resolveRequired(r, standing, info.Distro, name))
+		info.Required = append(info.Required, resolveRequired(r, standing, cwd, info.Distro, name))
 	}
 	for _, name := range q["optional"] {
-		info.Optional = append(info.Optional, resolveRequired(r, standing, info.Distro, name))
+		info.Optional = append(info.Optional, resolveRequired(r, standing, cwd, info.Distro, name))
 	}
 	writeJSON(w, info)
 }
@@ -91,11 +91,11 @@ func (s *srv) handleProjectInfo(w http.ResponseWriter, r *http.Request) {
 // resolveRequired resolves one name the way a launch does: through the
 // project's pins when standing in one, by installed name otherwise. A name
 // nothing answers comes back with Resolved empty.
-func resolveRequired(r *http.Request, standing *project.Standing, distro, name string) requiredResolution {
+func resolveRequired(r *http.Request, standing *project.Standing, cwd, distro, name string) requiredResolution {
 	out := requiredResolution{Name: name}
 	if standing != nil {
 		// As a launch resolves it: a pin if there is one, else what is installed.
-		mounts, err := standing.ResolveNames(r.Context(), []string{name})
+		mounts, err := standing.ResolveNames(r.Context(), cwd, []string{name})
 		if err != nil || len(mounts) != 1 || mounts[0].Path == "" {
 			return out
 		}

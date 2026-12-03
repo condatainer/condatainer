@@ -44,19 +44,20 @@ func TestProjectOverlaysRefusesAnUnselectedName(t *testing.T) {
 	}
 }
 
-// A writable .img has no identity to pin, so it is mounted as written — and
-// anchored on the root, which is where a project's relative paths resolve.
-func TestProjectOverlaysMountsAWritableImageLiterally(t *testing.T) {
+// A typed relative file is read from the working directory, wherever that is in the project.
+func TestProjectOverlaysReadsAFileFromTheWorkingDirectory(t *testing.T) {
 	root := newProject(t)
 	if err := lock.Publish(root, lock.New()); err != nil {
 		t.Fatal(err)
 	}
+	writeScript(t, root, "sub/env.img", "")
+	t.Chdir(filepath.Join(root, "sub"))
 
 	got, err := projectOverlays(context.Background(), []string{"env.img"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := filepath.Join(root, "env.img")
+	want := filepath.Join(root, "sub", "env.img")
 	if len(got) != 1 || got[0] != want {
 		t.Fatalf("overlays = %v, want %q", got, want)
 	}
@@ -69,6 +70,7 @@ func TestProjectOverlaysKeepsTheMountMode(t *testing.T) {
 	if err := lock.Publish(root, lock.New()); err != nil {
 		t.Fatal(err)
 	}
+	writeScript(t, root, "env.img", "")
 
 	got, err := projectOverlays(context.Background(), []string{"env.img:rw"})
 	if err != nil {
@@ -97,17 +99,20 @@ func TestProjectOverlaysRefusesAnInvalidName(t *testing.T) {
 	}
 }
 
-// A project-relative .sqf is a restore output, so it answers to the lock like
-// any other selection rather than being mounted on sight.
-func TestProjectOverlaysRefusesAnUnselectedProjectPath(t *testing.T) {
+// A file with no pin is mounted, and one that is not there is refused.
+func TestProjectOverlaysMountsAFileWithNoPin(t *testing.T) {
 	root := newProject(t)
 	if err := lock.Publish(root, lock.New()); err != nil {
 		t.Fatal(err)
 	}
-	writeScript(t, root, "overlays/tool.sqf", "not really an overlay\n")
+	writeScript(t, root, "overlays/tool.sqf", "")
 
-	if _, err := projectOverlays(context.Background(), []string{"overlays/tool.sqf"}); err == nil {
-		t.Fatal("an unlocked project path was mounted on sight")
+	got, err := projectOverlays(context.Background(), []string{"overlays/tool.sqf"})
+	if want := []string{filepath.Join(root, "overlays", "tool.sqf")}; err != nil || !slices.Equal(got, want) {
+		t.Fatalf("overlays = %v, err = %v, want %v", got, err, want)
+	}
+	if _, err := projectOverlays(context.Background(), []string{"overlays/gone.sqf"}); err == nil || !strings.Contains(err.Error(), "path:overlays/gone.sqf: not found") {
+		t.Errorf("a file that is not there: err = %v", err)
 	}
 }
 

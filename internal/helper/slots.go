@@ -7,6 +7,7 @@ import (
 	"github.com/condatainer/condatainer/internal/logging"
 	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/runtime/mount"
+	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // SlotMount is a bound slot and the overlay it mounts.
@@ -126,13 +127,17 @@ func noteUnpinnedSlots(ctx context.Context, cwd string, bound []mount.Binding, r
 	if err != nil || standing == nil {
 		return
 	}
-	found, err := standing.ResolveNames(ctx, requests)
+	found, err := standing.ResolveNames(ctx, cwd, requests)
 	if err != nil {
 		return
 	}
 	logger := logging.FromContext(ctx)
 	for i, m := range found {
-		if m.Unrecorded(bound[i].Requested) {
+		switch {
+		case !m.Unrecorded(bound[i].Requested) || utils.IsImg(m.Path):
+		case m.Name == "":
+			logger.Info(fmt.Sprintf("slot %s: %s (not pinned)", bound[i].Name, bound[i].Requested), "kind", "note")
+		default:
 			logger.Info(fmt.Sprintf("slot %s: %s -> %s (not pinned)", bound[i].Name, bound[i].Requested, m.Name), "kind", "note")
 		}
 	}

@@ -200,11 +200,13 @@ type Mount struct {
 	Live bool
 	// Borrowed marks a mount of a pin recorded for another line. The line has no pin of its own.
 	Borrowed bool
+	// Written is the request's, set for a file a run declares.
+	Written string
 }
 
-// Unrecorded reports that value, the overlay a slot was bound to, has no pin: the mount is live, or borrows the pin of another name.
+// Unrecorded reports that value, the overlay a slot was bound to, has no pin: the mount is live, is a file with no pin, or borrows the pin of another name.
 func (m Mount) Unrecorded(value string) bool {
-	return m.Live || m.Borrowed && m.Name != module.Normalize(value)
+	return m.Live || m.Unpinned || m.Borrowed && m.Name != module.Normalize(value)
 }
 
 // Unresolved is one declaration that cannot be mounted, and why.
@@ -213,6 +215,8 @@ type Unresolved struct {
 	Reason  string
 	// Restorable is set when `project restore` can supply it: it is pinned, and no copy is here.
 	Restorable bool
+	// Changed is the root-relative file that is there and is not what its pin records.
+	Changed string
 }
 
 // Resolution is everything one script's declarations resolve to.
@@ -240,11 +244,10 @@ type ResolveOptions struct {
 	Match Match
 	// SearchDirs overrides the configured image roots.
 	SearchDirs []string
-	// LiveResolve allows a KindName request no pin answers to resolve through
-	// catalog.SolveName instead of refusing — the same fallback an unpinned
-	// name gets outside a project. Off by default: a caller resolving a fixed
-	// requirement (a helper's required overlays, the project's base) leaves
-	// this unset and keeps the ordinary refusal.
+	// LiveResolve mounts what is here for a request no pin answers, as outside a
+	// project: a name by what is installed, and a file that exists. A file that
+	// does not exist is then unresolved. A caller resolving a fixed requirement,
+	// such as the project's base, leaves it unset and keeps the refusal.
 	LiveResolve bool
 	// Distro is what SolveName retries a bare or partial name under when
 	// LiveResolve is set — the project's selected root, or the configured
@@ -281,8 +284,7 @@ func (o ResolveOptions) pathResolver() LookupAtFunc {
 //
 //   - It is the one entry point execution and restore share, so they cannot disagree about a lock.
 //   - It acquires nothing. An absent artifact is reported unresolved, never fetched or built.
-//   - A path with no pin is always an error: a path is a claim to be pinned.
-//   - A name no pin answers resolves live when opts.LiveResolve is set, as outside a project. It errors only when nothing installed answers.
+//   - A request no pin answers is unresolved, unless opts.LiveResolve is set and what it names is here.
 func Resolve(ctx context.Context, root string, l *lock.Lock, requests []lock.Request, opts ResolveOptions) (*Resolution, error) {
 	root, err := filepath.Abs(root)
 	if err != nil {
@@ -311,9 +313,13 @@ func Resolve(ctx context.Context, root string, l *lock.Lock, requests []lock.Req
 		// An unpinnable declaration is mounted as written: there is nowhere for
 		// a pin to point, and the scanner has already reported it as a finding.
 		if !request.Kind.Pinnable() {
-			resolution.Mounts = append(resolution.Mounts, Mount{
-				Request: request.Key, Path: literalPath(root, request), Unpinned: true,
-			})
+			if at := literalPath(root, request); !opts.LiveResolve || utils.FileExists(at) {
+				resolution.Mounts = append(resolution.Mounts, Mount{
+					Request: request.Key, Written: request.Written, Path: at, Unpinned: true,
+				})
+			} else {
+				resolution.Unresolved = append(resolution.Unresolved, Unresolved{Request: request.Key, Reason: "not found"})
+			}
 			continue
 		}
 		matchedKey, pin, ok := lock.MatchPinFor(l, request, opts.Distro)
@@ -332,6 +338,15 @@ func Resolve(ctx context.Context, root string, l *lock.Lock, requests []lock.Req
 			if request.Kind == lock.KindName && opts.LiveResolve {
 				reason = "not pinned, and nothing installed satisfies it"
 			}
+			if request.Kind == lock.KindPath && opts.LiveResolve {
+				if at := literalPath(root, request); utils.FileExists(at) {
+					resolution.Mounts = append(resolution.Mounts, Mount{
+						Request: request.Key, Written: request.Written, Path: at, Unpinned: true,
+					})
+					continue
+				}
+				reason = "not found"
+			}
 			resolution.Unresolved = append(resolution.Unresolved, Unresolved{Request: request.Key, Reason: reason})
 			continue
 		}
@@ -348,7 +363,7 @@ func Resolve(ctx context.Context, root string, l *lock.Lock, requests []lock.Req
 			continue
 		}
 		keys := meta.Keys{Identity: entry.Identity, Equiv: entry.Equiv}
-		mount := Mount{Request: request.Key, Name: entry.Manifest.Name, Identity: entry.Identity.Digest(),
+		mount := Mount{Request: request.Key, Written: request.Written, Name: entry.Manifest.Name, Identity: entry.Identity.Digest(),
 			Borrowed: !slices.Contains(request.PathCandidates(), matchedKey)}
 
 		var candidate store.Candidate
@@ -362,6 +377,14 @@ func Resolve(ctx context.Context, root string, l *lock.Lock, requests []lock.Req
 			candidate, ok = resolveAt(at, entry.Manifest.Name, keys, match)
 		} else {
 			candidate, ok = resolve(entry.Manifest.Name, keys, match, opts.SearchDirs)
+		}
+		if !ok && request.Kind == lock.KindPath && utils.FileExists(at) {
+			resolution.Unresolved = append(resolution.Unresolved, Unresolved{Request: request.Key,
+				Changed: strings.TrimPrefix(matchedKey, lock.PathPrefix),
+				Reason: fmt.Sprintf("the file differs from the pinned %s at %s",
+					entry.Manifest.Name, short(entry.Identity.Digest())) +
+					UnusableNote(entry.Manifest.Name, at, opts.SearchDirs)})
+			continue
 		}
 		if !ok {
 			resolution.Unresolved = append(resolution.Unresolved, Unresolved{Request: request.Key, Restorable: true,

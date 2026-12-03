@@ -20,6 +20,7 @@ func newProjectStatusCmd() *cobra.Command {
 
 - Number of pinned overlays.
 - #DEP: and #SLOT: overlays that have no pin yet.
+- Project files that differ from their pins.
 - Read-only. Use ` + "`condatainer project lock`" + ` to update the lock.`,
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
@@ -57,6 +58,7 @@ func newProjectStatusCmd() *cobra.Command {
 					utils.PrintMessage("  %s", key)
 				}
 			}
+			printChangedFiles(status.ChangedFiles)
 			printUnpinnedHelperOverlays(status.UnpinnedHelperOverlays)
 			printManualPinUsage(status.ManualPinUsage)
 			printSymlinks(status.SymlinkedScripts, status.SymlinkedDirs)

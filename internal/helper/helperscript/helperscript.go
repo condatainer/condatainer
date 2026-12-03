@@ -77,6 +77,9 @@ func Parse(path string, text []byte) (Header, error) {
 	}
 	for _, line := range h.Deps {
 		dep, err := line.Read()
+		if err == nil && dep.Path != "" {
+			err = notation.ErrorAt("#DEP", line.Line, "a helper names overlays, and %s is a file", dep.Path)
+		}
 		add(err)
 		if err == nil {
 			out.Deps = append(out.Deps, dep)

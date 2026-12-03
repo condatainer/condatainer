@@ -512,12 +512,9 @@ func TestPinAllPinsTheSameTextOnceForEachStep(t *testing.T) {
 		t.Fatalf("PinAll failed: %v", failed)
 	}
 
-	for _, step := range []string{"step1", "step2"} {
-		scanned, err := ScanScript(root, filepath.Join(root, step, "run.sh"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		key, _, ok := MatchPin(l, scanned.Requests[0])
+	for _, request := range scan(t, root).Requests {
+		step := strings.TrimSuffix(request.Scripts[0], "/run.sh")
+		key, _, ok := MatchPin(l, request)
 		if !ok || key != PathPrefix+step+"/x.sqf" {
 			t.Errorf("%s: MatchPin = (%q, %v), want its own file", step, key, ok)
 		}
@@ -646,5 +643,24 @@ func TestResolveByNameReportsTheWholeRange(t *testing.T) {
 		if !errors.Is(err, ErrNoCandidate) || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: err = %v, want %q", request, err, want)
 		}
+	}
+}
+
+// A relative file that cannot be pinned is reported by the file that is there, and one in neither place is reported as missing from both.
+func TestPinAllReportsTheFileItFound(t *testing.T) {
+	root := projectRoot(t)
+	write(t, root, "step01/run.sh", "#!/bin/bash\n#DEP: bad.sqf\n#DEP: gone.sqf\nrun\n")
+	write(t, root, "step01/bad.sqf", "not an overlay\n")
+
+	l := New()
+	_, failed := PinAll(root, l, Reconcile(root, l, scan(t, root)), PinOptions{})
+	if len(failed) != 2 {
+		t.Fatalf("failed = %v, want both", failed)
+	}
+	if got := failed[0].Error(); !strings.Contains(got, filepath.Join("step01", "bad.sqf")) {
+		t.Errorf("a file that is there: %s", got)
+	}
+	if got := failed[1].Error(); !strings.Contains(got, "no file at step01/gone.sqf or gone.sqf") {
+		t.Errorf("a file in neither place: %s", got)
 	}
 }

@@ -68,7 +68,7 @@
   - It rewrites the file sorted, so the diff is the lines that changed.
 - A script that is not a member is read as a script outside the project: its `#DEP:` are resolved, and nothing is pinned.
 - A `#SLOT:` pins its default and every `choices=` entry, open list or not. Listing an overlay says the project uses it, so a restored project must have it. An overlay the author does not list is not recorded.
-  - A request only a slot names is `SlotOnly`. A run mounts the other requests alone, since the slot binds one of its overlays.
+  - A request only a slot names is `SlotOnly`. A run mounts a slot's overlay only when the slot binds it.
   - A slot with no default and no choices pins nothing.
   - What a slot lists is `slot.Decl.Listed()`. `create --needed-by` installs the same set.
   - A slot follows the rules of a `#DEP:` in a project. An overlay with no pin of its own, such as one a slot with an open list is bound to, resolves as an unpinned name does, is not recorded, and is marked.
@@ -188,15 +188,20 @@
 
 ## Where a relative path points
 
-- A relative path in a declaration is read from the declaring script's folder first, then from the project root. It is never read from the working directory.
-- A declaration is a `#DEP:`, or a value a `#SLOT:` lists. A `--slot` value the script does not list is typed, as an `exec -o` value is.
+- A script's relative file is looked for beside the script, then in one other folder. A file typed with `-o` or `--slot` is read from the working directory.
+  - A run's other folder is the working directory, so a path means the same inside and outside a project.
+  - `lock`'s other folder is the project root, since it cannot know where a run starts.
+- The script comes first because `lock` and `run` both know where it is.
+- A script's value is a `#DEP:`, or what its `#SLOT:` lists. A `--slot` value the script does not list is typed.
 - Each script gets its own request for a relative path, so `step1/run.sh` and `step2/run.sh` both writing `x.sqf` pin two files.
-- `lock` checks the filesystem to pick the reading. `run` only looks the choice up in the pins.
+- The stored key is always root-relative, whichever folder answered.
+- A pin only verifies the file a run finds. A file with no pin mounts, marked, as a name with no pin does.
+  - A file that differs from its pin is refused by a run. `lock` and `status` warn and keep the pin, since only `project pin` moves it.
+  - A writable `.img` is never marked or counted. It has nothing to pin, and `lock` is where that is said.
+  - A file found in neither folder is looked up under both keys, so a fresh clone is told what to restore.
 - Mounts are resolved to absolute paths, so where a job runs does not matter to them.
 - A job runs where it was submitted from. A script that names another working directory is refused.
 - A project can hold steps in subdirectories, each run from its own.
-- The stored key is always root-relative, whichever reading answered.
-- Only pinning checks the filesystem for candidates.
 - Reconcile and Resolve check pin membership only, so a fresh checkout resolves before anything is restored.
 - A run mounts, for a name with no pin of its own, an existing pin whose version it admits, newest first. Two scripts naming one dependency at different precision then agree. `lock` and `status` do not count it.
 

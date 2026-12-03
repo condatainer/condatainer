@@ -3,7 +3,6 @@ package cmd
 import (
 	"context"
 	"fmt"
-	"math"
 	"path/filepath"
 	"strings"
 
@@ -15,12 +14,19 @@ import (
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
+// projectLine is one #DEP: of a script a project run resolves, and the key it resolves under.
+type projectLine struct {
+	Written string
+	Key     string
+	Line    int
+}
+
 // projectContext is a resolved project run: what to mount, and where the job
 // must run. Nil when the command was not run from a project root.
 type projectContext struct {
 	Root string
-	// Script is the script's path under Root, slash-separated.
-	Script string
+	// Lines are the script's #DEP: lines, in the order written.
+	Lines []projectLine
 	// Overlays are absolute paths, in the order the #DEP: lines are written.
 	Overlays []string
 	// Placed is the same files with the line of each #DEP:, so slots can be placed among them.
@@ -30,21 +36,14 @@ type projectContext struct {
 	Unresolved []project.Unresolved
 }
 
-// script is the path of the script under the project, and empty for a run outside one.
-func (p *projectContext) script() string {
-	if p == nil {
-		return ""
-	}
-	return p.Script
-}
-
 // projectRunContext resolves a script's declarations through its project lock, or reports that there is no project to resolve against.
 //   - list prints the resolved overlays. A run that is about to submit a job leaves it to the job, whose log keeps it.
 //   - A script the project ignores resolves as outside the project: nothing is pinned.
 //   - The project is the nearest ancestor of the current directory holding cnt-lock/.
 //   - The script may live anywhere: declarations resolve against the project root.
 //   - The working directory is left to the script and the scheduler.
-//   - A #DEP: with no pin of its own borrows another pin or resolves live.
+//   - A relative file is looked for beside the script, then in the working directory.
+//   - A #DEP: with no pin of its own borrows another pin, or mounts what is here.
 //   - A declaration nothing answers is refused, except in a preview, which keeps it to show.
 func projectRunContext(ctx context.Context, contentScript string, header runscript.Header, list, preview bool) (*projectContext, error) {
 	standing, err := standingProjectHere()
@@ -65,15 +64,21 @@ func projectRunContext(ctx context.Context, contentScript string, header runscri
 	}
 	announceProject(standing.Root)
 
-	rel, err := lock.ScriptRel(standing.Root, script)
-	if err != nil {
-		return nil, err
+	var lines []projectLine
+	var requests []lock.Request
+	seen := map[string]bool{}
+	for _, d := range header.Deps {
+		request, reason := standing.Declare(d.String(), filepath.Dir(script), "")
+		if reason != "" {
+			return nil, fmt.Errorf("%s: %s", d.String(), reason)
+		}
+		lines = append(lines, projectLine{Written: d.String(), Key: request.Key, Line: d.Line})
+		if !seen[request.Key] {
+			seen[request.Key] = true
+			requests = append(requests, request)
+		}
 	}
-	scanned, err := lock.ScanScript(standing.Root, script)
-	if err != nil {
-		return nil, err
-	}
-	resolution, err := project.Resolve(ctx, standing.Root, standing.Lock, scanned.Mounted(),
+	resolution, err := project.Resolve(ctx, standing.Root, standing.Lock, requests,
 		project.ResolveOptions{LiveResolve: true, Distro: projectDefaultDistro(), Uncached: true})
 	if err != nil {
 		return nil, err
@@ -82,8 +87,8 @@ func projectRunContext(ctx context.Context, contentScript string, header runscri
 		return nil, refusal
 	}
 
-	projectRun := &projectContext{Root: standing.Root, Script: rel, Mounts: resolution.Mounts, Unresolved: resolution.Unresolved}
-	projectRun.Placed = placeDeclared(header, rel, resolution.Mounts)
+	projectRun := &projectContext{Root: standing.Root, Lines: lines, Mounts: resolution.Mounts, Unresolved: resolution.Unresolved}
+	projectRun.Placed = placeDeclared(lines, resolution.Mounts)
 	projectRun.Overlays = mount.InHeaderOrder(projectRun.Placed)
 	if list {
 		printMounts(resolution.Mounts, true)
@@ -91,26 +96,18 @@ func projectRunContext(ctx context.Context, contentScript string, header runscri
 	return projectRun, nil
 }
 
-// placeDeclared puts the mounts of a project run back in the order the script writes its #DEP: lines.
-//   - The lock resolves each declaration once and sorts them by key, so the written order is found again through each line's key.
-//   - A line a mount answers twice is placed once. A mount no line names keeps its place after the written ones.
-func placeDeclared(header runscript.Header, script string, mounts []project.Mount) []mount.Placed {
+// placeDeclared puts each mount of a project run at the line of its #DEP:.
+//   - A line a mount answers twice is placed once, at the first.
+func placeDeclared(lines []projectLine, mounts []project.Mount) []mount.Placed {
 	byKey := make(map[string]string, len(mounts))
 	for _, m := range mounts {
 		byKey[m.Request] = m.Path
 	}
 	var placed []mount.Placed
-	used := map[string]bool{}
-	for _, d := range header.Deps {
-		request, reason := lock.ParseWritten(d.String(), script)
-		if path, ok := byKey[request.Key]; reason == "" && ok && !used[request.Key] {
-			placed = append(placed, mount.Placed{Line: d.Line, Path: path})
-			used[request.Key] = true
-		}
-	}
-	for _, m := range mounts {
-		if !used[m.Request] {
-			placed = append(placed, mount.Placed{Line: math.MaxInt, Path: m.Path})
+	for _, l := range lines {
+		if path, ok := byKey[l.Key]; ok {
+			placed = append(placed, mount.Placed{Line: l.Line, Path: path})
+			delete(byKey, l.Key)
 		}
 	}
 	return placed
@@ -118,8 +115,9 @@ func placeDeclared(header runscript.Header, script string, mounts []project.Moun
 
 // projectDryDependencies prints the dependencies of a dry run in a project, in the order the script writes them.
 //   - A name is written with what it mounts. A file is written as the script names it.
+//   - A writable file has nothing to pin, so it is neither marked nor counted.
 //   - A line that nothing answers is written with the reason.
-func projectDryDependencies(base dryLine, header runscript.Header, projectRun *projectContext) {
+func projectDryDependencies(base dryLine, projectRun *projectContext) {
 	var lines []dryLine
 	pinned, unpinned, missing := 0, 0, 0
 	used := map[string]bool{}
@@ -133,11 +131,11 @@ func projectDryDependencies(base dryLine, header runscript.Header, projectRun *p
 			}
 			used[key] = true
 			line := dryLine{ok: true, text: written}
-			switch {
-			case m.Unpinned && !utils.FileExists(m.Path):
-				missing++
-				lines = append(lines, dryLine{text: written, cause: "not found"})
+			if utils.IsImg(m.Path) {
+				lines = append(lines, line)
 				return
+			}
+			switch {
 			case m.Name == "":
 				line.text += "  (not pinned)"
 			case module.IsPathDep(written):
@@ -164,15 +162,10 @@ func projectDryDependencies(base dryLine, header runscript.Header, projectRun *p
 			}
 		}
 	}
-	for _, d := range header.Deps {
-		if request, reason := lock.ParseWritten(d.String(), projectRun.Script); reason == "" {
-			add(d.String(), request.Key)
-		}
+	for _, l := range projectRun.Lines {
+		add(l.Written, l.Key)
 	}
 	// A problem of the lock itself names no line.
-	for _, m := range projectRun.Mounts {
-		add(strings.TrimPrefix(m.Request, lock.PathPrefix), m.Request)
-	}
 	for _, u := range projectRun.Unresolved {
 		add(strings.TrimPrefix(u.Request, lock.PathPrefix), u.Request)
 	}
@@ -200,24 +193,18 @@ func projectBaseMount(ctx context.Context) (project.Mount, bool) {
 	return resolution.Mounts[0], true
 }
 
-// projectScript is the script's path under the standing project when a run of it resolves through that project, and empty otherwise. It prints nothing.
-func projectScript(script string) string {
+// projectCoversScript reports whether a run of the script resolves through the standing project, with nothing printed.
+func projectCoversScript(script string) bool {
 	standing, err := standingProjectHere()
 	if err != nil || standing == nil {
-		return ""
+		return false
 	}
 	abs, err := filepath.Abs(script)
 	if err != nil {
-		return ""
+		return false
 	}
-	if outside, err := outsideProject(standing.Root, abs); err != nil || outside {
-		return ""
-	}
-	rel, err := lock.ScriptRel(standing.Root, abs)
-	if err != nil {
-		return ""
-	}
-	return rel
+	outside, err := outsideProject(standing.Root, abs)
+	return err == nil && !outside
 }
 
 // outsideProject reports whether the project's lock does not cover a script.

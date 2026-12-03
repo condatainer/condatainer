@@ -24,8 +24,7 @@ func newProjectLockCmd() *cobra.Command {
 - A script is a file that starts with #!/bin/bash or #!/bin/env <interpreter>.
 - Creates cnt-lock/ if needed, and drops pins that no script declares any more.
 - It pins this architecture and keeps the others. Run it on each to cover all.
-- Skips dot directories and what .gitignore and ` + "`project ignore`" + ` list.
-- Never follows a symlink.
+- Skips dot directories, symlinks, and what .gitignore or ` + "`project ignore`" + ` list.
 - Fails on a #DEP: or #SLOT: overlay not installed under its full name.`,
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
@@ -146,12 +145,17 @@ func reportLockState(cmd *cobra.Command, result *orchestrate.LockResult, jsonOut
 	for _, reason := range result.NotBuiltHere {
 		utils.PrintWarning("%s", reason)
 	}
+	printChangedFiles(result.ChangedFiles)
 	printUnpublishedNote(l, pinned)
 	printUnpinnedHelperOverlays(result.UnpinnedHelperOverlays)
 	printManualPinUsage(result.ManualPinUsage)
 	printSymlinks(scanned.SymlinkedScripts, scanned.SymlinkedDirs)
 	if len(failed) == 0 {
-		utils.PrintSuccess("Every declaration is pinned (%d).", len(l.Pins))
+		if len(scanned.Findings) > 0 {
+			utils.PrintMessage("Pinned %d. What is warned about above is not pinned.", len(l.Pins))
+		} else {
+			utils.PrintSuccess("Every declaration is pinned (%d).", len(l.Pins))
+		}
 		return nil
 	}
 	for _, err := range failed {
@@ -185,10 +189,17 @@ func writeLock(cmd *cobra.Command, result *orchestrate.LockResult) error {
 // A declaration the lock could not pin has no artifact, and the errors go to problems.
 func lockDoc(result *orchestrate.LockResult) *report.ProjectLock {
 	l, scanned := result.Current, result.Scanned
-	doc := &report.ProjectLock{Root: result.Root, Requests: report.List[report.Declaration]{},
-		Findings: findings(scanned.Findings), UnpinnedHelperOverlays: result.UnpinnedHelperOverlays,
-		ManualPinUsage: result.ManualPinUsage, SymlinkedScripts: scanned.SymlinkedScripts,
-		SymlinkedDirs: scanned.SymlinkedDirs, Problems: problemList(errorStrings(result.Failed))}
+	doc := &report.ProjectLock{
+		Root:                   result.Root,
+		Requests:               report.List[report.Declaration]{},
+		Findings:               findings(scanned.Findings),
+		ChangedFiles:           result.ChangedFiles,
+		UnpinnedHelperOverlays: result.UnpinnedHelperOverlays,
+		ManualPinUsage:         result.ManualPinUsage,
+		SymlinkedScripts:       scanned.SymlinkedScripts,
+		SymlinkedDirs:          scanned.SymlinkedDirs,
+		Problems:               problemList(errorStrings(result.Failed)),
+	}
 	if pin, ok := l.Pins[lock.BaseKey]; ok {
 		doc.Base, _ = pin.For(meta.NativeArch())
 	}

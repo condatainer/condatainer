@@ -116,6 +116,14 @@ func PlanRun(ctx context.Context, opts RunOptions) (*RunPlan, error) {
 		return nil, err
 	}
 
+	envMounts, err := envPins(ctx, opts.CWD, opts.EnvImg, opts.NoProject)
+	if err != nil {
+		return nil, err
+	}
+	for _, m := range envMounts {
+		noteUnpinned(ctx, m.Written, m)
+	}
+
 	if opts.EnvImg != "" {
 		logger.Info("Checking env overlay", "path", opts.EnvImg)
 		st, err := CheckEnv(ctx, opts.EnvImg)

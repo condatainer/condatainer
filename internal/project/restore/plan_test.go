@@ -105,8 +105,8 @@ func TestComputeRefusesToRebuildAFrozenEnvironment(t *testing.T) {
 	if len(plan.Steps) != 1 || plan.Steps[0].Action != ActionUnavailable {
 		t.Fatalf("steps = %#v, want one unavailable step", plan.Steps)
 	}
-	if !strings.Contains(strings.Join(plan.Problems, " "), "project registry push") {
-		t.Errorf("the refusal does not name the remedy: %v", plan.Problems)
+	if !strings.Contains(strings.Join(plan.Problems, " "), "records no registry that holds it") {
+		t.Errorf("the refusal does not say why: %v", plan.Problems)
 	}
 
 	// A recorded remote is the one thing that makes it obtainable — including

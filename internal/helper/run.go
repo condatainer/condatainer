@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/build"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/helper/helperscript"
@@ -211,6 +212,25 @@ func buildCondatainerCmd(opts RunOptions, spec *scheduler.ResourceSpec) (string,
 	}
 	parts = append(parts, `"$CNT_HELPER_STATE_DIR/`+copiedScriptName+`"`)
 	return strings.Join(parts, " "), nil
+}
+
+// FolderEnv is the environment overlay a helper started in cwd loads: the one ResolveEnvOverlayInDir finds, else the env.sqf the project there pins.
+//   - A pinned one that is missing is returned, so the launch refuses it.
+func FolderEnv(ctx context.Context, envImg, cwd string, noProject bool) (string, error) {
+	found := ResolveEnvOverlayInDir(envImg, cwd)
+	if found != "" || noProject || envImg != "" && envImg != "env.img" {
+		return found, nil
+	}
+	standing, err := project.StandingAt(cwd)
+	if err != nil || standing == nil {
+		return "", err
+	}
+	img := filepath.Join(utils.ResolveWD(cwd), meta.EnvName+".img")
+	resolution, err := standing.ResolveSnapshot(ctx, img)
+	if err != nil || resolution == nil {
+		return "", err
+	}
+	return container.SnapshotPath(img), nil
 }
 
 // ResolveEnvOverlayInDir resolves the project's environment overlay in cwd.

@@ -124,6 +124,14 @@
 - The distro is read from the base pin's manifest name, so a fresh clone answers before restoring anything.
 - Those lookups fall back to the configured distro instead of refusing. They serve display and completion.
 
+## The environment under a writable image
+
+- A pinned `env.sqf` is held to its pin under a writable `.img` too. The `.img` may change, and what is under it stays as locked.
+- The callers that mount for an analysis hold it, since the container setup cannot import this package.
+- The `overlay` commands that maintain an environment do not, since changing it is their job.
+- `e` only warns about the environment it loads by itself, since it is for interactive work.
+- A snapshot with no recorded remote is never offered to `restore`. Only a registry can supply one, and restore reads registries from the lock alone.
+
 ## Where a project publishes
 
 - The destination and its `audience` are tracked. Every collaborator pushes to the same package.

@@ -89,6 +89,9 @@ func runExec(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	if err := holdPairedSnapshot(cmd.Context(), overlayFinal, true); err != nil {
+		return err
+	}
 	resolvedOverlays, err := container.ResolveOverlayPaths(overlayFinal)
 	if err != nil {
 		return err

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/helper/helperscript"
@@ -37,6 +38,41 @@ type EnvStatus struct {
 // Thin wrapper around ResolveEnvOverlayInDir for symmetry with CheckEnv.
 func ResolveEnv(cwd string) string {
 	return ResolveEnvOverlayInDir("", cwd)
+}
+
+// CheckEnvPin refuses a launch whose environment is not what the project at cwd pins.
+//   - An env.sqf that is the environment, and the one under a writable .img, are held to their pins.
+//   - An empty cwd is the process's own working directory.
+func CheckEnvPin(ctx context.Context, cwd, envImg string, noProject bool) error {
+	_, err := envPins(ctx, cwd, envImg, noProject)
+	return err
+}
+
+// envPins is CheckEnvPin with what the project mounts for the env.sqf, nothing outside a project.
+func envPins(ctx context.Context, cwd, envImg string, noProject bool) ([]project.Mount, error) {
+	if envImg == "" || noProject {
+		return nil, nil
+	}
+	cwd = utils.ResolveWD(cwd)
+	standing, err := project.StandingAt(cwd)
+	if err != nil || standing == nil {
+		return nil, err
+	}
+	path := envImg
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(cwd, path)
+	}
+	switch {
+	case utils.IsImg(path):
+		resolution, err := standing.ResolveSnapshot(ctx, path)
+		if err != nil || resolution == nil {
+			return nil, err
+		}
+		return resolution.Mounts, resolution.Refusal()
+	case utils.IsSqf(path):
+		return standing.ResolveNames(ctx, cwd, []string{path})
+	}
+	return nil, nil
 }
 
 // CheckEnv inspects one overlay path: existence, lock status, type, size.

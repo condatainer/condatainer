@@ -180,13 +180,15 @@ func (s *Standing) SelectedDistro() string {
 // unresolvedError explains why a resolution came back incomplete, one line for each declaration.
 //   - It names `project restore` only when a pinned artifact is absent, which is what restore supplies.
 //   - A changed file names `project pin`, which keeps it, and `project restore --replace`.
+//   - Restore is not named when one of them can never be restored, since it would fail.
 func unresolvedError(root string, resolution *Resolution) error {
 	var out strings.Builder
 	fmt.Fprintf(&out, "this project cannot supply what was asked of it:")
 	for _, unresolved := range resolution.Unresolved {
 		fmt.Fprintf(&out, "\n  %s: %s", unresolved.Request, unresolved.Reason)
 	}
-	if slices.ContainsFunc(resolution.Unresolved, func(u Unresolved) bool { return u.Restorable }) {
+	stuck := slices.ContainsFunc(resolution.Unresolved, func(u Unresolved) bool { return u.Unrestorable })
+	if !stuck && slices.ContainsFunc(resolution.Unresolved, func(u Unresolved) bool { return u.Restorable }) {
 		fmt.Fprintf(&out, "\n\nrun `condatainer project restore --project %s` to make what is locked available", root)
 	}
 	var changed []string
@@ -201,7 +203,9 @@ func unresolvedError(root string, resolution *Resolution) error {
 		for _, file := range slices.Compact(changed) {
 			fmt.Fprintf(&out, "\n  condatainer project pin --project %s %s%s", root, lock.PathPrefix, file)
 		}
-		fmt.Fprintf(&out, "\nor bring back what is locked:\n  condatainer project restore --project %s --replace", root)
+		if !stuck {
+			fmt.Fprintf(&out, "\nor bring back what is locked:\n  condatainer project restore --project %s --replace", root)
+		}
 	}
 	return errors.New(out.String())
 }

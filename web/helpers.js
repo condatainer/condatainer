@@ -877,7 +877,7 @@ async function refreshEnvOverlayFromCWD() {
   const helperName = selectedHelper.name;
   const cwd = gid('cfg-cwd').value || '';
   const url = 'api/helpers/' + encodeURIComponent(helperName) +
-    '/find-env?cwd=' + encodeURIComponent(cwd);
+    '/find-env?cwd=' + encodeURIComponent(cwd) + (_noProject() ? '&no_project=1' : '');
   // The overlay may get set (e.g. by a rerun) or the cwd may change while the
   // fetch is in flight — a stale result must not overwrite the newer state.
   const stale = () => !selectedHelper || selectedHelper.name !== helperName ||

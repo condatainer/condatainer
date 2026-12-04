@@ -11,6 +11,7 @@ import (
 
 	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/project/lock"
+	"github.com/condatainer/condatainer/internal/project/projecttest"
 	"github.com/condatainer/condatainer/internal/runtime/mount"
 	"github.com/condatainer/condatainer/internal/runtime/runscript"
 	"github.com/condatainer/condatainer/internal/scheduler"
@@ -371,5 +372,37 @@ func TestWarnOtherProject(t *testing.T) {
 	noProjectRequested = true
 	if got := said(); got != "" {
 		t.Errorf("with --no-project: %q", got)
+	}
+}
+
+// A dry run lists the pinned env.sqf under the .img a script mounts, and refuses a changed one.
+func TestDryRunRefusesAChangedSnapshotUnderAnImg(t *testing.T) {
+	root := newProject(t)
+	if err := lock.Publish(root, lock.New()); err != nil {
+		t.Fatal(err)
+	}
+	projecttest.PinEnv(t, root, "env.sqf", "one")
+	if err := os.WriteFile(filepath.Join(root, "env.img"), []byte("img"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeScript(t, root, "run.sh", "#DEP: ./env.img\nrun\n")
+	script := filepath.Join(root, "run.sh")
+	header := readRunHeader(t, script)
+	preview := func() (listed, refused string) {
+		t.Helper()
+		projectRun, err := projectRunContext(context.Background(), script, header, false, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		listed = captureFile(t, &os.Stdout, func() { projectDryDependencies(dryLine{ok: true, text: "base"}, projectRun) })
+		return listed, strings.Join(dryRunRefusals(context.Background(), script, header, nil, nil, projectRun), "\n")
+	}
+
+	if listed, refused := preview(); !strings.Contains(listed, "1 pinned, 0 not pinned") || !strings.Contains(listed, "env.sqf") || refused != "" {
+		t.Errorf("matching: listed %q, refused %q", listed, refused)
+	}
+	projecttest.WriteEnv(t, filepath.Join(root, "env.sqf"), "two")
+	if listed, refused := preview(); !strings.Contains(listed, "differs from the pinned env") || refused != "changed files: env.sqf" {
+		t.Errorf("changed: listed %q, refused %q", listed, refused)
 	}
 }

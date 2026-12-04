@@ -91,6 +91,8 @@ Runs the lifecycle of a helper service job: resolve params, check overlays, subm
 - The package check reads the `.img` and its paired snapshot together.
   - A thin `.img` on a frozen snapshot holds only the newest delta. Checking it alone would block every helper on a good environment.
 - `CheckEnv` reports size and snapshot through the paired lookups for the same reason.
+- A pinned `env.sqf` that is missing still counts as the folder's environment, so the launch refuses instead of starting without it.
+- The pin is checked before guided creation, which would otherwise build on a snapshot the project does not accept.
 
 ## Stopping
 

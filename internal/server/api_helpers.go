@@ -528,7 +528,11 @@ func (s *srv) handleHelperOverlay(w http.ResponseWriter, r *http.Request, name s
 	cwd := r.URL.Query().Get("cwd")
 	var path string
 	if cwd != "" {
-		path = helper.ResolveEnvOverlayInDir("", cwd)
+		var err error
+		if path, err = helper.FolderEnv(r.Context(), "", cwd, r.URL.Query().Get("no_project") != ""); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]string{"path": path}) //nolint:errcheck

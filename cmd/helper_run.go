@@ -506,7 +506,9 @@ func runHelperRun(cmd *cobra.Command, args []string) error {
 		if resolvedCwd == "" {
 			resolvedCwd, _ = os.Getwd()
 		}
-		opts.EnvImg = helper.ResolveEnvOverlayInDir(opts.EnvImg, resolvedCwd)
+		if opts.EnvImg, err = helper.FolderEnv(ctx, opts.EnvImg, resolvedCwd, opts.NoProject); err != nil {
+			return err
+		}
 	}
 
 	// Offer to reuse this project's shared history for this helper at this
@@ -533,6 +535,11 @@ func runHelperRun(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	opts.Params = filled
+
+	// Refused before guided creation, which would build on a snapshot the project does not accept.
+	if err := helper.CheckEnvPin(ctx, opts.CWD, opts.EnvImg, opts.NoProject); err != nil {
+		return err
+	}
 
 	// Guided overlay creation for helpers that require a writable conda env.
 	// A resolved env.sqf (no .img yet) does not count as writable, so this

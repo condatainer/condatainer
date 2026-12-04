@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/module"
@@ -35,6 +36,8 @@ type projectContext struct {
 	// Mounts is what each declaration resolved to. Unresolved is those that did not, which only a preview keeps.
 	Mounts     []project.Mount
 	Unresolved []project.Unresolved
+	// Snapshot is how the env.sqf under a .img of the #DEP: lines resolves, which only a preview keeps.
+	Snapshot *project.Resolution
 }
 
 // projectRunContext resolves a script's declarations through its project lock, or reports that there is no project to resolve against.
@@ -91,6 +94,11 @@ func projectRunContext(ctx context.Context, contentScript string, header runscri
 	projectRun := &projectContext{Root: standing.Root, Lines: lines, Mounts: resolution.Mounts, Unresolved: resolution.Unresolved}
 	projectRun.Placed = placeDeclared(lines, resolution.Mounts)
 	projectRun.Overlays = mount.InHeaderOrder(projectRun.Placed)
+	if preview {
+		if projectRun.Snapshot, err = pairedSnapshot(ctx, projectRun.Overlays); err != nil {
+			return nil, err
+		}
+	}
 	if list {
 		printMounts(resolution.Mounts, true)
 	}
@@ -117,16 +125,28 @@ func placeDeclared(lines []projectLine, mounts []project.Mount) []mount.Placed {
 // projectDryDependencies prints the dependencies of a dry run in a project, in the order the script writes them.
 //   - A name is written with what it mounts. A file is written as the script names it.
 //   - A writable file has nothing to pin, so it is neither marked nor counted.
+//   - The env.sqf under a writable file is written before it, by its path in the project.
 //   - A line that nothing answers is written with the reason.
 func projectDryDependencies(base dryLine, projectRun *projectContext) {
 	var lines []dryLine
 	pinned, unpinned, missing := 0, 0, 0
 	used := map[string]bool{}
+	mounts, unresolved := projectRun.Mounts, projectRun.Unresolved
+	snapshot := ""
+	if s := projectRun.Snapshot; s != nil {
+		for _, m := range s.Mounts {
+			snapshot = m.Request
+		}
+		for _, u := range s.Unresolved {
+			snapshot = u.Request
+		}
+		mounts, unresolved = slices.Concat(mounts, s.Mounts), slices.Concat(unresolved, s.Unresolved)
+	}
 	add := func(written, key string) {
 		if used[key] {
 			return
 		}
-		for _, m := range projectRun.Mounts {
+		for _, m := range mounts {
 			if m.Request != key {
 				continue
 			}
@@ -154,7 +174,7 @@ func projectDryDependencies(base dryLine, projectRun *projectContext) {
 			lines = append(lines, line)
 			return
 		}
-		for _, u := range projectRun.Unresolved {
+		for _, u := range unresolved {
 			if u.Request == key {
 				used[key] = true
 				missing++
@@ -164,6 +184,9 @@ func projectDryDependencies(base dryLine, projectRun *projectContext) {
 		}
 	}
 	for _, l := range projectRun.Lines {
+		if snapshot != "" && utils.IsImg(l.Written) {
+			add(strings.TrimPrefix(snapshot, lock.PathPrefix), snapshot)
+		}
 		add(l.Written, l.Key)
 	}
 	// A problem of the lock itself names no line.

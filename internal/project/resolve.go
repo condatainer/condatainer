@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/artifact/compare"
+	"github.com/condatainer/condatainer/internal/artifact/key"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/module"
@@ -215,6 +216,8 @@ type Unresolved struct {
 	Reason  string
 	// Restorable is set when `project restore` can supply it: it is pinned, and no copy is here.
 	Restorable bool
+	// Unrestorable is set when it is pinned and no restore can supply it: a snapshot the lock records no registry for.
+	Unrestorable bool
 	// Changed is the root-relative file that is there and is not what its pin records.
 	Changed string
 }
@@ -363,6 +366,8 @@ func Resolve(ctx context.Context, root string, l *lock.Lock, requests []lock.Req
 			continue
 		}
 		keys := meta.Keys{Identity: entry.Identity, Equiv: entry.Equiv}
+		// A snapshot cannot be rebuilt, so a recorded registry is its only source.
+		unrestorable := key.IsSnapshot(entry.Manifest) && len(l.Remotes[artifact]) == 0
 		mount := Mount{Request: request.Key, Written: request.Written, Name: entry.Manifest.Name, Identity: entry.Identity.Digest(),
 			Borrowed: !slices.Contains(request.PathCandidates(), matchedKey)}
 
@@ -380,17 +385,21 @@ func Resolve(ctx context.Context, root string, l *lock.Lock, requests []lock.Req
 		}
 		if !ok && request.Kind == lock.KindPath && utils.FileExists(at) {
 			resolution.Unresolved = append(resolution.Unresolved, Unresolved{Request: request.Key,
-				Changed: strings.TrimPrefix(matchedKey, lock.PathPrefix),
+				Changed: strings.TrimPrefix(matchedKey, lock.PathPrefix), Unrestorable: unrestorable,
 				Reason: fmt.Sprintf("the file differs from the pinned %s at %s",
 					entry.Manifest.Name, short(entry.Identity.Digest())) +
 					UnusableNote(entry.Manifest.Name, at, opts.SearchDirs)})
 			continue
 		}
 		if !ok {
-			resolution.Unresolved = append(resolution.Unresolved, Unresolved{Request: request.Key, Restorable: true,
-				Reason: fmt.Sprintf("%s is locked at %s but no %s copy is available here",
-					entry.Manifest.Name, short(entry.Identity.Digest()), match) +
-					UnusableNote(entry.Manifest.Name, at, opts.SearchDirs)})
+			reason := fmt.Sprintf("%s is locked at %s but no %s copy is available here",
+				entry.Manifest.Name, short(entry.Identity.Digest()), match)
+			if unrestorable {
+				reason += "; it cannot be restored, since the lock records no registry that holds it"
+			}
+			resolution.Unresolved = append(resolution.Unresolved, Unresolved{Request: request.Key,
+				Restorable: !unrestorable, Unrestorable: unrestorable,
+				Reason: reason + UnusableNote(entry.Manifest.Name, at, opts.SearchDirs)})
 			continue
 		}
 		mount.Path = candidate.Path

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/condatainer/condatainer/internal/project/lock"
+	"github.com/condatainer/condatainer/internal/project/projecttest"
 	"github.com/condatainer/condatainer/internal/settings/settingstest"
 )
 
@@ -348,5 +349,42 @@ func TestCompletionProjectOutsideAProject(t *testing.T) {
 	distro, pinned := completionProject()
 	if distro != "ubuntu24" || len(pinned) != 0 {
 		t.Errorf("completionProject = %q, %v; want ubuntu24 and no pins", distro, pinned)
+	}
+}
+
+// The env.sqf under a writable .img is held to its pin, unless it is listed itself or the project is left out.
+func TestHoldPairedSnapshot(t *testing.T) {
+	root := newProject(t)
+	if err := lock.Publish(root, lock.New()); err != nil {
+		t.Fatal(err)
+	}
+	projecttest.PinEnv(t, root, "env.sqf", "one")
+	img, sqf := filepath.Join(root, "env.img"), filepath.Join(root, "env.sqf")
+	hold := func(overlays ...string) error {
+		return holdPairedSnapshot(context.Background(), overlays, false)
+	}
+
+	if err := hold(img); err != nil {
+		t.Errorf("matching: %v", err)
+	}
+	projecttest.WriteEnv(t, sqf, "two")
+	for _, overlay := range []string{img, img + ":ro"} {
+		if err := hold(overlay); err == nil || !strings.Contains(err.Error(), "differs from the pinned env") {
+			t.Errorf("changed, %s: err = %v", overlay, err)
+		}
+	}
+	if err := hold(img, sqf); err != nil {
+		t.Errorf("listed itself, so resolved as a file: %v", err)
+	}
+	if err := os.Remove(sqf); err != nil {
+		t.Fatal(err)
+	}
+	if err := hold(img); err == nil || !strings.Contains(err.Error(), "cannot be restored") {
+		t.Errorf("missing: err = %v", err)
+	}
+	noProjectRequested = true
+	t.Cleanup(func() { noProjectRequested = false })
+	if err := hold(img); err != nil {
+		t.Errorf("--no-project: %v", err)
 	}
 }

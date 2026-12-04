@@ -399,6 +399,11 @@ func runScript(cmd *cobra.Command, args []string) error {
 		printSlots(slots)
 	}
 	overlays = declaredOverlays(header, overlays, projectRun, slots)
+	if projectRun != nil {
+		if err := holdPairedSnapshot(cmd.Context(), overlays, !willSubmitRun(scriptSpecs)); err != nil {
+			return err
+		}
+	}
 	containerFlags = append(containerFlags, slots.Flags()...)
 
 	// After the dependencies, which may already supply a root, and after the
@@ -784,7 +789,8 @@ func unresolvedReasons(unresolved []project.Unresolved) []string {
 // A project run has already resolved its dependencies.
 func dryRunRefusals(ctx context.Context, script string, header runscript.Header, specs *scheduler.ScriptSpecs, arraySpec *scheduler.ArraySpec, projectRun *projectContext) []string {
 	reasons := runRefusals(specs, arraySpec)
-	if _, err := planSlots(ctx, header, runSlots, script, projectRun != nil); err != nil {
+	slots, err := planSlots(ctx, header, runSlots, script, projectRun != nil)
+	if err != nil {
 		var missing *errSlotMissing
 		if errors.As(err, &missing) {
 			reasons = append(reasons, "missing slot overlays: "+strings.Join(missing.Names, ", "))
@@ -793,7 +799,20 @@ func dryRunRefusals(ctx context.Context, script string, header runscript.Header,
 		}
 	}
 	if projectRun != nil {
-		return append(reasons, unresolvedReasons(projectRun.Unresolved)...)
+		unresolved := projectRun.Unresolved
+		snapshot, err := pairedSnapshot(ctx, declaredOverlays(header, nil, projectRun, slots))
+		switch {
+		case err != nil:
+			reasons = append(reasons, err.Error())
+		case snapshot != nil:
+			// A #DEP: that names the env.sqf itself has it in the list already.
+			for _, u := range snapshot.Unresolved {
+				if !slices.ContainsFunc(unresolved, func(other project.Unresolved) bool { return other.Request == u.Request }) {
+					unresolved = append(slices.Clip(unresolved), u)
+				}
+			}
+		}
+		return append(reasons, unresolvedReasons(unresolved)...)
 	}
 	resolved, _, err := scriptDeps(ctx, header.DepValues(), filepath.Dir(script))
 	if err != nil {

@@ -243,6 +243,24 @@ func TestExternalSourceTakesItsNameFromTarget(t *testing.T) {
 	}
 }
 
+// A script that asks is recorded as asking, so a rebuild from its manifest puts the question again.
+func TestExternalSourceRecordsThatItAsks(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "build.sh")
+	if err := os.WriteFile(src, []byte(
+		"#!/usr/bin/env bash\n#TARGET: tool/1.0\n#SOURCE: rel arch=amd64,arm64 prompt='paste a link'\necho hi\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	b, err := FromExternalSource(PlanOnly(t.Context()), filepath.Join(dir, "tool"), src, false, dir, false)
+	if err != nil {
+		t.Fatalf("FromExternalSource: %v", err)
+	}
+	if !b.spec.Source.RequiresInput {
+		t.Error("the spec does not record that the script asks")
+	}
+}
+
 // A definition names itself with #TARGET: the way a shell script does.
 func TestExternalDefinitionTakesItsNameFromTarget(t *testing.T) {
 	dir := t.TempDir()

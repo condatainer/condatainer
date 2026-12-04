@@ -162,27 +162,36 @@ func lockedOutput(output, name string) (string, error) {
 	return absolute, nil
 }
 
+// readLockedRecipe reads a vendored recipe: as written, and as it runs, a template expanded with the manifest's placeholders.
+func readLockedRecipe(manifest meta.Manifest, sources map[string][]byte) (rec, runnable *recipe.Recipe, err error) {
+	text, ok := sources[meta.RecipeFileName]
+	if !ok {
+		return nil, nil, fmt.Errorf("%w: %s vendors no %s", ErrLockedInvalid, manifest.Name, meta.RecipeFileName)
+	}
+	rec, err = recipe.Parse(meta.RecipeFileName, bytes.NewReader(text))
+	if bad, ok := notation.Embedded(err, "vendored recipe"); ok {
+		return nil, nil, fmt.Errorf("%w: cannot parse the vendored recipe for %s:\n%s", ErrLockedInvalid, manifest.Name, bad.Lines())
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("%w: cannot parse the vendored recipe for %s: %v", ErrLockedInvalid, manifest.Name, err)
+	}
+	runnable = rec
+	if rec.IsTemplate {
+		if runnable, err = recipe.Expand(rec, manifest.Source.Placeholders); err != nil {
+			return nil, nil, fmt.Errorf("%w: cannot expand the vendored recipe for %s: %v", ErrLockedInvalid, manifest.Name, err)
+		}
+	}
+	return rec, runnable, nil
+}
+
 // lockRecipeSource fills the Spec from a vendored recipe, as a catalog build fills
 // it from a materialized one. A template is expanded with the manifest's
 // placeholders and the expansion runs, while the image embeds the template itself,
 // so the recipe's bytes still regenerate the recorded identity.
 func (b *BuildObject) lockRecipeSource(manifest meta.Manifest, sources map[string][]byte) error {
-	text, ok := sources[meta.RecipeFileName]
-	if !ok {
-		return fmt.Errorf("%w: %s vendors no %s", ErrLockedInvalid, manifest.Name, meta.RecipeFileName)
-	}
-	rec, err := recipe.Parse(meta.RecipeFileName, bytes.NewReader(text))
-	if bad, ok := notation.Embedded(err, "vendored recipe"); ok {
-		return fmt.Errorf("%w: cannot parse the vendored recipe for %s:\n%s", ErrLockedInvalid, manifest.Name, bad.Lines())
-	}
+	rec, runnable, err := readLockedRecipe(manifest, sources)
 	if err != nil {
-		return fmt.Errorf("%w: cannot parse the vendored recipe for %s: %v", ErrLockedInvalid, manifest.Name, err)
-	}
-	runnable := rec
-	if rec.IsTemplate {
-		if runnable, err = recipe.Expand(rec, manifest.Source.Placeholders); err != nil {
-			return fmt.Errorf("%w: cannot expand the vendored recipe for %s: %v", ErrLockedInvalid, manifest.Name, err)
-		}
+		return err
 	}
 	if len(runnable.Deps) != len(b.spec.Dependencies) {
 		return fmt.Errorf("%w: %s declares %d dependencies but %d paths were supplied",

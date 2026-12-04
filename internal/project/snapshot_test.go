@@ -91,6 +91,20 @@ func TestRestoreIsNamedOnlyForASnapshotWithARegistry(t *testing.T) {
 	if got := refusal(); !strings.Contains(got, "project restore") || strings.Contains(got, "cannot be restored") {
 		t.Errorf("missing, with a registry: %s", got)
 	}
+
+	// Restore skips what it cannot supply, so it is named for the rest.
+	projecttest.PinEnv(t, root, "lost.sqf", "three")
+	if err := os.Remove(filepath.Join(root, "lost.sqf")); err != nil {
+		t.Fatal(err)
+	}
+	standing, err := StandingAt(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = standing.ResolveNames(context.Background(), root, []string{filepath.Join(root, "env.sqf"), filepath.Join(root, "lost.sqf")})
+	if err == nil || !strings.Contains(err.Error(), "project restore") || !strings.Contains(err.Error(), "cannot be restored") {
+		t.Errorf("one restorable and one not: %v", err)
+	}
 }
 
 // With no pin, a snapshot that is there is mounted unpinned, and with none there is nothing to answer.

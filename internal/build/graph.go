@@ -566,14 +566,7 @@ func buildSchedulerCreateCommand(target, flags []string, update, store, noPrebui
 		cmd.WriteString(" ")
 		cmd.WriteString(jobToken(token))
 	}
-	if len(inputAnswers) > 0 {
-		cmd.WriteString(" << 'CNT_INPUTS_EOF'")
-		for _, input := range inputAnswers {
-			cmd.WriteString("\n")
-			cmd.WriteString(input)
-		}
-		cmd.WriteString("\nCNT_INPUTS_EOF")
-	}
+	cmd.WriteString(AnswerInput(inputAnswers))
 	return cmd.String()
 }
 

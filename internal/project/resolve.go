@@ -392,8 +392,12 @@ func Resolve(ctx context.Context, root string, l *lock.Lock, requests []lock.Req
 			continue
 		}
 		if !ok {
+			accepted := "equivalent"
+			if match == MatchIdentity {
+				accepted = "identical"
+			}
 			reason := fmt.Sprintf("%s is locked at %s but no %s copy is available here",
-				entry.Manifest.Name, short(entry.Identity.Digest()), match)
+				entry.Manifest.Name, short(entry.Identity.Digest()), accepted)
 			if unrestorable {
 				reason += "; it cannot be restored, since the lock records no registry that holds it"
 			}

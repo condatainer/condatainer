@@ -230,6 +230,26 @@
 - Replacing is right, since a restore exists to make the checkout match the lock. Replacing silently is not.
 - Two paths pinning one artifact are two steps. One artifact pinned by name and by path has two destinations and is refused.
 
+## What a restore skips
+
+- A problem of one overlay skips that overlay, so one lost snapshot does not hold back the rest.
+- What is rebuilt over a skipped overlay is skipped with it. Every rebuild but a definition build runs over the project's root.
+- A rebuild never falls back to the machine's `default_distro` when the root is not available.
+- A skipped overlay makes the restore fail, so a script does not take a partial restore for a whole one.
+- An invalid lock, a dependency cycle and conflicting destinations stop everything, since no part of the plan can be trusted.
+- Restore asks no permission to go on. It produces only what the lock names, and overwriting a file needs `--replace`.
+
+## Questions a rebuild asks
+
+- Every question is put before anything is acquired, so no one has to wait through a long rebuild to answer the next.
+- The plan is shown before the first question, so an answer is given knowing what it is for.
+- Answers are typed or piped, never flags. A link on a command line lands in shell history and `ps`.
+- Answers are never recorded in the lock.
+- A submitted job reads its answers on standard input, in the order of its plan.
+- A job gets only the answers for what it builds: its own overlay and the build dependencies inside it.
+- A rebuild another producer holds asks nothing, since the answer could not be used. This is looked for before the first question.
+- Planning claims nothing, so a dry run does not look.
+
 ## What may satisfy a build dependency
 
 A pin answers for its own keys. A build dependency only has to leave its dependent's equivalence key unchanged.
@@ -254,7 +274,7 @@ A pin answers for its own keys. A build dependency only has to leave its depende
 - A build dependency is never its own job. Its directory cannot cross a job boundary, so the dependent's job produces it inline.
 - `--keep-build-deps` makes it an ordinary step with its own directives. That helps when a dependency needs more of a machine than its dependent.
 - A step is submitted when its recipe, or an inline build dependency, declares directives. Otherwise a heavy dependency would drag its light dependent onto the login node.
-- A step whose dependency was submitted is submitted too, with an `afterok` edge.
+- A step whose dependency or root was submitted is submitted too, with an `afterok` edge.
 - Each declared project path is one job.
 - The submitting process reserves the target with an ordinary producer lock carrying the job ID. There is no job-state file.
 - Re-running the restore is the resume. It reports live jobs, clears dead ones and resubmits, and adopts published output.

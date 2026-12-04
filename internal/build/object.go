@@ -733,30 +733,11 @@ func (b *BuildObject) collectInputAnswers(ctx context.Context) error {
 		return fmt.Errorf("recipe for %s requires input, but no TTY is available", b.spec.Image.Name)
 	}
 
-	log := logging.FromContext(ctx)
-	for _, prompt := range b.inputPrompts {
-		msg := strings.ReplaceAll(prompt, `\\n`, "\n")
-		msg = strings.ReplaceAll(msg, "\\n", "\n")
-		for _, line := range strings.Split(msg, "\n") {
-			log.Info(line, "kind", "note")
-		}
-		fmt.Print("Enter here: ")
-		input, err := utils.ReadLineContext(ctx)
-		if err != nil {
-			return err
-		}
-		// A path is made absolute where it was typed, so a submitted job finds the same file.
-		if path, ok := localFile(strings.TrimSpace(input)); ok {
-			input = path
-		}
-		b.inputAnswers = append(b.inputAnswers, input)
-
-		// Only where someone is being asked: a job reading piped answers on a
-		// node was checked when they were typed, on the login node.
-		if utils.IsInteractiveShell() {
-			warnIfLinkLacksVersion(log, b.spec.Image.Name, input)
-		}
+	answers, err := AskInputs(ctx, b.spec.Image.Name, b.inputPrompts)
+	if err != nil {
+		return err
 	}
+	b.inputAnswers = answers
 	return nil
 }
 
@@ -984,6 +965,7 @@ func (b *BuildObject) captureLocalSourceSpec(isDef bool) {
 	} else {
 		b.spec.Source = SourceSpec{Script: &ScriptSource{File: file, Prompts: b.inputPrompts}}
 	}
+	b.spec.Source.RequiresInput = len(b.inputPrompts) > 0
 	b.embedSource(SourceFile{Name: meta.RecipeFileName, Data: data})
 
 	rec, err := recipe.Parse(b.buildSource, bytes.NewReader(data))

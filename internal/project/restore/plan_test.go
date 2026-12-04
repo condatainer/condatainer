@@ -105,8 +105,8 @@ func TestComputeRefusesToRebuildAFrozenEnvironment(t *testing.T) {
 	if len(plan.Steps) != 1 || plan.Steps[0].Action != ActionUnavailable {
 		t.Fatalf("steps = %#v, want one unavailable step", plan.Steps)
 	}
-	if !strings.Contains(strings.Join(plan.Problems, " "), "records no registry that holds it") {
-		t.Errorf("the refusal does not say why: %v", plan.Problems)
+	if !strings.Contains(strings.Join(plan.AllProblems(), " "), "records no registry that holds it") {
+		t.Errorf("the refusal does not say why: %v", plan.AllProblems())
 	}
 
 	// A recorded remote is the one thing that makes it obtainable — including
@@ -380,8 +380,8 @@ func TestComputeRefusesToRebuildOverAForeignTool(t *testing.T) {
 	l.Pins["faidx/1.0"] = archPin(map[string]string{meta.ArchNone: dataPath})
 
 	plan := Compute(root, l, Options{HostArch: "arm64", lookup: nothingInstalled})
-	if got := strings.Join(plan.Problems, "\n"); plan.Complete() || !strings.Contains(got, "faidx/1.0 cannot be rebuilt on arm64") {
-		t.Fatalf("problems = %v, want the pin named", plan.Problems)
+	if got := strings.Join(plan.AllProblems(), "\n"); plan.Complete() || !strings.Contains(got, "faidx/1.0: cannot be rebuilt on arm64") {
+		t.Fatalf("problems = %v, want the pin named", plan.AllProblems())
 	}
 	if plan := Compute(root, l, Options{HostArch: "amd64", lookup: nothingInstalled}); !plan.Complete() {
 		t.Errorf("amd64 runs the tool, yet: %v", plan.Problems)

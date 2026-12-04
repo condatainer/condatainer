@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -982,6 +983,41 @@ func TestComputeKeepsTheBaseUnderOnly(t *testing.T) {
 	}
 	if len(plan.Steps) != 2 || plan.Steps[0].Artifact != basePath || plan.Steps[1].Artifact != appPath {
 		t.Fatalf("steps = %#v, want the base kept and ordered first even under --only", plan.Steps)
+	}
+}
+
+// Pins narrows a restore to the pins named, what they depend on and the root.
+func TestComputeNarrowsToPins(t *testing.T) {
+	root := projectRoot(t)
+	dep := newArtifact(t, "zlib/1.3", "echo zlib\n")
+	depPath := vendor(t, root, dep, "echo zlib\n")
+	wanted := newArtifact(t, "index/1.0", "echo index\n", edge(dep))
+	wantedPath := vendor(t, root, wanted, "echo index\n")
+	other := newArtifact(t, "samtools/1.23.1", "echo samtools\n")
+	otherPath := vendor(t, root, other, "echo samtools\n")
+	base := newArtifact(t, "ubuntu24/base", "echo base\n")
+	basePath := vendor(t, root, base, "echo base\n")
+
+	l := lock.New()
+	l.Pins["index/1.0"] = pinOf(wantedPath)
+	l.Pins["samtools/1.23.1"] = pinOf(otherPath)
+	l.Pins[lock.BaseKey] = pinOf(basePath)
+
+	plan := Compute(root, l, Options{lookup: nothingInstalled, Pins: []string{"index/1.0"}})
+	if !plan.Complete() {
+		t.Fatalf("problems: %v", plan.AllProblems())
+	}
+	var got []string
+	for _, step := range plan.Steps {
+		got = append(got, step.Artifact)
+	}
+	if want := []string{basePath, depPath, wantedPath}; !slices.Equal(got, want) {
+		t.Errorf("steps = %v, want %v", got, want)
+	}
+
+	plan = Compute(root, l, Options{lookup: nothingInstalled, Pins: []string{"absent/1.0"}})
+	if plan.Runnable() {
+		t.Error("a pin the lock does not have is not refused")
 	}
 }
 

@@ -4,12 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/project/lock"
+	"github.com/condatainer/condatainer/internal/runtime/container"
+	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // Standing is the project a caller is standing in, loaded once from its
@@ -121,6 +124,54 @@ func (s *Standing) ResolveNames(ctx context.Context, cwd string, names []string)
 		return nil, unresolvedError(s.Root, &refused)
 	}
 	return mounts, nil
+}
+
+// Absent returns the lock keys of the pins that are not on this machine and that a restore can supply, sorted: of names, of env and of the root.
+//   - names and a .sqf env are read as ResolveNames reads them. For a writable .img env it is the env.sqf under it. env may be "".
+//   - What no pin answers is left out.
+//   - A pin that is not here and that no restore supplies, such as a changed file, is the error.
+//   - Candidate keys are read from the images, never from the disk cache.
+func (s *Standing) Absent(ctx context.Context, cwd string, names []string, env string) ([]string, error) {
+	var requests []lock.Request
+	if _, ok := s.Lock.Pins[lock.BaseKey]; ok {
+		requests = append(requests, lock.Request{Key: lock.BaseKey, Kind: lock.KindName})
+	}
+	switch {
+	case utils.IsImg(env):
+		if !filepath.IsAbs(env) {
+			env = filepath.Join(utils.ResolveWD(cwd), env)
+		}
+		names = append(slices.Clip(names), container.SnapshotPath(env))
+	case utils.IsSqf(env):
+		names = append(slices.Clip(names), env)
+	}
+	for _, name := range names {
+		request, reason := s.Declare(name, "", cwd)
+		if reason != "" {
+			return nil, fmt.Errorf("%s: %s", name, reason)
+		}
+		requests = append(requests, request)
+	}
+	resolution, err := Resolve(ctx, s.Root, s.Lock, requests, ResolveOptions{LiveResolve: true, Distro: s.DefaultDistro(), Uncached: true})
+	if err != nil {
+		return nil, err
+	}
+	var pins []string
+	var absent Resolution
+	supplied := true
+	for _, unresolved := range resolution.Unresolved {
+		if unresolved.Pin == "" {
+			continue
+		}
+		absent.Unresolved = append(absent.Unresolved, unresolved)
+		pins = append(pins, unresolved.Pin)
+		supplied = supplied && unresolved.Restorable
+	}
+	if !supplied {
+		return nil, unresolvedError(s.Root, &absent)
+	}
+	slices.Sort(pins)
+	return slices.Compact(pins), nil
 }
 
 // unresolvedFor is the entry of resolution for key.

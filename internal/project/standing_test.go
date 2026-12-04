@@ -2,9 +2,15 @@ package project
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
+	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/project/lock"
+	"github.com/condatainer/condatainer/internal/project/projecttest"
 )
 
 // Outside a project there is nothing to stand in, and the caller's ordinary
@@ -108,5 +114,60 @@ func TestStandingSelectedDistroEmptyWithNoBasePin(t *testing.T) {
 
 	if got := standing.SelectedDistro(); got != "" {
 		t.Fatalf("SelectedDistro() = %q, want empty with no base pin", got)
+	}
+}
+
+// A launch restores the pins it is missing: of the root and of the names it mounts. What no pin answers is not one.
+func TestStandingAbsentListsThePinsARestoreSupplies(t *testing.T) {
+	root := projectRoot(t)
+	base, _ := vendor(t, root, "ubuntu24/base", "echo base\n")
+	tool, _ := vendor(t, root, "tool/1.0", "echo tool\n")
+	other, _ := vendor(t, root, "other/1.0", "echo other\n")
+	l := lock.New()
+	l.Pins[lock.BaseKey] = pinOf(base)
+	l.Pins["tool/1.0"] = pinOf(tool)
+	l.Pins["other/1.0"] = pinOf(other)
+	if err := lock.Publish(root, l); err != nil {
+		t.Fatal(err)
+	}
+	standing, err := StandingAt(root)
+	if err != nil || standing == nil {
+		t.Fatalf("StandingAt: standing = %v, err = %v", standing, err)
+	}
+
+	pins, err := standing.Absent(context.Background(), root, []string{"tool", "tool/1.0", "unpinned/2.0"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{lock.BaseKey, "tool/1.0"}; !slices.Equal(pins, want) {
+		t.Errorf("pins = %v, want %v", pins, want)
+	}
+}
+
+// A pinned env.sqf under a writable image that a registry holds is restored. One that no registry holds is refused.
+func TestStandingAbsentTakesTheSnapshotUnderAnImage(t *testing.T) {
+	root := t.TempDir()
+	if err := lock.Publish(root, lock.New()); err != nil {
+		t.Fatal(err)
+	}
+	projecttest.PinEnv(t, root, "env.sqf", "one")
+	if err := os.Remove(filepath.Join(root, "env.sqf")); err != nil {
+		t.Fatal(err)
+	}
+	standing, err := StandingAt(root)
+	if err != nil || standing == nil {
+		t.Fatalf("StandingAt: standing = %v, err = %v", standing, err)
+	}
+	img := filepath.Join(root, "env.img")
+
+	if _, err := standing.Absent(context.Background(), root, nil, img); err == nil || !strings.Contains(err.Error(), "cannot be restored") {
+		t.Errorf("with no registry: err = %v", err)
+	}
+
+	artifact, _ := standing.Lock.Pins["path:env.sqf"].For(meta.NativeArch())
+	standing.Lock.Remotes = map[string][]lock.Remote{artifact: {{Repository: "ghcr.io/lab/project"}}}
+	pins, err := standing.Absent(context.Background(), root, nil, img)
+	if err != nil || !slices.Equal(pins, []string{"path:env.sqf"}) {
+		t.Errorf("pins = %v, err = %v", pins, err)
 	}
 }

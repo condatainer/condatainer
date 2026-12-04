@@ -17,6 +17,7 @@ import (
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/project/lock"
+	"github.com/condatainer/condatainer/internal/project/projecttest"
 	"github.com/condatainer/condatainer/internal/runtime/mount"
 	"github.com/condatainer/condatainer/internal/scheduler"
 	"github.com/condatainer/condatainer/internal/settings/settingstest"
@@ -122,6 +123,52 @@ func TestResolveOptionalOverlaysInAProject(t *testing.T) {
 	want := []OptionalMount{{"opencode", installed}, {"codex", ""}}
 	if !slices.Equal(got, want) {
 		t.Errorf("mounts = %v, want %v", got, want)
+	}
+}
+
+// A -o overlay the job would not find refuses the launch. A relative file is read from the job's directory.
+func TestCheckOverlaysRefusesWhatTheJobWouldNotFind(t *testing.T) {
+	installOverlays(t, "opencode--1.19.6.sqf")
+	ctx := context.Background()
+	cwd := t.TempDir()
+	if err := os.WriteFile(filepath.Join(cwd, "extra.sqf"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckOverlays(ctx, cwd, []string{"opencode", "opencode/1.19.6:ro", "extra.sqf", "./extra.sqf:ro"}, false); err != nil {
+		t.Errorf("present overlays: %v", err)
+	}
+	err := CheckOverlays(ctx, cwd, []string{"opencode", "codex", "gone.sqf:ro"}, false)
+	if err == nil || !strings.HasSuffix(err.Error(), "not found: codex, gone.sqf") {
+		t.Errorf("missing overlays: err = %v", err)
+	}
+
+	script := filepath.Join(cwd, "h.sh")
+	if err := os.WriteFile(script, []byte("#!/bin/bash\n#TIME: 1h\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, err = PlanRun(ctx, RunOptions{ScriptName: "h", ScriptPath: script, CWD: cwd, Overlays: []string{"codex"}, NoSubmit: true})
+	if err == nil || !strings.Contains(err.Error(), "not found: codex") {
+		t.Errorf("PlanRun: err = %v", err)
+	}
+}
+
+// In a project a -o overlay answers to the lock, so a missing pinned file is refused as the lock refuses it.
+func TestCheckOverlaysInAProject(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	if err := lock.Publish(root, lock.New()); err != nil {
+		t.Fatal(err)
+	}
+	projecttest.PinEnv(t, root, "ref.sqf", "one")
+	if err := CheckOverlays(ctx, root, []string{"ref.sqf"}, false); err != nil {
+		t.Fatalf("pinned and here: %v", err)
+	}
+	if err := os.Remove(filepath.Join(root, "ref.sqf")); err != nil {
+		t.Fatal(err)
+	}
+	err := CheckOverlays(ctx, root, []string{"ref.sqf"}, false)
+	if err == nil || !strings.Contains(err.Error(), "this project cannot supply") {
+		t.Errorf("pinned and missing: err = %v", err)
 	}
 }
 

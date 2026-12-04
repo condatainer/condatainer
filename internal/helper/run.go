@@ -215,7 +215,7 @@ func buildCondatainerCmd(opts RunOptions, spec *scheduler.ResourceSpec) (string,
 }
 
 // FolderEnv is the environment overlay a helper started in cwd loads: the one ResolveEnvOverlayInDir finds, else the env.sqf the project there pins.
-//   - A pinned one that is missing is returned, so the launch refuses it.
+//   - A pinned one that is missing is returned, so the launch restores or refuses it.
 func FolderEnv(ctx context.Context, envImg, cwd string, noProject bool) (string, error) {
 	found := ResolveEnvOverlayInDir(envImg, cwd)
 	if found != "" || noProject || envImg != "" && envImg != "env.img" {
@@ -319,25 +319,13 @@ func checkAndInstallNamedOverlays(ctx context.Context, decls []string, distro, c
 		}
 	}
 	logger.Info("Required overlays not found, building now", "overlays", strings.Join(names, " "))
-	cmd := exec.CommandContext(ctx, utils.SelfPath(), createArgs(names, noProject)...)
-	if utils.DirExists(cwd) {
-		cmd.Dir = cwd
-	}
-	cmdOut := logging.WriterFromCtx(ctx)
-	if cmdOut == nil {
-		cmdOut = os.Stdout
-	}
-	cmd.Stdout = cmdOut
-	cmd.Stderr = cmdOut
-	if err := cmd.Run(); err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) && exitErr.ExitCode() == config.ExitCodeJobsSubmitted {
+	if err := runSelf(ctx, cwd, createArgs(names, noProject)); err != nil {
+		if jobsSubmitted(err) {
 			return nil, fmt.Errorf("overlay build(s) submitted to scheduler: %s — wait for them to finish, then re-run the helper",
 				strings.Join(names, ", "))
 		}
 		return nil, fmt.Errorf("condatainer create %s failed: %w", strings.Join(names, " "), err)
 	}
-	container.InvalidateInstalledOverlaysCache()
 	built, err := project.ResolveInstalled(ctx, names, distro)
 	if err != nil {
 		return nil, err
@@ -354,6 +342,53 @@ func checkAndInstallNamedOverlays(ctx context.Context, decls []string, distro, c
 		return nil, fmt.Errorf("overlay(s) not found after build: %s", strings.Join(stillMissing, ", "))
 	}
 	return paths, nil
+}
+
+// restoreArgs is the command line that restores pins of the project at root.
+func restoreArgs(root string, pins []string) []string {
+	args := []string{"project", "restore", "--project", root}
+	for _, pin := range pins {
+		args = append(args, "--pin", pin)
+	}
+	return args
+}
+
+// runRestore restores pins of the project at root with one `condatainer project restore`, run at cwd.
+func runRestore(ctx context.Context, root, cwd string, pins []string) error {
+	err := runSelf(ctx, cwd, restoreArgs(root, pins))
+	switch {
+	case err == nil:
+		return nil
+	case jobsSubmitted(err):
+		return errors.New("restore submitted to scheduler — the helper does not start by itself; run it again once the job(s) finish")
+	}
+	return fmt.Errorf("condatainer project restore failed: %w", err)
+}
+
+// runSelf runs this program with args at cwd, with no input, its output going where this launch logs.
+//   - After it succeeds, the installed overlays are read again.
+func runSelf(ctx context.Context, cwd string, args []string) error {
+	cmd := exec.CommandContext(ctx, utils.SelfPath(), args...)
+	if utils.DirExists(cwd) {
+		cmd.Dir = cwd
+	}
+	cmdOut := logging.WriterFromCtx(ctx)
+	if cmdOut == nil {
+		cmdOut = os.Stdout
+	}
+	cmd.Stdout = cmdOut
+	cmd.Stderr = cmdOut
+	if err := cmd.Run(); err != nil {
+		return err
+	}
+	container.InvalidateInstalledOverlaysCache()
+	return nil
+}
+
+// jobsSubmitted reports that the command left its work to scheduler jobs.
+func jobsSubmitted(err error) bool {
+	var exitErr *exec.ExitError
+	return errors.As(err, &exitErr) && exitErr.ExitCode() == config.ExitCodeJobsSubmitted
 }
 
 // checkPackages checks each #ENV_PACKAGE: package against envImg's conda environment, and returns *ErrMissingPackages for the ones missing or outside their range.

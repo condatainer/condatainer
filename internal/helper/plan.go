@@ -88,6 +88,7 @@ func (e *ErrEnvInUse) Error() string {
 }
 
 // PlanRun validates and resolves opts into a RunPlan without any user I/O. All prompts (param menus, resource menus, history menu, guided overlay creation) are the caller's responsibility — fill opts first.
+//   - It restores the missing pins and builds the missing names before it resolves them.
 //   - Returns typed errors (*ErrMissingParam, *ErrSingletonRunning, *ErrEnvInUse) so callers can react contextually.
 //   - Other errors are plain.
 func PlanRun(ctx context.Context, opts RunOptions) (*RunPlan, error) {
@@ -113,6 +114,15 @@ func PlanRun(ctx context.Context, opts RunOptions) (*RunPlan, error) {
 
 	params, err := ResolveParams(h.Params, opts.Params)
 	if err != nil {
+		return nil, err
+	}
+
+	// Refused before anything is restored or built, and before a job that could only fail on it.
+	if err := CheckOverlays(ctx, opts.CWD, opts.Overlays, opts.NoProject); err != nil {
+		return nil, err
+	}
+
+	if err := RestorePins(ctx, h, opts); err != nil {
 		return nil, err
 	}
 

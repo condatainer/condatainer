@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/helper/helperscript"
@@ -73,6 +75,97 @@ func envPins(ctx context.Context, cwd, envImg string, noProject bool) ([]project
 		return standing.ResolveNames(ctx, cwd, []string{path})
 	}
 	return nil, nil
+}
+
+// CheckOverlays refuses a launch with a -o overlay that the job would not find. It builds, pulls and restores nothing.
+//   - Each value is read as `exec -o` reads it at cwd: through the lock of the project there, else against what is installed.
+//   - A relative file is read from cwd. An empty cwd is the process's own working directory.
+//   - noProject leaves the lock out.
+func CheckOverlays(ctx context.Context, cwd string, values []string, noProject bool) error {
+	var names []string
+	for _, value := range values {
+		if name := strings.TrimSuffix(strings.TrimSuffix(value, ":ro"), ":rw"); name != "" {
+			names = append(names, name)
+		}
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	cwd = utils.ResolveWD(cwd)
+	var standing *project.Standing
+	if !noProject {
+		var err error
+		if standing, err = project.StandingAt(cwd); err != nil {
+			return err
+		}
+	}
+	var mounts []project.Mount
+	if standing != nil {
+		var err error
+		if mounts, err = standing.ResolveNames(ctx, cwd, names); err != nil {
+			return err
+		}
+	} else {
+		asked := slices.Clone(names)
+		for i, name := range asked {
+			if utils.IsOverlay(name) || utils.IsSif(name) {
+				asked[i], _ = project.FindFile(name, "", cwd)
+			}
+		}
+		var err error
+		if mounts, err = project.ResolveInstalled(ctx, asked, config.ResolvedDefaultDistro()); err != nil {
+			return err
+		}
+	}
+	var missing []string
+	for i, mount := range mounts {
+		if mount.Path == "" {
+			missing = append(missing, names[i])
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("-o overlay(s) not found: %s", strings.Join(missing, ", "))
+	}
+	return nil
+}
+
+// RestorePins restores what a launch needs that the project at its directory pins and this machine does not have.
+//   - It covers the #DEP: lines, optional ones too, the bound slots, the environment overlay and the root.
+//   - It runs one `condatainer project restore` for those pins, which gets no input. No version is picked and the lock stays as it is.
+//   - A pin no restore can supply, such as a changed file, refuses before anything is restored.
+//   - A restore that submits a job ends the launch. Nothing starts it afterwards.
+//   - Outside a project, or with NoProject, it does nothing.
+func RestorePins(ctx context.Context, h helperscript.Header, opts RunOptions) error {
+	if opts.NoProject {
+		return nil
+	}
+	cwd := utils.ResolveWD(opts.CWD)
+	standing, err := project.StandingAt(cwd)
+	if err != nil || standing == nil {
+		return err
+	}
+	names := append(depDecls(h.Deps, false), depDecls(h.Deps, true)...)
+	if len(h.Slots) > 0 || len(opts.Slots) > 0 {
+		distro, pinned, err := slotContext(cwd, false)
+		if err != nil {
+			return err
+		}
+		bindings, err := mount.Bind(h.Slots, opts.Slots, distro, pinned)
+		if err != nil {
+			return err
+		}
+		for _, b := range bindings {
+			if b.Bound() {
+				names = append(names, b.Request())
+			}
+		}
+	}
+	pins, err := standing.Absent(ctx, cwd, names, opts.EnvImg)
+	if err != nil || len(pins) == 0 {
+		return err
+	}
+	logging.FromContext(ctx).Info("Pinned overlays are missing, restoring now", "pins", strings.Join(pins, " "))
+	return runRestore(ctx, standing.Root, cwd, pins)
 }
 
 // CheckEnv inspects one overlay path: existence, lock status, type, size.

@@ -60,6 +60,7 @@ type pinReport struct {
 var restoreJobRules = map[string]string{
 	"no-prebuilt": jobRepeats, "keep-build-deps": jobRepeats, "replace": jobRepeats,
 	"only":      "the command builder sets it to the artifact the job is for",
+	"pin":       "--only already names the one artifact the job is for",
 	"dry-run":   "a plan is shown and nothing is submitted",
 	"no-submit": "the job is the submission",
 	"usage":     jobRepeats,

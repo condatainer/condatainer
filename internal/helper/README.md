@@ -70,12 +70,17 @@ Runs the lifecycle of a helper service job: resolve params, check overlays, subm
   - It matters between two `os` overlays: `dpkg` reads the status file of the topmost, so an `r` slot is written before `r-build-essential` to leave the packages that one installed visible.
 - Standing in a project, a name resolves as `exec -o` does, and a helper never adds a pin.
 - A name nothing installed answers is built as it is outside a project.
-- A pinned artifact absent on this machine is refused with a pointer to `project restore`.
+- A pinned overlay or `env.sqf` that is not on this machine is restored before the launch, with what it depends on and the project's root.
+  - No version is picked again and the lock is not changed.
+  - One `project restore` supplies them all, run as `create` is for a missing name.
+  - It gets no input, since a launch asks nothing for it. A rebuild that asks is skipped, and the launch stops.
+  - A changed file, and a pin no restore can supply, stop the launch before anything is restored.
+  - No job chain starts the helper after a submitted rebuild.
 - A named overlay is a fixed requirement. It is built without a prompt.
 - A line with `min=` or `max=` takes the newest installed release in its range. Missing, the newest release a source offers in range is built, as `create --needed-by` builds one, a bare name under the distro.
   - The `create` it starts runs at the launch's directory and carries `--no-project`, or it could expand a name under another distro than the one that looked for it.
 - An `optional=true` line is mounted when an installed overlay satisfies it, and skipped otherwise.
-  - It never builds or pulls, so a site decides what a helper offers by what it installs.
+  - It never builds or pulls one the project does not pin, so a site decides what a helper offers by what it installs.
   - It resolves like a required name, including through a project's pins.
 - A `#SLOT:` is bound with `--slot SLOT=OVERLAY`, and its overlay mounts where its line is written among the `#DEP:` lines.
   - A slot with no default and no value refuses the launch.
@@ -83,6 +88,8 @@ Runs the lifecycle of a helper service job: resolve params, check overlays, subm
   - A missing overlay is built like a required name, then checked for the variables and commands the slot needs.
   - An optional slot is never built, as an optional line is not. One whose overlay is not installed is skipped.
 - Names resolve against what is installed before anything is built, so a satisfied name costs no network call.
+- A `-o` overlay is the user's own, so it is never built or restored.
+  - It is checked before anything is acquired, as `exec -o` reads it where the job runs. A job would fail on a missing one only after its queue wait.
 - `#ENV_PACKAGE:` is two requirements: the packages are installed, and a writable form exists to install into. `#ENV_REQUIRED:` is the second alone.
   - A bare `.sqf` snapshot can satisfy the first. It cannot satisfy the second, so the plan refuses it and guided creation runs.
   - Guided creation still mounts the paired snapshot during the install. Only the difference lands in the new `.img`.
@@ -91,7 +98,7 @@ Runs the lifecycle of a helper service job: resolve params, check overlays, subm
 - The package check reads the `.img` and its paired snapshot together.
   - A thin `.img` on a frozen snapshot holds only the newest delta. Checking it alone would block every helper on a good environment.
 - `CheckEnv` reports size and snapshot through the paired lookups for the same reason.
-- A pinned `env.sqf` that is missing still counts as the folder's environment, so the launch refuses instead of starting without it.
+- A pinned `env.sqf` that is missing still counts as the folder's environment, so the launch restores or refuses it instead of starting without it.
 - The pin is checked before guided creation, which would otherwise build on a snapshot the project does not accept.
 
 ## Stopping

@@ -79,7 +79,11 @@ func vendorArtifact(t *testing.T, root, name, recipe string) string {
 // next and make it pass for the wrong reason.
 func resetFlags(cmd *cobra.Command) {
 	cmd.Flags().VisitAll(func(f *pflag.Flag) {
-		_ = f.Value.Set(f.DefValue)
+		if list, ok := f.Value.(pflag.SliceValue); ok {
+			_ = list.Replace(nil)
+		} else {
+			_ = f.Value.Set(f.DefValue)
+		}
 		f.Changed = false
 	})
 	for _, child := range cmd.Commands() {

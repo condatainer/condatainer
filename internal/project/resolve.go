@@ -214,6 +214,8 @@ func (m Mount) Unrecorded(value string) bool {
 type Unresolved struct {
 	Request string
 	Reason  string
+	// Pin is the lock key that answers the request, empty when none does.
+	Pin string
 	// Restorable is set when `project restore` can supply it: it is pinned, and no copy is here.
 	Restorable bool
 	// Unrestorable is set when it is pinned and no restore can supply it: a snapshot the lock records no registry for.
@@ -355,13 +357,13 @@ func Resolve(ctx context.Context, root string, l *lock.Lock, requests []lock.Req
 		}
 		artifact, ok := pin.For(host)
 		if !ok {
-			resolution.Unresolved = append(resolution.Unresolved, Unresolved{Request: request.Key,
+			resolution.Unresolved = append(resolution.Unresolved, Unresolved{Request: request.Key, Pin: matchedKey,
 				Reason: fmt.Sprintf("the pin has no %s artifact; run `condatainer project lock` on this machine", host)})
 			continue
 		}
 		entry, ok := verified.Entries[artifact]
 		if !ok {
-			resolution.Unresolved = append(resolution.Unresolved, Unresolved{Request: request.Key,
+			resolution.Unresolved = append(resolution.Unresolved, Unresolved{Request: request.Key, Pin: matchedKey,
 				Reason: "the pinned overlay is not vendored"})
 			continue
 		}
@@ -384,7 +386,7 @@ func Resolve(ctx context.Context, root string, l *lock.Lock, requests []lock.Req
 			candidate, ok = resolve(entry.Manifest.Name, keys, match, opts.SearchDirs)
 		}
 		if !ok && request.Kind == lock.KindPath && utils.FileExists(at) {
-			resolution.Unresolved = append(resolution.Unresolved, Unresolved{Request: request.Key,
+			resolution.Unresolved = append(resolution.Unresolved, Unresolved{Request: request.Key, Pin: matchedKey,
 				Changed: strings.TrimPrefix(matchedKey, lock.PathPrefix), Unrestorable: unrestorable,
 				Reason: fmt.Sprintf("the file differs from the pinned %s at %s",
 					entry.Manifest.Name, short(entry.Identity.Digest())) +
@@ -401,7 +403,7 @@ func Resolve(ctx context.Context, root string, l *lock.Lock, requests []lock.Req
 			if unrestorable {
 				reason += "; it cannot be restored, since the lock records no registry that holds it"
 			}
-			resolution.Unresolved = append(resolution.Unresolved, Unresolved{Request: request.Key,
+			resolution.Unresolved = append(resolution.Unresolved, Unresolved{Request: request.Key, Pin: matchedKey,
 				Restorable: !unrestorable, Unrestorable: unrestorable,
 				Reason: reason + UnusableNote(entry.Manifest.Name, at, opts.SearchDirs)})
 			continue

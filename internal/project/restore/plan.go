@@ -218,6 +218,8 @@ type Options struct {
 	// the scheduler instead of run here. Ignored inside a job, which is already
 	// the machine the work was sent to.
 	SubmitJobs bool
+	// Pins narrows the restore to what these lock keys name, with their closures and the root. Empty keeps every pin.
+	Pins []string
 	// Only narrows the restore to one vendored artifact and its closure. A
 	// submitted job carries it so the job produces exactly what it was sent for
 	// and leaves every other artifact to whoever asked for that one.
@@ -398,12 +400,10 @@ func Compute(root string, l *lock.Lock, opts Options) *Plan {
 	skip(steps, opts)
 	kept := prune(steps)
 	yieldSharedNames(kept, opts)
-	if opts.Only != "" {
-		var problem string
-		if kept, problem = restrict(kept, opts.Only, plan.Base); problem != "" {
-			plan.Problems = append(plan.Problems, problem)
-			return plan
-		}
+	kept, missed := narrow(kept, opts, plan.Base)
+	if len(missed) > 0 {
+		plan.Problems = append(plan.Problems, missed...)
+		return plan
 	}
 	plan.Steps = kept
 	return plan
@@ -476,38 +476,53 @@ func reorderBaseFirst(steps []Step, baseArtifact string) []Step {
 	return steps
 }
 
-// restrict drops every step outside one artifact's closure, keeping the order.
+// narrow applies opts.Pins and opts.Only to steps, and says which of them names nothing the plan covers.
+func narrow(steps []Step, opts Options, baseArtifact string) ([]Step, []string) {
+	var missed []string
+	if len(opts.Pins) > 0 {
+		for _, pin := range opts.Pins {
+			if !slices.ContainsFunc(steps, func(s Step) bool { return slices.Contains(s.Requests, pin) }) {
+				missed = append(missed, fmt.Sprintf("--pin %s is not a pin this restore covers", pin))
+			}
+		}
+		steps = restrict(steps, baseArtifact, func(s Step) bool {
+			return slices.ContainsFunc(s.Requests, func(request string) bool { return slices.Contains(opts.Pins, request) })
+		})
+	}
+	if opts.Only != "" {
+		wanted := func(s Step) bool { return s.Artifact == opts.Only }
+		if !slices.ContainsFunc(steps, wanted) {
+			missed = append(missed, fmt.Sprintf("--only %s is not an overlay this restore covers", opts.Only))
+		}
+		steps = restrict(steps, baseArtifact, wanted)
+	}
+	return steps, missed
+}
+
+// restrict drops every step that is neither wanted nor in the closure of a wanted one, keeping the order.
 //
 //   - Directness is not rewritten. A member some pin also names stays a pin and installs where the destination rule puts it.
-//   - The base artifact is always kept. Nothing in the graph depends on it, yet a submitted job re-enters Compute with --only and must resolve its root as an unrestricted restore does.
-func restrict(steps []Step, only, baseArtifact string) ([]Step, string) {
-	keep := map[string]bool{only: true}
-	if baseArtifact != "" {
-		keep[baseArtifact] = true
-	}
-	found := false
+//   - The base artifact is always kept. Nothing in the graph depends on it, yet a narrowed restore must resolve its root as an unrestricted one does.
+func restrict(steps []Step, baseArtifact string, wanted func(Step) bool) []Step {
+	needed := map[string]bool{baseArtifact: true}
+	keep := make([]bool, len(steps))
 	for i := len(steps) - 1; i >= 0; i-- {
 		step := steps[i]
-		if step.Artifact == only {
-			found = true
-		}
-		if !keep[step.Artifact] {
+		if !needed[step.Artifact] && !wanted(step) {
 			continue
 		}
+		keep[i] = true
 		for _, dependency := range step.DependsOn {
-			keep[dependency] = true
+			needed[dependency] = true
 		}
 	}
-	if !found {
-		return nil, fmt.Sprintf("--only %s is not an overlay this restore covers", only)
-	}
 	kept := make([]Step, 0, len(steps))
-	for _, step := range steps {
-		if keep[step.Artifact] {
+	for i, step := range steps {
+		if keep[i] {
 			kept = append(kept, step)
 		}
 	}
-	return kept, ""
+	return kept
 }
 
 // yieldSharedNames gives the bare name to the pin whenever a kept build dependency shares it, marking the dependency store-only.

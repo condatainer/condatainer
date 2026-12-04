@@ -536,6 +536,16 @@ func runHelperRun(cmd *cobra.Command, args []string) error {
 	}
 	opts.Params = filled
 
+	// Refused before anything is restored or created for a launch that could not mount it.
+	if err := helper.CheckOverlays(ctx, opts.CWD, opts.Overlays, opts.NoProject); err != nil {
+		return err
+	}
+
+	// Restored before the environment is checked, since a pinned env.sqf may be one of them.
+	if err := helper.RestorePins(ctx, h, opts); err != nil {
+		return err
+	}
+
 	// Refused before guided creation, which would build on a snapshot the project does not accept.
 	if err := helper.CheckEnvPin(ctx, opts.CWD, opts.EnvImg, opts.NoProject); err != nil {
 		return err

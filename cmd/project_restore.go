@@ -28,6 +28,7 @@ func newProjectRestoreCmd() *cobra.Command {
 		keepBuildDeps bool
 		replace       bool
 		only          string
+		pins          []string
 		usageFlag     bool
 	)
 	cmd := &cobra.Command{
@@ -54,7 +55,7 @@ func newProjectRestoreCmd() *cobra.Command {
 			}
 			opts := restore.Options{
 				SkipPrebuilt: noPrebuilt, KeepBuildDeps: keepBuildDeps,
-				Replace: replace, Only: only, SubmitJobs: scheduler.Enabled(), Usage: usageFlag,
+				Replace: replace, Pins: pins, Only: only, SubmitJobs: scheduler.Enabled(), Usage: usageFlag,
 			}
 			if build.CanAsk() {
 				opts.Ask = build.AskInputs
@@ -96,6 +97,9 @@ func newProjectRestoreCmd() *cobra.Command {
 	// was sent for. Nothing a person types.
 	cmd.Flags().StringVar(&only, "only", "", "Restore one recorded overlay and its dependencies")
 	_ = cmd.Flags().MarkHidden("only")
+	// Set by a launch that is missing some pins, so it restores no others. Nothing a person types.
+	cmd.Flags().StringArrayVar(&pins, "pin", nil, "Restore these pins and their dependencies")
+	_ = cmd.Flags().MarkHidden("pin")
 	return cmd
 }
 

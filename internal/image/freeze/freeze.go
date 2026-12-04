@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -19,12 +20,15 @@ import (
 	"github.com/condatainer/condatainer/internal/logging"
 	"github.com/condatainer/condatainer/internal/runtime/container"
 	"github.com/condatainer/condatainer/internal/toolpath"
+	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // Errors a caller distinguishes.
 var (
 	// ErrEmptyOverlay reports an overlay nobody has written to.
 	ErrEmptyOverlay = errors.New("overlay has no payload to freeze")
+	// ErrSidecarPath reports an overlay whose .env sets PATH, which a frozen overlay could only record and never apply.
+	ErrSidecarPath = errors.New("PATH cannot be set, since CondaTainer builds it")
 )
 
 // Options is one freeze.
@@ -33,8 +37,9 @@ type Options struct {
 	Image string
 	// Target is the artifact to write.
 	Target string
-	// Description is optional prose for `info`.
-	Description string
+	// Description is optional prose for `info`. Nil keeps the one of Snapshot,
+	// and empty records none.
+	Description *string
 	// Base is the base .sqf an opaque translation resolves its directories
 	// against. Empty skips that translation.
 	Base string
@@ -72,6 +77,30 @@ func Freeze(ctx context.Context, opts Options) (Result, error) {
 		return Result{}, err
 	}
 
+	// A writable overlay keeps its environment in a sidecar, because it is mutable
+	// working state. A frozen one cannot: an installed image is immutable and its
+	// metadata travels inside it, and the mount path ignores a sidecar beside a
+	// .sqf for exactly that reason. So the variables move into the artifact here,
+	// or they are lost at the freeze and lost for good.
+	env, err := container.ReadEnvSidecarStrict(opts.Image)
+	if err != nil {
+		return Result{}, err
+	}
+	if slices.ContainsFunc(env, func(v meta.EnvVar) bool { return v.Key == "PATH" }) {
+		return Result{}, fmt.Errorf("%s.env: %w", opts.Image, ErrSidecarPath)
+	}
+	// The artifact replaces the snapshot beneath the .img, so it records what that one records too.
+	if opts.Snapshot != "" {
+		rt, err := meta.ReadRuntime(opts.Snapshot)
+		if err != nil {
+			return Result{}, fmt.Errorf("read the metadata of %s: %w", opts.Snapshot, err)
+		}
+		env = stackEnv(rt.Env, env)
+		if opts.Description == nil {
+			opts.Description = &rt.Description
+		}
+	}
+
 	// The scan reads every inode in the image and resolves opaque directories
 	// against the base, which on a real environment is seconds of silence before
 	// the pack's own progress starts.
@@ -97,17 +126,8 @@ func Freeze(ctx context.Context, opts Options) (Result, error) {
 		return Result{}, fmt.Errorf("%w: %s", ErrEmptyOverlay, opts.Image)
 	}
 
-	// A writable overlay keeps its environment in a sidecar, because it is mutable
-	// working state. A frozen one cannot: an installed image is immutable and its
-	// metadata travels inside it, and the mount path ignores a sidecar beside a
-	// .sqf for exactly that reason. So the variables move into the artifact here,
-	// or they are lost at the freeze and lost for good.
-	env, err := container.ReadEnvSidecar(opts.Image)
-	if err != nil {
-		return Result{}, fmt.Errorf("read %s.env: %w", opts.Image, err)
-	}
 	if len(env) > 0 {
-		log.Info("Carrying environment from the sidecar", "variables", len(env))
+		log.Info("Carrying environment", "variables", len(env))
 	}
 
 	scratch := config.GetTmpDir()
@@ -189,7 +209,31 @@ func Freeze(ctx context.Context, opts Options) (Result, error) {
 		os.Remove(opts.Target)
 		return Result{}, err
 	}
+	// In a shared folder a teammate's freeze replaces this file only if they can write it.
+	utils.ShareWithParentGroup(opts.Target)
 	return Result{Path: opts.Target, Identity: m.Keys.Identity, Manifest: m, Translation: tr}, nil
+}
+
+// stackEnv merges a snapshot's variables with those of the .env over it, as a mount of the two does.
+//   - The .env's value wins. The snapshot's note stays where the .env has none.
+//   - A PATH the snapshot records is left out, since it never applied.
+func stackEnv(snapshot, sidecar []meta.EnvVar) []meta.EnvVar {
+	index := func(vars []meta.EnvVar, key string) int {
+		return slices.IndexFunc(vars, func(v meta.EnvVar) bool { return v.Key == key })
+	}
+	var out []meta.EnvVar
+	for _, v := range snapshot {
+		if v.Key != "PATH" && index(sidecar, v.Key) < 0 {
+			out = append(out, v)
+		}
+	}
+	for _, v := range sidecar {
+		if i := index(snapshot, v.Key); i >= 0 && v.Note == "" {
+			v.Note = snapshot[i].Note
+		}
+		out = append(out, v)
+	}
+	return out
 }
 
 // describe builds the manifest and runtime a frozen environment embeds. It
@@ -197,13 +241,17 @@ func Freeze(ctx context.Context, opts Options) (Result, error) {
 // it is recorded by whoever refers to the artifact.
 func describe(opts Options, tr Translation, env []meta.EnvVar, facts payloadFacts, tools meta.BuildTools) (meta.Manifest, meta.Runtime) {
 	platform := meta.NativePlatform()
+	description := ""
+	if opts.Description != nil {
+		description = *opts.Description
+	}
 
 	m := meta.Manifest{
 		SchemaVersion: meta.SchemaVersion,
 		Name:          meta.EnvName,
 		Type:          artifact.TypeEnv,
 		BuildType:     meta.BuildTypeSnapshot,
-		Description:   opts.Description,
+		Description:   description,
 		Platform:      platform,
 		Build: meta.Build{
 			Tools:   tools,
@@ -221,7 +269,7 @@ func describe(opts Options, tr Translation, env []meta.EnvVar, facts payloadFact
 		SchemaVersion: meta.SchemaVersion,
 		Name:          meta.EnvName,
 		Type:          artifact.TypeEnv,
-		Description:   opts.Description,
+		Description:   description,
 		Platform:      platform,
 		// {prefix} is kept intact, as it is for every other artifact: the token
 		// is substituted when the image is loaded.

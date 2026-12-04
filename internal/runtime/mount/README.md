@@ -55,7 +55,7 @@ Reads what a script mounts: its `#DEP:` lines, its `#SLOT:` headers and its `#BI
   - A value completes against the choices by name, since a choice need not be installed. The type is checked when the chosen name resolves, and no older choice is taken instead.
   - A file bound to the slot is checked against the type once it is read.
 - `env=` reads the overlay's `runtime.json`. Nothing is mounted to check it.
-- `bin=` lists the overlay's `PATH` folders in the image and looks for the command.
+- `bin=` looks for the command in the image's `<prefix>/bin`, the one folder an overlay puts on `PATH`.
   - Nothing is recorded in the overlay, so the answer is always true and works for overlays built earlier.
   - Only a `.sqf` is listed.
 - Two slots that list one variable in `env=` must export the same value. Otherwise one overlay would overwrite the other's variable.

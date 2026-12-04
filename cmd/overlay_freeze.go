@@ -29,6 +29,7 @@ var (
 const overlayFreezeHelp = `Pack a writable overlay into an immutable snapshot.
 
 - The environment is kept exactly as it is, not rebuilt.
+- Every .env line is NAME=value or a comment, and none sets PATH.
 - The snapshot has no recipe behind it, so back it up or push it.
 - ` + "`overlay unfreeze`" + ` makes a standalone writable copy of it.
 
@@ -43,7 +44,8 @@ Backup:
 Per-user overlays:
 - Freezing env-<user>.img writes env.sqf, as a shared env.img does.
 - It replaces env.sqf, and is refused while that is in use or write-protected.
-- An .img with a snapshot beside it is frozen together with it.`
+- An .img with a snapshot beside it is frozen together with it.
+- The result keeps that snapshot's description and variables.`
 
 var overlayFreezeCmd = &cobra.Command{
 	Use:   "freeze [flags] <overlay.img> [output.sqf]",
@@ -133,6 +135,11 @@ var overlayFreezeCmd = &cobra.Command{
 		// the artifact is the .img layered over that snapshot: self-contained
 		// whether it replaces the snapshot or goes to an explicit destination.
 		paired := container.LookupSnapshot(source).Path
+		// Unset keeps the paired snapshot's description, and -d "" records none.
+		var description *string
+		if cmd.Flags().Changed("desc") {
+			description = &freezeDescription
+		}
 
 		// Packed to a producer-private path first: a rename over an existing
 		// file is atomic, so a reader sees the old snapshot or the new one and
@@ -142,7 +149,7 @@ var overlayFreezeCmd = &cobra.Command{
 		res, freezeErr := freeze.Freeze(ctx, freeze.Options{
 			Image:        source,
 			Target:       prepared,
-			Description:  freezeDescription,
+			Description:  description,
 			Base:         base,
 			Snapshot:     paired,
 			CompressArgs: compressArgs,
@@ -390,9 +397,9 @@ func reportFreeze(res freeze.Result, source string, removed bool, plan freezeBac
 
 func init() {
 	f := overlayFreezeCmd.Flags()
-	f.StringVarP(&freezeDescription, "desc", "d", "", "Description recorded in the overlay")
+	f.StringVarP(&freezeDescription, "desc", "d", "", "Description (default: the paired snapshot's)")
 	settings.AddFlag(f, "build.block_size", "block-size", settings.Usage("SquashFS block size (default: build.block_size)"))
-	f.StringVar(&freezeBackup, "backup", "", "Rename the source .img, and keep its snapshot, as `PATH`")
+	f.StringVar(&freezeBackup, "backup", "", "Rename the .img, and keep its snapshot, as `PATH`")
 	for _, opt := range build.CompressOptions {
 		settings.AddSwitch(f, "build.compress_args", opt.Name, opt.Name, settings.Usage(opt.Description))
 	}

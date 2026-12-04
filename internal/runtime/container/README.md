@@ -71,6 +71,7 @@ Root selection has already run, so ordering never decides which overlay becomes 
   - Without it a wrong-architecture image mounts cleanly and fails somewhere the cause is unrecognizable.
   - Only a recipe whose `#SOURCE:` lines are all `arch=noarch` is portable.
 - One predicate decides which images reach `PATH` and activation.
+- An overlay cannot set `PATH`. One that does is warned about, since the built value would replace it unnoticed.
 - `PATH` gets no existence check. A missing entry is harmless, and checking would cost an archive read per image per invocation.
 
 ## Activation

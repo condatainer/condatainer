@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/condatainer/condatainer/internal/artifact/meta"
 )
 
 // node is one archive entry as `unsquashfs -ll` shows it.
@@ -229,5 +231,108 @@ symlink file2ln keep`)
 		case w.kind == 'l' && n.target != w.target:
 			t.Errorf("%s: links to %q, want %q", path, n.target, w.target)
 		}
+	}
+}
+
+// A new thin .img has no .env of its own for the snapshot's variables, and the
+// artifact frozen over the snapshot records them still, with the .env's on top.
+func TestFreezingOverASnapshotKeepsItsVariables(t *testing.T) {
+	requireSquashfs(t)
+	requireStacking(t)
+	t.Parallel()
+
+	first := newImage(t, "cd upper\nmkdir cnt_env")
+	writeInto(t, first, "/upper/cnt_env", "f", "x\n")
+	if err := os.WriteFile(first+".env", []byte("REF={prefix}/ref  ## reference data\nTHREADS=2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := freezeImage(t, first).Path
+
+	thin := newImage(t, "cd upper\nmkdir cnt_env")
+	writeInto(t, thin, "/upper/cnt_env", "g", "y\n")
+	if err := os.WriteFile(thin+".env", []byte("THREADS=8\nSAMPLE=a\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bareFreeze(t, snapshot, thin)
+
+	rt, err := meta.ReadRuntime(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []meta.EnvVar{
+		{Key: "REF", Value: "{prefix}/ref", Note: "reference data"},
+		{Key: "THREADS", Value: "8"},
+		{Key: "SAMPLE", Value: "a"},
+	}
+	if !slices.Equal(rt.Env, want) {
+		t.Errorf("env = %+v, want %+v", rt.Env, want)
+	}
+}
+
+// A freeze over a snapshot keeps its description unless one is given, and an
+// empty one clears it.
+func TestFreezingOverASnapshotKeepsItsDescription(t *testing.T) {
+	requireSquashfs(t)
+	requireStacking(t)
+	t.Parallel()
+
+	dir := artifactDir(t)
+	snapshot := filepath.Join(dir, "env.sqf")
+	freeze := func(file string, description *string, beneath string) string {
+		t.Helper()
+		img := newImage(t, "cd upper\nmkdir cnt_env")
+		writeInto(t, img, "/upper/cnt_env", file, "x\n")
+		target := filepath.Join(dir, file+".sqf")
+		if _, err := Freeze(context.Background(), Options{
+			Image: img, Target: target, CompressArgs: "-comp zstd", Description: description, Snapshot: beneath,
+		}); err != nil {
+			t.Fatalf("freeze: %v", err)
+		}
+		if err := os.Rename(target, snapshot); err != nil {
+			t.Fatal(err)
+		}
+		rt, err := meta.ReadRuntime(snapshot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m := readManifest(t, snapshot); m.Description != rt.Description {
+			t.Errorf("manifest describes %q, runtime %q", m.Description, rt.Description)
+		}
+		return rt.Description
+	}
+
+	first, none := "analysis", ""
+	if got := freeze("a", &first, ""); got != first {
+		t.Fatalf("description = %q, want %q", got, first)
+	}
+	if got := freeze("b", nil, snapshot); got != first {
+		t.Errorf("description = %q, want the snapshot's %q", got, first)
+	}
+	if got := freeze("c", &none, snapshot); got != "" {
+		t.Errorf("description = %q, want none", got)
+	}
+}
+
+// In a group-shared folder the artifact is group-writable, so a teammate's
+// freeze can replace it.
+func TestFreezeSharesTheArtifactWithTheGroup(t *testing.T) {
+	requireSquashfs(t)
+	t.Parallel()
+	img := newImage(t, "cd upper\nmkdir cnt_env")
+	writeInto(t, img, "/upper/cnt_env", "f", "x\n")
+	dir := artifactDir(t)
+	if err := os.Chmod(dir, 0o775); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(dir, "env.sqf")
+	if _, err := Freeze(context.Background(), Options{Image: img, Target: target, CompressArgs: "-comp zstd"}); err != nil {
+		t.Fatalf("freeze: %v", err)
+	}
+	info, err := os.Stat(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm()&0o060 != 0o060 {
+		t.Errorf("mode = %v, want group read and write", info.Mode().Perm())
 	}
 }

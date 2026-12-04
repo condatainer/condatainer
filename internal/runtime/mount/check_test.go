@@ -33,15 +33,16 @@ func TestCheckEnvReadsTheRuntimeDocument(t *testing.T) {
 	}
 }
 
-func TestCheckBinListsPathFolders(t *testing.T) {
+func TestCheckBinLooksInThePrefixBin(t *testing.T) {
 	img := image(t, "trim-galore/2.3.0", []meta.EnvVar{{Key: "PATH", Value: "{prefix}/extra:$PATH"}},
 		"bin/trim_galore", "extra/helper")
 
-	if _, err := Check(resolved("trimmer", img, nil, []string{"trim_galore", "helper"})); err != nil {
-		t.Fatalf("commands in <prefix>/bin and in an #ENV: PATH folder: %v", err)
+	if _, err := Check(resolved("trimmer", img, nil, []string{"trim_galore"})); err != nil {
+		t.Fatalf("a command in <prefix>/bin: %v", err)
 	}
-	_, err := Check(resolved("trimmer", img, nil, []string{"cutadapt"}))
-	if err == nil || !strings.Contains(err.Error(), "puts no cutadapt on PATH") {
+	// A recorded PATH puts nothing on PATH.
+	_, err := Check(resolved("trimmer", img, nil, []string{"helper"}))
+	if err == nil || !strings.Contains(err.Error(), "puts no helper on PATH") {
 		t.Fatalf("err = %v, want the missing command named", err)
 	}
 }

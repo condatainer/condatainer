@@ -51,6 +51,7 @@ type envLine struct {
 
 // readEnv checks one #ENV: line. lines holds the line of each name read so far.
 //   - The name is a variable name, and a name set twice is refused, naming both lines.
+//   - PATH is refused, since it is built when the container starts and a recorded value would be ignored.
 //   - value= is required. It keeps its {name} tokens, and {prefix} stays until the image is loaded.
 func readEnv(line envLine, lines map[string]int) (EnvVar, error) {
 	fail := func(format string, args ...any) (EnvVar, error) {
@@ -59,6 +60,8 @@ func readEnv(line envLine, lines map[string]int) (EnvVar, error) {
 	switch {
 	case !utils.IsVariableName(line.Name):
 		return fail("%w", utils.Accepting(fmt.Errorf("%q is not a variable name", line.Name), ": letters, digits and underscores, not starting with a digit"))
+	case line.Name == "PATH":
+		return fail("PATH cannot be set, since CondaTainer builds it")
 	case line.Value == "":
 		return fail("value= is required")
 	}

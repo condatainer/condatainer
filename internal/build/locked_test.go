@@ -16,7 +16,7 @@ import (
 const lockedRecipe = `#TYPE: app
 #DESC: an aligner
 #URL: https://example.invalid/star
-#ENV: PATH value={prefix}/bin
+#ENV: STAR_HOME value={prefix}
 #SBATCH --cpus-per-task=4
 echo build
 `
@@ -70,7 +70,7 @@ func TestNewLockedObjectBuildsFromTheVendoredRecipe(t *testing.T) {
 	if got.Image.Description != "an aligner" || got.Image.URL != "https://example.invalid/star" {
 		t.Errorf("descriptive metadata = %#v", got.Image)
 	}
-	if len(got.Image.Env) != 1 || got.Image.Env[0].Key != "PATH" {
+	if len(got.Image.Env) != 1 || got.Image.Env[0].Key != "STAR_HOME" {
 		t.Errorf("env = %#v, want the recipe's #ENV:", got.Image.Env)
 	}
 	if got.Image.Prefix != meta.Prefix("star/2.7.11b", artifact.TypeApp) {

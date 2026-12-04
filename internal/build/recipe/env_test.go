@@ -20,6 +20,7 @@ func TestParseReadsEnv(t *testing.T) {
 		"#ENV: TOOL_HOME={prefix}\n":                         "not a variable name",
 		"#ENV: 1TOOL value=x\n":                              "not a variable name",
 		"#ENV: TOOL_HOME desc=x\n":                           "value= is required",
+		"#ENV: PATH value={prefix}/extra\n":                  "PATH cannot be set",
 		"#ENV: TOOL_HOME value=a\n#ENV: TOOL_HOME value=b\n": "set on line 2 too",
 		"#ENV: TOOL_HOME value=a note=b\n":                   "note",
 	} {

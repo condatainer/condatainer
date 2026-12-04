@@ -20,7 +20,7 @@ type Resolved struct {
 
 // Check reads what the bound overlay provides and returns its exact name.
 //   - env= is checked against the variables the overlay exports, from its runtime document. Nothing is mounted.
-//   - bin= is checked against the PATH folders of the overlay: <prefix>/bin and the PATH entries its #ENV: adds. A command is found when the name is a file or a symlink there.
+//   - bin= is checked against <prefix>/bin, the one folder an overlay puts on PATH. A command is found when the name is a file or a symlink there.
 //   - Only a .sqf is listed for bin=. A slot that needs a command does not bind any other kind of overlay.
 //   - A missing variable or command is an error that names the slot and the overlay.
 //   - A slot with min= or max= refuses an overlay outside its range, and one with type= an overlay of another type.
@@ -50,34 +50,13 @@ func Check(r Resolved) (string, error) {
 	if !utils.IsSqf(r.Path) {
 		return rt.Name, fmt.Errorf("slot %q: bin= can only be checked in a .sqf overlay, and %s is not one", r.Name, r.Path)
 	}
-	dirs := pathDirs(rt)
+	dir := strings.TrimPrefix(rt.Prefix, "/") + "/bin/"
 	for _, cmd := range r.Bin {
-		if !slices.ContainsFunc(dirs, func(dir string) bool {
-			return squashfs.PathExists(r.Path, strings.TrimPrefix(dir, "/")+"/"+cmd)
-		}) {
+		if rt.Prefix == "" || !squashfs.PathExists(r.Path, dir+cmd) {
 			return rt.Name, fmt.Errorf("slot %q: %s puts no %s on PATH", r.Name, rt.Name, cmd)
 		}
 	}
 	return rt.Name, nil
-}
-
-// pathDirs are the folders the overlay puts on PATH: <prefix>/bin and the absolute entries of a PATH variable it exports.
-func pathDirs(rt meta.Runtime) []string {
-	var dirs []string
-	if rt.Prefix != "" {
-		dirs = append(dirs, rt.Prefix+"/bin")
-	}
-	for _, e := range rt.Env {
-		if e.Key != "PATH" {
-			continue
-		}
-		for _, d := range strings.Split(e.Resolved(rt.Prefix), ":") {
-			if strings.HasPrefix(d, "/") && !slices.Contains(dirs, d) {
-				dirs = append(dirs, d)
-			}
-		}
-	}
-	return dirs
 }
 
 // Collisions refuses two slots whose overlays export one variable that both list in env= with different values.

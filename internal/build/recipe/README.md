@@ -53,6 +53,7 @@ Reads one build recipe file: its headers, the checks across them, its `#TARGET:`
 - `#ENV:` names its variable first and takes `value=` and `desc=`, the shape of every other named header, so no first word has to look like an option.
 - The description is `desc=`, not the `##` note, since no program reads a comment.
 - The `.env` beside a writable overlay keeps `NAME=value  ## note`. It is a user's file, not notation.
+- `#ENV: PATH` is refused. `PATH` is built from the overlays, so the value would be recorded and never applied.
 
 ## `#TEST:`
 

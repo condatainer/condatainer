@@ -17,6 +17,12 @@
 - `IsVariableName` is a shell variable an author or a manifest gives: an `#ENV:` name, a slot's `env=`, and an artifact's recorded variables.
 - A module name is not here. Its parts, versions and `--` are `internal/module`'s rule.
 
+## Shell text
+
+- A value written into shell text goes through `ShellQuote` or `ShellWord`, so it reaches its program as one word. No package keeps a quoting function of its own.
+- A helper's `#BIND:` is the one exception, since variables in it must still expand.
+- `ShellWord` leaves a plainly safe value bare, so a generated script stays readable.
+
 ## File lock
 
 - `AcquireFileLock` is an `fcntl` lock, not `flock`, because Apptainer uses `fcntl` on a mounted ext3 image.

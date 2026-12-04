@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -325,5 +326,29 @@ func TestPackScriptFailsWhenAFileWasPackedEmpty(t *testing.T) {
 	}
 	if err := run("", 3); err == nil {
 		t.Error("a failing mksquashfs did not fail the pack")
+	}
+}
+
+// The pack's tool, target and translation files reach mksquashfs whole.
+func TestPackScriptKeepsPathsWhole(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "my images (v2)")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(dir, "mksquashfs")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	target, pseudo := filepath.Join(dir, "a;b.sqf"), filepath.Join(dir, "pseudo file")
+	out, err := exec.Command("/bin/bash", "-c",
+		packScript([]string{"/src"}, target, []string{"-pf", pseudo}, PackOptions{CompressArgs: "-comp zstd"}, bin)).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := strings.Split(string(out), "\n")
+	for _, want := range []string{target, pseudo, "-comp", "zstd"} {
+		if !slices.Contains(args, want) {
+			t.Errorf("mksquashfs did not get %q whole: %q", want, args)
+		}
 	}
 }

@@ -730,19 +730,22 @@ func (l *LsfScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string) 
 	writeLoginNodeExport(writer)
 
 	// Array job: extract input line, set ARRAY_ARGS, and redirect output
+	var arrayRows map[string]string
 	if jobSpec.Array != nil {
 		// LSF is 1-indexed; LSB_JOBINDEX maps directly to the sed line number
 		writeArrayBlock(writer, "$LSB_JOBINDEX",
 			jobSpec.Array.InputFile, outputDir, safeJobName(jobSpec.Name),
 			jobSpec.Array.Count, arraySeparateOutput)
-		jobSpec.Metadata["Array Job ID"] = "$LSB_JOBID"
-		jobSpec.Metadata["Array Index"] = "$LSB_JOBINDEX"
-		jobSpec.Metadata["Array File"] = jobSpec.Array.InputFile
-		jobSpec.Metadata["Array Args"] = "$ARRAY_ARGS"
+		arrayRows = map[string]string{
+			"Array Job ID": "$LSB_JOBID",
+			"Array Index":  "$LSB_JOBINDEX",
+			"Array File":   arrayFileRef,
+			"Array Args":   "$ARRAY_ARGS",
+		}
 	}
 
 	// Print job information at start
-	writeJobHeader(writer, "$LSB_JOBID", specs, units.FormatTimeDetail, jobSpec.Metadata)
+	writeJobHeader(writer, "$LSB_JOBID", specs, units.FormatTimeDetail, jobSpec.Metadata, arrayRows)
 	fmt.Fprintln(writer, "")
 
 	// Write the command and capture exit code
@@ -755,7 +758,7 @@ func (l *LsfScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string) 
 
 	// Self-delete the script after execution (unless in debug mode or KeepScript)
 	if !utils.DebugMode && !jobSpec.KeepScript {
-		fmt.Fprintf(writer, "rm -f %s\n", scriptPath)
+		fmt.Fprintf(writer, "rm -f %s\n", utils.ShellWord(scriptPath))
 	}
 
 	// Exit with command's exit code
@@ -804,13 +807,9 @@ func (l *LsfScheduler) Submit(ctx context.Context, scriptPath string, deps []Dep
 	if err := CheckDependencies(SchedulerLSF, deps); err != nil {
 		return "", err
 	}
-	args := buildLsfArgs(deps)
-
-	// LSF reads the script from stdin: bsub < script.lsf
-	args = append(args, "<", scriptPath)
-
-	// Execute bsub with shell to handle stdin redirection
-	shellCmd := fmt.Sprintf("%s %s", l.bsubBin, strings.Join(args, " "))
+	// LSF reads the script from stdin, so bsub runs under a shell: bsub < script.lsf
+	words := append([]string{l.bsubBin}, buildLsfArgs(deps)...)
+	shellCmd := utils.ShellWords(words) + " < " + utils.ShellWord(scriptPath)
 	output, err := runCommand(ctx, "LSF", "submit", "bash", "-c", shellCmd)
 	if err != nil {
 		return "", NewSubmissionError("LSF", filepath.Base(scriptPath), string(output), err)

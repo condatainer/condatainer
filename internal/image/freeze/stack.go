@@ -17,6 +17,7 @@ import (
 	"github.com/condatainer/condatainer/internal/logging"
 	execpkg "github.com/condatainer/condatainer/internal/runtime/exec"
 	"github.com/condatainer/condatainer/internal/toolpath"
+	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // archiveNode is one entry of an archive listing.
@@ -248,9 +249,9 @@ func packStacked(ctx context.Context, opts PackOptions, img, target, stage, mksq
 func stackedScript(merged string, sources []string, pack string) string {
 	var b strings.Builder
 	b.WriteString("set -e\n")
-	fmt.Fprintf(&b, "cd %s\nsrcs=()\n", shellQuote(merged))
+	fmt.Fprintf(&b, "cd %s\nsrcs=()\n", utils.ShellQuote(merged))
 	for _, s := range sources {
-		fmt.Fprintf(&b, "ls -d -- %s >/dev/null 2>&1 && srcs+=(%s)\n", shellQuote(s), shellQuote(s))
+		fmt.Fprintf(&b, "ls -d -- %s >/dev/null 2>&1 && srcs+=(%s)\n", utils.ShellQuote(s), utils.ShellQuote(s))
 	}
 	b.WriteString(pack)
 	return b.String()

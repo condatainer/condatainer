@@ -941,20 +941,15 @@ func runCreateWithName(ctx context.Context, packages []string) {
 		return
 	}
 
-	// Create a conda BuildObject with buildSource set appropriately
-	// The buildSource field will contain either:
-	// - Path to YAML file (if -f flag used)
-	// - Comma-separated package list (if packages provided)
-	var buildSource string
+	// A Conda build of the -f file, or else of the packages as typed.
+	var bo *build.BuildObject
+	var err error
 	if createFile != "" {
-		buildSource, _ = filepath.Abs(createFile)
-	} else if len(packages) > 0 {
-		// Multiple packages mode - join with commas
-		buildSource = strings.Join(packages, ",")
+		absFile, _ := filepath.Abs(createFile)
+		bo, err = build.NewCondaObjectWithSource(normalizedName, absFile, imagesDir, createUpdate, sourceBuildOptions()...)
+	} else {
+		bo, err = build.NewCondaObjectWithPackages(normalizedName, packages, imagesDir, createUpdate, sourceBuildOptions()...)
 	}
-
-	// Create CondaBuildObject using the new factory function
-	bo, err := build.NewCondaObjectWithSource(normalizedName, buildSource, imagesDir, createUpdate, sourceBuildOptions()...)
 	if err != nil {
 		ExitWithError("Failed to create build object: %v", err)
 	}
@@ -1005,9 +1000,8 @@ func runCreateWithPrefixAndPackages(ctx context.Context, packages []string) {
 	absPrefix, _ := filepath.Abs(createPrefix)
 	outputDir := filepath.Dir(absPrefix)
 	baseName := filepath.Base(absPrefix)
-	buildSource := strings.Join(packages, ",")
 
-	bo, err := build.NewCondaObjectWithSource(baseName, buildSource, outputDir, createUpdate, sourceBuildOptions()...)
+	bo, err := build.NewCondaObjectWithPackages(baseName, packages, outputDir, createUpdate, sourceBuildOptions()...)
 	if err != nil {
 		ExitWithError("Failed to create build object: %v", err)
 	}

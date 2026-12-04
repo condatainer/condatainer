@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // Shell selects which syntax ReactivateScript emits.
@@ -40,10 +42,10 @@ func ReactivateScript(root string, shell Shell) string {
 // scripts don't read it).
 func writeSourceLine(b *strings.Builder, shell Shell, file string) {
 	if shell == ShellFish {
-		fmt.Fprintf(b, "source %s\n", shellQuote(file))
+		fmt.Fprintf(b, "source %s\n", utils.ShellQuote(file))
 		return
 	}
-	fmt.Fprintf(b, ". %s\n", shellQuote(file))
+	fmt.Fprintf(b, ". %s\n", utils.ShellQuote(file))
 }
 
 // writeScopedSourceLine sources file with CONDA_PREFIX=root visible only to
@@ -53,10 +55,10 @@ func writeSourceLine(b *strings.Builder, shell Shell, file string) {
 // no equivalent, so a begin/end block scopes a local "set -lx" instead.
 func writeScopedSourceLine(b *strings.Builder, shell Shell, root, file string) {
 	if shell == ShellFish {
-		fmt.Fprintf(b, "begin; set -lx CONDA_PREFIX %s; source %s; end\n", shellQuote(root), shellQuote(file))
+		fmt.Fprintf(b, "begin; set -lx CONDA_PREFIX %s; source %s; end\n", utils.ShellQuote(root), utils.ShellQuote(file))
 		return
 	}
-	fmt.Fprintf(b, "CONDA_PREFIX=%s . %s\n", shellQuote(root), shellQuote(file))
+	fmt.Fprintf(b, "CONDA_PREFIX=%s . %s\n", utils.ShellQuote(root), utils.ShellQuote(file))
 }
 
 // sortedHookScripts lists dir's files ending in ext, sorted by name
@@ -78,12 +80,4 @@ func sortedHookScripts(dir, ext string, reverse bool) []string {
 		sort.Sort(sort.Reverse(sort.StringSlice(scripts)))
 	}
 	return scripts
-}
-
-// shellQuote renders a path as a single-quoted shell word. The \' escape
-// works in both POSIX shells (close-quote, escaped literal quote, reopen)
-// and fish (its \' escape inside single quotes), so one implementation
-// covers every Shell.
-func shellQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }

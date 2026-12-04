@@ -169,7 +169,8 @@ func absPath(path string) string {
 //   - Resource lines print only when specs.Spec is set, and specs.ScriptPath when present.
 //   - A job with one rank prints its node name. An MPI job does not, since the script runs on one of its nodes only.
 //   - formatTime renders rs.Time for a person to read, as the footer does. nil skips that line.
-func writeJobHeader(w io.Writer, jobIDVar string, specs *ScriptSpecs, formatTime func(time.Duration) string, metadata map[string]string) {
+//   - Names, paths and metadata values print as written. The job's shell reads jobIDVar and the values of expanded.
+func writeJobHeader(w io.Writer, jobIDVar string, specs *ScriptSpecs, formatTime func(time.Duration) string, metadata, expanded map[string]string) {
 	if JobHome != "" {
 		fmt.Fprintln(w, "# Replace HOME (home_override)")
 		fmt.Fprintf(w, "export %s=\"${%s:-${HOME:-}}\"\n", utils.EnvRealHome, utils.EnvRealHome)
@@ -186,9 +187,9 @@ func writeJobHeader(w io.Writer, jobIDVar string, specs *ScriptSpecs, formatTime
 	if specs != nil {
 		jobName = specs.Control.JobName
 	}
-	fmt.Fprintf(w, "echo \"Job Name:   %s\"\n", jobName)
+	writeEcho(w, "Job Name:   "+jobName)
 	if specs != nil && specs.ScriptPath != "" {
-		fmt.Fprintf(w, "echo \"Script:     %s\"\n", specs.ScriptPath)
+		writeEcho(w, "Script:     "+specs.ScriptPath)
 	}
 
 	// Extract ResourceSpec (may be nil when the resources did not parse)
@@ -225,19 +226,22 @@ func writeJobHeader(w io.Writer, jobIDVar string, specs *ScriptSpecs, formatTime
 		}
 	}
 	fmt.Fprintln(w, "echo \"PWD:        $(pwd)\"")
-	if len(metadata) > 0 {
-		maxLen := 0
-		for key := range metadata {
-			if len(key) > maxLen {
-				maxLen = len(key)
-			}
+	width := 0
+	for _, values := range []map[string]string{metadata, expanded} {
+		for key := range values {
+			width = max(width, len(key))
 		}
-		for key, value := range metadata {
-			if value != "" {
-				padding := maxLen - len(key)
-				fmt.Fprintf(w, "echo \"%s:%s %s\"\n", key, strings.Repeat(" ", padding+4), value)
-			}
+	}
+	row := func(key, value string) string {
+		return fmt.Sprintf("%s:%s %s", key, strings.Repeat(" ", width-len(key)+4), value)
+	}
+	for key, value := range metadata {
+		if value != "" {
+			writeEcho(w, row(key, value))
 		}
+	}
+	for key, value := range expanded {
+		fmt.Fprintf(w, "echo \"%s\"\n", row(key, value))
 	}
 	fmt.Fprintf(w, "%s\n", "echo \"Started:    $(date '+%Y-%m-%d %T')\"")
 	fmt.Fprintln(w, "echo \"========================================\"")
@@ -245,6 +249,11 @@ func writeJobHeader(w io.Writer, jobIDVar string, specs *ScriptSpecs, formatTime
 	if specs != nil && specs.ProxyVia != "" {
 		fmt.Fprintf(w, "%s proxy start --via %s 2>/dev/null || true\n", utils.SelfCommand(), specs.ProxyVia)
 	}
+}
+
+// writeEcho writes a command that prints line as written.
+func writeEcho(w io.Writer, line string) {
+	fmt.Fprintf(w, "echo %s\n", utils.ShellQuote(line))
 }
 
 // writeJobFooter writes the job completion footer echo block to w.
@@ -258,7 +267,11 @@ func writeJobFooter(w io.Writer, jobIDVar string) {
 	fmt.Fprintln(w, "echo \"========================================\"")
 }
 
+// arrayFileRef names the --array file in text the job's shell expands.
+const arrayFileRef = "$_ARRAY_FILE"
+
 // writeArrayBlock writes the block that extracts this task's line from inputFile into ARRAY_ARGS and redirects output to logDir.
+//   - inputFile, logDir and jobName are literal text.
 //   - Call it after the scheduler directives and before writeJobHeader.
 //   - taskIDVar is the 1-based task index expression, also the sed line number.
 //   - Log names use jobName, the index padded to the width of count, and _ARRAY_TAG.
@@ -270,20 +283,18 @@ func writeArrayBlock(w io.Writer, taskIDVar, inputFile, logDir, jobName string,
 	padWidth := len(fmt.Sprintf("%d", count))
 	fmt.Fprintln(w, "# Array job: extract input and redirect output")
 	fmt.Fprintf(w, "_ARRAY_IDX=%s\n", taskIDVar)
-	fmt.Fprintf(w, "ARRAY_ARGS=$(sed -n \"${_ARRAY_IDX}p\" %s)\n", inputFile)
+	fmt.Fprintf(w, "_ARRAY_FILE=%s\n", utils.ShellWord(inputFile))
+	fmt.Fprintf(w, "ARRAY_ARGS=$(sed -n \"${_ARRAY_IDX}p\" %s)\n", utils.ShellWord(inputFile))
 	fmt.Fprintln(w, "export ARRAY_ARGS")
 	fmt.Fprintf(w, "_ARRAY_TAG=$(printf '%%s' \"$ARRAY_ARGS\" | tr -cs '[:alnum:]_-' '_' | cut -c1-40)\n")
 	fmt.Fprintln(w, "_ARRAY_TAG=${_ARRAY_TAG%_}")
 	fmt.Fprintf(w, "_PADDED_IDX=$(printf \"%%0%dd\" \"$_ARRAY_IDX\")\n", padWidth)
 
+	logBase := utils.ShellWord(logDir+"/"+jobName) + "\"_${_PADDED_IDX}_${_ARRAY_TAG}\""
 	if separateOutput {
-		fmt.Fprintf(w,
-			"exec > \"%s/%s_${_PADDED_IDX}_${_ARRAY_TAG}.out\""+
-				" 2> \"%s/%s_${_PADDED_IDX}_${_ARRAY_TAG}.err\"\n",
-			logDir, jobName, logDir, jobName)
+		fmt.Fprintf(w, "exec > %s.out 2> %s.err\n", logBase, logBase)
 	} else {
-		fmt.Fprintf(w, "exec &> \"%s/%s_${_PADDED_IDX}_${_ARRAY_TAG}.log\"\n",
-			logDir, jobName)
+		fmt.Fprintf(w, "exec &> %s.log\n", logBase)
 	}
 	fmt.Fprintln(w)
 }

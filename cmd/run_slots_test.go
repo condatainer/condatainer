@@ -17,6 +17,7 @@ import (
 	"github.com/condatainer/condatainer/internal/runtime/mount/mounttest"
 	"github.com/condatainer/condatainer/internal/scheduler"
 	"github.com/condatainer/condatainer/internal/settings/settingstest"
+	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // installSlotImages makes the overlays the installed set and returns their folder.
@@ -55,7 +56,7 @@ func TestPlanSlotsMountsAndRepeatsExactNames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(plan.Paths(), []string{human}) || !slices.Equal(plan.Flags(), []string{"--slot=" + shellQuote("genome=grch38/genome/gencode")}) {
+	if !slices.Equal(plan.Paths(), []string{human}) || !slices.Equal(plan.Flags(), []string{"--slot=" + utils.ShellQuote("genome=grch38/genome/gencode")}) {
 		t.Errorf("paths = %v, flags = %v, want the default and its exact name", plan.Paths(), plan.Flags())
 	}
 
@@ -219,7 +220,7 @@ func TestSlotFlagsRepeatAFileAsBound(t *testing.T) {
 	plan := &slotPlan{Mounts: []slotMount{{
 		Binding: mount.Binding{Decl: mount.Decl{Name: "ref"}, Requested: "./ref.sqf"}, Name: "samtools/1.24",
 	}}}
-	if want := []string{"--slot=" + shellQuote("ref=./ref.sqf")}; !slices.Equal(plan.Flags(), want) {
+	if want := []string{"--slot=" + utils.ShellQuote("ref=./ref.sqf")}; !slices.Equal(plan.Flags(), want) {
 		t.Errorf("flags = %v, want %v", plan.Flags(), want)
 	}
 }

@@ -301,8 +301,3 @@ func BaseDirLister(base string) BaseLister {
 		return out, nil
 	}
 }
-
-// shellQuote renders a path as a single-quoted shell word.
-func shellQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-}

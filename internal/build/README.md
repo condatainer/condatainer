@@ -131,6 +131,7 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
 
 - Solving walks the graph from the index alone: transitive dependencies, cycles and order, without fetching a recipe.
 - A name no source provides is a leaf, built as Conda. Its own package tree is micromamba's, so the graph never holds it.
+- A package spec of `create -n` or `-p` is one argument as typed. A comma belongs to the spec, as in `python>=3.10,<3.12`.
 - An edge follows the release the plan resolved a `#DEP:` to, not the text as written, so a job waits for the build that produces what it mounts.
 - Prebuilts are decided at plan time, so a pull is never queued behind a scheduler job and opens none of its build dependencies.
 - Each node derives its equivalence from its recipe, placeholders and what its dependencies contribute. A dependency still to be acquired contributes the key derived for it earlier, so none has to be installed to decide.

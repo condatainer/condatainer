@@ -1710,3 +1710,34 @@ func TestParseLsfRunLimit(t *testing.T) {
 		}
 	}
 }
+
+// bsub gets each argument whole, a dependency condition included, and reads the script from its stdin.
+func TestLsfSubmitKeepsArgumentsWhole(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "lsf (v2) dir")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stub := filepath.Join(dir, "bsub")
+	seen := filepath.Join(dir, "seen")
+	body := "#!/bin/sh\n{ printf '%s\\n' \"$@\"; cat; } > \"$(dirname \"$0\")/seen\"\necho 'Job <42> is submitted'\n"
+	if err := os.WriteFile(stub, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(dir, "job.lsf")
+	if err := os.WriteFile(script, []byte("the script\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	lsf := newTestLsfScheduler()
+	lsf.bsubBin = stub
+	id, err := lsf.Submit(t.Context(), script, []Dependency{{Type: DependencyAfterOK, JobIDs: []string{"1", "2"}}})
+	if err != nil || id != "42" {
+		t.Fatalf("Submit = %q, %v", id, err)
+	}
+	got, err := os.ReadFile(seen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "-w\ndone(1) && done(2)\n-ti\nthe script\n"; string(got) != want {
+		t.Errorf("bsub got %q, want %q", got, want)
+	}
+}

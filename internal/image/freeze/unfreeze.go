@@ -20,6 +20,7 @@ import (
 	"github.com/condatainer/condatainer/internal/logging"
 	execpkg "github.com/condatainer/condatainer/internal/runtime/exec"
 	"github.com/condatainer/condatainer/internal/toolpath"
+	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // Errors a caller distinguishes.
@@ -226,9 +227,9 @@ func buildImage(ctx context.Context, opts UnfreezeOptions, artifact, target, sta
 
 	script := "set -e\n"
 	if !opts.Sparse {
-		script += fmt.Sprintf("dd if=/dev/zero of=%s bs=1M count=%d status=none\n", target, sizeMB)
+		script += fmt.Sprintf("dd if=/dev/zero of=%s bs=1M count=%d status=none\n", utils.ShellWord(target), sizeMB)
 	}
-	script += "mke2fs " + strings.Join(args, " ") + "\n"
+	script += "mke2fs " + utils.ShellWords(args) + "\n"
 
 	owner := []string{"-o", fmt.Sprintf("uid=%d", opts.UID), "-o", fmt.Sprintf("gid=%d", opts.GID)}
 	mounts := []Mount{{Bin: squashfuse, Args: append(owner, artifact), Path: upper}}

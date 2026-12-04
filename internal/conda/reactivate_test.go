@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/condatainer/condatainer/internal/utils"
 )
 
 func TestReactivateScriptOrdersDeactivateReverseActivateForward(t *testing.T) {
@@ -43,7 +45,7 @@ func TestReactivateScriptOrdersDeactivateReverseActivateForward(t *testing.T) {
 	if aIdx > aActIdx {
 		t.Errorf("deactivate.d must run before activate.d, got:\n%s", got)
 	}
-	if !strings.Contains(got, "CONDA_PREFIX="+shellQuote(root)) {
+	if !strings.Contains(got, "CONDA_PREFIX="+utils.ShellQuote(root)) {
 		t.Errorf("activate lines must scope CONDA_PREFIX to root, got:\n%s", got)
 	}
 }

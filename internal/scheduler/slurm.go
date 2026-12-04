@@ -716,14 +716,17 @@ func (s *SlurmScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string
 	writeLoginNodeExport(writer)
 
 	// Array job: extract input line, set ARRAY_ARGS, and redirect output
+	var arrayRows map[string]string
 	if jobSpec.Array != nil {
 		writeArrayBlock(writer, "$SLURM_ARRAY_TASK_ID",
 			jobSpec.Array.InputFile, outputDir, safeJobName(jobSpec.Name),
 			jobSpec.Array.Count, arraySeparateOutput)
-		jobSpec.Metadata["Array Job ID"] = "$SLURM_ARRAY_JOB_ID"
-		jobSpec.Metadata["Array Index"] = "$SLURM_ARRAY_TASK_ID"
-		jobSpec.Metadata["Array File"] = jobSpec.Array.InputFile
-		jobSpec.Metadata["Array Args"] = "$ARRAY_ARGS"
+		arrayRows = map[string]string{
+			"Array Job ID": "$SLURM_ARRAY_JOB_ID",
+			"Array Index":  "$SLURM_ARRAY_TASK_ID",
+			"Array File":   arrayFileRef,
+			"Array Args":   "$ARRAY_ARGS",
+		}
 	}
 
 	// Print job information at start
@@ -731,7 +734,7 @@ func (s *SlurmScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string
 	if jobSpec.Array != nil {
 		jobIDVar = "$SLURM_ARRAY_JOB_ID"
 	}
-	writeJobHeader(writer, jobIDVar, specs, units.FormatTimeDetail, jobSpec.Metadata)
+	writeJobHeader(writer, jobIDVar, specs, units.FormatTimeDetail, jobSpec.Metadata, arrayRows)
 	fmt.Fprintln(writer, "")
 
 	// Write the command and capture exit code
@@ -744,7 +747,7 @@ func (s *SlurmScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string
 
 	// Self-dispose: remove this script file (unless in debug mode or KeepScript)
 	if !utils.DebugMode && !jobSpec.KeepScript {
-		fmt.Fprintf(writer, "rm -f %s\n", scriptPath)
+		fmt.Fprintf(writer, "rm -f %s\n", utils.ShellWord(scriptPath))
 	}
 
 	// Exit with command's exit code

@@ -162,7 +162,7 @@ func buildCondatainerCmd(opts RunOptions, spec *scheduler.ResourceSpec) (string,
 	}
 
 	var parts []string
-	parts = append(parts, shellQuote(exe), "exec", "--stop-grace", strconv.Itoa(stopGraceSecs), "--launch-kind", hostrun.KindHelper)
+	parts = append(parts, utils.ShellWord(exe), "exec", "--stop-grace", strconv.Itoa(stopGraceSecs), "--launch-kind", hostrun.KindHelper)
 
 	// exec otherwise follows the project at the job's directory, which could give the helper a root the launch asked to ignore.
 	if opts.NoProject {
@@ -171,12 +171,12 @@ func buildCondatainerCmd(opts RunOptions, spec *scheduler.ResourceSpec) (string,
 
 	// Named read-only overlays (SquashFS) — code-server, igv, etc.
 	for _, ol := range opts.Overlays {
-		parts = append(parts, "-o", shellQuote(ol))
+		parts = append(parts, "-o", utils.ShellWord(ol))
 	}
 
 	// Env overlay: -w only for a writable .img, not a read-only snapshot .sqf.
 	if opts.EnvImg != "" {
-		parts = append(parts, "-o", shellQuote(opts.EnvImg))
+		parts = append(parts, "-o", utils.ShellWord(opts.EnvImg))
 		if utils.IsImg(opts.EnvImg) {
 			parts = append(parts, "-w")
 		}
@@ -194,7 +194,7 @@ func buildCondatainerCmd(opts RunOptions, spec *scheduler.ResourceSpec) (string,
 
 	// Working directory inside container — passed through to apptainer as --flag=value.
 	if opts.CWD != "" {
-		parts = append(parts, "--pwd="+shellQuote(opts.CWD))
+		parts = append(parts, "--pwd="+utils.ShellWord(opts.CWD))
 	}
 
 	// The copy in the state dir runs through the interpreter its first line names, as the kernel would run it.
@@ -206,9 +206,9 @@ func buildCondatainerCmd(opts RunOptions, spec *scheduler.ResourceSpec) (string,
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", opts.ScriptPath, err)
 	}
-	parts = append(parts, shellQuote(interpreter))
+	parts = append(parts, utils.ShellWord(interpreter))
 	if argument != "" {
-		parts = append(parts, shellQuote(argument))
+		parts = append(parts, utils.ShellWord(argument))
 	}
 	parts = append(parts, `"$CNT_HELPER_STATE_DIR/`+copiedScriptName+`"`)
 	return strings.Join(parts, " "), nil
@@ -452,11 +452,11 @@ func buildHelperCommandBody(id, name, cwd, stateDir string, walltime time.Durati
 
 	// Helper identity — ID and state dir are fixed at submission time on the login
 	// node, so the compute node never needs to derive them from scheduler env vars.
-	fmt.Fprintf(&sb, "export CNT_HELPER_ID=%s\n", shellQuote(id))
-	fmt.Fprintf(&sb, "export CNT_HELPER_NAME=%s\n", shellQuote(name))
+	fmt.Fprintf(&sb, "export CNT_HELPER_ID=%s\n", utils.ShellWord(id))
+	fmt.Fprintf(&sb, "export CNT_HELPER_NAME=%s\n", utils.ShellWord(name))
 	fmt.Fprintf(&sb, "export CNT_HELPER_JOB_ID=\"%s\"\n", jobIDExpr) // the server reads it as the job ID when none is passed
-	fmt.Fprintf(&sb, "export CNT_HELPER_STATE_DIR=%s\n", shellQuote(stateDir))
-	fmt.Fprintf(&sb, "export CNT_HELPER_CWD=%s\n", shellQuote(cwd))
+	fmt.Fprintf(&sb, "export CNT_HELPER_STATE_DIR=%s\n", utils.ShellWord(stateDir))
+	fmt.Fprintf(&sb, "export CNT_HELPER_CWD=%s\n", utils.ShellWord(cwd))
 	fmt.Fprintf(&sb, "export CNT_HELPER_WALLTIME_SECS=%d\n", int64(walltime.Seconds()))
 	// SCRATCH is not exported: it would leak into nested condatainer calls, where it
 	// selects a data layer. Helper scripts use "${SCRATCH:-$HOME}" themselves.
@@ -474,13 +474,13 @@ func buildHelperCommandBody(id, name, cwd, stateDir string, walltime time.Durati
 		}
 	} else {
 		// Headless: generated and executed on the same login node, so resolve at generation time.
-		fmt.Fprintf(&sb, "export CNT_HELPER_TMPDIR=%s\n", shellQuote(filepath.Join(config.GetTmpDir(), id)))
+		fmt.Fprintf(&sb, "export CNT_HELPER_TMPDIR=%s\n", utils.ShellWord(filepath.Join(config.GetTmpDir(), id)))
 	}
 	fmt.Fprintln(&sb, `mkdir -p "$CNT_HELPER_TMPDIR"`)
 
 	// #PARAM: values, by the variable each exports, in a fixed order.
 	for _, k := range slices.Sorted(maps.Keys(params)) {
-		fmt.Fprintf(&sb, "export %s=%s\n", k, shellQuote(params[k]))
+		fmt.Fprintf(&sb, "export %s=%s\n", k, utils.ShellWord(params[k]))
 	}
 
 	// State dir is pre-created on the login node; redirect all output there.
@@ -521,7 +521,7 @@ func buildHelperCommandBody(id, name, cwd, stateDir string, walltime time.Durati
 		jobTmpDir := filepath.Join(parentDir, id)
 		cleanupTrap += `; kill -KILL -$_cnt_watchdog_pid 2>/dev/null`
 		cleanupTrap += fmt.Sprintf(`; rm -rf %s; rmdir %s 2>/dev/null || true`,
-			shellQuote(jobTmpDir), shellQuote(parentDir))
+			utils.ShellWord(jobTmpDir), utils.ShellWord(parentDir))
 	} else {
 		cleanupTrap += `; rm -rf "$CNT_HELPER_TMPDIR"`
 	}
@@ -546,7 +546,7 @@ func buildHelperCommandBody(id, name, cwd, stateDir string, walltime time.Durati
 
 	// cd to CWD before invoking condatainer so relative overlay paths resolve correctly.
 	if cwd != "" {
-		fmt.Fprintf(&sb, "cd %s\n", shellQuote(cwd))
+		fmt.Fprintf(&sb, "cd %s\n", utils.ShellWord(cwd))
 	}
 
 	// Run the helper inside the container in the background and wait on it: bash
@@ -578,8 +578,8 @@ func buildHelperCommandBody(id, name, cwd, stateDir string, walltime time.Durati
 	if sched == nil {
 		parentDir := config.GetTmpDir()
 		jobTmpDir := filepath.Join(parentDir, id)
-		fmt.Fprintf(&sb, "rm -rf %s\n", shellQuote(jobTmpDir))
-		fmt.Fprintf(&sb, "rmdir %s 2>/dev/null || true\n", shellQuote(parentDir))
+		fmt.Fprintf(&sb, "rm -rf %s\n", utils.ShellWord(jobTmpDir))
+		fmt.Fprintf(&sb, "rmdir %s 2>/dev/null || true\n", utils.ShellWord(parentDir))
 	} else {
 		fmt.Fprintln(&sb, `rm -rf "$CNT_HELPER_TMPDIR"`)
 	}
@@ -728,16 +728,6 @@ func generateWrapper(id, name, cwd, scriptPath, stateDir, account, partition str
 		return "", fmt.Errorf("creating job script: %w", err)
 	}
 	return scriptPath, nil
-}
-
-func shellQuote(s string) string {
-	if s == "" {
-		return "''"
-	}
-	if !strings.ContainsAny(s, " \t\n\"'\\$`!") {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'"
 }
 
 // shellQuoteVars quotes s as shell words in which only $NAME and ${NAME} expand.

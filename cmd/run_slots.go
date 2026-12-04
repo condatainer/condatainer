@@ -77,7 +77,7 @@ func (p *slotPlan) Flags() []string {
 		if module.IsPathDep(m.Binding.Requested) {
 			value = m.Binding.Requested
 		}
-		flags[i] = "--slot=" + shellQuote(m.Binding.Name+"="+value)
+		flags[i] = "--slot=" + utils.ShellQuote(m.Binding.Name+"="+value)
 	}
 	return flags
 }

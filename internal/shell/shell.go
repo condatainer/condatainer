@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // Shell is a shell the setup is written for.
@@ -72,7 +74,7 @@ func (s Setup) Block() string {
 	if s.Shell == Fish {
 		b.WriteString(managedNote + "\n")
 		if s.BinDir != "" {
-			fmt.Fprintf(&b, "fish_add_path -g %s\n", quote(s.BinDir))
+			fmt.Fprintf(&b, "fish_add_path -g %s\n", utils.ShellQuote(s.BinDir))
 		}
 		b.WriteString("if command -q condatainer\n")
 		fmt.Fprintf(&b, "    condatainer shell completion fish%s | source\n", s.aliasFlag())
@@ -82,7 +84,7 @@ func (s Setup) Block() string {
 	}
 	b.WriteString(StartMarker + "\n" + managedNote + "\n")
 	if s.BinDir != "" {
-		fmt.Fprintf(&b, "__cnt_bin=%s\n", quote(s.BinDir))
+		fmt.Fprintf(&b, "__cnt_bin=%s\n", utils.ShellQuote(s.BinDir))
 		b.WriteString("if [[ \":$PATH:\" != *\":$__cnt_bin:\"* ]]; then\n")
 		b.WriteString("    export PATH=\"$__cnt_bin:$PATH\"\n")
 		b.WriteString("fi\n")
@@ -101,11 +103,6 @@ func (s Setup) aliasFlag() string {
 		return ""
 	}
 	return " --alias " + s.Alias
-}
-
-// quote renders a path as a single-quoted shell word, valid in bash, zsh and fish.
-func quote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // RCFile returns the file that holds the setup for sh under home.

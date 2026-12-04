@@ -185,13 +185,6 @@ func TestRestoreCommandOmitsUnsetPolicy(t *testing.T) {
 	}
 }
 
-func TestShellQuoteSurvivesAQuoteInAPath(t *testing.T) {
-	got := shellQuote("/home/o'brien/rna project")
-	if want := `'/home/o'\''brien/rna project'`; got != want {
-		t.Fatalf("shellQuote = %s, want %s", got, want)
-	}
-}
-
 // build.always_submit calls for a job for a rebuild of a listed kind and for
 // nothing else; a recipe's own directives still do, whatever its type.
 func TestCallsForJobFollowsAlwaysSubmit(t *testing.T) {

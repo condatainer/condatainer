@@ -13,14 +13,14 @@ func TestWriteJobHeaderReplacesHome(t *testing.T) {
 
 	JobHome = ""
 	var plain bytes.Buffer
-	writeJobHeader(&plain, "$ID", nil, nil, nil)
+	writeJobHeader(&plain, "$ID", nil, nil, nil, nil)
 	if strings.Contains(plain.String(), "HOME") {
 		t.Errorf("header mentions HOME with no home_override:\n%s", plain.String())
 	}
 
 	JobHome = "/scratch/u/home"
 	var out bytes.Buffer
-	writeJobHeader(&out, "$ID", nil, nil, nil)
+	writeJobHeader(&out, "$ID", nil, nil, nil, nil)
 	for _, want := range []string{
 		`export CNT_REAL_HOME="${CNT_REAL_HOME:-${HOME:-}}"`,
 		`export HOME='/scratch/u/home'`,
@@ -63,7 +63,7 @@ func TestWriteJobHeaderNodeOnlyForSingleTask(t *testing.T) {
 		want  bool
 	}{{"single task", single, true}, {"no resource spec", nil, true}, {"mpi", mpi, false}} {
 		var out bytes.Buffer
-		writeJobHeader(&out, "$ID", c.specs, nil, nil)
+		writeJobHeader(&out, "$ID", c.specs, nil, nil, nil)
 		if got := strings.Contains(out.String(), "Node:       "); got != c.want {
 			t.Errorf("%s: node line = %v, want %v\n%s", c.name, got, c.want, out.String())
 		}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -711,4 +712,21 @@ func readRunHeader(t *testing.T, path string) runscript.Header {
 		t.Fatal(err)
 	}
 	return header
+}
+
+// A submitted run names its script as one word.
+func TestRunJobCommandKeepsTheScriptPathWhole(t *testing.T) {
+	script := "/work/my project (v2)/run;it.sh"
+	command, err := buildMpiRunCommand(script, nil, []string{"a b"}, &scheduler.ScriptSpecs{}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	words := command[strings.Index(command, " run ")+1:]
+	out, err := exec.Command("bash", "-c", "printf '%s\\n' "+words).Output()
+	if err != nil {
+		t.Fatalf("%s: %v", command, err)
+	}
+	if want := "run\n" + script + "\na b\n"; string(out) != want {
+		t.Errorf("the job read %q, want %q", out, want)
+	}
 }

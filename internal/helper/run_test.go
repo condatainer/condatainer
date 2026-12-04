@@ -445,3 +445,43 @@ func TestNoProjectReachesCreateAndTheRootCheck(t *testing.T) {
 		t.Errorf("--no-project read the project: %v", err)
 	}
 }
+
+// A parameter, a directory and an overlay path reach the helper whole, whatever a shell would make of them.
+func TestHelperJobScriptKeepsValuesWhole(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "data(v2) & more")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := buildHelperCommandBody("t-1", "t", dir, dir, time.Hour,
+		map[string]string{"QUERY": "a;touch ran", "PICK": "x>y"}, nil, "true", false)
+	var lines []string
+	for _, line := range strings.Split(body, "\n") {
+		if strings.HasPrefix(line, "export QUERY=") || strings.HasPrefix(line, "export PICK=") ||
+			strings.HasPrefix(line, "export CNT_HELPER_CWD=") || strings.HasPrefix(line, "cd ") {
+			lines = append(lines, line)
+		}
+	}
+	lines = append(lines, `printf '%s\n' "$QUERY" "$PICK" "$CNT_HELPER_CWD" "$PWD"`)
+	cmd := exec.Command("bash", "-ec", strings.Join(lines, "\n"))
+	cmd.Dir = t.TempDir()
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if want := "a;touch ran\nx>y\n" + dir + "\n" + dir + "\n"; string(out) != want {
+		t.Errorf("the script read %q, want %q", out, want)
+	}
+
+	script := filepath.Join(dir, "helper.sh")
+	if err := os.WriteFile(script, []byte("#!/bin/bash\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	overlay := filepath.Join(dir, "a;b.sqf")
+	command, err := buildCondatainerCmd(RunOptions{ScriptPath: script, Overlays: []string{overlay}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "-o " + utils.ShellQuote(overlay); !strings.Contains(command, want) {
+		t.Errorf("command lacks %s:\n%s", want, command)
+	}
+}

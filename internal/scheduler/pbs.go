@@ -806,18 +806,21 @@ func (p *PbsScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string) 
 	writeLoginNodeExport(writer)
 
 	// Array job: extract input line, set ARRAY_ARGS, and redirect output
+	var arrayRows map[string]string
 	if jobSpec.Array != nil {
 		writeArrayBlock(writer, "$PBS_ARRAY_INDEX",
 			jobSpec.Array.InputFile, outputDir, safeJobName(jobSpec.Name),
 			jobSpec.Array.Count, arraySeparateOutput)
-		jobSpec.Metadata["Array Job ID"] = "$PBS_JOBID"
-		jobSpec.Metadata["Array Index"] = "$PBS_ARRAY_INDEX"
-		jobSpec.Metadata["Array File"] = jobSpec.Array.InputFile
-		jobSpec.Metadata["Array Args"] = "$ARRAY_ARGS"
+		arrayRows = map[string]string{
+			"Array Job ID": "$PBS_JOBID",
+			"Array Index":  "$PBS_ARRAY_INDEX",
+			"Array File":   arrayFileRef,
+			"Array Args":   "$ARRAY_ARGS",
+		}
 	}
 
 	// Print job information at start
-	writeJobHeader(writer, "$PBS_JOBID", specs, units.FormatTimeDetail, jobSpec.Metadata)
+	writeJobHeader(writer, "$PBS_JOBID", specs, units.FormatTimeDetail, jobSpec.Metadata, arrayRows)
 	fmt.Fprintln(writer, "")
 
 	// Write the command and capture exit code
@@ -830,7 +833,7 @@ func (p *PbsScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string) 
 
 	// Self-delete the script after execution (unless in debug mode or KeepScript)
 	if !utils.DebugMode && !jobSpec.KeepScript {
-		fmt.Fprintf(writer, "rm -f %s\n", scriptPath)
+		fmt.Fprintf(writer, "rm -f %s\n", utils.ShellWord(scriptPath))
 	}
 
 	// Exit with command's exit code

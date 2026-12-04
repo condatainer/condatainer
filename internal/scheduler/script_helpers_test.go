@@ -267,7 +267,7 @@ func TestJobFooterTimeMatchesTimeDetail(t *testing.T) {
 		t.Skip("bash is not installed")
 	}
 	var header strings.Builder
-	writeJobHeader(&header, "$JOB", nil, units.FormatTimeDetail, nil)
+	writeJobHeader(&header, "$JOB", nil, units.FormatTimeDetail, nil, nil)
 	var definition string
 	for _, line := range strings.Split(header.String(), "\n") {
 		if strings.HasPrefix(line, "_format_time()") {
@@ -308,6 +308,121 @@ func TestStripInlineComment(t *testing.T) {
 			got := stripInlineComment(tt.input)
 			if got != tt.want {
 				t.Errorf("stripInlineComment(%q) = %q, want %q", tt.input, got, tt.want)
+			}
+		})
+	}
+}
+
+// An array job takes the --array file, the log folder and the job name as written,
+// and runs nothing found in them.
+func TestArrayJobTakesPathsAsWritten(t *testing.T) {
+	for _, tc := range []struct{ name, stderr, ext string }{
+		{"combined", "", ".log"},
+		{"separate", "other.err", ".out"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			work := t.TempDir()
+			dir := filepath.Join(work, "my logs $(touch ran1) `touch ran2` \"v2\"")
+			if err := os.Mkdir(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			input := filepath.Join(dir, "inputs $(touch ran3); list.txt")
+			if err := os.WriteFile(input, []byte("first\nsecond\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			script, err := newTestSlurmScheduler().CreateScriptWithSpec(&JobSpec{
+				Name:     "job $(touch ran4)",
+				Command:  `echo "args=$ARRAY_ARGS"`,
+				Specs:    &ScriptSpecs{Control: RuntimeConfig{Stderr: tc.stderr}},
+				Array:    &ArraySpec{InputFile: input, Count: 2},
+				Metadata: map[string]string{},
+			}, dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command("bash", script)
+			cmd.Dir = work
+			cmd.Env = append(os.Environ(), "SLURM_ARRAY_TASK_ID=2")
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("%v: %s", err, out)
+			}
+			log, err := os.ReadFile(filepath.Join(dir, "job $(touch ran4)_2_second"+tc.ext))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range []string{"args=second", "Array File:     " + input} {
+				if !strings.Contains(strings.Join(strings.Fields(string(log)), " "), strings.Join(strings.Fields(want), " ")) {
+					t.Errorf("log misses %q:\n%s", want, log)
+				}
+			}
+			if ran, _ := filepath.Glob(filepath.Join(work, "ran*")); len(ran) > 0 {
+				t.Errorf("the script ran text from a path: %v", ran)
+			}
+		})
+	}
+}
+
+// A job script prints its paths and names as written, runs nothing found in
+// them, and removes no file but its own.
+func TestJobScriptRunsNothingFromItsPaths(t *testing.T) {
+	for name, sched := range map[string]Scheduler{
+		"slurm":    newTestSlurmScheduler(),
+		"pbs":      newTestPbsScheduler(),
+		"lsf":      newTestLsfScheduler(),
+		"htcondor": newTestHTCondorScheduler(),
+	} {
+		t.Run(name, func(t *testing.T) {
+			work := t.TempDir()
+			bystander := filepath.Join(work, "my")
+			if err := os.WriteFile(bystander, nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			dir := filepath.Join(work, "my logs $(touch ran1) `touch ran2` \"v2\"")
+			if err := os.Mkdir(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			literal := map[string]string{
+				"Job Name:": "name $(touch ran3)",
+				"Script:":   dir + "/it's.sh",
+				"Project:":  dir,
+			}
+			written, err := sched.CreateScriptWithSpec(&JobSpec{
+				Name:    "job $(touch ran4)",
+				Command: "true",
+				Specs: &ScriptSpecs{
+					ScriptPath: literal["Script:"],
+					Control:    RuntimeConfig{JobName: literal["Job Name:"]},
+				},
+				Metadata: map[string]string{"Project": literal["Project:"]},
+			}, dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// HTCondor returns its submit file, and the wrapper beside it is the shell script.
+			script := written
+			if name == "htcondor" {
+				script = strings.TrimSuffix(written, ".sub") + ".sh"
+			}
+			cmd := exec.Command("bash", script)
+			cmd.Dir = work
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("%v: %s", err, out)
+			}
+			printed := strings.Join(strings.Fields(string(out)), " ")
+			for key, value := range literal {
+				if want := strings.Join(strings.Fields(key+" "+value), " "); !strings.Contains(printed, want) {
+					t.Errorf("output misses %q:\n%s", want, out)
+				}
+			}
+			if ran, _ := filepath.Glob(filepath.Join(work, "ran*")); len(ran) > 0 {
+				t.Errorf("the script ran text from a path: %v", ran)
+			}
+			if left, _ := os.ReadDir(dir); len(left) > 0 {
+				t.Errorf("the script left its own files: %v", left)
+			}
+			if _, err := os.Stat(bystander); err != nil {
+				t.Errorf("the script removed another file: %v", err)
 			}
 		})
 	}

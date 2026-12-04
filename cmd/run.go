@@ -1437,7 +1437,7 @@ func forwardedFlagArgs(fs *pflag.FlagSet) []string {
 		}
 		if fl.Name == "project" {
 			if projectRootFlag != "" {
-				args = append(args, "--project="+shellQuote(projectRootFlag))
+				args = append(args, "--project="+utils.ShellQuote(projectRootFlag))
 			}
 			return
 		}
@@ -1446,7 +1446,7 @@ func forwardedFlagArgs(fs *pflag.FlagSet) []string {
 			values = list.GetSlice()
 		}
 		for _, v := range values {
-			args = append(args, "--"+fl.Name+"="+shellQuote(v))
+			args = append(args, "--"+fl.Name+"="+utils.ShellQuote(v))
 		}
 	})
 	return args
@@ -1461,14 +1461,14 @@ func buildMpiRunCommand(contentScript string, containerFlags, scriptArgs []strin
 	if len(containerFlags) > 0 {
 		runCmd += " " + strings.Join(containerFlags, " ")
 	}
-	runCmd += " " + contentScript
+	runCmd += " " + utils.ShellWord(contentScript)
 	if prependArrayArgs {
 		runCmd += " $ARRAY_ARGS"
 	}
 	if len(scriptArgs) > 0 {
 		quoted := make([]string, len(scriptArgs))
 		for i, a := range scriptArgs {
-			quoted[i] = shellQuote(a)
+			quoted[i] = utils.ShellQuote(a)
 		}
 		runCmd += " " + strings.Join(quoted, " ")
 	}
@@ -1480,7 +1480,7 @@ func buildMpiRunCommand(contentScript string, containerFlags, scriptArgs []strin
 		return "", fmt.Errorf("%d ranks need mpiexec, which is not on PATH", getNtasks(specs))
 	}
 	utils.PrintDebug("Detected mpiexec: %s", mpiexecPath)
-	return fmt.Sprintf("%s -n %d %s", mpiexecPath, getNtasks(specs), runCmd), nil
+	return fmt.Sprintf("%s -n %d %s", utils.ShellWord(mpiexecPath), getNtasks(specs), runCmd), nil
 }
 
 // maxRunNameSuffix is the last -N a run's file name takes before the submit fails.
@@ -1500,12 +1500,6 @@ func createRunJobScript(create func(name string) (string, error), base string, c
 		}
 		name = fmt.Sprintf("%s-%d", base, i)
 	}
-}
-
-// shellQuote returns a single-quoted shell-safe version of s.
-// Embedded single quotes are escaped as '\'.
-func shellQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // shellSplitLine splits a shell-like line into tokens.

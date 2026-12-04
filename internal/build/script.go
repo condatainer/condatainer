@@ -245,7 +245,7 @@ func toolchainPathLine(bin string) string {
 	if bin == "" {
 		return ""
 	}
-	return `export PATH="$PATH":` + shellQuote(bin)
+	return `export PATH="$PATH":` + utils.ShellQuote(bin)
 }
 
 // ErrTestFailed reports a #TEST: command that exited non-zero, so the build produced no overlay.
@@ -264,15 +264,15 @@ func testScript(tests []string, kind artifact.Type, prefix string, env []meta.En
 	var b strings.Builder
 	b.WriteString("(\n")
 	if kind == artifact.TypeApp {
-		fmt.Fprintf(&b, "export PATH=%s:\"$PATH\"\n", shellQuote(prefix+"/bin"))
+		fmt.Fprintf(&b, "export PATH=%s:\"$PATH\"\n", utils.ShellQuote(prefix+"/bin"))
 	}
 	for _, e := range env {
 		if utils.IsVariableName(e.Key) {
-			fmt.Fprintf(&b, "export %s=%s\n", e.Key, shellQuote(strings.ReplaceAll(e.Value, "{prefix}", prefix)))
+			fmt.Fprintf(&b, "export %s=%s\n", e.Key, utils.ShellQuote(strings.ReplaceAll(e.Value, "{prefix}", prefix)))
 		}
 	}
 	for _, test := range tests {
-		quoted := shellQuote(test)
+		quoted := utils.ShellQuote(test)
 		fmt.Fprintf(&b, "echo \"Test: \"%s\nbash -c %s || { echo \"Test failed: \"%s; exit %d; }\n", quoted, quoted, quoted, testFailedExit)
 	}
 	b.WriteString(")\n")
@@ -305,10 +305,10 @@ trap 'exit 130' INT TERM
 mkdir -p $TMPDIR
 bash -euo pipefail %s
 if [ $? -ne 0 ]; then
-    echo "Build script %s failed."
+    echo %s
     exit 1
 fi
-`, toolchainPathLine(toolchainBin), b.buildSource, b.buildSource) + testScript(b.tests, b.spec.Image.Type, prefix, b.spec.Image.Env)
+`, toolchainPathLine(toolchainBin), utils.ShellWord(b.buildSource), utils.ShellQuote("Build script "+b.buildSource+" failed.")) + testScript(b.tests, b.spec.Image.Type, prefix, b.spec.Image.Env)
 
 	depOverlays, err := dependencyOverlays(b.spec.Dependencies)
 	if err != nil {
@@ -408,7 +408,7 @@ func (b *BuildObject) packOutput(ctx context.Context, metaDir, preparedPath stri
 // image says what it is without a recipe to take a #DESC: from. Skipped for
 // multi-package and YAML builds; a failed lookup leaves the description empty.
 func (b *BuildObject) describeCondaPackage() {
-	if b.packageName == "" || b.buildSource != "" || b.spec.Image.Description != "" {
+	if b.packageName == "" || b.buildSource != "" || len(b.packages) > 0 || b.spec.Image.Description != "" {
 		return
 	}
 	b.spec.Image.Description = conda.FetchCondaSummary(b.packageName, conda.Channels())

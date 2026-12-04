@@ -474,17 +474,20 @@ func (h *HTCondorScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir str
 	writeLoginNodeExport(shWriter)
 
 	// Array job: extract input line, set ARRAY_ARGS, and redirect output. ProcId is 0-based.
+	var arrayRows map[string]string
 	if jobSpec.Array != nil {
 		writeArrayBlock(shWriter, "$(("+jobAdExpr("ProcId")+" + 1))",
 			jobSpec.Array.InputFile, outputDir, name,
 			jobSpec.Array.Count, arraySeparateOutput)
-		jobSpec.Metadata["Array Index"] = jobAdExpr("ProcId")
-		jobSpec.Metadata["Array File"] = jobSpec.Array.InputFile
-		jobSpec.Metadata["Array Args"] = "$ARRAY_ARGS"
+		arrayRows = map[string]string{
+			"Array Index": jobAdExpr("ProcId"),
+			"Array File":  arrayFileRef,
+			"Array Args":  "$ARRAY_ARGS",
+		}
 	}
 
 	// Print job information at start
-	writeJobHeader(shWriter, jobAdLabelExpr, specs, units.FormatTimeDetail, jobSpec.Metadata)
+	writeJobHeader(shWriter, jobAdLabelExpr, specs, units.FormatTimeDetail, jobSpec.Metadata, arrayRows)
 	fmt.Fprintln(shWriter, "")
 
 	// Write the command and capture exit code
@@ -606,7 +609,7 @@ func (h *HTCondorScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir str
 	shAppend, err := os.OpenFile(shPath, os.O_APPEND|os.O_WRONLY, utils.PermExec)
 	if err == nil {
 		if !utils.DebugMode && !jobSpec.KeepScript {
-			fmt.Fprintf(shAppend, "\n# Self-dispose\nrm -f %s %s\n", shPath, subPath)
+			fmt.Fprintf(shAppend, "\n# Self-dispose\nrm -f %s\n", utils.ShellWords([]string{shPath, subPath}))
 		}
 		// Exit with command's exit code
 		fmt.Fprintln(shAppend, "exit $_EXIT_CODE")

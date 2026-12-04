@@ -431,9 +431,9 @@ func restoreCommand(root string, step Step, opts Options) string {
 	var cmd strings.Builder
 	cmd.WriteString(utils.SelfCommand())
 	cmd.WriteString(" project restore --project ")
-	cmd.WriteString(shellQuote(root))
+	cmd.WriteString(utils.ShellQuote(root))
 	cmd.WriteString(" --only ")
-	cmd.WriteString(shellQuote(step.Artifact))
+	cmd.WriteString(utils.ShellQuote(step.Artifact))
 	if opts.SkipPrebuilt {
 		cmd.WriteString(" --no-prebuilt")
 	}
@@ -448,13 +448,6 @@ func restoreCommand(root string, step Step, opts Options) string {
 		cmd.WriteString(flag)
 	}
 	return cmd.String()
-}
-
-// shellQuote wraps a value for the generated job script. A project root and a
-// vendored artifact path are both user-chosen and may hold anything a
-// filesystem allows.
-func shellQuote(value string) string {
-	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
 }
 
 // reservation is the claim a submitting process leaves on where a job will

@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -529,18 +528,6 @@ func useSubmitDir(specs *scheduler.ScriptSpecs) {
 	}
 }
 
-// plainToken matches an argument that needs no quoting in the job script.
-var plainToken = regexp.MustCompile(`^[A-Za-z0-9_./:=+@%-]+$`)
-
-// jobToken renders one argument of the job's create command, quoted unless it is
-// plainly safe: a name, a path or a flag.
-func jobToken(arg string) string {
-	if plainToken.MatchString(arg) {
-		return arg
-	}
-	return shellQuote(arg)
-}
-
 // buildSchedulerCreateCommand returns the condatainer create command for a
 // scheduler job, naming the build by target (a catalog name, or the arguments of
 // an external script), and propagating flags, --update, --store and --no-prebuilt and
@@ -551,7 +538,7 @@ func buildSchedulerCreateCommand(target, flags []string, update, store, noPrebui
 	cmd.WriteString(" create")
 	for _, flag := range flags {
 		cmd.WriteString(" ")
-		cmd.WriteString(jobToken(flag))
+		cmd.WriteString(utils.ShellWord(flag))
 	}
 	if update {
 		cmd.WriteString(" --update")
@@ -564,7 +551,7 @@ func buildSchedulerCreateCommand(target, flags []string, update, store, noPrebui
 	}
 	for _, token := range target {
 		cmd.WriteString(" ")
-		cmd.WriteString(jobToken(token))
+		cmd.WriteString(utils.ShellWord(token))
 	}
 	cmd.WriteString(AnswerInput(inputAnswers))
 	return cmd.String()

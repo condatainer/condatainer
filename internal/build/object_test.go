@@ -446,7 +446,7 @@ func TestDescriptionOfASourceBuild(t *testing.T) {
 			return NewCondaObjectWithSource("rnaseq", yml, dir, false, o...)
 		}, []Option{WithDescription("Mine")}, "Mine"},
 		{"option describes a package list", func(o ...Option) (*BuildObject, error) {
-			return NewCondaObjectWithSource("nvim", "nvim,nodejs", dir, false, o...)
+			return NewCondaObjectWithPackages("nvim", []string{"nvim", "nodejs"}, dir, false, o...)
 		}, []Option{WithDescription("Editor")}, "Editor"},
 		{"option replaces #DESC: in a script", func(o ...Option) (*BuildObject, error) {
 			return FromExternalSource(t.Context(), filepath.Join(dir, "tool"), sh, false, dir, false, o...)
@@ -469,7 +469,7 @@ func TestDescriptionOfASourceBuild(t *testing.T) {
 // A described build takes the user's description, and its scheduler job repeats
 // it.
 func TestSetDescription(t *testing.T) {
-	b, err := NewCondaObjectWithSource("nvim", "nvim,nodejs", t.TempDir(), false)
+	b, err := NewCondaObjectWithPackages("nvim", []string{"nvim", "nodejs"}, t.TempDir(), false)
 	if err != nil {
 		t.Fatal(err)
 	}

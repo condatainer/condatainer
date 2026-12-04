@@ -58,6 +58,8 @@ type ScriptSpecs = scheduler.ScriptSpecs
 // BuildObject holds all state and implements all build operations.
 type BuildObject struct {
 	buildSource string
+	// packages are the specs of a Conda build of several packages, each as typed.
+	packages []string
 	// submitJob is whether the build may go to the scheduler. A job re-runs
 	// `create`, so a build has it only when the command can be reproduced: a
 	// catalog name, or the file and target of an external script (SetJobArgs).
@@ -293,8 +295,8 @@ func (b *BuildObject) Build(ctx context.Context, buildDeps bool) error {
 // Must be called before setting buildType = BuildTypeConda.
 func (b *BuildObject) setupCondaFields() error {
 	parts := strings.Split(b.spec.Image.Name, "/")
-	if b.buildSource != "" {
-		// Custom buildSource (YAML or comma-separated packages): name without version is OK.
+	if b.buildSource != "" || len(b.packages) > 0 {
+		// A file or a package list: name without version is OK.
 		if len(parts) == 2 {
 			b.packageName = parts[0]
 			b.packageVersion = parts[1]
@@ -340,8 +342,8 @@ func (b *BuildObject) setCondaSpec() {
 		}
 		src.File = &SourceFile{Name: filepath.Base(b.buildSource), Data: data}
 		b.spec.Image.Description = descOf(data)
-	case b.buildSource != "":
-		src.Packages = strings.Split(b.buildSource, ",")
+	case len(b.packages) > 0:
+		src.Packages = slices.Clone(b.packages)
 	default:
 		src.Package = &CondaPackage{
 			Name:           b.packageName,
@@ -895,10 +897,20 @@ func nameFor(fallback string, opts []Option) string {
 }
 
 // NewCondaObjectWithSource creates a Conda BuildObject packing one image from a
-// custom buildSource: a YAML or spec file path, or a comma-separated package
-// list, into imagesDir/<nameVersion>.sqf. With WithName, nameVersion only
-// spells the file, verbatim, and the option is the artifact's name.
-func NewCondaObjectWithSource(nameVersion, buildSource, imagesDir string, update bool, opts ...Option) (*BuildObject, error) {
+// YAML or spec file into imagesDir/<nameVersion>.sqf. With an empty file it
+// installs the package nameVersion names. With WithName, nameVersion only spells
+// the file, verbatim, and the option is the artifact's name.
+func NewCondaObjectWithSource(nameVersion, file, imagesDir string, update bool, opts ...Option) (*BuildObject, error) {
+	return newCondaObject(nameVersion, file, nil, imagesDir, update, opts)
+}
+
+// NewCondaObjectWithPackages is NewCondaObjectWithSource for a list of package
+// specs. A spec is passed whole, so a comma in one belongs to it.
+func NewCondaObjectWithPackages(nameVersion string, packages []string, imagesDir string, update bool, opts ...Option) (*BuildObject, error) {
+	return newCondaObject(nameVersion, "", packages, imagesDir, update, opts)
+}
+
+func newCondaObject(nameVersion, file string, packages []string, imagesDir string, update bool, opts []Option) (*BuildObject, error) {
 	normalized := module.Normalize(nameVersion)
 	name, fileStem := normalized, strings.ReplaceAll(normalized, "/", "--")
 	if o := applyOptions(opts); o.name != "" {
@@ -921,14 +933,15 @@ func NewCondaObjectWithSource(nameVersion, buildSource, imagesDir string, update
 	ws := workspaceFor(name, tmpDir, false)
 
 	slog.Default().Debug("creating conda build object",
-		"nameVersion", nameVersion, "buildSource", buildSource,
+		"nameVersion", nameVersion, "file", file, "packages", packages,
 		"targetOverlay", targetOverlay, "cntDir", ws.CntDir)
 
 	base := &BuildObject{
 		spec:        Spec{Image: ImageSpec{Name: name, Type: artifact.TypeApp}},
 		ws:          ws,
 		tgt:         targetFor(targetOverlay),
-		buildSource: buildSource,
+		buildSource: file,
+		packages:    slices.Clone(packages),
 		update:      update,
 		description: applyOptions(opts).description,
 	}

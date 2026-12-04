@@ -78,6 +78,7 @@ Runs the lifecycle of a helper service job: resolve params, check overlays, subm
   - No job chain starts the helper after a submitted rebuild.
 - A named overlay is a fixed requirement. It is built without a prompt.
 - A line with `min=` or `max=` takes the newest installed release in its range. Missing, the newest release a source offers in range is built, as `create --needed-by` builds one, a bare name under the distro.
+- A line with `type=` takes only an overlay of that type, and a missing one is built from a recipe of that type.
   - The `create` it starts runs at the launch's directory and carries `--no-project`, or it could expand a name under another distro than the one that looked for it.
 - An `optional=true` line is mounted when an installed overlay satisfies it, and skipped otherwise.
   - It never builds or pulls one the project does not pin, so a site decides what a helper offers by what it installs.

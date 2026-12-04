@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/artifact/capsule"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/build/recipe"
@@ -44,6 +45,20 @@ type Verified struct {
 	// Reachable is every entry the roots reach through dependency edges. An
 	// entry outside it is unreferenced and may be pruned.
 	Reachable map[string]bool
+}
+
+// admits reports whether a pin answers a line of type want: the manifest vendored for it records that type. An empty want takes any.
+//   - A pin whose records are not here is admitted, so that what is wrong with it is what gets reported. A nil v admits every pin.
+func (v *Verified) admits(pin PinEntry, want artifact.Type) bool {
+	if v == nil || want == "" {
+		return true
+	}
+	for _, path := range pin.Paths() {
+		if entry, ok := v.Entries[path]; ok {
+			return entry.Manifest.Type == want
+		}
+	}
+	return true
 }
 
 // reasonUnreachable is the problem for a vendored entry no pin leads to. Publish
@@ -429,6 +444,9 @@ func satisfies(request, name string) string {
 	}
 	if reason := rangedPinKey(dep, request); reason != "" {
 		return reason
+	}
+	if dep.Type != "" {
+		return fmt.Sprintf("pin key %s carries type=, and a pin records none", request)
 	}
 	if dep.NameVersion() != name {
 		return fmt.Sprintf("request names %s but the overlay is %s", dep.NameVersion(), name)

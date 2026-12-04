@@ -198,7 +198,7 @@ func neededOverlays(ctx context.Context, scripts []string) ([]scriptDep, error) 
 	}
 	for i, header := range headers {
 		for _, decl := range header.Slots {
-			for _, value := range decl.Listed() {
+			for _, value := range decl.Declarations() {
 				if key, request := neededKey(value, filepath.Dir(scripts[i])); !seenDep[key] && !seenSlot[key] {
 					seenSlot[key] = true
 					slotValues = append(slotValues, request)
@@ -351,7 +351,7 @@ func findSiblingSourceFile(overlayPath string) string {
 // neededName expands a missing name to the module create builds, as `create <name>` does.
 //   - A template family names no module, so it is refused and a variant is asked for.
 func neededName(ctx context.Context, request string) (name, reason string) {
-	if dep, err := module.ParseDep(request); err == nil && dep.Ranged() {
+	if dep, err := module.ParseDep(request); err == nil && (dep.Ranged() || dep.Type != "") {
 		cat, err := config.OpenCatalog(ctx)
 		if err != nil {
 			return "", err.Error()
@@ -448,14 +448,14 @@ func scriptNeedsOf(scripts []string) ([]scriptNeeds, error) {
 			}
 		}
 		for _, decl := range header.Slots {
-			for _, value := range decl.Listed() {
+			for _, value := range decl.Declarations() {
 				key, request := neededKey(value, filepath.Dir(script))
 				if seen[key] {
 					continue
 				}
 				seen[key] = true
 				note := "slot " + decl.Name
-				if value == decl.Default {
+				if listed, _, _ := strings.Cut(value, " type="); listed == decl.Default {
 					note += ", default"
 				}
 				entry.Needs = append(entry.Needs, scriptNeed{Request: request, Slot: note})

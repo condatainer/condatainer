@@ -2,7 +2,7 @@ package module
 
 import "strings"
 
-// Admit reports whether a candidate whose name matches may be taken, such as by the type of its overlay. A nil Admit takes every candidate.
+// Admit reports whether a candidate whose name matches may be taken, such as by the type of its overlay.
 type Admit func(name string) (bool, error)
 
 // Pool is one set of candidates a name completes over.
@@ -13,6 +13,8 @@ type Pool struct {
 	Released Have
 	// Confirm reports whether a completed name is a candidate after all. A nil Confirm accepts it.
 	Confirm func(name string) (bool, error)
+	// Admit is asked for each candidate of the pool whose name matches, in preference order, until one passes. A nil Admit takes every one.
+	Admit Admit
 }
 
 // Match is what Complete found.
@@ -27,10 +29,10 @@ type Match struct {
 
 // Complete finds the candidate a dep means: as written, and then under distro/ when nothing matched.
 //   - Each of the two is tried exact first, then as an app, name or name/version, then as an os, distro/name or distro/name/version. Every pool answers a step before the next step starts.
-//   - min= and max= bound what the app and os steps reach.
+//   - min= and max= bound what the app and os steps reach. type= is left to each pool's Admit.
 //   - The distro is prepended only to a name with at most one slash: using the name as written is not a guess, a distro is.
-func Complete(want Dep, distro string, admit Admit, pools ...Pool) (Match, bool, error) {
-	if m, found, err := completeAs(want, admit, pools); found || err != nil {
+func Complete(want Dep, distro string, pools ...Pool) (Match, bool, error) {
+	if m, found, err := completeAs(want, pools); found || err != nil {
 		return m, found, err
 	}
 	name := want.NameVersion()
@@ -38,19 +40,19 @@ func Complete(want Dep, distro string, admit Admit, pools ...Pool) (Match, bool,
 		return Match{}, false, nil
 	}
 	under := splitDep(distro+"/"+name, want.Min, want.Max)
-	return completeAs(under, admit, pools)
+	return completeAs(under, pools)
 }
 
 // completeAs is Complete for one spelling of the name.
-func completeAs(want Dep, admit Admit, pools []Pool) (Match, bool, error) {
+func completeAs(want Dep, pools []Pool) (Match, bool, error) {
 	name := want.NameVersion()
 	for i, p := range pools {
 		if p.Has == nil {
 			continue
 		}
 		ok, err := p.Has(want)
-		if err == nil && ok && admit != nil {
-			ok, err = admit(name)
+		if err == nil && ok && p.Admit != nil {
+			ok, err = p.Admit(name)
 		}
 		if err != nil {
 			return Match{}, false, err
@@ -74,7 +76,7 @@ func completeAs(want Dep, admit Admit, pools []Pool) (Match, bool, error) {
 	}
 	for _, step := range steps {
 		for i, p := range pools {
-			version, err := p.Released.newest(step, admit)
+			version, err := p.Released.newest(step, p.Admit)
 			if err != nil {
 				return Match{}, false, err
 			}

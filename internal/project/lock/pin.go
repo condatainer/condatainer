@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/condatainer/condatainer/internal/artifact"
+	artifactcache "github.com/condatainer/condatainer/internal/artifact/cache"
 	"github.com/condatainer/condatainer/internal/artifact/capsule"
 	"github.com/condatainer/condatainer/internal/artifact/compare"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
@@ -26,6 +28,8 @@ var ErrNoCandidate = errors.New("no overlay matches")
 type PinOptions struct {
 	// SearchDirs overrides the configured image roots.
 	SearchDirs []string
+	// Type is the type the pinned overlay must have. Empty takes any, unless the request has a type=.
+	Type artifact.Type
 }
 
 // Pinned is what one pin resolved to.
@@ -62,6 +66,9 @@ type Pinned struct {
 //   - It is optional for a name request and refused for a path request.
 //   - A file is never named: restore and push find artifacts by identity.
 func Pin(root, request, target string, opts PinOptions) (*Pinned, error) {
+	if typed, reason := ParseDeclaration(strings.TrimSpace(request)); reason == "" && typed.Dep.Type != "" {
+		opts.Type = typed.Dep.Type
+	}
 	request, err := CanonicalRequest(request)
 	if err != nil {
 		return nil, err
@@ -75,6 +82,11 @@ func Pin(root, request, target string, opts PinOptions) (*Pinned, error) {
 	}
 	if reason := satisfies(request, candidate.Name); reason != "" {
 		return nil, fmt.Errorf("%w: %s", ErrInvalid, reason)
+	}
+	if opts.Type != "" {
+		if _, why := ofType([]store.Candidate{candidate}, opts.Type); why != "" {
+			return nil, fmt.Errorf("%w: %s", ErrNoCandidate, why)
+		}
 	}
 
 	staging, err := os.MkdirTemp("", "cnt-select-")
@@ -170,7 +182,7 @@ func resolveCandidate(root, request, target string, opts PinOptions) (store.Cand
 	return candidate, nil
 }
 
-// installedVersionsAdmitted lists the installed artifacts, as name/version and oldest first, that a request admits: a shorter version prefix such as star/2.7, or a range.
+// installedVersionsAdmitted lists the installed artifacts, as name/version and oldest first, that a request admits: a shorter version prefix such as star/2.7, or a range. With opts.Type, only those of that type.
 func installedVersionsAdmitted(request string, opts PinOptions) []string {
 	want, err := module.ParseDep(request)
 	if err != nil {
@@ -182,6 +194,11 @@ func installedVersionsAdmitted(request string, opts PinOptions) []string {
 		have, err := module.ParseDep(candidate.Name)
 		if err != nil || have.Name != want.Name || seen[candidate.Name] || !want.Satisfies(have.Version) {
 			continue
+		}
+		if opts.Type != "" {
+			if kept, _ := ofType([]store.Candidate{candidate}, opts.Type); len(kept) == 0 {
+				continue
+			}
 		}
 		seen[candidate.Name] = true
 		found = append(found, candidate.Name)
@@ -196,6 +213,7 @@ func installedVersionsAdmitted(request string, opts PinOptions) []string {
 
 // resolveByName finds the artifact a name request means with no identity given, and reports the other installed identities for that name.
 //   - It searches in the configured order, so a project pins what the name would mount outside a project.
+//   - With opts.Type, only the copies of that type are candidates.
 //   - Within one root the flat name--version file wins: the store's destination rule puts exactly one identity there.
 func resolveByName(request string, opts PinOptions) (store.Candidate, []store.Candidate, error) {
 	name, err := requestName(request)
@@ -217,7 +235,15 @@ func resolveByName(request string, opts PinOptions) (store.Candidate, []store.Ca
 					ErrNoCandidate, request, strings.Join(versions, ", "))
 			}
 		}
-		return store.Candidate{}, nil, fmt.Errorf("%w: %s is not installed", ErrNoCandidate, request)
+		return store.Candidate{}, nil, fmt.Errorf("%w: %s is not installed", ErrNoCandidate, declarationOf(request, opts.Type))
+	}
+
+	if opts.Type != "" {
+		kept, why := ofType(report.Candidates, opts.Type)
+		if len(kept) == 0 {
+			return store.Candidate{}, nil, fmt.Errorf("%w: %s", ErrNoCandidate, why)
+		}
+		report.Candidates = kept
 	}
 
 	chosen := report.Candidates[0]
@@ -237,6 +263,29 @@ func resolveByName(request string, opts PinOptions) (store.Candidate, []store.Ca
 		others = append(others, candidate)
 	}
 	return chosen, others, nil
+}
+
+// ofType keeps the candidates whose overlay is of type want, in order. why says why each other one is not, when none is.
+//   - The types are read through the disk cache, in one batch.
+func ofType(candidates []store.Candidate, want artifact.Type) (kept []store.Candidate, why string) {
+	batch := artifactcache.Default().NewBatch()
+	defer batch.Flush()
+	var others []string
+	for _, candidate := range candidates {
+		runtime, err := meta.ReadRuntimeWithCache(candidate.Path, batch)
+		switch {
+		case err != nil:
+			others = append(others, fmt.Sprintf("cannot read the type of %s: %v", candidate.Path, err))
+		case runtime.Type != want:
+			others = append(others, fmt.Sprintf("%s at %s is type=%s, not type=%s", candidate.Name, candidate.Path, runtime.Type, want))
+		default:
+			kept = append(kept, candidate)
+		}
+	}
+	if len(kept) > 0 {
+		return kept, ""
+	}
+	return nil, strings.Join(others, "; ")
 }
 
 // looksLikePath reports whether a target addresses a file rather than an identity.
@@ -548,9 +597,10 @@ func joinProblems(problems []Problem) string {
 // MatchPin finds the pin recorded for request itself, the one that makes its line locked. It never reads the filesystem.
 //   - Each of PathCandidates is tried against l.Pins, in order.
 //   - Another line's pin never answers, even one a run mounts for this line.
-func MatchPin(l *Lock, request Request) (key string, entry PinEntry, ok bool) {
+//   - A pin of another type than the request's does not answer. v is what the lock vendors, and may be nil to leave types out.
+func MatchPin(l *Lock, v *Verified, request Request) (key string, entry PinEntry, ok bool) {
 	for _, candidate := range request.PathCandidates() {
-		if entry, ok := l.Pins[candidate]; ok {
+		if entry, ok := l.Pins[candidate]; ok && v.admits(entry, request.Dep.Type) {
 			return candidate, entry, true
 		}
 	}
@@ -561,11 +611,10 @@ func MatchPin(l *Lock, request Request) (key string, entry PinEntry, ok bool) {
 //   - A name completes over the pin keys as module.Complete completes it over what is installed: `r/4.6` finds `ubuntu24/r/4.6.1`.
 //   - A name that matches as written is never matched under the distro. A pin whose version is a label is reached only when written in full.
 //   - A path matches its own keys alone.
-func MatchPinFor(l *Lock, request Request, distro string) (key string, entry PinEntry, ok bool) {
-	for _, candidate := range request.PathCandidates() {
-		if entry, ok := l.Pins[candidate]; ok {
-			return candidate, entry, true
-		}
+//   - A pin of another type than the request's is passed over. v is what the lock vendors, and may be nil to leave types out.
+func MatchPinFor(l *Lock, v *Verified, request Request, distro string) (key string, entry PinEntry, ok bool) {
+	if key, entry, ok := MatchPin(l, v, request); ok {
+		return key, entry, true
 	}
 	if request.Kind != KindName || request.Dep.Name == "" {
 		return "", PinEntry{}, false
@@ -581,17 +630,24 @@ func MatchPinFor(l *Lock, request Request, distro string) (key string, entry Pin
 	}
 	pins := module.Pool{
 		Has: func(d module.Dep) (bool, error) {
-			_, ok := l.Pins[d.String()]
+			_, ok := l.Pins[d.Key()]
 			return ok, nil
 		},
 		Released: module.HaveFrom(keys).Released(),
+		Admit: func(name string) (bool, error) {
+			pinKey := keys[name]
+			if pinKey == "" {
+				pinKey = name
+			}
+			return v.admits(l.Pins[pinKey], request.Dep.Type), nil
+		},
 	}
-	m, found, err := module.Complete(request.Dep, distro, nil, pins)
+	m, found, err := module.Complete(request.Dep, distro, pins)
 	if err != nil || !found {
 		return "", PinEntry{}, false
 	}
 	if key = keys[m.Name]; m.Exact {
-		key = m.Name + strings.TrimPrefix(request.Dep.String(), request.Dep.NameVersion())
+		key = m.Name + strings.TrimPrefix(request.Dep.Key(), request.Dep.NameVersion())
 	}
 	entry, ok = l.Pins[key]
 	return key, entry, ok
@@ -633,7 +689,7 @@ func Reconcile(root string, l *Lock, result *ScanResult) (needPin []Request) {
 		if !request.Kind.Pinnable() {
 			continue
 		}
-		key, pin, ok := MatchPin(l, request)
+		key, pin, ok := MatchPin(l, verified, request)
 		if !ok {
 			needPin = append(needPin, request)
 			continue
@@ -668,7 +724,9 @@ func PinAll(root string, l *Lock, needPin []Request, opts PinOptions) (pinned []
 			// Reported rather than refused: the flat name is what this name
 			// resolves to everywhere else, so pinning it is the answer that
 			// agrees with the rest of the system.
-			if _, rest, err := resolveByName(request.Key, opts); err == nil {
+			typed := opts
+			typed.Type = request.Dep.Type
+			if _, rest, err := resolveByName(request.Key, typed); err == nil {
 				others = rest
 			}
 		}
@@ -693,6 +751,7 @@ func PinAll(root string, l *Lock, needPin []Request, opts PinOptions) (pinned []
 //   - Every other kind has one candidate.
 //   - The error returned is that of the first candidate with a file. With no file at any, it says so.
 func pinFirstCandidate(root string, request Request, opts PinOptions) (*Pinned, error) {
+	opts.Type = request.Dep.Type
 	var refused error
 	var absent []string
 	for i, key := range request.PathCandidates() {

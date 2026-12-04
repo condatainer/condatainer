@@ -225,7 +225,7 @@ func TestProjectProblemsNamesAStalePin(t *testing.T) {
 	l := lock.New()
 	l.Pins["star/2.7.11b"] = lock.PinEntry{Artifacts: map[string]string{"amd64": "x"}}
 	l.Pins[lock.BaseKey] = lock.PinEntry{Artifacts: map[string]string{"amd64": "b"}}
-	got := projectProblems(l, &lock.ScanResult{}, nil)
+	got := projectProblems(l, nil, &lock.ScanResult{}, nil)
 	if len(got) != 1 || !strings.Contains(got[0], "star/2.7.11b is pinned but no script declares it") ||
 		!strings.Contains(got[0], "project lock") {
 		t.Errorf("problems = %v", got)

@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"github.com/condatainer/condatainer/internal/artifact"
 	"maps"
 	"os"
 	"path/filepath"
@@ -333,6 +334,21 @@ func TestAxisDefaults(t *testing.T) {
 		entry.PHDefault = tc.defaults
 		if got := AxisDefaults(entry, tc.have); !maps.Equal(got, tc.want) {
 			t.Errorf("%s: AxisDefaults = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// type= takes a recipe of that type, as the index records it, and no installed version.
+func TestSolveDepByType(t *testing.T) {
+	cat := solveSource(t)
+	have := module.ListOf([]string{"9.9"})
+	for typ, want := range map[artifact.Type]string{
+		artifact.TypeOS:  "ubuntu24/rstudio-server/2026.09.0-174",
+		artifact.TypeApp: "",
+	} {
+		res, found, err := cat.SolveDep(t.Context(), have, "ubuntu24", module.Dep{Name: "rstudio-server", Type: typ})
+		if err != nil || found != (want != "") || res.Name != want {
+			t.Errorf("type=%s: %q, %v, %v, want %q", typ, res.Name, found, err, want)
 		}
 	}
 }

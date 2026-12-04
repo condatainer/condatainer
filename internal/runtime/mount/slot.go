@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/utils"
@@ -36,6 +37,8 @@ type Decl struct {
 	Bin []string
 	// Min and Max are min= and max=, the range the bound release must be in. Empty when the slot has none.
 	Min, Max string
+	// Type is type=, the type the bound overlay must have. Empty takes any.
+	Type artifact.Type
 	// Optional lets the slot stay unbound.
 	Optional bool
 	// Desc is desc=, what the slot is for.
@@ -56,6 +59,19 @@ func (d Decl) Listed() []string {
 	return out
 }
 
+// Declarations is Listed as a resolver reads it: each name with the slot's type=, and a file as written.
+func (d Decl) Declarations() []string {
+	out := d.Listed()
+	if d.Type != "" {
+		for i, name := range out {
+			if !module.IsPathDep(name) {
+				out[i] = name + " type=" + string(d.Type)
+			}
+		}
+	}
+	return out
+}
+
 // RunLine is a run script's #SLOT: line.
 type RunLine struct {
 	Name    string         `part:",value"`
@@ -65,6 +81,7 @@ type RunLine struct {
 	Bin     []string       `part:"bin"`
 	Min     module.Version `part:"min"`
 	Max     module.Version `part:"max"`
+	Type    module.Type    `part:"type"`
 	Group   string         `part:"group"`
 	Desc    string         `part:"desc"`
 	Sort    notation.Sort  `part:"sort"` // the order choices= keeps, which lint and the updater read
@@ -80,6 +97,7 @@ type HelperLine struct {
 	Bin      []string       `part:"bin"`
 	Min      module.Version `part:"min"`
 	Max      module.Version `part:"max"`
+	Type     module.Type    `part:"type"`
 	Optional bool           `part:"optional"`
 	Desc     string         `part:"desc"`
 	Sort     notation.Sort  `part:"sort"`
@@ -149,7 +167,7 @@ func Run(lines []RunLine) ([]Decl, error) {
 }
 
 func (l RunLine) decl() (Decl, error) {
-	d, err := newDecl(l.Name, l.Default, l.Choices, l.Env, l.Bin, string(l.Min), string(l.Max), l.Desc, l.Line)
+	d, err := newDecl(l.Name, l.Default, l.Choices, l.Env, l.Bin, string(l.Min), string(l.Max), l.Type, l.Desc, l.Line)
 	if err != nil || l.Group == "" {
 		return d, err
 	}
@@ -181,7 +199,7 @@ func Helper(lines []HelperLine) ([]Decl, error) {
 }
 
 func (l HelperLine) decl() (Decl, error) {
-	d, err := newDecl(l.Name, l.Default, l.Choices, l.Env, l.Bin, string(l.Min), string(l.Max), l.Desc, l.Line)
+	d, err := newDecl(l.Name, l.Default, l.Choices, l.Env, l.Bin, string(l.Min), string(l.Max), l.Type, l.Desc, l.Line)
 	switch {
 	case err != nil:
 		return Decl{}, err
@@ -225,11 +243,11 @@ func invalid(line int, format string, args ...any) error {
 
 // newDecl checks what both kinds of slot line share and makes the declaration.
 //   - With min= or max=, the default and every choice must be a release in range, so a data overlay or a file cannot be listed.
-func newDecl(name, def string, choices *Choices, env, bin []string, lo, hi, desc string, line int) (Decl, error) {
+func newDecl(name, def string, choices *Choices, env, bin []string, lo, hi string, typ module.Type, desc string, line int) (Decl, error) {
 	if !utils.IsName(name) {
 		return Decl{}, invalid(line, "%q is not a slot name: letters, digits and underscores, starting with a letter", name)
 	}
-	d := Decl{Name: name, Env: env, Bin: bin, Min: lo, Max: hi, Desc: desc, Line: line}
+	d := Decl{Name: name, Env: env, Bin: bin, Min: lo, Max: hi, Type: artifact.Type(typ), Desc: desc, Line: line}
 	if choices != nil {
 		d.Choices, d.Aliases, d.Open = choices.Overlays, choices.Aliases, choices.Open
 	}
@@ -257,7 +275,7 @@ func newDecl(name, def string, choices *Choices, env, bin []string, lo, hi, desc
 		}
 	}
 	if d.Ranged() {
-		if err := (module.Dep{Name: name, Min: lo, Max: hi}).CheckRange(); err != nil {
+		if err := (module.Dep{Name: name, Min: lo, Max: hi, Type: d.Type}).CheckRange(); err != nil {
 			return Decl{}, invalid(line, "%v", err)
 		}
 		for _, o := range d.Listed() {
@@ -460,8 +478,9 @@ func (d Decl) Complete(value, distro string, pinned func(overlay string) bool) (
 		admits = []module.Admit{func(name string) (bool, error) { return pinned(choices[name]), nil }, nil}
 	}
 	for _, admit := range admits {
+		pool.Admit = admit
 		for _, s := range spellings {
-			if m, found, err := module.Complete(s.dep, s.distro, admit, pool); err == nil && found {
+			if m, found, err := module.Complete(s.dep, s.distro, pool); err == nil && found {
 				return choices[m.Name], true
 			}
 		}

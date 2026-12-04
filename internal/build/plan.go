@@ -170,6 +170,7 @@ func (r *resolver) visit(ctx context.Context, dep module.Dep, vars map[string]st
 // ReleaseFor names the release a dependency with a range, written by a run script or a helper, gets when nothing installed satisfies it.
 //   - The recipes answer first, as SolveName completes a name, so a bare name reaches the one under distro.
 //   - With no recipe under either name it is the newest conda's channels list in range, as a recipe's #DEP: resolves.
+//   - With type=, only a recipe of that type answers, and conda only type=app for a name no recipe offers.
 func ReleaseFor(ctx context.Context, cat catalog.Catalog, distro string, dep module.Dep) (string, error) {
 	res, found, err := cat.SolveDep(ctx, nil, distro, dep)
 	if err != nil {
@@ -177,6 +178,19 @@ func ReleaseFor(ctx context.Context, cat catalog.Catalog, distro string, dep mod
 	}
 	if found {
 		return res.Name, nil
+	}
+	if dep.Type != "" {
+		// A recipe of another type under the name is what `create` would build, so conda does not answer it.
+		untyped := dep
+		untyped.Type = ""
+		_, offered, err := cat.SolveDep(ctx, nil, distro, untyped)
+		if err != nil {
+			return "", err
+		}
+		if offered || dep.Type != artifact.TypeApp || strings.Contains(dep.Name, "/") {
+			return "", fmt.Errorf("%w: #DEP: %s; no recipe offers it as type=%s", ErrNoRelease, dep, dep.Type)
+		}
+		dep = untyped
 	}
 	node, err := newResolver(cat, nil).resolveOne(ctx, dep, false)
 	if err != nil {

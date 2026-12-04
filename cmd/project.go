@@ -109,7 +109,7 @@ func noProjectError(err error, named string) error {
 	return fmt.Errorf("%w\na project is a directory containing cnt-lock/; create one with `condatainer project init`, or name it with --project DIR", err)
 }
 
-// typedRequest is the pin key for what was typed to a project command.
+// typedRequest is what was typed to a project command as a declaration: its pin key, and type= when it has one.
 //   - A file is read from the current directory and keyed by where it is under the root.
 //   - A name, and a `path:` key, which is relative to the root, are taken as written.
 func typedRequest(root string, current *lock.Lock, value string) (string, error) {
@@ -122,7 +122,7 @@ func typedRequest(root string, current *lock.Lock, value string) (string, error)
 	if reason != "" {
 		return "", fmt.Errorf("%w: %s", lock.ErrInvalid, reason)
 	}
-	return request.Key, nil
+	return request.Declaration(), nil
 }
 
 // printSymlinks reports what the scan skipped as symlinks: a script is a warning, since its #DEP: is never pinned, and a directory is a note.
@@ -253,7 +253,7 @@ func verifyLock(root string, l *lock.Lock) (*lock.Verified, []lock.Problem) {
 // inconsistent with what it vendors, a declaration nothing can pin, and a
 // declaration with no pin. Push and validate share it so a project cannot be
 // publishable and invalid at once.
-func projectProblems(l *lock.Lock, scanned *lock.ScanResult, problems []lock.Problem) []string {
+func projectProblems(l *lock.Lock, verified *lock.Verified, scanned *lock.ScanResult, problems []lock.Problem) []string {
 	out := problemStrings(problems)
 	if reason := missingBaseProblem(l); reason != "" {
 		out = append(out, reason)
@@ -261,9 +261,9 @@ func projectProblems(l *lock.Lock, scanned *lock.ScanResult, problems []lock.Pro
 	for _, finding := range scanned.Findings {
 		out = append(out, findingLine(finding))
 	}
-	for _, request := range requestsNeedingPin(l, scanned) {
+	for _, request := range requestsNeedingPin(l, verified, scanned) {
 		out = append(out, fmt.Sprintf("%s is declared but not pinned (%s)",
-			request.Key, strings.Join(request.Scripts, ", ")))
+			request.Declaration(), strings.Join(request.Scripts, ", ")))
 	}
 	for _, key := range lock.StalePins(l, scanned) {
 		out = append(out, stalePinProblem(key))
@@ -336,13 +336,13 @@ func problemStrings(problems []lock.Problem) []string {
 // the lock the way Reconcile does. An unpinnable request is not needPin:
 // there is nowhere for restore to put an answer, and it is already a scan
 // finding rather than a missing pin.
-func requestsNeedingPin(l *lock.Lock, scanned *lock.ScanResult) []lock.Request {
+func requestsNeedingPin(l *lock.Lock, verified *lock.Verified, scanned *lock.ScanResult) []lock.Request {
 	var out []lock.Request
 	for _, request := range scanned.Requests {
 		if !request.Kind.Pinnable() {
 			continue
 		}
-		if _, _, ok := lock.MatchPin(l, request); !ok {
+		if _, _, ok := lock.MatchPin(l, verified, request); !ok {
 			out = append(out, request)
 		}
 	}

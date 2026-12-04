@@ -16,7 +16,7 @@ import (
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
-// projectLine is one #DEP: of a script a project run resolves, and the key it resolves under.
+// projectLine is one #DEP: of a script a project run resolves, and the declaration it resolves as.
 type projectLine struct {
 	Written string
 	Key     string
@@ -76,9 +76,9 @@ func projectRunContext(ctx context.Context, contentScript string, header runscri
 		if reason != "" {
 			return nil, fmt.Errorf("%s: %s", d.String(), reason)
 		}
-		lines = append(lines, projectLine{Written: d.String(), Key: request.Key, Line: d.Line})
-		if !seen[request.Key] {
-			seen[request.Key] = true
+		lines = append(lines, projectLine{Written: d.String(), Key: request.Declaration(), Line: d.Line})
+		if !seen[request.Declaration()] {
+			seen[request.Declaration()] = true
 			requests = append(requests, request)
 		}
 	}
@@ -110,7 +110,7 @@ func projectRunContext(ctx context.Context, contentScript string, header runscri
 func placeDeclared(lines []projectLine, mounts []project.Mount) []mount.Placed {
 	byKey := make(map[string]string, len(mounts))
 	for _, m := range mounts {
-		byKey[m.Request] = m.Path
+		byKey[m.Declaration()] = m.Path
 	}
 	var placed []mount.Placed
 	for _, l := range lines {
@@ -147,7 +147,7 @@ func projectDryDependencies(base dryLine, projectRun *projectContext) {
 			return
 		}
 		for _, m := range mounts {
-			if m.Request != key {
+			if m.Declaration() != key {
 				continue
 			}
 			used[key] = true
@@ -175,7 +175,7 @@ func projectDryDependencies(base dryLine, projectRun *projectContext) {
 			return
 		}
 		for _, u := range unresolved {
-			if u.Request == key {
+			if u.Declaration() == key {
 				used[key] = true
 				missing++
 				lines = append(lines, dryLine{text: written, cause: u.Reason})
@@ -191,7 +191,7 @@ func projectDryDependencies(base dryLine, projectRun *projectContext) {
 	}
 	// A problem of the lock itself names no line.
 	for _, u := range projectRun.Unresolved {
-		add(strings.TrimPrefix(u.Request, lock.PathPrefix), u.Request)
+		add(strings.TrimPrefix(u.Declaration(), lock.PathPrefix), u.Declaration())
 	}
 	count := fmt.Sprintf("%d pinned, %d not pinned", pinned, unpinned)
 	if missing > 0 {

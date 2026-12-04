@@ -4,14 +4,19 @@ A module name, such as `samtools/1.22` or `grch38/genome/gencode`, and a depende
 
 ## Imports
 
-- It imports only `utils`, so every layer can import it: `build/recipe`, `catalog`, `artifact/key`, `store`, `registry`, `project`, `runtime`.
+- It imports only `utils` and the `artifact` root, which holds the type, so every layer can import it: `build/recipe`, `catalog`, `artifact/key`, `store`, `registry`, `project`, `runtime`.
 - It is not under `runtime`. A name is the identity of an artifact everywhere: an index key, a pin key, a store path, a registry repository.
 
 ## Names and dependencies
 
 - `Normalize` folds `name=version` and `name--version` into `name/version`. Index keys use this form, so a second implementation would make one string resolve two ways.
 - A trailing `@<identity>` survives. `@` separates a name from an identity and never a version.
-- `ParseDep` reads a dependency in its `#DEP:` form, `name/version min=floor max=ceiling`, which `Dep.String` writes. The build passes dependencies on as that text.
+- `ParseDep` reads a dependency in its `#DEP:` form, `name/version min=floor max=ceiling type=app`, which `Dep.String` writes. The build passes dependencies on as that text.
+- `type=` says which type of overlay a name may mean: `os`, `app` or `data`. A name is tried as written before the distro is added, so an app can otherwise answer a name meant for the OS.
+  - It takes one value. `env` is not one, since no line asks for a snapshot by name.
+  - `type=data` takes no range, since a data version is not a release.
+  - A build recipe takes none. Its `#DEP:` names its distro, so there is nothing to guess.
+  - `Dep.Key` leaves it out. It controls how a line resolves and is not part of a pin.
 - `ParseDep` takes the last path component as the version, so a template dependency keeps its token there.
 - `CheckName` holds the character rule. Parts are letters, digits, `.`, `_`, `-` and `+`, each starting with a letter or a digit, and the first with a letter. No part holds `--`, which separates parts in a file name.
   - The first part names a tool, a distribution or a genome. A later part may be a version, such as `2.7.11b` in a data name, so it may start with a digit.
@@ -34,6 +39,9 @@ A module name, such as `samtools/1.22` or `grch38/genome/gencode`, and a depende
 - A range reaches what a partial name reaches, and drops what it does not admit.
 - The newest app candidate is safe to pick, because an app's candidates are the same tool at different times.
 - A bare distro name has no versions, so it is not found instead of guessed.
-- Completion follows the name alone and opens no image. A caller that must filter candidates passes a function, asked only for a candidate whose name matches, newest first.
+- Completion follows the name alone and opens no image. A caller that must filter candidates, as by type, gives each pool a function, asked only for a candidate whose name matches, newest first.
+  - Each pool has its own, since each reads a type from a different place.
+  - The type is never guessed from the name's shape, since a site may name an OS without a distro, or an app under one.
+  - It filters and keeps the order. Another type never stands in.
 - The distro and the pools are parameters, never ambient state, so a name means the same thing for every caller.
 

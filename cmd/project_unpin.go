@@ -35,6 +35,9 @@ func newProjectUnpinCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if request, err = lock.CanonicalRequest(request); err != nil {
+				return err
+			}
 			entry, pinned := l.Pins[request]
 			if !pinned {
 				return fmt.Errorf("nothing pins %s", request)

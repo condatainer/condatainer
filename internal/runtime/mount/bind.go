@@ -48,20 +48,27 @@ func (e *UnboundError) Error() string {
 
 func (e *UnboundError) Is(target error) bool { return target == ErrUnbound }
 
-// Request is what resolves the binding, in the #DEP: grammar: the overlay, with the slot's range when the value is not one of its choices.
+// Request is what resolves the binding, in the #DEP: grammar: the overlay with the slot's type=, and with its range when the value is not one of its choices.
 //   - A bound outside the value's version family is left out. CheckValue has shown the whole family is on its side, and a #DEP: refuses such a bound.
+//   - A file is as written.
 func (b Binding) Request() string {
-	if !b.Ranged() || module.IsPathDep(b.Requested) || len(b.Choices) > 0 && b.Takes(b.Requested) {
+	ranged := b.Ranged() && !(len(b.Choices) > 0 && b.Takes(b.Requested))
+	if !ranged && b.Type == "" || !b.Bound() || module.IsPathDep(b.Requested) {
 		return b.Requested
 	}
 	dep, err := module.ParseDep(b.Requested)
 	if err != nil {
 		return b.Requested
 	}
-	for _, bound := range []struct{ from, to *string }{{&b.Min, &dep.Min}, {&b.Max, &dep.Max}} {
-		if *bound.from != "" && (dep.Version == "" || (module.Dep{Version: dep.Version}).Satisfies(*bound.from)) {
-			*bound.to = *bound.from
+	if ranged {
+		for _, bound := range []struct{ from, to *string }{{&b.Min, &dep.Min}, {&b.Max, &dep.Max}} {
+			if *bound.from != "" && (dep.Version == "" || (module.Dep{Version: dep.Version}).Satisfies(*bound.from)) {
+				*bound.to = *bound.from
+			}
 		}
+	}
+	if b.Type != "" {
+		dep.Type = b.Type
 	}
 	return dep.String()
 }

@@ -8,7 +8,7 @@ Reads what a script mounts: its `#DEP:` lines, its `#SLOT:` headers and its `#BI
 - `RunHeader` is the part a run script's header struct embeds: its `#DEP:`, `#SLOT:` and `#BIND:` lines, read in the script's one decode.
 - A helper's header struct names the line types as fields.
 - A recipe's `#DEP:` is not read here. It takes a `#PH:` token and no overlay file, and is a build dependency rather than a mount.
-- A `#DEP:` is a name with `min=` and `max=`, or an overlay file kept as written. A file takes no range, and a name takes no token, since a script has no `#PH:` to fill one.
+- A `#DEP:` is a name with `min=`, `max=` and `type=`, or an overlay file kept as written. A file takes no range or type, and a name takes no token, since a script has no `#PH:` to fill one.
 - A helper's `#DEP:` also takes `optional=true`. A run script's refuses it as an unknown option.
 - A `#BIND:` is read as text, since a path may hold `=` or a quote. A `$VAR` is kept as written and expanded where the container starts, so a submitted job expands it on its node.
 
@@ -51,6 +51,9 @@ Reads what a script mounts: its `#DEP:` lines, its `#SLOT:` headers and its `#BI
   - A group is a condition subject matched against its short name. It has a value only when all its slots hold choices of one short name. Otherwise it matches nothing.
   - Only `run` reads `group=`. A helper's slots are mostly optional, and the dashboard fills one slot at a time, so a half-filled group would be refused there.
 - A list is closed unless it ends in `*`, so a script that lists its choices is not run with another overlay by accident.
+- `type=` goes with every name the slot resolves, listed or typed.
+  - A value completes against the choices by name, since a choice need not be installed. The type is checked when the chosen name resolves, and no older choice is taken instead.
+  - A file bound to the slot is checked against the type once it is read.
 - `env=` reads the overlay's `runtime.json`. Nothing is mounted to check it.
 - `bin=` lists the overlay's `PATH` folders in the image and looks for the command.
   - Nothing is recorded in the overlay, so the answer is always true and works for overlays built earlier.

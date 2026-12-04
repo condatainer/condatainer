@@ -343,7 +343,7 @@ func TestMatchPinPrefersTheScriptRelativeKeyWhenBothArePinned(t *testing.T) {
 	l.Pins[PathPrefix+"xxx.sqf"] = pinOf("provenance/root--1@abc")
 	request := Request{Key: PathPrefix + "steps1/xxx.sqf", Fallback: PathPrefix + "xxx.sqf", Kind: KindPath, Path: "steps1/xxx.sqf", Scripts: []string{"steps1/run.sh"}}
 
-	key, entry, ok := MatchPin(l, request)
+	key, entry, ok := MatchPin(l, nil, request)
 	if !ok || key != PathPrefix+"steps1/xxx.sqf" || entry.Paths()[0] != "provenance/nested--1@def" {
 		t.Errorf("MatchPin = (%q, %#v, %v), want the script-relative key preferred", key, entry, ok)
 	}
@@ -355,7 +355,7 @@ func TestMatchPinFallsBackToTheRootRelativeKey(t *testing.T) {
 	l.Pins[PathPrefix+"xxx.sqf"] = pinOf("provenance/tool--1@abc")
 	request := Request{Key: PathPrefix + "steps1/xxx.sqf", Fallback: PathPrefix + "xxx.sqf", Kind: KindPath, Path: "steps1/xxx.sqf", Scripts: []string{"steps1/run.sh"}}
 
-	key, entry, ok := MatchPin(l, request)
+	key, entry, ok := MatchPin(l, nil, request)
 	if !ok || key != PathPrefix+"xxx.sqf" || entry.Paths()[0] != "provenance/tool--1@abc" {
 		t.Errorf("MatchPin = (%q, %#v, %v), want the root-relative fallback", key, entry, ok)
 	}
@@ -366,7 +366,7 @@ func TestMatchPinFalseWhenNothingAnswers(t *testing.T) {
 	l := New()
 	request := Request{Key: PathPrefix + "steps1/xxx.sqf", Fallback: PathPrefix + "xxx.sqf", Kind: KindPath, Path: "steps1/xxx.sqf", Scripts: []string{"steps1/run.sh"}}
 
-	if _, _, ok := MatchPin(l, request); ok {
+	if _, _, ok := MatchPin(l, nil, request); ok {
 		t.Fatal("MatchPin found a pin that was never set")
 	}
 }
@@ -378,7 +378,7 @@ func TestMatchPinHasOneCandidateForAName(t *testing.T) {
 	l.Pins["star/2.7.11b"] = pinOf("provenance/star--2.7.11b@abc")
 	request := Request{Key: "star/2.7.11b", Kind: KindName}
 
-	key, _, ok := MatchPin(l, request)
+	key, _, ok := MatchPin(l, nil, request)
 	if !ok || key != "star/2.7.11b" {
 		t.Errorf("MatchPin = (%q, ok=%v), want the name's own key", key, ok)
 	}
@@ -396,10 +396,10 @@ func TestALooseNameBorrowsAPinOnlyInARun(t *testing.T) {
 	}
 	request := Request{Key: "openjdk/17", Kind: KindName, Dep: dep}
 
-	if key, _, ok := MatchPin(l, request); ok {
+	if key, _, ok := MatchPin(l, nil, request); ok {
 		t.Errorf("MatchPin = %q, want another line's pin not to answer", key)
 	}
-	key, entry, ok := MatchPinFor(l, request, "")
+	key, entry, ok := MatchPinFor(l, nil, request, "")
 	if !ok || key != "openjdk/17.0.18" || entry.Paths()[0] != "provenance/openjdk--17.0.18@def" {
 		t.Errorf("MatchPinFor = (%q, %#v, %v), want the newest satisfying pin openjdk/17.0.18", key, entry, ok)
 	}
@@ -416,7 +416,7 @@ func TestMatchPinExactNameDoesNotMatchADifferentVersion(t *testing.T) {
 	}
 	request := Request{Key: "star/2.7.11b", Kind: KindName, Dep: dep}
 
-	if _, _, ok := MatchPin(l, request); ok {
+	if _, _, ok := MatchPin(l, nil, request); ok {
 		t.Error("MatchPin should not match an exact request against an unrelated version")
 	}
 }
@@ -514,7 +514,7 @@ func TestPinAllPinsTheSameTextOnceForEachStep(t *testing.T) {
 
 	for _, request := range scan(t, root).Requests {
 		step := strings.TrimSuffix(request.Scripts[0], "/run.sh")
-		key, _, ok := MatchPin(l, request)
+		key, _, ok := MatchPin(l, nil, request)
 		if !ok || key != PathPrefix+step+"/x.sqf" {
 			t.Errorf("%s: MatchPin = (%q, %v), want its own file", step, key, ok)
 		}
@@ -614,18 +614,18 @@ func TestMatchPinForReadsAShortNameUnderTheDistro(t *testing.T) {
 		"samtools/1":    "samtools/1.24", // matches as written
 		"samtools/1.24": "samtools/1.24",
 	} {
-		if got, _, ok := MatchPinFor(l, request(key), "ubuntu24"); !ok || got != want {
+		if got, _, ok := MatchPinFor(l, nil, request(key), "ubuntu24"); !ok || got != want {
 			t.Errorf("MatchPinFor(%q) = %q, %v, want %q", key, got, ok, want)
 		}
 	}
-	if _, _, ok := MatchPinFor(l, request("r/4.6.1"), ""); ok {
+	if _, _, ok := MatchPinFor(l, nil, request("r/4.6.1"), ""); ok {
 		t.Error("with no distro the short form matched a pin written under one")
 	}
-	if _, _, ok := MatchPinFor(l, request("r/4.7"), "ubuntu24"); ok {
+	if _, _, ok := MatchPinFor(l, nil, request("r/4.7"), "ubuntu24"); ok {
 		t.Error("a version no pin admits matched")
 	}
 	other := request("ubuntu24/r/4.6.1")
-	if got, _, ok := MatchPinFor(l, other, "debian12"); !ok || got != "ubuntu24/r/4.6.1" {
+	if got, _, ok := MatchPinFor(l, nil, other, "debian12"); !ok || got != "ubuntu24/r/4.6.1" {
 		t.Errorf("a distro-qualified name was matched as written: %q, %v", got, ok)
 	}
 }
@@ -662,5 +662,37 @@ func TestPinAllReportsTheFileItFound(t *testing.T) {
 	}
 	if got := failed[1].Error(); !strings.Contains(got, "no file at step01/gone.sqf or gone.sqf") {
 		t.Errorf("a file in neither place: %s", got)
+	}
+}
+
+// A pin of another type does not answer a line, and the next pin the name completes to does.
+func TestMatchPinPassesOverAnotherType(t *testing.T) {
+	l := New()
+	l.Pins["r/4.4.3"] = pinOf("provenance/app")
+	l.Pins["ubuntu24/r/4.4.3"] = pinOf("provenance/os")
+	v := &Verified{Entries: map[string]*Entry{
+		"provenance/app": {Manifest: meta.Manifest{Type: artifact.TypeApp}},
+		"provenance/os":  {Manifest: meta.Manifest{Type: artifact.TypeOS}},
+	}}
+	request, reason := ParseDeclaration("r/4.4.3 type=os")
+	if reason != "" {
+		t.Fatal(reason)
+	}
+	if key, _, ok := MatchPin(l, v, request); ok {
+		t.Errorf("MatchPin = %q, want the line's own key not to answer", key)
+	}
+	if key, _, ok := MatchPinFor(l, v, request, "ubuntu24"); !ok || key != "ubuntu24/r/4.4.3" {
+		t.Errorf("MatchPinFor = %q, %v", key, ok)
+	}
+	if _, _, ok := MatchPinFor(l, v, request, ""); ok {
+		t.Error("a pin of another type answered")
+	}
+}
+
+func TestPinRefusesAnotherType(t *testing.T) {
+	path, _ := packArtifact(t, "samtools--1.24.sqf", "samtools/1.24", "#TYPE:app\necho one\n")
+	_, err := Pin(projectRoot(t), "samtools/1.24 type=os", "", PinOptions{SearchDirs: []string{filepath.Dir(path)}})
+	if !errors.Is(err, ErrNoCandidate) || !strings.Contains(err.Error(), "is type=app, not type=os") {
+		t.Errorf("error = %v", err)
 	}
 }

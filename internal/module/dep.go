@@ -5,19 +5,23 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // ErrEmptyDep is returned by ParseDep for a blank dependency.
 var ErrEmptyDep = errors.New("empty dependency")
 
-// ErrDepOption is returned by ParseDep for a word after the name that is not one min= or one max=.
-var ErrDepOption = errors.New("a dependency takes only min= and max= after its name, each once")
+// ErrDepOption is returned by ParseDep for a word after the name that is not one min=, one max= or one type=.
+var ErrDepOption = errors.New("a dependency takes only min=, max= and type= after its name, each once")
+
+// ErrDepType is returned for a type= that is not os, app or data.
+var ErrDepType = errors.New("type= is os, app or data")
 
 // ErrDepRange is returned by CheckRange for a min= or max= that no version of the dep could meet.
 var ErrDepRange = errors.New("the range admits no version")
 
-// Dep is one #DEP: edge: a name, the version family it admits, and an inclusive floor and ceiling.
+// Dep is one #DEP: edge: a name, the version family it admits, an inclusive floor and ceiling, and the type of overlay it may mean.
 //   - The version is a partial match, never a bound: "samtools/1" admits 1.x.
 //   - Min and Max each admit their own family, so Max "1.25" admits 1.25.3 and not 1.26.
 type Dep struct {
@@ -25,10 +29,20 @@ type Dep struct {
 	Version string // the version family; empty when the dep names none
 	Min     string // the floor from min=; empty when there is none
 	Max     string // the ceiling from max=; empty when there is none
+	// Type is type=, the type an overlay must have to answer the name. Empty takes any.
+	Type artifact.Type
 }
 
 // String renders the dep back to its #DEP: form, which ParseDep reads.
 func (d Dep) String() string {
+	if d.Type == "" {
+		return d.Key()
+	}
+	return d.Key() + " type=" + string(d.Type)
+}
+
+// Key is the dep without type=: the name and its range, which is what a project pins it under.
+func (d Dep) Key() string {
 	s := d.NameVersion()
 	if d.Min != "" {
 		s += " min=" + d.Min
@@ -71,6 +85,14 @@ func ParseDep(raw string) (Dep, error) {
 	d := Dep{Name: Normalize(words[0])}
 	for _, w := range words[1:] {
 		key, value, _ := strings.Cut(w, "=")
+		if key == "type" && d.Type == "" {
+			typ, err := ParseType(value)
+			if err != nil {
+				return Dep{}, fmt.Errorf("%w: %s", err, raw)
+			}
+			d.Type = typ
+			continue
+		}
 		var bound *string
 		switch key {
 		case "min":
@@ -104,8 +126,21 @@ func (d Dep) Satisfies(version string) bool {
 	return true
 }
 
+// ParseType reads the value of type=. An env overlay is asked for by no line, so env is refused.
+func ParseType(value string) (artifact.Type, error) {
+	switch t := artifact.Type(value); t {
+	case artifact.TypeOS, artifact.TypeApp, artifact.TypeData:
+		return t, nil
+	}
+	return "", utils.Refuse(ErrDepType, "type=%s is not os, app or data", value)
+}
+
 // CheckRange refuses a min= or max= that no version could meet: one outside the version's family, or a floor above the ceiling.
+//   - type=data takes neither, since a data version is not a release.
 func (d Dep) CheckRange() error {
+	if d.Type == artifact.TypeData && d.Ranged() {
+		return utils.Refuse(ErrDepRange, "type=data takes no min= or max=")
+	}
 	for _, bound := range []struct{ key, value string }{{"min", d.Min}, {"max", d.Max}} {
 		if bound.value != "" && d.Version != "" && !versionHasPrefix(bound.value, d.Version) {
 			return utils.Refuse(ErrDepRange, "%s=%s is outside %s", bound.key, bound.value, d.NameVersion())

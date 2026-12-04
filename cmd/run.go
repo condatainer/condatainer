@@ -99,7 +99,6 @@ The first line picks the interpreter:
 The script can contain these comment tags in its header:
   - #DESC: text           Describes the script, shown by --dry-run
   - #DEP: name/version    Declares a dependency, loaded automatically
-  - #DEP: name min=1.10   A range: the newest installed release in it
   - #DEP: /path/env.img   Declares an overlay file (.sqf or .img)
   - #SLOT: name default=o An overlay chosen with --slot NAME=OVERLAY
   - #BIND: host:container Extra bind mount, repeatable
@@ -771,7 +770,7 @@ func unresolvedReasons(unresolved []project.Unresolved) []string {
 		if u.Changed != "" {
 			changed = append(changed, u.Changed)
 		} else {
-			missing = append(missing, u.Request)
+			missing = append(missing, u.Declaration())
 		}
 	}
 	var reasons []string
@@ -851,10 +850,10 @@ func declaredOverlays(header runscript.Header, deps []string, projectRun *projec
 	return mount.InHeaderOrder(placed)
 }
 
-// isRanged reports a #DEP: declaration with a min= or a max=.
-func isRanged(declaration string) bool {
+// isNarrowed reports a #DEP: declaration with a min=, a max= or a type=.
+func isNarrowed(declaration string) bool {
 	dep, err := module.ParseDep(declaration)
-	return err == nil && dep.Ranged()
+	return err == nil && (dep.Ranged() || dep.Type != "")
 }
 
 // resolveDeps resolves the script's #DEP: lines, checks installed overlays, and returns resolved paths.
@@ -884,8 +883,8 @@ func resolveDeps(ctx context.Context, header runscript.Header, contentScript, or
 		if len(externalFiles) > 0 {
 			fileList := strings.Join(externalFiles, ", ")
 			utils.PrintError("External overlay(s) %s not found - use `condatainer create --needed-by %s` to create them.", fileList, originScriptPath)
-		} else if !slices.ContainsFunc(missingDeps, isRanged) {
-			// A range may be one nothing offers, which create refuses.
+		} else if !slices.ContainsFunc(missingDeps, isNarrowed) {
+			// A range or a type may be one nothing offers, which create refuses.
 			utils.PrintHint("Please run `condatainer create --needed-by %s` to install missing dependencies.", originScriptPath)
 		}
 		return nil, errRunAborted

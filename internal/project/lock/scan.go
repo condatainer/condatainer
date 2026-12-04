@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/runtime/runscript"
@@ -42,7 +43,7 @@ func (k Kind) Pinnable() bool { return k == KindName || k == KindPath }
 // Request is one declaration a project makes, merged across every script that
 // makes it.
 type Request struct {
-	// Key is the canonical pin key: module.Dep.String() for a name, and
+	// Key is the canonical pin key: module.Dep.Key() for a name, and
 	// PathPrefix plus the cleaned relative path for a path.
 	Key  string
 	Kind Kind
@@ -71,6 +72,17 @@ func (r Request) PathCandidates() []string {
 		return []string{r.Key}
 	}
 	return []string{r.Key, r.Fallback}
+}
+
+// Declaration is the request as a line writes it: the pin key, and type= when it has one.
+//   - Two lines that differ only in type= share a pin key and are resolved apart.
+func (r Request) Declaration() string { return declarationOf(r.Key, r.Dep.Type) }
+
+func declarationOf(key string, typ artifact.Type) string {
+	if typ == "" {
+		return key
+	}
+	return key + " type=" + string(typ)
 }
 
 // unpinnableReason explains why a declaration cannot be pinned and what closes
@@ -235,6 +247,16 @@ func scanScript(path, rel string, merged map[string]*Request, result *ScanResult
 			merged[mergeKey] = &request
 			return
 		}
+		// One pin answers both lines, so they cannot ask for two types.
+		switch typ := request.Dep.Type; {
+		case typ == "" || typ == have.Dep.Type:
+		case have.Dep.Type == "":
+			have.Dep.Type = typ
+		default:
+			result.Findings = append(result.Findings, Finding{Script: rel, Line: line, Text: value,
+				Reason: fmt.Sprintf("%s is type=%s here and type=%s on another line, and one pin answers both",
+					request.Key, typ, have.Dep.Type)})
+		}
 		have.SlotOnly = have.SlotOnly && slotOnly
 		if have.Scripts[len(have.Scripts)-1] != rel {
 			have.Scripts = append(have.Scripts, rel)
@@ -245,7 +267,7 @@ func scanScript(path, rel string, merged map[string]*Request, result *ScanResult
 	}
 	// A slot pins its default and every overlay it lists in choices=: listing one says the project uses it.
 	for _, d := range header.Slots {
-		for _, name := range d.Listed() {
+		for _, name := range d.Declarations() {
 			declare(name, d.Line, true)
 		}
 	}
@@ -305,10 +327,13 @@ func ParseDeclaration(value string) (Request, string) {
 	if err != nil {
 		return Request{}, "not a usable dependency: " + err.Error()
 	}
+	if module.IsPathDep(dep.NameVersion()) {
+		return Request{}, "an overlay file takes no min=, max= or type="
+	}
 	if err := dep.CheckRange(); err != nil {
 		return Request{}, err.Error()
 	}
-	return Request{Key: dep.String(), Kind: KindName, Dep: dep}, ""
+	return Request{Key: dep.Key(), Kind: KindName, Dep: dep}, ""
 }
 
 // parseRequest turns a canonical pin key back into the dependency it

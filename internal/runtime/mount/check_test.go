@@ -1,6 +1,8 @@
 package mount
 
 import (
+	"github.com/condatainer/condatainer/internal/artifact"
+	"slices"
 	"strings"
 	"testing"
 
@@ -61,5 +63,21 @@ func TestCollisionsRefusesAVariableTwoSlotsExportDifferently(t *testing.T) {
 	// A variable only one slot lists is not a collision.
 	if err := Collisions([]Resolved{resolved("one", a, []string{"REF"}, nil), resolved("two", b, nil, nil)}); err != nil {
 		t.Errorf("one slot listing the variable: %v", err)
+	}
+}
+
+// A slot with type= takes an overlay of that type, and offers only those.
+func TestCheckType(t *testing.T) {
+	img := image(t, "star/2.7.11b", nil)
+	d := Decl{Name: "star", Type: artifact.TypeApp}
+	_, err := Check(Resolved{Binding: Binding{Decl: d}, Path: img})
+	if err == nil || !strings.Contains(err.Error(), `slot "star" takes type=app, and star/2.7.11b is type=data`) {
+		t.Fatalf("err = %v", err)
+	}
+
+	app := mounttest.App(t, t.TempDir(), "star/2.7.11b", nil, "bin/STAR")
+	d = Decl{Name: "star", Type: artifact.TypeApp, Bin: []string{"STAR"}}
+	if got := Options(d, map[string][]string{"star/2.7.11b": {img, app}}); !slices.Equal(got, []string{"star/2.7.11b"}) {
+		t.Errorf("Options = %v, want the copy of the slot's type to answer", got)
 	}
 }

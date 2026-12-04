@@ -3,6 +3,7 @@ package project
 import (
 	"context"
 	"encoding/json"
+	"github.com/condatainer/condatainer/internal/runtime/mount/mounttest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -508,5 +509,54 @@ func TestResolveMarksABorrowedPin(t *testing.T) {
 		if err != nil || len(got.Mounts) != 1 || got.Mounts[0].Borrowed != borrowed {
 			t.Errorf("%q: resolution = %+v, %v, want Borrowed %v", line, got, err, borrowed)
 		}
+	}
+}
+
+// type= passes over an installed overlay of another type, and the name is tried under the distro.
+func TestResolveInstalledByType(t *testing.T) {
+	dir := t.TempDir()
+	app := mounttest.App(t, dir, "r/4.4.3", nil)
+	system := mounttest.OS(t, dir, "ubuntu24/r/4.4.3")
+	for declaration, want := range map[string]string{
+		"r/4.4.3":           app,
+		"r/4.4.3 type=app":  app,
+		"r/4.4.3 type=os":   system,
+		"r/4.4.3 type=data": "",
+	} {
+		request, reason := lock.ParseDeclaration(declaration)
+		if reason != "" {
+			t.Fatal(reason)
+		}
+		mounts, err := ResolveUnlocked(context.Background(), []lock.Request{request},
+			ResolveOptions{Distro: "ubuntu24", SearchDirs: []string{dir}})
+		if err != nil || len(mounts) != 1 || mounts[0].Path != want {
+			t.Errorf("%s = %+v, %v, want %q", declaration, mounts, err, want)
+		}
+	}
+}
+
+// Lines that differ only in type= share a pin, and each resolves by its own type.
+func TestResolveKeepsLinesOfTwoTypesApart(t *testing.T) {
+	root := projectRoot(t)
+	artifactPath, _ := vendor(t, root, "r/4.4.3", "echo r\n")
+	l := lock.New()
+	l.Pins["r/4.4.3"] = lock.PinEntry{Artifacts: map[string]string{meta.NativeArch(): artifactPath}}
+	var requests []lock.Request
+	for _, declaration := range []string{"r/4.4.3", "r/4.4.3 type=os"} {
+		request, reason := lock.ParseDeclaration(declaration)
+		if reason != "" {
+			t.Fatal(reason)
+		}
+		requests = append(requests, request)
+	}
+	got, err := Resolve(context.Background(), root, l, requests, ResolveOptions{lookup: present("r/4.4.3", "/images/r.sqf")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Mounts) != 1 || got.Mounts[0].Declaration() != "r/4.4.3" {
+		t.Errorf("mounts = %+v", got.Mounts)
+	}
+	if len(got.Unresolved) != 1 || got.Unresolved[0].Declaration() != "r/4.4.3 type=os" || got.Unresolved[0].Pin != "" {
+		t.Errorf("unresolved = %+v", got.Unresolved)
 	}
 }

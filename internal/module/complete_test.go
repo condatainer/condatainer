@@ -44,7 +44,7 @@ func TestComplete(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		m, found, err := Complete(dep, "ubuntu24", nil, pool)
+		m, found, err := Complete(dep, "ubuntu24", pool)
 		if err != nil || m.Name != want || found != (want != "") {
 			t.Errorf("%q = %q, %v, %v; want %q", raw, m.Name, found, err, want)
 		}
@@ -54,13 +54,13 @@ func TestComplete(t *testing.T) {
 // Every pool answers a step before the next step starts.
 func TestCompleteAsksEveryPoolBeforeTheNextStep(t *testing.T) {
 	installed, offered := installedPool("ubuntu24/r/4.6.1"), installedPool("r/4.5.0")
-	m, found, err := Complete(Dep{Name: "r"}, "ubuntu24", nil, installed, offered)
+	m, found, err := Complete(Dep{Name: "r"}, "ubuntu24", installed, offered)
 	if err != nil || !found || m.Name != "r/4.5.0" || m.Pool != 1 {
 		t.Errorf("got %+v, %v, %v", m, found, err)
 	}
 }
 
-// admit passes over a candidate and keeps the order: the name as written, then under the distro.
+// A pool's Admit passes over a candidate and keeps the order: the name as written, then under the distro.
 func TestCompleteAdmits(t *testing.T) {
 	pool := installedPool("r/4.4.3", "r/4.4.2", "ubuntu24/r/4.4.3")
 	var asked []string
@@ -68,7 +68,8 @@ func TestCompleteAdmits(t *testing.T) {
 		asked = append(asked, name)
 		return name == "ubuntu24/r/4.4.3", nil
 	}
-	m, found, err := Complete(Dep{Name: "r", Version: "4.4.3"}, "ubuntu24", admit, pool)
+	pool.Admit = admit
+	m, found, err := Complete(Dep{Name: "r", Version: "4.4.3"}, "ubuntu24", pool)
 	if err != nil || !found || m.Name != "ubuntu24/r/4.4.3" || !m.Exact {
 		t.Errorf("got %+v, %v, %v", m, found, err)
 	}
@@ -76,7 +77,8 @@ func TestCompleteAdmits(t *testing.T) {
 		t.Errorf("asked %v", asked)
 	}
 	boom := errors.New("boom")
-	if _, _, err := Complete(Dep{Name: "r", Version: "4.4.3"}, "", func(string) (bool, error) { return false, boom }, pool); !errors.Is(err, boom) {
+	pool.Admit = func(string) (bool, error) { return false, boom }
+	if _, _, err := Complete(Dep{Name: "r", Version: "4.4.3"}, "", pool); !errors.Is(err, boom) {
 		t.Errorf("err = %v", err)
 	}
 }

@@ -62,7 +62,7 @@ func TestParseRefuses(t *testing.T) {
 		"#TODO: pin the index":                   "2: #TODO",
 		"#DEP: samtools optional=true":           "unknown option optional=",
 		"#DEP: samtools/1.22 min=1.10":           "min=1.10 is outside samtools/1.22",
-		"#DEP: ./tools.sqf max=2":                "takes no min= or max=",
+		"#DEP: ./tools.sqf max=2":                "takes no min=, max= or type=",
 		"#SLOT: genome choices=a/b strict=false": "unknown option strict=",
 		"#SLOT: genome optional=true":            "unknown option optional=",
 		"#WRITABLE: yes":                         "a flag is written bare, or as true",

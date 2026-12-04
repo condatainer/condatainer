@@ -298,6 +298,11 @@ A pin answers for its own keys. A build dependency only has to leave its depende
 - A declaration may carry `min=` and `max=`. A pin names one release, so a ranged declaration is answered by a pin of a release in range, and `project pin` on one is refused like a partial name, listing the installed releases in range.
   - With no pin in range, `run` resolves the newest installed release in range and says it is not pinned, as for a partial name.
   - A pin key never carries a range. Verification refuses one a hand-edited lock carries.
+- A declaration may carry `type=`. It is not part of a pin, so lines that differ only in `type=` share one pin key and resolve apart.
+  - A pin whose vendored manifest records another type does not answer the line. A run goes on to the next pin the name reaches, then to what is installed.
+  - `lock` needs the full name, as for any line. It adds no distro and changes no script, so `r/4.4.3 type=os` does not pin `ubuntu24/r/4.4.3`.
+  - `lock` does not pin an overlay of another type. Two lines asking one pin for two types are a finding.
+  - A pin key never carries `type=`.
 - `Standing` sits above `ResolveOverlayPaths`. Other callers there resolve a build's own `#DEP:` or a base image, and none may pick up the lock of the directory the user stands in.
 - Resolve never acquires. An absent artifact is an error naming `project restore`.
 - A `name:` request is held to an exact identity when it is pinned, not when it runs.

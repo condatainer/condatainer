@@ -37,6 +37,7 @@ func (c Catalog) SolveName(ctx context.Context, have module.Have, distro, raw st
 }
 
 // SolveDep is SolveName for a dependency already read, which may have a range: min= and max= bound what completion reaches.
+//   - With type=, only the recipes answer, by the type the index records. have holds versions, which say no type.
 func (c Catalog) SolveDep(ctx context.Context, have module.Have, distro string, want module.Dep) (Resolved, bool, error) {
 	installed := module.Pool{
 		Has: func(d module.Dep) (bool, error) {
@@ -62,8 +63,18 @@ func (c Catalog) SolveDep(ctx context.Context, have module.Have, distro string, 
 			return found, err
 		},
 	}
+	if want.Type != "" {
+		installed.Admit = func(string) (bool, error) { return false, nil }
+		offered.Admit = func(name string) (bool, error) {
+			res, found, err := c.lookupExact(ctx, name)
+			if errors.Is(err, ErrSkippedRecipe) {
+				err = nil
+			}
+			return found && res.Entry.Type == want.Type, err
+		}
+	}
 	const fromInstalled = 0
-	m, found, err := module.Complete(want, distro, nil, installed, offered)
+	m, found, err := module.Complete(want, distro, installed, offered)
 	if err != nil {
 		return Resolved{}, false, err
 	}

@@ -243,10 +243,10 @@ func reportAutoloadedPin(ctx context.Context, dir string, autoloaded []string) e
 	for _, u := range resolution.Unresolved {
 		switch {
 		case u.Changed != "" && slices.ContainsFunc(autoloaded, func(o string) bool { return container.PairsWith(img, o) }):
-			utils.PrintWarning("%s: %s", u.Request, u.Reason)
+			utils.PrintWarning("%s: %s", u.Declaration(), u.Reason)
 			utils.PrintMessage("%s  (not pinned)", container.SnapshotPath(img))
 		case u.Changed != "" || u.Restorable || u.Unrestorable:
-			utils.PrintWarning("%s: %s; running without it", u.Request, u.Reason)
+			utils.PrintWarning("%s: %s; running without it", u.Declaration(), u.Reason)
 		default:
 			return resolution.Refusal()
 		}

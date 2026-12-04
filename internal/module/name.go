@@ -41,6 +41,19 @@ func (v *Version) UnmarshalText(text []byte) error {
 	return nil
 }
 
+// Type is the value of type= as a header writes it: os, app or data.
+type Type string
+
+// UnmarshalText reads a type= value.
+func (t *Type) UnmarshalText(text []byte) error {
+	typ, err := ParseType(string(text))
+	if err != nil {
+		return err
+	}
+	*t = Type(typ)
+	return nil
+}
+
 // CheckName reports whether name follows the character rule. The error names the part or the character, and the caller names the value.
 //   - Parts are separated by /. The first part starts with a letter.
 //   - Every part is letters, digits, ., _, - and +, starts with a letter or a digit, and has no --, which separates parts in a file name.

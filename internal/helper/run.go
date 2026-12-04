@@ -253,11 +253,11 @@ func checkOverlayIntegrity(ctx context.Context, imgPath string) error {
 }
 
 // buildName is the module `condatainer create` builds for a missing #DEP: declaration.
-//   - A ranged declaration builds the newest release a recipe source or conda offers in its range, a bare name under distro.
+//   - One with a range or a type= builds the newest release a recipe source or conda offers for it, a bare name under distro.
 //   - Any other is built as declared, as `create` resolves a name.
 func buildName(ctx context.Context, distro, decl string) (string, error) {
 	dep, err := module.ParseDep(decl)
-	if err != nil || !dep.Ranged() {
+	if err != nil || !dep.Ranged() && dep.Type == "" {
 		return decl, nil
 	}
 	return build.OfferedRelease(ctx, distro, decl)
@@ -284,7 +284,8 @@ func installedOverlays(ctx context.Context, decls []string, distro string) ([]st
 	paths := make([]string, len(decls))
 	for i, mount := range mounts {
 		paths[i] = mount.Path
-		if mount.Name != "" && mount.Name != decls[i] && mount.Name != module.Normalize(decls[i]) {
+		written, _, _ := strings.Cut(decls[i], " type=")
+		if mount.Name != "" && mount.Name != written && mount.Name != module.Normalize(written) {
 			logger.Info(fmt.Sprintf("%s -> %s", decls[i], mount.Name), "kind", "note")
 		}
 	}

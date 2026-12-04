@@ -481,3 +481,23 @@ func TestCompleteCrossesTheDistro(t *testing.T) {
 		}
 	}
 }
+
+// type= on a slot goes with each name it resolves, listed or bound. A file is as written.
+func TestASlotType(t *testing.T) {
+	decls, err := parse(t, "#!/bin/bash\n#SLOT: r type=os default=r/4.4.3 choices=r/4.4.3,./r.sqf,*\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := decls[0].Declarations(), []string{"r/4.4.3 type=os", "r/4.4.3 type=os", "./r.sqf"}; !slices.Equal(got, want) {
+		t.Errorf("Declarations() = %v, want %v", got, want)
+	}
+	for value, want := range map[string]string{"r=r/4.4.3": "r/4.4.3 type=os", "r=r/4.5": "r/4.5 type=os", "r=./r.sqf": "./r.sqf"} {
+		bound, err := Bind(decls, []string{value}, "", nil)
+		if err != nil || bound[0].Request() != want {
+			t.Errorf("%s: Request() = %v, %v, want %q", value, bound, err, want)
+		}
+	}
+	if _, err := parse(t, "#!/bin/bash\n#SLOT: ref type=data min=1\n"); err == nil {
+		t.Error("type=data with min= was accepted")
+	}
+}

@@ -2,6 +2,7 @@ package build
 
 import (
 	"errors"
+	"github.com/condatainer/condatainer/internal/artifact"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -467,5 +468,26 @@ func TestReleaseForReachesARecipeUnderTheDistro(t *testing.T) {
 	got, err := ReleaseFor(t.Context(), cat, "ubuntu24", module.Dep{Name: "r", Max: "4.3"})
 	if err != nil || got != "ubuntu24/r/4.3.3" || *calls != 0 {
 		t.Errorf("ReleaseFor = %q, %v, conda listed %d times; want ubuntu24/r/4.3.3 and no listing", got, err, *calls)
+	}
+}
+
+// A dependency with type= is built from a recipe of that type. Conda answers type=app alone, for a name no recipe offers.
+func TestReleaseForByType(t *testing.T) {
+	listConda(t, map[string][]string{"r": {"4.5.0"}, "samtools": {"1.22"}})
+	cat := familySource(t, "samtools/1.22")
+	for _, tc := range []struct {
+		name string
+		dep  module.Dep
+		want string
+	}{
+		{"a recipe of the type", module.Dep{Name: "idx", Type: artifact.TypeApp}, "idx/1.0"},
+		{"a recipe of another type", module.Dep{Name: "idx", Type: artifact.TypeData}, ""},
+		{"conda for an app", module.Dep{Name: "samtools", Type: artifact.TypeApp}, "samtools/1.22"},
+		{"conda for nothing else", module.Dep{Name: "samtools", Type: artifact.TypeOS}, ""},
+	} {
+		got, err := ReleaseFor(t.Context(), cat, "", tc.dep)
+		if got != tc.want || tc.want == "" && !errors.Is(err, ErrNoRelease) {
+			t.Errorf("%s: %q, %v, want %q", tc.name, got, err, tc.want)
+		}
 	}
 }

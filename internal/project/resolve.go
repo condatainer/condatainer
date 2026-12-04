@@ -8,10 +8,12 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/artifact/compare"
 	"github.com/condatainer/condatainer/internal/artifact/key"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/image"
+	"github.com/condatainer/condatainer/internal/logging"
 	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/project/lock"
 	"github.com/condatainer/condatainer/internal/store"
@@ -203,6 +205,18 @@ type Mount struct {
 	Borrowed bool
 	// Written is the request's, set for a file a run declares.
 	Written string
+	// Type is the request's type=.
+	Type artifact.Type
+}
+
+// Declaration is the request this answers as its line writes it: Request, and type= when it has one.
+func (m Mount) Declaration() string { return declaration(m.Request, m.Type) }
+
+func declaration(request string, typ artifact.Type) string {
+	if typ == "" {
+		return request
+	}
+	return request + " type=" + string(typ)
 }
 
 // Unrecorded reports that value, the overlay a slot was bound to, has no pin: the mount is live, is a file with no pin, or borrows the pin of another name.
@@ -222,7 +236,12 @@ type Unresolved struct {
 	Unrestorable bool
 	// Changed is the root-relative file that is there and is not what its pin records.
 	Changed string
+	// Type is the request's type=.
+	Type artifact.Type
 }
+
+// Declaration is the request as its line writes it: Request, and type= when it has one.
+func (u Unresolved) Declaration() string { return declaration(u.Request, u.Type) }
 
 // Resolution is everything one script's declarations resolve to.
 type Resolution struct {
@@ -230,6 +249,8 @@ type Resolution struct {
 	Mounts []Mount
 	// Unresolved is non-empty when the project cannot run as locked.
 	Unresolved []Unresolved
+	// verified is what the lock vendors, as read for this resolution.
+	verified *lock.Verified
 }
 
 // Complete reports whether every declaration resolved.
@@ -297,7 +318,7 @@ func Resolve(ctx context.Context, root string, l *lock.Lock, requests []lock.Req
 	}
 	verified, problems := lock.Verify(root, l)
 	if problems = lock.WithoutGaps(problems); len(problems) > 0 {
-		resolution := &Resolution{Root: root}
+		resolution := &Resolution{Root: root, verified: verified}
 		for _, problem := range problems {
 			resolution.Unresolved = append(resolution.Unresolved,
 				Unresolved{Request: problem.Request, Reason: problem.Reason})
@@ -311,23 +332,31 @@ func Resolve(ctx context.Context, root string, l *lock.Lock, requests []lock.Req
 	}
 	match = match.Normalize()
 	resolve, resolveAt := opts.resolver(), opts.pathResolver()
-	resolution := &Resolution{Root: root}
+	resolution := &Resolution{Root: root, verified: verified}
 	host := meta.NativeArch()
 
 	for _, request := range requests {
+		mounted := func(m Mount) {
+			m.Type = request.Dep.Type
+			resolution.Mounts = append(resolution.Mounts, m)
+		}
+		refused := func(u Unresolved) {
+			u.Type = request.Dep.Type
+			resolution.Unresolved = append(resolution.Unresolved, u)
+		}
 		// An unpinnable declaration is mounted as written: there is nowhere for
 		// a pin to point, and the scanner has already reported it as a finding.
 		if !request.Kind.Pinnable() {
 			if at := literalPath(root, request); !opts.LiveResolve || utils.FileExists(at) {
-				resolution.Mounts = append(resolution.Mounts, Mount{
+				mounted(Mount{
 					Request: request.Key, Written: request.Written, Path: at, Unpinned: true,
 				})
 			} else {
-				resolution.Unresolved = append(resolution.Unresolved, Unresolved{Request: request.Key, Reason: "not found"})
+				refused(Unresolved{Request: request.Key, Reason: "not found"})
 			}
 			continue
 		}
-		matchedKey, pin, ok := lock.MatchPinFor(l, request, opts.Distro)
+		matchedKey, pin, ok := lock.MatchPinFor(l, verified, request, opts.Distro)
 		if !ok {
 			if request.Kind == lock.KindName && opts.LiveResolve {
 				mount, resolved, err := resolveLive(ctx, opts, request)
@@ -335,35 +364,38 @@ func Resolve(ctx context.Context, root string, l *lock.Lock, requests []lock.Req
 					return nil, err
 				}
 				if resolved {
-					resolution.Mounts = append(resolution.Mounts, mount)
+					mounted(mount)
 					continue
 				}
 			}
 			reason := "not pinned"
 			if request.Kind == lock.KindName && opts.LiveResolve {
 				reason = "not pinned, and nothing installed satisfies it"
+				if _, _, other := lock.MatchPinFor(l, nil, request, opts.Distro); other {
+					reason = fmt.Sprintf("the pin is not type=%s, and nothing installed satisfies it", request.Dep.Type)
+				}
 			}
 			if request.Kind == lock.KindPath && opts.LiveResolve {
 				if at := literalPath(root, request); utils.FileExists(at) {
-					resolution.Mounts = append(resolution.Mounts, Mount{
+					mounted(Mount{
 						Request: request.Key, Written: request.Written, Path: at, Unpinned: true,
 					})
 					continue
 				}
 				reason = "not found"
 			}
-			resolution.Unresolved = append(resolution.Unresolved, Unresolved{Request: request.Key, Reason: reason})
+			refused(Unresolved{Request: request.Key, Reason: reason})
 			continue
 		}
 		artifact, ok := pin.For(host)
 		if !ok {
-			resolution.Unresolved = append(resolution.Unresolved, Unresolved{Request: request.Key, Pin: matchedKey,
+			refused(Unresolved{Request: request.Key, Pin: matchedKey,
 				Reason: fmt.Sprintf("the pin has no %s artifact; run `condatainer project lock` on this machine", host)})
 			continue
 		}
 		entry, ok := verified.Entries[artifact]
 		if !ok {
-			resolution.Unresolved = append(resolution.Unresolved, Unresolved{Request: request.Key, Pin: matchedKey,
+			refused(Unresolved{Request: request.Key, Pin: matchedKey,
 				Reason: "the pinned overlay is not vendored"})
 			continue
 		}
@@ -386,7 +418,7 @@ func Resolve(ctx context.Context, root string, l *lock.Lock, requests []lock.Req
 			candidate, ok = resolve(entry.Manifest.Name, keys, match, opts.SearchDirs)
 		}
 		if !ok && request.Kind == lock.KindPath && utils.FileExists(at) {
-			resolution.Unresolved = append(resolution.Unresolved, Unresolved{Request: request.Key, Pin: matchedKey,
+			refused(Unresolved{Request: request.Key, Pin: matchedKey,
 				Changed: strings.TrimPrefix(matchedKey, lock.PathPrefix), Unrestorable: unrestorable,
 				Reason: fmt.Sprintf("the file differs from the pinned %s at %s",
 					entry.Manifest.Name, short(entry.Identity.Digest())) +
@@ -403,7 +435,7 @@ func Resolve(ctx context.Context, root string, l *lock.Lock, requests []lock.Req
 			if unrestorable {
 				reason += "; it cannot be restored, since the lock records no registry that holds it"
 			}
-			resolution.Unresolved = append(resolution.Unresolved, Unresolved{Request: request.Key, Pin: matchedKey,
+			refused(Unresolved{Request: request.Key, Pin: matchedKey,
 				Restorable: !unrestorable, Unrestorable: unrestorable,
 				Reason: reason + UnusableNote(entry.Manifest.Name, at, opts.SearchDirs)})
 			continue
@@ -412,7 +444,7 @@ func Resolve(ctx context.Context, root string, l *lock.Lock, requests []lock.Req
 		if candidate.Identity != entry.Identity {
 			mount.Found = candidate.Identity.Digest()
 		}
-		resolution.Mounts = append(resolution.Mounts, mount)
+		mounted(mount)
 	}
 	return resolution, nil
 }
@@ -434,7 +466,7 @@ func ResolveUnlocked(ctx context.Context, requests []lock.Request, opts ResolveO
 			return nil, err
 		}
 		if !resolved {
-			mount = Mount{Request: request.Key}
+			mount = Mount{Request: request.Key, Type: request.Dep.Type}
 		}
 		mounts = append(mounts, mount)
 	}
@@ -471,6 +503,7 @@ func ResolveInstalled(ctx context.Context, names []string, distro string) ([]Mou
 
 // resolveLive answers a KindName request no pin matched, by what is installed, as module.Complete completes the name.
 //   - An installed name written in full is taken as written. A range takes the newest release in it.
+//   - With type=, a name is taken only when a copy of it is that type, and the first such copy is mounted. A copy whose type cannot be read is warned about.
 //   - found is false, with no error, when nothing installed answers. It reads no recipe and builds nothing.
 func resolveLive(ctx context.Context, opts ResolveOptions, request lock.Request) (Mount, bool, error) {
 	scan, err := image.ScanOverlays(image.ScanOptions{Dirs: opts.SearchDirs})
@@ -483,11 +516,33 @@ func resolveLive(ctx context.Context, opts ResolveOptions, request lock.Request)
 		},
 		Released: module.HaveFrom(scan).Released(),
 	}
-	m, found, err := module.Complete(request.Dep, opts.Distro, nil, installed)
+	// typed holds, for a name taken by its type, the copy that passed.
+	typed := map[string]string{}
+	if want := request.Dep.Type; want != "" {
+		installed.Admit = func(name string) (bool, error) {
+			for _, path := range scan[name] {
+				runtime, err := meta.ReadRuntime(path)
+				if err != nil {
+					logging.FromContext(ctx).Warn(fmt.Sprintf("cannot read the type of %s: %v", path, err))
+					continue
+				}
+				if runtime.Type == want {
+					typed[name] = path
+					return true, nil
+				}
+			}
+			return false, nil
+		}
+	}
+	m, found, err := module.Complete(request.Dep, opts.Distro, installed)
 	if err != nil || !found || len(scan[m.Name]) == 0 {
 		return Mount{}, false, err
 	}
-	return Mount{Request: request.Key, Name: m.Name, Path: scan[m.Name][0], Live: true}, true, nil
+	path := scan[m.Name][0]
+	if request.Dep.Type != "" {
+		path = typed[m.Name]
+	}
+	return Mount{Request: request.Key, Name: m.Name, Path: path, Live: true, Type: request.Dep.Type}, true, nil
 }
 
 // literalPath is where an unpinnable declaration points. A project-relative one

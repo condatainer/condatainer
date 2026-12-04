@@ -23,11 +23,14 @@ type Resolved struct {
 //   - bin= is checked against the PATH folders of the overlay: <prefix>/bin and the PATH entries its #ENV: adds. A command is found when the name is a file or a symlink there.
 //   - Only a .sqf is listed for bin=. A slot that needs a command does not bind any other kind of overlay.
 //   - A missing variable or command is an error that names the slot and the overlay.
-//   - A slot with min= or max= refuses an overlay outside its range.
+//   - A slot with min= or max= refuses an overlay outside its range, and one with type= an overlay of another type.
 func Check(r Resolved) (string, error) {
 	rt, err := meta.ReadRuntime(r.Path)
 	if err != nil {
 		return "", fmt.Errorf("slot %q: %s: %w", r.Name, r.Path, err)
+	}
+	if r.Type != "" && rt.Type != r.Type {
+		return rt.Name, fmt.Errorf("slot %q takes type=%s, and %s is type=%s", r.Name, r.Type, rt.Name, rt.Type)
 	}
 	if !r.InRange(rt.Name) {
 		return rt.Name, fmt.Errorf("slot %q: %s is outside %s", r.Name, rt.Name, r.Range())
@@ -125,7 +128,7 @@ func Provides(d Decl, path string) bool {
 //   - A slot whose choices are not open lists exactly its choices.
 //   - Otherwise the choices come first, then every installed overlay that has what the slot needs.
 //   - installed maps an overlay name to its files, as the scan of installed overlays returns it. A slot with no env=, no bin= and no range lists nothing but its choices, since any overlay would fit.
-//   - A slot with min= or max= lists only the installed releases in its range.
+//   - A slot with min= or max= lists only the installed releases in its range, and one with type= only overlays of that type.
 func Options(d Decl, installed map[string][]string) []string {
 	if !d.Open && len(d.Choices) > 0 {
 		return append([]string(nil), d.Choices...)
@@ -143,7 +146,19 @@ func Options(d Decl, installed map[string][]string) []string {
 		if Covers(out, name) || len(installed[name]) == 0 || !d.InRange(name) {
 			continue
 		}
-		if Provides(d, installed[name][0]) {
+		// The copy a launch mounts is the first of the slot's type.
+		path := installed[name][0]
+		if d.Type != "" {
+			i := slices.IndexFunc(installed[name], func(path string) bool {
+				rt, err := meta.ReadRuntime(path)
+				return err == nil && rt.Type == d.Type
+			})
+			if i < 0 {
+				continue
+			}
+			path = installed[name][i]
+		}
+		if Provides(d, path) {
 			out = append(out, name)
 		}
 	}

@@ -46,8 +46,8 @@ func newProjectValidateCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			_, problems := verifyLock(root, current)
-			needPin := requestsNeedingPin(current, scanned)
+			verified, problems := verifyLock(root, current)
+			needPin := requestsNeedingPin(current, verified, scanned)
 
 			// An installed check is only meaningful over a lock that verifies.
 			var notInstalled []string
@@ -73,7 +73,7 @@ func newProjectValidateCmd() *cobra.Command {
 			headers, others := splitFindings(scanned.Findings)
 			rest := *scanned
 			rest.Findings = others
-			for _, problem := range projectProblems(current, &rest, problems) {
+			for _, problem := range projectProblems(current, verified, &rest, problems) {
 				utils.PrintError("%s", problem)
 			}
 			printHeaderErrors(utils.PrintError, headers)

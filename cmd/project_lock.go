@@ -80,7 +80,7 @@ func reportLockState(cmd *cobra.Command, result *orchestrate.LockResult, jsonOut
 		utils.PrintMessage("  %s → %s", utils.StyleName("base"), pinAddress(reports[lock.BaseKey], pin))
 	}
 	for _, request := range scanned.Requests {
-		switch key, pin, ok := lock.MatchPin(l, request); {
+		switch key, pin, ok := lock.MatchPin(l, verified, request); {
 		case ok:
 			utils.PrintMessage("  %s → %s", utils.StyleName(key), pinAddress(reports[key], pin))
 		case !request.Kind.Pinnable():
@@ -179,9 +179,10 @@ func lockDoc(result *orchestrate.LockResult) *report.ProjectLock {
 	if pin, ok := l.Pins[lock.BaseKey]; ok {
 		doc.Base, _ = pin.For(meta.NativeArch())
 	}
+	verified, _ := lock.Verify(result.Root, l)
 	for _, request := range scanned.Requests {
 		var artifact string
-		if _, pin, ok := lock.MatchPin(l, request); ok {
+		if _, pin, ok := lock.MatchPin(l, verified, request); ok {
 			artifact, _ = pin.For(meta.NativeArch())
 		}
 		doc.Requests = append(doc.Requests, declaration(request, artifact, request.Kind.Pinnable()))

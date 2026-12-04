@@ -1,6 +1,7 @@
 package mount
 
 import (
+	"github.com/condatainer/condatainer/internal/artifact"
 	"strings"
 	"testing"
 
@@ -33,6 +34,7 @@ func TestRunDepReads(t *testing.T) {
 		"#DEP: samtools/1.22":                {Dep: module.Dep{Name: "samtools", Version: "1.22"}, Line: 2},
 		"#DEP: samtools/1 min=1.10 max=1.25": {Dep: module.Dep{Name: "samtools", Version: "1", Min: "1.10", Max: "1.25"}, Line: 2},
 		"#DEP: grch38/genome/gencode":        {Dep: module.Dep{Name: "grch38/genome", Version: "gencode"}, Line: 2},
+		"#DEP: r/4.4.3 type=os":              {Dep: module.Dep{Name: "r", Version: "4.4.3", Type: artifact.TypeOS}, Line: 2},
 		"#DEP: ./overlays/tools.sqf":         {Path: "./overlays/tools.sqf", Line: 2},
 		"#DEP: /shared/vendor/reference.sqf": {Path: "/shared/vendor/reference.sqf", Line: 2},
 	} {
@@ -48,10 +50,13 @@ func TestRunDepRefuses(t *testing.T) {
 	for text, want := range map[string]string{
 		"#DEP: samtools/1.22 min=1.10":     "min=1.10 is outside samtools/1.22",
 		"#DEP: samtools min=1.30 max=1.25": "min=1.30 is above max=1.25",
-		"#DEP: ./overlays/tools.sqf min=1": "an overlay file, which takes no min= or max=",
+		"#DEP: ./overlays/tools.sqf min=1": "an overlay file, which takes no min=, max= or type=",
 		"#DEP: star/{version}":             "starts with '{'",
 		"#DEP: samtools=1.22":              "'=' is not allowed",
 		"#DEP: samtools optional=true":     "unknown option optional=",
+		"#DEP: r type=env":                 "type=env is not os, app or data",
+		"#DEP: ./tools.sqf type=app":       "an overlay file, which takes no min=, max= or type=",
+		"#DEP: ref type=data min=1":        "type=data takes no min= or max=",
 	} {
 		_, err := readRunDep(t, text)
 		if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "line 2") {

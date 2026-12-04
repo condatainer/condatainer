@@ -22,7 +22,7 @@ func (s *Standing) ResolveSnapshot(ctx context.Context, img string) (*Resolution
 	if reason != "" {
 		return nil, errors.New(reason)
 	}
-	if _, _, pinned := lock.MatchPinFor(s.Lock, request, ""); !pinned && container.LookupSnapshot(img).Path == "" {
+	if _, _, pinned := lock.MatchPinFor(s.Lock, nil, request, ""); !pinned && container.LookupSnapshot(img).Path == "" {
 		return nil, nil
 	}
 	return Resolve(ctx, s.Root, s.Lock, []lock.Request{request}, ResolveOptions{LiveResolve: true, Uncached: true})

@@ -1,15 +1,17 @@
 package mount
 
 import (
+	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/notation"
 )
 
-// RunDep is a run script's #DEP: line: an overlay by name, with min= and max=, or an overlay file.
+// RunDep is a run script's #DEP: line: an overlay by name, with min=, max= and type=, or an overlay file.
 type RunDep struct {
 	Name string         `part:",value"`
 	Min  module.Version `part:"min"`
 	Max  module.Version `part:"max"`
+	Type module.Type    `part:"type"`
 	Line int            `part:",line"`
 }
 
@@ -18,12 +20,13 @@ type HelperDep struct {
 	Name     string         `part:",value"`
 	Min      module.Version `part:"min"`
 	Max      module.Version `part:"max"`
+	Type     module.Type    `part:"type"`
 	Optional bool           `part:"optional"`
 	Line     int            `part:",line"`
 }
 
 // DepLine is one overlay a script mounts, named by its #DEP: line.
-//   - A name is a module.Dep, normalized, with its range. A file is kept as written in Path, and Dep is empty.
+//   - A name is a module.Dep, normalized, with its range and type. A file is kept as written in Path, and Dep is empty.
 type DepLine struct {
 	Dep      module.Dep
 	Path     string
@@ -33,24 +36,24 @@ type DepLine struct {
 
 // Read checks the line and returns the overlay it names.
 func (l RunDep) Read() (DepLine, error) {
-	return readDep(l.Name, string(l.Min), string(l.Max), l.Line)
+	return readDep(l.Name, string(l.Min), string(l.Max), l.Type, l.Line)
 }
 
 // Read checks the line and returns the overlay it names.
 func (l HelperDep) Read() (DepLine, error) {
-	d, err := readDep(l.Name, string(l.Min), string(l.Max), l.Line)
+	d, err := readDep(l.Name, string(l.Min), string(l.Max), l.Type, l.Line)
 	d.Optional = l.Optional
 	return d, err
 }
 
 // readDep checks one #DEP: line of a script.
-//   - An overlay file is kept as written, and takes no range.
+//   - An overlay file is kept as written, and takes no range and no type.
 //   - A name follows the character rule and takes no token, since a script has no #PH: to fill one.
-//   - A bound outside the version's family, or a floor above the ceiling, admits no version and is refused.
-func readDep(name, lo, hi string, line int) (DepLine, error) {
+//   - A bound outside the version's family, or a floor above the ceiling, admits no version and is refused, and so is a range with type=data.
+func readDep(name, lo, hi string, typ module.Type, line int) (DepLine, error) {
 	if module.IsPathDep(name) {
-		if lo != "" || hi != "" {
-			return DepLine{}, notation.ErrorAt("#DEP", line, "%s is an overlay file, which takes no min= or max=", name)
+		if lo != "" || hi != "" || typ != "" {
+			return DepLine{}, notation.ErrorAt("#DEP", line, "%s is an overlay file, which takes no min=, max= or type=", name)
 		}
 		return DepLine{Path: name, Line: line}, nil
 	}
@@ -61,14 +64,14 @@ func readDep(name, lo, hi string, line int) (DepLine, error) {
 	if err != nil {
 		return DepLine{}, notation.ErrorAt("#DEP", line, "%w", err)
 	}
-	dep.Min, dep.Max = lo, hi
+	dep.Min, dep.Max, dep.Type = lo, hi, artifact.Type(typ)
 	if err := dep.CheckRange(); err != nil {
 		return DepLine{}, notation.ErrorAt("#DEP", line, "%w", err)
 	}
 	return DepLine{Dep: dep, Line: line}, nil
 }
 
-// String is the line as a declaration: a name with its range, or the file as written.
+// String is the line as a declaration: a name with its range and type, or the file as written.
 func (d DepLine) String() string {
 	if d.Path != "" {
 		return d.Path

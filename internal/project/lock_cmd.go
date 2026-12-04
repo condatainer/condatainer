@@ -78,7 +78,7 @@ func statusAt(root string, l *lock.Lock) (*ProjectStatus, error) {
 		HasProject:             true,
 		Root:                   root,
 		PinCount:               len(l.Pins),
-		Unpinned:               unpinnedRequests(l, scanned),
+		Unpinned:               unpinnedRequests(root, l, scanned),
 		ChangedFiles:           ChangedFiles(root, l),
 		WritableOverlays:       writable,
 		UnpinnedHelperOverlays: unpinnedOverlays,
@@ -90,14 +90,15 @@ func statusAt(root string, l *lock.Lock) (*ProjectStatus, error) {
 
 // unpinnedRequests lists pinnable declarations with no pin yet, without
 // mutating the lock the way lock.Reconcile does — Status only ever reads.
-func unpinnedRequests(l *lock.Lock, scanned *lock.ScanResult) []string {
+func unpinnedRequests(root string, l *lock.Lock, scanned *lock.ScanResult) []string {
+	verified, _ := lock.Verify(root, l)
 	var out []string
 	for _, request := range scanned.Requests {
 		if !request.Kind.Pinnable() {
 			continue
 		}
-		if _, _, ok := lock.MatchPin(l, request); !ok {
-			out = append(out, request.Key)
+		if _, _, ok := lock.MatchPin(l, verified, request); !ok {
+			out = append(out, request.Declaration())
 		}
 	}
 	sort.Strings(out)

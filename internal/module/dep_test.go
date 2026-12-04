@@ -2,6 +2,7 @@ package module
 
 import (
 	"errors"
+	"github.com/condatainer/condatainer/internal/artifact"
 	"testing"
 )
 
@@ -33,6 +34,8 @@ func TestParseDep(t *testing.T) {
 		{"star/2.7.11b", Dep{Name: "star", Version: "2.7.11b"}},
 		{"samtools", Dep{Name: "samtools"}},
 		{"samtools min=1.10", Dep{Name: "samtools", Min: "1.10"}},
+		{"r/4.4.3 type=os", Dep{Name: "r", Version: "4.4.3", Type: artifact.TypeOS}},
+		{"samtools min=1.10 type=app", Dep{Name: "samtools", Min: "1.10", Type: artifact.TypeApp}},
 		// A data dep: the last component is the version, so the name keeps two.
 		{"grch38/genome/gencode", Dep{Name: "grch38/genome", Version: "gencode"}},
 		// A template dep is unsubstituted until the parent expands.
@@ -57,10 +60,26 @@ func TestParseDep(t *testing.T) {
 }
 
 func TestParseDepRefusesAnotherWord(t *testing.T) {
-	for _, raw := range []string{"star optional=true", "star min=1 min=2", "star max=1 max=2", "star min=", "star max=", "star extra"} {
+	for _, raw := range []string{"star optional=true", "star min=1 min=2", "star max=1 max=2", "star min=", "star max=", "star extra", "star type=os type=app"} {
 		if _, err := ParseDep(raw); !errors.Is(err, ErrDepOption) {
 			t.Errorf("ParseDep(%q) error = %v, want ErrDepOption", raw, err)
 		}
+	}
+}
+
+// type= is os, app or data, and a pin key leaves it out. A data version is not a release, so data takes no range.
+func TestDepType(t *testing.T) {
+	for _, raw := range []string{"r type=env", "r type=tool", "r type="} {
+		if _, err := ParseDep(raw); !errors.Is(err, ErrDepType) {
+			t.Errorf("ParseDep(%q) error = %v, want ErrDepType", raw, err)
+		}
+	}
+	dep, err := ParseDep("r/4 max=4.5 type=app")
+	if err != nil || dep.Key() != "r/4 max=4.5" {
+		t.Errorf("Key() = %q, %v", dep.Key(), err)
+	}
+	if err := (Dep{Name: "ref", Min: "1", Type: artifact.TypeData}).CheckRange(); !errors.Is(err, ErrDepRange) {
+		t.Errorf("type=data with min= = %v, want ErrDepRange", err)
 	}
 }
 

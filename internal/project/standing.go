@@ -106,19 +106,19 @@ func (s *Standing) ResolveNames(ctx context.Context, cwd string, names []string)
 	}
 	answered := make(map[string]Mount, len(resolution.Mounts))
 	for _, mount := range resolution.Mounts {
-		answered[mount.Request] = mount
+		answered[mount.Declaration()] = mount
 	}
 	var refused Resolution
 	mounts := make([]Mount, len(requests))
 	for i, request := range requests {
-		if mount, ok := answered[request.Key]; ok {
+		if mount, ok := answered[request.Declaration()]; ok {
 			mounts[i] = mount
 			continue
 		}
-		if _, _, pinned := lock.MatchPinFor(s.Lock, request, s.DefaultDistro()); pinned || request.Kind != lock.KindName {
-			refused.Unresolved = append(refused.Unresolved, unresolvedFor(resolution, request.Key))
+		if _, _, pinned := lock.MatchPinFor(s.Lock, resolution.verified, request, s.DefaultDistro()); pinned || request.Kind != lock.KindName {
+			refused.Unresolved = append(refused.Unresolved, unresolvedFor(resolution, request))
 		}
-		mounts[i] = Mount{Request: request.Key}
+		mounts[i] = Mount{Request: request.Key, Type: request.Dep.Type}
 	}
 	if len(refused.Unresolved) > 0 {
 		return nil, unresolvedError(s.Root, &refused)
@@ -174,14 +174,19 @@ func (s *Standing) Absent(ctx context.Context, cwd string, names []string, env s
 	return slices.Compact(pins), nil
 }
 
-// unresolvedFor is the entry of resolution for key.
-func unresolvedFor(resolution *Resolution, key string) Unresolved {
+// unresolvedFor is the entry of resolution for request, else the one for its pin key, which a problem of the lock is under.
+func unresolvedFor(resolution *Resolution, request lock.Request) Unresolved {
 	for _, unresolved := range resolution.Unresolved {
-		if unresolved.Request == key {
+		if unresolved.Declaration() == request.Declaration() {
 			return unresolved
 		}
 	}
-	return Unresolved{Request: key}
+	for _, unresolved := range resolution.Unresolved {
+		if unresolved.Request == request.Key {
+			return unresolved
+		}
+	}
+	return Unresolved{Request: request.Key, Type: request.Dep.Type}
 }
 
 // Base resolves the standing project's reserved root pin (lock.BaseKey) to a local path.
@@ -236,7 +241,7 @@ func unresolvedError(root string, resolution *Resolution) error {
 	var out strings.Builder
 	fmt.Fprintf(&out, "this project cannot supply what was asked of it:")
 	for _, unresolved := range resolution.Unresolved {
-		fmt.Fprintf(&out, "\n  %s: %s", unresolved.Request, unresolved.Reason)
+		fmt.Fprintf(&out, "\n  %s: %s", unresolved.Declaration(), unresolved.Reason)
 	}
 	if slices.ContainsFunc(resolution.Unresolved, func(u Unresolved) bool { return u.Restorable }) {
 		fmt.Fprintf(&out, "\n\nrun `condatainer project restore --project %s` to make what is locked available", root)

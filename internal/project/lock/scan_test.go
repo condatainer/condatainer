@@ -640,3 +640,20 @@ func TestParseDeclarationTakesARange(t *testing.T) {
 		t.Errorf("a range outside the family: reason = %q", reason)
 	}
 }
+
+// Lines that differ only in type= share a pin, which cannot be of two types.
+func TestScanMergesTypes(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "a.sh", "#!/bin/bash\n#DEP: r/4.4.3\n")
+	write(t, root, "b.sh", "#!/bin/bash\n#SLOT: r type=os default=r/4.4.3\n")
+	result := scan(t, root)
+	if got := find(t, result, "r/4.4.3"); got.Declaration() != "r/4.4.3 type=os" || len(result.Requests) != 1 || len(result.Findings) != 0 {
+		t.Errorf("request = %+v, findings = %v", got, result.Findings)
+	}
+
+	write(t, root, "c.sh", "#!/bin/bash\n#DEP: r/4.4.3 type=app\n")
+	result = scan(t, root)
+	if len(result.Findings) != 1 || !strings.Contains(result.Findings[0].Reason, "one pin answers both") {
+		t.Errorf("findings = %v", result.Findings)
+	}
+}

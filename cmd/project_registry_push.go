@@ -48,7 +48,7 @@ func newProjectRegistryPushCmd() *cobra.Command {
 			// lock's internal consistency alone: what is published has to be what
 			// the checkout describes, and a declaration the lock cannot reproduce
 			// is missing from it. A dry run reports these and still shows the plan.
-			invalid := projectProblems(l, scanned, problems)
+			invalid := projectProblems(l, verified, scanned, problems)
 			if len(invalid) > 0 && !dryRun {
 				if jsonOutput {
 					if err := writePushRefused(cmd, root, invalid); err != nil {

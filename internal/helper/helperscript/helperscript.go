@@ -19,7 +19,7 @@ type Header struct {
 	Desc  string          // #DESC:
 	Deps  []mount.DepLine // #DEP:, in the order written
 	Slots []mount.Decl    // #SLOT:, in the order written
-	Binds []string        // #BIND:, as written; a $VAR is expanded where the container starts
+	Binds []string        // #BIND:, as written; the job script fills in a $VAR
 	// Resources are #NCPU:, #MEM:, #TIME: and #GPU:, the defaults the flags of helper run and the dashboard override.
 	Resources jobrequest.Resources
 	Params    []Param   // #PARAM:, in the order written

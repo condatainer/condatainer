@@ -63,7 +63,7 @@ func init() {
 	eCmd.Flags().BoolVar(&eLoadGPU, "load-gpu", false, "Make the host GPU available even if autoload_gpu is off")
 	eCmd.Flags().StringVar(&eActivation, "activation", "all", "Which activate.d scripts to source before the command: all, env, or none")
 	eCmd.Flags().StringArrayVar(&eEnvSettings, "env", nil, "Set environment variable KEY=VALUE (repeatable)")
-	eCmd.Flags().StringSliceVar(&eBindPaths, "bind", nil, "Bind mount HOST:CONTAINER (repeatable)")
+	eCmd.Flags().StringSliceVar(&eBindPaths, "bind", nil, "Bind mount HOST[:CONTAINER[:ro|rw]] (repeatable)")
 	RegisterProjectFlags(eCmd, &eProjectDir)
 
 	// Allow flags to be interspersed with overlays
@@ -87,6 +87,10 @@ func init() {
 
 func runE(cmd *cobra.Command, args []string) error {
 	if err := applyProjectFlag(eProjectDir); err != nil {
+		return err
+	}
+	binds, err := flagBinds(eBindPaths)
+	if err != nil {
 		return err
 	}
 
@@ -150,7 +154,7 @@ func runE(cmd *cobra.Command, args []string) error {
 		Command:        commands,
 		WritableImg:    !eReadOnly, // Default writable unless -r specified
 		EnvSettings:    append(jobCpuEnv(), eEnvSettings...),
-		BindPaths:      append(configBinds(), eBindPaths...),
+		BindPaths:      append(configBinds(), binds...),
 		ApptainerFlags: apptainerFlags,
 		Fakeroot:       eFakeroot,
 		GpuRequested:   eLoadGPU,

@@ -113,3 +113,27 @@ func TestBoundExecutableIsUnderTheContainerRoot(t *testing.T) {
 		t.Errorf("executable at %s, directory %s, root %s", BoundExecPath, BoundExecDir, config.ContainerRoot)
 	}
 }
+
+// A container path is compared cleaned and kept as written, and a link given as both parts stays the container path.
+func TestBindContainerPaths(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, link := filepath.Join(root, "target"), filepath.Join(root, "link")
+	if err := os.Mkdir(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	got := DeduplicateBindPaths([]string{"/a:/ref", "/b:/ref/", link + ":" + link + ":ro"})
+	if want := []string{"/b:/ref/", target + ":" + link + ":ro"}; !slices.Equal(got, want) {
+		t.Errorf("binds = %q, want %q", got, want)
+	}
+	for _, tc := range [][3]string{{link, "", target}, {link, link + "/", link}, {"/h", "/c/../d", "/d"}} {
+		if got := ContainerPath(tc[0], tc[1]); got != tc[2] {
+			t.Errorf("ContainerPath(%q, %q) = %q, want %q", tc[0], tc[1], got, tc[2])
+		}
+	}
+}

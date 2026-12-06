@@ -59,9 +59,17 @@ Runs the lifecycle of a helper service job: resolve params, check overlays, subm
 
 ## Binds
 
+- The job script fills in a `#BIND:` line and passes it to `exec --bind`. `exec` needs no flag of its own for helpers.
 - A `#BIND:` value reaches the wrapper's shell as one word. Only `$VAR` and `${VAR}` in it expand, on the node the job runs on.
-- A space, a quote or a command substitution in it, or in a parameter's value, is text and never runs.
-- A source under `$CNT_HELPER_STATE_DIR` is created before submission, since the state directory is known on the login node.
+- A space or a quote in it, or in a parameter's value, is text and never runs. So is a command substitution in a parameter's value.
+- An unset or empty variable fails the launch, and the job log names it.
+- Filling in with the shell differs from a run script in what is caught:
+  - A shell variable that is not exported, such as `UID`, expands.
+  - A value holding `,` is not caught, since `--bind` separates binds there.
+  - A value holding `:` is refused only when the result is no bind.
+- `exec --bind` reads its value as CSV, so a host path holding `"` fails the launch.
+- The job script creates a host path under `$CNT_HELPER_STATE_DIR/` or `$CNT_HELPER_TMPDIR/`. Any other missing one stops the launch.
+- Nothing is created before submission, since the temp directory is usually local to the compute node.
 
 ## Overlays
 

@@ -29,6 +29,7 @@ import (
 	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/runtime/container"
 	"github.com/condatainer/condatainer/internal/runtime/hostrun"
+	"github.com/condatainer/condatainer/internal/runtime/mount"
 	"github.com/condatainer/condatainer/internal/scheduler"
 	"github.com/condatainer/condatainer/internal/scheduler/jobrequest"
 	"github.com/condatainer/condatainer/internal/utils"
@@ -63,8 +64,7 @@ type RunOptions struct {
 	ExcludeNodes []string
 	// Behaviour
 	ForceNew bool
-	// ExtraBinds is the list of extra bind-mount specs ("src:dest") from #BIND: headers.
-	// $VAR references are left as-is for shell expansion when the wrapper runs.
+	// ExtraBinds are the #BIND: lines, as written. The job script fills in their variables.
 	ExtraBinds []string
 	// Params are the #PARAM: values given, by name: by --param, the form, the saved config or a reused run.
 	Params map[string]string
@@ -151,7 +151,7 @@ func checkRoot(ctx context.Context, cwd string, noProject bool) error {
 const stopGraceSecs = 30
 
 // buildCondatainerCmd builds the `condatainer exec` line the wrapper runs on the compute node.
-//   - Order: --stop-grace, --launch-kind, the overlays, -w, --load-gpu, a bind of the executable, --pwd, then the script.
+//   - Order: --stop-grace, --launch-kind, the overlays, -w, --load-gpu, the #BIND: lines, --pwd, then the script.
 //   - It uses `exec`, not `e`, so nothing is autoloaded.
 //   - The script runs through its own shebang.
 //   - A GPU request in spec forces --load-gpu, even with autoload_gpu off.
@@ -187,7 +187,7 @@ func buildCondatainerCmd(opts RunOptions, spec *scheduler.ResourceSpec) (string,
 		parts = append(parts, "--load-gpu")
 	}
 
-	// Extra binds from #BIND: headers. The wrapper's shell expands $VAR (e.g. $CNT_HELPER_STATE_DIR, $HOME) on the node.
+	// The #BIND: lines. The wrapper's shell fills in each $VAR, e.g. $CNT_HELPER_STATE_DIR or $HOME, on the node.
 	for _, b := range opts.ExtraBinds {
 		parts = append(parts, "--bind", shellQuoteVars(b))
 	}
@@ -441,7 +441,7 @@ func packageRange(p helperscript.Package) string {
 //   - It sets the helper identity variables, redirects output into the state dir, picks a free port, runs the container command and writes the done file.
 //   - The final `(exit $_cnt_exit)` carries the container's exit code to the `_EXIT_CODE=$?` line CreateScriptWithSpec appends.
 func buildHelperCommandBody(id, name, cwd, stateDir string, walltime time.Duration,
-	params map[string]string, sched scheduler.Scheduler, containerCmd string, bindAll bool) string {
+	params map[string]string, sched scheduler.Scheduler, containerCmd string, binds []string, bindAll bool) string {
 
 	jobIDExpr := "$$" // headless: shell PID
 	if sched != nil {
@@ -547,6 +547,10 @@ func buildHelperCommandBody(id, name, cwd, stateDir string, walltime time.Durati
 	// cd to CWD before invoking condatainer so relative overlay paths resolve correctly.
 	if cwd != "" {
 		fmt.Fprintf(&sb, "cd %s\n", utils.ShellWord(cwd))
+	}
+
+	for _, line := range bindDirLines(binds) {
+		fmt.Fprintln(&sb, line)
 	}
 
 	// Run the helper inside the container in the background and wait on it: bash
@@ -684,9 +688,9 @@ func copyScript(scriptPath, stateDir string) error {
 //   - Otherwise it delegates to sched.CreateScriptWithSpec with the state dir as output dir.
 func generateWrapper(id, name, cwd, scriptPath, stateDir, account, partition string, excludeNodes []string, walltime time.Duration,
 	params map[string]string, spec *scheduler.ResourceSpec, sched scheduler.Scheduler,
-	containerCmd string) (string, error) {
+	containerCmd string, binds []string) (string, error) {
 
-	body := buildHelperCommandBody(id, name, cwd, stateDir, walltime, params, sched, containerCmd, Connect() == ConnectDirect)
+	body := buildHelperCommandBody(id, name, cwd, stateDir, walltime, params, sched, containerCmd, binds, Connect() == ConnectDirect)
 
 	if err := utils.MkdirAllShared(stateDir); err != nil {
 		return "", fmt.Errorf("creating state dir: %w", err)
@@ -730,60 +734,51 @@ func generateWrapper(id, name, cwd, scriptPath, stateDir, account, partition str
 	return scriptPath, nil
 }
 
-// shellQuoteVars quotes s as shell words in which only $NAME and ${NAME} expand.
+// shellQuoteVars quotes s as shell words in which only $NAME and ${NAME} expand, and one that is unset or empty fails the command.
 // Any other character, a command substitution included, stays text.
 func shellQuoteVars(s string) string {
 	var sb strings.Builder
-	start := 0
-	flush := func(end int) {
-		if end > start {
-			sb.WriteByte('\'')
-			sb.WriteString(strings.ReplaceAll(s[start:end], "'", "'\\''"))
-			sb.WriteByte('\'')
+	literal := func(text string) {
+		if text != "" {
+			sb.WriteString(utils.ShellQuote(text))
 		}
 	}
-	for i := 0; i < len(s); i++ {
-		if s[i] != '$' {
-			continue
-		}
-		name, end := varRef(s, i)
-		if name == "" {
-			continue
-		}
-		flush(i)
-		sb.WriteString(`"${`)
-		sb.WriteString(name)
-		sb.WriteString(`}"`)
-		start, i = end, end-1
+	last := 0
+	for _, ref := range mount.VarRefs(s) {
+		literal(s[last:ref.Start])
+		fmt.Fprintf(&sb, `"${%s:?}"`, ref.Name)
+		last = ref.End
 	}
-	flush(len(s))
+	literal(s[last:])
 	if sb.Len() == 0 {
 		return "''"
 	}
 	return sb.String()
 }
 
-// varRef reads the $NAME or ${NAME} that starts at s[i]. name is "" when none starts there.
-func varRef(s string, i int) (name string, end int) {
-	j := i + 1
-	braced := j < len(s) && s[j] == '{'
-	if braced {
-		j++
-	}
-	k := j
-	for k < len(s) && (s[k] == '_' || s[k] >= 'a' && s[k] <= 'z' || s[k] >= 'A' && s[k] <= 'Z' || k > j && s[k] >= '0' && s[k] <= '9') {
-		k++
-	}
-	if k == j {
-		return "", i
-	}
-	if braced {
-		if k >= len(s) || s[k] != '}' {
-			return "", i
+// bindDirLines are the job script lines that create the #BIND: host paths under the helper's state and temp directories.
+//   - Any other host path is not created, and one that holds an unset or empty variable is not.
+func bindDirLines(binds []string) []string {
+	var lines []string
+	for _, line := range binds {
+		bind, err := mount.ParseVarBind(line)
+		if err != nil {
+			continue
 		}
-		return s[j:k], k + 1
+		refs := mount.VarRefs(bind.Host)
+		if len(refs) == 0 || refs[0].Start != 0 || !strings.HasPrefix(bind.Host[refs[0].End:], "/") {
+			continue
+		}
+		if name := refs[0].Name; name != "CNT_HELPER_STATE_DIR" && name != "CNT_HELPER_TMPDIR" {
+			continue
+		}
+		mkdir := "mkdir -p " + shellQuoteVars(bind.Host)
+		for _, ref := range refs[1:] {
+			mkdir = `[ -n "${` + ref.Name + `-}" ] && ` + mkdir
+		}
+		lines = append(lines, mkdir)
 	}
-	return s[j:k], k
+	return lines
 }
 
 // normalizeOverlayForHistory converts a resolved overlay path to a portable form for history, keeping any :ro/:rw suffix.

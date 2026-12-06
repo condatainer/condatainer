@@ -247,23 +247,10 @@ func ExecutePlan(ctx context.Context, plan *RunPlan) (string, error) {
 	helperID := newHelperID(plan.Options.ScriptName)
 	stateDir := config.GetHelperStateDir(helperID)
 
-	// Pre-create bind source directories that reference the state dir, so
-	// Apptainer can mount them before the helper script runs.
-	// Only absolute paths (after $CNT_HELPER_STATE_DIR substitution) are created;
-	// sources with remaining $VAR references (e.g. $HOME on the compute node) are skipped.
-	stateDirVar := strings.NewReplacer("${CNT_HELPER_STATE_DIR}", stateDir, "$CNT_HELPER_STATE_DIR", stateDir)
-	for _, b := range plan.Options.ExtraBinds {
-		src, _, _ := strings.Cut(b, ":")
-		src = stateDirVar.Replace(src)
-		if filepath.IsAbs(src) {
-			_ = utils.MkdirAllShared(src)
-		}
-	}
-
 	wrapperPath, err := generateWrapper(
 		helperID, plan.Options.ScriptName, cwd, plan.Options.ScriptPath, stateDir,
 		plan.Options.Account, plan.Options.Partition, plan.Options.ExcludeNodes,
-		plan.Spec.Time, exportedParams(plan.Header.Params, plan.Params), plan.Spec, plan.Scheduler, plan.ContainerCmd,
+		plan.Spec.Time, exportedParams(plan.Header.Params, plan.Params), plan.Spec, plan.Scheduler, plan.ContainerCmd, plan.Options.ExtraBinds,
 	)
 	if err != nil {
 		os.RemoveAll(stateDir)

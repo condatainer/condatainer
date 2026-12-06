@@ -16,6 +16,7 @@ import (
 	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/project/lock"
 	"github.com/condatainer/condatainer/internal/runtime/container"
+	"github.com/condatainer/condatainer/internal/runtime/mount"
 	"github.com/condatainer/condatainer/internal/runtime/usage"
 	"github.com/condatainer/condatainer/internal/scheduler"
 	"github.com/condatainer/condatainer/internal/utils"
@@ -240,21 +241,40 @@ func normalizeFilters(filters []string) []string {
 	return normalized
 }
 
-// configBinds returns the configured binds and the CNT_BIND binds, with $VAR references expanded, whose host path exists here.
-//   - One missing on this machine is skipped with a warning, since the same config serves hosts that differ.
+// configBinds returns the configured binds and the CNT_BIND binds, with their variables filled in.
+//   - One that is no bind, uses a variable that cannot be used, or names a host path missing here is skipped with a warning, since the same config serves hosts that differ.
 //   - They go after the automatic binds and before --bind, so an explicit flag wins.
 func configBinds() []string {
 	var out []string
-	for _, b := range slices.Concat(container.Binds(), container.EnvBinds()) {
-		b = os.ExpandEnv(b)
-		host, _, _ := strings.Cut(b, ":")
-		if _, err := os.Stat(host); err != nil {
-			utils.PrintWarning("Bind %s skipped: %s does not exist here", b, host)
+	for _, spec := range slices.Concat(container.Binds(), container.EnvBinds()) {
+		bind, err := mount.ParseVarBind(spec)
+		if err == nil {
+			bind, err = bind.Fill(os.LookupEnv)
+		}
+		if err != nil {
+			utils.PrintWarning("Bind %s skipped: %v", spec, err)
 			continue
 		}
-		out = append(out, b)
+		if _, err := os.Stat(bind.Host); err != nil {
+			utils.PrintWarning("Bind %s skipped: %s does not exist here", spec, bind.Host)
+			continue
+		}
+		out = append(out, bind.String())
 	}
 	return out
+}
+
+// flagBinds checks the --bind values, in which a $ is part of a path, and returns each in full.
+func flagBinds(values []string) ([]string, error) {
+	out := make([]string, len(values))
+	for i, v := range values {
+		bind, err := mount.ParseBind(v)
+		if err != nil {
+			return nil, fmt.Errorf("--bind %q: %w", v, err)
+		}
+		out[i] = bind.String()
+	}
+	return out, nil
 }
 
 // CommonFlags holds the common flags used by exec
@@ -284,7 +304,7 @@ func RegisterCommonFlags(cmd *cobra.Command, flags *CommonFlags) {
 	cmd.Flags().StringSliceVarP(&flags.Overlays, "overlay", "o", nil, "Overlay file to mount (repeatable)")
 	cmd.Flags().BoolVarP(&flags.WritableImg, "writable", "w", false, "Mount .img overlays as writable (default: read-only)")
 	cmd.Flags().StringArrayVar(&flags.EnvSettings, "env", nil, "Set environment variable KEY=VALUE (repeatable)")
-	cmd.Flags().StringSliceVar(&flags.BindPaths, "bind", nil, "Bind mount HOST:CONTAINER (repeatable)")
+	cmd.Flags().StringSliceVar(&flags.BindPaths, "bind", nil, "Bind mount HOST[:CONTAINER[:ro|rw]] (repeatable)")
 	cmd.Flags().BoolVarP(&flags.Fakeroot, "fakeroot", "f", false, "Run with fakeroot privileges")
 
 	// Register completions

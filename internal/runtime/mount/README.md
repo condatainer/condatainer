@@ -1,6 +1,6 @@
 # internal/runtime/mount
 
-Reads what a script mounts: its `#DEP:` lines, its `#SLOT:` headers and its `#BIND:` lines. Binds each slot to an overlay, and checks what the overlay provides.
+Reads what a script mounts: its `#DEP:` lines, its `#SLOT:` headers and its `#BIND:` lines. Binds each slot to an overlay, and checks what the overlay provides. Holds the grammar of a bind.
 
 ## `#DEP:` and `#BIND:`
 
@@ -10,7 +10,18 @@ Reads what a script mounts: its `#DEP:` lines, its `#SLOT:` headers and its `#BI
 - A recipe's `#DEP:` is not read here. It takes a `#PH:` token and no overlay file, and is a build dependency rather than a mount.
 - A `#DEP:` is a name with `min=`, `max=` and `type=`, or an overlay file kept as written. A file takes no range or type, and a name takes no token, since a script has no `#PH:` to fill one.
 - A helper's `#DEP:` also takes `optional=true`. A run script's refuses it as an unknown option.
-- A `#BIND:` is read as text, since a path may hold `=` or a quote. A `$VAR` is kept as written and expanded where the container starts, so a submitted job expands it on its node.
+- A `#BIND:` is read as text, since a path may hold `=` or a quote. A `$VAR` is kept as written and filled in where the container starts, so a submitted job fills it in on its node.
+
+## Binds
+
+- Every bind is `host[:container[:ro|rw]]`: `#BIND:`, `--bind`, a configured bind and `CNT_BIND`. A user learns one form.
+- `host::ro` and `host::rw` are short for `host:host:ro` and `host:host:rw`. They are expanded before any link is followed, so the short and the long form do the same.
+- Apptainer's other third parts, such as `image-src=`, are refused. A data overlay exports variables that point at its files, so no image has to be mounted at a path.
+- An empty host is refused, since Apptainer mounts the current directory for it.
+- A comma is refused, since Apptainer reads it as a second bind.
+- A variable is `$VAR` or `${VAR}`, from the environment only. There are no defaults, conditions or optional binds, since a user can compute a value and export it.
+- A line is split as written and then filled in part by part. A value holding `:` or `,` is refused, so a variable never adds a part or a bind.
+- An unset or empty variable is refused. Filled in as nothing, it would bind another path.
 
 ## `#SLOT:`
 

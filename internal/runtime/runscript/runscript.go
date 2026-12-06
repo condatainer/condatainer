@@ -18,7 +18,7 @@ type Header struct {
 	Desc     string          // #DESC:
 	Deps     []mount.DepLine // #DEP:, in the order written
 	Slots    []mount.Decl    // #SLOT:, in the order written
-	Binds    []string        // #BIND:, as written; a $VAR is expanded where the container starts
+	Binds    []string        // #BIND:, as written; a $VAR is filled in where the container starts
 	Writable bool            // #WRITABLE:
 	Fakeroot bool            // #FAKEROOT:
 	// Job is #NCPU: to #ACCOUNT:, which the scheduler compares with the native directives and chooses from.

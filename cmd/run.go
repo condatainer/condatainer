@@ -19,6 +19,7 @@ import (
 	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/runtime/apptainer"
+	"github.com/condatainer/condatainer/internal/runtime/container"
 	execpkg "github.com/condatainer/condatainer/internal/runtime/exec"
 	"github.com/condatainer/condatainer/internal/runtime/hostrun"
 	"github.com/condatainer/condatainer/internal/runtime/mount"
@@ -101,7 +102,7 @@ The script can contain these comment tags in its header:
   - #DEP: name/version    Declares a dependency, loaded automatically
   - #DEP: /path/env.img   Declares an overlay file (.sqf or .img)
   - #SLOT: name default=o An overlay chosen with --slot NAME=OVERLAY
-  - #BIND: host:container Extra bind mount, repeatable
+  - #BIND: host:container Bind mount, repeatable. $VAR is filled in
   - #WRITABLE:            Mount .img overlays writable
   - #FAKEROOT:            Run with fakeroot privileges
   - #NCPU: 4              CPUs (per rank in an MPI job)
@@ -112,6 +113,7 @@ The script can contain these comment tags in its header:
   - #OUTPUT: #ERROR:      Log files (stdout, stderr)
   - #PARTITION: #ACCOUNT: Partition and account
 A tag not in this list is refused.
+A --bind to the container path of a #BIND: line replaces that line.
 
 A script with any resource or job tag is submitted as a job with shell env.
 Resources come from the first source that sets one:
@@ -145,7 +147,7 @@ func init() {
 	runCmd.Flags().StringVar(&runAfterAny, "afterany", "", "Run after jobs finish, any outcome (colon-separated IDs)")
 	runCmd.Flags().StringArrayVar(&runEnvSettings, "env", nil, "Set environment variable KEY=VALUE (repeatable)")
 	runCmd.Flags().StringArrayVar(&runSlots, "slot", nil, "Bind a #SLOT: to an overlay, SLOT=OVERLAY, once per slot")
-	runCmd.Flags().StringSliceVar(&runBindPaths, "bind", nil, "Bind mount HOST:CONTAINER (repeatable)")
+	runCmd.Flags().StringSliceVar(&runBindPaths, "bind", nil, "Bind mount HOST[:CONTAINER[:ro|rw]] (repeatable)")
 	runCmd.Flags().BoolVarP(&runFakeroot, "fakeroot", "f", false, "Run with fakeroot privileges")
 	runCmd.Flags().IntVarP(&runCPU, "cpu", "c", 0, "Override CPUs per rank in an MPI job (e.g. 4)")
 	runCmd.Flags().StringVarP(&runMem, "mem", "m", "", "Override memory per rank; a bare number is GiB")
@@ -228,6 +230,10 @@ func runScript(cmd *cobra.Command, args []string) error {
 
 	resFlags, err := parseResourceFlags(cmd.Flags())
 	if err != nil {
+		ExitWithError("%v", err)
+	}
+
+	if _, err := flagBinds(runBindPaths); err != nil {
 		ExitWithError("%v", err)
 	}
 
@@ -366,16 +372,21 @@ func runScript(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 
-	if reasons := runRefusals(scriptSpecs, arraySpec); len(reasons) > 0 {
+	if reasons := runRefusals(header, scriptSpecs, arraySpec); len(reasons) > 0 {
 		ExitWithError("the run cannot start: %s", strings.Join(reasons, "; "))
 	}
+	// A run that starts here fills in its #BIND: lines. A submitted job fills them in on its node.
+	if !willSubmitRun(scriptSpecs) {
+		runBindPaths, _ = startBinds(header.Binds, runBindPaths)
+	}
 	var overlays []string
+	// A project outside $HOME is otherwise unreachable from the container:
+	// only the script's own directory is bound, and apptainer's automatic
+	// binds cover $HOME and the working directory alone.
+	var projectRoot string
 	if projectRun != nil {
 		overlays = projectRun.Overlays
-		// A project outside $HOME is otherwise unreachable from the container:
-		// only the script's own directory is bound, and apptainer's automatic
-		// binds cover $HOME and the working directory alone.
-		runBindPaths = append(runBindPaths, projectRun.Root)
+		projectRoot = projectRun.Root
 	} else if overlays, err = resolveDeps(cmd.Context(), header, contentScript, originScriptPath); err != nil {
 		if errors.Is(err, errRunAborted) {
 			exit(ExitCodeError)
@@ -416,7 +427,7 @@ func runScript(cmd *cobra.Command, args []string) error {
 
 	// 3. In a job or a container the script runs in place, unless --submit asks for a new job
 	if runsInPlace() {
-		return runLocally(cmd.Context(), contentScript, overlays, scriptSpecs, scriptArgs)
+		return runLocally(cmd.Context(), contentScript, projectRoot, overlays, scriptSpecs, scriptArgs)
 	}
 
 	// 4. Submit if scheduler specs present and scheduler available
@@ -433,7 +444,7 @@ func runScript(cmd *cobra.Command, args []string) error {
 	if note := localRunNote(noScheduler, jobFlags); note != "" {
 		utils.PrintNote("%s", note)
 	}
-	return runLocally(cmd.Context(), contentScript, overlays, scriptSpecs, scriptArgs)
+	return runLocally(cmd.Context(), contentScript, projectRoot, overlays, scriptSpecs, scriptArgs)
 }
 
 // localRunNote is the one line a local run prints, or "" when it has nothing to add.
@@ -706,23 +717,62 @@ func readRunScript(script, shown string) runscript.Header {
 	return header
 }
 
-// applyScriptHeaders adds the script's #BIND:, #WRITABLE: and #FAKEROOT: to the run options.
-//   - A bind's $VAR is expanded here, in the process that starts the container, so a submitted job expands it on its node.
+// applyScriptHeaders adds the script's #WRITABLE: and #FAKEROOT: to the run options.
 func applyScriptHeaders(header runscript.Header) {
-	binds := make([]string, len(header.Binds))
-	for i, b := range header.Binds {
-		binds[i] = os.ExpandEnv(b)
-	}
-	runBindPaths = append(binds, runBindPaths...) // before --bind, so an explicit flag wins
 	runWritableImg = runWritableImg || header.Writable
 	runFakeroot = runFakeroot || header.Fakeroot
+}
+
+// startBinds is the binds of a run that starts here: the #BIND: lines filled in from the environment, then the --bind values.
+//   - A line whose container path a --bind names is replaced, and nothing else of it is filled in.
+//   - A line that cannot be filled in stays as written and is a problem.
+func startBinds(lines, flags []string) (binds, problems []string) {
+	typed, err := flagBinds(flags)
+	if err != nil {
+		return nil, []string{err.Error()}
+	}
+	replaced := map[string]bool{}
+	for _, f := range typed {
+		if b, err := mount.ParseBind(f); err == nil {
+			replaced[container.ContainerPath(b.Host, b.Dest)] = true
+		}
+	}
+	for _, line := range lines {
+		bind, err := mount.ParseVarBind(line)
+		if err == nil {
+			if target, err := bind.FillTarget(os.LookupEnv); err == nil && replaced[container.ContainerPath(target.Host, target.Dest)] {
+				continue
+			}
+			bind, err = bind.Fill(os.LookupEnv)
+		}
+		if err != nil {
+			problems = append(problems, fmt.Sprintf("#BIND: %s: %v", line, err))
+			binds = append(binds, line)
+			continue
+		}
+		binds = append(binds, bind.String())
+	}
+	return append(binds, typed...), problems
+}
+
+// listedBinds is the binds a dry run lists: for a run that starts here as startBinds gives them, else each #BIND: line and --bind as written.
+func listedBinds(header runscript.Header, specs *scheduler.ScriptSpecs) []string {
+	if willSubmitRun(specs) {
+		return slices.Concat(header.Binds, runBindPaths)
+	}
+	binds, _ := startBinds(header.Binds, runBindPaths)
+	return binds
 }
 
 // runRefusals lists what stops a run once the script's headers are read, in the order the run checks it.
 //   - The real run and the dry run both read it.
 //   - An HTCondor job is one slot on one machine, so a submit of more than one rank is refused there.
-func runRefusals(specs *scheduler.ScriptSpecs, arraySpec *scheduler.ArraySpec) []string {
+func runRefusals(header runscript.Header, specs *scheduler.ScriptSpecs, arraySpec *scheduler.ArraySpec) []string {
 	var reasons []string
+	// A submitted job fills in its #BIND: lines, since a variable may exist only on its node.
+	if !willSubmitRun(specs) {
+		_, reasons = startBinds(header.Binds, runBindPaths)
+	}
 	if scheduler.IsUnparsed(specs) {
 		reasons = append(reasons, "the scheduler directives could not be fully parsed")
 	}
@@ -787,7 +837,7 @@ func unresolvedReasons(unresolved []project.Unresolved) []string {
 // order the run checks it: runRefusals, then the slots and the dependencies.
 // A project run has already resolved its dependencies.
 func dryRunRefusals(ctx context.Context, script string, header runscript.Header, specs *scheduler.ScriptSpecs, arraySpec *scheduler.ArraySpec, projectRun *projectContext) []string {
-	reasons := runRefusals(specs, arraySpec)
+	reasons := runRefusals(header, specs, arraySpec)
 	slots, err := planSlots(ctx, header, runSlots, script, projectRun != nil)
 	if err != nil {
 		var missing *errSlotMissing
@@ -968,8 +1018,15 @@ func liveJobResourceEnvSettings() []string {
 	return scheduler.RunEnvVars(jobRes, false)
 }
 
+// localBinds orders the binds of a run that starts here, where a later one wins at a container path.
+//   - The script's directory and the project root come first, then the configured binds, then those of #BIND: and --bind.
+//   - An empty projectRoot is a run outside a project.
+func localBinds(scriptDir, projectRoot string, configured, own []string) []string {
+	return slices.Concat([]string{scriptDir, projectRoot}, configured, own)
+}
+
 // runLocally executes the script in the container with the given overlays.
-func runLocally(ctx context.Context, contentScript string, overlays []string, specs *scheduler.ScriptSpecs, scriptArgs []string) error {
+func runLocally(ctx context.Context, contentScript, projectRoot string, overlays []string, specs *scheduler.ScriptSpecs, scriptArgs []string) error {
 	usage.Configure(usage.KindRun, runUsage)
 	usage.Worked()
 	command, err := scriptCommand(contentScript, scriptArgs)
@@ -979,8 +1036,7 @@ func runLocally(ctx context.Context, contentScript string, overlays []string, sp
 
 	// Auto-bind the script's directory so it's accessible inside the container.
 	// (Scheduler will copy the script to a temp location)
-	scriptDir := filepath.Dir(contentScript)
-	bindPaths := append(append([]string{scriptDir}, configBinds()...), runBindPaths...)
+	bindPaths := localBinds(filepath.Dir(contentScript), projectRoot, configBinds(), runBindPaths)
 
 	rs := effectiveResourceSpec(specs)
 	gpuRequested := rs.Gpu != nil && rs.Gpu.Count > 0
@@ -1288,13 +1344,14 @@ func printDryRunSummary(ctx context.Context, header runscript.Header, contentScr
 	}
 
 	// Container args
-	hasContainerArgs := len(runEnvSettings) > 0 || len(runBindPaths) > 0 || runFakeroot || runWritableImg
+	binds := listedBinds(header, specs)
+	hasContainerArgs := len(runEnvSettings) > 0 || len(binds) > 0 || runFakeroot || runWritableImg
 	if hasContainerArgs {
 		fmt.Printf("%s\n", utils.StyleTitle("Container args:"))
 		for _, env := range runEnvSettings {
 			fmt.Printf("  Env:        %s\n", env)
 		}
-		for _, bind := range runBindPaths {
+		for _, bind := range binds {
 			fmt.Printf("  Bind:       %s\n", bind)
 		}
 		if runFakeroot {

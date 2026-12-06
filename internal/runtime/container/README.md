@@ -88,12 +88,18 @@ Root selection has already run, so ordering never decides which overlay becomes 
 ## Binds
 
 - A container path is bound once, and the later bind wins whatever its host, so an explicit remap or `ro` replaces an automatic bind, as a later overlay does.
-- Order: automatic binds, then configured `bind`, then `CNT_BIND`, then `--bind`.
+- Order: automatic binds, then configured `bind`, then `CNT_BIND`, then `#BIND:`, then `--bind`. The script's directory and the project root of a run are automatic.
 - `CNT_BIND` adds to the configured list, where `CNT_CONFIG_BIND` replaces it. Entries are `|`-separated, since a bind holds `:`.
 - Configured binds apply to runs, never to builds, so a build does not depend on the host's binds.
-- A script's `#BIND:` headers are run-script binds, read by `runtime/runscript`. They expand `$VAR` when the container starts, so a submitted job expands on the node it runs on. They go after the configured binds and before `--bind`, so a `--bind` to the same container path replaces it.
+- A `--bind` to the container path of a `#BIND:` line replaces it, and the rest of that line's variables are not checked. So a flag can stand in for a line whose host variable is not set.
+- A `#BIND:` is filled in where the container starts. A submission checks no variable, since one may exist only on the node.
+- A `--bind` is never filled in. The user's own shell has read it.
+- A host path is followed through symlinks. A written container path is kept as written, and the target is not bound a second time.
+- `ro` on a bind whose container path is a link cannot be relied on. When the folder holding the link is mounted, the link is already there. Protecting files takes a read-only bind of their real path.
 - `#WRITABLE:` and `#FAKEROOT:` are flags, read from the script that runs. A job re-reads them, so they are never forwarded as flags.
-- A configured bind whose host path is missing is skipped. One config serves hosts that differ.
+- A configured bind that is no bind, cannot be filled in, or names a missing host path is skipped. One config serves hosts that differ.
+- It is checked when a container starts, not when it is set, since a value differs between hosts and sessions.
+- Any other missing host path is left to Apptainer, which stops the launch.
 - With a conda environment mounted, the self-provisioned toolchain directory is bound at the same path as on the host.
   - In-container `mm` and `env` then find `micromamba`, without the base image carrying one.
 - It is also bound for nested running, since apptainer needs its binary and libraries at the host path.

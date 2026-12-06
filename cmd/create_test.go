@@ -237,6 +237,8 @@ func TestResolvePrefix(t *testing.T) {
 		{"a name leaves the path alone", filepath.Join(elsewhere, "foo=1"), "star/2.7", "", "", false, false},
 		{"a #TARGET: leaves the path alone", filepath.Join(elsewhere, "foo=1"), "", targeted, "", false, false},
 		{"a definition's #TARGET: leaves the path alone", filepath.Join(elsewhere, "foo=1"), "", targetedDef, "", false, false},
+		{"a space cannot name an overlay", filepath.Join(elsewhere, "out data"), "", "", "", false, true},
+		{"a name allows a space in the path", filepath.Join(elsewhere, "out data"), "star/2.7", "", "", false, false},
 		{"images dir needs the encoded name", filepath.Join(images, "other"), "star/2.7", "", "", false, true},
 		{"images dir with the encoded name", filepath.Join(images, "star--2.7"), "star/2.7", "", "", false, false},
 		{"images dir needs the #TARGET: name", filepath.Join(images, "other"), "", targeted, "", false, true},

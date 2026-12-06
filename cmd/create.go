@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode"
 
 	"github.com/chzyer/readline"
 	"github.com/condatainer/condatainer/internal/build"
@@ -159,6 +160,9 @@ Exits with code 3 if build jobs were submitted to a scheduler.`,
 		}
 		if createJSON && !createDryRun {
 			ExitWithError("create prints JSON only with --dry-run")
+		}
+		if err := checkNameSpaces("--name", module.Normalize(createName)); err != nil {
+			ExitWithError("%v", err)
 		}
 		createDesc = strings.TrimSpace(createDesc)
 		if strings.ContainsAny(createDesc, "\r\n") {
@@ -720,7 +724,7 @@ func scriptTarget(file string) string {
 // the name it reads as (my--env and my=1 are name/version spellings), and
 // note says so when that differs from what was typed.
 // A trailing .sqf is dropped, since the build adds it: out/x.sqf and out/x name one file.
-// A prefix that is only .sqf names no file, and is refused.
+// A prefix that is only .sqf names no file, and one whose basename would name the overlay with a space is refused.
 func resolvePrefix(prefix, name, file string) (resolved, note string, err error) {
 	if filepath.Base(prefix) == ".sqf" {
 		return prefix, "", fmt.Errorf("--prefix %s has no file name before .sqf", prefix)
@@ -734,6 +738,9 @@ func resolvePrefix(prefix, name, file string) (resolved, note string, err error)
 	}
 	base := filepath.Base(prefix)
 	named := module.Normalize(base)
+	if err := checkNameSpaces("file name", named); err != nil {
+		return prefix, "", err
+	}
 	if named == base {
 		return prefix, "", nil
 	}
@@ -743,6 +750,14 @@ func resolvePrefix(prefix, name, file string) (resolved, note string, err error)
 		note += fmt.Sprintf("; the file is %s.sqf", spelled)
 	}
 	return filepath.Join(filepath.Dir(prefix), spelled), note, nil
+}
+
+// checkNameSpaces refuses an overlay name that holds a space. from is what the name was read from.
+func checkNameSpaces(from, name string) error {
+	if strings.ContainsFunc(name, unicode.IsSpace) {
+		return utils.Refuse(module.ErrInvalidName, "%s %q: an overlay name cannot hold a space", from, name)
+	}
+	return nil
 }
 
 // checkImageDirPrefix refuses a prefix directly in an images directory whose

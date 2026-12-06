@@ -3,10 +3,14 @@ package registry
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"net/http"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"oras.land/oras-go/v2/registry/remote/errcode"
 
 	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/credential"
@@ -164,27 +168,52 @@ func TestChainOrder(t *testing.T) {
 // warning naming it; when everything is refused, the error names them all.
 func TestReadMovesPastARefusedCredential(t *testing.T) {
 	t.Setenv(EnvGitHubToken, "")
-	f := newFakeRegistry(t)
-	f.bearer = true
-	f.tags["lab/cnt"] = []string{"1.0"}
-	files := useLayers(t, map[string]map[string]string{"extra-root": {f.base(): "stale"}})
-	useSourceToken(t, files["extra-root"], "lab", "https://recipes.example.test/lab", f.base(), "good")
+	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			f := newFakeRegistry(t)
+			f.bearer, f.refuseStatus = true, status
+			f.tags["lab/cnt"] = []string{"1.0"}
+			files := useLayers(t, map[string]map[string]string{"extra-root": {f.base(): "stale"}})
+			var lines []string
+			ctx := logging.WithLogger(context.Background(), slog.New(recordingHandler{lines: &lines}))
+			warned := "the login for " + f.base() + " (extra-root layer) was refused"
 
-	f.acceptUser = "good"
-	var lines []string
-	ctx := logging.WithLogger(context.Background(), slog.New(recordingHandler{lines: &lines}))
-	if tags, err := ListTags(ctx, f.base(), "lab/cnt"); err != nil || len(tags) != 1 {
-		t.Fatalf("ListTags = %v, %v", tags, err)
-	}
-	if len(lines) != 1 || !strings.Contains(lines[0], "the login for "+f.base()+" (extra-root layer) was refused") {
-		t.Errorf("warnings = %q", lines)
-	}
+			if tags, err := ListTags(ctx, f.base(), "lab/cnt"); err != nil || len(tags) != 1 {
+				t.Fatalf("without a credential: ListTags = %v, %v", tags, err)
+			}
+			if len(lines) != 1 || !strings.Contains(lines[0], warned) {
+				t.Errorf("warnings = %q", lines)
+			}
 
-	f.acceptUser, f.refuseAnonymous = "nobody", true
-	_, err := ListTags(context.Background(), f.base(), "lab/cnt")
-	if !errors.Is(err, ErrUnauthorized) || !strings.Contains(err.Error(), "registry login "+f.base()+" -l extra-root") ||
-		!strings.Contains(err.Error(), "source lab") {
-		t.Fatalf("err = %v, want ErrUnauthorized naming both credentials", err)
+			useSourceToken(t, files["extra-root"], "lab", "https://recipes.example.test/lab", f.base(), "good")
+			f.acceptUser, lines = "good", nil
+			if tags, err := ListTags(ctx, f.base(), "lab/cnt"); err != nil || len(tags) != 1 {
+				t.Fatalf("with the next credential: ListTags = %v, %v", tags, err)
+			}
+			if len(lines) != 1 || !strings.Contains(lines[0], warned) {
+				t.Errorf("warnings = %q", lines)
+			}
+
+			f.acceptUser, f.refuseAnonymous = "nobody", true
+			_, err := ListTags(context.Background(), f.base(), "lab/cnt")
+			if !errors.Is(err, ErrUnauthorized) || !strings.Contains(err.Error(), "registry login "+f.base()+" -l extra-root") ||
+				!strings.Contains(err.Error(), "source lab") {
+				t.Fatalf("err = %v, want ErrUnauthorized naming both credentials", err)
+			}
+		})
+	}
+}
+
+// A 403 that is a rate limit, or that answers a read itself, keeps the credential.
+func TestAForbiddenReadIsNotAlwaysRefused(t *testing.T) {
+	limited := &errcode.ErrorResponse{StatusCode: http.StatusForbidden, Errors: errcode.Errors{{
+		Code: errcode.ErrorCodeDenied, Message: "You have exceeded a secondary rate limit.",
+	}}}
+	if refused(nil, fmt.Errorf("token: %w", limited)) {
+		t.Error("a rate limit counted as a refused credential")
+	}
+	if refused(&http.Response{StatusCode: http.StatusForbidden}, nil) {
+		t.Error("a closed repository counted as a refused credential")
 	}
 }
 

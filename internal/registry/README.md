@@ -81,7 +81,9 @@ Storage and lookup are in `internal/credential`. What is particular to registrie
 - Late, because a person often sets it for other tools, and early would silently replace the group's credential. CI has no stored credential, so CI still uses it.
 - A refused read moves to the next credential, then to none. A stale or wrong-account credential must not fail a read another one, or none, can do.
 - One warning names each refused credential once a later one answers. When all are refused, the error names them all.
-- Only a 401 moves on. A rate limit can arrive as a 403 and must be waited out, not retried.
+- A 401 moves on, and so does a 403 from the token exchange. ghcr.io answers a bad or expired credential that way.
+- A 403 on a manifest or a blob does not move on, since the repository is closed.
+- A rate limit can arrive as a 403 and must be waited out, so it never moves on.
 - A push never moves on. It names the credential refused and the key to log in to.
 
 ## Tags and layout

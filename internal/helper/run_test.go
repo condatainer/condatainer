@@ -15,6 +15,7 @@ import (
 
 	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/config"
+	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/project/lock"
 	"github.com/condatainer/condatainer/internal/project/projecttest"
@@ -394,7 +395,7 @@ func TestRunUsesACopyOfTheScript(t *testing.T) {
 	if err := os.WriteFile(script, []byte("#!/bin/sh\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := generateWrapper("demo-2", "demo", t.TempDir(), script, filepath.Join(t.TempDir(), "s2"), "", "", nil, time.Hour, nil, &scheduler.ResourceSpec{}, nil, "true", nil); !errors.Is(err, utils.ErrShebang) {
+	if _, err := generateWrapper("demo-2", "demo", t.TempDir(), script, filepath.Join(t.TempDir(), "s2"), "", "", nil, time.Hour, nil, &scheduler.ResourceSpec{}, nil, "true", nil); !errors.Is(err, notation.ErrShebang) {
 		t.Errorf("a script with an unsupported interpreter line: %v", err)
 	}
 }

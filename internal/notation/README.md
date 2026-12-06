@@ -5,7 +5,9 @@ Reads the `#KEY: value options ## comment` header lines of recipes, run scripts 
 ## Decisions
 
 - It imports only `utils`, so every reader package can import it.
-  - The header block boundary is `utils.HeaderEnd`, which the scheduler packages share.
+  - Only the header block declares: the leading blank and comment lines, up to the first line of code.
+  - `HeaderEnd` is the one place the boundary is decided, and the scheduler packages read their directives with it.
+  - The shebang check is here too, since the shebang is the first comment of the block and every script is checked the same way.
 - A reader declares the headers it reads as structs, with tags naming the options. The struct is the one list of what a header accepts.
 - A reader declares its whole header block as one struct too, a field for each key it reads. `DecodeHeader` fills it, so that struct is the one list of what a file reads.
   - A key with no field is refused, unless the reader passes it over because another reader of the same file reads it. A typo is never skipped silently.

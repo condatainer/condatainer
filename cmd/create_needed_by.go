@@ -14,6 +14,7 @@ import (
 	"github.com/condatainer/condatainer/internal/conda"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/module"
+	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/project/lock"
 	"github.com/condatainer/condatainer/internal/report"
@@ -117,7 +118,7 @@ func scriptsInDir(dir string) ([]string, error) {
 		if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
 			continue
 		}
-		if utils.CheckShebangFile(path) != nil {
+		if notation.CheckShebangFile(path) != nil {
 			continue
 		}
 		if err := requireNotBuildRecipe(path); err != nil {

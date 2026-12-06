@@ -14,6 +14,7 @@ import (
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/module"
+	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/project/lock"
 	"github.com/condatainer/condatainer/internal/runtime/container"
 	"github.com/condatainer/condatainer/internal/runtime/mount"
@@ -679,7 +680,7 @@ func requireTextScript(path string) error {
 
 // requireInterpreterLine refuses a script whose first line is not an interpreter line `run` accepts.
 func requireInterpreterLine(path string) error {
-	if err := utils.CheckShebangFile(path); err != nil {
+	if err := notation.CheckShebangFile(path); err != nil {
 		return fmt.Errorf("%s: %w", path, err)
 	}
 	return nil

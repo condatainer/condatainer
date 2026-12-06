@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/scheduler/jobrequest"
 	"github.com/condatainer/condatainer/internal/utils"
 )
@@ -257,7 +258,7 @@ var nativePrefixes = []struct{ prefix, label string }{
 // nativeLines maps each kind of native directive in the header block to the first line it is on.
 func nativeLines(lines []string) map[string]int {
 	first := map[string]int{}
-	for i, line := range lines[:utils.HeaderEnd(lines)] {
+	for i, line := range lines[:notation.HeaderEnd(lines)] {
 		line = strings.TrimSpace(line)
 		for _, p := range nativePrefixes {
 			if strings.HasPrefix(line, p.prefix) && first[p.label] == 0 {

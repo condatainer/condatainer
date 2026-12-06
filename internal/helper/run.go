@@ -26,6 +26,7 @@ import (
 	"github.com/condatainer/condatainer/internal/image/ext3"
 	"github.com/condatainer/condatainer/internal/logging"
 	"github.com/condatainer/condatainer/internal/module"
+	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/runtime/container"
 	"github.com/condatainer/condatainer/internal/runtime/hostrun"
@@ -202,7 +203,7 @@ func buildCondatainerCmd(opts RunOptions, spec *scheduler.ResourceSpec) (string,
 	if err != nil {
 		return "", err
 	}
-	interpreter, argument, err := utils.ShebangCommand(script)
+	interpreter, argument, err := notation.ShebangCommand(script)
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", opts.ScriptPath, err)
 	}
@@ -675,7 +676,7 @@ func copyScript(scriptPath, stateDir string) error {
 	if err != nil {
 		return err
 	}
-	if err := utils.CheckShebang(data); err != nil {
+	if err := notation.CheckShebang(data); err != nil {
 		return fmt.Errorf("%s: %w", scriptPath, err)
 	}
 	dest := filepath.Join(stateDir, copiedScriptName)

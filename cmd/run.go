@@ -17,6 +17,7 @@ import (
 	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/image/sif"
 	"github.com/condatainer/condatainer/internal/module"
+	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/runtime/apptainer"
 	"github.com/condatainer/condatainer/internal/runtime/container"
@@ -1076,7 +1077,7 @@ func scriptCommand(script string, args []string) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to read script: %w", err)
 	}
-	interpreter, argument, err := utils.ShebangCommand(text)
+	interpreter, argument, err := notation.ShebangCommand(text)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", script, err)
 	}

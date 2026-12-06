@@ -24,20 +24,20 @@ type Annotation struct {
 }
 
 // Scan returns every annotation in the header block of text, in the order written.
-//   - The header block is the one utils.HeaderEnd finds: blank and comment lines, up to the first line of code.
+//   - The header block is the one HeaderEnd finds: blank and comment lines, up to the first line of code.
 //   - A line qualifies when, after leading blanks, it is '#', an upper-case key, then ':'.
 //   - A line that ends in a backslash continues on the next line, which must be a comment line and not a header.
 //     The backslash, the line break, and the next line's leading `#` and blanks are dropped.
 func Scan(text []byte) []Annotation {
 	lines := strings.Split(string(text), "\n")
-	return scanLines(lines, 0, utils.HeaderEnd(lines))
+	return scanLines(lines, 0, HeaderEnd(lines))
 }
 
 // Stray returns the annotations after the header block, which no reader honors.
 // With keys, only annotations with those keys are returned.
 func Stray(text []byte, keys ...string) []Annotation {
 	lines := strings.Split(string(text), "\n")
-	stray := scanLines(lines, utils.HeaderEnd(lines), len(lines))
+	stray := scanLines(lines, HeaderEnd(lines), len(lines))
 	if len(keys) == 0 {
 		return stray
 	}

@@ -33,8 +33,6 @@
 
 ## Header blocks
 
-- Only the header block declares: the leading blank and comment lines, up to the first line of code.
-  - Schedulers read their directives the same way, and `HeaderEnd` is the one place the boundary is decided.
 - A line after the block is ignored and warned about, never silently dropped. One warning names all of a file's ignored lines.
 - Scheduler directives are matched by prefix and handed to the scheduler packages verbatim, since `#SBATCH --time=01:00:00` has colons in its value.
 - `StripComments` is what the keys hash. It removes whole-line comments only, since a trailing `#` may belong to shell (`echo "a # b"`, `${v#pre}`). It never touches what is stored or what runs.

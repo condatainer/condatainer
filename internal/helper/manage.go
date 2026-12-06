@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/config"
+	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
@@ -70,7 +71,7 @@ func fetchScript(ctx context.Context, entry RemoteScriptEntry) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := utils.CheckShebang(data); err != nil {
+	if err := notation.CheckShebang(data); err != nil {
 		return nil, fmt.Errorf("%w: %s: %v", ErrNotScript, entry.Path, err)
 	}
 	if hashHex(data) != entry.SHA256 {

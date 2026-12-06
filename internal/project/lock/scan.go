@@ -376,7 +376,7 @@ func walkScripts(root string, m *members, visit func(path, rel string) error, sy
 		if !entry.Type().IsRegular() {
 			return nil
 		}
-		if m.ignores(relSlash, false) || utils.CheckShebangFile(path) != nil {
+		if m.ignores(relSlash, false) || notation.CheckShebangFile(path) != nil {
 			return nil
 		}
 		return visit(path, relSlash)

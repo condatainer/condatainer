@@ -12,6 +12,7 @@ import (
 
 	"log/slog"
 
+	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/condatainer/condatainer/internal/utils/units"
 )
@@ -49,7 +50,7 @@ func readFileLines(path string) ([]string, error) {
 // headerLines returns the header block of a script: the lines a scheduler reads directives from.
 //   - A directive after the first command is ignored and warned about, as the scheduler ignores it.
 func headerLines(path string, lines []string, extract func([]string) []string) []string {
-	end := utils.HeaderEnd(lines)
+	end := notation.HeaderEnd(lines)
 	var ignored []utils.IgnoredLine
 	for i := end; i < len(lines); i++ {
 		if len(extract([]string{lines[i]})) > 0 {

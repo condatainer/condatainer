@@ -242,7 +242,7 @@ func TestInFile(t *testing.T) {
 	err := InFile("bad.sh", ErrorAt("#DESC", 3, "late"), DecodeHeader([]byte(text), &f), errors.New("of the whole file"))
 	want := "Cannot parse bad.sh:\n" +
 		"bad.sh: of the whole file\n" +
-		`bad.sh:2: #MAIN: "no" is not a flag value; a flag is written bare, or as true` + "\n" +
+		`bad.sh:2: #MAIN: "no" is not a flag value; a flag is written bare, or as true or false` + "\n" +
 		"bad.sh:3: #DESC: late\n" +
 		"bad.sh:3: #NOPE: it is not read here; the headers read are #MAIN, #DESC"
 	if err == nil || err.Error() != want || !errors.Is(err, ErrValue) || !errors.Is(err, ErrHeader) {

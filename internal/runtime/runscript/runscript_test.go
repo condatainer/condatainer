@@ -65,7 +65,7 @@ func TestParseRefuses(t *testing.T) {
 		"#DEP: ./tools.sqf max=2":                "takes no min=, max= or type=",
 		"#SLOT: genome choices=a/b strict=false": "unknown option strict=",
 		"#SLOT: genome optional=true":            "unknown option optional=",
-		"#WRITABLE: yes":                         "a flag is written bare, or as true",
+		"#WRITABLE: yes":                         "a flag is written bare, or as true or false",
 		"#DESC: one\n#DESC: two":                 "written on line 2 too",
 		"#BIND:":                                 "a bind is required",
 		"#MEM: lots":                             "2: #MEM",

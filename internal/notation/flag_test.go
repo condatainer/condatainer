@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// A flag is on when its line is present, bare or true, and refuses any other value.
+// A flag is on when its line is present, bare or true, off when it is false, and refuses any other value.
 func TestFlag(t *testing.T) {
 	var h struct {
 		Writable Flag `key:"#WRITABLE"`
@@ -20,7 +20,10 @@ func TestFlag(t *testing.T) {
 	if err := DecodeHeader([]byte("#!/bin/bash\n"), &off); err != nil || off.Writable {
 		t.Errorf("an absent flag: %+v, %v", off, err)
 	}
-	if err := DecodeHeader([]byte("#!/bin/bash\n#WRITABLE: false\n"), &off); !errors.Is(err, ErrValue) {
-		t.Errorf("#WRITABLE: false: err = %v, want ErrValue", err)
+	if err := DecodeHeader([]byte("#!/bin/bash\n#WRITABLE: false\n"), &off); err != nil || off.Writable {
+		t.Errorf("#WRITABLE: false: %+v, %v; want off", off, err)
+	}
+	if err := DecodeHeader([]byte("#!/bin/bash\n#WRITABLE: no\n"), &off); !errors.Is(err, ErrValue) {
+		t.Errorf("#WRITABLE: no: err = %v, want ErrValue", err)
 	}
 }

@@ -1,6 +1,9 @@
 package utils
 
-import "bytes"
+import (
+	"bytes"
+	"strings"
+)
 
 // StripComments removes every whole-line comment from a recipe, keeping blank lines
 // and every other byte. It is the recipe preimage both keys hash: what the recipe does.
@@ -26,4 +29,11 @@ func StripComments(text []byte) []byte {
 		off = next
 	}
 	return out
+}
+
+// ExpandsBuildPrefix reports whether a script reads $CNT_BUILD_PREFIX, where a build writes its payload.
+//   - Comments are stripped first, and both $CNT_BUILD_PREFIX and ${CNT_BUILD_PREFIX} count.
+func ExpandsBuildPrefix(text []byte) bool {
+	stripped := string(StripComments(text))
+	return strings.Contains(stripped, "$CNT_BUILD_PREFIX") || strings.Contains(stripped, "${CNT_BUILD_PREFIX}")
 }

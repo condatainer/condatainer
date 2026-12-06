@@ -9,6 +9,7 @@ import (
 
 	"github.com/condatainer/condatainer/internal/build/recipe"
 	"github.com/condatainer/condatainer/internal/module"
+	"github.com/condatainer/condatainer/internal/testenv"
 )
 
 // solveSource writes a distro-qualified template (two versions) and a bare
@@ -21,7 +22,7 @@ func solveSource(t *testing.T) Catalog {
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		if err := os.WriteFile(p, []byte(testenv.Recipe(rel, body)), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -245,7 +246,7 @@ func dataSource(t *testing.T) Catalog {
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		if err := os.WriteFile(p, []byte(testenv.Recipe(rel, body)), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}

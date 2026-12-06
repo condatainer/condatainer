@@ -13,6 +13,7 @@ import (
 	"github.com/condatainer/condatainer/internal/build"
 	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/report"
+	"github.com/condatainer/condatainer/internal/testenv"
 )
 
 func TestParseMissingArchs(t *testing.T) {
@@ -146,7 +147,7 @@ func TestListRecipesTakesEachArchitecturesVariants(t *testing.T) {
 	recipe := "#!/bin/bash\n#TARGET: tool/{v}\n" +
 		"#SOURCE: pkg arch=amd64 url=https://example.org/{v}-x86_64\n#SOURCE: pkg arch=arm64 url=https://example.org/{v}-aarch64\n" +
 		"#PH: v arch=amd64 values=2,1\n#PH: v arch=arm64 values=3,2\n"
-	if err := os.WriteFile(p, []byte(recipe), 0o644); err != nil {
+	if err := os.WriteFile(p, []byte(testenv.Recipe(p, recipe)), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	cat, err := catalog.Open(t.Context(), []catalog.Spec{{Name: "local", Base: root}}, catalog.Cache{})

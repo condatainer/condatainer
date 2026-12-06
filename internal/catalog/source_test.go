@@ -20,6 +20,7 @@ import (
 
 	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/build/recipe"
+	"github.com/condatainer/condatainer/internal/testenv"
 )
 
 const starRecipe = `#!/usr/bin/env bash
@@ -73,10 +74,10 @@ func fakeSource(t *testing.T) string {
 	}
 
 	write("source.json", `{"schema_version":1,"source":"https://example.invalid/r","default_distro":"ubuntu24","oci":{"registry":"oci://ghcr.io/lab/cnt/","audience":"restricted"}}`)
-	write("recipes/cellranger/9.0.1", "#DESC:cellranger\n#URL:https://example.invalid\n")
+	write("recipes/cellranger/9.0.1", testenv.Recipe("", "#DESC:cellranger\n#URL:https://example.invalid\n"))
 	write("recipes/ubuntu24/base.def", "#DESC:base\n\nBootstrap: docker\n")
-	write("recipes/grch38/star-gencode", starRecipe)
-	write("recipes/tool-template", perArchTemplate)
+	write("recipes/grch38/star-gencode", testenv.Recipe("", starRecipe))
+	write("recipes/tool-template", testenv.Recipe("", perArchTemplate))
 	write("recipes/README.md", "not a recipe")
 
 	// The index an HTTP backend reads, built from the same files as written, not as one machine sees them.

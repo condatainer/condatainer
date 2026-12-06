@@ -62,3 +62,25 @@ func TestParseChecksTheDeclaredType(t *testing.T) {
 		})
 	}
 }
+
+// A script that never reads $CNT_BUILD_PREFIX is refused for a build, a definition is not, and a comment does not count as a read.
+func TestCheckBuildable(t *testing.T) {
+	for path, tc := range map[string]struct {
+		text string
+		want error
+	}{
+		"recipes/a/1.0":    {"#!/bin/bash\ncp tool \"$CNT_BUILD_PREFIX/bin/\"\n", nil},
+		"recipes/b/1.0":    {"#!/bin/bash\ncp tool \"${CNT_BUILD_PREFIX}/bin/\"\n", nil},
+		"recipes/c/1.0":    {"#!/bin/bash\necho hi\n", ErrNoBuildPrefix},
+		"recipes/d/1.0":    {"#!/bin/bash\n# $CNT_BUILD_PREFIX\necho hi\n", ErrNoBuildPrefix},
+		"recipes/e/os.def": {"Bootstrap: docker\nFrom: ubuntu:24.04\n", nil},
+	} {
+		rec, err := Parse(path, strings.NewReader(tc.text))
+		if err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+		if got := rec.CheckBuildable(); !errors.Is(got, tc.want) {
+			t.Errorf("%s: CheckBuildable = %v, want %v", path, got, tc.want)
+		}
+	}
+}

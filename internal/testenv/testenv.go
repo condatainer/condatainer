@@ -120,3 +120,11 @@ func ClearJobEnvFor(t testing.TB) {
 		os.Unsetenv(name)
 	}
 }
+
+// Recipe is a recipe body that a build can run: a script gets a line reading $CNT_BUILD_PREFIX, and a definition at a .def path is returned as written.
+func Recipe(rel, body string) string {
+	if strings.HasSuffix(rel, ".def") {
+		return body
+	}
+	return body + "echo \"$CNT_BUILD_PREFIX\"\n"
+}

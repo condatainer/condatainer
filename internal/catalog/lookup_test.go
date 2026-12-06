@@ -10,6 +10,7 @@ import (
 
 	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/build/recipe"
+	"github.com/condatainer/condatainer/internal/testenv"
 )
 
 func openFake(t *testing.T) Catalog {
@@ -88,7 +89,7 @@ func TestVersions(t *testing.T) {
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		if err := os.WriteFile(p, []byte(testenv.Recipe(rel, body)), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -189,7 +190,7 @@ func TestLookupFirstSourceWins(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(p, []byte("#DESC:lab build\n"), 0o644); err != nil {
+	if err := os.WriteFile(p, []byte(testenv.Recipe(p, "#DESC:lab build\n")), 0o644); err != nil {
 		t.Fatal(err)
 	}
 

@@ -3,6 +3,7 @@ package catalog
 import (
 	"errors"
 	"github.com/condatainer/condatainer/internal/module"
+	"github.com/condatainer/condatainer/internal/testenv"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,7 +22,7 @@ func dirSource(t *testing.T, recipes map[string]string) string {
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		if err := os.WriteFile(p, []byte(testenv.Recipe(rel, body)), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}

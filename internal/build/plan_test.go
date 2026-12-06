@@ -13,6 +13,7 @@ import (
 	"github.com/condatainer/condatainer/internal/build/recipe"
 	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/module"
+	"github.com/condatainer/condatainer/internal/testenv"
 )
 
 // depSource writes a collection with a small dependency graph:
@@ -29,7 +30,7 @@ func depSource(t *testing.T) catalog.Catalog {
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		if err := os.WriteFile(p, []byte(testenv.Recipe(rel, body)), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -144,7 +145,7 @@ func TestResolveCycle(t *testing.T) {
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		if err := os.WriteFile(p, []byte(testenv.Recipe(rel, body)), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -248,7 +249,7 @@ func TestResolveTemplateDep(t *testing.T) {
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		if err := os.WriteFile(p, []byte(testenv.Recipe(rel, body)), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -291,7 +292,7 @@ func TestResolveRefusesARecipeThatDoesNotBuildHere(t *testing.T) {
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		if err := os.WriteFile(p, []byte(testenv.Recipe(rel, body)), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -325,7 +326,7 @@ func dirCatalog(t *testing.T, recipes map[string]string) catalog.Catalog {
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		if err := os.WriteFile(p, []byte(testenv.Recipe(rel, body)), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -368,7 +369,7 @@ func familySource(t *testing.T, dep string) catalog.Catalog {
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(p, []byte("#DESC:index\n#DEP:"+dep+"\n"), 0o644); err != nil {
+	if err := os.WriteFile(p, []byte(testenv.Recipe("idx/1.0", "#DESC:index\n#DEP:"+dep+"\n")), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	cat, err := catalog.Open(t.Context(), []catalog.Spec{{Name: "local", Base: root}}, catalog.Cache{})

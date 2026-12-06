@@ -11,6 +11,7 @@ import (
 	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/module"
+	"github.com/condatainer/condatainer/internal/testenv"
 )
 
 // writeRecipe creates a one-recipe collection and returns its root.
@@ -21,7 +22,7 @@ func writeRecipe(t *testing.T, nameVersion, content string) string {
 	if err := os.MkdirAll(filepath.Dir(path), 0o775); err != nil {
 		t.Fatalf("failed to create recipes dir: %v", err)
 	}
-	if err := os.WriteFile(path, []byte(content), 0o664); err != nil {
+	if err := os.WriteFile(path, []byte(testenv.Recipe(nameVersion, content)), 0o664); err != nil {
 		t.Fatalf("failed to write recipe: %v", err)
 	}
 	return root
@@ -47,7 +48,7 @@ func TestParseScriptMetadata_RequiresTTY(t *testing.T) {
 	}
 	defer os.Remove(tmp.Name())
 
-	content := "#SOURCE: crx arch=amd64,arm64 prompt='Paste the download link'\n"
+	content := "#SOURCE: crx arch=amd64,arm64 prompt='Paste the download link'\necho $CNT_BUILD_PREFIX\n"
 	if _, err := tmp.WriteString(content); err != nil {
 		t.Fatalf("failed to write to temp file: %v", err)
 	}
@@ -72,7 +73,7 @@ func TestParseScriptMetadata_NoInteractive(t *testing.T) {
 	}
 	defer os.Remove(tmp.Name())
 
-	content := "#DEP:foo/1.0\necho hi\n"
+	content := "#DEP:foo/1.0\necho $CNT_BUILD_PREFIX\n"
 	if _, err := tmp.WriteString(content); err != nil {
 		t.Fatalf("failed to write to temp file: %v", err)
 	}
@@ -100,7 +101,7 @@ func TestParseScriptMetadata_NcpusFromSlurm(t *testing.T) {
 	}
 	defer os.Remove(tmp.Name())
 
-	content := "#!/bin/bash\n#SBATCH --cpus-per-task=8\necho hi\n"
+	content := "#!/bin/bash\n#SBATCH --cpus-per-task=8\necho $CNT_BUILD_PREFIX\n"
 	if _, err := tmp.WriteString(content); err != nil {
 		t.Fatalf("failed to write to temp file: %v", err)
 	}
@@ -128,7 +129,7 @@ func TestParseScriptMetadata_NcpusFromPBS(t *testing.T) {
 	}
 	defer os.Remove(tmp.Name())
 
-	content := "#!/bin/bash\n#PBS -l select=1:ncpus=16\necho hi\n"
+	content := "#!/bin/bash\n#PBS -l select=1:ncpus=16\necho $CNT_BUILD_PREFIX\n"
 	if _, err := tmp.WriteString(content); err != nil {
 		t.Fatalf("failed to write to temp file: %v", err)
 	}
@@ -223,7 +224,7 @@ func TestExternalSourceTakesItsNameFromTarget(t *testing.T) {
 	dir := t.TempDir()
 	src := filepath.Join(dir, "build.sh")
 	if err := os.WriteFile(src, []byte(
-		"#!/usr/bin/env bash\n#TYPE: data\n#TARGET: star/2.7.11b/index\necho hi\n"), 0o644); err != nil {
+		"#!/usr/bin/env bash\n#TYPE: data\n#TARGET: star/2.7.11b/index\necho $CNT_BUILD_PREFIX\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -248,7 +249,7 @@ func TestExternalSourceRecordsThatItAsks(t *testing.T) {
 	dir := t.TempDir()
 	src := filepath.Join(dir, "build.sh")
 	if err := os.WriteFile(src, []byte(
-		"#!/usr/bin/env bash\n#TARGET: tool/1.0\n#SOURCE: rel arch=amd64,arm64 prompt='paste a link'\necho hi\n"), 0o644); err != nil {
+		"#!/usr/bin/env bash\n#TARGET: tool/1.0\n#SOURCE: rel arch=amd64,arm64 prompt='paste a link'\necho $CNT_BUILD_PREFIX\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -285,7 +286,7 @@ func TestWithNameOverridesTheNameNotTheFile(t *testing.T) {
 	dir := t.TempDir()
 	src := filepath.Join(dir, "build.sh")
 	if err := os.WriteFile(src, []byte(
-		"#!/usr/bin/env bash\n#TARGET: declared/1.0\necho hi\n"), 0o644); err != nil {
+		"#!/usr/bin/env bash\n#TARGET: declared/1.0\necho $CNT_BUILD_PREFIX\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -317,7 +318,7 @@ func TestWithNameOverridesTheNameNotTheFile(t *testing.T) {
 func TestExternalSourceFallsBackToThePrefixBasename(t *testing.T) {
 	dir := t.TempDir()
 	src := filepath.Join(dir, "build.sh")
-	if err := os.WriteFile(src, []byte("#!/usr/bin/env bash\necho hi\n"), 0o644); err != nil {
+	if err := os.WriteFile(src, []byte("#!/usr/bin/env bash\necho $CNT_BUILD_PREFIX\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -397,7 +398,7 @@ func TestExternalSourceRefusesAPathDependency(t *testing.T) {
 // a run script's, and a build recipe refuses it.
 func TestParseScriptMetadata_ResourceHeaders(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "recipe.sh")
-	text := "#!/bin/bash\n#NCPU: 8\n#MEM: 16G\n#TIME: 3h\necho hi\n"
+	text := "#!/bin/bash\n#NCPU: 8\n#MEM: 16G\n#TIME: 3h\necho $CNT_BUILD_PREFIX\n"
 	if err := os.WriteFile(path, []byte(text), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -406,7 +407,7 @@ func TestParseScriptMetadata_ResourceHeaders(t *testing.T) {
 		t.Fatalf("ncpus=%d err=%v, want 8 and no error", b.effectiveNcpus(), err)
 	}
 
-	if err := os.WriteFile(path, []byte("#!/bin/bash\n#NCPU: 8\n#BIND: /a:/b\necho hi\n"), 0o755); err != nil {
+	if err := os.WriteFile(path, []byte("#!/bin/bash\n#NCPU: 8\n#BIND: /a:/b\necho $CNT_BUILD_PREFIX\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	b = &BuildObject{spec: Spec{Image: ImageSpec{Name: "foo/bar"}}, buildSource: path}
@@ -428,7 +429,7 @@ func TestDescriptionOfASourceBuild(t *testing.T) {
 	}
 	yml := write("env.yml", "#DESC: RNA-seq tools\nname: rnaseq\ndependencies:\n  - salmon\n")
 	bare := write("bare.yml", "name: bare\ndependencies:\n  - salmon\n")
-	sh := write("tool.sh", "#!/usr/bin/env bash\n#DESC: From the script\necho hi\n")
+	sh := write("tool.sh", "#!/usr/bin/env bash\n#DESC: From the script\necho $CNT_BUILD_PREFIX\n")
 
 	cases := []struct {
 		name  string

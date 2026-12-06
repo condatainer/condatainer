@@ -293,10 +293,8 @@ func findingsOf(rel string, err error) []Finding {
 // IsBuildRecipe reports whether a script builds an artifact rather than analysing with one.
 //   - Only a recipe expands $CNT_BUILD_PREFIX, where a build writes its payload.
 //   - A recipe's #DEP: are build dependencies already in that artifact's provenance, so reading them would make the project pin what it never mounts.
-//   - Comments are stripped first, and both $CNT_BUILD_PREFIX and ${CNT_BUILD_PREFIX} count.
 func IsBuildRecipe(text []byte) bool {
-	stripped := string(utils.StripComments(text))
-	return strings.Contains(stripped, "$CNT_BUILD_PREFIX") || strings.Contains(stripped, "${CNT_BUILD_PREFIX}")
+	return utils.ExpandsBuildPrefix(text)
 }
 
 // ParseDeclaration turns one declaration into a Request, or returns why it cannot be one.

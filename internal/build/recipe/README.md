@@ -16,6 +16,8 @@ Reads one build recipe file: its headers, the checks across them, its `#TARGET:`
 - Every problem of a recipe is reported at once.
   - A check across lines is left out when a line it reads did not read, so one mistake is not reported twice.
 - The `#DEP:` type rules are the exception, and live in the build. A recipe's type comes from its module name and file format, which a source's layout puts in the recipe's path, and a recipe embedded in an artifact is read without its path.
+- A script that never reads `$CNT_BUILD_PREFIX` would build no files. `CheckBuildable` refuses it, and `Parse` does not: a recipe embedded in a built artifact is read for its identity, and that build wrote its files, perhaps through a script it calls.
+  - A directory source and the build call it, so a bad recipe is skipped and a build never meets one.
 - A `{name}` in a header is filled from `#PH:`, and one with no axis is refused. `{prefix}` is filled only when an image is loaded, so only an `#ENV:` line takes it.
 - The fill is text, in the headers and the script alike. A `${name}` for an axis is refused anywhere, since the fill would silently change the shell variable.
 - Nothing lints a near-miss glued version such as `star2.7.11b`. A data dependency's name is often several components deep, and requiring all of it to reappear would false-positive on ordinary compact naming.

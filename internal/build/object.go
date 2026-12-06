@@ -708,6 +708,9 @@ func (b *BuildObject) parseRecipeHeaders(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("failed to parse inputs: %w", err)
 	}
+	if err := rec.CheckBuildable(); err != nil {
+		return fmt.Errorf("%s: %w", b.buildSource, err)
+	}
 	b.inputPrompts, b.tests, b.resources = rec.Prompts(planArch(ctx)), rec.Tests, rec.Resources
 	if b.spec.Dependencies == nil {
 		b.spec.Dependencies = rec.Deps

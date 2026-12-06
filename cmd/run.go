@@ -113,15 +113,12 @@ The script can contain these comment tags in its header:
   - #NAME:                Job name
   - #OUTPUT: #ERROR:      Log files (stdout, stderr)
   - #PARTITION: #ACCOUNT: Partition and account
-A tag not in this list is refused.
 A --bind to the container path of a #BIND: line replaces that line.
 
 A script with any resource or job tag is submitted as a job with shell env.
 Resources come from the first source that sets one:
   Current scheduler | TAG: | another scheduler.
 A directive that sets no resource, such as --qos, passes through to the job.
-
-A build recipe, which expands $CNT_BUILD_PREFIX, is refused.
 
 --dry-run shows what would happen, and exits 1 when the run would not start.`,
 	Example: `  condatainer run script.sh            # Check dependencies, then run

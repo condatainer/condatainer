@@ -107,9 +107,27 @@ func TestFindSiblingSourceFileTakesAnExplicitTextSpecOnly(t *testing.T) {
 	if got := findSiblingSourceFile(overlay); got != filepath.Join(dir, "env.txt") {
 		t.Errorf("an explicit spec was not taken: %q", got)
 	}
-	writeFiles(t, dir, map[string]string{"env.sh": "#!/bin/bash\n", "env.yml": "name: x\n"})
+	writeFiles(t, dir, map[string]string{"env.sh": "#!/bin/bash\n", "env.def": "Bootstrap: docker\n"})
+	if got := findSiblingSourceFile(overlay); got != filepath.Join(dir, "env.txt") {
+		t.Errorf("source = %q, want the explicit .txt, which comes before .def and .sh", got)
+	}
+	writeFiles(t, dir, map[string]string{"env.yml": "name: x\n"})
 	if got := findSiblingSourceFile(overlay); got != filepath.Join(dir, "env.yml") {
-		t.Errorf("source = %q, want the .yml, which comes before .sh and .txt", got)
+		t.Errorf("source = %q, want the .yml, which comes before .txt, .def and .sh", got)
+	}
+}
+
+func TestFindSiblingSourceFileTakesAShellScriptOnlyAsABuildRecipe(t *testing.T) {
+	dir := t.TempDir()
+	overlay := filepath.Join(dir, "env.sqf")
+
+	writeFiles(t, dir, map[string]string{"env.sh": "#!/bin/bash\n#DEP: ./env.sqf\nsamtools view in.bam\n"})
+	if got := findSiblingSourceFile(overlay); got != "" {
+		t.Errorf("a run script was taken as a source: %q", got)
+	}
+	writeFiles(t, dir, map[string]string{"env.sh": "#!/bin/bash\ncp tool \"$CNT_BUILD_PREFIX/bin/\"\n"})
+	if got := findSiblingSourceFile(overlay); got != filepath.Join(dir, "env.sh") {
+		t.Errorf("a build recipe was not taken: %q", got)
 	}
 }
 

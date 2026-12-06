@@ -14,7 +14,6 @@ var helperAddCmd = &cobra.Command{
 	Long: `Add helpers from the sources.
 
 - The layer they go in is printed.
-- It refuses a name already added, or a file there that add did not install.
 - When several sources offer a name, the earliest wins.`,
 	Example: `  condatainer helper add code-server
   condatainer helper add code-server rstudio-server -l e

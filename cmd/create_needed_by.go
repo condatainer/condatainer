@@ -323,24 +323,26 @@ func neededFileSource(overlay string) (source, reason string) {
 	if source = findSiblingSourceFile(overlay); source != "" {
 		return source, ""
 	}
-	reason = "no source file (.yml, .yaml, .def, .sh or .txt) beside it"
+	reason = "no source file (.yml, .yaml, .txt, .def or .sh) beside it"
 	if txt := strings.TrimSuffix(overlay, filepath.Ext(overlay)) + ".txt"; utils.FileExists(txt) {
 		reason += fmt.Sprintf("; %s has no @EXPLICIT line", filepath.Base(txt))
 	}
 	return "", reason
 }
 
-// findSiblingSourceFile is the first source file with the base name of an overlay, in the order .yml, .yaml, .def, .sh, .txt.
+// findSiblingSourceFile is the first source file with the base name of an overlay, in the order .yml, .yaml, .txt, .def, .sh.
 //   - A .txt counts only as an explicit Conda spec, since a plain list cannot be told from notes.
+//   - A .sh counts only as a build recipe, since a script that never expands $CNT_BUILD_PREFIX writes no payload.
 func findSiblingSourceFile(overlayPath string) string {
 	base := strings.TrimSuffix(overlayPath, filepath.Ext(overlayPath))
-	for _, ext := range []string{".yml", ".yaml", ".def", ".sh", ".txt"} {
+	for _, ext := range []string{".yml", ".yaml", ".txt", ".def", ".sh"} {
 		path := base + ext
 		if !utils.FileExists(path) {
 			continue
 		}
-		if ext == ".txt" {
-			if text, err := os.ReadFile(path); err != nil || !conda.IsExplicit(text) {
+		if ext == ".txt" || ext == ".sh" {
+			text, err := os.ReadFile(path)
+			if err != nil || (ext == ".txt" && !conda.IsExplicit(text)) || (ext == ".sh" && !lock.IsBuildRecipe(text)) {
 				continue
 			}
 		}

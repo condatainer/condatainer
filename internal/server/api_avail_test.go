@@ -12,6 +12,7 @@ import (
 	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/settings/settingstest"
+	"github.com/condatainer/condatainer/internal/testenv"
 )
 
 // setTestSource points the catalog at a single filesystem collection.
@@ -34,7 +35,7 @@ func writeScript(t *testing.T, dir, relPath, content string) {
 	if err := os.MkdirAll(filepath.Dir(p), 0o775); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(p, []byte(content), 0o775); err != nil {
+	if err := os.WriteFile(p, []byte(testenv.Recipe(relPath, content)), 0o775); err != nil {
 		t.Fatal(err)
 	}
 }

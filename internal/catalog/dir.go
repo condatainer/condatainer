@@ -45,6 +45,9 @@ func (d *dirBackend) entries(_ context.Context) (map[string]*recipe.Entry, []Ski
 		}
 		path := recipesDir + "/" + filepath.ToSlash(rel)
 		rec, err := recipe.Parse(path, bytes.NewReader(text))
+		if err == nil {
+			err = rec.CheckBuildable()
+		}
 		if err != nil {
 			skipped = append(skipped, skip(recipe.Key(path), text, err))
 			return nil

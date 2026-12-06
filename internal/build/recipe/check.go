@@ -1,6 +1,7 @@
 package recipe
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -10,6 +11,18 @@ import (
 	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/utils"
 )
+
+// ErrNoBuildPrefix reports a script that never reads $CNT_BUILD_PREFIX, so a build would write no files.
+var ErrNoBuildPrefix = errors.New("the script never reads $CNT_BUILD_PREFIX, where a build writes its files; read it, or pass it to the script that installs")
+
+// CheckBuildable refuses a script recipe that never reads $CNT_BUILD_PREFIX.
+//   - It is for a recipe about to be built. The embedded recipe of an artifact already built is read without it, since that build wrote its files.
+func (rec *Recipe) CheckBuildable() error {
+	if strings.HasSuffix(rec.Path, ".def") || utils.ExpandsBuildPrefix(rec.Text) {
+		return nil
+	}
+	return ErrNoBuildPrefix
+}
 
 // problems reports the rules the recipe breaks across its lines, after every line has read.
 //   - axesRead is false when a #PH: or #TARGET: line did not read, and then nothing is checked against them.

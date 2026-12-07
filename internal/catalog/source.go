@@ -15,9 +15,14 @@ import (
 )
 
 const (
-	recipesDir     = "recipes"
-	helpersDir     = "helpers"
-	recipeIndex    = "index/recipes.json.gz"
+	// RecipesDir and HelpersDir are the folders of a collection that hold its recipes and its helper scripts.
+	RecipesDir = "recipes"
+	HelpersDir = "helpers"
+
+	// RecipeIndex and HelperIndex are the compressed index files of a collection served over HTTP.
+	RecipeIndex = "index/recipes.json.gz"
+	HelperIndex = "index/helpers.json.gz"
+
 	descriptorFile = "source.json"
 )
 
@@ -182,8 +187,8 @@ func Open(ctx context.Context, specs []Spec, cache Cache) (Catalog, error) {
 func Probe(ctx context.Context, spec Spec) (*Source, error) {
 	s := &Source{Name: spec.Name, Base: spec.Base}
 	if !isURL(spec.Base) {
-		if info, err := os.Stat(filepath.Join(spec.Base, recipesDir)); err != nil || !info.IsDir() {
-			return nil, fmt.Errorf("%w: %s has no %s directory", ErrUnreadable, spec.Base, recipesDir)
+		if info, err := os.Stat(filepath.Join(spec.Base, RecipesDir)); err != nil || !info.IsDir() {
+			return nil, fmt.Errorf("%w: %s has no %s directory", ErrUnreadable, spec.Base, RecipesDir)
 		}
 		s.b = &dirBackend{src: s}
 		s.loadDescriptor(ctx)

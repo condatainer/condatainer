@@ -27,12 +27,12 @@ func (d *dirBackend) readFresh(ctx context.Context, path string) ([]byte, error)
 
 // entries walks recipes/ and parses each file's headers. A recipe that does not read is skipped, and the rest are kept.
 func (d *dirBackend) entries(_ context.Context) (map[string]*recipe.Entry, []SkippedRecipe, error) {
-	root := filepath.Join(d.src.Base, recipesDir)
+	root := filepath.Join(d.src.Base, RecipesDir)
 	out := map[string]*recipe.Entry{}
 	var skipped []SkippedRecipe
 
 	err := filepath.WalkDir(root, func(p string, entry fs.DirEntry, err error) error {
-		if err != nil || entry.IsDir() || skipName(entry.Name()) {
+		if err != nil || entry.IsDir() || SkipName(entry.Name()) {
 			return err
 		}
 		rel, err := filepath.Rel(root, p)
@@ -43,7 +43,7 @@ func (d *dirBackend) entries(_ context.Context) (map[string]*recipe.Entry, []Ski
 		if err != nil {
 			return err
 		}
-		path := recipesDir + "/" + filepath.ToSlash(rel)
+		path := RecipesDir + "/" + filepath.ToSlash(rel)
 		rec, err := recipe.Parse(path, bytes.NewReader(text))
 		if err == nil {
 			err = rec.CheckBuildable()
@@ -69,7 +69,7 @@ func (s *Source) HelperFiles() (files []string, local bool, err error) {
 	if isURL(s.Base) {
 		return nil, false, nil
 	}
-	entries, err := os.ReadDir(filepath.Join(s.Base, helpersDir))
+	entries, err := os.ReadDir(filepath.Join(s.Base, HelpersDir))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, true, nil
 	}
@@ -78,15 +78,15 @@ func (s *Source) HelperFiles() (files []string, local bool, err error) {
 	}
 	for _, entry := range entries {
 		if !entry.IsDir() && !strings.HasPrefix(entry.Name(), ".") {
-			files = append(files, helpersDir+"/"+entry.Name())
+			files = append(files, HelpersDir+"/"+entry.Name())
 		}
 	}
 	return files, true, nil
 }
 
-// skipName drops files a collection carries but does not offer: documentation,
+// SkipName drops files a collection carries but does not offer: documentation,
 // and whatever an editor or the OS left behind.
-func skipName(name string) bool {
+func SkipName(name string) bool {
 	switch strings.ToLower(name) {
 	case "readme.md", ".gitignore", ".gitkeep", ".ds_store":
 		return true

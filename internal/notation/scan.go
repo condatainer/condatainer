@@ -62,24 +62,37 @@ func WarnStray(path string, stray []Annotation) {
 func scanLines(lines []string, from, to int) []Annotation {
 	var out []Annotation
 	for i := from; i < to; i++ {
-		key, rest, ok := cutKey(trimLine(lines[i]))
+		h, ok := readHeader(lines, i, to)
 		if !ok {
 			continue
 		}
-		a := Annotation{Key: key, Line: i + 1}
-		for noteStart(rest) < 0 && strings.HasSuffix(rest, `\`) {
-			next, err := continuation(lines, i+1, to)
-			if err != nil {
-				a.Err = err
-				break
-			}
-			rest = rest[:len(rest)-1] + next
-			i++
-		}
-		a.Value, a.Note = splitNote(rest)
+		a := Annotation{Key: h.Key, Line: i + 1, Err: h.Err}
+		a.Value, a.Note = splitNote(h.Rest)
 		out = append(out, a)
+		i = h.Last
 	}
 	return out
+}
+
+// readHeader reads the header that starts on line i of a block that ends at line to, with its continued lines joined.
+func readHeader(lines []string, i, to int) (Layout, bool) {
+	key, rest, ok := cutKey(trimLine(lines[i]))
+	if !ok {
+		return Layout{}, false
+	}
+	h := Layout{Key: key, First: i, Last: i}
+	for noteStart(rest) < 0 && strings.HasSuffix(rest, `\`) {
+		next, err := continuation(lines, h.Last+1, to)
+		if err != nil {
+			h.Err = err
+			break
+		}
+		rest = rest[:len(rest)-1] + next
+		h.Last++
+	}
+	h.Lead = lines[i][:len(lines[i])-len(strings.TrimLeft(lines[i], " \t"))+len(key)+1]
+	h.Rest = rest
+	return h, true
 }
 
 func trimLine(s string) string {

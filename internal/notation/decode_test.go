@@ -232,6 +232,27 @@ func TestSort(t *testing.T) {
 	}
 }
 
+// A list keeps the order sort= declares in version order, so 2.7.9a sorts below 2.7.11b, and no sort= keeps any order.
+func TestSortOutOfOrder(t *testing.T) {
+	tests := []struct {
+		sort    Sort
+		entries []string
+		want    int
+	}{
+		{SortDown, []string{"2.7.11b", "2.7.9a", "2.7.4"}, -1},
+		{SortDown, []string{"2.7.9a", "2.7.11b"}, 1},
+		{SortUp, []string{"2.7.9a", "2.7.11b"}, -1},
+		{SortUp, []string{"1.0", "3.0", "2.0"}, 2},
+		{"", []string{"1.0", "3.0", "2.0"}, -1},
+		{SortDown, []string{"1.0"}, -1},
+	}
+	for _, tc := range tests {
+		if got := tc.sort.OutOfOrder(tc.entries); got != tc.want {
+			t.Errorf("Sort(%q).OutOfOrder(%v) = %d, want %d", tc.sort, tc.entries, got, tc.want)
+		}
+	}
+}
+
 // The problems of one file print under one headline, sorted by line, and an embedded file's leave out what is accepted.
 func TestInFile(t *testing.T) {
 	var f struct {

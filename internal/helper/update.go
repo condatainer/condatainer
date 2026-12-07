@@ -17,9 +17,6 @@ import (
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
-// helperIndexPath is where a collection publishes its helper listing, compressed only.
-const helperIndexPath = "index/helpers.json.gz"
-
 // ErrIndexEntry reports a helper index entry a build cannot use.
 var ErrIndexEntry = errors.New("helper: unusable index entry")
 
@@ -105,13 +102,13 @@ func readHelperIndex(ctx context.Context, cat catalog.Catalog, src *catalog.Sour
 		}
 		return scripts, nil
 	}
-	data, err := cat.ReadPath(ctx, src, helperIndexPath)
+	data, err := cat.ReadPath(ctx, src, catalog.HelperIndex)
 	if err != nil {
 		return nil, err
 	}
 	plain, err := gunzip(data)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %s: %w", src.Name, helperIndexPath, err)
+		return nil, fmt.Errorf("%s: %s: %w", src.Name, catalog.HelperIndex, err)
 	}
 	return decodeHelperIndex(plain)
 }

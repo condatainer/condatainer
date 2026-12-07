@@ -109,13 +109,13 @@ func (h *httpBackend) httpClient() *http.Client {
 
 // entries reads the generated index, which a source publishes compressed only.
 func (h *httpBackend) entries(ctx context.Context) (map[string]*recipe.Entry, []SkippedRecipe, error) {
-	gz, err := h.read(ctx, recipeIndex)
+	gz, err := h.read(ctx, RecipeIndex)
 	if err != nil {
 		return nil, nil, err
 	}
 	data, err := gunzip(gz)
 	if err != nil {
-		return nil, nil, fmt.Errorf("%s: %s: %w", h.src.Name, recipeIndex, err)
+		return nil, nil, fmt.Errorf("%s: %s: %w", h.src.Name, RecipeIndex, err)
 	}
 	var raw map[string]*recipe.Entry
 	if err := DecodeIndex(data, "recipes", &raw); err != nil {

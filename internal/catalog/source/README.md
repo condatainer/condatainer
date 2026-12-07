@@ -1,0 +1,47 @@
+# internal/catalog/source
+
+Checks the files of a source, writes its index and lays out its headers, for its author. The `source` commands call it.
+
+## Decisions
+
+- It is a subpackage of `catalog` because it needs the helper and run script readers, and those import `catalog`.
+  - `catalog` cannot import them without a cycle, so the code that reads every kind of file sits below it.
+- Nothing at runtime imports it. `create`, `run` and the helper commands never read a source this way.
+- The kind of a file comes from the path as it is typed: a `recipes` folder in it is build, and a file directly in a `helpers` folder is a helper. A source root, a folder that holds `recipes/` or `helpers/`, gives both.
+  - The folders above what was typed are never looked at. The current folder does not change the answer, and a source below a folder named `recipes` is not taken for a recipe.
+  - Any other path takes `--kind`, and is refused without it. A guess would read a script with the wrong reader and report problems that are not there.
+- A problem is a finding, so one run reports every file. A file that cannot be read stops the check.
+- The readers decide what is a problem. Lint adds only what a reader cannot see: a list against its `sort=`, and two recipes that build one module.
+- A warning a reader prints, such as a header after the block, goes to the console as it happens. It is not a finding and never changes the exit status.
+- A source's own policy is not here. A rule is lint's only when it is good for every source.
+
+## Index
+
+- The index is written from the same read as the check, so a file is read once and a reader warning prints once.
+- A source with an error gets no index. A warning does not stop it.
+- The entries are the `recipe.Entry` and `helper.RemoteScriptEntry` the clients decode, so the writer and the readers cannot disagree on a field.
+- Both indexes are always written, with an empty member when a source has no recipes or no helpers.
+- A file already holding the same document is not rewritten, so an unchanged source makes no commit.
+  - The `.gz` is compared by what it decompresses to, since a newer Go may compress the same text to other bytes.
+- The plain `.json` is for the source's git history. No client reads it.
+- Keys are sorted, an object is on several lines and a list on one, so one change to a list is one changed line.
+
+## Format
+
+- It changes layout only. The result is read again, and a key whose lines differ in order, words or note is a bug, so nothing is written.
+- The groups, the order of the options and the break are tables in `format.go`. They are a style, not what a reader accepts.
+- It cuts a header into words and the blanks between them, with the scanner's own quote and continuation rules.
+- It aligns a run of next-door lines of one key: the options start in one column. A wrapped header is in its run.
+  - Only the blanks after the name are set. The blanks between options stay as written.
+  - A key that another key separates is two runs, so `#DEP:` lines apart do not line up, and `#DEP:` and `#SLOT:` never do. A line is never moved to join runs, because a slot mounts where its line is.
+  - It is not a flag. A site that wants another style does not run `source format`.
+- A trailing `##` note follows its line after two blanks, and is not aligned. Aligned notes move with the longest line, and a long list pushes them off the screen.
+- A header with a list (`values=` or `choices=`) and a note puts the note on a line of its own after the list, which a continuation line allows. A note after a long list could not be seen.
+- A header is joined from its continued lines first, so a line wrapped by hand and one that was not give the same result.
+- A `#` comment above a header or a native directive moves with it, since a comment is about the line below it.
+  - A comment set off from the first header by a blank line is the file's, and stays at the top.
+  - A comment after the last header stays with the code, set off from the headers by one blank line.
+  - A comment that describes several headers stays with the one below it. The formatter cannot know how far it reaches.
+- A header that cannot be read, such as a continuation that does not continue, leaves the file as it is, with one warning that names the file. `source lint` says where and why.
+  - The warning does not change the exit status. Only `--check` finding a file to change does.
+- A file keeps its line endings and its mode. A run script has no layout, so `--kind run` is refused.

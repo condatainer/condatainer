@@ -93,7 +93,7 @@ func fakeSource(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	write(recipeIndex, string(gzipped(t, data)))
+	write(RecipeIndex, string(gzipped(t, data)))
 	return root
 }
 
@@ -502,7 +502,7 @@ func TestParseDescriptorIgnoresAnAddedKey(t *testing.T) {
 // The index stores no is_template, since a target with a token makes a template, and it carries the names #ENV: exports.
 func TestIndexDerivesTemplatesAndCarriesEnvNames(t *testing.T) {
 	root := fakeSource(t)
-	zr, err := gzip.NewReader(bytes.NewReader(readFile(t, filepath.Join(root, filepath.FromSlash(recipeIndex)))))
+	zr, err := gzip.NewReader(bytes.NewReader(readFile(t, filepath.Join(root, filepath.FromSlash(RecipeIndex)))))
 	if err != nil {
 		t.Fatal(err)
 	}

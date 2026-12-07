@@ -54,6 +54,18 @@ const (
 	SortDown Sort = "down"
 )
 
+// OutOfOrder returns the index of the first entry that breaks the order s declares, in version order, or -1 when the list keeps it.
+//   - A list that declares no order keeps every order.
+func (s Sort) OutOfOrder(entries []string) int {
+	for i := 1; i < len(entries); i++ {
+		c := utils.CompareVersions(entries[i-1], entries[i])
+		if (s == SortUp && c > 0) || (s == SortDown && c < 0) {
+			return i
+		}
+	}
+	return -1
+}
+
 func (s *Sort) UnmarshalText(b []byte) error {
 	switch v := Sort(b); v {
 	case SortUp, SortDown:

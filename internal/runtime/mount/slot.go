@@ -43,6 +43,8 @@ type Decl struct {
 	Optional bool
 	// Desc is desc=, what the slot is for.
 	Desc string
+	// Sort is sort=, the order choices= keeps, which lint checks.
+	Sort notation.Sort
 	// Line is the 1-based line of the header.
 	Line int
 }
@@ -168,6 +170,7 @@ func Run(lines []RunLine) ([]Decl, error) {
 
 func (l RunLine) decl() (Decl, error) {
 	d, err := newDecl(l.Name, l.Default, l.Choices, l.Env, l.Bin, string(l.Min), string(l.Max), l.Type, l.Desc, l.Line)
+	d.Sort = l.Sort
 	if err != nil || l.Group == "" {
 		return d, err
 	}
@@ -209,7 +212,7 @@ func (l HelperLine) decl() (Decl, error) {
 	if i := slices.IndexFunc(d.Listed(), module.IsPathDep); i >= 0 {
 		return Decl{}, invalid(l.Line, "a helper names overlays, and %s is a file", d.Listed()[i])
 	}
-	d.Optional = l.Optional
+	d.Optional, d.Sort = l.Optional, l.Sort
 	return d, nil
 }
 

@@ -6,8 +6,8 @@ import (
 )
 
 // Expand resolves a template recipe to one concrete variant.
-//   - Every placeholder must have a value: a missing one is an error, since a token left standing would run with {gencode_version} in a URL.
-//   - Text keeps its {placeholder} tokens, because it is what the artifact embeds and a rebuild starts from.
+//   - Every placeholder must have a value: a missing one is an error, since a token left standing would run with {{gencode_version}} in a URL.
+//   - Text keeps its {{placeholder}} tokens, because it is what the artifact embeds and a rebuild starts from.
 //   - Rendered carries the substituted copy the build runs.
 //   - The variant is recorded as its selected values in PH.
 func Expand(r *Recipe, vars map[string]string) (*Recipe, error) {
@@ -63,14 +63,14 @@ func Expand(r *Recipe, vars map[string]string) (*Recipe, error) {
 	return &out, nil
 }
 
-// ReplaceVars substitutes {name} for each var. Only declared names are touched,
-// so a shell ${VAR} in the body is left alone.
+// ReplaceVars substitutes {{name}} for each var. Only a name written in double braces is touched,
+// so a shell ${VAR} or a single brace in the body is left alone.
 func ReplaceVars(s string, vars map[string]string) string {
 	if s == "" || len(vars) == 0 {
 		return s
 	}
 	for name, value := range vars {
-		s = strings.ReplaceAll(s, "{"+name+"}", value)
+		s = strings.ReplaceAll(s, "{{"+name+"}}", value)
 	}
 	return s
 }

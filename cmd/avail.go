@@ -66,7 +66,7 @@ type PackageInfo struct {
 	Source         string              // the handle of the source it came from
 	IsTemplate     bool                // true if the recipe has #PH: placeholders
 	Description    string              // description string
-	TargetTemplate string              // raw #TARGET: pattern (e.g. "grch38/star/{star_version}/gencode{gencode_version}-{read_length}")
+	TargetTemplate string              // raw #TARGET: pattern (e.g. "grch38/star/{{star_version}}/gencode{{gencode_version}}-{{read_length}}")
 	PH             map[string][]string // placeholder values (all values for templates; single-element for expanded)
 	PHNames        []string            // placeholders in target order
 	NeedsArch      string              // the architectures it builds on, when this machine is not one
@@ -329,10 +329,10 @@ func availDoc(listed []PackageInfo, aliasOf func(string) string, skipped []catal
 	return doc
 }
 
-// interpolate substitutes {key} tokens, used to render a variant's description.
+// interpolate substitutes {{key}} tokens, used to render a variant's description.
 func interpolate(text string, vars map[string]string) string {
 	for k, v := range vars {
-		text = strings.ReplaceAll(text, "{"+k+"}", v)
+		text = strings.ReplaceAll(text, "{{"+k+"}}", v)
 	}
 	return text
 }

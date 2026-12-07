@@ -39,7 +39,7 @@ func TestParseDep(t *testing.T) {
 		// A data dep: the last component is the version, so the name keeps two.
 		{"grch38/genome/gencode", Dep{Name: "grch38/genome", Version: "gencode"}},
 		// A template dep is unsubstituted until the parent expands.
-		{"grch38/gtf-gencode/{gencode_version}", Dep{Name: "grch38/gtf-gencode", Version: "{gencode_version}"}},
+		{"grch38/gtf-gencode/{{gencode_version}}", Dep{Name: "grch38/gtf-gencode", Version: "{{gencode_version}}"}},
 	}
 	for _, tt := range tests {
 		got, err := ParseDep(tt.raw)

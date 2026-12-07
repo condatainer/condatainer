@@ -44,7 +44,7 @@ var ErrNoInputForArch = errors.New("no #INPUT: for this architecture")
 // readInput checks one #INPUT: line.
 //   - The name becomes an environment variable, so it holds only what one can.
 //   - arch= is required. A line has exactly one of url=, a download, and prompt=, a question put to the user.
-//   - url= is an http or https link with a host, which the build can fetch. Its {name} tokens are filled before the fetch, so they parse as text here.
+//   - url= is an http or https link with a host, which the build can fetch. Its {{name}} tokens are filled before the fetch, so they parse as text here.
 func readInput(line inputLine) (Input, error) {
 	fail := func(format string, args ...any) (Input, error) {
 		return Input{}, notation.ErrorAt("#INPUT", line.Line, format, args...)

@@ -11,7 +11,7 @@ import (
 
 // #PH: keeps its values in the order written, expands a range as written, and records default= and sort=, whose order it does not check.
 func TestParseReadsAnAxis(t *testing.T) {
-	r, err := Parse("recipes/tool-template", strings.NewReader("#!/bin/bash\n#PH: v values=2.1,10.0,3-1,* default=10.0 sort=down\n#TARGET: tool/{v}\n"))
+	r, err := Parse("recipes/tool-template", strings.NewReader("#!/bin/bash\n#PH: v values=2.1,10.0,3-1,* default=10.0 sort=down\n#TARGET: tool/{{v}}\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +42,7 @@ func TestParseRefusesABadAxis(t *testing.T) {
 		"#PH: v values=1 colour=red\n":       "colour",
 		"#PH: v values=1 sort=newest\n":      "the values are up and down",
 	} {
-		_, err := Parse("recipes/tool-template", strings.NewReader("#!/bin/bash\n"+text+"#TARGET: tool/{v}\n"))
+		_, err := Parse("recipes/tool-template", strings.NewReader("#!/bin/bash\n"+text+"#TARGET: tool/{{v}}\n"))
 		if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: err = %v, want ErrInvalid containing %q", text, err, want)
 		}
@@ -51,9 +51,9 @@ func TestParseRefusesABadAxis(t *testing.T) {
 
 // perArchTemplate offers 10.1.0 on amd64 only, and 12.0.1 on both machines.
 const perArchTemplate = `#!/bin/bash
-#TARGET: tool/{version}
-#INPUT: pkg arch=amd64 url=https://example.org/tool-{version}-x86_64.tar.gz
-#INPUT: pkg arch=arm64 url=https://example.org/tool-{version}-aarch64.tar.gz
+#TARGET: tool/{{version}}
+#INPUT: pkg arch=amd64 url=https://example.org/tool-{{version}}-x86_64.tar.gz
+#INPUT: pkg arch=arm64 url=https://example.org/tool-{{version}}-aarch64.tar.gz
 #PH: version arch=amd64 values=12.0.1,10.1.0 default=10.1.0
 #PH: version arch=arm64 values=12.0.1
 `
@@ -78,7 +78,7 @@ func TestParseReadsAnAxisPerArch(t *testing.T) {
 
 // noarch is the content, and arch= on #PH: is which machines can build a version, so a noarch recipe takes a list per machine and stays noarch.
 func TestParseReadsAnAxisPerArchOnNoarch(t *testing.T) {
-	text := "#!/bin/bash\n#TARGET: tool/{v}\n#INPUT: jar arch=noarch url=https://example.org/tool-{v}.jar\n#PH: v arch=amd64 values=2,1\n#PH: v arch=arm64 values=1\n"
+	text := "#!/bin/bash\n#TARGET: tool/{{v}}\n#INPUT: jar arch=noarch url=https://example.org/tool-{{v}}.jar\n#PH: v arch=amd64 values=2,1\n#PH: v arch=arm64 values=1\n"
 	r, err := Parse("recipes/tool-template", strings.NewReader(text))
 	if err != nil {
 		t.Fatal(err)
@@ -100,7 +100,7 @@ func TestParseRefusesABadAxisPerArch(t *testing.T) {
 		both + "#PH: v arch=amd64 values=1\n":                                                      "has no line for arm64",
 		"#INPUT: jar arch=noarch url=https://example.org/tool.jar\n#PH: v arch=amd64 values=1\n":   "has no line for arm64",
 	} {
-		_, err := Parse("recipes/tool-template", strings.NewReader("#!/bin/bash\n"+text+"#TARGET: tool/{v}\n"))
+		_, err := Parse("recipes/tool-template", strings.NewReader("#!/bin/bash\n"+text+"#TARGET: tool/{{v}}\n"))
 		if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: err = %v, want ErrInvalid containing %q", text, err, want)
 		}
@@ -111,12 +111,12 @@ func TestParseRefusesABadAxisPerArch(t *testing.T) {
 func TestParseTakesItsArchFromPHWithoutSources(t *testing.T) {
 	for text, want := range map[string][]Arch{
 		"#PH: v values=1\n": nil,
-		"#PH: v arch=amd64 values=2,1\n#PH: v arch=arm64 values=1\n":           {ArchAMD64, ArchARM64},
-		"#PH: v arch=amd64 values=1\n":                                         {ArchAMD64},
-		"#TARGET: tool/{v}/{w}\n#PH: v arch=amd64 values=1\n#PH: w values=x\n": {ArchAMD64},
+		"#PH: v arch=amd64 values=2,1\n#PH: v arch=arm64 values=1\n":               {ArchAMD64, ArchARM64},
+		"#PH: v arch=amd64 values=1\n":                                             {ArchAMD64},
+		"#TARGET: tool/{{v}}/{{w}}\n#PH: v arch=amd64 values=1\n#PH: w values=x\n": {ArchAMD64},
 	} {
 		if !strings.Contains(text, "#TARGET:") {
-			text += "#TARGET: tool/{v}\n"
+			text += "#TARGET: tool/{{v}}\n"
 		}
 		r, err := Parse("recipes/tool-template", strings.NewReader("#!/bin/bash\n"+text))
 		if err != nil {

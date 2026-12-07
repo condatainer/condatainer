@@ -94,7 +94,7 @@ func TestVersions(t *testing.T) {
 		}
 	}
 	write("recipes/cellranger/10.0.0", "#DESC:newer\n")
-	write("recipes/ubuntu24/r.def", "#DESC:R {version}\n#TARGET:ubuntu24/r/{version}\n#PH: version values=4.5.3,4.6.1,4.4.0\n")
+	write("recipes/ubuntu24/r.def", "#DESC:R {{version}}\n#TARGET:ubuntu24/r/{{version}}\n#PH: version values=4.5.3,4.6.1,4.4.0\n")
 
 	cat, err := Open(t.Context(), []Spec{{Name: "local", Base: root}}, Cache{})
 	if err != nil {

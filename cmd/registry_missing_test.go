@@ -144,8 +144,8 @@ func TestListRecipesTakesEachArchitecturesVariants(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	recipe := "#!/bin/bash\n#TARGET: tool/{v}\n" +
-		"#INPUT: pkg arch=amd64 url=https://example.org/{v}-x86_64\n#INPUT: pkg arch=arm64 url=https://example.org/{v}-aarch64\n" +
+	recipe := "#!/bin/bash\n#TARGET: tool/{{v}}\n" +
+		"#INPUT: pkg arch=amd64 url=https://example.org/{{v}}-x86_64\n#INPUT: pkg arch=arm64 url=https://example.org/{{v}}-aarch64\n" +
 		"#PH: v arch=amd64 values=2,1\n#PH: v arch=arm64 values=3,2\n"
 	if err := os.WriteFile(p, []byte(testenv.Recipe(p, recipe)), 0o644); err != nil {
 		t.Fatal(err)

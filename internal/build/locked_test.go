@@ -106,12 +106,12 @@ func TestNewLockedObjectEmbedsTheRecipeVerbatim(t *testing.T) {
 // does. The placeholders come from the manifest, which is the only record of
 // which variant this is.
 func TestNewLockedObjectExpandsATemplateWithTheRecordedPlaceholders(t *testing.T) {
-	template := "#TYPE: data\n#PH: release values=49,50\n#TARGET: gencode/{release}\necho {release}\n"
+	template := "#TYPE: data\n#PH: release values=49,50\n#TARGET: gencode/{{release}}\necho {{release}}\n"
 	spec := lockedSpec(t, template)
 	spec.Manifest = lockedManifest("gencode/49")
 	spec.Manifest.Type = artifact.TypeData
 	spec.Manifest.Source.Placeholders = map[string]string{"release": "49"}
-	spec.Manifest.Source.TargetTemplate = "gencode/{release}"
+	spec.Manifest.Source.TargetTemplate = "gencode/{{release}}"
 	spec.Sources[meta.RecipeFileName] = []byte(template)
 
 	object, err := NewLockedObject(context.Background(), spec)
@@ -125,7 +125,7 @@ func TestNewLockedObjectExpandsATemplateWithTheRecordedPlaceholders(t *testing.T
 	if !strings.Contains(string(runnable), "echo 49") {
 		t.Errorf("runnable recipe was not expanded: %q", runnable)
 	}
-	if got := string(object.keySources()[meta.RecipeFileName]); !strings.Contains(got, "echo {release}") {
+	if got := string(object.keySources()[meta.RecipeFileName]); !strings.Contains(got, "echo {{release}}") {
 		t.Errorf("embedded recipe = %q, want the template with its tokens", got)
 	}
 	if object.Spec().Source.Placeholders["release"] != "49" {

@@ -76,7 +76,7 @@ func TestASkippedNameIsNotAnsweredByALaterSource(t *testing.T) {
 
 // A skipped template claims every name its #TARGET: fits, the bare family name, and nothing beside it.
 func TestASkippedTemplateClaimsItsNames(t *testing.T) {
-	s := SkippedRecipe{Key: "cytoscape-template", Target: "cytoscape/{version}"}
+	s := SkippedRecipe{Key: "cytoscape-template", Target: "cytoscape/{{version}}"}
 	for _, name := range []string{"cytoscape/3.10.2", "cytoscape/9", "cytoscape", "cytoscape=3.10.2"} {
 		if !s.Claims(name) {
 			t.Errorf("Claims(%q) = false", name)
@@ -87,7 +87,7 @@ func TestASkippedTemplateClaimsItsNames(t *testing.T) {
 			t.Errorf("Claims(%q) = true", name)
 		}
 	}
-	data := SkippedRecipe{Key: "grch38/star-gencode-template", Target: "grch38/star/{v}/gencode{g}-{r}"}
+	data := SkippedRecipe{Key: "grch38/star-gencode-template", Target: "grch38/star/{{v}}/gencode{{g}}-{{r}}"}
 	if !data.Claims("grch38/star/2.7.11b/gencode47-101") || !data.Claims("grch38/star") || data.Claims("grch38/genome/gencode") {
 		t.Error("a data template claims the wrong names")
 	}
@@ -102,7 +102,7 @@ func TestASkippedTemplateClaimsItsNames(t *testing.T) {
 // A bare name, a version and a version outside the menu all stop at the skipped recipe.
 func TestASkippedTemplateStopsSolvingItsNames(t *testing.T) {
 	cat := openSources(t,
-		dirSource(t, map[string]string{"cytoscape-template": "#TARGET: cytoscape/{version}\n#PH: version:3.10.2\n" + badDep}),
+		dirSource(t, map[string]string{"cytoscape-template": "#TARGET: cytoscape/{{version}}\n#PH: version:3.10.2\n" + badDep}),
 		dirSource(t, map[string]string{"cytoscape/3.10.3": "#DESC: theirs\n"}),
 	)
 	for _, name := range []string{"cytoscape", "cytoscape/3.10.3", "cytoscape/9.9"} {
@@ -115,7 +115,7 @@ func TestASkippedTemplateStopsSolvingItsNames(t *testing.T) {
 
 // No source offers the name, so without the claim it would fall to conda.
 func TestASkippedNameDoesNotFallToConda(t *testing.T) {
-	cat := openSources(t, dirSource(t, map[string]string{"cytoscape-template": "#TARGET: cytoscape/{version}\n" + badDep}))
+	cat := openSources(t, dirSource(t, map[string]string{"cytoscape-template": "#TARGET: cytoscape/{{version}}\n" + badDep}))
 	if _, found, err := cat.SolveName(t.Context(), nil, "", "cytoscape"); found || !errors.Is(err, ErrSkippedRecipe) {
 		t.Errorf("SolveName = %v, %v; want ErrSkippedRecipe, not a miss the conda fallback takes", found, err)
 	}
@@ -126,7 +126,7 @@ func TestASkippedNameDoesNotFallToConda(t *testing.T) {
 
 // An installed overlay runs without its recipe, so a skipped recipe does not stop it.
 func TestAnInstalledOverlayResolvesPastASkippedRecipe(t *testing.T) {
-	cat := openSources(t, dirSource(t, map[string]string{"cytoscape-template": "#TARGET: cytoscape/{version}\n" + badDep}))
+	cat := openSources(t, dirSource(t, map[string]string{"cytoscape-template": "#TARGET: cytoscape/{{version}}\n" + badDep}))
 	have := module.Have(func(name string) []string {
 		if name == "cytoscape" {
 			return []string{"3.10.2"}

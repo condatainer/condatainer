@@ -11,7 +11,7 @@ import (
 )
 
 func TestScriptSchemesHaveCanonicalPreimages(t *testing.T) {
-	recipe := []byte("#TARGET:data/{v}\n#PH: v values=1,2\n#ENV: B value={prefix}/b\n#ENV: A value={v}\necho {v}\n")
+	recipe := []byte("#TARGET:data/{{v}}\n#PH: v values=1,2\n#ENV: B value={prefix}/b\n#ENV: A value={{v}}\necho {{v}}\n")
 	starID, starEq := idKey("star-id"), eqKey("star-eq")
 	samID, samEq := idKey("sam-id"), eqKey("sam-eq")
 	genomeID, genomeEq := idKey("genome-id"), eqKey("genome-eq")

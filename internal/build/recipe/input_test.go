@@ -74,9 +74,9 @@ func TestRecipeArchIsDerivedFromItsSources(t *testing.T) {
 
 func TestExpandSubstitutesInputURLs(t *testing.T) {
 	rec := parse(t, "recipes/grch38/gtf-gencode", strings.Join([]string{
-		"#TARGET:grch38/gtf-gencode/{gencode_version}",
+		"#TARGET:grch38/gtf-gencode/{{gencode_version}}",
 		"#PH: gencode_version values=49,48",
-		"#INPUT: gtf arch=noarch url=https://example.invalid/release_{gencode_version}/v{gencode_version}.gtf.gz",
+		"#INPUT: gtf arch=noarch url=https://example.invalid/release_{{gencode_version}}/v{{gencode_version}}.gtf.gz",
 		"echo build",
 	}, "\n"))
 
@@ -92,7 +92,7 @@ func TestExpandSubstitutesInputURLs(t *testing.T) {
 		t.Errorf("name = %q, want it unchanged by expansion", out.Inputs[0].Name)
 	}
 	// The template itself must keep its tokens: it is what the artifact embeds.
-	if got := rec.Inputs[0].URL; !strings.Contains(got, "{gencode_version}") {
+	if got := rec.Inputs[0].URL; !strings.Contains(got, "{{gencode_version}}") {
 		t.Errorf("template URL = %q, want its tokens intact", got)
 	}
 }
@@ -127,9 +127,9 @@ func TestPromptsListTheAsksInOrder(t *testing.T) {
 
 func TestExpandSubstitutesTheAskPrompt(t *testing.T) {
 	rec := parse(t, "recipes/grch38/x", strings.Join([]string{
-		"#TARGET:grch38/x/{v}",
+		"#TARGET:grch38/x/{{v}}",
 		"#PH: v values=1,2",
-		"#INPUT: crx arch=noarch prompt='paste the link for release {v}'",
+		"#INPUT: crx arch=noarch prompt='paste the link for release {{v}}'",
 		"echo build",
 	}, "\n"))
 	out, err := Expand(rec, map[string]string{"v": "2"})

@@ -30,7 +30,7 @@ func TestExternalTarget(t *testing.T) {
 		// The same normalization every other name goes through, so a script and a recipe cannot disagree about what they named.
 		{name: "TargetIsNormalized", content: "#!/bin/bash\n#TARGET: /star/2.7.11b/index/\n", want: "star/2.7.11b/index"},
 		// An external build has no #PH: values, so a pattern could never be filled in.
-		{name: "RejectsAPlaceholder", content: "#!/bin/bash\n#TARGET: star/{v}/index\n#PH: v values=1\n", wantErr: true},
+		{name: "RejectsAPlaceholder", content: "#!/bin/bash\n#TARGET: star/{{v}}/index\n#PH: v values=1\n", wantErr: true},
 		// An empty component would make key.Role's component match silently fail, downgrading a real dependency to build history.
 		{name: "RejectsAnEmptyComponent", content: "#!/bin/bash\n#TARGET: star//index\n", wantErr: true},
 	}

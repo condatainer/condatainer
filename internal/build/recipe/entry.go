@@ -138,7 +138,7 @@ func (e *Entry) Derive(name string) {
 	e.IsTemplate = isTemplateTarget(e.TargetTemplate)
 }
 
-// isTemplateTarget reports whether a #TARGET: makes a template: it has a {token}. A target with none, as orad/2.7.0, names one module.
+// isTemplateTarget reports whether a #TARGET: makes a template: it has a {{token}}. A target with none, as orad/2.7.0, names one module.
 func isTemplateTarget(target string) bool {
 	return placeholderToken.MatchString(target)
 }

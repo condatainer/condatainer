@@ -37,7 +37,7 @@ func TestCheckNameRefuses(t *testing.T) {
 		"tool/1.0,2.0":          `','`,
 		"tool/1.0*":             `'*'`,
 		"tool/1.0@abc":          `'@'`,
-		"tool/{version}":        `'{'`,
+		"tool/{{version}}":      `'{'`,
 		"tool/1!2.0":            `'!'`,
 		"grch38/genome/gencodé": "non-ASCII",
 		"über/1.0":              "non-ASCII",
@@ -50,9 +50,9 @@ func TestCheckNameRefuses(t *testing.T) {
 	}
 }
 
-// A build recipe's names hold {name} tokens, filled before the name is used.
+// A build recipe's names hold {{name}} tokens, filled before the name is used.
 func TestCheckNameTakesTokens(t *testing.T) {
-	for _, name := range []string{"star/{star_version}", "star/{Version}", "grch38/star/{star_version}/gencode{gencode_version}-{read_length}"} {
+	for _, name := range []string{"star/{{star_version}}", "star/{{Version}}", "grch38/star/{{star_version}}/gencode{{gencode_version}}-{{read_length}}"} {
 		if err := CheckName(name, true); err != nil {
 			t.Errorf("CheckName(%q, tokens): %v", name, err)
 		}
@@ -76,7 +76,7 @@ func TestVersionIsOnePart(t *testing.T) {
 	if err := v.UnmarshalText([]byte("1.10")); err != nil || v != "1.10" {
 		t.Errorf("Version = %q, %v", v, err)
 	}
-	for _, text := range []string{"", "1/2", "1.10>", "{v}"} {
+	for _, text := range []string{"", "1/2", "1.10>", "{{v}}"} {
 		if err := v.UnmarshalText([]byte(text)); !errors.Is(err, ErrInvalidName) {
 			t.Errorf("Version(%q) = %v, want ErrInvalidName", text, err)
 		}

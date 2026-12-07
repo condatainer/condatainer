@@ -23,10 +23,10 @@ tar -xzf "$CNT_BUILD_INPUT_rpvg" -C "$CNT_BUILD_PREFIX/bin"
 
 ```bash title="Template (Multi-Version)" tabs="app"
 #!/bin/bash
-#DESC: Pangenome graph read alignment and inference tool {version}
-#TARGET: rpvg/{version}
+#DESC: Pangenome graph read alignment and inference tool {{version}}
+#TARGET: rpvg/{{version}}
 #PH: version values=1.0,0.9
-#INPUT: rpvg arch=amd64 url=https://github.com/jonassibbesen/rpvg/releases/download/v{version}/rpvg-v{version}_linux.tar.gz
+#INPUT: rpvg arch=amd64 url=https://github.com/jonassibbesen/rpvg/releases/download/v{{version}}/rpvg-v{{version}}_linux.tar.gz
 
 mkdir -p "$CNT_BUILD_PREFIX/bin"
 tar -xzf "$CNT_BUILD_INPUT_rpvg" -C "$CNT_BUILD_PREFIX/bin"
@@ -120,12 +120,12 @@ From: ubuntu:24.04
 ```
 
 ```bash title="Template" tabs="os"
-#DESC: R {version} on Ubuntu 24.04
-#TARGET: ubuntu24/r/{version}
+#DESC: R {{version}} on Ubuntu 24.04
+#TARGET: ubuntu24/r/{{version}}
 #PH: version values=4.5.1,4.4.3
 
 Bootstrap: docker
-From: posit/r-base:{version}-noble
+From: posit/r-base:{{version}}-noble
 
 %runscript
     exec /usr/bin/R "$@"
@@ -235,7 +235,7 @@ Prefix the name with the tool name when the data is specific to that tool.
 
 ### `#PH:`
 
-`#PH:` declares a placeholder of a template: a name and the values it takes. Every `{name}` in the recipe is replaced by the chosen value before the script runs.
+`#PH:` declares a placeholder of a template: a name and the values it takes. Every `{{name}}` in the recipe is replaced by the chosen value before the script runs.
 
 ```bash
 #PH: version values=1.0,0.9 default=1.0
@@ -251,15 +251,10 @@ Prefix the name with the tool name when the data is specific to that tool.
 | `arch=` | `amd64` or `arm64`: the list is for that kind of CPU. Write one line for each CPU the recipe builds on. |
 
 - The word after `#PH:` is the name: letters, digits and underscores. `{prefix}` is the install location, so do not name a placeholder `prefix`.
-- Put every placeholder in `#TARGET:`, and declare each `{name}` you write in a header. See [Recipe Path and `#TARGET:`](custom_source.mdx#recipe-path-and-target).
-
-:::caution[Placeholders replace every occurrence]
-`{name}` is replaced as plain text everywhere in the file: in headers, comments and the script body. It does not know about the shell.
-
-- Give the placeholder a name no shell `${...}` in the script uses, such as `release`. A `${version}` would become `$1.0`.
-- `$name` without braces is not touched.
-- Only declared names are replaced. Other braces, such as `${HOME}` or `{a,b}`, stay as written.
-:::
+- Put every placeholder in `#TARGET:`, and declare each `{{name}}` you write in a header. See [Recipe Path and `#TARGET:`](custom_source.mdx#recipe-path-and-target).
+- Write a placeholder with two braces, `{{name}}`.
+- It is replaced as plain text everywhere in the file: in headers, comments and the script body.
+- Shell text stays as written, such as `${HOME}`, `${version}` and `{a,b}`.
 
 ### `#DEP:`
 

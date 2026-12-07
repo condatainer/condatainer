@@ -215,7 +215,7 @@ type Source struct {
 	// build, the Conda exports for a Conda one.
 	Files []string `json:"files,omitempty"`
 	// Placeholders are the selected #PH: values. This is their only stored copy:
-	// the embedded recipe keeps its {placeholder} tokens, so without these
+	// the embedded recipe keeps its {{placeholder}} tokens, so without these
 	// nothing says which variant of a template this is.
 	Placeholders map[string]string `json:"placeholders,omitempty"`
 	// TargetTemplate is the #TARGET: the name was rendered from, empty for a

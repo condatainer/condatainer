@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-const starTarget = "grch38/star/{star_version}/gencode{gencode_version}-{read_length}"
+const starTarget = "grch38/star/{{star_version}}/gencode{{gencode_version}}-{{read_length}}"
 
 var starPH = map[string][]string{
 	"star_version":    {"2.7.11b", "2.7.11a", "2.7.9a"},
@@ -87,7 +87,7 @@ func TestTemplateMatch(t *testing.T) {
 		t.Error("open-ended value matched across a /")
 	}
 	// An axis with an empty list, as on a machine it offers nothing for, matches nothing.
-	if _, ok := NewTemplate("tool/{v}").Match("tool/1.0", map[string][]string{"v": {}}); ok {
+	if _, ok := NewTemplate("tool/{{v}}").Match("tool/1.0", map[string][]string{"v": {}}); ok {
 		t.Error("an empty list matched")
 	}
 }
@@ -138,19 +138,19 @@ func TestValidateTemplate(t *testing.T) {
 		{name: "no placeholders at all", target: "", ph: nil},
 		{
 			name:   "declared but not in target",
-			target: "grch38/star/{star_version}",
+			target: "grch38/star/{{star_version}}",
 			ph:     map[string][]string{"star_version": {"2.7.11b"}, "unused": {"1"}},
 			want:   "#PH: unused is declared",
 		},
 		{
 			name:   "in target but not declared",
-			target: "grch38/star/{star_version}/{missing}",
+			target: "grch38/star/{{star_version}}/{{missing}}",
 			ph:     map[string][]string{"star_version": {"2.7.11b"}},
 			want:   "there is no #PH: missing",
 		},
 		{
 			name:   "token with no PH at all",
-			target: "foo/{version}",
+			target: "foo/{{version}}",
 			ph:     nil,
 			want:   "there is no #PH: version",
 		},
@@ -162,13 +162,13 @@ func TestValidateTemplate(t *testing.T) {
 		},
 		{
 			name:   "adjacent open-ended",
-			target: "x/{a}{b}",
+			target: "x/{{a}}{{b}}",
 			ph:     map[string][]string{"a": {"*"}, "b": {"*"}},
 			want:   "adjacent and both are open-ended",
 		},
 		{
 			name:   "adjacent but closed is fine",
-			target: "x/{a}{b}",
+			target: "x/{{a}}{{b}}",
 			ph:     map[string][]string{"a": {"1"}, "b": {"2"}},
 		},
 	}

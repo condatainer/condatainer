@@ -54,7 +54,7 @@ type SourceSpec struct {
 	Conda      *CondaSource
 
 	// Placeholders are the selected #PH: values. The embedded recipe keeps its
-	// {placeholder} tokens, so this is the only record of which variant of a
+	// {{placeholder}} tokens, so this is the only record of which variant of a
 	// template was built.
 	Placeholders map[string]string
 	// TargetTemplate is the #TARGET: the name was rendered from; empty when the

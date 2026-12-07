@@ -13,7 +13,7 @@ import (
 // readExternal reads an external build script or definition through the recipe reader, so it answers to a recipe's rules.
 //   - It returns the name the file declares with #TARGET:, normalized, or "" when it declares none.
 //   - The name sets the payload's /cnt/<name> prefix, and key.Role reads it to decide which dependencies count toward equivalence.
-//   - A {placeholder} is refused, since an external build has no #PH: values to fill it.
+//   - A {{placeholder}} is refused, since an external build has no #PH: values to fill it.
 func readExternal(path string) (*recipe.Recipe, string, error) {
 	text, err := os.ReadFile(path)
 	if err != nil {
@@ -24,7 +24,7 @@ func readExternal(path string) (*recipe.Recipe, string, error) {
 		return nil, "", err
 	}
 	if rec.IsTemplate {
-		return nil, "", fmt.Errorf("%s: #TARGET: %s: an external build takes a plain name, not a {placeholder}", path, rec.TargetTemplate)
+		return nil, "", fmt.Errorf("%s: #TARGET: %s: an external build takes a plain name, not a {{placeholder}}", path, rec.TargetTemplate)
 	}
 	// Trimmed and checked for empty components, because key.Role splits the name
 	// on "/". An empty component would quietly stop a dependency matching and

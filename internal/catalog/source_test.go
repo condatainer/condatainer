@@ -25,15 +25,15 @@ import (
 
 const starRecipe = `#!/usr/bin/env bash
 # Build a STAR index. This comment must not end the header block.
-#DESC:STAR {star_version} index for GENCODE {gencode_version}
+#DESC:STAR {{star_version}} index for GENCODE {{gencode_version}}
 #URL:https://github.com/alexdobin/STAR
 
-#TARGET:grch38/star/{star_version}/gencode{gencode_version}-{read_length}
+#TARGET:grch38/star/{{star_version}}/gencode{{gencode_version}}-{{read_length}}
 #PH: star_version values=2.7.11b,2.7.11a,2.7.9a
 #PH: gencode_version values=47-49
 #PH: read_length values=101,151,*
 
-#DEP:star/{star_version}
+#DEP:star/{{star_version}}
 #DEP:samtools/1 min=1.10
 #ENV: STAR_INDEX value={prefix}/index desc='pass to --genomeDir'
 
@@ -50,9 +50,9 @@ STAR --runThreadN "$NCPU" --genomeDir "$CNT_BUILD_PREFIX/index"
 
 // perArchTemplate offers 10.1.0 on amd64 only, and 12.0.1 on both machines.
 const perArchTemplate = `#!/bin/bash
-#TARGET: tool/{version}
-#INPUT: pkg arch=amd64 url=https://example.org/tool-{version}-x86_64.tar.gz
-#INPUT: pkg arch=arm64 url=https://example.org/tool-{version}-aarch64.tar.gz
+#TARGET: tool/{{version}}
+#INPUT: pkg arch=amd64 url=https://example.org/tool-{{version}}-x86_64.tar.gz
+#INPUT: pkg arch=arm64 url=https://example.org/tool-{{version}}-aarch64.tar.gz
 #PH: version arch=amd64 values=12.0.1,10.1.0 default=10.1.0
 #PH: version arch=arm64 values=12.0.1
 `

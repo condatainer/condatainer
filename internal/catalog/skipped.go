@@ -43,7 +43,7 @@ func (s SkippedRecipe) Claims(name string) bool {
 	if name == s.Key {
 		return true
 	}
-	if strings.Contains(s.Target, "{") {
+	if strings.Contains(s.Target, "{{") {
 		t := recipe.NewTemplate(s.Target)
 		open := map[string][]string{}
 		for _, token := range t.Names() {

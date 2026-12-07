@@ -20,9 +20,9 @@ var ErrInvalid = errors.New("invalid recipe")
 // Recipe is an Entry plus everything only reading the file can tell.
 type Recipe struct {
 	Entry
-	Env     []EnvVar
-	Sources []Source // #SOURCE: declarations, in order
-	Tests   []string // #TEST: commands, in order, with their shell quoting as written
+	Env    []EnvVar
+	Inputs []Input  // #INPUT: declarations, in order
+	Tests  []string // #TEST: commands, in order, with their shell quoting as written
 	// Resources are #NCPU:, #MEM:, #TIME: and #GPU:, which the scheduler compares with the native directives.
 	Resources jobrequest.Resources
 	// License is #LICENSE: as written — an SPDX expression, kept verbatim and
@@ -98,8 +98,8 @@ func Parse(path string, r io.Reader) (*Recipe, error) {
 	// A check across lines is left out when a line it reads did not, so one mistake is not reported twice.
 	failed := failedKeys(problems)
 
-	if !failed["#SOURCE"] {
-		rec.Arch, err = deriveArch(rec.Sources)
+	if !failed["#INPUT"] {
+		rec.Arch, err = deriveArch(rec.Inputs)
 		problems = append(problems, err)
 		if err == nil && !failed["#PH"] {
 			problems = append(problems, rec.phArch())
@@ -134,17 +134,17 @@ func failedKeys(problems []error) map[string]bool {
 
 // buildHeader is every header a build recipe reads, one field for each key.
 type buildHeader struct {
-	Type         string       `key:"#TYPE"`
-	Desc         string       `key:"#DESC"`
-	URL          string       `key:"#URL"`
-	License      string       `key:"#LICENSE"`
-	Redistribute string       `key:"#REDISTRIBUTE"`
-	Target       string       `key:"#TARGET"`
-	Deps         []recipeDep  `key:"#DEP"`
-	Env          []envLine    `key:"#ENV"`
-	Sources      []sourceLine `key:"#SOURCE"`
-	PH           []phAxis     `key:"#PH"`
-	Tests        []testLine   `key:"#TEST"`
+	Type         string      `key:"#TYPE"`
+	Desc         string      `key:"#DESC"`
+	URL          string      `key:"#URL"`
+	License      string      `key:"#LICENSE"`
+	Redistribute string      `key:"#REDISTRIBUTE"`
+	Target       string      `key:"#TARGET"`
+	Deps         []recipeDep `key:"#DEP"`
+	Env          []envLine   `key:"#ENV"`
+	Inputs       []inputLine `key:"#INPUT"`
+	PH           []phAxis    `key:"#PH"`
+	Tests        []testLine  `key:"#TEST"`
 	jobrequest.Resources
 }
 
@@ -179,11 +179,11 @@ func (rec *Recipe) readHeader(h buildHeader) error {
 			rec.Env = append(rec.Env, env)
 		}
 	}
-	for _, line := range h.Sources {
-		src, err := readSource(line)
+	for _, line := range h.Inputs {
+		src, err := readInput(line)
 		errs = append(errs, err)
 		if err == nil {
-			rec.Sources = append(rec.Sources, src)
+			rec.Inputs = append(rec.Inputs, src)
 		}
 	}
 	for _, axis := range h.PH {

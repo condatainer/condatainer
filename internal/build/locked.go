@@ -47,7 +47,7 @@ type LockedSpec struct {
 	// Output is where the finished image lands. The caller owns it: nothing
 	// here installs, and a flat name is never claimed.
 	Output string
-	// Answers are the recipe's asked #SOURCE: answers, in declaration order. Supplied
+	// Answers are the recipe's asked #INPUT: answers, in declaration order. Supplied
 	// per invocation because they are never recorded.
 	Answers []string
 	// TmpRoot overrides where the build works. Empty uses the configured root

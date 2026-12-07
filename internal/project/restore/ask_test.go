@@ -19,7 +19,7 @@ import (
 // askingArtifact vendors an artifact whose recipe asks for one source.
 func askingArtifact(t *testing.T, root, name string, deps ...meta.Dependency) (meta.Manifest, string) {
 	t.Helper()
-	recipe := "#SOURCE: rel arch=amd64,arm64 prompt='paste the release link'\necho " + name + "\n"
+	recipe := "#INPUT: rel arch=amd64,arm64 prompt='paste the release link'\necho " + name + "\n"
 	manifest := newArtifact(t, name, recipe, deps...)
 	manifest.Source.RequiresInput = true
 	derived, err := key.Generate(manifest, key.Sources{meta.RecipeFileName: []byte(recipe)})

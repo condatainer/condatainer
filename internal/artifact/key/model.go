@@ -44,10 +44,10 @@ type PlaceholderValue struct {
 	Value string
 }
 
-// SourceValue is one #SOURCE: input: the name the recipe gave it and the digest
+// InputValue is one #INPUT: input: the name the recipe gave it and the digest
 // of the bytes that arrived. The URL never appears — the same file fetched from
 // a mirror, or through a per-user vendor link, is the same input.
-type SourceValue struct {
+type InputValue struct {
 	Name   string
 	Digest string
 }
@@ -66,7 +66,7 @@ func (d DependencyValue) text() string {
 }
 
 // Model is one canonical identity or equivalence model. Fields are written in this
-// order — type, env, recipe, from, src, ph, dep — and repeated keys sort within
+// order — type, env, recipe, from, input, ph, dep — and repeated keys sort within
 // their own group. No key preimage carries a name or a prefix: a key describes
 // what was built, and the name is what it was called.
 type Model struct {
@@ -79,10 +79,10 @@ type Model struct {
 	// empty when there is none. Identity models only: the reference as written
 	// is already inside the recipe, so this adds which bytes it meant that day.
 	From string
-	// Sources are the #SOURCE: inputs the build fetched, by name and digest.
+	// Inputs are the #INPUT: inputs the build fetched, by name and digest.
 	// Identity models only: a re-cut upstream file makes a different build, but
 	// not one that stops substituting for what a recipe asks for.
-	Sources      []SourceValue
+	Inputs       []InputValue
 	Placeholders []PlaceholderValue
 	Deps         []DependencyValue
 }
@@ -97,7 +97,7 @@ func Marshal(r Model) ([]byte, error) {
 
 	env := append([]EnvValue(nil), r.Env...)
 	sort.Slice(env, func(i, j int) bool { return env[i].Key < env[j].Key })
-	src := append([]SourceValue(nil), r.Sources...)
+	src := append([]InputValue(nil), r.Inputs...)
 	sort.Slice(src, func(i, j int) bool { return src[i].Name < src[j].Name })
 	ph := append([]PlaceholderValue(nil), r.Placeholders...)
 	sort.Slice(ph, func(i, j int) bool { return ph[i].Name < ph[j].Name })
@@ -116,7 +116,7 @@ func Marshal(r Model) ([]byte, error) {
 		fmt.Fprintf(&sb, "from=%s\n", r.From)
 	}
 	for _, s := range src {
-		fmt.Fprintf(&sb, "src=%s=%s\n", s.Name, s.Digest)
+		fmt.Fprintf(&sb, "input=%s=%s\n", s.Name, s.Digest)
 	}
 	for _, p := range ph {
 		fmt.Fprintf(&sb, "ph=%s=%s\n", p.Name, p.Value)
@@ -176,8 +176,8 @@ func validate(r Model) error {
 	if r.From != "" && r.Kind != KindIdentity {
 		return fmt.Errorf("%w: from belongs to identity only", ErrInvalid)
 	}
-	if len(r.Sources) > 0 && r.Kind != KindIdentity {
-		return fmt.Errorf("%w: src belongs to identity only", ErrInvalid)
+	if len(r.Inputs) > 0 && r.Kind != KindIdentity {
+		return fmt.Errorf("%w: input belongs to identity only", ErrInvalid)
 	}
 
 	seenEnv := make(map[string]bool, len(r.Env))
@@ -209,18 +209,18 @@ func validate(r Model) error {
 		}
 	}
 
-	seenSrc := make(map[string]bool, len(r.Sources))
-	for _, s := range r.Sources {
+	seenInput := make(map[string]bool, len(r.Inputs))
+	for _, s := range r.Inputs {
 		if !validToken(s.Name) || strings.Contains(s.Name, "=") {
-			return fmt.Errorf("%w: %q is not a usable source name", ErrInvalid, s.Name)
+			return fmt.Errorf("%w: %q is not a usable input name", ErrInvalid, s.Name)
 		}
 		if !ValidDigest(s.Digest) {
-			return fmt.Errorf("%w: source %s has digest %q, not a sha256 digest", ErrInvalid, s.Name, s.Digest)
+			return fmt.Errorf("%w: input %s has digest %q, not a sha256 digest", ErrInvalid, s.Name, s.Digest)
 		}
-		if seenSrc[s.Name] {
-			return fmt.Errorf("%w: source %s appears more than once", ErrInvalid, s.Name)
+		if seenInput[s.Name] {
+			return fmt.Errorf("%w: input %s appears more than once", ErrInvalid, s.Name)
 		}
-		seenSrc[s.Name] = true
+		seenInput[s.Name] = true
 	}
 
 	seenPH := make(map[string]bool, len(r.Placeholders))

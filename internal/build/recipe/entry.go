@@ -115,7 +115,7 @@ func (e *Entry) OfferedElsewhere(name, arch string) error {
 func (e *Entry) Noarch() bool { return slices.Contains(e.Arch, ArchNoarch) }
 
 // BuildableOn reports whether the recipe may be built on arch.
-//   - A recipe with no #SOURCE: builds anywhere, and so does a noarch one.
+//   - A recipe with no #INPUT: builds anywhere, and so does a noarch one.
 //   - A list names the architectures it builds on.
 func (e *Entry) BuildableOn(arch string) error {
 	if len(e.Arch) == 0 || e.Noarch() || slices.Contains(e.Arch, Arch(arch)) {

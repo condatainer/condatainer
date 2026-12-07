@@ -29,7 +29,7 @@ func (rec *Recipe) CheckBuildable() error {
 //   - They are checked when the file is read, so a recipe that breaks one is skipped by a directory source and never reaches a build.
 //   - #TARGET: and #PH: agree, and every {name} in a header is a #PH: axis.
 //   - The script never writes ${name} for an axis, which the fill would change.
-//   - A definition declares no #SOURCE: and no #TEST:. Apptainer builds it from its own bootstrap, so nothing would fetch or run them.
+//   - A definition declares no #INPUT: and no #TEST:. Apptainer builds it from its own bootstrap, so nothing would fetch or run them.
 //   - #TYPE: agrees with the type, and #REDISTRIBUTE: is yes or no. A typo read as silence would build or publish what the author did not mean.
 func (rec *Recipe) problems(isDef, axesRead bool) []error {
 	var out []error
@@ -45,8 +45,8 @@ func (rec *Recipe) problems(isDef, axesRead bool) []error {
 	}
 
 	if isDef {
-		if len(rec.Sources) > 0 {
-			add("#SOURCE", "a definition may not declare it; only a script recipe fetches sources")
+		if len(rec.Inputs) > 0 {
+			add("#INPUT", "a definition may not declare it; only a script recipe fetches sources")
 		}
 		if len(rec.Tests) > 0 {
 			add("#TEST", "a definition may not declare it; only a script recipe runs tests")

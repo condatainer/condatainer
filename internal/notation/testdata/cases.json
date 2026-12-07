@@ -72,10 +72,10 @@
   },
   {
    "name": "a single # is part of the value",
-   "text": "#SOURCE: crx url=https://example.org/a#v2\n",
+   "text": "#INPUT: crx url=https://example.org/a#v2\n",
    "annotations": [
     {
-     "key": "#SOURCE",
+     "key": "#INPUT",
      "value": "crx url=https://example.org/a#v2",
      "note": "",
      "line": 1

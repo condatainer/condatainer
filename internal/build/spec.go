@@ -35,7 +35,7 @@ type ImageSpec struct {
 	// intact, substituted when the image is loaded.
 	Prefix string
 	Env    []meta.EnvVar
-	// Noarch is set when every #SOURCE: line of the recipe is arch=noarch. Without it
+	// Noarch is set when every #INPUT: line of the recipe is arch=noarch. Without it
 	// the artifact runs only where it was built.
 	Noarch bool
 	// License is the recipe's #LICENSE:, verbatim. Redistribute is its
@@ -60,15 +60,15 @@ type SourceSpec struct {
 	// TargetTemplate is the #TARGET: the name was rendered from; empty when the
 	// recipe is not a template.
 	TargetTemplate string
-	// RequiresInput reports that the recipe declared asked #SOURCE: prompts. The
+	// RequiresInput reports that the recipe declared asked #INPUT: prompts. The
 	// answers are execution input and are never recorded — this
 	// says only that a rebuild needs a human.
 	RequiresInput bool
-	// Fetched are the #SOURCE: inputs this build downloaded, by name and digest,
+	// Inputs are the #INPUT: inputs this build downloaded, by name and digest,
 	// set once they have arrived. Empty before the fetch and for a recipe that
 	// declares none, which is why the identity of a source-declaring build
 	// cannot be predicted until then.
-	Fetched []meta.SourceFile
+	Inputs []meta.InputFile
 	// Collection is the URL of the recipe collection this build came from,
 	// recorded as manifest build.source. Empty for a Conda build, a local file,
 	// or a collection that declares none.
@@ -252,7 +252,7 @@ func (s Spec) Manifest() meta.Manifest {
 }
 
 // platform is where this artifact was built and where it may run. Only a recipe
-// whose #SOURCE: lines are all arch=noarch is portable. Nothing infers portability,
+// whose #INPUT: lines are all arch=noarch is portable. Nothing infers portability,
 // because getting it wrong does not crash, it silently returns wrong answers.
 func (s Spec) platform() meta.Platform {
 	if s.Image.Noarch {
@@ -269,7 +269,7 @@ func (s Spec) sourceBlock() meta.Source {
 		Placeholders:   s.Source.Placeholders,
 		TargetTemplate: s.Source.TargetTemplate,
 		RequiresInput:  s.Source.RequiresInput,
-		Fetched:        s.Source.Fetched,
+		Inputs:         s.Source.Inputs,
 	}
 }
 

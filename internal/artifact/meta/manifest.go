@@ -221,29 +221,29 @@ type Source struct {
 	// TargetTemplate is the #TARGET: the name was rendered from, empty for a
 	// recipe that is not a template.
 	TargetTemplate string `json:"target_template,omitempty"`
-	// RequiresInput reports that the recipe declared asked #SOURCE: prompts, so a
+	// RequiresInput reports that the recipe declared asked #INPUT: prompts, so a
 	// rebuild needs a human. The answers themselves are never
 	// recorded.
 	RequiresInput bool `json:"requires_input,omitempty"`
-	// Fetched are the #SOURCE: inputs this build downloaded, in name order.
-	// A recipe that fetches without declaring a source records none.
-	Fetched []SourceFile `json:"fetched,omitempty"`
+	// Inputs are the #INPUT: inputs this build downloaded, in name order.
+	// A recipe that fetches without declaring an input records none.
+	Inputs []InputFile `json:"inputs,omitempty"`
 }
 
-// SourceFile is one #SOURCE: input, by the name the recipe gave it and the
+// InputFile is one #INPUT: input, by the name the recipe gave it and the
 // SHA-256 of the bytes that arrived.
 //
 // No URL is stored. A literal one is already in the embedded recipe, and an
 // answered one is a per-user secret — a vendor download link carries an auth
 // token, and a manifest travels into every dependent's capsule and is published
 // with the artifact.
-type SourceFile struct {
+type InputFile struct {
 	Name   string `json:"name"`
 	SHA256 string `json:"sha256"`
 }
 
 // Digest renders sha256:<hex>, or empty when the record is incomplete.
-func (s SourceFile) Digest() string {
+func (s InputFile) Digest() string {
 	if s.SHA256 == "" {
 		return ""
 	}

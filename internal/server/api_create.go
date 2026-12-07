@@ -25,7 +25,7 @@ var createExecutable = os.Executable
 //   - The CLI handles build scripts, the conda fallback, dependencies and scheduler submission (exit code config.ExitCodeJobsSubmitted).
 //   - It returns a task ID at once. Progress streams from GET /api/tasks/{id}/stream.
 //   - Request: {"name":"cellranger/9.0.1","answers":["..."]}.
-//   - answers are piped to the CLI's stdin, one per asked #SOURCE: line. Without answers the CLI runs with --yes.
+//   - answers are piped to the CLI's stdin, one per asked #INPUT: line. Without answers the CLI runs with --yes.
 func (s *srv) handleCreate(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "POST required", http.StatusMethodNotAllowed)

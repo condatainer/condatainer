@@ -286,7 +286,7 @@ func TestResolveRefusesARecipeThatDoesNotBuildHere(t *testing.T) {
 	root := t.TempDir()
 	for rel, body := range map[string]string{
 		"app/1.0":  "#DESC:app\n#DEP:tool/1.0\n",
-		"tool/1.0": "#DESC:tool\n#SOURCE: bin arch=" + other + " url=https://example.invalid/bin\n",
+		"tool/1.0": "#DESC:tool\n#INPUT: bin arch=" + other + " url=https://example.invalid/bin\n",
 	} {
 		p := filepath.Join(root, "recipes", filepath.FromSlash(rel))
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {

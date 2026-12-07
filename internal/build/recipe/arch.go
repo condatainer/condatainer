@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// Arch is one architecture a #SOURCE: file is for.
+// Arch is one architecture a #INPUT: file is for.
 //   - amd64 and arm64 name an architecture the recipe may be built on.
 //   - noarch declares the file the same on every machine. Nothing can work that out by inspection, so portability must be declared.
 type Arch string
@@ -29,7 +29,7 @@ func joinArch(archs []Arch) string {
 	return strings.Join(names, " and ")
 }
 
-// Arches is the arch= list of a #SOURCE: line: amd64 and arm64, each at most once, or noarch alone.
+// Arches is the arch= list of a #INPUT: line: amd64 and arm64, each at most once, or noarch alone.
 type Arches []Arch
 
 func (a *Arches) UnmarshalText(text []byte) error {

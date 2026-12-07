@@ -48,7 +48,7 @@ func TestParseScriptMetadata_RequiresTTY(t *testing.T) {
 	}
 	defer os.Remove(tmp.Name())
 
-	content := "#SOURCE: crx arch=amd64,arm64 prompt='Paste the download link'\necho $CNT_BUILD_PREFIX\n"
+	content := "#INPUT: crx arch=amd64,arm64 prompt='Paste the download link'\necho $CNT_BUILD_PREFIX\n"
 	if _, err := tmp.WriteString(content); err != nil {
 		t.Fatalf("failed to write to temp file: %v", err)
 	}
@@ -155,7 +155,7 @@ func TestNewBuildObject_DoesNotParseInteractiveWhenInstalled(t *testing.T) {
 	// Point the catalog at a collection providing a recipe with an asked source,
 	// so parsing it would block on a prompt if it were attempted.
 	setTestSource(t, writeRecipe(t, "cellranger/8.0.1",
-		"#!/bin/bash\n#SOURCE: crx arch=amd64,arm64 prompt='Paste the download link'\n"))
+		"#!/bin/bash\n#INPUT: crx arch=amd64,arm64 prompt='Paste the download link'\n"))
 
 	// Create an overlay file in imagesDir to simulate already-installed overlay
 	nameVersion := "cellranger/8.0.1"
@@ -184,7 +184,7 @@ func TestNewBuildObject_ErrorsWhenBuildLockExists(t *testing.T) {
 	// Point the catalog at a collection providing a recipe with an asked source,
 	// so parsing it would block on a prompt if it were attempted.
 	setTestSource(t, writeRecipe(t, "cellranger/8.0.1",
-		"#!/bin/bash\n#SOURCE: crx arch=amd64,arm64 prompt='Paste the download link'\n"))
+		"#!/bin/bash\n#INPUT: crx arch=amd64,arm64 prompt='Paste the download link'\n"))
 
 	// Simulate a build in progress: claim and hold the lock next to the target
 	// image, as a running build does, so isBuildLockStale() treats it as active.
@@ -249,7 +249,7 @@ func TestExternalSourceRecordsThatItAsks(t *testing.T) {
 	dir := t.TempDir()
 	src := filepath.Join(dir, "build.sh")
 	if err := os.WriteFile(src, []byte(
-		"#!/usr/bin/env bash\n#TARGET: tool/1.0\n#SOURCE: rel arch=amd64,arm64 prompt='paste a link'\necho $CNT_BUILD_PREFIX\n"), 0o644); err != nil {
+		"#!/usr/bin/env bash\n#TARGET: tool/1.0\n#INPUT: rel arch=amd64,arm64 prompt='paste a link'\necho $CNT_BUILD_PREFIX\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 

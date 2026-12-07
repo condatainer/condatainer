@@ -108,12 +108,12 @@ func TestEquivalentNoteNamesTheInputsThatDiffer(t *testing.T) {
 		Identity: meta.KeyRef{Scheme: "identity-v1", SHA256: "41ab1c2d3e4f5a6b7c8d"},
 		Found:    meta.KeyRef{Scheme: "identity-v1", SHA256: "9f2b7e04a1c3d5e6f708"},
 		Diffs: []string{
-			"src:gtf: 9f2b7e04a1c3 -> 3c81d5e2b7a4",
+			"input:gtf: 9f2b7e04a1c3 -> 3c81d5e2b7a4",
 			"dep:samtools/1.23.1: 11aa22bb33cc -> 44dd55ee66ff",
 		},
 	}
 	got := equivalentNote(result)
-	for _, want := range []string{"equivalent, not 41ab1c2d3e4f;", "differs: src:gtf, dep:samtools/1.23.1"} {
+	for _, want := range []string{"equivalent, not 41ab1c2d3e4f;", "differs: input:gtf, dep:samtools/1.23.1"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("note = %q, want it to contain %q", got, want)
 		}

@@ -180,10 +180,10 @@ func modelDiff(want, got key.Model) []Diff {
 	}
 	// A re-cut upstream file moves identity and leaves equivalence alone, so
 	// this is the diff that says which input a substitute was built from.
-	for _, name := range union(sourceNames(want), sourceNames(got)) {
-		a, b := sourceDigest(want, name), sourceDigest(got, name)
+	for _, name := range union(inputNames(want), inputNames(got)) {
+		a, b := inputDigest(want, name), inputDigest(got, name)
 		if a != b {
-			out = append(out, Diff{Field: "src:" + name, Want: short(a), Got: short(b)})
+			out = append(out, Diff{Field: "input:" + name, Want: short(a), Got: short(b)})
 		}
 	}
 	for _, name := range union(placeholderNames(want), placeholderNames(got)) {
@@ -267,16 +267,16 @@ func short(digest string) string {
 	return trimmed
 }
 
-func sourceNames(r key.Model) []string {
-	out := make([]string, 0, len(r.Sources))
-	for _, s := range r.Sources {
+func inputNames(r key.Model) []string {
+	out := make([]string, 0, len(r.Inputs))
+	for _, s := range r.Inputs {
 		out = append(out, s.Name)
 	}
 	return out
 }
 
-func sourceDigest(r key.Model, name string) string {
-	for _, s := range r.Sources {
+func inputDigest(r key.Model, name string) string {
+	for _, s := range r.Inputs {
 		if s.Name == name {
 			return s.Digest
 		}

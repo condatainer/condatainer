@@ -52,8 +52,8 @@ func TestParseRefusesABadAxis(t *testing.T) {
 // perArchTemplate offers 10.1.0 on amd64 only, and 12.0.1 on both machines.
 const perArchTemplate = `#!/bin/bash
 #TARGET: tool/{version}
-#SOURCE: pkg arch=amd64 url=https://example.org/tool-{version}-x86_64.tar.gz
-#SOURCE: pkg arch=arm64 url=https://example.org/tool-{version}-aarch64.tar.gz
+#INPUT: pkg arch=amd64 url=https://example.org/tool-{version}-x86_64.tar.gz
+#INPUT: pkg arch=arm64 url=https://example.org/tool-{version}-aarch64.tar.gz
 #PH: version arch=amd64 values=12.0.1,10.1.0 default=10.1.0
 #PH: version arch=arm64 values=12.0.1
 `
@@ -78,7 +78,7 @@ func TestParseReadsAnAxisPerArch(t *testing.T) {
 
 // noarch is the content, and arch= on #PH: is which machines can build a version, so a noarch recipe takes a list per machine and stays noarch.
 func TestParseReadsAnAxisPerArchOnNoarch(t *testing.T) {
-	text := "#!/bin/bash\n#TARGET: tool/{v}\n#SOURCE: jar arch=noarch url=https://example.org/tool-{v}.jar\n#PH: v arch=amd64 values=2,1\n#PH: v arch=arm64 values=1\n"
+	text := "#!/bin/bash\n#TARGET: tool/{v}\n#INPUT: jar arch=noarch url=https://example.org/tool-{v}.jar\n#PH: v arch=amd64 values=2,1\n#PH: v arch=arm64 values=1\n"
 	r, err := Parse("recipes/tool-template", strings.NewReader(text))
 	if err != nil {
 		t.Fatal(err)
@@ -90,15 +90,15 @@ func TestParseReadsAnAxisPerArchOnNoarch(t *testing.T) {
 
 // An axis repeats only for other machines, and its arch= lines cover exactly the machines the recipe builds for.
 func TestParseRefusesABadAxisPerArch(t *testing.T) {
-	both := "#SOURCE: pkg arch=amd64,arm64 url=https://example.org/tool.tar.gz\n"
+	both := "#INPUT: pkg arch=amd64,arm64 url=https://example.org/tool.tar.gz\n"
 	for text, want := range map[string]string{
-		both + "#PH: v arch=noarch values=1\n":                                                      "written without arch=",
-		both + "#PH: v values=1\n#PH: v arch=amd64 values=2\n":                                      "stands alone",
-		both + "#PH: v arch=amd64,arm64 values=1\n#PH: v arch=amd64 values=2\n":                     "declared for amd64 on line 3 too",
-		"#SOURCE: pkg arch=amd64 url=https://example.org/tool.tar.gz\n#PH: v arch=arm64 values=1\n": "no #SOURCE: line builds for it",
-		"#PH: v arch=amd64,arm64 values=1\n#PH: w arch=amd64 values=1\n":                            "w has no line for arm64, which another #PH: line is written for",
-		both + "#PH: v arch=amd64 values=1\n":                                                       "has no line for arm64",
-		"#SOURCE: jar arch=noarch url=https://example.org/tool.jar\n#PH: v arch=amd64 values=1\n":   "has no line for arm64",
+		both + "#PH: v arch=noarch values=1\n":                                                     "written without arch=",
+		both + "#PH: v values=1\n#PH: v arch=amd64 values=2\n":                                     "stands alone",
+		both + "#PH: v arch=amd64,arm64 values=1\n#PH: v arch=amd64 values=2\n":                    "declared for amd64 on line 3 too",
+		"#INPUT: pkg arch=amd64 url=https://example.org/tool.tar.gz\n#PH: v arch=arm64 values=1\n": "no #INPUT: line builds for it",
+		"#PH: v arch=amd64,arm64 values=1\n#PH: w arch=amd64 values=1\n":                           "w has no line for arm64, which another #PH: line is written for",
+		both + "#PH: v arch=amd64 values=1\n":                                                      "has no line for arm64",
+		"#INPUT: jar arch=noarch url=https://example.org/tool.jar\n#PH: v arch=amd64 values=1\n":   "has no line for arm64",
 	} {
 		_, err := Parse("recipes/tool-template", strings.NewReader("#!/bin/bash\n"+text+"#TARGET: tool/{v}\n"))
 		if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), want) {
@@ -107,7 +107,7 @@ func TestParseRefusesABadAxisPerArch(t *testing.T) {
 	}
 }
 
-// Without #SOURCE: lines, the #PH: lines written with arch= decide where the recipe builds.
+// Without #INPUT: lines, the #PH: lines written with arch= decide where the recipe builds.
 func TestParseTakesItsArchFromPHWithoutSources(t *testing.T) {
 	for text, want := range map[string][]Arch{
 		"#PH: v values=1\n": nil,

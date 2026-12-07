@@ -2,18 +2,16 @@ package compare
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/artifact/key"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/image"
-	"github.com/condatainer/condatainer/internal/notation"
 )
 
 // Artifact is one side of a comparison: what an image says it is, and the keys
@@ -44,7 +42,7 @@ type Artifact struct {
 	// identity is the canonical identity model, nil for a Conda app, whose keys
 	// derive directly from exports.
 	identity *key.Model
-	// unusable is set when the image cannot be held to a key at all. An embedded recipe that does not parse is its problem lines.
+	// unusable is set when the image cannot be held to a key at all.
 	unusable string
 }
 
@@ -61,14 +59,25 @@ func (a Artifact) EquivRef() meta.KeyRef {
 }
 
 // Unusable reports why the image cannot be held to a key — no manifest, an
-// invalid one, none recorded, or keys that do not regenerate from its own
-// sources — or "" when it can.
+// invalid one, none recorded, keys that do not regenerate from its own sources,
+// or a runtime.json that disagrees with them — or "" when it can.
 func (a Artifact) Unusable() string { return a.unusable }
+
+// WithModel returns a holding the inputs its identity derives from, so that a difference names the input.
+//   - It changes no verdict. A nil model leaves a difference named by key.
+func (a Artifact) WithModel(model *key.Model) Artifact {
+	a.identity = model
+	return a
+}
 
 // runtimeAgrees reports why runtime.json disagrees with the regenerated identity model, or "".
 //   - This is free integrity: runtime.json was never part of the hashed preimage, so an edited one cannot agree with the regenerated model.
 //   - A Conda app has no env= lines and must therefore contribute no variables.
+//   - A snapshot is not checked: it records no variables to compare with.
 func (a Artifact) runtimeAgrees() string {
+	if a.Format == meta.BuildTypeSnapshot {
+		return ""
+	}
 	var recorded []meta.EnvVar
 	if a.identity != nil {
 		for _, e := range a.identity.Env {
@@ -79,27 +88,31 @@ func (a Artifact) runtimeAgrees() string {
 	for _, e := range a.runtimeEnv {
 		live = append(live, meta.EnvVar{Key: e.Key, Value: e.Value}) // notes are not recorded
 	}
-	if len(recorded) == 0 && len(live) == 0 {
+	if slices.Equal(live, recorded) {
 		return ""
 	}
-	if !reflect.DeepEqual(recorded, live) {
-		return fmt.Sprintf("%s: runtime.json contributes %v, its identity model says %v",
-			a.Name, keysOf(live), keysOf(recorded))
-	}
-	return ""
+	return "runtime.json env does not match the manifest: " + differingKey(live, recorded)
 }
 
-func keysOf(env []meta.EnvVar) []string {
-	out := make([]string, 0, len(env))
-	for _, e := range env {
-		out = append(out, e.Key)
+// differingKey names one variable that the two lists, known to differ, disagree on.
+func differingKey(live, recorded []meta.EnvVar) string {
+	for _, e := range recorded {
+		if !slices.Contains(live, e) {
+			return e.Key
+		}
 	}
-	return out
+	for _, e := range live {
+		if !slices.Contains(recorded, e) {
+			return e.Key
+		}
+	}
+	return recorded[0].Key // the same variables in another order
 }
 
 // Read builds an Artifact from an image, in one archive extraction.
 //   - Every file-backed hash is recomputed from the file manifest.keys names, not trusted.
 //   - A key that does not match its own file is what verification exists to catch.
+//   - An image whose runtime.json disagrees gets no keys, so no caller takes it for the recorded build.
 //   - It does not prove the payload matches the keys. That needs a signature policy.
 func Read(imagePath string) (Artifact, error) {
 	dir, err := os.MkdirTemp("", "cnt-compare-")
@@ -156,17 +169,17 @@ func fromDir(dir, imagePath string) (Artifact, error) {
 	derived, err := key.VerifyDir(dir, m)
 	if err != nil {
 		artifact.unusable = fmt.Sprintf("%s: %v", rt.Name, err)
-		var bad *notation.FileError
-		if errors.As(err, &bad) {
-			artifact.unusable = bad.Lines()
-		}
+		return artifact, nil
+	}
+	artifact.identity = derived.IdentityModel
+	if reason := artifact.runtimeAgrees(); reason != "" {
+		artifact.unusable = fmt.Sprintf("%s: %s", rt.Name, reason)
 		return artifact, nil
 	}
 	artifact.Identity = derived.Identity.Ref.Digest()
 	artifact.Equiv = derived.Equiv.Ref.Digest()
 	artifact.IdentityScheme = derived.Identity.Ref.Scheme
 	artifact.EquivScheme = derived.Equiv.Ref.Scheme
-	artifact.identity = derived.IdentityModel
 	return artifact, nil
 }
 

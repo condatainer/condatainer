@@ -4,10 +4,12 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/module"
@@ -241,6 +243,23 @@ func TestExternalSourceTakesItsNameFromTarget(t *testing.T) {
 	// The file keeps the -p name: the two namespaces are deliberately unrelated.
 	if want := filepath.Join(dir, "idx.sqf"); b.tgt.Path != want {
 		t.Errorf("target = %q, want %q", b.tgt.Path, want)
+	}
+}
+
+// The manifest records the #ENV: values the runtime document exports, which is where verification takes them from.
+func TestExternalSourceRecordsItsEnv(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "build.sh")
+	if err := os.WriteFile(src, []byte("#ENV: TOOL_HOME value={prefix}/share\necho $CNT_BUILD_PREFIX\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	b, err := FromExternalSource(t.Context(), filepath.Join(dir, "tool"), src, false, dir, false)
+	if err != nil {
+		t.Fatalf("FromExternalSource: %v", err)
+	}
+	want := []meta.EnvVar{{Key: "TOOL_HOME", Value: "{prefix}/share"}}
+	if got := b.Manifest().Source.Env; !slices.Equal(got, want) || !slices.Equal(got, b.Runtime().Env) {
+		t.Errorf("manifest env = %v, runtime env = %v", got, b.Runtime().Env)
 	}
 }
 

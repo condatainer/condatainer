@@ -72,6 +72,10 @@ What CondaTainer embeds in an image: what it says it is, what loading it does to
 - A snapshot's two keys are one value. It has no inputs to abstract away, so "same environment" and "can substitute" cannot come apart.
   - Its preimage is the packed payload, so verification takes the recorded keys as they stand.
 - Conda schemes hash the stored exports byte for byte and skip the canonical model.
+- Every key input is in the manifest or a stored source. Verification hashes the recipe and never reads its headers.
+  - So a client older than a recipe's notation still verifies what was built from it.
+  - `source.env` records the `#ENV:` values for that.
+- A new key input needs a new scheme. An older client would ignore a manifest field it does not know and derive another key.
 
 ### Script schemes
 
@@ -118,14 +122,16 @@ What CondaTainer embeds in an image: what it says it is, what loading it does to
 
 - `compare` is the one place that decides whether a candidate is the artifact that was asked for.
 - `Read` recomputes every key from the file `manifest.keys` names. A key that disagrees with its own file is what verification catches.
+- `Read` gives no keys unless `runtime.json`'s `env` equals the identity record's `env=` lines.
+  - So every path that reads an image's keys refuses it: pull, push, pin, the store and restore.
+  - `runtime.json` was never hashed, so an edited one cannot agree with the record.
+  - `prefix` is not checked. The image states where its payload sits.
+  - A snapshot is not checked. Its variables come from the environment's sidecar file, and no record holds them.
 - Gates run first, then keys.
   - Architecture, against the host and not the other artifact. `noarch` passes anywhere.
   - Type. An app and a dataset are never interchangeable.
   - Name. A substitution question is about a requested name.
   - Usability. An image whose records cannot be read makes no claim.
-  - Runtime. `runtime.json`'s `env` must equal the identity record's `env=` lines.
-    - `runtime.json` was never hashed, so an edited one cannot agree with the record.
-    - `prefix` is not checked. The image states where its payload sits.
 - The verdicts are `exact`, `equivalent`, `different` and `unverifiable`.
   - `unverifiable` is not `different`. It means the question was not answered.
   - A gate failure is a verdict with a specific diff, never a fall-through. A key match between non-comparable artifacts would mean nothing.

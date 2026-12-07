@@ -12,6 +12,7 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact/capsule"
 	"github.com/condatainer/condatainer/internal/artifact/key"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
+	"github.com/condatainer/condatainer/internal/lifecycle"
 	"github.com/condatainer/condatainer/internal/project/lock"
 	"github.com/condatainer/condatainer/internal/store"
 )
@@ -190,6 +191,32 @@ func TestComputeAdoptsWhatIsAlreadyPresent(t *testing.T) {
 	}
 	if len(step.Requests) != 1 || step.Requests[0] != "star/2.7.11b" {
 		t.Errorf("requests = %v", step.Requests)
+	}
+}
+
+// A recipe this client cannot read stops a rebuild and nothing else: the lock verifies, and a copy is still adopted or fetched.
+func TestComputeSkipsARebuildItCannotRead(t *testing.T) {
+	old := lifecycle.Client
+	lifecycle.Client = "1.0.0"
+	t.Cleanup(func() { lifecycle.Client = old })
+
+	for recipe, want := range map[string]string{
+		"#MIN_VERSION: 99.0\necho star\n": "needs CNT 99.0 to rebuild",
+		"#NOPE: x\necho star\n":           "vendored recipe:1: #NOPE: is not a build recipe header in CondaTainer 1.0.0",
+	} {
+		root := projectRoot(t)
+		app := newArtifact(t, "star/2.7.11b", recipe)
+		appPath := vendor(t, root, app, recipe)
+		l := lock.New()
+		l.Pins["star/2.7.11b"] = pinOf(appPath)
+
+		plan := Compute(root, l, Options{lookup: nothingInstalled})
+		if step := steps(plan)["star/2.7.11b"]; !plan.Runnable() || !slices.Equal(step.Problems, []string{want}) {
+			t.Errorf("problems = %v, %v; want %q on the step", plan.Problems, step.Problems, want)
+		}
+		if plan := Compute(root, l, Options{lookup: installed("star/2.7.11b")}); !plan.Complete() {
+			t.Errorf("an installed copy needs no recipe: %v", plan.AllProblems())
+		}
 	}
 }
 

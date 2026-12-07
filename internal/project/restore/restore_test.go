@@ -4,12 +4,15 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/condatainer/condatainer/internal/artifact/capsule"
 	"github.com/condatainer/condatainer/internal/artifact/compare"
+	"github.com/condatainer/condatainer/internal/artifact/key"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/build"
 	"github.com/condatainer/condatainer/internal/conda"
@@ -283,6 +286,79 @@ func TestRebuildUsesTheVendoredSources(t *testing.T) {
 	}
 	if object.NameVersion() != "star/2.7.11b" {
 		t.Errorf("name = %q", object.NameVersion())
+	}
+}
+
+// A substitute built from another download names that input, not a key.
+func TestVerifyNamesTheInputThatDiffers(t *testing.T) {
+	const recipe = "echo star\n"
+	sources := key.Sources{meta.RecipeFileName: []byte(recipe)}
+	built := func(download string) meta.Manifest {
+		manifest := newArtifact(t, "star/2.7.11b", recipe)
+		manifest.Source.Inputs = []meta.InputFile{{Name: "gtf", SHA256: strings.Repeat(download, 64)}}
+		derived, err := key.Generate(manifest, sources)
+		if err != nil {
+			t.Fatal(err)
+		}
+		manifest.Keys = derived.Keys()
+		return manifest
+	}
+
+	root := projectRoot(t)
+	entry, err := lock.ReadEntry(root, vendor(t, root, built("a"), recipe))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	image := packImage(t, built("b"), recipe)
+
+	verdict, diffs, err := verify(entry, image, MatchEquivalence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"input:gtf: aaaaaaaaaaaa -> bbbbbbbbbbbb"}
+	if verdict != compare.Equivalent || !slices.Equal(diffs, want) {
+		t.Errorf("verdict = %s, diffs = %q, want equivalent, %q", verdict, diffs, want)
+	}
+}
+
+// packImage packs a .sqf recording manifest and recipe, whose runtime.json sets env.
+//   - The test is skipped when the host cannot build or read a .sqf.
+func packImage(t *testing.T, manifest meta.Manifest, recipe string, env ...meta.EnvVar) string {
+	t.Helper()
+	for _, tool := range []string{"mksquashfs", "unsquashfs"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s not available", tool)
+		}
+	}
+	staging := t.TempDir()
+	dir := filepath.Join(staging, meta.DirName)
+	if err := meta.StageRuntime(dir, meta.Runtime{
+		SchemaVersion: meta.SchemaVersion, Name: manifest.Name, Type: manifest.Type,
+		Platform: meta.NativePlatform(), Prefix: meta.Prefix(manifest.Name, manifest.Type), Env: env,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := meta.StageManifest(dir, manifest); err != nil {
+		t.Fatal(err)
+	}
+	if err := meta.StageBytes(dir, meta.RecipeFileName, []byte(recipe)); err != nil {
+		t.Fatal(err)
+	}
+	image := filepath.Join(t.TempDir(), "image.sqf")
+	pack := exec.Command("mksquashfs", staging, image, "-no-progress", "-noappend", "-quiet", "-no-xattrs")
+	if out, err := pack.CombinedOutput(); err != nil {
+		t.Fatalf("mksquashfs: %v\n%s", err, out)
+	}
+	return image
+}
+
+// An image that yields no keys is still a file a restore would destroy.
+func TestAnImageWithNoKeysOccupiesItsPath(t *testing.T) {
+	const recipe = "echo tool\n"
+	image := packImage(t, newArtifact(t, "tool/1.0", recipe), recipe, meta.EnvVar{Key: "TOOL", Value: "edited"})
+	if got := occupantAt(image); got != "a file with no verifiable keys" {
+		t.Errorf("occupant = %q", got)
 	}
 }
 

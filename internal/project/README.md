@@ -320,6 +320,7 @@ A pin answers for its own keys. A build dependency only has to leave its depende
 - `Verify` is checkout-local: no installed overlay, store, catalog, configuration, network or payload.
 - A fresh clone is either a complete, consistent rebuild specification or it is not.
 - Entries are regenerated, not trusted. The recorded keys are recomputed from the vendored sources.
+- A vendored recipe this client cannot read does not fail a lock. Only a rebuild opens it, and the plan lists that rebuild as skipped.
 - The directory name is addressing, never identity. Renaming a directory cannot make a different artifact answer to it.
 - Each dependency edge is followed by name and complete identity, to a child that agrees on both.
 - Reachability is the closure, not the pin set.

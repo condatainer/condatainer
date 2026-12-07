@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -98,6 +99,7 @@ func stage(t *testing.T, b build) (root, dir string) {
 			t.Fatal(err)
 		}
 		manifest.Source.Files = []string{meta.RecipeFileName}
+		manifest.Source.Env = b.env
 		manifest.Source.Placeholders = b.ph
 		manifest.Source.Inputs = b.fetched
 		sources[meta.RecipeFileName] = []byte(b.recipe)
@@ -318,9 +320,9 @@ func TestGates(t *testing.T) {
 		}
 	})
 
-	// The runtime gate is free integrity: runtime.json was never the hashed
-	// preimage, so an edited one cannot agree with the regenerated model.
-	t.Run("an edited runtime.json is unverifiable", func(t *testing.T) {
+	// Free integrity: runtime.json was never the hashed preimage, so an edited
+	// one cannot agree with the regenerated model.
+	t.Run("an edited runtime.json gives no keys", func(t *testing.T) {
 		b := starIndex()
 		b.tamper = func(dir string) {
 			rt := meta.Runtime{
@@ -332,9 +334,16 @@ func TestGates(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		got := Compare(want, read(t, b))
+		edited := read(t, b)
+		if edited.Identity != "" || edited.Equiv != "" {
+			t.Errorf("keys = %q, %q, want none", edited.Identity, edited.Equiv)
+		}
+		got := Compare(want, edited)
 		if got.Verdict != Unverifiable {
 			t.Errorf("verdict = %s, want unverifiable", got.Verdict)
+		}
+		if want := b.name + ": runtime.json env does not match the manifest: STAR_INDEX"; got.Reason != want {
+			t.Errorf("reason = %q, want %q", got.Reason, want)
 		}
 	})
 }
@@ -448,6 +457,42 @@ func TestAnUnkeyedImageIsUnverifiable(t *testing.T) {
 	}
 	if a.Unusable() == "" {
 		t.Error("an image with no keys gave no reason for being unusable")
+	}
+}
+
+// A frozen environment's variables are in runtime.json alone, so they are not a
+// disagreement.
+func TestASnapshotWithVariablesMatchesItself(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), meta.DirName)
+	if err := meta.StageRuntime(dir, meta.Runtime{
+		SchemaVersion: meta.SchemaVersion, Name: meta.EnvName, Type: artifact.TypeEnv,
+		Platform: meta.NativePlatform(), Env: []meta.EnvVar{{Key: "FOO", Value: "bar"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ref := meta.KeyRef{Scheme: "payload-tree-v1", SHA256: strings.Repeat("c", 64)}
+	if err := meta.StageManifest(dir, meta.Manifest{
+		SchemaVersion: meta.SchemaVersion, Name: meta.EnvName, Type: artifact.TypeEnv,
+		BuildType: meta.BuildTypeSnapshot, Platform: meta.NativePlatform(),
+		Keys: meta.Keys{Identity: ref, Equiv: ref},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	a, err := fromDir(dir, "env.sqf")
+	if err != nil {
+		t.Fatalf("fromDir: %v", err)
+	}
+	if r := Compare(a, a); r.Verdict != Exact {
+		t.Errorf("verdict = %s (%s), want exact", r.Verdict, r.Reason)
+	}
+
+	// A snapshot has no inputs to name, so another one differs in its files.
+	other := a
+	other.Identity = "sha256:" + strings.Repeat("d", 64)
+	other.Equiv = other.Identity
+	want := []Diff{{Field: "files", Want: strings.Repeat("c", 12), Got: strings.Repeat("d", 12)}}
+	if r := Compare(a, other); !slices.Equal(r.Diffs, want) {
+		t.Errorf("diffs = %v, want %v", r.Diffs, want)
 	}
 }
 

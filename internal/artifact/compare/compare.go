@@ -32,7 +32,7 @@ const (
 
 // Diff is one input that moved between two artifacts.
 type Diff struct {
-	Field string // recipe, from, ph:<name>, env:<KEY>, dep:<name>, packages, channels, arch, type, name
+	Field string // recipe, from, ph:<name>, env:<KEY>, dep:<name>, packages, environment, files, build_type, arch, type, name
 	Want  string
 	Got   string
 }
@@ -58,18 +58,11 @@ func compareOn(want, got Artifact, hostArch string) Result {
 	if r, failed := gates(want, got, hostArch); failed {
 		return r
 	}
-	// Before the runtime gate, so an image whose records cannot be read is
-	// reported for that rather than for the disagreement it causes downstream.
 	if reason := got.Unusable(); reason != "" {
 		return Result{Verdict: Unverifiable, Reason: reason}
 	}
 	if reason := want.Unusable(); reason != "" {
 		return Result{Verdict: Unverifiable, Reason: "requested overlay: " + reason}
-	}
-	// A free integrity check: runtime.json was never part of the hashed preimage,
-	// so an edited one cannot agree with the record beside it.
-	if reason := got.runtimeAgrees(); reason != "" {
-		return Result{Verdict: Unverifiable, Reason: reason}
 	}
 	if want.Format != got.Format {
 		return Result{
@@ -152,8 +145,12 @@ func MountAllowed(rt meta.Runtime) error { return runsOn(rt.Platform.Arch, meta.
 
 // diff reports which inputs moved. It reads whatever the two artifacts can
 // support: canonical models name the exact field, and a Conda app — which has no
-// canonical model — falls back to naming the export that differs.
+// canonical model — falls back to naming the export that differs. A snapshot has
+// no inputs, only its files.
 func diff(want, got Artifact) []Diff {
+	if want.Format == meta.BuildTypeSnapshot {
+		return []Diff{{Field: "files", Want: short(want.Identity), Got: short(got.Identity)}}
+	}
 	if want.identity == nil || got.identity == nil {
 		return condaDiff(want, got)
 	}

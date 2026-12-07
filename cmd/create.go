@@ -7,17 +7,19 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/chzyer/readline"
 	"github.com/condatainer/condatainer/internal/build"
+	"github.com/condatainer/condatainer/internal/build/recipe"
 	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/conda"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/image"
+	"github.com/condatainer/condatainer/internal/module"
+	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/runtime/apptainer"
-	"github.com/condatainer/condatainer/internal/runtime/container"
 	"github.com/condatainer/condatainer/internal/runtime/usage"
 	"github.com/condatainer/condatainer/internal/scheduler"
 	"github.com/condatainer/condatainer/internal/settings"
@@ -159,6 +161,9 @@ Exits with code 3 if build jobs were submitted to a scheduler.`,
 		if createJSON && !createDryRun {
 			ExitWithError("create prints JSON only with --dry-run")
 		}
+		if err := checkNameSpaces("--name", module.Normalize(createName)); err != nil {
+			ExitWithError("%v", err)
+		}
 		createDesc = strings.TrimSpace(createDesc)
 		if strings.ContainsAny(createDesc, "\r\n") {
 			ExitWithError("--desc must be one line")
@@ -223,7 +228,7 @@ Exits with code 3 if build jobs were submitted to a scheduler.`,
 				if err != nil {
 					ExitWithError("%v", err)
 				}
-				typedName(solved.Name, utils.NormalizeModule(arg))
+				typedName(solved.Name, module.Normalize(arg))
 				if solved.Newer != "" {
 					createNewer[solved.Name] = solved.Newer
 				}
@@ -417,10 +422,10 @@ func readLineWithCompletion(ctx context.Context, prompt string, completions []st
 	}
 }
 
-// resolveTemplateInteractively prompts the user to choose a value for each placeholder
-// in a PH template script and returns the interpolated concrete name (from #TARGET:).
-// When --yes is set, defaults are used without prompting.
-func resolveTemplateInteractively(ctx context.Context, info *catalog.Entry) (string, error) {
+// resolveTemplateInteractively prompts for each placeholder of a template and returns the concrete name its #TARGET: makes.
+//   - The default offered is catalog.AxisDefaults: a tool's version offers the newest installed, else default=, else the newest listed. Any other axis offers default=, and without one must be answered.
+//   - With --yes, each default is taken without asking, and an axis without one is refused.
+func resolveTemplateInteractively(ctx context.Context, info *recipe.Entry) (string, error) {
 	utils.PrintMessage("Placeholder template: %s", info.Name)
 	if info.Description != "" {
 		utils.PrintMessage("%s", info.Description)
@@ -428,33 +433,10 @@ func resolveTemplateInteractively(ctx context.Context, info *catalog.Entry) (str
 	if info.TargetTemplate != "" {
 		fmt.Fprintf(os.Stdout, "Target: %s\n", info.TargetTemplate)
 	}
-	tmpl := catalog.NewTemplate(info.TargetTemplate)
+	tmpl := recipe.NewTemplate(info.TargetTemplate)
 	names := tmpl.Names()
 	chosenVars := make(map[string]string, len(names))
-
-	// Build per-placeholder installed defaults from single-slash tool #DEP: patterns.
-	installedDefaults := map[string]string{}
-	if overlays, err := container.InstalledOverlays(); err == nil {
-		installedVals := map[string][]string{}
-		for _, dep := range info.Deps {
-			if !strings.Contains(dep, "{") || strings.Count(dep, "/") != 1 {
-				continue
-			}
-			depTmpl := catalog.NewTemplate(dep)
-			for name := range overlays {
-				// The dep's tokens are the parent's placeholders, so its declared
-				// values are what an installed name has to be one of.
-				if vars, ok := depTmpl.Match(name, info.PH); ok {
-					for k, v := range vars {
-						installedVals[k] = append(installedVals[k], v)
-					}
-				}
-			}
-		}
-		for k, vals := range installedVals {
-			installedDefaults[k] = utils.SortVersionsDescending(vals)[0]
-		}
-	}
+	defaults := catalog.AxisDefaults(info, build.InstalledVersions(nil))
 
 	for _, key := range names {
 		vals, ok := info.PH[key]
@@ -472,45 +454,33 @@ func resolveTemplateInteractively(ctx context.Context, info *catalog.Entry) (str
 				concrete = append(concrete, v)
 			}
 		}
+		defaultVal := defaults[key]
 
-		// Determine the default: prefer latest installed, fall back to latest available.
-		var defaultVal string
-		if len(concrete) > 0 {
-			defaultVal = concrete[0]
+		// A long list shows its two ends, in the order written.
+		shown := strings.Join(concrete, ", ")
+		if n := len(concrete); n > 8 {
+			shown = concrete[0] + ", ..., " + concrete[n-1]
 		}
-		if iv, ok := installedDefaults[key]; ok {
-			if hasOpen || slices.Contains(concrete, iv) {
-				defaultVal = iv
-			}
-		}
-
-		// Build the prompt string
 		var prompt string
-		n := len(concrete)
 		switch {
-		case hasOpen && n > 0:
-			if n > 8 {
-				prompt = fmt.Sprintf("  %s [suggested: %s-%s, or any value] (default: %s): ",
-					key, concrete[n-1], concrete[0], defaultVal)
-			} else {
-				prompt = fmt.Sprintf("  %s [suggested: %s, or any value] (default: %s): ",
-					key, strings.Join(concrete, ", "), defaultVal)
-			}
-		case hasOpen && n == 0:
-			prompt = fmt.Sprintf("  %s [any value]: ", key)
-		case n > 8:
-			prompt = fmt.Sprintf("  %s [%s-%s] (default: %s): ",
-				key, concrete[n-1], concrete[0], defaultVal)
+		case hasOpen && len(concrete) > 0:
+			prompt = fmt.Sprintf("  %s [suggested: %s, or any value]", key, shown)
+		case hasOpen:
+			prompt = fmt.Sprintf("  %s [any value]", key)
 		default:
-			prompt = fmt.Sprintf("  %s [%s] (default: %s): ",
-				key, strings.Join(concrete, ", "), defaultVal)
+			prompt = fmt.Sprintf("  %s [%s]", key, shown)
 		}
+		if defaultVal != "" {
+			prompt += fmt.Sprintf(" (default: %s)", defaultVal)
+		}
+		prompt += ": "
 
 		if utils.ShouldAnswerYes() {
-			if defaultVal != "" {
-				fmt.Printf("%s%s\n", prompt, defaultVal)
-				chosenVars[key] = defaultVal
+			if defaultVal == "" {
+				return "", fmt.Errorf("%s has no default, so --yes cannot choose it; give the full name, with %s one of: %s", key, key, strings.Join(vals, ", "))
 			}
+			fmt.Printf("%s%s\n", prompt, defaultVal)
+			chosenVars[key] = defaultVal
 			continue
 		}
 
@@ -575,7 +545,7 @@ type createSolved struct {
 //   - A template's index key that is not a module name is returned as the key, for the variant prompt that follows.
 //   - A channel-annotated or fully qualified name that resolves nowhere is returned unchanged for the normal Conda fallback.
 func solveCreate(ctx context.Context, nameVersion string, latest bool) (createSolved, error) {
-	normalized := utils.NormalizeModule(nameVersion)
+	normalized := module.Normalize(nameVersion)
 	if normalized == "" || strings.Contains(normalized, "::") {
 		return createSolved{Name: normalized}, nil
 	}
@@ -583,7 +553,7 @@ func solveCreate(ctx context.Context, nameVersion string, latest bool) (createSo
 	if err != nil {
 		return createSolved{Name: normalized}, nil
 	}
-	var have catalog.Have
+	var have module.Have
 	if !latest {
 		have = build.InstalledVersions(nil)
 	}
@@ -618,8 +588,8 @@ func newerVersion(ctx context.Context, cat catalog.Catalog, distro, normalized, 
 	if err != nil || !found || res.Name == installed {
 		return ""
 	}
-	have, errHave := utils.ParseDep(installed)
-	want, errWant := utils.ParseDep(res.Name)
+	have, errHave := module.ParseDep(installed)
+	want, errWant := module.ParseDep(res.Name)
 	if errHave != nil || errWant != nil || have.Name != want.Name || utils.CompareVersions(want.Version, have.Version) <= 0 {
 		return ""
 	}
@@ -630,7 +600,7 @@ func newerVersion(ctx context.Context, cat catalog.Catalog, distro, normalized, 
 //   - It returns "" when the search fails, so a network hiccup does not block an install, or when name carries its own version.
 //   - A miss on a name with no version is an error: micromamba could not resolve it either, and this fails faster.
 func solveCondaName(name string) (string, error) {
-	dep, err := utils.ParseDep(name)
+	dep, err := module.ParseDep(name)
 	if err != nil {
 		return "", nil
 	}
@@ -639,10 +609,8 @@ func solveCondaName(name string) (string, error) {
 		return "", nil
 	}
 	if len(results) > 0 {
-		for _, v := range results[0].Versions {
-			if dep.Satisfies(v) {
-				return dep.Name + "/" + v, nil
-			}
+		if v := module.ListOf(results[0].Versions).Newest(dep); v != "" {
+			return dep.Name + "/" + v, nil
 		}
 	}
 	if dep.Version != "" {
@@ -676,7 +644,10 @@ func buildPackages(ctx context.Context, packages []string) (*build.BuildGraph, i
 				}
 				resolved, err := resolveTemplateInteractively(ctx, m.Entry)
 				if err != nil {
-					ExitWithError("Template resolution cancelled for %s: %v", pkg, err)
+					if errors.Is(err, context.Canceled) {
+						ExitWithError("Template resolution cancelled for %s", pkg)
+					}
+					ExitWithError("Cannot choose a variant of %s: %v", pkg, err)
 				}
 				pkg = resolved
 			}
@@ -693,7 +664,7 @@ func buildPackages(ctx context.Context, packages []string) (*build.BuildGraph, i
 			bo, err = build.NewBuildObject(ctx, pkg, false, imagesDir, createUpdate)
 		}
 		if err != nil {
-			ExitWithError("Failed to create build object for %s: %v", pkg, err)
+			exitUnreadable(fmt.Sprintf("Failed to create build object for %s", pkg), err)
 		}
 		if createDesc != "" {
 			if bo.BuildType() != build.BuildTypeConda && !bo.IsInstalled() {
@@ -742,7 +713,7 @@ func scriptTarget(file string) string {
 	if !isExternalBuildFile(file) {
 		return ""
 	}
-	target, _ := build.GetTargetFromScript(file)
+	target, _ := build.ExternalTarget(file)
 	return target
 }
 
@@ -753,7 +724,7 @@ func scriptTarget(file string) string {
 // the name it reads as (my--env and my=1 are name/version spellings), and
 // note says so when that differs from what was typed.
 // A trailing .sqf is dropped, since the build adds it: out/x.sqf and out/x name one file.
-// A prefix that is only .sqf names no file, and is refused.
+// A prefix that is only .sqf names no file, and one whose basename would name the overlay with a space is refused.
 func resolvePrefix(prefix, name, file string) (resolved, note string, err error) {
 	if filepath.Base(prefix) == ".sqf" {
 		return prefix, "", fmt.Errorf("--prefix %s has no file name before .sqf", prefix)
@@ -763,10 +734,13 @@ func resolvePrefix(prefix, name, file string) (resolved, note string, err error)
 		name = scriptTarget(file)
 	}
 	if name != "" {
-		return prefix, "", checkImageDirPrefix(prefix, utils.NormalizeModule(name))
+		return prefix, "", checkImageDirPrefix(prefix, module.Normalize(name))
 	}
 	base := filepath.Base(prefix)
-	named := utils.NormalizeModule(base)
+	named := module.Normalize(base)
+	if err := checkNameSpaces("file name", named); err != nil {
+		return prefix, "", err
+	}
 	if named == base {
 		return prefix, "", nil
 	}
@@ -776,6 +750,14 @@ func resolvePrefix(prefix, name, file string) (resolved, note string, err error)
 		note += fmt.Sprintf("; the file is %s.sqf", spelled)
 	}
 	return filepath.Join(filepath.Dir(prefix), spelled), note, nil
+}
+
+// checkNameSpaces refuses an overlay name that holds a space. from is what the name was read from.
+func checkNameSpaces(from, name string) error {
+	if strings.ContainsFunc(name, unicode.IsSpace) {
+		return utils.Refuse(module.ErrInvalidName, "%s %q: an overlay name cannot hold a space", from, name)
+	}
+	return nil
 }
 
 // checkImageDirPrefix refuses a prefix directly in an images directory whose
@@ -824,7 +806,7 @@ func prefixJobArgs(absPrefix, absFile string) []string {
 //   - Any depth is allowed: a restore recreates the catalog's own names, and a data image is several levels deep (grch38/star/2.7.11b/gencode47-101).
 //   - `/` becomes `--` in the filename and Normalize turns it back.
 func normalizedTargetName() string {
-	return utils.NormalizeModule(createName)
+	return module.Normalize(createName)
 }
 
 // isExternalBuildFile reports whether a file builds through the external-source
@@ -877,13 +859,34 @@ func applyStoreOverflow(bo *build.BuildObject) {
 	bo.SetStoreOverflow(true)
 }
 
+// exitUnreadable exits with why a build could not be set up. A recipe that cannot be read says so itself, and anything else follows what.
+func exitUnreadable(what string, err error) {
+	var bad *notation.FileError
+	switch {
+	case errors.As(err, &bad):
+		ExitWithError("%v", bad)
+	case errors.Is(err, catalog.ErrSkippedRecipe):
+		ExitWithError("%v", err)
+	}
+	ExitWithError("%s: %v", what, err)
+}
+
+// asTyped names the file of a parse error as the user typed it, when typed is the file at path.
+func asTyped(err error, path, typed string) error {
+	var bad *notation.FileError
+	if abs, absErr := filepath.Abs(typed); typed == "" || absErr != nil || abs != path || !errors.As(err, &bad) {
+		return err
+	}
+	return notation.InFile(typed, bad)
+}
+
 // buildExternalSource builds one script or definition into targetPrefix, exiting
 // on failure. outputDir holds the image and its scratch space. jobArgs are the
 // create arguments that rebuild it, for a script that a scheduler job is to run.
 func buildExternalSource(ctx context.Context, targetPrefix, source string, isApptainer bool, outputDir string, jobArgs []string) {
 	bo, err := build.FromExternalSource(ctx, targetPrefix, source, isApptainer, outputDir, createUpdate, sourceBuildOptions()...)
 	if err != nil {
-		ExitWithError("Failed to create build object from %s: %v", source, err)
+		exitUnreadable(fmt.Sprintf("Failed to create build object from %s", source), asTyped(err, source, createFile))
 	}
 	applyStoreOverflow(bo)
 	bo.SetJobArgs(jobArgs)
@@ -953,20 +956,15 @@ func runCreateWithName(ctx context.Context, packages []string) {
 		return
 	}
 
-	// Create a conda BuildObject with buildSource set appropriately
-	// The buildSource field will contain either:
-	// - Path to YAML file (if -f flag used)
-	// - Comma-separated package list (if packages provided)
-	var buildSource string
+	// A Conda build of the -f file, or else of the packages as typed.
+	var bo *build.BuildObject
+	var err error
 	if createFile != "" {
-		buildSource, _ = filepath.Abs(createFile)
-	} else if len(packages) > 0 {
-		// Multiple packages mode - join with commas
-		buildSource = strings.Join(packages, ",")
+		absFile, _ := filepath.Abs(createFile)
+		bo, err = build.NewCondaObjectWithSource(normalizedName, absFile, imagesDir, createUpdate, sourceBuildOptions()...)
+	} else {
+		bo, err = build.NewCondaObjectWithPackages(normalizedName, packages, imagesDir, createUpdate, sourceBuildOptions()...)
 	}
-
-	// Create CondaBuildObject using the new factory function
-	bo, err := build.NewCondaObjectWithSource(normalizedName, buildSource, imagesDir, createUpdate, sourceBuildOptions()...)
 	if err != nil {
 		ExitWithError("Failed to create build object: %v", err)
 	}
@@ -1017,9 +1015,8 @@ func runCreateWithPrefixAndPackages(ctx context.Context, packages []string) {
 	absPrefix, _ := filepath.Abs(createPrefix)
 	outputDir := filepath.Dir(absPrefix)
 	baseName := filepath.Base(absPrefix)
-	buildSource := strings.Join(packages, ",")
 
-	bo, err := build.NewCondaObjectWithSource(baseName, buildSource, outputDir, createUpdate, sourceBuildOptions()...)
+	bo, err := build.NewCondaObjectWithPackages(baseName, packages, outputDir, createUpdate, sourceBuildOptions()...)
 	if err != nil {
 		ExitWithError("Failed to create build object: %v", err)
 	}

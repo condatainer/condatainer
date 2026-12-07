@@ -161,7 +161,7 @@ func envCredential(host string) (credential.Credential, bool) {
 }
 
 // client sends requests with the first credential of its chain. A read that
-// credential gets refused (401) moves to the next, and finally to none; later
+// credential gets refused moves to the next, and finally to none; later
 // reads start from where that ended. Each refused credential is warned about
 // once, when a later one answers. A push never moves on.
 type client struct {
@@ -275,11 +275,18 @@ func (c *client) firstCredential() (credential.Found, bool) {
 	return c.cands[0], true
 }
 
-// refused reports a 401, as a response or as the token exchange's error.
+// refused reports a read the credential did not open.
+//   - A 401, as a response or as the token exchange's error.
+//   - A 403 from the token exchange, which some registries answer a bad or expired credential with. A rate limit is not one.
+//   - A 403 response is not one, since the repository itself is closed.
 func refused(resp *http.Response, err error) bool {
 	if err != nil {
 		var errResp *errcode.ErrorResponse
-		return errors.As(err, &errResp) && errResp.StatusCode == http.StatusUnauthorized
+		if !errors.As(err, &errResp) {
+			return false
+		}
+		return errResp.StatusCode == http.StatusUnauthorized ||
+			errResp.StatusCode == http.StatusForbidden && !isRateLimited(err, errResp)
 	}
 	return resp != nil && resp.StatusCode == http.StatusUnauthorized
 }

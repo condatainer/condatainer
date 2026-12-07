@@ -5,12 +5,16 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
+	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/artifact/compare"
+	"github.com/condatainer/condatainer/internal/artifact/key"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
-	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/image"
+	"github.com/condatainer/condatainer/internal/logging"
+	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/project/lock"
 	"github.com/condatainer/condatainer/internal/store"
 	"github.com/condatainer/condatainer/internal/utils"
@@ -42,6 +46,22 @@ func LookupLocal(name string, keys meta.Keys, match Match, dirs []string) (store
 // LookupLocalUncached is LookupLocal reading each candidate's keys from its image, never from the disk cache. A launch uses it.
 func LookupLocalUncached(name string, keys meta.Keys, match Match, dirs []string) (store.Candidate, bool) {
 	return lookupIn(store.Scan(store.ScanOptions{Dirs: dirs, Name: name, Uncached: true}), name, keys, match)
+}
+
+// UnusableNote says why a copy that is here could not be taken, as a clause to add to a "not available" message, or "".
+//   - at is the one path a project keeps the artifact at. When empty, the copies of name in dirs are read.
+//   - It reads the images again, so it is for the failure alone.
+func UnusableNote(name, at string, dirs []string) string {
+	var note string
+	if at == "" {
+		note = store.Scan(store.ScanOptions{Dirs: dirs, Name: name, Uncached: true}).Unusable()
+	} else if artifact, err := compare.Read(at); err == nil && artifact.Unusable() != "" {
+		note = artifact.Unusable()
+	}
+	if note == "" {
+		return ""
+	}
+	return "; installed and not usable:\n" + note
 }
 
 // lookupIn picks from one scan of name: the exact identity, then under MatchEquivalence an equivalent build.
@@ -93,7 +113,7 @@ func LookupInput(dep meta.Dependency, match Match, dirs []string) (store.Candida
 
 	// Any build of the recorded name/version, which is all an app contributes and
 	// is closer to the record than another version would be.
-	name := utils.NormalizeModule(dep.Name)
+	name := module.Normalize(dep.Name)
 	report := store.Scan(store.ScanOptions{Dirs: dirs, Name: name})
 	if len(report.Candidates) > 0 {
 		return report.Candidates[0], true
@@ -106,7 +126,7 @@ func LookupInput(dep meta.Dependency, match Match, dirs []string) (store.Candida
 
 // toolName drops the version component, so "samtools/1.21" matches any samtools.
 func toolName(nameVersion string) string {
-	parsed, err := utils.ParseDep(nameVersion)
+	parsed, err := module.ParseDep(nameVersion)
 	if err != nil {
 		return nameVersion
 	}
@@ -117,24 +137,17 @@ func toolName(nameVersion string) string {
 //   - Scan visits the image roots in order, so an earlier root's copy wins a version tie and the nearest one is preferred.
 //   - Newest rather than first because any version is correct by the scheme, and the newest is what a person reaching for the tool would expect.
 func newestOf(tool string, dirs []string) (store.Candidate, bool) {
-	var best store.Candidate
-	var bestVersion string
+	found := map[string]store.Candidate{}
 	for _, candidate := range store.Scan(store.ScanOptions{Dirs: dirs}).Candidates {
-		parsed, err := utils.ParseDep(candidate.Name)
-		if err != nil || parsed.Name != tool || parsed.Version == "" {
-			continue
-		}
-		if bestVersion == "" || higher(parsed.Version, bestVersion) {
-			best, bestVersion = candidate, parsed.Version
+		if _, nearer := found[candidate.Name]; !nearer {
+			found[candidate.Name] = candidate
 		}
 	}
-	return best, bestVersion != ""
-}
-
-// higher reports whether version a sorts above b. Equal versions are not higher,
-// which is what leaves the nearest root's copy in place on a tie.
-func higher(a, b string) bool {
-	return a != b && utils.SortVersionsDescending([]string{a, b})[0] == a
+	version := module.HaveFrom(found).Newest(module.Dep{Name: tool})
+	if version == "" {
+		return store.Candidate{}, false
+	}
+	return found[tool+"/"+version], true
 }
 
 // LookupAt reports whether the artifact a project path declares is there and
@@ -188,13 +201,47 @@ type Mount struct {
 	// for that fallback. Identity is empty: nothing was pinned, so there is
 	// nothing recorded to compare against.
 	Live bool
+	// Borrowed marks a mount of a pin recorded for another line. The line has no pin of its own.
+	Borrowed bool
+	// Written is the request's, set for a file a run declares.
+	Written string
+	// Type is the request's type=.
+	Type artifact.Type
+}
+
+// Declaration is the request this answers as its line writes it: Request, and type= when it has one.
+func (m Mount) Declaration() string { return declaration(m.Request, m.Type) }
+
+func declaration(request string, typ artifact.Type) string {
+	if typ == "" {
+		return request
+	}
+	return request + " type=" + string(typ)
+}
+
+// Unrecorded reports that value, the overlay a slot was bound to, has no pin: the mount is live, is a file with no pin, or borrows the pin of another name.
+func (m Mount) Unrecorded(value string) bool {
+	return m.Live || m.Unpinned || m.Borrowed && m.Name != module.Normalize(value)
 }
 
 // Unresolved is one declaration that cannot be mounted, and why.
 type Unresolved struct {
 	Request string
 	Reason  string
+	// Pin is the lock key that answers the request, empty when none does.
+	Pin string
+	// Restorable is set when `project restore` can supply it: it is pinned, and no copy is here.
+	Restorable bool
+	// Unrestorable is set when it is pinned and no restore can supply it: a snapshot the lock records no registry for.
+	Unrestorable bool
+	// Changed is the root-relative file that is there and is not what its pin records.
+	Changed string
+	// Type is the request's type=.
+	Type artifact.Type
 }
+
+// Declaration is the request as its line writes it: Request, and type= when it has one.
+func (u Unresolved) Declaration() string { return declaration(u.Request, u.Type) }
 
 // Resolution is everything one script's declarations resolve to.
 type Resolution struct {
@@ -202,10 +249,20 @@ type Resolution struct {
 	Mounts []Mount
 	// Unresolved is non-empty when the project cannot run as locked.
 	Unresolved []Unresolved
+	// verified is what the lock vendors, as read for this resolution.
+	verified *lock.Verified
 }
 
 // Complete reports whether every declaration resolved.
 func (r *Resolution) Complete() bool { return len(r.Unresolved) == 0 }
+
+// Refusal is why the project cannot run as locked, or nil when every declaration resolved.
+func (r *Resolution) Refusal() error {
+	if r.Complete() {
+		return nil
+	}
+	return unresolvedError(r.Root, r)
+}
 
 // ResolveOptions tunes resolution.
 type ResolveOptions struct {
@@ -213,11 +270,10 @@ type ResolveOptions struct {
 	Match Match
 	// SearchDirs overrides the configured image roots.
 	SearchDirs []string
-	// LiveResolve allows a KindName request no pin answers to resolve through
-	// catalog.SolveName instead of refusing — the same fallback an unpinned
-	// name gets outside a project. Off by default: a caller resolving a fixed
-	// requirement (a helper's required overlays, the project's base) leaves
-	// this unset and keeps the ordinary refusal.
+	// LiveResolve mounts what is here for a request no pin answers, as outside a
+	// project: a name by what is installed, and a file that exists. A file that
+	// does not exist is then unresolved. A caller resolving a fixed requirement,
+	// such as the project's base, leaves it unset and keeps the refusal.
 	LiveResolve bool
 	// Distro is what SolveName retries a bare or partial name under when
 	// LiveResolve is set — the project's selected root, or the configured
@@ -254,8 +310,7 @@ func (o ResolveOptions) pathResolver() LookupAtFunc {
 //
 //   - It is the one entry point execution and restore share, so they cannot disagree about a lock.
 //   - It acquires nothing. An absent artifact is reported unresolved, never fetched or built.
-//   - A path with no pin is always an error: a path is a claim to be pinned.
-//   - A name no pin answers resolves live when opts.LiveResolve is set, as outside a project. It errors only when nothing installed answers.
+//   - A request no pin answers is unresolved, unless opts.LiveResolve is set and what it names is here.
 func Resolve(ctx context.Context, root string, l *lock.Lock, requests []lock.Request, opts ResolveOptions) (*Resolution, error) {
 	root, err := filepath.Abs(root)
 	if err != nil {
@@ -263,7 +318,7 @@ func Resolve(ctx context.Context, root string, l *lock.Lock, requests []lock.Req
 	}
 	verified, problems := lock.Verify(root, l)
 	if problems = lock.WithoutGaps(problems); len(problems) > 0 {
-		resolution := &Resolution{Root: root}
+		resolution := &Resolution{Root: root, verified: verified}
 		for _, problem := range problems {
 			resolution.Unresolved = append(resolution.Unresolved,
 				Unresolved{Request: problem.Request, Reason: problem.Reason})
@@ -277,19 +332,31 @@ func Resolve(ctx context.Context, root string, l *lock.Lock, requests []lock.Req
 	}
 	match = match.Normalize()
 	resolve, resolveAt := opts.resolver(), opts.pathResolver()
-	resolution := &Resolution{Root: root}
+	resolution := &Resolution{Root: root, verified: verified}
 	host := meta.NativeArch()
 
 	for _, request := range requests {
+		mounted := func(m Mount) {
+			m.Type = request.Dep.Type
+			resolution.Mounts = append(resolution.Mounts, m)
+		}
+		refused := func(u Unresolved) {
+			u.Type = request.Dep.Type
+			resolution.Unresolved = append(resolution.Unresolved, u)
+		}
 		// An unpinnable declaration is mounted as written: there is nowhere for
 		// a pin to point, and the scanner has already reported it as a finding.
 		if !request.Kind.Pinnable() {
-			resolution.Mounts = append(resolution.Mounts, Mount{
-				Request: request.Key, Path: literalPath(root, request), Unpinned: true,
-			})
+			if at := literalPath(root, request); !opts.LiveResolve || utils.FileExists(at) {
+				mounted(Mount{
+					Request: request.Key, Written: request.Written, Path: at, Unpinned: true,
+				})
+			} else {
+				refused(Unresolved{Request: request.Key, Reason: "not found"})
+			}
 			continue
 		}
-		matchedKey, pin, ok := lock.MatchPinFor(l, request, opts.Distro)
+		matchedKey, pin, ok := lock.MatchPinFor(l, verified, request, opts.Distro)
 		if !ok {
 			if request.Kind == lock.KindName && opts.LiveResolve {
 				mount, resolved, err := resolveLive(ctx, opts, request)
@@ -297,51 +364,87 @@ func Resolve(ctx context.Context, root string, l *lock.Lock, requests []lock.Req
 					return nil, err
 				}
 				if resolved {
-					resolution.Mounts = append(resolution.Mounts, mount)
+					mounted(mount)
 					continue
 				}
 			}
-			resolution.Unresolved = append(resolution.Unresolved, Unresolved{Request: request.Key,
-				Reason: "declared but not pinned; run `condatainer project pin` to pin it"})
+			reason := "not pinned"
+			if request.Kind == lock.KindName && opts.LiveResolve {
+				reason = "not pinned, and nothing installed satisfies it"
+				if _, _, other := lock.MatchPinFor(l, nil, request, opts.Distro); other {
+					reason = fmt.Sprintf("the pin is not type=%s, and nothing installed satisfies it", request.Dep.Type)
+				}
+			}
+			if request.Kind == lock.KindPath && opts.LiveResolve {
+				if at := literalPath(root, request); utils.FileExists(at) {
+					mounted(Mount{
+						Request: request.Key, Written: request.Written, Path: at, Unpinned: true,
+					})
+					continue
+				}
+				reason = "not found"
+			}
+			refused(Unresolved{Request: request.Key, Reason: reason})
 			continue
 		}
 		artifact, ok := pin.For(host)
 		if !ok {
-			resolution.Unresolved = append(resolution.Unresolved, Unresolved{Request: request.Key,
+			refused(Unresolved{Request: request.Key, Pin: matchedKey,
 				Reason: fmt.Sprintf("the pin has no %s artifact; run `condatainer project lock` on this machine", host)})
 			continue
 		}
 		entry, ok := verified.Entries[artifact]
 		if !ok {
-			resolution.Unresolved = append(resolution.Unresolved, Unresolved{Request: request.Key,
+			refused(Unresolved{Request: request.Key, Pin: matchedKey,
 				Reason: "the pinned overlay is not vendored"})
 			continue
 		}
 		keys := meta.Keys{Identity: entry.Identity, Equiv: entry.Equiv}
-		mount := Mount{Request: request.Key, Name: entry.Manifest.Name, Identity: entry.Identity.Digest()}
+		// A snapshot cannot be rebuilt, so a recorded registry is its only source.
+		unrestorable := key.IsSnapshot(entry.Manifest) && len(l.Remotes[artifact]) == 0
+		mount := Mount{Request: request.Key, Written: request.Written, Name: entry.Manifest.Name, Identity: entry.Identity.Digest(),
+			Borrowed: !slices.Contains(request.PathCandidates(), matchedKey)}
 
 		var candidate store.Candidate
+		var at string
 		if request.Kind == lock.KindPath {
 			// matchedKey, not request.Path: a fallback candidate answers under
 			// a different suffix than the one as scanned, and that is where
 			// restore actually placed the file.
 			suffix := strings.TrimPrefix(matchedKey, lock.PathPrefix)
-			at := filepath.Join(root, filepath.FromSlash(suffix))
+			at = filepath.Join(root, filepath.FromSlash(suffix))
 			candidate, ok = resolveAt(at, entry.Manifest.Name, keys, match)
 		} else {
 			candidate, ok = resolve(entry.Manifest.Name, keys, match, opts.SearchDirs)
 		}
+		if !ok && request.Kind == lock.KindPath && utils.FileExists(at) {
+			refused(Unresolved{Request: request.Key, Pin: matchedKey,
+				Changed: strings.TrimPrefix(matchedKey, lock.PathPrefix), Unrestorable: unrestorable,
+				Reason: fmt.Sprintf("the file differs from the pinned %s at %s",
+					entry.Manifest.Name, short(entry.Identity.Digest())) +
+					UnusableNote(entry.Manifest.Name, at, opts.SearchDirs)})
+			continue
+		}
 		if !ok {
-			resolution.Unresolved = append(resolution.Unresolved, Unresolved{Request: request.Key,
-				Reason: fmt.Sprintf("%s is locked at %s but no %s copy is available here",
-					entry.Manifest.Name, short(entry.Identity.Digest()), match)})
+			accepted := "equivalent"
+			if match == MatchIdentity {
+				accepted = "identical"
+			}
+			reason := fmt.Sprintf("%s is locked at %s but no %s copy is available here",
+				entry.Manifest.Name, short(entry.Identity.Digest()), accepted)
+			if unrestorable {
+				reason += "; it cannot be restored, since the lock records no registry that holds it"
+			}
+			refused(Unresolved{Request: request.Key, Pin: matchedKey,
+				Restorable: !unrestorable, Unrestorable: unrestorable,
+				Reason: reason + UnusableNote(entry.Manifest.Name, at, opts.SearchDirs)})
 			continue
 		}
 		mount.Path = candidate.Path
 		if candidate.Identity != entry.Identity {
 			mount.Found = candidate.Identity.Digest()
 		}
-		resolution.Mounts = append(resolution.Mounts, mount)
+		mounted(mount)
 	}
 	return resolution, nil
 }
@@ -363,29 +466,83 @@ func ResolveUnlocked(ctx context.Context, requests []lock.Request, opts ResolveO
 			return nil, err
 		}
 		if !resolved {
-			mount = Mount{Request: request.Key}
+			mount = Mount{Request: request.Key, Type: request.Dep.Type}
 		}
 		mounts = append(mounts, mount)
 	}
 	return mounts, nil
 }
 
-// resolveLive answers a KindName request no pin matched, through the same
-// catalog.SolveName an unpinned name resolves through outside a project — an
-// installed version first, the catalog's own candidates only once nothing is
-// installed. found is false, with no error, for everything short of "on disk
-// right now": a catalog-only hit has nothing to mount, so it is treated the
-// same as no hit at all rather than triggering a build.
+// ResolveInstalled resolves each of names, written as a #DEP: writes it, for a caller outside any project, and builds nothing.
+//   - It returns one Mount per name, in order. A name nothing installed answers has an empty Path.
+//   - A file is made absolute when it exists, and is unanswered when it does not.
+func ResolveInstalled(ctx context.Context, names []string, distro string) ([]Mount, error) {
+	requests := make([]lock.Request, len(names))
+	for i, name := range names {
+		request, reason := lock.ParseDeclaration(name)
+		if reason != "" {
+			return nil, fmt.Errorf("%s: %s", name, reason)
+		}
+		requests[i] = request
+	}
+	mounts, err := ResolveUnlocked(ctx, requests, ResolveOptions{Distro: distro})
+	if err != nil {
+		return nil, err
+	}
+	for i, request := range requests {
+		if request.Kind == lock.KindName {
+			continue
+		}
+		mounts[i].Path = ""
+		if abs, err := filepath.Abs(names[i]); err == nil && utils.FileExists(abs) {
+			mounts[i].Path = abs
+		}
+	}
+	return mounts, nil
+}
+
+// resolveLive answers a KindName request no pin matched, by what is installed, as module.Complete completes the name.
+//   - An installed name written in full is taken as written. A range takes the newest release in it.
+//   - With type=, a name is taken only when a copy of it is that type, and the first such copy is mounted. A copy whose type cannot be read is warned about.
+//   - found is false, with no error, when nothing installed answers. It reads no recipe and builds nothing.
 func resolveLive(ctx context.Context, opts ResolveOptions, request lock.Request) (Mount, bool, error) {
 	scan, err := image.ScanOverlays(image.ScanOptions{Dirs: opts.SearchDirs})
 	if err != nil {
 		return Mount{}, false, err
 	}
-	name, path, found, err := catalog.SolveInstalled(ctx, scan, opts.Distro, request.Dep.NameVersion())
-	if err != nil || !found {
+	installed := module.Pool{
+		Has: func(d module.Dep) (bool, error) {
+			return !d.Ranged() && len(scan[d.NameVersion()]) > 0, nil
+		},
+		Released: module.HaveFrom(scan).Released(),
+	}
+	// typed holds, for a name taken by its type, the copy that passed.
+	typed := map[string]string{}
+	if want := request.Dep.Type; want != "" {
+		installed.Admit = func(name string) (bool, error) {
+			for _, path := range scan[name] {
+				runtime, err := meta.ReadRuntime(path)
+				if err != nil {
+					logging.FromContext(ctx).Warn(fmt.Sprintf("cannot read the type of %s: %v", path, err))
+					continue
+				}
+				if runtime.Type == want {
+					typed[name] = path
+					return true, nil
+				}
+			}
+			return false, nil
+		}
+	}
+	m, found, err := module.Complete(request.Dep, opts.Distro, installed)
+	if err != nil || !found || len(scan[m.Name]) == 0 {
 		return Mount{}, false, err
 	}
-	return Mount{Request: request.Key, Name: name, Path: path, Live: true}, true, nil
+	path := scan[m.Name][0]
+	if request.Dep.Type != "" {
+		path = typed[m.Name]
+	}
+	return Mount{Request: request.Key, Name: m.Name, Path: path, Live: true, Type: request.Dep.Type}, true, nil
 }
 
 // literalPath is where an unpinnable declaration points. A project-relative one

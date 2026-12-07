@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -14,14 +12,13 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/logging"
 	"github.com/condatainer/condatainer/internal/project/lock"
-	"github.com/condatainer/condatainer/internal/slot"
-	"github.com/condatainer/condatainer/internal/slot/slottest"
-	"github.com/condatainer/condatainer/internal/utils"
+	"github.com/condatainer/condatainer/internal/runtime/mount"
+	"github.com/condatainer/condatainer/internal/runtime/mount/mounttest"
 )
 
-func slotDecls(t *testing.T, text string) []slot.Decl {
+func slotDecls(t *testing.T, text string) []mount.Decl {
 	t.Helper()
-	decls, err := slot.ParseHelper(utils.ScanAnnotations([]byte("#!/bin/bash\n" + text)))
+	decls, err := mount.ParseHelper([]byte("#!/bin/bash\n" + text))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,10 +27,10 @@ func slotDecls(t *testing.T, text string) []slot.Decl {
 
 func TestResolveSlotsMountsDefaultsAndFlagsInDeclaredOrder(t *testing.T) {
 	dir := installOverlays(t)
-	human := slottest.Image(t, dir, "grch38/genome/gencode", []meta.EnvVar{{Key: "GENOME_FASTA", Value: "{prefix}/h.fa"}})
-	mouse := slottest.Image(t, dir, "grcm39/genome/gencode", []meta.EnvVar{{Key: "GENOME_FASTA", Value: "{prefix}/m.fa"}})
-	gtf := slottest.Image(t, dir, "grch38/gtf/gencode/47", []meta.EnvVar{{Key: "ANNOTATION_GTF", Value: "{prefix}/a.gtf"}})
-	decls := slotDecls(t, "#SLOT: genome default=grch38/genome/gencode env=GENOME_FASTA\n#SLOT: annotation default=grch38/gtf/gencode/47 env=ANNOTATION_GTF\n")
+	human := mounttest.Image(t, dir, "grch38/genome/gencode", []meta.EnvVar{{Key: "GENOME_FASTA", Value: "{prefix}/h.fa"}})
+	mouse := mounttest.Image(t, dir, "grcm39/genome/gencode", []meta.EnvVar{{Key: "GENOME_FASTA", Value: "{prefix}/m.fa"}})
+	gtf := mounttest.Image(t, dir, "grch38/gtf/gencode/47", []meta.EnvVar{{Key: "ANNOTATION_GTF", Value: "{prefix}/a.gtf"}})
+	decls := slotDecls(t, "#SLOT: genome default=grch38/genome/gencode env=GENOME_FASTA desc=genome\n#SLOT: annotation default=grch38/gtf/gencode/47 env=ANNOTATION_GTF desc=annotation\n")
 
 	got, err := ResolveSlots(context.Background(), t.TempDir(), decls, nil, true)
 	if err != nil {
@@ -42,7 +39,7 @@ func TestResolveSlotsMountsDefaultsAndFlagsInDeclaredOrder(t *testing.T) {
 	if paths := slotPaths(got); !slices.Equal(paths, []string{human, gtf}) {
 		t.Errorf("default paths = %v, want the genome then the annotation", paths)
 	}
-	if got[0].Name != "grch38/genome/gencode" || got[0].Binding.Source != slot.FromDefault {
+	if got[0].Name != "grch38/genome/gencode" || got[0].Binding.Source != mount.FromDefault {
 		t.Errorf("first mount = %+v", got[0])
 	}
 
@@ -50,15 +47,15 @@ func TestResolveSlotsMountsDefaultsAndFlagsInDeclaredOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if paths := slotPaths(got); !slices.Equal(paths, []string{mouse, gtf}) || got[0].Binding.Source != slot.FromFlag {
+	if paths := slotPaths(got); !slices.Equal(paths, []string{mouse, gtf}) || got[0].Binding.Source != mount.FromFlag {
 		t.Errorf("flag paths = %v, want the mouse genome by flag, still first", paths)
 	}
 }
 
 func TestResolveSlotsRefusesWhatTheOverlayLacks(t *testing.T) {
 	dir := installOverlays(t)
-	slottest.Image(t, dir, "grch38/genome/gencode", []meta.EnvVar{{Key: "GENOME_FASTA", Value: "{prefix}/h.fa"}})
-	decls := slotDecls(t, "#SLOT: genome default=grch38/genome/gencode env=GENOME_FASTA,GENOME_FAI\n")
+	mounttest.Image(t, dir, "grch38/genome/gencode", []meta.EnvVar{{Key: "GENOME_FASTA", Value: "{prefix}/h.fa"}})
+	decls := slotDecls(t, "#SLOT: genome default=grch38/genome/gencode env=GENOME_FASTA,GENOME_FAI desc=genome\n")
 
 	_, err := ResolveSlots(context.Background(), t.TempDir(), decls, nil, true)
 	if err == nil || !strings.Contains(err.Error(), "does not export GENOME_FAI") {
@@ -68,9 +65,9 @@ func TestResolveSlotsRefusesWhatTheOverlayLacks(t *testing.T) {
 
 func TestResolveSlotsRefusesTwoSlotsExportingOneVariable(t *testing.T) {
 	dir := installOverlays(t)
-	slottest.Image(t, dir, "a/genome", []meta.EnvVar{{Key: "REF", Value: "{prefix}/a.fa"}})
-	slottest.Image(t, dir, "b/genome", []meta.EnvVar{{Key: "REF", Value: "{prefix}/b.fa"}})
-	decls := slotDecls(t, "#SLOT: one default=a/genome env=REF\n#SLOT: two default=b/genome env=REF\n")
+	mounttest.Image(t, dir, "a/genome", []meta.EnvVar{{Key: "REF", Value: "{prefix}/a.fa"}})
+	mounttest.Image(t, dir, "b/genome", []meta.EnvVar{{Key: "REF", Value: "{prefix}/b.fa"}})
+	decls := slotDecls(t, "#SLOT: one default=a/genome env=REF desc=one\n#SLOT: two default=b/genome env=REF desc=two\n")
 
 	_, err := ResolveSlots(context.Background(), t.TempDir(), decls, nil, true)
 	if err == nil || !strings.Contains(err.Error(), "both export REF with different values") {
@@ -80,10 +77,10 @@ func TestResolveSlotsRefusesTwoSlotsExportingOneVariable(t *testing.T) {
 
 func TestResolveSlotsReportsAnUnboundSlot(t *testing.T) {
 	installOverlays(t)
-	decls := slotDecls(t, "#SLOT: genome\n#SLOT: extra optional=true\n")
+	decls := slotDecls(t, "#SLOT: genome desc=genome\n#SLOT: extra optional=true desc=extra\n")
 
 	_, err := ResolveSlots(context.Background(), t.TempDir(), decls, nil, true)
-	var unbound *slot.UnboundError
+	var unbound *mount.UnboundError
 	if !errors.As(err, &unbound) || len(unbound.Slots) != 1 || unbound.Slots[0].Name != "genome" {
 		t.Fatalf("err = %v, want genome reported unbound", err)
 	}
@@ -91,7 +88,7 @@ func TestResolveSlotsReportsAnUnboundSlot(t *testing.T) {
 
 func TestResolveSlotsLeavesAnOptionalSlotUnbound(t *testing.T) {
 	installOverlays(t)
-	decls := slotDecls(t, "#SLOT: extra optional=true\n")
+	decls := slotDecls(t, "#SLOT: extra optional=true desc=extra\n")
 
 	got, err := ResolveSlots(context.Background(), t.TempDir(), decls, nil, true)
 	if err != nil || len(got) != 0 {
@@ -99,44 +96,25 @@ func TestResolveSlotsLeavesAnOptionalSlotUnbound(t *testing.T) {
 	}
 }
 
-func TestHelperMetaReadsSlots(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "svc")
-	text := "#!/bin/bash\n#DEP: igv\n#SLOT: genome optional=true env=GENOME_FASTA\n"
-	if err := os.WriteFile(path, []byte(text), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	meta, err := ParseHelperScriptMeta(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(meta.Slots) != 1 || meta.Slots[0].Name != "genome" || !meta.Slots[0].Optional {
-		t.Errorf("Slots = %+v", meta.Slots)
-	}
-
-	if err := os.WriteFile(path, []byte("#!/bin/bash\n#SLOT: genome strict=false\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := ParseHelperScriptMeta(path); err == nil || !strings.Contains(err.Error(), "strict= needs choices=") {
-		t.Errorf("a bad slot: err = %v, want it named", err)
-	}
-}
-
 func TestPrintSlotsListsDefaultsChoicesAndNeeds(t *testing.T) {
-	decls := slotDecls(t, "#SLOT: genome default=a/g choices=a/g,b/g env=GENOME_FASTA\n"+
-		"#SLOT: index\n#SLOT: extra optional=true bin=tool\n#SLOT: ann default=a/x choices=a/x strict=false\n")
+	decls := slotDecls(t, "#SLOT: genome default=a/g choices=a/g,b/g env=GENOME_FASTA desc=genome\n"+
+		"#SLOT: index desc=index\n#SLOT: extra optional=true bin=tool desc=extra\n#SLOT: ann default=a/x choices=a/x,* desc=ann\n"+
+		"#SLOT: star min=2.5 bin=STAR desc=star\n")
 
 	var out strings.Builder
-	printSlots(&out, decls)
+	printSlots(&out, decls, 80)
 	got := out.String()
 	for _, want := range []string{
 		"Slots (--slot NAME=OVERLAY):",
-		"genome       default: a/g",
+		"genome       genome",
+		"default: a/g",
 		"choices: a/g, b/g",
 		"needs: $GENOME_FASTA",
-		"index        required",
-		"extra        optional",
+		"index        index\n               required",
+		"extra        extra\n               optional",
 		"needs: tool on PATH",
 		"suggested: a/x",
+		"star         star\n               required\n               range: min=2.5",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("slots help lacks %q:\n%s", want, got)
@@ -148,18 +126,18 @@ func TestPrintSlotsListsDefaultsChoicesAndNeeds(t *testing.T) {
 		}
 	}
 	var none strings.Builder
-	printSlots(&none, nil)
+	printSlots(&none, nil, 80)
 	if none.Len() != 0 {
 		t.Errorf("no slots printed %q", none.String())
 	}
 }
 
 func TestRestoreSlotsKeepsWhatTheScriptStillTakes(t *testing.T) {
-	decls := slotDecls(t, "#SLOT: genome choices=a/genome/49\n#SLOT: index\n#SLOT: ann choices=a/ann strict=false\n")
+	decls := slotDecls(t, "#SLOT: genome choices=a/genome/49 desc=genome\n#SLOT: index desc=index\n#SLOT: ann choices=a/ann,* desc=ann\n")
 	recorded := map[string]string{
 		"genome": "a/genome/49", // one of the choices
 		"index":  "a/star/2.7",
-		"ann":    "z/ann/1", // outside the choices, but the slot is not strict
+		"ann":    "z/ann/1", // outside the choices, but the list is open
 		"gone":   "x/y/1",   // no longer declared
 	}
 	got := RestoreSlots(decls, recorded)
@@ -170,7 +148,7 @@ func TestRestoreSlotsKeepsWhatTheScriptStillTakes(t *testing.T) {
 
 	recorded["genome"] = "b/genome/1"
 	if got := RestoreSlots(decls, recorded); slices.Contains(got, "genome=b/genome/1") {
-		t.Errorf("a strict slot kept an overlay outside its choices: %v", got)
+		t.Errorf("a closed list kept an overlay outside its choices: %v", got)
 	}
 	if got := RestoreSlots(decls, nil); got != nil {
 		t.Errorf("no record gave %v", got)
@@ -179,8 +157,9 @@ func TestRestoreSlotsKeepsWhatTheScriptStillTakes(t *testing.T) {
 
 func TestHelperRunRecordsSlotsInHistory(t *testing.T) {
 	plan := &RunPlan{Slots: []SlotMount{
-		{Binding: slot.Binding{Decl: slot.Decl{Name: "genome"}}, Name: "grch38/genome/gencode/49"},
-		{Binding: slot.Binding{Decl: slot.Decl{Name: "index"}}, Name: "grch38/star/2.7.11b"},
+		{Binding: mount.Binding{Decl: mount.Decl{Name: "genome"}}, Name: "grch38/genome/gencode/49"},
+		{Binding: mount.Binding{Decl: mount.Decl{Name: "index"}}, Name: "grch38/star/2.7.11b"},
+		{Binding: mount.Binding{Decl: mount.Decl{Name: "ref"}, Requested: "./ref.sqf"}, Name: "samtools/1.24"},
 	}}
 	run := HelperRun{ID: "x", Slots: plan.SlotNames()}
 	data, err := json.Marshal(run)
@@ -191,7 +170,7 @@ func TestHelperRunRecordsSlotsInHistory(t *testing.T) {
 	if err := json.Unmarshal(data, &back); err != nil {
 		t.Fatal(err)
 	}
-	if back.Slots["genome"] != "grch38/genome/gencode/49" || back.Slots["index"] != "grch38/star/2.7.11b" {
+	if back.Slots["genome"] != "grch38/genome/gencode/49" || back.Slots["index"] != "grch38/star/2.7.11b" || back.Slots["ref"] != "./ref.sqf" {
 		t.Errorf("slots = %v", back.Slots)
 	}
 	if (&RunPlan{}).SlotNames() != nil {
@@ -202,34 +181,44 @@ func TestHelperRunRecordsSlotsInHistory(t *testing.T) {
 	}
 }
 
-// Strict limits the choices, not the completion. An unlisted value is resolved without building, then checked against the choices.
-func TestResolveSlotsChecksWhatAnUnlistedValueResolvesTo(t *testing.T) {
+// A closed list completes a value against its choices, whatever else is installed.
+func TestResolveSlotsCompletesAgainstTheChoices(t *testing.T) {
 	dir := installOverlays(t)
-	old := slottest.App(t, dir, "samtools/1.24", nil)
-	decls := slotDecls(t, "#SLOT: tool default=samtools/1.24 choices=samtools/1.24\n")
+	old := mounttest.App(t, dir, "samtools/1.24", nil)
+	mounttest.App(t, dir, "samtools/1.25", nil)
+	decls := slotDecls(t, "#SLOT: tool default=samtools/1.24 choices=samtools/1.24 desc=tool\n")
 
+	// samtools/1 completes to the one choice, though a newer samtools is installed.
 	got, err := ResolveSlots(context.Background(), t.TempDir(), decls, []string{"tool=samtools/1"}, true)
 	if err != nil || !slices.Equal(slotPaths(got), []string{old}) || got[0].Name != "samtools/1.24" {
 		t.Fatalf("a partial name that completes to a choice: %+v, err = %v", got, err)
 	}
-
-	slottest.App(t, dir, "samtools/1.25", nil)
-	if _, err = ResolveSlots(context.Background(), t.TempDir(), decls, []string{"tool=samtools/1"}, true); err == nil ||
-		!strings.Contains(err.Error(), "cannot be bound to samtools/1 (samtools/1.25)") {
-		t.Errorf("a partial name that completes outside the choices: err = %v", err)
-	}
-	// A value nothing installed answers is refused, not built.
 	if _, err = ResolveSlots(context.Background(), t.TempDir(), decls, []string{"tool=nothing/1.0"}, true); err == nil ||
 		!strings.Contains(err.Error(), "cannot be bound to nothing/1.0") {
-		t.Errorf("an unlisted overlay nothing installed answers: err = %v", err)
+		t.Errorf("a value no choice answers: err = %v", err)
+	}
+}
+
+// An optional slot is never built: a choice that is not installed is skipped.
+func TestResolveSlotsSkipsAnOptionalSlotNotInstalled(t *testing.T) {
+	installOverlays(t)
+	decls := slotDecls(t, "#SLOT: igv optional=true choices=igv/2.19.9 desc=igv\n")
+	var log strings.Builder
+	ctx := logging.WithLogger(context.Background(), slog.New(slog.NewTextHandler(&log, nil)))
+	got, err := ResolveSlots(ctx, t.TempDir(), decls, []string{"igv=igv/2.19.9"}, true)
+	if err != nil || len(got) != 0 {
+		t.Fatalf("mounts = %v, err = %v, want nothing mounted", got, err)
+	}
+	if !strings.Contains(log.String(), "slot igv: igv/2.19.9 is not installed, skipped") {
+		t.Errorf("log = %q, want the skipped note", log.String())
 	}
 }
 
 // A data overlay is named in full, so a shorter name does not reach it.
 func TestResolveSlotsDoesNotCompleteADataName(t *testing.T) {
 	dir := installOverlays(t)
-	slottest.Image(t, dir, "grch38/genome/gencode", nil)
-	decls := slotDecls(t, "#SLOT: genome choices=grch38/genome/gencode\n")
+	mounttest.Image(t, dir, "grch38/genome/gencode", nil)
+	decls := slotDecls(t, "#SLOT: genome choices=grch38/genome/gencode desc=genome\n")
 	if _, err := ResolveSlots(context.Background(), t.TempDir(), decls, []string{"genome=grch38/genome"}, true); err == nil ||
 		!strings.Contains(err.Error(), "cannot be bound to grch38/genome") {
 		t.Errorf("a partial data name: err = %v", err)
@@ -239,19 +228,19 @@ func TestResolveSlotsDoesNotCompleteADataName(t *testing.T) {
 // Standing in a project, a slot overlay that no pin answers mounts from what is installed, and the launch says so.
 func TestResolveSlotsNotesAnUnpinnedOverlayInAProject(t *testing.T) {
 	dir := installOverlays(t)
-	slottest.Image(t, dir, "grch38/genome/gencode", nil)
+	mounttest.Image(t, dir, "grch38/genome/gencode", nil)
 	root := t.TempDir()
 	if err := lock.Publish(root, lock.New()); err != nil {
 		t.Fatal(err)
 	}
-	decls := slotDecls(t, "#SLOT: genome default=grch38/genome/gencode\n")
+	decls := slotDecls(t, "#SLOT: genome default=grch38/genome/gencode desc=genome\n")
 
 	var log strings.Builder
 	ctx := logging.WithLogger(context.Background(), slog.New(slog.NewTextHandler(&log, nil)))
 	if _, err := ResolveSlots(ctx, root, decls, nil, false); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(log.String(), "slot genome: grch38/genome/gencode is not pinned in the project") {
+	if !strings.Contains(log.String(), "slot genome: grch38/genome/gencode -> grch38/genome/gencode (not pinned)") {
 		t.Errorf("log = %q, want the unpinned note", log.String())
 	}
 

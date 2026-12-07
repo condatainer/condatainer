@@ -78,24 +78,17 @@ func TestScanFindsDeclarationsAcrossScripts(t *testing.T) {
 	}
 }
 
-// A range is a build-recipe feature. An analysis names one exact version, so a
-// constrained declaration is a finding that says what to write instead.
-func TestScanRejectsAVersionConstraint(t *testing.T) {
+// A declaration that breaks the character rule is a finding that names the character.
+func TestScanRejectsAnInvalidName(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, "run.sh", "#!/bin/bash\n#DEP: star/2.7.11b>=2.7.0\nrun\n")
 
 	result := scan(t, root)
-	if len(result.Requests) != 0 {
-		t.Fatalf("requests = %v, want the constrained declaration refused", keys(result))
+	if len(result.Requests) != 0 || len(result.Findings) != 1 {
+		t.Fatalf("requests = %v, findings = %#v; want the declaration refused", keys(result), result.Findings)
 	}
-	if len(result.Findings) != 1 {
-		t.Fatalf("findings = %#v, want one", result.Findings)
-	}
-	if !strings.Contains(result.Findings[0].Reason, "star/2.7.11b") {
-		t.Errorf("finding does not name the exact version to write: %q", result.Findings[0].Reason)
-	}
-	if !strings.Contains(result.Findings[0].Reason, "build recipe") {
-		t.Errorf("finding does not say where a range belongs: %q", result.Findings[0].Reason)
+	if !strings.Contains(result.Findings[0].Reason, "'>' is not allowed") {
+		t.Errorf("finding does not name the character: %q", result.Findings[0].Reason)
 	}
 }
 
@@ -114,7 +107,7 @@ func TestScanReadsTheHeaderOnly(t *testing.T) {
 	}
 }
 
-// A {placeholder} belongs to a helper script, which fills it, so the scan reports it and pins nothing.
+// A run script has no placeholder, so a {KEY} in a #DEP: name breaks the character rule, and the scan reports it and pins nothing.
 func TestScanReportsAPlaceholderDeclaration(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, "helper.sh", "#!/bin/bash\n#DEP: igv/{IGV}\nrun\n")
@@ -123,8 +116,8 @@ func TestScanReportsAPlaceholderDeclaration(t *testing.T) {
 	if got := keys(result); len(got) != 0 {
 		t.Errorf("requests = %v, want none", got)
 	}
-	if len(result.Findings) != 1 || !strings.Contains(result.Findings[0].Reason, "placeholder") {
-		t.Errorf("findings = %#v, want one naming the placeholder", result.Findings)
+	if len(result.Findings) != 1 || result.Findings[0].Line != 2 || !strings.Contains(result.Findings[0].Reason, `"{IGV}" starts with '{'`) {
+		t.Errorf("findings = %#v, want line 2 refused by the character rule", result.Findings)
 	}
 }
 
@@ -348,8 +341,8 @@ func TestRootAtRequiresTheLockInTheDirectoryItself(t *testing.T) {
 	}
 }
 
-// Naming a project means naming it: an explicit root is never walked past.
-func TestRootForDoesNotSearchAboveAnExplicitDirectory(t *testing.T) {
+// With no name the nearest project above is taken. A named directory is never walked past.
+func TestRootForSearchesAboveOnlyWithNoName(t *testing.T) {
 	root := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, DirName), 0o775); err != nil {
 		t.Fatal(err)
@@ -358,12 +351,12 @@ func TestRootForDoesNotSearchAboveAnExplicitDirectory(t *testing.T) {
 	if err := os.MkdirAll(child, 0o775); err != nil {
 		t.Fatal(err)
 	}
-	got, err := RootFor(child, root)
-	if err != nil {
-		t.Fatal(err)
+	got, err := RootFor("", child)
+	if err != nil || mustEval(t, got) != mustEval(t, root) {
+		t.Fatalf("RootFor from a subdirectory = (%q, %v), want %q", got, err, root)
 	}
-	if mustEval(t, got) != mustEval(t, child) {
-		t.Fatalf("RootFor = %q, want the explicit %q", got, child)
+	if _, err := RootFor(child, root); !errors.Is(err, ErrNoProject) {
+		t.Fatalf("RootFor naming a subdirectory = %v, want ErrNoProject", err)
 	}
 }
 
@@ -576,7 +569,7 @@ func TestScanSkipsBuildRecipes(t *testing.T) {
 	}
 }
 
-// A script takes no #DEP: options, so optional is an unknown option and a finding.
+// A run script's #DEP: takes min= and max= only, so optional is an unknown option and a finding.
 func TestScanReportsAnOptionalDeclaration(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, "svc.sh", "#!/bin/bash\n#DEP: cloudcli\n#DEP: opencode optional=true\nrun\n")
@@ -586,17 +579,17 @@ func TestScanReportsAnOptionalDeclaration(t *testing.T) {
 		t.Fatalf("requests = %v, want only the plain line", got)
 	}
 	if len(result.Findings) != 1 || result.Findings[0].Line != 3 ||
-		!strings.Contains(result.Findings[0].Reason, `"optional" is not an option`) {
+		!strings.Contains(result.Findings[0].Reason, "unknown option optional=") {
 		t.Errorf("findings = %+v, want line 3 refused as an unknown option", result.Findings)
 	}
 }
 
-// A slot pins its default and every choice, whatever strict says, and a run mounts none of them unless a #DEP: names it.
+// A slot pins its default and every choice, open list or not, and a run mounts none of them unless a #DEP: names it.
 func TestScanPinsSlotDefaultsAndChoices(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, "quant.sh", "#!/bin/bash\n#DEP: salmon/1.10.0\n"+
 		"#SLOT: genome default=grch38/genome/gencode/49 choices=grch38/genome/gencode/49,grcm39/genome/gencode/37\n"+
-		"#SLOT: ann default=grch38/gtf/gencode/49 choices=grch38/gtf/gencode/49,grcm39/gtf/gencode/37 strict=false\n"+
+		"#SLOT: ann default=grch38/gtf/gencode/49 choices=grch38/gtf/gencode/49,grcm39/gtf/gencode/37,*\n"+
 		"#SLOT: index\n"+
 		"#SLOT: extra choices=x/y/1\n"+
 		"quant\n")
@@ -613,29 +606,13 @@ func TestScanPinsSlotDefaultsAndChoices(t *testing.T) {
 	if find(t, result, "grcm39/genome/gencode/37").SlotOnly {
 		t.Error("a #DEP: elsewhere makes the request a mounted one")
 	}
-	var mounted []string
-	for _, r := range result.Mounted() {
-		mounted = append(mounted, r.Key)
-	}
-	if want := []string{"grcm39/genome/gencode/37", "salmon/1.10.0"}; !reflect.DeepEqual(mounted, want) {
-		t.Errorf("mounted = %v, want %v", mounted, want)
-	}
-}
-
-func TestScanScriptMountsNoSlotOnlyRequest(t *testing.T) {
-	root := t.TempDir()
-	script := write(t, root, "quant.sh", "#!/bin/bash\n#SLOT: genome default=grch38/genome/gencode/49\n#DEP: grch38/genome/gencode/49\n#DEP: salmon/1.10.0\n")
-	result, err := ScanScript(root, script)
-	if err != nil || len(result.Mounted()) != 2 {
-		t.Fatalf("mounted = %v, err = %v: a #DEP: before or after the slot keeps the request mounted", result.Mounted(), err)
-	}
 }
 
 func TestScanReportsABadSlot(t *testing.T) {
 	root := t.TempDir()
-	write(t, root, "quant.sh", "#!/bin/bash\n#SLOT: genome default=a/b>=1\nquant\n")
+	write(t, root, "quant.sh", "#!/bin/bash\n#SLOT: genome default=a/b>1\nquant\n")
 	result := scan(t, root)
-	if len(result.Findings) != 1 || !strings.Contains(result.Findings[0].Reason, "version constraint") {
+	if len(result.Findings) != 1 || !strings.Contains(result.Findings[0].Reason, "'>' is not allowed") {
 		t.Fatalf("findings = %+v", result.Findings)
 	}
 }
@@ -645,10 +622,38 @@ func TestScanReportsAnOptionalSlot(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, "svc.sh", "#!/bin/bash\n#SLOT: genome default=a/g/1\n#SLOT: extra optional=true\nrun\n")
 	result := scan(t, root)
-	if len(result.Findings) != 1 || !strings.Contains(result.Findings[0].Reason, `"optional" is not an option`) {
+	if len(result.Findings) != 1 || !strings.Contains(result.Findings[0].Reason, "unknown option optional=") {
 		t.Fatalf("findings = %+v", result.Findings)
 	}
 	if got := keys(result); !reflect.DeepEqual(got, []string{"a/g/1"}) {
 		t.Errorf("requests = %v, want the other slot's default still pinned", got)
+	}
+}
+
+// A declaration takes a range, kept in its key, and a range that admits nothing is refused.
+func TestParseDeclarationTakesARange(t *testing.T) {
+	request, reason := ParseDeclaration("samtools/1 min=1.10 max=1.25")
+	if reason != "" || request.Key != "samtools/1 min=1.10 max=1.25" || request.Dep.Max != "1.25" {
+		t.Errorf("request = %+v, reason = %q", request, reason)
+	}
+	if _, reason := ParseDeclaration("samtools/1.22 min=1.10"); !strings.Contains(reason, "outside samtools/1.22") {
+		t.Errorf("a range outside the family: reason = %q", reason)
+	}
+}
+
+// Lines that differ only in type= share a pin, which cannot be of two types.
+func TestScanMergesTypes(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "a.sh", "#!/bin/bash\n#DEP: r/4.4.3\n")
+	write(t, root, "b.sh", "#!/bin/bash\n#SLOT: r type=os default=r/4.4.3\n")
+	result := scan(t, root)
+	if got := find(t, result, "r/4.4.3"); got.Declaration() != "r/4.4.3 type=os" || len(result.Requests) != 1 || len(result.Findings) != 0 {
+		t.Errorf("request = %+v, findings = %v", got, result.Findings)
+	}
+
+	write(t, root, "c.sh", "#!/bin/bash\n#DEP: r/4.4.3 type=app\n")
+	result = scan(t, root)
+	if len(result.Findings) != 1 || !strings.Contains(result.Findings[0].Reason, "one pin answers both") {
+		t.Errorf("findings = %v", result.Findings)
 	}
 }

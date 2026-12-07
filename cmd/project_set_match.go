@@ -40,13 +40,14 @@ The choice is saved in the lock.`,
 				return err
 			}
 			current.Match = mode
+			copies := "identical"
 			if mode == lock.MatchEquivalence {
-				current.Match = ""
+				current.Match, copies = "", "equivalent"
 			}
 			if err := lock.Publish(root, current); err != nil {
 				return err
 			}
-			utils.PrintSuccess("Project accepts %s copies", mode)
+			utils.PrintSuccess("Project accepts %s copies", copies)
 			return nil
 		},
 	}

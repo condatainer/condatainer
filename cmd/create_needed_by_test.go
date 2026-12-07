@@ -107,9 +107,27 @@ func TestFindSiblingSourceFileTakesAnExplicitTextSpecOnly(t *testing.T) {
 	if got := findSiblingSourceFile(overlay); got != filepath.Join(dir, "env.txt") {
 		t.Errorf("an explicit spec was not taken: %q", got)
 	}
-	writeFiles(t, dir, map[string]string{"env.sh": "#!/bin/bash\n", "env.yml": "name: x\n"})
+	writeFiles(t, dir, map[string]string{"env.sh": "#!/bin/bash\n", "env.def": "Bootstrap: docker\n"})
+	if got := findSiblingSourceFile(overlay); got != filepath.Join(dir, "env.txt") {
+		t.Errorf("source = %q, want the explicit .txt, which comes before .def and .sh", got)
+	}
+	writeFiles(t, dir, map[string]string{"env.yml": "name: x\n"})
 	if got := findSiblingSourceFile(overlay); got != filepath.Join(dir, "env.yml") {
-		t.Errorf("source = %q, want the .yml, which comes before .sh and .txt", got)
+		t.Errorf("source = %q, want the .yml, which comes before .txt, .def and .sh", got)
+	}
+}
+
+func TestFindSiblingSourceFileTakesAShellScriptOnlyAsABuildRecipe(t *testing.T) {
+	dir := t.TempDir()
+	overlay := filepath.Join(dir, "env.sqf")
+
+	writeFiles(t, dir, map[string]string{"env.sh": "#!/bin/bash\n#DEP: ./env.sqf\nsamtools view in.bam\n"})
+	if got := findSiblingSourceFile(overlay); got != "" {
+		t.Errorf("a run script was taken as a source: %q", got)
+	}
+	writeFiles(t, dir, map[string]string{"env.sh": "#!/bin/bash\ncp tool \"$CNT_BUILD_PREFIX/bin/\"\n"})
+	if got := findSiblingSourceFile(overlay); got != filepath.Join(dir, "env.sh") {
+		t.Errorf("a build recipe was not taken: %q", got)
 	}
 }
 
@@ -242,7 +260,7 @@ func TestScriptNeedsOfListsADeclarationInOrderWithItsSlot(t *testing.T) {
 	}
 	want := []string{
 		"tool/1.0|",
-		mustAbs(t, "here.sqf") + "|",
+		filepath.Join(dir, "here.sqf") + "|",
 		"grch38/genome/gencode|slot genome, default",
 		"grcm39/genome/gencode|slot genome",
 	}
@@ -313,5 +331,26 @@ func TestNeededStepsListFilesFirstAndTakeTheSourceAsANote(t *testing.T) {
 	}
 	if pc.typed["bwa/0.7.19"] != "bwa/0.7.19" {
 		t.Errorf("a name a script asks for is not typed: %v", pc.typed)
+	}
+}
+
+// A relative file is looked for beside its script and then in the current directory, and one in neither is built where its source is.
+func TestNeededPathFollowsTheRuleARunFindsAFileBy(t *testing.T) {
+	here, scripts := t.TempDir(), t.TempDir()
+	t.Chdir(here)
+	writeFiles(t, scripts, map[string]string{"beside.sqf": "", "both.sqf": "", "src.yml": ""})
+	writeFiles(t, here, map[string]string{"cwd.sqf": "", "both.sqf": "", "other.yml": ""})
+
+	for value, want := range map[string]string{
+		"beside.sqf": filepath.Join(scripts, "beside.sqf"),
+		"both.sqf":   filepath.Join(scripts, "both.sqf"),
+		"cwd.sqf":    mustAbs(t, "cwd.sqf"),
+		"src.sqf":    filepath.Join(scripts, "src.sqf"),
+		"other.sqf":  mustAbs(t, "other.sqf"),
+		"none.sqf":   filepath.Join(scripts, "none.sqf"),
+	} {
+		if got := neededPath(value, scripts); got != want {
+			t.Errorf("%s: path = %q, want %q", value, got, want)
+		}
 	}
 }

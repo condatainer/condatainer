@@ -93,26 +93,57 @@ func standingProjectHere() (*project.Standing, error) {
 
 // printMounts says what each dependency resolved to, as `request → name`.
 //   - Outside a project only a request that became a different name is shown.
-//   - In a project every dependency is shown, as `request → name@identity`: a dependency no pin answered has no identity and is marked, and an equivalent build shows its own identity and is marked.
-//   - A file has no name to expand and is not shown.
+//   - In a project every dependency is shown, as mountTarget writes it.
+//   - A file is written as it was given. One with no pin has no name to expand, and in a project is marked, unless it is writable.
 func printMounts(mounts []project.Mount, inProject bool) {
 	for _, mount := range mounts {
+		written := mount.Request
+		if mount.Written != "" {
+			written = mount.Written
+		}
 		switch {
 		case mount.Name == "":
-		case !inProject:
-			if mount.Name != mount.Request {
-				utils.PrintMessage("%s → %s", mount.Request, mount.Name)
+			if inProject && mount.Unpinned && !utils.IsImg(mount.Path) {
+				utils.PrintMessage("%s  (not pinned)", written)
 			}
-		case mount.Found != "":
-			utils.PrintMessage("%s → %s@%s  (equivalent build)", mount.Request, mount.Name, identityPrefix(mount.Found))
-		case mount.Live:
-			utils.PrintMessage("%s → %s  (not pinned)", mount.Request, mount.Name)
-		case mount.Identity != "":
-			utils.PrintMessage("%s → %s@%s", mount.Request, mount.Name, identityPrefix(mount.Identity))
-		default:
+		case inProject:
+			utils.PrintMessage("%s → %s", written, mountTarget(mount))
+		case mount.Name != mount.Request:
 			utils.PrintMessage("%s → %s", mount.Request, mount.Name)
 		}
 	}
+}
+
+// mountTarget is what a project mounts for a line: name@identity of a pin, else the name alone, then in brackets what a reader must know.
+func mountTarget(m project.Mount) string {
+	target, notes := mountParts(m)
+	return withNotes(target, notes)
+}
+
+// mountParts is mountTarget before its notes are written.
+//   - An equivalent build shows its own identity and is noted.
+//   - A line with no pin of its own is noted, whether it borrows another line's pin or takes what is installed. A writable file is not, since it has nothing to pin.
+func mountParts(m project.Mount) (target string, notes []string) {
+	target = m.Name
+	switch {
+	case m.Found != "":
+		target += "@" + identityPrefix(m.Found)
+		notes = append(notes, "equivalent build")
+	case m.Identity != "":
+		target += "@" + identityPrefix(m.Identity)
+	}
+	if m.Live || m.Borrowed || m.Unpinned && !utils.IsImg(m.Path) {
+		notes = append(notes, "not pinned")
+	}
+	return target, notes
+}
+
+// withNotes is text followed by the notes in brackets, when there are any.
+func withNotes(text string, notes []string) string {
+	if len(notes) == 0 {
+		return text
+	}
+	return text + "  (" + strings.Join(notes, ", ") + ")"
 }
 
 // identityPrefix is the part of a digest the store puts after the @ of an address.

@@ -4,11 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/project/lock"
+	"github.com/condatainer/condatainer/internal/runtime/container"
+	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // Standing is the project a caller is standing in, loaded once from its
@@ -54,7 +58,7 @@ func StandingAt(cwd string) (*Standing, error) {
 	return &Standing{Root: root, Lock: current}, nil
 }
 
-// ResolveComplete is Resolve against the standing project, refusing with an error naming `project restore` when anything is unresolved.
+// ResolveComplete is Resolve against the standing project, refusing when anything is unresolved.
 //   - It resolves and never acquires.
 //   - Whether an unpinned name may fall back to what is installed is the caller's choice, through opts.LiveResolve.
 func (s *Standing) ResolveComplete(ctx context.Context, requests []lock.Request, opts ResolveOptions) (*Resolution, error) {
@@ -62,32 +66,35 @@ func (s *Standing) ResolveComplete(ctx context.Context, requests []lock.Request,
 	if err != nil {
 		return nil, err
 	}
-	if !resolution.Complete() {
-		return nil, unresolvedError(s.Root, resolution)
+	if err := resolution.Refusal(); err != nil {
+		return nil, err
 	}
 	return resolution, nil
 }
 
-// DefaultDistro is the distro a bare name expands under here: the project's
-// selected root, else the configured default_distro.
+// DefaultDistro is the distro a bare name expands under: the standing project's
+// selected root, else the configured default_distro. A nil Standing, outside any project, answers the configured one.
 func (s *Standing) DefaultDistro() string {
-	if distro := s.SelectedDistro(); distro != "" {
-		return distro
+	if s != nil {
+		if distro := s.SelectedDistro(); distro != "" {
+			return distro
+		}
 	}
 	return config.ResolvedDefaultDistro()
 }
 
 // ResolveNames resolves each of names — parsed with the same grammar a `#DEP:` uses — the way `exec -o` does: a pinned name through its pin, any other name live against what is installed.
 //   - It returns one Mount per name, in order; a name nothing installed answers has an empty Path, for the caller to acquire.
-//   - A pinned artifact absent here, and an unpinned path, refuse naming `project restore`.
+//   - A name is typed, so a relative file is read from cwd, empty for the process's own working directory.
+//   - A pinned artifact absent here refuses naming `project restore`, and a file that does not exist refuses.
 //   - Candidate keys are read from the images, never from the disk cache.
-func (s *Standing) ResolveNames(ctx context.Context, names []string) ([]Mount, error) {
+func (s *Standing) ResolveNames(ctx context.Context, cwd string, names []string) ([]Mount, error) {
 	if len(names) == 0 {
 		return nil, nil
 	}
 	requests := make([]lock.Request, len(names))
 	for i, name := range names {
-		request, reason := lock.ParseDeclaration(name)
+		request, reason := s.Declare(name, "", cwd)
 		if reason != "" {
 			return nil, fmt.Errorf("%s: %s", name, reason)
 		}
@@ -99,19 +106,19 @@ func (s *Standing) ResolveNames(ctx context.Context, names []string) ([]Mount, e
 	}
 	answered := make(map[string]Mount, len(resolution.Mounts))
 	for _, mount := range resolution.Mounts {
-		answered[mount.Request] = mount
+		answered[mount.Declaration()] = mount
 	}
 	var refused Resolution
 	mounts := make([]Mount, len(requests))
 	for i, request := range requests {
-		if mount, ok := answered[request.Key]; ok {
+		if mount, ok := answered[request.Declaration()]; ok {
 			mounts[i] = mount
 			continue
 		}
-		if _, _, pinned := lock.MatchPinFor(s.Lock, request, s.DefaultDistro()); pinned || request.Kind != lock.KindName {
-			refused.Unresolved = append(refused.Unresolved, unresolvedFor(resolution, request.Key))
+		if _, _, pinned := lock.MatchPinFor(s.Lock, resolution.verified, request, s.DefaultDistro()); pinned || request.Kind != lock.KindName {
+			refused.Unresolved = append(refused.Unresolved, unresolvedFor(resolution, request))
 		}
-		mounts[i] = Mount{Request: request.Key}
+		mounts[i] = Mount{Request: request.Key, Type: request.Dep.Type}
 	}
 	if len(refused.Unresolved) > 0 {
 		return nil, unresolvedError(s.Root, &refused)
@@ -119,14 +126,67 @@ func (s *Standing) ResolveNames(ctx context.Context, names []string) ([]Mount, e
 	return mounts, nil
 }
 
-// unresolvedFor is the entry of resolution for key.
-func unresolvedFor(resolution *Resolution, key string) Unresolved {
+// Absent returns the lock keys of the pins that are not on this machine and that a restore can supply, sorted: of names, of env and of the root.
+//   - names and a .sqf env are read as ResolveNames reads them. For a writable .img env it is the env.sqf under it. env may be "".
+//   - What no pin answers is left out.
+//   - A pin that is not here and that no restore supplies, such as a changed file, is the error.
+//   - Candidate keys are read from the images, never from the disk cache.
+func (s *Standing) Absent(ctx context.Context, cwd string, names []string, env string) ([]string, error) {
+	var requests []lock.Request
+	if _, ok := s.Lock.Pins[lock.BaseKey]; ok {
+		requests = append(requests, lock.Request{Key: lock.BaseKey, Kind: lock.KindName})
+	}
+	switch {
+	case utils.IsImg(env):
+		if !filepath.IsAbs(env) {
+			env = filepath.Join(utils.ResolveWD(cwd), env)
+		}
+		names = append(slices.Clip(names), container.SnapshotPath(env))
+	case utils.IsSqf(env):
+		names = append(slices.Clip(names), env)
+	}
+	for _, name := range names {
+		request, reason := s.Declare(name, "", cwd)
+		if reason != "" {
+			return nil, fmt.Errorf("%s: %s", name, reason)
+		}
+		requests = append(requests, request)
+	}
+	resolution, err := Resolve(ctx, s.Root, s.Lock, requests, ResolveOptions{LiveResolve: true, Distro: s.DefaultDistro(), Uncached: true})
+	if err != nil {
+		return nil, err
+	}
+	var pins []string
+	var absent Resolution
+	supplied := true
 	for _, unresolved := range resolution.Unresolved {
-		if unresolved.Request == key {
+		if unresolved.Pin == "" {
+			continue
+		}
+		absent.Unresolved = append(absent.Unresolved, unresolved)
+		pins = append(pins, unresolved.Pin)
+		supplied = supplied && unresolved.Restorable
+	}
+	if !supplied {
+		return nil, unresolvedError(s.Root, &absent)
+	}
+	slices.Sort(pins)
+	return slices.Compact(pins), nil
+}
+
+// unresolvedFor is the entry of resolution for request, else the one for its pin key, which a problem of the lock is under.
+func unresolvedFor(resolution *Resolution, request lock.Request) Unresolved {
+	for _, unresolved := range resolution.Unresolved {
+		if unresolved.Declaration() == request.Declaration() {
 			return unresolved
 		}
 	}
-	return Unresolved{Request: key}
+	for _, unresolved := range resolution.Unresolved {
+		if unresolved.Request == request.Key {
+			return unresolved
+		}
+	}
+	return Unresolved{Request: request.Key, Type: request.Dep.Type}
 }
 
 // Base resolves the standing project's reserved root pin (lock.BaseKey) to a local path.
@@ -173,17 +233,34 @@ func (s *Standing) SelectedDistro() string {
 	return distro
 }
 
-// unresolvedError explains why a resolution came back incomplete and names
-// the one remedy. Shared wording for every caller standing in a project: an
-// unresolved declaration always means the same thing, whether it came from a
-// script scan, a manual -o, a helper's required overlays, or the reserved
-// base pin.
+// unresolvedError explains why a resolution came back incomplete, one line for each declaration.
+//   - It names `project restore` only when a pinned artifact is absent, which is what restore supplies.
+//   - A changed file names `project pin`, which keeps it, and `project restore --replace`.
+//   - `--replace` is not named for changed files no restore can bring back.
 func unresolvedError(root string, resolution *Resolution) error {
 	var out strings.Builder
 	fmt.Fprintf(&out, "this project cannot supply what was asked of it:")
 	for _, unresolved := range resolution.Unresolved {
-		fmt.Fprintf(&out, "\n  %s: %s", unresolved.Request, unresolved.Reason)
+		fmt.Fprintf(&out, "\n  %s: %s", unresolved.Declaration(), unresolved.Reason)
 	}
-	fmt.Fprintf(&out, "\n\nrun `condatainer project restore --project %s` to make them available", root)
+	if slices.ContainsFunc(resolution.Unresolved, func(u Unresolved) bool { return u.Restorable }) {
+		fmt.Fprintf(&out, "\n\nrun `condatainer project restore --project %s` to make what is locked available", root)
+	}
+	var changed []string
+	for _, unresolved := range resolution.Unresolved {
+		if unresolved.Changed != "" {
+			changed = append(changed, unresolved.Changed)
+		}
+	}
+	if len(changed) > 0 {
+		slices.Sort(changed)
+		out.WriteString("\n\nto keep a changed file, pin it again:")
+		for _, file := range slices.Compact(changed) {
+			fmt.Fprintf(&out, "\n  condatainer project pin --project %s %s%s", root, lock.PathPrefix, file)
+		}
+		if slices.ContainsFunc(resolution.Unresolved, func(u Unresolved) bool { return u.Changed != "" && !u.Unrestorable }) {
+			fmt.Fprintf(&out, "\nor bring back what is locked:\n  condatainer project restore --project %s --replace", root)
+		}
+	}
 	return errors.New(out.String())
 }

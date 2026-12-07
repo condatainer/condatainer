@@ -5,8 +5,11 @@ package testenv
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/condatainer/condatainer/internal/scheduler/jobenv"
 )
 
 // libexecToolDirs are the directories under the toolchain that hold executables.
@@ -49,7 +52,7 @@ func Isolate() (cleanup func()) {
 		panic(err)
 	}
 	for _, kv := range os.Environ() {
-		if name, _, _ := strings.Cut(kv, "="); strings.HasPrefix(name, "CNT_") {
+		if name, _, _ := strings.Cut(kv, "="); strings.HasPrefix(name, cntPrefix) {
 			os.Unsetenv(name)
 		}
 	}
@@ -67,27 +70,32 @@ func Isolate() (cleanup func()) {
 	return func() { os.RemoveAll(dir) }
 }
 
-// jobEnvPrefixes start the names of the variables a scheduler sets in a job.
-var jobEnvPrefixes = []string{"SLURM_", "PBS_", "LSB_", "_CONDOR_"}
+// cntPrefix starts the copy of each resource variable a CondaTainer job script exports.
+const cntPrefix = "CNT_"
 
-// jobEnvNames are the other variables that say what a job has: the ones PBS and CUDA set, and the resource variables CondaTainer exports, plain and with the CNT_ prefix.
-var jobEnvNames = []string{
-	"NCPUS", "CUDA_VISIBLE_DEVICES", "OMP_NUM_THREADS",
-	"NCPU", "MEM", "MEM_GB", "NNODE", "NRANK", "NRANK_PER_NODE",
-	"CNT_NCPU", "CNT_MEM", "CNT_MEM_GB", "CNT_NNODE", "CNT_NRANK", "CNT_NRANK_PER_NODE",
+// jobEnvNames are the job variables outside the scheduler prefixes: the ones PBS and CUDA set, OMP_NUM_THREADS, which PBS and a run set, each scheduler's tmp directory, and the resource variables CondaTainer exports, plain and with the CNT_ prefix.
+func jobEnvNames() []string {
+	names := []string{"NCPUS", "CUDA_VISIBLE_DEVICES", "OMP_NUM_THREADS"}
+	for _, s := range jobenv.Schedulers {
+		names = append(names, s.TmpDir)
+	}
+	for _, name := range jobenv.Resources {
+		names = append(names, name, cntPrefix+name)
+	}
+	return names
 }
 
 // jobEnv lists the names of the job variables in the environment.
 func jobEnv() []string {
+	others := jobEnvNames()
 	var names []string
 	for _, kv := range os.Environ() {
 		name, _, _ := strings.Cut(kv, "=")
-		hit := false
-		for _, prefix := range jobEnvPrefixes {
-			hit = hit || strings.HasPrefix(name, prefix)
-		}
-		for _, other := range jobEnvNames {
-			hit = hit || name == other
+		hit := slices.Contains(others, name)
+		for _, s := range jobenv.Schedulers {
+			for _, prefix := range s.Prefixes {
+				hit = hit || strings.HasPrefix(name, prefix)
+			}
 		}
 		if hit {
 			names = append(names, name)
@@ -111,4 +119,12 @@ func ClearJobEnvFor(t testing.TB) {
 		t.Setenv(name, "")
 		os.Unsetenv(name)
 	}
+}
+
+// Recipe is a recipe body that a build can run: a script gets a line reading $CNT_BUILD_PREFIX, and a definition at a .def path is returned as written.
+func Recipe(rel, body string) string {
+	if strings.HasSuffix(rel, ".def") {
+		return body
+	}
+	return body + "echo \"$CNT_BUILD_PREFIX\"\n"
 }

@@ -23,37 +23,3 @@ func EnsureTmpSubdir(dir string) error {
 	ShareWithParentGroup(dir)
 	return nil
 }
-
-// GetTmpDir returns the tmp directory for builds, from the first of these that is set:
-//  1. CNT_TMPDIR
-//  2. the scheduler's node-local storage: SLURM_TMPDIR, PBS_TMPDIR, LSF_TMPDIR, _CONDOR_SCRATCH_DIR
-//  3. TMPDIR
-//  4. /tmp
-//
-// cnt-$USER is appended so users do not collide.
-func GetTmpDir() string {
-	user := os.Getenv("USER")
-	if user == "" {
-		user = "condatainer"
-	}
-	sub := "cnt-" + user
-
-	// Priority 1: explicit override
-	if v := os.Getenv("CNT_TMPDIR"); v != "" {
-		return filepath.Join(v, sub)
-	}
-
-	// Priority 2: scheduler-assigned local node storage (fast per-job scratch)
-	for _, env := range []string{"SLURM_TMPDIR", "PBS_TMPDIR", "LSF_TMPDIR", "_CONDOR_SCRATCH_DIR"} {
-		if v := os.Getenv(env); v != "" {
-			return filepath.Join(v, sub)
-		}
-	}
-
-	// Priority 3: POSIX standard tmp dir
-	if v := os.Getenv("TMPDIR"); v != "" {
-		return filepath.Join(v, sub)
-	}
-
-	return filepath.Join("/tmp", sub)
-}

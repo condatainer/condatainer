@@ -2,6 +2,7 @@ package compare
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact/key"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/image"
+	"github.com/condatainer/condatainer/internal/notation"
 )
 
 // Artifact is one side of a comparison: what an image says it is, and the keys
@@ -42,7 +44,7 @@ type Artifact struct {
 	// identity is the canonical identity model, nil for a Conda app, whose keys
 	// derive directly from exports.
 	identity *key.Model
-	// unusable is set when the image cannot be held to a key at all.
+	// unusable is set when the image cannot be held to a key at all. An embedded recipe that does not parse is its problem lines.
 	unusable string
 }
 
@@ -154,6 +156,10 @@ func fromDir(dir, imagePath string) (Artifact, error) {
 	derived, err := key.VerifyDir(dir, m)
 	if err != nil {
 		artifact.unusable = fmt.Sprintf("%s: %v", rt.Name, err)
+		var bad *notation.FileError
+		if errors.As(err, &bad) {
+			artifact.unusable = bad.Lines()
+		}
 		return artifact, nil
 	}
 	artifact.Identity = derived.Identity.Ref.Digest()

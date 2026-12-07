@@ -16,7 +16,7 @@ func newProjectUnpinCmd() *cobra.Command {
 		Short: "Remove a manual pin",
 		Long: `Remove a manual pin, one that no script declares.
 
-- To drop any other pin, remove its #DEP: line and run ` + "`project lock`" + `.
+- To drop any other pin, remove the lines naming it and run ` + "`project lock`" + `.
 - The overlay file itself is never deleted.`,
 		Example: `  condatainer project unpin overlays/env.sqf
   condatainer project unpin ubuntu24/build-essential`,
@@ -31,8 +31,11 @@ func newProjectUnpinCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			request, err := lock.CanonicalRequest(args[0])
+			request, err := typedRequest(root, l, args[0])
 			if err != nil {
+				return err
+			}
+			if request, err = lock.CanonicalRequest(request); err != nil {
 				return err
 			}
 			entry, pinned := l.Pins[request]

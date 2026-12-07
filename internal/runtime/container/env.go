@@ -176,10 +176,20 @@ func imgContribution(imgPath string) (Contribution, *Diagnostic) {
 	return c, nil
 }
 
+// ErrEnvLine reports a .env line that is neither NAME=value, a comment nor blank.
+var ErrEnvLine = errors.New("not a NAME=value line or a comment")
+
 // ReadEnvSidecar reads the .env beside a writable overlay, with {prefix} left intact: substituting it is the caller's job, since a frozen artifact keeps the token and resolves it at load time.
 //   - A missing sidecar is not an error.
-//   - It is exported because freeze must carry these variables into the artifact: an installed image is immutable, and an environment that lost them at the freeze would lose them for good.
-func ReadEnvSidecar(imgPath string) ([]meta.EnvVar, error) {
+//   - A line that sets nothing is skipped.
+func ReadEnvSidecar(imgPath string) ([]meta.EnvVar, error) { return readEnvSidecar(imgPath, false) }
+
+// ReadEnvSidecarStrict is ReadEnvSidecar for a caller that cannot lose a line: one that sets nothing and is no comment is an ErrEnvLine naming it.
+func ReadEnvSidecarStrict(imgPath string) ([]meta.EnvVar, error) {
+	return readEnvSidecar(imgPath, true)
+}
+
+func readEnvSidecar(imgPath string, strict bool) ([]meta.EnvVar, error) {
 	file, err := os.Open(imgPath + ".env")
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -191,15 +201,18 @@ func ReadEnvSidecar(imgPath string) ([]meta.EnvVar, error) {
 
 	var vars []meta.EnvVar
 	scanner := bufio.NewScanner(file)
-	for scanner.Scan() {
+	for number := 1; scanner.Scan(); number++ {
 		key, value, note, ok := parseEnvLine(scanner.Text())
 		if !ok {
+			if text := strings.TrimSpace(scanner.Text()); strict && text != "" && !strings.HasPrefix(text, "#") {
+				return nil, fmt.Errorf("%s.env:%d: %w", imgPath, number, ErrEnvLine)
+			}
 			continue
 		}
 		vars = append(vars, meta.EnvVar{Key: key, Value: value, Note: note})
 	}
 	if err := scanner.Err(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%s.env: %w", imgPath, err)
 	}
 	return vars, nil
 }
@@ -224,6 +237,7 @@ func parseEnvLine(line string) (key, value, note string, ok bool) {
 // CollectOverlayEnv resolves environment variables for the given overlay paths,
 // returning configs, notes, and non-fatal diagnostics to present or log. It is
 // the one place degradation is reported.
+//   - A PATH an overlay sets is dropped with a warning, since PATH is built from the overlays.
 func CollectOverlayEnv(paths []string) (map[string]string, map[string]string, []Diagnostic) {
 	configs := map[string]string{}
 	notes := map[string]string{}
@@ -236,6 +250,11 @@ func CollectOverlayEnv(paths []string) (map[string]string, map[string]string, []
 		contribution, diag := resolveImage(cleanOverlayPath(overlay))
 		if diag != nil {
 			diagnostics = append(diagnostics, *diag)
+		}
+		if _, set := contribution.Configs["PATH"]; set {
+			delete(contribution.Configs, "PATH")
+			delete(contribution.Notes, "PATH")
+			diagnostics = append(diagnostics, ignoredPath(cleanOverlayPath(overlay)))
 		}
 
 		for key, value := range contribution.Configs {
@@ -253,6 +272,15 @@ func CollectOverlayEnv(paths []string) (map[string]string, map[string]string, []
 	}
 
 	return configs, notes, diagnostics
+}
+
+// ignoredPath is the warning for an overlay that sets PATH. A writable overlay sets it in its .env, and any other records it.
+func ignoredPath(path string) Diagnostic {
+	where := path + " records PATH"
+	if utils.IsWritableLayer(path) {
+		where = path + ".env sets PATH"
+	}
+	return Diagnostic{Level: "warn", Message: where + ", which is ignored: CondaTainer builds PATH."}
 }
 
 // cleanOverlayPath strips the :ro/:rw suffix ResolveOverlayPaths preserves; the

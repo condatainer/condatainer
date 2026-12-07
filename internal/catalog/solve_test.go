@@ -1,10 +1,15 @@
 package catalog
 
 import (
-	"context"
+	"github.com/condatainer/condatainer/internal/artifact"
+	"maps"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/condatainer/condatainer/internal/build/recipe"
+	"github.com/condatainer/condatainer/internal/module"
+	"github.com/condatainer/condatainer/internal/testenv"
 )
 
 // solveSource writes a distro-qualified template (two versions) and a bare
@@ -17,19 +22,19 @@ func solveSource(t *testing.T) Catalog {
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		if err := os.WriteFile(p, []byte(testenv.Recipe(rel, body)), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
 	write("recipes/ubuntu24/rstudio-server.def",
-		"#DESC:RStudio Server {version}\n#TARGET:ubuntu24/rstudio-server/{version}\n#PH:version:2025.05.0-160,2026.09.0-174\n")
+		"#DESC:RStudio Server {version}\n#TARGET:ubuntu24/rstudio-server/{version}\n#PH: version values=2025.05.0-160,2026.09.0-174\n")
 	write("recipes/ubuntu24/xfce4.def", "#DESC:XFCE4\n")
 	write("recipes/openjdk/17.0.15", "#DESC:OpenJDK 17.0.15\n")
 	write("recipes/openjdk/17.0.18", "#DESC:OpenJDK 17.0.18\n")
-	write("recipes/vendor", "#DESC:Vendor {version}\n#TARGET:vendor/{version}\n#PH:version:1.0,2.0\n")
-	write("recipes/vendor-template", "#DESC:Vendor {version}\n#TARGET:vendor/{version}\n#PH:version:1.0,2.0\n")
-	write("recipes/grch38/gtf-gencode-template", "#DESC:GTF {version}\n#TARGET:grch38/gtf/gencode/{version}\n#PH:version:45,46\n")
-	write("recipes/ubuntu24/tool-template.def", "#DESC:Tool {version}\n#TARGET:ubuntu24/tool/{version}\n#PH:version:1.0,2.0\n")
+	write("recipes/vendor", "#DESC:Vendor {version}\n#TARGET:vendor/{version}\n#PH: version values=1.0,2.0\n")
+	write("recipes/vendor-template", "#DESC:Vendor {version}\n#TARGET:vendor/{version}\n#PH: version values=1.0,2.0\n")
+	write("recipes/grch38/gtf-gencode-template", "#DESC:GTF {version}\n#TARGET:grch38/gtf/gencode/{version}\n#PH: version values=45,46\n")
+	write("recipes/ubuntu24/tool-template.def", "#DESC:Tool {version}\n#TARGET:ubuntu24/tool/{version}\n#PH: version values=1.0,2.0\n")
 	write("recipes/cellranger/9.0.1", "#DESC:cellranger\n")
 
 	cat, err := Open(t.Context(), []Spec{{Name: "local", Base: root}}, Cache{})
@@ -241,7 +246,7 @@ func dataSource(t *testing.T) Catalog {
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		if err := os.WriteFile(p, []byte(testenv.Recipe(rel, body)), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -297,51 +302,54 @@ func TestSolveNameBareDistroNotFound(t *testing.T) {
 	}
 }
 
-func TestSolveInstalledFlatOverlayWithoutRecipe(t *testing.T) {
-	installed := map[string][]string{"ubuntu24/xfce4": {"/images/ubuntu24--xfce4.sqf"}}
-
-	name, path, found, err := SolveInstalled(context.Background(), installed, "ubuntu24", "xfce4")
-	if err != nil || !found || name != "ubuntu24/xfce4" || path != "/images/ubuntu24--xfce4.sqf" {
-		t.Fatalf("got %q %q %v %v", name, path, found, err)
+// A tool's version offers the newest installed in its list, else default=, else the newest listed; any other axis offers only default=.
+func TestAxisDefaults(t *testing.T) {
+	entry := &recipe.Entry{
+		Deps: []string{"star/{star_version}", "grch38/gtf/gencode/{gencode_version}"},
+		PH: map[string][]string{
+			"star_version":    {"2.7.9a", "2.7.11b", "2.7.10a"},
+			"gencode_version": {"48", "49", "50"},
+			"read_length":     {"101", "151", "*"},
+		},
 	}
-	if _, _, found, _ := SolveInstalled(context.Background(), installed, "ubuntu24", "nothing"); found {
-		t.Error("an uninstalled name resolved")
+	have := func(installed ...string) module.Have {
+		return func(name string) []string {
+			if name == "star" {
+				return installed
+			}
+			return nil
+		}
+	}
+	for _, tc := range []struct {
+		name     string
+		have     module.Have
+		defaults map[string]string
+		want     map[string]string
+	}{
+		{"nothing installed takes the newest listed, whatever the order", nil, nil, map[string]string{"star_version": "2.7.11b"}},
+		{"the newest installed in the list", have("2.7.10a", "2.7.9a", "2.8.0"), nil, map[string]string{"star_version": "2.7.10a"}},
+		{"default= when nothing listed is installed", have("2.8.0"), map[string]string{"star_version": "2.7.9a"}, map[string]string{"star_version": "2.7.9a"}},
+		{"installed beats default=", have("2.7.10a"), map[string]string{"star_version": "2.7.9a"}, map[string]string{"star_version": "2.7.10a"}},
+		{"other axes offer default= only", nil, map[string]string{"read_length": "151"}, map[string]string{"star_version": "2.7.11b", "read_length": "151"}},
+	} {
+		entry.PHDefault = tc.defaults
+		if got := AxisDefaults(entry, tc.have); !maps.Equal(got, tc.want) {
+			t.Errorf("%s: AxisDefaults = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }
 
-// A bare or partial name completes only to a version that starts with a digit. A data overlay ends in a label, so it is named in full.
-func TestSolveInstalledCompletesOnlyToANumberedVersion(t *testing.T) {
-	installed := map[string][]string{
-		"grch38/genome/gencode": {"/images/data.sqf"},
-		"samtools/1.24":         {"/images/samtools.sqf"},
-		"ubuntu24/r/4.6.1":      {"/images/r461.sqf"},
-		"ubuntu24/r/4.6.0":      {"/images/r460.sqf"},
-		"ubuntu24/xfce4":        {"/images/xfce4.sqf"},
-	}
-	solve := func(raw string) (string, bool) {
-		name, _, found, err := SolveInstalled(context.Background(), installed, "ubuntu24", raw)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return name, found
-	}
-
-	for raw, want := range map[string]string{
-		"samtools":              "samtools/1.24",
-		"samtools/1":            "samtools/1.24",
-		"ubuntu24/r/4.6":        "ubuntu24/r/4.6.1",
-		"r/4.6":                 "ubuntu24/r/4.6.1",
-		"r":                     "ubuntu24/r/4.6.1",
-		"xfce4":                 "ubuntu24/xfce4", // no version: found as written
-		"grch38/genome/gencode": "grch38/genome/gencode",
+// type= takes a recipe of that type, as the index records it, and no installed version.
+func TestSolveDepByType(t *testing.T) {
+	cat := solveSource(t)
+	have := module.ListOf([]string{"9.9"})
+	for typ, want := range map[artifact.Type]string{
+		artifact.TypeOS:  "ubuntu24/rstudio-server/2026.09.0-174",
+		artifact.TypeApp: "",
 	} {
-		if name, found := solve(raw); !found || name != want {
-			t.Errorf("%q = %q, found=%v, want %q", raw, name, found, want)
-		}
-	}
-	for _, raw := range []string{"grch38/genome", "grch38", "grch38/genome/gen"} {
-		if name, found := solve(raw); found {
-			t.Errorf("%q completed to %q", raw, name)
+		res, found, err := cat.SolveDep(t.Context(), have, "ubuntu24", module.Dep{Name: "rstudio-server", Type: typ})
+		if err != nil || found != (want != "") || res.Name != want {
+			t.Errorf("type=%s: %q, %v, %v, want %q", typ, res.Name, found, err, want)
 		}
 	}
 }

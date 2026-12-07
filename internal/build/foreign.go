@@ -12,11 +12,12 @@ import (
 	"strconv"
 
 	"github.com/condatainer/condatainer/internal/artifact/meta"
-	"github.com/condatainer/condatainer/internal/catalog"
+	"github.com/condatainer/condatainer/internal/build/recipe"
 	"github.com/condatainer/condatainer/internal/image/freeze"
 	"github.com/condatainer/condatainer/internal/image/sif"
 	"github.com/condatainer/condatainer/internal/image/tool"
 	"github.com/condatainer/condatainer/internal/logging"
+	"github.com/condatainer/condatainer/internal/module"
 	execpkg "github.com/condatainer/condatainer/internal/runtime/exec"
 	"github.com/condatainer/condatainer/internal/toolpath"
 	"github.com/condatainer/condatainer/internal/utils"
@@ -59,8 +60,8 @@ func FromForeignRoot(ctx context.Context, targetPrefix, source, imagesDir string
 		}
 	}
 
-	nameVersion := nameFor(utils.NormalizeModule(filepath.Base(targetPrefix)), opts)
-	externalTyp := catalog.DeriveType(nameVersion, "", true, "")
+	nameVersion := nameFor(module.Normalize(filepath.Base(targetPrefix)), opts)
+	externalTyp := recipe.DeriveType(nameVersion, "", true, "")
 
 	targetDir := tmpRootForExternal(filepath.Dir(targetPrefix), externalTyp, true)
 	if absDir, err := filepath.Abs(targetDir); err == nil {

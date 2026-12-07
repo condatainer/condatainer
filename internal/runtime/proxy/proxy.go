@@ -29,9 +29,9 @@ func PidFilePath() string {
 }
 
 // LocalPidFilePath returns the node-local proxy PID file path (per-job mode).
-// Uses utils.GetTmpDir() which respects SLURM_TMPDIR, PBS_TMPDIR, etc.
+// Uses config.GetTmpDir() which respects SLURM_TMPDIR, PBS_TMPDIR, etc.
 func LocalPidFilePath() string {
-	return filepath.Join(utils.GetTmpDir(), "proxy.pid")
+	return filepath.Join(config.GetTmpDir(), "proxy.pid")
 }
 
 // SockPath returns the Unix socket path for the shared-mode SSH SOCKS5 tunnel.
@@ -43,7 +43,7 @@ func SockPath() string {
 // LocalSockPath returns the Unix socket path for the per-job SSH SOCKS5 tunnel.
 // Lives in the node-local tmpdir alongside LocalPidFilePath.
 func LocalSockPath() string {
-	return filepath.Join(utils.GetTmpDir(), "proxy.sock")
+	return filepath.Join(config.GetTmpDir(), "proxy.sock")
 }
 
 // ProxyState holds the state written to a proxy PID file.

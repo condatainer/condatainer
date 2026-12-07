@@ -8,6 +8,8 @@ import (
 	"io"
 	"net/http"
 	"time"
+
+	"github.com/condatainer/condatainer/internal/build/recipe"
 )
 
 // maxIndexSize bounds what a fetch will read, so a wrong URL cannot pull an
@@ -105,38 +107,27 @@ func (h *httpBackend) httpClient() *http.Client {
 	return &http.Client{Timeout: 60 * time.Second}
 }
 
-// entries reads the generated index, preferring the compressed copy.
-func (h *httpBackend) entries(ctx context.Context) (map[string]*Entry, []SkippedRecipe, error) {
-	data, err := h.readIndex(ctx, indexDir+"/recipes.json")
+// entries reads the generated index, which a source publishes compressed only.
+func (h *httpBackend) entries(ctx context.Context) (map[string]*recipe.Entry, []SkippedRecipe, error) {
+	gz, err := h.read(ctx, recipeIndex)
 	if err != nil {
 		return nil, nil, err
 	}
-	var raw map[string]*Entry
+	data, err := gunzip(gz)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%s: %s: %w", h.src.Name, recipeIndex, err)
+	}
+	var raw map[string]*recipe.Entry
 	if err := DecodeIndex(data, "recipes", &raw); err != nil {
 		return nil, nil, fmt.Errorf("%s index: %w", h.src.Name, err)
 	}
 	for name, e := range raw {
-		e.Name = name
+		e.Derive(name)
 	}
 	return raw, nil, nil
 }
 
-// readIndex tries path.gz first, since that is what a collection publishes for
-// a fetch, and falls back to the plain file.
-func (h *httpBackend) readIndex(ctx context.Context, path string) ([]byte, error) {
-	gz, gzErr := h.read(ctx, path+".gz")
-	if gzErr == nil {
-		if data, err := gunzip(gz); err == nil {
-			return data, nil
-		}
-	}
-	data, err := h.read(ctx, path)
-	if err != nil && gzErr != nil {
-		return nil, gzErr
-	}
-	return data, err
-}
-
+// gunzip reads a gzip file, up to maxIndexSize.
 func gunzip(data []byte) ([]byte, error) {
 	zr, err := gzip.NewReader(bytes.NewReader(data))
 	if err != nil {

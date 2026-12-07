@@ -230,11 +230,11 @@ func TestPlaceAtRefusesANonRegularDestination(t *testing.T) {
 	}
 }
 
-// ask: answers make an interactive rebuild plannable; without them the plan
+// Asked answers make an interactive rebuild plannable; without them the plan
 // refuses, because there is no terminal inside a restore.
 func TestAnswersMakeAnInteractiveRebuildPlannable(t *testing.T) {
 	root := projectRoot(t)
-	recipe := "#SOURCE:rel ask:paste the release link\necho build\n"
+	recipe := "#SOURCE: rel arch=amd64,arm64 prompt='paste the release link'\necho build\n"
 	app := newArtifact(t, "star/2.7.11b", recipe)
 	app.Source.RequiresInput = true
 	appPath := vendor(t, root, app, recipe)

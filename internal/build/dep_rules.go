@@ -6,8 +6,8 @@ import (
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/artifact"
-	"github.com/condatainer/condatainer/internal/catalog"
-	"github.com/condatainer/condatainer/internal/utils"
+	"github.com/condatainer/condatainer/internal/build/recipe"
+	"github.com/condatainer/condatainer/internal/module"
 )
 
 // validateDeps reports why a build of this type may not declare these dependencies, or nil.
@@ -27,24 +27,19 @@ func validateDeps(name string, typ artifact.Type, deps []string) error {
 
 	if typ != artifact.TypeData {
 		errs = append(errs, fmt.Errorf("%w: %s is type %s and may not declare #DEP: (%s); only data has build dependencies",
-			catalog.ErrInvalidRecipe, name, typ, strings.Join(deps, ", ")))
+			recipe.ErrInvalid, name, typ, strings.Join(deps, ", ")))
 	}
 
 	var paths []string
 	for _, dep := range deps {
-		if utils.IsPathDep(dep) {
+		if module.IsPathDep(dep) {
 			paths = append(paths, dep)
 		}
 	}
 	if len(paths) > 0 {
 		errs = append(errs, fmt.Errorf("%w: %s declares #DEP: %s; a build dependency must be a name/version, not an overlay path",
-			catalog.ErrInvalidRecipe, name, strings.Join(paths, ", ")))
+			recipe.ErrInvalid, name, strings.Join(paths, ", ")))
 	}
 
 	return errors.Join(errs...)
-}
-
-// validateRecipe reports why a catalog recipe may not be built: the dependency rules, then the headers its type may not declare.
-func validateRecipe(r *catalog.Recipe) error {
-	return errors.Join(validateDeps(r.Name, r.Type, r.Deps), r.Validate())
 }

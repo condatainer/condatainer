@@ -15,8 +15,11 @@ import (
 
 	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/config"
+	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/project/lock"
+	"github.com/condatainer/condatainer/internal/project/projecttest"
+	"github.com/condatainer/condatainer/internal/runtime/mount"
 	"github.com/condatainer/condatainer/internal/scheduler"
 	"github.com/condatainer/condatainer/internal/settings/settingstest"
 	"github.com/condatainer/condatainer/internal/utils"
@@ -38,7 +41,7 @@ func TestCheckAndInstallNamedOverlaysReusesInstalled(t *testing.T) {
 		}
 	}
 	write("recipes/ubuntu24/rstudio-server.def",
-		"#DESC:RStudio Server {version}\n#TARGET:ubuntu24/rstudio-server/{version}\n#PH:version:2025.05.0-160,2026.09.0-174\n")
+		"#DESC:RStudio Server {version}\n#TARGET:ubuntu24/rstudio-server/{version}\n#PH: version values=2025.05.0-160,2026.09.0-174\n")
 
 	imagesDir := t.TempDir()
 	installedName := "ubuntu24--rstudio-server--2026.09.0-174.sqf"
@@ -58,7 +61,7 @@ func TestCheckAndInstallNamedOverlaysReusesInstalled(t *testing.T) {
 		config.ResetCatalog()
 	})
 
-	paths, err := checkAndInstallNamedOverlays(context.Background(), []string{"rstudio-server"}, "ubuntu24")
+	paths, err := checkAndInstallNamedOverlays(context.Background(), []string{"rstudio-server"}, "ubuntu24", t.TempDir(), false)
 	if err != nil {
 		t.Fatalf("checkAndInstallNamedOverlays: %v", err)
 	}
@@ -93,11 +96,11 @@ func TestResolveOptionalOverlaysSkipsWhatIsNotInstalled(t *testing.T) {
 	installed := filepath.Join(installOverlays(t, "opencode--1.19.6.sqf"), "opencode--1.19.6.sqf")
 
 	got, err := ResolveOptionalOverlays(context.Background(), t.TempDir(),
-		[]string{"opencode/1", "codex", "{AGENT}"}, map[string]string{"AGENT": "opencode"}, true)
+		[]string{"opencode/1", "codex", "opencode min=1.19"}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []OptionalMount{{"opencode/1", installed}, {"codex", ""}, {"opencode", installed}}
+	want := []OptionalMount{{"opencode/1", installed}, {"codex", ""}, {"opencode min=1.19", installed}}
 	if !slices.Equal(got, want) {
 		t.Errorf("mounts = %v, want %v", got, want)
 	}
@@ -114,13 +117,59 @@ func TestResolveOptionalOverlaysInAProject(t *testing.T) {
 		t.Fatalf("StandingAt: standing = %v, err = %v; the test must stand in a project", standing, err)
 	}
 
-	got, err := ResolveOptionalOverlays(context.Background(), root, []string{"opencode", "codex"}, nil, false)
+	got, err := ResolveOptionalOverlays(context.Background(), root, []string{"opencode", "codex"}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []OptionalMount{{"opencode", installed}, {"codex", ""}}
 	if !slices.Equal(got, want) {
 		t.Errorf("mounts = %v, want %v", got, want)
+	}
+}
+
+// A -o overlay the job would not find refuses the launch. A relative file is read from the job's directory.
+func TestCheckOverlaysRefusesWhatTheJobWouldNotFind(t *testing.T) {
+	installOverlays(t, "opencode--1.19.6.sqf")
+	ctx := context.Background()
+	cwd := t.TempDir()
+	if err := os.WriteFile(filepath.Join(cwd, "extra.sqf"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckOverlays(ctx, cwd, []string{"opencode", "opencode/1.19.6:ro", "extra.sqf", "./extra.sqf:ro"}, false); err != nil {
+		t.Errorf("present overlays: %v", err)
+	}
+	err := CheckOverlays(ctx, cwd, []string{"opencode", "codex", "gone.sqf:ro"}, false)
+	if err == nil || !strings.HasSuffix(err.Error(), "not found: codex, gone.sqf") {
+		t.Errorf("missing overlays: err = %v", err)
+	}
+
+	script := filepath.Join(cwd, "h.sh")
+	if err := os.WriteFile(script, []byte("#!/bin/bash\n#TIME: 1h\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, err = PlanRun(ctx, RunOptions{ScriptName: "h", ScriptPath: script, CWD: cwd, Overlays: []string{"codex"}, NoSubmit: true})
+	if err == nil || !strings.Contains(err.Error(), "not found: codex") {
+		t.Errorf("PlanRun: err = %v", err)
+	}
+}
+
+// In a project a -o overlay answers to the lock, so a missing pinned file is refused as the lock refuses it.
+func TestCheckOverlaysInAProject(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	if err := lock.Publish(root, lock.New()); err != nil {
+		t.Fatal(err)
+	}
+	projecttest.PinEnv(t, root, "ref.sqf", "one")
+	if err := CheckOverlays(ctx, root, []string{"ref.sqf"}, false); err != nil {
+		t.Fatalf("pinned and here: %v", err)
+	}
+	if err := os.Remove(filepath.Join(root, "ref.sqf")); err != nil {
+		t.Fatal(err)
+	}
+	err := CheckOverlays(ctx, root, []string{"ref.sqf"}, false)
+	if err == nil || !strings.Contains(err.Error(), "this project cannot supply") {
+		t.Errorf("pinned and missing: err = %v", err)
 	}
 }
 
@@ -133,7 +182,7 @@ func TestResolveOptionalOverlaysReadsPaths(t *testing.T) {
 	}
 	missing := filepath.Join(dir, "gone.sqf")
 
-	got, err := ResolveOptionalOverlays(context.Background(), t.TempDir(), []string{present, missing}, nil, true)
+	got, err := ResolveOptionalOverlays(context.Background(), t.TempDir(), []string{present, missing}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,19 +192,23 @@ func TestResolveOptionalOverlaysReadsPaths(t *testing.T) {
 	}
 }
 
-// The #DEP: lines mount in the order written, required and optional together, and a skipped optional line leaves no gap.
-func TestDepOverlaysFollowTheWrittenOrder(t *testing.T) {
-	lines := []utils.DepLine{
-		{Name: "a"}, {Name: "b", Optional: true}, {Name: "c"}, {Name: "d", Optional: true}, {Name: "e", Optional: true},
+// The #DEP: and #SLOT: lines mount in the order written, required and optional together, and a skipped line leaves no gap.
+func TestDeclaredOverlaysFollowTheWrittenOrder(t *testing.T) {
+	lines := []mount.DepLine{
+		{Path: "a", Line: 2}, {Path: "b", Optional: true, Line: 3}, {Path: "c", Line: 6}, {Path: "d", Optional: true, Line: 7}, {Path: "e", Optional: true, Line: 8},
 	}
 	required := []string{"/img/a", "/img/c"}
 	optional := []OptionalMount{{"b", "/img/b"}, {"d", ""}, {"e", "/img/e"}}
+	slot := func(line int, path string) SlotMount {
+		return SlotMount{Binding: mount.Binding{Decl: mount.Decl{Line: line}}, Path: path}
+	}
 
-	got := depOverlays(lines, required, optional)
-	if want := []string{"/img/a", "/img/b", "/img/c", "/img/e"}; !slices.Equal(got, want) {
+	// A slot written between two lines mounts between them: here r sits before the line of c, as r sits before r-build-essential.
+	got := declaredOverlays(lines, required, optional, []SlotMount{slot(5, "/img/r"), slot(9, "/img/last")})
+	if want := []string{"/img/a", "/img/b", "/img/r", "/img/c", "/img/e", "/img/last"}; !slices.Equal(got, want) {
 		t.Errorf("overlays = %v, want %v", got, want)
 	}
-	if got := depOverlays(nil, nil, nil); len(got) != 0 {
+	if got := declaredOverlays(nil, nil, nil, nil); len(got) != 0 {
 		t.Errorf("no lines = %v, want nothing", got)
 	}
 }
@@ -179,7 +232,7 @@ func TestWrapperForwardsTermAndWaits(t *testing.T) {
 	if err := os.MkdirAll(stateDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	body := buildHelperCommandBody("t-1", "t", dir, stateDir, time.Hour, nil, nil, child, false)
+	body := buildHelperCommandBody("t-1", "t", dir, stateDir, time.Hour, nil, nil, child, nil, false)
 	wrapper := write("wrapper.sh", "#!/bin/bash\n"+body)
 
 	cmd := exec.Command("bash", wrapper)
@@ -217,7 +270,7 @@ func TestWrapperForwardsTermAndWaits(t *testing.T) {
 }
 
 func TestHelperBodyRecordsTheNodeBeforeSettingUp(t *testing.T) {
-	body := buildHelperCommandBody("t-1", "t", "/w", "/w/state", time.Hour, nil, nil, "true", false)
+	body := buildHelperCommandBody("t-1", "t", "/w", "/w/state", time.Hour, nil, nil, "true", nil, false)
 	started, port := strings.Index(body, "condatainer _helper started\n"), strings.Index(body, "_helper pick-port")
 	if started < 0 || started > port {
 		t.Errorf("_helper started should come before _helper pick-port:\n%s", body)
@@ -232,7 +285,7 @@ func TestGenerateWrapperHeadlessExportsResources(t *testing.T) {
 	if err := os.WriteFile(script, []byte("#!/bin/bash\necho hi\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	path, err := generateWrapper("demo-1", "demo", t.TempDir(), script, stateDir, "", "", nil, time.Hour, nil, spec, nil, "true")
+	path, err := generateWrapper("demo-1", "demo", t.TempDir(), script, stateDir, "", "", nil, time.Hour, nil, spec, nil, "true", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -328,7 +381,7 @@ func TestRunUsesACopyOfTheScript(t *testing.T) {
 	}
 
 	stateDir := filepath.Join(t.TempDir(), "state")
-	if _, err := generateWrapper("demo-1", "demo", t.TempDir(), script, stateDir, "", "", nil, time.Hour, nil, &scheduler.ResourceSpec{}, nil, "true"); err != nil {
+	if _, err := generateWrapper("demo-1", "demo", t.TempDir(), script, stateDir, "", "", nil, time.Hour, nil, &scheduler.ResourceSpec{}, nil, "true", nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(script, []byte("#!/bin/bash\necho v2\n"), 0o644); err != nil {
@@ -342,7 +395,7 @@ func TestRunUsesACopyOfTheScript(t *testing.T) {
 	if err := os.WriteFile(script, []byte("#!/bin/sh\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := generateWrapper("demo-2", "demo", t.TempDir(), script, filepath.Join(t.TempDir(), "s2"), "", "", nil, time.Hour, nil, &scheduler.ResourceSpec{}, nil, "true"); !errors.Is(err, utils.ErrShebang) {
+	if _, err := generateWrapper("demo-2", "demo", t.TempDir(), script, filepath.Join(t.TempDir(), "s2"), "", "", nil, time.Hour, nil, &scheduler.ResourceSpec{}, nil, "true", nil); !errors.Is(err, notation.ErrShebang) {
 		t.Errorf("a script with an unsupported interpreter line: %v", err)
 	}
 }
@@ -367,5 +420,69 @@ func TestNewHelperRunRecordsNoProject(t *testing.T) {
 		if run.NoProject != noProject {
 			t.Errorf("NoProject = %v, want %v", run.NoProject, noProject)
 		}
+	}
+}
+
+// The create a launch starts carries the launch's --no-project, and the root check then reads no project.
+func TestNoProjectReachesCreateAndTheRootCheck(t *testing.T) {
+	if got := createArgs([]string{"samtools/1.24"}, true); !slices.Equal(got, []string{"create", "--no-project", "samtools/1.24"}) {
+		t.Errorf("createArgs = %v", got)
+	}
+	if got := createArgs([]string{"samtools/1.24"}, false); !slices.Equal(got, []string{"create", "samtools/1.24"}) {
+		t.Errorf("createArgs = %v", got)
+	}
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "cnt-lock"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "cnt-lock", "lock.json"), []byte("{"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	read := checkRoot(context.Background(), root, false)
+	if read == nil {
+		t.Fatal("a broken lock was not read")
+	}
+	if err := checkRoot(context.Background(), root, true); err != nil && err.Error() == read.Error() {
+		t.Errorf("--no-project read the project: %v", err)
+	}
+}
+
+// A parameter, a directory and an overlay path reach the helper whole, whatever a shell would make of them.
+func TestHelperJobScriptKeepsValuesWhole(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "data(v2) & more")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := buildHelperCommandBody("t-1", "t", dir, dir, time.Hour,
+		map[string]string{"QUERY": "a;touch ran", "PICK": "x>y"}, nil, "true", nil, false)
+	var lines []string
+	for _, line := range strings.Split(body, "\n") {
+		if strings.HasPrefix(line, "export QUERY=") || strings.HasPrefix(line, "export PICK=") ||
+			strings.HasPrefix(line, "export CNT_HELPER_CWD=") || strings.HasPrefix(line, "cd ") {
+			lines = append(lines, line)
+		}
+	}
+	lines = append(lines, `printf '%s\n' "$QUERY" "$PICK" "$CNT_HELPER_CWD" "$PWD"`)
+	cmd := exec.Command("bash", "-ec", strings.Join(lines, "\n"))
+	cmd.Dir = t.TempDir()
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if want := "a;touch ran\nx>y\n" + dir + "\n" + dir + "\n"; string(out) != want {
+		t.Errorf("the script read %q, want %q", out, want)
+	}
+
+	script := filepath.Join(dir, "helper.sh")
+	if err := os.WriteFile(script, []byte("#!/bin/bash\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	overlay := filepath.Join(dir, "a;b.sqf")
+	command, err := buildCondatainerCmd(RunOptions{ScriptPath: script, Overlays: []string{overlay}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "-o " + utils.ShellQuote(overlay); !strings.Contains(command, want) {
+		t.Errorf("command lacks %s:\n%s", want, command)
 	}
 }

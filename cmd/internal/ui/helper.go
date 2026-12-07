@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -16,6 +17,7 @@ import (
 	"github.com/condatainer/condatainer/internal/build"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/helper"
+	"github.com/condatainer/condatainer/internal/helper/helperscript"
 	"github.com/condatainer/condatainer/internal/image/ext3"
 	"github.com/condatainer/condatainer/internal/project"
 	cntexec "github.com/condatainer/condatainer/internal/runtime/exec"
@@ -116,11 +118,11 @@ func OfferRecentSessions(ctx context.Context, name string,
 }
 
 // OfferProjectReuse looks up this project's shared history for name at cwd and offers the newest combination, confirmed like OfferRecentSessions and never silently applied.
-//   - Accepting sets opts.Overlays and opts.Slots and returns the params to seed.
+//   - Accepting sets opts.Overlays and opts.Slots. The shared history holds no parameter.
 //   - It does nothing outside a project or when opts.Overlays or opts.Slots is already set: an explicit -o or --slot, or a personal match, already answered.
-func OfferProjectReuse(ctx context.Context, name string, opts *helper.RunOptions) (map[string]string, error) {
+func OfferProjectReuse(ctx context.Context, name string, opts *helper.RunOptions) error {
 	if len(opts.Overlays) > 0 || len(opts.Slots) > 0 {
-		return nil, nil
+		return nil
 	}
 	cwd := opts.CWD
 	if cwd == "" {
@@ -128,41 +130,30 @@ func OfferProjectReuse(ctx context.Context, name string, opts *helper.RunOptions
 	}
 	standing, err := project.StandingAt(cwd)
 	if err != nil || standing == nil {
-		return nil, nil
+		return nil
 	}
 	location, err := filepath.Rel(standing.Root, cwd)
 	if err != nil {
-		return nil, nil
+		return nil
 	}
-	meta, _ := helper.ParseHelperScriptMeta(opts.ScriptPath)
-	used, err := helper.ListReusable(standing.Root, name, filepath.ToSlash(location), meta.Deps, meta.Slots)
+	h, _ := helperscript.Read(opts.ScriptPath)
+	used, err := helper.ListReusable(standing.Root, name, filepath.ToSlash(location), h.Slots)
 	if err != nil || len(used) == 0 {
-		return nil, nil
+		return nil
 	}
 	newest := used[0]
-	keys := make([]string, 0, len(newest.Params))
-	for k := range newest.Params {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	parts := make([]string, 0, len(keys)+len(newest.Overlays))
-	for _, k := range keys {
-		parts = append(parts, k+"="+newest.Params[k])
-	}
-	parts = append(parts, helper.RestoreSlots(meta.Slots, newest.Slots)...)
-	parts = append(parts, newest.Overlays...)
+	parts := append(helper.RestoreSlots(h.Slots, newest.Slots), newest.Overlays...)
 	fmt.Printf("A previous %s run in this project used: %s\n", name, strings.Join(parts, ", "))
 	fmt.Print("[?] Reuse it? [Y/n]: ")
 	line, err := utils.ReadLineContext(ctx)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if line == "" || strings.ToLower(strings.TrimSpace(line)) == "y" {
 		opts.Overlays = append([]string(nil), newest.Overlays...)
-		opts.Slots = helper.RestoreSlots(meta.Slots, newest.Slots)
-		return newest.Params, nil
+		opts.Slots = helper.RestoreSlots(h.Slots, newest.Slots)
 	}
-	return nil, nil
+	return nil
 }
 
 // ApplyHistoryRun copies a previous run's settings into opts. All values are
@@ -208,14 +199,16 @@ func ApplyHistoryRun(opts *helper.RunOptions, r *helper.HelperRun) {
 	if len(r.Overlays) > 0 {
 		opts.Overlays = append([]string(nil), r.Overlays...)
 	}
+	h, _ := helperscript.Read(opts.ScriptPath)
 	if len(r.Slots) > 0 {
-		meta, _ := helper.ParseHelperScriptMeta(opts.ScriptPath)
-		opts.Slots = helper.RestoreSlots(meta.Slots, r.Slots)
+		opts.Slots = helper.RestoreSlots(h.Slots, r.Slots)
 	}
-	if len(r.Params) > 0 {
-		opts.Params = make(map[string]string, len(r.Params))
-		for k, v := range r.Params {
-			opts.Params[k] = v
+	// A recorded parameter the helper no longer declares, or a value no longer in its values=, is dropped, so the parameter takes its default.
+	opts.Params = map[string]string{}
+	for _, p := range h.Params {
+		v, ok := r.Params[p.Name]
+		if ok && (v == "" || len(p.Values) == 0 || slices.Contains(p.Values, v)) {
+			opts.Params[p.Name] = v
 		}
 	}
 }
@@ -241,54 +234,29 @@ func OfferSingletonBlocked(name string, running []*helper.HelperRun, serverPort 
 // PromptSettings prints all settings in one combined block, then enters an edit loop where the user can type "key value" to update any field.
 //   - An empty line accepts all values and continues.
 //   - Pass spec=nil to skip resources.
-//   - Empty-default params pass through as empty — the script handles them.
+//   - It returns the parameter values given, by flag, the saved config, a reused run or the loop, and never a default, so history records only what was given.
 func PromptSettings(ctx context.Context,
-	params []helper.HelperParam, values, saved map[string]string, versions map[string][]string,
+	params []helperscript.Param, given, saved map[string]string,
 	opts *helper.RunOptions, spec *scheduler.ResourceSpec,
 ) (map[string]string, error) {
-	// ── resolve params ────────────────────────────────────────────────────────
+	// ── resolve params: --param, then the saved config, then a reused run ─────
 	result := make(map[string]string, len(params))
-	for k, v := range values {
+	for k, v := range given {
 		result[k] = v
 	}
-
-	type paramEntry struct {
-		p           helper.HelperParam
-		displayKey  string
-		versionList []string
-	}
-	paramEntries := make([]paramEntry, 0, len(params))
 	for _, p := range params {
-		defVal := p.Default
-		vlist := versions[p.Key]
-		// KEY=? auto-fills with first (latest) value from #VALUE: list.
-		if p.Optional && len(vlist) > 0 && defVal == "" {
-			defVal = vlist[0]
+		if _, ok := result[p.Name]; ok {
+			continue
 		}
-		// History params seed defaults (below saved config, above script defaults).
-		if hp, ok := opts.Params[p.Key]; ok && hp != "" {
-			defVal = hp
+		if v, ok := saved[helper.ParamConfigKey(p.Name)]; ok && v != "" {
+			result[p.Name] = v
+		} else if v, ok := opts.Params[p.Name]; ok {
+			result[p.Name] = v
 		}
-		if sv, ok := saved[strings.ToLower(p.Key)]; ok && sv != "" {
-			defVal = sv
-		}
-		if flagVal, fromFlag := values[p.Key]; fromFlag && len(vlist) > 0 {
-			// Validate flag-provided value against known versions; resolve partials.
-			matched := matchVersion(flagVal, vlist)
-			if matched != flagVal {
-				result[p.Key] = matched // silently resolve partial (e.g. "4.4" → "4.4.3")
-			} else if !slices.Contains(vlist, flagVal) {
-				return nil, fmt.Errorf("invalid value %q for --%s: not in known versions (%s)",
-					flagVal, strings.TrimPrefix(p.LongFlag, "--"), helper.FormatChoicesInline(vlist))
-			}
-		} else if _, ok := result[p.Key]; !ok {
-			result[p.Key] = defVal
-		}
-		dk := p.Key
-		if p.ShortFlag != "" {
-			dk = strings.TrimPrefix(p.ShortFlag, "-")
-		}
-		paramEntries = append(paramEntries, paramEntry{p, dk, vlist})
+	}
+	var missing *helper.ErrMissingParam
+	if _, err := helper.ResolveParams(params, result); err != nil && !errors.As(err, &missing) {
+		return nil, err
 	}
 
 	showResources := spec != nil
@@ -400,10 +368,8 @@ func PromptSettings(ctx context.Context,
 
 	// ── compute column width for path/env/overlay/param rows ─────────────────
 	maxDK := 1
-	for _, e := range paramEntries {
-		if len(e.displayKey) > maxDK {
-			maxDK = len(e.displayKey)
-		}
+	for _, p := range params {
+		maxDK = max(maxDK, len(p.Name))
 	}
 
 	printRow := func(key, val, desc, choices string) {
@@ -448,24 +414,18 @@ func PromptSettings(ctx context.Context,
 		printRow("o", strings.Join(opts.Overlays, ", "), "Read-only overlays", "")
 	}
 
-	// Script params at the end.
-	for _, e := range paramEntries {
-		rawVal := result[e.p.Key]
-		if rawVal == "" && e.p.Optional {
-			rawVal = "(optional)"
+	// Script params at the end, each shown with its value, else its default.
+	for _, p := range params {
+		val, ok := result[p.Name]
+		switch {
+		case !ok && p.Default != "":
+			val = p.Default
+		case val == "" && p.Optional:
+			val = "(optional)"
+		case val == "":
+			val = "(required)"
 		}
-		choices := ""
-		if len(e.versionList) > 0 {
-			choices = helper.FormatChoicesInline(e.versionList)
-		}
-		printRow(e.displayKey, rawVal, e.p.Description, choices)
-	}
-
-	// ── build param key lookup ────────────────────────────────────────────────
-	byParamKey := make(map[string]int, len(paramEntries)*2)
-	for i, e := range paramEntries {
-		byParamKey[strings.ToLower(e.p.Key)] = i
-		byParamKey[strings.ToLower(e.displayKey)] = i
+		printRow(p.Name, val, p.Desc, helper.FormatChoices(p.Values, 0, 0))
 	}
 
 	// ── edit loop ─────────────────────────────────────────────────────────────
@@ -483,7 +443,24 @@ func PromptSettings(ctx context.Context,
 			fmt.Print("[?] Format: key value — try again: ")
 			continue
 		}
-		k, v = strings.ToLower(strings.TrimSpace(k)), strings.TrimSpace(v)
+		k, v = strings.TrimSpace(k), strings.TrimSpace(v)
+
+		// A parameter is named exactly as declared, and comes before the built-in keys.
+		if i := slices.IndexFunc(params, func(p helperscript.Param) bool { return p.Name == k }); i >= 0 {
+			p := params[i]
+			if v == "-" && p.Optional {
+				v = ""
+			}
+			if v != "" && len(p.Values) > 0 && !slices.Contains(p.Values, v) {
+				fmt.Printf("[?] %q is not one of %s — try again: ", v, strings.Join(p.Values, ", "))
+				continue
+			}
+			result[p.Name] = v
+			fmt.Printf("  %s updated to %s\n", k, v)
+			fmt.Print("[Enter to continue, or key value to update]: ")
+			continue
+		}
+		k = strings.ToLower(k)
 
 		// Resource keys.
 		if showResources {
@@ -589,34 +566,15 @@ func PromptSettings(ctx context.Context,
 			continue
 		}
 
-		// Param keys.
-		idx, found := byParamKey[k]
-		if !found {
-			var validKeys []string
-			if showResources {
-				validKeys = append(validKeys, "c", "m", "t", "g")
-			}
-			validKeys = append(validKeys, "w", "e", "o", "a", "p")
-			for _, e := range paramEntries {
-				validKeys = append(validKeys, e.displayKey)
-			}
-			fmt.Printf("[?] Unknown key %q (valid: %s) — try again: ", k, strings.Join(validKeys, ", "))
-			continue
+		var validKeys []string
+		if showResources {
+			validKeys = append(validKeys, "c", "m", "t", "g")
 		}
-		e := paramEntries[idx]
-		if len(e.versionList) > 0 {
-			matched := matchVersion(v, e.versionList)
-			if matched != v {
-				fmt.Printf("  → resolved to %s\n", matched)
-				v = matched
-			} else if !slices.Contains(e.versionList, v) {
-				fmt.Printf("[?] %q is not a valid value (%s) — try again: ", v, helper.FormatChoicesInline(e.versionList))
-				continue
-			}
+		validKeys = append(validKeys, "w", "e", "o", "a", "p")
+		for _, p := range params {
+			validKeys = append(validKeys, p.Name)
 		}
-		result[e.p.Key] = v
-		fmt.Printf("  %s updated to %s\n", k, v)
-		fmt.Print("[Enter to continue, or key value to update]: ")
+		fmt.Printf("[?] Unknown key %q (valid: %s) — try again: ", k, strings.Join(validKeys, ", "))
 	}
 
 	return result, nil
@@ -680,14 +638,9 @@ func PrintLaunchSpec(plan *helper.RunPlan) {
 		}
 		utils.PrintMessage("  Optional: %s (%s)", o.Name, state)
 	}
-	if len(params) > 0 {
-		keys := make([]string, 0, len(params))
-		for k := range params {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		for _, k := range keys {
-			utils.PrintMessage("  %s: %s", k, params[k])
+	for _, p := range plan.Header.Params {
+		if v, ok := params[p.Name]; ok {
+			utils.PrintMessage("  %s: %s", p.Name, v)
 		}
 	}
 }
@@ -706,18 +659,18 @@ func WaitBeforeStart(ctx context.Context, d time.Duration) error {
 }
 
 // GuidedOverlayCreate runs the interactive wizard for creating a writable conda
-// overlay and installing the packages specified by meta.EnvPackages.
+// overlay and installing the helper's #ENV_PACKAGE: packages.
 // cwd is the working directory used to compute the default overlay path (env.img
 // lives next to the project so FindEnvOverlay can auto-detect it on later runs).
 // Returns the path of the created image.
-func GuidedOverlayCreate(ctx context.Context, helperName string, meta helper.HelperScriptMeta, params map[string]string, versions map[string][]string, cwd string) (string, error) {
+func GuidedOverlayCreate(ctx context.Context, helperName string, h helperscript.Header, cwd string) (string, error) {
 	if cwd == "" {
 		cwd, _ = os.Getwd()
 	}
 	defaultPath := filepath.Join(cwd, "env.img")
 
-	utils.PrintMessage("%s requires a writable overlay (conda environment).", helperName)
-	utils.PrintMessage("No overlay specified with -e/--env-img.")
+	utils.PrintMessage("%s requires a writable environment overlay.", helperName)
+	utils.PrintMessage("No overlay specified with -e/--env-overlay.")
 
 	imgPath, err := promptDefault(ctx, "[?] Overlay path", defaultPath)
 	if err != nil {
@@ -735,7 +688,7 @@ func GuidedOverlayCreate(ctx context.Context, helperName string, meta helper.Hel
 		return "", err
 	}
 	sizeMB := int(sizeMB64)
-	creationVars, err := promptCreationTokens(ctx, meta.EnvPackages, params, versions)
+	allPkgs, err := promptPackageSpecs(ctx, h.Packages)
 	if err != nil {
 		return "", err
 	}
@@ -744,15 +697,6 @@ func GuidedOverlayCreate(ctx context.Context, helperName string, meta helper.Hel
 	if err != nil {
 		return "", err
 	}
-
-	pkgTemplate := meta.EnvPackages
-	for k, v := range params {
-		pkgTemplate = strings.ReplaceAll(pkgTemplate, "{"+k+"}", v)
-	}
-	for k, v := range creationVars {
-		pkgTemplate = strings.ReplaceAll(pkgTemplate, "{"+k+"}", v)
-	}
-	allPkgs := strings.Fields(pkgTemplate)
 	if extraPkgs != "" {
 		allPkgs = append(allPkgs, strings.Fields(extraPkgs)...)
 	}
@@ -772,12 +716,13 @@ func GuidedOverlayCreate(ctx context.Context, helperName string, meta helper.Hel
 	} else {
 		utils.PrintMessage("Creating overlay; conda initialization will happen on first install")
 	}
-	if len(allPkgs) > 0 || meta.EnvPostInstall != "" {
+	pin := helper.PinCommand(h.Packages)
+	if len(allPkgs) > 0 || pin != "" {
 		if _, err := build.ResolveBase(ctx); err != nil {
 			return "", fmt.Errorf("overlay creation failed: %w", err)
 		}
 	}
-	if err := cntexec.CreateCondaOverlay(ctx, opts, allPkgs, meta.EnvPostInstall, false, io); err != nil {
+	if err := cntexec.CreateCondaOverlay(ctx, opts, allPkgs, pin, false, io); err != nil {
 		return "", fmt.Errorf("overlay creation failed: %w", err)
 	}
 	utils.PrintSuccess("Created overlay %s", imgPath)
@@ -785,34 +730,42 @@ func GuidedOverlayCreate(ctx context.Context, helperName string, meta helper.Hel
 	return imgPath, nil
 }
 
-// GuidedInstallMissing prompts the user to install packages that failed the
-// #ENV_PACKAGES: check. Prints the unsatisfied specs, asks Y/n, then runs
-// micromamba install inside the overlay if confirmed.
+// promptPackageSpecs is the spec that installs each package, in the order written.
+//   - A package with prompt= asks its version, from the versions conda lists within its range. An empty answer takes the newest.
+//   - One with a range and no prompt= takes the newest in range, so micromamba never gets a range.
+//   - Any other is installed as written.
+func promptPackageSpecs(ctx context.Context, pkgs []helperscript.Package) ([]string, error) {
+	var specs []string
+	for _, p := range pkgs {
+		if !helper.NeedsVersion(p) {
+			specs = append(specs, helper.InstallSpec(p, ""))
+			continue
+		}
+		versions, err := helper.PackageVersions(p)
+		if err != nil {
+			return nil, err
+		}
+		version := versions[0]
+		if p.Prompt != "" {
+			utils.PrintMessage("Available %s: %s", p.Name, strings.Join(versionChoicesDisplay(versions), ", "))
+			if version, err = promptDefault(ctx, "[?] "+p.Prompt, versions[0]); err != nil {
+				return nil, err
+			}
+		}
+		specs = append(specs, helper.InstallSpec(p, version))
+	}
+	return specs, nil
+}
+
+// GuidedInstallMissing offers to install the #ENV_PACKAGE: packages a check found missing or outside their range, asking each prompt= version first, and installs them into the overlay when confirmed.
 func GuidedInstallMissing(ctx context.Context, e *helper.ErrMissingPackages) error {
 	utils.PrintWarning("Conda packages not satisfied in %s:", e.EnvImg)
 	for _, m := range e.Messages {
 		fmt.Printf("  %s\n", m)
 	}
-
-	// For packages with unresolved version tokens, prompt the user to pick a version.
-	// Build pkgVersion (package name → chosen version) to inject into the install spec.
-	pkgVersion := make(map[string]string)
-	for pkg, vlist := range e.VersionChoices {
-		choices := versionChoicesDisplay(vlist)
-		utils.PrintMessage("Available %s: %s", pkg, strings.Join(choices, ", "))
-		label := strings.ToUpper(pkg[:1]) + pkg[1:] + " version"
-		val, err := promptDefault(ctx, "[?] "+label, latestVersion(vlist))
-		if err != nil {
-			return err
-		}
-		if val != "" {
-			matched := matchVersion(val, vlist)
-			if matched != val {
-				utils.PrintMessage("  → resolved to %s", matched)
-				val = matched
-			}
-			pkgVersion[pkg] = val
-		}
+	specs, err := promptPackageSpecs(ctx, e.Packages)
+	if err != nil {
+		return err
 	}
 
 	fmt.Print("[?] Install missing packages? [Y/n]: ")
@@ -822,16 +775,6 @@ func GuidedInstallMissing(ctx context.Context, e *helper.ErrMissingPackages) err
 	}
 	if line != "" && strings.ToLower(strings.TrimSpace(line)) != "y" {
 		return fmt.Errorf("aborted — install missing packages manually, then retry")
-	}
-
-	// Build final install specs, injecting chosen versions where applicable.
-	specs := make([]string, len(e.Specs))
-	for i, spec := range e.Specs {
-		if ver, ok := pkgVersion[spec]; ok {
-			specs[i] = spec + "=" + ver
-		} else {
-			specs[i] = spec
-		}
 	}
 	utils.PrintMessage("Installing: %s", strings.Join(specs, " "))
 	return cntexec.InstallPackages(ctx, e.EnvImg, specs, false, cntexec.IO{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr})
@@ -1024,35 +967,6 @@ func promptDefault(ctx context.Context, prompt, defaultVal string) (string, erro
 	return line, nil
 }
 
-func promptCreationTokens(ctx context.Context, imgPackages string, params map[string]string, versions map[string][]string) (map[string]string, error) {
-	result := make(map[string]string)
-	for _, tok := range extractEnvPackageTokens(imgPackages) {
-		if _, ok := params[tok]; ok {
-			continue
-		}
-		vlist := versions[tok]
-		defVal := latestVersion(vlist)
-		if len(vlist) > 0 {
-			choices := versionChoicesDisplay(vlist)
-			utils.PrintMessage("Available %s: %s", tok, strings.Join(choices, ", "))
-		}
-		label := formatTokenLabel(tok)
-		val, err := promptDefault(ctx, "[?] "+label, defVal)
-		if err != nil {
-			return nil, err
-		}
-		if len(vlist) > 0 && val != "" {
-			matched := matchVersion(val, vlist)
-			if matched != val {
-				utils.PrintMessage("  → resolved to %s", matched)
-				val = matched
-			}
-		}
-		result[tok] = val
-	}
-	return result, nil
-}
-
 // OfferStopPicker prompts the user to choose which running instance(s) to stop.
 //   - When name is empty, lists all running helpers with their names shown.
 //   - Returns the runs to stop: one entry when the user picks a number, all when "a" is entered.
@@ -1099,16 +1013,4 @@ func OfferStopPicker(ctx context.Context, name string, running []*helper.HelperR
 		return nil, nil // cancelled
 	}
 	return []*helper.HelperRun{running[idx-1]}, nil
-}
-
-func formatTokenLabel(tok string) string {
-	name := strings.TrimPrefix(tok, "CONDA_")
-	name = strings.TrimPrefix(name, "POSIT_")
-	words := strings.Fields(strings.ReplaceAll(name, "_", " "))
-	for i, w := range words {
-		if len(w) > 0 {
-			words[i] = strings.ToUpper(w[:1]) + strings.ToLower(w[1:])
-		}
-	}
-	return strings.Join(words, " ") + " version"
 }

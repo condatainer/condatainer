@@ -17,8 +17,8 @@ import (
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
-// helperIndexPath is where a collection publishes its helper listing.
-const helperIndexPath = "index/helpers.json"
+// helperIndexPath is where a collection publishes its helper listing, compressed only.
+const helperIndexPath = "index/helpers.json.gz"
 
 // ErrIndexEntry reports a helper index entry a build cannot use.
 var ErrIndexEntry = errors.New("helper: unusable index entry")
@@ -88,7 +88,7 @@ func helperIndexNotFound(err error) bool {
 
 // readHelperIndex lists the helpers a source offers.
 //   - A directory source is scanned for helpers/, and has no index to read.
-//   - An HTTP source lists them in index/helpers.json.gz, falling back to the plain file.
+//   - An HTTP source lists them in index/helpers.json.gz.
 func readHelperIndex(ctx context.Context, cat catalog.Catalog, src *catalog.Source, w io.Writer) (map[string]RemoteScriptEntry, error) {
 	if files, local, err := src.HelperFiles(); local {
 		if err != nil {
@@ -101,20 +101,19 @@ func readHelperIndex(ctx context.Context, cat catalog.Catalog, src *catalog.Sour
 				return nil, err
 			}
 			sum := sha256.Sum256(data)
-			scripts[filepath.Base(file)] = RemoteScriptEntry{Path: file, Description: descriptionOf(data), SHA256: hex.EncodeToString(sum[:])}
+			scripts[filepath.Base(file)] = RemoteScriptEntry{Path: file, Description: descriptionOf(file, data), SHA256: hex.EncodeToString(sum[:])}
 		}
 		return scripts, nil
-	}
-	if data, err := cat.ReadPath(ctx, src, helperIndexPath+".gz"); err == nil {
-		if plain, err := gunzip(data); err == nil {
-			return decodeHelperIndex(plain)
-		}
 	}
 	data, err := cat.ReadPath(ctx, src, helperIndexPath)
 	if err != nil {
 		return nil, err
 	}
-	return decodeHelperIndex(data)
+	plain, err := gunzip(data)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %s: %w", src.Name, helperIndexPath, err)
+	}
+	return decodeHelperIndex(plain)
 }
 
 func decodeHelperIndex(data []byte) (map[string]RemoteScriptEntry, error) {

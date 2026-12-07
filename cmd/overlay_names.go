@@ -16,10 +16,11 @@ import (
 //
 //   - In a project every value answers to its lock, and a name no pin answers resolves live.
 //   - Outside one, a name resolves against what is installed and a file is its own answer.
+//   - A relative file is read from the working directory.
 //   - A version constraint is refused.
 //   - An unanswered name or a file is returned unchanged outside a project, and is an error naming `project restore` inside.
 func resolveOverlayValues(ctx context.Context, values []string, standing *project.Standing) ([]string, error) {
-	out, mounts, err := resolveOverlayMounts(ctx, values, standing)
+	out, mounts, err := resolveOverlayMounts(ctx, values, standing, "")
 	if err != nil {
 		return nil, err
 	}
@@ -28,7 +29,8 @@ func resolveOverlayValues(ctx context.Context, values []string, standing *projec
 }
 
 // resolveOverlayMounts is resolveOverlayValues with nothing printed. It also returns the mounts the project resolver answered.
-func resolveOverlayMounts(ctx context.Context, values []string, standing *project.Standing) ([]string, []project.Mount, error) {
+//   - scriptDir is the folder of the script that writes the values, and empty for typed ones.
+func resolveOverlayMounts(ctx context.Context, values []string, standing *project.Standing, scriptDir string) ([]string, []project.Mount, error) {
 	requests := make([]lock.Request, 0, len(values))
 	suffixes := make([]string, 0, len(values))
 	kept := make([]int, 0, len(values))
@@ -38,7 +40,7 @@ func resolveOverlayMounts(ctx context.Context, values []string, standing *projec
 		if name == "" {
 			continue
 		}
-		request, reason := lock.ParseDeclaration(name)
+		request, reason := standing.Declare(name, scriptDir, "")
 		if reason != "" {
 			return nil, nil, fmt.Errorf("%s: %s", name, reason)
 		}
@@ -91,7 +93,9 @@ const (
 type scriptDep struct {
 	Request string
 	// Path is the overlay a run mounts. It is the request itself while the dependency is missing.
-	Path  string
+	Path string
+	// Name is the overlay name a name resolved to, empty for a file and while missing.
+	Name  string
 	State depState
 }
 
@@ -103,16 +107,11 @@ func (d scriptDep) IsFile() bool { return utils.IsOverlay(d.Request) || utils.Is
 
 // scriptDeps decides what a run mounts for each #DEP: of a script outside a project, with nothing printed.
 //   - The mounts are what the resolver answered, for a caller that names them.
-//   - A file is installed when it exists, relative to the current directory.
+//   - A file is installed when it exists beside the script, in scriptDir, or in the current directory.
 //   - A name the resolver answers is that overlay. A bare or partial name resolves to the newest installed one.
-//   - A name it leaves unchanged is installed when the installed map holds its exact name.
-//   - A version constraint is refused.
-func scriptDeps(ctx context.Context, deps []string) ([]scriptDep, []project.Mount, error) {
-	installed, err := getInstalledOverlaysMap()
-	if err != nil {
-		return nil, nil, err
-	}
-	solved, mounts, err := resolveOverlayMounts(ctx, deps, nil)
+//   - A name it leaves unanswered is missing.
+func scriptDeps(ctx context.Context, deps []string, scriptDir string) ([]scriptDep, []project.Mount, error) {
+	solved, mounts, err := resolveOverlayMounts(ctx, deps, nil, scriptDir)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -121,17 +120,18 @@ func scriptDeps(ctx context.Context, deps []string) ([]scriptDep, []project.Moun
 		d := scriptDep{Request: dep, Path: dep}
 		switch {
 		case d.IsFile():
-			if !utils.FileExists(dep) {
+			if len(mounts) == len(deps) && utils.FileExists(mounts[i].Path) {
+				d.Path = mounts[i].Path
+			} else {
 				d.State = depMissingFile
 			}
 		case solved[i] != dep:
 			d.Path = solved[i]
-		default:
-			if path, ok := installed[utils.NormalizeModule(dep)]; ok {
-				d.Path = path
-			} else {
-				d.State = depMissingName
+			if len(mounts) == len(deps) {
+				d.Name = mounts[i].Name
 			}
+		default:
+			d.State = depMissingName
 		}
 		out[i] = d
 	}

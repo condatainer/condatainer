@@ -16,9 +16,9 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/artifact/compare"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
-	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/image/squashfs"
 	"github.com/condatainer/condatainer/internal/logging"
+	"github.com/condatainer/condatainer/internal/registry/coord"
 )
 
 // Audience declares who can pull from an endpoint, and so decides what may be
@@ -38,9 +38,9 @@ type Audience string
 const (
 	// Public is the default. Anyone can pull, so only what is ours to
 	// redistribute may go here.
-	Public Audience = "public"
+	Public Audience = coord.Public
 	// Restricted is a registry only a known set of people can pull from.
-	Restricted Audience = "restricted"
+	Restricted Audience = coord.Restricted
 )
 
 // Accepts reports why an artifact may not be published to an endpoint of this
@@ -209,7 +209,7 @@ func Prepare(ctx context.Context, req PublishRequest) (*Prepared, error) {
 	// that names a source and gets it wrong is told, rather than publishing under
 	// a URL that links nowhere.
 	if source := strings.TrimSpace(req.Source); source != "" {
-		if err := catalog.ValidSourceURL(source); err != nil {
+		if err := coord.ValidSourceURL(source); err != nil {
 			return nil, err
 		}
 		annotations[AnnSource] = source
@@ -218,7 +218,7 @@ func Prepare(ctx context.Context, req PublishRequest) (*Prepared, error) {
 	// possibly before that field was checked, so it is dropped rather than
 	// refused: a malformed provenance URL links nothing either way, and it is not
 	// a reason to block distribution.
-	if err := catalog.ValidSourceURL(annotations[AnnSource]); err != nil {
+	if err := coord.ValidSourceURL(annotations[AnnSource]); err != nil {
 		log.Warn("Dropping the source annotation", "name", m.Name, "err", err)
 		delete(annotations, AnnSource)
 	}

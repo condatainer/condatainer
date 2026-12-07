@@ -11,6 +11,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/condatainer/condatainer/internal/scheduler/jobenv"
+	"github.com/condatainer/condatainer/internal/scheduler/jobrequest"
 )
 
 // SchedulerType represents the type of job scheduler
@@ -253,7 +256,7 @@ type ScriptSpecs struct {
 	// A script whose directives set none takes its resources from the #KEY: headers.
 	NativeResources bool
 	// Conditions says which line each header with conditional lines chose.
-	Conditions     []Condition
+	Conditions     []jobrequest.Condition
 	RawFlags       []string      // ALL original directives — immutable audit log
 	RemainingFlags []string      // Directives not absorbed by Spec or Control
 	ScriptType     SchedulerType // Scheduler type detected from script directives
@@ -652,21 +655,10 @@ func ActiveTmpDir() string {
 // IsInsideJob checks if we're currently running inside a scheduler job.
 // This is useful to avoid nested job submission.
 func IsInsideJob() bool {
-	// Check SLURM
-	if _, ok := os.LookupEnv("SLURM_JOB_ID"); ok {
-		return true
-	}
-	// Check PBS
-	if _, ok := os.LookupEnv("PBS_JOBID"); ok {
-		return true
-	}
-	// Check LSF
-	if _, ok := os.LookupEnv("LSB_JOBID"); ok {
-		return true
-	}
-	// Check HTCondor
-	if _, ok := os.LookupEnv("_CONDOR_JOB_AD"); ok {
-		return true
+	for _, s := range jobenv.Schedulers {
+		if _, ok := os.LookupEnv(s.Job); ok {
+			return true
+		}
 	}
 	return false
 }
@@ -679,14 +671,14 @@ type ParsedScript struct {
 	Native      bool          // Native directives were read
 }
 
-// ParseScriptAny reads the resources a script asks for from one source, and its job control from both.
+// parseScriptAny reads the resources a script asks for from one source, and its job control from both.
 //   - The resources come from the first source that sets one: the current scheduler's directives, then the #KEY: resource headers, then another scheduler's directives.
 //   - A native directive that sets no resource, such as --nodelist, does not hide the headers. It passes through to the job.
 //   - Job control (name, output, error, partition, account) is read from the directives and the headers. A field named in both is an error.
-//   - A resource header beside a native directive that sets a resource is ignored with a warning.
+//   - A resource header beside a native directive that sets a resource is ignored with a warning, and a conditional one is refused.
 //   - A source passed over prints one note.
 //   - A script written for one scheduler can run on another.
-func ParseScriptAny(scriptPath string, subjects Subjects) (*ParsedScript, error) {
+func parseScriptAny(scriptPath string, headers jobHeaders) (*ParsedScript, error) {
 	// Determine current scheduler type — use active scheduler if already initialized.
 	var currentType SchedulerType
 	if s := ActiveScheduler(); s != nil {
@@ -697,11 +689,11 @@ func ParseScriptAny(scriptPath string, subjects Subjects) (*ParsedScript, error)
 
 	if currentType != SchedulerUnknown {
 		if parsed, err := parseNativeScript(scriptPath, currentType); err != nil || parsed != nil {
-			parsed, err = withHeaders(scriptPath, parsed, err, subjects)
+			parsed, err = withHeaders(scriptPath, parsed, err, headers)
 			return noteIgnoredSources(scriptPath, parsed, err)
 		}
 	}
-	if parsed, err := parseHeaderScript(scriptPath, currentType, subjects); err != nil || parsed != nil {
+	if parsed, err := parseHeaderScript(scriptPath, currentType, headers); err != nil || parsed != nil {
 		return noteIgnoredSources(scriptPath, parsed, err)
 	}
 	for _, schedType := range []SchedulerType{SchedulerSLURM, SchedulerPBS, SchedulerLSF, SchedulerHTCondor} {
@@ -709,7 +701,7 @@ func ParseScriptAny(scriptPath string, subjects Subjects) (*ParsedScript, error)
 			continue
 		}
 		if parsed, err := parseNativeScript(scriptPath, schedType); err != nil || parsed != nil {
-			parsed, err = withHeaders(scriptPath, parsed, err, subjects)
+			parsed, err = withHeaders(scriptPath, parsed, err, headers)
 			return noteIgnoredSources(scriptPath, parsed, err)
 		}
 	}
@@ -778,7 +770,7 @@ func getEnvInt64(key string) *int64 {
 //   - An HTCondor job's count is GpusProvisioned in its job ad. HTCondor sets CUDA_VISIBLE_DEVICES=10000 in a job without GPUs, to hide them.
 //   - Any other job's count is the entries of CUDA_VISIBLE_DEVICES.
 func jobGpuCount() *int {
-	if _, ok := os.LookupEnv("_CONDOR_JOB_AD"); ok {
+	if _, ok := os.LookupEnv(jobenv.HTCondor.Job); ok {
 		if n, ok := jobAdInt("GpusProvisioned", "RequestGPUs"); ok {
 			count := int(n)
 			return &count
@@ -803,19 +795,18 @@ func getCudaDeviceCount() *int {
 	return &count
 }
 
-// ReadScriptSpecsFromPath reads a script's scheduler specs, translating from whichever scheduler wrote it.
+// ReadScriptSpecsFor reads a script's scheduler specs, translating from whichever scheduler wrote it.
+//   - request is the script's job headers, as its kind's reader decoded them. A conditional header chooses its line by the slots subjects binds.
 //   - The result is never nil.
 //   - A different script scheduler gives a warning, not an error.
-//   - Without directives HasDirectives is false and Spec holds GetSpecDefaults().
+//   - Without directives or headers HasDirectives is false and Spec holds GetSpecDefaults().
 //   - HasDirectives and IsUnparsed tell the three states apart.
-func ReadScriptSpecsFromPath(scriptPath string) (*ScriptSpecs, error) {
-	return ReadScriptSpecsFor(scriptPath, Subjects{})
+func ReadScriptSpecsFor(scriptPath string, request jobrequest.Request, subjects jobrequest.Subjects) (*ScriptSpecs, error) {
+	return readScriptSpecs(scriptPath, jobHeaders{request: request, subjects: subjects})
 }
 
-// ReadScriptSpecsFor is ReadScriptSpecsFromPath with the slots of the script bound, so a conditional header chooses its line.
-func ReadScriptSpecsFor(scriptPath string, subjects Subjects) (*ScriptSpecs, error) {
-	// Parse script using any available parser
-	parsed, err := ParseScriptAny(scriptPath, subjects)
+func readScriptSpecs(scriptPath string, headers jobHeaders) (*ScriptSpecs, error) {
+	parsed, err := parseScriptAny(scriptPath, headers)
 	if err != nil {
 		return nil, err
 	}

@@ -39,7 +39,11 @@ func newProjectPinCmd() *cobra.Command {
 			if len(args) > 1 {
 				identity = args[1]
 			}
-			pinned, err := lock.Pin(root, args[0], identity, lock.PinOptions{})
+			request, err := typedRequest(root, current, args[0])
+			if err != nil {
+				return err
+			}
+			pinned, err := lock.Pin(root, request, identity, lock.PinOptions{})
 			if err != nil {
 				return err
 			}

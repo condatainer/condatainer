@@ -24,7 +24,8 @@ var projectCmd = &cobra.Command{
 	Long: `Pin, restore and publish the overlays a project's scripts depend on.
 
 - A project is a folder holding a cnt-lock/ directory.
-- Locking pins every #DEP: in its scripts to one exact overlay.
+- ` + "`project init`" + ` makes one.
+- Locking pins each #DEP: and #SLOT: overlay of its scripts to one build.
 - The same scripts then run the same way on another machine.
 
 Every overlay has two keys:
@@ -59,6 +60,7 @@ type pinReport struct {
 var restoreJobRules = map[string]string{
 	"no-prebuilt": jobRepeats, "keep-build-deps": jobRepeats, "replace": jobRepeats,
 	"only":      "the command builder sets it to the artifact the job is for",
+	"pin":       "--only already names the one artifact the job is for",
 	"dry-run":   "a plan is shown and nothing is submitted",
 	"no-submit": "the job is the submission",
 	"usage":     jobRepeats,
@@ -70,15 +72,15 @@ type stepAt struct{ artifact, destination string }
 
 func init() {
 	rootCmd.AddCommand(projectCmd)
-	projectCmd.PersistentFlags().StringVar(&projectDir, "project", "", "Project root (default: the current directory)")
-	projectCmd.AddCommand(newProjectLockCmd(), newProjectStatusCmd(), newProjectPinCmd(), newProjectUnpinCmd(),
+	projectCmd.PersistentFlags().StringVar(&projectDir, "project", "", "Project root (default: the nearest project at or above the current directory)")
+	projectCmd.AddCommand(newProjectInitCmd(), newProjectLockCmd(), newProjectStatusCmd(), newProjectPinCmd(), newProjectUnpinCmd(),
 		newProjectIgnoreCmd(),
 		newProjectSelectDistroCmd(), newProjectSelectMatchCmd(), newProjectListCmd(), newProjectValidateCmd(),
 		newProjectRestoreCmd(), newProjectRegistryCmd())
 }
 
-// projectRoot resolves the root a command acts on — the current directory, or
-// the one --project names — and reports it once.
+// projectRoot resolves the root a command acts on — the nearest project at or
+// above the current directory, or the one --project names — and reports it once.
 func projectRoot(announce bool) (string, error) {
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -86,8 +88,7 @@ func projectRoot(announce bool) (string, error) {
 	}
 	root, err := lock.RootFor(projectDir, cwd)
 	if errors.Is(err, lock.ErrNoProject) {
-		return "", fmt.Errorf("%w\na project is a directory containing %s; create one with %s, or name it with %s",
-			err, "cnt-lock/", "condatainer project lock", "--project DIR")
+		return "", noProjectError(err, projectDir)
 	}
 	if err != nil {
 		return "", err
@@ -96,6 +97,32 @@ func projectRoot(announce bool) (string, error) {
 		utils.PrintMessage("Project: %s", root)
 	}
 	return root, nil
+}
+
+// noProjectError is why there is no project to act on. A directory --project named that lies inside one is told which.
+func noProjectError(err error, named string) error {
+	if named != "" {
+		if above, aboveErr := lock.RootAbove(named); aboveErr == nil {
+			return fmt.Errorf("%w\nit is inside the project at %s", err, above)
+		}
+	}
+	return fmt.Errorf("%w\na project is a directory containing cnt-lock/; create one with `condatainer project init`, or name it with --project DIR", err)
+}
+
+// typedRequest is what was typed to a project command as a declaration: its pin key, and type= when it has one.
+//   - A file is read from the current directory and keyed by where it is under the root.
+//   - A name, and a `path:` key, which is relative to the root, are taken as written.
+func typedRequest(root string, current *lock.Lock, value string) (string, error) {
+	value = strings.TrimSpace(value)
+	if strings.HasPrefix(value, lock.PathPrefix) {
+		return lock.CanonicalRequest(value)
+	}
+	standing := &project.Standing{Root: root, Lock: current}
+	request, reason := standing.Declare(value, "", "")
+	if reason != "" {
+		return "", fmt.Errorf("%w: %s", lock.ErrInvalid, reason)
+	}
+	return request.Declaration(), nil
 }
 
 // printSymlinks reports what the scan skipped as symlinks: a script is a warning, since its #DEP: is never pinned, and a directory is a note.
@@ -108,6 +135,18 @@ func printSymlinks(scripts, dirs []string) {
 	}
 }
 
+// printChangedFiles warns about the project files that differ from their pins.
+func printChangedFiles(files []string) {
+	if len(files) == 0 {
+		return
+	}
+	utils.PrintWarning("%d file(s) differ from their pins:", len(files))
+	for _, file := range files {
+		utils.PrintMessage("  %s%s", lock.PathPrefix, file)
+	}
+	utils.PrintHint("Run `condatainer project pin <file>` to lock a file as it is now.")
+}
+
 // printUnpinnedHelperOverlays prints the overlays used by helpers but not
 // pinned, under a heading apart from the unpinned #DEP: list.
 func printUnpinnedHelperOverlays(names []string) {
@@ -118,7 +157,18 @@ func printUnpinnedHelperOverlays(names []string) {
 	for _, name := range names {
 		utils.PrintMessage("  %s", name)
 	}
-	utils.PrintHint("Run `condatainer project pin <name> <identity>` to pin one, if it should be locked.")
+	utils.PrintHint("Run `condatainer project pin <name or file>` to pin one, if it should be locked.")
+}
+
+// printWritableOverlays lists the writable overlays helpers use, which no pin can cover.
+func printWritableOverlays(files []string) {
+	if len(files) == 0 {
+		return
+	}
+	utils.PrintMessage("Writable overlays used by helpers, not pinned until frozen:")
+	for _, file := range files {
+		utils.PrintMessage("  %s", file)
+	}
 }
 
 // printManualPinUsage prints, next to the manual pins report, which
@@ -203,22 +253,60 @@ func verifyLock(root string, l *lock.Lock) (*lock.Verified, []lock.Problem) {
 // inconsistent with what it vendors, a declaration nothing can pin, and a
 // declaration with no pin. Push and validate share it so a project cannot be
 // publishable and invalid at once.
-func projectProblems(l *lock.Lock, scanned *lock.ScanResult, problems []lock.Problem) []string {
+func projectProblems(l *lock.Lock, verified *lock.Verified, scanned *lock.ScanResult, problems []lock.Problem) []string {
 	out := problemStrings(problems)
 	if reason := missingBaseProblem(l); reason != "" {
 		out = append(out, reason)
 	}
 	for _, finding := range scanned.Findings {
-		out = append(out, fmt.Sprintf("%s:%d: %s", finding.Script, finding.Line, finding.Reason))
+		out = append(out, findingLine(finding))
 	}
-	for _, request := range requestsNeedingPin(l, scanned) {
+	for _, request := range requestsNeedingPin(l, verified, scanned) {
 		out = append(out, fmt.Sprintf("%s is declared but not pinned (%s)",
-			request.Key, strings.Join(request.Scripts, ", ")))
+			request.Declaration(), strings.Join(request.Scripts, ", ")))
 	}
 	for _, key := range lock.StalePins(l, scanned) {
 		out = append(out, stalePinProblem(key))
 	}
 	return out
+}
+
+// findingLine is a finding as "script:line: reason", without the line for a problem of the whole script.
+func findingLine(f lock.Finding) string {
+	if f.Line == 0 {
+		return f.Script + ": " + f.Reason
+	}
+	return fmt.Sprintf("%s:%d: %s", f.Script, f.Line, f.Reason)
+}
+
+// splitFindings separates the headers a reader refused from the other findings.
+func splitFindings(found []lock.Finding) (headers, others []lock.Finding) {
+	for _, f := range found {
+		if f.Header {
+			headers = append(headers, f)
+		} else {
+			others = append(others, f)
+		}
+	}
+	return headers, others
+}
+
+// printHeaderErrors prints the refused headers together, under one headline.
+func printHeaderErrors(print func(string, ...any), headers []lock.Finding) {
+	if len(headers) == 0 {
+		return
+	}
+	var lines []string
+	scripts := map[string]bool{}
+	for _, f := range headers {
+		lines = append(lines, findingLine(f))
+		scripts[f.Script] = true
+	}
+	noun := "scripts"
+	if len(scripts) == 1 {
+		noun = "script"
+	}
+	print("Header errors in %d %s:\n%s", len(scripts), noun, strings.Join(lines, "\n"))
 }
 
 // stalePinProblem is the line for a pin no script declares any more.
@@ -248,13 +336,13 @@ func problemStrings(problems []lock.Problem) []string {
 // the lock the way Reconcile does. An unpinnable request is not needPin:
 // there is nowhere for restore to put an answer, and it is already a scan
 // finding rather than a missing pin.
-func requestsNeedingPin(l *lock.Lock, scanned *lock.ScanResult) []lock.Request {
+func requestsNeedingPin(l *lock.Lock, verified *lock.Verified, scanned *lock.ScanResult) []lock.Request {
 	var out []lock.Request
 	for _, request := range scanned.Requests {
 		if !request.Kind.Pinnable() {
 			continue
 		}
-		if _, _, ok := lock.MatchPin(l, request); !ok {
+		if _, _, ok := lock.MatchPin(l, verified, request); !ok {
 			out = append(out, request)
 		}
 	}

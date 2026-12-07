@@ -16,7 +16,7 @@ import (
 const lockedRecipe = `#TYPE: app
 #DESC: an aligner
 #URL: https://example.invalid/star
-#ENV:PATH={prefix}/bin
+#ENV: STAR_HOME value={prefix}
 #SBATCH --cpus-per-task=4
 echo build
 `
@@ -70,7 +70,7 @@ func TestNewLockedObjectBuildsFromTheVendoredRecipe(t *testing.T) {
 	if got.Image.Description != "an aligner" || got.Image.URL != "https://example.invalid/star" {
 		t.Errorf("descriptive metadata = %#v", got.Image)
 	}
-	if len(got.Image.Env) != 1 || got.Image.Env[0].Key != "PATH" {
+	if len(got.Image.Env) != 1 || got.Image.Env[0].Key != "STAR_HOME" {
 		t.Errorf("env = %#v, want the recipe's #ENV:", got.Image.Env)
 	}
 	if got.Image.Prefix != meta.Prefix("star/2.7.11b", artifact.TypeApp) {
@@ -106,7 +106,7 @@ func TestNewLockedObjectEmbedsTheRecipeVerbatim(t *testing.T) {
 // does. The placeholders come from the manifest, which is the only record of
 // which variant this is.
 func TestNewLockedObjectExpandsATemplateWithTheRecordedPlaceholders(t *testing.T) {
-	template := "#TYPE: data\n#PH: release: 49,50\n#TARGET: gencode/{release}\necho {release}\n"
+	template := "#TYPE: data\n#PH: release values=49,50\n#TARGET: gencode/{release}\necho {release}\n"
 	spec := lockedSpec(t, template)
 	spec.Manifest = lockedManifest("gencode/49")
 	spec.Manifest.Type = artifact.TypeData
@@ -234,10 +234,10 @@ func TestNewLockedObjectRefusesAnUnvendoredRecipe(t *testing.T) {
 	}
 }
 
-// ask: answers are supplied per invocation because they are never recorded.
+// Asked answers are supplied per invocation because they are never recorded.
 // A count that does not match the prompts would fetch the wrong file for a source.
 func TestNewLockedObjectChecksInputAnswersAgainstThePrompts(t *testing.T) {
-	recipe := "#TYPE: app\n#SOURCE:rel ask:which release?\n#SOURCE:bld ask:which build?\necho build\n"
+	recipe := "#TYPE: app\n#SOURCE: rel arch=amd64,arm64 prompt='which release?'\n#SOURCE: bld arch=amd64,arm64 prompt='which build?'\necho build\n"
 	spec := lockedSpec(t, recipe)
 	spec.Manifest.Source.RequiresInput = true
 

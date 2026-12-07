@@ -16,13 +16,17 @@ import (
 
 	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
+	"github.com/condatainer/condatainer/internal/build/recipe"
 	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/conda"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/image/producer"
 	"github.com/condatainer/condatainer/internal/logging"
+	"github.com/condatainer/condatainer/internal/module"
+	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/runtime/apptainer"
 	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/jobrequest"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
@@ -54,6 +58,8 @@ type ScriptSpecs = scheduler.ScriptSpecs
 // BuildObject holds all state and implements all build operations.
 type BuildObject struct {
 	buildSource string
+	// packages are the specs of a Conda build of several packages, each as typed.
+	packages []string
 	// submitJob is whether the build may go to the scheduler. A job re-runs
 	// `create`, so a build has it only when the command can be reproduced: a
 	// catalog name, or the file and target of an external script (SetJobArgs).
@@ -62,7 +68,9 @@ type BuildObject struct {
 	// named by the catalog.
 	jobArgs    []string
 	tempSource bool // Whether buildSource is a temp file this object wrote
-	update     bool // If true, rebuild even if overlay already exists (atomic .new swap)
+	// resources are the recipe's #NCPU:, #MEM:, #TIME: and #GPU:, as the recipe reader decoded them.
+	resources jobrequest.Resources
+	update    bool // If true, rebuild even if overlay already exists (atomic .new swap)
 	// storeOverflow files the finished build under its identity instead of the
 	// bare name, so a second build of a name is kept beside the first rather
 	// than skipped. Set per object: it is what the user asked to build, never
@@ -83,10 +91,13 @@ type BuildObject struct {
 	description string
 
 	// Every question the build puts to the user and the answers, same order: one
-	// per #SOURCE: ask:, consumed by the fetch. None is in Spec, so none can enter
-	// the manifest.
+	// per asked #SOURCE:, consumed by the fetch. None is in Spec, so none can
+	// enter the manifest.
 	inputPrompts []string
 	inputAnswers []string
+
+	// tests are the recipe's #TEST: commands, placeholders filled, run in order after the script.
+	tests []string
 
 	// Placeholder values for a template recipe, e.g. {"star_version": "2.7.11b"}.
 	// Handed to the catalog, which expands the recipe before it is written out.
@@ -284,8 +295,8 @@ func (b *BuildObject) Build(ctx context.Context, buildDeps bool) error {
 // Must be called before setting buildType = BuildTypeConda.
 func (b *BuildObject) setupCondaFields() error {
 	parts := strings.Split(b.spec.Image.Name, "/")
-	if b.buildSource != "" {
-		// Custom buildSource (YAML or comma-separated packages): name without version is OK.
+	if b.buildSource != "" || len(b.packages) > 0 {
+		// A file or a package list: name without version is OK.
 		if len(parts) == 2 {
 			b.packageName = parts[0]
 			b.packageVersion = parts[1]
@@ -330,9 +341,9 @@ func (b *BuildObject) setCondaSpec() {
 			slog.Default().Debug("could not capture conda input file", "path", b.buildSource, "err", err)
 		}
 		src.File = &SourceFile{Name: filepath.Base(b.buildSource), Data: data}
-		b.spec.Image.Description, _ = utils.FindAnnotation(utils.ScanAnnotations(data), "#DESC")
-	case b.buildSource != "":
-		src.Packages = strings.Split(b.buildSource, ",")
+		b.spec.Image.Description = descOf(data)
+	case len(b.packages) > 0:
+		src.Packages = slices.Clone(b.packages)
 	default:
 		src.Package = &CondaPackage{
 			Name:           b.packageName,
@@ -556,11 +567,11 @@ func (b *BuildObject) IsInstalled() bool {
 	return err == nil
 }
 
-// GetMissingDependencies lists the dependencies that are not installed. An
+// GetMissingDependencies lists the dependencies that are not installed, as written. An
 // overlay path is satisfied by the file being there, a name by an installed
-// version that satisfies it.
+// release in its range.
 func (b *BuildObject) GetMissingDependencies() ([]string, error) {
-	installed := getInstalledOverlays()
+	have := InstalledVersions(nil)
 	var missing []string
 	for _, dep := range b.spec.Dependencies {
 		// An overlay path is satisfied by the file being there. The installed map
@@ -572,30 +583,12 @@ func (b *BuildObject) GetMissingDependencies() ([]string, error) {
 			}
 			continue
 		}
-		parsed, err := utils.ParseDep(dep)
+		parsed, err := module.ParseDep(dep)
 		if err != nil {
 			continue
 		}
-		if parsed.Op == "" {
-			// Exact match.
-			if !installed[parsed.NameVersion()] {
-				missing = append(missing, dep)
-			}
-			continue
-		}
-		// Constraint present: accept any installed version of the same package
-		// that the dep admits — at or above the minimum, never above the
-		// preferred version.
-		prefix := parsed.Name + "/"
-		satisfied := false
-		for key := range installed {
-			if version, ok := strings.CutPrefix(key, prefix); ok && parsed.Satisfies(version) {
-				satisfied = true
-				break
-			}
-		}
-		if !satisfied {
-			missing = append(missing, parsed.NameVersion()) // build the preferred version
+		if have.Newest(parsed) == "" {
+			missing = append(missing, dep)
 		}
 	}
 	return missing, nil
@@ -681,10 +674,7 @@ func (b *BuildObject) parseScriptMetadata(ctx context.Context) error {
 	if b.buildSource == "" {
 		return nil
 	}
-	if err := b.parseDependencies(); err != nil {
-		return err
-	}
-	if err := b.parseInputPrompts(ctx); err != nil {
+	if err := b.parseRecipeHeaders(ctx); err != nil {
 		return err
 	}
 	if err := b.collectInputAnswers(ctx); err != nil {
@@ -693,24 +683,19 @@ func (b *BuildObject) parseScriptMetadata(ctx context.Context) error {
 	return b.resolveResourceSpec()
 }
 
-// parseDependencies reads #DEP: lines from the build script into the Spec.
-// Skips parsing when the catalog already materialized the recipe, whose deps
-// arrive expanded.
-func (b *BuildObject) parseDependencies() error {
-	if b.spec.Dependencies != nil {
-		return nil
+// descOf is the value of the first #DESC: of text's header block, or "".
+func descOf(text []byte) string {
+	for _, a := range notation.Scan(text) {
+		if a.Key == "#DESC" {
+			return a.Value
+		}
 	}
-	deps, err := utils.ScriptDependencies(b.buildSource)
-	if err != nil {
-		return fmt.Errorf("failed to parse dependencies: %w", err)
-	}
-	b.spec.Dependencies = deps
-	return nil
+	return ""
 }
 
-// parseInputPrompts reads the #SOURCE: ask: prompts from the build source and sets b.inputPrompts.
-// Skips parsing when the catalog already materialized the recipe.
-func (b *BuildObject) parseInputPrompts(ctx context.Context) error {
+// parseRecipeHeaders reads the #DEP: lines, the asked #SOURCE: prompts and the #TEST: commands from the build source.
+// Skips parsing when the catalog already materialized the recipe, whose deps arrive expanded.
+func (b *BuildObject) parseRecipeHeaders(ctx context.Context) error {
 	if b.inputPrompts != nil || b.tempSource {
 		return nil
 	}
@@ -719,15 +704,21 @@ func (b *BuildObject) parseInputPrompts(ctx context.Context) error {
 		return fmt.Errorf("failed to open %s: %w", b.buildSource, err)
 	}
 	defer file.Close()
-	recipe, err := catalog.ParseRecipe(b.buildSource, file)
+	rec, err := recipe.Parse(b.buildSource, file)
 	if err != nil {
 		return fmt.Errorf("failed to parse inputs: %w", err)
 	}
-	b.inputPrompts = recipe.Prompts(planArch(ctx))
+	if err := rec.CheckBuildable(); err != nil {
+		return fmt.Errorf("%s: %w", b.buildSource, err)
+	}
+	b.inputPrompts, b.tests, b.resources = rec.Prompts(planArch(ctx)), rec.Tests, rec.Resources
+	if b.spec.Dependencies == nil {
+		b.spec.Dependencies = rec.Deps
+	}
 	return nil
 }
 
-// collectInputAnswers asks for every question the recipe declares: each #SOURCE: ask:, in order.
+// collectInputAnswers asks for every question the recipe declares: each asked #SOURCE:, in order.
 func (b *BuildObject) collectInputAnswers(ctx context.Context) error {
 	b.inputAnswers = []string{}
 	if len(b.inputPrompts) == 0 || planOnly(ctx) {
@@ -747,40 +738,21 @@ func (b *BuildObject) collectInputAnswers(ctx context.Context) error {
 		return fmt.Errorf("recipe for %s requires input, but no TTY is available", b.spec.Image.Name)
 	}
 
-	log := logging.FromContext(ctx)
-	for _, prompt := range b.inputPrompts {
-		msg := strings.ReplaceAll(prompt, `\\n`, "\n")
-		msg = strings.ReplaceAll(msg, "\\n", "\n")
-		for _, line := range strings.Split(msg, "\n") {
-			log.Info(line, "kind", "note")
-		}
-		fmt.Print("Enter here: ")
-		input, err := utils.ReadLineContext(ctx)
-		if err != nil {
-			return err
-		}
-		// A path is made absolute where it was typed, so a submitted job finds the same file.
-		if path, ok := localFile(strings.TrimSpace(input)); ok {
-			input = path
-		}
-		b.inputAnswers = append(b.inputAnswers, input)
-
-		// Only where someone is being asked: a job reading piped answers on a
-		// node was checked when they were typed, on the login node.
-		if utils.IsInteractiveShell() {
-			warnIfLinkLacksVersion(log, b.spec.Image.Name, input)
-		}
+	answers, err := AskInputs(ctx, b.spec.Image.Name, b.inputPrompts)
+	if err != nil {
+		return err
 	}
+	b.inputAnswers = answers
 	return nil
 }
 
 // resolveResourceSpec parses the resources the build script asks for and sets b.scriptSpecs.
 //   - The script is read from one source, as a run script is: the current scheduler's directives, else the #KEY: resource headers, else another scheduler's directives.
-//   - Container headers (#BIND:, #WRITABLE:, #FAKEROOT:) mean nothing to a build and are ignored. A build writes its own logs, so #OUTPUT: and #ERROR: have no effect.
+//   - The resource headers come from the recipe reader, which has already refused every header a build recipe does not read, container and job-control headers included.
 //
 // Applies the priority chain: DefaultSpec() → script → current job resources.
 func (b *BuildObject) resolveResourceSpec() error {
-	specs, err := scheduler.ReadScriptSpecsFromPath(b.buildSource)
+	specs, err := scheduler.ReadScriptSpecsFor(b.buildSource, b.resources.Request(), jobrequest.Subjects{})
 	if err != nil {
 		return err
 	}
@@ -812,7 +784,7 @@ func NewStoreBuildObject(ctx context.Context, nameVersion string, imagesDir stri
 }
 
 func newBuildObject(ctx context.Context, nameVersion string, external bool, imagesDir string, update, store bool) (*BuildObject, error) {
-	normalized := utils.NormalizeModule(nameVersion)
+	normalized := module.Normalize(nameVersion)
 
 	// Handle channel annotation (e.g. "bioconda::star/2.7.11b"):
 	// strip the channel prefix for path/naming; keep it for the micromamba spec.
@@ -831,7 +803,7 @@ func newBuildObject(ctx context.Context, nameVersion string, external bool, imag
 	// Provisional type from the name shape. The recipe's entry is authoritative
 	// and may override it via #TYPE:, but the workspace has to be sited before
 	// anything is looked up — createConcreteType re-points it if the type moves.
-	typ := catalog.DeriveType(normalized, "", false, "")
+	typ := recipe.DeriveType(normalized, "", false, "")
 
 	// Use fast local storage for app builds; keep a stable path for data.
 	// A definition build re-sites this in asDefinitionBuild once its type is known.
@@ -895,7 +867,7 @@ type sourceOptions struct{ name, description string }
 // WithName names the artifact, whatever the target path is called. It also
 // overrides a script's #TARGET:.
 func WithName(name string) Option {
-	return func(o *sourceOptions) { o.name = utils.NormalizeModule(name) }
+	return func(o *sourceOptions) { o.name = module.Normalize(name) }
 }
 
 // WithDescription sets the artifact's description, over any #DESC: the source
@@ -928,11 +900,21 @@ func nameFor(fallback string, opts []Option) string {
 }
 
 // NewCondaObjectWithSource creates a Conda BuildObject packing one image from a
-// custom buildSource: a YAML or spec file path, or a comma-separated package
-// list, into imagesDir/<nameVersion>.sqf. With WithName, nameVersion only
-// spells the file, verbatim, and the option is the artifact's name.
-func NewCondaObjectWithSource(nameVersion, buildSource, imagesDir string, update bool, opts ...Option) (*BuildObject, error) {
-	normalized := utils.NormalizeModule(nameVersion)
+// YAML or spec file into imagesDir/<nameVersion>.sqf. With an empty file it
+// installs the package nameVersion names. With WithName, nameVersion only spells
+// the file, verbatim, and the option is the artifact's name.
+func NewCondaObjectWithSource(nameVersion, file, imagesDir string, update bool, opts ...Option) (*BuildObject, error) {
+	return newCondaObject(nameVersion, file, nil, imagesDir, update, opts)
+}
+
+// NewCondaObjectWithPackages is NewCondaObjectWithSource for a list of package
+// specs. A spec is passed whole, so a comma in one belongs to it.
+func NewCondaObjectWithPackages(nameVersion string, packages []string, imagesDir string, update bool, opts ...Option) (*BuildObject, error) {
+	return newCondaObject(nameVersion, "", packages, imagesDir, update, opts)
+}
+
+func newCondaObject(nameVersion, file string, packages []string, imagesDir string, update bool, opts []Option) (*BuildObject, error) {
+	normalized := module.Normalize(nameVersion)
 	name, fileStem := normalized, strings.ReplaceAll(normalized, "/", "--")
 	if o := applyOptions(opts); o.name != "" {
 		name, fileStem = o.name, nameVersion
@@ -954,14 +936,15 @@ func NewCondaObjectWithSource(nameVersion, buildSource, imagesDir string, update
 	ws := workspaceFor(name, tmpDir, false)
 
 	slog.Default().Debug("creating conda build object",
-		"nameVersion", nameVersion, "buildSource", buildSource,
+		"nameVersion", nameVersion, "file", file, "packages", packages,
 		"targetOverlay", targetOverlay, "cntDir", ws.CntDir)
 
 	base := &BuildObject{
 		spec:        Spec{Image: ImageSpec{Name: name, Type: artifact.TypeApp}},
 		ws:          ws,
 		tgt:         targetFor(targetOverlay),
-		buildSource: buildSource,
+		buildSource: file,
+		packages:    slices.Clone(packages),
 		update:      update,
 		description: applyOptions(opts).description,
 	}
@@ -998,20 +981,21 @@ func (b *BuildObject) captureLocalSourceSpec(isDef bool) {
 	} else {
 		b.spec.Source = SourceSpec{Script: &ScriptSource{File: file, Prompts: b.inputPrompts}}
 	}
+	b.spec.Source.RequiresInput = len(b.inputPrompts) > 0
 	b.embedSource(SourceFile{Name: meta.RecipeFileName, Data: data})
 
-	recipe, err := catalog.ParseRecipe(b.buildSource, bytes.NewReader(data))
+	rec, err := recipe.Parse(b.buildSource, bytes.NewReader(data))
 	if err != nil {
 		slog.Default().Debug("could not parse build source for metadata", "path", b.buildSource, "err", err)
 		return
 	}
-	b.spec.Image.Description = recipe.Description
-	b.spec.Image.URL = recipe.URL
-	b.spec.Image.License = recipe.License
-	b.spec.Image.Redistribute = recipe.Redistributable()
+	b.spec.Image.Description = rec.Description
+	b.spec.Image.URL = rec.URL
+	b.spec.Image.License = rec.License
+	b.spec.Image.Redistribute = rec.Redistributable()
 	b.spec.Image.Prefix = meta.Prefix(b.spec.Image.Name, b.spec.Image.Type)
-	b.spec.Image.Env = envFromRecipe(recipe.Env)
-	b.spec.Image.Noarch = recipe.Noarch()
+	b.spec.Image.Env = envFromRecipe(rec.Env)
+	b.spec.Image.Noarch = rec.Noarch()
 }
 
 // FromExternalSource creates a BuildObject from an external build script or def file: the `-f <script>.sh` / `.def` path.
@@ -1021,31 +1005,20 @@ func (b *BuildObject) captureLocalSourceSpec(isDef bool) {
 //   - A path artifact's filename carries no naming claim.
 func FromExternalSource(ctx context.Context, targetPrefix, source string, isApptainer bool, imagesDir string, update bool, opts ...Option) (*BuildObject, error) {
 	nameVersion := filepath.Base(targetPrefix)
-	nameVersion = utils.NormalizeModule(nameVersion)
+	nameVersion = module.Normalize(nameVersion)
 
 	// Determine build type from source file extension
 	isDef := isApptainer || strings.HasSuffix(source, ".def")
 	isShell := strings.HasSuffix(source, ".sh") || strings.HasSuffix(source, ".bash")
-	externalType := "app"
-	var target string
+	var declared, target string
 	var deps []string
-	if isShell {
-		parsedType, err := GetTypeFromScript(source)
-		if err != nil {
-			return nil, fmt.Errorf("failed to parse external build type: %w", err)
-		}
-		externalType = parsedType
-
-		if deps, err = utils.ScriptDependencies(source); err != nil {
-			return nil, fmt.Errorf("failed to parse external build dependencies: %w", err)
-		}
-	}
-	// A definition declares its name the same way; a remote URI has no file to read.
+	// A script and a definition are read as a recipe is; a remote URI has no file to read.
 	if isShell || strings.HasSuffix(source, ".def") {
-		var err error
-		if target, err = GetTargetFromScript(source); err != nil {
-			return nil, fmt.Errorf("failed to parse external build target: %w", err)
+		rec, name, err := readExternal(source)
+		if err != nil {
+			return nil, err
 		}
+		declared, target, deps = rec.DeclaredType, name, rec.Deps
 	}
 	if target != "" {
 		nameVersion = target
@@ -1054,7 +1027,7 @@ func FromExternalSource(ctx context.Context, targetPrefix, source string, isAppt
 
 	// A definition is always os; a shell build follows the declared or
 	// derived type.
-	externalTyp := catalog.DeriveType(nameVersion, "", isDef, externalType)
+	externalTyp := recipe.DeriveType(nameVersion, "", isDef, declared)
 
 	// The same rules a catalog recipe answers to: only data may depend on
 	// anything, and an edge is a name/version rather than an overlay path.
@@ -1225,16 +1198,15 @@ func resolveBuildSource(ctx context.Context, base *BuildObject, tmpDir string) (
 		return false, isContainer, nil
 	}
 
-	recipe, err := cat.Open(ctx, base.spec.Image.Name, base.vars)
+	rec, err := cat.Open(ctx, base.spec.Image.Name, base.vars)
 	if err != nil {
 		return false, false, fmt.Errorf("failed to read recipe for %s: %w", base.spec.Image.Name, err)
 	}
-	// Validation happens here rather than while indexing, so one bad recipe stops
-	// its own build instead of taking a whole collection out of every listing.
-	if err := validateRecipe(recipe); err != nil {
+	// The #DEP: rules need the artifact's type. It comes from the recipe's name and file format, which only a recipe read from its source path carries.
+	if err := validateDeps(rec.Name, rec.Type, rec.Deps); err != nil {
 		return false, false, err
 	}
-	if err := recipe.BuildableOn(planArch(ctx)); err != nil {
+	if err := rec.BuildableOn(planArch(ctx)); err != nil {
 		return false, false, err
 	}
 
@@ -1243,42 +1215,42 @@ func resolveBuildSource(ctx context.Context, base *BuildObject, tmpDir string) (
 	} else {
 		base.retargetWorkspace()
 	}
-	path, err := writeRecipeFile(recipe, base.ws.Source)
+	path, err := writeRecipeFile(rec, base.ws.Source)
 	if err != nil {
 		return false, false, err
 	}
 	base.buildSource = path
 	base.tempSource = true
-	base.inputPrompts = recipe.Prompts(planArch(ctx))
+	base.inputPrompts, base.tests, base.resources = rec.Prompts(planArch(ctx)), rec.Tests, rec.Resources
 
 	// The recipe is authoritative over the index entry, which can be stale.
-	base.spec.Image.Type = recipe.Type
-	base.spec.Image.Description = recipe.Description
-	base.spec.Image.URL = recipe.URL
-	base.spec.Image.License = recipe.License
-	base.spec.Image.Redistribute = recipe.Redistributable()
-	base.spec.Dependencies = recipe.Deps
-	base.spec.Image.Prefix = meta.Prefix(base.spec.Image.Name, recipe.Type)
-	base.spec.Image.Env = envFromRecipe(recipe.Env)
-	base.spec.Image.Noarch = recipe.Noarch()
-	// recipe.Text is the template, tokens intact — what the image embeds and what
+	base.spec.Image.Type = rec.Type
+	base.spec.Image.Description = rec.Description
+	base.spec.Image.URL = rec.URL
+	base.spec.Image.License = rec.License
+	base.spec.Image.Redistribute = rec.Redistributable()
+	base.spec.Dependencies = rec.Deps
+	base.spec.Image.Prefix = meta.Prefix(base.spec.Image.Name, rec.Type)
+	base.spec.Image.Env = envFromRecipe(rec.Env)
+	base.spec.Image.Noarch = rec.Noarch()
+	// rec.Text is the template, tokens intact — what the image embeds and what
 	// a rebuild starts from. The expansion went to the workspace file above and
 	// is never recorded; the variant is recorded as its selected values.
 	source := SourceSpec{Script: &ScriptSource{
-		File:    SourceFile{Name: filepath.Base(path), Data: recipe.Text},
-		Prompts: recipe.Prompts(planArch(ctx)),
+		File:    SourceFile{Name: filepath.Base(path), Data: rec.Text},
+		Prompts: rec.Prompts(planArch(ctx)),
 	}}
 	if isContainer {
 		source = SourceSpec{Definition: &DefinitionSource{
-			File: SourceFile{Name: filepath.Base(path), Data: recipe.Text},
+			File: SourceFile{Name: filepath.Base(path), Data: rec.Text},
 		}}
 	}
-	source.Placeholders = selectedPlaceholders(recipe)
-	source.TargetTemplate = recipe.TargetTemplate
-	source.RequiresInput = len(recipe.Prompts(planArch(ctx))) > 0
+	source.Placeholders = selectedPlaceholders(rec)
+	source.TargetTemplate = rec.TargetTemplate
+	source.RequiresInput = len(rec.Prompts(planArch(ctx))) > 0
 	source.Collection = match.Source.Desc.Source
 	base.spec.Source = source
-	base.embedSource(SourceFile{Name: meta.RecipeFileName, Data: recipe.Text})
+	base.embedSource(SourceFile{Name: meta.RecipeFileName, Data: rec.Text})
 	slog.Default().Debug("materialized recipe", "path", path, "source", match.Source.Name)
 
 	return false, isContainer, nil
@@ -1287,14 +1259,14 @@ func resolveBuildSource(ctx context.Context, base *BuildObject, tmpDir string) (
 // selectedPlaceholders reduces an expanded recipe's PH map to the one value each
 // placeholder was resolved to. Expand leaves a single-element list per name, so
 // anything else is a recipe that was never a template.
-func selectedPlaceholders(recipe *catalog.Recipe) map[string]string {
-	// Only an expanded template has selections. A recipe declaring #PH: without a
-	// #TARGET: is not a template at all, and its PH still holds whole menus.
-	if recipe.IsTemplate || recipe.TargetTemplate == "" || len(recipe.PH) == 0 {
+func selectedPlaceholders(rec *recipe.Recipe) map[string]string {
+	// Only an expanded variant has selections: it is no longer a template, and
+	// keeps its #TARGET: as written.
+	if rec.IsTemplate || rec.TargetTemplate == "" || len(rec.PH) == 0 {
 		return nil
 	}
-	out := make(map[string]string, len(recipe.PH))
-	for name, values := range recipe.PH {
+	out := make(map[string]string, len(rec.PH))
+	for name, values := range rec.PH {
 		if len(values) == 1 {
 			out[name] = values[0]
 		}
@@ -1307,7 +1279,7 @@ func selectedPlaceholders(recipe *catalog.Recipe) map[string]string {
 
 // writeRecipeFile writes the runnable recipe to a temp file the build executes.
 // A template is written expanded; what the image embeds is the template itself.
-func writeRecipeFile(recipe *catalog.Recipe, path string) (string, error) {
+func writeRecipeFile(rec *recipe.Recipe, path string) (string, error) {
 	if err := utils.MkdirAllShared(filepath.Dir(path)); err != nil {
 		return "", fmt.Errorf("failed to create tmp directory: %w", err)
 	}
@@ -1317,7 +1289,7 @@ func writeRecipeFile(recipe *catalog.Recipe, path string) (string, error) {
 		return "", fmt.Errorf("failed to create %s: %w", path, err)
 	}
 	defer file.Close()
-	if _, err := file.Write(recipe.Script()); err != nil {
+	if _, err := file.Write(rec.Script()); err != nil {
 		return "", fmt.Errorf("failed to write %s: %w", path, err)
 	}
 	utils.ShareWithParentGroup(path)

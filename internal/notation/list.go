@@ -1,0 +1,105 @@
+package notation
+
+import (
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/condatainer/condatainer/internal/utils"
+)
+
+// List is a comma list in the order written. A trailing `*` makes it open: any other entry is also accepted.
+//   - An empty entry is refused.
+//   - A `*` is refused when it is not last, and when it is the only entry.
+type List struct {
+	Entries []string
+	Open    bool
+}
+
+func (l *List) UnmarshalText(b []byte) error {
+	text := string(b)
+	entries := strings.Split(text, ",")
+	var out List
+	for i, e := range entries {
+		switch {
+		case e == "":
+			return utils.Refuse(ErrValue, "%q has an empty entry", text)
+		case e == "*" && i != len(entries)-1:
+			return utils.Refuse(ErrValue, "%q has a * that is not last", text)
+		case e == "*":
+			out.Open = true
+		default:
+			out.Entries = append(out.Entries, e)
+		}
+	}
+	if len(out.Entries) == 0 {
+		return utils.Refuse(ErrValue, "%q lists no entry besides *", text)
+	}
+	*l = out
+	return nil
+}
+
+// Values is the value list of #PH: and a helper #PARAM:: a List whose `lo-hi` entries expand in the direction written, so `50-22` counts down.
+//   - A value written twice, by hand or by a range, is refused.
+type Values struct {
+	List
+}
+
+// Sort is the sort= of a value list: up or down, in version order. It declares the order the list keeps, and never reorders it.
+type Sort string
+
+const (
+	SortUp   Sort = "up"
+	SortDown Sort = "down"
+)
+
+func (s *Sort) UnmarshalText(b []byte) error {
+	switch v := Sort(b); v {
+	case SortUp, SortDown:
+		*s = v
+		return nil
+	}
+	return utils.Accepting(utils.Refuse(ErrValue, "sort=%s is not an order", string(b)), "; the values are up and down")
+}
+
+var valueRange = regexp.MustCompile(`^(\d+)-(\d+)$`)
+
+func (v *Values) UnmarshalText(b []byte) error {
+	var l List
+	if err := l.UnmarshalText(b); err != nil {
+		return err
+	}
+	var out []string
+	for _, e := range l.Entries {
+		for _, value := range expandRange(e) {
+			if slices.Contains(out, value) {
+				return utils.Refuse(ErrValue, "%q lists %s twice", string(b), value)
+			}
+			out = append(out, value)
+		}
+	}
+	*v = Values{List{Entries: out, Open: l.Open}}
+	return nil
+}
+
+// expandRange turns `lo-hi` into every whole number between, in the direction written, or returns the entry.
+func expandRange(entry string) []string {
+	m := valueRange.FindStringSubmatch(entry)
+	if m == nil {
+		return []string{entry}
+	}
+	lo, _ := strconv.Atoi(m[1])
+	hi, _ := strconv.Atoi(m[2])
+	step := 1
+	if lo > hi {
+		step = -1
+	}
+	var out []string
+	for n := lo; ; n += step {
+		out = append(out, strconv.Itoa(n))
+		if n == hi {
+			return out
+		}
+	}
+}

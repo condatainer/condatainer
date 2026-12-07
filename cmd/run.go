@@ -4,23 +4,30 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	osexec "os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/image/sif"
+	"github.com/condatainer/condatainer/internal/module"
+	"github.com/condatainer/condatainer/internal/notation"
+	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/runtime/apptainer"
 	"github.com/condatainer/condatainer/internal/runtime/container"
 	execpkg "github.com/condatainer/condatainer/internal/runtime/exec"
 	"github.com/condatainer/condatainer/internal/runtime/hostrun"
+	"github.com/condatainer/condatainer/internal/runtime/mount"
+	"github.com/condatainer/condatainer/internal/runtime/runscript"
 	"github.com/condatainer/condatainer/internal/runtime/usage"
 	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/jobrequest"
 	"github.com/condatainer/condatainer/internal/settings"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/condatainer/condatainer/internal/utils/units"
@@ -84,18 +91,19 @@ var jobIDRe = regexp.MustCompile(`^\d+(\.\S+)?$`)
 
 var runCmd = &cobra.Command{
 	Use:   "run [flags] <script> [script-args...]",
-	Short: "Run a script with the overlays its #DEP: lines name",
-	Long: `Run a script with the overlays its #DEP: lines name.
+	Short: "Run a script with the overlays its #DEP: and #SLOT: lines name",
+	Long: `Run a script with the overlays its #DEP: and #SLOT: lines name.
 
 The first line picks the interpreter:
   Bash       : #!/bin/bash or #!/usr/bin/bash
   Interpreter: #!/bin/env  or #!/usr/bin/env <interpreter>
 
 The script can contain these comment tags in its header:
+  - #DESC: text           Describes the script, shown by --dry-run
   - #DEP: name/version    Declares a dependency, loaded automatically
   - #DEP: /path/env.img   Declares an overlay file (.sqf or .img)
   - #SLOT: name default=o An overlay chosen with --slot NAME=OVERLAY
-  - #BIND: host:container Extra bind mount, repeatable
+  - #BIND: host:container Bind mount, repeatable. $VAR is filled in
   - #WRITABLE:            Mount .img overlays writable
   - #FAKEROOT:            Run with fakeroot privileges
   - #NCPU: 4              CPUs (per rank in an MPI job)
@@ -105,13 +113,12 @@ The script can contain these comment tags in its header:
   - #NAME:                Job name
   - #OUTPUT: #ERROR:      Log files (stdout, stderr)
   - #PARTITION: #ACCOUNT: Partition and account
+A --bind to the container path of a #BIND: line replaces that line.
 
 A script with any resource or job tag is submitted as a job with shell env.
 Resources come from the first source that sets one:
   Current scheduler | TAG: | another scheduler.
 A directive that sets no resource, such as --qos, passes through to the job.
-
-A build recipe, which expands $CNT_BUILD_PREFIX, is refused.
 
 --dry-run shows what would happen, and exits 1 when the run would not start.`,
 	Example: `  condatainer run script.sh            # Check dependencies, then run
@@ -138,7 +145,7 @@ func init() {
 	runCmd.Flags().StringVar(&runAfterAny, "afterany", "", "Run after jobs finish, any outcome (colon-separated IDs)")
 	runCmd.Flags().StringArrayVar(&runEnvSettings, "env", nil, "Set environment variable KEY=VALUE (repeatable)")
 	runCmd.Flags().StringArrayVar(&runSlots, "slot", nil, "Bind a #SLOT: to an overlay, SLOT=OVERLAY, once per slot")
-	runCmd.Flags().StringSliceVar(&runBindPaths, "bind", nil, "Bind mount HOST:CONTAINER (repeatable)")
+	runCmd.Flags().StringSliceVar(&runBindPaths, "bind", nil, "Bind mount HOST[:CONTAINER[:ro|rw]] (repeatable)")
 	runCmd.Flags().BoolVarP(&runFakeroot, "fakeroot", "f", false, "Run with fakeroot privileges")
 	runCmd.Flags().IntVarP(&runCPU, "cpu", "c", 0, "Override CPUs per rank in an MPI job (e.g. 4)")
 	runCmd.Flags().StringVarP(&runMem, "mem", "m", "", "Override memory per rank; a bare number is GiB")
@@ -214,13 +221,17 @@ func runScript(cmd *cobra.Command, args []string) error {
 	}
 
 	if runName != "" {
-		if _, err := scheduler.ParseJobName(runName); err != nil {
+		if _, err := jobrequest.ParseName(runName); err != nil {
 			ExitWithError("--name: %v", err)
 		}
 	}
 
 	resFlags, err := parseResourceFlags(cmd.Flags())
 	if err != nil {
+		ExitWithError("%v", err)
+	}
+
+	if _, err := flagBinds(runBindPaths); err != nil {
 		ExitWithError("%v", err)
 	}
 
@@ -247,25 +258,24 @@ func runScript(cmd *cobra.Command, args []string) error {
 		ExitWithError("Failed to get absolute path: %v", err)
 	}
 
-	// Slots are bound first, since a conditional resource header chooses its line by the overlay a slot is bound to.
+	// The run header is read once, here. Slots are bound first, since a conditional resource header chooses its line by the overlay a slot is bound to.
 	// A .sub file has no headers, and its content script is not known until its specs are read.
+	var header runscript.Header
 	var slots *slotPlan
 	var slotErr error
 	slotsPlanned := !strings.HasSuffix(scriptPath, ".sub")
-	subjects := scheduler.Subjects{}
+	subjects := jobrequest.Subjects{}
 	if slotsPlanned {
-		slots, slotErr = planSlots(cmd.Context(), scriptPath, runSlots, projectCoversScript(scriptPath))
-		subjects = slotSubjects(scriptPath, slots)
+		header = readRunScript(scriptPath, originScriptPath)
+		slots, slotErr = planSlots(cmd.Context(), header, runSlots, scriptPath, projectCoversScript(scriptPath))
+		subjects = slotSubjects(slots)
 	}
 	subjects.Skip = flagResourceHeaders()
 
 	// 1. Read specs → resolve the content script (HTCondor: .sub → .sh; others: identity)
-	contentScript, scriptSpecs := resolveScriptAndSpecs(scriptPath, subjects)
-	if err := requireInterpreterLine(contentScript); err != nil {
-		ExitWithError("%v", err)
-	}
-	if err := requireNotBuildRecipe(contentScript); err != nil {
-		ExitWithError("%v", err)
+	contentScript, scriptSpecs := resolveScriptAndSpecs(scriptPath, header.Job, subjects)
+	if !slotsPlanned {
+		header = readRunScript(contentScript, contentScript)
 	}
 	if runSubmit {
 		scriptSpecs = submitDefaultSpecs(scriptSpecs)
@@ -340,46 +350,51 @@ func runScript(cmd *cobra.Command, args []string) error {
 	containerFlags := submittedFlagArgs(cmd.Flags())
 
 	// 2. Container headers + dependency check/install
-	if err := applyScriptHeaders(contentScript); err != nil {
-		return err
-	}
+	applyScriptHeaders(header)
 	// A project's lock governs what this script mounts. Resolved before the dry
 	// run so a preview reports the identities the run would actually mount, not
 	// whatever currently answers to their names.
-	projectRun, err := projectRunContext(cmd.Context(), contentScript, !runDryRun && !willSubmitRun(scriptSpecs))
+	warnOtherProject(contentScript, originScriptPath)
+	projectRun, err := projectRunContext(cmd.Context(), contentScript, header, !runDryRun && !willSubmitRun(scriptSpecs), runDryRun)
 	if err != nil {
 		return err
 	}
 
 	// Dry run: print summary and exit without executing
 	if runDryRun {
-		printDryRunSummary(cmd.Context(), contentScript, originScriptPath, scriptSpecs, scriptArgs, arraySpec, projectRun)
-		if reasons := dryRunRefusals(cmd.Context(), contentScript, scriptSpecs, arraySpec, projectRun); len(reasons) > 0 {
+		reasons := dryRunRefusals(cmd.Context(), contentScript, header, scriptSpecs, arraySpec, projectRun)
+		printDryRunSummary(cmd.Context(), header, contentScript, originScriptPath, scriptSpecs, scriptArgs, arraySpec, projectRun, len(reasons) == 0)
+		if len(reasons) > 0 {
 			return fmt.Errorf("the run would not start: %s", strings.Join(reasons, "; "))
 		}
 		return nil
 	}
 
-	if reasons := runRefusals(scriptSpecs, arraySpec); len(reasons) > 0 {
+	if reasons := runRefusals(header, scriptSpecs, arraySpec); len(reasons) > 0 {
 		ExitWithError("the run cannot start: %s", strings.Join(reasons, "; "))
 	}
+	// A run that starts here fills in its #BIND: lines. A submitted job fills them in on its node.
+	if !willSubmitRun(scriptSpecs) {
+		runBindPaths, _ = startBinds(header.Binds, runBindPaths)
+	}
 	var overlays []string
+	// A project outside $HOME is otherwise unreachable from the container:
+	// only the script's own directory is bound, and apptainer's automatic
+	// binds cover $HOME and the working directory alone.
+	var projectRoot string
 	if projectRun != nil {
 		overlays = projectRun.Overlays
-		// A project outside $HOME is otherwise unreachable from the container:
-		// only the script's own directory is bound, and apptainer's automatic
-		// binds cover $HOME and the working directory alone.
-		runBindPaths = append(runBindPaths, projectRun.Root)
-	} else if overlays, err = resolveDeps(cmd.Context(), contentScript, originScriptPath); err != nil {
+		projectRoot = projectRun.Root
+	} else if overlays, err = resolveDeps(cmd.Context(), header, contentScript, originScriptPath); err != nil {
 		if errors.Is(err, errRunAborted) {
 			exit(ExitCodeError)
 		}
 		return err
 	}
 
-	// Slots mount on top of every #DEP:, in the order they are declared. A submitted job repeats them by exact name.
+	// The slots mount among the #DEP: lines, in the order the header writes them all. A submitted job repeats the slots by exact name.
 	if !slotsPlanned {
-		slots, slotErr = planSlots(cmd.Context(), contentScript, runSlots, projectRun != nil)
+		slots, slotErr = planSlots(cmd.Context(), header, runSlots, contentScript, projectRun != nil)
 	}
 	if slotErr != nil {
 		if reportSlotError(slotErr) {
@@ -387,8 +402,16 @@ func runScript(cmd *cobra.Command, args []string) error {
 		}
 		return slotErr
 	}
-	noteUnpinnedSlots(slots)
-	overlays = append(overlays, slots.Paths()...)
+	// As for the #DEP: lines, a run in a project that submits a job leaves the list to the job.
+	if projectRun == nil || !willSubmitRun(scriptSpecs) {
+		printSlots(slots)
+	}
+	overlays = declaredOverlays(header, overlays, projectRun, slots)
+	if projectRun != nil {
+		if err := holdPairedSnapshot(cmd.Context(), overlays, !willSubmitRun(scriptSpecs)); err != nil {
+			return err
+		}
+	}
 	containerFlags = append(containerFlags, slots.Flags()...)
 
 	// After the dependencies, which may already supply a root, and after the
@@ -402,7 +425,7 @@ func runScript(cmd *cobra.Command, args []string) error {
 
 	// 3. In a job or a container the script runs in place, unless --submit asks for a new job
 	if runsInPlace() {
-		return runLocally(cmd.Context(), contentScript, overlays, scriptSpecs, scriptArgs)
+		return runLocally(cmd.Context(), contentScript, projectRoot, overlays, scriptSpecs, scriptArgs)
 	}
 
 	// 4. Submit if scheduler specs present and scheduler available
@@ -419,7 +442,7 @@ func runScript(cmd *cobra.Command, args []string) error {
 	if note := localRunNote(noScheduler, jobFlags); note != "" {
 		utils.PrintNote("%s", note)
 	}
-	return runLocally(cmd.Context(), contentScript, overlays, scriptSpecs, scriptArgs)
+	return runLocally(cmd.Context(), contentScript, projectRoot, overlays, scriptSpecs, scriptArgs)
 }
 
 // localRunNote is the one line a local run prints, or "" when it has nothing to add.
@@ -645,12 +668,13 @@ func flagResourceHeaders() []string {
 	return keys
 }
 
-// resolveScriptAndSpecs tries to read scheduler specs and resolves the content script path.
+// resolveScriptAndSpecs tries to read scheduler specs, with the script's job headers as run read them, and resolves the content script path.
 //   - For HTCondor .sub files: specs.ScriptPath is the bash executable — returned as contentScript.
 //   - For SLURM/PBS/LSF: contentScript == scriptPath.
-//   - On failure: prints a warning and returns (scriptPath, nil).
-func resolveScriptAndSpecs(scriptPath string, subjects scheduler.Subjects) (string, *scheduler.ScriptSpecs) {
-	specs, err := scheduler.ReadScriptSpecsFor(scriptPath, subjects)
+//   - A job header the directives conflict with, or a conditional header no line answers, exits.
+//   - On another failure: prints a warning and returns (scriptPath, nil).
+func resolveScriptAndSpecs(scriptPath string, job jobrequest.Request, subjects jobrequest.Subjects) (string, *scheduler.ScriptSpecs) {
+	specs, err := scheduler.ReadScriptSpecsFor(scriptPath, job, subjects)
 	if errors.Is(err, scheduler.ErrInvalidHeader) {
 		ExitWithError("%v", err)
 	}
@@ -670,28 +694,83 @@ func resolveScriptAndSpecs(scriptPath string, subjects scheduler.Subjects) (stri
 	return contentScript, specs
 }
 
-// applyScriptHeaders adds the script's #BIND:, #WRITABLE: and #FAKEROOT: headers to the run options.
-func applyScriptHeaders(scriptPath string) error {
-	text, err := os.ReadFile(scriptPath)
-	if err != nil {
-		return fmt.Errorf("failed to read script: %w", err)
+// readRunScript refuses a script that is not a run script, and reads its run header.
+//   - A header the run does not read is refused here, before anything is resolved or submitted.
+//   - shown names the script in what is printed.
+func readRunScript(script, shown string) runscript.Header {
+	if err := requireInterpreterLine(script); err != nil {
+		ExitWithError("%v", err)
 	}
-	utils.WarnStray(scriptPath, utils.StrayAnnotations(text, "#BIND", "#WRITABLE", "#FAKEROOT"))
-	headers, err := container.ParseHeaders(utils.ScanAnnotations(text))
-	if err != nil {
-		return fmt.Errorf("%s: %w", scriptPath, err)
+	if err := requireNotBuildRecipe(script); err != nil {
+		ExitWithError("%v", err)
 	}
-	runBindPaths = append(headers.Binds, runBindPaths...) // before --bind, so an explicit flag wins
-	runWritableImg = runWritableImg || headers.Writable
-	runFakeroot = runFakeroot || headers.Fakeroot
-	return nil
+	text, err := os.ReadFile(script)
+	if err != nil {
+		ExitWithError("failed to read script: %v", err)
+	}
+	header, err := runscript.Parse(shown, text)
+	if err != nil {
+		ExitWithError("%v", err)
+	}
+	return header
+}
+
+// applyScriptHeaders adds the script's #WRITABLE: and #FAKEROOT: to the run options.
+func applyScriptHeaders(header runscript.Header) {
+	runWritableImg = runWritableImg || header.Writable
+	runFakeroot = runFakeroot || header.Fakeroot
+}
+
+// startBinds is the binds of a run that starts here: the #BIND: lines filled in from the environment, then the --bind values.
+//   - A line whose container path a --bind names is replaced, and nothing else of it is filled in.
+//   - A line that cannot be filled in stays as written and is a problem.
+func startBinds(lines, flags []string) (binds, problems []string) {
+	typed, err := flagBinds(flags)
+	if err != nil {
+		return nil, []string{err.Error()}
+	}
+	replaced := map[string]bool{}
+	for _, f := range typed {
+		if b, err := mount.ParseBind(f); err == nil {
+			replaced[container.ContainerPath(b.Host, b.Dest)] = true
+		}
+	}
+	for _, line := range lines {
+		bind, err := mount.ParseVarBind(line)
+		if err == nil {
+			if target, err := bind.FillTarget(os.LookupEnv); err == nil && replaced[container.ContainerPath(target.Host, target.Dest)] {
+				continue
+			}
+			bind, err = bind.Fill(os.LookupEnv)
+		}
+		if err != nil {
+			problems = append(problems, fmt.Sprintf("#BIND: %s: %v", line, err))
+			binds = append(binds, line)
+			continue
+		}
+		binds = append(binds, bind.String())
+	}
+	return append(binds, typed...), problems
+}
+
+// listedBinds is the binds a dry run lists: for a run that starts here as startBinds gives them, else each #BIND: line and --bind as written.
+func listedBinds(header runscript.Header, specs *scheduler.ScriptSpecs) []string {
+	if willSubmitRun(specs) {
+		return slices.Concat(header.Binds, runBindPaths)
+	}
+	binds, _ := startBinds(header.Binds, runBindPaths)
+	return binds
 }
 
 // runRefusals lists what stops a run once the script's headers are read, in the order the run checks it.
 //   - The real run and the dry run both read it.
 //   - An HTCondor job is one slot on one machine, so a submit of more than one rank is refused there.
-func runRefusals(specs *scheduler.ScriptSpecs, arraySpec *scheduler.ArraySpec) []string {
+func runRefusals(header runscript.Header, specs *scheduler.ScriptSpecs, arraySpec *scheduler.ArraySpec) []string {
 	var reasons []string
+	// A submitted job fills in its #BIND: lines, since a variable may exist only on its node.
+	if !willSubmitRun(specs) {
+		_, reasons = startBinds(header.Binds, runBindPaths)
+	}
 	if scheduler.IsUnparsed(specs) {
 		reasons = append(reasons, "the scheduler directives could not be fully parsed")
 	}
@@ -732,12 +811,33 @@ func writableRefusal(specs *scheduler.ScriptSpecs, arraySpec *scheduler.ArraySpe
 	return ""
 }
 
+// unresolvedReasons names the lines a project run cannot mount: those that are missing, and the files that differ from their pins.
+func unresolvedReasons(unresolved []project.Unresolved) []string {
+	var missing, changed []string
+	for _, u := range unresolved {
+		if u.Changed != "" {
+			changed = append(changed, u.Changed)
+		} else {
+			missing = append(missing, u.Declaration())
+		}
+	}
+	var reasons []string
+	if len(missing) > 0 {
+		reasons = append(reasons, "missing dependencies: "+strings.Join(missing, ", "))
+	}
+	if len(changed) > 0 {
+		reasons = append(reasons, "changed files: "+strings.Join(changed, ", "))
+	}
+	return reasons
+}
+
 // dryRunRefusals lists what would stop the real run before it starts, in the
 // order the run checks it: runRefusals, then the slots and the dependencies.
 // A project run has already resolved its dependencies.
-func dryRunRefusals(ctx context.Context, contentScript string, specs *scheduler.ScriptSpecs, arraySpec *scheduler.ArraySpec, projectRun *projectContext) []string {
-	reasons := runRefusals(specs, arraySpec)
-	if _, err := planSlots(ctx, contentScript, runSlots, projectRun != nil); err != nil && !errors.Is(err, fs.ErrNotExist) {
+func dryRunRefusals(ctx context.Context, script string, header runscript.Header, specs *scheduler.ScriptSpecs, arraySpec *scheduler.ArraySpec, projectRun *projectContext) []string {
+	reasons := runRefusals(header, specs, arraySpec)
+	slots, err := planSlots(ctx, header, runSlots, script, projectRun != nil)
+	if err != nil {
 		var missing *errSlotMissing
 		if errors.As(err, &missing) {
 			reasons = append(reasons, "missing slot overlays: "+strings.Join(missing.Names, ", "))
@@ -746,13 +846,22 @@ func dryRunRefusals(ctx context.Context, contentScript string, specs *scheduler.
 		}
 	}
 	if projectRun != nil {
-		return reasons
+		unresolved := projectRun.Unresolved
+		snapshot, err := pairedSnapshot(ctx, declaredOverlays(header, nil, projectRun, slots))
+		switch {
+		case err != nil:
+			reasons = append(reasons, err.Error())
+		case snapshot != nil:
+			// A #DEP: that names the env.sqf itself has it in the list already.
+			for _, u := range snapshot.Unresolved {
+				if !slices.ContainsFunc(unresolved, func(other project.Unresolved) bool { return other.Request == u.Request }) {
+					unresolved = append(slices.Clip(unresolved), u)
+				}
+			}
+		}
+		return append(reasons, unresolvedReasons(unresolved)...)
 	}
-	deps, err := utils.ScriptDependencies(contentScript)
-	if err != nil {
-		return append(reasons, fmt.Sprintf("its dependencies could not be parsed: %v", err))
-	}
-	resolved, _, err := scriptDeps(ctx, deps)
+	resolved, _, err := scriptDeps(ctx, header.DepValues(), filepath.Dir(script))
 	if err != nil {
 		return append(reasons, err.Error())
 	}
@@ -768,16 +877,37 @@ func dryRunRefusals(ctx context.Context, contentScript string, specs *scheduler.
 	return reasons
 }
 
-// resolveDeps parses #DEP dependencies, checks installed overlays, and returns resolved paths.
-// Returns errRunAborted (message already printed) if any dependencies are missing.
-func resolveDeps(ctx context.Context, contentScript, originScriptPath string) (overlays []string, err error) {
-	deps, err := utils.ScriptDependencies(contentScript)
-	if err != nil {
-		utils.PrintError("Failed to parse dependencies: %v", err)
-		return nil, errRunAborted
+// declaredOverlays lists the overlays of the #DEP: and #SLOT: lines in the order the header writes them, so the last of a type is topmost.
+//   - deps are the resolved #DEP: files, one per line outside a project. In a project the project run holds them with their lines.
+func declaredOverlays(header runscript.Header, deps []string, projectRun *projectContext, slots *slotPlan) []string {
+	var placed []mount.Placed
+	if projectRun != nil {
+		placed = slices.Clone(projectRun.Placed)
+	} else {
+		for i, d := range header.Deps {
+			if i < len(deps) {
+				placed = append(placed, mount.Placed{Line: d.Line, Path: deps[i]})
+			}
+		}
 	}
+	if slots != nil {
+		for _, m := range slots.Mounts {
+			placed = append(placed, mount.Placed{Line: m.Binding.Line, Path: m.Path})
+		}
+	}
+	return mount.InHeaderOrder(placed)
+}
 
-	resolved, mounts, err := scriptDeps(ctx, deps)
+// isNarrowed reports a #DEP: declaration with a min=, a max= or a type=.
+func isNarrowed(declaration string) bool {
+	dep, err := module.ParseDep(declaration)
+	return err == nil && (dep.Ranged() || dep.Type != "")
+}
+
+// resolveDeps resolves the script's #DEP: lines, checks installed overlays, and returns resolved paths.
+// Returns errRunAborted (message already printed) if any dependencies are missing.
+func resolveDeps(ctx context.Context, header runscript.Header, contentScript, originScriptPath string) (overlays []string, err error) {
+	resolved, mounts, err := scriptDeps(ctx, header.DepValues(), filepath.Dir(contentScript))
 	if err != nil {
 		utils.PrintError("%v", err)
 		return nil, errRunAborted
@@ -801,7 +931,8 @@ func resolveDeps(ctx context.Context, contentScript, originScriptPath string) (o
 		if len(externalFiles) > 0 {
 			fileList := strings.Join(externalFiles, ", ")
 			utils.PrintError("External overlay(s) %s not found - use `condatainer create --needed-by %s` to create them.", fileList, originScriptPath)
-		} else {
+		} else if !slices.ContainsFunc(missingDeps, isNarrowed) {
+			// A range or a type may be one nothing offers, which create refuses.
 			utils.PrintHint("Please run `condatainer create --needed-by %s` to install missing dependencies.", originScriptPath)
 		}
 		return nil, errRunAborted
@@ -885,8 +1016,15 @@ func liveJobResourceEnvSettings() []string {
 	return scheduler.RunEnvVars(jobRes, false)
 }
 
+// localBinds orders the binds of a run that starts here, where a later one wins at a container path.
+//   - The script's directory and the project root come first, then the configured binds, then those of #BIND: and --bind.
+//   - An empty projectRoot is a run outside a project.
+func localBinds(scriptDir, projectRoot string, configured, own []string) []string {
+	return slices.Concat([]string{scriptDir, projectRoot}, configured, own)
+}
+
 // runLocally executes the script in the container with the given overlays.
-func runLocally(ctx context.Context, contentScript string, overlays []string, specs *scheduler.ScriptSpecs, scriptArgs []string) error {
+func runLocally(ctx context.Context, contentScript, projectRoot string, overlays []string, specs *scheduler.ScriptSpecs, scriptArgs []string) error {
 	usage.Configure(usage.KindRun, runUsage)
 	usage.Worked()
 	command, err := scriptCommand(contentScript, scriptArgs)
@@ -896,8 +1034,7 @@ func runLocally(ctx context.Context, contentScript string, overlays []string, sp
 
 	// Auto-bind the script's directory so it's accessible inside the container.
 	// (Scheduler will copy the script to a temp location)
-	scriptDir := filepath.Dir(contentScript)
-	bindPaths := append(append([]string{scriptDir}, configBinds()...), runBindPaths...)
+	bindPaths := localBinds(filepath.Dir(contentScript), projectRoot, configBinds(), runBindPaths)
 
 	rs := effectiveResourceSpec(specs)
 	gpuRequested := rs.Gpu != nil && rs.Gpu.Count > 0
@@ -937,7 +1074,7 @@ func scriptCommand(script string, args []string) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to read script: %w", err)
 	}
-	interpreter, argument, err := utils.ShebangCommand(text)
+	interpreter, argument, err := notation.ShebangCommand(text)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", script, err)
 	}
@@ -948,137 +1085,110 @@ func scriptCommand(script string, args []string) ([]string, error) {
 	return append(append(command, script), args...), nil
 }
 
-// printDryRunSummary prints what condatainer run would do without executing.
-// printProjectDependencies lists what a project run will mount.
-//
-// Nothing is checked here: every path came from the lock, and resolution has
-// already failed if any declaration could not be satisfied. baseImg is the
-// caller's own resolution (see printDryRunSummary), not derived again here.
-func printProjectDependencies(baseImg string, projectRun *projectContext) {
-	check, cross := utils.StyleSuccess("✓"), utils.StyleError("✗")
-	fmt.Printf("Project: %s\n", projectRun.Root)
-	fmt.Printf("%s (%d locked):\n", utils.StyleTitle("Dependencies:"), len(projectRun.Overlays))
-	if utils.FileExists(baseImg) {
-		fmt.Printf("  Base:       %s %s\n", check, baseImg)
-	} else {
-		fmt.Printf("  Base:       %s %s %s\n", cross, baseImg, utils.StyleWarning("(not found)"))
+// dryLine is one overlay of a dry run: whether a run would mount it, what is written for it, and why not when it would not.
+type dryLine struct {
+	ok    bool
+	text  string
+	cause string
+}
+
+func (l dryLine) String() string {
+	mark := utils.StyleSuccess("✓")
+	if !l.ok {
+		mark = utils.StyleError("✗")
 	}
-	for _, overlay := range projectRun.Overlays {
-		fmt.Printf("    %s %s\n", check, overlay)
+	if l.cause != "" {
+		return fmt.Sprintf("%s %s  %s", mark, l.text, utils.StyleWarning("("+l.cause+")"))
+	}
+	return mark + " " + l.text
+}
+
+// dryBase is the root a run would use, read without building anything.
+//   - A --base is written as typed. An installed root is written by its name, and in a project by the pin's name@identity.
+func dryBase(ctx context.Context, projectRun *projectContext) dryLine {
+	if runBaseImage != "" {
+		if !utils.FileExists(runBaseImage) {
+			return dryLine{text: runBaseImage, cause: "not found"}
+		}
+		return dryLine{ok: true, text: runBaseImage}
+	}
+	var overlays []string
+	if projectRun != nil {
+		overlays = projectRun.Overlays
+	}
+	path, err := previewRootBaseImage(ctx, overlays)
+	switch {
+	case err != nil:
+		return dryLine{text: "base", cause: err.Error()}
+	case path == "":
+		return dryLine{ok: true, text: "(supplied by one of the mounted overlays)"}
+	case !utils.FileExists(path):
+		return dryLine{text: path, cause: "not found"}
+	}
+	if projectRun != nil {
+		if m, ok := projectBaseMount(ctx); ok {
+			return dryLine{ok: true, text: mountTarget(m)}
+		}
+	}
+	if rt, err := meta.ReadRuntime(path); err == nil && rt.Name != "" {
+		return dryLine{ok: true, text: rt.Name}
+	}
+	return dryLine{ok: true, text: path}
+}
+
+// writeDryDependencies prints the root and one line for each #DEP:, under a count.
+func writeDryDependencies(count string, base dryLine, lines []dryLine) {
+	fmt.Printf("%s (%s)\n", utils.StyleTitle("Dependencies:"), count)
+	fmt.Printf("  Base:       %s\n", base)
+	for _, line := range lines {
+		fmt.Printf("    %s\n", line)
 	}
 }
 
-func printDryRunSummary(ctx context.Context, contentScript, originScript string, specs *scheduler.ScriptSpecs, scriptArgs []string, arraySpec *scheduler.ArraySpec, projectRun *projectContext) {
-	fmt.Printf("Dry run: %s\n", specs.ScriptPath)
-
-	// Dependencies. A dry run reports the base rather than building it, so an
-	// uninstalled one shows as the error the real run would hit. Standing in a
-	// project this is its pinned root, not the configured default_distro —
-	// previewRootBaseImage is ensureRootBaseImage's read-only counterpart.
-	baseImg := runBaseImage
-	if baseImg == "" {
-		var overlays []string
-		if projectRun != nil {
-			overlays = projectRun.Overlays
+// dryDependencies prints the dependencies of a dry run outside a project, in the order the script writes them. The root is counted with them.
+func dryDependencies(base dryLine, resolved []scriptDep) {
+	lines := make([]dryLine, len(resolved))
+	found, missing := 0, 0
+	for i, d := range resolved {
+		line := dryLine{ok: !d.Missing(), text: d.Request}
+		switch {
+		case d.State == depMissingFile:
+			line.cause = "not found"
+		case d.Missing():
+			line.cause = "not installed"
+		case !d.IsFile() && d.Name != "" && d.Name != d.Request:
+			line.text += " → " + d.Name
 		}
-		switch resolved, err := previewRootBaseImage(ctx, overlays); {
-		case err != nil:
-			baseImg = "(" + err.Error() + ")"
-		case resolved == "":
-			baseImg = "(supplied by one of the mounted overlays)"
-		default:
-			baseImg = resolved
-		}
+		lines[i] = line
 	}
-
-	deps, err := utils.ScriptDependencies(contentScript)
-	var resolved []scriptDep
-	if projectRun == nil && err == nil {
-		resolved, _, err = scriptDeps(ctx, deps)
-	}
-	if projectRun != nil {
-		printProjectDependencies(baseImg, projectRun)
-	} else if err != nil {
-		fmt.Printf("%s Could not read dependencies: %v\n", utils.StyleError("[ERR]"), err)
-	} else {
-		check := utils.StyleSuccess("✓")
-		cross := utils.StyleError("✗")
-
-		// First pass: collect results and compute max dep name width for alignment
-		type depEntry struct {
-			dep, path string
-			ok        bool
-		}
-		entries := make([]depEntry, 0, len(resolved))
-		for _, d := range resolved {
-			entries = append(entries, depEntry{dep: d.Request, path: d.Path, ok: !d.Missing()})
-		}
-
-		found, missing := 0, 0
-		if utils.FileExists(baseImg) {
+	for _, line := range append([]dryLine{base}, lines...) {
+		if line.ok {
 			found++
 		} else {
 			missing++
 		}
-		for _, e := range entries {
-			if e.ok {
-				found++
-			} else {
-				missing++
-			}
-		}
-		fmt.Printf("%s (%d found, %d missing):\n", utils.StyleTitle("Dependencies:"), found, missing)
+	}
+	writeDryDependencies(fmt.Sprintf("%d found, %d missing", found, missing), base, lines)
+}
 
-		// Base image
-		if utils.FileExists(baseImg) {
-			fmt.Printf("  Base:       %s %s\n", check, baseImg)
-		} else {
-			fmt.Printf("  Base:       %s %s %s\n", cross, baseImg, utils.StyleWarning("(not found)"))
-		}
+// printDryRunSummary prints what `condatainer run` would do without executing. starts is false when the run would be refused, and then no action is named.
+func printDryRunSummary(ctx context.Context, header runscript.Header, contentScript, originScript string, specs *scheduler.ScriptSpecs, scriptArgs []string, arraySpec *scheduler.ArraySpec, projectRun *projectContext, starts bool) {
+	fmt.Printf("Dry run: %s\n", specs.ScriptPath)
 
-		// External overlays (direct path): show under "External:" header; installed: group by folder
-		var externals []string
-		dirOrder := []string{}
-		dirDeps := map[string][]string{}
-		for _, e := range entries {
-			if !e.ok {
-				continue
-			}
-			if utils.IsOverlay(e.dep) || utils.IsSif(e.dep) {
-				externals = append(externals, e.dep)
-			} else {
-				dir := filepath.Dir(e.path)
-				if _, exists := dirDeps[dir]; !exists {
-					dirOrder = append(dirOrder, dir)
-				}
-				dirDeps[dir] = append(dirDeps[dir], e.dep)
-			}
-		}
-		if len(externals) > 0 {
-			fmt.Printf("  %s\n", "External:")
-			for _, dep := range externals {
-				fmt.Printf("    %s %s\n", check, dep)
-			}
-		}
-		for _, dir := range dirOrder {
-			fmt.Printf("  %s\n", (dir + "/"))
-			for _, dep := range dirDeps[dir] {
-				fmt.Printf("    %s %s\n", check, dep)
-			}
-		}
-		// Missing deps listed after found
-		for _, e := range entries {
-			if !e.ok {
-				suffix := utils.StyleWarning("(not installed)")
-				if utils.IsOverlay(e.dep) || utils.IsSif(e.dep) {
-					suffix = utils.StyleWarning("(not found)")
-				}
-				fmt.Printf("  %s %s  %s\n", cross, e.dep, suffix)
-			}
-		}
+	if header.Desc != "" {
+		fmt.Printf("  %s\n", header.Desc)
+	}
+	// A dry run reports the base rather than building it, so an uninstalled one shows as the error the real run would hit.
+	base := dryBase(ctx, projectRun)
+	if projectRun != nil {
+		projectDryDependencies(base, projectRun)
+	} else if resolved, _, err := scriptDeps(ctx, header.DepValues(), filepath.Dir(contentScript)); err != nil {
+		fmt.Printf("%s Could not read dependencies: %v\n", utils.StyleError("[ERR]"), err)
+	} else {
+		dryDependencies(base, resolved)
 	}
 
-	printDryRunSlots(ctx, contentScript, projectRun != nil)
+	printDryRunSlots(ctx, header, contentScript, projectRun != nil)
 
 	// Scheduler specs
 	if specs != nil && specs.Spec == nil && specs.HasDirectives {
@@ -1232,13 +1342,14 @@ func printDryRunSummary(ctx context.Context, contentScript, originScript string,
 	}
 
 	// Container args
-	hasContainerArgs := len(runEnvSettings) > 0 || len(runBindPaths) > 0 || runFakeroot || runWritableImg
+	binds := listedBinds(header, specs)
+	hasContainerArgs := len(runEnvSettings) > 0 || len(binds) > 0 || runFakeroot || runWritableImg
 	if hasContainerArgs {
 		fmt.Printf("%s\n", utils.StyleTitle("Container args:"))
 		for _, env := range runEnvSettings {
 			fmt.Printf("  Env:        %s\n", env)
 		}
-		for _, bind := range runBindPaths {
+		for _, bind := range binds {
 			fmt.Printf("  Bind:       %s\n", bind)
 		}
 		if runFakeroot {
@@ -1271,6 +1382,9 @@ func printDryRunSummary(ctx context.Context, contentScript, originScript string,
 		}
 	}
 
+	if !starts {
+		return
+	}
 	// Action
 	if scheduler.IsInsideJob() && !runSubmit {
 		fmt.Printf("Action: Would run locally (in job)\n")
@@ -1378,7 +1492,7 @@ func forwardedFlagArgs(fs *pflag.FlagSet) []string {
 		}
 		if fl.Name == "project" {
 			if projectRootFlag != "" {
-				args = append(args, "--project="+shellQuote(projectRootFlag))
+				args = append(args, "--project="+utils.ShellQuote(projectRootFlag))
 			}
 			return
 		}
@@ -1387,7 +1501,7 @@ func forwardedFlagArgs(fs *pflag.FlagSet) []string {
 			values = list.GetSlice()
 		}
 		for _, v := range values {
-			args = append(args, "--"+fl.Name+"="+shellQuote(v))
+			args = append(args, "--"+fl.Name+"="+utils.ShellQuote(v))
 		}
 	})
 	return args
@@ -1402,14 +1516,14 @@ func buildMpiRunCommand(contentScript string, containerFlags, scriptArgs []strin
 	if len(containerFlags) > 0 {
 		runCmd += " " + strings.Join(containerFlags, " ")
 	}
-	runCmd += " " + contentScript
+	runCmd += " " + utils.ShellWord(contentScript)
 	if prependArrayArgs {
 		runCmd += " $ARRAY_ARGS"
 	}
 	if len(scriptArgs) > 0 {
 		quoted := make([]string, len(scriptArgs))
 		for i, a := range scriptArgs {
-			quoted[i] = shellQuote(a)
+			quoted[i] = utils.ShellQuote(a)
 		}
 		runCmd += " " + strings.Join(quoted, " ")
 	}
@@ -1421,7 +1535,7 @@ func buildMpiRunCommand(contentScript string, containerFlags, scriptArgs []strin
 		return "", fmt.Errorf("%d ranks need mpiexec, which is not on PATH", getNtasks(specs))
 	}
 	utils.PrintDebug("Detected mpiexec: %s", mpiexecPath)
-	return fmt.Sprintf("%s -n %d %s", mpiexecPath, getNtasks(specs), runCmd), nil
+	return fmt.Sprintf("%s -n %d %s", utils.ShellWord(mpiexecPath), getNtasks(specs), runCmd), nil
 }
 
 // maxRunNameSuffix is the last -N a run's file name takes before the submit fails.
@@ -1441,12 +1555,6 @@ func createRunJobScript(create func(name string) (string, error), base string, c
 		}
 		name = fmt.Sprintf("%s-%d", base, i)
 	}
-}
-
-// shellQuote returns a single-quoted shell-safe version of s.
-// Embedded single quotes are escaped as '\'.
-func shellQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // shellSplitLine splits a shell-like line into tokens.

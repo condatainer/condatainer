@@ -9,7 +9,9 @@
 
 ## Style
 
-- What the user does and sees: commands, their effect, what is refused and how to proceed.
+- What the user does and sees: commands, their effect, and the correct form to write.
+- Never list the internal checks or what a malformed form does. A page gives the correct form, and a refusal of a wrong one needs no line.
+- Say what is refused only when a user could not guess it from the form and needs to act, such as a closed list, a missing pin, or an overlay in use. Give how to proceed.
 - For each option, state what it does, and let the reader choose.
 - Write for any cluster: state what CondaTainer does, and leave the site's own setup to the reader.
 - Use `create`, the command's own name. Use "installed" for what `list` shows.

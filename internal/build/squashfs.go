@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
-	"strings"
 
 	"github.com/condatainer/condatainer/internal/logging"
 	execpkg "github.com/condatainer/condatainer/internal/runtime/exec"
@@ -114,5 +113,5 @@ func squashfsScript(mksquashfsBin string, sources []string, targetPath string, n
 trap 'exit 130' INT TERM
 %s
 %s %s %s -processors %d -b %s %s-all-root -no-xattrs -quiet %s%s
-`, announce, mksquashfsBin, strings.Join(sources, " "), targetPath, ncpus, blockSize, keep, progress, compressArgs)
+`, announce, utils.ShellWord(mksquashfsBin), utils.ShellWords(sources), utils.ShellWord(targetPath), ncpus, blockSize, keep, progress, compressArgs)
 }

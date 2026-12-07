@@ -195,22 +195,22 @@ func TestVerifyRejectsAnEditedRecipe(t *testing.T) {
 	}
 }
 
-// A constrained pin key cannot come from a scan any more, but a
-// hand-edited lock could still carry one, so verification refuses it rather
-// than resolving a range it has no way to disambiguate.
+// A pin names one release, so its key is that release's name. A scan never
+// makes a ranged key, but a hand-edited lock could carry one, so verification
+// refuses it.
 func TestVerifyRefusesAConstrainedPinKey(t *testing.T) {
 	root := projectRoot(t)
 	app, appFiles := recipeArtifact(t, "star/2.7.11b", "echo star\n")
 	appPath := vendor(t, root, app, appFiles)
 
 	l := New()
-	l.Pins["star/2.7.11b>=2.7.0"] = pinOf(appPath)
+	l.Pins["star/2.7.11b min=2.7.0"] = pinOf(appPath)
 	_, problems := Verify(root, l)
 	if len(problems) == 0 {
 		t.Fatal("a constrained pin key was accepted")
 	}
-	if !strings.Contains(problemText(problems), "build recipe") {
-		t.Errorf("problem does not say where a range belongs:\n%s", problemText(problems))
+	if !strings.Contains(problemText(problems), "a pin names one release") {
+		t.Errorf("problem does not say a pin names one release:\n%s", problemText(problems))
 	}
 }
 

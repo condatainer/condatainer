@@ -222,6 +222,76 @@ func TestRestoreDocHasNoOutcomeBeforeAnythingRan(t *testing.T) {
 	}
 }
 
+// Every step is listed once, in its group. A path pin shows its path, and an empty group is left out.
+func TestRestorePlanGroupsEveryStep(t *testing.T) {
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	plan := &restore.Plan{Root: wd, Steps: []restore.Step{
+		{Artifact: "base", Name: "ubuntu24/base", Direct: true, Action: restore.ActionAdopt},
+		{Artifact: "sam", Name: "samtools/1.22", Direct: true, Action: restore.ActionFetch,
+			Remotes: []lock.Remote{{Repository: "ghcr.io/lab/apps"}}},
+		{Artifact: "zlib", Name: "zlib/1.3", Action: restore.ActionBuild, InJob: true},
+		{Artifact: "star", Name: "star/2.7.11b", Direct: true, Action: restore.ActionBuild, InJob: true,
+			RequiresInput: true, DependsOn: []string{"zlib"}},
+		{Artifact: "plot", Name: "plotdata/1.0", Direct: true, Action: restore.ActionBuild,
+			Destination: "data/plot.sqf"},
+		{Artifact: "lic", Name: "triallic/1.0", Direct: true, Action: restore.ActionBuild,
+			Problems: []string{"requires input, and there is nothing to answer with"}},
+		{Artifact: "use", Name: "trialuse/1.0", Direct: true, Action: restore.ActionBuild, Cause: "lic"},
+	}}
+
+	var out strings.Builder
+	writeRestorePlan(&out, plan, dir, false)
+	want := []string{
+		"Installed: 1",
+		"  ubuntu24/base",
+		"",
+		"To install: 4 into " + dir,
+		"  samtools/1.22   pull from ghcr.io",
+		"  zlib/1.3        build by job     for star/2.7.11b  not kept",
+		"  star/2.7.11b    build by job     requires input",
+		"  data/plot.sqf   build locally    named plotdata/1.0",
+		"",
+		"Skipped: 2",
+		"  triallic/1.0    requires input, and there is nothing to answer with",
+		"  trialuse/1.0    needs triallic/1.0",
+		"",
+	}
+	got := strings.Split(out.String(), "\n")
+	if len(got) != len(want) {
+		t.Fatalf("plan:\n%s", out.String())
+	}
+	for i, line := range got {
+		// The header ends with the layer the directory is in.
+		if line != want[i] && !(i == 3 && strings.HasPrefix(line, want[i]+" (")) {
+			t.Errorf("line %d = %q, want %q", i, line, want[i])
+		}
+	}
+
+	out.Reset()
+	writeRestorePlan(&out, &restore.Plan{Root: wd, Steps: plan.Steps[:1]}, dir, false)
+	if out.String() != "Installed: 1\n  ubuntu24/base\n" {
+		t.Errorf("an installed project:\n%s", out.String())
+	}
+}
+
+// A job that was already queued is not counted as submitted.
+func TestJobsSummaryCountsQueuedApart(t *testing.T) {
+	fresh, held := restore.Submitted{}, restore.Submitted{Queued: true}
+	for want, jobs := range map[string][]restore.Submitted{
+		"2 scheduler job(s) submitted":                   {fresh, fresh},
+		"1 scheduler job(s) already queued":              {held},
+		"1 scheduler job(s) submitted, 1 already queued": {fresh, held},
+	} {
+		if got := jobsSummary(jobs); got != want {
+			t.Errorf("jobsSummary = %q, want %q", got, want)
+		}
+	}
+}
+
 func lockBytes(t *testing.T, root string) string {
 	t.Helper()
 	data, err := os.ReadFile(lock.FilePath(root))

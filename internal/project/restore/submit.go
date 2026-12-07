@@ -1,23 +1,29 @@
 package restore
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/build"
+	"github.com/condatainer/condatainer/internal/build/recipe"
+	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/image/producer"
 	"github.com/condatainer/condatainer/internal/logging"
+	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/project/lock"
 	"github.com/condatainer/condatainer/internal/runtime/usage"
 	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/jobrequest"
 	"github.com/condatainer/condatainer/internal/store"
 	"github.com/condatainer/condatainer/internal/utils"
 )
@@ -51,6 +57,8 @@ type jobs struct {
 	specs map[string]*scheduler.ScriptSpecs
 	// ids map a submitted artifact to its job ID, filled as submissions land.
 	ids map[string]string
+	// answers are what the job of one step reads on its standard input, keyed by stepKey.
+	answers map[string][]string
 }
 
 // stepKey identifies one step. A destination step is one output rather than one
@@ -68,7 +76,7 @@ func artifactKey(artifact string) string { return artifact + "\x00" }
 // nothing to wait on.
 func (j *jobs) waitFor(step Step) []string {
 	var ids []string
-	for _, dependency := range step.DependsOn {
+	for _, dependency := range step.needs() {
 		if id, ok := j.ids[dependency]; ok && id != "" {
 			ids = append(ids, id)
 		}
@@ -86,15 +94,8 @@ func planJobs(ctx context.Context, root string, verified *lock.Verified, plan *P
 		specs:    map[string]*scheduler.ScriptSpecs{},
 		ids:      map[string]string{},
 	}
-	if !opts.SubmitJobs {
-		return j
-	}
 	log := logging.FromContext(ctx)
-	if scheduler.IsInsideJob() {
-		log.Info("Already inside a scheduler job, restoring locally", "kind", "note")
-		return j
-	}
-	sched := scheduler.ActiveScheduler()
+	sched := submitter(opts)
 	if sched == nil {
 		return j
 	}
@@ -103,7 +104,8 @@ func planJobs(ctx context.Context, root string, verified *lock.Verified, plan *P
 	// What each step declares for itself, and whether that alone calls for a job.
 	needs := map[string]bool{}
 	transient := map[string]bool{}
-	for _, step := range plan.Steps {
+	steps := slices.DeleteFunc(slices.Clone(plan.Steps), Step.Skipped)
+	for _, step := range steps {
 		if step.Action != ActionBuild {
 			continue
 		}
@@ -123,8 +125,61 @@ func planJobs(ctx context.Context, root string, verified *lock.Verified, plan *P
 		needs[stepKey(step)] = callsForJob(entry.Manifest.Type, specs)
 	}
 
-	j.submit, j.deferred = partition(plan.Steps, needs, transient)
+	// A job holds it already, so it is reported and waited on whatever its recipe says now.
+	for key := range opts.queued {
+		needs[key] = true
+	}
+
+	j.submit, j.deferred = partition(steps, needs, transient)
+	j.answers = jobAnswers(steps, transient, opts.Answers)
 	return j
+}
+
+// MarkJobs records on plan which rebuilds a scheduler job would run, and which are already waited on. It submits and reserves nothing.
+func MarkJobs(ctx context.Context, root string, l *lock.Lock, plan *Plan, opts Options) {
+	verified, _ := lock.Verify(root, l)
+	queue := planJobs(ctx, root, verified, plan, opts)
+	for i, step := range plan.Steps {
+		if step.Action != ActionBuild || step.Skipped() {
+			continue
+		}
+		key := stepKey(step)
+		plan.Steps[i].InJob = queue.submit[key] || queue.deferred[key]
+		plan.Steps[i].Queued = opts.queued[key]
+	}
+}
+
+// jobAnswers is, per step, the answers its job reads: its own and those of the build dependencies it produces itself.
+//   - A job asks in the order of its plan, so they are listed in the order of this one.
+func jobAnswers(steps []Step, transient map[string]bool, answers map[string][]string) map[string][]string {
+	out := map[string][]string{}
+	for _, step := range steps {
+		if step.Action != ActionBuild {
+			continue
+		}
+		inside := map[string]bool{step.Artifact: true}
+		// Dependencies precede dependents, so one reverse pass reaches a whole inline chain.
+		for i := len(steps) - 1; i >= 0; i-- {
+			if !inside[steps[i].Artifact] {
+				continue
+			}
+			for _, dependency := range steps[i].DependsOn {
+				if transient[artifactKey(dependency)] {
+					inside[dependency] = true
+				}
+			}
+		}
+		var lines []string
+		for _, other := range steps {
+			if other.Action == ActionBuild && (stepKey(other) == stepKey(step) || transient[stepKey(other)] && inside[other.Artifact]) {
+				lines = append(lines, answers[other.Artifact]...)
+			}
+		}
+		if len(lines) > 0 {
+			out[stepKey(step)] = lines
+		}
+	}
+	return out
 }
 
 // callsForJob reports whether a rebuild of this type is a scheduler job by itself:
@@ -143,7 +198,7 @@ func callsForJob(typ artifact.Type, specs *scheduler.ScriptSpecs) bool {
 //
 //   - A build dependency is never its own job. It is produced inside its dependent's job, since its restore-scoped directory cannot cross a job boundary. --keep-build-deps makes it an ordinary step with its own job.
 //   - A step needs the scheduler when its recipe, or a build dependency it produces inline, carries directives. Otherwise a heavy dependency would drag its light dependent onto the login node.
-//   - A step whose dependency was submitted is submitted too, waiting on it: its input does not exist yet.
+//   - A step whose dependency, or the root it runs over, was submitted is submitted too, waiting on it: its input does not exist yet.
 //
 // It takes no scheduler, checkout or filesystem, which is why it is separate.
 func partition(steps []Step, needs, transient map[string]bool) (submit, deferred map[string]bool) {
@@ -169,7 +224,7 @@ func partition(steps []Step, needs, transient map[string]bool) (submit, deferred
 			continue
 		}
 		submit[key] = needs[key]
-		for _, dependency := range step.DependsOn {
+		for _, dependency := range step.needs() {
 			if submit[artifactKey(dependency)] {
 				submit[key] = true
 			}
@@ -210,8 +265,9 @@ func partition(steps []Step, needs, transient map[string]bool) (submit, deferred
 	return submit, deferred
 }
 
-// recipeSpecs reads the scheduler directives a rebuild would run under.
-//   - The vendored recipe is written to a scratch file because the parsers read paths rather than bytes.
+// recipeSpecs reads the resources a rebuild would run under: the recipe's resource headers, and its scheduler directives.
+//   - The vendored recipe is read as a locked build reads it, so the two agree on its resource headers.
+//   - It is written to a scratch file because the directive parsers read paths rather than bytes.
 //   - Nothing else about the build is set up, so this stays cheap enough to run over every step before the first one starts.
 //   - A Conda build has no recipe and never carries directives.
 func recipeSpecs(root string, entry *lock.Entry) (*scheduler.ScriptSpecs, error) {
@@ -223,7 +279,14 @@ func recipeSpecs(root string, entry *lock.Entry) (*scheduler.ScriptSpecs, error)
 	if !ok {
 		return nil, nil
 	}
-	dir, err := os.MkdirTemp(utils.GetTmpDir(), "cnt-directives-")
+	rec, err := recipe.Parse(meta.RecipeFileName, bytes.NewReader(text))
+	if bad, ok := notation.Embedded(err, "vendored recipe"); ok {
+		return nil, fmt.Errorf("cannot parse the vendored recipe for %s:\n%s", entry.Manifest.Name, bad.Lines())
+	}
+	if err != nil {
+		return nil, fmt.Errorf("cannot parse the vendored recipe for %s: %w", entry.Manifest.Name, err)
+	}
+	dir, err := os.MkdirTemp(config.GetTmpDir(), "cnt-directives-")
 	if err != nil {
 		return nil, err
 	}
@@ -232,7 +295,7 @@ func recipeSpecs(root string, entry *lock.Entry) (*scheduler.ScriptSpecs, error)
 	if err := os.WriteFile(path, text, utils.PermFile); err != nil {
 		return nil, err
 	}
-	return scheduler.ReadScriptSpecsFromPath(path)
+	return scheduler.ReadScriptSpecsFor(path, rec.Resources.Request(), jobrequest.Subjects{})
 }
 
 // submitStep hands one rebuild to the scheduler and reserves where it will land.
@@ -331,7 +394,7 @@ func (j *jobs) launch(ctx context.Context, root string, entry *lock.Entry, step 
 	}
 	jobSpec := &scheduler.JobSpec{
 		Name:           jobName,
-		Command:        restoreCommand(root, step, opts),
+		Command:        restoreCommand(root, step, opts) + build.AnswerInput(j.answers[stepKey(step)]),
 		Specs:          specs,
 		DepJobIDs:      depIDs,
 		OverrideOutput: true,
@@ -368,9 +431,9 @@ func restoreCommand(root string, step Step, opts Options) string {
 	var cmd strings.Builder
 	cmd.WriteString(utils.SelfCommand())
 	cmd.WriteString(" project restore --project ")
-	cmd.WriteString(shellQuote(root))
+	cmd.WriteString(utils.ShellQuote(root))
 	cmd.WriteString(" --only ")
-	cmd.WriteString(shellQuote(step.Artifact))
+	cmd.WriteString(utils.ShellQuote(step.Artifact))
 	if opts.SkipPrebuilt {
 		cmd.WriteString(" --no-prebuilt")
 	}
@@ -385,13 +448,6 @@ func restoreCommand(root string, step Step, opts Options) string {
 		cmd.WriteString(flag)
 	}
 	return cmd.String()
-}
-
-// shellQuote wraps a value for the generated job script. A project root and a
-// vendored artifact path are both user-chosen and may hold anything a
-// filesystem allows.
-func shellQuote(value string) string {
-	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
 }
 
 // reservation is the claim a submitting process leaves on where a job will

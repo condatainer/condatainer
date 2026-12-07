@@ -6,13 +6,15 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/condatainer/condatainer/internal/build"
+	"github.com/condatainer/condatainer/internal/build/recipe"
 	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/conda"
 	"github.com/condatainer/condatainer/internal/config"
+	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/runtime/container"
 	"github.com/condatainer/condatainer/internal/scheduler"
-	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // handleAvail serves GET /api/avail[?cwd=dir] — lists available build scripts (local and
@@ -29,6 +31,7 @@ func (s *srv) handleAvail(w http.ResponseWriter, r *http.Request) {
 		IsTemplate     bool                `json:"is_template,omitempty"`
 		TargetTemplate string              `json:"target_template,omitempty"`
 		PH             map[string][]string `json:"ph,omitempty"`
+		PHDefault      map[string]string   `json:"ph_default,omitempty"` // catalog.AxisDefaults; an axis without one must be chosen
 		PHNames        []string            `json:"ph_names,omitempty"`
 		Installed      bool                `json:"installed,omitempty"`
 	}
@@ -37,6 +40,7 @@ func (s *srv) handleAvail(w http.ResponseWriter, r *http.Request) {
 	if m, err := container.InstalledOverlays(); err == nil {
 		installed = m
 	}
+	have := build.InstalledVersions(nil)
 
 	// Scripts under the default distro can be addressed by their bare name
 	// (e.g. ubuntu24/build-essential → build-essential), matching `condatainer avail`.
@@ -69,12 +73,12 @@ func (s *srv) handleAvail(w http.ResponseWriter, r *http.Request) {
 			seen[name] = true
 			_, isInstalled := installed[name]
 			alias := ""
-			if a := catalog.ShortForm(distro, name); a != name {
+			if a := module.ShortForm(distro, name); a != name {
 				alias = a
 			}
 			var phNames []string
 			if e.IsTemplate {
-				phNames = catalog.NewTemplate(e.TargetTemplate).Names()
+				phNames = recipe.NewTemplate(e.TargetTemplate).Names()
 			}
 			entries = append(entries, availEntry{
 				Name:           name,
@@ -85,6 +89,7 @@ func (s *srv) handleAvail(w http.ResponseWriter, r *http.Request) {
 				IsTemplate:     e.IsTemplate,
 				TargetTemplate: e.TargetTemplate,
 				PH:             e.PH,
+				PHDefault:      catalog.AxisDefaults(e, have),
 				PHNames:        phNames,
 				Installed:      isInstalled,
 			})
@@ -96,23 +101,23 @@ func (s *srv) handleAvail(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleAvailInspect serves GET /api/avail/inspect?name=<name/version> —
-// pre-install info for one recipe: interactive prompts, scheduler directives,
+// pre-install info for one recipe: interactive prompts, whether it asks for a job,
 // and whether the name would fall back to a conda install.
 func (s *srv) handleAvailInspect(w http.ResponseWriter, r *http.Request) {
-	name := utils.NormalizeModule(r.URL.Query().Get("name"))
+	name := module.Normalize(r.URL.Query().Get("name"))
 	if name == "" {
 		http.Error(w, "name required", http.StatusBadRequest)
 		return
 	}
 
 	type inspectResp struct {
-		Name                string   `json:"name"`
-		Found               bool     `json:"found"`
-		CondaFallback       bool     `json:"conda_fallback"`
-		Prompts             []string `json:"prompts,omitempty"`
-		SchedulerDirectives bool     `json:"scheduler_directives,omitempty"`
-		Scheduler           string   `json:"scheduler,omitempty"`
-		WillSubmit          bool     `json:"will_submit,omitempty"`
+		Name          string   `json:"name"`
+		Found         bool     `json:"found"`
+		CondaFallback bool     `json:"conda_fallback"`
+		Prompts       []string `json:"prompts,omitempty"`
+		AsksForJob    bool     `json:"asks_for_job,omitempty"`
+		Scheduler     string   `json:"scheduler,omitempty"`
+		WillSubmit    bool     `json:"will_submit,omitempty"`
 	}
 	resp := inspectResp{Name: name}
 
@@ -134,17 +139,17 @@ func (s *srv) handleAvailInspect(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// The recipe arrives expanded, so prompts and directives read straight off it.
-	recipe, err := cat.Open(r.Context(), name, nil)
+	rec, err := cat.Open(r.Context(), name, nil)
 	if err != nil {
 		http.Error(w, "failed to read recipe: "+err.Error(), http.StatusBadGateway)
 		return
 	}
-	resp.Prompts = recipe.Prompts(runtime.GOARCH)
-	resp.SchedulerDirectives = len(recipe.Directives) > 0
+	resp.Prompts = rec.Prompts(runtime.GOARCH)
+	resp.AsksForJob = rec.Resources.Set() || scheduler.HasNativeDirectives(rec.Text)
 	if sched := scheduler.ActiveScheduler(); sched != nil {
 		resp.Scheduler = string(sched.GetType())
 	}
-	resp.WillSubmit = resp.SchedulerDirectives && resp.Scheduler != "" && scheduler.Enabled()
+	resp.WillSubmit = resp.AsksForJob && resp.Scheduler != "" && scheduler.Enabled()
 
 	writeJSON(w, resp)
 }

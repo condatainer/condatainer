@@ -6,9 +6,11 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/condatainer/condatainer/internal/build/recipe"
 	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/image"
+	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/report"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/spf13/cobra"
@@ -68,7 +70,7 @@ type PackageInfo struct {
 	PH             map[string][]string // placeholder values (all values for templates; single-element for expanded)
 	PHNames        []string            // placeholders in target order
 	NeedsArch      string              // the architectures it builds on, when this machine is not one
-	Entry          *catalog.Entry      // the index entry it was made from
+	Entry          *recipe.Entry       // the index entry it was made from
 }
 
 func runAvail(cmd *cobra.Command, args []string) error {
@@ -99,10 +101,10 @@ func runAvail(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	entryToPackageInfo := func(name string, e *catalog.Entry) PackageInfo {
+	entryToPackageInfo := func(name string, e *recipe.Entry) PackageInfo {
 		var phNames []string
 		if e.IsTemplate {
-			phNames = catalog.NewTemplate(e.TargetTemplate).Names()
+			phNames = recipe.NewTemplate(e.TargetTemplate).Names()
 		}
 		var needsArch string
 		if e.BuildableOn(runtime.GOARCH) != nil {
@@ -131,7 +133,7 @@ func runAvail(cmd *cobra.Command, args []string) error {
 	distroLower := strings.ToLower(projectDefaultDistro())
 	aliasOf := func(name string) string {
 		lower := strings.ToLower(name)
-		if alias := catalog.ShortForm(distroLower, lower); alias != lower {
+		if alias := module.ShortForm(distroLower, lower); alias != lower {
 			return alias
 		}
 		return ""
@@ -197,7 +199,7 @@ func runAvail(cmd *cobra.Command, args []string) error {
 				continue
 			}
 			templateMatched := matchesEntry(e.Name, e.Description)
-			for _, variant := range catalog.NewTemplate(e.TargetTemplate).Enumerate(e.PH) {
+			for _, variant := range recipe.NewTemplate(e.TargetTemplate).Enumerate(e.PH) {
 				if seen[variant.Name] {
 					continue
 				}
@@ -452,7 +454,7 @@ func formatPackageLine(pkg PackageInfo, showDescription bool) string {
 	// Compute alias before highlighting (e.g. "ubuntu24/build-essential" → "[build-essential]")
 	var alias string
 	if distro := projectDefaultDistro(); distro != "" {
-		if a := catalog.ShortForm(distro, pkg.Name); a != pkg.Name {
+		if a := module.ShortForm(distro, pkg.Name); a != pkg.Name {
 			alias = a
 		}
 	}

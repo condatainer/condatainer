@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/conda"
+	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // ActivationMode selects which activate.d scripts ActivationScript sources.
@@ -61,16 +62,11 @@ func MMHelperScript(envMounted bool) string {
 }
 
 func writeActivateBlock(b *strings.Builder, prefix string) {
-	q := shellQuote(prefix)
+	q := utils.ShellQuote(prefix)
 	fmt.Fprintf(b, "if [ -d %s/etc/conda/activate.d ]; then\n", q)
 	fmt.Fprintf(b, "  for __cnt_f in %s/etc/conda/activate.d/*.sh; do\n", q)
 	b.WriteString("    [ -e \"$__cnt_f\" ] || continue\n")
 	fmt.Fprintf(b, "    CONDA_PREFIX=%s . \"$__cnt_f\"\n", q)
 	b.WriteString("  done\n")
 	b.WriteString("fi\n")
-}
-
-// shellQuote renders a path as a single-quoted shell word.
-func shellQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }

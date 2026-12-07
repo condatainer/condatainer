@@ -12,6 +12,7 @@ import (
 
 	"github.com/condatainer/condatainer/internal/artifact/key"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
+	"github.com/condatainer/condatainer/internal/config"
 	execpkg "github.com/condatainer/condatainer/internal/runtime/exec"
 	"github.com/condatainer/condatainer/internal/utils"
 )
@@ -30,7 +31,7 @@ func TreeIdentity(ctx context.Context, artifact string) (meta.KeyRef, error) {
 		return meta.KeyRef{}, fmt.Errorf("locating condatainer binary: %w", err)
 	}
 
-	scratch := utils.GetTmpDir()
+	scratch := config.GetTmpDir()
 	if err := os.MkdirAll(scratch, 0o755); err != nil {
 		return meta.KeyRef{}, fmt.Errorf("stage identity mount: %w", err)
 	}
@@ -40,7 +41,7 @@ func TreeIdentity(ctx context.Context, artifact string) (meta.KeyRef, error) {
 	}
 	defer os.RemoveAll(mnt)
 
-	work := fmt.Sprintf("%s _payload_key %s '' %d", shellQuote(self), shellQuote(mnt), runtime.GOMAXPROCS(0))
+	work := fmt.Sprintf("%s _payload_key %s '' %d", utils.ShellQuote(self), utils.ShellQuote(mnt), runtime.GOMAXPROCS(0))
 	var stdout, stderr bytes.Buffer
 	err = MountedRun(ctx, []Mount{{Bin: squashfuse, Args: []string{artifact}, Path: mnt}}, []string{artifact, self}, work,
 		execpkg.IO{Stdout: &stdout, Stderr: &stderr})

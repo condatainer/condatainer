@@ -17,45 +17,22 @@ Resolves a module name to a recipe.
 
 ## Resolving a raw name
 
-- `Lookup` needs an exact index key. `SolveName` extends that to what a person types: a bare name, a partial version, or a missing distro prefix.
-- It tries `raw` as given, then `distro/raw` once the first came up empty. Using the name as typed is not a guess. Prepending a distro is.
-- Each attempt stops at the first of three steps: a complete module (an exact key, or a template with its placeholders filled), the app pool, then the os pool.
-- Installed beats a catalog lookup entirely. When `have` answers, the catalog is never consulted, so an overlay keeps resolving after its recipe moved or was dropped.
-- The caller picks the rule by what it passes as `have`. Lookups that use an overlay (`load`, `exec`, `run`, helper `#DEP:`) pass what is installed. `create` passes what is installed too, so a bare or partial name takes an installed version, and `--latest` passes nil for the newest.
+- `Lookup` needs an exact index key. `SolveName` extends that to what a person types, with `module.Complete` over what is installed and then what the recipes offer.
+- Installed beats the recipes at each step, so an overlay keeps resolving after its recipe moved or was dropped.
+- The caller picks the rule by what it passes as installed. `create` passes it, so a bare or partial name takes an installed version, and `--latest` passes nothing for the newest.
   - A flag decides it, not the kind of tool: nothing in the catalog tells a CLI tool, where an installed version fits, from an editor, where the newest is wanted.
+- What the recipes offer below a name is one list, `Offered`: flat index keys one level below it, and a template's version axis. The type of an entry decides nothing there.
 - A template's own index key names a family, not a module. `SolveName` never returns one, so a caller that needs a module cannot mistake it for one.
   - `SolveNameOrFamily` returns it, with `IsFamily` true, for a caller that can ask which variant is wanted. `create` is the one.
   - A module always wins: the key is tried only after the module steps, with and without the distro, found nothing.
-- The newest app candidate is safe to pick, because an app's candidates are the same tool at different times.
-- An os candidate is only a template's own declared version list. Its second component names a different app, not a version.
-- Data gets no autofill. Sibling entries under `grch38/genome` are alternative sources, not versions, so comparing them would compare arbitrary strings.
-- Completing a name over what is installed reads the name alone and opens no image.
-  - A bare or partial name reaches an installed version only when that version starts with a digit, and the name has at most three parts: `samtools/1.24`, `ubuntu24/r/4.6.1`.
-  - A name that ends in a label, such as `grch38/genome/gencode`, or that has more than three parts, resolves only when written in full. `grch38/genome` finds nothing.
-  - An exact name always resolves, whatever its last part. A version without a digit first, such as `devel`, is reached by writing it in full.
-  - The check is a name test and not a read of the overlay's type, so it costs nothing at launch.
-- A bare distro name has no versions. `create ubuntu24` reports not found instead of guessing.
-- `have` and `distro` are parameters, never ambient state, so a name means the same thing for every caller and on every machine.
+- The architecture rides on the context, defaulting to this machine. A plan for another machine sets it once, and every lookup under that plan must serve the same lists, which a parameter on each call could get wrong.
 
-## Recipes
+## Choosing for a template
 
-- `Recipe.Validate` returns problems and never prints. It runs when a recipe is fetched for a build, not while indexing, so one bad recipe stops its own build instead of taking a collection out of every listing.
-- Nothing lints a near-miss glued version such as `star2.7.11b`. A data dependency's name is often several components deep, and requiring all of it to reappear would false-positive on ordinary compact naming.
-- Expanding a template leaves `Text` alone. `Expand` sets `Rendered`, the copy a build runs. `Text` is what an artifact embeds, so every variant shares one recipe digest, told apart by the recorded placeholder values.
-- Placeholder key order is not stored. It derives from the `#TARGET:` token order. Value order is stored, because `values[0]` is the default offered.
-- A template match is not a wildcard. Names match the declared `#PH:` values, and only an explicit `*` is permissive. A half-filled name determines nothing.
-- Value lists sort once, where the separator is visible. A comma sorts newest first and a pipe keeps the author's order. An HTTP source takes the published values verbatim, since the index records no separator.
-
-### `#SOURCE:`
-
-- `#SOURCE:` declares a file the build fetches: a name, an optional architecture, and either one URL or `ask:` and a prompt.
-- A URL and a prompt expand with the template. The name survives expansion unchanged, and the identity records the fetched digest against it.
-- The architecture is `amd64` or `arm64`, Go's spelling. Vendors spell architectures too many ways for a placeholder, so each architecture is a literal line.
-- A name is all qualified or all plain, so "which wins" never depends on declaration order. A name with lines only for other architectures is an error, not an unset variable.
-- `Recipe.Prompts` is the `ask:` sources for the machine, in declaration order. Answers split by count alone.
-- A malformed `#SOURCE:` is skipped at parse and reported by `Validate`. At build time it is an error, since the body would otherwise run against an unset variable.
-- A definition declares no `#SOURCE:`, because nothing would fetch it.
-- The header is a comment, so changing a URL moves no key. Only the bytes it served can, through the recorded digests.
+- The default offered for an axis left open depends on what the axis is.
+  - A tool's version, an axis a `#DEP:` uses as one, offers the newest installed version its list admits, else `default=`, else the newest listed. A bare tool name on the command line resolves the same way.
+  - Every other axis offers `default=` alone. An annotation release or a read length has no answer the tool could pick, so without `default=` it must be answered, and `--yes` refuses it.
+  - The first value is never a default, so the order of a list changes nothing that is chosen.
 
 ## Sources
 
@@ -68,6 +45,19 @@ Resolves a module name to a recipe.
   - A template claims every name its `#TARGET:` fits, with any value, and the bare family name. `#TARGET:` is read alone, so a template whose other headers are broken still claims.
   - A template whose `#TARGET:` cannot be read claims by its file name without `-template`.
   - An installed overlay still resolves past it, since it runs without its recipe.
+- Only an HTTP source has an index or a cache. A directory source reads its files, which are authoritative and free to stat.
+- A client reads only `index/recipes.json.gz` and `index/helpers.json.gz`. The index exists for a fetch, so it is compressed once when it is written, whatever the host.
+  - A source may keep the plain `.json` beside it, as cnt does, so its git history shows each change. No client reads it.
+- An entry stores what a lookup needs without fetching the recipe, and nothing derivable.
+  - A recipe is a template when its `#TARGET:` has a token, so `is_template` is not stored. A variant keeps its target as written and is not a template, so the flag stays a field set when an entry is read.
+  - `type` is stored only when `#TYPE:` changes what `DeriveType` gives. Otherwise it is derived when the entry is read, by the function the recipe reader uses, so there is one rule.
+  - A lookup needs the type without the recipe: `min=` or `max=` on a data dependency is refused from the index.
+  - `env` names the variables the `#ENV:` lines export, without their values. A slot that requires variables can then offer an overlay that is not installed.
+- `#PH:` lists per architecture:
+  - A source hands out its entries as one machine sees them. Every caller that reads a template's lists sees that machine's, and none passes an architecture.
+  - A name only another machine's list holds is `ErrUnsupportedArch`, not a miss. A miss would let a later source or the conda fallback build a version the recipe withholds from this machine.
+  - The index keeps the `#PH:` lines as written: under `ph`, each axis is a list of lines, each with its `arch=`, values and `default=`. One shape serves an axis with and without `arch=`, and a default stays beside its own list.
+  - A machine's lists are derived when a source is read, and never stored. The index is built from the recipes, never from one machine's view of them.
 - A remote source skips nothing. Its index is built ahead, and a recipe is read only when a build fetches it, so a bad one fails that build alone.
 - A stale index beats a failed fetch. An expired entry with no route out is served with a flag set. That is a compute node, not an error.
 - A private HTTP source is one read with a token, tested on GitHub's raw host only.
@@ -82,7 +72,7 @@ Resolves a module name to a recipe.
 
 ## Invariants worth not breaking
 
-- There is one spelling of a name. `utils.NormalizeModule` decides it, and index keys use that form. A second implementation would make one string resolve two ways, and the same holds for `CompareVersions`.
+- There is one spelling of a name. `module.Normalize` decides it, and index keys use that form. A second implementation would make one string resolve two ways, and the same holds for `utils.CompareVersions`.
 - The two source backends must return identical entries for the same collection. A test builds one on disk, serves it over HTTP and diffs the results. That test is the contract.
 - Every format a source serves carries a required `schema_version`: `source.json` and both index files.
   - An index wraps its entries in an object, since a bare object keyed by name has no room for a version.

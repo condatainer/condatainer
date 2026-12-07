@@ -122,28 +122,11 @@ func normalizeType(typ artifact.Type) artifact.Type {
 	return typ
 }
 
-// validEnvKey reports whether s can be exported as a shell variable.
-func validEnvKey(s string) bool {
-	if s == "" {
-		return false
-	}
-	for i, r := range s {
-		switch {
-		case r == '_':
-		case r >= 'A' && r <= 'Z', r >= 'a' && r <= 'z':
-		case r >= '0' && r <= '9' && i > 0:
-		default:
-			return false
-		}
-	}
-	return true
-}
-
 // validateEnv reports whether the environment applies without collisions.
 func validateEnv(env []EnvVar) error {
 	seen := make(map[string]bool, len(env))
 	for _, e := range env {
-		if !validEnvKey(e.Key) {
+		if !utils.IsVariableName(e.Key) {
 			return fmt.Errorf("%w: %q is not a valid environment variable name", ErrInvalid, e.Key)
 		}
 		if seen[e.Key] {

@@ -37,6 +37,10 @@ type LockResult struct {
 	// recorded remote yet — noteUnpublished's old condition, minus the
 	// printing.
 	UnpublishedFrozenEnv []string
+	// ChangedFiles are the project files that differ from their pins, which are kept.
+	ChangedFiles []string
+	// WritableOverlays are the writable overlays helpers use, which no pin can cover.
+	WritableOverlays []string
 	// UnpinnedHelperOverlays and ManualPinUsage are project's two
 	// usageIndex-derived signals: overlays a helper has used but nobody has
 	// pinned, and which helpers are recorded using each manual pin.
@@ -101,6 +105,11 @@ func Lock(ctx context.Context, root string, opts LockOptions) (*LockResult, erro
 		return nil, err
 	}
 
+	writable, err := project.WritableOverlays(root)
+	if err != nil {
+		return nil, err
+	}
+
 	var notBuiltHere []string
 	verified, _ := lock.Verify(root, current)
 	for _, gap := range verified.Select(current, meta.NativeArch()).Gaps {
@@ -112,6 +121,8 @@ func Lock(ctx context.Context, root string, opts LockOptions) (*LockResult, erro
 	return &LockResult{
 		Root: root, Current: current, Pinned: pinned, Failed: failed, Scanned: scanned,
 		Upstream: upstream, UnpublishedFrozenEnv: unpublished,
+		ChangedFiles:           project.ChangedFiles(root, current),
+		WritableOverlays:       writable,
 		UnpinnedHelperOverlays: unpinnedOverlays, ManualPinUsage: usage,
 		NotBuiltHere: notBuiltHere,
 	}, nil

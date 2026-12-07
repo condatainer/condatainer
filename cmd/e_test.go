@@ -1,15 +1,19 @@
 package cmd
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/image"
+	"github.com/condatainer/condatainer/internal/project/lock"
+	"github.com/condatainer/condatainer/internal/project/projecttest"
 )
 
 // envDir is a directory holding env.img, and env.sqf when snapshot is set.
@@ -140,5 +144,43 @@ func TestAutoloadEnvWithNothingToLoad(t *testing.T) {
 	got, announce := autoloadEnv(t.TempDir(), false)
 	if got != nil || announce != nil {
 		t.Errorf("autoloaded %v from an empty directory", got)
+	}
+}
+
+// A pinned env.sqf that e loads by itself is warned about, not refused.
+func TestReportAutoloadedPin(t *testing.T) {
+	root := newProject(t)
+	if err := lock.Publish(root, lock.New()); err != nil {
+		t.Fatal(err)
+	}
+	projecttest.PinEnv(t, root, "env.sqf", "one")
+	img, sqf := filepath.Join(root, "env.img"), filepath.Join(root, "env.sqf")
+	report := func(autoloaded ...string) string {
+		t.Helper()
+		return captureFile(t, &os.Stderr, func() {
+			if err := reportAutoloadedPin(context.Background(), root, autoloaded); err != nil {
+				t.Errorf("autoloaded %v: %v", autoloaded, err)
+			}
+		})
+	}
+
+	projecttest.WriteEnv(t, sqf, "two")
+	if got := report(sqf); !strings.Contains(got, "differs from the pinned env") || !strings.Contains(got, "(not pinned)") {
+		t.Errorf("changed: %q", got)
+	}
+	if err := os.Remove(sqf); err != nil {
+		t.Fatal(err)
+	}
+	if got := report(); !strings.Contains(got, "running without it") {
+		t.Errorf("missing, with no .img: %q", got)
+	}
+	if err := os.WriteFile(img, []byte("img"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := report(img); !strings.Contains(got, "running without it") {
+		t.Errorf("missing, under the .img: %q", got)
+	}
+	if got := report(); strings.Contains(got, "running without it") {
+		t.Errorf("an .img that cannot be used loads no environment: %q", got)
 	}
 }

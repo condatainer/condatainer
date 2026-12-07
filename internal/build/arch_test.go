@@ -12,6 +12,7 @@ import (
 
 	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
+	"github.com/condatainer/condatainer/internal/build/recipe"
 	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/registry"
 )
@@ -93,14 +94,14 @@ func TestFindPrebuiltTagOnlyReportsARefusal(t *testing.T) {
 	}
 }
 
-// The resolver checks a recipe's #ARCH: against the planned architecture.
+// The resolver checks the architectures a recipe's #SOURCE: lines build for against the planned architecture.
 func TestResolveChecksThePlannedArchitecture(t *testing.T) {
 	root := t.TempDir()
 	p := filepath.Join(root, "recipes", "tool", "1.0")
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(p, []byte("#DESC:tool\n#ARCH:"+otherArch()+"\n"), 0o644); err != nil {
+	if err := os.WriteFile(p, []byte("#DESC:tool\n#SOURCE: bin arch="+otherArch()+" url=https://example.invalid/bin\necho $CNT_BUILD_PREFIX\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	cat, err := catalog.Open(t.Context(), []catalog.Spec{{Name: "local", Base: root}}, catalog.Cache{})
@@ -111,7 +112,7 @@ func TestResolveChecksThePlannedArchitecture(t *testing.T) {
 	if _, err := resolveDeps(ForArch(t.Context(), otherArch()), cat, []string{"tool/1.0"}, nil); err != nil {
 		t.Errorf("a recipe for the planned architecture was refused: %v", err)
 	}
-	if _, err := resolveDeps(t.Context(), cat, []string{"tool/1.0"}, nil); !errors.Is(err, catalog.ErrUnsupportedArch) {
+	if _, err := resolveDeps(t.Context(), cat, []string{"tool/1.0"}, nil); !errors.Is(err, recipe.ErrUnsupportedArch) {
 		t.Errorf("err = %v, want this machine refused", err)
 	}
 }

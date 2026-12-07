@@ -1,9 +1,7 @@
 package cmd
 
 import (
-	"errors"
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/artifact/meta"
@@ -18,19 +16,18 @@ func newProjectLockCmd() *cobra.Command {
 	var jsonOutput bool
 	cmd := &cobra.Command{
 		Use:   "lock",
-		Short: "Create or update the lock from #DEP: declarations",
-		Long: `Pin the overlay named by each #DEP: in the project's scripts.
+		Short: "Create or update the lock from #DEP: and #SLOT: lines",
+		Long: `Pin the overlays the project's scripts name in #DEP: and #SLOT: lines.
 
 - A script is a file that starts with #!/bin/bash or #!/bin/env <interpreter>.
-- Creates cnt-lock/ if needed, and drops pins that no script declares any more.
+- Needs a project, made by ` + "`project init`" + `. Drops pins no script declares.
 - It pins this architecture and keeps the others. Run it on each to cover all.
-- Skips dot directories and what .gitignore and ` + "`project ignore`" + ` list.
-- Never follows a symlink.
-- Fails if a declared overlay is not installed.`,
+- Skips dot directories, symlinks, and what .gitignore or ` + "`project ignore`" + ` list.
+- Fails on a #DEP: or #SLOT: overlay not installed under its full name.`,
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			root, err := projectRootOrInit(!jsonOutput)
+			root, err := projectRoot(!jsonOutput)
 			if err != nil {
 				return err
 			}
@@ -43,30 +40,6 @@ func newProjectLockCmd() *cobra.Command {
 	}
 	jsonFlag(cmd.Flags(), &jsonOutput)
 	return cmd
-}
-
-// projectRootOrInit resolves the root like projectRoot, but treats a directory with no cnt-lock/ as one to create.
-//   - Only `project lock` uses it: scanning for declarations is what makes a directory a project.
-//   - Every other subcommand acts on existing pins, and would create an empty project from a mistyped path.
-func projectRootOrInit(announce bool) (string, error) {
-	root, err := projectRoot(false)
-	if err != nil && !errors.Is(err, lock.ErrNoProject) {
-		return "", err
-	}
-	created := err != nil
-	if created {
-		if root, err = os.Getwd(); err != nil {
-			return "", err
-		}
-	}
-	if announce {
-		if created {
-			utils.PrintMessage("New project: %s", root)
-		} else {
-			utils.PrintMessage("Project: %s", root)
-		}
-	}
-	return root, nil
 }
 
 // pinAddress is where a request went, written as the store writes an address, name@identity.
@@ -107,7 +80,7 @@ func reportLockState(cmd *cobra.Command, result *orchestrate.LockResult, jsonOut
 		utils.PrintMessage("  %s → %s", utils.StyleName("base"), pinAddress(reports[lock.BaseKey], pin))
 	}
 	for _, request := range scanned.Requests {
-		switch key, pin, ok := lock.MatchPin(l, request); {
+		switch key, pin, ok := lock.MatchPin(l, verified, request); {
 		case ok:
 			utils.PrintMessage("  %s → %s", utils.StyleName(key), pinAddress(reports[key], pin))
 		case !request.Kind.Pinnable():
@@ -138,18 +111,26 @@ func reportLockState(cmd *cobra.Command, result *orchestrate.LockResult, jsonOut
 				strings.Join(scriptsOf[entry.Request], ", "), shadowed, pinnedPath, shadowed, pinnedPath)
 		}
 	}
-	for _, finding := range scanned.Findings {
-		utils.PrintWarning("%s:%d: %s", finding.Script, finding.Line, finding.Reason)
+	headers, others := splitFindings(scanned.Findings)
+	printHeaderErrors(utils.PrintWarning, headers)
+	for _, finding := range others {
+		utils.PrintWarning("%s", findingLine(finding))
 	}
 	for _, reason := range result.NotBuiltHere {
 		utils.PrintWarning("%s", reason)
 	}
+	printChangedFiles(result.ChangedFiles)
 	printUnpublishedNote(l, pinned)
+	printWritableOverlays(result.WritableOverlays)
 	printUnpinnedHelperOverlays(result.UnpinnedHelperOverlays)
 	printManualPinUsage(result.ManualPinUsage)
 	printSymlinks(scanned.SymlinkedScripts, scanned.SymlinkedDirs)
 	if len(failed) == 0 {
-		utils.PrintSuccess("Every declaration is pinned (%d).", len(l.Pins))
+		if len(scanned.Findings) > 0 {
+			utils.PrintMessage("Pinned %d. What is warned about above is not pinned.", len(l.Pins))
+		} else {
+			utils.PrintSuccess("Every declaration is pinned (%d).", len(l.Pins))
+		}
 		return nil
 	}
 	for _, err := range failed {
@@ -183,16 +164,25 @@ func writeLock(cmd *cobra.Command, result *orchestrate.LockResult) error {
 // A declaration the lock could not pin has no artifact, and the errors go to problems.
 func lockDoc(result *orchestrate.LockResult) *report.ProjectLock {
 	l, scanned := result.Current, result.Scanned
-	doc := &report.ProjectLock{Root: result.Root, Requests: report.List[report.Declaration]{},
-		Findings: findings(scanned.Findings), UnpinnedHelperOverlays: result.UnpinnedHelperOverlays,
-		ManualPinUsage: result.ManualPinUsage, SymlinkedScripts: scanned.SymlinkedScripts,
-		SymlinkedDirs: scanned.SymlinkedDirs, Problems: problemList(errorStrings(result.Failed))}
+	doc := &report.ProjectLock{
+		Root:                   result.Root,
+		Requests:               report.List[report.Declaration]{},
+		Findings:               findings(scanned.Findings),
+		ChangedFiles:           result.ChangedFiles,
+		WritableOverlays:       result.WritableOverlays,
+		UnpinnedHelperOverlays: result.UnpinnedHelperOverlays,
+		ManualPinUsage:         result.ManualPinUsage,
+		SymlinkedScripts:       scanned.SymlinkedScripts,
+		SymlinkedDirs:          scanned.SymlinkedDirs,
+		Problems:               problemList(errorStrings(result.Failed)),
+	}
 	if pin, ok := l.Pins[lock.BaseKey]; ok {
 		doc.Base, _ = pin.For(meta.NativeArch())
 	}
+	verified, _ := lock.Verify(result.Root, l)
 	for _, request := range scanned.Requests {
 		var artifact string
-		if _, pin, ok := lock.MatchPin(l, request); ok {
+		if _, pin, ok := lock.MatchPin(l, verified, request); ok {
 			artifact, _ = pin.For(meta.NativeArch())
 		}
 		doc.Requests = append(doc.Requests, declaration(request, artifact, request.Kind.Pinnable()))

@@ -18,11 +18,6 @@ import (
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
-// shellQuote renders a value as a single-quoted shell word.
-func shellQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-}
-
 // ensureMicromamba provisions the toolchain with micromamba when the host has
 // none, so a Conda or script build never starts without it.
 func ensureMicromamba(ctx context.Context) error {
@@ -119,17 +114,8 @@ func (b *BuildObject) buildConda(ctx context.Context) error {
 	return nil
 }
 
-// buildChannelFlags builds the micromamba -c flags from the configured channels.
-func buildChannelFlags() string {
-	var parts []string
-	for _, ch := range conda.Channels() {
-		parts = append(parts, "-c "+ch)
-	}
-	return strings.Join(parts, " ")
-}
-
 // buildInstallCmd returns the micromamba install command string and any extra bind paths.
-// Handles three modes: YAML file, comma-separated packages, and single package.
+// Handles three modes: YAML or spec file, package list, and single package.
 func (b *BuildObject) buildInstallCmd() (cmd string, extraBindPaths []string, err error) {
 	return b.buildCreateCmd("/cnt/" + b.spec.Image.Name)
 }
@@ -163,47 +149,45 @@ func micromambaCmd() (string, error) {
 }
 
 // buildCreateCmd returns the micromamba create command for a target prefix and the
-// extra bind paths it needs, for a YAML file, comma-separated packages or one package.
+// extra bind paths it needs, for a YAML or spec file, a package list or one package.
 //
 //   - The prefix is a parameter so a dry-run solve can name a throwaway one. It only
 //     changes what must be mounted.
 //   - --no-rc keeps the solve reproducible: Apptainer binds $HOME, so a user's own
 //     ~/.condarc would otherwise change the build.
+//   - The command runs under a shell, so each value is one word of it.
 func (b *BuildObject) buildCreateCmd(prefix string) (cmd string, extraBindPaths []string, err error) {
-	var quietFlag string
-	if utils.QuietMode {
-		quietFlag = "-q"
-	}
-	channelFlags := buildChannelFlags()
 	mmCmd, err := micromambaCmd()
 	if err != nil {
 		return "", nil, err
 	}
+	args := []string{mmCmd, "create", "-r", ScratchPath, "--no-rc"}
+	for _, channel := range conda.Channels() {
+		args = append(args, "-c", channel)
+	}
+	args = append(args, "-y")
+	if utils.QuietMode {
+		args = append(args, "-q")
+	}
+	args = append(args, "-p", prefix)
 
-	if utils.IsCondaFile(b.buildSource) {
-		// Mode 3: env/spec file (-p prefix -f environment.yml or explicit .txt)
+	switch {
+	case len(b.packages) > 0:
+		for _, pkg := range b.packages {
+			args = append(args, strings.ReplaceAll(strings.TrimSpace(pkg), "/", "="))
+		}
+	case b.buildSource != "":
 		absFilePath, err := filepath.Abs(b.buildSource)
 		if err != nil {
 			return "", nil, fmt.Errorf("failed to get absolute path for %s: %w", b.buildSource, err)
 		}
 		extraBindPaths = []string{filepath.Dir(absFilePath)}
-		cmd = fmt.Sprintf(mmCmd+" create -r "+ScratchPath+" --no-rc %s -y %s -p %s -f %s",
-			channelFlags, quietFlag, prefix, absFilePath)
-	} else if b.buildSource != "" {
-		// Mode 2: Multiple packages (-n name pkg1 pkg2 ...)
-		packages := strings.Split(b.buildSource, ",")
-		for i, pkg := range packages {
-			packages[i] = strings.ReplaceAll(strings.TrimSpace(pkg), "/", "=")
-		}
-		cmd = fmt.Sprintf(mmCmd+" create -r "+ScratchPath+" --no-rc %s -y %s -p %s %s",
-			channelFlags, quietFlag, prefix, strings.Join(packages, " "))
-	} else {
-		// Mode 1: Single package (name/version)
-		cmd = fmt.Sprintf(mmCmd+" create -r "+ScratchPath+" --no-rc %s -y %s -p %s %s=%s",
-			channelFlags, quietFlag, prefix, b.packageName, b.packageVersion)
+		args = append(args, "-f", absFilePath)
+	default:
+		args = append(args, b.packageName+"="+b.packageVersion)
 	}
 
-	return cmd, extraBindPaths, nil
+	return utils.ShellWords(args), extraBindPaths, nil
 }
 
 // captureCondaExports records what was installed, from the environment itself rather than a second solve: explicit.txt pins exact package URLs and environment.yml pins names and versions.

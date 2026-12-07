@@ -4,14 +4,18 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/condatainer/condatainer/internal/runtime/container"
 	"github.com/condatainer/condatainer/internal/runtime/hostrun"
+	"github.com/condatainer/condatainer/internal/runtime/runscript"
 	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/jobrequest"
 	"github.com/condatainer/condatainer/internal/settings/settingstest"
 	"github.com/condatainer/condatainer/internal/testenv"
 	"github.com/spf13/cobra"
@@ -307,7 +311,7 @@ func TestEffectiveResourceSpecOfAScriptWithNoResources(t *testing.T) {
 	if err := os.WriteFile(path, []byte("#!/bin/bash\ntrue\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	specs, err := scheduler.ReadScriptSpecsFor(path, scheduler.Subjects{})
+	specs, err := scheduler.ReadScriptSpecsFor(path, readRunHeader(t, path).Job, jobrequest.Subjects{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -486,7 +490,7 @@ func TestRunRefusalsOfMoreThanOneRank(t *testing.T) {
 			setPlace(t, false, false)
 			useScheduler(t)
 			scheduler.SetActiveScheduler(tc.sched)
-			if got := runRefusals(specs, nil); !slices.Equal(got, tc.want) {
+			if got := runRefusals(runscript.Header{}, specs, nil); !slices.Equal(got, tc.want) {
 				t.Errorf("runRefusals = %q, want %q", got, tc.want)
 			}
 		})
@@ -528,7 +532,7 @@ func TestDryRunTimeLine(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			setPlace(t, tc.job, false)
 			setRunSubmit(t, tc.submit)
-			specs, err := scheduler.ReadScriptSpecsFor(script, scheduler.Subjects{})
+			specs, err := scheduler.ReadScriptSpecsFor(script, readRunHeader(t, script).Job, jobrequest.Subjects{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -537,7 +541,7 @@ func TestDryRunTimeLine(t *testing.T) {
 				scheduler.SetActiveScheduler(slurmStub{})
 			}
 			out := captureFile(t, &os.Stdout, func() {
-				printDryRunSummary(context.Background(), script, script, specs, nil, nil, nil)
+				printDryRunSummary(context.Background(), readRunHeader(t, script), script, script, specs, nil, nil, nil, true)
 			})
 			if got := strings.Contains(out, "Time:       03:00:00"); got != tc.want {
 				t.Errorf("Time line shown = %v, want %v\n%s", got, tc.want, out)
@@ -698,5 +702,124 @@ func TestMemoryGuessWarning(t *testing.T) {
 				t.Errorf("warns = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+// readRunHeader reads the run header of the script at path, as run does once.
+func readRunHeader(t *testing.T, path string) runscript.Header {
+	t.Helper()
+	header, err := runscript.Read(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return header
+}
+
+// A submitted run names its script as one word.
+func TestRunJobCommandKeepsTheScriptPathWhole(t *testing.T) {
+	script := "/work/my project (v2)/run;it.sh"
+	command, err := buildMpiRunCommand(script, nil, []string{"a b"}, &scheduler.ScriptSpecs{}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	words := command[strings.Index(command, " run ")+1:]
+	out, err := exec.Command("bash", "-c", "printf '%s\\n' "+words).Output()
+	if err != nil {
+		t.Fatalf("%s: %v", command, err)
+	}
+	if want := "run\n" + script + "\na b\n"; string(out) != want {
+		t.Errorf("the job read %q, want %q", out, want)
+	}
+}
+
+// A --bind to the container path of a #BIND: line replaces it, and the rest of that line is then not filled in.
+func TestStartBinds(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(root, "target")
+	link := filepath.Join(root, "link")
+	if err := os.Mkdir(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CNT_T_REF", "/data")
+	t.Setenv("CNT_T_LINK", link)
+	t.Setenv("CNT_T_UNSET", "")
+	os.Unsetenv("CNT_T_UNSET")
+
+	for _, tc := range []struct {
+		name          string
+		lines, flags  []string
+		want, problem []string
+	}{
+		{"filled in, then the flags", []string{"$CNT_T_REF/ref:/ref:ro"}, []string{"/x::rw", "/$y"},
+			[]string{"/data/ref:/ref:ro", "/x:/x:rw", "/$y"}, nil},
+		{"replaced with its host unknown", []string{"$CNT_T_UNSET/ref:/ref:ro"}, []string{"/other:/ref/"},
+			[]string{"/other:/ref/"}, nil},
+		{"a line of a host path alone is replaced by naming the link's target", []string{"$CNT_T_LINK"}, []string{"/other:" + target},
+			[]string{"/other:" + target}, nil},
+		{"a host path that is the container path is unknown", []string{"$CNT_T_UNSET/ref"}, []string{"/other:/ref"},
+			[]string{"$CNT_T_UNSET/ref", "/other:/ref"}, []string{"$CNT_T_UNSET is not set"}},
+		{"a container path that is unknown", []string{"/src:$CNT_T_UNSET"}, []string{"/other:/ref"},
+			[]string{"/src:$CNT_T_UNSET", "/other:/ref"}, []string{"$CNT_T_UNSET is not set"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, problems := startBinds(tc.lines, tc.flags)
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("binds = %q, want %q", got, tc.want)
+			}
+			if len(problems) != len(tc.problem) {
+				t.Fatalf("problems = %q, want %q", problems, tc.problem)
+			}
+			for i, want := range tc.problem {
+				if !strings.Contains(problems[i], want) {
+					t.Errorf("problem = %q, want %q", problems[i], want)
+				}
+			}
+		})
+	}
+}
+
+// A run that starts here refuses a #BIND: variable it cannot use. One that is submitted checks none, and lists each line as written.
+func TestBindVariablesAreCheckedWhereTheRunStarts(t *testing.T) {
+	t.Setenv("CNT_T_UNSET", "")
+	os.Unsetenv("CNT_T_UNSET")
+	header := runscript.Header{Binds: []string{"$CNT_T_UNSET:/ref"}}
+	specs := &scheduler.ScriptSpecs{HasDirectives: true, Spec: &scheduler.ResourceSpec{Ntasks: 1}}
+	previous := runBindPaths
+	t.Cleanup(func() { runBindPaths = previous })
+	runBindPaths = []string{"/x::ro"}
+
+	setPlace(t, false, false)
+	useScheduler(t)
+	scheduler.SetActiveScheduler(slurmStub{})
+	if got := runRefusals(header, specs, nil); len(got) != 0 {
+		t.Errorf("a submitted run refused %q", got)
+	}
+	if got, want := listedBinds(header, specs), []string{"$CNT_T_UNSET:/ref", "/x::ro"}; !slices.Equal(got, want) {
+		t.Errorf("a submitted run lists %q, want %q", got, want)
+	}
+	if got := runRefusals(header, nil, nil); len(got) != 1 || !strings.Contains(got[0], "$CNT_T_UNSET is not set") {
+		t.Errorf("a run that starts here: refusals = %q", got)
+	}
+	if got, want := listedBinds(header, nil), []string{"$CNT_T_UNSET:/ref", "/x:/x:ro"}; !slices.Equal(got, want) {
+		t.Errorf("a run that starts here lists %q, want %q", got, want)
+	}
+}
+
+// A configured bind or --bind at the container path of the script's directory or the project root replaces it.
+func TestOwnBindsReplaceTheScriptDirAndProjectRoot(t *testing.T) {
+	got := container.DeduplicateBindPaths(localBinds("/cnt-t/scripts", "/cnt-t/project",
+		[]string{"/cnt-t/site:/cnt-t/scripts"}, []string{"/cnt-t/mine:/cnt-t/project:ro"}))
+	if want := []string{"/cnt-t/site:/cnt-t/scripts", "/cnt-t/mine:/cnt-t/project:ro"}; !slices.Equal(got, want) {
+		t.Errorf("binds = %q, want %q", got, want)
+	}
+	got = container.DeduplicateBindPaths(localBinds("/cnt-t/scripts", "", nil, nil))
+	if want := []string{"/cnt-t/scripts"}; !slices.Equal(got, want) {
+		t.Errorf("outside a project: binds = %q, want %q", got, want)
 	}
 }

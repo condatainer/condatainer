@@ -1,0 +1,47 @@
+# internal/module
+
+A module name, such as `samtools/1.22` or `grch38/genome/gencode`, and a dependency on one: its version family and range.
+
+## Imports
+
+- It imports only `utils` and the `artifact` root, which holds the type, so every layer can import it: `build/recipe`, `catalog`, `artifact/key`, `store`, `registry`, `project`, `runtime`.
+- It is not under `runtime`. A name is the identity of an artifact everywhere: an index key, a pin key, a store path, a registry repository.
+
+## Names and dependencies
+
+- `Normalize` folds `name=version` and `name--version` into `name/version`. Index keys use this form, so a second implementation would make one string resolve two ways.
+- A trailing `@<identity>` survives. `@` separates a name from an identity and never a version.
+- `ParseDep` reads a dependency in its `#DEP:` form, `name/version min=floor max=ceiling type=app`, which `Dep.String` writes. The build passes dependencies on as that text.
+- `type=` says which type of overlay a name may mean: `os`, `app` or `data`. A name is tried as written before the distro is added, so an app can otherwise answer a name meant for the OS.
+  - It takes one value. `env` is not one, since no line asks for a snapshot by name.
+  - `type=data` takes no range, since a data version is not a release.
+  - A build recipe takes none. Its `#DEP:` names its distro, so there is nothing to guess.
+  - `Dep.Key` leaves it out. It controls how a line resolves and is not part of a pin.
+- `ParseDep` takes the last path component as the version, so a template dependency keeps its token there.
+- `CheckName` holds the character rule. Parts are letters, digits, `.`, `_`, `-` and `+`, each starting with a letter or a digit, and the first with a letter. No part holds `--`, which separates parts in a file name.
+  - The first part names a tool, a distribution or a genome. A later part may be a version, such as `2.7.11b` in a data name, so it may start with a digit.
+  - `+` is in the set for a semver build part, as in `1.2.3-rc.1+build.5`.
+- The rule is checked where a person writes a name: a header, through `Name` and `Version`, and a declaration or a command-line name, after `=` and `--` are folded.
+  - `ParseDep` does not check it. It also reads installed names and the text the build passes on, and an image built before the rule must keep running.
+- A version admits any version that shares it as a dot-component prefix. `17` admits `17.0.18`, the family match conda gives a bare `=17`. It is never a bound.
+- `min=` is an inclusive floor and `max=` an inclusive ceiling, and `max=` admits its own family: `samtools/1 min=1.10 max=1.25` admits 1.10 through 1.25.x.
+  - A bound outside the version's family, or a floor above the ceiling, admits nothing. `CheckRange` refuses it, so a reader never accepts a range that matches nothing.
+  - `max=` ships with `min=`. An option added later is refused by every older client, so a ceiling added later would stop those clients building any recipe that used it.
+
+## Completing a name
+
+- One function, `Complete`, turns what a person or a script wrote into one name, over pools of candidates: what is installed, what the recipes offer, what a project pins, a slot's choices. One name must not resolve two ways by who asked.
+- It tries the name as written, and then under the distro once that came up empty. Using the name as typed is not a guess. Prepending a distro is.
+- Each of the two goes exact, then app, then os. Every pool answers a step before the next step starts, so an installed release never beats an offered one a step earlier.
+- A bare or partial name completes only to a version that starts with a digit, and the name has at most three parts: `samtools/1.24`, `ubuntu24/r/4.6.1`.
+  - A name that ends in a label, such as `grch38/genome/gencode`, resolves only when written in full. Sibling entries there are alternative sources, not versions.
+  - An exact name always resolves, whatever its last part.
+- A range reaches what a partial name reaches, and drops what it does not admit.
+- The newest app candidate is safe to pick, because an app's candidates are the same tool at different times.
+- A bare distro name has no versions, so it is not found instead of guessed.
+- Completion follows the name alone and opens no image. A caller that must filter candidates, as by type, gives each pool a function, asked only for a candidate whose name matches, newest first.
+  - Each pool has its own, since each reads a type from a different place.
+  - The type is never guessed from the name's shape, since a site may name an OS without a distro, or an app under one.
+  - It filters and keeps the order. Another type never stands in.
+- The distro and the pools are parameters, never ambient state, so a name means the same thing for every caller.
+

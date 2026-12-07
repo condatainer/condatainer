@@ -19,6 +19,7 @@ import (
 	"github.com/condatainer/condatainer/internal/build"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/helper"
+	"github.com/condatainer/condatainer/internal/helper/helperscript"
 	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/image/ext3"
 	"github.com/condatainer/condatainer/internal/logging"
@@ -26,8 +27,8 @@ import (
 	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/runtime/container"
 	cntexec "github.com/condatainer/condatainer/internal/runtime/exec"
+	"github.com/condatainer/condatainer/internal/runtime/mount"
 	"github.com/condatainer/condatainer/internal/scheduler"
-	"github.com/condatainer/condatainer/internal/slot"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/condatainer/condatainer/internal/utils/units"
 )
@@ -46,24 +47,54 @@ func (fw flushWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-// depLine is one #DEP: line of a helper, in the order written.
+// depLine is one #DEP: line of a helper, in the order written, as its declaration.
 type depLine struct {
 	Name     string `json:"name"`
 	Optional bool   `json:"optional,omitempty"`
 }
 
+// paramEntry is one #PARAM: of a helper, as the form shows it.
+type paramEntry struct {
+	Name        string   `json:"name"`
+	Description string   `json:"description"`
+	Default     string   `json:"default,omitempty"`
+	Optional    bool     `json:"optional,omitempty"`
+	Values      []string `json:"values,omitempty"`
+}
+
+// packageEntry is one #ENV_PACKAGE: of a helper, as guided creation installs it.
+type packageEntry struct {
+	Name   string `json:"name"`
+	Spec   string `json:"spec"`
+	Prompt string `json:"prompt,omitempty"`
+	Pin    bool   `json:"pin,omitempty"`
+	Min    string `json:"min,omitempty"`
+	Max    string `json:"max,omitempty"`
+}
+
 type helperInstalledEntry struct {
-	Name           string               `json:"name"`
-	Description    string               `json:"description,omitempty"`
-	EnvRequired    bool                 `json:"env_required,omitempty"`
-	EnvPackages    string               `json:"env_packages,omitempty"`
-	EnvPostInstall string               `json:"env_post_install,omitempty"`
-	Deps           []string             `json:"deps,omitempty"`
-	OptionalDeps   []string             `json:"optional_deps,omitempty"`
-	DepLines       []depLine            `json:"dep_lines,omitempty"`
-	Singleton      bool                 `json:"singleton,omitempty"`
-	Params         []helper.HelperParam `json:"params,omitempty"`
-	ParamValues    map[string][]string  `json:"param_values,omitempty"`
+	Name        string         `json:"name"`
+	Description string         `json:"description,omitempty"`
+	EnvRequired bool           `json:"env_required,omitempty"`
+	Packages    []packageEntry `json:"packages,omitempty"`
+	DepLines    []depLine      `json:"dep_lines,omitempty"`
+	Singleton   bool           `json:"singleton,omitempty"`
+	Params      []paramEntry   `json:"params,omitempty"`
+}
+
+// installedEntryOf is a helper's header as the dashboard lists it.
+func installedEntryOf(name string, h helperscript.Header) helperInstalledEntry {
+	ent := helperInstalledEntry{Name: name, Description: h.Desc, EnvRequired: h.EnvRequired, Singleton: h.Singleton}
+	for _, p := range h.Params {
+		ent.Params = append(ent.Params, paramEntry{Name: p.Name, Description: p.Desc, Default: p.Default, Optional: p.Optional, Values: p.Values})
+	}
+	for _, p := range h.Packages {
+		ent.Packages = append(ent.Packages, packageEntry{Name: p.Name, Spec: p.Spec, Prompt: p.Prompt, Pin: p.Pin, Min: p.Min, Max: p.Max})
+	}
+	for _, l := range h.Deps {
+		ent.DepLines = append(ent.DepLines, depLine{Name: l.String(), Optional: l.Optional})
+	}
+	return ent
 }
 
 var (
@@ -93,37 +124,8 @@ func cachedInstalledHelpers() []helperInstalledEntry {
 				continue
 			}
 			seen[name] = true
-			scriptPath := filepath.Join(dir, name)
-			description := ""
-			if data, err := os.ReadFile(scriptPath); err == nil {
-				for _, line := range strings.Split(string(data), "\n") {
-					if value, ok := strings.CutPrefix(line, "#DESC:"); ok {
-						description = strings.TrimSpace(value)
-						break
-					}
-				}
-			}
-			meta, _ := helper.ParseHelperScriptMeta(scriptPath)
-			params, _ := helper.ParseHelperParams(scriptPath)
-			ent := helperInstalledEntry{
-				Name:           name,
-				Description:    description,
-				EnvRequired:    meta.EnvRequired,
-				EnvPackages:    meta.EnvPackages,
-				EnvPostInstall: meta.EnvPostInstall,
-				Singleton:      meta.Singleton,
-				Params:         params,
-				ParamValues:    meta.ParamValues,
-			}
-			if len(meta.Deps) > 0 {
-				ent.Deps = meta.Deps
-			}
-			if len(meta.OptionalDeps) > 0 {
-				ent.OptionalDeps = meta.OptionalDeps
-			}
-			for _, l := range meta.DepLines {
-				ent.DepLines = append(ent.DepLines, depLine{Name: l.Name, Optional: l.Optional})
-			}
+			h, _ := helperscript.Read(filepath.Join(dir, name))
+			ent := installedEntryOf(name, h)
 			scripts = append(scripts, ent)
 		}
 	}
@@ -187,6 +189,8 @@ func (s *srv) handleHelpersSub(w http.ResponseWriter, r *http.Request) {
 		s.handleHelperSlots(w, r, id)
 	case "config":
 		s.handleHelperConfig(w, r, id)
+	case "package-versions":
+		s.handleHelperPackageVersions(w, r, id)
 	default:
 		http.NotFound(w, r)
 	}
@@ -248,10 +252,14 @@ func (s *srv) handleHelperMissingParams(w http.ResponseWriter, r *http.Request, 
 			supplied[k] = v[0]
 		}
 	}
-	missing, err := helper.MissingParams(scriptPath, supplied)
+	h, err := helperscript.Read(scriptPath)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
+	}
+	missing := []string{}
+	for _, p := range helper.MissingParams(h.Params, supplied) {
+		missing = append(missing, p.Name)
 	}
 	writeJSON(w, missing)
 }
@@ -269,21 +277,22 @@ func (s *srv) handleHelperRunning(w http.ResponseWriter, r *http.Request, name s
 	}
 	out := resp{Running: running}
 	if scriptPath, err := config.FindHelperScript(name); err == nil {
-		meta, _ := helper.ParseHelperScriptMeta(scriptPath)
-		out.SingletonBlocked = helper.SingletonBlocked(meta, running)
+		h, _ := helperscript.Read(scriptPath)
+		out.SingletonBlocked = helper.SingletonBlocked(h, running)
 	}
 	writeJSON(w, out)
 }
 
 // slotValue is one #SLOT: of a helper, with what can fill it.
 type slotValue struct {
-	Name     string   `json:"name"`
-	Default  string   `json:"default,omitempty"`
-	Optional bool     `json:"optional,omitempty"`
-	Strict   bool     `json:"strict"`
-	Env      []string `json:"env,omitempty"`
-	Bin      []string `json:"bin,omitempty"`
-	Options  []string `json:"options"`
+	Name        string   `json:"name"`
+	Description string   `json:"description"`
+	Default     string   `json:"default,omitempty"`
+	Optional    bool     `json:"optional,omitempty"`
+	Strict      bool     `json:"strict"`
+	Env         []string `json:"env,omitempty"`
+	Bin         []string `json:"bin,omitempty"`
+	Options     []string `json:"options"`
 }
 
 // handleHelperSlots serves GET /api/helpers/{name}/slots: each slot of the helper with the overlays that can fill it.
@@ -294,18 +303,42 @@ func (s *srv) handleHelperSlots(w http.ResponseWriter, r *http.Request, name str
 		http.Error(w, "helper not found: "+name, http.StatusNotFound)
 		return
 	}
-	meta, _ := helper.ParseHelperScriptMeta(scriptPath)
+	h, _ := helperscript.Read(scriptPath)
 	out := []slotValue{}
-	if len(meta.Slots) > 0 {
+	if len(h.Slots) > 0 {
 		installed, _ := image.ScanOverlays(image.ScanOptions{})
-		for _, d := range meta.Slots {
+		for _, d := range h.Slots {
 			out = append(out, slotValue{
-				Name: d.Name, Default: d.Default, Optional: d.Optional, Strict: d.Strict,
-				Env: d.Env, Bin: d.Bin, Options: slot.Options(d, installed),
+				Name: d.Name, Description: d.Desc, Default: d.Default, Optional: d.Optional, Strict: !d.Open,
+				Env: d.Env, Bin: d.Bin, Options: mount.Options(d, installed),
 			})
 		}
 	}
 	writeJSON(w, out)
+}
+
+// handleHelperPackageVersions serves GET /api/helpers/{name}/package-versions?package=NAME: the versions conda offers for one #ENV_PACKAGE: within its range, newest first, for the prompt= menu of guided creation.
+func (s *srv) handleHelperPackageVersions(w http.ResponseWriter, r *http.Request, name string) {
+	scriptPath, err := config.FindHelperScript(name)
+	if err != nil {
+		http.Error(w, "helper not found: "+name, http.StatusNotFound)
+		return
+	}
+	h, _ := helperscript.Read(scriptPath)
+	want := r.URL.Query().Get("package")
+	for _, p := range h.Packages {
+		if p.Name != want {
+			continue
+		}
+		versions, err := helper.PackageVersions(p)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		writeJSON(w, versions)
+		return
+	}
+	http.Error(w, "no #ENV_PACKAGE: "+want+" in "+name, http.StatusNotFound)
 }
 
 // slotValues turns the slots map of a start request into SLOT=OVERLAY bindings, leaving out an empty value.
@@ -359,7 +392,8 @@ func (s *srv) handleHelperResources(w http.ResponseWriter, r *http.Request, name
 			}
 		}
 	}
-	spec := helper.ResolveResources(r.Context(), scriptPath, overrides)
+	h, _ := helperscript.Read(scriptPath)
+	spec := helper.ResolveResources(h, overrides)
 	type resp struct {
 		CPU          int    `json:"cpu"`
 		MemMB        int64  `json:"mem_mb"`
@@ -401,6 +435,7 @@ func helperConfigReplyOf(cfg map[string]string) helperConfigReply {
 // handleHelperConfig serves GET/POST /api/helpers/{name}/config.
 //   - GET returns the saved per-helper key=value config, as helperConfigReply.
 //   - POST accepts a JSON object of updates; empty string value deletes the key. A mem or time is stored with its unit, and one that does not parse is a 400.
+//   - A key that is not a run setting, slot.NAME or param.NAME the helper declares, or a value it does not take, is a 400.
 func (s *srv) handleHelperConfig(w http.ResponseWriter, r *http.Request, name string) {
 	switch r.Method {
 	case http.MethodGet:
@@ -419,11 +454,18 @@ func (s *srv) handleHelperConfig(w http.ResponseWriter, r *http.Request, name st
 		if cfg == nil {
 			cfg = map[string]string{}
 		}
-		for k, v := range updates {
-			lk := strings.ToLower(k)
+		var h helperscript.Header
+		if scriptPath, err := config.FindHelperScript(name); err == nil {
+			h, _ = helperscript.Read(scriptPath)
+		}
+		for lk, v := range updates {
 			if v == "" {
 				delete(cfg, lk)
 				continue
+			}
+			if err := helper.CheckConfigKey(h, lk, v); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
 			}
 			stored, err := helper.NormalizeConfigValue(lk, v)
 			if err != nil {
@@ -467,8 +509,8 @@ func (s *srv) handleHelperReuse(w http.ResponseWriter, r *http.Request, name str
 		writeJSON(w, empty)
 		return
 	}
-	meta, _ := helper.ParseHelperScriptMeta(scriptPath)
-	used, err := helper.ListReusable(standing.Root, name, filepath.ToSlash(location), meta.Deps, meta.Slots)
+	h, _ := helperscript.Read(scriptPath)
+	used, err := helper.ListReusable(standing.Root, name, filepath.ToSlash(location), h.Slots)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -486,7 +528,11 @@ func (s *srv) handleHelperOverlay(w http.ResponseWriter, r *http.Request, name s
 	cwd := r.URL.Query().Get("cwd")
 	var path string
 	if cwd != "" {
-		path = helper.ResolveEnvOverlayInDir("", cwd)
+		var err error
+		if path, err = helper.FolderEnv(r.Context(), "", cwd, r.URL.Query().Get("no_project") != ""); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]string{"path": path}) //nolint:errcheck
@@ -555,18 +601,17 @@ func (s *srv) handleHelperStart(w http.ResponseWriter, r *http.Request, name str
 	}
 
 	params := req.Params
+	slots := slotValues(req.Slots)
 	if saved, err := helper.LoadHelperConfig(name); err == nil && len(saved) > 0 {
 		if params == nil {
 			params = make(map[string]string)
 		}
-		// Saved-config keys are lowercased; param keys keep their original case
-		// and PlanRun matches case-sensitively. Map each saved value onto the
-		// actual param key so set defaults aren't lost to the case mismatch.
-		scriptParams, _ := helper.ParseHelperParams(scriptPath)
-		for _, p := range scriptParams {
-			if v, ok := saved[strings.ToLower(p.Key)]; ok && v != "" {
-				if _, exists := params[p.Key]; !exists {
-					params[p.Key] = v
+		h, _ := helperscript.Read(scriptPath)
+		slots = helper.WithSavedSlots(h.Slots, saved, slots)
+		for _, p := range h.Params {
+			if v, ok := saved[helper.ParamConfigKey(p.Name)]; ok && v != "" {
+				if _, exists := params[p.Name]; !exists {
+					params[p.Name] = v
 				}
 			}
 		}
@@ -580,7 +625,7 @@ func (s *srv) handleHelperStart(w http.ResponseWriter, r *http.Request, name str
 		Partition:  req.Partition,
 		CWD:        req.CWD,
 		Overlays:   req.Overlays,
-		Slots:      slotValues(req.Slots),
+		Slots:      slots,
 		Params:     params,
 		ForceNew:   true,
 		NoProject:  req.NoProject,
@@ -637,7 +682,7 @@ func (s *srv) handleOverlayCreate(w http.ResponseWriter, r *http.Request) {
 		Size          string `json:"size"`
 		BasePackages  string `json:"base_packages"`
 		ExtraPackages string `json:"extra_packages"`
-		PostInstall   string `json:"post_install_cmd"`
+		Helper        string `json:"helper"`
 		CWD           string `json:"cwd"`
 	}
 	var req createReq
@@ -685,6 +730,14 @@ func (s *srv) handleOverlayCreate(w http.ResponseWriter, r *http.Request) {
 	if req.ExtraPackages != "" {
 		allPkgs = append(allPkgs, strings.Fields(req.ExtraPackages)...)
 	}
+	// A helper's pin=true packages are pinned once they are installed.
+	postInstall := ""
+	if req.Helper != "" {
+		if scriptPath, err := config.FindHelperScript(req.Helper); err == nil {
+			h, _ := helperscript.Read(scriptPath)
+			postInstall = helper.PinCommand(h.Packages)
+		}
+	}
 
 	// Create the background task and return its ID immediately.
 	taskID := fmt.Sprintf("overlay-%d", time.Now().UnixNano())
@@ -716,13 +769,13 @@ func (s *srv) handleOverlayCreate(w http.ResponseWriter, r *http.Request) {
 		} else {
 			fmt.Fprintln(bw, "Skipping conda initialization; no packages were requested")
 		}
-		if len(allPkgs) > 0 || req.PostInstall != "" {
+		if len(allPkgs) > 0 || postInstall != "" {
 			if _, err := build.ResolveBase(ctx); err != nil {
 				broadcastResult(broker, ctx, fmt.Errorf("create overlay: %w", err))
 				return
 			}
 		}
-		if err := cntexec.CreateCondaOverlay(ctx, opts, allPkgs, req.PostInstall, false, io); err != nil {
+		if err := cntexec.CreateCondaOverlay(ctx, opts, allPkgs, postInstall, false, io); err != nil {
 			broadcastResult(broker, ctx, fmt.Errorf("create overlay: %w", err))
 			return
 		}
@@ -740,11 +793,11 @@ func (s *srv) handleOverlayCreate(w http.ResponseWriter, r *http.Request) {
 func planErrMsg(err error) string {
 	var missing *helper.ErrMissingParam
 	if errors.As(err, &missing) {
-		keys := make([]string, len(missing.Params))
+		names := make([]string, len(missing.Params))
 		for i, p := range missing.Params {
-			keys[i] = p.Key
+			names[i] = p.Name
 		}
-		return "missing required param(s): " + strings.Join(keys, ", ")
+		return "missing required parameter(s): " + strings.Join(names, ", ")
 	}
 	var singleton *helper.ErrSingletonRunning
 	if errors.As(err, &singleton) {

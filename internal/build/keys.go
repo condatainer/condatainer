@@ -11,9 +11,8 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact/key"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/logging"
-	"github.com/condatainer/condatainer/internal/runtime/container"
+	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/store"
-	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // generateKeys derives both keys for what this build produced. A locked rebuild
@@ -142,8 +141,8 @@ func (b *BuildObject) composeCapsule(ctx context.Context) error {
 //   - An unreadable dependency contributes its name and type alone, marked unrecorded.
 //   - An edge records the name the dependency's own manifest declares, never the
 //     string that located it: a path is machine-local and could not match its child.
-//   - It reads the image the build mounts. For a constrained #DEP: that is the
-//     installed version that satisfies it, not the preferred one.
+//   - It reads the image the build mounts: the newest installed release in the
+//     #DEP:'s range.
 func (b *BuildObject) dependencyKeys(ctx context.Context) []key.Dep {
 	if len(b.spec.Dependencies) == 0 {
 		return nil
@@ -159,8 +158,8 @@ func (b *BuildObject) dependencyKeys(ctx context.Context) []key.Dep {
 		// no manifest, and records an edge with no keys at all. A locked rebuild
 		// supplies every dependency as a path, so this is its whole edge set.
 		requested, constrained := raw, raw
-		if !utils.IsPathDep(raw) {
-			parsed, err := utils.ParseDep(raw)
+		if !module.IsPathDep(raw) {
+			parsed, err := module.ParseDep(raw)
 			if err != nil {
 				log.Warn("Skipping an unparsable dependency", "dep", raw, "err", err)
 				continue
@@ -171,7 +170,7 @@ func (b *BuildObject) dependencyKeys(ctx context.Context) []key.Dep {
 
 		// Read from what the build mounts: a constraint picks the highest installed
 		// version it admits, so the edge names that one and carries its keys.
-		path, manifest, err := readDependencyManifest(constrained)
+		path, manifest, err := readDependencyManifest(installedRelease(constrained))
 		if err != nil {
 			if planned, ok := b.plannedDeps[requested]; ok {
 				out = append(out, key.Dep{Name: planned.Name, Type: planned.Type, Equiv: planned.Equiv})
@@ -198,7 +197,7 @@ func (b *BuildObject) dependencyKeys(ctx context.Context) []key.Dep {
 // the capsule is then composed from, so provenance is read out of the same
 // image the keys came from.
 func readDependencyManifest(nameVersion string) (string, meta.Manifest, error) {
-	paths, err := container.ResolveOverlayPaths([]string{nameVersion})
+	paths, err := releasePaths([]string{nameVersion})
 	if err != nil {
 		return "", meta.Manifest{}, err
 	}

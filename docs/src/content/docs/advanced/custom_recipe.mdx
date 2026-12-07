@@ -15,7 +15,7 @@ Prefer downloading prebuilt binaries with `#SOURCE:` lines rather than compiling
 #!/bin/bash
 #DESC: Pangenome graph read alignment and inference tool
 #TARGET: rpvg/1.0
-#SOURCE: rpvg https://github.com/jonassibbesen/rpvg/releases/download/v1.0/rpvg-v1.0_linux.tar.gz
+#SOURCE: rpvg arch=amd64 url=https://github.com/jonassibbesen/rpvg/releases/download/v1.0/rpvg-v1.0_linux.tar.gz
 
 mkdir -p "$CNT_BUILD_PREFIX/bin"
 tar -xzf "$CNT_BUILD_SRC_rpvg" -C "$CNT_BUILD_PREFIX/bin"
@@ -25,8 +25,8 @@ tar -xzf "$CNT_BUILD_SRC_rpvg" -C "$CNT_BUILD_PREFIX/bin"
 #!/bin/bash
 #DESC: Pangenome graph read alignment and inference tool {version}
 #TARGET: rpvg/{version}
-#PH: version:1.0,0.9
-#SOURCE: rpvg https://github.com/jonassibbesen/rpvg/releases/download/v{version}/rpvg-v{version}_linux.tar.gz
+#PH: version values=1.0,0.9
+#SOURCE: rpvg arch=amd64 url=https://github.com/jonassibbesen/rpvg/releases/download/v{version}/rpvg-v{version}_linux.tar.gz
 
 mkdir -p "$CNT_BUILD_PREFIX/bin"
 tar -xzf "$CNT_BUILD_SRC_rpvg" -C "$CNT_BUILD_PREFIX/bin"
@@ -36,8 +36,8 @@ tar -xzf "$CNT_BUILD_SRC_rpvg" -C "$CNT_BUILD_PREFIX/bin"
 #!/bin/bash
 #DESC: Command-line JSON processor
 #TARGET: jq/1.7.1
-#SOURCE: jq amd64 https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-linux-amd64
-#SOURCE: jq arm64 https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-linux-arm64
+#SOURCE: jq arch=amd64 url=https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-linux-amd64
+#SOURCE: jq arch=arm64 url=https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-linux-arm64
 
 mkdir -p "$CNT_BUILD_PREFIX/bin"
 install -m 755 "$CNT_BUILD_SRC_jq" "$CNT_BUILD_PREFIX/bin/jq"
@@ -51,33 +51,22 @@ condatainer exec -o ./rpvg.sqf rpvg --help
 ```
 
 - `#TARGET:` defines the overlay's name. At build and runtime, `$CNT_BUILD_PREFIX` expands to `/cnt/<name>`.
-- `#SOURCE:` downloads an asset before the script runs. The local path to the downloaded asset is passed in `$CNT_BUILD_SRC_<name>`, where `<name>` is the identifier following the directive.
-- Adding `amd64` or `arm64` after the name targets specific CPU architectures.
-- `#PH:` defines template placeholders (such as `version`). Every `{name}` in the recipe is replaced by the chosen value before the script runs.
+- `#SOURCE:` downloads a file before the script runs, and `#PH:` makes a template. Both are described under [Headers](#headers).
 - The application's `bin/` directory is automatically prepended to `PATH`.
-
-:::caution[Placeholders replace every occurrence]
-`{name}` is replaced as plain text everywhere in the file: in headers, comments and the script body. It does not know about the shell.
-
-- With a placeholder `version`, a shell `${version}` becomes `$1.0`. Give the placeholder a name no shell variable uses, such as `release`.
-- `$version` without braces is not touched.
-- Only declared names are replaced. Other braces, such as `${HOME}` or `{a,b}`, stay as written.
-- `prefix` cannot be a placeholder name, because `{prefix}` in `#ENV:` is the install location.
-:::
 
 ## Data Recipe
 
 A data overlay packages reference files that tools read, such as reference genomes and aligner indices. 
 
 - By default, names consist of three or more components are data overlays (e.g., `myproj/gtf/47`). 
-- Data overlays use `#ENV:` directives define environment variables pointing to the files. In `#ENV:` definitions, `{prefix}` expands to `$CNT_BUILD_PREFIX`.
+- Data overlays use `#ENV:` directives to define environment variables pointing to the files. In an `#ENV:` value, `{prefix}` is where the overlay is mounted, the same path as `$CNT_BUILD_PREFIX`.
 
 ```bash title="Download" tabs="data"
 #!/bin/bash
 #DESC: GENCODE release 47 annotation GTF
 #TARGET: myproj/gtf/47
-#SOURCE: gtf https://ftp.ebi.ac.uk/pub/databases/gencode/Gencode_human/release_47/gencode.v47.annotation.gtf.gz
-#ENV: ANNOTATION_GTF={prefix}/annotation.gtf
+#SOURCE: gtf arch=noarch url=https://ftp.ebi.ac.uk/pub/databases/gencode/Gencode_human/release_47/gencode.v47.annotation.gtf.gz
+#ENV: ANNOTATION_GTF value={prefix}/annotation.gtf
 
 pigz -dc -p "$NCPU" "$CNT_BUILD_SRC_gtf" > "$CNT_BUILD_PREFIX/annotation.gtf"
 ```
@@ -88,7 +77,7 @@ pigz -dc -p "$NCPU" "$CNT_BUILD_SRC_gtf" > "$CNT_BUILD_PREFIX/annotation.gtf"
 #TARGET: myproj/salmon/gencode47-k31
 #DEP: salmon/2.7.0
 #DEP: grch38/transcript/gencode/47
-#ENV: SALMON_INDEX_DIR={prefix}
+#ENV: SALMON_INDEX_DIR value={prefix}
 
 #NCPU: 16
 #MEM: 24G
@@ -97,7 +86,7 @@ pigz -dc -p "$NCPU" "$CNT_BUILD_SRC_gtf" > "$CNT_BUILD_PREFIX/annotation.gtf"
 salmon index -p "$NCPU" -t "$TRANSCRIPT_FASTA" -k 31 -i "$CNT_BUILD_PREFIX" --gencode
 ```
 
-- `#DEP:` declares build dependencies. Only data recipes may specify `#DEP:`, and should be a name not a path.
+- `#DEP:` declares the overlays the build needs. See [`#DEP:`](#dep).
 - `$TRANSCRIPT_FASTA` is set by the `grch38/transcript/gencode/47` overlay.
 - A resource header (`#NCPU:`, `#MEM:`, `#TIME:`) makes `condatainer create` submit the build as a scheduler job. Without a scheduler, it runs locally.
 - The headers work on any scheduler. A recipe may carry the scheduler's own directives instead (see [Scheduler](../guides/scheduler.mdx)).
@@ -108,20 +97,6 @@ Build the recipe and inspect the exported environment variable:
 condatainer create -f salmon-index.sh -p salmon-index
 condatainer exec -o ./salmon-index.sqf bash -c 'echo "$SALMON_INDEX_DIR"'
 ```
-
-### Name the Environment Variable
-
-Scripts use environment variables exported by data overlays, so name them according to their content:
-
-| Pattern | Intended Content | Example |
-|---|---|---|
-| Standard name | A well-known kind of file | `GENOME_FASTA`, `ANNOTATION_GTF` |
-| `_GZ` suffix | File that remains compressed | `ANNOTATION_GTF_GZ` |
-| `<TOOL>_*_DIR` | Directory used as a whole | `STAR_INDEX_DIR` |
-| `<TOOL>_PREFIX` | Prefix used by the tool | `BOWTIE2_PREFIX` |
-
-- Prefix the variable name with the tool name when the data is specific to that tool.
-- Any text following `##` on an `#ENV:` line is displayed as description by `condatainer info`. Write self-contained notes: `#ENV: STAR_INDEX_DIR={prefix} ## STAR index, GRCh38 GENCODE 47`.
 
 ## OS Recipe (`.def`)
 
@@ -147,7 +122,7 @@ From: ubuntu:24.04
 ```bash title="Template" tabs="os"
 #DESC: R {version} on Ubuntu 24.04
 #TARGET: ubuntu24/r/{version}
-#PH: version:4.5.1,4.4.3
+#PH: version values=4.5.1,4.4.3
 
 Bootstrap: docker
 From: posit/r-base:{version}-noble
@@ -166,11 +141,11 @@ condatainer exec -o ./r-tools.sqf bash
 - A `.def` always builds an OS overlay.
 - Its name is its path under `recipes/`, without `.def`: `recipes/ubuntu24/xfce4.def` builds `ubuntu24/xfce4`. A template names itself with `#TARGET:` and `#PH:`, as in [Recipe Path and `#TARGET:`](custom_source.mdx#recipe-path-and-target).
 - `Bootstrap:` and `From:` choose the image to start from. The exact upstream image used is recorded in the overlay.
-- `#SOURCE:`, `#DEP:` and `#ARCH:` are refused in a `.def`, while `#DESC:`, `#URL:`, `#TARGET:` and `#PH:` work. 
+- A `.def` takes `#DESC:`, `#URL:`, `#TARGET:` and `#PH:`.
 
 ## Headers
 
-Headers are directive lines written as `#KEY: value` at the top of the recipe. The value ends at the first `##`, and the text after `##` is a comment. A single `#` belongs to the value.
+Headers are directive lines written as `#KEY: value` at the top of the recipe. A value may be followed by `option=value` pairs, and wraps in single or double quotes when it holds spaces. The value ends at the first `##`, and the text after `##` is a comment. A single `#` belongs to the value.
 
 | Header | Meaning |
 |---|---|
@@ -178,58 +153,49 @@ Headers are directive lines written as `#KEY: value` at the top of the recipe. T
 | `#URL:` | Homepage, recorded in the overlay metadata. |
 | `#TARGET:` | Overlay name. Recipe organized inside a [recipe source](custom_source.mdx) derives its name from the path unless `#TARGET:` specified. |
 | `#TYPE:` | Explicitly sets overlay type to `app` or `data`. |
-| `#ARCH:` | Where the recipe builds: `noarch`, or a list of `amd64` and `arm64`. See [Architecture](#architecture). |
-| `#SOURCE:` | Declares a remote file to download and verify before running the recipe. |
-| `#DEP:` | Declares overlays required to run the build (data recipes only). |
-| `#ENV:` | Environment variable exported by the overlay when mounted. |
 | `#LICENSE:` | SPDX license identifier (e.g., `MIT`), recorded in the overlay metadata. |
 | `#REDISTRIBUTE:` | `yes` or `no`: determines whether the overlay can be published to a public registry (see [Publish Prebuilt Overlays](custom_source.mdx#publish-prebuilt-overlays)). |
-| `#PH:` | Declares placeholder variables for templates (see [Custom Recipe Source](custom_source.mdx#recipe-path-and-target)). |
 | `#NCPU:`, `#MEM:`, `#TIME:`, `#GPU:` | Resources the build asks for, such as `16`, `24G`, `2h` and `a100:2`. A bare `#MEM:` number is in GiB, and a bare `#TIME:` number is in hours. Every form is in [Memory and Time Values](../guides/scheduler.mdx#memory-and-time-values). |
+| [`#SOURCE:`](#source) | A file to fetch and verify before the script runs. |
+| [`#ENV:`](#env) | An environment variable the overlay sets when mounted. |
+| [`#PH:`](#ph) | A placeholder of a template, and the values it takes. |
+| [`#DEP:`](#dep) | An overlay the build needs (data recipes only). |
+| [`#TEST:`](#test) | A shell command that checks the finished build. |
 
 - A header key is upper case, written straight after the `#`.
 - Headers are read from the comment lines at the top of the recipe, before its first command. A header below the first command, such as one inside a heredoc, is ignored.
-- `#SOURCE:` directives are not supported in Singularity `.def` recipes.
 
-## Architecture
+### `#SOURCE:`
 
-An architecture is the kind of CPU a machine has, such as `amd64` (x86-64) or `arm64`. `#ARCH:` says where a recipe builds and whether its result is portable.
+`#SOURCE:` names a file to download before the script runs. The script reads it at `$CNT_BUILD_SRC_<name>`, where `<name>` is the word after `#SOURCE:`: letters, digits and underscores, starting with a letter.
 
 ```bash
-#ARCH: amd64            ## builds on amd64 machines only
-#ARCH: amd64 arm64      ## builds on either
-#ARCH: noarch           ## the result is the same on any machine
+#SOURCE: tool arch=amd64 url=https://example.org/tool-linux-amd64
+#SOURCE: tool arch=arm64 url=https://example.org/tool-linux-arm64
+#SOURCE: data arch=noarch url=https://example.org/data.tar.gz
 ```
 
-- With no `#ARCH:`, the recipe builds on any machine.
-- A list limits where the recipe builds.
-- `noarch` means the overlay's content is working on any architecture.
-- A `noarch` overlay built with other overlays records their identities, which means building on another architecture will give a different [identity](../guides/identity.md). To use the same build everywhere, publish it and download the prebuilt.
-
-## Inside the Build
-
-Build scripts run under `bash -euo pipefail`, ensuring that any unexpected command failure halts execution immediately. The build environment provides the following variables:
-
-| Variable | Meaning |
+| Option | Meaning |
 |---|---|
-| `CNT_BUILD_NAME` | The overlay's full name (e.g., `rpvg/1.0` or `myproj/gtf/47`). |
-| `CNT_BUILD_TYPE` | Overlay type: `app` or `data`. |
-| `CNT_BUILD_PREFIX` | Installation target directory (e.g., `/cnt/rpvg/1.0`). |
-| `CNT_BUILD_TMPDIR` | Scratch directory, also assigned to `TMPDIR`. |
-| `CNT_BUILD_SRC_<name>` | Absolute path to the read-only file fetched by `#SOURCE: <name>`. Copy to `$CNT_BUILD_TMPDIR` before modifying. |
-| `NCPU`, `MEM`, `MEM_GB` | Allocated CPU cores and memory. `MEM` is specified in megabytes. |
+| `arch=` | Required. `noarch` for a file that is the same on every machine, or `amd64` or `arm64` for a file built for one kind of CPU. |
+| `url=` | An `http` or `https` link. |
+| `prompt='Question'` | Asks for the file when the build starts, in place of `url=`. A line has one of `url=` and `prompt=`. See [Authenticated or expiring links](#authenticated-or-expiring-links). |
 
-Files downloaded via `curl` or `wget` inside the script are not recorded. Declare downloads using `#SOURCE:` so CondaTainer can verify and record digests.
+An architecture is the kind of CPU a machine has, such as `amd64` (x86-64) or `arm64`. Where a recipe builds comes from its `#SOURCE:` lines:
 
-## Authenticated or Expiring Download Links
+- A recipe builds on the machines that have a line for every name. Above, that is `amd64` and `arm64`. With no `#SOURCE:` line, it builds on any machine, and a `#PH:` written with `arch=` limits it to those machines.
+- Give a name one line for each architecture, or a single `noarch` line. When every line is `noarch`, the overlay's content is the same on any architecture.
+- A `noarch` overlay built with other overlays records their identities, so a build on another architecture gets a different [identity](../guides/identity.md). To use one build everywhere, publish it and download the prebuilt.
 
-Some software downloads require temporary and signed URLs tied to a user account (such as 10x Genomics Cell Ranger). In place of a static URL, use `ask:` followed by an interactive prompt:
+#### Authenticated or expiring links
+
+Some software downloads require temporary and signed URLs tied to a user account (such as 10x Genomics Cell Ranger). Use `prompt=` followed by the question to ask:
 
 ```bash
 #!/bin/bash
 #DESC: 10x Genomics single-cell RNA-seq pipeline
 #TARGET: cellranger/9.0.1
-#SOURCE: crx ask:Paste the cellranger-9.0.1.tar.gz link from the 10x Genomics downloads page, or the path of the file
+#SOURCE: crx arch=amd64 prompt='Paste the cellranger-9.0.1.tar.gz link from the 10x Genomics downloads page, or the path of the file'
 
 tar -xf "$CNT_BUILD_SRC_crx" -C "$CNT_BUILD_PREFIX" --strip-components=1 --no-same-owner
 ```
@@ -240,6 +206,99 @@ When `condatainer create` runs, it displays the prompt and takes one of two answ
 - The path of a file you already downloaded. CondaTainer copies it.
 
 Either way, the recipe reads the file at `$CNT_BUILD_SRC_crx`. A build submitted as a job reads the path on a compute node, so give a path the compute nodes can see.
+
+### `#ENV:`
+
+`#ENV:` sets an environment variable whenever the overlay is mounted. A data overlay uses it to point at its files.
+
+```bash
+#ENV: STAR_INDEX_DIR value={prefix}/index desc='STAR index, GRCh38 GENCODE 47'
+```
+
+| Option | Meaning |
+|---|---|
+| `value=` | Required. The text the variable is set to. `{prefix}` is where the overlay is mounted, the same path as `$CNT_BUILD_PREFIX`. |
+| `desc=` | What the variable holds, shown by `condatainer info`. Write a self-contained note. |
+
+- The word after `#ENV:` is the variable name. Set each name once per recipe. CondaTainer builds `PATH` from the overlays, so put tools in the overlay's `bin/`.
+
+Scripts use the variables that data overlays export, so name them by their content:
+
+| Pattern | Intended Content | Example |
+|---|---|---|
+| Standard name | A well-known kind of file | `GENOME_FASTA`, `ANNOTATION_GTF` |
+| `_GZ` suffix | File that remains compressed | `ANNOTATION_GTF_GZ` |
+| `<TOOL>_*_DIR` | Directory used as a whole | `STAR_INDEX_DIR` |
+| `<TOOL>_PREFIX` | Prefix used by the tool | `BOWTIE2_PREFIX` |
+
+Prefix the name with the tool name when the data is specific to that tool.
+
+### `#PH:`
+
+`#PH:` declares a placeholder of a template: a name and the values it takes. Every `{name}` in the recipe is replaced by the chosen value before the script runs.
+
+```bash
+#PH: version values=1.0,0.9 default=1.0
+#PH: build values=47-49
+#PH: kmer values=21,31,*
+```
+
+| Option | Meaning |
+|---|---|
+| `values=` | Required. The values the placeholder takes. A range such as `47-49` counts through the numbers, and a `*` at the end also accepts a value that is not listed. |
+| `default=` | One of the values. |
+| `sort=` | `up` or `down`: the order the values are written in. |
+| `arch=` | `amd64` or `arm64`: the list is for that kind of CPU. Write one line for each CPU the recipe builds on. |
+
+- The word after `#PH:` is the name: letters, digits and underscores. `{prefix}` is the install location, so do not name a placeholder `prefix`.
+- Put every placeholder in `#TARGET:`, and declare each `{name}` you write in a header. See [Recipe Path and `#TARGET:`](custom_source.mdx#recipe-path-and-target).
+
+:::caution[Placeholders replace every occurrence]
+`{name}` is replaced as plain text everywhere in the file: in headers, comments and the script body. It does not know about the shell.
+
+- Give the placeholder a name no shell `${...}` in the script uses, such as `release`. A `${version}` would become `$1.0`.
+- `$name` without braces is not touched.
+- Only declared names are replaced. Other braces, such as `${HOME}` or `{a,b}`, stay as written.
+:::
+
+### `#DEP:`
+
+`#DEP:` names an overlay the build needs, such as a tool that makes an index.
+
+| Option | Meaning |
+|---|---|
+| `min=`, `max=` | The lowest and highest version, both included, as in [Limit the version](../guides/overlays.md#limit-the-version). |
+
+- Only data recipes use `#DEP:`. Write a name, not a path.
+
+### `#TEST:`
+
+`#TEST:` is one shell command per line. Each runs after the build script, in the same container. The first one that fails stops the build, so no overlay is made.
+
+```bash
+#TEST: rpvg --help
+#TEST: test -x "$CNT_BUILD_PREFIX/bin/rpvg"
+```
+
+- A test sees the overlay as users get it: its `bin/` first on `PATH`, and its `#ENV:` variables set.
+- Each test runs in its own `bash`, so one test cannot change what the next sees.
+- A test reads the install location from `$CNT_BUILD_PREFIX`.
+- A prebuilt overlay that is downloaded is not tested again.
+
+## Inside the Build
+
+Build scripts run under `bash -euo pipefail`, ensuring that any unexpected command failure halts execution immediately. The build environment provides the following variables:
+
+| Variable | Meaning |
+|---|---|
+| `CNT_BUILD_NAME` | The overlay's full name (e.g., `rpvg/1.0` or `myproj/gtf/47`). |
+| `CNT_BUILD_TYPE` | Overlay type: `app` or `data`. |
+| `CNT_BUILD_PREFIX` | Installation target directory (e.g., `/cnt/rpvg/1.0`). The recipe installs its files here, so it reads this variable. |
+| `CNT_BUILD_TMPDIR` | Scratch directory, also assigned to `TMPDIR`. |
+| `CNT_BUILD_SRC_<name>` | Absolute path to the read-only file fetched by `#SOURCE: <name>`. Copy to `$CNT_BUILD_TMPDIR` before modifying. |
+| `NCPU`, `MEM`, `MEM_GB` | Allocated CPU cores and memory. `MEM` is specified in megabytes. |
+
+Files downloaded via `curl` or `wget` inside the script are not recorded. Declare downloads using `#SOURCE:` so CondaTainer can verify and record digests.
 
 ## Best Practices
 

@@ -11,6 +11,7 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/config"
+	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/registry"
 	"github.com/condatainer/condatainer/internal/report"
 	"github.com/condatainer/condatainer/internal/utils"
@@ -223,7 +224,7 @@ func findRegistryArtifact(arg string) (registryArtifact, error) {
 	if info, err := os.Stat(arg); err == nil && !info.IsDir() {
 		return registryArtifact{path: arg}, nil
 	}
-	filename := strings.ReplaceAll(utils.NormalizeModule(arg), "/", "--")
+	filename := strings.ReplaceAll(module.Normalize(arg), "/", "--")
 	for _, dir := range config.GetImageSearchPaths() {
 		for _, ext := range []string{".sqf"} {
 			candidate := filepath.Join(dir, filename+ext)

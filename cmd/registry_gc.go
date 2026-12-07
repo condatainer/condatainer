@@ -5,8 +5,8 @@ import (
 
 	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/config"
+	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/registry"
-	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/spf13/cobra"
 )
 
@@ -25,7 +25,7 @@ func newRegistryGCCommand(opts *registryOptions) *cobra.Command {
 		Args:         cobra.MaximumNArgs(1),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			name := utils.NormalizeModule(firstArg(args))
+			name := module.Normalize(firstArg(args))
 			if opts.noRecipe {
 				// The recipe index is cached, and a stale one would call a new recipe missing.
 				if err := config.RefreshCatalogCache(); err != nil {

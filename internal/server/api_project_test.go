@@ -73,11 +73,11 @@ func TestResolveRequiredInAProjectUsesInstalled(t *testing.T) {
 	}
 	req := httptest.NewRequest(http.MethodGet, "/api/project", nil)
 
-	got := resolveRequired(req, standing, "ubuntu24", "rstudio-server")
+	got := resolveRequired(req, standing, standing.Root, "ubuntu24", "rstudio-server")
 	if got.Resolved != "ubuntu24/rstudio-server/2026.09.0-174" || got.Ident != "" {
 		t.Errorf("an unpinned installed overlay resolved to %+v", got)
 	}
-	if got := resolveRequired(req, standing, "ubuntu24", "not-installed"); got.Resolved != "" {
+	if got := resolveRequired(req, standing, standing.Root, "ubuntu24", "not-installed"); got.Resolved != "" {
 		t.Errorf("an overlay nothing answers resolved to %+v", got)
 	}
 }

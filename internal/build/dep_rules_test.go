@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/condatainer/condatainer/internal/artifact"
-	"github.com/condatainer/condatainer/internal/catalog"
+	"github.com/condatainer/condatainer/internal/build/recipe"
 )
 
 // Only data may declare #DEP:. An app is prebuilt and an OS is self-contained.
@@ -24,19 +24,19 @@ func TestValidateRecipeDependencyDeclarations(t *testing.T) {
 		{"samtools/1.23.1", "echo\n", false},
 	}
 	for _, tt := range tests {
-		rec, err := catalog.ParseRecipe(tt.path, strings.NewReader(tt.text))
+		rec, err := recipe.Parse(tt.path, strings.NewReader(tt.text))
 		if err != nil {
 			t.Fatal(err)
 		}
-		err = validateRecipe(rec)
+		err = validateDeps(rec.Name, rec.Type, rec.Deps)
 		if tt.wantErr && err == nil {
 			t.Errorf("%s (%s) accepted a #DEP:", tt.path, rec.Type)
 		}
 		if !tt.wantErr && err != nil {
 			t.Errorf("%s (%s) rejected: %v", tt.path, rec.Type, err)
 		}
-		if tt.wantErr && !errors.Is(err, catalog.ErrInvalidRecipe) {
-			t.Errorf("%s: err = %v, want catalog.ErrInvalidRecipe", tt.path, err)
+		if tt.wantErr && !errors.Is(err, recipe.ErrInvalid) {
+			t.Errorf("%s: err = %v, want recipe.ErrInvalid", tt.path, err)
 		}
 	}
 }
@@ -86,8 +86,8 @@ func TestValidateDeps(t *testing.T) {
 			if err == nil {
 				t.Fatal("expected an error, got nil")
 			}
-			if !errors.Is(err, catalog.ErrInvalidRecipe) {
-				t.Errorf("error is not catalog.ErrInvalidRecipe: %v", err)
+			if !errors.Is(err, recipe.ErrInvalid) {
+				t.Errorf("error is not recipe.ErrInvalid: %v", err)
 			}
 			for _, want := range tc.wantErr {
 				if !strings.Contains(err.Error(), want) {

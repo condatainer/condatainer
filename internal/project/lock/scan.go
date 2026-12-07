@@ -1,6 +1,7 @@
 package lock
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -9,7 +10,10 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/condatainer/condatainer/internal/slot"
+	"github.com/condatainer/condatainer/internal/artifact"
+	"github.com/condatainer/condatainer/internal/module"
+	"github.com/condatainer/condatainer/internal/notation"
+	"github.com/condatainer/condatainer/internal/runtime/runscript"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
@@ -39,18 +43,19 @@ func (k Kind) Pinnable() bool { return k == KindName || k == KindPath }
 // Request is one declaration a project makes, merged across every script that
 // makes it.
 type Request struct {
-	// Key is the canonical pin key: utils.Dep.String() for a name, and
+	// Key is the canonical pin key: module.Dep.Key() for a name, and
 	// PathPrefix plus the cleaned relative path for a path.
 	Key  string
 	Kind Kind
 	// Dep is the parsed declaration, set for KindName only.
-	Dep utils.Dep
+	Dep module.Dep
 	// Path is the cleaned project-relative path, set for the path kinds.
 	Path string
 	// Fallback is the root-relative pin key a path declaration also answers to when nothing is pinned under Key. Empty when Key is the only reading.
 	Fallback string
+	// Written is the value as a run was given it, set for a file a run declares. A scan leaves it empty.
+	Written string
 	// SlotOnly is true when only a #SLOT: names this, as its default or one of its choices.
-	// A run mounts it only when the slot binds it, so a run mounts the other requests alone.
 	SlotOnly bool
 	// Scripts are the project-relative scripts that declared this, sorted.
 	// Displayed, never serialized: rescanning finds them again.
@@ -69,17 +74,15 @@ func (r Request) PathCandidates() []string {
 	return []string{r.Key, r.Fallback}
 }
 
-// ConstraintReason reports why a version constraint cannot appear in a project
-// declaration, or "".
-//
-//   - A range is a build-recipe feature. A result should name the exact version it used.
-//   - A range would give one module two keys, and so two possible pins.
-func ConstraintReason(dep utils.Dep, declaration string) string {
-	if dep.Op == "" {
-		return ""
+// Declaration is the request as a line writes it: the pin key, and type= when it has one.
+//   - Two lines that differ only in type= share a pin key and are resolved apart.
+func (r Request) Declaration() string { return declarationOf(r.Key, r.Dep.Type) }
+
+func declarationOf(key string, typ artifact.Type) string {
+	if typ == "" {
+		return key
 	}
-	return fmt.Sprintf("%s carries a version constraint, which only a build recipe may use; declare %s exactly",
-		declaration, dep.NameVersion())
+	return key + " type=" + string(typ)
 }
 
 // unpinnableReason explains why a declaration cannot be pinned and what closes
@@ -110,17 +113,8 @@ type Finding struct {
 	Line   int
 	Text   string
 	Reason string
-}
-
-// Mounted is the requests a run of the scanned scripts mounts: every request a #DEP: names.
-func (r *ScanResult) Mounted() []Request {
-	var out []Request
-	for _, request := range r.Requests {
-		if !request.SlotOnly {
-			out = append(out, request)
-		}
-	}
-	return out
+	// Header marks a header the script's reader refused. Its Reason starts with the key.
+	Header bool
 }
 
 // ScanResult is what a project declares.
@@ -134,30 +128,6 @@ type ScanResult struct {
 	SymlinkedScripts []string
 	// SymlinkedDirs are symlinks to directories. Their contents are never read.
 	SymlinkedDirs []string
-}
-
-// ScanScript reads one script's declarations, merged and finalized exactly as Scan does for a whole project.
-//   - Execution reads a script through this rather than through its own parse, so a run and a lock cannot disagree about what the script declares — which is the only reason a lock means anything at run time.
-//   - The script must be inside root.
-func ScanScript(root, script string) (*ScanResult, error) {
-	rel, err := scriptRel(root, script)
-	if err != nil {
-		return nil, err
-	}
-	if script, err = filepath.Abs(script); err != nil {
-		return nil, err
-	}
-	result := &ScanResult{}
-	merged := map[string]*Request{}
-	scanned, err := scanScript(script, rel, merged, result)
-	if err != nil {
-		return nil, err
-	}
-	if scanned {
-		result.Scripts = append(result.Scripts, rel)
-	}
-	finalize(merged, result)
-	return result, nil
 }
 
 // ScanOptions tunes discovery.
@@ -258,8 +228,8 @@ func scanScript(path, rel string, merged map[string]*Request, result *ScanResult
 		return false, nil
 	}
 
-	utils.WarnStray(rel, utils.StrayAnnotations(text, "#DEP", "#SLOT"))
-	annotations := utils.ScanAnnotations(text)
+	header, err := runscript.Parse(rel, text)
+	result.Findings = append(result.Findings, findingsOf(rel, err)...)
 	declare := func(value string, line int, slotOnly bool) {
 		request, reason := ParseDeclaration(value)
 		if reason != "" {
@@ -277,47 +247,60 @@ func scanScript(path, rel string, merged map[string]*Request, result *ScanResult
 			merged[mergeKey] = &request
 			return
 		}
+		// One pin answers both lines, so they cannot ask for two types.
+		switch typ := request.Dep.Type; {
+		case typ == "" || typ == have.Dep.Type:
+		case have.Dep.Type == "":
+			have.Dep.Type = typ
+		default:
+			result.Findings = append(result.Findings, Finding{Script: rel, Line: line, Text: value,
+				Reason: fmt.Sprintf("%s is type=%s here and type=%s on another line, and one pin answers both",
+					request.Key, typ, have.Dep.Type)})
+		}
 		have.SlotOnly = have.SlotOnly && slotOnly
 		if have.Scripts[len(have.Scripts)-1] != rel {
 			have.Scripts = append(have.Scripts, rel)
 		}
 	}
-	for _, a := range utils.SelectAnnotations(annotations, "#DEP") {
-		name, _, err := utils.SplitOptions(a)
-		if err != nil {
-			result.Findings = append(result.Findings, Finding{
-				Script: rel, Line: a.Line, Text: a.Value, Reason: err.Error()})
-			continue
-		}
-		if name != "" {
-			declare(name, a.Line, false)
-		}
+	for _, d := range header.Deps {
+		declare(d.String(), d.Line, false)
 	}
 	// A slot pins its default and every overlay it lists in choices=: listing one says the project uses it.
-	decls, err := slot.Parse(annotations)
-	if err != nil {
-		result.Findings = append(result.Findings, Finding{Script: rel, Text: "#SLOT:", Reason: err.Error()})
-	}
-	for _, d := range decls {
-		for _, name := range d.Listed() {
+	for _, d := range header.Slots {
+		for _, name := range d.Declarations() {
 			declare(name, d.Line, true)
 		}
 	}
 	return true, nil
 }
 
+// findingsOf turns what a script's run header refused into findings, one for each problem, with its line when the reader named one.
+func findingsOf(rel string, err error) []Finding {
+	var bad *notation.FileError
+	if !errors.As(err, &bad) {
+		return nil
+	}
+	out := make([]Finding, len(bad.Problems))
+	for i, p := range bad.Problems {
+		out[i] = Finding{Script: rel, Line: p.Line, Reason: p.Message(), Header: true}
+		if p.Key != "" {
+			out[i].Text = p.Key + ":"
+		}
+	}
+	return out
+}
+
 // IsBuildRecipe reports whether a script builds an artifact rather than analysing with one.
 //   - Only a recipe expands $CNT_BUILD_PREFIX, where a build writes its payload.
 //   - A recipe's #DEP: are build dependencies already in that artifact's provenance, so reading them would make the project pin what it never mounts.
-//   - Comments are stripped first, and both $CNT_BUILD_PREFIX and ${CNT_BUILD_PREFIX} count.
 func IsBuildRecipe(text []byte) bool {
-	stripped := string(utils.StripComments(text))
-	return strings.Contains(stripped, "$CNT_BUILD_PREFIX") || strings.Contains(stripped, "${CNT_BUILD_PREFIX}")
+	return utils.ExpandsBuildPrefix(text)
 }
 
 // ParseDeclaration turns one declaration into a Request, or returns why it cannot be one.
 //   - The reason is empty exactly when the request is usable.
 //   - It is the grammar of `#DEP:` and `exec -o`, so a name classifies the same on the command line and in a script.
+//   - A name follows the character rule once `=` and `--` are folded into `/`.
 func ParseDeclaration(value string) (Request, string) {
 	if utils.IsOverlay(value) || utils.IsSif(value) {
 		clean := filepath.ToSlash(filepath.Clean(value))
@@ -335,24 +318,30 @@ func ParseDeclaration(value string) (Request, string) {
 	if strings.ContainsAny(value, "{}") {
 		return Request{}, "a {placeholder} is filled by a helper script, so a project cannot pin it"
 	}
-	dep, err := utils.ParseDep(value)
+	dep, err := module.ParseDep(value)
+	if err == nil {
+		err = module.CheckName(dep.NameVersion(), false)
+	}
 	if err != nil {
 		return Request{}, "not a usable dependency: " + err.Error()
 	}
-	if why := ConstraintReason(dep, value); why != "" {
-		return Request{}, why
+	if module.IsPathDep(dep.NameVersion()) {
+		return Request{}, "an overlay file takes no min=, max= or type="
 	}
-	return Request{Key: dep.String(), Kind: KindName, Dep: dep}, ""
+	if err := dep.CheckRange(); err != nil {
+		return Request{}, err.Error()
+	}
+	return Request{Key: dep.Key(), Kind: KindName, Dep: dep}, ""
 }
 
 // parseRequest turns a canonical pin key back into the dependency it
 // renders. It is Request.Key's inverse for a named request, and the one place
 // that knows a key is not simply a name.
-func parseRequest(key string) (utils.Dep, error) {
+func parseRequest(key string) (module.Dep, error) {
 	if path, ok := strings.CutPrefix(key, PathPrefix); ok {
-		return utils.Dep{}, fmt.Errorf("%q addresses a path, not a name", path)
+		return module.Dep{}, fmt.Errorf("%q addresses a path, not a name", path)
 	}
-	return utils.ParseDep(key)
+	return module.ParseDep(key)
 }
 
 // walkScripts calls visit for every script, and symlink for every symlink it skips of the project: a regular file, not a symlink, that the members rules keep and whose first line is an interpreter line `run` accepts.
@@ -385,7 +374,7 @@ func walkScripts(root string, m *members, visit func(path, rel string) error, sy
 		if !entry.Type().IsRegular() {
 			return nil
 		}
-		if m.ignores(relSlash, false) || utils.CheckShebangFile(path) != nil {
+		if m.ignores(relSlash, false) || notation.CheckShebangFile(path) != nil {
 			return nil
 		}
 		return visit(path, relSlash)

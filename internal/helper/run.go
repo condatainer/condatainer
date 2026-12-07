@@ -9,23 +9,30 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
-	"github.com/condatainer/condatainer/internal/catalog"
+	"github.com/condatainer/condatainer/internal/artifact/meta"
+	"github.com/condatainer/condatainer/internal/build"
 	"github.com/condatainer/condatainer/internal/config"
-	"github.com/condatainer/condatainer/internal/image"
+	"github.com/condatainer/condatainer/internal/helper/helperscript"
 	"github.com/condatainer/condatainer/internal/image/ext3"
 	"github.com/condatainer/condatainer/internal/logging"
+	"github.com/condatainer/condatainer/internal/module"
+	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/runtime/container"
 	"github.com/condatainer/condatainer/internal/runtime/hostrun"
+	"github.com/condatainer/condatainer/internal/runtime/mount"
 	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/jobrequest"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/condatainer/condatainer/internal/utils/units"
 )
@@ -58,13 +65,10 @@ type RunOptions struct {
 	ExcludeNodes []string
 	// Behaviour
 	ForceNew bool
-	// ExtraBinds is the resolved list of extra bind-mount specs ("src:dest") from
-	// #BIND: headers, with {KEY} tokens already substituted from params.
-	// $VAR references are left as-is for shell expansion when the wrapper runs.
+	// ExtraBinds are the #BIND: lines, as written. The job script fills in their variables.
 	ExtraBinds []string
-	// #PARAM: values resolved from flags + prompts (raw args passed through)
-	FlagArgs []string
-	Params   map[string]string
+	// Params are the #PARAM: values given, by name: by --param, the form, the saved config or a reused run.
+	Params map[string]string
 }
 
 func detectScheduler(noSubmit bool) (scheduler.Scheduler, error) {
@@ -103,48 +107,31 @@ func FormatGpuSpec(spec *scheduler.ResourceSpec) string {
 	return spec.Gpu.Type
 }
 
-// ResolveHelperSpec returns the effective ResourceSpec for a helper script, merging script headers with global build defaults.
-//   - Used for display and prompts.
-//   - Never errors — missing values are left as zero.
-func ResolveHelperSpec(scriptPath string) *scheduler.ResourceSpec {
-	return resolveSpec(scriptPath, nil)
+// ResolveHelperSpec returns the effective ResourceSpec of a helper, its resource headers over the scheduler defaults.
+//   - Used for display and prompts. A value not set is left zero.
+func ResolveHelperSpec(h helperscript.Header) *scheduler.ResourceSpec {
+	return resolveSpec(h.Resources, nil)
 }
 
-// resolveSpec merges resources with priority: scheduler defaults < script headers < overrides.
-// Recognised script headers: #NCPU:, #MEM:, #TIME:, #GPU:.
-func resolveSpec(scriptPath string, overrides *scheduler.ResourceSpec) *scheduler.ResourceSpec {
+// resolveSpec merges resources with priority: scheduler defaults < the helper's resource headers < overrides.
+func resolveSpec(resources jobrequest.Resources, overrides *scheduler.ResourceSpec) *scheduler.ResourceSpec {
 	base := scheduler.DefaultSpec()
-
-	// Script headers (#NCPU:/#MEM:/#TIME:/#GPU:) override config defaults.
-	meta, err := ParseHelperScriptMeta(scriptPath)
-	if err != nil {
-		slog.Default().Debug("helper: could not parse script meta", "err", err)
-	}
-	scriptDefaults := &scheduler.ResourceSpec{}
-	if meta.NCPU > 0 {
-		scriptDefaults.CpusPerTask = meta.NCPU
-	}
-	if meta.MemMB > 0 {
-		scriptDefaults.MemPerNodeMB = meta.MemMB
-	}
-	if meta.Walltime > 0 {
-		scriptDefaults.Time = meta.Walltime
-	}
-	scriptDefaults.Gpu = meta.GPU
-	base.Override(scriptDefaults)
-
-	// User overrides (CLI flags or server request) take highest priority.
+	r := scheduler.PlainResources(resources)
+	base.Override(&scheduler.ResourceSpec{CpusPerTask: r.CpusPerTask, MemPerNodeMB: r.MemPerNodeMB, Time: r.Time, Gpu: r.Gpu})
 	base.Override(overrides)
 	return &base
 }
 
 // checkRoot fails a launch whose container root is missing, so the error
 // surfaces here rather than in the job log on a compute node. The node's exec
-// takes the root from the project cwd stands in, else the default.
-func checkRoot(ctx context.Context, cwd string) error {
-	standing, err := project.StandingAt(cwd)
-	if err != nil {
-		return err
+// takes the root from the project cwd stands in, else the default. With noProject it is the default.
+func checkRoot(ctx context.Context, cwd string, noProject bool) error {
+	var standing *project.Standing
+	if !noProject {
+		var err error
+		if standing, err = project.StandingAt(cwd); err != nil {
+			return err
+		}
 	}
 	if standing != nil {
 		root, err := standing.Base(ctx)
@@ -155,7 +142,7 @@ func checkRoot(ctx context.Context, cwd string) error {
 			return nil
 		}
 	}
-	_, err = config.GetBaseImage()
+	_, err := config.GetBaseImage()
 	return err
 }
 
@@ -165,7 +152,7 @@ func checkRoot(ctx context.Context, cwd string) error {
 const stopGraceSecs = 30
 
 // buildCondatainerCmd builds the `condatainer exec` line the wrapper runs on the compute node.
-//   - Order: --stop-grace, --launch-kind, the overlays, -w, --load-gpu, a bind of the executable, --pwd, then the script.
+//   - Order: --stop-grace, --launch-kind, the overlays, -w, --load-gpu, the #BIND: lines, --pwd, then the script.
 //   - It uses `exec`, not `e`, so nothing is autoloaded.
 //   - The script runs through its own shebang.
 //   - A GPU request in spec forces --load-gpu, even with autoload_gpu off.
@@ -176,7 +163,7 @@ func buildCondatainerCmd(opts RunOptions, spec *scheduler.ResourceSpec) (string,
 	}
 
 	var parts []string
-	parts = append(parts, shellQuote(exe), "exec", "--stop-grace", strconv.Itoa(stopGraceSecs), "--launch-kind", hostrun.KindHelper)
+	parts = append(parts, utils.ShellWord(exe), "exec", "--stop-grace", strconv.Itoa(stopGraceSecs), "--launch-kind", hostrun.KindHelper)
 
 	// exec otherwise follows the project at the job's directory, which could give the helper a root the launch asked to ignore.
 	if opts.NoProject {
@@ -185,12 +172,12 @@ func buildCondatainerCmd(opts RunOptions, spec *scheduler.ResourceSpec) (string,
 
 	// Named read-only overlays (SquashFS) — code-server, igv, etc.
 	for _, ol := range opts.Overlays {
-		parts = append(parts, "-o", shellQuote(ol))
+		parts = append(parts, "-o", utils.ShellWord(ol))
 	}
 
 	// Env overlay: -w only for a writable .img, not a read-only snapshot .sqf.
 	if opts.EnvImg != "" {
-		parts = append(parts, "-o", shellQuote(opts.EnvImg))
+		parts = append(parts, "-o", utils.ShellWord(opts.EnvImg))
 		if utils.IsImg(opts.EnvImg) {
 			parts = append(parts, "-w")
 		}
@@ -201,14 +188,14 @@ func buildCondatainerCmd(opts RunOptions, spec *scheduler.ResourceSpec) (string,
 		parts = append(parts, "--load-gpu")
 	}
 
-	// Extra binds from #BIND: headers. The wrapper's shell expands $VAR (e.g. $CNT_HELPER_STATE_DIR, $HOME) on the node.
+	// The #BIND: lines. The wrapper's shell fills in each $VAR, e.g. $CNT_HELPER_STATE_DIR or $HOME, on the node.
 	for _, b := range opts.ExtraBinds {
 		parts = append(parts, "--bind", shellQuoteVars(b))
 	}
 
 	// Working directory inside container — passed through to apptainer as --flag=value.
 	if opts.CWD != "" {
-		parts = append(parts, "--pwd="+shellQuote(opts.CWD))
+		parts = append(parts, "--pwd="+utils.ShellWord(opts.CWD))
 	}
 
 	// The copy in the state dir runs through the interpreter its first line names, as the kernel would run it.
@@ -216,16 +203,35 @@ func buildCondatainerCmd(opts RunOptions, spec *scheduler.ResourceSpec) (string,
 	if err != nil {
 		return "", err
 	}
-	interpreter, argument, err := utils.ShebangCommand(script)
+	interpreter, argument, err := notation.ShebangCommand(script)
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", opts.ScriptPath, err)
 	}
-	parts = append(parts, shellQuote(interpreter))
+	parts = append(parts, utils.ShellWord(interpreter))
 	if argument != "" {
-		parts = append(parts, shellQuote(argument))
+		parts = append(parts, utils.ShellWord(argument))
 	}
 	parts = append(parts, `"$CNT_HELPER_STATE_DIR/`+copiedScriptName+`"`)
 	return strings.Join(parts, " "), nil
+}
+
+// FolderEnv is the environment overlay a helper started in cwd loads: the one ResolveEnvOverlayInDir finds, else the env.sqf the project there pins.
+//   - A pinned one that is missing is returned, so the launch restores or refuses it.
+func FolderEnv(ctx context.Context, envImg, cwd string, noProject bool) (string, error) {
+	found := ResolveEnvOverlayInDir(envImg, cwd)
+	if found != "" || noProject || envImg != "" && envImg != "env.img" {
+		return found, nil
+	}
+	standing, err := project.StandingAt(cwd)
+	if err != nil || standing == nil {
+		return "", err
+	}
+	img := filepath.Join(utils.ResolveWD(cwd), meta.EnvName+".img")
+	resolution, err := standing.ResolveSnapshot(ctx, img)
+	if err != nil || resolution == nil {
+		return "", err
+	}
+	return container.SnapshotPath(img), nil
 }
 
 // ResolveEnvOverlayInDir resolves the project's environment overlay in cwd.
@@ -247,232 +253,196 @@ func checkOverlayIntegrity(ctx context.Context, imgPath string) error {
 	return ext3.CheckIntegrity(ctx, imgPath, false)
 }
 
-// fillDeps substitutes {KEY} tokens in the #DEP: names with values from params.
-func fillDeps(deps []string, params map[string]string) []string {
-	out := make([]string, len(deps))
-	for i, dep := range deps {
-		for k, v := range params {
-			dep = strings.ReplaceAll(dep, "{"+k+"}", v)
-		}
-		out[i] = dep
+// buildName is the module `condatainer create` builds for a missing #DEP: declaration.
+//   - One with a range or a type= builds the newest release a recipe source or conda offers for it, a bare name under distro.
+//   - Any other is built as declared, as `create` resolves a name.
+func buildName(ctx context.Context, distro, decl string) (string, error) {
+	dep, err := module.ParseDep(decl)
+	if err != nil || !dep.Ranged() && dep.Type == "" {
+		return decl, nil
 	}
-	return out
+	return build.OfferedRelease(ctx, distro, decl)
 }
 
-// installedOverlays resolves each name against what is installed and builds nothing.
-//   - It returns one path per name, in order. A name no installed overlay satisfies has an empty path.
-//   - A path is used as written when the file exists.
-func installedOverlays(ctx context.Context, names []string, distro string) ([]string, error) {
-	installed, err := image.ScanOverlays(image.ScanOptions{})
+// createArgs is the command line that builds names for a launch, which carries --no-project when the launch does.
+func createArgs(names []string, noProject bool) []string {
+	args := []string{"create"}
+	if noProject {
+		args = append(args, "--no-project")
+	}
+	return append(args, names...)
+}
+
+// installedOverlays resolves each #DEP: declaration against what is installed and builds nothing.
+//   - It returns one path per declaration, in order. One that nothing installed answers has an empty path.
+//   - A name that resolved to another is noted.
+func installedOverlays(ctx context.Context, decls []string, distro string) ([]string, error) {
+	mounts, err := project.ResolveInstalled(ctx, decls, distro)
 	if err != nil {
 		return nil, err
 	}
 	logger := logging.FromContext(ctx)
-	paths := make([]string, len(names))
-	for i, name := range names {
-		if utils.IsPathDep(name) {
-			if abs, err := filepath.Abs(name); err == nil && utils.FileExists(abs) {
-				paths[i] = abs
-			}
-			continue
-		}
-		resolved, path, ok, err := catalog.SolveInstalled(ctx, installed, distro, name)
-		if err != nil {
-			return nil, err
-		}
-		if ok {
-			paths[i] = path
-			if resolved != utils.NormalizeModule(name) {
-				logger.Info(fmt.Sprintf("%s -> %s", name, resolved), "kind", "note")
-			}
+	paths := make([]string, len(decls))
+	for i, mount := range mounts {
+		paths[i] = mount.Path
+		written, _, _ := strings.Cut(decls[i], " type=")
+		if mount.Name != "" && mount.Name != written && mount.Name != module.Normalize(written) {
+			logger.Info(fmt.Sprintf("%s -> %s", decls[i], mount.Name), "kind", "note")
 		}
 	}
 	return paths, nil
 }
 
-// checkAndInstallNamedOverlays makes sure each named overlay exists and returns the resolved absolute paths.
-//   - A name is first resolved against what is installed, with no network call.
-//   - Only a name nothing installed satisfies is built, by `condatainer create` with the name as declared.
+// checkAndInstallNamedOverlays makes sure each #DEP: declaration has an overlay and returns the resolved absolute paths, in order.
+//   - A declaration is first resolved against what is installed, with no network call.
+//   - Only one nothing installed answers is built, by one `condatainer create` of the release buildName names.
 //   - `create` also reports a name nothing could satisfy before any build starts.
-//   - distro is what a bare name expands under. No prompt is shown.
-func checkAndInstallNamedOverlays(ctx context.Context, names []string, distro string) ([]string, error) {
-	condaBin := utils.SelfPath()
+//   - distro is what a bare name expands under. `create` runs at cwd and ignores the project with noProject, so it expands a name under the same distro. No prompt is shown.
+func checkAndInstallNamedOverlays(ctx context.Context, decls []string, distro, cwd string, noProject bool) ([]string, error) {
 	logger := logging.FromContext(ctx)
-
-	resolveAll := func(pending []string, installed map[string][]string) (map[string][]string, []string, error) {
-		found := make(map[string][]string, len(pending))
-		var stillMissing []string
-		for _, name := range pending {
-			resolvedName, path, ok, err := catalog.SolveInstalled(ctx, installed, distro, name)
-			if err != nil {
-				return nil, nil, err
-			}
-			if !ok {
-				stillMissing = append(stillMissing, name)
-				continue
-			}
-			if resolvedName != utils.NormalizeModule(name) {
-				logger.Info(fmt.Sprintf("%s -> %s", name, resolvedName), "kind", "note")
-			}
-			found[name] = []string{path}
-		}
-		return found, stillMissing, nil
-	}
-
-	installed, err := image.ScanOverlays(image.ScanOptions{})
+	paths, err := installedOverlays(ctx, decls, distro)
 	if err != nil {
 		return nil, err
 	}
-	resolved, missing, err := resolveAll(names, installed)
+	var missing []int
+	for i, path := range paths {
+		if path == "" {
+			missing = append(missing, i)
+		}
+	}
+	if len(missing) == 0 {
+		return paths, nil
+	}
+
+	names := make([]string, len(missing))
+	for n, i := range missing {
+		if names[n], err = buildName(ctx, distro, decls[i]); err != nil {
+			return nil, fmt.Errorf("%s: %w", decls[i], err)
+		}
+	}
+	logger.Info("Required overlays not found, building now", "overlays", strings.Join(names, " "))
+	if err := runSelf(ctx, cwd, createArgs(names, noProject)); err != nil {
+		if jobsSubmitted(err) {
+			return nil, fmt.Errorf("overlay build(s) submitted to scheduler: %s — wait for them to finish, then re-run the helper",
+				strings.Join(names, ", "))
+		}
+		return nil, fmt.Errorf("condatainer create %s failed: %w", strings.Join(names, " "), err)
+	}
+	built, err := project.ResolveInstalled(ctx, names, distro)
 	if err != nil {
 		return nil, err
 	}
-
-	// Second pass: build all missing overlays in one condatainer create call.
-	if len(missing) > 0 {
-		logger.Info("Required overlays not found, building now", "overlays", strings.Join(missing, " "))
-		args := append([]string{"create"}, missing...)
-		cmd := exec.CommandContext(ctx, condaBin, args...)
-		cmdOut := logging.WriterFromCtx(ctx)
-		if cmdOut == nil {
-			cmdOut = os.Stdout
+	var stillMissing []string
+	for n, i := range missing {
+		if built[n].Path == "" {
+			stillMissing = append(stillMissing, names[n])
+			continue
 		}
-		cmd.Stdout = cmdOut
-		cmd.Stderr = cmdOut
-		if err := cmd.Run(); err != nil {
-			var exitErr *exec.ExitError
-			if errors.As(err, &exitErr) && exitErr.ExitCode() == config.ExitCodeJobsSubmitted {
-				return nil, fmt.Errorf("overlay build(s) submitted to scheduler: %s — wait for them to finish, then re-run the helper",
-					strings.Join(missing, ", "))
-			}
-			return nil, fmt.Errorf("condatainer create %s failed: %w", strings.Join(missing, " "), err)
-		}
-		container.InvalidateInstalledOverlaysCache()
-		installed, err = image.ScanOverlays(image.ScanOptions{})
-		if err != nil {
-			return nil, err
-		}
-		built, stillMissing, err := resolveAll(missing, installed)
-		if err != nil {
-			return nil, err
-		}
-		if len(stillMissing) > 0 {
-			return nil, fmt.Errorf("overlay(s) not found after build: %s", strings.Join(stillMissing, ", "))
-		}
-		for name, p := range built {
-			resolved[name] = p
-		}
+		paths[i] = built[n].Path
 	}
-
-	// Reconstruct in original order so overlay precedence matches the #DEP: order.
-	var out []string
-	for _, name := range names {
-		out = append(out, resolved[name]...)
+	if len(stillMissing) > 0 {
+		return nil, fmt.Errorf("overlay(s) not found after build: %s", strings.Join(stillMissing, ", "))
 	}
-	return out, nil
+	return paths, nil
 }
 
-// checkPackages verifies every package in meta.EnvPackages is installed in envImg's conda environment.
-//   - {KEY} tokens are filled from params first. An empty EnvPackages or envImg returns nil.
-//   - It reads the image and its paired snapshot, without launching a container.
-//   - The conda constraints =, ==, >=, <=, >, < and != are accepted.
-func checkPackages(meta HelperScriptMeta, envImg string, params map[string]string) error {
-	if meta.EnvPackages == "" || envImg == "" {
+// restoreArgs is the command line that restores pins of the project at root.
+func restoreArgs(root string, pins []string) []string {
+	args := []string{"project", "restore", "--project", root}
+	for _, pin := range pins {
+		args = append(args, "--pin", pin)
+	}
+	return args
+}
+
+// runRestore restores pins of the project at root with one `condatainer project restore`, run at cwd.
+func runRestore(ctx context.Context, root, cwd string, pins []string) error {
+	err := runSelf(ctx, cwd, restoreArgs(root, pins))
+	switch {
+	case err == nil:
+		return nil
+	case jobsSubmitted(err):
+		return errors.New("restore submitted to scheduler — the helper does not start by itself; run it again once the job(s) finish")
+	}
+	return fmt.Errorf("condatainer project restore failed: %w", err)
+}
+
+// runSelf runs this program with args at cwd, with no input, its output going where this launch logs.
+//   - After it succeeds, the installed overlays are read again.
+func runSelf(ctx context.Context, cwd string, args []string) error {
+	cmd := exec.CommandContext(ctx, utils.SelfPath(), args...)
+	if utils.DirExists(cwd) {
+		cmd.Dir = cwd
+	}
+	cmdOut := logging.WriterFromCtx(ctx)
+	if cmdOut == nil {
+		cmdOut = os.Stdout
+	}
+	cmd.Stdout = cmdOut
+	cmd.Stderr = cmdOut
+	if err := cmd.Run(); err != nil {
+		return err
+	}
+	container.InvalidateInstalledOverlaysCache()
+	return nil
+}
+
+// jobsSubmitted reports that the command left its work to scheduler jobs.
+func jobsSubmitted(err error) bool {
+	var exitErr *exec.ExitError
+	return errors.As(err, &exitErr) && exitErr.ExitCode() == config.ExitCodeJobsSubmitted
+}
+
+// checkPackages checks each #ENV_PACKAGE: package against envImg's conda environment, and returns *ErrMissingPackages for the ones missing or outside their range.
+//   - A package is found by name. Its version is checked only against min= and max=.
+//   - It reads the image and its paired snapshot, without launching a container. No package or no envImg returns nil.
+func checkPackages(pkgs []helperscript.Package, envImg string) error {
+	if len(pkgs) == 0 || envImg == "" {
 		return nil
 	}
-
-	// Substitute {KEY} tokens with resolved param values.
-	resolved := meta.EnvPackages
-	for k, v := range params {
-		resolved = strings.ReplaceAll(resolved, "{"+k+"}", v)
-	}
-
 	installed, err := container.PairedPackages(envImg)
 	if err != nil {
 		return fmt.Errorf("reading conda packages from %s: %w", envImg, err)
 	}
 	if installed == nil {
-		return fmt.Errorf("no conda environment found in %s — run guided overlay setup first", envImg)
+		return fmt.Errorf("no conda environment found in %s", envImg)
 	}
-
-	var badSpecs, badMsgs []string
-	var versionChoices map[string][]string
-	for _, spec := range strings.Fields(resolved) {
-		name, op, ver := splitPkgConstraint(spec)
-		// If the version value still contains an unresolved {TOKEN}, skip the version
-		// check and treat it as a name-only requirement. If the token has a known #VALUE:
-		// list, record it so the UI can prompt the user to pick a concrete version.
-		if strings.Contains(ver, "{") {
-			if strings.HasPrefix(ver, "{") && strings.HasSuffix(ver, "}") {
-				tokenName := ver[1 : len(ver)-1]
-				if vlist := meta.ParamValues[tokenName]; len(vlist) > 0 {
-					if versionChoices == nil {
-						versionChoices = make(map[string][]string)
-					}
-					versionChoices[name] = vlist
-				}
-			}
-			op, ver = "", ""
-			spec = name
-		}
-		instVer, ok := installed[name]
-		if !ok {
-			badSpecs = append(badSpecs, spec)
-			badMsgs = append(badMsgs, name+" (not installed)")
-			continue
-		}
-		if op != "" && !checkPkgConstraint(instVer, op, ver) {
-			badSpecs = append(badSpecs, spec)
-			badMsgs = append(badMsgs, fmt.Sprintf("%s (installed: %s, need: %s%s)", name, instVer, op, ver))
+	var bad []helperscript.Package
+	var msgs []string
+	for _, p := range pkgs {
+		version, ok := installed[p.Name]
+		switch {
+		case !ok:
+			bad = append(bad, p)
+			msgs = append(msgs, p.Name+" (not installed)")
+		case !p.Admits(version):
+			bad = append(bad, p)
+			msgs = append(msgs, fmt.Sprintf("%s %s (outside %s)", p.Name, version, packageRange(p)))
 		}
 	}
-	if len(badSpecs) == 0 {
+	if len(bad) == 0 {
 		return nil
 	}
-	return &ErrMissingPackages{EnvImg: envImg, Specs: badSpecs, Messages: badMsgs, VersionChoices: versionChoices}
+	return &ErrMissingPackages{EnvImg: envImg, Packages: bad, Messages: msgs}
 }
 
-// splitPkgConstraint splits a conda package spec (e.g. "python>=3.12", "jupyterlab=4.2.1") into (name, op, version).
-//   - Single "=" is treated as exact match "==".
-//   - Returns (spec, "", "") when no operator is found.
-func splitPkgConstraint(spec string) (name, op, ver string) {
-	for _, sep := range []string{">=", "<=", "!=", "==", ">", "<"} {
-		if idx := strings.Index(spec, sep); idx >= 0 {
-			return spec[:idx], sep, spec[idx+len(sep):]
-		}
+// packageRange is a package's range as written: "min=3", "max=4" or "min=3 max=4".
+func packageRange(p helperscript.Package) string {
+	var parts []string
+	if p.Min != "" {
+		parts = append(parts, "min="+p.Min)
 	}
-	// conda single "=" means exact version
-	if idx := strings.Index(spec, "="); idx >= 0 {
-		return spec[:idx], "==", spec[idx+1:]
+	if p.Max != "" {
+		parts = append(parts, "max="+p.Max)
 	}
-	return spec, "", ""
-}
-
-// checkPkgConstraint reports whether installedVer satisfies op+requiredVer.
-func checkPkgConstraint(installedVer, op, requiredVer string) bool {
-	cmp := utils.CompareVersions(installedVer, requiredVer)
-	switch op {
-	case ">=":
-		return cmp >= 0
-	case ">":
-		return cmp > 0
-	case "<=":
-		return cmp <= 0
-	case "<":
-		return cmp < 0
-	case "==":
-		return cmp == 0
-	case "!=":
-		return cmp != 0
-	}
-	return true
+	return strings.Join(parts, " ")
 }
 
 // buildHelperCommandBody builds the bash body CreateScriptWithSpec places between its header and footer.
 //   - It sets the helper identity variables, redirects output into the state dir, picks a free port, runs the container command and writes the done file.
 //   - The final `(exit $_cnt_exit)` carries the container's exit code to the `_EXIT_CODE=$?` line CreateScriptWithSpec appends.
 func buildHelperCommandBody(id, name, cwd, stateDir string, walltime time.Duration,
-	params map[string]string, sched scheduler.Scheduler, containerCmd string, bindAll bool) string {
+	params map[string]string, sched scheduler.Scheduler, containerCmd string, binds []string, bindAll bool) string {
 
 	jobIDExpr := "$$" // headless: shell PID
 	if sched != nil {
@@ -483,11 +453,11 @@ func buildHelperCommandBody(id, name, cwd, stateDir string, walltime time.Durati
 
 	// Helper identity — ID and state dir are fixed at submission time on the login
 	// node, so the compute node never needs to derive them from scheduler env vars.
-	fmt.Fprintf(&sb, "export CNT_HELPER_ID=%s\n", shellQuote(id))
-	fmt.Fprintf(&sb, "export CNT_HELPER_NAME=%s\n", shellQuote(name))
+	fmt.Fprintf(&sb, "export CNT_HELPER_ID=%s\n", utils.ShellWord(id))
+	fmt.Fprintf(&sb, "export CNT_HELPER_NAME=%s\n", utils.ShellWord(name))
 	fmt.Fprintf(&sb, "export CNT_HELPER_JOB_ID=\"%s\"\n", jobIDExpr) // the server reads it as the job ID when none is passed
-	fmt.Fprintf(&sb, "export CNT_HELPER_STATE_DIR=%s\n", shellQuote(stateDir))
-	fmt.Fprintf(&sb, "export CNT_HELPER_CWD=%s\n", shellQuote(cwd))
+	fmt.Fprintf(&sb, "export CNT_HELPER_STATE_DIR=%s\n", utils.ShellWord(stateDir))
+	fmt.Fprintf(&sb, "export CNT_HELPER_CWD=%s\n", utils.ShellWord(cwd))
 	fmt.Fprintf(&sb, "export CNT_HELPER_WALLTIME_SECS=%d\n", int64(walltime.Seconds()))
 	// SCRATCH is not exported: it would leak into nested condatainer calls, where it
 	// selects a data layer. Helper scripts use "${SCRATCH:-$HOME}" themselves.
@@ -505,13 +475,13 @@ func buildHelperCommandBody(id, name, cwd, stateDir string, walltime time.Durati
 		}
 	} else {
 		// Headless: generated and executed on the same login node, so resolve at generation time.
-		fmt.Fprintf(&sb, "export CNT_HELPER_TMPDIR=%s\n", shellQuote(filepath.Join(utils.GetTmpDir(), id)))
+		fmt.Fprintf(&sb, "export CNT_HELPER_TMPDIR=%s\n", utils.ShellWord(filepath.Join(config.GetTmpDir(), id)))
 	}
 	fmt.Fprintln(&sb, `mkdir -p "$CNT_HELPER_TMPDIR"`)
 
-	// #PARAM: values resolved from flags + prompts
-	for k, v := range params {
-		fmt.Fprintf(&sb, "export %s=%s\n", k, shellQuote(v))
+	// #PARAM: values, by the variable each exports, in a fixed order.
+	for _, k := range slices.Sorted(maps.Keys(params)) {
+		fmt.Fprintf(&sb, "export %s=%s\n", k, utils.ShellWord(params[k]))
 	}
 
 	// State dir is pre-created on the login node; redirect all output there.
@@ -548,11 +518,11 @@ func buildHelperCommandBody(id, name, cwd, stateDir string, walltime time.Durati
 	// and the /tmp fallback (scheduler-assigned dirs being wiped twice is harmless).
 	cleanupTrap := `condatainer _helper done --exit-code 130`
 	if sched == nil {
-		parentDir := utils.GetTmpDir()
+		parentDir := config.GetTmpDir()
 		jobTmpDir := filepath.Join(parentDir, id)
 		cleanupTrap += `; kill -KILL -$_cnt_watchdog_pid 2>/dev/null`
 		cleanupTrap += fmt.Sprintf(`; rm -rf %s; rmdir %s 2>/dev/null || true`,
-			shellQuote(jobTmpDir), shellQuote(parentDir))
+			utils.ShellWord(jobTmpDir), utils.ShellWord(parentDir))
 	} else {
 		cleanupTrap += `; rm -rf "$CNT_HELPER_TMPDIR"`
 	}
@@ -577,7 +547,11 @@ func buildHelperCommandBody(id, name, cwd, stateDir string, walltime time.Durati
 
 	// cd to CWD before invoking condatainer so relative overlay paths resolve correctly.
 	if cwd != "" {
-		fmt.Fprintf(&sb, "cd %s\n", shellQuote(cwd))
+		fmt.Fprintf(&sb, "cd %s\n", utils.ShellWord(cwd))
+	}
+
+	for _, line := range bindDirLines(binds) {
+		fmt.Fprintln(&sb, line)
 	}
 
 	// Run the helper inside the container in the background and wait on it: bash
@@ -607,10 +581,10 @@ func buildHelperCommandBody(id, name, cwd, stateDir string, walltime time.Durati
 	}
 	fmt.Fprintln(&sb, `condatainer _helper done --exit-code $_cnt_exit`)
 	if sched == nil {
-		parentDir := utils.GetTmpDir()
+		parentDir := config.GetTmpDir()
 		jobTmpDir := filepath.Join(parentDir, id)
-		fmt.Fprintf(&sb, "rm -rf %s\n", shellQuote(jobTmpDir))
-		fmt.Fprintf(&sb, "rmdir %s 2>/dev/null || true\n", shellQuote(parentDir))
+		fmt.Fprintf(&sb, "rm -rf %s\n", utils.ShellWord(jobTmpDir))
+		fmt.Fprintf(&sb, "rmdir %s 2>/dev/null || true\n", utils.ShellWord(parentDir))
 	} else {
 		fmt.Fprintln(&sb, `rm -rf "$CNT_HELPER_TMPDIR"`)
 	}
@@ -623,7 +597,7 @@ func buildHelperCommandBody(id, name, cwd, stateDir string, walltime time.Durati
 //   - Handles SIGKILL leaks where the bash wrapper's trap never fired.
 //   - Called in a goroutine — errors are ignored.
 func pruneStaleTmpdirs() {
-	parentDir := utils.GetTmpDir()
+	parentDir := config.GetTmpDir()
 	entries, err := os.ReadDir(parentDir)
 	if err != nil {
 		return
@@ -702,7 +676,7 @@ func copyScript(scriptPath, stateDir string) error {
 	if err != nil {
 		return err
 	}
-	if err := utils.CheckShebang(data); err != nil {
+	if err := notation.CheckShebang(data); err != nil {
 		return fmt.Errorf("%s: %w", scriptPath, err)
 	}
 	dest := filepath.Join(stateDir, copiedScriptName)
@@ -715,9 +689,9 @@ func copyScript(scriptPath, stateDir string) error {
 //   - Otherwise it delegates to sched.CreateScriptWithSpec with the state dir as output dir.
 func generateWrapper(id, name, cwd, scriptPath, stateDir, account, partition string, excludeNodes []string, walltime time.Duration,
 	params map[string]string, spec *scheduler.ResourceSpec, sched scheduler.Scheduler,
-	containerCmd string) (string, error) {
+	containerCmd string, binds []string) (string, error) {
 
-	body := buildHelperCommandBody(id, name, cwd, stateDir, walltime, params, sched, containerCmd, Connect() == ConnectDirect)
+	body := buildHelperCommandBody(id, name, cwd, stateDir, walltime, params, sched, containerCmd, binds, Connect() == ConnectDirect)
 
 	if err := utils.MkdirAllShared(stateDir); err != nil {
 		return "", fmt.Errorf("creating state dir: %w", err)
@@ -761,70 +735,51 @@ func generateWrapper(id, name, cwd, scriptPath, stateDir, account, partition str
 	return scriptPath, nil
 }
 
-func shellQuote(s string) string {
-	if s == "" {
-		return "''"
-	}
-	if !strings.ContainsAny(s, " \t\n\"'\\$`!") {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'"
-}
-
-// shellQuoteVars quotes s as shell words in which only $NAME and ${NAME} expand.
+// shellQuoteVars quotes s as shell words in which only $NAME and ${NAME} expand, and one that is unset or empty fails the command.
 // Any other character, a command substitution included, stays text.
 func shellQuoteVars(s string) string {
 	var sb strings.Builder
-	start := 0
-	flush := func(end int) {
-		if end > start {
-			sb.WriteByte('\'')
-			sb.WriteString(strings.ReplaceAll(s[start:end], "'", "'\\''"))
-			sb.WriteByte('\'')
+	literal := func(text string) {
+		if text != "" {
+			sb.WriteString(utils.ShellQuote(text))
 		}
 	}
-	for i := 0; i < len(s); i++ {
-		if s[i] != '$' {
-			continue
-		}
-		name, end := varRef(s, i)
-		if name == "" {
-			continue
-		}
-		flush(i)
-		sb.WriteString(`"${`)
-		sb.WriteString(name)
-		sb.WriteString(`}"`)
-		start, i = end, end-1
+	last := 0
+	for _, ref := range mount.VarRefs(s) {
+		literal(s[last:ref.Start])
+		fmt.Fprintf(&sb, `"${%s:?}"`, ref.Name)
+		last = ref.End
 	}
-	flush(len(s))
+	literal(s[last:])
 	if sb.Len() == 0 {
 		return "''"
 	}
 	return sb.String()
 }
 
-// varRef reads the $NAME or ${NAME} that starts at s[i]. name is "" when none starts there.
-func varRef(s string, i int) (name string, end int) {
-	j := i + 1
-	braced := j < len(s) && s[j] == '{'
-	if braced {
-		j++
-	}
-	k := j
-	for k < len(s) && (s[k] == '_' || s[k] >= 'a' && s[k] <= 'z' || s[k] >= 'A' && s[k] <= 'Z' || k > j && s[k] >= '0' && s[k] <= '9') {
-		k++
-	}
-	if k == j {
-		return "", i
-	}
-	if braced {
-		if k >= len(s) || s[k] != '}' {
-			return "", i
+// bindDirLines are the job script lines that create the #BIND: host paths under the helper's state and temp directories.
+//   - Any other host path is not created, and one that holds an unset or empty variable is not.
+func bindDirLines(binds []string) []string {
+	var lines []string
+	for _, line := range binds {
+		bind, err := mount.ParseVarBind(line)
+		if err != nil {
+			continue
 		}
-		return s[j:k], k + 1
+		refs := mount.VarRefs(bind.Host)
+		if len(refs) == 0 || refs[0].Start != 0 || !strings.HasPrefix(bind.Host[refs[0].End:], "/") {
+			continue
+		}
+		if name := refs[0].Name; name != "CNT_HELPER_STATE_DIR" && name != "CNT_HELPER_TMPDIR" {
+			continue
+		}
+		mkdir := "mkdir -p " + shellQuoteVars(bind.Host)
+		for _, ref := range refs[1:] {
+			mkdir = `[ -n "${` + ref.Name + `-}" ] && ` + mkdir
+		}
+		lines = append(lines, mkdir)
 	}
-	return s[j:k], k
+	return lines
 }
 
 // normalizeOverlayForHistory converts a resolved overlay path to a portable form for history, keeping any :ro/:rw suffix.

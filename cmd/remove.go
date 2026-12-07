@@ -12,6 +12,7 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/image"
+	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/report"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/spf13/cobra"
@@ -223,7 +224,7 @@ func deleteNames(cmd *cobra.Command, names []string, printListing bool, notFound
 	seen := make(map[string]bool)
 	var valid []string
 	for _, name := range names {
-		norm := utils.NormalizeModule(name)
+		norm := module.Normalize(name)
 		if seen[norm] {
 			continue
 		}

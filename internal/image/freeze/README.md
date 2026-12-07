@@ -55,6 +55,16 @@
   - The whiteout nodes take the owner too.
 - An owner other than the caller's is applied after the build with `ext3.ChownRecursively`, which `overlay chown` also uses.
 
+## The `.env`
+
+- A `.env` that sets `PATH` is refused before anything is read, since a frozen overlay could never apply it.
+- A line that is not `NAME=value` or a comment is refused. A bare freeze removes the `.env`, so a skipped line would be lost.
+- A mount skips such a line, since it has nothing to lose.
+
+## The artifact's mode
+
+- It gets the group sharing a build's does. A teammate cannot replace a snapshot they cannot write, since that reads as write-protected.
+
 ## Freezing over a snapshot
 
 - A thin `.img` holds only what changed since the snapshot beneath it. Freezing it alone would drop the snapshot's content.
@@ -70,6 +80,8 @@
   - A snapshot whiteout is skipped when the `.img` recreates the path, or hides a directory above it. A pseudo-file cannot sit under a missing directory.
 - A deletion stays a whiteout even where nothing beneath it needs one, since the base may hold the same path.
 - The snapshot's own `.cnt` metadata is not carried. The new archive gets its own.
+- Its variables are carried, with the `.env`'s over them. A new `.img` has no `.env` that holds them.
+- Its description is kept unless one is given, for the same reason.
 - The manifest records `fuse-overlayfs`'s version with the other tools, since it decides the merged content.
 - The extra FUSE processes run in the same namespace as the mount, and are killed when the pack ends. Otherwise the namespace would never end.
 

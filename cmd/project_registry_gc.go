@@ -36,12 +36,12 @@ func newProjectRegistryGCCmd() *cobra.Command {
 			if l.OCI.Empty() {
 				return fmt.Errorf("no registry is recorded; set one with `condatainer project registry set <registry>/<owner>/<repo>`")
 			}
-			_, problems := verifyLock(root, l)
+			verified, problems := verifyLock(root, l)
 			scanned, err := lock.Scan(root, lock.ScanOptions{})
 			if err != nil {
 				return err
 			}
-			if invalid := projectProblems(l, scanned, problems); len(invalid) > 0 {
+			if invalid := projectProblems(l, verified, scanned, problems); len(invalid) > 0 {
 				return fmt.Errorf("the project is not valid, so nothing was removed:\n  %s", strings.Join(invalid, "\n  "))
 			}
 			repository := registry.TrimBaseScheme(l.OCI.Push)

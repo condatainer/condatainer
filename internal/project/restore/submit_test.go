@@ -1,6 +1,7 @@
 package restore
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -184,13 +185,6 @@ func TestRestoreCommandOmitsUnsetPolicy(t *testing.T) {
 	}
 }
 
-func TestShellQuoteSurvivesAQuoteInAPath(t *testing.T) {
-	got := shellQuote("/home/o'brien/rna project")
-	if want := `'/home/o'\''brien/rna project'`; got != want {
-		t.Fatalf("shellQuote = %s, want %s", got, want)
-	}
-}
-
 // build.always_submit calls for a job for a rebuild of a listed kind and for
 // nothing else; a recipe's own directives still do, whatever its type.
 func TestCallsForJobFollowsAlwaysSubmit(t *testing.T) {
@@ -223,5 +217,41 @@ func TestRestoreCommandCarriesTheUsageFlag(t *testing.T) {
 	settingstest.OverrideList(t, "record_usage", "create")
 	if cmd := restoreCommand("/p", step, Options{}); !strings.Contains(cmd, " --usage") {
 		t.Errorf("record_usage names create: %q", cmd)
+	}
+}
+
+// A rebuild over a submitted root is submitted too, and waits for it.
+func TestPartitionWaitsOnASubmittedRoot(t *testing.T) {
+	steps := []Step{
+		{Artifact: "base", Action: ActionBuild, Direct: true},
+		{Artifact: "app", Action: ActionBuild, Direct: true, Root: "base"},
+	}
+	submit, _ := partition(steps, map[string]bool{artifactKey("base"): true}, map[string]bool{})
+	if !submit[artifactKey("app")] {
+		t.Errorf("submit = %v, want the rebuild over the root", submit)
+	}
+	j := &jobs{ids: map[string]string{"base": "7"}}
+	if got := j.waitFor(steps[1]); !slices.Equal(got, []string{"7"}) {
+		t.Errorf("waitFor = %v, want the root's job", got)
+	}
+}
+
+// A job reads its own answers and those of the build dependencies it produces, in plan order.
+func TestJobAnswersCoverTheInlineBuildDependencies(t *testing.T) {
+	steps := []Step{
+		{Artifact: "deep", Action: ActionBuild},
+		{Artifact: "kept", Action: ActionBuild, Direct: true},
+		{Artifact: "mid", Action: ActionBuild, DependsOn: []string{"deep"}},
+		{Artifact: "top", Action: ActionBuild, Direct: true, DependsOn: []string{"kept", "mid"}},
+	}
+	transient := map[string]bool{artifactKey("deep"): true, artifactKey("mid"): true}
+	answers := map[string][]string{"deep": {"d"}, "kept": {"k"}, "mid": {"m"}, "top": {"t"}}
+
+	got := jobAnswers(steps, transient, answers)
+	if want := []string{"d", "m", "t"}; !slices.Equal(got[artifactKey("top")], want) {
+		t.Errorf("top reads %v, want %v", got[artifactKey("top")], want)
+	}
+	if want := []string{"k"}; !slices.Equal(got[artifactKey("kept")], want) {
+		t.Errorf("kept reads %v, want %v", got[artifactKey("kept")], want)
 	}
 }

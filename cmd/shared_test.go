@@ -1,10 +1,14 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
+	"github.com/condatainer/condatainer/internal/runtime/container"
+	"github.com/condatainer/condatainer/internal/runtime/mount"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -161,5 +165,38 @@ func TestOverlayChoicesWithoutAliasesIgnoresProjectPins(t *testing.T) {
 	got, _ := overlayChoices(false, false, "")
 	if want := []string{"star/2.7.11b"}; !slices.Equal(got, want) {
 		t.Errorf("overlayChoices = %v, want %v", got, want)
+	}
+}
+
+// A configured bind or CNT_BIND is filled in where the container starts. One that cannot be is skipped with a warning.
+func TestConfigBinds(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("CNT_T_DIR", dir)
+	t.Setenv("CNT_T_UNSET", "")
+	os.Unsetenv("CNT_T_UNSET")
+	t.Setenv("CNT_CONFIG_BIND", "")
+	t.Setenv(container.EnvBind, strings.Join([]string{
+		"${CNT_T_DIR}::ro", "$CNT_T_DIR:/x", "$CNT_T_UNSET:/y", dir + ":ro", "/no/such/cnt-path"}, "|"))
+
+	var got []string
+	warned, _ := stderrOf(t, func() error { got = configBinds(); return nil })
+	if want := []string{dir + ":" + dir + ":ro", dir + ":/x"}; !slices.Equal(got, want) {
+		t.Errorf("binds = %q, want %q", got, want)
+	}
+	for _, want := range []string{"$CNT_T_UNSET is not set", `"ro" is not absolute`, "/no/such/cnt-path does not exist here"} {
+		if !strings.Contains(warned, want) {
+			t.Errorf("warnings lack %q:\n%s", want, warned)
+		}
+	}
+}
+
+// A --bind that is no bind is refused, and a $ in one is part of the path.
+func TestFlagBinds(t *testing.T) {
+	got, err := flagBinds([]string{"/a$B::ro", "rel:/x"})
+	if want := []string{"/a$B:/a$B:ro", "rel:/x"}; err != nil || !slices.Equal(got, want) {
+		t.Errorf("flagBinds = %q, %v, want %q", got, err, want)
+	}
+	if _, err := flagBinds([]string{"/a", "/src:ro"}); !errors.Is(err, mount.ErrBind) || !strings.Contains(err.Error(), "/src:ro") {
+		t.Errorf("err = %v, want /src:ro refused", err)
 	}
 }

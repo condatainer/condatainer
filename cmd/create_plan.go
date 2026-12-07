@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/build"
@@ -113,12 +112,6 @@ func writePlan(w io.Writer, steps []build.PlannedStep, pc planContext, dryRun bo
 	}
 }
 
-// planRow is one overlay of the plan block.
-type planRow struct {
-	name, action string
-	notes        []string
-}
-
 // planLines returns the installed lines and the plan block for steps, and whether an installed line says a newer version exists.
 //   - An installed step has a line, and no row. It says what was typed when that differs, and the newer version when there is one.
 //   - A file in dir is shown by its name, any other by its path.
@@ -160,7 +153,7 @@ func planLines(steps []build.PlannedStep, pc planContext) (installed, block []st
 	if len(rows) == 0 {
 		return installed, nil, newer
 	}
-	return installed, append([]string{planHeader(len(rows), byName, pc.dir)}, planTable(rows)...), newer
+	return installed, append([]string{planHeader(len(rows), byName, pc.dir)}, planTable(rows, 0)...), newer
 }
 
 // dependentsOf maps each step to the steps that wait for it. An installed step waits for nothing.
@@ -208,68 +201,12 @@ func planHeader(n int, byName bool, dir string) string {
 	return head
 }
 
-// planTable aligns the rows in columns: name, action, notes.
-func planTable(rows []planRow) []string {
-	nameW, actionW := 0, 0
-	for _, r := range rows {
-		nameW = max(nameW, len(r.name))
-		if len(r.notes) > 0 {
-			actionW = max(actionW, len(r.action))
-		}
-	}
-	lines := make([]string, 0, len(rows))
-	for _, r := range rows {
-		line := "  " + r.name
-		if len(r.notes) == 0 {
-			line += strings.Repeat(" ", 3+nameW-len(r.name)) + r.action
-		} else {
-			line += strings.Repeat(" ", 3+nameW-len(r.name)) + r.action +
-				strings.Repeat(" ", 4+actionW-len(r.action)) + utils.StyleDim(strings.Join(r.notes, "  "))
-		}
-		lines = append(lines, line)
-	}
-	return lines
-}
-
-// planAction is what is done to one overlay: pulled from a registry host, or built here or by a job, and rebuilt when it replaces an installed one.
-func planAction(s build.PlannedStep, rebuild bool) string {
-	if s.Pull {
-		host, _, _ := strings.Cut(s.Endpoint, "/")
-		return "pull from " + host
-	}
-	verb := "build"
-	if rebuild {
-		verb = "rebuild"
-	}
-	if s.InJob {
-		return verb + " by job"
-	}
-	return verb + " locally"
-}
-
 // forNote names the first overlay that needs this one and counts the rest.
 func forNote(dependents []string) string {
 	if len(dependents) == 1 {
 		return "for " + dependents[0]
 	}
 	return fmt.Sprintf("for %s +%d more", dependents[0], len(dependents)-1)
-}
-
-// planPath is path relative to the working directory when it lies under it, else absolute.
-// A file directly in the working directory starts with ./ so it reads as a path, not a name.
-func planPath(path string) string {
-	wd, err := os.Getwd()
-	if err != nil {
-		return path
-	}
-	rel, err := filepath.Rel(wd, path)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return path
-	}
-	if !strings.Contains(rel, string(filepath.Separator)) {
-		return "." + string(filepath.Separator) + rel
-	}
-	return rel
 }
 
 // printBuilt ends a real run that built, pulled or rebuilt overlays.

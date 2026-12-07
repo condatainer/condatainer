@@ -75,6 +75,10 @@ func runExec(cmd *cobra.Command, args []string) error {
 	if err := applyProjectFlag(execProjectDir); err != nil {
 		return err
 	}
+	binds, err := flagBinds(execFlags.BindPaths)
+	if err != nil {
+		return err
+	}
 
 	// Parse arguments - treat all positional args as commands
 	commandFinal, apptainerFlags := ParseCommandArgs(cmd)
@@ -85,8 +89,11 @@ func runExec(cmd *cobra.Command, args []string) error {
 	// Prepare command and determine if prompt should be hidden
 	commandFinal, hidePrompt := PrepareCommandAndHidePrompt(commandFinal)
 
-	overlayFinal, err := projectOverlays(cmd.Context(), overlayFinal)
+	overlayFinal, err = projectOverlays(cmd.Context(), overlayFinal)
 	if err != nil {
+		return err
+	}
+	if err := holdPairedSnapshot(cmd.Context(), overlayFinal, true); err != nil {
 		return err
 	}
 	resolvedOverlays, err := container.ResolveOverlayPaths(overlayFinal)
@@ -109,7 +116,7 @@ func runExec(cmd *cobra.Command, args []string) error {
 		Command:        commandFinal,
 		WritableImg:    execFlags.WritableImg, // Default false, unless -w specified
 		EnvSettings:    append(jobCpuEnv(), execFlags.EnvSettings...),
-		BindPaths:      append(configBinds(), execFlags.BindPaths...),
+		BindPaths:      append(configBinds(), binds...),
 		ApptainerFlags: apptainerFlags, // Pass through unknown flags
 		Fakeroot:       execFlags.Fakeroot,
 		BaseImage:      baseImageResolved,

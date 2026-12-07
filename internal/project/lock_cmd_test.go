@@ -3,10 +3,13 @@ package project
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
+	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/helperhistory"
 	"github.com/condatainer/condatainer/internal/project/lock"
+	"github.com/condatainer/condatainer/internal/runtime/mount/mounttest"
 )
 
 func TestClassifyOverlay(t *testing.T) {
@@ -40,6 +43,7 @@ func TestClassifyOverlay(t *testing.T) {
 // UnpinnedHelperOverlays surfaces a recorded overlay with no matching pin,
 // and drops it the moment a pin is added — never writing one itself.
 func TestUnpinnedHelperOverlays(t *testing.T) {
+	installOverlays(t, "rstudio-server/4.4.3")
 	root := projectRoot(t)
 	if err := helperhistory.RecordUsed(root, "rstudio-server", ".", nil, []string{"rstudio-server/4.4.3"}, nil); err != nil {
 		t.Fatal(err)
@@ -149,6 +153,7 @@ func TestStatusAtOnTheRootItself(t *testing.T) {
 
 // An overlay a helper mounted through a slot is suggested for pinning, as any recorded overlay is.
 func TestUnpinnedHelperOverlaysIncludesSlotOverlays(t *testing.T) {
+	installOverlays(t, "grch38/genome/gencode/49")
 	root := projectRoot(t)
 	slots := map[string]string{"genome": "grch38/genome/gencode/49"}
 	if err := helperhistory.RecordUsed(root, "igv", ".", nil, nil, slots); err != nil {
@@ -160,5 +165,73 @@ func TestUnpinnedHelperOverlaysIncludesSlotOverlays(t *testing.T) {
 	}
 	if len(unpinned) != 1 || unpinned[0] != "grch38/genome/gencode/49" {
 		t.Fatalf("unpinned = %v, want the slot overlay", unpinned)
+	}
+}
+
+// installOverlays makes names the installed set.
+func installOverlays(t *testing.T, names ...string) {
+	t.Helper()
+	dir := t.TempDir()
+	prev := config.GlobalDataPaths.ImagesDirs
+	config.GlobalDataPaths.ImagesDirs = []string{dir}
+	t.Cleanup(func() { config.GlobalDataPaths.ImagesDirs = prev })
+	for _, name := range names {
+		mounttest.Image(t, dir, name, nil)
+	}
+}
+
+// A short name says the version does not matter, so only an installed name, or a file, is suggested.
+func TestUnpinnedHelperOverlaysLeavesShortNamesOut(t *testing.T) {
+	installOverlays(t, "samtools/1.24")
+	root := projectRoot(t)
+	used := []string{"samtools", "samtools/1", "samtools/1.24", "rstudio-server", "ref.sqf:ro"}
+	if err := helperhistory.RecordUsed(root, "rstudio-server", ".", used, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	got, err := UnpinnedHelperOverlays(root, lock.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{lock.PathPrefix + "ref.sqf", "samtools/1.24"}; !slices.Equal(got, want) {
+		t.Errorf("suggested = %v, want %v", got, want)
+	}
+}
+
+// A writable environment is reported where a helper ran, and the frozen env.sqf under it is still suggested.
+func TestWritableOverlaysAHelperUses(t *testing.T) {
+	requireSquashfsTools(t)
+	installOverlays(t)
+	root := projectRoot(t)
+	for _, name := range []string{"env.img", "env.sqf", "steps/extra.img"} {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o775); err != nil {
+			t.Fatal(err)
+		}
+		if name == "env.sqf" {
+			packEnvSqf(t, path)
+		} else if err := os.WriteFile(path, nil, 0o664); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := helperhistory.RecordUsed(root, "jupyter", ".", nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := helperhistory.RecordUsed(root, "jupyter", "steps", nil, []string{"extra.img"}, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	writable, err := WritableOverlays(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"env.img", "steps/extra.img"}; !slices.Equal(writable, want) {
+		t.Errorf("writable = %v, want %v", writable, want)
+	}
+	suggested, err := UnpinnedHelperOverlays(root, lock.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{lock.PathPrefix + "env.sqf"}; !slices.Equal(suggested, want) {
+		t.Errorf("suggested = %v, want %v", suggested, want)
 	}
 }

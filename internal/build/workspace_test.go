@@ -95,7 +95,7 @@ func TestExternalConstructorPaths(t *testing.T) {
 			dir := t.TempDir()
 			prefix := filepath.Join(dir, "demo")
 			src := filepath.Join(dir, tc.fileName)
-			if err := os.WriteFile(src, []byte("#!/usr/bin/env bash\n#DESC:demo\necho hi\n"), 0o644); err != nil {
+			if err := os.WriteFile(src, []byte("#!/usr/bin/env bash\n#DESC:demo\necho $CNT_BUILD_PREFIX\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
 

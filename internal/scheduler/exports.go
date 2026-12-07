@@ -6,6 +6,8 @@ import (
 	"os"
 	"strconv"
 	"strings"
+
+	"github.com/condatainer/condatainer/internal/scheduler/jobenv"
 )
 
 // exportPrefix names the copy of each resource variable that CondaTainer reads back.
@@ -102,15 +104,12 @@ func ResourceEnvVars(rs *ResourceSpec) []string {
 	return env
 }
 
-// resourceVarNames is every variable ResourceEnvVars can write, before its CNT_ copy.
-var resourceVarNames = []string{"NNODE", "NRANK", "NCPU", "NRANK_PER_NODE", "MEM", "MEM_GB"}
-
 // writeResourceExports writes the resource variables of rs as export lines.
 //   - Every scheduler's job script calls it, so a job shows the same variables whichever scheduler runs it.
 //   - One unset line comes first, so a variable the job inherited from its submitter and rs leaves out does not survive.
 func writeResourceExports(w io.Writer, rs *ResourceSpec) {
-	names := make([]string, 0, 2*len(resourceVarNames))
-	for _, name := range resourceVarNames {
+	names := make([]string, 0, 2*len(jobenv.Resources))
+	for _, name := range jobenv.Resources {
 		names = append(names, name, exportPrefix+name)
 	}
 	fmt.Fprintf(w, "unset %s\n", strings.Join(names, " "))
@@ -139,13 +138,14 @@ func CurrentJobResources() *ResourceSpec {
 // jobEnvReader is the reader of the scheduler whose job variables are set, for a process that has no active scheduler.
 //   - A container in a job has no scheduler binary, and the job's variables are still in its environment.
 func jobEnvReader() interface{ GetJobResources() *ResourceSpec } {
-	switch {
-	case os.Getenv("SLURM_JOB_ID") != "":
-		return &SlurmScheduler{}
-	case os.Getenv("PBS_JOBID") != "":
-		return &PbsScheduler{}
-	case os.Getenv("LSB_JOBID") != "":
-		return &LsfScheduler{}
+	readers := []interface {
+		IsInsideJob() bool
+		GetJobResources() *ResourceSpec
+	}{&SlurmScheduler{}, &PbsScheduler{}, &LsfScheduler{}}
+	for _, r := range readers {
+		if r.IsInsideJob() {
+			return r
+		}
 	}
 	return &HTCondorScheduler{}
 }

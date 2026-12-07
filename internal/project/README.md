@@ -34,7 +34,7 @@
 - `project lock` writes the host's artifacts and keeps the others.
 - Restore and `exec` read only the host's artifact, then `noarch`. They never rebuild from another architecture's recipe.
 - A `noarch` pin whose rebuild needs another architecture's tool is fetched from the registry. `--no-prebuilt` is refused for it.
-- Validate expects every covered architecture for every pin, except where the recipe's `#ARCH:` list leaves it out.
+- Validate expects every covered architecture for every pin, except where the recipe's `#SOURCE:` lines leave it out.
 
 ## Remotes
 
@@ -64,14 +64,14 @@
 - `run`, `create --needed-by` and `project lock` decide membership with the same rules (`IsMember`). A run and a lock cannot disagree about which scripts a project owns.
 - `project ignore` stores each line anchored at the root, so a line means the same from any directory.
   - It skips a path `.gitignore` already covers, since that file is already out of the project.
-  - It walks up to the project from a subdirectory, because a path is naturally typed there.
+  - A typed path is read from the current directory, because it is naturally typed there.
   - It rewrites the file sorted, so the diff is the lines that changed.
 - A script that is not a member is read as a script outside the project: its `#DEP:` are resolved, and nothing is pinned.
-- A `#SLOT:` pins its default and every `choices=` entry, whatever `strict=` says. Listing an overlay says the project uses it, so a restored project must have it. An overlay the author does not list is not recorded.
-  - A request only a slot names is `SlotOnly`. A run mounts the other requests alone, since the slot binds one of its overlays.
+- A `#SLOT:` pins its default and every `choices=` entry, open list or not. Listing an overlay says the project uses it, so a restored project must have it. An overlay the author does not list is not recorded.
+  - A request only a slot names is `SlotOnly`. A run mounts a slot's overlay only when the slot binds it.
   - A slot with no default and no choices pins nothing.
   - What a slot lists is `slot.Decl.Listed()`. `create --needed-by` installs the same set.
-  - A slot follows its script in a project. An overlay no pin covers, such as one a `strict=false` slot is bound to or one the lock was not rebuilt for, resolves from what is installed, is not recorded, and `run` says it is not pinned.
+  - A slot follows the rules of a `#DEP:` in a project. An overlay with no pin of its own, such as one a slot with an open list is bound to, resolves as an unpinned name does, is not recorded, and is marked.
 
 ### Reading `.gitignore`
 
@@ -98,6 +98,7 @@
   - It also scans the scripts, only to mark a pin that a `#SLOT:` alone names. The lock does not record why a pin exists, because a build rejects a lock field it does not know.
   - A failed scan marks nothing, and the listing still works.
 - Overlays a helper used but the project does not pin are reported apart from `#DEP:` findings. They are never written as pins.
+  - A name is suggested only when an overlay of exactly that name is installed. A short name says the version has no effect on the analysis.
 - No recorded helper usage is reported as a fact. It is never a suggestion to unpin: a helper that has not run since recording began looks the same as one that no longer needs the pin.
 
 ## The project's root
@@ -105,7 +106,7 @@
 - `base:` is a reserved pin key. It holds the artifact restore treats as the container root.
 - Without it, a project would mean whichever `default_distro` the restoring machine has.
 - It is an ordinary pin at a fixed key. No manifest type says "this is a root", because `os` covers both.
-- `project lock` writes it when there is none, from the configured default distro. There is no closure to walk to decide, and recording one costs nothing.
+- `project init` and `project lock` write it when there is none, from the configured default distro. There is no closure to walk to decide, and recording one costs nothing.
 - An existing base is never replaced by `project lock`. One machine's `default_distro` must not change another's choice.
 - `project set-distro` changes it, and `--auto` goes back to the configured default distro.
 - `project set-distro` takes `distro`, `distro@identity` or `distro identity`. Two builds of one base can be installed, and the first found is not a choice the user made.
@@ -122,6 +123,14 @@
 - Bare names (`avail`, `list`, `remove`, `info`, completion, `create`) use the project's distro too, so `build-essential` means one artifact whoever types it.
 - The distro is read from the base pin's manifest name, so a fresh clone answers before restoring anything.
 - Those lookups fall back to the configured distro instead of refusing. They serve display and completion.
+
+## The environment under a writable image
+
+- A pinned `env.sqf` is held to its pin under a writable `.img` too. The `.img` may change, and what is under it stays as locked.
+- The callers that mount for an analysis hold it, since the container setup cannot import this package.
+- The `overlay` commands that maintain an environment do not, since changing it is their job.
+- `e` only warns about the environment it loads by itself, since it is for interactive work.
+- A snapshot with no recorded remote is never offered to `restore`. Only a registry can supply one, and restore reads registries from the lock alone.
 
 ## Where a project publishes
 
@@ -163,8 +172,12 @@
 - A recipe is identified by `$CNT_BUILD_PREFIX`. That is a property of the file itself.
   - `run` and `create --needed-by` refuse a recipe by the same rule (`lock.IsBuildRecipe`). A recipe run as a script has no `$CNT_BUILD_PREFIX`, and in a project its `#DEP:` would be dropped.
 - A folder convention or a sibling `.sqf` would make a script's meaning depend on something outside it.
-- An analysis script must name an exact version. A result should say which version produced it.
-- That also keeps one module from having two keys.
+- An analysis script is locked when every line has its own pin under its own full name. A result should say which version produced it.
+  - An analysis has no update step, so the version a script ran with stays written in it.
+- A short line is a partial version, no version, a range, or a name that needs the distro.
+  - `lock` creates no pin for it, and `status` and `validate` report it even when another line's pin fits.
+  - `run` still resolves it, for convenience: the newest pin that fits, else what is installed. It can move, so it is always marked.
+- `lock` fills in no distro. What is recorded leaves nothing to guess.
 - A declaration is one of four kinds:
   - A name pins. It resolves by identity.
   - A project-relative `.sqf` pins. Restore owns that path.
@@ -176,18 +189,30 @@
 - The remedy differs by kind. Freeze a writable `.img`. Copy an external `.sqf` under the project.
 - One finding is reported per dependency, decided after every script is read.
 
+## Names to mounts
+
+- This package is the one entry from names to mounts, inside a project and out: `exec`, `run`, slots, the helper and the dashboard. With a lock a name answers to its pin, then live. Without one, live.
+- Live means what is installed, completed by `module.Complete`. It reads no recipe and builds nothing.
+- The distro a bare name expands under is one answer: the standing project's root, else the configured default.
+
 ## Where a relative path points
 
-- A relative path in a declaration is read from the declaring script's folder first, then from the project root. It is never read from the working directory.
+- A script's relative file is looked for beside the script, then in one other folder. A file typed with `-o` or `--slot` is read from the working directory.
+  - A run's other folder is the working directory, so a path means the same inside and outside a project.
+  - `lock`'s other folder is the project root, since it cannot know where a run starts.
+- The script comes first because `lock` and `run` both know where it is.
+- A script's value is a `#DEP:`, or what its `#SLOT:` lists. A `--slot` value the script does not list is typed.
 - Each script gets its own request for a relative path, so `step1/run.sh` and `step2/run.sh` both writing `x.sqf` pin two files.
-- `lock` checks the filesystem to pick the reading. `run` only looks the choice up in the pins.
+- The stored key is always root-relative, whichever folder answered.
+- A pin only verifies the file a run finds. A file with no pin mounts, marked, as a name with no pin does.
+  - A file that differs from its pin is refused by a run. `lock` and `status` warn and keep the pin, since only `project pin` moves it.
+  - A writable `.img` is never marked or counted. It has nothing to pin, and `lock` is where that is said.
+  - A file found in neither folder is looked up under both keys, so a fresh clone is told what to restore.
 - Mounts are resolved to absolute paths, so where a job runs does not matter to them.
 - A job runs where it was submitted from. A script that names another working directory is refused.
 - A project can hold steps in subdirectories, each run from its own.
-- The stored key is always root-relative, whichever reading answered.
-- Only pinning checks the filesystem for candidates.
 - Reconcile and Resolve check pin membership only, so a fresh checkout resolves before anything is restored.
-- A `name:` request also matches an existing pin whose version it admits, newest first. Two scripts naming one dependency at different precision then agree.
+- A run mounts, for a name with no pin of its own, an existing pin whose version it admits, newest first. Two scripts naming one dependency at different precision then agree. `lock` and `status` do not count it.
 
 ## Where a restored artifact lands
 
@@ -204,6 +229,26 @@
 - A destination that already holds something not matching the lock is recorded as a replacement in the plan.
 - Replacing is right, since a restore exists to make the checkout match the lock. Replacing silently is not.
 - Two paths pinning one artifact are two steps. One artifact pinned by name and by path has two destinations and is refused.
+
+## What a restore skips
+
+- A problem of one overlay skips that overlay, so one lost snapshot does not hold back the rest.
+- What is rebuilt over a skipped overlay is skipped with it. Every rebuild but a definition build runs over the project's root.
+- A rebuild never falls back to the machine's `default_distro` when the root is not available.
+- A skipped overlay makes the restore fail, so a script does not take a partial restore for a whole one.
+- An invalid lock, a dependency cycle and conflicting destinations stop everything, since no part of the plan can be trusted.
+- Restore asks no permission to go on. It produces only what the lock names, and overwriting a file needs `--replace`.
+
+## Questions a rebuild asks
+
+- Every question is put before anything is acquired, so no one has to wait through a long rebuild to answer the next.
+- The plan is shown before the first question, so an answer is given knowing what it is for.
+- Answers are typed or piped, never flags. A link on a command line lands in shell history and `ps`.
+- Answers are never recorded in the lock.
+- A submitted job reads its answers on standard input, in the order of its plan.
+- A job gets only the answers for what it builds: its own overlay and the build dependencies inside it.
+- A rebuild another producer holds asks nothing, since the answer could not be used. This is looked for before the first question.
+- Planning claims nothing, so a dry run does not look.
 
 ## What may satisfy a build dependency
 
@@ -229,7 +274,7 @@ A pin answers for its own keys. A build dependency only has to leave its depende
 - A build dependency is never its own job. Its directory cannot cross a job boundary, so the dependent's job produces it inline.
 - `--keep-build-deps` makes it an ordinary step with its own directives. That helps when a dependency needs more of a machine than its dependent.
 - A step is submitted when its recipe, or an inline build dependency, declares directives. Otherwise a heavy dependency would drag its light dependent onto the login node.
-- A step whose dependency was submitted is submitted too, with an `afterok` edge.
+- A step whose dependency or root was submitted is submitted too, with an `afterok` edge.
 - Each declared project path is one job.
 - The submitting process reserves the target with an ordinary producer lock carrying the job ID. There is no job-state file.
 - Re-running the restore is the resume. It reports live jobs, clears dead ones and resubmits, and adopts published output.
@@ -245,10 +290,19 @@ A pin answers for its own keys. A build dependency only has to leave its depende
 
 - `run`, `exec`, `create --needed-by` and a helper's required overlays act in the project the caller stands in. Standing elsewhere is the opt-out.
 - `Standing` is the one implementation. Every caller finds the root, loads the lock and refuses the same way.
-- Reads walk up to an ancestor project. Write commands do not.
-- A write reaching an ancestor project from an empty-looking subdirectory is a hazard an ambient read never is.
+- Only `project init` creates a project, so a command typed in a subfolder never makes a second one.
+- Every command but `project init` acts on the nearest project at or above, and a `project` command says which.
+- A file typed to `project pin` or `unpin` is read from the working directory. A `path:` key is from the root, so a printed command that uses one works anywhere.
 - `--project DIR` relocates the whole invocation. `--no-project` disables lookup. They are mutually exclusive.
-- A request classifies through `ParseDeclaration`, the grammar of `#DEP:`. A version constraint is refused, and a project path answers to the lock.
+- A request classifies through `ParseDeclaration`, the grammar of `#DEP:`. A project path answers to the lock.
+- A declaration may carry `min=` and `max=`. A pin names one release, so a ranged declaration is answered by a pin of a release in range, and `project pin` on one is refused like a partial name, listing the installed releases in range.
+  - With no pin in range, `run` resolves the newest installed release in range and says it is not pinned, as for a partial name.
+  - A pin key never carries a range. Verification refuses one a hand-edited lock carries.
+- A declaration may carry `type=`. It is not part of a pin, so lines that differ only in `type=` share one pin key and resolve apart.
+  - A pin whose vendored manifest records another type does not answer the line. A run goes on to the next pin the name reaches, then to what is installed.
+  - `lock` needs the full name, as for any line. It adds no distro and changes no script, so `r/4.4.3 type=os` does not pin `ubuntu24/r/4.4.3`.
+  - `lock` does not pin an overlay of another type. Two lines asking one pin for two types are a finding.
+  - A pin key never carries `type=`.
 - `Standing` sits above `ResolveOverlayPaths`. Other callers there resolve a build's own `#DEP:` or a base image, and none may pick up the lock of the directory the user stands in.
 - Resolve never acquires. An absent artifact is an error naming `project restore`.
 - A `name:` request is held to an exact identity when it is pinned, not when it runs.

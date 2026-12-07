@@ -11,8 +11,11 @@ import (
 	"syscall"
 
 	"github.com/condatainer/condatainer/internal/config"
+	"github.com/condatainer/condatainer/internal/helper/helperscript"
 	"github.com/condatainer/condatainer/internal/logging"
+	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/project"
+	"github.com/condatainer/condatainer/internal/runtime/mount"
 	"github.com/condatainer/condatainer/internal/scheduler"
 	"github.com/condatainer/condatainer/internal/utils"
 )
@@ -21,7 +24,7 @@ import (
 // PlanRun produces it; ExecutePlan consumes it.
 type RunPlan struct {
 	Options       RunOptions
-	Meta          HelperScriptMeta
+	Header        helperscript.Header
 	Spec          *scheduler.ResourceSpec
 	Scheduler     scheduler.Scheduler
 	UserOverlays  []string
@@ -29,23 +32,25 @@ type RunPlan struct {
 	// Slots lists each bound #SLOT:, in the order declared, with the overlay it mounts.
 	Slots []SlotMount
 	// Optional lists each optional #DEP: line, in the order written, with the overlay it resolved to.
-	Optional     []OptionalMount
-	Params       map[string]string
+	Optional []OptionalMount
+	// Params is every parameter's value, which the job exports.
+	Params map[string]string
+	// Given is what history records: the values given, without the ones equal to their default.
+	Given        map[string]string
 	ContainerCmd string
 }
 
-// ErrMissingParam is returned by PlanRun when one or more required #PARAM:
-// values are not supplied. The CLI prompts; the server returns HTTP 400.
+// ErrMissingParam is returned by PlanRun when a required #PARAM: is not given. The server returns HTTP 400.
 type ErrMissingParam struct {
-	Params []HelperParam
+	Params []helperscript.Param
 }
 
 func (e *ErrMissingParam) Error() string {
-	keys := make([]string, len(e.Params))
+	names := make([]string, len(e.Params))
 	for i, p := range e.Params {
-		keys[i] = p.Key
+		names[i] = p.Name
 	}
-	return "missing required #PARAM: " + strings.Join(keys, ", ")
+	return "missing required parameter: " + strings.Join(names, ", ")
 }
 
 // ErrSingletonRunning indicates the script is marked #SINGLETON: true and at
@@ -66,15 +71,11 @@ type ErrEnvInUse struct {
 	Path string
 }
 
-// ErrMissingPackages is returned by PlanRun when #ENV_PACKAGES: specs are not
-// satisfied in the conda environment inside EnvImg. VersionChoices is non-nil
-// when a missing package had an unresolved version token with a #VALUE: list,
-// which the UI should prompt for before installing.
+// ErrMissingPackages is returned by PlanRun when #ENV_PACKAGE: packages are missing from the conda environment inside EnvImg, or outside their range.
 type ErrMissingPackages struct {
-	EnvImg         string
-	Specs          []string            // raw specs for micromamba install, e.g. ["jupyterlab", "python>=3.12"]
-	Messages       []string            // human-readable per-spec descriptions
-	VersionChoices map[string][]string // package name → selectable versions (from #VALUE:)
+	EnvImg   string
+	Packages []helperscript.Package // the packages missing or outside their range, in the order written
+	Messages []string               // one per package: what is wrong with it
 }
 
 func (e *ErrMissingPackages) Error() string {
@@ -87,63 +88,51 @@ func (e *ErrEnvInUse) Error() string {
 }
 
 // PlanRun validates and resolves opts into a RunPlan without any user I/O. All prompts (param menus, resource menus, history menu, guided overlay creation) are the caller's responsibility — fill opts first.
+//   - It restores the missing pins and builds the missing names before it resolves them.
 //   - Returns typed errors (*ErrMissingParam, *ErrSingletonRunning, *ErrEnvInUse) so callers can react contextually.
 //   - Other errors are plain.
 func PlanRun(ctx context.Context, opts RunOptions) (*RunPlan, error) {
 	logger := logging.FromContext(ctx)
 
-	meta, err := ParseHelperScriptMeta(opts.ScriptPath)
+	h, err := helperscript.Read(opts.ScriptPath)
+	var bad *notation.FileError
+	if errors.As(err, &bad) {
+		return nil, bad // it names the script itself
+	}
 	if err != nil {
 		return nil, fmt.Errorf("helper %s: %w", opts.ScriptName, err)
 	}
 
 	// Singleton scripts forbid a second instance regardless of ForceNew:
 	// --new and --force print an error instead.
-	if meta.Singleton {
+	if h.Singleton {
 		running, _ := RunningHelpers(opts.ScriptName)
 		if len(running) > 0 {
 			return nil, &ErrSingletonRunning{Existing: running}
 		}
 	}
 
-	scriptParams, err := ParseHelperParams(opts.ScriptPath)
-	if err != nil {
-		return nil, fmt.Errorf("parsing #PARAM: headers: %w", err)
-	}
-	flagValues, _, err := ApplyParamFlags(scriptParams, opts.FlagArgs)
-	if err != nil {
-		return nil, fmt.Errorf("parsing param flags: %w", err)
-	}
-	for k, v := range opts.Params {
-		if _, set := flagValues[k]; !set {
-			flagValues[k] = v
-		}
-	}
-	for _, p := range scriptParams {
-		if _, set := flagValues[p.Key]; set {
-			continue
-		}
-		if p.Optional {
-			// KEY=? auto-fills with first #VALUE: entry; falls back to empty.
-			if vals := meta.ParamValues[p.Key]; len(vals) > 0 {
-				flagValues[p.Key] = vals[0]
-			} else {
-				flagValues[p.Key] = ""
-			}
-			continue
-		}
-		if p.Default != "" {
-			flagValues[p.Key] = p.Default
-		}
-	}
-	missing, err := MissingParams(opts.ScriptPath, flagValues)
+	params, err := ResolveParams(h.Params, opts.Params)
 	if err != nil {
 		return nil, err
 	}
-	if len(missing) > 0 {
-		return nil, &ErrMissingParam{Params: missing}
+
+	// Refused before anything is restored or built, and before a job that could only fail on it.
+	if err := CheckOverlays(ctx, opts.CWD, opts.Overlays, opts.NoProject); err != nil {
+		return nil, err
 	}
-	params := flagValues
+
+	if err := RestorePins(ctx, h, opts); err != nil {
+		return nil, err
+	}
+
+	envMounts, err := envPins(ctx, opts.CWD, opts.EnvImg, opts.NoProject)
+	if err != nil {
+		return nil, err
+	}
+	for _, m := range envMounts {
+		noteUnpinned(ctx, m.Written, m)
+	}
 
 	if opts.EnvImg != "" {
 		logger.Info("Checking env overlay", "path", opts.EnvImg)
@@ -161,14 +150,7 @@ func PlanRun(ctx context.Context, opts RunOptions) (*RunPlan, error) {
 		}
 	}
 
-	// Resolve {KEY} tokens in #BIND: specs from resolved params.
-	for _, b := range meta.Binds {
-		resolved := b
-		for k, v := range params {
-			resolved = strings.ReplaceAll(resolved, "{"+k+"}", v)
-		}
-		opts.ExtraBinds = append(opts.ExtraBinds, resolved)
-	}
+	opts.ExtraBinds = append(opts.ExtraBinds, h.Binds...)
 
 	userOverlays := opts.Overlays
 	// CheckRequiredOverlays logs whether this resolved through a project's
@@ -178,11 +160,11 @@ func PlanRun(ctx context.Context, opts RunOptions) (*RunPlan, error) {
 	if cwd == "" {
 		cwd, _ = os.Getwd()
 	}
-	namedOverlays, err := CheckRequiredOverlays(ctx, cwd, meta.Deps, params, opts.NoProject)
+	namedOverlays, err := CheckRequiredOverlays(ctx, cwd, depDecls(h.Deps, false), opts.NoProject)
 	if err != nil {
 		return nil, err
 	}
-	optional, err := ResolveOptionalOverlays(ctx, cwd, meta.OptionalDeps, params, opts.NoProject)
+	optional, err := ResolveOptionalOverlays(ctx, cwd, depDecls(h.Deps, true), opts.NoProject)
 	if err != nil {
 		return nil, err
 	}
@@ -193,37 +175,36 @@ func PlanRun(ctx context.Context, opts RunOptions) (*RunPlan, error) {
 		}
 		logger.Info("Optional overlay mounted", "overlay", o.Name, "path", o.Path)
 	}
-	mounted := depOverlays(meta.DepLines, namedOverlays, optional)
-	slots, err := ResolveSlots(ctx, cwd, meta.Slots, opts.Slots, opts.NoProject)
+	slots, err := ResolveSlots(ctx, cwd, h.Slots, opts.Slots, opts.NoProject)
 	if err != nil {
 		return nil, err
 	}
-	mounted = append(mounted, slotPaths(slots)...)
+	mounted := declaredOverlays(h.Deps, namedOverlays, optional, slots)
 	if len(mounted) > 0 {
 		opts.Overlays = append(mounted, opts.Overlays...)
 	}
 
-	// #ENV_PACKAGES: needs a writable form, not just installed packages — a
+	// A writable environment overlay is needed, not just installed packages: a
 	// resolved env.sqf alone (ResolveEnvOverlayInDir's read-only fallback)
 	// does not satisfy it.
-	if meta.EnvRequired && !utils.IsImg(opts.EnvImg) {
+	if h.EnvRequired && !utils.IsImg(opts.EnvImg) {
 		if utils.IsSqf(opts.EnvImg) {
-			return nil, fmt.Errorf("helper requires a writable overlay; %s is a read-only snapshot — run `overlay create` to continue from it, or pass --env-img explicitly", opts.EnvImg)
+			return nil, fmt.Errorf("writable environment overlay missing: %s is read-only", opts.EnvImg)
 		}
-		return nil, fmt.Errorf("helper requires a writable overlay (#ENV_PACKAGES set) — create one and pass --env-img or set EnvImg")
+		return nil, errors.New("writable environment overlay missing")
 	}
 
-	if err := CheckHelperPackages(meta, opts.EnvImg, params); err != nil {
+	if err := CheckHelperPackages(h.Packages, opts.EnvImg); err != nil {
 		return nil, err
 	}
 
 	sched, _ := detectScheduler(opts.NoSubmit)
-	spec := resolveSpec(opts.ScriptPath, opts.Resources)
+	spec := resolveSpec(h.Resources, opts.Resources)
 	if spec.Time == 0 {
 		return nil, fmt.Errorf("walltime is required for helpers — set #TIME: in the script or pass walltime explicitly")
 	}
 
-	if err := checkRoot(ctx, cwd); err != nil {
+	if err := checkRoot(ctx, cwd, opts.NoProject); err != nil {
 		return nil, err
 	}
 	containerCmd, err := buildCondatainerCmd(opts, spec)
@@ -233,7 +214,7 @@ func PlanRun(ctx context.Context, opts RunOptions) (*RunPlan, error) {
 
 	return &RunPlan{
 		Options:       opts,
-		Meta:          meta,
+		Header:        h,
 		Spec:          spec,
 		Scheduler:     sched,
 		UserOverlays:  userOverlays,
@@ -241,6 +222,7 @@ func PlanRun(ctx context.Context, opts RunOptions) (*RunPlan, error) {
 		Slots:         slots,
 		Optional:      optional,
 		Params:        params,
+		Given:         givenParams(h.Params, opts.Params),
 		ContainerCmd:  containerCmd,
 	}, nil
 }
@@ -265,23 +247,10 @@ func ExecutePlan(ctx context.Context, plan *RunPlan) (string, error) {
 	helperID := newHelperID(plan.Options.ScriptName)
 	stateDir := config.GetHelperStateDir(helperID)
 
-	// Pre-create bind source directories that reference the state dir, so
-	// Apptainer can mount them before the helper script runs.
-	// Only absolute paths (after $CNT_HELPER_STATE_DIR substitution) are created;
-	// sources with remaining $VAR references (e.g. $HOME on the compute node) are skipped.
-	stateDirVar := strings.NewReplacer("${CNT_HELPER_STATE_DIR}", stateDir, "$CNT_HELPER_STATE_DIR", stateDir)
-	for _, b := range plan.Options.ExtraBinds {
-		src, _, _ := strings.Cut(b, ":")
-		src = stateDirVar.Replace(src)
-		if filepath.IsAbs(src) {
-			_ = utils.MkdirAllShared(src)
-		}
-	}
-
 	wrapperPath, err := generateWrapper(
 		helperID, plan.Options.ScriptName, cwd, plan.Options.ScriptPath, stateDir,
 		plan.Options.Account, plan.Options.Partition, plan.Options.ExcludeNodes,
-		plan.Spec.Time, plan.Params, plan.Spec, plan.Scheduler, plan.ContainerCmd,
+		plan.Spec.Time, exportedParams(plan.Header.Params, plan.Params), plan.Spec, plan.Scheduler, plan.ContainerCmd, plan.Options.ExtraBinds,
 	)
 	if err != nil {
 		os.RemoveAll(stateDir)
@@ -296,7 +265,7 @@ func ExecutePlan(ctx context.Context, plan *RunPlan) (string, error) {
 			return "", fmt.Errorf("job submission failed: %w", err)
 		}
 		run := newHelperRun(helperID, plan.Options.ScriptName, jobID, cwd, plan.Spec.Time,
-			plan.Options, plan.UserOverlays, plan.Spec, plan.Params, "pending", string(plan.Scheduler.GetType()))
+			plan.Options, plan.UserOverlays, plan.Spec, plan.Given, "pending", string(plan.Scheduler.GetType()))
 		run.Slots = plan.SlotNames()
 		_ = AppendHistory(run)
 		recordSharedUsage(cwd, plan, run.Overlays)
@@ -320,7 +289,7 @@ func ExecutePlan(ctx context.Context, plan *RunPlan) (string, error) {
 		return "", fmt.Errorf("starting helper: %w", err)
 	}
 	run := newHelperRun(helperID, plan.Options.ScriptName, "", cwd, plan.Spec.Time,
-		plan.Options, plan.UserOverlays, plan.Spec, plan.Params, "starting", "local")
+		plan.Options, plan.UserOverlays, plan.Spec, plan.Given, "starting", "local")
 	run.Slots = plan.SlotNames()
 	_ = AppendHistory(run)
 	recordSharedUsage(cwd, plan, run.Overlays)
@@ -346,5 +315,16 @@ func recordSharedUsage(cwd string, plan *RunPlan, overlays []string) {
 		return
 	}
 	_ = RecordUsed(standing.Root, plan.Options.ScriptName, filepath.ToSlash(location),
-		fillDeps(plan.Meta.Deps, plan.Params), overlays, plan.SlotNames())
+		depDecls(plan.Header.Deps, false), overlays, plan.SlotNames())
+}
+
+// depDecls lists the #DEP: lines that are optional, or the ones that are not, as their declarations, in the order written.
+func depDecls(lines []mount.DepLine, optional bool) []string {
+	var out []string
+	for _, l := range lines {
+		if l.Optional == optional {
+			out = append(out, l.String())
+		}
+	}
+	return out
 }

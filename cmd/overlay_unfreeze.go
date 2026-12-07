@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 
+	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/image/freeze"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/condatainer/condatainer/internal/utils/units"
@@ -19,8 +20,7 @@ const overlayUnfreezeHelp = `Rebuild a standalone writable overlay from a snapsh
 
 - It holds every file of the snapshot, not only changes on top of it.
 - To add to a snapshot instead, run ` + "`overlay create env.img`" + ` beside it.
-- It cannot be pinned, locked or published until ` + "`overlay freeze`" + ` packs it.
-- A pair name beside the snapshot, such as env.img for env.sqf, is refused.`
+- It cannot be pinned, locked or published until ` + "`overlay freeze`" + ` packs it.`
 
 var overlayUnfreezeCmd = &cobra.Command{
 	Use:   "unfreeze [flags] <snapshot.sqf> <overlay>",
@@ -61,7 +61,7 @@ var overlayUnfreezeCmd = &cobra.Command{
 			UID:      os.Getuid(),
 			GID:      os.Getgid(),
 			Sparse:   unfreezeSparse,
-			StageDir: utils.GetTmpDir(),
+			StageDir: config.GetTmpDir(),
 		})
 		if err != nil {
 			if errors.Is(err, freeze.ErrNotFrozen) {

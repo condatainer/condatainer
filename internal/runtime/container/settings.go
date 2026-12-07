@@ -9,7 +9,7 @@ var (
 
 	keyBind = settings.List("bind",
 		settings.MergeLists(), settings.Order(8),
-		settings.Help("Paths added to every container, as host[:container[:opts]]."))
+		settings.Help("Paths added to every container, as host[:container[:ro|rw]]."))
 )
 
 // AutoloadGPU reports whether GPU flags are added without being asked for.

@@ -13,6 +13,7 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/image"
+	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
@@ -87,7 +88,7 @@ func scan(opts ScanOptions, read artifactReader, cache artifactcache.Access) Rep
 	if !opts.Flat && !opts.Stored {
 		opts.Flat, opts.Stored = true, true
 	}
-	wanted := utils.NormalizeModule(opts.Name)
+	wanted := module.Normalize(opts.Name)
 	var report Report
 	for _, root := range dirs {
 		if opts.Flat {
@@ -181,6 +182,10 @@ func (r *Report) verify(path, root string, layout Layout, addressedName, prefix 
 		r.addIssue(path, err)
 		return
 	}
+	if reason := artifact.Unusable(); reason != "" {
+		r.addIssue(path, errors.New(reason))
+		return
+	}
 	identity := keyRef(artifact.IdentityScheme, artifact.Identity)
 	equiv := keyRef(artifact.EquivScheme, artifact.Equiv)
 	if _, err := ParseKeyRef(FormatKeyRef(identity)); err != nil {
@@ -226,6 +231,25 @@ func cachedAddressValid(name string, identity, equiv meta.KeyRef, addressedName,
 	return prefix == "" || strings.HasPrefix(identity.SHA256, prefix)
 }
 
+// Unusable says why each image the scan found could not be taken, or "". A directory that could not be read is not an image.
+//   - With more than one image, each reason is under its path.
+func (r Report) Unusable() string {
+	var images []Issue
+	for _, issue := range r.Issues {
+		if utils.IsSqf(issue.Path) {
+			images = append(images, issue)
+		}
+	}
+	if len(images) == 1 {
+		return images[0].Error
+	}
+	out := make([]string, len(images))
+	for i, issue := range images {
+		out[i] = issue.Path + ":\n" + issue.Error
+	}
+	return strings.Join(out, "\n")
+}
+
 func (r *Report) addIssue(path string, err error) {
 	r.Issues = append(r.Issues, Issue{Path: path, Error: err.Error()})
 }
@@ -253,10 +277,14 @@ func ResolveIdentityIn(name string, q IdentityQuery, report Report) (Candidate, 
 		}
 	}
 	if len(matches) == 0 {
-		return Candidate{}, fmt.Errorf("%w: %s %s", ErrNotFound, utils.NormalizeModule(name), queryString(q))
+		err := fmt.Errorf("%w: %s %s", ErrNotFound, module.Normalize(name), queryString(q))
+		if note := report.Unusable(); note != "" {
+			err = fmt.Errorf("%w; installed and not usable:\n%s", err, note)
+		}
+		return Candidate{}, err
 	}
 	if len(identities) > 1 {
-		return Candidate{}, fmt.Errorf("%w: %s %s matches %d complete identities", ErrAmbiguous, utils.NormalizeModule(name), queryString(q), len(identities))
+		return Candidate{}, fmt.Errorf("%w: %s %s matches %d complete identities", ErrAmbiguous, module.Normalize(name), queryString(q), len(identities))
 	}
 	return matches[0], nil
 }
@@ -276,7 +304,7 @@ func EquivalentIn(name string, q IdentityQuery, report Report) (Report, error) {
 	}
 	report.Candidates = filtered
 	if len(filtered) == 0 {
-		return report, fmt.Errorf("%w: no equivalent candidate for %s", ErrNotFound, utils.NormalizeModule(name))
+		return report, fmt.Errorf("%w: no equivalent candidate for %s", ErrNotFound, module.Normalize(name))
 	}
 	return report, nil
 }

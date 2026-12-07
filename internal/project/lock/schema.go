@@ -21,7 +21,7 @@ import (
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/artifact/meta"
-	"github.com/condatainer/condatainer/internal/catalog"
+	"github.com/condatainer/condatainer/internal/registry/coord"
 )
 
 // SchemaVersion is the lock format this build reads and writes.
@@ -37,7 +37,7 @@ const FileName = "lock.json"
 const ProvenanceDir = "provenance"
 
 // PathPrefix marks a pin key that addresses an overlay by project path
-// rather than by name. A path request has no utils.Dep to render, and the
+// rather than by name. A path request has no module.Dep to render, and the
 // prefix keeps the two kinds of key from ever colliding.
 const PathPrefix = "path:"
 
@@ -466,7 +466,7 @@ func validProjectPath(p string) error {
 func (o OCI) validate() error {
 	push := strings.TrimSpace(o.Push)
 	switch strings.ToLower(strings.TrimSpace(o.Audience)) {
-	case "", "public", "restricted":
+	case "", coord.Public, coord.Restricted:
 	default:
 		return fmt.Errorf("audience %q is not public or restricted", o.Audience)
 	}
@@ -501,7 +501,7 @@ func (o OCI) validate() error {
 // carries. The rule is catalog's, because a project's source.json and a lock's
 // fill the same annotation and two definitions would drift.
 func validSourceURL(raw string) error {
-	return catalog.ValidSourceURL(raw)
+	return coord.ValidSourceURL(raw)
 }
 
 func (o Remote) validate() error {

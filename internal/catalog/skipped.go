@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/condatainer/condatainer/internal/build/recipe"
+	"github.com/condatainer/condatainer/internal/module"
+	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
@@ -21,8 +24,14 @@ type SkippedRecipe struct {
 
 // skip records a recipe that failed to read, with the #TARGET: read alone from its text.
 func skip(key string, text []byte, err error) SkippedRecipe {
-	target, _ := utils.FindAnnotation(utils.ScanAnnotations(text), "#TARGET")
-	return SkippedRecipe{Key: key, Target: strings.TrimSpace(target), Err: err}
+	target := ""
+	for _, a := range notation.Scan(text) {
+		if a.Key == "#TARGET" {
+			target = a.Value
+			break
+		}
+	}
+	return SkippedRecipe{Key: key, Target: target, Err: err}
 }
 
 // Claims reports whether name is one the recipe would have served.
@@ -30,12 +39,12 @@ func skip(key string, text []byte, err error) SkippedRecipe {
 //   - For a template, every name its #TARGET: fits with any value, and every name under the target's fixed leading parts, the bare family name included.
 //   - For a template whose #TARGET: could not be read, the names under its file name without "-template".
 func (s SkippedRecipe) Claims(name string) bool {
-	name = strings.TrimSuffix(utils.NormalizeModule(name), "/")
+	name = strings.TrimSuffix(module.Normalize(name), "/")
 	if name == s.Key {
 		return true
 	}
 	if strings.Contains(s.Target, "{") {
-		t := NewTemplate(s.Target)
+		t := recipe.NewTemplate(s.Target)
 		open := map[string][]string{}
 		for _, token := range t.Names() {
 			open[token] = []string{"*"}
@@ -43,7 +52,7 @@ func (s SkippedRecipe) Claims(name string) bool {
 		if _, ok := t.Match(name, open); ok {
 			return true
 		}
-		return underFamily(name, t.leadingLiteral())
+		return underFamily(name, t.LeadingLiteral())
 	}
 	if family, ok := strings.CutSuffix(s.Key, "-template"); ok && s.Target == "" {
 		return underFamily(name, family+"/")
@@ -59,7 +68,12 @@ func underFamily(name, leading string) bool {
 
 // claimError is the error a lookup of a claimed name returns.
 func (s SkippedRecipe) claimError(name string) error {
-	return fmt.Errorf("%w: %s: its recipe %s cannot be read: %w", ErrSkippedRecipe, strings.TrimSuffix(name, "/"), s.Key, s.Err)
+	name = strings.TrimSuffix(name, "/")
+	var bad *notation.FileError
+	if errors.As(s.Err, &bad) {
+		return utils.Refuse(ErrSkippedRecipe, "%s cannot be used until its recipe is fixed:\n%s", name, bad.Lines())
+	}
+	return fmt.Errorf("%w: %s: its recipe %s cannot be read: %w", ErrSkippedRecipe, name, s.Key, s.Err)
 }
 
 // claimed returns the error of the first skipped recipe of s that claims name, or nil.

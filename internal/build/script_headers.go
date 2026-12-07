@@ -1,75 +1,45 @@
 package build
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"strings"
 
-	"github.com/condatainer/condatainer/internal/utils"
+	"github.com/condatainer/condatainer/internal/build/recipe"
+	"github.com/condatainer/condatainer/internal/module"
 )
 
-// GetTypeFromScript returns the payload type an external build script declares with #TYPE:.
-//   - Only "app" and "data" are accepted, as in DeriveType. #TYPE: means the same to a recipe and to a script.
-//   - A script that declares none is an app.
-func GetTypeFromScript(scriptPath string) (string, error) {
-	if !utils.FileExists(scriptPath) {
-		return "", fmt.Errorf("build script not found at %s", scriptPath)
-	}
-	text, err := os.ReadFile(scriptPath)
+// readExternal reads an external build script or definition through the recipe reader, so it answers to a recipe's rules.
+//   - It returns the name the file declares with #TARGET:, normalized, or "" when it declares none.
+//   - The name sets the payload's /cnt/<name> prefix, and key.Role reads it to decide which dependencies count toward equivalence.
+//   - A {placeholder} is refused, since an external build has no #PH: values to fill it.
+func readExternal(path string) (*recipe.Recipe, string, error) {
+	text, err := os.ReadFile(path)
 	if err != nil {
-		return "", fmt.Errorf("failed to open script: %w", err)
+		return nil, "", fmt.Errorf("cannot read the build script: %w", err)
 	}
-
-	for _, a := range utils.SelectAnnotations(utils.ScanAnnotations(text), "#TYPE") {
-		value := strings.ToLower(a.Value)
-		if value == "" {
-			continue
-		}
-		switch value {
-		case "app", "data":
-			return value, nil
-		default:
-			return "", fmt.Errorf("invalid TYPE value %q: valid values are app or data", value)
+	rec, err := recipe.Parse(path, bytes.NewReader(text))
+	if err != nil {
+		return nil, "", err
+	}
+	if rec.IsTemplate {
+		return nil, "", fmt.Errorf("%s: #TARGET: %s: an external build takes a plain name, not a {placeholder}", path, rec.TargetTemplate)
+	}
+	// Trimmed and checked for empty components, because key.Role splits the name
+	// on "/". An empty component would quietly stop a dependency matching and
+	// downgrade it to build history.
+	target := strings.Trim(module.Normalize(rec.TargetTemplate), "/")
+	for _, component := range strings.Split(target, "/") {
+		if target != "" && component == "" {
+			return nil, "", fmt.Errorf("%s: #TARGET: %s has an empty path component", path, rec.TargetTemplate)
 		}
 	}
-	return "app", nil
+	return rec, target, nil
 }
 
-// GetTargetFromScript returns the artifact name an external build script declares with #TARGET:, or "" when it declares none.
-//   - The name sets the payload's /cnt/<name> prefix, and key.Role reads it to decide which dependencies count toward equivalence.
-//   - It comes from the script, not the `-p` path, so the same script built to two paths classifies its dependencies one way.
-//   - A {placeholder} is refused, since an external build has no #PH: values to fill it.
-func GetTargetFromScript(scriptPath string) (string, error) {
-	if !utils.FileExists(scriptPath) {
-		return "", fmt.Errorf("build script not found at %s", scriptPath)
-	}
-	text, err := os.ReadFile(scriptPath)
-	if err != nil {
-		return "", fmt.Errorf("failed to open script: %w", err)
-	}
-
-	for _, a := range utils.SelectAnnotations(utils.ScanAnnotations(text), "#TARGET") {
-		value := strings.TrimSpace(a.Value)
-		if value == "" {
-			continue
-		}
-		if strings.ContainsAny(value, "{}") {
-			return "", fmt.Errorf("invalid TARGET value %q: an external build takes a plain name, not a {placeholder}", value)
-		}
-		// Trimmed and checked for empty components, because Normalize does
-		// neither and key.Role splits the name on "/". A stray slash would leave an
-		// empty component, which quietly stops a dependency matching and downgrades
-		// it to build history — the exact misclassification #TARGET: exists to stop.
-		name := strings.Trim(utils.NormalizeModule(value), "/")
-		if name == "" {
-			continue
-		}
-		for _, component := range strings.Split(name, "/") {
-			if component == "" {
-				return "", fmt.Errorf("invalid TARGET value %q: it has an empty path component", value)
-			}
-		}
-		return name, nil
-	}
-	return "", nil
+// ExternalTarget returns the name an external build script or definition declares with #TARGET:, or "" when it declares none.
+func ExternalTarget(path string) (string, error) {
+	_, target, err := readExternal(path)
+	return target, err
 }

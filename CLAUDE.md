@@ -32,6 +32,8 @@ go test -v ./internal/build -run TestParseScriptMetadata
 - `image/`: overlay CRUD (ext3, SquashFS, sif), freeze, resize, locking.
 - `libexec/`: self-provisioned toolchain: micromamba, and the Apptainer bundle (`apptainer`, `mksquashfs`, `squashfuse_ll`, `fuse-overlayfs`, `fuse2fs`) downloaded from the `condatainer/libexec` release.
 - `logging/`: context-carried logger and raw-output writer.
+- `module/`: a module name (`samtools/1.22`) and a dependency on one: normalizing, the character rule, and the `#DEP:` version family and range.
+- `notation/`: the `#KEY: value options ## comment` header lines. Finds where a header block ends, scans it, checks the shebang and decodes each line into a reader's struct.
 - `project/`: `cnt-lock/`, a project's pinned identities and vendored recipes.
 - `registry/`: OCI transport. Publish, resolve, verify, pull, login.
 - `report/`: the `--json` document of the overlay commands, and the record parts they share.
@@ -39,7 +41,7 @@ go test -v ./internal/build -run TestParseScriptMetadata
 - `scheduler/`: SLURM, PBS, LSF, HTCondor. Detection, directives, translation.
 - `shell/`: the setup in a user's rc files: `PATH`, completion and the `mm` hook, as a marked block.
 - `server/`: dashboard HTTP server. `store/`: immutable overflow store, addressed by name plus key.
-- `toolpath/`: finds a runnable path for a host tool. `utils/`: console output, files, downloads, version parsing, and the `#KEY: value ## note` header and `name/version` module name parsers. `utils/units`: duration and memory size parsing and formatting. Neither imports another condatainer package.
+- `toolpath/`: finds a runnable path for a host tool. `utils/`: console output, files, downloads, version parsing. `utils/units`: duration and memory size parsing and formatting. Neither imports another condatainer package.
 
 ## Domain rules
 
@@ -98,7 +100,8 @@ Three places, three jobs.
 
 **CLI help and user docs say what a user does and sees.**
 
-- Commands, flags, output, what is refused and how to proceed.
+- Commands, flags, output, and the correct form to write.
+- A refusal is stated only when a user could not guess it from the form, with how to proceed. Never list the internal checks.
 - Never a design argument or how it works inside. State the rule and its consequence.
 - Cobra `Long` replaces `Short` in `--help`, so `Long` must stand alone. No `Example` on group commands.
 - Terminal text fits a terminal of 80 columns, so every line is not greater than 80 columns.

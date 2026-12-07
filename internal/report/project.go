@@ -128,6 +128,8 @@ type ProjectValidation struct {
 // ProjectLock is the document of a command that pins a project's declarations.
 //   - Base is the root pinned for this machine.
 //   - A declaration with no Artifact was not pinned, and its reason is in Problems.
+//   - ChangedFiles are project files that differ from their pins.
+//   - WritableOverlays are writable overlays helpers use, which no pin can cover.
 //   - UnpinnedHelperOverlays are overlays helpers used that the project does not pin.
 //   - ManualPinUsage maps a manual pin to the helpers that use it.
 type ProjectLock struct {
@@ -136,6 +138,8 @@ type ProjectLock struct {
 	Base                   string              `json:"base,omitempty"`
 	Requests               List[Declaration]   `json:"requests"`
 	Findings               List[Finding]       `json:"findings"`
+	ChangedFiles           []string            `json:"changed_files,omitempty"`
+	WritableOverlays       []string            `json:"writable_overlays,omitempty"`
 	UnpinnedHelperOverlays []string            `json:"unpinned_helper_overlays,omitempty"`
 	ManualPinUsage         map[string][]string `json:"manual_pin_usage,omitempty"`
 	SymlinkedScripts       []string            `json:"symlinked_scripts,omitempty"`

@@ -17,7 +17,7 @@ func newProjectRegistryCmd() *cobra.Command {
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(_ *cobra.Command, _ []string) error {
-			root, err := projectRoot(false)
+			root, err := projectRoot(true)
 			if err != nil {
 				return err
 			}

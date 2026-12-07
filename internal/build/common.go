@@ -152,6 +152,11 @@ func (b *BuildObject) publishToStore(preparedPath, targetPath string) (string, e
 		return "", fmt.Errorf("cannot file %s by identity: %w", filepath.Base(targetPath), err)
 	}
 
+	if reason := artifact.Unusable(); reason != "" {
+		os.Remove(preparedPath) //nolint:errcheck
+		return "", fmt.Errorf("cannot file %s by identity:\n%s", filepath.Base(targetPath), reason)
+	}
+
 	tx, err := store.Begin(artifact.Name, artifact.IdentityRef(), store.BeginOptions{
 		ImagesDir: filepath.Dir(targetPath),
 		Equiv:     artifact.EquivRef(),
@@ -237,6 +242,12 @@ func isCancelledByUser(err error) bool {
 		return exitErr.ExitCode() == 130 || exitErr.ExitCode() == -1
 	}
 	return false
+}
+
+// exitedWith reports whether err is a process that exited with code.
+func exitedWith(err error, code int) bool {
+	var exitErr *exec.ExitError
+	return errors.As(err, &exitErr) && exitErr.ExitCode() == code
 }
 
 // hostname returns this host's full name, which is what a build lock records.

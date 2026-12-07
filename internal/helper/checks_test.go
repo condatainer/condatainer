@@ -5,10 +5,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
+	"github.com/condatainer/condatainer/internal/project/lock"
+	"github.com/condatainer/condatainer/internal/project/projecttest"
 )
 
 func requireSquashfsTools(t *testing.T) {
@@ -140,5 +143,57 @@ func TestFindEnvSnapshotNone(t *testing.T) {
 	dir := t.TempDir()
 	if got := FindEnvSnapshot(dir); got != "" {
 		t.Fatalf("FindEnvSnapshot = %q, want \"\"", got)
+	}
+}
+
+// A helper holds its environment to the project's pin, alone or under a writable .img, and still finds a pinned one that is missing.
+func TestHelperHoldsItsEnvironmentToThePin(t *testing.T) {
+	t.Setenv("USER", "alice")
+	ctx := context.Background()
+	root := t.TempDir()
+	if err := lock.Publish(root, lock.New()); err != nil {
+		t.Fatal(err)
+	}
+	projecttest.PinEnv(t, root, "env.sqf", "one")
+	sqf, img := filepath.Join(root, "env.sqf"), filepath.Join(root, "env.img")
+	refused := func(state, env, want string) {
+		t.Helper()
+		if err := CheckEnvPin(ctx, root, env, false); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s, %s: err = %v, want %q", state, filepath.Base(env), err, want)
+		}
+		if err := CheckEnvPin(ctx, root, env, true); err != nil {
+			t.Errorf("%s, %s, no project: %v", state, filepath.Base(env), err)
+		}
+	}
+
+	for _, env := range []string{sqf, img, "env.img"} {
+		if err := CheckEnvPin(ctx, root, env, false); err != nil {
+			t.Errorf("matching, %s: %v", env, err)
+		}
+	}
+	projecttest.WriteEnv(t, sqf, "two")
+	refused("changed", sqf, "differs from the pinned env")
+	refused("changed", img, "differs from the pinned env")
+
+	script := filepath.Join(root, "h.sh")
+	if err := os.WriteFile(script, []byte("#!/bin/bash\n#TIME: 1h\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, err := PlanRun(ctx, RunOptions{ScriptName: "h", ScriptPath: script, CWD: root, EnvImg: img, NoSubmit: true})
+	if err == nil || !strings.Contains(err.Error(), "differs from the pinned env") {
+		t.Errorf("PlanRun: err = %v", err)
+	}
+
+	if err := os.Remove(sqf); err != nil {
+		t.Fatal(err)
+	}
+	refused("missing", img, "cannot be restored")
+	found, err := FolderEnv(ctx, "", root, false)
+	if err != nil || found != sqf {
+		t.Fatalf("FolderEnv = %q, %v, want the pinned %s", found, err, sqf)
+	}
+	refused("missing", found, "cannot be restored")
+	if found, err := FolderEnv(ctx, "", root, true); err != nil || found != "" {
+		t.Errorf("FolderEnv with no project = %q, %v, want none", found, err)
 	}
 }

@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/condatainer/condatainer/internal/utils"
+	"github.com/condatainer/condatainer/internal/notation"
 )
 
 // IgnoreFileName is the lock ignore list inside the lock directory.
@@ -148,7 +148,7 @@ func (m *members) noteSymlink(file, rel string, result *ScanResult) {
 		result.SymlinkedDirs = append(result.SymlinkedDirs, rel)
 		return
 	}
-	if !info.Mode().IsRegular() || utils.CheckShebangFile(file) != nil {
+	if !info.Mode().IsRegular() || notation.CheckShebangFile(file) != nil {
 		return
 	}
 	if target, ok := m.relativeTarget(file); ok && m.member(target) {

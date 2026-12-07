@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/condatainer/condatainer/internal/scheduler/jobenv"
 	"github.com/condatainer/condatainer/internal/settings"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/condatainer/condatainer/internal/utils/units"
@@ -94,7 +95,7 @@ func newSlurmSchedulerWithBinary(sbatchBin string) (*SlurmScheduler, error) {
 }
 
 // JobIDVar returns the name of the SLURM job ID environment variable.
-func (s *SlurmScheduler) JobIDVar() string { return "SLURM_JOB_ID" }
+func (s *SlurmScheduler) JobIDVar() string { return jobenv.Slurm.JobID }
 
 // GetCurrentJobID returns the SLURM job ID of the currently running job, or "".
 func (s *SlurmScheduler) GetCurrentJobID() string { return os.Getenv(s.JobIDVar()) }
@@ -104,7 +105,7 @@ func (s *SlurmScheduler) JobIDEnvExpr() string    { return "${" + s.JobIDVar() +
 func (s *SlurmScheduler) NodeNameEnvExpr() string { return "${SLURMD_NODENAME}" }
 
 // TmpDirVar returns the name of the SLURM per-job node-local tmpdir env var.
-func (s *SlurmScheduler) TmpDirVar() string { return "SLURM_TMPDIR" }
+func (s *SlurmScheduler) TmpDirVar() string { return jobenv.Slurm.TmpDir }
 
 // GetTmpDir returns the SLURM node-local tmp directory for the current job, or "".
 func (s *SlurmScheduler) GetTmpDir() string { return os.Getenv(s.TmpDirVar()) }
@@ -124,7 +125,7 @@ func (s *SlurmScheduler) IsAvailable() bool {
 
 // IsInsideJob returns true if the current process is running inside a SLURM job.
 func (s *SlurmScheduler) IsInsideJob() bool {
-	_, ok := os.LookupEnv("SLURM_JOB_ID")
+	_, ok := os.LookupEnv(jobenv.Slurm.Job)
 	return ok
 }
 
@@ -715,14 +716,17 @@ func (s *SlurmScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string
 	writeLoginNodeExport(writer)
 
 	// Array job: extract input line, set ARRAY_ARGS, and redirect output
+	var arrayRows map[string]string
 	if jobSpec.Array != nil {
 		writeArrayBlock(writer, "$SLURM_ARRAY_TASK_ID",
 			jobSpec.Array.InputFile, outputDir, safeJobName(jobSpec.Name),
 			jobSpec.Array.Count, arraySeparateOutput)
-		jobSpec.Metadata["Array Job ID"] = "$SLURM_ARRAY_JOB_ID"
-		jobSpec.Metadata["Array Index"] = "$SLURM_ARRAY_TASK_ID"
-		jobSpec.Metadata["Array File"] = jobSpec.Array.InputFile
-		jobSpec.Metadata["Array Args"] = "$ARRAY_ARGS"
+		arrayRows = map[string]string{
+			"Array Job ID": "$SLURM_ARRAY_JOB_ID",
+			"Array Index":  "$SLURM_ARRAY_TASK_ID",
+			"Array File":   arrayFileRef,
+			"Array Args":   "$ARRAY_ARGS",
+		}
 	}
 
 	// Print job information at start
@@ -730,7 +734,7 @@ func (s *SlurmScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string
 	if jobSpec.Array != nil {
 		jobIDVar = "$SLURM_ARRAY_JOB_ID"
 	}
-	writeJobHeader(writer, jobIDVar, specs, units.FormatTimeDetail, jobSpec.Metadata)
+	writeJobHeader(writer, jobIDVar, specs, units.FormatTimeDetail, jobSpec.Metadata, arrayRows)
 	fmt.Fprintln(writer, "")
 
 	// Write the command and capture exit code
@@ -743,7 +747,7 @@ func (s *SlurmScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string
 
 	// Self-dispose: remove this script file (unless in debug mode or KeepScript)
 	if !utils.DebugMode && !jobSpec.KeepScript {
-		fmt.Fprintf(writer, "rm -f %s\n", scriptPath)
+		fmt.Fprintf(writer, "rm -f %s\n", utils.ShellWord(scriptPath))
 	}
 
 	// Exit with command's exit code
@@ -1198,7 +1202,7 @@ func formatSlurmTimeSpec(d time.Duration) string {
 //   - SLURM_MEM_PER_CPU and SLURM_MEM_PER_NODE (MB) follow --mem-per-cpu and --mem. A job with both reads per CPU, which a per-node figure SLURM derives can disagree with.
 //   - https://slurm.schedmd.com/sbatch.html#SECTION_OUTPUT-ENVIRONMENT-VARIABLES
 func (s *SlurmScheduler) GetJobResources() *ResourceSpec {
-	if _, ok := os.LookupEnv("SLURM_JOB_ID"); !ok {
+	if _, ok := os.LookupEnv(jobenv.Slurm.Job); !ok {
 		return nil
 	}
 	res := &ResourceSpec{}

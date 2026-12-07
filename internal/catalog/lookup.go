@@ -7,13 +7,15 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/condatainer/condatainer/internal/build/recipe"
+	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // Match is a resolved name: the entry, the source it came from, and — when the
 // name was a full template target — the values that produce it.
 type Match struct {
-	Entry  *Entry
+	Entry  *recipe.Entry
 	Source *Source
 	Vars   map[string]string // empty unless the name matched a template target
 }
@@ -21,9 +23,10 @@ type Match struct {
 // Lookup resolves a name against the catalog, earlier sources winning. A name is
 // either an index key or a full target match, and not found is an outcome rather
 // than an error.
+//   - A name a source offers only for other architectures is recipe.ErrUnsupportedArch, so no later source answers for it.
 //   - A name a source's skipped recipe claims is ErrSkippedRecipe, so no later source answers for it.
 func (c Catalog) Lookup(ctx context.Context, name string) (*Match, bool, error) {
-	name = utils.NormalizeModule(name)
+	name = module.Normalize(name)
 	if name == "" {
 		return nil, false, nil
 	}
@@ -39,6 +42,9 @@ func (c Catalog) Lookup(ctx context.Context, name string) (*Match, bool, error) 
 		if m := matchTemplates(name, entries, s); m != nil {
 			return m, true, nil
 		}
+		if err := otherArch(ctx, name, entries); err != nil {
+			return nil, false, err
+		}
 		if err := s.claimed(name); err != nil {
 			return nil, false, err
 		}
@@ -49,14 +55,25 @@ func (c Catalog) Lookup(ctx context.Context, name string) (*Match, bool, error) 
 // matchTemplates tries every template in one source. Two matching within a
 // single source is a collision the index generator can detect; across sources
 // the earlier one wins by having been tried first.
-func matchTemplates(name string, entries map[string]*Entry, s *Source) *Match {
+func matchTemplates(name string, entries map[string]*recipe.Entry, s *Source) *Match {
 	for _, key := range slices.Sorted(maps.Keys(entries)) {
 		e := entries[key]
 		if !e.IsTemplate {
 			continue
 		}
-		if vars, ok := NewTemplate(e.TargetTemplate).Match(name, e.PH); ok {
+		if vars, ok := recipe.NewTemplate(e.TargetTemplate).Match(name, e.PH); ok {
 			return &Match{Entry: e, Source: s, Vars: vars}
+		}
+	}
+	return nil
+}
+
+// otherArch refuses a name that a template of entries offers only in the #PH: lists of other architectures.
+func otherArch(ctx context.Context, name string, entries map[string]*recipe.Entry) error {
+	arch := ArchOf(ctx)
+	for _, key := range slices.Sorted(maps.Keys(entries)) {
+		if err := entries[key].OfferedElsewhere(name, arch); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -66,7 +83,7 @@ func matchTemplates(name string, entries map[string]*Entry, s *Source) *Match {
 //   - It serves completion rather than creation: what could be typed next.
 //   - A name with no version axis has no answer — grch38/star-gencode expands over three placeholders and none of them is "the version" — so it comes back empty and a caller wanting the family uses Enumerate.
 func (c Catalog) Versions(ctx context.Context, name string) ([]string, error) {
-	name = strings.TrimSuffix(utils.NormalizeModule(name), "/")
+	name = strings.TrimSuffix(module.Normalize(name), "/")
 	if name == "" {
 		return nil, nil
 	}
@@ -104,37 +121,34 @@ func (c Catalog) Versions(ctx context.Context, name string) ([]string, error) {
 
 // versionAxis reports the placeholder that is a name's version: the target must
 // be exactly the name followed by one placeholder, as in ubuntu24/r/{version}.
-func versionAxis(name string, e *Entry) (string, bool) {
+func versionAxis(name string, e *recipe.Entry) (string, bool) {
 	if !e.IsTemplate {
 		return "", false
 	}
-	t := NewTemplate(e.TargetTemplate)
-	if len(t.parts) != 2 || t.parts[0].IsToken || !t.parts[1].IsToken {
+	names := recipe.NewTemplate(e.TargetTemplate).Names()
+	if len(names) != 1 || e.TargetTemplate != name+"/{"+names[0]+"}" {
 		return "", false
 	}
-	if t.parts[0].Text != name+"/" {
-		return "", false
-	}
-	return t.parts[1].Text, true
+	return names[0], true
 }
 
 // Open resolves a name, fetches its recipe and expands it.
 //   - vars must complete whatever the name left open.
 //   - A full target name supplies its own, so vars may be nil; a bare template name supplies none, and the caller passes what it chose.
-func (c Catalog) Open(ctx context.Context, name string, vars map[string]string) (*Recipe, error) {
+func (c Catalog) Open(ctx context.Context, name string, vars map[string]string) (*recipe.Recipe, error) {
 	m, found, err := c.Lookup(ctx, name)
 	if err != nil {
 		return nil, err
 	}
 	if !found {
-		return nil, fmt.Errorf("%w: %s", ErrNotProvided, utils.NormalizeModule(name))
+		return nil, fmt.Errorf("%w: %s", ErrNotProvided, module.Normalize(name))
 	}
 
 	data, err := c.ReadPath(ctx, m.Source, m.Entry.Path)
 	if err != nil {
 		return nil, err
 	}
-	rec, err := ParseRecipe(m.Entry.Path, strings.NewReader(string(data)))
+	rec, err := recipe.Parse(m.Entry.Path, strings.NewReader(string(data)))
 	if err != nil {
 		return nil, err
 	}
@@ -146,7 +160,7 @@ func (c Catalog) Open(ctx context.Context, name string, vars map[string]string) 
 	merged := make(map[string]string, len(m.Vars)+len(vars))
 	maps.Copy(merged, m.Vars)
 	maps.Copy(merged, vars)
-	return Expand(rec, merged)
+	return recipe.Expand(rec, merged)
 }
 
 // ReadPath moves bytes from one source, reusing the fetch and cache path

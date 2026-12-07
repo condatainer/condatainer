@@ -5,12 +5,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
+	"github.com/condatainer/condatainer/internal/libexec"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
@@ -325,5 +327,63 @@ func TestCondaInstallDoesNotPackOrTouchTarget(t *testing.T) {
 	}
 	if strings.Contains(strings.Join(opts.BindPaths, " "), filepath.Dir(b.tgt.Path)) {
 		t.Errorf("install phase binds the images dir: %v", opts.BindPaths)
+	}
+}
+
+// Each spec, the env file and the pack's paths reach their program whole,
+// whatever a shell would make of them.
+func TestShellCommandsKeepEachValueOneWord(t *testing.T) {
+	withProvisionedLibexec(t)
+	mm, ok := libexec.MicromambaPath()
+	if !ok {
+		t.Fatal("no stub micromamba")
+	}
+	echoArgs := []byte("#!/bin/sh\nprintf '%s\\n' \"$@\"\n")
+	if err := os.WriteFile(mm, echoArgs, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	t.Chdir(dir)
+	run := func(script string) []string {
+		out, err := exec.Command("bash", "-c", script).Output()
+		if err != nil {
+			t.Fatalf("%s: %v", script, err)
+		}
+		return strings.Split(strings.TrimRight(string(out), "\n"), "\n")
+	}
+
+	envFile := filepath.Join(dir, "my envs", "it's.yml")
+	list, err := NewCondaObjectWithPackages("x", []string{"python>=3.10,<3.12", "samtools/1.21", "numpy[build=*]"}, dir, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := NewCondaObjectWithSource("x", envFile, dir, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		b    *BuildObject
+		want []string
+	}{
+		{list, []string{"/cnt/x", "python>=3.10,<3.12", "samtools=1.21", "numpy[build=*]"}},
+		{file, []string{"/cnt/x", "-f", envFile}},
+	} {
+		cmd, _, err := tc.b.buildCreateCmd("/cnt/x")
+		if err != nil {
+			t.Fatal(err)
+		}
+		args := run(cmd)
+		if got := args[slices.Index(args, "-p")+1:]; !slices.Equal(got, tc.want) {
+			t.Errorf("arguments after -p = %q, want %q", got, tc.want)
+		}
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+		t.Errorf("a spec wrote into the directory: %v %v", entries, err)
+	}
+
+	source, target := filepath.Join(dir, "my payload"), filepath.Join(dir, "my images", "x.sqf")
+	args := run(squashfsScript(mm, []string{source}, target, 1, "128k", "-comp zstd", false))
+	if !slices.Contains(args, source) || !slices.Contains(args, target) {
+		t.Errorf("pack arguments = %q, want %q and %q whole", args, source, target)
 	}
 }

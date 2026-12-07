@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/condatainer/condatainer/cmd/internal/ui"
+	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/helper"
 	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/runtime/apptainer"
@@ -62,7 +63,7 @@ func init() {
 	eCmd.Flags().BoolVar(&eLoadGPU, "load-gpu", false, "Make the host GPU available even if autoload_gpu is off")
 	eCmd.Flags().StringVar(&eActivation, "activation", "all", "Which activate.d scripts to source before the command: all, env, or none")
 	eCmd.Flags().StringArrayVar(&eEnvSettings, "env", nil, "Set environment variable KEY=VALUE (repeatable)")
-	eCmd.Flags().StringSliceVar(&eBindPaths, "bind", nil, "Bind mount HOST:CONTAINER (repeatable)")
+	eCmd.Flags().StringSliceVar(&eBindPaths, "bind", nil, "Bind mount HOST[:CONTAINER[:ro|rw]] (repeatable)")
 	RegisterProjectFlags(eCmd, &eProjectDir)
 
 	// Allow flags to be interspersed with overlays
@@ -88,6 +89,10 @@ func runE(cmd *cobra.Command, args []string) error {
 	if err := applyProjectFlag(eProjectDir); err != nil {
 		return err
 	}
+	binds, err := flagBinds(eBindPaths)
+	if err != nil {
+		return err
+	}
 
 	// STRICT parsing: everything before -- is overlay/flag, after is command
 	overlays, commands, apptainerFlags, err := parseEArgs(cmd, args)
@@ -97,12 +102,13 @@ func runE(cmd *cobra.Command, args []string) error {
 
 	// Auto-load env.img if not disabled and no .img in overlays.
 	// Reported after Project detection
+	var autoloaded []string
 	var announceAutoload func()
+	autoloadDir := ""
 	if !eNoAutoload && !container.NamesEnvironment(overlays) {
 		if pwd, err := os.Getwd(); err == nil {
-			var autoloaded []string
+			autoloadDir = pwd
 			autoloaded, announceAutoload = autoloadEnv(pwd, eReadOnly)
-			overlays = append(overlays, autoloaded...)
 		}
 	}
 
@@ -114,6 +120,11 @@ func runE(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	if err := holdPairedSnapshot(cmd.Context(), overlays, true); err != nil {
+		return err
+	}
+	// What e loads by itself is not held to its pin, so its paths are mounted as found.
+	overlays = append(overlays, autoloaded...)
 	resolvedOverlays, err := container.ResolveOverlayPaths(overlays)
 	if err != nil {
 		return err
@@ -125,6 +136,11 @@ func runE(cmd *cobra.Command, args []string) error {
 	}
 	if announceAutoload != nil {
 		announceAutoload()
+	}
+	if autoloadDir != "" {
+		if err := reportAutoloadedPin(cmd.Context(), autoloadDir, autoloaded); err != nil {
+			return err
+		}
 	}
 
 	activation, err := parseActivation(eActivation)
@@ -138,7 +154,7 @@ func runE(cmd *cobra.Command, args []string) error {
 		Command:        commands,
 		WritableImg:    !eReadOnly, // Default writable unless -r specified
 		EnvSettings:    append(jobCpuEnv(), eEnvSettings...),
-		BindPaths:      append(configBinds(), eBindPaths...),
+		BindPaths:      append(configBinds(), binds...),
 		ApptainerFlags: apptainerFlags,
 		Fakeroot:       eFakeroot,
 		GpuRequested:   eLoadGPU,
@@ -206,6 +222,40 @@ func autoloadEnv(dir string, readOnly bool) ([]string, func()) {
 	return nil, func() {
 		utils.PrintWarning("%s; running without it%s", reason, hint)
 	}
+}
+
+// reportAutoloadedPin says how the env.sqf of what e autoloaded from dir stands against the project's pin.
+//   - A changed one is mounted, marked, with a warning. A missing one, or a file that is no snapshot, is warned about.
+//   - Nothing is said when the .img of dir cannot be used, since its environment is not loaded.
+func reportAutoloadedPin(ctx context.Context, dir string, autoloaded []string) error {
+	standing, err := standingProject()
+	if err != nil || standing == nil {
+		return err
+	}
+	img := writableImage(autoloaded)
+	if img == "" {
+		if utils.FindEnvOverlay("", dir) != "" {
+			return nil
+		}
+		img = filepath.Join(dir, meta.EnvName+".img")
+	}
+	resolution, err := standing.ResolveSnapshot(ctx, img)
+	if err != nil || resolution == nil {
+		return err
+	}
+	printMounts(resolution.Mounts, true)
+	for _, u := range resolution.Unresolved {
+		switch {
+		case u.Changed != "" && slices.ContainsFunc(autoloaded, func(o string) bool { return container.PairsWith(img, o) }):
+			utils.PrintWarning("%s: %s", u.Declaration(), u.Reason)
+			utils.PrintMessage("%s  (not pinned)", container.SnapshotPath(img))
+		case u.Changed != "" || u.Restorable || u.Unrestorable:
+			utils.PrintWarning("%s: %s; running without it", u.Declaration(), u.Reason)
+		default:
+			return resolution.Refusal()
+		}
+	}
+	return nil
 }
 
 // unavailableHint names what the user can run when the env.img cannot be opened, or "" when nothing would load.

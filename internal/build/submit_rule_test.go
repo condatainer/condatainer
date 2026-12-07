@@ -87,7 +87,7 @@ func TestExternalScriptIsSubmittableOnlyWithItsJobArgs(t *testing.T) {
 
 	dir := t.TempDir()
 	src := filepath.Join(dir, "demo.sh")
-	if err := os.WriteFile(src, []byte("#!/usr/bin/env bash\n#DESC:demo\n#SBATCH --cpus-per-task=2\necho hi\n"), 0o644); err != nil {
+	if err := os.WriteFile(src, []byte("#!/usr/bin/env bash\n#DESC:demo\n#SBATCH --cpus-per-task=2\necho $CNT_BUILD_PREFIX\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	b, err := FromExternalSource(t.Context(), filepath.Join(dir, "demo"), src, false, dir, false)

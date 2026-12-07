@@ -1,98 +1,105 @@
 package helper
 
 import (
+	"errors"
 	"fmt"
 	"io"
-	"os"
+	"slices"
 	"strings"
 
+	"github.com/condatainer/condatainer/internal/helper/helperscript"
+	"github.com/condatainer/condatainer/internal/runtime/mount"
 	"github.com/condatainer/condatainer/internal/scheduler"
-	"github.com/condatainer/condatainer/internal/slot"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/condatainer/condatainer/internal/utils/units"
 )
 
-// ApplyParamFlags scans raw CLI args for flags defined by params.
-//   - Standard resource flags (-c/-m/-t/-g/-b/-e/-o/-w) are already parsed by cobra and must NOT be in args — this handles only helper-specific #PARAM: flags.
-//   - Returns (values map, unrecognised args, error).
-func ApplyParamFlags(params []HelperParam, args []string) (map[string]string, []string, error) {
-	values := make(map[string]string)
-	var extra []string
+// ErrParam is returned for a parameter value a helper does not take.
+var ErrParam = errors.New("invalid parameter")
 
-	// Build lookup maps: long flag → param, short flag → param
-	byLong := make(map[string]*HelperParam, len(params))
-	byShort := make(map[string]*HelperParam, len(params))
-	for i := range params {
-		p := &params[i]
-		if p.LongFlag != "" {
-			byLong[p.LongFlag] = p
+// ParseParamValues reads --param values, each written NAME=VALUE, into a map.
+//   - A value may be empty, as NAME=, which an optional parameter takes.
+//   - A name given twice is refused.
+func ParseParamValues(values []string) (map[string]string, error) {
+	out := make(map[string]string, len(values))
+	for _, v := range values {
+		name, value, ok := strings.Cut(v, "=")
+		switch {
+		case !ok || name == "":
+			return nil, fmt.Errorf("%w: --param %s is not NAME=VALUE", ErrParam, v)
+		case hasKey(out, name):
+			return nil, fmt.Errorf("%w: --param %s is given twice", ErrParam, name)
 		}
-		if p.ShortFlag != "" {
-			byShort[p.ShortFlag] = p
-		}
+		out[name] = value
 	}
-
-	i := 0
-	for i < len(args) {
-		arg := args[i]
-		if p := byLong[arg]; p != nil {
-			i++
-			if i >= len(args) {
-				return nil, nil, fmt.Errorf("flag %s requires a value", arg)
-			}
-			values[p.Key] = args[i]
-			i++
-			continue
-		}
-		if p := byShort[arg]; p != nil {
-			i++
-			if i >= len(args) {
-				return nil, nil, fmt.Errorf("flag %s requires a value", arg)
-			}
-			values[p.Key] = args[i]
-			i++
-			continue
-		}
-		// Handle --flag=value form
-		if strings.HasPrefix(arg, "--") {
-			flagName, val, hasVal := strings.Cut(arg, "=")
-			if p := byLong[flagName]; p != nil {
-				if !hasVal {
-					return nil, nil, fmt.Errorf("flag %s requires a value", flagName)
-				}
-				values[p.Key] = val
-				i++
-				continue
-			}
-		}
-		extra = append(extra, arg)
-		i++
-	}
-	return values, extra, nil
+	return out, nil
 }
 
-// ReservedShortFlags is the set of short flags consumed by parsePostScriptHelperFlags.
-// -l/-u are cobra-level only and never reach script arg parsing, so they are excluded.
-var ReservedShortFlags = map[string]string{
-	"-c": "--cpu", "-m": "--mem", "-t": "--time", "-g": "--gpu",
-	"-e": "--env-img", "-o": "--overlay", "-w": "--cwd",
-	"-A": "--account", "-p": "--partition",
+func hasKey(m map[string]string, k string) bool {
+	_, ok := m[k]
+	return ok
 }
 
-// ValidateHelperParamConflicts returns an error if any #PARAM: short flag clashes
-// with a short flag reserved by condatainer's script-level flag parser.
-func ValidateHelperParamConflicts(params []HelperParam) error {
-	for _, p := range params {
-		if p.ShortFlag != "" {
-			if builtin, conflict := ReservedShortFlags[p.ShortFlag]; conflict {
-				return fmt.Errorf(
-					"helper param %q uses short flag %s which conflicts with built-in %s\n"+
-						"  Fix: change the short flag in the #PARAM: header to a different letter",
-					p.Key, p.ShortFlag, builtin)
-			}
+// ResolveParams decides each parameter's value from what was given, and returns every parameter's value.
+//   - A name the helper does not declare is refused, and so is a value outside values=.
+//   - An empty value is refused for a required parameter, and taken by an optional one.
+//   - A parameter not given takes default=, or empty when optional. A required one not given is returned in *ErrMissingParam, with every other refusal reported first.
+func ResolveParams(declared []helperscript.Param, given map[string]string) (map[string]string, error) {
+	var problems []string
+	for name := range given {
+		if !slices.ContainsFunc(declared, func(p helperscript.Param) bool { return p.Name == name }) {
+			problems = append(problems, fmt.Sprintf("%s is not a parameter of this helper", name))
 		}
 	}
-	return nil
+	out := make(map[string]string, len(declared))
+	var missing []helperscript.Param
+	for _, p := range declared {
+		v, ok := given[p.Name]
+		switch {
+		case !ok && p.Default != "":
+			out[p.Name] = p.Default
+		case !ok && p.Optional:
+			out[p.Name] = ""
+		case !ok:
+			missing = append(missing, p)
+		case v == "" && !p.Optional:
+			problems = append(problems, fmt.Sprintf("%s is required and cannot be empty", p.Name))
+		case v != "" && len(p.Values) > 0 && !slices.Contains(p.Values, v):
+			problems = append(problems, fmt.Sprintf("%s=%s is not one of %s", p.Name, v, strings.Join(p.Values, ", ")))
+		default:
+			out[p.Name] = v
+		}
+	}
+	if len(problems) > 0 {
+		slices.Sort(problems)
+		return nil, fmt.Errorf("%w: %s", ErrParam, strings.Join(problems, "; "))
+	}
+	if len(missing) > 0 {
+		return nil, &ErrMissingParam{Params: missing}
+	}
+	return out, nil
+}
+
+// givenParams is what a run records of its parameters: the values given, leaving out one equal to its default, so a changed default= reaches a rerun.
+func givenParams(declared []helperscript.Param, given map[string]string) map[string]string {
+	out := map[string]string{}
+	for _, p := range declared {
+		if v, ok := given[p.Name]; ok && (v != p.Default || p.Default == "") {
+			out[p.Name] = v
+		}
+	}
+	return out
+}
+
+// exportedParams keys each parameter's value by the variable the script reads it as.
+func exportedParams(declared []helperscript.Param, values map[string]string) map[string]string {
+	out := make(map[string]string, len(values))
+	for _, p := range declared {
+		if v, ok := values[p.Name]; ok {
+			out[p.Variable()] = v
+		}
+	}
+	return out
 }
 
 // RunFlagRoutes says, for every flag `helper run` accepts, where it takes effect.
@@ -101,7 +108,7 @@ func ValidateHelperParamConflicts(params []HelperParam) error {
 //   - RouteLauncher: only the launching command acts on it.
 //   - A new flag must be listed here, and TestEveryRunFlagHasARoute fails until it is.
 var RunFlagRoutes = map[string]string{
-	"overlay": RouteExec, "env-img": RouteExec, "cwd": RouteExec, "no-project": RouteExec, "gpu": RouteExec, "slot": RouteExec,
+	"overlay": RouteExec, "env-overlay": RouteExec, "cwd": RouteExec, "no-project": RouteExec, "gpu": RouteExec, "slot": RouteExec, "param": RouteExec,
 	"cpu": RouteJob, "mem": RouteJob, "time": RouteJob, "account": RouteJob, "partition": RouteJob, "exclude-nodes": RouteJob,
 	"new": RouteLauncher, "wait": RouteLauncher,
 }
@@ -137,9 +144,10 @@ func PrintRunFlags(w io.Writer, spec *scheduler.ResourceSpec) {
 	fmt.Fprintf(w, "  -m, --mem         Memory; a bare number is GiB%s\n", def(mem))
 	fmt.Fprintf(w, "  -t, --time        Walltime; a bare number is hours%s\n", def(timeStr))
 	fmt.Fprintln(w, "  -g, --gpu         GPU spec (e.g. a100:1)")
-	fmt.Fprintln(w, "  -e, --env-img     Writable overlay (.img)")
+	fmt.Fprintln(w, "  -e, --env-overlay Writable env overlay (.img), or - for none")
 	fmt.Fprintln(w, "  -o, --overlay     Additional read-only overlay (repeatable)")
 	fmt.Fprintln(w, "      --slot <s=o>  Bind a #SLOT: to an overlay, once per slot")
+	fmt.Fprintln(w, "      --param <n=v> Set a #PARAM:, once per parameter")
 	fmt.Fprintln(w, "  -w, --cwd <path>  Change working directory (e.g. -w .)")
 	fmt.Fprintln(w, "  -A, --account     Billing/allocation account")
 	fmt.Fprintln(w, "  -p, --partition   Partition/queue")
@@ -149,67 +157,45 @@ func PrintRunFlags(w io.Writer, spec *scheduler.ResourceSpec) {
 	fmt.Fprintln(w, "      --wait        Stay attached until the app is ready")
 }
 
-// PrintHelperUsage prints the combined --help text for a helper.
-// versions is the map from ParseHelperScriptMeta().ParamValues; pass nil if unavailable.
-func PrintHelperUsage(scriptName string, params []HelperParam, slots []slot.Decl, spec *scheduler.ResourceSpec, versions map[string][]string) {
-	fmt.Printf("Usage: condatainer helper run %s [flags]\n\n", scriptName)
+// PrintHelperUsage prints a helper's --help: the run flags, then its slots and its parameters.
+//   - width is the terminal's, or 0 when output is not a terminal. A list of choices is never cut.
+func PrintHelperUsage(w io.Writer, scriptName string, h helperscript.Header, spec *scheduler.ResourceSpec, width int) {
+	fmt.Fprintf(w, "Usage: condatainer helper run %s [flags]\n\n", scriptName)
 	if spec == nil {
 		spec = &scheduler.ResourceSpec{}
 	}
-	PrintRunFlags(os.Stdout, spec)
-	if len(params) > 0 {
-		fmt.Println("\nHelper Flags:")
-		for _, p := range params {
-			flags := ""
-			if p.ShortFlag != "" && p.LongFlag != "" {
-				flags = fmt.Sprintf("%s, %s", p.ShortFlag, p.LongFlag)
-			} else if p.LongFlag != "" {
-				flags = "    " + p.LongFlag // align --long under the --long part of "-x, --long"
-			} else if p.ShortFlag != "" {
-				flags = p.ShortFlag
-			}
-			defStr := ""
-			if p.Default != "" {
-				defStr = fmt.Sprintf(" (default: %s)", p.Default)
-			}
-			choicesStr := ""
-			if versions != nil {
-				if vlist := versions[p.Key]; len(vlist) > 0 {
-					choicesStr = "  " + utils.StyleDim(FormatChoicesInline(vlist))
-				}
-			}
-			if flags != "" {
-				fmt.Printf("  %-18s%s%s%s\n", flags, p.Description, defStr, choicesStr)
-			} else {
-				fmt.Printf("  %-18s%s%s%s  [prompt-only]\n", p.Key, p.Description, defStr, choicesStr)
-			}
-		}
-	}
-	printSlots(os.Stdout, slots)
-	fmt.Printf("\nSaved defaults: condatainer helper config %s [list | set KEY VALUE]\n", scriptName)
+	PrintRunFlags(w, spec)
+	printSlots(w, h.Slots, width)
+	printParams(w, h.Params, width)
+	printPackages(w, h)
+	fmt.Fprintf(w, "\nSaved defaults: condatainer helper config %s [list | set KEY VALUE]\n", scriptName)
 }
 
 // printSlots lists each slot with its default, its choices and what its overlay must provide.
-func printSlots(w io.Writer, slots []slot.Decl) {
+func printSlots(w io.Writer, slots []mount.Decl, width int) {
 	if len(slots) == 0 {
 		return
 	}
 	fmt.Fprintln(w, "\nSlots (--slot NAME=OVERLAY):")
 	for _, d := range slots {
+		fmt.Fprintln(w, strings.TrimRight(fmt.Sprintf("  %-12s %s", d.Name, d.Desc), " "))
 		switch {
 		case d.Default != "":
-			fmt.Fprintf(w, "  %-12s default: %s\n", d.Name, d.Default)
+			fmt.Fprintf(w, "  %-12s default: %s\n", "", d.Default)
 		case d.Optional:
-			fmt.Fprintf(w, "  %-12s optional\n", d.Name)
+			fmt.Fprintf(w, "  %-12s optional\n", "")
 		default:
-			fmt.Fprintf(w, "  %-12s required\n", d.Name)
+			fmt.Fprintf(w, "  %-12s required\n", "")
+		}
+		if d.Ranged() {
+			fmt.Fprintf(w, "  %-12s range: %s\n", "", d.Range())
 		}
 		if len(d.Choices) > 0 {
-			label := "choices"
-			if !d.Strict {
-				label = "suggested"
+			label := "choices: "
+			if d.Open {
+				label = "suggested: "
 			}
-			fmt.Fprintf(w, "  %-12s %s: %s\n", "", label, strings.Join(d.ChoiceLabels(), ", "))
+			fmt.Fprintf(w, "  %-12s %s%s\n", "", label, FormatChoices(d.ChoiceLabels(), width-15-len(label), 15+len(label)))
 		}
 		var needs []string
 		for _, v := range d.Env {
@@ -224,34 +210,107 @@ func printSlots(w io.Writer, slots []slot.Decl) {
 	}
 }
 
-// FormatChoicesInline formats a value list for single-line display.
-//   - Version lists (entries containing a dot) are grouped by minor version with the patch shown in dim parentheses: "3.13(.2), 3.12(.10), 3.11(.12)".
-//   - Option lists are joined with " | ": "github | microsoft".
-func FormatChoicesInline(vlist []string) string {
-	if len(vlist) == 0 {
-		return ""
+// printParams lists each parameter with its description, its default or whether it is required, and its values.
+func printParams(w io.Writer, params []helperscript.Param, width int) {
+	if len(params) == 0 {
+		return
 	}
-	// Detect version list: first entry must have at least one dot.
-	if !strings.Contains(vlist[0], ".") {
-		return strings.Join(vlist, " | ")
+	fmt.Fprintln(w, "\nParameters (--param NAME=VALUE):")
+	for _, p := range params {
+		fmt.Fprintf(w, "  %-12s %s\n", p.Name, p.Desc)
+		switch {
+		case p.Default != "":
+			fmt.Fprintf(w, "  %-12s default: %s\n", "", p.Default)
+		case p.Optional:
+			fmt.Fprintf(w, "  %-12s optional\n", "")
+		default:
+			fmt.Fprintf(w, "  %-12s required\n", "")
+		}
+		if len(p.Values) > 0 {
+			fmt.Fprintf(w, "  %-12s values: %s\n", "", FormatChoices(p.Values, width-23, 23))
+		}
+	}
+}
+
+// printPackages lists each #ENV_PACKAGE: with its range and whether a pin is recommended, or says that a writable overlay is needed when the helper lists none.
+func printPackages(w io.Writer, h helperscript.Header) {
+	if !h.EnvRequired {
+		return
+	}
+	if len(h.Packages) == 0 {
+		fmt.Fprintln(w, "\nNeeds a writable env overlay (--env-overlay PATH).")
+		return
+	}
+	fmt.Fprintln(w, "\nEnv overlay packages (--env-overlay PATH):")
+	for _, p := range h.Packages {
+		var notes []string
+		if r := packageRange(p); r != "" {
+			notes = append(notes, r)
+		}
+		if p.Pin {
+			notes = append(notes, "pin recommended")
+		}
+		fmt.Fprintln(w, strings.TrimRight(fmt.Sprintf("  %-12s %s", p.Spec, strings.Join(notes, "  ")), " "))
+	}
+}
+
+// FormatChoices joins a list of choices with ", ", in width columns.
+//   - A list that fits one line, or any list when width is 0 or less, is shown whole on one line.
+//   - A longer one is grouped by version: each name and minor version once, with its first patch in the list dimmed, as r/4.5(.1). An entry with no minor version is kept as written.
+//   - What still does not fit is wrapped after a comma, and each further line starts with indent spaces.
+//   - Nothing is cut, since nothing else would show the rest.
+func FormatChoices(choices []string, width, indent int) string {
+	whole := strings.Join(choices, ", ")
+	if width <= 0 || len(whole) <= width {
+		return whole
 	}
 	seen := map[string]bool{}
-	var parts []string
-	for _, v := range vlist {
-		segs := strings.SplitN(v, ".", 3)
-		if len(segs) < 2 {
+	var shown, styled []string // shown is what the terminal shows, to measure; styled is what is written
+	for _, c := range choices {
+		group, patch := splitPatch(c)
+		if seen[group] {
 			continue
 		}
-		minor := segs[0] + "." + segs[1]
-		if seen[minor] {
-			continue
+		seen[group] = true
+		if patch == "" {
+			shown, styled = append(shown, group), append(styled, group)
+		} else {
+			shown = append(shown, group+"("+patch+")")
+			styled = append(styled, group+utils.StyleDim("("+patch+")"))
 		}
-		seen[minor] = true
-		entry := minor
-		if len(segs) == 3 {
-			entry += "(." + segs[2] + ")"
-		}
-		parts = append(parts, entry)
 	}
-	return strings.Join(parts, ", ")
+	var sb strings.Builder
+	col := 0
+	for i := range shown {
+		n := len(shown[i])
+		if i < len(shown)-1 {
+			n++ // its comma
+		}
+		switch {
+		case col > 0 && col+1+n > width:
+			sb.WriteString("\n")
+			sb.WriteString(strings.Repeat(" ", indent))
+			col = 0
+		case col > 0:
+			sb.WriteString(" ")
+			col++
+		}
+		sb.WriteString(styled[i])
+		if i < len(shown)-1 {
+			sb.WriteString(",")
+		}
+		col += n
+	}
+	return sb.String()
+}
+
+// splitPatch splits a choice at the dot before its patch: "r/4.5.1" is "r/4.5" and ".1". One with fewer than three version parts is returned whole.
+func splitPatch(choice string) (group, patch string) {
+	slash := strings.LastIndex(choice, "/")
+	version := choice[slash+1:]
+	parts := strings.SplitN(version, ".", 3)
+	if len(parts) < 3 {
+		return choice, ""
+	}
+	return choice[:slash+1] + parts[0] + "." + parts[1], "." + parts[2]
 }

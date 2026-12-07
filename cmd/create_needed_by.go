@@ -13,10 +13,14 @@ import (
 	"github.com/condatainer/condatainer/internal/build"
 	"github.com/condatainer/condatainer/internal/conda"
 	"github.com/condatainer/condatainer/internal/config"
+	"github.com/condatainer/condatainer/internal/module"
+	"github.com/condatainer/condatainer/internal/notation"
+	"github.com/condatainer/condatainer/internal/project"
+	"github.com/condatainer/condatainer/internal/project/lock"
 	"github.com/condatainer/condatainer/internal/report"
+	"github.com/condatainer/condatainer/internal/runtime/runscript"
 	"github.com/condatainer/condatainer/internal/runtime/usage"
 	"github.com/condatainer/condatainer/internal/scheduler"
-	"github.com/condatainer/condatainer/internal/slot"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
@@ -114,7 +118,7 @@ func scriptsInDir(dir string) ([]string, error) {
 		if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
 			continue
 		}
-		if utils.CheckShebangFile(path) != nil {
+		if notation.CheckShebangFile(path) != nil {
 			continue
 		}
 		if err := requireNotBuildRecipe(path); err != nil {
@@ -146,46 +150,57 @@ func refuseProjectScripts(scripts []string) error {
 	return nil
 }
 
-// neededKey is how a request is told apart from another: an overlay file by its absolute path, a name by its normalized form.
-func neededKey(value string) (key, request string) {
-	if utils.IsPathDep(value) {
-		abs, err := filepath.Abs(value)
-		if err != nil {
-			return value, value
-		}
-		return abs, abs
+// neededKey is how a request of the script in scriptDir is told apart from another: an overlay file by the path it means, a name by its normalized form.
+func neededKey(value, scriptDir string) (key, request string) {
+	if module.IsPathDep(value) {
+		path := neededPath(value, scriptDir)
+		return path, path
 	}
-	name := utils.NormalizeModule(value)
+	if dep, err := module.ParseDep(value); err == nil {
+		return dep.String(), dep.String()
+	}
+	name := module.Normalize(value)
 	return name, name
+}
+
+// neededPath is the overlay file a script's value means: the one a run finds, beside the script and then in the current directory.
+//   - A file in neither is built, beside the first of the two that has its source. With no source it is the script folder's.
+func neededPath(value, scriptDir string) string {
+	path, found := project.FindFile(value, scriptDir, "")
+	if found || findSiblingSourceFile(path) != "" {
+		return path
+	}
+	if here, _ := project.FindFile(value, "", ""); findSiblingSourceFile(here) != "" {
+		return here
+	}
+	return path
 }
 
 // neededOverlays is every overlay the scripts declare, once, with where each stands.
 //   - A #DEP: is read by the rule a run mounts it by.
 //   - A #SLOT: lists its default and every choice. One no #DEP: names is read by the rule a run binds a slot by.
-//   - A relative overlay file is read against the current directory, as a run reads it.
+//   - A relative overlay file is looked for beside its script, then in the current directory, as a run looks.
 func neededOverlays(ctx context.Context, scripts []string) ([]scriptDep, error) {
 	var depValues, slotValues []string
 	seenDep, seenSlot := map[string]bool{}, map[string]bool{}
-	for _, script := range scripts {
-		deps, err := utils.ScriptDependencies(script)
+	headers := make([]runscript.Header, len(scripts))
+	for i, script := range scripts {
+		header, err := runscript.ReadMounts(displayPath(script))
 		if err != nil {
 			return nil, err
 		}
-		for _, value := range deps {
-			if key, request := neededKey(value); !seenDep[key] {
+		headers[i] = header
+		for _, value := range header.DepValues() {
+			if key, request := neededKey(value, filepath.Dir(script)); !seenDep[key] {
 				seenDep[key] = true
 				depValues = append(depValues, request)
 			}
 		}
 	}
-	for _, script := range scripts {
-		decls, err := slot.ParseScript(script)
-		if err != nil {
-			return nil, err
-		}
-		for _, decl := range decls {
-			for _, value := range decl.Listed() {
-				if key, request := neededKey(value); !seenDep[key] && !seenSlot[key] {
+	for i, header := range headers {
+		for _, decl := range header.Slots {
+			for _, value := range decl.Declarations() {
+				if key, request := neededKey(value, filepath.Dir(scripts[i])); !seenDep[key] && !seenSlot[key] {
 					seenSlot[key] = true
 					slotValues = append(slotValues, request)
 				}
@@ -195,7 +210,7 @@ func neededOverlays(ctx context.Context, scripts []string) ([]scriptDep, error) 
 
 	var wanted []scriptDep
 	if len(depValues) > 0 {
-		resolved, _, err := scriptDeps(ctx, depValues)
+		resolved, _, err := scriptDeps(ctx, depValues, "")
 		if err != nil {
 			return nil, err
 		}
@@ -213,7 +228,16 @@ func neededOverlays(ctx context.Context, scripts []string) ([]scriptDep, error) 
 
 // slotOverlayStates says where each overlay a slot lists stands, by the rule a run binds a slot by.
 func slotOverlayStates(ctx context.Context, requests []string) ([]scriptDep, error) {
-	mounts, _, err := resolveSlotMounts(ctx, requests, false)
+	parsed := make([]lock.Request, len(requests))
+	var outside *project.Standing
+	for i, value := range requests {
+		request, reason := outside.Declare(value, "", "")
+		if reason != "" {
+			return nil, fmt.Errorf("%s: %s", value, reason)
+		}
+		parsed[i] = request
+	}
+	mounts, err := resolveSlotMounts(ctx, parsed, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -221,11 +245,11 @@ func slotOverlayStates(ctx context.Context, requests []string) ([]scriptDep, err
 		return nil, fmt.Errorf("resolved %d of %d slot overlays", len(mounts), len(requests))
 	}
 	out := make([]scriptDep, len(requests))
-	for i, mount := range mounts {
+	for i, m := range mounts {
 		d := scriptDep{Request: requests[i], Path: requests[i]}
 		switch {
-		case !slotMountMissing(mount):
-			d.Path = mount.Path
+		case !slotMountMissing(m):
+			d.Path, d.Name = m.Path, m.Name
 		case d.IsFile():
 			d.State = depMissingFile
 		default:
@@ -299,24 +323,26 @@ func neededFileSource(overlay string) (source, reason string) {
 	if source = findSiblingSourceFile(overlay); source != "" {
 		return source, ""
 	}
-	reason = "no source file (.yml, .yaml, .def, .sh or .txt) beside it"
+	reason = "no source file (.yml, .yaml, .txt, .def or .sh) beside it"
 	if txt := strings.TrimSuffix(overlay, filepath.Ext(overlay)) + ".txt"; utils.FileExists(txt) {
 		reason += fmt.Sprintf("; %s has no @EXPLICIT line", filepath.Base(txt))
 	}
 	return "", reason
 }
 
-// findSiblingSourceFile is the first source file with the base name of an overlay, in the order .yml, .yaml, .def, .sh, .txt.
+// findSiblingSourceFile is the first source file with the base name of an overlay, in the order .yml, .yaml, .txt, .def, .sh.
 //   - A .txt counts only as an explicit Conda spec, since a plain list cannot be told from notes.
+//   - A .sh counts only as a build recipe, since a script that never expands $CNT_BUILD_PREFIX writes no payload.
 func findSiblingSourceFile(overlayPath string) string {
 	base := strings.TrimSuffix(overlayPath, filepath.Ext(overlayPath))
-	for _, ext := range []string{".yml", ".yaml", ".def", ".sh", ".txt"} {
+	for _, ext := range []string{".yml", ".yaml", ".txt", ".def", ".sh"} {
 		path := base + ext
 		if !utils.FileExists(path) {
 			continue
 		}
-		if ext == ".txt" {
-			if text, err := os.ReadFile(path); err != nil || !conda.IsExplicit(text) {
+		if ext == ".txt" || ext == ".sh" {
+			text, err := os.ReadFile(path)
+			if err != nil || (ext == ".txt" && !conda.IsExplicit(text)) || (ext == ".sh" && !lock.IsBuildRecipe(text)) {
 				continue
 			}
 		}
@@ -328,6 +354,16 @@ func findSiblingSourceFile(overlayPath string) string {
 // neededName expands a missing name to the module create builds, as `create <name>` does.
 //   - A template family names no module, so it is refused and a variant is asked for.
 func neededName(ctx context.Context, request string) (name, reason string) {
+	if dep, err := module.ParseDep(request); err == nil && (dep.Ranged() || dep.Type != "") {
+		cat, err := config.OpenCatalog(ctx)
+		if err != nil {
+			return "", err.Error()
+		}
+		if name, err = build.ReleaseFor(ctx, cat, projectDefaultDistro(), dep); err != nil {
+			return "", err.Error()
+		}
+		return name, ""
+	}
 	name, _, err := solveCreateName(ctx, request)
 	if err != nil {
 		return "", err.Error()
@@ -381,7 +417,7 @@ func neededFileStep(f neededFile) report.Step {
 // neededRefusalStep is the step of an overlay that cannot be installed.
 func neededRefusalStep(r neededRefusal) report.Step {
 	step := report.Step{Action: report.ActionUnavailable, Reason: r.Reason}
-	if utils.IsPathDep(r.Request) {
+	if module.IsPathDep(r.Request) {
 		step.Location = plannedLocation(r.Request, false)
 	} else {
 		step.Name = r.Request
@@ -404,29 +440,25 @@ func scriptNeedsOf(scripts []string) ([]scriptNeeds, error) {
 	for _, script := range scripts {
 		entry := scriptNeeds{Script: script}
 		seen := map[string]bool{}
-		deps, err := utils.ScriptDependencies(script)
+		header, err := runscript.ReadMounts(displayPath(script))
 		if err != nil {
 			return nil, err
 		}
-		for _, value := range deps {
-			if key, request := neededKey(value); !seen[key] {
+		for _, value := range header.DepValues() {
+			if key, request := neededKey(value, filepath.Dir(script)); !seen[key] {
 				seen[key] = true
 				entry.Needs = append(entry.Needs, scriptNeed{Request: request})
 			}
 		}
-		decls, err := slot.ParseScript(script)
-		if err != nil {
-			return nil, err
-		}
-		for _, decl := range decls {
-			for _, value := range decl.Listed() {
-				key, request := neededKey(value)
+		for _, decl := range header.Slots {
+			for _, value := range decl.Declarations() {
+				key, request := neededKey(value, filepath.Dir(script))
 				if seen[key] {
 					continue
 				}
 				seen[key] = true
 				note := "slot " + decl.Name
-				if value == decl.Default {
+				if listed, _, _ := strings.Cut(value, " type="); listed == decl.Default {
 					note += ", default"
 				}
 				entry.Needs = append(entry.Needs, scriptNeed{Request: request, Slot: note})
@@ -440,14 +472,16 @@ func scriptNeedsOf(scripts []string) ([]scriptNeeds, error) {
 // needLine is how one declared overlay stands: ✓ when it is installed, else ✗ and what is done about it.
 type needLine struct {
 	Installed bool
-	Detail    string
+	// Name is the overlay an installed request resolved to.
+	Name   string
+	Detail string
 }
 
 // lineOf says how a declared overlay stands in the plan.
 func (p neededPlan) lineOf(request string) needLine {
 	for _, d := range p.Installed {
 		if d.Request == request {
-			return needLine{Installed: true}
+			return needLine{Installed: true, Name: d.Name}
 		}
 	}
 	for _, f := range p.Files {
@@ -482,7 +516,7 @@ func writeNeeded(w io.Writer, needs []scriptNeeds, plan neededPlan) {
 		width := 0
 		for i, n := range sn.Needs {
 			shown[i] = n.Request
-			if utils.IsPathDep(n.Request) {
+			if module.IsPathDep(n.Request) {
 				shown[i] = planPath(n.Request)
 			}
 			width = max(width, len(shown[i]))
@@ -490,7 +524,11 @@ func writeNeeded(w io.Writer, needs []scriptNeeds, plan neededPlan) {
 		for i, n := range sn.Needs {
 			l := plan.lineOf(n.Request)
 			if l.Installed {
-				fmt.Fprintf(w, "  %s %s\n", utils.StyleSuccess("✓"), shown[i])
+				line := shown[i]
+				if l.Name != "" && l.Name != n.Request && !module.IsPathDep(n.Request) {
+					line += " → " + l.Name
+				}
+				fmt.Fprintf(w, "  %s %s\n", utils.StyleSuccess("✓"), line)
 				continue
 			}
 			line := fmt.Sprintf("  %s %s", utils.StyleError("✗"), shown[i])

@@ -17,9 +17,11 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/build"
+	"github.com/condatainer/condatainer/internal/build/recipe"
 	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/logging"
+	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/registry"
 	"github.com/condatainer/condatainer/internal/report"
 	"github.com/condatainer/condatainer/internal/utils"
@@ -83,7 +85,7 @@ An unreadable registry is an error: unreachable, or refusing the read.`,
 				return err
 			}
 			ctx := quietly(cmd.Context())
-			names, problems, err := selectRecipes(ctx, args, kinds)
+			names, problems, err := selectRecipes(ctx, args, kinds, archs)
 			if err != nil {
 				return err
 			}
@@ -176,14 +178,14 @@ func patternMatcher(pattern string) *regexp.Regexp {
 // selectRecipes names what to check: each exact name as given, then the recipes
 // of the selected source that a pattern matches, or all of them with no name.
 // Only recipes of the wanted types are listed, and a template is expanded into
-// its variants. A pattern that matches nothing is a problem.
-func selectRecipes(ctx context.Context, args []string, kinds []artifact.Type) ([]string, []report.Problem, error) {
+// its variants on each of archs. A pattern that matches nothing is a problem.
+func selectRecipes(ctx context.Context, args []string, kinds []artifact.Type, archs []string) ([]string, []report.Problem, error) {
 	var names []string
 	var patterns []string
 	for _, arg := range args {
 		if isPattern(arg) {
 			patterns = append(patterns, arg)
-		} else if name := utils.NormalizeModule(arg); !slices.Contains(names, name) {
+		} else if name := module.Normalize(arg); !slices.Contains(names, name) {
 			names = append(names, name)
 		}
 	}
@@ -195,25 +197,9 @@ func selectRecipes(ctx context.Context, args []string, kinds []artifact.Type) ([
 	if err != nil {
 		return nil, nil, err
 	}
-	var listed []string
-	for _, source := range cat {
-		entries, err := source.Entries(ctx)
-		if err != nil {
-			return nil, nil, fmt.Errorf("cannot read the recipes of source %q: %w", source.Name, err)
-		}
-		for _, key := range slices.Sorted(maps.Keys(entries)) {
-			e := entries[key]
-			if kinds != nil && !slices.Contains(kinds, e.Type) {
-				continue
-			}
-			if !e.IsTemplate {
-				listed = append(listed, key)
-				continue
-			}
-			for _, v := range catalog.NewTemplate(e.TargetTemplate).Enumerate(e.PH) {
-				listed = append(listed, v.Name)
-			}
-		}
+	listed, err := listRecipes(ctx, cat, kinds, archs)
+	if err != nil {
+		return nil, nil, err
 	}
 
 	var problems []report.Problem
@@ -221,7 +207,7 @@ func selectRecipes(ctx context.Context, args []string, kinds []artifact.Type) ([
 		return appendNew(names, listed), nil, nil
 	}
 	for _, pattern := range patterns {
-		match := patternMatcher(utils.NormalizeModule(pattern))
+		match := patternMatcher(module.Normalize(pattern))
 		before := len(names)
 		for _, name := range listed {
 			if match.MatchString(name) && !slices.Contains(names, name) {
@@ -233,6 +219,40 @@ func selectRecipes(ctx context.Context, args []string, kinds []artifact.Type) ([
 		}
 	}
 	return names, problems, nil
+}
+
+// listRecipes lists the recipes of cat of the wanted types, each template as the variants each of archs offers, in source order and once each.
+func listRecipes(ctx context.Context, cat catalog.Catalog, kinds []artifact.Type, archs []string) ([]string, error) {
+	var listed []string
+	seen := map[string]bool{}
+	list := func(name string) {
+		if !seen[name] {
+			seen[name] = true
+			listed = append(listed, name)
+		}
+	}
+	for _, source := range cat {
+		for _, arch := range archs {
+			entries, err := source.Entries(catalog.ForArch(ctx, arch))
+			if err != nil {
+				return nil, fmt.Errorf("cannot read the recipes of source %q: %w", source.Name, err)
+			}
+			for _, key := range slices.Sorted(maps.Keys(entries)) {
+				e := entries[key]
+				if kinds != nil && !slices.Contains(kinds, e.Type) {
+					continue
+				}
+				if !e.IsTemplate {
+					list(key)
+					continue
+				}
+				for _, v := range recipe.NewTemplate(e.TargetTemplate).Enumerate(e.PH) {
+					list(v.Name)
+				}
+			}
+		}
+	}
+	return listed, nil
 }
 
 // appendNew adds the names of more that list does not have yet.
@@ -307,7 +327,7 @@ func checkCopies(ctx context.Context, names, archs []string) ([]report.Copy, []r
 
 // checkName is checkCopies for one name.
 func checkName(ctx context.Context, raw string, archs []string, dir string) ([]report.Copy, []report.Problem, error) {
-	name := utils.NormalizeModule(raw)
+	name := module.Normalize(raw)
 	known, err := recipeKnown(ctx, name)
 	if err != nil {
 		return nil, nil, err
@@ -320,7 +340,7 @@ func checkName(ctx context.Context, raw string, archs []string, dir string) ([]r
 	found := false
 	for _, arch := range archs {
 		step, err := planCopy(build.TagOnly(build.PlanOnly(build.ForArch(ctx, arch))), name, dir)
-		if errors.Is(err, catalog.ErrUnsupportedArch) {
+		if errors.Is(err, recipe.ErrUnsupportedArch) {
 			continue
 		}
 		if registryStopped(err) {
@@ -353,13 +373,17 @@ func checkName(ctx context.Context, raw string, archs []string, dir string) ([]r
 }
 
 // recipeKnown reports whether the selected source has a recipe called name. A
-// template's own name is refused, since it names no one overlay.
+// template's own name is refused, since it names no one overlay. A name offered
+// only for another architecture is known, and its plan for each one decides.
 func recipeKnown(ctx context.Context, name string) (bool, error) {
 	cat, err := config.OpenCatalog(ctx)
 	if err != nil {
 		return false, err
 	}
 	m, found, err := cat.Lookup(ctx, name)
+	if errors.Is(err, recipe.ErrUnsupportedArch) {
+		return true, nil
+	}
 	if err != nil || !found {
 		return false, err
 	}

@@ -9,12 +9,15 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"github.com/condatainer/condatainer/internal/build/recipe"
+	"github.com/condatainer/condatainer/internal/registry/coord"
 )
 
 const (
 	recipesDir     = "recipes"
 	helpersDir     = "helpers"
-	indexDir       = "index"
+	recipeIndex    = "index/recipes.json.gz"
 	descriptorFile = "source.json"
 )
 
@@ -104,21 +107,36 @@ type Source struct {
 
 	mu     sync.Mutex
 	loaded bool
-	cached map[string]*Entry
+	cached map[string]*recipe.Entry
+	views  map[string]map[string]*recipe.Entry // cached as each architecture sees it
 }
 
-// Entries reads what this source offers, once. A walk or an index fetch is
-// repeated for every lookup otherwise, and a collection does not change under a
-// running command.
-func (s *Source) Entries(ctx context.Context) (map[string]*Entry, error) {
+// Entries reads what this source offers, once, as the architecture of ctx sees it.
+//   - A walk or an index fetch is repeated for every lookup otherwise, and a collection does not change under a running command.
+//   - A template with #PH: lists per architecture offers the lists of ArchOf(ctx). The others are shared by every architecture.
+func (s *Source) Entries(ctx context.Context) (map[string]*recipe.Entry, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.loaded {
+	if !s.loaded {
+		s.loaded = true
+		s.cached, s.Skipped, s.Err = s.b.entries(ctx)
+	}
+	if s.Err != nil {
 		return s.cached, s.Err
 	}
-	s.loaded = true
-	s.cached, s.Skipped, s.Err = s.b.entries(ctx)
-	return s.cached, s.Err
+	arch := ArchOf(ctx)
+	if view, ok := s.views[arch]; ok {
+		return view, nil
+	}
+	view := make(map[string]*recipe.Entry, len(s.cached))
+	for name, e := range s.cached {
+		view[name] = e.ForArch(arch)
+	}
+	if s.views == nil {
+		s.views = map[string]map[string]*recipe.Entry{}
+	}
+	s.views[arch] = view
+	return view, nil
 }
 
 // Catalog is the configured sources in order. Earlier entries shadow later
@@ -128,7 +146,7 @@ type Catalog []*Source
 // backend is how a source is read. Open picks one from the shape of Base and
 // nothing switches on it afterwards.
 type backend interface {
-	entries(ctx context.Context) (map[string]*Entry, []SkippedRecipe, error)
+	entries(ctx context.Context) (map[string]*recipe.Entry, []SkippedRecipe, error)
 	read(ctx context.Context, path string) ([]byte, error)
 	readFresh(ctx context.Context, path string) ([]byte, error)
 }
@@ -223,7 +241,7 @@ func parseDescriptor(data []byte) (Descriptor, error) {
 	if err := json.Unmarshal(data, &desc); err != nil {
 		return Descriptor{}, fmt.Errorf("catalog: decode source descriptor: %w", err)
 	}
-	if err := ValidSourceURL(desc.Source); err != nil {
+	if err := coord.ValidSourceURL(desc.Source); err != nil {
 		return Descriptor{}, fmt.Errorf("catalog: source descriptor: %w", err)
 	}
 	if err := desc.OCI.normalize(); err != nil {
@@ -232,30 +250,12 @@ func parseDescriptor(data []byte) (Descriptor, error) {
 	return desc, nil
 }
 
-// ValidSourceURL reports whether raw is usable as org.opencontainers.image.source.
-//   - Empty is valid and omits the annotation.
-//   - It checks shape only: whether the repository exists cannot be answered offline.
-//   - The scheme matters, because a registry links a package to a repository by exact URL match and anything else links nothing.
-func ValidSourceURL(raw string) error {
-	source := strings.TrimSpace(raw)
-	if source == "" {
-		return nil
-	}
-	if strings.ContainsAny(source, " \t\r\n") {
-		return fmt.Errorf("source %q contains whitespace", source)
-	}
-	if !strings.HasPrefix(source, "https://") && !strings.HasPrefix(source, "http://") {
-		return fmt.Errorf("source %q is not an http(s) URL", source)
-	}
-	return nil
-}
-
 func (o *OCI) normalize() error {
 	o.Audience = strings.ToLower(strings.TrimSpace(o.Audience))
 	if o.Audience == "" {
-		o.Audience = "public"
+		o.Audience = coord.Public
 	}
-	if o.Audience != "public" && o.Audience != "restricted" {
+	if o.Audience != coord.Public && o.Audience != coord.Restricted {
 		return fmt.Errorf("catalog: OCI audience must be public or restricted, got %q", o.Audience)
 	}
 	if strings.TrimSpace(o.Registry) == "" {
@@ -263,35 +263,17 @@ func (o *OCI) normalize() error {
 		return nil
 	}
 	var err error
-	if o.Registry, err = NormalizeRepository(o.Registry); err != nil {
+	if o.Registry, err = coord.NormalizeRepository(o.Registry); err != nil {
 		return fmt.Errorf("catalog: OCI registry: %w", err)
 	}
 	return nil
 }
 
-// NormalizeRepository tidies an OCI repository coordinate such as ghcr.io/lab/cnt.
-//   - A scheme and trailing slashes are dropped.
-//   - It needs a host and a path. Docker Hub takes exactly user/repo.
-func NormalizeRepository(coordinate string) (string, error) {
-	coordinate = strings.TrimSpace(coordinate)
-	coordinate = strings.TrimPrefix(coordinate, "oci://")
-	coordinate = strings.TrimRight(coordinate, "/")
-	host, path, found := strings.Cut(coordinate, "/")
-	if coordinate == "" || strings.Contains(coordinate, "://") ||
-		strings.ContainsAny(coordinate, " \t\r\n") || !found || host == "" || path == "" {
-		return "", fmt.Errorf("%q must be a registry/repository coordinate, such as ghcr.io/lab/cnt", coordinate)
-	}
-	if strings.EqualFold(host, "docker.io") && strings.Count(path, "/") != 1 {
-		return "", fmt.Errorf("%q must be docker.io/<user>/<repo>: Docker Hub repositories have two parts", coordinate)
-	}
-	return coordinate, nil
-}
-
 // Entries returns every entry the catalog offers, merged by name with the first source winning.
 //   - An unreachable source contributes nothing and is skipped, as in Lookup, even when that leaves the result empty: that is a catalog that offers nothing, not a failure.
 //   - Why a source came back empty is on the source (Err, Stale), so a caller reports it once.
-func (c Catalog) Entries(ctx context.Context) map[string]*Entry {
-	out := map[string]*Entry{}
+func (c Catalog) Entries(ctx context.Context) map[string]*recipe.Entry {
+	out := map[string]*recipe.Entry{}
 	reserved := map[string]bool{}
 	for _, s := range c {
 		found, err := s.Entries(ctx)

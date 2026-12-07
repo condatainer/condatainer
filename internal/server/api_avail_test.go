@@ -12,6 +12,7 @@ import (
 	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/settings/settingstest"
+	"github.com/condatainer/condatainer/internal/testenv"
 )
 
 // setTestSource points the catalog at a single filesystem collection.
@@ -34,7 +35,7 @@ func writeScript(t *testing.T, dir, relPath, content string) {
 	if err := os.MkdirAll(filepath.Dir(p), 0o775); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(p, []byte(content), 0o775); err != nil {
+	if err := os.WriteFile(p, []byte(testenv.Recipe(relPath, content)), 0o775); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -45,7 +46,7 @@ func TestHandleAvail(t *testing.T) {
 	scriptsDir := t.TempDir()
 	writeScript(t, scriptsDir, "foo/1.0", "#!/usr/bin/bash\n#DESC:Test tool\necho hi\n")
 	writeScript(t, scriptsDir, "bar/gen",
-		"#!/usr/bin/bash\n#PH:ver:2.0,1.0\n#TARGET:bar/{ver}\necho hi\n")
+		"#!/usr/bin/bash\n#PH: ver values=2.0,1.0 default=1.0\n#TARGET:bar/{ver}\necho hi\n")
 	writeScript(t, scriptsDir, "ubuntu24/build-essential",
 		"#!/usr/bin/bash\necho hi\n")
 	setTestSource(t, scriptsDir)
@@ -69,6 +70,7 @@ func TestHandleAvail(t *testing.T) {
 		Description string              `json:"description"`
 		IsTemplate  bool                `json:"is_template"`
 		PH          map[string][]string `json:"ph"`
+		PHDefault   map[string]string   `json:"ph_default"`
 		PHNames     []string            `json:"ph_names"`
 		Installed   bool                `json:"installed"`
 	}
@@ -92,8 +94,8 @@ func TestHandleAvail(t *testing.T) {
 	if !ok {
 		t.Fatalf("template bar/gen missing from %v", byName)
 	}
-	if !tmpl.IsTemplate || len(tmpl.PHNames) != 1 || tmpl.PHNames[0] != "ver" || len(tmpl.PH["ver"]) != 2 {
-		t.Errorf("template entry = %+v, want is_template with ph ver:[2.0 1.0]", tmpl)
+	if !tmpl.IsTemplate || len(tmpl.PHNames) != 1 || tmpl.PHNames[0] != "ver" || len(tmpl.PH["ver"]) != 2 || tmpl.PHDefault["ver"] != "1.0" {
+		t.Errorf("template entry = %+v, want is_template with ph ver:[2.0 1.0] and default 1.0", tmpl)
 	}
 	// Expanded variants must be suppressed (collapsed view).
 	for _, v := range []string{"bar/2.0", "bar/1.0"} {
@@ -115,7 +117,7 @@ func TestHandleAvail(t *testing.T) {
 func TestHandleAvailInspect(t *testing.T) {
 	scriptsDir := t.TempDir()
 	writeScript(t, scriptsDir, "baz/1.0",
-		"#!/usr/bin/bash\n#SOURCE:pkg ask:Enter download URL\necho hi\n")
+		"#!/usr/bin/bash\n#SOURCE: pkg arch=amd64,arm64 prompt='Enter download URL'\necho hi\n")
 	setTestSource(t, scriptsDir)
 	setTestImagesDir(t, t.TempDir())
 

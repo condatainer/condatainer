@@ -2,11 +2,14 @@ package cmd
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/config"
+	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/project/lock"
+	"github.com/condatainer/condatainer/internal/runtime/container"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
@@ -35,6 +38,50 @@ func projectOverlays(ctx context.Context, overlays []string) ([]string, error) {
 	return resolveOverlayValues(ctx, overlays, standing)
 }
 
+// holdPairedSnapshot holds the env.sqf under a writable .img that a run mounts to the standing project's lock.
+//   - A changed or missing pinned one is refused. list prints what is mounted.
+func holdPairedSnapshot(ctx context.Context, overlays []string, list bool) error {
+	resolution, err := pairedSnapshot(ctx, overlays)
+	if err != nil || resolution == nil {
+		return err
+	}
+	if err := resolution.Refusal(); err != nil {
+		return err
+	}
+	if list {
+		printMounts(resolution.Mounts, true)
+	}
+	return nil
+}
+
+// pairedSnapshot resolves, through the standing project, the env.sqf under a writable .img of overlays.
+//   - overlays are the resolved paths of a run. An env.sqf listed among them was resolved as a file of its own.
+//   - It returns nil outside a project, with no .img, and when the project has nothing to answer for.
+func pairedSnapshot(ctx context.Context, overlays []string) (*project.Resolution, error) {
+	standing, err := standingProjectHere()
+	if err != nil || standing == nil {
+		return nil, err
+	}
+	img := writableImage(overlays)
+	if img == "" || slices.ContainsFunc(overlays, func(o string) bool {
+		path, _ := splitOverlayMode(o)
+		return container.PairsWith(img, path)
+	}) {
+		return nil, nil
+	}
+	return standing.ResolveSnapshot(ctx, img)
+}
+
+// writableImage is the writable .img among overlays, without its mount mode, or "".
+func writableImage(overlays []string) string {
+	for _, overlay := range overlays {
+		if path, _ := splitOverlayMode(overlay); utils.IsImg(path) {
+			return path
+		}
+	}
+	return ""
+}
+
 // projectDefaultDistro reports the distro every bare-name alias expands
 // against: the standing project's selected root if there is one, else the
 // configured default_distro. Every site that expands "<name>" to
@@ -61,7 +108,7 @@ func completionProject() (distro string, pinned []string) {
 		if key == lock.BaseKey || strings.HasPrefix(key, lock.PathPrefix) {
 			continue
 		}
-		if dep, err := utils.ParseDep(key); err == nil && dep.Op == "" && dep.Version != "" {
+		if dep, err := module.ParseDep(key); err == nil && !dep.Ranged() && dep.Version != "" {
 			pinned = append(pinned, key)
 		}
 	}

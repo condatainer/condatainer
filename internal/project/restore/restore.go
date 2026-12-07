@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
@@ -21,6 +22,7 @@ import (
 	"github.com/condatainer/condatainer/internal/project/lock"
 	"github.com/condatainer/condatainer/internal/registry"
 	"github.com/condatainer/condatainer/internal/runtime/usage"
+	"github.com/condatainer/condatainer/internal/scheduler"
 	"github.com/condatainer/condatainer/internal/store"
 	"github.com/condatainer/condatainer/internal/utils"
 )
@@ -113,8 +115,8 @@ type Report struct {
 	// Submitted are the rebuilds the scheduler will run. They are not results:
 	// nothing is available until those jobs finish.
 	Submitted []Submitted
-	// Problems are planning failures, which stop a restore before it acquires
-	// anything.
+	// Problems are planning failures: of the plan, which stop a restore before it acquires
+	// anything, or of a step it skipped.
 	Problems []string
 	// Plan is the plan the run followed.
 	Plan *Plan
@@ -130,11 +132,42 @@ func (r *Report) Complete() bool {
 // Run makes every locked pin available, dependency-first.
 //   - Atomicity is per artifact, not across the project.
 //   - A later failure leaves earlier results in place; they are exact results someone can use, not a partial transaction to roll back, and re-running adopts them.
+//   - A step the plan skips does not stop the others, and the restore is incomplete.
 func Run(ctx context.Context, root string, l *lock.Lock, opts Options) (*Report, error) {
 	plan := Compute(root, l, opts)
-	report := &Report{Root: plan.Root, Match: plan.Match, Problems: plan.Problems, Plan: plan}
-	if !plan.Complete() {
+	if plan.Runnable() && slices.ContainsFunc(plan.Steps, func(s Step) bool { return s.Action == ActionBuild && s.RequiresInput }) {
+		asked, with, err := ask(ctx, root, l, opts)
+		if err != nil {
+			return &Report{Root: plan.Root, Match: plan.Match, Plan: plan}, err
+		}
+		plan, opts = asked, with
+	}
+	report := &Report{Root: plan.Root, Match: plan.Match, Problems: plan.AllProblems(), Plan: plan}
+	if !plan.Runnable() {
 		return report, fmt.Errorf("%w: %d planning problem(s)", ErrIncomplete, len(plan.Problems))
+	}
+	// Said before any work starts, which may run for a long time.
+	switch {
+	case opts.shown:
+		// The plan on screen was drawn before the replies, so only what they changed is left to say.
+		for _, step := range plan.Steps {
+			if opts.unanswered[step.Artifact] != "" {
+				for _, problem := range step.Problems {
+					logging.FromContext(ctx).Warn("Skipping " + step.Label() + ": " + problem)
+				}
+			}
+		}
+	case opts.Show != nil:
+		if plan.Runnable() {
+			show(ctx, root, l, plan, opts)
+		}
+	case plan.Work() > 0:
+		for _, problem := range report.Problems {
+			logging.FromContext(ctx).Warn("Skipping: " + problem)
+		}
+	}
+	if opts.SubmitJobs && scheduler.IsInsideJob() {
+		logging.FromContext(ctx).Info("Already inside a scheduler job, restoring locally", "kind", "note")
 	}
 
 	verified, problems := lock.Verify(root, l)
@@ -166,12 +199,18 @@ func Run(ctx context.Context, root string, l *lock.Lock, opts Options) (*Report,
 	// Which artifacts cannot be attempted, mapped to the artifact that failed
 	// beneath them. Blockage propagates, so a chain reports one cause.
 	stopped := map[string]string{}
+	var skipped int
 
 	for _, step := range plan.Steps {
 		if err := ctx.Err(); err != nil {
 			return report, err
 		}
 		key := stepKey(step)
+		if len(step.Problems) > 0 {
+			skipped++
+			stopped[step.Artifact] = step.Artifact
+			continue
+		}
 		// Produced inside a submitted job instead of here, together with the
 		// dependent that needs it.
 		if queue.deferred[key] {
@@ -221,23 +260,23 @@ func Run(ctx context.Context, root string, l *lock.Lock, opts Options) (*Report,
 		}
 	}
 	switch {
-	case len(report.Failures) > 0 || len(report.Blocked) > 0:
-		return report, fmt.Errorf("%w: %d overlay(s) unavailable, %d blocked",
-			ErrIncomplete, len(report.Failures), len(report.Blocked))
+	case skipped > 0 || len(report.Failures) > 0 || len(report.Blocked) > 0:
+		return report, fmt.Errorf("%w: %d overlay(s) skipped, %d failed, %d blocked",
+			ErrIncomplete, skipped, len(report.Failures), len(report.Blocked))
 	case len(report.Submitted) > 0:
 		return report, fmt.Errorf("%w: %d job(s)", ErrJobsSubmitted, len(report.Submitted))
 	}
 	return report, nil
 }
 
-// blockedBy names the artifact that failed beneath this step, or "".
-//   - Only a build propagates blockage.
+// blockedBy names the artifact that failed or was skipped beneath this step, or "".
+//   - Only a build propagates blockage, over what it depends on and the root it runs over.
 //   - An adopted or fetched artifact opens none of its dependencies, so one that could not be produced does not stop it — and pruning has usually dropped that dependency already.
 func blockedBy(step Step, stopped map[string]string) string {
 	if step.Action != ActionBuild {
 		return ""
 	}
-	for _, dependency := range step.DependsOn {
+	for _, dependency := range step.needs() {
 		if cause, ok := stopped[dependency]; ok {
 			return cause
 		}

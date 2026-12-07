@@ -74,10 +74,10 @@ func TestScriptDepsFollowsTheRuleARunMounts(t *testing.T) {
 		{"tool", depInstalled, filepath.Join(dir, "tool--1.0.sqf")}, // the solver completes a bare name
 		{"mytool", depInstalled, filepath.Join(dir, "mytool.sqf")},  // the installed map answers a name with no version
 		{"absent/1.0", depMissingName, "absent/1.0"},
-		{"here.sqf", depInstalled, "here.sqf"},
+		{"here.sqf", depInstalled, mustAbs(t, "here.sqf")},
 		{"gone.sqf", depMissingFile, "gone.sqf"},
 	} {
-		got, _, err := scriptDeps(context.Background(), []string{tc.dep})
+		got, _, err := scriptDeps(context.Background(), []string{tc.dep}, "")
 		if err != nil {
 			t.Fatalf("%s: %v", tc.dep, err)
 		}
@@ -86,7 +86,7 @@ func TestScriptDepsFollowsTheRuleARunMounts(t *testing.T) {
 		}
 	}
 
-	if _, _, err := scriptDeps(context.Background(), []string{"tool>=1.0"}); err == nil {
+	if _, _, err := scriptDeps(context.Background(), []string{"tool>=1.0"}, ""); err == nil {
 		t.Error("a version constraint was accepted")
 	}
 }

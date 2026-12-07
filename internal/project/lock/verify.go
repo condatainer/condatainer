@@ -11,9 +11,11 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/artifact/capsule"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
-	"github.com/condatainer/condatainer/internal/catalog"
+	"github.com/condatainer/condatainer/internal/build/recipe"
+	"github.com/condatainer/condatainer/internal/module"
 )
 
 // MaxSourceBytes bounds any file read out of a lock. A vendored source is a
@@ -30,9 +32,9 @@ type Entry struct {
 	// taken on trust from the manifest.
 	Identity meta.KeyRef
 	Equiv    meta.KeyRef
-	// Archs are the #ARCH: values of the vendored recipe, empty for an entry with
-	// no recipe or one that declares none.
-	Archs []catalog.Arch
+	// Archs are the architectures the vendored recipe's #SOURCE: lines build for,
+	// empty for an entry with no recipe or one with no source.
+	Archs []recipe.Arch
 }
 
 // Verified is a checkout's artifact closure, keyed by relative artifact path.
@@ -43,6 +45,20 @@ type Verified struct {
 	// Reachable is every entry the roots reach through dependency edges. An
 	// entry outside it is unreferenced and may be pruned.
 	Reachable map[string]bool
+}
+
+// admits reports whether a pin answers a line of type want: the manifest vendored for it records that type. An empty want takes any.
+//   - A pin whose records are not here is admitted, so that what is wrong with it is what gets reported. A nil v admits every pin.
+func (v *Verified) admits(pin PinEntry, want artifact.Type) bool {
+	if v == nil || want == "" {
+		return true
+	}
+	for _, path := range pin.Paths() {
+		if entry, ok := v.Entries[path]; ok {
+			return entry.Manifest.Type == want
+		}
+	}
+	return true
 }
 
 // reasonUnreachable is the problem for a vendored entry no pin leads to. Publish
@@ -243,8 +259,8 @@ func (v *Verified) Select(l *Lock, arch string) Selection {
 	return selection
 }
 
-// recipeArchs reports the #ARCH: list of a pin's vendored recipe, and whether it has one.
-func (v *Verified) recipeArchs(pin PinEntry) ([]catalog.Arch, bool) {
+// recipeArchs reports the architectures of a pin's vendored recipe, and whether it has any.
+func (v *Verified) recipeArchs(pin PinEntry) ([]recipe.Arch, bool) {
 	for _, artifact := range pin.Paths() {
 		if entry, ok := v.Entries[artifact]; ok && len(entry.Archs) > 0 {
 			return entry.Archs, true
@@ -256,10 +272,10 @@ func (v *Verified) recipeArchs(pin PinEntry) ([]catalog.Arch, bool) {
 // excludes reports that the pin's recipe lists architectures and not arch.
 func (v *Verified) excludes(pin PinEntry, arch string) bool {
 	allowed, listed := v.recipeArchs(pin)
-	return listed && !slices.Contains(allowed, catalog.Arch(arch))
+	return listed && !slices.Contains(allowed, recipe.Arch(arch))
 }
 
-func joinArchs(archs []catalog.Arch) string {
+func joinArchs(archs []recipe.Arch) string {
 	out := make([]string, len(archs))
 	for i, arch := range archs {
 		out[i] = string(arch)
@@ -344,17 +360,17 @@ func readEntry(lockDir, relative string) (*Entry, []Problem) {
 		Archs: recipeArchs(record.Sources)}, nil
 }
 
-// recipeArchs reads #ARCH: out of the vendored recipe, if the entry has one.
-func recipeArchs(sources map[string][]byte) []catalog.Arch {
+// recipeArchs returns the architectures the vendored recipe builds for, if the entry has a recipe.
+func recipeArchs(sources map[string][]byte) []recipe.Arch {
 	text, ok := sources[meta.RecipeFileName]
 	if !ok {
 		return nil
 	}
-	recipe, err := catalog.ParseRecipe(meta.RecipeFileName, bytes.NewReader(text))
+	rec, err := recipe.Parse(meta.RecipeFileName, bytes.NewReader(text))
 	if err != nil {
 		return nil
 	}
-	return recipe.Arch
+	return rec.Arch
 }
 
 // Sources reads one verified entry's vendored build inputs, keyed as
@@ -426,8 +442,11 @@ func satisfies(request, name string) string {
 	if err != nil {
 		return fmt.Sprintf("pin key is not a usable dependency: %v", err)
 	}
-	if reason := ConstraintReason(dep, request); reason != "" {
+	if reason := rangedPinKey(dep, request); reason != "" {
 		return reason
+	}
+	if dep.Type != "" {
+		return fmt.Sprintf("pin key %s carries type=, and a pin records none", request)
 	}
 	if dep.NameVersion() != name {
 		return fmt.Sprintf("request names %s but the overlay is %s", dep.NameVersion(), name)
@@ -457,4 +476,13 @@ func short(sha string) string {
 		return sha[:capsule.IdentityChars]
 	}
 	return sha
+}
+
+// rangedPinKey reports why a pin key carries a range, or "".
+//   - A pin names one release, so its key is that release's name. A declaration with a range is answered by a pin of a release in range.
+func rangedPinKey(dep module.Dep, key string) string {
+	if !dep.Ranged() {
+		return ""
+	}
+	return fmt.Sprintf("pin key %s carries a range, and a pin names one release", key)
 }

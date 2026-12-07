@@ -72,7 +72,7 @@ func Pack(ctx context.Context, opts PackOptions, entries []Entry, tr Translation
 	// the scratch a build uses rather than beside the artifact, which would
 	// scatter working directories into an images directory and, on NFS, leave
 	// .nfs* placeholders behind.
-	scratch := utils.GetTmpDir()
+	scratch := config.GetTmpDir()
 	if err := os.MkdirAll(scratch, 0o755); err != nil {
 		return meta.BuildTools{}, fmt.Errorf("stage translation: %w", err)
 	}
@@ -110,7 +110,7 @@ func Pack(ctx context.Context, opts PackOptions, entries []Entry, tr Translation
 
 	packSources := make([]string, 0, len(sources)+1)
 	for _, s := range sources {
-		packSources = append(packSources, path.Join(upper, s))
+		packSources = append(packSources, utils.ShellWord(path.Join(upper, s)))
 	}
 
 	script := packScript(packSources, target, args, opts, mksquashfsBin)
@@ -161,7 +161,7 @@ func AppendMeta(ctx context.Context, opts PackOptions) error {
 	// archive root after its source's basename, and the staged directory is
 	// already called .cnt on disk, so no remapping is needed.
 	args := []string{
-		metaDir, target,
+		utils.ShellWord(metaDir), utils.ShellWord(target),
 		"-keep-as-directory", "-all-root", "-no-xattrs", "-quiet", "-no-progress", "-no-recovery",
 		"-processors", fmt.Sprint(processors(opts.Processors)),
 	}
@@ -173,7 +173,7 @@ func AppendMeta(ctx context.Context, opts PackOptions) error {
 	}
 
 	cmd := exec.CommandContext(ctx, "/bin/bash", "-c",
-		fmt.Sprintf("trap 'exit 130' INT TERM\n%s %s\n", mksquashfsBin, strings.Join(args, " ")))
+		fmt.Sprintf("trap 'exit 130' INT TERM\n%s %s\n", utils.ShellWord(mksquashfsBin), strings.Join(args, " ")))
 	// Silent unless it fails.
 	var output bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &output, &output
@@ -274,9 +274,10 @@ func processors(n int) int {
 // build/squashfs.go gives; nothing here needs them, since an opaque directory's
 // xattr is re-expressed as whiteouts precisely because it could not be carried.
 // -quiet keeps the progress bar, which quiet mode hides with -no-progress.
+//   - Each of sources is already a shell word, since one may be an array the script fills. Every other path is quoted here.
 func packScript(sources []string, target string, translation []string, opts PackOptions, mksquashfsBin string) string {
 	args := []string{
-		strings.Join(sources, " "), target,
+		strings.Join(sources, " "), utils.ShellWord(target),
 		"-noappend", "-keep-as-directory", "-all-root", "-no-xattrs", "-quiet",
 	}
 	if utils.QuietMode {
@@ -286,7 +287,9 @@ func packScript(sources []string, target string, translation []string, opts Pack
 	if opts.BlockSize != "" {
 		args = append(args, "-b", opts.BlockSize)
 	}
-	args = append(args, translation...)
+	for _, word := range translation {
+		args = append(args, utils.ShellWord(word))
+	}
 	if opts.CompressArgs != "" {
 		args = append(args, opts.CompressArgs)
 	}
@@ -302,5 +305,5 @@ if grep -q 'creating empty file' "$errs"; then
 	exit 1
 fi
 exit $rc
-`, mksquashfsBin, strings.Join(args, " "))
+`, utils.ShellWord(mksquashfsBin), strings.Join(args, " "))
 }

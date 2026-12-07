@@ -1,0 +1,445 @@
+{
+ "scan": [
+  {
+   "name": "a leading annotation",
+   "text": "#DESC: hello\n",
+   "annotations": [
+    {
+     "key": "#DESC",
+     "value": "hello",
+     "note": "",
+     "line": 1
+    }
+   ],
+   "broken_line": 0
+  },
+  {
+   "name": "one below the first command",
+   "text": "echo hi\n#DEP: star/2.7\n",
+   "annotations": [],
+   "broken_line": 0
+  },
+  {
+   "name": "after a shebang, blanks and comments",
+   "text": "#!/bin/bash\n\n# note\n#DEP: star/2.7\n",
+   "annotations": [
+    {
+     "key": "#DEP",
+     "value": "star/2.7",
+     "note": "",
+     "line": 4
+    }
+   ],
+   "broken_line": 0
+  },
+  {
+   "name": "indented",
+   "text": "  \t#DEP: star/2.7\n",
+   "annotations": [
+    {
+     "key": "#DEP",
+     "value": "star/2.7",
+     "note": "",
+     "line": 1
+    }
+   ],
+   "broken_line": 0
+  },
+  {
+   "name": "lower-case prose is not an annotation",
+   "text": "# note: rerun weekly\n",
+   "annotations": [],
+   "broken_line": 0
+  },
+  {
+   "name": "a directive is not an annotation",
+   "text": "#SBATCH --time=01:00:00\n",
+   "annotations": [],
+   "broken_line": 0
+  },
+  {
+   "name": "CRLF",
+   "text": "#DESC: hello\r\n",
+   "annotations": [
+    {
+     "key": "#DESC",
+     "value": "hello",
+     "note": "",
+     "line": 1
+    }
+   ],
+   "broken_line": 0
+  },
+  {
+   "name": "a single # is part of the value",
+   "text": "#SOURCE: crx url=https://example.org/a#v2\n",
+   "annotations": [
+    {
+     "key": "#SOURCE",
+     "value": "crx url=https://example.org/a#v2",
+     "note": "",
+     "line": 1
+    }
+   ],
+   "broken_line": 0
+  },
+  {
+   "name": "## starts a note",
+   "text": "#DEP: star/2.7  ## the aligner\n",
+   "annotations": [
+    {
+     "key": "#DEP",
+     "value": "star/2.7",
+     "note": "the aligner",
+     "line": 1
+    }
+   ],
+   "broken_line": 0
+  },
+  {
+   "name": "## inside a quoted span is text",
+   "text": "#PARAM: x desc='a ## b' ## note\n",
+   "annotations": [
+    {
+     "key": "#PARAM",
+     "value": "x desc='a ## b'",
+     "note": "note",
+     "line": 1
+    }
+   ],
+   "broken_line": 0
+  },
+  {
+   "name": "a quote not after = opens no span",
+   "text": "#DESC: Anthropic's agent ## note\n",
+   "annotations": [
+    {
+     "key": "#DESC",
+     "value": "Anthropic's agent",
+     "note": "note",
+     "line": 1
+    }
+   ],
+   "broken_line": 0
+  },
+  {
+   "name": "a span that never closes runs to the end",
+   "text": "#PARAM: x desc='a ## b\n",
+   "annotations": [
+    {
+     "key": "#PARAM",
+     "value": "x desc='a ## b",
+     "note": "",
+     "line": 1
+    }
+   ],
+   "broken_line": 0
+  },
+  {
+   "name": "a continued line",
+   "text": "#PH: version \\\n#   values=4.1,\\\n#   4.0\necho\n",
+   "annotations": [
+    {
+     "key": "#PH",
+     "value": "version values=4.1,4.0",
+     "note": "",
+     "line": 1
+    }
+   ],
+   "broken_line": 0
+  },
+  {
+   "name": "a continued line with CRLF",
+   "text": "#PH: version \\\r\n#   values=4.1\r\n",
+   "annotations": [
+    {
+     "key": "#PH",
+     "value": "version values=4.1",
+     "note": "",
+     "line": 1
+    }
+   ],
+   "broken_line": 0
+  },
+  {
+   "name": "a quoted span across lines",
+   "text": "#PARAM: x desc='a long \\\n# text'\n",
+   "annotations": [
+    {
+     "key": "#PARAM",
+     "value": "x desc='a long text'",
+     "note": "",
+     "line": 1
+    }
+   ],
+   "broken_line": 0
+  },
+  {
+   "name": "a note after a continued line",
+   "text": "#PH: v \\\n# values=a ## newest first\n",
+   "annotations": [
+    {
+     "key": "#PH",
+     "value": "v values=a",
+     "note": "newest first",
+     "line": 1
+    }
+   ],
+   "broken_line": 0
+  },
+  {
+   "name": "a backslash before a blank does not continue",
+   "text": "#X: a \\ \n# b\n",
+   "annotations": [
+    {
+     "key": "#X",
+     "value": "a \\",
+     "note": "",
+     "line": 1
+    }
+   ],
+   "broken_line": 0
+  },
+  {
+   "name": "a backslash in a note does not continue",
+   "text": "#X: a ## n \\\n#Y: b\n",
+   "annotations": [
+    {
+     "key": "#X",
+     "value": "a",
+     "note": "n \\",
+     "line": 1
+    },
+    {
+     "key": "#Y",
+     "value": "b",
+     "note": "",
+     "line": 2
+    }
+   ],
+   "broken_line": 0
+  },
+  {
+   "name": "a continuation into code",
+   "text": "#X: a \\\necho\n",
+   "annotations": [
+    {
+     "key": "#X",
+     "value": "a \\",
+     "note": "",
+     "line": 1
+    }
+   ],
+   "broken_line": 1
+  },
+  {
+   "name": "a continuation into a blank line",
+   "text": "#X: a \\\n\n#Y: b\n",
+   "annotations": [
+    {
+     "key": "#X",
+     "value": "a \\",
+     "note": "",
+     "line": 1
+    },
+    {
+     "key": "#Y",
+     "value": "b",
+     "note": "",
+     "line": 3
+    }
+   ],
+   "broken_line": 1
+  },
+  {
+   "name": "a continuation into a header",
+   "text": "#X: a \\\n#Y: b\n",
+   "annotations": [
+    {
+     "key": "#X",
+     "value": "a \\",
+     "note": "",
+     "line": 1
+    },
+    {
+     "key": "#Y",
+     "value": "b",
+     "note": "",
+     "line": 2
+    }
+   ],
+   "broken_line": 1
+  },
+  {
+   "name": "a continuation at the end",
+   "text": "#X: a \\",
+   "annotations": [
+    {
+     "key": "#X",
+     "value": "a \\",
+     "note": "",
+     "line": 1
+    }
+   ],
+   "broken_line": 1
+  },
+  {
+   "name": "empty",
+   "text": "",
+   "annotations": [],
+   "broken_line": 0
+  }
+ ],
+ "words": [
+  {
+   "in": "a  b\tc",
+   "words": [
+    "a",
+    "b",
+    "c"
+   ],
+   "error": false
+  },
+  {
+   "in": "x desc='a b' y=1",
+   "words": [
+    "x",
+    "desc=a b",
+    "y=1"
+   ],
+   "error": false
+  },
+  {
+   "in": "MSG='hello world'",
+   "words": [
+    "MSG=hello world"
+   ],
+   "error": false
+  },
+  {
+   "in": "desc='it''s'",
+   "words": [
+    "desc=it's"
+   ],
+   "error": false
+  },
+  {
+   "in": "desc=''",
+   "words": [
+    "desc="
+   ],
+   "error": false
+  },
+  {
+   "in": "it's",
+   "words": [
+    "it's"
+   ],
+   "error": false
+  },
+  {
+   "in": "a=b'c'",
+   "words": [
+    "a=b'c'"
+   ],
+   "error": false
+  },
+  {
+   "in": "url=x?a='b c'",
+   "words": [
+    "url=x?a='b",
+    "c'"
+   ],
+   "error": false
+  },
+  {
+   "in": "desc='abc",
+   "words": [],
+   "error": true
+  },
+  {
+   "in": "desc='a'b",
+   "words": [],
+   "error": true
+  },
+  {
+   "in": "",
+   "words": [],
+   "error": false
+  }
+ ],
+ "values": [
+  {
+   "text": "22-25",
+   "entries": [
+    "22",
+    "23",
+    "24",
+    "25"
+   ],
+   "open": false,
+   "error": false
+  },
+  {
+   "text": "50-48,*",
+   "entries": [
+    "50",
+    "49",
+    "48"
+   ],
+   "open": true,
+   "error": false
+  },
+  {
+   "text": "151,101",
+   "entries": [
+    "151",
+    "101"
+   ],
+   "open": false,
+   "error": false
+  },
+  {
+   "text": "2026.06.0-242,1-1",
+   "entries": [
+    "2026.06.0-242",
+    "1"
+   ],
+   "open": false,
+   "error": false
+  },
+  {
+   "text": "gencode47-101,v1-2",
+   "entries": [
+    "gencode47-101",
+    "v1-2"
+   ],
+   "open": false,
+   "error": false
+  },
+  {
+   "text": "1,1",
+   "entries": [],
+   "open": false,
+   "error": true
+  },
+  {
+   "text": "20-22,21",
+   "entries": [],
+   "open": false,
+   "error": true
+  },
+  {
+   "text": "a,,b",
+   "entries": [],
+   "open": false,
+   "error": true
+  },
+  {
+   "text": "*",
+   "entries": [],
+   "open": false,
+   "error": true
+  }
+ ]
+}

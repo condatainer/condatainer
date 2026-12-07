@@ -170,7 +170,7 @@ func TestStaleLockCleanupRemovesItsOrphan(t *testing.T) {
 func TestExternalSourceCarriesUpdate(t *testing.T) {
 	dir := t.TempDir()
 	script := filepath.Join(dir, "demo.sh")
-	if err := os.WriteFile(script, []byte("#!/usr/bin/env bash\n#DESC:demo\ntrue\n"), 0o755); err != nil {
+	if err := os.WriteFile(script, []byte("#!/usr/bin/env bash\n#DESC:demo\necho $CNT_BUILD_PREFIX\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 

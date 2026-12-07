@@ -79,7 +79,11 @@ func vendorArtifact(t *testing.T, root, name, recipe string) string {
 // next and make it pass for the wrong reason.
 func resetFlags(cmd *cobra.Command) {
 	cmd.Flags().VisitAll(func(f *pflag.Flag) {
-		_ = f.Value.Set(f.DefValue)
+		if list, ok := f.Value.(pflag.SliceValue); ok {
+			_ = list.Replace(nil)
+		} else {
+			_ = f.Value.Set(f.DefValue)
+		}
 		f.Changed = false
 	})
 	for _, child := range cmd.Commands() {
@@ -221,7 +225,7 @@ func TestProjectProblemsNamesAStalePin(t *testing.T) {
 	l := lock.New()
 	l.Pins["star/2.7.11b"] = lock.PinEntry{Artifacts: map[string]string{"amd64": "x"}}
 	l.Pins[lock.BaseKey] = lock.PinEntry{Artifacts: map[string]string{"amd64": "b"}}
-	got := projectProblems(l, &lock.ScanResult{}, nil)
+	got := projectProblems(l, nil, &lock.ScanResult{}, nil)
 	if len(got) != 1 || !strings.Contains(got[0], "star/2.7.11b is pinned but no script declares it") ||
 		!strings.Contains(got[0], "project lock") {
 		t.Errorf("problems = %v", got)

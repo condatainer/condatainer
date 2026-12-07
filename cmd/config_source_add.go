@@ -13,6 +13,7 @@ import (
 	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/credential"
+	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/registry"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/spf13/cobra"
@@ -240,6 +241,11 @@ func warnSkipped(ctx context.Context, name string, src *catalog.Source) {
 		return
 	}
 	for _, skipped := range src.Skipped {
+		var bad *notation.FileError
+		if errors.As(skipped.Err, &bad) {
+			utils.PrintWarning("Source %s: %s is skipped until it is fixed:\n%s", name, skipped.Key, bad.Lines())
+			continue
+		}
 		utils.PrintWarning("Source %s: %s is skipped until it is fixed: %v", name, skipped.Key, skipped.Err)
 	}
 }

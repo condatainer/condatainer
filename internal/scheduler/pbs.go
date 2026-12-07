@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/condatainer/condatainer/internal/scheduler/jobenv"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/condatainer/condatainer/internal/utils/units"
 )
@@ -185,7 +186,7 @@ func newPbsSchedulerWithBinary(qsubBin string) (*PbsScheduler, error) {
 }
 
 // JobIDVar returns the name of the PBS job ID environment variable.
-func (p *PbsScheduler) JobIDVar() string { return "PBS_JOBID" }
+func (p *PbsScheduler) JobIDVar() string { return jobenv.PBS.JobID }
 
 // GetCurrentJobID returns the PBS job ID of the currently running job, or "".
 func (p *PbsScheduler) GetCurrentJobID() string { return os.Getenv(p.JobIDVar()) }
@@ -197,7 +198,7 @@ func (p *PbsScheduler) JobIDEnvExpr() string { return "${" + p.JobIDVar() + "}" 
 func (p *PbsScheduler) NodeNameEnvExpr() string { return `$(head -n 1 "$PBS_NODEFILE" 2>/dev/null)` }
 
 // TmpDirVar returns the name of the PBS per-job node-local tmpdir env var.
-func (p *PbsScheduler) TmpDirVar() string { return "PBS_TMPDIR" }
+func (p *PbsScheduler) TmpDirVar() string { return jobenv.PBS.TmpDir }
 
 // GetTmpDir returns the PBS node-local tmp directory for the current job, or "".
 func (p *PbsScheduler) GetTmpDir() string { return os.Getenv(p.TmpDirVar()) }
@@ -212,7 +213,7 @@ func (p *PbsScheduler) IsAvailable() bool {
 
 // IsInsideJob returns true if the current process is running inside a PBS job.
 func (p *PbsScheduler) IsInsideJob() bool {
-	_, ok := os.LookupEnv("PBS_JOBID")
+	_, ok := os.LookupEnv(jobenv.PBS.Job)
 	return ok
 }
 
@@ -805,18 +806,21 @@ func (p *PbsScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string) 
 	writeLoginNodeExport(writer)
 
 	// Array job: extract input line, set ARRAY_ARGS, and redirect output
+	var arrayRows map[string]string
 	if jobSpec.Array != nil {
 		writeArrayBlock(writer, "$PBS_ARRAY_INDEX",
 			jobSpec.Array.InputFile, outputDir, safeJobName(jobSpec.Name),
 			jobSpec.Array.Count, arraySeparateOutput)
-		jobSpec.Metadata["Array Job ID"] = "$PBS_JOBID"
-		jobSpec.Metadata["Array Index"] = "$PBS_ARRAY_INDEX"
-		jobSpec.Metadata["Array File"] = jobSpec.Array.InputFile
-		jobSpec.Metadata["Array Args"] = "$ARRAY_ARGS"
+		arrayRows = map[string]string{
+			"Array Job ID": "$PBS_JOBID",
+			"Array Index":  "$PBS_ARRAY_INDEX",
+			"Array File":   arrayFileRef,
+			"Array Args":   "$ARRAY_ARGS",
+		}
 	}
 
 	// Print job information at start
-	writeJobHeader(writer, "$PBS_JOBID", specs, units.FormatTimeDetail, jobSpec.Metadata)
+	writeJobHeader(writer, "$PBS_JOBID", specs, units.FormatTimeDetail, jobSpec.Metadata, arrayRows)
 	fmt.Fprintln(writer, "")
 
 	// Write the command and capture exit code
@@ -829,7 +833,7 @@ func (p *PbsScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string) 
 
 	// Self-delete the script after execution (unless in debug mode or KeepScript)
 	if !utils.DebugMode && !jobSpec.KeepScript {
-		fmt.Fprintf(writer, "rm -f %s\n", scriptPath)
+		fmt.Fprintf(writer, "rm -f %s\n", utils.ShellWord(scriptPath))
 	}
 
 	// Exit with command's exit code
@@ -1211,7 +1215,7 @@ func parsePbsMemory(memStr string) (int64, error) {
 //   - The ranks and nodes are counted in the file PBS_NODEFILE names, which has mpiprocs lines per chunk. PBS sets no variable with either count.
 //   - https://github.com/openpbs/openpbs/blob/master/doc/man1/pbs_resources.7B
 func (s *PbsScheduler) GetJobResources() *ResourceSpec {
-	if _, ok := os.LookupEnv("PBS_JOBID"); !ok {
+	if _, ok := os.LookupEnv(jobenv.PBS.Job); !ok {
 		return nil
 	}
 	res := &ResourceSpec{}

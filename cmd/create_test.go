@@ -9,10 +9,13 @@ import (
 	"testing"
 
 	"github.com/condatainer/condatainer/internal/build"
+	"github.com/condatainer/condatainer/internal/build/recipe"
 	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/config"
+	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/settings"
 	"github.com/condatainer/condatainer/internal/settings/settingstest"
+	"github.com/condatainer/condatainer/internal/testenv"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -25,7 +28,7 @@ func TestSolveCreateNameExactThenBaseThenConda(t *testing.T) {
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(path, []byte("#DESC:test\n"), 0o644); err != nil {
+		if err := os.WriteFile(path, []byte(testenv.Recipe(rel, "#DESC:test\n")), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -196,7 +199,7 @@ func TestNormalizedTargetNameKeepsDepth(t *testing.T) {
 			t.Errorf("normalizedTargetName() = %q, want %q", got, want)
 		}
 		// / becomes -- on the way to a filename, and back on the way in.
-		roundTrip := utils.NormalizeModule(strings.ReplaceAll(got, "/", "--"))
+		roundTrip := module.Normalize(strings.ReplaceAll(got, "/", "--"))
 		if roundTrip != want {
 			t.Errorf("round trip through filename = %q, want %q", roundTrip, want)
 		}
@@ -235,6 +238,8 @@ func TestResolvePrefix(t *testing.T) {
 		{"a name leaves the path alone", filepath.Join(elsewhere, "foo=1"), "star/2.7", "", "", false, false},
 		{"a #TARGET: leaves the path alone", filepath.Join(elsewhere, "foo=1"), "", targeted, "", false, false},
 		{"a definition's #TARGET: leaves the path alone", filepath.Join(elsewhere, "foo=1"), "", targetedDef, "", false, false},
+		{"a space cannot name an overlay", filepath.Join(elsewhere, "out data"), "", "", "", false, true},
+		{"a name allows a space in the path", filepath.Join(elsewhere, "out data"), "star/2.7", "", "", false, false},
 		{"images dir needs the encoded name", filepath.Join(images, "other"), "star/2.7", "", "", false, true},
 		{"images dir with the encoded name", filepath.Join(images, "star--2.7"), "star/2.7", "", "", false, false},
 		{"images dir needs the #TARGET: name", filepath.Join(images, "other"), "", targeted, "", false, true},
@@ -266,14 +271,14 @@ func TestSolveCreateTakesAnInstalledVersionUnlessLatest(t *testing.T) {
 		"tool/1.0":        "#DESC:test\n",
 		"tool/1.2":        "#DESC:test\n",
 		"other/2.0":       "#DESC:test\n",
-		"vendor":          "#DESC:test\n#TARGET:vendor/{version}\n#PH:version:1.0,2.0\n",
-		"vendor-template": "#DESC:test\n#TARGET:vendor/{version}\n#PH:version:1.0,2.0\n",
+		"vendor":          "#DESC:test\n#TARGET:vendor/{version}\n#PH: version values=1.0,2.0\n",
+		"vendor-template": "#DESC:test\n#TARGET:vendor/{version}\n#PH: version values=1.0,2.0\n",
 	} {
 		path := filepath.Join(root, "recipes", filepath.FromSlash(rel))
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		if err := os.WriteFile(path, []byte(testenv.Recipe(rel, body)), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -337,5 +342,30 @@ func TestSubmittedBuildCarriesTheUsageFlag(t *testing.T) {
 	createUsage = true
 	if got := strings.Join(createJobFlags(), " "); !strings.Contains(got, "--usage") {
 		t.Errorf("a typed flag = %q", got)
+	}
+}
+
+// With --yes, each axis takes the default offered: a tool's version the newest listed when none is installed, any other axis its default=. An axis without one is refused, naming it.
+func TestResolveTemplateWithYesTakesTheDefaults(t *testing.T) {
+	old := utils.YesMode
+	utils.YesMode = true
+	t.Cleanup(func() { utils.YesMode = old })
+
+	entry := &recipe.Entry{
+		Name:           "grch38/star-gencode",
+		TargetTemplate: "grch38/star/{star_version}/gencode-{read_length}",
+		PH:             map[string][]string{"star_version": {"2.7.11b", "2.7.11a"}, "read_length": {"100", "150"}},
+		Deps:           []string{"star/{star_version}"},
+		PHDefault:      map[string]string{"read_length": "150"},
+	}
+	got, err := resolveTemplateInteractively(t.Context(), entry)
+	if err != nil || got != "grch38/star/2.7.11b/gencode-150" {
+		t.Fatalf("got %q, %v; want the newest STAR listed and read_length's default=", got, err)
+	}
+
+	delete(entry.PHDefault, "read_length")
+	_, err = resolveTemplateInteractively(t.Context(), entry)
+	if err == nil || !strings.Contains(err.Error(), "read_length has no default") || !strings.Contains(err.Error(), "100, 150") {
+		t.Fatalf("err = %v, want read_length refused with its values", err)
 	}
 }

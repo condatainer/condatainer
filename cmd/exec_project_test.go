@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/condatainer/condatainer/internal/project/lock"
+	"github.com/condatainer/condatainer/internal/project/projecttest"
 	"github.com/condatainer/condatainer/internal/settings/settingstest"
 )
 
@@ -25,8 +26,7 @@ func TestProjectOverlaysPassesThroughOutsideAProject(t *testing.T) {
 	}
 }
 
-// Standing in a project, a name that is not locked is refused rather than
-// resolved to whatever currently answers to it.
+// Standing in a project, a name nothing pins or installs is refused, and is not called declared.
 func TestProjectOverlaysRefusesAnUnselectedName(t *testing.T) {
 	root := newProject(t)
 	if err := lock.Publish(root, lock.New()); err != nil {
@@ -40,24 +40,25 @@ func TestProjectOverlaysRefusesAnUnselectedName(t *testing.T) {
 	if !strings.Contains(err.Error(), "star/2.7.11b") {
 		t.Errorf("error does not name the overlay: %v", err)
 	}
-	if !strings.Contains(err.Error(), "project pin") {
-		t.Errorf("error does not name the remedy: %v", err)
+	if !strings.Contains(err.Error(), "not pinned, and nothing installed satisfies it") || strings.Contains(err.Error(), "declared") {
+		t.Errorf("err = %v, want it reported as not pinned and not installed", err)
 	}
 }
 
-// A writable .img has no identity to pin, so it is mounted as written — and
-// anchored on the root, which is where a project's relative paths resolve.
-func TestProjectOverlaysMountsAWritableImageLiterally(t *testing.T) {
+// A typed relative file is read from the working directory, wherever that is in the project.
+func TestProjectOverlaysReadsAFileFromTheWorkingDirectory(t *testing.T) {
 	root := newProject(t)
 	if err := lock.Publish(root, lock.New()); err != nil {
 		t.Fatal(err)
 	}
+	writeScript(t, root, "sub/env.img", "")
+	t.Chdir(filepath.Join(root, "sub"))
 
 	got, err := projectOverlays(context.Background(), []string{"env.img"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := filepath.Join(root, "env.img")
+	want := filepath.Join(root, "sub", "env.img")
 	if len(got) != 1 || got[0] != want {
 		t.Fatalf("overlays = %v, want %q", got, want)
 	}
@@ -70,6 +71,7 @@ func TestProjectOverlaysKeepsTheMountMode(t *testing.T) {
 	if err := lock.Publish(root, lock.New()); err != nil {
 		t.Fatal(err)
 	}
+	writeScript(t, root, "env.img", "")
 
 	got, err := projectOverlays(context.Background(), []string{"env.img:rw"})
 	if err != nil {
@@ -83,7 +85,7 @@ func TestProjectOverlaysKeepsTheMountMode(t *testing.T) {
 
 // A range is a build-recipe feature. Inside a project the lock says which
 // version, so "any version in this range" is not a request.
-func TestProjectOverlaysRefusesAVersionConstraint(t *testing.T) {
+func TestProjectOverlaysRefusesAnInvalidName(t *testing.T) {
 	root := newProject(t)
 	if err := lock.Publish(root, lock.New()); err != nil {
 		t.Fatal(err)
@@ -91,24 +93,27 @@ func TestProjectOverlaysRefusesAVersionConstraint(t *testing.T) {
 
 	_, err := projectOverlays(context.Background(), []string{"star/2.7.11b>=2.7.0"})
 	if err == nil {
-		t.Fatal("a constrained overlay was accepted inside a project")
+		t.Fatal("an invalid name was accepted inside a project")
 	}
-	if !strings.Contains(err.Error(), "constraint") {
+	if !strings.Contains(err.Error(), "'>' is not allowed") {
 		t.Errorf("error does not explain the refusal: %v", err)
 	}
 }
 
-// A project-relative .sqf is a restore output, so it answers to the lock like
-// any other selection rather than being mounted on sight.
-func TestProjectOverlaysRefusesAnUnselectedProjectPath(t *testing.T) {
+// A file with no pin is mounted, and one that is not there is refused.
+func TestProjectOverlaysMountsAFileWithNoPin(t *testing.T) {
 	root := newProject(t)
 	if err := lock.Publish(root, lock.New()); err != nil {
 		t.Fatal(err)
 	}
-	writeScript(t, root, "overlays/tool.sqf", "not really an overlay\n")
+	writeScript(t, root, "overlays/tool.sqf", "")
 
-	if _, err := projectOverlays(context.Background(), []string{"overlays/tool.sqf"}); err == nil {
-		t.Fatal("an unlocked project path was mounted on sight")
+	got, err := projectOverlays(context.Background(), []string{"overlays/tool.sqf"})
+	if want := []string{filepath.Join(root, "overlays", "tool.sqf")}; err != nil || !slices.Equal(got, want) {
+		t.Fatalf("overlays = %v, err = %v, want %v", got, err, want)
+	}
+	if _, err := projectOverlays(context.Background(), []string{"overlays/gone.sqf"}); err == nil || !strings.Contains(err.Error(), "path:overlays/gone.sqf: not found") {
+		t.Errorf("a file that is not there: err = %v", err)
 	}
 }
 
@@ -308,7 +313,7 @@ func TestCompletionProjectReadsThePinnedNames(t *testing.T) {
 	l := lock.New()
 	l.Pins["fastp/1.1.0"] = pinOf(vendorArtifact(t, root, "fastp/1.1.0", "echo fastp\n"))
 	l.Pins["ubuntu24/r/4.6.1"] = pinOf(vendorArtifact(t, root, "ubuntu24/r/4.6.1", "echo r\n"))
-	l.Pins["samtools/1.24>=1.20"] = pinOf(vendorArtifact(t, root, "samtools/1.24", "echo samtools\n"))
+	l.Pins["samtools/1.24 min=1.20"] = pinOf(vendorArtifact(t, root, "samtools/1.24", "echo samtools\n"))
 	l.Pins["star"] = pinOf(vendorArtifact(t, root, "star/2.7.11b", "echo star\n"))
 	l.Pins[lock.BaseKey] = pinOf(vendorArtifact(t, root, "rocky9/base", "echo base\n"))
 	l.Pins[lock.PathPrefix+"overlays/tool.sqf"] = pinOf(vendorArtifact(t, root, "tool/1", "echo tool\n"))
@@ -344,5 +349,42 @@ func TestCompletionProjectOutsideAProject(t *testing.T) {
 	distro, pinned := completionProject()
 	if distro != "ubuntu24" || len(pinned) != 0 {
 		t.Errorf("completionProject = %q, %v; want ubuntu24 and no pins", distro, pinned)
+	}
+}
+
+// The env.sqf under a writable .img is held to its pin, unless it is listed itself or the project is left out.
+func TestHoldPairedSnapshot(t *testing.T) {
+	root := newProject(t)
+	if err := lock.Publish(root, lock.New()); err != nil {
+		t.Fatal(err)
+	}
+	projecttest.PinEnv(t, root, "env.sqf", "one")
+	img, sqf := filepath.Join(root, "env.img"), filepath.Join(root, "env.sqf")
+	hold := func(overlays ...string) error {
+		return holdPairedSnapshot(context.Background(), overlays, false)
+	}
+
+	if err := hold(img); err != nil {
+		t.Errorf("matching: %v", err)
+	}
+	projecttest.WriteEnv(t, sqf, "two")
+	for _, overlay := range []string{img, img + ":ro"} {
+		if err := hold(overlay); err == nil || !strings.Contains(err.Error(), "differs from the pinned env") {
+			t.Errorf("changed, %s: err = %v", overlay, err)
+		}
+	}
+	if err := hold(img, sqf); err != nil {
+		t.Errorf("listed itself, so resolved as a file: %v", err)
+	}
+	if err := os.Remove(sqf); err != nil {
+		t.Fatal(err)
+	}
+	if err := hold(img); err == nil || !strings.Contains(err.Error(), "cannot be restored") {
+		t.Errorf("missing: err = %v", err)
+	}
+	noProjectRequested = true
+	t.Cleanup(func() { noProjectRequested = false })
+	if err := hold(img); err != nil {
+		t.Errorf("--no-project: %v", err)
 	}
 }

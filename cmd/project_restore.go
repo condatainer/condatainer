@@ -3,8 +3,13 @@ package cmd
 import (
 	"errors"
 	"fmt"
+	"io"
+	"path/filepath"
 	"strings"
 
+	"github.com/condatainer/condatainer/internal/build"
+	"github.com/condatainer/condatainer/internal/config"
+	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/project/lock"
 	"github.com/condatainer/condatainer/internal/project/restore"
 	"github.com/condatainer/condatainer/internal/report"
@@ -23,6 +28,7 @@ func newProjectRestoreCmd() *cobra.Command {
 		keepBuildDeps bool
 		replace       bool
 		only          string
+		pins          []string
 		usageFlag     bool
 	)
 	cmd := &cobra.Command{
@@ -33,7 +39,9 @@ func newProjectRestoreCmd() *cobra.Command {
 - A named pin is installed under its name. A path pin goes to its own path.
 - An overlay is downloaded only from a registry the lock records, else rebuilt.
 - A rebuild with scheduler directives is submitted as a job.
-- A path that already holds a different file is refused unless --replace.`,
+- A path that already holds a different file is left unless --replace.
+- A recipe's questions are asked first, or read from piped input.
+- An overlay that cannot be restored is skipped, and the command then fails.`,
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -47,11 +55,21 @@ func newProjectRestoreCmd() *cobra.Command {
 			}
 			opts := restore.Options{
 				SkipPrebuilt: noPrebuilt, KeepBuildDeps: keepBuildDeps,
-				Replace: replace, Only: only, SubmitJobs: scheduler.Enabled(), Usage: usageFlag,
+				Replace: replace, Pins: pins, Only: only, SubmitJobs: scheduler.Enabled(), Usage: usageFlag,
+			}
+			if build.CanAsk() {
+				opts.Ask = build.AskInputs
 			}
 
 			if dryRun {
-				return reportPlan(cmd, current, restore.Compute(root, current, opts), jsonOutput)
+				plan := restore.Compute(root, current, opts)
+				restore.MarkJobs(cmd.Context(), root, current, plan, opts)
+				return reportPlan(cmd, current, plan, keepBuildDeps, jsonOutput)
+			}
+			if !jsonOutput && !utils.QuietMode {
+				opts.Show = func(plan *restore.Plan) {
+					writeRestorePlan(cmd.OutOrStdout(), plan, restoreImagesDir(), keepBuildDeps)
+				}
 			}
 			usage.Configure(usage.KindCreate, usageFlag)
 			run, runErr := restore.Run(cmd.Context(), root, current, opts)
@@ -59,8 +77,7 @@ func newProjectRestoreCmd() *cobra.Command {
 				return err
 			}
 			if errors.Is(runErr, restore.ErrJobsSubmitted) {
-				utils.PrintNote("%d scheduler job(s) submitted. exiting with code %d",
-					len(run.Submitted), ExitCodeJobsSubmitted)
+				utils.PrintNote("%s. exiting with code %d", jobsSummary(run.Submitted), ExitCodeJobsSubmitted)
 				exit(ExitCodeJobsSubmitted)
 			}
 			return runErr
@@ -80,38 +97,163 @@ func newProjectRestoreCmd() *cobra.Command {
 	// was sent for. Nothing a person types.
 	cmd.Flags().StringVar(&only, "only", "", "Restore one recorded overlay and its dependencies")
 	_ = cmd.Flags().MarkHidden("only")
+	// Set by a launch that is missing some pins, so it restores no others. Nothing a person types.
+	cmd.Flags().StringArrayVar(&pins, "pin", nil, "Restore these pins and their dependencies")
+	_ = cmd.Flags().MarkHidden("pin")
 	return cmd
 }
 
 // reportPlan prints a --dry-run plan and fails if it could not run.
-func reportPlan(cmd *cobra.Command, l *lock.Lock, plan *restore.Plan, jsonOutput bool) error {
-	if jsonOutput {
+func reportPlan(cmd *cobra.Command, l *lock.Lock, plan *restore.Plan, keepBuildDeps, jsonOutput bool) error {
+	switch {
+	case jsonOutput:
 		if err := writeRestore(cmd, l, plan, nil); err != nil {
 			return err
 		}
-	} else {
-		for _, step := range plan.Steps {
-			line := fmt.Sprintf("  %-11s %s → %s", step.Action, utils.StyleName(step.Name), planDestination(step))
-			if !step.Found.Empty() {
-				line += utils.StyleWarning(fmt.Sprintf(" (equivalent, not %s)", identityPrefix(step.Identity.Digest())))
-			}
-			utils.PrintMessage("%s", line)
-			if step.Replaces != "" {
-				utils.PrintWarning("    replaces %s already there", identityPrefix(step.Replaces))
-			}
-		}
-		for _, problem := range plan.Problems {
+	case utils.QuietMode || !plan.Runnable():
+		for _, problem := range plan.AllProblems() {
 			utils.PrintError("%s", problem)
 		}
-		if plan.Complete() {
-			utils.PrintSuccess("%d overlay(s) to acquire, %d already available.",
-				plan.Work(), len(plan.Steps)-plan.Work())
-		}
+	default:
+		writeRestorePlan(cmd.OutOrStdout(), plan, restoreImagesDir(), keepBuildDeps)
+		fmt.Fprintln(cmd.OutOrStdout(), "Dry run: nothing was built, pulled or submitted.")
 	}
 	if !plan.Complete() {
-		return fmt.Errorf("restore would not complete: %d problem(s)", len(plan.Problems))
+		return fmt.Errorf("restore would not complete: %d problem(s)", len(plan.AllProblems()))
 	}
 	return nil
+}
+
+// restoreImagesDir is the images directory a restore installs a name pin into, or "".
+func restoreImagesDir() string {
+	dir, err := config.GetWritableImagesDir()
+	if err != nil {
+		return ""
+	}
+	return dir
+}
+
+// writeRestorePlan writes every step of plan once, in the group that says what happens to it: installed, to install, skipped.
+//   - An empty group is left out.
+//   - dir is where a name pin is installed.
+func writeRestorePlan(w io.Writer, plan *restore.Plan, dir string, keepBuildDeps bool) {
+	labels, dependents := map[string]string{}, map[string][]string{}
+	nameW := 0
+	for _, step := range plan.Steps {
+		name := restoreRowName(plan, step)
+		labels[step.Artifact], nameW = name, max(nameW, len(name))
+		if step.Action != restore.ActionBuild || step.Skipped() {
+			continue
+		}
+		for _, dependency := range step.DependsOn {
+			dependents[dependency] = append(dependents[dependency], name)
+		}
+	}
+
+	var installed, install, skipped []planRow
+	byName := false
+	for _, step := range plan.Steps {
+		row := planRow{name: restoreRowName(plan, step)}
+		switch {
+		case step.Skipped():
+			row.action = strings.Join(step.Problems, "; ")
+			if step.Cause != "" {
+				row.action = "needs " + labels[step.Cause]
+			}
+			skipped = append(skipped, row)
+		case step.Action == restore.ActionAdopt:
+			if !step.Found.Empty() {
+				row.action = utils.StyleWarning(fmt.Sprintf("(equivalent, not %s)", identityPrefix(step.Identity.Digest())))
+			}
+			installed = append(installed, row)
+		default:
+			done := build.PlannedStep{Pull: step.Action == restore.ActionFetch, InJob: step.InJob}
+			if done.Pull && len(step.Remotes) > 0 {
+				done.Endpoint = step.Remotes[0].Repository
+			}
+			row.action = planAction(done, step.Replaces != "")
+			if step.Queued {
+				row.action = "wait for its job"
+			}
+			row.notes = restoreNotes(step, dependents[step.Artifact], keepBuildDeps)
+			byName = byName || step.Destination == "" && (step.Direct || keepBuildDeps)
+			install = append(install, row)
+		}
+	}
+
+	into := ""
+	if byName && dir != "" {
+		into = fmt.Sprintf(" into %s (%s layer)", dir, config.ClassifyDataDir(dir))
+	}
+	groups := []struct {
+		title, after string
+		rows         []planRow
+	}{{"Installed:", "", installed}, {"To install:", into, install}, {"Skipped:", "", skipped}}
+	gap := ""
+	for _, group := range groups {
+		if len(group.rows) == 0 {
+			continue
+		}
+		fmt.Fprintf(w, "%s%s %d%s\n", gap, utils.StyleTitle(group.title), len(group.rows), group.after)
+		for _, line := range planTable(group.rows, nameW) {
+			fmt.Fprintln(w, line)
+		}
+		gap = "\n"
+	}
+}
+
+// restoreRowName is a step as a plan row names it: the path of a path pin, else the overlay name.
+func restoreRowName(plan *restore.Plan, step restore.Step) string {
+	if step.Destination == "" {
+		return step.Name
+	}
+	return planPath(filepath.Join(plan.Root, filepath.FromSlash(step.Destination)))
+}
+
+// restoreNotes is what a row to install says beyond its action. dependents are the rebuilds that open it.
+func restoreNotes(step restore.Step, dependents []string, keepBuildDeps bool) []string {
+	var notes []string
+	if step.Destination != "" &&
+		filepath.Base(step.Destination) != image.EncodeArtifactName(step.Name)+filepath.Ext(step.Destination) {
+		notes = append(notes, "named "+step.Name)
+	}
+	if !step.Direct {
+		if len(dependents) > 0 {
+			notes = append(notes, forNote(dependents))
+		}
+		if !keepBuildDeps {
+			notes = append(notes, "not kept")
+		}
+	}
+	if step.Action == restore.ActionBuild && step.RequiresInput && !step.Queued {
+		notes = append(notes, "requires input")
+	}
+	if step.Replaces != "" {
+		replaced := step.Replaces
+		if strings.HasPrefix(replaced, "sha256:") {
+			replaced = identityPrefix(replaced)
+		}
+		notes = append(notes, "replaces "+replaced)
+	}
+	return notes
+}
+
+// jobsSummary counts the jobs a restore waits on, apart as submitted by it and as already queued.
+func jobsSummary(jobs []restore.Submitted) string {
+	queued := 0
+	for _, job := range jobs {
+		if job.Queued {
+			queued++
+		}
+	}
+	switch submitted := len(jobs) - queued; {
+	case queued == 0:
+		return fmt.Sprintf("%d scheduler job(s) submitted", submitted)
+	case submitted == 0:
+		return fmt.Sprintf("%d scheduler job(s) already queued", queued)
+	default:
+		return fmt.Sprintf("%d scheduler job(s) submitted, %d already queued", submitted, queued)
+	}
 }
 
 // reportRestore prints what a restore did. The run's own error is the exit
@@ -120,15 +262,14 @@ func reportRestore(cmd *cobra.Command, l *lock.Lock, report *restore.Report, jso
 	if jsonOutput {
 		return writeRestore(cmd, l, report.Plan, report)
 	}
+	installed := 0
 	for _, result := range report.Results {
-		line := fmt.Sprintf("  %-8s %s → %s", result.Outcome, utils.StyleName(result.Name), result.Path)
-		if result.Transient {
-			line += " (build dep, discarded)"
+		if result.Outcome != restore.OutcomeAdopted && !result.Transient {
+			installed++
 		}
 		if !result.Found.Empty() {
-			line += utils.StyleWarning(equivalentNote(result))
+			utils.PrintWarning("%s%s", result.Name, equivalentNote(result))
 		}
-		utils.PrintMessage("%s", line)
 		if result.PayloadDrift {
 			utils.PrintWarning("%s rebuilt with the locked identity but different files: its recipe does not produce the same output twice",
 				result.Name)
@@ -146,7 +287,7 @@ func reportRestore(cmd *cobra.Command, l *lock.Lock, report *restore.Report, jso
 	// Blocked artifacts follow the failures and name the one cause, so a broken
 	// dependency reads as one problem rather than as one per artifact above it.
 	for _, blocked := range report.Blocked {
-		utils.PrintWarning("%s: not attempted, %s failed", blocked.Name, blocked.Cause)
+		utils.PrintWarning("%s: %s", blocked.Name, blockedReason(report.Plan, blocked.Cause))
 	}
 	for _, submitted := range report.Submitted {
 		verb := "submitted as"
@@ -159,10 +300,25 @@ func reportRestore(cmd *cobra.Command, l *lock.Lock, report *restore.Report, jso
 		}
 		utils.PrintMessage("%s", line)
 	}
-	if report.Complete() {
-		utils.PrintSuccess("Project restored: %d overlay(s).", len(report.Results))
+	// A cancelled run reports no failure, and has not restored the project.
+	if installed > 0 {
+		printBuilt(installed)
+	} else if report.Complete() && cmd.Context().Err() == nil {
+		utils.PrintSuccess("Every locked overlay is here")
 	}
 	return nil
+}
+
+// blockedReason says why a step over the artifact cause is not attempted, naming it as plan does.
+func blockedReason(plan *restore.Plan, cause string) string {
+	if plan != nil {
+		for _, step := range plan.Steps {
+			if step.Artifact == cause {
+				cause = step.Name
+			}
+		}
+	}
+	return fmt.Sprintf("not attempted, it needs %s, which is not restored", cause)
 }
 
 // equivalentNote says an equivalent artifact stands in, and which inputs it was
@@ -188,19 +344,6 @@ func diffFields(diffs []string) []string {
 	return out
 }
 
-// planDestination says where a step's result will land, which differs by what
-// asked for it: a project path, an images root, or nowhere at all.
-func planDestination(step restore.Step) string {
-	switch {
-	case step.Destination != "":
-		return step.Destination
-	case !step.Direct:
-		return "build dep, discarded after"
-	default:
-		return "store or flat"
-	}
-}
-
 // writeRestore prints the steps document of a restore plan, or of the run that followed it.
 func writeRestore(cmd *cobra.Command, l *lock.Lock, plan *restore.Plan, run *restore.Report) error {
 	return report.Write(cmd.OutOrStdout(), restoreDoc(plan.Root, l, plan, run))
@@ -211,7 +354,7 @@ func writeRestore(cmd *cobra.Command, l *lock.Lock, plan *restore.Plan, run *res
 //   - A step with no recorded result was built inside the job of the step that needs it.
 func restoreDoc(root string, l *lock.Lock, plan *restore.Plan, run *restore.Report) *report.ProjectSteps {
 	doc := &report.ProjectSteps{Root: plan.Root, Match: string(plan.Match),
-		Steps: report.List[report.ProjectStep]{}, Problems: problemList(plan.Problems)}
+		Steps: report.List[report.ProjectStep]{}, Problems: problemList(plan.AllProblems())}
 	verified, _ := lock.Verify(root, l)
 
 	var results = map[stepAt]restore.Result{}
@@ -233,11 +376,20 @@ func restoreDoc(root string, l *lock.Lock, plan *restore.Plan, run *restore.Repo
 			submitted[stepAt{s.Artifact, s.Destination}] = s
 		}
 	}
-	ran := run != nil && plan.Complete()
+	ran := run != nil && plan.Runnable()
 
 	for _, s := range plan.Steps {
 		id := stepAt{s.Artifact, s.Destination}
 		step := restoreStep(s, verified)
+		if run == nil && s.Action == restore.ActionBuild && !s.Skipped() {
+			step.Runs = report.RunsLocal
+			if s.InJob {
+				step.Runs = report.RunsJob
+			}
+		}
+		if s.Cause != "" {
+			step.Cause, step.Reason = s.Cause, blockedReason(plan, s.Cause)
+		}
 		switch r, f, b, j := results[id], failures[id], blocked[id], submitted[id]; {
 		case r.Artifact != "":
 			step.Outcome = report.OutcomeDone
@@ -256,10 +408,12 @@ func restoreDoc(root string, l *lock.Lock, plan *restore.Plan, run *restore.Repo
 			step.Outcome, step.Error, step.Diffs, step.Rejected = report.OutcomeFailed, f.Reason, f.Diffs, f.Rejected
 		case b.Artifact != "":
 			step.Outcome, step.Cause = report.OutcomeSkipped, b.Cause
-			step.Reason = fmt.Sprintf("not attempted, %s failed", b.Cause)
+			step.Reason = blockedReason(plan, b.Cause)
 		case j.Artifact != "":
 			step.Outcome, step.JobID, step.Queued, step.WaitsFor = report.OutcomeSubmitted, j.JobID, j.Queued, j.DependsOn
 			step.Runs = report.RunsJob
+		case ran && len(s.Problems) > 0:
+			step.Outcome = report.OutcomeSkipped
 		case ran:
 			step.Outcome = report.OutcomeSkipped
 			step.Reason = "not reached"
@@ -287,6 +441,7 @@ func restoreStep(s restore.Step, verified *lock.Verified) report.ProjectStep {
 		Destination: s.Destination, Replaces: s.Replaces, Found: s.Found,
 		StoreOnly: s.StoreOnly, Unbuildable: s.Unbuildable,
 	}
+	step.Reason = strings.Join(s.Problems, "; ")
 	step.Layout = s.Layout
 	if entry, ok := verified.Entries[s.Artifact]; ok {
 		step.Type, step.Equiv = entry.Manifest.Type, entry.Equiv

@@ -99,6 +99,7 @@ GOPATH=/ext3/go   ## Path where Go packages will be stored
 
 - Text after `##` is treated as a note and will be displayed when the container starts.
 - When you freeze the environment later, these variables are permanently baked into `env.sqf`.
+- `PATH` cannot be set this way. CondaTainer ignore `PATH` line with warning. Put tools in the overlay's `bin/` instead.
 
 ```bash
 # In container
@@ -198,6 +199,14 @@ condatainer overlay create   # Creates an empty env.img
 # ├── env.img  (writable, captures new changes)
 # └── env.sqf  (read-only, contains previous packages)
 ```
+
+To install Conda packages in the same step, list them after `--`:
+
+```bash
+condatainer overlay create -- numpy   # env.img on top of env.sqf, with numpy
+```
+
+The install reads the packages in `env.sqf`, so a package already there, such as Python, is kept and not installed again. Only the new ones go into the `env.img`.
 
 The new `env.img` and the `env.sqf` snapshot now act as a pair:
 

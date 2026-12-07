@@ -102,7 +102,6 @@ condatainer run -g a100:2 gpu_job.sh
 | `4d12h`, `2h30m`, `90m`, `1.5h` | as written: `d` days, `h` hours, `m` minutes, `s` seconds |
 
 - The first number is always hours, so `30:00` is 30 hours.
-- Zero, a negative value, and minutes or seconds of 60 or more are refused.
 
 ### Important Resource Flags
 
@@ -180,7 +179,7 @@ The resources of a script come from the first of these that sets one:
 3. Another scheduler's directives.
 
 - A directive that sets no resource, such as `#SBATCH --qos=high` or `#SBATCH --nodelist=node1`, is passed to the job as written. The headers still give the resources.
-- The job name, the output and error paths, the partition and the account are read from both the directives and the headers. Setting the same one in both is refused, and the message names both lines.
+- The job name, the output and error paths, the partition and the account are read from both the directives and the headers. Set each in one place, either the directives or the headers.
 :::
 
 ### Resources by overlay
@@ -193,7 +192,7 @@ A resource header can name a slot, so a script asks for more memory only when a 
 #SLOT: star_index default=human choices=human=grch38/star/2.7.11b/gencode47-151,mouse=grcm39/star/2.7.11b/gencodeM36-151 env=STAR_INDEX_DIR
 #NCPU: 8
 #MEM: 40G
-#MEM: 32G star_index=grcm39
+#MEM: 32G slot.star_index=grcm39
 #TIME: 4h
 ```
 
@@ -208,18 +207,18 @@ Conditions:
   #MEM   32G  line 6, star_index matched grcm39
 ```
 
-`#NCPU:`, `#MEM:`, `#TIME:` and `#GPU:` take `slot=value` after the value. The slot is checked against its overlay name, not its short name, so with `mouse=grcm39/star/...` write `star_index=grcm39`.
+`#NCPU:`, `#MEM:`, `#TIME:` and `#GPU:` take `slot.NAME=value` after the value, where `NAME` is a slot or a group the script declares. The slot is checked against its overlay name, not its short name, so with `mouse=grcm39/star/...` write `slot.star_index=grcm39`.
 
 | Value | Matches |
 |---|---|
-| `star_index=grch38` | The overlay name, or the start of it by whole parts. `grch38/star/...` matches, `grch38_grcm39/star/...` does not. |
-| `star_index=grch38,grcm39` | Any one entry of the list. |
-| `star_index=regex:^grch38/` | A regular expression, used as written. It matches anywhere in the name unless it holds `^` or `$`. |
+| `slot.star_index=grch38` | The overlay name, or the start of it by whole parts. `grch38/star/...` matches, `grch38_grcm39/star/...` does not. |
+| `slot.star_index=grch38,grcm39` | Any one entry of the list. |
+| `slot.star_index=regex:^grch38/` | A regular expression, used as written. It matches anywhere in the name unless it holds `^` or `$`. |
 
 - A header with several slots needs all of them to match. A slot left unbound matches nothing.
 - The first line that matches is used. The line with no slot is used when none does.
-- When no line matches and none is without a slot, the script is refused. The message says what each slot is bound to.
-- `-c`, `-m`, `-t` and `-g` replace the header they set, so that header needs no matching line. A script that also has `#SBATCH`, `#PBS` or `#BSUB` resource lines is refused.
+- Add a line with no slot to cover every other case.
+- `-c`, `-m`, `-t` and `-g` replace the header they set, so that header needs no matching line. Use them with headers, not with `#SBATCH`, `#PBS` or `#BSUB` resource lines.
 
 #### With a slot group
 
@@ -229,16 +228,16 @@ Slots can share a [group](overlays.md#bind-several-slots-with-one-value), which 
 #SLOT: gtf group=species default=human choices=human=grch38/gtf/gencode/47,mouse=grcm39/gtf/gencode/M36
 #SLOT: star_index group=species default=human choices=human=grch38/star/2.7.11b/gencode47-151,mouse=grcm39/star/2.7.11b/gencodeM36-151
 #MEM: 40G
-#MEM: 32G species=mouse
+#MEM: 32G slot.species=mouse
 ```
 
 ```bash
 condatainer run --dry-run --slot species=mouse align.sh
 ```
 
-- A group is checked against its short name, so write `species=mouse`.
+- A group is checked against its short name, so write `slot.species=mouse`.
 - A group has a value only when all its slots are bound to choices with one short name.
-- When a `strict=false` slot holds another overlay, as in `--slot gtf=my/custom --slot star_index=human`, a group condition matches nothing. Keep a line with no condition, or give `-m`.
+- When a slot of an open list (one ending in `*`) holds another overlay, as in `--slot gtf=my/custom --slot star_index=human`, a group condition matches nothing. Keep a line with no condition, or give `-m`.
 
 ### Standardized Environment Variables
 
@@ -295,10 +294,11 @@ A script starts with a first line that names the program that runs it. Next come
 </Tabs>
 
 - The first line is `#!/bin/bash`, or `#!/bin/env <program>` for another language, such as `python3` or `Rscript`. `#!/usr/bin/bash` and `#!/usr/bin/env` work too.
-- Any other first line is refused, including `#!/bin/sh` and a script with none. The word after `env` must be a program, not an option such as `-S`.
 - The program must exist inside the container, in the base image or in an overlay listed by `#DEP:`.
 - A `#SLOT:` line is a `#DEP:` whose overlay can change when the script runs. See [Swap an overlay with a slot](overlays.md#swap-an-overlay-with-a-slot).
-- The header block is the first line, the blank lines and the comment lines, up to the first line of code. Directives, such as `#SBATCH` and `#NCPU:`, after the first command are ignored.
+- The header block is the first line, the blank lines and the comment lines, up to the first line of code. Directives, such as `#SBATCH` and `#NCPU:`, after the first command are ignored, and a warning names them.
+- `#DESC:` is one line that describes the script. `--dry-run` shows it.
+- `run` reports every problem in the headers before anything starts. See [A bad header](overlays.md#a-bad-header).
 
 ## Run Execution Options
 
@@ -335,8 +335,7 @@ When submitted, this file spawns three separate jobs:
 | 2 | `sample2 condition_B` | `sample2` | `condition_B` |
 | 3 | `sample3 condition_C` | `sample3` | `condition_C` |
 
-- Every line must contain the same number of arguments. A quoted string counts as one.
-- Blank lines are refused.
+- Write one line per job, each with the same number of arguments. A quoted string counts as one.
 
 The script reads them as positional arguments `$1`, `$2`:
 
@@ -416,7 +415,7 @@ condatainer run --dry-run --array samples.txt quant.sh
 ```
 
 - Any manual positional arguments provided on the command line will be appended **after** the array's line arguments.
-- Arrays must be submitted to a scheduler. `--array` is refused when the run would not submit: no scheduler or inside a job.
+- An array is submitted to a scheduler, so `--array` needs one and is not used inside a job.
 - The script cannot contain its own array directive.
 
 ## Job Chaining (Dependencies)
@@ -474,10 +473,17 @@ bcftools view /data/input.vcf | head
 
 | Header | Effect |
 |---|---|
-| `#BIND: HOST:CONTAINER` | Make a host directory available inside. Repeat the line for more. `$VAR` expands when the job starts. |
+| `#BIND: HOST[:CONTAINER[:ro\|rw]]` | Make a host path available inside. Repeat the line for more. |
 | `#WRITABLE:` | Mount `.img` overlays as writable. |
 | `#FAKEROOT:` | Appear as root inside the container. |
 
-- `#WRITABLE:` cannot be used with `--array` or with more than one rank, since only one process can write to an overlay.
-- `#WRITABLE:` and `#FAKEROOT:` are switches. Write the line with nothing after the colon to turn the option on, and delete the line to turn it off. Writing a value other than `true` is an error.
-- A `--bind` on the command line to the same container path replaces the script's `#BIND:`.
+**`#WRITABLE:` and `#FAKEROOT:`:**
+
+- They are switches. Write the line with nothing after the colon, or as `true`, to turn the option on. Write `false`, or delete the line, to leave it off.
+- Only one process can write to an overlay, so use `#WRITABLE:` without `--array` and with one rank.
+
+**`#BIND:`:**
+
+- The form is the same as `--bind`, including `ro`, `rw` and a link in the host path: see [Run](overlays.md#run).
+- A `$VAR` or `${VAR}` is filled from the environment of the machine where the container starts.
+- A variable that is not set, is empty, or holds a `:` or `,` stops the run, and the message names it.

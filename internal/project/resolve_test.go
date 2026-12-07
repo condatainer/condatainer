@@ -3,6 +3,7 @@ package project
 import (
 	"context"
 	"encoding/json"
+	"github.com/condatainer/condatainer/internal/runtime/mount/mounttest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -14,9 +15,9 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact/key"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/config"
+	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/project/lock"
 	"github.com/condatainer/condatainer/internal/store"
-	"github.com/condatainer/condatainer/internal/utils"
 )
 
 func projectRoot(t *testing.T) string {
@@ -145,7 +146,7 @@ func TestResolveRefusesRatherThanFallingBackToTheName(t *testing.T) {
 	}
 }
 
-// A declaration nothing selected cannot be mounted, and the remedy is to pin it.
+// A declaration with no pin that is not resolved live cannot be mounted, and `project restore` cannot supply it.
 func TestResolveReportsAnUnpinnedDeclaration(t *testing.T) {
 	root := projectRoot(t)
 	l := lock.New()
@@ -158,8 +159,8 @@ func TestResolveReportsAnUnpinnedDeclaration(t *testing.T) {
 	if got.Complete() {
 		t.Fatal("an unpinned declaration resolved")
 	}
-	if !strings.Contains(got.Unresolved[0].Reason, "project pin") {
-		t.Errorf("reason does not name the remedy: %q", got.Unresolved[0].Reason)
+	if got.Unresolved[0].Reason != "not pinned" || strings.Contains(got.Refusal().Error(), "project restore") {
+		t.Errorf("unresolved = %+v, refusal = %v, want not pinned and no restore", got.Unresolved[0], got.Refusal())
 	}
 }
 
@@ -181,7 +182,7 @@ func TestResolveLiveResolvesALooseNameWhenEnabled(t *testing.T) {
 	})
 
 	l := lock.New()
-	requests := []lock.Request{{Key: "samtools", Kind: lock.KindName, Dep: utils.Dep{Name: "samtools"}}}
+	requests := []lock.Request{{Key: "samtools", Kind: lock.KindName, Dep: module.Dep{Name: "samtools"}}}
 
 	got, err := Resolve(context.Background(), root, l, requests,
 		ResolveOptions{lookup: absent, LiveResolve: true, SearchDirs: []string{imagesDir}})
@@ -211,7 +212,7 @@ func TestResolveRefusesALooseNameWhenLiveResolveDisabled(t *testing.T) {
 	}
 
 	l := lock.New()
-	requests := []lock.Request{{Key: "samtools", Kind: lock.KindName, Dep: utils.Dep{Name: "samtools"}}}
+	requests := []lock.Request{{Key: "samtools", Kind: lock.KindName, Dep: module.Dep{Name: "samtools"}}}
 
 	got, err := Resolve(context.Background(), root, l, requests,
 		ResolveOptions{lookup: absent, SearchDirs: []string{imagesDir}})
@@ -389,23 +390,6 @@ func TestResolveRequiresAPinForAPinnablePath(t *testing.T) {
 	}
 }
 
-func TestHigherComparesVersions(t *testing.T) {
-	for _, tc := range []struct {
-		a, b string
-		want bool
-	}{
-		{"1.25", "1.21", true},
-		{"1.21", "1.25", false},
-		{"1.21", "1.21", false},
-		{"2.7.11b", "2.7.11a", true},
-		{"2.7.9a", "2.7.11b", false},
-	} {
-		if got := higher(tc.a, tc.b); got != tc.want {
-			t.Errorf("higher(%q, %q) = %v, want %v", tc.a, tc.b, got, tc.want)
-		}
-	}
-}
-
 // The tool name is the dependency name without its version, which is what a
 // history edge is allowed to match at any version.
 func TestToolNameDropsTheVersion(t *testing.T) {
@@ -507,5 +491,72 @@ func TestResolverFollowsTheUncachedOption(t *testing.T) {
 	}
 	if !same(ResolveOptions{Uncached: true, lookup: absent}.resolver(), absent) {
 		t.Error("an injected lookup did not win")
+	}
+}
+
+// A line mounted from another line's pin is marked as borrowing it, and a line with its own pin is not.
+func TestResolveMarksABorrowedPin(t *testing.T) {
+	root := projectRoot(t)
+	relative, _ := vendor(t, root, "star/2.7.11b", "echo star\n")
+	l := lock.New()
+	l.Pins["star/2.7.11b"] = pinOf(relative)
+	for line, borrowed := range map[string]bool{"star/2.7.11b": false, "star": true, "star min=2.7": true} {
+		request, reason := lock.ParseDeclaration(line)
+		if reason != "" {
+			t.Fatal(reason)
+		}
+		got, err := Resolve(context.Background(), root, l, []lock.Request{request}, ResolveOptions{lookup: present("star/2.7.11b", "/images/star.sqf")})
+		if err != nil || len(got.Mounts) != 1 || got.Mounts[0].Borrowed != borrowed {
+			t.Errorf("%q: resolution = %+v, %v, want Borrowed %v", line, got, err, borrowed)
+		}
+	}
+}
+
+// type= passes over an installed overlay of another type, and the name is tried under the distro.
+func TestResolveInstalledByType(t *testing.T) {
+	dir := t.TempDir()
+	app := mounttest.App(t, dir, "r/4.4.3", nil)
+	system := mounttest.OS(t, dir, "ubuntu24/r/4.4.3")
+	for declaration, want := range map[string]string{
+		"r/4.4.3":           app,
+		"r/4.4.3 type=app":  app,
+		"r/4.4.3 type=os":   system,
+		"r/4.4.3 type=data": "",
+	} {
+		request, reason := lock.ParseDeclaration(declaration)
+		if reason != "" {
+			t.Fatal(reason)
+		}
+		mounts, err := ResolveUnlocked(context.Background(), []lock.Request{request},
+			ResolveOptions{Distro: "ubuntu24", SearchDirs: []string{dir}})
+		if err != nil || len(mounts) != 1 || mounts[0].Path != want {
+			t.Errorf("%s = %+v, %v, want %q", declaration, mounts, err, want)
+		}
+	}
+}
+
+// Lines that differ only in type= share a pin, and each resolves by its own type.
+func TestResolveKeepsLinesOfTwoTypesApart(t *testing.T) {
+	root := projectRoot(t)
+	artifactPath, _ := vendor(t, root, "r/4.4.3", "echo r\n")
+	l := lock.New()
+	l.Pins["r/4.4.3"] = lock.PinEntry{Artifacts: map[string]string{meta.NativeArch(): artifactPath}}
+	var requests []lock.Request
+	for _, declaration := range []string{"r/4.4.3", "r/4.4.3 type=os"} {
+		request, reason := lock.ParseDeclaration(declaration)
+		if reason != "" {
+			t.Fatal(reason)
+		}
+		requests = append(requests, request)
+	}
+	got, err := Resolve(context.Background(), root, l, requests, ResolveOptions{lookup: present("r/4.4.3", "/images/r.sqf")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Mounts) != 1 || got.Mounts[0].Declaration() != "r/4.4.3" {
+		t.Errorf("mounts = %+v", got.Mounts)
+	}
+	if len(got.Unresolved) != 1 || got.Unresolved[0].Declaration() != "r/4.4.3 type=os" || got.Unresolved[0].Pin != "" {
+		t.Errorf("unresolved = %+v", got.Unresolved)
 	}
 }

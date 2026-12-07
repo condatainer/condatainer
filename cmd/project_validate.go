@@ -46,8 +46,8 @@ func newProjectValidateCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			_, problems := verifyLock(root, current)
-			needPin := requestsNeedingPin(current, scanned)
+			verified, problems := verifyLock(root, current)
+			needPin := requestsNeedingPin(current, verified, scanned)
 
 			// An installed check is only meaningful over a lock that verifies.
 			var notInstalled []string
@@ -70,15 +70,18 @@ func newProjectValidateCmd() *cobra.Command {
 				}
 				return nil
 			}
-			for _, problem := range projectProblems(current, scanned, problems) {
+			headers, others := splitFindings(scanned.Findings)
+			rest := *scanned
+			rest.Findings = others
+			for _, problem := range projectProblems(current, verified, &rest, problems) {
 				utils.PrintError("%s", problem)
 			}
+			printHeaderErrors(utils.PrintError, headers)
 			for _, problem := range notInstalled {
 				utils.PrintError("%s", problem)
 			}
 			printSymlinks(scanned.SymlinkedScripts, scanned.SymlinkedDirs)
 			if total > 0 {
-				utils.PrintHint("Run `condatainer project pin <request> <identity>` to choose an overlay for each unpinned request.")
 				return fmt.Errorf("project is not valid: %d problem(s)", total)
 			}
 			utils.PrintSuccess("Project is valid: %d pin(s), %d script(s)",
@@ -100,13 +103,17 @@ func newProjectValidateCmd() *cobra.Command {
 // only a rebuild would need is not a problem.
 func installedProblems(ctx context.Context, root string, l *lock.Lock, payload bool) []string {
 	plan := restore.Compute(root, l, restore.Options{})
-	problems := append([]string(nil), plan.Problems...)
+	problems := plan.AllProblems()
 	for _, step := range plan.Steps {
 		if !step.Direct {
 			continue
 		}
 		if step.Action != restore.ActionAdopt {
-			problems = append(problems, fmt.Sprintf("%s is not installed here (restore would %s it)", step.Name, step.Action))
+			would := fmt.Sprintf(" (restore would %s it)", step.Action)
+			if step.Skipped() {
+				would = ""
+			}
+			problems = append(problems, fmt.Sprintf("%s is not installed here%s", step.Name, would))
 			continue
 		}
 		if !payload || step.Path == "" {

@@ -379,7 +379,7 @@ func TestPublishLeavesAnotherArchitectureAlone(t *testing.T) {
 	}
 }
 
-// #ARCH:noarch publishes under noarch tags, and the annotation says so.
+// A noarch artifact publishes under noarch tags, and the annotation says so.
 func TestPublishTagsANoarchArtifact(t *testing.T) {
 	requireSquashfsTools(t)
 	source, m := packImage(t, imageSpec{

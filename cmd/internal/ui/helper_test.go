@@ -11,7 +11,7 @@ import (
 
 func TestApplyHistoryRunRestoresSlotsTheScriptStillDeclares(t *testing.T) {
 	script := filepath.Join(t.TempDir(), "igv")
-	text := "#!/bin/bash\n#SLOT: genome default=a/genome/1 choices=a/genome/1,a/genome/49\n#SLOT: ann optional=true\n"
+	text := "#!/bin/bash\n#SLOT: genome default=a/genome/1 choices=a/genome/1,a/genome/49 desc=genome\n#SLOT: ann optional=true desc=annotation\n"
 	if err := os.WriteFile(script, []byte(text), 0o755); err != nil {
 		t.Fatal(err)
 	}

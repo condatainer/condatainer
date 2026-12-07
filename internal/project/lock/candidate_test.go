@@ -20,6 +20,12 @@ import (
 // what it reads has to be a real archive.
 func packArtifact(t *testing.T, filename, name, recipe string) (string, meta.Manifest) {
 	t.Helper()
+	return packArtifactStoring(t, filename, name, recipe, recipe)
+}
+
+// packArtifactStoring is packArtifact whose image embeds stored, which need not be the recipe the keys were recorded from.
+func packArtifactStoring(t *testing.T, filename, name, recipe, stored string) (string, meta.Manifest) {
+	t.Helper()
 	for _, bin := range []string{"mksquashfs", "unsquashfs"} {
 		if _, err := exec.LookPath(bin); err != nil {
 			t.Skipf("%s not available", bin)
@@ -54,7 +60,7 @@ func packArtifact(t *testing.T, filename, name, recipe string) (string, meta.Man
 	if err := meta.StageManifest(dir, manifest); err != nil {
 		t.Fatal(err)
 	}
-	if err := meta.StageBytes(dir, meta.RecipeFileName, []byte(recipe)); err != nil {
+	if err := meta.StageBytes(dir, meta.RecipeFileName, []byte(stored)); err != nil {
 		t.Fatal(err)
 	}
 

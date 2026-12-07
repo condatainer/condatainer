@@ -1,6 +1,7 @@
 package registry
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -42,6 +43,8 @@ type fakeRegistry struct {
 	bearer bool
 	// refuseAnonymous makes /token refuse a request with no credential too.
 	refuseAnonymous bool
+	// refuseStatus is how /token refuses; zero is 401.
+	refuseStatus int
 	// acceptUser is the one username /token hands a token to.
 	acceptUser string
 	// deleteStatus, when set, is the answer to every manifest delete.
@@ -81,7 +84,7 @@ func (f *fakeRegistry) serve(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/token" {
 			user, _, basic := r.BasicAuth()
 			if basic && (f.acceptUser == "" || user != f.acceptUser) || !basic && f.refuseAnonymous {
-				w.WriteHeader(http.StatusUnauthorized)
+				w.WriteHeader(cmp.Or(f.refuseStatus, http.StatusUnauthorized))
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")

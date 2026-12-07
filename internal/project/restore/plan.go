@@ -7,6 +7,7 @@
 package restore
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -46,7 +47,7 @@ const (
 	// ActionBuild rebuilds from the vendored sources.
 	ActionBuild Action = "build"
 	// ActionUnavailable is an artifact that is neither here nor obtainable. A
-	// plan carrying one is never complete, so nothing runs on it.
+	// plan carrying one is never complete.
 	ActionUnavailable Action = "unavailable"
 )
 
@@ -92,7 +93,7 @@ type Step struct {
 	Remotes []lock.Remote
 	// DependsOn are the artifacts that must exist first, sorted.
 	DependsOn []string
-	// RequiresInput reports that a rebuild would prompt, for #SOURCE: ask: answers.
+	// RequiresInput reports that a rebuild would prompt, for asked #SOURCE: answers.
 	RequiresInput bool
 	// Arch is the artifact's recorded architecture, or "noarch".
 	Arch string
@@ -102,6 +103,33 @@ type Step struct {
 	// Unbuildable reports an artifact with no sources to rebuild from, so a
 	// registry copy is the only thing that can produce it.
 	Unbuildable bool
+	// Problems are why this step cannot be attempted, empty for one that can. None names the step.
+	Problems []string
+	// Cause is the skipped artifact beneath this rebuild, which is why it is not attempted. Empty otherwise.
+	Cause string
+	// Root is the artifact of the project's root that this rebuild runs over, empty for one that runs over none.
+	Root string
+	// InJob reports a rebuild that a scheduler job runs, and Queued one whose job is already waited on. MarkJobs sets both.
+	InJob, Queued bool
+}
+
+// Label is what the step is called in a plan: its project path, else its name.
+func (s Step) Label() string {
+	if s.Destination != "" {
+		return s.Destination
+	}
+	return s.Name
+}
+
+// Skipped reports that the restore leaves this step out, for its own problem or for one beneath it.
+func (s Step) Skipped() bool { return len(s.Problems) > 0 || s.Cause != "" }
+
+// needs is the artifacts that must be available before this step can be rebuilt.
+func (s Step) needs() []string {
+	if s.Root == "" {
+		return s.DependsOn
+	}
+	return append(slices.Clone(s.DependsOn), s.Root)
 }
 
 // verdict is how a step's result relates to the lock, decided by whether an
@@ -120,19 +148,38 @@ type Plan struct {
 	// Base is the artifact path of the project's root pin, empty when it has none.
 	Base string
 	// Steps are ordered so every step's DependsOn precede it.
-	Steps    []Step
+	Steps []Step
+	// Problems belong to no one step, and stop the whole restore.
 	Problems []string
 }
 
-// Complete reports whether the plan can run as computed.
-func (p *Plan) Complete() bool { return len(p.Problems) == 0 }
+// Runnable reports whether the restore can start. A skipped step does not stop it.
+func (p *Plan) Runnable() bool { return len(p.Problems) == 0 }
+
+// Complete reports whether the restore can make every pin available.
+func (p *Plan) Complete() bool {
+	return p.Runnable() && !slices.ContainsFunc(p.Steps, Step.Skipped)
+}
+
+// AllProblems is the problems of the plan and then of its steps, each once. A step's follows its label.
+func (p *Plan) AllProblems() []string {
+	out := slices.Clone(p.Problems)
+	for _, step := range p.Steps {
+		for _, problem := range step.Problems {
+			if line := step.Label() + ": " + problem; !slices.Contains(out, line) {
+				out = append(out, line)
+			}
+		}
+	}
+	return out
+}
 
 // Work reports how many steps would acquire something. A plan of nothing but
 // adoptions is already satisfied.
 func (p *Plan) Work() int {
 	var n int
 	for _, step := range p.Steps {
-		if step.Action != ActionAdopt {
+		if step.Action != ActionAdopt && !step.Skipped() {
 			n++
 		}
 	}
@@ -155,8 +202,7 @@ type Options struct {
 	// was already installed is adopted in place either way.
 	KeepBuildDeps bool
 	// Replace allows a project path holding something that does not answer the
-	// lock to be overwritten. Without it that is a planning problem, refused
-	// before anything is acquired.
+	// lock to be overwritten. Without it the step is skipped.
 	//
 	// A project path is the only place a restore can destroy a file: an artifact
 	// addressed by name goes wherever the store's destination rule puts it, which
@@ -172,15 +218,31 @@ type Options struct {
 	// the scheduler instead of run here. Ignored inside a job, which is already
 	// the machine the work was sent to.
 	SubmitJobs bool
+	// Pins narrows the restore to what these lock keys name, with their closures and the root. Empty keeps every pin.
+	Pins []string
 	// Only narrows the restore to one vendored artifact and its closure. A
 	// submitted job carries it so the job produces exactly what it was sent for
 	// and leaves every other artifact to whoever asked for that one.
 	Only string
 	// Answers are the answers to a recipe's prompts per artifact path, one per
-	// #SOURCE: ask: in declaration order.
-	// Supplied per invocation because they are never recorded, and their
-	// presence is what makes an interactive rebuild plannable at all.
+	// asked #SOURCE: in declaration order. They are never recorded.
 	Answers map[string][]string
+	// Ask puts the prompts of one rebuild and returns the answers. Nil when there is no one to ask and nothing piped.
+	//   - Run calls it for every rebuild before it acquires anything. Compute never does.
+	Ask func(ctx context.Context, name string, prompts []string) ([]string, error)
+	// Show prints the plan a run follows. Run calls it once, before its first question or step, and Compute never does.
+	Show func(*Plan)
+	// shown reports that Show has run.
+	shown bool
+	// unanswered is why a rebuild's questions got no usable answer, per artifact path.
+	unanswered map[string]string
+	// askable plans a rebuild that asks as if there were someone to ask.
+	askable bool
+	// What Run learns of the rebuilds another producer holds, keyed by stepKey.
+	//   - queued are waited on as jobs, and busy are skipped, with why.
+	//   - waived ask nothing here: those, and the build dependencies only they would use.
+	queued, waived map[string]bool
+	busy           map[string]string
 	// lookup finds a local copy of one locked artifact. Injected for tests.
 	lookup lookupFunc
 	// lookupAt finds the artifact at one exact path. Injected for tests.
@@ -274,10 +336,8 @@ func Compute(root string, l *lock.Lock, opts Options) *Plan {
 		return plan
 	}
 
-	// Steps and their would-be problems are collected first: a closure-only step
-	// may be pruned below, and a pruned step's problems are not the plan's.
+	// A closure-only step may be pruned below, and its problems with it.
 	var steps []Step
-	pending := map[string][]string{}
 
 	for _, artifact := range order {
 		entry := verified.Entries[artifact]
@@ -302,19 +362,16 @@ func Compute(root string, l *lock.Lock, opts Options) *Plan {
 				step.Direct, step.Destination = true, destination
 				step.Requests = sorted(placements[destination])
 				at := filepath.Join(root, filepath.FromSlash(destination))
-				step, reasons := plan.classify(step, keys, hostArch, opts, func() (store.Candidate, bool) {
+				step = classify(step, keys, hostArch, opts, func() (store.Candidate, bool) {
 					return resolveAt(at, entry.Manifest.Name, keys, match)
 				})
 				if step.Action != ActionAdopt {
 					step.Replaces = occupantAt(at)
 				}
 				if step.Replaces != "" && !opts.Replace {
-					reasons = append(reasons, fmt.Sprintf(
-						"%s already holds %s, which is not what %s pins; pass --replace to overwrite it",
-						destination, step.Replaces, entry.Manifest.Name))
+					step.Problems = append(step.Problems, "a different file is there; --replace overwrites it")
 				}
-				steps = append(steps, step)
-				pending[artifact] = append(pending[artifact], reasons...)
+				steps = append(steps, overRoot(step, entry, plan.Base))
 			}
 			continue
 		}
@@ -335,26 +392,64 @@ func Compute(root string, l *lock.Lock, opts Options) *Plan {
 			}
 			return resolveInput(dep, match, opts.SearchDirs)
 		}
-		step, reasons := plan.classify(step, keys, hostArch, opts, find)
-		steps = append(steps, step)
-		pending[artifact] = append(pending[artifact], reasons...)
+		steps = append(steps, overRoot(classify(step, keys, hostArch, opts, find), entry, plan.Base))
 	}
 
-	baseArtifact := plan.Base
-	refuseForeignBuilds(steps, pending, hostArch)
-	kept, reported := prune(steps, pending)
+	refuseForeignBuilds(steps, hostArch)
+	steps = reorderBaseFirst(steps, plan.Base)
+	skip(steps, opts)
+	kept := prune(steps)
 	yieldSharedNames(kept, opts)
-	if opts.Only != "" {
-		var problem string
-		if kept, problem = restrict(kept, opts.Only, baseArtifact); problem != "" {
-			plan.Problems = append(plan.Problems, problem)
-			return plan
-		}
-		reported = problemsFor(kept, pending)
+	kept, missed := narrow(kept, opts, plan.Base)
+	if len(missed) > 0 {
+		plan.Problems = append(plan.Problems, missed...)
+		return plan
 	}
-	plan.Steps = reorderBaseFirst(kept, baseArtifact)
-	plan.Problems = append(plan.Problems, reported...)
+	plan.Steps = kept
 	return plan
+}
+
+// overRoot records the project's root on a rebuild that runs over it. A definition build bootstraps its own.
+func overRoot(step Step, entry *lock.Entry, root string) Step {
+	if step.Action == ActionBuild && step.Artifact != root && entry.Manifest.BuildType != meta.BuildTypeDef {
+		step.Root = root
+	}
+	return step
+}
+
+// skip settles which rebuilds are not attempted beyond those already carrying a problem. steps are dependency-first, the root first.
+//   - One another producer holds, with no job to wait on, gets that as its problem.
+//   - A rebuild over a skipped artifact takes it as its cause.
+//   - One whose recipe asks for input, with no answers and no one to ask, gets its own problem.
+func skip(steps []Step, opts Options) {
+	lost := map[string]string{} // skipped artifact -> the skipped one at the bottom
+	for i := range steps {
+		step := &steps[i]
+		if held := opts.busy[stepKey(*step)]; held != "" && len(step.Problems) == 0 {
+			step.Problems = append(step.Problems, held)
+		}
+		if len(step.Problems) == 0 && step.Action == ActionBuild {
+			for _, needed := range step.needs() {
+				if cause, ok := lost[needed]; ok {
+					step.Cause = cause
+					break
+				}
+			}
+			if step.Cause == "" && step.RequiresInput && len(opts.Answers[step.Artifact]) == 0 && !opts.waived[stepKey(*step)] {
+				if reason := opts.unanswered[step.Artifact]; reason != "" {
+					step.Problems = append(step.Problems, reason)
+				} else if opts.Ask == nil && !opts.askable {
+					step.Problems = append(step.Problems, "requires input, and there is nothing to answer with")
+				}
+			}
+		}
+		switch {
+		case step.Cause != "":
+			lost[step.Artifact] = step.Cause
+		case len(step.Problems) > 0:
+			lost[step.Artifact] = step.Artifact
+		}
+	}
 }
 
 // reorderBaseFirst moves the project's root to the front of a dependency-ordered plan.
@@ -381,38 +476,53 @@ func reorderBaseFirst(steps []Step, baseArtifact string) []Step {
 	return steps
 }
 
-// restrict drops every step outside one artifact's closure, keeping the order.
+// narrow applies opts.Pins and opts.Only to steps, and says which of them names nothing the plan covers.
+func narrow(steps []Step, opts Options, baseArtifact string) ([]Step, []string) {
+	var missed []string
+	if len(opts.Pins) > 0 {
+		for _, pin := range opts.Pins {
+			if !slices.ContainsFunc(steps, func(s Step) bool { return slices.Contains(s.Requests, pin) }) {
+				missed = append(missed, fmt.Sprintf("--pin %s is not a pin this restore covers", pin))
+			}
+		}
+		steps = restrict(steps, baseArtifact, func(s Step) bool {
+			return slices.ContainsFunc(s.Requests, func(request string) bool { return slices.Contains(opts.Pins, request) })
+		})
+	}
+	if opts.Only != "" {
+		wanted := func(s Step) bool { return s.Artifact == opts.Only }
+		if !slices.ContainsFunc(steps, wanted) {
+			missed = append(missed, fmt.Sprintf("--only %s is not an overlay this restore covers", opts.Only))
+		}
+		steps = restrict(steps, baseArtifact, wanted)
+	}
+	return steps, missed
+}
+
+// restrict drops every step that is neither wanted nor in the closure of a wanted one, keeping the order.
 //
 //   - Directness is not rewritten. A member some pin also names stays a pin and installs where the destination rule puts it.
-//   - The base artifact is always kept. Nothing in the graph depends on it, yet a submitted job re-enters Compute with --only and must resolve its root as an unrestricted restore does.
-func restrict(steps []Step, only, baseArtifact string) ([]Step, string) {
-	keep := map[string]bool{only: true}
-	if baseArtifact != "" {
-		keep[baseArtifact] = true
-	}
-	found := false
+//   - The base artifact is always kept. Nothing in the graph depends on it, yet a narrowed restore must resolve its root as an unrestricted one does.
+func restrict(steps []Step, baseArtifact string, wanted func(Step) bool) []Step {
+	needed := map[string]bool{baseArtifact: true}
+	keep := make([]bool, len(steps))
 	for i := len(steps) - 1; i >= 0; i-- {
 		step := steps[i]
-		if step.Artifact == only {
-			found = true
-		}
-		if !keep[step.Artifact] {
+		if !needed[step.Artifact] && !wanted(step) {
 			continue
 		}
+		keep[i] = true
 		for _, dependency := range step.DependsOn {
-			keep[dependency] = true
+			needed[dependency] = true
 		}
 	}
-	if !found {
-		return nil, fmt.Sprintf("--only %s is not an overlay this restore covers", only)
-	}
 	kept := make([]Step, 0, len(steps))
-	for _, step := range steps {
-		if keep[step.Artifact] {
+	for i, step := range steps {
+		if keep[i] {
 			kept = append(kept, step)
 		}
 	}
-	return kept, ""
+	return kept
 }
 
 // yieldSharedNames gives the bare name to the pin whenever a kept build dependency shares it, marking the dependency store-only.
@@ -450,15 +560,6 @@ func occupantAt(path string) string {
 	return artifact.IdentityRef().Digest()
 }
 
-// problemsFor collects the problems the given steps carry, in step order.
-func problemsFor(steps []Step, problems map[string][]string) []string {
-	var out []string
-	for _, step := range steps {
-		out = append(out, problems[step.Artifact]...)
-	}
-	return out
-}
-
 // split separates pins by where the artifact must end up: named ones go where the
 // store's destination rule puts them, `path:` ones to a declared place in the project.
 // It also reports any artifact pinned both ways.
@@ -491,27 +592,23 @@ func split(selection lock.Selection) (named map[string][]string, destinations ma
 	return named, destinations, problems
 }
 
-// classify decides how one step is satisfied and returns the problems that would
-// follow if it is kept.
-//
+// classify decides how one step is satisfied, and records on it what keeps that from happening.
 //   - found is the only difference between a named artifact and a project path: images roots versus the declared path. A miss is handled the same either way.
-//   - Problems are returned, not recorded, because a closure-only step may be pruned. A platform mismatch or a missing answer for an artifact nothing needs must not refuse the plan.
-func (p *Plan) classify(step Step, keys meta.Keys, hostArch string, opts Options,
-	found func() (store.Candidate, bool)) (Step, []string) {
+func classify(step Step, keys meta.Keys, hostArch string, opts Options,
+	found func() (store.Candidate, bool)) Step {
 
 	if candidate, ok := found(); ok {
 		step.Action, step.Path, step.Layout = ActionAdopt, candidate.Path, candidate.Layout
 		if candidate.Identity != keys.Identity {
 			step.Found = candidate.Identity
 		}
-		return step, nil
+		return step
 	}
 
 	// Only a miss has to be acquired, so only a miss has to run here.
-	var problems []string
 	// A build dependency is judged through what builds over it.
 	if reason := runsOn(step.Arch, hostArch); reason != "" && step.Direct {
-		problems = append(problems, fmt.Sprintf("%s: %s", step.Name, reason))
+		step.Problems = append(step.Problems, reason)
 	}
 	switch {
 	// --no-prebuilt chooses building over fetching, so it has nothing to say
@@ -524,26 +621,21 @@ func (p *Plan) classify(step Step, keys meta.Keys, hostArch string, opts Options
 		// captured, not built, so no source it could be rebuilt from exists
 		// anywhere.
 		step.Action = ActionUnavailable
-		problems = append(problems, fmt.Sprintf(
-			"%s is a snapshot and cannot be rebuilt; it is only obtainable from a registry, so publish it with `condatainer project registry push` from a checkout that has it",
-			step.Name))
+		step.Problems = append(step.Problems,
+			"a snapshot, and the lock records no registry that holds it, so it cannot be restored")
 	default:
 		step.Action = ActionBuild
-		if step.RequiresInput && len(opts.Answers[step.Artifact]) == 0 {
-			problems = append(problems, fmt.Sprintf(
-				"%s must be rebuilt and its recipe asks for input (a #SOURCE: ask:), which needs a terminal", step.Name))
-		}
 	}
-	return step, problems
+	return step
 }
 
 // refuseForeignBuilds reports a pin whose rebuild needs a tool built for another architecture.
 //   - A rebuild runs its closure, so it works only where every artifact in it that is missing runs.
 //   - A registry copy is the other way to get such a pin, and --no-prebuilt cannot be honoured for it.
 //   - steps are dependency-first.
-func refuseForeignBuilds(steps []Step, pending map[string][]string, hostArch string) {
+func refuseForeignBuilds(steps []Step, hostArch string) {
 	foreign := map[string]string{} // artifact -> the missing artifact it cannot run without
-	for _, step := range steps {
+	for i, step := range steps {
 		if step.Action == ActionAdopt {
 			continue
 		}
@@ -563,19 +655,26 @@ func refuseForeignBuilds(steps []Step, pending map[string][]string, hostArch str
 		}
 		foreign[step.Artifact] = culprit
 		if step.Direct && step.Action == ActionBuild && runsOn(step.Arch, hostArch) == "" {
-			pending[step.Artifact] = append(pending[step.Artifact], fmt.Sprintf(
-				"%s cannot be rebuilt on %s: it builds over %s; a registry copy is the way to get it",
-				step.Name, hostArch, culprit))
+			steps[i].Problems = append(steps[i].Problems, fmt.Sprintf(
+				"cannot be rebuilt on %s: it builds over %s; a registry copy is the way to get it",
+				hostArch, culprit))
 		}
 	}
 }
 
-// prune drops closure-only steps nothing needs, and returns the problems the surviving steps carry.
+// prune drops closure-only steps nothing needs.
 //   - A closure entry is a build dependency: it exists to rebuild its dependent at the locked identity.
 //   - When that dependent is adopted or fetched instead, the input is never opened.
 //   - Need flows backwards along edges from steps that will build, so it walks the order in reverse.
+//   - A skipped rebuild needs only what is skipped beneath it, so the cause stays in the plan.
 //   - A fetch does not propagate need.
-func prune(steps []Step, problems map[string][]string) ([]Step, []string) {
+func prune(steps []Step) []Step {
+	skipped := map[string]bool{}
+	for _, step := range steps {
+		if step.Skipped() {
+			skipped[step.Artifact] = true
+		}
+	}
 	needed := make(map[string]bool, len(steps))
 	for i := len(steps) - 1; i >= 0; i-- {
 		step := steps[i]
@@ -584,20 +683,19 @@ func prune(steps []Step, problems map[string][]string) ([]Step, []string) {
 		}
 		if needed[step.Artifact] && step.Action == ActionBuild {
 			for _, dependency := range step.DependsOn {
-				needed[dependency] = true
+				if !step.Skipped() || skipped[dependency] {
+					needed[dependency] = true
+				}
 			}
 		}
 	}
 	kept := make([]Step, 0, len(steps))
-	var reported []string
 	for _, step := range steps {
-		if !needed[step.Artifact] {
-			continue
+		if needed[step.Artifact] {
+			kept = append(kept, step)
 		}
-		kept = append(kept, step)
-		reported = append(reported, problems[step.Artifact]...)
 	}
-	return kept, reported
+	return kept
 }
 
 func sorted(in []string) []string {

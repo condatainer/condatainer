@@ -5,9 +5,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/config"
+	"github.com/condatainer/condatainer/internal/helper/helperscript"
+	"github.com/condatainer/condatainer/internal/runtime/mount"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/condatainer/condatainer/internal/utils/units"
 )
@@ -24,22 +27,20 @@ func HelperConfigPath(name string) string {
 
 func helperConfigPath(name string) string { return HelperConfigPath(name) }
 
-// GetHelperConfigKey reads a single key from the per-helper config.
-//   - Keys are case-insensitive.
+// GetHelperConfigKey reads a single key from the per-helper config, in its exact case.
 //   - Returns ("", false) if the file or key is absent.
 func GetHelperConfigKey(name, key string) (string, bool) {
 	cfg, err := LoadHelperConfig(name)
 	if err != nil {
 		return "", false
 	}
-	v, ok := cfg[strings.ToLower(key)]
+	v, ok := cfg[key]
 	return v, ok
 }
 
-// SetHelperConfigKey updates or inserts a single key in the per-helper config,
-// preserving all other existing keys. Keys are normalized to lowercase, and a value as NormalizeConfigValue writes it.
+// SetHelperConfigKey updates or inserts a single key in the per-helper config, preserving all other existing keys.
+//   - The key is kept in its exact case, and the value as NormalizeConfigValue writes it.
 func SetHelperConfigKey(name, key, value string) error {
-	key = strings.ToLower(key)
 	value, err := NormalizeConfigValue(key, value)
 	if err != nil {
 		return err
@@ -56,7 +57,7 @@ func SetHelperConfigKey(name, key, value string) error {
 //   - mem and time are read as a person types them and stored with their unit, "16G" or "1h30m", so a stored value never depends on what a bare number means.
 //   - Any other key is stored as given.
 func NormalizeConfigValue(key, value string) (string, error) {
-	switch strings.ToLower(key) {
+	switch key {
 	case "mem":
 		mb, err := units.ParseSizeInput(value)
 		if err != nil || mb == 0 {
@@ -71,6 +72,76 @@ func NormalizeConfigValue(key, value string) (string, error) {
 		return units.FormatDuration(d), nil
 	}
 	return value, nil
+}
+
+// ConfigKeys are the run settings a helper's saved config holds besides its slots and parameters.
+var ConfigKeys = []string{"cpu", "mem", "time", "gpu", "account", "partition"}
+
+// SlotConfigKey is the saved-config key of a slot's choice: slot.NAME.
+func SlotConfigKey(name string) string { return "slot." + name }
+
+// ParamConfigKey is the saved-config key of a parameter's value: param.NAME.
+func ParamConfigKey(name string) string { return "param." + name }
+
+// CheckConfigKey refuses a key and value a helper's saved config does not take.
+//   - A key is a run setting of ConfigKeys, slot.NAME or param.NAME, in its exact case, so a mistyped key is never saved.
+//   - slot.NAME and param.NAME name a slot or a parameter h declares.
+//   - A slot's value is checked as checkSlotConfig does, and a parameter's against its values=.
+func CheckConfigKey(h helperscript.Header, key, value string) error {
+	if slices.Contains(ConfigKeys, key) {
+		return nil
+	}
+	if name, ok := strings.CutPrefix(key, "param."); ok {
+		for _, p := range h.Params {
+			if p.Name != name {
+				continue
+			}
+			if len(p.Values) > 0 && !slices.Contains(p.Values, value) {
+				return fmt.Errorf("%s: %s is not one of %s", key, value, strings.Join(p.Values, ", "))
+			}
+			return nil
+		}
+		return fmt.Errorf("%s: the helper declares no parameter %q", key, name)
+	}
+	if strings.HasPrefix(key, "slot.") {
+		return checkSlotConfig(h.Slots, key, value)
+	}
+	return fmt.Errorf("%q is not a saved setting: use %s, slot.NAME or param.NAME", key, strings.Join(ConfigKeys, ", "))
+}
+
+// checkSlotConfig refuses a saved slot choice the helper does not take.
+//   - The slot must be declared.
+//   - A closed choices= takes a choice by its full or short name. An open one, or a slot with none, takes any value its range admits.
+func checkSlotConfig(decls []mount.Decl, key, value string) error {
+	name, _ := strings.CutPrefix(key, "slot.")
+	for _, d := range decls {
+		if d.Name != name {
+			continue
+		}
+		if _, short := d.Aliases[value]; short || len(d.Choices) > 0 && d.Takes(value) {
+			return nil
+		}
+		if d.Open || len(d.Choices) == 0 {
+			return d.CheckValue(value)
+		}
+		return mount.Binding{Decl: d, Requested: value}.Refusal()
+	}
+	return fmt.Errorf("%s: the helper declares no slot %q", key, name)
+}
+
+// WithSavedSlots adds a saved choice for each slot the values do not bind, as NAME=OVERLAY, so a saved choice stands below --slot and a reused run.
+func WithSavedSlots(decls []mount.Decl, saved map[string]string, values []string) []string {
+	bound := map[string]bool{}
+	for _, v := range values {
+		name, _, _ := strings.Cut(v, "=")
+		bound[strings.TrimSpace(name)] = true
+	}
+	for _, d := range decls {
+		if v := saved[SlotConfigKey(d.Name)]; v != "" && !bound[d.Name] {
+			values = append(values, d.Name+"="+v)
+		}
+	}
+	return values
 }
 
 // LoadHelperConfig reads the saved KEY=value config for a helper.
@@ -98,7 +169,7 @@ func LoadHelperConfig(name string) (map[string]string, error) {
 		}
 		k, v, _ := strings.Cut(line, "=")
 		if k != "" {
-			cfg[strings.ToLower(strings.TrimSpace(k))] = strings.TrimSpace(v)
+			cfg[strings.TrimSpace(k)] = strings.TrimSpace(v)
 		}
 	}
 	return cfg, scanner.Err()

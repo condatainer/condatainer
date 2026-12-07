@@ -10,7 +10,8 @@ import (
 
 	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/config"
-	"github.com/condatainer/condatainer/internal/utils"
+	"github.com/condatainer/condatainer/internal/module"
+	"github.com/condatainer/condatainer/internal/testenv"
 )
 
 // writeRecipe creates a one-recipe collection and returns its root.
@@ -21,7 +22,7 @@ func writeRecipe(t *testing.T, nameVersion, content string) string {
 	if err := os.MkdirAll(filepath.Dir(path), 0o775); err != nil {
 		t.Fatalf("failed to create recipes dir: %v", err)
 	}
-	if err := os.WriteFile(path, []byte(content), 0o664); err != nil {
+	if err := os.WriteFile(path, []byte(testenv.Recipe(nameVersion, content)), 0o664); err != nil {
 		t.Fatalf("failed to write recipe: %v", err)
 	}
 	return root
@@ -40,14 +41,14 @@ func setTestSource(t *testing.T, root string) {
 }
 
 func TestParseScriptMetadata_RequiresTTY(t *testing.T) {
-	// Create a temp script with an ask: source
+	// Create a temp script with an asked source
 	tmp, err := os.CreateTemp("", "script-*.sh")
 	if err != nil {
 		t.Fatalf("failed to create temp file: %v", err)
 	}
 	defer os.Remove(tmp.Name())
 
-	content := "#SOURCE:crx ask:Paste the download link\n"
+	content := "#SOURCE: crx arch=amd64,arm64 prompt='Paste the download link'\necho $CNT_BUILD_PREFIX\n"
 	if _, err := tmp.WriteString(content); err != nil {
 		t.Fatalf("failed to write to temp file: %v", err)
 	}
@@ -72,7 +73,7 @@ func TestParseScriptMetadata_NoInteractive(t *testing.T) {
 	}
 	defer os.Remove(tmp.Name())
 
-	content := "#DEP:foo/1.0\necho hi\n"
+	content := "#DEP:foo/1.0\necho $CNT_BUILD_PREFIX\n"
 	if _, err := tmp.WriteString(content); err != nil {
 		t.Fatalf("failed to write to temp file: %v", err)
 	}
@@ -100,7 +101,7 @@ func TestParseScriptMetadata_NcpusFromSlurm(t *testing.T) {
 	}
 	defer os.Remove(tmp.Name())
 
-	content := "#!/bin/bash\n#SBATCH --cpus-per-task=8\necho hi\n"
+	content := "#!/bin/bash\n#SBATCH --cpus-per-task=8\necho $CNT_BUILD_PREFIX\n"
 	if _, err := tmp.WriteString(content); err != nil {
 		t.Fatalf("failed to write to temp file: %v", err)
 	}
@@ -128,7 +129,7 @@ func TestParseScriptMetadata_NcpusFromPBS(t *testing.T) {
 	}
 	defer os.Remove(tmp.Name())
 
-	content := "#!/bin/bash\n#PBS -l select=1:ncpus=16\necho hi\n"
+	content := "#!/bin/bash\n#PBS -l select=1:ncpus=16\necho $CNT_BUILD_PREFIX\n"
 	if _, err := tmp.WriteString(content); err != nil {
 		t.Fatalf("failed to write to temp file: %v", err)
 	}
@@ -151,14 +152,14 @@ func TestParseScriptMetadata_NcpusFromPBS(t *testing.T) {
 func TestNewBuildObject_DoesNotParseInteractiveWhenInstalled(t *testing.T) {
 	imagesDir := t.TempDir()
 
-	// Point the catalog at a collection providing a recipe with an ask: source,
+	// Point the catalog at a collection providing a recipe with an asked source,
 	// so parsing it would block on a prompt if it were attempted.
 	setTestSource(t, writeRecipe(t, "cellranger/8.0.1",
-		"#!/bin/bash\n#SOURCE:crx ask:Paste the download link\n"))
+		"#!/bin/bash\n#SOURCE: crx arch=amd64,arm64 prompt='Paste the download link'\n"))
 
 	// Create an overlay file in imagesDir to simulate already-installed overlay
 	nameVersion := "cellranger/8.0.1"
-	fileName := strings.ReplaceAll(utils.NormalizeModule(nameVersion), "/", "--") + ".sqf"
+	fileName := strings.ReplaceAll(module.Normalize(nameVersion), "/", "--") + ".sqf"
 	overlayPath := filepath.Join(imagesDir, fileName)
 	if err := os.WriteFile(overlayPath, []byte{}, 0o664); err != nil {
 		t.Fatalf("failed to create overlay file: %v", err)
@@ -180,15 +181,15 @@ func TestNewBuildObject_DoesNotParseInteractiveWhenInstalled(t *testing.T) {
 func TestNewBuildObject_ErrorsWhenBuildLockExists(t *testing.T) {
 	imagesDir := t.TempDir()
 
-	// Point the catalog at a collection providing a recipe with an ask: source,
+	// Point the catalog at a collection providing a recipe with an asked source,
 	// so parsing it would block on a prompt if it were attempted.
 	setTestSource(t, writeRecipe(t, "cellranger/8.0.1",
-		"#!/bin/bash\n#SOURCE:crx ask:Paste the download link\n"))
+		"#!/bin/bash\n#SOURCE: crx arch=amd64,arm64 prompt='Paste the download link'\n"))
 
 	// Simulate a build in progress: claim and hold the lock next to the target
 	// image, as a running build does, so isBuildLockStale() treats it as active.
 	nameVersion := "cellranger/8.0.1"
-	sqfName := strings.ReplaceAll(utils.NormalizeModule(nameVersion), "/", "--") + ".sqf"
+	sqfName := strings.ReplaceAll(module.Normalize(nameVersion), "/", "--") + ".sqf"
 	lockPath := filepath.Join(imagesDir, sqfName+".lock")
 	liveLock := BuildLockInfo{
 		Runner:    "local",
@@ -223,7 +224,7 @@ func TestExternalSourceTakesItsNameFromTarget(t *testing.T) {
 	dir := t.TempDir()
 	src := filepath.Join(dir, "build.sh")
 	if err := os.WriteFile(src, []byte(
-		"#!/usr/bin/env bash\n#TYPE: data\n#TARGET: star/2.7.11b/index\necho hi\n"), 0o644); err != nil {
+		"#!/usr/bin/env bash\n#TYPE: data\n#TARGET: star/2.7.11b/index\necho $CNT_BUILD_PREFIX\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -240,6 +241,24 @@ func TestExternalSourceTakesItsNameFromTarget(t *testing.T) {
 	// The file keeps the -p name: the two namespaces are deliberately unrelated.
 	if want := filepath.Join(dir, "idx.sqf"); b.tgt.Path != want {
 		t.Errorf("target = %q, want %q", b.tgt.Path, want)
+	}
+}
+
+// A script that asks is recorded as asking, so a rebuild from its manifest puts the question again.
+func TestExternalSourceRecordsThatItAsks(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "build.sh")
+	if err := os.WriteFile(src, []byte(
+		"#!/usr/bin/env bash\n#TARGET: tool/1.0\n#SOURCE: rel arch=amd64,arm64 prompt='paste a link'\necho $CNT_BUILD_PREFIX\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	b, err := FromExternalSource(PlanOnly(t.Context()), filepath.Join(dir, "tool"), src, false, dir, false)
+	if err != nil {
+		t.Fatalf("FromExternalSource: %v", err)
+	}
+	if !b.spec.Source.RequiresInput {
+		t.Error("the spec does not record that the script asks")
 	}
 }
 
@@ -267,7 +286,7 @@ func TestWithNameOverridesTheNameNotTheFile(t *testing.T) {
 	dir := t.TempDir()
 	src := filepath.Join(dir, "build.sh")
 	if err := os.WriteFile(src, []byte(
-		"#!/usr/bin/env bash\n#TARGET: declared/1.0\necho hi\n"), 0o644); err != nil {
+		"#!/usr/bin/env bash\n#TARGET: declared/1.0\necho $CNT_BUILD_PREFIX\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -299,7 +318,7 @@ func TestWithNameOverridesTheNameNotTheFile(t *testing.T) {
 func TestExternalSourceFallsBackToThePrefixBasename(t *testing.T) {
 	dir := t.TempDir()
 	src := filepath.Join(dir, "build.sh")
-	if err := os.WriteFile(src, []byte("#!/usr/bin/env bash\necho hi\n"), 0o644); err != nil {
+	if err := os.WriteFile(src, []byte("#!/usr/bin/env bash\necho $CNT_BUILD_PREFIX\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -375,17 +394,25 @@ func TestExternalSourceRefusesAPathDependency(t *testing.T) {
 	}
 }
 
-// A build reads the resource headers like a run script does. A container header means
-// nothing to a build, so it is ignored.
+// A build reads the resource headers like a run script does. A container header is
+// a run script's, and a build recipe refuses it.
 func TestParseScriptMetadata_ResourceHeaders(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "recipe.sh")
-	text := "#!/bin/bash\n#NCPU: 8\n#MEM: 16G\n#TIME: 3h\n#BIND: /a:/b\n#WRITABLE:\n#FAKEROOT:\necho hi\n"
+	text := "#!/bin/bash\n#NCPU: 8\n#MEM: 16G\n#TIME: 3h\necho $CNT_BUILD_PREFIX\n"
 	if err := os.WriteFile(path, []byte(text), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	b := &BuildObject{spec: Spec{Image: ImageSpec{Name: "foo/bar"}}, buildSource: path}
 	if err := b.parseScriptMetadata(context.Background()); err != nil || b.effectiveNcpus() != 8 {
 		t.Fatalf("ncpus=%d err=%v, want 8 and no error", b.effectiveNcpus(), err)
+	}
+
+	if err := os.WriteFile(path, []byte("#!/bin/bash\n#NCPU: 8\n#BIND: /a:/b\necho $CNT_BUILD_PREFIX\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	b = &BuildObject{spec: Spec{Image: ImageSpec{Name: "foo/bar"}}, buildSource: path}
+	if err := b.parseScriptMetadata(context.Background()); err == nil || !strings.Contains(err.Error(), "3: #BIND") {
+		t.Errorf("err = %v, want #BIND refused", err)
 	}
 }
 
@@ -402,7 +429,7 @@ func TestDescriptionOfASourceBuild(t *testing.T) {
 	}
 	yml := write("env.yml", "#DESC: RNA-seq tools\nname: rnaseq\ndependencies:\n  - salmon\n")
 	bare := write("bare.yml", "name: bare\ndependencies:\n  - salmon\n")
-	sh := write("tool.sh", "#!/usr/bin/env bash\n#DESC: From the script\necho hi\n")
+	sh := write("tool.sh", "#!/usr/bin/env bash\n#DESC: From the script\necho $CNT_BUILD_PREFIX\n")
 
 	cases := []struct {
 		name  string
@@ -420,7 +447,7 @@ func TestDescriptionOfASourceBuild(t *testing.T) {
 			return NewCondaObjectWithSource("rnaseq", yml, dir, false, o...)
 		}, []Option{WithDescription("Mine")}, "Mine"},
 		{"option describes a package list", func(o ...Option) (*BuildObject, error) {
-			return NewCondaObjectWithSource("nvim", "nvim,nodejs", dir, false, o...)
+			return NewCondaObjectWithPackages("nvim", []string{"nvim", "nodejs"}, dir, false, o...)
 		}, []Option{WithDescription("Editor")}, "Editor"},
 		{"option replaces #DESC: in a script", func(o ...Option) (*BuildObject, error) {
 			return FromExternalSource(t.Context(), filepath.Join(dir, "tool"), sh, false, dir, false, o...)
@@ -443,7 +470,7 @@ func TestDescriptionOfASourceBuild(t *testing.T) {
 // A described build takes the user's description, and its scheduler job repeats
 // it.
 func TestSetDescription(t *testing.T) {
-	b, err := NewCondaObjectWithSource("nvim", "nvim,nodejs", t.TempDir(), false)
+	b, err := NewCondaObjectWithPackages("nvim", []string{"nvim", "nodejs"}, t.TempDir(), false)
 	if err != nil {
 		t.Fatal(err)
 	}

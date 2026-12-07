@@ -36,7 +36,7 @@ condatainer _helper ready --port "$CNT_HELPER_PORT"
 wait $PID
 ```
 
-- The first line must be `#!/bin/bash`, `#!/usr/bin/bash`, `#!/usr/bin/env <interpreter>` or `#!/bin/env <interpreter>`, such as `#!/usr/bin/env python3`. Any other first line is refused. The file needs no executable permission.
+- The first line must be `#!/bin/bash`, `#!/usr/bin/bash`, `#!/usr/bin/env <interpreter>` or `#!/bin/env <interpreter>`, such as `#!/usr/bin/env python3`. The file needs no executable permission.
 - A helper is one file. CondaTainer copies the script when the job is submitted and runs the copy, so it cannot read files that sit beside it, and changing the file later does not affect a job already submitted.
 - Always bind your application port to `$CNT_HELPER_PORT` and bind address to `$CNT_HELPER_BIND_ADDR`. This defaults to `127.0.0.1` and resolves to `0.0.0.0` only when `helper.connect` is configured to `direct`.
 - The helper job runs for as long as your script executes. Use `wait $PID` when supervising a background service process, or `sleep infinity` if no single process controls the lifecycle.
@@ -47,7 +47,8 @@ wait $PID
 Headers are written one per line as `#KEY: value`, in the comment lines at the top of the script, before its first command. The value ends at the first `##`, and the text after `##` is a comment. A single `#` belongs to the value.
 
 - A header below the first command is ignored, and CondaTainer prints a warning with the line.
-- A header that takes options reads them as `name=value` words after its value. `#DEP:` is the only one, and its only option is `optional`.
+- A header that CondaTainer does not read for a helper is warned about and skipped, so a helper written for a newer CondaTainer can still start.
+- Some headers take **options**: `name=value` words after their first word, such as `optional=true`. A value with blanks is single-quoted, as in `desc='R version'`. A list is comma separated, with no blanks.
 
 ### Resources
 
@@ -60,8 +61,6 @@ Headers are written one per line as `#KEY: value`, in the comment lines at the t
 
 These headers set default resource requests for the helper. They can be overwritten using `-c`, `-m`, `-t`, and `-g`.
 
-A value that does not read as shown, such as `#NCPU: many` or `#GPU: 0`, stops the launch and names the line.
-
 ### Description
 
 The `#DESC:` header provides a one-line summary displayed by `condatainer helper avail`, `condatainer helper list --desc` and within the helper web dashboard.
@@ -72,12 +71,14 @@ A helper's software usually comes from [module overlays](../guides/overlays.md),
 
 ```bash
 #DEP: xfce4
-#DEP: igv/{IGV}
+#DEP: igv/2.19 min=2.19.3
 ```
 
 - The last `#DEP:` line is topmost in the mount stack.
-- Missing overlays are built before the job is submitted, except [optional overlays](#optional-overlays).
-- `{IGV}` is replaced by the value of a [parameter](#parameters), so users can pick the version.
+- A `#DEP:` names an overlay and takes no file path.
+- `min=`, `max=` and `type=` work as in a script: see [Limit the version](../guides/overlays.md#limit-the-version) and [Pick the kind of overlay](../guides/overlays.md#pick-the-kind-of-overlay).
+- Missing overlays are made ready before the job is submitted, except [optional overlays](#optional-overlays). An overlay that a [project](../guides/project.mdx) pins is restored, that one alone. Any other is built.
+- When that restore or build runs as a scheduler job, the helper stops and says so. Start it again after the job finishes.
 
 #### Optional Overlays
 
@@ -94,11 +95,40 @@ Write `optional=true` after the name to mount an overlay only when it is install
 - Optional overlays are mounted in the order the `#DEP:` lines are written, together with the required ones.
 - A site chooses which tools a helper offers by installing them.
 - The helper dashboard lists each optional overlay beside the required ones, tagged `optional`. One that is not installed shows `not installed` and is skipped at launch.
-- The option goes at the end of the line, as `optional=true` or `optional=false`. A bare `optional` is refused.
+- The option goes at the end of the line, as `optional=true` or `optional=false`.
 
 #### Slots
 
-A `#SLOT:` line names a place that the user fills with an overlay when launching, such as a genome:
+A `#SLOT:` line names a place that the user fills with an overlay when launching, such as a version of a tool:
+
+```bash
+#SLOT: igv desc='IGV version' choices=igv/2.19.9,igv/2.19.8,igv/2.19.7 default=igv/2.19.9
+#SLOT: r desc='R version' choices=r/4.6.1,r/4.6.0,r/4.5.3
+```
+
+```bash
+condatainer helper run igv --slot igv=igv/2.19.8
+condatainer helper run rstudio-server --slot r=r/4.5
+```
+
+The word after `#SLOT:` is the slot name. `--slot NAME=OVERLAY` fills it, once for each slot, and the dashboard form fills the same.
+
+| Option | Meaning |
+|---|---|
+| `desc=` | The label the form and `helper run -h` show. Without it, the name is the label. |
+| `choices=` | The overlays offered as the menu, each written in full, such as `r/4.6.1`. |
+| `default=` | The overlay used when the user fills nothing. |
+| `optional=true` | The slot may stay empty, and then nothing is mounted. A slot cannot have both this and `default=`. |
+| `min=`, `max=`, `type=` | Limit the release and the kind of overlay a slot takes, as on a `#DEP:`. Every choice must be in range. |
+| `env=`, `bin=` | The variables the overlay must export, and the commands it must put on `PATH`. |
+
+- A slot with no `default=` and no `optional=true` must be filled when the helper starts.
+- Only the choices can fill the slot. End the list with `*` to let others in: `choices=igv/2.19.9,igv/2.19.8,*`.
+- A value that is not a choice takes the newest choice it admits. With the choices above, `--slot r=r/4.5` fills the slot with `r/4.5.3`.
+- A choice can have a short name before an `=`, as in `choices=human=grch38/genome/gencode,mouse=grcm39/genome/gencode`. `--slot genome=mouse` then stands for that overlay.
+- A slot overlay is mounted where its `#SLOT:` line sits among the `#DEP:` lines. A missing one is made ready before the job is submitted, except an optional slot, which is skipped.
+
+With no `choices=`, a slot offers no menu, and the user types an overlay name:
 
 ```bash
 #SLOT: genome optional=true env=GENOME_FASTA
@@ -108,15 +138,6 @@ igv ${GENOME_FASTA:+-g "$GENOME_FASTA"} &
 ```bash
 condatainer helper run igv --slot genome=grch38/genome/gencode
 ```
-
-- The word after `#SLOT:` is the slot name. `--slot NAME=OVERLAY` fills it. Write one `--slot` for each slot.
-- `default=` is the overlay used when the user fills nothing. `optional=true` lets the slot stay empty, and then nothing is mounted. A slot cannot have both.
-- A slot with neither must be filled, or the launch stops and names it.
-- `env=` lists the variables the overlay must export, and `bin=` the commands it must put on `PATH`. Any overlay that lacks one is refused.
-- `choices=` lists the overlays the helper supports. By default only those can fill the slot, and any other overlay is refused. Write `strict=false` to let others in.
-- A strict slot takes only its choices, but a tool or OS name can be shorter, such as `samtools/1` for `samtools/1.24`. A name completes only to a version that starts with a number, so a data overlay such as `grch38/genome/gencode` is written in full.
-- A choice can have a short name before an `=`, as in `choices=human=grch38/genome/gencode,mouse=grcm39/genome/gencode`. `--slot genome=mouse` and `default=mouse` then stand for that overlay.
-- Missing slot overlays are built before the job is submitted, as for a `#DEP:`. Slot overlays are mounted on top of the overlays from the `#DEP:` lines, in the order the `#SLOT:` lines are written.
 
 #### Naming Module Overlays
 
@@ -135,79 +156,84 @@ An **app**-overlay name can be abbreviated. It resolves using the same rules as 
 
 ### Environment Overlay (Writable)
 
-A writable [environment overlay](../guides/environments.md) is the project's own `env.img`, where they install Conda packages during the session. `#ENV_PACKAGES:` asks for one:
+A writable [environment overlay](../guides/environments.md) is the project's own `env.img`, where they install Conda packages during the session. `#ENV_PACKAGE:` names a package it must hold, one per line:
 
 ```bash
-#ENV_PACKAGES: python={PYTHON} jupyterlab
+#ENV_PACKAGE: python prompt='Python version'
+#ENV_PACKAGE: jupyterlab min=3
+#ENV_PACKAGE: conda-forge::r-base prompt='R version' pin=true
 ```
 
 | Header | Meaning |
 |---|---|
-| `#ENV_PACKAGES:` | Conda packages the overlay needs. With no value, the helper only requires a writable overlay. |
-| `#ENV_POST_INSTALL:` | A single command to execute inside the container after packages are installed into a newly created overlay. |
+| `#ENV_PACKAGE:` | A Conda package the overlay must hold. The name may start with a channel, as in `conda-forge::r-base`, and takes no version. |
+| `#ENV_REQUIRED:` | The helper needs a writable overlay and lists no package. Write the line with nothing after the colon. |
 
-- By default, use `env.img` under current directory. Without one, CondaTainer offers to create it and install the `#ENV_PACKAGES:` packages.
-- An existing overlay is checked by package name only.
-- An unset `{KEY}` with a `#VALUE:` list is chosen from that list when the overlay is created.
+| Option | Meaning |
+|---|---|
+| `prompt='Question'` | The label of the version menu in the dashboard's **Create env overlay** form. The menu lists the versions Conda has within `min=` and `max=`, newest first. |
+| `min=`, `max=` | The versions the script runs with, both included. `max=4` admits 4.x. |
+| `pin=true` | Pin the installed version after the overlay is created, so a later install does not move it. |
+
+- By default, the helper uses `env.img` under the current directory. Without one, create it in the dashboard's **Create env overlay** form, which installs the packages, or with `condatainer overlay create`.
+- An existing overlay is checked by package name, and by version only where `min=` or `max=` is written. When a package is missing or outside its range, `helper run` stops and lists each package with its status.
+- `helper run -h` lists each package with its range, and marks `pin=true` as `pin recommended`. The pin is not checked.
+- The listed packages are a minimum: the user may install more packages.
+- A line with `#ENV_PACKAGE:` already requires a writable overlay, so it needs no `#ENV_REQUIRED:`.
 - Use it when users need to install packages during their interactive sessions. Use module overlays for a fixed tool.
 
 ### Parameters
 
-`#PARAM:` declares parameters that users can set when launching the helper:
+`#PARAM:` declares a setting that users choose when launching the helper, such as an authentication method or a password:
 
 ```bash
-#PARAM: PASSWORD=? --password,-P "Password for authentication"
-```
-
-- Syntax format: `KEY=default --long,-s "Description"`. Either flag may be omitted.
-- The resolved value is exported to the script environment as `$KEY`, and substitutes dynamically for `{KEY}` in `#DEP:`, `#ENV_PACKAGES:`, and `#BIND:` headers.
-- `KEY` is upper case letters, digits and underscores, and does not start with a digit. It cannot start with `CNT_`, and it cannot be `NCPU`, `MEM`, `MEM_GB`, `NNODE`, `NRANK`, `NRANK_PER_NODE`, `OMP_NUM_THREADS`, `PATH`, `HOME` or `TMPDIR`.
-
-Key and value setup:
-
-- `KEY=value`: Declares a fixed default value.
-- `KEY=?`: Uses the first entry of the parameter's `#VALUE:` list as the default. If no `#VALUE:` list is defined, the default is empty.
-- `KEY=`: Marks the parameter as required. If omitted on the command line, CondaTainer prompts for it interactively.
-- Reserved CLI flags cannot be used for custom parameters: `-c`, `-m`, `-t`, `-g`, `-e`, `-o`, `-w`, `-A`, `-p`, `--cpu`, `--mem`, `--time`, `--gpu`, `--env-img`, `--overlay`, `--cwd`, `--account`, `--partition`, `--new`, `--no-project`, `--wait`.
-
-The `#VALUE:` header enumerates allowed values for a parameter:
-
-```bash
-#VALUE: VERSION=3.13,3.12,3.11       ## Comma-separated: newest first; first entry is the default
-#VALUE: MODE=light | full            ## Pipe-separated: preserves declared order
-```
-
-- Allowed values are displayed in `--help` output and presented as selectable options during interactive prompts.
-- When a user supplies a value via a flag, it must match an entry in `#VALUE:`. Short prefix versions (e.g., `3.12`) automatically resolve to the first matching entry.
-
-Combining parameters, value lists, and script usage:
-
-```bash
-#DEP: igv/{IGV}
-#PARAM: IGV=? --igv "IGV version"
-#VALUE: IGV=2.19.7,2.19.6,2.17.4
-
-echo "Starting IGV $IGV"
+#PARAM: auth default=github values=github,microsoft desc='Authentication provider'
+#PARAM: password export=PASSWORD optional=true desc='Password (empty for none)'
 ```
 
 ```bash
-condatainer helper run igv              # IGV 2.19.7 (first entry)
-condatainer helper run igv --igv 2.17   # IGV 2.17.4
+condatainer helper run rstudio-server --param auth=microsoft --param password=secret
 ```
 
-- `{IGV}` in a header is substituted with the chosen value before the job is submitted.
-- `$IGV` in the script body contains the same value when the script runs.
+The word after `#PARAM:` is the name: letters, digits and underscores, starting with a letter. Upper and lower case are different names. `--param NAME=VALUE` sets one, once for each parameter, and the dashboard form sets the same.
+
+| Option | Meaning |
+|---|---|
+| `desc=` | Required. The label the form and `helper run -h` show. |
+| `default=` | The value used when the user gives none. |
+| `values=` | A closed menu: only these values are taken. Without it, the parameter takes any text. |
+| `optional=true` | The parameter may stay empty. It cannot also have a `default=`. |
+| `export=` | The variable the script reads. Without it, the variable is the name as written, so `password` is `$password`. |
+
+- A parameter with no `default=` and no `optional=true` needs a value when the helper starts.
+- An empty optional parameter is exported empty. `--param NAME=` gives an empty value, which only an `optional=true` parameter takes.
+- A version of an overlay is a [slot](#slots), and a Conda package version is an [`#ENV_PACKAGE:`](#environment-overlay-writable) with `prompt=`. A parameter is a setting.
+
+Give `export=` a name that the helper's job does not already use. These are taken:
+
+- CondaTainer's: `CNT_*`, and the resource variables `NCPU`, `MEM`, `MEM_GB`, `NNODE`, `NRANK` and `NRANK_PER_NODE`.
+- SLURM's: `SLURM_*`, `SBATCH_*`, `SALLOC_*` and `SRUN_*`.
+- PBS's: `PBS_*`.
+- LSF's: `LSB_*`.
+- Apptainer's: `APPTAINER_*`, `APPTAINERENV_*`, `SINGULARITY_*` and `SINGULARITYENV_*`.
+
+Give each parameter its own variable.
 
 ### Mounts and Instances
 
 | Header | Meaning |
 |---|---|
-| `#BIND:` | Additional host path bind mount: `src:dest` or `src:dest:opts`. Environment variables (`$VAR`) are expanded on the compute node. |
-| `#SINGLETON:` | Restricts the helper to at most one active running instance per user. Write the line alone or as `#SINGLETON: true`; leave it out to allow several. Any other value, `false` included, is an error. |
+| `#BIND:` | A host path made available inside the container: `host[:container]`. |
+| `#SINGLETON:` | Restricts the helper to at most one active running instance per user. Write the line alone or as `#SINGLETON: true` to turn it on. |
 
 ```bash
 #BIND: $CNT_HELPER_STATE_DIR/vnc:$HOME/.vnc
 ```
+
+- With no `container`, the path appears inside at the same path as on the host.
+- A `$VAR` or `${VAR}` in a line is filled on the compute node. A variable that is not set or is empty stops with message.
+- When job starts the host paths must exist except those under  `$CNT_HELPER_STATE_DIR/` or `$CNT_HELPER_TMPDIR/`.
+- A `container` path is absolute.
 
 ## Environment Variables
 
@@ -228,7 +254,7 @@ CondaTainer sets the following environment variables for the helper script:
 | `NCPU` | CPUs of the job. |
 | `MEM` | Memory of the job in MB. |
 | `MEM_GB` | Memory of the job in GB. |
-| `<KEY>` | Resolved value for each declared `#PARAM:`. |
+| `<name>` | The name of each declared `#PARAM:`, or its `export=`. |
 
 ## Service Readiness and Reporting
 
@@ -260,8 +286,8 @@ This example sets up JupyterLab with a writable Conda environment and token auth
 #MEM: 16G
 #TIME: 12:00:00
 
-#ENV_PACKAGES: python={CONDA_PYTHON} jupyterlab
-#VALUE: CONDA_PYTHON=3.13.13,3.12.13,3.11.15
+#ENV_PACKAGE: python prompt='Python version'
+#ENV_PACKAGE: jupyterlab min=3
 
 TOKEN=$(python3 -c "import secrets; print(secrets.token_hex(8))" 2>/dev/null \
     || openssl rand -hex 8 2>/dev/null \
@@ -282,8 +308,8 @@ condatainer _helper ready \
 wait $PID
 ```
 
-- On first launch, CondaTainer guides the user to create `env.img` with the requested packages, prompting for the Python version.
-- Subsequent runs reuse the existing `env.img`.
+- The dashboard's **Create env overlay** form makes `env.img` with Python and JupyterLab, and offers a menu of Python versions.
+- Later runs reuse the existing `env.img`.
 - `${CNT_HELPER_BIND_ALL:+...}` enables remote access flags only when external direct networking is active.
 
 ## Example: Fixed Tool (code-server)
@@ -300,7 +326,7 @@ This example runs code-server from a module overlay with an optional user passwo
 
 #DEP: code-server
 
-#PARAM: PASSWORD=? --password "Authentication password (leave blank for none)"
+#PARAM: password export=PASSWORD optional=true desc='Authentication password (leave blank for none)'
 
 if [ -n "${PASSWORD:-}" ]; then
     condatainer _helper message "Password: ${PASSWORD}"
@@ -325,7 +351,7 @@ wait $PID
 ```
 
 - Specifying `code-server` without a version mounts the newest installed version, or automatically builds it if missing. Tools not distributed via Conda can be defined using a [Custom Build Recipe](custom_recipe.mdx).
-- When `--password` is omitted, `$PASSWORD` remains empty.
+- When `--param password=...` is omitted, `$PASSWORD` remains empty.
 
 ## Debugging Helpers
 

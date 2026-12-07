@@ -1,0 +1,128 @@
+// Package helperscript reads the header block of a helper script: what it mounts, the job it asks for, and what its user sets.
+//
+// It never resolves a dependency, binds a slot, asks a question or starts a job. The caller does those from the Header.
+package helperscript
+
+import (
+	"fmt"
+	"os"
+	"slices"
+
+	"github.com/condatainer/condatainer/internal/notation"
+	"github.com/condatainer/condatainer/internal/runtime/mount"
+	"github.com/condatainer/condatainer/internal/scheduler/jobrequest"
+	"github.com/condatainer/condatainer/internal/utils"
+)
+
+// Header is what a helper script declares.
+type Header struct {
+	Desc  string          // #DESC:
+	Deps  []mount.DepLine // #DEP:, in the order written
+	Slots []mount.Decl    // #SLOT:, in the order written
+	Binds []string        // #BIND:, as written; the job script fills in a $VAR
+	// Resources are #NCPU:, #MEM:, #TIME: and #GPU:, the defaults the flags of helper run and the dashboard override.
+	Resources jobrequest.Resources
+	Params    []Param   // #PARAM:, in the order written
+	Packages  []Package // #ENV_PACKAGE:, in the order written
+	// EnvRequired is set when the helper needs a writable environment overlay: by #ENV_REQUIRED:, or by any #ENV_PACKAGE:.
+	EnvRequired bool
+	Singleton   bool // #SINGLETON:
+}
+
+// header is every header a helper reads, one field for each key.
+type header struct {
+	Desc string `key:"#DESC"`
+	mount.HelperHeader
+	jobrequest.Resources
+	Params      []paramLine   `key:"#PARAM"`
+	Packages    []packageLine `key:"#ENV_PACKAGE"`
+	EnvRequired notation.Flag `key:"#ENV_REQUIRED"`
+	Singleton   notation.Flag `key:"#SINGLETON"`
+}
+
+// keys are the headers a helper reads. One after the header block is reported, not dropped silently.
+var keys = notation.Keys(header{})
+
+// passed are the headers a helper carries for another reader, which Parse passes over silently.
+//   - cnt's updater reads #AUTOUPDATE:, and nothing in this client does.
+var passed = []string{"#AUTOUPDATE"}
+
+// Read reads the header of the helper script at path.
+func Read(path string) (Header, error) {
+	text, err := os.ReadFile(path)
+	if err != nil {
+		return Header{}, fmt.Errorf("failed to read helper script: %w", err)
+	}
+	return Parse(path, text)
+}
+
+// Parse reads the header of text, with path naming the script in errors.
+//   - Every line is read, and every problem is returned, joined. What did read is returned with the error, for a caller that reports and goes on.
+//   - A header a helper does not read is warned about and skipped, so a helper written for a newer client still starts. An option a header does not take is refused.
+func Parse(path string, text []byte) (Header, error) {
+	notation.WarnStray(path, notation.Stray(text, keys...))
+	var h header
+	problems := []error{notation.DecodeHeader(text, &h, append(slices.Clone(passed), unknown(path, text)...)...)}
+	add := func(err error) {
+		if err != nil {
+			problems = append(problems, err)
+		}
+	}
+
+	out := Header{
+		Desc:        h.Desc,
+		Resources:   h.Resources,
+		EnvRequired: bool(h.EnvRequired) || len(h.Packages) > 0,
+		Singleton:   bool(h.Singleton),
+	}
+	for _, line := range h.Deps {
+		dep, err := line.Read()
+		if err == nil && dep.Path != "" {
+			err = notation.ErrorAt("#DEP", line.Line, "a helper names overlays, and %s is a file", dep.Path)
+		}
+		add(err)
+		if err == nil {
+			out.Deps = append(out.Deps, dep)
+		}
+	}
+	for _, line := range h.Binds {
+		bind, err := line.Read()
+		add(err)
+		if err == nil {
+			out.Binds = append(out.Binds, bind)
+		}
+	}
+	slots, err := mount.Helper(h.Slots)
+	out.Slots = slots
+	add(err)
+	out.Params, err = readParams(h.Params)
+	add(err)
+	out.Packages, err = readPackages(h.Packages)
+	add(err)
+
+	return out, notation.InFile(path, problems...)
+}
+
+// unknown warns about each header a helper does not read, and returns their keys.
+func unknown(path string, text []byte) []string {
+	var out []string
+	var ignored []utils.IgnoredLine
+	for _, a := range notation.Scan(text) {
+		if slices.Contains(keys, a.Key) || slices.Contains(passed, a.Key) {
+			continue
+		}
+		out = append(out, a.Key)
+		ignored = append(ignored, utils.IgnoredLine{Line: a.Line, Text: a.Key + ": is not a helper header"})
+	}
+	utils.WarnIgnoredLines(path, ignored)
+	return out
+}
+
+// DepValues lists each #DEP: as its declaration: a name with its range, or a file as written.
+func (h Header) DepValues() []string {
+	out := make([]string, len(h.Deps))
+	for i, d := range h.Deps {
+		out[i] = d.String()
+	}
+	return out
+}

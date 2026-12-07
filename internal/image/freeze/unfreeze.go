@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/condatainer/condatainer/internal/artifact/meta"
+	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/image/ext3"
 	"github.com/condatainer/condatainer/internal/image/tool"
 	"github.com/condatainer/condatainer/internal/logging"
@@ -121,7 +122,7 @@ func Unfreeze(ctx context.Context, opts UnfreezeOptions) (UnfreezeResult, error)
 
 	stageRoot := opts.StageDir
 	if stageRoot == "" {
-		stageRoot = utils.GetTmpDir()
+		stageRoot = config.GetTmpDir()
 	}
 	if err := os.MkdirAll(stageRoot, 0o755); err != nil {
 		return UnfreezeResult{}, fmt.Errorf("stage skeleton: %w", err)
@@ -226,9 +227,9 @@ func buildImage(ctx context.Context, opts UnfreezeOptions, artifact, target, sta
 
 	script := "set -e\n"
 	if !opts.Sparse {
-		script += fmt.Sprintf("dd if=/dev/zero of=%s bs=1M count=%d status=none\n", target, sizeMB)
+		script += fmt.Sprintf("dd if=/dev/zero of=%s bs=1M count=%d status=none\n", utils.ShellWord(target), sizeMB)
 	}
-	script += "mke2fs " + strings.Join(args, " ") + "\n"
+	script += "mke2fs " + utils.ShellWords(args) + "\n"
 
 	owner := []string{"-o", fmt.Sprintf("uid=%d", opts.UID), "-o", fmt.Sprintf("gid=%d", opts.GID)}
 	mounts := []Mount{{Bin: squashfuse, Args: append(owner, artifact), Path: upper}}

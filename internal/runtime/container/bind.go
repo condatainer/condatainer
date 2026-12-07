@@ -27,7 +27,7 @@ const (
 // BoundLibexecDir is where a container sees the toolchain, bound whole under config.ContainerRoot.
 const BoundLibexecDir = config.ContainerRoot + "/libexec"
 
-// EnvBind names the variable that adds binds to every run, "|"-separated, each as host[:container[:opts]].
+// EnvBind names the variable that adds binds to every run, "|"-separated, each as host[:container[:ro|rw]].
 const EnvBind = "CNT_BIND"
 
 // EnvBinds returns the binds listed in CNT_BIND.
@@ -76,7 +76,8 @@ func TmpDirBinds() []string {
 
 // DeduplicateBindPaths resolves host paths, collapses repeats and drops child paths a parent already covers.
 //   - Formats: "/path", "/path:/container", "/path:/container:opts".
-//   - A container path is bound once. When one repeats, the later bind wins, whatever its host, so an explicit remap or ro replaces an automatic bind.
+//   - A host path is followed through symlinks. A written container path is kept as written.
+//   - A container path is bound once, compared cleaned. When one repeats, the later bind wins, whatever its host, so an explicit remap or ro replaces an automatic bind.
 //   - A plain child is dropped only under a parent bound at its own path with no options.
 func DeduplicateBindPaths(paths []string) []string {
 	type bind struct{ host, dest, opts string }
@@ -87,13 +88,7 @@ func DeduplicateBindPaths(paths []string) []string {
 			continue
 		}
 		parts := strings.SplitN(raw, ":", 3)
-		host, err := filepath.Abs(parts[0])
-		if err != nil {
-			host = parts[0]
-		}
-		if real, err := filepath.EvalSymlinks(host); err == nil {
-			host = real
-		}
+		host := followed(parts[0])
 		b := bind{host: host, dest: host}
 		if len(parts) >= 2 && parts[1] != "" {
 			b.dest = parts[1]
@@ -101,11 +96,12 @@ func DeduplicateBindPaths(paths []string) []string {
 		if len(parts) == 3 {
 			b.opts = parts[2]
 		}
-		if i, ok := index[b.dest]; ok {
+		key := filepath.Clean(b.dest)
+		if i, ok := index[key]; ok {
 			binds[i] = b
 			continue
 		}
-		index[b.dest] = len(binds)
+		index[key] = len(binds)
 		binds = append(binds, b)
 	}
 
@@ -136,6 +132,25 @@ func DeduplicateBindPaths(paths []string) []string {
 		out = append(out, spec)
 	}
 	return out
+}
+
+// ContainerPath is where a bind of host appears in the container, cleaned: dest, or the path host leads to when no dest is written.
+func ContainerPath(host, dest string) string {
+	if dest == "" {
+		dest = followed(host)
+	}
+	return filepath.Clean(dest)
+}
+
+// followed is host as an absolute path with its symlinks followed, as far as each can be told.
+func followed(host string) string {
+	if abs, err := filepath.Abs(host); err == nil {
+		host = abs
+	}
+	if real, err := filepath.EvalSymlinks(host); err == nil {
+		return real
+	}
+	return host
 }
 
 // BindPaths collects all directories suitable for --bind flags.

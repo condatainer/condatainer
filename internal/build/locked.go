@@ -9,8 +9,9 @@ import (
 	"slices"
 
 	"github.com/condatainer/condatainer/internal/artifact/meta"
-	"github.com/condatainer/condatainer/internal/catalog"
+	"github.com/condatainer/condatainer/internal/build/recipe"
 	"github.com/condatainer/condatainer/internal/conda"
+	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/scheduler"
 	"github.com/condatainer/condatainer/internal/utils"
 )
@@ -46,7 +47,7 @@ type LockedSpec struct {
 	// Output is where the finished image lands. The caller owns it: nothing
 	// here installs, and a flat name is never claimed.
 	Output string
-	// Answers are the recipe's #SOURCE: ask: answers, in declaration order. Supplied
+	// Answers are the recipe's asked #SOURCE: answers, in declaration order. Supplied
 	// per invocation because they are never recorded.
 	Answers []string
 	// TmpRoot overrides where the build works. Empty uses the configured root
@@ -161,24 +162,36 @@ func lockedOutput(output, name string) (string, error) {
 	return absolute, nil
 }
 
+// readLockedRecipe reads a vendored recipe: as written, and as it runs, a template expanded with the manifest's placeholders.
+func readLockedRecipe(manifest meta.Manifest, sources map[string][]byte) (rec, runnable *recipe.Recipe, err error) {
+	text, ok := sources[meta.RecipeFileName]
+	if !ok {
+		return nil, nil, fmt.Errorf("%w: %s vendors no %s", ErrLockedInvalid, manifest.Name, meta.RecipeFileName)
+	}
+	rec, err = recipe.Parse(meta.RecipeFileName, bytes.NewReader(text))
+	if bad, ok := notation.Embedded(err, "vendored recipe"); ok {
+		return nil, nil, fmt.Errorf("%w: cannot parse the vendored recipe for %s:\n%s", ErrLockedInvalid, manifest.Name, bad.Lines())
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("%w: cannot parse the vendored recipe for %s: %v", ErrLockedInvalid, manifest.Name, err)
+	}
+	runnable = rec
+	if rec.IsTemplate {
+		if runnable, err = recipe.Expand(rec, manifest.Source.Placeholders); err != nil {
+			return nil, nil, fmt.Errorf("%w: cannot expand the vendored recipe for %s: %v", ErrLockedInvalid, manifest.Name, err)
+		}
+	}
+	return rec, runnable, nil
+}
+
 // lockRecipeSource fills the Spec from a vendored recipe, as a catalog build fills
 // it from a materialized one. A template is expanded with the manifest's
 // placeholders and the expansion runs, while the image embeds the template itself,
 // so the recipe's bytes still regenerate the recorded identity.
 func (b *BuildObject) lockRecipeSource(manifest meta.Manifest, sources map[string][]byte) error {
-	text, ok := sources[meta.RecipeFileName]
-	if !ok {
-		return fmt.Errorf("%w: %s vendors no %s", ErrLockedInvalid, manifest.Name, meta.RecipeFileName)
-	}
-	recipe, err := catalog.ParseRecipe(meta.RecipeFileName, bytes.NewReader(text))
+	rec, runnable, err := readLockedRecipe(manifest, sources)
 	if err != nil {
-		return fmt.Errorf("%w: cannot parse the vendored recipe for %s: %v", ErrLockedInvalid, manifest.Name, err)
-	}
-	runnable := recipe
-	if recipe.IsTemplate {
-		if runnable, err = catalog.Expand(recipe, manifest.Source.Placeholders); err != nil {
-			return fmt.Errorf("%w: cannot expand the vendored recipe for %s: %v", ErrLockedInvalid, manifest.Name, err)
-		}
+		return err
 	}
 	if len(runnable.Deps) != len(b.spec.Dependencies) {
 		return fmt.Errorf("%w: %s declares %d dependencies but %d paths were supplied",
@@ -186,7 +199,7 @@ func (b *BuildObject) lockRecipeSource(manifest meta.Manifest, sources map[strin
 	}
 
 	isDef := manifest.BuildType == BuildTypeDef
-	file := SourceFile{Name: meta.RecipeFileName, Data: recipe.Text}
+	file := SourceFile{Name: meta.RecipeFileName, Data: rec.Text}
 	source := SourceSpec{Script: &ScriptSource{File: file, Prompts: runnable.Prompts(meta.NativeArch())}}
 	if isDef {
 		source = SourceSpec{Definition: &DefinitionSource{File: file, From: manifest.Build.From}}
@@ -210,7 +223,7 @@ func (b *BuildObject) lockRecipeSource(manifest meta.Manifest, sources map[strin
 	b.spec.Image.Noarch = runnable.Noarch()
 	b.embedSource(file)
 
-	b.inputPrompts = runnable.Prompts(meta.NativeArch())
+	b.inputPrompts, b.tests, b.resources = runnable.Prompts(meta.NativeArch()), runnable.Tests, runnable.Resources
 	if b.spec.Source.RequiresInput && len(b.inputAnswers) != len(b.inputPrompts) {
 		return fmt.Errorf("%w: %s asks %d questions but %d answers were supplied",
 			ErrLockedInvalid, manifest.Name, len(b.inputPrompts), len(b.inputAnswers))

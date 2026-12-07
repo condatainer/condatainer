@@ -60,6 +60,7 @@ func Index(root string) (Result, Indexed, error) {
 				Path:        catalog.HelpersDir + "/" + filepath.Base(s.path),
 				Description: s.desc,
 				SHA256:      hex.EncodeToString(sum[:]),
+				MinVersion:  s.min,
 			}
 		}
 	}

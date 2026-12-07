@@ -16,9 +16,6 @@ var (
 	ErrOrder = errors.New("releases out of order")
 )
 
-// Client is the running client's release, set when the program starts. It is empty where nothing sets it.
-var Client string
-
 // Record is the lifecycle of one name. Each release is optional.
 type Record struct {
 	AddedIn      string // the release that introduced the name

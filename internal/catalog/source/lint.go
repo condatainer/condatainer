@@ -34,6 +34,7 @@ type scanned struct {
 	text   []byte
 	recipe *recipe.Recipe // a build recipe that read
 	desc   string         // a helper's #DESC:
+	min    string         // a helper's #MIN_VERSION:
 }
 
 // scan reads each file and reports every problem, across files too.
@@ -92,7 +93,7 @@ func (s *scanned) lint() ([]Finding, target) {
 		found = append(found, problems(s.display, err)...)
 		found = append(found, paramSorts(s.display, h.Params)...)
 		found = append(found, slotSorts(s.display, h.Slots)...)
-		s.desc = h.Desc
+		s.desc, s.min = h.Desc, h.MinVersion
 	case KindRun:
 		h, err := runscript.Parse(s.display, s.text)
 		found = append(found, problems(s.display, err)...)

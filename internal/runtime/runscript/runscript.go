@@ -27,7 +27,8 @@ type Header struct {
 
 // header is every header a run script reads, one field for each key.
 type header struct {
-	Desc string `key:"#DESC"`
+	MinVersion string `key:"#MIN_VERSION"` // read by notation.MinVersion before the rest
+	Desc       string `key:"#DESC"`
 	mount.RunHeader
 	jobrequest.RunResources
 	jobrequest.Control
@@ -87,9 +88,18 @@ func Parse(path string, text []byte) (Header, error) {
 }
 
 func parse(path string, text []byte) (Header, problems) {
+	var p problems
+	// A script for a newer client reports that alone. It stops what the script mounts too.
+	_, newer, err := notation.MinVersion(text)
+	if err != nil {
+		p.add(err, true)
+		return Header{}, p
+	}
+	if newer != nil {
+		notation.WarnProblems(path, []*notation.Error{newer})
+	}
 	notation.WarnStray(path, notation.Stray(text, keys...))
 	var h header
-	var p problems
 	warns, headerErr := notation.DecodeHeader(text, &h, passed...)
 	notation.WarnProblems(path, warns)
 	p.decoded(headerErr)

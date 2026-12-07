@@ -21,6 +21,9 @@ Reads the `#KEY: value options ## comment` header lines of recipes, run scripts 
   - An option the struct does not name is refused. An option is never dropped silently, since a client that dropped one would build or run something other than the file says.
 - A value type parses its own grammar, with its default unit and range. The decoder knows strings, booleans, whole numbers, lists and `UnmarshalText`, and nothing about memory, time or overlays.
   - A header field may be such a type too, read from the whole value, as a text header is.
+- `#MIN_VERSION:` is read before anything else, and a file for a newer client reports only that.
+  - Its other problems are likely the newer notation, so listing them would mislead.
+  - Each reader still has a field for it, so a second line is refused and one below the header block is reported.
 - `Flag` is a header that is on when its line is present, written bare or as `true`, and off when it is written as `false`. Any other value is refused.
 - A struct the tags cannot describe panics the first time it is decoded. It is a mistake in the code, and any test that reads the header finds it.
 - A header has one of two shapes, and a struct declares which.

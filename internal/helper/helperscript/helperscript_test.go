@@ -1,6 +1,9 @@
 package helperscript
 
 import (
+	"errors"
+	"github.com/condatainer/condatainer/internal/lifecycle"
+	"github.com/condatainer/condatainer/internal/notation"
 	"slices"
 	"strings"
 	"testing"
@@ -182,5 +185,16 @@ func TestUnknownLeavesAnOldHeaderToTheDecoder(t *testing.T) {
 	t.Cleanup(func() { oldNames = prev })
 	if got := unknown("svc", []byte("#OLD: a\n#NOPE: b\n")); !slices.Equal(got, []string{"#NOPE"}) {
 		t.Errorf("unknown = %q", got)
+	}
+}
+
+// A helper for a newer client keeps its description and minimum, so a list can still show it.
+func TestParseKeepsTheDescriptionOfANewerHelper(t *testing.T) {
+	old := lifecycle.Client
+	t.Cleanup(func() { lifecycle.Client = old })
+	lifecycle.Client = "1.1.0"
+	h, err := Parse("svc", []byte("#!/bin/bash\n#MIN_VERSION: 1.2.0\n#DESC: a service\n#DEP: samtools\n"))
+	if !errors.Is(err, notation.ErrNewer) || h.Desc != "a service" || h.MinVersion != "1.2.0" || len(h.Deps) != 0 {
+		t.Errorf("header = %+v, err = %v", h, err)
 	}
 }

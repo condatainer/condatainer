@@ -20,6 +20,7 @@ type managerOffer struct {
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
 	State       string `json:"state,omitempty"`
+	Needs       string `json:"needs,omitempty"` // the release the offered copy needs, when this client is below it
 }
 
 type managerScript struct {
@@ -27,6 +28,7 @@ type managerScript struct {
 	Description string `json:"description,omitempty"`
 	Added       bool   `json:"added,omitempty"`
 	Newer       bool   `json:"newer,omitempty"`
+	Needs       string `json:"needs,omitempty"` // the release a newer copy needs, when this client is below it
 	HiddenBy    string `json:"hidden_by,omitempty"`
 }
 
@@ -59,6 +61,7 @@ func (s *srv) handleHelperManager(w http.ResponseWriter, r *http.Request) {
 	// newer[dir+name] is set for an added helper the sources offer a different version of.
 	newer := map[string]bool{}
 	addedAnywhere, newerAnywhere := map[string]bool{}, map[string]bool{}
+	needs := map[string]string{} // by dir+name, for a newer copy this client cannot read
 	if offers != nil {
 		plan, err := helper.PlanUpgradeWith(offers, "", nil)
 		if err != nil {
@@ -71,10 +74,13 @@ func (s *srv) handleHelperManager(w http.ResponseWriter, r *http.Request) {
 				newer[item.Dir+"\x00"+item.Name] = true
 				newerAnywhere[item.Name] = true
 			}
+			if item.Action == helper.UpgradeNewer {
+				needs[item.Dir+"\x00"+item.Name] = item.Entry.MinVersion
+			}
 		}
 	}
 	for name, e := range offers {
-		offer := managerOffer{Name: name, Description: e.Description}
+		offer := managerOffer{Name: name, Description: e.Description, Needs: e.TooNew()}
 		if newerAnywhere[name] {
 			offer.State = "newer"
 		} else if addedAnywhere[name] {
@@ -95,7 +101,7 @@ func (s *srv) handleHelperManager(w http.ResponseWriter, r *http.Request) {
 		for _, sc := range g.Scripts {
 			dir.Scripts = append(dir.Scripts, managerScript{
 				Name: sc.Name, Description: sc.Description, Added: sc.Added,
-				Newer: newer[g.Dir+"\x00"+sc.Name], HiddenBy: sc.HiddenBy,
+				Newer: newer[g.Dir+"\x00"+sc.Name], Needs: needs[g.Dir+"\x00"+sc.Name], HiddenBy: sc.HiddenBy,
 			})
 		}
 		resp.Installed = append(resp.Installed, dir)
@@ -197,6 +203,7 @@ type upgradePlanItem struct {
 	Dir    string `json:"dir"`
 	Layer  string `json:"layer"`
 	Action string `json:"action"`
+	Needs  string `json:"needs,omitempty"` // the release the offered copy needs, for action "newer"
 }
 
 // handleHelperUpgrade serves POST /api/helpers/upgrade: {names?, layer?, dry_run?}.
@@ -215,7 +222,11 @@ func (s *srv) handleHelperUpgrade(w http.ResponseWriter, r *http.Request) {
 		}
 		items := make([]upgradePlanItem, 0, len(plan))
 		for _, p := range plan {
-			items = append(items, upgradePlanItem{Name: p.Name, Dir: p.Dir, Layer: string(p.Layer), Action: string(p.Action)})
+			item := upgradePlanItem{Name: p.Name, Dir: p.Dir, Layer: string(p.Layer), Action: string(p.Action)}
+			if p.Action == helper.UpgradeNewer {
+				item.Needs = p.Entry.MinVersion
+			}
+			items = append(items, item)
 		}
 		writeJSON(w, map[string]any{"items": items})
 		return

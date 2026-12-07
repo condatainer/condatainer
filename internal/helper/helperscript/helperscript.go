@@ -16,10 +16,11 @@ import (
 
 // Header is what a helper script declares.
 type Header struct {
-	Desc  string          // #DESC:
-	Deps  []mount.DepLine // #DEP:, in the order written
-	Slots []mount.Decl    // #SLOT:, in the order written
-	Binds []string        // #BIND:, as written; the job script fills in a $VAR
+	MinVersion string          // #MIN_VERSION:, or ""
+	Desc       string          // #DESC:
+	Deps       []mount.DepLine // #DEP:, in the order written
+	Slots      []mount.Decl    // #SLOT:, in the order written
+	Binds      []string        // #BIND:, as written; the job script fills in a $VAR
 	// Resources are #NCPU:, #MEM:, #TIME: and #GPU:, the defaults the flags of helper run and the dashboard override.
 	Resources jobrequest.Resources
 	Params    []Param   // #PARAM:, in the order written
@@ -31,7 +32,8 @@ type Header struct {
 
 // header is every header a helper reads, one field for each key.
 type header struct {
-	Desc string `key:"#DESC"`
+	MinVersion string `key:"#MIN_VERSION"` // read by notation.MinVersion before the rest
+	Desc       string `key:"#DESC"`
 	mount.HelperHeader
 	jobrequest.Resources
 	Params      []paramLine   `key:"#PARAM"`
@@ -66,14 +68,25 @@ func Read(path string) (Header, error) {
 }
 
 // Parse reads the header of text, with path naming the script in errors.
+//   - A #MIN_VERSION: above the client is reported alone, and only the minimum and the description are returned.
 //   - Every line is read, and every problem is returned, joined. What did read is returned with the error, for a caller that reports and goes on.
 //   - A header a helper does not read, or one that was retired, is warned about and skipped, so a helper written for a newer client still starts. An option a header does not take is refused.
 func Parse(path string, text []byte) (Header, error) {
-	notation.WarnStray(path, notation.Stray(text, keys...))
+	minVersion, newer, err := notation.MinVersion(text)
 	var h header
+	if err != nil {
+		// Only the version is reported. The description is kept, so a list still shows it.
+		_, _ = notation.DecodeHeader(text, &h)
+		return Header{MinVersion: minVersion, Desc: h.Desc}, notation.InFile(path, err)
+	}
+	notation.WarnStray(path, notation.Stray(text, keys...))
 	warns, headerErr := notation.DecodeHeader(text, &h, append(slices.Clone(passed), unknown(path, text)...)...)
 	retired, headerErr := notation.SplitRetired(headerErr)
-	notation.WarnProblems(path, append(warns, retired...))
+	warns = append(warns, retired...)
+	if newer != nil {
+		warns = append(warns, newer)
+	}
+	notation.WarnProblems(path, warns)
 	problems := []error{headerErr}
 	add := func(err error) {
 		if err != nil {
@@ -82,6 +95,7 @@ func Parse(path string, text []byte) (Header, error) {
 	}
 
 	out := Header{
+		MinVersion:  minVersion,
 		Desc:        h.Desc,
 		Resources:   h.Resources,
 		EnvRequired: bool(h.EnvRequired) || len(h.Packages) > 0,

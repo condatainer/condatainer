@@ -1,6 +1,8 @@
 package cmd
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -175,6 +177,30 @@ func TestEachReaderNamesItsKind(t *testing.T) {
 		want := "#FOO: is not a " + tc.kind + " header in CondaTainer " + config.Version
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: err = %v, want it to contain %q", tc.kind, err, want)
+		}
+	}
+}
+
+// Every reader reports a file for a newer client by that alone, and a local build reads on and finds the rest.
+func TestEachReaderChecksTheMinimumFirst(t *testing.T) {
+	old := lifecycle.Client
+	t.Cleanup(func() { lifecycle.Client = old })
+	text := []byte("#!/bin/bash\n#FOO: bar\n#DEP: a/1 bogus=1\n#MIN_VERSION: 9.0\necho \"$CNT_BUILD_PREFIX\"\n")
+	readers := map[string]func() error{
+		"build":  func() error { _, err := recipe.Parse("a/1", bytes.NewReader(text)); return err },
+		"run":    func() error { _, err := runscript.Parse("job.sh", text); return err },
+		"helper": func() error { _, err := helperscript.Parse("svc", text); return err },
+	}
+	for kind, read := range readers {
+		lifecycle.Client = "1.1.0"
+		err := read()
+		if !errors.Is(err, notation.ErrNewer) || strings.Contains(err.Error(), "bogus") || strings.Contains(err.Error(), "#FOO") ||
+			!strings.Contains(err.Error(), ":4: #MIN_VERSION: needs CondaTainer 9.0 or newer; this is 1.1.0") {
+			t.Errorf("%s: err = %v, want the version problem alone", kind, err)
+		}
+		lifecycle.Client = "1.1.0+abc"
+		if err := read(); err == nil || errors.Is(err, notation.ErrNewer) || !strings.Contains(err.Error(), "bogus") {
+			t.Errorf("%s: err = %v, want a local build to read on", kind, err)
 		}
 	}
 }

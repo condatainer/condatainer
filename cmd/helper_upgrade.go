@@ -18,7 +18,8 @@ var helperUpgradeCmd = &cobra.Command{
 - It prints what it will replace, layer by layer, and asks before it does.
 - Without a terminal and without -y, it prints the plan and changes nothing.
 - Kept and reported: a helper you edited, and one no source offers any more.
-- Also kept and reported: a helper in a layer you cannot write.`,
+- Also kept and reported: a helper in a layer you cannot write.
+- Also kept and reported: one whose new copy needs a newer CondaTainer.`,
 	Example: `  condatainer helper upgrade
   condatainer helper upgrade code-server
   condatainer helper upgrade -l extra-root -y`,
@@ -81,6 +82,9 @@ func printUpgradePlan(plan []helper.UpgradeItem) int {
 		case helper.UpgradeDropped:
 			kept++
 			fmt.Printf("  keep     %s: no source offers it any more\n", item.Name)
+		case helper.UpgradeNewer:
+			kept++
+			fmt.Printf("  keep     %s: the new copy needs CNT %s\n", item.Name, item.Entry.MinVersion)
 		case helper.UpgradeUnwritable:
 			kept++
 			fmt.Printf("  keep     %s: you cannot write this layer; whoever can runs `condatainer helper upgrade -l %s`\n", item.Name, item.Layer)

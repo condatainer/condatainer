@@ -509,18 +509,6 @@ func dependencyWord(t string) string {
 	return t
 }
 
-// cutText cuts s to width characters, ending in "…" when it was longer.
-func cutText(s string, width int) string {
-	if utf8.RuneCountInString(s) <= width {
-		return s
-	}
-	if width <= 1 {
-		return "…"
-	}
-	runes := []rune(s)
-	return string(runes[:width-1]) + "…"
-}
-
 // WriteJobTable prints jobs as one table, a row each, in the order given.
 //   - GPUS shows only when a job has a GPU.
 //   - The table fits width. NAME, NODE and NOTE share what the other columns leave, and a longer value is cut.
@@ -556,7 +544,7 @@ func WriteJobTable(w io.Writer, jobs []JobInfo, width int) {
 	flex := fitFlexColumns(header, rows, cols, width)
 	for r := range rows {
 		for i, limit := range flex {
-			rows[r][i] = cutText(rows[r][i], limit)
+			rows[r][i] = utils.CutText(rows[r][i], limit)
 		}
 	}
 	writeTable(w, header, rows, right, style)

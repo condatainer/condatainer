@@ -92,6 +92,17 @@ func Parse(path string, r io.Reader) (*Recipe, error) {
 	rec.Path = path
 	rec.Name = Key(path)
 
+	// A recipe for a newer client reports that alone, since its other problems are likely the newer notation.
+	_, newer, err := notation.MinVersion(text)
+	if err != nil {
+		bad := notation.InFile(path, err).(*notation.FileError)
+		bad.Kind = ErrInvalid
+		return nil, bad
+	}
+	if newer != nil {
+		notation.WarnProblems(path, []*notation.Error{newer})
+	}
+
 	var h buildHeader
 	notation.WarnStray(path, notation.Stray(text, buildKeys...))
 	warns, headerErr := notation.DecodeHeader(text, &h, passedRecipeKeys...)
@@ -136,6 +147,7 @@ func failedKeys(problems []error) map[string]bool {
 
 // buildHeader is every header a build recipe reads, one field for each key.
 type buildHeader struct {
+	MinVersion   string      `key:"#MIN_VERSION"` // read by notation.MinVersion before the rest
 	Type         string      `key:"#TYPE"`
 	Desc         string      `key:"#DESC"`
 	URL          string      `key:"#URL"`

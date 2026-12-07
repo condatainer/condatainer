@@ -1,6 +1,9 @@
 package runscript
 
 import (
+	"errors"
+	"github.com/condatainer/condatainer/internal/lifecycle"
+	"github.com/condatainer/condatainer/internal/notation"
 	"os"
 	"path/filepath"
 	"slices"
@@ -108,5 +111,19 @@ func TestReadMountsRefusesOnlyWhatTheScriptMounts(t *testing.T) {
 		if _, err := ReadMounts(path); err == nil {
 			t.Errorf("%q: a problem of what the script mounts was taken", text)
 		}
+	}
+}
+
+// A script for a newer client stops what it mounts too, since nothing in it is read.
+func TestReadMountsRefusesANewerScript(t *testing.T) {
+	old := lifecycle.Client
+	t.Cleanup(func() { lifecycle.Client = old })
+	lifecycle.Client = "1.1.0"
+	path := filepath.Join(t.TempDir(), "job.sh")
+	if err := os.WriteFile(path, []byte("#!/bin/bash\n#MIN_VERSION: 1.2.0\n#DEP: samtools\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if h, err := ReadMounts(path); !errors.Is(err, notation.ErrNewer) || len(h.Deps) != 0 {
+		t.Errorf("header = %+v, err = %v", h, err)
 	}
 }

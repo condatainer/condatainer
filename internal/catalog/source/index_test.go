@@ -157,3 +157,18 @@ func TestIndexNeedsASourceRoot(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+// A helper's entry carries the minimum its file writes, and none when it writes none.
+func TestIndexCopiesAHelpersMinimum(t *testing.T) {
+	root := tree(t, map[string]string{
+		"helpers/new": "#!/bin/bash\n#MIN_VERSION: 0.0.1\necho\n",
+		"helpers/old": "#!/bin/bash\necho\n",
+	})
+	if res, _, err := Index("."); err != nil || res.Errors() != 0 {
+		t.Fatalf("err = %v, findings = %v", err, lines(res))
+	}
+	text, err := os.ReadFile(root + "/index/helpers.json")
+	if err != nil || strings.Count(string(text), `"min_version"`) != 1 || !strings.Contains(string(text), `"min_version": "0.0.1"`) {
+		t.Errorf("helpers.json = %s, %v", text, err)
+	}
+}

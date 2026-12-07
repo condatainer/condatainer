@@ -79,14 +79,6 @@ func TestParseRefuses(t *testing.T) {
 	}
 }
 
-// An unknown header's refusal lists the headers a run script reads, so a typo shows beside the key it meant.
-func TestParseListsTheHeadersItReads(t *testing.T) {
-	_, err := Parse("job.sh", []byte("#!/bin/bash\n#SLOTS: genome\n"))
-	if err == nil || !strings.Contains(err.Error(), "#DESC, #DEP, #SLOT, #BIND, #NCPU, #MEM, #TIME, #GPU, #NAME, #OUTPUT, #ERROR, #PARTITION, #ACCOUNT, #WRITABLE, #FAKEROOT") {
-		t.Errorf("err = %v, want the headers read listed", err)
-	}
-}
-
 // What did read is returned with the error, for a caller that reports and goes on.
 func TestParseReturnsWhatItReadWithTheError(t *testing.T) {
 	h, err := Parse("job.sh", []byte("#!/bin/bash\n#DEP: samtools/1.22\n#DEP: bad optional=true\n#SLOT: genome default=a/g/1\n"))

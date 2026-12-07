@@ -11,6 +11,8 @@ Reads the `#KEY: value options ## comment` header lines of recipes, run scripts 
 - A reader declares the headers it reads as structs, with tags naming the options. The struct is the one list of what a header accepts.
 - A reader declares its whole header block as one struct too, a field for each key it reads. `DecodeHeader` fills it, so that struct is the one list of what a file reads.
   - A key with no field is refused, unless the reader passes it over because another reader of the same file reads it. A typo is never skipped silently.
+  - The refusal names the kind of file and the client's release, since the key may belong to another kind or a newer client.
+  - It lists no accepted headers. The list is too long for the line of each problem.
   - A field that is not a slice takes one line, so a second `#DESC:` is refused instead of losing one of the two.
   - Every problem in the block is reported at once, so an author fixes a file in one pass.
   - The struct is built from parts: a struct embedded by value with no tag adds its keys. Each package owns the part for its headers, and one decode reads the whole block.

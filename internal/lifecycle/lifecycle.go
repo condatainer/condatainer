@@ -1,4 +1,4 @@
-// Package lifecycle holds the releases at which a name was added, deprecated and retired, and the check every such record passes.
+// Package lifecycle holds the releases at which a name was added, deprecated and retired, the check every such record passes, and the running client's own release.
 package lifecycle
 
 import (
@@ -15,6 +15,9 @@ var (
 	// ErrOrder is releases that come in the wrong order.
 	ErrOrder = errors.New("releases out of order")
 )
+
+// Client is the running client's release, set when the program starts. It is empty where nothing sets it.
+var Client string
 
 // Record is the lifecycle of one name. Each release is optional.
 type Record struct {

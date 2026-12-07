@@ -156,6 +156,9 @@ var buildKeys = notation.Keys(buildHeader{})
 // HeaderStruct is the struct the header block of a build recipe decodes into, for what lists the names it reads.
 func HeaderStruct() any { return buildHeader{} }
 
+// FileKind names the kind of file this struct reads, for a refusal.
+func (buildHeader) FileKind() string { return "build recipe" }
+
 // passedRecipeKeys are the headers a build recipe carries for another reader, which Parse passes over.
 //   - cnt's updater reads #AUTOUPDATE:, and nothing in this client does.
 //   - Any other header is refused, so a typo or a header of another kind of file is never dropped silently.

@@ -31,7 +31,7 @@ go test -v ./internal/build -run TestParseScriptMetadata
 - `helper/`, `helperhistory/`: helper service jobs and their shared run history.
 - `image/`: overlay CRUD (ext3, SquashFS, sif), freeze, resize, locking.
 - `libexec/`: self-provisioned toolchain: micromamba, and the Apptainer bundle (`apptainer`, `mksquashfs`, `squashfuse_ll`, `fuse-overlayfs`, `fuse2fs`) downloaded from the `condatainer/libexec` release.
-- `lifecycle/`: the releases at which a name was added, deprecated and retired, and the check on them.
+- `lifecycle/`: the releases at which a name was added, deprecated and retired, the check on them, and the running client's release.
 - `logging/`: context-carried logger and raw-output writer.
 - `module/`: a module name (`samtools/1.22`) and a dependency on one: normalizing, the character rule, and the `#DEP:` version family and range.
 - `notation/`: the `#KEY: value options ## comment` header lines. Finds where a header block ends, scans it, checks the shebang and decodes each line into a reader's struct.

@@ -49,6 +49,9 @@ var _, oldNames = notation.Names(header{})
 // HeaderStruct is the struct the header block of a helper decodes into, for what lists the names it reads.
 func HeaderStruct() any { return header{} }
 
+// FileKind names the kind of file this struct reads, for a refusal.
+func (header) FileKind() string { return "helper" }
+
 // passed are the headers a helper carries for another reader, which Parse passes over silently.
 //   - cnt's updater reads #AUTOUPDATE:, and nothing in this client does.
 var passed = []string{"#AUTOUPDATE"}
@@ -121,7 +124,7 @@ func unknown(path string, text []byte) []string {
 			continue
 		}
 		out = append(out, a.Key)
-		ignored = append(ignored, utils.IgnoredLine{Line: a.Line, Text: a.Key + ": is not a helper header"})
+		ignored = append(ignored, utils.IgnoredLine{Line: a.Line, Text: a.Key + ": " + notation.NotAHeader(header{}.FileKind())})
 	}
 	utils.WarnIgnoredLines(path, ignored)
 	return out

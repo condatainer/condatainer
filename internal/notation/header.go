@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/condatainer/condatainer/internal/lifecycle"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
@@ -16,7 +17,8 @@ import (
 //   - A struct embedded by value with no tag is a part: its fields read their keys as the struct's own do. A part embeds no part.
 //   - A string field reads a text header, as Text does. A field whose type has UnmarshalText reads the text header through it, as Flag does. A struct field reads a line through Decode.
 //   - A slice of either reads every line of its key, in the order written. Any other field reads one line, and a second line of its key is refused, naming the first.
-//   - A key with no field is refused, unless pass names it: a header another reader of the same file reads.
+//   - A key with no field is refused as NotAHeader says, unless pass names it: a header another reader of the same file reads.
+//   - The kind of file is what the struct's FileKind method returns, if it has one.
 //   - Every line is read, and every problem is returned, joined.
 //   - The struct's declared Changes apply to its keys as Decode applies them to options. A retired key is a problem that matches ErrRetired.
 //   - The warnings are returned beside the problems, and a line that has one is still read.
@@ -46,7 +48,7 @@ func DecodeHeader(text []byte, dst any, pass ...string) (warnings []*Error, err 
 		path, ok := hp.fields[key]
 		if !ok {
 			if !slices.Contains(pass, a.Key) {
-				errs = append(errs, &Error{Key: a.Key, Line: a.Line, Err: utils.Accepting(utils.Refuse(ErrHeader, "it is not read here"), "; the headers read are "+strings.Join(hp.keys, ", "))})
+				errs = append(errs, &Error{Key: a.Key, Line: a.Line, Err: utils.Refuse(ErrHeader, "%s", NotAHeader(kindOf(dst)))})
 			}
 			continue
 		}
@@ -74,6 +76,26 @@ func DecodeHeader(text []byte, dst any, pass ...string) (warnings []*Error, err 
 		f.Set(reflect.Append(f, elem))
 	}
 	return warnings, errors.Join(errs...)
+}
+
+// NotAHeader is what is wrong with a key that a file of kind, such as "build recipe", does not read. It names the client's release when that is known.
+func NotAHeader(kind string) string {
+	out := "is not a header read here"
+	if kind != "" {
+		out = "is not a " + kind + " header"
+	}
+	if lifecycle.Client != "" {
+		out += " in CondaTainer " + lifecycle.Client
+	}
+	return out
+}
+
+// kindOf is the kind of file the header struct v reads, or "" when it does not say.
+func kindOf(v any) string {
+	if k, ok := v.(interface{ FileKind() string }); ok {
+		return k.FileKind()
+	}
+	return ""
 }
 
 // Keys lists the keys a struct for DecodeHeader reads, in field order, with a part's keys where the part sits.

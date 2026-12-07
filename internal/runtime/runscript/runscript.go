@@ -41,6 +41,9 @@ var keys = notation.Keys(header{})
 // HeaderStruct is the struct the header block of a run script decodes into, for what lists the names it reads.
 func HeaderStruct() any { return header{} }
 
+// FileKind names the kind of file this struct reads, for a refusal.
+func (header) FileKind() string { return "run script" }
+
 // passed are the headers a run script carries for another reader, which Parse passes over.
 //   - cnt's updater reads #AUTOUPDATE:, and nothing in this client does.
 //   - Any other header is refused, so a typo or a header of another kind of file never drops silently.

@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -156,5 +157,24 @@ func TestDepDrift(t *testing.T) {
 	}
 	if depKindOf(runscript.HeaderStruct()).options == nil {
 		t.Error("a run script's #DEP: has no options")
+	}
+}
+
+// Each reader names its kind of file, so a header it does not read is refused by that name and this release.
+func TestEachReaderNamesItsKind(t *testing.T) {
+	for _, tc := range []struct {
+		header any
+		kind   string
+	}{
+		{recipe.HeaderStruct(), "build recipe"},
+		{runscript.HeaderStruct(), "run script"},
+		{helperscript.HeaderStruct(), "helper"},
+	} {
+		dst := reflect.New(reflect.TypeOf(tc.header)).Interface()
+		_, err := notation.DecodeHeader([]byte("#FOO: bar\n"), dst)
+		want := "#FOO: is not a " + tc.kind + " header in CondaTainer " + config.Version
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: err = %v, want it to contain %q", tc.kind, err, want)
+		}
 	}
 }

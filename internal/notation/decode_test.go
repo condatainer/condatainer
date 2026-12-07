@@ -266,7 +266,7 @@ func TestInFile(t *testing.T) {
 		"bad.sh: of the whole file\n" +
 		`bad.sh:2: #MAIN: "no" is not a flag value; a flag is written bare, or as true or false` + "\n" +
 		"bad.sh:3: #DESC: late\n" +
-		"bad.sh:3: #NOPE: it is not read here; the headers read are #MAIN, #DESC"
+		"bad.sh:3: #NOPE: is not a header read here"
 	if err == nil || err.Error() != want || !errors.Is(err, ErrValue) || !errors.Is(err, ErrHeader) {
 		t.Errorf("InFile =\n%v\nwant\n%s", err, want)
 	}

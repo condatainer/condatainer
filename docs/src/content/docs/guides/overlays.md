@@ -363,7 +363,7 @@ To give the script different CPUs, memory or time for each overlay, see [Resourc
 
 ```text
 [CNT✗] Cannot parse bad.sh:
-bad.sh:3: #FOO: it is not read here; the headers read are #DESC, #DEP, #SLOT, #BIND, #NCPU, #MEM, #TIME, #GPU, #NAME, #OUTPUT, #ERROR, #PARTITION, #ACCOUNT, #WRITABLE, #FAKEROOT
+bad.sh:3: #FOO: is not a run script header in CondaTainer 0.2.0
 bad.sh:4: #MEM: no value is given
 bad.sh:5: #NCPU: "0" is not a positive whole number
 ```

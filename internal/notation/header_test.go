@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/condatainer/condatainer/internal/lifecycle"
 )
 
 type lineDep struct {
@@ -42,12 +44,28 @@ func TestDecodeHeaderReadsEachKeyIntoItsField(t *testing.T) {
 	}
 }
 
+// A refusal of a header names the kind of file and the client's release, each when it is known.
+func TestNotAHeader(t *testing.T) {
+	old := lifecycle.Client
+	t.Cleanup(func() { lifecycle.Client = old })
+	for _, tc := range []struct{ kind, client, want string }{
+		{"build recipe", "1.2.0", "is not a build recipe header in CondaTainer 1.2.0"},
+		{"helper", "", "is not a helper header"},
+		{"", "1.2.0", "is not a header read here in CondaTainer 1.2.0"},
+	} {
+		lifecycle.Client = tc.client
+		if got := NotAHeader(tc.kind); got != tc.want {
+			t.Errorf("NotAHeader(%q) with client %q = %q, want %q", tc.kind, tc.client, got, tc.want)
+		}
+	}
+}
+
 // A key with no field is refused unless passed over, a one-line key written twice is refused, and every problem is reported.
 func TestDecodeHeaderRefusesWhatItDoesNotRead(t *testing.T) {
 	var f headerFile
 	text := "#DEPS: a/1\n#DESC: one\n#DESC: two\n#NCPU: 4\n#DEP: a/1 bogus=1\n"
 	_, err := DecodeHeader([]byte(text), &f, "#NCPU")
-	for _, want := range []string{"line 1: #DEPS: it is not read here", "line 3: #DESC: it is written on line 2 too", "line 5: #DEP: unknown option bogus="} {
+	for _, want := range []string{"line 1: #DEPS: is not a header read here", "line 3: #DESC: it is written on line 2 too", "line 5: #DEP: unknown option bogus="} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("err = %v, want it to contain %q", err, want)
 		}

@@ -10,12 +10,12 @@ import (
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
-// Source is one #SOURCE: declaration: a name the recipe body refers to as
-// $CNT_BUILD_SRC_<name>, the machines its file is for, and where the file comes from.
+// Input is one #INPUT: declaration: a name the recipe body refers to as
+// $CNT_BUILD_INPUT_<name>, the machines its file is for, and where the file comes from.
 //
 // A link only the user holds — expiring, per-user, EULA-gated — is declared with
 // a Prompt instead of a URL, and the tool asks for it. The answer is never recorded.
-type Source struct {
+type Input struct {
 	Name   string
 	Arch   Arches
 	URL    string
@@ -24,12 +24,12 @@ type Source struct {
 }
 
 // For reports whether the line applies on arch.
-func (s Source) For(arch string) bool {
+func (s Input) For(arch string) bool {
 	return slices.Contains(s.Arch, ArchNoarch) || slices.Contains(s.Arch, Arch(arch))
 }
 
-// sourceLine is a #SOURCE: line as written.
-type sourceLine struct {
+// inputLine is a #INPUT: line as written.
+type inputLine struct {
 	Name   string `part:",value"`
 	Arch   Arches `part:"arch"`
 	URL    string `part:"url"`
@@ -37,21 +37,21 @@ type sourceLine struct {
 	Line   int    `part:",line"`
 }
 
-// ErrNoSourceForArch is returned when a source is declared per architecture and
+// ErrNoInputForArch is returned when an input is declared per architecture and
 // none of its lines is for the one asked about.
-var ErrNoSourceForArch = errors.New("no #SOURCE: for this architecture")
+var ErrNoInputForArch = errors.New("no #INPUT: for this architecture")
 
-// readSource checks one #SOURCE: line.
+// readInput checks one #INPUT: line.
 //   - The name becomes an environment variable, so it holds only what one can.
 //   - arch= is required. A line has exactly one of url=, a download, and prompt=, a question put to the user.
 //   - url= is an http or https link with a host, which the build can fetch. Its {name} tokens are filled before the fetch, so they parse as text here.
-func readSource(line sourceLine) (Source, error) {
-	fail := func(format string, args ...any) (Source, error) {
-		return Source{}, notation.ErrorAt("#SOURCE", line.Line, format, args...)
+func readInput(line inputLine) (Input, error) {
+	fail := func(format string, args ...any) (Input, error) {
+		return Input{}, notation.ErrorAt("#INPUT", line.Line, format, args...)
 	}
 	switch {
 	case !utils.IsName(line.Name):
-		return fail("%w", utils.Accepting(fmt.Errorf("%q is not a source name", line.Name), ": letters, digits and underscores, starting with a letter"))
+		return fail("%w", utils.Accepting(fmt.Errorf("%q is not an input name", line.Name), ": letters, digits and underscores, starting with a letter"))
 	case len(line.Arch) == 0:
 		return fail("arch= is required: noarch, or amd64 and arm64")
 	case line.URL != "" && line.Prompt != "":
@@ -61,7 +61,7 @@ func readSource(line sourceLine) (Source, error) {
 	case line.URL != "" && !isFetchable(line.URL):
 		return fail("url=%s is not an http or https link with a host", line.URL)
 	}
-	return Source(line), nil
+	return Input(line), nil
 }
 
 // isFetchable reports whether raw is an http or https URL with a host.
@@ -70,21 +70,21 @@ func isFetchable(raw string) bool {
 	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
 }
 
-// deriveArch is where a recipe builds, from its #SOURCE: lines.
+// deriveArch is where a recipe builds, from its #INPUT: lines.
 //   - Two lines of one name never share an architecture, and noarch is never beside another line of its name.
 //   - It is the architectures every name has a line for, with noarch covering all.
 //   - All lines noarch make the result noarch. No line at all builds anywhere.
-func deriveArch(sources []Source) ([]Arch, error) {
-	if len(sources) == 0 {
+func deriveArch(inputs []Input) ([]Arch, error) {
+	if len(inputs) == 0 {
 		return nil, nil
 	}
-	byName := map[string][]Source{}
+	byName := map[string][]Input{}
 	var names []string
 	allNoarch := true
-	for _, src := range sources {
+	for _, src := range inputs {
 		for _, other := range byName[src.Name] {
 			if slices.Contains(src.Arch, ArchNoarch) || slices.Contains(other.Arch, ArchNoarch) || slices.ContainsFunc(src.Arch, func(a Arch) bool { return slices.Contains(other.Arch, a) }) {
-				return nil, notation.ErrorAt("#SOURCE", src.Line, "%s is for one architecture twice, here and on line %d", src.Name, other.Line)
+				return nil, notation.ErrorAt("#INPUT", src.Line, "%s is for one architecture twice, here and on line %d", src.Name, other.Line)
 			}
 		}
 		if _, seen := byName[src.Name]; !seen {
@@ -99,36 +99,36 @@ func deriveArch(sources []Source) ([]Arch, error) {
 	var out []Arch
 	for _, arch := range []Arch{ArchAMD64, ArchARM64} {
 		if !slices.ContainsFunc(names, func(name string) bool {
-			return !slices.ContainsFunc(byName[name], func(s Source) bool { return s.For(string(arch)) })
+			return !slices.ContainsFunc(byName[name], func(s Input) bool { return s.For(string(arch)) })
 		}) {
 			out = append(out, arch)
 		}
 	}
 	if len(out) == 0 {
-		return nil, notation.ErrorAt("#SOURCE", 0, "no architecture has a line for every source name")
+		return nil, notation.ErrorAt("#INPUT", 0, "no architecture has a line for every input name")
 	}
 	return out, nil
 }
 
-// SourcesFor returns the #SOURCE: lines that apply on arch, one per name, in
+// InputsFor returns the #INPUT: lines that apply on arch, one per name, in
 // declaration order. A name declared only for other architectures is an error.
-func (r *Recipe) SourcesFor(arch string) ([]Source, error) {
-	var out []Source
-	for _, src := range r.Sources {
+func (r *Recipe) InputsFor(arch string) ([]Input, error) {
+	var out []Input
+	for _, src := range r.Inputs {
 		if src.For(arch) {
 			out = append(out, src)
 		}
 	}
-	for _, src := range r.Sources {
-		if !hasSourceName(out, src.Name) {
-			return out, fmt.Errorf("%w: #SOURCE: %s has no line for %s", ErrNoSourceForArch, src.Name, arch)
+	for _, src := range r.Inputs {
+		if !hasInputName(out, src.Name) {
+			return out, fmt.Errorf("%w: #INPUT: %s has no line for %s", ErrNoInputForArch, src.Name, arch)
 		}
 	}
 	return out, nil
 }
 
-func hasSourceName(sources []Source, name string) bool {
-	for _, src := range sources {
+func hasInputName(inputs []Input, name string) bool {
+	for _, src := range inputs {
 		if src.Name == name {
 			return true
 		}
@@ -137,12 +137,12 @@ func hasSourceName(sources []Source, name string) bool {
 }
 
 // Prompts returns every question a build on arch must put to the user: each
-// asked #SOURCE: that applies on arch, in declaration order. The answers are
+// asked #INPUT: that applies on arch, in declaration order. The answers are
 // consumed by the fetch and never reach the recipe.
 func (r *Recipe) Prompts(arch string) []string {
 	var out []string
-	sources, _ := r.SourcesFor(arch)
-	for _, src := range sources {
+	inputs, _ := r.InputsFor(arch)
+	for _, src := range inputs {
 		if src.Prompt != "" {
 			out = append(out, src.Prompt)
 		}

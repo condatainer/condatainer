@@ -32,7 +32,7 @@ type Entry struct {
 	// taken on trust from the manifest.
 	Identity meta.KeyRef
 	Equiv    meta.KeyRef
-	// Archs are the architectures the vendored recipe's #SOURCE: lines build for,
+	// Archs are the architectures the vendored recipe's #INPUT: lines build for,
 	// empty for an entry with no recipe or one with no source.
 	Archs []recipe.Arch
 }

@@ -49,7 +49,7 @@ func TestExternalScriptAnswersToTheRecipeRules(t *testing.T) {
 	for _, content := range []string{
 		"#!/bin/bash\n#TYPE: tool\n",
 		"#!/bin/bash\n#DEPS: samtools/1.22\n",
-		"#!/bin/bash\n#TARGET: tool/1.0\n#SOURCE: pkg url=https://example.org/x\n",
+		"#!/bin/bash\n#TARGET: tool/1.0\n#INPUT: pkg url=https://example.org/x\n",
 	} {
 		if _, err := ExternalTarget(writeScript(t, content)); !errors.Is(err, recipe.ErrInvalid) {
 			t.Errorf("%q: err = %v, want recipe.ErrInvalid", content, err)

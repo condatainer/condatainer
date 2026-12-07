@@ -313,7 +313,7 @@ func TestParseChecksTokens(t *testing.T) {
 
 // A build recipe refuses every header it does not read, a header of another kind of file included, and passes over the ones another reader of the file reads.
 func TestParseRefusesAHeaderItDoesNotRead(t *testing.T) {
-	for _, key := range []string{"#DEPS: samtools/1.22", "#ARCH: amd64", "#INPUT: which release?", "#SLOT: genome", "#BIND: /a:/b"} {
+	for _, key := range []string{"#DEPS: samtools/1.22", "#ARCH: amd64", "#VALUE: which release?", "#SLOT: genome", "#BIND: /a:/b"} {
 		_, err := Parse("recipes/tool/1.0", strings.NewReader("#!/bin/bash\n"+key+"\necho build\n"))
 		if !errors.Is(err, ErrInvalid) || !errors.Is(err, notation.ErrHeader) || !strings.Contains(err.Error(), ":2: ") {
 			t.Errorf("%q: err = %v, want refused on line 2", key, err)

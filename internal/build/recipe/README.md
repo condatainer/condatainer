@@ -31,23 +31,23 @@ Reads one build recipe file: its headers, the checks across them, its `#TARGET:`
 ## `#PH:` per architecture
 
 - `arch=` on a `#PH:` gives an axis its own list for each machine. An axis without it has one list, for every machine the recipe builds for, and never changes which those are.
-- With `#SOURCE:` lines, they decide where the recipe builds and `#PH:` only narrows it per version, so a `#PH:` line names only machines they build for.
-- Without `#SOURCE:` lines, the `#PH:` lines written with `arch=` decide. A recipe that installs from conda or npm has no download line, and still needs to say where a version works.
+- With `#INPUT:` lines, they decide where the recipe builds and `#PH:` only narrows it per version, so a `#PH:` line names only machines they build for.
+- Without `#INPUT:` lines, the `#PH:` lines written with `arch=` decide. A recipe that installs from conda or npm has no download line, and still needs to say where a version works.
 - `#PH:` never makes a recipe `noarch`. That describes the content, which only a file the recipe downloads can vouch for.
 - `arch=` on `#PH:` says which machines can build a version, not what the content is. A `noarch` recipe builds on every machine, so its `#PH:` lines may differ per machine and the result stays `noarch`.
 - An axis written with `arch=` has a line for every machine the recipe builds for. One whose lines disagree with another's is refused, not narrowed, so a forgotten line is not a machine silently dropped.
 - One file holds every architecture, so every variant keeps one recipe digest.
 
-## `#SOURCE:`
+## `#INPUT:`
 
-- `#SOURCE:` declares a file the build fetches: a name, `arch=`, and either `url=`, a download, or `prompt=`, a question put to the user. Two ways to get one file are never written on one line.
+- `#INPUT:` declares a file the build fetches: a name, `arch=`, and either `url=`, a download, or `prompt=`, a question put to the user. Two ways to get one file are never written on one line.
 - A `url=` is an http or https link with a host, checked when the recipe is read, so a link the build could never fetch fails before any build starts.
 - A URL and a prompt expand with the template. The name survives expansion unchanged, and the identity records the fetched digest against it.
 - `arch=` is required: `noarch`, or `amd64` and `arm64` in Go's spelling. Vendors spell architectures too many ways for a placeholder, so each architecture's file is its own line.
 - Where a recipe builds is derived from its lines, so it is stated once: the architectures every name has a line for. All lines `noarch` make the result `noarch`. With no line, the `#PH:` lines written with `arch=` decide, and without those it builds anywhere.
 - A name's lines never share an architecture, so which line applies never depends on order. A name with lines only for other architectures is an error, not an unset variable.
-- `Recipe.Prompts` is the asked sources for the machine, in declaration order. Answers split by count alone.
-- A definition declares no `#SOURCE:`, because nothing would fetch it.
+- `Recipe.Prompts` is the asked inputs for the machine, in declaration order. Answers split by count alone.
+- A definition declares no `#INPUT:`, because nothing would fetch it.
 - The header is a comment, so changing a URL moves no key. Only the bytes it served can, through the recorded digests.
 
 ## `#ENV:`

@@ -58,7 +58,7 @@ func TestParseReadsARunScript(t *testing.T) {
 func TestParseRefuses(t *testing.T) {
 	for text, want := range map[string]string{
 		"#SLOTS: genome":                         "2: #SLOTS",
-		"#SOURCE: ref url=https://x.org/a":       "2: #SOURCE",
+		"#INPUT: ref url=https://x.org/a":        "2: #INPUT",
 		"#TODO: pin the index":                   "2: #TODO",
 		"#DEP: samtools optional=true":           "unknown option optional=",
 		"#DEP: samtools/1.22 min=1.10":           "min=1.10 is outside samtools/1.22",

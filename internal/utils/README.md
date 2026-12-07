@@ -11,9 +11,9 @@
 ## Names
 
 - Every name check lives here, so two readers cannot drift apart on one rule.
-- `IsName` is the one rule for a name an author declares: an option, a `#PH:` axis and its `{name}` token, a `#SOURCE:`, a slot, a group, a short name and a helper parameter.
+- `IsName` is the one rule for a name an author declares: an option, a `#PH:` axis and its `{name}` token, a `#INPUT:`, a slot, a group, a short name and a helper parameter.
   - A name is kept as written. Nothing changes its case, so no two names can meet as one, and upper case is allowed.
-  - It starts with a letter, so a name that becomes a variable, a parameter or `$CNT_BUILD_SRC_<name>`, is one a shell can read.
+  - It starts with a letter, so a name that becomes a variable, a parameter or `$CNT_BUILD_INPUT_<name>`, is one a shell can read.
 - `IsVariableName` is a shell variable an author or a manifest gives: an `#ENV:` name, a slot's `env=`, and an artifact's recorded variables.
 - A module name is not here. Its parts, versions and `--` are `internal/module`'s rule.
 

@@ -84,10 +84,10 @@ What CondaTainer embeds in an image: what it says it is, what loading it does to
   - Only a data dependency's equivalence key is read, so a build can derive its key before that dependency exists.
 - The manifest freezes each dependency's role, so verification never reapplies a newer policy.
 - A dependency missing a key is unrecorded, and `provenance_complete` becomes false.
-- `#SOURCE:` files enter identity as `name=digest` of the bytes as served.
+- `#INPUT:` files enter identity as `name=digest` of the bytes as served.
   - The URL never enters. A location is not part of what the build was.
   - The manifest records `{name, sha256}` only, so a link carrying an auth token is never published.
-  - Equivalence carries no sources. A re-cut file makes a different build that still substitutes for what a recipe asks.
+  - Equivalence carries no inputs. A re-cut file makes a different build that still substitutes for what a recipe asks.
 
 ### The payload key
 

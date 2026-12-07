@@ -101,7 +101,7 @@ func (b *BuildObject) buildScript(ctx context.Context, buildDeps bool) error {
 	// predicted. This costs a download that an installed artifact would have
 	// made unnecessary, and saves the build behind it — which for the recipes
 	// that declare sources is hours against gigabytes.
-	if err := b.fetchDeclaredSources(ctx); err != nil {
+	if err := b.fetchDeclaredInputs(ctx); err != nil {
 		b.Cleanup(true) //nolint:errcheck
 		return err
 	}
@@ -328,13 +328,13 @@ fi
 		filepath.Join(b.ws.CntDir, b.spec.Image.Name)+":"+prefix,
 		b.ws.TmpDir+":"+ScratchPath)
 
-	// Fetched sources, read-only: the digest recorded for each describes the
+	// Inputs sources, read-only: the digest recorded for each describes the
 	// bytes that arrived, so a recipe that rewrote one in place would leave the
 	// record naming something that is gone. A recipe that needs to alter a
 	// source copies it into $CNT_BUILD_TMPDIR first.
-	if len(b.spec.Source.Fetched) > 0 {
-		bindDirs = append(bindDirs, b.sourceDir()+":"+SourcePath+":ro")
-		envSettings = append(envSettings, sourceEnvFor(b.spec.Source.Fetched)...)
+	if len(b.spec.Source.Inputs) > 0 {
+		bindDirs = append(bindDirs, b.inputDir()+":"+InputPath+":ro")
+		envSettings = append(envSettings, inputEnvFor(b.spec.Source.Inputs)...)
 	}
 
 	opts := execpkg.Options{

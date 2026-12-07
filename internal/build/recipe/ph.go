@@ -71,12 +71,12 @@ func (rec *Recipe) readPH(axis phAxis) error {
 
 // phArch checks the #PH: lines written with arch= against where the recipe builds.
 //   - arch= on #PH: says which machines can build each version, and says nothing about the content.
-//   - With #SOURCE: lines, those decide where it builds, and each #PH: architecture is one they build for. A noarch recipe builds on every machine.
+//   - With #INPUT: lines, those decide where it builds, and each #PH: architecture is one they build for. A noarch recipe builds on every machine.
 //   - Without, the #PH: lines decide: the recipe builds on every architecture they name.
 //   - An axis written with arch= has a line for every architecture the recipe builds for.
 func (rec *Recipe) phArch() error {
-	basis := "the #SOURCE: lines build for"
-	if named := rec.axisArches(); len(rec.Sources) == 0 && len(named) > 0 {
+	basis := "the #INPUT: lines build for"
+	if named := rec.axisArches(); len(rec.Inputs) == 0 && len(named) > 0 {
 		rec.Arch = named
 		basis = "another #PH: line is written for"
 	}
@@ -92,7 +92,7 @@ func (rec *Recipe) phArch() error {
 		for _, line := range lines {
 			for _, arch := range line.Arch {
 				if !slices.Contains(builds, arch) {
-					return notation.ErrorAt("#PH", line.Line, "%s is for %s, and no #SOURCE: line builds for it", name, arch)
+					return notation.ErrorAt("#PH", line.Line, "%s is for %s, and no #INPUT: line builds for it", name, arch)
 				}
 			}
 		}

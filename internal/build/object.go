@@ -91,7 +91,7 @@ type BuildObject struct {
 	description string
 
 	// Every question the build puts to the user and the answers, same order: one
-	// per asked #SOURCE:, consumed by the fetch. None is in Spec, so none can
+	// per asked #INPUT:, consumed by the fetch. None is in Spec, so none can
 	// enter the manifest.
 	inputPrompts []string
 	inputAnswers []string
@@ -693,7 +693,7 @@ func descOf(text []byte) string {
 	return ""
 }
 
-// parseRecipeHeaders reads the #DEP: lines, the asked #SOURCE: prompts and the #TEST: commands from the build source.
+// parseRecipeHeaders reads the #DEP: lines, the asked #INPUT: prompts and the #TEST: commands from the build source.
 // Skips parsing when the catalog already materialized the recipe, whose deps arrive expanded.
 func (b *BuildObject) parseRecipeHeaders(ctx context.Context) error {
 	if b.inputPrompts != nil || b.tempSource {
@@ -718,7 +718,7 @@ func (b *BuildObject) parseRecipeHeaders(ctx context.Context) error {
 	return nil
 }
 
-// collectInputAnswers asks for every question the recipe declares: each asked #SOURCE:, in order.
+// collectInputAnswers asks for every question the recipe declares: each asked #INPUT:, in order.
 func (b *BuildObject) collectInputAnswers(ctx context.Context) error {
 	b.inputAnswers = []string{}
 	if len(b.inputPrompts) == 0 || planOnly(ctx) {

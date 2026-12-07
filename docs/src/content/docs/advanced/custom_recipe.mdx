@@ -9,16 +9,16 @@ When no Conda channel or recipe source provides what you need, write a **build r
 
 An application overlay provides executable software tools. Download prebuilt programs and install them under `$CNT_BUILD_PREFIX/bin`.
 
-Prefer downloading prebuilt binaries with `#SOURCE:` lines rather than compiling code from source during the build.
+Prefer downloading prebuilt binaries with `#INPUT:` lines rather than compiling code from source during the build.
 
 ```bash title="Archive (tar.gz)" tabs="app"
 #!/bin/bash
 #DESC: Pangenome graph read alignment and inference tool
 #TARGET: rpvg/1.0
-#SOURCE: rpvg arch=amd64 url=https://github.com/jonassibbesen/rpvg/releases/download/v1.0/rpvg-v1.0_linux.tar.gz
+#INPUT: rpvg arch=amd64 url=https://github.com/jonassibbesen/rpvg/releases/download/v1.0/rpvg-v1.0_linux.tar.gz
 
 mkdir -p "$CNT_BUILD_PREFIX/bin"
-tar -xzf "$CNT_BUILD_SRC_rpvg" -C "$CNT_BUILD_PREFIX/bin"
+tar -xzf "$CNT_BUILD_INPUT_rpvg" -C "$CNT_BUILD_PREFIX/bin"
 ```
 
 ```bash title="Template (Multi-Version)" tabs="app"
@@ -26,21 +26,21 @@ tar -xzf "$CNT_BUILD_SRC_rpvg" -C "$CNT_BUILD_PREFIX/bin"
 #DESC: Pangenome graph read alignment and inference tool {version}
 #TARGET: rpvg/{version}
 #PH: version values=1.0,0.9
-#SOURCE: rpvg arch=amd64 url=https://github.com/jonassibbesen/rpvg/releases/download/v{version}/rpvg-v{version}_linux.tar.gz
+#INPUT: rpvg arch=amd64 url=https://github.com/jonassibbesen/rpvg/releases/download/v{version}/rpvg-v{version}_linux.tar.gz
 
 mkdir -p "$CNT_BUILD_PREFIX/bin"
-tar -xzf "$CNT_BUILD_SRC_rpvg" -C "$CNT_BUILD_PREFIX/bin"
+tar -xzf "$CNT_BUILD_INPUT_rpvg" -C "$CNT_BUILD_PREFIX/bin"
 ```
 
 ```bash title="Standalone Binary" tabs="app"
 #!/bin/bash
 #DESC: Command-line JSON processor
 #TARGET: jq/1.7.1
-#SOURCE: jq arch=amd64 url=https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-linux-amd64
-#SOURCE: jq arch=arm64 url=https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-linux-arm64
+#INPUT: jq arch=amd64 url=https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-linux-amd64
+#INPUT: jq arch=arm64 url=https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-linux-arm64
 
 mkdir -p "$CNT_BUILD_PREFIX/bin"
-install -m 755 "$CNT_BUILD_SRC_jq" "$CNT_BUILD_PREFIX/bin/jq"
+install -m 755 "$CNT_BUILD_INPUT_jq" "$CNT_BUILD_PREFIX/bin/jq"
 ```
 
 Build the recipe and test the resulting overlay:
@@ -51,7 +51,7 @@ condatainer exec -o ./rpvg.sqf rpvg --help
 ```
 
 - `#TARGET:` defines the overlay's name. At build and runtime, `$CNT_BUILD_PREFIX` expands to `/cnt/<name>`.
-- `#SOURCE:` downloads a file before the script runs, and `#PH:` makes a template. Both are described under [Headers](#headers).
+- `#INPUT:` downloads a file before the script runs, and `#PH:` makes a template. Both are described under [Headers](#headers).
 - The application's `bin/` directory is automatically prepended to `PATH`.
 
 ## Data Recipe
@@ -65,10 +65,10 @@ A data overlay packages reference files that tools read, such as reference genom
 #!/bin/bash
 #DESC: GENCODE release 47 annotation GTF
 #TARGET: myproj/gtf/47
-#SOURCE: gtf arch=noarch url=https://ftp.ebi.ac.uk/pub/databases/gencode/Gencode_human/release_47/gencode.v47.annotation.gtf.gz
+#INPUT: gtf arch=noarch url=https://ftp.ebi.ac.uk/pub/databases/gencode/Gencode_human/release_47/gencode.v47.annotation.gtf.gz
 #ENV: ANNOTATION_GTF value={prefix}/annotation.gtf
 
-pigz -dc -p "$NCPU" "$CNT_BUILD_SRC_gtf" > "$CNT_BUILD_PREFIX/annotation.gtf"
+pigz -dc -p "$NCPU" "$CNT_BUILD_INPUT_gtf" > "$CNT_BUILD_PREFIX/annotation.gtf"
 ```
 
 ```bash title="Build with Dependencies" tabs="data"
@@ -156,7 +156,7 @@ Headers are directive lines written as `#KEY: value` at the top of the recipe. A
 | `#LICENSE:` | SPDX license identifier (e.g., `MIT`), recorded in the overlay metadata. |
 | `#REDISTRIBUTE:` | `yes` or `no`: determines whether the overlay can be published to a public registry (see [Publish Prebuilt Overlays](custom_source.mdx#publish-prebuilt-overlays)). |
 | `#NCPU:`, `#MEM:`, `#TIME:`, `#GPU:` | Resources the build asks for, such as `16`, `24G`, `2h` and `a100:2`. A bare `#MEM:` number is in GiB, and a bare `#TIME:` number is in hours. Every form is in [Memory and Time Values](../guides/scheduler.mdx#memory-and-time-values). |
-| [`#SOURCE:`](#source) | A file to fetch and verify before the script runs. |
+| [`#INPUT:`](#input) | A file to fetch and verify before the script runs. |
 | [`#ENV:`](#env) | An environment variable the overlay sets when mounted. |
 | [`#PH:`](#ph) | A placeholder of a template, and the values it takes. |
 | [`#DEP:`](#dep) | An overlay the build needs (data recipes only). |
@@ -165,14 +165,14 @@ Headers are directive lines written as `#KEY: value` at the top of the recipe. A
 - A header key is upper case, written straight after the `#`.
 - Headers are read from the comment lines at the top of the recipe, before its first command. A header below the first command, such as one inside a heredoc, is ignored.
 
-### `#SOURCE:`
+### `#INPUT:`
 
-`#SOURCE:` names a file to download before the script runs. The script reads it at `$CNT_BUILD_SRC_<name>`, where `<name>` is the word after `#SOURCE:`: letters, digits and underscores, starting with a letter.
+`#INPUT:` names a file to download before the script runs. The script reads it at `$CNT_BUILD_INPUT_<name>`, where `<name>` is the word after `#INPUT:`: letters, digits and underscores, starting with a letter.
 
 ```bash
-#SOURCE: tool arch=amd64 url=https://example.org/tool-linux-amd64
-#SOURCE: tool arch=arm64 url=https://example.org/tool-linux-arm64
-#SOURCE: data arch=noarch url=https://example.org/data.tar.gz
+#INPUT: tool arch=amd64 url=https://example.org/tool-linux-amd64
+#INPUT: tool arch=arm64 url=https://example.org/tool-linux-arm64
+#INPUT: data arch=noarch url=https://example.org/data.tar.gz
 ```
 
 | Option | Meaning |
@@ -181,9 +181,9 @@ Headers are directive lines written as `#KEY: value` at the top of the recipe. A
 | `url=` | An `http` or `https` link. |
 | `prompt='Question'` | Asks for the file when the build starts, in place of `url=`. A line has one of `url=` and `prompt=`. See [Authenticated or expiring links](#authenticated-or-expiring-links). |
 
-An architecture is the kind of CPU a machine has, such as `amd64` (x86-64) or `arm64`. Where a recipe builds comes from its `#SOURCE:` lines:
+An architecture is the kind of CPU a machine has, such as `amd64` (x86-64) or `arm64`. Where a recipe builds comes from its `#INPUT:` lines:
 
-- A recipe builds on the machines that have a line for every name. Above, that is `amd64` and `arm64`. With no `#SOURCE:` line, it builds on any machine, and a `#PH:` written with `arch=` limits it to those machines.
+- A recipe builds on the machines that have a line for every name. Above, that is `amd64` and `arm64`. With no `#INPUT:` line, it builds on any machine, and a `#PH:` written with `arch=` limits it to those machines.
 - Give a name one line for each architecture, or a single `noarch` line. When every line is `noarch`, the overlay's content is the same on any architecture.
 - A `noarch` overlay built with other overlays records their identities, so a build on another architecture gets a different [identity](../guides/identity.md). To use one build everywhere, publish it and download the prebuilt.
 
@@ -195,9 +195,9 @@ Some software downloads require temporary and signed URLs tied to a user account
 #!/bin/bash
 #DESC: 10x Genomics single-cell RNA-seq pipeline
 #TARGET: cellranger/9.0.1
-#SOURCE: crx arch=amd64 prompt='Paste the cellranger-9.0.1.tar.gz link from the 10x Genomics downloads page, or the path of the file'
+#INPUT: crx arch=amd64 prompt='Paste the cellranger-9.0.1.tar.gz link from the 10x Genomics downloads page, or the path of the file'
 
-tar -xf "$CNT_BUILD_SRC_crx" -C "$CNT_BUILD_PREFIX" --strip-components=1 --no-same-owner
+tar -xf "$CNT_BUILD_INPUT_crx" -C "$CNT_BUILD_PREFIX" --strip-components=1 --no-same-owner
 ```
 
 When `condatainer create` runs, it displays the prompt and takes one of two answers:
@@ -205,7 +205,7 @@ When `condatainer create` runs, it displays the prompt and takes one of two answ
 - An `http` or `https` link. CondaTainer downloads the file.
 - The path of a file you already downloaded. CondaTainer copies it.
 
-Either way, the recipe reads the file at `$CNT_BUILD_SRC_crx`. A build submitted as a job reads the path on a compute node, so give a path the compute nodes can see.
+Either way, the recipe reads the file at `$CNT_BUILD_INPUT_crx`. A build submitted as a job reads the path on a compute node, so give a path the compute nodes can see.
 
 ### `#ENV:`
 
@@ -295,10 +295,10 @@ Build scripts run under `bash -euo pipefail`, ensuring that any unexpected comma
 | `CNT_BUILD_TYPE` | Overlay type: `app` or `data`. |
 | `CNT_BUILD_PREFIX` | Installation target directory (e.g., `/cnt/rpvg/1.0`). The recipe installs its files here, so it reads this variable. |
 | `CNT_BUILD_TMPDIR` | Scratch directory, also assigned to `TMPDIR`. |
-| `CNT_BUILD_SRC_<name>` | Absolute path to the read-only file fetched by `#SOURCE: <name>`. Copy to `$CNT_BUILD_TMPDIR` before modifying. |
+| `CNT_BUILD_INPUT_<name>` | Absolute path to the read-only file fetched by `#INPUT: <name>`. Copy to `$CNT_BUILD_TMPDIR` before modifying. |
 | `NCPU`, `MEM`, `MEM_GB` | Allocated CPU cores and memory. `MEM` is specified in megabytes. |
 
-Files downloaded via `curl` or `wget` inside the script are not recorded. Declare downloads using `#SOURCE:` so CondaTainer can verify and record digests.
+Files downloaded via `curl` or `wget` inside the script are not recorded. Declare downloads using `#INPUT:` so CondaTainer can verify and record digests.
 
 ## Best Practices
 

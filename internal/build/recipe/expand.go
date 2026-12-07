@@ -50,10 +50,10 @@ func Expand(r *Recipe, vars map[string]string) (*Recipe, error) {
 	// A source URL is where a template varies most: one recipe covers the whole
 	// grid and its URL carries the release, so the name is all that survives
 	// expansion unchanged.
-	out.Sources = make([]Source, len(r.Sources))
-	for i, src := range r.Sources {
+	out.Inputs = make([]Input, len(r.Inputs))
+	for i, src := range r.Inputs {
 		src.URL, src.Prompt = ReplaceVars(src.URL, vars), ReplaceVars(src.Prompt, vars)
-		out.Sources[i] = src
+		out.Inputs[i] = src
 	}
 
 	out.Tests = make([]string, len(r.Tests))

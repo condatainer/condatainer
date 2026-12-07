@@ -34,7 +34,7 @@
 - `project lock` writes the host's artifacts and keeps the others.
 - Restore and `exec` read only the host's artifact, then `noarch`. They never rebuild from another architecture's recipe.
 - A `noarch` pin whose rebuild needs another architecture's tool is fetched from the registry. `--no-prebuilt` is refused for it.
-- Validate expects every covered architecture for every pin, except where the recipe's `#SOURCE:` lines leave it out.
+- Validate expects every covered architecture for every pin, except where the recipe's `#INPUT:` lines leave it out.
 
 ## Remotes
 

@@ -101,7 +101,7 @@ func TestVerifyAsksEveryCoveredArchitectureForAnArtifact(t *testing.T) {
 // A recipe that lists other architectures only has nothing to pin on this one.
 func TestVerifyExcusesAPinWhoseRecipeLeavesTheArchitectureOut(t *testing.T) {
 	root := projectRoot(t)
-	amd, files := archBuild(t, "cellranger/9.0.1", "#SOURCE: crx arch=amd64 prompt=link\necho cellranger\n", "amd64")
+	amd, files := archBuild(t, "cellranger/9.0.1", "#INPUT: crx arch=amd64 prompt=link\necho cellranger\n", "amd64")
 	amdPath := vendor(t, root, amd, files)
 
 	l := New()
@@ -127,7 +127,7 @@ func TestReconcileRepinsForAHostTheKeyIsMissingOn(t *testing.T) {
 	}
 	built, files := archBuild(t, "star/2.7.11b", "echo other\n", other)
 	builtPath := vendor(t, root, built, files)
-	cell, cellFiles := archBuild(t, "cellranger/9.0.1", "#SOURCE: crx arch="+other+" prompt=link\necho cellranger\n", other)
+	cell, cellFiles := archBuild(t, "cellranger/9.0.1", "#INPUT: crx arch="+other+" prompt=link\necho cellranger\n", other)
 	cellPath := vendor(t, root, cell, cellFiles)
 
 	l := New()

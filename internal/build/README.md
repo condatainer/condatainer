@@ -64,7 +64,7 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
 
 ## Sources
 
-- The tool fetches a `#SOURCE:` file, not the recipe, because it can only hash what it downloaded. The digests enter the identity.
+- The tool fetches an `#INPUT:` file, not the recipe, because it can only hash what it downloaded. The digests enter the identity.
 - The file is bound read-only, so a recipe cannot alter a file whose digest is recorded.
 - The fetch sits after the prebuilt check and before the installed check, so nothing is downloaded to answer a question equivalence could answer.
 - It stays below the lock step. On a compute node the lock moves the workspace root, and the source directory is resolved from it.
@@ -152,7 +152,7 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
 
 - A plan can be made for an architecture this machine is not, so one runner can ask what each architecture is missing.
 - The architecture travels in the context. Build objects are made before the graph, and the recipe's architecture check runs while they are made.
-- Every check reads it: the architectures the recipe's `#SOURCE:` lines build for, the `#PH:` lists the catalog serves, the resolver, the prebuilt lookup, and which asked sources count as questions.
+- Every check reads it: the architectures the recipe's `#INPUT:` lines build for, the `#PH:` lists the catalog serves, the resolver, the prebuilt lookup, and which asked inputs count as questions.
 - A plan-only context asks none of a recipe's questions, which are also asked while the object is made.
   - The answers choose what is downloaded, which enters identity only, so equivalence is the same without them.
 - A plan says where it looked for a published copy, and whether the registry could not be reached.

@@ -69,7 +69,7 @@ func (b *BuildObject) recipeKeyArtifact(ctx context.Context) (key.Artifact, bool
 		Placeholders: b.spec.Source.Placeholders,
 		Deps:         b.dependencyKeys(ctx),
 		From:         b.spec.Source.UpstreamDigest(),
-		Fetched:      b.spec.Source.Fetched,
+		Inputs:       b.spec.Source.Inputs,
 	}, true
 }
 
@@ -215,7 +215,7 @@ func readDependencyManifest(nameVersion string) (string, meta.Manifest, error) {
 var ErrNoPrediction = errors.New("identity cannot be predicted before the build")
 
 // PredictIdentity computes the identity this build will produce, without producing it: --store files by identity, and answering "already installed" after the build costs the whole build.
-//   - Call it once dependencies are resolved and #SOURCE: files are fetched; every other input is known beforehand.
+//   - Call it once dependencies are resolved and #INPUT: files are fetched; every other input is known beforehand.
 //   - A prediction is acted on only when it matches something installed, so a wrong one costs a build that publication then adopts.
 func (b *BuildObject) PredictIdentity(ctx context.Context) (meta.KeyRef, error) {
 	if b.spec.Source.Conda != nil {

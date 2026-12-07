@@ -17,10 +17,10 @@ func TestBuildableOn(t *testing.T) {
 		wantErr bool
 	}{
 		{"arm64", "echo\n", false},
-		{"arm64", "#SOURCE: jar arch=noarch url=https://a\necho\n", false},
-		{"amd64", "#SOURCE: bin arch=amd64 url=https://a\necho\n", false},
-		{"arm64", "#SOURCE: bin arch=amd64 url=https://a\necho\n", true},
-		{"arm64", "#SOURCE: bin arch=amd64,arm64 prompt=p\necho\n", false},
+		{"arm64", "#INPUT: jar arch=noarch url=https://a\necho\n", false},
+		{"amd64", "#INPUT: bin arch=amd64 url=https://a\necho\n", false},
+		{"arm64", "#INPUT: bin arch=amd64 url=https://a\necho\n", true},
+		{"arm64", "#INPUT: bin arch=amd64,arm64 prompt=p\necho\n", false},
 	}
 	for _, tt := range tests {
 		rec := parse(t, "jq/1.7", tt.text)

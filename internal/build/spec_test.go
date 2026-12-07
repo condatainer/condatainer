@@ -856,7 +856,7 @@ func TestDataBuildComposesACapsule(t *testing.T) {
 	}
 }
 
-// arch=noarch on every #SOURCE: line is the only way an artifact claims portability. Nothing infers
+// arch=noarch on every #INPUT: line is the only way an artifact claims portability. Nothing infers
 // it: getting it wrong does not crash, it silently returns wrong answers.
 func TestArchReachesTheRecordedPlatform(t *testing.T) {
 	tests := []struct {
@@ -864,9 +864,9 @@ func TestArchReachesTheRecordedPlatform(t *testing.T) {
 		recipe string
 		want   string
 	}{
-		{"portable", "#DESC:jars\n#SOURCE: jar arch=noarch url=https://example.invalid/a.jar\necho build\n", meta.ArchNone},
+		{"portable", "#DESC:jars\n#INPUT: jar arch=noarch url=https://example.invalid/a.jar\necho build\n", meta.ArchNone},
 		{"default is strict", "#DESC:compiled\necho build\n", meta.NativeArch()},
-		{"a list with this machine", "#DESC:compiled\n#SOURCE: bin arch=" + meta.NativeArch() + " url=https://example.invalid/bin\necho build\n", meta.NativeArch()},
+		{"a list with this machine", "#DESC:compiled\n#INPUT: bin arch=" + meta.NativeArch() + " url=https://example.invalid/bin\necho build\n", meta.NativeArch()},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -895,7 +895,7 @@ func TestArchListRefusesAnotherMachine(t *testing.T) {
 	if meta.NativeArch() == "amd64" {
 		other = "arm64"
 	}
-	setTestSource(t, writeRecipe(t, "picard/3.1", "#DESC:compiled\n#SOURCE: bin arch="+other+" url=https://example.invalid/bin\necho build\n"))
+	setTestSource(t, writeRecipe(t, "picard/3.1", "#DESC:compiled\n#INPUT: bin arch="+other+" url=https://example.invalid/bin\necho build\n"))
 	_, err := NewBuildObject(context.Background(), "picard/3.1", false, t.TempDir(), false)
 	if !errors.Is(err, recipe.ErrUnsupportedArch) {
 		t.Fatalf("err = %v, want ErrUnsupportedArch", err)

@@ -93,7 +93,7 @@ type Step struct {
 	Remotes []lock.Remote
 	// DependsOn are the artifacts that must exist first, sorted.
 	DependsOn []string
-	// RequiresInput reports that a rebuild would prompt, for asked #SOURCE: answers.
+	// RequiresInput reports that a rebuild would prompt, for asked #INPUT: answers.
 	RequiresInput bool
 	// Arch is the artifact's recorded architecture, or "noarch".
 	Arch string
@@ -225,7 +225,7 @@ type Options struct {
 	// and leaves every other artifact to whoever asked for that one.
 	Only string
 	// Answers are the answers to a recipe's prompts per artifact path, one per
-	// asked #SOURCE: in declaration order. They are never recorded.
+	// asked #INPUT: in declaration order. They are never recorded.
 	Answers map[string][]string
 	// Ask puts the prompts of one rebuild and returns the answers. Nil when there is no one to ask and nothing piped.
 	//   - Run calls it for every rebuild before it acquires anything. Compute never does.

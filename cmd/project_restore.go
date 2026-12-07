@@ -333,7 +333,7 @@ func equivalentNote(result restore.Result) string {
 }
 
 // diffFields names the inputs in compare's "field: want -> got" lines. The field
-// itself holds colons (src:gtf, ph:gencode_version), so the split is on the
+// itself holds colons (input:gtf, ph:gencode_version), so the split is on the
 // colon-and-space that ends it.
 func diffFields(diffs []string) []string {
 	var out []string

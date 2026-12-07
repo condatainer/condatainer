@@ -40,29 +40,29 @@ func TestFetchSourcesRecordsWhatArrived(t *testing.T) {
 	defer srv.Close()
 
 	dir := t.TempDir()
-	got, err := fetchSources(context.Background(), []recipe.Source{
+	got, err := fetchInputs(context.Background(), []recipe.Input{
 		{Name: "gtf", URL: srv.URL + "/gtf"},
 		{Name: "genome", URL: srv.URL + "/genome"},
-	}, filepath.Join(dir, "sources"))
+	}, filepath.Join(dir, "inputs"))
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	want := []meta.SourceFile{
+	want := []meta.InputFile{
 		{Name: "gtf", SHA256: sumOf(gtf)},
 		{Name: "genome", SHA256: sumOf(genome)},
 	}
 	if len(got) != len(want) {
-		t.Fatalf("fetched %d sources, want %d", len(got), len(want))
+		t.Fatalf("fetched %d inputs, want %d", len(got), len(want))
 	}
 	for i := range want {
 		if got[i] != want[i] {
-			t.Errorf("source %d = %+v, want %+v", i, got[i], want[i])
+			t.Errorf("input %d = %+v, want %+v", i, got[i], want[i])
 		}
 	}
 
 	// The body reads the file, not the hash, so it has to actually be there.
-	data, err := os.ReadFile(filepath.Join(dir, "sources", "gtf"))
+	data, err := os.ReadFile(filepath.Join(dir, "inputs", "gtf"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,8 +81,8 @@ func TestShortReadFailsAndLeavesNothingBehind(t *testing.T) {
 	defer srv.Close()
 
 	dir := t.TempDir()
-	_, err := fetchSources(context.Background(),
-		[]recipe.Source{{Name: "gtf", URL: srv.URL}}, dir)
+	_, err := fetchInputs(context.Background(),
+		[]recipe.Input{{Name: "gtf", URL: srv.URL}}, dir)
 	if err == nil {
 		t.Fatal("a short read was accepted")
 	}
@@ -97,8 +97,8 @@ func TestShortReadFailsAndLeavesNothingBehind(t *testing.T) {
 }
 
 func TestSourceEnvNamesWhatArrived(t *testing.T) {
-	got := sourceEnvFor([]meta.SourceFile{{Name: "gtf"}, {Name: "genome"}})
-	want := []string{"CNT_BUILD_SRC_gtf=/cnt_src/gtf", "CNT_BUILD_SRC_genome=/cnt_src/genome"}
+	got := inputEnvFor([]meta.InputFile{{Name: "gtf"}, {Name: "genome"}})
+	want := []string{"CNT_BUILD_INPUT_gtf=/cnt_input/gtf", "CNT_BUILD_INPUT_genome=/cnt_input/genome"}
 	if strings.Join(got, " ") != strings.Join(want, " ") {
 		t.Errorf("env = %v, want %v", got, want)
 	}
@@ -142,7 +142,7 @@ func TestFetchKeepsTheBytesTheServerSent(t *testing.T) {
 	defer srv.Close()
 
 	dir := t.TempDir()
-	got, err := fetchSources(context.Background(), []recipe.Source{{Name: "gtf", URL: srv.URL}}, dir)
+	got, err := fetchInputs(context.Background(), []recipe.Input{{Name: "gtf", URL: srv.URL}}, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,9 +153,9 @@ func TestFetchKeepsTheBytesTheServerSent(t *testing.T) {
 
 // A connection that goes quiet mid-body must fail rather than hang the build.
 func TestStalledTransferFailsAndLeavesNothingBehind(t *testing.T) {
-	old := sourceIdleTimeout
-	sourceIdleTimeout = 100 * time.Millisecond
-	defer func() { sourceIdleTimeout = old }()
+	old := inputIdleTimeout
+	inputIdleTimeout = 100 * time.Millisecond
+	defer func() { inputIdleTimeout = old }()
 
 	release := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -168,8 +168,8 @@ func TestStalledTransferFailsAndLeavesNothingBehind(t *testing.T) {
 	defer close(release)
 
 	dir := t.TempDir()
-	_, err := fetchSources(context.Background(), []recipe.Source{{Name: "gtf", URL: srv.URL}}, dir)
-	if !errors.Is(err, errSourceStalled) {
+	_, err := fetchInputs(context.Background(), []recipe.Input{{Name: "gtf", URL: srv.URL}}, dir)
+	if !errors.Is(err, errInputStalled) {
 		t.Fatalf("error = %v, want a stalled transfer", err)
 	}
 	if _, statErr := os.Stat(filepath.Join(dir, "gtf.part")); statErr == nil {
@@ -178,13 +178,13 @@ func TestStalledTransferFailsAndLeavesNothingBehind(t *testing.T) {
 }
 
 func TestSourceTransportReadsTheProxyEnvironment(t *testing.T) {
-	if newSourceTransport().Proxy == nil {
+	if newInputTransport().Proxy == nil {
 		t.Error("the transport has no Proxy, so http_proxy and https_proxy are ignored")
 	}
 }
 
 func TestResolveAskedTakesAnswersInDeclarationOrder(t *testing.T) {
-	got, err := resolveAsked([]recipe.Source{
+	got, err := resolveAsked([]recipe.Input{
 		{Name: "gtf", URL: "https://example.invalid/a"},
 		{Name: "crx", Prompt: "first"},
 		{Name: "idx", Prompt: "second"},
@@ -193,7 +193,7 @@ func TestResolveAskedTakesAnswersInDeclarationOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got[0].URL != "https://example.invalid/a" {
-		t.Errorf("a declared source was altered: %+v", got[0])
+		t.Errorf("a declared input was altered: %+v", got[0])
 	}
 	if got[1].URL != "https://vendor.invalid/one" || got[2].URL != "https://vendor.invalid/two" {
 		t.Errorf("answers mapped wrongly: %+v", got)
@@ -207,7 +207,7 @@ func TestResolveAskedTakesTheAbsolutePathOfAFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Chdir(dir)
-	ask := []recipe.Source{{Name: "crx", Prompt: "link or path"}}
+	ask := []recipe.Input{{Name: "crx", Prompt: "link or path"}}
 	got, err := resolveAsked(ask, []string{" crx.tar.gz "})
 	if err != nil || got[0].URL != filepath.Join(dir, "crx.tar.gz") {
 		t.Errorf("resolveAsked = %+v, %v; want the absolute path", got, err)
@@ -217,14 +217,14 @@ func TestResolveAskedTakesTheAbsolutePathOfAFile(t *testing.T) {
 	}
 }
 
-// A local file is copied into the source directory, and its digest is recorded like a download's.
+// A local file is copied into the input directory, and its digest is recorded like a download's.
 func TestFetchSourcesCopiesALocalFile(t *testing.T) {
 	src := filepath.Join(t.TempDir(), "crx.tar.gz")
 	if err := os.WriteFile(src, []byte("payload"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	got, err := fetchSources(context.Background(), []recipe.Source{{Name: "crx", URL: src}}, dir)
+	got, err := fetchInputs(context.Background(), []recipe.Input{{Name: "crx", URL: src}}, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,7 +240,7 @@ func TestFetchSourcesCopiesALocalFile(t *testing.T) {
 // --yes supplies empty answers. That must be a refusal, not a fetch of "".
 // Neither refusal may echo the answer: a pasted link is a per-user secret.
 func TestResolveAskedRefusesWithoutEchoingTheAnswer(t *testing.T) {
-	ask := []recipe.Source{{Name: "crx", Prompt: "link"}}
+	ask := []recipe.Input{{Name: "crx", Prompt: "link"}}
 	for _, tc := range []struct {
 		name    string
 		answers []string
@@ -269,8 +269,8 @@ func TestFetchErrorDoesNotLeakTheLink(t *testing.T) {
 	url := srv.URL + "/f?Signature=SECRET"
 	srv.Close() // nothing listens now, so the dial fails
 
-	_, err := fetchSources(context.Background(),
-		[]recipe.Source{{Name: "crx", URL: url}}, t.TempDir())
+	_, err := fetchInputs(context.Background(),
+		[]recipe.Input{{Name: "crx", URL: url}}, t.TempDir())
 	if err == nil {
 		t.Fatal("expected the fetch to fail")
 	}

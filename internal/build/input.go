@@ -25,96 +25,96 @@ import (
 	"github.com/condatainer/condatainer/internal/utils/units"
 )
 
-// SourcePath is where fetched #SOURCE: inputs appear inside the container. It is
-// bound read-only: a source is an input recorded by its digest, so a recipe that
+// InputPath is where fetched #INPUT: inputs appear inside the container. It is
+// bound read-only: an input is recorded by its digest, so a recipe that
 // edited one in place would leave the record describing bytes that are gone.
-const SourcePath = "/cnt_src"
+const InputPath = "/cnt_input"
 
-// sourceEnvPrefix is how a recipe names a fetched source: $CNT_BUILD_SRC_<name>.
-const sourceEnvPrefix = "CNT_BUILD_SRC_"
+// inputEnvPrefix is how a recipe names a fetched input: $CNT_BUILD_INPUT_<name>.
+const inputEnvPrefix = "CNT_BUILD_INPUT_"
 
-// sourceHeaderTimeout bounds waiting for a server to answer, not the transfer.
+// inputHeaderTimeout bounds waiting for a server to answer, not the transfer.
 // A genome FASTA legitimately takes an hour; a server that has said nothing in
 // two minutes is not going to.
-const sourceHeaderTimeout = 2 * time.Minute
+const inputHeaderTimeout = 2 * time.Minute
 
-// sourceIdleTimeout is how long a transfer may go without a byte before it
+// inputIdleTimeout is how long a transfer may go without a byte before it
 // fails, so a connection that died silently does not hang the build. Not a
 // bound on the transfer: a slow, steady download never trips it. A variable so
 // a test can shorten it.
-var sourceIdleTimeout = 5 * time.Minute
+var inputIdleTimeout = 5 * time.Minute
 
-var errSourceStalled = errors.New("no data received")
+var errInputStalled = errors.New("no data received")
 
-// declaredSources reads the #SOURCE: lines this build will fetch, with template placeholders already substituted.
+// declaredInputs reads the #INPUT: lines this build will fetch, with template placeholders already substituted.
 //   - Parsed from the embedded recipe rather than carried from resolution, for the reason recipeKeyArtifact exists: one spelling of the build's inputs.
 //   - A second copy is a second answer waiting to disagree.
-func (b *BuildObject) declaredSources() ([]recipe.Source, error) {
+func (b *BuildObject) declaredInputs() ([]recipe.Input, error) {
 	file, ok := b.spec.Source.RecipeFile()
 	if !ok || b.spec.Source.Script == nil {
 		return nil, nil
 	}
 	rec, err := recipe.Parse(meta.RecipeFileName, bytes.NewReader(file.Data))
 	if bad, ok := notation.Embedded(err, "embedded recipe"); ok {
-		return nil, fmt.Errorf("cannot read the recipe's sources:\n%s", bad.Lines())
+		return nil, fmt.Errorf("cannot read the recipe's inputs:\n%s", bad.Lines())
 	}
 	if err != nil {
-		return nil, fmt.Errorf("cannot read the recipe's sources: %w", err)
+		return nil, fmt.Errorf("cannot read the recipe's inputs: %w", err)
 	}
 	if len(b.spec.Source.Placeholders) > 0 {
 		rec, err = recipe.Expand(rec, b.spec.Source.Placeholders)
 		if err != nil {
-			return nil, fmt.Errorf("cannot apply placeholders to the recipe's sources: %w", err)
+			return nil, fmt.Errorf("cannot apply placeholders to the recipe's inputs: %w", err)
 		}
 	}
-	return rec.SourcesFor(runtime.GOARCH)
+	return rec.InputsFor(runtime.GOARCH)
 }
 
-// fetchDeclaredSources downloads what the recipe declared and records the digests on
+// fetchDeclaredInputs downloads what the recipe declared and records the digests on
 // the spec, where the manifest and both key paths read them. It runs before identity
-// is predicted, since source digests are part of it, and after the prebuilt check,
-// which decides on equivalence and needs no source.
-func (b *BuildObject) fetchDeclaredSources(ctx context.Context) error {
-	sources, err := b.declaredSources()
-	if err != nil || len(sources) == 0 {
+// is predicted, since input digests are part of it, and after the prebuilt check,
+// which decides on equivalence and needs no input.
+func (b *BuildObject) fetchDeclaredInputs(ctx context.Context) error {
+	inputs, err := b.declaredInputs()
+	if err != nil || len(inputs) == 0 {
 		return err
 	}
-	sources, err = resolveAsked(sources, b.inputAnswers)
+	inputs, err = resolveAsked(inputs, b.inputAnswers)
 	if err != nil {
 		return err
 	}
 	if err := ensureWorkspaceRoot(b); err != nil {
 		return err
 	}
-	fetched, err := fetchSources(ctx, sources, b.sourceDir())
+	fetched, err := fetchInputs(ctx, inputs, b.inputDir())
 	if err != nil {
 		return err
 	}
-	b.spec.Source.Fetched = fetched
+	b.spec.Source.Inputs = fetched
 	return nil
 }
 
-// resolveAsked gives each asked source the link or file its answer supplied, taking answers in declaration order.
+// resolveAsked gives each asked input the link or file its answer supplied, taking answers in declaration order.
 //   - An answer is an http or https link, or the path of a file that exists, made absolute.
 //   - Anything else is refused, and the refusal does not echo it: an answered link is a per-user secret.
 //   - --yes supplies empty answers, which is this refusal rather than a fetch of "".
-func resolveAsked(sources []recipe.Source, answers []string) ([]recipe.Source, error) {
-	out := make([]recipe.Source, len(sources))
+func resolveAsked(inputs []recipe.Input, answers []string) ([]recipe.Input, error) {
+	out := make([]recipe.Input, len(inputs))
 	next := 0
-	for i, src := range sources {
+	for i, src := range inputs {
 		out[i] = src
 		if src.Prompt == "" {
 			continue
 		}
 		if next >= len(answers) {
-			return nil, fmt.Errorf("source %s needs a download link or the path of a file, but none was supplied", src.Name)
+			return nil, fmt.Errorf("input %s needs a download link or the path of a file, but none was supplied", src.Name)
 		}
 		answer := strings.TrimSpace(answers[next])
 		next++
 		if !isLink(answer) {
 			path, ok := localFile(answer)
 			if !ok {
-				return nil, fmt.Errorf("source %s needs an http or https download link, or the path of a file that exists", src.Name)
+				return nil, fmt.Errorf("input %s needs an http or https download link, or the path of a file that exists", src.Name)
 			}
 			answer = path
 		}
@@ -176,64 +176,64 @@ func linkMentionsVersion(link, version string) bool {
 	return strings.Contains(norm.Replace(strings.ToLower(link)), norm.Replace(strings.ToLower(version)))
 }
 
-// sourceDir is where fetched sources are staged on the host, before being bound
-// read-only into the container at SourcePath.
-func (b *BuildObject) sourceDir() string { return filepath.Join(b.ws.Root, "sources") }
+// inputDir is where fetched inputs are staged on the host, before being bound
+// read-only into the container at InputPath.
+func (b *BuildObject) inputDir() string { return filepath.Join(b.ws.Root, "inputs") }
 
-// fetchSources downloads every declared source into dir and returns what arrived, in declaration order.
-//   - Sources are fetched one at a time.
+// fetchInputs downloads every declared input into dir and returns what arrived, in declaration order.
+//   - Inputs are fetched one at a time.
 //   - There are rarely more than three, and concurrent transfers would put several progress readers on one terminal line.
-func fetchSources(ctx context.Context, sources []recipe.Source, dir string) ([]meta.SourceFile, error) {
-	if len(sources) == 0 {
+func fetchInputs(ctx context.Context, inputs []recipe.Input, dir string) ([]meta.InputFile, error) {
+	if len(inputs) == 0 {
 		return nil, nil
 	}
 	if err := utils.MkdirAllShared(dir); err != nil {
-		return nil, fmt.Errorf("cannot create source directory: %w", err)
+		return nil, fmt.Errorf("cannot create input directory: %w", err)
 	}
 
-	out := make([]meta.SourceFile, 0, len(sources))
-	for _, src := range sources {
-		sum, err := fetchSource(ctx, src, filepath.Join(dir, src.Name))
+	out := make([]meta.InputFile, 0, len(inputs))
+	for _, src := range inputs {
+		sum, err := fetchInput(ctx, src, filepath.Join(dir, src.Name))
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, meta.SourceFile{Name: src.Name, SHA256: sum})
+		out = append(out, meta.InputFile{Name: src.Name, SHA256: sum})
 	}
 	return out, nil
 }
 
-// fetchSource downloads one source to destPath, or copies it when an answer named a local file, and returns the SHA-256 of what arrived.
+// fetchInput downloads one input to destPath, or copies it when an answer named a local file, and returns the SHA-256 of what arrived.
 //   - A local file is copied, not linked, so the build reads the bytes the digest was taken of.
-func fetchSource(ctx context.Context, src recipe.Source, destPath string) (string, error) {
+func fetchInput(ctx context.Context, src recipe.Input, destPath string) (string, error) {
 	if filepath.IsAbs(src.URL) {
-		logging.FromContext(ctx).Info(fmt.Sprintf("Copying source %s from %s", src.Name, src.URL), "kind", "note")
+		logging.FromContext(ctx).Info(fmt.Sprintf("Copying input %s from %s", src.Name, src.URL), "kind", "note")
 		sum, err := copyHashed(ctx, src.URL, destPath, src.Name)
 		if err != nil {
-			return "", fmt.Errorf("cannot copy source %s from %s: %w", src.Name, src.URL, err)
+			return "", fmt.Errorf("cannot copy input %s from %s: %w", src.Name, src.URL, err)
 		}
-		logging.FromContext(ctx).Info("Source ready", "source", src.Name, "sha256", sum[:12])
+		logging.FromContext(ctx).Info("Input ready", "input", src.Name, "sha256", sum[:12])
 		return sum, nil
 	}
 	logging.FromContext(ctx).Info(
-		fmt.Sprintf("Fetching source %s from %s", src.Name, hostOf(src.URL)), "kind", "note")
+		fmt.Sprintf("Fetching input %s from %s", src.Name, hostOf(src.URL)), "kind", "note")
 	sum, err := downloadHashed(ctx, src.URL, destPath, src.Name)
 	if err != nil {
-		return "", fmt.Errorf("cannot fetch source %s from %s: %w", src.Name, hostOf(src.URL), err)
+		return "", fmt.Errorf("cannot fetch input %s from %s: %w", src.Name, hostOf(src.URL), err)
 	}
-	logging.FromContext(ctx).Info("Source ready", "source", src.Name, "sha256", sum[:12])
+	logging.FromContext(ctx).Info("Input ready", "input", src.Name, "sha256", sum[:12])
 	return sum, nil
 }
 
-// newSourceTransport reads the proxy from the environment: a compute node with
+// newInputTransport reads the proxy from the environment: a compute node with
 // no route out reaches the internet through the tunnel that sets http_proxy and
 // https_proxy, and a bare Transport ignores both. Compression is off so the
 // bytes saved are the bytes the server sent, even for a .gz labelled
 // Content-Encoding: gzip.
-func newSourceTransport() *http.Transport {
+func newInputTransport() *http.Transport {
 	return &http.Transport{
 		Proxy:                 http.ProxyFromEnvironment,
 		DisableCompression:    true,
-		ResponseHeaderTimeout: sourceHeaderTimeout,
+		ResponseHeaderTimeout: inputHeaderTimeout,
 	}
 }
 
@@ -255,10 +255,10 @@ func withoutURL(err error) error {
 func downloadHashed(ctx context.Context, url, destPath, label string) (string, error) {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
-	idle := time.AfterFunc(sourceIdleTimeout, func() { cancel(errSourceStalled) })
+	idle := time.AfterFunc(inputIdleTimeout, func() { cancel(errInputStalled) })
 	defer idle.Stop()
 
-	client := &http.Client{Transport: newSourceTransport()}
+	client := &http.Client{Transport: newInputTransport()}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return "", err
@@ -273,7 +273,7 @@ func downloadHashed(ctx context.Context, url, destPath, label string) (string, e
 	}
 
 	body := &idleReader{r: resp.Body, timer: idle}
-	return writeHashed(newSourceProgress(ctx, "Downloading", label, resp.ContentLength, body), resp.ContentLength, destPath,
+	return writeHashed(newInputProgress(ctx, "Downloading", label, resp.ContentLength, body), resp.ContentLength, destPath,
 		func(err error) error { return stalledOr(ctx, err) })
 }
 
@@ -288,7 +288,7 @@ func copyHashed(ctx context.Context, path, destPath, label string) (string, erro
 	if err != nil {
 		return "", err
 	}
-	return writeHashed(newSourceProgress(ctx, "Copying", label, info.Size(), src), info.Size(), destPath,
+	return writeHashed(newInputProgress(ctx, "Copying", label, info.Size(), src), info.Size(), destPath,
 		func(err error) error { return err })
 }
 
@@ -333,29 +333,29 @@ type idleReader struct {
 func (i *idleReader) Read(b []byte) (int, error) {
 	n, err := i.r.Read(b)
 	if n > 0 {
-		i.timer.Reset(sourceIdleTimeout)
+		i.timer.Reset(inputIdleTimeout)
 	}
 	return n, err
 }
 
 // stalledOr names an idle timeout as such, and otherwise returns err.
 func stalledOr(ctx context.Context, err error) error {
-	if err != nil && errors.Is(context.Cause(ctx), errSourceStalled) {
-		return fmt.Errorf("%w for %s", errSourceStalled, sourceIdleTimeout)
+	if err != nil && errors.Is(context.Cause(ctx), errInputStalled) {
+		return fmt.Errorf("%w for %s", errInputStalled, inputIdleTimeout)
 	}
 	return err
 }
 
-// Report every sourceProgressStep bytes or sourceProgressInterval, whichever
+// Report every inputProgressStep bytes or inputProgressInterval, whichever
 // comes first, matching what a registry pull draws.
 const (
-	sourceProgressStep     = int64(64 << 20)
-	sourceProgressInterval = 2 * time.Second
+	inputProgressStep     = int64(64 << 20)
+	inputProgressInterval = 2 * time.Second
 )
 
-// sourceProgress counts one source's bytes onto the interactive progress line.
-// No lock: sources are fetched one at a time and io.Copy reads on one goroutine.
-type sourceProgress struct {
+// inputProgress counts one input's bytes onto the interactive progress line.
+// No lock: inputs are fetched one at a time and io.Copy reads on one goroutine.
+type inputProgress struct {
 	log        *slog.Logger
 	verb       string // what the line says is happening: Downloading or Copying
 	label      string
@@ -368,21 +368,21 @@ type sourceProgress struct {
 	start      time.Time
 }
 
-func newSourceProgress(ctx context.Context, verb, label string, total int64, r io.Reader) io.Reader {
-	return &sourceProgress{
+func newInputProgress(ctx context.Context, verb, label string, total int64, r io.Reader) io.Reader {
+	return &inputProgress{
 		log: logging.FromContext(ctx), verb: verb, label: label, total: total, reader: r,
-		nextReport: sourceProgressStep, lastReport: time.Now(), start: time.Now(),
+		nextReport: inputProgressStep, lastReport: time.Now(), start: time.Now(),
 	}
 }
 
-func (p *sourceProgress) Read(b []byte) (int, error) {
+func (p *inputProgress) Read(b []byte) (int, error) {
 	n, err := p.reader.Read(b)
 	if n > 0 {
 		p.done += int64(n)
 		now := time.Now()
-		if p.done >= p.nextReport || now.Sub(p.lastReport) >= sourceProgressInterval {
+		if p.done >= p.nextReport || now.Sub(p.lastReport) >= inputProgressInterval {
 			p.report(false)
-			p.nextReport, p.lastReport, p.lastDone = p.done+sourceProgressStep, now, p.done
+			p.nextReport, p.lastReport, p.lastDone = p.done+inputProgressStep, now, p.done
 		}
 	}
 	if err == io.EOF {
@@ -394,7 +394,7 @@ func (p *sourceProgress) Read(b []byte) (int, error) {
 // report draws one line: what has arrived, out of what the server advertised,
 // and the speed since the previous line (the average, on the last one). A server
 // that advertised no length reports no total.
-func (p *sourceProgress) report(final bool) {
+func (p *inputProgress) report(final bool) {
 	if p.log == nil {
 		return
 	}
@@ -413,13 +413,13 @@ func (p *sourceProgress) report(final bool) {
 	p.log.Info(p.verb+" "+p.label, args...)
 }
 
-// sourceEnvFor renders the $CNT_BUILD_SRC_<name> settings a recipe body reads, from
+// inputEnvFor renders the $CNT_BUILD_INPUT_<name> settings a recipe body reads, from
 // what actually arrived rather than what was declared — a name reaches the
 // recipe only once there is a file behind it.
-func sourceEnvFor(fetched []meta.SourceFile) []string {
+func inputEnvFor(fetched []meta.InputFile) []string {
 	out := make([]string, 0, len(fetched))
 	for _, f := range fetched {
-		out = append(out, sourceEnvPrefix+f.Name+"="+SourcePath+"/"+f.Name)
+		out = append(out, inputEnvPrefix+f.Name+"="+InputPath+"/"+f.Name)
 	}
 	return out
 }

@@ -51,8 +51,8 @@ STAR --runThreadN "$NCPU" --genomeDir "$CNT_BUILD_PREFIX/index"
 // perArchTemplate offers 10.1.0 on amd64 only, and 12.0.1 on both machines.
 const perArchTemplate = `#!/bin/bash
 #TARGET: tool/{version}
-#SOURCE: pkg arch=amd64 url=https://example.org/tool-{version}-x86_64.tar.gz
-#SOURCE: pkg arch=arm64 url=https://example.org/tool-{version}-aarch64.tar.gz
+#INPUT: pkg arch=amd64 url=https://example.org/tool-{version}-x86_64.tar.gz
+#INPUT: pkg arch=arm64 url=https://example.org/tool-{version}-aarch64.tar.gz
 #PH: version arch=amd64 values=12.0.1,10.1.0 default=10.1.0
 #PH: version arch=arm64 values=12.0.1
 `

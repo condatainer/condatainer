@@ -14,7 +14,7 @@ To balance exact and practical reproducibility, every overlay is assigned two fi
 | **Identity** | *"What exact inputs produced this?"* | Strict provenance and exact build history. |
 | **Equivalence** | *"Can this stand in for that?"* | Functional compatibility, ignoring minor differences. |
 
-- **Identity** is strict and deterministic. If two overlays share the same identity, they were built from the exact same inputs (identical package files, source hashes, and scripts).
+- **Identity** is strict and deterministic. If two overlays share the same identity, they were built from the exact same inputs (identical package files, input hashes, and scripts).
 - **Equivalence** focuses on practical reuse. It omits transient details that vary between builds but are unlikely to alter computational results (such as minor build iterations of an underlying dependency). Equivalence is a design judgment about the recipe, enabling CondaTainer to safely pull prebuilt overlays from registries or reuse an already-installed build.
 
 ## Inspecting Keys
@@ -41,7 +41,7 @@ Different kinds of overlays derive their keys from different inputs:
 | Overlay Type | Identity (Strict) | Equivalence (Functional) |
 |---|---|---|
 | **Conda Packages** | The exact explicit URL/filename, version, build string, and channel for every package installed. | Package names and version constraints, ignoring specific build strings and hashes. |
-| **Build Recipes** | Script content (stripped of comments), checksums of all `#SOURCE:` files, `#ENV:` variables, and template parameters. | Script content, `#ENV:` variables, and template parameters (omitting downloaded source file checksums). |
+| **Build Recipes** | Script content (stripped of comments), checksums of all `#INPUT:` files, `#ENV:` variables, and template parameters. | Script content, `#ENV:` variables, and template parameters (omitting downloaded input file checksums). |
 | **Recipes with Dependencies** | Identity of the build recipe combined with the exact identities of all declared dependencies. | Equivalence of the build recipe combined with the semantic contributions of each dependency. |
 | **Singularity Definitions** | Comment-stripped definition, template parameters, and the resolved upstream image digest. | Comment-stripped definition, and template parameters (omitting upstream image digest). |
 | **Frozen Environments** | Content digest of the overlay's filesystem. | Identical to the Identity digest. |
@@ -57,7 +57,7 @@ When building from Conda packages:
 ### Custom Build Recipes
 
 For overlays created from standalone scripts without dependencies (see [Custom Build Recipe](../advanced/custom_recipe.mdx)):
-- **Identity** hashes the normalized script (excluding comments), the exact cryptographic checksums of every downloaded source file (`#SOURCE:`), environment variables (`#ENV:`), and template values.
+- **Identity** hashes the normalized script (excluding comments), the exact cryptographic checksums of every downloaded input file (`#INPUT:`), environment variables (`#ENV:`), and template values.
 - **Equivalence** hashes the recipe definition and environment settings, but omits the downloaded file checksums.
 
 If an upstream provider re-packages a source archive without changing the contents or build recipe, the overlay's identity updates, but its equivalence remains stable.

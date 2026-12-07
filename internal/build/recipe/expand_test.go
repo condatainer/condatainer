@@ -40,11 +40,11 @@ func TestExpand(t *testing.T) {
 
 	// Text is the template, tokens intact: it is what the artifact embeds and
 	// what a rebuild starts from. Rendered is the copy the build runs.
-	if !strings.Contains(string(got.Text), "{star_version}") {
+	if !strings.Contains(string(got.Text), "{{star_version}}") {
 		t.Error("Text was expanded; the template is what gets embedded")
 	}
 	rendered := string(got.Rendered)
-	if strings.Contains(rendered, "{star_version}") {
+	if strings.Contains(rendered, "{{star_version}}") {
 		t.Error("Rendered still contains an unexpanded placeholder")
 	}
 	if string(got.Script()) != rendered {

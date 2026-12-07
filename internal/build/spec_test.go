@@ -439,11 +439,11 @@ func TestBuildEnvNameIsCompleteAndUnsplit(t *testing.T) {
 // which variant this is survives as manifest.source.placeholders.
 func TestResolvedTemplateEmbedsTheTemplate(t *testing.T) {
 	setTestSource(t, writeRecipe(t, "grch38/star-gencode", strings.Join([]string{
-		"#DESC:STAR {star_version} index for GENCODE {gencode_version}",
-		"#TARGET:grch38/star/{star_version}/gencode{gencode_version}",
+		"#DESC:STAR {{star_version}} index for GENCODE {{gencode_version}}",
+		"#TARGET:grch38/star/{{star_version}}/gencode{{gencode_version}}",
 		"#PH: star_version values=2.7.11b,2.7.11a",
 		"#PH: gencode_version values=47-49",
-		"echo building {star_version} against {gencode_version}",
+		"echo building {{star_version}} against {{gencode_version}}",
 		"",
 	}, "\n")))
 
@@ -458,7 +458,7 @@ func TestResolvedTemplateEmbedsTheTemplate(t *testing.T) {
 	if !ok {
 		t.Fatal("a script build embeds no recipe")
 	}
-	if !strings.Contains(string(embedded.Data), "echo building {star_version} against {gencode_version}") {
+	if !strings.Contains(string(embedded.Data), "echo building {{star_version}} against {{gencode_version}}") {
 		t.Errorf("the embedded recipe was expanded:\n%s", embedded.Data)
 	}
 

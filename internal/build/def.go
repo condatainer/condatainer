@@ -55,7 +55,7 @@ func (b *BuildObject) buildDef(ctx context.Context) error {
 	}
 
 	// Resolve the definition source. A scheme:// source (docker://ubuntu:22.04)
-	// has no def file, so synthesize one from the URI; a real .def gets its {key}
+	// has no def file, so synthesize one from the URI; a real .def gets its {{key}}
 	// placeholders substituted (Apptainer reads directives like From: verbatim).
 	defSource := b.buildSource
 	if strings.Contains(b.buildSource, "://") {

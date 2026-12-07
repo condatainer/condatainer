@@ -271,8 +271,8 @@ func TestSolveCreateTakesAnInstalledVersionUnlessLatest(t *testing.T) {
 		"tool/1.0":        "#DESC:test\n",
 		"tool/1.2":        "#DESC:test\n",
 		"other/2.0":       "#DESC:test\n",
-		"vendor":          "#DESC:test\n#TARGET:vendor/{version}\n#PH: version values=1.0,2.0\n",
-		"vendor-template": "#DESC:test\n#TARGET:vendor/{version}\n#PH: version values=1.0,2.0\n",
+		"vendor":          "#DESC:test\n#TARGET:vendor/{{version}}\n#PH: version values=1.0,2.0\n",
+		"vendor-template": "#DESC:test\n#TARGET:vendor/{{version}}\n#PH: version values=1.0,2.0\n",
 	} {
 		path := filepath.Join(root, "recipes", filepath.FromSlash(rel))
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -353,9 +353,9 @@ func TestResolveTemplateWithYesTakesTheDefaults(t *testing.T) {
 
 	entry := &recipe.Entry{
 		Name:           "grch38/star-gencode",
-		TargetTemplate: "grch38/star/{star_version}/gencode-{read_length}",
+		TargetTemplate: "grch38/star/{{star_version}}/gencode-{{read_length}}",
 		PH:             map[string][]string{"star_version": {"2.7.11b", "2.7.11a"}, "read_length": {"100", "150"}},
-		Deps:           []string{"star/{star_version}"},
+		Deps:           []string{"star/{{star_version}}"},
 		PHDefault:      map[string]string{"read_length": "150"},
 	}
 	got, err := resolveTemplateInteractively(t.Context(), entry)

@@ -27,8 +27,7 @@ func (rec *Recipe) CheckBuildable() error {
 // problems reports the rules the recipe breaks across its lines, after every line has read.
 //   - axesRead is false when a #PH: or #TARGET: line did not read, and then nothing is checked against them.
 //   - They are checked when the file is read, so a recipe that breaks one is skipped by a directory source and never reaches a build.
-//   - #TARGET: and #PH: agree, and every {name} in a header is a #PH: axis.
-//   - The script never writes ${name} for an axis, which the fill would change.
+//   - #TARGET: and #PH: agree, and every {{name}} in a header is a #PH: axis. A single-brace {name} is refused.
 //   - A definition declares no #INPUT: and no #TEST:. Apptainer builds it from its own bootstrap, so nothing would fetch or run them.
 //   - #TYPE: agrees with the type, and #REDISTRIBUTE: is yes or no. A typo read as silence would build or publish what the author did not mean.
 func (rec *Recipe) problems(isDef, axesRead bool) []error {
@@ -38,7 +37,6 @@ func (rec *Recipe) problems(isDef, axesRead bool) []error {
 		slices.Sort(axes)
 		out = append(out, placeholderProblems(rec)...)
 		out = append(out, tokenProblems(rec.Text, axes)...)
-		out = append(out, shellVarProblems(rec.Text, axes)...)
 	}
 	add := func(key, format string, args ...any) {
 		out = append(out, notation.ErrorAt(key, lineOf(rec.Text, key), format, args...))
@@ -79,40 +77,33 @@ func lineOf(text []byte, key string) int {
 	return 0
 }
 
-// tokenProblems reports a {name} in a header that no #PH: axis fills, which would stay in the value as written.
-//   - #TARGET: and #PH: are checked against each other elsewhere, and a ## comment is not read.
+// tokenProblems reports a placeholder in a header that is written wrong.
+//   - A {{name}} that no #PH: axis fills would stay in the value as written. #TARGET: and #PH: are checked against each other elsewhere, and a ## comment is not read.
+//   - A single-brace {name} is not a placeholder, so it would stay as text. ${name} is a shell variable and is left alone.
 //   - {prefix} is filled when the image is loaded, so only an #ENV: value takes it. A build and its tests read $CNT_BUILD_PREFIX.
 func tokenProblems(text []byte, axes []string) []error {
 	var out []error
 	for _, a := range notation.Scan(text) {
-		if a.Key == "#TARGET" || a.Key == "#PH" || !slices.Contains(buildKeys, a.Key) {
+		if !slices.Contains(buildKeys, a.Key) {
 			continue
 		}
-		for _, m := range placeholderToken.FindAllStringSubmatchIndex(a.Value, -1) {
-			token := a.Value[m[2]:m[3]]
+		if a.Key != "#TARGET" && a.Key != "#PH" {
+			for _, m := range placeholderToken.FindAllStringSubmatch(a.Value, -1) {
+				if !slices.Contains(axes, m[1]) {
+					out = append(out, notation.Errorf(a, "uses {{%s}}, which no #PH: declares", m[1]))
+				}
+			}
+		}
+		rest := placeholderToken.ReplaceAllString(a.Value, "")
+		for _, m := range singleToken.FindAllStringSubmatchIndex(rest, -1) {
+			token := rest[m[2]:m[3]]
 			switch {
-			case m[0] > 0 && a.Value[m[0]-1] == '$':
-				continue
-			case token == reservedPH && a.Key == "#ENV", slices.Contains(axes, token):
+			case m[0] > 0 && rest[m[0]-1] == '$', token == reservedPH && a.Key == "#ENV":
 				continue
 			case token == reservedPH:
 				out = append(out, notation.Errorf(a, "uses {prefix}, which is filled only when the image is loaded; read $CNT_BUILD_PREFIX"))
 			default:
-				out = append(out, notation.Errorf(a, "uses {%s}, which no #PH: declares", token))
-			}
-		}
-	}
-	return out
-}
-
-// shellVarProblems reports a ${name} anywhere in the recipe whose name is a #PH: axis.
-//   - The fill replaces every {name}, so the shell variable would silently become $ and the value.
-func shellVarProblems(text []byte, axes []string) []error {
-	var out []error
-	for i, line := range strings.Split(string(text), "\n") {
-		for _, axis := range axes {
-			if strings.Contains(line, "${"+axis+"}") {
-				out = append(out, &notation.Error{Line: i + 1, Err: fmt.Errorf("${%s} is a shell variable, but {%s} is filled from #PH: %s; rename the variable", axis, axis, axis)})
+				out = append(out, notation.Errorf(a, "uses {%s}; a placeholder is written {{%s}}", token, token))
 			}
 		}
 	}

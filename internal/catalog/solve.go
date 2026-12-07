@@ -159,7 +159,7 @@ func (c Catalog) lookupExact(ctx context.Context, name string) (Resolved, bool, 
 }
 
 // AxisDefaults is the default offered for each axis of a template a person leaves open, from the lists e serves.
-//   - An axis a #DEP: uses as a tool's version, as star_version in star/{star_version}, offers the newest installed version its list admits, else its default=, else the newest in its list.
+//   - An axis a #DEP: uses as a tool's version, as star_version in star/{{star_version}}, offers the newest installed version its list admits, else its default=, else the newest in its list.
 //   - Every other axis offers its default=, or nothing, and must be answered.
 func AxisDefaults(e *recipe.Entry, have module.Have) map[string]string {
 	out := map[string]string{}
@@ -168,10 +168,10 @@ func AxisDefaults(e *recipe.Entry, have module.Have) map[string]string {
 	}
 	for _, raw := range e.Deps {
 		dep, err := module.ParseDep(raw)
-		if err != nil || strings.Contains(dep.Name, "/") || len(dep.Version) < 3 || dep.Version[0] != '{' || dep.Version[len(dep.Version)-1] != '}' {
+		if err != nil || strings.Contains(dep.Name, "/") || !strings.HasPrefix(dep.Version, "{{") || !strings.HasSuffix(dep.Version, "}}") || len(dep.Version) < 5 {
 			continue
 		}
-		axis := dep.Version[1 : len(dep.Version)-1]
+		axis := dep.Version[2 : len(dep.Version)-2]
 		values, ok := e.PH[axis]
 		if !ok {
 			continue

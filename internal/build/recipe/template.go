@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-// Template is a #TARGET: pattern: the module path a recipe builds, with {name}
+// Template is a #TARGET: pattern: the module path a recipe builds, with {{name}}
 // placeholders standing in for #PH: values.
 type Template struct {
 	Raw   string
@@ -49,7 +49,7 @@ func (t *Template) Fill(vars map[string]string) (string, error) {
 		}
 		v, ok := vars[p.Text]
 		if !ok {
-			return "", fmt.Errorf("%s has no value for {%s}", t.Raw, p.Text)
+			return "", fmt.Errorf("%s has no value for {{%s}}", t.Raw, p.Text)
 		}
 		b.WriteString(v)
 	}
@@ -201,7 +201,7 @@ func validateTemplate(target string, ph map[string][]string) []templateProblem {
 	for _, name := range inTarget {
 		if _, ok := ph[name]; !ok {
 			problems = append(problems,
-				templateProblem{key: "#TARGET", text: fmt.Sprintf("uses {%s} but there is no #PH: %s declaration", name, name)})
+				templateProblem{key: "#TARGET", text: fmt.Sprintf("uses {{%s}} but there is no #PH: %s declaration", name, name)})
 		}
 	}
 
@@ -211,7 +211,7 @@ func validateTemplate(target string, ph map[string][]string) []templateProblem {
 		a, b := t.parts[i], t.parts[i+1]
 		if a.IsToken && b.IsToken && isOpen(ph[a.Text]) && isOpen(ph[b.Text]) {
 			problems = append(problems,
-				templateProblem{key: "#TARGET", text: fmt.Sprintf("has {%s}{%s} adjacent and both are open-ended", a.Text, b.Text)})
+				templateProblem{key: "#TARGET", text: fmt.Sprintf("has {{%s}}{{%s}} adjacent and both are open-ended", a.Text, b.Text)})
 		}
 	}
 	return problems
@@ -223,4 +223,7 @@ func isOpen(values []string) bool { return slices.Contains(values, "*") }
 // #PH: of that name would be replaced too early.
 const reservedPH = "prefix"
 
-var placeholderToken = regexp.MustCompile(`\{([A-Za-z_][A-Za-z0-9_]*)\}`)
+var placeholderToken = regexp.MustCompile(`\{\{([A-Za-z_][A-Za-z0-9_]*)\}\}`)
+
+// singleToken is a {name} in one brace, which a header may not use as a placeholder.
+var singleToken = regexp.MustCompile(`\{([A-Za-z_][A-Za-z0-9_]*)\}`)

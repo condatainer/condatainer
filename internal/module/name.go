@@ -13,7 +13,7 @@ var ErrInvalidName = errors.New("invalid name")
 // Name is a module name as a header writes it: parts separated by /, each by the character rule, or an overlay path as written.
 type Name string
 
-// UnmarshalText reads a module name. A {name} token is accepted, for a build recipe to fill.
+// UnmarshalText reads a module name. A {{name}} token is accepted, for a build recipe to fill.
 func (m *Name) UnmarshalText(text []byte) error {
 	s := string(text)
 	if !IsPathDep(s) {
@@ -57,7 +57,7 @@ func (t *Type) UnmarshalText(text []byte) error {
 // CheckName reports whether name follows the character rule. The error names the part or the character, and the caller names the value.
 //   - Parts are separated by /. The first part starts with a letter.
 //   - Every part is letters, digits, ., _, - and +, starts with a letter or a digit, and has no --, which separates parts in a file name.
-//   - With tokens, a {name} token stands in a part, for a build recipe to fill.
+//   - With tokens, a {{name}} token stands in a part, for a build recipe to fill.
 func CheckName(name string, tokens bool) error {
 	if name == "" {
 		return utils.Refuse(ErrInvalidName, "an empty name")
@@ -106,7 +106,7 @@ func checkPart(part string, first, tokens bool) error {
 	return nil
 }
 
-// fillTokens replaces each {name} token of part with a letter, and refuses a brace that opens no token.
+// fillTokens replaces each {{name}} token of part with a letter, and refuses a brace that opens no token.
 func fillTokens(part string) (string, error) {
 	var b strings.Builder
 	for {
@@ -114,13 +114,13 @@ func fillTokens(part string) (string, error) {
 		if open < 0 {
 			return b.String() + part, nil
 		}
-		end := strings.IndexByte(part[open:], '}')
-		if part[open] != '{' || end < 0 || !utils.IsName(part[open+1:open+end]) {
-			return "", utils.Refuse(ErrInvalidName, "%q is not a {name} token", part)
+		end := strings.Index(part[open:], "}}")
+		if !strings.HasPrefix(part[open:], "{{") || end < 0 || !utils.IsName(part[open+2:open+end]) {
+			return "", utils.Refuse(ErrInvalidName, "%q is not a {{name}} token", part)
 		}
 		b.WriteString(part[:open])
 		b.WriteByte('x')
-		part = part[open+end+1:]
+		part = part[open+end+2:]
 	}
 }
 

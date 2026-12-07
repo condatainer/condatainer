@@ -8,9 +8,9 @@ import (
 
 // #ENV: is a declaration: the variable, value= and an optional desc=. A value with blanks is quoted.
 func TestParseReadsEnv(t *testing.T) {
-	r := parse(t, "recipes/tool-template", "#!/bin/bash\n#TARGET: tool/{v}\n#PH: v values=1.0\n"+
-		"#ENV: TOOL_HOME value={prefix}/share desc='tool {v} data'\n#ENV: TOOL_MSG value='hello world'\necho build\n")
-	if len(r.Env) != 2 || r.Env[0].Key != "TOOL_HOME" || r.Env[0].Value(nil) != "{prefix}/share" || r.Env[0].Note != "tool {v} data" {
+	r := parse(t, "recipes/tool-template", "#!/bin/bash\n#TARGET: tool/{{v}}\n#PH: v values=1.0\n"+
+		"#ENV: TOOL_HOME value={prefix}/share desc='tool {{v}} data'\n#ENV: TOOL_MSG value='hello world'\necho build\n")
+	if len(r.Env) != 2 || r.Env[0].Key != "TOOL_HOME" || r.Env[0].Value(nil) != "{prefix}/share" || r.Env[0].Note != "tool {{v}} data" {
 		t.Fatalf("Env = %+v", r.Env)
 	}
 	if r.Env[1].Value(nil) != "hello world" || r.Env[1].Note != "" {

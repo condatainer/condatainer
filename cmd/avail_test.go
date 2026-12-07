@@ -68,15 +68,15 @@ func TestAvailMarksARecipeThisMachineCannotBuild(t *testing.T) {
 // --expand its variants replace it, each with the one value it was expanded
 // with and its dependencies filled in.
 func TestAvailDocListsTemplatesAndVariants(t *testing.T) {
-	entry := &recipe.Entry{Type: artifact.TypeData, Deps: []string{"star/{star_version}"}, Arch: []recipe.Arch{"amd64"}}
+	entry := &recipe.Entry{Type: artifact.TypeData, Deps: []string{"star/{{star_version}}"}, Arch: []recipe.Arch{"amd64"}}
 	template := PackageInfo{
 		Name: "grch38/star", Source: "cnt", Path: "recipes/star.sh", IsTemplate: true, Entry: entry,
-		TargetTemplate: "grch38/star/{star_version}", PHNames: []string{"star_version"},
+		TargetTemplate: "grch38/star/{{star_version}}", PHNames: []string{"star_version"},
 		PH: map[string][]string{"star_version": {"2.7.11b", "2.7.10a"}},
 	}
 	variant := PackageInfo{
 		Name: "grch38/star/2.7.11b", Source: "cnt", Path: "recipes/star.sh", IsInstalled: true, Entry: entry,
-		TargetTemplate: "grch38/star/{star_version}", PH: map[string][]string{"star_version": {"2.7.11b"}},
+		TargetTemplate: "grch38/star/{{star_version}}", PH: map[string][]string{"star_version": {"2.7.11b"}},
 	}
 	noAlias := func(string) string { return "" }
 
@@ -103,7 +103,7 @@ func TestAvailDocListsTemplatesAndVariants(t *testing.T) {
 		got.Template.Values != nil || !slices.Equal(got.Deps, []string{"star/2.7.11b"}) {
 		t.Errorf("variant = %+v", got)
 	}
-	if entry.Deps[0] != "star/{star_version}" {
+	if entry.Deps[0] != "star/{{star_version}}" {
 		t.Error("filling in a variant changed the recipe's own dependencies")
 	}
 }

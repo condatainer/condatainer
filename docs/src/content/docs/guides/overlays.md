@@ -24,9 +24,9 @@ Each result displays its description and the recipe source. You can use the `--s
 
 ```text
 grch38/salmon-gencode-template  [728 variants, cnt]
-  Salmon {salmon_version} transcriptome index for GENCODE {gencode_version}
-  GRCh38 (k-mer {kmer_length})
-  → grch38/salmon/{salmon_version}/gencode{gencode_version}-k{kmer_length}
+  Salmon {{salmon_version}} transcriptome index for GENCODE {{gencode_version}}
+  GRCh38 (k-mer {{kmer_length}})
+  → grch38/salmon/{{salmon_version}}/gencode{{gencode_version}}-k{{kmer_length}}
   - salmon_version:   1.9.0-2.8.0  (26 values)
   - gencode_version:  23-50  (28 values)
   - kmer_length:      31, *
@@ -59,7 +59,7 @@ condatainer create cellranger/9.0.1
 
 # Create by template name
 $ condatainer i grch38/salmon-gencode-template
-Target: grch38/salmon/{salmon_version}/gencode{gencode_version}-k{kmer_length}
+Target: grch38/salmon/{{salmon_version}}/gencode{{gencode_version}}-k{{kmer_length}}
   salmon_version [1.9.0-2.10.0] (default: 2.7.0): 
   gencode_version [23-50] (default: 50): 47
   kmer_length [suggested: 31, or any value] (default: 31):

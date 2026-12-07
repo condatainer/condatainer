@@ -14,15 +14,15 @@ import (
 
 const starRecipe = `#!/usr/bin/env bash
 # Build a STAR index. This comment must not end the header block.
-#DESC:STAR {star_version} index for GENCODE {gencode_version}
+#DESC:STAR {{star_version}} index for GENCODE {{gencode_version}}
 #URL:https://github.com/alexdobin/STAR
 
-#TARGET:grch38/star/{star_version}/gencode{gencode_version}-{read_length}
+#TARGET:grch38/star/{{star_version}}/gencode{{gencode_version}}-{{read_length}}
 #PH: star_version values=2.7.11b,2.7.11a,2.7.9a
 #PH: gencode_version values=47-49
 #PH: read_length values=101,151,*
 
-#DEP:star/{star_version}
+#DEP:star/{{star_version}}
 #DEP:samtools/1 min=1.10
 #ENV: STAR_INDEX value={prefix}/index desc='pass to --genomeDir'
 
@@ -58,14 +58,14 @@ func TestParse(t *testing.T) {
 	if !r.IsTemplate {
 		t.Error("IsTemplate = false")
 	}
-	if r.Description != "STAR {star_version} index for GENCODE {gencode_version}" {
+	if r.Description != "STAR {{star_version}} index for GENCODE {{gencode_version}}" {
 		t.Errorf("Description = %q", r.Description)
 	}
 	if r.URL != "https://github.com/alexdobin/STAR" {
 		t.Errorf("URL = %q", r.URL)
 	}
 
-	wantDeps := []string{"star/{star_version}", "samtools/1 min=1.10"}
+	wantDeps := []string{"star/{{star_version}}", "samtools/1 min=1.10"}
 	if !slices.Equal(r.Deps, wantDeps) {
 		t.Errorf("Deps = %v, want %v", r.Deps, wantDeps)
 	}
@@ -126,7 +126,7 @@ func TestRecipePreimageIgnoresDescription(t *testing.T) {
 			"#PH: star_version values=2.7.11b,2.7.11a,2.7.9a",
 			"#PH: star_version values=2.7.12,2.7.11b,2.7.11a,2.7.9a", 1),
 		"a reworded #DESC:": strings.Replace(starRecipe,
-			"#DESC:STAR {star_version} index", "#DESC:STAR {star_version} genome index", 1),
+			"#DESC:STAR {{star_version}} index", "#DESC:STAR {{star_version}} genome index", 1),
 		"a changed directive": strings.Replace(starRecipe,
 			"#SBATCH --mem=64G", "#SBATCH --mem=128G", 1),
 		"a reworded body comment": strings.Replace(starRecipe,
@@ -241,9 +241,9 @@ func TestParseReadsADepRange(t *testing.T) {
 		}
 	}
 	// A token version is chosen from #PH:, so a range on it is refused.
-	_, err = Parse("recipes/x-template", strings.NewReader("#!/bin/bash\n#DEP: star/{v} min=2.7\n#PH: v values=2.7.11b\n#TARGET: x/{v}\n"))
-	if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "{v} is filled from #PH:") || !strings.Contains(err.Error(), ":2: ") {
-		t.Errorf("err = %v, want a range on {v} refused on line 2", err)
+	_, err = Parse("recipes/x-template", strings.NewReader("#!/bin/bash\n#DEP: star/{{v}} min=2.7\n#PH: v values=2.7.11b\n#TARGET: x/{{v}}\n"))
+	if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "{{v}} is filled from #PH:") || !strings.Contains(err.Error(), ":2: ") {
+		t.Errorf("err = %v, want a range on {{v}} refused on line 2", err)
 	}
 }
 
@@ -268,12 +268,12 @@ func TestParseRefusesDepOptions(t *testing.T) {
 
 // #TEST: lines accumulate in order and keep their shell quoting. A template fills its placeholders in them.
 func TestParseReadsTests(t *testing.T) {
-	r, err := Parse("recipes/tool-template", strings.NewReader("#!/bin/bash\n#TARGET: tool/{v}\n#PH: v values=1.0\n"+
-		"#TEST: tool --version | grep -q '{v}'\n#TEST: test -x \"$CNT_BUILD_PREFIX/bin/tool\"\necho build\n"))
+	r, err := Parse("recipes/tool-template", strings.NewReader("#!/bin/bash\n#TARGET: tool/{{v}}\n#PH: v values=1.0\n"+
+		"#TEST: tool --version | grep -q '{{v}}'\n#TEST: test -x \"$CNT_BUILD_PREFIX/bin/tool\"\necho build\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"tool --version | grep -q '{v}'", `test -x "$CNT_BUILD_PREFIX/bin/tool"`}
+	want := []string{"tool --version | grep -q '{{v}}'", `test -x "$CNT_BUILD_PREFIX/bin/tool"`}
 	if !slices.Equal(r.Tests, want) {
 		t.Errorf("Tests = %q, want %q", r.Tests, want)
 	}
@@ -281,7 +281,7 @@ func TestParseReadsTests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.Tests[0] != "tool --version | grep -q '1.0'" || !strings.Contains(r.Tests[0], "{v}") {
+	if out.Tests[0] != "tool --version | grep -q '1.0'" || !strings.Contains(r.Tests[0], "{{v}}") {
 		t.Errorf("expanded %q from %q, want the placeholder filled in the copy only", out.Tests[0], r.Tests[0])
 	}
 	if _, err := Parse("recipes/tool/1.0", strings.NewReader("#TEST:\n")); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "test command is required") {
@@ -289,20 +289,22 @@ func TestParseReadsTests(t *testing.T) {
 	}
 }
 
-// Every {name} in a header is a #PH: axis, and {prefix} goes only in an #ENV: value.
+// Every {{name}} in a header is a #PH: axis, and {prefix} goes only in an #ENV: value.
 // A ${name} for an axis is refused anywhere, since the fill would change it.
 func TestParseChecksTokens(t *testing.T) {
-	template := "#!/bin/bash\n#TARGET: tool/{v}\n#PH: v values=1.0\n"
+	template := "#!/bin/bash\n#TARGET: tool/{{v}}\n#PH: v values=1.0\n"
 	for text, want := range map[string]string{
-		"#TEST: tool --version | grep -q {release}\n":  "4: #TEST: uses {release}, which no #PH: declares",
-		"#DEP: other/{release}\n":                      "4: #DEP: uses {release}",
-		"#DESC: tool {release}\n":                      "4: #DESC: uses {release}",
-		"#TEST: test -d {prefix}/bin\n":                "read $CNT_BUILD_PREFIX",
-		"echo \"${v}\"\n":                              "tool-template:4: ${v} is a shell variable",
-		"#TEST: test -d \"${CNT_BUILD_PREFIX}/bin\"\n": "",
-		"#ENV: TOOL_HOME value={prefix}/share\n":       "",
-		"#DESC: tool {v}\n#TEST: tool | grep -q {v}\n": "",
-		"echo \"$v ${HOME}\"\n":                        "",
+		"#TEST: tool --version | grep -q {{release}}\n":    "4: #TEST: uses {{release}}, which no #PH: declares",
+		"#DEP: other/{{release}}\n":                        "4: #DEP: uses {{release}}",
+		"#DESC: tool {{release}}\n":                        "4: #DESC: uses {{release}}",
+		"#TEST: test -d {prefix}/bin\n":                    "read $CNT_BUILD_PREFIX",
+		"#DESC: tool {v}\n":                                "4: #DESC: uses {v}; a placeholder is written {{v}}",
+		"#DEP: other/{v}\n":                                "4: #DEP: uses {v}; a placeholder is written {{v}}",
+		"echo \"${v} {v}\"\n":                              "",
+		"#TEST: test -d \"${CNT_BUILD_PREFIX}/bin\"\n":     "",
+		"#ENV: TOOL_HOME value={prefix}/share\n":           "",
+		"#DESC: tool {{v}}\n#TEST: tool | grep -q {{v}}\n": "",
+		"echo \"$v ${HOME}\"\n":                            "",
 	} {
 		_, err := Parse("recipes/tool-template", strings.NewReader(template+text+"echo build\n"))
 		if want == "" && err != nil || want != "" && (!errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), want)) {
@@ -335,13 +337,13 @@ func TestDeriveType(t *testing.T) {
 		want         artifact.Type
 	}{
 		{name: "ubuntu24/build-essential", isDef: true, want: artifact.TypeOS},
-		{name: "ubuntu24/r", target: "ubuntu24/r/{version}", isDef: true, want: artifact.TypeOS},
+		{name: "ubuntu24/r", target: "ubuntu24/r/{{version}}", isDef: true, want: artifact.TypeOS},
 		{name: "cellranger/9.0.1", want: artifact.TypeApp},
 		{name: "cytoscape", want: artifact.TypeApp},
 		{name: "grch38/genome/gencode", want: artifact.TypeData},
 		// A template's kind comes from its target: one slash as a filename,
 		// three as the module path it builds.
-		{name: "grch38/star-gencode", target: "grch38/star/{star_version}/gencode{gencode_version}-{read_length}", want: artifact.TypeData},
+		{name: "grch38/star-gencode", target: "grch38/star/{{star_version}}/gencode{{gencode_version}}-{{read_length}}", want: artifact.TypeData},
 		// #TYPE: overrides app/data only.
 		{name: "cellranger/9.0.1", declared: "data", want: artifact.TypeData},
 		{name: "grch38/genome/gencode", declared: "app", want: artifact.TypeApp},

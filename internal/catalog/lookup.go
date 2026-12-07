@@ -120,13 +120,13 @@ func (c Catalog) Versions(ctx context.Context, name string) ([]string, error) {
 }
 
 // versionAxis reports the placeholder that is a name's version: the target must
-// be exactly the name followed by one placeholder, as in ubuntu24/r/{version}.
+// be exactly the name followed by one placeholder, as in ubuntu24/r/{{version}}.
 func versionAxis(name string, e *recipe.Entry) (string, bool) {
 	if !e.IsTemplate {
 		return "", false
 	}
 	names := recipe.NewTemplate(e.TargetTemplate).Names()
-	if len(names) != 1 || e.TargetTemplate != name+"/{"+names[0]+"}" {
+	if len(names) != 1 || e.TargetTemplate != name+"/{{"+names[0]+"}}" {
 		return "", false
 	}
 	return names[0], true

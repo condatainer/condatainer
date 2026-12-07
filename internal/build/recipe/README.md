@@ -18,8 +18,10 @@ Reads one build recipe file: its headers, the checks across them, its `#TARGET:`
 - The `#DEP:` type rules are the exception, and live in the build. A recipe's type comes from its module name and file format, which a source's layout puts in the recipe's path, and a recipe embedded in an artifact is read without its path.
 - A script that never reads `$CNT_BUILD_PREFIX` would build no files. `CheckBuildable` refuses it, and `Parse` does not: a recipe embedded in a built artifact is read for its identity, and that build wrote its files, perhaps through a script it calls.
   - A directory source and the build call it, so a bad recipe is skipped and a build never meets one.
-- A `{name}` in a header is filled from `#PH:`, and one with no axis is refused. `{prefix}` is filled only when an image is loaded, so only an `#ENV:` line takes it.
-- The fill is text, in the headers and the script alike. A `${name}` for an axis is refused anywhere, since the fill would silently change the shell variable.
+- A placeholder is written `{{name}}`, filled from `#PH:`, and one with no axis is refused. Two braces keep it apart from a shell `${name}`, a single brace and `{prefix}`, which the fill never touches.
+- A single-brace `{name}` in a header is refused, so a placeholder written with one brace is not left as text.
+- `{prefix}` keeps one brace. It is filled only when an image is loaded, so only an `#ENV:` line takes it.
+- The fill is text, in the headers and the script alike.
 - Nothing lints a near-miss glued version such as `star2.7.11b`. A data dependency's name is often several components deep, and requiring all of it to reappear would false-positive on ordinary compact naming.
 - Expanding a template leaves `Text` alone. `Expand` sets `Rendered`, the copy a build runs. `Text` is what an artifact embeds, so every variant shares one recipe digest, told apart by the recorded placeholder values.
 - Placeholder key order is not stored. It derives from the `#TARGET:` token order. Value order is stored, because it is the order a person is offered the values in.

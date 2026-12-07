@@ -9,17 +9,17 @@ import (
 
 var (
 	dNew = Bool("test.dep.new", Default(false), Help("renamed"),
-		Replaces("test.dep.old", Since("0.5"), RemoveIn("0.7")))
+		Renamed("test.dep.old", DeprecatedIn("0.5"), RetiredIn("0.7")))
 	dMem = MemoryMB("test.dep.mem", Default("1g"), Help("migrated"),
-		Replaces("test.dep.mem_mb", Since("0.5"), Migrate(func(old string) (string, error) {
+		Renamed("test.dep.mem_mb", DeprecatedIn("0.5"), Migrate(func(old string) (string, error) {
 			if old == "bad" {
 				return "", errors.New("cannot convert")
 			}
 			return old + "m", nil
 		})))
 	dDiscouraged = String("test.dep.discouraged", Default("x"), Help("old way"),
-		Deprecated("use test.dep.new instead", Since("0.5")))
-	_ = Removed("test.dep.gone", "set test.dep.new instead", Since("0.5"))
+		Deprecated("use test.dep.new instead", DeprecatedIn("0.5")))
+	_ = Retired("test.dep.gone", "set test.dep.new instead", RetiredIn("0.5"))
 )
 
 // warnings collects what a test is told, and restores the printer afterwards.
@@ -98,7 +98,7 @@ func TestRemovedKeyIsReportedAndIgnored(t *testing.T) {
 	if len(*got) != 1 || !strings.Contains((*got)[0], "test.dep.gone was removed since 0.5: set test.dep.new instead") {
 		t.Errorf("warnings = %v", *got)
 	}
-	if r, ok := LookupRemoved("test.dep.gone"); !ok || r.Message == "" {
+	if r, ok := LookupRetired("test.dep.gone"); !ok || r.Message == "" {
 		t.Error("the removed key is not found")
 	}
 }
@@ -119,7 +119,7 @@ func TestDeprecatedKeyWarnsOnceWhenSet(t *testing.T) {
 
 func TestLookupAliasFindsTheNewKey(t *testing.T) {
 	k, a, ok := LookupAlias("test.dep.old")
-	if !ok || k.Name != "test.dep.new" || a.Since != "0.5" || a.RemoveIn != "0.7" {
+	if !ok || k.Name != "test.dep.new" || a.DeprecatedIn != "0.5" || a.RetiredIn != "0.7" {
 		t.Errorf("%v %+v %v", k, a, ok)
 	}
 	if _, _, ok := LookupAlias("test.dep.new"); ok {
@@ -129,12 +129,16 @@ func TestLookupAliasFindsTheNewKey(t *testing.T) {
 
 func TestAnAliasNeverCollidesWithALiveKeyOrVariable(t *testing.T) {
 	for name, fn := range map[string]func(){
-		"alias is a key":       func() { Bool("test.dep.x1", Help("x"), Replaces("test.bool", Since("1"))) },
-		"alias env clash":      func() { Bool("test.dep.x2", Help("x"), Replaces("test_dep_old", Since("1"))) },
-		"key is an alias":      func() { Bool("test.dep.old", Help("x")) },
-		"key is removed":       func() { Bool("test.dep.gone", Help("x")) },
-		"alias w/o since":      func() { Bool("test.dep.x3", Help("x"), Replaces("test.dep.x3old")) },
-		"deprecated w/o since": func() { Bool("test.dep.x4", Help("x"), Deprecated("no")) },
+		"alias is a key":         func() { Bool("test.dep.x1", Help("x"), Renamed("test.bool", DeprecatedIn("1"))) },
+		"alias env clash":        func() { Bool("test.dep.x2", Help("x"), Renamed("test_dep_old", DeprecatedIn("1"))) },
+		"key is an alias":        func() { Bool("test.dep.old", Help("x")) },
+		"key is removed":         func() { Bool("test.dep.gone", Help("x")) },
+		"alias w/o release":      func() { Bool("test.dep.x3", Help("x"), Renamed("test.dep.x3old")) },
+		"deprecated w/o release": func() { Bool("test.dep.x4", Help("x"), Deprecated("no")) },
+		"retired w/o release":    func() { Retired("test.dep.x5", "no") },
+		"retired before warning": func() {
+			Bool("test.dep.x6", Help("x"), Renamed("test.dep.x6old", DeprecatedIn("2"), RetiredIn("1")))
+		},
 	} {
 		func() {
 			defer func() {

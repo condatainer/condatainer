@@ -16,7 +16,8 @@ func decodeLine(t *testing.T, text string, dst any) error {
 	if len(annotations) != 1 {
 		t.Fatalf("%q: %d headers, want 1", text, len(annotations))
 	}
-	return notation.Decode(annotations[0], dst)
+	_, err := notation.Decode(annotations[0], dst)
+	return err
 }
 
 func readRunDep(t *testing.T, text string) (DepLine, error) {

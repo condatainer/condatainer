@@ -21,7 +21,7 @@ func parse(t *testing.T, text string) ([]Decl, error) {
 			continue
 		}
 		var l RunLine
-		if err := notation.Decode(a, &l); err != nil {
+		if _, err := notation.Decode(a, &l); err != nil {
 			problems = append(problems, fmt.Errorf("%w: %w", ErrInvalidSlot, err))
 			continue
 		}

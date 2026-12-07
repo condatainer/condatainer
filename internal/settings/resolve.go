@@ -253,7 +253,7 @@ func (k *Key) noteUse(c candidate, res *Resolution) {
 		res.Via = c.via.Old
 		msg := c.via.RenameMessage()
 		if c.source == SourceEnv {
-			msg = fmt.Sprintf("%s is deprecated%s; use %s", c.name, sinceText(c.via.Since), EnvName(k.Name))
+			msg = fmt.Sprintf("%s is deprecated%s; use %s", c.name, sinceText(c.via.DeprecatedIn), EnvName(k.Name))
 		}
 		warnOnce("alias|"+c.name, msg)
 	}

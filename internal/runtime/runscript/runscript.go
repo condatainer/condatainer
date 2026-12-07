@@ -38,6 +38,9 @@ type header struct {
 // keys are the headers a run script reads. One after the header block is reported, not dropped silently.
 var keys = notation.Keys(header{})
 
+// HeaderStruct is the struct the header block of a run script decodes into, for what lists the names it reads.
+func HeaderStruct() any { return header{} }
+
 // passed are the headers a run script carries for another reader, which Parse passes over.
 //   - cnt's updater reads #AUTOUPDATE:, and nothing in this client does.
 //   - Any other header is refused, so a typo or a header of another kind of file never drops silently.
@@ -84,7 +87,9 @@ func parse(path string, text []byte) (Header, problems) {
 	notation.WarnStray(path, notation.Stray(text, keys...))
 	var h header
 	var p problems
-	p.decoded(notation.DecodeHeader(text, &h, passed...))
+	warns, headerErr := notation.DecodeHeader(text, &h, passed...)
+	notation.WarnProblems(path, warns)
+	p.decoded(headerErr)
 
 	out := Header{Desc: h.Desc, Writable: bool(h.Writable), Fakeroot: bool(h.Fakeroot),
 		Job: jobrequest.Request{Resources: h.RunResources, Control: h.Control}}

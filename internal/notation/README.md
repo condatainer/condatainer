@@ -4,7 +4,7 @@ Reads the `#KEY: value options ## comment` header lines of recipes, run scripts 
 
 ## Decisions
 
-- It imports only `utils`, so every reader package can import it.
+- It imports only `utils` and `lifecycle`, so every reader package can import it.
   - Only the header block declares: the leading blank and comment lines, up to the first line of code.
   - `HeaderEnd` is the one place the boundary is decided, and the scheduler packages read their directives with it.
   - The shebang check is here too, since the shebang is the first comment of the block and every script is checked the same way.
@@ -34,6 +34,20 @@ Reads the `#KEY: value options ## comment` header lines of recipes, run scripts 
   - Each line stands alone, and an editor opens it.
   - Only the headline carries the program's marker.
 - The category of a problem is matched with `errors.Is` and never printed, since it says nothing the problem does not.
+- A struct's renames, deprecations and retirements are one `Changes` table beside it, declared with `Declare[T]`. The tags say what is read now, and the table says what was read before.
+  - A tag has no room for a message or two releases, and a retired name has no field.
+  - Each kind's `#DEP:` struct has its own table. A change to one kind never reaches another.
+  - A rename of an option that several kinds read is made in all of them, so a shared word keeps one meaning. A deprecation or a retirement may be one kind's own.
+  - A table is declared above anything that decodes its struct, in the same file. One declared after its struct was decoded panics at start.
+  - A table's names are checked when its struct is first decoded, since only then are the live names known.
+  - A prefix of options, such as `slot.`, takes no entry, since a line writes the whole name. A table that names one panics.
+- Decoding returns warnings beside the problems. The decoder prints nothing, and the reader gives the warnings to `WarnProblems` with its path.
+  - A line that has a warning is still read, with the old name read as the new one.
+  - A retired name is a problem that matches `ErrRetired`. A reader that skips a retired header takes it out with `SplitRetired`.
+- A released header or option never just disappears. It is read, or it is declared renamed or retired.
+  - The released names are listed from the first stable release on, since a name may change outright before it.
+  - A new name joins the list with the change that adds it, so a later removal is caught.
+  - The values of a closed set are not listed.
 - A file nobody can edit, such as a recipe inside an image, leaves out what is accepted instead.
 
 ## Examples

@@ -94,7 +94,9 @@ func Parse(path string, r io.Reader) (*Recipe, error) {
 
 	var h buildHeader
 	notation.WarnStray(path, notation.Stray(text, buildKeys...))
-	problems := []error{notation.DecodeHeader(text, &h, passedRecipeKeys...), rec.readHeader(h)}
+	warns, headerErr := notation.DecodeHeader(text, &h, passedRecipeKeys...)
+	notation.WarnProblems(path, warns)
+	problems := []error{headerErr, rec.readHeader(h)}
 	// A check across lines is left out when a line it reads did not, so one mistake is not reported twice.
 	failed := failedKeys(problems)
 
@@ -150,6 +152,9 @@ type buildHeader struct {
 
 // buildKeys are the headers a build recipe reads. One after the header block is reported, not dropped silently.
 var buildKeys = notation.Keys(buildHeader{})
+
+// HeaderStruct is the struct the header block of a build recipe decodes into, for what lists the names it reads.
+func HeaderStruct() any { return buildHeader{} }
 
 // passedRecipeKeys are the headers a build recipe carries for another reader, which Parse passes over.
 //   - cnt's updater reads #AUTOUPDATE:, and nothing in this client does.

@@ -105,7 +105,7 @@ func TestDecode(t *testing.T) {
 			if len(anns) != 1 {
 				t.Fatalf("Scan(%q) = %#v, want one annotation", tt.line, anns)
 			}
-			err := Decode(anns[0], tt.dst)
+			_, err := Decode(anns[0], tt.dst)
 			if tt.err == nil {
 				if err != nil {
 					t.Fatalf("Decode = %v", err)
@@ -200,7 +200,7 @@ func TestDecodePanicsOnABadStruct(t *testing.T) {
 					t.Errorf("Decode did not panic")
 				}
 			}()
-			_ = Decode(Annotation{Key: "#X", Value: "a", Line: 1}, dst)
+			_, _ = Decode(Annotation{Key: "#X", Value: "a", Line: 1}, dst)
 		})
 	}
 }
@@ -260,7 +260,8 @@ func TestInFile(t *testing.T) {
 		Desc string `key:"#DESC"`
 	}
 	text := "#DESC: a\n#MAIN: no\n#NOPE: x\n"
-	err := InFile("bad.sh", ErrorAt("#DESC", 3, "late"), DecodeHeader([]byte(text), &f), errors.New("of the whole file"))
+	_, decoded := DecodeHeader([]byte(text), &f)
+	err := InFile("bad.sh", ErrorAt("#DESC", 3, "late"), decoded, errors.New("of the whole file"))
 	want := "Cannot parse bad.sh:\n" +
 		"bad.sh: of the whole file\n" +
 		`bad.sh:2: #MAIN: "no" is not a flag value; a flag is written bare, or as true or false` + "\n" +

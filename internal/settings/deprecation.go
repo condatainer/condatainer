@@ -4,21 +4,27 @@ import (
 	"fmt"
 	"os"
 	"strings"
+
+	"github.com/condatainer/condatainer/internal/lifecycle"
 )
 
 // DeprecationOption adjusts a rename, a deprecation or a removal.
 type DeprecationOption func(*deprecation)
 
 type deprecation struct {
-	since, removeIn string
-	migrate         func(string) (string, error)
+	lifecycle.Record
+	migrate func(string) (string, error)
 }
 
-// Since is the version that made the change. It is required.
-func Since(version string) DeprecationOption { return func(d *deprecation) { d.since = version } }
+// DeprecatedIn is the version that made the change. It is required.
+func DeprecatedIn(version string) DeprecationOption {
+	return func(d *deprecation) { d.DeprecatedIn = version }
+}
 
-// RemoveIn is the version at which the alias is deleted.
-func RemoveIn(version string) DeprecationOption { return func(d *deprecation) { d.removeIn = version } }
+// RetiredIn is the version at which the old name is deleted.
+func RetiredIn(version string) DeprecationOption {
+	return func(d *deprecation) { d.RetiredIn = version }
+}
 
 // Migrate converts a value written under the old name into one the new key accepts.
 func Migrate(fn func(old string) (string, error)) DeprecationOption {
@@ -35,11 +41,10 @@ func buildDeprecation(opts []DeprecationOption) deprecation {
 
 // Alias is an old name that still works as another key.
 type Alias struct {
-	Old      string
-	New      string
-	Since    string
-	RemoveIn string
-	migrate  func(string) (string, error)
+	Old string
+	New string
+	lifecycle.Record
+	migrate func(string) (string, error)
 }
 
 // Migrate converts a value written under the old name.
@@ -52,24 +57,22 @@ func (a Alias) Migrate(text string) (string, error) {
 
 // Deprecation says a key still works but should not be used.
 type Deprecation struct {
-	Message  string
-	Since    string
-	RemoveIn string
+	Message string
+	lifecycle.Record
 }
 
-// RemovedKey is a key that no longer exists. Its value is ignored.
-type RemovedKey struct {
-	Name     string
-	Message  string
-	Since    string
-	RemoveIn string
+// RetiredKey is a key that no longer exists. Its value is ignored.
+type RetiredKey struct {
+	Name    string
+	Message string
+	lifecycle.Record
 }
 
-// Replaces declares that old is the former name of this key. It is read as this key, in its own layer.
-func Replaces(old string, opts ...DeprecationOption) Option {
+// Renamed declares that old is the former name of this key. It is read as this key, in its own layer.
+func Renamed(old string, opts ...DeprecationOption) Option {
 	return func(o *options) {
 		d := buildDeprecation(opts)
-		o.aliases = append(o.aliases, Alias{Old: old, Since: d.since, RemoveIn: d.removeIn, migrate: d.migrate})
+		o.aliases = append(o.aliases, Alias{Old: old, Record: d.Record, migrate: d.migrate})
 	}
 }
 
@@ -77,14 +80,18 @@ func Replaces(old string, opts ...DeprecationOption) Option {
 func Deprecated(message string, opts ...DeprecationOption) Option {
 	return func(o *options) {
 		d := buildDeprecation(opts)
-		o.deprecated = &Deprecation{Message: message, Since: d.since, RemoveIn: d.removeIn}
+		o.deprecated = &Deprecation{Message: message, Record: d.Record}
 	}
 }
 
-// Removed declares a key that no longer exists, with what to do instead.
-func Removed(name, message string, opts ...DeprecationOption) RemovedKey {
+// Retired declares a key that no longer exists, with what to do instead. RetiredIn is required.
+func Retired(name, message string, opts ...DeprecationOption) RetiredKey {
 	d := buildDeprecation(opts)
-	r := RemovedKey{Name: name, Message: message, Since: d.since, RemoveIn: d.removeIn}
+	if d.RetiredIn == "" {
+		panic(fmt.Sprintf("settings: the retired key %q has no RetiredIn", name))
+	}
+	checkRecord(name, d.Record)
+	r := RetiredKey{Name: name, Message: message, Record: d.Record}
 	regMu.Lock()
 	defer regMu.Unlock()
 	checkNameFree(name, "")
@@ -92,7 +99,14 @@ func Removed(name, message string, opts ...DeprecationOption) RemovedKey {
 	return r
 }
 
-var removed = map[string]RemovedKey{}
+var removed = map[string]RetiredKey{}
+
+// checkRecord panics when the lifecycle of name does not pass its check.
+func checkRecord(name string, r lifecycle.Record) {
+	if err := r.Check(); err != nil {
+		panic(fmt.Sprintf("settings: %q: %v", name, err))
+	}
+}
 
 // checkNameFree panics when name is already a key, an alias or a removed key, or shares an environment variable with one.
 // except is the key that may own it.
@@ -138,8 +152,8 @@ func LookupAlias(old string) (*Key, Alias, bool) {
 	return nil, Alias{}, false
 }
 
-// LookupRemoved finds a removed key by name.
-func LookupRemoved(name string) (RemovedKey, bool) {
+// LookupRetired finds a removed key by name.
+func LookupRetired(name string) (RetiredKey, bool) {
 	regMu.RLock()
 	defer regMu.RUnlock()
 	r, ok := removed[name]
@@ -155,11 +169,11 @@ func AllAliases() []Alias {
 	return out
 }
 
-// RemovedKeys returns every removed key.
-func RemovedKeys() []RemovedKey {
+// RetiredKeys returns every removed key.
+func RetiredKeys() []RetiredKey {
 	regMu.RLock()
 	defer regMu.RUnlock()
-	out := make([]RemovedKey, 0, len(removed))
+	out := make([]RetiredKey, 0, len(removed))
 	for _, r := range removed {
 		out = append(out, r)
 	}
@@ -168,17 +182,17 @@ func RemovedKeys() []RemovedKey {
 
 // RenameMessage is the sentence that says an old name has a new one.
 func (a Alias) RenameMessage() string {
-	return fmt.Sprintf("%s is deprecated%s; use %s", a.Old, sinceText(a.Since), a.New)
+	return fmt.Sprintf("%s is deprecated%s; use %s", a.Old, sinceText(a.DeprecatedIn), a.New)
 }
 
 // Message is the sentence that says a key is deprecated.
 func (d Deprecation) text(name string) string {
-	return fmt.Sprintf("%s is deprecated%s: %s", name, sinceText(d.Since), d.Message)
+	return fmt.Sprintf("%s is deprecated%s: %s", name, sinceText(d.DeprecatedIn), d.Message)
 }
 
 // Message is the sentence that says a key was removed.
-func (r RemovedKey) Text() string {
-	return fmt.Sprintf("%s was removed%s: %s", r.Name, sinceText(r.Since), r.Message)
+func (r RetiredKey) Text() string {
+	return fmt.Sprintf("%s was removed%s: %s", r.Name, sinceText(r.RetiredIn), r.Message)
 }
 
 func sinceText(v string) string {
@@ -208,7 +222,7 @@ func warnOnce(id, message string) {
 // warnRemoved reports a removed key found in a layer or the environment. Callers hold stateMu.
 func warnRemoved() {
 	regMu.RLock()
-	names := make([]RemovedKey, 0, len(removed))
+	names := make([]RetiredKey, 0, len(removed))
 	for _, r := range removed {
 		names = append(names, r)
 	}

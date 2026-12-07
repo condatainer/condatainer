@@ -57,7 +57,7 @@ var configGetCmd = &cobra.Command{
 			printEffective(res)
 			return
 		}
-		if r, ok := settings.LookupRemoved(key); ok {
+		if r, ok := settings.LookupRetired(key); ok {
 			ExitWithError("%s", r.Text())
 		}
 		ExitWithError("Unknown config key: %s", key)

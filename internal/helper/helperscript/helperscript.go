@@ -43,6 +43,12 @@ type header struct {
 // keys are the headers a helper reads. One after the header block is reported, not dropped silently.
 var keys = notation.Keys(header{})
 
+// oldNames are the renamed and retired names of a helper's headers. The decoder reports those, so they are not unknown.
+var _, oldNames = notation.Names(header{})
+
+// HeaderStruct is the struct the header block of a helper decodes into, for what lists the names it reads.
+func HeaderStruct() any { return header{} }
+
 // passed are the headers a helper carries for another reader, which Parse passes over silently.
 //   - cnt's updater reads #AUTOUPDATE:, and nothing in this client does.
 var passed = []string{"#AUTOUPDATE"}
@@ -58,11 +64,14 @@ func Read(path string) (Header, error) {
 
 // Parse reads the header of text, with path naming the script in errors.
 //   - Every line is read, and every problem is returned, joined. What did read is returned with the error, for a caller that reports and goes on.
-//   - A header a helper does not read is warned about and skipped, so a helper written for a newer client still starts. An option a header does not take is refused.
+//   - A header a helper does not read, or one that was retired, is warned about and skipped, so a helper written for a newer client still starts. An option a header does not take is refused.
 func Parse(path string, text []byte) (Header, error) {
 	notation.WarnStray(path, notation.Stray(text, keys...))
 	var h header
-	problems := []error{notation.DecodeHeader(text, &h, append(slices.Clone(passed), unknown(path, text)...)...)}
+	warns, headerErr := notation.DecodeHeader(text, &h, append(slices.Clone(passed), unknown(path, text)...)...)
+	retired, headerErr := notation.SplitRetired(headerErr)
+	notation.WarnProblems(path, append(warns, retired...))
+	problems := []error{headerErr}
 	add := func(err error) {
 		if err != nil {
 			problems = append(problems, err)
@@ -108,7 +117,7 @@ func unknown(path string, text []byte) []string {
 	var out []string
 	var ignored []utils.IgnoredLine
 	for _, a := range notation.Scan(text) {
-		if slices.Contains(keys, a.Key) || slices.Contains(passed, a.Key) {
+		if slices.Contains(keys, a.Key) || slices.Contains(passed, a.Key) || slices.Contains(oldNames, a.Key) {
 			continue
 		}
 		out = append(out, a.Key)

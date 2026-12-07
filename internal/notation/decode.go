@@ -21,15 +21,17 @@ import (
 //
 // A field is a string, bool, int, []string, a pointer to one of them, or a type whose pointer has UnmarshalText.
 // A pointer field stays nil when its option is absent.
-// Decode panics when dst is not a pointer to a struct, or when the struct's tags break these rules.
-func Decode(a Annotation, dst any) error {
+//
+// The struct's declared Changes apply: an old name reads as its new one, a deprecated name and an old value read as written, and each of the three gives a warning. A retired name is refused.
+// Decode panics when dst is not a pointer to a struct, or when the struct's tags or changes break these rules.
+func Decode(a Annotation, dst any) (warnings []*Error, err error) {
 	rv := reflect.ValueOf(dst)
 	if rv.Kind() != reflect.Pointer || rv.IsNil() || rv.Elem().Kind() != reflect.Struct {
 		panic(fmt.Sprintf("notation: Decode needs a pointer to a struct, not %T", dst))
 	}
 	p := planOf(rv.Elem().Type())
 	if a.Err != nil {
-		return &Error{Key: a.Key, Line: a.Line, Err: a.Err}
+		return nil, &Error{Key: a.Key, Line: a.Line, Err: a.Err}
 	}
 	s := rv.Elem()
 	if p.line >= 0 {
@@ -37,9 +39,9 @@ func Decode(a Annotation, dst any) error {
 	}
 	if p.text >= 0 {
 		if err := setText(s.Field(p.text), a.Value); err != nil {
-			return &Error{Key: a.Key, Line: a.Line, Err: err}
+			return nil, &Error{Key: a.Key, Line: a.Line, Err: err}
 		}
-		return nil
+		return nil, nil
 	}
 	return p.declaration(a, s)
 }
@@ -57,6 +59,7 @@ type plan struct {
 	value, text, line int
 	options           map[string]int
 	prefixes          map[string]int
+	changes           *changeSet
 }
 
 var plans sync.Map
@@ -137,6 +140,9 @@ func buildPlan(t reflect.Type) *plan {
 			panic(fmt.Sprintf("notation: %s: %q is both an option and a prefix", t.Name(), prefix))
 		}
 	}
+	option := func(name string) bool { _, ok := p.options[name]; return ok }
+	live := func(name string) bool { _, prefix := p.prefixes[name]; return prefix || option(name) }
+	p.changes = indexChanges(t, changesOf(t), live, option, utils.IsName, false)
 	return p
 }
 
@@ -157,10 +163,10 @@ func decodable(t reflect.Type) bool {
 	return false
 }
 
-// declaration decodes a value and its options.
-func (p *plan) declaration(a Annotation, s reflect.Value) error {
-	fail := func(option string, err error) error {
-		return &Error{Key: a.Key, Line: a.Line, Option: option, Err: err}
+// declaration decodes a value and its options, and gives the warnings of the changes it met.
+func (p *plan) declaration(a Annotation, s reflect.Value) (warns []*Error, err error) {
+	fail := func(option string, err error) ([]*Error, error) {
+		return warns, &Error{Key: a.Key, Line: a.Line, Option: option, Err: err}
 	}
 	words, err := splitWords(a.Value)
 	if err != nil {
@@ -176,24 +182,44 @@ func (p *plan) declaration(a Annotation, s reflect.Value) error {
 	if err := setText(s.Field(p.value), strings.Join(words[:first], " ")); err != nil {
 		return fail("", err)
 	}
-	seen := map[string]bool{}
+	seen := map[string]string{} // the option read, and the name that wrote it
 	for _, w := range words[first:] {
 		if !isOption(w) {
 			return fail("", utils.Refuse(ErrSyntax, "%q follows an option, so it must be name=value too", w))
 		}
-		name, text, _ := strings.Cut(w, "=")
-		if seen[name] {
-			return fail(name, utils.Refuse(ErrOption, "%s= is written twice", name))
+		written, text, _ := strings.Cut(w, "=")
+		name := written
+		if r, ok := p.changes.retired[written]; ok {
+			return fail(written, utils.Refuse(ErrRetired, "%s", r.Message))
 		}
-		seen[name] = true
+		if r, ok := p.changes.renamed[written]; ok {
+			name = r.New
+			warns = append(warns, warning(a, written, "%s= is deprecated since %s; use %s=", written, r.DeprecatedIn, r.New))
+		} else if d, ok := p.changes.deprecated[written]; ok {
+			warns = append(warns, warning(a, written, "%s= is deprecated since %s: %s", written, d.DeprecatedIn, d.Message))
+		}
+		if by, dup := seen[name]; dup {
+			if by == written {
+				return fail(written, utils.Refuse(ErrOption, "%s= is written twice", written))
+			}
+			return fail(written, utils.Refuse(ErrOption, "%s= and %s= are the same option, so a line takes one of them", by, written))
+		}
+		seen[name] = written
 		if text == "" {
-			return fail(name, utils.Refuse(ErrOption, "%s= has no value", name))
+			return fail(written, utils.Refuse(ErrOption, "%s= has no value", written))
+		}
+		if i, ok := p.options[name]; ok {
+			var changed []ValueRename
+			text, changed = p.changes.value(s.Field(i).Type(), name, text)
+			for _, v := range changed {
+				warns = append(warns, warning(a, name, "%s=%s is deprecated since %s; use %s=%s", name, v.Old, v.DeprecatedIn, name, v.New))
+			}
 		}
 		if err := p.setOption(s, name, text); err != nil {
-			return fail(name, err)
+			return fail(written, err)
 		}
 	}
-	return nil
+	return warns, nil
 }
 
 func (p *plan) setOption(s reflect.Value, name, text string) error {

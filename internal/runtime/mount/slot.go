@@ -225,7 +225,7 @@ func ParseHelper(text []byte) ([]Decl, error) {
 			continue
 		}
 		var l HelperLine
-		if err := notation.Decode(a, &l); err != nil {
+		if _, err := notation.Decode(a, &l); err != nil {
 			var at *notation.Error
 			if errors.As(err, &at) {
 				at.Err = utils.Refuse(ErrInvalidSlot, "%w", at.Err)

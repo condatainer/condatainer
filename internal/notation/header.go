@@ -18,9 +18,11 @@ import (
 //   - A slice of either reads every line of its key, in the order written. Any other field reads one line, and a second line of its key is refused, naming the first.
 //   - A key with no field is refused, unless pass names it: a header another reader of the same file reads.
 //   - Every line is read, and every problem is returned, joined.
+//   - The struct's declared Changes apply to its keys as Decode applies them to options. A retired key is a problem that matches ErrRetired.
+//   - The warnings are returned beside the problems, and a line that has one is still read.
 //
-// DecodeHeader panics when dst is not a pointer to a struct, when a field is not one of these types, when an embedded field is not a part, or when two fields claim one key.
-func DecodeHeader(text []byte, dst any, pass ...string) error {
+// DecodeHeader panics when dst is not a pointer to a struct, when a field is not one of these types, when an embedded field is not a part, when two fields claim one key, or when its changes break the rules of Decode.
+func DecodeHeader(text []byte, dst any, pass ...string) (warnings []*Error, err error) {
 	rv := reflect.ValueOf(dst)
 	if rv.Kind() != reflect.Pointer || rv.IsNil() || rv.Elem().Kind() != reflect.Struct {
 		panic(fmt.Sprintf("notation: DecodeHeader needs a pointer to a struct, not %T", dst))
@@ -30,7 +32,18 @@ func DecodeHeader(text []byte, dst any, pass ...string) error {
 	var errs []error
 	first := map[string]int{}
 	for _, a := range Scan(text) {
-		path, ok := hp.fields[a.Key]
+		key := a.Key
+		if r, ok := hp.changes.retired[key]; ok {
+			errs = append(errs, &Error{Key: a.Key, Line: a.Line, Err: utils.Refuse(ErrRetired, "%s", r.Message)})
+			continue
+		}
+		if r, ok := hp.changes.renamed[key]; ok {
+			key = r.New
+			warnings = append(warnings, warning(a, "", "%s is deprecated since %s; use %s", a.Key, r.DeprecatedIn, r.New))
+		} else if d, ok := hp.changes.deprecated[key]; ok {
+			warnings = append(warnings, warning(a, "", "%s is deprecated since %s: %s", a.Key, d.DeprecatedIn, d.Message))
+		}
+		path, ok := hp.fields[key]
 		if !ok {
 			if !slices.Contains(pass, a.Key) {
 				errs = append(errs, &Error{Key: a.Key, Line: a.Line, Err: utils.Accepting(utils.Refuse(ErrHeader, "it is not read here"), "; the headers read are "+strings.Join(hp.keys, ", "))})
@@ -39,24 +52,28 @@ func DecodeHeader(text []byte, dst any, pass ...string) error {
 		}
 		f := s.FieldByIndex(path)
 		if f.Kind() != reflect.Slice {
-			if line, dup := first[a.Key]; dup {
+			if line, dup := first[key]; dup {
 				errs = append(errs, &Error{Key: a.Key, Line: a.Line, Err: utils.Refuse(ErrHeader, "it is written on line %d too, and takes one line", line)})
 				continue
 			}
-			first[a.Key] = a.Line
-			if err := decodeInto(a, f); err != nil {
+			first[key] = a.Line
+			warns, err := decodeInto(a, f)
+			warnings = append(warnings, warns...)
+			if err != nil {
 				errs = append(errs, err)
 			}
 			continue
 		}
 		elem := reflect.New(f.Type().Elem()).Elem()
-		if err := decodeInto(a, elem); err != nil {
+		warns, err := decodeInto(a, elem)
+		warnings = append(warnings, warns...)
+		if err != nil {
 			errs = append(errs, err)
 			continue
 		}
 		f.Set(reflect.Append(f, elem))
 	}
-	return errors.Join(errs...)
+	return warnings, errors.Join(errs...)
 }
 
 // Keys lists the keys a struct for DecodeHeader reads, in field order, with a part's keys where the part sits.
@@ -69,32 +86,33 @@ func Keys(v any) []string {
 }
 
 // decodeInto reads annotation a into v, a string or a struct.
-func decodeInto(a Annotation, v reflect.Value) error {
+func decodeInto(a Annotation, v reflect.Value) ([]*Error, error) {
 	if u, ok := v.Addr().Interface().(encoding.TextUnmarshaler); ok {
 		text, err := Text(a)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if err := u.UnmarshalText([]byte(text)); err != nil {
-			return &Error{Key: a.Key, Line: a.Line, Err: err}
+			return nil, &Error{Key: a.Key, Line: a.Line, Err: err}
 		}
-		return nil
+		return nil, nil
 	}
 	if v.Kind() == reflect.String {
 		text, err := Text(a)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		v.SetString(text)
-		return nil
+		return nil, nil
 	}
 	return Decode(a, v.Addr().Interface())
 }
 
 // headerPlan is what a header struct's key tags say, read once for each type.
 type headerPlan struct {
-	fields map[string][]int // each key's field, as an index path through its part
-	keys   []string
+	fields  map[string][]int // each key's field, as an index path through its part
+	keys    []string
+	changes *changeSet
 }
 
 var headerPlans sync.Map
@@ -110,6 +128,9 @@ func headerPlanOf(t reflect.Type) *headerPlan {
 func buildHeaderPlan(t reflect.Type) *headerPlan {
 	p := &headerPlan{fields: map[string][]int{}}
 	p.add(t, nil)
+	live := func(key string) bool { _, ok := p.fields[key]; return ok }
+	isKey := func(key string) bool { return len(key) > 1 && key[0] == '#' && utils.IsName(key[1:]) }
+	p.changes = indexChanges(t, changesOf(t), live, live, isKey, true)
 	return p
 }
 

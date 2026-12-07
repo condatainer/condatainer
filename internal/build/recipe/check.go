@@ -84,7 +84,7 @@ func lineOf(text []byte, key string) int {
 func tokenProblems(text []byte, axes []string) []error {
 	var out []error
 	for _, a := range notation.Scan(text) {
-		if !slices.Contains(buildKeys, a.Key) {
+		if !slices.Contains(buildKeys(), a.Key) {
 			continue
 		}
 		if a.Key != "#TARGET" && a.Key != "#PH" {

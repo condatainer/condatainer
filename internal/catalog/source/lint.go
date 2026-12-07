@@ -99,6 +99,7 @@ func (s *scanned) lint() ([]Finding, target) {
 		found = append(found, problems(s.display, err)...)
 		found = append(found, slotSorts(s.display, h.Slots)...)
 	}
+	found = append(found, s.minimumFindings()...)
 	if mod.name != "" {
 		mod.line = lineOf(s.text, mod.key)
 	}

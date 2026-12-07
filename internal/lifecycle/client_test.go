@@ -36,3 +36,21 @@ func TestIsMinimum(t *testing.T) {
 		}
 	}
 }
+
+func TestCovers(t *testing.T) {
+	for _, tc := range []struct {
+		min, need string
+		want      bool
+	}{
+		{"1.2", "1.2.0", true},
+		{"1.2.0", "1.2", true},
+		{"1.3", "1.2.1", true},
+		{"1.2", "1.2.1", false},
+		{"1.1.0", "1.2.0", false},
+		{"", "1.2.0", false},
+	} {
+		if got := Covers(tc.min, tc.need); got != tc.want {
+			t.Errorf("Covers(%q, %q) = %v", tc.min, tc.need, got)
+		}
+	}
+}

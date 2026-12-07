@@ -20,7 +20,7 @@ import (
 //   - A key with no field is refused as NotAHeader says, unless pass names it: a header another reader of the same file reads.
 //   - The kind of file is what the struct's FileKind method returns, if it has one.
 //   - Every line is read, and every problem is returned, joined.
-//   - The struct's declared Changes apply to its keys as Decode applies them to options. A retired key is a problem that matches ErrRetired.
+//   - The struct's declared Changes apply to its keys, and to the values of its text headers, as Decode applies them to options. A retired one is a problem that matches ErrRetired.
 //   - The warnings are returned beside the problems, and a line that has one is still read.
 //
 // DecodeHeader panics when dst is not a pointer to a struct, when a field is not one of these types, when an embedded field is not a part, when two fields claim one key, or when its changes break the rules of Decode.
@@ -35,15 +35,15 @@ func DecodeHeader(text []byte, dst any, pass ...string) (warnings []*Error, err 
 	first := map[string]int{}
 	for _, a := range Scan(text) {
 		key := a.Key
-		if r, ok := hp.changes.retired[key]; ok {
-			errs = append(errs, &Error{Key: a.Key, Line: a.Line, Err: utils.Refuse(ErrRetired, "%s", r.Message)})
-			continue
-		}
-		if r, ok := hp.changes.renamed[key]; ok {
-			key = r.New
-			warnings = append(warnings, warning(a, "", "%s is deprecated since %s; use %s", a.Key, r.DeprecatedIn, r.New))
-		} else if d, ok := hp.changes.deprecated[key]; ok {
-			warnings = append(warnings, warning(a, "", "%s is deprecated since %s: %s", a.Key, d.DeprecatedIn, d.Message))
+		if c, ok := hp.changes.name(key); ok && c.DeprecatedIn != "" {
+			if c.retired() {
+				errs = append(errs, &Error{Key: a.Key, Line: a.Line, Err: retiredHeader{c.refusal()}})
+				continue
+			}
+			if c.New != "" {
+				key = c.New
+			}
+			warnings = append(warnings, warning(a, "", "%s", c.warning()))
 		}
 		path, ok := hp.fields[key]
 		if !ok {
@@ -51,6 +51,18 @@ func DecodeHeader(text []byte, dst any, pass ...string) (warnings []*Error, err 
 				errs = append(errs, &Error{Key: a.Key, Line: a.Line, Err: utils.Refuse(ErrHeader, "%s", NotAHeader(kindOf(dst)))})
 			}
 			continue
+		}
+		if hp.text[key] && a.Err == nil {
+			if c, ok := hp.changes.headerValue(key, a.Value); ok && c.DeprecatedIn != "" {
+				if c.retired() {
+					errs = append(errs, &Error{Key: a.Key, Line: a.Line, Err: c.refusal()})
+					continue
+				}
+				if c.New != "" {
+					a.Value = c.New
+				}
+				warnings = append(warnings, warning(a, "", "%s", c.warning()))
+			}
 		}
 		f := s.FieldByIndex(path)
 		if f.Kind() != reflect.Slice {
@@ -134,6 +146,7 @@ func decodeInto(a Annotation, v reflect.Value) ([]*Error, error) {
 type headerPlan struct {
 	fields  map[string][]int // each key's field, as an index path through its part
 	keys    []string
+	text    map[string]bool // the keys read as text
 	changes *changeSet
 }
 
@@ -148,11 +161,11 @@ func headerPlanOf(t reflect.Type) *headerPlan {
 }
 
 func buildHeaderPlan(t reflect.Type) *headerPlan {
-	p := &headerPlan{fields: map[string][]int{}}
+	p := &headerPlan{fields: map[string][]int{}, text: map[string]bool{}}
 	p.add(t, nil)
 	live := func(key string) bool { _, ok := p.fields[key]; return ok }
 	isKey := func(key string) bool { return len(key) > 1 && key[0] == '#' && utils.IsName(key[1:]) }
-	p.changes = indexChanges(t, changesOf(t), live, live, isKey, true)
+	p.changes = indexChanges(t, changesOf(t), live, live, isKey, func(key string) bool { return p.text[key] })
 	return p
 }
 
@@ -187,8 +200,8 @@ func (p *headerPlan) add(t reflect.Type, at []int) {
 			elem = elem.Elem()
 		}
 		switch {
-		case reflect.PointerTo(elem).Implements(textUnmarshaler):
-		case elem.Kind() == reflect.String:
+		case reflect.PointerTo(elem).Implements(textUnmarshaler), elem.Kind() == reflect.String:
+			p.text[key] = true
 		case elem.Kind() == reflect.Struct:
 			planOf(elem) // a struct its tags cannot describe panics here, not on the first file that uses it
 		default:

@@ -19,7 +19,7 @@ func sourceTree(t *testing.T, recipe string) {
 		t.Fatal(err)
 	}
 	t.Chdir(root)
-	sourceLintKind = ""
+	sourceLintKind, sourceLintFix = "", false
 }
 
 const lintRecipe = "#!/bin/bash\n#DESC: A tool\n#TARGET: tool/1.0\nmkdir \"$CNT_BUILD_PREFIX\"\n"
@@ -59,5 +59,17 @@ func TestSourceLintKindFlag(t *testing.T) {
 	}
 	if _, err := run(t, "source", "lint", "--kind", "recipe", "run.sh"); err == nil {
 		t.Error("an unknown kind was accepted")
+	}
+}
+
+// --fix leaves a file that needs no change as it is.
+func TestSourceLintFixLeavesACleanSourceAlone(t *testing.T) {
+	sourceTree(t, lintRecipe)
+	out, err := run(t, "source", "lint", "--fix", ".")
+	if err != nil || out != "" {
+		t.Errorf("out = %q, err = %v", out, err)
+	}
+	if text, err := os.ReadFile(filepath.Join("recipes", "tool", "1.0")); err != nil || string(text) != lintRecipe {
+		t.Errorf("file = %q, err = %v", text, err)
 	}
 }

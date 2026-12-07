@@ -23,26 +23,35 @@ type changedDep struct {
 }
 
 var _ = Declare[changedDep](Changes{
-	Renamed:    []Rename{{Old: "min", New: "minimum", Record: until20}},
-	Deprecated: []Deprecation{{Name: "loose", Message: "write nothing", Record: since13}},
-	Retired:    []Retirement{{Name: "strict", Message: "strict= was retired in 2.0.0; delete it", Record: lifecycle.Record{RetiredIn: "2.0.0"}}},
-	Values: []ValueRename{
-		{Option: "sort", Old: "desc", New: "down", Record: since13},
-		{Option: "order", Old: "desc", New: "down", Record: since13},
-	},
+	{Name: "min", New: "minimum", Record: until20},
+	{Name: "loose", Message: "write nothing", Record: since13},
+	{Name: "strict", Message: "delete it", Record: until20},
+	{Name: "sort", Value: "desc", New: "down", Record: since13},
+	{Name: "sort", Value: "random", Message: "write sort=down", Record: until20},
+	{Name: "order", Value: "desc", New: "down", Record: since13},
 })
 
 type changedFile struct {
 	Deps []changedDep `key:"#DEP"`
 	Desc string       `key:"#DESCRIPTION"`
 	Test string       `key:"#TEST"`
+	Type string       `key:"#TYPE"`
 }
 
 var _ = Declare[changedFile](Changes{
-	Renamed:    []Rename{{Old: "#DESC", New: "#DESCRIPTION", Record: until20}},
-	Deprecated: []Deprecation{{Name: "#TEST", Message: "use a script", Record: since13}},
-	Retired:    []Retirement{{Name: "#STRICT", Message: "#STRICT was retired in 2.0.0", Record: lifecycle.Record{RetiredIn: "2.0.0"}}},
+	{Name: "#DESC", New: "#DESCRIPTION", Record: until20},
+	{Name: "#TEST", Message: "use a script", Record: since13},
+	{Name: "#STRICT", Message: "delete it", Record: until20},
+	{Name: "#TYPE", Value: "data", New: "dataset", Record: until20},
 })
+
+// clientIs sets the client's release for one test.
+func clientIs(t *testing.T, version string) {
+	t.Helper()
+	old := lifecycle.Client
+	lifecycle.Client = version
+	t.Cleanup(func() { lifecycle.Client = old })
+}
 
 func decodeChanged(t *testing.T, text string) (changedDep, []*Error, error) {
 	t.Helper()
@@ -91,11 +100,26 @@ func TestDecodeReadsADeprecatedNameAndWarns(t *testing.T) {
 	}
 }
 
-func TestDecodeRefusesARetiredNameWithItsMessage(t *testing.T) {
-	_, _, err := decodeChanged(t, "a/1 strict=true")
-	var at *Error
-	if !errors.Is(err, ErrRetired) || !errors.As(err, &at) || at.Option != "strict" || at.Err.Error() != "strict= was retired in 2.0.0; delete it" {
-		t.Errorf("err = %v", err)
+// Below RetiredIn a deprecated spelling warns. From that release on it is refused, whatever label or suffix the client has.
+func TestDecodeRefusesARetiredSpellingFromItsRelease(t *testing.T) {
+	for line, want := range map[string]string{
+		"a/1 min=1":       "min= was renamed to minimum= in 1.3.0 and retired in 2.0.0",
+		"a/1 sort=random": "sort=random was retired in 2.0.0: write sort=down",
+	} {
+		for _, version := range []string{"", "1.9.0"} {
+			clientIs(t, version)
+			if _, warns, err := decodeChanged(t, line); err != nil || len(warns) != 1 {
+				t.Errorf("%q at %q: warnings = %v, err = %v", line, version, warningTexts(warns), err)
+			}
+		}
+		for _, version := range []string{"2.0.0", "2.0.0-rc1", "2.1.0+abc"} {
+			clientIs(t, version)
+			_, _, err := decodeChanged(t, line)
+			var at *Error
+			if !errors.Is(err, ErrRetired) || !errors.As(err, &at) || at.Option == "" || at.Err.Error() != want {
+				t.Errorf("%q at %s: err = %v", line, version, err)
+			}
+		}
 	}
 }
 
@@ -129,32 +153,42 @@ func TestDecodeHeaderReadsAnOldKeyAsTheNewOne(t *testing.T) {
 	}
 }
 
-func TestDecodeHeaderRefusesARetiredKeyAndSplitRetiredTakesItOut(t *testing.T) {
+// A text header's value follows its entry as an option's value does, whatever its case, and a retired one is not a header to skip.
+func TestDecodeHeaderAppliesTheEntryOfAHeaderValue(t *testing.T) {
 	var f changedFile
-	_, err := DecodeHeader([]byte("#STRICT: yes\n#DEP: a/1 bogus=1\n"), &f)
-	if !errors.Is(err, ErrRetired) || !errors.Is(err, ErrOption) {
+	warns, err := DecodeHeader([]byte("#TYPE: DATA\n"), &f)
+	if got := warningTexts(warns); err != nil || f.Type != "dataset" || len(got) != 1 || got[0] != "#TYPE: data is deprecated since 1.3.0; use dataset" {
+		t.Errorf("type = %q, warnings = %v, err = %v", f.Type, got, err)
+	}
+	f = changedFile{}
+	if warns, err := DecodeHeader([]byte("#TYPE: app\n"), &f); err != nil || f.Type != "app" || len(warns) != 0 {
+		t.Errorf("type = %q, warnings = %v, err = %v", f.Type, warningTexts(warns), err)
+	}
+	clientIs(t, "2.0.0")
+	_, err = DecodeHeader([]byte("#TYPE: data\n"), &f)
+	retired, rest := SplitRetired(err)
+	if retired != nil || !errors.Is(rest, ErrRetired) || !strings.Contains(rest.Error(), "#TYPE: data was renamed to dataset in 1.3.0 and retired in 2.0.0") {
+		t.Errorf("retired = %v, rest = %v", retired, rest)
+	}
+}
+
+func TestDecodeHeaderRefusesARetiredKeyAndSplitRetiredTakesItOut(t *testing.T) {
+	clientIs(t, "2.0.0")
+	var f changedFile
+	_, err := DecodeHeader([]byte("#STRICT: yes\n#DEP: a/1 min=1\n"), &f)
+	if !errors.Is(err, ErrRetired) {
 		t.Fatalf("err = %v", err)
 	}
 	retired, rest := SplitRetired(err)
-	if len(retired) != 1 || retired[0].Key != "#STRICT" || retired[0].Err.Error() != "#STRICT was retired in 2.0.0" {
+	if len(retired) != 1 || retired[0].Key != "#STRICT" || retired[0].Err.Error() != "#STRICT was retired in 2.0.0: delete it" {
 		t.Errorf("retired = %v", retired)
 	}
-	if errors.Is(rest, ErrRetired) || !errors.Is(rest, ErrOption) {
+	// A retired option is not a header to skip, so its line stays refused.
+	if !errors.Is(rest, ErrRetired) || !strings.Contains(rest.Error(), "min= was renamed") {
 		t.Errorf("rest = %v", rest)
 	}
 	if retired, rest := SplitRetired(nil); retired != nil || rest != nil {
 		t.Errorf("nothing to split: %v %v", retired, rest)
-	}
-}
-
-func TestAllChangesListsEachDeclaredStruct(t *testing.T) {
-	var names []string
-	for _, tb := range AllChanges() {
-		names = append(names, tb.Type.Name())
-	}
-	got := strings.Join(names, ",")
-	if !strings.Contains(got, "changedDep") || !strings.Contains(got, "changedFile") {
-		t.Errorf("tables = %s", got)
 	}
 }
 
@@ -175,24 +209,20 @@ func TestDeclarePanicsOnAMistake(t *testing.T) {
 	if _, err := Decode(Annotation{Key: "#X", Value: "a", Line: 1}, &decoded{}); err != nil {
 		t.Fatal(err)
 	}
+	entry := func(c Change) func() { return func() { Declare[declares](Changes{c}) } }
 	for name, fn := range map[string]func(){
-		"rename w/o DeprecatedIn": func() { Declare[declares](Changes{Renamed: []Rename{{Old: "min", New: "minimum"}}}) },
-		"retired w/o RetiredIn":   func() { Declare[declares](Changes{Retired: []Retirement{{Name: "x", Message: "m", Record: since13}}}) },
-		"retired w/o message": func() {
-			Declare[declares](Changes{Retired: []Retirement{{Name: "x", Record: lifecycle.Record{RetiredIn: "2.0.0"}}}})
-		},
-		"retired before the warn": func() {
-			Declare[declares](Changes{Deprecated: []Deprecation{{Name: "sort", Record: lifecycle.Record{DeprecatedIn: "2.0.0", RetiredIn: "1.0.0"}}}})
-		},
-		"not a version": func() {
-			Declare[declares](Changes{Deprecated: []Deprecation{{Name: "sort", Record: lifecycle.Record{DeprecatedIn: "soon"}}}})
-		},
-		"value changes to itself": func() {
-			Declare[declares](Changes{Values: []ValueRename{{Option: "sort", Old: "a", New: "a", Record: since13}}})
-		},
-		"declared twice":            func() { Declare[dup](Changes{}) },
-		"declared after a decode":   func() { Declare[decoded](Changes{}) },
-		"declared for a non-struct": func() { Declare[int](Changes{}) },
+		"no name":                   entry(Change{Message: "m", Record: since13}),
+		"no release":                entry(Change{Name: "sort"}),
+		"rename w/o DeprecatedIn":   entry(Change{Name: "min", New: "minimum"}),
+		"retired w/o DeprecatedIn":  entry(Change{Name: "x", Message: "m", Record: lifecycle.Record{RetiredIn: "2.0.0"}}),
+		"deprecated says nothing":   entry(Change{Name: "sort", Record: since13}),
+		"a new name and a message":  entry(Change{Name: "min", New: "minimum", Message: "m", Record: since13}),
+		"retired before the warn":   entry(Change{Name: "sort", Message: "m", Record: lifecycle.Record{DeprecatedIn: "2.0.0", RetiredIn: "1.0.0"}}),
+		"not a version":             entry(Change{Name: "sort", Message: "m", Record: lifecycle.Record{DeprecatedIn: "soon"}}),
+		"value changes to itself":   entry(Change{Name: "sort", Value: "a", New: "a", Record: since13}),
+		"declared twice":            func() { Declare[dup](nil) },
+		"declared after a decode":   func() { Declare[decoded](nil) },
+		"declared for a non-struct": func() { Declare[int](nil) },
 	} {
 		func() {
 			defer func() {
@@ -205,7 +235,7 @@ func TestDeclarePanicsOnAMistake(t *testing.T) {
 	}
 }
 
-func TestFirstDecodePanicsOnACollision(t *testing.T) {
+func TestFirstDecodePanicsOnAnEntryThatDoesNotFit(t *testing.T) {
 	type live struct {
 		Name string `part:",value"`
 		Min  string `part:"min"`
@@ -221,13 +251,12 @@ func TestFirstDecodePanicsOnACollision(t *testing.T) {
 	type valueless struct {
 		Name string `part:",value"`
 	}
-	Declare[live](Changes{Renamed: []Rename{{Old: "min", New: "new", Record: since13}}})
-	Declare[twice](Changes{
-		Renamed: []Rename{{Old: "old", New: "new", Record: since13}},
-		Retired: []Retirement{{Name: "old", Message: "m", Record: lifecycle.Record{RetiredIn: "2.0.0"}}},
-	})
-	Declare[missing](Changes{Renamed: []Rename{{Old: "old", New: "gone", Record: since13}}})
-	Declare[valueless](Changes{Values: []ValueRename{{Option: "nothing", Old: "a", New: "b", Record: since13}}})
+	type unread struct {
+		Name string `part:",value"`
+	}
+	type unadded struct {
+		Name string `part:",value"`
+	}
 	type prefixed struct {
 		Name string            `part:",value"`
 		Slot map[string]string `part:"slot.*"`
@@ -236,15 +265,32 @@ func TestFirstDecodePanicsOnACollision(t *testing.T) {
 		Name string            `part:",value"`
 		Slot map[string]string `part:"slot.*"`
 	}
-	Declare[prefixed](Changes{Deprecated: []Deprecation{{Name: "slot", Message: "m", Record: since13}}})
-	Declare[prefixValue](Changes{Values: []ValueRename{{Option: "slot", Old: "a", New: "b", Record: since13}}})
-	for name, dst := range map[string]any{
-		"an old name that is live":    &live{},
-		"an old name used twice":      &twice{},
-		"a rename to nothing":         &missing{},
-		"a value change of no option": &valueless{},
-		"a deprecated prefix":         &prefixed{},
-		"a value change of a prefix":  &prefixValue{},
+	type headerValue struct {
+		Deps []changedDep `key:"#DEP"`
+	}
+	added := lifecycle.Record{AddedIn: "1.1.0"}
+	Declare[live](Changes{{Name: "min", New: "new", Record: since13}})
+	Declare[twice](Changes{{Name: "old", New: "new", Record: since13}, {Name: "old", Message: "m", Record: since13}})
+	Declare[missing](Changes{{Name: "old", New: "gone", Record: since13}})
+	Declare[valueless](Changes{{Name: "nothing", Value: "a", New: "b", Record: since13}})
+	Declare[unread](Changes{{Name: "gone", Message: "m", Record: since13}})
+	Declare[unadded](Changes{{Name: "gone", Record: added}})
+	Declare[prefixed](Changes{{Name: "slot", Message: "m", Record: since13}})
+	Declare[prefixValue](Changes{{Name: "slot", Value: "a", New: "b", Record: since13}})
+	Declare[headerValue](Changes{{Name: "#DEP", Value: "a", New: "b", Record: since13}})
+	decode := func(dst any) func() {
+		return func() { Decode(Annotation{Key: "#X", Value: "a", Line: 1}, dst) }
+	}
+	for name, fn := range map[string]func(){
+		"an old name that is live":  decode(&live{}),
+		"a name with two entries":   decode(&twice{}),
+		"a rename to nothing":       decode(&missing{}),
+		"a value of no option":      decode(&valueless{}),
+		"a deprecation of nothing":  decode(&unread{}),
+		"an addition of nothing":    decode(&unadded{}),
+		"a deprecated prefix":       decode(&prefixed{}),
+		"a value of a prefix":       decode(&prefixValue{}),
+		"a value of no text header": func() { DecodeHeader(nil, &headerValue{}) },
 	} {
 		func() {
 			defer func() {
@@ -252,7 +298,7 @@ func TestFirstDecodePanicsOnACollision(t *testing.T) {
 					t.Errorf("%s: no panic", name)
 				}
 			}()
-			Decode(Annotation{Key: "#X", Value: "a", Line: 1}, dst)
+			fn()
 		}()
 	}
 }

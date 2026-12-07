@@ -1,11 +1,9 @@
 package notation
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"reflect"
-	"slices"
 	"strings"
 	"sync"
 
@@ -13,42 +11,54 @@ import (
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
-// Changes is what a struct read before, and what is on its way out. A header struct names its headers, as "#DEP". A declaration struct names its options, as "min".
-type Changes struct {
-	Renamed    []Rename      // an old name that decodes into the field of a new one
-	Deprecated []Deprecation // a name that still decodes and warns
-	Retired    []Retirement  // a name that is refused with its message
-	Values     []ValueRename // an old value of an option, read as a new one
-}
-
-// Rename is an old name that reads as New. DeprecatedIn is required.
-type Rename struct {
-	Old, New string
+// Change is the life of one name of a struct, or of one value of an option or of a text header.
+//   - A header struct names its headers, as "#DEP". A declaration struct names its options, as "min".
+//   - AddedIn alone records an addition. DeprecatedIn needs New or Message, and RetiredIn needs DeprecatedIn.
+type Change struct {
+	Name    string
+	Value   string // a value of Name, when the entry is about one value. A header's value is matched without case.
+	New     string // the spelling that replaces Name, or Value when that is set
+	Message string // what to write instead, when there is no New
 	lifecycle.Record
 }
 
-// Deprecation is a name that still works but should not be used. DeprecatedIn is required.
-type Deprecation struct {
-	Name, Message string
-	lifecycle.Record
+// Changes is the table of one struct: one entry for each name or value that has a history.
+type Changes []Change
+
+// retired reports whether the client has reached the release that retires the entry.
+func (c Change) retired() bool { return c.Retired(lifecycle.Release()) }
+
+// spellings is how a message writes the entry and what replaces it, such as "#DESC", "min=" or "sort=desc".
+// A header's value stands alone, since its message follows the header's name.
+func (c Change) spellings() (old, replacement string) {
+	header := strings.HasPrefix(c.Name, "#")
+	switch {
+	case c.Value != "" && header:
+		return c.Value, c.New
+	case c.Value != "":
+		return c.Name + "=" + c.Value, c.Name + "=" + c.New
+	case header:
+		return c.Name, c.New
+	}
+	return c.Name + "=", c.New + "="
 }
 
-// Retirement is a name that no longer works. RetiredIn is required, and Message says what to write instead.
-type Retirement struct {
-	Name, Message string
-	lifecycle.Record
+// warning is what a line that writes a deprecated spelling is told.
+func (c Change) warning() string {
+	old, replacement := c.spellings()
+	if c.New != "" {
+		return fmt.Sprintf("%s is deprecated since %s; use %s", old, c.DeprecatedIn, replacement)
+	}
+	return fmt.Sprintf("%s is deprecated since %s: %s", old, c.DeprecatedIn, c.Message)
 }
 
-// ValueRename is an old value of Option, read as New. DeprecatedIn is required.
-type ValueRename struct {
-	Option, Old, New string
-	lifecycle.Record
-}
-
-// Table is the Changes declared for one struct.
-type Table struct {
-	Type    reflect.Type
-	Changes Changes
+// refusal is the problem of a line that writes a retired spelling.
+func (c Change) refusal() error {
+	old, replacement := c.spellings()
+	if c.New != "" {
+		return utils.Refuse(ErrRetired, "%s was renamed to %s in %s and retired in %s", old, replacement, c.DeprecatedIn, c.RetiredIn)
+	}
+	return utils.Refuse(ErrRetired, "%s was retired in %s: %s", old, c.RetiredIn, c.Message)
 }
 
 var (
@@ -57,45 +67,31 @@ var (
 )
 
 // Declare registers the changes of struct T, and returns them. A struct is declared once, and before it is first decoded.
-//   - Each entry's release must pass its record check, and carry the release its kind requires.
-//   - Declare panics on a mistake of the code. A name that collides with a live one is found when T is first decoded.
+//   - Each entry's releases must pass the record check, and be the ones its fields call for.
+//   - Declare panics on a mistake of the code. A name that does not fit the struct is found when T is first decoded.
 func Declare[T any](c Changes) Changes {
 	t := reflect.TypeFor[T]()
 	if t.Kind() != reflect.Struct {
 		panic(fmt.Sprintf("notation: Declare needs a struct, not %s", t))
 	}
-	check := func(what, name string, r lifecycle.Record, needDeprecated, needRetired bool) {
+	for _, e := range c {
+		fail := func(format string, args ...any) {
+			panic(fmt.Sprintf("notation: %s: the entry %q %s", t.Name(), e.Name, fmt.Sprintf(format, args...)))
+		}
+		if err := e.Check(); err != nil {
+			fail("has %v", err)
+		}
 		switch {
-		case name == "":
-			panic(fmt.Sprintf("notation: %s: a %s has no name", t.Name(), what))
-		case needDeprecated && r.DeprecatedIn == "":
-			panic(fmt.Sprintf("notation: %s: %s %q has no DeprecatedIn", t.Name(), what, name))
-		case needRetired && r.RetiredIn == "":
-			panic(fmt.Sprintf("notation: %s: %s %q has no RetiredIn", t.Name(), what, name))
-		}
-		if err := r.Check(); err != nil {
-			panic(fmt.Sprintf("notation: %s: %s %q: %v", t.Name(), what, name, err))
-		}
-	}
-	for _, r := range c.Renamed {
-		check("rename", r.Old, r.Record, true, false)
-		if r.New == "" {
-			panic(fmt.Sprintf("notation: %s: the rename of %q has no new name", t.Name(), r.Old))
-		}
-	}
-	for _, d := range c.Deprecated {
-		check("deprecation", d.Name, d.Record, true, false)
-	}
-	for _, r := range c.Retired {
-		check("retirement", r.Name, r.Record, false, true)
-		if r.Message == "" {
-			panic(fmt.Sprintf("notation: %s: the retired %q has no message", t.Name(), r.Name))
-		}
-	}
-	for _, v := range c.Values {
-		check("value change", v.Option, v.Record, true, false)
-		if v.Old == "" || v.New == "" || v.Old == v.New {
-			panic(fmt.Sprintf("notation: %s: the value change of %q needs two different values", t.Name(), v.Option))
+		case e.Name == "":
+			fail("has no name")
+		case e.DeprecatedIn == "" && (e.RetiredIn != "" || e.New != "" || e.Message != ""):
+			fail("has no DeprecatedIn")
+		case e.DeprecatedIn == "" && e.AddedIn == "":
+			fail("records no release")
+		case e.DeprecatedIn != "" && (e.New == "") == (e.Message == ""):
+			fail("is deprecated, so it needs New or Message, and not both")
+		case e.Value != "" && e.Value == e.New:
+			fail("changes the value %q to itself", e.Value)
 		}
 	}
 	changesMu.Lock()
@@ -113,125 +109,150 @@ func Declare[T any](c Changes) Changes {
 	return c
 }
 
-// AllChanges lists every declared table, sorted by type name.
-func AllChanges() []Table {
-	changesMu.Lock()
-	defer changesMu.Unlock()
-	out := make([]Table, 0, len(declared))
-	for t, c := range declared {
-		out = append(out, Table{Type: t, Changes: c})
-	}
-	slices.SortFunc(out, func(a, b Table) int {
-		return cmp.Or(cmp.Compare(a.Type.PkgPath(), b.Type.PkgPath()), cmp.Compare(a.Type.Name(), b.Type.Name()))
-	})
-	return out
-}
-
 func changesOf(t reflect.Type) Changes {
 	changesMu.Lock()
 	defer changesMu.Unlock()
 	return declared[t]
 }
 
-// changeSet is the changes of one struct, indexed by the name a file wrote.
+// spelling is a name, or a value of an option.
+type spelling struct{ name, value string }
+
+// changeSet is the changes of one struct, indexed by what a file writes.
 type changeSet struct {
-	renamed    map[string]Rename
-	deprecated map[string]Deprecation
-	retired    map[string]Retirement
-	values     map[string][]ValueRename // by option
+	entries map[spelling]Change
+	since   map[spelling]string // the release that added a spelling
+	fold    bool                // values are of text headers, matched without case
 }
 
-// indexChanges checks c against the names t reads and indexes it. It panics on a collision.
-//   - live reports a name the struct reads now, and changes whether an entry can act on one. A prefix of options is live and takes no entry.
+// at is the spelling of a name, or of one of its values.
+func (s *changeSet) at(name, value string) spelling {
+	if s.fold {
+		value = strings.ToLower(strings.TrimSpace(value))
+	}
+	return spelling{name, value}
+}
+
+// name is the entry of a header or an option.
+func (s *changeSet) name(name string) (Change, bool) {
+	c, ok := s.entries[spelling{name: name}]
+	return c, ok
+}
+
+// indexChanges checks c against the names t reads and indexes it. It panics on an entry that does not fit.
+//   - live reports a name the struct reads now, and changes whether it can be deprecated or renamed to. A prefix of options is live and takes only an addition.
 //   - isName reports whether a name has the shape its kind takes.
-//   - A header struct has no value changes.
-func indexChanges(t reflect.Type, c Changes, live, changes, isName func(string) bool, header bool) *changeSet {
-	s := &changeSet{renamed: map[string]Rename{}, deprecated: map[string]Deprecation{}, retired: map[string]Retirement{}, values: map[string][]ValueRename{}}
+//   - text is set for a header struct, and reports a key read as text. Only such a header has values.
+//   - An entry with RetiredIn may name what the struct has stopped reading.
+func indexChanges(t reflect.Type, c Changes, live, changes, isName, text func(string) bool) *changeSet {
+	s := &changeSet{entries: map[spelling]Change{}, since: map[spelling]string{}, fold: text != nil}
 	fail := func(format string, args ...any) {
 		panic(fmt.Sprintf("notation: %s: %s", t.Name(), fmt.Sprintf(format, args...)))
 	}
-	used := map[string]string{}
-	old := func(name, what string) {
+	added := func(at spelling, release string) {
+		if release != "" && (s.since[at] == "" || utils.CompareVersions(release, s.since[at]) > 0) {
+			s.since[at] = release
+		}
+	}
+	for _, e := range c {
+		at := s.at(e.Name, e.Value)
+		if _, dup := s.entries[at]; dup {
+			fail("%q has two entries", strings.TrimSuffix(e.Name+"="+e.Value, "="))
+		}
 		switch {
-		case !isName(name):
-			fail("%q is not a name this struct reads", name)
-		case live(name):
-			fail("the old name %q of a %s is a live name", name, what)
-		case used[name] != "":
-			fail("%q is both a %s and a %s", name, used[name], what)
-		}
-		used[name] = what
-	}
-	for _, r := range c.Renamed {
-		old(r.Old, "rename")
-		if !changes(r.New) {
-			fail("%q is renamed to %q, which is not read", r.Old, r.New)
-		}
-		s.renamed[r.Old] = r
-	}
-	for _, r := range c.Retired {
-		old(r.Name, "retirement")
-		s.retired[r.Name] = r
-	}
-	for _, d := range c.Deprecated {
-		if !changes(d.Name) {
-			fail("%q is deprecated but is not read", d.Name)
-		}
-		if _, dup := s.deprecated[d.Name]; dup {
-			fail("%q is deprecated twice", d.Name)
-		}
-		s.deprecated[d.Name] = d
-	}
-	if header && len(c.Values) > 0 {
-		fail("a header struct has no values to change")
-	}
-	for _, v := range c.Values {
-		if !changes(v.Option) {
-			fail("a value of %q changes, but it is not read", v.Option)
-		}
-		for _, other := range s.values[v.Option] {
-			if other.Old == v.Old {
-				fail("the value %q of %q changes twice", v.Old, v.Option)
+		case !isName(e.Name):
+			fail("%q is not a name this struct reads", e.Name)
+		case e.Value != "" && text != nil:
+			if !text(e.Name) {
+				fail("a value of %q has an entry, but it is not a text header", e.Name)
 			}
+		case e.Value != "":
+			if !changes(e.Name) {
+				fail("a value of %q has an entry, but the option is not read", e.Name)
+			}
+		case e.New != "":
+			if live(e.Name) {
+				fail("the old name %q of a rename is a live name", e.Name)
+			}
+			if e.RetiredIn == "" && !changes(e.New) {
+				fail("%q is renamed to %q, which is not read", e.Name, e.New)
+			}
+		case e.DeprecatedIn != "":
+			if live(e.Name) && !changes(e.Name) {
+				fail("%q is a prefix, which takes only an addition", e.Name)
+			}
+			if e.RetiredIn == "" && !changes(e.Name) {
+				fail("%q is deprecated but is not read", e.Name)
+			}
+		case !live(e.Name):
+			fail("%q is added but is not read", e.Name)
 		}
-		s.values[v.Option] = append(s.values[v.Option], v)
+		s.entries[at] = e
+		added(at, e.AddedIn)
+		switch {
+		case e.New == "":
+		case e.Value != "":
+			added(s.at(e.Name, e.New), e.DeprecatedIn)
+		default:
+			added(spelling{name: e.New}, e.DeprecatedIn)
+		}
 	}
 	return s
 }
 
-// value reads text, written for option, as the current spelling of each old value of option. A list is read value by value.
-// changed lists the old values met.
-func (s *changeSet) value(t reflect.Type, option, text string) (out string, changed []ValueRename) {
-	list := s.values[option]
-	if len(list) == 0 {
-		return text, nil
-	}
-	swap := func(v string) string {
-		for _, c := range list {
-			if c.Old == v {
-				changed = append(changed, c)
-				return c.New
-			}
-		}
-		return v
-	}
+// valuesOf splits the text of an option read into a field of type t: a list value by value.
+func valuesOf(t reflect.Type, text string) []string {
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
 	if t.Kind() != reflect.Slice || reflect.PointerTo(t).Implements(textUnmarshaler) {
-		return swap(text), changed
+		return []string{text}
 	}
-	entries := strings.Split(text, ",")
-	for i, e := range entries {
-		entries[i] = swap(e)
-	}
-	return strings.Join(entries, ","), changed
+	return strings.Split(text, ",")
 }
 
-// ErrRetired is a name that was retired. The problem is the retirement's message.
+// value reads text, written for option, with each renamed value as the new one.
+//   - used lists the entry of each deprecated value met.
+//   - A retired value is refused.
+func (s *changeSet) value(t reflect.Type, option, text string) (out string, used []Change, err error) {
+	values := valuesOf(t, text)
+	for i, v := range values {
+		c, ok := s.entries[spelling{option, v}]
+		switch {
+		case !ok || c.DeprecatedIn == "":
+			continue
+		case c.retired():
+			return text, used, c.refusal()
+		}
+		used = append(used, c)
+		if c.New != "" {
+			values[i] = c.New
+		}
+	}
+	return strings.Join(values, ","), used, nil
+}
+
+// headerValue is the entry of text, the value of the text header key.
+func (s *changeSet) headerValue(key, text string) (Change, bool) {
+	at := s.at(key, text)
+	if at.value == "" {
+		return Change{}, false
+	}
+	c, ok := s.entries[at]
+	return c, ok
+}
+
+// ErrRetired is a spelling that was retired. The problem says what became of it.
 var ErrRetired = errors.New("retired name")
 
-// SplitRetired takes the retired-name problems out of err, which is a problem or several joined. A reader that skips a retired header warns of them and keeps rest.
+// retiredHeader marks the refusal of a whole header, which a reader may skip.
+type retiredHeader struct{ error }
+
+func (r retiredHeader) Unwrap() error { return r.error }
+
+// SplitRetired takes the retired-header problems out of err, which is a problem or several joined. A reader that skips a retired header warns of them and keeps rest.
+//   - A retired option or value stays in rest, since its line is one the reader does read.
+//   - A header is told by how DecodeHeader refused it.
 func SplitRetired(err error) (retired []*Error, rest error) {
 	var kept []error
 	var walk func(error)
@@ -243,7 +264,8 @@ func SplitRetired(err error) (retired []*Error, rest error) {
 				walk(each)
 			}
 		case *Error:
-			if errors.Is(v, ErrRetired) {
+			var whole retiredHeader
+			if errors.As(v.Err, &whole) {
 				retired = append(retired, v)
 			} else {
 				kept = append(kept, v)

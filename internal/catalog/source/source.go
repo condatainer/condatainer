@@ -70,6 +70,7 @@ func (f Finding) String() string {
 type Result struct {
 	Checked  int // the files read
 	Findings []Finding
+	Changed  []string // the files Fix wrote, as a finding names a file
 }
 
 // Errors counts the findings that fail the check.

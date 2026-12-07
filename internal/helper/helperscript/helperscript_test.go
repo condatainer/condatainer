@@ -181,7 +181,7 @@ func TestParamMayNameAnUnlistedVariable(t *testing.T) {
 // A renamed or retired header is left to the decoder, which says what became of it.
 func TestUnknownLeavesAnOldHeaderToTheDecoder(t *testing.T) {
 	prev := oldNames
-	oldNames = []string{"#OLD"}
+	oldNames = func() []string { return []string{"#OLD"} }
 	t.Cleanup(func() { oldNames = prev })
 	if got := unknown("svc", []byte("#OLD: a\n#NOPE: b\n")); !slices.Equal(got, []string{"#NOPE"}) {
 		t.Errorf("unknown = %q", got)

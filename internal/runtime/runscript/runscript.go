@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sync"
 
 	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/runtime/mount"
@@ -37,7 +38,8 @@ type header struct {
 }
 
 // keys are the headers a run script reads. One after the header block is reported, not dropped silently.
-var keys = notation.Keys(header{})
+// It is worked out at the first read, after every table of the package is declared.
+var keys = sync.OnceValue(func() []string { return notation.Keys(header{}) })
 
 // HeaderStruct is the struct the header block of a run script decodes into, for what lists the names it reads.
 func HeaderStruct() any { return header{} }
@@ -98,7 +100,7 @@ func parse(path string, text []byte) (Header, problems) {
 	if newer != nil {
 		notation.WarnProblems(path, []*notation.Error{newer})
 	}
-	notation.WarnStray(path, notation.Stray(text, keys...))
+	notation.WarnStray(path, notation.Stray(text, keys()...))
 	var h header
 	warns, headerErr := notation.DecodeHeader(text, &h, passed...)
 	notation.WarnProblems(path, warns)

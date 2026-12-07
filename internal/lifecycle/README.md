@@ -19,3 +19,4 @@ Decisions behind the record of a name's releases and the client's own release.
 - A local build below a minimum is told and not stopped, since the source holds the last release while the next is developed.
   - It is not silent: `make build` marks every git checkout as local, a site's own build among them.
 - An unset client meets every minimum. A test of a reader alone loads no version.
+- A trailing `.0` says nothing when a file's minimum is held against a release, so `1.2` asks for `1.2.0`.

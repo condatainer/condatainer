@@ -11,9 +11,17 @@ Checks the files of a source, writes its index and lays out its headers, for its
   - The folders above what was typed are never looked at. The current folder does not change the answer, and a source below a folder named `recipes` is not taken for a recipe.
   - Any other path takes `--kind`, and is refused without it. A guess would read a script with the wrong reader and report problems that are not there.
 - A problem is a finding, so one run reports every file. A file that cannot be read stops the check.
-- The readers decide what is a problem. Lint adds only what a reader cannot see: a list against its `sort=`, and two recipes that build one module.
+- The readers decide what is a problem. Lint adds only what a reader cannot see: a list against its `sort=`, two recipes that build one module, and a `#MIN_VERSION:` against what the file writes.
 - A warning a reader prints, such as a header after the block, goes to the console as it happens. It is not a finding and never changes the exit status.
 - A source's own policy is not here. A rule is lint's only when it is good for every source.
+
+## The minimum version
+
+- Lint works the value out from the readers' change tables, so an author never does.
+- A higher value is kept, since a script body may need more than its headers say.
+- A helper's new header asks for no minimum, since an older client skips it and the script can fall back. Lint warns instead, so the author writes the fallback or raises the value.
+- `--fix` writes only this line. It has one right answer.
+- The line goes first in the block, so an older client reads it before any rule it does not know.
 
 ## Index
 

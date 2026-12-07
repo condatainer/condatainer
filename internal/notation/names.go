@@ -11,7 +11,7 @@ func ChangesOf(v any, key string) Changes {
 	t := reflect.TypeOf(v)
 	path, ok := headerPlanOf(t).fields[key]
 	if !ok {
-		return Changes{}
+		return nil
 	}
 	f := t.FieldByIndex(path).Type
 	if f.Kind() == reflect.Slice {
@@ -22,7 +22,7 @@ func ChangesOf(v any, key string) Changes {
 
 // Names lists what the header struct v reads, and the old names it accounts for, each sorted.
 //   - A header is "#DEP". An option of its declaration is "#DEP min=", and a prefix of options "#MEM slot.*=".
-//   - gone holds each renamed or retired header, and each renamed or retired option in the same form.
+//   - gone holds each header with an entry that is not read, and each such option in the same form.
 func Names(v any) (live, gone []string) {
 	t := reflect.TypeOf(v)
 	hp := headerPlanOf(t)
@@ -43,18 +43,17 @@ func Names(v any) (live, gone []string) {
 		for prefix := range p.prefixes {
 			live = append(live, option(key, prefix+".*"))
 		}
-		for old := range p.changes.renamed {
-			gone = append(gone, option(key, old))
-		}
-		for old := range p.changes.retired {
-			gone = append(gone, option(key, old))
+		for at := range p.changes.entries {
+			_, read := p.options[at.name]
+			if _, prefix := p.prefixes[at.name]; at.value == "" && !read && !prefix {
+				gone = append(gone, option(key, at.name))
+			}
 		}
 	}
-	for old := range hp.changes.renamed {
-		gone = append(gone, old)
-	}
-	for old := range hp.changes.retired {
-		gone = append(gone, old)
+	for at := range hp.changes.entries {
+		if _, read := hp.fields[at.name]; !read {
+			gone = append(gone, at.name)
+		}
 	}
 	slices.Sort(live)
 	slices.Sort(gone)

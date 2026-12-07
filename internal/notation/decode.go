@@ -22,7 +22,7 @@ import (
 // A field is a string, bool, int, []string, a pointer to one of them, or a type whose pointer has UnmarshalText.
 // A pointer field stays nil when its option is absent.
 //
-// The struct's declared Changes apply: an old name reads as its new one, a deprecated name and an old value read as written, and each of the three gives a warning. A retired name is refused.
+// The struct's declared Changes apply: a renamed name or value reads as its new one, a deprecated one reads as written, and each gives a warning. A retired one is refused.
 // Decode panics when dst is not a pointer to a struct, or when the struct's tags or changes break these rules.
 func Decode(a Annotation, dst any) (warnings []*Error, err error) {
 	rv := reflect.ValueOf(dst)
@@ -142,7 +142,7 @@ func buildPlan(t reflect.Type) *plan {
 	}
 	option := func(name string) bool { _, ok := p.options[name]; return ok }
 	live := func(name string) bool { _, prefix := p.prefixes[name]; return prefix || option(name) }
-	p.changes = indexChanges(t, changesOf(t), live, option, utils.IsName, false)
+	p.changes = indexChanges(t, changesOf(t), live, option, utils.IsName, nil)
 	return p
 }
 
@@ -189,14 +189,14 @@ func (p *plan) declaration(a Annotation, s reflect.Value) (warns []*Error, err e
 		}
 		written, text, _ := strings.Cut(w, "=")
 		name := written
-		if r, ok := p.changes.retired[written]; ok {
-			return fail(written, utils.Refuse(ErrRetired, "%s", r.Message))
-		}
-		if r, ok := p.changes.renamed[written]; ok {
-			name = r.New
-			warns = append(warns, warning(a, written, "%s= is deprecated since %s; use %s=", written, r.DeprecatedIn, r.New))
-		} else if d, ok := p.changes.deprecated[written]; ok {
-			warns = append(warns, warning(a, written, "%s= is deprecated since %s: %s", written, d.DeprecatedIn, d.Message))
+		if c, ok := p.changes.name(written); ok && c.DeprecatedIn != "" {
+			if c.retired() {
+				return fail(written, c.refusal())
+			}
+			if c.New != "" {
+				name = c.New
+			}
+			warns = append(warns, warning(a, written, "%s", c.warning()))
 		}
 		if by, dup := seen[name]; dup {
 			if by == written {
@@ -209,10 +209,13 @@ func (p *plan) declaration(a Annotation, s reflect.Value) (warns []*Error, err e
 			return fail(written, utils.Refuse(ErrOption, "%s= has no value", written))
 		}
 		if i, ok := p.options[name]; ok {
-			var changed []ValueRename
-			text, changed = p.changes.value(s.Field(i).Type(), name, text)
-			for _, v := range changed {
-				warns = append(warns, warning(a, name, "%s=%s is deprecated since %s; use %s=%s", name, v.Old, v.DeprecatedIn, name, v.New))
+			var used []Change
+			text, used, err = p.changes.value(s.Field(i).Type(), name, text)
+			for _, c := range used {
+				warns = append(warns, warning(a, name, "%s", c.warning()))
+			}
+			if err != nil {
+				return fail(written, err)
 			}
 		}
 		if err := p.setOption(s, name, text); err != nil {

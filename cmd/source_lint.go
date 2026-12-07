@@ -24,10 +24,12 @@ It checks the notation of each script, and also reports:
 - A list that is not in the order its sort= says.
 - A build recipe that never reads $CNT_BUILD_PREFIX.
 - Two recipes that build the same module.
+- A #MIN_VERSION: that is missing or too low.
 
-Exits 1 when it finds a problem.`,
+--fix writes the #MIN_VERSION: line. Exits 1 when it finds a problem.`,
 	Example: `  condatainer source lint .
   condatainer source lint recipes/star
+  condatainer source lint --fix .
   condatainer source lint --kind run analysis.sh`,
 	Args:         cobra.MinimumNArgs(1),
 	SilenceUsage: true,
@@ -36,9 +38,16 @@ Exits 1 when it finds a problem.`,
 		if err != nil {
 			return err
 		}
-		res, err := source.Lint(args, kind)
+		check := source.Lint
+		if sourceLintFix {
+			check = source.Fix
+		}
+		res, err := check(args, kind)
 		if err != nil {
 			return err
+		}
+		for _, path := range res.Changed {
+			utils.PrintMessage("Fixed %s", path)
 		}
 		for _, f := range res.Findings {
 			fmt.Fprintln(cmd.OutOrStdout(), f)
@@ -55,8 +64,10 @@ Exits 1 when it finds a problem.`,
 
 var (
 	sourceLintKind string
+	sourceLintFix  bool
 )
 
 func init() {
 	addKindFlag(sourceLintCmd, &sourceLintKind, "build", "run", "helper")
+	sourceLintCmd.Flags().BoolVar(&sourceLintFix, "fix", false, "Write the #MIN_VERSION: a file needs")
 }

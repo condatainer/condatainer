@@ -1,0 +1,103 @@
+package notation
+
+import (
+	"reflect"
+	"strings"
+
+	"github.com/condatainer/condatainer/internal/utils"
+)
+
+// NewestAddition is the latest release that added something text's header block writes, or "" when nothing it writes has an entry for that.
+//   - v is the header struct the file is read into.
+//   - skipsHeaders is a kind whose older client skips a header it does not know. A new header then counts for nothing, its options included.
+//   - A line that does not read counts what can be told from it. Reading the file reports its problems.
+func NewestAddition(text []byte, v any, skipsHeaders bool) string {
+	t := reflect.TypeOf(v)
+	if t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	hp := headerPlanOf(t)
+	newest := ""
+	note := func(release string) {
+		if release != "" && (newest == "" || utils.CompareVersions(release, newest) > 0) {
+			newest = release
+		}
+	}
+	for _, a := range Scan(text) {
+		key := a.Key
+		added := hp.changes.since[spelling{name: key}]
+		if skipsHeaders && added != "" {
+			continue
+		}
+		note(added)
+		if c, ok := hp.changes.name(key); ok && c.New != "" {
+			key = c.New
+		}
+		path, ok := hp.fields[key]
+		if !ok || a.Err != nil {
+			continue
+		}
+		if hp.text[key] {
+			if at := hp.changes.at(key, a.Value); at.value != "" {
+				note(hp.changes.since[at])
+			}
+			continue
+		}
+		f := t.FieldByIndex(path).Type
+		if f.Kind() == reflect.Slice {
+			f = f.Elem()
+		}
+		planOf(f).additions(f, a.Value, note)
+	}
+	return newest
+}
+
+// additions gives note the release of each option and value that value, a declaration read into t, writes.
+func (p *plan) additions(t reflect.Type, value string, note func(string)) {
+	words, err := splitWords(value)
+	if err != nil || len(words) == 0 {
+		return
+	}
+	for _, w := range words[1:] {
+		if !isOption(w) {
+			continue
+		}
+		name, text, _ := strings.Cut(w, "=")
+		if prefix, _, dotted := strings.Cut(name, "."); dotted {
+			note(p.changes.since[spelling{name: prefix}])
+			continue
+		}
+		note(p.changes.since[spelling{name: name}])
+		if c, ok := p.changes.name(name); ok && c.New != "" {
+			name = c.New
+		}
+		if i, ok := p.options[name]; ok {
+			for _, v := range valuesOf(t.Field(i).Type, text) {
+				note(p.changes.since[spelling{name, v}])
+			}
+		}
+	}
+}
+
+// AddedHeader is a header line whose key was added in a release.
+type AddedHeader struct {
+	Key     string
+	Line    int
+	Release string
+}
+
+// AddedHeaders lists each line of text's header block whose key has an entry for the release that added it.
+func AddedHeaders(text []byte, v any) []AddedHeader {
+	t := reflect.TypeOf(v)
+	if t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	since := headerPlanOf(t).changes.since
+	var out []AddedHeader
+	for _, a := range Scan(text) {
+		if release := since[spelling{name: a.Key}]; release != "" {
+			out = append(out, AddedHeader{Key: a.Key, Line: a.Line, Release: release})
+		}
+	}
+	return out
+}

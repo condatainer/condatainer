@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"strings"
+	"sync"
 
 	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/module"
@@ -105,7 +106,7 @@ func Parse(path string, r io.Reader) (*Recipe, error) {
 	rec.MinVersion = min
 
 	var h buildHeader
-	notation.WarnStray(path, notation.Stray(text, buildKeys...))
+	notation.WarnStray(path, notation.Stray(text, buildKeys()...))
 	warns, headerErr := notation.DecodeHeader(text, &h, passedRecipeKeys...)
 	notation.WarnProblems(path, warns)
 	problems := []error{headerErr, rec.readHeader(h)}
@@ -164,7 +165,8 @@ type buildHeader struct {
 }
 
 // buildKeys are the headers a build recipe reads. One after the header block is reported, not dropped silently.
-var buildKeys = notation.Keys(buildHeader{})
+// It is worked out at the first read, after every table of the package is declared.
+var buildKeys = sync.OnceValue(func() []string { return notation.Keys(buildHeader{}) })
 
 // HeaderStruct is the struct the header block of a build recipe decodes into, for what lists the names it reads.
 func HeaderStruct() any { return buildHeader{} }

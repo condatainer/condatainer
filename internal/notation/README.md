@@ -39,16 +39,27 @@ Reads the `#KEY: value options ## comment` header lines of recipes, run scripts 
   - Each line stands alone, and an editor opens it.
   - Only the headline carries the program's marker.
 - The category of a problem is matched with `errors.Is` and never printed, since it says nothing the problem does not.
-- A struct's renames, deprecations and retirements are one `Changes` table beside it, declared with `Declare[T]`. The tags say what is read now, and the table says what was read before.
-  - A tag has no room for a message or two releases, and a retired name has no field.
+- A struct's additions, renames, deprecations and retirements are one `Changes` table beside it, declared with `Declare[T]`. The tags say what is read now, and the table says when it came and what was read before.
+  - No tag records a release. A value, an old spelling and a retired name have no field to carry one.
+  - A name or a value has one entry, so its releases are checked together.
+  - A retirement follows a deprecation, so `RetiredIn` needs `DeprecatedIn`.
+  - A client at or past `RetiredIn` refuses by itself, and one below it warns. Nothing is edited when the release comes.
+  - The client's label and build suffix are dropped for that, so a release candidate shows what the release will refuse.
+  - The new spelling of a rename has no entry. It came in the release that deprecated the old one.
   - Each kind's `#DEP:` struct has its own table. A change to one kind never reaches another.
   - A rename of an option that several kinds read is made in all of them, so a shared word keeps one meaning. A deprecation or a retirement may be one kind's own.
-  - A table is declared above anything that decodes its struct, in the same file. One declared after its struct was decoded panics at start.
+  - A table is a package variable in the package of its struct, in any file. One declared after its struct was examined panics.
+  - So a reader examines no struct at start. A list it needs from one is worked out at its first read.
   - A table's names are checked when its struct is first decoded, since only then are the live names known.
-  - A prefix of options, such as `slot.`, takes no entry, since a line writes the whole name. A table that names one panics.
+  - A prefix of options, such as `slot.`, takes only an addition, since a line writes the whole name.
+  - A text header takes value entries too, since a choice such as one of `#TYPE:` is its whole value.
+  - A header's value is matched without case, since a reader takes such a choice in any case. An option's value is matched as written.
+- `NewestAddition` reads a header block against the tables, apart from decoding. A reader has no use for the release, and a file's writer does.
+  - Where an older client skips an unknown header, a new header counts for nothing, since the file still works without it.
 - Decoding returns warnings beside the problems. The decoder prints nothing, and the reader gives the warnings to `WarnProblems` with its path.
   - A line that has a warning is still read, with the old name read as the new one.
   - A retired name is a problem that matches `ErrRetired`. A reader that skips a retired header takes it out with `SplitRetired`.
+  - A retired option or value is not taken out. Skipping it would drop a line the reader does read.
 - A released header or option never just disappears. It is read, or it is declared renamed or retired.
   - The released names are listed from the first stable release on, since a name may change outright before it.
   - A new name joins the list with the change that adds it, so a later removal is caught.

@@ -18,8 +18,8 @@ import (
 	"github.com/condatainer/condatainer/internal/settings"
 )
 
-// A config key, header, option or value is turned into a retired one once the client reaches its RetiredIn.
-func TestNoNameOutlivesItsRetiredIn(t *testing.T) {
+// A config key is turned into a retired one once the client reaches its RetiredIn.
+func TestNoConfigKeyOutlivesItsRetiredIn(t *testing.T) {
 	if config.Version == "" || strings.Contains(config.Version, "dev") {
 		t.Skip("a development build")
 	}
@@ -32,48 +32,6 @@ func TestNoNameOutlivesItsRetiredIn(t *testing.T) {
 		if d := k.Deprecation(); d != nil && d.Retired(config.Version) {
 			t.Errorf("%s should have been retired in %s", k.Name, d.RetiredIn)
 		}
-	}
-	for _, table := range notation.AllChanges() {
-		for _, problem := range outlived(table.Changes, config.Version) {
-			t.Errorf("%s: %s", table.Type, problem)
-		}
-	}
-}
-
-// outlived lists the entries of a table that version has reached the retirement of. A retired entry stays.
-func outlived(c notation.Changes, version string) []string {
-	var out []string
-	check := func(name string, r lifecycle.Record) {
-		if r.Retired(version) {
-			out = append(out, fmt.Sprintf("%s should have been retired in %s", name, r.RetiredIn))
-		}
-	}
-	for _, r := range c.Renamed {
-		check(r.Old, r.Record)
-	}
-	for _, d := range c.Deprecated {
-		check(d.Name, d.Record)
-	}
-	for _, v := range c.Values {
-		check(v.Option+"="+v.Old, v.Record)
-	}
-	return out
-}
-
-func TestOutlived(t *testing.T) {
-	due := lifecycle.Record{DeprecatedIn: "1.0.0", RetiredIn: "2.0.0"}
-	c := notation.Changes{
-		Renamed:    []notation.Rename{{Old: "min", New: "minimum", Record: due}},
-		Deprecated: []notation.Deprecation{{Name: "loose", Record: lifecycle.Record{DeprecatedIn: "1.0.0"}}},
-		Retired:    []notation.Retirement{{Name: "strict", Record: lifecycle.Record{RetiredIn: "1.0.0"}}},
-		Values:     []notation.ValueRename{{Option: "sort", Old: "desc", New: "down", Record: due}},
-	}
-	if got := outlived(c, "1.9.0"); len(got) != 0 {
-		t.Errorf("before the release: %q", got)
-	}
-	want := []string{"min should have been retired in 2.0.0", "sort=desc should have been retired in 2.0.0"}
-	if got := outlived(c, "2.0.0"); !slices.Equal(got, want) {
-		t.Errorf("at the release: %q", got)
 	}
 }
 
@@ -110,14 +68,9 @@ func TestDepRenamesAgreeAcrossKinds(t *testing.T) {
 func depDrift(kinds map[string]depKind) []string {
 	renames := func(c notation.Changes, option string) string {
 		var out []string
-		for _, r := range c.Renamed {
-			if r.Old == option {
-				out = append(out, fmt.Sprint(r))
-			}
-		}
-		for _, v := range c.Values {
-			if v.Option == option {
-				out = append(out, fmt.Sprint(v))
+		for _, e := range c {
+			if e.Name == option && e.New != "" {
+				out = append(out, fmt.Sprint(e))
 			}
 		}
 		slices.Sort(out)
@@ -143,7 +96,7 @@ func depDrift(kinds map[string]depKind) []string {
 }
 
 func TestDepDrift(t *testing.T) {
-	rename := notation.Changes{Renamed: []notation.Rename{{Old: "min", New: "minimum", Record: lifecycle.Record{DeprecatedIn: "1.3.0"}}}}
+	rename := notation.Changes{{Name: "min", New: "minimum", Record: lifecycle.Record{DeprecatedIn: "1.3.0"}}}
 	if got := depDrift(map[string]depKind{
 		"run":    {options: []string{"minimum", "min"}, changes: rename},
 		"helper": {options: []string{"minimum", "min", "optional"}, changes: rename},

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"sync"
 
 	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/runtime/mount"
@@ -43,10 +44,14 @@ type header struct {
 }
 
 // keys are the headers a helper reads. One after the header block is reported, not dropped silently.
-var keys = notation.Keys(header{})
+// It is worked out at the first read, after every table of the package is declared.
+var keys = sync.OnceValue(func() []string { return notation.Keys(header{}) })
 
 // oldNames are the renamed and retired names of a helper's headers. The decoder reports those, so they are not unknown.
-var _, oldNames = notation.Names(header{})
+var oldNames = sync.OnceValue(func() []string {
+	_, gone := notation.Names(header{})
+	return gone
+})
 
 // HeaderStruct is the struct the header block of a helper decodes into, for what lists the names it reads.
 func HeaderStruct() any { return header{} }
@@ -79,7 +84,7 @@ func Parse(path string, text []byte) (Header, error) {
 		_, _ = notation.DecodeHeader(text, &h)
 		return Header{MinVersion: minVersion, Desc: h.Desc}, notation.InFile(path, err)
 	}
-	notation.WarnStray(path, notation.Stray(text, keys...))
+	notation.WarnStray(path, notation.Stray(text, keys()...))
 	warns, headerErr := notation.DecodeHeader(text, &h, append(slices.Clone(passed), unknown(path, text)...)...)
 	retired, headerErr := notation.SplitRetired(headerErr)
 	warns = append(warns, retired...)
@@ -134,7 +139,7 @@ func unknown(path string, text []byte) []string {
 	var out []string
 	var ignored []utils.IgnoredLine
 	for _, a := range notation.Scan(text) {
-		if slices.Contains(keys, a.Key) || slices.Contains(passed, a.Key) || slices.Contains(oldNames, a.Key) {
+		if slices.Contains(keys(), a.Key) || slices.Contains(passed, a.Key) || slices.Contains(oldNames(), a.Key) {
 			continue
 		}
 		out = append(out, a.Key)

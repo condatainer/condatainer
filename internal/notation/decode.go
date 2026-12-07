@@ -179,15 +179,21 @@ func (p *plan) declaration(a Annotation, s reflect.Value) (warns []*Error, err e
 			break
 		}
 	}
-	if err := setText(s.Field(p.value), strings.Join(words[:first], " ")); err != nil {
+	head := make([]string, first)
+	for i, w := range words[:first] {
+		if head[i], err = dequote(w); err != nil {
+			return fail("", err)
+		}
+	}
+	if err := setText(s.Field(p.value), strings.Join(head, " ")); err != nil {
 		return fail("", err)
 	}
 	seen := map[string]string{} // the option read, and the name that wrote it
-	for _, w := range words[first:] {
+	for n, w := range words[first:] {
 		if !isOption(w) {
 			return fail("", utils.Refuse(ErrSyntax, "%q follows an option, so it must be name=value too", w))
 		}
-		written, text, _ := strings.Cut(w, "=")
+		written, raw, _ := strings.Cut(w, "=")
 		name := written
 		if c, ok := p.changes.name(written); ok && c.DeprecatedIn != "" {
 			if c.retired() {
@@ -205,12 +211,26 @@ func (p *plan) declaration(a Annotation, s reflect.Value) (warns []*Error, err e
 			return fail(written, utils.Refuse(ErrOption, "%s= and %s= are the same option, so a line takes one of them", by, written))
 		}
 		seen[name] = written
-		if text == "" {
+		if raw == "" || raw == "''" || raw == `""` {
 			return fail(written, utils.Refuse(ErrOption, "%s= has no value", written))
 		}
-		if i, ok := p.options[name]; ok {
-			var used []Change
-			text, used, err = p.changes.value(s.Field(i).Type(), name, text)
+		i, known := p.options[name]
+		list := known && isList(s.Field(i).Type())
+		var values []string
+		if list {
+			if strings.HasSuffix(raw, ",") && first+n+1 < len(words) {
+				return fail(written, utils.Refuse(ErrValue, "%s= has a blank after a comma; a list is written with none", written))
+			}
+			values = listEntries(raw)
+		} else {
+			text, err := unquote(raw)
+			if err != nil {
+				return fail(written, err)
+			}
+			values = []string{text}
+		}
+		if known {
+			used, err := p.changes.value(name, values)
 			for _, c := range used {
 				warns = append(warns, warning(a, name, "%s", c.warning()))
 			}
@@ -218,7 +238,11 @@ func (p *plan) declaration(a Annotation, s reflect.Value) (warns []*Error, err e
 				return fail(written, err)
 			}
 		}
-		if err := p.setOption(s, name, text); err != nil {
+		if list {
+			if err := setList(s.Field(i), values); err != nil {
+				return fail(written, fmt.Errorf("%s=: %w", name, err))
+			}
+		} else if err := p.setOption(s, name, values[0]); err != nil {
 			return fail(written, err)
 		}
 	}
@@ -299,16 +323,46 @@ func setText(v reflect.Value, text string) error {
 		}
 		v.SetInt(int64(n))
 	case reflect.Slice:
-		entries := strings.Split(text, ",")
-		if slices.Contains(entries, "") {
-			return utils.Refuse(ErrValue, "%q has an empty entry", text)
-		}
-		out := reflect.MakeSlice(v.Type(), len(entries), len(entries))
-		for i, e := range entries {
-			out.Index(i).SetString(e)
-		}
-		v.Set(out)
+		return setList(v, strings.Split(text, ","))
 	}
+	return nil
+}
+
+// listUnmarshaler is a type that reads a list from its entries, so a comma inside a quoted entry stays in it.
+type listUnmarshaler interface{ UnmarshalList(entries []string) error }
+
+// isList reports whether an option read into a field of type t takes a list.
+func isList(t reflect.Type) bool {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if reflect.PointerTo(t).Implements(reflect.TypeFor[listUnmarshaler]()) {
+		return true
+	}
+	return t.Kind() == reflect.Slice && !reflect.PointerTo(t).Implements(textUnmarshaler)
+}
+
+// setList decodes the entries of a list into v, which is addressable.
+func setList(v reflect.Value, entries []string) error {
+	if v.Kind() == reflect.Pointer {
+		n := reflect.New(v.Type().Elem())
+		if err := setList(n.Elem(), entries); err != nil {
+			return err
+		}
+		v.Set(n)
+		return nil
+	}
+	if u, ok := v.Addr().Interface().(listUnmarshaler); ok {
+		return u.UnmarshalList(entries)
+	}
+	if slices.Contains(entries, "") {
+		return utils.Refuse(ErrValue, "%q has an empty entry", strings.Join(entries, ","))
+	}
+	out := reflect.MakeSlice(v.Type(), len(entries), len(entries))
+	for i, e := range entries {
+		out.Index(i).SetString(e)
+	}
+	v.Set(out)
 	return nil
 }
 

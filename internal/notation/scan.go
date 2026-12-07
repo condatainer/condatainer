@@ -28,6 +28,7 @@ type Annotation struct {
 //   - A line qualifies when, after leading blanks, it is '#', an upper-case key, then ':'.
 //   - A line that ends in a backslash continues on the next line, which must be a comment line and not a header.
 //     The backslash, the line break, and the next line's leading `#` and blanks are dropped.
+//     A blank takes their place, unless the line already ends in a blank, a comma or `=` before the backslash.
 func Scan(text []byte) []Annotation {
 	lines := strings.Split(string(text), "\n")
 	return scanLines(lines, 0, HeaderEnd(lines))
@@ -87,7 +88,11 @@ func readHeader(lines []string, i, to int) (Layout, bool) {
 			h.Err = err
 			break
 		}
-		rest = rest[:len(rest)-1] + next
+		rest = rest[:len(rest)-1]
+		if rest != "" && !strings.ContainsRune(" \t,=", rune(rest[len(rest)-1])) {
+			rest += " "
+		}
+		rest += next
 		h.Last++
 	}
 	h.Lead = lines[i][:len(lines[i])-len(strings.TrimLeft(lines[i], " \t"))+len(key)+1]
@@ -161,59 +166,123 @@ func noteStart(s string) int {
 	return -1
 }
 
-// splitWords splits a declaration's value into words at blanks.
-//   - A single quote opens a span only right after the first `=` of its word, as in desc='IGV version'. A quote anywhere else is text.
-//   - A span keeps its blanks and loses its quotes, and two single quotes inside it are one quote. The word ends at the closing quote.
+// splitWords splits a declaration's value into words at blanks, each as written, quotes included.
+//   - A single or double quote opens a span where opensSpan says, as in desc='IGV version' or values="a b",c. A quote anywhere else is text.
+//   - A span keeps its blanks. It ends its word, or a comma follows it.
 func splitWords(s string) ([]string, error) {
 	var words []string
-	var word strings.Builder
-	inWord, wordStart := false, 0
+	start := -1 // where the word being read starts
 	for i := 0; i < len(s); i++ {
-		switch c := s[i]; {
-		case c == ' ' || c == '\t':
-			if inWord {
-				words = append(words, word.String())
-				word.Reset()
-				inWord = false
+		switch {
+		case s[i] == ' ' || s[i] == '\t':
+			if start >= 0 {
+				words = append(words, s[start:i])
+				start = -1
 			}
-			wordStart = i + 1
-		case opensSpan(s, i, wordStart):
-			end := spanEnd(s, i)
-			if end < 0 {
-				return nil, utils.Refuse(ErrSyntax, "a quote after %q never closes", s[wordStart:i])
-			}
-			if end+1 < len(s) && s[end+1] != ' ' && s[end+1] != '\t' {
-				return nil, utils.Refuse(ErrSyntax, "text follows the closing quote of %q", s[wordStart:end+1])
-			}
-			word.WriteString(strings.ReplaceAll(s[i+1:end], "''", "'"))
-			i = end
-		default:
-			word.WriteByte(c)
-			inWord = true
+			continue
+		case start < 0:
+			start = i
 		}
+		if !opensSpan(s, i, start) {
+			continue
+		}
+		end := spanEnd(s, i)
+		if end < 0 {
+			return nil, utils.Refuse(ErrSyntax, "a quote after %q never closes", s[start:i])
+		}
+		if end+1 < len(s) && !strings.ContainsRune(" \t,", rune(s[end+1])) {
+			return nil, utils.Refuse(ErrSyntax, "text follows the closing quote of %q", s[start:end+1])
+		}
+		i = end
 	}
-	if inWord {
-		words = append(words, word.String())
+	if start >= 0 {
+		words = append(words, s[start:])
 	}
 	return words, nil
 }
 
-// opensSpan reports whether the quote at s[i] opens a span: it directly follows the first `=` of the word that starts at wordStart.
+// isQuote reports whether c opens a span: a single or a double quote, which mean the same.
+func isQuote(c byte) bool { return c == '\'' || c == '"' }
+
+// opensSpan reports whether the quote at s[i] opens a span in the word that starts at wordStart.
+// It does directly after the word's first `=`, and after a comma that follows that `=`, where a list entry starts.
 func opensSpan(s string, i, wordStart int) bool {
-	return s[i] == '\'' && i > wordStart && strings.IndexByte(s[wordStart:i], '=') == i-1-wordStart
+	if !isQuote(s[i]) || i <= wordStart {
+		return false
+	}
+	eq := strings.IndexByte(s[wordStart:i], '=')
+	return eq >= 0 && (wordStart+eq == i-1 || s[i-1] == ',')
 }
 
 // spanEnd returns the index of the quote that closes the span opened at s[open], or -1.
+// It is the same kind of quote, written once: twice is the quote itself.
 func spanEnd(s string, open int) int {
+	quote := s[open]
 	for j := open + 1; j < len(s); j++ {
-		if s[j] != '\'' {
+		if s[j] != quote {
 			continue
 		}
-		if j+1 < len(s) && s[j+1] == '\'' {
+		if j+1 < len(s) && s[j+1] == quote {
 			j++
 			continue
 		}
 		return j
 	}
 	return -1
+}
+
+// unspan is the text inside a quoted span, quotes included in span. Its own quote written twice is one, and everything else is as written.
+func unspan(span string) string {
+	quote := span[:1]
+	return strings.ReplaceAll(span[1:len(span)-1], quote+quote, quote)
+}
+
+// isSpanStart reports whether value begins with a quote.
+func isSpanStart(value string) bool { return value != "" && isQuote(value[0]) }
+
+// unquote is the value of an option that takes one value: a span around the whole of it is removed.
+func unquote(value string) (string, error) {
+	if !isSpanStart(value) {
+		if strings.ContainsAny(value, " \t") {
+			return "", utils.Refuse(ErrSyntax, "%q has a blank, so quote the whole value", value)
+		}
+		return value, nil
+	}
+	end := spanEnd(value, 0)
+	if end != len(value)-1 {
+		return "", utils.Refuse(ErrSyntax, "text follows the closing quote of %q", value[:end+1])
+	}
+	return unspan(value), nil
+}
+
+// listEntries splits the value of a list option at the commas outside quotes. An entry that is a span loses its quotes.
+func listEntries(value string) []string {
+	var out []string
+	start := 0
+	for i := 0; i <= len(value); i++ {
+		switch {
+		case i == len(value) || value[i] == ',':
+			entry := value[start:i]
+			if len(entry) > 1 && isQuote(entry[0]) && spanEnd(entry, 0) == len(entry)-1 {
+				entry = unspan(entry)
+			}
+			out = append(out, entry)
+			start = i + 1
+		case isQuote(value[i]) && i == start:
+			if end := spanEnd(value, i); end >= 0 {
+				i = end
+			}
+		}
+	}
+	return out
+}
+
+// dequote is a word with the quotes of its value removed, for a word that is not one of the options.
+func dequote(word string) (string, error) {
+	name, value, ok := strings.Cut(word, "=")
+	if !ok || !isSpanStart(value) {
+		return word, nil
+	}
+	value, err := unquote(value)
+	return name + "=" + value, err
 }

@@ -29,10 +29,18 @@ Reads the `#KEY: value options ## comment` header lines of recipes, run scripts 
 - A header has one of two shapes, and a struct declares which.
   - A text header is kept as written, quotes included, so a shell command in `#TEST:` keeps its quoting.
   - A declaration is a first word and `name=value` options.
-- A single quote opens a span only right after the first `=` of a word. Prose such as `Anthropic's` in a `#DESC:` stays text, and an unclosed quote there is not an error.
+- A quote opens a span right after the first `=` of a word, or after a comma that follows it. Prose such as `Anthropic's` in a `#DESC:` stays text, and an unclosed quote there is not an error.
+  - Single and double quotes mean the same, so either can hold the other. Nothing expands in one, unlike in a shell, and a backslash is text.
+  - The quote that opened a span is written twice to stand inside it.
+  - A double quote that was read as part of a value is easy to write by habit and hard to see, so it is not text there.
+  - A quote wraps a whole value or one entry of a list, so a comma inside it is text.
+  - An option that takes one value takes one span around all of it. Part of a value in quotes is refused.
+  - A list type reads its entries already split, since the joined text could not say which comma was quoted.
   - The `##` note and the words follow one rule for quoted spans, so the two cannot disagree.
 - A list keeps the order written and is never sorted.
   - `sort=up` or `sort=down` declares the order a value list keeps. Reading never checks it, since order changes nothing that is built or resolved, and lint does.
+- A continued line puts a blank where it breaks, unless one is there or the break follows a comma or `=`. Joining with nothing would glue two words that were only wrapped.
+  - So a word cannot be split across lines.
 - Scanning never fails. A broken line continuation is reported by the reader that reads that header.
 - An error names the key and the line, and the message can be had without them, for a caller that reports the position its own way.
 - The problems of a file print as one headline and a `file:line: #KEY: problem` line each, sorted by line.
@@ -96,6 +104,7 @@ A first word, then `name=value` options.
 | `#DEP: samtools/1 min=1.10` | `samtools/1`, with `min` = `1.10` |
 | `#PARAM: auth default=github values=github,microsoft desc='Authentication provider'` | `auth`, with `default` = `github`, `values` = `github` and `microsoft`, `desc` = `Authentication provider` |
 | `#PARAM: x desc='it''s ## not a note'` | `x`, with `desc` = `it's ## not a note` |
+| `#PARAM: x values=fast,'very slow'` | `x`, with `values` = `fast` and `very slow` |
 | `#MEM: 48G slot.genome=grch38` | `48G`, with the condition `genome` = `grch38` |
 | `#ENV: MSG value='hello world'` | `MSG`, with `value` = `hello world` |
 | `#PH: v values=50-22` | `v`, with `values` = `50-22` as written, never sorted |
@@ -123,5 +132,6 @@ Each refusal names the key and the line.
 | `#DEP: samtools min=1.10 extra` | A plain word follows an option. |
 | `#DEP: samtools optional=yes` | The value does not fit its option: a boolean is `true` or `false`. |
 | `#PARAM: auth desc='never closed` | A quote never closes. |
+| `#PARAM: x values=a, b` | A list has a blank after a comma. |
 | `#SLOT: genome choices=a,*,b` | A list has `*` before its end. |
 | `#DEP: samtools \` then `echo hi` | A continued line does not continue onto a comment line. |

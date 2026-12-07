@@ -288,6 +288,58 @@
    "text": "",
    "annotations": [],
    "broken_line": 0
+  },
+  {
+   "name": "a break with no blank before it puts one",
+   "text": "#X: a\\\n#   b\n",
+   "annotations": [
+    {
+     "key": "#X",
+     "value": "a b",
+     "note": "",
+     "line": 1
+    }
+   ],
+   "broken_line": 0
+  },
+  {
+   "name": "a break after a comma puts none",
+   "text": "#X: v=1,\\\n#   2\n",
+   "annotations": [
+    {
+     "key": "#X",
+     "value": "v=1,2",
+     "note": "",
+     "line": 1
+    }
+   ],
+   "broken_line": 0
+  },
+  {
+   "name": "a break after = puts none",
+   "text": "#X: v=\\\n#   1\n",
+   "annotations": [
+    {
+     "key": "#X",
+     "value": "v=1",
+     "note": "",
+     "line": 1
+    }
+   ],
+   "broken_line": 0
+  },
+  {
+   "name": "## inside double quotes is text",
+   "text": "#X: x desc=\"a ## b\" ## note\n",
+   "annotations": [
+    {
+     "key": "#X",
+     "value": "x desc=\"a ## b\"",
+     "note": "note",
+     "line": 1
+    }
+   ],
+   "broken_line": 0
   }
  ],
  "words": [
@@ -304,7 +356,7 @@
    "in": "x desc='a b' y=1",
    "words": [
     "x",
-    "desc=a b",
+    "desc='a b'",
     "y=1"
    ],
    "error": false
@@ -312,21 +364,21 @@
   {
    "in": "MSG='hello world'",
    "words": [
-    "MSG=hello world"
+    "MSG='hello world'"
    ],
    "error": false
   },
   {
    "in": "desc='it''s'",
    "words": [
-    "desc=it's"
+    "desc='it''s'"
    ],
    "error": false
   },
   {
    "in": "desc=''",
    "words": [
-    "desc="
+    "desc=''"
    ],
    "error": false
   },
@@ -366,6 +418,46 @@
    "in": "",
    "words": [],
    "error": false
+  },
+  {
+   "in": "v='a b','c d'",
+   "words": [
+    "v='a b','c d'"
+   ],
+   "error": false
+  },
+  {
+   "in": "v=a,'b c' y=1",
+   "words": [
+    "v=a,'b c'",
+    "y=1"
+   ],
+   "error": false
+  },
+  {
+   "in": "v=\"a b\",'c d' y=1",
+   "words": [
+    "v=\"a b\",'c d'",
+    "y=1"
+   ],
+   "error": false
+  },
+  {
+   "in": "desc=\"it's a b\"",
+   "words": [
+    "desc=\"it's a b\""
+   ],
+   "error": false
+  },
+  {
+   "in": "desc=\"abc",
+   "words": [],
+   "error": true
+  },
+  {
+   "in": "desc=\"a'",
+   "words": [],
+   "error": true
   }
  ],
  "values": [
@@ -440,6 +532,83 @@
    "entries": [],
    "open": false,
    "error": true
+  }
+ ],
+ "entries": [
+  {
+   "in": "a,b",
+   "entries": [
+    "a",
+    "b"
+   ]
+  },
+  {
+   "in": "'a b','c d'",
+   "entries": [
+    "a b",
+    "c d"
+   ]
+  },
+  {
+   "in": "a,'b c'",
+   "entries": [
+    "a",
+    "b c"
+   ]
+  },
+  {
+   "in": "'a b,c'",
+   "entries": [
+    "a b,c"
+   ]
+  },
+  {
+   "in": "'it''s',x",
+   "entries": [
+    "it's",
+    "x"
+   ]
+  },
+  {
+   "in": "a'b,c",
+   "entries": [
+    "a'b",
+    "c"
+   ]
+  },
+  {
+   "in": "\"a b\",c",
+   "entries": [
+    "a b",
+    "c"
+   ]
+  },
+  {
+   "in": "\"it's\",'the \"main\" one'",
+   "entries": [
+    "it's",
+    "the \"main\" one"
+   ]
+  },
+  {
+   "in": "\"say \"\"hi\"\"\",x",
+   "entries": [
+    "say \"hi\"",
+    "x"
+   ]
+  },
+  {
+   "in": "\"a\\\"",
+   "entries": [
+    "a\\"
+   ]
+  },
+  {
+   "in": "a\"b,c",
+   "entries": [
+    "a\"b",
+    "c"
+   ]
   }
  ]
 }

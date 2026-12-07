@@ -62,7 +62,7 @@ func (p *plan) additions(t reflect.Type, value string, note func(string)) {
 		if !isOption(w) {
 			continue
 		}
-		name, text, _ := strings.Cut(w, "=")
+		name, raw, _ := strings.Cut(w, "=")
 		if prefix, _, dotted := strings.Cut(name, "."); dotted {
 			note(p.changes.since[spelling{name: prefix}])
 			continue
@@ -72,7 +72,13 @@ func (p *plan) additions(t reflect.Type, value string, note func(string)) {
 			name = c.New
 		}
 		if i, ok := p.options[name]; ok {
-			for _, v := range valuesOf(t.Field(i).Type, text) {
+			var values []string
+			if isList(t.Field(i).Type) {
+				values = listEntries(raw)
+			} else if text, err := unquote(raw); err == nil {
+				values = []string{text}
+			}
+			for _, v := range values {
 				note(p.changes.since[spelling{name, v}])
 			}
 		}

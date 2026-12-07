@@ -113,12 +113,17 @@ type Choices struct {
 	Open     bool
 }
 
-// UnmarshalText reads a choices= list.
+// UnmarshalText reads a choices= list written with no quotes, split at its commas.
+func (c *Choices) UnmarshalText(b []byte) error {
+	return c.UnmarshalList(strings.Split(string(b), ","))
+}
+
+// UnmarshalList reads a choices= list already split into its entries.
 //   - A short name is lower case letters, digits and underscores, and is written once.
 //   - An overlay is named in full, by the character rule, or is an overlay file.
-func (c *Choices) UnmarshalText(b []byte) error {
+func (c *Choices) UnmarshalList(entries []string) error {
 	var list notation.List
-	if err := list.UnmarshalText(b); err != nil {
+	if err := list.UnmarshalList(entries); err != nil {
 		return err
 	}
 	out := Choices{Open: list.Open}

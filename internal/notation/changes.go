@@ -200,36 +200,24 @@ func indexChanges(t reflect.Type, c Changes, live, changes, isName, text func(st
 	return s
 }
 
-// valuesOf splits the text of an option read into a field of type t: a list value by value.
-func valuesOf(t reflect.Type, text string) []string {
-	for t.Kind() == reflect.Pointer {
-		t = t.Elem()
-	}
-	if t.Kind() != reflect.Slice || reflect.PointerTo(t).Implements(textUnmarshaler) {
-		return []string{text}
-	}
-	return strings.Split(text, ",")
-}
-
-// value reads text, written for option, with each renamed value as the new one.
+// value reads the values written for option, putting each renamed one under its new name.
 //   - used lists the entry of each deprecated value met.
 //   - A retired value is refused.
-func (s *changeSet) value(t reflect.Type, option, text string) (out string, used []Change, err error) {
-	values := valuesOf(t, text)
+func (s *changeSet) value(option string, values []string) (used []Change, err error) {
 	for i, v := range values {
 		c, ok := s.entries[spelling{option, v}]
 		switch {
 		case !ok || c.DeprecatedIn == "":
 			continue
 		case c.retired():
-			return text, used, c.refusal()
+			return used, c.refusal()
 		}
 		used = append(used, c)
 		if c.New != "" {
 			values[i] = c.New
 		}
 	}
-	return strings.Join(values, ","), used, nil
+	return used, nil
 }
 
 // headerValue is the entry of text, the value of the text header key.

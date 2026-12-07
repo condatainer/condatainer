@@ -28,7 +28,7 @@
   - A scalar is converted by the reader: a string `1` reads as a true boolean, and a list key written as a plain string splits on whitespace.
 - There is no `/etc` layer. On a cluster `/etc` is per node, so a value there would differ between the login node and a job.
 
-## Recipe sources
+## Sources
 
 - `sources` is an ordered list. Each entry is a single-key mapping, `- lab: /shared/lab/recipes`.
   - Order and handle are both load-bearing, and a plain map gives neither.
@@ -106,4 +106,4 @@
 - A long-lived process (the dashboard server) re-reads the config files when one is created, edited or removed. The CLI reads them once.
   - The check compares each file's modification time and size, so it needs no file watcher and works on shared filesystems.
   - A file that does not parse leaves the previous config in place.
-- Recipe sources are reopened on a reload. `home_override` and the scheduler are applied once at startup and are not re-applied.
+- Sources are reopened on a reload. `home_override` and the scheduler are applied once at startup and are not re-applied.

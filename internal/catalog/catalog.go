@@ -1,4 +1,4 @@
-// Package catalog serves recipe sources: what each source offers, and what a
+// Package catalog serves sources: what each source offers, and what a
 // typed name resolves to.
 //
 // Every decision that follows is the caller's, so nothing here reads process

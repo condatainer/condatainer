@@ -16,7 +16,7 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
 - A ranged `#DEP:` of a run script or a helper is not a recipe's. It writes bare names, so the recipes answer it through `catalog.SolveDep` with the distro, and conda only when no recipe has either name.
 - One with `type=` is named in full the same way before `create` runs. Given the name as written, `create` would call an installed overlay of another type installed.
   - Only a recipe of that type answers, by the type in the index. Conda answers `type=app` alone, and not for a name a recipe offers as another type, which `create` would build.
-- The plan resolves each `#DEP:` to one release, in order: the newest installed in range, the version as written when a recipe source has it, the newest a recipe source offers in range, then for a tool the newest conda's channels list in range, the version as written first.
+- The plan resolves each `#DEP:` to one release, in order: the newest installed in range, the version as written when a source has it, the newest a source offers in range, then for a tool the newest conda's channels list in range, the version as written first.
   - Installed comes first, so a `#DEP:` does not rebuild when upstream moves.
   - A version admits its family, and `min=` and `max=` bound it: `samtools/1 min=1.10 max=1.25` admits 1.10 through 1.25.x. A bound outside the family is refused when the recipe is read.
   - The overlay is named after the release found. A family or a bare name is never handed to conda as written, which would build an overlay named by a partial version.

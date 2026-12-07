@@ -23,7 +23,7 @@ import (
 // did not ask for.
 var createTyped = map[string]string{}
 
-// createNewer maps an installed name a bare or partial name resolved to the newer version the recipe sources offer.
+// createNewer maps an installed name a bare or partial name resolved to the newer version the sources offer.
 var createNewer = map[string]string{}
 
 // newerPending is set when the hint about a newer version waits for a build that has not finished.

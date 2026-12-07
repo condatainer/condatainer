@@ -53,12 +53,12 @@ type Found struct {
 	Credential
 	Key   string
 	Layer string
-	// Source names the recipe source a registry token is stored with; empty
+	// Source names the source a registry token is stored with; empty
 	// for a registry login.
 	Source string
 }
 
-// document holds registry logins under "auths" and recipe sources under
+// document holds registry logins under "auths" and sources under
 // "sources", keyed alike. "auth" is base64 of "user:secret". A source entry may
 // also hold its registry and that registry's token, in the same encoding.
 //   - A top-level key or an entry field this build does not know is kept and written back.

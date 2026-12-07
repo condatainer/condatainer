@@ -57,7 +57,7 @@ func (s *srv) handleAvail(w http.ResponseWriter, r *http.Request) {
 	entries := []availEntry{}
 	cat, err := config.OpenCatalog(r.Context())
 	if err != nil {
-		http.Error(w, "failed to open recipe sources: "+err.Error(), http.StatusInternalServerError)
+		http.Error(w, "failed to open sources: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
 	seen := make(map[string]bool)
@@ -123,7 +123,7 @@ func (s *srv) handleAvailInspect(w http.ResponseWriter, r *http.Request) {
 
 	cat, err := config.OpenCatalog(r.Context())
 	if err != nil {
-		http.Error(w, "failed to open recipe sources: "+err.Error(), http.StatusInternalServerError)
+		http.Error(w, "failed to open sources: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
 	_, found, err := cat.Lookup(r.Context(), name)

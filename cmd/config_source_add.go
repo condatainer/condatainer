@@ -22,8 +22,8 @@ import (
 
 var configSourceAddCmd = &cobra.Command{
 	Use:   "add [flags] <name> <url|directory>",
-	Short: "Add or replace a recipe source",
-	Long: `Add a recipe source, or replace the URL of one already in the layer.
+	Short: "Add or replace a source",
+	Long: `Add a source, or replace the URL of one already in the layer.
 
 - The source is read first. Nothing is saved unless its recipes can be read.
 - A new source goes last in its layer unless a position flag says otherwise.

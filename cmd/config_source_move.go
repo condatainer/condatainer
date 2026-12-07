@@ -11,8 +11,8 @@ import (
 
 var configSourceMoveCmd = &cobra.Command{
 	Use:   "move [flags] <name>",
-	Short: "Move a recipe source within its layer",
-	Long: `Move a recipe source within its config layer. Its URL and token are kept.
+	Short: "Move a source within its layer",
+	Long: `Move a source within its config layer. Its URL and token are kept.
 
 - Give exactly one of --first, --last, --before, --after.
 - The other source must be in the same layer.

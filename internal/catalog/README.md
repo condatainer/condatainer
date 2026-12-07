@@ -13,7 +13,7 @@ Resolves a module name to a recipe.
 - Nothing pre-solves conda. Micromamba solves against the whole environment, and a second opinion could only agree or be wrong.
 - The scheduler is absent too. Recipes read normalized `$NCPU` and `$MEM`, which the scheduler package produces.
 - `catalog` and `scheduler` never import each other. `build` and the commands import both.
-- `catalog` never imports `config`, which imports it to open the recipe sources.
+- `catalog` never imports `config`, which imports it to open the sources.
 
 ## Resolving a raw name
 

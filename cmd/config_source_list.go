@@ -15,8 +15,8 @@ import (
 var configSourceListCmd = &cobra.Command{
 	Use:     "list",
 	Aliases: []string{"ls"},
-	Short:   "List recipe sources in search order",
-	Long: `List recipe sources in search order, with the layer each comes from.
+	Short:   "List sources in search order",
+	Long: `List sources in search order, with the layer each comes from.
 
 - A source is private when it is read with a token, or is a directory.
 - Under each source, its registry and the credential prebuilt pulls send first.

@@ -42,7 +42,7 @@ func (n depNode) Name() string {
 // ErrDataRange reports a min= or max= on a #DEP: that names a data overlay, whose last part is a label, not a version.
 var ErrDataRange = errors.New("min= and max= bound a version, and a data overlay has no versions")
 
-// ErrNoRelease reports a #DEP: that nothing installed, no recipe source and no conda channel answers in range.
+// ErrNoRelease reports a #DEP: that nothing installed, no source and no conda channel answers in range.
 var ErrNoRelease = errors.New("no release satisfies the dependency")
 
 // condaVersions lists the versions conda's configured channels offer for a package, newest first. Tests replace it.
@@ -199,7 +199,7 @@ func ReleaseFor(ctx context.Context, cat catalog.Catalog, distro string, dep mod
 	return node.Name(), nil
 }
 
-// OfferedRelease is ReleaseFor for a declaration as written, over the configured recipe sources.
+// OfferedRelease is ReleaseFor for a declaration as written, over the configured sources.
 func OfferedRelease(ctx context.Context, distro, declaration string) (string, error) {
 	dep, err := module.ParseDep(declaration)
 	if err != nil {
@@ -214,8 +214,8 @@ func OfferedRelease(ctx context.Context, distro, declaration string) (string, er
 
 // resolveOne picks the release a dep gets and finds what provides it.
 //   - The newest installed in range, so an installed release is reused and nothing rebuilds the moment upstream moves.
-//   - Then the version as written, when a recipe source has that exact name.
-//   - Then the newest a recipe source offers in range.
+//   - Then the version as written, when a source has that exact name.
+//   - Then the newest a source offers in range.
 //   - Then, for a #DEP: of a tool, the newest conda's channels list in range, the version as written first. Nothing in range is ErrNoRelease, since there is no release to name the overlay after.
 //   - A root was resolved from what a person typed, so it never reaches conda here, and a node no source provides is the caller's conda build.
 func (r *resolver) resolveOne(ctx context.Context, dep module.Dep, root bool) (depNode, error) {

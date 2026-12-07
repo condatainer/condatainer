@@ -466,7 +466,7 @@ func DeleteConfigKey(path, key string) error {
 	})
 }
 
-// LoadSources resolves the recipe sources from the loaded layers.
+// LoadSources resolves the sources from the loaded layers.
 func LoadSources() {
 	// Recipe collections, in order; earlier entries shadow later ones.
 	Global.Sources = layerSources()

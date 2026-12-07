@@ -11,7 +11,7 @@ Reads the header block of a script `run` executes.
   - A typo or a header a newer client added would otherwise be dropped, and the job would run without it.
   - A note written `#TODO: …`, with no space after `#`, reads as a header. `# TODO: …` is a comment.
 - `#DEP:` lines mount in the order written, and a name may repeat: each release mounts at its own prefix, and the later one wins on `PATH`.
-- A `#DEP:` name takes `min=` and `max=`. Outside a project it resolves to the newest installed release in range. Missing, `create --needed-by` builds the newest a recipe source or conda lists in range, as a recipe's `#DEP:` resolves.
+- A `#DEP:` name takes `min=` and `max=`. Outside a project it resolves to the newest installed release in range. Missing, `create --needed-by` builds the newest a source or conda lists in range, as a recipe's `#DEP:` resolves.
 - `create --needed-by` refuses only a problem of `#DEP:` or `#SLOT:`, which say what it installs. A bad resource or bind header is left for `run`, so it never stops a dependency from being installed.
   - The whole header is still read, by the same model, so each kind of file still has one reader.
 - Every line is read and every problem returned at once. What did read comes back with the error, so the project scan reports a bad line and still pins the rest.

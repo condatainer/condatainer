@@ -129,7 +129,7 @@ var createCmd = &cobra.Command{
 --dry-run shows what would be built, pulled or submitted, and does none of it.
 Exits with code 3 if build jobs were submitted to a scheduler.`,
 	Example: `  condatainer create samtools/1.22              # From Conda
-  condatainer create orad/2.7.0                 # From a recipe source
+  condatainer create orad/2.7.0                 # From a source
   condatainer create --source lab star/2.7.11b  # From the lab source
   condatainer create code-server --latest       # The newest, not an installed
   condatainer create -n nvim nvim nodejs        # Several packages, one overlay
@@ -282,7 +282,7 @@ func init() {
 	settings.AddFlag(f, "build.data_block_size", "data-block-size", settings.Usage("SquashFS block size of data overlays (4k to 1m, e.g. 512k)"))
 	settings.AddFlag(f, "channels", "channel", settings.Short("c"), settings.Usage("Conda channel to use (overrides config; repeatable)"))
 	f.StringArrayVarP(&createSources, "source", "s", nil,
-		"Use only this configured recipe source, in flag order (repeatable)")
+		"Use only this configured source, in flag order (repeatable)")
 	f.BoolVarP(&createUpdate, "update", "u", false, "Rebuild overlays even if they already exist")
 	f.BoolVar(&createStore, "store", false, "Build into the store, filed under its identity")
 	f.BoolVar(&createNoPrebuilt, "no-prebuilt", false, "Build from the recipe instead of pulling a prebuilt overlay")
@@ -535,13 +535,13 @@ type createSolved struct {
 	Name string
 	// Expanded is true when Name is not what was typed.
 	Expanded bool
-	// Newer is a version newer than the installed one that the recipe sources offer for a bare or partial name.
+	// Newer is a version newer than the installed one that the sources offer for a bare or partial name.
 	Newer string
 }
 
 // solveCreate resolves a create argument to one concrete module: catalog.SolveName, then anaconda.org's package index, so "r", "rstudio-server" and a bare or partial Conda name like "openjdk/17" each land on one version.
 //   - A bare or partial name resolves to the newest installed version it admits, and to the newest anywhere only when none is installed. latest skips the installed ones.
-//   - A name that landed on an installed version carries the newer version the recipe sources offer, if there is one. Conda is not asked.
+//   - A name that landed on an installed version carries the newer version the sources offer, if there is one. Conda is not asked.
 //   - A template's index key that is not a module name is returned as the key, for the variant prompt that follows.
 //   - A channel-annotated or fully qualified name that resolves nowhere is returned unchanged for the normal Conda fallback.
 func solveCreate(ctx context.Context, nameVersion string, latest bool) (createSolved, error) {
@@ -582,7 +582,7 @@ func solveCreateName(ctx context.Context, nameVersion string) (string, bool, err
 	return solved.Name, solved.Expanded, err
 }
 
-// newerVersion is the version of what the recipe sources offer for normalized when it is newer than installed, or "".
+// newerVersion is the version of what the sources offer for normalized when it is newer than installed, or "".
 func newerVersion(ctx context.Context, cat catalog.Catalog, distro, normalized, installed string) string {
 	res, found, err := cat.SolveName(ctx, nil, distro, normalized)
 	if err != nil || !found || res.Name == installed {

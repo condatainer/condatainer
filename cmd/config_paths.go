@@ -51,7 +51,7 @@ var configPathsCmd = &cobra.Command{
 			return dir + " " + utils.StyleDim("("+string(config.ClassifyDataDir(dir))+")")
 		}
 
-		// Recipe sources, in resolution order (first match wins)
+		// Sources, in resolution order (first match wins)
 		fmt.Println(utils.StyleTitle("Sources:"))
 		if len(config.Global.Sources) == 0 {
 			fmt.Println("  (none configured)")

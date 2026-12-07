@@ -86,11 +86,11 @@ func (b *BuildObject) noPrebuiltReason() string {
 	case b.buildType == BuildTypeConda:
 		return "a Conda build has nothing published"
 	case b.catalogSource == nil:
-		return "it has no recipe source"
+		return "it has no source"
 	case b.catalogSource.DescriptorErr != nil:
-		return "its recipe source has an invalid descriptor"
+		return "its source has an invalid descriptor"
 	case b.catalogSource.Desc.OCI.Registry == "":
-		return "its recipe source declares no registry"
+		return "its source declares no registry"
 	}
 	return ""
 }
@@ -179,7 +179,7 @@ func (b *BuildObject) planPrebuilt(ctx context.Context, known bool) error {
 	return nil
 }
 
-// tryPrebuilt installs the planned prebuilt, or looks for one in the selected recipe source's registry when planning left the node undecided.
+// tryPrebuilt installs the planned prebuilt, or looks for one in the selected source's registry when planning left the node undecided.
 //   - The caller already holds the target's producer lock, so pull uses the locked transport entry point and installs atomically into the final pathname.
 func (b *BuildObject) tryPrebuilt(ctx context.Context) (prebuiltResult, error) {
 	if !b.prebuiltEligible() || b.prebuilt.choice == prebuiltNone {

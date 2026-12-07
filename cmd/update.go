@@ -77,7 +77,7 @@ func runUpdate(cmd *cobra.Command, args []string) error {
 		}
 		cat, err := config.OpenCatalog(cmd.Context())
 		if err != nil {
-			return fmt.Errorf("failed to open recipe sources: %w", err)
+			return fmt.Errorf("failed to open sources: %w", err)
 		}
 		for _, src := range cat {
 			utils.PrintMessage("Fetching recipes from %s (%s) ...", src.Name, src.Base)

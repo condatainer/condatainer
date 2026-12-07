@@ -4,10 +4,10 @@ Stores secrets per config layer: registry logins and recipe-source tokens.
 
 ## One store
 
-- Registries and recipe sources share one file per layer, `credentials.json`, beside `config.yaml`.
+- Registries and sources share one file per layer, `credentials.json`, beside `config.yaml`.
 - `config.yaml` cannot hold a secret. A shared layer's config must stay readable by everyone using the install.
 - The package does not import `config`. `config` names the files, so both `registry` and the catalog can use it without a cycle.
-- Registry logins sit under `auths`, Docker's shape, and recipe sources under `sources`, in the same shape. A key is a host, or a URL path under it with no scheme.
+- Registry logins sit under `auths`, Docker's shape, and sources under `sources`, in the same shape. A key is a host, or a URL path under it with no scheme.
 - Separate sections, not one map: a token is only ever looked up for, and sent to, its own kind of server.
 - A source's registry token is stored in the source's entry, with the registry it is for, not under `auths`.
 - So the file itself says what belongs to a source: removing the source removes its registry token, and a `registry login` is never touched by a source command.

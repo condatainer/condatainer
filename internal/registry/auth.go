@@ -42,7 +42,7 @@ var credentialFiles = config.CredentialFiles
 // credentialFile is one layer's credential file. Tests replace it.
 var credentialFile = config.CredentialFile
 
-// configuredSources lists the recipe sources in search order. Tests replace it.
+// configuredSources lists the sources in search order. Tests replace it.
 var configuredSources = func() []catalog.Spec {
 	var out []catalog.Spec
 	for _, s := range config.ResolvedSources() {
@@ -54,7 +54,7 @@ var configuredSources = func() []catalog.Spec {
 type sourceKey struct{}
 type pushKey struct{}
 
-// WithSource marks ctx as reading for the recipe source at base, so that
+// WithSource marks ctx as reading for the source at base, so that
 // source's registry token is tried first.
 func WithSource(ctx context.Context, base string) context.Context {
 	return context.WithValue(ctx, sourceKey{}, base)

@@ -101,7 +101,7 @@ An unreadable registry is an error: unreachable, or refusing the read.`,
 			return writeCopies(cmd.OutOrStdout(), ep.repository, copies, append(problems, more...), asJSON)
 		},
 	}
-	cmd.Flags().StringVarP(&opts.source, "source", "s", "", "Recipe source to read recipes and the registry from (required)")
+	cmd.Flags().StringVarP(&opts.source, "source", "s", "", "Source to read recipes and the registry from (required)")
 	cmd.Flags().StringVar(&arch, "arch", "", "Architectures to check, comma separated: amd64, arm64 (default: this machine's)")
 	cmd.Flags().StringVar(&types, "type", "", "Types to check, comma separated: os, app")
 	jsonFlag(cmd.Flags(), &asJSON)

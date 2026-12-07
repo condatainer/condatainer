@@ -43,7 +43,7 @@ func recordStamps() {
 // ReloadIfChanged re-reads the config files when one was created, edited or removed since they were last read.
 //   - It reports whether it reloaded.
 //   - A file that does not parse leaves the previous config in place and returns the error.
-//   - Recipe sources are reopened. home_override and the scheduler are not re-applied.
+//   - Sources are reopened. home_override and the scheduler are not re-applied.
 func ReloadIfChanged() (bool, error) {
 	reloadMu.Lock()
 	defer reloadMu.Unlock()
@@ -60,7 +60,7 @@ func ReloadIfChanged() (bool, error) {
 	return true, nil
 }
 
-// reloadSources re-resolves the recipe sources and drops the open catalog.
+// reloadSources re-resolves the sources and drops the open catalog.
 func reloadSources() {
 	catalogMu.Lock()
 	Global.Sources = layerSources()

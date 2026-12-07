@@ -46,7 +46,7 @@ func newRegistryPushCommand(opts *registryOptions) *cobra.Command {
 		Long: `Publish a local overlay to a registry, so other machines can download it.
 
 - Give a path, or the name and version of an installed overlay.
-- By default an installed overlay goes to its recipe source's registry.
+- By default an installed overlay goes to its source's registry.
 - A new build of a name becomes the one it installs. The older build stays.
 - A snapshot is never published to a source's registry.
 

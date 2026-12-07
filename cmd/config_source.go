@@ -25,8 +25,8 @@ const sourceOrderHelp = `Search order (first match wins):
 
 var configSourceCmd = &cobra.Command{
 	Use:   "source",
-	Short: "Manage recipe sources",
-	Long: `Add, order and remove the recipe sources searched for recipes.
+	Short: "Manage sources",
+	Long: `Add, order and remove the sources searched for recipes and helpers.
 
 A source is a URL serving a recipe collection, or a directory holding one.
 A private URL needs a token, asked for when the source is added.

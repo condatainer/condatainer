@@ -52,7 +52,7 @@ func init() {
 	availCmd.Flags().BoolVar(&availDescription, "desc", false,
 		"Show and search descriptions (default: on, off with --expand)")
 	availCmd.Flags().StringArrayVarP(&availSources, "source", "s", nil,
-		"Use only this configured recipe source, in flag order (repeatable)")
+		"Use only this configured source, in flag order (repeatable)")
 	availCmd.RegisterFlagCompletionFunc("source", sourceHandleCompletion) //nolint:errcheck
 	jsonFlag(availCmd.Flags(), &availJSON)
 }

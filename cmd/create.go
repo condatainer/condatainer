@@ -544,6 +544,7 @@ type createSolved struct {
 //   - A name that landed on an installed version carries the newer version the sources offer, if there is one. Conda is not asked.
 //   - A template's index key that is not a module name is returned as the key, for the variant prompt that follows.
 //   - A channel-annotated or fully qualified name that resolves nowhere is returned unchanged for the normal Conda fallback.
+//   - A name that only an unusable recipe answers is refused. A newer recipe passed over for needing a newer client is noted.
 func solveCreate(ctx context.Context, nameVersion string, latest bool) (createSolved, error) {
 	normalized := module.Normalize(nameVersion)
 	if normalized == "" || strings.Contains(normalized, "::") {
@@ -558,10 +559,19 @@ func solveCreate(ctx context.Context, nameVersion string, latest bool) (createSo
 		have = build.InstalledVersions(nil)
 	}
 	distro := projectDefaultDistro()
-	if res, found, err := cat.SolveNameOrFamily(ctx, have, distro, normalized); err == nil && found {
+	res, found, err := cat.SolveNameOrFamily(ctx, have, distro, normalized)
+	if errors.Is(err, catalog.ErrSkippedRecipe) {
+		return createSolved{Name: normalized}, err
+	}
+	if err == nil && found {
 		solved := createSolved{Name: res.Name, Expanded: res.Name != normalized}
 		if res.Installed != "" && solved.Expanded {
 			solved.Newer = newerVersion(ctx, cat, distro, normalized, res.Name)
+		}
+		if want, err := module.ParseDep(normalized); err == nil && res.Installed == "" {
+			if name, release, ok := cat.Passed(ctx, distro, want, res.Name); ok {
+				utils.PrintNote("Skipped %s: needs CNT %s", name, release)
+			}
 		}
 		return solved, nil
 	}

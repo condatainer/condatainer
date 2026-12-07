@@ -49,7 +49,7 @@ func (d *dirBackend) entries(_ context.Context) (map[string]*recipe.Entry, []Ski
 			err = rec.CheckBuildable()
 		}
 		if err != nil {
-			skipped = append(skipped, skip(recipe.Key(path), text, err))
+			skipped = append(skipped, skip(path, text, err))
 			return nil
 		}
 		out[rec.Name] = &rec.Entry

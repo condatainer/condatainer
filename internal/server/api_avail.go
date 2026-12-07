@@ -1,6 +1,7 @@
 package server
 
 import (
+	"errors"
 	"net/http"
 	"runtime"
 	"sort"
@@ -20,7 +21,7 @@ import (
 // handleAvail serves GET /api/avail[?cwd=dir] — lists available build scripts (local and
 // remote, local wins on duplicates, mirroring `condatainer avail`). Template
 // scripts are returned collapsed as a single entry carrying their placeholder
-// metadata; expanded variants are suppressed.
+// metadata; expanded variants are suppressed. A script for a newer client says what it needs.
 func (s *srv) handleAvail(w http.ResponseWriter, r *http.Request) {
 	type availEntry struct {
 		Name           string              `json:"name"`
@@ -34,6 +35,7 @@ func (s *srv) handleAvail(w http.ResponseWriter, r *http.Request) {
 		PHDefault      map[string]string   `json:"ph_default,omitempty"` // catalog.AxisDefaults; an axis without one must be chosen
 		PHNames        []string            `json:"ph_names,omitempty"`
 		Installed      bool                `json:"installed,omitempty"`
+		Needs          string              `json:"needs,omitempty"` // the release it needs, when this client is too old for it
 	}
 
 	installed := map[string]string{}
@@ -60,40 +62,31 @@ func (s *srv) handleAvail(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "failed to open sources: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
-	seen := make(map[string]bool)
-	for _, src := range cat {
-		found, err := src.Entries(r.Context())
-		if err != nil {
-			continue
+	for name, l := range cat.List(r.Context()) {
+		e := l.Entry
+		_, isInstalled := installed[name]
+		alias := ""
+		if a := module.ShortForm(distro, name); a != name {
+			alias = a
 		}
-		for name, e := range found {
-			if seen[name] {
-				continue
-			}
-			seen[name] = true
-			_, isInstalled := installed[name]
-			alias := ""
-			if a := module.ShortForm(distro, name); a != name {
-				alias = a
-			}
-			var phNames []string
-			if e.IsTemplate {
-				phNames = recipe.NewTemplate(e.TargetTemplate).Names()
-			}
-			entries = append(entries, availEntry{
-				Name:           name,
-				Alias:          alias,
-				Description:    e.Description,
-				Source:         src.Name,
-				Container:      strings.HasSuffix(e.Path, ".def"),
-				IsTemplate:     e.IsTemplate,
-				TargetTemplate: e.TargetTemplate,
-				PH:             e.PH,
-				PHDefault:      catalog.AxisDefaults(e, have),
-				PHNames:        phNames,
-				Installed:      isInstalled,
-			})
+		var phNames []string
+		if e.IsTemplate {
+			phNames = recipe.NewTemplate(e.TargetTemplate).Names()
 		}
+		entries = append(entries, availEntry{
+			Name:           name,
+			Alias:          alias,
+			Description:    e.Description,
+			Source:         l.Source.Name,
+			Container:      strings.HasSuffix(e.Path, ".def"),
+			IsTemplate:     e.IsTemplate,
+			TargetTemplate: e.TargetTemplate,
+			PH:             e.PH,
+			PHDefault:      catalog.AxisDefaults(e, have),
+			PHNames:        phNames,
+			Installed:      isInstalled,
+			Needs:          l.Needs,
+		})
 	}
 
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Name < entries[j].Name })
@@ -102,7 +95,7 @@ func (s *srv) handleAvail(w http.ResponseWriter, r *http.Request) {
 
 // handleAvailInspect serves GET /api/avail/inspect?name=<name/version> —
 // pre-install info for one recipe: interactive prompts, whether it asks for a job,
-// and whether the name would fall back to a conda install.
+// and whether the name would fall back to a conda install, or why create would refuse it.
 func (s *srv) handleAvailInspect(w http.ResponseWriter, r *http.Request) {
 	name := module.Normalize(r.URL.Query().Get("name"))
 	if name == "" {
@@ -118,6 +111,7 @@ func (s *srv) handleAvailInspect(w http.ResponseWriter, r *http.Request) {
 		AsksForJob    bool     `json:"asks_for_job,omitempty"`
 		Scheduler     string   `json:"scheduler,omitempty"`
 		WillSubmit    bool     `json:"will_submit,omitempty"`
+		Refused       string   `json:"refused,omitempty"`
 	}
 	resp := inspectResp{Name: name}
 
@@ -127,6 +121,11 @@ func (s *srv) handleAvailInspect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, found, err := cat.Lookup(r.Context(), name)
+	if errors.Is(err, catalog.ErrSkippedRecipe) {
+		resp.Refused = err.Error()
+		writeJSON(w, resp)
+		return
+	}
 	if err != nil {
 		http.Error(w, "lookup failed: "+err.Error(), http.StatusBadGateway)
 		return

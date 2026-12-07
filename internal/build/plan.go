@@ -12,6 +12,7 @@ import (
 	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/conda"
 	"github.com/condatainer/condatainer/internal/config"
+	"github.com/condatainer/condatainer/internal/logging"
 	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/utils"
 )
@@ -218,6 +219,7 @@ func OfferedRelease(ctx context.Context, distro, declaration string) (string, er
 //   - Then the newest a source offers in range.
 //   - Then, for a #DEP: of a tool, the newest conda's channels list in range, the version as written first. Nothing in range is ErrNoRelease, since there is no release to name the overlay after.
 //   - A root was resolved from what a person typed, so it never reaches conda here, and a node no source provides is the caller's conda build.
+//   - A version a recipe cannot be used for is passed over. A #DEP: that nothing else answers is refused with why, and never falls to conda.
 func (r *resolver) resolveOne(ctx context.Context, dep module.Dep, root bool) (depNode, error) {
 	node := depNode{Dep: dep}
 
@@ -226,6 +228,10 @@ func (r *resolver) resolveOne(ctx context.Context, dep module.Dep, root bool) (d
 	}
 
 	m, found, err := r.cat.Lookup(ctx, dep.Name+"/"+node.Dep.Version)
+	// An installed overlay runs without its recipe, and another version may answer a #DEP:.
+	if errors.Is(err, catalog.ErrSkippedRecipe) && (node.Installed != "" || !root) {
+		err = nil
+	}
 	if err != nil {
 		return node, err
 	}
@@ -240,9 +246,20 @@ func (r *resolver) resolveOne(ctx context.Context, dep module.Dep, root bool) (d
 	}
 	if found {
 		node.Entry, node.Source, node.Vars = m.Entry, m.Source, m.Vars
+		if node.Installed == "" && !root {
+			if name, release, ok := r.cat.Passed(ctx, "", dep, dep.Name+"/"+node.Dep.Version); ok {
+				logging.FromContext(ctx).Info(fmt.Sprintf("Skipped %s: needs CNT %s", name, release), "kind", "note")
+			}
+		}
 		return node, nil
 	}
-	if node.Installed == "" && !root && !strings.Contains(dep.Name, "/") {
+	if node.Installed != "" || root {
+		return node, nil
+	}
+	if err := r.cat.Held(ctx, "", dep); err != nil {
+		return node, err
+	}
+	if !strings.Contains(dep.Name, "/") {
 		v, err := r.newestConda(dep)
 		if err != nil {
 			return node, err

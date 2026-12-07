@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -98,7 +99,7 @@ type Source struct {
 	// Err is set when the source could not be reached and had nothing cached.
 	// It does not remove the source from the catalog, so list can say so.
 	Err error
-	// Skipped are the recipes the source could not read. Each keeps its names
+	// Skipped are the recipes this client cannot use. Each keeps its names
 	// claimed, so no later source and no conda fallback answers for them.
 	Skipped []SkippedRecipe
 
@@ -274,24 +275,52 @@ func (o *OCI) normalize() error {
 	return nil
 }
 
-// Entries returns every entry the catalog offers, merged by name with the first source winning.
+// Listing is one recipe a list shows.
+type Listing struct {
+	Entry  *recipe.Entry
+	Source *Source
+	// Needs is the release the recipe needs, when this client is too old for it. Such an Entry has no deps, lists or architectures.
+	Needs string
+}
+
+// List returns every recipe a list shows, merged by name with the first source winning.
+//   - A recipe for a newer client is listed with Needs set. One that cannot be read is not listed.
+//   - A name a skipped recipe of an earlier source claims is not listed again from a later one.
 //   - An unreachable source contributes nothing and is skipped, as in Lookup, even when that leaves the result empty: that is a catalog that offers nothing, not a failure.
 //   - Why a source came back empty is on the source (Err, Stale), so a caller reports it once.
-func (c Catalog) Entries(ctx context.Context) map[string]*recipe.Entry {
-	out := map[string]*recipe.Entry{}
-	reserved := map[string]bool{}
+func (c Catalog) List(ctx context.Context) map[string]Listing {
+	out := map[string]Listing{}
+	var held []SkippedRecipe
+	add := func(name string, l Listing) {
+		if _, taken := out[name]; taken || slices.ContainsFunc(held, func(s SkippedRecipe) bool { return s.Claims(name) }) {
+			return
+		}
+		out[name] = l
+	}
 	for _, s := range c {
 		found, err := s.Entries(ctx)
 		if err != nil {
 			continue
 		}
 		for name, e := range found {
-			if _, taken := out[name]; !taken && !reserved[name] {
-				out[name] = e
-			}
+			add(name, Listing{Entry: e, Source: s})
 		}
 		for _, skipped := range s.Skipped {
-			reserved[skipped.Key] = true
+			if skipped.Newer != nil {
+				add(skipped.Key, Listing{Entry: skipped.Newer, Source: s, Needs: skipped.Newer.MinVersion})
+			}
+		}
+		held = append(held, s.Skipped...)
+	}
+	return out
+}
+
+// Entries returns every entry a name may build: List without the recipes for a newer client.
+func (c Catalog) Entries(ctx context.Context) map[string]*recipe.Entry {
+	out := map[string]*recipe.Entry{}
+	for name, l := range c.List(ctx) {
+		if l.Needs == "" {
+			out[name] = l.Entry
 		}
 	}
 	return out

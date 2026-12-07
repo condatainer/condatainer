@@ -122,14 +122,24 @@ func (bg *BuildGraph) resolvePlan(ctx context.Context, roots []string, hidden ma
 	if err != nil {
 		return err
 	}
-	plan, err := resolveDeps(ctx, cat, roots, InstalledVersions(hidden))
+	// A channel:: root is conda's: no recipe answers for it, and it has no #DEP:.
+	var order []*BuildObject
+	var named []string
+	ordered := map[string]bool{}
+	for _, name := range roots {
+		if obj := bg.graph[name]; obj.condaChannelPkg == "" {
+			named = append(named, name)
+		} else if !ordered[name] {
+			ordered[name] = true
+			order = append(order, obj)
+		}
+	}
+	plan, err := resolveDeps(ctx, cat, named, InstalledVersions(hidden))
 	if err != nil {
 		return err
 	}
 
 	bg.resolved = plan.Resolved
-	order := make([]*BuildObject, 0, len(plan.Order))
-	ordered := map[string]bool{}
 	for _, node := range plan.Order {
 		name := node.Name()
 		// Two #DEP: lines written differently may resolve to one release.

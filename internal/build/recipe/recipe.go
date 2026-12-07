@@ -93,7 +93,7 @@ func Parse(path string, r io.Reader) (*Recipe, error) {
 	rec.Name = Key(path)
 
 	// A recipe for a newer client reports that alone, since its other problems are likely the newer notation.
-	_, newer, err := notation.MinVersion(text)
+	min, newer, err := notation.MinVersion(text)
 	if err != nil {
 		bad := notation.InFile(path, err).(*notation.FileError)
 		bad.Kind = ErrInvalid
@@ -102,6 +102,7 @@ func Parse(path string, r io.Reader) (*Recipe, error) {
 	if newer != nil {
 		notation.WarnProblems(path, []*notation.Error{newer})
 	}
+	rec.MinVersion = min
 
 	var h buildHeader
 	notation.WarnStray(path, notation.Stray(text, buildKeys...))

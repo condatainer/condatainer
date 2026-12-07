@@ -158,11 +158,13 @@ func TestIndexNeedsASourceRoot(t *testing.T) {
 	}
 }
 
-// A helper's entry carries the minimum its file writes, and none when it writes none.
-func TestIndexCopiesAHelpersMinimum(t *testing.T) {
+// An entry carries the minimum its file writes, and none when it writes none.
+func TestIndexCopiesAFilesMinimum(t *testing.T) {
 	root := tree(t, map[string]string{
-		"helpers/new": "#!/bin/bash\n#MIN_VERSION: 0.0.1\necho\n",
-		"helpers/old": "#!/bin/bash\necho\n",
+		"recipes/tool/1.0": "#!/bin/bash\n#MIN_VERSION: 0.0.2\necho \"$CNT_BUILD_PREFIX\"\n",
+		"recipes/tool/0.9": "#!/bin/bash\necho \"$CNT_BUILD_PREFIX\"\n",
+		"helpers/new":      "#!/bin/bash\n#MIN_VERSION: 0.0.1\necho\n",
+		"helpers/old":      "#!/bin/bash\necho\n",
 	})
 	if res, _, err := Index("."); err != nil || res.Errors() != 0 {
 		t.Fatalf("err = %v, findings = %v", err, lines(res))
@@ -170,5 +172,9 @@ func TestIndexCopiesAHelpersMinimum(t *testing.T) {
 	text, err := os.ReadFile(root + "/index/helpers.json")
 	if err != nil || strings.Count(string(text), `"min_version"`) != 1 || !strings.Contains(string(text), `"min_version": "0.0.1"`) {
 		t.Errorf("helpers.json = %s, %v", text, err)
+	}
+	text, err = os.ReadFile(root + "/index/recipes.json")
+	if err != nil || strings.Count(string(text), `"min_version"`) != 1 || !strings.Contains(string(text), `"min_version": "0.0.2"`) {
+		t.Errorf("recipes.json = %s, %v", text, err)
 	}
 }

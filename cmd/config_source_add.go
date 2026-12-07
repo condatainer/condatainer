@@ -241,6 +241,9 @@ func warnSkipped(ctx context.Context, name string, src *catalog.Source) {
 		return
 	}
 	for _, skipped := range src.Skipped {
+		if skipped.Newer != nil {
+			continue
+		}
 		var bad *notation.FileError
 		if errors.As(skipped.Err, &bad) {
 			utils.PrintWarning("Source %s: %s is skipped until it is fixed:\n%s", name, skipped.Key, bad.Lines())

@@ -43,14 +43,14 @@ The **name** of an overlay is defined in one of two ways:
 #!/bin/bash
 #DESC: Pangenome graph read alignment and inference tool {version}
 #TARGET: rpvg/{version}
-#PH: version:1.0,0.9
+#PH: version values=1.0,0.9
 
 # ... build commands ...
 ```
 
 - **A plain recipe** builds one overlay. Its relative path under `recipes/` defines its **name**: `recipes/myproj/gtf/47` builds `myproj/gtf/47`.
 - **A template** builds one overlay for each combination of placeholder values.
-  - `#PH:` declares the placeholders and their allowed values (e.g., `version:1.0,0.9`).
+  - `#PH:` declares the placeholders and their allowed values (e.g., `version values=1.0,0.9`).
   - `#TARGET:` defines the target **name** pattern using `{placeholder}` substitutions (e.g., `rpvg/{version}`).
   - **Creating from a template:**
     - If you run `condatainer create rpvg-template`, CondaTainer prompts you to fill in each placeholder.

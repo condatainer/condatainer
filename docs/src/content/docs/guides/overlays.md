@@ -209,8 +209,20 @@ condatainer e salmon/2.7.0 \
 
 | Flag | Effect |
 |---|---|
-| `--bind HOST:CONTAINER` | Make a host directory available inside the container <br/> (add `:ro` for read-only access). |
-| `--env KEY=VALUE` | Set a custom environment variable inside the container. |
+| `--bind HOST[:CONTAINER[:ro\|rw]]` | Make a host path available inside the container. |
+| `--env KEY=VALUE` | Set an environment variable inside the container. |
+
+**`--bind`:**
+
+- Repeat `--bind` for more paths. With no `CONTAINER`, the path appears inside at the same path as on the host.
+- `ro` mounts it read-only and `rw` read-write. `--bind /ref::ro` is short for `--bind /ref:/ref:ro`.
+- CondaTainer follows a link in the host path to its real path. With no `CONTAINER`, the path appears inside at the real path, and a `CONTAINER` you write is kept as written.
+- To protect files, bind link's real path read-only. `readlink -f` shows it.
+
+**`--env`:**
+
+- A `$` in an `--env` value is read inside the container, where `$HOME` is the container's `HOME` and `$PATH` is its `PATH`.
+- Use `\$` for a literal `$`.
 
 ### GPUs
 
@@ -237,9 +249,33 @@ salmon quant -i "$SALMON_INDEX_DIR" -l A \
 condatainer run quant.sh sample1
 ```
 
-- A `#DEP:` line accepts the same syntax as the `-o`.
-- A tool or OS name can be shorter than its version, such as `samtools/1` for `samtools/1.24` or `r/4.6` for the newest `4.6.x`. CondaTainer picks the newest installed version that starts with a number. A data overlay such as `grch38/genome/gencode` is written in full.
+- A `#DEP:` line takes an overlay name as `-o` does, or the path of an overlay file such as `/project/env.img`.
+- A tool or OS name can be shorter than its version, such as `samtools/1` or `r/4.6`. CondaTainer picks the newest installed version it matches. A data overlay such as `grch38/genome/gencode` is written in full.
 - Without scheduler directives, `run` runs the script on the current machine.
+
+#### Limit the version
+
+`min=` and `max=` choose among the installed overlays of a tool by the version in their name, and both bounds are included. They never look inside an overlay, so they cannot check the version of the program it holds.
+
+```bash
+#DEP: samtools/1 min=1.10 max=1.25
+```
+
+- The line above takes samtools 1.10 through 1.25.x. `max=1.25` includes 1.25.3 and not 1.26.
+- `samtools/1` stands for every 1.x release, so keep `min=` and `max=` within 1.x. Without a version in the name, the range can cross major versions: `samtools min=1.10 max=2` takes 1.10 through 2.x.
+- Only a name whose version starts with a digit counts, such as `samtools/1.22`. `run` takes the newest of those in range.
+
+#### Pick the kind of overlay
+
+A name is tried as written first, then with the `default_distro` added. With an app `r/4.4.3` installed, `#DEP: r/4.4.3` mounts that app, and the OS overlay `ubuntu24/r/4.4.3` is never reached. `type=` names the kind that may answer:
+
+```bash
+#DEP: r/4.4.3 type=os
+```
+
+- `type=` is `os`, `app` or `data`. An overlay of another kind is passed over, and the next place is tried.
+- Another kind never stands in for the one named.
+- Without `type=`, a name resolves as above.
 
 ### Swap an overlay with a slot
 
@@ -262,35 +298,43 @@ condatainer run --slot index=grch38/salmon/2.7.0/gencode47-decoy-k31 quant.sh sa
 - The word after `#SLOT:` is the slot name.
 - `default=` is the overlay used when `--slot` does not name the slot. A slot with no `default=` must be filled.
 - `--slot NAME=OVERLAY` fills one slot. The overlay is written as in a `#DEP:` line. Write one `--slot` for each slot.
-- Slot overlays are mounted on top of the `#DEP:` overlays, in the order the `#SLOT:` lines are written.
+- A slot overlay is mounted where its `#SLOT:` line sits among the `#DEP:` lines, and a later line is on top of an earlier one. Write the `#SLOT:` after the `#DEP:` it must cover.
 
 #### Check what the overlay provides
 
 `env=` lists the variables the overlay must export, and `bin=` lists the commands it must put on `PATH`:
 
 ```bash
+#SLOT: index env=SALMON_INDEX_DIR
 #SLOT: trimmer bin=trim_galore
 ```
 
-`run` refuses an overlay that lacks one, before the script starts.
+A slot takes only an overlay that has them.
 
 #### Limit what a slot takes
 
-`choices=` lists the overlays the script supports, and only those can fill the slot. Each can have a short name before an `=`:
+`choices=` lists the overlays the script supports. The list is closed: only those can fill the slot, and any other value is refused with the list of choices. End the list with `*` to also accept overlays that are not listed.
 
 ```bash title="align.sh"
 #SLOT: gtf default=human choices=human=grch38/gtf/gencode/47,mouse=grcm39/gtf/gencode/M36
 ```
 
-```bash
-condatainer run --slot gtf=mouse align.sh
-```
+For an open list, write `*` last: `choices=human=grch38/gtf/gencode/47,mouse=grcm39/gtf/gencode/M36,*`.
 
-- `--slot gtf=mouse` and `default=mouse` stand for `grcm39/gtf/gencode/M36`, and the full name still works.
-- A short name uses letters, digits and underscores, and starts with a letter. Any other overlay in `choices=` and `default=` is written as `name/version`, without an `=`.
-- A tool or OS overlay can be written with a shorter version. `samtools/1` stands for the newest installed `samtools/1.x`.
-- A data overlay, such as `grch38/gtf/gencode/47`, is always written in full.
-- By default only the choices can fill the slot, and any other overlay is refused with the list of allowed ones. Write `strict=false` to make the list a suggestion.
+A choice can have a **short name** before an `=`, such as `human`. A short name uses letters, digits and underscores, and starts with a letter. `default=` takes a short name too, and slots in a [group](#bind-several-slots-with-one-value) change together by their short names.
+
+Fill the slot on the command line in any of these ways:
+
+| You write | The slot takes |
+|---|---|
+| `--slot gtf=mouse` | The choice with that short name, `grcm39/gtf/gencode/M36`. |
+| `--slot gtf=grcm39/gtf/gencode/M36` | The choice by its full name. |
+| `--slot r=r/4.5` | The newest choice that starts with it. With `choices=r/4.6.1,r/4.5.3`, that is `r/4.5.3`. |
+| `--slot gtf=my/custom` | Refused, unless the list is open. |
+
+A tool or OS overlay can be written with a shorter version, such as `r/4.5`. A data overlay is always written in full.
+
+`min=` and `max=` limit the release a slot takes, and `type=os`, `type=app` or `type=data` limits the kind of overlay, as on a `#DEP:`.
 
 #### Bind several slots with one value
 
@@ -307,11 +351,24 @@ condatainer run --slot species=mouse align.sh
 
 - A slot in a group needs `choices=` with a short name on every choice. Every slot of the group lists the same short names.
 - The defaults are given for all slots of the group or for none, each with the same short name.
-- A group name cannot be a slot name.
-- Write the group alone, never with one of its slots. `--slot species=mouse --slot gtf=mouse` is refused.
-- To use an overlay outside the choices, give that slot `strict=false` and write every slot of the group: `--slot gtf=my/custom --slot star_index=human`. Writing only some of them is refused.
+- Give the group a name that no slot uses.
+- Fill the group by its own name, as `--slot species=mouse`, and do not also write one of its slots.
+- To use an overlay outside the choices, end that slot's `choices=` with `*` and write every slot of the group: `--slot gtf=my/custom --slot star_index=human`. Write all of them, not only some.
 
 To give the script different CPUs, memory or time for each overlay, see [Resources by overlay](scheduler.mdx#resources-by-overlay).
+
+### A bad header
+
+`run` reads every header before it starts or submits anything, and reports all the problems of the script together:
+
+```text
+[CNT✗] Cannot parse bad.sh:
+bad.sh:3: #FOO: it is not read here; the headers read are #DESC, #DEP, #SLOT, #BIND, #NCPU, #MEM, #TIME, #GPU, #NAME, #OUTPUT, #ERROR, #PARTITION, #ACCOUNT, #WRITABLE, #FAKEROOT
+bad.sh:4: #MEM: no value is given
+bad.sh:5: #NCPU: "0" is not a positive whole number
+```
+
+- Each line is the file, the line number, the header and what is wrong.
 
 ## Manage
 

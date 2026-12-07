@@ -6,15 +6,19 @@ description: Pin the exact overlays a project's scripts use, restore them on ano
 import { FileTree } from '@astrojs/starlight/components';
 import ProjectDiagram from '../../../assets/project.svg';
 
-Reproducibility requires the same environment and reference datasets. The `condatainer project` enables this by tracking the specific overlays your scripts rely on.
+An analysis is reproducible when it runs again on the same input, the same code and the same environment. Git keeps the code, and public repositories such as GEO and Zenodo hold the raw input. CondaTainer keeps the environment: the overlays your scripts run in, reference data included.
 
-The records are stored in a `cnt-lock/` directory committed alongside the code in Git. The overlays can be published to a **container registry** (e.g., GitHub Packages at `ghcr.io`). On a new machine, users clone the Git repository and restore the overlays from the registry or rebuild them on demand.
+A **project** is a folder with a `cnt-lock/` directory. The directory records one exact build for each overlay the analysis uses, and is committed to Git with the scripts.
+
+- An overlay is one read-only file, so what a script mounts does not change while it is the same file.
+- There is no update step when reproducing an analysis. The version a script ran with stays written in it, and a newer release, another script or another machine does not change it.
+- On a new machine, you clone the repository and `restore` the overlays, which come from a **container registry** (such as GitHub Packages at `ghcr.io`) or are rebuilt.
 
 <ProjectDiagram />
 
 ## Try the Example
 
-The [project-example-salmon-airway](https://github.com/condatainer/project-example-salmon-airway) repository contains a complete RNA-seq workflow. It downloads reads from SRA, trims them with fastp, quantifies them with Salmon, and aggregates the counts into an R object. For downstream, two Quarto documents process the aggregated results.
+The [project-example-salmon-airway](https://github.com/condatainer/project-example-salmon-airway) repository contains a complete RNA-seq workflow. It downloads reads from SRA, trims them with fastp, quantifies them with Salmon, and aggregates the counts into an R object. Two Quarto documents then analyze the aggregated results in RStudio.
 
 First, clone the project and preview what a restore operation will do:
 
@@ -65,12 +69,31 @@ Because RStudio requires a writable layer, create a writable overlay next to `en
 
 ```bash
 condatainer overlay create --sparse -s 5g env.img
-condatainer helper run rstudio-server -w -r 4.4
+condatainer helper run rstudio-server -w . --slot r=r/4.4
 ```
+
+## Run Scripts and Helpers
+
+An analysis has two kinds of script, and the lock treats them differently.
+
+- A **run script** does the steps that come first, such as alignment and counting, as a job. It is started with `condatainer run`.
+- A [helper](helper.mdx) serves the steps that come after, such as reading the results in RStudio or VS Code, where you work interactively in a browser.
+
+Both name the overlays they need in their header: `#DEP:` for one that is always mounted, and `#SLOT:` for one you choose when you start it.
+
+| | Run script | Helper |
+|---|---|---|
+| Pinned by `project lock` | Yes: every `#DEP:` and `#SLOT:` overlay. | No. You pin what matters by hand. |
+| A pinned overlay is missing | The run is refused, and names `project restore`. | It is restored. |
+| A missing overlay with no pin | The run is refused. | It is built, unless the line is `optional=true`. |
+
+Only you know which overlays of a helper change a result. The R version of an RStudio session does, and the version of a viewer such as IGV hardly does. So `lock` never pins a helper's overlays on its own. See [Pin by Hand](#pin-by-hand).
+
+`exec` and `e` take the overlays you type, so there is no header for `lock` to read. Nothing is pinned or suggested from what they use, and nothing is built or restored: a typed overlay that is missing refuses the command. A typed overlay still resolves through the project's pins, and one without a pin is marked `(not pinned)`. If a workflow manager such as Snakemake or Nextflow calls `exec`, pin what it uses by hand: see [Pin by Hand](#pin-by-hand).
 
 ## Building a Project from Scratch
 
-This section deconstructs the example above to show exactly how the `cnt-lock/` directory and `env.sqf` file are created. You can follow the same steps for your own projects.
+This section deconstructs the example above to show exactly how the `cnt-lock/` directory and `env.sqf` file are created. You can follow the same steps for your own projects. The order is: install the overlays, `project init`, write and run the scripts until they work, freeze the environment, `project lock`, `project validate`, and commit.
 
 <FileTree>
 
@@ -94,7 +117,7 @@ This section deconstructs the example above to show exactly how the `cnt-lock/` 
 
 </FileTree>
 
-Each step is a bash script, which declares the overlays using `#DEP:` comments. These can be exact `name/version`, or paths to local overlays. A path is looked up beside the script first, then from the project folder:
+Each step is a bash script, which declares the overlays using `#DEP:` comments. These can be exact `name/version`, or paths to local overlays. A relative path is looked up beside the script first, then in the folder you run from:
 
 ```bash title="00_download.sh" tabs="scripts"
 #!/bin/bash
@@ -163,13 +186,26 @@ condatainer create --needed-by src/             # Install missing overlays
 
 Once the overlays are built, you can run the pipeline scripts just as we did in the example.
 
+### Start the Project
+
+Make the folder a project once the overlays are installed:
+
+```bash
+condatainer project init
+```
+
+- `init` creates `cnt-lock/` and records the base image of the current `default_distro` as the project's root. Name a folder to make that one a project: `project init analysis/`.
+- Inside another project, `init` still makes the new project, and says which project it is inside. The commands there use the new one.
+- Every command in the project's folders, such as `run`, `exec` and the `project` commands, uses the nearest project above where you stand, and says which. `--project DIR` names another, and `--no-project` leaves the lock out.
+- From here, `create --needed-by` in the project is disabled. Add overlays before `init`, or see [Updating a Locked Project](#updating-a-locked-project).
+
 ### Set Up the Interactive Environment
 
 The Quarto documents in `analysis/` require several R packages. Create a project-wide writable [environment overlay](environments.md) to install and test them:
 
 ```bash
 condatainer overlay create --sparse -s 10g env.img
-condatainer helper run rstudio-server -w -r 4.4
+condatainer helper run rstudio-server -w . --slot r=r/4.4
 ```
 
 - You can also use the [web dashboard](helper.mdx) to start a helper job.
@@ -177,10 +213,10 @@ condatainer helper run rstudio-server -w -r 4.4
 - Inside RStudio, run `analysis/package.R` once to install the necessary packages into `env.img`.
 
 :::tip[Install Binary R Packages]
-To speed up R package installation, add `--write-rprofile yes` when starting the helper:
+To speed up R package installation, add `--param write_rprofile=yes` when starting the helper:
 
 ```bash
-condatainer helper run rstudio-server -w -r 4.4 --write-rprofile yes
+condatainer helper run rstudio-server -w . --slot r=r/4.4 --param write_rprofile=yes
 ```
 
 This generates or updates `.Rprofile` in your project folder to configure R to download pre-compiled binaries from Posit Public Package Manager (P3M).
@@ -195,11 +231,11 @@ condatainer overlay freeze env.img
 ```
 
 - This command generates `env.sqf` and removes the original `env.img`. To keep the old `env.img`, see [Freeze](environments.md#freeze).
-- Because environments cannot be reconstructed from scratch, preserving `env.sqf` is essential for reproducibility.
+- A frozen environment has no recipe, so it cannot be rebuilt from a checkout. Keep `env.sqf`, and [publish it](#publish-to-a-registry) so another machine can get it.
 
 ### Lock the Project
 
-To ensure the same environment can be restored in the future, record the project's dependencies using `lock` and `pin`:
+To make the environment restorable later, pin what the scripts use:
 
 ```bash
 condatainer project lock
@@ -207,11 +243,47 @@ condatainer project pin env.sqf
 condatainer project validate
 ```
 
-- `lock` scans and records `#DEP:` overlays, creating `cnt-lock/` if missing. A `#DEP:` needs a full version, such as `salmon/2.7.0`. A shorter one, such as `salmon/2`, fails and lists the installed versions.
-- `lock` also records the `default=` and every `choices=` overlay of a `#SLOT:`, so `restore` fetches each overlay the script lists. An overlay the script does not list is not recorded. A run mounts only the overlay the slot is bound to. A `strict=false` slot can be bound to an overlay the script does not list. It mounts the installed overlay, and a note says it is not pinned.
-- Use `pin` to record overlays that are not declared via `#DEP:`, such as `env.sqf`.
+- `lock` needs a project, and never creates one: run `condatainer project init` first.
+- `lock` pins the `#DEP:` overlays of each run script, and every overlay a `#SLOT:` lists in `default=` and `choices=`, so `restore` fetches them all. A run mounts only the overlay a slot is bound to.
+- `pin` records what no script declares, such as the frozen `env.sqf`. See [Pin by Hand](#pin-by-hand).
+- `validate` checks that the lock is complete, matches your scripts, and that every pinned overlay is on this machine. Run it before you share the project.
+
+A **full name** is the exact name of an overlay, with its whole version and, for an OS overlay, its distro: `salmon/2.7.0` and `ubuntu24/r/4.4.3`.
+
+What `lock` does with each way of writing a `#DEP:`:
+
+| Written in the script | Result |
+|---|---|
+| `salmon/2.7.0`, a full name | Pinned. |
+| `ubuntu24/r/4.4.3`, with the distro | Pinned. |
+| `salmon/2`, a shorter version | Not pinned. |
+| `r/4.4.3`, without the distro | Not pinned. |
+| A file path inside the project | Pinned, relative to the project folder. |
+| A file outside the project | Cannot be pinned. Copy it into the project. |
+| A writable `.img` | Cannot be pinned. Freeze it first. |
+
+- For a name that is not pinned, `lock` lists the installed versions, and `status` and `validate` report it. A run still finds it and marks it `(not pinned)`. A slot bound to an overlay outside an open `choices=` is the same.
+- For a file path, `lock` looks beside the script first, then in the project folder.
+
+A script is **locked** when every line has its own pin under its full name. Reading the script then says which versions produced a result. So `lock` fills in no distro, picks no version for a shorter name, and never edits a script.
+
+- A script whose header is wrong is listed with its problems, and `lock` pins what it can read. See [A bad header](overlays.md#a-bad-header).
 - The `cnt-lock/` folder contains only text-based lockfiles and recipes that are safe to commit to Git.
-- `condatainer project validate` confirms that all dependencies are accounted for and match your scripts, and that no pin is left that no script declares.
+
+#### Pin by Hand
+
+A pin that no script declares is a **manual pin**. `lock` keeps it, and `unpin` removes it:
+
+```bash
+condatainer project pin env.sqf         # A frozen environment
+condatainer project pin igv/2.19.7      # An installed overlay a helper uses
+condatainer project unpin igv/2.19.7
+```
+
+- `pin` takes a full name of an installed overlay, or the path of a file in the project. Add an identity to choose between installed builds of one name.
+- `pin` and `unpin` read a file you type from the folder you stand in.
+- Helpers are where you pin by hand. `project status` and `project lock` list the overlays your helpers used here that are not pinned, as suggestions, and you decide.
+- The history behind the suggestions stays on this machine, out of Git.
 
 #### Choose Which Scripts Are Locked
 
@@ -224,15 +296,23 @@ condatainer project validate
 To keep a script in Git but out of the lock, list it with `project ignore`:
 
 ```bash
-condatainer project ignore old_scripts/  # A folder
-condatainer project ignore 'tmp/*.py'    # Quote a wildcard, or the shell expands it first
-condatainer project ignore --list        # Show the list
+# A folder
+condatainer project ignore old_scripts/
+# Quote a wildcard, or the shell expands it first
+condatainer project ignore 'tmp/*.py'
+# Show the list
+condatainer project ignore --list
+# Remove an entry
 condatainer project ignore --remove old_scripts/
 ```
 
 - A path is relative to the current folder. A leading `/` means the project root.
 - The list is the file `cnt-lock/ignore`. Commit it with the lock, so everyone scans the same scripts.
 - A path that `.gitignore` already ignores is not added.
+
+#### A Changed File
+
+When the lock records a file, the file at that path must be the recorded overlay, or an accepted copy of it. If it is not, `project lock` and `project status` warn and keep the pin. Run `project pin <file>` to record the file as it is now. For `env.sqf`, see [Keep the Environment Reproducible](#keep-the-environment-reproducible).
 
 #### Updating a Locked Project
 
@@ -244,6 +324,40 @@ When a project is locked, `condatainer create --needed-by` is disabled to preven
 condatainer create --needed-by src/ --no-project
 condatainer project lock
 ```
+
+### Keep the Environment Reproducible
+
+A writable `env.img` has no identity, so an analysis that used it is not reproducible until it is frozen into `env.sqf` and pinned. While a helper uses a writable `env.img`, `project status` and `project lock` say that the environment is not pinned until it is frozen.
+
+**While you develop**, install packages into a writable `env.img` and freeze it now and then. Nothing is pinned yet, and `project status` only suggests `env.sqf`. Pin it once the environment is settled:
+
+```bash
+# Install packages into a writable env.img
+condatainer overlay create --sparse -s 10g env.img
+# Pack it into a read-only env.sqf
+condatainer overlay freeze env.img
+# Once the environment is settled
+condatainer project pin env.sqf
+```
+
+**To change a pinned environment**, add a writable layer on top of `env.sqf`. The pinned `env.sqf` under it stays as it is. Freezing merges the layer into `env.sqf`, which is then a different file from its pin, so pin it again:
+
+```bash
+# A writable layer on top of env.sqf, with a new Conda package
+condatainer overlay create --sparse -s 5g env.img -- numpy
+# Merge the layer into env.sqf
+condatainer overlay freeze env.img
+# Pin the changed env.sqf
+condatainer project pin env.sqf
+```
+
+For packages that are not from Conda, such as R packages, create the layer without `--` and install inside it, as in [Add packages after freezing](environments.md#add-packages-after-freezing).
+
+A pinned `env.sqf` is held to its pin, whether or not an `env.img` is on it. The `env.img` can change, and the `env.sqf` under it stays frozen.
+
+- A changed or missing `env.sqf` stops a run before anything starts. A helper restores a missing one instead. `e` only warns about what it loads by itself.
+- A changed `env.sqf` is never overwritten on its own. `project pin` keeps the new one, and `project unpin` goes back to developing. `project restore --replace` brings back the pinned one if pushed.
+- In a shared project folder, `env.sqf` and the lock are shared. When one person freezes the environment and pins it again, the others' helpers use the new one.
 
 ### Publish to a Registry
 
@@ -294,9 +408,12 @@ condatainer project registry set ghcr.io/my-lab/salmon-airway/cnt --audience res
 All pins go into the single repository you set, and each build is filed by name and architecture in its tag, such as `samtools--1.22__amd64`. It is a single package, so on GHCR its visibility is set once.
 
 ```bash
-condatainer project registry push --dry-run  # Show the plan, upload nothing
-condatainer project registry push --all      # Also push pins served by a recipe source
-condatainer project registry unset           # Forget the destination
+# Show the plan, upload nothing
+condatainer project registry push --dry-run
+# Also push pins served by a recipe source
+condatainer project registry push --all
+# Forget the destination
+condatainer project registry unset
 ```
 
 - By default, a pin that a configured [recipe source](../advanced/custom_source.mdx) already serves at that exact build is skipped. Use `--all` to push all overlays.
@@ -309,13 +426,51 @@ condatainer project registry unset           # Forget the destination
 Each push adds builds, and the registry keeps the old ones. To remove what the current lock no longer pins:
 
 ```bash
-condatainer project registry gc                 # Remove what the lock no longer pins
-condatainer project registry gc --git-history   # Also keep what earlier commits pin
+# Remove what the lock no longer pins
+condatainer project registry gc
+# Also keep what earlier commits pin
+condatainer project registry gc --git-history
 ```
 
 - Everything the lock in your project folder pins stays. Everything else in the repository is removed.
 - An older commit can no longer download a removed overlay. `--git-history` keeps what earlier commits on the current branch pin. It needs a full clone.
 - The project must pass `condatainer project validate`, and the login needs permission to delete. See [Remove Overlays](../advanced/custom_source.mdx#remove-overlays).
+
+## What a Run Uses
+
+A command resolves its overlay names the same way everywhere: `run`, `exec`, `e`, slots, helpers and the dashboard. Inside a project, the lock answers first:
+
+1. The pin of the line itself.
+2. Otherwise another line's pin that the name admits, newest first.
+3. Otherwise what is installed.
+
+A pin that matched must be satisfied. When no accepted copy is on the machine, a run is refused and names `project restore`, and a helper restores it. Neither moves on to another build. Only the first of the three is reproducible, so the other two are marked.
+
+`run --dry-run` shows how each line resolves. A pinned overlay is written with its identity, and anything else carries a note:
+
+```text
+samtools/1.24 → samtools/1.24@4b53c17660b5
+samtools → samtools/1.24@4b53c17660b5  (not pinned)
+bcftools → bcftools/1.24  (not pinned)
+```
+
+- A command uses the nearest project at or above the folder you stand in, and says which. A helper stands where it is started, or in the folder given with `--cwd`.
+- `--project DIR` names another project, and `--no-project` leaves the lock out.
+- A submitted job reads the lock when it starts, so a lock changed while the job waits in the queue applies to it.
+
+What a locked script runs in changes only when you change it:
+
+| You | Effect |
+|---|---|
+| Edit a line | The new line needs its own pin. |
+| Pin a line again | The line takes another build. |
+| Run `project set-distro` | The base image changes. |
+| Run `project set-match` | Other builds are accepted, or no longer. |
+| Give `--slot` | The slot takes another overlay. |
+| Give `-o` | An overlay is added. |
+| Give `--no-project` | The lock is left out. |
+
+A newer release installed on the machine moves nothing, and `project lock` run again keeps the pins there are. A run builds nothing on its own: it is refused, and says what is missing.
 
 ## Where a Project's Overlays Live
 
@@ -330,8 +485,10 @@ However, when restoring a project, a dependency might share the same package nam
 To inspect which builds your project currently pins and where they are located on your system:
 
 ```bash
-condatainer project list               # Summary of pinned overlays and status
-condatainer store list --all --detail  # Detailed view of all builds in the store
+# Summary of pinned overlays and status
+condatainer project list
+# Detailed view of all builds in the store
+condatainer store list --all --detail
 ```
 
 ## Strictness and Matching

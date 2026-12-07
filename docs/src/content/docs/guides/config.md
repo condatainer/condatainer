@@ -47,7 +47,7 @@ condatainer config remove bind /data/extra                      # Remove a value
 
 - `append` and `prepend` add one value per command, and move a value that is already in the list.
 - `remove` takes one value at a time.
-- `--bind` on `exec`, `e` and `run` adds to the `bind` list for that command.
+- `--bind` on `exec`, `e` and `run` adds to the `bind` list for that command. A `bind` value has the same `HOST[:CONTAINER[:ro|rw]]` form as `--bind` (see [Run](overlays.md#run)).
 - Each list setting either **merges** its layers or **replaces**. `config help <key>` shows which, on the `Layers:` line, and so does the [Configuration Reference](../reference/config.md).
 - A merged list adds up the lists of all layers, in layer order: the values of `user` first, then `extra-root`, then `cnt-root`. A value that several layers list appears once, where the highest of those layers puts it.
 - A replaced list takes the highest layer that sets it, and the other layers' values are ignored.

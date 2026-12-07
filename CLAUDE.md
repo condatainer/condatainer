@@ -100,7 +100,8 @@ Three places, three jobs.
 
 **CLI help and user docs say what a user does and sees.**
 
-- Commands, flags, output, what is refused and how to proceed.
+- Commands, flags, output, and the correct form to write.
+- A refusal is stated only when a user could not guess it from the form, with how to proceed. Never list the internal checks.
 - Never a design argument or how it works inside. State the rule and its consequence.
 - Cobra `Long` replaces `Short` in `--help`, so `Long` must stand alone. No `Example` on group commands.
 - Terminal text fits a terminal of 80 columns, so every line is not greater than 80 columns.

@@ -136,6 +136,33 @@ In the demo below, code-server is already added. Click **Manage** to add another
   </TabItem>
 </Tabs>
 
+## Helpers in a Project
+
+In a [project](project.mdx), a helper starts with the project's pins. `project lock` never pins a helper's overlays on its own, because only you know which of them change a result. The R version of an RStudio session does. The version of a viewer such as IGV hardly does.
+
+Start the helper in the project folder, then ask the project what it used:
+
+```bash
+condatainer helper run rstudio-server -w . --slot r=r/4.4
+condatainer project status
+```
+
+```text
+Overlays used by helpers but not pinned:
+  ubuntu24/r/4.4.3
+  igv/2.19.7
+```
+
+Pin the one that matters, the R version, and leave the viewer:
+
+```bash
+condatainer project pin ubuntu24/r/4.4.3
+```
+
+- On another machine, `project restore` brings back the pinned R, and the helper starts with the same one.
+- A pinned overlay that is missing is restored, and one that is not pinned, such as `igv/2.19.7`, is built. The helper stops when either needs a scheduler job. Start it again after the job has finished.
+- Nothing fails over an overlay that is not pinned. The list is a suggestion, and it stays on this machine, out of Git.
+
 ## Run Scheduler Commands From a Helper
 
 A terminal inside a helper, such as the one in code-server, runs in a container, so scheduler commands like `sbatch` are not there. [`host-run`](host-run.md) runs them on the cluster instead:
@@ -169,6 +196,13 @@ condatainer helper stop                # Interactively stop a running helper
 - `add` takes one or more names, and `-l` chooses the directory by [layer](layers.md) (`user`, `cnt-root` or `extra-root`). It prints where it put them.
 - `upgrade` prints what it will replace and asks first. `-y` skips the question. It keeps a helper you edited, and tells you to use `add --force` to replace it.
 - `remove` lists what it will delete and asks first. It deletes only helpers that `add` installed.
+
+**Choosing Overlays and Options:**
+- `-h` after the helper name lists the run flags, then the helper's own slots and parameters.
+- A **slot** is a choice of overlay, such as the R version. `--slot r=r/4.4` binds the slot `r`. A value that is not one of the slot's choices takes the newest choice that fits, so `--slot r=r/4` picks the newest 4.x.
+- A **parameter** is a setting the helper takes, such as a password. `--param name=value` sets it, once for each parameter.
+- `-e` names the writable environment overlay, or `-e -` for none. `-o` adds a read-only overlay and can be repeated.
+- `-w` sets the working directory. A project there is used: see [Helpers in a Project](#helpers-in-a-project).
 
 **Execution Behavior:**
 - When you start a helper from the CLI, the command submits the job and returns immediately. Once the application is fully ready, it prints the browser link to your terminal, along with any necessary authentication details (like an auto-generated password).

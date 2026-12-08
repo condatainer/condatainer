@@ -19,18 +19,29 @@ import (
 )
 
 // A released name stays: it is still read, or it is declared renamed or retired.
-//   - testdata/baseline/ lists the released names. It is written at the first stable release, with UPDATE_BASELINE=1.
-//   - Once a list is there, a new name is added to it the same way.
+//   - testdata/baseline/ lists the released names. It is written with UPDATE_BASELINE=1 at the announce or 1.0.0, whichever comes first.
+//   - Only 1.0.0 fails without it, since no code knows of an announce.
+//   - Once a list is there, a new name is added to it the same way. A new header or option needs a recorded release first.
 func TestReleasedNamesStay(t *testing.T) {
-	for kind, names := range map[string]func() (live, gone []string){
-		"config": configNames,
-		"build":  func() ([]string, []string) { return notation.Names(recipe.HeaderStruct()) },
-		"run":    func() ([]string, []string) { return notation.Names(runscript.HeaderStruct()) },
-		"helper": func() ([]string, []string) { return notation.Names(helperscript.HeaderStruct()) },
+	header := func(v any) func() (live, gone, dated []string) {
+		return func() ([]string, []string, []string) {
+			live, gone := notation.Names(v)
+			return live, gone, notation.Dated(v)
+		}
+	}
+	for kind, names := range map[string]func() (live, gone, dated []string){
+		// A config key needs no release, since nothing works out a minimum from it.
+		"config": func() ([]string, []string, []string) {
+			live, gone := configNames()
+			return live, gone, live
+		},
+		"build":  header(recipe.HeaderStruct()),
+		"run":    header(runscript.HeaderStruct()),
+		"helper": header(helperscript.HeaderStruct()),
 	} {
 		t.Run(kind, func(t *testing.T) {
 			path := filepath.Join("testdata", "baseline", kind+".txt")
-			live, gone := names()
+			live, gone, dated := names()
 			data, err := os.ReadFile(path)
 			if err != nil && !errors.Is(err, fs.ErrNotExist) {
 				t.Fatal(err)
@@ -40,6 +51,14 @@ func TestReleasedNamesStay(t *testing.T) {
 				listed = strings.Split(text, "\n")
 			}
 			if os.Getenv("UPDATE_BASELINE") != "" {
+				if listed != nil {
+					for _, problem := range checkDated(listed, live, dated) {
+						t.Error(problem)
+					}
+					if t.Failed() {
+						return
+					}
+				}
 				// A listed name is never dropped, so a retired one stays on record.
 				listed = append(listed, live...)
 				slices.Sort(listed)
@@ -57,7 +76,7 @@ func TestReleasedNamesStay(t *testing.T) {
 				}
 				t.Skip("no released names yet")
 			}
-			for _, problem := range checkBaseline(listed, live, gone) {
+			for _, problem := range append(checkBaseline(listed, live, gone), checkDated(listed, live, dated)...) {
 				t.Error(problem)
 			}
 		})
@@ -78,6 +97,20 @@ func checkBaseline(listed, live, gone []string) []string {
 		if !slices.Contains(listed, name) {
 			out = append(out, name+" is not listed: add it with UPDATE_BASELINE=1")
 		}
+	}
+	return out
+}
+
+// checkDated reports each name that is new since the list and records no release.
+// An option of a new header with a release came with it.
+func checkDated(listed, live, dated []string) []string {
+	var out []string
+	for _, name := range live {
+		header, _, _ := strings.Cut(name, " ")
+		if slices.Contains(listed, name) || slices.Contains(dated, name) || !slices.Contains(listed, header) && slices.Contains(dated, header) {
+			continue
+		}
+		out = append(out, name+" is new and records no release: add its AddedIn to the table of its struct")
 	}
 	return out
 }
@@ -104,6 +137,20 @@ func TestCheckBaseline(t *testing.T) {
 		"#DEP minimum= is not listed: add it with UPDATE_BASELINE=1",
 	}
 	if got := checkBaseline(listed, live, gone); !slices.Equal(got, want) {
+		t.Errorf("problems = %q", got)
+	}
+}
+
+func TestCheckDated(t *testing.T) {
+	listed := []string{"#DEP", "#DEP min="}
+	live := []string{"#DEP", "#DEP min=", "#DEP max=", "#DEP arch=", "#NEW", "#NEW x=", "#RAW", "#RAW y="}
+	dated := []string{"#DEP max=", "#NEW"}
+	want := []string{
+		"#DEP arch= is new and records no release: add its AddedIn to the table of its struct",
+		"#RAW is new and records no release: add its AddedIn to the table of its struct",
+		"#RAW y= is new and records no release: add its AddedIn to the table of its struct",
+	}
+	if got := checkDated(listed, live, dated); !slices.Equal(got, want) {
 		t.Errorf("problems = %q", got)
 	}
 }

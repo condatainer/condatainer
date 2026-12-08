@@ -73,8 +73,9 @@ Reads the `#KEY: value options ## comment` header lines of recipes, run scripts 
   - A retired name is a problem that matches `ErrRetired`. A reader that skips a retired header takes it out with `SplitRetired`.
   - A retired option or value is not taken out. Skipping it would drop a line the reader does read.
 - A released header or option never just disappears. It is read, or it is declared renamed or retired.
-  - The released names are listed from the first stable release on, since a name may change outright before it.
+  - The released names are listed from the announce or 1.0.0 on, whichever comes first, since a name may change outright before it.
   - A new name joins the list with the change that adds it, so a later removal is caught.
+  - A new header or option joins it only once its release is recorded. The minimum of a file is worked out from that, and nothing else would notice a missing one.
   - The values of a closed set are not listed.
 - A file nobody can edit, such as a recipe inside an image, leaves out what is accepted instead.
 

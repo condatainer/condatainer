@@ -24,3 +24,18 @@ func TestNamesListsWhatIsReadAndWhatIsAccountedFor(t *testing.T) {
 		t.Errorf("live = %q, gone = %q", live, gone)
 	}
 }
+
+// A name is dated by its own addition or by the rename that brought it.
+func TestDatedListsTheNamesWithARelease(t *testing.T) {
+	got := Dated(addedFile{})
+	for _, name := range []string{"#DEP min=", "#DEP slot.*=", "#DEP version=", "#MOUNT", "#ROUTE"} {
+		if !slices.Contains(got, name) {
+			t.Errorf("%s is not dated: %q", name, got)
+		}
+	}
+	for _, name := range []string{"#DEP", "#DEP max=", "#KIND"} {
+		if slices.Contains(got, name) {
+			t.Errorf("%s is dated: %q", name, got)
+		}
+	}
+}

@@ -236,6 +236,8 @@ type Unresolved struct {
 	Unrestorable bool
 	// Changed is the root-relative file that is there and is not what its pin records.
 	Changed string
+	// Pinnable is set when `project pin` takes the changed file.
+	Pinnable bool
 	// Type is the request's type=.
 	Type artifact.Type
 }
@@ -420,6 +422,7 @@ func Resolve(ctx context.Context, root string, l *lock.Lock, requests []lock.Req
 		if !ok && request.Kind == lock.KindPath && utils.FileExists(at) {
 			refused(Unresolved{Request: request.Key, Pin: matchedKey,
 				Changed: strings.TrimPrefix(matchedKey, lock.PathPrefix), Unrestorable: unrestorable,
+				Pinnable: lock.PinnableFile(at),
 				Reason: fmt.Sprintf("the file differs from the pinned %s at %s",
 					entry.Manifest.Name, short(entry.Identity.Digest())) +
 					UnusableNote(entry.Manifest.Name, at, opts.SearchDirs)})

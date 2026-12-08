@@ -144,7 +144,7 @@ func TestDecodeHeaderReadsAnOldKeyAsTheNewOne(t *testing.T) {
 		t.Fatalf("f = %+v, err = %v", f, err)
 	}
 	got := warningTexts(warns)
-	if len(got) != 2 || got[0] != "#DESC: #DESC is deprecated since 1.3.0; use #DESCRIPTION" || got[1] != "#TEST: #TEST is deprecated since 1.3.0: use a script" {
+	if len(got) != 2 || got[0] != "#DESC: is deprecated since 1.3.0; use #DESCRIPTION" || got[1] != "#TEST: is deprecated since 1.3.0: use a script" {
 		t.Errorf("warnings = %v", got)
 	}
 	// One line is all the key takes, whichever name wrote it.
@@ -180,7 +180,7 @@ func TestDecodeHeaderRefusesARetiredKeyAndSplitRetiredTakesItOut(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 	retired, rest := SplitRetired(err)
-	if len(retired) != 1 || retired[0].Key != "#STRICT" || retired[0].Err.Error() != "#STRICT was retired in 2.0.0: delete it" {
+	if len(retired) != 1 || retired[0].Key != "#STRICT" || retired[0].Err.Error() != "was retired in 2.0.0: delete it" {
 		t.Errorf("retired = %v", retired)
 	}
 	// A retired option is not a header to skip, so its line stays refused.

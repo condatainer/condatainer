@@ -43,22 +43,32 @@ func (c Change) spellings() (old, replacement string) {
 	return c.Name + "=", c.New + "="
 }
 
+// subject is how a message about the entry starts, before its verb.
+// A header's own message follows its name, so it starts with none.
+func (c Change) subject() string {
+	if c.Value == "" && strings.HasPrefix(c.Name, "#") {
+		return ""
+	}
+	old, _ := c.spellings()
+	return old + " "
+}
+
 // warning is what a line that writes a deprecated spelling is told.
 func (c Change) warning() string {
-	old, replacement := c.spellings()
+	_, replacement := c.spellings()
 	if c.New != "" {
-		return fmt.Sprintf("%s is deprecated since %s; use %s", old, c.DeprecatedIn, replacement)
+		return fmt.Sprintf("%sis deprecated since %s; use %s", c.subject(), c.DeprecatedIn, replacement)
 	}
-	return fmt.Sprintf("%s is deprecated since %s: %s", old, c.DeprecatedIn, c.Message)
+	return fmt.Sprintf("%sis deprecated since %s: %s", c.subject(), c.DeprecatedIn, c.Message)
 }
 
 // refusal is the problem of a line that writes a retired spelling.
 func (c Change) refusal() error {
-	old, replacement := c.spellings()
+	_, replacement := c.spellings()
 	if c.New != "" {
-		return utils.Refuse(ErrRetired, "%s was renamed to %s in %s and retired in %s", old, replacement, c.DeprecatedIn, c.RetiredIn)
+		return utils.Refuse(ErrRetired, "%swas renamed to %s in %s and retired in %s", c.subject(), replacement, c.DeprecatedIn, c.RetiredIn)
 	}
-	return utils.Refuse(ErrRetired, "%s was retired in %s: %s", old, c.RetiredIn, c.Message)
+	return utils.Refuse(ErrRetired, "%swas retired in %s: %s", c.subject(), c.RetiredIn, c.Message)
 }
 
 var (

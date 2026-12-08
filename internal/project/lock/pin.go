@@ -295,6 +295,12 @@ func looksLikePath(target string) bool {
 	return strings.ContainsRune(target, filepath.Separator) || utils.IsOverlay(target) || utils.IsSif(target)
 }
 
+// PinnableFile reports whether Pin takes the file at path as it is.
+func PinnableFile(path string) bool {
+	_, err := candidateFromPath(path)
+	return err == nil
+}
+
 // candidateFromPath verifies the .sqf a path request names. A writable .img has
 // no identity to pin, so it cannot be one.
 func candidateFromPath(target string) (store.Candidate, error) {

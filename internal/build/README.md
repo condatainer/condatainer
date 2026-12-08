@@ -67,6 +67,9 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
 
 - The tool fetches an `#INPUT:` file, not the recipe, because it can only hash what it downloaded. The digests enter the identity.
 - The file is bound read-only, so a recipe cannot alter a file whose digest is recorded.
+- A file keeps its original name, since tools such as `apt` tell a format by it.
+- Each input has its own folder, so two files of one name do not clash.
+- The file name is not recorded and enters no key.
 - The fetch sits after the prebuilt check and before the installed check, so nothing is downloaded to answer a question equivalence could answer.
 - It stays below the lock step. On a compute node the lock moves the workspace root, and the source directory is resolved from it.
 - The prompts of asked sources are asked before the build is submitted, and the answers go to the job, so a submitted build needs no terminal.

@@ -98,6 +98,9 @@ type BuildObject struct {
 	inputPrompts []string
 	inputAnswers []string
 
+	// inputFiles is the file name each fetched #INPUT: was saved under, by input name.
+	inputFiles map[string]string
+
 	// tests are the recipe's #TEST: commands, placeholders filled, run in order after the script.
 	tests []string
 

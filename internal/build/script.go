@@ -334,7 +334,7 @@ fi
 	// source copies it into $CNT_BUILD_TMPDIR first.
 	if len(b.spec.Source.Inputs) > 0 {
 		bindDirs = append(bindDirs, b.inputDir()+":"+InputPath+":ro")
-		envSettings = append(envSettings, inputEnvFor(b.spec.Source.Inputs)...)
+		envSettings = append(envSettings, inputEnvFor(b.spec.Source.Inputs, b.inputFiles)...)
 	}
 
 	opts := execpkg.Options{

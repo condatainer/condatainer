@@ -40,6 +40,7 @@ Reads the `#KEY: value options ## comment` header lines of recipes, run scripts 
 - A list keeps the order written and is never sorted.
   - `sort=up` or `sort=down` declares the order a value list keeps. Reading never checks it, since order changes nothing that is built or resolved, and lint does.
 - A continued line puts a blank where it breaks, unless one is there or the break follows a comma or `=`. Joining with nothing would glue two words that were only wrapped.
+- Nothing wraps after `##`, since the backslash is part of the note. `source lint` warns when a comment line below is then not read.
   - So a word cannot be split across lines.
 - Scanning never fails. A broken line continuation is reported by the reader that reads that header.
 - An error names the key and the line, and the message can be had without them, for a caller that reports the position its own way.

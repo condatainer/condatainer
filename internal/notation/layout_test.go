@@ -46,3 +46,21 @@ func TestLayouts(t *testing.T) {
 		t.Errorf("second = %+v", h)
 	}
 }
+
+// A backslash after a note joins nothing. It is reported only where a comment line below would be lost.
+func TestNoteWraps(t *testing.T) {
+	for text, line := range map[string]int{
+		"#DEP: a ## why \\\n#   max=2\n":               1,
+		"#DEP: a \\\r\n#   ## why \\\r\n#   max=2\r\n": 2,
+		"#DEP: a ## why \\\n#DEP: b\n":                 0,
+		"#DEP: a ## why \\\n\n# note\n":                0,
+		"#DEP: a ## why \\\necho\n":                    0,
+		"## why \\\n#   max=2\n":                       0,
+		"#DEP: a \\\n#   max=2\n":                      0,
+	} {
+		got := NoteWraps([]byte(text))
+		if (line == 0 && len(got) != 0) || (line != 0 && (len(got) != 1 || got[0].Line != line || got[0].Key != "#DEP")) {
+			t.Errorf("NoteWraps(%q) = %+v, want line %d", text, got, line)
+		}
+	}
+}

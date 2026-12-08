@@ -29,8 +29,8 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
 - A build's `#DEP:` is a `name/version`, never a path. A running script's may be either.
   - A running script mounts what it names and records nothing.
   - A build's declaration becomes an edge in an artifact that must mean the same thing on another machine, and a path is neither resolvable there nor a key anything can regenerate.
-- `validateDeps` holds both rules. A catalog recipe's build and `FromExternalSource` call it, never `run` or `create --needed-by`.
-- They stay in the build, not the recipe reader. The type a recipe reads as depends on its source path, and a recipe embedded in an artifact is read without one.
+- `recipe.CheckDeps` holds both rules. A catalog recipe's build, `FromExternalSource` and `source lint` call it, never `run` or `create --needed-by`.
+- Reading a recipe does not apply them. The type a recipe reads as depends on its source path, and a recipe embedded in an artifact is read without one.
 - A `.sif` is a root-only, literal-path reference. It never stacks and carries no build identity.
 
 ## `#TARGET:` names the artifact

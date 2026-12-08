@@ -15,6 +15,7 @@ import (
 
 const indexTemplate = `#!/bin/bash
 #DESC: STAR <b>
+#TYPE: data
 #TARGET: star/{{v}}
 #PH: v values=2.7.11b,2.7.9a sort=down default=2.7.9a
 #DEP: samtools/1.22

@@ -17,6 +17,7 @@ type file struct {
 	display string // as a finding names it
 	name    string // the path a recipe's name comes from, under recipes/ when the file is
 	kind    Kind
+	counted bool // name is counted from a folder, not only the file's own base name
 }
 
 // collect lists the files the paths name, once each, in path order. allowed are the kinds the caller takes, for the refusal that names them.
@@ -144,7 +145,7 @@ func walk(dir, base string, kind Kind, recursive bool) ([]file, error) {
 			}
 			name = catalog.RecipesDir + "/" + filepath.ToSlash(rel)
 		}
-		out = append(out, file{path: p, display: display(p), name: name, kind: kind})
+		out = append(out, file{path: p, display: display(p), name: name, kind: kind, counted: true})
 		return nil
 	})
 	return out, err
@@ -164,7 +165,7 @@ func fileKind(typed, abs string, kind Kind, allowed []Kind) (file, error) {
 			if err != nil {
 				return file{}, err
 			}
-			f.name = catalog.RecipesDir + "/" + filepath.ToSlash(rel)
+			f.name, f.counted = catalog.RecipesDir+"/"+filepath.ToSlash(rel), true
 		}
 	}
 	return f, nil

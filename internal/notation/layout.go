@@ -44,6 +44,24 @@ func Layouts(lines []string) []Layout {
 	return out
 }
 
+// NoteWraps returns each header whose `##` note ends in a backslash with a comment line below, which no header takes in.
+// The Line of each is the 1-based line that ends in the backslash.
+func NoteWraps(text []byte) []Annotation {
+	lines := strings.Split(string(text), "\n")
+	to := HeaderEnd(lines)
+	var out []Annotation
+	for _, h := range Layouts(lines) {
+		next := h.Last + 1
+		if noteStart(h.Rest) < 0 || !strings.HasSuffix(h.Rest, `\`) || next >= to || !strings.HasPrefix(trimLine(lines[next]), "#") {
+			continue
+		}
+		if _, _, header := cutKey(trimLine(lines[next])); !header {
+			out = append(out, Annotation{Key: h.Key, Line: h.Last + 1})
+		}
+	}
+	return out
+}
+
 // Pieces cuts the text after a header's colon into its words, the blanks around them, and the note.
 //   - pad has one more entry than words: pad[0] comes before the first word, and pad[i+1] after words[i].
 //   - A word keeps its quotes as written. Joined back with pad and the note, the pieces are the text again.

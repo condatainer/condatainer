@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -195,5 +196,34 @@ func TestLintKindIgnoresTheFoldersAboveThePath(t *testing.T) {
 	}
 	if res, err := Lint([]string{filepath.Join(root, "recipes", "src", "recipes", "tool")}, "", LevelRetired); err != nil || res.Checked != 1 {
 		t.Errorf("an absolute path with recipes in it = %+v, %v", res, err)
+	}
+}
+
+// A #DEP: outside a data recipe is reported where the file gives its type, and a note that ends in a backslash over a comment is warned about.
+func TestLintReportsADepAndALostWrap(t *testing.T) {
+	const dep = "#!/bin/bash\n#DEP: zlib/1.3\necho \"$CNT_BUILD_PREFIX\"\n"
+	tree(t, map[string]string{
+		"recipes/tool/1.0":     dep,
+		"recipes/a/b/1.0":      dep,
+		"recipes/os/base.def":  "#DEP: zlib/1.3\nBootstrap: docker\n",
+		"recipes/wrap/1.0":     "#!/bin/bash\n#DESC: x ## why \\\n#   more\necho \"$CNT_BUILD_PREFIX\"\n",
+		"loose/by-its-name.sh": dep,
+	})
+	res, err := Lint([]string{"."}, "", LevelRetired)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"recipes/os/base.def:1: error: #DEP: os/base is type os and may not declare #DEP: (zlib/1.3); only data has build dependencies",
+		"recipes/tool/1.0:2: error: #DEP: tool/1.0 is type app and may not declare #DEP: (zlib/1.3); only data has build dependencies",
+		`recipes/wrap/1.0:2: warning: #DESC: a \ after ## does not wrap, so line 3 is read as a comment`,
+	}
+	if got := lines(res); !slices.Equal(got, want) {
+		t.Errorf("findings = %q, want %q", got, want)
+	}
+
+	res, err = Lint([]string{"loose/by-its-name.sh"}, KindBuild, LevelRetired)
+	if err != nil || len(res.Findings) != 0 {
+		t.Errorf("a file named on its own: %v, %v; its type is the build's to decide", lines(res), err)
 	}
 }

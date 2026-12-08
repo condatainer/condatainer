@@ -22,7 +22,7 @@ The kind of a file is inferred from the path you give:
 
 It checks the notation of each script, and also reports:
 - A list that is not in the order its sort= says.
-- A build recipe that never reads $CNT_BUILD_PREFIX.
+- A build recipe with no $CNT_BUILD_PREFIX, or a #DEP: it may not have.
 - Two recipes that build the same module.
 - A #MIN_VERSION: that is missing or too low.
 - A deprecated or retired name.

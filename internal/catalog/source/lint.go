@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"slices"
+	"strings"
 
 	"github.com/condatainer/condatainer/internal/build/recipe"
 	"github.com/condatainer/condatainer/internal/helper/helperscript"
@@ -90,6 +91,7 @@ func (s *scanned) lint(level Level) ([]Finding, target) {
 		failed = err
 		if rec != nil {
 			found = append(found, recipeSorts(s.display, rec)...)
+			found = append(found, s.depFindings(rec)...)
 			if err == nil {
 				s.recipe = rec
 			}
@@ -106,6 +108,7 @@ func (s *scanned) lint(level Level) ([]Finding, target) {
 		found = append(found, slotSorts(s.display, h.Slots)...)
 	}
 	found = append(found, s.minimumFindings()...)
+	found = append(found, lostWraps(s.display, s.text)...)
 	old := s.nameFindings(level)
 	read := append(problems(s.display, failed), noted(s.display, notes)...)
 	found = append(append(found, old...), unrepeated(read, old)...)
@@ -114,6 +117,37 @@ func (s *scanned) lint(level Level) ([]Finding, target) {
 		mod.line = lineOf(s.text, mod.key)
 	}
 	return found, mod
+}
+
+// depFindings is what the build of a recipe would refuse of its #DEP: lines.
+//   - A file named on its own, with no #TARGET:, no #TYPE: and no .def, has no path to take its type from, so the build decides.
+func (s *scanned) depFindings(rec *recipe.Recipe) []Finding {
+	if !s.counted && rec.TargetTemplate == "" && rec.DeclaredType == "" && !strings.HasSuffix(s.name, ".def") {
+		return nil
+	}
+	err := recipe.CheckDeps(moduleOf(rec).name, rec.Type, rec.Deps)
+	if err == nil {
+		return nil
+	}
+	errs := []error{err}
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		errs = joined.Unwrap()
+	}
+	out := make([]Finding, len(errs))
+	for i, e := range errs {
+		out[i] = Finding{File: s.display, Line: lineOf(s.text, "#DEP"), Key: "#DEP", Severity: SeverityError, Message: e.Error()}
+	}
+	return out
+}
+
+// lostWraps warns of each header whose note ends in a backslash with a comment line below it.
+func lostWraps(file string, text []byte) []Finding {
+	var out []Finding
+	for _, a := range notation.NoteWraps(text) {
+		out = append(out, Finding{File: file, Line: a.Line, Key: a.Key, Severity: SeverityWarning,
+			Message: fmt.Sprintf(`a \ after ## does not wrap, so line %d is read as a comment`, a.Line+1)})
+	}
+	return out
 }
 
 // moduleOf is the module a recipe builds: its #TARGET:, or the name its path gives.

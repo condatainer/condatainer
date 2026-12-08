@@ -20,7 +20,7 @@ var ErrInvalidSlot = errors.New("invalid slot declaration")
 
 // Decl is one #SLOT: declaration.
 type Decl struct {
-	// Name is the slot name, lower case letters, digits and underscores.
+	// Name is the slot name: letters, digits and underscores, starting with a letter.
 	Name string
 	// Default is the overlay used when nothing is bound. Empty when the slot has none.
 	Default string
@@ -120,7 +120,7 @@ func (c *Choices) UnmarshalText(b []byte) error {
 }
 
 // UnmarshalList reads a choices= list already split into its entries.
-//   - A short name is lower case letters, digits and underscores, and is written once.
+//   - A short name is letters, digits and underscores, starting with a letter, and is written once.
 //   - An overlay is named in full, by the character rule, or is an overlay file.
 func (c *Choices) UnmarshalList(entries []string) error {
 	var list notation.List

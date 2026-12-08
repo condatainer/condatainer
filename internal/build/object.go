@@ -1031,7 +1031,7 @@ func FromExternalSource(ctx context.Context, targetPrefix, source string, isAppt
 
 	// The same rules a catalog recipe answers to: only data may depend on
 	// anything, and an edge is a name/version rather than an overlay path.
-	if err := validateDeps(nameVersion, externalTyp, deps); err != nil {
+	if err := recipe.CheckDeps(nameVersion, externalTyp, deps); err != nil {
 		return nil, err
 	}
 	// Checked after the type, so an app declaring #DEP: hears the more
@@ -1203,7 +1203,7 @@ func resolveBuildSource(ctx context.Context, base *BuildObject, tmpDir string) (
 		return false, false, fmt.Errorf("failed to read recipe for %s: %w", base.spec.Image.Name, err)
 	}
 	// The #DEP: rules need the artifact's type. It comes from the recipe's name and file format, which only a recipe read from its source path carries.
-	if err := validateDeps(rec.Name, rec.Type, rec.Deps); err != nil {
+	if err := recipe.CheckDeps(rec.Name, rec.Type, rec.Deps); err != nil {
 		return false, false, err
 	}
 	if err := rec.BuildableOn(planArch(ctx)); err != nil {

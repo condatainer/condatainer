@@ -11,7 +11,11 @@ Checks the files of a source, writes its index and lays out its headers, for its
   - The folders above what was typed are never looked at. The current folder does not change the answer, and a source below a folder named `recipes` is not taken for a recipe.
   - Any other path takes `--kind`, and is refused without it. A guess would read a script with the wrong reader and report problems that are not there.
 - A problem is a finding, so one run reports every file. A file that cannot be read stops the check.
-- The readers decide what is a problem. Lint adds only what a reader cannot see: a list against its `sort=`, two recipes that build one module, and a `#MIN_VERSION:` against what the file writes.
+- The readers decide what is a problem. Lint adds only what a reader does not say:
+  - A list against its `sort=`, two recipes that build one module, and a `#MIN_VERSION:` against what the file writes.
+  - A `#DEP:` the build would refuse, since the type comes from the path.
+    - A file named on its own, with no `#TARGET:`, `#TYPE:` or `.def`, is left to the build. Guessing its type would report problems that are not there.
+  - A backslash after a `##` note with a comment line below. It is a warning, since the file reads as written.
 - What a reader warns of, such as a header after the block, is a finding of severity warning. It never changes the exit status.
 - A source's own policy is not here. A rule is lint's only when it is good for every source.
 

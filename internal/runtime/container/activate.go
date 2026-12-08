@@ -41,11 +41,11 @@ func ActivationScript(overlays []string, envMounted bool, mode ActivationMode) s
 				continue
 			}
 			seen[contribution.Prefix] = true
-			writeActivateBlock(&b, contribution.Prefix)
+			b.WriteString(ActivateBlock(contribution.Prefix))
 		}
 	case ActivationEnv:
 		if envMounted {
-			writeActivateBlock(&b, EnvPrefix)
+			b.WriteString(ActivateBlock(EnvPrefix))
 		}
 	}
 	return b.String()
@@ -61,12 +61,15 @@ func MMHelperScript(envMounted bool) string {
 	return conda.MMFunction(conda.ShellBash) + "export -f mm\n"
 }
 
-func writeActivateBlock(b *strings.Builder, prefix string) {
+// ActivateBlock returns bash sourcing the activate.d scripts of one prefix, each with CONDA_PREFIX set to it.
+func ActivateBlock(prefix string) string {
+	var b strings.Builder
 	q := utils.ShellQuote(prefix)
-	fmt.Fprintf(b, "if [ -d %s/etc/conda/activate.d ]; then\n", q)
-	fmt.Fprintf(b, "  for __cnt_f in %s/etc/conda/activate.d/*.sh; do\n", q)
+	fmt.Fprintf(&b, "if [ -d %s/etc/conda/activate.d ]; then\n", q)
+	fmt.Fprintf(&b, "  for __cnt_f in %s/etc/conda/activate.d/*.sh; do\n", q)
 	b.WriteString("    [ -e \"$__cnt_f\" ] || continue\n")
-	fmt.Fprintf(b, "    CONDA_PREFIX=%s . \"$__cnt_f\"\n", q)
+	fmt.Fprintf(&b, "    CONDA_PREFIX=%s . \"$__cnt_f\"\n", q)
 	b.WriteString("  done\n")
 	b.WriteString("fi\n")
+	return b.String()
 }

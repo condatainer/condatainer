@@ -45,6 +45,26 @@ func TestTestScriptRunsTheTestsInOrder(t *testing.T) {
 	}
 }
 
+// An app's tests see what its activate.d scripts export, with CONDA_PREFIX as a load sets it. A data build sources none.
+func TestTestScriptSourcesActivateScripts(t *testing.T) {
+	prefix := t.TempDir()
+	dir := filepath.Join(prefix, "etc", "conda", "activate.d")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "jdk.sh"), []byte("export CNT_TEST_JVM=\"$CONDA_PREFIX/lib/jvm\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for kind, test := range map[artifact.Type]string{
+		artifact.TypeApp:  `test "$CNT_TEST_JVM" = "` + prefix + `/lib/jvm"`,
+		artifact.TypeData: `test -z "${CNT_TEST_JVM:-}"`,
+	} {
+		if out, err := exec.Command("bash", "-c", testScript([]string{test}, kind, prefix, nil)).CombinedOutput(); err != nil {
+			t.Errorf("%s: %v\n%s", kind, err, out)
+		}
+	}
+}
+
 // What an app's recipe appended lands in its activate.d, and a build that appended nothing adds no folder.
 func TestActivateScript(t *testing.T) {
 	if activateScript(artifact.TypeData, "/cnt/x", "x") != "" {

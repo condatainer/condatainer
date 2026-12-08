@@ -96,7 +96,8 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
 ## Tests
 
 - Each `#TEST:` command runs after the build script, in the same container, and the first non-zero exit fails the build with no overlay.
-- A test sees the overlay as it will be loaded: an app's `bin/` first on `PATH`, and the recipe's `#ENV:` variables with `{prefix}` filled. A test checks what a user gets, not what the script left in its shell.
+- A test sees the overlay as it will be loaded: an app's `bin/` first on `PATH`, the recipe's `#ENV:` variables with `{prefix}` filled, and its `activate.d` scripts sourced. A test checks what a user gets, not what the script left in its shell.
+  - A tool can depend on a script, such as `openjdk` for `JAVA_HOME`. The block is the one a launch runs.
 - Each test runs in its own `bash`, so one test cannot change what the next sees.
 - A failed test exits the container script with its own status, so it is reported as a failed test and not as a failed build script.
 - A pulled prebuilt is not tested again, since its builder ran the tests.

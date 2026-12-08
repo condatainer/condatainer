@@ -269,7 +269,8 @@ var ErrTestFailed = errors.New("a #TEST: command failed")
 const testFailedExit = 86
 
 // testScript runs each #TEST: command after the build script, stopping at the first that exits non-zero.
-//   - A test sees the overlay as it will be loaded: an app's bin/ first on PATH, and the recipe's #ENV: variables with {prefix} filled.
+//   - A test sees the overlay as it will be loaded: an app's bin/ first on PATH, the recipe's #ENV: variables with {prefix} filled,
+//     and then what an app's activate.d scripts export.
 //   - Each runs in its own bash, so a test cannot change what the next one sees.
 func testScript(tests []string, kind artifact.Type, prefix string, env []meta.EnvVar) string {
 	if len(tests) == 0 {
@@ -284,6 +285,9 @@ func testScript(tests []string, kind artifact.Type, prefix string, env []meta.En
 		if utils.IsVariableName(e.Key) {
 			fmt.Fprintf(&b, "export %s=%s\n", e.Key, utils.ShellQuote(strings.ReplaceAll(e.Value, "{prefix}", prefix)))
 		}
+	}
+	if kind == artifact.TypeApp {
+		b.WriteString(container.ActivateBlock(prefix))
 	}
 	for _, test := range tests {
 		quoted := utils.ShellQuote(test)

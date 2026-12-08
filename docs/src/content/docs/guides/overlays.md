@@ -252,6 +252,7 @@ condatainer run quant.sh sample1
 - A `#DEP:` line takes an overlay name as `-o` does, or the path of an overlay file such as `/project/env.img`.
 - A tool or OS name can be shorter than its version, such as `samtools/1` or `r/4.6`. CondaTainer picks the newest installed version it matches. A data overlay such as `grch38/genome/gencode` is written in full.
 - Without scheduler directives, `run` runs the script on the current machine.
+- The [Header Reference](../reference/headers.md#run-script) lists every header of a run script, its options and examples.
 
 #### Limit the version
 
@@ -302,11 +303,12 @@ condatainer run --slot index=grch38/salmon/2.7.0/gencode47-decoy-k31 quant.sh sa
 
 #### Check what the overlay provides
 
-`env=` lists the variables the overlay must export, and `bin=` lists the commands it must put on `PATH`:
+`env=` lists the variables the overlay must export, and `bin=` lists the commands it must have. A command is a name, found in the overlay's `bin/`, or an absolute path:
 
 ```bash
 #SLOT: index env=SALMON_INDEX_DIR
 #SLOT: trimmer bin=trim_galore
+#SLOT: base bin=/usr/bin/R type=os
 ```
 
 A slot takes only an overlay that has them.

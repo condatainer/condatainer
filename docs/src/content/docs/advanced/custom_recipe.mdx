@@ -141,15 +141,18 @@ condatainer exec -o ./r-tools.sqf bash
 - A `.def` always builds an OS overlay.
 - Its name is its path under `recipes/`, without `.def`: `recipes/ubuntu24/xfce4.def` builds `ubuntu24/xfce4`. A template names itself with `#TARGET:` and `#PH:`, as in [Recipe Path and `#TARGET:`](custom_source.mdx#recipe-path-and-target).
 - `Bootstrap:` and `From:` choose the image to start from. The exact upstream image used is recorded in the overlay.
-- A `.def` takes `#DESC:`, `#URL:`, `#TARGET:` and `#PH:`.
+- A `.def` takes the [headers](#headers) except `#TYPE:`, `#DEP:`, `#INPUT:` and `#TEST:`.
 
 ## Headers
 
-Headers are directive lines written as `#KEY: value` at the top of the recipe. A value may be followed by `option=value` pairs, and wraps in single or double quotes when it holds spaces. The value ends at the first `##`, and the text after `##` is a comment. A single `#` belongs to the value.
+Headers are directive lines written as `#KEY: value` at the top of the recipe. A value may be followed by `option=value` pairs, and an option's value is quoted when it holds spaces, as in `desc='Genome sequence'`. The value ends at the first `##`, and the text after `##` is a comment. A single `#` belongs to the value. To continue a long header on the next line, see [Wrapping a long line](../reference/headers.md#wrapping-a-long-line).
+
+The [Header Reference](../reference/headers.md#build-recipe) lists every header of a build recipe, its options and examples.
 
 | Header | Meaning |
 |---|---|
 | `#DESC:` | One-line summary description, displayed in `condatainer avail`. |
+| [`#MIN_VERSION:`](#min_version) | The oldest CondaTainer release that reads the recipe. |
 | `#URL:` | Homepage, recorded in the overlay metadata. |
 | `#TARGET:` | Overlay name. Recipe organized inside a [recipe source](custom_source.mdx) derives its name from the path unless `#TARGET:` specified. |
 | `#TYPE:` | Explicitly sets overlay type to `app` or `data`. |
@@ -280,6 +283,17 @@ Prefix the name with the tool name when the data is specific to that tool.
 - A test reads the install location from `$CNT_BUILD_PREFIX`.
 - A prebuilt overlay that is downloaded is not tested again.
 
+### `#MIN_VERSION:`
+
+Write `#MIN_VERSION:` first when a recipe needs a newer CondaTainer than some of your users may have, with a release number such as `1.2.0`:
+
+```bash
+#MIN_VERSION: 1.2.0
+```
+
+- An older CondaTainer lists the recipe in `condatainer avail` with `needs CNT 1.2.0`. `create` takes an older version that works, or says which release it needs.
+- [`condatainer source lint`](custom_source.mdx#check-a-source) reports a line that is missing or too low, and `--fix` writes it.
+
 ## Inside the Build
 
 Build scripts run under `bash -euo pipefail`, ensuring that any unexpected command failure halts execution immediately. The build environment provides the following variables:
@@ -300,6 +314,16 @@ Files downloaded via `curl` or `wget` inside the script are not recorded. Declar
 - **Store files uncompressed in overlays:** SquashFS is compressed. Only keep files compressed when a tool specifically requires it.
 - **Omit resource headers for simple downloads:** Recipes that only download and unpack files do not need `#NCPU:`, `#MEM:` or `#TIME:`.
 - **Use dedicated names for data variants:** Name variations explicitly (e.g., `gtf/gencode-basic` and `gtf/gencode-comprehensive`) rather than generic placeholder values.
+
+## Check the Recipe
+
+`condatainer source lint` reads a recipe without building it, and reports each problem with its file and line:
+
+```bash
+condatainer source lint --kind build rpvg.sh
+```
+
+`--kind build` is needed for a file outside a `recipes/` folder.
 
 ## Share the Recipe
 

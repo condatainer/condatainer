@@ -3,10 +3,9 @@ package source
 import (
 	"bytes"
 	"compress/gzip"
-	"crypto/sha256"
-	"encoding/hex"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -14,10 +13,13 @@ import (
 )
 
 const indexTemplate = `#!/bin/bash
+#MIN_VERSION: 0.0.1
 #DESC: STAR <b>
+#URL: https://example.test/star
 #TYPE: data
-#TARGET: star/{{v}}
+#TARGET: star/{{v}}-k{{k}}
 #PH: v values=2.7.11b,2.7.9a sort=down default=2.7.9a
+#PH: k arch=amd64 values=31
 #DEP: samtools/1.22
 #INPUT: bin arch=amd64 url=https://example.test/a
 #ENV: STAR_HOME value={prefix}
@@ -28,8 +30,9 @@ func indexTree(t *testing.T) string {
 	return tree(t, map[string]string{
 		"recipes/tool/1.0":      goodRecipe,
 		"recipes/star-template": indexTemplate,
+		"recipes/base/1.0.def":  "#DESC: A base image\nBootstrap: docker\nFrom: ubuntu:24.04\n",
 		"helpers/jupyter":       goodHelper,
-		"helpers/nodesc":        "#!/bin/bash\necho hi\n",
+		"helpers/nodesc":        "#!/bin/bash\n#MIN_VERSION: 0.0.1\necho hi\n",
 	})
 }
 
@@ -51,53 +54,34 @@ func readGz(t *testing.T, path string) []byte {
 	return data
 }
 
-// A clean source gets both indexes, each as .gz and as plain text that holds the same document, with the entries the client reads.
+// A clean source gets both indexes, each as .gz and as plain text that holds the same document, as testdata/index/ has them.
 func TestIndexWritesBothIndexes(t *testing.T) {
+	expected, err := filepath.Abs("testdata/index")
+	if err != nil {
+		t.Fatal(err)
+	}
 	root := indexTree(t)
 	res, out, err := Index(".")
 	if err != nil || res.Errors() != 0 {
 		t.Fatalf("err = %v, findings = %v", err, lines(res))
 	}
-	if out.Recipes != 2 || out.Helpers != 2 || len(out.Changed) != 4 {
+	if out.Recipes != 3 || out.Helpers != 2 || len(out.Changed) != 4 {
 		t.Errorf("indexed = %+v", out)
 	}
-	for _, name := range []string{"recipes", "helpers"} {
-		plain, err := os.ReadFile(root + "/index/" + name + ".json")
+	for _, name := range []string{"recipes.json", "helpers.json"} {
+		got, err := os.ReadFile(filepath.Join(root, "index", name))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !bytes.Equal(plain, readGz(t, root+"/index/"+name+".json.gz")) {
+		want, err := os.ReadFile(filepath.Join(expected, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got, want) {
+			t.Errorf("%s:\n%s\nwant:\n%s", name, got, want)
+		}
+		if !bytes.Equal(got, readGz(t, filepath.Join(root, "index", name+".gz"))) {
 			t.Errorf("%s: the .gz holds another document", name)
-		}
-	}
-	recipes, _ := os.ReadFile(root + "/index/recipes.json")
-	for _, want := range []string{
-		`"schema_version": 1,`,
-		`"star-template": {`,
-		`"description": "STAR <b>"`,
-		`"target_template": "star/{{v}}"`,
-		`"deps": ["samtools/1.22"]`,
-		`"arch": ["amd64"]`,
-		`"env": ["STAR_HOME"]`,
-		`"v": [{"default": "2.7.9a", "values": ["2.7.11b", "2.7.9a"]}]`,
-	} {
-		if !strings.Contains(string(recipes), want) {
-			t.Errorf("recipes.json lacks %s:\n%s", want, recipes)
-		}
-	}
-	if strings.Contains(string(recipes), "is_template") {
-		t.Error("is_template is written; it is derived on read")
-	}
-
-	helpers, _ := os.ReadFile(root + "/index/helpers.json")
-	sum := sha256.Sum256([]byte(goodHelper))
-	for _, want := range []string{
-		`"description": "A helper"`,
-		`"path": "helpers/jupyter"`,
-		`"sha256": "` + hex.EncodeToString(sum[:]) + `"`,
-	} {
-		if !strings.Contains(string(helpers), want) {
-			t.Errorf("helpers.json lacks %s:\n%s", want, helpers)
 		}
 	}
 }
@@ -115,7 +99,7 @@ func TestIndexReadsBack(t *testing.T) {
 	if err := catalog.DecodeIndex(readGz(t, root+"/index/recipes.json.gz"), "recipes", &entries); err != nil {
 		t.Fatal(err)
 	}
-	if entries["tool/1.0"].Path != "recipes/tool/1.0" || entries["star-template"].TargetTemp != "star/{{v}}" {
+	if entries["tool/1.0"].Path != "recipes/tool/1.0" || entries["star-template"].TargetTemp != "star/{{v}}-k{{k}}" {
 		t.Errorf("entries = %+v", entries)
 	}
 }
@@ -156,26 +140,5 @@ func TestIndexNeedsASourceRoot(t *testing.T) {
 	tree(t, map[string]string{"notes/a": "x"})
 	if _, _, err := Index("."); err == nil || !strings.Contains(err.Error(), "not a source") {
 		t.Errorf("err = %v", err)
-	}
-}
-
-// An entry carries the minimum its file writes, and none when it writes none.
-func TestIndexCopiesAFilesMinimum(t *testing.T) {
-	root := tree(t, map[string]string{
-		"recipes/tool/1.0": "#!/bin/bash\n#MIN_VERSION: 0.0.2\necho \"$CNT_BUILD_PREFIX\"\n",
-		"recipes/tool/0.9": "#!/bin/bash\necho \"$CNT_BUILD_PREFIX\"\n",
-		"helpers/new":      "#!/bin/bash\n#MIN_VERSION: 0.0.1\necho\n",
-		"helpers/old":      "#!/bin/bash\necho\n",
-	})
-	if res, _, err := Index("."); err != nil || res.Errors() != 0 {
-		t.Fatalf("err = %v, findings = %v", err, lines(res))
-	}
-	text, err := os.ReadFile(root + "/index/helpers.json")
-	if err != nil || strings.Count(string(text), `"min_version"`) != 1 || !strings.Contains(string(text), `"min_version": "0.0.1"`) {
-		t.Errorf("helpers.json = %s, %v", text, err)
-	}
-	text, err = os.ReadFile(root + "/index/recipes.json")
-	if err != nil || strings.Count(string(text), `"min_version"`) != 1 || !strings.Contains(string(text), `"min_version": "0.0.2"`) {
-		t.Errorf("recipes.json = %s, %v", text, err)
 	}
 }

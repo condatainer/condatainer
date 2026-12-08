@@ -3,9 +3,11 @@ package source
 import (
 	"errors"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/condatainer/condatainer/internal/build/recipe"
 	"github.com/condatainer/condatainer/internal/helper/helperscript"
 )
 
@@ -285,5 +287,59 @@ func TestFormatKeepsWhatAHelperReads(t *testing.T) {
 	}
 	if a, b := before.Slots[0], after.Slots[0]; a.Name != b.Name || a.Env[0] != b.Env[0] || strings.Join(a.Choices, ",") != strings.Join(b.Choices, ",") {
 		t.Errorf("slot %+v became %+v", a, b)
+	}
+}
+
+// A formatted build recipe reads as the same recipe, but for the lines its headers sit on.
+func TestFormatKeepsWhatABuildReads(t *testing.T) {
+	in := `#!/bin/bash
+#TEST: test -s "$GENOME_FASTA"
+#GPU: a100:2
+#ENV: GENOME_FASTA desc='Genome of release {{release}}' value={prefix}/genome.fa
+#INPUT: genome url=https://example.test/{{release}}.fa.gz arch=noarch
+#INPUT: key prompt='Paste the link' arch=noarch
+#PH: release default=49 values=47-49 sort=up
+# the k-mer sizes
+#PH: kmer values=31,21,* \
+#   default=31   ## others are taken too
+#DEP: salmon/2 max=2.8 min=2.7
+#DEP: samtools/1.22
+#TIME: 2h
+#MEM: 24G
+#NCPU: 16
+#REDISTRIBUTE: no
+#LICENSE: MIT OR Apache-2.0
+#URL: https://example.test
+#TYPE: data
+#TARGET: myproj/index/gencode{{release}}-k{{kmer}}
+#DESC: Index, release {{release}}
+#MIN_VERSION: 0.0.1
+#ENV: INDEX_DIR value={prefix}
+echo "$CNT_BUILD_PREFIX"
+`
+	got, found := laidOut(t, KindBuild, in)
+	if got == in || len(found) != 0 {
+		t.Fatalf("not laid out, findings %v:\n%s", found, got)
+	}
+	read := func(text string) *recipe.Recipe {
+		rec, _, err := recipe.Check("recipes/index-template", []byte(text))
+		if err != nil {
+			t.Fatalf("%v\n%s", err, text)
+		}
+		rec.Text = nil
+		res := &rec.Resources
+		res.Ncpu.Line, res.Mem.Line, res.Time.Line, res.Gpu.Line = 0, 0, 0, 0
+		for i := range rec.Inputs {
+			rec.Inputs[i].Line = 0
+		}
+		for _, axis := range rec.Axes {
+			for i := range axis {
+				axis[i].Line = 0
+			}
+		}
+		return rec
+	}
+	if before, after := read(in), read(got); !reflect.DeepEqual(before, after) {
+		t.Errorf("recipe %+v\nbecame %+v\n%s", before, after, got)
 	}
 }

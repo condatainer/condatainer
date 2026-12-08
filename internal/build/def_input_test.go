@@ -4,17 +4,18 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
-// Every stage with a %post gets the files and the variables. The rest of the definition stays as written.
-func TestAddInputs(t *testing.T) {
+// Every stage with a %post gets the files and the export lines. The rest of the definition stays as written.
+func TestAddToDefinition(t *testing.T) {
 	def := "Bootstrap: docker\nFrom: a:1\n%post\n  make\n\nBootstrap: docker\nFrom: b:1\n%files from one\n  /x /x\n\n" +
 		"Bootstrap: docker\nFrom: c:1\n%post -c /bin/bash\n  apt-get -y install \"$CNT_BUILD_INPUT_deb\""
-	got := string(addInputs([]byte(def), []string{`"/host/a.deb" /cnt_input/deb/a.deb`}, []string{"CNT_BUILD_INPUT_deb=/cnt_input/deb/a.deb"}))
+	got := string(addToDefinition([]byte(def), []string{`"/host/a.deb" /cnt_input/deb/a.deb`}, []string{"CNT_BUILD_INPUT_deb=/cnt_input/deb/a.deb"}))
 
 	const export = "export CNT_BUILD_INPUT_deb=/cnt_input/deb/a.deb\n"
 	const files = "\n%files\n    \"/host/a.deb\" /cnt_input/deb/a.deb\n"
@@ -26,8 +27,63 @@ func TestAddInputs(t *testing.T) {
 	}
 }
 
+// An export line would break another interpreter, and a definition with no %post gets nothing.
+func TestAddToDefinitionLeavesWhatCannotTakeLines(t *testing.T) {
+	const head = "Bootstrap: docker\nFrom: a:1\n"
+	for _, def := range []string{head, head + "%runscript\n  true\n", head + "%post -c /usr/bin/python3\nprint(1)\n"} {
+		if got := string(addToDefinition([]byte(def), nil, []string{"NCPU=2"})); got != def {
+			t.Errorf("definition %q became %q", def, got)
+		}
+	}
+	// Its files are still copied in: it reads them by path.
+	got := string(addToDefinition([]byte(head+"%post -c /usr/bin/python3\nprint(1)\n"), []string{"a b"}, []string{"NCPU=2"}))
+	if !strings.Contains(got, "%files\n    a b\n") || strings.Contains(got, "export") {
+		t.Errorf("definition = %q", got)
+	}
+}
+
+// A definition's resources are read from a source and from a file, and reach its %post.
+func TestDefinitionReadsItsResources(t *testing.T) {
+	const def = "#TARGET: ubuntu24/tool\n#NCPU: 3\nBootstrap: docker\nFrom: ubuntu:24.04\n%post\n  make -j\"$NCPU\"\n"
+
+	check := func(t *testing.T, obj *BuildObject, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := obj.effectiveNcpus(); got != 3 {
+			t.Errorf("effectiveNcpus = %d, want 3", got)
+		}
+		if err := ensureWorkspaceRoot(obj); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { obj.Cleanup(false) }) //nolint:errcheck
+		path, err := obj.writeBuildDef([]byte(def))
+		if err != nil || path == "" {
+			t.Fatalf("writeBuildDef = %q, %v", path, err)
+		}
+		if got := readFile(t, path); !strings.Contains(got, "%post\nexport NNODE=1\n") || !strings.Contains(got, "export NCPU=3\n") {
+			t.Errorf("definition = %q", got)
+		}
+	}
+	t.Run("from a source", func(t *testing.T) {
+		setTestSource(t, writeRecipe(t, "ubuntu24/tool.def", def))
+		obj, err := NewBuildObject(context.Background(), "ubuntu24/tool", false, t.TempDir(), false)
+		check(t, obj, err)
+	})
+	t.Run("from a file", func(t *testing.T) {
+		source := filepath.Join(t.TempDir(), "tool.def")
+		if err := os.WriteFile(source, []byte(def), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		dir := t.TempDir()
+		obj, err := FromExternalSource(context.Background(), filepath.Join(dir, "tool"), source, true, dir, false)
+		check(t, obj, err)
+	})
+}
+
 // The inputs leave the sandbox, and a link where Apptainer's copy of the definition was is replaced, not written through.
-func TestRemoveInputs(t *testing.T) {
+func TestRemoveAdded(t *testing.T) {
 	sandbox := t.TempDir()
 	kept := filepath.Join(t.TempDir(), "outside")
 	input := filepath.Join(sandbox, "cnt_input", "deb")
@@ -49,7 +105,7 @@ func TestRemoveInputs(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := removeInputs(sandbox, []byte("Bootstrap: scratch\n")); err != nil {
+	if err := removeAdded(sandbox, []byte("Bootstrap: scratch\n")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Lstat(filepath.Join(sandbox, "cnt_input")); !os.IsNotExist(err) {

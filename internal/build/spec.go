@@ -194,23 +194,26 @@ type Target struct {
 // whichever workspace mode is in use — it is what $CNT_BUILD_TMPDIR points at.
 const ScratchPath = "/cnt_tmp"
 
-// buildEnv is the environment a script recipe runs with: the image from Spec,
-// the machine from Options. The resource variables are appended under their short
-// names and as CNT_ copies. NCPU is the CPUs of the whole build, since a build is one process.
-func buildEnv(spec Spec, opts Options) []string {
-	effRS := EffectiveResourceSpec(opts.ScriptSpecs)
+// buildResources is what a build's resource variables describe. A build is one process, so NCPU is the CPUs of the whole build.
+func buildResources(specs *scheduler.ScriptSpecs) *scheduler.ResourceSpec {
+	effRS := EffectiveResourceSpec(specs)
 	cpus := effRS.CpusPerTask
 	if effRS.TasksPerNode > 1 {
 		cpus *= effRS.TasksPerNode
 	}
-	buildRS := &scheduler.ResourceSpec{
+	return &scheduler.ResourceSpec{
 		Nodes:        1,
 		TasksPerNode: 1,
 		CpusPerTask:  cpus,
 		MemPerCpuMB:  effRS.MemPerCpuMB,
 		MemPerNodeMB: effRS.MemPerNodeMB,
 	}
+}
 
+// buildEnv is the environment a script recipe runs with: the image from Spec,
+// the machine from Options. The resource variables are appended under their short
+// names and as CNT_ copies.
+func buildEnv(spec Spec, opts Options) []string {
 	typ := spec.Image.Type
 	if typ == "" {
 		typ = artifact.TypeApp
@@ -222,7 +225,7 @@ func buildEnv(spec Spec, opts Options) []string {
 
 	// CNT_BUILD_NAME is the complete name and there is no CNT_BUILD_VERSION: not every image
 	// has one version axis. A recipe that varies by version uses a #PH: instead.
-	return append(scheduler.ResourceEnvVars(buildRS),
+	return append(scheduler.ResourceEnvVars(buildResources(opts.ScriptSpecs)),
 		"CNT_BUILD_NAME="+spec.Image.Name,
 		"CNT_BUILD_TYPE="+string(typ),
 		"CNT_BUILD_PREFIX="+prefix,

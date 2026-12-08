@@ -62,7 +62,7 @@ type BuildObject struct {
 	packages []string
 	// submitJob is whether the build may go to the scheduler. A job re-runs
 	// `create`, so a build has it only when the command can be reproduced: a
-	// catalog name, or the file and target of an external script (SetJobArgs).
+	// catalog name, or the file and target of an external build (SetJobArgs).
 	submitJob bool
 	// jobArgs are the create arguments that reproduce this build when it is not
 	// named by the catalog.
@@ -231,11 +231,12 @@ func (b *BuildObject) Update() bool              { return b.update }
 // name. See the storeOverflow field.
 func (b *BuildObject) SetStoreOverflow(v bool) { b.storeOverflow = v }
 
-// SetJobArgs makes an external shell script submittable: args are the create
-// arguments that rebuild it, such as --name n --file f, and replace the name a
-// catalog build is re-run by. A definition or any other kind of build stays local.
+// SetJobArgs makes an external script or definition file submittable: args are the
+// create arguments that rebuild it, such as --name n --file f, and replace the name
+// a catalog build is re-run by. A scheme:// source, an import and a Conda build stay local.
 func (b *BuildObject) SetJobArgs(args []string) {
-	if b.buildType != BuildTypeScript || len(args) == 0 {
+	defFile := b.buildType == BuildTypeDef && b.foreignRoot == nil && !strings.Contains(b.buildSource, "://")
+	if (b.buildType != BuildTypeScript && !defFile) || len(args) == 0 {
 		return
 	}
 	b.jobArgs, b.submitJob = args, scheduler.Enabled()
@@ -717,7 +718,7 @@ func (b *BuildObject) Cleanup(failed bool) error {
 	return nil
 }
 
-// parseScriptMetadata extracts dependencies, scheduler specs, and interactive prompts from shell scripts.
+// parseScriptMetadata reads a script's or definition's dependencies, resources and questions, and asks the questions.
 func (b *BuildObject) parseScriptMetadata(ctx context.Context) error {
 	if b.buildSource == "" {
 		return nil
@@ -731,15 +732,12 @@ func (b *BuildObject) parseScriptMetadata(ctx context.Context) error {
 	return b.resolveResourceSpec()
 }
 
-// askDefinitionInputs asks every question a definition declares. A scheme:// source has no file to read.
-func (b *BuildObject) askDefinitionInputs(ctx context.Context) error {
-	if b.buildSource == "" || strings.Contains(b.buildSource, "://") {
+// parseDefinitionMetadata is parseScriptMetadata for a definition. A scheme:// source has no file to read.
+func (b *BuildObject) parseDefinitionMetadata(ctx context.Context) error {
+	if strings.Contains(b.buildSource, "://") {
 		return nil
 	}
-	if err := b.parseRecipeHeaders(ctx); err != nil {
-		return err
-	}
-	return b.collectInputAnswers(ctx)
+	return b.parseScriptMetadata(ctx)
 }
 
 // descOf is the value of the first #DESC: of text's header block, or "".
@@ -1142,13 +1140,13 @@ func FromExternalSource(ctx context.Context, targetPrefix, source string, isAppt
 		return nil, err
 	}
 
-	// Parse script metadata if it's a shell script; a definition only asks its questions.
+	// A script and a definition read their headers alike.
 	if isShell {
 		if err := base.parseScriptMetadata(ctx); err != nil {
 			return nil, err
 		}
 	} else if isDef {
-		if err := base.askDefinitionInputs(ctx); err != nil {
+		if err := base.parseDefinitionMetadata(ctx); err != nil {
 			return nil, err
 		}
 	}
@@ -1189,7 +1187,7 @@ func createConcreteType(ctx context.Context, base *BuildObject, tmpDir string) (
 
 	if isContainer {
 		// Before asDefinitionBuild, which records whether the build asks questions.
-		if err := base.askDefinitionInputs(ctx); err != nil {
+		if err := base.parseDefinitionMetadata(ctx); err != nil {
 			return nil, err
 		}
 		base.asDefinitionBuild()

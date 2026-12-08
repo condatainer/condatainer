@@ -68,8 +68,9 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
 - The tool fetches an `#INPUT:` file, not the recipe, because it can only hash what it downloaded. The digests enter the identity.
 - A script build binds the file read-only, so a recipe cannot alter a file whose digest is recorded.
 - A definition build gets a copy through `%files`, added to a transient definition, and removes it before packing.
-- A host variable does not reach `%post`, so the variables naming the files are written into it.
-- Apptainer records the definition it was given, host paths and so likely the username among them. The record is replaced with the definition without the added lines.
+- A host variable does not reach `%post`, so the variables naming the files, and the resource variables, are written into it.
+- Only a `%post` run by a shell gets them. An `export` line would break any other interpreter.
+- Apptainer records the definition it was given, host paths and so likely the username among them. The record is replaced with the definition without the added lines, so one build's resources are not left in it either.
 - A file keeps its original name, since tools such as `apt` tell a format by it.
 - Each input has its own folder, so two files of one name do not clash.
 - The file name is not recorded and enters no key.
@@ -158,7 +159,8 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
 - A build ignores the container headers, which mean nothing to it, and writes its own logs.
 - A build job's partition and account come from `build.partition` and `build.account`, then `scheduler.partition` and `scheduler.account`, then the scheduler's own default. A recipe's own are ignored, so one recipe runs on any cluster. Restore jobs follow the same order.
 - A job starts in the directory `create` was run from, as a foreground build does. A recipe's own working directory wins. PBS would otherwise start it in `$HOME`.
-- A job re-runs `create` from the name, so only a build that command can reproduce is submitted: a catalog name or an external shell script. Conda from packages or a file, a definition and an import run locally.
+- A job re-runs `create` from the name, so only a build that command can reproduce is submitted: a catalog name, or an external script or definition file.
+- Conda from packages or a file, a `scheme://` definition and an import run locally.
 - Flags that change what is built or where it lands travel with the job. Submission flags do not.
 
 ## Plans that are read, not run

@@ -118,16 +118,19 @@ func (b *BuildObject) buildDef(ctx context.Context) error {
 		return fmt.Errorf("failed to prepare pinned def: %w", err)
 	}
 
-	// With inputs, Apptainer gets a copy that brings them in. record stays the definition without those lines.
-	var record []byte
-	if len(b.spec.Source.Inputs) > 0 {
-		if record, err = os.ReadFile(buildDefSource); err == nil {
-			buildDefSource, err = b.writeInputDef(record)
-		}
-		if err != nil {
-			b.Cleanup(true) //nolint:errcheck
-			return err
-		}
+	// A %post gets a copy of the definition with lines added. record stays the definition without them.
+	record, err := os.ReadFile(buildDefSource)
+	if err != nil {
+		b.Cleanup(true) //nolint:errcheck
+		return fmt.Errorf("failed to read definition %s: %w", buildDefSource, err)
+	}
+	added, err := b.writeBuildDef(record)
+	if err != nil {
+		b.Cleanup(true) //nolint:errcheck
+		return err
+	}
+	if added != "" {
+		buildDefSource = added
 	}
 
 	log.Info("Running apptainer build", "source", b.buildSource)
@@ -152,8 +155,8 @@ func (b *BuildObject) buildDef(ctx context.Context) error {
 		return fmt.Errorf("failed to build sandbox from %s: %w", b.buildSource, err)
 	}
 
-	if record != nil {
-		if err := removeInputs(b.ws.Sandbox, record); err != nil {
+	if added != "" {
+		if err := removeAdded(b.ws.Sandbox, record); err != nil {
 			b.Cleanup(true) //nolint:errcheck
 			return err
 		}

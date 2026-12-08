@@ -77,21 +77,29 @@ func Read(path string) (Header, error) {
 //   - Every line is read, and every problem is returned, joined. What did read is returned with the error, for a caller that reports and goes on.
 //   - A header a helper does not read, or one that was retired, is warned about and skipped, so a helper written for a newer client still starts. An option a header does not take is refused.
 func Parse(path string, text []byte) (Header, error) {
+	h, notes, err := Check(path, text)
+	notes.Print(path)
+	return h, err
+}
+
+// Check is Parse that returns what Parse warns of, and prints nothing.
+func Check(path string, text []byte) (Header, notation.Notes, error) {
+	var notes notation.Notes
 	minVersion, newer, err := notation.MinVersion(text)
 	var h header
 	if err != nil {
 		// Only the version is reported. The description is kept, so a list still shows it.
 		_, _ = notation.DecodeHeader(text, &h)
-		return Header{MinVersion: minVersion, Desc: h.Desc}, notation.InFile(path, err)
+		return Header{MinVersion: minVersion, Desc: h.Desc}, notes, notation.InFile(path, err)
 	}
-	notation.WarnStray(path, notation.Stray(text, keys()...))
-	warns, headerErr := notation.DecodeHeader(text, &h, append(slices.Clone(passed), unknown(path, text)...)...)
+	unread, ignored := unknown(text)
+	notes.Ignored = append(notation.StrayLines(notation.Stray(text, keys()...)), ignored...)
+	warns, headerErr := notation.DecodeHeader(text, &h, append(slices.Clone(passed), unread...)...)
 	retired, headerErr := notation.SplitRetired(headerErr)
-	warns = append(warns, retired...)
+	notes.Warnings = append(warns, retired...)
 	if newer != nil {
-		warns = append(warns, newer)
+		notes.Warnings = append(notes.Warnings, newer)
 	}
-	notation.WarnProblems(path, warns)
 	problems := []error{headerErr}
 	add := func(err error) {
 		if err != nil {
@@ -131,13 +139,11 @@ func Parse(path string, text []byte) (Header, error) {
 	out.Packages, err = readPackages(h.Packages)
 	add(err)
 
-	return out, notation.InFile(path, problems...)
+	return out, notes, notation.InFile(path, problems...)
 }
 
-// unknown warns about each header a helper does not read, and returns their keys.
-func unknown(path string, text []byte) []string {
-	var out []string
-	var ignored []utils.IgnoredLine
+// unknown is each header a helper does not read: its key, and the ignored line that says so.
+func unknown(text []byte) (out []string, ignored []utils.IgnoredLine) {
 	for _, a := range notation.Scan(text) {
 		if slices.Contains(keys(), a.Key) || slices.Contains(passed, a.Key) || slices.Contains(oldNames(), a.Key) {
 			continue
@@ -145,8 +151,7 @@ func unknown(path string, text []byte) []string {
 		out = append(out, a.Key)
 		ignored = append(ignored, utils.IgnoredLine{Line: a.Line, Text: a.Key + ": " + notation.NotAHeader(header{}.FileKind())})
 	}
-	utils.WarnIgnoredLines(path, ignored)
-	return out
+	return out, ignored
 }
 
 // DepValues lists each #DEP: as its declaration: a name with its range, or a file as written.

@@ -76,7 +76,8 @@ func read(path string) (Header, problems, error) {
 	if err != nil {
 		return Header{}, nil, fmt.Errorf("failed to read script: %w", err)
 	}
-	h, p := parse(path, text)
+	h, notes, p := parse(text)
+	notes.Print(path)
 	return h, p, nil
 }
 
@@ -85,25 +86,33 @@ func read(path string) (Header, problems, error) {
 //   - #DEP: lines mount in the order written, and a name may repeat: each release mounts at its own prefix.
 //   - A resource line's condition names a slot or a group the script declares.
 func Parse(path string, text []byte) (Header, error) {
-	h, p := parse(path, text)
-	return h, p.all(path)
+	h, notes, err := Check(path, text)
+	notes.Print(path)
+	return h, err
 }
 
-func parse(path string, text []byte) (Header, problems) {
+// Check is Parse that returns what Parse warns of, and prints nothing.
+func Check(path string, text []byte) (Header, notation.Notes, error) {
+	h, notes, p := parse(text)
+	return h, notes, p.all(path)
+}
+
+func parse(text []byte) (Header, notation.Notes, problems) {
 	var p problems
+	var notes notation.Notes
 	// A script for a newer client reports that alone. It stops what the script mounts too.
 	_, newer, err := notation.MinVersion(text)
 	if err != nil {
 		p.add(err, true)
-		return Header{}, p
+		return Header{}, notes, p
 	}
 	if newer != nil {
-		notation.WarnProblems(path, []*notation.Error{newer})
+		notes.Warnings = append(notes.Warnings, newer)
 	}
-	notation.WarnStray(path, notation.Stray(text, keys()...))
+	notes.Ignored = notation.StrayLines(notation.Stray(text, keys()...))
 	var h header
 	warns, headerErr := notation.DecodeHeader(text, &h, passed...)
-	notation.WarnProblems(path, warns)
+	notes.Warnings = append(notes.Warnings, warns...)
 	p.decoded(headerErr)
 
 	out := Header{Desc: h.Desc, Writable: bool(h.Writable), Fakeroot: bool(h.Fakeroot),
@@ -126,7 +135,7 @@ func parse(path string, text []byte) (Header, problems) {
 	out.Slots = slots
 	p.add(err, true)
 	p.add(h.RunResources.Check(declared(h.Slots)), false)
-	return out, p
+	return out, notes, p
 }
 
 // problem is one problem of a run header, and whether it is a problem of what the script mounts.

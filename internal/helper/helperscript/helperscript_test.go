@@ -183,7 +183,7 @@ func TestUnknownLeavesAnOldHeaderToTheDecoder(t *testing.T) {
 	prev := oldNames
 	oldNames = func() []string { return []string{"#OLD"} }
 	t.Cleanup(func() { oldNames = prev })
-	if got := unknown("svc", []byte("#OLD: a\n#NOPE: b\n")); !slices.Equal(got, []string{"#NOPE"}) {
+	if got, _ := unknown([]byte("#OLD: a\n#NOPE: b\n")); !slices.Equal(got, []string{"#NOPE"}) {
 		t.Errorf("unknown = %q", got)
 	}
 }

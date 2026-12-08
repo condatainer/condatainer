@@ -36,6 +36,7 @@ var _ = Declare[addedFile](Changes{
 	{Name: "#ROUTE", Record: addedIn("1.5.0")},
 	{Name: "#MOUNT", Record: addedIn("1.6.0")},
 	{Name: "#KIND", Value: "model", Record: addedIn("1.7.0")},
+	{Name: "#PATH", New: "#ROUTE", Record: lifecycle.Record{DeprecatedIn: "1.8.0"}},
 })
 
 func TestNewestAddition(t *testing.T) {
@@ -50,7 +51,7 @@ func TestNewestAddition(t *testing.T) {
 		"#DEP: a/1 slot.g=x":            "1.4.0",
 		"#KIND: app":                    "",
 		"#KIND: Model":                  "1.7.0",
-		"#DEP: a/1 min=1\n#ROUTE: path": "1.5.0",
+		"#DEP: a/1 min=1\n#ROUTE: path": "1.8.0",
 		"#MOUNT: a min=1":               "1.6.0",
 		"#DEP: a/1\necho\n#ROUTE: path": "", // below the header block
 	} {
@@ -61,12 +62,14 @@ func TestNewestAddition(t *testing.T) {
 }
 
 // Where an older client skips an unknown header, a new one counts for nothing and an old one's new option still does.
+// The new name of a rename counts, since an older client read the old one.
 func TestNewestAdditionPassesOverASkippableHeader(t *testing.T) {
 	for text, want := range map[string]string{
-		"#ROUTE: path":                  "",
-		"#MOUNT: a min=1":               "",
-		"#KIND: model":                  "1.7.0", // the header is old, so it is read and the value refused
-		"#DEP: a/1 min=1\n#ROUTE: path": "1.1.0",
+		"#ROUTE: path":               "1.8.0",
+		"#PATH: path":                "",
+		"#MOUNT: a min=1":            "",
+		"#KIND: model":               "1.7.0", // the header is old, so it is read and the value refused
+		"#DEP: a/1 min=1\n#MOUNT: a": "1.1.0",
 	} {
 		if got := NewestAddition([]byte(text+"\n"), &addedFile{}, true); got != want {
 			t.Errorf("%q = %q, want %q", text, got, want)

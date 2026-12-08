@@ -202,7 +202,7 @@ func (p *plan) declaration(a Annotation, s reflect.Value) (warns []*Error, err e
 			if c.New != "" {
 				name = c.New
 			}
-			warns = append(warns, warning(a, written, "%s", c.warning()))
+			warns = append(warns, deprecated(a, written, c))
 		}
 		if by, dup := seen[name]; dup {
 			if by == written {
@@ -232,7 +232,7 @@ func (p *plan) declaration(a Annotation, s reflect.Value) (warns []*Error, err e
 		if known {
 			used, err := p.changes.value(name, values)
 			for _, c := range used {
-				warns = append(warns, warning(a, name, "%s", c.warning()))
+				warns = append(warns, deprecated(a, name, c))
 			}
 			if err != nil {
 				return fail(written, err)

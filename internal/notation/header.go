@@ -43,7 +43,7 @@ func DecodeHeader(text []byte, dst any, pass ...string) (warnings []*Error, err 
 			if c.New != "" {
 				key = c.New
 			}
-			warnings = append(warnings, warning(a, "", "%s", c.warning()))
+			warnings = append(warnings, deprecated(a, "", c))
 		}
 		path, ok := hp.fields[key]
 		if !ok {
@@ -61,7 +61,7 @@ func DecodeHeader(text []byte, dst any, pass ...string) (warnings []*Error, err 
 				if c.New != "" {
 					a.Value = c.New
 				}
-				warnings = append(warnings, warning(a, "", "%s", c.warning()))
+				warnings = append(warnings, deprecated(a, "", c))
 			}
 		}
 		f := s.FieldByIndex(path)

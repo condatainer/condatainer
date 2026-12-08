@@ -14,7 +14,21 @@ type Layout struct {
 	// First and Last are the lines the header covers, 0-based, Last included.
 	First, Last int
 	// Err is why a continued line could not be joined. Last is then the last line that was.
-	Err error
+	Err   error
+	spans []span
+}
+
+// span says that Rest[at:at+n] is line, from column col, both 0-based.
+type span struct{ at, line, col, n int }
+
+// locate is where Rest[at:at+n] is written. ok is false when it is not all on one line.
+func (h Layout) locate(at, n int) (line, col int, ok bool) {
+	for _, s := range h.spans {
+		if at >= s.at && at+n <= s.at+s.n {
+			return s.line, s.col + at - s.at, true
+		}
+	}
+	return 0, 0, false
 }
 
 // Layouts returns each header of the block of lines, in the order written.

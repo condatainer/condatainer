@@ -23,6 +23,8 @@ var (
 	ErrNeedsKind = errors.New("the kind of the file is not known")
 	// ErrNoSource is a folder with no recipes/ or helpers/ in it or above it.
 	ErrNoSource = errors.New("not a source")
+	// ErrLevel is a level that is not retired or deprecated.
+	ErrLevel = errors.New("invalid level")
 )
 
 // ParseKind reads the value of --kind. An empty value is no kind.
@@ -32,6 +34,23 @@ func ParseKind(s string) (Kind, error) {
 		return k, nil
 	}
 	return "", fmt.Errorf("%w: %q is not build, run or helper", ErrKind, s)
+}
+
+// Level says which old names fail a check, and which Fix renames.
+type Level string
+
+const (
+	LevelRetired    Level = "retired"    // a retired name; a deprecated one is a warning
+	LevelDeprecated Level = "deprecated" // a deprecated name too
+)
+
+// ParseLevel reads the value of --level.
+func ParseLevel(s string) (Level, error) {
+	switch l := Level(s); l {
+	case LevelRetired, LevelDeprecated:
+		return l, nil
+	}
+	return "", fmt.Errorf("%w: %q is not retired or deprecated", ErrLevel, s)
 }
 
 // Severity says whether a finding fails the check.
@@ -49,6 +68,7 @@ type Finding struct {
 	Key      string
 	Severity Severity
 	Message  string
+	about    error // what a reader returned
 }
 
 // String is the finding as "file:line: severity: #KEY: problem". A part that is not known is left out.

@@ -19,7 +19,7 @@ func sourceTree(t *testing.T, recipe string) {
 		t.Fatal(err)
 	}
 	t.Chdir(root)
-	sourceLintKind, sourceLintFix = "", false
+	sourceLintKind, sourceLintLevel, sourceLintFix = "", "retired", false
 }
 
 const lintRecipe = "#!/bin/bash\n#DESC: A tool\n#TARGET: tool/1.0\nmkdir \"$CNT_BUILD_PREFIX\"\n"
@@ -59,6 +59,18 @@ func TestSourceLintKindFlag(t *testing.T) {
 	}
 	if _, err := run(t, "source", "lint", "--kind", "recipe", "run.sh"); err == nil {
 		t.Error("an unknown kind was accepted")
+	}
+}
+
+// A warning is printed and does not fail the command. An unknown --level does.
+func TestSourceLintWarningsAndLevel(t *testing.T) {
+	sourceTree(t, lintRecipe+"#DEP: late/1.0\n")
+	out, err := run(t, "source", "lint", ".")
+	if err != nil || !strings.HasPrefix(out, "recipes/tool/1.0:5: warning: #DEP:") {
+		t.Errorf("out = %q, err = %v", out, err)
+	}
+	if _, err := run(t, "source", "lint", "--level", "all", "."); err == nil {
+		t.Error("an unknown level was accepted")
 	}
 }
 

@@ -10,6 +10,7 @@ import (
 // NewestAddition is the latest release that added something text's header block writes, or "" when nothing it writes has an entry for that.
 //   - v is the header struct the file is read into.
 //   - skipsHeaders is a kind whose older client skips a header it does not know. A new header then counts for nothing, its options included.
+//   - The new name of a renamed header counts, since an older client read the old one.
 //   - A line that does not read counts what can be told from it. Reading the file reports its problems.
 func NewestAddition(text []byte, v any, skipsHeaders bool) string {
 	t := reflect.TypeOf(v)
@@ -25,11 +26,10 @@ func NewestAddition(text []byte, v any, skipsHeaders bool) string {
 	}
 	for _, a := range Scan(text) {
 		key := a.Key
-		added := hp.changes.since[spelling{name: key}]
-		if skipsHeaders && added != "" {
+		if skipsHeaders && hp.changes.skippable(key) {
 			continue
 		}
-		note(added)
+		note(hp.changes.since[spelling{name: key}])
 		if c, ok := hp.changes.name(key); ok && c.New != "" {
 			key = c.New
 		}
@@ -85,24 +85,24 @@ func (p *plan) additions(t reflect.Type, value string, note func(string)) {
 	}
 }
 
-// AddedHeader is a header line whose key was added in a release.
+// AddedHeader is a header line a client older than Release can do without.
 type AddedHeader struct {
 	Key     string
 	Line    int
 	Release string
 }
 
-// AddedHeaders lists each line of text's header block whose key has an entry for the release that added it.
+// AddedHeaders lists each line of text's header block whose key was added in a release and replaces no other.
 func AddedHeaders(text []byte, v any) []AddedHeader {
 	t := reflect.TypeOf(v)
 	if t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
-	since := headerPlanOf(t).changes.since
+	changes := headerPlanOf(t).changes
 	var out []AddedHeader
 	for _, a := range Scan(text) {
-		if release := since[spelling{name: a.Key}]; release != "" {
-			out = append(out, AddedHeader{Key: a.Key, Line: a.Line, Release: release})
+		if changes.skippable(a.Key) {
+			out = append(out, AddedHeader{Key: a.Key, Line: a.Line, Release: changes.since[spelling{name: a.Key}]})
 		}
 	}
 	return out

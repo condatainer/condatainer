@@ -51,13 +51,13 @@ func Stray(text []byte, keys ...string) []Annotation {
 	return out
 }
 
-// WarnStray warns once for each annotation in stray, naming the file and the line.
-func WarnStray(path string, stray []Annotation) {
+// StrayLines is the ignored line of each annotation in stray.
+func StrayLines(stray []Annotation) []utils.IgnoredLine {
 	lines := make([]utils.IgnoredLine, len(stray))
 	for i, a := range stray {
 		lines[i] = utils.AfterHeader(a.Line, a.Key+":")
 	}
-	utils.WarnIgnoredLines(path, lines)
+	return lines
 }
 
 func scanLines(lines []string, from, to int) []Annotation {
@@ -82,6 +82,7 @@ func readHeader(lines []string, i, to int) (Layout, bool) {
 		return Layout{}, false
 	}
 	h := Layout{Key: key, First: i, Last: i}
+	h.spans = []span{spanOf(lines, i, rest, 0)}
 	for noteStart(rest) < 0 && strings.HasSuffix(rest, `\`) {
 		next, err := continuation(lines, h.Last+1, to)
 		if err != nil {
@@ -89,15 +90,22 @@ func readHeader(lines []string, i, to int) (Layout, bool) {
 			break
 		}
 		rest = rest[:len(rest)-1]
+		h.spans[len(h.spans)-1].n--
 		if rest != "" && !strings.ContainsRune(" \t,=", rune(rest[len(rest)-1])) {
 			rest += " "
 		}
-		rest += next
 		h.Last++
+		h.spans = append(h.spans, spanOf(lines, h.Last, next, len(rest)))
+		rest += next
 	}
 	h.Lead = lines[i][:len(lines[i])-len(strings.TrimLeft(lines[i], " \t"))+len(key)+1]
 	h.Rest = rest
 	return h, true
+}
+
+// spanOf places end, the end of line i, at offset at of the joined text.
+func spanOf(lines []string, i int, end string, at int) span {
+	return span{at: at, line: i, col: len(strings.TrimSuffix(lines[i], "\r")) - len(end), n: len(end)}
 }
 
 func trimLine(s string) string {
@@ -257,16 +265,29 @@ func unquote(value string) (string, error) {
 
 // listEntries splits the value of a list option at the commas outside quotes. An entry that is a span loses its quotes.
 func listEntries(value string) []string {
+	out := rawEntries(value)
+	for i, entry := range out {
+		out[i] = entryText(entry)
+	}
+	return out
+}
+
+// entryText is a list entry as written without its quotes, when it is one span.
+func entryText(entry string) string {
+	if len(entry) > 1 && isQuote(entry[0]) && spanEnd(entry, 0) == len(entry)-1 {
+		return unspan(entry)
+	}
+	return entry
+}
+
+// rawEntries splits the value of a list option at the commas outside quotes, each entry as written.
+func rawEntries(value string) []string {
 	var out []string
 	start := 0
 	for i := 0; i <= len(value); i++ {
 		switch {
 		case i == len(value) || value[i] == ',':
-			entry := value[start:i]
-			if len(entry) > 1 && isQuote(entry[0]) && spanEnd(entry, 0) == len(entry)-1 {
-				entry = unspan(entry)
-			}
-			out = append(out, entry)
+			out = append(out, value[start:i])
 			start = i + 1
 		case isQuote(value[i]) && i == start:
 			if end := spanEnd(value, i); end >= 0 {

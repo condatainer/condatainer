@@ -54,7 +54,7 @@ func TestLintCleanSource(t *testing.T) {
 		"helpers/notes/nested.sh":    "not read",
 		"recipes/deep/er/tool/2.0.0": strings.Replace(goodRecipe, "tool/1.0", "deep/er/tool/2.0.0", 1),
 	})
-	res, err := Lint([]string{"."}, "")
+	res, err := Lint([]string{"."}, "", LevelRetired)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +75,7 @@ echo "$CNT_BUILD_PREFIX"
 `,
 		"helpers/h": "#!/bin/bash\n#DESC: H\n#PARAM: P values=b,a sort=up desc=x\n#SLOT: r choices=r/4.4.3,r/4.5.1 sort=down\n",
 	})
-	res, err := Lint([]string{"."}, "")
+	res, err := Lint([]string{"."}, "", LevelRetired)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func containsLine(lines []string, prefix string) bool {
 // A script recipe that never reads $CNT_BUILD_PREFIX is a finding of the whole file.
 func TestLintRefusesAnUnbuildableRecipe(t *testing.T) {
 	tree(t, map[string]string{"recipes/tool/1.0": "#!/bin/bash\n#DESC: A tool\necho hi\n"})
-	res, err := Lint([]string{"."}, "")
+	res, err := Lint([]string{"."}, "", LevelRetired)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +125,7 @@ func TestLintReportsAModuleBuiltTwice(t *testing.T) {
 		"recipes/a/1.0": goodRecipe,
 		"recipes/b/1.0": strings.Replace(goodRecipe, "#TARGET: tool/1.0", "#TARGET: tool/1.0", 1),
 	})
-	res, err := Lint([]string{"."}, "")
+	res, err := Lint([]string{"."}, "", LevelRetired)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,21 +143,21 @@ func TestLintKindFromLocation(t *testing.T) {
 		"scripts/run.sh":   "#!/bin/bash\n#DEP: samtools/1.20\necho hi\n",
 	})
 	for _, path := range []string{"recipes/tool", "recipes/tool/1.0", "helpers", "helpers/h"} {
-		if res, err := Lint([]string{path}, ""); err != nil || res.Checked == 0 || len(res.Findings) != 0 {
+		if res, err := Lint([]string{path}, "", LevelRetired); err != nil || res.Checked == 0 || len(res.Findings) != 0 {
 			t.Errorf("Lint(%s) = %+v, %v", path, res, err)
 		}
 	}
-	if _, err := Lint([]string{"scripts/run.sh"}, ""); !errors.Is(err, ErrNeedsKind) {
+	if _, err := Lint([]string{"scripts/run.sh"}, "", LevelRetired); !errors.Is(err, ErrNeedsKind) {
 		t.Errorf("a file outside both folders: error = %v, want ErrNeedsKind", err)
 	}
-	if _, err := Lint([]string{"scripts"}, ""); !errors.Is(err, ErrNoSource) {
+	if _, err := Lint([]string{"scripts"}, "", LevelRetired); !errors.Is(err, ErrNoSource) {
 		t.Errorf("a folder with no source: error = %v, want ErrNoSource", err)
 	}
-	res, err := Lint([]string{filepath.Join(root, "scripts")}, KindRun)
+	res, err := Lint([]string{filepath.Join(root, "scripts")}, KindRun, LevelRetired)
 	if err != nil || res.Checked != 1 {
 		t.Errorf("Lint(scripts, run) = %+v, %v", res, err)
 	}
-	if res, err := Lint([]string{"scripts/run.sh"}, KindRun); err != nil || len(res.Findings) != 0 {
+	if res, err := Lint([]string{"scripts/run.sh"}, KindRun, LevelRetired); err != nil || len(res.Findings) != 0 {
 		t.Errorf("a run script with --kind run = %+v, %v", res, err)
 	}
 }
@@ -180,20 +180,20 @@ func TestLintKindIgnoresTheFoldersAboveThePath(t *testing.T) {
 		"recipes/src/other/x":          goodRecipe,
 	})
 	t.Chdir(filepath.Join(root, "recipes", "src", "recipes"))
-	if _, err := Lint([]string{"tool/1.0"}, ""); !errors.Is(err, ErrNeedsKind) {
+	if _, err := Lint([]string{"tool/1.0"}, "", LevelRetired); !errors.Is(err, ErrNeedsKind) {
 		t.Errorf("a bare path inside recipes/: error = %v, want ErrNeedsKind", err)
 	}
-	if _, err := Lint([]string{"tool"}, ""); !errors.Is(err, ErrNoSource) {
+	if _, err := Lint([]string{"tool"}, "", LevelRetired); !errors.Is(err, ErrNoSource) {
 		t.Errorf("a bare folder inside recipes/: error = %v, want ErrNoSource", err)
 	}
-	if res, err := Lint([]string{"../recipes/tool/1.0"}, ""); err != nil || res.Checked != 1 {
+	if res, err := Lint([]string{"../recipes/tool/1.0"}, "", LevelRetired); err != nil || res.Checked != 1 {
 		t.Errorf("a typed path with recipes in it = %+v, %v", res, err)
 	}
 	t.Chdir(filepath.Join(root, "recipes", "src"))
-	if _, err := Lint([]string{"other/x"}, ""); !errors.Is(err, ErrNeedsKind) {
+	if _, err := Lint([]string{"other/x"}, "", LevelRetired); !errors.Is(err, ErrNeedsKind) {
 		t.Errorf("a file in a source below a recipes folder: error = %v, want ErrNeedsKind", err)
 	}
-	if res, err := Lint([]string{filepath.Join(root, "recipes", "src", "recipes", "tool")}, ""); err != nil || res.Checked != 1 {
+	if res, err := Lint([]string{filepath.Join(root, "recipes", "src", "recipes", "tool")}, "", LevelRetired); err != nil || res.Checked != 1 {
 		t.Errorf("an absolute path with recipes in it = %+v, %v", res, err)
 	}
 }

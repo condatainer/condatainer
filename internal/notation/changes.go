@@ -122,6 +122,7 @@ type spelling struct{ name, value string }
 type changeSet struct {
 	entries map[spelling]Change
 	since   map[spelling]string // the release that added a spelling
+	renames map[string]bool     // the names that replace another
 	fold    bool                // values are of text headers, matched without case
 }
 
@@ -131,6 +132,11 @@ func (s *changeSet) at(name, value string) spelling {
 		value = strings.ToLower(strings.TrimSpace(value))
 	}
 	return spelling{name, value}
+}
+
+// skippable reports whether a client older than the header key only lacks what it adds: it was added, and replaces no name that client reads.
+func (s *changeSet) skippable(key string) bool {
+	return s.since[spelling{name: key}] != "" && !s.renames[key]
 }
 
 // name is the entry of a header or an option.
@@ -145,7 +151,7 @@ func (s *changeSet) name(name string) (Change, bool) {
 //   - text is set for a header struct, and reports a key read as text. Only such a header has values.
 //   - An entry with RetiredIn may name what the struct has stopped reading.
 func indexChanges(t reflect.Type, c Changes, live, changes, isName, text func(string) bool) *changeSet {
-	s := &changeSet{entries: map[spelling]Change{}, since: map[spelling]string{}, fold: text != nil}
+	s := &changeSet{entries: map[spelling]Change{}, since: map[spelling]string{}, renames: map[string]bool{}, fold: text != nil}
 	fail := func(format string, args ...any) {
 		panic(fmt.Sprintf("notation: %s: %s", t.Name(), fmt.Sprintf(format, args...)))
 	}
@@ -195,6 +201,7 @@ func indexChanges(t reflect.Type, c Changes, live, changes, isName, text func(st
 			added(s.at(e.Name, e.New), e.DeprecatedIn)
 		default:
 			added(spelling{name: e.New}, e.DeprecatedIn)
+			s.renames[e.New] = true
 		}
 	}
 	return s
@@ -230,8 +237,12 @@ func (s *changeSet) headerValue(key, text string) (Change, bool) {
 	return c, ok
 }
 
-// ErrRetired is a spelling that was retired. The problem says what became of it.
-var ErrRetired = errors.New("retired name")
+var (
+	// ErrRetired is a spelling that was retired. The problem says what became of it.
+	ErrRetired = errors.New("retired name")
+	// ErrDeprecated is the warning of a spelling that is deprecated.
+	ErrDeprecated = errors.New("deprecated name")
+)
 
 // retiredHeader marks the refusal of a whole header, which a reader may skip.
 type retiredHeader struct{ error }
@@ -284,6 +295,7 @@ func WarnProblems(path string, problems []*Error) {
 	}
 }
 
-func warning(a Annotation, option, format string, args ...any) *Error {
-	return &Error{Key: a.Key, Line: a.Line, Option: option, Err: fmt.Errorf(format, args...)}
+// deprecated is the warning for the line a that writes the spelling of c.
+func deprecated(a Annotation, option string, c Change) *Error {
+	return &Error{Key: a.Key, Line: a.Line, Option: option, Err: utils.Refuse(ErrDeprecated, "%s", c.warning())}
 }

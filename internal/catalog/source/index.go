@@ -43,7 +43,7 @@ func Index(root string) (Result, Indexed, error) {
 	if err != nil {
 		return Result{}, Indexed{}, err
 	}
-	read, res, err := scan(files)
+	read, res, err := scan(files, LevelRetired)
 	if err != nil || res.Errors() > 0 {
 		return res, Indexed{}, err
 	}

@@ -1,7 +1,7 @@
 package source
 
 import (
-	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"maps"
@@ -17,14 +17,16 @@ import (
 
 // Lint reads each file the paths name with the reader of its kind, and reports every problem.
 //   - kind is for a file outside recipes/ and helpers/, and for a folder with no source around it.
+//   - level says whether a deprecated name is an error or a warning. A retired one is always an error.
+//   - What a reader warns of is a finding of severity warning, so nothing is printed.
 //   - A source root is also checked across its recipes: two of them may not build one module.
 //   - A file that cannot be read fails the whole check. A file that does not parse is a finding.
-func Lint(paths []string, kind Kind) (Result, error) {
+func Lint(paths []string, kind Kind, level Level) (Result, error) {
 	files, err := collect(paths, kind, []Kind{KindBuild, KindRun, KindHelper})
 	if err != nil {
 		return Result{}, err
 	}
-	_, res, err := scan(files)
+	_, res, err := scan(files, level)
 	return res, err
 }
 
@@ -38,7 +40,7 @@ type scanned struct {
 }
 
 // scan reads each file and reports every problem, across files too.
-func scan(files []file) ([]scanned, Result, error) {
+func scan(files []file, level Level) ([]scanned, Result, error) {
 	res := Result{Checked: len(files)}
 	built := map[string]string{}
 	out := make([]scanned, 0, len(files))
@@ -48,7 +50,7 @@ func scan(files []file) ([]scanned, Result, error) {
 			return nil, Result{}, err
 		}
 		s := scanned{file: f, text: text}
-		found, mod := s.lint()
+		found, mod := s.lint(level)
 		out = append(out, s)
 		res.Findings = append(res.Findings, found...)
 		if mod.name == "" {
@@ -71,17 +73,21 @@ type target struct {
 	line int
 }
 
-func (s *scanned) lint() ([]Finding, target) {
+// lint is the findings of one file, in line order, and the module it builds.
+func (s *scanned) lint(level Level) ([]Finding, target) {
 	var found []Finding
 	var mod target
+	var notes notation.Notes
+	var failed error
 	switch s.kind {
 	case KindBuild:
-		rec, err := recipe.Parse(s.name, bytes.NewReader(s.text))
+		rec, warned, err := recipe.Check(s.name, s.text)
+		notes = warned
 		if err == nil {
 			err = rec.CheckBuildable()
 			mod = moduleOf(rec)
 		}
-		found = append(found, problems(s.display, err)...)
+		failed = err
 		if rec != nil {
 			found = append(found, recipeSorts(s.display, rec)...)
 			if err == nil {
@@ -89,17 +95,21 @@ func (s *scanned) lint() ([]Finding, target) {
 			}
 		}
 	case KindHelper:
-		h, err := helperscript.Parse(s.display, s.text)
-		found = append(found, problems(s.display, err)...)
+		h, warned, err := helperscript.Check(s.display, s.text)
+		notes, failed = warned, err
 		found = append(found, paramSorts(s.display, h.Params)...)
 		found = append(found, slotSorts(s.display, h.Slots)...)
 		s.desc, s.min = h.Desc, h.MinVersion
 	case KindRun:
-		h, err := runscript.Parse(s.display, s.text)
-		found = append(found, problems(s.display, err)...)
+		h, warned, err := runscript.Check(s.display, s.text)
+		notes, failed = warned, err
 		found = append(found, slotSorts(s.display, h.Slots)...)
 	}
 	found = append(found, s.minimumFindings()...)
+	old := s.nameFindings(level)
+	read := append(problems(s.display, failed), noted(s.display, notes)...)
+	found = append(append(found, old...), unrepeated(read, old)...)
+	slices.SortStableFunc(found, func(a, b Finding) int { return cmp.Compare(a.Line, b.Line) })
 	if mod.name != "" {
 		mod.line = lineOf(s.text, mod.key)
 	}
@@ -137,7 +147,19 @@ func problems(file string, err error) []Finding {
 	}
 	out := make([]Finding, len(bad.Problems))
 	for i, p := range bad.Problems {
-		out[i] = Finding{File: file, Line: p.Line, Key: p.Key, Severity: SeverityError, Message: p.Err.Error()}
+		out[i] = Finding{File: file, Line: p.Line, Key: p.Key, Severity: SeverityError, Message: p.Err.Error(), about: p.Err}
+	}
+	return out
+}
+
+// noted turns what a reader warns of into findings.
+func noted(file string, notes notation.Notes) []Finding {
+	var out []Finding
+	for _, l := range notes.Ignored {
+		out = append(out, Finding{File: file, Line: l.Line, Severity: SeverityWarning, Message: l.Text})
+	}
+	for _, w := range notes.Warnings {
+		out = append(out, Finding{File: file, Line: w.Line, Key: w.Key, Severity: SeverityWarning, Message: w.Err.Error(), about: w.Err})
 	}
 	return out
 }

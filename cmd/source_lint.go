@@ -25,11 +25,17 @@ It checks the notation of each script, and also reports:
 - A build recipe that never reads $CNT_BUILD_PREFIX.
 - Two recipes that build the same module.
 - A #MIN_VERSION: that is missing or too low.
+- A deprecated or retired name.
 
---fix writes the #MIN_VERSION: line. Exits 1 when it finds a problem.`,
+A retired name is a problem, and a deprecated name is a warning.
+With --level deprecated, a deprecated name is a problem too.
+
+--fix renames the names that are problems and writes the #MIN_VERSION: line.
+Exits 1 when it finds a problem.`,
 	Example: `  condatainer source lint .
   condatainer source lint recipes/star
   condatainer source lint --fix .
+  condatainer source lint --fix --level deprecated .
   condatainer source lint --kind run analysis.sh`,
 	Args:         cobra.MinimumNArgs(1),
 	SilenceUsage: true,
@@ -38,11 +44,15 @@ It checks the notation of each script, and also reports:
 		if err != nil {
 			return err
 		}
+		level, err := source.ParseLevel(sourceLintLevel)
+		if err != nil {
+			return err
+		}
 		check := source.Lint
 		if sourceLintFix {
 			check = source.Fix
 		}
-		res, err := check(args, kind)
+		res, err := check(args, kind, level)
 		if err != nil {
 			return err
 		}
@@ -52,7 +62,11 @@ It checks the notation of each script, and also reports:
 		for _, f := range res.Findings {
 			fmt.Fprintln(cmd.OutOrStdout(), f)
 		}
-		if res.Errors() == 0 {
+		switch warnings := len(res.Findings); {
+		case res.Errors() > 0:
+		case warnings > 0:
+			utils.PrintMessage("Checked %d file(s): %d warning(s)", res.Checked, warnings)
+		default:
 			utils.PrintMessage("Checked %d file(s): no problem", res.Checked)
 		}
 		if n := res.Errors(); n > 0 {
@@ -63,11 +77,15 @@ It checks the notation of each script, and also reports:
 }
 
 var (
-	sourceLintKind string
-	sourceLintFix  bool
+	sourceLintKind  string
+	sourceLintLevel string
+	sourceLintFix   bool
 )
 
 func init() {
 	addKindFlag(sourceLintCmd, &sourceLintKind, "build", "run", "helper")
-	sourceLintCmd.Flags().BoolVar(&sourceLintFix, "fix", false, "Write the #MIN_VERSION: a file needs")
+	sourceLintCmd.Flags().BoolVar(&sourceLintFix, "fix", false, "Rename old names and write #MIN_VERSION:")
+	sourceLintCmd.Flags().StringVar(&sourceLintLevel, "level", string(source.LevelRetired), "Names that are problems: retired or deprecated")
+	_ = sourceLintCmd.RegisterFlagCompletionFunc("level", cobra.FixedCompletions(
+		[]string{string(source.LevelRetired), string(source.LevelDeprecated)}, cobra.ShellCompDirectiveNoFileComp))
 }

@@ -12,20 +12,30 @@ Checks the files of a source, writes its index and lays out its headers, for its
   - Any other path takes `--kind`, and is refused without it. A guess would read a script with the wrong reader and report problems that are not there.
 - A problem is a finding, so one run reports every file. A file that cannot be read stops the check.
 - The readers decide what is a problem. Lint adds only what a reader cannot see: a list against its `sort=`, two recipes that build one module, and a `#MIN_VERSION:` against what the file writes.
-- A warning a reader prints, such as a header after the block, goes to the console as it happens. It is not a finding and never changes the exit status.
+- What a reader warns of, such as a header after the block, is a finding of severity warning. It never changes the exit status.
 - A source's own policy is not here. A rule is lint's only when it is good for every source.
+
+## Old names
+
+- Lint reports an old name from the tables, and drops what the reader says of the same line, so each is said once with its fix.
+- A retired name is always an error, since a reader refuses or skips it.
+- A deprecated name is a warning, so a source keeps passing until it has to change. `--level deprecated` is optional cleanup.
+- `--level` sets the report and `--fix` together, so `--fix` never rewrites what the check passes.
+- A name with no new one is never rewritten. A person decides what replaces it.
+- `source index` checks at the default level.
 
 ## The minimum version
 
 - Lint works the value out from the readers' change tables, so an author never does.
 - A higher value is kept, since a script body may need more than its headers say.
 - A helper's new header asks for no minimum, since an older client skips it and the script can fall back. Lint warns instead, so the author writes the fallback or raises the value.
-- `--fix` writes only this line. It has one right answer.
+- A helper's renamed header does ask for one. An older client would lose what the old name gave it.
+- `--fix` renames before it works out the line, since a new name raises the minimum.
 - The line goes first in the block, so an older client reads it before any rule it does not know.
 
 ## Index
 
-- The index is written from the same read as the check, so a file is read once and a reader warning prints once.
+- The index is written from the same read as the check, so a file is read once and a reader warning is reported once.
 - A source with an error gets no index. A warning does not stop it.
 - The entries are the `recipe.Entry` and `helper.RemoteScriptEntry` the clients decode, so the writer and the readers cannot disagree on a field.
 - Both indexes are always written, with an empty member when a source has no recipes or no helpers.

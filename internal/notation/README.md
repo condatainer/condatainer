@@ -62,9 +62,13 @@ Reads the `#KEY: value options ## comment` header lines of recipes, run scripts 
   - A prefix of options, such as `slot.`, takes only an addition, since a line writes the whole name.
   - A text header takes value entries too, since a choice such as one of `#TYPE:` is its whole value.
   - A header's value is matched without case, since a reader takes such a choice in any case. An option's value is matched as written.
+- `OldSpellings` reads a header block against the tables, apart from decoding. A decoder stops at the first retired name of a line, and a rewrite needs every one.
+  - `Rename` replaces only the old spelling, so the layout, the quotes and the note of a line stay as the author wrote them.
+  - A spelling broken across two lines is left for the author.
 - `NewestAddition` reads a header block against the tables, apart from decoding. A reader has no use for the release, and a file's writer does.
   - Where an older client skips an unknown header, a new header counts for nothing, since the file still works without it.
-- Decoding returns warnings beside the problems. The decoder prints nothing, and the reader gives the warnings to `WarnProblems` with its path.
+  - A renamed header counts there too. An older client read the old name, so skipping the new one takes away what the file had.
+- Decoding returns warnings beside the problems. The decoder prints nothing, and a reader returns its warnings as `Notes`, for its caller to print or to report.
   - A line that has a warning is still read, with the old name read as the new one.
   - A retired name is a problem that matches `ErrRetired`. A reader that skips a retired header takes it out with `SplitRetired`.
   - A retired option or value is not taken out. Skipping it would drop a line the reader does read.

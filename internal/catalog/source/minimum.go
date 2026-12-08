@@ -1,6 +1,7 @@
 package source
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"slices"
@@ -27,7 +28,7 @@ var headerOf = func(kind Kind) any {
 // shortMinimum is the #MIN_VERSION: of a file that writes something newer than it asks for.
 //   - have is the value written, or "". need is the release to write.
 //   - A value that does not read, or one above this client, is the reader's to report.
-//   - A helper's new header does not count, since an older client skips it.
+//   - A helper's new header does not count, since an older client skips it. A renamed one does.
 func shortMinimum(kind Kind, text []byte) (have, need string, short bool) {
 	have, _, err := notation.MinVersion(text)
 	if err != nil {
@@ -61,8 +62,9 @@ func (s *scanned) minimumFindings() []Finding {
 	return append(out, f)
 }
 
-// Fix writes the #MIN_VERSION: each file needs, then checks as Lint does. Result.Changed lists the files written.
-func Fix(paths []string, kind Kind) (Result, error) {
+// Fix renames the old names level covers and writes the #MIN_VERSION: each file then needs, then checks as Lint does.
+// Result.Changed lists the files written.
+func Fix(paths []string, kind Kind, level Level) (Result, error) {
 	files, err := collect(paths, kind, []Kind{KindBuild, KindRun, KindHelper})
 	if err != nil {
 		return Result{}, err
@@ -73,16 +75,19 @@ func Fix(paths []string, kind Kind) (Result, error) {
 		if err != nil {
 			return Result{}, err
 		}
-		_, need, short := shortMinimum(f.kind, text)
-		if !short {
+		fixed := renamed(f.kind, text, level)
+		if _, need, short := shortMinimum(f.kind, fixed); short {
+			fixed = setMinimum(fixed, need)
+		}
+		if bytes.Equal(fixed, text) {
 			continue
 		}
-		if err := rewrite(f.path, setMinimum(text, need)); err != nil {
+		if err := rewrite(f.path, fixed); err != nil {
 			return Result{}, err
 		}
 		changed = append(changed, f.display)
 	}
-	_, res, err := scan(files)
+	_, res, err := scan(files, level)
 	res.Changed = changed
 	return res, err
 }

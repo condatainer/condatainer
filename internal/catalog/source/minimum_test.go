@@ -51,7 +51,7 @@ func TestLintReportsAMissingOrLowMinimum(t *testing.T) {
 		"#DESC: baseline only\n":                "",
 		"#MIN_VERSION: v1.2\n#URL: https://x\n": "is not a version",
 	} {
-		res, err := Lint([]string{writeRecipe(t, "#!/bin/bash\n"+header+body)}, "")
+		res, err := Lint([]string{writeRecipe(t, "#!/bin/bash\n"+header+body)}, "", LevelRetired)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -77,14 +77,14 @@ func TestFixWritesTheMinimumFirst(t *testing.T) {
 		"#URL: https://x\r\necho \"$CNT_BUILD_PREFIX\"\r\n":               "#MIN_VERSION: 1.2.0\r\n#URL: https://x\r\necho \"$CNT_BUILD_PREFIX\"\r\n",
 	} {
 		path := writeRecipe(t, before)
-		res, err := Fix([]string{path}, "")
+		res, err := Fix([]string{path}, "", LevelRetired)
 		if err != nil || len(res.Changed) != 1 || res.Errors() != 0 {
 			t.Fatalf("%q: res = %+v, err = %v", before, res, err)
 		}
 		if got, err := os.ReadFile(path); err != nil || string(got) != after {
 			t.Errorf("got %q, want %q (%v)", got, after, err)
 		}
-		if res, err := Fix([]string{path}, ""); err != nil || len(res.Changed) != 0 {
+		if res, err := Fix([]string{path}, "", LevelRetired); err != nil || len(res.Changed) != 0 {
 			t.Errorf("a second fix changed %q (%v)", res.Changed, err)
 		}
 	}

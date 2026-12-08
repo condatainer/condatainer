@@ -87,7 +87,14 @@ func Parse(path string, r io.Reader) (*Recipe, error) {
 	if err != nil {
 		return nil, err
 	}
+	rec, notes, err := Check(path, text)
+	notes.Print(path)
+	return rec, err
+}
 
+// Check is Parse that returns what Parse warns of, and prints nothing.
+func Check(path string, text []byte) (*Recipe, notation.Notes, error) {
+	var notes notation.Notes
 	isDef := strings.HasSuffix(path, ".def")
 	rec := &Recipe{Text: text}
 	rec.Path = path
@@ -98,17 +105,17 @@ func Parse(path string, r io.Reader) (*Recipe, error) {
 	if err != nil {
 		bad := notation.InFile(path, err).(*notation.FileError)
 		bad.Kind = ErrInvalid
-		return nil, bad
+		return nil, notes, bad
 	}
 	if newer != nil {
-		notation.WarnProblems(path, []*notation.Error{newer})
+		notes.Warnings = append(notes.Warnings, newer)
 	}
 	rec.MinVersion = min
 
 	var h buildHeader
-	notation.WarnStray(path, notation.Stray(text, buildKeys()...))
+	notes.Ignored = notation.StrayLines(notation.Stray(text, buildKeys()...))
 	warns, headerErr := notation.DecodeHeader(text, &h, passedRecipeKeys...)
-	notation.WarnProblems(path, warns)
+	notes.Warnings = append(notes.Warnings, warns...)
 	problems := []error{headerErr, rec.readHeader(h)}
 	// A check across lines is left out when a line it reads did not, so one mistake is not reported twice.
 	failed := failedKeys(problems)
@@ -131,9 +138,9 @@ func Parse(path string, r io.Reader) (*Recipe, error) {
 	problems = append(problems, rec.problems(isDef, !failed["#PH"] && !failed["#TARGET"])...)
 	if bad, ok := notation.InFile(path, problems...).(*notation.FileError); ok {
 		bad.Kind = ErrInvalid
-		return nil, bad
+		return nil, notes, bad
 	}
-	return rec, nil
+	return rec, notes, nil
 }
 
 // failedKeys is the keys the problems name.

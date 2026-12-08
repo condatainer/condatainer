@@ -20,7 +20,8 @@ type Resolved struct {
 
 // Check reads what the bound overlay provides and returns its exact name.
 //   - env= is checked against the variables the overlay exports, from its runtime document. Nothing is mounted.
-//   - bin= is checked against <prefix>/bin, the one folder an overlay puts on PATH. A command is found when the name is a file or a symlink there.
+//   - A bin= command is checked against <prefix>/bin, the one folder an overlay puts on PATH. A command is found when the name is a file or a symlink there.
+//   - A bin= absolute path is checked at that path in the overlay, with or without a prefix. No link on the way is followed.
 //   - Only a .sqf is listed for bin=. A slot that needs a command does not bind any other kind of overlay.
 //   - A missing variable or command is an error that names the slot and the overlay.
 //   - A slot with min= or max= refuses an overlay outside its range, and one with type= an overlay of another type.
@@ -52,6 +53,12 @@ func Check(r Resolved) (string, error) {
 	}
 	dir := strings.TrimPrefix(rt.Prefix, "/") + "/bin/"
 	for _, cmd := range r.Bin {
+		if strings.HasPrefix(cmd, "/") {
+			if !squashfs.PathExists(r.Path, cmd) {
+				return rt.Name, fmt.Errorf("slot %q: %s has no %s", r.Name, rt.Name, cmd)
+			}
+			continue
+		}
 		if rt.Prefix == "" || !squashfs.PathExists(r.Path, dir+cmd) {
 			return rt.Name, fmt.Errorf("slot %q: %s puts no %s on PATH", r.Name, rt.Name, cmd)
 		}

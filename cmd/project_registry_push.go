@@ -24,7 +24,7 @@ func newProjectRegistryPushCmd() *cobra.Command {
 - A later restore downloads them instead of rebuilding.
 - The project must pass ` + "`condatainer project validate`" + `, or nothing is uploaded.
 - Only built overlays are published. Run ` + "`project restore`" + ` first for the rest.
-- Pins that a recipe source already serves are skipped.`,
+- Pins that a source already serves are skipped.`,
 		Example: `  condatainer project registry push --dry-run
   condatainer project registry push
   condatainer project registry push --all`,
@@ -89,7 +89,7 @@ func newProjectRegistryPushCmd() *cobra.Command {
 			return runErr
 		},
 	}
-	cmd.Flags().BoolVar(&all, "all", false, "Publish every pin, including ones a recipe source already serves")
+	cmd.Flags().BoolVar(&all, "all", false, "Publish every pin, including ones a source already serves")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Show what would be published, without uploading")
 	jsonFlag(cmd.Flags(), &jsonOutput)
 	return cmd

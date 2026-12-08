@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "recipes": {
+    "base/1.0": {
+      "description": "A base image",
+      "path": "recipes/base/1.0.def"
+    },
+    "star-template": {
+      "arch": ["amd64"],
+      "deps": ["samtools/1.22"],
+      "description": "STAR <b>",
+      "env": ["STAR_HOME"],
+      "min_version": "0.0.1",
+      "path": "recipes/star-template",
+      "ph": {
+        "k": [{"arch": ["amd64"], "values": ["31"]}],
+        "v": [{"default": "2.7.9a", "values": ["2.7.11b", "2.7.9a"]}]
+      },
+      "target_template": "star/{{v}}-k{{k}}",
+      "type": "data",
+      "url": "https://example.test/star"
+    },
+    "tool/1.0": {
+      "description": "A tool",
+      "path": "recipes/tool/1.0",
+      "target_template": "tool/1.0"
+    }
+  }
+}

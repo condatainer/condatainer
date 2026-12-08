@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "helpers": {
+    "jupyter": {
+      "description": "A helper",
+      "path": "helpers/jupyter",
+      "sha256": "e42f51affb549528c11bfb879800a15df1a01ff3d63b9e2119ea49867b89e4da"
+    },
+    "nodesc": {
+      "min_version": "0.0.1",
+      "path": "helpers/nodesc",
+      "sha256": "b11198b854ffb5a34a6dd9d61576c9160b1b9dc420237e9c27c431e0265ff251"
+    }
+  }
+}

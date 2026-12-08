@@ -24,12 +24,7 @@ var (
 var schedulerCmd = &cobra.Command{
 	Use:   "scheduler",
 	Short: "Show the job scheduler, its partitions and your jobs",
-	Long: `Show the job scheduler of this system, and your jobs on it.
-
-- info shows the scheduler and whether it takes jobs.
-- partitions lists the partitions/queues you can pass to --partition.
-- jobs lists your jobs, or shows one job in full.
-- cancel cancels your jobs.`,
+	Long:  "Show the job scheduler of this system, and your jobs on it.",
 }
 
 var errNoScheduler = errors.New("no job scheduler detected on this system")

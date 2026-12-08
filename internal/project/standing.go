@@ -236,7 +236,7 @@ func (s *Standing) SelectedDistro() string {
 // unresolvedError explains why a resolution came back incomplete, one line for each declaration.
 //   - It names `project restore` only when a pinned artifact is absent, which is what restore supplies.
 //   - A changed file names `project pin`, which keeps it, and `project restore --replace`.
-//   - `--replace` is not named for changed files no restore can bring back.
+//   - `project pin` is named only for a file it takes, and `--replace` only for one a restore can bring back.
 func unresolvedError(root string, resolution *Resolution) error {
 	var out strings.Builder
 	fmt.Fprintf(&out, "this project cannot supply what was asked of it:")
@@ -246,21 +246,25 @@ func unresolvedError(root string, resolution *Resolution) error {
 	if slices.ContainsFunc(resolution.Unresolved, func(u Unresolved) bool { return u.Restorable }) {
 		fmt.Fprintf(&out, "\n\nrun `condatainer project restore --project %s` to make what is locked available", root)
 	}
-	var changed []string
+	var pinnable []string
 	for _, unresolved := range resolution.Unresolved {
-		if unresolved.Changed != "" {
-			changed = append(changed, unresolved.Changed)
+		if unresolved.Pinnable {
+			pinnable = append(pinnable, unresolved.Changed)
 		}
 	}
-	if len(changed) > 0 {
-		slices.Sort(changed)
+	slices.Sort(pinnable)
+	if len(pinnable) > 0 {
 		out.WriteString("\n\nto keep a changed file, pin it again:")
-		for _, file := range slices.Compact(changed) {
+		for _, file := range slices.Compact(pinnable) {
 			fmt.Fprintf(&out, "\n  condatainer project pin --project %s %s%s", root, lock.PathPrefix, file)
 		}
-		if slices.ContainsFunc(resolution.Unresolved, func(u Unresolved) bool { return u.Changed != "" && !u.Unrestorable }) {
-			fmt.Fprintf(&out, "\nor bring back what is locked:\n  condatainer project restore --project %s --replace", root)
+	}
+	if slices.ContainsFunc(resolution.Unresolved, func(u Unresolved) bool { return u.Changed != "" && !u.Unrestorable }) {
+		lead := "\n\nto bring back what is locked:"
+		if len(pinnable) > 0 {
+			lead = "\nor bring back what is locked:"
 		}
+		fmt.Fprintf(&out, "%s\n  condatainer project restore --project %s --replace", lead, root)
 	}
 	return errors.New(out.String())
 }

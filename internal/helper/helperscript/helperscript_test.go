@@ -1,6 +1,9 @@
 package helperscript
 
 import (
+	"errors"
+	"github.com/condatainer/condatainer/internal/lifecycle"
+	"github.com/condatainer/condatainer/internal/notation"
 	"slices"
 	"strings"
 	"testing"
@@ -172,5 +175,26 @@ func TestParamMayNameAnUnlistedVariable(t *testing.T) {
 		if _, err := Parse("h", []byte("#PARAM: "+name+" desc=x\n")); err != nil {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+// A renamed or retired header is left to the decoder, which says what became of it.
+func TestUnknownLeavesAnOldHeaderToTheDecoder(t *testing.T) {
+	prev := oldNames
+	oldNames = func() []string { return []string{"#OLD"} }
+	t.Cleanup(func() { oldNames = prev })
+	if got, _ := unknown([]byte("#OLD: a\n#NOPE: b\n")); !slices.Equal(got, []string{"#NOPE"}) {
+		t.Errorf("unknown = %q", got)
+	}
+}
+
+// A helper for a newer client keeps its description and minimum, so a list can still show it.
+func TestParseKeepsTheDescriptionOfANewerHelper(t *testing.T) {
+	old := lifecycle.Client
+	t.Cleanup(func() { lifecycle.Client = old })
+	lifecycle.Client = "1.1.0"
+	h, err := Parse("svc", []byte("#!/bin/bash\n#MIN_VERSION: 1.2.0\n#DESC: a service\n#DEP: samtools\n"))
+	if !errors.Is(err, notation.ErrNewer) || h.Desc != "a service" || h.MinVersion != "1.2.0" || len(h.Deps) != 0 {
+		t.Errorf("header = %+v, err = %v", h, err)
 	}
 }

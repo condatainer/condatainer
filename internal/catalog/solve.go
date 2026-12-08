@@ -46,7 +46,7 @@ func (c Catalog) SolveDep(ctx context.Context, have module.Have, distro string, 
 		Released: have.Released(),
 	}
 	offered := module.Pool{
-		// A skipped recipe leaves the fill steps to answer: an installed version runs without it, and otherwise they return the same error.
+		// A skipped recipe leaves the fill steps to answer: an installed version runs without it, and otherwise they refuse.
 		Has: func(d module.Dep) (bool, error) {
 			if d.Ranged() {
 				return false, nil
@@ -79,8 +79,7 @@ func (c Catalog) SolveDep(ctx context.Context, have module.Have, distro string, 
 		return Resolved{}, false, err
 	}
 	if !found {
-		// A bare or partial name no recipe answered may belong to a skipped one, and then it does not fall to conda.
-		return Resolved{}, false, c.claimed(ctx, want.NameVersion())
+		return Resolved{}, false, c.Held(ctx, distro, want)
 	}
 	res, _, err := c.lookupExact(ctx, m.Name)
 	if m.Pool == fromInstalled && errors.Is(err, ErrSkippedRecipe) {
@@ -97,13 +96,21 @@ func (c Catalog) SolveDep(ctx context.Context, have module.Have, distro string, 
 }
 
 // Offered is what the recipes offer below a name, as a module.Have.
+//   - A version a skipped recipe claims is left out, so an older one answers a shorter name.
 func (c Catalog) Offered(ctx context.Context) module.Have {
 	return func(name string) []string {
 		versions, err := c.Versions(ctx, name)
 		if err != nil {
 			return nil
 		}
-		return versions
+		return slices.DeleteFunc(versions, func(v string) bool {
+			if c.claimed(ctx, name+"/"+v) == nil {
+				return false
+			}
+			// A usable recipe of an earlier source, or the same one, still answers.
+			_, _, err := c.Lookup(ctx, name+"/"+v)
+			return errors.Is(err, ErrSkippedRecipe)
+		})
 	}
 }
 

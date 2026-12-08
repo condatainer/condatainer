@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/config"
+	"github.com/condatainer/condatainer/internal/helper/helperscript"
 	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/utils"
 )
@@ -34,6 +35,7 @@ const (
 	UpgradeEdited     UpgradeAction = "edited"
 	UpgradeDropped    UpgradeAction = "dropped"
 	UpgradeUnwritable UpgradeAction = "unwritable"
+	UpgradeNewer      UpgradeAction = "newer" // the offered copy needs a newer client
 )
 
 // UpgradeItem is the plan for one added helper.
@@ -65,7 +67,7 @@ func scriptDirs(layer config.DataLayer) []string {
 	return config.FilterDirsByLayer(dirs, layer)
 }
 
-// fetchScript reads the script an entry names and checks that it is a script the index describes.
+// fetchScript reads the script an entry names, and checks that it is the script the index describes and that its header reads.
 func fetchScript(ctx context.Context, entry RemoteScriptEntry) ([]byte, error) {
 	data, err := entry.Source.ReadFresh(ctx, entry.Path)
 	if err != nil {
@@ -76,6 +78,9 @@ func fetchScript(ctx context.Context, entry RemoteScriptEntry) ([]byte, error) {
 	}
 	if hashHex(data) != entry.SHA256 {
 		return nil, fmt.Errorf("%w: %s", ErrHashMismatch, entry.Path)
+	}
+	if _, err := helperscript.Parse(entry.Path, data); err != nil {
+		return nil, err
 	}
 	return data, nil
 }
@@ -141,6 +146,9 @@ func Add(ctx context.Context, names []string, layer config.DataLayer, force bool
 }
 
 func addOne(ctx context.Context, name string, entry RemoteScriptEntry, dir string, force bool) error {
+	if need := entry.TooNew(); need != "" {
+		return notation.NeedsNewer(need)
+	}
 	rec, err := ReadInstalled(dir)
 	if err != nil {
 		return err
@@ -172,7 +180,7 @@ func addOne(ctx context.Context, name string, entry RemoteScriptEntry, dir strin
 // PlanUpgrade says what an upgrade would do with each added helper, nearest layer first.
 //   - names limits it to those helpers. Empty covers every added helper.
 //   - layer limits it to the directories of one layer.
-//   - A helper is replaced only when the sources offer a different hash and the file is as it was added.
+//   - A helper is replaced only when the sources offer a different hash, this client meets its minimum and the file is as it was added.
 func PlanUpgrade(ctx context.Context, names []string, layer config.DataLayer, w io.Writer) ([]UpgradeItem, error) {
 	offers, err := RefreshRemoteMetadata(ctx, false, w)
 	if err != nil {
@@ -219,6 +227,9 @@ func planUpgrade(offers map[string]RemoteScriptEntry, dirs, names []string) ([]U
 				item.Action = UpgradeEdited
 			case offer.SHA256 == recorded.SHA256:
 				item.Action = UpgradeCurrent
+			case offer.TooNew() != "":
+				item.Action = UpgradeNewer
+				item.Entry = offer
 			case !utils.CanWriteToDir(dir):
 				item.Action = UpgradeUnwritable
 				item.Entry = offer

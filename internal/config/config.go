@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/catalog"
+	"github.com/condatainer/condatainer/internal/lifecycle"
 	"github.com/condatainer/condatainer/internal/scheduler/jobenv"
 )
 
@@ -20,6 +21,8 @@ const ExitCodeJobsSubmitted = 3
 // Version is a variable so tagged release builds can set it with -ldflags -X
 // without modifying tracked source before compilation.
 var Version = "0.1.4"
+
+func init() { lifecycle.Client = Version }
 
 const GitHubRepo = "condatainer/condatainer"
 

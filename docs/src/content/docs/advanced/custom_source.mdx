@@ -58,6 +58,21 @@ The **name** of an overlay is defined in one of two ways:
 - Every placeholder declared in `#PH:` must appear in `#TARGET:`. No two recipes in a source may share the same `#TARGET:`.
 - An overlay with three or more name components (such as `myproj/gtf/47`) is automatically classified as a data overlay. Others are app overlays. `#TYPE:` sets the type explicitly.
 
+## Check a Source
+
+Run these in the source's root folder:
+
+```bash
+condatainer source lint .            # Report every problem, with its file and line
+condatainer source format --check .  # List the files whose headers would be laid out
+condatainer source format .          # Lay them out
+```
+
+- `lint` reads every recipe and helper, and exits with status 1 when it finds a problem, so a CI job can run it.
+- `lint --fix` writes the [`#MIN_VERSION:`](custom_recipe.mdx#min_version) a file needs, and rewrites retired names to their current form. `--level deprecated` does the same for deprecated names.
+- A path can also be a folder or one file. A file outside `recipes/` and `helpers/`, such as a run script, needs `--kind build`, `run` or `helper`.
+- `format` changes only the layout of the headers in recipes and helpers.
+
 ## Add a Source
 
 To register a local directory as a recipe source, provide an alias name and its path:
@@ -111,12 +126,11 @@ condatainer config source add lab https://recipes.example.org/lab
 ```
 
 - The URL points to the root directory that contains `recipes/`.
-- A source served over HTTP requires an `index/` directory with `index/recipes.json.gz`. This index lists every recipe with what a lookup needs: its path, description, dependencies and placeholder values. It is generated rather than written by hand.
+- A source served over HTTP requires an `index/` directory with `index/recipes.json.gz`. This index lists every recipe with what a lookup needs: its path, description, dependencies and placeholder values. `condatainer source index .` writes it, in the source's root folder. Run it again after you change a recipe or a helper.
   - Both index files are an object with `"schema_version": 1` and the entries under `"recipes"` (or `"helpers"` in `index/helpers.json.gz`). A file without the version is refused.
-  - The public `cnt` repository generates its index with `scripts/generate_recipe_index.py` and verifies recipes with `scripts/validate_recipes.py`.
 - Remote indices are cached locally for `metadata_cache_ttl` days (1 day by default). Run `condatainer update` to refresh them immediately.
 - A source that serves helper scripts also needs `index/helpers.json.gz`. See [Share Helpers](#share-helpers).
-- A plain `index/recipes.json` or `index/helpers.json` beside them is only for reading changes in the source's history. CondaTainer reads the `.gz` files.
+- `source index` also writes a plain `index/recipes.json` and `index/helpers.json`, for reading changes in the source's history. CondaTainer reads the `.gz` files.
 
 ## Share Helpers
 

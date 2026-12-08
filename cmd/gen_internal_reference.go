@@ -4,13 +4,20 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io/fs"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/spf13/cobra"
 
+	"github.com/condatainer/condatainer/internal/build/recipe"
+	"github.com/condatainer/condatainer/internal/helper/helperscript"
+	"github.com/condatainer/condatainer/internal/notation"
+	"github.com/condatainer/condatainer/internal/runtime/mount"
+	"github.com/condatainer/condatainer/internal/runtime/runscript"
 	"github.com/condatainer/condatainer/internal/settings"
 	"github.com/condatainer/condatainer/internal/utils"
 )
@@ -23,7 +30,7 @@ func init() {
 var genReferenceCmd = &cobra.Command{
 	Use:    "_gen_reference <dir>",
 	Hidden: true,
-	Short:  "Write the config and CLI reference pages into a directory",
+	Short:  "Write the generated reference pages into a directory",
 	Args:   cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		dir := args[0]
@@ -31,8 +38,9 @@ var genReferenceCmd = &cobra.Command{
 			return err
 		}
 		pages := map[string]string{
-			"config.md": renderConfigReference(),
-			"cli.md":    renderCLIReference(),
+			"config.md":  renderConfigReference(),
+			"cli.md":     renderCLIReference(),
+			"headers.md": renderHeaderReference(),
 		}
 		for name, text := range pages {
 			f, err := utils.CreateFileWritable(filepath.Join(dir, name))
@@ -139,6 +147,174 @@ func referenceText(text string) string {
 	}
 	return strings.Join(parts, "`")
 }
+
+// headerSyntax is how a header line of any kind is written.
+const headerSyntax = "## Writing a header\n" +
+	"\n" +
+	"Headers are comment lines at the top of the file, before the first command. Each has this form:\n" +
+	"\n" +
+	"```text\n" +
+	"#KEY: value option=value option=value ## comment\n" +
+	"```\n" +
+	"\n" +
+	"| Part | How to write it |\n" +
+	"|---|---|\n" +
+	"| `#KEY:` | Capital letters straight after the `#`, then `:`. |\n" +
+	"| `value` | What the header sets. |\n" +
+	"| `option=value` | Optional, with no space around `=`. Only a header with an option table below takes them. |\n" +
+	"| `## comment` | Optional. The header ends where it starts. |\n" +
+	"\n" +
+	"```bash\n" +
+	"#DESC: Tool for C# projects              ## a value only\n" +
+	"#PH: version values=1.2,1.0 default=1.2  ## a value and two options\n" +
+	"#ENV: GENOME_FASTA value={prefix}/genome.fa desc='Genome sequence'\n" +
+	"```\n" +
+	"\n" +
+	"**Option values**\n" +
+	"\n" +
+	"- A list has commas and no spaces: `values=1.2,1.1,1.0`.\n" +
+	"- A value with spaces is quoted: `desc='Genome sequence'`.\n" +
+	"\n" +
+	"**Comments**\n" +
+	"\n" +
+	"- After a header, use `##`. A single `#` is part of the value.\n" +
+	"- On its own line, `#` is enough. A line such as `#TODO:` is read as a header.\n" +
+	"\n" +
+	"### Wrapping a long line\n" +
+	"\n" +
+	"End a line with `\\` to continue the header on the next `#` line. The two lines join with one space, or with none after a comma or `=`.\n" +
+	"\n" +
+	"- Do not break inside a word.\n" +
+	"- The next line cannot be blank or another header.\n" +
+	"- No wrap after `##`.\n" +
+	"- For `##` on its own line, end the line before with `\\` and write `# ##`.\n" +
+	"\n" +
+	"```bash\n" +
+	"# between two words\n" +
+	"#PH: version values=1.2,1.1,1.0 \\\n" +
+	"#   default=1.2\n" +
+	"\n" +
+	"# after a comma\n" +
+	"#PH: version values=1.2,1.1,\\\n" +
+	"#   1.0\n" +
+	"\n" +
+	"# after =\n" +
+	"#INPUT: gtf arch=noarch url=\\\n" +
+	"#   https://example.org/annotation-{{version}}.gtf.gz\n" +
+	"\n" +
+	"# a comment on a line of its own\n" +
+	"#PH: version values=1.2,1.0 \\\n" +
+	"#    ## newest first\n" +
+	"```\n" +
+	"\n"
+
+// headerKinds are the kinds of file the header reference lists, in the order of its sections.
+func headerKinds() []headerKind {
+	return []headerKind{
+		{"Build recipe", "build", recipe.HeaderStruct(), nil, recipe.Examples(), []headerExample{
+			{"app recipe", "app.sh"}, {"data recipe", "data.sh"}, {"OS recipe (`.def`)", "os.def"},
+		}},
+		{"Run script", "run", runscript.HeaderStruct(), mount.Examples(), runscript.Examples(), []headerExample{
+			{"simple script", "sort_bam.sh"}, {"script with a slot", "quant.sh"},
+		}},
+		{"Helper", "helper", helperscript.HeaderStruct(), mount.Examples(), helperscript.Examples(), []headerExample{
+			{"helper", "code-server"},
+		}},
+	}
+}
+
+type headerKind struct {
+	title    string
+	kind     string          // as `source lint --kind` names it
+	header   any             // the struct its header block decodes into
+	shared   fs.FS           // the header examples it shares with another kind, under examples/, or nil
+	files    fs.FS           // its own example files, under examples/
+	complete []headerExample // the complete files, in the order shown
+}
+
+type headerExample struct{ title, file string }
+
+// renderHeaderReference writes the reference page: one section for each kind of file, with its complete examples, then its headers and their examples in the order the reader declares them.
+func renderHeaderReference() string {
+	var b strings.Builder
+	b.WriteString("---\ntitle: Header Reference\ndescription: Every header of a build recipe, a run script and a helper, its options and what each means.\ntableOfContents:\n  maxHeadingLevel: 3\n---\n\n")
+	b.WriteString("<!-- Generated by `condatainer _gen_reference`. Edit the `doc:` tag of the header's field, not this file. -->\n\n")
+	b.WriteString("To write a build recipe, see [Custom Build Recipe](../advanced/custom_recipe.mdx). For a run script, see [In a script](../guides/overlays.md#in-a-script). For a helper, see [Custom Helper](../advanced/custom_helper.mdx).\n\n")
+	b.WriteString(headerSyntax)
+	for _, kind := range headerKinds() {
+		fmt.Fprintf(&b, "## %s\n\n", kind.title)
+		for _, e := range kind.complete {
+			text, _ := fs.ReadFile(kind.files, "examples/"+e.file) // embedded, and a test reads each
+			fmt.Fprintf(&b, "### Example: %s\n\n```bash\n%s```\n\n", e.title, text)
+		}
+		for _, h := range notation.Describe(kind.header) {
+			writeReferenceHeader(&b, h)
+			writeHeaderExamples(&b, kind, h.Key)
+		}
+	}
+	return b.String()
+}
+
+func writeReferenceHeader(b *strings.Builder, h notation.Header) {
+	fmt.Fprintf(b, "### `%s:`\n\n%s\n\n", h.Key, headerText(h.Doc))
+	if h.Value != "" {
+		fmt.Fprintf(b, "- **Value:** %s\n", headerText(h.Value))
+	}
+	fmt.Fprintf(b, "- **Repeats:** %s\n", headerRepeats(h))
+	if h.Added != "" {
+		fmt.Fprintf(b, "- **Added in:** %s\n", h.Added)
+	}
+	b.WriteString("\n")
+	if len(h.Options) == 0 {
+		return
+	}
+	b.WriteString("| Option | Takes | Description |\n|---|---|---|\n")
+	for _, o := range h.Options {
+		doc := headerText(o.Doc)
+		if o.Added != "" {
+			doc += " Added in " + o.Added + "."
+		}
+		fmt.Fprintf(b, "| `%s=` | %s | %s |\n", o.Name, o.Takes, strings.ReplaceAll(doc, "|", `\|`))
+	}
+	b.WriteString("\n")
+}
+
+// headerExampleFile is where a folder keeps the examples of key: "examples/PH.txt".
+func headerExampleFile(key string) string { return "examples/" + strings.TrimPrefix(key, "#") + ".txt" }
+
+// writeHeaderExamples writes the examples of key as one code block, the shared ones first.
+//   - A line with only --- separates two examples, and is written as a blank line.
+func writeHeaderExamples(b *strings.Builder, kind headerKind, key string) {
+	var files []string
+	for _, folder := range []fs.FS{kind.shared, kind.files} {
+		if folder == nil {
+			continue
+		}
+		text, err := fs.ReadFile(folder, headerExampleFile(key))
+		if err != nil {
+			continue // a header may have no example here
+		}
+		files = append(files, strings.ReplaceAll(strings.TrimRight(string(text), "\n"), "\n---\n", "\n\n"))
+	}
+	if len(files) > 0 {
+		fmt.Fprintf(b, "```bash\n%s\n```\n\n", strings.Join(files, "\n\n"))
+	}
+}
+
+// headerRepeats words whether a file may write more than one line of h.
+//   - A header with a slot condition repeats to give other values under other conditions, so one line at most has none.
+func headerRepeats(h notation.Header) string {
+	switch {
+	case !h.Repeats:
+		return "no"
+	case slices.ContainsFunc(h.Options, func(o notation.Option) bool { return strings.HasPrefix(o.Name, "slot.") }):
+		return "only with a `slot.<name>=` condition. One line may have none."
+	}
+	return "yes"
+}
+
+// headerText turns a `doc:` tag into Markdown: a word between single quotes is put in code font.
+func headerText(doc string) string { return cliEscape(strings.ReplaceAll(doc, "'", "`")) }
 
 // renderCLIReference writes the reference page: the global flags, then each visible command, with subcommands one heading level down.
 func renderCLIReference() string {

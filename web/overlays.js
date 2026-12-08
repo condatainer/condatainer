@@ -298,6 +298,7 @@ function _ocBadges(e) {
   if (e.installed)   badges.push('<span class="badge badge-green">installed</span>');
   if (e.is_template) badges.push('<span class="badge badge-amber">template</span>');
   if (e.container)   badges.push('<span class="badge badge-grey">container</span>');
+  if (e.needs)       badges.push('<span class="badge badge-grey">needs CNT ' + escHtml(e.needs) + '</span>');
   if (e.remote)      badges.push('<span class="badge badge-grey">remote</span>');
   return badges.join(' ');
 }
@@ -352,7 +353,7 @@ function ocSelect(i) {
   // vars hold user-entered values; empty means "use the axis's default=".
   // An axis without default= has no default and must be chosen.
   _ocSel = { kind: 'script', entry: e, vars: {}, defaults: {} };
-  if (e.is_template) {
+  if (e.is_template && !e.needs) {
     for (const k of (e.ph_names || [])) {
       _ocSel.defaults[k] = (e.ph_default || {})[k] || '';
       _ocSel.vars[k] = '';
@@ -360,7 +361,8 @@ function ocSelect(i) {
   }
   _ocRenderDetail();
   _ocShowDetail();
-  _ocScheduleInspect();
+  if (e.needs) ocValidate();
+  else _ocScheduleInspect();
 }
 
 function ocSelectConda(i) {
@@ -407,6 +409,12 @@ function _ocRenderDetail() {
       (e.alias ? ' <span class="oc-alias">[' + escHtml(e.alias) + ']</span>' : '') +
       ' ' + _ocBadges(e) + '</div>' +
       (e.description ? '<div class="oc-description">' + escHtml(e.description) + '</div>' : '') + '</div>';
+    if (e.needs) {
+      // Nothing else of a recipe for a newer client is read, so there is nothing to fill in.
+      gid('oc-detail').innerHTML = html + '<div class="oc-note">' + iconSvg('info') +
+        '<span>This build script needs CondaTainer ' + escHtml(e.needs) + ' or newer.</span></div>';
+      return;
+    }
     if (e.is_template) {
       html += '<div class="f-divider">Placeholders</div>';
       for (const k of (e.ph_names || [])) {
@@ -490,6 +498,10 @@ function _ocRenderInspect(info) {
   const box = gid('oc-inspect');
   if (!box) return;
   if (!info) { box.innerHTML = ''; return; }
+  if (info.refused) {
+    box.innerHTML = '<div class="oc-note">' + iconSvg('info') + '<span>' + escHtml(info.refused) + '</span></div>';
+    return;
+  }
   let html = '';
   if ((info.prompts || []).length) html += '<div class="f-divider">Required input</div>';
   (info.prompts || []).forEach((p, i) => {
@@ -521,6 +533,7 @@ function ocValidate() {
   if (!btn || !_ocSel) return;
   let ok = true;
   if (_ocSel.kind === 'script') {
+    if (_ocSel.entry.needs || (_ocInspectRes && _ocInspectRes.refused)) ok = false;
     if (_ocInspectPending || _ocUnchosen().length) ok = false;
     const n = (_ocInspectRes && _ocInspectRes.prompts) ? _ocInspectRes.prompts.length : 0;
     for (let i = 0; i < n; i++) {

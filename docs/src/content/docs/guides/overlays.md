@@ -252,6 +252,7 @@ condatainer run quant.sh sample1
 - A `#DEP:` line takes an overlay name as `-o` does, or the path of an overlay file such as `/project/env.img`.
 - A tool or OS name can be shorter than its version, such as `samtools/1` or `r/4.6`. CondaTainer picks the newest installed version it matches. A data overlay such as `grch38/genome/gencode` is written in full.
 - Without scheduler directives, `run` runs the script on the current machine.
+- The [Header Reference](../reference/headers.md#run-script) lists every header of a run script, its options and examples.
 
 #### Limit the version
 
@@ -302,11 +303,12 @@ condatainer run --slot index=grch38/salmon/2.7.0/gencode47-decoy-k31 quant.sh sa
 
 #### Check what the overlay provides
 
-`env=` lists the variables the overlay must export, and `bin=` lists the commands it must put on `PATH`:
+`env=` lists the variables the overlay must export, and `bin=` lists the commands it must have. A command is a name, found in the overlay's `bin/`, or an absolute path:
 
 ```bash
 #SLOT: index env=SALMON_INDEX_DIR
 #SLOT: trimmer bin=trim_galore
+#SLOT: base bin=/usr/bin/R type=os
 ```
 
 A slot takes only an overlay that has them.
@@ -363,7 +365,7 @@ To give the script different CPUs, memory or time for each overlay, see [Resourc
 
 ```text
 [CNT✗] Cannot parse bad.sh:
-bad.sh:3: #FOO: it is not read here; the headers read are #DESC, #DEP, #SLOT, #BIND, #NCPU, #MEM, #TIME, #GPU, #NAME, #OUTPUT, #ERROR, #PARTITION, #ACCOUNT, #WRITABLE, #FAKEROOT
+bad.sh:3: #FOO: is not a run script header in CondaTainer 0.2.0
 bad.sh:4: #MEM: no value is given
 bad.sh:5: #NCPU: "0" is not a positive whole number
 ```

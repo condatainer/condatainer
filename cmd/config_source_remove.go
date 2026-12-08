@@ -13,8 +13,8 @@ import (
 var configSourceRemoveCmd = &cobra.Command{
 	Use:     "remove [flags] <name>",
 	Aliases: []string{"rm"},
-	Short:   "Remove a recipe source and its token",
-	Long: `Remove a recipe source from its config layer, with its recipe token.
+	Short:   "Remove a source and its token",
+	Long: `Remove a source from its config layer, with its recipe token.
 
 - Its registry token goes with it.
 - Registry logins stay. ` + "`condatainer registry logout`" + ` removes them.

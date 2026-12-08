@@ -1,0 +1,7 @@
+#PARAM: auth default=github values=github,microsoft desc='Sign-in provider'
+---
+#PARAM: password export=PASSWORD optional=true desc='Password (empty for none)'
+---
+#PARAM: workspace desc='Workspace name'    ## no default, so it must be given
+---
+#PARAM: threads default=4 values=8,4,2 sort=down desc='Threads'

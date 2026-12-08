@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/condatainer/condatainer/internal/build/recipe"
@@ -108,23 +111,46 @@ func (h *httpBackend) httpClient() *http.Client {
 }
 
 // entries reads the generated index, which a source publishes compressed only.
+//   - An entry for a newer client is skipped, and its deps, ph and arch are never decoded.
 func (h *httpBackend) entries(ctx context.Context) (map[string]*recipe.Entry, []SkippedRecipe, error) {
-	gz, err := h.read(ctx, recipeIndex)
+	gz, err := h.read(ctx, RecipeIndex)
 	if err != nil {
 		return nil, nil, err
 	}
 	data, err := gunzip(gz)
 	if err != nil {
-		return nil, nil, fmt.Errorf("%s: %s: %w", h.src.Name, recipeIndex, err)
+		return nil, nil, fmt.Errorf("%s: %s: %w", h.src.Name, RecipeIndex, err)
 	}
-	var raw map[string]*recipe.Entry
+	var raw map[string]json.RawMessage
 	if err := DecodeIndex(data, "recipes", &raw); err != nil {
 		return nil, nil, fmt.Errorf("%s index: %w", h.src.Name, err)
 	}
-	for name, e := range raw {
+	out := make(map[string]*recipe.Entry, len(raw))
+	var skipped []SkippedRecipe
+	for _, name := range slices.Sorted(maps.Keys(raw)) {
+		var head struct {
+			Path           string `json:"path"`
+			Description    string `json:"description"`
+			URL            string `json:"url"`
+			TargetTemplate string `json:"target_template"`
+			MinVersion     string `json:"min_version"`
+		}
+		if err := json.Unmarshal(raw[name], &head); err != nil {
+			return nil, nil, fmt.Errorf("%s index: %s: %w", h.src.Name, name, err)
+		}
+		if tooNew(head.MinVersion) {
+			skipped = append(skipped, skipNewer(name, &recipe.Entry{Path: head.Path, Description: head.Description,
+				URL: head.URL, TargetTemplate: head.TargetTemplate, MinVersion: head.MinVersion}))
+			continue
+		}
+		e := &recipe.Entry{}
+		if err := json.Unmarshal(raw[name], e); err != nil {
+			return nil, nil, fmt.Errorf("%s index: %s: %w", h.src.Name, name, err)
+		}
 		e.Derive(name)
+		out[name] = e
 	}
-	return raw, nil, nil
+	return out, skipped, nil
 }
 
 // gunzip reads a gzip file, up to maxIndexSize.

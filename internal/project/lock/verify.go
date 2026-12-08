@@ -2,6 +2,7 @@ package lock
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -13,9 +14,11 @@ import (
 
 	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/artifact/capsule"
+	"github.com/condatainer/condatainer/internal/artifact/key"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/build/recipe"
 	"github.com/condatainer/condatainer/internal/module"
+	"github.com/condatainer/condatainer/internal/notation"
 )
 
 // MaxSourceBytes bounds any file read out of a lock. A vendored source is a
@@ -32,9 +35,14 @@ type Entry struct {
 	// taken on trust from the manifest.
 	Identity meta.KeyRef
 	Equiv    meta.KeyRef
+	// Model holds the inputs Identity was regenerated from, nil for a build with no recipe.
+	Model *key.Model
 	// Archs are the architectures the vendored recipe's #INPUT: lines build for,
 	// empty for an entry with no recipe or one with no source.
 	Archs []recipe.Arch
+	// NoRebuild is why this client cannot rebuild from the vendored recipe,
+	// empty when it can. The entry verifies either way.
+	NoRebuild string
 }
 
 // Verified is a checkout's artifact closure, keyed by relative artifact path.
@@ -355,22 +363,34 @@ func readEntry(lockDir, relative string) (*Entry, []Problem) {
 		return nil, fail("%v", err)
 	}
 
-	return &Entry{Path: relative, Manifest: record.Manifest,
+	entry := &Entry{Path: relative, Manifest: record.Manifest,
 		Identity: record.Derived.Identity.Ref, Equiv: record.Derived.Equiv.Ref,
-		Archs: recipeArchs(record.Sources)}, nil
+		Model: record.Derived.IdentityModel}
+	entry.Archs, entry.NoRebuild = readRecipe(record.Sources)
+	return entry, nil
 }
 
-// recipeArchs returns the architectures the vendored recipe builds for, if the entry has a recipe.
-func recipeArchs(sources map[string][]byte) []recipe.Arch {
+// readRecipe reads the vendored recipe, if the entry has one, as a rebuild would.
+//   - archs are the architectures it builds for.
+//   - noRebuild is why it does not read: the release it needs, else its first problem.
+func readRecipe(sources map[string][]byte) (archs []recipe.Arch, noRebuild string) {
 	text, ok := sources[meta.RecipeFileName]
 	if !ok {
-		return nil
+		return nil, ""
 	}
 	rec, err := recipe.Parse(meta.RecipeFileName, bytes.NewReader(text))
-	if err != nil {
-		return nil
+	if err == nil {
+		return rec.Arch, ""
 	}
-	return rec.Arch
+	if min, _, _ := notation.MinVersion(text); min != "" && errors.Is(err, notation.ErrNewer) {
+		return nil, "needs CNT " + min + " to rebuild"
+	}
+	reason := err.Error()
+	if bad, ok := notation.Embedded(err, "vendored recipe"); ok {
+		reason = bad.Lines()
+	}
+	reason, _, _ = strings.Cut(reason, "\n")
+	return nil, reason
 }
 
 // Sources reads one verified entry's vendored build inputs, keyed as

@@ -221,6 +221,9 @@ type Source struct {
 	// TargetTemplate is the #TARGET: the name was rendered from, empty for a
 	// recipe that is not a template.
 	TargetTemplate string `json:"target_template,omitempty"`
+	// Env are the #ENV: values the build derived its keys from, with {prefix}
+	// intact, so verification never reads the recipe's headers.
+	Env []EnvVar `json:"env,omitempty"`
 	// RequiresInput reports that the recipe declared asked #INPUT: prompts, so a
 	// rebuild needs a human. The answers themselves are never
 	// recorded.

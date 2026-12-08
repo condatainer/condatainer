@@ -50,6 +50,11 @@ function _hmBadge(state) {
   return '';
 }
 
+// _hmNeeds is the badge of a copy this client is too old for.
+function _hmNeeds(label, release) {
+  return release ? '<span class="badge badge-grey">' + label + ' CNT ' + escHtml(release) + '</span>' : '';
+}
+
 // _hmOfferState is the state of an offered helper in the layer an Add would go
 // to: the selected layer, else the default one. It is "added" or "newer" when
 // that layer already holds the helper, and "" when it does not. With no
@@ -80,11 +85,12 @@ function hmRender() {
   }
   html += _hmShownAvail.map((h, i) => {
     const state = _hmOfferState(h);
+    const needs = state ? '' : h.needs;
     return '<div class="modal-row">' +
       '<span class="modal-row-name"><span class="oc-row-name">' + escHtml(h.name) + '</span>' +
         (h.description ? '<span class="oc-description">' + escHtml(h.description) + '</span>' : '') + '</span>' +
-      '<span class="modal-row-size">' + _hmBadge(state) + '</span>' +
-      (state ? '' : '<button class="btn btn-sm btn-primary" onclick="hmAdd(' + i + ')">Add</button>') +
+      '<span class="modal-row-size">' + _hmBadge(state) + _hmNeeds('needs', needs) + '</span>' +
+      (state || needs ? '' : '<button class="btn btn-sm btn-primary" onclick="hmAdd(' + i + ')">Add</button>') +
     '</div>';
   }).join('');
   gid('hm-available-list').innerHTML = html;
@@ -102,7 +108,8 @@ function hmRender() {
         '<span class="modal-row-name"><span class="oc-row-name">' + escHtml(s.name) + '</span>' +
           (s.description ? '<span class="oc-description">' + escHtml(s.description) + '</span>' : '') + '</span>' +
         '<span class="modal-row-size">' +
-          (s.hidden_by ? '<span class="badge badge-grey" title="' + escHtml(s.hidden_by) + '">hidden</span>' : '') + '</span>' +
+          (s.hidden_by ? '<span class="badge badge-grey" title="' + escHtml(s.hidden_by) + '">hidden</span>' : '') +
+          _hmNeeds('newer needs', s.needs) + '</span>' +
         (s.newer ? '<button class="btn btn-sm btn-primary" onclick="hmUpgrade(' + i + ')">Upgrade</button>' : '') +
         (s.added ? '<button class="btn btn-sm btn-flat btn-icon btn-icon-danger" title="Remove" onclick="hmRemove(' + i + ')">' + iconSvg('delete') + '</button>' : '') +
       '</div>';
@@ -182,7 +189,7 @@ async function hmUpgradeAll() {
   }
   let msg = 'Replace ' + replace.length + ' helper(s)?\n' + replace.map(p => '  ' + p.name + '  (' + p.layer + ')').join('\n');
   if (kept.length) {
-    msg += '\n\nKept: ' + kept.map(p => p.name + ' (' + p.action + ')').join(', ');
+    msg += '\n\nKept: ' + kept.map(p => p.name + ' (' + (p.needs ? 'needs CNT ' + p.needs : p.action) + ')').join(', ');
   }
   if (!(await askConfirm(msg, { title: 'Upgrade helpers', okLabel: 'Upgrade' }))) return;
   hmPost('Upgrading helpers', 'api/helpers/upgrade', {});

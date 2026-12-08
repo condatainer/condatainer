@@ -189,7 +189,7 @@ func unregisteredKey(l *config.Layer, key, where string) configFinding {
 		}
 		return f
 	}
-	if r, ok := settings.LookupRemoved(key); ok {
+	if r, ok := settings.LookupRetired(key); ok {
 		return configFinding{Where: where, Message: r.Text() + "; its value is ignored", Problem: true}
 	}
 	return configFinding{Where: where, Message: fmt.Sprintf("unknown key %q", key), Problem: true}
@@ -249,8 +249,8 @@ func checkEnvironment(environ []string) []configFinding {
 	for _, a := range settings.AllAliases() {
 		renamed[settings.EnvName(a.Old)] = a
 	}
-	gone := map[string]settings.RemovedKey{}
-	for _, r := range settings.RemovedKeys() {
+	gone := map[string]settings.RetiredKey{}
+	for _, r := range settings.RetiredKeys() {
 		gone[settings.EnvName(r.Name)] = r
 	}
 	var names []string
@@ -265,7 +265,7 @@ func checkEnvironment(environ []string) []configFinding {
 	for i, name := range names {
 		switch a, isOld := renamed[name]; {
 		case isOld:
-			out[i] = configFinding{Where: name, Message: fmt.Sprintf("deprecated%s; use %s", sinceWords(a.Since), settings.EnvName(a.New)), Deprecated: true}
+			out[i] = configFinding{Where: name, Message: fmt.Sprintf("deprecated%s; use %s", sinceWords(a.DeprecatedIn), settings.EnvName(a.New)), Deprecated: true}
 		case gone[name].Name != "":
 			out[i] = configFinding{Where: name, Message: gone[name].Text() + "; the variable is ignored", Problem: true}
 		default:

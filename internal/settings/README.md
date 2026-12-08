@@ -31,19 +31,22 @@ The registry of config keys. A package declares the keys it reads, and reads the
 
 ## Renames and removals
 
-- A rename is declared on the new key with `Replaces(old, Since(v))`. The old name reads as the new key in its own layer, so layer priority holds.
+- A rename is declared on the new key with `Renamed(old, DeprecatedIn(v))`. The old name reads as the new key in its own layer, so layer priority holds.
   - In one layer the new name wins, and `config check` reports the stale one.
   - `CNT_CONFIG_<OLD>` is read the same way, and the new variable wins when both are set.
   - `Migrate` converts a value whose shape changed.
-- A removed key is declared with `Removed(name, message, Since(v))`. Its value is reported once and ignored.
-- `Deprecated(message, Since(v))` marks a key that still works. Using it warns once.
-- `Since` is required. `RemoveIn(v)` is checked by a test that fails once the release reaches it, so the line gets deleted.
+- A retired key is declared with `Retired(name, message, RetiredIn(v))`. Its value is reported once and ignored.
+- `Deprecated(message, DeprecatedIn(v))` marks a key that still works. Using it warns once.
+- A rename and a deprecation require `DeprecatedIn`. A retired key requires `RetiredIn`.
+- Each declaration carries a `lifecycle.Record`, and a bad record panics when the key is declared.
+- `RetiredIn(v)` on a rename or a deprecation is checked by a test that fails once the release reaches it, so the declaration becomes a retired key in that change.
 - A shared config may be read by several versions at once.
   - `config check --fix` needs `-l` and rewrites one layer's file per run.
   - `--keep-old` writes the new name and leaves the old one, so an older version still reads it. A later `--fix` drops it.
   - An alias is deleted only after every version in use knows the new name.
 - Names never collide: an old name, a removed name and a live key cannot share a name or a variable.
-- Before the first release no alias is declared. The rule once released is that a rename or removal adds `Replaces` or `Removed` in the same change.
+- From the first stable release, the released key names are listed, and a test fails when one disappears undeclared.
+- Before the first release no alias is declared. The rule once released is that a rename or retirement adds `Renamed` or `Retired` in the same change.
 
 ## Kinds
 

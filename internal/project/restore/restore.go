@@ -581,7 +581,7 @@ func verify(entry *lock.Entry, path string, match Match) (compare.Verdict, []str
 		Identity: entry.Identity.Digest(), Equiv: entry.Equiv.Digest(),
 		IdentityScheme: entry.Identity.Scheme, EquivScheme: entry.Equiv.Scheme,
 		Dependencies: entry.Manifest.Dependencies,
-	}
+	}.WithModel(entry.Model)
 	outcome := compare.Compare(want, got)
 	diffs := make([]string, 0, len(outcome.Diffs))
 	for _, diff := range outcome.Diffs {

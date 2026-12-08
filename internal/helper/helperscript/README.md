@@ -11,6 +11,7 @@ Reads the header block of a helper script.
 - Any other header is warned about and skipped, so a helper written for a newer client still starts on an older one, and its script falls back.
   - An option a header does not take is refused, since a line read without it would mean something else.
 - Every line is read and every problem returned at once, so an author fixes a script in one pass.
+  - A script for a newer client is the exception. Its description and minimum are still returned, so a list shows it.
 - It never resolves, binds, asks or starts anything. The caller does, from the `Header`.
 
 ## Parameters

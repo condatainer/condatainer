@@ -13,7 +13,7 @@ Resolves a module name to a recipe.
 - Nothing pre-solves conda. Micromamba solves against the whole environment, and a second opinion could only agree or be wrong.
 - The scheduler is absent too. Recipes read normalized `$NCPU` and `$MEM`, which the scheduler package produces.
 - `catalog` and `scheduler` never import each other. `build` and the commands import both.
-- `catalog` never imports `config`, which imports it to open the recipe sources.
+- `catalog` never imports `config`, which imports it to open the sources.
 
 ## Resolving a raw name
 
@@ -40,11 +40,19 @@ Resolves a module name to a recipe.
 - An unreachable source keeps its place. Dropping it would let first-wins promote the next source's recipes while the build looks normal.
   - It stays in the list carrying its error. Lookups skip it and the caller reports it once.
   - A catalog where every source failed is empty, not an error.
-- A directory source skips a recipe that does not read and keeps the rest. Each recipe is read on its own, so one file's error says nothing about another.
-- A skipped recipe keeps its names claimed. A lookup of one returns the recipe's error, and no later source and no conda fallback answers for it.
+- A recipe is skipped when the client cannot use it: a directory source's file does not read, or a recipe's `#MIN_VERSION:` is above the client.
+  - The rest of the source is kept. Each recipe is read on its own, so one file's error says nothing about another.
+  - One rule serves both, so a name never changes what it builds without a word.
+- A skipped recipe keeps its names claimed. A name only it answers is refused with why, and no later source and no conda fallback answers for it.
+  - A plain recipe claims its name. The bare and partial names that reach it are refused too, when no other version answers them.
   - A template claims every name its `#TARGET:` fits, with any value, and the bare family name. `#TARGET:` is read alone, so a template whose other headers are broken still claims.
   - A template whose `#TARGET:` cannot be read claims by its file name without `-template`.
+  - An older version that is usable answers a bare or partial name.
   - An installed overlay still resolves past it, since it runs without its recipe.
+  - A `channel::` name is conda's, whatever the recipes claim.
+- A recipe for a newer client is listed with the release it needs. One that does not read is reported instead.
+  - Its `deps`, `ph` and `arch` are never decoded, since a newer client may have changed their shape.
+  - It claims by its name and `#TARGET:` alone, so a template for a newer client claims its whole family.
 - Only an HTTP source has an index or a cache. A directory source reads its files, which are authoritative and free to stat.
 - A client reads only `index/recipes.json.gz` and `index/helpers.json.gz`. The index exists for a fetch, so it is compressed once when it is written, whatever the host.
   - A source may keep the plain `.json` beside it, as cnt does, so its git history shows each change. No client reads it.
@@ -58,7 +66,7 @@ Resolves a module name to a recipe.
   - A name only another machine's list holds is `ErrUnsupportedArch`, not a miss. A miss would let a later source or the conda fallback build a version the recipe withholds from this machine.
   - The index keeps the `#PH:` lines as written: under `ph`, each axis is a list of lines, each with its `arch=`, values and `default=`. One shape serves an axis with and without `arch=`, and a default stays beside its own list.
   - A machine's lists are derived when a source is read, and never stored. The index is built from the recipes, never from one machine's view of them.
-- A remote source skips nothing. Its index is built ahead, and a recipe is read only when a build fetches it, so a bad one fails that build alone.
+- A remote source skips only what needs a newer client, which the entry's `min_version` says. Its index is built ahead, and a recipe is read only when a build fetches it, so a bad one fails that build alone.
 - A stale index beats a failed fetch. An expired entry with no route out is served with a flag set. That is a compute node, not an error.
 - A private HTTP source is one read with a token, tested on GitHub's raw host only.
   - No token on a private repository gives 404, as does a wrong URL. A bad token gives 401, retried once without it, and a refusal after that is reported as the token's.

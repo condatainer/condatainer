@@ -21,15 +21,17 @@ import (
 //
 // A field is a string, bool, int, []string, a pointer to one of them, or a type whose pointer has UnmarshalText.
 // A pointer field stays nil when its option is absent.
-// Decode panics when dst is not a pointer to a struct, or when the struct's tags break these rules.
-func Decode(a Annotation, dst any) error {
+//
+// The struct's declared Changes apply: a renamed name or value reads as its new one, a deprecated one reads as written, and each gives a warning. A retired one is refused.
+// Decode panics when dst is not a pointer to a struct, or when the struct's tags or changes break these rules.
+func Decode(a Annotation, dst any) (warnings []*Error, err error) {
 	rv := reflect.ValueOf(dst)
 	if rv.Kind() != reflect.Pointer || rv.IsNil() || rv.Elem().Kind() != reflect.Struct {
 		panic(fmt.Sprintf("notation: Decode needs a pointer to a struct, not %T", dst))
 	}
 	p := planOf(rv.Elem().Type())
 	if a.Err != nil {
-		return &Error{Key: a.Key, Line: a.Line, Err: a.Err}
+		return nil, &Error{Key: a.Key, Line: a.Line, Err: a.Err}
 	}
 	s := rv.Elem()
 	if p.line >= 0 {
@@ -37,9 +39,9 @@ func Decode(a Annotation, dst any) error {
 	}
 	if p.text >= 0 {
 		if err := setText(s.Field(p.text), a.Value); err != nil {
-			return &Error{Key: a.Key, Line: a.Line, Err: err}
+			return nil, &Error{Key: a.Key, Line: a.Line, Err: err}
 		}
-		return nil
+		return nil, nil
 	}
 	return p.declaration(a, s)
 }
@@ -57,6 +59,7 @@ type plan struct {
 	value, text, line int
 	options           map[string]int
 	prefixes          map[string]int
+	changes           *changeSet
 }
 
 var plans sync.Map
@@ -137,6 +140,9 @@ func buildPlan(t reflect.Type) *plan {
 			panic(fmt.Sprintf("notation: %s: %q is both an option and a prefix", t.Name(), prefix))
 		}
 	}
+	option := func(name string) bool { _, ok := p.options[name]; return ok }
+	live := func(name string) bool { _, prefix := p.prefixes[name]; return prefix || option(name) }
+	p.changes = indexChanges(t, changesOf(t), live, option, utils.IsName, nil)
 	return p
 }
 
@@ -157,10 +163,10 @@ func decodable(t reflect.Type) bool {
 	return false
 }
 
-// declaration decodes a value and its options.
-func (p *plan) declaration(a Annotation, s reflect.Value) error {
-	fail := func(option string, err error) error {
-		return &Error{Key: a.Key, Line: a.Line, Option: option, Err: err}
+// declaration decodes a value and its options, and gives the warnings of the changes it met.
+func (p *plan) declaration(a Annotation, s reflect.Value) (warns []*Error, err error) {
+	fail := func(option string, err error) ([]*Error, error) {
+		return warns, &Error{Key: a.Key, Line: a.Line, Option: option, Err: err}
 	}
 	words, err := splitWords(a.Value)
 	if err != nil {
@@ -173,27 +179,74 @@ func (p *plan) declaration(a Annotation, s reflect.Value) error {
 			break
 		}
 	}
-	if err := setText(s.Field(p.value), strings.Join(words[:first], " ")); err != nil {
+	head := make([]string, first)
+	for i, w := range words[:first] {
+		if head[i], err = dequote(w); err != nil {
+			return fail("", err)
+		}
+	}
+	if err := setText(s.Field(p.value), strings.Join(head, " ")); err != nil {
 		return fail("", err)
 	}
-	seen := map[string]bool{}
-	for _, w := range words[first:] {
+	seen := map[string]string{} // the option read, and the name that wrote it
+	for n, w := range words[first:] {
 		if !isOption(w) {
 			return fail("", utils.Refuse(ErrSyntax, "%q follows an option, so it must be name=value too", w))
 		}
-		name, text, _ := strings.Cut(w, "=")
-		if seen[name] {
-			return fail(name, utils.Refuse(ErrOption, "%s= is written twice", name))
+		written, raw, _ := strings.Cut(w, "=")
+		name := written
+		if c, ok := p.changes.name(written); ok && c.DeprecatedIn != "" {
+			if c.retired() {
+				return fail(written, c.refusal())
+			}
+			if c.New != "" {
+				name = c.New
+			}
+			warns = append(warns, deprecated(a, written, c))
 		}
-		seen[name] = true
-		if text == "" {
-			return fail(name, utils.Refuse(ErrOption, "%s= has no value", name))
+		if by, dup := seen[name]; dup {
+			if by == written {
+				return fail(written, utils.Refuse(ErrOption, "%s= is written twice", written))
+			}
+			return fail(written, utils.Refuse(ErrOption, "%s= and %s= are the same option, so a line takes one of them", by, written))
 		}
-		if err := p.setOption(s, name, text); err != nil {
-			return fail(name, err)
+		seen[name] = written
+		if raw == "" || raw == "''" || raw == `""` {
+			return fail(written, utils.Refuse(ErrOption, "%s= has no value", written))
+		}
+		i, known := p.options[name]
+		list := known && isList(s.Field(i).Type())
+		var values []string
+		if list {
+			if strings.HasSuffix(raw, ",") && first+n+1 < len(words) {
+				return fail(written, utils.Refuse(ErrValue, "%s= has a blank after a comma; a list is written with none", written))
+			}
+			values = listEntries(raw)
+		} else {
+			text, err := unquote(raw)
+			if err != nil {
+				return fail(written, err)
+			}
+			values = []string{text}
+		}
+		if known {
+			used, err := p.changes.value(name, values)
+			for _, c := range used {
+				warns = append(warns, deprecated(a, name, c))
+			}
+			if err != nil {
+				return fail(written, err)
+			}
+		}
+		if list {
+			if err := setList(s.Field(i), values); err != nil {
+				return fail(written, fmt.Errorf("%s=: %w", name, err))
+			}
+		} else if err := p.setOption(s, name, values[0]); err != nil {
+			return fail(written, err)
 		}
 	}
-	return nil
+	return warns, nil
 }
 
 func (p *plan) setOption(s reflect.Value, name, text string) error {
@@ -270,16 +323,46 @@ func setText(v reflect.Value, text string) error {
 		}
 		v.SetInt(int64(n))
 	case reflect.Slice:
-		entries := strings.Split(text, ",")
-		if slices.Contains(entries, "") {
-			return utils.Refuse(ErrValue, "%q has an empty entry", text)
-		}
-		out := reflect.MakeSlice(v.Type(), len(entries), len(entries))
-		for i, e := range entries {
-			out.Index(i).SetString(e)
-		}
-		v.Set(out)
+		return setList(v, strings.Split(text, ","))
 	}
+	return nil
+}
+
+// listUnmarshaler is a type that reads a list from its entries, so a comma inside a quoted entry stays in it.
+type listUnmarshaler interface{ UnmarshalList(entries []string) error }
+
+// isList reports whether an option read into a field of type t takes a list.
+func isList(t reflect.Type) bool {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if reflect.PointerTo(t).Implements(reflect.TypeFor[listUnmarshaler]()) {
+		return true
+	}
+	return t.Kind() == reflect.Slice && !reflect.PointerTo(t).Implements(textUnmarshaler)
+}
+
+// setList decodes the entries of a list into v, which is addressable.
+func setList(v reflect.Value, entries []string) error {
+	if v.Kind() == reflect.Pointer {
+		n := reflect.New(v.Type().Elem())
+		if err := setList(n.Elem(), entries); err != nil {
+			return err
+		}
+		v.Set(n)
+		return nil
+	}
+	if u, ok := v.Addr().Interface().(listUnmarshaler); ok {
+		return u.UnmarshalList(entries)
+	}
+	if slices.Contains(entries, "") {
+		return utils.Refuse(ErrValue, "%q has an empty entry", strings.Join(entries, ","))
+	}
+	out := reflect.MakeSlice(v.Type(), len(entries), len(entries))
+	for i, e := range entries {
+		out.Index(i).SetString(e)
+	}
+	v.Set(out)
 	return nil
 }
 

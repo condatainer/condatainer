@@ -204,8 +204,9 @@ func withSourceTokens(specs []catalog.Spec) []catalog.Spec {
 var warnSourcesOnce sync.Once
 
 // WarnUnreachableSources reports sources that could not be read, and recipes a
-// source skipped, once per process however many names get resolved. Call it
-// after the catalog has been consulted.
+// source could not read, once per process however many names get resolved. Call
+// it after the catalog has been consulted. A recipe for a newer client is not
+// reported: a list marks it, and a name that needs it says so.
 func WarnUnreachableSources(ctx context.Context, cat catalog.Catalog) {
 	warnSourcesOnce.Do(func() {
 		log := logging.FromContext(ctx)
@@ -217,6 +218,9 @@ func WarnUnreachableSources(ctx context.Context, cat catalog.Catalog) {
 				log.Warn("Source not refreshed, using the cached index", "source", s.Name)
 			}
 			for _, skipped := range s.Skipped {
+				if skipped.Newer != nil {
+					continue
+				}
 				var bad *notation.FileError
 				if errors.As(skipped.Err, &bad) {
 					log.Warn(fmt.Sprintf("Source %s: %s is skipped until it is fixed:\n%s", s.Name, skipped.Key, bad.Lines()))

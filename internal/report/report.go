@@ -364,6 +364,7 @@ type Recipe struct {
 	Alias       string    `json:"alias,omitempty"`
 	Installed   bool      `json:"installed"`
 	Buildable   bool      `json:"buildable"`
+	Needs       string    `json:"needs,omitempty"` // the release it needs, when this client is too old for it
 	Source      string    `json:"source,omitempty"`
 	Recipe      string    `json:"recipe,omitempty"`
 	Description string    `json:"description,omitempty"`

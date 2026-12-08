@@ -91,6 +91,7 @@ export default defineConfig({
 					items: [
 						{ label: 'CLI', slug: 'reference/cli' },
 						{ label: 'Configuration', slug: 'reference/config' },
+						{ label: 'Headers', slug: 'reference/headers' },
 					],
 				},
 			],

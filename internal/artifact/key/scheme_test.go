@@ -8,7 +8,30 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/conda"
+	"github.com/condatainer/condatainer/internal/lifecycle"
 )
+
+// Verification hashes the recipe and never reads its headers, so a recipe the reader refuses still verifies.
+func TestVerifyDoesNotReadRecipeHeaders(t *testing.T) {
+	recipe := []byte("#MIN_VERSION: not-a-version\n#NOPE: x\necho\n")
+	m := meta.Manifest{
+		SchemaVersion: meta.SchemaVersion,
+		Name:          "tool/1.0",
+		Type:          artifact.TypeApp,
+		BuildType:     "script",
+		Platform:      meta.NativePlatform(),
+		Source:        meta.Source{Files: []string{meta.RecipeFileName}},
+	}
+	sources := Sources{meta.RecipeFileName: recipe}
+	derived, err := Generate(m, sources)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Keys = derived.Keys()
+	if _, err := Verify(m, sources); err != nil {
+		t.Errorf("Verify = %v", err)
+	}
+}
 
 func TestScriptSchemesHaveCanonicalPreimages(t *testing.T) {
 	recipe := []byte("#TARGET:data/{{v}}\n#PH: v values=1,2\n#ENV: B value={prefix}/b\n#ENV: A value={{v}}\necho {{v}}\n")
@@ -24,6 +47,7 @@ func TestScriptSchemesHaveCanonicalPreimages(t *testing.T) {
 		Source: meta.Source{
 			Files:        []string{meta.RecipeFileName},
 			Placeholders: map[string]string{"v": "1"},
+			Env:          []meta.EnvVar{{Key: "B", Value: "{prefix}/b"}, {Key: "A", Value: "1"}},
 		},
 		Dependencies: []meta.Dependency{
 			{Name: "star/1", Type: artifact.TypeApp, Identity: starID, Equiv: starEq, Role: meta.RoleApp},
@@ -158,15 +182,20 @@ func TestVerifyRejectsOldAndUnknownSchemes(t *testing.T) {
 	unknownIdentity := base
 	unknownIdentity.Keys = generated.Keys()
 	unknownIdentity.Keys.Identity.Scheme = "script-identity-v2"
-	if _, err := Verify(unknownIdentity, sources); err == nil {
-		t.Error("unknown identity scheme was accepted")
+	if _, err := Verify(unknownIdentity, sources); err == nil || err.Error() != "unknown key scheme script-identity-v2" {
+		t.Errorf("unknown identity scheme: %v", err)
 	}
 
 	unknownEquiv := base
 	unknownEquiv.Keys = generated.Keys()
 	unknownEquiv.Keys.Equiv.Scheme = "script-equiv-v2"
-	if _, err := Verify(unknownEquiv, sources); err == nil {
-		t.Error("unknown equivalence scheme was accepted")
+	unknownEquiv.Build.Tools = meta.BuildTools{Condatainer: meta.Tool{Version: "9.0.0"}, Apptainer: meta.Tool{Name: "apptainer", Version: "1.4.0"}}
+	release := lifecycle.Client
+	lifecycle.Client = "1.0.0"
+	t.Cleanup(func() { lifecycle.Client = release })
+	want := "unknown key scheme script-equiv-v2 (built by CondaTainer 9.0.0; this is 1.0.0)"
+	if _, err := Verify(unknownEquiv, sources); err == nil || err.Error() != want {
+		t.Errorf("unknown equivalence scheme: %v", err)
 	}
 
 	mismatchedPair := base

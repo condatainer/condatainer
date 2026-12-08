@@ -11,19 +11,19 @@ func TestFlag(t *testing.T) {
 		Writable Flag `key:"#WRITABLE"`
 		Fakeroot Flag `key:"#FAKEROOT"`
 	}
-	if err := DecodeHeader([]byte("#!/bin/bash\n#WRITABLE:\n#FAKEROOT: true\n"), &h); err != nil || !h.Writable || !h.Fakeroot {
+	if _, err := DecodeHeader([]byte("#!/bin/bash\n#WRITABLE:\n#FAKEROOT: true\n"), &h); err != nil || !h.Writable || !h.Fakeroot {
 		t.Errorf("got %+v, %v; want both on", h, err)
 	}
 	var off struct {
 		Writable Flag `key:"#WRITABLE"`
 	}
-	if err := DecodeHeader([]byte("#!/bin/bash\n"), &off); err != nil || off.Writable {
+	if _, err := DecodeHeader([]byte("#!/bin/bash\n"), &off); err != nil || off.Writable {
 		t.Errorf("an absent flag: %+v, %v", off, err)
 	}
-	if err := DecodeHeader([]byte("#!/bin/bash\n#WRITABLE: false\n"), &off); err != nil || off.Writable {
+	if _, err := DecodeHeader([]byte("#!/bin/bash\n#WRITABLE: false\n"), &off); err != nil || off.Writable {
 		t.Errorf("#WRITABLE: false: %+v, %v; want off", off, err)
 	}
-	if err := DecodeHeader([]byte("#!/bin/bash\n#WRITABLE: no\n"), &off); !errors.Is(err, ErrValue) {
+	if _, err := DecodeHeader([]byte("#!/bin/bash\n#WRITABLE: no\n"), &off); !errors.Is(err, ErrValue) {
 		t.Errorf("#WRITABLE: no: err = %v, want ErrValue", err)
 	}
 }

@@ -1,0 +1,2 @@
+#NCPU: 16 slot.index=grch38,grcm39   ## either of the two
+#NCPU: 4                             ## any other

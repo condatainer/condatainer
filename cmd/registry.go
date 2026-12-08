@@ -72,7 +72,7 @@ func newRegistryCommand() *cobra.Command {
 
 Credentials are used in this order:
 1. Your login, saved by ` + "`condatainer registry login`" + `.
-2. Registry tokens added with recipe sources (` + "`condatainer config source add`" + `).
+2. Registry tokens added with sources (` + "`condatainer config source add`" + `).
 3. GITHUB_TOKEN, for ghcr.io.
 4. Anonymous access.
 
@@ -105,13 +105,13 @@ func reportDone(cmd *cobra.Command, verb, subject string) {
 // addEndpointFlags adds the two ways to name a repository.
 func addEndpointFlags(cmd *cobra.Command, opts *registryOptions) {
 	cmd.Flags().StringVar(&opts.repository, "registry", "", "Registry repository to use, such as ghcr.io/my-lab/cnt")
-	cmd.Flags().StringVarP(&opts.source, "source", "s", "", "Use the registry of this recipe source")
+	cmd.Flags().StringVarP(&opts.source, "source", "s", "", "Use the registry of this source")
 }
 
 // addSourceOnlyFlag registers the one way to name the registry to remove from.
 // A project's repository is reached with its own command, so --registry is not offered.
 func addSourceOnlyFlag(cmd *cobra.Command, opts *registryOptions) {
-	cmd.Flags().StringVarP(&opts.source, "source", "s", "", "Recipe source whose registry to remove from")
+	cmd.Flags().StringVarP(&opts.source, "source", "s", "", "Source whose registry to remove from")
 	_ = cmd.MarkFlagRequired("source")
 }
 

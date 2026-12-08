@@ -34,7 +34,7 @@ var configHelpCmd = &cobra.Command{
 			printKeyHelp(k)
 			return
 		}
-		if r, ok := settings.LookupRemoved(args[0]); ok {
+		if r, ok := settings.LookupRetired(args[0]); ok {
 			ExitWithError("%s", r.Text())
 		}
 		if keys := settings.Section(args[0]); len(keys) > 0 {

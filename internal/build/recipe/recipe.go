@@ -4,9 +4,12 @@
 package recipe
 
 import (
+	"embed"
 	"errors"
 	"io"
+	"io/fs"
 	"strings"
+	"sync"
 
 	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/module"
@@ -86,15 +89,36 @@ func Parse(path string, r io.Reader) (*Recipe, error) {
 	if err != nil {
 		return nil, err
 	}
+	rec, notes, err := Check(path, text)
+	notes.Print(path)
+	return rec, err
+}
 
+// Check is Parse that returns what Parse warns of, and prints nothing.
+func Check(path string, text []byte) (*Recipe, notation.Notes, error) {
+	var notes notation.Notes
 	isDef := strings.HasSuffix(path, ".def")
 	rec := &Recipe{Text: text}
 	rec.Path = path
 	rec.Name = Key(path)
 
+	// A recipe for a newer client reports that alone, since its other problems are likely the newer notation.
+	min, newer, err := notation.MinVersion(text)
+	if err != nil {
+		bad := notation.InFile(path, err).(*notation.FileError)
+		bad.Kind = ErrInvalid
+		return nil, notes, bad
+	}
+	if newer != nil {
+		notes.Warnings = append(notes.Warnings, newer)
+	}
+	rec.MinVersion = min
+
 	var h buildHeader
-	notation.WarnStray(path, notation.Stray(text, buildKeys...))
-	problems := []error{notation.DecodeHeader(text, &h, passedRecipeKeys...), rec.readHeader(h)}
+	notes.Ignored = notation.StrayLines(notation.Stray(text, buildKeys()...))
+	warns, headerErr := notation.DecodeHeader(text, &h, passedRecipeKeys...)
+	notes.Warnings = append(notes.Warnings, warns...)
+	problems := []error{headerErr, rec.readHeader(h)}
 	// A check across lines is left out when a line it reads did not, so one mistake is not reported twice.
 	failed := failedKeys(problems)
 
@@ -116,9 +140,9 @@ func Parse(path string, r io.Reader) (*Recipe, error) {
 	problems = append(problems, rec.problems(isDef, !failed["#PH"] && !failed["#TARGET"])...)
 	if bad, ok := notation.InFile(path, problems...).(*notation.FileError); ok {
 		bad.Kind = ErrInvalid
-		return nil, bad
+		return nil, notes, bad
 	}
-	return rec, nil
+	return rec, notes, nil
 }
 
 // failedKeys is the keys the problems name.
@@ -134,22 +158,36 @@ func failedKeys(problems []error) map[string]bool {
 
 // buildHeader is every header a build recipe reads, one field for each key.
 type buildHeader struct {
-	Type         string      `key:"#TYPE"`
-	Desc         string      `key:"#DESC"`
-	URL          string      `key:"#URL"`
-	License      string      `key:"#LICENSE"`
-	Redistribute string      `key:"#REDISTRIBUTE"`
-	Target       string      `key:"#TARGET"`
-	Deps         []recipeDep `key:"#DEP"`
-	Env          []envLine   `key:"#ENV"`
-	Inputs       []inputLine `key:"#INPUT"`
-	PH           []phAxis    `key:"#PH"`
-	Tests        []testLine  `key:"#TEST"`
+	MinVersion   string      `key:"#MIN_VERSION" doc:"The oldest CondaTainer release that reads the file, such as '1.2.0'."` // read by notation.MinVersion before the rest
+	Type         string      `key:"#TYPE" doc:"The type of a script recipe: 'app' or 'data'. Without it, a name of three or more parts is 'data', and a shorter one is 'app'. A '.def' recipe is always 'os'."`
+	Desc         string      `key:"#DESC" doc:"A one-line summary."`
+	URL          string      `key:"#URL" doc:"The homepage."`
+	License      string      `key:"#LICENSE" doc:"The license as an SPDX expression, such as 'MIT'."`
+	Redistribute string      `key:"#REDISTRIBUTE" doc:"Whether the overlay may be published to a public registry: 'yes' or 'no'."`
+	Target       string      `key:"#TARGET" doc:"The name the recipe builds, such as 'samtools/1.22'. A template puts each of its placeholders in it."`
+	Deps         []recipeDep `key:"#DEP" doc:"An overlay the build needs. Only a data recipe takes it."`
+	Env          []envLine   `key:"#ENV" doc:"An environment variable the overlay sets when it is mounted."`
+	Inputs       []inputLine `key:"#INPUT" doc:"A file fetched before the script runs, which the script reads at '$CNT_BUILD_INPUT_<name>'. A '.def' recipe does not take it."`
+	PH           []phAxis    `key:"#PH" doc:"A placeholder of a template and the values it takes. Each '{{name}}' in the file is replaced by the chosen value."`
+	Tests        []testLine  `key:"#TEST" doc:"A shell command that checks the finished build. A command that fails stops the build. A '.def' recipe does not take it."`
 	jobrequest.Resources
 }
 
 // buildKeys are the headers a build recipe reads. One after the header block is reported, not dropped silently.
-var buildKeys = notation.Keys(buildHeader{})
+// It is worked out at the first read, after every table of the package is declared.
+var buildKeys = sync.OnceValue(func() []string { return notation.Keys(buildHeader{}) })
+
+// HeaderStruct is the struct the header block of a build recipe decodes into, for what lists the names it reads.
+func HeaderStruct() any { return buildHeader{} }
+
+//go:embed examples
+var examples embed.FS
+
+// Examples holds the example files of a recipe, under examples/.
+func Examples() fs.FS { return examples }
+
+// FileKind names the kind of file this struct reads, for a refusal.
+func (buildHeader) FileKind() string { return "build recipe" }
 
 // passedRecipeKeys are the headers a build recipe carries for another reader, which Parse passes over.
 //   - cnt's updater reads #AUTOUPDATE:, and nothing in this client does.
@@ -207,9 +245,9 @@ type testLine struct {
 
 // recipeDep is a build recipe's #DEP: line: a module name, and min= and max= for the lowest and highest versions it admits.
 type recipeDep struct {
-	Name module.Name    `part:",value"`
-	Min  module.Version `part:"min"`
-	Max  module.Version `part:"max"`
+	Name module.Name    `part:",value" doc:"a module name, such as 'samtools/1.22'. A version may be partial: 'samtools/1' admits any 1.x"`
+	Min  module.Version `part:"min" doc:"The lowest version it admits."`
+	Max  module.Version `part:"max" doc:"The highest version it admits."`
 	Line int            `part:",line"`
 }
 

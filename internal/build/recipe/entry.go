@@ -20,8 +20,9 @@ type Entry struct {
 	Deps           []string              `json:"deps,omitempty"` // #DEP: order, as written
 	Arch           []Arch                `json:"arch,omitempty"` // where it builds; empty means any architecture
 	TargetTemplate string                `json:"target_template,omitempty"`
-	Axes           map[string][]AxisLine `json:"ph,omitempty"`  // the #PH: lines as written, by axis
-	EnvNames       []string              `json:"env,omitempty"` // the variables the #ENV: lines export, in order
+	Axes           map[string][]AxisLine `json:"ph,omitempty"`          // the #PH: lines as written, by axis
+	EnvNames       []string              `json:"env,omitempty"`         // the variables the #ENV: lines export, in order
+	MinVersion     string                `json:"min_version,omitempty"` // #MIN_VERSION:, the oldest client the recipe is for
 
 	// Type and IsTemplate are set when an entry is read, from what it stores. Expand clears IsTemplate on a variant, which keeps the target as written.
 	Type       artifact.Type `json:"-"`

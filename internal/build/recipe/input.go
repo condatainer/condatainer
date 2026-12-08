@@ -30,10 +30,10 @@ func (s Input) For(arch string) bool {
 
 // inputLine is a #INPUT: line as written.
 type inputLine struct {
-	Name   string `part:",value"`
-	Arch   Arches `part:"arch"`
-	URL    string `part:"url"`
-	Prompt string `part:"prompt"`
+	Name   string `part:",value" doc:"the input name: letters, digits and underscores, starting with a letter"`
+	Arch   Arches `part:"arch" doc:"Required. The machines the file is for: 'noarch', or 'amd64' and 'arm64'."`
+	URL    string `part:"url" doc:"An 'http' or 'https' link to the file. A line has one of 'url=' and 'prompt='."`
+	Prompt string `part:"prompt" doc:"A question that asks for a link or a file path when the build starts."`
 	Line   int    `part:",line"`
 }
 

@@ -44,7 +44,7 @@ var configListCmd = &cobra.Command{
 		fmt.Println()
 
 		// Remote sources
-		fmt.Println(utils.StyleTitle("Recipe Sources:"))
+		fmt.Println(utils.StyleTitle("Sources:"))
 		if len(config.Global.Sources) > 0 {
 			fmt.Printf("  sources:\n")
 			for _, src := range config.Global.Sources {
@@ -205,7 +205,7 @@ func sourceTag(res settings.Resolution) string {
 	return originTag(res)
 }
 
-// printDistroNote tells the user when the recipe sources recommend a different default distro than the one configured.
+// printDistroNote tells the user when the sources recommend a different default distro than the one configured.
 func printDistroNote(ctx context.Context, width int) {
 	cat, err := config.OpenCatalog(ctx)
 	if err != nil {

@@ -1,0 +1,31 @@
+#!/bin/bash
+#DESC: code-server with a Python environment
+
+#NCPU: 4
+#MEM: 16G
+#TIME: 12h
+
+#DEP: code-server
+#ENV_PACKAGE: python min=3.10 prompt='Python version'
+#PARAM: password export=PASSWORD optional=true desc='Password (empty for none)'
+
+if [ -n "${PASSWORD:-}" ]; then
+    export PASSWORD
+    AUTH_OPTS="--auth password"
+else
+    AUTH_OPTS="--auth none"
+fi
+
+code-server \
+    --disable-update-check \
+    --bind-addr "${CNT_HELPER_BIND_ADDR:-127.0.0.1}:${CNT_HELPER_PORT}" \
+    $AUTH_OPTS \
+    "${CNT_HELPER_CWD:-.}" &
+PID=$!
+
+condatainer _helper ready \
+    --port "$CNT_HELPER_PORT" \
+    --pid "$PID" \
+    --url-path "?folder=${CNT_HELPER_CWD}"
+
+wait $PID

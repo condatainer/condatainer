@@ -12,6 +12,7 @@ import (
 	"github.com/condatainer/condatainer/internal/build/recipe"
 	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/config"
+	"github.com/condatainer/condatainer/internal/lifecycle"
 	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/settings"
 	"github.com/condatainer/condatainer/internal/settings/settingstest"
@@ -367,5 +368,38 @@ func TestResolveTemplateWithYesTakesTheDefaults(t *testing.T) {
 	_, err = resolveTemplateInteractively(t.Context(), entry)
 	if err == nil || !strings.Contains(err.Error(), "read_length has no default") || !strings.Contains(err.Error(), "100, 150") {
 		t.Fatalf("err = %v, want read_length refused with its values", err)
+	}
+}
+
+// A name only a recipe for a newer client answers is refused as typed, and is not completed from conda first.
+func TestSolveCreateRefusesANameForANewerClient(t *testing.T) {
+	old := lifecycle.Client
+	lifecycle.Client = "1.0.0"
+	t.Cleanup(func() { lifecycle.Client = old })
+
+	root := t.TempDir()
+	path := filepath.Join(root, "recipes", "bcftools-template")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := "#MIN_VERSION: 99.0\n#TARGET: bcftools/{{version}}\n#PH: version:1.20\n"
+	if err := os.WriteFile(path, []byte(testenv.Recipe("bcftools-template", body)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	oldSources := config.Global.Sources
+	config.Global.Sources = []catalog.Spec{{Name: "test", Base: root}}
+	settingstest.OverrideList(t, "channels")
+	config.ResetCatalog()
+	t.Cleanup(func() {
+		config.Global.Sources = oldSources
+		config.ResetCatalog()
+	})
+
+	_, err := solveCreate(t.Context(), "bcftools", false)
+	if err == nil || err.Error() != "bcftools needs CondaTainer 99.0 or newer; this is 1.0.0" {
+		t.Errorf("solveCreate = %v", err)
+	}
+	if solved, err := solveCreate(t.Context(), "bioconda::bcftools/1.20", false); err != nil || solved.Name != "bioconda::bcftools/1.20" {
+		t.Errorf("solveCreate(channel) = %+v, %v", solved, err)
 	}
 }

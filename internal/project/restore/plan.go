@@ -78,9 +78,9 @@ type Step struct {
 	// is never satisfied by, and never installed into, a shared images root.
 	Destination string
 	// Replaces describes a different artifact already sitting at Destination
-	// that this step will overwrite — its identity, or "an unreadable file" when
-	// the bytes there are not a readable artifact. Empty when the path is free
-	// or holds something that answers the lock.
+	// that this step will overwrite — its identity, "an unreadable file" when
+	// the bytes there are not a readable artifact, or "a file with no verifiable
+	// keys". Empty when the path is free or holds something that answers the lock.
 	//
 	// A restore renames over that file, so a plan that did not say this would
 	// preview an overwrite as an ordinary build.
@@ -371,7 +371,7 @@ func Compute(root string, l *lock.Lock, opts Options) *Plan {
 				if step.Replaces != "" && !opts.Replace {
 					step.Problems = append(step.Problems, "a different file is there; --replace overwrites it")
 				}
-				steps = append(steps, overRoot(step, entry, plan.Base))
+				steps = append(steps, asRebuild(step, entry, plan.Base))
 			}
 			continue
 		}
@@ -392,7 +392,7 @@ func Compute(root string, l *lock.Lock, opts Options) *Plan {
 			}
 			return resolveInput(dep, match, opts.SearchDirs)
 		}
-		steps = append(steps, overRoot(classify(step, keys, hostArch, opts, find), entry, plan.Base))
+		steps = append(steps, asRebuild(classify(step, keys, hostArch, opts, find), entry, plan.Base))
 	}
 
 	refuseForeignBuilds(steps, hostArch)
@@ -409,9 +409,17 @@ func Compute(root string, l *lock.Lock, opts Options) *Plan {
 	return plan
 }
 
-// overRoot records the project's root on a rebuild that runs over it. A definition build bootstraps its own.
-func overRoot(step Step, entry *lock.Entry, root string) Step {
-	if step.Action == ActionBuild && step.Artifact != root && entry.Manifest.BuildType != meta.BuildTypeDef {
+// asRebuild records on a rebuild what only a rebuild depends on.
+//   - A recipe this client cannot read is its problem. A copy that is adopted or fetched never opens it.
+//   - The project's root is recorded on one that runs over it. A definition build bootstraps its own.
+func asRebuild(step Step, entry *lock.Entry, root string) Step {
+	if step.Action != ActionBuild {
+		return step
+	}
+	if entry.NoRebuild != "" {
+		step.Problems = append(step.Problems, entry.NoRebuild)
+	}
+	if step.Artifact != root && entry.Manifest.BuildType != meta.BuildTypeDef {
 		step.Root = root
 	}
 	return step
@@ -547,7 +555,7 @@ func yieldSharedNames(steps []Step, opts Options) {
 
 // occupantAt describes the artifact already at a project destination that does not answer the lock, or "" when the path is free.
 //   - It is read only for a step that will write there: a restore renames over any regular .sqf, so this is the plan's one chance to say what is about to be lost.
-//   - An unreadable file is still reported.
+//   - A file that is unreadable or yields no keys is still reported.
 func occupantAt(path string) string {
 	info, err := os.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() {
@@ -557,7 +565,10 @@ func occupantAt(path string) string {
 	if err != nil {
 		return "an unreadable file"
 	}
-	return artifact.IdentityRef().Digest()
+	if identity := artifact.IdentityRef().Digest(); identity != "" {
+		return identity
+	}
+	return "a file with no verifiable keys"
 }
 
 // split separates pins by where the artifact must end up: named ones go where the

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"path"
 	"slices"
 	"strings"
 
@@ -19,7 +20,7 @@ var ErrInvalidSlot = errors.New("invalid slot declaration")
 
 // Decl is one #SLOT: declaration.
 type Decl struct {
-	// Name is the slot name, lower case letters, digits and underscores.
+	// Name is the slot name: letters, digits and underscores, starting with a letter.
 	Name string
 	// Default is the overlay used when nothing is bound. Empty when the slot has none.
 	Default string
@@ -33,7 +34,7 @@ type Decl struct {
 	Group string
 	// Env lists the variables the bound overlay must export.
 	Env []string
-	// Bin lists the commands the bound overlay must put on PATH.
+	// Bin lists what the bound overlay must provide: a command it puts on PATH, or an absolute path it holds.
 	Bin []string
 	// Min and Max are min= and max=, the range the bound release must be in. Empty when the slot has none.
 	Min, Max string
@@ -43,6 +44,8 @@ type Decl struct {
 	Optional bool
 	// Desc is desc=, what the slot is for.
 	Desc string
+	// Sort is sort=, the order choices= keeps, which lint checks.
+	Sort notation.Sort
 	// Line is the 1-based line of the header.
 	Line int
 }
@@ -74,33 +77,33 @@ func (d Decl) Declarations() []string {
 
 // RunLine is a run script's #SLOT: line.
 type RunLine struct {
-	Name    string         `part:",value"`
-	Default string         `part:"default"`
-	Choices *Choices       `part:"choices"`
-	Env     []string       `part:"env"`
-	Bin     []string       `part:"bin"`
-	Min     module.Version `part:"min"`
-	Max     module.Version `part:"max"`
-	Type    module.Type    `part:"type"`
-	Group   string         `part:"group"`
-	Desc    string         `part:"desc"`
-	Sort    notation.Sort  `part:"sort"` // the order choices= keeps, which lint and the updater read
+	Name    string         `part:",value" doc:"the slot name: letters, digits and underscores, starting with a letter"`
+	Default string         `part:"default" doc:"The overlay used when '--slot' does not name the slot. It is one of the choices, when those are written. It may be a short name from 'choices='."`
+	Choices *Choices       `part:"choices" doc:"The overlays the slot takes, each in full or as 'short=overlay'. A last '*' accepts others too."`
+	Env     []string       `part:"env" doc:"Variables the overlay must set."`
+	Bin     []string       `part:"bin" doc:"What the overlay must provide: a command in '{prefix}/bin', or an absolute path such as '/usr/bin/R'."`
+	Min     module.Version `part:"min" doc:"The lowest release it takes."`
+	Max     module.Version `part:"max" doc:"The highest release it takes."`
+	Type    module.Type    `part:"type" doc:"The type the overlay must have: 'os', 'app' or 'data'."`
+	Group   string         `part:"group" doc:"A name for slots that one '--slot' value fills together. Each lists the same short names."`
+	Desc    string         `part:"desc" doc:"What the slot is for."`
+	Sort    notation.Sort  `part:"sort" doc:"The order the choices are written in: 'up' or 'down'."` // the order choices= keeps, which lint and the updater read
 	Line    int            `part:",line"`
 }
 
 // HelperLine is a helper's #SLOT: line. It takes optional= where a run slot takes group=.
 type HelperLine struct {
-	Name     string         `part:",value"`
-	Default  string         `part:"default"`
-	Choices  *Choices       `part:"choices"`
-	Env      []string       `part:"env"`
-	Bin      []string       `part:"bin"`
-	Min      module.Version `part:"min"`
-	Max      module.Version `part:"max"`
-	Type     module.Type    `part:"type"`
-	Optional bool           `part:"optional"`
-	Desc     string         `part:"desc"`
-	Sort     notation.Sort  `part:"sort"`
+	Name     string         `part:",value" doc:"the slot name: letters, digits and underscores, starting with a letter"`
+	Default  string         `part:"default" doc:"The overlay used when '--slot' does not name the slot. It is one of the choices, when those are written. It may be a short name from 'choices='."`
+	Choices  *Choices       `part:"choices" doc:"The overlays the slot takes, each in full or as 'short=overlay'. A last '*' accepts others too."`
+	Env      []string       `part:"env" doc:"Variables the overlay must set."`
+	Bin      []string       `part:"bin" doc:"What the overlay must provide: a command in '{prefix}/bin', or an absolute path such as '/usr/bin/R'."`
+	Min      module.Version `part:"min" doc:"The lowest release it takes."`
+	Max      module.Version `part:"max" doc:"The highest release it takes."`
+	Type     module.Type    `part:"type" doc:"The type the overlay must have: 'os', 'app' or 'data'."`
+	Optional bool           `part:"optional" doc:"The slot may stay empty, and an overlay that is not installed is skipped. It takes no 'default='. A slot with neither must be filled."`
+	Desc     string         `part:"desc" doc:"What the slot is for."`
+	Sort     notation.Sort  `part:"sort" doc:"The order the choices are written in: 'up' or 'down'."`
 	Line     int            `part:",line"`
 }
 
@@ -111,12 +114,17 @@ type Choices struct {
 	Open     bool
 }
 
-// UnmarshalText reads a choices= list.
-//   - A short name is lower case letters, digits and underscores, and is written once.
-//   - An overlay is named in full, by the character rule, or is an overlay file.
+// UnmarshalText reads a choices= list written with no quotes, split at its commas.
 func (c *Choices) UnmarshalText(b []byte) error {
+	return c.UnmarshalList(strings.Split(string(b), ","))
+}
+
+// UnmarshalList reads a choices= list already split into its entries.
+//   - A short name is letters, digits and underscores, starting with a letter, and is written once.
+//   - An overlay is named in full, by the character rule, or is an overlay file.
+func (c *Choices) UnmarshalList(entries []string) error {
 	var list notation.List
-	if err := list.UnmarshalText(b); err != nil {
+	if err := list.UnmarshalList(entries); err != nil {
 		return err
 	}
 	out := Choices{Open: list.Open}
@@ -168,6 +176,7 @@ func Run(lines []RunLine) ([]Decl, error) {
 
 func (l RunLine) decl() (Decl, error) {
 	d, err := newDecl(l.Name, l.Default, l.Choices, l.Env, l.Bin, string(l.Min), string(l.Max), l.Type, l.Desc, l.Line)
+	d.Sort = l.Sort
 	if err != nil || l.Group == "" {
 		return d, err
 	}
@@ -209,7 +218,7 @@ func (l HelperLine) decl() (Decl, error) {
 	if i := slices.IndexFunc(d.Listed(), module.IsPathDep); i >= 0 {
 		return Decl{}, invalid(l.Line, "a helper names overlays, and %s is a file", d.Listed()[i])
 	}
-	d.Optional = l.Optional
+	d.Optional, d.Sort = l.Optional, l.Sort
 	return d, nil
 }
 
@@ -222,7 +231,7 @@ func ParseHelper(text []byte) ([]Decl, error) {
 			continue
 		}
 		var l HelperLine
-		if err := notation.Decode(a, &l); err != nil {
+		if _, err := notation.Decode(a, &l); err != nil {
 			var at *notation.Error
 			if errors.As(err, &at) {
 				at.Err = utils.Refuse(ErrInvalidSlot, "%w", at.Err)
@@ -270,8 +279,8 @@ func newDecl(name, def string, choices *Choices, env, bin []string, lo, hi strin
 		}
 	}
 	for _, c := range d.Bin {
-		if strings.ContainsAny(c, "/ \t") {
-			return Decl{}, invalid(line, "bin=%s is not a command name", c)
+		if !isBin(c) {
+			return Decl{}, invalid(line, "bin=%s is not a command name or an absolute path", c)
 		}
 	}
 	if d.Ranged() {
@@ -285,6 +294,17 @@ func newDecl(name, def string, choices *Choices, env, bin []string, lo, hi strin
 		}
 	}
 	return d, nil
+}
+
+// isBin reports whether v is a command name, or an absolute path in its shortest form.
+func isBin(v string) bool {
+	switch {
+	case strings.ContainsAny(v, " \t"):
+		return false
+	case strings.HasPrefix(v, "/"):
+		return v != "/" && path.Clean(v) == v
+	}
+	return !strings.Contains(v, "/")
 }
 
 // Ranged reports whether the slot has min= or max=.

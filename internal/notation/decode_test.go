@@ -105,7 +105,7 @@ func TestDecode(t *testing.T) {
 			if len(anns) != 1 {
 				t.Fatalf("Scan(%q) = %#v, want one annotation", tt.line, anns)
 			}
-			err := Decode(anns[0], tt.dst)
+			_, err := Decode(anns[0], tt.dst)
 			if tt.err == nil {
 				if err != nil {
 					t.Fatalf("Decode = %v", err)
@@ -200,7 +200,7 @@ func TestDecodePanicsOnABadStruct(t *testing.T) {
 					t.Errorf("Decode did not panic")
 				}
 			}()
-			_ = Decode(Annotation{Key: "#X", Value: "a", Line: 1}, dst)
+			_, _ = Decode(Annotation{Key: "#X", Value: "a", Line: 1}, dst)
 		})
 	}
 }
@@ -232,6 +232,29 @@ func TestSort(t *testing.T) {
 	}
 }
 
+// A list keeps the order sort= declares in version order, so 2.7.9a sorts below 2.7.11b, and no sort= keeps any order. A last * is no value.
+func TestSortOutOfOrder(t *testing.T) {
+	tests := []struct {
+		sort    Sort
+		entries []string
+		want    int
+	}{
+		{SortDown, []string{"2.7.11b", "2.7.9a", "2.7.4"}, -1},
+		{SortDown, []string{"2.7.9a", "2.7.11b"}, 1},
+		{SortUp, []string{"2.7.9a", "2.7.11b"}, -1},
+		{SortUp, []string{"1.0", "3.0", "2.0"}, 2},
+		{"", []string{"1.0", "3.0", "2.0"}, -1},
+		{SortDown, []string{"1.0"}, -1},
+		{SortDown, []string{"151", "101", "*"}, -1},
+		{SortDown, []string{"101", "151", "*"}, 1},
+	}
+	for _, tc := range tests {
+		if got := tc.sort.OutOfOrder(tc.entries); got != tc.want {
+			t.Errorf("Sort(%q).OutOfOrder(%v) = %d, want %d", tc.sort, tc.entries, got, tc.want)
+		}
+	}
+}
+
 // The problems of one file print under one headline, sorted by line, and an embedded file's leave out what is accepted.
 func TestInFile(t *testing.T) {
 	var f struct {
@@ -239,12 +262,13 @@ func TestInFile(t *testing.T) {
 		Desc string `key:"#DESC"`
 	}
 	text := "#DESC: a\n#MAIN: no\n#NOPE: x\n"
-	err := InFile("bad.sh", ErrorAt("#DESC", 3, "late"), DecodeHeader([]byte(text), &f), errors.New("of the whole file"))
+	_, decoded := DecodeHeader([]byte(text), &f)
+	err := InFile("bad.sh", ErrorAt("#DESC", 3, "late"), decoded, errors.New("of the whole file"))
 	want := "Cannot parse bad.sh:\n" +
 		"bad.sh: of the whole file\n" +
 		`bad.sh:2: #MAIN: "no" is not a flag value; a flag is written bare, or as true or false` + "\n" +
 		"bad.sh:3: #DESC: late\n" +
-		"bad.sh:3: #NOPE: it is not read here; the headers read are #MAIN, #DESC"
+		"bad.sh:3: #NOPE: is not a header read here"
 	if err == nil || err.Error() != want || !errors.Is(err, ErrValue) || !errors.Is(err, ErrHeader) {
 		t.Errorf("InFile =\n%v\nwant\n%s", err, want)
 	}

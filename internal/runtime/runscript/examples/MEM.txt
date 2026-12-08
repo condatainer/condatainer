@@ -1,0 +1,2 @@
+#MEM: 40G slot.species=human         ## a group matches by short name
+#MEM: 32G

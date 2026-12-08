@@ -33,6 +33,10 @@ type cases struct {
 		Open    bool     `json:"open"`
 		Error   bool     `json:"error"`
 	} `json:"values"`
+	Entries []struct {
+		In      string   `json:"in"`
+		Entries []string `json:"entries"`
+	} `json:"entries"`
 }
 
 func readCases(t *testing.T) cases {
@@ -69,7 +73,7 @@ func TestScan(t *testing.T) {
 	}
 }
 
-// A declaration splits into words at blanks, and a quote opens a span only right after a word's first =.
+// A declaration splits into words at blanks, each as written, and a quote opens a span after a word's first = or after a comma that follows it.
 func TestSplitWords(t *testing.T) {
 	for _, tc := range readCases(t).Words {
 		got, err := splitWords(tc.In)
@@ -79,6 +83,15 @@ func TestSplitWords(t *testing.T) {
 		}
 		if !slices.Equal(got, tc.Words) {
 			t.Errorf("splitWords(%q) = %q, want %q", tc.In, got, tc.Words)
+		}
+	}
+}
+
+// A list splits at the commas outside quotes, and a quoted entry loses its quotes.
+func TestListEntries(t *testing.T) {
+	for _, tc := range readCases(t).Entries {
+		if got := listEntries(tc.In); !slices.Equal(got, tc.Entries) {
+			t.Errorf("listEntries(%q) = %q, want %q", tc.In, got, tc.Entries)
 		}
 	}
 }

@@ -32,11 +32,11 @@ Requires Node.js 22.12 or later, and Go for the generated reference pages.
 ```bash
 cd docs
 npm ci
-npm run gen         # reference/config.md and reference/cli.md, from the Go code
+npm run gen         # the pages in reference/, from the Go code
 npm run build       # static site in dist/
 ```
 
-`npm run gen` writes `src/content/docs/reference/`, which git ignores. Run it again after a change to a setting, a command or its help.
+`npm run gen` writes `src/content/docs/reference/`, which git ignores. Run it again after a change to a setting, a command, its help, a header description or an example.
 
 ## Preview
 

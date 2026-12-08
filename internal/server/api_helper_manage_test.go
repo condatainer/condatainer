@@ -11,6 +11,7 @@ import (
 
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/helper"
+	"github.com/condatainer/condatainer/internal/lifecycle"
 )
 
 func TestHelperManagerListsOfferedAndInstalled(t *testing.T) {
@@ -76,5 +77,30 @@ func TestHelperChangeRequestsAreChecked(t *testing.T) {
 	s.handleHelperAdd(w, httptest.NewRequest(http.MethodGet, "/", nil))
 	if w.Code != http.StatusMethodNotAllowed {
 		t.Errorf("GET add: %d", w.Code)
+	}
+}
+
+// An offered helper for a newer client names the release it needs.
+func TestHelperManagerMarksANewerHelper(t *testing.T) {
+	old := lifecycle.Client
+	t.Cleanup(func() { lifecycle.Client = old })
+	lifecycle.Client = "1.1.0"
+	src := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(src, "helpers"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "helpers", "svc"), []byte("#!/bin/bash\n#MIN_VERSION: 1.2.0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	setTestSource(t, src)
+	dirs := config.GlobalDataPaths.HelperScriptsDirs
+	config.GlobalDataPaths.HelperScriptsDirs = []string{t.TempDir()}
+	t.Cleanup(func() { config.GlobalDataPaths.HelperScriptsDirs = dirs })
+
+	w := httptest.NewRecorder()
+	(&srv{}).handleHelperManager(w, httptest.NewRequest(http.MethodGet, "/api/helpers/manager", nil))
+	var got managerResp
+	if err := json.NewDecoder(w.Body).Decode(&got); err != nil || len(got.Offered) != 1 || got.Offered[0].Needs != "1.2.0" {
+		t.Errorf("offered = %+v, %v", got.Offered, err)
 	}
 }

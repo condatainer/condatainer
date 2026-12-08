@@ -37,6 +37,8 @@ Runs the lifecycle of a helper service job: resolve params, check overlays, subm
 - Each entry carries `sha256` of the script bytes. A client then tells whether an added copy is current without downloading it.
 - An entry with no `sha256` makes that source's helper index unreadable. A half-read index would report every helper as changed.
 - `description` is optional. A script with no `#DESC:` is searched by name only.
+- `min_version` is the script's `#MIN_VERSION:`, so a list or a preview marks a script this client cannot read without downloading it.
+  - A directory source has no index, so it is read from the file.
 
 ## Added helpers
 
@@ -47,7 +49,8 @@ Runs the lifecycle of a helper service job: resolve params, check overlays, subm
 - `add` refuses a name already added and a file it did not install, and `--force` replaces either and records it. A hand-copied file equal to the source's copy is only recorded.
 - `--force` is on `add` only. It is the one place a local edit is overwritten, and it is given per name.
 - A download must match the index hash. A mismatch means the index is stale, and nothing is written.
-- `upgrade` replaces a helper in the directory where it was added, and keeps and reports an edited file, a dropped one, and one in a directory the user cannot write.
+- A download is written only when its header reads, so an add or an upgrade never installs a script that cannot start.
+- `upgrade` replaces a helper in the directory where it was added, and keeps and reports an edited file, a dropped one, one whose new copy needs a newer client, and one in a directory the user cannot write.
 - `remove` deletes only what `add` recorded, and lists it and asks first.
 - One name failing never stops the rest. The errors are joined.
 - A copy hidden by a nearer directory is noted by `add` and `upgrade`. `remove` names the copy it uncovers.

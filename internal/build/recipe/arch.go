@@ -33,8 +33,13 @@ func joinArch(archs []Arch) string {
 type Arches []Arch
 
 func (a *Arches) UnmarshalText(text []byte) error {
+	return a.UnmarshalList(strings.Split(string(text), ","))
+}
+
+// UnmarshalList reads an arch= list already split into its entries.
+func (a *Arches) UnmarshalList(words []string) error {
 	var out Arches
-	for _, word := range strings.Split(string(text), ",") {
+	for _, word := range words {
 		arch := Arch(word)
 		switch {
 		case arch != ArchAMD64 && arch != ArchARM64 && arch != ArchNoarch:

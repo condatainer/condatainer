@@ -2,8 +2,10 @@ package cmd
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"sort"
+	"strings"
 
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/helper"
@@ -12,11 +14,15 @@ import (
 )
 
 var helperAvailCmd = &cobra.Command{
-	Use:   "avail [flags] [terms...]",
-	Short: "List the helpers the sources offer",
+	Use:     "avail [flags] [terms...]",
+	Aliases: []string{"av"},
+	Short:   "List the helpers the sources offer",
 	Long: `List the helpers the sources offer.
 
-- Each line shows if the helper is added and if a newer version is offered.
+- added: you have it.
+- newer: you added it, and a newer copy is offered.
+- needs CNT 1.2.0: that copy needs CondaTainer 1.2.0 or newer.
+- On a terminal, a long description is cut to fit.
 
 ` + searchSyntaxHint,
 	Example: `  condatainer helper avail
@@ -43,47 +49,77 @@ func runHelperAvail(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	state := map[string]string{}
-	for _, item := range plan {
-		if state[item.Name] == "newer" {
-			continue
-		}
-		state[item.Name] = "added"
-		if item.Action == helper.UpgradeReplace || item.Action == helper.UpgradeUnwritable {
-			state[item.Name] = "newer"
-		}
-	}
-
 	query := NewSearchQuery(normalizeFilters(args), nil)
-	var names []string
-	width := 0
+	var rows []availRow
 	for name, e := range offers {
 		if query.MatchesOrAliasWithText(name, "", e.Description) {
-			names = append(names, name)
-			width = max(width, len(name))
+			rows = append(rows, availRow{name: name, status: availStatus(name, e, plan), description: e.Description})
 		}
 	}
-	if len(names) == 0 {
+	if len(rows) == 0 {
 		utils.PrintWarning("No matching helpers found.")
 		return nil
 	}
-	sort.Strings(names)
-	for _, name := range names {
-		tag := ""
-		switch state[name] {
-		case "added":
-			tag = utils.StyleDim("[added]")
-		case "newer":
-			tag = utils.StyleDim("[added, newer version offered]")
-		}
-		line := fmt.Sprintf("  %-*s", width, name)
-		if tag != "" {
-			line += "  " + tag
-		}
-		if d := offers[name].Description; d != "" {
-			line += "  " + d
-		}
-		fmt.Println(line)
-	}
+	sort.Slice(rows, func(i, j int) bool { return rows[i].name < rows[j].name })
+	writeAvail(os.Stdout, rows, writerWidth(os.Stdout))
 	return nil
+}
+
+// availRow is one offered helper.
+type availRow struct{ name, status, description string }
+
+// availMinDescription is the least a description is cut to, so a narrow terminal still says what a helper is.
+const availMinDescription = 20
+
+// writeAvail prints the name, status and description of each row in columns.
+//   - The status column is as wide as its longest value, and is left out when every one is blank.
+//   - A description is cut to fit width, the terminal's. A width of 0 cuts nothing.
+func writeAvail(w io.Writer, rows []availRow, width int) {
+	names, statuses := 0, 0
+	for _, r := range rows {
+		names = max(names, len(r.name))
+		statuses = max(statuses, len(r.status))
+	}
+	for _, r := range rows {
+		line := fmt.Sprintf("  %-*s", names, r.name)
+		if statuses > 0 {
+			line += fmt.Sprintf("  %-*s", statuses, r.status)
+		}
+		if r.description != "" {
+			description := r.description
+			if width > 0 {
+				description = utils.CutText(description, max(width-len(line)-2, availMinDescription))
+			}
+			line += "  " + description
+		}
+		fmt.Fprintln(w, strings.TrimRight(line, " "))
+	}
+}
+
+// availStatus says whether an offered helper is added, and what its newer copy needs.
+//   - plan has one item for each directory that holds the helper. A copy to replace outranks the rest.
+func availStatus(name string, offer helper.RemoteScriptEntry, plan []helper.UpgradeItem) string {
+	added, tooNew := false, false
+	for _, item := range plan {
+		if item.Name != name {
+			continue
+		}
+		switch item.Action {
+		case helper.UpgradeReplace, helper.UpgradeUnwritable:
+			return "newer"
+		case helper.UpgradeNewer:
+			tooNew = true
+		}
+		added = true
+	}
+	need := offer.TooNew()
+	switch {
+	case tooNew:
+		return "newer needs CNT " + need
+	case added:
+		return "added"
+	case need != "":
+		return "needs CNT " + need
+	}
+	return ""
 }

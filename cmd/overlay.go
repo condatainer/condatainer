@@ -17,12 +17,6 @@ import (
 var overlayCmd = &cobra.Command{
 	Use:   "overlay",
 	Short: "Manage writable ext3 overlays",
-	Long: `Manage writable ext3 overlays.
-
-- Create a new overlay, or resize an existing one.
-- Check filesystem integrity, or inspect usage.
-- Export its Conda environment.
-- Freeze it into an immutable .sqf, or unfreeze one back.`,
 }
 
 // overlayProfiles are the selectable filesystem tuning profiles for a new image.

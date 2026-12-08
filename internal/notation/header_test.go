@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/condatainer/condatainer/internal/lifecycle"
 )
 
 type lineDep struct {
@@ -25,7 +27,7 @@ type headerFile struct {
 func TestDecodeHeaderReadsEachKeyIntoItsField(t *testing.T) {
 	var f headerFile
 	text := "#!/bin/bash\n#DESC: a tool ## for people\n#DEP: a/1 min=1\n#TEST: tool | grep -q 'x'\n#DEP: b/2\n#TEST: true\n#MAIN: m\necho\n#DEP: late/1\n"
-	if err := DecodeHeader([]byte(text), &f); err != nil {
+	if _, err := DecodeHeader([]byte(text), &f); err != nil {
 		t.Fatal(err)
 	}
 	if f.Desc != "a tool" || f.Main.Name != "m" || f.Main.Line != 7 {
@@ -42,12 +44,28 @@ func TestDecodeHeaderReadsEachKeyIntoItsField(t *testing.T) {
 	}
 }
 
+// A refusal of a header names the kind of file and the client's release, each when it is known.
+func TestNotAHeader(t *testing.T) {
+	old := lifecycle.Client
+	t.Cleanup(func() { lifecycle.Client = old })
+	for _, tc := range []struct{ kind, client, want string }{
+		{"build recipe", "1.2.0", "is not a build recipe header in CondaTainer 1.2.0"},
+		{"helper", "", "is not a helper header"},
+		{"", "1.2.0", "is not a header read here in CondaTainer 1.2.0"},
+	} {
+		lifecycle.Client = tc.client
+		if got := NotAHeader(tc.kind); got != tc.want {
+			t.Errorf("NotAHeader(%q) with client %q = %q, want %q", tc.kind, tc.client, got, tc.want)
+		}
+	}
+}
+
 // A key with no field is refused unless passed over, a one-line key written twice is refused, and every problem is reported.
 func TestDecodeHeaderRefusesWhatItDoesNotRead(t *testing.T) {
 	var f headerFile
 	text := "#DEPS: a/1\n#DESC: one\n#DESC: two\n#NCPU: 4\n#DEP: a/1 bogus=1\n"
-	err := DecodeHeader([]byte(text), &f, "#NCPU")
-	for _, want := range []string{"line 1: #DEPS: it is not read here", "line 3: #DESC: it is written on line 2 too", "line 5: #DEP: unknown option bogus="} {
+	_, err := DecodeHeader([]byte(text), &f, "#NCPU")
+	for _, want := range []string{"line 1: #DEPS: is not a header read here", "line 3: #DESC: it is written on line 2 too", "line 5: #DEP: unknown option bogus="} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("err = %v, want it to contain %q", err, want)
 		}
@@ -70,7 +88,7 @@ func TestDecodeHeaderPanicsOnABadStruct(t *testing.T) {
 	var bad struct {
 		N int `key:"#NCPU"`
 	}
-	_ = DecodeHeader([]byte("#NCPU: 4\n"), &bad)
+	_, _ = DecodeHeader([]byte("#NCPU: 4\n"), &bad)
 }
 
 type mountPart struct {
@@ -94,7 +112,7 @@ type composedFile struct {
 func TestDecodeHeaderReadsEachPart(t *testing.T) {
 	var f composedFile
 	text := "#DEP: a/1\n#NAME: job\n#DESC: d\n#MAIN: m\n#TEST: true\n#NOTE: n\n#DEP: b/2\n"
-	if err := DecodeHeader([]byte(text), &f); err != nil {
+	if _, err := DecodeHeader([]byte(text), &f); err != nil {
 		t.Fatal(err)
 	}
 	if f.Desc != "d" || f.Note != "n" || len(f.Deps) != 2 || f.Deps[1].Name != "b/2" || f.mountPart.Last.Name != "m" || f.jobPart.Last != "job" || !slices.Equal(f.Tests, []string{"true"}) {
@@ -103,7 +121,7 @@ func TestDecodeHeaderReadsEachPart(t *testing.T) {
 	if want := []string{"#DESC", "#DEP", "#MAIN", "#TEST", "#NAME", "#NOTE"}; !slices.Equal(Keys(f), want) {
 		t.Errorf("Keys = %v, want %v", Keys(f), want)
 	}
-	err := DecodeHeader([]byte("#DEP: a/1 bogus=1\n#NAME: x\n#NAME: y\n"), &composedFile{})
+	_, err := DecodeHeader([]byte("#DEP: a/1 bogus=1\n#NAME: x\n#NAME: y\n"), &composedFile{})
 	if !errors.Is(err, ErrOption) || !errors.Is(err, ErrHeader) {
 		t.Errorf("err = %v, want a problem from each part", err)
 	}
@@ -138,7 +156,7 @@ func TestDecodeHeaderPanicsOnABadPart(t *testing.T) {
 					t.Errorf("%T: panic %v, want one saying %q", c.dst, r, c.want)
 				}
 			}()
-			_ = DecodeHeader([]byte("#DESC: d\n"), c.dst)
+			_, _ = DecodeHeader([]byte("#DESC: d\n"), c.dst)
 		}()
 	}
 }

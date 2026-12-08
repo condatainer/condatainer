@@ -16,7 +16,7 @@ import (
 // Resource headers with one line each are taken as written, a bare size as GiB and a bare time as hours.
 func TestPlainResources(t *testing.T) {
 	var h struct{ jobrequest.Resources }
-	if err := notation.DecodeHeader([]byte("#NCPU: 8\n#MEM: 1.5\n#TIME: 1-12\n#GPU: a100:2\n"), &h); err != nil {
+	if _, err := notation.DecodeHeader([]byte("#NCPU: 8\n#MEM: 1.5\n#TIME: 1-12\n#GPU: a100:2\n"), &h); err != nil {
 		t.Fatal(err)
 	}
 	r := PlainResources(h.Resources)
@@ -194,7 +194,7 @@ func runHeaders(t *testing.T, text string, bound map[string]string) jobHeaders {
 		jobrequest.RunResources
 		jobrequest.Control
 	}
-	if err := notation.DecodeHeader([]byte(text), &h, "#SBATCH"); err != nil {
+	if _, err := notation.DecodeHeader([]byte(text), &h, "#SBATCH"); err != nil {
 		t.Fatal(err)
 	}
 	return jobHeaders{request: jobrequest.Request{Resources: h.RunResources, Control: h.Control}, subjects: jobrequest.Subjects{Bound: bound}}

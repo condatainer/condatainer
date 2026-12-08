@@ -254,7 +254,7 @@ func checkOverlayIntegrity(ctx context.Context, imgPath string) error {
 }
 
 // buildName is the module `condatainer create` builds for a missing #DEP: declaration.
-//   - One with a range or a type= builds the newest release a recipe source or conda offers for it, a bare name under distro.
+//   - One with a range or a type= builds the newest release a source or conda offers for it, a bare name under distro.
 //   - Any other is built as declared, as `create` resolves a name.
 func buildName(ctx context.Context, distro, decl string) (string, error) {
 	dep, err := module.ParseDep(decl)

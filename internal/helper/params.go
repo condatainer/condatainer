@@ -202,7 +202,10 @@ func printSlots(w io.Writer, slots []mount.Decl, width int) {
 			needs = append(needs, "$"+v)
 		}
 		for _, c := range d.Bin {
-			needs = append(needs, c+" on PATH")
+			if !strings.HasPrefix(c, "/") {
+				c += " on PATH"
+			}
+			needs = append(needs, c)
 		}
 		if len(needs) > 0 {
 			fmt.Fprintf(w, "  %-12s needs: %s\n", "", strings.Join(needs, ", "))

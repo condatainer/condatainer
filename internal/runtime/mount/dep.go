@@ -8,20 +8,20 @@ import (
 
 // RunDep is a run script's #DEP: line: an overlay by name, with min=, max= and type=, or an overlay file.
 type RunDep struct {
-	Name string         `part:",value"`
-	Min  module.Version `part:"min"`
-	Max  module.Version `part:"max"`
-	Type module.Type    `part:"type"`
+	Name string         `part:",value" doc:"a module name such as 'samtools/1.22', or the path of an overlay file, which takes no option. A tool or OS version may be partial: 'samtools/1' takes the newest installed 1.x. A data overlay is named in full."`
+	Min  module.Version `part:"min" doc:"The lowest version it admits."`
+	Max  module.Version `part:"max" doc:"The highest version it admits. 'max=1.25' includes 1.25.3."`
+	Type module.Type    `part:"type" doc:"The type the overlay must have: 'os', 'app' or 'data'. 'data' takes no 'min=' or 'max='."`
 	Line int            `part:",line"`
 }
 
 // HelperDep is a helper's #DEP: line. It takes optional=true where a run script's does not.
 type HelperDep struct {
-	Name     string         `part:",value"`
-	Min      module.Version `part:"min"`
-	Max      module.Version `part:"max"`
-	Type     module.Type    `part:"type"`
-	Optional bool           `part:"optional"`
+	Name     string         `part:",value" doc:"a module name such as 'igv/2.19.7'. A tool or OS version may be partial: 'igv/2.19' takes the newest installed 2.19.x, and 'code-server' the newest of any version. A data overlay is named in full."`
+	Min      module.Version `part:"min" doc:"The lowest version it admits."`
+	Max      module.Version `part:"max" doc:"The highest version it admits. 'max=1.25' includes 1.25.3."`
+	Type     module.Type    `part:"type" doc:"The type the overlay must have: 'os', 'app' or 'data'. 'data' takes no 'min=' or 'max='."`
+	Optional bool           `part:"optional" doc:"Mount the overlay only when it is installed. Nothing is built for it."`
 	Line     int            `part:",line"`
 }
 

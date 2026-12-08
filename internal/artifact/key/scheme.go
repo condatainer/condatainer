@@ -1,16 +1,15 @@
 package key
 
 import (
-	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
-	"github.com/condatainer/condatainer/internal/build/recipe"
 	"github.com/condatainer/condatainer/internal/conda"
-	"github.com/condatainer/condatainer/internal/notation"
+	"github.com/condatainer/condatainer/internal/lifecycle"
 )
 
 // Scheme identifies one immutable key derivation algorithm.
@@ -24,6 +23,17 @@ const (
 	CondaExplicitV1      Scheme = "conda-explicit-v1"
 	CondaEnvironmentV1   Scheme = "conda-environment-v1"
 )
+
+// recipeSchemes are the schemes that derive a key from stored sources.
+var recipeSchemes = []Scheme{ScriptIdentityV1, ScriptEquivV1, DefinitionIdentityV1, DefinitionEquivV1, CondaExplicitV1, CondaEnvironmentV1}
+
+// unknownScheme refuses a scheme this client does not have. The name does not say whether it is newer or wrong, so the refusal adds what the manifest says built it.
+func unknownScheme(m meta.Manifest, scheme Scheme) error {
+	if built := m.Build.Tools.Condatainer.Version; built != "" {
+		return fmt.Errorf("unknown key scheme %s (built by CondaTainer %s; this is %s)", scheme, built, lifecycle.Client)
+	}
+	return fmt.Errorf("unknown key scheme %s", scheme)
+}
 
 // Sources are the rebuild-source files embedded beside manifest.json.
 type Sources map[string][]byte
@@ -193,7 +203,7 @@ func derive(m meta.Manifest, sources Sources, identity, equiv Scheme) (Derived, 
 		return deriveCondaV1(m, sources)
 
 	default:
-		return Derived{}, fmt.Errorf("unknown identity scheme %q", identity)
+		return Derived{}, unknownScheme(m, identity)
 	}
 }
 
@@ -228,6 +238,9 @@ func requireSchemePair(m meta.Manifest, buildType meta.BuildType, identity, want
 		return fmt.Errorf("identity scheme %s requires build type %s, got %s", identity, buildType, m.BuildType)
 	}
 	if gotEquiv != wantEquiv {
+		if !slices.Contains(recipeSchemes, gotEquiv) {
+			return unknownScheme(m, gotEquiv)
+		}
 		return fmt.Errorf("identity scheme %s requires equivalence scheme %s, got %s",
 			identity, wantEquiv, gotEquiv)
 	}
@@ -288,37 +301,20 @@ func deriveCondaV1(m meta.Manifest, sources Sources) (Derived, error) {
 
 // recipeArtifact reconstructs neutral recipe inputs from the stored source and
 // manifest. It does not decide which inputs enter a key; each scheme does that.
+//   - The recipe is hashed as bytes and its headers are never read, so a client older than the recipe's notation derives the same keys.
 func recipeArtifact(m meta.Manifest, sources Sources) (Artifact, error) {
 	recipeData, ok := sources[meta.RecipeFileName]
 	if !ok {
 		return Artifact{}, fmt.Errorf("missing %s", meta.RecipeFileName)
 	}
-	rec, err := recipe.Parse(meta.RecipeFileName, bytes.NewReader(recipeData))
-	if bad, ok := notation.Embedded(err, "embedded recipe"); ok {
-		return Artifact{}, bad
-	}
-	if err != nil {
-		return Artifact{}, fmt.Errorf("cannot parse %s: %w", meta.RecipeFileName, err)
-	}
-	if len(m.Source.Placeholders) > 0 {
-		rec, err = recipe.Expand(rec, m.Source.Placeholders)
-		if err != nil {
-			return Artifact{}, fmt.Errorf("cannot apply recorded placeholders: %w", err)
-		}
-	}
-
 	artifact := Artifact{
 		Name:         m.Name,
 		Type:         m.Type,
 		Recipe:       recipeData,
+		Env:          m.Source.Env,
 		Placeholders: m.Source.Placeholders,
 		From:         upstreamDigest(m),
 		Inputs:       m.Source.Inputs,
-	}
-	for _, env := range rec.Env {
-		artifact.Env = append(artifact.Env, meta.EnvVar{
-			Key: env.Key, Value: env.Value(nil), Note: env.Note,
-		})
 	}
 	for _, dep := range m.Dependencies {
 		if err := validateRole(dep); err != nil {

@@ -1,0 +1,1 @@
+#BIND: $CNT_HELPER_STATE_DIR/vnc:$HOME/.vnc

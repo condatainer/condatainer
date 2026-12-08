@@ -268,6 +268,7 @@ func (s Spec) sourceBlock() meta.Source {
 	return meta.Source{
 		Placeholders:   s.Source.Placeholders,
 		TargetTemplate: s.Source.TargetTemplate,
+		Env:            s.Image.Env,
 		RequiresInput:  s.Source.RequiresInput,
 		Inputs:         s.Source.Inputs,
 	}

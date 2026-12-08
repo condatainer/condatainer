@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -28,13 +29,21 @@ var (
 	yesMode   bool
 )
 
-// hostOnlyCommands run no container and expand no name, so they need neither an apptainer nor a default_distro.
-var hostOnlyCommands = []string{"condatainer update", "condatainer self-update", "condatainer scheduler", "condatainer proxy", "condatainer search"}
-
+// isHostOnlyCommand reports whether cmd, or a group it belongs to, runs no container and expands no name, so it needs neither an apptainer nor a default_distro.
 func isHostOnlyCommand(cmd *cobra.Command) bool {
-	path := cmd.CommandPath()
-	for _, name := range hostOnlyCommands {
-		if path == name || strings.HasPrefix(path, name+" ") {
+	return belongsTo(cmd, updateCmd, selfUpdateCmd, schedulerCmd, proxyCmd, searchCmd)
+}
+
+// isLightweightCommand reports whether cmd, or a group it belongs to, reads nothing of this machine's build, scheduler or Apptainer setup.
+//   - Environment management and host-run run inside the container, the shell setup runs from an rc file before any configuration exists, and the source commands read the files of a source.
+func isLightweightCommand(cmd *cobra.Command) bool {
+	return belongsTo(cmd, envCmd, hostRunCmd, shellCmd, sourceCmd)
+}
+
+// belongsTo reports whether cmd is one of groups or below one of them.
+func belongsTo(cmd *cobra.Command, groups ...*cobra.Command) bool {
+	for c := cmd; c != nil; c = c.Parent() {
+		if slices.Contains(groups, c) {
 			return true
 		}
 	}
@@ -72,23 +81,9 @@ var rootCmd = &cobra.Command{
 			utils.QuietMode = true
 		}
 
-		// Environment management runs through this same binary inside the
-		// container. It needs command IO and cancellation, but none of the host
+		// These run with only command IO and cancellation, none of the host
 		// build, scheduler, Apptainer, or persisted-config initialization below.
-		if strings.HasPrefix(cmd.CommandPath(), "condatainer env") {
-			initializeLightweightCommand(cmd)
-			return
-		}
-
-		// host-run runs inside the container and only talks to its socket.
-		if cmd.CommandPath() == "condatainer host-run" {
-			initializeLightweightCommand(cmd)
-			return
-		}
-
-		// The shell setup commands run from a shell's rc file, before any
-		// configuration exists, and read none of the host build state.
-		if strings.HasPrefix(cmd.CommandPath(), "condatainer shell") {
+		if isLightweightCommand(cmd) {
 			initializeLightweightCommand(cmd)
 			return
 		}

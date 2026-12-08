@@ -30,6 +30,7 @@ var availCmd = &cobra.Command{
 	Long: `List available recipes (local and remote).
 
 - When duplicates exist, local recipes take precedence.
+- needs CNT 1.2.0: the recipe needs CondaTainer 1.2.0 or newer.
 - Install one with ` + "`condatainer install <name>`" + `.
 
 ` + searchSyntaxHint,
@@ -52,7 +53,7 @@ func init() {
 	availCmd.Flags().BoolVar(&availDescription, "desc", false,
 		"Show and search descriptions (default: on, off with --expand)")
 	availCmd.Flags().StringArrayVarP(&availSources, "source", "s", nil,
-		"Use only this configured recipe source, in flag order (repeatable)")
+		"Use only this configured source, in flag order (repeatable)")
 	availCmd.RegisterFlagCompletionFunc("source", sourceHandleCompletion) //nolint:errcheck
 	jsonFlag(availCmd.Flags(), &availJSON)
 }
@@ -70,6 +71,7 @@ type PackageInfo struct {
 	PH             map[string][]string // placeholder values (all values for templates; single-element for expanded)
 	PHNames        []string            // placeholders in target order
 	NeedsArch      string              // the architectures it builds on, when this machine is not one
+	Needs          string              // the release it needs, when this client is too old for it
 	Entry          *recipe.Entry       // the index entry it was made from
 }
 
@@ -80,26 +82,16 @@ func runAvail(cmd *cobra.Command, args []string) error {
 	// Get installed overlays for marking
 	installedOverlays := getInstalledOverlays()
 
-	// Sources are already in precedence order; Entries merges them first-wins.
+	// Sources are already in precedence order; List merges them first-wins.
 	ctx := cmd.Context()
 	cat, err := config.OpenCatalog(ctx)
 	if err != nil {
 		return err
 	}
-	entries := cat.Entries(ctx)
+	listed := cat.List(ctx)
 	// A missing source changes what the listing means, so say so rather than
 	// presenting a short list as if it were complete.
 	config.WarnUnreachableSources(ctx, cat)
-	sourceOf := map[string]string{}
-	for _, src := range cat {
-		if found, err := src.Entries(ctx); err == nil {
-			for name := range found {
-				if _, taken := sourceOf[name]; !taken {
-					sourceOf[name] = src.Name
-				}
-			}
-		}
-	}
 
 	entryToPackageInfo := func(name string, e *recipe.Entry) PackageInfo {
 		var phNames []string
@@ -114,13 +106,18 @@ func runAvail(cmd *cobra.Command, args []string) error {
 			}
 			needsArch = strings.Join(names, " or ")
 		}
+		var source string
+		if l, ok := listed[e.Name]; ok {
+			source = l.Source.Name
+		}
 		return PackageInfo{
 			NeedsArch:      needsArch,
+			Needs:          listed[name].Needs,
 			Name:           name,
 			Path:           e.Path,
 			IsContainer:    strings.HasSuffix(e.Path, ".def"),
 			IsInstalled:    installedOverlays[name],
-			Source:         sourceOf[e.Name],
+			Source:         source,
 			IsTemplate:     e.IsTemplate,
 			Description:    e.Description,
 			TargetTemplate: e.TargetTemplate,
@@ -145,7 +142,7 @@ func runAvail(cmd *cobra.Command, args []string) error {
 	var availExactLookup func(string) bool
 	if len(filters) > 1 {
 		availExactLookup = func(term string) bool {
-			for name := range entries {
+			for name := range listed {
 				lower := strings.ToLower(name)
 				if lower == term || aliasOf(name) == term {
 					return true
@@ -181,21 +178,19 @@ func runAvail(cmd *cobra.Command, args []string) error {
 	filtered := make([]PackageInfo, 0)
 	seen := make(map[string]bool)
 	// Plain entries and template headers.
-	for name, e := range entries {
-		if seen[name] {
-			continue
-		}
+	for name, l := range listed {
 		seen[name] = true
-		if matchesEntry(name, e.Description) {
-			filtered = append(filtered, entryToPackageInfo(name, e))
+		if matchesEntry(name, l.Entry.Description) {
+			filtered = append(filtered, entryToPackageInfo(name, l.Entry))
 		}
 	}
 
 	// --expand: list variants individually. A matching template contributes all of
 	// its variants; otherwise each variant must match on its own.
 	if availExpand {
-		for _, e := range entries {
-			if !e.IsTemplate {
+		for _, l := range listed {
+			e := l.Entry
+			if !e.IsTemplate || l.Needs != "" {
 				continue
 			}
 			templateMatched := matchesEntry(e.Name, e.Description)
@@ -230,8 +225,8 @@ func runAvail(cmd *cobra.Command, args []string) error {
 		// A term occurring only inside a variant name (e.g. "gencode47-101") cannot
 		// match without --expand, so point at -e instead of leaving a bare miss.
 		hasTemplates := false
-		for _, e := range entries {
-			if e.IsTemplate {
+		for _, l := range listed {
+			if l.Entry.IsTemplate && l.Needs == "" {
 				hasTemplates = true
 				break
 			}
@@ -242,21 +237,14 @@ func runAvail(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 
-	// --expand prints variants only, skipping the template headers they came from;
-	// otherwise print template group headers alongside plain entries.
-	if availExpand {
-		for _, pkg := range filtered {
-			if !pkg.IsTemplate {
-				fmt.Println(formatPackageLine(pkg, showDescription))
-			}
-		}
-	} else {
-		for _, pkg := range filtered {
-			if pkg.IsTemplate {
-				fmt.Println(formatTemplateLine(pkg, showDescription))
-			} else {
-				fmt.Println(formatPackageLine(pkg, showDescription))
-			}
+	// --expand prints variants in place of the template headers they came from. A
+	// template for a newer client has no variants to list, so its header stays.
+	for _, pkg := range filtered {
+		switch {
+		case !pkg.IsTemplate:
+			fmt.Println(formatPackageLine(pkg, showDescription))
+		case !availExpand || pkg.Needs != "":
+			fmt.Println(formatTemplateLine(pkg, showDescription))
 		}
 	}
 
@@ -282,14 +270,14 @@ func runAvail(cmd *cobra.Command, args []string) error {
 }
 
 // availDoc is the recipes document for the listed recipes. With --expand it
-// holds the variants and not the templates they came from. Each skipped recipe is a problem.
+// holds the variants and not the templates they came from. Each recipe that cannot be read is a problem.
 func availDoc(listed []PackageInfo, aliasOf func(string) string, skipped []catalog.SkippedRecipe) *report.Recipes {
 	doc := &report.Recipes{Recipes: report.List[report.Recipe]{}}
 	for _, s := range skipped {
 		doc.Problems = append(doc.Problems, report.Problem{Name: s.Key, Message: s.Err.Error()})
 	}
 	for _, pkg := range listed {
-		if availExpand && pkg.IsTemplate {
+		if availExpand && pkg.IsTemplate && pkg.Needs == "" {
 			continue
 		}
 		e := pkg.Entry
@@ -297,7 +285,8 @@ func availDoc(listed []PackageInfo, aliasOf func(string) string, skipped []catal
 			Overlay:     report.Overlay{Name: pkg.Name, Type: e.Type},
 			Alias:       aliasOf(pkg.Name),
 			Installed:   pkg.IsInstalled,
-			Buildable:   pkg.NeedsArch == "",
+			Buildable:   pkg.NeedsArch == "" && pkg.Needs == "",
+			Needs:       pkg.Needs,
 			Source:      pkg.Source,
 			Recipe:      pkg.Path,
 			Description: pkg.Description,
@@ -390,8 +379,8 @@ func formatTemplateLine(pkg PackageInfo, showDescription bool) string {
 	} else {
 		labelParts = append(labelParts, utils.StyleDim("template"))
 	}
-	if pkg.NeedsArch != "" {
-		labelParts = append(labelParts, utils.StyleWarning("needs "+pkg.NeedsArch))
+	for _, need := range needLabels(pkg) {
+		labelParts = append(labelParts, utils.StyleWarning(need))
 	}
 	if pkg.Source != "" {
 		labelParts = append(labelParts, pkg.Source)
@@ -467,8 +456,8 @@ func formatPackageLine(pkg PackageInfo, showDescription bool) string {
 	if pkg.IsContainer {
 		suffixes = append(suffixes, "container")
 	}
-	if pkg.NeedsArch != "" {
-		suffixes = append(suffixes, utils.StyleWarning("needs "+pkg.NeedsArch))
+	for _, need := range needLabels(pkg) {
+		suffixes = append(suffixes, utils.StyleWarning(need))
 	}
 	if pkg.Source != "" {
 		suffixes = append(suffixes, pkg.Source)
@@ -489,11 +478,27 @@ func formatPackageLine(pkg PackageInfo, showDescription bool) string {
 	return line
 }
 
+// needLabels says what a recipe needs that this client or machine does not have.
+func needLabels(pkg PackageInfo) []string {
+	var out []string
+	if pkg.Needs != "" {
+		out = append(out, "needs CNT "+pkg.Needs)
+	}
+	if pkg.NeedsArch != "" {
+		out = append(out, "needs "+pkg.NeedsArch)
+	}
+	return out
+}
+
 // skippedRecipes are the recipes the catalog's sources could not read, in search order.
 func skippedRecipes(cat catalog.Catalog) []catalog.SkippedRecipe {
 	var out []catalog.SkippedRecipe
 	for _, src := range cat {
-		out = append(out, src.Skipped...)
+		for _, s := range src.Skipped {
+			if s.Newer == nil {
+				out = append(out, s)
+			}
+		}
 	}
 	return out
 }

@@ -134,7 +134,7 @@ func refuseOldName(key string) bool {
 		utils.PrintHint("condatainer config set %s <value>", k.Name)
 		return true
 	}
-	if r, ok := settings.LookupRemoved(key); ok {
+	if r, ok := settings.LookupRetired(key); ok {
 		utils.PrintError("%s", r.Text())
 		return true
 	}

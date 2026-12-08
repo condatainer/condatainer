@@ -1,0 +1,10 @@
+#DESC: R {{version}} on Ubuntu 24.04
+#URL: https://www.r-project.org
+#TARGET: ubuntu24/r/{{version}}
+#PH: version values=4.5.1,4.4.3 default=4.5.1
+
+Bootstrap: docker
+From: posit/r-base:{{version}}-noble
+
+%runscript
+    exec /usr/bin/R "$@"

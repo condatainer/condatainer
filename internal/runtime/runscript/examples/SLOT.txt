@@ -1,0 +1,6 @@
+#SLOT: gtf group=species default=human \
+#   choices=human=grch38/gtf/gencode/47,\
+#           mouse=grcm39/gtf/gencode/M36
+#SLOT: star_index group=species default=human \
+#   choices=human=grch38/star/2.7.11b/gencode47-151,\
+#           mouse=grcm39/star/2.7.11b/gencodeM36-151

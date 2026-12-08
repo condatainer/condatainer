@@ -12,11 +12,11 @@ import (
 
 // phAxis is a #PH: line: one axis of a template's name, the values it takes, and the machines the list is for.
 type phAxis struct {
-	Name    string          `part:",value"`
-	Values  notation.Values `part:"values"`
-	Default string          `part:"default"`
-	Arch    Arches          `part:"arch"`
-	Sort    notation.Sort   `part:"sort"`
+	Name    string          `part:",value" doc:"the placeholder name, written '{{name}}' where its value goes"`
+	Values  notation.Values `part:"values" doc:"Required. The values it takes. A range such as '47-49' counts through the numbers, and a last '*' accepts other values."`
+	Default string          `part:"default" doc:"One of the values."`
+	Arch    Arches          `part:"arch" doc:"The machines the list is for: 'amd64' and 'arm64'."`
+	Sort    notation.Sort   `part:"sort" doc:"The order the values are written in: 'up' or 'down'."`
 	Line    int             `part:",line"`
 }
 

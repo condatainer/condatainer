@@ -1,0 +1,5 @@
+#DEP: samtools/1.22
+---
+#DEP: samtools/1 min=1.10 max=1.25
+---
+#DEP: r/4.4.3 type=os

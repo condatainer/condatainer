@@ -21,7 +21,7 @@ func parse(t *testing.T, text string) ([]Decl, error) {
 			continue
 		}
 		var l RunLine
-		if err := notation.Decode(a, &l); err != nil {
+		if _, err := notation.Decode(a, &l); err != nil {
 			problems = append(problems, fmt.Errorf("%w: %w", ErrInvalidSlot, err))
 			continue
 		}
@@ -76,7 +76,8 @@ func TestParseRefuses(t *testing.T) {
 		"star alone":           {"#SLOT: g choices=*\n", "no entry besides *"},
 		"bad sort":             {"#SLOT: g choices=a/1,a/2 sort=asc\n", "sort="},
 		"bad variable":         {"#SLOT: g env=1BAD\n", "not a variable name"},
-		"bad command":          {"#SLOT: g bin=bin/tool\n", "not a command name"},
+		"bad command":          {"#SLOT: g bin=bin/tool\n", "not a command name or an absolute path"},
+		"untidy path":          {"#SLOT: g bin=/usr//bin/R\n", "not a command name or an absolute path"},
 		"unknown option":       {"#SLOT: g colour=red\n", "unknown option colour="},
 	} {
 		t.Run(name, func(t *testing.T) {

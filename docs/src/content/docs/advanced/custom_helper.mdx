@@ -49,6 +49,8 @@ Headers are written one per line as `#KEY: value`, in the comment lines at the t
 - A header below the first command is ignored, and CondaTainer prints a warning with the line.
 - A header that CondaTainer does not read for a helper is warned about and skipped, so a helper written for a newer CondaTainer can still start.
 - Some headers take **options**: `name=value` words after their first word, such as `optional=true`. A value with blanks is single-quoted, as in `desc='R version'`. A list is comma separated, with no blanks.
+- To continue a long header on the next line, see [Wrapping a long line](../reference/headers.md#wrapping-a-long-line).
+- The [Header Reference](../reference/headers.md#helper) lists every header of a helper, its options and examples.
 
 ### Resources
 
@@ -57,13 +59,24 @@ Headers are written one per line as `#KEY: value`, in the comment lines at the t
 | `#NCPU:` | CPUs, such as `4`. |
 | `#MEM:` | Memory, such as `16G`. A bare number is in GiB. Every form is in [Memory and Time Values](../guides/scheduler.mdx#memory-and-time-values). |
 | `#TIME:` | Walltime, such as `12:00:00`, `12h`. A bare number is in hours. Every form is in [Memory and Time Values](../guides/scheduler.mdx#memory-and-time-values). |
-| `#GPU:` | GPUs, as a count such as `2`. The count is at least 1. |
+| `#GPU:` | GPUs: a count such as `2`, a type such as `a100`, or both as `a100:2`. |
 
 These headers set default resource requests for the helper. They can be overwritten using `-c`, `-m`, `-t`, and `-g`.
 
 ### Description
 
 The `#DESC:` header provides a one-line summary displayed by `condatainer helper avail`, `condatainer helper list --desc` and within the helper web dashboard.
+
+### Minimum Version
+
+Write `#MIN_VERSION:` first when the helper needs a newer CondaTainer than some of your users may have, with a release number such as `1.2.0`:
+
+```bash
+#MIN_VERSION: 1.2.0
+```
+
+- An older CondaTainer shows `needs CNT 1.2.0` in `condatainer helper avail`, and keeps the copy already added when it upgrades.
+- [`condatainer source lint`](custom_source.mdx#check-a-source) reports a line that is missing or too low, and `--fix` writes it.
 
 ### Module Overlays (Read-Only)
 
@@ -115,12 +128,13 @@ The word after `#SLOT:` is the slot name. `--slot NAME=OVERLAY` fills it, once f
 
 | Option | Meaning |
 |---|---|
-| `desc=` | The label the form and `helper run -h` show. Without it, the name is the label. |
+| `desc=` | A description that the form and `helper run -h` show beside the slot name. |
 | `choices=` | The overlays offered as the menu, each written in full, such as `r/4.6.1`. |
 | `default=` | The overlay used when the user fills nothing. |
 | `optional=true` | The slot may stay empty, and then nothing is mounted. A slot cannot have both this and `default=`. |
 | `min=`, `max=`, `type=` | Limit the release and the kind of overlay a slot takes, as on a `#DEP:`. Every choice must be in range. |
-| `env=`, `bin=` | The variables the overlay must export, and the commands it must put on `PATH`. |
+| `env=` | The variables the overlay must export. |
+| `bin=` | The commands it must have: a name such as `salmon`, in the overlay's `bin/`, or an absolute path such as `/usr/bin/R`. |
 
 - A slot with no `default=` and no `optional=true` must be filled when the helper starts.
 - Only the choices can fill the slot. End the list with `*` to let others in: `choices=igv/2.19.9,igv/2.19.8,*`.
@@ -175,8 +189,8 @@ A writable [environment overlay](../guides/environments.md) is the project's own
 | `min=`, `max=` | The versions the script runs with, both included. `max=4` admits 4.x. |
 | `pin=true` | Pin the installed version after the overlay is created, so a later install does not move it. |
 
-- By default, the helper uses `env.img` under the current directory. Without one, create it in the dashboard's **Create env overlay** form, which installs the packages, or with `condatainer overlay create`.
-- An existing overlay is checked by package name, and by version only where `min=` or `max=` is written. When a package is missing or outside its range, `helper run` stops and lists each package with its status.
+- By default, the helper uses `env.img` under the current directory. Without one, `helper run` offers to create it and install the packages, and so does the dashboard's **Create env overlay** form.
+- An existing overlay is checked by package name, and by version only where `min=` or `max=` is written. When a package is missing or outside its range, `helper run` lists each one and offers to install them.
 - `helper run -h` lists each package with its range, and marks `pin=true` as `pin recommended`. The pin is not checked.
 - The listed packages are a minimum: the user may install more packages.
 - A line with `#ENV_PACKAGE:` already requires a writable overlay, so it needs no `#ENV_REQUIRED:`.
@@ -199,7 +213,7 @@ The word after `#PARAM:` is the name: letters, digits and underscores, starting 
 
 | Option | Meaning |
 |---|---|
-| `desc=` | Required. The label the form and `helper run -h` show. |
+| `desc=` | Required. A description that the form and `helper run -h` show beside the name. |
 | `default=` | The value used when the user gives none. |
 | `values=` | A closed menu: only these values are taken. Without it, the parameter takes any text. |
 | `optional=true` | The parameter may stay empty. It cannot also have a `default=`. |
@@ -223,7 +237,7 @@ Give each parameter its own variable.
 
 | Header | Meaning |
 |---|---|
-| `#BIND:` | A host path made available inside the container: `host[:container]`. |
+| `#BIND:` | A host path made available inside the container: `host[:container[:ro\|rw]]`. `ro` is read-only. |
 | `#SINGLETON:` | Restricts the helper to at most one active running instance per user. Write the line alone or as `#SINGLETON: true` to turn it on. |
 
 ```bash

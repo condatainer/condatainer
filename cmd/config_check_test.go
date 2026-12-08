@@ -10,7 +10,6 @@ import (
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/settings"
 	"github.com/condatainer/condatainer/internal/settings/settingstest"
-	"github.com/condatainer/condatainer/internal/utils"
 )
 
 func writeLayer(t *testing.T, name, typ, content string) *config.Layer {
@@ -102,8 +101,8 @@ func TestConfigHelpFindsKeysAndSections(t *testing.T) {
 func declareRenamed(t *testing.T) {
 	settingstest.Declare(t, func() {
 		settings.Bool("test.renamed.new", settings.Help("renamed"),
-			settings.Replaces("test.renamed.old", settings.Since("0.5")))
-		settings.Removed("test.renamed.gone", "set test.renamed.new instead", settings.Since("0.5"))
+			settings.Renamed("test.renamed.old", settings.DeprecatedIn("0.5")))
+		settings.Retired("test.renamed.gone", "set test.renamed.new instead", settings.RetiredIn("0.5"))
 	})
 }
 
@@ -175,23 +174,6 @@ func TestOldNameCannotBeSet(t *testing.T) {
 	declareRenamed(t)
 	if !refuseOldName("test.renamed.old") || !refuseOldName("test.renamed.gone") || refuseOldName("test.renamed.new") {
 		t.Error("an old or removed name is refused, a live one is not")
-	}
-}
-
-// An alias is deleted once the version it names is reached.
-func TestNoAliasOutlivesItsRemoveIn(t *testing.T) {
-	if config.Version == "" || strings.Contains(config.Version, "dev") {
-		t.Skip("a development build")
-	}
-	for _, a := range settings.AllAliases() {
-		if a.RemoveIn != "" && utils.CompareVersions(config.Version, a.RemoveIn) >= 0 {
-			t.Errorf("%s should have been deleted in %s", a.Old, a.RemoveIn)
-		}
-	}
-	for _, r := range settings.RemovedKeys() {
-		if r.RemoveIn != "" && utils.CompareVersions(config.Version, r.RemoveIn) >= 0 {
-			t.Errorf("%s should have been deleted in %s", r.Name, r.RemoveIn)
-		}
 	}
 }
 

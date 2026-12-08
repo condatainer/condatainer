@@ -47,6 +47,23 @@ func TestCheckBinLooksInThePrefixBin(t *testing.T) {
 	}
 }
 
+// A path is looked for where it says, which is how a slot asks an os overlay for a command.
+func TestCheckBinTakesAnAbsolutePath(t *testing.T) {
+	img := mounttest.OS(t, t.TempDir(), "ubuntu24/r/4.4.3", "usr/bin/R")
+
+	if _, err := Check(resolved("r", img, nil, []string{"/usr/bin/R"})); err != nil {
+		t.Fatalf("a path the overlay holds: %v", err)
+	}
+	_, err := Check(resolved("r", img, nil, []string{"/usr/bin/Rscript"}))
+	if err == nil || !strings.Contains(err.Error(), "ubuntu24/r/4.4.3 has no /usr/bin/Rscript") {
+		t.Fatalf("err = %v, want the missing path named", err)
+	}
+	// A bare name is only looked for under a prefix, which an os overlay has not.
+	if _, err := Check(resolved("r", img, nil, []string{"R"})); err == nil {
+		t.Error("a bare name passed in an overlay with no prefix")
+	}
+}
+
 func TestCheckNothingDeclaredReadsNothingButTheName(t *testing.T) {
 	img := image(t, "star/2.7.11b", nil)
 	if name, err := Check(resolved("index", img, nil, nil)); err != nil || name != "star/2.7.11b" {

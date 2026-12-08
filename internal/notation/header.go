@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/condatainer/condatainer/internal/lifecycle"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
@@ -16,11 +17,14 @@ import (
 //   - A struct embedded by value with no tag is a part: its fields read their keys as the struct's own do. A part embeds no part.
 //   - A string field reads a text header, as Text does. A field whose type has UnmarshalText reads the text header through it, as Flag does. A struct field reads a line through Decode.
 //   - A slice of either reads every line of its key, in the order written. Any other field reads one line, and a second line of its key is refused, naming the first.
-//   - A key with no field is refused, unless pass names it: a header another reader of the same file reads.
+//   - A key with no field is refused as NotAHeader says, unless pass names it: a header another reader of the same file reads.
+//   - The kind of file is what the struct's FileKind method returns, if it has one.
 //   - Every line is read, and every problem is returned, joined.
+//   - The struct's declared Changes apply to its keys, and to the values of its text headers, as Decode applies them to options. A retired one is a problem that matches ErrRetired.
+//   - The warnings are returned beside the problems, and a line that has one is still read.
 //
-// DecodeHeader panics when dst is not a pointer to a struct, when a field is not one of these types, when an embedded field is not a part, or when two fields claim one key.
-func DecodeHeader(text []byte, dst any, pass ...string) error {
+// DecodeHeader panics when dst is not a pointer to a struct, when a field is not one of these types, when an embedded field is not a part, when two fields claim one key, or when its changes break the rules of Decode.
+func DecodeHeader(text []byte, dst any, pass ...string) (warnings []*Error, err error) {
 	rv := reflect.ValueOf(dst)
 	if rv.Kind() != reflect.Pointer || rv.IsNil() || rv.Elem().Kind() != reflect.Struct {
 		panic(fmt.Sprintf("notation: DecodeHeader needs a pointer to a struct, not %T", dst))
@@ -30,33 +34,80 @@ func DecodeHeader(text []byte, dst any, pass ...string) error {
 	var errs []error
 	first := map[string]int{}
 	for _, a := range Scan(text) {
-		path, ok := hp.fields[a.Key]
+		key := a.Key
+		if c, ok := hp.changes.name(key); ok && c.DeprecatedIn != "" {
+			if c.retired() {
+				errs = append(errs, &Error{Key: a.Key, Line: a.Line, Err: retiredHeader{c.refusal()}})
+				continue
+			}
+			if c.New != "" {
+				key = c.New
+			}
+			warnings = append(warnings, deprecated(a, "", c))
+		}
+		path, ok := hp.fields[key]
 		if !ok {
 			if !slices.Contains(pass, a.Key) {
-				errs = append(errs, &Error{Key: a.Key, Line: a.Line, Err: utils.Accepting(utils.Refuse(ErrHeader, "it is not read here"), "; the headers read are "+strings.Join(hp.keys, ", "))})
+				errs = append(errs, &Error{Key: a.Key, Line: a.Line, Err: utils.Refuse(ErrHeader, "%s", NotAHeader(kindOf(dst)))})
 			}
 			continue
 		}
+		if hp.text[key] && a.Err == nil {
+			if c, ok := hp.changes.headerValue(key, a.Value); ok && c.DeprecatedIn != "" {
+				if c.retired() {
+					errs = append(errs, &Error{Key: a.Key, Line: a.Line, Err: c.refusal()})
+					continue
+				}
+				if c.New != "" {
+					a.Value = c.New
+				}
+				warnings = append(warnings, deprecated(a, "", c))
+			}
+		}
 		f := s.FieldByIndex(path)
 		if f.Kind() != reflect.Slice {
-			if line, dup := first[a.Key]; dup {
+			if line, dup := first[key]; dup {
 				errs = append(errs, &Error{Key: a.Key, Line: a.Line, Err: utils.Refuse(ErrHeader, "it is written on line %d too, and takes one line", line)})
 				continue
 			}
-			first[a.Key] = a.Line
-			if err := decodeInto(a, f); err != nil {
+			first[key] = a.Line
+			warns, err := decodeInto(a, f)
+			warnings = append(warnings, warns...)
+			if err != nil {
 				errs = append(errs, err)
 			}
 			continue
 		}
 		elem := reflect.New(f.Type().Elem()).Elem()
-		if err := decodeInto(a, elem); err != nil {
+		warns, err := decodeInto(a, elem)
+		warnings = append(warnings, warns...)
+		if err != nil {
 			errs = append(errs, err)
 			continue
 		}
 		f.Set(reflect.Append(f, elem))
 	}
-	return errors.Join(errs...)
+	return warnings, errors.Join(errs...)
+}
+
+// NotAHeader is what is wrong with a key that a file of kind, such as "build recipe", does not read. It names the client's release when that is known.
+func NotAHeader(kind string) string {
+	out := "is not a header read here"
+	if kind != "" {
+		out = "is not a " + kind + " header"
+	}
+	if lifecycle.Client != "" {
+		out += " in CondaTainer " + lifecycle.Client
+	}
+	return out
+}
+
+// kindOf is the kind of file the header struct v reads, or "" when it does not say.
+func kindOf(v any) string {
+	if k, ok := v.(interface{ FileKind() string }); ok {
+		return k.FileKind()
+	}
+	return ""
 }
 
 // Keys lists the keys a struct for DecodeHeader reads, in field order, with a part's keys where the part sits.
@@ -69,32 +120,34 @@ func Keys(v any) []string {
 }
 
 // decodeInto reads annotation a into v, a string or a struct.
-func decodeInto(a Annotation, v reflect.Value) error {
+func decodeInto(a Annotation, v reflect.Value) ([]*Error, error) {
 	if u, ok := v.Addr().Interface().(encoding.TextUnmarshaler); ok {
 		text, err := Text(a)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if err := u.UnmarshalText([]byte(text)); err != nil {
-			return &Error{Key: a.Key, Line: a.Line, Err: err}
+			return nil, &Error{Key: a.Key, Line: a.Line, Err: err}
 		}
-		return nil
+		return nil, nil
 	}
 	if v.Kind() == reflect.String {
 		text, err := Text(a)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		v.SetString(text)
-		return nil
+		return nil, nil
 	}
 	return Decode(a, v.Addr().Interface())
 }
 
 // headerPlan is what a header struct's key tags say, read once for each type.
 type headerPlan struct {
-	fields map[string][]int // each key's field, as an index path through its part
-	keys   []string
+	fields  map[string][]int // each key's field, as an index path through its part
+	keys    []string
+	text    map[string]bool // the keys read as text
+	changes *changeSet
 }
 
 var headerPlans sync.Map
@@ -108,8 +161,11 @@ func headerPlanOf(t reflect.Type) *headerPlan {
 }
 
 func buildHeaderPlan(t reflect.Type) *headerPlan {
-	p := &headerPlan{fields: map[string][]int{}}
+	p := &headerPlan{fields: map[string][]int{}, text: map[string]bool{}}
 	p.add(t, nil)
+	live := func(key string) bool { _, ok := p.fields[key]; return ok }
+	isKey := func(key string) bool { return len(key) > 1 && key[0] == '#' && utils.IsName(key[1:]) }
+	p.changes = indexChanges(t, changesOf(t), live, live, isKey, func(key string) bool { return p.text[key] })
 	return p
 }
 
@@ -144,8 +200,8 @@ func (p *headerPlan) add(t reflect.Type, at []int) {
 			elem = elem.Elem()
 		}
 		switch {
-		case reflect.PointerTo(elem).Implements(textUnmarshaler):
-		case elem.Kind() == reflect.String:
+		case reflect.PointerTo(elem).Implements(textUnmarshaler), elem.Kind() == reflect.String:
+			p.text[key] = true
 		case elem.Kind() == reflect.Struct:
 			planOf(elem) // a struct its tags cannot describe panics here, not on the first file that uses it
 		default:

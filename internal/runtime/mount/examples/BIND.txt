@@ -1,0 +1,5 @@
+#BIND: /scratch/refs                 ## the same path inside the container
+---
+#BIND: $HOME/.cache/huggingface:/cache
+---
+#BIND: /data/shared:/data:ro         ## read-only

@@ -18,7 +18,7 @@ func dirSource(t *testing.T, recipes map[string]string) string {
 	t.Helper()
 	root := t.TempDir()
 	for rel, body := range recipes {
-		p := filepath.Join(root, recipesDir, filepath.FromSlash(rel))
+		p := filepath.Join(root, RecipesDir, filepath.FromSlash(rel))
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
 		}

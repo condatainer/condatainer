@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/condatainer/condatainer/internal/catalog"
+	"github.com/condatainer/condatainer/internal/lifecycle"
+	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
@@ -159,5 +161,47 @@ func TestRemoveDeletesOnlyWhatWasAdded(t *testing.T) {
 	}
 	if _, err := findRemovable("absent", dirs); !errors.Is(err, ErrNotAdded) {
 		t.Errorf("a missing name: %v", err)
+	}
+}
+
+// A script this client cannot read is never written: not one for a newer client, and not one with a header error.
+func TestAddAndUpgradeInstallOnlyWhatReads(t *testing.T) {
+	old := lifecycle.Client
+	t.Cleanup(func() { lifecycle.Client = old })
+	lifecycle.Client = "1.1.0"
+
+	src, dir := t.TempDir(), t.TempDir()
+	script := filepath.Join(src, "helpers", "svc")
+	writeScript(t, script, "echo v1\n")
+	first := offersFrom(t, src)["svc"]
+	if err := addOne(t.Context(), "svc", first, dir, false); err != nil {
+		t.Fatal(err)
+	}
+
+	writeScript(t, script, "#MIN_VERSION: 1.2.0\necho v2\n")
+	offers := offersFrom(t, src)
+	if got := offers["svc"].MinVersion; got != "1.2.0" {
+		t.Fatalf("MinVersion = %q, want it read from the file of a directory source", got)
+	}
+	if err := addOne(t.Context(), "svc", offers["svc"], t.TempDir(), false); !errors.Is(err, notation.ErrNewer) {
+		t.Errorf("add: %v", err)
+	}
+	items, err := planUpgrade(offers, []string{dir}, nil)
+	if err != nil || len(items) != 1 || items[0].Action != UpgradeNewer {
+		t.Errorf("plan = %+v, %v", items, err)
+	}
+	// An index that says nothing of the minimum is caught by the file itself.
+	silent := offers["svc"]
+	silent.MinVersion = ""
+	if err := upgradeOne(t.Context(), UpgradeItem{Name: "svc", Dir: dir, Entry: silent}); !errors.Is(err, notation.ErrNewer) {
+		t.Errorf("upgrade: %v", err)
+	}
+
+	writeScript(t, script, "#DEP: samtools bogus=1\necho v3\n")
+	if err := upgradeOne(t.Context(), UpgradeItem{Name: "svc", Dir: dir, Entry: offersFrom(t, src)["svc"]}); !errors.Is(err, notation.ErrOption) {
+		t.Errorf("a header error: %v", err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(dir, "svc")); hashHex(got) != first.SHA256 {
+		t.Error("the installed copy was changed")
 	}
 }

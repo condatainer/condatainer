@@ -14,11 +14,10 @@ import (
 
 	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/config"
+	"github.com/condatainer/condatainer/internal/helper/helperscript"
+	"github.com/condatainer/condatainer/internal/lifecycle"
 	"github.com/condatainer/condatainer/internal/utils"
 )
-
-// helperIndexPath is where a collection publishes its helper listing, compressed only.
-const helperIndexPath = "index/helpers.json.gz"
 
 // ErrIndexEntry reports a helper index entry a build cannot use.
 var ErrIndexEntry = errors.New("helper: unusable index entry")
@@ -27,8 +26,17 @@ var ErrIndexEntry = errors.New("helper: unusable index entry")
 type RemoteScriptEntry struct {
 	Path        string          `json:"path"`
 	Description string          `json:"description,omitempty"`
-	SHA256      string          `json:"sha256"` // of the script bytes, hex
-	Source      *catalog.Source `json:"-"`      // the source it came from
+	SHA256      string          `json:"sha256"`                // of the script bytes, hex
+	MinVersion  string          `json:"min_version,omitempty"` // the script's #MIN_VERSION:
+	Source      *catalog.Source `json:"-"`                     // the source it came from
+}
+
+// TooNew is the release the offered script needs when this client is below it, else "".
+func (e RemoteScriptEntry) TooNew() string {
+	if e.MinVersion != "" && lifecycle.Against(e.MinVersion) == lifecycle.Below {
+		return e.MinVersion
+	}
+	return ""
 }
 
 // RefreshRemoteMetadata reads the helper index from every configured source, merged with earlier sources winning.
@@ -101,17 +109,18 @@ func readHelperIndex(ctx context.Context, cat catalog.Catalog, src *catalog.Sour
 				return nil, err
 			}
 			sum := sha256.Sum256(data)
-			scripts[filepath.Base(file)] = RemoteScriptEntry{Path: file, Description: descriptionOf(file, data), SHA256: hex.EncodeToString(sum[:])}
+			h, _ := helperscript.Parse(file, data) // a header that does not read still lists what did
+			scripts[filepath.Base(file)] = RemoteScriptEntry{Path: file, Description: h.Desc, SHA256: hex.EncodeToString(sum[:]), MinVersion: h.MinVersion}
 		}
 		return scripts, nil
 	}
-	data, err := cat.ReadPath(ctx, src, helperIndexPath)
+	data, err := cat.ReadPath(ctx, src, catalog.HelperIndex)
 	if err != nil {
 		return nil, err
 	}
 	plain, err := gunzip(data)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %s: %w", src.Name, helperIndexPath, err)
+		return nil, fmt.Errorf("%s: %s: %w", src.Name, catalog.HelperIndex, err)
 	}
 	return decodeHelperIndex(plain)
 }

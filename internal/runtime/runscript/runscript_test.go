@@ -1,6 +1,9 @@
 package runscript
 
 import (
+	"errors"
+	"github.com/condatainer/condatainer/internal/lifecycle"
+	"github.com/condatainer/condatainer/internal/notation"
 	"os"
 	"path/filepath"
 	"slices"
@@ -79,14 +82,6 @@ func TestParseRefuses(t *testing.T) {
 	}
 }
 
-// An unknown header's refusal lists the headers a run script reads, so a typo shows beside the key it meant.
-func TestParseListsTheHeadersItReads(t *testing.T) {
-	_, err := Parse("job.sh", []byte("#!/bin/bash\n#SLOTS: genome\n"))
-	if err == nil || !strings.Contains(err.Error(), "#DESC, #DEP, #SLOT, #BIND, #NCPU, #MEM, #TIME, #GPU, #NAME, #OUTPUT, #ERROR, #PARTITION, #ACCOUNT, #WRITABLE, #FAKEROOT") {
-		t.Errorf("err = %v, want the headers read listed", err)
-	}
-}
-
 // What did read is returned with the error, for a caller that reports and goes on.
 func TestParseReturnsWhatItReadWithTheError(t *testing.T) {
 	h, err := Parse("job.sh", []byte("#!/bin/bash\n#DEP: samtools/1.22\n#DEP: bad optional=true\n#SLOT: genome default=a/g/1\n"))
@@ -116,5 +111,19 @@ func TestReadMountsRefusesOnlyWhatTheScriptMounts(t *testing.T) {
 		if _, err := ReadMounts(path); err == nil {
 			t.Errorf("%q: a problem of what the script mounts was taken", text)
 		}
+	}
+}
+
+// A script for a newer client stops what it mounts too, since nothing in it is read.
+func TestReadMountsRefusesANewerScript(t *testing.T) {
+	old := lifecycle.Client
+	t.Cleanup(func() { lifecycle.Client = old })
+	lifecycle.Client = "1.1.0"
+	path := filepath.Join(t.TempDir(), "job.sh")
+	if err := os.WriteFile(path, []byte("#!/bin/bash\n#MIN_VERSION: 1.2.0\n#DEP: samtools\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if h, err := ReadMounts(path); !errors.Is(err, notation.ErrNewer) || len(h.Deps) != 0 {
+		t.Errorf("header = %+v, err = %v", h, err)
 	}
 }

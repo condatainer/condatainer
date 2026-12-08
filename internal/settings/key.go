@@ -172,16 +172,20 @@ func register(k *Key) *Key {
 	for i := range k.opts.aliases {
 		a := &k.opts.aliases[i]
 		a.New = k.Name
-		if a.Since == "" {
-			panic(fmt.Sprintf("settings: the old name %q of %q has no Since", a.Old, k.Name))
+		if a.DeprecatedIn == "" {
+			panic(fmt.Sprintf("settings: the old name %q of %q has no DeprecatedIn", a.Old, k.Name))
 		}
+		checkRecord(a.Old, a.Record)
 		checkNameFree(a.Old, "")
 		if a.Old == k.Name {
 			panic(fmt.Sprintf("settings: %q replaces itself", k.Name))
 		}
 	}
-	if d := k.opts.deprecated; d != nil && d.Since == "" {
-		panic(fmt.Sprintf("settings: the deprecation of %q has no Since", k.Name))
+	if d := k.opts.deprecated; d != nil {
+		if d.DeprecatedIn == "" {
+			panic(fmt.Sprintf("settings: the deprecation of %q has no DeprecatedIn", k.Name))
+		}
+		checkRecord(k.Name, d.Record)
 	}
 	registry[k.Name] = k
 	return k

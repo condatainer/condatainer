@@ -689,10 +689,10 @@ func splitNodeFlag(v string) []string {
 	return names
 }
 
-// missingHelperHint says how to get a helper that is not installed: add it when a source offers it, else list what is offered.
+// missingHelperHint says how to get a helper that is not installed: add it when a source offers one this client can read, else list what is offered.
 func missingHelperHint(ctx context.Context, name string) string {
 	if offers, err := helper.RefreshRemoteMetadata(ctx, false, nil); err == nil {
-		if _, ok := offers[name]; ok {
+		if offer, ok := offers[name]; ok && offer.TooNew() == "" {
 			return fmt.Sprintf("Add it with `condatainer helper add %s`", name)
 		}
 	}

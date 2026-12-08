@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/condatainer/condatainer/internal/catalog"
@@ -63,12 +64,13 @@ func recipeCheck(ep registryEndpoint) (func(string) bool, error) {
 		return nil, fmt.Errorf("cannot read the recipes of source %s, so none can be called missing: %w", source.Name, err)
 	case source.Stale:
 		return nil, fmt.Errorf("source %s could not be refreshed, so its recipes may be out of date", source.Name)
-	case len(entries) == 0:
+	case len(entries) == 0 && len(source.Skipped) == 0:
 		return nil, fmt.Errorf("source %s lists no recipes, so every build would be removed", source.Name)
 	}
 	only := catalog.Catalog{source}
 	return func(name string) bool {
-		_, found, _ := only.Lookup(ep.ctx, name)
-		return found
+		_, found, err := only.Lookup(ep.ctx, name)
+		// A recipe this client cannot use is still a recipe, so its builds are kept.
+		return found || errors.Is(err, catalog.ErrSkippedRecipe)
 	}, nil
 }

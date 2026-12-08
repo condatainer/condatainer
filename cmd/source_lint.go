@@ -24,6 +24,7 @@ It checks the notation of each script, and also reports:
 - A list that is not in the order its sort= says.
 - A build recipe with no $CNT_BUILD_PREFIX, or a #DEP: it may not have.
 - Two recipes that build the same module.
+- A module name too long, or otherwise unfit, for a registry tag.
 - A #MIN_VERSION: that is missing or too low.
 - A deprecated or retired name.
 

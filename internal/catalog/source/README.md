@@ -16,6 +16,9 @@ Checks the files of a source, writes its index and lays out its headers, for its
   - A `#DEP:` the build would refuse, since the type comes from the path.
     - A file named on its own, with no `#TARGET:`, `#TYPE:` or `.def`, is left to the build. Guessing its type would report problems that are not there.
   - A backslash after a `##` note with a comment line below. It is a warning, since the file reads as written.
+  - A module name no registry tag can hold, since `push` would refuse it only after the build.
+    - An OCI tag holds 128 characters. The registry's own tag function decides, so the limit is written once.
+    - Every recipe is measured as a `noarch` equivalence tag, the longest, so lint is never looser than `push`.
 - What a reader warns of, such as a header after the block, is a finding of severity warning. It never changes the exit status.
 - A source's own policy is not here. A rule is lint's only when it is good for every source.
 

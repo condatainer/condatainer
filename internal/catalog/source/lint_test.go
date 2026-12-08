@@ -136,6 +136,39 @@ func TestLintReportsAModuleBuiltTwice(t *testing.T) {
 	}
 }
 
+// A module name no registry tag can hold is reported, whether a listed value or the path makes it so. 103 characters is the most that fits, with each / counted twice.
+func TestLintReportsAModuleNoTagHolds(t *testing.T) {
+	template := func(name, values string) string {
+		return "#!/bin/bash\n#TARGET: " + name + "/{{v}}\n#PH: v values=" + values + "\necho \"$CNT_BUILD_PREFIX\"\n"
+	}
+	// tool/<97> is 103 characters as a tag and fits. Each of the others is one over, or holds a part no tag takes.
+	path, def := strings.Repeat("b", 101)+"/x", "os/"+strings.Repeat("c", 100)
+	long := strings.Repeat("1", 98)
+	tree(t, map[string]string{
+		"recipes/fits":            template("tool", "1.0,"+long[1:]),
+		"recipes/long":            template("talk", "1.0,"+long),
+		"recipes/odd":             template("odd", "1.0.0.0,2__0"),
+		"recipes/" + path:         "#!/bin/bash\necho \"$CNT_BUILD_PREFIX\"\n",
+		"recipes/" + def + ".def": "Bootstrap: docker\n",
+	})
+	res, err := Lint([]string{"."}, "", LevelRetired)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"recipes/" + path + ": error: " + path + " does not fit an OCI tag",
+		"recipes/long:2: error: #TARGET: talk/" + long + " does not fit an OCI tag",
+		`recipes/odd:2: error: #TARGET: name segment "2__0" of "odd/2__0" does not fit a registry tag`,
+		"recipes/" + def + ".def: error: " + def + " does not fit an OCI tag",
+	}
+	got := lines(res)
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.EqualFunc(got, want, strings.HasPrefix) {
+		t.Errorf("findings = %q, want prefixes %q", got, want)
+	}
+}
+
 // A folder or a file has its kind from the path as it is typed: a recipes folder or a helpers folder in it. Anything else needs --kind.
 func TestLintKindFromLocation(t *testing.T) {
 	root := tree(t, map[string]string{

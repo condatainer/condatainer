@@ -69,6 +69,7 @@ condatainer source format .          # Lay them out
 ```
 
 - `lint` reads every recipe and helper, and exits with status 1 when it finds a problem, so a CI job can run it.
+- A recipe's name must be short enough to publish: at most 103 characters, with each `/` counted as two. `lint` reports a longer one.
 - `lint --fix` writes the [`#MIN_VERSION:`](custom_recipe.mdx#min_version) a file needs, and rewrites retired names to their current form. `--level deprecated` does the same for deprecated names.
 - A path can also be a folder or one file. A file outside `recipes/` and `helpers/`, such as a run script, needs `--kind build`, `run` or `helper`.
 - `format` changes only the layout of the headers in recipes and helpers.

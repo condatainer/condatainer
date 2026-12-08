@@ -12,6 +12,7 @@ import (
 	"github.com/condatainer/condatainer/internal/build/recipe"
 	"github.com/condatainer/condatainer/internal/helper/helperscript"
 	"github.com/condatainer/condatainer/internal/notation"
+	"github.com/condatainer/condatainer/internal/registry"
 	"github.com/condatainer/condatainer/internal/runtime/mount"
 	"github.com/condatainer/condatainer/internal/runtime/runscript"
 )
@@ -94,6 +95,7 @@ func (s *scanned) lint(level Level) ([]Finding, target) {
 			found = append(found, s.depFindings(rec)...)
 			if err == nil {
 				s.recipe = rec
+				found = append(found, s.tagFindings(rec)...)
 			}
 		}
 	case KindHelper:
@@ -138,6 +140,49 @@ func (s *scanned) depFindings(rec *recipe.Recipe) []Finding {
 		out[i] = Finding{File: s.display, Line: lineOf(s.text, "#DEP"), Key: "#DEP", Severity: SeverityError, Message: e.Error()}
 	}
 	return out
+}
+
+// tagFindings reports the first module name of a recipe that no registry tag can hold.
+//   - Each placeholder is tried at every value it lists, beside the longest value of the others, and the longest name goes first.
+//   - A file named on its own, with no #TARGET:, has no path to take its name from, so it is passed over.
+func (s *scanned) tagFindings(rec *recipe.Recipe) []Finding {
+	if !s.counted && rec.TargetTemplate == "" {
+		return nil
+	}
+	mod := moduleOf(rec)
+	values, longest := map[string][]string{}, map[string]string{}
+	for axis, axisLines := range rec.Axes {
+		for _, l := range axisLines {
+			for _, v := range l.Values {
+				if v == "*" {
+					continue
+				}
+				values[axis] = append(values[axis], v)
+				if len(v) > len(longest[axis]) {
+					longest[axis] = v
+				}
+			}
+		}
+	}
+	template := recipe.NewTemplate(mod.name)
+	names := []map[string]string{longest}
+	for _, axis := range template.Names() {
+		for _, v := range values[axis] {
+			vars := maps.Clone(longest)
+			vars[axis] = v
+			names = append(names, vars)
+		}
+	}
+	for _, vars := range names {
+		name, err := template.Fill(vars)
+		if err != nil {
+			return nil // a placeholder with no #PH: is the reader's problem
+		}
+		if err := registry.CheckTags(name); err != nil {
+			return []Finding{{File: s.display, Line: lineOf(s.text, mod.key), Key: mod.key, Severity: SeverityError, Message: err.Error()}}
+		}
+	}
+	return nil
 }
 
 // lostWraps warns of each header whose note ends in a backslash with a comment line below it.

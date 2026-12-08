@@ -97,6 +97,12 @@ func EquivTag(name string, equiv meta.KeyRef, arch string) (string, error) {
 	return spell(name, equivMarker+prefix, arch)
 }
 
+// CheckTags refuses a name that a script or def build cannot be published under, by spelling its longest tag: the equivalence tag of a noarch build.
+func CheckTags(name string) error {
+	_, err := spell(name, equivMarker+strings.Repeat("0", keyChars), ArchNoarch)
+	return err
+}
+
 func keyPrefix(k meta.KeyRef) (string, error) {
 	sha := strings.TrimPrefix(k.SHA256, digestPrefix)
 	if len(sha) < keyChars {
@@ -121,7 +127,7 @@ func spell(name, qualifier, arch string) (string, error) {
 	}
 	tag += tagSeparator + arch
 	if len(tag) > maxTagLength || !ociTagPattern.MatchString(tag) {
-		return "", fmt.Errorf("%s does not fit an OCI tag as %q", name, tag)
+		return "", fmt.Errorf("%s does not fit an OCI tag: %q is %d characters, at most %d", name, tag, len(tag), maxTagLength)
 	}
 	return tag, nil
 }

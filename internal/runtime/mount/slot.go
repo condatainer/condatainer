@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"path"
 	"slices"
 	"strings"
 
@@ -33,7 +34,7 @@ type Decl struct {
 	Group string
 	// Env lists the variables the bound overlay must export.
 	Env []string
-	// Bin lists the commands the bound overlay must put on PATH.
+	// Bin lists what the bound overlay must provide: a command it puts on PATH, or an absolute path it holds.
 	Bin []string
 	// Min and Max are min= and max=, the range the bound release must be in. Empty when the slot has none.
 	Min, Max string
@@ -278,8 +279,8 @@ func newDecl(name, def string, choices *Choices, env, bin []string, lo, hi strin
 		}
 	}
 	for _, c := range d.Bin {
-		if strings.ContainsAny(c, "/ \t") {
-			return Decl{}, invalid(line, "bin=%s is not a command name", c)
+		if !isBin(c) {
+			return Decl{}, invalid(line, "bin=%s is not a command name or an absolute path", c)
 		}
 	}
 	if d.Ranged() {
@@ -293,6 +294,17 @@ func newDecl(name, def string, choices *Choices, env, bin []string, lo, hi strin
 		}
 	}
 	return d, nil
+}
+
+// isBin reports whether v is a command name, or an absolute path in its shortest form.
+func isBin(v string) bool {
+	switch {
+	case strings.ContainsAny(v, " \t"):
+		return false
+	case strings.HasPrefix(v, "/"):
+		return v != "/" && path.Clean(v) == v
+	}
+	return !strings.Contains(v, "/")
 }
 
 // Ranged reports whether the slot has min= or max=.

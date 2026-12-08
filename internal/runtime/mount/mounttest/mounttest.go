@@ -25,10 +25,10 @@ func App(t *testing.T, dir, name string, env []meta.EnvVar, files ...string) str
 	return build(t, dir, name, artifact.TypeApp, env, files)
 }
 
-// OS is Image for an os overlay, which has no prefix of its own.
-func OS(t *testing.T, dir, name string) string {
+// OS is Image for an os overlay, which has no prefix of its own, so its files are under the root.
+func OS(t *testing.T, dir, name string, files ...string) string {
 	t.Helper()
-	return build(t, dir, name, artifact.TypeOS, nil, nil)
+	return build(t, dir, name, artifact.TypeOS, nil, files)
 }
 
 func build(t *testing.T, dir, name string, typ artifact.Type, env []meta.EnvVar, files []string) string {
@@ -39,7 +39,7 @@ func build(t *testing.T, dir, name string, typ artifact.Type, env []meta.EnvVar,
 		}
 	}
 	root := t.TempDir()
-	prefix := "/cnt/" + name
+	prefix := meta.Prefix(name, typ)
 	rt := meta.Runtime{
 		SchemaVersion: meta.SchemaVersion,
 		Name:          name,

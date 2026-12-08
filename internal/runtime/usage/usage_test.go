@@ -197,7 +197,8 @@ func TestSinkReceivesTheMeasurement(t *testing.T) {
 	}
 }
 
-// TestHelperProcess is the child of TestMeasureSeesAReapedChild: it holds 200 MiB resident and exits.
+// TestHelperProcess is the child of TestMeasureSeesAReapedChild: it holds 200 MiB resident.
+//   - It returns rather than exits, so TestMain removes the child's isolated directory.
 func TestHelperProcess(t *testing.T) {
 	if os.Getenv("USAGE_TEST_CHILD") != "1" {
 		return
@@ -207,9 +208,8 @@ func TestHelperProcess(t *testing.T) {
 		block[i] = 1
 	}
 	if block[len(block)-1] != 1 {
-		os.Exit(1)
+		t.Fatal("block was not filled")
 	}
-	os.Exit(0)
 }
 
 func TestMeasureSeesAReapedChild(t *testing.T) {

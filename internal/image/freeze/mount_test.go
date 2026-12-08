@@ -35,6 +35,9 @@ func TestMain(m *testing.M) {
 	}
 	code := m.Run()
 	cleanup()
+	if testHarnessPath != "" {
+		os.RemoveAll(filepath.Dir(testHarnessPath))
+	}
 	os.Exit(code)
 }
 
@@ -46,6 +49,7 @@ func buildMountHarness() (string, error) {
 	bin := filepath.Join(dir, "mountharness")
 	out, err := exec.Command("go", "build", "-o", bin, "./testdata/mountharness").CombinedOutput()
 	if err != nil {
+		os.RemoveAll(dir)
 		return "", fmt.Errorf("%w\n%s", err, out)
 	}
 	return bin, nil
@@ -171,6 +175,8 @@ func TestMountedRunSurvivesAbruptDeath(t *testing.T) {
 	// process -- standing in for condatainer -- so it can be killed from
 	// outside without taking this test binary down with it.
 	driver := exec.Command(testHarnessPath, "drive", "squashfuse", sqf, mnt, "sleep 30")
+	// A killed driver cannot remove its job directory, so it goes where the test removes it.
+	driver.Env = append(os.Environ(), "CNT_TMPDIR="+t.TempDir())
 	if err := driver.Start(); err != nil {
 		t.Fatalf("starting driver: %v", err)
 	}

@@ -59,7 +59,11 @@ const (
 
 // OutOfOrder returns the index of the first entry that breaks the order s declares, in version order, or -1 when the list keeps it.
 //   - A list that declares no order keeps every order.
+//   - A `*` that ends the list is not a value, and is passed over.
 func (s Sort) OutOfOrder(entries []string) int {
+	if n := len(entries); n > 0 && entries[n-1] == "*" {
+		entries = entries[:n-1]
+	}
 	for i := 1; i < len(entries); i++ {
 		c := utils.CompareVersions(entries[i-1], entries[i])
 		if (s == SortUp && c > 0) || (s == SortDown && c < 0) {

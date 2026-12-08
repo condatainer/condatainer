@@ -232,7 +232,7 @@ func TestSort(t *testing.T) {
 	}
 }
 
-// A list keeps the order sort= declares in version order, so 2.7.9a sorts below 2.7.11b, and no sort= keeps any order.
+// A list keeps the order sort= declares in version order, so 2.7.9a sorts below 2.7.11b, and no sort= keeps any order. A last * is no value.
 func TestSortOutOfOrder(t *testing.T) {
 	tests := []struct {
 		sort    Sort
@@ -245,6 +245,8 @@ func TestSortOutOfOrder(t *testing.T) {
 		{SortUp, []string{"1.0", "3.0", "2.0"}, 2},
 		{"", []string{"1.0", "3.0", "2.0"}, -1},
 		{SortDown, []string{"1.0"}, -1},
+		{SortDown, []string{"151", "101", "*"}, -1},
+		{SortDown, []string{"101", "151", "*"}, 1},
 	}
 	for _, tc := range tests {
 		if got := tc.sort.OutOfOrder(tc.entries); got != tc.want {

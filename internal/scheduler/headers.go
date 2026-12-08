@@ -45,17 +45,13 @@ func PlainResources(r jobrequest.Resources) ResourceHeaders {
 //   - It returns nil when the script has no job header.
 //   - A header is written for no scheduler in particular, so the result carries the host's type and nothing is translated.
 //   - A submit description file has its own resource lines and is not read here.
-func parseHeaderScript(path string, host SchedulerType, h jobHeaders) (*ParsedScript, error) {
+func parseHeaderScript(path string, lines []string, host SchedulerType, h jobHeaders) (*ParsedScript, error) {
 	if strings.HasSuffix(path, ".sub") || !h.request.Requests() {
 		return nil, nil
 	}
 	chosen, err := h.request.Resources.Choose(h.subjects)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %s: %w", ErrInvalidHeader, path, err)
-	}
-	lines, err := readFileLines(path)
-	if err != nil {
-		return nil, err
 	}
 	c := h.request.Control
 	spec := headerSpec(resourcesOf(chosen))
@@ -129,7 +125,7 @@ func headerRawLines(lines []string, numbers ...[]int) []string {
 //   - When no directive set a resource, the resource headers give the resources. The other directives still pass through to the job.
 //   - When a directive set one, a resource header is ignored with a warning naming its line, and a conditional one is refused.
 //   - A script whose directives did not parse, and a submit description file, are returned as read.
-func withHeaders(path string, parsed *ParsedScript, err error, h jobHeaders) (*ParsedScript, error) {
+func withHeaders(path string, lines []string, parsed *ParsedScript, err error, h jobHeaders) (*ParsedScript, error) {
 	if err != nil || parsed == nil || parsed.Specs == nil || parsed.Specs.Spec == nil || strings.HasSuffix(path, ".sub") {
 		return parsed, err
 	}
@@ -154,10 +150,6 @@ func withHeaders(path string, parsed *ParsedScript, err error, h jobHeaders) (*P
 	}
 	if len(chosen.Lines) == 0 {
 		return parsed, nil
-	}
-	lines, err := readFileLines(path)
-	if err != nil {
-		return nil, err
 	}
 	spec := headerSpec(resourcesOf(chosen))
 	specs.Spec = &spec
@@ -282,15 +274,11 @@ var notedSources sync.Map
 // noteIgnoredSources prints one note when a script holds directives of a scheduler other than the one that was read.
 //   - The sources read are the native directives of the script's scheduler, the #KEY: headers, or both.
 //   - It returns parsed and err unchanged, so a caller returns it in one step.
-func noteIgnoredSources(path string, parsed *ParsedScript, err error) (*ParsedScript, error) {
+func noteIgnoredSources(path string, lines []string, parsed *ParsedScript, err error) (*ParsedScript, error) {
 	if err != nil || parsed == nil || strings.HasSuffix(path, ".sub") {
 		return parsed, err
 	}
 	if _, seen := notedSources.LoadOrStore(path, true); seen {
-		return parsed, nil
-	}
-	lines, readErr := readFileLines(path)
-	if readErr != nil {
 		return parsed, nil
 	}
 	var read []string

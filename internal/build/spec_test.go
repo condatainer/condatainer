@@ -435,7 +435,7 @@ func TestBuildEnvNameIsCompleteAndUnsplit(t *testing.T) {
 }
 
 // The stored recipe is the template, tokens intact: it is what a rebuild starts
-// from and what both keys hash. The expansion exists only in the workspace, and
+// from and what both keys hash. The expansion is only what a build runs, and
 // which variant this is survives as manifest.source.placeholders.
 func TestResolvedTemplateEmbedsTheTemplate(t *testing.T) {
 	setTestSource(t, writeRecipe(t, "grch38/star-gencode", strings.Join([]string{
@@ -463,6 +463,9 @@ func TestResolvedTemplateEmbedsTheTemplate(t *testing.T) {
 	}
 
 	// The workspace copy is the one that runs, and it is expanded.
+	if err := obj.writeSource(); err != nil {
+		t.Fatalf("writeSource: %v", err)
+	}
 	ran, err := os.ReadFile(obj.BuildSource())
 	if err != nil {
 		t.Fatalf("reading the materialized recipe: %v", err)

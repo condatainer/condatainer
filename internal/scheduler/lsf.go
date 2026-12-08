@@ -138,6 +138,11 @@ func (l *LsfScheduler) ReadScriptSpecs(scriptPath string) (*ScriptSpecs, error) 
 	if err != nil {
 		return nil, err
 	}
+	return l.readLines(scriptPath, lines)
+}
+
+// readLines is ReadScriptSpecs on the lines of a script.
+func (l *LsfScheduler) readLines(scriptPath string, lines []string) (*ScriptSpecs, error) {
 	lines = headerLines(scriptPath, lines, l.extractDirectives)
 	return parseScript(scriptPath, lines, l.extractDirectives, l.parseRuntimeConfig, l.parseResourceSpec)
 }
@@ -1229,11 +1234,7 @@ func (l *LsfScheduler) CancelJob(ctx context.Context, jobID string) error {
 	return nil
 }
 
-// TryParseLsfScript attempts to parse an LSF script without requiring LSF binaries.
-// This is a static parser that can work in any environment.
-func TryParseLsfScript(scriptPath string) (*ScriptSpecs, error) {
-	parser := &LsfScheduler{
-		directiveRe: regexp.MustCompile(`^\s*#BSUB\s+(.+)$`),
-	}
-	return parser.ReadScriptSpecs(scriptPath)
+// newLsfParser returns a scheduler that only reads directives, with no scheduler installed.
+func newLsfParser() *LsfScheduler {
+	return &LsfScheduler{directiveRe: regexp.MustCompile(`^\s*#BSUB\s+(.+)$`)}
 }

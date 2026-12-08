@@ -456,6 +456,9 @@ func (bg *BuildGraph) submitJob(obj *BuildObject, depIDs []string) (string, erro
 		PID:       os.Getpid(),
 		CreatedAt: time.Now().Format(time.RFC3339),
 	}
+	if err := obj.clearStaleLock(bg.ctx); err != nil {
+		return "", err
+	}
 	hold, err := acquireBuildLockFile(lockPath, pendingLock)
 	if err != nil {
 		if os.IsExist(err) {

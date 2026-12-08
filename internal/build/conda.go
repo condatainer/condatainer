@@ -62,7 +62,7 @@ func (b *BuildObject) buildConda(ctx context.Context) error {
 		return nil
 	}
 
-	if err := b.createBuildLock(); err != nil {
+	if err := b.createBuildLock(ctx); err != nil {
 		b.Cleanup(true) //nolint:errcheck
 		return err
 	}

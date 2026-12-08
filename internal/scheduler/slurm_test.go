@@ -785,7 +785,7 @@ func TestSlurmGetInfo(t *testing.T) {
 	}
 }
 
-func TestTryParseSlurmScript(t *testing.T) {
+func TestSlurmReadsAScript(t *testing.T) {
 	tmpDir := t.TempDir()
 
 	script := `#!/bin/bash
@@ -804,9 +804,9 @@ echo "Running job"
 		t.Fatalf("Failed to create test script: %v", err)
 	}
 
-	specs, err := TryParseSlurmScript(scriptPath)
+	specs, err := newSlurmParser().ReadScriptSpecs(scriptPath)
 	if err != nil {
-		t.Fatalf("TryParseSlurmScript failed: %v", err)
+		t.Fatalf("ReadScriptSpecs failed: %v", err)
 	}
 
 	if specs.Spec == nil {

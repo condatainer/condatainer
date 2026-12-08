@@ -167,6 +167,11 @@ func (s *SlurmScheduler) ReadScriptSpecs(scriptPath string) (*ScriptSpecs, error
 	if err != nil {
 		return nil, err
 	}
+	return s.readLines(scriptPath, lines)
+}
+
+// readLines is ReadScriptSpecs on the lines of a script.
+func (s *SlurmScheduler) readLines(scriptPath string, lines []string) (*ScriptSpecs, error) {
 	lines = headerLines(scriptPath, lines, s.extractDirectives)
 	return parseScript(scriptPath, lines, s.extractDirectives, s.parseRuntimeConfig, s.parseResourceSpec)
 }
@@ -1271,13 +1276,9 @@ func (s *SlurmScheduler) CancelJob(ctx context.Context, jobID string) error {
 	return nil
 }
 
-// TryParseSlurmScript attempts to parse a SLURM script without requiring SLURM binaries.
-// This is a static parser that can work in any environment.
-func TryParseSlurmScript(scriptPath string) (*ScriptSpecs, error) {
-	parser := &SlurmScheduler{
-		directiveRe: regexp.MustCompile(`^\s*#SBATCH\s+(.+)$`),
-	}
-	return parser.ReadScriptSpecs(scriptPath)
+// newSlurmParser returns a scheduler that only reads directives, with no scheduler installed.
+func newSlurmParser() *SlurmScheduler {
+	return &SlurmScheduler{directiveRe: regexp.MustCompile(`^\s*#SBATCH\s+(.+)$`)}
 }
 
 // slurmNodelistCount counts the nodes a --nodelist value names. It reports false for a file name.

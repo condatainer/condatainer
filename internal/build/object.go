@@ -67,7 +67,9 @@ type BuildObject struct {
 	// jobArgs are the create arguments that reproduce this build when it is not
 	// named by the catalog.
 	jobArgs    []string
-	tempSource bool // Whether buildSource is a temp file this object wrote
+	tempSource bool // Whether buildSource is a temp file this object writes
+	// catalogRecipe is the recipe a catalog build runs. It is written to buildSource when the build takes its lock.
+	catalogRecipe *recipe.Recipe
 	// resources are the recipe's #NCPU:, #MEM:, #TIME: and #GPU:, as the recipe reader decoded them.
 	resources jobrequest.Resources
 	update    bool // If true, rebuild even if overlay already exists (atomic .new swap)
@@ -392,41 +394,30 @@ func (b *BuildObject) updateBuildLock(info BuildLockInfo) error {
 	return overwriteBuildLockFile(b.tgt.Lock, info)
 }
 
-// clearStaleLock removes a build lock whose owner is gone, and the partial output it left behind.
-//   - A live owner is an error instead.
-//   - Runs in update mode too, which is how a user retries after a killed build.
-func (b *BuildObject) clearStaleLock(ctx context.Context) error {
+// abandonedLock returns the owner of a build lock that is gone, or nil. It changes nothing.
+//   - A live owner is an error.
+//   - This job's own lock is not abandoned: createBuildLock adopts it.
+//   - A lock that cannot be read and that nothing holds has a zero owner.
+func (b *BuildObject) abandonedLock() (*BuildLockInfo, error) {
 	if !utils.FileExists(b.tgt.Lock) {
-		return nil
+		return nil, nil
 	}
 	name := b.spec.Image.Name
 
 	info, readErr := b.readBuildLock()
 	if readErr != nil {
-		// Corrupt → stale, unless something holds it.
-		if removed, _ := producer.RemoveStale(b.tgt.Lock); !removed {
-			return fmt.Errorf("build lock found for %s.\nLock file: %s", name, b.tgt.Lock)
+		if stale, _, _ := isBuildLockStale(b.tgt.Lock, BuildLockInfo{}); !stale {
+			return nil, fmt.Errorf("build lock found for %s.\nLock file: %s", name, b.tgt.Lock)
 		}
-		logging.FromContext(ctx).Warn("Corrupt build lock, removed", "name", name)
-		return nil
+		return &BuildLockInfo{}, nil
 	}
 	if info.JobID != "" && info.JobID == scheduler.CurrentJobID() {
-		return nil // our own scheduler lock; createBuildLock() adopts it
+		return nil, nil
 	}
 
 	stale, jobStatus, _ := isBuildLockStale(b.tgt.Lock, info)
 	if stale {
-		if removed, _ := producer.RemoveStale(b.tgt.Lock); !removed {
-			return fmt.Errorf("build lock found for %s.\nLock file: %s", name, b.tgt.Lock)
-		}
-		detail := info.JobID
-		if detail == "" {
-			detail = fmt.Sprintf("pid=%d", info.PID)
-		}
-		logging.FromContext(ctx).Warn("Stale build lock, removed", "name", name, "detail", detail)
-		b.removeOrphanedOutput(ctx, info)
-		b.removeOwnerWorkspace(info)
-		return nil
+		return &info, nil
 	}
 
 	statusHint := ""
@@ -440,13 +431,67 @@ func (b *BuildObject) clearStaleLock(ctx context.Context) error {
 			statusHint = fmt.Sprintf(" (pid %d is running)", info.PID)
 		}
 	}
-	return fmt.Errorf("build lock found for %s%s.\nLock file: %s", name, statusHint, b.tgt.Lock)
+	return nil, fmt.Errorf("build lock found for %s%s.\nLock file: %s", name, statusHint, b.tgt.Lock)
 }
 
-// createBuildLock creates the lock file for a local build.
+// clearStaleLock removes an abandoned build lock, with the partial output and workspace its owner left.
+//   - A live owner is an error.
+//   - Runs in update mode too, which is how a user retries after a killed build.
+func (b *BuildObject) clearStaleLock(ctx context.Context) error {
+	info, err := b.abandonedLock()
+	if err != nil || info == nil {
+		return err
+	}
+	name := b.spec.Image.Name
+	if removed, _ := producer.RemoveStale(b.tgt.Lock); !removed {
+		return fmt.Errorf("build lock found for %s.\nLock file: %s", name, b.tgt.Lock)
+	}
+	if *info == (BuildLockInfo{}) {
+		logging.FromContext(ctx).Warn("Corrupt build lock, removed", "name", name)
+		return nil
+	}
+	detail := info.JobID
+	if detail == "" {
+		detail = fmt.Sprintf("pid=%d", info.PID)
+	}
+	logging.FromContext(ctx).Warn("Stale build lock, removed", "name", name, "detail", detail)
+	b.removeOrphanedOutput(ctx, *info)
+	b.removeOwnerWorkspace(*info)
+	return nil
+}
+
+// createBuildLock starts a local build: it clears an abandoned lock, takes the lock and writes the recipe the build runs.
+func (b *BuildObject) createBuildLock(ctx context.Context) error {
+	if err := b.clearStaleLock(ctx); err != nil {
+		return err
+	}
+	if err := b.claimBuildLock(); err != nil {
+		return err
+	}
+	if err := b.writeSource(); err != nil {
+		b.removeBuildLock()
+		return err
+	}
+	return nil
+}
+
+// writeSource writes a catalog build's recipe into its workspace. A build from a file or a lock has its source already.
+func (b *BuildObject) writeSource() error {
+	if b.catalogRecipe == nil {
+		return nil
+	}
+	path, err := writeRecipeFile(b.catalogRecipe, b.ws.Source)
+	if err != nil {
+		return err
+	}
+	b.buildSource = path
+	return nil
+}
+
+// claimBuildLock creates the lock file for a local build.
 // If a scheduler job lock already exists for this job, it adopts that lock
 // (updating it with the runtime node and PID) instead of failing.
-func (b *BuildObject) createBuildLock() error {
+func (b *BuildObject) claimBuildLock() error {
 	info := BuildLockInfo{
 		Runner:    "local",
 		Node:      hostname(),
@@ -486,8 +531,8 @@ func (b *BuildObject) createBuildLock() error {
 }
 
 // adoptWorkspace re-sites all temporary build state under the identity in the
-// lock. Local builds normally already use this path; scheduler jobs move their
-// process-private resolved recipe to the adopted scheduler-job workspace.
+// lock, moving what the workspace already holds. Local builds normally already
+// use this path; scheduler jobs adopt the scheduler-job workspace.
 func (b *BuildObject) adoptWorkspace(info BuildLockInfo) error {
 	next := workspaceForOwner(b.spec.Image.Name, b.ws.BaseRoot, b.ws.isDef, info)
 	if next.Root == b.ws.Root {
@@ -694,7 +739,7 @@ func descOf(text []byte) string {
 }
 
 // parseRecipeHeaders reads the #DEP: lines, the asked #INPUT: prompts and the #TEST: commands from the build source.
-// Skips parsing when the catalog already materialized the recipe, whose deps arrive expanded.
+// Skips parsing when the catalog already read the recipe, whose deps arrive expanded.
 func (b *BuildObject) parseRecipeHeaders(ctx context.Context) error {
 	if b.inputPrompts != nil || b.tempSource {
 		return nil
@@ -752,7 +797,7 @@ func (b *BuildObject) collectInputAnswers(ctx context.Context) error {
 //
 // Applies the priority chain: DefaultSpec() → script → current job resources.
 func (b *BuildObject) resolveResourceSpec() error {
-	specs, err := scheduler.ReadScriptSpecsFor(b.buildSource, b.resources.Request(), jobrequest.Subjects{})
+	name, specs, err := b.readScriptSpecs()
 	if err != nil {
 		return err
 	}
@@ -761,12 +806,29 @@ func (b *BuildObject) resolveResourceSpec() error {
 	// Scheduler directives were found but resource parsing failed (unsupported flags).
 	// Build cannot proceed without a normalized resource spec.
 	if scheduler.IsUnparsed(specs) {
-		return fmt.Errorf("build script %s has unsupported scheduler directives; remove or fix them", b.buildSource)
+		return fmt.Errorf("build script %s has unsupported scheduler directives; remove or fix them", name)
 	}
 
 	// Resolve using the priority chain: DefaultSpec() → script → job resources.
 	specs.Spec = EffectiveResourceSpec(specs)
 	return nil
+}
+
+// readScriptSpecs reads the build script's resources, and returns the name messages call it by.
+//   - A catalog recipe is read from memory, under its overlay name: its file is not written yet.
+//   - Its specs name no script, so its job log points at no file.
+func (b *BuildObject) readScriptSpecs() (string, *scheduler.ScriptSpecs, error) {
+	if b.catalogRecipe == nil {
+		specs, err := scheduler.ReadScriptSpecsFor(b.buildSource, b.resources.Request(), jobrequest.Subjects{})
+		return b.buildSource, specs, err
+	}
+	name := b.spec.Image.Name
+	specs, err := scheduler.ReadScriptSpecsText(name, b.catalogRecipe.Script(), b.resources.Request(), jobrequest.Subjects{})
+	if err != nil {
+		return name, nil, err
+	}
+	specs.ScriptPath = ""
+	return name, specs, nil
 }
 
 // NewBuildObject creates a BuildObject from a name/version string
@@ -851,7 +913,7 @@ func newBuildObject(ctx context.Context, nameVersion string, external bool, imag
 		return base, nil
 	}
 
-	if err := base.clearStaleLock(ctx); err != nil {
+	if _, err := base.abandonedLock(); err != nil {
 		return nil, err
 	}
 
@@ -1062,7 +1124,7 @@ func FromExternalSource(ctx context.Context, targetPrefix, source string, isAppt
 		description: applyOptions(opts).description,
 	}
 
-	if err := base.clearStaleLock(ctx); err != nil {
+	if _, err := base.abandonedLock(); err != nil {
 		return nil, err
 	}
 
@@ -1145,7 +1207,7 @@ func (b *BuildObject) asDefinitionBuild() {
 	}
 }
 
-// resolveBuildSource resolves the module through the catalog and materializes its recipe.
+// resolveBuildSource resolves the module through the catalog and reads its recipe. It writes nothing.
 //   - Returns (isConda, isContainer, error).
 //   - A name no source provides is conda's, not a failure.
 //   - Recipe text comes back already expanded.
@@ -1215,11 +1277,8 @@ func resolveBuildSource(ctx context.Context, base *BuildObject, tmpDir string) (
 	} else {
 		base.retargetWorkspace()
 	}
-	path, err := writeRecipeFile(rec, base.ws.Source)
-	if err != nil {
-		return false, false, err
-	}
-	base.buildSource = path
+	base.catalogRecipe = rec
+	base.buildSource = base.ws.Source
 	base.tempSource = true
 	base.inputPrompts, base.tests, base.resources = rec.Prompts(planArch(ctx)), rec.Tests, rec.Resources
 
@@ -1234,15 +1293,15 @@ func resolveBuildSource(ctx context.Context, base *BuildObject, tmpDir string) (
 	base.spec.Image.Env = envFromRecipe(rec.Env)
 	base.spec.Image.Noarch = rec.Noarch()
 	// rec.Text is the template, tokens intact — what the image embeds and what
-	// a rebuild starts from. The expansion went to the workspace file above and
+	// a rebuild starts from. The expansion is what the build writes and runs, and
 	// is never recorded; the variant is recorded as its selected values.
 	source := SourceSpec{Script: &ScriptSource{
-		File:    SourceFile{Name: filepath.Base(path), Data: rec.Text},
+		File:    SourceFile{Name: filepath.Base(base.buildSource), Data: rec.Text},
 		Prompts: rec.Prompts(planArch(ctx)),
 	}}
 	if isContainer {
 		source = SourceSpec{Definition: &DefinitionSource{
-			File: SourceFile{Name: filepath.Base(path), Data: rec.Text},
+			File: SourceFile{Name: filepath.Base(base.buildSource), Data: rec.Text},
 		}}
 	}
 	source.Placeholders = selectedPlaceholders(rec)
@@ -1251,7 +1310,7 @@ func resolveBuildSource(ctx context.Context, base *BuildObject, tmpDir string) (
 	source.Collection = match.Source.Desc.Source
 	base.spec.Source = source
 	base.embedSource(SourceFile{Name: meta.RecipeFileName, Data: rec.Text})
-	slog.Default().Debug("materialized recipe", "path", path, "source", match.Source.Name)
+	slog.Default().Debug("resolved recipe", "name", base.spec.Image.Name, "source", match.Source.Name)
 
 	return false, isContainer, nil
 }

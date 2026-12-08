@@ -27,7 +27,7 @@ func (b *BuildObject) buildDef(ctx context.Context) error {
 		return err
 	}
 
-	if err := b.createBuildLock(); err != nil {
+	if err := b.createBuildLock(ctx); err != nil {
 		b.Cleanup(true) //nolint:errcheck
 		return err
 	}

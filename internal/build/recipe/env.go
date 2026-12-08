@@ -43,9 +43,9 @@ func (e EnvVar) Value(vars map[string]string) string {
 
 // envLine is an #ENV: line: the variable, value= for what it is set to, and desc= for what it holds.
 type envLine struct {
-	Name  string `part:",value"`
-	Value string `part:"value"`
-	Desc  string `part:"desc"`
+	Name  string `part:",value" doc:"the variable name. 'PATH' cannot be set"`
+	Value string `part:"value" doc:"Required. What the variable is set to. '{prefix}' is where the overlay is mounted."`
+	Desc  string `part:"desc" doc:"What the variable holds."`
 	Line  int    `part:",line"`
 }
 

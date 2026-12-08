@@ -4,8 +4,10 @@
 package recipe
 
 import (
+	"embed"
 	"errors"
 	"io"
+	"io/fs"
 	"strings"
 	"sync"
 
@@ -156,18 +158,18 @@ func failedKeys(problems []error) map[string]bool {
 
 // buildHeader is every header a build recipe reads, one field for each key.
 type buildHeader struct {
-	MinVersion   string      `key:"#MIN_VERSION"` // read by notation.MinVersion before the rest
-	Type         string      `key:"#TYPE"`
-	Desc         string      `key:"#DESC"`
-	URL          string      `key:"#URL"`
-	License      string      `key:"#LICENSE"`
-	Redistribute string      `key:"#REDISTRIBUTE"`
-	Target       string      `key:"#TARGET"`
-	Deps         []recipeDep `key:"#DEP"`
-	Env          []envLine   `key:"#ENV"`
-	Inputs       []inputLine `key:"#INPUT"`
-	PH           []phAxis    `key:"#PH"`
-	Tests        []testLine  `key:"#TEST"`
+	MinVersion   string      `key:"#MIN_VERSION" doc:"The oldest CondaTainer release that reads the file, such as '1.2.0'."` // read by notation.MinVersion before the rest
+	Type         string      `key:"#TYPE" doc:"The type of a script recipe: 'app' or 'data'. Without it, a name of three or more parts is 'data', and a shorter one is 'app'. A '.def' recipe is always 'os'."`
+	Desc         string      `key:"#DESC" doc:"A one-line summary."`
+	URL          string      `key:"#URL" doc:"The homepage."`
+	License      string      `key:"#LICENSE" doc:"The license as an SPDX expression, such as 'MIT'."`
+	Redistribute string      `key:"#REDISTRIBUTE" doc:"Whether the overlay may be published to a public registry: 'yes' or 'no'."`
+	Target       string      `key:"#TARGET" doc:"The name the recipe builds, such as 'samtools/1.22'. A template puts each of its placeholders in it."`
+	Deps         []recipeDep `key:"#DEP" doc:"An overlay the build needs. Only a data recipe takes it."`
+	Env          []envLine   `key:"#ENV" doc:"An environment variable the overlay sets when it is mounted."`
+	Inputs       []inputLine `key:"#INPUT" doc:"A file fetched before the script runs, which the script reads at '$CNT_BUILD_INPUT_<name>'. A '.def' recipe does not take it."`
+	PH           []phAxis    `key:"#PH" doc:"A placeholder of a template and the values it takes. Each '{{name}}' in the file is replaced by the chosen value."`
+	Tests        []testLine  `key:"#TEST" doc:"A shell command that checks the finished build. A command that fails stops the build. A '.def' recipe does not take it."`
 	jobrequest.Resources
 }
 
@@ -177,6 +179,12 @@ var buildKeys = sync.OnceValue(func() []string { return notation.Keys(buildHeade
 
 // HeaderStruct is the struct the header block of a build recipe decodes into, for what lists the names it reads.
 func HeaderStruct() any { return buildHeader{} }
+
+//go:embed examples
+var examples embed.FS
+
+// Examples holds the example files of a recipe, under examples/.
+func Examples() fs.FS { return examples }
 
 // FileKind names the kind of file this struct reads, for a refusal.
 func (buildHeader) FileKind() string { return "build recipe" }
@@ -237,9 +245,9 @@ type testLine struct {
 
 // recipeDep is a build recipe's #DEP: line: a module name, and min= and max= for the lowest and highest versions it admits.
 type recipeDep struct {
-	Name module.Name    `part:",value"`
-	Min  module.Version `part:"min"`
-	Max  module.Version `part:"max"`
+	Name module.Name    `part:",value" doc:"a module name, such as 'samtools/1.22'. A version may be partial: 'samtools/1' admits any 1.x"`
+	Min  module.Version `part:"min" doc:"The lowest version it admits."`
+	Max  module.Version `part:"max" doc:"The highest version it admits."`
 	Line int            `part:",line"`
 }
 

@@ -1,0 +1,2 @@
+#TIME: 12h slot.index=regex:decoy    ## a name that contains decoy
+#TIME: 4h

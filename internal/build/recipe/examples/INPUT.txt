@@ -1,0 +1,7 @@
+#INPUT: gtf arch=noarch \
+#   url=https://ftp.ebi.ac.uk/pub/databases/gencode/Gencode_human/release_47/gencode.v47.annotation.gtf.gz
+---
+#INPUT: jq arch=amd64 url=https://github.com/jqlang/jq/releases/download/jq-1.8.1/jq-linux-amd64
+#INPUT: jq arch=arm64 url=https://github.com/jqlang/jq/releases/download/jq-1.8.1/jq-linux-arm64
+---
+#INPUT: crx arch=amd64 prompt='Paste the cellranger-9.0.1.tar.gz link or path'

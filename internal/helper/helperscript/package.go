@@ -27,11 +27,11 @@ func (p Package) Admits(version string) bool {
 
 // packageLine is an #ENV_PACKAGE: line.
 type packageLine struct {
-	Spec   string `part:",value"`
-	Min    string `part:"min"`
-	Max    string `part:"max"`
-	Prompt string `part:"prompt"`
-	Pin    bool   `part:"pin"`
+	Spec   string `part:",value" doc:"a package name without a version, with an optional channel, such as 'conda-forge::r-base'"`
+	Min    string `part:"min" doc:"The lowest version the helper runs with."`
+	Max    string `part:"max" doc:"The highest version the helper runs with. 'max=4' includes 4.2."`
+	Prompt string `part:"prompt" doc:"A question that asks which version to install."`
+	Pin    bool   `part:"pin" doc:"Pin the installed version when the overlay is created, so a later install does not move it."`
 	Line   int    `part:",line"`
 }
 

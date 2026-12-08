@@ -1,0 +1,10 @@
+#PH: version values=1.8.1,1.7.1 default=1.8.1
+---
+#PH: release values=47-49            ## 47, 48 and 49
+---
+#PH: kmer values=31,21,*             ## other values are accepted too
+---
+#PH: version values=1.0,1.1 sort=up
+---
+#PH: version values=1.8.1,1.7.1 arch=amd64  ## one list for each machine
+#PH: version values=1.8.1 arch=arm64

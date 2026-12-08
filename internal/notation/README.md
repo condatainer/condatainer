@@ -77,6 +77,11 @@ Reads the `#KEY: value options ## comment` header lines of recipes, run scripts 
   - A new name joins the list with the change that adds it, so a later removal is caught.
   - A new header or option joins it only once its release is recorded. The minimum of a file is worked out from that, and nothing else would notice a missing one.
   - The values of a closed set are not listed.
+- A header and an option are described by a `doc:` tag on their field, so the description is declared with what reads it.
+  - A tag cannot hold a backtick, so single quotes mark text a file writes. A description has no apostrophe.
+  - A description says what to write, not where the value is shown or stored. Those places cannot all be listed.
+- The example files of the reference are in the `examples/` folder of the package that reads them.
+  - What run scripts and helpers share is written once, in `runtime/mount`. Their own folders add only the forms that one of them takes.
 - A file nobody can edit, such as a recipe inside an image, leaves out what is accepted instead.
 
 ## Examples

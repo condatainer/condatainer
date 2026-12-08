@@ -1,0 +1,2 @@
+#GPU: a100:2 slot.aligner=parabricks
+#GPU: 1

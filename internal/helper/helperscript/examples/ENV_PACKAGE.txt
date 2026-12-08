@@ -1,0 +1,5 @@
+#ENV_PACKAGE: jupyterlab
+---
+#ENV_PACKAGE: notebook min=7 max=7
+---
+#ENV_PACKAGE: conda-forge::r-base prompt='R version' pin=true

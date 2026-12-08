@@ -25,7 +25,7 @@ type TextLine struct {
 // SlotLine is a run script's resource line: a value, and the slots it is conditional on.
 type SlotLine[T any] struct {
 	Value T                          `part:",value"`
-	Slots map[string]subject.Subject `part:"slot.*"`
+	Slots map[string]subject.Subject `part:"slot.*" doc:"Use the line only when the slot or group matches: the start of an overlay name by whole parts, a list of them, or 'regex:' and a pattern. A group matches by short name. The first line that matches wins, and a line with no condition is the fallback."`
 	Line  int                        `part:",line"`
 }
 
@@ -33,18 +33,18 @@ func (l SlotLine[T]) conditional() bool { return len(l.Slots) > 0 }
 
 // RunResources is the part of a run script's header that says what the job needs. A header may be written on several lines, each with its own conditions.
 type RunResources struct {
-	Ncpu []SlotLine[CPUs]           `key:"#NCPU"`
-	Mem  []SlotLine[units.Size]     `key:"#MEM"`
-	Time []SlotLine[units.Duration] `key:"#TIME"`
-	Gpu  []SlotLine[GPU]            `key:"#GPU"`
+	Ncpu []SlotLine[CPUs]           `key:"#NCPU" doc:"The CPUs the job asks for, such as '16'."`
+	Mem  []SlotLine[units.Size]     `key:"#MEM" doc:"The memory the job asks for, such as '24G'. A bare number is in GiB."`
+	Time []SlotLine[units.Duration] `key:"#TIME" doc:"The time limit of the job, such as '2h'. A bare number is in hours."`
+	Gpu  []SlotLine[GPU]            `key:"#GPU" doc:"The GPUs the job asks for: a count, a type, or both as 'a100:2'."`
 }
 
 // Resources is the part of a recipe's or a helper's header that says what the job needs: one line each, and no condition.
 type Resources struct {
-	Ncpu Line[CPUs]           `key:"#NCPU"`
-	Mem  Line[units.Size]     `key:"#MEM"`
-	Time Line[units.Duration] `key:"#TIME"`
-	Gpu  Line[GPU]            `key:"#GPU"`
+	Ncpu Line[CPUs]           `key:"#NCPU" doc:"The CPUs the job asks for, such as '16'."`
+	Mem  Line[units.Size]     `key:"#MEM" doc:"The memory the job asks for, such as '24G'. A bare number is in GiB."`
+	Time Line[units.Duration] `key:"#TIME" doc:"The time limit of the job, such as '2h'. A bare number is in hours."`
+	Gpu  Line[GPU]            `key:"#GPU" doc:"The GPUs the job asks for: a count, a type, or both as 'a100:2'."`
 }
 
 // Request is what the resources ask for, as the scheduler takes it: each header written becomes its one line, with no condition.
@@ -71,11 +71,11 @@ func plain[T any](l Line[T]) []SlotLine[T] {
 
 // Control is the part of a run script's header that names the job and says where it goes.
 type Control struct {
-	Name      Line[Name] `key:"#NAME"`
-	Output    TextLine   `key:"#OUTPUT"`
-	Error     TextLine   `key:"#ERROR"`
-	Partition Line[Text] `key:"#PARTITION"`
-	Account   Line[Text] `key:"#ACCOUNT"`
+	Name      Line[Name] `key:"#NAME" doc:"The job name: letters, digits, '.', '_' and '-'."`
+	Output    TextLine   `key:"#OUTPUT" doc:"The file for the job stdout. A relative path starts from the directory the job is submitted from."`
+	Error     TextLine   `key:"#ERROR" doc:"The file for the job stderr. A relative path starts from the directory the job is submitted from. Without it, stderr goes to the output file."`
+	Partition Line[Text] `key:"#PARTITION" doc:"The partition to submit to."`
+	Account   Line[Text] `key:"#ACCOUNT" doc:"The account to submit under."`
 }
 
 // Request is what a script's job headers ask for, as its kind's reader decoded them.

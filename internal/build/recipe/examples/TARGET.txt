@@ -1,0 +1,5 @@
+#TARGET: samtools/1.22
+---
+#TARGET: myproj/star/gencode{{release}}-{{length}}
+#PH: release values=47-49
+#PH: length values=101,151

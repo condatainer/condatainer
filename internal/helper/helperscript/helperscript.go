@@ -4,7 +4,9 @@
 package helperscript
 
 import (
+	"embed"
 	"fmt"
+	"io/fs"
 	"os"
 	"slices"
 	"sync"
@@ -33,14 +35,14 @@ type Header struct {
 
 // header is every header a helper reads, one field for each key.
 type header struct {
-	MinVersion string `key:"#MIN_VERSION"` // read by notation.MinVersion before the rest
-	Desc       string `key:"#DESC"`
+	MinVersion string `key:"#MIN_VERSION" doc:"The oldest CondaTainer release that reads the file, such as '1.2.0'."` // read by notation.MinVersion before the rest
+	Desc       string `key:"#DESC" doc:"A one-line summary."`
 	mount.HelperHeader
 	jobrequest.Resources
-	Params      []paramLine   `key:"#PARAM"`
-	Packages    []packageLine `key:"#ENV_PACKAGE"`
-	EnvRequired notation.Flag `key:"#ENV_REQUIRED"`
-	Singleton   notation.Flag `key:"#SINGLETON"`
+	Params      []paramLine   `key:"#PARAM" doc:"A setting that '--param' gives when the helper starts. The script reads it as a variable."`
+	Packages    []packageLine `key:"#ENV_PACKAGE" doc:"A conda package the writable environment overlay must hold. The helper then requires that overlay."`
+	EnvRequired notation.Flag `key:"#ENV_REQUIRED" doc:"The helper needs a writable environment overlay. Written bare or as 'true'. 'false' leaves it off. A '#ENV_PACKAGE:' line needs no '#ENV_REQUIRED:'."`
+	Singleton   notation.Flag `key:"#SINGLETON" doc:"Allows one running instance of the helper for each user. Written bare or as 'true'. 'false' leaves it off."`
 }
 
 // keys are the headers a helper reads. One after the header block is reported, not dropped silently.
@@ -55,6 +57,12 @@ var oldNames = sync.OnceValue(func() []string {
 
 // HeaderStruct is the struct the header block of a helper decodes into, for what lists the names it reads.
 func HeaderStruct() any { return header{} }
+
+//go:embed examples
+var examples embed.FS
+
+// Examples holds the example files of a helper, under examples/.
+func Examples() fs.FS { return examples }
 
 // FileKind names the kind of file this struct reads, for a refusal.
 func (header) FileKind() string { return "helper" }

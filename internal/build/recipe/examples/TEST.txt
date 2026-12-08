@@ -1,0 +1,3 @@
+#TEST: samtools --version
+---
+#TEST: test -s "$GENOME_FASTA"

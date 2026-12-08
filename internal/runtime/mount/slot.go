@@ -77,33 +77,33 @@ func (d Decl) Declarations() []string {
 
 // RunLine is a run script's #SLOT: line.
 type RunLine struct {
-	Name    string         `part:",value"`
-	Default string         `part:"default"`
-	Choices *Choices       `part:"choices"`
-	Env     []string       `part:"env"`
-	Bin     []string       `part:"bin"`
-	Min     module.Version `part:"min"`
-	Max     module.Version `part:"max"`
-	Type    module.Type    `part:"type"`
-	Group   string         `part:"group"`
-	Desc    string         `part:"desc"`
-	Sort    notation.Sort  `part:"sort"` // the order choices= keeps, which lint and the updater read
+	Name    string         `part:",value" doc:"the slot name: letters, digits and underscores, starting with a letter"`
+	Default string         `part:"default" doc:"The overlay used when '--slot' does not name the slot. It is one of the choices, when those are written. It may be a short name from 'choices='."`
+	Choices *Choices       `part:"choices" doc:"The overlays the slot takes, each in full or as 'short=overlay'. A last '*' accepts others too."`
+	Env     []string       `part:"env" doc:"Variables the overlay must set."`
+	Bin     []string       `part:"bin" doc:"What the overlay must provide: a command in '{prefix}/bin', or an absolute path such as '/usr/bin/R'."`
+	Min     module.Version `part:"min" doc:"The lowest release it takes."`
+	Max     module.Version `part:"max" doc:"The highest release it takes."`
+	Type    module.Type    `part:"type" doc:"The type the overlay must have: 'os', 'app' or 'data'."`
+	Group   string         `part:"group" doc:"A name for slots that one '--slot' value fills together. Each lists the same short names."`
+	Desc    string         `part:"desc" doc:"What the slot is for."`
+	Sort    notation.Sort  `part:"sort" doc:"The order the choices are written in: 'up' or 'down'."` // the order choices= keeps, which lint and the updater read
 	Line    int            `part:",line"`
 }
 
 // HelperLine is a helper's #SLOT: line. It takes optional= where a run slot takes group=.
 type HelperLine struct {
-	Name     string         `part:",value"`
-	Default  string         `part:"default"`
-	Choices  *Choices       `part:"choices"`
-	Env      []string       `part:"env"`
-	Bin      []string       `part:"bin"`
-	Min      module.Version `part:"min"`
-	Max      module.Version `part:"max"`
-	Type     module.Type    `part:"type"`
-	Optional bool           `part:"optional"`
-	Desc     string         `part:"desc"`
-	Sort     notation.Sort  `part:"sort"`
+	Name     string         `part:",value" doc:"the slot name: letters, digits and underscores, starting with a letter"`
+	Default  string         `part:"default" doc:"The overlay used when '--slot' does not name the slot. It is one of the choices, when those are written. It may be a short name from 'choices='."`
+	Choices  *Choices       `part:"choices" doc:"The overlays the slot takes, each in full or as 'short=overlay'. A last '*' accepts others too."`
+	Env      []string       `part:"env" doc:"Variables the overlay must set."`
+	Bin      []string       `part:"bin" doc:"What the overlay must provide: a command in '{prefix}/bin', or an absolute path such as '/usr/bin/R'."`
+	Min      module.Version `part:"min" doc:"The lowest release it takes."`
+	Max      module.Version `part:"max" doc:"The highest release it takes."`
+	Type     module.Type    `part:"type" doc:"The type the overlay must have: 'os', 'app' or 'data'."`
+	Optional bool           `part:"optional" doc:"The slot may stay empty, and an overlay that is not installed is skipped. It takes no 'default='. A slot with neither must be filled."`
+	Desc     string         `part:"desc" doc:"What the slot is for."`
+	Sort     notation.Sort  `part:"sort" doc:"The order the choices are written in: 'up' or 'down'."`
 	Line     int            `part:",line"`
 }
 

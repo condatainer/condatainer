@@ -4,8 +4,10 @@
 package runscript
 
 import (
+	"embed"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"sync"
 
@@ -28,13 +30,13 @@ type Header struct {
 
 // header is every header a run script reads, one field for each key.
 type header struct {
-	MinVersion string `key:"#MIN_VERSION"` // read by notation.MinVersion before the rest
-	Desc       string `key:"#DESC"`
+	MinVersion string `key:"#MIN_VERSION" doc:"The oldest CondaTainer release that reads the file, such as '1.2.0'."` // read by notation.MinVersion before the rest
+	Desc       string `key:"#DESC" doc:"A one-line summary."`
 	mount.RunHeader
 	jobrequest.RunResources
 	jobrequest.Control
-	Writable notation.Flag `key:"#WRITABLE"`
-	Fakeroot notation.Flag `key:"#FAKEROOT"`
+	Writable notation.Flag `key:"#WRITABLE" doc:"Mounts '.img' overlays writable. Written bare or as 'true'. 'false' leaves it off. An array job cannot use it."`
+	Fakeroot notation.Flag `key:"#FAKEROOT" doc:"Runs with fakeroot privileges. Written bare or as 'true'. 'false' leaves it off."`
 }
 
 // keys are the headers a run script reads. One after the header block is reported, not dropped silently.
@@ -43,6 +45,12 @@ var keys = sync.OnceValue(func() []string { return notation.Keys(header{}) })
 
 // HeaderStruct is the struct the header block of a run script decodes into, for what lists the names it reads.
 func HeaderStruct() any { return header{} }
+
+//go:embed examples
+var examples embed.FS
+
+// Examples holds the example files of a run script, under examples/.
+func Examples() fs.FS { return examples }
 
 // FileKind names the kind of file this struct reads, for a refusal.
 func (header) FileKind() string { return "run script" }

@@ -1,0 +1,14 @@
+#SLOT: r default=r/4.5.1 choices=r/4.5.1,r/4.4.3
+---
+#SLOT: gtf default=human env=ANNOTATION_GTF \
+#   choices=human=grch38/gtf/gencode/47,mouse=grcm39/gtf/gencode/M36
+---
+#SLOT: igv choices=igv/2.19.9,igv/2.19.8,*  ## other versions are taken too
+---
+#SLOT: trimmer bin=trim_galore
+---
+#SLOT: base bin=/usr/bin/R type=os
+---
+#SLOT: star min=2.7.10 max=2.7  ## 2.7.10 and later 2.7 releases
+---
+#SLOT: r choices=r/4.5.1,r/4.4.3 sort=down

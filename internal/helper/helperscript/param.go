@@ -36,13 +36,13 @@ func (p Param) Variable() string {
 
 // paramLine is a #PARAM: line.
 type paramLine struct {
-	Name     string          `part:",value"`
-	Export   string          `part:"export"`
-	Default  string          `part:"default"`
-	Optional bool            `part:"optional"`
-	Values   notation.Values `part:"values"`
-	Sort     notation.Sort   `part:"sort"`
-	Desc     string          `part:"desc"`
+	Name     string          `part:",value" doc:"the parameter name: letters, digits and underscores, starting with a letter. Case matters"`
+	Export   string          `part:"export" doc:"The variable the script reads. Without it, the variable is the name. A variable the job already uses, such as 'CNT_*' or 'SLURM_*', is not taken."`
+	Default  string          `part:"default" doc:"The value used when none is given. It is one of 'values=', when those are written."`
+	Optional bool            `part:"optional" doc:"The value may stay empty. It takes no 'default='. A parameter with neither must be given."`
+	Values   notation.Values `part:"values" doc:"The only values it takes. Without it, any text is taken."`
+	Sort     notation.Sort   `part:"sort" doc:"The order the values are written in: 'up' or 'down'."`
+	Desc     string          `part:"desc" doc:"Required. What the parameter sets."`
 	Line     int             `part:",line"`
 }
 

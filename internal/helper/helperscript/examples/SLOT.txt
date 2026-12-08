@@ -1,0 +1,3 @@
+#SLOT: igv default=igv/2.19.9 choices=igv/2.19.9,igv/2.19.8 desc='IGV version'
+---
+#SLOT: genome optional=true env=GENOME_FASTA desc='Reference genome'

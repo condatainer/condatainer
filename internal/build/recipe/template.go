@@ -195,7 +195,7 @@ func validateTemplate(target string, ph map[string][]string) []templateProblem {
 	for _, name := range slices.Sorted(maps.Keys(ph)) {
 		if !slices.Contains(inTarget, name) {
 			problems = append(problems,
-				templateProblem{"#PH", name, fmt.Sprintf("%s is declared but {%s} is missing from #TARGET:", name, name)})
+				templateProblem{"#PH", name, fmt.Sprintf("%s is declared but {{%s}} is missing from #TARGET:", name, name)})
 		}
 	}
 	for _, name := range inTarget {

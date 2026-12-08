@@ -13,6 +13,8 @@ Checks the files of a source, writes its index and lays out its headers, for its
 - A problem is a finding, so one run reports every file. A file that cannot be read stops the check.
 - The readers decide what is a problem. Lint adds only what a reader does not say:
   - A list against its `sort=`, two recipes that build one module, and a `#MIN_VERSION:` against what the file writes.
+  - The `#!` line of a helper or a run script, which their commands refuse outside the reader.
+  - A script recipe's `#!` line that is not bash. It is a warning, since a build runs bash whatever the line says, and a recipe needs none.
   - A `#DEP:` the build would refuse, since the type comes from the path.
     - A file named on its own, with no `#TARGET:`, `#TYPE:` or `.def`, is left to the build. Guessing its type would report problems that are not there.
   - A backslash after a `##` note with a comment line below. It is a warning, since the file reads as written.

@@ -120,6 +120,50 @@ func TestLintRefusesAnUnbuildableRecipe(t *testing.T) {
 	}
 }
 
+// A helper or a run script whose first line its command refuses is a finding of that line.
+func TestLintReportsAFirstLine(t *testing.T) {
+	tree(t, map[string]string{
+		"helpers/env":    "#!/usr/bin/env bash\n#DESC: H\n",
+		"helpers/none":   "#DESC: H\n",
+		"helpers/sh":     "#!/bin/sh\n#DESC: H\n",
+		"scripts/run.sh": "#DEP: samtools/1.20\necho hi\n",
+	})
+	check := func(path string, kind Kind, want ...string) {
+		res, err := Lint([]string{path}, kind, LevelRetired)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := lines(res); !slices.EqualFunc(got, want, strings.HasPrefix) {
+			t.Errorf("%s: findings = %q, want prefixes %q", path, got, want)
+		}
+	}
+	check(".", "", "helpers/none:1: error: first line must be", "helpers/sh:1: error: first line must be")
+	check("scripts/run.sh", KindRun, "scripts/run.sh:1: error: first line must be")
+}
+
+// A build runs a script recipe with bash, so a #! line that names another program is warned about. A recipe needs no such line.
+func TestLintWarnsOfARecipeNotForBash(t *testing.T) {
+	files := map[string]string{"recipes/os/d.def": "#!/bin/sh\nBootstrap: docker\n"}
+	for name, first := range map[string]string{
+		"none": "", "bash": "#!/bin/bash -e\n", "env": "#!/usr/bin/env bash\n", "split": "#!/usr/bin/env -S bash -e\r\n",
+		"python": "#!/usr/bin/env python3\n", "sh": "#!/bin/sh\n",
+	} {
+		files["recipes/"+name+"/1.0"] = first + "echo \"$CNT_BUILD_PREFIX\"\n"
+	}
+	tree(t, files)
+	res, err := Lint([]string{"."}, "", LevelRetired)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"recipes/python/1.0:1: warning: a build runs this script with bash, whatever #!/usr/bin/env python3 says",
+		"recipes/sh/1.0:1: warning: a build runs this script with bash, whatever #!/bin/sh says",
+	}
+	if got := lines(res); !slices.Equal(got, want) {
+		t.Errorf("findings = %q, want %q", got, want)
+	}
+}
+
 // Two recipes that build one module are reported at the second, naming the first.
 func TestLintReportsAModuleBuiltTwice(t *testing.T) {
 	tree(t, map[string]string{

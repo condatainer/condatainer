@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"path"
 	"slices"
 	"strings"
 
@@ -98,6 +99,10 @@ func (s *scanned) lint(level Level) ([]Finding, target) {
 				found = append(found, s.tagFindings(rec)...)
 			}
 		}
+		if line := otherThanBash(s.text); line != "" && !strings.HasSuffix(s.name, ".def") {
+			found = append(found, Finding{File: s.display, Line: 1, Severity: SeverityWarning,
+				Message: "a build runs this script with bash, whatever " + line + " says"})
+		}
 	case KindHelper:
 		h, warned, err := helperscript.Check(s.display, s.text)
 		notes, failed = warned, err
@@ -109,6 +114,12 @@ func (s *scanned) lint(level Level) ([]Finding, target) {
 		notes, failed = warned, err
 		found = append(found, slotSorts(s.display, h.Slots)...)
 	}
+	// A command refuses a helper or a run script by its first line, before any reader sees the file.
+	if s.kind != KindBuild {
+		if err := notation.CheckShebang(s.text); err != nil {
+			found = append(found, Finding{File: s.display, Line: 1, Severity: SeverityError, Message: err.Error()})
+		}
+	}
 	found = append(found, s.minimumFindings()...)
 	found = append(found, lostWraps(s.display, s.text)...)
 	old := s.nameFindings(level)
@@ -119,6 +130,23 @@ func (s *scanned) lint(level Level) ([]Finding, target) {
 		mod.line = lineOf(s.text, mod.key)
 	}
 	return found, mod
+}
+
+// otherThanBash returns a script's #! line when it names a program that is not bash, itself or through env, and "" otherwise.
+func otherThanBash(text []byte) string {
+	first, _, _ := strings.Cut(string(text), "\n")
+	line, ok := strings.CutPrefix(strings.TrimSpace(first), "#!")
+	if !ok {
+		return ""
+	}
+	words := strings.Fields(line)
+	if len(words) > 0 && path.Base(words[0]) == "env" {
+		words = slices.DeleteFunc(words[1:], func(w string) bool { return strings.HasPrefix(w, "-") })
+	}
+	if len(words) == 0 || path.Base(words[0]) == "bash" {
+		return ""
+	}
+	return "#!" + line
 }
 
 // depFindings is what the build of a recipe would refuse of its #DEP: lines.

@@ -398,6 +398,17 @@ func TestPushReportsCancellation(t *testing.T) {
 	if !strings.Contains(out, "accepted=2/4") {
 		t.Errorf("the cancellation does not say what the registry kept:\n%s", out)
 	}
+
+	// An artifact that is one blob says it too.
+	ctx, logs = captureLogs(t)
+	ctx, cancel = context.WithCancel(ctx)
+	blobs = &cancellingBlobs{memoryBlobs: newMemoryBlobs(), cancel: cancel}
+	if _, err := pushArtifactLayers(ctx, blobs, path, MediaTypeOverlayBlob, 0); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want the cancellation", err)
+	}
+	if out := logs.String(); !strings.Contains(out, verbUpload+" cancelled") {
+		t.Errorf("a cancelled single-blob push said nothing:\n%s", out)
+	}
 }
 
 // cancellingBlobs interrupts the command once the registry has accepted after

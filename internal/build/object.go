@@ -33,8 +33,8 @@ import (
 // ErrBuildDirExists reports a build workspace directory that is already there.
 var ErrBuildDirExists = errors.New("build directory already exists")
 
-// ErrBuildCancelled reports a build the user interrupted.
-var ErrBuildCancelled = errors.New("build cancelled by user")
+// ErrBuildCancelled reports a build the user interrupted. It is a context.Canceled, which a command exits on without printing.
+var ErrBuildCancelled = fmt.Errorf("build cancelled by user: %w", context.Canceled)
 
 // BuildType is how a target is built — the shape of its source, nothing more.
 // What the payload *is* (os, app, data, env) is its artifact.Type.
@@ -411,7 +411,7 @@ func (b *BuildObject) updateBuildLock(info BuildLockInfo) error {
 }
 
 // abandonedLock returns the owner of a build lock that is gone, or nil. It changes nothing.
-//   - A live owner is an error.
+//   - A live owner is an error. So is one that cannot be checked, and the error says why.
 //   - This job's own lock is not abandoned: createBuildLock adopts it.
 //   - A lock that cannot be read and that nothing holds has a zero owner.
 func (b *BuildObject) abandonedLock() (*BuildLockInfo, error) {
@@ -431,9 +431,12 @@ func (b *BuildObject) abandonedLock() (*BuildLockInfo, error) {
 		return nil, nil
 	}
 
-	stale, jobStatus, _ := isBuildLockStale(b.tgt.Lock, info)
+	stale, jobStatus, checkErr := isBuildLockStale(b.tgt.Lock, info)
 	if stale {
 		return &info, nil
+	}
+	if checkErr != nil {
+		return nil, fmt.Errorf("build lock found for %s: %w.\nLock file: %s", name, checkErr, b.tgt.Lock)
 	}
 
 	statusHint := ""

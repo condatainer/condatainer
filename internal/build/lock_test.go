@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/condatainer/condatainer/internal/scheduler"
@@ -135,6 +136,8 @@ func TestALiveLockIsNeverCleared(t *testing.T) {
 			}
 			if _, err := NewBuildObject(t.Context(), "ubuntu24/tool", false, imagesDir, false); err == nil {
 				t.Error("planning accepted the locked target")
+			} else if id := tc.info.JobID; id != "" && !strings.Contains(err.Error(), "job "+id) {
+				t.Errorf("the refusal does not name job %s: %v", id, err)
 			}
 
 			if got := readFile(t, target+".lock"); got != before {

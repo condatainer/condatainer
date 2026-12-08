@@ -3,10 +3,12 @@ package registry
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/condatainer/condatainer/internal/logging"
@@ -188,8 +190,9 @@ func TestDownloadProgressFinishesOnce(t *testing.T) {
 func TestDownloadProgressReportsCancellation(t *testing.T) {
 	ctx, logs := captureLogs(t)
 	p := newDownloadProgress(ctx, 4*progressStep)
-	if _, err := io.Copy(io.Discard, p.attempt(io.LimitReader(zeroes{}, progressStep))); err != nil {
-		t.Fatal(err)
+	cut := io.MultiReader(io.LimitReader(zeroes{}, progressStep), iotest.ErrReader(context.Canceled))
+	if _, err := io.Copy(io.Discard, p.attempt(cut)); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want the cancellation", err)
 	}
 	p.interrupted()
 

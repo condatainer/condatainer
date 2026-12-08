@@ -68,6 +68,8 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
 - It coordinates creation. The inode lock coordinates readers at replacement.
 - A stale lock is cleared only when its owner is gone, under an exclusive lock.
   - A scheduler job is asked of the scheduler, and one that cannot be asked is an error, not a guess.
+  - It is asked with submission off too, since asking submits nothing.
+  - Only a scheduler of the lock's kind is asked. Another would know no such job.
   - Anything else is alive while its holder keeps an `fcntl` lock. The kernel drops it however the holder dies.
 - A lock records the full hostname, so two hosts sharing a short name are not one node.
 - Planning only reads the lock, so a dry run changes nothing. Starting a build, or submitting its job, clears a stale one.
@@ -101,6 +103,12 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
 - Each test runs in its own `bash`, so one test cannot change what the next sees.
 - A failed test exits the container script with its own status, so it is reported as a failed test and not as a failed build script.
 - A pulled prebuilt is not tested again, since its builder ran the tests.
+
+## Cancelling
+
+- A cancelled build is told once, for every step and every build inside it.
+- A prebuilt download tells it instead, since it knows how far it got.
+- `ErrBuildCancelled` is a `context.Canceled`, so a command that builds on the way, such as `exec` making a missing base, exits without a second line.
 
 ## Staging and packing
 

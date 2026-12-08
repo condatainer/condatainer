@@ -90,30 +90,34 @@ func checkShouldBuild(b *BuildObject) (skip bool, err error) {
 	return false, nil
 }
 
-// watchedKey marks a context whose cancellation a build already reports.
-type watchedKey struct{}
-
 // watchCancel reports a cancelled build once, as soon as ctx is cancelled. It returns the context to build with, and a stop to call with the build's error.
 //   - A build interrupted below it, with ctx still live, is reported by stop.
+//   - A step that claimed the report, such as a download, speaks instead. One that ends without speaking is reported by stop.
 //   - A build started inside a watched one adds no second report.
 func watchCancel(ctx context.Context, name string) (context.Context, func(error)) {
-	if ctx.Value(watchedKey{}) != nil {
+	if logging.InterruptFrom(ctx) != nil {
 		return ctx, func(error) {}
 	}
+	ctx, interrupt := logging.WithInterrupt(ctx)
 	var result error
 	done, finished := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(finished)
 		select {
 		case <-ctx.Done():
+			if interrupt.Claimed() {
+				<-done
+			}
 		case <-done:
 			if ctx.Err() == nil && !errors.Is(result, ErrBuildCancelled) {
 				return
 			}
 		}
-		logging.FromContext(ctx).Warn("Build cancelled", "name", name)
+		if !interrupt.Told() {
+			logging.FromContext(ctx).Warn("Build cancelled", "name", name)
+		}
 	}()
-	return context.WithValue(ctx, watchedKey{}, true), func(err error) {
+	return ctx, func(err error) {
 		result = err
 		close(done)
 		<-finished

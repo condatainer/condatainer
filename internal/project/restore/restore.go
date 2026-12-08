@@ -249,7 +249,8 @@ func Run(ctx context.Context, root string, l *lock.Lock, opts Options) (*Report,
 			continue
 		}
 		result, failure := execute(ctx, root, verified, step, plan.Match, available, baseArtifact, scratch, opts)
-		if failure != nil && failure.cancelled {
+		// An interrupt is not a failure of this overlay, and the build or the download has told it.
+		if failure != nil && (failure.cancelled || ctx.Err() != nil) {
 			return report, context.Canceled
 		}
 		if failure != nil {

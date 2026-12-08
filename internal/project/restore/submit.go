@@ -15,7 +15,6 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/build"
 	"github.com/condatainer/condatainer/internal/build/recipe"
-	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/image/producer"
 	"github.com/condatainer/condatainer/internal/logging"
 	"github.com/condatainer/condatainer/internal/notation"
@@ -267,7 +266,7 @@ func partition(steps []Step, needs, transient map[string]bool) (submit, deferred
 
 // recipeSpecs reads the resources a rebuild would run under: the recipe's resource headers, and its scheduler directives.
 //   - The vendored recipe is read as a locked build reads it, so the two agree on its resource headers.
-//   - It is written to a scratch file because the directive parsers read paths rather than bytes.
+//   - The directive parsers read a path, so they are given the vendored file, which lock.Sources has checked.
 //   - Nothing else about the build is set up, so this stays cheap enough to run over every step before the first one starts.
 //   - A Conda build has no recipe and never carries directives.
 func recipeSpecs(root string, entry *lock.Entry) (*scheduler.ScriptSpecs, error) {
@@ -286,15 +285,7 @@ func recipeSpecs(root string, entry *lock.Entry) (*scheduler.ScriptSpecs, error)
 	if err != nil {
 		return nil, fmt.Errorf("cannot parse the vendored recipe for %s: %w", entry.Manifest.Name, err)
 	}
-	dir, err := os.MkdirTemp(config.GetTmpDir(), "cnt-directives-")
-	if err != nil {
-		return nil, err
-	}
-	defer os.RemoveAll(dir) //nolint:errcheck
-	path := filepath.Join(dir, meta.RecipeFileName)
-	if err := os.WriteFile(path, text, utils.PermFile); err != nil {
-		return nil, err
-	}
+	path := filepath.Join(lock.Dir(root), entry.Path, meta.RecipeFileName)
 	return scheduler.ReadScriptSpecsFor(path, rec.Resources.Request(), jobrequest.Subjects{})
 }
 

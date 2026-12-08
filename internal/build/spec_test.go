@@ -369,6 +369,14 @@ func TestBuildEnvFromSpec(t *testing.T) {
 	if env["CNT_BUILD_TYPE"] != "app" {
 		t.Errorf("CNT_BUILD_TYPE = %q", env["CNT_BUILD_TYPE"])
 	}
+	if env[activateScriptVar] != stagedActivateScript {
+		t.Errorf("%s = %q", activateScriptVar, env[activateScriptVar])
+	}
+	data := spec
+	data.Image.Type = artifact.TypeData
+	if v, ok := envMap(t, buildEnv(data, Options{}))[activateScriptVar]; ok {
+		t.Errorf("a data build sets %s = %q", activateScriptVar, v)
+	}
 	if env["CNT_BUILD_PREFIX"] != "/cnt/samtools/1.23.1" {
 		t.Errorf("CNT_BUILD_PREFIX = %q", env["CNT_BUILD_PREFIX"])
 	}

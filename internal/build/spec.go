@@ -7,6 +7,7 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/build/recipe"
+	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/image/producer"
 	"github.com/condatainer/condatainer/internal/scheduler"
 )
@@ -194,6 +195,18 @@ type Target struct {
 // whichever workspace mode is in use — it is what $CNT_BUILD_TMPDIR points at.
 const ScratchPath = "/cnt_tmp"
 
+// activateScriptVar names the file a recipe appends its activate script to.
+const activateScriptVar = "CNT_BUILD_ACTIVATE_SCRIPT"
+
+// stagedActivateScript is that file in an app build. The build moves it into the payload after the recipe,
+// since a prefix that already holds a file is refused by micromamba and git clone.
+const stagedActivateScript = ScratchPath + "/.cnt-activate.sh"
+
+// osActivateScript is that file in a definition build. Stacked images merge the folder, and a file hides another of its name.
+func osActivateScript(name string) string {
+	return "/.singularity.d/env/91-cnt-" + image.EncodeArtifactName(name) + ".sh"
+}
+
 // buildResources is what a build's resource variables describe. A build is one process, so NCPU is the CPUs of the whole build.
 func buildResources(specs *scheduler.ScriptSpecs) *scheduler.ResourceSpec {
 	effRS := EffectiveResourceSpec(specs)
@@ -212,7 +225,7 @@ func buildResources(specs *scheduler.ScriptSpecs) *scheduler.ResourceSpec {
 
 // buildEnv is the environment a script recipe runs with: the image from Spec,
 // the machine from Options. The resource variables are appended under their short
-// names and as CNT_ copies.
+// names and as CNT_ copies. Only an app gets an activate script.
 func buildEnv(spec Spec, opts Options) []string {
 	typ := spec.Image.Type
 	if typ == "" {
@@ -225,7 +238,11 @@ func buildEnv(spec Spec, opts Options) []string {
 
 	// CNT_BUILD_NAME is the complete name and there is no CNT_BUILD_VERSION: not every image
 	// has one version axis. A recipe that varies by version uses a #PH: instead.
-	return append(scheduler.ResourceEnvVars(buildResources(opts.ScriptSpecs)),
+	env := scheduler.ResourceEnvVars(buildResources(opts.ScriptSpecs))
+	if typ == artifact.TypeApp {
+		env = append(env, activateScriptVar+"="+stagedActivateScript)
+	}
+	return append(env,
 		"CNT_BUILD_NAME="+spec.Image.Name,
 		"CNT_BUILD_TYPE="+string(typ),
 		"CNT_BUILD_PREFIX="+prefix,

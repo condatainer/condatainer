@@ -64,7 +64,7 @@ func addToDefinition(def []byte, copies, exports []string) []byte {
 	return out.Bytes()
 }
 
-// writeBuildDef writes the copy of def Apptainer builds from, with the resource variables and the inputs written in.
+// writeBuildDef writes the copy of def Apptainer builds from, with the build variables and the inputs written in.
 //   - It returns "" when nothing is added, and def is then built as it is.
 func (b *BuildObject) writeBuildDef(def []byte) (string, error) {
 	copies := make([]string, 0, len(b.spec.Source.Inputs))
@@ -75,6 +75,7 @@ func (b *BuildObject) writeBuildDef(def []byte) (string, error) {
 	}
 	exports := append(scheduler.ResourceEnvVars(buildResources(b.scriptSpecs)),
 		inputEnvFor(b.spec.Source.Inputs, b.inputFiles)...)
+	exports = append(exports, activateScriptVar+"="+utils.ShellQuote(osActivateScript(b.spec.Image.Name)))
 	data := addToDefinition(def, copies, exports)
 	if bytes.Equal(data, def) {
 		return "", nil
@@ -87,7 +88,7 @@ func (b *BuildObject) writeBuildDef(def []byte) (string, error) {
 }
 
 // removeAdded takes the inputs out of a built sandbox, and puts record in place of Apptainer's copy of the definition it was given.
-//   - That copy holds the added lines: host paths, and so likely the username, and this build's resources.
+//   - That copy holds the added lines: host paths, and so likely the username, and this build's variables.
 //   - The file is removed and created again, so a link left there is not written through.
 func removeAdded(sandbox string, record []byte) error {
 	if err := utils.RemoveAllWritable(filepath.Join(sandbox, InputPath)); err != nil {

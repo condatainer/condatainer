@@ -62,8 +62,13 @@ func TestDefinitionReadsItsResources(t *testing.T) {
 		if err != nil || path == "" {
 			t.Fatalf("writeBuildDef = %q, %v", path, err)
 		}
-		if got := readFile(t, path); !strings.Contains(got, "%post\nexport NNODE=1\n") || !strings.Contains(got, "export NCPU=3\n") {
+		got := readFile(t, path)
+		if !strings.Contains(got, "%post\nexport NNODE=1\n") || !strings.Contains(got, "export NCPU=3\n") {
 			t.Errorf("definition = %q", got)
+		}
+		script := "/.singularity.d/env/91-cnt-" + strings.ReplaceAll(obj.NameVersion(), "/", "--") + ".sh"
+		if !strings.Contains(got, "export CNT_BUILD_ACTIVATE_SCRIPT='"+script+"'\n") {
+			t.Errorf("definition = %q, want the activate script %s", got, script)
 		}
 	}
 	t.Run("from a source", func(t *testing.T) {

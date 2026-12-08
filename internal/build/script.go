@@ -13,6 +13,7 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/conda"
 	"github.com/condatainer/condatainer/internal/config"
+	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/libexec"
 	"github.com/condatainer/condatainer/internal/logging"
 	"github.com/condatainer/condatainer/internal/module"
@@ -248,6 +249,19 @@ func toolchainPathLine(bin string) string {
 	return `export PATH="$PATH":` + utils.ShellQuote(bin)
 }
 
+// activateScript puts what an app's recipe appended to the staged file into the payload's activate.d.
+//   - It runs in the container, so a link in the payload is followed there and not on the host.
+func activateScript(kind artifact.Type, prefix, name string) string {
+	if kind != artifact.TypeApp {
+		return ""
+	}
+	dir := prefix + "/etc/conda/activate.d"
+	return fmt.Sprintf(`if [ -s %[1]s ]; then
+    mkdir -p %[2]s && cat %[1]s >> %[3]s || exit 1
+fi
+`, utils.ShellQuote(stagedActivateScript), utils.ShellQuote(dir), utils.ShellQuote(dir+"/"+image.EncodeArtifactName(name)+".sh"))
+}
+
 // ErrTestFailed reports a #TEST: command that exited non-zero, so the build produced no overlay.
 var ErrTestFailed = errors.New("a #TEST: command failed")
 
@@ -303,12 +317,15 @@ func (b *BuildObject) buildExecOpts() (execpkg.Options, execpkg.IO, error) {
 trap 'exit 130' INT TERM
 %s
 mkdir -p $TMPDIR
+rm -f %s
 bash -euo pipefail %s
 if [ $? -ne 0 ]; then
     echo %s
     exit 1
 fi
-`, toolchainPathLine(toolchainBin), utils.ShellWord(b.buildSource), utils.ShellQuote("Build script "+b.buildSource+" failed.")) + testScript(b.tests, b.spec.Image.Type, prefix, b.spec.Image.Env)
+`, toolchainPathLine(toolchainBin), utils.ShellQuote(stagedActivateScript), utils.ShellWord(b.buildSource), utils.ShellQuote("Build script "+b.buildSource+" failed.")) +
+		activateScript(b.spec.Image.Type, prefix, b.spec.Image.Name) +
+		testScript(b.tests, b.spec.Image.Type, prefix, b.spec.Image.Env)
 
 	depOverlays, err := dependencyOverlays(b.spec.Dependencies)
 	if err != nil {

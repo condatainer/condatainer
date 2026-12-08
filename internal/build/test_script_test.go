@@ -44,3 +44,31 @@ func TestTestScriptRunsTheTestsInOrder(t *testing.T) {
 		t.Errorf("output = %q, want the failed test named and the next one not run", out)
 	}
 }
+
+// What an app's recipe appended lands in its activate.d, and a build that appended nothing adds no folder.
+func TestActivateScript(t *testing.T) {
+	if activateScript(artifact.TypeData, "/cnt/x", "x") != "" {
+		t.Error("a data build moves an activate script")
+	}
+	prefix := t.TempDir()
+	staged := filepath.Join(t.TempDir(), "staged.sh")
+	script := strings.ReplaceAll(activateScript(artifact.TypeApp, prefix, "tool/1.0"), stagedActivateScript, staged)
+	run := func() {
+		t.Helper()
+		if out, err := exec.Command("bash", "-c", script).CombinedOutput(); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+	}
+
+	run()
+	if entries, err := os.ReadDir(prefix); err != nil || len(entries) != 0 {
+		t.Fatalf("a build with no activate script wrote %v, %v", entries, err)
+	}
+	if err := os.WriteFile(staged, []byte("export TOOL=1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run()
+	if got := readFile(t, filepath.Join(prefix, "etc", "conda", "activate.d", "tool--1.0.sh")); got != "export TOOL=1\n" {
+		t.Errorf("activate script = %q", got)
+	}
+}

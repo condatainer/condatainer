@@ -9,6 +9,15 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
 - An `app` or `data` build writes to `$CNT_BUILD_PREFIX`, `/cnt/<name>`. The prefix is recorded in the image, so anything baked into the payload stays valid at run time.
 - An `os` build has no prefix. Its payload is the root filesystem.
 
+## Activate scripts
+
+- `CNT_BUILD_ACTIVATE_SCRIPT` is the one place a recipe writes its activate script, for `app` and `os`.
+- An `os` script is `.singularity.d/env/91-cnt-<name>.sh`, which Apptainer loads itself.
+  - Stacked images merge that folder, and Apptainer's own file names are the same in every image. The name makes each image's file its own.
+- An `app` script ends in the payload's `etc/conda/activate.d`, which a launch already sources.
+  - The recipe appends to a file in scratch, which the build moves in afterwards. `micromamba` and `git clone` refuse a prefix that holds a file.
+- `data` gets none, since nothing would load it.
+
 ## Dependencies
 
 - `#DEP:` is a build dependency and nothing else. It names what is mounted while the recipe runs, and there is no runtime dependency tree.
@@ -68,7 +77,7 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
 - The tool fetches an `#INPUT:` file, not the recipe, because it can only hash what it downloaded. The digests enter the identity.
 - A script build binds the file read-only, so a recipe cannot alter a file whose digest is recorded.
 - A definition build gets a copy through `%files`, added to a transient definition, and removes it before packing.
-- A host variable does not reach `%post`, so the variables naming the files, and the resource variables, are written into it.
+- A host variable does not reach `%post`, so every build variable it gets is written into it.
 - Only a `%post` run by a shell gets them. An `export` line would break any other interpreter.
 - Apptainer records the definition it was given, host paths and so likely the username among them. The record is replaced with the definition without the added lines, so one build's resources are not left in it either.
 - A file keeps its original name, since tools such as `apt` tell a format by it.

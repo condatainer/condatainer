@@ -1,6 +1,8 @@
 package build
 
 import (
+	"bytes"
+	"slices"
 	"strings"
 	"testing"
 
@@ -17,6 +19,7 @@ func TestParseBootstrap(t *testing.T) {
 		{"case and spacing", "bootstrap:  Docker \nFROM:\tubuntu:24.04\n", "docker", "ubuntu:24.04"},
 		{"headers before", "#DESC:x\nBootstrap: docker\nFrom: alpine:3.20\n", "docker", "alpine:3.20"},
 		{"no upstream", "Bootstrap: scratch\n", "scratch", ""},
+		{"trailing comment", "Bootstrap: docker # hub\nFrom: ubuntu:24.04   # LTS\n", "docker", "ubuntu:24.04"},
 		// A From: inside a section is shell text, not a directive.
 		{"from in a section", "Bootstrap: docker\nFrom: ubuntu:24.04\n%post\nFrom: not-a-directive\n", "docker", "ubuntu:24.04"},
 	}
@@ -27,6 +30,33 @@ func TestParseBootstrap(t *testing.T) {
 				t.Errorf("got %+v, want {%s %s}", got, tt.agent, tt.from)
 			}
 		})
+	}
+}
+
+// Stages are split where Apptainer splits them, and only a stage with an upstream is listed.
+func TestParseUpstreams(t *testing.T) {
+	for _, tt := range []struct {
+		name, def string
+		want      []string
+	}{
+		{"two stages", "#DESC:x\nBootstrap: docker\nFrom: gcc:13\nStage: one\n%post\n  make\n\nbootstrap: docker\nFrom: ubuntu:24.04\n", []string{"gcc:13", "ubuntu:24.04"}},
+		{"a stage with no upstream", "Bootstrap: localimage\nFrom: /tmp/x.sif\nBootstrap: docker\nFrom: alpine:3.20\n", []string{"alpine:3.20"}},
+		// Apptainer starts a stage at such a line wherever it is.
+		{"inside a section", "Bootstrap: docker\nFrom: a:1\n%post\ncat <<E\nBootstrap: docker\nFrom: b:1\nE\n", []string{"a:1", "b:1"}},
+		{"indented inside a section", "Bootstrap: docker\nFrom: a:1\n%post\n  Bootstrap: docker\n  From: b:1\n", []string{"a:1"}},
+		// Apptainer refuses to build this: the From: is above the stage it was meant for.
+		{"from above its bootstrap", "From: a:1\nBootstrap: docker\n", nil},
+	} {
+		var got []string
+		for _, boot := range parseUpstreams([]byte(tt.def)) {
+			got = append(got, boot.From)
+		}
+		if !slices.Equal(got, tt.want) {
+			t.Errorf("%s: upstreams = %q, want %q", tt.name, got, tt.want)
+		}
+		if joined := string(bytes.Join(splitStages([]byte(tt.def)), nil)); joined != tt.def {
+			t.Errorf("%s: the stages join to %q", tt.name, joined)
+		}
 	}
 }
 
@@ -79,7 +109,13 @@ func TestPinDefinition(t *testing.T) {
 	digest := "sha256:" + strings.Repeat("a", 64)
 	def := []byte("#DESC:x\nBootstrap: docker\nFrom: ubuntu:24.04\n\n%post\n    echo hi\n")
 
-	got, changed := pinDefinition(def, digest)
+	pins := func(digests ...string) (from []meta.From) {
+		for _, d := range digests {
+			from = append(from, meta.From{Digest: d})
+		}
+		return from
+	}
+	got, changed := pinDefinition(def, pins(digest))
 	if !changed {
 		t.Fatal("the definition was not pinned")
 	}
@@ -91,16 +127,31 @@ func TestPinDefinition(t *testing.T) {
 		t.Errorf("the body was disturbed:\n%s", text)
 	}
 
+	t.Run("each stage takes its own", func(t *testing.T) {
+		second := "sha256:" + strings.Repeat("b", 64)
+		def := "Bootstrap: docker\nFrom: gcc:13\n%post\n  make\nBootstrap: localimage\nFrom: x.sif\nBootstrap: docker\nFrom: ubuntu:24.04 # final\n"
+		want := "Bootstrap: docker\nFrom: gcc@" + digest + "\n%post\n  make\nBootstrap: localimage\nFrom: x.sif\nBootstrap: docker\nFrom: ubuntu@" + second + "\n"
+		if out, changed := pinDefinition([]byte(def), pins(digest, second)); !changed || string(out) != want {
+			t.Errorf("pinned = %q, want %q", out, want)
+		}
+		// An unresolved stage keeps its tag, and the next one still takes its own digest.
+		out, _ := pinDefinition([]byte(def), pins(meta.Unrecorded, second))
+		if !strings.Contains(string(out), "From: gcc:13\n") || !strings.Contains(string(out), "From: ubuntu@"+second) {
+			t.Errorf("pinned = %q", out)
+		}
+	})
+
 	t.Run("nothing to pin", func(t *testing.T) {
 		for _, tt := range []struct {
-			name, def, digest string
+			name, def string
+			from      []meta.From
 		}{
-			{"no digest", "Bootstrap: docker\nFrom: ubuntu:24.04\n", ""},
-			{"unresolved", "Bootstrap: docker\nFrom: ubuntu:24.04\n", "unrecorded"},
-			{"not a registry", "Bootstrap: scratch\n", digest},
-			{"already pinned", "Bootstrap: docker\nFrom: ubuntu@" + digest + "\n", digest},
+			{"no digest", "Bootstrap: docker\nFrom: ubuntu:24.04\n", nil},
+			{"unresolved", "Bootstrap: docker\nFrom: ubuntu:24.04\n", pins(meta.Unrecorded)},
+			{"not a registry", "Bootstrap: scratch\n", pins(digest)},
+			{"already pinned", "Bootstrap: docker\nFrom: ubuntu@" + digest + "\n", pins(digest)},
 		} {
-			if out, changed := pinDefinition([]byte(tt.def), tt.digest); changed {
+			if out, changed := pinDefinition([]byte(tt.def), tt.from); changed {
 				t.Errorf("%s: rewrote the definition:\n%s", tt.name, out)
 			}
 		}

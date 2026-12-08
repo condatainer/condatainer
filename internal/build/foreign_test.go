@@ -76,6 +76,20 @@ func TestReadForeignBootstrapSandbox(t *testing.T) {
 	}
 }
 
+// A root built in stages is made of the last one, which is the one labels.json names.
+func TestReadForeignBootstrapTakesTheLastStage(t *testing.T) {
+	root := writeSandboxRoot(t, "Bootstrap: docker\nFrom: alpine:3.20\nStage: one\n\nBootstrap: docker\nFrom: busybox:1.36\nStage: two\n",
+		`{"org.opencontainers.image.base.digest":"sha256:abc"}`)
+
+	boot, digest, err := readForeignBootstrap(root, true)
+	if err != nil {
+		t.Fatalf("readForeignBootstrap: %v", err)
+	}
+	if boot.From != "busybox:1.36" || digest != "sha256:abc" {
+		t.Errorf("read %q at %q, want the last stage's", boot.From, digest)
+	}
+}
+
 // A sandbox from an older Apptainer/Singularity build carries no
 // labels.json at all, which readForeignBootstrap must treat as unrecorded
 // rather than a failure — the bootstrap record is still there.

@@ -12,10 +12,10 @@ import (
 //   - artifact type
 //   - every #ENV value
 //   - comment-stripped definition digest
-//   - resolved upstream image digest, when an upstream exists
+//   - resolved upstream image digest of each stage that has one, in stage order
 //   - every selected placeholder
 //
-// Definitions cannot have dependencies. The written upstream reference already reaches the key through the recipe, and From pins the bytes it resolved to. A failed resolution contributes the explicit "unrecorded" marker.
+// Definitions cannot have dependencies. The written upstream references already reach the key through the recipe, and From pins the bytes they resolved to. A failed resolution contributes the explicit "unrecorded" marker.
 func deriveDefinitionIdentityV1(a Artifact) (Value, Model, error) {
 	if a.Type != artifact.TypeOS {
 		return Value{}, Model{}, fmt.Errorf("%s cannot derive type %s", DefinitionIdentityV1, a.Type)

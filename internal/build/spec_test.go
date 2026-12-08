@@ -659,7 +659,7 @@ func TestOSIsKeyedByItsDefinition(t *testing.T) {
 	b := newPackObject(t, artifact.TypeOS)
 	b.spec.Source = SourceSpec{Definition: &DefinitionSource{
 		File: SourceFile{Name: meta.RecipeFileName, Data: []byte("Bootstrap: docker\nFrom: ubuntu:24.04\n")},
-		From: &meta.From{Bootstrap: "docker", Ref: "ubuntu:24.04", Digest: upstream},
+		From: []meta.From{{Bootstrap: "docker", Ref: "ubuntu:24.04", Digest: upstream}},
 	}}
 	b.embedSource(b.spec.Source.Definition.File)
 	if err := b.deriveKeys(context.Background()); err != nil {
@@ -671,7 +671,7 @@ func TestOSIsKeyedByItsDefinition(t *testing.T) {
 		m.Keys.Equiv.Scheme != string(key.DefinitionEquivV1) {
 		t.Fatalf("an os was not keyed: %+v", m.Keys)
 	}
-	if m.Build.From == nil || m.Build.From.URI() != "docker://ubuntu:24.04" || m.Build.From.Digest != upstream {
+	if len(m.Build.From) != 1 || m.Build.From[0].URI() != "docker://ubuntu:24.04" || m.Build.From[0].Digest != upstream {
 		t.Errorf("build.from = %+v", m.Build.From)
 	}
 
@@ -683,7 +683,7 @@ func TestOSIsKeyedByItsDefinition(t *testing.T) {
 	if identity.Type != artifact.TypeOS {
 		t.Errorf("type = %q, want os", identity.Type)
 	}
-	if identity.From != upstream {
+	if !slices.Equal(identity.From, []string{upstream}) {
 		t.Errorf("from = %q, want the resolved upstream", identity.From)
 	}
 

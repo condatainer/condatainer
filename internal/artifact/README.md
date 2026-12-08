@@ -55,7 +55,7 @@ What CondaTainer embeds in an image: what it says it is, what loading it does to
   - `Normalize` only fills an absent `type` as `app` and an absent `os` as `linux`. It never rewrites a wrong value.
   - The cost is that an older build cannot read a newer type. Silence and a wrong answer must not look the same.
 - `dependencies[].identity` and `.equiv` are complete keys, scheme and SHA-256. A bare digest is a weaker edge than the artifact it points at.
-- Everything in `build` is diagnostic. No scheme hashes it, with one exception: `build.from.digest` reaches `definition-identity-v1`.
+- Everything in `build` is diagnostic. No scheme hashes it, with one exception: each `build.from` digest reaches `definition-identity-v1`.
   - `build.source` and `build.created` must never move a key. The same recipe built from a mirror, or twice, is one artifact.
 - Manifest reads are uncached, since nothing asks for one per `exec`.
 
@@ -100,7 +100,7 @@ What CondaTainer embeds in an image: what it says it is, what loading it does to
 - Ownership and times are left out. The archive flattens ownership, and touching a file changes nothing.
 - The metadata directory is left out, so the manifest carrying the key can live in the archive it describes.
 - Only a recipe's build records one.
-  - A Conda environment is pinned by its export, and a definition by its upstream digest.
+  - A Conda environment is pinned by its export, and a definition by its upstream digests.
   - Keying an OS rootfs is the slowest walk there is.
 - A build hashes the directory `mksquashfs` is about to read. An installed `.sqf` is hashed through a mount with the same `_payload_key` walk.
 - It is not a security measure. Whoever forges an archive computes the key of their own tree.

@@ -49,7 +49,7 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
 - It is defined by what it refuses: no catalog lookup, no fuzzy version choice, no prebuilt pull by name, no flat install.
 - Dependencies are absolute paths, one per manifest edge.
 - A template runs expanded and embeds the template. The placeholders come from the manifest.
-- A definition keeps its recorded upstream digest, and a Conda rebuild replays `explicit.txt`. Re-resolving would follow a moved tag or a fresh solve.
+- A definition keeps its recorded upstream digests, and a Conda rebuild replays `explicit.txt`. Re-resolving would follow a moved tag or a fresh solve.
 - The caller supplies the root from the lock's base pin. A `.def` rebuild bootstraps its own.
 - Nothing checks the result. The rebuild derives its own keys, and the caller compares them with the lock.
 
@@ -99,8 +99,12 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
 
 ## The upstream digest
 
-- A definition's `Bootstrap:` and `From:` come from its header. A `From:` inside `%post` is shell text.
-- The reference is resolved to a digest before the build and enters the identity. `From:` is rewritten to name it, in the transient copy only. `/.cnt/recipe` keeps the definition byte for byte.
+- Stages are split where Apptainer splits them: at every line starting with `Bootstrap:`, inside a section too.
+- Every stage's base is recorded and pinned, since a later stage is usually what the image is made of.
+- A stage's `Bootstrap:` and `From:` come from its header. A `From:` inside `%post` is shell text.
+- Each reference is resolved to a digest before the build and enters the identity, in stage order.
+- `From:` is rewritten to name it, in the transient copy only. `/.cnt/recipe` keeps the definition byte for byte.
+- A locked rebuild refuses a record whose count differs from the definition's, so no digest pins another stage.
 - Without the pin, a retagged upstream would leave the identity describing bytes the image does not contain.
 - Under `--store` the installed check follows the resolve, since the identity it predicts holds the digest.
 - Resolution never fails a build. An unreachable registry records `unrecorded` and warns, so a login node behind a proxy can still build.
@@ -128,6 +132,7 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
 
 - `-f` also accepts a `.sif` or an Apptainer sandbox. It is a separate constructor from a definition build, since there is nothing left to fetch.
 - Identity comes from the root's own record, never a fresh resolve. A missing `org.opencontainers.image.base.digest` label records `unrecorded` and does not fail.
+- An import records the last stage only. The root is made of it, and Apptainer's labels name no other.
 - Only `docker://`, `oras://` and `library://` roots import. The rest cannot be rebuilt on a fresh machine, or have a mirror-plus-version shape the identity model cannot represent. Without Apptainer's own fetch as a safety net, the import refuses explicitly.
 - Everything is repacked with `mksquashfs -all-root -no-xattrs`, because non-root ownership breaks unfreeze's single-identity mapping.
 - The architecture is read from the SIF header. A mismatch with the host refuses the import.

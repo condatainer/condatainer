@@ -95,9 +95,9 @@ type ScriptSource struct {
 // DefinitionSource is an Apptainer definition.
 type DefinitionSource struct {
 	File SourceFile
-	// From is the upstream image the definition bootstraps from, resolved before
-	// the build runs. Nil when there is no upstream.
-	From *meta.From
+	// From holds the upstream image of each stage that has one, in stage order,
+	// resolved before the build runs.
+	From []meta.From
 }
 
 // CondaSource is a micromamba environment. Exactly one of the three inputs is set.
@@ -287,14 +287,23 @@ func (s Spec) buildBlock() meta.Build {
 	return block
 }
 
-// UpstreamDigest returns what the definition's bootstrap reference resolved to.
-// Empty means no upstream at all, which the record distinguishes from an
-// unresolved one by omitting the line rather than writing meta.Unrecorded.
-func (s SourceSpec) UpstreamDigest() string {
-	if s.Definition == nil || s.Definition.From == nil {
-		return ""
+// Upstreams returns the definition's upstream images, in stage order.
+func (s SourceSpec) Upstreams() []meta.From {
+	if s.Definition == nil {
+		return nil
 	}
-	return s.Definition.From.Digest
+	return s.Definition.From
+}
+
+// UpstreamDigests returns what each stage's bootstrap reference resolved to.
+// A stage with no upstream has no entry, which the record distinguishes from an
+// unresolved one, written as meta.Unrecorded.
+func (s SourceSpec) UpstreamDigests() []string {
+	var out []string
+	for _, from := range s.Upstreams() {
+		out = append(out, from.Digest)
+	}
+	return out
 }
 
 // Runtime renders the mount-time contract: what the image is called, where its

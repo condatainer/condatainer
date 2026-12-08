@@ -67,7 +67,7 @@ func (d DependencyValue) text() string {
 
 // Model is one canonical identity or equivalence model. Fields are written in this
 // order — type, env, recipe, from, input, ph, dep — and repeated keys sort within
-// their own group. No key preimage carries a name or a prefix: a key describes
+// their own group, except from, which keeps stage order. No key preimage carries a name or a prefix: a key describes
 // what was built, and the name is what it was called.
 type Model struct {
 	Kind Kind
@@ -75,10 +75,10 @@ type Model struct {
 	Env  []EnvValue
 	// Recipe is the digest of the recipe body, empty for a build with no recipe.
 	Recipe string
-	// From is the digest of the upstream image a definition bootstrapped from,
-	// empty when there is none. Identity models only: the reference as written
-	// is already inside the recipe, so this adds which bytes it meant that day.
-	From string
+	// From holds the digest of each definition stage's upstream image, in stage
+	// order. Identity models only: the references as written are already inside
+	// the recipe, so this adds which bytes they meant that day.
+	From []string
 	// Inputs are the #INPUT: inputs the build fetched, by name and digest.
 	// Identity models only: a re-cut upstream file makes a different build, but
 	// not one that stops substituting for what a recipe asks for.
@@ -112,8 +112,8 @@ func Marshal(r Model) ([]byte, error) {
 	if r.Recipe != "" {
 		fmt.Fprintf(&sb, "recipe=%s\n", r.Recipe)
 	}
-	if r.From != "" {
-		fmt.Fprintf(&sb, "from=%s\n", r.From)
+	for _, from := range r.From {
+		fmt.Fprintf(&sb, "from=%s\n", from)
 	}
 	for _, s := range src {
 		fmt.Fprintf(&sb, "input=%s=%s\n", s.Name, s.Digest)
@@ -173,7 +173,7 @@ func validate(r Model) error {
 	if err := validSubjectType(r.Type); err != nil {
 		return err
 	}
-	if r.From != "" && r.Kind != KindIdentity {
+	if len(r.From) > 0 && r.Kind != KindIdentity {
 		return fmt.Errorf("%w: from belongs to identity only", ErrInvalid)
 	}
 	if len(r.Inputs) > 0 && r.Kind != KindIdentity {
@@ -200,12 +200,12 @@ func validate(r Model) error {
 
 	// A digest when the upstream resolved, a bare marker when it did not — the
 	// same shape dependency fields use.
-	if r.From != "" {
-		if !validToken(r.From) {
-			return fmt.Errorf("%w: %q is not a usable from value", ErrInvalid, r.From)
+	for _, from := range r.From {
+		if !validToken(from) {
+			return fmt.Errorf("%w: %q is not a usable from value", ErrInvalid, from)
 		}
-		if strings.HasPrefix(r.From, DigestPrefix) && !ValidDigest(r.From) {
-			return fmt.Errorf("%w: from %q is not a sha256 digest", ErrInvalid, r.From)
+		if strings.HasPrefix(from, DigestPrefix) && !ValidDigest(from) {
+			return fmt.Errorf("%w: from %q is not a sha256 digest", ErrInvalid, from)
 		}
 	}
 

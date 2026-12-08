@@ -107,7 +107,7 @@ func (b *BuildObject) buildDef(ctx context.Context) error {
 	}
 
 	// Pin the bootstrap. The metadata is copied into the sandbox after the build.
-	buildDefSource, err := writePinnedDef(defSource, b.ws.Root, b.spec.Source.UpstreamDigest())
+	buildDefSource, err := writePinnedDef(defSource, b.ws.Root, b.spec.Source.Upstreams())
 	if err != nil {
 		b.Cleanup(true) //nolint:errcheck
 		return fmt.Errorf("failed to prepare pinned def: %w", err)
@@ -204,7 +204,7 @@ func synthesizeDefFromURI(uri, tmpDir string) (string, error) {
 // writePinnedDef returns a definition that builds from cleanDefPath with its Bootstrap pinned to pinDigest, so an upstream retagged mid-build cannot leave the identity record describing bytes the image does not contain.
 //   - Only this transient copy is rewritten; /.cnt/recipe keeps the definition as written.
 //   - An unchanged definition is built in place.
-func writePinnedDef(cleanDefPath, tmpDir, pinDigest string) (string, error) {
+func writePinnedDef(cleanDefPath, tmpDir string, from []meta.From) (string, error) {
 	absClean, err := filepath.Abs(cleanDefPath)
 	if err != nil {
 		return "", err
@@ -213,7 +213,7 @@ func writePinnedDef(cleanDefPath, tmpDir, pinDigest string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("failed to read def file: %w", err)
 	}
-	pinned, changed := pinDefinition(data, pinDigest)
+	pinned, changed := pinDefinition(data, from)
 	if !changed {
 		return absClean, nil
 	}

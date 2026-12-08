@@ -143,9 +143,9 @@ type Build struct {
 	// packages; this is the order they were offered in, which the export cannot
 	// show because Micromamba alphabetizes on the way out.
 	Channels []string `json:"channels,omitempty"`
-	// From is the upstream image a definition bootstrapped from. Nil when there
-	// is no upstream.
-	From *From `json:"from,omitzero"`
+	// From holds the upstream image of each definition stage that has one, in
+	// stage order.
+	From []From `json:"from,omitempty"`
 	// Source is the repository of the collection that supplied the recipe, empty
 	// when it declares none. Never the local handle, which names nothing outside
 	// one installation's config.
@@ -184,8 +184,8 @@ type Tool struct {
 // Empty reports whether a tool is completely absent.
 func (t Tool) Empty() bool { return t.Name == "" && t.Version == "" }
 
-// From is what a definition bootstrapped from: the Bootstrap and From directives
-// as written, and the digest they named at build time.
+// From is what one definition stage bootstrapped from: the Bootstrap and From
+// directives as written, and the digest they named at build time.
 //
 // Only the digest reaches the identity scheme. The other two are the recipe's own
 // text rather than the mirror that served the pull, which never enters an image.

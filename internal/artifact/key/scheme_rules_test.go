@@ -421,9 +421,9 @@ func TestHalfRecordedDependencyIsUnrecorded(t *testing.T) {
 // substitutes, which is what asking for a tag meant.
 func TestUpstreamMovesIdentityAndNotEquivalence(t *testing.T) {
 	recipe := []byte("Bootstrap: docker\nFrom: ubuntu:24.04\n")
-	january := Artifact{Name: "ubuntu24/os", Type: artifact.TypeOS, Recipe: recipe, From: digestOf("january")}
+	january := Artifact{Name: "ubuntu24/os", Type: artifact.TypeOS, Recipe: recipe, From: []string{digestOf("build"), digestOf("january")}}
 	june := january
-	june.From = digestOf("june")
+	june.From = []string{digestOf("build"), digestOf("june")}
 
 	janID, janEq, err := deriveModelsForTest(january)
 	if err != nil {
@@ -445,6 +445,16 @@ func TestUpstreamMovesIdentityAndNotEquivalence(t *testing.T) {
 	if idA == idB {
 		t.Error("two upstreams produced one identity")
 	}
+	// Stage order is part of the identity: the last stage is what the image is made of.
+	swapped := january
+	swapped.From = []string{digestOf("january"), digestOf("build")}
+	swappedID, _, err := deriveModelsForTest(swapped)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if idC, err := Key(swappedID); err != nil || idC == idA {
+		t.Errorf("two stage orders produced one identity (%v)", err)
+	}
 
 	eqA, err := Key(janEq)
 	if err != nil {
@@ -463,7 +473,7 @@ func TestUpstreamMovesIdentityAndNotEquivalence(t *testing.T) {
 // from a definition with no upstream at all, which writes no line.
 func TestUnresolvedUpstreamIsRecordedAsUnrecorded(t *testing.T) {
 	recipe := []byte("Bootstrap: docker\nFrom: ubuntu:24.04\n")
-	unresolved, _, err := deriveModelsForTest(Artifact{Name: "u/os", Type: artifact.TypeOS, Recipe: recipe, From: meta.Unrecorded})
+	unresolved, _, err := deriveModelsForTest(Artifact{Name: "u/os", Type: artifact.TypeOS, Recipe: recipe, From: []string{meta.Unrecorded}})
 	if err != nil {
 		t.Fatal(err)
 	}

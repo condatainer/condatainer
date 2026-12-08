@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/artifact/meta"
@@ -12,21 +13,50 @@ import (
 	"github.com/condatainer/condatainer/internal/registry"
 )
 
-// bootstrap is a definition's Bootstrap: and From: directives. Agent is what
+// bootstrap is one stage's Bootstrap: and From: directives. Agent is what
 // Apptainer's docs call the bootstrap agent — docker, oras, library, shub.
 type bootstrap struct {
 	Agent string
 	From  string
 }
 
-// parseBootstrap reads the Bootstrap and From headers out of a definition,
-// stopping at the first %section as Apptainer does.
-func parseBootstrap(def []byte) bootstrap {
+// stageStart is where Apptainer begins a stage: any line starting with Bootstrap:, in any case, inside a section too.
+var stageStart = regexp.MustCompile(`(?mi)^bootstrap:`)
+
+// splitStages cuts def where each stage begins.
+//   - The parts join back to def.
+//   - Text above the first stage is a part of its own.
+func splitStages(def []byte) [][]byte {
+	var parts [][]byte
+	start := 0
+	for _, loc := range stageStart.FindAllIndex(def, -1) {
+		if loc[0] > start {
+			parts = append(parts, def[start:loc[0]])
+			start = loc[0]
+		}
+	}
+	return append(parts, def[start:])
+}
+
+// parseUpstreams returns the bootstrap of each stage that has an upstream, in stage order.
+func parseUpstreams(def []byte) []bootstrap {
+	var out []bootstrap
+	for _, stage := range splitStages(def) {
+		if boot := parseBootstrap(stage); boot.remote() {
+			out = append(out, boot)
+		}
+	}
+	return out
+}
+
+// parseBootstrap reads the Bootstrap and From headers of one stage, stopping at
+// the first %section and dropping a trailing # comment, as Apptainer does.
+func parseBootstrap(stage []byte) bootstrap {
 	var b bootstrap
-	scanner := bufio.NewScanner(bytes.NewReader(def))
+	scanner := bufio.NewScanner(bytes.NewReader(stage))
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
+		line, _, _ := strings.Cut(strings.TrimSpace(scanner.Text()), "#")
 		// A From: inside %post is shell text, not a directive.
 		if strings.HasPrefix(line, "%") {
 			break
@@ -99,66 +129,69 @@ func (b *BuildObject) captureSynthesizedRecipe(path string, data []byte) {
 	b.embedSource(SourceFile{Name: meta.RecipeFileName, Data: data})
 }
 
-// pinDefinition rewrites a definition's From: line to name digest, and reports
-// whether it changed anything.
-func pinDefinition(def []byte, digest string) ([]byte, bool) {
-	if digest == "" || !strings.HasPrefix(digest, "sha256:") {
-		return def, false
+// pinDefinition rewrites the From: of each stage with an upstream to name its digest, and reports whether anything changed.
+//   - from holds one entry for each such stage, in stage order.
+func pinDefinition(def []byte, from []meta.From) ([]byte, bool) {
+	var out []byte
+	changed, next := false, 0
+	for _, stage := range splitStages(def) {
+		if boot := parseBootstrap(stage); boot.remote() && next < len(from) {
+			if pinned, ok := pinStage(stage, boot, from[next].Digest); ok {
+				stage, changed = pinned, true
+			}
+			next++
+		}
+		out = append(out, stage...)
 	}
-	boot := parseBootstrap(def)
-	if !boot.resolvable() {
-		return def, false
-	}
-	pinned := boot.pinned(digest)
-	if pinned == boot.From {
-		return def, false
-	}
+	return out, changed
+}
 
-	lines := strings.Split(string(def), "\n")
+// pinStage rewrites the From: lines of one stage's header to name digest, and reports whether it did.
+func pinStage(stage []byte, boot bootstrap, digest string) ([]byte, bool) {
+	pinned := boot.pinned(digest)
+	if !boot.resolvable() || pinned == boot.From {
+		return stage, false
+	}
+	lines := strings.Split(string(stage), "\n")
 	for i, line := range lines {
 		if strings.HasPrefix(strings.TrimSpace(line), "%") {
 			break
 		}
 		key, _, ok := strings.Cut(line, ":")
-		if !ok || strings.ToLower(strings.TrimSpace(key)) != "from" {
-			continue
+		if ok && strings.ToLower(strings.TrimSpace(key)) == "from" {
+			lines[i] = "From: " + pinned
 		}
-		lines[i] = "From: " + pinned
-		return []byte(strings.Join(lines, "\n")), true
 	}
-	return def, false
+	return []byte(strings.Join(lines, "\n")), true
 }
 
-// resolveUpstream records what the definition's bootstrap reference points at
-// right now, before Apptainer pulls it.
+// resolveUpstream records what each stage's bootstrap reference points at right
+// now, before Apptainer pulls it.
 //
 // It never fails the build: an unreachable registry is recorded as
 // meta.Unrecorded, so the gap is visible rather than silent.
 func (b *BuildObject) resolveUpstream(ctx context.Context, def []byte) {
-	if b.spec.Source.Definition == nil {
-		return
-	}
-	// A locked rebuild bootstraps from the digest the lock recorded. Resolving
-	// the reference again would follow a tag that has since moved, which is the
+	// A locked rebuild bootstraps from the digests the lock recorded. Resolving
+	// the references again would follow a tag that has since moved, which is the
 	// one thing a pinned rebuild exists to prevent.
-	if b.locked && b.spec.Source.Definition.From != nil {
-		return
-	}
-	boot := parseBootstrap(def)
-	if !boot.remote() {
+	if b.spec.Source.Definition == nil || b.locked {
 		return
 	}
 
-	from := &meta.From{Bootstrap: boot.Agent, Ref: boot.From, Digest: meta.Unrecorded}
-	if boot.resolvable() {
-		digest, err := registry.Resolve(ctx, boot.From)
-		if err != nil {
-			logging.FromContext(ctx).Warn("Could not resolve the upstream image; building without a pinned base",
-				"from", boot.From, "err", err)
-		} else {
-			from.Digest = digest
-			logging.FromContext(ctx).Info("Resolved upstream image", "from", boot.From, "digest", digest)
+	var from []meta.From
+	for _, boot := range parseUpstreams(def) {
+		entry := meta.From{Bootstrap: boot.Agent, Ref: boot.From, Digest: meta.Unrecorded}
+		if boot.resolvable() {
+			digest, err := registry.Resolve(ctx, boot.From)
+			if err != nil {
+				logging.FromContext(ctx).Warn("Could not resolve the upstream image; building without a pinned base",
+					"from", boot.From, "err", err)
+			} else {
+				entry.Digest = digest
+				logging.FromContext(ctx).Info("Resolved upstream image", "from", boot.From, "digest", digest)
+			}
 		}
+		from = append(from, entry)
 	}
 	b.spec.Source.Definition.From = from
 }

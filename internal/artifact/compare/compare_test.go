@@ -35,7 +35,7 @@ type build struct {
 	format   meta.BuildType
 	env      []meta.EnvVar
 	recipe   string
-	from     string
+	from     []string // one upstream digest for each definition stage
 	ph       map[string]string
 	fetched  []meta.InputFile
 	deps     []key.Dep
@@ -104,8 +104,8 @@ func stage(t *testing.T, b build) (root, dir string) {
 		manifest.Source.Inputs = b.fetched
 		sources[meta.RecipeFileName] = []byte(b.recipe)
 		manifest.Dependencies, manifest.ProvenanceComplete = key.Manifest(artifact)
-		if b.from != "" {
-			manifest.Build.From = &meta.From{Bootstrap: "docker", Ref: "example:latest", Digest: b.from}
+		for _, digest := range b.from {
+			manifest.Build.From = append(manifest.Build.From, meta.From{Bootstrap: "docker", Ref: "example:latest", Digest: digest})
 		}
 	}
 	if len(sources) > 0 {
@@ -499,11 +499,12 @@ func TestASnapshotWithVariablesMatchesItself(t *testing.T) {
 // A definition build rebuilt against a moved upstream is a different recorded
 // build that still substitutes, and the diff says which.
 func TestDefinitionComparesByDefinitionAndUpstream(t *testing.T) {
-	def := "Bootstrap: docker\nFrom: ubuntu:24.04\n"
+	def := "Bootstrap: docker\nFrom: gcc:13\nBootstrap: docker\nFrom: ubuntu:24.04\n"
+	builder := "sha256:" + strings.Repeat("c", 64)
 	january := build{name: "ubuntu24/base", typ: artifact.TypeOS, format: "def",
-		recipe: def, from: "sha256:" + strings.Repeat("a", 64)}
+		recipe: def, from: []string{builder, "sha256:" + strings.Repeat("a", 64)}}
 	june := january
-	june.from = "sha256:" + strings.Repeat("b", 64)
+	june.from = []string{builder, "sha256:" + strings.Repeat("b", 64)}
 
 	want, got := read(t, january), read(t, june)
 
@@ -515,14 +516,14 @@ func TestDefinitionComparesByDefinitionAndUpstream(t *testing.T) {
 	if r.Verdict != Equivalent {
 		t.Fatalf("verdict = %s (%s), want equivalent", r.Verdict, r.Reason)
 	}
-	var named bool
+	var named []string
 	for _, d := range r.Diffs {
-		if d.Field == "from" {
-			named = true
+		if strings.HasPrefix(d.Field, "from") {
+			named = append(named, d.Field)
 		}
 	}
-	if !named {
-		t.Errorf("the moved upstream was not named: %v", r.Diffs)
+	if !slices.Equal(named, []string{"from:2"}) {
+		t.Errorf("upstream diffs = %v, want only the second stage: %v", named, r.Diffs)
 	}
 }
 

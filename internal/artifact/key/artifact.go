@@ -17,9 +17,9 @@ type Artifact struct {
 	Recipe       []byte
 	Placeholders map[string]string
 	Deps         []Dep
-	// From is the resolved upstream image digest for a definition, or
-	// meta.Unrecorded when resolution failed. It is empty without an upstream.
-	From string
+	// From holds the resolved upstream digest of each definition stage that has
+	// an upstream, in stage order, or meta.Unrecorded when resolution failed.
+	From []string
 	// Inputs are the #INPUT: inputs the build downloaded, by the name the
 	// recipe gave each and the digest of the bytes that arrived. A recipe that
 	// fetches without declaring an input contributes none, and its keys are what

@@ -92,10 +92,11 @@ func FromForeignRoot(ctx context.Context, targetPrefix, source, imagesDir string
 	return base, nil
 }
 
-// readForeignBootstrap extracts the Bootstrap/From directives and, when
-// present, the upstream digest Apptainer recorded, from a foreign root's own
-// /.singularity.d metadata — never by resolving the reference again, which
-// would follow a tag that has moved since this root was built.
+// readForeignBootstrap reads what a foreign root was built on from its own
+// /.singularity.d metadata, never by resolving the reference again, which would
+// follow a tag that has moved since this root was built.
+//   - The directives are the last stage's, the one the root is made of.
+//   - The digest is labels.json's, which names that stage.
 func readForeignBootstrap(path string, sandbox bool) (bootstrap, string, error) {
 	read := sif.ReadFile
 	if sandbox {
@@ -106,7 +107,8 @@ func readForeignBootstrap(path string, sandbox bool) (bootstrap, string, error) 
 	if err != nil {
 		return bootstrap{}, "", fmt.Errorf("no build record at .singularity.d/Singularity: %w", err)
 	}
-	boot := parseBootstrap(def)
+	stages := splitStages(def)
+	boot := parseBootstrap(stages[len(stages)-1])
 
 	digest := meta.Unrecorded
 	if raw, err := read(path, ".singularity.d/labels.json"); err == nil {
@@ -211,7 +213,7 @@ func (b *BuildObject) buildForeign(ctx context.Context) error {
 		return err
 	}
 	b.captureSynthesizedRecipe(defPath, defData)
-	b.spec.Source.Definition.From = &meta.From{Bootstrap: fr.boot.Agent, Ref: fr.boot.From, Digest: fr.digest}
+	b.spec.Source.Definition.From = []meta.From{{Bootstrap: fr.boot.Agent, Ref: fr.boot.From, Digest: fr.digest}}
 
 	if err := b.deriveKeys(ctx); err != nil {
 		b.Cleanup(true) //nolint:errcheck

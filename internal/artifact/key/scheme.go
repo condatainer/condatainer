@@ -313,7 +313,7 @@ func recipeArtifact(m meta.Manifest, sources Sources) (Artifact, error) {
 		Recipe:       recipeData,
 		Env:          m.Source.Env,
 		Placeholders: m.Source.Placeholders,
-		From:         upstreamDigest(m),
+		From:         upstreamDigests(m),
 		Inputs:       m.Source.Inputs,
 	}
 	for _, dep := range m.Dependencies {
@@ -327,11 +327,15 @@ func recipeArtifact(m meta.Manifest, sources Sources) (Artifact, error) {
 	return artifact, nil
 }
 
-func upstreamDigest(m meta.Manifest) string {
-	if m.BuildType == meta.BuildTypeDef && m.Build.From != nil {
-		return m.Build.From.Digest
+func upstreamDigests(m meta.Manifest) []string {
+	if m.BuildType != meta.BuildTypeDef {
+		return nil
 	}
-	return ""
+	var out []string
+	for _, from := range m.Build.From {
+		out = append(out, from.Digest)
+	}
+	return out
 }
 
 func validateRole(dep meta.Dependency) error {

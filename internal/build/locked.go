@@ -202,6 +202,10 @@ func (b *BuildObject) lockRecipeSource(manifest meta.Manifest, sources map[strin
 	file := SourceFile{Name: meta.RecipeFileName, Data: rec.Text}
 	source := SourceSpec{Script: &ScriptSource{File: file, Prompts: runnable.Prompts(meta.NativeArch())}}
 	if isDef {
+		if n := len(parseUpstreams(rec.Text)); n != len(manifest.Build.From) {
+			return fmt.Errorf("%w: %s has %d stages with an upstream but records %d",
+				ErrLockedInvalid, manifest.Name, n, len(manifest.Build.From))
+		}
 		source = SourceSpec{Definition: &DefinitionSource{File: file, From: manifest.Build.From}}
 	}
 	// Placeholders and the target template come from the manifest, not from the

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -318,17 +319,25 @@ func TestNewLockedObjectRefusesAnUnknownBuildType(t *testing.T) {
 	}
 }
 
-// A definition rebuild bootstraps from the digest the lock recorded. Re-resolving
-// the reference would follow a tag that has since moved.
-func TestNewLockedObjectKeepsTheRecordedUpstreamDigest(t *testing.T) {
-	definition := "Bootstrap: docker\nFrom: ubuntu:24.04\n\n%post\n  echo build\n"
+// A definition rebuild bootstraps each stage from the digest the lock recorded.
+// Re-resolving a reference would follow a tag that has since moved.
+func TestNewLockedObjectKeepsTheRecordedUpstreamDigests(t *testing.T) {
+	definition := "Bootstrap: docker\nFrom: gcc:13\n\nBootstrap: docker\nFrom: ubuntu:24.04\n\n%post\n  echo build\n"
 	spec := lockedSpec(t, definition)
 	spec.Manifest.BuildType = "def"
 	spec.Manifest.Type = artifact.TypeOS
-	spec.Manifest.Build.From = &meta.From{
-		Bootstrap: "docker", Ref: "ubuntu:24.04", Digest: "sha256:" + strings.Repeat("d", 64),
+	want := []string{"sha256:" + strings.Repeat("c", 64), "sha256:" + strings.Repeat("d", 64)}
+	spec.Manifest.Build.From = []meta.From{
+		{Bootstrap: "docker", Ref: "gcc:13", Digest: want[0]},
+		{Bootstrap: "docker", Ref: "ubuntu:24.04", Digest: want[1]},
 	}
 	spec.Sources[meta.RecipeFileName] = []byte(definition)
+
+	short := spec
+	short.Manifest.Build.From = spec.Manifest.Build.From[:1]
+	if _, err := NewLockedObject(context.Background(), short); !errors.Is(err, ErrLockedInvalid) {
+		t.Errorf("one recorded base for two stages: error = %v, want ErrLockedInvalid", err)
+	}
 
 	object, err := NewLockedObject(context.Background(), spec)
 	if err != nil {
@@ -337,14 +346,20 @@ func TestNewLockedObjectKeepsTheRecordedUpstreamDigest(t *testing.T) {
 	if object.BuildType() != BuildTypeDef {
 		t.Fatalf("build type = %v, want def", object.BuildType())
 	}
-	if got := object.Spec().Source.UpstreamDigest(); got != spec.Manifest.Build.From.Digest {
-		t.Errorf("upstream digest = %q, want the recorded one", got)
+	if got := object.Spec().Source.UpstreamDigests(); !slices.Equal(got, want) {
+		t.Errorf("upstream digests = %q, want the recorded ones", got)
+	}
+	pinned, _ := pinDefinition([]byte(definition), object.Spec().Source.Upstreams())
+	for _, ref := range []string{"From: gcc@" + want[0], "From: ubuntu@" + want[1]} {
+		if !strings.Contains(string(pinned), ref) {
+			t.Errorf("pinned definition lacks %q:\n%s", ref, pinned)
+		}
 	}
 
 	// resolveUpstream must leave it alone rather than reaching for a registry.
 	object.resolveUpstream(context.Background(), []byte(definition))
-	if got := object.Spec().Source.UpstreamDigest(); got != spec.Manifest.Build.From.Digest {
-		t.Errorf("upstream digest = %q after resolution, want it untouched", got)
+	if got := object.Spec().Source.UpstreamDigests(); !slices.Equal(got, want) {
+		t.Errorf("upstream digests = %q after resolution, want them untouched", got)
 	}
 
 	// Re-siting as a .sif build must not leave the recipe behind at the old path.

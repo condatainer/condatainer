@@ -9,6 +9,15 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
 - An `app` or `data` build writes to `$CNT_BUILD_PREFIX`, `/cnt/<name>`. The prefix is recorded in the image, so anything baked into the payload stays valid at run time.
 - An `os` build has no prefix. Its payload is the root filesystem.
 
+## Activate scripts
+
+- `CNT_BUILD_ACTIVATE_SCRIPT` is the one place a recipe writes its activate script, for `app` and `os`.
+- An `os` script is `.singularity.d/env/91-cnt-<name>.sh`, which Apptainer loads itself.
+  - Stacked images merge that folder, and Apptainer's own file names are the same in every image. The name makes each image's file its own.
+- An `app` script ends in the payload's `etc/conda/activate.d`, which a launch already sources.
+  - The recipe appends to a file in scratch, which the build moves in afterwards. `micromamba` and `git clone` refuse a prefix that holds a file.
+- `data` gets none, since nothing would load it.
+
 ## Dependencies
 
 - `#DEP:` is a build dependency and nothing else. It names what is mounted while the recipe runs, and there is no runtime dependency tree.
@@ -49,7 +58,7 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
 - It is defined by what it refuses: no catalog lookup, no fuzzy version choice, no prebuilt pull by name, no flat install.
 - Dependencies are absolute paths, one per manifest edge.
 - A template runs expanded and embeds the template. The placeholders come from the manifest.
-- A definition keeps its recorded upstream digest, and a Conda rebuild replays `explicit.txt`. Re-resolving would follow a moved tag or a fresh solve.
+- A definition keeps its recorded upstream digests, and a Conda rebuild replays `explicit.txt`. Re-resolving would follow a moved tag or a fresh solve.
 - The caller supplies the root from the lock's base pin. A `.def` rebuild bootstraps its own.
 - Nothing checks the result. The rebuild derives its own keys, and the caller compares them with the lock.
 
@@ -59,6 +68,8 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
 - It coordinates creation. The inode lock coordinates readers at replacement.
 - A stale lock is cleared only when its owner is gone, under an exclusive lock.
   - A scheduler job is asked of the scheduler, and one that cannot be asked is an error, not a guess.
+  - It is asked with submission off too, since asking submits nothing.
+  - Only a scheduler of the lock's kind is asked. Another would know no such job.
   - Anything else is alive while its holder keeps an `fcntl` lock. The kernel drops it however the holder dies.
 - A lock records the full hostname, so two hosts sharing a short name are not one node.
 - Planning only reads the lock, so a dry run changes nothing. Starting a build, or submitting its job, clears a stale one.
@@ -66,7 +77,14 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
 ## Sources
 
 - The tool fetches an `#INPUT:` file, not the recipe, because it can only hash what it downloaded. The digests enter the identity.
-- The file is bound read-only, so a recipe cannot alter a file whose digest is recorded.
+- A script build binds the file read-only, so a recipe cannot alter a file whose digest is recorded.
+- A definition build gets a copy through `%files`, added to a transient definition, and removes it before packing.
+- A host variable does not reach `%post`, so every build variable it gets is written into it.
+- Only a `%post` run by a shell gets them. An `export` line would break any other interpreter.
+- Apptainer records the definition it was given, host paths and so likely the username among them. The record is replaced with the definition without the added lines, so one build's resources are not left in it either.
+- A file keeps its original name, since tools such as `apt` tell a format by it.
+- Each input has its own folder, so two files of one name do not clash.
+- The file name is not recorded and enters no key.
 - The fetch sits after the prebuilt check and before the installed check, so nothing is downloaded to answer a question equivalence could answer.
 - It stays below the lock step. On a compute node the lock moves the workspace root, and the source directory is resolved from it.
 - The prompts of asked sources are asked before the build is submitted, and the answers go to the job, so a submitted build needs no terminal.
@@ -80,10 +98,17 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
 ## Tests
 
 - Each `#TEST:` command runs after the build script, in the same container, and the first non-zero exit fails the build with no overlay.
-- A test sees the overlay as it will be loaded: an app's `bin/` first on `PATH`, and the recipe's `#ENV:` variables with `{prefix}` filled. A test checks what a user gets, not what the script left in its shell.
+- A test sees the overlay as it will be loaded: an app's `bin/` first on `PATH`, the recipe's `#ENV:` variables with `{prefix}` filled, and its `activate.d` scripts sourced. A test checks what a user gets, not what the script left in its shell.
+  - A tool can depend on a script, such as `openjdk` for `JAVA_HOME`. The block is the one a launch runs.
 - Each test runs in its own `bash`, so one test cannot change what the next sees.
 - A failed test exits the container script with its own status, so it is reported as a failed test and not as a failed build script.
 - A pulled prebuilt is not tested again, since its builder ran the tests.
+
+## Cancelling
+
+- A cancelled build is told once, for every step and every build inside it.
+- A prebuilt download tells it instead, since it knows how far it got.
+- `ErrBuildCancelled` is a `context.Canceled`, so a command that builds on the way, such as `exec` making a missing base, exits without a second line.
 
 ## Staging and packing
 
@@ -96,9 +121,14 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
 
 ## The upstream digest
 
-- A definition's `Bootstrap:` and `From:` come from its header. A `From:` inside `%post` is shell text.
-- The reference is resolved to a digest before the build and enters the identity. `From:` is rewritten to name it, in the transient copy only. `/.cnt/recipe` keeps the definition byte for byte.
+- Stages are split where Apptainer splits them: at every line starting with `Bootstrap:`, inside a section too.
+- Every stage's base is recorded and pinned, since a later stage is usually what the image is made of.
+- A stage's `Bootstrap:` and `From:` come from its header. A `From:` inside `%post` is shell text.
+- Each reference is resolved to a digest before the build and enters the identity, in stage order.
+- `From:` is rewritten to name it, in the transient copy only. `/.cnt/recipe` keeps the definition byte for byte.
+- A locked rebuild refuses a record whose count differs from the definition's, so no digest pins another stage.
 - Without the pin, a retagged upstream would leave the identity describing bytes the image does not contain.
+- Under `--store` the installed check follows the resolve, since the identity it predicts holds the digest.
 - Resolution never fails a build. An unreachable registry records `unrecorded` and warns, so a login node behind a proxy can still build.
 - A bootstrap with no upstream (`scratch`, `localimage`, `debootstrap`) records nothing, which stays distinguishable from `unrecorded`.
 - A `scheme://` build synthesizes a definition, which becomes the recipe, so an image built here and a foreign one from the same URI share a recipe digest.
@@ -124,6 +154,7 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
 
 - `-f` also accepts a `.sif` or an Apptainer sandbox. It is a separate constructor from a definition build, since there is nothing left to fetch.
 - Identity comes from the root's own record, never a fresh resolve. A missing `org.opencontainers.image.base.digest` label records `unrecorded` and does not fail.
+- An import records the last stage only. The root is made of it, and Apptainer's labels name no other.
 - Only `docker://`, `oras://` and `library://` roots import. The rest cannot be rebuilt on a fresh machine, or have a mirror-plus-version shape the identity model cannot represent. Without Apptainer's own fetch as a safety net, the import refuses explicitly.
 - Everything is repacked with `mksquashfs -all-root -no-xattrs`, because non-root ownership breaks unfreeze's single-identity mapping.
 - The architecture is read from the SIF header. A mismatch with the host refuses the import.
@@ -146,7 +177,8 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
 - A build ignores the container headers, which mean nothing to it, and writes its own logs.
 - A build job's partition and account come from `build.partition` and `build.account`, then `scheduler.partition` and `scheduler.account`, then the scheduler's own default. A recipe's own are ignored, so one recipe runs on any cluster. Restore jobs follow the same order.
 - A job starts in the directory `create` was run from, as a foreground build does. A recipe's own working directory wins. PBS would otherwise start it in `$HOME`.
-- A job re-runs `create` from the name, so only a build that command can reproduce is submitted: a catalog name or an external shell script. Conda from packages or a file, a definition and an import run locally.
+- A job re-runs `create` from the name, so only a build that command can reproduce is submitted: a catalog name, or an external script or definition file.
+- Conda from packages or a file, a `scheme://` definition and an import run locally.
 - Flags that change what is built or where it lands travel with the job. Submission flags do not.
 
 ## Plans that are read, not run

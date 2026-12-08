@@ -2,6 +2,7 @@ package registry
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -98,17 +99,18 @@ func (d *downloadProgress) withdraw(n int64) {
 
 // interrupted reports how far a cancelled transfer got, and ends the progress
 // line. Without it the last drawn line, with the terminal's "^C" on the end, is
-// the whole account of what happened.
-func (d *downloadProgress) interrupted() {
+// the whole account of what happened. It reports whether it said anything.
+func (d *downloadProgress) interrupted() bool {
 	d.mu.Lock()
 	already, done := d.finished, d.done
 	d.finished = true
 	d.mu.Unlock()
 	if already || d.log == nil {
-		return
+		return false
 	}
 	d.log.Warn(verbDownload+" cancelled",
 		"done", units.FormatSize(done), "total", units.FormatSize(d.total))
+	return true
 }
 
 // finish reports completion once, whatever the last layer's size was: the final
@@ -144,7 +146,8 @@ func (d *downloadProgress) report(final bool) {
 }
 
 // countingReader counts one attempt's bytes into the artifact's total, and gives
-// them back if the attempt does not finish.
+// them back if the attempt fails. A cancelled one keeps them: nothing retries it,
+// and they are how far the transfer got.
 type countingReader struct {
 	parent *downloadProgress
 	reader io.Reader
@@ -157,7 +160,7 @@ func (r *countingReader) Read(p []byte) (int, error) {
 		r.read += int64(n)
 		r.parent.advance(n)
 	}
-	if err != nil && err != io.EOF {
+	if err != nil && err != io.EOF && !errors.Is(err, context.Canceled) {
 		r.parent.withdraw(r.read)
 		r.read = 0
 	}

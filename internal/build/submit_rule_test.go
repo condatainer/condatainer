@@ -75,9 +75,10 @@ func TestUseSubmitDirKeepsTheRecipesOwnDirectory(t *testing.T) {
 	}
 }
 
-// An external shell script with directives is submitted once the arguments that
-// rebuild it are known, and never a definition: a job could not reproduce one.
-func TestExternalScriptIsSubmittableOnlyWithItsJobArgs(t *testing.T) {
+// An external build with directives is submitted once the arguments that rebuild
+// it are known: a script or a definition file, and never a scheme:// source, which
+// has no file to ask for resources.
+func TestExternalBuildIsSubmittableOnlyWithItsJobArgs(t *testing.T) {
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -107,9 +108,22 @@ func TestExternalScriptIsSubmittableOnlyWithItsJobArgs(t *testing.T) {
 		t.Errorf("command = %q, want %q", got, want)
 	}
 
-	def := &BuildObject{buildType: BuildTypeDef}
-	def.SetJobArgs([]string{"--file", "x.def"})
-	if def.submitJob {
-		t.Error("a definition was made submittable")
+	defSrc := filepath.Join(dir, "demo.def")
+	if err := os.WriteFile(defSrc, []byte("#SBATCH --cpus-per-task=2\nBootstrap: docker\nFrom: ubuntu:24.04\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	def, err := FromExternalSource(t.Context(), filepath.Join(dir, "demoos"), defSrc, true, dir, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	def.SetJobArgs([]string{"--prefix", filepath.Join(dir, "demoos"), "--file", defSrc})
+	if !def.RequiresScheduler() {
+		t.Error("a definition file with directives is not submitted")
+	}
+
+	remote := &BuildObject{buildType: BuildTypeDef, buildSource: "docker://ubuntu:24.04"}
+	remote.SetJobArgs([]string{"--file", "x"})
+	if remote.submitJob {
+		t.Error("a scheme:// source was made submittable")
 	}
 }

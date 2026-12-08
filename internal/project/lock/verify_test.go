@@ -282,3 +282,12 @@ func TestVerifyNeedsNoPayload(t *testing.T) {
 		t.Fatalf("verification touched something outside the checkout:\n%s", problemText(problems))
 	}
 }
+
+// A vendored definition is read as one, so its noarch input does not make it noarch.
+func TestReadRecipeReadsAVendoredDefinition(t *testing.T) {
+	def := "#INPUT: deb arch=noarch url=https://example.invalid/a.deb\nBootstrap: docker\nFrom: ubuntu:24.04\n%post\n  true\n"
+	archs, noRebuild := readRecipe(meta.BuildTypeDef, map[string][]byte{meta.RecipeFileName: []byte(def)})
+	if len(archs) != 0 || noRebuild != "" {
+		t.Errorf("archs = %v, noRebuild = %q; want no restriction", archs, noRebuild)
+	}
+}

@@ -40,7 +40,7 @@ func TestFetchSourcesRecordsWhatArrived(t *testing.T) {
 	defer srv.Close()
 
 	dir := t.TempDir()
-	got, err := fetchInputs(context.Background(), []recipe.Input{
+	got, _, err := fetchInputs(context.Background(), []recipe.Input{
 		{Name: "gtf", URL: srv.URL + "/gtf"},
 		{Name: "genome", URL: srv.URL + "/genome"},
 	}, filepath.Join(dir, "inputs"))
@@ -62,7 +62,7 @@ func TestFetchSourcesRecordsWhatArrived(t *testing.T) {
 	}
 
 	// The body reads the file, not the hash, so it has to actually be there.
-	data, err := os.ReadFile(filepath.Join(dir, "inputs", "gtf"))
+	data, err := os.ReadFile(filepath.Join(dir, "inputs", "gtf", "gtf"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,13 +81,13 @@ func TestShortReadFailsAndLeavesNothingBehind(t *testing.T) {
 	defer srv.Close()
 
 	dir := t.TempDir()
-	_, err := fetchInputs(context.Background(),
+	_, _, err := fetchInputs(context.Background(),
 		[]recipe.Input{{Name: "gtf", URL: srv.URL}}, dir)
 	if err == nil {
 		t.Fatal("a short read was accepted")
 	}
 
-	entries, readErr := os.ReadDir(dir)
+	entries, readErr := os.ReadDir(filepath.Join(dir, "gtf"))
 	if readErr != nil {
 		t.Fatal(readErr)
 	}
@@ -97,10 +97,62 @@ func TestShortReadFailsAndLeavesNothingBehind(t *testing.T) {
 }
 
 func TestSourceEnvNamesWhatArrived(t *testing.T) {
-	got := inputEnvFor([]meta.InputFile{{Name: "gtf"}, {Name: "genome"}})
-	want := []string{"CNT_BUILD_INPUT_gtf=/cnt_input/gtf", "CNT_BUILD_INPUT_genome=/cnt_input/genome"}
+	got := inputEnvFor([]meta.InputFile{{Name: "gtf"}, {Name: "genome"}},
+		map[string]string{"gtf": "v49.gtf.gz", "genome": "genome"})
+	want := []string{"CNT_BUILD_INPUT_gtf=/cnt_input/gtf/v49.gtf.gz", "CNT_BUILD_INPUT_genome=/cnt_input/genome/genome"}
 	if strings.Join(got, " ") != strings.Join(want, " ") {
 		t.Errorf("env = %v, want %v", got, want)
+	}
+}
+
+// A file keeps the name its link or path gives it, and takes the input's name when that one is unusable.
+func TestInputFileName(t *testing.T) {
+	long := strings.Repeat("a", 200)
+	for link, want := range map[string]string{
+		"https://x.invalid/dl/turbovnc_3.1_amd64.deb":     "turbovnc_3.1_amd64.deb",
+		"https://x.invalid/a.tar.gz?Signature=SECRET#top": "a.tar.gz",
+		"https://x.invalid/rstudio-2024.04.2%2B764.deb":   "rstudio-2024.04.2+764.deb",
+		"https://x.invalid/parts/data.7z.001":             "data.7z.001",
+		"https://x.invalid/" + long:                       long,
+		"https://x.invalid/" + long + "a":                 "pkg",
+		"https://x.invalid/download?file=a.deb":           "download",
+		"https://x.invalid/dir/":                          "pkg",
+		"https://x.invalid":                               "pkg",
+		"https://x.invalid/..":                            "pkg",
+		"https://x.invalid/.hidden":                       "pkg",
+		"https://x.invalid/-rf":                           "pkg",
+		"https://x.invalid/a%20b.deb":                     "pkg",
+		"https://x.invalid/a%2Fb.deb":                     "pkg",
+		"https://x.invalid/$(id).deb":                     "pkg",
+		"/data/downloads/cellranger-9.0.1.tar.gz":         "cellranger-9.0.1.tar.gz",
+		"/data/downloads/what?.tar.gz":                    "pkg",
+	} {
+		if got := inputFileName(recipe.Input{Name: "pkg", URL: link}); got != want {
+			t.Errorf("inputFileName(%q) = %q, want %q", link, got, want)
+		}
+	}
+}
+
+// Two inputs whose links end in one file name stay two files.
+func TestFetchKeepsTwoInputsOfOneFileNameApart(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(r.URL.Path)) //nolint:errcheck
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	_, files, err := fetchInputs(context.Background(), []recipe.Input{
+		{Name: "human", URL: srv.URL + "/human/genome.fa.gz"},
+		{Name: "mouse", URL: srv.URL + "/mouse/genome.fa.gz"},
+	}, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"human", "mouse"} {
+		data, err := os.ReadFile(filepath.Join(dir, name, files[name]))
+		if want := "/" + name + "/genome.fa.gz"; err != nil || string(data) != want {
+			t.Errorf("%s holds %q, %v; want %q", name, data, err, want)
+		}
 	}
 }
 
@@ -142,7 +194,7 @@ func TestFetchKeepsTheBytesTheServerSent(t *testing.T) {
 	defer srv.Close()
 
 	dir := t.TempDir()
-	got, err := fetchInputs(context.Background(), []recipe.Input{{Name: "gtf", URL: srv.URL}}, dir)
+	got, _, err := fetchInputs(context.Background(), []recipe.Input{{Name: "gtf", URL: srv.URL}}, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,11 +220,11 @@ func TestStalledTransferFailsAndLeavesNothingBehind(t *testing.T) {
 	defer close(release)
 
 	dir := t.TempDir()
-	_, err := fetchInputs(context.Background(), []recipe.Input{{Name: "gtf", URL: srv.URL}}, dir)
+	_, _, err := fetchInputs(context.Background(), []recipe.Input{{Name: "gtf", URL: srv.URL}}, dir)
 	if !errors.Is(err, errInputStalled) {
 		t.Fatalf("error = %v, want a stalled transfer", err)
 	}
-	if _, statErr := os.Stat(filepath.Join(dir, "gtf.part")); statErr == nil {
+	if _, statErr := os.Stat(filepath.Join(dir, "gtf", "gtf.part")); !os.IsNotExist(statErr) {
 		t.Error("a partial file was left behind")
 	}
 }
@@ -224,7 +276,7 @@ func TestFetchSourcesCopiesALocalFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	got, err := fetchInputs(context.Background(), []recipe.Input{{Name: "crx", URL: src}}, dir)
+	got, _, err := fetchInputs(context.Background(), []recipe.Input{{Name: "crx", URL: src}}, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -232,7 +284,7 @@ func TestFetchSourcesCopiesALocalFile(t *testing.T) {
 	if len(got) != 1 || got[0].SHA256 != hex.EncodeToString(sum[:]) {
 		t.Errorf("fetched = %+v, want the file's digest", got)
 	}
-	if data, err := os.ReadFile(filepath.Join(dir, "crx")); err != nil || string(data) != "payload" {
+	if data, err := os.ReadFile(filepath.Join(dir, "crx", "crx.tar.gz")); err != nil || string(data) != "payload" {
 		t.Errorf("copy = %q, %v", data, err)
 	}
 }
@@ -269,7 +321,7 @@ func TestFetchErrorDoesNotLeakTheLink(t *testing.T) {
 	url := srv.URL + "/f?Signature=SECRET"
 	srv.Close() // nothing listens now, so the dial fails
 
-	_, err := fetchInputs(context.Background(),
+	_, _, err := fetchInputs(context.Background(),
 		[]recipe.Input{{Name: "crx", URL: url}}, t.TempDir())
 	if err == nil {
 		t.Fatal("expected the fetch to fail")

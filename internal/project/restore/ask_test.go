@@ -268,6 +268,7 @@ func TestAskLeavesOutWhatIsAlreadyBeingBuilt(t *testing.T) {
 		t.Fatal(err)
 	}
 	scheduler.SetActiveScheduler(nil)
+	t.Setenv("PATH", t.TempDir())
 	plan, _, err = ask(context.Background(), root, l, opts)
 	if err != nil {
 		t.Fatal(err)

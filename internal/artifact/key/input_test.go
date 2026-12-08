@@ -60,36 +60,40 @@ func TestSourcesEnterIdentitySortedByName(t *testing.T) {
 // A re-cut upstream file is the case this whole scheme exists for: same recipe,
 // same placeholders, different bytes.
 func TestRecutInputMovesIdentityButNotEquivalence(t *testing.T) {
-	base := Artifact{
-		Type:   artifact.TypeData,
-		Recipe: []byte("echo build\n"),
-		Inputs: []meta.InputFile{inputFile("gtf", "release 49")},
-	}
-	recut := base
-	recut.Inputs = []meta.InputFile{inputFile("gtf", "release 49, corrected")}
+	type scheme func(Artifact) (Value, Model, error)
+	for _, tc := range []struct {
+		name            string
+		typ             artifact.Type
+		recipe          string
+		identity, equiv scheme
+	}{
+		{"script", artifact.TypeData, "echo build\n", deriveScriptIdentityV1, deriveScriptEquivV1},
+		// The #INPUT: line is a comment, which the recipe digest drops, so only the input line sees the bytes.
+		{"definition", artifact.TypeOS, "#INPUT: deb\nBootstrap: docker\nFrom: ubuntu:24.04\n", deriveDefinitionIdentityV1, deriveDefinitionEquivV1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base := Artifact{
+				Type:   tc.typ,
+				Recipe: []byte(tc.recipe),
+				Inputs: []meta.InputFile{inputFile("gtf", "release 49")},
+			}
+			recut := base
+			recut.Inputs = []meta.InputFile{inputFile("gtf", "release 49, corrected")}
 
-	beforeID, _, err := deriveScriptIdentityV1(base)
-	if err != nil {
-		t.Fatal(err)
-	}
-	afterID, _, err := deriveScriptIdentityV1(recut)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if beforeID.Ref.SHA256 == afterID.Ref.SHA256 {
-		t.Error("a re-cut input left the identity unchanged")
-	}
-
-	beforeEq, _, err := deriveScriptEquivV1(base)
-	if err != nil {
-		t.Fatal(err)
-	}
-	afterEq, _, err := deriveScriptEquivV1(recut)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if beforeEq.Ref.SHA256 != afterEq.Ref.SHA256 {
-		t.Error("a re-cut input moved equivalence; an installed index would stop substituting")
+			derive := func(s scheme, a Artifact) string {
+				value, _, err := s(a)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return value.Ref.SHA256
+			}
+			if derive(tc.identity, base) == derive(tc.identity, recut) {
+				t.Error("a re-cut input left the identity unchanged")
+			}
+			if derive(tc.equiv, base) != derive(tc.equiv, recut) {
+				t.Error("a re-cut input moved equivalence; an installed build would stop substituting")
+			}
+		})
 	}
 }
 

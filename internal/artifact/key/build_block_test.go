@@ -65,10 +65,10 @@ func TestBuildProvenanceStaysOutOfEveryKey(t *testing.T) {
 				BuildType:     "def",
 				Platform:      meta.NativePlatform(),
 				Source:        meta.Source{Files: []string{meta.RecipeFileName}},
-				Build: meta.Build{From: &meta.From{
+				Build: meta.Build{From: []meta.From{{
 					Bootstrap: "docker", Ref: "ubuntu:24.04",
 					Digest: DigestPrefix + strings.Repeat("a", 64),
-				}},
+				}}},
 			},
 			sources: Sources{meta.RecipeFileName: definition},
 		},

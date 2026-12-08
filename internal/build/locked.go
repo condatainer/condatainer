@@ -168,7 +168,7 @@ func readLockedRecipe(manifest meta.Manifest, sources map[string][]byte) (rec, r
 	if !ok {
 		return nil, nil, fmt.Errorf("%w: %s vendors no %s", ErrLockedInvalid, manifest.Name, meta.RecipeFileName)
 	}
-	rec, err = recipe.Parse(meta.RecipeFileName, bytes.NewReader(text))
+	rec, err = recipe.Parse(meta.RecipeParseName(manifest.BuildType), bytes.NewReader(text))
 	if bad, ok := notation.Embedded(err, "vendored recipe"); ok {
 		return nil, nil, fmt.Errorf("%w: cannot parse the vendored recipe for %s:\n%s", ErrLockedInvalid, manifest.Name, bad.Lines())
 	}
@@ -202,6 +202,10 @@ func (b *BuildObject) lockRecipeSource(manifest meta.Manifest, sources map[strin
 	file := SourceFile{Name: meta.RecipeFileName, Data: rec.Text}
 	source := SourceSpec{Script: &ScriptSource{File: file, Prompts: runnable.Prompts(meta.NativeArch())}}
 	if isDef {
+		if n := len(parseUpstreams(rec.Text)); n != len(manifest.Build.From) {
+			return fmt.Errorf("%w: %s has %d stages with an upstream but records %d",
+				ErrLockedInvalid, manifest.Name, n, len(manifest.Build.From))
+		}
 		source = SourceSpec{Definition: &DefinitionSource{File: file, From: manifest.Build.From}}
 	}
 	// Placeholders and the target template come from the manifest, not from the

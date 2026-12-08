@@ -13,6 +13,7 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/conda"
 	"github.com/condatainer/condatainer/internal/config"
+	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/libexec"
 	"github.com/condatainer/condatainer/internal/logging"
 	"github.com/condatainer/condatainer/internal/module"
@@ -248,6 +249,19 @@ func toolchainPathLine(bin string) string {
 	return `export PATH="$PATH":` + utils.ShellQuote(bin)
 }
 
+// activateScript puts what an app's recipe appended to the staged file into the payload's activate.d.
+//   - It runs in the container, so a link in the payload is followed there and not on the host.
+func activateScript(kind artifact.Type, prefix, name string) string {
+	if kind != artifact.TypeApp {
+		return ""
+	}
+	dir := prefix + "/etc/conda/activate.d"
+	return fmt.Sprintf(`if [ -s %[1]s ]; then
+    mkdir -p %[2]s && cat %[1]s >> %[3]s || exit 1
+fi
+`, utils.ShellQuote(stagedActivateScript), utils.ShellQuote(dir), utils.ShellQuote(dir+"/"+image.EncodeArtifactName(name)+".sh"))
+}
+
 // ErrTestFailed reports a #TEST: command that exited non-zero, so the build produced no overlay.
 var ErrTestFailed = errors.New("a #TEST: command failed")
 
@@ -255,7 +269,8 @@ var ErrTestFailed = errors.New("a #TEST: command failed")
 const testFailedExit = 86
 
 // testScript runs each #TEST: command after the build script, stopping at the first that exits non-zero.
-//   - A test sees the overlay as it will be loaded: an app's bin/ first on PATH, and the recipe's #ENV: variables with {prefix} filled.
+//   - A test sees the overlay as it will be loaded: an app's bin/ first on PATH, the recipe's #ENV: variables with {prefix} filled,
+//     and then what an app's activate.d scripts export.
 //   - Each runs in its own bash, so a test cannot change what the next one sees.
 func testScript(tests []string, kind artifact.Type, prefix string, env []meta.EnvVar) string {
 	if len(tests) == 0 {
@@ -270,6 +285,9 @@ func testScript(tests []string, kind artifact.Type, prefix string, env []meta.En
 		if utils.IsVariableName(e.Key) {
 			fmt.Fprintf(&b, "export %s=%s\n", e.Key, utils.ShellQuote(strings.ReplaceAll(e.Value, "{prefix}", prefix)))
 		}
+	}
+	if kind == artifact.TypeApp {
+		b.WriteString(container.ActivateBlock(prefix))
 	}
 	for _, test := range tests {
 		quoted := utils.ShellQuote(test)
@@ -303,12 +321,15 @@ func (b *BuildObject) buildExecOpts() (execpkg.Options, execpkg.IO, error) {
 trap 'exit 130' INT TERM
 %s
 mkdir -p $TMPDIR
+rm -f %s
 bash -euo pipefail %s
 if [ $? -ne 0 ]; then
     echo %s
     exit 1
 fi
-`, toolchainPathLine(toolchainBin), utils.ShellWord(b.buildSource), utils.ShellQuote("Build script "+b.buildSource+" failed.")) + testScript(b.tests, b.spec.Image.Type, prefix, b.spec.Image.Env)
+`, toolchainPathLine(toolchainBin), utils.ShellQuote(stagedActivateScript), utils.ShellWord(b.buildSource), utils.ShellQuote("Build script "+b.buildSource+" failed.")) +
+		activateScript(b.spec.Image.Type, prefix, b.spec.Image.Name) +
+		testScript(b.tests, b.spec.Image.Type, prefix, b.spec.Image.Env)
 
 	depOverlays, err := dependencyOverlays(b.spec.Dependencies)
 	if err != nil {
@@ -334,7 +355,7 @@ fi
 	// source copies it into $CNT_BUILD_TMPDIR first.
 	if len(b.spec.Source.Inputs) > 0 {
 		bindDirs = append(bindDirs, b.inputDir()+":"+InputPath+":ro")
-		envSettings = append(envSettings, inputEnvFor(b.spec.Source.Inputs)...)
+		envSettings = append(envSettings, inputEnvFor(b.spec.Source.Inputs, b.inputFiles)...)
 	}
 
 	opts := execpkg.Options{
@@ -353,7 +374,7 @@ fi
 	return opts, execpkg.IO{}, nil
 }
 
-// runBuildScript sets up a context watcher and runs the build script.
+// runBuildScript runs the build script.
 func (b *BuildObject) runBuildScript(ctx context.Context) error {
 	opts, ioStreams, err := b.buildExecOpts()
 	if err != nil {
@@ -362,9 +383,6 @@ func (b *BuildObject) runBuildScript(ctx context.Context) error {
 
 	logging.FromContext(ctx).Debug("running build script",
 		"name", b.spec.Image.Name, "overlays", opts.Overlays, "bindPaths", opts.BindPaths, "passThruStdin", opts.PassThruStdin)
-
-	done := watchContext(ctx, "build script")
-	defer close(done)
 
 	if ioStreams.IsZero() {
 		ioStreams = execpkg.IOFromContext(ctx)

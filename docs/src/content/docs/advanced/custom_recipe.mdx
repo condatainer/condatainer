@@ -131,6 +131,26 @@ From: posit/r-base:{{version}}-noble
     exec /usr/bin/R "$@"
 ```
 
+```bash title="Package with #INPUT" tabs="os"
+#DESC: TurboVNC 3.3.2 on Ubuntu 24.04
+#INPUT: deb arch=amd64 url=https://github.com/TurboVNC/turbovnc/releases/download/3.3.2/turbovnc_3.3.2_amd64.deb
+
+Bootstrap: docker
+From: ubuntu:24.04
+
+%post
+    export DEBIAN_FRONTEND=noninteractive
+    echo 'APT::Sandbox::User "root";' > /etc/apt/apt.conf.d/99-no-sandbox
+    apt-get update && apt-get install -y "$CNT_BUILD_INPUT_deb"
+    apt-get clean && rm -rf /var/lib/apt/lists/*
+    rm -f /etc/apt/apt.conf.d/99-no-sandbox
+    echo 'export PATH="$PATH:/opt/TurboVNC/bin"' >> "$CNT_BUILD_ACTIVATE_SCRIPT"
+
+%test
+    set -e
+    test -x /opt/TurboVNC/bin/vncserver
+```
+
 Build it, and use it as the container's root:
 
 ```bash
@@ -141,7 +161,24 @@ condatainer exec -o ./r-tools.sqf bash
 - A `.def` always builds an OS overlay.
 - Its name is its path under `recipes/`, without `.def`: `recipes/ubuntu24/xfce4.def` builds `ubuntu24/xfce4`. A template names itself with `#TARGET:` and `#PH:`, as in [Recipe Path and `#TARGET:`](custom_source.mdx#recipe-path-and-target).
 - `Bootstrap:` and `From:` choose the image to start from. The exact upstream image used is recorded in the overlay.
-- A `.def` takes the [headers](#headers) except `#TYPE:`, `#DEP:`, `#INPUT:` and `#TEST:`.
+- A `.def` takes the [headers](#headers) except `#TYPE:`, `#DEP:` and `#TEST:`.
+- `#INPUT:` downloads a file for `%post` to read at `$CNT_BUILD_INPUT_<name>`. The download is removed from the finished image, so install it or copy what you need. See [`#INPUT:`](#input).
+- A resource header (`#NCPU:`, `#MEM:`, `#TIME:`) submits the build as a scheduler job, as for a [data recipe](#data-recipe). `%post` reads the numbers, as in `make -j "$NCPU"`.
+- To add a folder to `PATH`, the list of folders the shell searches for commands, write an [activate script](#activate-script).
+
+### Test a `.def`
+
+Put the checks in a `%test` section, which runs at the end of every build:
+
+```bash
+%test
+    set -e
+    gcc --version
+    gfortran --version
+```
+
+- Start with `set -e`, so the first command that fails stops the build. Without it, only the last command decides.
+- `%test` also sees the environment variables of the shell you build from.
 
 ## Headers
 
@@ -159,7 +196,7 @@ The [Header Reference](../reference/headers.md#build-recipe) lists every header 
 | `#LICENSE:` | SPDX license identifier (e.g., `MIT`), recorded in the overlay metadata. |
 | `#REDISTRIBUTE:` | `yes` or `no`: determines whether the overlay can be published to a public registry (see [Publish Prebuilt Overlays](custom_source.mdx#publish-prebuilt-overlays)). |
 | `#NCPU:`, `#MEM:`, `#TIME:`, `#GPU:` | Resources the build asks for, such as `16`, `24G`, `2h` and `a100:2`. A bare `#MEM:` number is in GiB, and a bare `#TIME:` number is in hours. Every form is in [Memory and Time Values](../guides/scheduler.mdx#memory-and-time-values). |
-| [`#INPUT:`](#input) | A file to fetch and verify before the script runs. |
+| [`#INPUT:`](#input) | A file to fetch and verify before the build. |
 | [`#ENV:`](#env) | An environment variable the overlay sets when mounted. |
 | [`#PH:`](#ph) | A placeholder of a template, and the values it takes. |
 | [`#DEP:`](#dep) | An overlay the build needs (data recipes only). |
@@ -170,7 +207,7 @@ The [Header Reference](../reference/headers.md#build-recipe) lists every header 
 
 ### `#INPUT:`
 
-`#INPUT:` names a file to download before the script runs. The script reads it at `$CNT_BUILD_INPUT_<name>`, where `<name>` is the word after `#INPUT:`: letters, digits and underscores, starting with a letter.
+`#INPUT:` names a file to download before the build. A script recipe reads it at `$CNT_BUILD_INPUT_<name>`, and a `.def` reads it there in `%post`. `<name>` is the word after `#INPUT:`: letters, digits and underscores, starting with a letter.
 
 ```bash
 #INPUT: tool arch=amd64 url=https://example.org/tool-linux-amd64
@@ -184,10 +221,12 @@ The [Header Reference](../reference/headers.md#build-recipe) lists every header 
 | `url=` | An `http` or `https` link. |
 | `prompt='Question'` | Asks for the file when the build starts, in place of `url=`. A line has one of `url=` and `prompt=`. See [Authenticated or expiring links](#authenticated-or-expiring-links). |
 
+The file keeps its name, so a tool that goes by the extension, such as `apt` with a `.deb`, can read it. The name is the last part of the link's path, before any `?`, or the name of the file you gave.
+
 An architecture is the kind of CPU a machine has, such as `amd64` (x86-64) or `arm64`. Where a recipe builds comes from its `#INPUT:` lines:
 
 - A recipe builds on the machines that have a line for every name. Above, that is `amd64` and `arm64`. With no `#INPUT:` line, it builds on any machine, and a `#PH:` written with `arch=` limits it to those machines.
-- Give a name one line for each architecture, or a single `noarch` line. When every line is `noarch`, the overlay's content is the same on any architecture.
+- Give a name one line for each architecture, or a single `noarch` line. When every line of an app or data recipe is `noarch`, the overlay's content is the same on any architecture.
 - A `noarch` overlay built with other overlays records their identities, so a build on another architecture gets a different [identity](../guides/identity.md). To use one build everywhere, publish it and download the prebuilt.
 
 #### Authenticated or expiring links
@@ -278,10 +317,11 @@ Prefix the name with the tool name when the data is specific to that tool.
 #TEST: test -x "$CNT_BUILD_PREFIX/bin/rpvg"
 ```
 
-- A test sees the overlay as users get it: its `bin/` first on `PATH`, and its `#ENV:` variables set.
+- A test sees the overlay as users get it: its `bin/` first on `PATH`, and its `#ENV:` variables set. For an app, its [activate scripts](#activate-script) have run too.
 - Each test runs in its own `bash`, so one test cannot change what the next sees.
 - A test reads the install location from `$CNT_BUILD_PREFIX`.
 - A prebuilt overlay that is downloaded is not tested again.
+- A `.def` is tested in [`%test`](#test-a-def).
 
 ### `#MIN_VERSION:`
 
@@ -296,7 +336,7 @@ Write `#MIN_VERSION:` first when a recipe needs a newer CondaTainer than some of
 
 ## Inside the Build
 
-Build scripts run under `bash -euo pipefail`, ensuring that any unexpected command failure halts execution immediately. The build environment provides the following variables:
+Build scripts run under `bash -euo pipefail`, ensuring that any unexpected command failure halts execution immediately. The build environment of a script recipe provides the following variables:
 
 | Variable | Meaning |
 |---|---|
@@ -305,9 +345,31 @@ Build scripts run under `bash -euo pipefail`, ensuring that any unexpected comma
 | `CNT_BUILD_PREFIX` | Installation target directory (e.g., `/cnt/rpvg/1.0`). The recipe installs its files here, so it reads this variable. |
 | `CNT_BUILD_TMPDIR` | Scratch directory, also assigned to `TMPDIR`. |
 | `CNT_BUILD_INPUT_<name>` | Absolute path to the read-only file fetched by `#INPUT: <name>`. Copy to `$CNT_BUILD_TMPDIR` before modifying. |
+| `CNT_BUILD_ACTIVATE_SCRIPT` | The file an app recipe appends its [activate script](#activate-script) to. |
 | `NCPU`, `MEM`, `MEM_GB` | Allocated CPU cores and memory. `MEM` is specified in megabytes. |
 
+In a `.def`, `%post` has `CNT_BUILD_INPUT_<name>`, `CNT_BUILD_ACTIVATE_SCRIPT`, `NCPU`, `MEM` and `MEM_GB`. Each input is a copy inside the image being built.
+
 Files downloaded via `curl` or `wget` inside the script are not recorded. Declare downloads using `#INPUT:` so CondaTainer can verify and record digests.
+
+### Activate Script
+
+An **activate script** is a shell file that runs each time the overlay is loaded. An app or `.def` recipe writes one by appending lines to `$CNT_BUILD_ACTIVATE_SCRIPT`, to do what `#ENV:` cannot, such as adding a folder to `PATH`:
+
+```bash title="App recipe"
+echo "export PATH=\"$CNT_BUILD_PREFIX/tool/bin:\$PATH\"" >> "$CNT_BUILD_ACTIVATE_SCRIPT"
+```
+
+```bash title=".def, in %post"
+echo 'export PATH="$PATH:/opt/TurboVNC/bin"' >> "$CNT_BUILD_ACTIVATE_SCRIPT"
+```
+
+- Keep `$PATH` in the new value, so the folders already there stay.
+- When several overlays are loaded together, each one's script runs.
+- The `bin/` folders of apps and environments come before the folders an OS overlay adds.
+- An app's script is skipped with `--activation env` or `none` on `exec` and `e`. An OS overlay's script always runs.
+- In a `.def`, write plain `sh`.
+- In a `.def`, use it rather than `%environment` for a setting that has to hold when OS overlays are loaded together: only the top one's `%environment` applies.
 
 ## Best Practices
 

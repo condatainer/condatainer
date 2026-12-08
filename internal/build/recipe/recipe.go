@@ -124,6 +124,10 @@ func Check(path string, text []byte) (*Recipe, notation.Notes, error) {
 
 	if !failed["#INPUT"] {
 		rec.Arch, err = deriveArch(rec.Inputs)
+		// An OS image is never noarch, so a definition's noarch files restrict nothing.
+		if isDef && rec.Noarch() {
+			rec.Arch = nil
+		}
 		problems = append(problems, err)
 		if err == nil && !failed["#PH"] {
 			problems = append(problems, rec.phArch())
@@ -167,7 +171,7 @@ type buildHeader struct {
 	Target       string      `key:"#TARGET" doc:"The name the recipe builds, such as 'samtools/1.22'. A template puts each of its placeholders in it."`
 	Deps         []recipeDep `key:"#DEP" doc:"An overlay the build needs. Only a data recipe takes it."`
 	Env          []envLine   `key:"#ENV" doc:"An environment variable the overlay sets when it is mounted."`
-	Inputs       []inputLine `key:"#INPUT" doc:"A file fetched before the script runs, which the script reads at '$CNT_BUILD_INPUT_<name>'. A '.def' recipe does not take it."`
+	Inputs       []inputLine `key:"#INPUT" doc:"A file fetched before the build, which the script, or the '%post' of a '.def' recipe, reads at '$CNT_BUILD_INPUT_<name>'."`
 	PH           []phAxis    `key:"#PH" doc:"A placeholder of a template and the values it takes. Each '{{name}}' in the file is replaced by the chosen value."`
 	Tests        []testLine  `key:"#TEST" doc:"A shell command that checks the finished build. A command that fails stops the build. A '.def' recipe does not take it."`
 	jobrequest.Resources

@@ -170,10 +170,11 @@ func Run(ctx context.Context, root string, plan *Plan, opts Options) (*Report, e
 			Source:     plan.Source,
 		})
 		if err != nil {
-			report.Failures = append(report.Failures, Failure{step, err.Error()})
+			// An interrupt is not a failure of this overlay, and the upload has told how far it got.
 			if ctx.Err() != nil {
-				break
+				return report, ctx.Err()
 			}
+			report.Failures = append(report.Failures, Failure{step, err.Error()})
 			continue
 		}
 		step.Path = path

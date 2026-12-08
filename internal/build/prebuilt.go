@@ -258,7 +258,7 @@ func (b *BuildObject) recipeEquivalence(ctx context.Context) (meta.KeyRef, []met
 		Recipe:       recipe.Data,
 		Placeholders: b.spec.Source.Placeholders,
 		Deps:         b.dependencyKeys(ctx),
-		From:         b.spec.Source.UpstreamDigest(),
+		From:         b.spec.Source.UpstreamDigests(),
 	})
 	derived, err := key.Generate(manifest, b.keySources())
 	if err != nil {

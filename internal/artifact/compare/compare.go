@@ -172,8 +172,24 @@ func modelDiff(want, got key.Model) []Diff {
 	}
 	// The common case for an OS: one tag, and an upstream that moved
 	// underneath it.
-	if want.From != got.From {
-		out = append(out, Diff{Field: "from", Want: short(want.From), Got: short(got.From)})
+	// A definition with several stages is numbered by its stages with an upstream.
+	stages := max(len(want.From), len(got.From))
+	for i := range stages {
+		var a, b string
+		if i < len(want.From) {
+			a = want.From[i]
+		}
+		if i < len(got.From) {
+			b = got.From[i]
+		}
+		if a == b {
+			continue
+		}
+		field := "from"
+		if stages > 1 {
+			field = fmt.Sprintf("from:%d", i+1)
+		}
+		out = append(out, Diff{Field: field, Want: short(a), Got: short(b)})
 	}
 	// A re-cut upstream file moves identity and leaves equivalence alone, so
 	// this is the diff that says which input a substitute was built from.

@@ -20,9 +20,6 @@ func createSquashfs(ctx context.Context, b *BuildObject, isData bool, sourceDir,
 		targetPath = absTarget
 	}
 
-	done := watchContext(ctx, "SquashFS creation")
-	defer close(done)
-
 	mksquashfsBin, err := toolpath.Resolve("mksquashfs")
 	if err != nil {
 		return err

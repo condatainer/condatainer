@@ -43,7 +43,7 @@ Different kinds of overlays derive their keys from different inputs:
 | **Conda Packages** | The exact explicit URL/filename, version, build string, and channel for every package installed. | Package names and version constraints, ignoring specific build strings and hashes. |
 | **Build Recipes** | Script content (stripped of comments), checksums of all `#INPUT:` files, `#ENV:` variables, and template parameters. | Script content, `#ENV:` variables, and template parameters (omitting downloaded input file checksums). |
 | **Recipes with Dependencies** | Identity of the build recipe combined with the exact identities of all declared dependencies. | Equivalence of the build recipe combined with the semantic contributions of each dependency. |
-| **Singularity Definitions** | Comment-stripped definition, template parameters, and the resolved upstream image digest. | Comment-stripped definition, and template parameters (omitting upstream image digest). |
+| **Singularity Definitions** | Comment-stripped definition, template parameters, checksums of all `#INPUT:` files, and the resolved upstream image digests. | Comment-stripped definition, and template parameters (omitting upstream image digests and input file checksums). |
 | **Frozen Environments** | Content digest of the overlay's filesystem. | Identical to the Identity digest. |
 
 ### Conda Overlays
@@ -65,8 +65,8 @@ If an upstream provider re-packages a source archive without changing the conten
 ### Singularity / Apptainer Definitions
 
 For OS overlays built from an Apptainer or Singularity definition file (`.def`) or synthesized from an image URI (e.g., `docker://ubuntu:24.04`):
-- **Identity** (`definition-identity-v1`) hashes the comment-stripped definition content, template placeholders, and the resolved cryptographic digest of the upstream bootstrap image (`From:`).
-- **Equivalence** (`definition-equiv-v1`) hashes the comment-stripped definition content, and template placeholders, but omits the resolved upstream image digest.
+- **Identity** (`definition-identity-v1`) hashes the comment-stripped definition content, template placeholders, the checksum of every `#INPUT:` file, and the resolved cryptographic digest of each upstream bootstrap image (`From:`). A definition with several `Bootstrap:` stages has one for each.
+- **Equivalence** (`definition-equiv-v1`) hashes the comment-stripped definition content and template placeholders, but omits the file checksums and image digests.
 
 *Example:* Rebuilding an OS overlay from `docker://ubuntu:24.04` after Canonical pushes an updated Ubuntu base image results in a different **Identity** (because the upstream container image digest changed), but retains the same **Equivalence** (because the definition file itself is identical). Definitions cannot have overlay dependencies.
 

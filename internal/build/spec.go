@@ -7,6 +7,7 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/build/recipe"
+	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/image/producer"
 	"github.com/condatainer/condatainer/internal/scheduler"
 )
@@ -95,9 +96,9 @@ type ScriptSource struct {
 // DefinitionSource is an Apptainer definition.
 type DefinitionSource struct {
 	File SourceFile
-	// From is the upstream image the definition bootstraps from, resolved before
-	// the build runs. Nil when there is no upstream.
-	From *meta.From
+	// From holds the upstream image of each stage that has one, in stage order,
+	// resolved before the build runs.
+	From []meta.From
 }
 
 // CondaSource is a micromamba environment. Exactly one of the three inputs is set.
@@ -194,23 +195,38 @@ type Target struct {
 // whichever workspace mode is in use — it is what $CNT_BUILD_TMPDIR points at.
 const ScratchPath = "/cnt_tmp"
 
-// buildEnv is the environment a script recipe runs with: the image from Spec,
-// the machine from Options. The resource variables are appended under their short
-// names and as CNT_ copies. NCPU is the CPUs of the whole build, since a build is one process.
-func buildEnv(spec Spec, opts Options) []string {
-	effRS := EffectiveResourceSpec(opts.ScriptSpecs)
+// activateScriptVar names the file a recipe appends its activate script to.
+const activateScriptVar = "CNT_BUILD_ACTIVATE_SCRIPT"
+
+// stagedActivateScript is that file in an app build. The build moves it into the payload after the recipe,
+// since a prefix that already holds a file is refused by micromamba and git clone.
+const stagedActivateScript = ScratchPath + "/.cnt-activate.sh"
+
+// osActivateScript is that file in a definition build. Stacked images merge the folder, and a file hides another of its name.
+func osActivateScript(name string) string {
+	return "/.singularity.d/env/91-cnt-" + image.EncodeArtifactName(name) + ".sh"
+}
+
+// buildResources is what a build's resource variables describe. A build is one process, so NCPU is the CPUs of the whole build.
+func buildResources(specs *scheduler.ScriptSpecs) *scheduler.ResourceSpec {
+	effRS := EffectiveResourceSpec(specs)
 	cpus := effRS.CpusPerTask
 	if effRS.TasksPerNode > 1 {
 		cpus *= effRS.TasksPerNode
 	}
-	buildRS := &scheduler.ResourceSpec{
+	return &scheduler.ResourceSpec{
 		Nodes:        1,
 		TasksPerNode: 1,
 		CpusPerTask:  cpus,
 		MemPerCpuMB:  effRS.MemPerCpuMB,
 		MemPerNodeMB: effRS.MemPerNodeMB,
 	}
+}
 
+// buildEnv is the environment a script recipe runs with: the image from Spec,
+// the machine from Options. The resource variables are appended under their short
+// names and as CNT_ copies. Only an app gets an activate script.
+func buildEnv(spec Spec, opts Options) []string {
 	typ := spec.Image.Type
 	if typ == "" {
 		typ = artifact.TypeApp
@@ -222,7 +238,11 @@ func buildEnv(spec Spec, opts Options) []string {
 
 	// CNT_BUILD_NAME is the complete name and there is no CNT_BUILD_VERSION: not every image
 	// has one version axis. A recipe that varies by version uses a #PH: instead.
-	return append(scheduler.ResourceEnvVars(buildRS),
+	env := scheduler.ResourceEnvVars(buildResources(opts.ScriptSpecs))
+	if typ == artifact.TypeApp {
+		env = append(env, activateScriptVar+"="+stagedActivateScript)
+	}
+	return append(env,
 		"CNT_BUILD_NAME="+spec.Image.Name,
 		"CNT_BUILD_TYPE="+string(typ),
 		"CNT_BUILD_PREFIX="+prefix,
@@ -287,14 +307,23 @@ func (s Spec) buildBlock() meta.Build {
 	return block
 }
 
-// UpstreamDigest returns what the definition's bootstrap reference resolved to.
-// Empty means no upstream at all, which the record distinguishes from an
-// unresolved one by omitting the line rather than writing meta.Unrecorded.
-func (s SourceSpec) UpstreamDigest() string {
-	if s.Definition == nil || s.Definition.From == nil {
-		return ""
+// Upstreams returns the definition's upstream images, in stage order.
+func (s SourceSpec) Upstreams() []meta.From {
+	if s.Definition == nil {
+		return nil
 	}
-	return s.Definition.From.Digest
+	return s.Definition.From
+}
+
+// UpstreamDigests returns what each stage's bootstrap reference resolved to.
+// A stage with no upstream has no entry, which the record distinguishes from an
+// unresolved one, written as meta.Unrecorded.
+func (s SourceSpec) UpstreamDigests() []string {
+	var out []string
+	for _, from := range s.Upstreams() {
+		out = append(out, from.Digest)
+	}
+	return out
 }
 
 // Runtime renders the mount-time contract: what the image is called, where its

@@ -51,6 +51,9 @@ func pushArtifactLayers(ctx context.Context, blobs blobPusher, path, mediaType s
 	if layerSize <= 0 || size <= layerSize {
 		desc, _, err := pushRange(ctx, blobs, f, 0, size, name, mediaType, true)
 		if err != nil {
+			if errors.Is(err, context.Canceled) {
+				logging.FromContext(ctx).Warn(verbUpload+" cancelled", "blob", name)
+			}
 			return nil, fmt.Errorf("failed to push %s: %w", name, err)
 		}
 		return []ocispec.Descriptor{desc}, nil

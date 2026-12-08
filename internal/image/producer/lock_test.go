@@ -5,11 +5,14 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/condatainer/condatainer/internal/scheduler"
 )
 
-// asJob makes the process look like the given scheduler job for one test.
+// asJob makes the process look like the given scheduler job for one test, with no scheduler to ask about others.
 func asJob(t *testing.T, id string) {
 	t.Helper()
+	t.Setenv("PATH", t.TempDir())
 	previous := currentJobID
 	currentJobID = func() string { return id }
 	t.Cleanup(func() { currentJobID = previous })
@@ -136,6 +139,36 @@ func TestLockIsAliveOnlyWhileHeld(t *testing.T) {
 		t.Fatalf("a lock nobody holds was not cleared: %v", err)
 	}
 	next.Release() //nolint:errcheck
+}
+
+// With no active scheduler, a job is asked of the one on this host, and only if the lock is of its kind.
+func TestJobLockIsCheckedWithNoActiveScheduler(t *testing.T) {
+	previous := scheduler.ActiveScheduler()
+	t.Cleanup(func() { scheduler.SetActiveScheduler(previous) })
+	scheduler.SetActiveScheduler(nil)
+	bin := t.TempDir()
+	t.Setenv("PATH", bin)
+	path := filepath.Join(t.TempDir(), "demo.sqf.lock")
+	job := Info{Runner: "SLURM", JobID: "7"}
+
+	if stale, _, err := IsStale(path, job); stale || err == nil {
+		t.Errorf("with no scheduler here: stale=%v err=%v, want unverified", stale, err)
+	}
+	for name, script := range map[string]string{
+		"sbatch": "#!/bin/sh\nexit 1\n",
+		"squeue": "#!/bin/sh\necho 'Invalid job id specified'\nexit 1\n",
+	} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if stale, _, err := IsStale(path, job); !stale || err != nil {
+		t.Errorf("a job that is gone: stale=%v err=%v, want stale", stale, err)
+	}
+	other := Info{Runner: "PBS", JobID: "7"}
+	if stale, _, err := IsStale(path, other); stale || err == nil {
+		t.Errorf("a job of another scheduler: stale=%v err=%v, want unverified", stale, err)
+	}
 }
 
 // A handoff lets go of the hold but leaves the file for the job that takes it over.

@@ -103,9 +103,9 @@ func TestDefinitionSchemesHaveCanonicalPreimages(t *testing.T) {
 		BuildType:     "def",
 		Platform:      meta.NativePlatform(),
 		Source:        meta.Source{Files: []string{meta.RecipeFileName}},
-		Build: meta.Build{From: &meta.From{
+		Build: meta.Build{From: []meta.From{{
 			Bootstrap: "docker", Ref: "ubuntu:24.04", Digest: upstream,
-		}},
+		}}},
 	}
 	got, err := Generate(m, Sources{meta.RecipeFileName: recipe})
 	if err != nil {

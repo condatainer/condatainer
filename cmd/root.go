@@ -208,8 +208,20 @@ func sourceHandleCompletion(cmd *cobra.Command, args []string, toComplete string
 	return out, cobra.ShellCompDirectiveNoFileComp
 }
 
+// interruptContext is cancelled by an interrupt or a termination signal, with context.Canceled as its cause.
+//   - signal.NotifyContext records an error of its own, which net/http returns and no errors.Is(err, context.Canceled) matches.
+func interruptContext(parent context.Context) (context.Context, context.CancelFunc) {
+	notified, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
+	ctx, cancel := context.WithCancel(parent)
+	context.AfterFunc(notified, cancel)
+	return ctx, func() {
+		cancel()
+		stop()
+	}
+}
+
 func Execute() {
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, cancel := interruptContext(context.Background())
 	defer cancel()
 
 	// End an in-place progress line on interrupt, so what follows starts on a

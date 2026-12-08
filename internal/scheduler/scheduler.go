@@ -581,6 +581,20 @@ func DetectSchedulerWithBinary(preferredBin string) (Scheduler, error) {
 	return nil, ErrSchedulerNotFound
 }
 
+// JobScheduler returns the scheduler to ask about a job of kind, or nil.
+//   - The active one, or else the one on this host if it is of that kind.
+//   - With submission off none is active, and asking about a job submits nothing.
+func JobScheduler(kind string) Scheduler {
+	if s := ActiveScheduler(); s != nil {
+		return s
+	}
+	s, err := DetectSchedulerWithBinary(keyBin.Get())
+	if err != nil || !strings.EqualFold(string(s.GetType()), kind) {
+		return nil
+	}
+	return s
+}
+
 // Init auto-detects and initializes the active scheduler.
 //   - If preferredBin is provided, it will be used instead of auto-detection.
 //   - Type is derived from the concrete struct — no version subprocess is run.

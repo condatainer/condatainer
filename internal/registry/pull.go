@@ -231,6 +231,9 @@ func download(ctx context.Context, repository *remote.Repository, manifest ocisp
 	}
 
 	progress := newDownloadProgress(ctx, total)
+	// An interrupt during the transfer is told here, which knows how far it got.
+	interrupt := logging.InterruptFrom(ctx)
+	defer interrupt.Hold()()
 	blobs := repository.Blobs()
 	group, groupCtx := errgroup.WithContext(ctx)
 	group.SetLimit(pullConcurrency)
@@ -245,8 +248,8 @@ func download(ctx context.Context, repository *remote.Repository, manifest ocisp
 		})
 	}
 	if err := group.Wait(); err != nil {
-		if errors.Is(err, context.Canceled) {
-			progress.interrupted()
+		if errors.Is(err, context.Canceled) && progress.interrupted() {
+			interrupt.Tell()
 		}
 		return err
 	}

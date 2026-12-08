@@ -344,7 +344,7 @@ func Read(path string) (Info, error) {
 //   - Anything else, a local holder or a submission still waiting for its job ID, is alive exactly while its fcntl lock is held.
 func IsStale(path string, info Info) (stale bool, status scheduler.JobStatus, err error) {
 	if info.Runner != "" && info.Runner != "local" && info.JobID != "" {
-		sched := scheduler.ActiveScheduler()
+		sched := scheduler.JobScheduler(info.Runner)
 		if sched == nil {
 			return false, scheduler.JobStatusUnknown, fmt.Errorf("scheduler unavailable, cannot verify job %s", info.JobID)
 		}

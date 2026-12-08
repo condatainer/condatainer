@@ -33,8 +33,8 @@ import (
 // ErrBuildDirExists reports a build workspace directory that is already there.
 var ErrBuildDirExists = errors.New("build directory already exists")
 
-// ErrBuildCancelled reports a build the user interrupted.
-var ErrBuildCancelled = errors.New("build cancelled by user")
+// ErrBuildCancelled reports a build the user interrupted. It is a context.Canceled, which a command exits on without printing.
+var ErrBuildCancelled = fmt.Errorf("build cancelled by user: %w", context.Canceled)
 
 // BuildType is how a target is built — the shape of its source, nothing more.
 // What the payload *is* (os, app, data, env) is its artifact.Type.
@@ -62,7 +62,7 @@ type BuildObject struct {
 	packages []string
 	// submitJob is whether the build may go to the scheduler. A job re-runs
 	// `create`, so a build has it only when the command can be reproduced: a
-	// catalog name, or the file and target of an external script (SetJobArgs).
+	// catalog name, or the file and target of an external build (SetJobArgs).
 	submitJob bool
 	// jobArgs are the create arguments that reproduce this build when it is not
 	// named by the catalog.
@@ -97,6 +97,9 @@ type BuildObject struct {
 	// enter the manifest.
 	inputPrompts []string
 	inputAnswers []string
+
+	// inputFiles is the file name each fetched #INPUT: was saved under, by input name.
+	inputFiles map[string]string
 
 	// tests are the recipe's #TEST: commands, placeholders filled, run in order after the script.
 	tests []string
@@ -228,11 +231,12 @@ func (b *BuildObject) Update() bool              { return b.update }
 // name. See the storeOverflow field.
 func (b *BuildObject) SetStoreOverflow(v bool) { b.storeOverflow = v }
 
-// SetJobArgs makes an external shell script submittable: args are the create
-// arguments that rebuild it, such as --name n --file f, and replace the name a
-// catalog build is re-run by. A definition or any other kind of build stays local.
+// SetJobArgs makes an external script or definition file submittable: args are the
+// create arguments that rebuild it, such as --name n --file f, and replace the name
+// a catalog build is re-run by. A scheme:// source, an import and a Conda build stay local.
 func (b *BuildObject) SetJobArgs(args []string) {
-	if b.buildType != BuildTypeScript || len(args) == 0 {
+	defFile := b.buildType == BuildTypeDef && b.foreignRoot == nil && !strings.Contains(b.buildSource, "://")
+	if (b.buildType != BuildTypeScript && !defFile) || len(args) == 0 {
 		return
 	}
 	b.jobArgs, b.submitJob = args, scheduler.Enabled()
@@ -278,8 +282,20 @@ func (b *BuildObject) String() string {
 	)
 }
 
-// Build dispatches to the appropriate build implementation based on buildType.
+// Build runs the build, reporting a cancellation once.
+//   - A build whose ctx is cancelled returns ErrBuildCancelled, whichever step it failed in.
 func (b *BuildObject) Build(ctx context.Context, buildDeps bool) error {
+	ctx, stop := watchCancel(ctx, b.spec.Image.Name)
+	err := b.dispatch(ctx, buildDeps)
+	if err != nil && ctx.Err() != nil && !errors.Is(err, ErrBuildCancelled) {
+		err = fmt.Errorf("%w: %w", ErrBuildCancelled, err)
+	}
+	stop(err)
+	return err
+}
+
+// dispatch runs the build implementation for buildType.
+func (b *BuildObject) dispatch(ctx context.Context, buildDeps bool) error {
 	switch b.buildType {
 	case BuildTypeConda:
 		return b.buildConda(ctx)
@@ -395,7 +411,7 @@ func (b *BuildObject) updateBuildLock(info BuildLockInfo) error {
 }
 
 // abandonedLock returns the owner of a build lock that is gone, or nil. It changes nothing.
-//   - A live owner is an error.
+//   - A live owner is an error. So is one that cannot be checked, and the error says why.
 //   - This job's own lock is not abandoned: createBuildLock adopts it.
 //   - A lock that cannot be read and that nothing holds has a zero owner.
 func (b *BuildObject) abandonedLock() (*BuildLockInfo, error) {
@@ -415,9 +431,12 @@ func (b *BuildObject) abandonedLock() (*BuildLockInfo, error) {
 		return nil, nil
 	}
 
-	stale, jobStatus, _ := isBuildLockStale(b.tgt.Lock, info)
+	stale, jobStatus, checkErr := isBuildLockStale(b.tgt.Lock, info)
 	if stale {
 		return &info, nil
+	}
+	if checkErr != nil {
+		return nil, fmt.Errorf("build lock found for %s: %w.\nLock file: %s", name, checkErr, b.tgt.Lock)
 	}
 
 	statusHint := ""
@@ -714,7 +733,7 @@ func (b *BuildObject) Cleanup(failed bool) error {
 	return nil
 }
 
-// parseScriptMetadata extracts dependencies, scheduler specs, and interactive prompts from shell scripts.
+// parseScriptMetadata reads a script's or definition's dependencies, resources and questions, and asks the questions.
 func (b *BuildObject) parseScriptMetadata(ctx context.Context) error {
 	if b.buildSource == "" {
 		return nil
@@ -726,6 +745,14 @@ func (b *BuildObject) parseScriptMetadata(ctx context.Context) error {
 		return err
 	}
 	return b.resolveResourceSpec()
+}
+
+// parseDefinitionMetadata is parseScriptMetadata for a definition. A scheme:// source has no file to read.
+func (b *BuildObject) parseDefinitionMetadata(ctx context.Context) error {
+	if strings.Contains(b.buildSource, "://") {
+		return nil
+	}
+	return b.parseScriptMetadata(ctx)
 }
 
 // descOf is the value of the first #DESC: of text's header block, or "".
@@ -1128,9 +1155,13 @@ func FromExternalSource(ctx context.Context, targetPrefix, source string, isAppt
 		return nil, err
 	}
 
-	// Parse script metadata if it's a shell script
+	// A script and a definition read their headers alike.
 	if isShell {
 		if err := base.parseScriptMetadata(ctx); err != nil {
+			return nil, err
+		}
+	} else if isDef {
+		if err := base.parseDefinitionMetadata(ctx); err != nil {
 			return nil, err
 		}
 	}
@@ -1170,6 +1201,10 @@ func createConcreteType(ctx context.Context, base *BuildObject, tmpDir string) (
 	}
 
 	if isContainer {
+		// Before asDefinitionBuild, which records whether the build asks questions.
+		if err := base.parseDefinitionMetadata(ctx); err != nil {
+			return nil, err
+		}
 		base.asDefinitionBuild()
 		return base, nil
 	}

@@ -130,6 +130,9 @@ func runOverlayCreate(cmd *cobra.Command, args []string) {
 	if len(pkgs) > 0 {
 		// The install runs inside the default root, which exec finds but cannot build.
 		if _, err := ensureRootBaseImage(cmd.Context(), nil); err != nil {
+			if errors.Is(err, context.Canceled) {
+				exit(ExitCodeError) // the build has told it
+			}
 			ExitWithError("%v", err)
 		}
 		describeOverlayInit(path, envFile, packages)

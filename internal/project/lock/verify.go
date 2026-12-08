@@ -366,19 +366,19 @@ func readEntry(lockDir, relative string) (*Entry, []Problem) {
 	entry := &Entry{Path: relative, Manifest: record.Manifest,
 		Identity: record.Derived.Identity.Ref, Equiv: record.Derived.Equiv.Ref,
 		Model: record.Derived.IdentityModel}
-	entry.Archs, entry.NoRebuild = readRecipe(record.Sources)
+	entry.Archs, entry.NoRebuild = readRecipe(record.Manifest.BuildType, record.Sources)
 	return entry, nil
 }
 
 // readRecipe reads the vendored recipe, if the entry has one, as a rebuild would.
 //   - archs are the architectures it builds for.
 //   - noRebuild is why it does not read: the release it needs, else its first problem.
-func readRecipe(sources map[string][]byte) (archs []recipe.Arch, noRebuild string) {
+func readRecipe(buildType meta.BuildType, sources map[string][]byte) (archs []recipe.Arch, noRebuild string) {
 	text, ok := sources[meta.RecipeFileName]
 	if !ok {
 		return nil, ""
 	}
-	rec, err := recipe.Parse(meta.RecipeFileName, bytes.NewReader(text))
+	rec, err := recipe.Parse(meta.RecipeParseName(buildType), bytes.NewReader(text))
 	if err == nil {
 		return rec.Arch, ""
 	}

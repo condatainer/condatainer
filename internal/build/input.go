@@ -12,7 +12,9 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"time"
@@ -25,9 +27,10 @@ import (
 	"github.com/condatainer/condatainer/internal/utils/units"
 )
 
-// InputPath is where fetched #INPUT: inputs appear inside the container. It is
-// bound read-only: an input is recorded by its digest, so a recipe that
-// edited one in place would leave the record describing bytes that are gone.
+// InputPath is where fetched #INPUT: inputs appear inside the container, each at
+// InputPath/<name>/<file>.
+//   - A script build binds them read-only: an input is recorded by its digest, so a recipe that edited one in place would leave the record describing bytes that are gone.
+//   - A definition build copies them in, and removes the copies before packing.
 const InputPath = "/cnt_input"
 
 // inputEnvPrefix is how a recipe names a fetched input: $CNT_BUILD_INPUT_<name>.
@@ -51,10 +54,10 @@ var errInputStalled = errors.New("no data received")
 //   - A second copy is a second answer waiting to disagree.
 func (b *BuildObject) declaredInputs() ([]recipe.Input, error) {
 	file, ok := b.spec.Source.RecipeFile()
-	if !ok || b.spec.Source.Script == nil {
+	if !ok {
 		return nil, nil
 	}
-	rec, err := recipe.Parse(meta.RecipeFileName, bytes.NewReader(file.Data))
+	rec, err := recipe.Parse(meta.RecipeParseName(b.spec.Source.BuildType()), bytes.NewReader(file.Data))
 	if bad, ok := notation.Embedded(err, "embedded recipe"); ok {
 		return nil, fmt.Errorf("cannot read the recipe's inputs:\n%s", bad.Lines())
 	}
@@ -86,11 +89,11 @@ func (b *BuildObject) fetchDeclaredInputs(ctx context.Context) error {
 	if err := ensureWorkspaceRoot(b); err != nil {
 		return err
 	}
-	fetched, err := fetchInputs(ctx, inputs, b.inputDir())
+	fetched, files, err := fetchInputs(ctx, inputs, b.inputDir())
 	if err != nil {
 		return err
 	}
-	b.spec.Source.Inputs = fetched
+	b.spec.Source.Inputs, b.inputFiles = fetched, files
 	return nil
 }
 
@@ -176,30 +179,50 @@ func linkMentionsVersion(link, version string) bool {
 	return strings.Contains(norm.Replace(strings.ToLower(link)), norm.Replace(strings.ToLower(version)))
 }
 
-// inputDir is where fetched inputs are staged on the host, before being bound
-// read-only into the container at InputPath.
+// inputDir is where fetched inputs are staged on the host, before they reach the container at InputPath.
 func (b *BuildObject) inputDir() string { return filepath.Join(b.ws.Root, "inputs") }
 
-// fetchInputs downloads every declared input into dir and returns what arrived, in declaration order.
+// usableFileName is a file name an input may keep: no separator, space or quote, and not hidden or read as a flag.
+var usableFileName = regexp.MustCompile(`^[A-Za-z0-9_+~][A-Za-z0-9._+~-]{0,199}$`)
+
+// inputFileName is the name src's file is given: the last segment of the link's path, percent-decoded, or the base name of a local file.
+//   - A query is not part of it.
+//   - A name that is not usable is replaced by the input's own name.
+func inputFileName(src recipe.Input) string {
+	var file string
+	if filepath.IsAbs(src.URL) {
+		file = filepath.Base(src.URL)
+	} else if link, err := url.Parse(src.URL); err == nil {
+		escaped := link.EscapedPath()
+		// An escape that does not decode gives "", which is unusable.
+		file, _ = url.PathUnescape(escaped[strings.LastIndex(escaped, "/")+1:])
+	}
+	if !usableFileName.MatchString(file) {
+		return src.Name
+	}
+	return file
+}
+
+// fetchInputs downloads every declared input to dir/<name>/<file>.
+//   - It returns what arrived, in declaration order, and each input's file name.
 //   - Inputs are fetched one at a time.
 //   - There are rarely more than three, and concurrent transfers would put several progress readers on one terminal line.
-func fetchInputs(ctx context.Context, inputs []recipe.Input, dir string) ([]meta.InputFile, error) {
-	if len(inputs) == 0 {
-		return nil, nil
-	}
-	if err := utils.MkdirAllShared(dir); err != nil {
-		return nil, fmt.Errorf("cannot create input directory: %w", err)
-	}
-
+func fetchInputs(ctx context.Context, inputs []recipe.Input, dir string) ([]meta.InputFile, map[string]string, error) {
 	out := make([]meta.InputFile, 0, len(inputs))
+	files := make(map[string]string, len(inputs))
 	for _, src := range inputs {
-		sum, err := fetchInput(ctx, src, filepath.Join(dir, src.Name))
+		folder := filepath.Join(dir, src.Name)
+		if err := utils.MkdirAllShared(folder); err != nil {
+			return nil, nil, fmt.Errorf("cannot create input directory: %w", err)
+		}
+		files[src.Name] = inputFileName(src)
+		sum, err := fetchInput(ctx, src, filepath.Join(folder, files[src.Name]))
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		out = append(out, meta.InputFile{Name: src.Name, SHA256: sum})
 	}
-	return out, nil
+	return out, files, nil
 }
 
 // fetchInput downloads one input to destPath, or copies it when an answer named a local file, and returns the SHA-256 of what arrived.
@@ -416,10 +439,10 @@ func (p *inputProgress) report(final bool) {
 // inputEnvFor renders the $CNT_BUILD_INPUT_<name> settings a recipe body reads, from
 // what actually arrived rather than what was declared — a name reaches the
 // recipe only once there is a file behind it.
-func inputEnvFor(fetched []meta.InputFile) []string {
+func inputEnvFor(fetched []meta.InputFile, files map[string]string) []string {
 	out := make([]string, 0, len(fetched))
 	for _, f := range fetched {
-		out = append(out, inputEnvPrefix+f.Name+"="+InputPath+"/"+f.Name)
+		out = append(out, inputEnvPrefix+f.Name+"="+path.Join(InputPath, f.Name, files[f.Name]))
 	}
 	return out
 }

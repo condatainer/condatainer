@@ -1,6 +1,11 @@
 package cmd
 
-import "testing"
+import (
+	"context"
+	"syscall"
+	"testing"
+	"time"
+)
 
 // A group and each command below it share the group's start-up: lightweight commands read no host setup, and host-only ones need no distro.
 func TestCommandsSkipTheStartUpTheirGroupSkips(t *testing.T) {
@@ -30,5 +35,22 @@ func TestCommandsSkipTheStartUpTheirGroupSkips(t *testing.T) {
 		if got := isHostOnlyCommand(cmd); got != tc.hostOnly {
 			t.Errorf("isHostOnlyCommand(%v) = %v, want %v", tc.args, got, tc.hostOnly)
 		}
+	}
+}
+
+// A signal cancels with context.Canceled as the cause, which is what a stopped request then returns.
+func TestAnInterruptIsAPlainCancel(t *testing.T) {
+	ctx, cancel := interruptContext(context.Background())
+	defer cancel()
+	if err := syscall.Kill(syscall.Getpid(), syscall.SIGINT); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-ctx.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the signal did not cancel the context")
+	}
+	if cause := context.Cause(ctx); cause != context.Canceled {
+		t.Errorf("cause = %v, want context.Canceled", cause)
 	}
 }

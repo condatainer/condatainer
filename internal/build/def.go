@@ -38,16 +38,6 @@ func (b *BuildObject) buildDef(ctx context.Context) error {
 		return err
 	}
 
-	if b.skipIfInstalled(ctx) {
-		b.Cleanup(false) //nolint:errcheck
-		return nil
-	}
-
-	log.Info("Building image", "image", filepath.Base(targetPath), "source", b.buildSource)
-
-	done := watchContext(ctx, "def build")
-	defer close(done)
-
 	// Ensure the tmp directory exists before apptainer tries to write the sandbox there.
 	if err := ensureWorkspaceRoot(b); err != nil {
 		b.Cleanup(true) //nolint:errcheck
@@ -73,6 +63,26 @@ func (b *BuildObject) buildDef(ctx context.Context) error {
 		return fmt.Errorf("failed to read definition %s: %w", defSource, err)
 	}
 
+	// A synthesized definition is the only record of what a scheme:// build was.
+	b.captureSynthesizedRecipe(defSource, defData)
+
+	// Before the build: the digest goes into the identity record and into the
+	// definition Apptainer is handed, so asking after the pull would be too late.
+	b.resolveUpstream(ctx, defData)
+
+	if err := b.fetchDeclaredInputs(ctx); err != nil {
+		b.Cleanup(true) //nolint:errcheck
+		return err
+	}
+
+	// The identity holds the recipe, the upstream digests and the input digests, so all are read first.
+	if b.skipIfInstalled(ctx) {
+		b.Cleanup(false) //nolint:errcheck
+		return nil
+	}
+
+	log.Info("Building image", "image", filepath.Base(targetPath), "source", b.buildSource)
+
 	// Resolved directly, not via captureCommonBuildTools: a def build must run
 	// apptainer build regardless, so this is a hard prerequisite rather than a
 	// best-effort diagnostic.
@@ -82,14 +92,7 @@ func (b *BuildObject) buildDef(ctx context.Context) error {
 		return err
 	}
 	b.apptainerBin = bin
-
-	// A synthesized definition is the only record of what a scheme:// build was.
-	b.captureSynthesizedRecipe(defSource, defData)
 	b.captureCommonBuildTools(ctx)
-
-	// Before the build: the digest goes into the identity record and into the
-	// definition Apptainer is handed, so asking after the pull would be too late.
-	b.resolveUpstream(ctx, defData)
 
 	// A def build stages its metadata *into* the definition, so the records are
 	// written before Apptainer runs — possible only because the upstream digest
@@ -106,10 +109,25 @@ func (b *BuildObject) buildDef(ctx context.Context) error {
 	}
 
 	// Pin the bootstrap. The metadata is copied into the sandbox after the build.
-	buildDefSource, err := writePinnedDef(defSource, b.ws.Root, b.spec.Source.UpstreamDigest())
+	buildDefSource, err := writePinnedDef(defSource, b.ws.Root, b.spec.Source.Upstreams())
 	if err != nil {
 		b.Cleanup(true) //nolint:errcheck
 		return fmt.Errorf("failed to prepare pinned def: %w", err)
+	}
+
+	// A %post gets a copy of the definition with lines added. record stays the definition without them.
+	record, err := os.ReadFile(buildDefSource)
+	if err != nil {
+		b.Cleanup(true) //nolint:errcheck
+		return fmt.Errorf("failed to read definition %s: %w", buildDefSource, err)
+	}
+	added, err := b.writeBuildDef(record)
+	if err != nil {
+		b.Cleanup(true) //nolint:errcheck
+		return err
+	}
+	if added != "" {
+		buildDefSource = added
 	}
 
 	log.Info("Running apptainer build", "source", b.buildSource)
@@ -128,10 +146,16 @@ func (b *BuildObject) buildDef(ctx context.Context) error {
 	if err := apptainer.Build(ctx, b.ws.Sandbox, buildDefSource, buildOpts); err != nil {
 		b.Cleanup(true)
 		if apptainer.IsBuildCancelled(err) {
-			log.Warn("Build cancelled, image unchanged", "image", filepath.Base(targetPath))
 			return ErrBuildCancelled
 		}
 		return fmt.Errorf("failed to build sandbox from %s: %w", b.buildSource, err)
+	}
+
+	if added != "" {
+		if err := removeAdded(b.ws.Sandbox, record); err != nil {
+			b.Cleanup(true) //nolint:errcheck
+			return err
+		}
 	}
 
 	// Every .def build gets this check, not only the configured default root:
@@ -154,7 +178,6 @@ func (b *BuildObject) buildDef(ctx context.Context) error {
 		os.Remove(preparedPath) //nolint:errcheck
 		b.Cleanup(true)
 		if errors.Is(err, context.Canceled) || apptainer.IsBuildCancelled(err) {
-			log.Warn("Build cancelled, image unchanged", "image", filepath.Base(targetPath))
 			return ErrBuildCancelled
 		}
 		return err
@@ -203,7 +226,7 @@ func synthesizeDefFromURI(uri, tmpDir string) (string, error) {
 // writePinnedDef returns a definition that builds from cleanDefPath with its Bootstrap pinned to pinDigest, so an upstream retagged mid-build cannot leave the identity record describing bytes the image does not contain.
 //   - Only this transient copy is rewritten; /.cnt/recipe keeps the definition as written.
 //   - An unchanged definition is built in place.
-func writePinnedDef(cleanDefPath, tmpDir, pinDigest string) (string, error) {
+func writePinnedDef(cleanDefPath, tmpDir string, from []meta.From) (string, error) {
 	absClean, err := filepath.Abs(cleanDefPath)
 	if err != nil {
 		return "", err
@@ -212,7 +235,7 @@ func writePinnedDef(cleanDefPath, tmpDir, pinDigest string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("failed to read def file: %w", err)
 	}
-	pinned, changed := pinDefinition(data, pinDigest)
+	pinned, changed := pinDefinition(data, from)
 	if !changed {
 		return absClean, nil
 	}

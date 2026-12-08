@@ -278,7 +278,7 @@ func recipeSpecs(root string, entry *lock.Entry) (*scheduler.ScriptSpecs, error)
 	if !ok {
 		return nil, nil
 	}
-	rec, err := recipe.Parse(meta.RecipeFileName, bytes.NewReader(text))
+	rec, err := recipe.Parse(meta.RecipeParseName(entry.Manifest.BuildType), bytes.NewReader(text))
 	if bad, ok := notation.Embedded(err, "vendored recipe"); ok {
 		return nil, fmt.Errorf("cannot parse the vendored recipe for %s:\n%s", entry.Manifest.Name, bad.Lines())
 	}

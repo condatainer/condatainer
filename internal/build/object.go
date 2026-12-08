@@ -282,8 +282,20 @@ func (b *BuildObject) String() string {
 	)
 }
 
-// Build dispatches to the appropriate build implementation based on buildType.
+// Build runs the build, reporting a cancellation once.
+//   - A build whose ctx is cancelled returns ErrBuildCancelled, whichever step it failed in.
 func (b *BuildObject) Build(ctx context.Context, buildDeps bool) error {
+	ctx, stop := watchCancel(ctx, b.spec.Image.Name)
+	err := b.dispatch(ctx, buildDeps)
+	if err != nil && ctx.Err() != nil && !errors.Is(err, ErrBuildCancelled) {
+		err = fmt.Errorf("%w: %w", ErrBuildCancelled, err)
+	}
+	stop(err)
+	return err
+}
+
+// dispatch runs the build implementation for buildType.
+func (b *BuildObject) dispatch(ctx context.Context, buildDeps bool) error {
 	switch b.buildType {
 	case BuildTypeConda:
 		return b.buildConda(ctx)

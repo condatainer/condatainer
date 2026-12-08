@@ -38,9 +38,6 @@ func (b *BuildObject) buildDef(ctx context.Context) error {
 		return err
 	}
 
-	done := watchContext(ctx, "def build")
-	defer close(done)
-
 	// Ensure the tmp directory exists before apptainer tries to write the sandbox there.
 	if err := ensureWorkspaceRoot(b); err != nil {
 		b.Cleanup(true) //nolint:errcheck
@@ -149,7 +146,6 @@ func (b *BuildObject) buildDef(ctx context.Context) error {
 	if err := apptainer.Build(ctx, b.ws.Sandbox, buildDefSource, buildOpts); err != nil {
 		b.Cleanup(true)
 		if apptainer.IsBuildCancelled(err) {
-			log.Warn("Build cancelled, image unchanged", "image", filepath.Base(targetPath))
 			return ErrBuildCancelled
 		}
 		return fmt.Errorf("failed to build sandbox from %s: %w", b.buildSource, err)
@@ -182,7 +178,6 @@ func (b *BuildObject) buildDef(ctx context.Context) error {
 		os.Remove(preparedPath) //nolint:errcheck
 		b.Cleanup(true)
 		if errors.Is(err, context.Canceled) || apptainer.IsBuildCancelled(err) {
-			log.Warn("Build cancelled, image unchanged", "image", filepath.Base(targetPath))
 			return ErrBuildCancelled
 		}
 		return err

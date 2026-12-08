@@ -374,7 +374,7 @@ fi
 	return opts, execpkg.IO{}, nil
 }
 
-// runBuildScript sets up a context watcher and runs the build script.
+// runBuildScript runs the build script.
 func (b *BuildObject) runBuildScript(ctx context.Context) error {
 	opts, ioStreams, err := b.buildExecOpts()
 	if err != nil {
@@ -383,9 +383,6 @@ func (b *BuildObject) runBuildScript(ctx context.Context) error {
 
 	logging.FromContext(ctx).Debug("running build script",
 		"name", b.spec.Image.Name, "overlays", opts.Overlays, "bindPaths", opts.BindPaths, "passThruStdin", opts.PassThruStdin)
-
-	done := watchContext(ctx, "build script")
-	defer close(done)
 
 	if ioStreams.IsZero() {
 		ioStreams = execpkg.IOFromContext(ctx)

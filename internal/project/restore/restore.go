@@ -89,6 +89,9 @@ type Failure struct {
 	Diffs []string
 	// Rejected is where a rejected result was kept, when it was kept.
 	Rejected string
+
+	// cancelled marks a build the user interrupted, which the build has reported.
+	cancelled bool
 }
 
 // Blocked is one artifact that was never attempted because something beneath it
@@ -246,6 +249,9 @@ func Run(ctx context.Context, root string, l *lock.Lock, opts Options) (*Report,
 			continue
 		}
 		result, failure := execute(ctx, root, verified, step, plan.Match, available, baseArtifact, scratch, opts)
+		if failure != nil && failure.cancelled {
+			return report, context.Canceled
+		}
 		if failure != nil {
 			failure.Destination = step.Destination
 			report.Failures = append(report.Failures, *failure)
@@ -260,6 +266,9 @@ func Run(ctx context.Context, root string, l *lock.Lock, opts Options) (*Report,
 		}
 	}
 	switch {
+	case ctx.Err() != nil:
+		// Interrupted in the last step: no summary of what is incomplete.
+		return report, ctx.Err()
 	case skipped > 0 || len(report.Failures) > 0 || len(report.Blocked) > 0:
 		return report, fmt.Errorf("%w: %d overlay(s) skipped, %d failed, %d blocked",
 			ErrIncomplete, skipped, len(report.Failures), len(report.Blocked))
@@ -439,7 +448,9 @@ func rebuild(ctx context.Context, root string, entry *lock.Entry, step Step, mat
 		}
 	}
 	if buildErr != nil {
-		return nil, fail("rebuild failed: %v", buildErr)
+		failure := fail("rebuild failed: %v", buildErr)
+		failure.cancelled = errors.Is(buildErr, build.ErrBuildCancelled)
+		return nil, failure
 	}
 
 	verdict, diffs, err := verify(entry, output, match)

@@ -191,9 +191,6 @@ func (b *BuildObject) buildForeign(ctx context.Context) error {
 
 	log.Info("Importing image", "kind", "note", "image", filepath.Base(targetPath), "source", fr.path)
 
-	done := watchContext(ctx, "foreign import")
-	defer close(done)
-
 	if err := ensureWorkspaceRoot(b); err != nil {
 		b.Cleanup(true) //nolint:errcheck
 		return err
@@ -267,9 +264,6 @@ func packFromSIF(ctx context.Context, b *BuildObject, sifPath, metaDir, targetPa
 	if absTarget, err := filepath.Abs(targetPath); err == nil {
 		targetPath = absTarget
 	}
-	done := watchContext(ctx, "SquashFS creation")
-	defer close(done)
-
 	mksquashfsBin, err := toolpath.Resolve("mksquashfs")
 	if err != nil {
 		return err

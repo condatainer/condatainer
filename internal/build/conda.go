@@ -314,9 +314,6 @@ func (b *BuildObject) installConda(ctx context.Context) error {
 	logging.FromContext(ctx).Debug("installing conda environment",
 		"name", b.spec.Image.Name, "overlays", opts.Overlays, "bindPaths", opts.BindPaths)
 
-	done := watchContext(ctx, "conda install")
-	defer close(done)
-
 	bin, err := exec.RunWithBin(ctx, opts, exec.IOFromContext(ctx))
 	b.apptainerBin = bin
 	if err != nil {

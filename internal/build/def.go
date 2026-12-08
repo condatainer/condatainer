@@ -38,13 +38,6 @@ func (b *BuildObject) buildDef(ctx context.Context) error {
 		return err
 	}
 
-	if b.skipIfInstalled(ctx) {
-		b.Cleanup(false) //nolint:errcheck
-		return nil
-	}
-
-	log.Info("Building image", "image", filepath.Base(targetPath), "source", b.buildSource)
-
 	done := watchContext(ctx, "def build")
 	defer close(done)
 
@@ -73,6 +66,21 @@ func (b *BuildObject) buildDef(ctx context.Context) error {
 		return fmt.Errorf("failed to read definition %s: %w", defSource, err)
 	}
 
+	// A synthesized definition is the only record of what a scheme:// build was.
+	b.captureSynthesizedRecipe(defSource, defData)
+
+	// Before the build: the digest goes into the identity record and into the
+	// definition Apptainer is handed, so asking after the pull would be too late.
+	b.resolveUpstream(ctx, defData)
+
+	// The identity holds the recipe and the upstream digest, so both are read first.
+	if b.skipIfInstalled(ctx) {
+		b.Cleanup(false) //nolint:errcheck
+		return nil
+	}
+
+	log.Info("Building image", "image", filepath.Base(targetPath), "source", b.buildSource)
+
 	// Resolved directly, not via captureCommonBuildTools: a def build must run
 	// apptainer build regardless, so this is a hard prerequisite rather than a
 	// best-effort diagnostic.
@@ -82,14 +90,7 @@ func (b *BuildObject) buildDef(ctx context.Context) error {
 		return err
 	}
 	b.apptainerBin = bin
-
-	// A synthesized definition is the only record of what a scheme:// build was.
-	b.captureSynthesizedRecipe(defSource, defData)
 	b.captureCommonBuildTools(ctx)
-
-	// Before the build: the digest goes into the identity record and into the
-	// definition Apptainer is handed, so asking after the pull would be too late.
-	b.resolveUpstream(ctx, defData)
 
 	// A def build stages its metadata *into* the definition, so the records are
 	// written before Apptainer runs — possible only because the upstream digest

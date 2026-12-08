@@ -102,6 +102,7 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
 - A definition's `Bootstrap:` and `From:` come from its header. A `From:` inside `%post` is shell text.
 - The reference is resolved to a digest before the build and enters the identity. `From:` is rewritten to name it, in the transient copy only. `/.cnt/recipe` keeps the definition byte for byte.
 - Without the pin, a retagged upstream would leave the identity describing bytes the image does not contain.
+- Under `--store` the installed check follows the resolve, since the identity it predicts holds the digest.
 - Resolution never fails a build. An unreachable registry records `unrecorded` and warns, so a login node behind a proxy can still build.
 - A bootstrap with no upstream (`scratch`, `localimage`, `debootstrap`) records nothing, which stays distinguishable from `unrecorded`.
 - A `scheme://` build synthesizes a definition, which becomes the recipe, so an image built here and a foreign one from the same URI share a recipe digest.

@@ -28,7 +28,8 @@ func (rec *Recipe) CheckBuildable() error {
 //   - axesRead is false when a #PH: or #TARGET: line did not read, and then nothing is checked against them.
 //   - They are checked when the file is read, so a recipe that breaks one is skipped by a directory source and never reaches a build.
 //   - #TARGET: and #PH: agree, and every {{name}} in a header is a #PH: axis. A single-brace {name} is refused.
-//   - A definition declares no #INPUT: and no #TEST:. Apptainer builds it from its own bootstrap, so nothing would fetch or run them.
+//   - A definition declares #INPUT: only with a %post, which is what reads the file.
+//   - A definition declares no #TEST:. Apptainer builds it from its own bootstrap, so nothing would run one.
 //   - #TYPE: agrees with the type, and #REDISTRIBUTE: is yes or no. A typo read as silence would build or publish what the author did not mean.
 func (rec *Recipe) problems(isDef, axesRead bool) []error {
 	var out []error
@@ -43,8 +44,8 @@ func (rec *Recipe) problems(isDef, axesRead bool) []error {
 	}
 
 	if isDef {
-		if len(rec.Inputs) > 0 {
-			add("#INPUT", "a definition may not declare it; only a script recipe fetches sources")
+		if len(rec.Inputs) > 0 && !slices.ContainsFunc(strings.Split(string(rec.Text), "\n"), IsPostLine) {
+			add("#INPUT", "a definition reads the file in %%post, and has none")
 		}
 		if len(rec.Tests) > 0 {
 			add("#TEST", "a definition may not declare it; only a script recipe runs tests")
@@ -65,6 +66,12 @@ func (rec *Recipe) problems(isDef, axesRead bool) []error {
 		add("#REDISTRIBUTE", "%w", utils.Accepting(fmt.Errorf("%s is not a value", rec.Redistribute), "; the values are yes and no"))
 	}
 	return out
+}
+
+// IsPostLine reports whether a definition's line starts a %post section, as Apptainer reads it.
+func IsPostLine(line string) bool {
+	words := strings.Fields(line)
+	return len(words) > 0 && strings.EqualFold(words[0], "%post")
 }
 
 // lineOf is the line of the first header of key, or 0.

@@ -66,7 +66,10 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
 ## Sources
 
 - The tool fetches an `#INPUT:` file, not the recipe, because it can only hash what it downloaded. The digests enter the identity.
-- The file is bound read-only, so a recipe cannot alter a file whose digest is recorded.
+- A script build binds the file read-only, so a recipe cannot alter a file whose digest is recorded.
+- A definition build gets a copy through `%files`, added to a transient definition, and removes it before packing.
+- A host variable does not reach `%post`, so the variables naming the files are written into it.
+- Apptainer records the definition it was given, host paths and so likely the username among them. The record is replaced with the definition without the added lines.
 - A file keeps its original name, since tools such as `apt` tell a format by it.
 - Each input has its own folder, so two files of one name do not clash.
 - The file name is not recorded and enters no key.

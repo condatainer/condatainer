@@ -49,7 +49,9 @@ Reads one build recipe file: its headers, the checks across them, its `#TARGET:`
 - Where a recipe builds is derived from its lines, so it is stated once: the architectures every name has a line for. All lines `noarch` make the result `noarch`. With no line, the `#PH:` lines written with `arch=` decide, and without those it builds anywhere.
 - A name's lines never share an architecture, so which line applies never depends on order. A name with lines only for other architectures is an error, not an unset variable.
 - `Recipe.Prompts` is the asked inputs for the machine, in declaration order. Answers split by count alone.
-- A definition declares no `#INPUT:`, because nothing would fetch it.
+- A definition declares `#INPUT:` only with a `%post`, the one section that can read the file.
+- A definition's `noarch` lines restrict nothing. The OS image is never `noarch`, so it builds wherever it would without them.
+- An embedded recipe is read without its path, so its reader names a definition with a `.def` ending.
 - The header is a comment, so changing a URL moves no key. Only the bytes it served can, through the recorded digests.
 
 ## `#ENV:`

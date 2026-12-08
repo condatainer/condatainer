@@ -731,6 +731,17 @@ func (b *BuildObject) parseScriptMetadata(ctx context.Context) error {
 	return b.resolveResourceSpec()
 }
 
+// askDefinitionInputs asks every question a definition declares. A scheme:// source has no file to read.
+func (b *BuildObject) askDefinitionInputs(ctx context.Context) error {
+	if b.buildSource == "" || strings.Contains(b.buildSource, "://") {
+		return nil
+	}
+	if err := b.parseRecipeHeaders(ctx); err != nil {
+		return err
+	}
+	return b.collectInputAnswers(ctx)
+}
+
 // descOf is the value of the first #DESC: of text's header block, or "".
 func descOf(text []byte) string {
 	for _, a := range notation.Scan(text) {
@@ -1131,9 +1142,13 @@ func FromExternalSource(ctx context.Context, targetPrefix, source string, isAppt
 		return nil, err
 	}
 
-	// Parse script metadata if it's a shell script
+	// Parse script metadata if it's a shell script; a definition only asks its questions.
 	if isShell {
 		if err := base.parseScriptMetadata(ctx); err != nil {
+			return nil, err
+		}
+	} else if isDef {
+		if err := base.askDefinitionInputs(ctx); err != nil {
 			return nil, err
 		}
 	}
@@ -1173,6 +1188,10 @@ func createConcreteType(ctx context.Context, base *BuildObject, tmpDir string) (
 	}
 
 	if isContainer {
+		// Before asDefinitionBuild, which records whether the build asks questions.
+		if err := base.askDefinitionInputs(ctx); err != nil {
+			return nil, err
+		}
 		base.asDefinitionBuild()
 		return base, nil
 	}

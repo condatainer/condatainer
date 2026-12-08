@@ -28,8 +28,9 @@ import (
 )
 
 // InputPath is where fetched #INPUT: inputs appear inside the container, each at
-// InputPath/<name>/<file>. It is bound read-only: an input is recorded by its digest, so a recipe that
-// edited one in place would leave the record describing bytes that are gone.
+// InputPath/<name>/<file>.
+//   - A script build binds them read-only: an input is recorded by its digest, so a recipe that edited one in place would leave the record describing bytes that are gone.
+//   - A definition build copies them in, and removes the copies before packing.
 const InputPath = "/cnt_input"
 
 // inputEnvPrefix is how a recipe names a fetched input: $CNT_BUILD_INPUT_<name>.
@@ -53,10 +54,10 @@ var errInputStalled = errors.New("no data received")
 //   - A second copy is a second answer waiting to disagree.
 func (b *BuildObject) declaredInputs() ([]recipe.Input, error) {
 	file, ok := b.spec.Source.RecipeFile()
-	if !ok || b.spec.Source.Script == nil {
+	if !ok {
 		return nil, nil
 	}
-	rec, err := recipe.Parse(meta.RecipeFileName, bytes.NewReader(file.Data))
+	rec, err := recipe.Parse(meta.RecipeParseName(b.spec.Source.BuildType()), bytes.NewReader(file.Data))
 	if bad, ok := notation.Embedded(err, "embedded recipe"); ok {
 		return nil, fmt.Errorf("cannot read the recipe's inputs:\n%s", bad.Lines())
 	}
@@ -178,8 +179,7 @@ func linkMentionsVersion(link, version string) bool {
 	return strings.Contains(norm.Replace(strings.ToLower(link)), norm.Replace(strings.ToLower(version)))
 }
 
-// inputDir is where fetched inputs are staged on the host, before being bound
-// read-only into the container at InputPath.
+// inputDir is where fetched inputs are staged on the host, before they reach the container at InputPath.
 func (b *BuildObject) inputDir() string { return filepath.Join(b.ws.Root, "inputs") }
 
 // usableFileName is a file name an input may keep: no separator, space or quote, and not hidden or read as a flag.

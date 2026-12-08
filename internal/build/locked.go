@@ -168,7 +168,7 @@ func readLockedRecipe(manifest meta.Manifest, sources map[string][]byte) (rec, r
 	if !ok {
 		return nil, nil, fmt.Errorf("%w: %s vendors no %s", ErrLockedInvalid, manifest.Name, meta.RecipeFileName)
 	}
-	rec, err = recipe.Parse(meta.RecipeFileName, bytes.NewReader(text))
+	rec, err = recipe.Parse(meta.RecipeParseName(manifest.BuildType), bytes.NewReader(text))
 	if bad, ok := notation.Embedded(err, "vendored recipe"); ok {
 		return nil, nil, fmt.Errorf("%w: cannot parse the vendored recipe for %s:\n%s", ErrLockedInvalid, manifest.Name, bad.Lines())
 	}

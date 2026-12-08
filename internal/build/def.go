@@ -73,7 +73,12 @@ func (b *BuildObject) buildDef(ctx context.Context) error {
 	// definition Apptainer is handed, so asking after the pull would be too late.
 	b.resolveUpstream(ctx, defData)
 
-	// The identity holds the recipe and the upstream digest, so both are read first.
+	if err := b.fetchDeclaredInputs(ctx); err != nil {
+		b.Cleanup(true) //nolint:errcheck
+		return err
+	}
+
+	// The identity holds the recipe, the upstream digests and the input digests, so all are read first.
 	if b.skipIfInstalled(ctx) {
 		b.Cleanup(false) //nolint:errcheck
 		return nil
@@ -113,6 +118,18 @@ func (b *BuildObject) buildDef(ctx context.Context) error {
 		return fmt.Errorf("failed to prepare pinned def: %w", err)
 	}
 
+	// With inputs, Apptainer gets a copy that brings them in. record stays the definition without those lines.
+	var record []byte
+	if len(b.spec.Source.Inputs) > 0 {
+		if record, err = os.ReadFile(buildDefSource); err == nil {
+			buildDefSource, err = b.writeInputDef(record)
+		}
+		if err != nil {
+			b.Cleanup(true) //nolint:errcheck
+			return err
+		}
+	}
+
 	log.Info("Running apptainer build", "source", b.buildSource)
 
 	buildOpts := &apptainer.BuildOptions{
@@ -133,6 +150,13 @@ func (b *BuildObject) buildDef(ctx context.Context) error {
 			return ErrBuildCancelled
 		}
 		return fmt.Errorf("failed to build sandbox from %s: %w", b.buildSource, err)
+	}
+
+	if record != nil {
+		if err := removeInputs(b.ws.Sandbox, record); err != nil {
+			b.Cleanup(true) //nolint:errcheck
+			return err
+		}
 	}
 
 	// Every .def build gets this check, not only the configured default root:

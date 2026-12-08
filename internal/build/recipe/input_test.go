@@ -193,3 +193,29 @@ func TestPromptsCountOnlyTheAsksOfTheArchitecture(t *testing.T) {
 		t.Errorf("Prompts(amd64) = %q, want none", got)
 	}
 }
+
+// A definition takes #INPUT: only with a %post, and its noarch lines restrict nothing.
+func TestDefinitionInputs(t *testing.T) {
+	const header = "Bootstrap: docker\nFrom: ubuntu:24.04\n"
+	const post = "%post -c /bin/bash\n  true\n"
+	noarch := "#INPUT: deb arch=noarch url=https://example.org/a.deb\n"
+
+	if _, _, err := Check("os.def", []byte(noarch+header+"%files\n  a /a\n")); err == nil || !strings.Contains(err.Error(), "%post") {
+		t.Errorf("a definition with no %%post: error = %v", err)
+	}
+	for _, tc := range []struct {
+		name, headers string
+		want          []Arch
+	}{
+		{"noarch", noarch, nil},
+		{"noarch with a list for one machine", "#TARGET: u/a/{{v}}\n#PH: v arch=amd64 values=1\n" + noarch, []Arch{ArchAMD64}},
+		{"one machine's file", "#INPUT: deb arch=amd64 url=https://example.org/a.deb\n", []Arch{ArchAMD64}},
+	} {
+		rec, _, err := Check("os.def", []byte(tc.headers+header+post))
+		if err != nil {
+			t.Errorf("%s: %v", tc.name, err)
+		} else if !slices.Equal(rec.Arch, tc.want) || len(rec.Inputs) != 1 {
+			t.Errorf("%s: Arch = %v with %d inputs, want %v", tc.name, rec.Arch, len(rec.Inputs), tc.want)
+		}
+	}
+}

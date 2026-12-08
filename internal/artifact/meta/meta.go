@@ -31,6 +31,14 @@ const (
 	RecipePath     = "/" + DirName + "/" + RecipeFileName
 )
 
+// RecipeParseName is the name an embedded recipe is parsed under. The reader tells a definition by its .def ending.
+func RecipeParseName(buildType BuildType) string {
+	if buildType == BuildTypeDef {
+		return RecipeFileName + ".def"
+	}
+	return RecipeFileName
+}
+
 // SchemaVersion is the schema this build reads and writes, for both documents. An
 // unknown version is reported as ErrUnsupportedSchema and treated like a missing
 // document.

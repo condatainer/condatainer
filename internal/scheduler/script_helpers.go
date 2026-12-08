@@ -35,9 +35,13 @@ func readFileLines(path string) ([]string, error) {
 		return nil, err
 	}
 	defer file.Close()
+	return scanLines(file)
+}
 
+// scanLines returns the lines of a script, without their endings.
+func scanLines(r io.Reader) ([]string, error) {
 	var lines []string
-	scanner := bufio.NewScanner(file)
+	scanner := bufio.NewScanner(r)
 	for scanner.Scan() {
 		lines = append(lines, scanner.Text())
 	}

@@ -220,9 +220,9 @@ func TestScriptDirectivesAreReadFromTheHeaderOnly(t *testing.T) {
 		parse func(string) (*ScriptSpecs, error)
 		line  string
 	}{
-		"slurm": {TryParseSlurmScript, "#SBATCH --cpus-per-task=%d"},
-		"pbs":   {TryParsePbsScript, "#PBS -l select=1:ncpus=%d"},
-		"lsf":   {TryParseLsfScript, "#BSUB -n %d"},
+		"slurm": {newSlurmParser().ReadScriptSpecs, "#SBATCH --cpus-per-task=%d"},
+		"pbs":   {newPbsParser().ReadScriptSpecs, "#PBS -l select=1:ncpus=%d"},
+		"lsf":   {newLsfParser().ReadScriptSpecs, "#BSUB -n %d"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "job.sh")

@@ -2,6 +2,7 @@
 package scheduler
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -678,7 +679,7 @@ type ParsedScript struct {
 //   - A resource header beside a native directive that sets a resource is ignored with a warning, and a conditional one is refused.
 //   - A source passed over prints one note.
 //   - A script written for one scheduler can run on another.
-func parseScriptAny(scriptPath string, headers jobHeaders) (*ParsedScript, error) {
+func parseScriptAny(scriptPath string, lines []string, headers jobHeaders) (*ParsedScript, error) {
 	// Determine current scheduler type — use active scheduler if already initialized.
 	var currentType SchedulerType
 	if s := ActiveScheduler(); s != nil {
@@ -688,21 +689,21 @@ func parseScriptAny(scriptPath string, headers jobHeaders) (*ParsedScript, error
 	}
 
 	if currentType != SchedulerUnknown {
-		if parsed, err := parseNativeScript(scriptPath, currentType); err != nil || parsed != nil {
-			parsed, err = withHeaders(scriptPath, parsed, err, headers)
-			return noteIgnoredSources(scriptPath, parsed, err)
+		if parsed, err := parseNativeScript(scriptPath, lines, currentType); err != nil || parsed != nil {
+			parsed, err = withHeaders(scriptPath, lines, parsed, err, headers)
+			return noteIgnoredSources(scriptPath, lines, parsed, err)
 		}
 	}
-	if parsed, err := parseHeaderScript(scriptPath, currentType, headers); err != nil || parsed != nil {
-		return noteIgnoredSources(scriptPath, parsed, err)
+	if parsed, err := parseHeaderScript(scriptPath, lines, currentType, headers); err != nil || parsed != nil {
+		return noteIgnoredSources(scriptPath, lines, parsed, err)
 	}
 	for _, schedType := range []SchedulerType{SchedulerSLURM, SchedulerPBS, SchedulerLSF, SchedulerHTCondor} {
 		if schedType == currentType {
 			continue
 		}
-		if parsed, err := parseNativeScript(scriptPath, schedType); err != nil || parsed != nil {
-			parsed, err = withHeaders(scriptPath, parsed, err, headers)
-			return noteIgnoredSources(scriptPath, parsed, err)
+		if parsed, err := parseNativeScript(scriptPath, lines, schedType); err != nil || parsed != nil {
+			parsed, err = withHeaders(scriptPath, lines, parsed, err, headers)
+			return noteIgnoredSources(scriptPath, lines, parsed, err)
 		}
 	}
 
@@ -711,20 +712,20 @@ func parseScriptAny(scriptPath string, headers jobHeaders) (*ParsedScript, error
 }
 
 // parseNativeScript reads the directives written for one scheduler, or returns nil when the script has none.
-func parseNativeScript(scriptPath string, schedType SchedulerType) (*ParsedScript, error) {
+func parseNativeScript(scriptPath string, lines []string, schedType SchedulerType) (*ParsedScript, error) {
 	var specs *ScriptSpecs
 	var err error
 	switch schedType {
 	case SchedulerSLURM:
-		specs, err = TryParseSlurmScript(scriptPath)
+		specs, err = newSlurmParser().readLines(scriptPath, lines)
 	case SchedulerPBS:
-		specs, err = TryParsePbsScript(scriptPath)
+		specs, err = newPbsParser().readLines(scriptPath, lines)
 	case SchedulerLSF:
-		specs, err = TryParseLsfScript(scriptPath)
+		specs, err = newLsfParser().readLines(scriptPath, lines)
 	case SchedulerHTCondor:
 		// Only parse as HTCondor if the file has the native .sub extension.
 		if strings.HasSuffix(scriptPath, ".sub") {
-			specs, err = TryParseHTCondorScript(scriptPath)
+			specs, err = (&HTCondorScheduler{}).readLines(scriptPath, lines)
 		}
 	default:
 		return nil, nil
@@ -805,8 +806,25 @@ func ReadScriptSpecsFor(scriptPath string, request jobrequest.Request, subjects 
 	return readScriptSpecs(scriptPath, jobHeaders{request: request, subjects: subjects})
 }
 
+// ReadScriptSpecsText is ReadScriptSpecsFor on a script held in memory. name stands for it in messages.
+func ReadScriptSpecsText(name string, text []byte, request jobrequest.Request, subjects jobrequest.Subjects) (*ScriptSpecs, error) {
+	lines, err := scanLines(bytes.NewReader(text))
+	if err != nil {
+		return nil, err
+	}
+	return specsOfLines(name, lines, jobHeaders{request: request, subjects: subjects})
+}
+
 func readScriptSpecs(scriptPath string, headers jobHeaders) (*ScriptSpecs, error) {
-	parsed, err := parseScriptAny(scriptPath, headers)
+	lines, err := readFileLines(scriptPath)
+	if err != nil {
+		return nil, err
+	}
+	return specsOfLines(scriptPath, lines, headers)
+}
+
+func specsOfLines(scriptPath string, lines []string, headers jobHeaders) (*ScriptSpecs, error) {
+	parsed, err := parseScriptAny(scriptPath, lines, headers)
 	if err != nil {
 		return nil, err
 	}

@@ -232,11 +232,15 @@ func TestRunHeadersChooseByTheBoundSlots(t *testing.T) {
 func TestConditionalHeaderBesideNativeResourcesIsRefused(t *testing.T) {
 	text := "#!/bin/bash\n#SBATCH --mem=8G\n#MEM: 56G slot.genome=grch38\n"
 	path := writeJob(t, text)
-	parsed, err := parseNativeScript(path, SchedulerSLURM)
+	lines, err := readFileLines(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := parseNativeScript(path, lines, SchedulerSLURM)
 	if err != nil || parsed == nil {
 		t.Fatalf("native parse = %v, %v", parsed, err)
 	}
-	_, err = withHeaders(path, parsed, nil, runHeaders(t, text, map[string]string{"genome": "grch38"}))
+	_, err = withHeaders(path, lines, parsed, nil, runHeaders(t, text, map[string]string{"genome": "grch38"}))
 	if !errors.Is(err, ErrInvalidHeader) || !strings.Contains(err.Error(), "#MEM on line 3") ||
 		!strings.Contains(err.Error(), "move the resources into the headers") {
 		t.Fatalf("err = %v", err)

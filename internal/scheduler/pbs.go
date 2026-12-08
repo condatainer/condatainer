@@ -249,6 +249,11 @@ func (p *PbsScheduler) ReadScriptSpecs(scriptPath string) (*ScriptSpecs, error) 
 	if err != nil {
 		return nil, err
 	}
+	return p.readLines(scriptPath, lines)
+}
+
+// readLines is ReadScriptSpecs on the lines of a script.
+func (p *PbsScheduler) readLines(scriptPath string, lines []string) (*ScriptSpecs, error) {
 	lines = headerLines(scriptPath, lines, p.extractDirectives)
 	return parseScript(scriptPath, lines, p.extractDirectives, p.parseRuntimeConfig, p.parseResourceSpec)
 }
@@ -1300,11 +1305,7 @@ func (p *PbsScheduler) CancelJob(ctx context.Context, jobID string) error {
 	return nil
 }
 
-// TryParsePbsScript attempts to parse a PBS script without requiring PBS binaries.
-// This is a static parser that can work in any environment.
-func TryParsePbsScript(scriptPath string) (*ScriptSpecs, error) {
-	parser := &PbsScheduler{
-		directiveRe: regexp.MustCompile(`^\s*#PBS\s+(.+)$`),
-	}
-	return parser.ReadScriptSpecs(scriptPath)
+// newPbsParser returns a scheduler that only reads directives, with no scheduler installed.
+func newPbsParser() *PbsScheduler {
+	return &PbsScheduler{directiveRe: regexp.MustCompile(`^\s*#PBS\s+(.+)$`)}
 }

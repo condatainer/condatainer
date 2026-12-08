@@ -12,6 +12,7 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/config"
+	"github.com/condatainer/condatainer/internal/image/producer"
 	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/testenv"
 )
@@ -177,6 +178,51 @@ func TestNewBuildObject_DoesNotParseInteractiveWhenInstalled(t *testing.T) {
 	}
 	if bo == nil {
 		t.Fatalf("expected non-nil BuildObject")
+	}
+}
+
+// Planning a build changes nothing on disk. Starting it clears what an abandoned build left and writes the recipe.
+func TestPlanningWritesAndRemovesNothing(t *testing.T) {
+	imagesDir := t.TempDir()
+	setTestSource(t, writeRecipe(t, "hello/1.0", "#!/bin/bash\necho hello\n"))
+
+	target := filepath.Join(imagesDir, "hello--1.0.sqf")
+	gone := BuildLockInfo{Runner: "local", Node: "cn009", PID: 31337}
+	lockPath := target + ".lock"
+	if err := producer.Acquire(lockPath, gone); err != nil {
+		t.Fatal(err)
+	}
+	orphan := preparedPathFor(target, gone)
+	if err := os.WriteFile(orphan, []byte("half an image"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	obj, err := NewBuildObject(context.Background(), "hello/1.0", false, imagesDir, false)
+	if err != nil {
+		t.Fatalf("NewBuildObject: %v", err)
+	}
+	for _, path := range []string{lockPath, orphan} {
+		if _, err := os.Stat(path); err != nil {
+			t.Errorf("planning removed %s: %v", path, err)
+		}
+	}
+	if _, err := os.Stat(obj.ws.Root); !os.IsNotExist(err) {
+		t.Errorf("planning created the workspace %s", obj.ws.Root)
+	}
+	if path := obj.ScriptSpecs().ScriptPath; path != "" {
+		t.Errorf("a job would name the script %s", path)
+	}
+
+	if err := obj.createBuildLock(context.Background()); err != nil {
+		t.Fatalf("createBuildLock: %v", err)
+	}
+	defer obj.Cleanup(false) //nolint:errcheck
+	defer obj.removeBuildLock()
+	if _, err := os.Stat(orphan); !os.IsNotExist(err) {
+		t.Error("the abandoned output survived the start of the build")
+	}
+	if _, err := os.Stat(obj.BuildSource()); err != nil {
+		t.Errorf("the build has no recipe to run: %v", err)
 	}
 }
 

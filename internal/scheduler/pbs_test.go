@@ -668,7 +668,7 @@ func TestPbsGetInfo(t *testing.T) {
 	}
 }
 
-func TestTryParsePbsScript(t *testing.T) {
+func TestPbsReadsAScript(t *testing.T) {
 	tmpDir := t.TempDir()
 
 	script := `#!/bin/bash
@@ -685,9 +685,9 @@ echo "Running job"
 		t.Fatalf("Failed to create test script: %v", err)
 	}
 
-	specs, err := TryParsePbsScript(scriptPath)
+	specs, err := newPbsParser().ReadScriptSpecs(scriptPath)
 	if err != nil {
-		t.Fatalf("TryParsePbsScript failed: %v", err)
+		t.Fatalf("ReadScriptSpecs failed: %v", err)
 	}
 
 	if specs.Spec == nil {

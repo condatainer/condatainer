@@ -855,7 +855,7 @@ func TestHTCondorGetInfo(t *testing.T) {
 	}
 }
 
-func TestTryParseHTCondorScript(t *testing.T) {
+func TestHTCondorReadsAScript(t *testing.T) {
 	tmpDir := t.TempDir()
 
 	script := `# HTCondor Submit File
@@ -874,9 +874,9 @@ queue
 		t.Fatalf("Failed to create test submit file: %v", err)
 	}
 
-	specs, err := TryParseHTCondorScript(scriptPath)
+	specs, err := (&HTCondorScheduler{}).ReadScriptSpecs(scriptPath)
 	if err != nil {
-		t.Fatalf("TryParseHTCondorScript failed: %v", err)
+		t.Fatalf("ReadScriptSpecs failed: %v", err)
 	}
 
 	if specs.ScriptPath != absPath("job.sh") {

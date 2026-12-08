@@ -1494,7 +1494,7 @@ func TestLsfGetInfo(t *testing.T) {
 	}
 }
 
-func TestTryParseLsfScript(t *testing.T) {
+func TestLsfReadsAScript(t *testing.T) {
 	tmpDir := t.TempDir()
 
 	script := `#!/bin/bash
@@ -1513,9 +1513,9 @@ echo "Running job"
 		t.Fatalf("Failed to create test script: %v", err)
 	}
 
-	specs, err := TryParseLsfScript(scriptPath)
+	specs, err := newLsfParser().ReadScriptSpecs(scriptPath)
 	if err != nil {
-		t.Fatalf("TryParseLsfScript failed: %v", err)
+		t.Fatalf("ReadScriptSpecs failed: %v", err)
 	}
 
 	if specs.Spec == nil {

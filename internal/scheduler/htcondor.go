@@ -191,6 +191,11 @@ func (h *HTCondorScheduler) ReadScriptSpecs(scriptPath string) (*ScriptSpecs, er
 	if err != nil {
 		return nil, err
 	}
+	return h.readLines(scriptPath, lines)
+}
+
+// readLines is ReadScriptSpecs on the lines of a submit file.
+func (h *HTCondorScheduler) readLines(_ string, lines []string) (*ScriptSpecs, error) {
 	executable, initialDir := extractHTCondorHeader(lines)
 	if executable != "" && !filepath.IsAbs(executable) {
 		if initialDir != "" {
@@ -874,11 +879,4 @@ func (h *HTCondorScheduler) CancelJob(ctx context.Context, jobID string) error {
 		return nil // condor_rm exits non-zero for already-gone jobs
 	}
 	return nil
-}
-
-// TryParseHTCondorScript attempts to parse an HTCondor submit file without requiring HTCondor binaries.
-// This is a static parser that can work in any environment.
-func TryParseHTCondorScript(scriptPath string) (*ScriptSpecs, error) {
-	parser := &HTCondorScheduler{}
-	return parser.ReadScriptSpecs(scriptPath)
 }

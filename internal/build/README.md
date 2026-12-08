@@ -61,6 +61,7 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
   - A scheduler job is asked of the scheduler, and one that cannot be asked is an error, not a guess.
   - Anything else is alive while its holder keeps an `fcntl` lock. The kernel drops it however the holder dies.
 - A lock records the full hostname, so two hosts sharing a short name are not one node.
+- Planning only reads the lock, so a dry run changes nothing. Starting a build, or submitting its job, clears a stale one.
 
 ## Sources
 
@@ -165,6 +166,7 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
 ## Workspace
 
 - Each producer owns one directory under the tmp root, named for the build and the lock owner. Cleanup removes only the current owner's.
+- Nothing is written there before a build takes its lock. A plan holds the recipe in memory, so one that is never run leaves nothing behind.
 - Every payload is written to a host directory. There is no scratch image.
 - A build that must keep small files off a quota-limited filesystem points `$CNT_TMPDIR` at local scratch.
 - The fast root is the scheduler's scratch, then `$TMPDIR`, then `/tmp`, always under `cnt-$USER`. The stable root is the first writable data-directory `tmp`, or the fast root when none is writable.

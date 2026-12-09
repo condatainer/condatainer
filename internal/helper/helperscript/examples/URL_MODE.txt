@@ -1,0 +1,3 @@
+#URL_MODE: strip       ## the app writes relative links
+---
+#URL_MODE: base        ## the app takes /h/<id> as its base path

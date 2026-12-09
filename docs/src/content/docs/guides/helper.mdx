@@ -16,7 +16,7 @@ A **helper** automates the entire process for you. It packages the app as overla
 
 ## Server and SSH Port Forwarding
 
-CondaTainer server provides a web dashboard for helper jobs and files management on the cluster. Helper links are formatted as `http://<id>.localhost:<port>/`. Because this port is open on the remote login node, you must set up an SSH port forward from your local computer to access it. You only need to configure this once.
+CondaTainer server provides a web dashboard for helper jobs and files management on the cluster. A helper opens at `http://localhost:<port>/h/<id>/`, or at `http://<id>.localhost:<port>/` when its app cannot run under a path. `<id>` names the run. Because this port is open on the remote login node, you must set up an SSH port forward from your local computer to access it. You only need to configure this once.
 
 <ForwardDiagram />
 
@@ -122,11 +122,10 @@ In the demo below, code-server is already added. Click **Manage** to add another
     The **Jobs** tab displays active cards for every running or pending helper. From these cards, you can **Open** the app in a new tab, **Copy** the link, or **Stop** the job.
 
     **Understanding the Links:**
-    Every helper generates two unique addresses:
-    - `<id>.localhost`: Routes directly to that specific job ID.
-    - `<helper-name>.localhost`: Routes to the running job of that type that was submitted first. (The `link` button next to `copy`)
+    - A helper that runs under a path opens at `localhost:<port>/h/<id>/`. Every run shares the dashboard's address, so the browser keeps your settings and layouts across sessions.
+    - A helper that cannot run under a path has two addresses. `<id>.localhost` goes to that specific job. `<helper-name>.localhost` goes to the running job of that type that was submitted first. (The `link` button next to `copy`)
 
-    **Why use the name link?** Browsers tie saved settings, layouts, and cookies to specific URLs. If you use a new `<id>.localhost` link every time you start code-server, you will get a default-config workspace every time. By using the `<helper-name>.localhost` link, your address stays consistent across sessions.
+    **Why use the name link?** Browsers tie saved settings, layouts, and cookies to specific URLs. If you use a new `<id>.localhost` link every time you start such a helper, you will get a default-config workspace every time. By using the `<helper-name>.localhost` link, your address stays consistent across sessions. A helper under a path has no name link, since its address does not change.
   </TabItem>
   <TabItem label="History">
     The **History** tab provides a log of your past sessions, detailing the app name, final state, compute node used, working directory, and finish time.

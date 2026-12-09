@@ -46,7 +46,7 @@ type header struct {
 	Packages                []packageLine `key:"#ENV_PACKAGE" doc:"A conda package the writable environment overlay must hold. The helper then requires that overlay."`
 	EnvRequired             notation.Flag `key:"#ENV_REQUIRED" doc:"The helper needs a writable environment overlay. Written bare or as 'true'. 'false' leaves it off. A '#ENV_PACKAGE:' line needs no '#ENV_REQUIRED:'."`
 	Singleton               notation.Flag `key:"#SINGLETON" doc:"Allows one running instance of the helper for each user. Written bare or as 'true'. 'false' leaves it off."`
-	URLMode                 URLMode       `key:"#URL_MODE" doc:"How the link to the helper reaches its app: 'subdomain' (the default), 'strip' or 'base'. 'strip' serves the app under /h/{id}/ with the prefix removed, and 'base' keeps the prefix. A path mode gives the script CNT_HELPER_BASE_PATH."`
+	URLMode                 URLMode       `key:"#URL_MODE" doc:"How the link reaches the app: 'subdomain' (the default), or 'strip' or 'base' under '/h/<id>/'. 'strip' removes that prefix from each request, and 'base' keeps it."`
 	autoupdate.UpdateHeader `notation:"ignore"`
 }
 

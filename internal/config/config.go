@@ -20,7 +20,7 @@ const ExitCodeJobsSubmitted = 3
 
 // Version is a variable so tagged release builds can set it with -ldflags -X
 // without modifying tracked source before compilation.
-var Version = "0.1.4"
+var Version = "0.2.0"
 
 func init() { lifecycle.Client = Version }
 

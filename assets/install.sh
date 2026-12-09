@@ -172,11 +172,30 @@ list_versions() {
             $2 == "prerelease" { print tag ($0 ~ /true$/ ? " (prerelease)" : "") }'
 }
 
+# url_exists reports whether a download link answers, without fetching the file.
+url_exists() {
+    if command -v wget >/dev/null 2>&1; then
+        wget -q --spider "$1"
+    elif command -v curl >/dev/null 2>&1; then
+        curl -fsIL -o /dev/null "$1"
+    else
+        return 1
+    fi
+}
+
 # resolve_version_url points the download at one released version, given with
-# or without the leading "v".
+# or without the leading "v". The release list is read only when the download
+# link does not answer, to name the versions that exist.
 resolve_version_url() {
     local version="${1#v}"
+    local url="https://github.com/condatainer/condatainer/releases/download/v${version}/${BINARY_NAME}"
     local versions
+
+    if url_exists "$url"; then
+        URL_CONDATAINER="$url"
+        echo -e "${BLUE}[INFO]${NC} Using version: ${BLUE}${version}${NC}"
+        return
+    fi
 
     versions=$(list_versions) || exit 1
     if [ -z "$versions" ]; then

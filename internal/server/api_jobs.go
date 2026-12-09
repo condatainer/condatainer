@@ -145,7 +145,8 @@ func (s *srv) handleHelpersList(w http.ResponseWriter, r *http.Request) {
 
 // handleHelperLogs serves GET /api/helpers/{id}/logs as SSE.
 //   - It subscribes first, then replays the events file, so no message falls between the two.
-//   - A live message whose line the replay already read is dropped, by its end offset.
+//   - A live message whose line was already sent is dropped, by its end offset.
+//   - A subscriber that lost a message to a full channel reads the file again from its offset.
 func (s *srv) handleHelperLogs(w http.ResponseWriter, r *http.Request, id string) {
 	broker := s.brokers.get(id)
 
@@ -162,16 +163,22 @@ func (s *srv) handleHelperLogs(w http.ResponseWriter, r *http.Request, id string
 	ch, _, _ := broker.subscribe() // job-log broker has no "finished" concept, unlike task brokers
 	defer broker.unsubscribe(ch)
 
+	// sent is the events-file offset up to which every message has been sent.
+	var sent int64
+	replay := func(limit int) {
+		msgs, end, _ := helper.ReadMessages(id, sent)
+		sent = end
+		if limit > 0 && len(msgs) > limit {
+			msgs = msgs[len(msgs)-limit:]
+		}
+		for _, m := range msgs {
+			data, _ := json.Marshal(m)
+			fmt.Fprintf(w, "data: %s\n\n", data) //nolint:errcheck
+		}
+		flusher.Flush()
+	}
 	const maxBackfill = 200
-	msgs, replayed, _ := helper.ReadMessages(id, 0)
-	if len(msgs) > maxBackfill {
-		msgs = msgs[len(msgs)-maxBackfill:]
-	}
-	for _, m := range msgs {
-		data, _ := json.Marshal(m)
-		fmt.Fprintf(w, "data: %s\n\n", data) //nolint:errcheck
-	}
-	flusher.Flush()
+	replay(maxBackfill)
 
 	ticker := time.NewTicker(25 * time.Second)
 	defer ticker.Stop()
@@ -180,13 +187,22 @@ func (s *srv) handleHelperLogs(w http.ResponseWriter, r *http.Request, id string
 		case <-r.Context().Done():
 			return
 		case data := <-ch:
+			if broker.takeLagged(ch) {
+				replay(0)
+			}
 			var m helper.MessageLine
-			if json.Unmarshal(data, &m) == nil && m.End > 0 && m.End <= replayed {
-				continue
+			if json.Unmarshal(data, &m) == nil && m.End > 0 {
+				if m.End <= sent {
+					continue
+				}
+				sent = m.End
 			}
 			fmt.Fprintf(w, "data: %s\n\n", data) //nolint:errcheck
 			flusher.Flush()
 		case <-ticker.C:
+			if broker.takeLagged(ch) {
+				replay(0)
+			}
 			fmt.Fprintf(w, ": keepalive\n\n") //nolint:errcheck
 			flusher.Flush()
 		}

@@ -79,6 +79,8 @@ The dashboard HTTP server and the reverse proxy to helper services.
   - A message count or a timestamp cannot tell the two copies apart. The offset can.
 - The stream subscribes before it reads the file.
   - Reading first loses a message the watcher publishes between the read and the subscribe.
+- A subscriber's channel holds 32 messages, and a publish to a full one is dropped. The broker marks that subscriber, and the stream reads the file again from the offset it has sent up to.
+  - The file is the record. The channel only carries messages sooner than the next read.
 - A line without a newline that does not parse is a write in progress. Readers leave it for the next read, so an offset never lands inside a line.
 
 ## GPU suggestions

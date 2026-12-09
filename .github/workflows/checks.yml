@@ -1,0 +1,57 @@
+name: Checks
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Checks
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: go.mod and go.sum are tidy
+        run: go mod tidy -diff
+
+      - name: Formatting
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: Build
+        run: go build ./...
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Staticcheck
+        run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.1 ./...
+
+      # Apptainer needs a user namespace, which AppArmor on the runner refuses.
+      - name: Allow unprivileged user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      # Tests that need these tools skip without them.
+      - name: Install the toolchain
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          export CNT_LIBEXEC="$RUNNER_TEMP/libexec"
+          go run . update --libexec
+          echo "CNT_LIBEXEC=$CNT_LIBEXEC" >> "$GITHUB_ENV"
+
+      - name: Test
+        run: go test ./...

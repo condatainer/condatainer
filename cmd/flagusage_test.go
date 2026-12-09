@@ -39,6 +39,13 @@ func TestHelpIsNotWrappedWithoutATerminal(t *testing.T) {
 	}
 }
 
+// A bool flag is shown by its name alone.
+func TestHelpNamesNoValueForABoolFlag(t *testing.T) {
+	if usage := rootCmd.UsageString(); strings.Contains(usage, "[=true|false]") {
+		t.Errorf("a bool flag is shown with a value:\n%s", usage)
+	}
+}
+
 // helpLineMax is the widest a help line is, except a command line in Usage or
 // Example, and a flag line, which wraps on a terminal.
 const helpLineMax = 80

@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"unicode/utf8"
 
 	"github.com/condatainer/condatainer/internal/report"
 	"github.com/condatainer/condatainer/internal/runtime/hostrun"
@@ -35,18 +34,6 @@ func TestSchedulerCommandsDoNotPrintUsageForARuntimeError(t *testing.T) {
 	for _, c := range schedulerCmd.Commands() {
 		if !c.SilenceUsage {
 			t.Errorf("scheduler %s prints its usage after a runtime error", c.Name())
-		}
-	}
-}
-
-// Help is read in a terminal about 100 columns wide. A longer line wraps and breaks its bullet.
-func TestSchedulerHelpLinesFitTheTerminal(t *testing.T) {
-	for _, c := range append([]*cobra.Command{schedulerCmd}, schedulerCmd.Commands()...) {
-		text := c.Short + "\n" + c.Long + "\n" + c.Example + "\n" + c.UsageString()
-		for _, line := range strings.Split(text, "\n") {
-			if n := utf8.RuneCountInString(line); n >= 100 {
-				t.Errorf("scheduler help of %q has a line of %d columns: %.60s", c.Name(), n, line)
-			}
 		}
 	}
 }

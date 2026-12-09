@@ -10,19 +10,27 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/condatainer/condatainer/internal/utils/units"
 )
 
-// bundleAPI is where the bundle releases are described, replaceable by tests.
-var bundleAPI = "https://api.github.com/repos/condatainer/libexec/releases"
+// Where the bundle releases are described and served, replaceable by tests.
+//   - bundleAPI describes them.
+//   - bundleDownloads serves the archives and names the newest release in a redirect, with no API request.
+var (
+	bundleAPI       = "https://api.github.com/repos/condatainer/libexec/releases"
+	bundleDownloads = "https://github.com/condatainer/libexec/releases"
+)
 
 // stagingName is the directory inside the toolchain where an update unpacks before installing.
 // It is inside so that renaming a staged file into place never crosses a filesystem.
@@ -30,12 +38,15 @@ const stagingName = ".staging"
 
 // release is the part of a GitHub release this package reads.
 type release struct {
-	Tag    string `json:"tag_name"`
-	Assets []struct {
-		Name string `json:"name"`
-		URL  string `json:"browser_download_url"`
-		Size int64  `json:"size"`
-	} `json:"assets"`
+	Tag    string         `json:"tag_name"`
+	Assets []releaseAsset `json:"assets"`
+}
+
+// releaseAsset is one file of a release.
+type releaseAsset struct {
+	Name string `json:"name"`
+	URL  string `json:"browser_download_url"`
+	Size int64  `json:"size"`
 }
 
 // manifest lists every file of an installed bundle, so a later update replaces exactly those.
@@ -77,7 +88,7 @@ func installBundle(ctx context.Context, target, version string, force bool) erro
 	if err != nil {
 		return err
 	}
-	rel, err := fetchRelease(ctx, version)
+	rel, err := fetchRelease(ctx, version, arch)
 	if err != nil {
 		return err
 	}
@@ -168,9 +179,15 @@ func (r release) assetSize(name string) int64 {
 	return 0
 }
 
-// fetchRelease reads the description of the bundle release: the newest for an empty version,
-// else the newest whose version matches.
-func fetchRelease(ctx context.Context, version string) (release, error) {
+// exactVersion matches a full Apptainer version, which names one release tag.
+var exactVersion = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
+
+// fetchRelease describes the bundle release: the newest for an empty version, else the newest whose version matches.
+// A release that the download address names is not looked up through the API.
+func fetchRelease(ctx context.Context, version, arch string) (release, error) {
+	if rel, ok := downloadRelease(ctx, version, arch); ok {
+		return rel, nil
+	}
 	if version == "" {
 		var rel release
 		if err := getJSON(ctx, bundleAPI+"/latest", &rel); err != nil {
@@ -194,6 +211,72 @@ func fetchRelease(ctx context.Context, version string) (release, error) {
 		return release{}, fmt.Errorf("apptainer bundle: %w", err)
 	}
 	return rels[slices.Index(tags, tag)], nil
+}
+
+// downloadRelease describes a release from its download address alone, or reports false.
+//   - It takes the newest release, and a full version, with no API request.
+//   - The newest is the one that the address of the latest release redirects to.
+//   - The release counts only when its archive answers, so any other case is left to the API.
+func downloadRelease(ctx context.Context, version, arch string) (release, bool) {
+	tag := "v" + version
+	switch {
+	case version == "":
+		var ok bool
+		if tag, ok = latestTag(ctx); !ok {
+			return release{}, false
+		}
+	case !exactVersion.MatchString(version):
+		return release{}, false
+	}
+	archive := fmt.Sprintf("libexec-%s-linux-%s.tar.gz", strings.TrimPrefix(tag, "v"), arch)
+	base := bundleDownloads + "/download/" + tag + "/"
+	size, ok := probe(ctx, base+archive)
+	if !ok {
+		return release{}, false
+	}
+	var rel release
+	rel.Tag = tag
+	for _, name := range []string{archive, archive + ".sha256"} {
+		rel.Assets = append(rel.Assets, releaseAsset{Name: name, URL: base + name})
+	}
+	rel.Assets[0].Size = size
+	return rel, true
+}
+
+// latestTag reads the tag that the address of the latest release redirects to.
+func latestTag(ctx context.Context) (string, bool) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, bundleDownloads+"/latest", nil)
+	if err != nil {
+		return "", false
+	}
+	client := &http.Client{
+		Timeout:       30 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", false
+	}
+	resp.Body.Close()
+	tag := path.Base(resp.Header.Get("Location"))
+	if resp.StatusCode/100 != 3 || !strings.HasPrefix(tag, "v") || !tagPattern.MatchString(tag) {
+		return "", false
+	}
+	return tag, true
+}
+
+// probe reports whether url answers a HEAD request, with the size it states.
+func probe(ctx context.Context, url string) (int64, bool) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, url, nil)
+	if err != nil {
+		return 0, false
+	}
+	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
+	if err != nil {
+		return 0, false
+	}
+	resp.Body.Close()
+	return max(resp.ContentLength, 0), resp.StatusCode == http.StatusOK
 }
 
 // readDigest returns the first field of a sha256 file.

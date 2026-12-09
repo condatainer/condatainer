@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
@@ -44,5 +45,30 @@ func TestKeepPreviousHoldsTheReplacedBinary(t *testing.T) {
 		if got, err := os.ReadFile(prev); err != nil || string(got) != content {
 			t.Fatalf(".prev = %q, %v; want the replaced %q", got, err, content)
 		}
+	}
+}
+
+func TestAuthorizeGitHubSendsTheTokenToTheGitHubAPIOnly(t *testing.T) {
+	t.Setenv("GITHUB_TOKEN", "secret")
+	for url, want := range map[string]string{
+		"https://api.github.com/repos/o/r/releases": "Bearer secret",
+		"https://github.com/o/r/releases":           "",
+		"https://example.org/releases":              "",
+	} {
+		req, err := http.NewRequest(http.MethodGet, url, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		authorizeGitHub(req)
+		if got := req.Header.Get("Authorization"); got != want {
+			t.Errorf("%s: Authorization = %q, want %q", url, got, want)
+		}
+	}
+
+	t.Setenv("GITHUB_TOKEN", "")
+	req, _ := http.NewRequest(http.MethodGet, "https://api.github.com/x", nil)
+	authorizeGitHub(req)
+	if got := req.Header.Get("Authorization"); got != "" {
+		t.Errorf("no token: Authorization = %q, want none", got)
 	}
 }

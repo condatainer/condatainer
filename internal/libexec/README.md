@@ -36,7 +36,7 @@ The self-provisioned toolchain: one directory holding micromamba and the Apptain
 ## Install and update
 
 - `update --libexec` takes the update lock first. Only someone who can write the directory can update it.
-- **Bundle.** The newest release of `condatainer/libexec` is looked up, and the archive for this architecture is downloaded.
+- **Bundle.** The release of `condatainer/libexec` is found, and the archive for this architecture is downloaded.
   - Its sha256 is checked before anything is unpacked.
   - It is unpacked into `.staging/` inside the toolchain, so renaming a file into place never crosses a filesystem.
   - Apptainer and squashfs-tools are run from there and checked against their version floors before any installed file changes.
@@ -52,6 +52,16 @@ The self-provisioned toolchain: one directory holding micromamba and the Apptain
   - A rebuilt archive of the same version is installed. A bundle with no recorded archive is kept on its version.
 - A failed update leaves the previous manifest. Running it again repairs the install. There is no rollback copy.
 - **Micromamba.** The standalone release for this platform is downloaded and checked beside `bin/micromamba`, then renamed over it.
+- **Release lookups.** The GitHub API limits a request with no login by address.
+  - Runners and clusters share addresses, so a lookup is refused at times with HTTP 403.
+  - The bundle does not use the API when the download address answers.
+    - The newest release is the tag that `releases/latest` redirects to.
+    - A full version, such as `1.5.4`, names its own tag.
+    - A partial version, such as `1.5`, or a release the address does not know, is looked up in the API.
+  - Micromamba without a version downloads from `releases/latest/download`, so it needs no lookup either. A version needs the API.
+  - `GITHUB_TOKEN`, when set, is sent to `api.github.com` only, which lifts the limit.
+  - A refused, throttled or failed lookup is tried again after 5 and 15 seconds.
+  - A lookup whose answer says the limit is used up is not tried again, since waiting seconds does not help.
 - A directory holding anything else is refused, never written into, so a mistyped `CNT_LIBEXEC` loses nothing.
 
 ## AppArmor

@@ -28,7 +28,8 @@ var updateCmd = &cobra.Command{
   apptainer: Apptainer and the tools it and CondaTainer use.
   micromamba: the standalone micromamba binary.
   With no name, both are installed or updated.
-  Writes to $CNT_ROOT/libexec, or $CNT_LIBEXEC when set.`,
+  Writes to $CNT_ROOT/libexec, or $CNT_LIBEXEC when set.
+  Set GITHUB_TOKEN for a higher GitHub request limit.`,
 	Example: `  condatainer update                          # Refresh recipes and helpers
   condatainer update --libexec                # Apptainer and micromamba
   condatainer update --libexec apptainer      # Apptainer only

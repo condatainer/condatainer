@@ -128,9 +128,10 @@ func serveReleases(t *testing.T, rels ...fakeRelease) {
 		mux.HandleFunc("/a/"+rel.version, func(w http.ResponseWriter, r *http.Request) { w.Write(rel.archive) })
 		mux.HandleFunc("/s/"+rel.version, func(w http.ResponseWriter, r *http.Request) { fmt.Fprintf(w, "%s  archive\n", hexSum) })
 	}
-	old := bundleAPI
-	bundleAPI = srv.URL + "/releases"
-	t.Cleanup(func() { bundleAPI = old })
+	// The download address answers nothing, so every lookup goes through the API.
+	oldAPI, oldDownloads := bundleAPI, bundleDownloads
+	bundleAPI, bundleDownloads = srv.URL+"/releases", srv.URL+"/dl"
+	t.Cleanup(func() { bundleAPI, bundleDownloads = oldAPI, oldDownloads })
 }
 
 // serveRelease publishes one release. A checksum of badSum, when set, replaces the real one.
@@ -490,6 +491,60 @@ func TestUpdateSetsModesAndFollowsTheGroupBit(t *testing.T) {
 		}
 		if info, err := os.Stat(filepath.Join(dir, "var", "apptainer", "mnt", "session")); err != nil || info.Mode().Perm()&0o055 != 0o055 {
 			t.Errorf("%s: the session directory is not readable by others: %v, %v", name, info, err)
+		}
+	}
+}
+
+// serveDownloads publishes one release at the download address only, and counts the requests the API gets.
+func serveDownloads(t *testing.T, version string, archive []byte) *int {
+	t.Helper()
+	arch, err := bundleArch()
+	if err != nil {
+		t.Skip(err)
+	}
+	apiCalls := new(int)
+	mux := http.NewServeMux()
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	mux.HandleFunc("/releases", func(w http.ResponseWriter, r *http.Request) {
+		*apiCalls++
+		http.NotFound(w, r)
+	})
+	mux.HandleFunc("/releases/", func(w http.ResponseWriter, r *http.Request) {
+		*apiCalls++
+		http.NotFound(w, r)
+	})
+	mux.HandleFunc("/dl/latest", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/dl/tag/v"+version, http.StatusFound)
+	})
+	name := fmt.Sprintf("libexec-%s-linux-%s.tar.gz", version, arch)
+	sum := sha256.Sum256(archive)
+	base := "/dl/download/v" + version + "/"
+	mux.HandleFunc(base+name, func(w http.ResponseWriter, r *http.Request) { w.Write(archive) })
+	mux.HandleFunc(base+name+".sha256", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, "%s  archive\n", hex.EncodeToString(sum[:]))
+	})
+
+	oldAPI, oldDownloads := bundleAPI, bundleDownloads
+	bundleAPI, bundleDownloads = srv.URL+"/releases", srv.URL+"/dl"
+	t.Cleanup(func() { bundleAPI, bundleDownloads = oldAPI, oldDownloads })
+	return apiCalls
+}
+
+// The newest release, and a full version, are named by the download address, with no API request.
+func TestUpdateFindsTheBundleWithoutTheAPI(t *testing.T) {
+	for _, spec := range []string{"apptainer", "apptainer@1.5.4"} {
+		dir := withLibexecDir(t)
+		apiCalls := serveDownloads(t, "1.5.4", tarball(t, fakeBundle(t, "1.5.4", nil)))
+		if err := Update(context.Background(), false, spec); err != nil {
+			t.Fatalf("Update(%s): %v", spec, err)
+		}
+		if m, err := readManifest(dir); err != nil || m.Apptainer != "1.5.4" {
+			t.Errorf("%s installed %q, want 1.5.4 (%v)", spec, m.Apptainer, err)
+		}
+		if *apiCalls != 0 {
+			t.Errorf("%s: the API got %d requests, want none", spec, *apiCalls)
 		}
 	}
 }

@@ -29,7 +29,7 @@ var (
 const overlayFreezeHelp = `Pack a writable overlay into an immutable snapshot.
 
 - The environment is kept exactly as it is, not rebuilt.
-- Every .env line is NAME=value or a comment, and none sets PATH.
+- Every .env line is NAME=value, unset NAME or a comment, and none sets PATH.
 - The snapshot has no recipe behind it, so back it up or push it.
 - ` + "`overlay unfreeze`" + ` makes a standalone writable copy of it.
 

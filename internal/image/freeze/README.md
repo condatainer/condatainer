@@ -62,6 +62,7 @@
 - A mount skips such a line, since it has nothing to lose.
 - An `unset NAME` line drops the name from the snapshot's variables as the artifact is made. The artifact records no unset, so nothing about it changes the key or the compare read.
 - An unset of a name the snapshot does not set only warns, so a rebuilt snapshot does not break the `.env`.
+- An `.img` with no files still freezes over a snapshot when its `.env` sets or unsets a variable, since that change is what the freeze carries. With nothing in either it is refused as an empty overlay.
 
 ## The artifact's mode
 

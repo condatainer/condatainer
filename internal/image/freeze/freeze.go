@@ -120,7 +120,8 @@ func Freeze(ctx context.Context, opts Options) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	if len(entries) == 0 {
+	// An .img with nothing in it still freezes over a snapshot when its .env changes the variables.
+	if len(entries) == 0 && !(opts.Snapshot != "" && len(sidecar.Vars)+len(sidecar.Unset) > 0) {
 		return Result{}, fmt.Errorf("%w: %s", ErrEmptyOverlay, opts.Image)
 	}
 

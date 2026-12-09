@@ -21,7 +21,8 @@ var selfUpdateCmd = &cobra.Command{
 	Short: "Update condatainer to the latest version",
 	Long: `Download the latest condatainer from GitHub and replace the current binary.
 
-- The replaced binary is kept as a hidden .prev beside it.`,
+- The replaced binary is kept as a hidden .prev beside it.
+- Set GITHUB_TOKEN for a higher GitHub request limit.`,
 	Example: `  condatainer self-update        # Update to the latest stable version
   condatainer self-update --yes
   condatainer self-update -f`,
@@ -39,6 +40,13 @@ func init() {
 	rootCmd.AddCommand(selfUpdateCmd)
 	selfUpdateCmd.Flags().BoolVarP(&selfUpdateForce, "force", "f", false, "Force update even if already on latest version")
 	selfUpdateCmd.Flags().BoolVar(&selfUpdateDev, "dev", false, "Include pre-release versions")
+}
+
+// authorizeGitHub sends GITHUB_TOKEN, when it is set, with a request to the GitHub API and to no other host.
+func authorizeGitHub(req *http.Request) {
+	if token := os.Getenv("GITHUB_TOKEN"); token != "" && req.URL.Host == "api.github.com" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
 }
 
 func runSelfUpdate(cmd *cobra.Command, args []string) error {
@@ -81,6 +89,7 @@ func runSelfUpdate(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fmt.Errorf("failed to fetch release information: %w", err)
 	}
+	authorizeGitHub(req)
 	resp, err := (&http.Client{Timeout: time.Minute}).Do(req)
 	if err != nil {
 		return fmt.Errorf("failed to fetch release information: %w", err)
@@ -88,7 +97,14 @@ func runSelfUpdate(cmd *cobra.Command, args []string) error {
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("failed to fetch release: HTTP %d", resp.StatusCode)
+		err := fmt.Errorf("failed to fetch release: HTTP %d", resp.StatusCode)
+		if resp.StatusCode == http.StatusForbidden && resp.Header.Get("X-RateLimit-Remaining") == "0" {
+			err = fmt.Errorf("%w, the request limit is used up", err)
+			if os.Getenv("GITHUB_TOKEN") == "" {
+				err = fmt.Errorf("%w; set GITHUB_TOKEN for a higher limit", err)
+			}
+		}
+		return err
 	}
 
 	type releaseAsset struct {

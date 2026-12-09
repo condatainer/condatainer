@@ -28,7 +28,7 @@ go test -v ./internal/build -run TestParseScriptMetadata
 - `config/`: layered config (flags > env > user > extra-root > cnt-root > defaults) and data directory search.
 - `settings/`: the registry of config keys. A package declares the keys it reads and reads them through typed handles.
 - `credential/`: per-layer `credentials.json` for registry logins and recipe-source tokens. Lookup and file permissions.
-- `helper/`, `helperhistory/`: helper service jobs and their shared run history.
+- `helper/`: helper service jobs and their run history.
 - `image/`: overlay CRUD (ext3, SquashFS, sif), freeze, resize, locking.
 - `libexec/`: self-provisioned toolchain: micromamba, and the Apptainer bundle (`apptainer`, `mksquashfs`, `squashfuse_ll`, `fuse-overlayfs`, `fuse2fs`) downloaded from the `condatainer/libexec` release.
 - `lifecycle/`: the releases at which a name was added, deprecated and retired, the check on them, and the running client's release.

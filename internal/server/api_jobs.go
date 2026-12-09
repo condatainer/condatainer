@@ -300,6 +300,10 @@ func (s *srv) handleHelperStop(w http.ResponseWriter, r *http.Request, id string
 	} else if err := helper.StopRun(s.ctx, run); errors.Is(err, helper.ErrOtherHost) {
 		http.Error(w, err.Error(), http.StatusConflict)
 		return
+	} else if errors.Is(err, helper.ErrCancelUnconfirmed) {
+		log.Warn("server: stop not confirmed", "id", id, "jobID", run.JobID, "err", err)
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
 	} else if err != nil {
 		log.Warn("server: stop failed", "id", id, "jobID", run.JobID, "err", err)
 	}

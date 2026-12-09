@@ -23,6 +23,8 @@ func TestFreezeRefusesAnEnvItCannotCarry(t *testing.T) {
 		{"sets PATH", "REF=/data\nPATH={prefix}/tools:$PATH  ## extra tools\n", ".env", ErrSidecarPath},
 		{"line without =", "# why\n\nREF=/data\nBAD /oops\n", ".env:4", container.ErrEnvLine},
 		{"line without a name", "=/oops\n", ".env:1", container.ErrEnvLine},
+		{"name with a blank", "MY VAR=x\n", ".env:1", container.ErrEnvLine},
+		{"quote that never closes", "A=\"x\nB=y\n", ".env:1", container.ErrEnvLine},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()

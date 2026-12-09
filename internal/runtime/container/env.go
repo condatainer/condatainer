@@ -13,6 +13,7 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/image"
+	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/toolpath"
 	"github.com/condatainer/condatainer/internal/utils"
 )
@@ -160,7 +161,7 @@ func imgContribution(imgPath string) (Contribution, *Diagnostic) {
 		Notes:   map[string]string{},
 	}
 
-	vars, err := ReadEnvSidecar(imgPath)
+	vars, problems, err := ReadEnvSidecar(imgPath)
 	if err != nil {
 		return c, &Diagnostic{
 			Level:   "warn",
@@ -173,65 +174,74 @@ func imgContribution(imgPath string) (Contribution, *Diagnostic) {
 			c.Notes[v.Key] = strings.ReplaceAll(v.Note, "{prefix}", EnvPrefix)
 		}
 	}
+	if len(problems) > 0 {
+		return c, &Diagnostic{Level: "warn", Message: errors.Join(problems...).Error()}
+	}
 	return c, nil
 }
 
 // ErrEnvLine reports a .env line that is neither NAME=value, a comment nor blank.
-var ErrEnvLine = errors.New("not a NAME=value line or a comment")
+var ErrEnvLine = errors.New("not a valid .env line")
 
 // ReadEnvSidecar reads the .env beside a writable overlay, with {prefix} left intact: substituting it is the caller's job, since a frozen artifact keeps the token and resolves it at load time.
 //   - A missing sidecar is not an error.
-//   - A line that sets nothing is skipped.
-func ReadEnvSidecar(imgPath string) ([]meta.EnvVar, error) { return readEnvSidecar(imgPath, false) }
-
-// ReadEnvSidecarStrict is ReadEnvSidecar for a caller that cannot lose a line: one that sets nothing and is no comment is an ErrEnvLine naming it.
-func ReadEnvSidecarStrict(imgPath string) ([]meta.EnvVar, error) {
-	return readEnvSidecar(imgPath, true)
+//   - A line that cannot be read is left out and returned in problems, each an ErrEnvLine naming the line.
+func ReadEnvSidecar(imgPath string) (vars []meta.EnvVar, problems []error, err error) {
+	return readEnvSidecar(imgPath)
 }
 
-func readEnvSidecar(imgPath string, strict bool) ([]meta.EnvVar, error) {
+// ReadEnvSidecarStrict is ReadEnvSidecar for a caller that cannot lose a line: the first line that cannot be read is the error.
+func ReadEnvSidecarStrict(imgPath string) ([]meta.EnvVar, error) {
+	vars, problems, err := readEnvSidecar(imgPath)
+	if err == nil && len(problems) > 0 {
+		err = problems[0]
+	}
+	return vars, err
+}
+
+func readEnvSidecar(imgPath string) ([]meta.EnvVar, []error, error) {
 	file, err := os.Open(imgPath + ".env")
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, nil
+			return nil, nil, nil
 		}
-		return nil, err
+		return nil, nil, err
 	}
 	defer file.Close()
 
 	var vars []meta.EnvVar
+	var problems []error
 	scanner := bufio.NewScanner(file)
 	for number := 1; scanner.Scan(); number++ {
-		key, value, note, ok := parseEnvLine(scanner.Text())
-		if !ok {
-			if text := strings.TrimSpace(scanner.Text()); strict && text != "" && !strings.HasPrefix(text, "#") {
-				return nil, fmt.Errorf("%s.env:%d: %w", imgPath, number, ErrEnvLine)
-			}
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		vars = append(vars, meta.EnvVar{Key: key, Value: value, Note: note})
+		v, err := parseEnvLine(line)
+		if err != nil {
+			problems = append(problems, fmt.Errorf("%s.env:%d: %w: %w", imgPath, number, ErrEnvLine, err))
+			continue
+		}
+		vars = append(vars, v)
 	}
 	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("%s.env: %w", imgPath, err)
+		return nil, nil, fmt.Errorf("%s.env: %w", imgPath, err)
 	}
-	return vars, nil
+	return vars, problems, nil
 }
 
-func parseEnvLine(line string) (key, value, note string, ok bool) {
-	line = strings.TrimSpace(line)
-	if line == "" || strings.HasPrefix(line, "#") {
-		return "", "", "", false
+// parseEnvLine reads one NAME=value line, with its ## note.
+func parseEnvLine(line string) (meta.EnvVar, error) {
+	name, value, note, ok, err := notation.Assignment(line)
+	switch {
+	case err != nil:
+		return meta.EnvVar{}, err
+	case !ok:
+		return meta.EnvVar{}, errors.New("there is no =")
+	case !utils.IsVariableName(name):
+		return meta.EnvVar{}, utils.Accepting(fmt.Errorf("%q is not a variable name", name), ": letters, digits and underscores, not starting with a digit")
 	}
-	key, rest, found := strings.Cut(line, "=")
-	key = strings.TrimSpace(key)
-	if !found || key == "" {
-		return "", "", "", false
-	}
-	// The value may itself contain '=', so only the first one separates.
-	if v, n, hasNote := strings.Cut(rest, "##"); hasNote {
-		return key, strings.TrimSpace(v), strings.TrimSpace(n), true
-	}
-	return key, strings.TrimSpace(rest), "", true
+	return meta.EnvVar{Key: name, Value: value, Note: note}, nil
 }
 
 // CollectOverlayEnv resolves environment variables for the given overlay paths,

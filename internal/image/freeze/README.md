@@ -58,7 +58,7 @@
 ## The `.env`
 
 - A `.env` that sets `PATH` is refused before anything is read, since a frozen overlay could never apply it.
-- A line that is not `NAME=value` or a comment is refused. A bare freeze removes the `.env`, so a skipped line would be lost.
+- A line that is not `NAME=value` or a comment is refused, as is one whose name or quoting cannot be read. A bare freeze removes the `.env`, so a skipped line would be lost.
 - A mount skips such a line, since it has nothing to lose.
 
 ## The artifact's mode

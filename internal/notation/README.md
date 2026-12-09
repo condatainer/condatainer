@@ -42,6 +42,7 @@ Reads the `#KEY: value options ## comment` header lines of recipes, run scripts 
   - An option that takes one value takes one span around all of it. Part of a value in quotes is refused.
   - A list type reads its entries already split, since the joined text could not say which comma was quoted.
   - The `##` note and the words follow one rule for quoted spans, so the two cannot disagree.
+  - A `.env` line, `NAME=value ## note`, reads its value by the same span rule, through `Assignment`. An unquoted value takes blanks and ends at the first `##`, since a file of variables has no words.
 - A list keeps the order written and is never sorted.
   - `sort=up` or `sort=down` declares the order a value list keeps. Reading never checks it, since order changes nothing that is built or resolved, and lint does.
 - A continued line puts a blank where it breaks, unless one is there or the break follows a comma or `=`. Joining with nothing would glue two words that were only wrapped.

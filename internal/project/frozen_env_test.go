@@ -7,7 +7,7 @@ import (
 
 	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
-	"github.com/condatainer/condatainer/internal/helperhistory"
+	"github.com/condatainer/condatainer/internal/helper/helperhistory"
 	"github.com/condatainer/condatainer/internal/project/lock"
 )
 

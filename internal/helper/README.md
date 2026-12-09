@@ -207,4 +207,4 @@ Runs the lifecycle of a helper service job: resolve params, check overlays, subm
 - A run with no added overlays and no slot has nothing to offer, so it is skipped.
 - Reuse is offered, never applied silently. The CLI offers the newest on a fresh start. The web UI has an "Overlay history" button, enabled only when there is something to reuse, that opens a list to choose from.
 - The same records feed the project's "used but not pinned" signals, slot overlays included.
-- It is a separate package, `internal/helperhistory`, because `internal/project` reads it and `internal/helper` already imports `internal/project`.
+- It is a separate package, `internal/helper/helperhistory`, because `internal/project` reads it and `internal/helper` already imports `internal/project`.

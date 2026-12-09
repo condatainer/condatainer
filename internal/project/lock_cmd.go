@@ -10,7 +10,7 @@ import (
 
 	"github.com/condatainer/condatainer/internal/artifact/key"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
-	"github.com/condatainer/condatainer/internal/helperhistory"
+	"github.com/condatainer/condatainer/internal/helper/helperhistory"
 	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/project/lock"

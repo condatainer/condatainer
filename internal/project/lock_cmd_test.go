@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/condatainer/condatainer/internal/config"
-	"github.com/condatainer/condatainer/internal/helperhistory"
+	"github.com/condatainer/condatainer/internal/helper/helperhistory"
 	"github.com/condatainer/condatainer/internal/project/lock"
 	"github.com/condatainer/condatainer/internal/runtime/mount/mounttest"
 )

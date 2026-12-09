@@ -23,7 +23,7 @@ An #AUTOUPDATE: line names what to update and where its versions come from:
   #AUTOUPDATE: ph.version source=github query=owner/repo regex=@version
 
 - A listed version that is gone from its source is removed, with a warning.
-- A line that would add more than --max-new versions is refused.
+- A line adding more versions than --max-new, and than it lists, is refused.
 - A built-in regex=, such as @version, and source=dep have no such limit.
 - A line that fails is left as written, and the others go on.
 - Set GITHUB_TOKEN for a higher GitHub request limit.

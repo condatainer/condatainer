@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/condatainer/condatainer/internal/catalog/source"
+	"github.com/condatainer/condatainer/internal/catalog/source/autoupdate"
 	"github.com/condatainer/condatainer/internal/notation"
 )
 
@@ -24,7 +25,7 @@ func TestEveryHeaderIsDescribed(t *testing.T) {
 		}
 	}
 	for _, kind := range headerKinds() {
-		for _, h := range notation.Describe(kind.header) {
+		for _, h := range kind.headers() {
 			check(kind.title+" "+h.Key, h.Doc)
 			for _, o := range h.Options {
 				check(kind.title+" "+h.Key+" "+o.Name+"=", o.Doc)
@@ -82,7 +83,7 @@ func TestCompleteExamplesPassLint(t *testing.T) {
 func TestHeaderExamples(t *testing.T) {
 	for _, kind := range headerKinds() {
 		headers := map[string]notation.Header{} // by the file that holds its examples
-		for _, h := range notation.Describe(kind.header) {
+		for _, h := range kind.headers() {
 			headers[headerExampleFile(h.Key)] = h
 		}
 		found := map[string]bool{}
@@ -125,7 +126,7 @@ func TestHeaderExamples(t *testing.T) {
 func checkHeaderExample(t *testing.T, kind headerKind, key, example string) {
 	t.Helper()
 	var keys []string
-	for _, h := range notation.Describe(kind.header) {
+	for _, h := range kind.headers() {
 		keys = append(keys, h.Key)
 	}
 	holds := false
@@ -138,7 +139,11 @@ func checkHeaderExample(t *testing.T, kind headerKind, key, example string) {
 	if !holds {
 		t.Errorf("%s: an example of %s does not hold it:\n%s", kind.title, key, example)
 	}
-	warns, err := notation.DecodeHeader([]byte(example), reflect.New(reflect.TypeOf(kind.header)).Interface())
+	var header any = kind.header
+	if key == autoupdate.Key {
+		header = autoupdate.UpdateHeader{} // the reader of the kind ignores it, so the updater's checks its options
+	}
+	warns, err := notation.DecodeHeader([]byte(example), reflect.New(reflect.TypeOf(header)).Interface())
 	if err != nil || len(warns) > 0 {
 		t.Errorf("%s: an example of %s: %v %v\n%s", kind.title, key, err, warns, example)
 	}

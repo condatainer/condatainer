@@ -1,0 +1,5 @@
+#AUTOUPDATE: ph.version source=github query=coder/code-server regex=@version
+---
+#AUTOUPDATE: ph.gencode_version source=dep
+---
+#AUTOUPDATE: dep.samtools.version source=conda query=bioconda::samtools

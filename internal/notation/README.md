@@ -22,7 +22,8 @@ Reads the `#KEY: value options ## comment` header lines of recipes, run scripts 
   - A part tagged `notation:"ignore"` holds headers that only another program reads, such as one that rewrites the file.
   - Its lines are accepted and nothing is decoded, so a mistake in one never stops a build or a run.
   - Its keys are known, so one below the header block is reported.
-  - They are in no reference, released name or minimum, since they change nothing a client does.
+  - They are in no released name or minimum, since they change nothing a client does.
+  - `Describe` of the reading struct leaves them out. A reference lists them by describing the part itself.
 - A value type parses its own grammar, with its default unit and range. The decoder knows strings, booleans, whole numbers, lists and `UnmarshalText`, and nothing about memory, time or overlays.
   - A header field may be such a type too, read from the whole value, as a text header is.
 - `#MIN_VERSION:` is read before anything else, and a file for a newer client reports only that.

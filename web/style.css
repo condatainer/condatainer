@@ -41,7 +41,7 @@ body{font-family:var(--sans);font-size:14px;color:var(--text);background:var(--b
    override the inherited -webkit-user-select:none from body. */
 input,textarea,select,.selectable,
 .tv-pre,.tv-err,.term-box,.prog-pill-log,
-.log-line,.log-pre,.d-val,.d-val-col,.code-block>:not(button),
+.log-line,.log-pre,.d-val,.d-val-col,.code-block>:not(button),.code-chunk code,
 .jc-lastmsg,.ov-notice,.oc-note,.modal-question,.modal-error,.modal-empty{-webkit-user-select:text;user-select:text;}
 a{color:var(--accent);text-decoration:none;}
 a:hover{text-decoration:underline;}
@@ -544,6 +544,13 @@ th.file-actions-cell{width:112px;} /* fits the 3 buttons of a folder row (star, 
 .fw-bold{font-weight:600;}
 .empty-link{margin-top:4px;}
 .d-val-col{display:flex;flex-direction:column;gap:2px;}
+.code-chunk{background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-sm);padding:0 2px 0 5px;display:inline-block;max-width:100%;overflow-wrap:anywhere;}
+.code-chunk code{font-family:inherit;color:var(--text);}
+.code-chunk button{display:inline;border:0;background:none;color:var(--muted);padding:0 3px;margin-left:2px;cursor:pointer;line-height:1;vertical-align:baseline;-webkit-user-select:none;user-select:none;}
+.code-chunk button:hover{color:var(--text);}
+.code-chunk.block{display:block;position:relative;margin:2px 0;padding:6px 28px 6px 8px;white-space:pre-wrap;}
+.code-chunk.block button{position:absolute;top:5px;right:4px;margin:0;}
+.code-chunk .icon{width:12px;height:12px;vertical-align:-2px;}
 .log-ts{color:var(--muted);margin-right:8px;-webkit-user-select:none;user-select:none;} /* excluded from message text selection */
 .log-notice{padding-top:4px;padding-bottom:4px;}
 .log-pre{margin:0;padding:4px 0;color:var(--text);white-space:pre-wrap;word-break:break-all;}

@@ -1,5 +1,12 @@
-/* ── Message text renderer (linkifies URLs) ─ */
+/* ── Message text renderer (code chunks, linkified URLs) ─ */
 function appendMsgText(text, container) {
+  splitSpans(text).forEach(part => {
+    if (part.code) container.appendChild(codeChunk(part.text, part.block));
+    else appendLinked(part.text, container);
+  });
+}
+
+function appendLinked(text, container) {
   const urlRe = /https?:\/\/\S+/g;
   let last = 0, m;
   while ((m = urlRe.exec(text)) !== null) {
@@ -10,6 +17,20 @@ function appendMsgText(text, container) {
     last = m.index + m[0].length;
   }
   if (last < text.length) container.appendChild(document.createTextNode(text.slice(last)));
+}
+
+function codeChunk(text, block) {
+  const chunk = document.createElement('span');
+  chunk.className = block ? 'code-chunk block' : 'code-chunk';
+  const code = document.createElement('code');
+  code.textContent = text;
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.title = 'Copy';
+  btn.innerHTML = iconSvg('content_copy');
+  btn.onclick = function() { copyStr(text, this); };
+  chunk.append(code, btn);
+  return chunk;
 }
 
 /* ── Jobs section ────────────────────────── */
@@ -115,7 +136,7 @@ function jobCardHTML(j, stableJobIds) {
           : '') +
       '</div>' +
       '<div class="jc-walltime" id="jwall-' + id + '">' + walltimeEl + '</div>' +
-      (lastMsg ? '<div class="jc-lastmsg">"' + escHtml(lastMsg) + '"</div>' : '') +
+      (lastMsg ? '<div class="jc-lastmsg">"' + escHtml(plainText(lastMsg)) + '"</div>' : '') +
       (url
         ? '<div class="jc-access" onclick="event.stopPropagation()">' +
             '<a class="jc-link" href="' + escHtml(goURL(url)) + '" target="_blank" title="' + escHtml(url) + '">' +
@@ -344,7 +365,7 @@ function switchDetailTab(tab) {
         const card = gid('jcard-' + detailJobId);
         if (card) {
           const lm = card.querySelector('.jc-lastmsg');
-          if (lm) lm.textContent = '"' + (m.text || '') + '"';
+          if (lm) lm.textContent = '"' + plainText(m.text || '') + '"';
         }
       } catch {}
     };

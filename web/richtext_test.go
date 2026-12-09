@@ -2,6 +2,7 @@ package web
 
 import (
 	"os/exec"
+	"path/filepath"
 	"testing"
 )
 
@@ -12,7 +13,12 @@ func TestRichtextJS(t *testing.T) {
 	if err != nil {
 		t.Skip("node not found")
 	}
-	out, err := exec.Command(node, "--test", "test/").CombinedOutput()
+	// The files are named, since not every node version takes a directory.
+	files, err := filepath.Glob("test/*.test.js")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no JavaScript test found: %v", err)
+	}
+	out, err := exec.Command(node, append([]string{"--test"}, files...)...).CombinedOutput()
 	if err != nil {
 		t.Fatalf("node --test failed: %v\n%s", err, out)
 	}

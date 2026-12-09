@@ -83,7 +83,7 @@ The dashboard HTTP server and the reverse proxy to helper services.
 ## Job messages
 
 - The detail panel gets a run's messages from one stream: a replay of the events file, then live messages.
-- The watcher publishes live messages from its own read of the file, at its own pace. It can be behind the file by a tick, or by the minute it leaves a run with no history entry.
+- The watcher publishes live messages from its own read of the file, at its own pace. It can be behind the file by a tick, or, for a directory over a minute old, by the minute it leaves a run with no history entry.
   - A message can reach the stream through both the replay and the watcher.
 - Every message carries the offset just after its line in the events file. The stream drops a live message whose offset the replay already covered.
   - A message count or a timestamp cannot tell the two copies apart. The offset can.

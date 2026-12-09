@@ -624,17 +624,31 @@ func pruneStaleTmpdirs() {
 //   - Collision within the same second is prevented by probing the state dir: if it already exists a "-2", "-3", … suffix is appended.
 func newHelperID(name string) string {
 	base := name + "-" + time.Now().Format("20060102-150405")
-	stateDir := config.GetHelperStateDir(base)
-	if err := os.Mkdir(stateDir, utils.PermDir); err == nil {
+	if makeStateDir(base) {
 		return base
 	}
 	for i := 2; i <= 99; i++ {
-		candidate := fmt.Sprintf("%s-%d", base, i)
-		if err := os.Mkdir(config.GetHelperStateDir(candidate), utils.PermDir); err == nil {
+		if candidate := fmt.Sprintf("%s-%d", base, i); makeStateDir(candidate) {
 			return candidate
 		}
 	}
 	return base // fallback: extremely unlikely to reach here
+}
+
+// makeStateDir creates the state directory of a run and reports whether it is new.
+//   - The events file and the job log are created empty in it.
+//   - A file the job creates later would stay unseen on this host for the lookup cache time of an NFS client.
+func makeStateDir(id string) bool {
+	dir := config.GetHelperStateDir(id)
+	if err := os.Mkdir(dir, utils.PermDir); err != nil {
+		return false
+	}
+	for _, name := range []string{"events", "job.log"} {
+		if f, err := utils.CreateFileWritable(filepath.Join(dir, name)); err == nil {
+			f.Close()
+		}
+	}
+	return true
 }
 
 // buildHelperScriptSpecs constructs a ScriptSpecs for use with CreateScriptWithSpec.

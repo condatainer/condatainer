@@ -65,6 +65,12 @@ Runs the lifecycle of a helper service job: resolve params, check overlays, subm
 - A run executes a copy of the script in its state dir, made at submission. Changing the helper-scripts directory then cannot interrupt a run.
 - The first line must be an allowed interpreter line, and the run executes that interpreter on the copy.
 
+## State files
+
+- The state dir is made on the login node, with `events` and `job.log` created empty in it.
+  - A file the job creates on a compute node stays unseen on the login node for the NFS lookup cache time, about 30 seconds.
+  - The run would stay `pending` and its tunnel closed for that time.
+
 ## Binds
 
 - The job script fills in a `#BIND:` line and passes it to `exec --bind`. `exec` needs no flag of its own for helpers.

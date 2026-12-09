@@ -486,3 +486,22 @@ func TestHelperJobScriptKeepsValuesWhole(t *testing.T) {
 		t.Errorf("command lacks %s:\n%s", want, command)
 	}
 }
+
+func TestNewHelperIDCreatesTheStateFiles(t *testing.T) {
+	if err := os.MkdirAll(filepath.Dir(config.GetHelperStateDir("x")), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	first, second := newHelperID("code-server"), newHelperID("code-server")
+	if first == second {
+		t.Fatalf("two runs share the id %q", first)
+	}
+	for _, id := range []string{first, second} {
+		for _, path := range []string{EventsFilePath(id), JobLogFilePath(id)} {
+			info, err := os.Stat(path)
+			if err != nil || info.Size() != 0 {
+				t.Errorf("%s: want an empty file, got %v, %v", path, info, err)
+			}
+		}
+		t.Cleanup(func() { os.RemoveAll(StateDir(id)) })
+	}
+}

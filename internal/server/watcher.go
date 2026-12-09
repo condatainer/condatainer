@@ -28,8 +28,9 @@ const schedPollInterval = 30 * time.Second
 const runningSchedPollInterval = 5 * time.Minute
 
 // unrecordedRecheck is how long a state directory with no history entry is left alone before
-// the history is read for it again. A directory appears a moment before its entry does, and
-// one left by a pruned run never gets an entry.
+// the history is read for it again.
+//   - A directory younger than this is read on every tick, because its entry follows within moments.
+//   - An older one is left by a pruned run and never gets an entry.
 const unrecordedRecheck = time.Minute
 
 // tunnelReopenInterval is the minimum time between tunnel reopen attempts for a helper
@@ -234,6 +235,12 @@ func (w *watcher) tick() {
 	}
 }
 
+// newStateDir reports whether the state directory of id was made less than unrecordedRecheck ago.
+func newStateDir(id string) bool {
+	info, err := os.Stat(helper.StateDir(id))
+	return err == nil && time.Since(info.ModTime()) < unrecordedRecheck
+}
+
 func (w *watcher) pollHelper(id string) {
 	if _, isDone := w.done[id]; isDone {
 		return
@@ -245,7 +252,9 @@ func (w *watcher) pollHelper(id string) {
 		}
 		run := helper.HistoryEntryForID(id)
 		if run == nil {
-			w.unrecorded[id] = time.Now()
+			if !newStateDir(id) {
+				w.unrecorded[id] = time.Now()
+			}
 			return
 		}
 		delete(w.unrecorded, id)

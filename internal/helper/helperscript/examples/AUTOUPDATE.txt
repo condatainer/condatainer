@@ -1,0 +1,3 @@
+#AUTOUPDATE: slot.igv source=conda query=bioconda::igv update_default=true
+---
+#AUTOUPDATE: param.python source=conda query=conda-forge::python regex=^(\d+\.\d+)\.\d+$ min=3.10

@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"path"
 	"slices"
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/build/recipe"
 	"github.com/condatainer/condatainer/internal/helper/helperscript"
 	"github.com/condatainer/condatainer/internal/notation"
+	"github.com/condatainer/condatainer/internal/registry"
 	"github.com/condatainer/condatainer/internal/runtime/mount"
 	"github.com/condatainer/condatainer/internal/runtime/runscript"
 )
@@ -94,7 +96,12 @@ func (s *scanned) lint(level Level) ([]Finding, target) {
 			found = append(found, s.depFindings(rec)...)
 			if err == nil {
 				s.recipe = rec
+				found = append(found, s.tagFindings(rec)...)
 			}
+		}
+		if line := otherThanBash(s.text); line != "" && !strings.HasSuffix(s.name, ".def") {
+			found = append(found, Finding{File: s.display, Line: 1, Severity: SeverityWarning,
+				Message: "a build runs this script with bash, whatever " + line + " says"})
 		}
 	case KindHelper:
 		h, warned, err := helperscript.Check(s.display, s.text)
@@ -107,6 +114,12 @@ func (s *scanned) lint(level Level) ([]Finding, target) {
 		notes, failed = warned, err
 		found = append(found, slotSorts(s.display, h.Slots)...)
 	}
+	// A command refuses a helper or a run script by its first line, before any reader sees the file.
+	if s.kind != KindBuild {
+		if err := notation.CheckShebang(s.text); err != nil {
+			found = append(found, Finding{File: s.display, Line: 1, Severity: SeverityError, Message: err.Error()})
+		}
+	}
 	found = append(found, s.minimumFindings()...)
 	found = append(found, lostWraps(s.display, s.text)...)
 	old := s.nameFindings(level)
@@ -117,6 +130,23 @@ func (s *scanned) lint(level Level) ([]Finding, target) {
 		mod.line = lineOf(s.text, mod.key)
 	}
 	return found, mod
+}
+
+// otherThanBash returns a script's #! line when it names a program that is not bash, itself or through env, and "" otherwise.
+func otherThanBash(text []byte) string {
+	first, _, _ := strings.Cut(string(text), "\n")
+	line, ok := strings.CutPrefix(strings.TrimSpace(first), "#!")
+	if !ok {
+		return ""
+	}
+	words := strings.Fields(line)
+	if len(words) > 0 && path.Base(words[0]) == "env" {
+		words = slices.DeleteFunc(words[1:], func(w string) bool { return strings.HasPrefix(w, "-") })
+	}
+	if len(words) == 0 || path.Base(words[0]) == "bash" {
+		return ""
+	}
+	return "#!" + line
 }
 
 // depFindings is what the build of a recipe would refuse of its #DEP: lines.
@@ -138,6 +168,49 @@ func (s *scanned) depFindings(rec *recipe.Recipe) []Finding {
 		out[i] = Finding{File: s.display, Line: lineOf(s.text, "#DEP"), Key: "#DEP", Severity: SeverityError, Message: e.Error()}
 	}
 	return out
+}
+
+// tagFindings reports the first module name of a recipe that no registry tag can hold.
+//   - Each placeholder is tried at every value it lists, beside the longest value of the others, and the longest name goes first.
+//   - A file named on its own, with no #TARGET:, has no path to take its name from, so it is passed over.
+func (s *scanned) tagFindings(rec *recipe.Recipe) []Finding {
+	if !s.counted && rec.TargetTemplate == "" {
+		return nil
+	}
+	mod := moduleOf(rec)
+	values, longest := map[string][]string{}, map[string]string{}
+	for axis, axisLines := range rec.Axes {
+		for _, l := range axisLines {
+			for _, v := range l.Values {
+				if v == "*" {
+					continue
+				}
+				values[axis] = append(values[axis], v)
+				if len(v) > len(longest[axis]) {
+					longest[axis] = v
+				}
+			}
+		}
+	}
+	template := recipe.NewTemplate(mod.name)
+	names := []map[string]string{longest}
+	for _, axis := range template.Names() {
+		for _, v := range values[axis] {
+			vars := maps.Clone(longest)
+			vars[axis] = v
+			names = append(names, vars)
+		}
+	}
+	for _, vars := range names {
+		name, err := template.Fill(vars)
+		if err != nil {
+			return nil // a placeholder with no #PH: is the reader's problem
+		}
+		if err := registry.CheckTags(name); err != nil {
+			return []Finding{{File: s.display, Line: lineOf(s.text, mod.key), Key: mod.key, Severity: SeverityError, Message: err.Error()}}
+		}
+	}
+	return nil
 }
 
 // lostWraps warns of each header whose note ends in a backslash with a comment line below it.

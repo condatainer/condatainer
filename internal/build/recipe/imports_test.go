@@ -14,7 +14,7 @@ func TestImportsOnlyLeafPackages(t *testing.T) {
 		t.Fatal(err)
 	}
 	const prefix = "github.com/condatainer/condatainer/internal/"
-	allowed := []string{"artifact", "module", "notation", "scheduler/jobrequest", "utils"}
+	allowed := []string{"artifact", "catalog/source/autoupdate", "module", "notation", "scheduler/jobrequest", "utils"}
 	for _, imp := range pkg.Imports {
 		if name, ok := strings.CutPrefix(imp, prefix); ok && !slices.Contains(allowed, name) {
 			t.Errorf("recipe imports %s; it imports only %v", imp, allowed)

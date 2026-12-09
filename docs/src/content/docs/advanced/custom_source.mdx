@@ -69,9 +69,139 @@ condatainer source format .          # Lay them out
 ```
 
 - `lint` reads every recipe and helper, and exits with status 1 when it finds a problem, so a CI job can run it.
+- A recipe's name must be short enough to publish: at most 103 characters, with each `/` counted as two. `lint` reports a longer one.
 - `lint --fix` writes the [`#MIN_VERSION:`](custom_recipe.mdx#min_version) a file needs, and rewrites retired names to their current form. `--level deprecated` does the same for deprecated names.
 - A path can also be a folder or one file. A file outside `recipes/` and `helpers/`, such as a run script, needs `--kind build`, `run` or `helper`.
 - `format` changes only the layout of the headers in recipes and helpers.
+
+## Update Versions
+
+A template lists the versions it builds, and a helper's `#SLOT:` lists the overlays to choose from. `source update` looks up new versions online and writes them into these lists.
+
+An `#AUTOUPDATE:` header line says which list to update and where its versions come from:
+
+```bash title="recipes/code-server-template"
+#!/bin/bash
+#DESC: code-server {{version}}
+#TARGET: code-server/{{version}}
+#PH: version sort=down values=4.149.0,4.146.0
+#INPUT: pkg arch=amd64 url=https://github.com/coder/code-server/releases/download/v{{version}}/code-server-{{version}}-linux-amd64.tar.gz
+#AUTOUPDATE: ph.version source=github query=coder/code-server regex=@version
+
+# ... build commands ...
+```
+
+Run these in the source's root folder:
+
+```bash
+condatainer source update --check .    # Check the lines, without going online
+condatainer source update --dry-run .  # Report what would change
+condatainer source update .            # Write the changes
+```
+
+- Each change is reported with its file and line.
+- A path can also be a folder or one file. A file outside `recipes/` and `helpers/` needs `--kind build` or `helper`.
+- For a source [served over HTTP](#serve-over-http), run `condatainer source index .` afterwards.
+
+### What to Update
+
+The first word after `#AUTOUPDATE:` is the target:
+
+| Target | Updates |
+|---|---|
+| `ph.<name>` | `values=` of a `#PH:` |
+| `slot.<name>` | `choices=` of a helper's `#SLOT:` |
+| `param.<name>` | `values=` of a helper's `#PARAM:` |
+| `dep.<name>.version` | The version in `#DEP: <name>/<version>` |
+| `dep.<name>.max` | `max=` of the `#DEP: <name>` line |
+
+```bash title="In a helper"
+#SLOT: igv sort=down choices=igv/2.19.9,igv/2.19.8 default=igv/2.19.9
+#AUTOUPDATE: slot.igv source=conda query=bioconda::igv update_default=true
+```
+
+```bash title="In a data recipe"
+#DEP: samtools/1.21
+#AUTOUPDATE: dep.samtools.version source=conda query=bioconda::samtools
+```
+
+- A list needs `sort=up` or `sort=down`, and new versions are placed in that order.
+- The choices of a slot must be versions of one tool.
+- A `#PH:` written once for each `arch=` cannot be updated. Edit it by hand.
+- A `dep` target takes the newest version. `dep.<name>.max` stays within the version on the `#DEP:` line: `samtools/1` gets a `max=` that starts with `1`.
+
+### Where Versions Come From
+
+| `source=` | `query=` | Versions |
+|---|---|---|
+| `conda` | `channel::name`, such as `bioconda::samtools` | A package on anaconda.org |
+| `pypi` | A project name | A project on PyPI |
+| `npm` | A package name | A package on npm |
+| `github` | `owner/repo` | The releases of a repository |
+| `git` | The URL of a repository | Its tags. Needs `git` installed. |
+| `docker` | An image, such as `library/ubuntu` or `ghcr.io/owner/image` | Its tags |
+| `listing` | The URL of a page | Every match of `regex=` in the page. `regex=` is required. |
+| `json` | The URL of a JSON file | The values at `path=`, such as `releases[].version` |
+| `xml` | The URL of an XML file | The elements at `path=`, such as `versioning/versions/version` |
+| `dep` | None | What [other recipes of the source](#follow-other-recipes) offer |
+
+- `github` skips pre-releases and drafts. For a repository that has tags and no releases, use `git`.
+- For Docker Hub, `filter=` limits the tags to names that contain one of the words, such as `filter=jammy,noble`.
+- GitHub limits how many requests you can send without logging in. Set the `GITHUB_TOKEN` environment variable for a higher limit.
+
+### Choose the Versions
+
+| Option | Meaning |
+|---|---|
+| `regex=` | Which names are versions: a built-in name below, or a [regular expression](https://github.com/google/re2/wiki/Syntax) whose first `(...)` group is the version. |
+| `min=`, `max=` | The oldest and newest version to list. `max=3.10` includes `3.10.5`. Listed versions outside the range are removed. |
+| `update_default=true` | Sets `default=` to the newest version in the list. |
+| `mode=latest` | For a source that gives only the current version: new ones are added, and old ones stay. |
+
+| Built-in `regex=` | Matches names such as |
+|---|---|
+| `@int` | `47` |
+| `@version` | `2.19`, `4.5.1`, `1.2.3.4` |
+| `@semver` | `4.5.1` |
+| `@semver-pre` | `4.5.1`, `5.0.0-rc.1` |
+
+A leading `v` is dropped, so `v4.5.1` is listed as `4.5.1`. Give a `regex=` with `github`, `git` and `docker`, where names such as `latest` are common.
+
+### Follow Other Recipes
+
+`source=dep` fills a placeholder with the versions that the source's own recipes provide:
+
+```bash
+#PH: gencode_version sort=down values=47,46
+#DEP: grch38/transcript/gencode/{{gencode_version}}
+#AUTOUPDATE: ph.gencode_version source=dep
+```
+
+- With several `#DEP:` lines that use the placeholder, a version is listed when all of them offer it.
+- Write the name on the `#DEP:` line in full, such as `ubuntu24/r` for a recipe in `recipes/ubuntu24/`.
+- Run the command in the source's root folder, so it can find the other recipes.
+
+### What Changes in a List
+
+- New versions are added.
+- A listed version that its source no longer has is removed, with a warning. When it was the default, the default moves to the next older version.
+- A new `#PH:` version is added only when the download links in the recipe that use it, such as the `#INPUT:` above, work.
+
+A line is left as written, with an error, when the change looks like a mistake:
+
+| The change | How to proceed |
+|---|---|
+| Adds more than 10 versions at once, and more than the list holds | Check the new versions with `--dry-run --max-new 100`, then run with `--max-new 100`. A built-in `regex=` and `source=dep` have no limit. |
+| Removes more than 3 listed versions, or all of them | Check `query=` and `regex=`. If the versions really are gone, remove them by hand. With `source=dep`, only removing all of them is refused. |
+
+### Run It on a Schedule
+
+A job that runs on a schedule, such as in GitHub Actions, can keep a source current.
+
+- A line that fails is left as written, and the others are updated.
+- The command exits with status 1 when every line fails.
+- With `--strict`, it also exits with status 1 when any line fails or a listed version is gone. The other changes are still written.
+- In GitHub Actions, warnings and errors also show on the page of the run.
 
 ## Add a Source
 

@@ -7,7 +7,7 @@ Reads the header block of a helper script.
 - A helper's `#DEP:` and `#SLOT:` name overlays, never files. A helper runs wherever it is started, so a path in it would mean a different file each time.
   - A helper's resource line takes no condition. The flags of `helper run` and the dashboard override it, so a choice between lines would decide nothing.
   - No job-control header and no `#WRITABLE:` or `#FAKEROOT:`: the launch decides those.
-- `#AUTOUPDATE:` is passed over, since cnt's updater reads it.
+- `#AUTOUPDATE:` is `autoupdate.UpdateHeader`, embedded as an ignored part: accepted and not read.
 - Any other header is warned about and skipped, so a helper written for a newer client still starts on an older one, and its script falls back.
   - An option a header does not take is refused, since a line read without it would mean something else.
 - Every line is read and every problem returned at once, so an author fixes a script in one pass.

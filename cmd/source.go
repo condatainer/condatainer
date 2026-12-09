@@ -8,12 +8,12 @@ import (
 
 var sourceCmd = &cobra.Command{
 	Use:   "source",
-	Short: "Check, index and format the files of a source",
+	Short: "Check, index, format and update the files of a source",
 }
 
 func init() {
 	rootCmd.AddCommand(sourceCmd)
-	sourceCmd.AddCommand(sourceLintCmd, sourceIndexCmd, sourceFormatCmd)
+	sourceCmd.AddCommand(sourceLintCmd, sourceIndexCmd, sourceFormatCmd, sourceUpdateCmd)
 }
 
 // addKindFlag adds --kind to a member that reads files outside recipes/ and helpers/. kinds are the values it takes.

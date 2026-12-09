@@ -10,15 +10,20 @@ Reads the `#KEY: value options ## comment` header lines of recipes, run scripts 
   - The shebang check is here too, since the shebang is the first comment of the block and every script is checked the same way.
 - A reader declares the headers it reads as structs, with tags naming the options. The struct is the one list of what a header accepts.
 - A reader declares its whole header block as one struct too, a field for each key it reads. `DecodeHeader` fills it, so that struct is the one list of what a file reads.
-  - A key with no field is refused, unless the reader passes it over because another reader of the same file reads it. A typo is never skipped silently.
+  - A key with no field is refused, so a typo is never skipped silently. A reader that only warns of such a key, as the helper reader does, names it to pass over.
   - The refusal names the kind of file and the client's release, since the key may belong to another kind or a newer client.
   - It lists no accepted headers. The list is too long for the line of each problem.
   - A field that is not a slice takes one line, so a second `#DESC:` is refused instead of losing one of the two.
   - Every problem in the block is reported at once, so an author fixes a file in one pass.
-  - The struct is built from parts: a struct embedded by value with no tag adds its keys. Each package owns the part for its headers, and one decode reads the whole block.
+  - The struct is built from parts: a struct embedded by value with no key tag adds its keys. Each package owns the part for its headers, and one decode reads the whole block.
   - The file stays flat. Parts only group the Go fields, so two parts may hold fields of one name, but never one key.
   - A part embeds no part. One level is all the readers need, and a key is always found in its part or the struct.
   - An option the struct does not name is refused. An option is never dropped silently, since a client that dropped one would build or run something other than the file says.
+  - A part tagged `notation:"ignore"` holds headers that only another program reads, such as one that rewrites the file.
+  - Its lines are accepted and nothing is decoded, so a mistake in one never stops a build or a run.
+  - Its keys are known, so one below the header block is reported.
+  - They are in no released name or minimum, since they change nothing a client does.
+  - `Describe` of the reading struct leaves them out. A reference lists them by describing the part itself.
 - A value type parses its own grammar, with its default unit and range. The decoder knows strings, booleans, whole numbers, lists and `UnmarshalText`, and nothing about memory, time or overlays.
   - A header field may be such a type too, read from the whole value, as a text header is.
 - `#MIN_VERSION:` is read before anything else, and a file for a newer client reports only that.
@@ -66,6 +71,8 @@ Reads the `#KEY: value options ## comment` header lines of recipes, run scripts 
 - `OldSpellings` reads a header block against the tables, apart from decoding. A decoder stops at the first retired name of a line, and a rewrite needs every one.
   - `Rename` replaces only the old spelling, so the layout, the quotes and the note of a line stay as the author wrote them.
   - A spelling broken across two lines is left for the author.
+- `Apply` changes one word of a declaration and leaves the rest as written, for a program that updates a file.
+  - A word broken across lines is written whole on its first line.
 - `NewestAddition` reads a header block against the tables, apart from decoding. A reader has no use for the release, and a file's writer does.
   - Where an older client skips an unknown header, a new header counts for nothing, since the file still works without it.
   - A renamed header counts there too. An older client read the old name, so skipping the new one takes away what the file had.

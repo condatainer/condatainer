@@ -13,9 +13,14 @@ Checks the files of a source, writes its index and lays out its headers, for its
 - A problem is a finding, so one run reports every file. A file that cannot be read stops the check.
 - The readers decide what is a problem. Lint adds only what a reader does not say:
   - A list against its `sort=`, two recipes that build one module, and a `#MIN_VERSION:` against what the file writes.
+  - The `#!` line of a helper or a run script, which their commands refuse outside the reader.
+  - A script recipe's `#!` line that is not bash. It is a warning, since a build runs bash whatever the line says, and a recipe needs none.
   - A `#DEP:` the build would refuse, since the type comes from the path.
     - A file named on its own, with no `#TARGET:`, `#TYPE:` or `.def`, is left to the build. Guessing its type would report problems that are not there.
   - A backslash after a `##` note with a comment line below. It is a warning, since the file reads as written.
+  - A module name no registry tag can hold, since `push` would refuse it only after the build.
+    - An OCI tag holds 128 characters. The registry's own tag function decides, so the limit is written once.
+    - Every recipe is measured as a `noarch` equivalence tag, the longest, so lint is never looser than `push`.
 - What a reader warns of, such as a header after the block, is a finding of severity warning. It never changes the exit status.
 - A source's own policy is not here. A rule is lint's only when it is good for every source.
 
@@ -47,6 +52,58 @@ Checks the files of a source, writes its index and lays out its headers, for its
   - The `.gz` is compared by what it decompresses to, since a newer Go may compress the same text to other bytes.
 - The plain `.json` is for the source's git history. No client reads it.
 - Keys are sorted, an object is on several lines and a list on one, so one change to a list is one changed line.
+
+## Update
+
+- The versions of a file follow their source with no review, so a run is built to leave a file alone when in doubt.
+- A line that fails is left as written and the others go on, so one bad host does not discard the rest.
+- A target says what the line edits, and nothing is found by a bare name.
+- One word of a header changes, and `default=` with it. The layout is the author's.
+- A rewritten file is linted, and a change that leaves an error is not made.
+- Files are written at the end, so a stopped run writes nothing and `--dry-run` reports what a run writes.
+
+### What is written
+
+- Only letters, digits and `._+~-` are written from an upstream, since a value goes into a script that runs.
+- A `#PH:` or `#PARAM:` value that looks like a range, such as `1-2`, is not added.
+- A range stays a range. Runs of three or more are written as one.
+
+### Removing
+
+- A list follows its source, since a build of a version that is gone fails.
+- More than 3 values gone at once, or all of them, refuses the line. A broken `regex=` or a bad reply looks the same.
+  - `source=dep` reads the source's own files, so it may drop more than 3.
+  - It is still refused when none of the listed values is offered, since a `#DEP:` written wrongly looks the same.
+- New values that do not look like releases refuse the line: a name with no digit among numbered ones, or a whole number far above the rest.
+- So do more than 10 new values at once, or more than are listed, since a loose `regex=` over a changed page gives many.
+  - `--max-new` sets the 10, since how many releases pile up depends on how often a run is made.
+  - A named `regex=` passes only whole versions, and `source=dep` reads the source's own recipes, so neither has a limit.
+- `min=` and `max=` read as they do on `#DEP:`, so `max=2` admits 2.1.
+
+### Downloads
+
+- A value is added only when every link of the file that holds its placeholder answers. A release is often announced before its files.
+- A link with another placeholder or a variable is not asked for.
+
+### `source=dep`
+
+- A recipe is matched by the module name it builds, so its file name and its `#PH:` names do not matter.
+- The name is matched as written. The default distro is not added to a short name, so `r` does not find `ubuntu24/r`.
+- It reads every recipe of the source, whatever paths were given, and writes only the files named.
+- The source is what holds the `recipes/` folder in the path as typed. No folder above it is searched.
+  - Without one the line fails, since a partial set of recipes would remove values.
+- A recipe that cannot be read fails the line, since what it offers would read as removed.
+- These lines run after the others, and again while a list changes, at most five times.
+
+### `--check`
+
+- It reads only the `#AUTOUPDATE:` lines, and the file's reader for what a line can target. The rest of a file is lint's.
+- It asks no upstream, so an outage never fails a change to a source.
+- A target that cannot be rewritten safely is an error here:
+  - A list with no `sort=`, since where a new value goes is not known.
+  - A `#PH:` axis on several lines, a `#SLOT:` of two modules, and two `#DEP:` of one name.
+  - A `#DEP:` filled from `#PH:`.
+- A `git` query is a URL. `git` reads other spellings as an option or as a command to run.
 
 ## Format
 

@@ -120,6 +120,50 @@ func TestLintRefusesAnUnbuildableRecipe(t *testing.T) {
 	}
 }
 
+// A helper or a run script whose first line its command refuses is a finding of that line.
+func TestLintReportsAFirstLine(t *testing.T) {
+	tree(t, map[string]string{
+		"helpers/env":    "#!/usr/bin/env bash\n#DESC: H\n",
+		"helpers/none":   "#DESC: H\n",
+		"helpers/sh":     "#!/bin/sh\n#DESC: H\n",
+		"scripts/run.sh": "#DEP: samtools/1.20\necho hi\n",
+	})
+	check := func(path string, kind Kind, want ...string) {
+		res, err := Lint([]string{path}, kind, LevelRetired)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := lines(res); !slices.EqualFunc(got, want, strings.HasPrefix) {
+			t.Errorf("%s: findings = %q, want prefixes %q", path, got, want)
+		}
+	}
+	check(".", "", "helpers/none:1: error: first line must be", "helpers/sh:1: error: first line must be")
+	check("scripts/run.sh", KindRun, "scripts/run.sh:1: error: first line must be")
+}
+
+// A build runs a script recipe with bash, so a #! line that names another program is warned about. A recipe needs no such line.
+func TestLintWarnsOfARecipeNotForBash(t *testing.T) {
+	files := map[string]string{"recipes/os/d.def": "#!/bin/sh\nBootstrap: docker\n"}
+	for name, first := range map[string]string{
+		"none": "", "bash": "#!/bin/bash -e\n", "env": "#!/usr/bin/env bash\n", "split": "#!/usr/bin/env -S bash -e\r\n",
+		"python": "#!/usr/bin/env python3\n", "sh": "#!/bin/sh\n",
+	} {
+		files["recipes/"+name+"/1.0"] = first + "echo \"$CNT_BUILD_PREFIX\"\n"
+	}
+	tree(t, files)
+	res, err := Lint([]string{"."}, "", LevelRetired)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"recipes/python/1.0:1: warning: a build runs this script with bash, whatever #!/usr/bin/env python3 says",
+		"recipes/sh/1.0:1: warning: a build runs this script with bash, whatever #!/bin/sh says",
+	}
+	if got := lines(res); !slices.Equal(got, want) {
+		t.Errorf("findings = %q, want %q", got, want)
+	}
+}
+
 // Two recipes that build one module are reported at the second, naming the first.
 func TestLintReportsAModuleBuiltTwice(t *testing.T) {
 	tree(t, map[string]string{
@@ -133,6 +177,39 @@ func TestLintReportsAModuleBuiltTwice(t *testing.T) {
 	got := lines(res)
 	if len(got) != 1 || !strings.HasPrefix(got[0], "recipes/b/1.0:3: error: #TARGET: module tool/1.0 is also built by recipes/a/1.0") {
 		t.Errorf("findings = %v", got)
+	}
+}
+
+// A module name no registry tag can hold is reported, whether a listed value or the path makes it so. 103 characters is the most that fits, with each / counted twice.
+func TestLintReportsAModuleNoTagHolds(t *testing.T) {
+	template := func(name, values string) string {
+		return "#!/bin/bash\n#TARGET: " + name + "/{{v}}\n#PH: v values=" + values + "\necho \"$CNT_BUILD_PREFIX\"\n"
+	}
+	// tool/<97> is 103 characters as a tag and fits. Each of the others is one over, or holds a part no tag takes.
+	path, def := strings.Repeat("b", 101)+"/x", "os/"+strings.Repeat("c", 100)
+	long := strings.Repeat("1", 98)
+	tree(t, map[string]string{
+		"recipes/fits":            template("tool", "1.0,"+long[1:]),
+		"recipes/long":            template("talk", "1.0,"+long),
+		"recipes/odd":             template("odd", "1.0.0.0,2__0"),
+		"recipes/" + path:         "#!/bin/bash\necho \"$CNT_BUILD_PREFIX\"\n",
+		"recipes/" + def + ".def": "Bootstrap: docker\n",
+	})
+	res, err := Lint([]string{"."}, "", LevelRetired)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"recipes/" + path + ": error: " + path + " does not fit an OCI tag",
+		"recipes/long:2: error: #TARGET: talk/" + long + " does not fit an OCI tag",
+		`recipes/odd:2: error: #TARGET: name segment "2__0" of "odd/2__0" does not fit a registry tag`,
+		"recipes/" + def + ".def: error: " + def + " does not fit an OCI tag",
+	}
+	got := lines(res)
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.EqualFunc(got, want, strings.HasPrefix) {
+		t.Errorf("findings = %q, want prefixes %q", got, want)
 	}
 }
 

@@ -160,3 +160,63 @@ func TestDecodeHeaderPanicsOnABadPart(t *testing.T) {
 		}()
 	}
 }
+
+type updatePart struct {
+	Updates []lineDep `key:"#UPDATE"`
+}
+
+type ignoringFile struct {
+	Desc       string `key:"#DESC"`
+	updatePart `notation:"ignore"`
+	Tests      []string `key:"#TEST"`
+}
+
+// An ignored part's lines are accepted unread, and its keys are known but not listed as read.
+func TestDecodeHeaderAcceptsAnIgnoredPart(t *testing.T) {
+	var f ignoringFile
+	text := "#DESC: a tool\n#UPDATE: x bogus=1\n#UPDATE: x min='never closed\n#TEST: true\necho\n"
+	warnings, err := DecodeHeader([]byte(text), &f)
+	if err != nil || len(warnings) != 0 {
+		t.Fatalf("warnings = %v, err = %v", warnings, err)
+	}
+	if f.Desc != "a tool" || f.Updates != nil || len(f.Tests) != 1 {
+		t.Errorf("read = %+v", f)
+	}
+	if got := Keys(f); !slices.Equal(got, []string{"#DESC", "#UPDATE", "#TEST"}) {
+		t.Errorf("Keys = %v", got)
+	}
+	var described []string
+	for _, h := range Describe(f) {
+		described = append(described, h.Key)
+	}
+	live, _ := Names(f)
+	for _, got := range [][]string{described, live} {
+		if !slices.Equal(got, []string{"#DESC", "#TEST"}) {
+			t.Errorf("listed = %v, want only what is read", got)
+		}
+	}
+}
+
+func TestDecodeHeaderPanicsOnABadNotationTag(t *testing.T) {
+	for name, dst := range map[string]any{
+		"on a field": &struct {
+			Desc string `key:"#DESC" notation:"ignore"`
+		}{},
+		"another value": &struct {
+			updatePart `notation:"skip"`
+		}{},
+		"a key read and ignored": &struct {
+			Update     string `key:"#UPDATE"`
+			updatePart `notation:"ignore"`
+		}{},
+	} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("%s: no panic", name)
+				}
+			}()
+			DecodeHeader(nil, dst)
+		}()
+	}
+}

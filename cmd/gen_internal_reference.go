@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/condatainer/condatainer/internal/build/recipe"
+	"github.com/condatainer/condatainer/internal/catalog/source/autoupdate"
 	"github.com/condatainer/condatainer/internal/helper/helperscript"
 	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/runtime/mount"
@@ -211,13 +212,13 @@ const headerSyntax = "## Writing a header\n" +
 // headerKinds are the kinds of file the header reference lists, in the order of its sections.
 func headerKinds() []headerKind {
 	return []headerKind{
-		{"Build recipe", "build", recipe.HeaderStruct(), nil, recipe.Examples(), []headerExample{
+		{"Build recipe", "build", recipe.HeaderStruct(), true, nil, recipe.Examples(), []headerExample{
 			{"app recipe", "app.sh"}, {"data recipe", "data.sh"}, {"OS recipe (`.def`)", "os.def"},
 		}},
-		{"Run script", "run", runscript.HeaderStruct(), mount.Examples(), runscript.Examples(), []headerExample{
+		{"Run script", "run", runscript.HeaderStruct(), false, mount.Examples(), runscript.Examples(), []headerExample{
 			{"simple script", "sort_bam.sh"}, {"script with a slot", "quant.sh"},
 		}},
-		{"Helper", "helper", helperscript.HeaderStruct(), mount.Examples(), helperscript.Examples(), []headerExample{
+		{"Helper", "helper", helperscript.HeaderStruct(), true, mount.Examples(), helperscript.Examples(), []headerExample{
 			{"helper", "code-server"},
 		}},
 	}
@@ -227,12 +228,22 @@ type headerKind struct {
 	title    string
 	kind     string          // as `source lint --kind` names it
 	header   any             // the struct its header block decodes into
+	updated  bool            // whether source update reads its files
 	shared   fs.FS           // the header examples it shares with another kind, under examples/, or nil
 	files    fs.FS           // its own example files, under examples/
 	complete []headerExample // the complete files, in the order shown
 }
 
 type headerExample struct{ title, file string }
+
+// headers lists what the section of k describes: what its reader reads, then the updater's, which that reader ignores.
+func (k headerKind) headers() []notation.Header {
+	out := notation.Describe(k.header)
+	if k.updated {
+		out = append(out, notation.Describe(autoupdate.UpdateHeader{})...)
+	}
+	return out
+}
 
 // renderHeaderReference writes the reference page: one section for each kind of file, with its complete examples, then its headers and their examples in the order the reader declares them.
 func renderHeaderReference() string {
@@ -247,7 +258,7 @@ func renderHeaderReference() string {
 			text, _ := fs.ReadFile(kind.files, "examples/"+e.file) // embedded, and a test reads each
 			fmt.Fprintf(&b, "### Example: %s\n\n```bash\n%s```\n\n", e.title, text)
 		}
-		for _, h := range notation.Describe(kind.header) {
+		for _, h := range kind.headers() {
 			writeReferenceHeader(&b, h)
 			writeHeaderExamples(&b, kind, h.Key)
 		}

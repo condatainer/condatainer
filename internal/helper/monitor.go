@@ -19,7 +19,7 @@ func PollOnce(id string, offset int64) PollResult {
 		switch ev.Type {
 		case "msg":
 			result.NewMessages = append(result.NewMessages, MessageLine{
-				Level: ev.Level, Text: ev.Text, Ts: ev.Ts,
+				Level: ev.Level, Text: ev.Text, Ts: ev.Ts, End: ev.End,
 			})
 		case "start":
 			result.Start = &StartState{Node: ev.Node, JobID: ev.JobID, Timestamp: ev.Ts}

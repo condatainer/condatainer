@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	ui "github.com/condatainer/condatainer/cmd/internal/ui"
@@ -85,13 +84,13 @@ func runHelperStop(ctx context.Context, name string, stopAll bool) error {
 }
 
 // stopHelperRun stops a single helper run with helper.StopRun and marks its
-// history entry "done", even if the signal fails (process already dead). A
-// helper on another host is left running and the error returned.
+// history entry "done". A helper on another host, or a scheduled job whose
+// cancel did not finish, stays active and the error is returned.
 func stopHelperRun(ctx context.Context, r *helper.HelperRun) error {
-	if err := helper.StopRun(ctx, r); errors.Is(err, helper.ErrOtherHost) {
+	if err := helper.StopRun(ctx, r); helper.StopKeepsRun(err) {
 		return err
 	} else if err != nil {
-		utils.PrintDebug("stop %s: %v", r.ID, err)
+		utils.PrintDebug("stop %s: %v", r.ID, err) // a headless process that is already gone
 	}
 	return helper.UpdateHistoryStatus(r.ID, "done", time.Now())
 }

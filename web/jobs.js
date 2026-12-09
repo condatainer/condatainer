@@ -381,12 +381,16 @@ function switchDetailTab(tab) {
   } else {
     // Job log tab — request last 1000 lines to avoid freezing on large logs
     content.innerHTML = '<div class="state-muted">Loading log…</div>';
-    fetch('api/helpers/' + encodeURIComponent(detailJobId) + '/joblog?tail=1000')
+    const jobId = detailJobId;
+    // The panel may show another tab or job by the time the response arrives.
+    const stale = () => detailTabActive !== 'log' || detailJobId !== jobId;
+    fetch('api/helpers/' + encodeURIComponent(jobId) + '/joblog?tail=1000')
       .then(r => {
         const truncated = r.headers.get('X-Log-Truncated') === 'true';
         return r.text().then(text => ({ text, truncated }));
       })
       .then(({ text, truncated }) => {
+        if (stale()) return;
         content.innerHTML = '';
         if (truncated) {
           const notice = document.createElement('div');
@@ -401,7 +405,7 @@ function switchDetailTab(tab) {
         content.appendChild(pre);
         content.scrollTop = content.scrollHeight;
       })
-      .catch(() => { content.innerHTML = '<div class="state-danger">Failed to load log.</div>'; });
+      .catch(() => { if (!stale()) content.innerHTML = '<div class="state-danger">Failed to load log.</div>'; });
   }
 }
 

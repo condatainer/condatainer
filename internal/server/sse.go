@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/http"
 	"sync"
+
+	"github.com/condatainer/condatainer/internal/helper"
 )
 
 // SSEBroker fan-outs SSE messages to subscribed HTTP clients.
@@ -16,13 +18,18 @@ import (
 type SSEBroker struct {
 	mu       sync.Mutex
 	clients  map[chan []byte]struct{}
+	lagged   map[chan []byte]struct{} // clients that lost a message to a full channel
 	finished bool
 	finalMsg []byte
 	doneCh   chan struct{} // closed when the final message is published
 }
 
 func newSSEBroker() *SSEBroker {
-	return &SSEBroker{clients: make(map[chan []byte]struct{}), doneCh: make(chan struct{})}
+	return &SSEBroker{
+		clients: make(map[chan []byte]struct{}),
+		lagged:  make(map[chan []byte]struct{}),
+		doneCh:  make(chan struct{}),
+	}
 }
 
 // subscribe registers ch and, atomically with that registration, reports
@@ -38,7 +45,18 @@ func (b *SSEBroker) subscribe() (ch chan []byte, finalMsg []byte, finished bool)
 func (b *SSEBroker) unsubscribe(ch chan []byte) {
 	b.mu.Lock()
 	delete(b.clients, ch)
+	delete(b.lagged, ch)
 	b.mu.Unlock()
+}
+
+// takeLagged reports whether publish dropped a message for ch since the last
+// call, and clears the mark.
+func (b *SSEBroker) takeLagged(ch chan []byte) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	_, lagged := b.lagged[ch]
+	delete(b.lagged, ch)
+	return lagged
 }
 
 func (b *SSEBroker) publish(data []byte) {
@@ -48,6 +66,7 @@ func (b *SSEBroker) publish(data []byte) {
 		select {
 		case ch <- data:
 		default: // drop if client is slow
+			b.lagged[ch] = struct{}{}
 		}
 	}
 }
@@ -156,8 +175,10 @@ func (r *brokerRegistry) get(id string) *SSEBroker {
 	return b
 }
 
-func (r *brokerRegistry) publish(id string, level, text string) {
-	data, _ := json.Marshal(map[string]string{"level": level, "text": text})
+// publish sends a helper's message to the subscribers of its broker, in the form
+// the logs stream backfills it.
+func (r *brokerRegistry) publish(id string, m helper.MessageLine) {
+	data, _ := json.Marshal(m)
 	r.get(id).publish(data)
 }
 

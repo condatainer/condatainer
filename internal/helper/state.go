@@ -2,8 +2,11 @@ package helper
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -110,6 +113,10 @@ type StateEvent struct {
 
 	// "usage" field, written before "done"
 	Usage *UsageStats `json:"usage,omitempty"`
+
+	// End is the byte offset in the events file just after this event's line.
+	// It is set by ReadEventsFrom and is not part of the file.
+	End int64 `json:"-"`
 }
 
 // StartState is derived from a "start" StateEvent.
@@ -171,10 +178,12 @@ type DoneState struct {
 }
 
 // MessageLine is derived from a "msg" StateEvent.
+// End is the offset just after its line in the events file.
 type MessageLine struct {
 	Level string    `json:"level"`
 	Text  string    `json:"text"`
 	Ts    time.Time `json:"ts"`
+	End   int64     `json:"end"`
 }
 
 // StateDir returns the state directory for a helper run.
@@ -222,6 +231,8 @@ func AppendEvent(id string, ev StateEvent) error {
 
 // ReadEventsFrom reads the events file from byte offset and returns the events and
 // the new offset. A missing file returns nil events and the offset unchanged.
+//   - Each event carries the offset just after its line.
+//   - A last line without a newline that does not parse is a write in progress. It is left for the next read.
 func ReadEventsFrom(id string, offset int64) ([]StateEvent, int64, error) {
 	path := EventsFilePath(id)
 	f, err := os.Open(path)
@@ -238,15 +249,30 @@ func ReadEventsFrom(id string, offset int64) ([]StateEvent, int64, error) {
 		}
 	}
 	var events []StateEvent
-	scanner := bufio.NewScanner(f)
-	for scanner.Scan() {
-		var ev StateEvent
-		if err := json.Unmarshal(scanner.Bytes(), &ev); err == nil {
-			events = append(events, ev)
+	pos := offset
+	r := bufio.NewReader(f)
+	for {
+		line, err := r.ReadBytes('\n')
+		if len(line) > 0 {
+			var ev StateEvent
+			bad := json.Unmarshal(bytes.TrimSpace(line), &ev) != nil
+			if bad && line[len(line)-1] != '\n' {
+				break
+			}
+			pos += int64(len(line))
+			if !bad {
+				ev.End = pos
+				events = append(events, ev)
+			}
+		}
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				err = nil
+			}
+			return events, pos, err
 		}
 	}
-	pos, _ := f.Seek(0, 1)
-	return events, pos, scanner.Err()
+	return events, pos, nil
 }
 
 // ReadStartEvent returns the first "start" event for the given helper, or nil if none yet.
@@ -324,7 +350,7 @@ func ReadMessages(id string, offset int64) ([]MessageLine, int64, error) {
 	var msgs []MessageLine
 	for _, ev := range events {
 		if ev.Type == "msg" {
-			msgs = append(msgs, MessageLine{Level: ev.Level, Text: ev.Text, Ts: ev.Ts})
+			msgs = append(msgs, MessageLine{Level: ev.Level, Text: ev.Text, Ts: ev.Ts, End: ev.End})
 		}
 	}
 	return msgs, newOffset, err

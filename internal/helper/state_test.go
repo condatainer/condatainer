@@ -1,0 +1,61 @@
+package helper
+
+import (
+	"os"
+	"testing"
+)
+
+func TestReadEventsFromOffsets(t *testing.T) {
+	const id = "demo-1"
+	t.Setenv("CNT_HELPER_ID", id)
+	t.Setenv("CNT_HELPER_STATE_DIR", t.TempDir())
+	for _, text := range []string{"A", "B"} {
+		if err := AppendEvent(id, StateEvent{Type: "msg", Text: text}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	events, end, err := ReadEventsFrom(id, 0)
+	if err != nil || len(events) != 2 {
+		t.Fatalf("events = %d, err = %v; want 2", len(events), err)
+	}
+	if events[0].End >= events[1].End || events[1].End != end {
+		t.Errorf("ends = %d, %d; want increasing and the last equal to the new offset %d", events[0].End, events[1].End, end)
+	}
+
+	// Reading from an event's end returns what follows it, with ends measured from the file start.
+	rest, _, _ := ReadEventsFrom(id, events[0].End)
+	if len(rest) != 1 || rest[0].Text != "B" || rest[0].End != events[1].End {
+		t.Errorf("read from %d = %+v; want B ending at %d", events[0].End, rest, events[1].End)
+	}
+}
+
+// A line still being written is left for the next read.
+func TestReadEventsFromPartialLine(t *testing.T) {
+	const id = "demo-1"
+	t.Setenv("CNT_HELPER_ID", id)
+	t.Setenv("CNT_HELPER_STATE_DIR", t.TempDir())
+	if err := AppendEvent(id, StateEvent{Type: "msg", Text: "A"}); err != nil {
+		t.Fatal(err)
+	}
+	_, whole, _ := ReadEventsFrom(id, 0)
+	f, err := os.OpenFile(EventsFilePath(id), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := f.WriteString(`{"type":"msg","te`); err != nil {
+		t.Fatal(err)
+	}
+
+	events, end, _ := ReadEventsFrom(id, 0)
+	if len(events) != 1 || end != whole {
+		t.Fatalf("events = %d, offset = %d; want 1 and %d", len(events), end, whole)
+	}
+	if _, err := f.WriteString(`xt":"B"}` + "\n"); err != nil {
+		t.Fatal(err)
+	}
+	rest, _, _ := ReadEventsFrom(id, end)
+	if len(rest) != 1 || rest[0].Text != "B" {
+		t.Errorf("after the line completes: %+v; want B", rest)
+	}
+}

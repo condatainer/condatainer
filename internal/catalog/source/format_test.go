@@ -87,6 +87,26 @@ echo hi
 	}
 }
 
+// The options of #AUTOUPDATE: take one order in a build recipe and a helper, and start in one column.
+func TestFormatAutoupdate(t *testing.T) {
+	in := `#!/bin/bash
+#AUTOUPDATE: ph.v update_default=true min=1 regex=@version query=a/b source=github
+#AUTOUPDATE: ph.long mode=latest max=3 path=a.b filter=x query=u source=json
+echo
+`
+	want := `#!/bin/bash
+#AUTOUPDATE: ph.v    source=github query=a/b regex=@version min=1 update_default=true
+#AUTOUPDATE: ph.long source=json query=u filter=x path=a.b max=3 mode=latest
+
+echo
+`
+	for _, kind := range []Kind{KindBuild, KindHelper} {
+		if got, found := laidOut(t, kind, in); got != want || len(found) != 0 {
+			t.Errorf("%s got:\n%s\nfindings %v", kind, got, found)
+		}
+	}
+}
+
 // Formatting a formatted file changes nothing, and a line the author wrapped by hand is joined and wrapped by the rule.
 func TestFormatIsStableAndJoinsHandWraps(t *testing.T) {
 	in := "#!/bin/bash\n#PARAM: AUTH values=a,\\\n#   b desc='x' \\\n#   default=a ## note\necho hi\n"

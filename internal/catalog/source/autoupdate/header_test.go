@@ -37,3 +37,35 @@ func TestImportsOnlyNotation(t *testing.T) {
 		}
 	}
 }
+
+func TestDockerImage(t *testing.T) {
+	for query, want := range map[string][2]string{
+		"ubuntu":                   {"", "library/ubuntu"},
+		"docker.io/ubuntu":         {"", "library/ubuntu"},
+		"posit/r-base":             {"", "posit/r-base"},
+		"ghcr.io/owner/image":      {"ghcr.io", "owner/image"},
+		"localhost/image":          {"localhost", "image"},
+		"127.0.0.1:5000/a/b":       {"127.0.0.1:5000", "a/b"},
+		"docker.io/library/ubuntu": {"", "library/ubuntu"},
+	} {
+		registry, repository := DockerImage(query)
+		if registry != want[0] || repository != want[1] {
+			t.Errorf("%s = %q, %q, want %v", query, registry, repository, want)
+		}
+	}
+}
+
+func TestCompileRegex(t *testing.T) {
+	rx, err := CompileRegex("@semver")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := rx.FindStringSubmatch("v1.2.3"); m == nil || m[1] != "1.2.3" || rx.MatchString("v1.2.3-rc1") {
+		t.Errorf("@semver = %v", rx)
+	}
+	for _, bad := range []string{"@newest", "(("} {
+		if _, err := CompileRegex(bad); err == nil {
+			t.Errorf("%s compiled", bad)
+		}
+	}
+}

@@ -1,0 +1,128 @@
+package cmd
+
+import (
+	"fmt"
+	"io"
+	"os"
+	"strings"
+
+	"github.com/condatainer/condatainer/internal/catalog/source"
+	"github.com/condatainer/condatainer/internal/catalog/source/upstream"
+	"github.com/condatainer/condatainer/internal/utils"
+	"github.com/spf13/cobra"
+)
+
+var sourceUpdateCmd = &cobra.Command{
+	Use:   "update [flags] <path>...",
+	Short: "Update the versions a source lists",
+	Long: `Look up new versions for each recipe and helper script, and write them in.
+
+The path is a source root folder, a subfolder, or a file.
+
+An #AUTOUPDATE: line names what to update and where its versions come from:
+  #AUTOUPDATE: ph.version source=github query=owner/repo regex=@version
+
+- A listed version that is gone from its source is removed, with a warning.
+- A line that would add more than --max-new versions is refused.
+- A built-in regex=, such as @version, and source=dep have no such limit.
+- A line that fails is left as written, and the others go on.
+- Set GITHUB_TOKEN for a higher GitHub request limit.
+
+Exits 1 when every line fails. --strict also exits 1 when a line fails or a
+listed version is gone from its source.`,
+	Example: `  condatainer source update --dry-run .
+  condatainer source update .
+  condatainer source update recipes/star
+  condatainer source update --max-new 40 .
+  condatainer source update --check .`,
+	Args:         cobra.MinimumNArgs(1),
+	SilenceUsage: true,
+	RunE:         runSourceUpdate,
+}
+
+var (
+	sourceUpdateKind   string
+	sourceUpdateCheck  bool
+	sourceUpdateDryRun bool
+	sourceUpdateStrict bool
+	sourceUpdateMaxNew int
+)
+
+func init() {
+	addKindFlag(sourceUpdateCmd, &sourceUpdateKind, "build", "helper")
+	sourceUpdateCmd.Flags().BoolVar(&sourceUpdateCheck, "check", false, "Only check the lines: no network, nothing written")
+	sourceUpdateCmd.Flags().BoolVar(&sourceUpdateDryRun, "dry-run", false, "Report what would change, and write nothing")
+	sourceUpdateCmd.Flags().BoolVar(&sourceUpdateStrict, "strict", false, "Exit 1 on a failed line or a lost version")
+	sourceUpdateCmd.Flags().IntVar(&sourceUpdateMaxNew, "max-new", source.DefaultMaxNew, "Most new versions a line may add at once")
+	sourceUpdateCmd.MarkFlagsMutuallyExclusive("check", "dry-run")
+	sourceUpdateCmd.MarkFlagsMutuallyExclusive("check", "strict")
+	sourceUpdateCmd.MarkFlagsMutuallyExclusive("check", "max-new")
+}
+
+func runSourceUpdate(cmd *cobra.Command, args []string) error {
+	kind, err := source.ParseKind(sourceUpdateKind)
+	if err != nil {
+		return err
+	}
+	if sourceUpdateMaxNew < 1 {
+		return fmt.Errorf("--max-new must be 1 or more")
+	}
+	out := cmd.OutOrStdout()
+	if sourceUpdateCheck {
+		res, err := source.CheckUpdates(args, kind)
+		if err != nil {
+			return err
+		}
+		printSourceFindings(out, res.Findings)
+		if n := res.Errors(); n > 0 {
+			return fmt.Errorf("%d problem(s) in %d file(s) checked", n, res.Checked)
+		}
+		result := "no problem"
+		if n := len(res.Findings); n > 0 {
+			result = fmt.Sprintf("%d warning(s)", n)
+		}
+		utils.PrintMessage("Checked %d update line(s) in %d file(s): %s", res.Lines, res.Checked, result)
+		return nil
+	}
+
+	client := upstream.New()
+	client.GitHubToken = os.Getenv("GITHUB_TOKEN")
+	opts := source.UpdateOptions{DryRun: sourceUpdateDryRun, MaxNew: sourceUpdateMaxNew}
+	res, err := source.Update(cmd.Context(), args, kind, opts, client)
+	if err != nil {
+		return err
+	}
+	printSourceFindings(out, res.Edits)
+	printSourceFindings(out, res.Findings)
+	if os.Getenv("GITHUB_ACTIONS") == "true" {
+		printAnnotations(out, res.Findings)
+	}
+	changed := "Updated"
+	if sourceUpdateDryRun {
+		changed = "Would update"
+	}
+	utils.PrintMessage("%s %d of %d file(s); %d update line(s), %d failed", changed, len(res.Changed), res.Checked, res.Lines, res.Failed)
+	switch {
+	case res.Lines > 0 && res.Failed == res.Lines:
+		return fmt.Errorf("every update line failed")
+	case sourceUpdateStrict && (res.Failed > 0 || res.Lost > 0):
+		return fmt.Errorf("%d update line(s) failed, and %d listed version(s) are gone", res.Failed, res.Lost)
+	}
+	return nil
+}
+
+func printSourceFindings(out io.Writer, found []source.Finding) {
+	for _, f := range found {
+		fmt.Fprintln(out, f)
+	}
+}
+
+// printAnnotations writes each finding as a GitHub Actions warning, which the page of a run lists.
+func printAnnotations(out io.Writer, found []source.Finding) {
+	// A message holds text from an upstream, so nothing in it may start a command of its own.
+	message := strings.NewReplacer("%", "%25", "\r", "%0D", "\n", "%0A")
+	property := strings.NewReplacer("%", "%25", "\r", "%0D", "\n", "%0A", ":", "%3A", ",", "%2C")
+	for _, f := range found {
+		fmt.Fprintf(out, "::warning file=%s,line=%d::%s\n", property.Replace(f.File), f.Line, message.Replace(f.Message))
+	}
+}

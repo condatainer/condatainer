@@ -100,14 +100,19 @@ var nativeKeys = []string{"#SBATCH", "#PBS", "#BSUB"}
 // options is the order of the options of a header, after its first word.
 type options map[string][]string
 
+// updateOptions goes from where a line looks, to how it picks values, to what it keeps. Build recipes and helpers share it.
+var updateOptions = []string{"source", "query", "filter", "path", "regex", "min", "max", "mode", "update_default"}
+
 var buildOptions = options{
-	"#DEP":   {"min", "max"},
-	"#ENV":   {"value", "desc"},
-	"#INPUT": {"arch", "url", "prompt"},
-	"#PH":    {"arch", "default", "sort", "values"},
+	"#AUTOUPDATE": updateOptions,
+	"#DEP":        {"min", "max"},
+	"#ENV":        {"value", "desc"},
+	"#INPUT":      {"arch", "url", "prompt"},
+	"#PH":         {"arch", "default", "sort", "values"},
 }
 
 var helperOptions = options{
+	"#AUTOUPDATE":  updateOptions,
 	"#DEP":         {"min", "max", "type", "optional"},
 	"#ENV_PACKAGE": {"min", "max", "pin", "prompt"},
 	"#PARAM":       {"export", "optional", "desc", "default", "sort", "values"},

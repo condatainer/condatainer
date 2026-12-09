@@ -1,6 +1,9 @@
 // Package autoupdate holds the #AUTOUPDATE: header, which says where the new versions a file lists come from.
 package autoupdate
 
+// Key is the header key.
+const Key = "#AUTOUPDATE"
+
 // UpdateHeader is the headers only the updater reads. The struct of a file's reader embeds it tagged `notation:"ignore"`.
 type UpdateHeader struct {
 	Updates []Update `key:"#AUTOUPDATE"`

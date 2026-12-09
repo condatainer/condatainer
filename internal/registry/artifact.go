@@ -354,12 +354,28 @@ func ExplainMiss(ctx context.Context, base, repo string, a Address, err error) e
 // rather than as an error: a name nobody has pushed yet is the ordinary state of
 // a name, not a failure.
 func ListTags(ctx context.Context, base, repo string) ([]string, error) {
+	return ListTagPages(ctx, base, repo, 0, nil)
+}
+
+// ErrTooManyPages is a tag list longer than the pages the caller allowed.
+var ErrTooManyPages = errors.New("the tag list does not end")
+
+// ListTagPages is ListTags that fails with ErrTooManyPages past limit pages, so a cut list is never taken for a whole one.
+// A limit of 0 is none. received, when not nil, is called for each page.
+func ListTagPages(ctx context.Context, base, repo string, limit int, received func()) ([]string, error) {
 	repository, err := newRepository(base, repo)
 	if err != nil {
 		return nil, err
 	}
 	var tags []string
+	pages := 0
 	err = repository.Tags(ctx, "", func(page []string) error {
+		if received != nil {
+			received()
+		}
+		if pages++; limit > 0 && pages > limit {
+			return fmt.Errorf("%w in %d pages", ErrTooManyPages, limit)
+		}
 		tags = append(tags, page...)
 		return nil
 	})

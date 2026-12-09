@@ -70,6 +70,8 @@ Reads the `#KEY: value options ## comment` header lines of recipes, run scripts 
 - `OldSpellings` reads a header block against the tables, apart from decoding. A decoder stops at the first retired name of a line, and a rewrite needs every one.
   - `Rename` replaces only the old spelling, so the layout, the quotes and the note of a line stay as the author wrote them.
   - A spelling broken across two lines is left for the author.
+- `Apply` changes one word of a declaration and leaves the rest as written, for a program that updates a file.
+  - A word broken across lines is written whole on its first line.
 - `NewestAddition` reads a header block against the tables, apart from decoding. A reader has no use for the release, and a file's writer does.
   - Where an older client skips an unknown header, a new header counts for nothing, since the file still works without it.
   - A renamed header counts there too. An older client read the old name, so skipping the new one takes away what the file had.

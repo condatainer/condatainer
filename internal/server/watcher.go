@@ -265,7 +265,7 @@ func (w *watcher) pollHelper(id string) {
 	w.offsets[id] = r.NewOffset
 
 	for _, m := range r.NewMessages {
-		w.s.brokers.publish(id, m.Level, m.Text)
+		w.s.brokers.publish(id, m)
 		w.lastMsg.Store(id, m.Text)
 	}
 	if len(r.NewMessages) > 0 {

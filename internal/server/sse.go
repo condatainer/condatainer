@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/http"
 	"sync"
+
+	"github.com/condatainer/condatainer/internal/helper"
 )
 
 // SSEBroker fan-outs SSE messages to subscribed HTTP clients.
@@ -156,8 +158,10 @@ func (r *brokerRegistry) get(id string) *SSEBroker {
 	return b
 }
 
-func (r *brokerRegistry) publish(id string, level, text string) {
-	data, _ := json.Marshal(map[string]string{"level": level, "text": text})
+// publish sends a helper's message to the subscribers of its broker, in the form
+// the logs stream backfills it.
+func (r *brokerRegistry) publish(id string, m helper.MessageLine) {
+	data, _ := json.Marshal(m)
 	r.get(id).publish(data)
 }
 

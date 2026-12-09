@@ -70,6 +70,17 @@ The dashboard HTTP server and the reverse proxy to helper services.
 - `X-Total-Count` is the number of finished runs that match. The page uses it to tell whether more remain.
 - How many runs the disk keeps is `helper.history_limit`. Paging only changes how many are sent at once.
 
+## Job messages
+
+- The detail panel gets a run's messages from one stream: a replay of the events file, then live messages.
+- The watcher publishes live messages from its own read of the file, at its own pace. It can be behind the file by a tick, or by the minute it leaves a run with no history entry.
+  - A message can reach the stream through both the replay and the watcher.
+- Every message carries the offset just after its line in the events file. The stream drops a live message whose offset the replay already covered.
+  - A message count or a timestamp cannot tell the two copies apart. The offset can.
+- The stream subscribes before it reads the file.
+  - Reading first loses a message the watcher publishes between the read and the subscribe.
+- A line without a newline that does not parse is a write in progress. Readers leave it for the next read, so an offset never lands inside a line.
+
 ## GPU suggestions
 
 The start form suggests a GPU type only where the job request carries one.

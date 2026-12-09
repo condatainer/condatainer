@@ -144,6 +144,8 @@ func (s *srv) handleHelpersList(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleHelperLogs serves GET /api/helpers/{id}/logs as SSE.
+//   - It subscribes first, then replays the events file, so no message falls between the two.
+//   - A live message whose line the replay already read is dropped, by its end offset.
 func (s *srv) handleHelperLogs(w http.ResponseWriter, r *http.Request, id string) {
 	broker := s.brokers.get(id)
 
@@ -157,8 +159,11 @@ func (s *srv) handleHelperLogs(w http.ResponseWriter, r *http.Request, id string
 	w.Header().Set("Connection", "keep-alive")
 	w.Header().Set("X-Accel-Buffering", "no")
 
+	ch, _, _ := broker.subscribe() // job-log broker has no "finished" concept, unlike task brokers
+	defer broker.unsubscribe(ch)
+
 	const maxBackfill = 200
-	msgs, _, _ := helper.ReadMessages(id, 0)
+	msgs, replayed, _ := helper.ReadMessages(id, 0)
 	if len(msgs) > maxBackfill {
 		msgs = msgs[len(msgs)-maxBackfill:]
 	}
@@ -168,8 +173,6 @@ func (s *srv) handleHelperLogs(w http.ResponseWriter, r *http.Request, id string
 	}
 	flusher.Flush()
 
-	ch, _, _ := broker.subscribe() // job-log broker has no "finished" concept, unlike task brokers
-	defer broker.unsubscribe(ch)
 	ticker := time.NewTicker(25 * time.Second)
 	defer ticker.Stop()
 	for {
@@ -177,6 +180,10 @@ func (s *srv) handleHelperLogs(w http.ResponseWriter, r *http.Request, id string
 		case <-r.Context().Done():
 			return
 		case data := <-ch:
+			var m helper.MessageLine
+			if json.Unmarshal(data, &m) == nil && m.End > 0 && m.End <= replayed {
+				continue
+			}
 			fmt.Fprintf(w, "data: %s\n\n", data) //nolint:errcheck
 			flusher.Flush()
 		case <-ticker.C:

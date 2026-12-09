@@ -2,6 +2,7 @@ package freeze
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -269,6 +270,36 @@ func TestFreezingOverASnapshotKeepsItsVariables(t *testing.T) {
 	}
 }
 
+// A name the .env unsets is left out of the artifact frozen over the snapshot, and the snapshot's other variables stay.
+func TestFreezingOverASnapshotDropsWhatTheEnvUnsets(t *testing.T) {
+	requireSquashfs(t)
+	requireStacking(t)
+	t.Parallel()
+
+	first := newImage(t, "cd upper\nmkdir cnt_env")
+	writeInto(t, first, "/upper/cnt_env", "f", "x\n")
+	if err := os.WriteFile(first+".env", []byte("REF={prefix}/ref  ## reference data\nTHREADS=2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := freezeImage(t, first).Path
+
+	thin := newImage(t, "cd upper\nmkdir cnt_env")
+	writeInto(t, thin, "/upper/cnt_env", "g", "y\n")
+	if err := os.WriteFile(thin+".env", []byte("unset REF\nunset NEVER_SET\nSAMPLE=a\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bareFreeze(t, snapshot, thin)
+
+	rt, err := meta.ReadRuntime(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []meta.EnvVar{{Key: "THREADS", Value: "2"}, {Key: "SAMPLE", Value: "a"}}
+	if !slices.Equal(rt.Env, want) {
+		t.Errorf("env = %+v, want %+v", rt.Env, want)
+	}
+}
+
 // A freeze over a snapshot keeps its description unless one is given, and an
 // empty one clears it.
 func TestFreezingOverASnapshotKeepsItsDescription(t *testing.T) {
@@ -334,5 +365,42 @@ func TestFreezeSharesTheArtifactWithTheGroup(t *testing.T) {
 	}
 	if info.Mode().Perm()&0o060 != 0o060 {
 		t.Errorf("mode = %v, want group read and write", info.Mode().Perm())
+	}
+}
+
+// An .img with nothing in it freezes over a snapshot when its .env sets or unsets a variable, and is refused when it holds nothing at all.
+func TestFreezingAnEmptyImageOverASnapshotNeedsAnEnvChange(t *testing.T) {
+	requireSquashfs(t)
+	requireStacking(t)
+	t.Parallel()
+
+	first := newImage(t, "cd upper\nmkdir cnt_env")
+	writeInto(t, first, "/upper/cnt_env", "f", "x\n")
+	if err := os.WriteFile(first+".env", []byte("REF={prefix}/ref\nTHREADS=2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := freezeImage(t, first).Path
+
+	bare := newImage(t, "")
+	if _, err := Freeze(context.Background(), Options{Image: bare, Target: filepath.Join(filepath.Dir(snapshot), "x.sqf"), CompressArgs: "-comp zstd", Snapshot: snapshot}); !errors.Is(err, ErrEmptyOverlay) {
+		t.Fatalf("no .env: err = %v, want ErrEmptyOverlay", err)
+	}
+
+	for _, step := range []struct {
+		text string
+		want []meta.EnvVar
+	}{
+		{"unset REF\n", []meta.EnvVar{{Key: "THREADS", Value: "2"}}},
+		{"SAMPLE=a\n", []meta.EnvVar{{Key: "THREADS", Value: "2"}, {Key: "SAMPLE", Value: "a"}}},
+	} {
+		thin := newImage(t, "")
+		if err := os.WriteFile(thin+".env", []byte(step.text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		bareFreeze(t, snapshot, thin)
+		rt, err := meta.ReadRuntime(snapshot)
+		if err != nil || !slices.Equal(rt.Env, step.want) {
+			t.Errorf("after %q: env = %+v, err = %v, want %+v", step.text, rt.Env, err, step.want)
+		}
 	}
 }

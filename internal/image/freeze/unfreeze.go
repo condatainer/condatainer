@@ -18,6 +18,7 @@ import (
 	"github.com/condatainer/condatainer/internal/image/ext3"
 	"github.com/condatainer/condatainer/internal/image/tool"
 	"github.com/condatainer/condatainer/internal/logging"
+	"github.com/condatainer/condatainer/internal/notation"
 	execpkg "github.com/condatainer/condatainer/internal/runtime/exec"
 	"github.com/condatainer/condatainer/internal/toolpath"
 	"github.com/condatainer/condatainer/internal/utils"
@@ -318,11 +319,7 @@ func writeSidecar(img string, m meta.Manifest, env []meta.EnvVar) error {
 	// did not write them would quietly lose them. {prefix} stays a token, as it
 	// is on both sides.
 	for _, v := range env {
-		if v.Note != "" {
-			fmt.Fprintf(&b, "%s=%s  ## %s\n", v.Key, v.Value, v.Note)
-			continue
-		}
-		fmt.Fprintf(&b, "%s=%s\n", v.Key, v.Value)
+		b.WriteString(notation.FormatAssignment(v.Key, v.Value, v.Note) + "\n")
 	}
 	return os.WriteFile(path, []byte(b.String()), 0o644)
 }

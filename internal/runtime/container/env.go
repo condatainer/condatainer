@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/artifact"
@@ -13,6 +14,7 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/image"
+	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/toolpath"
 	"github.com/condatainer/condatainer/internal/utils"
 )
@@ -34,6 +36,8 @@ type Contribution struct {
 	Prefix      string
 	Configs     map[string]string
 	Notes       map[string]string
+	// Unset names the variables a writable .img's .env removes from its paired snapshot.
+	Unset []string
 }
 
 // ContributesBin reports whether this contribution puts <Prefix>/bin on PATH
@@ -160,78 +164,135 @@ func imgContribution(imgPath string) (Contribution, *Diagnostic) {
 		Notes:   map[string]string{},
 	}
 
-	vars, err := ReadEnvSidecar(imgPath)
+	sidecar, problems, err := ReadEnvSidecar(imgPath)
 	if err != nil {
 		return c, &Diagnostic{
 			Level:   "warn",
 			Message: fmt.Sprintf("Unable to read overlay env %s.env: %v", imgPath, err),
 		}
 	}
-	for _, v := range vars {
+	c.Unset = sidecar.Unset
+	for _, v := range sidecar.Vars {
 		c.Configs[v.Key] = strings.ReplaceAll(v.Value, "{prefix}", EnvPrefix)
 		if v.Note != "" {
 			c.Notes[v.Key] = strings.ReplaceAll(v.Note, "{prefix}", EnvPrefix)
 		}
 	}
+	if bad, ok := notation.InFile(imgPath+".env", problems...).(*notation.FileError); ok {
+		return c, &Diagnostic{Level: "warn", Message: "Warnings in " + bad.File + ":\n" + bad.Lines()}
+	}
 	return c, nil
 }
 
-// ErrEnvLine reports a .env line that is neither NAME=value, a comment nor blank.
-var ErrEnvLine = errors.New("not a NAME=value line or a comment")
+// ErrEnvLine is the kind of error for a .env with a line that is neither NAME=value, unset NAME, a comment nor blank.
+var ErrEnvLine = errors.New("not a valid .env line")
+
+// EnvSidecar is what a .env holds: the variables it sets, and the names it removes from the paired snapshot.
+type EnvSidecar struct {
+	Vars  []meta.EnvVar
+	Unset []string
+}
 
 // ReadEnvSidecar reads the .env beside a writable overlay, with {prefix} left intact: substituting it is the caller's job, since a frozen artifact keeps the token and resolves it at load time.
 //   - A missing sidecar is not an error.
-//   - A line that sets nothing is skipped.
-func ReadEnvSidecar(imgPath string) ([]meta.EnvVar, error) { return readEnvSidecar(imgPath, false) }
-
-// ReadEnvSidecarStrict is ReadEnvSidecar for a caller that cannot lose a line: one that sets nothing and is no comment is an ErrEnvLine naming it.
-func ReadEnvSidecarStrict(imgPath string) ([]meta.EnvVar, error) {
-	return readEnvSidecar(imgPath, true)
+//   - A line that cannot be read is left out and returned in problems, each a *notation.Error with its line.
+func ReadEnvSidecar(imgPath string) (sidecar EnvSidecar, problems []error, err error) {
+	return readEnvSidecar(imgPath)
 }
 
-func readEnvSidecar(imgPath string, strict bool) ([]meta.EnvVar, error) {
+// ReadEnvSidecarStrict is ReadEnvSidecar for a caller that cannot lose a line: every line that cannot be read is one error, an ErrEnvLine that names the file and each line.
+func ReadEnvSidecarStrict(imgPath string) (EnvSidecar, error) {
+	sidecar, problems, err := readEnvSidecar(imgPath)
+	if err == nil && len(problems) > 0 {
+		bad := notation.InFile(imgPath+".env", problems...).(*notation.FileError)
+		bad.Kind = ErrEnvLine
+		err = bad
+	}
+	return sidecar, err
+}
+
+func readEnvSidecar(imgPath string) (EnvSidecar, []error, error) {
+	var sidecar EnvSidecar
 	file, err := os.Open(imgPath + ".env")
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, nil
+			return sidecar, nil, nil
 		}
-		return nil, err
+		return sidecar, nil, err
 	}
 	defer file.Close()
 
-	var vars []meta.EnvVar
+	var problems []error
+	setAt, unsetAt := map[string]int{}, map[string]int{}
 	scanner := bufio.NewScanner(file)
 	for number := 1; scanner.Scan(); number++ {
-		key, value, note, ok := parseEnvLine(scanner.Text())
-		if !ok {
-			if text := strings.TrimSpace(scanner.Text()); strict && text != "" && !strings.HasPrefix(text, "#") {
-				return nil, fmt.Errorf("%s.env:%d: %w", imgPath, number, ErrEnvLine)
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		v, unset, err := parseEnvLine(line)
+		if err == nil && unset && setAt[v.Key] > 0 {
+			err = fmt.Errorf("%s is unset here and set on line %d", v.Key, setAt[v.Key])
+		} else if err == nil && !unset && unsetAt[v.Key] > 0 {
+			err = fmt.Errorf("%s is set here and unset on line %d", v.Key, unsetAt[v.Key])
+		}
+		if err != nil {
+			problems = append(problems, &notation.Error{Line: number, Err: err})
+			continue
+		}
+		if unset {
+			unsetAt[v.Key] = number
+			if !slices.Contains(sidecar.Unset, v.Key) {
+				sidecar.Unset = append(sidecar.Unset, v.Key)
 			}
 			continue
 		}
-		vars = append(vars, meta.EnvVar{Key: key, Value: value, Note: note})
+		setAt[v.Key] = number
+		sidecar.Vars = append(sidecar.Vars, v)
 	}
 	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("%s.env: %w", imgPath, err)
+		return EnvSidecar{}, nil, fmt.Errorf("%s.env: %w", imgPath, err)
 	}
-	return vars, nil
+	return sidecar, problems, nil
 }
 
-func parseEnvLine(line string) (key, value, note string, ok bool) {
-	line = strings.TrimSpace(line)
-	if line == "" || strings.HasPrefix(line, "#") {
-		return "", "", "", false
+// parseEnvLine reads one NAME=value line with its ## note, or an unset NAME line. unset is true for the second, and the name is then the Key.
+func parseEnvLine(line string) (v meta.EnvVar, unset bool, err error) {
+	if name, ok, err := parseUnsetLine(line); ok {
+		return meta.EnvVar{Key: name}, true, err
 	}
-	key, rest, found := strings.Cut(line, "=")
-	key = strings.TrimSpace(key)
-	if !found || key == "" {
-		return "", "", "", false
+	name, value, note, ok, err := notation.Assignment(line)
+	switch {
+	case err != nil:
+		return meta.EnvVar{}, false, err
+	case !ok:
+		return meta.EnvVar{}, false, errors.New("there is no =")
+	case !utils.IsVariableName(name):
+		return meta.EnvVar{}, false, notAVariableName(name)
 	}
-	// The value may itself contain '=', so only the first one separates.
-	if v, n, hasNote := strings.Cut(rest, "##"); hasNote {
-		return key, strings.TrimSpace(v), strings.TrimSpace(n), true
+	return meta.EnvVar{Key: name, Value: value, Note: note}, false, nil
+}
+
+// parseUnsetLine reads `unset NAME`, with an optional ## note. ok is false for any other line, and err is set for an unset line that is not valid.
+func parseUnsetLine(line string) (name string, ok bool, err error) {
+	text, _, _ := strings.Cut(line, "##")
+	fields := strings.Fields(text)
+	if len(fields) == 0 || fields[0] != "unset" || (len(fields) == 1 && strings.Contains(text, "=")) {
+		return "", false, nil
 	}
-	return key, strings.TrimSpace(rest), "", true
+	switch {
+	case len(fields) != 2 || strings.Contains(text, "="):
+		return "", true, errors.New("unset takes one variable name")
+	case !utils.IsVariableName(fields[1]):
+		return "", true, notAVariableName(fields[1])
+	case fields[1] == "PATH":
+		return "", true, errors.New("PATH cannot be unset, since CondaTainer builds it")
+	}
+	return fields[1], true, nil
+}
+
+func notAVariableName(name string) error {
+	return utils.Accepting(fmt.Errorf("%q is not a variable name", name), ": letters, digits and underscores, not starting with a digit")
 }
 
 // CollectOverlayEnv resolves environment variables for the given overlay paths,
@@ -243,6 +304,11 @@ func CollectOverlayEnv(paths []string) (map[string]string, map[string]string, []
 	notes := map[string]string{}
 	var diagnostics []Diagnostic
 
+	type layer struct {
+		overlay string
+		Contribution
+	}
+	var layers []layer
 	for _, overlay := range paths {
 		if overlay == "" {
 			continue
@@ -251,17 +317,41 @@ func CollectOverlayEnv(paths []string) (map[string]string, map[string]string, []
 		if diag != nil {
 			diagnostics = append(diagnostics, *diag)
 		}
+		layers = append(layers, layer{overlay, contribution})
+	}
+
+	for _, l := range layers {
+		for _, name := range l.Unset {
+			snapshot := slices.IndexFunc(layers, func(other layer) bool {
+				return PairsWith(cleanOverlayPath(l.overlay), cleanOverlayPath(other.overlay))
+			})
+			if snapshot < 0 {
+				diagnostics = append(diagnostics, Diagnostic{Level: "warn", Message: fmt.Sprintf("%s.env unsets %s, but no snapshot is paired with it.", cleanOverlayPath(l.overlay), name)})
+				continue
+			}
+			if _, set := layers[snapshot].Configs[name]; !set {
+				diagnostics = append(diagnostics, Diagnostic{Level: "warn", Message: fmt.Sprintf("%s.env unsets %s, which the snapshot does not set.", cleanOverlayPath(l.overlay), name)})
+				continue
+			}
+			delete(layers[snapshot].Configs, name)
+			delete(layers[snapshot].Notes, name)
+			diagnostics = append(diagnostics, Diagnostic{Level: "info", Message: fmt.Sprintf("Environment variable %s of %s is removed by %s.env.", name, filepath.Base(cleanOverlayPath(layers[snapshot].overlay)), cleanOverlayPath(l.overlay))})
+		}
+	}
+
+	for _, l := range layers {
+		contribution := l.Contribution
 		if _, set := contribution.Configs["PATH"]; set {
 			delete(contribution.Configs, "PATH")
 			delete(contribution.Notes, "PATH")
-			diagnostics = append(diagnostics, ignoredPath(cleanOverlayPath(overlay)))
+			diagnostics = append(diagnostics, ignoredPath(cleanOverlayPath(l.overlay)))
 		}
 
 		for key, value := range contribution.Configs {
 			if _, exists := configs[key]; exists {
 				diagnostics = append(diagnostics, Diagnostic{
 					Level:   "info",
-					Message: fmt.Sprintf("Environment variable %s is defined in multiple overlays. Using value from %s.", key, overlay),
+					Message: fmt.Sprintf("Environment variable %s is defined in multiple overlays. Using value from %s.", key, l.overlay),
 				})
 			}
 			configs[key] = value

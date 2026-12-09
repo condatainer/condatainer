@@ -59,3 +59,35 @@ func TestReadEventsFromPartialLine(t *testing.T) {
 		t.Errorf("after the line completes: %+v; want B", rest)
 	}
 }
+
+func TestLinksFollowTheURLMode(t *testing.T) {
+	const id = "code-server-20260101-000000"
+	run := func(mode string) *HelperRun {
+		return &HelperRun{ID: id, Port: 9000, URLPath: "?folder=/home", URLMode: mode}
+	}
+	for _, tc := range []struct{ mode, access, page string }{
+		{"", "http://" + id + ".localhost:4321/?folder=/home", "http://" + id + ".localhost:4321/?folder=/home"},
+		{URLModeSubdomain, "http://" + id + ".localhost:4321/?folder=/home", "http://" + id + ".localhost:4321/?folder=/home"},
+		{URLModeStrip, "http://localhost:4321/h/" + id + "/?folder=/home", "h/" + id + "/?folder=/home"},
+		{URLModeBase, "http://localhost:4321/h/" + id + "/?folder=/home", "h/" + id + "/?folder=/home"},
+	} {
+		if got := run(tc.mode).AccessURL(4321); got != tc.access {
+			t.Errorf("mode %q: AccessURL = %q, want %q", tc.mode, got, tc.access)
+		}
+		if got := run(tc.mode).PageURL(4321); got != tc.page {
+			t.Errorf("mode %q: PageURL = %q, want %q", tc.mode, got, tc.page)
+		}
+	}
+}
+
+func TestLinksOfARunWithNoServiceOrWithAnExternalURL(t *testing.T) {
+	ext := &HelperRun{ID: "tunnel-1", URLMode: URLModeBase, ExternalURL: "https://vscode.dev/tunnel/x"}
+	if ext.AccessURL(4321) != ext.ExternalURL || ext.PageURL(4321) != ext.ExternalURL {
+		t.Errorf("an external URL is not shown as it is: %q, %q", ext.AccessURL(4321), ext.PageURL(4321))
+	}
+	for _, r := range []*HelperRun{{ID: "a", URLMode: URLModeStrip}, {ID: "a", Port: 9000, URLMode: URLModeStrip}} {
+		if r.PageURL(0) != "" || (r.Port == 0 && r.PageURL(4321) != "") {
+			t.Errorf("a run with no port or no server port has a link: %+v", r)
+		}
+	}
+}

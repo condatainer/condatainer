@@ -442,7 +442,7 @@ func packageRange(p helperscript.Package) string {
 //   - It sets the helper identity variables, redirects output into the state dir, picks a free port, runs the container command and writes the done file.
 //   - The final `(exit $_cnt_exit)` carries the container's exit code to the `_EXIT_CODE=$?` line CreateScriptWithSpec appends.
 func buildHelperCommandBody(id, name, cwd, stateDir string, walltime time.Duration,
-	params map[string]string, sched scheduler.Scheduler, containerCmd string, binds []string, bindAll bool) string {
+	params map[string]string, sched scheduler.Scheduler, containerCmd string, binds []string, bindAll bool, urlMode string) string {
 
 	jobIDExpr := "$$" // headless: shell PID
 	if sched != nil {
@@ -459,6 +459,10 @@ func buildHelperCommandBody(id, name, cwd, stateDir string, walltime time.Durati
 	fmt.Fprintf(&sb, "export CNT_HELPER_STATE_DIR=%s\n", utils.ShellWord(stateDir))
 	fmt.Fprintf(&sb, "export CNT_HELPER_CWD=%s\n", utils.ShellWord(cwd))
 	fmt.Fprintf(&sb, "export CNT_HELPER_WALLTIME_SECS=%d\n", int64(walltime.Seconds()))
+	// The prefix of a path run. A subdomain run is at the root, so it has none.
+	if PathURLMode(urlMode) {
+		fmt.Fprintf(&sb, "export CNT_HELPER_BASE_PATH=%s\n", utils.ShellWord(BasePath(id)))
+	}
 	// SCRATCH is not exported: it would leak into nested condatainer calls, where it
 	// selects a data layer. Helper scripts use "${SCRATCH:-$HOME}" themselves.
 
@@ -620,17 +624,31 @@ func pruneStaleTmpdirs() {
 //   - Collision within the same second is prevented by probing the state dir: if it already exists a "-2", "-3", … suffix is appended.
 func newHelperID(name string) string {
 	base := name + "-" + time.Now().Format("20060102-150405")
-	stateDir := config.GetHelperStateDir(base)
-	if err := os.Mkdir(stateDir, utils.PermDir); err == nil {
+	if makeStateDir(base) {
 		return base
 	}
 	for i := 2; i <= 99; i++ {
-		candidate := fmt.Sprintf("%s-%d", base, i)
-		if err := os.Mkdir(config.GetHelperStateDir(candidate), utils.PermDir); err == nil {
+		if candidate := fmt.Sprintf("%s-%d", base, i); makeStateDir(candidate) {
 			return candidate
 		}
 	}
 	return base // fallback: extremely unlikely to reach here
+}
+
+// makeStateDir creates the state directory of a run and reports whether it is new.
+//   - The events file and the job log are created empty in it.
+//   - A file the job creates later would stay unseen on this host for the lookup cache time of an NFS client.
+func makeStateDir(id string) bool {
+	dir := config.GetHelperStateDir(id)
+	if err := os.Mkdir(dir, utils.PermDir); err != nil {
+		return false
+	}
+	for _, name := range []string{"events", "job.log"} {
+		if f, err := utils.CreateFileWritable(filepath.Join(dir, name)); err == nil {
+			f.Close()
+		}
+	}
+	return true
 }
 
 // buildHelperScriptSpecs constructs a ScriptSpecs for use with CreateScriptWithSpec.
@@ -689,9 +707,9 @@ func copyScript(scriptPath, stateDir string) error {
 //   - Otherwise it delegates to sched.CreateScriptWithSpec with the state dir as output dir.
 func generateWrapper(id, name, cwd, scriptPath, stateDir, account, partition string, excludeNodes []string, walltime time.Duration,
 	params map[string]string, spec *scheduler.ResourceSpec, sched scheduler.Scheduler,
-	containerCmd string, binds []string) (string, error) {
+	containerCmd string, binds []string, urlMode string) (string, error) {
 
-	body := buildHelperCommandBody(id, name, cwd, stateDir, walltime, params, sched, containerCmd, binds, Connect() == ConnectDirect)
+	body := buildHelperCommandBody(id, name, cwd, stateDir, walltime, params, sched, containerCmd, binds, Connect() == ConnectDirect, urlMode)
 
 	if err := utils.MkdirAllShared(stateDir); err != nil {
 		return "", fmt.Errorf("creating state dir: %w", err)

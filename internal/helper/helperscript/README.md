@@ -3,7 +3,7 @@
 Reads the header block of a helper script.
 
 - A helper has one model, `Header`, read by one `notation.DecodeHeader`. `helper run`, the dashboard and the history all read it, so they cannot disagree about a file.
-- It reads `#DESC:`, `#PARAM:`, `#ENV_PACKAGE:`, `#ENV_REQUIRED:` and `#SINGLETON:`, and embeds `mount.HelperHeader` for `#DEP:`, `#SLOT:` and `#BIND:`, and `jobrequest.Resources` for the job headers.
+- It reads `#DESC:`, `#PARAM:`, `#ENV_PACKAGE:`, `#ENV_REQUIRED:`, `#SINGLETON:` and `#URL_MODE:`, and embeds `mount.HelperHeader` for `#DEP:`, `#SLOT:` and `#BIND:`, and `jobrequest.Resources` for the job headers.
 - A helper's `#DEP:` and `#SLOT:` name overlays, never files. A helper runs wherever it is started, so a path in it would mean a different file each time.
   - A helper's resource line takes no condition. The flags of `helper run` and the dashboard override it, so a choice between lines would decide nothing.
   - No job-control header and no `#WRITABLE:` or `#FAKEROOT:`: the launch decides those.

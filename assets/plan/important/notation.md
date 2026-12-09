@@ -330,6 +330,18 @@ An optional overlay is mounted when installed and skipped when not. It is never 
 - When there is no overlay, `helper run` offers to create one with the packages. When one is missing a package or has it outside its range, it lists each with its status and offers to install them. It asks each `prompt=` version first.
 - `#ENV_REQUIRED:` alone asks only for a writable environment overlay.
 
+**How the link reaches the service.** A mode, one word.
+
+```
+#URL_MODE: strip
+```
+
+- `subdomain` is the default. The service is served at the root of `{id}.localhost`.
+- `strip` and `base` serve it at `/h/{id}/` on the dashboard's origin. `strip` removes the prefix before forwarding, and `base` keeps it.
+- A path mode gives the script `CNT_HELPER_BASE_PATH`, `/h/{id}`. A script passes it to an app that takes a base path, and works with it unset.
+- The mode is fixed when the run is submitted, since it decides how the app is launched. The `server.helper_url` key decides whether the declared mode is used.
+- Another word is an error naming the line and listing the three. A client that does not know the header warns and skips it, and the helper runs at the root as before.
+
 **What the job needs.** The same resource headers as every model, with no condition.
 
 ```

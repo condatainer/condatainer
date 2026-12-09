@@ -91,6 +91,7 @@ var helperGroups = []group{
 	{keys: []string{"#ENV_REQUIRED", "#ENV_PACKAGE"}},
 	{keys: []string{"#BIND"}},
 	{keys: []string{"#PARAM"}},
+	{keys: []string{"#URL_MODE"}},
 	{keys: []string{"#AUTOUPDATE"}},
 }
 

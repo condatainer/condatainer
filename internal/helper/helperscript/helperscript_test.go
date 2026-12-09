@@ -198,3 +198,26 @@ func TestParseKeepsTheDescriptionOfANewerHelper(t *testing.T) {
 		t.Errorf("header = %+v, err = %v", h, err)
 	}
 }
+
+func TestURLModeHeader(t *testing.T) {
+	for _, tc := range []struct{ line, want string }{
+		{"", ""},
+		{"#URL_MODE: strip\n", "strip"},
+		{"#URL_MODE: Base\n", "base"},
+		{"#URL_MODE: subdomain\n", "subdomain"},
+	} {
+		h, err := Parse("h", []byte("#DESC: x\n"+tc.line))
+		if err != nil || h.URLMode != tc.want {
+			t.Errorf("%q: URLMode = %q, err = %v; want %q", tc.line, h.URLMode, err, tc.want)
+		}
+	}
+}
+
+func TestURLModeValueIsRefusedByLine(t *testing.T) {
+	for _, line := range []string{"#URL_MODE: path\n", "#URL_MODE:\n"} {
+		_, err := Parse("h", []byte("#DESC: x\n"+line))
+		if err == nil || !strings.Contains(err.Error(), "h:2") || !strings.Contains(err.Error(), "subdomain, strip and base") {
+			t.Errorf("%q: err = %v; want one naming line 2 and the valid modes", line, err)
+		}
+	}
+}

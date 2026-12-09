@@ -12,6 +12,11 @@ Runs the lifecycle of a helper service job: resolve params, check overlays, subm
 - Every run records `Connect`, the `helper.connect` value at submission.
   - The bind address is fixed at submission. Only `direct` binds all interfaces.
   - The dashboard that connects later may be a restarted process, so it reads the run, not current config.
+- Every run records `URLMode`, how its link reaches the app: `subdomain`, `strip` or `base`.
+  - It is the mode the script declares with `#URL_MODE:`, as `server.helper_url` allows. The key is read once, at submit.
+  - `path` refuses a helper that declares no path mode. `subdomain` ignores the declaration and passes no prefix.
+  - A path run gets `CNT_HELPER_BASE_PATH`, `/h/{id}`. A script works with it unset, since an older client sets none.
+  - The browser's landing URL plays no part. A path link is relative, so it holds on any host.
 - Headers are read by `helperscript`, one decode of the whole block. A line that does not read refuses the run and names its line.
 - Account and partition resolve the same way on every entry point: flag or dashboard field, then config.
   - A rerun from history fills them as a typed flag does, so they win over the saved config.
@@ -59,6 +64,12 @@ Runs the lifecycle of a helper service job: resolve params, check overlays, subm
 
 - A run executes a copy of the script in its state dir, made at submission. Changing the helper-scripts directory then cannot interrupt a run.
 - The first line must be an allowed interpreter line, and the run executes that interpreter on the copy.
+
+## State files
+
+- The state dir is made on the login node, with `events` and `job.log` created empty in it.
+  - A file the job creates on a compute node stays unseen on the login node for the NFS lookup cache time, about 30 seconds.
+  - The run would stay `pending` and its tunnel closed for that time.
 
 ## Binds
 

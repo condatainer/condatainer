@@ -47,11 +47,11 @@ func rewriteLocationResponse(target *url.URL) func(*http.Response) error {
 	}
 }
 
-// newReverseProxy creates a fully configured ReverseProxy for the given target.
+// newReverseProxy creates the ReverseProxy of a subdomain helper for the given target.
 // closeFunc is called on backend transport errors so the caller can evict the
 // stale entry from the registry; the watcher will then attempt to reopen it.
 func newReverseProxy(target *url.URL, transport http.RoundTripper, closeFunc func()) *httputil.ReverseProxy {
-	rp := &httputil.ReverseProxy{Rewrite: hostRewrite(target)}
+	rp := newProxyBase(hostRewrite(target), transport, closeFunc)
 	rewriteLocation := rewriteLocationResponse(target)
 	rp.ModifyResponse = func(resp *http.Response) error {
 		if err := rewriteLocation(resp); err != nil {
@@ -59,6 +59,33 @@ func newReverseProxy(target *url.URL, transport http.RoundTripper, closeFunc fun
 		}
 		return capCookiesResponse(resp)
 	}
+	return rp
+}
+
+// newPathProxy creates the ReverseProxy of a helper served under /h/{id}/.
+//   - A non-empty strip is the prefix removed from the path before forwarding. An empty strip forwards the path as it is.
+//   - No response is edited: the app is given the prefix, or writes relative URLs.
+func newPathProxy(target *url.URL, transport http.RoundTripper, closeFunc func(), strip string) *httputil.ReverseProxy {
+	rewrite := hostRewrite(target)
+	return newProxyBase(func(pr *httputil.ProxyRequest) {
+		if strip != "" {
+			cutPrefix(pr.Out.URL, strip)
+		}
+		rewrite(pr)
+	}, transport, closeFunc)
+}
+
+// cutPrefix removes prefix from the path of u, so a request for the prefix alone is "/".
+func cutPrefix(u *url.URL, prefix string) {
+	u.Path = "/" + strings.TrimPrefix(strings.TrimPrefix(u.Path, prefix), "/")
+	if u.RawPath != "" {
+		u.RawPath = "/" + strings.TrimPrefix(strings.TrimPrefix(u.RawPath, prefix), "/")
+	}
+}
+
+// newProxyBase is a ReverseProxy with the streaming and error behavior every helper proxy shares.
+func newProxyBase(rewrite func(*httputil.ProxyRequest), transport http.RoundTripper, closeFunc func()) *httputil.ReverseProxy {
+	rp := &httputil.ReverseProxy{Rewrite: rewrite}
 	rp.FlushInterval = -1 // flush immediately for streaming (R console, terminal)
 
 	if transport != nil {
@@ -80,10 +107,25 @@ func newReverseProxy(target *url.URL, transport http.RoundTripper, closeFunc fun
 type proxyEntry struct {
 	rp   *httputil.ReverseProxy
 	name string // helper script name (e.g. "code-server")
+	mode string // helper.URLMode* the run was submitted with; empty is subdomain
 	node string
 	port int
 	end  time.Time // when the run's walltime ends; zero when unknown
 	stop func()    // closes the tunnel or exec relay; nil for a direct TCP entry
+}
+
+// onPath reports whether the helper is served under /h/{id}/ rather than at {id}.localhost.
+func (e *proxyEntry) onPath() bool { return helper.PathURLMode(e.mode) }
+
+// newEntryProxy builds the proxy that matches the mode of the run id.
+func newEntryProxy(id, mode string, target *url.URL, transport http.RoundTripper, closeFunc func()) *httputil.ReverseProxy {
+	switch mode {
+	case helper.URLModeStrip:
+		return newPathProxy(target, transport, closeFunc, helper.BasePath(id))
+	case helper.URLModeBase:
+		return newPathProxy(target, transport, closeFunc, "")
+	}
+	return newReverseProxy(target, transport, closeFunc)
 }
 
 // proxyRegistry caches one reverse-proxy per helper ID.
@@ -119,9 +161,10 @@ func isLocalHost(node string) bool {
 }
 
 // Open creates (or returns existing) a reverse-proxy for the given helper. end is when the run's walltime ends, or zero.
+//   - mode is the run's URL mode. It picks how the path is forwarded and whether responses are edited.
 //   - Same-host and helper.connect=direct connect over TCP; otherwise the helper is reached through an SSH tunnel and/or the scheduler's exec into job jobID, as connect allows.
 //   - Dialing happens outside the registry lock, and concurrent Open() calls for the same ID are deduplicated via the pending set.
-func (r *proxyRegistry) Open(id, name, node string, port int, connect, jobID string, end time.Time) {
+func (r *proxyRegistry) Open(id, name, mode, node string, port int, connect, jobID string, end time.Time) {
 	r.mu.Lock()
 	if _, ok := r.entries[id]; ok {
 		r.mu.Unlock()
@@ -141,13 +184,13 @@ func (r *proxyRegistry) Open(id, name, node string, port int, connect, jobID str
 			addr = node
 		}
 		target, _ := url.Parse(fmt.Sprintf("http://%s:%d", addr, port))
-		rp := newReverseProxy(target, nil, func() { r.Close(id) })
+		rp := newEntryProxy(id, mode, target, nil, func() { r.Close(id) })
 
 		r.mu.Lock()
 		delete(r.pending, id)
 		if _, ok := r.entries[id]; !ok {
 			r.entries[id] = &proxyEntry{
-				rp: rp, name: name, node: node, port: port, end: end,
+				rp: rp, name: name, mode: mode, node: node, port: port, end: end,
 			}
 			delete(r.lastErrors, id)
 			delete(r.failures, id)
@@ -181,7 +224,7 @@ func (r *proxyRegistry) Open(id, name, node string, port int, connect, jobID str
 
 	target, _ := url.Parse(fmt.Sprintf("http://127.0.0.1:%d", port))
 	transport := &http.Transport{DialContext: dial}
-	rp := newReverseProxy(target, transport, func() { r.Close(id) })
+	rp := newEntryProxy(id, mode, target, transport, func() { r.Close(id) })
 
 	// Watch for unexpected tunnel closure and clean up.
 	go func() {
@@ -190,7 +233,7 @@ func (r *proxyRegistry) Open(id, name, node string, port int, connect, jobID str
 		stop()
 	}()
 
-	r.entries[id] = &proxyEntry{rp: rp, name: name, node: node, port: port, end: end, stop: stop}
+	r.entries[id] = &proxyEntry{rp: rp, name: name, mode: mode, node: node, port: port, end: end, stop: stop}
 	delete(r.lastErrors, id)
 	delete(r.failures, id)
 	r.log.Debug("server: proxy tunnel opened", "id", id, "node", node, "port", port, "took", took)
@@ -303,6 +346,7 @@ func (r *proxyRegistry) Get(id string) *proxyEntry {
 
 // GetByName returns the earliest submitted active proxy entry whose helper name matches, or nil if none is open.
 //   - Used for stable-name subdomain routing (e.g. code-server.localhost → earliest submitted running code-server instance).
+//   - A helper served under /h/{id}/ has no name link, so it is never returned.
 //   - IDs have the form "{name}-YYYYMMDD-HHMMSS", so the lexicographically smallest ID is the earliest submitted one.
 //   - A job submitted earlier takes the name URL when it starts, even if a later submission is already running.
 //   - The dashboard picks the card that shows the name link by the same ID order.
@@ -312,7 +356,7 @@ func (r *proxyRegistry) GetByName(name string) *proxyEntry {
 	var oldestID string
 	var oldest *proxyEntry
 	for id, entry := range r.entries {
-		if entry.name == name && (oldestID == "" || id < oldestID) {
+		if entry.name == name && !entry.onPath() && (oldestID == "" || id < oldestID) {
 			oldestID = id
 			oldest = entry
 		}
@@ -329,6 +373,7 @@ func (r *proxyRegistry) LastError(id string) string {
 
 // serveSubdomainProxy handles requests to {id}.localhost:{port} by forwarding to the helper's tunnel.
 //   - The full request path is forwarded as-is — no URL rewriting needed since the service is at the root of its own subdomain.
+//   - A run served under /h/{id}/ answers 404 here, because its app was started with the prefix.
 //   - Lookup order: exact ID match first, then earliest submitted active instance by name (e.g. "code-server.localhost" → earliest submitted running code-server).
 //   - A cookie the helper sets through the ID link has its age capped. The name link keeps the helper's own ages.
 func (s *srv) serveSubdomainProxy(w http.ResponseWriter, r *http.Request, id string) {
@@ -345,6 +390,10 @@ func (s *srv) serveSubdomainProxy(w http.ResponseWriter, r *http.Request, id str
 		http.Error(w, msg, http.StatusServiceUnavailable)
 		return
 	}
+	if entry.onPath() {
+		http.Error(w, id+" is served under "+helper.BasePath(id)+"/", http.StatusNotFound)
+		return
+	}
 	// Store the original frontend Host so ModifyResponse can rewrite Location
 	// headers that apps (e.g. RStudio) emit using their own bound address.
 	ctx := context.WithValue(r.Context(), origHostKey{}, r.Host)
@@ -353,6 +402,42 @@ func (s *srv) serveSubdomainProxy(w http.ResponseWriter, r *http.Request, id str
 		ctx = context.WithValue(ctx, cookieCapKey{}, idCookieCap(entry.end, time.Now()))
 	}
 	entry.rp.ServeHTTP(w, r.WithContext(ctx))
+}
+
+// servePathProxy handles /h/{id}/... by forwarding to the helper's tunnel.
+//   - /h/{id} redirects to /h/{id}/, because an app with relative URLs resolves its links against the trailing slash.
+//   - Only an id is routed. A run served at {id}.localhost answers 404 here, and an id with no tunnel answers 503.
+//   - A response is never edited. The proxy removes the prefix for a strip run and keeps it for a base run.
+func (s *srv) servePathProxy(w http.ResponseWriter, r *http.Request) {
+	id, rest, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/h/"), "/")
+	if id == "" {
+		http.NotFound(w, r)
+		return
+	}
+	if rest == "" && !strings.HasSuffix(r.URL.Path, "/") {
+		// A relative Location keeps the redirect right behind a proxy that adds a prefix of its own.
+		loc := id + "/"
+		if r.URL.RawQuery != "" {
+			loc += "?" + r.URL.RawQuery
+		}
+		w.Header().Set("Location", loc)
+		w.WriteHeader(http.StatusFound)
+		return
+	}
+	entry := s.proxies.Get(id)
+	if entry == nil {
+		msg := "no active tunnel for " + id
+		if reason := s.proxies.LastError(id); reason != "" {
+			msg += ": " + reason
+		}
+		http.Error(w, msg, http.StatusServiceUnavailable)
+		return
+	}
+	if !entry.onPath() {
+		http.Error(w, id+" is served at http://"+id+".localhost", http.StatusNotFound)
+		return
+	}
+	entry.rp.ServeHTTP(w, r)
 }
 
 // isWebSocketUpgrade reports whether r is a WebSocket upgrade request.

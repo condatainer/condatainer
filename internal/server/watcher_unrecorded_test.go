@@ -10,10 +10,36 @@ import (
 	"github.com/condatainer/condatainer/internal/helper"
 )
 
-// A state directory with no history entry is looked up once a minute, not every tick.
-func TestStateDirectoryWithoutAnEntryIsNotReadEveryTick(t *testing.T) {
+// A new state directory is read on every tick until its entry is written.
+func TestNewStateDirectoryIsReadUntilItsEntryAppears(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	if err := os.MkdirAll(config.GetHelperStateDir("late"), 0o755); err != nil {
+	if err := os.MkdirAll(config.GetHelperStateDir("fresh"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	w := newWatcher(&srv{ctx: context.Background()})
+
+	w.pollHelper("fresh")
+	if _, seen := w.unrecorded["fresh"]; seen {
+		t.Fatal("a new directory was set aside")
+	}
+	if err := helper.AppendHistory(&helper.HelperRun{ID: "fresh", Name: "svc", Status: "pending"}); err != nil {
+		t.Fatal(err)
+	}
+	w.pollHelper("fresh")
+	if _, known := w.info["fresh"]; !known {
+		t.Error("the entry was not picked up on the next tick")
+	}
+}
+
+// An old state directory with no history entry is looked up once a minute, not every tick.
+func TestOldStateDirectoryWithoutAnEntryIsNotReadEveryTick(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	dir := config.GetHelperStateDir("late")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-2 * unrecordedRecheck)
+	if err := os.Chtimes(dir, old, old); err != nil {
 		t.Fatal(err)
 	}
 	w := newWatcher(&srv{ctx: context.Background()})

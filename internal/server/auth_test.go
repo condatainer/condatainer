@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/condatainer/condatainer/internal/helper"
 	"github.com/condatainer/condatainer/internal/settings/settingstest"
 )
 
@@ -50,6 +51,11 @@ func newAuthServer(t *testing.T) *authServer {
 		name: "code",
 		end:  time.Now().Add(30 * time.Hour),
 	}
+	s.proxies.entries["lab-20260101-000000"] = &proxyEntry{
+		rp:   newEntryProxy("lab-20260101-000000", helper.URLModeStrip, target, nil, func() {}),
+		name: "lab",
+		mode: helper.URLModeStrip,
+	}
 	if err := s.tokens.ensure(); err != nil {
 		t.Fatal(err)
 	}
@@ -58,6 +64,7 @@ func newAuthServer(t *testing.T) *authServer {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("dash")) }) //nolint:errcheck
 	mux.HandleFunc("/go", s.handleGo)
+	mux.HandleFunc("/h/", s.servePathProxy)
 	a.h = s.requireToken(s.hostDispatch(mux))
 	return a
 }
@@ -81,7 +88,7 @@ func TestEveryRouteNeedsTheToken(t *testing.T) {
 	dash, helperHost := "localhost:44449", "code-20260101-000000.localhost:44449"
 	wrong := &http.Cookie{Name: tokenCookieName(testPort), Value: "wrong-wrong-wrong-wrong"}
 	for _, host := range []string{dash, helperHost} {
-		for _, target := range []string{"/", "/static/app.js", "/api/status"} {
+		for _, target := range []string{"/", "/static/app.js", "/api/status", "/h/lab-20260101-000000/x"} {
 			for name, rec := range map[string]*httptest.ResponseRecorder{
 				"no cookie":        a.do(host, target),
 				"wrong cookie":     a.do(host, target, wrong),
@@ -102,6 +109,32 @@ func TestEveryRouteNeedsTheToken(t *testing.T) {
 	}
 	if got := a.do(helperHost, "/x", a.cookie()); got.Code != http.StatusOK || got.Body.String() != "helper" {
 		t.Errorf("a right cookie on a helper: %d %q", got.Code, got.Body.String())
+	}
+	if got := a.do(dash, "/h/lab-20260101-000000/x", a.cookie()); got.Code != http.StatusOK || got.Body.String() != "helper" {
+		t.Errorf("a right cookie on a path helper: %d %q", got.Code, got.Body.String())
+	}
+}
+
+func TestPathHelperGetsNoServerCookie(t *testing.T) {
+	a := newAuthServer(t)
+	req := httptest.NewRequest("GET", "http://localhost:44449/h/lab-20260101-000000/x?token=jup", nil)
+	req.AddCookie(a.cookie())
+	req.AddCookie(&http.Cookie{Name: "app", Value: "keep"})
+	a.h.ServeHTTP(httptest.NewRecorder(), req)
+	got := <-a.seen
+	if c := got.Header.Get("Cookie"); c != "app=keep" {
+		t.Errorf("the path helper received Cookie %q, want only app=keep", c)
+	}
+	if got.URL.Path != "/x" || got.URL.RawQuery != "token=jup" {
+		t.Errorf("the path helper received %q ?%s, want /x with its own token", got.URL.Path, got.URL.RawQuery)
+	}
+}
+
+func TestSignInOnAPathLinkKeepsTheHelperQuery(t *testing.T) {
+	a := newAuthServer(t)
+	rec := a.do("localhost:44449", "/h/lab-20260101-000000/?folder=/home&cnt_token="+a.token)
+	if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/h/lab-20260101-000000/?folder=/home" {
+		t.Errorf("sign-in on a path link: %d to %q, want a redirect that keeps the helper's query", rec.Code, rec.Header().Get("Location"))
 	}
 }
 

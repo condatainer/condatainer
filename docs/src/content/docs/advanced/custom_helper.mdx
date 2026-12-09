@@ -250,6 +250,33 @@ Give each parameter its own variable.
 - When job starts the host paths must exist except those under  `$CNT_HELPER_STATE_DIR/` or `$CNT_HELPER_TMPDIR/`.
 - A `container` path is absolute.
 
+### Link Path
+
+A helper's page opens at its own address, `http://<id>.localhost:<port>/`. `#URL_MODE:` lets the page open at `http://localhost:<port>/h/<id>/` instead, on the dashboard's address. Every helper run then shares one address, so the browser keeps its saved settings and layouts across runs.
+
+```bash
+#URL_MODE: strip
+```
+
+| Value | What the dashboard does | What the app needs |
+|---|---|---|
+| `subdomain` | Serves the app at its own address. This is the default, and needs no line. | Nothing. |
+| `strip` | Removes `/h/<id>` from each request before the app sees it. | Page links that are relative to the page, or an option that takes the path. |
+| `base` | Keeps `/h/<id>` in each request. | An option that takes `/h/<id>` as its base path. |
+
+- The script gets the path in `CNT_HELPER_BASE_PATH`, as `/h/<id>`, and gives it to an app that has an option for it:
+
+  ```bash
+  jupyter-lab \
+      --port "$CNT_HELPER_PORT" \
+      ${CNT_HELPER_BASE_PATH:+--ServerApp.base_url="$CNT_HELPER_BASE_PATH/"} &
+  ```
+
+- The variable is unset when the helper is served at its own address, so the script must work without it.
+- An app that writes links starting with `/`, or redirects to an address with the host in it, does not work under a path. Leave it on `subdomain`.
+- Open the helper in a browser under both addresses before you share it: the page, a reload on a deep link, and any terminal, upload or download it has.
+- `server.helper_url` chooses what a run gets, and the run keeps it. See [`server.helper_url`](../reference/config.md#serverhelper_url).
+
 ## Environment Variables
 
 CondaTainer sets the following environment variables for the helper script:
@@ -259,6 +286,7 @@ CondaTainer sets the following environment variables for the helper script:
 | `CNT_HELPER_PORT` | Allocated free TCP port on the compute node. The service must bind to this port. |
 | `CNT_HELPER_BIND_ADDR` | Network bind address: `127.0.0.1` (default), or `0.0.0.0` when `helper.connect` is set to `direct`. |
 | `CNT_HELPER_BIND_ALL` | Set to `1` when `helper.connect` is `direct`; unset otherwise. |
+| `CNT_HELPER_BASE_PATH` | `/h/<id>`, the path the helper is served under. Set only for a helper with `#URL_MODE: strip` or `base`, and only when the run is served under a path. See [Link Path](#link-path). |
 | `CNT_HELPER_STATE_DIR` | Dedicated run state directory on shared storage. Preserved after the job terminates. |
 | `CNT_HELPER_TMPDIR` | Node-local scratch directory, cleaned up when the job ends. |
 | `CNT_HELPER_CWD` | Working directory selected by the user. |

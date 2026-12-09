@@ -10,6 +10,13 @@ const (
 	ConnectDirect    = "direct"    // service binds all interfaces; connect to node:port
 )
 
+// How a helper's link is served, the values of server.helper_url.
+const (
+	HelperURLAuto      = "auto"      // a helper that declares a path mode is served under /h/{id}/, any other at {id}.localhost
+	HelperURLPath      = "path"      // as auto, and a helper with no path mode is refused
+	HelperURLSubdomain = "subdomain" // every helper is served at {id}.localhost
+)
+
 var (
 	keyConnect = settings.Enum("helper.connect",
 		settings.Values(ConnectAuto, ConnectSSH, ConnectScheduler, ConnectDirect),
@@ -32,6 +39,11 @@ var (
 		settings.Default(100), settings.Min(0), settings.Order(3),
 		settings.Help("The most finished helper runs that history keeps. When a run finishes, older ones are removed with their state folders. Running jobs never count. 0 keeps all."),
 		settings.Suggest("20", "100", "500", "0"))
+
+	keyHelperURL = settings.Enum("server.helper_url",
+		settings.Values(HelperURLAuto, HelperURLPath, HelperURLSubdomain),
+		settings.Default(HelperURLAuto), settings.Order(5),
+		settings.Help("How a helper's link is served. auto serves a helper that declares a path mode under /h/{id}/ and any other at {id}.localhost. path does the same and refuses a helper with no path mode. subdomain serves every helper at {id}.localhost. A run keeps the mode it started with."))
 )
 
 func init() {
@@ -45,6 +57,9 @@ func init() {
 
 // Connect is how the dashboard reaches a helper service.
 func Connect() string { return keyConnect.Get() }
+
+// HelperURL is how a helper's link is served: one of the HelperURL values.
+func HelperURL() string { return keyHelperURL.Get() }
 
 // Notification is how a helper reports that it is ready.
 func Notification() string { return keyNotification.Get() }

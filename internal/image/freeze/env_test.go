@@ -24,6 +24,8 @@ func TestFreezeRefusesAnEnvItCannotCarry(t *testing.T) {
 		{"line without =", "# why\n\nREF=/data\nBAD /oops\n", ".env:4", container.ErrEnvLine},
 		{"line without a name", "=/oops\n", ".env:1", container.ErrEnvLine},
 		{"name with a blank", "MY VAR=x\n", ".env:1", container.ErrEnvLine},
+		{"unset with two names", "unset A B\n", ".env:1", container.ErrEnvLine},
+		{"unset of a name that is also set", "A=1\nunset A\n", ".env:2", container.ErrEnvLine},
 		{"quote that never closes", "A=\"x\nB=y\n", ".env:1", container.ErrEnvLine},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -46,14 +48,34 @@ func TestFreezeRefusesAnEnvItCannotCarry(t *testing.T) {
 	}
 }
 
-// The variables of a snapshot and the .env over it merge as a mount merges them.
+// The variables of a snapshot and the .env over it merge as a mount merges them, less the ones the .env unsets.
 func TestStackEnv(t *testing.T) {
 	got := stackEnv(
-		[]meta.EnvVar{{Key: "PATH", Value: "/old"}, {Key: "REF", Value: "/a", Note: "reference"}, {Key: "KEEP", Value: "1"}},
+		[]meta.EnvVar{{Key: "PATH", Value: "/old"}, {Key: "REF", Value: "/a", Note: "reference"}, {Key: "KEEP", Value: "1"}, {Key: "GONE", Value: "2"}},
 		[]meta.EnvVar{{Key: "REF", Value: "/b"}},
+		[]string{"GONE", "NEVER_SET"},
 	)
 	want := []meta.EnvVar{{Key: "KEEP", Value: "1"}, {Key: "REF", Value: "/b", Note: "reference"}}
 	if !slices.Equal(got, want) {
 		t.Errorf("env = %+v, want %+v", got, want)
+	}
+}
+
+// The .env that unfreeze writes reads back as the artifact's variables, whatever the values hold.
+func TestUnfrozenSidecarReadsBackTheSameVariables(t *testing.T) {
+	env := []meta.EnvVar{
+		{Key: "PLAIN", Value: "{prefix}/data", Note: "reference"},
+		{Key: "HASHES", Value: "say ## hi"},
+		{Key: "PADDED", Value: " x "},
+		{Key: "QUOTED", Value: `"x" and 'y'`, Note: "both quotes"},
+		{Key: "EMPTY", Value: ""},
+	}
+	img := filepath.Join(t.TempDir(), "env.img")
+	if err := writeSidecar(img, meta.Manifest{Name: "env"}, env); err != nil {
+		t.Fatal(err)
+	}
+	got, err := container.ReadEnvSidecarStrict(img)
+	if err != nil || !slices.Equal(got.Vars, env) {
+		t.Errorf("read back %+v, err %v, want %+v", got.Vars, err, env)
 	}
 }

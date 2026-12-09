@@ -269,6 +269,36 @@ func TestFreezingOverASnapshotKeepsItsVariables(t *testing.T) {
 	}
 }
 
+// A name the .env unsets is left out of the artifact frozen over the snapshot, and the snapshot's other variables stay.
+func TestFreezingOverASnapshotDropsWhatTheEnvUnsets(t *testing.T) {
+	requireSquashfs(t)
+	requireStacking(t)
+	t.Parallel()
+
+	first := newImage(t, "cd upper\nmkdir cnt_env")
+	writeInto(t, first, "/upper/cnt_env", "f", "x\n")
+	if err := os.WriteFile(first+".env", []byte("REF={prefix}/ref  ## reference data\nTHREADS=2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := freezeImage(t, first).Path
+
+	thin := newImage(t, "cd upper\nmkdir cnt_env")
+	writeInto(t, thin, "/upper/cnt_env", "g", "y\n")
+	if err := os.WriteFile(thin+".env", []byte("unset REF\nunset NEVER_SET\nSAMPLE=a\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bareFreeze(t, snapshot, thin)
+
+	rt, err := meta.ReadRuntime(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []meta.EnvVar{{Key: "THREADS", Value: "2"}, {Key: "SAMPLE", Value: "a"}}
+	if !slices.Equal(rt.Env, want) {
+		t.Errorf("env = %+v, want %+v", rt.Env, want)
+	}
+}
+
 // A freeze over a snapshot keeps its description unless one is given, and an
 // empty one clears it.
 func TestFreezingOverASnapshotKeepsItsDescription(t *testing.T) {

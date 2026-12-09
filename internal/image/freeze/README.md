@@ -60,6 +60,8 @@
 - A `.env` that sets `PATH` is refused before anything is read, since a frozen overlay could never apply it.
 - A line that is not `NAME=value` or a comment is refused, as is one whose name or quoting cannot be read. A bare freeze removes the `.env`, so a skipped line would be lost.
 - A mount skips such a line, since it has nothing to lose.
+- An `unset NAME` line drops the name from the snapshot's variables as the artifact is made. The artifact records no unset, so nothing about it changes the key or the compare read.
+- An unset of a name the snapshot does not set only warns, so a rebuilt snapshot does not break the `.env`.
 
 ## The artifact's mode
 
@@ -81,6 +83,7 @@
 - A deletion stays a whiteout even where nothing beneath it needs one, since the base may hold the same path.
 - The snapshot's own `.cnt` metadata is not carried. The new archive gets its own.
 - Its variables are carried, with the `.env`'s over them. A new `.img` has no `.env` that holds them.
+  - They are written as `NAME=value` lines, a value quoted only when it holds `##`, has a blank at an end or starts with a quote. A read gives every value back.
 - Its description is kept unless one is given, for the same reason.
 - The manifest records `fuse-overlayfs`'s version with the other tools, since it decides the merged content.
 - The extra FUSE processes run in the same namespace as the mount, and are killed when the pack ends. Otherwise the namespace would never end.

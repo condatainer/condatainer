@@ -60,3 +60,29 @@ func TestAssignmentIsNotALineWithoutEquals(t *testing.T) {
 		}
 	}
 }
+
+// What FormatAssignment writes is read back as it was, and a plain value is not quoted.
+func TestFormatAssignmentRoundTrips(t *testing.T) {
+	for value, want := range map[string]string{
+		"/cnt_env/go":    "A=/cnt_env/go",
+		"has space":      "A=has space",
+		"it's":           "A=it's",
+		"":               "A=",
+		"say ## hi":      "A='say ## hi'",
+		" x ":            "A=' x '",
+		"'q'":            `A="'q'"`,
+		`"q"`:            `A='"q"'`,
+		`it's "both" ##`: `A='it''s "both" ##'`,
+	} {
+		line := FormatAssignment("A", value, "")
+		if line != want {
+			t.Errorf("FormatAssignment(%q) = %q, want %q", value, line, want)
+		}
+		for _, note := range []string{"", "a note"} {
+			name, got, gotNote, ok, err := Assignment(FormatAssignment("A", value, note))
+			if name != "A" || got != value || gotNote != note || !ok || err != nil {
+				t.Errorf("value %q, note %q: read back %q, %q, %q, ok=%v, err=%v", value, note, name, got, gotNote, ok, err)
+			}
+		}
+	}
+}

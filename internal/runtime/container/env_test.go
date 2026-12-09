@@ -1,6 +1,7 @@
 package container
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -8,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/condatainer/condatainer/internal/artifact/meta"
+	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/runtime/mount/mounttest"
 )
 
@@ -46,7 +48,8 @@ func TestSidecarReadsQuotedValues(t *testing.T) {
 	if err := os.WriteFile(img+".env", []byte(text), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	vars, problems, err := ReadEnvSidecar(img)
+	sidecar, problems, err := ReadEnvSidecar(img)
+	vars := sidecar.Vars
 	want := []meta.EnvVar{{Key: "A", Value: "has space", Note: "a note"}, {Key: "B", Value: "say ## hi"}, {Key: "C", Value: " x "}, {Key: "D", Value: "{prefix}/d"}}
 	if err != nil || len(problems) > 0 || !slices.Equal(vars, want) {
 		t.Errorf("vars = %+v, problems = %v, err = %v, want %+v", vars, problems, err, want)
@@ -66,9 +69,73 @@ func TestSidecarWarnsOfALineItCannotRead(t *testing.T) {
 	if len(diagnostics) != 1 || diagnostics[0].Level != "warn" {
 		t.Fatalf("diagnostics = %v, want one warning", diagnostics)
 	}
-	for _, at := range []string{"env:2:", "env:3:", "env:5:"} {
+	for _, at := range []string{"Warnings in " + img + ".env:\n", img + ".env:2: ", img + ".env:3: ", img + ".env:5: "} {
 		if !strings.Contains(diagnostics[0].Message, at) {
-			t.Errorf("warning %q does not name line %s", diagnostics[0].Message, at)
+			t.Errorf("warning %q does not contain %q", diagnostics[0].Message, at)
 		}
+	}
+}
+
+func writeSidecar(t *testing.T, img, text string) {
+	t.Helper()
+	if err := os.WriteFile(img+".env", []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// An unset line names one variable, with an optional note. Anything else on it is a problem, as is a name the file also sets.
+func TestSidecarReadsUnsetLines(t *testing.T) {
+	img := filepath.Join(t.TempDir(), "env.img")
+	writeSidecar(t, img, "unset A\n  unset   B  ## why\nunset A\nunset=x\nunset\nunset A B\nunset A=1\nunset PATH\nunset 1X\nC=1\nunset C\nD=1\n")
+	sidecar, problems, err := ReadEnvSidecar(img)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"A", "B"}; !slices.Equal(sidecar.Unset, want) {
+		t.Errorf("unset = %v, want %v", sidecar.Unset, want)
+	}
+	if want := []meta.EnvVar{{Key: "unset", Value: "x"}, {Key: "C", Value: "1"}, {Key: "D", Value: "1"}}; !slices.Equal(sidecar.Vars, want) {
+		t.Errorf("vars = %+v, want %+v", sidecar.Vars, want)
+	}
+	var lines []int
+	for _, err := range problems {
+		var at *notation.Error
+		if errors.As(err, &at) {
+			lines = append(lines, at.Line)
+		}
+	}
+	if want := []int{5, 6, 7, 8, 9, 11}; !slices.Equal(lines, want) {
+		t.Errorf("problem lines = %v (%v), want %v", lines, problems, want)
+	}
+}
+
+// An unset removes the snapshot's variable and its note. Another overlay's variable of that name stays, and a name the snapshot does not set warns.
+func TestUnsetRemovesTheSnapshotsVariable(t *testing.T) {
+	dir := t.TempDir()
+	requireSquashfsTools(t)
+	snapshot := filepath.Join(dir, "env.sqf")
+	rt := envRuntime()
+	rt.Env = []meta.EnvVar{{Key: "GOPATH", Value: "/snap/go", Note: "packages"}, {Key: "KEEP", Value: "1"}}
+	packRuntimeSqf(t, snapshot, rt)
+	app := mounttest.Image(t, dir, "grch38/genome", []meta.EnvVar{{Key: "GOPATH", Value: "/app/go"}})
+	img := filepath.Join(dir, "env.img")
+	writeSidecar(t, img, "unset GOPATH\nunset MISSING\n")
+
+	configs, notes, diagnostics := CollectOverlayEnv([]string{app, snapshot, img})
+	if configs["GOPATH"] != "/app/go" || configs["KEEP"] != "1" {
+		t.Errorf("configs = %v, want the app's GOPATH and the snapshot's KEEP", configs)
+	}
+	if _, ok := notes["GOPATH"]; ok {
+		t.Errorf("notes = %v, want the snapshot's note for GOPATH removed", notes)
+	}
+	for _, want := range []string{"GOPATH of " + filepath.Base(snapshot) + " is removed", "unsets MISSING, which the snapshot does not set"} {
+		if !slices.ContainsFunc(diagnostics, func(d Diagnostic) bool { return strings.Contains(d.Message, want) }) {
+			t.Errorf("diagnostics = %v, want one with %q", diagnostics, want)
+		}
+	}
+
+	configs, _, diagnostics = CollectOverlayEnv([]string{img})
+	if len(configs) != 0 || !slices.ContainsFunc(diagnostics, func(d Diagnostic) bool { return strings.Contains(d.Message, "no snapshot is paired") }) {
+		t.Errorf("configs = %v, diagnostics = %v, want a warning that no snapshot is paired", configs, diagnostics)
 	}
 }

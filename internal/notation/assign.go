@@ -37,3 +37,21 @@ func Assignment(line string) (name, value, note string, ok bool, err error) {
 	}
 	return name, unspan(rest[:end+1]), note, true, nil
 }
+
+// FormatAssignment writes a line that Assignment reads back as name, value and note.
+//   - The value is quoted only when it needs it: it holds `##`, starts or ends with a blank, or starts with a quote.
+//   - A quote the value does not hold is used, and else the single quote, doubled inside.
+//   - A note follows after two blanks.
+func FormatAssignment(name, value, note string) string {
+	if strings.Contains(value, "##") || strings.TrimSpace(value) != value || isSpanStart(value) {
+		quote := "'"
+		if strings.Contains(value, "'") && !strings.Contains(value, `"`) {
+			quote = `"`
+		}
+		value = quote + strings.ReplaceAll(value, quote, quote+quote) + quote
+	}
+	if note == "" {
+		return name + "=" + value
+	}
+	return name + "=" + value + "  ## " + note
+}

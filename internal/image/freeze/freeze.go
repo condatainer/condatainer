@@ -82,10 +82,11 @@ func Freeze(ctx context.Context, opts Options) (Result, error) {
 	// metadata travels inside it, and the mount path ignores a sidecar beside a
 	// .sqf for exactly that reason. So the variables move into the artifact here,
 	// or they are lost at the freeze and lost for good.
-	env, err := container.ReadEnvSidecarStrict(opts.Image)
+	sidecar, err := container.ReadEnvSidecarStrict(opts.Image)
 	if err != nil {
 		return Result{}, err
 	}
+	env := sidecar.Vars
 	if slices.ContainsFunc(env, func(v meta.EnvVar) bool { return v.Key == "PATH" }) {
 		return Result{}, fmt.Errorf("%s.env: %w", opts.Image, ErrSidecarPath)
 	}
@@ -95,9 +96,19 @@ func Freeze(ctx context.Context, opts Options) (Result, error) {
 		if err != nil {
 			return Result{}, fmt.Errorf("read the metadata of %s: %w", opts.Snapshot, err)
 		}
-		env = stackEnv(rt.Env, env)
+		for _, name := range sidecar.Unset {
+			if !slices.ContainsFunc(rt.Env, func(v meta.EnvVar) bool { return v.Key == name }) {
+				log.Warn("The .env unsets a variable the snapshot does not set", "name", name)
+			}
+		}
+		env = stackEnv(rt.Env, env, sidecar.Unset)
 		if opts.Description == nil {
 			opts.Description = &rt.Description
+		}
+	}
+	if opts.Snapshot == "" {
+		for _, name := range sidecar.Unset {
+			log.Warn("The .env unsets a variable, but no snapshot is beneath the overlay", "name", name)
 		}
 	}
 
@@ -216,14 +227,15 @@ func Freeze(ctx context.Context, opts Options) (Result, error) {
 
 // stackEnv merges a snapshot's variables with those of the .env over it, as a mount of the two does.
 //   - The .env's value wins. The snapshot's note stays where the .env has none.
+//   - A variable the .env unsets is left out of the snapshot's.
 //   - A PATH the snapshot records is left out, since it never applied.
-func stackEnv(snapshot, sidecar []meta.EnvVar) []meta.EnvVar {
+func stackEnv(snapshot, sidecar []meta.EnvVar, unset []string) []meta.EnvVar {
 	index := func(vars []meta.EnvVar, key string) int {
 		return slices.IndexFunc(vars, func(v meta.EnvVar) bool { return v.Key == key })
 	}
 	var out []meta.EnvVar
 	for _, v := range snapshot {
-		if v.Key != "PATH" && index(sidecar, v.Key) < 0 {
+		if v.Key != "PATH" && index(sidecar, v.Key) < 0 && !slices.Contains(unset, v.Key) {
 			out = append(out, v)
 		}
 	}

@@ -97,15 +97,25 @@ Some software ecosystems rely on environment variables to determine where packag
 GOPATH=/ext3/go   ## Path where Go packages will be stored
 ```
 
+- A value is plain text, so any path inside the container works. `$ENV_VAR` and `~` are not expanded.
+- A value can hold spaces. Put it in single or double quotes when it contains `##`, or starts or ends with a space.
 - Text after `##` is treated as a note and will be displayed when the container starts.
 - When you freeze the environment later, these variables are permanently baked into `env.sqf`.
-- `PATH` cannot be set this way. CondaTainer ignore `PATH` line with warning. Put tools in the overlay's `bin/` instead.
+- `PATH` cannot be set this way. CondaTainer ignores `PATH` with warning. Put tools in the overlay's `bin/` instead.
 
 ```bash
 # In container
 go env GOPATH
 go install honnef.co/go/tools/cmd/staticcheck@latest
 go install golang.org/x/tools/cmd/deadcode@latest
+```
+
+A quoted value keeps its `##` and its spaces:
+
+```bash title="env.img.env"
+GREETING=hello world
+MOTD="say ## hi"      ## This note is not part of the value
+PADDED=" two spaces around "
 ```
 
 ## Writable vs. Read-Only Modes
@@ -228,6 +238,17 @@ When you are finished, freeze the environment again. CondaTainer will merge the 
 ```bash
 condatainer overlay freeze env.img
 ```
+
+### Remove a variable the snapshot sets
+
+The snapshot can carry environment variables, and an `env.img` on top of it loads them too. To drop one, add an `unset` line to the `.env` next to the `.img`:
+
+```bash title="env.img.env"
+unset GOPATH
+```
+
+- The variable is be unset when using the `.img` with the snapshot. The `env.sqf` itself does not change.
+- When you freeze, the new `env.sqf` leaves the variable out.
 
 ## Advanced
 

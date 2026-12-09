@@ -15,8 +15,26 @@ import (
 	"time"
 
 	"github.com/condatainer/condatainer/internal/config"
+	"github.com/condatainer/condatainer/internal/helper/helperscript"
 	"github.com/condatainer/condatainer/internal/utils"
 )
+
+// How a helper's link reaches its app, fixed when the run is submitted.
+const (
+	URLModeSubdomain = helperscript.URLModeSubdomain // the app is served at the root of {id}.localhost
+	URLModeStrip     = helperscript.URLModeStrip     // the app is served at /h/{id}/, and the proxy removes the prefix
+	URLModeBase      = helperscript.URLModeBase      // the app is served at /h/{id}/, and the app is given the prefix
+)
+
+// PathURLMode reports whether mode serves a helper under /h/{id}/. A run with no mode is a subdomain run.
+func PathURLMode(mode string) bool {
+	return mode == URLModeStrip || mode == URLModeBase
+}
+
+// BasePath is the prefix a path-mode helper is served under.
+func BasePath(id string) string {
+	return "/h/" + id
+}
 
 // HelperRun records one execution of a helper (stored in JSONL history).
 type HelperRun struct {
@@ -41,6 +59,7 @@ type HelperRun struct {
 	URLPath      string            `json:"url_path"`              // appended to proxy URL (e.g. "?token=abc123")
 	ExternalURL  string            `json:"external_url"`          // shown as-is, no proxy (e.g. vscode-tunnel URL)
 	Connect      string            `json:"connect,omitempty"`     // helper.connect at submission: "auto"|"ssh"|"scheduler"|"direct"
+	URLMode      string            `json:"url_mode,omitempty"`    // how the link reaches the app, fixed at submission: "subdomain"|"strip"|"base"; empty is "subdomain"
 	StartedAt    time.Time         `json:"started_at"`
 	EndedAt      *time.Time        `json:"ended_at,omitempty"`
 	Status       string            `json:"status"`          // "pending"|"starting"|"running"|"done"|"failed"
@@ -63,18 +82,30 @@ func (r *HelperRun) Headless() bool {
 	return r.JobID == ""
 }
 
-// AccessURL returns the link the user should open.
-// ExternalURL takes priority; otherwise returns the subdomain proxy URL
-// (http://{id}.localhost:{port}/{urlPath}).
+// AccessURL returns the absolute link a terminal prints.
+//   - ExternalURL comes first.
+//   - A path run is http://localhost:{port}/h/{id}/{urlPath}. Any other run is http://{id}.localhost:{port}/{urlPath}.
 func (r *HelperRun) AccessURL(serverPort int) string {
 	if r.ExternalURL != "" {
 		return r.ExternalURL
 	}
-	if serverPort > 0 && r.Port > 0 {
-		urlPath := strings.TrimPrefix(r.URLPath, "/")
-		return fmt.Sprintf("http://%s.localhost:%d/%s", r.ID, serverPort, urlPath)
+	if serverPort <= 0 || r.Port <= 0 {
+		return ""
 	}
-	return ""
+	urlPath := strings.TrimPrefix(r.URLPath, "/")
+	if PathURLMode(r.URLMode) {
+		return fmt.Sprintf("http://localhost:%d%s/%s", serverPort, BasePath(r.ID), urlPath)
+	}
+	return fmt.Sprintf("http://%s.localhost:%d/%s", r.ID, serverPort, urlPath)
+}
+
+// PageURL returns the link a dashboard page uses.
+// A path run is the relative h/{id}/{urlPath}, so it holds on any host. Any other run is its absolute AccessURL.
+func (r *HelperRun) PageURL(serverPort int) string {
+	if r.ExternalURL == "" && PathURLMode(r.URLMode) && serverPort > 0 && r.Port > 0 {
+		return "h/" + r.ID + "/" + strings.TrimPrefix(r.URLPath, "/")
+	}
+	return r.AccessURL(serverPort)
 }
 
 // Walltime is the run's walltime limit; zero when it is unknown.

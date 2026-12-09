@@ -89,6 +89,7 @@ func TestRegisteredKeyNames(t *testing.T) {
 		"scheduler.timeout CNT_CONFIG_SCHEDULER_TIMEOUT",
 		"server.download_warn_files CNT_CONFIG_SERVER_DOWNLOAD_WARN_FILES",
 		"server.download_warn_size CNT_CONFIG_SERVER_DOWNLOAD_WARN_SIZE",
+		"server.helper_url CNT_CONFIG_SERVER_HELPER_URL",
 		"server.require_token CNT_CONFIG_SERVER_REQUIRE_TOKEN",
 		"server.token_days CNT_CONFIG_SERVER_TOKEN_DAYS",
 		"store_gc_grace CNT_CONFIG_STORE_GC_GRACE",

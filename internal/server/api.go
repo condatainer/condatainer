@@ -66,7 +66,7 @@ func (s *srv) requestPort(r *http.Request) int {
 // enrichRun wraps a HelperRun with computed fields. The access URL uses port, the one the client reached the server on.
 func (s *srv) enrichRun(run *helper.HelperRun, port int) helperListEntry {
 	e := helperListEntry{HelperRun: *run}
-	e.AccessURL = run.AccessURL(port)
+	e.AccessURL = run.PageURL(port)
 	if est := run.EstimatedEnd(); !est.IsZero() {
 		e.EndsAtMs = est.UnixMilli()
 	}

@@ -39,6 +39,9 @@ func registerRoutes(mux *http.ServeMux, s *srv) {
 	// A click on a helper link
 	mux.HandleFunc("/go", s.handleGo)
 
+	// A helper served under /h/{id}/
+	mux.HandleFunc("/h/", s.servePathProxy)
+
 	// REST API
 	mux.HandleFunc("/api/status", s.handleStatus)
 	mux.HandleFunc("/api/env/check", s.handleEnvCheck)

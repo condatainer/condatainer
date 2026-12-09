@@ -32,6 +32,8 @@ type Header struct {
 	// EnvRequired is set when the helper needs a writable environment overlay: by #ENV_REQUIRED:, or by any #ENV_PACKAGE:.
 	EnvRequired bool
 	Singleton   bool // #SINGLETON:
+	// URLMode is #URL_MODE:, "" when the helper declares none, which is the same as URLModeSubdomain.
+	URLMode string
 }
 
 // header is every header a helper reads, one field for each key.
@@ -44,6 +46,7 @@ type header struct {
 	Packages                []packageLine `key:"#ENV_PACKAGE" doc:"A conda package the writable environment overlay must hold. The helper then requires that overlay."`
 	EnvRequired             notation.Flag `key:"#ENV_REQUIRED" doc:"The helper needs a writable environment overlay. Written bare or as 'true'. 'false' leaves it off. A '#ENV_PACKAGE:' line needs no '#ENV_REQUIRED:'."`
 	Singleton               notation.Flag `key:"#SINGLETON" doc:"Allows one running instance of the helper for each user. Written bare or as 'true'. 'false' leaves it off."`
+	URLMode                 URLMode       `key:"#URL_MODE" doc:"How the link to the helper reaches its app: 'subdomain' (the default), 'strip' or 'base'. 'strip' serves the app under /h/{id}/ with the prefix removed, and 'base' keeps the prefix. A path mode gives the script CNT_HELPER_BASE_PATH."`
 	autoupdate.UpdateHeader `notation:"ignore"`
 }
 
@@ -119,6 +122,7 @@ func Check(path string, text []byte) (Header, notation.Notes, error) {
 		Resources:   h.Resources,
 		EnvRequired: bool(h.EnvRequired) || len(h.Packages) > 0,
 		Singleton:   bool(h.Singleton),
+		URLMode:     string(h.URLMode),
 	}
 	for _, line := range h.Deps {
 		dep, err := line.Read()

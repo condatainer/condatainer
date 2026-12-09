@@ -11,6 +11,13 @@ function jsArg(v) {
   return escHtml(JSON.stringify(String(v == null ? '' : v)));
 }
 
+// fullURL resolves a helper link against the dashboard's own address, so a
+// relative link (a helper served under h/{id}/) is shown and copied in full.
+function fullURL(url) {
+  if (!url) return '';
+  try { return new URL(url, location.href).href; } catch { return url; }
+}
+
 // goURL is the link a click on a helper link follows. The dashboard signs the
 // browser in to the helper's own origin and redirects there. Other links stay as they are.
 function goURL(url) {

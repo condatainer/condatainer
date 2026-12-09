@@ -40,13 +40,23 @@ The dashboard HTTP server and the reverse proxy to helper services.
 
 ## Helper links
 
-- Each helper is served on its own origin, `{id}.localhost:{port}`. The proxy forwards the whole path as it is.
+- A run is served on one route, the one its URL mode names. The mode is stored in the run when it is submitted.
+  - The mode decides how the app is launched, so it cannot change after submit. A base app started with a prefix breaks at the root, and a root app breaks under a prefix.
+  - The other route answers 404.
+  - A run with no stored mode is a subdomain run.
+- A subdomain run is served on its own origin, `{id}.localhost:{port}`. The proxy forwards the whole path as it is.
   - A helper app is built for the root of its origin, so no path needs a rewrite.
-  - Path mode (`/h/{id}/`) is deferred. Each helper needs its own base-path setting, and the apps differ in how they take it.
-- `{name}.localhost` goes to the earliest submitted running helper of that name.
+  - `{name}.localhost` goes to the earliest submitted running subdomain helper of that name.
   - Its origin never changes, so the browser keeps the app's own settings, layout and trust. An id origin is new on every run.
   - A name link never edits a response.
-- A request is routed by its `Host` suffix `.localhost`. Any other host gets the dashboard.
+  - A request is routed by its `Host` suffix `.localhost`. Any other host gets the dashboard.
+- A path run is served at `/h/{id}/` on the dashboard's origin.
+  - `strip` removes the prefix before forwarding. `base` keeps it, for an app that was given the prefix.
+  - Only an id is routed. There is no name link, because one origin already keeps the layout and the trust.
+  - `/h/{id}` redirects to `/h/{id}/` with a relative `Location`, so a proxy in front can add its own prefix.
+  - The dashboard link is relative, so it holds on any host. A terminal gets an absolute link.
+  - A response is never edited. The `Location` rewrite and the id-link cookie cap belong to the subdomain proxy.
+  - The sign-in cookie of the dashboard covers it. A ticket and `/go` are for subdomain links only.
 - The proxy rewrites `Host` and `Origin` to the backend address, so the app's own host and origin checks pass.
 
 ## Cookies of an id link

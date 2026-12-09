@@ -232,7 +232,7 @@ func TestWrapperForwardsTermAndWaits(t *testing.T) {
 	if err := os.MkdirAll(stateDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	body := buildHelperCommandBody("t-1", "t", dir, stateDir, time.Hour, nil, nil, child, nil, false)
+	body := buildHelperCommandBody("t-1", "t", dir, stateDir, time.Hour, nil, nil, child, nil, false, "")
 	wrapper := write("wrapper.sh", "#!/bin/bash\n"+body)
 
 	cmd := exec.Command("bash", wrapper)
@@ -270,7 +270,7 @@ func TestWrapperForwardsTermAndWaits(t *testing.T) {
 }
 
 func TestHelperBodyRecordsTheNodeBeforeSettingUp(t *testing.T) {
-	body := buildHelperCommandBody("t-1", "t", "/w", "/w/state", time.Hour, nil, nil, "true", nil, false)
+	body := buildHelperCommandBody("t-1", "t", "/w", "/w/state", time.Hour, nil, nil, "true", nil, false, "")
 	started, port := strings.Index(body, "condatainer _helper started\n"), strings.Index(body, "_helper pick-port")
 	if started < 0 || started > port {
 		t.Errorf("_helper started should come before _helper pick-port:\n%s", body)
@@ -285,7 +285,7 @@ func TestGenerateWrapperHeadlessExportsResources(t *testing.T) {
 	if err := os.WriteFile(script, []byte("#!/bin/bash\necho hi\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	path, err := generateWrapper("demo-1", "demo", t.TempDir(), script, stateDir, "", "", nil, time.Hour, nil, spec, nil, "true", nil)
+	path, err := generateWrapper("demo-1", "demo", t.TempDir(), script, stateDir, "", "", nil, time.Hour, nil, spec, nil, "true", nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -381,7 +381,7 @@ func TestRunUsesACopyOfTheScript(t *testing.T) {
 	}
 
 	stateDir := filepath.Join(t.TempDir(), "state")
-	if _, err := generateWrapper("demo-1", "demo", t.TempDir(), script, stateDir, "", "", nil, time.Hour, nil, &scheduler.ResourceSpec{}, nil, "true", nil); err != nil {
+	if _, err := generateWrapper("demo-1", "demo", t.TempDir(), script, stateDir, "", "", nil, time.Hour, nil, &scheduler.ResourceSpec{}, nil, "true", nil, ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(script, []byte("#!/bin/bash\necho v2\n"), 0o644); err != nil {
@@ -395,7 +395,7 @@ func TestRunUsesACopyOfTheScript(t *testing.T) {
 	if err := os.WriteFile(script, []byte("#!/bin/sh\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := generateWrapper("demo-2", "demo", t.TempDir(), script, filepath.Join(t.TempDir(), "s2"), "", "", nil, time.Hour, nil, &scheduler.ResourceSpec{}, nil, "true", nil); !errors.Is(err, notation.ErrShebang) {
+	if _, err := generateWrapper("demo-2", "demo", t.TempDir(), script, filepath.Join(t.TempDir(), "s2"), "", "", nil, time.Hour, nil, &scheduler.ResourceSpec{}, nil, "true", nil, ""); !errors.Is(err, notation.ErrShebang) {
 		t.Errorf("a script with an unsupported interpreter line: %v", err)
 	}
 }
@@ -454,7 +454,7 @@ func TestHelperJobScriptKeepsValuesWhole(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := buildHelperCommandBody("t-1", "t", dir, dir, time.Hour,
-		map[string]string{"QUERY": "a;touch ran", "PICK": "x>y"}, nil, "true", nil, false)
+		map[string]string{"QUERY": "a;touch ran", "PICK": "x>y"}, nil, "true", nil, false, "")
 	var lines []string
 	for _, line := range strings.Split(body, "\n") {
 		if strings.HasPrefix(line, "export QUERY=") || strings.HasPrefix(line, "export PICK=") ||

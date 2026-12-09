@@ -38,6 +38,8 @@ type RunPlan struct {
 	// Given is what history records: the values given, without the ones equal to their default.
 	Given        map[string]string
 	ContainerCmd string
+	// URLMode is how the run's link reaches the app, fixed at submit.
+	URLMode string
 }
 
 // ErrMissingParam is returned by PlanRun when a required #PARAM: is not given. The server returns HTTP 400.
@@ -101,6 +103,11 @@ func PlanRun(ctx context.Context, opts RunOptions) (*RunPlan, error) {
 	}
 	if err != nil {
 		return nil, fmt.Errorf("helper %s: %w", opts.ScriptName, err)
+	}
+
+	urlMode, err := resolveURLMode(opts.ScriptName, h.URLMode)
+	if err != nil {
+		return nil, err
 	}
 
 	// Singleton scripts forbid a second instance regardless of ForceNew:
@@ -224,6 +231,7 @@ func PlanRun(ctx context.Context, opts RunOptions) (*RunPlan, error) {
 		Params:        params,
 		Given:         givenParams(h.Params, opts.Params),
 		ContainerCmd:  containerCmd,
+		URLMode:       urlMode,
 	}, nil
 }
 
@@ -250,7 +258,7 @@ func ExecutePlan(ctx context.Context, plan *RunPlan) (string, error) {
 	wrapperPath, err := generateWrapper(
 		helperID, plan.Options.ScriptName, cwd, plan.Options.ScriptPath, stateDir,
 		plan.Options.Account, plan.Options.Partition, plan.Options.ExcludeNodes,
-		plan.Spec.Time, exportedParams(plan.Header.Params, plan.Params), plan.Spec, plan.Scheduler, plan.ContainerCmd, plan.Options.ExtraBinds,
+		plan.Spec.Time, exportedParams(plan.Header.Params, plan.Params), plan.Spec, plan.Scheduler, plan.ContainerCmd, plan.Options.ExtraBinds, plan.URLMode,
 	)
 	if err != nil {
 		os.RemoveAll(stateDir)
@@ -266,6 +274,7 @@ func ExecutePlan(ctx context.Context, plan *RunPlan) (string, error) {
 		}
 		run := newHelperRun(helperID, plan.Options.ScriptName, jobID, cwd, plan.Spec.Time,
 			plan.Options, plan.UserOverlays, plan.Spec, plan.Given, "pending", string(plan.Scheduler.GetType()))
+		run.URLMode = plan.URLMode
 		run.Slots = plan.SlotNames()
 		_ = AppendHistory(run)
 		recordSharedUsage(cwd, plan, run.Overlays)
@@ -290,6 +299,7 @@ func ExecutePlan(ctx context.Context, plan *RunPlan) (string, error) {
 	}
 	run := newHelperRun(helperID, plan.Options.ScriptName, "", cwd, plan.Spec.Time,
 		plan.Options, plan.UserOverlays, plan.Spec, plan.Given, "starting", "local")
+	run.URLMode = plan.URLMode
 	run.Slots = plan.SlotNames()
 	_ = AppendHistory(run)
 	recordSharedUsage(cwd, plan, run.Overlays)

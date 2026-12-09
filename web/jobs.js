@@ -89,17 +89,23 @@ function renderJobs() {
   markSelected();
 }
 
+// A helper served under h/{id}/ has no name link: its origin is already the dashboard's.
+function isPathJob(j) {
+  return j.url_mode === 'strip' || j.url_mode === 'base';
+}
+
+// The earliest running subdomain run of each name, the one {name}.localhost reaches.
 function oldestRunningJobIdsByName(jobs) {
   const ids = {};
   jobs.forEach(j => {
-    if (j.status !== 'running' || !j.name || !j.id) return;
+    if (j.status !== 'running' || !j.name || !j.id || isPathJob(j)) return;
     if (!(j.name in ids) || j.id < ids[j.name]) ids[j.name] = j.id;
   });
   return ids;
 }
 
 function stableHelperURL(j, url) {
-  if (!url || j.external_url || j.port === 0) return '';
+  if (!url || j.external_url || j.port === 0 || isPathJob(j)) return '';
   try {
     const u = new URL(url);
     if (u.hostname !== 'localhost' && !u.hostname.endsWith('.localhost')) return '';
@@ -118,7 +124,7 @@ function jobCardHTML(j, stableJobIds) {
     ? '<span data-ends="' + endsAt + '" class="walltime-span"></span>'
     : (walltime ? 'Walltime ' + escHtml(walltime) : '');
   const overlay = j.env_overlay || '';
-  const url     = j.access_url || j.external_url || '';
+  const url     = fullURL(j.access_url || j.external_url);
   const stableURL = stableJobIds[j.name] === j.id ? stableHelperURL(j, url) : '';
   const lastMsg = j.last_message || '';
   const id      = escHtml(j.id);
@@ -304,7 +310,7 @@ function renderDetail(job) {
     meta += '<span class="d-key">Bind</span><span class="d-val">' + escHtml(bindAddr) + '</span>';
   }
   // Access
-  const url = job.access_url || job.external_url;
+  const url = fullURL(job.access_url || job.external_url);
   if (url) meta += '<span class="d-key">URL</span><span class="d-val"><a href="' + escHtml(goURL(url)) + '" target="_blank">' + escHtml(url) + '</a></span>';
   gid('d-meta').innerHTML = meta;
 

@@ -832,8 +832,12 @@ func MonitorHelper(ctx context.Context, id string, detached bool) error {
 
 			if r.Ready != nil {
 				rs := r.Ready
-				_ = helper.UpdateHistoryRun(id, func(run *helper.HelperRun) { run.ApplyReady(rs) })
 				tmp := &helper.HelperRun{ID: id, Port: rs.Port, URLPath: rs.URLPath, ExternalURL: rs.ExternalURL}
+				// The link follows the mode the run was submitted with.
+				_ = helper.UpdateHistoryRun(id, func(run *helper.HelperRun) {
+					run.ApplyReady(rs)
+					tmp.URLMode = run.URLMode
+				})
 				if u := tmp.AccessURL(config.GetRunningServerPort()); u != "" {
 					if detached {
 						utils.PrintSuccess("%s is ready. Access at:", id)

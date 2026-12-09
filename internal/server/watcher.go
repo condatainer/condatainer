@@ -63,6 +63,7 @@ type helperInfo struct {
 	port      int    // service port; 0 = URL-only (no tunnel needed)
 	node      string // compute node hostname
 	connect   string // helper.connect recorded at submission
+	urlMode   string // helper.URLMode* recorded at submission
 }
 
 // watcher polls NFS helper state directories every watchInterval.
@@ -129,6 +130,7 @@ func (w *watcher) prePopulateDone() {
 				port:      r.Port,
 				node:      connectNode(r.ID, r.Node),
 				connect:   r.Connect,
+				urlMode:   r.URLMode,
 			}
 			// A start event written while the server was down is applied now.
 			if r.Node == "" {
@@ -257,6 +259,7 @@ func (w *watcher) pollHelper(id string) {
 			port:      run.Port,
 			node:      connectNode(id, run.Node),
 			connect:   run.Connect,
+			urlMode:   run.URLMode,
 		}
 		notifyJobsChanged() // a run another process recorded
 	}
@@ -315,7 +318,7 @@ func (w *watcher) pollHelper(id string) {
 				return
 			}
 			w.lastOpenAttempt[id] = time.Now()
-			go w.s.proxies.Open(id, inf.name, inf.node, inf.port, inf.connect, inf.jobID, endOf(inf.startedAt, inf.walltime))
+			go w.s.proxies.Open(id, inf.name, inf.urlMode, inf.node, inf.port, inf.connect, inf.jobID, endOf(inf.startedAt, inf.walltime))
 		}
 	}
 
@@ -324,7 +327,7 @@ func (w *watcher) pollHelper(id string) {
 		walltime := time.Duration(rs.WalltimeSec) * time.Second
 		if inf, ok := w.info[id]; ok {
 			if rs.Port > 0 && w.s.proxies.Get(id) == nil {
-				go w.s.proxies.Open(id, inf.name, rs.Node, rs.Port, inf.connect, inf.jobID, endOf(rs.Timestamp, walltime))
+				go w.s.proxies.Open(id, inf.name, inf.urlMode, rs.Node, rs.Port, inf.connect, inf.jobID, endOf(rs.Timestamp, walltime))
 			}
 			// Update cached info with actual start time, walltime, and service address from the ready event.
 			// connect is preserved from the initial history entry (set at submission time).
@@ -338,6 +341,7 @@ func (w *watcher) pollHelper(id string) {
 				port:      rs.Port,
 				node:      rs.Node,
 				connect:   inf.connect,
+				urlMode:   inf.urlMode,
 			}
 		}
 		_ = helper.UpdateHistoryRun(id, func(run *helper.HelperRun) { run.ApplyReady(rs) })
@@ -511,7 +515,7 @@ func (w *watcher) restoreExisting() {
 		if err != nil || rs == nil || rs.Port == 0 {
 			continue
 		}
-		w.s.proxies.Open(r.ID, r.Name, rs.Node, rs.Port, r.Connect, r.JobID, endOf(rs.Timestamp, time.Duration(rs.WalltimeSec)*time.Second))
+		w.s.proxies.Open(r.ID, r.Name, r.URLMode, rs.Node, rs.Port, r.Connect, r.JobID, endOf(rs.Timestamp, time.Duration(rs.WalltimeSec)*time.Second))
 		logging.FromContext(w.s.ctx).Debug("server: restored tunnel", "id", r.ID, "node", rs.Node, "port", rs.Port)
 	}
 }

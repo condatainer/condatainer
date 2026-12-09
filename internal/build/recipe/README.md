@@ -5,13 +5,14 @@ Reads one build recipe file: its headers, the checks across them, its `#TARGET:`
 ## Imports
 
 - It imports only leaf packages, so any reader of a recipe can import it without a cycle.
+  - `catalog/source/autoupdate` is one. It imports only `notation`.
   - `scheduler/jobrequest` is one: the recipe embeds its `Resources`, and it never leads to `scheduler`, so `catalog` still never depends on `scheduler`.
 
 ## Headers
 
 - A build recipe's headers are one struct, `buildHeader`. A header it has no field for is refused, a run script's or helper's header included, so a typo is never dropped.
   - `#NCPU:`, `#MEM:`, `#TIME:` and `#GPU:` are `jobrequest.Resources`, one line each and no condition. The native directives, such as `#SBATCH`, are not headers, and only the scheduler reads them.
-  - `#AUTOUPDATE:` is passed over, since cnt's updater reads it.
+  - `#AUTOUPDATE:` is `autoupdate.UpdateHeader`, embedded as an ignored part: accepted and not read.
 - Every rule one file can decide is checked when it is read, across its lines too. A bad recipe is one thing: a directory source skips it, and a build never meets one.
 - Every problem of a recipe is reported at once.
   - A check across lines is left out when a line it reads did not read, so one mistake is not reported twice.

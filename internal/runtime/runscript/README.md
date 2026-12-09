@@ -6,7 +6,7 @@ Reads the header block of a script `run` executes.
 - It reads `#DESC:`, `#WRITABLE:` and `#FAKEROOT:`, and embeds the parts the other headers belong to: `mount.RunHeader` for `#DEP:`, `#SLOT:` and `#BIND:`, and `jobrequest`'s `RunResources` and `Control` for the job headers.
   - A bad job header is refused here, with the script's other problems, before the scheduler compares the headers with the native directives.
   - A resource line's condition is checked against the slots and groups declared in the same file.
-- `#AUTOUPDATE:` is passed over, since cnt's updater reads it.
+- `#AUTOUPDATE:` is `autoupdate.UpdateHeader`, embedded as an ignored part: accepted and not read.
 - Any other header is refused, naming its line and listing the headers a run script reads, so a typo shows beside the key it meant.
   - A typo or a header a newer client added would otherwise be dropped, and the job would run without it.
   - A note written `#TODO: …`, with no space after `#`, reads as a header. `# TODO: …` is a comment.

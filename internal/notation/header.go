@@ -14,16 +14,17 @@ import (
 )
 
 // DecodeHeader fills dst, a pointer to a struct, from every header line of text's header block. Each field names the key it reads with `key:"#KEY"`.
-//   - A struct embedded by value with no tag is a part: its fields read their keys as the struct's own do. A part embeds no part.
+//   - A struct embedded by value with no key tag is a part: its fields read their keys as the struct's own do. A part embeds no part.
+//   - A part tagged `notation:"ignore"` holds the headers of another reader: their lines are accepted, and nothing is decoded into it.
 //   - A string field reads a text header, as Text does. A field whose type has UnmarshalText reads the text header through it, as Flag does. A struct field reads a line through Decode.
 //   - A slice of either reads every line of its key, in the order written. Any other field reads one line, and a second line of its key is refused, naming the first.
-//   - A key with no field is refused as NotAHeader says, unless pass names it: a header another reader of the same file reads.
+//   - A key with no field is refused as NotAHeader says, unless pass names it, for a reader that reports it another way.
 //   - The kind of file is what the struct's FileKind method returns, if it has one.
 //   - Every line is read, and every problem is returned, joined.
 //   - The struct's declared Changes apply to its keys, and to the values of its text headers, as Decode applies them to options. A retired one is a problem that matches ErrRetired.
 //   - The warnings are returned beside the problems, and a line that has one is still read.
 //
-// DecodeHeader panics when dst is not a pointer to a struct, when a field is not one of these types, when an embedded field is not a part, when two fields claim one key, or when its changes break the rules of Decode.
+// DecodeHeader panics when dst is not a pointer to a struct, when a field is not one of these types, when an embedded field is not a part, when a notation tag is anything but "ignore" on a part, when two fields claim one key, or when its changes break the rules of Decode.
 func DecodeHeader(text []byte, dst any, pass ...string) (warnings []*Error, err error) {
 	rv := reflect.ValueOf(dst)
 	if rv.Kind() != reflect.Pointer || rv.IsNil() || rv.Elem().Kind() != reflect.Struct {
@@ -47,7 +48,7 @@ func DecodeHeader(text []byte, dst any, pass ...string) (warnings []*Error, err 
 		}
 		path, ok := hp.fields[key]
 		if !ok {
-			if !slices.Contains(pass, a.Key) {
+			if !slices.Contains(hp.known, key) && !slices.Contains(pass, a.Key) {
 				errs = append(errs, &Error{Key: a.Key, Line: a.Line, Err: utils.Refuse(ErrHeader, "%s", NotAHeader(kindOf(dst)))})
 			}
 			continue
@@ -110,13 +111,13 @@ func kindOf(v any) string {
 	return ""
 }
 
-// Keys lists the keys a struct for DecodeHeader reads, in field order, with a part's keys where the part sits.
+// Keys lists the keys a struct for DecodeHeader accepts, ignored ones included, in field order, with a part's keys where the part sits.
 func Keys(v any) []string {
 	t := reflect.TypeOf(v)
 	if t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
-	return slices.Clone(headerPlanOf(t).keys)
+	return slices.Clone(headerPlanOf(t).known)
 }
 
 // decodeInto reads annotation a into v, a string or a struct.
@@ -145,8 +146,9 @@ func decodeInto(a Annotation, v reflect.Value) ([]*Error, error) {
 // headerPlan is what a header struct's key tags say, read once for each type.
 type headerPlan struct {
 	fields  map[string][]int // each key's field, as an index path through its part
-	keys    []string
-	text    map[string]bool // the keys read as text
+	keys    []string         // the keys of fields, in field order
+	known   []string         // keys and the ignored ones, in field order
+	text    map[string]bool  // the keys read as text
 	changes *changeSet
 }
 
@@ -162,18 +164,22 @@ func headerPlanOf(t reflect.Type) *headerPlan {
 
 func buildHeaderPlan(t reflect.Type) *headerPlan {
 	p := &headerPlan{fields: map[string][]int{}, text: map[string]bool{}}
-	p.add(t, nil)
+	p.add(t, nil, false)
 	live := func(key string) bool { _, ok := p.fields[key]; return ok }
 	isKey := func(key string) bool { return len(key) > 1 && key[0] == '#' && utils.IsName(key[1:]) }
 	p.changes = indexChanges(t, changesOf(t), live, live, isKey, func(key string) bool { return p.text[key] })
 	return p
 }
 
-// add plans the key fields of t, a header struct or, under one, a part at index path at.
-func (p *headerPlan) add(t reflect.Type, at []int) {
+// add plans the key fields of t, a header struct or, under one, a part at index path at. The keys of an ignored part are only known.
+func (p *headerPlan) add(t reflect.Type, at []int, ignored bool) {
 	for i := range t.NumField() {
 		f := t.Field(i)
 		key, tagged := f.Tag.Lookup("key")
+		mode, moded := f.Tag.Lookup("notation")
+		if moded && (!f.Anonymous || mode != "ignore") {
+			panic(fmt.Sprintf("notation: %s.%s: a notation tag is \"ignore\", on an embedded part", t.Name(), f.Name))
+		}
 		if f.Anonymous {
 			switch {
 			case at != nil:
@@ -183,7 +189,7 @@ func (p *headerPlan) add(t reflect.Type, at []int) {
 			case f.Type.Kind() != reflect.Struct:
 				panic(fmt.Sprintf("notation: %s.%s: an embedded field is a part, a struct embedded by value, not %s", t.Name(), f.Name, f.Type))
 			}
-			p.add(f.Type, []int{i})
+			p.add(f.Type, []int{i}, moded)
 			continue
 		}
 		if !tagged {
@@ -192,20 +198,27 @@ func (p *headerPlan) add(t reflect.Type, at []int) {
 		if !strings.HasPrefix(key, "#") || len(key) < 2 {
 			panic(fmt.Sprintf("notation: %s.%s: %q is not a header key such as #DEP", t.Name(), f.Name, key))
 		}
-		if _, dup := p.fields[key]; dup {
+		if slices.Contains(p.known, key) {
 			panic(fmt.Sprintf("notation: %s.%s: the key %s is tagged twice", t.Name(), f.Name, key))
 		}
 		elem := f.Type
 		if elem.Kind() == reflect.Slice {
 			elem = elem.Elem()
 		}
+		text := reflect.PointerTo(elem).Implements(textUnmarshaler) || elem.Kind() == reflect.String
 		switch {
-		case reflect.PointerTo(elem).Implements(textUnmarshaler), elem.Kind() == reflect.String:
-			p.text[key] = true
+		case text:
 		case elem.Kind() == reflect.Struct:
 			planOf(elem) // a struct its tags cannot describe panics here, not on the first file that uses it
 		default:
 			panic(fmt.Sprintf("notation: %s.%s: a header field is a string, a struct, a type with UnmarshalText, or a slice of one, not %s", t.Name(), f.Name, f.Type))
+		}
+		p.known = append(p.known, key)
+		if ignored {
+			continue
+		}
+		if text {
+			p.text[key] = true
 		}
 		p.fields[key] = append(slices.Clone(at), i)
 		p.keys = append(p.keys, key)

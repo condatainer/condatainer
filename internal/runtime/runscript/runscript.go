@@ -11,6 +11,7 @@ import (
 	"os"
 	"sync"
 
+	"github.com/condatainer/condatainer/internal/catalog/source/autoupdate"
 	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/runtime/mount"
 	"github.com/condatainer/condatainer/internal/scheduler/jobrequest"
@@ -28,18 +29,19 @@ type Header struct {
 	Job jobrequest.Request
 }
 
-// header is every header a run script reads, one field for each key.
+// header is every header a run script accepts, one field for each key. Any other header is refused.
 type header struct {
 	MinVersion string `key:"#MIN_VERSION" doc:"The oldest CondaTainer release that reads the file, such as '1.2.0'."` // read by notation.MinVersion before the rest
 	Desc       string `key:"#DESC" doc:"A one-line summary."`
 	mount.RunHeader
 	jobrequest.RunResources
 	jobrequest.Control
-	Writable notation.Flag `key:"#WRITABLE" doc:"Mounts '.img' overlays writable. Written bare or as 'true'. 'false' leaves it off. An array job cannot use it."`
-	Fakeroot notation.Flag `key:"#FAKEROOT" doc:"Runs with fakeroot privileges. Written bare or as 'true'. 'false' leaves it off."`
+	Writable                notation.Flag `key:"#WRITABLE" doc:"Mounts '.img' overlays writable. Written bare or as 'true'. 'false' leaves it off. An array job cannot use it."`
+	Fakeroot                notation.Flag `key:"#FAKEROOT" doc:"Runs with fakeroot privileges. Written bare or as 'true'. 'false' leaves it off."`
+	autoupdate.UpdateHeader `notation:"ignore"`
 }
 
-// keys are the headers a run script reads. One after the header block is reported, not dropped silently.
+// keys are the headers a run script accepts. One after the header block is reported, not dropped silently.
 // It is worked out at the first read, after every table of the package is declared.
 var keys = sync.OnceValue(func() []string { return notation.Keys(header{}) })
 
@@ -54,11 +56,6 @@ func Examples() fs.FS { return examples }
 
 // FileKind names the kind of file this struct reads, for a refusal.
 func (header) FileKind() string { return "run script" }
-
-// passed are the headers a run script carries for another reader, which Parse passes over.
-//   - cnt's updater reads #AUTOUPDATE:, and nothing in this client does.
-//   - Any other header is refused, so a typo or a header of another kind of file never drops silently.
-var passed = []string{"#AUTOUPDATE"}
 
 // Read reads the run header of the script at path.
 func Read(path string) (Header, error) {
@@ -119,7 +116,7 @@ func parse(text []byte) (Header, notation.Notes, problems) {
 	}
 	notes.Ignored = notation.StrayLines(notation.Stray(text, keys()...))
 	var h header
-	warns, headerErr := notation.DecodeHeader(text, &h, passed...)
+	warns, headerErr := notation.DecodeHeader(text, &h)
 	notes.Warnings = append(notes.Warnings, warns...)
 	p.decoded(headerErr)
 

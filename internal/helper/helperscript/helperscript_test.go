@@ -28,7 +28,7 @@ rserver --www-port "$CNT_HELPER_PORT"
 #PARAM: after desc=later
 `
 
-// A helper header reads every header a helper declares, passes over the updater's, and ignores a line after the first command.
+// A helper header reads every header a helper declares, accepts the updater's, and ignores a line after the first command.
 func TestParseReadsAHelper(t *testing.T) {
 	h, err := Parse("rstudio", []byte(rstudioScript))
 	if err != nil {

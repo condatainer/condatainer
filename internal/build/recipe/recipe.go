@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/condatainer/condatainer/internal/artifact"
+	"github.com/condatainer/condatainer/internal/catalog/source/autoupdate"
 	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/scheduler/jobrequest"
@@ -116,7 +117,7 @@ func Check(path string, text []byte) (*Recipe, notation.Notes, error) {
 
 	var h buildHeader
 	notes.Ignored = notation.StrayLines(notation.Stray(text, buildKeys()...))
-	warns, headerErr := notation.DecodeHeader(text, &h, passedRecipeKeys...)
+	warns, headerErr := notation.DecodeHeader(text, &h)
 	notes.Warnings = append(notes.Warnings, warns...)
 	problems := []error{headerErr, rec.readHeader(h)}
 	// A check across lines is left out when a line it reads did not, so one mistake is not reported twice.
@@ -160,7 +161,7 @@ func failedKeys(problems []error) map[string]bool {
 	return out
 }
 
-// buildHeader is every header a build recipe reads, one field for each key.
+// buildHeader is every header a build recipe accepts, one field for each key. Any other header is refused.
 type buildHeader struct {
 	MinVersion   string      `key:"#MIN_VERSION" doc:"The oldest CondaTainer release that reads the file, such as '1.2.0'."` // read by notation.MinVersion before the rest
 	Type         string      `key:"#TYPE" doc:"The type of a script recipe: 'app' or 'data'. Without it, a name of three or more parts is 'data', and a shorter one is 'app'. A '.def' recipe is always 'os'."`
@@ -175,9 +176,10 @@ type buildHeader struct {
 	PH           []phAxis    `key:"#PH" doc:"A placeholder of a template and the values it takes. Each '{{name}}' in the file is replaced by the chosen value."`
 	Tests        []testLine  `key:"#TEST" doc:"A shell command that checks the finished build. A command that fails stops the build. A '.def' recipe does not take it."`
 	jobrequest.Resources
+	autoupdate.UpdateHeader `notation:"ignore"`
 }
 
-// buildKeys are the headers a build recipe reads. One after the header block is reported, not dropped silently.
+// buildKeys are the headers a build recipe accepts. One after the header block is reported, not dropped silently.
 // It is worked out at the first read, after every table of the package is declared.
 var buildKeys = sync.OnceValue(func() []string { return notation.Keys(buildHeader{}) })
 
@@ -192,11 +194,6 @@ func Examples() fs.FS { return examples }
 
 // FileKind names the kind of file this struct reads, for a refusal.
 func (buildHeader) FileKind() string { return "build recipe" }
-
-// passedRecipeKeys are the headers a build recipe carries for another reader, which Parse passes over.
-//   - cnt's updater reads #AUTOUPDATE:, and nothing in this client does.
-//   - Any other header is refused, so a typo or a header of another kind of file is never dropped silently.
-var passedRecipeKeys = []string{"#AUTOUPDATE"}
 
 // readHeader checks each decoded line by its own rules and records it, reporting every problem.
 func (rec *Recipe) readHeader(h buildHeader) error {

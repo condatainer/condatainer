@@ -11,6 +11,7 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/condatainer/condatainer/internal/catalog/source/autoupdate"
 	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/runtime/mount"
 	"github.com/condatainer/condatainer/internal/scheduler/jobrequest"
@@ -39,13 +40,14 @@ type header struct {
 	Desc       string `key:"#DESC" doc:"A one-line summary."`
 	mount.HelperHeader
 	jobrequest.Resources
-	Params      []paramLine   `key:"#PARAM" doc:"A setting that '--param' gives when the helper starts. The script reads it as a variable."`
-	Packages    []packageLine `key:"#ENV_PACKAGE" doc:"A conda package the writable environment overlay must hold. The helper then requires that overlay."`
-	EnvRequired notation.Flag `key:"#ENV_REQUIRED" doc:"The helper needs a writable environment overlay. Written bare or as 'true'. 'false' leaves it off. A '#ENV_PACKAGE:' line needs no '#ENV_REQUIRED:'."`
-	Singleton   notation.Flag `key:"#SINGLETON" doc:"Allows one running instance of the helper for each user. Written bare or as 'true'. 'false' leaves it off."`
+	Params                  []paramLine   `key:"#PARAM" doc:"A setting that '--param' gives when the helper starts. The script reads it as a variable."`
+	Packages                []packageLine `key:"#ENV_PACKAGE" doc:"A conda package the writable environment overlay must hold. The helper then requires that overlay."`
+	EnvRequired             notation.Flag `key:"#ENV_REQUIRED" doc:"The helper needs a writable environment overlay. Written bare or as 'true'. 'false' leaves it off. A '#ENV_PACKAGE:' line needs no '#ENV_REQUIRED:'."`
+	Singleton               notation.Flag `key:"#SINGLETON" doc:"Allows one running instance of the helper for each user. Written bare or as 'true'. 'false' leaves it off."`
+	autoupdate.UpdateHeader `notation:"ignore"`
 }
 
-// keys are the headers a helper reads. One after the header block is reported, not dropped silently.
+// keys are the headers a helper accepts. One after the header block is reported, not dropped silently.
 // It is worked out at the first read, after every table of the package is declared.
 var keys = sync.OnceValue(func() []string { return notation.Keys(header{}) })
 
@@ -66,10 +68,6 @@ func Examples() fs.FS { return examples }
 
 // FileKind names the kind of file this struct reads, for a refusal.
 func (header) FileKind() string { return "helper" }
-
-// passed are the headers a helper carries for another reader, which Parse passes over silently.
-//   - cnt's updater reads #AUTOUPDATE:, and nothing in this client does.
-var passed = []string{"#AUTOUPDATE"}
 
 // Read reads the header of the helper script at path.
 func Read(path string) (Header, error) {
@@ -102,7 +100,7 @@ func Check(path string, text []byte) (Header, notation.Notes, error) {
 	}
 	unread, ignored := unknown(text)
 	notes.Ignored = append(notation.StrayLines(notation.Stray(text, keys()...)), ignored...)
-	warns, headerErr := notation.DecodeHeader(text, &h, append(slices.Clone(passed), unread...)...)
+	warns, headerErr := notation.DecodeHeader(text, &h, unread...)
 	retired, headerErr := notation.SplitRetired(headerErr)
 	notes.Warnings = append(warns, retired...)
 	if newer != nil {
@@ -153,7 +151,7 @@ func Check(path string, text []byte) (Header, notation.Notes, error) {
 // unknown is each header a helper does not read: its key, and the ignored line that says so.
 func unknown(text []byte) (out []string, ignored []utils.IgnoredLine) {
 	for _, a := range notation.Scan(text) {
-		if slices.Contains(keys(), a.Key) || slices.Contains(passed, a.Key) || slices.Contains(oldNames(), a.Key) {
+		if slices.Contains(keys(), a.Key) || slices.Contains(oldNames(), a.Key) {
 			continue
 		}
 		out = append(out, a.Key)

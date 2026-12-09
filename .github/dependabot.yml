@@ -7,6 +7,8 @@ updates:
     ignore:
       - dependency-name: golang.org/x/crypto         # replaced by x-crypto fork
       - dependency-name: github.com/condatainer/x-crypto # bumped by bump_x_crypto workflow
+      - dependency-name: github.com/spf13/pflag # 1.1.0 adds [=true|false] to bool flags in help
+        versions: ["1.1.0"]
     groups:
       dependencies:
         patterns: ["*"]

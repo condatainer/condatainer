@@ -33,6 +33,10 @@ const updatedHelper = `#!/bin/bash
 #SLOT: igv sort=down choices=igv/2.19.9,igv/2.19.8
 #SLOT: mixed sort=down choices=r/4.5.1,python/3.12
 #SLOT: open
+#SLOT: per distro=ubuntu22 sort=down choices=r/4.4.3
+#SLOT: per distro=ubuntu24 sort=down choices=r/4.6.1
+#SLOT: half distro=ubuntu22 sort=down choices=r/4.4.3
+#SLOT: half distro=ubuntu24 choices=r/4.6.1
 #PARAM: mode desc='Mode' sort=up values=a,b
 #PARAM: free desc='Free text'
 #DEP: openjdk/17
@@ -97,8 +101,10 @@ func TestCheckUpdatesAcceptsEachTargetAndSource(t *testing.T) {
 			t.Errorf("%s: %v", line, found)
 		}
 	}
-	if found := updateFindings(t, KindHelper, `slot.igv source=dep`); len(found) != 0 {
-		t.Errorf("a slot from the recipes: %v", found)
+	for _, line := range []string{`slot.igv source=dep`, `slot.per source=dep`} {
+		if found := updateFindings(t, KindHelper, line); len(found) != 0 {
+			t.Errorf("%s: a slot from the recipes: %v", line, found)
+		}
 	}
 }
 
@@ -144,6 +150,8 @@ func TestCheckUpdatesRefuses(t *testing.T) {
 		{KindHelper, "slot.nope" + conda, "there is no helper #SLOT: nope"},
 		{KindHelper, "slot.open" + conda, "has no choices="},
 		{KindHelper, "slot.mixed" + conda, "names two modules, r and python"},
+		{KindHelper, "slot.per" + conda, "has a line per distro, so only source=dep fills it"},
+		{KindHelper, "slot.half source=dep", "needs sort="},
 		{KindHelper, "param.free" + conda, "has no values="},
 		{KindHelper, "ph.igv" + conda, "there is no #PH: igv"},
 		{KindHelper, "param.mode source=dep", "so the target is ph.<name> or slot.<name>"},

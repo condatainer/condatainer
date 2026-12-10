@@ -88,8 +88,13 @@ Checks the files of a source, writes its index and lays out its headers, for its
 ### `source=dep`
 
 - A `#PH:` axis is filled through the `#DEP:` lines that use it. A slot takes what is built under the name in its `choices=`.
+- A slot with a line per distro fills each line from that distro's recipes, as `<distro>/<name>`.
+  - Only `source=dep` fills it, since another source says nothing of which distro has a release.
+  - A line that cannot be filled fails alone, so one distro does not hold back the others.
+  - An `#AUTOUPDATE:` that filled any distro does not count towards every line failing, so one missing recipe does not fail a run in CI.
+  - A line for a new distro is written by hand.
 - A recipe is matched by the module name it builds, so its file name and its `#PH:` names do not matter.
-- The name is matched as written. The default distro is not added to a short name, so `r` does not find `ubuntu24/r`.
+- The name is matched as written. The default distro is not added to a short name, so `r` does not find `ubuntu24/r`. A `distro=` line names its own.
 - It reads every recipe of the source, whatever paths were given, and writes only the files named.
 - The source is what holds the `recipes/` or `helpers/` folder in the path as typed. No folder above it is searched.
   - Without one the line fails, since a partial set of recipes would remove values.

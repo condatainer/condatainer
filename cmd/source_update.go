@@ -103,7 +103,7 @@ func runSourceUpdate(cmd *cobra.Command, args []string) error {
 	}
 	utils.PrintMessage("%s %d of %d file(s); %d update line(s), %d failed", changed, len(res.Changed), res.Checked, res.Lines, res.Failed)
 	switch {
-	case res.Lines > 0 && res.Failed == res.Lines:
+	case res.Lines > 0 && res.Failed-res.Partial == res.Lines:
 		return fmt.Errorf("every update line failed")
 	case sourceUpdateStrict && (res.Failed > 0 || res.Lost > 0):
 		return fmt.Errorf("%d update line(s) failed, and %d listed version(s) are gone", res.Failed, res.Lost)

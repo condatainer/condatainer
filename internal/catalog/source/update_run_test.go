@@ -373,3 +373,45 @@ func TestUpdateDryRunAndRefusals(t *testing.T) {
 		t.Errorf("cancelled: %v", err)
 	}
 }
+
+// A slot with a line per distro is filled line by line from that distro's recipes, and a line that cannot be filled does not stop the others.
+func TestUpdateASlotWithALinePerDistro(t *testing.T) {
+	const recipe = "#!/bin/bash\necho \"$CNT_BUILD_PREFIX\"\n"
+	const helper = `#!/bin/bash
+#SLOT: r distro=ubuntu22 default=r/4.4.3 sort=down choices=r/4.4.3
+#SLOT: r distro=ubuntu24 default=r/4.5.3 sort=down choices=r/4.5.3,r/4.4.3
+#SLOT: r distro=ubuntu26 default=r/4.6.1 sort=down choices=r/4.6.1
+#AUTOUPDATE: slot.r source=dep update_default=true
+echo start
+`
+	dir := tree(t, map[string]string{
+		"recipes/ubuntu22/r/4.4.3": recipe,
+		"recipes/ubuntu22/r/4.5.3": recipe,
+		"recipes/ubuntu24/r/4.5.3": recipe,
+		"recipes/ubuntu24/r/4.6.1": recipe,
+		"recipes/r/9.9":            recipe, // an app of the same name answers no line
+		"helpers/svc":              helper,
+	})
+	res := update(t, &fake{}, dir)
+
+	got := read(t, filepath.Join(dir, "helpers/svc"))
+	for _, want := range []string{
+		"#SLOT: r distro=ubuntu22 default=r/4.5.3 sort=down choices=r/4.5.3,r/4.4.3\n",
+		"#SLOT: r distro=ubuntu24 default=r/4.6.1 sort=down choices=r/4.6.1,r/4.5.3\n",
+		"#SLOT: r distro=ubuntu26 default=r/4.6.1 sort=down choices=r/4.6.1\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in\n%s", want, got)
+		}
+	}
+	// 4.4.3 has no ubuntu24 recipe, so only that line loses it.
+	if res.Failed != 1 || res.Partial != 1 || res.Lost != 1 || !strings.Contains(messages(res.Findings), "distro=ubuntu26: no recipe of the source builds ubuntu26/r") {
+		t.Errorf("failed %d, lost %d\n%s", res.Failed, res.Lost, messages(res.Findings))
+	}
+
+	broken := tree(t, map[string]string{"recipes/ubuntu22/r/4.4.3": "#!/bin/bash\n#TYPE: os\n", "helpers/svc": helper})
+	res = update(t, &fake{}, filepath.Join(broken, "helpers/svc"))
+	if got := messages(res.Findings); res.Failed != 1 || res.Partial != 0 || !strings.Contains(got, "cannot be read") || strings.Contains(got, "distro=") {
+		t.Errorf("an unreadable recipe: failed %d\n%s", res.Failed, got)
+	}
+}

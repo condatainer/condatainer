@@ -12,7 +12,7 @@ type UpdateHeader struct {
 // Update is one #AUTOUPDATE: line.
 type Update struct {
 	Target        string   `part:",value" doc:"the target to update: 'ph.<name>' in a build recipe; 'slot.<name>' or 'param.<name>' in a helper; 'dep.<name>.version' or 'dep.<name>.max' in either"`
-	Source        string   `part:"source" doc:"Required. 'conda', 'pypi', 'npm', 'github', 'git', 'docker', 'listing', 'json', 'xml' or 'dep'. 'dep' reads the recipes of the source, for a 'ph' or 'slot' target."`
+	Source        string   `part:"source" doc:"Required. 'conda', 'pypi', 'npm', 'github', 'git', 'docker', 'listing', 'json', 'xml' or 'dep'. 'dep' reads the recipes of the source, for a 'ph' or 'slot' target. A slot with a line per distro takes 'dep' only."`
 	Query         string   `part:"query" doc:"Required except for 'dep'. 'channel::name' for 'conda', a name for 'pypi' and 'npm', 'owner/repo' for 'github', an image for 'docker', and a URL for the others."`
 	Filter        []string `part:"filter" doc:"Docker Hub only: take the tags whose names contain one of these."`
 	Path          string   `part:"path" doc:"Required for 'json' and 'xml': where the versions are, such as 'releases[].version' or 'versioning/versions/version'."`

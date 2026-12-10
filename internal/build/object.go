@@ -33,6 +33,9 @@ import (
 // ErrBuildDirExists reports a build workspace directory that is already there.
 var ErrBuildDirExists = errors.New("build directory already exists")
 
+// ErrNoRecipe reports a name only a recipe can have, which no source holds.
+var ErrNoRecipe = errors.New("no source has a recipe of this name")
+
 // ErrBuildCancelled reports a build the user interrupted. It is a context.Canceled, which a command exits on without printing.
 var ErrBuildCancelled = fmt.Errorf("build cancelled by user: %w", context.Canceled)
 
@@ -328,7 +331,10 @@ func (b *BuildObject) setupCondaFields() error {
 			if b.condaChannelPkg != "" {
 				return fmt.Errorf("channel-annotated package requires a version (e.g. %s=1.0)", b.condaChannelPkg)
 			}
-			return fmt.Errorf("conda package must be in format name/version, got: %s", b.spec.Image.Name)
+			if len(parts) > 2 {
+				return ErrNoRecipe
+			}
+			return errors.New("conda package must be in format name/version")
 		}
 		b.packageName = parts[0]
 		b.packageVersion = parts[1]

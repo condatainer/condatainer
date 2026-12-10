@@ -2,6 +2,7 @@ package build
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -548,5 +549,20 @@ func TestSetDescription(t *testing.T) {
 	}
 	if got := strings.Join(b.jobTarget(), " "); got != "nvim --desc Editor" {
 		t.Errorf("job target = %q, want the name and --desc", got)
+	}
+}
+
+// A name of more than two parts is no conda package, so what is missing is its recipe.
+func TestCondaFieldsReportAMissingRecipe(t *testing.T) {
+	for name, noRecipe := range map[string]bool{
+		"grch38/genome/gencode": true,
+		"ubuntu24/r/4.6.1":      true,
+		"samtools":              false,
+	} {
+		b := &BuildObject{spec: Spec{Image: ImageSpec{Name: name}}}
+		err := b.setupCondaFields()
+		if err == nil || errors.Is(err, ErrNoRecipe) != noRecipe {
+			t.Errorf("%s: err = %v, want ErrNoRecipe %v", name, err, noRecipe)
+		}
 	}
 }

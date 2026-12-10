@@ -101,6 +101,12 @@ func ResolveSlots(ctx context.Context, cwd string, decls []mount.Decl, values []
 	return mounts, nil
 }
 
+// SlotDistro is the distro a slot value completes under for a launch at cwd.
+func SlotDistro(cwd string, noProject bool) (string, error) {
+	distro, _, err := slotContext(cwd, noProject)
+	return distro, err
+}
+
 // slotContext is what a slot value completes under at cwd: the distro, and whether the standing project pins an overlay.
 //   - pinned is nil outside a project or with noProject, and the distro is then the configured one.
 func slotContext(cwd string, noProject bool) (distro string, pinned func(string) bool, err error) {
@@ -170,10 +176,11 @@ func (p *RunPlan) SlotNames() map[string]string {
 
 // RestoreSlots turns the slots a past run mounted into --slot values for the slots the script declares now.
 //   - The values come in the order the slots are declared, each with the exact overlay that run mounted.
-func RestoreSlots(decls []mount.Decl, recorded map[string]string) []string {
+//   - distro is what a bare name expands under here.
+func RestoreSlots(decls []mount.Decl, recorded map[string]string, distro string) []string {
 	var values []string
 	for _, d := range decls {
-		if overlay, ok := recorded[d.Name]; ok && restorable(d, overlay) {
+		if overlay, ok := recorded[d.Name]; ok && restorable(d, overlay, distro) {
 			values = append(values, d.Name+"="+overlay)
 		}
 	}
@@ -182,10 +189,10 @@ func RestoreSlots(decls []mount.Decl, recorded map[string]string) []string {
 
 // FilterSlots keeps the recorded slots the script declares now and still takes. It is nil when none is kept.
 //   - A slot the script no longer declares, and an overlay a closed list no longer takes, are dropped.
-func FilterSlots(decls []mount.Decl, recorded map[string]string) map[string]string {
+func FilterSlots(decls []mount.Decl, recorded map[string]string, distro string) map[string]string {
 	var kept map[string]string
 	for _, d := range decls {
-		if overlay, ok := recorded[d.Name]; ok && restorable(d, overlay) {
+		if overlay, ok := recorded[d.Name]; ok && restorable(d, overlay, distro) {
 			if kept == nil {
 				kept = map[string]string{}
 			}
@@ -195,6 +202,7 @@ func FilterSlots(decls []mount.Decl, recorded map[string]string) map[string]stri
 	return kept
 }
 
-func restorable(d mount.Decl, overlay string) bool {
-	return d.Open || d.Takes(overlay)
+// restorable reports whether d still takes overlay, as written or as a choice written under distro.
+func restorable(d mount.Decl, overlay, distro string) bool {
+	return d.Open || d.Takes(overlay) || d.Takes(module.ShortForm(distro, overlay))
 }

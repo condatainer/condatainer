@@ -146,6 +146,18 @@ func TestBind(t *testing.T) {
 	}
 }
 
+// A choice written under the distro keeps its whole name, so no other overlay of the short name answers.
+func TestBindKeepsAChoiceWrittenUnderTheDistro(t *testing.T) {
+	decls := []Decl{{Name: "r", Choices: []string{"r/4.5.3"}}}
+	bound, err := Bind(decls, []string{"r=ubuntu24/r/4.5.3"}, "ubuntu24", nil)
+	if err != nil || bound[0].Requested != "ubuntu24/r/4.5.3" {
+		t.Errorf("on its own distro: %+v, %v", bound, err)
+	}
+	if _, err := Bind(decls, []string{"r=ubuntu24/r/4.5.3"}, "ubuntu22", nil); err == nil {
+		t.Error("another distro's overlay was taken")
+	}
+}
+
 func TestBindReportsUnboundSlots(t *testing.T) {
 	decls, _ := parse(t, "#SLOT: genome\n#SLOT: index\n")
 	bound, err := Bind(decls, []string{"genome=a/b"}, "", nil)

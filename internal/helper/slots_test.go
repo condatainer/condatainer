@@ -140,18 +140,30 @@ func TestRestoreSlotsKeepsWhatTheScriptStillTakes(t *testing.T) {
 		"ann":    "z/ann/1", // outside the choices, but the list is open
 		"gone":   "x/y/1",   // no longer declared
 	}
-	got := RestoreSlots(decls, recorded)
+	got := RestoreSlots(decls, recorded, "")
 	want := []string{"genome=a/genome/49", "index=a/star/2.7", "ann=z/ann/1"}
 	if !slices.Equal(got, want) {
 		t.Errorf("RestoreSlots = %v, want %v", got, want)
 	}
 
 	recorded["genome"] = "b/genome/1"
-	if got := RestoreSlots(decls, recorded); slices.Contains(got, "genome=b/genome/1") {
+	if got := RestoreSlots(decls, recorded, ""); slices.Contains(got, "genome=b/genome/1") {
 		t.Errorf("a closed list kept an overlay outside its choices: %v", got)
 	}
-	if got := RestoreSlots(decls, nil); got != nil {
+	if got := RestoreSlots(decls, nil, ""); got != nil {
 		t.Errorf("no record gave %v", got)
+	}
+}
+
+// History records the overlay's whole name, which is the choice under the distro it was mounted on.
+func TestRestoreSlotsKeepsADistroOverlayOfAChoice(t *testing.T) {
+	decls := slotDecls(t, "#SLOT: r choices=r/4.5.3 desc=r\n")
+	recorded := map[string]string{"r": "ubuntu24/r/4.5.3"}
+	if got := RestoreSlots(decls, recorded, "ubuntu24"); !slices.Equal(got, []string{"r=ubuntu24/r/4.5.3"}) {
+		t.Errorf("on its own distro: %v", got)
+	}
+	if got := RestoreSlots(decls, recorded, "ubuntu22"); got != nil {
+		t.Errorf("on another distro: %v", got)
 	}
 }
 
@@ -178,6 +190,27 @@ func TestHelperRunRecordsSlotsInHistory(t *testing.T) {
 	}
 	if data, _ := json.Marshal(HelperRun{ID: "y"}); strings.Contains(string(data), "slots") {
 		t.Errorf("a run with no slots wrote %s", data)
+	}
+}
+
+// A replayed run mounts the distro overlay it recorded, with an app of the short name installed beside it.
+func TestResolveSlotsReplaysTheDistroOverlay(t *testing.T) {
+	dir := installOverlays(t)
+	distro, err := SlotDistro(t.TempDir(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := mounttest.OS(t, dir, distro+"/r/4.5.3")
+	decls := slotDecls(t, "#SLOT: r default=r/4.5.3 choices=r/4.5.3 desc=r\n")
+	first, err := ResolveSlots(context.Background(), t.TempDir(), decls, nil, true)
+	if err != nil || !slices.Equal(slotPaths(first), []string{want}) {
+		t.Fatalf("the first run: %+v, err = %v", first, err)
+	}
+	mounttest.App(t, dir, "r/4.5.3", nil)
+	values := RestoreSlots(decls, (&RunPlan{Slots: first}).SlotNames(), distro)
+	again, err := ResolveSlots(context.Background(), t.TempDir(), decls, values, true)
+	if err != nil || !slices.Equal(slotPaths(again), []string{want}) {
+		t.Errorf("the replay of %v: %+v, err = %v", values, again, err)
 	}
 }
 

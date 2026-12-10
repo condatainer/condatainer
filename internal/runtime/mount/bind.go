@@ -87,6 +87,7 @@ func (b Binding) Refusal() error {
 //   - An unbound slot takes its default. With none it stays unbound when optional, and is returned with no overlay. Otherwise it is reported in an *UnboundError.
 //   - A short name from choices= stands for its overlay.
 //   - A slot whose choices are closed takes a choice by its full name or its short name. Any other value completes against the choices, as Complete does, and one that completes to none is refused.
+//   - A value that is a choice written under distro is taken as typed, so it names that overlay and no other.
 //   - A slot with min= or max= refuses a file, and a value whose own version lies outside the range.
 //   - distro is what a bare name expands under here.
 //   - pinned reports whether a project pins an overlay. It is nil outside a project.
@@ -141,7 +142,7 @@ func Bind(decls []Decl, values []string, distro string, pinned func(overlay stri
 			if err := d.CheckValue(overlay); err != nil && !(len(d.Choices) > 0 && d.Takes(overlay)) {
 				return nil, err
 			}
-			if !d.Open && !d.Takes(overlay) {
+			if !d.Open && !d.Takes(overlay) && !d.Takes(module.ShortForm(distro, overlay)) {
 				choice, found := d.Complete(overlay, distro, pinned)
 				if !found {
 					return nil, b.Refusal()

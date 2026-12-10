@@ -42,7 +42,7 @@ Reads what a script mounts: its `#DEP:` lines, its `#SLOT:` headers and its `#BI
 - A list that ends in `*` is open: the choices are offered, and any other overlay is taken too. A list without it is closed.
 - A closed list completes a value against its own choices. A value that is a choice as written (its full name or short name) binds at once.
   - Completion is `module.Complete` over the choices, so a value crosses the distro as a `#DEP:` does: `r/4.4` reaches `ubuntu24/r/4.4.3`.
-  - A value written under the distro also reaches a bare choice, and the choice is bound as the script writes it, so the script stays portable.
+  - A value written under the distro also reaches a bare choice, and is bound as typed, so no other overlay of the short name answers for it.
   - Any other value takes the newest choice it admits, as a `#DEP:` admits a release: `samtools/1` reaches `samtools/1.24`, and `r` the newest `r`.
   - The list decides, not what is installed, so a partial value never fails while a choice matches it.
   - In a project, a choice the project pins wins over a newer one, so packages built against the pinned release still match.

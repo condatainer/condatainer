@@ -510,7 +510,7 @@ func (s *srv) handleHelperReuse(w http.ResponseWriter, r *http.Request, name str
 		return
 	}
 	h, _ := helperscript.Read(scriptPath)
-	used, err := helper.ListReusable(standing.Root, name, filepath.ToSlash(location), h.Slots)
+	used, err := helper.ListReusable(standing.Root, name, filepath.ToSlash(location), h.Slots, standing.DefaultDistro())
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

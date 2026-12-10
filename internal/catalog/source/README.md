@@ -73,7 +73,7 @@ Checks the files of a source, writes its index and lays out its headers, for its
 - A list follows its source, since a build of a version that is gone fails.
 - More than 3 values gone at once, or all of them, refuses the line. A broken `regex=` or a bad reply looks the same.
   - `source=dep` reads the source's own files, so it may drop more than 3.
-  - It is still refused when none of the listed values is offered, since a `#DEP:` written wrongly looks the same.
+  - It is still refused when none of the listed values is offered, since a name written wrongly looks the same.
 - New values that do not look like releases refuse the line: a name with no digit among numbered ones, or a whole number far above the rest.
 - So do more than 10 new values at once, or more than are listed, since a loose `regex=` over a changed page gives many.
   - `--max-new` sets the 10, since how many releases pile up depends on how often a run is made.
@@ -87,12 +87,14 @@ Checks the files of a source, writes its index and lays out its headers, for its
 
 ### `source=dep`
 
+- A `#PH:` axis is filled through the `#DEP:` lines that use it. A slot takes what is built under the name in its `choices=`.
 - A recipe is matched by the module name it builds, so its file name and its `#PH:` names do not matter.
 - The name is matched as written. The default distro is not added to a short name, so `r` does not find `ubuntu24/r`.
 - It reads every recipe of the source, whatever paths were given, and writes only the files named.
-- The source is what holds the `recipes/` folder in the path as typed. No folder above it is searched.
+- The source is what holds the `recipes/` or `helpers/` folder in the path as typed. No folder above it is searched.
   - Without one the line fails, since a partial set of recipes would remove values.
 - A recipe that cannot be read fails the line, since what it offers would read as removed.
+- A slot's downloads are not asked for again, since a recipe's own line asks before it lists a version.
 - These lines run after the others, and again while a list changes, at most five times.
 
 ### `--check`

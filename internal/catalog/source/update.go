@@ -203,10 +203,14 @@ func checkUpdate(u autoupdate.Update, doc declared, say report) updateTarget {
 	}
 	checkSource(u, say)
 	if u.Source == "dep" && target.kind != "" {
-		if target.kind != "ph" {
-			fail("source=dep fills a #PH: list, so the target is ph.<name>")
-		} else if err := checkProviders(target.name, doc); err != nil {
-			fail("%v", err)
+		switch target.kind {
+		case "ph":
+			if err := checkProviders(target.name, doc); err != nil {
+				fail("%v", err)
+			}
+		case "slot":
+		default:
+			fail("source=dep fills a #PH: list or a #SLOT:, so the target is ph.<name> or slot.<name>")
 		}
 	}
 	return target

@@ -97,6 +97,9 @@ func TestCheckUpdatesAcceptsEachTargetAndSource(t *testing.T) {
 			t.Errorf("%s: %v", line, found)
 		}
 	}
+	if found := updateFindings(t, KindHelper, `slot.igv source=dep`); len(found) != 0 {
+		t.Errorf("a slot from the recipes: %v", found)
+	}
 }
 
 func TestCheckUpdatesRefuses(t *testing.T) {
@@ -136,13 +139,14 @@ func TestCheckUpdatesRefuses(t *testing.T) {
 		{KindBuild, "ph.gencode source=dep query=grch38/gtf/gencode", "takes no query="},
 		{KindBuild, "ph.gencode source=dep regex=@int", "takes no regex="},
 		{KindBuild, "ph.loose source=dep", "needs a #DEP: that holds {{loose}}"},
-		{KindBuild, "dep.samtools.max source=dep", "so the target is ph.<name>"},
+		{KindBuild, "dep.samtools.max source=dep", "so the target is ph.<name> or slot.<name>"},
 		{KindBuild, "ph.star frequency=daily" + conda, "frequency"},
 		{KindHelper, "slot.nope" + conda, "there is no helper #SLOT: nope"},
 		{KindHelper, "slot.open" + conda, "has no choices="},
 		{KindHelper, "slot.mixed" + conda, "names two modules, r and python"},
 		{KindHelper, "param.free" + conda, "has no values="},
 		{KindHelper, "ph.igv" + conda, "there is no #PH: igv"},
+		{KindHelper, "param.mode source=dep", "so the target is ph.<name> or slot.<name>"},
 	} {
 		found := updateFindings(t, tc.kind, tc.line)
 		if !hasFinding(found, SeverityError, tc.want) {

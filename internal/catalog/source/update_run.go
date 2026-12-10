@@ -189,13 +189,23 @@ func (u *updater) apply(ctx context.Context, s *updating, l *running) (outcome, 
 	if err != nil {
 		return out, err
 	}
+	var current list
+	if l.target.kind != "dep" {
+		if current, err = readList(s.text, l.target, doc); err != nil {
+			return out, err
+		}
+	}
 	var given upstream.Versions
 	if l.Source == "dep" {
 		held := map[string][]byte{}
 		for _, other := range u.files {
 			held[other.path] = other.text
 		}
-		given.Values, err = providers(s.file, l.target.name, doc, held)
+		if l.target.kind == "slot" {
+			given.Values, err = releases(s.file, current.module, held)
+		} else {
+			given.Values, err = providers(s.file, l.target.name, doc, held)
+		}
 	} else {
 		given, err = u.up.Versions(ctx, l.Update)
 	}
@@ -214,10 +224,6 @@ func (u *updater) apply(ctx context.Context, s *updating, l *running) (outcome, 
 		return out, err
 	}
 
-	current, err := readList(s.text, l.target, doc)
-	if err != nil {
-		return out, err
-	}
 	rule := listRule{min: l.Min, max: l.Max, latest: l.Mode == "latest", ownSource: l.Source == "dep", rangeSafe: l.target.kind == "slot"}
 	// A named regex= passes only versions, and source=dep reads the source's own recipes, so many at once are releases.
 	if !rule.ownSource && !autoupdate.Named(l.Regex) {

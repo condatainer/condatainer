@@ -274,7 +274,7 @@ func TestUpdateFromTheSourcesRecipes(t *testing.T) {
 	dir = tree(t, files)
 	t.Chdir(filepath.Join(dir, "recipes", "grcm39"))
 	res, err := Update(context.Background(), []string{"a-star-template"}, KindBuild, UpdateOptions{}, up)
-	if err != nil || res.Failed != 1 || len(res.Changed) != 0 || !strings.Contains(messages(res.Findings), "name the file by a path with recipes/ in it") {
+	if err != nil || res.Failed != 1 || len(res.Changed) != 0 || !strings.Contains(messages(res.Findings), "needs the source's recipes/") {
 		t.Errorf("err %v, changed %v\n%s", err, res.Changed, messages(res.Findings))
 	}
 
@@ -303,6 +303,50 @@ func TestUpdateFromTheSourcesRecipes(t *testing.T) {
 	if res.Failed != 1 || len(res.Changed) != 0 || !strings.Contains(messages(res.Findings), "cannot be read") {
 		t.Errorf("a broken provider: %s", messages(res.Findings))
 	}
+}
+
+// source=dep fills a slot with what the source's recipes build under the name in its choices.
+func TestUpdateASlotFromTheSourcesRecipes(t *testing.T) {
+	const helper = `#!/bin/bash
+#DESC: A helper
+#SLOT: tool desc='Version' default=tool/1.5 sort=down choices=tool/1.5,tool/1.0
+#AUTOUPDATE: slot.tool source=dep min=1.0
+echo start
+`
+	files := map[string]string{
+		"recipes/tool-template": "#!/bin/bash\n#TARGET: tool/{{v}}\n#PH: v sort=down values=3.0,2.0,1.0\n" +
+			"#AUTOUPDATE: ph.v source=npm query=t\necho \"$CNT_BUILD_PREFIX\" {{v}}\n",
+		"recipes/tool/0.5": "#!/bin/bash\necho \"$CNT_BUILD_PREFIX\"\n",
+		"helpers/svc":      helper,
+	}
+	up := &fake{versions: map[string]string{"t": "1.0 2.0 3.0 4.0"}}
+	const onDisk = "default=tool/1.0 sort=down choices=tool/3.0,tool/2.0,tool/1.0\n"
+	for name, tc := range map[string]struct{ path, want string }{
+		// The recipe's own line adds 4.0 first, and min= keeps 0.5 out.
+		"the whole source": {"", "default=tool/1.0 sort=down choices=tool/4.0,tool/3.0,tool/2.0,tool/1.0\n"},
+		"the helper alone": {"helpers/svc", onDisk},
+		"the helpers":      {"helpers", onDisk},
+	} {
+		dir := tree(t, files)
+		res := update(t, up, filepath.Join(dir, tc.path))
+		if got := read(t, filepath.Join(dir, "helpers/svc")); !strings.Contains(got, tc.want) || res.Lost != 1 || res.Failed != 0 {
+			t.Errorf("%s: lost %d, failed %d\n%s\n%s", name, res.Lost, res.Failed, got, messages(res.Findings))
+		}
+	}
+
+	failed := func(files map[string]string, kind Kind, path, want string) {
+		t.Helper()
+		dir := tree(t, files)
+		t.Chdir(filepath.Join(dir, "helpers"))
+		res, err := Update(context.Background(), []string{path}, kind, UpdateOptions{}, up)
+		if err != nil || res.Failed != 1 || len(res.Changed) != 0 || !strings.Contains(messages(res.Findings), want) {
+			t.Errorf("%s: failed %d, changed %v, err %v\n%s", want, res.Failed, res.Changed, err, messages(res.Findings))
+		}
+	}
+	// With no recipes/ or helpers/ in the path, the source is not known.
+	failed(map[string]string{"recipes/tool/1.0": files["recipes/tool/0.5"], "helpers/svc": helper}, KindHelper, "svc", "needs the source's recipes/")
+	failed(map[string]string{"helpers/svc": helper}, "", "../helpers/svc", "needs the source's recipes/")
+	failed(map[string]string{"recipes/other/1.0": files["recipes/tool/0.5"], "helpers/svc": helper}, "", "../helpers/svc", "no recipe of the source builds tool")
 }
 
 // A dry run says the same and writes nothing, a rewrite that lint refuses is not made, and a bad line does not stop the others.

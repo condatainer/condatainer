@@ -186,6 +186,7 @@ A leading `v` is dropped, so `v4.5.1` is listed as `4.5.1`. Give a `regex=` with
 - New versions are added.
 - A listed version that its source no longer has is removed, with a warning. When it was the default, the default moves to the next older version.
 - A new `#PH:` version is added only when the download links in the recipe that use it, such as the `#INPUT:` above, work.
+- If the recipe has [`#VAR:`](custom_recipe.mdx#var) lines, each new version needs one too. For example, a line with `ph.version=..3.10` does not apply to `3.11`. `source update` then shows an error and does not change the list. Add a `#VAR:` line for `3.11` and run the command again.
 
 A line is left as written, with an error, when the change looks like a mistake:
 

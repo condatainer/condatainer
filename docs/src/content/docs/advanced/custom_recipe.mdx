@@ -199,6 +199,7 @@ The [Header Reference](../reference/headers.md#build-recipe) lists every header 
 | [`#INPUT:`](#input) | A file to fetch and verify before the build. |
 | [`#ENV:`](#env) | An environment variable the overlay sets when mounted. |
 | [`#PH:`](#ph) | A placeholder of a template, and the values it takes. |
+| [`#VAR:`](#var) | A value that follows a `#PH:` value. |
 | [`#DEP:`](#dep) | An overlay the build needs (data recipes only). |
 | [`#TEST:`](#test) | A shell command that checks the finished build. |
 | [`#AUTOUPDATE:`](custom_source.mdx#update-versions) | Where `source update` finds new versions for a list in the recipe. |
@@ -294,10 +295,42 @@ Prefix the name with the tool name when the data is specific to that tool.
 | `arch=` | `amd64` or `arm64`: the list is for that kind of CPU. Write one line for each CPU the recipe builds on. |
 
 - The word after `#PH:` is the name: letters, digits and underscores. `{prefix}` is the install location, so do not name a placeholder `prefix`.
-- Put every placeholder in `#TARGET:`, and declare each `{{name}}` you write in a header. See [Recipe Path and `#TARGET:`](custom_source.mdx#recipe-path-and-target).
+- Put every placeholder in `#TARGET:`, and declare each `{{name}}` you write in a header with `#PH:` or [`#VAR:`](#var). See [Recipe Path and `#TARGET:`](custom_source.mdx#recipe-path-and-target).
 - Write a placeholder with two braces, `{{name}}`.
 - It is replaced as plain text everywhere in the file: in headers, comments and the script body.
 - Shell text stays as written, such as `${HOME}`, `${version}` and `{a,b}`.
+
+### `#VAR:`
+
+`#VAR:` is a value that follows a `#PH:` value. Use it when the chosen version decides something that is not part of the overlay's name, such as which Java to download.
+
+```bash
+#PH: version values=3.11.0,3.10.5
+#VAR: java value=17 ph.version=..3.10
+#VAR: java value=21 ph.version=3.11..
+#INPUT: jdk arch=amd64 url=https://api.adoptium.net/v3/binary/latest/{{java}}/ga/linux/x64/jdk/hotspot/normal/eclipse
+```
+
+Here version `3.10.5` downloads Java 17, and `3.11.0` downloads Java 21.
+
+| Option | Meaning |
+|---|---|
+| `value=` | Required. What `{{name}}` is replaced by: letters, digits, `.`, `_`, `-` and `+`. |
+| `ph.<name>=` | The values of one `#PH:` that the line is for. A line without it is for every value. |
+
+| Condition | The line is for |
+|---|---|
+| `ph.version=3.10` | `3.10` and every `3.10.x` |
+| `ph.version=..3.10` | `3.10.x` and older |
+| `ph.version=3.11..` | `3.11` and newer |
+| `ph.version=3.11..3.12` | `3.11` to `3.12.x` |
+| `ph.variant=full,slim` | Either value |
+
+- The word after `#VAR:` is the name, which differs from every `#PH:` name.
+- Give every value in a `#PH:` list exactly one line for each name. A new version needs a line that reaches it: `3.11..` does, and `..3.10` does not.
+- With conditions on two placeholders, both must match.
+- Write `{{name}}` in the script, `#INPUT:`, `#ENV:` or `#TEST:`.
+- Quote a value that sits beside a shell operator, as in `"nodejs>={{node}}"`.
 
 ### `#DEP:`
 

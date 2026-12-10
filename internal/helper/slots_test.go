@@ -10,10 +10,12 @@ import (
 	"testing"
 
 	"github.com/condatainer/condatainer/internal/artifact/meta"
+	"github.com/condatainer/condatainer/internal/helper/helperscript"
 	"github.com/condatainer/condatainer/internal/logging"
 	"github.com/condatainer/condatainer/internal/project/lock"
 	"github.com/condatainer/condatainer/internal/runtime/mount"
 	"github.com/condatainer/condatainer/internal/runtime/mount/mounttest"
+	"github.com/condatainer/condatainer/internal/settings/settingstest"
 )
 
 func slotDecls(t *testing.T, text string) []mount.Decl {
@@ -284,5 +286,66 @@ func TestResolveSlotsNotesAnUnpinnedOverlayInAProject(t *testing.T) {
 	}
 	if strings.Contains(log.String(), "not pinned") {
 		t.Errorf("log = %q, want no note outside a project", log.String())
+	}
+}
+
+// A run records the distro's full name, and the same slot takes it back on that distro only.
+func TestRestoreSlotsOfALinePerDistro(t *testing.T) {
+	decls := slotDecls(t, "#SLOT: r distro=ubuntu22 choices=r/4.4.3\n#SLOT: r distro=ubuntu24 choices=r/4.6.1\n")
+	recorded := map[string]string{"r": "ubuntu24/r/4.6.1"}
+	if got := RestoreSlots(decls, recorded, "ubuntu24"); !slices.Equal(got, []string{"r=ubuntu24/r/4.6.1"}) {
+		t.Errorf("on its distro = %v", got)
+	}
+	for _, distro := range []string{"ubuntu22", "ubuntu26"} {
+		if got := RestoreSlots(decls, recorded, distro); got != nil {
+			t.Errorf("on %s = %v, want nothing", distro, got)
+		}
+		if got := FilterSlots(decls, recorded, distro); got != nil {
+			t.Errorf("filtered on %s = %v, want nothing", distro, got)
+		}
+	}
+}
+
+// The distro's overlay is mounted, and an app of the same release does not answer for it.
+func TestResolveSlotsMountsTheDistroOverlayOfADistroLine(t *testing.T) {
+	dir := installOverlays(t)
+	mounttest.Image(t, dir, "r/4.6.1", nil)
+	os := mounttest.Image(t, dir, "ubuntu24/r/4.6.1", nil)
+	settingstest.Override(t, "default_distro", "ubuntu24")
+	decls := slotDecls(t, "#SLOT: r distro=ubuntu24 default=r/4.6.1 choices=r/4.6.1\n")
+
+	for _, values := range [][]string{nil, {"r=r/4.6.1"}} {
+		got, err := ResolveSlots(context.Background(), t.TempDir(), decls, values, true)
+		if err != nil || len(got) != 1 || got[0].Path != os || got[0].Name != "ubuntu24/r/4.6.1" {
+			t.Errorf("%v: %+v, %v", values, got, err)
+		}
+	}
+}
+
+func TestSlotsOfALinePerDistroInHelpAndConfig(t *testing.T) {
+	decls := slotDecls(t, "#SLOT: r distro=ubuntu24 default=r/4.6.1 choices=r/4.6.1,r/4.5.3\n#SLOT: r distro=ubuntu22 default=r/4.4.3 choices=r/4.4.3\n")
+
+	var out strings.Builder
+	printSlots(&out, mount.ForDistro(decls, "ubuntu24"), 0)
+	for _, want := range []string{" (for ubuntu24)\n", "default: r/4.6.1\n", "choices: r/4.6.1, r/4.5.3\n"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("help lacks %q:\n%s", want, out.String())
+		}
+	}
+	out.Reset()
+	printSlots(&out, mount.ForDistro(decls, "ubuntu26"), 0)
+	if !strings.Contains(out.String(), "no line for ubuntu26, so it cannot start") {
+		t.Errorf("help on a distro with no line:\n%s", out.String())
+	}
+
+	h := helperscript.Header{Slots: mount.ForDistro(decls, "ubuntu24")}
+	if err := CheckConfigKey(h, "slot.r", "r/4.5.3"); err != nil {
+		t.Errorf("a choice of the line: %v", err)
+	}
+	if err := CheckConfigKey(h, "slot.r", "r/4.4.3"); err == nil {
+		t.Error("a choice of another distro's line was saved")
+	}
+	if got := WithSavedSlots(decls, map[string]string{"slot.r": "r/4.5.3"}, nil); !slices.Equal(got, []string{"r=r/4.5.3"}) {
+		t.Errorf("saved = %v, want the slot once", got)
 	}
 }

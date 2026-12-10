@@ -112,17 +112,18 @@ func CheckConfigKey(h helperscript.Header, key, value string) error {
 // checkSlotConfig refuses a saved slot choice the helper does not take.
 //   - The slot must be declared.
 //   - A closed choices= takes a choice by its full or short name. An open one, or a slot with none, takes any value its range admits.
+//   - A slot with a line per distro is checked against the line decls holds, so the caller picks it with mount.ForDistro.
 func checkSlotConfig(decls []mount.Decl, key, value string) error {
 	name, _ := strings.CutPrefix(key, "slot.")
 	for _, d := range decls {
 		if d.Name != name {
 			continue
 		}
-		if _, short := d.Aliases[value]; short || len(d.Choices) > 0 && d.Takes(value) {
+		if _, short := d.Aliases[value]; !d.Missing && (short || len(d.Choices) > 0 && d.Takes(d.Under(value))) {
 			return nil
 		}
-		if d.Open || len(d.Choices) == 0 {
-			return d.CheckValue(value)
+		if !d.Missing && (d.Open || len(d.Choices) == 0) {
+			return d.CheckValue(d.Under(value))
 		}
 		return mount.Binding{Decl: d, Requested: value}.Refusal()
 	}
@@ -139,6 +140,7 @@ func WithSavedSlots(decls []mount.Decl, saved map[string]string, values []string
 	for _, d := range decls {
 		if v := saved[SlotConfigKey(d.Name)]; v != "" && !bound[d.Name] {
 			values = append(values, d.Name+"="+v)
+			bound[d.Name] = true
 		}
 	}
 	return values

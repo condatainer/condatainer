@@ -172,16 +172,25 @@ func PrintHelperUsage(w io.Writer, scriptName string, h helperscript.Header, spe
 }
 
 // printSlots lists each slot with its default, its choices and what its overlay must provide.
+//   - A slot listed from a distro= line says which distro, after its desc=.
 func printSlots(w io.Writer, slots []mount.Decl, width int) {
 	if len(slots) == 0 {
 		return
 	}
 	fmt.Fprintln(w, "\nSlots (--slot NAME=OVERLAY):")
 	for _, d := range slots {
-		fmt.Fprintln(w, strings.TrimRight(fmt.Sprintf("  %-12s %s", d.Name, d.Desc), " "))
+		desc := d.Desc
+		if d.Distro != "" && !d.Missing {
+			desc = strings.TrimSpace(desc + " (for " + d.Distro + ")")
+		}
+		fmt.Fprintln(w, strings.TrimRight(fmt.Sprintf("  %-12s %s", d.Name, desc), " "))
 		switch {
+		case d.Missing && d.Optional:
+			fmt.Fprintf(w, "  %-12s no line for %s, left empty\n", "", d.Distro)
+		case d.Missing:
+			fmt.Fprintf(w, "  %-12s no line for %s, so it cannot start\n", "", d.Distro)
 		case d.Default != "":
-			fmt.Fprintf(w, "  %-12s default: %s\n", "", d.Default)
+			fmt.Fprintf(w, "  %-12s default: %s\n", "", d.Short(d.Default))
 		case d.Optional:
 			fmt.Fprintf(w, "  %-12s optional\n", "")
 		default:

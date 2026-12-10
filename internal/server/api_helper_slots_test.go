@@ -63,3 +63,32 @@ func sorted(s []string) []string {
 	slices.Sort(out)
 	return out
 }
+
+// Of a slot with a line per distro, the page is given the line of the distro it names, and may save a choice of it.
+func TestHandleHelperSlotsTakesTheLineOfTheDistro(t *testing.T) {
+	scripts := t.TempDir()
+	script := "#!/bin/bash\n#SLOT: r distro=ubuntu22 desc=R default=r/4.4.3 choices=r/4.4.3\n#SLOT: r distro=ubuntu24 default=r/4.6.1 choices=r/4.6.1,r/4.5.3\n"
+	if err := os.WriteFile(filepath.Join(scripts, "perdistro"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	prev := config.GlobalDataPaths
+	config.GlobalDataPaths.ImagesDirs = []string{t.TempDir()}
+	config.GlobalDataPaths.HelperScriptsDirs = []string{scripts}
+	t.Cleanup(func() { config.GlobalDataPaths = prev })
+
+	slots := func(distro string) []slotValue {
+		rec := httptest.NewRecorder()
+		(&srv{}).handleHelperSlots(rec, httptest.NewRequest(http.MethodGet, "/api/helpers/perdistro/slots?distro="+distro, nil), "perdistro")
+		var got []slotValue
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || len(got) != 1 {
+			t.Fatalf("%v: %s", err, rec.Body)
+		}
+		return got
+	}
+	if got := slots("ubuntu24")[0]; got.Default != "r/4.6.1" || !slices.Equal(got.Options, []string{"r/4.6.1", "r/4.5.3"}) || got.NoLine != "" {
+		t.Errorf("ubuntu24 = %+v", got)
+	}
+	if got := slots("ubuntu26")[0]; got.NoLine != "ubuntu26" || got.Description != "R" || len(got.Options) != 0 {
+		t.Errorf("ubuntu26 = %+v", got)
+	}
+}

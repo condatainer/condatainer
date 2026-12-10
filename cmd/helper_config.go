@@ -46,6 +46,7 @@ func runHelperConfig(name, scriptPath string, args []string) error {
 	var spec *scheduler.ResourceSpec
 	if scriptPath != "" {
 		h, _ = helperscript.Read(scriptPath)
+		h.Slots = helper.SlotsAt(h.Slots, "")
 		spec = helper.ResolveHelperSpec(h)
 	}
 	slots, params := h.Slots, h.Params
@@ -142,7 +143,7 @@ func runHelperConfig(name, scriptPath string, args []string) error {
 			configRow{"partition", resDefault(scheduler.Partition())},
 		)
 		for _, d := range slots {
-			rows = append(rows, configRow{helper.SlotConfigKey(d.Name), d.Default})
+			rows = append(rows, configRow{helper.SlotConfigKey(d.Name), d.Short(d.Default)})
 		}
 		for _, pp := range params {
 			rows = append(rows, configRow{helper.ParamConfigKey(pp.Name), pp.Default})

@@ -254,6 +254,7 @@ input,button,select{font-family:inherit;font-size:inherit;}
 .field-label{font-size:12px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;}
 .field-input{padding:6px 10px;background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--text);font-family:var(--mono);font-size:13px;outline:none;width:100%;transition:border-color 150ms;}
 .field-input:focus{border-color:var(--accent);}
+.field-input:disabled{opacity:.6;cursor:not-allowed;}
 .field-row{display:flex;gap:6px;}
 .field-row .field-input{flex:1;}
 .f-divider{font-size:12px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;display:flex;align-items:center;gap:8px;}

@@ -674,6 +674,7 @@ func showHelperHelp(scriptName, scriptPath string) error {
 	if err != nil {
 		return err
 	}
+	h.Slots = helper.SlotsAt(h.Slots, "")
 	helper.PrintHelperUsage(os.Stdout, scriptName, h, helper.ResolveHelperSpec(h), terminalWidth())
 	return nil
 }

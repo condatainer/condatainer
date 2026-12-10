@@ -118,7 +118,7 @@ var helperOptions = options{
 	"#DEP":         {"min", "max", "type", "optional"},
 	"#ENV_PACKAGE": {"min", "max", "pin", "prompt"},
 	"#PARAM":       {"export", "optional", "desc", "default", "sort", "values"},
-	"#SLOT":        {"env", "bin", "min", "max", "type", "optional", "desc", "default", "sort", "choices"},
+	"#SLOT":        {"distro", "env", "bin", "min", "max", "type", "optional", "desc", "default", "sort", "choices"},
 }
 
 // listOption names the option that holds the list of a header, and wrapAfter the option a header with a list breaks after.

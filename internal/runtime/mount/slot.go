@@ -464,6 +464,7 @@ func (d Decl) Takes(overlay string) bool {
 //   - The value completes against the choices as module.Complete completes a name: as written, then under distro. A value written under distro also reaches a choice written without it.
 //   - It returns the choice as the script writes it.
 //   - Of the candidates, the newest a project pins wins, else the newest. pinned may be nil.
+//   - A choice also counts as pinned when its name under distro is, as a distro overlay is pinned by its whole name.
 func (d Decl) Complete(value, distro string, pinned func(overlay string) bool) (string, bool) {
 	want, err := module.ParseDep(value)
 	if err != nil || module.IsPathDep(value) {
@@ -495,7 +496,9 @@ func (d Decl) Complete(value, distro string, pinned func(overlay string) bool) (
 	}
 	admits := []module.Admit{nil}
 	if pinned != nil {
-		admits = []module.Admit{func(name string) (bool, error) { return pinned(choices[name]), nil }, nil}
+		admits = []module.Admit{func(name string) (bool, error) {
+			return pinned(choices[name]) || distro != "" && pinned(distro+"/"+choices[name]), nil
+		}, nil}
 	}
 	for _, admit := range admits {
 		pool.Admit = admit

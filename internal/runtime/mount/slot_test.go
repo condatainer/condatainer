@@ -495,6 +495,20 @@ func TestCompleteCrossesTheDistro(t *testing.T) {
 	}
 }
 
+// A project pins a distro overlay by its whole name, and that pin prefers the bare choice it answers.
+func TestCompletePrefersAPinUnderTheDistro(t *testing.T) {
+	d := Decl{Choices: []string{"r/4.5.3", "r/4.5.1"}}
+	for pin, want := range map[string]string{
+		"ubuntu24/r/4.5.1": "r/4.5.1",
+		"ubuntu22/r/4.5.1": "r/4.5.3", // another distro's pin says nothing here
+	} {
+		got, _ := d.Complete("r/4.5", "ubuntu24", func(overlay string) bool { return overlay == pin })
+		if got != want {
+			t.Errorf("pinned %s: r/4.5 = %q, want %q", pin, got, want)
+		}
+	}
+}
+
 // type= on a slot goes with each name it resolves, listed or bound. A file is as written.
 func TestASlotType(t *testing.T) {
 	decls, err := parse(t, "#!/bin/bash\n#SLOT: r type=os default=r/4.4.3 choices=r/4.4.3,./r.sqf,*\n")

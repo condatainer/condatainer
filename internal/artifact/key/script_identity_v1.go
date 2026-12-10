@@ -14,7 +14,7 @@ import (
 //   - every #ENV value
 //   - comment-stripped recipe digest
 //   - every #INPUT: input's name and the digest of the bytes fetched
-//   - every selected placeholder
+//   - every selected placeholder, and every #VAR: value the digest of the recipe still names
 //   - every direct dependency's name and exact identity
 //
 // An unkeyed or half-keyed dependency contributes its name plus "unrecorded". The artifact name and dependency equivalence keys never enter this scheme.
@@ -32,7 +32,7 @@ func deriveScriptIdentityV1(a Artifact) (Value, Model, error) {
 		Env:          Env(a.Env),
 		Recipe:       RecipeDigest(a.Recipe),
 		Inputs:       inputValues(a.Inputs),
-		Placeholders: Placeholders(a.Placeholders),
+		Placeholders: Placeholders(bodyValues(a)),
 		Deps:         scriptIdentityDependenciesV1(a.Deps),
 	}
 	derived, err := valueFromModel(ScriptIdentityV1, model)

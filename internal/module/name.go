@@ -56,7 +56,7 @@ func (t *Type) UnmarshalText(text []byte) error {
 
 // CheckName reports whether name follows the character rule. The error names the part or the character, and the caller names the value.
 //   - Parts are separated by /. The first part starts with a letter.
-//   - Every part is letters, digits, ., _, - and +, starts with a letter or a digit, and has no --, which separates parts in a file name.
+//   - Every part is letters, digits, ., _, - and +, starts with a letter or a digit, and has no --, which separates parts in a file name, and no .., which separates the ends of a range.
 //   - With tokens, a {{name}} token stands in a part, for a build recipe to fill.
 func CheckName(name string, tokens bool) error {
 	if name == "" {
@@ -80,6 +80,9 @@ func checkPart(part string, first, tokens bool) error {
 	}
 	if strings.Contains(part, "--") {
 		return utils.Refuse(ErrInvalidName, "-- separates parts in a file name")
+	}
+	if strings.Contains(part, "..") {
+		return utils.Refuse(ErrInvalidName, ".. separates the ends of a range")
 	}
 	if tokens {
 		var err error

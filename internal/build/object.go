@@ -1340,6 +1340,7 @@ func resolveBuildSource(ctx context.Context, base *BuildObject, tmpDir string) (
 		}}
 	}
 	source.Placeholders = selectedPlaceholders(rec)
+	source.Vars = rec.Vars
 	source.TargetTemplate = rec.TargetTemplate
 	source.RequiresInput = len(rec.Prompts(planArch(ctx))) > 0
 	source.Collection = match.Source.Desc.Source

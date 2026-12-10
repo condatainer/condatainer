@@ -2,6 +2,7 @@ package recipe
 
 import (
 	"fmt"
+	"maps"
 	"strings"
 )
 
@@ -9,7 +10,7 @@ import (
 //   - Every placeholder must have a value: a missing one is an error, since a token left standing would run with {{gencode_version}} in a URL.
 //   - Text keeps its {{placeholder}} tokens, because it is what the artifact embeds and a rebuild starts from.
 //   - Rendered carries the substituted copy the build runs.
-//   - The variant is recorded as its selected values in PH.
+//   - The variant is recorded as its selected values in PH, and the values its #VAR: lines give them in Vars.
 func Expand(r *Recipe, vars map[string]string) (*Recipe, error) {
 	if !r.IsTemplate {
 		return nil, fmt.Errorf("%s is not a template", r.Name)
@@ -20,12 +21,20 @@ func Expand(r *Recipe, vars map[string]string) (*Recipe, error) {
 		return nil, err
 	}
 
+	derived, err := r.varsFor(vars)
+	if err != nil {
+		return nil, err
+	}
+	// The headers read without building take the choices alone; what a build reads takes the #VAR: values too.
+	fill := maps.Clone(vars)
+	maps.Copy(fill, derived)
+
 	out := *r
 	out.Name = name
 	out.IsTemplate = false
 	out.TargetTemplate = r.TargetTemplate
 	out.Description = ReplaceVars(r.Description, vars)
-	out.Rendered = []byte(ReplaceVars(string(r.Text), vars))
+	out.Rendered = []byte(ReplaceVars(string(r.Text), fill))
 
 	// PH keeps the chosen value per placeholder: what the artifact records as
 	// the vars it was built with.
@@ -34,6 +43,7 @@ func Expand(r *Recipe, vars map[string]string) (*Recipe, error) {
 		out.PH[key] = []string{vars[key]}
 	}
 	out.Axes, out.PHDefault = nil, nil
+	out.VarLines, out.Vars = nil, derived
 
 	out.Deps = make([]string, len(r.Deps))
 	for i, dep := range r.Deps {
@@ -42,8 +52,8 @@ func Expand(r *Recipe, vars map[string]string) (*Recipe, error) {
 
 	out.Env = make([]EnvVar, len(r.Env))
 	for i, env := range r.Env {
-		env.Segments = expandSegments(env.Segments, vars)
-		env.Note = ReplaceVars(env.Note, vars)
+		env.Segments = expandSegments(env.Segments, fill)
+		env.Note = ReplaceVars(env.Note, fill)
 		out.Env[i] = env
 	}
 
@@ -52,13 +62,13 @@ func Expand(r *Recipe, vars map[string]string) (*Recipe, error) {
 	// expansion unchanged.
 	out.Inputs = make([]Input, len(r.Inputs))
 	for i, src := range r.Inputs {
-		src.URL, src.Prompt = ReplaceVars(src.URL, vars), ReplaceVars(src.Prompt, vars)
+		src.URL, src.Prompt = ReplaceVars(src.URL, fill), ReplaceVars(src.Prompt, fill)
 		out.Inputs[i] = src
 	}
 
 	out.Tests = make([]string, len(r.Tests))
 	for i, test := range r.Tests {
-		out.Tests[i] = ReplaceVars(test, vars)
+		out.Tests[i] = ReplaceVars(test, fill)
 	}
 	return &out, nil
 }

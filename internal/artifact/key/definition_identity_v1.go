@@ -14,7 +14,7 @@ import (
 //   - comment-stripped definition digest
 //   - resolved upstream image digest of each stage that has one, in stage order
 //   - every #INPUT: input's name and the digest of the bytes fetched
-//   - every selected placeholder
+//   - every selected placeholder, and every #VAR: value the digest of the recipe still names
 //
 // Definitions cannot have dependencies. The written upstream references already reach the key through the recipe, and From pins the bytes they resolved to. A failed resolution contributes the explicit "unrecorded" marker.
 func deriveDefinitionIdentityV1(a Artifact) (Value, Model, error) {
@@ -32,7 +32,7 @@ func deriveDefinitionIdentityV1(a Artifact) (Value, Model, error) {
 		Recipe:       RecipeDigest(a.Recipe),
 		From:         a.From,
 		Inputs:       inputValues(a.Inputs),
-		Placeholders: Placeholders(a.Placeholders),
+		Placeholders: Placeholders(bodyValues(a)),
 	}
 	derived, err := valueFromModel(DefinitionIdentityV1, model)
 	return derived, model, err

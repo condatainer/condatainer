@@ -218,6 +218,8 @@ type Source struct {
 	// the embedded recipe keeps its {{placeholder}} tokens, so without these
 	// nothing says which variant of a template this is.
 	Placeholders map[string]string `json:"placeholders,omitempty"`
+	// Vars are the values the #VAR: lines gave this variant. The embedded recipe keeps their {{name}} tokens.
+	Vars map[string]string `json:"vars,omitempty"`
 	// TargetTemplate is the #TARGET: the name was rendered from, empty for a
 	// recipe that is not a template.
 	TargetTemplate string `json:"target_template,omitempty"`

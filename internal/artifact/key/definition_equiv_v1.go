@@ -12,7 +12,7 @@ import (
 //   - artifact type
 //   - every #ENV value
 //   - comment-stripped definition digest
-//   - every selected placeholder
+//   - every selected placeholder, and every #VAR: value the digest of the recipe still names
 //
 // Definitions cannot have dependencies. The resolved upstream digest is omitted, so rebuilding the same definition after an upstream update changes identity but keeps equivalence.
 func deriveDefinitionEquivV1(a Artifact) (Value, Model, error) {
@@ -28,7 +28,7 @@ func deriveDefinitionEquivV1(a Artifact) (Value, Model, error) {
 		Type:         a.Type,
 		Env:          Env(a.Env),
 		Recipe:       RecipeDigest(a.Recipe),
-		Placeholders: Placeholders(a.Placeholders),
+		Placeholders: Placeholders(bodyValues(a)),
 	}
 	derived, err := valueFromModel(DefinitionEquivV1, model)
 	return derived, model, err

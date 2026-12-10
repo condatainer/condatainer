@@ -205,3 +205,39 @@ func TestVerifyRejectsOldAndUnknownSchemes(t *testing.T) {
 		t.Error("mismatched known scheme pair was accepted")
 	}
 }
+
+// A #VAR: value enters both keys when the recipe digest still names it. One written only in a header counts through what that header records.
+func TestAVarEntersTheKeysWhereTheBodyReadsIt(t *testing.T) {
+	keys := func(recipe, java string) meta.Keys {
+		t.Helper()
+		m := meta.Manifest{
+			SchemaVersion: meta.SchemaVersion,
+			Name:          "tool/1.0",
+			Type:          artifact.TypeApp,
+			BuildType:     "script",
+			Platform:      meta.NativePlatform(),
+			Source:        meta.Source{Files: []string{meta.RecipeFileName}, Placeholders: map[string]string{"v": "1.0"}},
+		}
+		if java != "" {
+			m.Source.Vars = map[string]string{"java": java}
+		}
+		derived, err := Generate(m, Sources{meta.RecipeFileName: []byte(recipe)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return derived.Keys()
+	}
+
+	body := "#VAR: java value=17\necho {{v}} {{java}}\n"
+	if a, b := keys(body, "17"), keys(body, "21"); a.Identity == b.Identity || a.Equiv == b.Equiv {
+		t.Error("a var the body reads did not move both keys")
+	}
+
+	header := "#INPUT: jdk arch=noarch url=https://example.org/{{java}}\n# {{java}}\necho {{v}}\n"
+	if a, b := keys(header, "17"), keys(header, "21"); a != b {
+		t.Error("a var only a header reads moved a key")
+	}
+	if a, b := keys(header, "17"), keys(header, ""); a != b {
+		t.Error("a var only a header reads changed the keys of a recipe without it")
+	}
+}

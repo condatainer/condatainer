@@ -134,6 +134,28 @@ func TestNewLockedObjectExpandsATemplateWithTheRecordedPlaceholders(t *testing.T
 	}
 }
 
+// A #VAR: line is a header, so an edit to a vendored one is recorded as what the script ran with.
+func TestNewLockedObjectRecordsTheVarsThatFill(t *testing.T) {
+	template := "#PH: version values=1\n#TARGET: tool/{{version}}\n#VAR: java value=21\necho {{java}}\n"
+	spec := lockedSpec(t, template)
+	spec.Manifest = lockedManifest("tool/1")
+	spec.Manifest.Source.Placeholders = map[string]string{"version": "1"}
+	spec.Manifest.Source.Vars = map[string]string{"java": "17"}
+	spec.Manifest.Source.TargetTemplate = "tool/{{version}}"
+
+	object, err := NewLockedObject(context.Background(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runnable, err := os.ReadFile(object.BuildSource())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := object.Spec().Source.Vars["java"]; got != "21" || !strings.Contains(string(runnable), "echo 21") {
+		t.Errorf("recorded java = %q, script %q", got, runnable)
+	}
+}
+
 // Dependencies are mounted at the paths the caller supplies. Nothing is looked
 // up by name, which is what makes the rebuild reproducible.
 func TestNewLockedObjectMountsDependenciesByPath(t *testing.T) {

@@ -26,18 +26,22 @@ func (rec *Recipe) CheckBuildable() error {
 
 // problems reports the rules the recipe breaks across its lines, after every line has read.
 //   - axesRead is false when a #PH: or #TARGET: line did not read, and then nothing is checked against them.
+//   - varsRead is false when a #VAR: line did not read, and then the vars and the tokens are not checked.
 //   - They are checked when the file is read, so a recipe that breaks one is skipped by a directory source and never reaches a build.
-//   - #TARGET: and #PH: agree, and every {{name}} in a header is a #PH: axis. A single-brace {name} is refused.
+//   - #TARGET: and #PH: agree, and every {{name}} in a header is a #PH: axis or a #VAR:. A single-brace {name} is refused.
 //   - A definition declares #INPUT: only with a %post, which is what reads the file.
 //   - A definition declares no #TEST:. Apptainer builds it from its own bootstrap, so nothing would run one.
 //   - #TYPE: agrees with the type, and #REDISTRIBUTE: is yes or no. A typo read as silence would build or publish what the author did not mean.
-func (rec *Recipe) problems(isDef, axesRead bool) []error {
+func (rec *Recipe) problems(isDef, axesRead, varsRead bool) []error {
 	var out []error
 	if axesRead {
 		axes := slices.Collect(maps.Keys(rec.Axes))
 		slices.Sort(axes)
 		out = append(out, placeholderProblems(rec)...)
-		out = append(out, tokenProblems(rec.Text, axes)...)
+		if varsRead {
+			out = append(out, varProblems(rec)...)
+			out = append(out, tokenProblems(rec.Text, axes, rec.varNames())...)
+		}
 	}
 	add := func(key, format string, args ...any) {
 		out = append(out, notation.ErrorAt(key, lineOf(rec.Text, key), format, args...))
@@ -85,10 +89,11 @@ func lineOf(text []byte, key string) int {
 }
 
 // tokenProblems reports a placeholder in a header that is written wrong.
-//   - A {{name}} that no #PH: axis fills would stay in the value as written. #TARGET: and #PH: are checked against each other elsewhere, and a ## comment is not read.
+//   - A {{name}} that no #PH: axis or #VAR: fills would stay in the value as written. #TARGET: and #PH: are checked against each other elsewhere, and a ## comment is not read.
+//   - A #VAR: fills only #INPUT:, #ENV: and #TEST:. The other headers are read without building, from the #PH: values alone.
 //   - A single-brace {name} is not a placeholder, so it would stay as text. ${name} is a shell variable and is left alone.
 //   - {prefix} is filled when the image is loaded, so only an #ENV: value takes it. A build and its tests read $CNT_BUILD_PREFIX.
-func tokenProblems(text []byte, axes []string) []error {
+func tokenProblems(text []byte, axes, vars []string) []error {
 	var out []error
 	for _, a := range notation.Scan(text) {
 		if !slices.Contains(buildKeys(), a.Key) {
@@ -96,8 +101,12 @@ func tokenProblems(text []byte, axes []string) []error {
 		}
 		if a.Key != "#TARGET" && a.Key != "#PH" {
 			for _, m := range placeholderToken.FindAllStringSubmatch(a.Value, -1) {
-				if !slices.Contains(axes, m[1]) {
-					out = append(out, notation.Errorf(a, "uses {{%s}}, which no #PH: declares", m[1]))
+				switch {
+				case slices.Contains(axes, m[1]):
+				case !slices.Contains(vars, m[1]):
+					out = append(out, notation.Errorf(a, "uses {{%s}}, which no #PH: or #VAR: declares", m[1]))
+				case !slices.Contains(varKeys, a.Key):
+					out = append(out, notation.Errorf(a, "uses {{%s}}, a #VAR:, which only #INPUT:, #ENV: and #TEST: take", m[1]))
 				}
 			}
 		}

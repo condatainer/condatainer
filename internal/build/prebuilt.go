@@ -257,6 +257,7 @@ func (b *BuildObject) recipeEquivalence(ctx context.Context) (meta.KeyRef, []met
 		Env:          b.spec.Image.Env,
 		Recipe:       recipe.Data,
 		Placeholders: b.spec.Source.Placeholders,
+		Vars:         b.spec.Source.Vars,
 		Deps:         b.dependencyKeys(ctx),
 		From:         b.spec.Source.UpstreamDigests(),
 	})

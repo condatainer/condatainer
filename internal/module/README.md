@@ -19,6 +19,7 @@ A module name, such as `samtools/1.22` or `grch38/genome/gencode`, and a depende
   - `Dep.Key` leaves it out. It controls how a line resolves and is not part of a pin.
 - `ParseDep` takes the last path component as the version, so a template dependency keeps its token there.
 - `CheckName` holds the character rule. Parts are letters, digits, `.`, `_`, `-` and `+`, each starting with a letter or a digit, and the first with a letter. No part holds `--`, which separates parts in a file name.
+  - No part holds `..`, which separates the ends of a range in a `#VAR:` condition.
   - The first part names a tool, a distribution or a genome. A later part may be a version, such as `2.7.11b` in a data name, so it may start with a digit.
   - `+` is in the set for a semver build part, as in `1.2.3-rc.1+build.5`.
 - The rule is checked where a person writes a name: a header, through `Name` and `Version`, and a declaration or a command-line name, after `=` and `--` are folded.

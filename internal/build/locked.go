@@ -213,6 +213,8 @@ func (b *BuildObject) lockRecipeSource(manifest meta.Manifest, sources map[strin
 	// record rather than re-derive it.
 	source.Placeholders = manifest.Source.Placeholders
 	source.TargetTemplate = manifest.Source.TargetTemplate
+	// The vars are the ones that filled the script, so an edited #VAR: line shows in the keys.
+	source.Vars = runnable.Vars
 	source.RequiresInput = manifest.Source.RequiresInput
 	source.Collection = manifest.Build.Source
 	b.spec.Source = source

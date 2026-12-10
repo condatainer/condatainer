@@ -58,6 +58,8 @@ type SourceSpec struct {
 	// {{placeholder}} tokens, so this is the only record of which variant of a
 	// template was built.
 	Placeholders map[string]string
+	// Vars are the values the #VAR: lines gave that variant.
+	Vars map[string]string
 	// TargetTemplate is the #TARGET: the name was rendered from; empty when the
 	// recipe is not a template.
 	TargetTemplate string
@@ -287,6 +289,7 @@ func (s Spec) platform() meta.Platform {
 func (s Spec) sourceBlock() meta.Source {
 	return meta.Source{
 		Placeholders:   s.Source.Placeholders,
+		Vars:           s.Source.Vars,
 		TargetTemplate: s.Source.TargetTemplate,
 		Env:            s.Image.Env,
 		RequiresInput:  s.Source.RequiresInput,

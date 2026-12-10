@@ -73,7 +73,7 @@ type group struct {
 var buildGroups = []group{
 	{keys: []string{"#MIN_VERSION", "#DESC", "#URL", "#TYPE", "#TARGET"}},
 	{keys: []string{"#LICENSE", "#REDISTRIBUTE"}},
-	{keys: []string{"#PH"}},
+	{keys: []string{"#PH", "#VAR"}},
 	{keys: []string{"#DEP", "#INPUT"}},
 	{keys: []string{"#ENV"}},
 	{keys: []string{"#NCPU", "#MEM", "#TIME", "#GPU"}},
@@ -110,6 +110,7 @@ var buildOptions = options{
 	"#ENV":        {"value", "desc"},
 	"#INPUT":      {"arch", "url", "prompt"},
 	"#PH":         {"arch", "default", "sort", "values"},
+	"#VAR":        {"value"},
 }
 
 var helperOptions = options{

@@ -199,6 +199,7 @@ condatainer helper stop                # Interactively stop a running helper
 **Choosing Overlays and Options:**
 - `-h` after the helper name lists the run flags, then the helper's own slots and parameters.
 - A **slot** is a choice of overlay, such as the R version. `--slot r=r/4.4` binds the slot `r`. A value that is not one of the slot's choices takes the newest choice that fits, so `--slot r=r/4` picks the newest 4.x.
+- The versions a slot offers can differ by **distro**, the Linux release the helper runs on, such as `ubuntu24`. `-h` shows the list for yours.
 - A **parameter** is a setting the helper takes, such as a password. `--param name=value` sets it, once for each parameter.
 - `-e` names the writable environment overlay, or `-e -` for none. `-o` adds a read-only overlay and can be repeated.
 - `-w` sets the working directory. A project there is used: see [Helpers in a Project](#helpers-in-a-project).

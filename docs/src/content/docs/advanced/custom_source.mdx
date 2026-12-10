@@ -169,7 +169,9 @@ A leading `v` is dropped, so `v4.5.1` is listed as `4.5.1`. Give a `regex=` with
 
 ### Follow Other Recipes
 
-`source=dep` fills a placeholder with the versions that the source's own recipes provide:
+`source=dep` fills a list with the versions that the source's own recipes build. Run the command in the source's root folder, so it can find those recipes.
+
+It fills the `values=` of a placeholder from the `#DEP:` lines that use it:
 
 ```bash
 #PH: gencode_version sort=down values=47,46
@@ -179,7 +181,29 @@ A leading `v` is dropped, so `v4.5.1` is listed as `4.5.1`. Give a `regex=` with
 
 - With several `#DEP:` lines that use the placeholder, a version is listed when all of them offer it.
 - Write the name on the `#DEP:` line in full, such as `ubuntu24/r` for a recipe in `recipes/ubuntu24/`.
-- Run the command in the source's root folder, so it can find the other recipes.
+
+It also fills the `choices=` of a helper's slot with the versions of the tool listed there:
+
+```bash title="In a helper"
+#SLOT: cytoscape sort=down choices=cytoscape/3.10.4 default=cytoscape/3.10.4
+#AUTOUPDATE: slot.cytoscape source=dep update_default=true
+```
+
+- Start `choices=` with at least one version that a recipe builds.
+- Write the name in full here too.
+
+A slot with [a line for each distro](custom_helper.mdx#a-list-for-each-distro) needs one `#AUTOUPDATE:` line for all of them:
+
+```bash title="In a helper"
+#SLOT: r distro=ubuntu22 sort=down default=r/4.5.3 choices=r/4.5.3
+#SLOT: r distro=ubuntu24 sort=down default=r/4.6.1 choices=r/4.6.1
+#AUTOUPDATE: slot.r source=dep update_default=true
+```
+
+- The `ubuntu22` line is filled from the recipes in `recipes/ubuntu22/`, and each other line from its own distro.
+- Such a slot is updated with `source=dep` only.
+- Add the line for a new distro by hand.
+- A distro line that cannot be updated is reported, and the others are updated. With `--strict`, the command also exits with status 1.
 
 ### What Changes in a List
 

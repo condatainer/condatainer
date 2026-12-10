@@ -27,6 +27,9 @@ type Recipe struct {
 	Env    []EnvVar
 	Inputs []Input  // #INPUT: declarations, in order
 	Tests  []string // #TEST: commands, in order, with their shell quoting as written
+	// VarLines are the #VAR: lines of a template, and Vars the value each name has in an expanded variant.
+	VarLines []VarLine
+	Vars     map[string]string
 	// Resources are #NCPU:, #MEM:, #TIME: and #GPU:, which the scheduler compares with the native directives.
 	Resources jobrequest.Resources
 	// License is #LICENSE: as written — an SPDX expression, kept verbatim and
@@ -142,11 +145,13 @@ func Check(path string, text []byte) (*Recipe, notation.Notes, error) {
 	if rec.Type != DeriveType(rec.Name, rec.TargetTemplate, isDef, "") {
 		rec.TypeOverride = rec.Type
 	}
-	problems = append(problems, rec.problems(isDef, !failed["#PH"] && !failed["#TARGET"])...)
+	axesRead := !failed["#PH"] && !failed["#TARGET"]
+	problems = append(problems, rec.problems(isDef, axesRead, !failed["#VAR"])...)
 	if bad, ok := notation.InFile(path, problems...).(*notation.FileError); ok {
 		bad.Kind = ErrInvalid
 		return nil, notes, bad
 	}
+	notes.Warnings = append(notes.Warnings, rec.unusedVars()...)
 	return rec, notes, nil
 }
 
@@ -174,6 +179,7 @@ type buildHeader struct {
 	Env          []envLine   `key:"#ENV" doc:"An environment variable the overlay sets when it is mounted."`
 	Inputs       []inputLine `key:"#INPUT" doc:"A file fetched before the build, which the script, or the '%post' of a '.def' recipe, reads at '$CNT_BUILD_INPUT_<name>'."`
 	PH           []phAxis    `key:"#PH" doc:"A placeholder of a template and the values it takes. Each '{{name}}' in the file is replaced by the chosen value."`
+	Vars         []varLine   `key:"#VAR" doc:"A value that follows a '#PH:' value. '{{name}}' is replaced by it in the script, '#INPUT:', '#ENV:' and '#TEST:'."`
 	Tests        []testLine  `key:"#TEST" doc:"A shell command that checks the finished build. A command that fails stops the build. A '.def' recipe does not take it."`
 	jobrequest.Resources
 	autoupdate.UpdateHeader `notation:"ignore"`
@@ -227,6 +233,9 @@ func (rec *Recipe) readHeader(h buildHeader) error {
 	}
 	for _, axis := range h.PH {
 		errs = append(errs, rec.readPH(axis))
+	}
+	for _, line := range h.Vars {
+		errs = append(errs, rec.readVar(line))
 	}
 	for _, test := range h.Tests {
 		if cmd := strings.TrimSpace(test.Cmd); cmd != "" {

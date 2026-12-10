@@ -31,6 +31,7 @@ func TestCheckNameRefuses(t *testing.T) {
 		"tool/.hidden":          "letter or a digit",
 		"tool/-1":               "letter or a digit",
 		"tool--1.0":             "--",
+		"tool/3.10..3.11":       "..",
 		"samtools/1.22>=1.10":   `'>'`,
 		"samtools=1.22":         `'='`,
 		"star 2.7":              `' '`,

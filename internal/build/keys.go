@@ -67,6 +67,7 @@ func (b *BuildObject) recipeKeyArtifact(ctx context.Context) (key.Artifact, bool
 		Env:          b.spec.Image.Env,
 		Recipe:       recipe.Data,
 		Placeholders: b.spec.Source.Placeholders,
+		Vars:         b.spec.Source.Vars,
 		Deps:         b.dependencyKeys(ctx),
 		From:         b.spec.Source.UpstreamDigests(),
 		Inputs:       b.spec.Source.Inputs,

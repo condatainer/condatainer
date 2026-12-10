@@ -16,7 +16,9 @@ type Artifact struct {
 	Env          []meta.EnvVar
 	Recipe       []byte
 	Placeholders map[string]string
-	Deps         []Dep
+	// Vars are the #VAR: values of a template's variant.
+	Vars map[string]string
+	Deps []Dep
 	// From holds the resolved upstream digest of each definition stage that has
 	// an upstream, in stage order, or meta.Unrecorded when resolution failed.
 	From []string

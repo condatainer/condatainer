@@ -19,7 +19,7 @@ Reads one build recipe file: its headers, the checks across them, its `#TARGET:`
 - The `#DEP:` type rules are the exception, and live in the build. A recipe's type comes from its module name and file format, which a source's layout puts in the recipe's path, and a recipe embedded in an artifact is read without its path.
 - A script that never reads `$CNT_BUILD_PREFIX` would build no files. `CheckBuildable` refuses it, and `Parse` does not: a recipe embedded in a built artifact is read for its identity, and that build wrote its files, perhaps through a script it calls.
   - A directory source and the build call it, so a bad recipe is skipped and a build never meets one.
-- A placeholder is written `{{name}}`, filled from `#PH:`, and one with no axis is refused. Two braces keep it apart from a shell `${name}`, a single brace and `{prefix}`, which the fill never touches.
+- A placeholder is written `{{name}}`, filled from `#PH:` or `#VAR:`, and one that neither declares is refused. Two braces keep it apart from a shell `${name}`, a single brace and `{prefix}`, which the fill never touches.
 - A single-brace `{name}` in a header is refused, so a placeholder written with one brace is not left as text.
 - `{prefix}` keeps one brace. It is filled only when an image is loaded, so only an `#ENV:` line takes it.
 - The fill is text, in the headers and the script alike.
@@ -40,6 +40,16 @@ Reads one build recipe file: its headers, the checks across them, its `#TARGET:`
 - `arch=` on `#PH:` says which machines can build a version, not what the content is. A `noarch` recipe builds on every machine, so its `#PH:` lines may differ per machine and the result stays `noarch`.
 - An axis written with `arch=` has a line for every machine the recipe builds for. One whose lines disagree with another's is refused, not narrowed, so a forgotten line is not a machine silently dropped.
 - One file holds every architecture, so every variant keeps one recipe digest.
+
+## `#VAR:`
+
+- A var says how a version is built, and `#PH:` alone says what is seen. It is not part of a name.
+- It fills only `#INPUT:`, `#ENV:`, `#TEST:` and the script. The index carries the other headers, and planning fills them from the `#PH:` choices alone.
+- Every listed value has exactly one line for each var, with no fallback line. A new version gets a value only from a range that reaches it.
+  - So `source update` does not write a version that no line covers.
+- A range is `low..high` with both ends included, as `min=` and `max=`. A version holds `-`, so a name's part never holds `..`.
+- Only the axes a var's lines name are combined. A value that a list ending in `*` accepts is checked at expansion.
+- A var nothing reads is a warning, since a misspelled `{{name}}` in the script is not refused.
 
 ## `#INPUT:`
 

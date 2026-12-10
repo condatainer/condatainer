@@ -313,6 +313,7 @@ func recipeArtifact(m meta.Manifest, sources Sources) (Artifact, error) {
 		Recipe:       recipeData,
 		Env:          m.Source.Env,
 		Placeholders: m.Source.Placeholders,
+		Vars:         m.Source.Vars,
 		From:         upstreamDigests(m),
 		Inputs:       m.Source.Inputs,
 	}

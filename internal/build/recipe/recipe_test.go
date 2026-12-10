@@ -294,7 +294,7 @@ func TestParseReadsTests(t *testing.T) {
 func TestParseChecksTokens(t *testing.T) {
 	template := "#!/bin/bash\n#TARGET: tool/{{v}}\n#PH: v values=1.0\n"
 	for text, want := range map[string]string{
-		"#TEST: tool --version | grep -q {{release}}\n":    "4: #TEST: uses {{release}}, which no #PH: declares",
+		"#TEST: tool --version | grep -q {{release}}\n":    "4: #TEST: uses {{release}}, which no #PH: or #VAR: declares",
 		"#DEP: other/{{release}}\n":                        "4: #DEP: uses {{release}}",
 		"#DESC: tool {{release}}\n":                        "4: #DESC: uses {{release}}",
 		"#TEST: test -d {prefix}/bin\n":                    "read $CNT_BUILD_PREFIX",

@@ -13,7 +13,7 @@ import (
 //   - artifact type
 //   - every #ENV value
 //   - comment-stripped recipe digest
-//   - every selected placeholder
+//   - every selected placeholder, and every #VAR: value the digest of the recipe still names
 //   - named app/OS dependencies as name/version only
 //   - data dependencies by equivalence key only
 //
@@ -31,7 +31,7 @@ func deriveScriptEquivV1(a Artifact) (Value, Model, error) {
 		Type:         a.Type,
 		Env:          Env(a.Env),
 		Recipe:       RecipeDigest(a.Recipe),
-		Placeholders: Placeholders(a.Placeholders),
+		Placeholders: Placeholders(bodyValues(a)),
 		Deps:         scriptEquivDependenciesV1(a.Name, a.Deps),
 	}
 	derived, err := valueFromModel(ScriptEquivV1, model)

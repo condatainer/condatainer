@@ -498,6 +498,37 @@ func TestResolvedTemplateEmbedsTheTemplate(t *testing.T) {
 	}
 }
 
+// A #VAR: fills the script that runs, and is recorded beside the choices. A locked rebuild takes it from the record.
+func TestResolvedTemplateRecordsItsVars(t *testing.T) {
+	setTestSource(t, writeRecipe(t, "tool-template", strings.Join([]string{
+		"#TARGET:tool/{{version}}",
+		"#PH: version values=3.10,3.11",
+		"#VAR: java value=17 ph.version=..3.10",
+		"#VAR: java value=21 ph.version=3.11..",
+		"echo java {{java}} into $CNT_BUILD_PREFIX",
+		"",
+	}, "\n")))
+
+	obj, err := NewBuildObject(context.Background(), "tool/3.11", false, t.TempDir(), false)
+	if err != nil {
+		t.Fatalf("NewBuildObject: %v", err)
+	}
+	if err := obj.writeSource(); err != nil {
+		t.Fatalf("writeSource: %v", err)
+	}
+	ran, err := os.ReadFile(obj.BuildSource())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(ran), "echo java 21 into") {
+		t.Errorf("the recipe that runs was not filled:\n%s", ran)
+	}
+	m := obj.Manifest()
+	if m.Source.Vars["java"] != "21" || len(m.Source.Placeholders) != 1 {
+		t.Errorf("vars = %v, placeholders = %v", m.Source.Vars, m.Source.Placeholders)
+	}
+}
+
 // A plain recipe has no placeholders and no target, so the source block says
 // only what was embedded.
 func TestResolvedNonTemplateSourceBlock(t *testing.T) {

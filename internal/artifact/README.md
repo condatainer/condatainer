@@ -75,6 +75,9 @@ What CondaTainer embeds in an image: what it says it is, what loading it does to
 - Every key input is in the manifest or a stored source. Verification hashes the recipe and never reads its headers.
   - So a client older than a recipe's notation still verifies what was built from it.
   - `source.env` records the `#ENV:` values for that.
+- A `#VAR:` value enters both recipe keys, beside the `#PH:` choices, when the recipe without its comment lines still holds `{{name}}`.
+  - Without it, two values would share the recipe digest and both keys.
+  - A var only a header holds counts through what that header records: an `#ENV:` value, or the digest of an `#INPUT:` file.
 - A new key input needs a new scheme. An older client would ignore a manifest field it does not know and derive another key.
 
 ### Script schemes

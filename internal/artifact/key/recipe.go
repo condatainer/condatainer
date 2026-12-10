@@ -3,6 +3,8 @@
 package key
 
 import (
+	"bytes"
+	"maps"
 	"sort"
 
 	"github.com/condatainer/condatainer/internal/artifact/meta"
@@ -18,7 +20,26 @@ func RecipeDigest(recipe []byte) string {
 	return Digest(utils.StripComments(recipe))
 }
 
-// Placeholders converts selected #PH: values into canonical model fields sorted
+// bodyValues is what the {{name}} tokens of the hashed recipe stand for: the #PH: choices, and each #VAR: value the recipe digest still shows.
+//   - A var written only in a header counts where that header does: an #ENV: value as itself, an #INPUT: URL through the file's digest.
+func bodyValues(a Artifact) map[string]string {
+	if len(a.Vars) == 0 {
+		return a.Placeholders
+	}
+	out := maps.Clone(a.Placeholders)
+	if out == nil {
+		out = map[string]string{}
+	}
+	body := utils.StripComments(a.Recipe)
+	for name, value := range a.Vars {
+		if bytes.Contains(body, []byte("{{"+name+"}}")) {
+			out[name] = value
+		}
+	}
+	return out
+}
+
+// Placeholders converts selected #PH: values, and the #VAR: values the body reads, into canonical model fields sorted
 // by name. All recipe-backed V1 schemes include them because they select the
 // concrete variant built from a template.
 func Placeholders(selected map[string]string) []PlaceholderValue {

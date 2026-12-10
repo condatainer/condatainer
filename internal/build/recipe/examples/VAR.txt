@@ -1,0 +1,9 @@
+#PH: version values=3.13.0,3.12.1,3.11.0,3.10.5,3.9.2
+#VAR: java value=11 ph.version=..3.9          ## 3.9.x and older
+#VAR: java value=17 ph.version=3.10           ## 3.10 and 3.10.x
+#VAR: java value=21 ph.version=3.11..3.12     ## 3.11 to 3.12.x
+#VAR: java value=25 ph.version=3.13..         ## 3.13 and newer
+---
+#PH: variant values=full,slim,minimal
+#VAR: flavor value=std ph.variant=full,slim
+#VAR: flavor value=mini ph.variant=minimal

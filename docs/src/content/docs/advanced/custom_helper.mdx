@@ -132,6 +132,7 @@ The word after `#SLOT:` is the slot name. `--slot NAME=OVERLAY` fills it, once f
 | `desc=` | A description that the form and `helper run -h` show beside the slot name. |
 | `choices=` | The overlays offered as the menu, each written in full, such as `r/4.6.1`. |
 | `default=` | The overlay used when the user fills nothing. |
+| `distro=` | The line is for one distro. See [A List for Each Distro](#a-list-for-each-distro). |
 | `optional=true` | The slot may stay empty, and then nothing is mounted. A slot cannot have both this and `default=`. |
 | `min=`, `max=`, `type=` | Limit the release and the kind of overlay a slot takes, as on a `#DEP:`. Every choice must be in range. |
 | `env=` | The variables the overlay must export. |
@@ -153,6 +154,22 @@ igv ${GENOME_FASTA:+-g "$GENOME_FASTA"} &
 ```bash
 condatainer helper run igv --slot genome=grch38/genome/gencode
 ```
+
+##### A List for Each Distro
+
+A distro is the Linux release of the OS overlay that the helper runs on, such as `ubuntu22` or `ubuntu24`. When the versions of a tool differ between distros, write one `#SLOT:` line for each distro:
+
+```bash
+#SLOT: r distro=ubuntu22 desc='R version' sort=down default=r/4.5.3 choices=r/4.5.3,r/4.4.3
+#SLOT: r distro=ubuntu24 desc='R version' sort=down default=r/4.6.1 choices=r/4.6.1,r/4.5.3
+```
+
+- The helper reads the line of the project's distro, or of `default_distro` from [config](../guides/config.md) outside a project.
+- Every line of the slot must have `distro=` and `choices=`.
+- Write each version without the distro. The user types it without the distro too, such as `--slot r=r/4.5.3`.
+- On a list that ends in `*`, a version that is not listed, such as `r/4.2.0`, also means the one of that distro. A name of another tool is taken as written.
+- On a distro with no line, the helper does not start. When every line of the slot has `optional=true`, the slot stays empty instead.
+- `source update` can fill each line from the recipes of its distro: see [Follow Other Recipes](custom_source.mdx#follow-other-recipes).
 
 #### Naming Module Overlays
 

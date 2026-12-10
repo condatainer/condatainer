@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -293,9 +294,17 @@ type slotValue struct {
 	Env         []string `json:"env,omitempty"`
 	Bin         []string `json:"bin,omitempty"`
 	Options     []string `json:"options"`
+	// NoLine is the distro, for a slot with a line per distro and none for it.
+	NoLine string `json:"no_line,omitempty"`
 }
 
-// handleHelperSlots serves GET /api/helpers/{name}/slots: each slot of the helper with the overlays that can fill it.
+// queryDistro is the distro the page names for its folder with distro=, else the configured one.
+func queryDistro(r *http.Request) string {
+	return cmp.Or(r.URL.Query().Get("distro"), config.ResolvedDefaultDistro())
+}
+
+// handleHelperSlots serves GET /api/helpers/{name}/slots?distro=: each slot of the helper with the overlays that can fill it.
+//   - Of a slot with a line per distro, the line of distro= is listed.
 //   - The options come from the installed overlays that have the variables and commands the slot needs, so a page can offer only what would launch.
 func (s *srv) handleHelperSlots(w http.ResponseWriter, r *http.Request, name string) {
 	scriptPath, err := config.FindHelperScript(name)
@@ -307,11 +316,15 @@ func (s *srv) handleHelperSlots(w http.ResponseWriter, r *http.Request, name str
 	out := []slotValue{}
 	if len(h.Slots) > 0 {
 		installed, _ := image.ScanOverlays(image.ScanOptions{})
-		for _, d := range h.Slots {
-			out = append(out, slotValue{
-				Name: d.Name, Description: d.Desc, Default: d.Default, Optional: d.Optional, Strict: !d.Open,
+		for _, d := range mount.ForDistro(h.Slots, queryDistro(r)) {
+			value := slotValue{
+				Name: d.Name, Description: d.Desc, Default: d.Short(d.Default), Optional: d.Optional, Strict: !d.Open,
 				Env: d.Env, Bin: d.Bin, Options: mount.Options(d, installed),
-			})
+			}
+			if d.Missing {
+				value.NoLine = d.Distro
+			}
+			out = append(out, value)
 		}
 	}
 	writeJSON(w, out)
@@ -457,10 +470,15 @@ func (s *srv) handleHelperConfig(w http.ResponseWriter, r *http.Request, name st
 		var h helperscript.Header
 		if scriptPath, err := config.FindHelperScript(name); err == nil {
 			h, _ = helperscript.Read(scriptPath)
+			h.Slots = mount.ForDistro(h.Slots, queryDistro(r))
 		}
 		for lk, v := range updates {
 			if v == "" {
 				delete(cfg, lk)
+				continue
+			}
+			// A value saved before is kept unchecked, so one for another distro does not stop the other settings being saved.
+			if cfg[lk] == v {
 				continue
 			}
 			if err := helper.CheckConfigKey(h, lk, v); err != nil {
@@ -510,7 +528,7 @@ func (s *srv) handleHelperReuse(w http.ResponseWriter, r *http.Request, name str
 		return
 	}
 	h, _ := helperscript.Read(scriptPath)
-	used, err := helper.ListReusable(standing.Root, name, filepath.ToSlash(location), h.Slots)
+	used, err := helper.ListReusable(standing.Root, name, filepath.ToSlash(location), h.Slots, standing.DefaultDistro())
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

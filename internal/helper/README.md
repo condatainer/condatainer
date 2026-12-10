@@ -34,6 +34,8 @@ Runs the lifecycle of a helper service job: resolve params, check overlays, subm
 - When it is saved, a closed `choices=` takes a choice as written, by its full or short name.
   - A partial name is refused there: what it resolves to depends on what is installed when the helper runs.
 - When the helper runs, it is checked as a `--slot` value is. One the slot no longer takes is refused, not dropped, since the user saved it on purpose.
+- A saved slot is checked against the line of the current distro.
+  - The dashboard saves every field at once, so it does not check a value that has not changed. A value for another distro does not stop the other settings being saved.
 - A helper job saves a default with `condatainer _helper config-set`, since the public `helper` commands refuse to run inside a job. A value saved on a first run, such as a computed tunnel name, is passed in on the next.
 
 ## Source index

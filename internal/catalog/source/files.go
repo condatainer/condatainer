@@ -17,7 +17,8 @@ type file struct {
 	display string // as a finding names it
 	name    string // the path a recipe's name comes from, under recipes/ when the file is
 	kind    Kind
-	counted bool // name is counted from a folder, not only the file's own base name
+	counted bool   // name is counted from a folder, not only the file's own base name
+	source  string // the folder holding the recipes/ or helpers/ that the typed path names, "" when it names none
 }
 
 // collect lists the files the paths name, once each, in path order. allowed are the kinds the caller takes, for the refusal that names them.
@@ -82,15 +83,24 @@ func collectDir(typed, dir string, kind Kind, allowed []Kind) ([]file, error) {
 		out = append(out, more...)
 	}
 	if root {
-		return out, nil
+		return inSource(out, dir), nil
 	}
 	if base, k, ok := within(typed, dir, false); ok {
-		return walk(dir, base, k, k == KindBuild)
+		out, err := walk(dir, base, k, k == KindBuild)
+		return inSource(out, filepath.Dir(base)), err
 	}
 	if kind == "" {
 		return nil, fmt.Errorf("%w: %s holds no %s/ or %s/; name a source root or a path in one, or give --kind %s", ErrNoSource, display(dir), catalog.RecipesDir, catalog.HelpersDir, kindNames(allowed))
 	}
 	return walk(dir, dir, kind, true)
+}
+
+// inSource records source as the source folder of each of files.
+func inSource(files []file, source string) []file {
+	for i := range files {
+		files[i].source = source
+	}
+	return files
 }
 
 // within reports the kind of what a typed path names, and the folder a recipe's name is counted from, from the folders the path itself has.
@@ -154,8 +164,11 @@ func walk(dir, base string, kind Kind, recursive bool) ([]file, error) {
 // fileKind gives a file named on its own the kind its typed path says, or kind when the path says none.
 func fileKind(typed, abs string, kind Kind, allowed []Kind) (file, error) {
 	f := file{path: abs, display: display(abs), name: filepath.Base(abs), kind: kind}
+	base, k, ok := within(typed, abs, true)
+	if ok {
+		f.source = filepath.Dir(base)
+	}
 	if kind == "" {
-		base, k, ok := within(typed, abs, true)
 		if !ok {
 			return file{}, fmt.Errorf("%w: the path %s has no %s/ or %s/ in it; give --kind %s", ErrNeedsKind, typed, catalog.RecipesDir, catalog.HelpersDir, kindNames(allowed))
 		}

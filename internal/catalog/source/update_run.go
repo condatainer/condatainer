@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -13,6 +15,7 @@ import (
 	"github.com/condatainer/condatainer/internal/catalog/source/autoupdate"
 	"github.com/condatainer/condatainer/internal/catalog/source/upstream"
 	"github.com/condatainer/condatainer/internal/notation"
+	"github.com/condatainer/condatainer/internal/runtime/mount"
 )
 
 // Upstream is what Update asks for versions and downloads.
@@ -36,6 +39,7 @@ type running struct {
 	updateLine
 	edits, warnings []Finding
 	failure         string
+	partial         bool // failure is of a part of the line, and the rest was done
 	lost            int
 }
 
@@ -118,6 +122,9 @@ func Update(ctx context.Context, paths []string, kind Kind, opts UpdateOptions, 
 			res.Lost += l.lost
 			if l.failure != "" {
 				res.Failed++
+				if l.partial {
+					res.Partial++
+				}
 				all = append(all, s.finding(l, SeverityError, l.failure))
 			}
 		}
@@ -158,10 +165,10 @@ func (u *updater) run(ctx context.Context, s *updating, l *running) bool {
 		}
 	}
 	if err != nil {
-		l.failure = err.Error()
+		l.failure, l.partial = err.Error(), false
 		return false
 	}
-	l.failure = ""
+	l.failure, l.partial = strings.Join(out.failed, "; "), len(out.failed) > 0
 	for _, w := range out.warnings {
 		if f := s.finding(l, SeverityWarning, w); !slices.Contains(l.warnings, f) {
 			l.warnings = append(l.warnings, f)
@@ -181,21 +188,96 @@ type outcome struct {
 	text           []byte
 	said, warnings []string
 	lost           int
+	failed         []string // the parts of the line that could not be done, beside the ones that were
 }
 
 func (u *updater) apply(ctx context.Context, s *updating, l *running) (outcome, error) {
-	var out outcome
 	doc, err := declaredIn(s.file, s.text)
+	if err != nil {
+		return outcome{}, err
+	}
+	switch {
+	case l.target.kind == "dep":
+		return u.applyDep(ctx, s, l)
+	case l.target.kind == "slot" && perDistro(doc, l.target.name):
+		return u.applyPerDistro(ctx, s, l, doc)
+	}
+	return u.applyList(ctx, s, l, s.text, doc, "")
+}
+
+func (u *updater) applyDep(ctx context.Context, s *updating, l *running) (outcome, error) {
+	var out outcome
+	given, err := u.up.Versions(ctx, l.Update)
+	if err != nil {
+		return out, err
+	}
+	offered := slices.DeleteFunc(slices.Clone(given.Values), func(v string) bool { return given.Withdrawn[v] })
+	change, wrote, err := depRewrite(s.text, l.target, offered, l.Min, l.Max)
+	if err != nil || change == nil {
+		return out, err
+	}
+	out.said = []string{"now " + wrote}
+	out.text, err = notation.Apply(s.text, []notation.Rewrite{*change})
+	return out, err
+}
+
+// applyPerDistro updates the line of each distro, filled from that distro's recipes. A line that cannot be filled does not stop the others.
+func (u *updater) applyPerDistro(ctx context.Context, s *updating, l *running, doc declared) (outcome, error) {
+	var out outcome
+	lines := slotLines(doc, l.target.name)
+	// A source that cannot be read fails the line once, not once for each distro.
+	if _, err := sourceModules(s.file, u.held()); err != nil {
+		return out, err
+	}
+	text := s.text
+	for _, line := range lines {
+		one := doc
+		one.slots = []mount.Decl{line}
+		got, err := u.applyList(ctx, s, l, text, one, line.Distro)
+		prefix := "distro=" + line.Distro + ": "
+		if err != nil {
+			out.failed = append(out.failed, prefix+err.Error())
+			continue
+		}
+		for _, w := range got.warnings {
+			out.warnings = append(out.warnings, prefix+w)
+		}
+		if got.text == nil {
+			continue
+		}
+		text, out.text = got.text, got.text
+		out.lost += got.lost
+		out.said = append(out.said, prefix+strings.Join(got.said, ", "))
+	}
+	if len(out.failed) == len(lines) {
+		return out, errors.New(strings.Join(out.failed, "; "))
+	}
+	return out, nil
+}
+
+// held is the text of each file as the run has it, which stands for the one on disk.
+func (u *updater) held() map[string][]byte {
+	held := map[string][]byte{}
+	for _, f := range u.files {
+		held[f.path] = f.text
+	}
+	return held
+}
+
+// applyList updates the list of l's target in text, which declares doc. distro is that of a distro= slot line, else "".
+func (u *updater) applyList(ctx context.Context, s *updating, l *running, text []byte, doc declared, distro string) (outcome, error) {
+	var out outcome
+	current, err := readList(text, l.target, doc)
 	if err != nil {
 		return out, err
 	}
 	var given upstream.Versions
 	if l.Source == "dep" {
-		held := map[string][]byte{}
-		for _, other := range u.files {
-			held[other.path] = other.text
+		if l.target.kind == "slot" {
+			given.Values, err = releases(s.file, path.Join(distro, current.module), u.held())
+		} else {
+			given.Values, err = providers(s.file, l.target.name, doc, u.held())
 		}
-		given.Values, err = providers(s.file, l.target.name, doc, held)
 	} else {
 		given, err = u.up.Versions(ctx, l.Update)
 	}
@@ -203,21 +285,6 @@ func (u *updater) apply(ctx context.Context, s *updating, l *running) (outcome, 
 		return out, err
 	}
 
-	if l.target.kind == "dep" {
-		offered := slices.DeleteFunc(slices.Clone(given.Values), func(v string) bool { return given.Withdrawn[v] })
-		change, wrote, err := depRewrite(s.text, l.target, offered, l.Min, l.Max)
-		if err != nil || change == nil {
-			return out, err
-		}
-		out.said = []string{"now " + wrote}
-		out.text, err = notation.Apply(s.text, []notation.Rewrite{*change})
-		return out, err
-	}
-
-	current, err := readList(s.text, l.target, doc)
-	if err != nil {
-		return out, err
-	}
 	rule := listRule{min: l.Min, max: l.Max, latest: l.Mode == "latest", ownSource: l.Source == "dep", rangeSafe: l.target.kind == "slot"}
 	// A named regex= passes only versions, and source=dep reads the source's own recipes, so many at once are releases.
 	if !rule.ownSource && !autoupdate.Named(l.Regex) {
@@ -231,7 +298,7 @@ func (u *updater) apply(ctx context.Context, s *updating, l *running) (outcome, 
 	var added []string
 	for _, v := range change.fresh {
 		if l.target.kind == "ph" {
-			if why := u.download(ctx, s.text, l.target.name, v); why != "" {
+			if why := u.download(ctx, text, l.target.name, v); why != "" {
 				out.warnings = append(out.warnings, v+" is not added: "+why)
 				continue
 			}
@@ -262,7 +329,7 @@ func (u *updater) apply(ctx context.Context, s *updating, l *running) (outcome, 
 		rewrites = append(rewrites, notation.Rewrite{Line: current.line, Option: "default", Value: written, Before: "sort"})
 		out.said = append(out.said, "default "+written)
 	}
-	out.text, err = notation.Apply(s.text, rewrites)
+	out.text, err = notation.Apply(text, rewrites)
 	return out, err
 }
 

@@ -137,12 +137,13 @@ func OfferProjectReuse(ctx context.Context, name string, opts *helper.RunOptions
 		return nil
 	}
 	h, _ := helperscript.Read(opts.ScriptPath)
-	used, err := helper.ListReusable(standing.Root, name, filepath.ToSlash(location), h.Slots)
+	distro := standing.DefaultDistro()
+	used, err := helper.ListReusable(standing.Root, name, filepath.ToSlash(location), h.Slots, distro)
 	if err != nil || len(used) == 0 {
 		return nil
 	}
 	newest := used[0]
-	parts := append(helper.RestoreSlots(h.Slots, newest.Slots), newest.Overlays...)
+	parts := append(helper.RestoreSlots(h.Slots, newest.Slots, distro), newest.Overlays...)
 	fmt.Printf("A previous %s run in this project used: %s\n", name, strings.Join(parts, ", "))
 	fmt.Print("[?] Reuse it? [Y/n]: ")
 	line, err := utils.ReadLineContext(ctx)
@@ -151,7 +152,7 @@ func OfferProjectReuse(ctx context.Context, name string, opts *helper.RunOptions
 	}
 	if line == "" || strings.ToLower(strings.TrimSpace(line)) == "y" {
 		opts.Overlays = append([]string(nil), newest.Overlays...)
-		opts.Slots = helper.RestoreSlots(h.Slots, newest.Slots)
+		opts.Slots = helper.RestoreSlots(h.Slots, newest.Slots, distro)
 	}
 	return nil
 }
@@ -201,7 +202,9 @@ func ApplyHistoryRun(opts *helper.RunOptions, r *helper.HelperRun) {
 	}
 	h, _ := helperscript.Read(opts.ScriptPath)
 	if len(r.Slots) > 0 {
-		opts.Slots = helper.RestoreSlots(h.Slots, r.Slots)
+		// A project that cannot be read is reported by the launch.
+		distro, _ := helper.SlotDistro(opts.CWD, opts.NoProject)
+		opts.Slots = helper.RestoreSlots(h.Slots, r.Slots, distro)
 	}
 	// A recorded parameter the helper no longer declares, or a value no longer in its values=, is dropped, so the parameter takes its default.
 	opts.Params = map[string]string{}

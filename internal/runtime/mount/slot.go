@@ -44,6 +44,10 @@ type Decl struct {
 	Optional bool
 	// Desc is desc=, what the slot is for.
 	Desc string
+	// Distro is distro=, the distro the line is for, and Default, Choices and Aliases then name that distro's overlays. Empty on a line for every distro.
+	Distro string
+	// Missing is set by ForDistro on a slot with no line for Distro.
+	Missing bool
 	// Sort is sort=, the order choices= keeps, which lint checks.
 	Sort notation.Sort
 	// Line is the 1-based line of the header.
@@ -94,6 +98,7 @@ type RunLine struct {
 // HelperLine is a helper's #SLOT: line. It takes optional= where a run slot takes group=.
 type HelperLine struct {
 	Name     string         `part:",value" doc:"the slot name: letters, digits and underscores, starting with a letter"`
+	Distro   string         `part:"distro" doc:"The distro the line is for, such as 'ubuntu24'. 'choices=' are then written 'name/version', and are OS overlays of that distro. A slot may have one line for each distro."`
 	Default  string         `part:"default" doc:"The overlay used when '--slot' does not name the slot. It is one of the choices, when those are written. It may be a short name from 'choices='."`
 	Choices  *Choices       `part:"choices" doc:"The overlays the slot takes, each in full or as 'short=overlay'. A last '*' accepts others too."`
 	Env      []string       `part:"env" doc:"Variables the overlay must set."`
@@ -219,7 +224,83 @@ func (l HelperLine) decl() (Decl, error) {
 		return Decl{}, invalid(l.Line, "a helper names overlays, and %s is a file", d.Listed()[i])
 	}
 	d.Optional, d.Sort = l.Optional, l.Sort
-	return d, nil
+	if l.Distro == "" {
+		return d, nil
+	}
+	return d, d.underDistro(l.Distro)
+}
+
+// underDistro makes d the line of distro: its default and choices, written NAME/VERSION, become that distro's overlays.
+func (d *Decl) underDistro(distro string) error {
+	if module.CheckName(distro, false) != nil || strings.Contains(distro, "/") {
+		return invalid(d.Line, "distro=%s is not a distro name", distro)
+	}
+	if len(d.Choices) == 0 {
+		return invalid(d.Line, "distro= needs choices=")
+	}
+	if i := slices.IndexFunc(d.Listed(), func(v string) bool { return strings.Count(v, "/") != 1 }); i >= 0 {
+		return invalid(d.Line, "%s is not NAME/VERSION, which a distro= line lists", d.Listed()[i])
+	}
+	under := func(v string) string { return distro + "/" + v }
+	d.Distro = distro
+	if d.Default != "" {
+		d.Default = under(d.Default)
+	}
+	for i, c := range d.Choices {
+		d.Choices[i] = under(c)
+	}
+	for short, c := range d.Aliases {
+		d.Aliases[short] = under(c)
+	}
+	return nil
+}
+
+// ForDistro returns one declaration for each slot name, in the order the names are first written: of a slot with a line per distro, the line of distro.
+//   - A slot with no line for distro is Missing, and Optional only when every line of it is. It keeps the desc= of its first line.
+func ForDistro(decls []Decl, distro string) []Decl {
+	var out []Decl
+	at := map[string]int{}
+	for _, d := range decls {
+		i, seen := at[d.Name]
+		if d.Distro != "" && (d.Distro != distro || d.Missing) {
+			missing := Decl{Name: d.Name, Distro: distro, Missing: true, Optional: d.Optional, Desc: d.Desc, Line: d.Line}
+			switch {
+			case !seen:
+				at[d.Name] = len(out)
+				out = append(out, missing)
+			case out[i].Missing:
+				out[i].Optional = out[i].Optional && d.Optional
+			}
+			continue
+		}
+		if seen {
+			out[i] = d
+			continue
+		}
+		at[d.Name] = len(out)
+		out = append(out, d)
+	}
+	return out
+}
+
+// Under is value as the slot reads it. On a distro= line, a name of a module the line lists is that distro's overlay. Any other value is as written.
+func (d Decl) Under(value string) string {
+	if d.Distro == "" || module.IsPathDep(value) {
+		return value
+	}
+	name, _, _ := strings.Cut(value, "/")
+	if slices.ContainsFunc(d.Choices, func(c string) bool { return strings.HasPrefix(c, d.Distro+"/"+name+"/") }) {
+		return d.Distro + "/" + value
+	}
+	return value
+}
+
+// Short is overlay as a user writes it: without the distro of the slot's distro= line.
+func (d Decl) Short(overlay string) string {
+	if d.Distro == "" {
+		return overlay
+	}
+	return module.ShortForm(d.Distro, overlay)
 }
 
 // ParseHelper reads the #SLOT: lines of a helper's header block and checks them as Helper does.
@@ -366,15 +447,26 @@ func (d Decl) CheckValue(value string) error {
 }
 
 // checkAll refuses a slot name written twice and the group rules, after each line has checked.
+//   - A name is written once, or once per distro with distro= on every line of it.
 func checkAll(decls []Decl, problems []error) ([]Decl, error) {
-	seen := map[string]int{}
+	seen := map[string][]Decl{}
 	kept := decls[:0]
+lines:
 	for _, d := range decls {
-		if first, dup := seen[d.Name]; dup {
-			problems = append(problems, invalid(d.Line, "slot %q is already declared on line %d", d.Name, first))
-			continue
+		for _, first := range seen[d.Name] {
+			switch {
+			case d.Distro == "" && first.Distro == "":
+				problems = append(problems, invalid(d.Line, "slot %q is already declared on line %d", d.Name, first.Line))
+			case d.Distro == "" || first.Distro == "":
+				problems = append(problems, invalid(d.Line, "slot %q has distro= on one of this line and line %d, and needs it on both", d.Name, first.Line))
+			case d.Distro == first.Distro:
+				problems = append(problems, invalid(d.Line, "slot %q is already declared for %s on line %d", d.Name, d.Distro, first.Line))
+			default:
+				continue
+			}
+			continue lines
 		}
-		seen[d.Name] = d.Line
+		seen[d.Name] = append(seen[d.Name], d)
 		kept = append(kept, d)
 	}
 	problems = append(problems, checkGroups(kept)...)
@@ -464,6 +556,7 @@ func (d Decl) Takes(overlay string) bool {
 //   - The value completes against the choices as module.Complete completes a name: as written, then under distro. A value written under distro also reaches a choice written without it.
 //   - It returns the choice as the script writes it.
 //   - Of the candidates, the newest a project pins wins, else the newest. pinned may be nil.
+//   - A choice also counts as pinned when its name under distro is, as a distro overlay is pinned by its whole name.
 func (d Decl) Complete(value, distro string, pinned func(overlay string) bool) (string, bool) {
 	want, err := module.ParseDep(value)
 	if err != nil || module.IsPathDep(value) {
@@ -495,7 +588,9 @@ func (d Decl) Complete(value, distro string, pinned func(overlay string) bool) (
 	}
 	admits := []module.Admit{nil}
 	if pinned != nil {
-		admits = []module.Admit{func(name string) (bool, error) { return pinned(choices[name]), nil }, nil}
+		admits = []module.Admit{func(name string) (bool, error) {
+			return pinned(choices[name]) || distro != "" && pinned(distro+"/"+choices[name]), nil
+		}, nil}
 	}
 	for _, admit := range admits {
 		pool.Admit = admit
@@ -527,9 +622,9 @@ func (d Decl) ChoiceLabels() []string {
 	}
 	out := make([]string, len(d.Choices))
 	for i, c := range d.Choices {
-		out[i] = c
+		out[i] = d.Short(c)
 		if name, ok := short[c]; ok {
-			out[i] = name + "=" + c
+			out[i] = name + "=" + out[i]
 		}
 	}
 	return out

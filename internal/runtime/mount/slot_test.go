@@ -146,6 +146,18 @@ func TestBind(t *testing.T) {
 	}
 }
 
+// A choice written under the distro keeps its whole name, so no other overlay of the short name answers.
+func TestBindKeepsAChoiceWrittenUnderTheDistro(t *testing.T) {
+	decls := []Decl{{Name: "r", Choices: []string{"r/4.5.3"}}}
+	bound, err := Bind(decls, []string{"r=ubuntu24/r/4.5.3"}, "ubuntu24", nil)
+	if err != nil || bound[0].Requested != "ubuntu24/r/4.5.3" {
+		t.Errorf("on its own distro: %+v, %v", bound, err)
+	}
+	if _, err := Bind(decls, []string{"r=ubuntu24/r/4.5.3"}, "ubuntu22", nil); err == nil {
+		t.Error("another distro's overlay was taken")
+	}
+}
+
 func TestBindReportsUnboundSlots(t *testing.T) {
 	decls, _ := parse(t, "#SLOT: genome\n#SLOT: index\n")
 	bound, err := Bind(decls, []string{"genome=a/b"}, "", nil)
@@ -483,6 +495,20 @@ func TestCompleteCrossesTheDistro(t *testing.T) {
 	}
 }
 
+// A project pins a distro overlay by its whole name, and that pin prefers the bare choice it answers.
+func TestCompletePrefersAPinUnderTheDistro(t *testing.T) {
+	d := Decl{Choices: []string{"r/4.5.3", "r/4.5.1"}}
+	for pin, want := range map[string]string{
+		"ubuntu24/r/4.5.1": "r/4.5.1",
+		"ubuntu22/r/4.5.1": "r/4.5.3", // another distro's pin says nothing here
+	} {
+		got, _ := d.Complete("r/4.5", "ubuntu24", func(overlay string) bool { return overlay == pin })
+		if got != want {
+			t.Errorf("pinned %s: r/4.5 = %q, want %q", pin, got, want)
+		}
+	}
+}
+
 // type= on a slot goes with each name it resolves, listed or bound. A file is as written.
 func TestASlotType(t *testing.T) {
 	decls, err := parse(t, "#!/bin/bash\n#SLOT: r type=os default=r/4.4.3 choices=r/4.4.3,./r.sqf,*\n")
@@ -500,5 +526,100 @@ func TestASlotType(t *testing.T) {
 	}
 	if _, err := parse(t, "#!/bin/bash\n#SLOT: ref type=data min=1\n"); err == nil {
 		t.Error("type=data with min= was accepted")
+	}
+}
+
+const perDistroR = "#SLOT: r distro=ubuntu22 default=r/4.4.3 choices=r/4.4.3,r/4.3.3\n" +
+	"#SLOT: r distro=ubuntu24 default=new choices=new=r/4.6.1,r/4.5.3,*\n"
+
+func TestASlotWithALinePerDistroBindsTheLineOfTheDistro(t *testing.T) {
+	decls, err := parseHelper(t, perDistroR)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ distro, value, want string }{
+		{"ubuntu22", "", "ubuntu22/r/4.4.3"},
+		{"ubuntu24", "", "ubuntu24/r/4.6.1"},
+		{"ubuntu24", "new", "ubuntu24/r/4.6.1"},
+		{"ubuntu24", "r/4.5", "ubuntu24/r/4.5"}, // the list is open, so a value is taken as typed
+		{"ubuntu22", "r/4.3", "ubuntu22/r/4.3.3"},
+		{"ubuntu22", "r", "ubuntu22/r/4.4.3"},
+		{"ubuntu22", "ubuntu22/r/4.3.3", "ubuntu22/r/4.3.3"},
+		{"ubuntu24", "r/4.2.0", "ubuntu24/r/4.2.0"},
+		{"ubuntu24", "posit-r/4.5", "posit-r/4.5"}, // a module the line does not list
+	} {
+		var values []string
+		if tc.value != "" {
+			values = []string{"r=" + tc.value}
+		}
+		bound, err := Bind(decls, values, tc.distro, nil)
+		if err != nil || len(bound) != 1 || bound[0].Requested != tc.want {
+			t.Errorf("%s %q: %+v, %v, want %s", tc.distro, tc.value, bound, err, tc.want)
+		}
+	}
+	_, err = Bind(decls, []string{"r=r/4.6.1"}, "ubuntu22", nil)
+	if want := `slot "r" cannot be bound to r/4.6.1; on ubuntu22 it takes r/4.4.3, r/4.3.3`; err == nil || err.Error() != want {
+		t.Errorf("a release of another distro: %v, want %s", err, want)
+	}
+}
+
+func TestASlotWithNoLineForTheDistro(t *testing.T) {
+	for _, tc := range []struct {
+		name, text, distro string
+		values             []string
+		want               string // "" when the slot is left empty
+	}{
+		{"required", perDistroR, "ubuntu26", nil, `slot "r" has no line for ubuntu26`},
+		{"typed", perDistroR, "ubuntu26", []string{"r=r/4.6.1"}, `slot "r" has no line for ubuntu26, so it cannot be bound to r/4.6.1`},
+		{"no distro set", perDistroR, "", nil, "no default_distro is set"},
+		{"optional", "#SLOT: gl distro=ubuntu24 optional=true choices=gl/3.1\n", "ubuntu26", nil, ""},
+		{"optional typed", "#SLOT: gl distro=ubuntu24 optional=true choices=gl/3.1\n", "ubuntu26", []string{"gl=gl/3.1"}, "has no line for ubuntu26"},
+		{"optional on one line", "#SLOT: gl distro=ubuntu22 choices=gl/3.0\n#SLOT: gl distro=ubuntu24 optional=true choices=gl/3.1\n", "ubuntu26", nil, "has no line for ubuntu26"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			decls, err := parseHelper(t, tc.text)
+			if err != nil {
+				t.Fatal(err)
+			}
+			bound, err := Bind(decls, tc.values, tc.distro, nil)
+			if tc.want == "" {
+				if err != nil || len(bound) != 1 || bound[0].Bound() {
+					t.Errorf("%+v, %v, want the slot left empty", bound, err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("err = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestADistroLineIsChecked(t *testing.T) {
+	for text, want := range map[string]string{
+		"#SLOT: r distro=a/b choices=r/1":                                            "is not a distro name",
+		"#SLOT: r distro=ubuntu24":                                                   "distro= needs choices=",
+		"#SLOT: r distro=ubuntu24 choices=ubuntu24/r/4":                              "ubuntu24/r/4 is not NAME/VERSION",
+		"#SLOT: r distro=ubuntu24 choices=r/1\n#SLOT: r choices=r/2":                 "needs it on both",
+		"#SLOT: r choices=r/2\n#SLOT: r distro=ubuntu24 choices=r/1":                 "needs it on both",
+		"#SLOT: r distro=ubuntu24 choices=r/1\n#SLOT: r distro=ubuntu24 choices=r/2": "already declared for ubuntu24 on line 1",
+	} {
+		if _, err := parseHelper(t, text+"\n"); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: err = %v, want %q", text, err, want)
+		}
+	}
+	if _, err := parse(t, "#SLOT: r distro=ubuntu24 choices=r/4\n"); err == nil {
+		t.Error("a run script's slot took distro=")
+	}
+}
+
+// An open list offers what is installed as a user writes it, and no name the line would read as another overlay.
+func TestOptionsOfADistroLine(t *testing.T) {
+	decls, err := parseHelper(t, "#SLOT: r distro=ubuntu24 bin=/usr/bin/R choices=r/4.6.1,*\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := Options(decls[0], map[string][]string{"r/4.9": {"/none.sqf"}}); !slices.Equal(got, []string{"r/4.6.1"}) {
+		t.Errorf("options = %v", got)
 	}
 }

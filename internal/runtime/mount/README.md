@@ -42,12 +42,22 @@ Reads what a script mounts: its `#DEP:` lines, its `#SLOT:` headers and its `#BI
 - A list that ends in `*` is open: the choices are offered, and any other overlay is taken too. A list without it is closed.
 - A closed list completes a value against its own choices. A value that is a choice as written (its full name or short name) binds at once.
   - Completion is `module.Complete` over the choices, so a value crosses the distro as a `#DEP:` does: `r/4.4` reaches `ubuntu24/r/4.4.3`.
-  - A value written under the distro also reaches a bare choice, and the choice is bound as the script writes it, so the script stays portable.
+  - A value written under the distro also reaches a bare choice, and is bound as typed, so no other overlay of the short name answers for it.
   - Any other value takes the newest choice it admits, as a `#DEP:` admits a release: `samtools/1` reaches `samtools/1.24`, and `r` the newest `r`.
   - The list decides, not what is installed, so a partial value never fails while a choice matches it.
   - In a project, a choice the project pins wins over a newer one, so packages built against the pinned release still match.
   - A value no choice answers is refused, naming the choices, and nothing is built.
   - Reusing a past run's slots is exact. A recorded overlay that is no longer one of the choices is dropped.
+- A helper's slot may have one line per distro, `distro=`, since a distro does not have a recipe for every release.
+  - `distro=` is for helpers only.
+  - A line's names are the OS overlays of its distro, written without it. An app of the same release, from conda or a recipe, does not answer.
+  - The distro is put on the names when the line is read, so pins, history and installs take them as they take any full name.
+  - A `distro=` line needs `choices=`, since the module a typed value belongs to comes from it.
+  - On an open list, only a value of a module the line lists is read under the distro.
+  - Each line stands on its own, so no option has to agree between the lines of a slot.
+  - A slot with no line for the distro is still listed, with the `desc=` of its first line.
+  - On a distro with no line, the slot is refused. It is left empty only when every line of it is `optional=true`.
+  - Lists on screen show the names without the distro, as they are typed. `helper run -h` says which distro they are for.
 - `min=` and `max=` bound the release a slot takes, as on `#DEP:`, for a tool slot whose versions are not all listed.
   - The default and every choice must be releases in range, checked when the script is read. A data overlay or a file has no release version, so a ranged slot cannot list one.
   - A value outside the list fits when some version of its family is in range: `star/2.7` fits `min=2.5`, `star/2.4` does not.

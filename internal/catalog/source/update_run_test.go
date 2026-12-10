@@ -274,7 +274,7 @@ func TestUpdateFromTheSourcesRecipes(t *testing.T) {
 	dir = tree(t, files)
 	t.Chdir(filepath.Join(dir, "recipes", "grcm39"))
 	res, err := Update(context.Background(), []string{"a-star-template"}, KindBuild, UpdateOptions{}, up)
-	if err != nil || res.Failed != 1 || len(res.Changed) != 0 || !strings.Contains(messages(res.Findings), "name the file by a path with recipes/ in it") {
+	if err != nil || res.Failed != 1 || len(res.Changed) != 0 || !strings.Contains(messages(res.Findings), "needs the source's recipes/") {
 		t.Errorf("err %v, changed %v\n%s", err, res.Changed, messages(res.Findings))
 	}
 
@@ -305,6 +305,50 @@ func TestUpdateFromTheSourcesRecipes(t *testing.T) {
 	}
 }
 
+// source=dep fills a slot with what the source's recipes build under the name in its choices.
+func TestUpdateASlotFromTheSourcesRecipes(t *testing.T) {
+	const helper = `#!/bin/bash
+#DESC: A helper
+#SLOT: tool desc='Version' default=tool/1.5 sort=down choices=tool/1.5,tool/1.0
+#AUTOUPDATE: slot.tool source=dep min=1.0
+echo start
+`
+	files := map[string]string{
+		"recipes/tool-template": "#!/bin/bash\n#TARGET: tool/{{v}}\n#PH: v sort=down values=3.0,2.0,1.0\n" +
+			"#AUTOUPDATE: ph.v source=npm query=t\necho \"$CNT_BUILD_PREFIX\" {{v}}\n",
+		"recipes/tool/0.5": "#!/bin/bash\necho \"$CNT_BUILD_PREFIX\"\n",
+		"helpers/svc":      helper,
+	}
+	up := &fake{versions: map[string]string{"t": "1.0 2.0 3.0 4.0"}}
+	const onDisk = "default=tool/1.0 sort=down choices=tool/3.0,tool/2.0,tool/1.0\n"
+	for name, tc := range map[string]struct{ path, want string }{
+		// The recipe's own line adds 4.0 first, and min= keeps 0.5 out.
+		"the whole source": {"", "default=tool/1.0 sort=down choices=tool/4.0,tool/3.0,tool/2.0,tool/1.0\n"},
+		"the helper alone": {"helpers/svc", onDisk},
+		"the helpers":      {"helpers", onDisk},
+	} {
+		dir := tree(t, files)
+		res := update(t, up, filepath.Join(dir, tc.path))
+		if got := read(t, filepath.Join(dir, "helpers/svc")); !strings.Contains(got, tc.want) || res.Lost != 1 || res.Failed != 0 {
+			t.Errorf("%s: lost %d, failed %d\n%s\n%s", name, res.Lost, res.Failed, got, messages(res.Findings))
+		}
+	}
+
+	failed := func(files map[string]string, kind Kind, path, want string) {
+		t.Helper()
+		dir := tree(t, files)
+		t.Chdir(filepath.Join(dir, "helpers"))
+		res, err := Update(context.Background(), []string{path}, kind, UpdateOptions{}, up)
+		if err != nil || res.Failed != 1 || len(res.Changed) != 0 || !strings.Contains(messages(res.Findings), want) {
+			t.Errorf("%s: failed %d, changed %v, err %v\n%s", want, res.Failed, res.Changed, err, messages(res.Findings))
+		}
+	}
+	// With no recipes/ or helpers/ in the path, the source is not known.
+	failed(map[string]string{"recipes/tool/1.0": files["recipes/tool/0.5"], "helpers/svc": helper}, KindHelper, "svc", "needs the source's recipes/")
+	failed(map[string]string{"helpers/svc": helper}, "", "../helpers/svc", "needs the source's recipes/")
+	failed(map[string]string{"recipes/other/1.0": files["recipes/tool/0.5"], "helpers/svc": helper}, "", "../helpers/svc", "no recipe of the source builds tool")
+}
+
 // A dry run says the same and writes nothing, a rewrite that lint refuses is not made, and a bad line does not stop the others.
 func TestUpdateDryRunAndRefusals(t *testing.T) {
 	text := build("sort=down values=1.0", "#AUTOUPDATE: ph.v source=npm query=q", "#AUTOUPDATE: ph.nope source=npm query=q")
@@ -327,5 +371,47 @@ func TestUpdateDryRunAndRefusals(t *testing.T) {
 	cancel()
 	if _, err := Update(done, []string{dir}, "", UpdateOptions{}, up); !errors.Is(err, context.Canceled) {
 		t.Errorf("cancelled: %v", err)
+	}
+}
+
+// A slot with a line per distro is filled line by line from that distro's recipes, and a line that cannot be filled does not stop the others.
+func TestUpdateASlotWithALinePerDistro(t *testing.T) {
+	const recipe = "#!/bin/bash\necho \"$CNT_BUILD_PREFIX\"\n"
+	const helper = `#!/bin/bash
+#SLOT: r distro=ubuntu22 default=r/4.4.3 sort=down choices=r/4.4.3
+#SLOT: r distro=ubuntu24 default=r/4.5.3 sort=down choices=r/4.5.3,r/4.4.3
+#SLOT: r distro=ubuntu26 default=r/4.6.1 sort=down choices=r/4.6.1
+#AUTOUPDATE: slot.r source=dep update_default=true
+echo start
+`
+	dir := tree(t, map[string]string{
+		"recipes/ubuntu22/r/4.4.3": recipe,
+		"recipes/ubuntu22/r/4.5.3": recipe,
+		"recipes/ubuntu24/r/4.5.3": recipe,
+		"recipes/ubuntu24/r/4.6.1": recipe,
+		"recipes/r/9.9":            recipe, // an app of the same name answers no line
+		"helpers/svc":              helper,
+	})
+	res := update(t, &fake{}, dir)
+
+	got := read(t, filepath.Join(dir, "helpers/svc"))
+	for _, want := range []string{
+		"#SLOT: r distro=ubuntu22 default=r/4.5.3 sort=down choices=r/4.5.3,r/4.4.3\n",
+		"#SLOT: r distro=ubuntu24 default=r/4.6.1 sort=down choices=r/4.6.1,r/4.5.3\n",
+		"#SLOT: r distro=ubuntu26 default=r/4.6.1 sort=down choices=r/4.6.1\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in\n%s", want, got)
+		}
+	}
+	// 4.4.3 has no ubuntu24 recipe, so only that line loses it.
+	if res.Failed != 1 || res.Partial != 1 || res.Lost != 1 || !strings.Contains(messages(res.Findings), "distro=ubuntu26: no recipe of the source builds ubuntu26/r") {
+		t.Errorf("failed %d, lost %d\n%s", res.Failed, res.Lost, messages(res.Findings))
+	}
+
+	broken := tree(t, map[string]string{"recipes/ubuntu22/r/4.4.3": "#!/bin/bash\n#TYPE: os\n", "helpers/svc": helper})
+	res = update(t, &fake{}, filepath.Join(broken, "helpers/svc"))
+	if got := messages(res.Findings); res.Failed != 1 || res.Partial != 0 || !strings.Contains(got, "cannot be read") || strings.Contains(got, "distro=") {
+		t.Errorf("an unreadable recipe: failed %d\n%s", res.Failed, got)
 	}
 }

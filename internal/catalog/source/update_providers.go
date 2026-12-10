@@ -13,26 +13,22 @@ import (
 	"github.com/condatainer/condatainer/internal/module"
 )
 
-var errNoRecipes = errors.New("source=dep needs the other recipes; name the file by a path with " + catalog.RecipesDir + "/ in it")
+var errNoRecipes = errors.New("source=dep needs the source's " + catalog.RecipesDir + "/; name the source folder, or a path with " +
+	catalog.RecipesDir + "/ or " + catalog.HelpersDir + "/ in it")
 
-// recipesDir is the recipes/ folder that f was named under.
+// recipesDir is the recipes/ folder of the source f belongs to.
 func recipesDir(f file) (string, error) {
-	rel, ok := strings.CutPrefix(f.name, catalog.RecipesDir+"/")
-	if !f.counted || !ok {
+	dir := filepath.Join(f.source, catalog.RecipesDir)
+	if f.source == "" || !isDir(dir) {
 		return "", errNoRecipes
 	}
-	dir, ok := strings.CutSuffix(filepath.ToSlash(f.path), "/"+rel)
-	if !ok || filepath.Base(dir) != catalog.RecipesDir {
-		return "", errNoRecipes
-	}
-	return filepath.FromSlash(dir), nil
+	return dir, nil
 }
 
-// providers is the versions that every #DEP: of doc holding {{axis}} can be filled with, from all the recipes of the source.
+// sourceModules is every module that the recipes of f's source build.
 //   - held is the text of each file the run has read, which stands for the one on disk.
-//   - A recipe that cannot be read fails the line, since what it offers would read as removed.
-//   - A #DEP: that no recipe provides fails it too, and so do several that have no version in common.
-func providers(f file, axis string, doc declared, held map[string][]byte) ([]string, error) {
+//   - A recipe that cannot be read is an error, since what it offers would read as removed.
+func sourceModules(f file, held map[string][]byte) ([]module.Dep, error) {
 	dir, err := recipesDir(f)
 	if err != nil {
 		return nil, err
@@ -41,7 +37,7 @@ func providers(f file, axis string, doc declared, held map[string][]byte) ([]str
 	if err != nil {
 		return nil, err
 	}
-	var modules []string
+	var modules []module.Dep
 	for _, other := range files {
 		text, ok := held[other.path]
 		if !ok {
@@ -53,7 +49,39 @@ func providers(f file, axis string, doc declared, held map[string][]byte) ([]str
 		if err != nil {
 			return nil, fmt.Errorf("%s cannot be read, so what the source offers is not known", other.display)
 		}
-		modules = append(modules, built(rec)...)
+		for _, name := range built(rec) {
+			if m, err := module.ParseDep(name); err == nil {
+				modules = append(modules, m)
+			}
+		}
+	}
+	return modules, nil
+}
+
+// releases is the versions of the module name that the recipes of f's source build. None is an error.
+func releases(f file, name string, held map[string][]byte) ([]string, error) {
+	modules, err := sourceModules(f, held)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, m := range modules {
+		if m.Name == name && m.Version != "" && !slices.Contains(out, m.Version) {
+			out = append(out, m.Version)
+		}
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("no recipe of the source builds %s", name)
+	}
+	return out, nil
+}
+
+// providers is the versions that every #DEP: of doc holding {{axis}} can be filled with, from all the recipes of the source.
+//   - A #DEP: that no recipe provides fails the line, and so do several that have no version in common.
+func providers(f file, axis string, doc declared, held map[string][]byte) ([]string, error) {
+	modules, err := sourceModules(f, held)
+	if err != nil {
+		return nil, err
 	}
 
 	token := "{{" + axis + "}}"
@@ -65,9 +93,8 @@ func providers(f file, axis string, doc declared, held map[string][]byte) ([]str
 			continue
 		}
 		var values []string
-		for _, name := range modules {
-			m, err := module.ParseDep(name)
-			if err != nil || m.Name != dep.Name {
+		for _, m := range modules {
+			if m.Name != dep.Name {
 				continue
 			}
 			value, ok := strings.CutPrefix(m.Version, prefix)

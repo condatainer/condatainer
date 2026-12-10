@@ -1,3 +1,6 @@
 #SLOT: igv default=igv/2.19.9 choices=igv/2.19.9,igv/2.19.8 desc='IGV version'
 ---
 #SLOT: genome optional=true env=GENOME_FASTA desc='Reference genome'
+---
+#SLOT: r distro=ubuntu22 default=r/4.5.3 choices=r/4.5.3,r/4.4.3 sort=down  ## one line for each distro
+#SLOT: r distro=ubuntu24 default=r/4.6.1 choices=r/4.6.1,r/4.5.3 sort=down

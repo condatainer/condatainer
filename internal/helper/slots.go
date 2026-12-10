@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/logging"
 	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/project"
@@ -21,7 +22,7 @@ type SlotMount struct {
 
 // ResolveSlots binds the helper's slots from values, written SLOT=OVERLAY, and resolves each to an overlay file.
 //   - A slot with no default and no value is a *mount.UnboundError.
-//   - A closed list completes a value against its choices, preferring one the project pins, as mount.Bind does.
+//   - The line of the distro is taken, and a closed list completes a value against its choices, preferring one the project pins, as mount.Bind does.
 //   - A missing overlay is built before the job starts, as for a required #DEP:. An optional slot is never built, and one whose overlay is not installed is skipped.
 //   - Each overlay is checked for the variables and commands its slot needs, and two slots may not export one variable differently.
 //   - The mounts come in the order the slots are declared. A slot left unbound or skipped mounts nothing.
@@ -101,6 +102,23 @@ func ResolveSlots(ctx context.Context, cwd string, decls []mount.Decl, values []
 	return mounts, nil
 }
 
+// SlotDistro is the distro a slot value completes under for a launch at cwd.
+func SlotDistro(cwd string, noProject bool) (string, error) {
+	distro, _, err := slotContext(cwd, noProject)
+	return distro, err
+}
+
+// SlotsAt is each slot of decls as a launch at cwd reads it, an empty cwd being the current directory.
+//   - Of a slot with a line per distro, it is the line of the distro there.
+//   - A project that cannot be read leaves the configured distro. A launch reports it.
+func SlotsAt(decls []mount.Decl, cwd string) []mount.Decl {
+	distro, err := SlotDistro(utils.ResolveWD(cwd), false)
+	if err != nil {
+		distro = config.ResolvedDefaultDistro()
+	}
+	return mount.ForDistro(decls, distro)
+}
+
 // slotContext is what a slot value completes under at cwd: the distro, and whether the standing project pins an overlay.
 //   - pinned is nil outside a project or with noProject, and the distro is then the configured one.
 func slotContext(cwd string, noProject bool) (distro string, pinned func(string) bool, err error) {
@@ -170,10 +188,11 @@ func (p *RunPlan) SlotNames() map[string]string {
 
 // RestoreSlots turns the slots a past run mounted into --slot values for the slots the script declares now.
 //   - The values come in the order the slots are declared, each with the exact overlay that run mounted.
-func RestoreSlots(decls []mount.Decl, recorded map[string]string) []string {
+//   - distro is what a bare name expands under here, and picks the line of a slot with one per distro.
+func RestoreSlots(decls []mount.Decl, recorded map[string]string, distro string) []string {
 	var values []string
-	for _, d := range decls {
-		if overlay, ok := recorded[d.Name]; ok && restorable(d, overlay) {
+	for _, d := range mount.ForDistro(decls, distro) {
+		if overlay, ok := recorded[d.Name]; ok && restorable(d, overlay, distro) {
 			values = append(values, d.Name+"="+overlay)
 		}
 	}
@@ -182,10 +201,10 @@ func RestoreSlots(decls []mount.Decl, recorded map[string]string) []string {
 
 // FilterSlots keeps the recorded slots the script declares now and still takes. It is nil when none is kept.
 //   - A slot the script no longer declares, and an overlay a closed list no longer takes, are dropped.
-func FilterSlots(decls []mount.Decl, recorded map[string]string) map[string]string {
+func FilterSlots(decls []mount.Decl, recorded map[string]string, distro string) map[string]string {
 	var kept map[string]string
-	for _, d := range decls {
-		if overlay, ok := recorded[d.Name]; ok && restorable(d, overlay) {
+	for _, d := range mount.ForDistro(decls, distro) {
+		if overlay, ok := recorded[d.Name]; ok && restorable(d, overlay, distro) {
 			if kept == nil {
 				kept = map[string]string{}
 			}
@@ -195,6 +214,7 @@ func FilterSlots(decls []mount.Decl, recorded map[string]string) map[string]stri
 	return kept
 }
 
-func restorable(d mount.Decl, overlay string) bool {
-	return d.Open || d.Takes(overlay)
+// restorable reports whether d still takes overlay, as written or as a choice written under distro.
+func restorable(d mount.Decl, overlay, distro string) bool {
+	return !d.Missing && (d.Open || d.Takes(overlay) || d.Takes(module.ShortForm(distro, overlay)))
 }

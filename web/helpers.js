@@ -585,7 +585,7 @@ async function saveHelperConfigModal() {
     data['param.' + p.name] = (el.dataset.value !== undefined ? el.dataset.value : el.value).trim();
   });
   try {
-    const r = await fetch('api/helpers/' + encodeURIComponent(selectedHelper.name) + '/config', {
+    const r = await fetch('api/helpers/' + encodeURIComponent(selectedHelper.name) + '/config?distro=' + encodeURIComponent(_slotsDistro), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data),
@@ -904,7 +904,6 @@ gid('cfg-overlay').addEventListener('input', function () {
   _scheduleOvCheck(this.value.trim());
 
   const notice  = gid('ov-notice');
-  const startBtn = gid('start-btn');
   const required = !!(selectedHelper && selectedHelper.env_required);
 
   if (!hasOverlay && selectedHelper) {
@@ -914,18 +913,16 @@ gid('cfg-overlay').addEventListener('input', function () {
       notice.classList.remove('info');
       gid('ov-notice-icon').setAttribute('href', '#i-error');
       gid('ov-notice-text').textContent = 'No env overlay selected — required by ' + selectedHelper.name + ' helper';
-      if (startBtn) startBtn.disabled = true;
     } else {
       notice.classList.add('info');
       notice.classList.remove('error');
       gid('ov-notice-icon').setAttribute('href', '#i-info');
       gid('ov-notice-text').textContent = 'No env overlay selected — helpful for storing packages and conda env';
-      if (startBtn) startBtn.disabled = _startBusy || _formOpen;
     }
   } else {
     notice.classList.remove('visible', 'error', 'info');
-    if (startBtn) startBtn.disabled = _startBusy || _formOpen;
   }
+  _applyStartDisabled();
 });
 
 gid('cfg-cwd').addEventListener('input', refreshEnvOverlayFromCWD);
@@ -1032,28 +1029,56 @@ function _markRequiredParams() {
 // overlays that have what the slot needs, so the form offers only what would launch.
 let _helperSlotNames = [];
 let _helperSlots     = []; // the /slots reply, which the Defaults modal reuses
+let _slotsDistro     = ''; // the distro the slots were asked for: a helper may list each distro its own overlays
+let _slotsReq        = 0;
+let _slotsBlocked    = false; // a required slot has no line for the distro
 
-async function renderHelperSlots() {
+function _folderDistro() {
+  return _projectInfo?.distro || '';
+}
+
+// renderHelperSlots draws the selected helper's slots. A redraw, for another distro, keeps what was typed.
+async function renderHelperSlots(redraw) {
   const wrap = gid('helper-slots-wrap');
   if (!wrap) return;
   const helperName = selectedHelper?.name;
-  _helperSlotNames = [];
-  _helperSlots     = [];
-  wrap.innerHTML = '';
+  const req = ++_slotsReq;
+  _slotsDistro = _folderDistro();
+  if (!redraw) {
+    _helperSlotNames = [];
+    _helperSlots     = [];
+    _slotsBlocked    = false;
+    wrap.innerHTML = '';
+    _applyStartDisabled();
+  }
   if (!helperName) return;
   let slots = [];
   try {
-    const r = await fetch('api/helpers/' + encodeURIComponent(helperName) + '/slots');
+    const r = await fetch('api/helpers/' + encodeURIComponent(helperName) +
+      '/slots?distro=' + encodeURIComponent(_slotsDistro));
     if (r.ok) slots = await r.json();
   } catch { slots = []; }
-  if (selectedHelper?.name !== helperName || !slots.length) return;
+  if (req !== _slotsReq || selectedHelper?.name !== helperName || !slots.length) return;
 
-  _helperSlotNames = slots.map(s => s.name);
-  _helperSlots     = slots;
+  const typed = redraw ? _collectSlots() : {};
+  const usable = slots.filter(s => !s.no_line);
+  _helperSlotNames = usable.map(s => s.name);
+  _helperSlots     = usable;
+  _slotsBlocked    = slots.some(s => s.no_line && !s.optional);
+  _applyStartDisabled();
   wrap.innerHTML =
     '<div class="f-divider">Slots</div>' +
     '<div class="param-grid">' +
     slots.map(s => {
+      // No line for the distro: a box that takes nothing, red when the helper cannot start without it.
+      if (s.no_line) {
+        return '<span class="param-name">' + escHtml(s.name) + '</span>' +
+          '<div class="param-cell">' +
+            '<input class="field-input' + (s.optional ? '' : ' combo-invalid') + '" disabled' +
+            ' placeholder="Not available on ' + escHtml(s.no_line) + '">' +
+            (s.description ? '<span class="param-desc">' + escHtml(s.description) + '</span>' : '') +
+          '</div>';
+      }
       const needs = [].concat((s.env || []).map(v => '$' + v), (s.bin || []).map(c => c + ' on PATH')).join(', ');
       return '<span class="param-name">' + escHtml(s.name) + '</span>' +
         '<div class="param-cell">' +
@@ -1063,9 +1088,10 @@ async function renderHelperSlots() {
         '</div>';
     }).join('') +
     '</div>';
-  slots.forEach(s => {
+  usable.forEach(s => {
     const el = gid('hslot-' + s.name);
     if (!el) return;
+    if (typed[s.name]) { el.value = typed[s.name]; el.dataset.value = typed[s.name]; }
     const mark = () => el.classList.toggle('combo-invalid', !!el.dataset.required && !el.value.trim());
     initCombobox('hslot-' + s.name, s.options || [], !s.strict, mark);
   });
@@ -1510,6 +1536,14 @@ window.addEventListener('beforeunload', e => {
   if (_opRunning) e.preventDefault();
 });
 
+// _applyStartDisabled greys Start while something runs, or while the helper cannot start from this form.
+function _applyStartDisabled() {
+  const btn = gid('start-btn');
+  if (!btn) return;
+  const envMissing = !!selectedHelper?.env_required && !gid('cfg-overlay').value;
+  btn.disabled = _startBusy || _formOpen || _opRunning || envMissing || _slotsBlocked;
+}
+
 function _setStartBusy(busy, label) {
   _startBusy = busy;
   _startBusyLabel = busy ? (label || _startBusyLabel) : '';
@@ -1521,7 +1555,7 @@ function _applyStartLock() {
   const btn  = gid('start-btn');
   const wrap = gid('helper-list-wrap');
   if (btn) {
-    btn.disabled = busy;
+    _applyStartDisabled();
     btn.innerHTML = _startBusy && _startBusyLabel
       ? _startBusyLabel
       : iconSvg('play_arrow') + ' Start ' + escHtml(selectedHelper?.name || '');
@@ -1771,6 +1805,7 @@ async function loadProjectInfo(cwd, names, optional) {
   }
   if (req !== _projectReq) return;
   _projectInfo = info;
+  if (_folderDistro() !== _slotsDistro) renderHelperSlots(true);
   _renderProjectLine();
   _renderNoProject();
   renderModuleChips();

@@ -75,11 +75,31 @@ func (b Binding) Request() string {
 
 // Refusal is the error for a value the slot does not take.
 func (b Binding) Refusal() error {
-	return fmt.Errorf("slot %q cannot be bound to %s; it takes %s",
-		b.Name, b.Requested, strings.Join(b.ChoiceLabels(), ", "))
+	if b.Missing {
+		return b.noLine()
+	}
+	takes := "it takes"
+	if b.Distro != "" {
+		takes = "on " + b.Distro + " it takes"
+	}
+	return fmt.Errorf("slot %q cannot be bound to %s; %s %s",
+		b.Name, b.Requested, takes, strings.Join(b.ChoiceLabels(), ", "))
+}
+
+// noLine is the error for a slot that has a line per distro and none for this one.
+func (b Binding) noLine() error {
+	if b.Distro == "" {
+		return fmt.Errorf("slot %q has a line per distro, and no default_distro is set", b.Name)
+	}
+	if b.Requested == "" {
+		return fmt.Errorf("slot %q has no line for %s", b.Name, b.Distro)
+	}
+	return fmt.Errorf("slot %q has no line for %s, so it cannot be bound to %s", b.Name, b.Distro, b.Requested)
 }
 
 // Bind chooses an overlay for each slot from the --slot values, written NAME=OVERLAY.
+//   - Of a slot with a line per distro, the line of distro is bound, as ForDistro picks it. A slot with no line for distro is refused, unless it is optional and no value is written for it.
+//   - On a distro= line, a value is read as Under reads it.
 //   - A value that names neither a slot nor a group the script declares is refused, listing both.
 //   - A slot or group written twice is refused.
 //   - A group takes a short name, and each of its slots takes the choice with that short name.
@@ -87,11 +107,13 @@ func (b Binding) Refusal() error {
 //   - An unbound slot takes its default. With none it stays unbound when optional, and is returned with no overlay. Otherwise it is reported in an *UnboundError.
 //   - A short name from choices= stands for its overlay.
 //   - A slot whose choices are closed takes a choice by its full name or its short name. Any other value completes against the choices, as Complete does, and one that completes to none is refused.
+//   - A value that is a choice written under distro is taken as typed, so it names that overlay and no other.
 //   - A slot with min= or max= refuses a file, and a value whose own version lies outside the range.
 //   - distro is what a bare name expands under here.
 //   - pinned reports whether a project pins an overlay. It is nil outside a project.
 //   - The bindings are returned in the order the slots are declared. With an *UnboundError they hold every slot that did bind.
 func Bind(decls []Decl, values []string, distro string, pinned func(overlay string) bool) ([]Binding, error) {
+	decls = ForDistro(decls, distro)
 	given := map[string]string{}
 	groups := map[string]string{}
 	for _, v := range values {
@@ -131,19 +153,28 @@ func Bind(decls []Decl, values []string, distro string, pinned func(overlay stri
 	for _, d := range decls {
 		b := Binding{Decl: d}
 		switch overlay, ok := given[d.Name]; {
+		case d.Missing:
+			if ok || !d.Optional {
+				b.Requested = overlay
+				return nil, b.noLine()
+			}
 		case d.Group != "" && groups[d.Group] != "":
 			b.Requested, b.Source = d.Aliases[groups[d.Group]], FromGroup
 		case ok:
+			typed := overlay
 			if full, short := d.Aliases[overlay]; short {
 				overlay = full
+			} else {
+				overlay = d.Under(overlay)
 			}
 			b.Requested, b.Source = overlay, FromFlag
 			if err := d.CheckValue(overlay); err != nil && !(len(d.Choices) > 0 && d.Takes(overlay)) {
 				return nil, err
 			}
-			if !d.Open && !d.Takes(overlay) {
+			if !d.Open && !d.Takes(overlay) && !d.Takes(module.ShortForm(distro, overlay)) {
 				choice, found := d.Complete(overlay, distro, pinned)
 				if !found {
+					b.Requested = typed
 					return nil, b.Refusal()
 				}
 				b.Requested = choice

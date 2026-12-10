@@ -23,7 +23,9 @@ type UpdateResult struct {
 	// Edits says what each line rewrote.
 	Edits  []Finding
 	Failed int // the lines that failed or were refused
-	Lost   int // the values removed because their source no longer gives them
+	// Partial is how many of the Failed lines did a part of their work.
+	Partial int
+	Lost    int // the values removed because their source no longer gives them
 }
 
 func byLine(a, b Finding) int { return cmp.Compare(a.Line, b.Line) }
@@ -202,11 +204,18 @@ func checkUpdate(u autoupdate.Update, doc declared, say report) updateTarget {
 		fail("mode=%s is not latest", u.Mode)
 	}
 	checkSource(u, say)
+	if target.kind == "slot" && u.Source != "dep" && perDistro(doc, target.name) {
+		fail("#SLOT: %s has a line per distro, so only source=dep fills it", target.name)
+	}
 	if u.Source == "dep" && target.kind != "" {
-		if target.kind != "ph" {
-			fail("source=dep fills a #PH: list, so the target is ph.<name>")
-		} else if err := checkProviders(target.name, doc); err != nil {
-			fail("%v", err)
+		switch target.kind {
+		case "ph":
+			if err := checkProviders(target.name, doc); err != nil {
+				fail("%v", err)
+			}
+		case "slot":
+		default:
+			fail("source=dep fills a #PH: list or a #SLOT:, so the target is ph.<name> or slot.<name>")
 		}
 	}
 	return target
@@ -231,28 +240,16 @@ func checkTarget(t updateTarget, doc declared) error {
 		}
 		return sorted("#PH:", lines[0].Sort)
 	case "slot":
-		i := slices.IndexFunc(doc.slots, func(d mount.Decl) bool { return d.Name == t.name })
-		if i < 0 {
+		lines := slotLines(doc, t.name)
+		if len(lines) == 0 {
 			return fmt.Errorf("there is no helper #SLOT: %s", t.name)
 		}
-		slot := doc.slots[i]
-		if len(slot.Choices) == 0 {
-			return fmt.Errorf("#SLOT: %s has no choices= to update", t.name)
-		}
-		var names []string
-		for _, choice := range slot.Choices {
-			dep, err := module.ParseDep(choice)
-			if err != nil {
+		for _, slot := range lines {
+			if err := checkSlot(slot); err != nil {
 				return err
 			}
-			if !slices.Contains(names, dep.Name) {
-				names = append(names, dep.Name)
-			}
 		}
-		if len(names) > 1 {
-			return fmt.Errorf("#SLOT: %s names two modules, %s and %s, so it cannot be updated", t.name, names[0], names[1])
-		}
-		return sorted("#SLOT:", slot.Sort)
+		return nil
 	case "param":
 		i := slices.IndexFunc(doc.params, func(p helperscript.Param) bool { return p.Name == t.name })
 		if i < 0 {
@@ -276,6 +273,46 @@ func checkTarget(t updateTarget, doc declared) error {
 		return fmt.Errorf("%d #DEP: lines name %s, so it cannot be updated", len(named), t.name)
 	case strings.Contains(named[0].NameVersion(), "{{"):
 		return fmt.Errorf("#DEP: %s is filled from #PH:, so it cannot be updated", named[0].NameVersion())
+	}
+	return nil
+}
+
+// slotLines is each #SLOT: line of name: one, or one for each distro.
+func slotLines(doc declared, name string) []mount.Decl {
+	var out []mount.Decl
+	for _, d := range doc.slots {
+		if d.Name == name {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// perDistro reports whether name is a slot with a line for each distro.
+func perDistro(doc declared, name string) bool {
+	return slices.ContainsFunc(slotLines(doc, name), func(d mount.Decl) bool { return d.Distro != "" })
+}
+
+// checkSlot reports why the choices= of one #SLOT: line cannot be rewritten.
+func checkSlot(slot mount.Decl) error {
+	if len(slot.Choices) == 0 {
+		return fmt.Errorf("#SLOT: %s has no choices= to update", slot.Name)
+	}
+	var names []string
+	for _, choice := range slot.Choices {
+		dep, err := module.ParseDep(slot.Short(choice))
+		if err != nil {
+			return err
+		}
+		if !slices.Contains(names, dep.Name) {
+			names = append(names, dep.Name)
+		}
+	}
+	if len(names) > 1 {
+		return fmt.Errorf("#SLOT: %s names two modules, %s and %s, so it cannot be updated", slot.Name, names[0], names[1])
+	}
+	if slot.Sort == "" {
+		return fmt.Errorf("#SLOT: %s needs sort= to be updated", slot.Name)
 	}
 	return nil
 }

@@ -115,13 +115,17 @@ func Provides(d Decl, path string) bool {
 //   - Otherwise the choices come first, then every installed overlay that has what the slot needs.
 //   - installed maps an overlay name to its files, as the scan of installed overlays returns it. A slot with no env=, no bin= and no range lists nothing but its choices, since any overlay would fit.
 //   - A slot with min= or max= lists only the installed releases in its range, and one with type= only overlays of that type.
+//   - Each is listed as a user writes it, so a distro= line's overlays have no distro.
 func Options(d Decl, installed map[string][]string) []string {
-	if !d.Open && len(d.Choices) > 0 {
-		return append([]string(nil), d.Choices...)
-	}
 	out := append([]string(nil), d.Choices...)
-	if len(d.Env) == 0 && len(d.Bin) == 0 && !d.Ranged() {
+	short := func() []string {
+		for i, name := range out {
+			out[i] = d.Short(name)
+		}
 		return out
+	}
+	if !d.Open && len(d.Choices) > 0 || len(d.Env) == 0 && len(d.Bin) == 0 && !d.Ranged() {
+		return short()
 	}
 	names := make([]string, 0, len(installed))
 	for name := range installed {
@@ -129,7 +133,8 @@ func Options(d Decl, installed map[string][]string) []string {
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		if Covers(out, name) || len(installed[name]) == 0 || !d.InRange(name) {
+		// A name a distro= line would read as another overlay is not offered.
+		if Covers(out, name) || len(installed[name]) == 0 || !d.InRange(name) || d.Under(name) != name {
 			continue
 		}
 		// The copy a launch mounts is the first of the slot's type.
@@ -148,5 +153,5 @@ func Options(d Decl, installed map[string][]string) []string {
 			out = append(out, name)
 		}
 	}
-	return out
+	return short()
 }

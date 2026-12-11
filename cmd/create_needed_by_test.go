@@ -9,8 +9,11 @@ import (
 	"testing"
 
 	"github.com/condatainer/condatainer/internal/build"
+	"github.com/condatainer/condatainer/internal/catalog"
+	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/project/lock"
 	"github.com/condatainer/condatainer/internal/settings/settingstest"
+	"github.com/condatainer/condatainer/internal/testenv"
 )
 
 func writeFiles(t *testing.T, dir string, files map[string]string) {
@@ -358,6 +361,42 @@ func TestNeededStepsListWhatAFileInstallsOnce(t *testing.T) {
 	}
 	if got := dependentsOf(steps)[dep.Name]; !slices.Equal(got, []string{"demo/a", "demo/b"}) {
 		t.Errorf("dependents = %v", got)
+	}
+}
+
+// A name with a miss further down is refused alone, and the others are planned.
+func TestPlanNeededNamesRefusesAnIndirectMissAlone(t *testing.T) {
+	root := t.TempDir()
+	for name, body := range map[string]string{
+		"demo/need/ok":  "",
+		"demo/need/bad": "#DEP: demo/none/here\n",
+	} {
+		path := filepath.Join(root, "recipes", filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(testenv.Recipe(name, body)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	oldSources, oldDir := config.Global.Sources, createPlanDir
+	config.Global.Sources = []catalog.Spec{{Name: "test", Base: root}}
+	settingstest.OverrideList(t, "channels")
+	config.ResetCatalog()
+	t.Cleanup(func() {
+		config.Global.Sources, createPlanDir = oldSources, oldDir
+		config.ResetCatalog()
+	})
+
+	steps, kept, refused, err := planNeededNames(t.Context(), []string{"demo/need/bad", "demo/need/ok"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(kept, []string{"demo/need/ok"}) || len(steps) != 1 {
+		t.Errorf("kept %v with steps %v", kept, steps)
+	}
+	if len(refused) != 1 || refused[0].Request != "demo/need/bad" || !strings.Contains(refused[0].Reason, "demo/none/here") {
+		t.Errorf("refused = %v, want demo/need/bad for its dependency", refused)
 	}
 }
 

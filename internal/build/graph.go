@@ -177,7 +177,7 @@ func (bg *BuildGraph) resolvePlan(ctx context.Context, roots []string, hidden ma
 			}
 			obj, err = NewBuildObject(ctx, name, false, bg.imagesDir, false)
 			if err != nil {
-				return fmt.Errorf("failed to create BuildObject for dependency '%s': %w", name, err)
+				return fmt.Errorf("dependency %s: %w", name, err)
 			}
 			bg.graph[name] = obj
 		}

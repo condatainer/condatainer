@@ -380,7 +380,8 @@ func neededName(ctx context.Context, request string) (name, reason string) {
 	return name, ""
 }
 
-// planNeededNames plans the missing names as `create` builds them, and refuses a name that has no build object.
+// planNeededNames plans the missing names as `create` builds them, and refuses a name that cannot be planned.
+//   - The names share one graph. When that fails, each is planned alone to find the ones to refuse.
 func planNeededNames(ctx context.Context, names []string) (steps []build.PlannedStep, kept []string, refused []neededRefusal, err error) {
 	ctx = build.PlanOnly(ctx)
 	imagesDir, err := writableImagesDirFor(createLayer)
@@ -403,10 +404,31 @@ func planNeededNames(ctx context.Context, names []string) (steps []build.Planned
 	}
 	graph, err := build.NewBuildGraph(ctx, objects, imagesDir, scheduler.Enabled(), false)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("failed to create build graph: %w", err)
+		rest, bad := plannableNames(ctx, kept, imagesDir)
+		if len(bad) == 0 || ctx.Err() != nil {
+			return nil, nil, nil, fmt.Errorf("failed to create build graph: %w", err)
+		}
+		steps, kept, again, err := planNeededNames(ctx, rest)
+		return steps, kept, slices.Concat(refused, bad, again), err
 	}
 	graph.SetJobFlags(createJobFlags())
 	return graph.Plan(), kept, refused, nil
+}
+
+// plannableNames splits names into those that can be planned alone and those that cannot, with why.
+func plannableNames(ctx context.Context, names []string, imagesDir string) (rest []string, refused []neededRefusal) {
+	for _, name := range names {
+		bo, err := build.NewBuildObject(ctx, name, false, imagesDir, false)
+		if err == nil {
+			_, err = build.NewBuildGraph(ctx, []*build.BuildObject{bo}, imagesDir, scheduler.Enabled(), false)
+		}
+		if err != nil {
+			refused = append(refused, neededRefusal{name, err.Error()})
+			continue
+		}
+		rest = append(rest, name)
+	}
+	return rest, refused
 }
 
 // planNeededFiles plans each file overlay as it is built, and refuses one that cannot be planned.

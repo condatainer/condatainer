@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/condatainer/condatainer/internal/artifact"
@@ -418,9 +419,24 @@ func (b *BuildObject) updateBuildLock(info BuildLockInfo) error {
 	return overwriteBuildLockFile(b.tgt.Lock, info)
 }
 
+// submittedJobs maps a lock file to the job this process submitted for it.
+var submittedJobs sync.Map
+
+// submittedJob is the job this process submitted that holds b's lock, or "".
+func (b *BuildObject) submittedJob() string {
+	id, ok := submittedJobs.Load(b.tgt.Lock)
+	if !ok {
+		return ""
+	}
+	if info, err := b.readBuildLock(); err != nil || info.JobID != id {
+		return ""
+	}
+	return id.(string)
+}
+
 // abandonedLock returns the owner of a build lock that is gone, or nil. It changes nothing.
 //   - A live owner is an error. So is one that cannot be checked, and the error says why.
-//   - This job's own lock is not abandoned: createBuildLock adopts it.
+//   - This job's own lock is not abandoned: createBuildLock adopts it. Neither is a job this process submitted, which a plan waits for.
 //   - A lock that cannot be read and that nothing holds has a zero owner.
 func (b *BuildObject) abandonedLock() (*BuildLockInfo, error) {
 	if !utils.FileExists(b.tgt.Lock) {
@@ -442,6 +458,9 @@ func (b *BuildObject) abandonedLock() (*BuildLockInfo, error) {
 	stale, jobStatus, checkErr := isBuildLockStale(b.tgt.Lock, info)
 	if stale {
 		return &info, nil
+	}
+	if info.JobID != "" && info.JobID == b.submittedJob() {
+		return nil, nil
 	}
 	if checkErr != nil {
 		return nil, fmt.Errorf("build lock found for %s: %w.\nLock file: %s", name, checkErr, b.tgt.Lock)

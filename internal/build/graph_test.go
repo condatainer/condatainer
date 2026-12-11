@@ -149,3 +149,23 @@ func objectNames(objs []*BuildObject) []string {
 	}
 	return out
 }
+
+// The jobs for what a file declares can take other flags than the file's own job.
+func TestDependencyJobFlagsLeaveTheFileItsOwn(t *testing.T) {
+	file := planNode("file/1", artifact.TypeData, prebuiltNone)
+	file.fromFile = true
+	dep := planNode("data/1", artifact.TypeData, prebuiltNone)
+	bg := &BuildGraph{}
+	bg.SetJobFlags([]string{"--usage"})
+
+	if got := bg.jobFlagsFor(dep); !slices.Equal(got, []string{"--usage"}) {
+		t.Errorf("dependency flags = %v with none of its own", got)
+	}
+	bg.SetDependencyJobFlags([]string{"--layer", "user"})
+	if got := bg.jobFlagsFor(dep); !slices.Equal(got, []string{"--layer", "user"}) {
+		t.Errorf("dependency flags = %v", got)
+	}
+	if got := bg.jobFlagsFor(file); !slices.Equal(got, []string{"--usage"}) {
+		t.Errorf("file flags = %v", got)
+	}
+}

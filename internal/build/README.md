@@ -167,6 +167,9 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
   - Missing dependencies install by name in the images directory. Only the script's overlay goes to `--prefix`.
 - A `#DEP:` chain that returns to the name being built is a cycle, and is refused.
   - Nothing under an installed dependency is read, since none of it is needed.
+- `create --needed-by` runs a graph per file and one for the names, so two graphs may need the same overlay.
+  - A job this process submitted is waited for, not refused as already queued.
+  - The jobs for a file's dependencies take `--layer`. The file's own job does not.
 - A name no source provides is a leaf, built as Conda. Its own package tree is micromamba's, so the graph never holds it.
 - A package spec of `create -n` or `-p` is one argument as typed. A comma belongs to the spec, as in `python>=3.10,<3.12`.
 - An edge follows the release the plan resolved a `#DEP:` to, not the text as written, so a job waits for the build that produces what it mounts.

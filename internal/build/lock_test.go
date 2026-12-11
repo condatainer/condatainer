@@ -275,3 +275,24 @@ func TestABuildHoldsTheLock(t *testing.T) {
 		})
 	}
 }
+
+// A second plan of the same run waits for the job the first one submitted.
+func TestAJobThisProcessSubmittedIsWaitedFor(t *testing.T) {
+	sched := &lockScheduler{jobs: map[string]scheduler.JobStatus{"77": scheduler.JobStatusPending}}
+	useScheduler(t, sched)
+	imagesDir, _ := lockTarget(t)
+	bg := &BuildGraph{ctx: t.Context(), scheduler: sched}
+	if _, err := bg.submitJob(planTool(t, imagesDir), nil); err != nil {
+		t.Fatalf("submitJob: %v", err)
+	}
+
+	again := planTool(t, imagesDir)
+	later := &BuildGraph{ctx: t.Context(), scheduler: sched, jobIDs: map[string]string{}}
+	later.splitWork([]*BuildObject{again}, true)
+	if err := later.runSchedulerStep(); err != nil {
+		t.Fatalf("runSchedulerStep: %v", err)
+	}
+	if got := later.jobIDs[again.NameVersion()]; got != "77" || sched.submitted != 1 {
+		t.Errorf("job = %q after %d submissions, want 77 after 1", got, sched.submitted)
+	}
+}

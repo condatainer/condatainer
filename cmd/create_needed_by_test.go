@@ -334,6 +334,33 @@ func TestNeededStepsListFilesFirstAndTakeTheSourceAsANote(t *testing.T) {
 	}
 }
 
+// What a file installs first is listed before it, and once however many need it.
+func TestNeededStepsListWhatAFileInstallsOnce(t *testing.T) {
+	dep := build.PlannedStep{Name: "ref/base", Path: "/images/ref--base.sqf"}
+	file := func(name string) neededFile {
+		return neededFile{
+			Overlay: "/data/" + name + ".sqf", Source: "/data/" + name + ".sh",
+			Steps: []build.PlannedStep{dep, {Name: "demo/" + name, DependsOn: []string{dep.Name}}},
+		}
+	}
+	plan := neededPlan{Files: []neededFile{file("a"), file("b")}, Names: []string{dep.Name}}
+	steps, _ := neededSteps(plan, []build.PlannedStep{dep})
+
+	var names []string
+	for _, s := range steps {
+		names = append(names, s.Name)
+	}
+	if want := []string{"ref/base", "demo/a", "demo/b"}; !slices.Equal(names, want) {
+		t.Fatalf("steps = %v, want %v", names, want)
+	}
+	if builtCount(steps) != 3 {
+		t.Errorf("count = %d, want 3", builtCount(steps))
+	}
+	if got := dependentsOf(steps)[dep.Name]; !slices.Equal(got, []string{"demo/a", "demo/b"}) {
+		t.Errorf("dependents = %v", got)
+	}
+}
+
 // A relative file is looked for beside its script and then in the current directory, and one in neither is built where its source is.
 func TestNeededPathFollowsTheRuleARunFindsAFileBy(t *testing.T) {
 	here, scripts := t.TempDir(), t.TempDir()

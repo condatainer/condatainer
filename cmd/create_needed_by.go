@@ -261,7 +261,11 @@ func slotOverlayStates(ctx context.Context, requests []string) ([]scriptDep, err
 }
 
 // neededFile is a missing overlay file and the source file beside it that builds it.
-type neededFile struct{ Overlay, Source string }
+type neededFile struct {
+	Overlay, Source string
+	// Steps are the file's own plan, its dependencies and then itself. A Conda file has none.
+	Steps []build.PlannedStep
+}
 
 // neededRefusal is an overlay that cannot be installed, and why.
 type neededRefusal struct{ Request, Reason string }
@@ -289,7 +293,7 @@ func classifyNeeded(ctx context.Context, wanted []scriptDep) neededPlan {
 			if reason != "" {
 				plan.Refused = append(plan.Refused, neededRefusal{d.Request, reason})
 			} else {
-				plan.Files = append(plan.Files, neededFile{d.Request, source})
+				plan.Files = append(plan.Files, neededFile{Overlay: d.Request, Source: source})
 			}
 		default:
 			name, reason := neededName(ctx, d.Request)
@@ -405,13 +409,65 @@ func planNeededNames(ctx context.Context, names []string) (steps []build.Planned
 	return graph.Plan(), kept, refused, nil
 }
 
+// planNeededFiles plans each file overlay as it is built, and refuses one that cannot be planned.
+func planNeededFiles(ctx context.Context, files []neededFile) (kept []neededFile, refused []neededRefusal) {
+	ctx = build.PlanOnly(ctx)
+	for _, f := range files {
+		if !utils.IsCondaFile(f.Source) {
+			graph, err := neededFileGraph(ctx, f)
+			if err != nil {
+				refused = append(refused, neededRefusal{f.Overlay, err.Error()})
+				continue
+			}
+			f.Steps = graph.Plan()
+		}
+		kept = append(kept, f)
+	}
+	return kept, refused
+}
+
+// ownStep is the step that builds the file itself, or the zero step.
+func (f neededFile) ownStep() build.PlannedStep {
+	if len(f.Steps) == 0 {
+		return build.PlannedStep{}
+	}
+	return f.Steps[len(f.Steps)-1]
+}
+
+// name is what the file builds: what its source declares, else its base name.
+func (f neededFile) name() string {
+	if name := f.ownStep().Name; name != "" {
+		return name
+	}
+	return strings.TrimSuffix(filepath.Base(f.Overlay), filepath.Ext(f.Overlay))
+}
+
+// missingDeps are what building the file installs first, leaving out the names in seen and adding the rest to it.
+func (f neededFile) missingDeps(seen map[string]bool) []build.PlannedStep {
+	var deps []build.PlannedStep
+	for i := 0; i+1 < len(f.Steps); i++ {
+		if s := f.Steps[i]; !s.Installed && !seen[s.Name] {
+			seen[s.Name] = true
+			deps = append(deps, s)
+		}
+	}
+	return deps
+}
+
 // neededFileStep is the step that builds one missing overlay file.
 func neededFileStep(f neededFile) report.Step {
-	return report.Step{
-		Location: plannedLocation(f.Overlay, false),
-		Action:   report.ActionBuild,
-		Runs:     report.RunsLocal,
+	own := f.ownStep()
+	step := report.Step{
+		Overlay:   report.Overlay{Name: f.name()},
+		DependsOn: own.DependsOn,
+		Location:  plannedLocation(f.Overlay, false),
+		Action:    report.ActionBuild,
+		Runs:      report.RunsLocal,
 	}
+	if own.InJob {
+		step.Runs = report.RunsJob
+	}
+	return step
 }
 
 // neededRefusalStep is the step of an overlay that cannot be installed.
@@ -544,21 +600,32 @@ func writeNeeded(w io.Writer, needs []scriptNeeds, plan neededPlan) {
 	}
 }
 
-// neededSteps are the steps of the plan block: the files to build, then what the graph planned for the names.
+// neededSteps are the steps of the plan block: each file after what it installs first, then what the graph planned for the names.
 //   - A file is built where its source is, so it is shown by its path, with the source it is built from.
+//   - An overlay that two of them need is listed once.
 func neededSteps(plan neededPlan, planned []build.PlannedStep) ([]build.PlannedStep, planContext) {
 	pc := planContext{typed: map[string]string{}, dir: createPlanDir, from: map[string]string{}}
 	var steps []build.PlannedStep
+	seen := map[string]bool{}
 	for _, f := range plan.Files {
-		name := strings.TrimSuffix(filepath.Base(f.Overlay), filepath.Ext(f.Overlay))
-		steps = append(steps, build.PlannedStep{Name: name, Path: f.Overlay})
+		name, own := f.name(), f.ownStep()
+		steps = append(steps, f.missingDeps(seen)...)
+		steps = append(steps, build.PlannedStep{
+			Name: name, Path: f.Overlay,
+			DependsOn: own.DependsOn, InJob: own.InJob, RequiresInput: own.RequiresInput,
+		})
 		pc.typed[name] = name
 		pc.from[f.Overlay] = filepath.Base(f.Source)
 	}
 	for _, name := range plan.Names {
 		pc.typed[name] = name
 	}
-	return append(steps, planned...), pc
+	for _, s := range planned {
+		if !seen[s.Name] {
+			steps = append(steps, s)
+		}
+	}
+	return steps, pc
 }
 
 // writeNeededPlan prints the script blocks and, when something is to be installed, the plan block.
@@ -571,20 +638,13 @@ func writeNeededPlan(w io.Writer, needs []scriptNeeds, plan neededPlan, planned 
 	writePlan(w, steps, pc, dryRun)
 }
 
-// buildNeededFile builds one missing overlay file from the source beside it, as `create -f <source> -p <overlay>` does.
-//   - It returns the graph when a scheduler may have been given jobs.
-func buildNeededFile(ctx context.Context, f neededFile) (*build.BuildGraph, error) {
+// neededFileGraph plans one file overlay from the build source beside it, as `create -f <source> -p <overlay>` does.
+//   - What the source declares installs where the scripts' names do.
+//   - The file's job takes no --layer, and the jobs for what it declares take the one typed.
+func neededFileGraph(ctx context.Context, f neededFile) (*build.BuildGraph, error) {
 	absPrefix := strings.TrimSuffix(f.Overlay, filepath.Ext(f.Overlay))
 	outputDir := filepath.Dir(absPrefix)
 
-	if utils.IsCondaFile(f.Source) {
-		bo, err := build.NewCondaObjectWithSource(filepath.Base(absPrefix), f.Source, outputDir, false)
-		if err != nil {
-			return nil, err
-		}
-		usage.Worked()
-		return nil, bo.Build(ctx, false)
-	}
 	bo, err := build.FromExternalSource(ctx, absPrefix, f.Source, strings.HasSuffix(f.Source, ".def"), outputDir, false)
 	if err != nil {
 		return nil, err
@@ -601,6 +661,26 @@ func buildNeededFile(ctx context.Context, f neededFile) (*build.BuildGraph, erro
 		return nil, err
 	}
 	graph.SetJobFlags(createJobFlagsFor(""))
+	graph.SetDependencyJobFlags(createJobFlags())
+	return graph, nil
+}
+
+// buildNeededFile builds one missing overlay file from the source beside it, after what the source declares.
+//   - It returns the graph when a scheduler may have been given jobs.
+func buildNeededFile(ctx context.Context, f neededFile) (*build.BuildGraph, error) {
+	if utils.IsCondaFile(f.Source) {
+		absPrefix := strings.TrimSuffix(f.Overlay, filepath.Ext(f.Overlay))
+		bo, err := build.NewCondaObjectWithSource(filepath.Base(absPrefix), f.Source, filepath.Dir(absPrefix), false)
+		if err != nil {
+			return nil, err
+		}
+		usage.Worked()
+		return nil, bo.Build(ctx, false)
+	}
+	graph, err := neededFileGraph(ctx, f)
+	if err != nil {
+		return nil, err
+	}
 	return graph, graph.Run(ctx)
 }
 
@@ -639,6 +719,8 @@ func runCreateNeededBy(ctx context.Context, args []string) {
 	}
 	plan.Names = kept
 	plan.Refused = append(plan.Refused, refused...)
+	plan.Files, refused = planNeededFiles(ctx, plan.Files)
+	plan.Refused = append(plan.Refused, refused...)
 
 	if createDryRun {
 		if createJSON {
@@ -652,7 +734,8 @@ func runCreateNeededBy(ctx context.Context, args []string) {
 		return
 	}
 
-	pending := len(plan.Files) + builtCount(planned)
+	steps, _ := neededSteps(plan, planned)
+	pending := builtCount(steps)
 	asking := pending > 0 && !utils.ShouldAnswerYes()
 	if !utils.QuietMode || asking {
 		writeNeededPlan(os.Stdout, needs, plan, planned, false)
@@ -672,13 +755,23 @@ func runCreateNeededBy(ctx context.Context, args []string) {
 		return
 	}
 
-	failed, jobs, built := len(plan.Refused) > 0, 0, 0
+	failed, built := len(plan.Refused) > 0, 0
+	// A job two graphs wait for is one job.
+	jobs, installed := map[string]bool{}, map[string]bool{}
+	record := func(graph *build.BuildGraph) {
+		if jobsOf(graph) == 0 {
+			return
+		}
+		for _, id := range graph.GetJobIDs() {
+			jobs[id] = true
+		}
+	}
 	for _, f := range plan.Files {
 		graph, err := buildNeededFile(ctx, f)
-		jobs += jobsOf(graph)
+		record(graph)
 		if err == nil {
 			if jobsOf(graph) == 0 {
-				built++
+				built += len(f.missingDeps(installed)) + 1
 			}
 			continue
 		}
@@ -691,12 +784,12 @@ func runCreateNeededBy(ctx context.Context, args []string) {
 	if len(plan.Names) > 0 {
 		planShown = true
 		graph, n := buildPackages(ctx, plan.Names)
-		jobs += jobsOf(graph)
+		record(graph)
 		built += n
 	}
 	switch {
-	case jobs > 0:
-		utils.PrintNote("%d scheduler job(s) submitted. exiting with code %d", jobs, ExitCodeJobsSubmitted)
+	case len(jobs) > 0:
+		utils.PrintNote("%d scheduler job(s) submitted. exiting with code %d", len(jobs), ExitCodeJobsSubmitted)
 		exit(ExitCodeJobsSubmitted)
 	case failed:
 		exit(ExitCodeError)
@@ -725,17 +818,27 @@ func reportNeededPlan(needs []scriptNeeds, plan neededPlan, planned []build.Plan
 		step.Scripts = wantedBy(func(r string) bool { return r == d.Request })
 		doc.Steps = append(doc.Steps, step)
 	}
-	for _, f := range plan.Files {
-		step := neededFileStep(f)
-		step.Scripts = wantedBy(func(r string) bool { return r == f.Overlay })
-		doc.Steps = append(doc.Steps, step)
-	}
-	dependents := dependentsOf(planned)
-	for _, p := range planned {
+	steps, _ := neededSteps(plan, planned)
+	dependents := dependentsOf(steps)
+	add := func(p build.PlannedStep) {
 		step := reportStep(p)
 		step.Dependents = dependents[p.Name]
 		step.Scripts = wantedBy(func(r string) bool { return plan.Resolved[r] == p.Name })
 		doc.Steps = append(doc.Steps, step)
+	}
+	seen := map[string]bool{}
+	for _, f := range plan.Files {
+		for _, p := range f.missingDeps(seen) {
+			add(p)
+		}
+		step := neededFileStep(f)
+		step.Scripts = wantedBy(func(r string) bool { return r == f.Overlay })
+		doc.Steps = append(doc.Steps, step)
+	}
+	for _, p := range planned {
+		if !seen[p.Name] {
+			add(p)
+		}
 	}
 	for _, r := range plan.Refused {
 		step := neededRefusalStep(r)

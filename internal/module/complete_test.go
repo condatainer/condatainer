@@ -90,3 +90,33 @@ func TestShortForm(t *testing.T) {
 		}
 	}
 }
+
+// A version that is not numbered is picked only when written in full.
+func TestNewestPicksNumberedVersions(t *testing.T) {
+	for _, tt := range []struct {
+		dep, want string
+		versions  []string
+	}{
+		{"x", "v0.0.2", []string{"r204", "v0.0.2"}},
+		{"x/v0", "v0.0.2", []string{"v0.0.2"}},
+		{"x", "", []string{"r170", "r204"}},
+		{"x min=r190", "", []string{"r170", "r204"}},
+		{"x/r204", "r204", []string{"r170", "r204"}},
+	} {
+		dep, _ := ParseDep(tt.dep)
+		if got := ListOf(tt.versions).Newest(dep); got != tt.want {
+			t.Errorf("Newest(%s) of %v = %q, want %q", tt.dep, tt.versions, got, tt.want)
+		}
+	}
+}
+
+func TestNumberedVersion(t *testing.T) {
+	for version, want := range map[string]bool{
+		"1.22": true, "2.7.11b": true, "10e": true, "v0.0.2": true,
+		"": false, "v": false, "r204": false, "VR01.266": false, "dev": false, "gencode": false,
+	} {
+		if got := NumberedVersion(version); got != want {
+			t.Errorf("NumberedVersion(%q) = %v, want %v", version, got, want)
+		}
+	}
+}

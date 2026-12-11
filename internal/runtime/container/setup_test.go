@@ -329,12 +329,11 @@ func TestSelectRootNoneEligible(t *testing.T) {
 	}
 }
 
-// A :ro/:rw suffix on the overlay path must not defeat the eligibility
-// lookup, which is keyed by the clean path.
+// A :ro/:rw suffix says how to mount an overlay. The root is not mounted, so it is looked up and returned without one.
 func TestSelectRootStripsMountSuffix(t *testing.T) {
 	root, rest := selectRootWith([]string{"/images/ubuntu24--base.sqf:ro"}, eligibility("/images/ubuntu24--base.sqf"))
-	if root != "/images/ubuntu24--base.sqf:ro" {
-		t.Errorf("root = %q, want the suffixed entry returned as given", root)
+	if root != "/images/ubuntu24--base.sqf" {
+		t.Errorf("root = %q, want the path without its suffix", root)
 	}
 	if len(rest) != 0 {
 		t.Errorf("rest = %v, want empty", rest)

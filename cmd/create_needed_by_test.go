@@ -9,8 +9,11 @@ import (
 	"testing"
 
 	"github.com/condatainer/condatainer/internal/build"
+	"github.com/condatainer/condatainer/internal/catalog"
+	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/project/lock"
 	"github.com/condatainer/condatainer/internal/settings/settingstest"
+	"github.com/condatainer/condatainer/internal/testenv"
 )
 
 func writeFiles(t *testing.T, dir string, files map[string]string) {
@@ -331,6 +334,69 @@ func TestNeededStepsListFilesFirstAndTakeTheSourceAsANote(t *testing.T) {
 	}
 	if pc.typed["bwa/0.7.19"] != "bwa/0.7.19" {
 		t.Errorf("a name a script asks for is not typed: %v", pc.typed)
+	}
+}
+
+// What a file installs first is listed before it, and once however many need it.
+func TestNeededStepsListWhatAFileInstallsOnce(t *testing.T) {
+	dep := build.PlannedStep{Name: "ref/base", Path: "/images/ref--base.sqf"}
+	file := func(name string) neededFile {
+		return neededFile{
+			Overlay: "/data/" + name + ".sqf", Source: "/data/" + name + ".sh",
+			Steps: []build.PlannedStep{dep, {Name: "demo/" + name, DependsOn: []string{dep.Name}}},
+		}
+	}
+	plan := neededPlan{Files: []neededFile{file("a"), file("b")}, Names: []string{dep.Name}}
+	steps, _ := neededSteps(plan, []build.PlannedStep{dep})
+
+	var names []string
+	for _, s := range steps {
+		names = append(names, s.Name)
+	}
+	if want := []string{"ref/base", "demo/a", "demo/b"}; !slices.Equal(names, want) {
+		t.Fatalf("steps = %v, want %v", names, want)
+	}
+	if builtCount(steps) != 3 {
+		t.Errorf("count = %d, want 3", builtCount(steps))
+	}
+	if got := dependentsOf(steps)[dep.Name]; !slices.Equal(got, []string{"demo/a", "demo/b"}) {
+		t.Errorf("dependents = %v", got)
+	}
+}
+
+// A name with a miss further down is refused alone, and the others are planned.
+func TestPlanNeededNamesRefusesAnIndirectMissAlone(t *testing.T) {
+	root := t.TempDir()
+	for name, body := range map[string]string{
+		"demo/need/ok":  "",
+		"demo/need/bad": "#DEP: demo/none/here\n",
+	} {
+		path := filepath.Join(root, "recipes", filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(testenv.Recipe(name, body)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	oldSources, oldDir := config.Global.Sources, createPlanDir
+	config.Global.Sources = []catalog.Spec{{Name: "test", Base: root}}
+	settingstest.OverrideList(t, "channels")
+	config.ResetCatalog()
+	t.Cleanup(func() {
+		config.Global.Sources, createPlanDir = oldSources, oldDir
+		config.ResetCatalog()
+	})
+
+	steps, kept, refused, err := planNeededNames(t.Context(), []string{"demo/need/bad", "demo/need/ok"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(kept, []string{"demo/need/ok"}) || len(steps) != 1 {
+		t.Errorf("kept %v with steps %v", kept, steps)
+	}
+	if len(refused) != 1 || refused[0].Request != "demo/need/bad" || !strings.Contains(refused[0].Reason, "demo/none/here") {
+		t.Errorf("refused = %v, want demo/need/bad for its dependency", refused)
 	}
 }
 

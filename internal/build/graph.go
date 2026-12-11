@@ -40,14 +40,27 @@ type BuildGraph struct {
 	// jobFlags are the create flags that change what a build produces or where it
 	// lands, repeated on every submitted job's command line.
 	jobFlags []string
+	// depJobFlags replace jobFlags for a node that is not a file, when set.
+	depJobFlags []string
 }
 
 // SetJobFlags sets the flags every submitted job's create command carries, as
 // separate arguments.
 func (bg *BuildGraph) SetJobFlags(flags []string) { bg.jobFlags = flags }
 
-// NewBuildGraph creates a BuildGraph from a list of BuildObjects
-// All overlays are stored in imagesDir regardless of type
+// SetDependencyJobFlags sets other flags for the jobs that build what a file declares.
+func (bg *BuildGraph) SetDependencyJobFlags(flags []string) { bg.depJobFlags = flags }
+
+// jobFlagsFor are the flags the job that builds obj carries.
+func (bg *BuildGraph) jobFlagsFor(obj *BuildObject) []string {
+	if !obj.fromFile && bg.depJobFlags != nil {
+		return bg.depJobFlags
+	}
+	return bg.jobFlags
+}
+
+// NewBuildGraph creates a BuildGraph from a list of BuildObjects.
+// A dependency's overlay is stored in imagesDir regardless of type.
 func NewBuildGraph(ctx context.Context, buildObjects []*BuildObject, imagesDir string, submitJobs bool, update bool) (*BuildGraph, error) {
 	bg := &BuildGraph{
 		graph:           make(map[string]*BuildObject),
@@ -123,18 +136,26 @@ func (bg *BuildGraph) resolvePlan(ctx context.Context, roots []string, hidden ma
 		return err
 	}
 	// A channel:: root is conda's: no recipe answers for it, and it has no #DEP:.
-	var order []*BuildObject
+	var order, fromFiles []*BuildObject
 	var named []string
+	var files []fileRoot
 	ordered := map[string]bool{}
 	for _, name := range roots {
-		if obj := bg.graph[name]; obj.condaChannelPkg == "" {
+		switch obj := bg.graph[name]; {
+		case obj.fromFile:
+			fromFiles = append(fromFiles, obj)
+			// One whose overlay is there builds nothing, so nothing is installed for it.
+			if !bg.installedAlready(obj) {
+				files = append(files, fileRoot{name, obj.Dependencies()})
+			}
+		case obj.condaChannelPkg == "":
 			named = append(named, name)
-		} else if !ordered[name] {
+		case !ordered[name]:
 			ordered[name] = true
 			order = append(order, obj)
 		}
 	}
-	plan, err := resolveDeps(ctx, cat, named, InstalledVersions(hidden))
+	plan, err := resolveDeps(ctx, cat, named, InstalledVersions(hidden), files...)
 	if err != nil {
 		return err
 	}
@@ -156,12 +177,14 @@ func (bg *BuildGraph) resolvePlan(ctx context.Context, roots []string, hidden ma
 			}
 			obj, err = NewBuildObject(ctx, name, false, bg.imagesDir, false)
 			if err != nil {
-				return fmt.Errorf("failed to create BuildObject for dependency '%s': %w", name, err)
+				return fmt.Errorf("dependency %s: %w", name, err)
 			}
 			bg.graph[name] = obj
 		}
 		order = append(order, obj)
 	}
+	// A file comes after what it declares.
+	order = append(order, fromFiles...)
 
 	// Settled before the split below: a node with a prebuilt to pull is local
 	// work, whatever its recipe would ask of a scheduler.
@@ -185,11 +208,12 @@ func (bg *BuildGraph) resolvePlan(ctx context.Context, roots []string, hidden ma
 // splitWork sends each node of order, dependencies first, to the scheduler or to the foreground.
 //   - A node goes to the scheduler when it asks for it and jobs can be submitted, and a pulled node never does.
 //   - A node that waits for a dependency that is a job is a job too, queued behind it. Every foreground build runs before any job is submitted, so it would find that dependency missing.
+//   - A node this process already submitted stays a job.
 func (bg *BuildGraph) splitWork(order []*BuildObject, canSubmit bool) {
 	jobs := make(map[string]bool)
 	for _, obj := range order {
 		pull := obj.prebuilt.choice == prebuiltPull
-		scheduled := canSubmit && !pull && (obj.RequiresScheduler() || bg.waitsForJob(obj, jobs))
+		scheduled := obj.submittedJob() != "" || canSubmit && !pull && (obj.RequiresScheduler() || bg.waitsForJob(obj, jobs))
 		if scheduled {
 			bg.schedulerBuilds = append(bg.schedulerBuilds, obj)
 			jobs[obj.NameVersion()] = true
@@ -396,6 +420,11 @@ func (bg *BuildGraph) runSchedulerStep() error {
 		if bg.installedAlready(obj) {
 			continue
 		}
+		// Another graph's job builds it, so this one waits for that job.
+		if id := obj.submittedJob(); id != "" {
+			bg.jobIDs[obj.NameVersion()] = id
+			continue
+		}
 		logging.FromContext(bg.ctx).Debug("processing overlay (scheduler job)", "name", obj.NameVersion())
 
 		// Collect dependency job IDs
@@ -492,7 +521,7 @@ func (bg *BuildGraph) submitJob(obj *BuildObject, depIDs []string) (string, erro
 	// Create job specification
 	jobSpec := &scheduler.JobSpec{
 		Name:           obj.NameVersion(),
-		Command:        buildSchedulerCreateCommand(obj.jobTarget(), bg.jobFlags, bg.update, obj.StoreOverflow(), config.Global.SkipPrebuilt || obj.prebuilt.choice == prebuiltNone, obj.InputAnswers()),
+		Command:        buildSchedulerCreateCommand(obj.jobTarget(), bg.jobFlagsFor(obj), bg.update, obj.StoreOverflow(), config.Global.SkipPrebuilt || obj.prebuilt.choice == prebuiltNone, obj.InputAnswers()),
 		Specs:          specs,
 		DepJobIDs:      depIDs,
 		OverrideOutput: true,
@@ -524,7 +553,8 @@ func (bg *BuildGraph) submitJob(obj *BuildObject, depIDs []string) (string, erro
 	// Update lock with the actual job ID now that we have it.
 	pendingLock.JobID = jobID
 	_ = overwriteBuildLockFile(lockPath, pendingLock) // best-effort; we already hold the lock
-	obj.Cleanup(false)                                //nolint:errcheck
+	submittedJobs.Store(obj.tgt.Lock, jobID)
+	obj.Cleanup(false) //nolint:errcheck
 
 	log.Info("Submitted scheduler job", "type", bg.scheduler.GetType(), "jobID", jobID, "name", obj.NameVersion())
 	return jobID, nil

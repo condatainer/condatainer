@@ -46,6 +46,9 @@ var ErrDataRange = errors.New("min= and max= bound a version, and a data overlay
 // ErrNoRelease reports a #DEP: that nothing installed, no source and no conda channel answers in range.
 var ErrNoRelease = errors.New("no release satisfies the dependency")
 
+// errNoPackage reports a #DEP: that conda's channels do not have either, since the sources are asked first.
+var errNoPackage = errors.New("no source or conda channel has it")
+
 // condaVersions lists the versions conda's configured channels offer for a package, newest first. Tests replace it.
 var condaVersions = func(name string) ([]string, error) {
 	channels := conda.Channels()
@@ -54,7 +57,7 @@ var condaVersions = func(name string) ([]string, error) {
 		return nil, err
 	}
 	if len(results) == 0 {
-		return nil, fmt.Errorf("no conda package named %s in %s", name, strings.Join(channels, ", "))
+		return nil, errNoPackage
 	}
 	return results[0].Versions, nil
 }
@@ -68,10 +71,17 @@ type depPlan struct {
 	Resolved map[string]string
 }
 
-// resolveDeps walks the dependency graph of roots and returns it in build order.
+// fileRoot is a script given as a file: its name and the #DEP: it declares.
+type fileRoot struct {
+	name string
+	deps []string
+}
+
+// resolveDeps walks the dependency graph of roots and files and returns it in build order.
 //   - It runs over Entry, so a whole tree is computed from the index without fetching a recipe.
 //   - A node no source provides carries a nil Entry rather than failing the walk — that is the normal path for a conda package.
-func resolveDeps(ctx context.Context, cat catalog.Catalog, roots []string, have module.Have) (*depPlan, error) {
+//   - A file's name is not looked up, and its own node is not in the order.
+func resolveDeps(ctx context.Context, cat catalog.Catalog, roots []string, have module.Have, files ...fileRoot) (*depPlan, error) {
 	r := newResolver(cat, have)
 	for _, root := range roots {
 		dep, err := module.ParseDep(root)
@@ -79,6 +89,12 @@ func resolveDeps(ctx context.Context, cat catalog.Catalog, roots []string, have 
 			return nil, err
 		}
 		if err := r.visit(ctx, dep, nil, ""); err != nil {
+			return nil, err
+		}
+	}
+
+	for _, file := range files {
+		if err := r.visitFile(ctx, file); err != nil {
 			return nil, err
 		}
 	}
@@ -165,6 +181,22 @@ func (r *resolver) visit(ctx context.Context, dep module.Dep, vars map[string]st
 	r.placed[key] = node.Name()
 	r.resolved[dep.String()] = node.Name()
 	r.order = append(r.order, node)
+	return nil
+}
+
+// visitFile resolves what a file declares, with its name on the stack so that a dependency leading back to it is a cycle.
+func (r *resolver) visitFile(ctx context.Context, file fileRoot) error {
+	r.onStack[file.name], r.stack = true, append(r.stack, file.name)
+	for _, raw := range file.deps {
+		dep, err := module.ParseDep(raw)
+		if err != nil {
+			return err
+		}
+		if err := r.visit(ctx, dep, nil, file.name); err != nil {
+			return err
+		}
+	}
+	r.onStack[file.name], r.stack = false, r.stack[:len(r.stack)-1]
 	return nil
 }
 
@@ -287,6 +319,9 @@ func (r *resolver) newestConda(dep module.Dep) (string, error) {
 	}
 	best := module.ListOf(versions).Newest(dep)
 	if best == "" {
+		if len(versions) > 0 && !slices.ContainsFunc(versions, module.NumberedVersion) {
+			return "", fmt.Errorf("%w: #DEP: %s; conda lists %s, so write one in full", ErrNoRelease, dep, listedRange(versions))
+		}
 		return "", fmt.Errorf("%w: #DEP: %s; conda lists %s", ErrNoRelease, dep, listedRange(versions))
 	}
 	return best, nil

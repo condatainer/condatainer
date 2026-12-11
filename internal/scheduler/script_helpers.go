@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"log/slog"
 
@@ -315,11 +316,63 @@ func parseMemoryMB(memStr string) (int64, error) {
 	return mb, nil
 }
 
-// stripInlineComment removes everything after the first '#' character (inline comment).
+// stripInlineComment removes an inline comment: everything from the first '#' outside quotes and not escaped.
 // Returns the trimmed string without the comment.
 func stripInlineComment(s string) string {
-	if idx := strings.Index(s, "#"); idx >= 0 {
-		s = s[:idx]
+	var quote byte
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case c == '\\':
+			i++
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			}
+		case c == '"' || c == '\'':
+			quote = c
+		case c == '#':
+			return strings.TrimSpace(s[:i])
+		}
 	}
 	return strings.TrimSpace(s)
+}
+
+// directivePath writes a path for a directive line, in double quotes when the line would otherwise split or cut it.
+//   - A path with no space, quote, backslash or '#' is written as it is.
+func directivePath(path string) string {
+	if !strings.ContainsAny(path, " \"'\\#") {
+		return path
+	}
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(path) + `"`
+}
+
+// unquotePath reads a path from a directive line: quotes group, and a backslash keeps the character after it.
+func unquotePath(value string) string {
+	var b strings.Builder
+	var quote byte
+	for i := 0; i < len(value); i++ {
+		switch c := value[i]; {
+		case c == '\\' && i+1 < len(value):
+			i++
+			b.WriteByte(value[i])
+		case quote != 0 && c == quote:
+			quote = 0
+		case quote == 0 && (c == '"' || c == '\''):
+			quote = c
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
+}
+
+// checkJobLines refuses a job whose name, paths or accounting values hold a control character: a newline would end the line they are written in.
+func checkJobLines(jobSpec *JobSpec, outputDir string) error {
+	c := jobSpec.Specs.Control
+	for _, value := range []string{jobSpec.Name, outputDir, c.JobName, c.WorkDir, c.AbsStdout(), c.AbsStderr(), c.Partition, c.Account, c.MailUser} {
+		if strings.ContainsFunc(value, unicode.IsControl) {
+			return fmt.Errorf("%w: %q", ErrControlChar, value)
+		}
+	}
+	return nil
 }

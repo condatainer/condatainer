@@ -171,11 +171,13 @@ func (l *LsfScheduler) parseRuntimeConfig(directives []string) (RuntimeConfig, [
 			rc.JobName, _ = flagValue(flag, "-J")
 		case flagMatches(flag, "-cwd"):
 			v, _ := flagValue(flag, "-cwd")
-			rc.WorkDir = absPath(v)
+			rc.WorkDir = absPath(unquotePath(v))
 		case flagMatches(flag, "-o"):
-			rc.Stdout, _ = flagValue(flag, "-o")
+			v, _ := flagValue(flag, "-o")
+			rc.Stdout = unquotePath(v)
 		case flagMatches(flag, "-e"):
-			rc.Stderr, _ = flagValue(flag, "-e")
+			v, _ := flagValue(flag, "-e")
+			rc.Stderr = unquotePath(v)
 		case flag == "-B":
 			rc.EmailOnBegin = true
 		case flag == "-N":
@@ -495,6 +497,10 @@ func (l *LsfScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string) 
 	// No TasksPerNode normalization: TasksPerNode=0 means "freely distributed" and
 	// routes to the no-span MPI path in generation. span[ptile=0] is never emitted.
 
+	if err := checkJobLines(jobSpec, outputDir); err != nil {
+		return "", err
+	}
+
 	// Create output directory if specified
 	if outputDir != "" {
 		if err := utils.MkdirAllShared(outputDir); err != nil {
@@ -577,13 +583,13 @@ func (l *LsfScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string) 
 
 	// Add custom stdout if specified
 	if specs.Control.WorkDir != "" {
-		fmt.Fprintf(writer, "#BSUB -cwd %s\n", specs.Control.WorkDir)
+		fmt.Fprintf(writer, "#BSUB -cwd %s\n", directivePath(specs.Control.WorkDir))
 	}
 	if specs.Control.Stdout != "" {
-		fmt.Fprintf(writer, "#BSUB -o %s\n", specs.Control.AbsStdout())
+		fmt.Fprintf(writer, "#BSUB -o %s\n", directivePath(specs.Control.AbsStdout()))
 	}
 	if specs.Control.Stderr != "" {
-		fmt.Fprintf(writer, "#BSUB -e %s\n", specs.Control.AbsStderr())
+		fmt.Fprintf(writer, "#BSUB -e %s\n", directivePath(specs.Control.AbsStderr()))
 	}
 
 	// Add email notifications if specified

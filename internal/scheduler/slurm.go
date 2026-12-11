@@ -200,11 +200,13 @@ func (s *SlurmScheduler) parseRuntimeConfig(directives []string) (RuntimeConfig,
 			rc.JobName, _ = flagValue(flag, "--job-name", "-J")
 		case flagMatches(flag, "--chdir", "-D"):
 			v, _ := flagValue(flag, "--chdir", "-D")
-			rc.WorkDir = absPath(v)
+			rc.WorkDir = absPath(unquotePath(v))
 		case flagMatches(flag, "--output", "-o"):
-			rc.Stdout, _ = flagValue(flag, "--output", "-o")
+			v, _ := flagValue(flag, "--output", "-o")
+			rc.Stdout = unquotePath(v)
 		case flagMatches(flag, "--error", "-e"):
-			rc.Stderr, _ = flagValue(flag, "--error", "-e")
+			v, _ := flagValue(flag, "--error", "-e")
+			rc.Stderr = unquotePath(v)
 		case flagMatches(flag, "--partition", "-p"):
 			rc.Partition, _ = flagValue(flag, "--partition", "-p")
 		case flagMatches(flag, "--account", "-A"):
@@ -561,6 +563,10 @@ func (s *SlurmScheduler) parseResourceSpec(directives []string) (*ResourceSpec, 
 func (s *SlurmScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string) (string, error) {
 	specs := jobSpec.Specs
 
+	if err := checkJobLines(jobSpec, outputDir); err != nil {
+		return "", err
+	}
+
 	// Create output directory if specified (scripts still live in outputDir)
 	if outputDir != "" {
 		if err := utils.MkdirAllShared(outputDir); err != nil {
@@ -617,13 +623,13 @@ func (s *SlurmScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string
 		fmt.Fprintf(writer, "#SBATCH --job-name=%s\n", ctrl.JobName)
 	}
 	if ctrl.WorkDir != "" {
-		fmt.Fprintf(writer, "#SBATCH --chdir=%s\n", ctrl.WorkDir)
+		fmt.Fprintf(writer, "#SBATCH --chdir=%s\n", directivePath(ctrl.WorkDir))
 	}
 	if ctrl.Stdout != "" {
-		fmt.Fprintf(writer, "#SBATCH --output=%s\n", ctrl.AbsStdout())
+		fmt.Fprintf(writer, "#SBATCH --output=%s\n", directivePath(ctrl.AbsStdout()))
 	}
 	if ctrl.Stderr != "" {
-		fmt.Fprintf(writer, "#SBATCH --error=%s\n", ctrl.AbsStderr())
+		fmt.Fprintf(writer, "#SBATCH --error=%s\n", directivePath(ctrl.AbsStderr()))
 	}
 	if ctrl.EmailOnBegin || ctrl.EmailOnEnd || ctrl.EmailOnFail {
 		var mailTypes []string

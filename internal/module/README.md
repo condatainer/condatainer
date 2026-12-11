@@ -34,7 +34,8 @@ A module name, such as `samtools/1.22` or `grch38/genome/gencode`, and a depende
 - One function, `Complete`, turns what a person or a script wrote into one name, over pools of candidates: what is installed, what the recipes offer, what a project pins, a slot's choices. One name must not resolve two ways by who asked.
 - It tries the name as written, and then under the distro once that came up empty. Using the name as typed is not a guess. Prepending a distro is.
 - Each of the two goes exact, then app, then os. Every pool answers a step before the next step starts, so an installed release never beats an offered one a step earlier.
-- A bare or partial name completes only to a version that starts with a digit, and the name has at most three parts: `samtools/1.24`, `ubuntu24/r/4.6.1`.
+- A bare or partial name completes only to a version that starts with a digit, or a `v` and a digit, and the name has at most three parts: `samtools/1.24`, `ubuntu24/r/4.6.1`.
+  - One rule picks from what is installed, offered and listed by conda, so what a build installs is what a run finds.
   - A name that ends in a label, such as `grch38/genome/gencode`, resolves only when written in full. Sibling entries there are alternative sources, not versions.
   - An exact name always resolves, whatever its last part.
 - A range reaches what a partial name reaches, and drops what it does not admit.

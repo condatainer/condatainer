@@ -2,6 +2,7 @@ package build
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -532,6 +533,20 @@ func TestDescriptionOfASourceBuild(t *testing.T) {
 	}
 }
 
+// A name of several parts is one file, whether or not it is also given as the artifact's name.
+func TestCondaFileOfANameWithParts(t *testing.T) {
+	dir := t.TempDir()
+	for _, opts := range [][]Option{nil, {WithName("demo/range")}} {
+		b, err := NewCondaObjectWithPackages("demo/range", []string{"zlib"}, dir, false, opts...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := filepath.Join(dir, "demo--range.sqf"); b.tgt.Path != want || b.NameVersion() != "demo/range" {
+			t.Errorf("with %d options: %s at %s, want demo/range at %s", len(opts), b.NameVersion(), b.tgt.Path, want)
+		}
+	}
+}
+
 // A described build takes the user's description, and its scheduler job repeats
 // it.
 func TestSetDescription(t *testing.T) {
@@ -548,5 +563,84 @@ func TestSetDescription(t *testing.T) {
 	}
 	if got := strings.Join(b.jobTarget(), " "); got != "nvim --desc Editor" {
 		t.Errorf("job target = %q, want the name and --desc", got)
+	}
+}
+
+// A name of more than two parts is no conda package, so what is missing is its recipe.
+func TestCondaFieldsReportAMissingRecipe(t *testing.T) {
+	for name, noRecipe := range map[string]bool{
+		"grch38/genome/gencode": true,
+		"ubuntu24/r/4.6.1":      true,
+		"samtools":              false,
+	} {
+		b := &BuildObject{spec: Spec{Image: ImageSpec{Name: name}}}
+		err := b.setupCondaFields()
+		if err == nil || errors.Is(err, ErrNoRecipe) != noRecipe {
+			t.Errorf("%s: err = %v, want ErrNoRecipe %v", name, err, noRecipe)
+		}
+	}
+}
+
+// A file's #DEP: are planned into the images directory, and a source's recipe of its name adds nothing.
+func TestAFileBuildPlansItsOwnDependencies(t *testing.T) {
+	root := writeRecipe(t, "demo/needs/x", "#DEP: demo/other/b\n")
+	for name, content := range map[string]string{
+		"demo/dep/a":    "",
+		"demo/other/b":  "",
+		"demo/dep/loop": "#DEP: demo/needs/x\n",
+	} {
+		path := filepath.Join(root, "recipes", filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o775); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(testenv.Recipe(name, content)), 0o664); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setTestSource(t, root)
+
+	plan := func(t *testing.T, dep, images, out string) (*BuildGraph, error) {
+		t.Helper()
+		script := filepath.Join(t.TempDir(), "x.sh")
+		text := "#!/usr/bin/env bash\n#TYPE: data\n#TARGET: demo/needs/x\n#DEP: " + dep + "\necho x > \"$CNT_BUILD_PREFIX/x\"\n"
+		if err := os.WriteFile(script, []byte(text), 0o664); err != nil {
+			t.Fatal(err)
+		}
+		obj, err := FromExternalSource(PlanOnly(t.Context()), filepath.Join(out, "x"), script, false, out, false)
+		if err != nil {
+			t.Fatalf("FromExternalSource: %v", err)
+		}
+		return NewBuildGraph(PlanOnly(t.Context()), []*BuildObject{obj}, images, false, false)
+	}
+	steps := func(g *BuildGraph) []string {
+		var out []string
+		for _, step := range g.Plan() {
+			out = append(out, step.Name+" in "+filepath.Dir(step.Path))
+		}
+		return out
+	}
+
+	images, out := t.TempDir(), t.TempDir()
+	graph, err := plan(t, "demo/dep/a", images, out)
+	if err != nil {
+		t.Fatalf("NewBuildGraph: %v", err)
+	}
+	if got, want := steps(graph), []string{"demo/dep/a in " + images, "demo/needs/x in " + out}; !slices.Equal(got, want) {
+		t.Errorf("plan = %v, want %v", got, want)
+	}
+
+	if _, err := plan(t, "demo/dep/loop", images, out); err == nil || !strings.Contains(err.Error(), "dependency cycle") {
+		t.Errorf("a dependency leading back to the file: err = %v, want a cycle", err)
+	}
+
+	if err := os.WriteFile(filepath.Join(out, "x.sqf"), []byte("x"), 0o664); err != nil {
+		t.Fatal(err)
+	}
+	graph, err = plan(t, "demo/dep/a", images, out)
+	if err != nil {
+		t.Fatalf("NewBuildGraph: %v", err)
+	}
+	if got, want := steps(graph), []string{"demo/needs/x in " + out}; !slices.Equal(got, want) {
+		t.Errorf("plan with the output there = %v, want %v", got, want)
 	}
 }

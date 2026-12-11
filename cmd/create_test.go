@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -179,6 +180,45 @@ func TestDerivePrefixFromFile(t *testing.T) {
 					tc.file, tc.prefix, tc.nm, got, tc.want)
 			}
 		})
+	}
+}
+
+// A package without --name or --prefix names its overlay, so it follows the name rule. Only a version range is told where to go.
+func TestCheckPackageArg(t *testing.T) {
+	for _, arg := range []string{"samtools", "python=3.12", "samtools--1.22", "grch38/genome/gencode", "bioconda::star/2.7.11b"} {
+		if err := checkPackageArg(arg); err != nil {
+			t.Errorf("checkPackageArg(%q): %v", arg, err)
+		}
+	}
+	for arg, ranged := range map[string]bool{
+		"python>=3.10": true, "python<3.12": true, "python==3.12": true, "python~=3.10": true,
+		"python=3.10,<3.12": true, "conda-forge::python>=3.10": true, "samtools@1.22": false, "python/3.12.*": false,
+	} {
+		err := checkPackageArg(arg)
+		if !errors.Is(err, module.ErrInvalidName) {
+			t.Errorf("checkPackageArg(%q) = %v, want an invalid name", arg, err)
+			continue
+		}
+		if got := strings.Contains(err.Error(), "-n or -p"); got != ranged {
+			t.Errorf("checkPackageArg(%q) = %q, advises -n or -p: %v, want %v", arg, err, got, ranged)
+		}
+	}
+}
+
+func TestNameWinsOverTheScriptTarget(t *testing.T) {
+	prevName, prevPrefix := createName, createPrefix
+	t.Cleanup(func() { createName, createPrefix = prevName, prevPrefix })
+	createName, createPrefix = "demo/named", ""
+
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{"one.sh": "#!/usr/bin/env bash\n#TYPE: data\n#TARGET: demo/one\necho > \"$CNT_BUILD_PREFIX/x\"\n"})
+	bo, err := build.FromExternalSource(build.PlanOnly(t.Context()), filepath.Join(dir, "demo--named"),
+		filepath.Join(dir, "one.sh"), false, dir, false, sourceBuildOptions()...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := bo.NameVersion(); got != "demo/named" {
+		t.Errorf("name = %q, want demo/named", got)
 	}
 }
 

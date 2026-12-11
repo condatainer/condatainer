@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/condatainer/condatainer/internal/artifact"
@@ -32,6 +33,9 @@ import (
 
 // ErrBuildDirExists reports a build workspace directory that is already there.
 var ErrBuildDirExists = errors.New("build directory already exists")
+
+// ErrNoRecipe reports a name only a recipe can have, which no source holds.
+var ErrNoRecipe = errors.New("no source has a recipe of this name")
 
 // ErrBuildCancelled reports a build the user interrupted. It is a context.Canceled, which a command exits on without printing.
 var ErrBuildCancelled = fmt.Errorf("build cancelled by user: %w", context.Canceled)
@@ -58,6 +62,8 @@ type ScriptSpecs = scheduler.ScriptSpecs
 // BuildObject holds all state and implements all build operations.
 type BuildObject struct {
 	buildSource string
+	// fromFile is a script or definition the user gave as a file. Its #DEP: are its own, and its name is not one the sources answer.
+	fromFile bool
 	// packages are the specs of a Conda build of several packages, each as typed.
 	packages []string
 	// submitJob is whether the build may go to the scheduler. A job re-runs
@@ -328,7 +334,10 @@ func (b *BuildObject) setupCondaFields() error {
 			if b.condaChannelPkg != "" {
 				return fmt.Errorf("channel-annotated package requires a version (e.g. %s=1.0)", b.condaChannelPkg)
 			}
-			return fmt.Errorf("conda package must be in format name/version, got: %s", b.spec.Image.Name)
+			if len(parts) > 2 {
+				return ErrNoRecipe
+			}
+			return errors.New("conda package must be in format name/version")
 		}
 		b.packageName = parts[0]
 		b.packageVersion = parts[1]
@@ -410,9 +419,24 @@ func (b *BuildObject) updateBuildLock(info BuildLockInfo) error {
 	return overwriteBuildLockFile(b.tgt.Lock, info)
 }
 
+// submittedJobs maps a lock file to the job this process submitted for it.
+var submittedJobs sync.Map
+
+// submittedJob is the job this process submitted that holds b's lock, or "".
+func (b *BuildObject) submittedJob() string {
+	id, ok := submittedJobs.Load(b.tgt.Lock)
+	if !ok {
+		return ""
+	}
+	if info, err := b.readBuildLock(); err != nil || info.JobID != id {
+		return ""
+	}
+	return id.(string)
+}
+
 // abandonedLock returns the owner of a build lock that is gone, or nil. It changes nothing.
 //   - A live owner is an error. So is one that cannot be checked, and the error says why.
-//   - This job's own lock is not abandoned: createBuildLock adopts it.
+//   - This job's own lock is not abandoned: createBuildLock adopts it. Neither is a job this process submitted, which a plan waits for.
 //   - A lock that cannot be read and that nothing holds has a zero owner.
 func (b *BuildObject) abandonedLock() (*BuildLockInfo, error) {
 	if !utils.FileExists(b.tgt.Lock) {
@@ -434,6 +458,9 @@ func (b *BuildObject) abandonedLock() (*BuildLockInfo, error) {
 	stale, jobStatus, checkErr := isBuildLockStale(b.tgt.Lock, info)
 	if stale {
 		return &info, nil
+	}
+	if info.JobID != "" && info.JobID == b.submittedJob() {
+		return nil, nil
 	}
 	if checkErr != nil {
 		return nil, fmt.Errorf("build lock found for %s: %w.\nLock file: %s", name, checkErr, b.tgt.Lock)
@@ -989,9 +1016,9 @@ func nameFor(fallback string, opts []Option) string {
 }
 
 // NewCondaObjectWithSource creates a Conda BuildObject packing one image from a
-// YAML or spec file into imagesDir/<nameVersion>.sqf. With an empty file it
-// installs the package nameVersion names. With WithName, nameVersion only spells
-// the file, verbatim, and the option is the artifact's name.
+// YAML or spec file into imagesDir/<nameVersion>.sqf, a / in it written as --.
+// With an empty file it installs the package nameVersion names. With WithName,
+// nameVersion only spells the file, and the option is the artifact's name.
 func NewCondaObjectWithSource(nameVersion, file, imagesDir string, update bool, opts ...Option) (*BuildObject, error) {
 	return newCondaObject(nameVersion, file, nil, imagesDir, update, opts)
 }
@@ -1006,7 +1033,7 @@ func newCondaObject(nameVersion, file string, packages []string, imagesDir strin
 	normalized := module.Normalize(nameVersion)
 	name, fileStem := normalized, strings.ReplaceAll(normalized, "/", "--")
 	if o := applyOptions(opts); o.name != "" {
-		name, fileStem = o.name, nameVersion
+		name, fileStem = o.name, strings.ReplaceAll(nameVersion, "/", "--")
 	}
 
 	// A conda environment is an app, so it always gets fast local scratch.
@@ -1147,6 +1174,7 @@ func FromExternalSource(ctx context.Context, targetPrefix, source string, isAppt
 		ws:          ws,
 		tgt:         targetFor(targetPrefix + ".sqf"),
 		buildSource: source,
+		fromFile:    true,
 		update:      update,
 		description: applyOptions(opts).description,
 	}

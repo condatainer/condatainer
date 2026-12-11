@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -224,6 +225,9 @@ Exits with code 3 if build jobs were submitted to a scheduler.`,
 		if createName == "" && createPrefix == "" && createFrom == "" {
 			normalizedArgs = make([]string, len(args))
 			for i, arg := range args {
+				if err := checkPackageArg(arg); err != nil {
+					ExitWithError("%v", err)
+				}
 				solved, err := solveCreate(cmd.Context(), arg, createLatest)
 				if err != nil {
 					ExitWithError("%v", err)
@@ -629,6 +633,9 @@ func solveCondaName(name string) (string, error) {
 	if len(results) == 0 {
 		return "", fmt.Errorf("no conda package named %q found in %s", dep.Name, strings.Join(conda.Channels(), ", "))
 	}
+	if versions := results[0].Versions; len(versions) > 0 && !slices.ContainsFunc(versions, module.NumberedVersion) {
+		return "", fmt.Errorf("no version of %s starts with a number; write one in full, such as %s/%s", dep.Name, dep.Name, versions[0])
+	}
 	return "", fmt.Errorf("no version of %q in channel %s satisfies %q", dep.Name, results[0].Channel, name)
 }
 
@@ -770,6 +777,22 @@ func checkNameSpaces(from, name string) error {
 	return nil
 }
 
+// checkPackageArg refuses a package argument that cannot name an overlay. A version range is Conda's to read, so its refusal says which flags pass it on.
+func checkPackageArg(arg string) error {
+	name := module.Normalize(arg)
+	if _, rest, found := strings.Cut(name, "::"); found {
+		name = rest
+	}
+	err := module.CheckName(name, false)
+	switch {
+	case err == nil:
+		return nil
+	case strings.ContainsAny(arg, "<>~,") || strings.Contains(arg, "==") || strings.Contains(arg, "!="):
+		return fmt.Errorf("%s: %w; give a version range with -n or -p", arg, err)
+	}
+	return fmt.Errorf("%s: %w", arg, err)
+}
+
 // checkImageDirPrefix refuses a prefix directly in an images directory whose
 // filename is not the one name encodes to.
 func checkImageDirPrefix(prefix, name string) error {
@@ -789,12 +812,10 @@ func checkImageDirPrefix(prefix, name string) error {
 	return nil
 }
 
-// sourceBuildOptions are the build options the flags give one overlay: --desc,
-// and --name when --prefix places the file. Without --prefix the file is named
-// for the artifact already.
+// sourceBuildOptions are the build options the flags give one overlay: --name, which wins over a source's #TARGET:, and --desc.
 func sourceBuildOptions() []build.Option {
 	var opts []build.Option
-	if createName != "" && createPrefix != "" {
+	if createName != "" {
 		opts = append(opts, build.WithName(createName))
 	}
 	if createDesc != "" {
@@ -901,7 +922,13 @@ func buildExternalSource(ctx context.Context, targetPrefix, source string, isApp
 	applyStoreOverflow(bo)
 	bo.SetJobArgs(jobArgs)
 
-	graph, err := build.NewBuildGraph(ctx, []*build.BuildObject{bo}, outputDir,
+	// What the file declares installs where overlays do, and only its own overlay goes to the prefix.
+	depsDir := outputDir
+	if len(bo.Dependencies()) > 0 {
+		depsDir = getWritableImagesDir()
+	}
+
+	graph, err := build.NewBuildGraph(ctx, []*build.BuildObject{bo}, depsDir,
 		scheduler.Enabled(), createUpdate)
 	if err != nil {
 		ExitWithError("Failed to create build graph: %v", err)

@@ -427,6 +427,10 @@ func htcondorFullEnv(flags []string) []string {
 func (h *HTCondorScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string) (string, error) {
 	specs := jobSpec.Specs
 
+	if err := checkJobLines(jobSpec, outputDir); err != nil {
+		return "", err
+	}
+
 	// Create output directory if specified
 	if outputDir != "" {
 		if err := utils.MkdirAllShared(outputDir); err != nil {

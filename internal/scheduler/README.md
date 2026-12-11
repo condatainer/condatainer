@@ -110,6 +110,15 @@ Both sides.
 - Any resource or job header makes the script a job, as any directive does.
 - A submit description file keeps its own rules and reads no header.
 
+## Paths in a job script
+
+- A path in a directive line is double-quoted when it has a space, a quote, a backslash or `#`.
+  - `sbatch` splits the line at spaces, and an unquoted `#` starts a comment.
+- A path read from a script's own directive is unquoted first, so it is not quoted twice.
+- HTCondor takes the rest of a submit file line as the value, so its paths are not quoted.
+- A control character is refused. No quoting keeps a newline inside a line.
+- `%` is not escaped, so a path can use the scheduler's filename patterns.
+
 ## Script directives
 
 - A scheduler reads its directives from the header block of a script and stops at the first command. A directive after it is ignored and warned about.

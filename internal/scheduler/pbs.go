@@ -282,9 +282,11 @@ func (p *PbsScheduler) parseRuntimeConfig(directives []string) (RuntimeConfig, [
 		case flagMatches(flag, "-N"):
 			rc.JobName, _ = flagValue(flag, "-N")
 		case flagMatches(flag, "-o"):
-			rc.Stdout, _ = flagValue(flag, "-o")
+			v, _ := flagValue(flag, "-o")
+			rc.Stdout = unquotePath(v)
 		case flagMatches(flag, "-e"):
-			rc.Stderr, _ = flagValue(flag, "-e")
+			v, _ := flagValue(flag, "-e")
+			rc.Stderr = unquotePath(v)
 		case flagMatches(flag, "-q"):
 			rc.Partition, _ = flagValue(flag, "-q")
 		case flagMatches(flag, "-A"):
@@ -549,6 +551,10 @@ func (p *PbsScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string) 
 		return "", fmt.Errorf("%w: PBS has no directive for it; clear scheduler.exclude_nodes and --exclude-nodes to submit", ErrExcludeNodesUnsupported)
 	}
 
+	if err := checkJobLines(jobSpec, outputDir); err != nil {
+		return "", err
+	}
+
 	// Create output directory if specified (scripts still live in outputDir)
 	if outputDir != "" {
 		if err := utils.MkdirAllShared(outputDir); err != nil {
@@ -613,12 +619,12 @@ func (p *PbsScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string) 
 	// One file for both streams is -j oe. Two -o and -e of one path make the later copy replace the earlier.
 	mergeOutput := ctrl.Stdout != "" && ctrl.AbsStdout() == ctrl.AbsStderr()
 	if ctrl.Stdout != "" {
-		fmt.Fprintf(writer, "#PBS -o %s\n", ctrl.AbsStdout())
+		fmt.Fprintf(writer, "#PBS -o %s\n", directivePath(ctrl.AbsStdout()))
 	}
 	if mergeOutput {
 		fmt.Fprintln(writer, "#PBS -j oe")
 	} else if ctrl.Stderr != "" {
-		fmt.Fprintf(writer, "#PBS -e %s\n", ctrl.AbsStderr())
+		fmt.Fprintf(writer, "#PBS -e %s\n", directivePath(ctrl.AbsStderr()))
 	}
 	if ctrl.Partition != "" {
 		fmt.Fprintf(writer, "#PBS -q %s\n", ctrl.Partition)

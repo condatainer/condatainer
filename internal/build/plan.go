@@ -319,6 +319,9 @@ func (r *resolver) newestConda(dep module.Dep) (string, error) {
 	}
 	best := module.ListOf(versions).Newest(dep)
 	if best == "" {
+		if len(versions) > 0 && !slices.ContainsFunc(versions, module.NumberedVersion) {
+			return "", fmt.Errorf("%w: #DEP: %s; conda lists %s, so write one in full", ErrNoRelease, dep, listedRange(versions))
+		}
 		return "", fmt.Errorf("%w: #DEP: %s; conda lists %s", ErrNoRelease, dep, listedRange(versions))
 	}
 	return best, nil

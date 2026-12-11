@@ -404,7 +404,7 @@ func (d Decl) Range() string {
 }
 
 // InRange reports whether overlay is a release the slot's range admits. A slot with no range admits any overlay.
-//   - A release has a version that starts with a digit, so a data overlay or a file is never in a range.
+//   - A release has a numbered version, so a data overlay or a file is never in a range.
 func (d Decl) InRange(overlay string) bool {
 	if !d.Ranged() {
 		return true
@@ -413,7 +413,7 @@ func (d Decl) InRange(overlay string) bool {
 		return false
 	}
 	dep, err := module.ParseDep(overlay)
-	if err != nil || dep.Version == "" || dep.Version[0] < '0' || dep.Version[0] > '9' {
+	if err != nil || !module.NumberedVersion(dep.Version) {
 		return false
 	}
 	return module.Dep{Name: dep.Name, Min: d.Min, Max: d.Max}.Satisfies(dep.Version)

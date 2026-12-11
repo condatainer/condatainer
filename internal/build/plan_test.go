@@ -421,8 +421,9 @@ func TestResolveDepWithNoRelease(t *testing.T) {
 		"samtools/1.30":        "conda lists 1.9 to 1.24.0",
 		"bowtie2/2 min=2.5":    "no source or conda channel has it",
 		"samtools/1 min=1.100": "conda lists 1.9 to 1.24.0",
+		"fermi2":               "conda lists r170 to r204, so write one in full",
 	} {
-		listConda(t, map[string][]string{"samtools": {"1.9", "1.24.0"}})
+		listConda(t, map[string][]string{"samtools": {"1.9", "1.24.0"}, "fermi2": {"r170", "r204"}})
 		_, err := resolveDeps(t.Context(), familySource(t, dep), []string{"idx/1.0"}, nil)
 		if !errors.Is(err, ErrNoRelease) || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "needed by idx/1.0") {
 			t.Errorf("%s: err = %v, want ErrNoRelease with %q", dep, err, want)

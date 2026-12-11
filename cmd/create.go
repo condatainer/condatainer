@@ -224,6 +224,9 @@ Exits with code 3 if build jobs were submitted to a scheduler.`,
 		if createName == "" && createPrefix == "" && createFrom == "" {
 			normalizedArgs = make([]string, len(args))
 			for i, arg := range args {
+				if err := checkPackageArg(arg); err != nil {
+					ExitWithError("%v", err)
+				}
 				solved, err := solveCreate(cmd.Context(), arg, createLatest)
 				if err != nil {
 					ExitWithError("%v", err)
@@ -768,6 +771,22 @@ func checkNameSpaces(from, name string) error {
 		return utils.Refuse(module.ErrInvalidName, "%s %q: an overlay name cannot hold a space", from, name)
 	}
 	return nil
+}
+
+// checkPackageArg refuses a package argument that cannot name an overlay. A version range is Conda's to read, so its refusal says which flags pass it on.
+func checkPackageArg(arg string) error {
+	name := module.Normalize(arg)
+	if _, rest, found := strings.Cut(name, "::"); found {
+		name = rest
+	}
+	err := module.CheckName(name, false)
+	switch {
+	case err == nil:
+		return nil
+	case strings.ContainsAny(arg, "<>~,") || strings.Contains(arg, "==") || strings.Contains(arg, "!="):
+		return fmt.Errorf("%s: %w; give a version range with -n or -p", arg, err)
+	}
+	return fmt.Errorf("%s: %w", arg, err)
 }
 
 // checkImageDirPrefix refuses a prefix directly in an images directory whose

@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -179,6 +180,28 @@ func TestDerivePrefixFromFile(t *testing.T) {
 					tc.file, tc.prefix, tc.nm, got, tc.want)
 			}
 		})
+	}
+}
+
+// A package without --name or --prefix names its overlay, so it follows the name rule. Only a version range is told where to go.
+func TestCheckPackageArg(t *testing.T) {
+	for _, arg := range []string{"samtools", "python=3.12", "samtools--1.22", "grch38/genome/gencode", "bioconda::star/2.7.11b"} {
+		if err := checkPackageArg(arg); err != nil {
+			t.Errorf("checkPackageArg(%q): %v", arg, err)
+		}
+	}
+	for arg, ranged := range map[string]bool{
+		"python>=3.10": true, "python<3.12": true, "python==3.12": true, "python~=3.10": true,
+		"python=3.10,<3.12": true, "conda-forge::python>=3.10": true, "samtools@1.22": false, "python/3.12.*": false,
+	} {
+		err := checkPackageArg(arg)
+		if !errors.Is(err, module.ErrInvalidName) {
+			t.Errorf("checkPackageArg(%q) = %v, want an invalid name", arg, err)
+			continue
+		}
+		if got := strings.Contains(err.Error(), "-n or -p"); got != ranged {
+			t.Errorf("checkPackageArg(%q) = %q, advises -n or -p: %v, want %v", arg, err, got, ranged)
+		}
 	}
 }
 

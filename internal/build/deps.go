@@ -8,8 +8,7 @@ import (
 	"github.com/condatainer/condatainer/internal/runtime/container"
 )
 
-// dependencyOverlays resolves each build dependency to the overlay providing it,
-// as read-only overlay specs ready to mount while the recipe runs.
+// dependencyOverlays resolves each build dependency to the overlay providing it, to mount while the recipe runs.
 func dependencyOverlays(dependencies []string) ([]string, error) {
 	if len(dependencies) == 0 {
 		return nil, nil
@@ -19,16 +18,11 @@ func dependencyOverlays(dependencies []string) ([]string, error) {
 	for i, dep := range dependencies {
 		releases[i] = installedRelease(dep)
 	}
-	depPaths, err := releasePaths(releases)
+	paths, err := releasePaths(releases)
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve dependency paths: %w", err)
 	}
-
-	overlays := make([]string, len(depPaths))
-	for i, depPath := range depPaths {
-		overlays[i] = depPath + ":ro"
-	}
-	return overlays, nil
+	return paths, nil
 }
 
 // releasePaths finds the installed overlay of each exact release, the nearest copy. A path is taken as a path.

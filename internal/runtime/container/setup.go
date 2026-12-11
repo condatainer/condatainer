@@ -349,6 +349,7 @@ func ensureSingleImage(overlays []string) error {
 //   - A .sif wins unconditionally: ensureAtMostOneSif guarantees at most one, and root is its only use.
 //   - Otherwise the first os-typed entry in the requested order wins.
 //   - TypeEnv never supplies one, since an environment's identity presupposes a root.
+//   - The root is a path, so it is returned without a :ro or :rw suffix.
 func selectRoot(overlays []string) (root string, rest []string) {
 	if root, rest := selectRootWith(overlays, func(p string) bool { return utils.IsSif(p) }); root != "" {
 		return root, rest
@@ -362,7 +363,7 @@ func selectRootWith(overlays []string, eligible func(string) bool) (root string,
 	rest = make([]string, 0, len(overlays))
 	for _, overlay := range overlays {
 		if root == "" && eligible(cleanOverlayPath(overlay)) {
-			root = overlay
+			root = cleanOverlayPath(overlay)
 			continue
 		}
 		rest = append(rest, overlay)

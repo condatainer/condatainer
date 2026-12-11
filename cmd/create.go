@@ -901,7 +901,13 @@ func buildExternalSource(ctx context.Context, targetPrefix, source string, isApp
 	applyStoreOverflow(bo)
 	bo.SetJobArgs(jobArgs)
 
-	graph, err := build.NewBuildGraph(ctx, []*build.BuildObject{bo}, outputDir,
+	// What the file declares installs where overlays do, and only its own overlay goes to the prefix.
+	depsDir := outputDir
+	if len(bo.Dependencies()) > 0 {
+		depsDir = getWritableImagesDir()
+	}
+
+	graph, err := build.NewBuildGraph(ctx, []*build.BuildObject{bo}, depsDir,
 		scheduler.Enabled(), createUpdate)
 	if err != nil {
 		ExitWithError("Failed to create build graph: %v", err)

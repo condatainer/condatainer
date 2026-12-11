@@ -61,6 +61,8 @@ type ScriptSpecs = scheduler.ScriptSpecs
 // BuildObject holds all state and implements all build operations.
 type BuildObject struct {
 	buildSource string
+	// fromFile is a script or definition the user gave as a file. Its #DEP: are its own, and its name is not one the sources answer.
+	fromFile bool
 	// packages are the specs of a Conda build of several packages, each as typed.
 	packages []string
 	// submitJob is whether the build may go to the scheduler. A job re-runs
@@ -1153,6 +1155,7 @@ func FromExternalSource(ctx context.Context, targetPrefix, source string, isAppt
 		ws:          ws,
 		tgt:         targetFor(targetPrefix + ".sqf"),
 		buildSource: source,
+		fromFile:    true,
 		update:      update,
 		description: applyOptions(opts).description,
 	}

@@ -162,6 +162,11 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
 ## Graph execution
 
 - Solving walks the graph from the index alone: transitive dependencies, cycles and order, without fetching a recipe.
+- `create -f` reads `#DEP:` from the script, never from the source index.
+  - A recipe named like the script's `#TARGET:` is another build. Its `#DEP:` are not used.
+  - Missing dependencies install by name in the images directory. Only the script's overlay goes to `--prefix`.
+- A `#DEP:` chain that returns to the name being built is a cycle, and is refused.
+  - Nothing under an installed dependency is read, since none of it is needed.
 - A name no source provides is a leaf, built as Conda. Its own package tree is micromamba's, so the graph never holds it.
 - A package spec of `create -n` or `-p` is one argument as typed. A comma belongs to the spec, as in `python>=3.10,<3.12`.
 - An edge follows the release the plan resolved a `#DEP:` to, not the text as written, so a job waits for the build that produces what it mounts.

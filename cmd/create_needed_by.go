@@ -590,7 +590,13 @@ func buildNeededFile(ctx context.Context, f neededFile) (*build.BuildGraph, erro
 		return nil, err
 	}
 	bo.SetJobArgs(prefixJobArgs(absPrefix, f.Source))
-	graph, err := build.NewBuildGraph(ctx, []*build.BuildObject{bo}, outputDir, scheduler.Enabled(), false)
+	depsDir := outputDir
+	if len(bo.Dependencies()) > 0 {
+		if depsDir, err = writableImagesDirFor(createLayer); err != nil {
+			return nil, err
+		}
+	}
+	graph, err := build.NewBuildGraph(ctx, []*build.BuildObject{bo}, depsDir, scheduler.Enabled(), false)
 	if err != nil {
 		return nil, err
 	}

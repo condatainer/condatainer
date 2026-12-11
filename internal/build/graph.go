@@ -46,8 +46,8 @@ type BuildGraph struct {
 // separate arguments.
 func (bg *BuildGraph) SetJobFlags(flags []string) { bg.jobFlags = flags }
 
-// NewBuildGraph creates a BuildGraph from a list of BuildObjects
-// All overlays are stored in imagesDir regardless of type
+// NewBuildGraph creates a BuildGraph from a list of BuildObjects.
+// A dependency's overlay is stored in imagesDir regardless of type.
 func NewBuildGraph(ctx context.Context, buildObjects []*BuildObject, imagesDir string, submitJobs bool, update bool) (*BuildGraph, error) {
 	bg := &BuildGraph{
 		graph:           make(map[string]*BuildObject),
@@ -123,18 +123,26 @@ func (bg *BuildGraph) resolvePlan(ctx context.Context, roots []string, hidden ma
 		return err
 	}
 	// A channel:: root is conda's: no recipe answers for it, and it has no #DEP:.
-	var order []*BuildObject
+	var order, fromFiles []*BuildObject
 	var named []string
+	var files []fileRoot
 	ordered := map[string]bool{}
 	for _, name := range roots {
-		if obj := bg.graph[name]; obj.condaChannelPkg == "" {
+		switch obj := bg.graph[name]; {
+		case obj.fromFile:
+			fromFiles = append(fromFiles, obj)
+			// One whose overlay is there builds nothing, so nothing is installed for it.
+			if !bg.installedAlready(obj) {
+				files = append(files, fileRoot{name, obj.Dependencies()})
+			}
+		case obj.condaChannelPkg == "":
 			named = append(named, name)
-		} else if !ordered[name] {
+		case !ordered[name]:
 			ordered[name] = true
 			order = append(order, obj)
 		}
 	}
-	plan, err := resolveDeps(ctx, cat, named, InstalledVersions(hidden))
+	plan, err := resolveDeps(ctx, cat, named, InstalledVersions(hidden), files...)
 	if err != nil {
 		return err
 	}
@@ -162,6 +170,8 @@ func (bg *BuildGraph) resolvePlan(ctx context.Context, roots []string, hidden ma
 		}
 		order = append(order, obj)
 	}
+	// A file comes after what it declares.
+	order = append(order, fromFiles...)
 
 	// Settled before the split below: a node with a prebuilt to pull is local
 	// work, whatever its recipe would ask of a scheduler.

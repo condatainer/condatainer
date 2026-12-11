@@ -46,6 +46,9 @@ var ErrDataRange = errors.New("min= and max= bound a version, and a data overlay
 // ErrNoRelease reports a #DEP: that nothing installed, no source and no conda channel answers in range.
 var ErrNoRelease = errors.New("no release satisfies the dependency")
 
+// errNoPackage reports a #DEP: that conda's channels do not have either, since the sources are asked first.
+var errNoPackage = errors.New("no source or conda channel has it")
+
 // condaVersions lists the versions conda's configured channels offer for a package, newest first. Tests replace it.
 var condaVersions = func(name string) ([]string, error) {
 	channels := conda.Channels()
@@ -54,7 +57,7 @@ var condaVersions = func(name string) ([]string, error) {
 		return nil, err
 	}
 	if len(results) == 0 {
-		return nil, fmt.Errorf("no conda package named %s in %s", name, strings.Join(channels, ", "))
+		return nil, errNoPackage
 	}
 	return results[0].Versions, nil
 }

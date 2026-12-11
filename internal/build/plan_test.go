@@ -57,7 +57,7 @@ func listConda(t *testing.T, versions map[string][]string) *int {
 		if v, ok := versions[name]; ok {
 			return v, nil
 		}
-		return nil, errors.New("no conda package named " + name)
+		return nil, errNoPackage
 	}
 	t.Cleanup(func() { condaVersions = old })
 	return calls
@@ -419,7 +419,7 @@ func TestResolveDepToARelease(t *testing.T) {
 func TestResolveDepWithNoRelease(t *testing.T) {
 	for dep, want := range map[string]string{
 		"samtools/1.30":        "conda lists 1.9 to 1.24.0",
-		"bowtie2/2 min=2.5":    "no conda package named bowtie2",
+		"bowtie2/2 min=2.5":    "no source or conda channel has it",
 		"samtools/1 min=1.100": "conda lists 1.9 to 1.24.0",
 	} {
 		listConda(t, map[string][]string{"samtools": {"1.9", "1.24.0"}})

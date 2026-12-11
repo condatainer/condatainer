@@ -1016,9 +1016,9 @@ func nameFor(fallback string, opts []Option) string {
 }
 
 // NewCondaObjectWithSource creates a Conda BuildObject packing one image from a
-// YAML or spec file into imagesDir/<nameVersion>.sqf. With an empty file it
-// installs the package nameVersion names. With WithName, nameVersion only spells
-// the file, verbatim, and the option is the artifact's name.
+// YAML or spec file into imagesDir/<nameVersion>.sqf, a / in it written as --.
+// With an empty file it installs the package nameVersion names. With WithName,
+// nameVersion only spells the file, and the option is the artifact's name.
 func NewCondaObjectWithSource(nameVersion, file, imagesDir string, update bool, opts ...Option) (*BuildObject, error) {
 	return newCondaObject(nameVersion, file, nil, imagesDir, update, opts)
 }
@@ -1033,7 +1033,7 @@ func newCondaObject(nameVersion, file string, packages []string, imagesDir strin
 	normalized := module.Normalize(nameVersion)
 	name, fileStem := normalized, strings.ReplaceAll(normalized, "/", "--")
 	if o := applyOptions(opts); o.name != "" {
-		name, fileStem = o.name, nameVersion
+		name, fileStem = o.name, strings.ReplaceAll(nameVersion, "/", "--")
 	}
 
 	// A conda environment is an app, so it always gets fast local scratch.

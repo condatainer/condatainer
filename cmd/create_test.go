@@ -182,6 +182,23 @@ func TestDerivePrefixFromFile(t *testing.T) {
 	}
 }
 
+func TestNameWinsOverTheScriptTarget(t *testing.T) {
+	prevName, prevPrefix := createName, createPrefix
+	t.Cleanup(func() { createName, createPrefix = prevName, prevPrefix })
+	createName, createPrefix = "demo/named", ""
+
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{"one.sh": "#!/usr/bin/env bash\n#TYPE: data\n#TARGET: demo/one\necho > \"$CNT_BUILD_PREFIX/x\"\n"})
+	bo, err := build.FromExternalSource(build.PlanOnly(t.Context()), filepath.Join(dir, "demo--named"),
+		filepath.Join(dir, "one.sh"), false, dir, false, sourceBuildOptions()...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := bo.NameVersion(); got != "demo/named" {
+		t.Errorf("name = %q, want demo/named", got)
+	}
+}
+
 // Restoring a project from a lockfile recreates the names the catalog uses, and
 // a data image is several levels deep. The name has to survive the round trip
 // through the filename, which is what the depth limit used to be guarding.

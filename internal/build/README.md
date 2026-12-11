@@ -49,7 +49,7 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
 - Without a `#PH:`, `#TARGET:` is not a template. It is how an external build gets a name.
 - Without a name, `key.Role` never matches a dependency and silently downgrades every `#DEP:` to build history. So an external script that declares a dependency must have one.
 - The name and the file path are separate. `#TARGET:` fixes `/cnt/<name>` and the role. `-p` fixes where the `.sqf` lands.
-- `create --name` beside `-p` wins over `#TARGET:`.
+- `create --name` wins over `#TARGET:`, with or without `-p`.
 - A path-addressed artifact's filename carries no naming claim. A flat or store scan still requires the filename to encode the name, since there it is the address.
 
 ## Locked rebuilds

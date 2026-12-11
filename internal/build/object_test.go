@@ -533,6 +533,20 @@ func TestDescriptionOfASourceBuild(t *testing.T) {
 	}
 }
 
+// A name of several parts is one file, whether or not it is also given as the artifact's name.
+func TestCondaFileOfANameWithParts(t *testing.T) {
+	dir := t.TempDir()
+	for _, opts := range [][]Option{nil, {WithName("demo/range")}} {
+		b, err := NewCondaObjectWithPackages("demo/range", []string{"zlib"}, dir, false, opts...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := filepath.Join(dir, "demo--range.sqf"); b.tgt.Path != want || b.NameVersion() != "demo/range" {
+			t.Errorf("with %d options: %s at %s, want demo/range at %s", len(opts), b.NameVersion(), b.tgt.Path, want)
+		}
+	}
+}
+
 // A described build takes the user's description, and its scheduler job repeats
 // it.
 func TestSetDescription(t *testing.T) {

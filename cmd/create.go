@@ -789,12 +789,10 @@ func checkImageDirPrefix(prefix, name string) error {
 	return nil
 }
 
-// sourceBuildOptions are the build options the flags give one overlay: --desc,
-// and --name when --prefix places the file. Without --prefix the file is named
-// for the artifact already.
+// sourceBuildOptions are the build options the flags give one overlay: --name, which wins over a source's #TARGET:, and --desc.
 func sourceBuildOptions() []build.Option {
 	var opts []build.Option
-	if createName != "" && createPrefix != "" {
+	if createName != "" {
 		opts = append(opts, build.WithName(createName))
 	}
 	if createDesc != "" {

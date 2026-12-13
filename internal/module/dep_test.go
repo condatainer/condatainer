@@ -116,7 +116,7 @@ func TestDepSatisfies(t *testing.T) {
 	}
 }
 
-// A leading v is not part of the number, and rc and dev mark a pre-release.
+// A leading v is not part of the number, and a bound admits only versions with its letters.
 func TestDepSatisfiesLetteredVersions(t *testing.T) {
 	for _, tt := range []struct {
 		dep, version string
@@ -128,6 +128,20 @@ func TestDepSatisfiesLetteredVersions(t *testing.T) {
 		{"adaflow min=0.0.5", "v0.0.2", false},
 		{"adaflow max=1.0", "v0.0.2", true},
 		{"adaflow max=1.0", "v1.0.3", true},
+		{"fermi2 min=r190", "r204", true},
+		{"fermi2 min=r190", "r190", true},
+		{"fermi2 min=r190", "r170", false},
+		{"fermi2 min=r190", "r1000", true},
+		{"fermi2 max=r204", "r204", true},
+		{"fermi2 max=r204", "r204.5", true},
+		{"fermi2 max=r204", "r205", false},
+		{"fermi2 min=r190 max=r204", "r190.1", true},
+		{"fermi2 min=r190 max=r204", "r3000", false},
+		{"fermi2 min=r190 max=r204", "v204", false},
+		{"fermi2 max=r190", "r204", false},
+		{"fermi2 min=999", "r204", false},
+		{"fermi2 max=999", "r204", false},
+		{"fermi2 min=r190", "999", false},
 		{"samtools min=1.10", "1.9rc1", false},
 		{"samtools max=1.10", "1.10rc1", true},
 	} {
@@ -163,6 +177,10 @@ func TestDepCheckRange(t *testing.T) {
 		"samtools/1.25 min=1.10":       false,
 		"samtools/1 max=2":             false,
 		"samtools min=1.30 max=1.25":   false,
+		"fermi2 min=r190 max=r204":     true,
+		"fermi2 min=r204 max=r190":     false,
+		"fermi2 min=190 max=r204":      false,
+		"fermi2 min=r190 max=204":      false,
 	} {
 		dep, _ := ParseDep(raw)
 		if err := dep.CheckRange(); (err == nil) != ok || err != nil && !errors.Is(err, ErrDepRange) {

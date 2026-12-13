@@ -114,16 +114,28 @@ func ParseDep(raw string) (Dep, error) {
 // Satisfies reports whether version falls in the range the dep admits.
 //   - Version admits itself and every version it is a dot-component prefix of: "17" admits "17.0.18", the family match Conda's MatchSpec gives a bare "=17".
 //   - Min admits version at or above it. Max admits version at or below it, and its own family.
+//   - A bound admits only versions that start with its letters, so r204 meets min=r190 and not min=999. A leading v is not a letter.
 func (d Dep) Satisfies(version string) bool {
 	switch {
 	case d.Version != "" && !versionHasPrefix(version, d.Version):
 		return false
-	case d.Min != "" && utils.CompareVersions(version, d.Min) < 0:
+	case d.Min != "" && (!sameLetters(version, d.Min) || utils.CompareVersions(version, d.Min) < 0):
 		return false
-	case d.Max != "" && utils.CompareVersions(version, d.Max) > 0 && !versionHasPrefix(version, d.Max):
+	case d.Max != "" && !versionHasPrefix(version, d.Max) && (!sameLetters(version, d.Max) || utils.CompareVersions(version, d.Max) > 0):
 		return false
 	}
 	return true
+}
+
+// LetteredBound reports whether min= or max= starts with letters, as min=r190 does.
+//   - A person who writes letters in a bound means the versions that start with them, so those complete as a numbered version does.
+func (d Dep) LetteredBound() bool {
+	for _, bound := range []string{d.Min, d.Max} {
+		if bound != "" && !NumberedVersion(bound) {
+			return true
+		}
+	}
+	return false
 }
 
 // ParseType reads the value of type=. An env overlay is asked for by no line, so env is refused.
@@ -135,7 +147,7 @@ func ParseType(value string) (artifact.Type, error) {
 	return "", utils.Refuse(ErrDepType, "type=%s is not os, app or data", value)
 }
 
-// CheckRange refuses a min= or max= that no version could meet: one outside the version's family, or a floor above the ceiling.
+// CheckRange refuses a min= or max= that no version could meet: one outside the version's family, a floor above the ceiling, or a floor and a ceiling that start with different letters.
 //   - type=data takes neither, since a data version is not a release.
 func (d Dep) CheckRange() error {
 	if d.Type == artifact.TypeData && d.Ranged() {
@@ -146,10 +158,25 @@ func (d Dep) CheckRange() error {
 			return utils.Refuse(ErrDepRange, "%s=%s is outside %s", bound.key, bound.value, d.NameVersion())
 		}
 	}
+	if d.Min != "" && d.Max != "" && !sameLetters(d.Min, d.Max) {
+		return utils.Refuse(ErrDepRange, "min=%s and max=%s start with different letters", d.Min, d.Max)
+	}
 	if d.Min != "" && d.Max != "" && utils.CompareVersions(d.Min, d.Max) > 0 && !versionHasPrefix(d.Min, d.Max) {
 		return utils.Refuse(ErrDepRange, "min=%s is above max=%s", d.Min, d.Max)
 	}
 	return nil
+}
+
+// sameLetters reports whether two versions have the same text before their first digit.
+func sameLetters(a, b string) bool {
+	letters := func(version string) string {
+		version = utils.TrimV(version)
+		if i := strings.IndexAny(version, "0123456789"); i >= 0 {
+			return version[:i]
+		}
+		return version
+	}
+	return letters(a) == letters(b)
 }
 
 // versionHasPrefix reports whether every dot-separated component of prefix

@@ -411,6 +411,16 @@ func TestASlotRange(t *testing.T) {
 		}
 	}
 
+	lettered, err := parse(t, "#!/bin/bash\n#SLOT: fermi2 default=fermi2/r204 min=r190\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for overlay, want := range map[string]bool{"fermi2/r204": true, "fermi2/r190": true, "fermi2/r170": false, "fermi2/1.2": false} {
+		if got := lettered[0].InRange(overlay); got != want {
+			t.Errorf("InRange(%s) = %v, want %v", overlay, got, want)
+		}
+	}
+
 	for name, text := range map[string]string{
 		"a default outside":     "#SLOT: star default=star/2.4.2 min=2.5\n",
 		"a choice outside":      "#SLOT: r choices=r/4.6.1,r/4.5.1 max=4.5\n",

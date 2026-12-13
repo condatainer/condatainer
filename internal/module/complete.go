@@ -9,8 +9,8 @@ type Admit func(name string) (bool, error)
 type Pool struct {
 	// Has reports that dep, as written, names a candidate. A nil Has names none.
 	Has func(dep Dep) (bool, error)
-	// Released lists the versions below a name that a shorter name may complete to.
-	Released Have
+	// Versions lists the versions below a name. Which of them a shorter name completes to is Have.Newest's rule.
+	Versions Have
 	// Confirm reports whether a completed name is a candidate after all. A nil Confirm accepts it.
 	Confirm func(name string) (bool, error)
 	// Admit is asked for each candidate of the pool whose name matches, in preference order, until one passes. A nil Admit takes every one.
@@ -76,7 +76,7 @@ func completeAs(want Dep, pools []Pool) (Match, bool, error) {
 	}
 	for _, step := range steps {
 		for i, p := range pools {
-			version, err := p.Released.newest(step, p.Admit)
+			version, err := p.Versions.newest(step, p.Admit)
 			if err != nil {
 				return Match{}, false, err
 			}

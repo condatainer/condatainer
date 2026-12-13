@@ -633,7 +633,7 @@ func solveCondaName(name string) (string, error) {
 	if len(results) == 0 {
 		return "", fmt.Errorf("no conda package named %q found in %s", dep.Name, strings.Join(conda.Channels(), ", "))
 	}
-	if versions := results[0].Versions; len(versions) > 0 && !slices.ContainsFunc(versions, module.NumberedVersion) {
+	if versions := results[0].Versions; len(versions) > 0 && !dep.LetteredBound() && !slices.ContainsFunc(versions, module.NumberedVersion) {
 		return "", fmt.Errorf("no version of %s starts with a number; write one in full, such as %s/%s", dep.Name, dep.Name, versions[0])
 	}
 	return "", fmt.Errorf("no version of %q in channel %s satisfies %q", dep.Name, results[0].Channel, name)

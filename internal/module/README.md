@@ -27,6 +27,8 @@ A module name, such as `samtools/1.22` or `grch38/genome/gencode`, and a depende
 - A version admits any version that shares it as a dot-component prefix. `17` admits `17.0.18`, the family match conda gives a bare `=17`. It is never a bound.
 - `min=` is an inclusive floor and `max=` an inclusive ceiling, and `max=` admits its own family: `samtools/1 min=1.10 max=1.25` admits 1.10 through 1.25.x.
   - A bound outside the version's family, or a floor above the ceiling, admits nothing. `CheckRange` refuses it, so a reader never accepts a range that matches nothing.
+  - A bound admits only versions that start with its letters, and a leading `v` is not a letter. `r204` and `999` are not one numbering, so `min=999` does not admit `r204`.
+  - `min=` and `max=` start with the same letters, since a range of two numberings admits nothing. `min=190 max=r204` is refused when the line is read.
   - `max=` ships with `min=`. An option added later is refused by every older client, so a ceiling added later would stop those clients building any recipe that used it.
 
 ## Completing a name
@@ -35,6 +37,10 @@ A module name, such as `samtools/1.22` or `grch38/genome/gencode`, and a depende
 - It tries the name as written, and then under the distro once that came up empty. Using the name as typed is not a guess. Prepending a distro is.
 - Each of the two goes exact, then app, then os. Every pool answers a step before the next step starts, so an installed release never beats an offered one a step earlier.
 - A bare or partial name completes only to a version that starts with a digit, or a `v` and a digit, and the name has at most three parts: `samtools/1.24`, `ubuntu24/r/4.6.1`.
+  - A `min=` or `max=` that starts with letters also lets the versions with those letters complete: `fermi2 min=r199` reaches `fermi2/r204`. Writing the letters is how a person says that lettered releases are meant.
+  - Without such a bound a lettered version is reached only when written in full. A distro has children such as `base` and `xfce4`, so a bare `ubuntu24` is still not found.
+  - A bound's letters must equal the version's, so `min=r199` never reaches `1.2` or `base`.
+  - Limit: a bound that spells a distro's child in full completes to it, so `ubuntu24 min=base` reaches `ubuntu24/base`. A range on a distro is never written by accident, and the result is the child it names.
   - One rule picks from what is installed, offered and listed by conda, so what a build installs is what a run finds.
   - A name that ends in a label, such as `grch38/genome/gencode`, resolves only when written in full. Sibling entries there are alternative sources, not versions.
   - An exact name always resolves, whatever its last part.

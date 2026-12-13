@@ -43,7 +43,7 @@ func (c Catalog) SolveDep(ctx context.Context, have module.Have, distro string, 
 		Has: func(d module.Dep) (bool, error) {
 			return !d.Ranged() && d.Version != "" && have != nil && slices.Contains(have(d.Name), d.Version), nil
 		},
-		Released: have.Released(),
+		Versions: have,
 	}
 	offered := module.Pool{
 		// A skipped recipe leaves the fill steps to answer: an installed version runs without it, and otherwise they refuse.
@@ -57,7 +57,7 @@ func (c Catalog) SolveDep(ctx context.Context, have module.Have, distro string, 
 			}
 			return found, err
 		},
-		Released: c.Offered(ctx).Released(),
+		Versions: c.Offered(ctx),
 		Confirm: func(name string) (bool, error) {
 			_, found, err := c.lookupExact(ctx, name)
 			return found, err

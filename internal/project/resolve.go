@@ -517,7 +517,7 @@ func resolveLive(ctx context.Context, opts ResolveOptions, request lock.Request)
 		Has: func(d module.Dep) (bool, error) {
 			return !d.Ranged() && len(scan[d.NameVersion()]) > 0, nil
 		},
-		Released: module.HaveFrom(scan).Released(),
+		Versions: module.HaveFrom(scan),
 	}
 	// typed holds, for a name taken by its type, the copy that passed.
 	typed := map[string]string{}

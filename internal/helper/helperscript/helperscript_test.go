@@ -92,6 +92,20 @@ func TestPackageAdmits(t *testing.T) {
 	}
 }
 
+// A package whose versions start with letters takes min= and max= with the same letters.
+func TestPackageAdmitsLetteredVersions(t *testing.T) {
+	h, err := Parse("h", []byte("#ENV_PACKAGE: fermi2 min=r190 max=r204\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := h.Packages[0]
+	for version, want := range map[string]bool{"r170": false, "r190": true, "r204": true, "r204.5": true, "r205": false, "r1000": false, "204": false, "v204": false} {
+		if p.Admits(version) != want {
+			t.Errorf("Admits(%s) = %v, want %v", version, !want, want)
+		}
+	}
+}
+
 // #ENV_REQUIRED: alone asks for a writable environment overlay, and nothing at all asks for none.
 func TestEnvRequired(t *testing.T) {
 	for text, want := range map[string]bool{
@@ -133,6 +147,8 @@ func TestParseRefuses(t *testing.T) {
 		"#ENV_PACKAGE: python=3.11":                               "no version",
 		"#ENV_PACKAGE: jupyterlab>=4":                             "no version",
 		"#ENV_PACKAGE: python prompt=":                            "1: #ENV_PACKAGE",
+		"#ENV_PACKAGE: fermi2 min=r204 max=r190":                  "is above max",
+		"#ENV_PACKAGE: fermi2 min=190 max=r204":                   "different letters",
 		"#ENV_PACKAGE: py thon":                                   "1: #ENV_PACKAGE",
 		"#ENV_PACKAGE: python\n#ENV_PACKAGE: conda-forge::python": "python is declared on line 1 too",
 		"#ENV_REQUIRED: no":                                       "1: #ENV_REQUIRED",

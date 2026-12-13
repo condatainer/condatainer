@@ -639,7 +639,7 @@ func MatchPinFor(l *Lock, v *Verified, request Request, distro string) (key stri
 			_, ok := l.Pins[d.Key()]
 			return ok, nil
 		},
-		Released: module.HaveFrom(keys).Released(),
+		Versions: module.HaveFrom(keys),
 		Admit: func(name string) (bool, error) {
 			pinKey := keys[name]
 			if pinKey == "" {

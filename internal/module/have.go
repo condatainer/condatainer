@@ -32,7 +32,7 @@ func ListOf(versions []string) Have { return func(string) []string { return vers
 
 // NumberedVersion reports whether version starts with a digit, or a v and a digit: the ones a shorter name may complete to.
 func NumberedVersion(version string) bool {
-	version = strings.TrimPrefix(version, "v")
+	version = utils.TrimV(version)
 	return version != "" && isDigit(version[0])
 }
 

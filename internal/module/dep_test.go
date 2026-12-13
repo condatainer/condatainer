@@ -116,6 +116,28 @@ func TestDepSatisfies(t *testing.T) {
 	}
 }
 
+// A leading v is not part of the number, and rc and dev mark a pre-release.
+func TestDepSatisfiesLetteredVersions(t *testing.T) {
+	for _, tt := range []struct {
+		dep, version string
+		want         bool
+	}{
+		{"adaflow/0", "v0.0.2", true},
+		{"adaflow/v0", "0.0.2", true},
+		{"adaflow min=0.0.1", "v0.0.2", true},
+		{"adaflow min=0.0.5", "v0.0.2", false},
+		{"adaflow max=1.0", "v0.0.2", true},
+		{"adaflow max=1.0", "v1.0.3", true},
+		{"samtools min=1.10", "1.9rc1", false},
+		{"samtools max=1.10", "1.10rc1", true},
+	} {
+		dep, _ := ParseDep(tt.dep)
+		if got := dep.Satisfies(tt.version); got != tt.want {
+			t.Errorf("%s.Satisfies(%q) = %v, want %v", tt.dep, tt.version, got, tt.want)
+		}
+	}
+}
+
 // IsPathDep decides which grammar a declaration is read with, so its extension
 // set has to be utils.IsOverlay's plus .sif — a running script's `#DEP: env.ext3`
 // or `#DEP: base.sif` is a path there and must stay one here.

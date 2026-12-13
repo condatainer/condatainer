@@ -157,8 +157,8 @@ func (d Dep) CheckRange() error {
 // trivially its own prefix, so this subsumes equality rather than replacing
 // it — only a genuinely shorter spec ("17", "17.0") gains new matches.
 func versionHasPrefix(version, prefix string) bool {
-	vParts := strings.Split(version, ".")
-	pParts := strings.Split(prefix, ".")
+	vParts := strings.Split(utils.TrimV(version), ".")
+	pParts := strings.Split(utils.TrimV(prefix), ".")
 	if len(pParts) > len(vParts) {
 		return false
 	}

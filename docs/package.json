@@ -20,6 +20,7 @@
     "@astrojs/starlight": "^0.42.4",
     "astro": "^7.2.10",
     "astro-rehype-relative-markdown-links": "^0.19.2",
-    "sharp": "^0.35.3"
+    "sharp": "^0.35.3",
+    "starlight-links-validator": "^0.27.2"
   }
 }

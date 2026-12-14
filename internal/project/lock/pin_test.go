@@ -405,6 +405,23 @@ func TestALooseNameBorrowsAPinOnlyInARun(t *testing.T) {
 	}
 }
 
+// A request that writes a version in full takes another line's pin of that version, with a range or without.
+func TestMatchPinForTakesAnExactVersionWithARange(t *testing.T) {
+	l := New()
+	l.Pins["samtools/1.22"] = pinOf("provenance/samtools--1.22@abc")
+	l.Pins["samtools/1.22.1"] = pinOf("provenance/samtools--1.22.1@def")
+	dep, err := module.ParseDep("samtools/1.22 min=1.10")
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := Request{Key: "samtools/1.22 min=1.10", Kind: KindName, Dep: dep}
+
+	key, _, ok := MatchPinFor(l, nil, request, "")
+	if !ok || key != "samtools/1.22" {
+		t.Errorf("MatchPinFor = (%q, ok=%v), want samtools/1.22", key, ok)
+	}
+}
+
 // An exact name request with nothing pinned under its own key gains nothing
 // from a same-named pin at a different, non-admitted version.
 func TestMatchPinExactNameDoesNotMatchADifferentVersion(t *testing.T) {

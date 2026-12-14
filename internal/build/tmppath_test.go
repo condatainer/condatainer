@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/condatainer/condatainer/internal/artifact"
+	"github.com/condatainer/condatainer/internal/conda"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/testenv"
 )
@@ -26,7 +27,7 @@ func TestMain(m *testing.M) {
 	}
 	os.Setenv("CNT_TMPDIR", dir)
 	// No test lists conda's channels over the network. One that needs a listing sets its own.
-	condaVersions = func(name string) ([]string, error) {
+	conda.Versions = func(name string) ([]string, error) {
 		return nil, fmt.Errorf("no conda listing in tests: %s", name)
 	}
 	code := m.Run()

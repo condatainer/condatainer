@@ -40,3 +40,7 @@
 ## Versions
 
 - `CompareVersions` decides which version is newer everywhere a version is picked: a module's release, and a tool such as Apptainer or fuse2fs. Its cases are in `testdata/versions.json`, which cnt's scripts read too, so the two cannot disagree about the newest version.
+  - A leading `v` is ignored, since `v1.2` is `1.2`. Any other letter is part of the version: `r204` is not `204`.
+  - A pre-release starts at a dash and a letter, or at `alpha`, `beta`, `dev` or `rc` after a number. A lone letter such as `2.7.11b` or `1.1.1w` is a patch release, above `2.7.11`.
+  - `a1` and `b2` are not read as pre-releases, since a lone letter after a number is a patch release.
+  - Pre-release words order alphabetically, so `dev` sorts by spelling, not meaning.

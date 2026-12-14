@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"unicode"
 
@@ -229,6 +228,9 @@ Exits with code 3 if build jobs were submitted to a scheduler.`,
 					ExitWithError("%v", err)
 				}
 				solved, err := solveCreate(cmd.Context(), arg, createLatest)
+				if condaMiss(err) {
+					ExitWithError("%s: %v", arg, err)
+				}
 				if err != nil {
 					ExitWithError("%v", err)
 				}
@@ -547,7 +549,8 @@ type createSolved struct {
 //   - A bare or partial name resolves to the newest installed version it admits, and to the newest anywhere only when none is installed. latest skips the installed ones.
 //   - A name that landed on an installed version carries the newer version the sources offer, if there is one. Conda is not asked.
 //   - A template's index key that is not a module name is returned as the key, for the variant prompt that follows.
-//   - A channel-annotated or fully qualified name that resolves nowhere is returned unchanged for the normal Conda fallback.
+//   - A channel-annotated name, and a name with a slash before its version that no source answers, are returned unchanged.
+//   - A Conda name no channel lists is an error that names no package, so the caller adds the name as typed.
 //   - A name that only an unusable recipe answers is refused. A newer recipe passed over for needing a newer client is noted.
 func solveCreate(ctx context.Context, nameVersion string, latest bool) (createSolved, error) {
 	normalized := module.Normalize(nameVersion)
@@ -610,33 +613,34 @@ func newerVersion(ctx context.Context, cat catalog.Catalog, distro, normalized, 
 	return want.Version
 }
 
-// solveCondaName resolves name against the first configured channel that carries it, picking the newest version Dep.Satisfies admits, so a bare or partial name lands on an exact version before micromamba solves.
-//   - It returns "" when the search fails, so a network hiccup does not block an install, or when name carries its own version.
-//   - A miss on a name with no version is an error: micromamba could not resolve it either, and this fails faster.
+// errCondaSearch reports that conda's channels could not be searched.
+var errCondaSearch = errors.New("cannot search conda")
+
+// condaMiss reports whether err is conda's answer for a name, which names no package.
+func condaMiss(err error) bool {
+	return errors.Is(err, conda.ErrNoRelease) || errors.Is(err, build.ErrNoPackage) || errors.Is(err, errCondaSearch)
+}
+
+// solveCondaName resolves name against the first configured channel that carries it, so a bare or partial name lands on an exact version before micromamba solves.
+//   - A version no channel lists, a package no channel carries and a failed search are errors that name no package.
+//   - A name with a slash before its version is no conda package, and is returned as "".
 func solveCondaName(name string) (string, error) {
 	dep, err := module.ParseDep(name)
+	if err != nil || strings.Contains(dep.Name, "/") {
+		return "", nil
+	}
+	versions, err := build.CondaVersions(dep.Name)
+	if errors.Is(err, build.ErrNoPackage) {
+		return "", err
+	}
 	if err != nil {
-		return "", nil
+		return "", fmt.Errorf("%w: %w", errCondaSearch, err)
 	}
-	results, _, err := conda.SearchCondaPackages(dep.Name, conda.Channels(), false, 0)
+	version, err := conda.Release(dep, versions)
 	if err != nil {
-		return "", nil
+		return "", err
 	}
-	if len(results) > 0 {
-		if v := module.ListOf(results[0].Versions).Newest(dep); v != "" {
-			return dep.Name + "/" + v, nil
-		}
-	}
-	if dep.Version != "" {
-		return "", nil
-	}
-	if len(results) == 0 {
-		return "", fmt.Errorf("no conda package named %q found in %s", dep.Name, strings.Join(conda.Channels(), ", "))
-	}
-	if versions := results[0].Versions; len(versions) > 0 && !slices.ContainsFunc(versions, module.NumberedVersion) {
-		return "", fmt.Errorf("no version of %s starts with a number; write one in full, such as %s/%s", dep.Name, dep.Name, versions[0])
-	}
-	return "", fmt.Errorf("no version of %q in channel %s satisfies %q", dep.Name, results[0].Channel, name)
+	return dep.Name + "/" + version, nil
 }
 
 // runCreatePackages creates separate sqf files for each package using BuildGraph, and exits when jobs were submitted.

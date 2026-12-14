@@ -9,8 +9,8 @@ type Admit func(name string) (bool, error)
 type Pool struct {
 	// Has reports that dep, as written, names a candidate. A nil Has names none.
 	Has func(dep Dep) (bool, error)
-	// Released lists the versions below a name that a shorter name may complete to.
-	Released Have
+	// Versions lists the versions below a name. Which of them a shorter name completes to is Have.Newest's rule.
+	Versions Have
 	// Confirm reports whether a completed name is a candidate after all. A nil Confirm accepts it.
 	Confirm func(name string) (bool, error)
 	// Admit is asked for each candidate of the pool whose name matches, in preference order, until one passes. A nil Admit takes every one.
@@ -29,7 +29,7 @@ type Match struct {
 
 // Complete finds the candidate a dep means: as written, and then under distro/ when nothing matched.
 //   - Each of the two is tried exact first, then as an app, name or name/version, then as an os, distro/name or distro/name/version. Every pool answers a step before the next step starts.
-//   - min= and max= bound what the app and os steps reach. type= is left to each pool's Admit.
+//   - min= and max= bound what each step reaches. The exact step asks a pool for the name with no range, and takes it when the range admits that version. type= is left to each pool's Admit.
 //   - The distro is prepended only to a name with at most one slash: using the name as written is not a guess, a distro is.
 func Complete(want Dep, distro string, pools ...Pool) (Match, bool, error) {
 	if m, found, err := completeAs(want, pools); found || err != nil {
@@ -46,11 +46,13 @@ func Complete(want Dep, distro string, pools ...Pool) (Match, bool, error) {
 // completeAs is Complete for one spelling of the name.
 func completeAs(want Dep, pools []Pool) (Match, bool, error) {
 	name := want.NameVersion()
+	asked := Dep{Name: want.Name, Version: want.Version, Type: want.Type}
+	exact := !want.Ranged() || want.Version != "" && want.Satisfies(want.Version)
 	for i, p := range pools {
-		if p.Has == nil {
+		if p.Has == nil || !exact {
 			continue
 		}
-		ok, err := p.Has(want)
+		ok, err := p.Has(asked)
 		if err == nil && ok && p.Admit != nil {
 			ok, err = p.Admit(name)
 		}
@@ -76,7 +78,7 @@ func completeAs(want Dep, pools []Pool) (Match, bool, error) {
 	}
 	for _, step := range steps {
 		for i, p := range pools {
-			version, err := p.Released.newest(step, p.Admit)
+			version, err := p.Versions.newest(step, p.Admit)
 			if err != nil {
 				return Match{}, false, err
 			}

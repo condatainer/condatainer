@@ -1,5 +1,12 @@
 # internal/conda
 
+## Release of a name
+
+- A version is chosen by `module.Complete` over a pool of the listed versions, the same engine that completes installed overlays and recipes. `create` and `run` do not disagree.
+- Only the package's own name has versions in the pool, so a name with a slash never completes into another package.
+- A name that no listed version answers is `ErrNoRelease`. A package no channel carries is `ErrNoPackage`. Neither carries the name: the caller adds it.
+- Only the first channel that carries the package is read, as an install resolves it.
+
 ## In-container isolation
 
 - `CNT_CONDA_ROOT` identifies the mounted environment. Mutations also need `CNT_CONDA_WRITABLE=1`.

@@ -32,29 +32,13 @@ func ListOf(versions []string) Have { return func(string) []string { return vers
 
 // NumberedVersion reports whether version starts with a digit, or a v and a digit: the ones a shorter name may complete to.
 func NumberedVersion(version string) bool {
-	version = strings.TrimPrefix(version, "v")
+	version = utils.TrimV(version)
 	return version != "" && isDigit(version[0])
 }
 
-// Released keeps the numbered versions of h.
-//   - A name that ends in a label, such as grch38/genome/gencode, is written in full and never completed from grch38/genome.
-func (h Have) Released() Have {
-	return func(name string) []string {
-		if h == nil {
-			return nil
-		}
-		var out []string
-		for _, version := range h(name) {
-			if NumberedVersion(version) {
-				out = append(out, version)
-			}
-		}
-		return out
-	}
-}
-
 // Newest returns the newest version h reports for dep.Name that dep admits, or "".
-//   - A version that is not numbered answers only when dep writes it in full.
+//   - A version that is not numbered answers only when dep writes it in full, or has a min= or max= that starts with the same letters.
+//   - A name that ends in a label, such as grch38/genome/gencode, is written in full and never completed from grch38/genome.
 func (h Have) Newest(dep Dep) string {
 	version, _ := h.newest(dep, nil)
 	return version
@@ -68,7 +52,7 @@ func (h Have) newest(dep Dep, admit Admit) (string, error) {
 	candidates := slices.Clone(h(dep.Name))
 	slices.SortStableFunc(candidates, func(a, b string) int { return utils.CompareVersions(b, a) })
 	for _, v := range candidates {
-		if !dep.Satisfies(v) || v != dep.Version && !NumberedVersion(v) {
+		if !dep.Satisfies(v) || v != dep.Version && !NumberedVersion(v) && !dep.LetteredBound() {
 			continue
 		}
 		if admit == nil {

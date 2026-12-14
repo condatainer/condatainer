@@ -25,11 +25,12 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
 - A ranged `#DEP:` of a run script or a helper is not a recipe's. It writes bare names, so the recipes answer it through `catalog.SolveDep` with the distro, and conda only when no recipe has either name.
 - One with `type=` is named in full the same way before `create` runs. Given the name as written, `create` would call an installed overlay of another type installed.
   - Only a recipe of that type answers, by the type in the index. Conda answers `type=app` alone, and not for a name a recipe offers as another type, which `create` would build.
-- The plan resolves each `#DEP:` to one release, in order: the newest installed in range, the version as written when a source has it, the newest a source offers in range, then for a tool the newest conda's channels list in range, the version as written first.
+- The plan resolves each `#DEP:` to one release, in order: the newest installed in range, the version as written when a source has it, the newest a source offers in range, then for a tool the release `conda.Release` finds in conda's channels, which completes a version as `module.Complete` does for installed overlays.
   - Installed comes first, so a `#DEP:` does not rebuild when upstream moves.
   - A version admits its family, and `min=` and `max=` bound it: `samtools/1 min=1.10 max=1.25` admits 1.10 through 1.25.x. A bound outside the family is refused when the recipe is read.
   - The overlay is named after the release found. A family or a bare name is never handed to conda as written, which would build an overlay named by a partial version.
-  - Nothing in range is refused when the plan is made, naming the dependency, since there is no release to name the overlay after.
+  - Nothing listed is refused when the plan is made, as `#DEP: <as written>: no matching version`, since there is no release to name the overlay after. A package no channel has is `no source or conda channel has it`.
+  - `create NAME` and a ranged `#DEP:` of a run script or helper reach conda through the same function, so they agree.
   - The listing is made on the host that plans, so a job asks nothing. A build mounts the newest installed release in range, which is the one the plan built or chose.
   - A root was resolved from what a person typed, so it is not listed again.
   - A moving version is fine here: a data recipe's `#DEP:` is build history and never enters the equivalence key, and each artifact records the release it mounted.

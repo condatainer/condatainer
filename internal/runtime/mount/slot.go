@@ -404,7 +404,7 @@ func (d Decl) Range() string {
 }
 
 // InRange reports whether overlay is a release the slot's range admits. A slot with no range admits any overlay.
-//   - A release has a numbered version, so a data overlay or a file is never in a range.
+//   - A release has a numbered version, or letters that a min= or max= of the range starts with, so a data overlay or a file is never in a range.
 func (d Decl) InRange(overlay string) bool {
 	if !d.Ranged() {
 		return true
@@ -413,10 +413,11 @@ func (d Decl) InRange(overlay string) bool {
 		return false
 	}
 	dep, err := module.ParseDep(overlay)
-	if err != nil || !module.NumberedVersion(dep.Version) {
+	if err != nil {
 		return false
 	}
-	return module.Dep{Name: dep.Name, Min: d.Min, Max: d.Max}.Satisfies(dep.Version)
+	bounded := module.Dep{Name: dep.Name, Min: d.Min, Max: d.Max}
+	return (module.NumberedVersion(dep.Version) || bounded.LetteredBound()) && bounded.Satisfies(dep.Version)
 }
 
 // CheckValue refuses a value a ranged slot cannot take before it resolves: a file, or a name no version of whose family lies in the range.
@@ -572,9 +573,9 @@ func (d Decl) Complete(value, distro string, pinned func(overlay string) bool) (
 	pool := module.Pool{
 		Has: func(dep module.Dep) (bool, error) {
 			_, ok := choices[dep.NameVersion()]
-			return ok && !dep.Ranged(), nil
+			return ok, nil
 		},
-		Released: module.HaveFrom(choices).Released(),
+		Versions: module.HaveFrom(choices),
 	}
 	type spelling struct {
 		dep    module.Dep

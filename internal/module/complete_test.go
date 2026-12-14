@@ -13,8 +13,8 @@ func installedPool(installed ...string) Pool {
 		names[n] = true
 	}
 	return Pool{
-		Has:      func(d Dep) (bool, error) { return !d.Ranged() && names[d.NameVersion()], nil },
-		Released: HaveFrom(names).Released(),
+		Has:      func(d Dep) (bool, error) { return names[d.NameVersion()], nil },
+		Versions: HaveFrom(names),
 	}
 }
 
@@ -23,28 +23,63 @@ func TestComplete(t *testing.T) {
 	pool := installedPool("grch38/genome/gencode", "nvim", "samtools/1.9", "samtools/1.22", "samtools/1.30",
 		"ubuntu24/r/4.6.1", "ubuntu24/r/4.6.0", "ubuntu24/xfce4")
 	for raw, want := range map[string]string{
-		"nvim":                         "nvim",
-		"samtools":                     "samtools/1.30",
-		"samtools/1":                   "samtools/1.30",
-		"samtools/1 min=1.10 max=1.25": "samtools/1.22",
-		"samtools min=2":               "",
-		"ubuntu24/r/4.6":               "ubuntu24/r/4.6.1",
-		"r/4.6":                        "ubuntu24/r/4.6.1",
-		"r":                            "ubuntu24/r/4.6.1",
-		"r min=4.5":                    "ubuntu24/r/4.6.1",
-		"ubuntu24/r max=4.6.0":         "ubuntu24/r/4.6.0",
-		"xfce4":                        "ubuntu24/xfce4",
-		"grch38/genome/gencode":        "grch38/genome/gencode",
-		"grch38/genome":                "",
-		"grch38":                       "",
-		"grch38/genome/gen":            "",
-		"ubuntu24":                     "",
+		"nvim":                            "nvim",
+		"samtools":                        "samtools/1.30",
+		"samtools/1":                      "samtools/1.30",
+		"samtools/1 min=1.10 max=1.25":    "samtools/1.22",
+		"samtools/1.22 min=1.10":          "samtools/1.22",
+		"samtools/1.22 min=1.22 max=1.22": "samtools/1.22",
+		"samtools/1 max=1.22":             "samtools/1.22",
+		"samtools/1.22 min=1.23":          "",
+		"samtools min=2":                  "",
+		"ubuntu24/r/4.6":                  "ubuntu24/r/4.6.1",
+		"r/4.6":                           "ubuntu24/r/4.6.1",
+		"r":                               "ubuntu24/r/4.6.1",
+		"r min=4.5":                       "ubuntu24/r/4.6.1",
+		"ubuntu24/r max=4.6.0":            "ubuntu24/r/4.6.0",
+		"xfce4":                           "ubuntu24/xfce4",
+		"grch38/genome/gencode":           "grch38/genome/gencode",
+		"grch38/genome":                   "",
+		"grch38":                          "",
+		"grch38/genome/gen":               "",
+		"ubuntu24":                        "",
 	} {
 		dep, err := ParseDep(raw)
 		if err != nil {
 			t.Fatal(err)
 		}
 		m, found, err := Complete(dep, "ubuntu24", pool)
+		if err != nil || m.Name != want || found != (want != "") {
+			t.Errorf("%q = %q, %v, %v; want %q", raw, m.Name, found, err, want)
+		}
+	}
+}
+
+// A min= or max= that starts with letters lets the versions with those letters complete, and nothing else does.
+func TestCompleteLetteredBound(t *testing.T) {
+	pool := installedPool("fermi2/r170", "fermi2/r190", "fermi2/r204", "mixed/1.2", "mixed/r5",
+		"ubuntu24/base", "ubuntu24/xfce4", "samtools/1.22")
+	for raw, want := range map[string]string{
+		"fermi2/r204":       "fermi2/r204",
+		"fermi2":            "",
+		"fermi2 min=r199":   "fermi2/r204",
+		"fermi2 max=r190":   "fermi2/r190",
+		"fermi2 min=r999":   "",
+		"fermi2 min=999":    "",
+		"fermi2/r2":         "",
+		"mixed":             "mixed/1.2",
+		"mixed min=r1":      "mixed/r5",
+		"mixed min=1":       "mixed/1.2",
+		"ubuntu24":          "",
+		"ubuntu24 min=r1":   "",
+		"samtools min=r1":   "",
+		"samtools min=1.10": "samtools/1.22",
+	} {
+		dep, err := ParseDep(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, found, err := Complete(dep, "", pool)
 		if err != nil || m.Name != want || found != (want != "") {
 			t.Errorf("%q = %q, %v, %v; want %q", raw, m.Name, found, err, want)
 		}
@@ -91,7 +126,7 @@ func TestShortForm(t *testing.T) {
 	}
 }
 
-// A version that is not numbered is picked only when written in full.
+// A version that is not numbered is picked only when written in full, or when a bound starts with its letters.
 func TestNewestPicksNumberedVersions(t *testing.T) {
 	for _, tt := range []struct {
 		dep, want string
@@ -100,7 +135,8 @@ func TestNewestPicksNumberedVersions(t *testing.T) {
 		{"x", "v0.0.2", []string{"r204", "v0.0.2"}},
 		{"x/v0", "v0.0.2", []string{"v0.0.2"}},
 		{"x", "", []string{"r170", "r204"}},
-		{"x min=r190", "", []string{"r170", "r204"}},
+		{"x min=r190", "r204", []string{"r170", "r204"}},
+		{"x min=r190", "", []string{"1.2", "2.0"}},
 		{"x/r204", "r204", []string{"r170", "r204"}},
 	} {
 		dep, _ := ParseDep(tt.dep)

@@ -262,6 +262,7 @@ What `lock` does with each way of writing a `#DEP:`:
 | A file outside the project | Cannot be pinned. Copy it into the project. |
 | A writable `.img` | Cannot be pinned. Freeze it first. |
 
+- A pin keeps the overlay chosen when the line was locked. Say a script asks for `samtools/1.22`, and only the later patch 1.22.1 was installed when it was locked. The pin then names 1.22.1. To move it to 1.22, install 1.22 and run `condatainer project pin samtools/1.22` again.
 - For a name that is not pinned, `lock` lists the installed versions, and `status` and `validate` report it. A run still finds it and marks it `(not pinned)`. A slot bound to an overlay outside an open `choices=` is the same.
 - For a file path, `lock` looks beside the script first, then in the project folder.
 

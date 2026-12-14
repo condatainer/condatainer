@@ -12,6 +12,7 @@ import (
 	"github.com/condatainer/condatainer/internal/build"
 	"github.com/condatainer/condatainer/internal/build/recipe"
 	"github.com/condatainer/condatainer/internal/catalog"
+	"github.com/condatainer/condatainer/internal/conda"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/lifecycle"
 	"github.com/condatainer/condatainer/internal/module"
@@ -59,7 +60,6 @@ func TestSolveCreateNameExactThenBaseThenConda(t *testing.T) {
 		{"hello/1.0", "hello/1.0", false},
 		{"simple-os", "ubuntu24/simple-os", true},
 		{"versioned-os/1.0", "ubuntu24/versioned-os/1.0", true},
-		{"samtools/1.21", "samtools/1.21", false},
 		{"bioconda::samtools/1.21", "bioconda::samtools/1.21", false},
 		{"already/deep/1.0", "already/deep/1.0", false},
 	} {
@@ -74,11 +74,55 @@ func TestSolveCreateNameExactThenBaseThenConda(t *testing.T) {
 		}
 	}
 
-	// A bare name with no catalog entry and no channels configured to search
-	// can never produce a valid conda spec (setupCondaFields requires
-	// name/version) — the solver reports this before a build ever starts.
-	if _, _, err := solveCreateName(context.Background(), "nonexistent-bare-pkg"); err == nil {
-		t.Error("solveCreateName(bare, no catalog entry, no channels) should error, got nil")
+	// A name no source answers and no configured channel carries is refused, with a version or without.
+	for _, name := range []string{"nonexistent-bare-pkg", "samtools/1.21"} {
+		if _, _, err := solveCreateName(context.Background(), name); !errors.Is(err, build.ErrNoPackage) {
+			t.Errorf("solveCreateName(%q, no catalog entry, no channels) error = %v, want build.ErrNoPackage", name, err)
+		}
+	}
+}
+
+// listConda makes conda's channels list the given versions for each package, and no other package, for one test.
+func listConda(t *testing.T, listed map[string][]string) {
+	t.Helper()
+	old := conda.Versions
+	conda.Versions = func(name string) ([]string, error) {
+		if v, ok := listed[name]; ok {
+			return v, nil
+		}
+		return nil, conda.ErrNoPackage
+	}
+	t.Cleanup(func() { conda.Versions = old })
+}
+
+// A name goes to conda's channels once the sources have not answered it. A miss names no package, so the caller adds the name typed.
+func TestSolveCondaName(t *testing.T) {
+	listConda(t, map[string][]string{"adaflow": {"v0.0.2", "v0.0.1"}, "fermi2": {"r204", "r190", "r170"}})
+
+	for _, tc := range []struct {
+		name, want string
+		err        error
+	}{
+		{"adaflow", "adaflow/v0.0.2", nil},
+		{"adaflow/0", "adaflow/v0.0.2", nil},
+		{"adaflow/v0.0.1", "adaflow/v0.0.1", nil},
+		{"fermi2/r190", "fermi2/r190", nil},
+		{"fermi2 min=r190", "fermi2/r204", nil},
+		{"adaflow/1", "", conda.ErrNoRelease},
+		{"adaflow min=5", "", conda.ErrNoRelease},
+		{"fermi2", "", conda.ErrNoRelease},
+		{"nothing", "", build.ErrNoPackage},
+		{"grch38/genome/gencode/47", "", nil},
+	} {
+		got, err := solveCondaName(tc.name)
+		if got != tc.want || !errors.Is(err, tc.err) || (tc.err != nil) != condaMiss(err) {
+			t.Errorf("solveCondaName(%q) = %q, %v; want %q, %v", tc.name, got, err, tc.want, tc.err)
+		}
+	}
+
+	conda.Versions = func(string) ([]string, error) { return nil, errors.New("network down") }
+	if got, err := solveCondaName("adaflow"); got != "" || !errors.Is(err, errCondaSearch) || !condaMiss(err) {
+		t.Errorf("solveCondaName with a failed search = %q, %v; want errCondaSearch", got, err)
 	}
 }
 

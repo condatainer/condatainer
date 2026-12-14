@@ -890,7 +890,7 @@ func (s *SlurmScheduler) getPartitions(ctx context.Context) ([]ResourceLimits, [
 	// %c=CPUs/node %m=mem/node(MB) %G=GRES %F=nodes and %C=CPUs allocated/idle/other/total
 	output, err := runCommandEnv(ctx, slurmToolEnv("SINFO_", false), "SLURM", "query-partitions", s.sinfoCommand, "-e", "-o", sinfoPartitionFormat, "--noheader")
 	if err != nil {
-		return nil, nil, NewClusterError("SLURM", "query partitions", err)
+		return nil, nil, NewClusterError("SLURM", "query partitions", withOutput(err, output))
 	}
 	limits, gpus := parseSinfoPartitions(string(output))
 	s.addIdleGpus(ctx, limits)

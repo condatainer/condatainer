@@ -969,7 +969,7 @@ func (p *PbsScheduler) GetClusterInfo(ctx context.Context) (*ClusterInfo, error)
 func (p *PbsScheduler) getNodeInfoByQueue() (map[string]ResourceLimits, []GpuInfo, error) {
 	output, err := runCommand(context.Background(), "PBS", "query-node-info", p.pbsnodesBin, "-a")
 	if err != nil {
-		return nil, nil, NewClusterError("PBS", "query node info", err)
+		return nil, nil, NewClusterError("PBS", "query node info", withOutput(err, output))
 	}
 
 	nodeInfo := make(map[string]ResourceLimits)
@@ -1077,7 +1077,7 @@ func (p *PbsScheduler) getNodeInfoByQueue() (map[string]ResourceLimits, []GpuInf
 func (p *PbsScheduler) getQueueLimits(nodeInfo map[string]ResourceLimits, gpuInfo []GpuInfo) ([]ResourceLimits, error) {
 	output, err := runCommand(context.Background(), "PBS", "query-queues", p.qstatBin, "-Qf")
 	if err != nil {
-		return nil, NewClusterError("PBS", "query queues", err)
+		return nil, NewClusterError("PBS", "query queues", withOutput(err, output))
 	}
 
 	queueLimits := make(map[string]*ResourceLimits)

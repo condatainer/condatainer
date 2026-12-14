@@ -703,7 +703,7 @@ func (h *HTCondorScheduler) getNodeAndGpuInfo() (htcondorPool, error) {
 	output, err := runCommand(context.Background(), "HTCondor", "query-node-info", h.condorStatusBin,
 		"-compact", "-af", "TotalSlotCpus", "TotalSlotMemory", "TotalGpus", "Machine")
 	if err != nil {
-		return htcondorPool{}, NewClusterError("HTCondor", "query node info", err)
+		return htcondorPool{}, NewClusterError("HTCondor", "query node info", withOutput(err, output))
 	}
 	return parseHTCondorPool(string(output)), nil
 }

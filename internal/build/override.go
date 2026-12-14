@@ -99,7 +99,7 @@ func OverrideLines(overrides []InputOverride) []string {
 }
 
 // ReadOverrideLines reads the override lines that lead a job's standard input, and leaves the answers after them.
-//   - It reads nothing at a terminal, and nothing when no input is piped.
+//   - It reads nothing at a terminal, when no input is piped, or when stdin holds no data yet.
 func ReadOverrideLines(ctx context.Context) ([]InputOverride, error) {
 	if utils.IsInteractiveShell() || !utils.IsStdinPiped() {
 		return nil, nil

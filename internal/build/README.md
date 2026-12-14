@@ -111,11 +111,12 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
   - A link may hold a token, and a manifest is published with the artifact.
   - A path does not reach another machine.
   - A mirror gives the same bytes, so a rebuild takes the recipe's `url=` and gets the same identity. The record would not be needed.
-  - A different file cannot be found again from any record. A rebuild of it ends in a key mismatch, and the person supplies the file again.
+  - A different file cannot be found again from any record. A rebuild of it has another identity, and the person supplies the file again.
 - A build that takes an override is not pulled as a prebuilt, since the bytes it names are the ones to build from. Its dependencies still pull theirs.
 - An override reaches a job on standard input, as `NAME=VALUE` lines before the answers, and never on the command line: a link is a per-user secret and argv is visible on the node.
   - A line is an override when it starts with an input name and `=`. A link has a colon first and a path starts with a slash, so an answer never has that form.
   - A job gets only the overrides of the inputs its own build declares.
+  - The lines are read only when standard input already holds data. An open pipe with nothing in it never blocks a command.
 - The job script holds the override lines and is shared like every other file here, so a group member can clean a stale lock. A link with a credential is not for `--input`: a person who cares downloads the file and passes its path.
 - A refusal of an `--input` names the input and never holds the value. A name no build of the plan declares is refused with the names that are declared, and a name two builds declare is refused with both.
 - `--yes` has no answer for a question that `--input` did not answer, so it is refused when the answers are collected, before anything is planned.

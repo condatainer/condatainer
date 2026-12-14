@@ -8,7 +8,7 @@ permissions:
 
 jobs:
   checks:
-    name: Checks
+    name: Code
     runs-on: ubuntu-latest
 
     steps:
@@ -55,3 +55,36 @@ jobs:
 
       - name: Test
         run: go test ./...
+
+  docs:
+    name: Docs
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: docs
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      # The reference pages are generated, so a change in any package can change one.
+      - name: Generate the reference pages
+        working-directory: .
+        run: CGO_ENABLED=0 go run . _gen_reference docs/src/content/docs/reference
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: docs/package-lock.json
+
+      - run: npm ci
+
+      # The build fails on a broken page or an internal link that points nowhere.
+      - run: npm run build

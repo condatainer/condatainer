@@ -91,6 +91,7 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
 - The prompts of asked sources are asked before the build is submitted, and the answers go to the job, so a submitted build needs no terminal.
 - An answer may name a local file instead of a link. It is copied, not linked, so the build reads the bytes the digest was taken of.
 - A path is made absolute where it is typed, so a submitted job finds the same file.
+- `--input NAME=VALUE` replaces the source of the input called NAME, asked or not. The source of an input is the first that exists: `--input`, then an answer, then `url=`.
 - A short read fails and deletes the partial file, since the digest of a truncated file is still a valid digest.
 - Logs name the host only. The transport error has the request URL stripped.
 - A download is retried when a try may pass: a refused or reset connection, a timeout, a temporary DNS failure, a body that ends early, an idle stall, HTTP 429 and 5xx. Any other status is final.
@@ -102,6 +103,23 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
 - A server with no such validator, or that does not answer with the rest, gets the file again from byte 0. That counts as a try unless it gets past what an earlier attempt held.
 - A transfer that receives nothing for five minutes fails.
 - Sources are transient and go with the workspace.
+
+## Input overrides
+
+- `--input` is for two cases: a mirror of the file the recipe names, and a file a person downloaded by hand because the host or its credentials refuse the tool.
+- The source of an input is recorded nowhere, whether a link, a path or an answer. The manifest and the lock hold the input's name and digest.
+  - A link may hold a token, and a manifest is published with the artifact.
+  - A path does not reach another machine.
+  - A mirror gives the same bytes, so a rebuild takes the recipe's `url=` and gets the same identity. The record would not be needed.
+  - A different file cannot be found again from any record. A rebuild of it ends in a key mismatch, and the person supplies the file again.
+- A build that takes an override is not pulled as a prebuilt, since the bytes it names are the ones to build from. Its dependencies still pull theirs.
+- An override reaches a job on standard input, as `NAME=VALUE` lines before the answers, and never on the command line: a link is a per-user secret and argv is visible on the node.
+  - A line is an override when it starts with an input name and `=`. A link has a colon first and a path starts with a slash, so an answer never has that form.
+  - A job gets only the overrides of the inputs its own build declares.
+- The job script holds the override lines and is shared like every other file here, so a group member can clean a stale lock. A link with a credential is not for `--input`: a person who cares downloads the file and passes its path.
+- A refusal of an `--input` names the input and never holds the value. A name no build of the plan declares is refused with the names that are declared, and a name two builds declare is refused with both.
+- `--yes` has no answer for a question that `--input` did not answer, so it is refused when the answers are collected, before anything is planned.
+- `create --needed-by` takes no `--input`: its plan is several graphs, and a name could not be checked against all of them.
 
 ## Tests
 

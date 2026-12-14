@@ -83,7 +83,7 @@ func (b *BuildObject) fetchDeclaredInputs(ctx context.Context) error {
 	if err != nil || len(inputs) == 0 {
 		return err
 	}
-	inputs, err = resolveAsked(inputs, b.inputAnswers)
+	inputs, err = resolveInputs(inputs, overridesOf(ctx), b.inputAnswers)
 	if err != nil {
 		return err
 	}
@@ -98,30 +98,34 @@ func (b *BuildObject) fetchDeclaredInputs(ctx context.Context) error {
 	return nil
 }
 
-// resolveAsked gives each asked input the link or file its answer supplied, taking answers in declaration order.
-//   - An answer is an http or https link, or the path of a file that exists, made absolute.
+// resolveInputs gives each input the source it is built from, the first that exists of:
+//   - the override named for it,
+//   - for an asked input, the next answer, taking answers in declaration order,
+//   - the recipe's url=.
+//
+// An answer is an http or https link, or the path of a file that exists, made absolute.
 //   - Anything else is refused, and the refusal does not echo it: an answered link is a per-user secret.
 //   - --yes supplies empty answers, which is this refusal rather than a fetch of "".
-func resolveAsked(inputs []recipe.Input, answers []string) ([]recipe.Input, error) {
+func resolveInputs(inputs []recipe.Input, overrides map[string]string, answers []string) ([]recipe.Input, error) {
 	out := make([]recipe.Input, len(inputs))
 	next := 0
 	for i, src := range inputs {
 		out[i] = src
+		if value, ok := overrides[src.Name]; ok {
+			out[i].URL = value
+			continue
+		}
 		if src.Prompt == "" {
 			continue
 		}
 		if next >= len(answers) {
 			return nil, fmt.Errorf("input %s needs a download link or the path of a file, but none was supplied", src.Name)
 		}
-		answer := strings.TrimSpace(answers[next])
-		next++
-		if !isLink(answer) {
-			path, ok := localFile(answer)
-			if !ok {
-				return nil, fmt.Errorf("input %s needs an http or https download link, or the path of a file that exists", src.Name)
-			}
-			answer = path
+		answer, err := checkSource(src.Name, answers[next])
+		if err != nil {
+			return nil, err
 		}
+		next++
 		out[i].URL = answer
 	}
 	return out, nil

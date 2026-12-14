@@ -208,6 +208,42 @@ func ReadLineContext(ctx context.Context) (string, error) {
 	return line, err
 }
 
+// ReadLeadingLines reads the lines at the start of stdin that keep accepts, and leaves the first line it refuses unread.
+func ReadLeadingLines(ctx context.Context, keep func(line string) bool) ([]string, error) {
+	return readLeadingLines(ctx, sharedStdin(), keep)
+}
+
+func readLeadingLines(ctx context.Context, r *bufio.Reader, keep func(string) bool) ([]string, error) {
+	var out []string
+	for {
+		line, ok := peekLine(r)
+		if !ok || !keep(strings.TrimSpace(line)) {
+			return out, nil
+		}
+		text, _, err := readLineFrom(ctx, r)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, text)
+	}
+}
+
+// peekLine is the next line of r without consuming it. ok is false at the end of input, or for a line longer than the buffer.
+func peekLine(r *bufio.Reader) (line string, ok bool) {
+	for n := 1; ; n++ {
+		buf, err := r.Peek(n)
+		if i := strings.IndexByte(string(buf), '\n'); i >= 0 {
+			return string(buf[:i]), true
+		}
+		if err != nil {
+			return string(buf), len(buf) > 0 && err == io.EOF
+		}
+		if n = r.Buffered(); n >= r.Size() {
+			return "", false
+		}
+	}
+}
+
 func sharedStdin() *bufio.Reader {
 	stdinReaderOnce.Do(func() { stdinReader = bufio.NewReader(os.Stdin) })
 	return stdinReader

@@ -45,10 +45,12 @@ func TestCheckNeededByFlagsRefusesWhatItCannotTake(t *testing.T) {
 		"--store":  func() { createStore = true },
 		"--update": func() { createUpdate = true },
 		"--latest": func() { createLatest = true },
+		"--input":  func() { createInputs = []string{"a=b"} },
 	} {
 		set()
 		err := checkNeededByFlags([]string{"run.sh"})
 		createName, createPrefix, createFile, createFrom, createDesc, createStore, createUpdate, createLatest = "", "", "", "", "", false, false, false
+		createInputs = nil
 		if err == nil || !strings.Contains(err.Error(), flag) {
 			t.Errorf("%s: err = %v, want it named", flag, err)
 		}

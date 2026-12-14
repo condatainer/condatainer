@@ -136,16 +136,31 @@ func hasInputName(inputs []Input, name string) bool {
 	return false
 }
 
+// Asked is an asked #INPUT: that applies on an architecture: the input's name and its question.
+type Asked struct {
+	Name   string
+	Prompt string
+}
+
+// Asked returns every asked #INPUT: that applies on arch, in declaration order.
+func (r *Recipe) Asked(arch string) []Asked {
+	var out []Asked
+	inputs, _ := r.InputsFor(arch)
+	for _, src := range inputs {
+		if src.Prompt != "" {
+			out = append(out, Asked{Name: src.Name, Prompt: src.Prompt})
+		}
+	}
+	return out
+}
+
 // Prompts returns every question a build on arch must put to the user: each
 // asked #INPUT: that applies on arch, in declaration order. The answers are
 // consumed by the fetch and never reach the recipe.
 func (r *Recipe) Prompts(arch string) []string {
 	var out []string
-	inputs, _ := r.InputsFor(arch)
-	for _, src := range inputs {
-		if src.Prompt != "" {
-			out = append(out, src.Prompt)
-		}
+	for _, asked := range r.Asked(arch) {
+		out = append(out, asked.Prompt)
 	}
 	return out
 }

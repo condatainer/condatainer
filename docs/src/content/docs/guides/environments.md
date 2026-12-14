@@ -10,7 +10,7 @@ Once your environment is complete, you can "freeze" it into a read-only snapshot
 If both files exist, they act as a **pair**: loading the `.img` automatically loads the underlying `.sqf` with it.
 
 :::note
-If you already have a fixed list of Conda packages, use `condatainer create` directly. See [create overlay from Conda packages](overlays.md#from-conda-packages).
+If you already have a fixed list of Conda packages, use `condatainer create` directly. See [create overlay from Conda packages](overlays.md#from-a-group-of-conda-packages).
 :::
 
 ## Create

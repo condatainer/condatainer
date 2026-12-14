@@ -6,6 +6,7 @@ import { unified } from '@astrojs/markdown-remark';
 import sidebarToc from './plugins/sidebar-toc/index.mjs';
 import codeTabs from './plugins/code-tabs/index.mjs';
 import relativeMdLinks from 'astro-rehype-relative-markdown-links';
+import starlightLinksValidator from 'starlight-links-validator';
 
 // The address the site is served at: Read the Docs gives it in READTHEDOCS_CANONICAL_URL,
 // and SITE_URL for anything else. Unset, the site is served at /.
@@ -33,7 +34,7 @@ export default defineConfig({
 			head: [{ tag: 'script', content: readFileSync(new URL('./plugins/code-tabs/client.js', import.meta.url), 'utf8') }],
 			customCss: ['./src/styles/custom.css'],
 				components: { Header: './src/components/Header.astro', Hero: './src/components/Hero.astro', Footer: './src/components/Footer.astro' },
-			plugins: [sidebarToc({ minHeadingLevel: 2, maxHeadingLevel: 3, collapsed: ['reference/'] })],
+			plugins: [starlightLinksValidator({ errorOnRelativeLinks: false }), sidebarToc({ minHeadingLevel: 2, maxHeadingLevel: 3, collapsed: ['reference/'] })],
 			expressiveCode: { defaultProps: { frame: 'code' }, frames: { extractFileNameFromCode: false } },
 			social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/condatainer/condatainer' }],
 			editLink: { baseUrl: 'https://github.com/condatainer/condatainer/edit/main/docs/' },

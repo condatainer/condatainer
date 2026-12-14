@@ -30,6 +30,8 @@ type LockResult struct {
 	Pinned  []*lock.Pinned
 	Failed  []error
 	Scanned *lock.ScanResult
+	// Verified is the verification of Current as the run left it. The caller reports from it instead of verifying again.
+	Verified *lock.Verified
 	// Upstream maps a vendored artifact to the repository recordUpstream
 	// found already serving its exact identity, for display.
 	Upstream map[string]string
@@ -119,9 +121,9 @@ func Lock(ctx context.Context, root string, opts LockOptions) (*LockResult, erro
 	}
 
 	return &LockResult{
-		Root: root, Current: current, Pinned: pinned, Failed: failed, Scanned: scanned,
+		Root: root, Current: current, Pinned: pinned, Failed: failed, Scanned: scanned, Verified: verified,
 		Upstream: upstream, UnpublishedFrozenEnv: unpublished,
-		ChangedFiles:           project.ChangedFiles(root, current),
+		ChangedFiles:           project.ChangedFiles(root, current, verified),
 		WritableOverlays:       writable,
 		UnpinnedHelperOverlays: unpinnedOverlays, ManualPinUsage: usage,
 		NotBuiltHere: notBuiltHere,

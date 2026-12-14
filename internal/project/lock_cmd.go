@@ -74,12 +74,13 @@ func statusAt(root string, l *lock.Lock) (*ProjectStatus, error) {
 	if err != nil {
 		return nil, err
 	}
+	verified, _ := lock.Verify(root, l)
 	return &ProjectStatus{
 		HasProject:             true,
 		Root:                   root,
 		PinCount:               len(l.Pins),
-		Unpinned:               unpinnedRequests(root, l, scanned),
-		ChangedFiles:           ChangedFiles(root, l),
+		Unpinned:               unpinnedRequests(l, verified, scanned),
+		ChangedFiles:           ChangedFiles(root, l, verified),
 		WritableOverlays:       writable,
 		UnpinnedHelperOverlays: unpinnedOverlays,
 		ManualPinUsage:         usage,
@@ -90,8 +91,7 @@ func statusAt(root string, l *lock.Lock) (*ProjectStatus, error) {
 
 // unpinnedRequests lists pinnable declarations with no pin yet, without
 // mutating the lock the way lock.Reconcile does — Status only ever reads.
-func unpinnedRequests(root string, l *lock.Lock, scanned *lock.ScanResult) []string {
-	verified, _ := lock.Verify(root, l)
+func unpinnedRequests(l *lock.Lock, verified *lock.Verified, scanned *lock.ScanResult) []string {
 	var out []string
 	for _, request := range scanned.Requests {
 		if !request.Kind.Pinnable() {
@@ -108,8 +108,8 @@ func unpinnedRequests(root string, l *lock.Lock, scanned *lock.ScanResult) []str
 // ChangedFiles lists the root-relative files that are there and are not what the lock pins at their path, sorted.
 //   - A file is accepted as a run accepts it, under the lock's match mode.
 //   - A missing file is not listed.
-func ChangedFiles(root string, l *lock.Lock) []string {
-	verified, _ := lock.Verify(root, l)
+//   - verified is the verification of l the caller already made.
+func ChangedFiles(root string, l *lock.Lock, verified *lock.Verified) []string {
 	var out []string
 	for _, key := range l.Requests() {
 		rel, isPath := strings.CutPrefix(key, lock.PathPrefix)

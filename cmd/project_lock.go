@@ -63,7 +63,7 @@ func pinTarget(pin lock.PinEntry) string {
 // reportLockState prints what a reconcile left behind and fails while anything
 // is needPin, so a partial lock is published but never reported as complete.
 func reportLockState(cmd *cobra.Command, result *orchestrate.LockResult, jsonOutput bool) error {
-	root, l, scanned, pinned, failed := result.Root, result.Current, result.Scanned, result.Pinned, result.Failed
+	l, scanned, pinned, failed := result.Current, result.Scanned, result.Pinned, result.Failed
 	if jsonOutput {
 		if err := writeLock(cmd, result); err != nil {
 			return err
@@ -71,7 +71,7 @@ func reportLockState(cmd *cobra.Command, result *orchestrate.LockResult, jsonOut
 		return pinFailure(failed)
 	}
 
-	verified, _ := lock.Verify(root, l)
+	verified := result.Verified
 	reports := map[string]pinReport{}
 	for _, report := range pinReports(l, verified) {
 		reports[report.Request] = report
@@ -179,7 +179,7 @@ func lockDoc(result *orchestrate.LockResult) *report.ProjectLock {
 	if pin, ok := l.Pins[lock.BaseKey]; ok {
 		doc.Base, _ = pin.For(meta.NativeArch())
 	}
-	verified, _ := lock.Verify(result.Root, l)
+	verified := result.Verified
 	for _, request := range scanned.Requests {
 		var artifact string
 		if _, pin, ok := lock.MatchPin(l, verified, request); ok {

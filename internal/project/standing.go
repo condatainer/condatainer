@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/project/lock"
 	"github.com/condatainer/condatainer/internal/runtime/container"
@@ -214,23 +213,9 @@ func (s *Standing) SelectedDistro() string {
 	if !ok {
 		return ""
 	}
-	verified, _ := lock.Verify(s.Root, s.Lock)
-	// Every architecture's artifact has the same name.
-	artifact, ok := pin.For(meta.NativeArch())
-	if !ok {
-		artifact = pin.Paths()[0]
-	}
-	entry, ok := verified.Entries[artifact]
-	if !ok {
-		return ""
-	}
-	// set-distro and DeriveBase only ever compose "<distro>/base", so this
-	// always has one slash to cut on.
-	distro, _, found := strings.Cut(entry.Manifest.Name, "/")
-	if !found {
-		return ""
-	}
-	return distro
+	// set-distro and DeriveBase only ever compose "<distro>/base", so the name
+	// has one slash to cut on, and every architecture's artifact has the same one.
+	return lock.BaseDistro(s.Root, pin)
 }
 
 // unresolvedError explains why a resolution came back incomplete, one line for each declaration.

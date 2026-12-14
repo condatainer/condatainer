@@ -127,7 +127,8 @@ func runAvail(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	distroLower := strings.ToLower(projectDefaultDistro())
+	distro := projectDefaultDistro()
+	distroLower := strings.ToLower(distro)
 	aliasOf := func(name string) string {
 		lower := strings.ToLower(name)
 		if alias := module.ShortForm(distroLower, lower); alias != lower {
@@ -242,7 +243,7 @@ func runAvail(cmd *cobra.Command, args []string) error {
 	for _, pkg := range filtered {
 		switch {
 		case !pkg.IsTemplate:
-			fmt.Println(formatPackageLine(pkg, showDescription))
+			fmt.Println(formatPackageLine(pkg, distro, showDescription))
 		case !availExpand || pkg.Needs != "":
 			fmt.Println(formatTemplateLine(pkg, showDescription))
 		}
@@ -437,12 +438,12 @@ func formatTemplateLine(pkg PackageInfo, showDescription bool) string {
 
 // formatPackageLine formats a package for display. Descriptions use their own
 // indented line, matching template entries and keeping metadata/aliases compact.
-func formatPackageLine(pkg PackageInfo, showDescription bool) string {
+func formatPackageLine(pkg PackageInfo, distro string, showDescription bool) string {
 	line := utils.StyleName(pkg.Name)
 
 	// Compute alias before highlighting (e.g. "ubuntu24/build-essential" → "[build-essential]")
 	var alias string
-	if distro := projectDefaultDistro(); distro != "" {
+	if distro != "" {
 		if a := module.ShortForm(distro, pkg.Name); a != pkg.Name {
 			alias = a
 		}

@@ -569,14 +569,15 @@ func DeriveBase(root string, l *Lock, distro string, opts PinOptions) (*Pinned, 
 	if _, has := existing.For(meta.NativeArch()); has {
 		return nil, nil
 	}
-	if own := baseDistro(root, existing); own != "" {
+	if own := BaseDistro(root, existing); own != "" {
 		return pinBase(root, l, own, "", existing.Manual, opts)
 	}
 	return pinBase(root, l, distro, "", existing.Manual, opts)
 }
 
-// baseDistro is the distro a base pin names, or "" when no artifact of it can be read.
-func baseDistro(root string, pin PinEntry) string {
+// BaseDistro is the distro a base pin names, or "" when no artifact of it can be read.
+//   - It reads the pin's entries until one reads, so it costs one entry and not the lock.
+func BaseDistro(root string, pin PinEntry) string {
 	for _, artifact := range pin.Paths() {
 		if entry, err := ReadEntry(root, artifact); err == nil {
 			if distro, _, found := strings.Cut(entry.Manifest.Name, "/"); found {

@@ -17,7 +17,7 @@ func TestFormatPackageLinePutsDescriptionOnSecondLine(t *testing.T) {
 		Description: "Small OS overlay providing jq",
 	}
 
-	got := formatPackageLine(pkg, true)
+	got := formatPackageLine(pkg, "", true)
 	if !strings.Contains(got, "\n  "+pkg.Description) {
 		t.Fatalf("formatPackageLine = %q, want an indented description line", got)
 	}
@@ -28,7 +28,7 @@ func TestFormatPackageLinePutsDescriptionOnSecondLine(t *testing.T) {
 
 func TestFormatPackageLineCanHideDescription(t *testing.T) {
 	pkg := PackageInfo{Name: "hello/1.0", Description: "distinct description"}
-	if got := formatPackageLine(pkg, false); strings.Contains(got, pkg.Description) {
+	if got := formatPackageLine(pkg, "", false); strings.Contains(got, pkg.Description) {
 		t.Fatalf("formatPackageLine = %q, want no description", got)
 	}
 }
@@ -51,7 +51,7 @@ func TestFormatListDescriptionUsesSecondLine(t *testing.T) {
 
 // A recipe this machine cannot build is listed with the architectures it needs.
 func TestAvailMarksARecipeThisMachineCannotBuild(t *testing.T) {
-	plain := formatPackageLine(PackageInfo{Name: "cellranger/9.0.1", NeedsArch: "amd64"}, false)
+	plain := formatPackageLine(PackageInfo{Name: "cellranger/9.0.1", NeedsArch: "amd64"}, "", false)
 	if !strings.Contains(plain, "needs amd64") {
 		t.Errorf("plain line = %q, want it to say the recipe needs amd64", plain)
 	}
@@ -59,7 +59,7 @@ func TestAvailMarksARecipeThisMachineCannotBuild(t *testing.T) {
 	if !strings.Contains(template, "needs amd64") {
 		t.Errorf("template line = %q, want it to say the recipe needs amd64", template)
 	}
-	if got := formatPackageLine(PackageInfo{Name: "hello/1.0"}, false); strings.Contains(got, "needs") {
+	if got := formatPackageLine(PackageInfo{Name: "hello/1.0"}, "", false); strings.Contains(got, "needs") {
 		t.Errorf("a buildable recipe was marked: %q", got)
 	}
 }

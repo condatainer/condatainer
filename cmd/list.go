@@ -94,7 +94,8 @@ func runList(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	distroLower := strings.ToLower(projectDefaultDistro())
+	distro := projectDefaultDistro()
+	distroLower := strings.ToLower(distro)
 	installedLower := make(map[string]bool, len(installedMap))
 	for name := range installedMap {
 		lower := strings.ToLower(name)
@@ -116,7 +117,7 @@ func runList(cmd *cobra.Command, args []string) error {
 		if listRemove {
 			return errors.New("--remove asks for confirmation and cannot be combined with --json; use `condatainer remove`")
 		}
-		return report.Write(os.Stdout, listDoc(results, projectDefaultDistro(), manifestKeys))
+		return report.Write(os.Stdout, listDoc(results, distro, manifestKeys))
 	}
 
 	hasAnyMatch := false
@@ -169,7 +170,7 @@ func runList(cmd *cobra.Command, args []string) error {
 			for i, name := range names {
 				plain[i] = name
 				styled[i] = name
-				if distro := projectDefaultDistro(); distro != "" {
+				if distro != "" {
 					if alias := module.ShortForm(distro, name); alias != name {
 						plain[i] += "  [" + alias + "]"
 						styled[i] += "  " + ("[" + alias + "]")

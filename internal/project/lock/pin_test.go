@@ -750,3 +750,34 @@ func TestPinAllReadsEachEntryOnce(t *testing.T) {
 		t.Errorf("the lock does not verify:\n%s", problemText(problems))
 	}
 }
+
+// The distro a base pin names comes from its own entry, however many others the lock holds.
+func TestBaseDistroReadsOnlyTheBasePinsEntry(t *testing.T) {
+	root := projectRoot(t)
+	base, baseFiles := recipeArtifact(t, "rocky9/base", "echo base\n")
+	basePath := vendor(t, root, base, baseFiles)
+	l := New()
+	l.Pins[BaseKey] = pinOf(basePath)
+	for _, name := range []string{"zlib/1.3", "bwa/0.7", "star/2.7"} {
+		app, files := recipeArtifact(t, name, "echo "+name+"\n")
+		l.Pins[name] = pinOf(vendor(t, root, app, files))
+	}
+
+	reads := countEntryReads(t)
+	if got := BaseDistro(root, l.Pins[BaseKey]); got != "rocky9" {
+		t.Errorf("BaseDistro = %q, want rocky9", got)
+	}
+	if len(reads) != 1 || reads[basePath] != 1 {
+		t.Errorf("read %v, want only %s once", reads, basePath)
+	}
+}
+
+func TestBaseDistroIsEmptyWhenNoEntryReads(t *testing.T) {
+	root := projectRoot(t)
+	if got := BaseDistro(root, pinOf(EntryPath("ghost--base@aaaaaaaaaaaa"))); got != "" {
+		t.Errorf("BaseDistro = %q, want empty for an entry that is not there", got)
+	}
+	if got := BaseDistro(root, PinEntry{}); got != "" {
+		t.Errorf("BaseDistro = %q, want empty for a pin with no artifact", got)
+	}
+}

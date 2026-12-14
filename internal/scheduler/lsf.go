@@ -881,7 +881,7 @@ func (l *LsfScheduler) GetClusterInfo(ctx context.Context) (*ClusterInfo, error)
 func (l *LsfScheduler) getHostResources() (int, int64, error) {
 	output, err := runCommand(context.Background(), "LSF", "query-hosts", l.lshostsBin, "-w")
 	if err != nil {
-		return 0, 0, NewClusterError("LSF", "query hosts", err)
+		return 0, 0, NewClusterError("LSF", "query hosts", withOutput(err, output))
 	}
 	maxCpus, maxMemMB := parseLshostsResources(string(output))
 	return maxCpus, maxMemMB, nil
@@ -914,7 +914,7 @@ func parseLshostsResources(output string) (int, int64) {
 func (l *LsfScheduler) getQueueLimits(maxCpus int, maxMemMB int64, gpuInfo []GpuInfo) ([]ResourceLimits, error) {
 	output, err := runCommand(context.Background(), "LSF", "query-queues", l.bqueuesBin, "-l")
 	if err != nil {
-		return nil, NewClusterError("LSF", "query queues", err)
+		return nil, NewClusterError("LSF", "query queues", withOutput(err, output))
 	}
 
 	queueLimits := make(map[string]*ResourceLimits)
@@ -1038,7 +1038,7 @@ func (l *LsfScheduler) getQueueLimits(maxCpus int, maxMemMB int64, gpuInfo []Gpu
 func (l *LsfScheduler) getGpuInfo() ([]GpuInfo, error) {
 	output, err := runCommand(context.Background(), "LSF", "query-gpu-info", l.lshostsBin, "-gpu")
 	if err != nil {
-		return nil, NewClusterError("LSF", "query GPU info", err)
+		return nil, NewClusterError("LSF", "query GPU info", withOutput(err, output))
 	}
 	return parseLshostsGpu(string(output)), nil
 }

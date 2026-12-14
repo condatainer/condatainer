@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -55,6 +56,15 @@ func schedulerCommand(ctx context.Context, env []string, bin string, args ...str
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Env = env
 	return cmd
+}
+
+// withOutput is err followed by what the command printed, since that is where the scheduler says why it failed.
+func withOutput(err error, out []byte) error {
+	text := strings.TrimSpace(string(out))
+	if text == "" {
+		return err
+	}
+	return fmt.Errorf("%w: %s", err, text)
 }
 
 // runCommand executes a scheduler CLI command with DefaultCommandTimeout.

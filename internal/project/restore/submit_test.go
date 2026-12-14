@@ -1,13 +1,12 @@
 package restore
 
 import (
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/condatainer/condatainer/internal/artifact"
+	"github.com/condatainer/condatainer/internal/artifact/key"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/project/lock"
 	"github.com/condatainer/condatainer/internal/settings/settingstest"
@@ -260,22 +259,18 @@ func TestJobAnswersCoverTheInlineBuildDependencies(t *testing.T) {
 	}
 }
 
-// A vendored definition is read as one: as a script, this recipe is refused for lacking an arm64 list.
+// A vendored definition is read as one, from the entry's bytes: as a script, this recipe is refused for lacking an arm64 list.
 func TestRecipeSpecsReadsAVendoredDefinition(t *testing.T) {
-	root := t.TempDir()
-	entry := &lock.Entry{Path: "os", Manifest: meta.Manifest{
-		Name: "u/a/1", BuildType: meta.BuildTypeDef, Source: meta.Source{Files: []string{meta.RecipeFileName}},
-	}}
-	dir := filepath.Join(lock.Dir(root), entry.Path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
 	def := "#TARGET: u/a/{{v}}\n#PH: v arch=amd64 values=1\n#INPUT: deb arch=noarch url=https://example.invalid/a.deb\n" +
 		"Bootstrap: docker\nFrom: ubuntu:24.04\n%post\n  true\n"
-	if err := os.WriteFile(filepath.Join(dir, meta.RecipeFileName), []byte(def), 0o644); err != nil {
-		t.Fatal(err)
+	entry := &lock.Entry{Path: "os", Manifest: meta.Manifest{
+		Name: "u/a/1", BuildType: meta.BuildTypeDef, Source: meta.Source{Files: []string{meta.RecipeFileName}},
+	}, Sources: key.Sources{meta.RecipeFileName: []byte(def)}}
+	specs, err := recipeSpecs(entry)
+	if err != nil {
+		t.Fatalf("recipeSpecs = %v", err)
 	}
-	if _, err := recipeSpecs(root, entry); err != nil {
-		t.Errorf("recipeSpecs = %v", err)
+	if specs.ScriptPath != entry.Manifest.Name {
+		t.Errorf("ScriptPath = %q, want the overlay's name, since no file was read", specs.ScriptPath)
 	}
 }

@@ -113,7 +113,7 @@ func planJobs(ctx context.Context, root string, verified *lock.Verified, plan *P
 		if !ok {
 			continue
 		}
-		specs, err := recipeSpecs(root, entry)
+		specs, err := recipeSpecs(entry)
 		if err != nil {
 			// A recipe that will not parse is the rebuild's problem to report,
 			// not the partition's. Running it here surfaces the real error.
@@ -266,15 +266,11 @@ func partition(steps []Step, needs, transient map[string]bool) (submit, deferred
 
 // recipeSpecs reads the resources a rebuild would run under: the recipe's resource headers, and its scheduler directives.
 //   - The vendored recipe is read as a locked build reads it, so the two agree on its resource headers.
-//   - The directive parsers read a path, so they are given the vendored file, which lock.Sources has checked.
+//   - It is parsed from the bytes the entry was verified with, so no file is read and messages name the overlay.
 //   - Nothing else about the build is set up, so this stays cheap enough to run over every step before the first one starts.
 //   - A Conda build has no recipe and never carries directives.
-func recipeSpecs(root string, entry *lock.Entry) (*scheduler.ScriptSpecs, error) {
-	sources, err := lock.Sources(root, entry)
-	if err != nil {
-		return nil, err
-	}
-	text, ok := sources[meta.RecipeFileName]
+func recipeSpecs(entry *lock.Entry) (*scheduler.ScriptSpecs, error) {
+	text, ok := entry.Sources[meta.RecipeFileName]
 	if !ok {
 		return nil, nil
 	}
@@ -285,8 +281,7 @@ func recipeSpecs(root string, entry *lock.Entry) (*scheduler.ScriptSpecs, error)
 	if err != nil {
 		return nil, fmt.Errorf("cannot parse the vendored recipe for %s: %w", entry.Manifest.Name, err)
 	}
-	path := filepath.Join(lock.Dir(root), entry.Path, meta.RecipeFileName)
-	return scheduler.ReadScriptSpecsFor(path, rec.Resources.Request(), jobrequest.Subjects{})
+	return scheduler.ReadScriptSpecsText(entry.Manifest.Name, text, rec.Resources.Request(), jobrequest.Subjects{})
 }
 
 // submitStep hands one rebuild to the scheduler and reserves where it will land.

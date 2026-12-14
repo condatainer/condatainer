@@ -37,6 +37,9 @@ type Entry struct {
 	Equiv    meta.KeyRef
 	// Model holds the inputs Identity was regenerated from, nil for a build with no recipe.
 	Model *key.Model
+	// Sources are the vendored build inputs the keys were regenerated from, by manifest.source.files name.
+	// A rebuild reads these bytes and never the files again. Callers must not modify them.
+	Sources key.Sources
 	// Archs are the architectures the vendored recipe's #INPUT: lines build for,
 	// empty for an entry with no recipe or one with no source.
 	Archs []recipe.Arch
@@ -414,7 +417,7 @@ func readEntry(lockDir, relative string) (*Entry, []Problem) {
 
 	entry := &Entry{Path: relative, Manifest: record.Manifest,
 		Identity: record.Derived.Identity.Ref, Equiv: record.Derived.Equiv.Ref,
-		Model: record.Derived.IdentityModel}
+		Model: record.Derived.IdentityModel, Sources: record.Sources}
 	entry.Archs, entry.NoRebuild = readRecipe(record.Manifest.BuildType, record.Sources)
 	return entry, nil
 }
@@ -440,16 +443,6 @@ func readRecipe(buildType meta.BuildType, sources map[string][]byte) (archs []re
 	}
 	reason, _, _ = strings.Cut(reason, "\n")
 	return nil, reason
-}
-
-// Sources reads one verified entry's vendored build inputs, keyed as
-// manifest.source.files names them. A rebuild starts from exactly these bytes.
-func Sources(root string, entry *Entry) (map[string][]byte, error) {
-	sources, err := capsule.ReadSources(filepath.Join(Dir(root), entry.Path), entry.Manifest, readBounded)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", entry.Path, err)
-	}
-	return sources, nil
 }
 
 // readBounded reads a lock file, refusing a symlink and anything oversized.

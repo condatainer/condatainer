@@ -103,6 +103,9 @@ func TestVerifyAcceptsACompleteClosure(t *testing.T) {
 	if verified.Entries[appPath].Identity != app.Keys.Identity {
 		t.Errorf("identity was not regenerated to the recorded value")
 	}
+	if got := string(verified.Entries[appPath].Sources[meta.RecipeFileName]); got != "echo star\n" {
+		t.Errorf("entry sources hold the recipe %q, want the vendored bytes", got)
+	}
 }
 
 // The lock is a rebuild specification, so a missing source is fatal even when

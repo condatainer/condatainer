@@ -267,10 +267,7 @@ func TestRebuildUsesTheVendoredSources(t *testing.T) {
 	if len(problems) > 0 {
 		t.Fatalf("problems: %v", problems)
 	}
-	sources, err := lock.Sources(root, verified.Entries[appPath])
-	if err != nil {
-		t.Fatal(err)
-	}
+	sources := verified.Entries[appPath].Sources
 	if got := string(sources[meta.RecipeFileName]); got != recipe {
 		t.Fatalf("vendored recipe = %q, want it verbatim", got)
 	}

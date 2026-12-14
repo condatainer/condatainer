@@ -365,10 +365,6 @@ func rebuild(ctx context.Context, root string, entry *lock.Entry, step Step, mat
 		return &Failure{Artifact: step.Artifact, Name: step.Name, Reason: fmt.Sprintf(format, args...)}
 	}
 
-	sources, err := lock.Sources(root, entry)
-	if err != nil {
-		return nil, fail("cannot read the vendored sources: %v", err)
-	}
 	deps, err := dependencyPaths(entry, available)
 	if err != nil {
 		return nil, fail("%v", err)
@@ -415,7 +411,7 @@ func rebuild(ctx context.Context, root string, entry *lock.Entry, step Step, mat
 
 	log := logging.FromContext(ctx)
 	var buildErr error
-	for attempt, condaSource := range condaSources(entry, sources, match) {
+	for attempt, condaSource := range condaSources(entry, entry.Sources, match) {
 		if attempt > 0 {
 			// A fresh output: the locked build refuses an occupied one, and the
 			// failed attempt may have left something behind.
@@ -425,7 +421,7 @@ func rebuild(ctx context.Context, root string, entry *lock.Entry, step Step, mat
 		}
 		object, err := build.NewLockedObject(ctx, build.LockedSpec{
 			Manifest:    entry.Manifest,
-			Sources:     sources,
+			Sources:     entry.Sources,
 			Deps:        deps,
 			Output:      output,
 			Answers:     opts.Answers[step.Artifact],

@@ -3,6 +3,7 @@ package lock
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"time"
@@ -45,23 +46,32 @@ func EnsureIgnore(root string) error {
 //   - The order is the transaction: marshal (which validates), write a temporary sibling, rename, and only then delete.
 //   - A failure before the rename leaves the previous lock authoritative, and pruning never runs against a lock that was not published.
 func Publish(root string, l *Lock) error {
+	_, err := publish(root, l, nil)
+	return err
+}
+
+// publish is Publish given a verification of l as it stands, or nil to read the directory.
+//   - It returns that verification without the entries it pruned, for the next write of the same run.
+func publish(root string, l *Lock, verified *Verified) (*Verified, error) {
 	// Before Marshal, not after: a remote addresses an artifact directory, so
 	// dropping one is an edit to the document rather than to the filesystem. Done
 	// in Prune it would tidy the in-memory lock and leave the published bytes
 	// still naming an artifact nothing vendors, which Verify calls a problem.
-	verified, _ := Verify(root, l)
+	if verified == nil {
+		verified, _ = Verify(root, l)
+	}
 	pruneRemotes(l, verified)
 
 	data, err := l.Marshal()
 	if err != nil {
-		return err
+		return verified, err
 	}
 	dir := Dir(root)
 	if err := utils.MkdirAllShared(dir); err != nil {
-		return err
+		return verified, err
 	}
 	if err := EnsureIgnore(root); err != nil {
-		return err
+		return verified, err
 	}
 
 	staged := filepath.Join(dir, stagingName("lock")+".json")
@@ -69,25 +79,25 @@ func Publish(root string, l *Lock) error {
 
 	temp, err := utils.CreateFileWritable(staged)
 	if err != nil {
-		return fmt.Errorf("cannot stage the lock: %w", err)
+		return verified, fmt.Errorf("cannot stage the lock: %w", err)
 	}
 	if _, err := temp.Write(data); err != nil {
 		temp.Close() //nolint:errcheck
-		return fmt.Errorf("cannot write the lock: %w", err)
+		return verified, fmt.Errorf("cannot write the lock: %w", err)
 	}
 	if err := temp.Sync(); err != nil {
 		temp.Close() //nolint:errcheck
-		return fmt.Errorf("cannot flush the lock: %w", err)
+		return verified, fmt.Errorf("cannot flush the lock: %w", err)
 	}
 	if err := temp.Close(); err != nil {
-		return err
+		return verified, err
 	}
 	if err := os.Rename(staged, FilePath(root)); err != nil {
-		return fmt.Errorf("cannot publish the lock: %w", err)
+		return verified, fmt.Errorf("cannot publish the lock: %w", err)
 	}
 	utils.ShareWithParentGroup(FilePath(root))
 
-	return Prune(root, l)
+	return verified.prune(root)
 }
 
 // Prune removes provenance entries the published lock does not reach. It edits the
@@ -96,27 +106,46 @@ func Publish(root string, l *Lock) error {
 //   - Reachability is the closure, recomputed from the published file, not the pin set.
 //   - An entry that fails to verify is left alone: an unreadable entry cannot be shown unreachable.
 func Prune(root string, l *Lock) error {
+	verified, _ := Verify(root, l)
+	_, err := verified.prune(root)
+	return err
+}
+
+// prune removes the readable entries v does not reach, and returns v without them.
+//   - An entry on disk that v did not read is left alone.
+func (v *Verified) prune(root string) (*Verified, error) {
 	present, err := listEntryDirs(root)
 	if err != nil {
-		return err
+		return v, err
 	}
-	if len(present) == 0 {
-		return nil
-	}
-	verified, _ := Verify(root, l)
-
+	var removed []string
 	for _, relative := range present {
-		if verified.Reachable[relative] {
+		if v.Reachable[relative] {
 			continue
 		}
-		if _, readable := verified.Entries[relative]; !readable {
+		if _, readable := v.Entries[relative]; !readable {
 			continue
 		}
 		if err := os.RemoveAll(filepath.Join(Dir(root), relative)); err != nil {
-			return fmt.Errorf("cannot prune %s: %w", relative, err)
+			return v.without(removed), fmt.Errorf("cannot prune %s: %w", relative, err)
 		}
+		removed = append(removed, relative)
 	}
-	return nil
+	return v.without(removed), nil
+}
+
+// without is v with the entries at relatives dropped from what it read.
+func (v *Verified) without(relatives []string) *Verified {
+	if len(relatives) == 0 || v.set == nil {
+		return v
+	}
+	set := &entrySet{entries: maps.Clone(v.set.entries), bad: maps.Clone(v.set.bad)}
+	for _, relative := range relatives {
+		delete(set.entries, relative)
+	}
+	out := *v
+	out.Entries, out.set = set.entries, set
+	return &out
 }
 
 // pruneRemotes drops fetch locations for artifacts the lock no longer reaches.

@@ -23,6 +23,11 @@
 - Unknown fields are refused. An older build that rewrote the lock would drop what it did not understand, or leave a new field pointing at a pin it removed.
 - `lock/testdata/lock_v1.json` is a version 1 lock. Every later build keeps reading it to the same pins, so it is never edited to fit a change.
 - `Verify` recomputes every key from the vendored sources. Every identity scheme a release has used stays in the code.
+- A run of pins reads each vendored entry once. Each pin extends the previous verification with the entries it wrote, then checks the pins and edges in memory.
+  - The verification is passed from one pin to the next, never kept in a variable of the package. A write can then not be answered from a state before it.
+  - An entry that pruning removes is dropped from the carried verification, so a later pin that writes it again reads it.
+- A command verifies once and hands the result to what it reports from. `project lock` returns it in its result, and `project status` passes it to its two checks.
+  - `Standing` keeps no verification. The dashboard server and the helper UI hold one across lock edits, and a kept result would answer from before an edit.
 
 ## Architectures
 

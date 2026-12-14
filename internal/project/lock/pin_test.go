@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -711,5 +712,41 @@ func TestPinRefusesAnotherType(t *testing.T) {
 	_, err := Pin(projectRoot(t), "samtools/1.24 type=os", "", PinOptions{SearchDirs: []string{filepath.Dir(path)}})
 	if !errors.Is(err, ErrNoCandidate) || !strings.Contains(err.Error(), "is type=app, not type=os") {
 		t.Errorf("error = %v", err)
+	}
+}
+
+// Pinning many declarations reads each vendored entry once, not once per pin.
+func TestPinAllReadsEachEntryOnce(t *testing.T) {
+	root := projectRoot(t)
+	const pins = 6
+	for i := range pins {
+		step := "step" + strconv.Itoa(i)
+		built, _ := packArtifact(t, "x.sqf", "bench/"+step, step+"-recipe")
+		data, err := os.ReadFile(built)
+		if err != nil {
+			t.Fatal(err)
+		}
+		write(t, root, step+"/run.sh", "#!/bin/bash\n#DEP: x.sqf\nrun\n")
+		write(t, root, step+"/x.sqf", string(data))
+	}
+
+	l := New()
+	needPin := Reconcile(root, l, scan(t, root))
+	reads := countEntryReads(t)
+	if _, failed := PinAll(root, l, needPin, PinOptions{}); len(failed) != 0 {
+		t.Fatalf("PinAll failed: %v", failed)
+	}
+	total := 0
+	for relative, count := range reads {
+		total += count
+		if count != 1 {
+			t.Errorf("%s read %d times", relative, count)
+		}
+	}
+	if total != pins {
+		t.Errorf("read %d entries for %d pins, want one each", total, pins)
+	}
+	if _, problems := Verify(root, l); len(problems) != 0 {
+		t.Errorf("the lock does not verify:\n%s", problemText(problems))
 	}
 }

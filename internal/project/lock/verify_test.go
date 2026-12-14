@@ -103,6 +103,9 @@ func TestVerifyAcceptsACompleteClosure(t *testing.T) {
 	if verified.Entries[appPath].Identity != app.Keys.Identity {
 		t.Errorf("identity was not regenerated to the recorded value")
 	}
+	if got := string(verified.Entries[appPath].Sources[meta.RecipeFileName]); got != "echo star\n" {
+		t.Errorf("entry sources hold the recipe %q, want the vendored bytes", got)
+	}
 }
 
 // The lock is a rebuild specification, so a missing source is fatal even when
@@ -289,5 +292,81 @@ func TestReadRecipeReadsAVendoredDefinition(t *testing.T) {
 	archs, noRebuild := readRecipe(meta.BuildTypeDef, map[string][]byte{meta.RecipeFileName: []byte(def)})
 	if len(archs) != 0 || noRebuild != "" {
 		t.Errorf("archs = %v, noRebuild = %q; want no restriction", archs, noRebuild)
+	}
+}
+
+// countEntryReads records every entry directory read from disk until the test ends.
+func countEntryReads(t *testing.T) map[string]int {
+	t.Helper()
+	reads := map[string]int{}
+	onEntryRead = func(relative string) { reads[relative]++ }
+	t.Cleanup(func() { onEntryRead = nil })
+	return reads
+}
+
+// A later check reads only the entries it was not given, and one pruned from the result is read again.
+func TestVerifiedWithReadsOnlyWhatItDoesNotHold(t *testing.T) {
+	root := projectRoot(t)
+	first, firstFiles := recipeArtifact(t, "zlib/1.3", "echo zlib\n")
+	firstPath := vendor(t, root, first, firstFiles)
+	l := New()
+	l.Pins["zlib/1.3"] = pinOf(firstPath)
+	verified, _ := Verify(root, l)
+
+	second, secondFiles := recipeArtifact(t, "bwa/0.7", "echo bwa\n")
+	secondPath := vendor(t, root, second, secondFiles)
+	l.Pins["bwa/0.7"] = pinOf(secondPath)
+
+	reads := countEntryReads(t)
+	next, problems := verified.with(root, l, []string{firstPath, secondPath})
+	if len(problems) != 0 {
+		t.Fatalf("problems:\n%s", problemText(problems))
+	}
+	if len(reads) != 1 || reads[secondPath] != 1 {
+		t.Errorf("read %v, want only %s once", reads, secondPath)
+	}
+	if !next.Reachable[firstPath] || !next.Reachable[secondPath] {
+		t.Errorf("reachable = %v, want both entries", next.Reachable)
+	}
+
+	clear(reads)
+	dropped := next.without([]string{secondPath})
+	if _, held := dropped.Entries[secondPath]; held {
+		t.Fatalf("%s is still held after it was dropped", secondPath)
+	}
+	if _, held := next.Entries[secondPath]; !held {
+		t.Errorf("dropping an entry changed the result it came from")
+	}
+	if _, problems := dropped.with(root, l, []string{secondPath}); len(problems) != 0 || reads[secondPath] != 1 {
+		t.Errorf("read %v with problems %v, want %s read again", reads, problems, secondPath)
+	}
+}
+
+// A pin that fails to verify is rolled back, and the next pin still reads nothing twice.
+func TestApplyWithKeepsWhatARefusedPinRead(t *testing.T) {
+	root := projectRoot(t)
+	first, firstFiles := recipeArtifact(t, "zlib/1.3", "echo zlib\n")
+	firstPath := vendor(t, root, first, firstFiles)
+	l := New()
+	verified, err := applyWith(root, l, "zlib/1.3", pinOf(firstPath), nil, []string{firstPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	reads := countEntryReads(t)
+	if _, err := applyWith(root, l, "ghost/1.0", pinOf(EntryPath("ghost--1.0@aaaaaaaaaaaa")), verified, nil); err == nil {
+		t.Fatal("a pin at a missing entry was accepted")
+	}
+	if _, pinned := l.Pins["ghost/1.0"]; pinned {
+		t.Error("the refused pin was left in the lock")
+	}
+
+	second, secondFiles := recipeArtifact(t, "bwa/0.7", "echo bwa\n")
+	secondPath := vendor(t, root, second, secondFiles)
+	if _, err := applyWith(root, l, "bwa/0.7", pinOf(secondPath), verified, []string{secondPath}); err != nil {
+		t.Fatal(err)
+	}
+	if len(reads) != 1 || reads[secondPath] != 1 {
+		t.Errorf("read %v, want only %s once", reads, secondPath)
 	}
 }

@@ -28,7 +28,7 @@ func TestAChangedPinnedFile(t *testing.T) {
 		return resolution.Refusal().Error()
 	}
 
-	if got := ChangedFiles(root, l); got != nil {
+	if got := ChangedFiles(root, l, verifiedOf(l, root)); got != nil {
 		t.Errorf("changed with no file = %v, want none", got)
 	}
 	if got := refusal(); strings.Contains(got, "project pin") || !strings.Contains(got, "project restore") {
@@ -42,7 +42,7 @@ func TestAChangedPinnedFile(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "x.sqf"), data, 0o664); err != nil {
 		t.Fatal(err)
 	}
-	if got := ChangedFiles(root, l); !slices.Equal(got, []string{"x.sqf"}) {
+	if got := ChangedFiles(root, l, verifiedOf(l, root)); !slices.Equal(got, []string{"x.sqf"}) {
 		t.Errorf("changed = %v, want x.sqf", got)
 	}
 	got := refusal()
@@ -59,4 +59,10 @@ func TestAChangedPinnedFile(t *testing.T) {
 	if got := refusal(); strings.Contains(got, "project pin") || !strings.Contains(got, "to bring back what is locked") {
 		t.Errorf("unpinnable file: %s", got)
 	}
+}
+
+// verifiedOf is the verification of l a command would pass to ChangedFiles.
+func verifiedOf(l *lock.Lock, root string) *lock.Verified {
+	verified, _ := lock.Verify(root, l)
+	return verified
 }

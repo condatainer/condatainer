@@ -37,6 +37,9 @@ type Entry struct {
 	Equiv    meta.KeyRef
 	// Model holds the inputs Identity was regenerated from, nil for a build with no recipe.
 	Model *key.Model
+	// Sources are the vendored build inputs the keys were regenerated from, by manifest.source.files name.
+	// A rebuild reads these bytes and never the files again. Callers must not modify them.
+	Sources key.Sources
 	// Archs are the architectures the vendored recipe's #INPUT: lines build for,
 	// empty for an entry with no recipe or one with no source.
 	Archs []recipe.Arch
@@ -53,7 +56,19 @@ type Verified struct {
 	// Reachable is every entry the roots reach through dependency edges. An
 	// entry outside it is unreferenced and may be pruned.
 	Reachable map[string]bool
+
+	// set is what was read from disk, so a later check can add entries to it without reading the rest again.
+	set *entrySet
 }
+
+// entrySet is what a read of cnt-lock/provenance/ found: the entries that verified, and the problems of the directories that did not.
+type entrySet struct {
+	entries map[string]*Entry
+	bad     map[string][]Problem
+}
+
+// onEntryRead is called with each entry directory read from disk. A test counts reads with it.
+var onEntryRead func(relative string)
 
 // admits reports whether a pin answers a line of type want: the manifest vendored for it records that type. An empty want takes any.
 //   - A pin whose records are not here is admitted, so that what is wrong with it is what gets reported. A nil v admits every pin.
@@ -101,21 +116,55 @@ func (p Problem) String() string {
 //   - Whether an artifact is available to run is project.Resolve's question.
 //   - Problems are collected, not returned at the first failure.
 func Verify(root string, l *Lock) (*Verified, []Problem) {
-	dir := Dir(root)
-	out := &Verified{Entries: map[string]*Entry{}}
-	var problems []Problem
-
 	present, err := listEntryDirs(root)
 	if err != nil {
-		return out, []Problem{{Reason: err.Error()}}
+		return &Verified{Entries: map[string]*Entry{}}, []Problem{{Reason: err.Error()}}
 	}
-	for _, relative := range present {
-		entry, entryProblems := readEntry(dir, relative)
-		problems = append(problems, entryProblems...)
+	set := &entrySet{entries: map[string]*Entry{}, bad: map[string][]Problem{}}
+	set.read(root, present)
+	return check(set, l)
+}
+
+// read adds the entries at relatives to the set, each one read from disk.
+func (set *entrySet) read(root string, relatives []string) {
+	for _, relative := range relatives {
+		entry, problems := readEntry(Dir(root), relative)
 		if entry != nil {
-			out.Entries[relative] = entry
+			set.entries[relative] = entry
+			delete(set.bad, relative)
+			continue
+		}
+		set.bad[relative] = problems
+	}
+}
+
+// with checks l against what v read plus the entries at relatives, reading only those v does not hold.
+//   - A nil v, or one made by Scope, reads the whole directory.
+func (v *Verified) with(root string, l *Lock, relatives []string) (*Verified, []Problem) {
+	if v == nil || v.set == nil {
+		return Verify(root, l)
+	}
+	set := &entrySet{entries: maps.Clone(v.set.entries), bad: maps.Clone(v.set.bad)}
+	var unread []string
+	for _, relative := range relatives {
+		if _, held := set.entries[relative]; !held {
+			unread = append(unread, relative)
 		}
 	}
+	set.read(root, unread)
+	return check(set, l)
+}
+
+// check validates l against the entries in set. It reads no file.
+func check(set *entrySet, l *Lock) (*Verified, []Problem) {
+	out := &Verified{Entries: set.entries, set: set}
+	var problems []Problem
+	present := slices.Sorted(maps.Keys(set.entries))
+	for relative, entryProblems := range set.bad {
+		problems = append(problems, entryProblems...)
+		present = append(present, relative)
+	}
+	slices.Sort(present)
 
 	// Pins must point at something that verified, built for the architecture
 	// they are keyed under.
@@ -352,6 +401,9 @@ func readEntry(lockDir, relative string) (*Entry, []Problem) {
 	fail := func(format string, args ...any) []Problem {
 		return []Problem{{Artifact: relative, Reason: fmt.Sprintf(format, args...)}}
 	}
+	if onEntryRead != nil {
+		onEntryRead(relative)
+	}
 
 	record, err := capsule.ReadRecord(filepath.Join(lockDir, relative), readBounded)
 	if err != nil {
@@ -365,7 +417,7 @@ func readEntry(lockDir, relative string) (*Entry, []Problem) {
 
 	entry := &Entry{Path: relative, Manifest: record.Manifest,
 		Identity: record.Derived.Identity.Ref, Equiv: record.Derived.Equiv.Ref,
-		Model: record.Derived.IdentityModel}
+		Model: record.Derived.IdentityModel, Sources: record.Sources}
 	entry.Archs, entry.NoRebuild = readRecipe(record.Manifest.BuildType, record.Sources)
 	return entry, nil
 }
@@ -391,16 +443,6 @@ func readRecipe(buildType meta.BuildType, sources map[string][]byte) (archs []re
 	}
 	reason, _, _ = strings.Cut(reason, "\n")
 	return nil, reason
-}
-
-// Sources reads one verified entry's vendored build inputs, keyed as
-// manifest.source.files names them. A rebuild starts from exactly these bytes.
-func Sources(root string, entry *Entry) (map[string][]byte, error) {
-	sources, err := capsule.ReadSources(filepath.Join(Dir(root), entry.Path), entry.Manifest, readBounded)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", entry.Path, err)
-	}
-	return sources, nil
 }
 
 // readBounded reads a lock file, refusing a symlink and anything oversized.

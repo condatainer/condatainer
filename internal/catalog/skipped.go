@@ -141,7 +141,7 @@ func (c Catalog) heldPool(ctx context.Context, newer bool) module.Pool {
 		}
 	}
 	return module.Pool{
-		Has:      func(d module.Dep) (bool, error) { return !d.Ranged() && keys[d.NameVersion()], nil },
+		Has:      func(d module.Dep) (bool, error) { return keys[d.NameVersion()], nil },
 		Versions: module.HaveFrom(keys),
 	}
 }

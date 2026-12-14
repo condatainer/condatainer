@@ -41,16 +41,13 @@ func (c Catalog) SolveName(ctx context.Context, have module.Have, distro, raw st
 func (c Catalog) SolveDep(ctx context.Context, have module.Have, distro string, want module.Dep) (Resolved, bool, error) {
 	installed := module.Pool{
 		Has: func(d module.Dep) (bool, error) {
-			return !d.Ranged() && d.Version != "" && have != nil && slices.Contains(have(d.Name), d.Version), nil
+			return d.Version != "" && have != nil && slices.Contains(have(d.Name), d.Version), nil
 		},
 		Versions: have,
 	}
 	offered := module.Pool{
 		// A skipped recipe leaves the fill steps to answer: an installed version runs without it, and otherwise they refuse.
 		Has: func(d module.Dep) (bool, error) {
-			if d.Ranged() {
-				return false, nil
-			}
 			_, found, err := c.lookupExact(ctx, d.NameVersion())
 			if errors.Is(err, ErrSkippedRecipe) {
 				err = nil

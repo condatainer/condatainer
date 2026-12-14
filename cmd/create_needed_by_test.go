@@ -204,7 +204,7 @@ func TestNeededOverlaysListsDepsAndEverySlotChoice(t *testing.T) {
 
 func TestClassifyNeededSortsByWhatIsDoneAboutEach(t *testing.T) {
 	installSlotImages(t)
-	settingstest.OverrideList(t, "channels")
+	listConda(t, map[string][]string{"absent": {"2.0"}})
 	dir := t.TempDir()
 	writeFiles(t, dir, map[string]string{"ref.yml": "name: x\n"})
 

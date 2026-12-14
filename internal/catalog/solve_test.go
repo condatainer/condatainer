@@ -56,6 +56,27 @@ func TestSolveNameExact(t *testing.T) {
 	}
 }
 
+// A version written in full that the recipes offer resolves to itself, with a range or without.
+func TestSolveNameExactVersionWithARange(t *testing.T) {
+	cat := solveSource(t)
+
+	for raw, want := range map[string]string{
+		"openjdk/17.0.15 min=17.0.10":             "openjdk/17.0.15",
+		"openjdk/17.0.15 min=17.0.15 max=17.0.15": "openjdk/17.0.15",
+		"openjdk/17 max=17.0.15":                  "openjdk/17.0.15",
+		"openjdk/17.0.15 min=17.0.16":             "",
+	} {
+		dep, err := module.ParseDep(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, found, err := cat.SolveDep(t.Context(), nil, "", dep)
+		if err != nil || found != (want != "") || res.Name != want {
+			t.Errorf("%q = %q, %v, %v; want %q", raw, res.Name, found, err, want)
+		}
+	}
+}
+
 // A template's own key is a family: SolveName does not find it, and SolveNameOrFamily returns it as one.
 func TestSolveNameOrFamilyReturnsTemplateKey(t *testing.T) {
 	cat := solveSource(t)

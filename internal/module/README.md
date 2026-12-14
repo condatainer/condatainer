@@ -26,6 +26,7 @@ A module name, such as `samtools/1.22` or `grch38/genome/gencode`, and a depende
   - `ParseDep` does not check it. It also reads installed names and the text the build passes on, and an image built before the rule must keep running.
 - A version admits any version that shares it as a dot-component prefix. `17` admits `17.0.18`, the family match conda gives a bare `=17`. It is never a bound.
 - `min=` is an inclusive floor and `max=` an inclusive ceiling, and `max=` admits its own family: `samtools/1 min=1.10 max=1.25` admits 1.10 through 1.25.x.
+  - The family rule does not depend on what exists, so a `max=` alone cannot stop at one version: `samtools max=1.22` gives `1.22.1` when it exists. Write `samtools/1.22` for exactly `1.22`.
   - A bound outside the version's family, or a floor above the ceiling, admits nothing. `CheckRange` refuses it, so a reader never accepts a range that matches nothing.
   - A bound admits only versions that start with its letters, and a leading `v` is not a letter. `r204` and `999` are not one numbering, so `min=999` does not admit `r204`.
   - `min=` and `max=` start with the same letters, since a range of two numberings admits nothing. `min=190 max=r204` is refused when the line is read.
@@ -36,6 +37,8 @@ A module name, such as `samtools/1.22` or `grch38/genome/gencode`, and a depende
 - One function, `Complete`, turns what a person or a script wrote into one name, over pools of candidates: what is installed, what the recipes offer, what a project pins, a slot's choices. One name must not resolve two ways by who asked.
 - It tries the name as written, and then under the distro once that came up empty. Using the name as typed is not a guess. Prepending a distro is.
 - Each of the two goes exact, then app, then os. Every pool answers a step before the next step starts, so an installed release never beats an offered one a step earlier.
+- A version written in full is exact when it exists and `min=` and `max=` admit it, so `samtools/1.22 min=1.10` is `1.22`, not `1.22.1`. A pool is asked for the name with no range.
+  - It is exact only when it exists. With only `1.22.1` listed, `samtools/1.22` completes to `1.22.1`, with a range or without.
 - A bare or partial name completes only to a version that starts with a digit, or a `v` and a digit, and the name has at most three parts: `samtools/1.24`, `ubuntu24/r/4.6.1`.
   - A `min=` or `max=` that starts with letters also lets the versions with those letters complete: `fermi2 min=r199` reaches `fermi2/r204`. Writing the letters is how a person says that lettered releases are meant.
   - Without such a bound a lettered version is reached only when written in full. A distro has children such as `base` and `xfce4`, so a bare `ubuntu24` is still not found.

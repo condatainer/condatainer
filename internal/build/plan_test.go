@@ -12,6 +12,7 @@ import (
 
 	"github.com/condatainer/condatainer/internal/build/recipe"
 	"github.com/condatainer/condatainer/internal/catalog"
+	"github.com/condatainer/condatainer/internal/conda"
 	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/testenv"
 )
@@ -51,15 +52,15 @@ func depSource(t *testing.T) catalog.Catalog {
 func listConda(t *testing.T, versions map[string][]string) *int {
 	t.Helper()
 	calls := new(int)
-	old := condaVersions
-	condaVersions = func(name string) ([]string, error) {
+	old := conda.Versions
+	conda.Versions = func(name string) ([]string, error) {
 		*calls++
 		if v, ok := versions[name]; ok {
 			return v, nil
 		}
-		return nil, errNoPackage
+		return nil, conda.ErrNoPackage
 	}
-	t.Cleanup(func() { condaVersions = old })
+	t.Cleanup(func() { conda.Versions = old })
 	return calls
 }
 
@@ -379,7 +380,7 @@ func familySource(t *testing.T, dep string) catalog.Catalog {
 	return cat
 }
 
-// A #DEP: no recipe answers resolves to one release: installed in range first, else the version as written when conda lists it, else the newest conda lists in range.
+// A #DEP: no recipe answers resolves to one release: installed in range first, else the release conda lists for it.
 func TestResolveDepToARelease(t *testing.T) {
 	listed := []string{"1.9", "1.24.0", "1.23.1.1", "1.23.1", "2.0"}
 	for _, tc := range []struct {
@@ -417,16 +418,16 @@ func TestResolveDepToARelease(t *testing.T) {
 
 // A #DEP: with nothing in range, or whose listing fails, is refused at plan time, naming it.
 func TestResolveDepWithNoRelease(t *testing.T) {
-	for dep, want := range map[string]string{
-		"samtools/1.30":        "conda lists 1.9 to 1.24.0",
-		"bowtie2/2 min=2.5":    "no source or conda channel has it",
-		"samtools/1 min=1.100": "conda lists 1.9 to 1.24.0",
-		"fermi2":               "conda lists r170 to r204, so write one in full",
+	for dep, want := range map[string]error{
+		"samtools/1.30":        conda.ErrNoRelease,
+		"bowtie2/2 min=2.5":    ErrNoPackage,
+		"samtools/1 min=1.100": conda.ErrNoRelease,
+		"fermi2":               conda.ErrNoRelease,
 	} {
 		listConda(t, map[string][]string{"samtools": {"1.9", "1.24.0"}, "fermi2": {"r170", "r204"}})
 		_, err := resolveDeps(t.Context(), familySource(t, dep), []string{"idx/1.0"}, nil)
-		if !errors.Is(err, ErrNoRelease) || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "needed by idx/1.0") {
-			t.Errorf("%s: err = %v, want ErrNoRelease with %q", dep, err, want)
+		if !errors.Is(err, want) || !strings.Contains(err.Error(), "#DEP: "+dep+": "+want.Error()) || !strings.Contains(err.Error(), "needed by idx/1.0") {
+			t.Errorf("%s: err = %v, want %q after the declaration, needed by idx/1.0", dep, err, want)
 		}
 	}
 }
@@ -443,7 +444,7 @@ func TestResolveListsCondaForADepOnly(t *testing.T) {
 	}
 }
 
-// A dependency with a range that nothing installed satisfies names the release a recipe's #DEP: would: here the newest conda lists in range.
+// A dependency with a range that nothing installed satisfies names the release a recipe's #DEP: would: here the release conda lists for it.
 func TestReleaseForNamesTheNewestInRange(t *testing.T) {
 	listConda(t, map[string][]string{"samtools": {"1.9", "1.22", "1.24.0", "2.0"}})
 	got, err := ReleaseFor(t.Context(), familySource(t, "samtools/1 min=1.10"), "", module.Dep{Name: "samtools", Version: "1", Min: "1.10", Max: "1.23"})
@@ -452,9 +453,9 @@ func TestReleaseForNamesTheNewestInRange(t *testing.T) {
 	}
 }
 
-// A bare ranged name is answered by a recipe under the distro before conda is asked.
-func TestReleaseForReachesARecipeUnderTheDistro(t *testing.T) {
-	calls := listConda(t, map[string][]string{"r": {"4.3.2", "4.5.0"}})
+// rTemplate is a collection with one template recipe, ubuntu24/r/{{version}}, offering 4.5.2 and 4.3.3.
+func rTemplate(t *testing.T) catalog.Catalog {
+	t.Helper()
 	root := t.TempDir()
 	p := filepath.Join(root, "recipes", "ubuntu24", "r-template.def")
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
@@ -467,9 +468,39 @@ func TestReleaseForReachesARecipeUnderTheDistro(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := ReleaseFor(t.Context(), cat, "ubuntu24", module.Dep{Name: "r", Max: "4.3"})
+	return cat
+}
+
+// A bare ranged name is answered by a recipe under the distro before conda is asked.
+func TestReleaseForReachesARecipeUnderTheDistro(t *testing.T) {
+	calls := listConda(t, map[string][]string{"r": {"4.3.2", "4.5.0"}})
+	got, err := ReleaseFor(t.Context(), rTemplate(t), "ubuntu24", module.Dep{Name: "r", Max: "4.3"})
 	if err != nil || got != "ubuntu24/r/4.3.3" || *calls != 0 {
 		t.Errorf("ReleaseFor = %q, %v, conda listed %d times; want ubuntu24/r/4.3.3 and no listing", got, err, *calls)
+	}
+}
+
+// A name with a slash is no conda package. Nothing in its range is a miss, and a template's key is never the release.
+func TestReleaseForANameWithASlash(t *testing.T) {
+	calls := listConda(t, map[string][]string{"r": {"4.5.0"}})
+	cat := rTemplate(t)
+	for _, tc := range []struct {
+		dep  module.Dep
+		want string
+		err  error
+	}{
+		{module.Dep{Name: "ubuntu24/r", Max: "4.0"}, "", conda.ErrNoRelease},
+		{module.Dep{Name: "ubuntu24/r", Version: "4", Max: "4.0"}, "", conda.ErrNoRelease},
+		{module.Dep{Name: "ubuntu24/r", Version: "4.3"}, "ubuntu24/r/4.3.3", nil},
+		{module.Dep{Name: "grch38/genome/gencode", Version: "47"}, "grch38/genome/gencode/47", nil},
+	} {
+		got, err := ReleaseFor(t.Context(), cat, "ubuntu24", tc.dep)
+		if got != tc.want || !errors.Is(err, tc.err) {
+			t.Errorf("ReleaseFor(%s) = %q, %v; want %q, %v", tc.dep, got, err, tc.want, tc.err)
+		}
+	}
+	if *calls != 0 {
+		t.Errorf("conda was listed %d times for names with a slash", *calls)
 	}
 }
 
@@ -488,7 +519,7 @@ func TestReleaseForByType(t *testing.T) {
 		{"conda for nothing else", module.Dep{Name: "samtools", Type: artifact.TypeOS}, ""},
 	} {
 		got, err := ReleaseFor(t.Context(), cat, "", tc.dep)
-		if got != tc.want || tc.want == "" && !errors.Is(err, ErrNoRelease) {
+		if got != tc.want || tc.want == "" && (err == nil || !strings.Contains(err.Error(), "no recipe offers it as type=")) {
 			t.Errorf("%s: %q, %v, want %q", tc.name, got, err, tc.want)
 		}
 	}

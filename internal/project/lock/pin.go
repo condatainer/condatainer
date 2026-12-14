@@ -636,8 +636,7 @@ func MatchPinFor(l *Lock, v *Verified, request Request, distro string) (key stri
 	}
 	pins := module.Pool{
 		Has: func(d module.Dep) (bool, error) {
-			_, ok := l.Pins[d.Key()]
-			return ok, nil
+			return keys[d.NameVersion()] != "", nil
 		},
 		Versions: module.HaveFrom(keys),
 		Admit: func(name string) (bool, error) {
@@ -652,9 +651,7 @@ func MatchPinFor(l *Lock, v *Verified, request Request, distro string) (key stri
 	if err != nil || !found {
 		return "", PinEntry{}, false
 	}
-	if key = keys[m.Name]; m.Exact {
-		key = m.Name + strings.TrimPrefix(request.Dep.Key(), request.Dep.NameVersion())
-	}
+	key = keys[m.Name]
 	entry, ok = l.Pins[key]
 	return key, entry, ok
 }

@@ -505,7 +505,7 @@ func ResolveInstalled(ctx context.Context, names []string, distro string) ([]Mou
 }
 
 // resolveLive answers a KindName request no pin matched, by what is installed, as module.Complete completes the name.
-//   - An installed name written in full is taken as written. A range takes the newest release in it.
+//   - An installed name written in full is taken as written when its range admits it.
 //   - With type=, a name is taken only when a copy of it is that type, and the first such copy is mounted. A copy whose type cannot be read is warned about.
 //   - found is false, with no error, when nothing installed answers. It reads no recipe and builds nothing.
 func resolveLive(ctx context.Context, opts ResolveOptions, request lock.Request) (Mount, bool, error) {
@@ -515,7 +515,7 @@ func resolveLive(ctx context.Context, opts ResolveOptions, request lock.Request)
 	}
 	installed := module.Pool{
 		Has: func(d module.Dep) (bool, error) {
-			return !d.Ranged() && len(scan[d.NameVersion()]) > 0, nil
+			return len(scan[d.NameVersion()]) > 0, nil
 		},
 		Versions: module.HaveFrom(scan),
 	}

@@ -573,7 +573,7 @@ func (d Decl) Complete(value, distro string, pinned func(overlay string) bool) (
 	pool := module.Pool{
 		Has: func(dep module.Dep) (bool, error) {
 			_, ok := choices[dep.NameVersion()]
-			return ok && !dep.Ranged(), nil
+			return ok, nil
 		},
 		Versions: module.HaveFrom(choices),
 	}

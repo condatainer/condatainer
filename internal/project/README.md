@@ -296,7 +296,8 @@ A pin answers for its own keys. A build dependency only has to leave its depende
 - `--project DIR` relocates the whole invocation. `--no-project` disables lookup. They are mutually exclusive.
 - A request classifies through `ParseDeclaration`, the grammar of `#DEP:`. A project path answers to the lock.
 - A declaration may carry `min=` and `max=`. A pin names one release, so a ranged declaration is answered by a pin of a release in range, and `project pin` on one is refused like a partial name, listing the installed releases in range.
-  - With no pin in range, `run` resolves the newest installed release in range and says it is not pinned, as for a partial name.
+  - With no pin in range, `run` resolves the installed release the declaration means and says it is not pinned, as for a partial name.
+  - A version written in full that is installed and in range is that release, so `samtools/1.22 min=1.10` is `1.22`. Otherwise it is the newest installed release in range.
   - A pin key never carries a range. Verification refuses one a hand-edited lock carries.
 - A declaration may carry `type=`. It is not part of a pin, so lines that differ only in `type=` share one pin key and resolve apart.
   - A pin whose vendored manifest records another type does not answer the line. A run goes on to the next pin the name reaches, then to what is installed.

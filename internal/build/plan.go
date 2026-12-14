@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/artifact"
@@ -14,7 +13,6 @@ import (
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/logging"
 	"github.com/condatainer/condatainer/internal/module"
-	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // depNode is one module in a dependency plan.
@@ -43,23 +41,16 @@ func (n depNode) Name() string {
 // ErrDataRange reports a min= or max= on a #DEP: that names a data overlay, whose last part is a label, not a version.
 var ErrDataRange = errors.New("min= and max= bound a version, and a data overlay has no versions")
 
-// ErrNoRelease reports a #DEP: that nothing installed, no source and no conda channel answers in range.
-var ErrNoRelease = errors.New("no release satisfies the dependency")
+// ErrNoPackage reports a name that no source and no conda channel has.
+var ErrNoPackage = errors.New("no source or conda channel has it")
 
-// errNoPackage reports a #DEP: that conda's channels do not have either, since the sources are asked first.
-var errNoPackage = errors.New("no source or conda channel has it")
-
-// condaVersions lists the versions conda's configured channels offer for a package, newest first. Tests replace it.
-var condaVersions = func(name string) ([]string, error) {
-	channels := conda.Channels()
-	results, _, err := conda.SearchCondaPackages(name, channels, false, 0)
-	if err != nil {
-		return nil, err
+// CondaVersions lists the versions conda's channels offer for a name the sources did not answer. A package no channel has is ErrNoPackage.
+func CondaVersions(name string) ([]string, error) {
+	versions, err := conda.Versions(name)
+	if errors.Is(err, conda.ErrNoPackage) {
+		return nil, ErrNoPackage
 	}
-	if len(results) == 0 {
-		return nil, errNoPackage
-	}
-	return results[0].Versions, nil
+	return versions, err
 }
 
 // depPlan is a build order and the subset of it still to act on.
@@ -202,8 +193,9 @@ func (r *resolver) visitFile(ctx context.Context, file fileRoot) error {
 
 // ReleaseFor names the release a dependency with a range, written by a run script or a helper, gets when nothing installed satisfies it.
 //   - The recipes answer first, as SolveName completes a name, so a bare name reaches the one under distro.
-//   - With no recipe under either name it is the newest conda's channels list in range, as a recipe's #DEP: resolves.
+//   - With no recipe under either name it is the release conda's channels list, as a recipe's #DEP: resolves. A name with a slash is not a conda package: it comes back as written, and a range on it is conda.ErrNoRelease.
 //   - With type=, only a recipe of that type answers, and conda only type=app for a name no recipe offers.
+//   - An error names no dependency. The caller prints the declaration.
 func ReleaseFor(ctx context.Context, cat catalog.Catalog, distro string, dep module.Dep) (string, error) {
 	res, found, err := cat.SolveDep(ctx, nil, distro, dep)
 	if err != nil {
@@ -221,15 +213,21 @@ func ReleaseFor(ctx context.Context, cat catalog.Catalog, distro string, dep mod
 			return "", err
 		}
 		if offered || dep.Type != artifact.TypeApp || strings.Contains(dep.Name, "/") {
-			return "", fmt.Errorf("%w: #DEP: %s; no recipe offers it as type=%s", ErrNoRelease, dep, dep.Type)
+			return "", fmt.Errorf("no recipe offers it as type=%s", dep.Type)
 		}
 		dep = untyped
 	}
-	node, err := newResolver(cat, nil).resolveOne(ctx, dep, false)
+	if strings.Contains(dep.Name, "/") {
+		if dep.Ranged() {
+			return "", conda.ErrNoRelease
+		}
+		return dep.NameVersion(), nil
+	}
+	v, err := newResolver(cat, nil).condaRelease(dep)
 	if err != nil {
 		return "", err
 	}
-	return node.Name(), nil
+	return dep.Name + "/" + v, nil
 }
 
 // OfferedRelease is ReleaseFor for a declaration as written, over the configured sources.
@@ -249,7 +247,7 @@ func OfferedRelease(ctx context.Context, distro, declaration string) (string, er
 //   - The newest installed in range, so an installed release is reused and nothing rebuilds the moment upstream moves.
 //   - Then the version as written, when a source has that exact name.
 //   - Then the newest a source offers in range.
-//   - Then, for a #DEP: of a tool, the newest conda's channels list in range, the version as written first. Nothing in range is ErrNoRelease, since there is no release to name the overlay after.
+//   - Then, for a #DEP: of a tool, the release conda's channels list (conda.Release). Nothing listed is conda.ErrNoRelease, since there is no release to name the overlay after.
 //   - A root was resolved from what a person typed, so it never reaches conda here, and a node no source provides is the caller's conda build.
 //   - A version a recipe cannot be used for is passed over. A #DEP: that nothing else answers is refused with why, and never falls to conda.
 func (r *resolver) resolveOne(ctx context.Context, dep module.Dep, root bool) (depNode, error) {
@@ -301,42 +299,29 @@ func (r *resolver) resolveOne(ctx context.Context, dep module.Dep, root bool) (d
 	return node, nil
 }
 
-// newestConda returns the release conda's channels list for dep: the version as written when it is listed, else the newest in range.
+// newestConda is condaRelease for a #DEP: of a recipe or script, so a miss names the declaration.
 func (r *resolver) newestConda(dep module.Dep) (string, error) {
+	v, err := r.condaRelease(dep)
+	if err != nil {
+		return "", fmt.Errorf("#DEP: %s: %w", dep, err)
+	}
+	return v, nil
+}
+
+// condaRelease returns the version conda's channels list that dep means, listing a package once per resolver.
+func (r *resolver) condaRelease(dep module.Dep) (string, error) {
 	versions, ok := r.listed[dep.Name]
 	if !ok {
 		var err error
-		if versions, err = condaVersions(dep.Name); err != nil {
-			return "", fmt.Errorf("%w: #DEP: %s: %w", ErrNoRelease, dep, err)
+		if versions, err = CondaVersions(dep.Name); err != nil {
+			return "", err
 		}
 		if r.listed == nil {
 			r.listed = map[string][]string{}
 		}
 		r.listed[dep.Name] = versions
 	}
-	if dep.Version != "" && slices.Contains(versions, dep.Version) && dep.Satisfies(dep.Version) {
-		return dep.Version, nil
-	}
-	best := module.ListOf(versions).Newest(dep)
-	if best == "" {
-		if len(versions) > 0 && !dep.LetteredBound() && !slices.ContainsFunc(versions, module.NumberedVersion) {
-			return "", fmt.Errorf("%w: #DEP: %s; conda lists %s, so write one in full", ErrNoRelease, dep, listedRange(versions))
-		}
-		return "", fmt.Errorf("%w: #DEP: %s; conda lists %s", ErrNoRelease, dep, listedRange(versions))
-	}
-	return best, nil
-}
-
-// listedRange names the oldest and newest of versions, for an error.
-func listedRange(versions []string) string {
-	if len(versions) == 0 {
-		return "no version"
-	}
-	sorted := utils.SortVersionsDescending(slices.Clone(versions))
-	if len(sorted) == 1 {
-		return sorted[0]
-	}
-	return sorted[len(sorted)-1] + " to " + sorted[0]
+	return conda.Release(dep, versions)
 }
 
 // newestAvailable returns the newest version the catalog offers in range.

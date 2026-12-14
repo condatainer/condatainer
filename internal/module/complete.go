@@ -29,7 +29,7 @@ type Match struct {
 
 // Complete finds the candidate a dep means: as written, and then under distro/ when nothing matched.
 //   - Each of the two is tried exact first, then as an app, name or name/version, then as an os, distro/name or distro/name/version. Every pool answers a step before the next step starts.
-//   - min= and max= bound what the app and os steps reach. type= is left to each pool's Admit.
+//   - min= and max= bound what each step reaches. The exact step asks a pool for the name with no range, and takes it when the range admits that version. type= is left to each pool's Admit.
 //   - The distro is prepended only to a name with at most one slash: using the name as written is not a guess, a distro is.
 func Complete(want Dep, distro string, pools ...Pool) (Match, bool, error) {
 	if m, found, err := completeAs(want, pools); found || err != nil {
@@ -46,11 +46,13 @@ func Complete(want Dep, distro string, pools ...Pool) (Match, bool, error) {
 // completeAs is Complete for one spelling of the name.
 func completeAs(want Dep, pools []Pool) (Match, bool, error) {
 	name := want.NameVersion()
+	asked := Dep{Name: want.Name, Version: want.Version, Type: want.Type}
+	exact := !want.Ranged() || want.Version != "" && want.Satisfies(want.Version)
 	for i, p := range pools {
-		if p.Has == nil {
+		if p.Has == nil || !exact {
 			continue
 		}
-		ok, err := p.Has(want)
+		ok, err := p.Has(asked)
 		if err == nil && ok && p.Admit != nil {
 			ok, err = p.Admit(name)
 		}

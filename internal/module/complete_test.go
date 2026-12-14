@@ -13,7 +13,7 @@ func installedPool(installed ...string) Pool {
 		names[n] = true
 	}
 	return Pool{
-		Has:      func(d Dep) (bool, error) { return !d.Ranged() && names[d.NameVersion()], nil },
+		Has:      func(d Dep) (bool, error) { return names[d.NameVersion()], nil },
 		Versions: HaveFrom(names),
 	}
 }
@@ -23,22 +23,26 @@ func TestComplete(t *testing.T) {
 	pool := installedPool("grch38/genome/gencode", "nvim", "samtools/1.9", "samtools/1.22", "samtools/1.30",
 		"ubuntu24/r/4.6.1", "ubuntu24/r/4.6.0", "ubuntu24/xfce4")
 	for raw, want := range map[string]string{
-		"nvim":                         "nvim",
-		"samtools":                     "samtools/1.30",
-		"samtools/1":                   "samtools/1.30",
-		"samtools/1 min=1.10 max=1.25": "samtools/1.22",
-		"samtools min=2":               "",
-		"ubuntu24/r/4.6":               "ubuntu24/r/4.6.1",
-		"r/4.6":                        "ubuntu24/r/4.6.1",
-		"r":                            "ubuntu24/r/4.6.1",
-		"r min=4.5":                    "ubuntu24/r/4.6.1",
-		"ubuntu24/r max=4.6.0":         "ubuntu24/r/4.6.0",
-		"xfce4":                        "ubuntu24/xfce4",
-		"grch38/genome/gencode":        "grch38/genome/gencode",
-		"grch38/genome":                "",
-		"grch38":                       "",
-		"grch38/genome/gen":            "",
-		"ubuntu24":                     "",
+		"nvim":                            "nvim",
+		"samtools":                        "samtools/1.30",
+		"samtools/1":                      "samtools/1.30",
+		"samtools/1 min=1.10 max=1.25":    "samtools/1.22",
+		"samtools/1.22 min=1.10":          "samtools/1.22",
+		"samtools/1.22 min=1.22 max=1.22": "samtools/1.22",
+		"samtools/1 max=1.22":             "samtools/1.22",
+		"samtools/1.22 min=1.23":          "",
+		"samtools min=2":                  "",
+		"ubuntu24/r/4.6":                  "ubuntu24/r/4.6.1",
+		"r/4.6":                           "ubuntu24/r/4.6.1",
+		"r":                               "ubuntu24/r/4.6.1",
+		"r min=4.5":                       "ubuntu24/r/4.6.1",
+		"ubuntu24/r max=4.6.0":            "ubuntu24/r/4.6.0",
+		"xfce4":                           "ubuntu24/xfce4",
+		"grch38/genome/gencode":           "grch38/genome/gencode",
+		"grch38/genome":                   "",
+		"grch38":                          "",
+		"grch38/genome/gen":               "",
+		"ubuntu24":                        "",
 	} {
 		dep, err := ParseDep(raw)
 		if err != nil {

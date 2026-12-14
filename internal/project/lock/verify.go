@@ -53,7 +53,19 @@ type Verified struct {
 	// Reachable is every entry the roots reach through dependency edges. An
 	// entry outside it is unreferenced and may be pruned.
 	Reachable map[string]bool
+
+	// set is what was read from disk, so a later check can add entries to it without reading the rest again.
+	set *entrySet
 }
+
+// entrySet is what a read of cnt-lock/provenance/ found: the entries that verified, and the problems of the directories that did not.
+type entrySet struct {
+	entries map[string]*Entry
+	bad     map[string][]Problem
+}
+
+// onEntryRead is called with each entry directory read from disk. A test counts reads with it.
+var onEntryRead func(relative string)
 
 // admits reports whether a pin answers a line of type want: the manifest vendored for it records that type. An empty want takes any.
 //   - A pin whose records are not here is admitted, so that what is wrong with it is what gets reported. A nil v admits every pin.
@@ -101,21 +113,55 @@ func (p Problem) String() string {
 //   - Whether an artifact is available to run is project.Resolve's question.
 //   - Problems are collected, not returned at the first failure.
 func Verify(root string, l *Lock) (*Verified, []Problem) {
-	dir := Dir(root)
-	out := &Verified{Entries: map[string]*Entry{}}
-	var problems []Problem
-
 	present, err := listEntryDirs(root)
 	if err != nil {
-		return out, []Problem{{Reason: err.Error()}}
+		return &Verified{Entries: map[string]*Entry{}}, []Problem{{Reason: err.Error()}}
 	}
-	for _, relative := range present {
-		entry, entryProblems := readEntry(dir, relative)
-		problems = append(problems, entryProblems...)
+	set := &entrySet{entries: map[string]*Entry{}, bad: map[string][]Problem{}}
+	set.read(root, present)
+	return check(set, l)
+}
+
+// read adds the entries at relatives to the set, each one read from disk.
+func (set *entrySet) read(root string, relatives []string) {
+	for _, relative := range relatives {
+		entry, problems := readEntry(Dir(root), relative)
 		if entry != nil {
-			out.Entries[relative] = entry
+			set.entries[relative] = entry
+			delete(set.bad, relative)
+			continue
+		}
+		set.bad[relative] = problems
+	}
+}
+
+// with checks l against what v read plus the entries at relatives, reading only those v does not hold.
+//   - A nil v, or one made by Scope, reads the whole directory.
+func (v *Verified) with(root string, l *Lock, relatives []string) (*Verified, []Problem) {
+	if v == nil || v.set == nil {
+		return Verify(root, l)
+	}
+	set := &entrySet{entries: maps.Clone(v.set.entries), bad: maps.Clone(v.set.bad)}
+	var unread []string
+	for _, relative := range relatives {
+		if _, held := set.entries[relative]; !held {
+			unread = append(unread, relative)
 		}
 	}
+	set.read(root, unread)
+	return check(set, l)
+}
+
+// check validates l against the entries in set. It reads no file.
+func check(set *entrySet, l *Lock) (*Verified, []Problem) {
+	out := &Verified{Entries: set.entries, set: set}
+	var problems []Problem
+	present := slices.Sorted(maps.Keys(set.entries))
+	for relative, entryProblems := range set.bad {
+		problems = append(problems, entryProblems...)
+		present = append(present, relative)
+	}
+	slices.Sort(present)
 
 	// Pins must point at something that verified, built for the architecture
 	// they are keyed under.
@@ -351,6 +397,9 @@ func ReadEntry(root, relative string) (*Entry, error) {
 func readEntry(lockDir, relative string) (*Entry, []Problem) {
 	fail := func(format string, args ...any) []Problem {
 		return []Problem{{Artifact: relative, Reason: fmt.Sprintf(format, args...)}}
+	}
+	if onEntryRead != nil {
+		onEntryRead(relative)
 	}
 
 	record, err := capsule.ReadRecord(filepath.Join(lockDir, relative), readBounded)

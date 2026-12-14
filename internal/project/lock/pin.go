@@ -461,6 +461,12 @@ func stagedFiles(dir string, names []string) (map[string][]byte, error) {
 // closure first. Publication is last, so a lock is never left pointing at
 // something that does not validate.
 func Apply(root string, l *Lock, pinned *Pinned) error {
+	_, err := apply(root, l, pinned, nil)
+	return err
+}
+
+// apply is Apply given the verification a previous pin of the same run returned, which a pin extends instead of reading the directory again.
+func apply(root string, l *Lock, pinned *Pinned, prior *Verified) (*Verified, error) {
 	previous := l.Pins[pinned.Request]
 	// The other architectures' artifacts stay only while they are the same
 	// artifact name: a re-pin to another one leaves them answering a different
@@ -472,7 +478,7 @@ func Apply(root string, l *Lock, pinned *Pinned) error {
 	// Re-pinning never turns a manual pin back into a sweepable one: the artifact
 	// changed, not the reason it is in the lock.
 	entry.Manual = pinned.Manual || previous.Manual
-	return applyEntry(root, l, pinned.Request, entry)
+	return applyWith(root, l, pinned.Request, entry, prior, pinned.Vendored)
 }
 
 // sameName reports whether every artifact the pin holds is an artifact called name.
@@ -491,23 +497,32 @@ func sameName(root string, pin PinEntry, name string) bool {
 // reserved-key base pin (DeriveBase, SelectDistro, AutoDistro) both funnel
 // through this so neither can publish a lock that does not verify.
 func applyEntry(root string, l *Lock, key string, entry PinEntry) error {
+	_, err := applyWith(root, l, key, entry, nil, nil)
+	return err
+}
+
+// applyWith is applyEntry for a pin that wrote the entries at vendored, given the verification of the pin before it.
+//   - Only the entries prior does not hold are read.
+//   - The verification returned is the one for the lock as it stands, including after a refusal.
+func applyWith(root string, l *Lock, key string, entry PinEntry, prior *Verified, vendored []string) (*Verified, error) {
 	previous, had := l.Pins[key]
 	l.Pins[key] = entry
 
 	// An entry the new pin no longer reaches, such as the artifact it replaces, is
 	// left for Publish to prune.
-	_, problems := Verify(root, l)
+	verified, problems := prior.with(root, l, vendored)
 	if problems = dropPrunable(problems); len(problems) > 0 {
 		if had {
 			l.Pins[key] = previous
 		} else {
 			delete(l.Pins, key)
 		}
-		return fmt.Errorf("%w: pinning %s leaves the project invalid:\n  %s",
+		verified, _ = verified.with(root, l, nil)
+		return verified, fmt.Errorf("%w: pinning %s leaves the project invalid:\n  %s",
 			ErrInvalid, key, joinProblems(problems))
 	}
 	l.AddArch(meta.NativeArch())
-	return Publish(root, l)
+	return publish(root, l, verified)
 }
 
 // pinBase resolves distro's conventional "<distro>/base" recipe and writes it
@@ -721,6 +736,7 @@ func Reconcile(root string, l *Lock, result *ScanResult) (needPin []Request) {
 // published on its own: an artifact that is not installed costs one report line,
 // and re-running after `create` finishes the job.
 func PinAll(root string, l *Lock, needPin []Request, opts PinOptions) (pinned []*Pinned, failed []error) {
+	var verified *Verified
 	for _, request := range needPin {
 		var others []store.Candidate
 		if !strings.HasPrefix(request.Key, PathPrefix) {
@@ -738,7 +754,11 @@ func PinAll(root string, l *Lock, needPin []Request, opts PinOptions) (pinned []
 			failed = append(failed, err)
 			continue
 		}
-		if err := Apply(root, l, entry); err != nil {
+		next, err := apply(root, l, entry, verified)
+		if next != nil {
+			verified = next
+		}
+		if err != nil {
 			failed = append(failed, err)
 			continue
 		}

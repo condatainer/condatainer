@@ -94,15 +94,24 @@ var createJobRules = map[string]string{
 
 // withInputOverrides puts the sources named for inputs into ctx: --input, and the lines a job reads on standard input.
 func withInputOverrides(ctx context.Context) (context.Context, error) {
-	overrides, err := build.ParseInputOverrides(createInputs)
+	overrides, err := inputOverrides(ctx, createInputs)
 	if err != nil {
 		return ctx, err
+	}
+	return build.WithInputOverrides(ctx, overrides), nil
+}
+
+// inputOverrides reads the --input values, then the override lines a submitted job reads on standard input.
+func inputOverrides(ctx context.Context, values []string) ([]build.InputOverride, error) {
+	overrides, err := build.ParseInputOverrides(values)
+	if err != nil {
+		return nil, err
 	}
 	piped, err := build.ReadOverrideLines(ctx)
 	if err != nil {
-		return ctx, err
+		return nil, err
 	}
-	return build.WithInputOverrides(ctx, append(overrides, piped...)), nil
+	return append(overrides, piped...), nil
 }
 
 // createJobFlags are the flags a submitted build has to repeat: the node re-runs

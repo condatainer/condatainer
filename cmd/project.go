@@ -63,6 +63,7 @@ var restoreJobRules = map[string]string{
 	"no-submit": "the job is the submission",
 	"usage":     jobRepeats,
 	"json":      "output format of this run",
+	"input":     "the job reads it on standard input",
 }
 
 // stepAt identifies one restore step: a path pin is one step per path.

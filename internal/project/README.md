@@ -242,6 +242,14 @@
   - An argument is read as `project pin` reads one, so `overlays/tool.sqf` on the command line means what it means in a script. A `path:` key is taken as written.
   - A key matches exactly as the lock holds it. A partial name never picks a pin, since a wrong guess restores something else.
   - A build dependency has no pin key, so it cannot be named. A dependency a run needs is declared by the run script, and then it is a pin.
+- `project restore --input NAME=VALUE` is the flag of `create`, with the same checks and the same refusals.
+  - An overlay that declares the input is rebuilt from the source named, never downloaded from a registry, as a `create` build is. An installed one is left, with a warning.
+  - A name no overlay of the narrowed plan declares is refused with the declared names. A name two overlays declare is refused with both, and the person restores one of them.
+  - A rebuild is checked against the lock by its match mode, and an input's digest is part of the identity only.
+    - A mirror gives the same bytes, so the same identity, under either mode.
+    - A different file is accepted as equivalent and reported under `equivalence`, the default, and refused as not identical under `identity`.
+  - A source answers an asked input too, so a rebuild that would ask needs no terminal.
+  - The source is recorded nowhere. A submitted rebuild reads it on standard input, before its answers, never on the command line. A job gets only the inputs its own rebuild, and the build dependencies it produces itself, declare.
 - Programs that run `project restore` keep their own forms.
   - The helper's launch passes its keys after `--`, so no key is read as a flag.
   - `--only` stays hidden. It names an artifact by its lock key, which a dependency has and a person never writes, and a submitted job must build exactly what it was sent for.

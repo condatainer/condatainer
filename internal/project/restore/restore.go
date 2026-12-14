@@ -137,6 +137,7 @@ func (r *Report) Complete() bool {
 //   - A later failure leaves earlier results in place; they are exact results someone can use, not a partial transaction to roll back, and re-running adopts them.
 //   - A step the plan skips does not stop the others, and the restore is incomplete.
 func Run(ctx context.Context, root string, l *lock.Lock, opts Options) (*Report, error) {
+	ctx = build.WithInputOverrides(ctx, opts.Inputs)
 	plan := Compute(root, l, opts)
 	if plan.Runnable() && slices.ContainsFunc(plan.Steps, func(s Step) bool { return s.Action == ActionBuild && s.RequiresInput }) {
 		asked, with, err := ask(ctx, root, l, opts)
@@ -146,6 +147,7 @@ func Run(ctx context.Context, root string, l *lock.Lock, opts Options) (*Report,
 		plan, opts = asked, with
 	}
 	report := &Report{Root: plan.Root, Match: plan.Match, Problems: plan.AllProblems(), Plan: plan}
+	warnUnusedInputs(ctx, plan, opts.Inputs)
 	if !plan.Runnable() {
 		return report, fmt.Errorf("%w: %d planning problem(s)", ErrIncomplete, len(plan.Problems))
 	}
@@ -850,4 +852,29 @@ func placeAt(ctx context.Context, destination, output string) (string, error) {
 	}
 	utils.ShareWithParentGroup(destination)
 	return destination, nil
+}
+
+// warnUnusedInputs says of each --input that no rebuild of the plan reads: the overlay that declares it is installed, or is not rebuilt.
+func warnUnusedInputs(ctx context.Context, plan *Plan, overrides []build.InputOverride) {
+	for _, o := range overrides {
+		var declaring, building int
+		var held Step
+		for _, step := range plan.Steps {
+			if !slices.Contains(step.Inputs, o.Name) {
+				continue
+			}
+			declaring++
+			held = step
+			if step.Action == ActionBuild {
+				building++
+			}
+		}
+		if declaring == 1 && building == 0 {
+			why := "is not rebuilt"
+			if held.Action == ActionAdopt {
+				why = "is installed"
+			}
+			logging.FromContext(ctx).Warn(fmt.Sprintf("--input %s was not used: %s %s", o.Name, held.Name, why))
+		}
+	}
 }

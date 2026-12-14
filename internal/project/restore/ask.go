@@ -52,7 +52,7 @@ func ask(ctx context.Context, root string, l *lock.Lock, opts Options) (*Plan, O
 			continue
 		}
 		entry := verified.Entries[step.Artifact]
-		prompts, err := build.LockedPrompts(entry.Manifest, entry.Sources)
+		prompts, err := build.LockedPrompts(ctx, entry.Manifest, entry.Sources)
 		if err != nil {
 			unanswered[step.Artifact], lost[step.Artifact] = err.Error(), true
 			continue

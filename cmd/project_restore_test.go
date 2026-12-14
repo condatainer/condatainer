@@ -128,6 +128,31 @@ func TestProjectRestoreTakesOverlays(t *testing.T) {
 	}
 }
 
+// --input names the source of an input of a rebuild. An input no overlay declares is refused, and no refusal holds the source.
+func TestProjectRestoreTakesInputs(t *testing.T) {
+	root := newProject(t)
+	writeScript(t, root, "run.sh", "#DEP: gencode/46\nrun\n")
+	l := lock.New()
+	recipe := "#INPUT: genome arch=noarch url=https://example.invalid/g.fa\necho gencode\n"
+	l.Pins["gencode/46"] = pinOf(vendorArtifact(t, root, "gencode/46", recipe))
+	if err := lock.Publish(root, l); err != nil {
+		t.Fatal(err)
+	}
+	const source = "https://mirror.example/token-abc123/genome.fa.gz"
+
+	out, err := run(t, "project", "restore", "--dry-run", "--no-prebuilt", "--json", "--input", "genome="+source)
+	if err != nil || strings.Contains(out, "token-abc123") {
+		t.Errorf("a declared input: %v\n%s", err, out)
+	}
+	out, err = run(t, "project", "restore", "--dry-run", "--no-prebuilt", "--json", "--input", "typo="+source)
+	if err == nil || strings.Contains(out, "token-abc123") || !strings.Contains(out, "no overlay of this restore has an input called typo") {
+		t.Errorf("an unknown input: %v\n%s", err, out)
+	}
+	if _, err = run(t, "project", "restore", "--dry-run", "--input", "genome=not-a-source"); err == nil {
+		t.Error("a value that is neither a link nor a file was accepted")
+	}
+}
+
 // restore has no --pin: the overlays are its arguments.
 func TestProjectRestoreHasNoPinFlag(t *testing.T) {
 	if newProjectRestoreCmd().Flags().Lookup("pin") != nil {

@@ -29,6 +29,7 @@ func newProjectRestoreCmd() *cobra.Command {
 		keepBuildDeps bool
 		replace       bool
 		only          string
+		inputs        []string
 		usageFlag     bool
 	)
 	cmd := &cobra.Command{
@@ -49,7 +50,8 @@ How it is made:
 
 An overlay that cannot be restored is skipped, and the command then fails.`,
 		Example: `  condatainer project restore                   # Every pin
-  condatainer project restore star/2.7.11b      # One pin and what it needs`,
+  condatainer project restore star/2.7.11b      # One pin and what it needs
+  condatainer project restore --input crx=cellranger-9.0.1.tar.gz cellranger/9.0.1`,
 		Args:         cobra.ArbitraryArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -65,9 +67,13 @@ An overlay that cannot be restored is skipped, and the command then fails.`,
 			if err != nil {
 				return err
 			}
+			overrides, err := inputOverrides(cmd.Context(), inputs)
+			if err != nil {
+				return err
+			}
 			opts := restore.Options{
 				SkipPrebuilt: noPrebuilt, KeepBuildDeps: keepBuildDeps,
-				Replace: replace, Pins: pins, Only: only, SubmitJobs: scheduler.Enabled(), Usage: usageFlag,
+				Replace: replace, Pins: pins, Only: only, Inputs: overrides, SubmitJobs: scheduler.Enabled(), Usage: usageFlag,
 			}
 			if build.CanAsk() {
 				opts.Ask = build.AskInputs
@@ -103,6 +109,7 @@ An overlay that cannot be restored is skipped, and the command then fails.`,
 		"Keep the build dependencies of a rebuild")
 	settings.AddSwitch(cmd.Flags(), "scheduler.submit_job", "no-submit", "false", settings.Usage("Disable job submission (rebuild locally)"))
 	cmd.Flags().BoolVar(&usageFlag, usage.Flag, false, "Print the wall time, CPU time and peak memory the restore used")
+	cmd.Flags().StringArrayVar(&inputs, "input", nil, "Take an input from NAME=VALUE, a link or a file, and build from it (repeatable)")
 	cmd.Flags().BoolVar(&replace, "replace", false,
 		"Overwrite a project path holding something the lock does not name")
 	// Set by the job a submitted rebuild runs, so it produces exactly what it

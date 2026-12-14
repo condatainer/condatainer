@@ -94,6 +94,7 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
 - A short read fails and deletes the partial file, since the digest of a truncated file is still a valid digest.
 - Logs name the host only. The transport error has the request URL stripped.
 - A download is retried when a try may pass: a refused or reset connection, a timeout, a temporary DNS failure, a body that ends early, an idle stall, HTTP 429 and 5xx. Any other status is final.
+- An input is fetched through the proxy of the environment. Inside a scheduler job, the command puts the job's proxy there when it starts.
 - A proxy that answers a CONNECT with a failure is read by its status, as a server's is. A 502 from a proxy whose own connection out failed is retried, and a 407 or 403 is not.
 - Five retries in a row that got no body byte end the fetch, after about a minute. An attempt that got a byte does not count, so a link that breaks often still finishes.
 - A transfer continues from the bytes held only within one run. A `.part` file of an earlier run is removed, since nothing proves it is a prefix of the same file.

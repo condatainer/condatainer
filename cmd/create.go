@@ -140,19 +140,8 @@ var createCmd = &cobra.Command{
 	Short:   "Create a read-only SquashFS overlay",
 	Long: `Create a read-only SquashFS overlay.
 
---desc sets the description of the resulting overlay.
-  It takes one Conda package, or --name, --prefix or --file.
-  It does not take a recipe name, such as orad/2.7.0.
-
---needed-by takes scripts and directories, not packages.
-  It installs each #DEP: and each overlay a #SLOT: lists.
-  A script in a project is refused. Use project restore.
-
---latest takes the newest version of a bare or partial name, such as star.
-  Without it, an installed version is used.
-
---dry-run shows what would be built, pulled or submitted, and does none of it.
-Exits with code 3 if build jobs were submitted to a scheduler.`,
+--needed-by  refuses a script in a project. Use project restore.
+--dry-run    exits 3 if build jobs were submitted to a scheduler.`,
 	Example: `  condatainer create samtools/1.22              # From Conda
   condatainer create orad/2.7.0                 # From a source
   condatainer create --source lab star/2.7.11b  # From the lab source

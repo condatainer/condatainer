@@ -348,11 +348,7 @@ func checkAndInstallNamedOverlays(ctx context.Context, decls []string, distro, c
 
 // restoreArgs is the command line that restores pins of the project at root.
 func restoreArgs(root string, pins []string) []string {
-	args := []string{"project", "restore", "--project", root}
-	for _, pin := range pins {
-		args = append(args, "--pin", pin)
-	}
-	return args
+	return append([]string{"project", "restore", "--project", root, "--"}, pins...)
 }
 
 // runRestore restores pins of the project at root with one `condatainer project restore`, run at cwd.

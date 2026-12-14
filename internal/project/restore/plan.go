@@ -490,7 +490,7 @@ func narrow(steps []Step, opts Options, baseArtifact string) ([]Step, []string) 
 	if len(opts.Pins) > 0 {
 		for _, pin := range opts.Pins {
 			if !slices.ContainsFunc(steps, func(s Step) bool { return slices.Contains(s.Requests, pin) }) {
-				missed = append(missed, fmt.Sprintf("--pin %s is not a pin this restore covers", pin))
+				missed = append(missed, fmt.Sprintf("%s is not a pin this restore covers", pin))
 			}
 		}
 		steps = restrict(steps, baseArtifact, func(s Step) bool {

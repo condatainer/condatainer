@@ -1042,9 +1042,11 @@ func TestComputeNarrowsToPins(t *testing.T) {
 		t.Errorf("steps = %v, want %v", got, want)
 	}
 
-	plan = Compute(root, l, Options{lookup: nothingInstalled, Pins: []string{"absent/1.0"}})
-	if plan.Runnable() {
-		t.Error("a pin the lock does not have is not refused")
+	for _, key := range []string{"absent/1.0", "zlib/1.3"} {
+		plan = Compute(root, l, Options{lookup: nothingInstalled, Pins: []string{key}})
+		if plan.Runnable() || !slices.ContainsFunc(plan.AllProblems(), func(p string) bool { return strings.Contains(p, key+" is not a pin this restore covers") }) {
+			t.Errorf("%s: %v; want it refused as no pin, a dependency included", key, plan.AllProblems())
+		}
 	}
 }
 

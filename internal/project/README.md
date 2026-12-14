@@ -236,6 +236,17 @@
 - Replacing is right, since a restore exists to make the checkout match the lock. Replacing silently is not.
 - Two paths pinning one artifact are two steps. One artifact pinned by name and by path has two destinations and is refused.
 
+## Restoring chosen overlays
+
+- `project restore` takes pin keys as arguments. Each restores that pin, what it needs, and the base, which is always kept.
+  - An argument is read as `project pin` reads one, so `overlays/tool.sqf` on the command line means what it means in a script. A `path:` key is taken as written.
+  - A key matches exactly as the lock holds it. A partial name never picks a pin, since a wrong guess restores something else.
+  - A build dependency has no pin key, so it cannot be named. A dependency a run needs is declared by the run script, and then it is a pin.
+- Programs that run `project restore` keep their own forms.
+  - The helper's launch passes its keys after `--`, so no key is read as a flag.
+  - `--only` stays hidden. It names an artifact by its lock key, which a dependency has and a person never writes, and a submitted job must build exactly what it was sent for.
+  - A submitted job takes no overlays. The selection decided which steps there are, and each job is one artifact.
+
 ## What a restore skips
 
 - A problem of one overlay skips that overlay, so one lost snapshot does not hold back the rest.

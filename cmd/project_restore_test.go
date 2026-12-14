@@ -86,6 +86,55 @@ func TestProjectRestoreDryRunJSONListsTheSteps(t *testing.T) {
 	}
 }
 
+// An overlay typed to restore selects that pin alone. A key that is no pin is refused, and the refusal does not name a flag.
+func TestProjectRestoreTakesOverlays(t *testing.T) {
+	root := newProject(t)
+	writeScript(t, root, "run.sh", "#DEP: star/2.7.11b\n#DEP: samtools/1.22\nrun\n")
+	l := lock.New()
+	l.Pins["star/2.7.11b"] = pinOf(vendorArtifact(t, root, "star/2.7.11b", "echo star\n"))
+	l.Pins["samtools/1.22"] = pinOf(vendorArtifact(t, root, "samtools/1.22", "echo samtools\n"))
+	if err := lock.Publish(root, l); err != nil {
+		t.Fatal(err)
+	}
+	stepNames := func(args ...string) ([]string, error) {
+		out, err := run(t, append([]string{"project", "restore", "--dry-run", "--no-prebuilt", "--json"}, args...)...)
+		var report struct {
+			Steps []struct {
+				Name string `json:"name"`
+			} `json:"steps"`
+		}
+		if jsonErr := json.Unmarshal([]byte(out), &report); jsonErr != nil {
+			return nil, err
+		}
+		var names []string
+		for _, step := range report.Steps {
+			names = append(names, step.Name)
+		}
+		return names, err
+	}
+
+	if names, err := stepNames(); err != nil || len(names) != 2 {
+		t.Errorf("no overlay: steps = %v, %v; want both pins", names, err)
+	}
+	if names, err := stepNames("star/2.7.11b"); err != nil || len(names) != 1 || names[0] != "star/2.7.11b" {
+		t.Errorf("one overlay: steps = %v, %v; want star alone", names, err)
+	}
+	if names, err := stepNames("star/2.7.11b", "samtools/1.22", "star/2.7.11b"); err != nil || len(names) != 2 {
+		t.Errorf("two overlays, one twice: steps = %v, %v; want both once", names, err)
+	}
+	out, err := run(t, "project", "restore", "--dry-run", "--json", "absent/1.0")
+	if err == nil || strings.Contains(out, "--pin") || !strings.Contains(out, "absent/1.0 is not a pin this restore covers") {
+		t.Errorf("an absent overlay: %v\n%s", err, out)
+	}
+}
+
+// restore has no --pin: the overlays are its arguments.
+func TestProjectRestoreHasNoPinFlag(t *testing.T) {
+	if newProjectRestoreCmd().Flags().Lookup("pin") != nil {
+		t.Error("restore still has --pin")
+	}
+}
+
 // An unsound lock stops restore before it acquires anything, and says why.
 func TestProjectRestoreFailsOnAnInvalidLock(t *testing.T) {
 	root := newProject(t)

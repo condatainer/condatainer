@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/build"
@@ -28,28 +29,39 @@ func newProjectRestoreCmd() *cobra.Command {
 		keepBuildDeps bool
 		replace       bool
 		only          string
-		pins          []string
 		usageFlag     bool
 	)
 	cmd := &cobra.Command{
-		Use:   "restore",
-		Short: "Make every locked overlay available on this machine",
-		Long: `Make every locked overlay available, by reusing, downloading, or rebuilding it.
+		Use:   "restore [overlays...]",
+		Short: "Make the locked overlays available on this machine",
+		Long: `Make the locked overlays available, by reusing, downloading, or rebuilding them.
 
+Name pins, as ` + "`project list`" + ` shows them, to restore only those.
+
+Where an overlay goes:
 - A named pin is installed under its name. A path pin goes to its own path.
+- A path that already holds a different file is left unless --replace.
+
+How it is made:
 - An overlay is downloaded only from a registry the lock records, else rebuilt.
 - A rebuild with scheduler directives is submitted as a job.
-- A path that already holds a different file is left unless --replace.
 - A recipe's questions are asked first, or read from piped input.
-- An overlay that cannot be restored is skipped, and the command then fails.`,
-		Args:         cobra.NoArgs,
+
+An overlay that cannot be restored is skipped, and the command then fails.`,
+		Example: `  condatainer project restore                   # Every pin
+  condatainer project restore star/2.7.11b      # One pin and what it needs`,
+		Args:         cobra.ArbitraryArgs,
 		SilenceUsage: true,
-		RunE: func(cmd *cobra.Command, _ []string) error {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			root, err := projectRoot(!jsonOutput)
 			if err != nil {
 				return err
 			}
 			current, err := lock.Load(root)
+			if err != nil {
+				return err
+			}
+			pins, err := typedPins(root, current, args)
 			if err != nil {
 				return err
 			}
@@ -97,10 +109,25 @@ func newProjectRestoreCmd() *cobra.Command {
 	// was sent for. Nothing a person types.
 	cmd.Flags().StringVar(&only, "only", "", "Restore one recorded overlay and its dependencies")
 	_ = cmd.Flags().MarkHidden("only")
-	// Set by a launch that is missing some pins, so it restores no others. Nothing a person types.
-	cmd.Flags().StringArrayVar(&pins, "pin", nil, "Restore these pins and their dependencies")
-	_ = cmd.Flags().MarkHidden("pin")
 	return cmd
+}
+
+// typedPins reads the overlays typed to restore as the pin keys the lock holds, each once.
+func typedPins(root string, current *lock.Lock, args []string) ([]string, error) {
+	var pins []string
+	for _, arg := range args {
+		request, err := typedRequest(root, current, arg)
+		if err != nil {
+			return nil, err
+		}
+		if request, err = lock.CanonicalRequest(request); err != nil {
+			return nil, err
+		}
+		if !slices.Contains(pins, request) {
+			pins = append(pins, request)
+		}
+	}
+	return pins, nil
 }
 
 // reportPlan prints a --dry-run plan and fails if it could not run.

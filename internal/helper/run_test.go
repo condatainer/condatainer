@@ -505,3 +505,12 @@ func TestNewHelperIDCreatesTheStateFiles(t *testing.T) {
 		t.Cleanup(func() { os.RemoveAll(StateDir(id)) })
 	}
 }
+
+// The helper restores the pins it needs as arguments, after --, so a key is never read as a flag.
+func TestRestoreArgsPassesKeysAfterTheSeparator(t *testing.T) {
+	got := restoreArgs("/proj", []string{"star/2.7.11b", "path:data/g.sqf", "-odd"})
+	want := []string{"project", "restore", "--project", "/proj", "--", "star/2.7.11b", "path:data/g.sqf", "-odd"}
+	if !slices.Equal(got, want) {
+		t.Errorf("restoreArgs = %q, want %q", got, want)
+	}
+}

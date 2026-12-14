@@ -70,7 +70,11 @@ $ condatainer create grch38/salmon/2.7.0/gencode47-k31
 
 When you run `create`, CondaTainer first searches for a recipe; if none is found, it falls back to looking for a Conda package.
 
-- **Version Matching:** If you omit the version or provide a partial one, CondaTainer uses the newest matching version that is installed. When none is installed, it selects the newest matching version. A data overlay, such as `grch38/genome/gencode`, is always written in full.
+- **Version Matching:** A version stands for every release that starts with it. `samtools/1` means all 1.x releases, and `samtools/1.22` means 1.22 and its patches such as 1.22.1. With no version, any release matches. `create` and `run` follow the same rule. For `min=` and `max=` on a `#DEP:` line, see [Limit the version](#limit-the-version).
+  - Among the matches, an installed one is preferred. When none is installed, the newest available one is taken.
+  - If the version you write exists, you get exactly that one. With samtools 1.22 and 1.22.1 both available, `samtools/1.22` gives 1.22.
+  - If it does not exist, you get the newest release that starts with it. With only 1.22.1 available, `samtools/1.22` gives 1.22.1.
+  - A data overlay, such as `grch38/genome/gencode`, is always written in full.
 - **Templates Fill:** Template targets can be directly created by providing its full rendered name.
 - **Dependencies:** Any dependencies declared by a recipe are built automatically. For example, building a Salmon index overlay will create the transcript overlay.
 
@@ -250,7 +254,7 @@ condatainer run quant.sh sample1
 ```
 
 - A `#DEP:` line takes an overlay name as `-o` does, or the path of an overlay file such as `/project/env.img`.
-- A tool or OS name can be shorter than its version, such as `samtools/1` or `r/4.6`. CondaTainer picks the newest installed version it matches. A data overlay such as `grch38/genome/gencode` is written in full.
+- A tool or OS name can be shorter than its version, such as `samtools/1` or `r/4.6`. CondaTainer picks the newest installed version it matches, as [Version Matching](#from-a-name) says. A data overlay such as `grch38/genome/gencode` is written in full.
 - Without scheduler directives, `run` runs the script on the current machine.
 - The [Header Reference](../reference/headers.md#run-script) lists every header of a run script, its options and examples.
 
@@ -262,7 +266,7 @@ condatainer run quant.sh sample1
 #DEP: samtools/1 min=1.10 max=1.25
 ```
 
-- The line above takes samtools 1.10 through 1.25.x. `max=1.25` includes 1.25.3 and not 1.26.
+- The line above takes samtools 1.10 through 1.25.x. `max=1.25` includes every release that starts with it, such as 1.25.3, and not 1.26. So `samtools max=1.22` can give 1.22.1. To get exactly 1.22, write `samtools/1.22`.
 - `samtools/1` stands for every 1.x release, so keep `min=` and `max=` within 1.x. Without a version in the name, the range can cross major versions: `samtools min=1.10 max=2` takes 1.10 through 2.x.
 - Only a name whose version starts with a digit counts, such as `samtools/1.22`. `run` takes the newest of those in range.
 
@@ -358,6 +362,18 @@ condatainer run --slot species=mouse align.sh
 - To use an overlay outside the choices, end that slot's `choices=` with `*` and write every slot of the group: `--slot gtf=my/custom --slot star_index=human`. Write all of them, not only some.
 
 To give the script different CPUs, memory or time for each overlay, see [Resources by overlay](scheduler.mdx#resources-by-overlay).
+
+### Install what a script needs
+
+A script needs the overlays of its `#DEP:` lines, and the default and every choice of its `#SLOT:` lines.
+
+When none of them is installed yet, install them in one step. The version rule is the one above:
+
+```bash
+condatainer create --needed-by quant.sh
+```
+
+In a locked project, `create --needed-by` is refused. Run `condatainer project restore` to install the pinned overlays instead. See [Install the Overlays](project.mdx#install-the-overlays) and [Try the Example](project.mdx#try-the-example).
 
 ### A bad header
 

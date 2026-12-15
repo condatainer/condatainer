@@ -136,6 +136,9 @@ func startServerDaemon(port int, daemon bool) error {
 	if logPath != "" {
 		utils.PrintMessage("Log: %s", logPath)
 	}
+	if daemon {
+		utils.KeepAfterLogout("server")
+	}
 	return nil
 }
 

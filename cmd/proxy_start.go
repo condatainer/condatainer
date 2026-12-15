@@ -168,18 +168,6 @@ func startProxyDaemon(sshDest string, port int, localOnly bool) error {
 	utils.PrintSuccess("Proxy started on %s:%d", currentHost, port)
 	utils.PrintMessage("Compute node jobs will use http://%s:%d", currentHost, port)
 
-	// Try to enable linger so the proxy survives logout.
-	if survives, _, _ := proxy.WillSurviveLogout(); !survives {
-		user := os.Getenv("USER")
-		lingerCmd := exec.Command("loginctl", "enable-linger", user)
-		lingerCmd.Stderr = nil
-		if err := lingerCmd.Run(); err == nil {
-			utils.PrintMessage("Enabled linger for %s — proxy will survive logout.", user)
-		} else {
-			utils.PrintWarning("Proxy may be killed on full logout (KillUserProcesses=yes, Linger=no, enable-linger failed).")
-			utils.PrintMessage("Proxy will survive SSH disconnects but not complete logout.")
-			utils.PrintMessage("Ask your sysadmin to run: loginctl enable-linger %s", user)
-		}
-	}
+	utils.KeepAfterLogout("proxy")
 	return nil
 }

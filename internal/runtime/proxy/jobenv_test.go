@@ -3,14 +3,13 @@ package proxy
 import (
 	"net"
 	"os"
-	"strconv"
 	"sync"
 	"testing"
 
 	"github.com/condatainer/condatainer/internal/scheduler/jobenv"
 )
 
-// inJobWithProxy makes this process a job whose node-local proxy answers on a port, with none of the proxy variables set.
+// inJobWithProxy makes this process a job whose node-local proxy answers on a port, with none of the proxy variables set. It returns the proxy's address with its login.
 func inJobWithProxy(t *testing.T) string {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -22,7 +21,8 @@ func inJobWithProxy(t *testing.T) string {
 	t.Setenv("CNT_TMPDIR", tmp)
 	t.Setenv("SLURM_JOB_ID", "1")
 	port := ln.Addr().(*net.TCPAddr).Port
-	if err := WritePidFileAt(LocalPidFilePath(), ProxyState{Host: "127.0.0.1", Port: port, PID: os.Getpid()}); err != nil {
+	ps := ProxyState{Host: "127.0.0.1", Port: port, PID: os.Getpid(), Token: testToken}
+	if err := WritePidFileAt(LocalPidFilePath(), ps); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range append([]string{"no_proxy", "NO_PROXY"}, proxyVariables...) {
@@ -30,7 +30,7 @@ func inJobWithProxy(t *testing.T) string {
 	}
 	jobProxyOnce, jobProxyURL = sync.Once{}, ""
 	t.Cleanup(func() { jobProxyOnce, jobProxyURL = sync.Once{}, "" })
-	return "http://127.0.0.1:" + strconv.Itoa(port)
+	return ps.LoginURL()
 }
 
 // A job with a proxy and no proxy variable gets all of them, so every client of the process uses it.

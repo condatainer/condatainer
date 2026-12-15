@@ -26,7 +26,8 @@ Ephemeral container execution: the container setup pipeline plus Apptainer.
 
 ## Proxy and activation
 
-- An active SOCKS5 proxy, found by `proxy.FindActiveProxy`, is injected as `http_proxy`, `https_proxy` and `all_proxy` (and uppercase), so tools inside use the tunnel.
+- A job's proxy reaches the container through the host environment, which apptainer passes on. `proxy.ApplyJobEnv` sets it in the process.
+  - Nothing here injects it, so a proxy the user set is not replaced.
 - An overlay's own `etc/conda/activate.d` scripts are sourced by rewriting the command as `bash -c <activation + exec "$@">`.
   - A static `--env` list cannot express it. It is shell script, not values.
 

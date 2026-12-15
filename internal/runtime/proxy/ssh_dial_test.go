@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -48,11 +49,15 @@ func TestKeepAliveClosesDeadClient(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			done := make(chan struct{})
 			defer close(done)
-			go keepAlive(c, 10*time.Millisecond, 50*time.Millisecond, done)
+			why := &cause{}
+			go keepAlive(c, 10*time.Millisecond, 50*time.Millisecond, why, done)
 			select {
 			case <-c.closed:
 			case <-time.After(5 * time.Second):
 				t.Fatal("client not closed")
+			}
+			if why.err == nil || !strings.HasPrefix(why.err.Error(), "keepalive") {
+				t.Errorf("reason = %v, want the keepalive's", why.err)
 			}
 		})
 	}
@@ -62,7 +67,7 @@ func TestKeepAliveClosesDeadClient(t *testing.T) {
 func TestKeepAliveKeepsLiveClient(t *testing.T) {
 	c := newFakeSSHClient()
 	done := make(chan struct{})
-	go keepAlive(c, 10*time.Millisecond, 50*time.Millisecond, done)
+	go keepAlive(c, 10*time.Millisecond, 50*time.Millisecond, &cause{}, done)
 	time.Sleep(300 * time.Millisecond)
 	close(done)
 	if c.isClosed() {

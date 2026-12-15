@@ -24,7 +24,8 @@ condatainer proxy stop             # Stops the proxy service
 
 **Key details:**
 - Once started, the proxy remains active and serves any job you submit.
-- **Process Lingering:** Many clusters automatically terminate user processes when you log out. `condatainer proxy start` attempts to enable `loginctl` lingering so the proxy survives SSH disconnects.
+- **Logout:** Some clusters end your processes when you log out. `condatainer proxy start` keeps the proxy running where it can, and prints a line when the proxy may stop at logout. In that case, use a [per-job proxy](#per-job-proxy) instead.
+- **A proxy that stopped:** `condatainer proxy status` shows the last event with its time and reason, such as a signal or a lost connection to the login node.
 
 **Prerequisites:**
 - **Network reachability:** The port on the login node must be accessible from the cluster's compute nodes.
@@ -50,13 +51,26 @@ condatainer config append scheduler.proxy_per_job run   # one kind; repeat to ad
 
 **Requirement:** Passwordless SSH connection from compute nodes back to the login node.
 
+A per-job proxy that cannot start, or that stops, says why in the job's log file.
+
+## Login
+
+Other users on the same node or cluster can reach the proxy's port, so the proxy asks every program for a login before it opens a connection. This keeps your connection to yourself.
+
+- The login is made each time the proxy starts, and is part of the proxy address: `http://condatainer:<token>@host:port`.
+- Programs read the address from the proxy variables below, so you never type it.
+- `condatainer proxy url` and `condatainer proxy export` print it.
+- After a restart the proxy has a new login. A job that kept the old address gets `407 Proxy Authentication Required`.
+
 ## Using the Proxy in Commands
 
-For commands: `condatainer run` and `condatainer exec`, CondaTainer automatically configures standard proxy environment variables inside the container: `http_proxy`, `https_proxy`, `all_proxy`, `no_proxy` and their upper-case forms.
+Inside a job that has a proxy, CondaTainer sets the standard proxy variables when a command starts: `http_proxy`, `https_proxy`, `all_proxy`, `no_proxy` and their upper-case forms.
 
-Any tools running inside the container (including package managers like `pip` and `curl`) will pick up these variables automatically.
+- CondaTainer's own downloads use the proxy.
+- Tools in a container started by `condatainer run` and `condatainer exec` use it too, including `pip`, `curl`, `wget` and `git`.
+- If you set a proxy variable yourself, CondaTainer leaves all of them alone.
 
-If you want to use proxy outside of CondaTainer:
+If you want to use the proxy outside of CondaTainer:
 
 ```bash
 condatainer proxy start --via <login-node>

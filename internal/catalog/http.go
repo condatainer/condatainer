@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/condatainer/condatainer/internal/build/recipe"
+	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // maxIndexSize bounds what a fetch will read, so a wrong URL cannot pull an
@@ -80,6 +81,8 @@ func (h *httpBackend) fetch(ctx context.Context, path string) ([]byte, error) {
 func (h *httpBackend) get(ctx context.Context, path string, token *Token) ([]byte, int, error) {
 	api := hostFor(h.src.Base)
 	url := api.fileURL(h.src.Base, path)
+	ctx, g := utils.NewGuard(ctx, indexConnect, indexIdle)
+	defer g.Stop()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, 0, err
@@ -89,6 +92,9 @@ func (h *httpBackend) get(ctx context.Context, path string, token *Token) ([]byt
 	}
 	resp, err := h.httpClient().Do(req)
 	if err != nil {
+		if timedOut := g.Err(err); timedOut != err {
+			return nil, 0, fmt.Errorf("catalog: %s: %w", url, timedOut)
+		}
 		return nil, 0, err
 	}
 	defer resp.Body.Close()
@@ -99,15 +105,34 @@ func (h *httpBackend) get(ctx context.Context, path string, token *Token) ([]byt
 	default:
 		return nil, resp.StatusCode, fmt.Errorf("catalog: %s: %s", url, resp.Status)
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxIndexSize))
+	data, err := io.ReadAll(io.LimitReader(g.Body(resp.Body), maxIndexSize))
+	if timedOut := g.Err(err); timedOut != err {
+		err = fmt.Errorf("catalog: %s: %w", url, timedOut)
+	}
 	return data, resp.StatusCode, err
 }
+
+// The limits of a read of a source, variables so a test can shorten them.
+var (
+	indexConnect = utils.DefaultConnectTimeout
+	indexIdle    = utils.DefaultIdleTimeout
+)
+
+// indexHeaderTimeout is how long a source may take to answer before it sends anything.
+const indexHeaderTimeout = time.Minute
+
+// indexClient is shared, so its connections are reused. It has no limit on the total time of a read: the guard ends one that cannot connect or goes quiet.
+var indexClient = &http.Client{Transport: func() *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.ResponseHeaderTimeout = indexHeaderTimeout
+	return t
+}()}
 
 func (h *httpBackend) httpClient() *http.Client {
 	if h.client != nil {
 		return h.client
 	}
-	return &http.Client{Timeout: 60 * time.Second}
+	return indexClient
 }
 
 // entries reads the generated index, which a source publishes compressed only.

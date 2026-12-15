@@ -294,13 +294,13 @@ func (r *proxyRegistry) establishTunnel(node string) (internalproxy.DialFunc, fu
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	dial, stop, done, method, err := internalproxy.EstablishTunnel(node, filepath.Join(dir, "s.sock"))
+	t, err := internalproxy.EstablishTunnel(node, filepath.Join(dir, "s.sock"))
 	if err != nil {
 		os.RemoveAll(dir) //nolint:errcheck
 		return nil, nil, nil, err
 	}
-	r.log.Debug("server: tunnel established", "node", node, "method", method)
-	return dial, func() { stop(); os.RemoveAll(dir) }, done, nil //nolint:errcheck
+	r.log.Debug("server: tunnel established", "node", node, "method", t.Method)
+	return t.Dial, func() { t.Stop(); os.RemoveAll(dir) }, t.Done, nil //nolint:errcheck
 }
 
 // Failures returns how many Open() calls for a helper have failed in a row.

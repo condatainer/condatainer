@@ -18,6 +18,7 @@ import (
 
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/build/recipe"
+	"github.com/condatainer/condatainer/internal/utils"
 )
 
 func sumOf(text string) string {
@@ -221,7 +222,7 @@ func TestStalledTransferFailsAndLeavesNothingBehind(t *testing.T) {
 
 	dir := t.TempDir()
 	_, _, err := fetchInputs(context.Background(), []recipe.Input{{Name: "gtf", URL: srv.URL}}, dir)
-	if !errors.Is(err, errInputStalled) {
+	if !errors.Is(err, utils.ErrIdleTimeout) {
 		t.Fatalf("error = %v, want a stalled transfer", err)
 	}
 	if _, statErr := os.Stat(filepath.Join(dir, "gtf", "gtf.part")); !os.IsNotExist(statErr) {

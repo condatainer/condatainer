@@ -11,6 +11,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // setRetryWaits sets the waits of the test, restored when it ends.
@@ -32,7 +34,8 @@ func TestTransient(t *testing.T) {
 		{"refused", fmt.Errorf("dial: %w", syscall.ECONNREFUSED), true},
 		{"reset", &net.OpError{Op: "read", Err: syscall.ECONNRESET}, true},
 		{"body ended", fmt.Errorf("failed to write file: %w", io.ErrUnexpectedEOF), true},
-		{"stalled", fmt.Errorf("%w for 1m0s", errInputStalled), true},
+		{"stalled", fmt.Errorf("%w for 1m0s", utils.ErrIdleTimeout), true},
+		{"no connection", fmt.Errorf("%w within 10s", utils.ErrConnectTimeout), true},
 		{"short", fmt.Errorf("%w: received 1 bytes, expected 2", errShortBody), true},
 		{"temporary DNS", &net.DNSError{IsTemporary: true}, true},
 		{"missing host", &net.DNSError{IsNotFound: true}, false},

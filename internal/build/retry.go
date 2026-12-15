@@ -12,6 +12,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // retryWaits is the pause before each retry of a failed download, replaceable by tests.
@@ -56,7 +58,7 @@ func transient(err error) bool {
 		return status.Code == http.StatusTooManyRequests || status.Code >= 500
 	case errors.Is(err, syscall.ECONNREFUSED), errors.Is(err, syscall.ECONNRESET), errors.Is(err, syscall.ECONNABORTED),
 		errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, io.EOF),
-		errors.Is(err, errInputStalled), errors.Is(err, errShortBody):
+		errors.Is(err, utils.ErrIdleTimeout), errors.Is(err, utils.ErrConnectTimeout), errors.Is(err, errShortBody):
 		return true
 	case errors.As(err, &dns):
 		return dns.IsTemporary || dns.IsTimeout

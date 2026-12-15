@@ -235,12 +235,12 @@ func TestSourceTransportReadsTheProxyEnvironment(t *testing.T) {
 	}
 }
 
-func TestResolveAskedTakesAnswersInDeclarationOrder(t *testing.T) {
-	got, err := resolveAsked([]recipe.Input{
+func TestResolveInputsTakesAnswersInDeclarationOrder(t *testing.T) {
+	got, err := resolveInputs([]recipe.Input{
 		{Name: "gtf", URL: "https://example.invalid/a"},
 		{Name: "crx", Prompt: "first"},
 		{Name: "idx", Prompt: "second"},
-	}, []string{"https://vendor.invalid/one", "https://vendor.invalid/two"})
+	}, nil, []string{"https://vendor.invalid/one", "https://vendor.invalid/two"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -253,18 +253,18 @@ func TestResolveAskedTakesAnswersInDeclarationOrder(t *testing.T) {
 }
 
 // An answer that names a file is taken as its absolute path, so a submitted job finds the same file. A directory is not a file.
-func TestResolveAskedTakesTheAbsolutePathOfAFile(t *testing.T) {
+func TestResolveInputsTakesTheAbsolutePathOfAFile(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "crx.tar.gz"), []byte("payload"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	t.Chdir(dir)
 	ask := []recipe.Input{{Name: "crx", Prompt: "link or path"}}
-	got, err := resolveAsked(ask, []string{" crx.tar.gz "})
+	got, err := resolveInputs(ask, nil, []string{" crx.tar.gz "})
 	if err != nil || got[0].URL != filepath.Join(dir, "crx.tar.gz") {
-		t.Errorf("resolveAsked = %+v, %v; want the absolute path", got, err)
+		t.Errorf("resolveInputs = %+v, %v; want the absolute path", got, err)
 	}
-	if _, err := resolveAsked(ask, []string{dir}); err == nil {
+	if _, err := resolveInputs(ask, nil, []string{dir}); err == nil {
 		t.Error("a directory was accepted as a file")
 	}
 }
@@ -291,7 +291,7 @@ func TestFetchSourcesCopiesALocalFile(t *testing.T) {
 
 // --yes supplies empty answers. That must be a refusal, not a fetch of "".
 // Neither refusal may echo the answer: a pasted link is a per-user secret.
-func TestResolveAskedRefusesWithoutEchoingTheAnswer(t *testing.T) {
+func TestResolveInputsRefusesWithoutEchoingTheAnswer(t *testing.T) {
 	ask := []recipe.Input{{Name: "crx", Prompt: "link"}}
 	for _, tc := range []struct {
 		name    string
@@ -303,7 +303,7 @@ func TestResolveAskedRefusesWithoutEchoingTheAnswer(t *testing.T) {
 		{"no such file", []string{"/nonexistent/SECRET.tar.gz"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := resolveAsked(ask, tc.answers)
+			_, err := resolveInputs(ask, nil, tc.answers)
 			if err == nil {
 				t.Fatal("accepted an unusable answer")
 			}

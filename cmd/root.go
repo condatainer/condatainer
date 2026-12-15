@@ -16,6 +16,7 @@ import (
 	"github.com/condatainer/condatainer/internal/logging"
 	"github.com/condatainer/condatainer/internal/runtime/apptainer"
 	execpkg "github.com/condatainer/condatainer/internal/runtime/exec"
+	"github.com/condatainer/condatainer/internal/runtime/proxy"
 	"github.com/condatainer/condatainer/internal/runtime/usage"
 	"github.com/condatainer/condatainer/internal/scheduler"
 	"github.com/condatainer/condatainer/internal/toolpath"
@@ -48,6 +49,14 @@ func belongsTo(cmd *cobra.Command, groups ...*cobra.Command) bool {
 		}
 	}
 	return false
+}
+
+// applyJobProxy puts the proxy of the scheduler job this process runs in into its environment.
+//   - The proxy commands are left out: they start, ask after and stop the proxy, and a daemon must not route through its own.
+func applyJobProxy(cmd *cobra.Command) {
+	if !belongsTo(cmd, proxyCmd) && !strings.HasPrefix(cmd.Name(), "_proxy") {
+		proxy.ApplyJobEnv()
+	}
 }
 
 // isInternalCommand reports whether cmd, or a group it belongs to, is named with a leading underscore.
@@ -85,6 +94,7 @@ var rootCmd = &cobra.Command{
 		// build, scheduler, Apptainer, or persisted-config initialization below.
 		if isLightweightCommand(cmd) {
 			initializeLightweightCommand(cmd)
+			applyJobProxy(cmd)
 			return
 		}
 
@@ -106,6 +116,9 @@ var rootCmd = &cobra.Command{
 
 		// Step 4: Replace HOME when home_override is set
 		config.ApplyHomeOverride()
+
+		// Step 4b: Inside a job, the job's proxy is the process's own, before any client is made
+		applyJobProxy(cmd)
 
 		// Warn if the host_apptainer cannot be run, or no apptainer is selected: no
 		// host_apptainer and none installed in libexec. Skipped inside a container, where none is reachable, and for all

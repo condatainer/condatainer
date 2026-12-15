@@ -317,6 +317,23 @@ func TestVerifyNamesTheInputThatDiffers(t *testing.T) {
 	if verdict != compare.Equivalent || !slices.Equal(diffs, want) {
 		t.Errorf("verdict = %s, diffs = %q, want equivalent, %q", verdict, diffs, want)
 	}
+
+	// A result from another download is accepted as equivalent under MatchEquivalence, and refused under MatchIdentity.
+	verdict, diffs, err = verify(entry, image, MatchIdentity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if verdict != compare.Different || !slices.Contains(diffs, "the rebuild is equivalent but not identical, and the project requires identity") {
+		t.Errorf("identity: verdict = %s, diffs = %q, want it refused", verdict, diffs)
+	}
+
+	// The same download is the locked build under both.
+	same := packImage(t, built("a"), recipe)
+	for _, match := range []Match{MatchEquivalence, MatchIdentity} {
+		if verdict, diffs, err := verify(entry, same, match); err != nil || verdict != compare.Exact || len(diffs) != 0 {
+			t.Errorf("%s with the same download: verdict = %s, diffs = %q, err = %v", match, verdict, diffs, err)
+		}
+	}
 }
 
 // packImage packs a .sqf recording manifest and recipe, whose runtime.json sets env.

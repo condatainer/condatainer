@@ -29,7 +29,7 @@ func neededByRefused() map[string]bool {
 	return map[string]bool{
 		"--name": createName != "", "--prefix": createPrefix != "", "--file": createFile != "",
 		"--from": createFrom != "", "--desc": createDesc != "", "--store": createStore, "--update": createUpdate,
-		"--latest": createLatest,
+		"--latest": createLatest, "--input": len(createInputs) > 0,
 	}
 }
 
@@ -38,7 +38,7 @@ func checkNeededByFlags(args []string) error {
 	if len(args) == 0 {
 		return errors.New("--needed-by needs a script or a directory")
 	}
-	for _, flag := range []string{"--name", "--prefix", "--file", "--from", "--desc", "--store", "--update", "--latest"} {
+	for _, flag := range []string{"--name", "--prefix", "--file", "--from", "--desc", "--store", "--update", "--latest", "--input"} {
 		if neededByRefused()[flag] {
 			return fmt.Errorf("--needed-by cannot be used with %s", flag)
 		}

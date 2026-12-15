@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/artifact/meta"
+	"github.com/condatainer/condatainer/internal/build/recipe"
 	"github.com/condatainer/condatainer/internal/logging"
 	"github.com/condatainer/condatainer/internal/utils"
 )
@@ -71,11 +72,42 @@ func AnswerInput(answers []string) string {
 	return " << 'CNT_INPUTS_EOF'\n" + strings.Join(answers, "\n") + "\nCNT_INPUTS_EOF"
 }
 
-// LockedPrompts is the questions a rebuild of manifest from its vendored sources asks, in the order its answers are given.
-func LockedPrompts(manifest meta.Manifest, sources map[string][]byte) ([]string, error) {
+// LockedInputs is what a rebuild of a locked artifact reads of its recipe's inputs.
+type LockedInputs struct {
+	// Declared are the names of every input that applies on this machine.
+	Declared []string
+	// Asked are the asked inputs, in the order their answers are given.
+	Asked []recipe.Asked
+}
+
+// ReadLockedInputs reads the inputs of the recipe a rebuild of manifest runs from its vendored sources.
+func ReadLockedInputs(manifest meta.Manifest, sources map[string][]byte) (LockedInputs, error) {
 	_, runnable, err := readLockedRecipe(manifest, sources)
+	if err != nil {
+		return LockedInputs{}, err
+	}
+	inputs, _ := runnable.InputsFor(meta.NativeArch())
+	var out LockedInputs
+	for _, src := range inputs {
+		out.Declared = append(out.Declared, src.Name)
+	}
+	out.Asked = runnable.Asked(meta.NativeArch())
+	return out, nil
+}
+
+// LockedPrompts is the questions a rebuild of manifest from its vendored sources asks, in the order its answers are given.
+//   - An input named with --input in ctx is not asked.
+func LockedPrompts(ctx context.Context, manifest meta.Manifest, sources map[string][]byte) ([]string, error) {
+	read, err := ReadLockedInputs(manifest, sources)
 	if err != nil {
 		return nil, err
 	}
-	return runnable.Prompts(meta.NativeArch()), nil
+	overrides := overridesOf(ctx)
+	var prompts []string
+	for _, asked := range read.Asked {
+		if _, ok := overrides[asked.Name]; !ok {
+			prompts = append(prompts, asked.Prompt)
+		}
+	}
+	return prompts, nil
 }

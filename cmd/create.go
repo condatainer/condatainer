@@ -38,6 +38,7 @@ var (
 	createUpdate     bool
 	createStore      bool
 	createNoPrebuilt bool
+	createInputs     []string
 	createLayer      string
 	createDryRun     bool
 	createUsage      bool
@@ -62,6 +63,7 @@ var (
 	buildFlagNames = map[string]bool{
 		"block-size":      true,
 		"data-block-size": true, "always-submit": true, "no-submit": true, "store": true, "no-prebuilt": true,
+		"input": true,
 	}
 )
 
@@ -79,6 +81,7 @@ var createJobRules = map[string]string{
 	"file": "the job builds by target", "from": "the job builds by target",
 	"update": "the command builder adds it", "store": "the command builder adds it",
 	"no-prebuilt":   "the command builder adds it",
+	"input":         "the job reads it on standard input",
 	"no-submit":     "the job is the submission",
 	"dry-run":       "a dry run submits no job",
 	"json":          "output format of this run",
@@ -87,6 +90,28 @@ var createJobRules = map[string]string{
 	"latest":        "the job builds by target",
 	"no-project":    "the job builds by target",
 	"usage":         jobRepeats,
+}
+
+// withInputOverrides puts the sources named for inputs into ctx: --input, and the lines a job reads on standard input.
+func withInputOverrides(ctx context.Context) (context.Context, error) {
+	overrides, err := inputOverrides(ctx, createInputs)
+	if err != nil {
+		return ctx, err
+	}
+	return build.WithInputOverrides(ctx, overrides), nil
+}
+
+// inputOverrides reads the --input values, then the override lines a submitted job reads on standard input.
+func inputOverrides(ctx context.Context, values []string) ([]build.InputOverride, error) {
+	overrides, err := build.ParseInputOverrides(values)
+	if err != nil {
+		return nil, err
+	}
+	piped, err := build.ReadOverrideLines(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return append(overrides, piped...), nil
 }
 
 // createJobFlags are the flags a submitted build has to repeat: the node re-runs
@@ -115,19 +140,8 @@ var createCmd = &cobra.Command{
 	Short:   "Create a read-only SquashFS overlay",
 	Long: `Create a read-only SquashFS overlay.
 
---desc sets the description of the resulting overlay.
-  It takes one Conda package, or --name, --prefix or --file.
-  It does not take a recipe name, such as orad/2.7.0.
-
---needed-by takes scripts and directories, not packages.
-  It installs each #DEP: and each overlay a #SLOT: lists.
-  A script in a project is refused. Use project restore.
-
---latest takes the newest version of a bare or partial name, such as star.
-  Without it, an installed version is used.
-
---dry-run shows what would be built, pulled or submitted, and does none of it.
-Exits with code 3 if build jobs were submitted to a scheduler.`,
+--needed-by  refuses a script in a project. Use project restore.
+--dry-run    exits 3 if build jobs were submitted to a scheduler.`,
 	Example: `  condatainer create samtools/1.22              # From Conda
   condatainer create orad/2.7.0                 # From a source
   condatainer create --source lab star/2.7.11b  # From the lab source
@@ -136,6 +150,7 @@ Exits with code 3 if build jobs were submitted to a scheduler.`,
   condatainer create matplotlib pandas -p /path
   condatainer create -f environment.yml -p myenv
   condatainer create --from docker://ubuntu:22.04 -p ubuntu
+  condatainer create --input crx=cellranger-9.0.1.tar.gz cellranger/9.0.1
   condatainer create --needed-by run.sh         # Install what a script declares
   condatainer create --needed-by src/ -y        # Skip the question`,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
@@ -171,6 +186,10 @@ Exits with code 3 if build jobs were submitted to a scheduler.`,
 		// A dry run plans without asking a recipe's questions.
 		if createDryRun {
 			ctx = build.PlanOnly(ctx)
+		}
+		ctx, err := withInputOverrides(ctx)
+		if err != nil {
+			ExitWithError("%v", err)
 		}
 		if derived := derivePrefixFromFile(createFile, createPrefix, createName); derived != "" {
 			createPrefix = derived
@@ -291,6 +310,7 @@ func init() {
 		"Use only this configured source, in flag order (repeatable)")
 	f.BoolVarP(&createUpdate, "update", "u", false, "Rebuild overlays even if they already exist")
 	f.BoolVar(&createStore, "store", false, "Build into the store, filed under its identity")
+	f.StringArrayVar(&createInputs, "input", nil, "Take an input from NAME=VALUE, a link or a file, and build from it (repeatable)")
 	f.BoolVar(&createNoPrebuilt, "no-prebuilt", false, "Build from the recipe instead of pulling a prebuilt overlay")
 	f.StringVarP(&createLayer, "layer", "l", "", "Build into this layer: "+layerChoices)
 	f.BoolVar(&createUsage, usage.Flag, false, "Print the wall time, CPU time and peak memory the build used")
@@ -702,6 +722,9 @@ func buildPackages(ctx context.Context, packages []string) (*build.BuildGraph, i
 	if err != nil {
 		ExitWithError("Failed to create build graph: %v", err)
 	}
+	if err := graph.CheckInputOverrides(); err != nil {
+		ExitWithError("%v", err)
+	}
 	graph.SetJobFlags(createJobFlags())
 	steps := graph.Plan()
 	if createDryRun {
@@ -873,6 +896,9 @@ func buildForeignSource(ctx context.Context, targetPrefix, source, outputDir str
 	if err != nil {
 		ExitWithError("Failed to create build graph: %v", err)
 	}
+	if err := graph.CheckInputOverrides(); err != nil {
+		ExitWithError("%v", err)
+	}
 	steps := graph.Plan()
 	if createDryRun {
 		reportCreatePlan(steps)
@@ -938,6 +964,9 @@ func buildExternalSource(ctx context.Context, targetPrefix, source string, isApp
 		ExitWithError("Failed to create build graph: %v", err)
 	}
 	graph.SetJobFlags(createJobFlags())
+	if err := graph.CheckInputOverrides(); err != nil {
+		ExitWithError("%v", err)
+	}
 	steps := graph.Plan()
 	if createDryRun {
 		reportCreatePlan(steps)

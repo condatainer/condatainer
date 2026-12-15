@@ -18,6 +18,17 @@ SSH tunnel and proxy for HPC compute nodes, and the transports the dashboard use
 - The Go client sends a keepalive every 60 s. A keepalive that fails or gets no reply within 30 s closes the client, so the dashboard reopens the tunnel.
   - A silent drop would otherwise wait for TCP to give up, which takes many minutes.
 
+## Job environment
+
+- Inside a scheduler job, the command puts the job's proxy into its own environment before any client is made.
+  - The node-local proxy is used, else the shared one.
+  - Only a container got it before, so the process's own downloads went out directly.
+  - One place covers every client and every program the process starts.
+- A proxy variable the user set is never replaced, and `no_proxy` is never replaced.
+  - One of `http_proxy`, `https_proxy` or `all_proxy` set leaves all of them alone.
+- The proxy commands do not set it. A daemon must not route through its own proxy.
+- net/http reads the environment once, so it is set at the start of the command.
+
 ## Exec transport
 
 - Some clusters only allow connections that belong to a job. SSH to a compute node fails, or its ports are filtered.

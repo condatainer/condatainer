@@ -164,11 +164,20 @@ type Step struct {
 	Scripts       []string    `json:"scripts,omitempty"`
 	Deps          []Dep       `json:"deps,omitempty"`
 	RequiresInput bool        `json:"requires_input"`
+	Inputs        []Input     `json:"inputs,omitempty"`
 	Reason        string      `json:"reason,omitempty"`
 	Location
 	Outcome Outcome `json:"outcome,omitempty"`
 	JobID   string  `json:"job_id,omitempty"`
 	Error   string  `json:"error,omitempty"`
+}
+
+// Input is an input whose source the user named with --input.
+//   - Source is link or file. Host is the host of a link, and a link itself is never written.
+type Input struct {
+	Name   string `json:"name"`
+	Source string `json:"source"`
+	Host   string `json:"host,omitempty"`
 }
 
 // Steps is the document of a command that makes overlays available.

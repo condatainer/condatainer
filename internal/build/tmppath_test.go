@@ -21,6 +21,8 @@ import (
 // this, every such test leaves an orphaned build_<name> dir in /tmp/cnt-$USER.
 func TestMain(m *testing.M) {
 	cleanup := testenv.Isolate()
+	// No test waits for a retry. One that tests the retries sets its own waits.
+	retryWaits = nil
 	dir, err := os.MkdirTemp("", "condatainer-build-test-")
 	if err != nil {
 		panic(err)

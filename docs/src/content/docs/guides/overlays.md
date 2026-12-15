@@ -84,6 +84,7 @@ When you run `create`, CondaTainer first searches for a recipe; if none is found
 |---|---|
 | `--latest` | Take the newest matching version of a bare or partial name, even if one is installed. |
 | `--no-prebuilt` | Force fresh build instead of downloading a prebuilt. |
+| `--input NAME=VALUE` | Build from a file or link you give for one of the recipe's inputs. See [Use your own file for an input](#use-your-own-file-for-an-input). |
 | `--dry-run` | Show what would be built, downloaded or submitted as a job, and do none of it. |
 
 :::note
@@ -132,6 +133,18 @@ dependencies:
 ```
 
 `--desc` describes the resulting overlay: one Conda package, or `-n`, `-p` or `-f`.
+
+#### Use your own file for an input
+
+Some recipes download a file before they build, such as a genome or a release archive. The recipe calls it an *input* and gives it a name on an `#INPUT:` line. `--input NAME=VALUE` takes the input from VALUE, an `http` or `https` link or the path of a file, in place of the recipe's own source:
+
+```bash
+condatainer create --input crx=cellranger-9.0.1.tar.gz cellranger/9.0.1
+```
+
+- Use it for a mirror of the recipe's file, or for a file you downloaded yourself because the host refused the download.
+- A link that carries your login or a signed token does not belong on the command line. Download the file in your browser and give its path.
+- A build submitted as a job reads the path on a compute node, so give a path the compute nodes can see.
 
 ### From a build recipe
 

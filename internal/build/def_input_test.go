@@ -126,35 +126,50 @@ func TestRemoveAdded(t *testing.T) {
 
 const promptDef = "#TARGET: ubuntu24/tool\n#INPUT: deb arch=noarch prompt='Paste the link'\nBootstrap: docker\nFrom: ubuntu:24.04\n%post\n  true\n"
 
-// A definition asks its questions whether it comes from a source or from a file.
+// A definition asks its questions whether it comes from a source or from a file, and --yes answers none of them.
+// An input named with --input is not asked.
 func TestDefinitionAsksForItsInputs(t *testing.T) {
 	old := utils.YesMode
 	utils.YesMode = true
 	t.Cleanup(func() { utils.YesMode = old })
 
-	check := func(t *testing.T, obj *BuildObject, err error) {
-		t.Helper()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(obj.InputAnswers()) != 1 || !obj.Spec().Source.RequiresInput {
-			t.Errorf("answers = %q, requires input = %v; want one question", obj.InputAnswers(), obj.Spec().Source.RequiresInput)
-		}
+	file := filepath.Join(t.TempDir(), "deb.tar.gz")
+	if err := os.WriteFile(file, []byte("payload"), 0o644); err != nil {
+		t.Fatal(err)
 	}
-	t.Run("from a source", func(t *testing.T) {
-		setTestSource(t, writeRecipe(t, "ubuntu24/tool.def", promptDef))
-		obj, err := NewBuildObject(context.Background(), "ubuntu24/tool", false, t.TempDir(), false)
-		check(t, obj, err)
-	})
-	t.Run("from a file", func(t *testing.T) {
-		source := filepath.Join(t.TempDir(), "tool.def")
-		if err := os.WriteFile(source, []byte(promptDef), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		dir := t.TempDir()
-		obj, err := FromExternalSource(context.Background(), filepath.Join(dir, "tool"), source, true, dir, false)
-		check(t, obj, err)
-	})
+	named := WithInputOverrides(context.Background(), []InputOverride{{Name: "deb", Value: file}})
+
+	cases := []struct {
+		name string
+		make func(t *testing.T, ctx context.Context) (*BuildObject, error)
+	}{
+		{"from a source", func(t *testing.T, ctx context.Context) (*BuildObject, error) {
+			setTestSource(t, writeRecipe(t, "ubuntu24/tool.def", promptDef))
+			return NewBuildObject(ctx, "ubuntu24/tool", false, t.TempDir(), false)
+		}},
+		{"from a file", func(t *testing.T, ctx context.Context) (*BuildObject, error) {
+			source := filepath.Join(t.TempDir(), "tool.def")
+			if err := os.WriteFile(source, []byte(promptDef), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			dir := t.TempDir()
+			return FromExternalSource(ctx, filepath.Join(dir, "tool"), source, true, dir, false)
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := tc.make(t, context.Background()); err == nil || !strings.Contains(err.Error(), "--yes") {
+				t.Errorf("error = %v, want --yes refused for the question", err)
+			}
+			obj, err := tc.make(t, named)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(obj.InputAnswers()) != 0 || !obj.Spec().Source.RequiresInput {
+				t.Errorf("answers = %q, requires input = %v; want none asked, and the recipe still asks", obj.InputAnswers(), obj.Spec().Source.RequiresInput)
+			}
+		})
+	}
 }
 
 // onlyReadsAsDefinition is refused as a script and would be noarch without its #PH: line, so a caller that reads it right names it a definition.

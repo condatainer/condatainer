@@ -206,10 +206,21 @@ func dialViaSocks5(sockNet, sockAddr string) DialFunc {
 			return nil, fmt.Errorf("invalid port %q: %w", portStr, err)
 		}
 
-		conn, err := net.Dial(sockNet, sockAddr)
+		conn, err := (&net.Dialer{}).DialContext(ctx, sockNet, sockAddr)
 		if err != nil {
 			return nil, err
 		}
+		// The handshake ends when ctx does. A handshake that finishes first leaves the connection open and without a deadline.
+		if deadline, ok := ctx.Deadline(); ok {
+			conn.SetDeadline(deadline) //nolint:errcheck
+		}
+		stop := context.AfterFunc(ctx, func() { conn.Close() })
+		ok := false
+		defer func() {
+			if !ok {
+				stop()
+			}
+		}()
 
 		// SOCKS5 no-auth greeting
 		if _, err := conn.Write([]byte{0x05, 0x01, 0x00}); err != nil {
@@ -248,6 +259,12 @@ func dialViaSocks5(sockNet, sockAddr string) DialFunc {
 		case 0x04:
 			io.ReadFull(conn, make([]byte, 18)) //nolint:errcheck
 		}
+		if !stop() {
+			conn.Close()
+			return nil, ctx.Err()
+		}
+		ok = true
+		conn.SetDeadline(time.Time{}) //nolint:errcheck
 		return conn, nil
 	}
 }

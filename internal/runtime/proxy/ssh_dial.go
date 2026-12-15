@@ -248,6 +248,12 @@ func DialGoSSH(sshDest string) (DialFunc, func(), <-chan struct{}, error) {
 		case r := <-ch:
 			return r.conn, r.err
 		case <-ctx.Done():
+			// The channel open cannot be cancelled, so a connection that arrives late is closed.
+			go func() {
+				if r := <-ch; r.conn != nil {
+					r.conn.Close() //nolint:errcheck
+				}
+			}()
 			return nil, ctx.Err()
 		}
 	}

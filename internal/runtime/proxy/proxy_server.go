@@ -8,6 +8,9 @@ import (
 	"net"
 	"net/http"
 	"sync"
+	"time"
+
+	"github.com/condatainer/condatainer/internal/utils"
 )
 
 var brPool = sync.Pool{
@@ -15,6 +18,29 @@ var brPool = sync.Pool{
 }
 
 type closeWriter interface{ CloseWrite() error }
+
+// dialLimit is how long the proxy waits for its onward connection, a variable so a test can shorten it.
+var dialLimit = utils.DefaultConnectTimeout
+
+// dialFor opens the onward connection to target for the client on conn.
+//   - It gives up after dialLimit, and when the client closes first.
+//   - The client sends nothing until it is answered, so a read that ends means it left.
+func dialFor(ctx context.Context, conn net.Conn, br *bufio.Reader, dial DialFunc, target string) (net.Conn, error) {
+	ctx, cancel := context.WithTimeout(ctx, dialLimit)
+	defer cancel()
+	watched := make(chan struct{})
+	go func() {
+		defer close(watched)
+		if _, err := br.Peek(1); err != nil {
+			cancel()
+		}
+	}()
+	upstream, err := dial(ctx, "tcp", target)
+	conn.SetReadDeadline(time.Now()) //nolint:errcheck — ends the watcher's read
+	<-watched
+	conn.SetReadDeadline(time.Time{}) //nolint:errcheck
+	return upstream, err
+}
 
 // DialFunc dials a network connection to addr. Compatible with
 // net.Dialer.DialContext and http.Transport.DialContext.
@@ -117,7 +143,7 @@ func handleSOCKS5(ctx context.Context, br *bufio.Reader, conn net.Conn, dial Dia
 	}
 	target := fmt.Sprintf("%s:%d", host, int(portB[0])<<8|int(portB[1]))
 
-	upstream, err := dial(ctx, "tcp", target)
+	upstream, err := dialFor(ctx, conn, br, dial, target)
 	if err != nil {
 		conn.Write([]byte{0x05, 0x04, 0x00, 0x01, 0, 0, 0, 0, 0, 0}) //nolint:errcheck
 		return
@@ -139,7 +165,7 @@ func handleHTTPConnect(ctx context.Context, br *bufio.Reader, conn net.Conn, dia
 		return
 	}
 
-	upstream, err := dial(ctx, "tcp", req.Host)
+	upstream, err := dialFor(ctx, conn, br, dial, req.Host)
 	if err != nil {
 		fmt.Fprintf(conn, "HTTP/1.1 502 Bad Gateway\r\n\r\n") //nolint:errcheck
 		return

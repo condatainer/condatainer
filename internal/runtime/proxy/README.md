@@ -18,6 +18,14 @@ SSH tunnel and proxy for HPC compute nodes, and the transports the dashboard use
 - The Go client sends a keepalive every 60 s. A keepalive that fails or gets no reply within 30 s closes the client, so the dashboard reopens the tunnel.
   - A silent drop would otherwise wait for TCP to give up, which takes many minutes.
 
+## Dial limit
+
+- The proxy waits 10 s for its onward connection, the same limit as a client's connect timer.
+  - A client with no timer of its own, such as `curl` or a Conda solver, gets a 502 or the SOCKS5 failure code instead of waiting.
+- A dial whose client closed first is cancelled.
+  - The client sends nothing until it is answered, so a read that ends means it left.
+- The Go SSH client cannot cancel a channel open. A connection that arrives after its dial was cancelled is closed.
+
 ## Job environment
 
 - Inside a scheduler job, the command puts the job's proxy into its own environment before any client is made.

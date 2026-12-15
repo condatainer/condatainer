@@ -427,3 +427,17 @@ func TestJobScriptRunsNothingFromItsPaths(t *testing.T) {
 		})
 	}
 }
+
+func TestWriteJobHeaderProxyStartShowsItsError(t *testing.T) {
+	var out strings.Builder
+	writeJobHeader(&out, "$ID", &ScriptSpecs{ProxyVia: "login1"}, nil, nil, nil)
+	var line string
+	for l := range strings.SplitSeq(out.String(), "\n") {
+		if strings.Contains(l, "proxy start") {
+			line = l
+		}
+	}
+	if !strings.HasSuffix(line, " proxy start --via login1 || true") {
+		t.Errorf("proxy line = %q, want a start that keeps its stderr and never fails the job", line)
+	}
+}

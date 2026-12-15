@@ -372,7 +372,8 @@ func TestShellCommandsKeepEachValueOneWord(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		args := run(cmd)
+		// The command names micromamba where a build container sees it. The stub stands in for it.
+		args := run(strings.Replace(cmd, MicromambaBin, mm, 1))
 		if got := args[slices.Index(args, "-p")+1:]; !slices.Equal(got, tc.want) {
 			t.Errorf("arguments after -p = %q, want %q", got, tc.want)
 		}

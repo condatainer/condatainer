@@ -24,6 +24,10 @@ Ephemeral container execution: the container setup pipeline plus Apptainer.
   - That stops a concurrent `remove` or `build --update` from deleting a file in use.
 - `.img` overlays are skipped. Apptainer locks them itself, and ours would conflict.
 
+## Logs
+
+- The debug line of a launch lists variable names, never values. A value can be a credential.
+
 ## Proxy and activation
 
 - A job's proxy reaches the container through the host environment, which apptainer passes on. `proxy.ApplyJobEnv` sets it in the process.

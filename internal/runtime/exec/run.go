@@ -64,6 +64,8 @@ func Prepare(ctx context.Context, options Options) (*Plan, error) {
 		Fakeroot:       options.Fakeroot,
 		ApptainerFlags: options.ApptainerFlags,
 		GpuRequested:   options.GpuRequested,
+		Isolated:       options.Isolated,
+		Workdir:        options.Workdir,
 	})
 	if err != nil {
 		return nil, err
@@ -101,9 +103,9 @@ func Prepare(ctx context.Context, options Options) (*Plan, error) {
 		"overlays", setupResult.Overlays,
 		"bind_paths", setupResult.BindPaths,
 		"overlay_mounts", setupResult.OverlayArgs,
-		"env", setupResult.EnvList,
+		"env", envNames(setupResult.EnvList),
 		"command", strings.Join(options.Command, " "),
-		"env_overrides", options.EnvSettings,
+		"env_overrides", envNames(options.EnvSettings),
 	)
 
 	diagnostics := make([]Diagnostic, 0, len(setupResult.Diagnostics)+len(fakerootDiagnostics))
@@ -241,4 +243,13 @@ func RunWithBin(ctx context.Context, options Options, ioStreams IO) (apptainer.B
 		return apptainer.Bin{}, err
 	}
 	return plan.Bin, RunPrepared(ctx, plan, ioStreams)
+}
+
+// envNames returns the variable names of KEY=VALUE entries, so a log line never holds a value.
+func envNames(entries []string) []string {
+	names := make([]string, len(entries))
+	for i, entry := range entries {
+		names[i], _, _ = strings.Cut(entry, "=")
+	}
+	return names
 }

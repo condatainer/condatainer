@@ -75,6 +75,23 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
 - A lock records the full hostname, so two hosts sharing a short name are not one node.
 - Planning only reads the lock, so a dry run changes nothing. Starting a build, or submitting its job, clears a stale one.
 
+## Isolation
+
+- A script build, a Conda build and its solve run with `--contain`. They see no host home, current directory or temp directory.
+- Bound: the recipe at `/cnt_recipe` read-only, the payload, the scratch, the inputs and micromamba. Dependency overlays are mounted with `--overlay`, so no data directory is bound.
+- Micromamba is bound alone, read-only, at `/.condatainer/bin/micromamba`, and that directory goes on `PATH`. The rest of the toolchain runs on the host, so a build cannot call it and the install path stays out.
+- A Conda spec file is bound alone, read-only, never its directory.
+- `--contain` alone gives `/tmp` a 64 MiB memory filesystem. A work directory in the build workspace backs `/var/tmp` and the home instead, so a build is limited by disk and the workspace removes it.
+- A script recipe starts in the scratch, `/cnt_tmp`. The wrapper never changes directory.
+- `/tmp` is the build's scratch, the same directory as `$TMPDIR`, so a tool that hardcodes `/tmp` and a recipe that uses `$TMPDIR` share files.
+- The environment is not cleaned. Host install paths and credential variables are removed, and proxy variables pass unchanged.
+- A script or a Conda build gets no credential. A private source comes in as an `#INPUT:`, which the host fetches.
+- A definition build keeps Apptainer's own isolation, which hides the home, the current directory and the host environment from `%post`.
+  - `apptainer build` has no `--no-mount`, so a bind of an empty directory replaces the host's `/tmp`.
+  - The directory is sticky and world-writable, as `/tmp` is, since a package manager drops to another user.
+  - `%setup` and `%files` run on the host as the user.
+- The network stays open. A script downloads, and micromamba reaches its channels.
+
 ## Sources
 
 - The tool fetches an `#INPUT:` file, not the recipe, because it can only hash what it downloaded. The digests enter the identity.

@@ -13,8 +13,10 @@ import (
 	"log/slog"
 
 	"github.com/condatainer/condatainer/internal/artifact/compare"
+	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/image/producer"
+	"github.com/condatainer/condatainer/internal/libexec"
 	"github.com/condatainer/condatainer/internal/logging"
 	"github.com/condatainer/condatainer/internal/runtime/container"
 	"github.com/condatainer/condatainer/internal/scheduler"
@@ -303,4 +305,46 @@ func readBuildLockFile(path string) (BuildLockInfo, error) {
 // when definitely alive, or (false, Unknown, err) when the state cannot be verified.
 func isBuildLockStale(path string, info BuildLockInfo) (stale bool, status scheduler.JobStatus, err error) {
 	return producer.IsStale(path, info)
+}
+
+// containDir returns the host directory that backs an isolated build's /tmp and home, created if missing.
+//   - It sits in the producer's workspace, so cleaning the workspace removes it.
+func (b *BuildObject) containDir() (string, error) {
+	dir := filepath.Join(b.ws.Root, "contain")
+	if err := utils.MkdirAllShared(dir); err != nil {
+		return "", fmt.Errorf("failed to create %s: %w", dir, err)
+	}
+	return dir, nil
+}
+
+// readOnlyBind binds a host path at the same path inside the container, read-only.
+func readOnlyBind(path string) string { return path + ":" + path + ":ro" }
+
+// emptyTmpDir returns an empty host directory, writable by everyone with the sticky bit, to stand in for /tmp in a definition build.
+func (b *BuildObject) emptyTmpDir() (string, error) {
+	dir := filepath.Join(b.ws.Root, "tmp")
+	if err := os.MkdirAll(dir, 0o777); err != nil {
+		return "", fmt.Errorf("failed to create %s: %w", dir, err)
+	}
+	if err := os.Chmod(dir, os.ModeSticky|0o777); err != nil {
+		return "", fmt.Errorf("failed to prepare %s: %w", dir, err)
+	}
+	return dir, nil
+}
+
+// MicromambaDir and MicromambaBin are where a build container sees micromamba.
+// Only the binary is bound, read-only. The rest of the toolchain runs on the host.
+const (
+	MicromambaDir = config.ContainerRoot + "/bin"
+	MicromambaBin = MicromambaDir + "/micromamba"
+)
+
+// micromambaBind binds the self-provisioned micromamba at MicromambaBin, read-only.
+// ok is false when none is provisioned.
+func micromambaBind() (bind string, ok bool) {
+	host, ok := libexec.MicromambaPath()
+	if !ok {
+		return "", false
+	}
+	return host + ":" + MicromambaBin + ":ro", true
 }

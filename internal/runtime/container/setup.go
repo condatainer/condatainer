@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -37,7 +38,16 @@ type SetupConfig struct {
 	Fakeroot       bool     // Whether to use fakeroot
 	ApptainerFlags []string // Additional apptainer flags to pass through
 	GpuRequested   bool     // A script explicitly requires a GPU; forces detection past autoload_gpu:false
+
+	// Isolated launches with --contain, so the host's home, current directory and temp directories are not shared.
+	//   - Only BindPaths are bound, and the host's credential variables are removed.
+	//   - Workdir is a host directory that backs the container's /tmp, /var/tmp and home.
+	Isolated bool
+	Workdir  string
 }
+
+// ErrNoWorkdir reports an isolated launch with no directory to back its /tmp and home.
+var ErrNoWorkdir = errors.New("an isolated launch needs a work directory")
 
 // SetupResult contains all the processed configuration ready for container execution
 type SetupResult struct {
@@ -63,6 +73,9 @@ type Diagnostic struct {
 
 // Setup processes all container configuration and returns a ready-to-use result
 func Setup(cfg SetupConfig) (*SetupResult, error) {
+	if cfg.Isolated && cfg.Workdir == "" {
+		return nil, ErrNoWorkdir
+	}
 	// Resolve overlay paths
 	overlays, err := ResolveOverlayPaths(cfg.Overlays)
 	if err != nil {
@@ -139,20 +152,27 @@ func Setup(cfg SetupConfig) (*SetupResult, error) {
 	diagnostics = append(append(snapshotDiagnostics, imageDiagnostics...), diagnostics...)
 
 	// Build bind paths
-	bindPaths := BindPaths()
-	if len(cfg.BindPaths) > 0 {
-		bindPaths = append(bindPaths, cfg.BindPaths...)
+	var bindPaths []string
+	if !cfg.Isolated {
+		bindPaths = BindPaths()
 	}
+	bindPaths = append(bindPaths, cfg.BindPaths...)
 	// The toolchain is bound whole at BoundLibexecDir, so a program inside the
 	// container reaches the micromamba and the apptainer installed there.
-	if dir, ok := libexec.Dir(); ok {
+	if dir, ok := libexec.Dir(); ok && !cfg.Isolated {
 		bindPaths = append(bindPaths, dir+":"+BoundLibexecDir)
 	}
 	bindPaths = DeduplicateBindPaths(bindPaths)
 
 	// Detect GPU flags
 	apptainerFlags := append([]string{}, DetectGPUFlags(cfg.GpuRequested)...)
-	apptainerFlags = append(apptainerFlags, replacedHomeFlags(cfg.ApptainerFlags)...)
+	unsetEnv := hostEnvUnset
+	if cfg.Isolated {
+		apptainerFlags = append(apptainerFlags, "--contain", "--workdir", cfg.Workdir)
+		unsetEnv = slices.Concat(hostEnvUnset, CredentialEnv(os.Environ()))
+	} else {
+		apptainerFlags = append(apptainerFlags, replacedHomeFlags(cfg.ApptainerFlags)...)
+	}
 	apptainerFlags = append(apptainerFlags, cfg.ApptainerFlags...)
 
 	return &SetupResult{
@@ -161,7 +181,7 @@ func Setup(cfg SetupConfig) (*SetupResult, error) {
 		OverlayArgs:    overlayArgs,
 		EnvList:        envList,
 		EnvNotes:       envNotes,
-		UnsetEnv:       hostEnvUnset,
+		UnsetEnv:       unsetEnv,
 		Diagnostics:    diagnostics,
 		BindPaths:      bindPaths,
 		Fakeroot:       cfg.Fakeroot,

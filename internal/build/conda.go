@@ -134,12 +134,11 @@ func micromambaEnv() []string {
 	}
 }
 
-// micromambaCmd names the micromamba binary a generated build script should
-// invoke: the self-provisioned one's absolute path, so this never depends on
-// PATH order or a same-named tool elsewhere on PATH silently shadowing it.
+// micromambaCmd names the micromamba binary the host runs: the self-provisioned
+// one's absolute path, so this never depends on PATH order or a same-named tool
+// elsewhere on PATH silently shadowing it. A build container calls it at MicromambaBin.
 // Errors when libexec has not been provisioned, rather than falling back to a
-// bare "micromamba" that would only fail later as an unattributed in-container
-// shell error.
+// bare "micromamba" that would only fail later as an unattributed shell error.
 func micromambaCmd() (string, error) {
 	path, ok := libexec.MicromambaPath()
 	if !ok {
@@ -153,15 +152,14 @@ func micromambaCmd() (string, error) {
 //
 //   - The prefix is a parameter so a dry-run solve can name a throwaway one. It only
 //     changes what must be mounted.
-//   - --no-rc keeps the solve reproducible: Apptainer binds $HOME, so a user's own
-//     ~/.condarc would otherwise change the build.
+//   - --no-rc keeps the solve reproducible: no rc file changes the build.
+//   - A spec file is bound alone, read-only.
 //   - The command runs under a shell, so each value is one word of it.
 func (b *BuildObject) buildCreateCmd(prefix string) (cmd string, extraBindPaths []string, err error) {
-	mmCmd, err := micromambaCmd()
-	if err != nil {
+	if _, err := micromambaCmd(); err != nil {
 		return "", nil, err
 	}
-	args := []string{mmCmd, "create", "-r", ScratchPath, "--no-rc"}
+	args := []string{MicromambaBin, "create", "-r", ScratchPath, "--no-rc"}
 	for _, channel := range conda.Channels() {
 		args = append(args, "-c", channel)
 	}
@@ -181,7 +179,7 @@ func (b *BuildObject) buildCreateCmd(prefix string) (cmd string, extraBindPaths 
 		if err != nil {
 			return "", nil, fmt.Errorf("failed to get absolute path for %s: %w", b.buildSource, err)
 		}
-		extraBindPaths = []string{filepath.Dir(absFilePath)}
+		extraBindPaths = []string{readOnlyBind(absFilePath)}
 		args = append(args, "-f", absFilePath)
 	default:
 		args = append(args, b.packageName+"="+b.packageVersion)
@@ -275,21 +273,26 @@ fi
 }
 
 // condaExecOpts sites a micromamba run against this build's payload, bound from host directories. installConda is its only caller; solveConda builds its own Options, since a dry-run solve mounts no payload.
-//   - It binds the toolchain's tier explicitly, unlike script.go and squashfs.go.
-//   - It checks libexec.Dir(), never Ensure, so a build cannot trigger a first-time download, and it errors when nothing is provisioned: micromambaCmd's path would not resolve in-container.
+//   - It binds micromamba read-only, as script.go does.
+//   - It checks libexec.Dir(), never Ensure, so a build cannot trigger a first-time download, and it errors when nothing is provisioned: the bound micromamba would not exist.
 func (b *BuildObject) condaExecOpts(bashScript string, extraBindPaths []string) (exec.Options, error) {
 	bindPaths := extraBindPaths
 
-	dir, ok := libexec.Dir()
+	mmBind, ok := micromambaBind()
 	if !ok {
 		return exec.Options{}, libexec.ErrNotProvisioned
 	}
-	bindPaths = append(bindPaths, dir)
+	bindPaths = append(bindPaths, mmBind)
 
 	bindPaths = append(bindPaths,
 		b.ws.TmpDir+":"+ScratchPath,
+		b.ws.TmpDir+":/tmp",
 		b.ws.CntDir+":/cnt",
 	)
+	workdir, err := b.containDir()
+	if err != nil {
+		return exec.Options{}, err
+	}
 	return exec.Options{
 		BaseImage:      b.spec.Base,
 		Overlays:       []string{},
@@ -298,6 +301,8 @@ func (b *BuildObject) condaExecOpts(bashScript string, extraBindPaths []string) 
 		Command:        []string{"/bin/bash", "-c", bashScript},
 		HidePrompt:     true,
 		WritableImg:    false,
+		Isolated:       true,
+		Workdir:        workdir,
 		ApptainerFlags: []string{"--writable-tmpfs"},
 		PassThruStdin:  true,
 	}, nil
@@ -382,14 +387,24 @@ func (b *BuildObject) solveConda(ctx context.Context) ([]conda.Package, error) {
 		return nil, err
 	}
 
+	mmBind, ok := micromambaBind()
+	if !ok {
+		return nil, libexec.ErrNotProvisioned
+	}
+	workdir, err := b.containDir()
+	if err != nil {
+		return nil, err
+	}
 	opts := exec.Options{
 		BaseImage:      b.spec.Base,
 		Overlays:       []string{},
-		BindPaths:      append(extraBindPaths, b.ws.Root+":"+ScratchPath),
+		BindPaths:      append(extraBindPaths, mmBind, b.ws.Root+":"+ScratchPath),
 		EnvSettings:    micromambaEnv(),
 		Command:        []string{"/bin/bash", "-c", cmd + " --dry-run --json"},
 		HidePrompt:     true,
 		WritableImg:    false,
+		Isolated:       true,
+		Workdir:        workdir,
 		ApptainerFlags: []string{"--writable-tmpfs"},
 		PassThruStdin:  false,
 	}

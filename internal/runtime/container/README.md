@@ -91,6 +91,12 @@ Root selection has already run, so ordering never decides which overlay becomes 
 - Order: automatic binds, then configured `bind`, then `CNT_BIND`, then `#BIND:`, then `--bind`. The script's directory and the project root of a run are automatic.
 - `CNT_BIND` adds to the configured list, where `CNT_CONFIG_BIND` replaces it. Entries are `|`-separated, since a bind holds `:`.
 - Configured binds apply to runs, never to builds, so a build does not depend on the host's binds.
+- An isolated launch is a build's. It binds only what the caller lists, and not the current directory, `$SCRATCH`, temp directories, data directories or the executable.
+  - It adds `--contain` and `--workdir`. `--contain` alone gives `/tmp` a small memory filesystem, and a work directory puts `/tmp`, `/var/tmp` and the home on disk, empty. A caller's bind on `/tmp` replaces the work directory's.
+  - It removes the host's credential variables by name: `*_TOKEN`, `*_SECRET`, `*_PASSWORD`, `*_API_KEY`, `AWS_*` and `SSH_AUTH_SOCK`. The list is best effort.
+  - It does not clean the environment. A tool relies on `LANG`, certificate paths and the proxy variables.
+  - A replaced `HOME` is not carried in, since the real home stays out.
+  - The toolchain is not bound at `/.condatainer/libexec`. A build binds the one tool it calls.
 - A `--bind` to the container path of a `#BIND:` line replaces it, and the rest of that line's variables are not checked. So a flag can stand in for a line whose host variable is not set.
 - A `#BIND:` is filled in where the container starts. A submission checks no variable, since one may exist only on the node.
 - A `--bind` is never filled in. The user's own shell has read it.

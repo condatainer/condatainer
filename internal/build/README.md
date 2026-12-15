@@ -101,7 +101,8 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
 - A transfer continues from the bytes held only within one run. A `.part` file of an earlier run is removed, since nothing proves it is a prefix of the same file.
 - A continued request names a strong `ETag`, else `Last-Modified`, in `If-Range`. A file that changed is sent whole, and two versions are never joined.
 - A server with no such validator, or that does not answer with the rest, gets the file again from byte 0. That counts as a try unless it gets past what an earlier attempt held.
-- A transfer that receives nothing for five minutes fails.
+- A connection not made in 10 s, and a body that sends no byte for a minute, fail the attempt. Both are retried. Neither limits a transfer that keeps arriving.
+- The wait for a server's first byte is two minutes, since a server may build a file on request.
 - Sources are transient and go with the workspace.
 
 ## Input overrides

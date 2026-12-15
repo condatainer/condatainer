@@ -56,3 +56,11 @@
 - A found `no`, or linger already on, ends the check with no output.
 - An unreadable setting still tries `enable-linger`, which does no harm, and a failure says what to ask the site for.
 - A site without `loginctl` gets no output.
+
+## Download timers
+
+- `Guard` is the one timer pair for an HTTP request: the input fetch, `DownloadFile` and the catalog index use it.
+- The connect timer covers the CONNECT exchange with a proxy and the TLS handshake, which a transport's own timeouts do not.
+- The idle timer is for the body. A body that keeps arriving is never cut, so no download has a limit on its total time.
+- The wait for the first byte is the transport's `ResponseHeaderTimeout`, set by each caller. A server that builds a file on request is bounded there.
+- A timeout error drops the request's own error, since that carries the URL, and a URL can carry a token.

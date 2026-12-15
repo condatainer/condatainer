@@ -42,13 +42,12 @@ const inputEnvPrefix = "CNT_BUILD_INPUT_"
 // two minutes is not going to.
 const inputHeaderTimeout = 2 * time.Minute
 
-// inputIdleTimeout is how long a transfer may go without a byte before it
-// fails, so a connection that died silently does not hang the build. Not a
-// bound on the transfer: a slow, steady download never trips it. A variable so
-// a test can shorten it.
-var inputIdleTimeout = 5 * time.Minute
-
-var errInputStalled = errors.New("no data received")
+// The limits of a transfer, variables so a test can shorten them. Neither bounds the transfer: a slow, steady download never trips them.
+//   - A connection that is not made in inputConnectTimeout, or a body that sends no byte for inputIdleTimeout, fails the attempt, so a connection that died silently does not hang the build.
+var (
+	inputConnectTimeout = utils.DefaultConnectTimeout
+	inputIdleTimeout    = utils.DefaultIdleTimeout
+)
 
 // declaredInputs reads the #INPUT: lines this build will fetch, with template placeholders already substituted.
 //   - Parsed from the embedded recipe rather than carried from resolution, for the reason recipeKeyArtifact exists: one spelling of the build's inputs.
@@ -386,10 +385,8 @@ func (d *download) finish(destPath string) error {
 // attempt is one try of the transfer, and reports whether it got a body byte.
 //   - It asks for the rest of the file when it holds a prefix and has a validator for it. Any other answer than the rest starts from byte 0.
 func (d *download) attempt(ctx context.Context) (progressed bool, err error) {
-	ctx, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
-	idle := time.AfterFunc(inputIdleTimeout, func() { cancel(errInputStalled) })
-	defer idle.Stop()
+	ctx, g := utils.NewGuard(ctx, inputConnectTimeout, inputIdleTimeout)
+	defer g.Stop()
 
 	transport := newInputTransport()
 	defer transport.CloseIdleConnections()
@@ -405,14 +402,14 @@ func (d *download) attempt(ctx context.Context) (progressed bool, err error) {
 	}
 	resp, err := d.request(ctx, client, resume)
 	if err != nil {
-		return false, stalledOr(ctx, withoutURL(err))
+		return false, g.Err(withoutURL(err))
 	}
 	if resume && !d.continues(resp) {
 		// A 200 is the whole file, which the body below replaces the prefix with. Any other answer is asked again without a range.
 		if resp.StatusCode != http.StatusOK {
 			resp.Body.Close()
 			if resp, err = d.request(ctx, client, false); err != nil {
-				return false, stalledOr(ctx, withoutURL(err))
+				return false, g.Err(withoutURL(err))
 			}
 		}
 		if err := d.reset(); err != nil {
@@ -430,10 +427,9 @@ func (d *download) attempt(ctx context.Context) (progressed bool, err error) {
 	}
 
 	from := d.size
-	body := &idleReader{r: resp.Body, timer: idle}
-	_, err = io.Copy(d, newInputProgress(ctx, "Downloading", d.label, d.total, from, body))
+	_, err = io.Copy(d, newInputProgress(ctx, "Downloading", d.label, d.total, from, g.Body(resp.Body)))
 	progressed = d.size > held
-	if err = stalledOr(ctx, err); err == nil && d.total >= 0 && d.size != d.total {
+	if err = g.Err(err); err == nil && d.total >= 0 && d.size != d.total {
 		err = fmt.Errorf("%w: received %d bytes, expected %d", errShortBody, d.size, d.total)
 	}
 	return progressed, err
@@ -520,28 +516,6 @@ func writeHashed(r io.Reader, total int64, destPath string) (string, error) {
 	}
 	utils.ShareWithParentGroup(destPath)
 	return hex.EncodeToString(digest.Sum(nil)), nil
-}
-
-// idleReader restarts the idle timer whenever bytes arrive.
-type idleReader struct {
-	r     io.Reader
-	timer *time.Timer
-}
-
-func (i *idleReader) Read(b []byte) (int, error) {
-	n, err := i.r.Read(b)
-	if n > 0 {
-		i.timer.Reset(inputIdleTimeout)
-	}
-	return n, err
-}
-
-// stalledOr names an idle timeout as such, and otherwise returns err.
-func stalledOr(ctx context.Context, err error) error {
-	if err != nil && errors.Is(context.Cause(ctx), errInputStalled) {
-		return fmt.Errorf("%w for %s", errInputStalled, inputIdleTimeout)
-	}
-	return err
 }
 
 // Report every inputProgressStep bytes or inputProgressInterval, whichever

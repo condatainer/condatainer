@@ -3,6 +3,7 @@ package build
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/condatainer/condatainer/internal/build/recipe"
 	"github.com/condatainer/condatainer/internal/logging"
+	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // fastRetries gives a fetch n retries with no wait.
@@ -459,5 +461,43 @@ func TestFetchRetriesAProxyThatIsNotRunning(t *testing.T) {
 	_, _, err = fetchInputs(ctx, []recipe.Input{{Name: "genome", URL: "https://example.invalid/genome.fa"}}, t.TempDir())
 	if err == nil || !strings.HasSuffix(err.Error(), "(after 6 attempts)") {
 		t.Errorf("error = %v, want it to end with the attempts", err)
+	}
+}
+
+// A connection that is never made fails each attempt at the connect time, and the fetch tries again.
+func TestInputFetchRetriesAConnectThatGetsNoAnswer(t *testing.T) {
+	fastRetries(t, 2)
+	oldConnect := inputConnectTimeout
+	inputConnectTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { inputConnectTimeout = oldConnect })
+
+	var mu sync.Mutex
+	asked := 0
+	release := make(chan struct{})
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		asked++
+		mu.Unlock()
+		<-release
+	}))
+	t.Cleanup(proxy.Close)
+	t.Cleanup(func() { close(release) })
+	proxyURL, _ := url.Parse(proxy.URL)
+	oldProxy := inputProxy
+	inputProxy = http.ProxyURL(proxyURL)
+	t.Cleanup(func() { inputProxy = oldProxy })
+
+	start := time.Now()
+	_, _, err := fetchInputs(context.Background(), []recipe.Input{{Name: "ref", URL: "https://example.invalid/ref.fa"}}, t.TempDir())
+	if !errors.Is(err, utils.ErrConnectTimeout) {
+		t.Fatalf("error = %v, want %v", err, utils.ErrConnectTimeout)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if asked != 3 {
+		t.Errorf("the proxy was asked %d times, want 3 (the first try and 2 retries)", asked)
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Errorf("took %s, want about 3 connect times", elapsed)
 	}
 }

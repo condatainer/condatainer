@@ -2,8 +2,10 @@ package utils
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -65,5 +67,26 @@ func TestDownloadFileReportsCancellation(t *testing.T) {
 	err := DownloadFile(ctx, srv.URL, filepath.Join(t.TempDir(), "out"))
 	if err == nil || strings.Contains(err.Error(), "no data received") {
 		t.Errorf("DownloadFile = %v, want a plain cancellation", err)
+	}
+}
+
+// A connection that gets no answer fails at the connect time and names it.
+func TestDownloadFileFailsWhenTheProxyNeverAnswers(t *testing.T) {
+	old := downloadConnect
+	downloadConnect = 100 * time.Millisecond
+	t.Cleanup(func() { downloadConnect = old })
+	release := make(chan struct{})
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-release }))
+	t.Cleanup(proxy.Close)
+	t.Cleanup(func() { close(release) })
+	proxyURL, _ := url.Parse(proxy.URL)
+	oldProxy := downloadProxy
+	downloadProxy = http.ProxyURL(proxyURL)
+	t.Cleanup(func() { downloadProxy = oldProxy })
+
+	dest := filepath.Join(t.TempDir(), "out")
+	err := DownloadFile(context.Background(), "https://example.invalid/file", dest)
+	if !errors.Is(err, ErrConnectTimeout) {
+		t.Fatalf("DownloadFile = %v, want %v", err, ErrConnectTimeout)
 	}
 }

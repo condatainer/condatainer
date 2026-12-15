@@ -18,6 +18,13 @@ SSH tunnel and proxy for HPC compute nodes, and the transports the dashboard use
 - The Go client sends a keepalive every 60 s. A keepalive that fails or gets no reply within 30 s closes the client, so the dashboard reopens the tunnel.
   - A silent drop would otherwise wait for TCP to give up, which takes many minutes.
 
+## Plain HTTP
+
+- The HTTP side serves CONNECT tunnels and plain requests with an absolute `http://` address.
+  - A client sends an `http://` URL to its proxy as a plain request, and only `https://` as a tunnel. Go's `net/http` reads `http_proxy` and `https_proxy` and not `all_proxy`, so it needs this for `http://`.
+- A plain request is sent on with `Connection: close`, and the answer is copied unread. A body of any kind passes, and nothing is parsed.
+- One request is served per connection. A client that keeps the connection open for more asks again.
+
 ## Stop log
 
 - A shared proxy appends its start and its end to `proxy.log` in the state directory, and keeps the last 50 lines.

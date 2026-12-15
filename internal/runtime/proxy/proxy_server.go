@@ -71,7 +71,7 @@ func RunProxy(ctx context.Context, listenAddr string, dial DialFunc) error {
 	}
 }
 
-// serveConn peeks the first byte to distinguish SOCKS5 (0x05) from HTTP CONNECT.
+// serveConn peeks the first byte to distinguish SOCKS5 (0x05) from HTTP.
 func serveConn(ctx context.Context, conn net.Conn, dial DialFunc) {
 	defer conn.Close()
 	br := brPool.Get().(*bufio.Reader)
@@ -84,7 +84,7 @@ func serveConn(ctx context.Context, conn net.Conn, dial DialFunc) {
 	if b[0] == 0x05 {
 		handleSOCKS5(ctx, br, conn, dial)
 	} else {
-		handleHTTPConnect(ctx, br, conn, dial)
+		handleHTTP(ctx, br, conn, dial)
 	}
 }
 
@@ -154,14 +154,14 @@ func handleSOCKS5(ctx context.Context, br *bufio.Reader, conn net.Conn, dial Dia
 	relay(conn, upstream)
 }
 
-// handleHTTPConnect parses an HTTP CONNECT request and tunnels through dial.
-func handleHTTPConnect(ctx context.Context, br *bufio.Reader, conn net.Conn, dial DialFunc) {
+// handleHTTP serves one HTTP proxy request: a CONNECT tunnel, or a plain request with an absolute address.
+func handleHTTP(ctx context.Context, br *bufio.Reader, conn net.Conn, dial DialFunc) {
 	req, err := http.ReadRequest(br)
 	if err != nil {
 		return
 	}
 	if req.Method != http.MethodConnect {
-		fmt.Fprintf(conn, "HTTP/1.1 405 Method Not Allowed\r\n\r\n") //nolint:errcheck
+		forwardHTTP(ctx, req, br, conn, dial)
 		return
 	}
 
@@ -174,6 +174,40 @@ func handleHTTPConnect(ctx context.Context, br *bufio.Reader, conn net.Conn, dia
 
 	fmt.Fprintf(conn, "HTTP/1.1 200 Connection Established\r\n\r\n") //nolint:errcheck
 	relay(conn, upstream)
+}
+
+// forwardHTTP sends a plain `http://` request to its host and copies the answer back.
+//   - The request goes on in its short form with Connection: close, so the answer ends when the host closes. The answer is copied unread, whatever its body.
+//   - Only http:// addresses are forwarded. Anything else is a bad request.
+//   - Expect and the proxy's own headers are dropped, since the proxy holds the body itself.
+func forwardHTTP(ctx context.Context, req *http.Request, br *bufio.Reader, conn net.Conn, dial DialFunc) {
+	if !req.URL.IsAbs() || req.URL.Scheme != "http" || req.URL.Host == "" {
+		fmt.Fprintf(conn, "HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n") //nolint:errcheck
+		return
+	}
+	target := req.URL.Host
+	if _, _, err := net.SplitHostPort(target); err != nil {
+		target = net.JoinHostPort(req.URL.Hostname(), "80")
+	}
+	upstream, err := dialFor(ctx, conn, br, dial, target)
+	if err != nil {
+		fmt.Fprintf(conn, "HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n") //nolint:errcheck
+		return
+	}
+	defer upstream.Close()
+
+	req.Close = true
+	if _, ok := req.Header["User-Agent"]; !ok {
+		req.Header.Set("User-Agent", "") // an empty one is left out, and Write adds its own only when none is set
+	}
+	for _, h := range []string{"Proxy-Connection", "Proxy-Authorization", "Expect"} {
+		req.Header.Del(h)
+	}
+	if err := req.Write(upstream); err != nil {
+		fmt.Fprintf(conn, "HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n") //nolint:errcheck
+		return
+	}
+	io.Copy(conn, upstream) //nolint:errcheck
 }
 
 func relay(a, b net.Conn) {

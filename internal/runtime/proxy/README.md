@@ -18,6 +18,20 @@ SSH tunnel and proxy for HPC compute nodes, and the transports the dashboard use
 - The Go client sends a keepalive every 60 s. A keepalive that fails or gets no reply within 30 s closes the client, so the dashboard reopens the tunnel.
   - A silent drop would otherwise wait for TCP to give up, which takes many minutes.
 
+## Stop log
+
+- A shared proxy appends its start and its end to `proxy.log` in the state directory, and keeps the last 50 lines.
+  - The end names its reason: a signal, or why the tunnel closed.
+  - `proxy status` prints the last line when the proxy is not running.
+  - A SIGKILL or a restart of the node writes nothing. A log that ends with a start says so.
+- `proxy status` removes the PID file only of a proxy that runs on its own node and does not answer.
+  - From another node, a port that does not answer may be blocked there, and the proxy may run.
+- The daemon writes the line, not the status command. Only the daemon knows whether a signal or the tunnel ended it.
+- The tunnel keeps the first reason set. The keepalive sets its own before it closes the client, so the connection error that follows does not replace it.
+- A per-job proxy has no log file. Its end is printed to stderr, which is the job log when `proxy start` ran with stderr on a file.
+  - A pipe or a terminal is never handed to the daemon, since a daemon holding it could keep the session from closing.
+  - A proxy that the job's end kills writes nothing.
+
 ## Dial limit
 
 - The proxy waits 10 s for its onward connection, the same limit as a client's connect timer.

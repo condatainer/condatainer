@@ -139,7 +139,8 @@ func startProxyDaemon(sshDest string, port int, localOnly bool) error {
 	daemonCmd := exec.Command(exe, args...)
 	daemonCmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	daemonCmd.ExtraFiles = []*os.File{pw} // ExtraFiles[0] → fd 3 in daemon
-	if utils.DebugMode {
+	// A per-job proxy reports its end on the job's log, which is a file. A pipe or a terminal is not held open.
+	if utils.DebugMode || (localOnly && stderrIsFile()) {
 		daemonCmd.Stderr = os.Stderr
 	}
 
@@ -160,14 +161,18 @@ func startProxyDaemon(sshDest string, port int, localOnly bool) error {
 
 	if localOnly {
 		utils.PrintSuccess("Per-job proxy started on 127.0.0.1:%d (via %s)", port, sshDest)
-		utils.PrintMessage("This job will use http://127.0.0.1:%d", port)
 		return nil
 	}
 
 	currentHost, _ := os.Hostname()
 	utils.PrintSuccess("Proxy started on %s:%d", currentHost, port)
-	utils.PrintMessage("Compute node jobs will use http://%s:%d", currentHost, port)
 
 	utils.KeepAfterLogout("proxy")
 	return nil
+}
+
+// stderrIsFile reports whether standard error is a regular file.
+func stderrIsFile() bool {
+	info, err := os.Stderr.Stat()
+	return err == nil && info.Mode().IsRegular()
 }

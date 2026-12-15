@@ -16,13 +16,19 @@ import (
 	"time"
 
 	"log/slog"
+
+	"github.com/condatainer/condatainer/internal/utils"
 )
+
+// establishTunnel is EstablishTunnel, a variable so a test can name a tunnel.
+var establishTunnel = EstablishTunnel
 
 // RunDaemon starts a dual-protocol (SOCKS5 + HTTP CONNECT) proxy on the visible port, in front of an SSH tunnel.
 //   - localOnly=false is shared mode: the proxy binds 0.0.0.0:port and writes an NFS PID file.
 //   - localOnly=true is per-job mode: it binds 127.0.0.1:port and writes a node-local PID file.
 //   - reportFd, if > 0, is a pipe back to the parent. The daemon closes it once the tunnel and PID file are ready, or writes an error first if startup fails. The parent blocks on it instead of polling.
-//   - It blocks until SIGTERM or SIGINT, then removes the PID file and socket.
+//   - It blocks until SIGTERM or SIGINT or the tunnel ends, then removes the PID file and socket.
+//   - A shared proxy appends its start and its end, with the reason, to its log. A per-job proxy prints its end to stderr, which is the job log when the parent handed it one.
 func RunDaemon(sshDest string, port int, localOnly bool, reportFd int) error {
 	var sockPath, pidPath, pidHost string
 	if localOnly {
@@ -33,6 +39,31 @@ func RunDaemon(sshDest string, port int, localOnly bool, reportFd int) error {
 		sockPath = SockPath()
 		pidPath = PidFilePath()
 		pidHost, _ = os.Hostname()
+	}
+
+	// record notes an event of a shared proxy in its log.
+	record := func(event string) {
+		if localOnly {
+			return
+		}
+		if err := appendLog(LogPath(), event); err != nil {
+			slog.Default().Debug("proxy log not written", "err", err)
+		}
+	}
+	// ended notes the end of the proxy once. A per-job proxy prints it, as a warning when the tunnel ended.
+	var endOnce sync.Once
+	ended := func(reason string, tunnelEnded bool) {
+		endOnce.Do(func() {
+			if !localOnly {
+				record("stopped: " + reason)
+				return
+			}
+			if tunnelEnded {
+				utils.PrintWarning("Proxy stopped at %s: %s", time.Now().Format("2006-01-02 15:04:05"), reason)
+			} else {
+				utils.PrintMessage("Proxy stopped at %s: %s", time.Now().Format("2006-01-02 15:04:05"), reason)
+			}
+		})
 	}
 
 	// report writes msg to the parent pipe and closes it. Empty msg = success (EOF).
@@ -51,13 +82,15 @@ func RunDaemon(sshDest string, port int, localOnly bool, reportFd int) error {
 		reportPipe = nil
 	}
 
-	dial, tunnelStop, tunnelDone, method, err := EstablishTunnel(sshDest, sockPath)
+	tunnel, err := establishTunnel(sshDest, sockPath)
 	if err != nil {
-		report(fmt.Sprintf("no working tunnel to %s: %v", sshDest, err))
+		msg := fmt.Sprintf("no working tunnel to %s: %v", sshDest, err)
+		record("start failed: " + msg)
+		report(msg)
 		return fmt.Errorf("no working tunnel to %s: %w", sshDest, err)
 	}
-	defer tunnelStop()
-	slog.Default().Debug("proxy tunnel established", "method", method)
+	defer tunnel.Stop()
+	slog.Default().Debug("proxy tunnel established", "method", tunnel.Method)
 
 	if err := WritePidFileAt(pidPath, ProxyState{
 		Host: pidHost,
@@ -65,11 +98,13 @@ func RunDaemon(sshDest string, port int, localOnly bool, reportFd int) error {
 		Port: port,
 		PID:  os.Getpid(),
 	}); err != nil {
+		record(fmt.Sprintf("start failed: failed to write PID file: %v", err))
 		report(fmt.Sprintf("failed to write PID file: %v", err))
 		return fmt.Errorf("failed to write PID file: %w", err)
 	}
 	defer os.Remove(pidPath)
 
+	record(fmt.Sprintf("started on port %d via %s", port, sshDest))
 	// Signal parent: tunnel up and PID file written.
 	report("")
 
@@ -78,19 +113,53 @@ func RunDaemon(sshDest string, port int, localOnly bool, reportFd int) error {
 	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT)
 	go func() {
 		select {
-		case <-sig:
-		case <-tunnelDone: // tunnel exited unexpectedly
+		case s := <-sig:
+			ended("signal "+s.String(), false)
+		case <-tunnel.Done: // tunnel exited unexpectedly
+			ended(fmt.Sprintf("tunnel closed: %v", tunnel.Why()), true)
 		}
 		cancel()
-		tunnelStop()
+		tunnel.Stop()
 	}()
 
 	bind := "0.0.0.0"
 	if localOnly {
 		bind = "127.0.0.1"
 	}
-	return RunProxy(ctx, fmt.Sprintf("%s:%d", bind, port), dial)
+	err = RunProxy(ctx, fmt.Sprintf("%s:%d", bind, port), tunnel.Dial)
+	if err != nil {
+		ended(err.Error(), true)
+	}
+	return err
 }
+
+// Tunnel is an open tunnel to a host.
+//   - Done is closed when the tunnel ends, whoever ended it. Why says why, once Done is closed.
+type Tunnel struct {
+	Dial   DialFunc
+	Stop   func()
+	Done   <-chan struct{}
+	Method string // go-ssh, ssh/unix-sock or ssh/tcp
+	why    *cause
+}
+
+// Why is the reason the tunnel ended on its own, and nil before Done is closed.
+func (t *Tunnel) Why() error {
+	select {
+	case <-t.Done:
+		return t.why.err
+	default:
+		return nil
+	}
+}
+
+// cause holds the first reason set. It is set before Done closes and read after, so no lock guards it.
+type cause struct {
+	once sync.Once
+	err  error
+}
+
+func (c *cause) set(err error) { c.once.Do(func() { c.err = err }) }
 
 // tunnelStartTimeout is how long a system ssh -D gets to open its listener.
 const tunnelStartTimeout = 10 * time.Second
@@ -98,7 +167,7 @@ const tunnelStartTimeout = 10 * time.Second
 // startSocksSSH runs `ssh -D listen <sshArgs>` and waits for the listener at
 // (network, addr). It gives up as soon as ssh exits, naming what ssh printed,
 // rather than waiting out the timeout. cleanup runs on stop and on failure.
-func startSocksSSH(listen, network, addr string, sshArgs []string, cleanup func()) (DialFunc, func(), <-chan struct{}, error) {
+func startSocksSSH(listen, network, addr string, sshArgs []string, cleanup func()) (*Tunnel, error) {
 	var stderr bytes.Buffer
 	cmd := exec.Command("ssh", append([]string{"-D", listen}, sshArgs...)...)
 	// Pdeathsig: if the daemon itself dies (crash, OOM-kill) before stop()
@@ -107,10 +176,19 @@ func startSocksSSH(listen, network, addr string, sshArgs []string, cleanup func(
 	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
 	cmd.Stderr = &stderr
 	if err := cmd.Start(); err != nil {
-		return nil, nil, nil, err
+		return nil, err
 	}
 	exited := make(chan struct{})
-	go func() { cmd.Wait(); close(exited) }() //nolint:errcheck
+	why := &cause{}
+	go func() {
+		err := cmd.Wait()
+		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+			why.set(fmt.Errorf("ssh exited: %s", msg))
+		} else {
+			why.set(fmt.Errorf("ssh exited: %v", err))
+		}
+		close(exited)
+	}()
 
 	var once sync.Once
 	stop := func() {
@@ -124,38 +202,39 @@ func startSocksSSH(listen, network, addr string, sshArgs []string, cleanup func(
 	for {
 		if c, err := net.DialTimeout(network, addr, 200*time.Millisecond); err == nil {
 			c.Close()
-			return dialViaSocks5(network, addr), stop, exited, nil
+			return &Tunnel{Dial: dialViaSocks5(network, addr), Stop: stop, Done: exited, why: why}, nil
 		}
 		if time.Now().After(deadline) {
 			stop()
-			return nil, nil, nil, fmt.Errorf("listener did not open within %s", tunnelStartTimeout)
+			return nil, fmt.Errorf("listener did not open within %s", tunnelStartTimeout)
 		}
 		select {
 		case <-exited:
 			stop()
-			return nil, nil, nil, fmt.Errorf("ssh exited: %s", strings.TrimSpace(stderr.String()))
+			return nil, fmt.Errorf("ssh exited: %s", strings.TrimSpace(stderr.String()))
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
 }
 
 // EstablishTunnel creates a tunnel through sshDest by trying three methods in order.
-//   - It returns a DialFunc, a stop() cleanup, a done channel closed if the tunnel exits unexpectedly, and a label for logging.
+//   - The tunnel's Method labels the one that worked, for logging.
 //   - sockPath is where the `ssh -D` Unix socket goes, so concurrent tunnels need distinct paths.
 //   - 1. The Go SSH library with non-interactive auth (hostbased or publickey).
 //   - 2. System `ssh -D` on a Unix socket.
 //   - 3. System `ssh -D` on 127.0.0.1, for older OpenSSH.
-func EstablishTunnel(sshDest, sockPath string) (DialFunc, func(), <-chan struct{}, string, error) {
+func EstablishTunnel(sshDest, sockPath string) (*Tunnel, error) {
 	var errs []string
 
 	// Option 1: Go SSH with non-interactive auth
 	slog.Default().Debug("proxy tunnel: trying go-ssh", "dest", sshDest)
-	if dial, stop, done, err := DialGoSSH(sshDest); err == nil {
-		return dial, stop, done, "go-ssh", nil
-	} else {
-		slog.Default().Debug("proxy tunnel: go-ssh failed", "err", err)
-		errs = append(errs, "go-ssh: "+err.Error())
+	t, err := DialGoSSH(sshDest)
+	if err == nil {
+		t.Method = "go-ssh"
+		return t, nil
 	}
+	slog.Default().Debug("proxy tunnel: go-ssh failed", "err", err)
+	errs = append(errs, "go-ssh: "+err.Error())
 
 	sshArgs := []string{
 		"-N",
@@ -168,10 +247,11 @@ func EstablishTunnel(sshDest, sockPath string) (DialFunc, func(), <-chan struct{
 
 	// Option 2: system ssh -D Unix socket
 	slog.Default().Debug("proxy tunnel: trying ssh/unix-sock", "dest", sshDest, "sock", sockPath)
-	os.Remove(sockPath)                                                                                         //nolint:errcheck
-	dial, stop, done, err := startSocksSSH(sockPath, "unix", sockPath, sshArgs, func() { os.Remove(sockPath) }) //nolint:errcheck
+	os.Remove(sockPath) //nolint:errcheck
+	t, err = startSocksSSH(sockPath, "unix", sockPath, sshArgs, func() { os.Remove(sockPath) })
 	if err == nil {
-		return dial, stop, done, "ssh/unix-sock", nil
+		t.Method = "ssh/unix-sock"
+		return t, nil
 	}
 	slog.Default().Debug("proxy tunnel: ssh/unix-sock failed", "err", err)
 	errs = append(errs, "ssh/unix-sock: "+err.Error())
@@ -181,16 +261,17 @@ func EstablishTunnel(sshDest, sockPath string) (DialFunc, func(), <-chan struct{
 	innerPort, err := FreePort()
 	if err != nil {
 		errs = append(errs, "ssh/tcp free port: "+err.Error())
-		return nil, nil, nil, "", fmt.Errorf("all tunnel methods failed: %s", strings.Join(errs, "; "))
+		return nil, fmt.Errorf("all tunnel methods failed: %s", strings.Join(errs, "; "))
 	}
 	innerAddr := fmt.Sprintf("127.0.0.1:%d", innerPort)
-	dial, stop, done, err = startSocksSSH(innerAddr, "tcp", innerAddr, sshArgs, func() {})
+	t, err = startSocksSSH(innerAddr, "tcp", innerAddr, sshArgs, func() {})
 	if err != nil {
 		slog.Default().Debug("proxy tunnel: ssh/tcp failed", "err", err)
 		errs = append(errs, "ssh/tcp: "+err.Error())
-		return nil, nil, nil, "", fmt.Errorf("all tunnel methods failed: %s", strings.Join(errs, "; "))
+		return nil, fmt.Errorf("all tunnel methods failed: %s", strings.Join(errs, "; "))
 	}
-	return dial, stop, done, "ssh/tcp", nil
+	t.Method = "ssh/tcp"
+	return t, nil
 }
 
 // dialViaSocks5 returns a DialFunc that reaches targets through a SOCKS5 proxy.

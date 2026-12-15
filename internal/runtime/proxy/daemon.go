@@ -3,12 +3,15 @@ package proxy
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,7 +26,8 @@ import (
 // establishTunnel is EstablishTunnel, a variable so a test can name a tunnel.
 var establishTunnel = EstablishTunnel
 
-// RunDaemon starts a dual-protocol (SOCKS5 + HTTP CONNECT) proxy on the visible port, in front of an SSH tunnel.
+// RunDaemon starts a dual-protocol (SOCKS5 + HTTP) proxy on the visible port, in front of an SSH tunnel.
+//   - Every start makes a token, which a caller sends as its password and which is kept in the PID file.
 //   - localOnly=false is shared mode: the proxy binds 0.0.0.0:port and writes an NFS PID file.
 //   - localOnly=true is per-job mode: it binds 127.0.0.1:port and writes a node-local PID file.
 //   - reportFd, if > 0, is a pipe back to the parent. The daemon closes it once the tunnel and PID file are ready, or writes an error first if startup fails. The parent blocks on it instead of polling.
@@ -92,11 +96,18 @@ func RunDaemon(sshDest string, port int, localOnly bool, reportFd int) error {
 	defer tunnel.Stop()
 	slog.Default().Debug("proxy tunnel established", "method", tunnel.Method)
 
+	token, err := newToken()
+	if err != nil {
+		record(fmt.Sprintf("start failed: no token: %v", err))
+		report(fmt.Sprintf("no token: %v", err))
+		return fmt.Errorf("no token: %w", err)
+	}
 	if err := WritePidFileAt(pidPath, ProxyState{
-		Host: pidHost,
-		Via:  sshDest,
-		Port: port,
-		PID:  os.Getpid(),
+		Host:  pidHost,
+		Via:   sshDest,
+		Port:  port,
+		PID:   os.Getpid(),
+		Token: token,
 	}); err != nil {
 		record(fmt.Sprintf("start failed: failed to write PID file: %v", err))
 		report(fmt.Sprintf("failed to write PID file: %v", err))
@@ -126,7 +137,7 @@ func RunDaemon(sshDest string, port int, localOnly bool, reportFd int) error {
 	if localOnly {
 		bind = "127.0.0.1"
 	}
-	err = RunProxy(ctx, fmt.Sprintf("%s:%d", bind, port), tunnel.Dial)
+	err = RunProxy(ctx, fmt.Sprintf("%s:%d", bind, port), tunnel.Dial, token)
 	if err != nil {
 		ended(err.Error(), true)
 	}
@@ -139,7 +150,7 @@ type Tunnel struct {
 	Dial   DialFunc
 	Stop   func()
 	Done   <-chan struct{}
-	Method string // go-ssh, ssh/unix-sock or ssh/tcp
+	Method string // go-ssh or ssh/unix-sock
 	why    *cause
 }
 
@@ -164,12 +175,12 @@ func (c *cause) set(err error) { c.once.Do(func() { c.err = err }) }
 // tunnelStartTimeout is how long a system ssh -D gets to open its listener.
 const tunnelStartTimeout = 10 * time.Second
 
-// startSocksSSH runs `ssh -D listen <sshArgs>` and waits for the listener at
-// (network, addr). It gives up as soon as ssh exits, naming what ssh printed,
-// rather than waiting out the timeout. cleanup runs on stop and on failure.
-func startSocksSSH(listen, network, addr string, sshArgs []string, cleanup func()) (*Tunnel, error) {
+// startSocksSSH runs `ssh -D sockPath <sshArgs>` and waits for the listener on the Unix socket.
+// It gives up as soon as ssh exits, naming what ssh printed, rather than waiting out the timeout.
+// The socket is removed on stop and on failure.
+func startSocksSSH(sockPath string, sshArgs []string) (*Tunnel, error) {
 	var stderr bytes.Buffer
-	cmd := exec.Command("ssh", append([]string{"-D", listen}, sshArgs...)...)
+	cmd := exec.Command("ssh", append([]string{"-D", sockPath}, sshArgs...)...)
 	// Pdeathsig: if the daemon itself dies (crash, OOM-kill) before stop()
 	// runs, the kernel kills this ssh process directly instead of leaving
 	// it holding the tunnel open.
@@ -193,16 +204,16 @@ func startSocksSSH(listen, network, addr string, sshArgs []string, cleanup func(
 	var once sync.Once
 	stop := func() {
 		once.Do(func() {
-			cmd.Process.Kill() //nolint:errcheck
-			cleanup()
+			cmd.Process.Kill()  //nolint:errcheck
+			os.Remove(sockPath) //nolint:errcheck
 		})
 	}
 
 	deadline := time.Now().Add(tunnelStartTimeout)
 	for {
-		if c, err := net.DialTimeout(network, addr, 200*time.Millisecond); err == nil {
+		if c, err := net.DialTimeout("unix", sockPath, 200*time.Millisecond); err == nil {
 			c.Close()
-			return &Tunnel{Dial: dialViaSocks5(network, addr), Stop: stop, Done: exited, why: why}, nil
+			return &Tunnel{Dial: dialViaSocks5(sockPath), Stop: stop, Done: exited, why: why}, nil
 		}
 		if time.Now().After(deadline) {
 			stop()
@@ -217,12 +228,33 @@ func startSocksSSH(listen, network, addr string, sshArgs []string, cleanup func(
 	}
 }
 
-// EstablishTunnel creates a tunnel through sshDest by trying three methods in order.
+// ErrSocketDirNotPrivate is a socket directory that is not the user's own with mode 0700.
+var ErrSocketDirNotPrivate = errors.New("tunnel socket directory is not private")
+
+// privateDir makes dir with mode 0700, and refuses one that is not a directory of the user's with exactly that mode.
+func privateDir(dir string) error {
+	if err := utils.MkdirAllShared(filepath.Dir(dir)); err != nil {
+		return err
+	}
+	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !info.IsDir() || info.Mode().Perm() != 0o700 || !ok || int(st.Uid) != os.Getuid() {
+		return fmt.Errorf("%w: %s", ErrSocketDirNotPrivate, dir)
+	}
+	return nil
+}
+
+// EstablishTunnel creates a tunnel through sshDest by trying two methods in order.
 //   - The tunnel's Method labels the one that worked, for logging.
-//   - sockPath is where the `ssh -D` Unix socket goes, so concurrent tunnels need distinct paths.
+//   - sockPath is where the `ssh -D` Unix socket goes, so concurrent tunnels need distinct paths. Its directory must be the user's own with mode 0700, since ssh's SOCKS listener takes no login.
 //   - 1. The Go SSH library with non-interactive auth (hostbased or publickey).
 //   - 2. System `ssh -D` on a Unix socket.
-//   - 3. System `ssh -D` on 127.0.0.1, for older OpenSSH.
 func EstablishTunnel(sshDest, sockPath string) (*Tunnel, error) {
 	var errs []string
 
@@ -247,36 +279,21 @@ func EstablishTunnel(sshDest, sockPath string) (*Tunnel, error) {
 
 	// Option 2: system ssh -D Unix socket
 	slog.Default().Debug("proxy tunnel: trying ssh/unix-sock", "dest", sshDest, "sock", sockPath)
-	os.Remove(sockPath) //nolint:errcheck
-	t, err = startSocksSSH(sockPath, "unix", sockPath, sshArgs, func() { os.Remove(sockPath) })
+	if err = privateDir(filepath.Dir(sockPath)); err == nil {
+		os.Remove(sockPath) //nolint:errcheck
+		t, err = startSocksSSH(sockPath, sshArgs)
+	}
 	if err == nil {
 		t.Method = "ssh/unix-sock"
 		return t, nil
 	}
 	slog.Default().Debug("proxy tunnel: ssh/unix-sock failed", "err", err)
 	errs = append(errs, "ssh/unix-sock: "+err.Error())
-
-	// Option 3: system ssh -D TCP port (127.0.0.1)
-	slog.Default().Debug("proxy tunnel: trying ssh/tcp", "dest", sshDest)
-	innerPort, err := FreePort()
-	if err != nil {
-		errs = append(errs, "ssh/tcp free port: "+err.Error())
-		return nil, fmt.Errorf("all tunnel methods failed: %s", strings.Join(errs, "; "))
-	}
-	innerAddr := fmt.Sprintf("127.0.0.1:%d", innerPort)
-	t, err = startSocksSSH(innerAddr, "tcp", innerAddr, sshArgs, func() {})
-	if err != nil {
-		slog.Default().Debug("proxy tunnel: ssh/tcp failed", "err", err)
-		errs = append(errs, "ssh/tcp: "+err.Error())
-		return nil, fmt.Errorf("all tunnel methods failed: %s", strings.Join(errs, "; "))
-	}
-	t.Method = "ssh/tcp"
-	return t, nil
+	return nil, fmt.Errorf("all tunnel methods failed: %s", strings.Join(errs, "; "))
 }
 
-// dialViaSocks5 returns a DialFunc that reaches targets through a SOCKS5 proxy.
-// sockNet is "unix" for a Unix socket or "tcp" for a TCP address.
-func dialViaSocks5(sockNet, sockAddr string) DialFunc {
+// dialViaSocks5 returns a DialFunc that reaches targets through the SOCKS5 listener of ssh on a Unix socket.
+func dialViaSocks5(sockPath string) DialFunc {
 	return func(ctx context.Context, network, target string) (net.Conn, error) {
 		host, portStr, err := net.SplitHostPort(target)
 		if err != nil {
@@ -287,7 +304,7 @@ func dialViaSocks5(sockNet, sockAddr string) DialFunc {
 			return nil, fmt.Errorf("invalid port %q: %w", portStr, err)
 		}
 
-		conn, err := (&net.Dialer{}).DialContext(ctx, sockNet, sockAddr)
+		conn, err := (&net.Dialer{}).DialContext(ctx, "unix", sockPath)
 		if err != nil {
 			return nil, err
 		}

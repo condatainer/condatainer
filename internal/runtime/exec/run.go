@@ -13,7 +13,6 @@ import (
 	"github.com/condatainer/condatainer/internal/runtime/apptainer"
 	"github.com/condatainer/condatainer/internal/runtime/container"
 	"github.com/condatainer/condatainer/internal/runtime/hostrun"
-	"github.com/condatainer/condatainer/internal/runtime/proxy"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
@@ -149,13 +148,7 @@ func Prepare(ctx context.Context, options Options) (*Plan, error) {
 		execLocks = append(execLocks, lock)
 	}
 
-	// Inject SOCKS5 proxy env vars if a proxy tunnel is active (inside a job only).
-	// Checks per-job local proxy first, then shared NFS proxy.
-	// Prepend so explicit --env flags from the user take precedence.
 	envList := setupResult.EnvList
-	if proxyURL, ok := proxy.GetJobProxy(); ok {
-		envList = append(proxy.ProxyEnvList(proxyURL), envList...)
-	}
 
 	// A mounted overlay's activate.d is shell script, not a static list, so
 	// apptainer's own --env can't express it: the command is rewrapped to

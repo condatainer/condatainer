@@ -75,8 +75,8 @@ var proxyStartCmd = &cobra.Command{
 		} else {
 			// ── Compute node (inside job) ────────────────────────────────────
 			// Check if already running (local or shared)
-			if url, ok := proxy.FindActiveProxy(); ok {
-				utils.PrintMessage("Proxy already active: %s", url)
+			if ps, ok := proxy.FindActiveProxy(); ok {
+				utils.PrintMessage("Proxy already active: %s", ps.URL())
 				return nil
 			}
 

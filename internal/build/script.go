@@ -14,7 +14,6 @@ import (
 	"github.com/condatainer/condatainer/internal/conda"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/image"
-	"github.com/condatainer/condatainer/internal/libexec"
 	"github.com/condatainer/condatainer/internal/logging"
 	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/runtime/container"
@@ -22,26 +21,8 @@ import (
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
-// getAllBaseDirs returns all configured base directories that actually exist
-func getAllBaseDirs() []string {
-	var dirs []string
-
-	addIfExists := func(dir string) {
-		if dir == "" {
-			return
-		}
-		if _, err := os.Stat(dir); err == nil {
-			dirs = append(dirs, dir)
-		}
-	}
-
-	addIfExists(config.GetExtraRootDir())
-	addIfExists(config.GetRootDir())
-	addIfExists(config.GetScratchDataDir())
-	addIfExists(config.GetUserDataDir())
-
-	return dirs
-}
+// RecipePath is the folder where a script recipe appears inside the container, read-only.
+const RecipePath = "/cnt_recipe"
 
 // buildScript runs a recipe as a shell script inside the base image, with its
 // dependencies mounted, and packs what it wrote. buildDeps also builds any
@@ -228,17 +209,6 @@ func (b *BuildObject) buildDependencies(ctx context.Context, buildDeps bool) err
 	return nil
 }
 
-// toolchain returns the self-provisioned toolchain's directory and bin/, and
-// whether one is provisioned. buildScript provisions micromamba before this runs.
-func toolchain() (dir, bin string, ok bool) {
-	dir, ok = libexec.Dir()
-	if !ok {
-		return "", "", false
-	}
-	bin, _ = libexec.BinDir()
-	return dir, bin, true
-}
-
 // toolchainPathLine appends the toolchain's bin/ to PATH, or is empty without
 // one. Appended, so a tool the base or an overlay provides always wins and the
 // toolchain only fills a gap.
@@ -312,10 +282,20 @@ func (b *BuildObject) buildExecOpts() (execpkg.Options, execpkg.IO, error) {
 
 	// The self-provisioned toolchain, when there is one: a recipe can call
 	// micromamba where Conda's own path cannot do what it needs.
-	toolchainDir, toolchainBin, hasToolchain := toolchain()
+	mmBind, hasToolchain := micromambaBind()
+	toolchainBin := ""
 	if hasToolchain {
 		envSettings = append(envSettings, micromambaEnv()...)
+		toolchainBin = MicromambaDir
 	}
+
+	// The recipe is bound read-only at a fixed path: its own directory stays out.
+	recipeHost, err := filepath.Abs(b.buildSource)
+	if err != nil {
+		return execpkg.Options{}, execpkg.IO{}, fmt.Errorf("failed to get absolute path for %s: %w", b.buildSource, err)
+	}
+	recipePath := RecipePath + "/" + filepath.Base(recipeHost)
+	recipeBind := recipeHost + ":" + recipePath + ":ro"
 
 	bashScript := fmt.Sprintf(`
 trap 'exit 130' INT TERM
@@ -327,7 +307,7 @@ if [ $? -ne 0 ]; then
     echo %s
     exit 1
 fi
-`, toolchainPathLine(toolchainBin), utils.ShellQuote(stagedActivateScript), utils.ShellWord(b.buildSource), utils.ShellQuote("Build script "+b.buildSource+" failed.")) +
+`, toolchainPathLine(toolchainBin), utils.ShellQuote(stagedActivateScript), utils.ShellWord(recipePath), utils.ShellQuote("Build script "+b.buildSource+" failed.")) +
 		activateScript(b.spec.Image.Type, prefix, b.spec.Image.Name) +
 		testScript(b.tests, b.spec.Image.Type, prefix, b.spec.Image.Env)
 
@@ -338,16 +318,20 @@ fi
 
 	overlays := depOverlays
 
-	baseDirs := getAllBaseDirs()
+	// Only what the build is given is bound: the recipe, micromamba, the
+	// payload and the scratch. The host's home, current directory and data
+	// directories stay out.
+	var bindDirs []string
 	if hasToolchain {
-		baseDirs = append(baseDirs, toolchainDir)
+		bindDirs = append(bindDirs, mmBind)
 	}
-	bindDirs := container.DeduplicateBindPaths(baseDirs)
 	// Bind the leaf, not /cnt: covering /cnt would hide every dependency overlay
 	// mounted beside it. prepareBuildWorkspace created it.
 	bindDirs = append(bindDirs,
+		recipeBind,
 		filepath.Join(b.ws.CntDir, b.spec.Image.Name)+":"+prefix,
-		b.ws.TmpDir+":"+ScratchPath)
+		b.ws.TmpDir+":"+ScratchPath,
+		b.ws.TmpDir+":/tmp")
 
 	// Inputs sources, read-only: the digest recorded for each describes the
 	// bytes that arrived, so a recipe that rewrote one in place would leave the
@@ -358,6 +342,11 @@ fi
 		envSettings = append(envSettings, inputEnvFor(b.spec.Source.Inputs, b.inputFiles)...)
 	}
 
+	workdir, err := b.containDir()
+	if err != nil {
+		return execpkg.Options{}, execpkg.IO{}, err
+	}
+
 	opts := execpkg.Options{
 		BaseImage:   b.spec.Base,
 		Overlays:    overlays,
@@ -366,8 +355,11 @@ fi
 		Command:     []string{"/bin/bash", "-c", bashScript},
 		HidePrompt:  true,
 		WritableImg: false,
+		Isolated:    true,
+		Workdir:     workdir,
 
-		ApptainerFlags: []string{"--writable-tmpfs"},
+		// The recipe starts in the scratch, where a relative path is a documented place to write.
+		ApptainerFlags: []string{"--writable-tmpfs", "--pwd", ScratchPath},
 	}
 
 	// The recipe reads nothing on stdin.

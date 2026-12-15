@@ -36,6 +36,11 @@ type Options struct {
 
 	BaseImage string
 
+	// Isolated launches with --contain, so the host's home, current directory and temp directories are not shared.
+	// Only BindPaths are bound, and the host's credential variables are removed. Workdir backs the container's /tmp and home.
+	Isolated bool
+	Workdir  string
+
 	// HostRun names the launch kind that decides whether the container gets the
 	// host-run relay (hostrun.KindHelper, KindExec or KindRun). "" gets none.
 	HostRun string

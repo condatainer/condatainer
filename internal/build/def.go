@@ -132,6 +132,14 @@ func (b *BuildObject) buildDef(ctx context.Context) error {
 
 	log.Info("Running apptainer build", "source", b.buildSource)
 
+	// %post gets an empty /tmp. apptainer build has no --no-mount, so a bind
+	// replaces the host's.
+	hostTmp, err := b.emptyTmpDir()
+	if err != nil {
+		b.Cleanup(true) //nolint:errcheck
+		return err
+	}
+
 	buildOpts := &apptainer.BuildOptions{
 		Bin:       bin,
 		Force:     false,
@@ -140,7 +148,7 @@ func (b *BuildObject) buildDef(ctx context.Context) error {
 		TmpDir:    b.ws.BaseRoot,
 		// A Red Hat based image ships unreadable and read-only entries that
 		// mksquashfs would pack as empty files and Cleanup could not remove.
-		Additional: []string{"--fix-perms"},
+		Additional: []string{"--fix-perms", "--bind", hostTmp + ":/tmp"},
 	}
 
 	if err := apptainer.Build(ctx, b.ws.Sandbox, buildDefSource, buildOpts); err != nil {

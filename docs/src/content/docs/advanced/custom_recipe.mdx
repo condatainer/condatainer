@@ -386,6 +386,18 @@ In a `.def`, `%post` has `CNT_BUILD_INPUT_<name>`, `CNT_BUILD_ACTIVATE_SCRIPT`, 
 
 Files downloaded via `curl` or `wget` inside the script are not recorded. Declare downloads using `#INPUT:` so CondaTainer can verify and record digests.
 
+### Isolated Environment
+
+A script recipe runs in an isolated container. It does not see home folder, and `$HOME` is an empty folder. These environment variables are removed:
+
+- Names ending in `_TOKEN`, `_SECRET`, `_PASSWORD` or `_API_KEY`
+- Names starting with `AWS_`
+- `SSH_AUTH_SOCK`
+
+Other variables, such as `LANG` and the proxy settings, are kept.
+
+The recipe starts in the build's scratch directory, `$CNT_BUILD_TMPDIR`. It is deleted when the build ends.
+
 ### Activate Script
 
 An **activate script** is a shell file that runs each time the overlay is loaded. An app or `.def` recipe writes one by appending lines to `$CNT_BUILD_ACTIVATE_SCRIPT`, to do what `#ENV:` cannot, such as adding a folder to `PATH`:

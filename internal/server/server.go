@@ -15,6 +15,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -25,8 +26,9 @@ import (
 
 // taskEntry tracks an in-progress background task (overlay creation, etc.).
 type taskEntry struct {
-	broker *SSEBroker
-	cancel context.CancelFunc
+	broker   *SSEBroker
+	cancel   context.CancelFunc
+	finished atomic.Bool // the task's goroutine has ended
 }
 
 // srv is the central server instance shared by all handlers.
@@ -75,10 +77,11 @@ func RunDaemon(port int, reportPipe *os.File, watchPID int) error {
 // serveOptions is what differs between the server with a port and the socket worker.
 type serveOptions struct {
 	port     int
-	socket   bool         // trust the socket: no token, helpers under /h/{id}/, no PID file
-	report   func(string) // tells the starting parent how startup went; "" is ready
-	watchPID int          // exit when this process dies; 0 for none
-	logOut   io.Writer    // where the log lines go
+	socket   bool                 // trust the socket: no token, helpers under /h/{id}/, no PID file
+	report   func(string)         // tells the starting parent how startup went; "" is ready
+	watchPID int                  // exit when this process dies; 0 for none
+	idle     func() time.Duration // exit after this long with no request and no task; nil for never
+	logOut   io.Writer            // where the log lines go
 }
 
 // serve runs the dashboard on ln until SIGTERM or SIGINT.
@@ -116,7 +119,13 @@ func serve(ln net.Listener, o serveOptions) error {
 	if o.socket {
 		handler = withForwardedProto(sameOrigin(mux))
 	}
-	httpServer := &http.Server{Handler: s.reloadConfig(handler)}
+	handler = s.reloadConfig(handler)
+	var idle *idleTracker
+	if o.idle != nil {
+		idle = newIdleTracker()
+		handler = idle.wrap(handler)
+	}
+	httpServer := &http.Server{Handler: handler}
 
 	// Write PID file.
 	host, _ := os.Hostname()
@@ -161,22 +170,34 @@ func serve(ln net.Listener, o serveOptions) error {
 	// Start NFS watcher.
 	go s.watcher.run(ctx)
 
-	// Handle shutdown signals.
+	// A signal or the idle limit stops the server, and serve returns after the tunnels are closed.
+	var once sync.Once
+	shutdownDone := make(chan struct{})
+	shutdown := func() {
+		once.Do(func() {
+			defer close(shutdownDone)
+			cancel()
+			shutCtx, shutCancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer shutCancel()
+			httpServer.Shutdown(shutCtx) //nolint:errcheck
+			s.proxies.CloseAll()
+		})
+	}
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT)
 	go func() {
 		<-sig
-		cancel()
-		shutCtx, shutCancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer shutCancel()
-		httpServer.Shutdown(shutCtx) //nolint:errcheck
-		s.proxies.CloseAll()
+		shutdown()
 	}()
+	if idle != nil {
+		go s.watchIdle(idle, o.idle, shutdown)
+	}
 
 	logger.Debug("server: listening", "addr", ln.Addr().String())
 	if err := httpServer.Serve(ln); err != nil && err != http.ErrServerClosed {
 		return err
 	}
+	<-shutdownDone
 	return nil
 }
 

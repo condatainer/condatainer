@@ -35,6 +35,7 @@ var (
 // RunWorker serves the dashboard on the Unix socket at path until SIGTERM or SIGINT.
 //   - The socket is the login: there is no token, helpers are served under /h/{id}/, and no PID file is written.
 //   - The log goes to the worker log file in the state directory, or to stderr when there is none.
+//   - It exits after server.worker_idle with no request in flight and no running task.
 func RunWorker(path string) error {
 	ln, err := listenSocket(path)
 	if err != nil {
@@ -51,7 +52,7 @@ func RunWorker(path string) error {
 	}
 
 	helper.ForceHelperURL(helper.HelperURLPath)
-	return serve(ln, serveOptions{socket: true, report: func(string) {}, logOut: logOut})
+	return serve(ln, serveOptions{socket: true, report: func(string) {}, logOut: logOut, idle: keyWorkerIdle.Get})
 }
 
 // listenSocket binds a Unix socket at path.

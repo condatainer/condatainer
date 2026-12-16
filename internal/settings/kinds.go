@@ -93,14 +93,23 @@ var memoryKind = kind{
 // walltimeKind stores a time with its units, as FormatDuration writes it, so a stored value never depends on what a bare number means.
 var walltimeKind = kind{
 	name: "walltime",
-	parse: func(_ *Key, text string) (string, error) {
+	parse: func(k *Key, text string) (string, error) {
+		if k.opts.allowZero && strings.TrimSpace(text) == "0" {
+			return "0", nil
+		}
 		d, err := units.ParseTimeInput(text)
 		if err != nil || d <= 0 {
 			return "", fmt.Errorf("%q is not a time: use 12 (hours), 12:30, 1-12:00:00 or 2h30m", text)
 		}
 		return units.FormatDuration(d), nil
 	},
-	accepts: func(*Key) string { return "a time such as 12 (hours), 12:30, 1-12:00:00 or 2h30m" },
+	accepts: func(k *Key) string {
+		text := "a time such as 12 (hours), 12:30, 1-12:00:00 or 2h30m"
+		if k.opts.allowZero {
+			text += ", or 0"
+		}
+		return text
+	},
 	suggest: noSuggest,
 	show: func(stored string) string {
 		d, _ := units.ParseTimeInput(stored)

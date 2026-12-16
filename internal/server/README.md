@@ -28,6 +28,13 @@ The dashboard HTTP server and the reverse proxy to helper services.
   - Start is disabled for such a helper, and its text is the reason.
   - A running subdomain run shows a disabled button with the reason in place of its link, since `{id}.localhost` would reach the dashboard again.
   - Both follow `helper.PathOnly`, so a server with `server.helper_url=path` does the same.
+- The worker exits when it has been idle for `server.worker_idle`, 30 minutes by default.
+  - Idle means no request in flight and no running task. An open dashboard or helper tab is a request in flight.
+  - An open connection with no request does not count, since a front may hold one open or close it after each request.
+  - The count is taken in the handler, since Go stops tracking a hijacked WebSocket connection.
+  - The time restarts when a task ends, so a long build does not make the worker exit as it finishes.
+  - A user's own config overrides the site's value. 0 turns the exit off.
+- The server finishes closing its tunnels before the process exits, after a signal or an idle exit.
 - It writes no PID file. A connection says whether it is alive.
 - It runs beside a server with a port. Both read and write the same state files.
 

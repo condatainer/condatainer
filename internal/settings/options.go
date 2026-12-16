@@ -17,6 +17,7 @@ type options struct {
 	min, max    *int
 	values      []string
 	allowEmpty  bool
+	allowZero   bool
 	normalize   func(string) string
 	show        func(string) string
 	suggest     []string
@@ -69,6 +70,9 @@ func Values(values ...string) Option { return func(o *options) { o.values = valu
 
 // AllowEmpty makes an empty file value mean something instead of unset.
 func AllowEmpty() Option { return func(o *options) { o.allowEmpty = true } }
+
+// AllowZero makes a Walltime key take 0, which the key reads as off.
+func AllowZero() Option { return func(o *options) { o.allowZero = true } }
 
 // Normalize rewrites a parsed value into the form that is stored.
 func Normalize(fn func(string) string) Option { return func(o *options) { o.normalize = fn } }

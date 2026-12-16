@@ -46,6 +46,7 @@ var (
 	tDays   = Days("test.days", Default(30), Min(0), Help("days"))
 	tMem    = MemoryMB("test.mem", Default("12g"), Help("memory"))
 	tTime   = Walltime("test.time", Default("2h"), Help("time"))
+	tZero   = Walltime("test.timezero", Default("30m"), AllowZero(), Help("time or off"))
 	tEnum   = Enum("test.enum", Values("auto", "ssh", "direct"), Default("auto"), Help("an enum"))
 	_       = Path("test.path", Default("/tmp/x"), Help("a path"))
 	tStr    = String("test.str", Default("none"), Help("a string"))
@@ -64,6 +65,24 @@ func TestDefaultsBeforeAnyLoad(t *testing.T) {
 	}
 	if !slices.Equal(tList.Get(), []string{"a", "b"}) {
 		t.Errorf("list default = %v", tList.Get())
+	}
+}
+
+func TestAllowZeroReadsAsZero(t *testing.T) {
+	k, _ := Lookup("test.timezero")
+	if got, _ := k.Parse("0"); got != "0" {
+		t.Fatalf("parse 0 = %q", got)
+	}
+	if tZero.Get() != 30*time.Minute {
+		t.Errorf("default = %v, want 30m", tZero.Get())
+	}
+	restore, err := OverrideValue("test.timezero", "0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restore()
+	if tZero.Get() != 0 {
+		t.Errorf("0 reads as %v, want 0", tZero.Get())
 	}
 }
 
@@ -101,6 +120,10 @@ func TestKindParse(t *testing.T) {
 		{"test.time", "12", "12h", false},
 		{"test.time", "1-12", "1d12h", false},
 		{"test.time", "soon", "", true},
+		{"test.time", "0", "", true},
+		{"test.timezero", "0", "0", false},
+		{"test.timezero", "2h30m", "2h30m", false},
+		{"test.timezero", "-1", "", true},
 		{"test.enum", "SSH", "ssh", false},
 		{"test.enum", "pigeon", "", true},
 		{"test.path", "$HOME/x", "$HOME/x", false},

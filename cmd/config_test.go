@@ -92,6 +92,7 @@ func TestRegisteredKeyNames(t *testing.T) {
 		"server.helper_url CNT_CONFIG_SERVER_HELPER_URL",
 		"server.require_token CNT_CONFIG_SERVER_REQUIRE_TOKEN",
 		"server.token_days CNT_CONFIG_SERVER_TOKEN_DAYS",
+		"server.worker_idle CNT_CONFIG_SERVER_WORKER_IDLE",
 		"store_gc_grace CNT_CONFIG_STORE_GC_GRACE",
 	}
 	if !slices.Equal(got, want) {

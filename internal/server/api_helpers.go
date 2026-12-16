@@ -81,11 +81,13 @@ type helperInstalledEntry struct {
 	DepLines    []depLine      `json:"dep_lines,omitempty"`
 	Singleton   bool           `json:"singleton,omitempty"`
 	Params      []paramEntry   `json:"params,omitempty"`
+	// PathMode is whether the helper can be served under /h/{id}/.
+	PathMode bool `json:"path_mode"`
 }
 
 // installedEntryOf is a helper's header as the dashboard lists it.
 func installedEntryOf(name string, h helperscript.Header) helperInstalledEntry {
-	ent := helperInstalledEntry{Name: name, Description: h.Desc, EnvRequired: h.EnvRequired, Singleton: h.Singleton}
+	ent := helperInstalledEntry{Name: name, Description: h.Desc, EnvRequired: h.EnvRequired, Singleton: h.Singleton, PathMode: helper.PathURLMode(h.URLMode)}
 	for _, p := range h.Params {
 		ent.Params = append(ent.Params, paramEntry{Name: p.Name, Description: p.Desc, Default: p.Default, Optional: p.Optional, Values: p.Values})
 	}

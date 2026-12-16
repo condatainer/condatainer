@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -31,6 +32,7 @@ type taskEntry struct {
 // srv is the central server instance shared by all handlers.
 type srv struct {
 	port      int
+	socket    bool // served on the worker's socket: the socket is the login
 	startTime time.Time
 	ctx       context.Context
 	brokers   *brokerRegistry
@@ -62,17 +64,37 @@ func RunDaemon(port int, reportPipe *os.File, watchPID int) error {
 		report(fmt.Sprintf("listen on port %d: %v", port, err))
 		return err
 	}
-	actualPort := ln.Addr().(*net.TCPAddr).Port
+	return serve(ln, serveOptions{
+		port:     ln.Addr().(*net.TCPAddr).Port,
+		report:   report,
+		watchPID: watchPID,
+		logOut:   os.Stderr,
+	})
+}
+
+// serveOptions is what differs between the server with a port and the socket worker.
+type serveOptions struct {
+	port     int
+	socket   bool         // trust the socket: no token, helpers under /h/{id}/, no PID file
+	report   func(string) // tells the starting parent how startup went; "" is ready
+	watchPID int          // exit when this process dies; 0 for none
+	logOut   io.Writer    // where the log lines go
+}
+
+// serve runs the dashboard on ln until SIGTERM or SIGINT.
+func serve(ln net.Listener, o serveOptions) error {
+	report := o.report
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	ctx = logging.WithLogger(ctx, slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{
+	ctx = logging.WithLogger(ctx, slog.New(slog.NewTextHandler(o.logOut, &slog.HandlerOptions{
 		Level: slog.LevelDebug,
 	})))
 
 	logger := logging.FromContext(ctx)
 	slog.SetDefault(logger) // the tunnel code logs each method's attempt through slog.Default()
 	s := &srv{
-		port:      actualPort,
+		port:      o.port,
+		socket:    o.socket,
 		startTime: time.Now(),
 		ctx:       ctx,
 		brokers:   newBrokerRegistry(),
@@ -81,7 +103,7 @@ func RunDaemon(port int, reportPipe *os.File, watchPID int) error {
 		tokens:    newTokenStore(config.GetServerTokenPath(), logger, keyTokenDays.Get),
 	}
 	s.watcher = newWatcher(s)
-	if keyRequireToken.Get() {
+	if !o.socket && keyRequireToken.Get() {
 		if err := s.tokens.ensure(); err != nil {
 			report(err.Error())
 			return err
@@ -90,17 +112,21 @@ func RunDaemon(port int, reportPipe *os.File, watchPID int) error {
 
 	mux := http.NewServeMux()
 	registerRoutes(mux, s)
-	httpServer := &http.Server{Handler: s.reloadConfig(s.requireToken(s.hostDispatch(mux)))}
+	var handler http.Handler = s.requireToken(s.hostDispatch(mux))
+	if o.socket {
+		handler = sameOrigin(mux)
+	}
+	httpServer := &http.Server{Handler: s.reloadConfig(handler)}
 
 	// Write PID file.
 	host, _ := os.Hostname()
 	pidFile := config.GetServerPidFilePath()
-	if pidFile != "" {
+	if pidFile != "" && !o.socket {
 		if err := writeState(pidFile, config.ServerState{
 			Host:   host,
-			Port:   actualPort,
+			Port:   o.port,
 			PID:    os.Getpid(),
-			Daemon: watchPID == 0,
+			Daemon: o.watchPID == 0,
 		}); err != nil {
 			report(fmt.Sprintf("writing PID file: %v", err))
 			return err
@@ -112,7 +138,7 @@ func RunDaemon(port int, reportPipe *os.File, watchPID int) error {
 	report("")
 
 	// Non-daemon: exit when the parent shell dies.
-	if watchPID > 0 {
+	if o.watchPID > 0 {
 		go func() {
 			t := time.NewTicker(5 * time.Second)
 			defer t.Stop()
@@ -121,9 +147,9 @@ func RunDaemon(port int, reportPipe *os.File, watchPID int) error {
 				case <-ctx.Done():
 					return
 				case <-t.C:
-					p, err := os.FindProcess(watchPID)
+					p, err := os.FindProcess(o.watchPID)
 					if err != nil || p.Signal(syscall.Signal(0)) != nil {
-						logger.Debug("server: parent shell gone, shutting down", "pid", watchPID)
+						logger.Debug("server: parent shell gone, shutting down", "pid", o.watchPID)
 						syscall.Kill(os.Getpid(), syscall.SIGTERM) //nolint:errcheck
 						return
 					}
@@ -147,7 +173,7 @@ func RunDaemon(port int, reportPipe *os.File, watchPID int) error {
 		s.proxies.CloseAll()
 	}()
 
-	logging.FromContext(ctx).Debug("server: listening", "addr", fmt.Sprintf("http://127.0.0.1:%d", actualPort))
+	logger.Debug("server: listening", "addr", ln.Addr().String())
 	if err := httpServer.Serve(ln); err != nil && err != http.ErrServerClosed {
 		return err
 	}

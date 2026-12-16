@@ -737,7 +737,8 @@ function selectHelper(name, overrides) {
     e.classList.toggle('active', e.dataset.name === name));
   gid('config-placeholder').style.display = 'none';
   gid('config-panel').classList.add('visible');
-  gid('start-btn').innerHTML = iconSvg('play_arrow') + ' Start ' + escHtml(name);
+  gid('start-btn').innerHTML = _startBtnHtml();
+  _applyStartDisabled();
   gid('start-term').classList.remove('visible');
   gid('start-term').innerHTML = '';
   if (_startBusy) _setStartBusy(true, iconSvg('play_arrow') + ' Starting…');
@@ -966,7 +967,7 @@ function openReuseModal() {
   gid('rh-list').innerHTML = _reuseCombos.map((c, i) =>
     '<div class="modal-row" onclick="applyReuseOverlays(' + i + ')">' +
       '<span class="modal-row-name">' + _reuseSummary(c) + '</span>' +
-      '<span class="modal-row-size">' + escHtml(new Date(c.last_used).toLocaleString()) + '</span>' +
+      '<span class="modal-row-size">' + escHtml(fmtDate(c.last_used)) + '</span>' +
       '<span class="modal-row-sel"><button class="btn btn-sm btn-primary">Use</button></span>' +
     '</div>').join('');
   gid('rh-modal').classList.add('open');
@@ -1537,11 +1538,25 @@ window.addEventListener('beforeunload', e => {
 });
 
 // _applyStartDisabled greys Start while something runs, or while the helper cannot start from this form.
+// _needsHostName is true for a helper that cannot be opened when links are served under a path only.
+function _needsHostName() {
+  return !!srvPathNote && !!selectedHelper && selectedHelper.path_mode === false;
+}
+
 function _applyStartDisabled() {
   const btn = gid('start-btn');
   if (!btn) return;
   const envMissing = !!selectedHelper?.env_required && !gid('cfg-overlay').value;
-  btn.disabled = _startBusy || _formOpen || _opRunning || envMissing || _slotsBlocked;
+  const noHost = _needsHostName();
+  btn.disabled = _startBusy || _formOpen || _opRunning || envMissing || _slotsBlocked || noHost;
+  // A disabled button takes no pointer events, so the tooltip sits on its container.
+  if (btn.parentElement) btn.parentElement.title = noHost ? srvPathTitle : '';
+}
+
+// _startBtnHtml is the label of the Start button: the reason when the helper cannot be opened, else its name.
+function _startBtnHtml() {
+  if (_needsHostName()) return iconSvg('play_arrow') + ' ' + escHtml(srvPathNote);
+  return iconSvg('play_arrow') + ' Start ' + escHtml(selectedHelper?.name || '');
 }
 
 function _setStartBusy(busy, label) {
@@ -1558,7 +1573,7 @@ function _applyStartLock() {
     _applyStartDisabled();
     btn.innerHTML = _startBusy && _startBusyLabel
       ? _startBusyLabel
-      : iconSvg('play_arrow') + ' Start ' + escHtml(selectedHelper?.name || '');
+      : _startBtnHtml();
   }
   if (wrap) wrap.classList.toggle('locked', busy);
 

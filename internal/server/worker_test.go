@@ -1,0 +1,144 @@
+package server
+
+import (
+	"errors"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// socketDir returns a private directory short enough for a socket path.
+func socketDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "cnt-sock-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func TestListenSocketIsPrivate(t *testing.T) {
+	path := filepath.Join(socketDir(t), "s.sock")
+	ln, err := listenSocket(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != 0o600 {
+		t.Errorf("socket mode = %04o, want 0600", got)
+	}
+}
+
+func TestListenSocketRefusals(t *testing.T) {
+	open := socketDir(t)
+	if err := os.Chmod(open, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	regular := filepath.Join(socketDir(t), "file")
+	if err := os.WriteFile(regular, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	busyPath := filepath.Join(socketDir(t), "s.sock")
+	busy, err := listenSocket(busyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busy.Close()
+
+	tests := []struct {
+		name string
+		path string
+		want error
+	}{
+		{"relative path", "s.sock", ErrSocketPath},
+		{"path too long", filepath.Join(socketDir(t), strings.Repeat("x", maxSocketPath)), ErrSocketPath},
+		{"directory others can enter", filepath.Join(open, "s.sock"), ErrSocketDir},
+		{"missing directory", filepath.Join(socketDir(t), "none", "s.sock"), ErrSocketDir},
+		{"regular file at the path", regular, ErrSocketPath},
+		{"another worker answers", busyPath, ErrSocketBusy},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := listenSocket(tc.path); !errors.Is(err, tc.want) {
+				t.Errorf("err = %v, want %v", err, tc.want)
+			}
+		})
+	}
+	if _, err := os.Stat(regular); err != nil {
+		t.Errorf("the regular file was removed: %v", err)
+	}
+	if conn, err := net.Dial("unix", busyPath); err != nil {
+		t.Errorf("the running worker's socket was removed: %v", err)
+	} else {
+		conn.Close()
+	}
+}
+
+func TestListenSocketReplacesStaleFile(t *testing.T) {
+	path := filepath.Join(socketDir(t), "s.sock")
+	first, err := listenSocket(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A killed worker leaves its file: close the listener without removing it.
+	first.(*net.UnixListener).SetUnlinkOnClose(false)
+	first.Close()
+	if _, err := os.Lstat(path); err != nil {
+		t.Fatalf("setup: the stale file is gone: %v", err)
+	}
+
+	ln, err := listenSocket(path)
+	if err != nil {
+		t.Fatalf("a stale socket file stopped the start: %v", err)
+	}
+	ln.Close()
+}
+
+func TestSameOrigin(t *testing.T) {
+	h := sameOrigin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }))
+	tests := []struct {
+		name    string
+		method  string
+		host    string
+		headers map[string]string
+		want    int
+	}{
+		{"post from the same origin", "POST", "localhost:8000", map[string]string{"Origin": "http://localhost:8000"}, 200},
+		{"post from another host", "POST", "localhost:8000", map[string]string{"Origin": "http://evil.example"}, 403},
+		{"post from another port", "POST", "localhost:8000", map[string]string{"Origin": "http://localhost:9000"}, 403},
+		{"post from an opaque origin", "POST", "localhost:8000", map[string]string{"Origin": "null"}, 403},
+		{"post with no origin", "POST", "localhost:8000", nil, 200},
+		{"delete from another host", "DELETE", "localhost:8000", map[string]string{"Origin": "http://evil.example"}, 403},
+		{"default https port left out", "POST", "cnt.example.org:443", map[string]string{"Origin": "https://cnt.example.org"}, 200},
+		{"host compared without case", "POST", "CNT.example.org", map[string]string{"Origin": "https://cnt.example.org"}, 200},
+		{"get from another host", "GET", "localhost:8000", map[string]string{"Origin": "http://evil.example"}, 200},
+		{"websocket from another host", "GET", "localhost:8000", map[string]string{"Origin": "http://evil.example", "Upgrade": "websocket"}, 403},
+		{"websocket from the same origin", "GET", "localhost:8000", map[string]string{"Origin": "http://localhost:8000", "Upgrade": "websocket"}, 200},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(tc.method, "/api/x", nil)
+			req.Host = tc.host
+			for k, v := range tc.headers {
+				req.Header.Set(k, v)
+			}
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != tc.want {
+				t.Errorf("status = %d, want %d", rec.Code, tc.want)
+			}
+		})
+	}
+}

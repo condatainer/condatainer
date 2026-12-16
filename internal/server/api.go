@@ -23,6 +23,9 @@ type helperListEntry struct {
 	AccessURL   string `json:"access_url,omitempty"`
 	EndsAtMs    int64  `json:"ends_at_ms,omitempty"`
 	LastMessage string `json:"last_message,omitempty"`
+	// LinkNote and LinkTitle replace the link of a running helper that needs its own host name when links are path only.
+	LinkNote  string `json:"link_note,omitempty"`
+	LinkTitle string `json:"link_title,omitempty"`
 	// MemMB is the recorded memory as a number, which the page formats.
 	MemMB int64 `json:"mem_mb,omitempty"`
 }
@@ -67,6 +70,10 @@ func (s *srv) requestPort(r *http.Request) int {
 func (s *srv) enrichRun(run *helper.HelperRun, port int) helperListEntry {
 	e := helperListEntry{HelperRun: *run}
 	e.AccessURL = run.PageURL(port)
+	if helper.PathOnly() && run.ExternalURL == "" && !helper.PathURLMode(run.URLMode) {
+		e.AccessURL = ""
+		e.LinkNote, e.LinkTitle = helper.NoPathModeLabel, helper.NoPathModeReason
+	}
 	if est := run.EstimatedEnd(); !est.IsZero() {
 		e.EndsAtMs = est.UnixMilli()
 	}
@@ -89,18 +96,36 @@ func (s *srv) handleStatus(w http.ResponseWriter, r *http.Request) {
 		schedType = string(sched.GetType())
 	}
 	writeJSON(w, map[string]interface{}{
-		"port":         s.port,
-		"hostname":     hostname,
-		"pid":          os.Getpid(),
-		"uptime":       fmtUptime(s.startTime),
-		"version":      config.Global.Version,
-		"home":         home,
-		"scratch":      scratch,
-		"notification": helper.Notification(),
-		"scheduler":    schedType,
-		"will_submit":  schedType != "" && scheduler.Enabled(),
-		"debug":        utils.DebugMode,
+		"port":            s.port,
+		"hostname":        hostname,
+		"pid":             os.Getpid(),
+		"uptime":          fmtUptime(s.startTime),
+		"version":         config.Global.Version,
+		"home":            home,
+		"scratch":         scratch,
+		"notification":    helper.Notification(),
+		"scheduler":       schedType,
+		"will_submit":     schedType != "" && scheduler.Enabled(),
+		"debug":           utils.DebugMode,
+		"path_only_note":  pathOnlyNote(),
+		"path_only_title": pathOnlyTitle(),
 	})
+}
+
+// pathOnlyNote is the text of the Start button of a helper with no path mode, or "" when links are not path only.
+func pathOnlyNote() string {
+	if helper.PathOnly() {
+		return helper.NoPathModeLabel
+	}
+	return ""
+}
+
+// pathOnlyTitle is the tooltip of that button.
+func pathOnlyTitle() string {
+	if helper.PathOnly() {
+		return helper.NoPathModeReason
+	}
+	return ""
 }
 
 func writeJSON(w http.ResponseWriter, v interface{}) {

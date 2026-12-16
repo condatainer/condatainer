@@ -14,6 +14,7 @@ import (
 
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/helper"
+	"github.com/condatainer/condatainer/internal/helper/helperscript"
 	"github.com/condatainer/condatainer/internal/scheduler"
 	"github.com/condatainer/condatainer/internal/settings/settingstest"
 )
@@ -281,5 +282,41 @@ func TestHelperConfigStoresUnitsAndGivesNumbers(t *testing.T) {
 	}
 	if rec := post(`{"time":"soon"}`); rec.Code != 400 {
 		t.Errorf("a time that does not parse gave %d, want 400", rec.Code)
+	}
+}
+
+// With links path only, a run that needs its own host name has no link, only the reason. A path run keeps its link.
+func TestEnrichRunWhenLinksArePathOnly(t *testing.T) {
+	s := &srv{port: 8000, watcher: &watcher{}}
+	subdomain := &helper.HelperRun{ID: "code-1", Port: 34999}
+	path := &helper.HelperRun{ID: "code-2", Port: 34999, URLMode: helper.URLModeStrip}
+
+	settingstest.Override(t, "server.helper_url", "auto")
+	if e := s.enrichRun(subdomain, 8000); e.AccessURL == "" || e.LinkNote != "" {
+		t.Errorf("auto: subdomain run link = %q, note = %q; want its link and no note", e.AccessURL, e.LinkNote)
+	}
+
+	settingstest.Override(t, "server.helper_url", "path")
+	if e := s.enrichRun(subdomain, 8000); e.AccessURL != "" || e.LinkNote != helper.NoPathModeLabel || e.LinkTitle != helper.NoPathModeReason {
+		t.Errorf("path: subdomain run link = %q, note = %q; want no link and the label", e.AccessURL, e.LinkNote)
+	}
+	if e := s.enrichRun(path, 8000); e.AccessURL != "h/code-2/" || e.LinkNote != "" {
+		t.Errorf("path: path run link = %q, note = %q; want h/code-2/ and no note", e.AccessURL, e.LinkNote)
+	}
+}
+
+// The helper list says whether a helper can be served under a path, and the status says whether links are path only.
+func TestPathOnlyReachesTheDashboard(t *testing.T) {
+	if installedEntryOf("a", helperscript.Header{URLMode: helperscript.URLModeStrip}).PathMode != true ||
+		installedEntryOf("b", helperscript.Header{}).PathMode != false {
+		t.Error("PathMode does not follow #URL_MODE:")
+	}
+	settingstest.Override(t, "server.helper_url", "auto")
+	if pathOnlyNote() != "" {
+		t.Error("auto: the status carries a path-only note")
+	}
+	settingstest.Override(t, "server.helper_url", "path")
+	if pathOnlyNote() != helper.NoPathModeLabel || pathOnlyTitle() != helper.NoPathModeReason {
+		t.Errorf("path: note = %q, title = %q, want the label and the reason", pathOnlyNote(), pathOnlyTitle())
 	}
 }

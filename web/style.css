@@ -221,6 +221,9 @@ input,button,select{font-family:inherit;font-size:inherit;}
 .jc-link-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .jc-link-ext{flex-shrink:0;}
 .jc-link:hover{background:color-mix(in srgb,var(--accent) 20%,transparent);text-decoration:none;}
+/* The link of a run that cannot be opened here: same box as the link, muted, with no hover. */
+.jc-link-off{color:var(--muted);background:transparent;border-color:var(--border);cursor:not-allowed;}
+.jc-link-off:hover{background:transparent;}
 .jc-icon-btn{width:34px;height:34px;padding:0;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;}
 .jc-icon-btn .icon{width:18px;height:18px;}
 .jc-stop-wrap{position:absolute;top:14px;right:16px;}

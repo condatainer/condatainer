@@ -7,6 +7,25 @@ The dashboard HTTP server and the reverse proxy to helper services.
 - The server listens on `127.0.0.1` only. A remote user reaches it through an SSH port forward.
 - A helper link carries the port of the browser's address bar, not the server's own. A forward may use a different local port.
 
+## Socket worker
+
+- `server worker --socket PATH` serves the dashboard on a Unix socket. File permissions are the whole lock, so it asks for no token.
+- The socket directory is the user's own and closed to others. The socket is mode 0600 from creation, through the umask, with no window of wider rights.
+- A live worker is told from a dead one by a connection. A file that is not a socket is never removed.
+- The mode comes from the command alone, not from config, because a user's config overrides the site's.
+  - Helpers are always served under `/h/{id}/`. A helper with no path mode is refused at submit.
+  - No request is routed by a `.localhost` host name.
+- Without a token, a page on another origin could use the user's logins at the front.
+  - A request that changes something, or a WebSocket upgrade, is refused when its `Origin` names another host.
+  - The check does not read `Content-Type`, since a cross-site form can send JSON as `text/plain`.
+  - It runs before the proxy, which rewrites `Origin` to the backend address.
+- A helper with no path mode cannot be opened through the worker, and the dashboard says so.
+  - Start is disabled for such a helper, and its text is the reason.
+  - A running subdomain run shows a disabled button with the reason in place of its link, since `{id}.localhost` would reach the dashboard again.
+  - Both follow `helper.PathOnly`, so a server with `server.helper_url=path` does the same.
+- It writes no PID file. A connection says whether it is alive.
+- It runs beside a server with a port. Both read and write the same state files.
+
 ## Token
 
 - The listening port is open to every user of the login node, so every request needs the owner's token, for every route and every helper.

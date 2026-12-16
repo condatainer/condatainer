@@ -68,6 +68,13 @@ function fmtDate(iso) {
   return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) +
     ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
 }
+// fmtTime formats a timestamp as the local 24-hour time "HH:MM:SS", whatever the browser's locale.
+function fmtTime(iso) {
+  const d = new Date(iso);
+  if (isNaN(d)) return '';
+  const p = n => String(n).padStart(2, '0');
+  return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+}
 function fmtRelTime(iso) {
   if (!iso) return '—';
   const diff = Date.now() - new Date(iso).getTime();
@@ -354,6 +361,8 @@ async function pollStatus() {
   }
 }
 let srvDebug = false;
+let srvPathNote = '';  // text of the Start button of a helper with no path mode; empty unless links are path only
+let srvPathTitle = ''; // its tooltip
 let _serverAlive = true;
 
 // _renderJobCounts shows the number of active jobs in the sidebar status line
@@ -376,16 +385,21 @@ function _setStatus(alive, d) {
   const text = gid('status-text');
   if (dot)  dot.classList.toggle('dead', !alive);
   _serverAlive = alive;
-  if (d) srvDebug = !!d.debug;
+  if (d) {
+    srvDebug = !!d.debug;
+    srvPathNote = d.path_only_note || '';
+    srvPathTitle = d.path_only_title || '';
+    if (typeof _applyStartDisabled === 'function') _applyStartDisabled();
+  }
   if (text && !alive) text.textContent = 'unreachable';
   _renderJobCounts();
   if (d) {
     if (d.hostname) document.title = d.hostname + ' - CondaTainer';
-    _setText('srv-port',    d.port);
+    _setText('srv-port',    d.port || 'socket');
     _setText('srv-pid',     d.pid);
     _setText('srv-uptime',  d.uptime);
     _setText('srv-version', d.version);
-    _setText('ssh-hint', 'LocalForward ' + d.port + ' localhost:' + d.port);
+    _setText('ssh-hint', d.port ? 'LocalForward ' + d.port + ' localhost:' + d.port : 'Served on a Unix socket');
     if (d.home)    srvHome    = d.home;
     if (d.scratch) srvScratch = d.scratch;
     srvWillSubmit = !!d.will_submit;

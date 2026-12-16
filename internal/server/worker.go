@@ -1,0 +1,168 @@
+package server
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/condatainer/condatainer/internal/config"
+	"github.com/condatainer/condatainer/internal/helper"
+	"github.com/condatainer/condatainer/internal/utils"
+)
+
+// maxSocketPath is the longest socket path the kernel takes, without its terminating NUL.
+const maxSocketPath = 107
+
+var (
+	// ErrSocketPath is a refusal of a socket path that is too long or not absolute.
+	ErrSocketPath = errors.New("bad socket path")
+	// ErrSocketDir is a refusal of a socket directory that is not the user's own or that others can enter.
+	ErrSocketDir = errors.New("bad socket directory")
+	// ErrSocketBusy is a refusal to start over a socket that another worker answers on.
+	ErrSocketBusy = errors.New("socket already in use")
+)
+
+// RunWorker serves the dashboard on the Unix socket at path until SIGTERM or SIGINT.
+//   - The socket is the login: there is no token, helpers are served under /h/{id}/, and no PID file is written.
+//   - The log goes to the worker log file in the state directory, or to stderr when there is none.
+func RunWorker(path string) error {
+	ln, err := listenSocket(path)
+	if err != nil {
+		return err
+	}
+	defer os.Remove(path) //nolint:errcheck
+
+	logOut := io.Writer(os.Stderr)
+	if logPath := config.GetServerWorkerLogPath(); logPath != "" && utils.EnsureWritableDir(config.GetUserStateDir()) {
+		if f, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, utils.PermFile); err == nil {
+			defer f.Close()
+			logOut = f
+		}
+	}
+
+	helper.ForceHelperURL(helper.HelperURLPath)
+	return serve(ln, serveOptions{socket: true, report: func(string) {}, logOut: logOut})
+}
+
+// listenSocket binds a Unix socket at path that only the user can open.
+//   - The path is absolute, and its directory is the user's own with no access for others.
+//   - A socket that answers stops the start. A socket file that refuses connections is left by a dead worker and is replaced.
+//   - Any other kind of file at the path is never removed.
+func listenSocket(path string) (net.Listener, error) {
+	if !filepath.IsAbs(path) {
+		return nil, fmt.Errorf("%w: %s is not absolute", ErrSocketPath, path)
+	}
+	if len(path) > maxSocketPath {
+		return nil, fmt.Errorf("%w: %s is %d bytes, the most is %d", ErrSocketPath, path, len(path), maxSocketPath)
+	}
+	if err := checkSocketDir(filepath.Dir(path)); err != nil {
+		return nil, err
+	}
+	if err := clearStaleSocket(path); err != nil {
+		return nil, err
+	}
+	// The umask makes the socket mode 0600 from its creation.
+	old := syscall.Umask(0o177)
+	ln, err := net.Listen("unix", path)
+	syscall.Umask(old)
+	if err != nil {
+		return nil, fmt.Errorf("listen on %s: %w", path, err)
+	}
+	return ln, nil
+}
+
+// checkSocketDir refuses a directory that is not the user's own or that others can enter.
+func checkSocketDir(dir string) error {
+	info, err := os.Stat(dir)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrSocketDir, err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("%w: %s is not a directory", ErrSocketDir, dir)
+	}
+	if st, ok := info.Sys().(*syscall.Stat_t); ok && int(st.Uid) != os.Getuid() {
+		return fmt.Errorf("%w: %s belongs to another user", ErrSocketDir, dir)
+	}
+	if info.Mode().Perm()&0o007 != 0 {
+		return fmt.Errorf("%w: %s lets others in (mode %04o); use chmod o-rwx", ErrSocketDir, dir, info.Mode().Perm())
+	}
+	return nil
+}
+
+// clearStaleSocket removes the socket file at path when no worker answers on it.
+func clearStaleSocket(path string) error {
+	conn, err := net.DialTimeout("unix", path, time.Second)
+	switch {
+	case err == nil:
+		conn.Close()
+		return fmt.Errorf("%w: a worker answers on %s", ErrSocketBusy, path)
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	case !errors.Is(err, syscall.ECONNREFUSED):
+		return fmt.Errorf("probe %s: %w", path, err)
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil
+	}
+	if info.Mode().Type() != fs.ModeSocket {
+		return fmt.Errorf("%w: %s exists and is not a socket", ErrSocketPath, path)
+	}
+	return os.Remove(path)
+}
+
+// sameOrigin refuses a request that a page on another origin sent.
+//   - It checks the requests that change something and every WebSocket upgrade, since a browser sends the user's logins on both.
+//   - An Origin that names another host is refused with 403. A request with no Origin is a command line client and passes.
+//   - It does not read Content-Type, since a cross-site form can send JSON as text/plain.
+func sameOrigin(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if changesState(r) {
+			if origin := r.Header.Get("Origin"); origin != "" && !originIsHost(origin, r.Host) {
+				http.Error(w, "cross-origin request refused", http.StatusForbidden)
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// changesState reports whether r is a method that changes something, or a WebSocket upgrade.
+func changesState(r *http.Request) bool {
+	switch r.Method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return isWebSocketUpgrade(r)
+	}
+	return true
+}
+
+// originIsHost reports whether the Origin header names host.
+// A default port in either is dropped, since a browser leaves it out of the Origin.
+func originIsHost(origin, host string) bool {
+	u, err := url.Parse(origin)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	return withoutDefaultPort(u.Scheme, u.Host) == withoutDefaultPort(u.Scheme, host)
+}
+
+// withoutDefaultPort lowercases host and drops the port the scheme implies.
+func withoutDefaultPort(scheme, host string) string {
+	host = strings.ToLower(host)
+	switch {
+	case scheme == "http":
+		return strings.TrimSuffix(host, ":80")
+	case scheme == "https":
+		return strings.TrimSuffix(host, ":443")
+	}
+	return host
+}

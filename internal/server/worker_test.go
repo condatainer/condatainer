@@ -7,7 +7,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/condatainer/condatainer/internal/helper"
@@ -181,6 +183,93 @@ func TestForwardedProtoReachesTheHelper(t *testing.T) {
 		got := (<-p.last).header.Get("X-Forwarded-Proto")
 		if got != tc.want {
 			t.Errorf("sent %q: helper saw %q, want %q", tc.sent, got, tc.want)
+		}
+	}
+}
+
+// passedSocket returns a listening Unix socket and a descriptor number that refers to it.
+func passedSocket(t *testing.T, network, addr string) (net.Listener, int) {
+	t.Helper()
+	ln, err := net.Listen(network, addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	var f *os.File
+	switch l := ln.(type) {
+	case *net.UnixListener:
+		f, err = l.File()
+	case *net.TCPListener:
+		f, err = l.File()
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.Close() })
+	return ln, int(f.Fd())
+}
+
+// dupFD returns a copy of fd, since inheritedListener closes the descriptor it is given.
+func dupFD(t *testing.T, fd int) int {
+	t.Helper()
+	n, err := syscall.Dup(fd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestInheritedListenerServesThePassedSocket(t *testing.T) {
+	path := filepath.Join(socketDir(t), "s.sock")
+	_, fd := passedSocket(t, "unix", path)
+	env := map[string]string{"LISTEN_PID": strconv.Itoa(os.Getpid()), "LISTEN_FDS": "1"}
+	ln, err := inheritedListener(func(k string) string { return env[k] }, dupFD(t, fd))
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		c, _ := ln.Accept()
+		c.Close()
+		close(done)
+	}()
+	c, err := net.Dial("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Close()
+	<-done
+	ln.Close()
+	if _, err := os.Stat(path); err != nil {
+		t.Errorf("closing the worker's listener removed the socket file: %v", err)
+	}
+}
+
+func TestInheritedListenerRefusals(t *testing.T) {
+	_, unixFD := passedSocket(t, "unix", filepath.Join(socketDir(t), "s.sock"))
+	_, tcpFD := passedSocket(t, "tcp", "127.0.0.1:0")
+	pipe, _, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { pipe.Close() })
+	me := strconv.Itoa(os.Getpid())
+	tests := []struct {
+		name string
+		env  map[string]string
+		fd   int
+		want error
+	}{
+		{"no variables", nil, unixFD, ErrNoListener},
+		{"another process", map[string]string{"LISTEN_PID": "1", "LISTEN_FDS": "1"}, unixFD, ErrBadInherited},
+		{"two sockets", map[string]string{"LISTEN_PID": me, "LISTEN_FDS": "2"}, unixFD, ErrBadInherited},
+		{"a tcp socket", map[string]string{"LISTEN_PID": me, "LISTEN_FDS": "1"}, tcpFD, ErrBadInherited},
+		{"not a socket", map[string]string{"LISTEN_PID": me, "LISTEN_FDS": "1"}, int(pipe.Fd()), ErrBadInherited},
+	}
+	for _, tc := range tests {
+		_, err := inheritedListener(func(k string) string { return tc.env[k] }, dupFD(t, tc.fd))
+		if !errors.Is(err, tc.want) {
+			t.Errorf("%s: err = %v, want %v", tc.name, err, tc.want)
 		}
 	}
 }

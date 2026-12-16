@@ -7,16 +7,22 @@ import (
 )
 
 var serverWorkerCmd = &cobra.Command{
-	Use:   "worker [flags] --socket path",
+	Use:   "worker [flags] [--socket path]",
 	Args:  cobra.NoArgs,
 	Short: "Serve the dashboard on a Unix socket",
 	Long: `Serve the dashboard on a Unix socket, in the foreground.
 
-- Socket permission controls the access, so there is no sign-in token.
-- The socket folder must exist, owned by current user and others not accessible.
+Socket permission controls the access, so there is no sign-in token.
+Helpers that need own web addresses are not supported.
+
+User starts it with --socket:
+- The folder must exist, owned by the current user and closed to others.
 - In a setgid folder, the folder's group can also open the socket.
-- Helpers that need own web addresses are not supported.
-- It exits when unused, after the time in server.worker_idle.`,
+
+systemd starts it, without --socket:
+- It serves the socket that systemd passes. systemd sets its owner and mode.
+
+It exits when unused, after the time in server.worker_idle.`,
 	Example: `  # Make a private folder on the login node, then start the worker
   mkdir -m 700 /tmp/cnt-$USER
   condatainer server worker --socket /tmp/cnt-$USER/server.sock
@@ -30,8 +36,7 @@ var serverWorkerSocket string
 
 func init() {
 	serverWorkerCmd.Flags().StringVar(&serverWorkerSocket, "socket", "", "Socket file to listen on (full path)")
-	serverWorkerCmd.MarkFlagRequired("socket") //nolint:errcheck
-	settings.AddFlag(serverWorkerCmd.Flags(), "server.worker_idle", "idle", settings.Usage("Exit after this long unused, e.g. 30m (0: never)"))
+	settings.AddFlag(serverWorkerCmd.Flags(), "server.worker_idle", "idle")
 }
 
 func runServerWorker(cmd *cobra.Command, args []string) error {

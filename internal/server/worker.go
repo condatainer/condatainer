@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -30,18 +31,33 @@ var (
 	ErrSocketDir = errors.New("bad socket directory")
 	// ErrSocketBusy is a refusal to start over a socket that another worker answers on.
 	ErrSocketBusy = errors.New("socket already in use")
+	// ErrNoListener is a refusal to start with no socket path and no socket from systemd.
+	ErrNoListener = errors.New("no socket to serve on")
+	// ErrBadInherited is a refusal of a socket from systemd that is not one Unix stream socket.
+	ErrBadInherited = errors.New("bad socket from systemd")
 )
 
+// firstInheritedFD is the number of the first socket that systemd passes.
+const firstInheritedFD = 3
+
 // RunWorker serves the dashboard on the Unix socket at path until SIGTERM or SIGINT.
+//   - An empty path means the socket that systemd passes. systemd owns it, so no check applies and it is left in place on exit.
 //   - The socket is the login: there is no token, helpers are served under /h/{id}/, and no PID file is written.
 //   - The log goes to the worker log file in the state directory, or to stderr when there is none.
 //   - It exits after server.worker_idle with no request in flight and no running task.
 func RunWorker(path string) error {
-	ln, err := listenSocket(path)
+	var ln net.Listener
+	var err error
+	if path == "" {
+		ln, err = inheritedListener(os.Getenv, firstInheritedFD)
+	} else {
+		if ln, err = listenSocket(path); err == nil {
+			defer os.Remove(path) //nolint:errcheck
+		}
+	}
 	if err != nil {
 		return err
 	}
-	defer os.Remove(path) //nolint:errcheck
 
 	logOut := io.Writer(os.Stderr)
 	if logPath := config.GetServerWorkerLogPath(); logPath != "" && utils.EnsureWritableDir(config.GetUserStateDir()) {
@@ -53,6 +69,38 @@ func RunWorker(path string) error {
 
 	helper.ForceHelperURL(helper.HelperURLPath)
 	return serve(ln, serveOptions{socket: true, report: func(string) {}, logOut: logOut, idle: keyWorkerIdle.Get})
+}
+
+// inheritedListener takes the socket that systemd passes as file descriptor fd.
+//   - It is for this process only: LISTEN_PID is its pid and LISTEN_FDS is 1.
+//   - The socket must be a Unix stream socket.
+//   - The descriptor is closed on exec, and the variables are unset, so a child process does not take it for its own.
+func inheritedListener(getenv func(string) string, fd int) (net.Listener, error) {
+	pid, fds := getenv("LISTEN_PID"), getenv("LISTEN_FDS")
+	if pid == "" && fds == "" {
+		return nil, fmt.Errorf("%w: give --socket, or start it from a systemd socket unit", ErrNoListener)
+	}
+	if pid != strconv.Itoa(os.Getpid()) {
+		return nil, fmt.Errorf("%w: LISTEN_PID %q is not this process", ErrBadInherited, pid)
+	}
+	if fds != "1" {
+		return nil, fmt.Errorf("%w: LISTEN_FDS is %q, one socket is needed", ErrBadInherited, fds)
+	}
+	for _, name := range []string{"LISTEN_PID", "LISTEN_FDS", "LISTEN_FDNAMES"} {
+		os.Unsetenv(name) //nolint:errcheck
+	}
+	syscall.CloseOnExec(fd)
+	f := os.NewFile(uintptr(fd), "systemd socket")
+	defer f.Close()
+	ln, err := net.FileListener(f)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrBadInherited, err)
+	}
+	if ln.Addr().Network() != "unix" {
+		ln.Close()
+		return nil, fmt.Errorf("%w: it is a %s socket", ErrBadInherited, ln.Addr().Network())
+	}
+	return ln, nil
 }
 
 // listenSocket binds a Unix socket at path.

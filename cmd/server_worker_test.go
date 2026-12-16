@@ -6,13 +6,14 @@ import (
 	"github.com/condatainer/condatainer/internal/settings"
 )
 
-func TestServerWorkerNeedsASocket(t *testing.T) {
-	if serverWorkerCmd.Flags().Lookup("socket") == nil {
+func TestServerWorkerSocketIsOptional(t *testing.T) {
+	f := serverWorkerCmd.Flags().Lookup("socket")
+	if f == nil {
 		t.Fatal("server worker has no --socket flag")
 	}
 	serverWorkerCmd.SetArgs(nil)
-	if err := serverWorkerCmd.ValidateRequiredFlags(); err == nil {
-		t.Error("server worker started without --socket")
+	if err := serverWorkerCmd.ValidateRequiredFlags(); err != nil {
+		t.Errorf("server worker needs --socket: %v", err)
 	}
 }
 

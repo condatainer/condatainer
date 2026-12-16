@@ -34,6 +34,11 @@ The dashboard HTTP server and the reverse proxy to helper services.
   - The count is taken in the handler, since Go stops tracking a hijacked WebSocket connection.
   - The time restarts when a task ends, so a long build does not make the worker exit as it finishes.
   - A user's own config overrides the site's value. 0 turns the exit off.
+- Without `--socket`, the worker serves the socket that systemd passes as fd 3.
+  - It is taken only when `LISTEN_PID` is the worker's own pid and `LISTEN_FDS` is 1. Any other value is refused.
+  - systemd owns the socket, so the folder, mode and stale-file checks do not apply, and the file is left in place on exit.
+  - The descriptor is closed on exec and the variables are unset, so a helper's child process does not inherit the socket.
+  - A socket that is not a Unix stream socket is refused.
 - The server finishes closing its tunnels before the process exits, after a signal or an idle exit.
 - It writes no PID file. A connection says whether it is alive.
 - It runs beside a server with a port. Both read and write the same state files.

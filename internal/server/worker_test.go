@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/condatainer/condatainer/internal/helper"
 )
 
 // socketDir returns a private directory short enough for a socket path.
@@ -140,5 +142,45 @@ func TestSameOrigin(t *testing.T) {
 				t.Errorf("status = %d, want %d", rec.Code, tc.want)
 			}
 		})
+	}
+}
+
+func TestListenSocketInSetgidDirectoryIsGroupOpen(t *testing.T) {
+	dir := socketDir(t)
+	if err := os.Chmod(dir, 0o750|os.ModeSetgid); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "s.sock")
+	ln, err := listenSocket(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != 0o660 {
+		t.Errorf("socket mode = %04o, want 0660", got)
+	}
+}
+
+func TestForwardedProtoReachesTheHelper(t *testing.T) {
+	p := newPathServer(t, helper.URLModeStrip)
+	h := withForwardedProto(http.HandlerFunc(p.s.servePathProxy))
+	for _, tc := range []struct{ sent, want string }{
+		{"https", "https"},
+		{"", "http"},
+		{"ftp", "http"},
+	} {
+		req := httptest.NewRequest("GET", "http://dash/h/"+pathTestID+"/x", nil)
+		if tc.sent != "" {
+			req.Header.Set("X-Forwarded-Proto", tc.sent)
+		}
+		h.ServeHTTP(httptest.NewRecorder(), req)
+		got := (<-p.last).header.Get("X-Forwarded-Proto")
+		if got != tc.want {
+			t.Errorf("sent %q: helper saw %q, want %q", tc.sent, got, tc.want)
+		}
 	}
 }

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -53,8 +54,9 @@ func RunWorker(path string) error {
 	return serve(ln, serveOptions{socket: true, report: func(string) {}, logOut: logOut})
 }
 
-// listenSocket binds a Unix socket at path that only the user can open.
+// listenSocket binds a Unix socket at path.
 //   - The path is absolute, and its directory is the user's own with no access for others.
+//   - The socket is 0600. In a setgid directory it is 0660, so the directory's group can open it.
 //   - A socket that answers stops the start. A socket file that refuses connections is left by a dead worker and is replaced.
 //   - Any other kind of file at the path is never removed.
 func listenSocket(path string) (net.Listener, error) {
@@ -77,7 +79,27 @@ func listenSocket(path string) (net.Listener, error) {
 	if err != nil {
 		return nil, fmt.Errorf("listen on %s: %w", path, err)
 	}
+	if info, err := os.Stat(filepath.Dir(path)); err == nil && info.Mode()&os.ModeSetgid != 0 {
+		if err := os.Chmod(path, 0o660); err != nil {
+			ln.Close()
+			return nil, fmt.Errorf("chmod %s: %w", path, err)
+		}
+	}
 	return ln, nil
+}
+
+// forwardedProtoKey carries the scheme the front reports to the proxy of a helper.
+type forwardedProtoKey struct{}
+
+// withForwardedProto keeps the front's X-Forwarded-Proto, "http" or "https", for the requests the helper proxy forwards.
+func withForwardedProto(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch proto := r.Header.Get("X-Forwarded-Proto"); proto {
+		case "http", "https":
+			r = r.WithContext(context.WithValue(r.Context(), forwardedProtoKey{}, proto))
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // checkSocketDir refuses a directory that is not the user's own or that others can enter.

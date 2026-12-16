@@ -114,7 +114,7 @@ func serve(ln net.Listener, o serveOptions) error {
 	registerRoutes(mux, s)
 	var handler http.Handler = s.requireToken(s.hostDispatch(mux))
 	if o.socket {
-		handler = sameOrigin(mux)
+		handler = withForwardedProto(sameOrigin(mux))
 	}
 	httpServer := &http.Server{Handler: s.reloadConfig(handler)}
 

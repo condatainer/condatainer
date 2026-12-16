@@ -13,6 +13,7 @@ var serverWorkerCmd = &cobra.Command{
 
 - Socket permission controls the access, so there is no sign-in token.
 - The socket folder must exist, owned by current user and others not accessible.
+- In a setgid folder, the folder's group can also open the socket.
 - Helpers that need own web addresses are not supported.`,
 	Example: `  # Make a private folder on the login node, then start the worker
   mkdir -m 700 /tmp/cnt-$USER

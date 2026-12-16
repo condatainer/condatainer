@@ -10,7 +10,12 @@ The dashboard HTTP server and the reverse proxy to helper services.
 ## Socket worker
 
 - `server worker --socket PATH` serves the dashboard on a Unix socket. File permissions are the whole lock, so it asks for no token.
-- The socket directory is the user's own and closed to others. The socket is mode 0600 from creation, through the umask, with no window of wider rights.
+- The socket directory is the user's own and closed to others.
+- The socket is created under a umask of 0177, so it is never visible with wider rights.
+  - In a setgid directory it is then set to 0660, so the front's group can connect.
+  - In any other directory it stays 0600, since the user's own group is often a whole lab.
+- The front's `X-Forwarded-Proto` reaches a helper app, when it is `http` or `https`. The proxy sets `http` itself, which is wrong behind HTTPS.
+  - Only the worker trusts it, since its one client is the front.
 - A live worker is told from a dead one by a connection. A file that is not a socket is never removed.
 - The mode comes from the command alone, not from config, because a user's config overrides the site's.
   - Helpers are always served under `/h/{id}/`. A helper with no path mode is refused at submit.

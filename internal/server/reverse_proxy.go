@@ -464,6 +464,9 @@ func hostRewrite(target *url.URL) func(*httputil.ProxyRequest) {
 		if !isWebSocketUpgrade(req) {
 			proxyReq.SetXForwarded()
 			req.Header.Set("X-Forwarded-Host", originalHost)
+			if proto, ok := proxyReq.In.Context().Value(forwardedProtoKey{}).(string); ok {
+				req.Header.Set("X-Forwarded-Proto", proto)
+			}
 		}
 		// Overwrite the primary Host/Origin headers to satisfy backend binding checks.
 		req.Host = target.Host

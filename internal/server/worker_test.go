@@ -31,11 +31,12 @@ func socketDir(t *testing.T) string {
 
 func TestListenSocketIsPrivate(t *testing.T) {
 	path := filepath.Join(socketDir(t), "s.sock")
-	ln, err := listenSocket(path)
+	ln, lock, err := listenSocket(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer ln.Close()
+	defer lock.Close()
 	info, err := os.Stat(path)
 	if err != nil {
 		t.Fatal(err)
@@ -55,11 +56,12 @@ func TestListenSocketRefusals(t *testing.T) {
 		t.Fatal(err)
 	}
 	busyPath := filepath.Join(socketDir(t), "s.sock")
-	busy, err := listenSocket(busyPath)
+	busy, busyLock, err := listenSocket(busyPath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer busy.Close()
+	defer busyLock.Close()
 
 	tests := []struct {
 		name string
@@ -75,7 +77,7 @@ func TestListenSocketRefusals(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, err := listenSocket(tc.path); !errors.Is(err, tc.want) {
+			if _, _, err := listenSocket(tc.path); !errors.Is(err, tc.want) {
 				t.Errorf("err = %v, want %v", err, tc.want)
 			}
 		})
@@ -92,22 +94,24 @@ func TestListenSocketRefusals(t *testing.T) {
 
 func TestListenSocketReplacesStaleFile(t *testing.T) {
 	path := filepath.Join(socketDir(t), "s.sock")
-	first, err := listenSocket(path)
+	first, firstLock, err := listenSocket(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A killed worker leaves its file: close the listener without removing it.
+	// A killed worker leaves its file and its lock ends: close both without removing the file.
 	first.(*net.UnixListener).SetUnlinkOnClose(false)
 	first.Close()
+	firstLock.Close()
 	if _, err := os.Lstat(path); err != nil {
 		t.Fatalf("setup: the stale file is gone: %v", err)
 	}
 
-	ln, err := listenSocket(path)
+	ln, lock, err := listenSocket(path)
 	if err != nil {
 		t.Fatalf("a stale socket file stopped the start: %v", err)
 	}
 	ln.Close()
+	lock.Close()
 }
 
 func TestSameOrigin(t *testing.T) {
@@ -153,11 +157,12 @@ func TestListenSocketInSetgidDirectoryIsGroupOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := filepath.Join(dir, "s.sock")
-	ln, err := listenSocket(path)
+	ln, lock, err := listenSocket(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer ln.Close()
+	defer lock.Close()
 	info, err := os.Stat(path)
 	if err != nil {
 		t.Fatal(err)
@@ -271,5 +276,24 @@ func TestInheritedListenerRefusals(t *testing.T) {
 		if !errors.Is(err, tc.want) {
 			t.Errorf("%s: err = %v, want %v", tc.name, err, tc.want)
 		}
+	}
+}
+
+func TestListenSocketLockStopsASecondWorker(t *testing.T) {
+	path := filepath.Join(socketDir(t), "s.sock")
+	_, lock, err := listenSocket(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	// The first worker's socket file is gone, as when it has not yet bound: the lock alone stops the second.
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := listenSocket(path); !errors.Is(err, ErrSocketBusy) {
+		t.Fatalf("a second worker took the lock: %v", err)
+	}
+	if _, err := os.Lstat(path + ".lock"); err != nil {
+		t.Errorf("the lock file was removed: %v", err)
 	}
 }

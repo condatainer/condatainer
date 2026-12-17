@@ -58,10 +58,11 @@ func runWorker(t *testing.T, limit time.Duration) (sock string, exited <-chan er
 	idleCheckEvery = 10 * time.Millisecond
 	t.Cleanup(func() { idleCheckEvery = 10 * time.Second })
 	sock = filepath.Join(socketDir(t), "w.sock")
-	ln, err := listenSocket(sock)
+	ln, lock, err := listenSocket(sock)
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { lock.Close() })
 	ch := make(chan error, 1)
 	go func() {
 		ch <- serve(ln, serveOptions{socket: true, report: func(string) {}, logOut: io.Discard, idle: func() time.Duration { return limit }})

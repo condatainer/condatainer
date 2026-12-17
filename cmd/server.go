@@ -28,14 +28,15 @@ Server (start, stop, restart, status):
 - The port is remembered after the first start.
 - The token is private and stays the same across restarts.
 
-Worker (worker):
-- It serves the same dashboard on a Unix socket in the foreground.
+Worker (worker, launch):
+- worker serves the dashboard on a Unix socket in the foreground.
+- launch starts a worker unless one is already running, for a front.
 - It needs no token. Socket permission controls the access.`,
 }
 
 func init() {
 	rootCmd.AddCommand(serverCmd)
-	serverCmd.AddCommand(serverStartCmd, serverStopCmd, serverStatusCmd, serverRestartCmd, serverWorkerCmd)
+	serverCmd.AddCommand(serverStartCmd, serverStopCmd, serverStatusCmd, serverRestartCmd, serverWorkerCmd, serverLaunchCmd)
 }
 
 // requireLoginNode refuses the commands that start or stop the server inside a

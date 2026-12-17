@@ -16,7 +16,12 @@ The dashboard HTTP server and the reverse proxy to helper services.
   - In any other directory it stays 0600, since the user's own group is often a whole lab.
 - The front's `X-Forwarded-Proto` reaches a helper app, when it is `http` or `https`. The proxy sets `http` itself, which is wrong behind HTTPS.
   - Only the worker trusts it, since its one client is the front.
-- A live worker is told from a dead one by a connection. A file that is not a socket is never removed.
+- A worker holds an exclusive `flock` on `PATH.lock` until it exits. A second worker cannot take it and stops.
+  - Two workers that start together then cannot remove each other's socket.
+  - The lock file is never removed, since a removed lock file lets two workers lock different files.
+  - The lock needs a local disk.
+- With the lock held, a socket that answers still stops the start, since systemd may own it. One that refuses connections is replaced.
+- A file at the path that is not a socket is never removed.
 - The mode comes from the command alone, not from config, because a user's config overrides the site's.
   - Helpers are always served under `/h/{id}/`. A helper with no path mode is refused at submit.
   - No request is routed by a `.localhost` host name.
@@ -39,6 +44,11 @@ The dashboard HTTP server and the reverse proxy to helper services.
   - systemd owns the socket, so the folder, mode and stale-file checks do not apply, and the file is left in place on exit.
   - The descriptor is closed on exec and the variables are unset, so a helper's child process does not inherit the socket.
   - A socket that is not a Unix stream socket is refused.
+- `server launch DIR` is the start for a front that runs commands through `sudo`. It takes one fixed argument, so a sudoers rule can name the whole command line.
+  - The socket is `DIR/<user>/server.sock`, with the user taken from the process. The front cannot choose another path.
+  - It starts the same worker with no input or output and in a session of its own, then waits for the socket to answer.
+  - It checks the path and the directory itself, so a wrong setup is reported there, not lost in the worker's log.
+  - Several launches together start several workers. The lock leaves one, and every launch returns when it answers.
 - The server finishes closing its tunnels before the process exits, after a signal or an idle exit.
 - It writes no PID file. A connection says whether it is alive.
 - It runs beside a server with a port. Both read and write the same state files.

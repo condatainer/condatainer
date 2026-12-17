@@ -51,7 +51,10 @@ func RunWorker(path string) error {
 	if path == "" {
 		ln, err = inheritedListener(os.Getenv, firstInheritedFD)
 	} else {
-		if ln, err = listenSocket(path); err == nil {
+		var lock *os.File
+		if ln, lock, err = listenSocket(path); err == nil {
+			// The lock is released last, after the socket file is gone.
+			defer lock.Close()
 			defer os.Remove(path) //nolint:errcheck
 		}
 	}
@@ -103,38 +106,72 @@ func inheritedListener(getenv func(string) string, fd int) (net.Listener, error)
 	return ln, nil
 }
 
-// listenSocket binds a Unix socket at path.
-//   - The path is absolute, and its directory is the user's own with no access for others.
-//   - The socket is 0600. In a setgid directory it is 0660, so the directory's group can open it.
-//   - A socket that answers stops the start. A socket file that refuses connections is left by a dead worker and is replaced.
-//   - Any other kind of file at the path is never removed.
-func listenSocket(path string) (net.Listener, error) {
+// checkSocketPath refuses a socket path that is not absolute or that is too long for the kernel.
+func checkSocketPath(path string) error {
 	if !filepath.IsAbs(path) {
-		return nil, fmt.Errorf("%w: %s is not absolute", ErrSocketPath, path)
+		return fmt.Errorf("%w: %s is not absolute", ErrSocketPath, path)
 	}
 	if len(path) > maxSocketPath {
-		return nil, fmt.Errorf("%w: %s is %d bytes, the most is %d", ErrSocketPath, path, len(path), maxSocketPath)
+		return fmt.Errorf("%w: %s is %d bytes, the most is %d", ErrSocketPath, path, len(path), maxSocketPath)
+	}
+	return nil
+}
+
+// listenSocket binds a Unix socket at path, and returns the lock file that the worker holds until it exits.
+//   - The path is absolute, and its directory is the user's own with no access for others.
+//   - The socket is 0600. In a setgid directory it is 0660, so the directory's group can open it.
+//   - The lock is PATH.lock, taken exclusively. A second worker cannot take it, so two that start together cannot remove each other's socket.
+//   - A socket that answers stops the start. A socket file that refuses connections is left by a dead worker and is replaced.
+//   - Any other kind of file at the path is never removed.
+func listenSocket(path string) (net.Listener, *os.File, error) {
+	if err := checkSocketPath(path); err != nil {
+		return nil, nil, err
 	}
 	if err := checkSocketDir(filepath.Dir(path)); err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+	lock, err := lockSocket(path)
+	if err != nil {
+		return nil, nil, err
 	}
 	if err := clearStaleSocket(path); err != nil {
-		return nil, err
+		lock.Close()
+		return nil, nil, err
 	}
 	// The umask makes the socket mode 0600 from its creation.
 	old := syscall.Umask(0o177)
 	ln, err := net.Listen("unix", path)
 	syscall.Umask(old)
 	if err != nil {
-		return nil, fmt.Errorf("listen on %s: %w", path, err)
+		lock.Close()
+		return nil, nil, fmt.Errorf("listen on %s: %w", path, err)
 	}
 	if info, err := os.Stat(filepath.Dir(path)); err == nil && info.Mode()&os.ModeSetgid != 0 {
 		if err := os.Chmod(path, 0o660); err != nil {
 			ln.Close()
-			return nil, fmt.Errorf("chmod %s: %w", path, err)
+			lock.Close()
+			return nil, nil, fmt.Errorf("chmod %s: %w", path, err)
 		}
 	}
-	return ln, nil
+	return ln, lock, nil
+}
+
+// lockSocket takes the exclusive lock on PATH.lock without waiting.
+// The lock ends when the file is closed or the process exits. The file is never removed.
+func lockSocket(path string) (*os.File, error) {
+	name := path + ".lock"
+	f, err := os.OpenFile(name, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("open %s: %w", name, err)
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		f.Close()
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return nil, fmt.Errorf("%w: a worker holds %s", ErrSocketBusy, name)
+		}
+		return nil, fmt.Errorf("lock %s: %w", name, err)
+	}
+	return f, nil
 }
 
 // forwardedProtoKey carries the scheme the front reports to the proxy of a helper.

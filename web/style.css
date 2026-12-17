@@ -42,7 +42,7 @@ body{font-family:var(--sans);font-size:14px;color:var(--text);background:var(--b
 input,textarea,select,.selectable,
 .tv-pre,.tv-err,.term-box,.prog-pill-log,
 .log-line,.log-pre,.d-val,.d-val-col,.code-block>:not(button),.code-chunk code,
-.jc-lastmsg,.ov-notice,.oc-note,.modal-question,.modal-error,.modal-empty{-webkit-user-select:text;user-select:text;}
+.jc-lastmsg,.ov-notice,.modal-question,.modal-error,.modal-empty{-webkit-user-select:text;user-select:text;}
 a{color:var(--accent);text-decoration:none;}
 a:hover{text-decoration:underline;}
 input,button,select{font-family:inherit;font-size:inherit;}
@@ -585,30 +585,14 @@ code{font-family:var(--mono);}
 .settings-p{font-size:12px;color:var(--muted);margin-bottom:8px;}
 .links-list{display:flex;flex-direction:column;gap:6px;}
 
-/* ── Overlay Create modal ───────────────── */
-/* Interactive prompts may contain URLs — uppercasing would break them. */
-.field-label.oc-prompt{text-transform:none;letter-spacing:normal;word-break:break-word;}
+/* ── Modal rows ───────────────── */
 .oc-row-name{font-size:14px;font-weight:600;}
-.oc-alias{font-family:var(--mono);font-size:12px;color:var(--accent);}
 #confirm-modal-message{white-space:pre-line;}
 .hm-layer{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);}
 .hm-layer select{background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--text);padding:3px 6px;font-size:12px;}
 .oc-description{display:block;font-size:12px;color:var(--muted);font-weight:400;}
-.oc-hdr{margin-bottom:6px;}
-.oc-title{font-size:16px;font-weight:700;line-height:1.4;word-break:break-all;}
-.oc-title .badge{vertical-align:2px;margin-left:2px;}
-.oc-title .td-muted{font-size:13px;font-weight:500;}
-#oc-detail .f-divider{margin:16px 0 10px;}
-.oc-concrete{font-family:var(--mono);font-size:14px;font-weight:600;color:var(--accent);word-break:break-all;}
-.oc-note{display:flex;gap:6px;align-items:flex-start;font-size:12.5px;color:var(--muted);margin-top:10px;line-height:1.5;}
-.oc-note .icon{flex-shrink:0;margin-top:1px;}
 .oc-group-hdr{padding:10px 12px 4px;font-size:12px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;}
 .oc-ftr{justify-content:space-between;align-items:center;}
-.oc-anaconda-link{font-size:12.5px;color:var(--muted);}
-.oc-anaconda-link:hover{color:var(--accent);}
-/* Room for the absolutely-positioned combo dropdowns (max-height 160px). */
-#oc-detail{min-height:340px;}
-#oc-detail .field{margin-bottom:12px;}
 
 /* Shown when the server answers 401: this browser is no longer signed in. Same tint as .ov-notice.error. */
 .signed-out{position:fixed;top:0;left:0;right:0;z-index:1000;padding:10px 16px;background:color-mix(in srgb,var(--danger) 7%,var(--surface));border-bottom:1px solid color-mix(in srgb,var(--danger) 25%,transparent);color:var(--danger);font-size:13px;text-align:center;-webkit-user-select:text;user-select:text;}

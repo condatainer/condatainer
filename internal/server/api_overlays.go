@@ -17,6 +17,7 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact"
 	artifactcache "github.com/condatainer/condatainer/internal/artifact/cache"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
+	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/image/ext3"
 	"github.com/condatainer/condatainer/internal/logging"
@@ -182,6 +183,18 @@ func (s *srv) handleRemove(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]bool{"ok": true})
 }
 
+// removeBlocker says why the overlay at path cannot be removed, or "" when it can.
+// A removal needs a writable folder and a writable image. An image in use is not checked here.
+func removeBlocker(path string) string {
+	switch {
+	case !utils.CanWriteToDir(filepath.Dir(path)):
+		return "The folder is read-only"
+	case !utils.CanWriteToFile(path):
+		return "The overlay is write-protected"
+	}
+	return ""
+}
+
 // handleOverlaysList serves GET /api/overlays — lists module (.sqf) overlays.
 //
 // Scans directly rather than through container.InstalledOverlays: that map's
@@ -205,6 +218,8 @@ func (s *srv) handleOverlaysList(w http.ResponseWriter, r *http.Request) {
 		Size        int64  `json:"size"`
 		Type        string `json:"type"`
 		Format      string `json:"format"`
+		Layer       string `json:"layer,omitempty"`
+		Protected   string `json:"protected,omitempty"`
 		Description string `json:"description,omitempty"`
 	}
 	var entries []overlayEntry
@@ -225,6 +240,10 @@ func (s *srv) handleOverlaysList(w http.ResponseWriter, r *http.Request) {
 			Type:   string(artifact.TypeApp),
 			Format: strings.TrimPrefix(strings.ToLower(filepath.Ext(path)), "."),
 		}
+		if layer := config.LayerOfPath(path); layer != config.LayerUnknown {
+			entry.Layer = string(layer)
+		}
+		entry.Protected = removeBlocker(path)
 		if rt, err := meta.ReadRuntimeWithCache(path, records); err == nil {
 			entry.Type = string(rt.Type)
 			entry.Description = rt.Description

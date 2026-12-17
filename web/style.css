@@ -41,7 +41,7 @@ body{font-family:var(--sans);font-size:14px;color:var(--text);background:var(--b
    override the inherited -webkit-user-select:none from body. */
 input,textarea,select,.selectable,
 .tv-pre,.tv-err,.term-box,.prog-pill-log,
-.log-line,.log-pre,.d-val,.d-val-col,.code-block>:not(button),.code-chunk code,
+.log-line,.log-pre,.d-val,.d-val-col,.code-chunk code,
 .jc-lastmsg,.ov-notice,.modal-question,.modal-error,.modal-empty{-webkit-user-select:text;user-select:text;}
 a{color:var(--accent);text-decoration:none;}
 a:hover{text-decoration:underline;}
@@ -467,10 +467,6 @@ th.file-actions-cell{width:112px;} /* fits the 3 buttons of a folder row (star, 
 .info-item{display:flex;flex-direction:column;gap:2px;}
 .info-k{font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);}
 .info-v{font-family:var(--mono);font-size:14px;}
-.code-block{background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-sm);padding:10px 12px;font-family:var(--mono);font-size:13px;color:var(--success);display:flex;align-items:center;gap:10px;}
-.code-block>:first-child{flex:1;}
-.code-block button{flex-shrink:0;align-self:flex-start;}
-.code-block.pre{white-space:pre;align-items:flex-start;}
 
 /* ── Modal ────────────────────────────────── */
 .modal-backdrop{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:40;display:none;align-items:center;justify-content:center;}

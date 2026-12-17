@@ -399,7 +399,6 @@ function _setStatus(alive, d) {
     _setText('srv-pid',     d.pid);
     _setText('srv-uptime',  d.uptime);
     _setText('srv-version', d.version);
-    _setText('ssh-hint', d.port ? 'LocalForward ' + d.port + ' localhost:' + d.port : 'Served on a Unix socket');
     if (d.home)    srvHome    = d.home;
     if (d.scratch) srvScratch = d.scratch;
     srvWillSubmit = !!d.will_submit;
@@ -522,16 +521,6 @@ gid('app').addEventListener('click', e => {
 });
 
 /* ── Copy helpers ────────────────────────── */
-function initCodeBlocks() {
-  document.querySelectorAll('.code-block').forEach(el => {
-    if (el.querySelector('button')) return;
-    const btn = document.createElement('button');
-    btn.className = 'btn btn-sm';
-    btn.innerHTML = iconSvg('content_copy');
-    btn.onclick = function() { copyStr(el.querySelector(':not(button)')?.textContent || '', this); };
-    el.appendChild(btn);
-  });
-}
 function copyStr(str, btn) {
   navigator.clipboard.writeText(str).then(() => {
     const o = btn.innerHTML;
@@ -539,4 +528,3 @@ function copyStr(str, btn) {
     setTimeout(() => { btn.innerHTML = o; }, 1500);
   });
 }
-initCodeBlocks();

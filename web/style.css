@@ -375,7 +375,8 @@ input,button,select{font-family:inherit;font-size:inherit;}
 .data-table th{text-align:left;padding:7px 10px;color:var(--muted);font-weight:600;font-size:12px;text-transform:uppercase;letter-spacing:.04em;border-bottom:1px solid var(--border);white-space:nowrap;position:sticky;top:0;background:var(--surface);z-index:1;}
 .data-table td{padding:9px 10px;border-bottom:1px solid var(--border);vertical-align:middle;}
 .data-table tbody tr:last-child td{border-bottom:none;}
-.data-table tbody tr{cursor:pointer;transition:background 100ms;}
+.data-table tbody tr{transition:background 100ms;}
+.data-table tbody tr[data-idx],.data-table tbody tr[data-id]{cursor:pointer;}
 .data-table tbody tr:hover{background:var(--hover);}
 .data-table tbody tr.selected{background:color-mix(in srgb,var(--accent) 7%,var(--surface));}
 .tbl-wrap{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);overflow:auto;flex:1;}

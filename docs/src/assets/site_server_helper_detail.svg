@@ -1,0 +1,107 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 800" role="img" aria-labelledby="hd-title hd-desc" font-family="inherit">
+  <title id="hd-title">The life of a helper in detail</title>
+  <desc id="hd-desc">The worker writes the run to the state files on the shared disk and submits the job to the scheduler as the user. The scheduler starts the job on a compute node. The job writes a start event and a ready event with its node and port. The worker reads the events every second and opens a tunnel to the node and port. A request for the helper's address goes from the front to the worker and through the tunnel to the helper, and the response returns the same way. When the job ends it writes a done event, which the worker reads and then closes the tunnel.</desc>
+  <style>
+    .hd-head { fill: var(--sl-color-gray-6, #f1f2f6); stroke: var(--sl-color-gray-4, #8b8f9c); stroke-width: 1.5; }
+    .hd-name { fill: var(--sl-color-white, #14161c); font-size: 15px; font-weight: 600; }
+    .hd-sub { fill: var(--sl-color-gray-3, #5c606d); font-size: 12px; }
+    .hd-life { stroke: var(--sl-color-gray-4, #8b8f9c); stroke-width: 1; stroke-dasharray: 5 5; }
+    .hd-label { fill: var(--sl-color-text, #2b2e38); font-size: 14px; paint-order: stroke; stroke: var(--sl-color-bg, #fff); stroke-width: 5px; stroke-linejoin: round; }
+    .hd-note { fill: var(--sl-color-gray-3, #5c606d); font-size: 13px; paint-order: stroke; stroke: var(--sl-color-bg, #fff); stroke-width: 5px; stroke-linejoin: round; }
+    .hd-divider { stroke: var(--sl-color-gray-3, #5c606d); stroke-width: 1.5; stroke-dasharray: 6 5; }
+    .hd-cmd { fill: none; stroke: var(--sl-color-green, #2f9e5b); stroke-width: 2; }
+    .hd-file { fill: none; stroke: var(--sl-color-purple, #8a5cd0); stroke-width: 2; }
+    .hd-unix { fill: none; stroke: var(--sl-color-accent, #4a63d6); stroke-width: 2; }
+    .hd-tunnel { fill: none; stroke: var(--sl-color-orange, #d9822b); stroke-width: 2; }
+    .hd-h-cmd { fill: var(--sl-color-green, #2f9e5b); }
+    .hd-h-file { fill: var(--sl-color-purple, #8a5cd0); }
+    .hd-h-unix { fill: var(--sl-color-accent, #4a63d6); }
+    .hd-h-tunnel { fill: var(--sl-color-orange, #d9822b); }
+  </style>
+  <defs>
+    <marker id="hd-head-cmd" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="hd-h-cmd"/></marker>
+    <marker id="hd-head-file" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="hd-h-file"/></marker>
+    <marker id="hd-head-unix" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="hd-h-unix"/></marker>
+    <marker id="hd-head-tunnel" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="hd-h-tunnel"/></marker>
+  </defs>
+
+  <line class="hd-life" x1="80" y1="62" x2="80" y2="690"/>
+  <line class="hd-life" x1="270" y1="62" x2="270" y2="690"/>
+  <line class="hd-life" x1="470" y1="62" x2="470" y2="690"/>
+  <line class="hd-life" x1="650" y1="62" x2="650" y2="690"/>
+  <line class="hd-life" x1="820" y1="62" x2="820" y2="690"/>
+  <rect class="hd-head" x="15" y="16" width="130" height="46" rx="8"/>
+  <text class="hd-name" x="80" y="36" text-anchor="middle">Front</text>
+  <text class="hd-sub" x="80" y="53" text-anchor="middle">the site's choice</text>
+  <rect class="hd-head" x="205" y="16" width="130" height="46" rx="8"/>
+  <text class="hd-name" x="270" y="36" text-anchor="middle">Worker</text>
+  <text class="hd-sub" x="270" y="53" text-anchor="middle">runs as alice</text>
+  <rect class="hd-head" x="405" y="16" width="130" height="46" rx="8"/>
+  <text class="hd-name" x="470" y="36" text-anchor="middle">State files</text>
+  <text class="hd-sub" x="470" y="53" text-anchor="middle">on the shared disk</text>
+  <rect class="hd-head" x="585" y="16" width="130" height="46" rx="8"/>
+  <text class="hd-name" x="650" y="36" text-anchor="middle">Scheduler</text>
+  <text class="hd-sub" x="650" y="53" text-anchor="middle">the cluster's</text>
+  <rect class="hd-head" x="755" y="16" width="130" height="46" rx="8"/>
+  <text class="hd-name" x="820" y="36" text-anchor="middle">Helper job</text>
+  <text class="hd-sub" x="820" y="53" text-anchor="middle">on a compute node</text>
+  <rect class="hd-head" x="15" y="690" width="130" height="46" rx="8"/>
+  <text class="hd-name" x="80" y="710" text-anchor="middle">Front</text>
+  <text class="hd-sub" x="80" y="727" text-anchor="middle">the site's choice</text>
+  <rect class="hd-head" x="205" y="690" width="130" height="46" rx="8"/>
+  <text class="hd-name" x="270" y="710" text-anchor="middle">Worker</text>
+  <text class="hd-sub" x="270" y="727" text-anchor="middle">runs as alice</text>
+  <rect class="hd-head" x="405" y="690" width="130" height="46" rx="8"/>
+  <text class="hd-name" x="470" y="710" text-anchor="middle">State files</text>
+  <text class="hd-sub" x="470" y="727" text-anchor="middle">on the shared disk</text>
+  <rect class="hd-head" x="585" y="690" width="130" height="46" rx="8"/>
+  <text class="hd-name" x="650" y="710" text-anchor="middle">Scheduler</text>
+  <text class="hd-sub" x="650" y="727" text-anchor="middle">the cluster's</text>
+  <rect class="hd-head" x="755" y="690" width="130" height="46" rx="8"/>
+  <text class="hd-name" x="820" y="710" text-anchor="middle">Helper job</text>
+  <text class="hd-sub" x="820" y="727" text-anchor="middle">on a compute node</text>
+  <line class="hd-divider" x1="20" y1="88" x2="880" y2="88"/>
+  <text class="hd-note" x="450" y="92" text-anchor="middle">submit the job</text>
+  <path class="hd-file" d="M274 126 H468" marker-end="url(#hd-head-file)"/>
+  <text class="hd-label" x="370" y="119" text-anchor="middle">1  write the run</text>
+  <path class="hd-cmd" d="M274 158 H648" marker-end="url(#hd-head-cmd)"/>
+  <text class="hd-label" x="460" y="151" text-anchor="middle">2  submit the job as alice</text>
+  <line class="hd-divider" x1="20" y1="190" x2="880" y2="190"/>
+  <text class="hd-note" x="450" y="194" text-anchor="middle">the job runs</text>
+  <path class="hd-cmd" d="M654 228 H818" marker-end="url(#hd-head-cmd)"/>
+  <text class="hd-label" x="735" y="221" text-anchor="middle">3  start the job</text>
+  <path class="hd-file" d="M816 260 H472" marker-end="url(#hd-head-file)"/>
+  <text class="hd-label" x="645" y="253" text-anchor="middle">4  start event: node, job id</text>
+  <path class="hd-file" d="M816 292 H472" marker-end="url(#hd-head-file)"/>
+  <text class="hd-label" x="645" y="285" text-anchor="middle">5  ready event: port, walltime</text>
+  <line class="hd-divider" x1="20" y1="322" x2="880" y2="322"/>
+  <text class="hd-note" x="450" y="326" text-anchor="middle">the worker connects</text>
+  <path class="hd-file" d="M274 360 H468" marker-end="url(#hd-head-file)"/>
+  <text class="hd-label" x="370" y="353" text-anchor="middle">6  read the events</text>
+  <path class="hd-tunnel" d="M274 392 H818" marker-end="url(#hd-head-tunnel)"/>
+  <text class="hd-label" x="545" y="385" text-anchor="middle">7  open a tunnel to the node and port</text>
+  <line class="hd-divider" x1="20" y1="422" x2="880" y2="422"/>
+  <text class="hd-note" x="450" y="426" text-anchor="middle">use the helper</text>
+  <path class="hd-unix" d="M84 460 H268" marker-end="url(#hd-head-unix)"/>
+  <text class="hd-label" x="175" y="453" text-anchor="middle">8  request /h/&lt;id&gt;/</text>
+  <path class="hd-tunnel" d="M274 492 H818" marker-end="url(#hd-head-tunnel)"/>
+  <text class="hd-label" x="545" y="485" text-anchor="middle">9  forward through the tunnel</text>
+  <path class="hd-tunnel" d="M816 524 H272" marker-end="url(#hd-head-tunnel)"/>
+  <text class="hd-label" x="545" y="517" text-anchor="middle">10  response</text>
+  <path class="hd-unix" d="M266 556 H82" marker-end="url(#hd-head-unix)"/>
+  <text class="hd-label" x="175" y="549" text-anchor="middle">11  response</text>
+  <line class="hd-divider" x1="20" y1="586" x2="880" y2="586"/>
+  <text class="hd-note" x="450" y="590" text-anchor="middle">the job ends</text>
+  <path class="hd-file" d="M816 624 H472" marker-end="url(#hd-head-file)"/>
+  <text class="hd-label" x="645" y="617" text-anchor="middle">12  done event</text>
+  <path class="hd-file" d="M274 656 H468" marker-end="url(#hd-head-file)"/>
+  <text class="hd-label" x="370" y="649" text-anchor="middle">13  read the done event</text>
+  <line class="hd-cmd" x1="40" y1="772" x2="72" y2="772"/>
+  <text class="hd-sub" x="82" y="776" style="font-size:13px">commands</text>
+  <line class="hd-file" x1="174" y1="772" x2="206" y2="772"/>
+  <text class="hd-sub" x="216" y="776" style="font-size:13px">files on the shared disk</text>
+  <line class="hd-tunnel" x1="433" y1="772" x2="465" y2="772"/>
+  <text class="hd-sub" x="475" y="776" style="font-size:13px">tunnel to the node</text>
+  <line class="hd-unix" x1="645" y1="772" x2="677" y2="772"/>
+  <text class="hd-sub" x="687" y="776" style="font-size:13px">http over unix socket</text>
+</svg>

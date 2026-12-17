@@ -27,7 +27,7 @@ var (
 
 	keyWorkerIdle = settings.Walltime("server.worker_idle",
 		settings.Default("30m"), settings.Order(5), settings.AllowZero(),
-		settings.Help("A socket worker exits after this long with no open page or running task. 0 never exits."),
+		settings.Help("A socket worker exits after this long with no request in flight or running task. 0 never exits."),
 		settings.Suggest("10m", "30m", "1h", "4h", "0"))
 )
 

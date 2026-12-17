@@ -1,0 +1,102 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 620" role="img" aria-labelledby="sh-title sh-desc" font-family="inherit">
+  <title id="sh-title">How a helper is started and reached through the site server</title>
+  <desc id="sh-desc">To start a helper, the browser sends the request through the front to the worker, which submits the job to the scheduler as the user. The scheduler runs it on a compute node, and the worker opens a tunnel to the node when the job is ready. To open the helper, the browser sends a request for its address through the front to the worker, which looks up the helper among the user's own runs and sends the request through the tunnel to the helper, and the response returns the same way.</desc>
+  <style>
+    .sh-head { fill: var(--sl-color-gray-6, #f1f2f6); stroke: var(--sl-color-gray-4, #8b8f9c); stroke-width: 1.5; }
+    .sh-name { fill: var(--sl-color-white, #14161c); font-size: 15px; font-weight: 600; }
+    .sh-sub { fill: var(--sl-color-gray-3, #5c606d); font-size: 12px; }
+    .sh-life { stroke: var(--sl-color-gray-4, #8b8f9c); stroke-width: 1; stroke-dasharray: 5 5; }
+    .sh-label { fill: var(--sl-color-text, #2b2e38); font-size: 14px; paint-order: stroke; stroke: var(--sl-color-bg, #fff); stroke-width: 5px; stroke-linejoin: round; }
+    .sh-note { fill: var(--sl-color-gray-3, #5c606d); font-size: 13px; paint-order: stroke; stroke: var(--sl-color-bg, #fff); stroke-width: 5px; stroke-linejoin: round; }
+    .sh-divider { stroke: var(--sl-color-gray-3, #5c606d); stroke-width: 1.5; stroke-dasharray: 6 5; }
+    .sh-https { fill: none; stroke: var(--sl-color-red, #d1453b); stroke-width: 2; }
+    .sh-cmd { fill: none; stroke: var(--sl-color-green, #2f9e5b); stroke-width: 2; }
+    .sh-unix { fill: none; stroke: var(--sl-color-accent, #4a63d6); stroke-width: 2; }
+    .sh-tunnel { fill: none; stroke: var(--sl-color-orange, #d9822b); stroke-width: 2; }
+    .sh-h-https { fill: var(--sl-color-red, #d1453b); }
+    .sh-h-cmd { fill: var(--sl-color-green, #2f9e5b); }
+    .sh-h-unix { fill: var(--sl-color-accent, #4a63d6); }
+    .sh-h-tunnel { fill: var(--sl-color-orange, #d9822b); }
+  </style>
+  <defs>
+    <marker id="sh-head-https" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="sh-h-https"/></marker>
+    <marker id="sh-head-cmd" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="sh-h-cmd"/></marker>
+    <marker id="sh-head-unix" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="sh-h-unix"/></marker>
+    <marker id="sh-head-tunnel" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="sh-h-tunnel"/></marker>
+  </defs>
+
+  <!-- lifelines -->
+  <line class="sh-life" x1="80" y1="62" x2="80" y2="514"/>
+  <line class="sh-life" x1="270" y1="62" x2="270" y2="514"/>
+  <line class="sh-life" x1="470" y1="62" x2="470" y2="514"/>
+  <line class="sh-life" x1="650" y1="62" x2="650" y2="514"/>
+  <line class="sh-life" x1="820" y1="62" x2="820" y2="514"/>
+
+  <!-- head and foot boxes -->
+  <rect class="sh-head" x="15" y="16" width="130" height="46" rx="8"/>
+  <text class="sh-name" x="80" y="36" text-anchor="middle">Browser</text>
+  <text class="sh-sub" x="80" y="53" text-anchor="middle">alice</text>
+  <rect class="sh-head" x="205" y="16" width="130" height="46" rx="8"/>
+  <text class="sh-name" x="270" y="36" text-anchor="middle">Front</text>
+  <text class="sh-sub" x="270" y="53" text-anchor="middle">the site's choice</text>
+  <rect class="sh-head" x="405" y="16" width="130" height="46" rx="8"/>
+  <text class="sh-name" x="470" y="36" text-anchor="middle">Worker</text>
+  <text class="sh-sub" x="470" y="53" text-anchor="middle">runs as alice</text>
+  <rect class="sh-head" x="585" y="16" width="130" height="46" rx="8"/>
+  <text class="sh-name" x="650" y="36" text-anchor="middle">Scheduler</text>
+  <text class="sh-sub" x="650" y="53" text-anchor="middle">the cluster's</text>
+  <rect class="sh-head" x="755" y="16" width="130" height="46" rx="8"/>
+  <text class="sh-name" x="820" y="36" text-anchor="middle">Helper</text>
+  <text class="sh-sub" x="820" y="53" text-anchor="middle">on a compute node</text>
+  <rect class="sh-head" x="15" y="514" width="130" height="46" rx="8"/>
+  <text class="sh-name" x="80" y="534" text-anchor="middle">Browser</text>
+  <text class="sh-sub" x="80" y="551" text-anchor="middle">alice</text>
+  <rect class="sh-head" x="205" y="514" width="130" height="46" rx="8"/>
+  <text class="sh-name" x="270" y="534" text-anchor="middle">Front</text>
+  <text class="sh-sub" x="270" y="551" text-anchor="middle">the site's choice</text>
+  <rect class="sh-head" x="405" y="514" width="130" height="46" rx="8"/>
+  <text class="sh-name" x="470" y="534" text-anchor="middle">Worker</text>
+  <text class="sh-sub" x="470" y="551" text-anchor="middle">runs as alice</text>
+  <rect class="sh-head" x="585" y="514" width="130" height="46" rx="8"/>
+  <text class="sh-name" x="650" y="534" text-anchor="middle">Scheduler</text>
+  <text class="sh-sub" x="650" y="551" text-anchor="middle">the cluster's</text>
+  <rect class="sh-head" x="755" y="514" width="130" height="46" rx="8"/>
+  <text class="sh-name" x="820" y="534" text-anchor="middle">Helper</text>
+  <text class="sh-sub" x="820" y="551" text-anchor="middle">on a compute node</text>
+  <line class="sh-divider" x1="20" y1="88" x2="880" y2="88"/>
+  <text class="sh-note" x="450" y="92" text-anchor="middle">start a helper</text>
+  <path class="sh-https" d="M84 126 H268" marker-end="url(#sh-head-https)"/>
+  <text class="sh-label" x="175" y="119" text-anchor="middle">1  press Start</text>
+  <path class="sh-unix" d="M274 158 H468" marker-end="url(#sh-head-unix)"/>
+  <text class="sh-label" x="370" y="151" text-anchor="middle">2  forward the request</text>
+  <path class="sh-cmd" d="M474 190 H648" marker-end="url(#sh-head-cmd)"/>
+  <text class="sh-label" x="560" y="183" text-anchor="middle">3  submit the job as alice</text>
+  <path class="sh-cmd" d="M654 222 H818" marker-end="url(#sh-head-cmd)"/>
+  <text class="sh-label" x="735" y="215" text-anchor="middle">4  run the job on a node</text>
+  <path class="sh-tunnel" d="M474 254 H818" marker-end="url(#sh-head-tunnel)"/>
+  <text class="sh-label" x="645" y="247" text-anchor="middle">5  open a tunnel when the job is ready</text>
+  <line class="sh-divider" x1="20" y1="288" x2="880" y2="288"/>
+  <text class="sh-note" x="450" y="292" text-anchor="middle">open the helper</text>
+  <path class="sh-https" d="M84 326 H268" marker-end="url(#sh-head-https)"/>
+  <text class="sh-label" x="175" y="319" text-anchor="middle">6  open /h/&lt;id&gt;/</text>
+  <path class="sh-unix" d="M274 358 H468" marker-end="url(#sh-head-unix)"/>
+  <text class="sh-label" x="370" y="351" text-anchor="middle">7  forward the request</text>
+  <path class="sh-tunnel" d="M474 390 H818" marker-end="url(#sh-head-tunnel)"/>
+  <text class="sh-label" x="645" y="383" text-anchor="middle">8  look up the id, use the tunnel</text>
+  <path class="sh-tunnel" d="M816 422 H472" marker-end="url(#sh-head-tunnel)"/>
+  <text class="sh-label" x="645" y="415" text-anchor="middle">9  response</text>
+  <path class="sh-unix" d="M466 454 H272" marker-end="url(#sh-head-unix)"/>
+  <text class="sh-label" x="370" y="447" text-anchor="middle">10  response</text>
+  <path class="sh-https" d="M266 486 H82" marker-end="url(#sh-head-https)"/>
+  <text class="sh-label" x="175" y="479" text-anchor="middle">11  response</text>
+
+  <!-- legend -->
+  <line class="sh-https" x1="40" y1="590" x2="72" y2="590"/>
+  <text class="sh-sub" x="82" y="594" style="font-size:13px">https over tcp</text>
+  <line class="sh-unix" x1="227" y1="590" x2="259" y2="590"/>
+  <text class="sh-sub" x="269" y="594" style="font-size:13px">http over unix socket</text>
+  <line class="sh-cmd" x1="468" y1="590" x2="500" y2="590"/>
+  <text class="sh-sub" x="510" y="594" style="font-size:13px">commands</text>
+  <line class="sh-tunnel" x1="608" y1="590" x2="640" y2="590"/>
+  <text class="sh-sub" x="650" y="594" style="font-size:13px">tunnel to the node</text>
+</svg>

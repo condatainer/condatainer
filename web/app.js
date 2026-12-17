@@ -399,6 +399,9 @@ function _setStatus(alive, d) {
     _setText('srv-pid',     d.pid);
     _setText('srv-uptime',  d.uptime);
     _setText('srv-version', d.version);
+    // A release links to the docs of its own tag. Any other build keeps the default.
+    const docs = gid('docs-link');
+    if (docs && /^\d+\.\d+\.\d+$/.test(d.version || '')) docs.href = 'https://condatainer.readthedocs.io/en/v' + d.version + '/';
     if (d.home)    srvHome    = d.home;
     if (d.scratch) srvScratch = d.scratch;
     srvWillSubmit = !!d.will_submit;

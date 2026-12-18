@@ -1266,18 +1266,18 @@ func (s *SlurmScheduler) GetJobStatus(ctx context.Context, jobID string) (JobSta
 }
 
 // CancelJob cancels the SLURM job with the given ID using scancel.
-// Returns nil if the job is already gone.
+// A failed command is an error, whether the job is already gone or the scheduler did not answer.
 func (s *SlurmScheduler) CancelJob(ctx context.Context, jobID string) error {
 	scancelBin := siblingBin(s.sbatchBin, "scancel")
 	if scancelBin == "" {
 		return fmt.Errorf("scancel not found")
 	}
-	_, err := runCommand(ctx, "SLURM", "cancel-job", scancelBin, jobID)
+	out, err := runCommand(ctx, "SLURM", "cancel-job", scancelBin, jobID)
 	if err != nil {
 		if _, ok := err.(*TimeoutError); ok {
 			return err
 		}
-		return nil // scancel exits non-zero for already-gone jobs
+		return NewClusterError("SLURM", "cancel job", fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out))))
 	}
 	return nil
 }

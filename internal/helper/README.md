@@ -129,6 +129,7 @@ Runs the lifecycle of a helper service job: resolve params, check overlays, subm
 ## Stopping
 
 - A stop is a SIGTERM to the wrapper. The scheduler's cancel signals only the batch shell, and headless runs signal the process group.
+  - A failed SLURM cancel is a stop only when the job is gone by `squeue`. If the controller does not answer, the run stays active and ends at its real end time.
 - The wrapper runs the container in the background and `wait`s, since bash defers a trap while a foreground command runs.
 - Its trap forwards TERM to `condatainer exec` and keeps waiting, so images are unmounted before `done` is recorded (exit code 130).
 - `--stop-grace` is `stopGraceSecs`, kept inside the scheduler's TERM-to-KILL delay.

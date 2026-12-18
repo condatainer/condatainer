@@ -22,18 +22,21 @@ var serverCmd = &cobra.Command{
 	Short: "Manage the condatainer dashboard server",
 	Long: `Manage the condatainer dashboard server.
 
-The server runs on the login node and provides:
-  - A web dashboard at http://localhost:{port}/
-  - A reverse proxy to helper apps on compute nodes
-
+Server (start, stop, restart, status):
+- It runs on the login node at http://localhost:{port}/.
+- It gives a web dashboard and a proxy to helper apps on compute nodes.
 - The port is remembered after the first start.
-- start, stop and restart cannot run inside a container or a scheduler job.
-- The token is private and stays the same across restarts.`,
+- The token is private and stays the same across restarts.
+
+Worker (worker, launch):
+- worker serves the dashboard on a Unix socket in the foreground.
+- launch starts a worker unless one is already running, for a front.
+- It needs no token. Socket permission controls the access.`,
 }
 
 func init() {
 	rootCmd.AddCommand(serverCmd)
-	serverCmd.AddCommand(serverStartCmd, serverStopCmd, serverStatusCmd, serverRestartCmd)
+	serverCmd.AddCommand(serverStartCmd, serverStopCmd, serverStatusCmd, serverRestartCmd, serverWorkerCmd, serverLaunchCmd)
 }
 
 // requireLoginNode refuses the commands that start or stop the server inside a

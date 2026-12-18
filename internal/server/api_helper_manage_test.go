@@ -9,10 +9,25 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/helper"
 	"github.com/condatainer/condatainer/internal/lifecycle"
+	"github.com/condatainer/condatainer/internal/settings/settingstest"
 )
+
+// setTestSource points the catalog at a single filesystem collection.
+func setTestSource(t *testing.T, root string) {
+	t.Helper()
+	oldSources := config.Global.Sources
+	config.Global.Sources = []catalog.Spec{{Name: "test", Base: root}}
+	settingstest.Override(t, "default_distro", "ubuntu24")
+	config.ResetCatalog()
+	t.Cleanup(func() {
+		config.Global.Sources = oldSources
+		config.ResetCatalog()
+	})
+}
 
 func TestHelperManagerListsOfferedAndInstalled(t *testing.T) {
 	src := t.TempDir()

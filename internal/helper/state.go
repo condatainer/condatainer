@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"syscall"
@@ -462,9 +463,19 @@ func UpdateHistoryStatus(id, status string, endedAt time.Time) error {
 	return err
 }
 
+// finishedAt is when a run ended, or when it started if no end time was recorded.
+func finishedAt(r *HelperRun) time.Time {
+	if r.EndedAt != nil {
+		return *r.EndedAt
+	}
+	return r.StartedAt
+}
+
 // pruneHistory trims the history file so that at most limit completed entries
 // are retained, and removes the state directories of the entries it drops.
-// Active entries (pending/starting/running) are always kept.
+//   - It drops the entries that ended first. A run with no end time counts as ended when it started.
+//   - Active entries (pending/starting/running) are always kept.
+//   - The entries that stay keep their order in the file.
 func pruneHistory(limit int) error {
 	path := HistoryPath()
 	if path == "" {
@@ -476,23 +487,28 @@ func pruneHistory(limit int) error {
 		if err != nil {
 			return err
 		}
-		var active, done []*HelperRun
+		var done []*HelperRun
 		for _, r := range runs {
-			if isActiveStatus(r.Status) {
-				active = append(active, r)
-			} else {
+			if !isActiveStatus(r.Status) {
 				done = append(done, r)
 			}
 		}
 		if len(done) <= limit {
 			return nil
 		}
-		// Keep the most recent `limit` completed entries (they are in insertion order).
+		sort.SliceStable(done, func(i, j int) bool { return finishedAt(done[i]).Before(finishedAt(done[j])) })
+		drop := make(map[*HelperRun]bool, len(done)-limit)
 		for _, r := range done[:len(done)-limit] {
+			drop[r] = true
 			dropped = append(dropped, r.ID)
 		}
-		done = done[len(done)-limit:]
-		return rewriteHistory(path, append(active, done...))
+		kept := make([]*HelperRun, 0, len(runs)-len(drop))
+		for _, r := range runs {
+			if !drop[r] {
+				kept = append(kept, r)
+			}
+		}
+		return rewriteHistory(path, kept)
 	})
 	if err == nil {
 		removeStateDirs(dropped)

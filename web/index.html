@@ -245,15 +245,14 @@
           <button class="search-clear" type="button" tabindex="-1" title="Clear" onclick="clearSearchInput(this)"><svg class="icon"><use href="#i-close"></use></svg></button>
         </div>
         <div class="btn-row">
-          <button class="btn btn-sm btn-primary" onclick="openOverlayCreate()"><svg class="icon"><use href="#i-add_2"></use></svg>Create</button>
           <button class="btn btn-sm" onclick="loadOverlays()"><svg class="icon"><use href="#i-refresh"></use></svg>Refresh</button>
         </div>
       </div>
       <div class="tbl-wrap">
         <table class="data-table">
-          <thead><tr><th>Name</th><th>Type</th><th>Size</th><th>Path</th><th>Actions</th></tr></thead>
+          <thead><tr><th>Name</th><th>Type</th><th>Layer</th><th>Size</th><th>Path</th><th>Actions</th></tr></thead>
           <tbody id="ov-tbody">
-            <tr><td colspan="5" class="td-empty">Loading…</td></tr>
+            <tr><td colspan="6" class="td-empty">Loading…</td></tr>
           </tbody>
         </table>
       </div>
@@ -359,22 +358,11 @@
         <button class="btn btn-sm" id="notif-btn" onclick="requestNotifPermission()" style="display:none">Enable browser notifications</button>
       </div>
       <div class="settings-card">
-        <div class="sc-title">SSH Config</div>
-        <p class="settings-p">Add to <code>~/.ssh/config</code> for a persistent tunnel:</p>
-        <div class="code-block">
-          <span id="ssh-hint">LocalForward … localhost:…</span>
-        </div>
-        <p class="settings-p">To keep connections alive:</p>
-        <div class="code-block pre"><span id="ssh-keepalive">Host *
-  ServerAliveInterval 60
-  ServerAliveCountMax 3</span></div>
-      </div>
-      <div class="settings-card">
         <div class="sc-title">Links</div>
         <div class="links-list">
-          <a href="https://condatainer.readthedocs.io" target="_blank">📖 Read the Docs ↗</a>
-          <a href="https://github.com/condatainer/condatainer" target="_blank">📖 GitHub Repo ↗</a>
-          <a href="https://github.com/condatainer/condatainer/issues" target="_blank">🐛 Report Issue ↗</a>
+          <a id="docs-link" href="https://condatainer.readthedocs.io" target="_blank"><svg class="icon"><use href="#i-menu_book"></use></svg>Read the Docs<svg class="icon"><use href="#i-open_in_new"></use></svg></a>
+          <a href="https://github.com/condatainer/condatainer" target="_blank"><svg class="icon"><use href="#i-github"></use></svg>GitHub Repo<svg class="icon"><use href="#i-open_in_new"></use></svg></a>
+          <a href="https://github.com/condatainer/condatainer/issues" target="_blank"><svg class="icon"><use href="#i-bug_report"></use></svg>Report Issue<svg class="icon"><use href="#i-open_in_new"></use></svg></a>
         </div>
       </div>
     </section>
@@ -487,36 +475,6 @@
     </div>
     <div class="modal-ftr">
       <button class="btn btn-sm" onclick="closeModal('op-modal')">Cancel</button>
-    </div>
-  </div>
-</div>
-
-<!-- ── Overlay Create Modal ─────────────── -->
-<div class="modal-backdrop" id="oc-modal">
-  <div class="modal modal-lg">
-    <div class="modal-hdr">
-      <span>Create Overlay</span>
-      <button class="btn btn-ghost btn-sm btn-icon" onclick="closeModal('oc-modal')"><svg class="icon"><use href="#i-close"></use></svg></button>
-    </div>
-    <div class="modal-tab-body active" id="oc-browse">
-      <div class="modal-search">
-        <div class="search-wrap">
-          <input id="oc-search" placeholder="Search available overlays… (checks conda by exact name)" title="Space-separated terms must all match; conda lookup needs a single term" oninput="ocFilter(this.value)">
-          <button class="search-clear" type="button" tabindex="-1" title="Clear" onclick="clearSearchInput(this)"><svg class="icon"><use href="#i-close"></use></svg></button>
-        </div>
-      </div>
-      <div class="modal-body" id="oc-list"></div>
-    </div>
-    <div class="modal-tab-body" id="oc-detail-wrap">
-      <div class="modal-body modal-body-pad" id="oc-detail"></div>
-    </div>
-    <div class="modal-ftr oc-ftr">
-      <a class="oc-anaconda-link" id="oc-anaconda-link" href="https://anaconda.org/search" target="_blank" rel="noopener" title="Fuzzy package discovery on anaconda.org">Search anaconda.org →</a>
-      <div class="btn-row">
-        <button class="btn btn-sm" id="oc-back-btn" onclick="ocShowBrowse()" hidden>Back</button>
-        <button class="btn btn-sm" onclick="closeModal('oc-modal')">Cancel</button>
-        <button class="btn btn-primary btn-sm" id="oc-create-btn" onclick="ocCreate()" hidden>Create</button>
-      </div>
     </div>
   </div>
 </div>

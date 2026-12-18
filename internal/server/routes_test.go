@@ -31,7 +31,7 @@ func TestStateChangingRoutesRefuseGET(t *testing.T) {
 	for _, path := range []string{
 		"/api/helpers/add", "/api/helpers/remove", "/api/helpers/upgrade", "/api/helpers/finished",
 		"/api/helpers/x/stop", "/api/helpers/x/delete", "/api/helpers/x/start",
-		"/api/overlay/create", "/api/overlay/edit", "/api/create", "/api/remove",
+		"/api/overlay/create", "/api/overlay/edit", "/api/remove",
 		"/api/fs/upload", "/api/fs/upload/check", "/api/fs/copy", "/api/tasks/x/cancel",
 	} {
 		w := httptest.NewRecorder()

@@ -15,13 +15,13 @@ ICONS=(
   # navigation
   chevron_left chevron_right close expand_circle_down expand_circle_up expand_more
   # actions
-  add_2 content_copy content_cut content_paste delete download edit more_vert upload link_2 play_arrow play_circle refresh replay star
+  add_2 content_copy content_cut content_paste delete download edit more_vert open_in_new upload link_2 play_arrow play_circle refresh replay star
   # status / feedback
   check error info progress_activity question_mark warning
   # files
   draft files folder
   # app / ui
-  computer dark_mode hexagon history_2 light_mode settings
+  bug_report computer dark_mode hexagon history_2 light_mode menu_book settings
 )
 mapfile -t ICONS < <(printf '%s\n' "${ICONS[@]}" | sort)
 
@@ -58,6 +58,8 @@ fetch_icon() {
     url="${BASE}/${name}/materialsymbolsoutlined/${name}${FILL1_SUFFIX}"
     fetch_icon "fill-${name}" "$url" || true
   done
+  # Not in Material Symbols: the GitHub mark, from the Octicons set (MIT).
+  fetch_icon "github" "https://raw.githubusercontent.com/primer/octicons/main/icons/mark-github-16.svg" || true
   echo "</svg>\`);"
 } > "$OUT"
 

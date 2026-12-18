@@ -247,6 +247,9 @@ let _partitionOptions = [];
 let _helpersLoaded = false;
 let _helpersLoading = null;
 
+let _gpuFailed = false;  // the last load of the GPU list failed
+let _gpuRetries = 0;     // loads the field itself asked for after a failure
+
 async function loadGpuOptions(force) {
   if (!force && (_gpuOptionsLoaded || _gpuOptionsLoading)) return _gpuOptionsLoading;
   _gpuOptionsLoading = (async () => {
@@ -256,15 +259,28 @@ async function loadGpuOptions(force) {
         _gpuInfo = info;
         _gpuOptions = [...new Set(info.gpus.map(g => g.type))];
         _refreshGpuSuggestions();
+        _refreshGpuSuggestions('hcfg-gpu', 'hcfg-partition');
       }
       _gpuOptionsLoaded = true;
-    } catch {}
+      _gpuFailed = false;
+      _gpuRetries = 0;
+    } catch { _gpuFailed = true; }
   })();
   try {
     await _gpuOptionsLoading;
   } finally {
     _gpuOptionsLoading = null;
   }
+}
+
+// retryGpuOptions runs when a GPU field, on the Start form or in the saved defaults, gets focus. After a failed load it asks again, at most
+// 3 times until the Start page is opened or refreshed. A list that arrives while the field has focus opens.
+async function retryGpuOptions(e) {
+  if (!_gpuFailed || _gpuOptionsLoading || _gpuRetries >= 3) return;
+  _gpuRetries++;
+  await loadGpuOptions(true);
+  const input = e.target;
+  if (!_gpuFailed && input && document.activeElement === input) input.dispatchEvent(new Event('focus'));
 }
 
 // gpuSuggestions orders the GPU entries for partition, the one a job will go to ('' when none is named).
@@ -293,6 +309,8 @@ function _refreshGpuSuggestions(gpuId = 'cfg-gpu', partitionId = 'cfg-partition'
 }
 
 let _partitionOptionsLoading = null;
+let _partitionFailed = false;  // the last load of the partition list failed
+let _partitionRetries = 0;     // loads the field itself asked for after a failure
 
 async function loadPartitionOptions(force) {
   if (_partitionOptionsLoading) return _partitionOptionsLoading;
@@ -303,15 +321,28 @@ async function loadPartitionOptions(force) {
       if (Array.isArray(opts) && opts.length) {
         _partitionOptions = opts;
         initCombobox('cfg-partition', opts, true, null);
+        initCombobox('hcfg-partition', opts, true, null);
       }
       _partitionOptionsLoaded = true;
-    } catch {}
+      _partitionFailed = false;
+      _partitionRetries = 0;
+    } catch { _partitionFailed = true; }
   })();
   try {
     await _partitionOptionsLoading;
   } finally {
     _partitionOptionsLoading = null;
   }
+}
+
+// retryPartitionOptions runs when a partition field, on the Start form or in the saved defaults, gets focus. After a failed load it asks again, at most
+// 3 times until the Start page is opened or refreshed. A list that arrives while the field has focus opens.
+async function retryPartitionOptions(e) {
+  if (!_partitionFailed || _partitionOptionsLoading || _partitionRetries >= 3) return;
+  _partitionRetries++;
+  await loadPartitionOptions(true);
+  const input = e.target;
+  if (!_partitionFailed && input && document.activeElement === input) input.dispatchEvent(new Event('focus'));
 }
 
 async function loadHelpers(force) {
@@ -323,6 +354,10 @@ async function loadHelpers(force) {
   if (!force && _helpersLoaded) {
     renderHelperList(gid('h-search')?.value);
     _applyStartLock();
+    _partitionRetries = 0;
+    _gpuRetries = 0;
+    loadGpuOptions();
+    loadPartitionOptions();
     if (_formOpen || _opRunning) return;
     if (_startBusy && _startRunHelperName) {
       _setStartBusy(true, iconSvg('play_arrow') + ' Starting…');
@@ -330,8 +365,6 @@ async function loadHelpers(force) {
     }
     if (_applyPendingStartSelection(true)) return;
     _restoreSelection();
-    loadGpuOptions();
-    loadPartitionOptions();
     return;
   }
 
@@ -353,6 +386,10 @@ async function loadHelpers(force) {
   }
   renderHelperList(gid('h-search')?.value);
   _applyStartLock();
+  _partitionRetries = 0;
+  _gpuRetries = 0;
+  loadGpuOptions(force);
+  loadPartitionOptions(force);
   if (_formOpen || _opRunning) return;
   if (_startBusy && _startRunHelperName) {
     _setStartBusy(true, iconSvg('play_arrow') + ' Starting…');
@@ -360,8 +397,6 @@ async function loadHelpers(force) {
   }
   if (_applyPendingStartSelection(true)) return;
   _restoreSelection();
-  loadGpuOptions(force);
-  loadPartitionOptions(force);
 }
 
 async function refreshStartHelpers() {
@@ -492,8 +527,7 @@ function openHelperConfigModal() {
   const savedField = { mem: fieldGiB(_helperSavedNums.mem_mb), time: fieldHours(_helperSavedNums.time_secs) };
   resRows.forEach(({ key, label, ph }) => {
     const saved = key in savedField ? savedField[key] : (_helperSavedConfig[key] || '');
-    const useCombo = (key === 'gpu' && _gpuOptions.length > 0) ||
-                     (key === 'partition' && _partitionOptions.length > 0);
+    const useCombo = key === 'gpu' || key === 'partition';
     html += '<span class="param-name">' + escHtml(label) + '</span>' +
       '<div class="param-cell">' +
         (useCombo
@@ -552,13 +586,14 @@ function openHelperConfigModal() {
   html += '</div>';
   body.innerHTML = html;
 
-  if (_partitionOptions.length) initCombobox('hcfg-partition', _partitionOptions, true, null);
+  initCombobox('hcfg-partition', _partitionOptions, true, null);
+  gid('hcfg-partition').addEventListener('focus', retryPartitionOptions);
   // A saved GPU is used on every start, so it is suggested where it can run, as on the start form.
-  if (_gpuOptions.length) {
-    const refresh = () => _refreshGpuSuggestions('hcfg-gpu', 'hcfg-partition');
-    refresh();
-    ['input', 'change'].forEach(ev => gid('hcfg-partition').addEventListener(ev, refresh));
-  }
+  initCombobox('hcfg-gpu', [], true, null);
+  gid('hcfg-gpu').addEventListener('focus', retryGpuOptions);
+  const refresh = () => _refreshGpuSuggestions('hcfg-gpu', 'hcfg-partition');
+  refresh();
+  ['input', 'change'].forEach(ev => gid('hcfg-partition').addEventListener(ev, refresh));
   _helperSlots.forEach(s => initCombobox('hcfg-slot.' + s.name, s.options || [], !s.strict, null));
   paramComputed.forEach(({ p, opts, isOpen }) => {
     if (opts.length) initCombobox('hcfg-' + p.name, opts, isOpen, null);
@@ -737,7 +772,8 @@ function selectHelper(name, overrides) {
     e.classList.toggle('active', e.dataset.name === name));
   gid('config-placeholder').style.display = 'none';
   gid('config-panel').classList.add('visible');
-  gid('start-btn').innerHTML = iconSvg('play_arrow') + ' Start ' + escHtml(name);
+  gid('start-btn').innerHTML = _startBtnHtml();
+  _applyStartDisabled();
   gid('start-term').classList.remove('visible');
   gid('start-term').innerHTML = '';
   if (_startBusy) _setStartBusy(true, iconSvg('play_arrow') + ' Starting…');
@@ -966,7 +1002,7 @@ function openReuseModal() {
   gid('rh-list').innerHTML = _reuseCombos.map((c, i) =>
     '<div class="modal-row" onclick="applyReuseOverlays(' + i + ')">' +
       '<span class="modal-row-name">' + _reuseSummary(c) + '</span>' +
-      '<span class="modal-row-size">' + escHtml(new Date(c.last_used).toLocaleString()) + '</span>' +
+      '<span class="modal-row-size">' + escHtml(fmtDate(c.last_used)) + '</span>' +
       '<span class="modal-row-sel"><button class="btn btn-sm btn-primary">Use</button></span>' +
     '</div>').join('');
   gid('rh-modal').classList.add('open');
@@ -1537,11 +1573,25 @@ window.addEventListener('beforeunload', e => {
 });
 
 // _applyStartDisabled greys Start while something runs, or while the helper cannot start from this form.
+// _needsHostName is true for a helper that cannot be opened when links are served under a path only.
+function _needsHostName() {
+  return !!srvPathNote && !!selectedHelper && selectedHelper.path_mode === false;
+}
+
 function _applyStartDisabled() {
   const btn = gid('start-btn');
   if (!btn) return;
   const envMissing = !!selectedHelper?.env_required && !gid('cfg-overlay').value;
-  btn.disabled = _startBusy || _formOpen || _opRunning || envMissing || _slotsBlocked;
+  const noHost = _needsHostName();
+  btn.disabled = _startBusy || _formOpen || _opRunning || envMissing || _slotsBlocked || noHost;
+  // A disabled button takes no pointer events, so the tooltip sits on its container.
+  if (btn.parentElement) btn.parentElement.title = noHost ? srvPathTitle : '';
+}
+
+// _startBtnHtml is the label of the Start button: the reason when the helper cannot be opened, else its name.
+function _startBtnHtml() {
+  if (_needsHostName()) return iconSvg('play_arrow') + ' ' + escHtml(srvPathNote);
+  return iconSvg('play_arrow') + ' Start ' + escHtml(selectedHelper?.name || '');
 }
 
 function _setStartBusy(busy, label) {
@@ -1558,7 +1608,7 @@ function _applyStartLock() {
     _applyStartDisabled();
     btn.innerHTML = _startBusy && _startBusyLabel
       ? _startBusyLabel
-      : iconSvg('play_arrow') + ' Start ' + escHtml(selectedHelper?.name || '');
+      : _startBtnHtml();
   }
   if (wrap) wrap.classList.toggle('locked', busy);
 
@@ -1855,6 +1905,10 @@ async function createProject() {
 gid('cfg-cwd').addEventListener('input', () => renderModuleChips());
 gid('cfg-no-project').addEventListener('change', () => renderModuleChips());
 ['input', 'change'].forEach(ev => gid('cfg-partition').addEventListener(ev, () => _refreshGpuSuggestions()));
+initCombobox('cfg-partition', _partitionOptions, true, null);
+gid('cfg-partition').addEventListener('focus', retryPartitionOptions);
+initCombobox('cfg-gpu', [], true, null);
+gid('cfg-gpu').addEventListener('focus', retryGpuOptions);
 
 /* ── Module chips ────────────────────────── */
 function renderModuleChips() {

@@ -749,6 +749,20 @@ func GetServerLogPathForHost(host string) string {
 	return filepath.Join(stateDir, "server-"+host+".log")
 }
 
+// GetServerWorkerLogPath returns the path to the socket worker's log file for the current host.
+// Path: ~/.local/state/condatainer/server-worker-{hostname}.log
+func GetServerWorkerLogPath() string {
+	stateDir := GetUserStateDir()
+	if stateDir == "" {
+		return ""
+	}
+	host, _ := os.Hostname()
+	if host == "" {
+		host = "local"
+	}
+	return filepath.Join(stateDir, "server-worker-"+host+".log")
+}
+
 // GetRunningServerPort returns the port of the currently running server on this host,
 // reading it directly from the PID file. Returns 0 if the server is not running.
 func GetRunningServerPort() int {

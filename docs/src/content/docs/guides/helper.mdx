@@ -39,6 +39,15 @@ Host hpc
 
 Now, simply typing `ssh hpc` will log you in and forward the port automatically. Because all helpers route through this single port, you can now visit `http://localhost:13182/` in your browser.
 
+**Keep the connection alive:**
+A quiet SSH session can be dropped by the network, and the forward goes with it. To prevent this, add to the end of your local `~/.ssh/config`:
+
+```text
+Host *
+    ServerAliveInterval 60
+    ServerAliveCountMax 3
+```
+
 **Sign in with the printed link:**
 The dashboard asks for a token, a private secret that keeps other users of the login node out. `condatainer server start` prints a link that carries it. Open that link once in each browser, and the browser remembers it.
 

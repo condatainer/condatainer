@@ -153,7 +153,10 @@ function jobCardHTML(j, stableJobIds) {
               ? '<a class="btn btn-sm jc-icon-btn" href="' + escHtml(goURL(stableURL)) + '" target="_blank" title="' + escHtml(stableURL) + '">' + iconSvg('link_2') + '</a>'
               : '') +
           '</div>'
-        : '') +
+        : (j.link_note
+          ? '<div class="jc-access"><span class="jc-link jc-link-off" title="' + escHtml(j.link_title || j.link_note) + '">' +
+              '<span class="jc-link-text">' + escHtml(j.link_title || j.link_note) + '</span></span></div>'
+          : '')) +
       '<div class="jc-stop-wrap" onclick="event.stopPropagation()">' +
         '<button class="btn btn-danger btn-sm" onclick="stopJob(' + jsArg(j.id) + ',this)">Stop</button>' +
       '</div>' +
@@ -312,6 +315,7 @@ function renderDetail(job) {
   // Access
   const url = fullURL(job.access_url || job.external_url);
   if (url) meta += '<span class="d-key">URL</span><span class="d-val"><a href="' + escHtml(goURL(url)) + '" target="_blank">' + escHtml(url) + '</a></span>';
+  else if (job.link_note) meta += '<span class="d-key">URL</span><span class="d-val">' + escHtml(job.link_title || job.link_note) + '</span>';
   gid('d-meta').innerHTML = meta;
 
   // Resources
@@ -361,7 +365,7 @@ function switchDetailTab(tab) {
         if (m.ts) {
           const ts = document.createElement('span');
           ts.className = 'log-ts';
-          try { ts.textContent = new Date(m.ts).toLocaleTimeString(); } catch {}
+          ts.textContent = fmtTime(m.ts);
           div.appendChild(ts);
         }
         appendMsgText(m.text || '', div);

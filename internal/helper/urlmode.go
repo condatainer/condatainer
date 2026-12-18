@@ -5,8 +5,15 @@ import (
 	"fmt"
 )
 
-// ErrNoPathMode is a refusal at submit: server.helper_url is path, and the helper declares no path mode.
-var ErrNoPathMode = errors.New("server.helper_url is path, and the helper declares no #URL_MODE: strip or base")
+// What the dashboard says about a helper with no path mode when links are path only.
+//   - The label is the text of its disabled button, and the reason is its tooltip and its link box.
+const (
+	NoPathModeLabel  = "Not supported"
+	NoPathModeReason = "This helper needs a web address of its own, and this dashboard has only one."
+)
+
+// ErrNoPathMode is a refusal at submit: links are path only, and the helper declares no path mode.
+var ErrNoPathMode = errors.New("it needs a web address of its own, and this server has only one")
 
 // resolveURLMode is the mode a run starts with, from the mode its helper declares and server.helper_url.
 //   - It is read once, at submit. The mode decides how the app is launched, so the run keeps it.

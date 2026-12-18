@@ -506,9 +506,10 @@ type Scheduler interface {
 	// when the scheduler has no such command.
 	JobExecCommand(jobID string) ([]string, error)
 
-	// CancelJob cancels the job with the given ID. Returns nil on success or if
-	// the job is already gone. Returns an error only if the cancel command fails
-	// for a reason other than the job not existing.
+	// CancelJob cancels the job with the given ID. Returns nil on success.
+	// SLURM also returns an error when the command fails because the job is
+	// gone; the caller asks GetJobStatus to tell that from an unreachable
+	// scheduler. The other schedulers return nil for a job that is gone.
 	CancelJob(ctx context.Context, jobID string) error
 }
 

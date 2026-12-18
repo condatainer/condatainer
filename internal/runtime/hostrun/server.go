@@ -88,8 +88,8 @@ func Open(kind string) (*Relay, error) {
 	if !Enabled(kind) || config.IsInsideContainer() {
 		return nil, nil
 	}
-	base := config.GetTmpDir()
-	if err := utils.MkdirAllShared(base); err != nil {
+	base, err := config.EnsureTmpDir()
+	if err != nil {
 		return nil, err
 	}
 	return open(base, On())

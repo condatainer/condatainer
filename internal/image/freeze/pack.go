@@ -72,8 +72,8 @@ func Pack(ctx context.Context, opts PackOptions, entries []Entry, tr Translation
 	// the scratch a build uses rather than beside the artifact, which would
 	// scatter working directories into an images directory and, on NFS, leave
 	// .nfs* placeholders behind.
-	scratch := config.GetTmpDir()
-	if err := os.MkdirAll(scratch, 0o755); err != nil {
+	scratch, err := config.EnsureTmpDir()
+	if err != nil {
 		return meta.BuildTools{}, fmt.Errorf("stage translation: %w", err)
 	}
 	stage, err := os.MkdirTemp(scratch, "cnt-freeze-")

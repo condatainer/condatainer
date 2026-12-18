@@ -142,8 +142,8 @@ func Freeze(ctx context.Context, opts Options) (Result, error) {
 		log.Info("Carrying environment", "variables", len(env))
 	}
 
-	scratch := config.GetTmpDir()
-	if err := os.MkdirAll(scratch, 0o755); err != nil {
+	scratch, err := config.EnsureTmpDir()
+	if err != nil {
 		return Result{}, fmt.Errorf("stage metadata: %w", err)
 	}
 	metaDir, err := os.MkdirTemp(scratch, "cnt-freeze-meta-")

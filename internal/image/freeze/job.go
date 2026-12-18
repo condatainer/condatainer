@@ -45,8 +45,8 @@ func runJob(ctx context.Context, mounts []Mount, binds []string, work string, io
 	if err != nil {
 		return fmt.Errorf("locating condatainer binary: %w", err)
 	}
-	scratch := config.GetTmpDir()
-	if err := os.MkdirAll(scratch, 0o755); err != nil {
+	scratch, err := config.EnsureTmpDir()
+	if err != nil {
 		return fmt.Errorf("stage job: %w", err)
 	}
 	dir, err := os.MkdirTemp(scratch, "cnt-job-")

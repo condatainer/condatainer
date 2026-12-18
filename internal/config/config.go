@@ -11,6 +11,7 @@ import (
 	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/lifecycle"
 	"github.com/condatainer/condatainer/internal/scheduler/jobenv"
+	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // ExitCodeJobsSubmitted is returned by condatainer commands when build jobs are
@@ -140,6 +141,12 @@ func GetTmpDir() string {
 		}
 	}
 	return filepath.Join("/tmp", sub)
+}
+
+// EnsureTmpDir makes GetTmpDir private to the user and returns it.
+func EnsureTmpDir() (string, error) {
+	dir := GetTmpDir()
+	return dir, utils.EnsurePrivateDir(dir)
 }
 
 // GetWritableTmpDir returns the first writable tmp directory under the data dirs: the stable root, for work too large or too long-lived for node-local scratch.

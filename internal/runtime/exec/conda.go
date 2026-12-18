@@ -47,8 +47,8 @@ func CreateCondaOverlay(ctx context.Context, opts *ext3.CreateOptions, pkgs []st
 		return err
 	}
 
-	tmpDir := config.GetTmpDir()
-	if err := utils.EnsureTmpSubdir(tmpDir); err != nil {
+	tmpDir, err := config.EnsureTmpDir()
+	if err != nil {
 		return fmt.Errorf("failed to create tmp dir %s: %w", tmpDir, err)
 	}
 	defer utils.RemoveDirIfEmpty(tmpDir)

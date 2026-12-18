@@ -464,18 +464,21 @@ func buildHelperCommandBody(id, name, cwd, stateDir string, walltime time.Durati
 
 	// CNT_HELPER_TMPDIR: per-job node-local scratch dir. Unix sockets (dbus, X11, PulseAudio,
 	// rserver RPC) require local storage and do not work over NFS.
-	// For schedulers: scheduler-assigned dir (SLURM_TMPDIR etc.) when available, falling
-	// back to /tmp/cnt-$USER/$CNT_HELPER_ID. For headless: resolved at generation time.
+	// It is $CNT_HELPER_ID under cnt-$USER, which is under the scheduler's node-local dir when
+	// one is set, else /tmp. For headless: resolved at generation time.
 	// The directory is created here; cleanup is handled by the wrapper trap below.
-	if sched != nil {
-		if v := sched.TmpDirVar(); v != "" {
-			fmt.Fprintf(&sb, "export CNT_HELPER_TMPDIR=\"${%s:-/tmp/cnt-${USER:-condatainer}/${CNT_HELPER_ID}}\"\n", v)
-		} else {
-			fmt.Fprintln(&sb, `export CNT_HELPER_TMPDIR="/tmp/cnt-${USER:-condatainer}/${CNT_HELPER_ID}"`)
-		}
-	} else {
+	if sched == nil {
 		// Headless: generated and executed on the same login node, so resolve at generation time.
-		fmt.Fprintf(&sb, "export CNT_HELPER_TMPDIR=%s\n", utils.ShellWord(filepath.Join(config.GetTmpDir(), id)))
+		parent := config.GetTmpDir()
+		sb.WriteString(privateParentScript(utils.ShellWord(parent)))
+		fmt.Fprintf(&sb, "export CNT_HELPER_TMPDIR=%s\n", utils.ShellWord(filepath.Join(parent, id)))
+	} else {
+		base := "/tmp"
+		if v := sched.TmpDirVar(); v != "" {
+			base = "${" + v + ":-/tmp}"
+		}
+		sb.WriteString(privateParentScript(`"` + base + `/cnt-${USER:-condatainer}"`))
+		sb.WriteString(`export CNT_HELPER_TMPDIR="$_cnt_tmp_parent/${CNT_HELPER_ID}"` + "\n")
 	}
 	fmt.Fprintln(&sb, `mkdir -p "$CNT_HELPER_TMPDIR"`)
 
@@ -591,6 +594,19 @@ func buildHelperCommandBody(id, name, cwd, stateDir string, walltime time.Durati
 	fmt.Fprintln(&sb, `(exit $_cnt_exit)`)
 
 	return sb.String()
+}
+
+// privateParentScript is the script lines that leave _cnt_tmp_parent a directory of the user's with mode 0700.
+//   - parent is a shell word.
+//   - A link, a file or a directory of another user stops the script.
+func privateParentScript(parent string) string {
+	return "_cnt_tmp_parent=" + parent + "\n" +
+		"mkdir -p -m 700 \"$_cnt_tmp_parent\"\n" +
+		"if [ ! -d \"$_cnt_tmp_parent\" ] || [ -L \"$_cnt_tmp_parent\" ] || [ ! -O \"$_cnt_tmp_parent\" ]; then\n" +
+		"  echo \"$_cnt_tmp_parent is not a directory of yours\" >&2\n" +
+		"  exit 1\n" +
+		"fi\n" +
+		"chmod 700 \"$_cnt_tmp_parent\"\n"
 }
 
 // pruneStaleTmpdirs removes leftover /tmp/cnt-$USER/{id} dirs for helpers that are marked done in history.

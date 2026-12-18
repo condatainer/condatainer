@@ -20,6 +20,7 @@ import (
 
 	"log/slog"
 
+	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
@@ -36,6 +37,9 @@ var establishTunnel = EstablishTunnel
 func RunDaemon(sshDest string, port int, localOnly bool, reportFd int) error {
 	var sockPath, pidPath, pidHost string
 	if localOnly {
+		if _, err := config.EnsureTmpDir(); err != nil {
+			return err
+		}
 		sockPath = LocalSockPath()
 		pidPath = LocalPidFilePath()
 		pidHost = "127.0.0.1"

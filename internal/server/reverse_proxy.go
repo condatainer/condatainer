@@ -19,7 +19,6 @@ import (
 	"github.com/condatainer/condatainer/internal/helper"
 	internalproxy "github.com/condatainer/condatainer/internal/runtime/proxy"
 	"github.com/condatainer/condatainer/internal/scheduler"
-	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // origHostKey is the context key for passing the original frontend Host header
@@ -286,8 +285,8 @@ func (r *proxyRegistry) establishExec(jobID string) (internalproxy.DialFunc, fun
 // establishTunnel opens an SSH tunnel to node with a socket path of its own, so
 // tunnels to several nodes never share one. stop also removes the socket's directory.
 func (r *proxyRegistry) establishTunnel(node string) (internalproxy.DialFunc, func(), <-chan struct{}, error) {
-	base := config.GetTmpDir()
-	if err := utils.MkdirAllShared(base); err != nil {
+	base, err := config.EnsureTmpDir()
+	if err != nil {
 		return nil, nil, nil, err
 	}
 	dir, err := os.MkdirTemp(base, "cnt-tunnel-")

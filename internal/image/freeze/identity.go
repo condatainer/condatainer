@@ -31,8 +31,8 @@ func TreeIdentity(ctx context.Context, artifact string) (meta.KeyRef, error) {
 		return meta.KeyRef{}, fmt.Errorf("locating condatainer binary: %w", err)
 	}
 
-	scratch := config.GetTmpDir()
-	if err := os.MkdirAll(scratch, 0o755); err != nil {
+	scratch, err := config.EnsureTmpDir()
+	if err != nil {
 		return meta.KeyRef{}, fmt.Errorf("stage identity mount: %w", err)
 	}
 	mnt, err := os.MkdirTemp(scratch, "cnt-ident-")

@@ -50,6 +50,12 @@ func Publish(root string, l *Lock) error {
 	return err
 }
 
+// PublishVerified is Publish given a verification of l as it stands, which saves reading the directory.
+func PublishVerified(root string, l *Lock, verified *Verified) error {
+	_, err := publish(root, l, verified)
+	return err
+}
+
 // publish is Publish given a verification of l as it stands, or nil to read the directory.
 //   - It returns that verification without the entries it pruned, for the next write of the same run.
 func publish(root string, l *Lock, verified *Verified) (*Verified, error) {

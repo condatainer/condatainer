@@ -157,6 +157,17 @@ type Plan struct {
 	Steps []Step
 	// Problems belong to no one step, and stop the whole restore.
 	Problems []string
+
+	// verified is what Compute read the lock against, for the marking and the report of this plan.
+	verified *lock.Verified
+}
+
+// Verified is the verification of the lock this plan was computed from, with no entries for a plan not computed.
+func (p *Plan) Verified() *lock.Verified {
+	if p.verified == nil {
+		return &lock.Verified{Entries: map[string]*lock.Entry{}}
+	}
+	return p.verified
 }
 
 // Runnable reports whether the restore can start. A skipped step does not stop it.
@@ -196,6 +207,8 @@ func (p *Plan) Work() int {
 type Options struct {
 	// Match is which key a local copy has to agree with. Empty means the lock's.
 	Match Match
+	// Verified is a verification of the lock the caller already holds, which saves reading the directory again. Nil reads it.
+	Verified *lock.Verified
 	// SkipPrebuilt ignores every recorded remote and plans a local build
 	// instead. It is not a claim that the machine is offline: a build needs the
 	// network too, and generally more of it — a Conda replay downloads every
@@ -297,6 +310,14 @@ func (o Options) inputResolver() lookupInputFunc {
 	return project.LookupInput
 }
 
+// verify is the lock's verification: the one Verified holds, checked against the lock as it stands, else a read of the directory.
+func (o Options) verify(root string, l *lock.Lock) (*lock.Verified, []lock.Problem) {
+	if o.Verified != nil {
+		return o.Verified.Recheck(root, l)
+	}
+	return lock.Verify(root, l)
+}
+
 // Compute plans a restore from a verified lock.
 //   - It runs the checkout-local validation `project validate --lock-only` does, and stops when the lock is not sound.
 //   - Nothing here writes, fetches or locks.
@@ -309,7 +330,8 @@ func Compute(root string, l *lock.Lock, opts Options) *Plan {
 	match = match.Normalize()
 	plan := &Plan{Root: root, Match: match}
 
-	verified, problems := lock.Verify(root, l)
+	verified, problems := opts.verify(root, l)
+	plan.verified = verified
 	if problems = lock.WithoutGaps(problems); len(problems) > 0 {
 		for _, problem := range problems {
 			plan.Problems = append(plan.Problems, problem.String())

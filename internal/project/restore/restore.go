@@ -139,6 +139,7 @@ func (r *Report) Complete() bool {
 func Run(ctx context.Context, root string, l *lock.Lock, opts Options) (*Report, error) {
 	ctx = build.WithInputOverrides(ctx, opts.Inputs)
 	plan := Compute(root, l, opts)
+	opts.Verified = plan.verified
 	if plan.Runnable() && slices.ContainsFunc(plan.Steps, func(s Step) bool { return s.Action == ActionBuild && s.RequiresInput }) {
 		asked, with, err := ask(ctx, root, l, opts)
 		if err != nil {
@@ -164,7 +165,7 @@ func Run(ctx context.Context, root string, l *lock.Lock, opts Options) (*Report,
 		}
 	case opts.Show != nil:
 		if plan.Runnable() {
-			show(ctx, root, l, plan, opts)
+			show(ctx, root, plan, opts)
 		}
 	case plan.Work() > 0:
 		for _, problem := range report.Problems {
@@ -177,9 +178,8 @@ func Run(ctx context.Context, root string, l *lock.Lock, opts Options) (*Report,
 
 	verified, problems := lock.Verify(root, l)
 	if problems = lock.WithoutGaps(problems); len(problems) > 0 {
-		// Compute already verified, so this cannot normally differ. It is read
-		// again because the sources are needed, and a checkout that changed in
-		// between must not be built from.
+		// The one read of the directory after planning: a checkout that changed
+		// since the plan must not be built from.
 		for _, problem := range problems {
 			report.Problems = append(report.Problems, problem.String())
 		}

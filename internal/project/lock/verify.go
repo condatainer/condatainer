@@ -155,6 +155,12 @@ func (v *Verified) with(root string, l *Lock, relatives []string) (*Verified, []
 	return check(set, l)
 }
 
+// Recheck validates l, as it stands now, against the entries v already read, and reads no file.
+//   - A v that was not read from the directory, such as one made by Scope, reads it again.
+func (v *Verified) Recheck(root string, l *Lock) (*Verified, []Problem) {
+	return v.with(root, l, nil)
+}
+
 // check validates l against the entries in set. It reads no file.
 func check(set *entrySet, l *Lock) (*Verified, []Problem) {
 	out := &Verified{Entries: set.entries, set: set}

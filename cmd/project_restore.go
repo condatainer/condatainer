@@ -81,8 +81,8 @@ An overlay that cannot be restored is skipped, and the command then fails.`,
 
 			if dryRun {
 				plan := restore.Compute(root, current, opts)
-				restore.MarkJobs(cmd.Context(), root, current, plan, opts)
-				return reportPlan(cmd, current, plan, keepBuildDeps, jsonOutput)
+				restore.MarkJobs(cmd.Context(), root, plan, opts)
+				return reportPlan(cmd, plan, keepBuildDeps, jsonOutput)
 			}
 			if !jsonOutput && !utils.QuietMode {
 				opts.Show = func(plan *restore.Plan) {
@@ -91,7 +91,7 @@ An overlay that cannot be restored is skipped, and the command then fails.`,
 			}
 			usage.Configure(usage.KindCreate, usageFlag)
 			run, runErr := restore.Run(cmd.Context(), root, current, opts)
-			if err := reportRestore(cmd, current, run, jsonOutput); err != nil {
+			if err := reportRestore(cmd, run, jsonOutput); err != nil {
 				return err
 			}
 			if errors.Is(runErr, restore.ErrJobsSubmitted) {
@@ -138,10 +138,10 @@ func typedPins(root string, current *lock.Lock, args []string) ([]string, error)
 }
 
 // reportPlan prints a --dry-run plan and fails if it could not run.
-func reportPlan(cmd *cobra.Command, l *lock.Lock, plan *restore.Plan, keepBuildDeps, jsonOutput bool) error {
+func reportPlan(cmd *cobra.Command, plan *restore.Plan, keepBuildDeps, jsonOutput bool) error {
 	switch {
 	case jsonOutput:
-		if err := writeRestore(cmd, l, plan, nil); err != nil {
+		if err := writeRestore(cmd, plan, nil); err != nil {
 			return err
 		}
 	case utils.QuietMode || !plan.Runnable():
@@ -292,9 +292,9 @@ func jobsSummary(jobs []restore.Submitted) string {
 
 // reportRestore prints what a restore did. The run's own error is the exit
 // status; this only explains it.
-func reportRestore(cmd *cobra.Command, l *lock.Lock, report *restore.Report, jsonOutput bool) error {
+func reportRestore(cmd *cobra.Command, report *restore.Report, jsonOutput bool) error {
 	if jsonOutput {
-		return writeRestore(cmd, l, report.Plan, report)
+		return writeRestore(cmd, report.Plan, report)
 	}
 	installed := 0
 	for _, result := range report.Results {
@@ -379,17 +379,17 @@ func diffFields(diffs []string) []string {
 }
 
 // writeRestore prints the steps document of a restore plan, or of the run that followed it.
-func writeRestore(cmd *cobra.Command, l *lock.Lock, plan *restore.Plan, run *restore.Report) error {
-	return report.Write(cmd.OutOrStdout(), restoreDoc(plan.Root, l, plan, run))
+func writeRestore(cmd *cobra.Command, plan *restore.Plan, run *restore.Report) error {
+	return report.Write(cmd.OutOrStdout(), restoreDoc(plan, run))
 }
 
 // restoreDoc is a restore as the steps document: the plan, and with run the outcome of each step.
 //   - A step the run never reached has outcome skipped, and no outcome at all when planning stopped the run.
 //   - A step with no recorded result was built inside the job of the step that needs it.
-func restoreDoc(root string, l *lock.Lock, plan *restore.Plan, run *restore.Report) *report.ProjectSteps {
+func restoreDoc(plan *restore.Plan, run *restore.Report) *report.ProjectSteps {
 	doc := &report.ProjectSteps{Root: plan.Root, Match: string(plan.Match),
 		Steps: report.List[report.ProjectStep]{}, Problems: problemList(plan.AllProblems())}
-	verified, _ := lock.Verify(root, l)
+	verified := plan.Verified()
 
 	var results = map[stepAt]restore.Result{}
 	var failures = map[stepAt]restore.Failure{}

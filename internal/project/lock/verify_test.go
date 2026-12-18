@@ -370,3 +370,23 @@ func TestApplyWithKeepsWhatARefusedPinRead(t *testing.T) {
 		t.Errorf("read %v, want only %s once", reads, secondPath)
 	}
 }
+
+// A recheck of a changed lock reads no entry directory.
+func TestRecheckReadsNothing(t *testing.T) {
+	root := projectRoot(t)
+	artifact, files := recipeArtifact(t, "zlib/1.3", "echo zlib\n")
+	path := vendor(t, root, artifact, files)
+	l := New()
+	l.Pins["zlib/1.3"] = pinOf(path)
+	verified, _ := Verify(root, l)
+
+	reads := countEntryReads(t)
+	delete(l.Pins, "zlib/1.3")
+	next, _ := verified.Recheck(root, l)
+	if len(reads) != 0 {
+		t.Errorf("read %v, want nothing", reads)
+	}
+	if next.Reachable[path] {
+		t.Errorf("%s is still reachable with no pin", path)
+	}
+}

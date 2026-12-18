@@ -242,7 +242,7 @@ func TestRestoreDocMergesTheRunIntoThePlan(t *testing.T) {
 		Submitted: []restore.Submitted{{Artifact: "d", Name: "d", JobID: "42", DependsOn: []string{"7"}}},
 	}
 
-	doc := restoreDoc("/p", lock.New(), plan, run)
+	doc := restoreDoc(plan, run)
 	if doc.Root != "/p" || doc.Match != "equivalence" {
 		t.Errorf("root, match = %q, %q", doc.Root, doc.Match)
 	}
@@ -289,7 +289,7 @@ func TestRestoreDocHasNoOutcomeBeforeAnythingRan(t *testing.T) {
 	plan := &restore.Plan{Root: "/p", Steps: []restore.Step{{Artifact: "a", Name: "a", Action: restore.ActionBuild}},
 		Problems: []string{"x cannot be built"}}
 	for name, run := range map[string]*restore.Report{"dry run": nil, "stopped": {Plan: plan, Problems: plan.Problems}} {
-		doc := restoreDoc("/p", lock.New(), plan, run)
+		doc := restoreDoc(plan, run)
 		if doc.Steps[0].Outcome != "" || len(doc.Problems) != 1 {
 			t.Errorf("%s: step = %+v, problems = %v", name, doc.Steps[0], doc.Problems)
 		}

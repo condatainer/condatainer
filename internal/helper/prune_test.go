@@ -71,6 +71,34 @@ func TestFinishingARunPrunesToTheHistoryLimit(t *testing.T) {
 	}
 }
 
+// A run that started early and ends last is the newest finished run, so it is kept even after another run's prune moved it in the file.
+func TestPruneKeepsARunThatEndedLastEvenIfItStartedFirst(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	settingstest.Override(t, "helper.history_limit", "2")
+	addHistoryRun(t, "long", "running", 0)
+	addHistoryRun(t, "a", "done", 1)
+	addHistoryRun(t, "b", "running", 2)
+
+	if err := UpdateHistoryStatus("b", "done", time.Unix(20, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if err := UpdateHistoryStatus("long", "done", time.Unix(30, 0)); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]bool{"a": false, "b": true, "long": true} {
+		if got := kept(t, id); got != want {
+			t.Errorf("%s kept = %v, want %v", id, got, want)
+		}
+	}
+	runs, err := LoadHistory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(runs) != 2 || runs[0].ID != "long" || runs[1].ID != "b" {
+		t.Errorf("history order = %v, want [long b]", runs)
+	}
+}
+
 // A limit of 0 keeps every finished entry.
 func TestHistoryLimitZeroKeepsEverything(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())

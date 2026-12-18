@@ -185,9 +185,10 @@ Runs the lifecycle of a helper service job: resolve params, check overlays, subm
 - A line that fails to decode is skipped, so a retyped field would hide a running helper.
 - Neither file carries a version.
 - Every duration is whole seconds, in `walltime_secs`.
-- History keeps the newest `helper.history_limit` finished runs, counted in file order. `0` keeps all.
+- History keeps the `helper.history_limit` finished runs that ended last. `0` keeps all.
   - A run that finishes prunes the file, and removes the state folder of each run it drops.
   - A pending, starting or running run is never pruned and never counts.
+  - Runs are ranked by end time, not by file order, since a long run ends after runs that started later.
 - `no_project` is set when the run ignored the project. A rerun ignores it again, since the overlays it recorded were solved without the project.
 - `params` holds the values given, by `--param`, the form, the saved config or a reused run, and leaves out one equal to its default, so a changed `default=` reaches a rerun.
   - A reuse drops a parameter the helper no longer declares, or a value no longer in its `values=`, and that parameter takes its default.

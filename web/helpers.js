@@ -323,6 +323,8 @@ async function loadHelpers(force) {
   if (!force && _helpersLoaded) {
     renderHelperList(gid('h-search')?.value);
     _applyStartLock();
+    loadGpuOptions();
+    loadPartitionOptions();
     if (_formOpen || _opRunning) return;
     if (_startBusy && _startRunHelperName) {
       _setStartBusy(true, iconSvg('play_arrow') + ' Starting…');
@@ -330,8 +332,6 @@ async function loadHelpers(force) {
     }
     if (_applyPendingStartSelection(true)) return;
     _restoreSelection();
-    loadGpuOptions();
-    loadPartitionOptions();
     return;
   }
 
@@ -353,6 +353,8 @@ async function loadHelpers(force) {
   }
   renderHelperList(gid('h-search')?.value);
   _applyStartLock();
+  loadGpuOptions(force);
+  loadPartitionOptions(force);
   if (_formOpen || _opRunning) return;
   if (_startBusy && _startRunHelperName) {
     _setStartBusy(true, iconSvg('play_arrow') + ' Starting…');
@@ -360,8 +362,6 @@ async function loadHelpers(force) {
   }
   if (_applyPendingStartSelection(true)) return;
   _restoreSelection();
-  loadGpuOptions(force);
-  loadPartitionOptions(force);
 }
 
 async function refreshStartHelpers() {

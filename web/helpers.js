@@ -247,6 +247,9 @@ let _partitionOptions = [];
 let _helpersLoaded = false;
 let _helpersLoading = null;
 
+let _gpuFailed = false;  // the last load of the GPU list failed
+let _gpuRetries = 0;     // loads the field itself asked for after a failure
+
 async function loadGpuOptions(force) {
   if (!force && (_gpuOptionsLoaded || _gpuOptionsLoading)) return _gpuOptionsLoading;
   _gpuOptionsLoading = (async () => {
@@ -256,15 +259,28 @@ async function loadGpuOptions(force) {
         _gpuInfo = info;
         _gpuOptions = [...new Set(info.gpus.map(g => g.type))];
         _refreshGpuSuggestions();
+        _refreshGpuSuggestions('hcfg-gpu', 'hcfg-partition');
       }
       _gpuOptionsLoaded = true;
-    } catch {}
+      _gpuFailed = false;
+      _gpuRetries = 0;
+    } catch { _gpuFailed = true; }
   })();
   try {
     await _gpuOptionsLoading;
   } finally {
     _gpuOptionsLoading = null;
   }
+}
+
+// retryGpuOptions runs when a GPU field, on the Start form or in the saved defaults, gets focus. After a failed load it asks again, at most
+// 3 times until the Start page is opened or refreshed. A list that arrives while the field has focus opens.
+async function retryGpuOptions(e) {
+  if (!_gpuFailed || _gpuOptionsLoading || _gpuRetries >= 3) return;
+  _gpuRetries++;
+  await loadGpuOptions(true);
+  const input = e.target;
+  if (!_gpuFailed && input && document.activeElement === input) input.dispatchEvent(new Event('focus'));
 }
 
 // gpuSuggestions orders the GPU entries for partition, the one a job will go to ('' when none is named).
@@ -293,6 +309,8 @@ function _refreshGpuSuggestions(gpuId = 'cfg-gpu', partitionId = 'cfg-partition'
 }
 
 let _partitionOptionsLoading = null;
+let _partitionFailed = false;  // the last load of the partition list failed
+let _partitionRetries = 0;     // loads the field itself asked for after a failure
 
 async function loadPartitionOptions(force) {
   if (_partitionOptionsLoading) return _partitionOptionsLoading;
@@ -303,15 +321,28 @@ async function loadPartitionOptions(force) {
       if (Array.isArray(opts) && opts.length) {
         _partitionOptions = opts;
         initCombobox('cfg-partition', opts, true, null);
+        initCombobox('hcfg-partition', opts, true, null);
       }
       _partitionOptionsLoaded = true;
-    } catch {}
+      _partitionFailed = false;
+      _partitionRetries = 0;
+    } catch { _partitionFailed = true; }
   })();
   try {
     await _partitionOptionsLoading;
   } finally {
     _partitionOptionsLoading = null;
   }
+}
+
+// retryPartitionOptions runs when a partition field, on the Start form or in the saved defaults, gets focus. After a failed load it asks again, at most
+// 3 times until the Start page is opened or refreshed. A list that arrives while the field has focus opens.
+async function retryPartitionOptions(e) {
+  if (!_partitionFailed || _partitionOptionsLoading || _partitionRetries >= 3) return;
+  _partitionRetries++;
+  await loadPartitionOptions(true);
+  const input = e.target;
+  if (!_partitionFailed && input && document.activeElement === input) input.dispatchEvent(new Event('focus'));
 }
 
 async function loadHelpers(force) {
@@ -323,6 +354,8 @@ async function loadHelpers(force) {
   if (!force && _helpersLoaded) {
     renderHelperList(gid('h-search')?.value);
     _applyStartLock();
+    _partitionRetries = 0;
+    _gpuRetries = 0;
     loadGpuOptions();
     loadPartitionOptions();
     if (_formOpen || _opRunning) return;
@@ -353,6 +386,8 @@ async function loadHelpers(force) {
   }
   renderHelperList(gid('h-search')?.value);
   _applyStartLock();
+  _partitionRetries = 0;
+  _gpuRetries = 0;
   loadGpuOptions(force);
   loadPartitionOptions(force);
   if (_formOpen || _opRunning) return;
@@ -492,8 +527,7 @@ function openHelperConfigModal() {
   const savedField = { mem: fieldGiB(_helperSavedNums.mem_mb), time: fieldHours(_helperSavedNums.time_secs) };
   resRows.forEach(({ key, label, ph }) => {
     const saved = key in savedField ? savedField[key] : (_helperSavedConfig[key] || '');
-    const useCombo = (key === 'gpu' && _gpuOptions.length > 0) ||
-                     (key === 'partition' && _partitionOptions.length > 0);
+    const useCombo = key === 'gpu' || key === 'partition';
     html += '<span class="param-name">' + escHtml(label) + '</span>' +
       '<div class="param-cell">' +
         (useCombo
@@ -552,13 +586,14 @@ function openHelperConfigModal() {
   html += '</div>';
   body.innerHTML = html;
 
-  if (_partitionOptions.length) initCombobox('hcfg-partition', _partitionOptions, true, null);
+  initCombobox('hcfg-partition', _partitionOptions, true, null);
+  gid('hcfg-partition').addEventListener('focus', retryPartitionOptions);
   // A saved GPU is used on every start, so it is suggested where it can run, as on the start form.
-  if (_gpuOptions.length) {
-    const refresh = () => _refreshGpuSuggestions('hcfg-gpu', 'hcfg-partition');
-    refresh();
-    ['input', 'change'].forEach(ev => gid('hcfg-partition').addEventListener(ev, refresh));
-  }
+  initCombobox('hcfg-gpu', [], true, null);
+  gid('hcfg-gpu').addEventListener('focus', retryGpuOptions);
+  const refresh = () => _refreshGpuSuggestions('hcfg-gpu', 'hcfg-partition');
+  refresh();
+  ['input', 'change'].forEach(ev => gid('hcfg-partition').addEventListener(ev, refresh));
   _helperSlots.forEach(s => initCombobox('hcfg-slot.' + s.name, s.options || [], !s.strict, null));
   paramComputed.forEach(({ p, opts, isOpen }) => {
     if (opts.length) initCombobox('hcfg-' + p.name, opts, isOpen, null);
@@ -1870,6 +1905,10 @@ async function createProject() {
 gid('cfg-cwd').addEventListener('input', () => renderModuleChips());
 gid('cfg-no-project').addEventListener('change', () => renderModuleChips());
 ['input', 'change'].forEach(ev => gid('cfg-partition').addEventListener(ev, () => _refreshGpuSuggestions()));
+initCombobox('cfg-partition', _partitionOptions, true, null);
+gid('cfg-partition').addEventListener('focus', retryPartitionOptions);
+initCombobox('cfg-gpu', [], true, null);
+gid('cfg-gpu').addEventListener('focus', retryGpuOptions);
 
 /* ── Module chips ────────────────────────── */
 function renderModuleChips() {

@@ -364,6 +364,7 @@ func (s *srv) handleGpuOptions(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	info, err := sched.GetClusterInfo(ctx)
 	if err != nil || info == nil {
+		logging.FromContext(s.ctx).Warn("server: GPU options not read", "err", err)
 		http.Error(w, "scheduler query failed", http.StatusServiceUnavailable)
 		return
 	}
@@ -430,6 +431,7 @@ func (s *srv) handlePartitions(w http.ResponseWriter, r *http.Request) {
 		defer cancel()
 		info, err := sched.GetClusterInfo(ctx)
 		if err != nil || info == nil {
+			logging.FromContext(s.ctx).Warn("server: partitions not read", "err", err)
 			http.Error(w, "scheduler query failed", http.StatusServiceUnavailable)
 			return
 		}

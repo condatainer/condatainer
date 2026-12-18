@@ -50,8 +50,8 @@ func newProjectUnpinCmd() *cobra.Command {
 			// Publish prunes exactly that, so this reports rather than decides.
 			before, _ := lock.Verify(root, l)
 			delete(l.Pins, request)
-			after, _ := lock.Verify(root, l)
-			if err := lock.Publish(root, l); err != nil {
+			after, _ := before.Recheck(root, l)
+			if err := lock.PublishVerified(root, l, after); err != nil {
 				return err
 			}
 

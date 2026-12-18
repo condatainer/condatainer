@@ -138,9 +138,8 @@ func planJobs(ctx context.Context, root string, verified *lock.Verified, plan *P
 }
 
 // MarkJobs records on plan which rebuilds a scheduler job would run, and which are already waited on. It submits and reserves nothing.
-func MarkJobs(ctx context.Context, root string, l *lock.Lock, plan *Plan, opts Options) {
-	verified, _ := lock.Verify(root, l)
-	queue := planJobs(ctx, root, verified, plan, opts)
+func MarkJobs(ctx context.Context, root string, plan *Plan, opts Options) {
+	queue := planJobs(ctx, root, plan.verified, plan, opts)
 	for i, step := range plan.Steps {
 		if step.Action != ActionBuild || step.Skipped() {
 			continue

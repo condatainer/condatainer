@@ -1,6 +1,7 @@
 package freeze
 
 import (
+	"github.com/condatainer/condatainer/internal/image/ext3"
 	"slices"
 	"testing"
 )
@@ -17,7 +18,7 @@ func TestPlanStackedCarriesInheritedWhiteouts(t *testing.T) {
 		dir("swap"), wh("swap/z"),
 		dir(".cnt"),
 	}
-	entries := []Entry{
+	entries := []ext3.Entry{
 		{Path: "usr", Mode: 0o040755}, {Path: "usr/bin", Mode: 0o040755},
 		{Path: "usr/bin/recreated", Mode: 0o100644}, // the image brings the file back
 		{Path: "opq", Mode: 0o040755},               // replaced wholesale, without sub
@@ -38,7 +39,7 @@ func TestPlanStackedCarriesInheritedWhiteouts(t *testing.T) {
 // The snapshot's own metadata directory is never a root of the new archive.
 func TestPlanStackedLeavesOutTheSnapshotMetadata(t *testing.T) {
 	snapshot := []archiveNode{{Path: ".cnt", Kind: 'd'}, {Path: "cnt_env", Kind: 'd'}}
-	entries := []Entry{{Path: "opt", Mode: 0o040755}}
+	entries := []ext3.Entry{{Path: "opt", Mode: 0o040755}}
 	got := planStacked(snapshot, entries, Translation{}).Sources
 	if want := []string{"cnt_env", "opt"}; !slices.Equal(got, want) {
 		t.Errorf("roots = %v, want %v", got, want)

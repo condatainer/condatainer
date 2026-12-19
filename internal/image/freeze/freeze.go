@@ -1,3 +1,11 @@
+// Package freeze converts a writable ext3 overlay into an immutable SquashFS
+// artifact, and back.
+//
+// Everything here reads the image as a filesystem, never as a mounted overlay.
+// What a process sees inside a container is the union of the base and the
+// overlay, so packing from there would pack the base; the delta exists in exactly
+// one place, the image's own upper/ directory, and reading it needs no inference
+// and no comparison.
 package freeze
 
 import (
@@ -17,6 +25,7 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/config"
+	"github.com/condatainer/condatainer/internal/image/ext3"
 	"github.com/condatainer/condatainer/internal/logging"
 	"github.com/condatainer/condatainer/internal/runtime/container"
 	"github.com/condatainer/condatainer/internal/toolpath"
@@ -116,7 +125,7 @@ func Freeze(ctx context.Context, opts Options) (Result, error) {
 	// against the base, which on a real environment is seconds of silence before
 	// the pack's own progress starts.
 	log.Info("Scanning overlay", "image", opts.Image)
-	entries, err := Walk(ctx, opts.Image)
+	entries, err := ext3.Walk(ctx, opts.Image, "")
 	if err != nil {
 		return Result{}, err
 	}
@@ -302,7 +311,7 @@ func describe(opts Options, tr Translation, env []meta.EnvVar, facts payloadFact
 
 // payloadSizeMB is what the payload needs as a filesystem: every entry occupies
 // at least a block, and a regular file occupies as many as its size rounds up to.
-func payloadSizeMB(entries []Entry) int {
+func payloadSizeMB(entries []ext3.Entry) int {
 	const block = 4096
 	var used int64
 	for _, e := range entries {

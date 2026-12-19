@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/artifact/meta"
+	"github.com/condatainer/condatainer/internal/image/ext3"
 	"github.com/condatainer/condatainer/internal/logging"
 	execpkg "github.com/condatainer/condatainer/internal/runtime/exec"
 	"github.com/condatainer/condatainer/internal/toolpath"
@@ -87,7 +88,7 @@ type stackedPlan struct {
 //   - The snapshot's own whiteouts are injected too, unless the image recreates the path or hides its parent.
 //   - The snapshot's own metadata directory is not a root. The new archive gets its own.
 //   - A whiteout is injected only where its parent exists in the merged view, since mksquashfs cannot define a node under a missing directory.
-func planStacked(snapshotNodes []archiveNode, entries []Entry, tr Translation) stackedPlan {
+func planStacked(snapshotNodes []archiveNode, entries []ext3.Entry, tr Translation) stackedPlan {
 	out := tr.ForUnion()
 	out.Exclude = nil
 
@@ -95,7 +96,7 @@ func planStacked(snapshotNodes []archiveNode, entries []Entry, tr Translation) s
 	for _, line := range out.Pseudo {
 		deleted[strings.Fields(line)[0]] = true
 	}
-	provided := map[string]Entry{}
+	provided := map[string]ext3.Entry{}
 	for _, e := range entries {
 		if n := e.Name(); n == opqMarker || strings.HasPrefix(n, whPrefix) || e.IsCharDev() {
 			continue
@@ -141,7 +142,7 @@ func planStacked(snapshotNodes []archiveNode, entries []Entry, tr Translation) s
 
 // parentVisible reports whether every directory above p exists in the merged view.
 //   - A directory the image deleted, replaced with a file, or left opaque without recreating a level hides what the snapshot holds beneath it.
-func parentVisible(p string, provided map[string]Entry, deleted, opaque map[string]bool) bool {
+func parentVisible(p string, provided map[string]ext3.Entry, deleted, opaque map[string]bool) bool {
 	parts := strings.Split(p, "/")
 	hidden := false
 	for i := 1; i < len(parts); i++ {
@@ -169,7 +170,7 @@ func parentVisible(p string, provided map[string]Entry, deleted, opaque map[stri
 //   - The union applies the image's edits, deletions, opaque directories and type changes as they mount.
 //   - Deletions are injected as pseudo-file whiteouts, because the union swallows char 0:0 nodes.
 func packStacked(ctx context.Context, opts PackOptions, img, target, stage, mksquashfsBin string,
-	tools meta.BuildTools, entries []Entry, tr Translation) (meta.BuildTools, error) {
+	tools meta.BuildTools, entries []ext3.Entry, tr Translation) (meta.BuildTools, error) {
 	log := logging.FromContext(ctx)
 
 	fuse2fs, err := findFuse2fs()
@@ -232,7 +233,7 @@ func packStacked(ctx context.Context, opts PackOptions, img, target, stage, mksq
 		{Bin: squashfuse, Args: []string{snapshot}, Path: dirs["lower"]},
 		{Bin: overlayfs, Path: dirs["merged"], Args: []string{
 			"-o", "squash_to_root",
-			"-o", "lowerdir=" + filepath.Join(dirs["mnt"], UpperDir) + ":" + dirs["lower"],
+			"-o", "lowerdir=" + filepath.Join(dirs["mnt"], ext3.UpperDir) + ":" + dirs["lower"],
 			"-o", "upperdir=" + dirs["upper"],
 			"-o", "workdir=" + dirs["work"],
 		}},

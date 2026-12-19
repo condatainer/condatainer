@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/condatainer/condatainer/internal/image/ext3"
 	"github.com/condatainer/condatainer/internal/image/tool"
 	"github.com/condatainer/condatainer/internal/logging"
 	"github.com/condatainer/condatainer/internal/toolpath"
@@ -92,7 +93,7 @@ type BaseLister func(ctx context.Context, dirs []string) (map[string][]string, e
 // Translate reads an overlay's whiteouts and returns what the pack must do.
 //   - The scan cannot be by filename alone: an opaque directory is a marker file on fuse-overlayfs and only an xattr on kernel overlayfs.
 //   - Both are read from the raw filesystem with debugfs, so neither needs a mount or a privilege.
-func Translate(ctx context.Context, imgPath string, entries []Entry, base BaseLister) (Translation, error) {
+func Translate(ctx context.Context, imgPath string, entries []ext3.Entry, base BaseLister) (Translation, error) {
 	t := Translation{Convention: ConventionNone}
 	seenChar, seenFile := false, false
 	opaque := map[string]bool{}
@@ -185,7 +186,7 @@ func pseudoWhiteout(p string) string { return p + " c 0 0 0 0 0" }
 // The kernel hides trusted.* from an unprivileged reader through a mount, which
 // is why this reads the raw filesystem instead: debugfs is not subject to that
 // restriction, so freeze needs no privilege on either driver.
-func opaqueByXattr(ctx context.Context, imgPath string, entries []Entry) ([]string, error) {
+func opaqueByXattr(ctx context.Context, imgPath string, entries []ext3.Entry) ([]string, error) {
 	var dirs []string
 	for _, e := range entries {
 		if e.IsDir() {
@@ -203,7 +204,7 @@ func opaqueByXattr(ctx context.Context, imgPath string, entries []Entry) ([]stri
 
 	var script bytes.Buffer
 	for _, d := range dirs {
-		fmt.Fprintf(&script, "ea_list %s\n", path.Join(UpperDir, d))
+		fmt.Fprintf(&script, "ea_list %s\n", path.Join(ext3.UpperDir, d))
 	}
 	script.WriteString("quit\n")
 
@@ -227,7 +228,7 @@ func opaqueByXattr(ctx context.Context, imgPath string, entries []Entry) ([]stri
 		line := scanner.Text()
 		if i := strings.Index(line, "ea_list "); i >= 0 {
 			dir = strings.TrimSpace(line[i+len("ea_list "):])
-			dir = strings.TrimPrefix(strings.TrimPrefix(dir, UpperDir), "/")
+			dir = strings.TrimPrefix(strings.TrimPrefix(dir, ext3.UpperDir), "/")
 			continue
 		}
 		if dir != "" && strings.Contains(line, opqXattrKey) {

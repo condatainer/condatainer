@@ -1,14 +1,10 @@
 package ext3
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"fmt"
 	"os/exec"
 	"path/filepath"
-	"regexp"
-	"strconv"
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/image/tool"
@@ -29,14 +25,14 @@ func ChownRecursively(ctx context.Context, imagePath string, uid, gid int, inter
 		return fmt.Errorf("failed to resolve path %s: %w", imagePath, err)
 	}
 
-	targetPath := filepath.Join("/upper", strings.TrimPrefix(internalPath, "/"))
+	targetPath := filepath.Join(UpperDir, internalPath)
 	name := filepath.Base(absPath)
 	log := logging.FromContext(ctx)
 
 	log.Info(fmt.Sprintf("Scanning %s inside %s (uid=%d gid=%d)",
 		targetPath, name, uid, gid))
 
-	inodes, err := scanInodes(ctx, debugfsPath, absPath, targetPath)
+	inodes, err := scanInodes(ctx, debugfsPath, absPath, internalPath)
 	if err != nil {
 		return &tool.Error{
 			Op:      "scan inodes",
@@ -92,91 +88,20 @@ func ChownRecursively(ctx context.Context, imagePath string, uid, gid int, inter
 	return nil
 }
 
-// scanInodes implements a BFS walker to find all inodes under startPath.
-func scanInodes(ctx context.Context, debugfsPath, imgPath, startPath string) ([]string, error) {
-	log := logging.FromContext(ctx)
-
-	cmd := exec.CommandContext(ctx, debugfsPath, "-R", fmt.Sprintf("stat %s", startPath), imgPath)
-	log.Debug(fmt.Sprintf("debugfs -R stat %s %s", startPath, imgPath))
-	out, err := cmd.Output()
+// scanInodes returns the inode of the directory at internalPath and of everything beneath it.
+// A path that is not in the overlay has none.
+func scanInodes(ctx context.Context, debugfsPath, imgPath, internalPath string) ([]string, error) {
+	start, found, err := statInode(ctx, debugfsPath, imgPath, filepath.Join(UpperDir, internalPath))
+	if err != nil || !found {
+		return nil, err
+	}
+	entries, err := Walk(ctx, imgPath, internalPath)
 	if err != nil {
-		log.Debug(fmt.Sprintf("path %s not found in overlay layer: %v", startPath, err))
-		return nil, nil
+		return nil, err
 	}
-
-	reInode := regexp.MustCompile(`Inode:\s+(\d+)`)
-	match := reInode.FindStringSubmatch(string(out))
-	if match == nil {
-		return nil, fmt.Errorf("could not parse inode for %s", startPath)
+	inodes := []string{start}
+	for _, e := range entries {
+		inodes = append(inodes, e.Inode)
 	}
-	startInode := match[1]
-
-	visited := make(map[string]bool)
-	toVisit := []string{startInode}
-	results := make(map[string]bool)
-	results[startInode] = true
-
-	count := 0
-
-	for len(toVisit) > 0 {
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		default:
-		}
-		current := toVisit[0]
-		toVisit = toVisit[1:]
-
-		if visited[current] {
-			continue
-		}
-		visited[current] = true
-
-		cmdLs := exec.CommandContext(ctx, debugfsPath, "-R", fmt.Sprintf("ls -l <%s>", current), imgPath)
-		outLs, _ := cmdLs.Output()
-
-		scanner := bufio.NewScanner(bytes.NewReader(outLs))
-		for scanner.Scan() {
-			line := strings.TrimSpace(scanner.Text())
-			parts := strings.Fields(line)
-
-			if len(parts) < 6 {
-				continue
-			}
-
-			inode := parts[0]
-			mode := parts[1]
-			name := parts[len(parts)-1]
-
-			if name == "." || name == ".." {
-				continue
-			}
-
-			if _, err := strconv.Atoi(inode); err != nil {
-				continue
-			}
-
-			results[inode] = true
-
-			if strings.HasPrefix(mode, "4") || strings.HasPrefix(mode, "04") {
-				if !visited[inode] {
-					toVisit = append(toVisit, inode)
-				}
-			}
-
-			count++
-			if count%1000 == 0 {
-				log.Info(fmt.Sprintf("Scanning inodes... %d found", count))
-			}
-		}
-	}
-
-	inodeList := make([]string, 0, len(results))
-	for inode := range results {
-		inodeList = append(inodeList, inode)
-	}
-
-	log.Info(fmt.Sprintf("Finished scanning %d inodes", len(inodeList)))
-
-	return inodeList, nil
+	return inodes, nil
 }

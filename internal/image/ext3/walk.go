@@ -1,20 +1,14 @@
-// Package freeze converts a writable ext3 overlay into an immutable SquashFS
-// artifact, and back.
-//
-// Everything here reads the image as a filesystem, never as a mounted overlay.
-// What a process sees inside a container is the union of the base and the
-// overlay, so packing from there would pack the base; the delta exists in exactly
-// one place, the image's own upper/ directory, and reading it needs no inference
-// and no comparison.
-package freeze
+package ext3
 
 import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"path"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -28,13 +22,15 @@ const UpperDir = "/upper"
 
 // Entry is one thing found in the overlay's upper layer.
 //
-// Path is relative to upper/, so it is also the path the payload will have once
-// the wrapper is stripped: upper/cnt_env/bin/tool becomes cnt_env/bin/tool in the
-// archive and /cnt_env/bin/tool at mount.
+// Path is relative to the directory Walk started in. For a walk of upper/ itself
+// it is also the path the payload will have once the wrapper is stripped:
+// upper/cnt_env/bin/tool becomes cnt_env/bin/tool in the archive and
+// /cnt_env/bin/tool at mount.
 type Entry struct {
-	Path string
-	Mode uint32 // as debugfs reports it: 0100644, 040755, 020000, 0120777
-	Size int64
+	Path  string
+	Inode string
+	Mode  uint32 // as debugfs reports it: 0100644, 040755, 020000, 0120777
+	Size  int64
 }
 
 // IsDir reports a directory.
@@ -47,7 +43,7 @@ func (e Entry) IsCharDev() bool { return e.Mode&0o170000 == 0o020000 }
 // Name is the entry's final component.
 func (e Entry) Name() string { return path.Base(e.Path) }
 
-// Dir is the entry's parent, relative to upper/, or "" at the top level.
+// Dir is the entry's parent, relative to the directory Walk started in, or "" at the top level.
 func (e Entry) Dir() string {
 	d := path.Dir(e.Path)
 	if d == "." || d == "/" {
@@ -56,17 +52,23 @@ func (e Entry) Dir() string {
 	return d
 }
 
-// Walk lists everything under upper/ in the image, without mounting it.
+// Walk lists everything under upper/<dir> in the image, without mounting it. An empty dir is upper/ itself.
 //   - debugfs has no recursive listing, so this walks level by level, batching one session per level.
+//   - A directory is listed by inode, so a name with a space or other odd character needs no quoting.
+//   - A start that is not in the image yields no entries.
 //   - Reading never writes, which is what lets enumeration run against an image whose write bit has not been cleared.
-func Walk(ctx context.Context, imgPath string) ([]Entry, error) {
+func Walk(ctx context.Context, imgPath, dir string) ([]Entry, error) {
 	debugfsPath, err := toolpath.Resolve("debugfs")
 	if err != nil {
 		return nil, err
 	}
+	start, found, err := statInode(ctx, debugfsPath, imgPath, path.Join(UpperDir, dir))
+	if err != nil || !found {
+		return nil, err
+	}
 
 	var out []Entry
-	level := []string{""} // relative to upper/; "" is upper/ itself
+	level := []listing{{inode: start}}
 
 	for len(level) > 0 {
 		if err := ctx.Err(); err != nil {
@@ -76,11 +78,11 @@ func Walk(ctx context.Context, imgPath string) ([]Entry, error) {
 		if err != nil {
 			return nil, err
 		}
-		var next []string
+		var next []listing
 		for _, e := range entries {
 			out = append(out, e)
 			if e.IsDir() {
-				next = append(next, e.Path)
+				next = append(next, listing{inode: e.Inode, path: e.Path})
 			}
 		}
 		level = next
@@ -88,11 +90,37 @@ func Walk(ctx context.Context, imgPath string) ([]Entry, error) {
 	return out, nil
 }
 
+// listing is one directory to list: its inode, and its path relative to where the walk started.
+type listing struct {
+	inode string
+	path  string
+}
+
+var inodeLine = regexp.MustCompile(`Inode:\s+(\d+)`)
+
+// statInode returns the inode number of p inside the image, and false when p is not there.
+// debugfs exits cleanly for a missing path, so a reply with no inode is the answer.
+func statInode(ctx context.Context, debugfsPath, imgPath, p string) (string, bool, error) {
+	out, err := exec.CommandContext(ctx, debugfsPath, "-R", `stat "`+p+`"`, imgPath).Output()
+	if err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			return "", false, nil
+		}
+		return "", false, err
+	}
+	m := inodeLine.FindSubmatch(out)
+	if m == nil {
+		return "", false, nil
+	}
+	return string(m[1]), true, nil
+}
+
 // listDirs runs one debugfs session listing every directory in dirs.
-func listDirs(ctx context.Context, debugfsPath, imgPath string, dirs []string) ([]Entry, error) {
+func listDirs(ctx context.Context, debugfsPath, imgPath string, dirs []listing) ([]Entry, error) {
 	var script bytes.Buffer
 	for _, d := range dirs {
-		fmt.Fprintf(&script, "ls -p %s\n", path.Join(UpperDir, d))
+		fmt.Fprintf(&script, "ls -p <%s>\n", d.inode)
 	}
 	script.WriteString("quit\n")
 
@@ -117,7 +145,7 @@ const debugfsPrompt = "debugfs:"
 // parseListing reads batched `ls -p` output and attributes each block to the directory asked for in that position.
 //   - The echoed command is counted, never parsed for its path. debugfs redraws a long command through readline and truncates it under TERM=dumb.
 //   - Order is reliable: one prompt per command.
-func parseListing(out string, dirs []string) ([]Entry, error) {
+func parseListing(out string, dirs []listing) ([]Entry, error) {
 	var entries []Entry
 	idx := -1
 	scanner := bufio.NewScanner(strings.NewReader(out))
@@ -132,7 +160,7 @@ func parseListing(out string, dirs []string) ([]Entry, error) {
 		if idx < 0 || idx >= len(dirs) {
 			continue
 		}
-		e, ok := parseEntry(strings.TrimSpace(line), dirs[idx])
+		e, ok := parseEntry(strings.TrimSpace(line), dirs[idx].path)
 		if !ok {
 			continue
 		}
@@ -154,7 +182,7 @@ func parseEntry(line, dir string) (Entry, bool) {
 		return Entry{}, false
 	}
 	// A leading empty field, then inode/mode/uid/gid/name/size and a trailing one.
-	f := strings.Split(strings.ReplaceAll(line, " ", ""), "/")
+	f := strings.Split(line, "/")
 	if len(f) < 7 {
 		return Entry{}, false
 	}
@@ -167,5 +195,5 @@ func parseEntry(line, dir string) (Entry, bool) {
 		return Entry{}, false
 	}
 	size, _ := strconv.ParseInt(f[6], 10, 64)
-	return Entry{Path: path.Join(dir, name), Mode: uint32(mode), Size: size}, true
+	return Entry{Path: path.Join(dir, name), Inode: f[1], Mode: uint32(mode), Size: size}, true
 }

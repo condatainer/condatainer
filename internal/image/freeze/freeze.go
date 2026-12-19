@@ -329,7 +329,23 @@ func BaseDirLister(base string) BaseLister {
 		if err != nil {
 			return nil, err
 		}
-		args := append([]string{"-l", "-d", "", "-no-progress", base}, dirs...)
+
+		scratch, err := config.EnsureTmpDir()
+		if err != nil {
+			return nil, fmt.Errorf("list base directories: %w", err)
+		}
+		list, err := os.CreateTemp(scratch, "cnt-freeze-dirs-")
+		if err != nil {
+			return nil, fmt.Errorf("list base directories: %w", err)
+		}
+		defer os.Remove(list.Name())
+		_, writeErr := list.WriteString(strings.Join(dirs, "\n"))
+		closeErr := list.Close()
+		if writeErr != nil || closeErr != nil {
+			return nil, fmt.Errorf("list base directories: %w", errors.Join(writeErr, closeErr))
+		}
+
+		args := []string{"-l", "-d", "", "-no-progress", "-extract-file", list.Name(), base}
 		cmd := exec.CommandContext(ctx, bin, args...)
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout = &stdout

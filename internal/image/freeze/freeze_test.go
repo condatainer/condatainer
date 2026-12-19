@@ -339,6 +339,47 @@ func TestBaseDirListerListsDirectChildren(t *testing.T) {
 	}
 }
 
+// Enough requested directories that passing them on unsquashfs's command line
+// would exceed the kernel's execve limit. BaseDirLister must still answer
+// correctly, which it can only do by not putting them on argv at all.
+func TestBaseDirListerHandlesManyDirectories(t *testing.T) {
+	requireSquashfs(t)
+	src := filepath.Join(t.TempDir(), "src")
+	if err := os.MkdirAll(filepath.Join(src, "etc"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "etc/passwd"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mksquashfs, err := toolpath.Resolve("mksquashfs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := filepath.Join(t.TempDir(), "base.sqf")
+	if out, err := exec.Command(mksquashfs, src, base, "-no-progress", "-all-root").CombinedOutput(); err != nil {
+		t.Fatalf("mksquashfs: %v\n%s", err, out)
+	}
+
+	dirs := []string{"/etc"}
+	for i := 0; i < 10000; i++ {
+		dirs = append(dirs, fmt.Sprintf("/missing/%05d", i))
+	}
+
+	got, err := BaseDirLister(base)(context.Background(), dirs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"passwd"}; !reflect.DeepEqual(got["/etc"], want) {
+		t.Errorf("/etc = %v, want %v", got["/etc"], want)
+	}
+	for i := 0; i < 10000; i++ {
+		dir := fmt.Sprintf("/missing/%05d", i)
+		if len(got[dir]) != 0 {
+			t.Errorf("%s = %v, want nothing", dir, got[dir])
+		}
+	}
+}
+
 // debugfs echoes each command through readline, which redraws one longer than the
 // terminal width: the path arrives split by a carriage return and cursor
 // sequences, or with its front cut off. Attribution must survive that, because

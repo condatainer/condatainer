@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/condatainer/condatainer/internal/config"
+	"github.com/condatainer/condatainer/internal/image/ext3"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
@@ -44,7 +45,7 @@ func packImage(t *testing.T, img string) string {
 	t.Helper()
 	ctx := context.Background()
 
-	entries, err := Walk(ctx, img)
+	entries, err := ext3.Walk(ctx, img, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,7 +247,7 @@ func TestPackRefusesAnEmptyOverlay(t *testing.T) {
 	t.Parallel()
 	img := newImage(t, "")
 	ctx := context.Background()
-	entries, err := Walk(ctx, img)
+	entries, err := ext3.Walk(ctx, img, "")
 	if err != nil {
 		t.Fatal(err)
 	}

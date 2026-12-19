@@ -213,6 +213,10 @@ func packStacked(ctx context.Context, opts PackOptions, img, target, stage, mksq
 			return meta.BuildTools{}, fmt.Errorf("stage %s: %w", name, err)
 		}
 	}
+	// The union root takes the mode of upper, and fuse-overlayfs answers a chdir from the other bits alone.
+	if err := os.Chmod(dirs["upper"], 0o755); err != nil {
+		return meta.BuildTools{}, fmt.Errorf("stage upper: %w", err)
+	}
 	args, err := stageTranslation(stage, "", plan.Translation)
 	if err != nil {
 		return meta.BuildTools{}, err

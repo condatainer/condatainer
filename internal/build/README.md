@@ -236,6 +236,7 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
 
 ## Plans that are read, not run
 
+- An image is `noarch` only when every `#INPUT:` line is, and the script never runs `micromamba`. The recipe says so, since a prebuilt is looked up before anything runs.
 - A plan can be made for an architecture this machine is not, so one runner can ask what each architecture is missing.
 - The architecture travels in the context. Build objects are made before the graph, and the recipe's architecture check runs while they are made.
 - Every check reads it: the architectures the recipe's `#INPUT:` lines build for, the `#PH:` lists the catalog serves, the resolver, the prebuilt lookup, and which asked inputs count as questions.

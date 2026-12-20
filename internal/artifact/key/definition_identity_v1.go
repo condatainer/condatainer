@@ -10,6 +10,7 @@ import (
 //
 // Preimage, in canonical order:
 //   - artifact type
+//   - architecture
 //   - every #ENV value
 //   - comment-stripped definition digest
 //   - resolved upstream image digest of each stage that has one, in stage order
@@ -25,9 +26,14 @@ func deriveDefinitionIdentityV1(a Artifact) (Value, Model, error) {
 		return Value{}, Model{}, fmt.Errorf("%s cannot have dependencies", DefinitionIdentityV1)
 	}
 
+	if a.Arch == "" {
+		return Value{}, Model{}, fmt.Errorf("%s needs the architecture", DefinitionIdentityV1)
+	}
+
 	model := Model{
 		Kind:         KindIdentity,
 		Type:         a.Type,
+		Arch:         a.Arch,
 		Env:          Env(a.Env),
 		Recipe:       RecipeDigest(a.Recipe),
 		From:         a.From,

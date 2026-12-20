@@ -826,9 +826,8 @@ func TestComputeKeepsAClosureInputABuildNeeds(t *testing.T) {
 // refuse a restore for being built for another architecture.
 func TestComputeIgnoresProblemsFromAPrunedInput(t *testing.T) {
 	root := projectRoot(t)
-	dep := newArtifact(t, "samtools/1.21", "echo old\n")
-	dep.Platform.Arch = "s390x"
-	vendor(t, root, dep, "echo old\n")
+	dep, depRecipe := archArtifact(t, "samtools/1.21", "s390x")
+	vendor(t, root, dep, depRecipe)
 	data := newArtifact(t, "index/1.0", "echo index\n", edge(dep))
 	dataPath := vendor(t, root, data, "echo index\n")
 

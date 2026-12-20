@@ -11,6 +11,7 @@ import (
 //
 // Preimage, in canonical order:
 //   - artifact type
+//   - architecture, or noarch
 //   - every #ENV value
 //   - comment-stripped recipe digest
 //   - every #INPUT: input's name and the digest of the bytes fetched
@@ -26,9 +27,14 @@ func deriveScriptIdentityV1(a Artifact) (Value, Model, error) {
 		return Value{}, Model{}, fmt.Errorf("%s %s cannot have dependencies", ScriptIdentityV1, a.Type)
 	}
 
+	if a.Arch == "" {
+		return Value{}, Model{}, fmt.Errorf("%s needs the architecture", ScriptIdentityV1)
+	}
+
 	model := Model{
 		Kind:         KindIdentity,
 		Type:         a.Type,
+		Arch:         a.Arch,
 		Env:          Env(a.Env),
 		Recipe:       RecipeDigest(a.Recipe),
 		Inputs:       inputValues(a.Inputs),

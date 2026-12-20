@@ -11,8 +11,11 @@ import (
 type Artifact struct {
 	// Name never enters a preimage. ScriptEquivV1 uses it only to classify
 	// dependency roles.
-	Name         string
-	Type         artifact.Type
+	Name string
+	Type artifact.Type
+	// Arch is the image's architecture: amd64 or arm64, or noarch for a portable recipe.
+	// Identity schemes of a recipe take it, so two machines never share an identity.
+	Arch         string
 	Env          []meta.EnvVar
 	Recipe       []byte
 	Placeholders map[string]string

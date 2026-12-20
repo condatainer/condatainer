@@ -31,3 +31,17 @@ func TestStripComments(t *testing.T) {
 		})
 	}
 }
+
+func TestUsesMicromamba(t *testing.T) {
+	for text, want := range map[string]bool{
+		"micromamba install -p x openjdk\n":          true,
+		"/.condatainer/bin/micromamba create -n x\n": true,
+		"# micromamba install\necho a\n":             false,
+		"echo micromambas\n":                         false,
+		"echo a\n":                                   false,
+	} {
+		if got := UsesMicromamba([]byte(text)); got != want {
+			t.Errorf("%q: got %v, want %v", text, got, want)
+		}
+	}
+}

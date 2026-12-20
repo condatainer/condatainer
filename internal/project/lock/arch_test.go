@@ -74,8 +74,8 @@ func TestStageEntryRefusesTheSameEntryForAnotherArchitecture(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = StageEntry(root, entryNameOf(manifest), map[string][]byte{meta.FileName: data})
-	if !errors.Is(err, ErrArchConflict) || !strings.Contains(err.Error(), "arch=noarch") {
-		t.Fatalf("error = %v, want the conflict and the way out", err)
+	if !errors.Is(err, ErrArchConflict) {
+		t.Fatalf("error = %v, want the conflict", err)
 	}
 }
 

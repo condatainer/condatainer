@@ -64,6 +64,7 @@ func (b *BuildObject) recipeKeyArtifact(ctx context.Context) (key.Artifact, bool
 	return key.Artifact{
 		Name:         b.spec.Image.Name,
 		Type:         b.spec.Image.Type,
+		Arch:         b.spec.platform().Arch,
 		Env:          b.spec.Image.Env,
 		Recipe:       recipe.Data,
 		Placeholders: b.spec.Source.Placeholders,

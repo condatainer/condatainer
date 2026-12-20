@@ -62,6 +62,7 @@ func TestScriptSchemesHaveCanonicalPreimages(t *testing.T) {
 	}
 	wantIdentity := strings.Join([]string{
 		"type=data",
+		"arch=" + meta.NativeArch(),
 		"env=A=1",
 		"env=B={prefix}/b",
 		"recipe=" + RecipeDigest(recipe),
@@ -111,8 +112,8 @@ func TestDefinitionSchemesHaveCanonicalPreimages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantIdentity := fmt.Sprintf("type=os\nrecipe=%s\nfrom=%s\n",
-		RecipeDigest(recipe), upstream)
+	wantIdentity := fmt.Sprintf("type=os\narch=%s\nrecipe=%s\nfrom=%s\n",
+		meta.NativeArch(), RecipeDigest(recipe), upstream)
 	wantEquiv := fmt.Sprintf("type=os\nrecipe=%s\n", RecipeDigest(recipe))
 	if string(got.Identity.Preimage) != wantIdentity || string(got.Equiv.Preimage) != wantEquiv {
 		t.Errorf("preimages:\n%s\n%s", got.Identity.Preimage, got.Equiv.Preimage)

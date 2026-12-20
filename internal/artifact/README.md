@@ -68,6 +68,9 @@ What CondaTainer embeds in an image: what it says it is, what loading it does to
   - snapshot: `payload-tree-v1` for both
 - A key is the pair (scheme, SHA-256). Equal digests under different schemes are different keys.
 - The dispatcher only selects the pair. Each scheme file states its own question, inputs and exclusions.
+- Script and definition identity name the image's architecture, or `noarch`. A project lock pins by name and identity, so two machines' builds of one recipe must not share one.
+  - Equivalence does not, since a published tag already ends in the architecture and a comparison checks the host first.
+  - Conda identity needs none, since its package URLs name the subdirectory.
 - Verification reruns the named implementations and compares digests. An unknown scheme, a mismatched pair or a key without a scheme is an error.
 - A snapshot's two keys are one value. It has no inputs to abstract away, so "same environment" and "can substitute" cannot come apart.
   - Its preimage is the packed payload, so verification takes the recorded keys as they stand.

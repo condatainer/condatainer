@@ -2,6 +2,7 @@ package utils
 
 import (
 	"bytes"
+	"regexp"
 	"strings"
 )
 
@@ -36,4 +37,11 @@ func StripComments(text []byte) []byte {
 func ExpandsBuildPrefix(text []byte) bool {
 	stripped := string(StripComments(text))
 	return strings.Contains(stripped, "$CNT_BUILD_PREFIX") || strings.Contains(stripped, "${CNT_BUILD_PREFIX}")
+}
+
+var micromambaWord = regexp.MustCompile(`\bmicromamba\b`)
+
+// UsesMicromamba reports whether a script names micromamba outside a comment, which installs packages built for the machine it runs on.
+func UsesMicromamba(text []byte) bool {
+	return micromambaWord.Match(StripComments(text))
 }

@@ -65,6 +65,10 @@ func TestRecipeArchIsDerivedFromItsSources(t *testing.T) {
 		"#INPUT: bin arch=amd64 url=https://a\n#INPUT: bin arch=arm64 url=https://b\n":   {ArchAMD64, ArchARM64},
 		"#INPUT: bin arch=amd64,arm64 prompt=p\n#INPUT: gtf arch=noarch url=https://g\n": {ArchAMD64, ArchARM64},
 		"#INPUT: bin arch=amd64 url=https://a\n#INPUT: gtf arch=noarch url=https://g\n":  {ArchAMD64},
+		// A script that runs micromamba is never noarch.
+		"#INPUT: jar arch=noarch url=https://a\nmicromamba install -p \"$CNT_BUILD_PREFIX/jdk\" openjdk\n": nil,
+		"#INPUT: jar arch=noarch url=https://a\n# micromamba is not run\n":                                 {ArchNoarch},
+		"#INPUT: bin arch=amd64 url=https://a\nmicromamba install openjdk\n":                               {ArchAMD64},
 	} {
 		if got := parse(t, "recipes/tool/1", text).Arch; !slices.Equal(got, want) {
 			t.Errorf("%q: Arch = %v, want %v", text, got, want)

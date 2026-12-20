@@ -43,7 +43,7 @@ func hasKey(m map[string]string, k string) bool {
 // ResolveParams decides each parameter's value from what was given, and returns every parameter's value.
 //   - A name the helper does not declare is refused, and so is a value outside values=.
 //   - An empty value is refused for a required parameter, and taken by an optional one.
-//   - A parameter not given takes default=, or empty when optional. A required one not given is returned in *ErrMissingParam, with every other refusal reported first.
+//   - A parameter not given takes default=, or empty when optional. A required one not given is returned in *ErrMissingParam, with every other refusal reported first. The values resolved so far come back beside it.
 func ResolveParams(declared []helperscript.Param, given map[string]string) (map[string]string, error) {
 	var problems []string
 	for name := range given {
@@ -75,7 +75,7 @@ func ResolveParams(declared []helperscript.Param, given map[string]string) (map[
 		return nil, fmt.Errorf("%w: %s", ErrParam, strings.Join(problems, "; "))
 	}
 	if len(missing) > 0 {
-		return nil, &ErrMissingParam{Params: missing}
+		return out, &ErrMissingParam{Params: missing}
 	}
 	return out, nil
 }

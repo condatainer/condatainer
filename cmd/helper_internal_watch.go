@@ -19,13 +19,13 @@ var (
 	helperWatchShellPID int
 )
 
-// helperWatchCmd is what `condatainer helper` leaves running after it submits:
+// helperWatchCmd is what `condatainer helper run` leaves running after it submits:
 // it prints to the launching terminal when the service is ready, then ends. It
 // also ends when the launching shell does.
 var helperWatchCmd = &cobra.Command{
 	Use:    "_helper_watch",
 	Hidden: true,
-	Short:  "Watch a helper in the background (started by `condatainer helper`)",
+	Short:  "Watch a helper in the background (started by `condatainer helper run`)",
 	Args:   cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		cmd.SilenceUsage = true

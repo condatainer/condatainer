@@ -278,6 +278,9 @@ func Execute() {
 	usage.Finish()
 }
 
+// helpOnlyAnnotation marks a group whose only action is to print its help. Its usage has no line of its own, only its subcommands.
+const helpOnlyAnnotation = "help-only"
+
 // rejectUnknownSubcommands makes every group below root with no action of its
 // own print its help when called bare and fail on an unknown subcommand. Cobra
 // checks arguments only on a command that runs, so such a group would otherwise
@@ -287,6 +290,10 @@ func rejectUnknownSubcommands(cmd *cobra.Command) {
 		if sub.HasSubCommands() && !sub.Runnable() {
 			sub.Args = cobra.NoArgs
 			sub.SilenceUsage = true
+			if sub.Annotations == nil {
+				sub.Annotations = map[string]string{}
+			}
+			sub.Annotations[helpOnlyAnnotation] = "true"
 			sub.RunE = func(c *cobra.Command, _ []string) error { return c.Help() }
 		}
 		rejectUnknownSubcommands(sub)

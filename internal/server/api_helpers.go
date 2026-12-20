@@ -620,23 +620,6 @@ func (s *srv) handleHelperStart(w http.ResponseWriter, r *http.Request, name str
 		}
 	}
 
-	params := req.Params
-	slots := slotValues(req.Slots)
-	if saved, err := helper.LoadHelperConfig(name); err == nil && len(saved) > 0 {
-		if params == nil {
-			params = make(map[string]string)
-		}
-		h, _ := helperscript.Read(scriptPath)
-		slots = helper.WithSavedSlots(h.Slots, saved, slots)
-		for _, p := range h.Params {
-			if v, ok := saved[helper.ParamConfigKey(p.Name)]; ok && v != "" {
-				if _, exists := params[p.Name]; !exists {
-					params[p.Name] = v
-				}
-			}
-		}
-	}
-
 	opts := helper.RunOptions{
 		ScriptPath: scriptPath,
 		ScriptName: name,
@@ -645,11 +628,15 @@ func (s *srv) handleHelperStart(w http.ResponseWriter, r *http.Request, name str
 		Partition:  req.Partition,
 		CWD:        req.CWD,
 		Overlays:   req.Overlays,
-		Slots:      slots,
-		Params:     params,
+		Slots:      slotValues(req.Slots),
+		Params:     req.Params,
 		ForceNew:   true,
 		NoProject:  req.NoProject,
 		NoSubmit:   req.NoSubmit,
+	}
+	if saved, err := helper.LoadHelperConfig(name); err == nil && len(saved) > 0 {
+		h, _ := helperscript.Read(scriptPath)
+		helper.ApplySavedDefaults(h, saved, &opts)
 	}
 	if req.Overlay != "" {
 		opts.EnvImg = req.Overlay

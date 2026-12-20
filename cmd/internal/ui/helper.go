@@ -30,7 +30,7 @@ import (
 // OfferRecentSessions shows active instances and recent history together, deduplicated by CWD.
 //   - Active entries are tagged [PENDING], [STARTING] or [RUNNING] and carry their access URL when there is one.
 //   - chosen != nil, isRunning=true: the caller prints the URL (or waits for a pending or starting job) and exits.
-//   - chosen != nil, isRunning=false: the caller calls ApplyHistoryRun and continues.
+//   - chosen != nil, isRunning=false: the caller calls helper.ApplyHistoryRun and continues.
 //   - startNew=true: the caller continues with defaults.
 func OfferRecentSessions(ctx context.Context, name string,
 	running []*helper.HelperRun, serverPort int,
@@ -157,65 +157,6 @@ func OfferProjectReuse(ctx context.Context, name string, opts *helper.RunOptions
 	return nil
 }
 
-// ApplyHistoryRun copies a previous run's settings into opts. All values are
-// pre-filled and will appear in the PromptSettings table for the user to review
-// and edit before launch.
-func ApplyHistoryRun(opts *helper.RunOptions, r *helper.HelperRun) {
-	if r.CWD != "" {
-		opts.CWD = r.CWD
-	}
-	if r.CPU > 0 || r.Mem != "" || r.WalltimeSecs > 0 || r.GPU != "" {
-		if opts.Resources == nil {
-			opts.Resources = &scheduler.ResourceSpec{}
-		}
-		if r.CPU > 0 {
-			opts.Resources.CpusPerTask = r.CPU
-		}
-		if r.Mem != "" {
-			if mb, err := units.ParseSizeInput(r.Mem); err == nil {
-				opts.Resources.MemPerNodeMB = mb
-			}
-		}
-		if r.WalltimeSecs > 0 {
-			opts.Resources.Time = r.Walltime()
-		}
-		if r.GPU != "" {
-			if gpu, err := scheduler.ParseGPU(r.GPU); err == nil {
-				opts.Resources.Gpu = gpu
-			}
-		}
-	}
-	if r.Account != "" {
-		opts.Account = r.Account
-	}
-	if r.Partition != "" {
-		opts.Partition = r.Partition
-	}
-	if r.NoProject {
-		opts.NoProject = true
-	}
-	if r.EnvOverlay != "" {
-		opts.EnvImg = r.EnvOverlay
-	}
-	if len(r.Overlays) > 0 {
-		opts.Overlays = append([]string(nil), r.Overlays...)
-	}
-	h, _ := helperscript.Read(opts.ScriptPath)
-	if len(r.Slots) > 0 {
-		// A project that cannot be read is reported by the launch.
-		distro, _ := helper.SlotDistro(opts.CWD, opts.NoProject)
-		opts.Slots = helper.RestoreSlots(h.Slots, r.Slots, distro)
-	}
-	// A recorded parameter the helper no longer declares, or a value no longer in its values=, is dropped, so the parameter takes its default.
-	opts.Params = map[string]string{}
-	for _, p := range h.Params {
-		v, ok := r.Params[p.Name]
-		if ok && (v == "" || len(p.Values) == 0 || slices.Contains(p.Values, v)) {
-			opts.Params[p.Name] = v
-		}
-	}
-}
-
 // OfferSingletonBlocked prints an informative message and returns a non-nil error
 // when a singleton helper is already running.
 func OfferSingletonBlocked(name string, running []*helper.HelperRun, serverPort int) error {
@@ -230,7 +171,7 @@ func OfferSingletonBlocked(name string, running []*helper.HelperRun, serverPort 
 			utils.PrintLink(server.TokenLink(url))
 		}
 	}
-	utils.PrintMessage("Stop the existing instance first, or use `condatainer helper` to see it.")
+	utils.PrintMessage("Stop the existing instance first, or use `condatainer helper status` to see it.")
 	return fmt.Errorf("singleton helper %s is already running", name)
 }
 
@@ -763,10 +704,15 @@ func promptPackageSpecs(ctx context.Context, pkgs []helperscript.Package) ([]str
 // GuidedInstallMissing offers to install the #ENV_PACKAGE: packages a check found missing or outside their range, asking each prompt= version first, and installs them into the overlay when confirmed.
 func GuidedInstallMissing(ctx context.Context, e *helper.ErrMissingPackages) error {
 	utils.PrintWarning("Conda packages not satisfied in %s:", e.EnvImg)
-	for _, m := range e.Messages {
-		fmt.Printf("  %s\n", m)
+	for _, st := range e.Statuses {
+		switch st.State {
+		case helper.PackageAbsent:
+			fmt.Printf("  %s (not installed)\n", st.Package.Name)
+		case helper.PackageOutside:
+			fmt.Printf("  %s %s (outside range)\n", st.Package.Name, st.Installed)
+		}
 	}
-	specs, err := promptPackageSpecs(ctx, e.Packages)
+	specs, err := promptPackageSpecs(ctx, e.Missing())
 	if err != nil {
 		return err
 	}
@@ -803,7 +749,7 @@ func MonitorHelper(ctx context.Context, id string, detached bool) error {
 	for {
 		select {
 		case <-sig:
-			utils.PrintMessage("Detached; the helper is still running. Stop it with `condatainer helper stop`, or check it with `condatainer helper`.")
+			utils.PrintMessage("Detached; the helper is still running. Stop it with `condatainer helper stop`, or check it with `condatainer helper status`.")
 			return nil
 
 		case <-ctx.Done():

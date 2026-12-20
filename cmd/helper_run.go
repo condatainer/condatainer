@@ -480,7 +480,7 @@ func runHelperRun(cmd *cobra.Command, args []string) error {
 				return nil
 			}
 			if !startNew && chosen != nil {
-				ui.ApplyHistoryRun(&opts, chosen)
+				helper.ApplyHistoryRun(&opts, chosen)
 			}
 		} else if len(running) > 0 {
 			// User supplied explicit flags — just show a brief notice about running jobs.
@@ -489,7 +489,7 @@ func runHelperRun(cmd *cobra.Command, args []string) error {
 				if url := r.AccessURL(serverPort); url != "" {
 					fmt.Printf("%s already running:\n  %s\n", opts.ScriptName, server.TokenLink(url))
 				} else if r.Status == "pending" || r.Status == "starting" {
-					fmt.Printf("%s already submitted (%s); check with `condatainer helper`\n",
+					fmt.Printf("%s already submitted (%s); check with `condatainer helper status`\n",
 						opts.ScriptName, r.Status)
 				}
 			}

@@ -4,6 +4,8 @@
 package proxy
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -35,23 +37,43 @@ func LocalPidFilePath() string {
 }
 
 // SockPath returns the Unix socket path for the shared-mode SSH SOCKS5 tunnel.
-// Lives in the state dir (same node as the daemon; not accessed by compute nodes).
+// Lives in a directory of its own under the state dir (same node as the daemon; not accessed by compute nodes).
 func SockPath() string {
-	return filepath.Join(config.GetUserStateDir(), "proxy.sock")
+	return filepath.Join(config.GetUserStateDir(), "proxy-sock", "proxy.sock")
 }
 
 // LocalSockPath returns the Unix socket path for the per-job SSH SOCKS5 tunnel.
-// Lives in the node-local tmpdir alongside LocalPidFilePath.
+// Lives in a directory of its own under the node-local tmpdir.
 func LocalSockPath() string {
-	return filepath.Join(config.GetTmpDir(), "proxy.sock")
+	return filepath.Join(config.GetTmpDir(), "proxy-sock", "proxy.sock")
 }
 
 // ProxyState holds the state written to a proxy PID file.
 type ProxyState struct {
-	Host string `json:"host"`
-	Via  string `json:"via"`
-	Port int    `json:"port"`
-	PID  int    `json:"pid"`
+	Host  string `json:"host"`
+	Via   string `json:"via"`
+	Port  int    `json:"port"`
+	PID   int    `json:"pid"`
+	Token string `json:"token"`
+}
+
+// URL is the address of the proxy, without its login. It is the form every message prints.
+func (ps ProxyState) URL() string {
+	return fmt.Sprintf("http://%s:%d", ps.Host, ps.Port)
+}
+
+// LoginURL is the address of the proxy with its login, for a program to read. It is never printed in a message.
+func (ps ProxyState) LoginURL() string {
+	return fmt.Sprintf("http://%s:%s@%s:%d", loginUser, ps.Token, ps.Host, ps.Port)
+}
+
+// newToken makes the token of one proxy start: 16 random bytes in hex.
+func newToken() (string, error) {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b), nil
 }
 
 // WritePidFileAt writes proxy state to an arbitrary PID file path as JSON.
@@ -160,7 +182,7 @@ func StartOnNode(host, via string, port int) error {
 	return fmt.Errorf("proxy started on %s but PID file not yet visible — NFS lag?", host)
 }
 
-// ProxyEnvList returns env var assignments for an http:// proxy URL.
+// ProxyEnvList returns env var assignments for an http:// proxy URL, which may carry its login.
 // Both http:// and socks5:// point to the same dual-protocol port.
 func ProxyEnvList(httpURL string) []string {
 	socks5URL := "socks5" + httpURL[4:]
@@ -176,21 +198,21 @@ func ProxyEnvList(httpURL string) []string {
 	}
 }
 
-// FindActiveProxy returns the proxy URL to use for the current job.
+// FindActiveProxy returns the proxy to use for the current job.
 // Checks the local per-job PID file first, then the shared NFS PID file.
-func FindActiveProxy() (string, bool) {
+func FindActiveProxy() (ProxyState, bool) {
 	// 1. Local per-job proxy (127.0.0.1:PORT — this compute node only)
 	if ps, err := ReadLocalPidFile(); err == nil && ProxyAlive(ps.Host, ps.Port) {
-		return fmt.Sprintf("http://%s:%d", ps.Host, ps.Port), true
+		return *ps, true
 	}
 	// 2. Shared NFS proxy (loginNode:PORT — all compute nodes)
 	if ps, err := ReadPidFile(); err == nil {
 		if ProxyAlive(ps.Host, ps.Port) {
-			return fmt.Sprintf("http://%s:%d", ps.Host, ps.Port), true
+			return *ps, true
 		}
 		slog.Default().Warn("Shared proxy is unreachable", "host", ps.Host, "port", ps.Port)
 	}
-	return "", false
+	return ProxyState{}, false
 }
 
 var (
@@ -198,7 +220,7 @@ var (
 	jobProxyURL  string
 )
 
-// GetJobProxy returns the active proxy URL for injection into container envs and HTTP clients inside a scheduler job.
+// GetJobProxy returns the active proxy's URL with its login, for the proxy variables of a scheduler job.
 //   - Returns "", false on login nodes — they have direct internet access and need no proxy.
 //   - Result is cached after the first call.
 func GetJobProxy() (string, bool) {
@@ -206,105 +228,12 @@ func GetJobProxy() (string, bool) {
 		if !scheduler.IsInsideJob() {
 			return
 		}
-		if u, ok := FindActiveProxy(); ok {
-			jobProxyURL = u
+		if ps, ok := FindActiveProxy(); ok {
+			jobProxyURL = ps.LoginURL()
 		}
 	})
 	if jobProxyURL == "" {
 		return "", false
 	}
 	return jobProxyURL, true
-}
-
-// WillSurviveLogout returns true if the proxy daemon is expected to survive user logout.
-//   - Safe when KillUserProcesses=no OR Linger=yes.
-//   - Returns (survives, killUserProcesses, linger).
-func WillSurviveLogout() (survives, killUserProcesses, linger bool) {
-	killUserProcesses = readKillUserProcesses()
-	if !killUserProcesses {
-		return true, false, false
-	}
-	linger = readLinger()
-	return linger, killUserProcesses, linger
-}
-
-// readKillUserProcesses returns true if systemd-logind is configured to kill user processes on logout.
-//   - Tries loginctl first, then falls back to config files.
-//   - Defaults to true (conservative) when the value cannot be determined.
-func readKillUserProcesses() bool {
-	// Try loginctl show (works on newer systemd)
-	if out, err := exec.Command("loginctl", "show",
-		"--property=KillUserProcesses", "--value").Output(); err == nil {
-		v := strings.TrimSpace(string(out))
-		if v == "yes" {
-			return true
-		}
-		if v == "no" {
-			return false
-		}
-		// empty — property not exposed by this systemd version, fall through
-	}
-
-	// Fall back: read config files directly
-	for _, path := range []string{
-		"/etc/systemd/logind.conf",
-		"/etc/systemd/logind.conf.d/",
-		"/usr/lib/systemd/logind.conf.d/",
-	} {
-		if v, found := grepLogindConfig(path, "KillUserProcesses"); found {
-			return v == "yes"
-		}
-	}
-
-	return true // conservative default: assume yes
-}
-
-// readLinger returns true if loginctl linger is enabled for the current user.
-func readLinger() bool {
-	user := os.Getenv("USER")
-	if user == "" {
-		return false
-	}
-	out, err := exec.Command("loginctl", "show-user", user,
-		"--property=Linger", "--value").Output()
-	if err != nil {
-		return false
-	}
-	return strings.TrimSpace(string(out)) == "yes"
-}
-
-// grepLogindConfig reads KillUserProcesses from a logind config file or directory.
-func grepLogindConfig(path, key string) (value string, found bool) {
-	entries, err := os.ReadDir(path)
-	if err != nil {
-		// Try as a plain file
-		return grepLogindFile(path, key)
-	}
-	// Directory: scan all .conf files
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".conf") {
-			continue
-		}
-		if v, ok := grepLogindFile(filepath.Join(path, e.Name()), key); ok {
-			return v, true
-		}
-	}
-	return "", false
-}
-
-func grepLogindFile(path, key string) (value string, found bool) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return "", false
-	}
-	for line := range strings.SplitSeq(string(data), "\n") {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "#") {
-			continue
-		}
-		if v, ok := strings.CutPrefix(line, key+"="); ok {
-			return v, true
-		}
-	}
-	return "", false
 }

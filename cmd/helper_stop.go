@@ -2,22 +2,28 @@ package cmd
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"time"
 
 	ui "github.com/condatainer/condatainer/cmd/internal/ui"
+	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/helper"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/spf13/cobra"
 )
 
 var helperStopCmd = &cobra.Command{
-	Use:   "stop [flags] [name]",
+	Use:   "stop [flags] [name|id]",
 	Short: "Stop a running helper",
 	Long: `Stop a running helper.
 
-- With no name, it asks which running helper to stop.`,
+- With no name, it asks which running helper to stop.
+- With a run id, it stops that run.
+- Exits with an error unless every chosen run was stopped.`,
 	Example: `  condatainer helper stop
   condatainer helper stop code-server
+  condatainer helper stop code-server-20261220-004344
   condatainer helper stop --all`,
 	Args:         cobra.MaximumNArgs(1),
 	SilenceUsage: true,
@@ -34,6 +40,13 @@ var helperStopCmd = &cobra.Command{
 
 var helperStopAll bool
 
+// The ways a stop ends with no helper stopped. Only a stop of every chosen run exits cleanly.
+var (
+	errNoRunToStop   = errors.New("no running helpers")
+	errStopCancelled = errors.New("not stopped: cancelled")
+	errStopFailed    = errors.New("not stopped")
+)
+
 func init() {
 	helperStopCmd.Flags().BoolVarP(&helperStopAll, "all", "a", false, "Stop every match without asking")
 }
@@ -41,21 +54,32 @@ func init() {
 // runHelperStop stops running instances of a helper. name filters to one helper
 // script; empty means all. stopAll stops every match without prompting.
 //
+//   - name is the id of a running instance: that instance is stopped directly.
 //   - name set and one instance running: it is stopped directly.
 //   - name empty: the picker is always shown, as confirmation.
 //   - several instances and stopAll false: the user chooses one or all via OfferStopPicker.
 func runHelperStop(ctx context.Context, name string, stopAll bool) error {
+	if name != "" {
+		all, err := helper.RunningHelpers("")
+		if err != nil {
+			return err
+		}
+		if r := runByID(all, name); r != nil {
+			return stopRuns(ctx, []*helper.HelperRun{r})
+		}
+	}
 	running, err := helper.RunningHelpers(name)
 	if err != nil {
 		return err
 	}
 	if len(running) == 0 {
-		if name == "" {
-			utils.PrintMessage("No running helpers.")
-		} else {
-			utils.PrintMessage("No running %s helpers.", name)
+		switch {
+		case name == "":
+			return errNoRunToStop
+		case helperInstalled(name):
+			return fmt.Errorf("%w: %s", errNoRunToStop, name)
 		}
-		return nil
+		return fmt.Errorf("%w: %s is not an installed helper or a run id", errNoRunToStop, name)
 	}
 
 	var toStop []*helper.HelperRun
@@ -68,17 +92,43 @@ func runHelperStop(ctx context.Context, name string, stopAll bool) error {
 			return pickErr
 		}
 		if len(chosen) == 0 {
-			return nil // user cancelled
+			return errStopCancelled
 		}
 		toStop = chosen
 	}
 
-	for _, r := range toStop {
+	return stopRuns(ctx, toStop)
+}
+
+// helperInstalled reports whether a helper script of that name is installed.
+func helperInstalled(name string) bool {
+	_, err := config.FindHelperScript(name)
+	return err == nil
+}
+
+// runByID is the run whose id is id, or nil.
+func runByID(runs []*helper.HelperRun, id string) *helper.HelperRun {
+	for _, r := range runs {
+		if r.ID == id {
+			return r
+		}
+	}
+	return nil
+}
+
+// stopRuns stops each run and reports the outcome of each. It returns an error when any run is still active.
+func stopRuns(ctx context.Context, runs []*helper.HelperRun) error {
+	failed := 0
+	for _, r := range runs {
 		if err := stopHelperRun(ctx, r); err != nil {
 			utils.PrintWarning("Failed to stop %s: %v", r.ID, err)
+			failed++
 		} else {
 			utils.PrintSuccess("Stopped %s", r.ID)
 		}
+	}
+	if failed > 0 {
+		return fmt.Errorf("%w: %d of %d runs", errStopFailed, failed, len(runs))
 	}
 	return nil
 }

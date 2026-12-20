@@ -9,35 +9,28 @@ import (
 	"time"
 )
 
-// downloadIdle is how long a download may receive no data before it fails.
-var downloadIdle = time.Minute
+// The limits of DownloadFile, variables so a test can shorten them.
+var (
+	downloadConnect = DefaultConnectTimeout
+	downloadIdle    = DefaultIdleTimeout
+)
 
-// idleReader restarts timer on every read, so only a stalled transfer lets it fire.
-type idleReader struct {
-	r     io.Reader
-	timer *time.Timer
-}
+// downloadProxy picks the proxy of a request, from the environment. A variable so a test can name one.
+var downloadProxy = http.ProxyFromEnvironment
 
-func (i idleReader) Read(p []byte) (int, error) {
-	n, err := i.r.Read(p)
-	if n > 0 {
-		i.timer.Reset(downloadIdle)
-	}
-	return n, err
-}
+// downloadHeaderTimeout is how long a server may take to answer before it sends anything.
+const downloadHeaderTimeout = time.Minute
 
 // DownloadFile downloads a file from url to destPath.
 //   - The download is cancelled if ctx is cancelled.
-//   - There is no limit on its total time. It fails when the server sends no data for downloadIdle.
+//   - There is no limit on its total time. It fails when no connection is made in downloadConnect, or the server sends no data for downloadIdle.
 func DownloadFile(ctx context.Context, url, destPath string) error {
-	parent := ctx
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	idle := time.AfterFunc(downloadIdle, cancel)
-	defer idle.Stop()
+	ctx, g := NewGuard(ctx, downloadConnect, downloadIdle)
+	defer g.Stop()
 
 	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.ResponseHeaderTimeout = downloadIdle
+	transport.Proxy = downloadProxy
+	transport.ResponseHeaderTimeout = downloadHeaderTimeout
 	client := &http.Client{Transport: transport}
 	defer transport.CloseIdleConnections()
 
@@ -47,7 +40,7 @@ func DownloadFile(ctx context.Context, url, destPath string) error {
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return downloadError(parent, ctx, fmt.Errorf("failed to fetch %s: %w", url, err))
+		return fmt.Errorf("failed to fetch %s: %w", url, g.Err(err))
 	}
 	defer resp.Body.Close()
 
@@ -62,13 +55,13 @@ func DownloadFile(ctx context.Context, url, destPath string) error {
 	}
 
 	// A shared filesystem reports a failed write at close, so its error counts.
-	_, err = io.Copy(file, idleReader{r: resp.Body, timer: idle})
+	_, err = io.Copy(file, g.Body(resp.Body))
 	if closeErr := file.Close(); err == nil {
 		err = closeErr
 	}
 	if err != nil {
 		os.Remove(tmpPath)
-		return downloadError(parent, ctx, fmt.Errorf("failed to write file: %w", err))
+		return fmt.Errorf("failed to write file: %w", g.Err(err))
 	}
 
 	if err := os.Rename(tmpPath, destPath); err != nil {
@@ -79,14 +72,6 @@ func DownloadFile(ctx context.Context, url, destPath string) error {
 	ShareWithParentGroup(destPath)
 
 	return nil
-}
-
-// downloadError names a stall when the idle timer, not the caller, ended the download.
-func downloadError(parent, ctx context.Context, err error) error {
-	if parent.Err() == nil && ctx.Err() != nil {
-		return fmt.Errorf("no data received for %s: %w", downloadIdle, err)
-	}
-	return err
 }
 
 // DownloadExecutable downloads a file and sets it as executable (PermExec).

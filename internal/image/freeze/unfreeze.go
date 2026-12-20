@@ -123,9 +123,11 @@ func Unfreeze(ctx context.Context, opts UnfreezeOptions) (UnfreezeResult, error)
 
 	stageRoot := opts.StageDir
 	if stageRoot == "" {
-		stageRoot = config.GetTmpDir()
+		stageRoot, err = config.EnsureTmpDir()
+	} else {
+		err = os.MkdirAll(stageRoot, 0o755)
 	}
-	if err := os.MkdirAll(stageRoot, 0o755); err != nil {
+	if err != nil {
 		return UnfreezeResult{}, fmt.Errorf("stage skeleton: %w", err)
 	}
 	stage, err := os.MkdirTemp(stageRoot, "cnt-unfreeze-")

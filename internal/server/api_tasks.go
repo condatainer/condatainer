@@ -12,9 +12,12 @@ import (
 // still fetch the cached final result instead of a 404.
 const taskCleanupGrace = 30 * time.Second
 
-// scheduleTaskCleanup removes taskID from s.tasks after taskCleanupGrace,
+// scheduleTaskCleanup marks taskID finished, and removes it from s.tasks after taskCleanupGrace,
 // instead of deleting it immediately when the task's goroutine finishes.
 func (s *srv) scheduleTaskCleanup(taskID string) {
+	if v, ok := s.tasks.Load(taskID); ok {
+		v.(*taskEntry).finished.Store(true)
+	}
 	time.AfterFunc(taskCleanupGrace, func() { s.tasks.Delete(taskID) })
 }
 

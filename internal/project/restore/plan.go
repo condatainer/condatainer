@@ -19,6 +19,8 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact/compare"
 	"github.com/condatainer/condatainer/internal/artifact/key"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
+	"github.com/condatainer/condatainer/internal/build"
+	"github.com/condatainer/condatainer/internal/build/recipe"
 	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/project/lock"
 	"github.com/condatainer/condatainer/internal/store"
@@ -93,8 +95,12 @@ type Step struct {
 	Remotes []lock.Remote
 	// DependsOn are the artifacts that must exist first, sorted.
 	DependsOn []string
-	// RequiresInput reports that a rebuild would prompt, for asked #INPUT: answers.
+	// RequiresInput reports that a rebuild would prompt, for asked #INPUT: answers that no --input gives.
 	RequiresInput bool
+	// Inputs are the inputs this artifact declares that --input names, in declaration order.
+	Inputs []string
+	// declared are the names of every input the artifact's recipe declares. Read only when --input is given.
+	declared []string
 	// Arch is the artifact's recorded architecture, or "noarch".
 	Arch string
 	// StoreOnly keeps this step out of the bare name because a pin in the
@@ -151,6 +157,17 @@ type Plan struct {
 	Steps []Step
 	// Problems belong to no one step, and stop the whole restore.
 	Problems []string
+
+	// verified is what Compute read the lock against, for the marking and the report of this plan.
+	verified *lock.Verified
+}
+
+// Verified is the verification of the lock this plan was computed from, with no entries for a plan not computed.
+func (p *Plan) Verified() *lock.Verified {
+	if p.verified == nil {
+		return &lock.Verified{Entries: map[string]*lock.Entry{}}
+	}
+	return p.verified
 }
 
 // Runnable reports whether the restore can start. A skipped step does not stop it.
@@ -190,6 +207,8 @@ func (p *Plan) Work() int {
 type Options struct {
 	// Match is which key a local copy has to agree with. Empty means the lock's.
 	Match Match
+	// Verified is a verification of the lock the caller already holds, which saves reading the directory again. Nil reads it.
+	Verified *lock.Verified
 	// SkipPrebuilt ignores every recorded remote and plans a local build
 	// instead. It is not a claim that the machine is offline: a build needs the
 	// network too, and generally more of it — a Conda replay downloads every
@@ -224,6 +243,8 @@ type Options struct {
 	// submitted job carries it so the job produces exactly what it was sent for
 	// and leaves every other artifact to whoever asked for that one.
 	Only string
+	// Inputs are the sources named with --input. A rebuild takes each for the input of that name, asked or not.
+	Inputs []build.InputOverride
 	// Answers are the answers to a recipe's prompts per artifact path, one per
 	// asked #INPUT: in declaration order. They are never recorded.
 	Answers map[string][]string
@@ -289,6 +310,14 @@ func (o Options) inputResolver() lookupInputFunc {
 	return project.LookupInput
 }
 
+// verify is the lock's verification: the one Verified holds, checked against the lock as it stands, else a read of the directory.
+func (o Options) verify(root string, l *lock.Lock) (*lock.Verified, []lock.Problem) {
+	if o.Verified != nil {
+		return o.Verified.Recheck(root, l)
+	}
+	return lock.Verify(root, l)
+}
+
 // Compute plans a restore from a verified lock.
 //   - It runs the checkout-local validation `project validate --lock-only` does, and stops when the lock is not sound.
 //   - Nothing here writes, fetches or locks.
@@ -301,7 +330,8 @@ func Compute(root string, l *lock.Lock, opts Options) *Plan {
 	match = match.Normalize()
 	plan := &Plan{Root: root, Match: match}
 
-	verified, problems := lock.Verify(root, l)
+	verified, problems := opts.verify(root, l)
+	plan.verified = verified
 	if problems = lock.WithoutGaps(problems); len(problems) > 0 {
 		for _, problem := range problems {
 			plan.Problems = append(plan.Problems, problem.String())
@@ -352,6 +382,7 @@ func Compute(root string, l *lock.Lock, opts Options) *Plan {
 			Unbuildable:   key.IsSnapshot(entry.Manifest),
 			DependsOn:     dependsOn(verified, entry),
 		}
+		base = withInputs(base, entry, opts.Inputs)
 		keys := meta.Keys{Identity: entry.Identity, Equiv: entry.Equiv}
 
 		// One step per project destination: two paths selecting one artifact are
@@ -405,8 +436,80 @@ func Compute(root string, l *lock.Lock, opts Options) *Plan {
 		plan.Problems = append(plan.Problems, missed...)
 		return plan
 	}
+	if problems := checkInputs(kept, opts.Inputs); len(problems) > 0 {
+		plan.Problems = append(plan.Problems, problems...)
+		return plan
+	}
 	plan.Steps = kept
 	return plan
+}
+
+// takesInput reports that --input names an input of the step's artifact, so a copy from a registry is not what was asked for.
+func takesInput(step Step) bool { return len(step.Inputs) > 0 && !step.Unbuildable }
+
+// withInputs records on step which of its inputs --input names, and whether a question is left that nothing answers.
+//   - A recipe that cannot be read is left as it is. The rebuild reports it.
+func withInputs(step Step, entry *lock.Entry, overrides []build.InputOverride) Step {
+	if len(overrides) == 0 {
+		return step
+	}
+	read, err := build.ReadLockedInputs(entry.Manifest, entry.Sources)
+	if err != nil {
+		return step
+	}
+	named := map[string]bool{}
+	for _, o := range overrides {
+		named[o.Name] = true
+	}
+	step.declared = read.Declared
+	for _, name := range read.Declared {
+		if named[name] {
+			step.Inputs = append(step.Inputs, name)
+		}
+	}
+	step.RequiresInput = slices.ContainsFunc(read.Asked, func(a recipe.Asked) bool { return !named[a.Name] })
+	return step
+}
+
+// checkInputs refuses an --input that no overlay of the plan can take, and one that several declare.
+//   - The refusal names the input and what is declared, and never holds the source.
+func checkInputs(steps []Step, overrides []build.InputOverride) []string {
+	var problems []string
+	declaredBy := map[string][]string{}
+	seen := map[string]bool{}
+	for _, step := range steps {
+		if seen[step.Artifact] {
+			continue
+		}
+		seen[step.Artifact] = true
+		for _, name := range step.declared {
+			declaredBy[name] = append(declaredBy[name], step.Name)
+		}
+	}
+	names := make([]string, 0, len(overrides))
+	for _, o := range overrides {
+		names = append(names, o.Name)
+	}
+	slices.Sort(names)
+	for _, name := range names {
+		switch builds := declaredBy[name]; {
+		case len(builds) == 0:
+			problems = append(problems, fmt.Sprintf("--input %s: no overlay of this restore has an input called %s%s",
+				name, name, declaredNames(declaredBy)))
+		case len(builds) > 1:
+			problems = append(problems, fmt.Sprintf("--input %s: %s all declare it. Restore one of them",
+				name, strings.Join(builds, ", ")))
+		}
+	}
+	return problems
+}
+
+// declaredNames is ". The inputs are a, b" for the inputs the plan's overlays declare, or "" when there are none.
+func declaredNames(declaredBy map[string][]string) string {
+	if len(declaredBy) == 0 {
+		return ""
+	}
+	return ". The inputs are " + strings.Join(sortedKeys(declaredBy), ", ")
 }
 
 // asRebuild records on a rebuild what only a rebuild depends on.
@@ -490,7 +593,7 @@ func narrow(steps []Step, opts Options, baseArtifact string) ([]Step, []string) 
 	if len(opts.Pins) > 0 {
 		for _, pin := range opts.Pins {
 			if !slices.ContainsFunc(steps, func(s Step) bool { return slices.Contains(s.Requests, pin) }) {
-				missed = append(missed, fmt.Sprintf("--pin %s is not a pin this restore covers", pin))
+				missed = append(missed, fmt.Sprintf("%s is not a pin this restore covers", pin))
 			}
 		}
 		steps = restrict(steps, baseArtifact, func(s Step) bool {
@@ -625,7 +728,7 @@ func classify(step Step, keys meta.Keys, hostArch string, opts Options,
 	// --no-prebuilt chooses building over fetching, so it has nothing to say
 	// about an artifact that cannot be built: skipping the fetch there would
 	// refuse the restore rather than take the other route.
-	case len(step.Remotes) > 0 && (!opts.SkipPrebuilt || step.Unbuildable):
+	case len(step.Remotes) > 0 && ((!opts.SkipPrebuilt && !takesInput(step)) || step.Unbuildable):
 		step.Action = ActionFetch
 	case step.Unbuildable:
 		// Refused while planning rather than attempted: a frozen environment was

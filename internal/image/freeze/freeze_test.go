@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/condatainer/condatainer/internal/image/ext3"
 	"github.com/condatainer/condatainer/internal/toolpath"
 )
 
@@ -80,7 +81,7 @@ func writeInto(t *testing.T, img, dir, name, content string) {
 	}
 }
 
-func paths(entries []Entry) []string {
+func paths(entries []ext3.Entry) []string {
 	out := make([]string, 0, len(entries))
 	for _, e := range entries {
 		out = append(out, e.Path)
@@ -109,7 +110,7 @@ cd /upper
 mkdir opt`)
 	writeInto(t, img, "/upper/cnt_env/bin", "tool", "payload\n")
 
-	entries, err := Walk(context.Background(), img)
+	entries, err := ext3.Walk(context.Background(), img, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +140,7 @@ func TestWalkDoesNotModifyTheImage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Walk(context.Background(), img); err != nil {
+	if _, err := ext3.Walk(context.Background(), img, ""); err != nil {
 		t.Fatal(err)
 	}
 	after, err := os.ReadFile(img)
@@ -164,7 +165,7 @@ cd usr
 mkdir bin`)
 	writeInto(t, img, "/upper/usr/bin", ".wh.micromamba", "")
 
-	entries, err := Walk(context.Background(), img)
+	entries, err := ext3.Walk(context.Background(), img, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,7 +195,7 @@ mkdir bin
 cd bin
 mknod micromamba c 0 0`)
 
-	entries, err := Walk(context.Background(), img)
+	entries, err := ext3.Walk(context.Background(), img, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,7 +228,7 @@ mkdir etc`)
 		return map[string][]string{"/etc": {"hosts", "passwd", "mine.conf"}}, nil
 	}
 
-	entries, err := Walk(context.Background(), img)
+	entries, err := ext3.Walk(context.Background(), img, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -267,7 +268,7 @@ ea_set /upper/etc trusted.overlay.opaque y`)
 		}
 		return out, nil
 	}
-	entries, err := Walk(context.Background(), img)
+	entries, err := ext3.Walk(context.Background(), img, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -287,7 +288,7 @@ ea_set /upper/etc trusted.overlay.opaque y`)
 func TestTranslateNoDeletions(t *testing.T) {
 	t.Parallel()
 	img := newImage(t, "cd upper\nmkdir cnt_env")
-	entries, err := Walk(context.Background(), img)
+	entries, err := ext3.Walk(context.Background(), img, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -339,46 +340,43 @@ func TestBaseDirListerListsDirectChildren(t *testing.T) {
 	}
 }
 
-// debugfs echoes each command through readline, which redraws one longer than the
-// terminal width: the path arrives split by a carriage return and cursor
-// sequences, or with its front cut off. Attribution must survive that, because
-// the payload this exists for — a conda prefix — is full of paths long enough to
-// trigger it, and reading the echo silently mislabelled whole subtrees: the
-// whiteout markers under them stopped matching their exclude entries and were
-// packed as ordinary files.
-func TestParseListingIgnoresTheEchoedPath(t *testing.T) {
-	dirs := []string{"cnt_env", "cnt_env/deep/nested/path"}
-	// The second echo is what readline actually produces for a long line.
-	out := "debugfs:  ls -p /upper/cnt_env\n" +
-		"/15/040755/10295/10295/.//\n" +
-		"/12/040755/10295/10295/..//\n" +
-		"/16/100700/10295/10295/.wh..wh..opq/0/\n" +
-		"debugfs:  ls -p /upper/cnt_env/deep/nested/pa\r\x1bM\x1b[C\x1b[C\x1b[Kth\n" +
-		"/20/100644/10295/10295/tool/512/\n" +
-		"debugfs:  quit\n"
-
-	entries, err := parseListing(out, dirs)
+// Enough requested directories that passing them on unsquashfs's command line
+// would exceed the kernel's execve limit. BaseDirLister must still answer
+// correctly, which it can only do by not putting them on argv at all.
+func TestBaseDirListerHandlesManyDirectories(t *testing.T) {
+	requireSquashfs(t)
+	src := filepath.Join(t.TempDir(), "src")
+	if err := os.MkdirAll(filepath.Join(src, "etc"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "etc/passwd"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mksquashfs, err := toolpath.Resolve("mksquashfs")
 	if err != nil {
-		t.Fatalf("parseListing: %v", err)
+		t.Fatal(err)
 	}
-	got := paths(entries)
-	want := []string{"cnt_env/.wh..wh..opq", "cnt_env/deep/nested/path/tool"}
-	if len(got) != len(want) {
-		t.Fatalf("entries = %v, want %v", got, want)
+	base := filepath.Join(t.TempDir(), "base.sqf")
+	if out, err := exec.Command(mksquashfs, src, base, "-no-progress", "-all-root").CombinedOutput(); err != nil {
+		t.Fatalf("mksquashfs: %v\n%s", err, out)
 	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Errorf("entry %d = %q, want %q", i, got[i], want[i])
-		}
-	}
-}
 
-// Output that cannot be attributed to every directory asked for is an error, not
-// a partial answer: entries after the gap would be filed under the wrong parent.
-func TestParseListingRefusesUnattributableOutput(t *testing.T) {
-	_, err := parseListing("debugfs:  ls -p /upper/a\n/15/040755/0/0/f/1/\n",
-		[]string{"a", "b"})
-	if err == nil {
-		t.Fatal("a short listing was accepted")
+	dirs := []string{"/etc"}
+	for i := 0; i < 10000; i++ {
+		dirs = append(dirs, fmt.Sprintf("/missing/%05d", i))
+	}
+
+	got, err := BaseDirLister(base)(context.Background(), dirs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"passwd"}; !reflect.DeepEqual(got["/etc"], want) {
+		t.Errorf("/etc = %v, want %v", got["/etc"], want)
+	}
+	for i := 0; i < 10000; i++ {
+		dir := fmt.Sprintf("/missing/%05d", i)
+		if len(got[dir]) != 0 {
+			t.Errorf("%s = %v, want nothing", dir, got[dir])
+		}
 	}
 }

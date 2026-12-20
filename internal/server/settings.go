@@ -1,6 +1,9 @@
 package server
 
-import "github.com/condatainer/condatainer/internal/settings"
+import (
+	"github.com/condatainer/condatainer/internal/settings"
+	"github.com/condatainer/condatainer/internal/utils/units"
+)
 
 var (
 	keyDownloadWarnSize = settings.MemoryMB("server.download_warn_size",
@@ -21,6 +24,11 @@ var (
 		settings.Default(30), settings.Min(0), settings.Order(4),
 		settings.Help("Days before the dashboard token is replaced and every browser signs in again. 0 never replaces it."),
 		settings.Suggest("7", "30", "90", "0"))
+
+	keyWorkerIdle = settings.Walltime("server.worker_idle",
+		settings.Default("30m"), settings.Order(5), settings.AllowZero(),
+		settings.Help("A socket worker exits after this long with no request in flight or running task. 0 never exits."),
+		settings.Suggest("10m", "30m", "1h", "4h", "0"))
 )
 
 func init() {
@@ -29,5 +37,12 @@ func init() {
 			return "0 (disabled)"
 		}
 		return stored + "d"
+	})
+	keyWorkerIdle.SetShow(func(stored string) string {
+		if stored == "0" {
+			return "0 (disabled)"
+		}
+		d, _ := units.ParseTimeInput(stored)
+		return units.FormatDuration(d)
 	})
 }

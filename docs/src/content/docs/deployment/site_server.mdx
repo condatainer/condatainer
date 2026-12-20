@@ -1,0 +1,303 @@
+---
+title: Site Server
+description: Serve the CondaTainer dashboard and helpers to every user of a cluster from one web address, behind the site's own login.
+---
+
+import RequestDiagram from '../../../assets/site_server_request.svg';
+import HelperDiagram from '../../../assets/site_server_helper.svg';
+import HelperDetailDiagram from '../../../assets/site_server_helper_detail.svg';
+
+A **site server** gives every user of a cluster the dashboard and [helpers](../guides/helper.mdx) at one web address, such as `https://cnt.example.org/`. A user opens the address, logs in with the site's login, and works.
+
+This page is for the administrator who runs it. It assumes a working [site install](site_install.md).
+
+:::note
+A user who only needs the dashboard for themselves does not need any of this. `condatainer server start` serves it on a port, and the [helper guide](../guides/helper.mdx) shows how to reach it.
+:::
+
+## How it fits together
+
+A site server has four pieces:
+
+- **Worker.** The dashboard server of one user, started with `condatainer server worker`. It runs as that user, so jobs, files and SSH all use the user's own rights.
+- **Front.** A web server, such as nginx or Apache. It ends HTTPS, logs the user in, and forwards each request to that user's worker.
+- **Login check.** The program the front asks about each request. It answers with the user's account name, or says there is no valid login.
+- **Starter.** Runs a worker as a user when none is running. It is systemd or a `sudo` rule.
+
+The front and the worker talk through a Unix socket, such as `/run/condatainer/alice/server.sock`. Only the front's account and `alice` can open it.
+
+Sites differ in how they log users in and how a login name maps to a Unix account. Any front that keeps the rules under [What a front must do](#what-a-front-must-do) works.
+
+### How a helper is reached
+
+<HelperDiagram />
+
+- The job is submitted by the worker as `alice`, so it is alice's job.
+- The web host never runs a helper. Only the worker and the tunnel touch it.
+- The address never names a node or a port. The worker finds both from `<id>`, and only among alice's own runs.
+- A helper job keeps running if its worker exits.
+
+### A helper in detail
+
+<HelperDetailDiagram />
+
+- The run's events are files in the user's state directory. The worker and the job are on different hosts, so both need the same shared disk.
+- A tunnel that drops is opened again. The wait is 30 seconds at first, and doubles after repeated failures, up to 5 minutes.
+- A new worker opens a tunnel for each running helper, from its ready event.
+
+## What the site needs
+
+- **One host** that browsers reach over HTTPS. It runs the front and every worker.
+  - It mounts the same home directories, state directories and CondaTainer install as the login nodes, at the same paths.
+  - It is a submit host: a user can submit, list and cancel jobs there with the scheduler's own commands.
+  - It has memory for one worker per active user.
+- **A way to reach the compute nodes**, as the user: passwordless SSH, the scheduler's exec into a job, or a direct connection. [`helper.connect`](../reference/config.md#helperconnect) chooses one. The default tries SSH, then the scheduler. Only Slurm has the exec, so on PBS, LSF and HTCondor a site needs SSH or a direct connection.
+- **A DNS name and a certificate** for the front. One name is enough, with no wildcard.
+- **A login** the front can check, such as OIDC, SAML, LDAP or PAM, and a rule that maps the login name to the Unix account name.
+- **A local disk for the sockets**, such as `/run`. A Unix socket does not work on NFS.
+
+A helper never runs on this host. Jobs go to the scheduler, and the worker reaches the helper on its compute node.
+
+## 1. Set the idle time
+
+A worker with no request in flight and no running task exits after [`server.worker_idle`](../reference/config.md#serverworker_idle). The default is 30 minutes. `0` never exits. Set it in the site [configuration](../guides/config.md) with the installing account:
+
+```bash
+condatainer config set server.worker_idle 30m -l r
+```
+
+- An open dashboard tab counts as a request in flight. So does a helper tab whose app keeps a connection open, such as code-server.
+- A running helper job goes on after the worker exits, and the next page load starts a new worker.
+- A user's own configuration overrides this.
+
+A worker serves every helper under `/h/<id>/` on the site's address. It shows a helper whose app cannot run under a path as "Not supported", with its Start button disabled.
+
+## 2. Choose a starter
+
+**systemd socket activation**
+
+- systemd starts the worker on the first connection.
+- The front can only connect to sockets.
+- The first request waits on the socket until the worker is ready.
+- Each user needs one enabled unit, from a template.
+- The worker has its own cgroup, with limits and logs per user.
+- It needs systemd.
+
+**`sudo` launcher**
+
+- The login check starts the worker when none answers, with one fixed command as the user.
+- The first request waits in the login check until the socket answers.
+- It needs no setup per user, only one general rule.
+- The worker is in the front's cgroup, so restarting the front kills it and the limits are shared.
+- It works without systemd.
+
+<RequestDiagram />
+
+systemd is the smaller trust surface and the better choice. Use `sudo` on a host without systemd.
+
+Either way, a front that is taken over reaches every active user's worker, so keep the front small.
+
+### systemd
+
+systemd opens the socket itself and starts the worker when the first connection arrives. Two template units serve every user. `%i` is the user name.
+
+`/etc/systemd/system/condatainer@.socket`:
+
+```ini
+[Unit]
+Description=CondaTainer dashboard socket of %i
+
+[Socket]
+ListenStream=/run/condatainer/%i/server.sock
+SocketUser=%i
+SocketGroup=www-data
+SocketMode=0660
+DirectoryMode=0755
+
+[Install]
+WantedBy=sockets.target
+```
+
+`/etc/systemd/system/condatainer@.service`:
+
+```ini
+[Unit]
+Description=CondaTainer dashboard of %i
+Requires=condatainer@%i.socket
+After=condatainer@%i.socket
+
+[Service]
+User=%i
+Environment=CNT_ROOT=/opt/condatainer
+ExecStart=/opt/condatainer/bin/condatainer server worker
+```
+
+- `SocketGroup` is the front's group. `www-data` is the nginx account on Debian and Ubuntu.
+- `SocketMode=0660` lets `alice` and the front connect, and nobody else.
+- A unit has no login environment. Add `Environment=` lines for what the worker needs, such as the `PATH` that holds the scheduler's commands and the scheduler's variables.
+- To bound a worker, add `MemoryMax=`, `CPUQuota=` or `IOWeight=` to the service.
+
+Enable one socket per user. This loop enables it for every member of a group:
+
+```bash
+for u in $(getent group cnt-users | cut -d: -f4 | tr , ' '); do
+  systemctl enable --now "condatainer@$u.socket"
+done
+```
+
+A user with no enabled socket has no worker. `systemctl status condatainer@alice.service` shows the worker of `alice`, and `journalctl -u condatainer@alice.service` shows what it printed.
+
+### sudo
+
+The login check runs one command as the user, and the command starts the worker. The command is `condatainer server launch DIR`. It starts the worker as the user in the background unless one already answers, then returns when the socket answers.
+
+**1. A group of the users who may log in.**
+
+```bash
+groupadd cnt-users
+usermod -aG cnt-users alice
+```
+
+**2. A sudoers rule.** In `/etc/sudoers.d/cnt`, check it with `visudo -c -f /etc/sudoers.d/cnt`:
+
+```
+# The front's account may run one command, as the members of cnt-users only.
+# always_set_home gives the worker the user's home, not the front's.
+Defaults:www-data always_set_home
+www-data ALL=(%cnt-users) NOPASSWD: /opt/condatainer/bin/condatainer server launch /run/condatainer
+```
+
+- `%cnt-users` is sudoers notation for the group `cnt-users`. In the position after `ALL=`, it lists the users the front may run as: the members of that group.
+- Root and system accounts are not members, so the front cannot run anything as them.
+- The rule names the whole command line. The front cannot run another command, or another folder, as any user.
+
+**3. The socket folders.** The worker runs as the user and cannot give a folder to the front's group, so root makes them:
+
+```bash
+install -d -o root -g root -m 0755 /run/condatainer
+install -d -o alice -g www-data -m 2750 /run/condatainer/alice
+```
+
+- `/run/condatainer` is `root` with mode 0755, because the workers run as the users and the front is another account.
+- Each user's folder belongs to the user, with the front's group and mode 2750. The `2` is the setgid bit, so the socket inside takes the front's group and is opened to it.
+- Only the user names are visible in `/run/condatainer`.
+- `/run` is cleared at boot, so make the folders from a `tmpfiles.d` line or a start script.
+
+**4. The front runs the command.** For each request that has a valid login, the login check connects to that user's socket. If none answers, it runs this and waits for it to finish:
+
+```bash
+sudo -n -u alice /opt/condatainer/bin/condatainer server launch /run/condatainer
+```
+
+If it fails, the login check must not answer 200. Launches that run together leave one worker.
+
+A worker that exits on idle between the login check's test and the forwarded request gives one error page. Reloading the page starts a new worker.
+
+## What a front must do
+
+This is the whole contract between a front and CondaTainer. A front that keeps it works with either starter.
+
+- Log the user in, and map the login to a Unix account. Refuse a login that maps to no account, to root, or to a user id below site's minimum.
+- Forward each request to that user's socket and to no other.
+- Serve the worker at the root of one HTTPS address, with the front ending TLS. Send `X-Forwarded-Proto: https`.
+- Forward HTTP and WebSocket. Pass `Host` unchanged, and do not buffer event streams.
+- Remove what the front used to log the user in, such as its session cookie and any `Authorization` header, before it forwards. A helper app never sees them.
+
+Keep the front's secrets readable only by its own account (mode 0600).
+
+### Example: nginx
+
+nginx asks the login check about each request with `auth_request`. The login check is the site's own, such as oauth2-proxy or a small program that wraps the site's login. It answers `200` with the Unix account name in an `X-Auth-User` header, or `401` for no valid login. With the `sudo` starter, it is also the program that runs the launch command.
+
+```nginx
+map $http_upgrade $connection_upgrade { default upgrade; '' close; }
+
+# Only a safe account name maps to a socket. Any other name goes to a path
+# with no socket, which answers 502.
+map $cnt_user $cnt_sock {
+    default /run/condatainer/none/server.sock;
+    "~^(?<u>[a-z_][a-z0-9_-]{0,31})$"  /run/condatainer/$u/server.sock;
+}
+
+# Remove the front's session cookie. The worker and helper apps never see it.
+map $http_cookie $cnt_cookie {
+    default $http_cookie;
+    "~^cnt_session=[^;]*$"                                    "";
+    "~^cnt_session=[^;]*;\s*(?<rest>.*)$"                     $rest;
+    "~^(?<head>.*?);\s*cnt_session=[^;]*$"                    $head;
+    "~^(?<head>.*?);\s*cnt_session=[^;]*;\s*(?<tail>.*)$"     "$head; $tail";
+}
+
+server {
+    listen 443 ssl;
+    server_name cnt.example.org;
+    ssl_certificate     /etc/ssl/cnt/cert.pem;
+    ssl_certificate_key /etc/ssl/cnt/key.pem;
+    client_max_body_size 0;
+
+    # The site's login page, and the check nginx asks for each request.
+    location /_cnt-login/ {
+        proxy_pass http://127.0.0.1:4180/;
+        proxy_set_header Host $http_host;
+    }
+    location = /_cnt-auth {
+        internal;
+        proxy_pass http://127.0.0.1:4180/auth;
+        proxy_pass_request_body off;
+        proxy_set_header Content-Length "";
+        proxy_set_header Cookie $http_cookie;
+    }
+
+    location / {
+        auth_request     /_cnt-auth;
+        auth_request_set $cnt_user $upstream_http_x_auth_user;
+        error_page 401 = @login;
+
+        proxy_pass http://unix:$cnt_sock:$request_uri;
+        proxy_http_version 1.1;
+        proxy_set_header Authorization "";
+        proxy_set_header Cookie $cnt_cookie;
+        proxy_set_header Host $http_host;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_buffering off;
+        proxy_read_timeout 1d;
+    }
+
+    location @login {
+        return 302 /_cnt-login/login?rd=$uri;
+    }
+}
+```
+
+Change `cnt_session`, the port of the login check and the paths to match the site's login check and certificate.
+
+## Check it
+
+On the host, as a user who is not `alice` and not the front's account, `alice`'s socket must refuse:
+
+```bash
+curl -sS --unix-socket /run/condatainer/alice/server.sock http://x/api/status
+```
+
+This prints `Couldn't connect to server` and exits with status 7. Run as `alice`, or as the front's account, it prints the dashboard's status.
+
+Then open the site's address in a browser, log in, and open a helper.
+
+## Operate it
+
+- **Idle workers exit by themselves.** An open dashboard or helper tab keeps its worker, and a running task does too. A tab that stays open all night keeps its worker all night.
+- **A stuck worker.** The dashboard cannot restart itself, so the administrator does it.
+  - systemd: `systemctl restart condatainer@alice.service`.
+  - `sudo`: `pkill -TERM -u alice -f 'condatainer server worker'`. The next page load starts a new worker.
+- **Logs.**
+  - systemd: `journalctl -u condatainer@alice.service`.
+  - `sudo`: the worker's log is `server-worker-<hostname>.log` in the user's state directory, `~/.local/state/condatainer/` by default. It says why a worker did not start.
+- **A reboot.** The front restarts, and workers start again on demand.
+
+## Security notes
+
+- Everything a worker does runs as its user, with that user's own rights.
+- The front sees every request. Whoever controls it can act as any user it forwards for, through that user's worker.
+- All helpers share the one address, so they share the browser's cookies and storage. A helper page that shows untrusted content can call the dashboard's API.

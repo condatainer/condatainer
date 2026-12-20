@@ -41,8 +41,8 @@ body{font-family:var(--sans);font-size:14px;color:var(--text);background:var(--b
    override the inherited -webkit-user-select:none from body. */
 input,textarea,select,.selectable,
 .tv-pre,.tv-err,.term-box,.prog-pill-log,
-.log-line,.log-pre,.d-val,.d-val-col,.code-block>:not(button),.code-chunk code,
-.jc-lastmsg,.ov-notice,.oc-note,.modal-question,.modal-error,.modal-empty{-webkit-user-select:text;user-select:text;}
+.log-line,.log-pre,.d-val,.d-val-col,.code-chunk code,
+.jc-lastmsg,.ov-notice,.modal-question,.modal-error,.modal-empty{-webkit-user-select:text;user-select:text;}
 a{color:var(--accent);text-decoration:none;}
 a:hover{text-decoration:underline;}
 input,button,select{font-family:inherit;font-size:inherit;}
@@ -221,6 +221,9 @@ input,button,select{font-family:inherit;font-size:inherit;}
 .jc-link-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .jc-link-ext{flex-shrink:0;}
 .jc-link:hover{background:color-mix(in srgb,var(--accent) 20%,transparent);text-decoration:none;}
+/* The link of a run that cannot be opened here: same box as the link, muted, with no hover. */
+.jc-link-off{color:var(--muted);background:transparent;border-color:var(--border);cursor:not-allowed;}
+.jc-link-off:hover{background:transparent;}
 .jc-icon-btn{width:34px;height:34px;padding:0;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;}
 .jc-icon-btn .icon{width:18px;height:18px;}
 .jc-stop-wrap{position:absolute;top:14px;right:16px;}
@@ -244,9 +247,9 @@ input,button,select{font-family:inherit;font-size:inherit;}
 .h-item-name{font-weight:600;font-size:14px;}
 .h-item-desc{font-size:12px;color:var(--muted);margin-top:2px;}
 .h-item-star{flex-shrink:0;margin-top:1px;}
-.config-panel{flex:1;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface);overflow-y:auto;padding:16px 16px 72px;display:none;flex-direction:column;gap:10px;}
+.config-panel{flex:1;max-width:1000px;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface);overflow-y:auto;padding:16px 16px 72px;display:none;flex-direction:column;gap:10px;}
 .config-panel.visible{display:flex;}
-.config-placeholder{flex:1;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:14px;border:1px dashed var(--border);border-radius:var(--radius);}
+.config-placeholder{flex:1;max-width:1000px;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:14px;border:1px dashed var(--border);border-radius:var(--radius);}
 
 /* ── Form ─────────────────────────────────── */
 .form-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px 16px;}
@@ -372,7 +375,8 @@ input,button,select{font-family:inherit;font-size:inherit;}
 .data-table th{text-align:left;padding:7px 10px;color:var(--muted);font-weight:600;font-size:12px;text-transform:uppercase;letter-spacing:.04em;border-bottom:1px solid var(--border);white-space:nowrap;position:sticky;top:0;background:var(--surface);z-index:1;}
 .data-table td{padding:9px 10px;border-bottom:1px solid var(--border);vertical-align:middle;}
 .data-table tbody tr:last-child td{border-bottom:none;}
-.data-table tbody tr{cursor:pointer;transition:background 100ms;}
+.data-table tbody tr{transition:background 100ms;}
+.data-table tbody tr[data-idx],.data-table tbody tr[data-id]{cursor:pointer;}
 .data-table tbody tr:hover{background:var(--hover);}
 .data-table tbody tr.selected{background:color-mix(in srgb,var(--accent) 7%,var(--surface));}
 .tbl-wrap{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);overflow:auto;flex:1;}
@@ -463,10 +467,6 @@ th.file-actions-cell{width:112px;} /* fits the 3 buttons of a folder row (star, 
 .info-item{display:flex;flex-direction:column;gap:2px;}
 .info-k{font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);}
 .info-v{font-family:var(--mono);font-size:14px;}
-.code-block{background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-sm);padding:10px 12px;font-family:var(--mono);font-size:13px;color:var(--success);display:flex;align-items:center;gap:10px;}
-.code-block>:first-child{flex:1;}
-.code-block button{flex-shrink:0;align-self:flex-start;}
-.code-block.pre{white-space:pre;align-items:flex-start;}
 
 /* ── Modal ────────────────────────────────── */
 .modal-backdrop{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:40;display:none;align-items:center;justify-content:center;}
@@ -581,31 +581,17 @@ code{font-family:var(--mono);}
 .modal-ftr-end{justify-content:flex-end;}
 .settings-p{font-size:12px;color:var(--muted);margin-bottom:8px;}
 .links-list{display:flex;flex-direction:column;gap:6px;}
+.links-list a{display:inline-flex;align-items:center;gap:6px;align-self:flex-start;}
+.links-list .icon{width:16px;height:16px;}
 
-/* ── Overlay Create modal ───────────────── */
-/* Interactive prompts may contain URLs — uppercasing would break them. */
-.field-label.oc-prompt{text-transform:none;letter-spacing:normal;word-break:break-word;}
+/* ── Modal rows ───────────────── */
 .oc-row-name{font-size:14px;font-weight:600;}
-.oc-alias{font-family:var(--mono);font-size:12px;color:var(--accent);}
 #confirm-modal-message{white-space:pre-line;}
 .hm-layer{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);}
 .hm-layer select{background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--text);padding:3px 6px;font-size:12px;}
 .oc-description{display:block;font-size:12px;color:var(--muted);font-weight:400;}
-.oc-hdr{margin-bottom:6px;}
-.oc-title{font-size:16px;font-weight:700;line-height:1.4;word-break:break-all;}
-.oc-title .badge{vertical-align:2px;margin-left:2px;}
-.oc-title .td-muted{font-size:13px;font-weight:500;}
-#oc-detail .f-divider{margin:16px 0 10px;}
-.oc-concrete{font-family:var(--mono);font-size:14px;font-weight:600;color:var(--accent);word-break:break-all;}
-.oc-note{display:flex;gap:6px;align-items:flex-start;font-size:12.5px;color:var(--muted);margin-top:10px;line-height:1.5;}
-.oc-note .icon{flex-shrink:0;margin-top:1px;}
 .oc-group-hdr{padding:10px 12px 4px;font-size:12px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;}
 .oc-ftr{justify-content:space-between;align-items:center;}
-.oc-anaconda-link{font-size:12.5px;color:var(--muted);}
-.oc-anaconda-link:hover{color:var(--accent);}
-/* Room for the absolutely-positioned combo dropdowns (max-height 160px). */
-#oc-detail{min-height:340px;}
-#oc-detail .field{margin-bottom:12px;}
 
 /* Shown when the server answers 401: this browser is no longer signed in. Same tint as .ov-notice.error. */
 .signed-out{position:fixed;top:0;left:0;right:0;z-index:1000;padding:10px 16px;background:color-mix(in srgb,var(--danger) 7%,var(--surface));border-bottom:1px solid color-mix(in srgb,var(--danger) 25%,transparent);color:var(--danger);font-size:13px;text-align:center;-webkit-user-select:text;user-select:text;}

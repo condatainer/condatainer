@@ -158,8 +158,8 @@ type keepAliver interface {
 
 // keepAlive sends a keepalive every interval until done closes.
 //   - Traffic keeps a firewall from dropping the idle connection.
-//   - A request that fails, or gets no reply within timeout, closes the client, so done closes and the tunnel is reopened.
-func keepAlive(c keepAliver, interval, timeout time.Duration, done <-chan struct{}) {
+//   - A request that fails, or gets no reply within timeout, closes the client, so done closes. The cause is recorded in why first.
+func keepAlive(c keepAliver, interval, timeout time.Duration, why *cause, done <-chan struct{}) {
 	t := time.NewTicker(interval)
 	defer t.Stop()
 	for {
@@ -177,11 +177,13 @@ func keepAlive(c keepAliver, interval, timeout time.Duration, done <-chan struct
 		case err := <-res:
 			if err != nil {
 				slog.Default().Debug("proxy go-ssh: keepalive failed, closing", "err", err)
+				why.set(fmt.Errorf("keepalive failed: %w", err))
 				c.Close() //nolint:errcheck
 				return
 			}
 		case <-time.After(timeout):
 			slog.Default().Warn("proxy go-ssh: keepalive got no reply, closing", "after", timeout)
+			why.set(fmt.Errorf("keepalive got no reply in %s", timeout))
 			c.Close() //nolint:errcheck
 			return
 		case <-done:
@@ -191,13 +193,12 @@ func keepAlive(c keepAliver, interval, timeout time.Duration, done <-chan struct
 }
 
 // DialGoSSH dials sshDest using the Go SSH library with all available
-// non-interactive auth methods. Returns a DialFunc (wrapping client.Dial),
-// a stop closer, and a done channel closed when the connection drops.
-func DialGoSSH(sshDest string) (DialFunc, func(), <-chan struct{}, error) {
+// non-interactive auth methods. The tunnel's Done channel is closed when the connection drops.
+func DialGoSSH(sshDest string) (*Tunnel, error) {
 	auths := buildAuthMethods()
 	if len(auths) == 0 {
 		slog.Default().Debug("proxy go-ssh: no non-interactive auth methods available, skipping")
-		return nil, nil, nil, fmt.Errorf("no non-interactive SSH auth methods available")
+		return nil, fmt.Errorf("no non-interactive SSH auth methods available")
 	}
 	slog.Default().Debug("proxy go-ssh: dialing", "dest", sshDest, "authMethods", len(auths))
 
@@ -222,17 +223,19 @@ func DialGoSSH(sshDest string) (DialFunc, func(), <-chan struct{}, error) {
 	client, err := ssh.Dial("tcp", addr, cfg)
 	if err != nil {
 		slog.Default().Debug("proxy go-ssh: dial failed", "dest", sshDest, "err", err)
-		return nil, nil, nil, fmt.Errorf("go-ssh dial %s: %w", sshDest, err)
+		return nil, fmt.Errorf("go-ssh dial %s: %w", sshDest, err)
 	}
 	slog.Default().Debug("proxy go-ssh: connected", "dest", sshDest, "user", username)
 
 	done := make(chan struct{})
+	why := &cause{}
 	go func() {
-		client.Wait() //nolint:errcheck
+		err := client.Wait()
+		why.set(fmt.Errorf("connection to %s lost: %v", sshDest, err))
 		close(done)
 	}()
 
-	go keepAlive(client, sshKeepAliveInterval, sshKeepAliveTimeout, done)
+	go keepAlive(client, sshKeepAliveInterval, sshKeepAliveTimeout, why, done)
 
 	dial := func(ctx context.Context, network, tgt string) (net.Conn, error) {
 		type result struct {
@@ -248,6 +251,12 @@ func DialGoSSH(sshDest string) (DialFunc, func(), <-chan struct{}, error) {
 		case r := <-ch:
 			return r.conn, r.err
 		case <-ctx.Done():
+			// The channel open cannot be cancelled, so a connection that arrives late is closed.
+			go func() {
+				if r := <-ch; r.conn != nil {
+					r.conn.Close() //nolint:errcheck
+				}
+			}()
 			return nil, ctx.Err()
 		}
 	}
@@ -256,7 +265,7 @@ func DialGoSSH(sshDest string) (DialFunc, func(), <-chan struct{}, error) {
 	stop := func() {
 		once.Do(func() { client.Close() }) //nolint:errcheck
 	}
-	return dial, stop, done, nil
+	return &Tunnel{Dial: dial, Stop: stop, Done: done, why: why}, nil
 }
 
 func sshUsername() string {

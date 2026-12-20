@@ -18,9 +18,7 @@ var serverStartCmd = &cobra.Command{
 - By default the server exits when your SSH session ends.
 - --daemon keeps it running.
 - --rotate-token replaces the dashboard token.
-- The token is in ~/.local/state/condatainer/server.token.
-- You may write your own token there.
-- It needs 16 or more of A-Z a-z 0-9 . _ ~ - and mode 600.`,
+- The token is in ~/.local/state/condatainer/server.token.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		cmd.SilenceUsage = true
 		if err := requireLoginNode(cmd); err != nil {

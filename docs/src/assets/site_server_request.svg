@@ -1,0 +1,111 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 600" role="img" aria-labelledby="ss-title ss-desc" font-family="inherit">
+  <title id="ss-title">Request flow through the site server</title>
+  <desc id="ss-desc">The browser sends a request over HTTPS to the front. The front asks the login check, which answers with the user's account name. If no worker answers on that user's socket, the starter starts one: systemd does it when the front connects, and with sudo the login check runs the launch command. The front then forwards the request to the worker over the Unix socket and returns the response to the browser.</desc>
+  <style>
+    .ss-head { fill: var(--sl-color-gray-6, #f1f2f6); stroke: var(--sl-color-gray-4, #8b8f9c); stroke-width: 1.5; }
+    .ss-name { fill: var(--sl-color-white, #14161c); font-size: 15px; font-weight: 600; }
+    .ss-sub { fill: var(--sl-color-gray-3, #5c606d); font-size: 12px; }
+    .ss-life { stroke: var(--sl-color-gray-4, #8b8f9c); stroke-width: 1; stroke-dasharray: 5 5; }
+    .ss-label { fill: var(--sl-color-text, #2b2e38); font-size: 14px; paint-order: stroke; stroke: var(--sl-color-bg, #fff); stroke-width: 5px; stroke-linejoin: round; }
+    .ss-note { fill: var(--sl-color-gray-3, #5c606d); font-size: 13px; paint-order: stroke; stroke: var(--sl-color-bg, #fff); stroke-width: 5px; stroke-linejoin: round; }
+    .ss-alt { fill: none; stroke: var(--sl-color-gray-3, #5c606d); stroke-width: 1.5; }
+    .ss-tab { fill: var(--sl-color-gray-6, #f1f2f6); stroke: var(--sl-color-gray-3, #5c606d); stroke-width: 1.5; }
+    .ss-divider { stroke: var(--sl-color-gray-3, #5c606d); stroke-width: 1.5; stroke-dasharray: 6 5; }
+    .ss-https { fill: none; stroke: var(--sl-color-red, #d1453b); stroke-width: 2; }
+    .ss-cmd { fill: none; stroke: var(--sl-color-green, #2f9e5b); stroke-width: 2; }
+    .ss-unix { fill: none; stroke: var(--sl-color-accent, #4a63d6); stroke-width: 2; }
+    .ss-local { fill: none; stroke: var(--sl-color-gray-3, #5c606d); stroke-width: 2; }
+    .ss-h-https { fill: var(--sl-color-red, #d1453b); }
+    .ss-h-cmd { fill: var(--sl-color-green, #2f9e5b); }
+    .ss-h-unix { fill: var(--sl-color-accent, #4a63d6); }
+    .ss-h-local { fill: var(--sl-color-gray-3, #5c606d); }
+  </style>
+  <defs>
+    <marker id="ss-head-https" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="ss-h-https"/></marker>
+    <marker id="ss-head-cmd" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="ss-h-cmd"/></marker>
+    <marker id="ss-head-unix" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="ss-h-unix"/></marker>
+    <marker id="ss-head-local" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="ss-h-local"/></marker>
+  </defs>
+
+  <!-- lifelines -->
+  <line class="ss-life" x1="80" y1="62" x2="80" y2="492"/>
+  <line class="ss-life" x1="270" y1="62" x2="270" y2="492"/>
+  <line class="ss-life" x1="470" y1="62" x2="470" y2="492"/>
+  <line class="ss-life" x1="650" y1="62" x2="650" y2="492"/>
+  <line class="ss-life" x1="820" y1="62" x2="820" y2="492"/>
+
+  <!-- head and foot boxes -->
+  <rect class="ss-head" x="15" y="16" width="130" height="46" rx="8"/>
+  <text class="ss-name" x="80" y="36" text-anchor="middle">Browser</text>
+  <text class="ss-sub" x="80" y="53" text-anchor="middle">alice</text>
+  <rect class="ss-head" x="205" y="16" width="130" height="46" rx="8"/>
+  <text class="ss-name" x="270" y="36" text-anchor="middle">Front</text>
+  <text class="ss-sub" x="270" y="53" text-anchor="middle">the site's choice</text>
+  <rect class="ss-head" x="405" y="16" width="130" height="46" rx="8"/>
+  <text class="ss-name" x="470" y="36" text-anchor="middle">Login check</text>
+  <text class="ss-sub" x="470" y="53" text-anchor="middle">the site's own</text>
+  <rect class="ss-head" x="585" y="16" width="130" height="46" rx="8"/>
+  <text class="ss-name" x="650" y="36" text-anchor="middle">Starter</text>
+  <text class="ss-sub" x="650" y="53" text-anchor="middle">systemd or sudo</text>
+  <rect class="ss-head" x="755" y="16" width="130" height="46" rx="8"/>
+  <text class="ss-name" x="820" y="36" text-anchor="middle">Worker</text>
+  <text class="ss-sub" x="820" y="53" text-anchor="middle">runs as alice</text>
+  <rect class="ss-head" x="15" y="492" width="130" height="46" rx="8"/>
+  <text class="ss-name" x="80" y="512" text-anchor="middle">Browser</text>
+  <text class="ss-sub" x="80" y="529" text-anchor="middle">alice</text>
+  <rect class="ss-head" x="205" y="492" width="130" height="46" rx="8"/>
+  <text class="ss-name" x="270" y="512" text-anchor="middle">Front</text>
+  <text class="ss-sub" x="270" y="529" text-anchor="middle">the site's choice</text>
+  <rect class="ss-head" x="405" y="492" width="130" height="46" rx="8"/>
+  <text class="ss-name" x="470" y="512" text-anchor="middle">Login check</text>
+  <text class="ss-sub" x="470" y="529" text-anchor="middle">the site's own</text>
+  <rect class="ss-head" x="585" y="492" width="130" height="46" rx="8"/>
+  <text class="ss-name" x="650" y="512" text-anchor="middle">Starter</text>
+  <text class="ss-sub" x="650" y="529" text-anchor="middle">systemd or sudo</text>
+  <rect class="ss-head" x="755" y="492" width="130" height="46" rx="8"/>
+  <text class="ss-name" x="820" y="512" text-anchor="middle">Worker</text>
+  <text class="ss-sub" x="820" y="529" text-anchor="middle">runs as alice</text>
+
+  <!-- authenticate -->
+  <path class="ss-https" d="M84 102 H268" marker-end="url(#ss-head-https)"/>
+  <text class="ss-label" x="175" y="95" text-anchor="middle">1  request</text>
+  <path class="ss-local" d="M274 134 H468" marker-end="url(#ss-head-local)"/>
+  <text class="ss-label" x="370" y="127" text-anchor="middle">2  check the login</text>
+  <path class="ss-local" d="M466 166 H272" marker-end="url(#ss-head-local)"/>
+  <text class="ss-label" x="370" y="159" text-anchor="middle">3  200, account alice</text>
+
+  <!-- no worker answers -->
+  <rect class="ss-alt" x="190" y="186" width="695" height="182"/>
+  <rect class="ss-tab" x="190" y="186" width="46" height="20"/>
+  <text class="ss-note" x="213" y="201" text-anchor="middle" style="stroke:none">alt</text>
+  <text class="ss-note" x="246" y="201" style="stroke:none">[no worker answers on the user's socket]</text>
+  <text class="ss-note" x="200" y="224">systemd</text>
+  <path class="ss-cmd" d="M274 250 H648" marker-end="url(#ss-head-cmd)"/>
+  <text class="ss-label" x="460" y="243" text-anchor="middle">4  connect to the socket</text>
+  <path class="ss-cmd" d="M654 280 H818" marker-end="url(#ss-head-cmd)"/>
+  <text class="ss-label" x="735" y="273" text-anchor="middle">5  start the worker</text>
+  <line class="ss-divider" x1="190" y1="292" x2="885" y2="292"/>
+  <text class="ss-note" x="200" y="310">sudo</text>
+  <path class="ss-cmd" d="M474 332 H648" marker-end="url(#ss-head-cmd)"/>
+  <text class="ss-label" x="560" y="325" text-anchor="middle">4  sudo launch as alice</text>
+  <path class="ss-cmd" d="M654 360 H818" marker-end="url(#ss-head-cmd)"/>
+  <text class="ss-label" x="735" y="353" text-anchor="middle">5  start the worker</text>
+
+  <!-- serve -->
+  <path class="ss-unix" d="M274 400 H818" marker-end="url(#ss-head-unix)"/>
+  <text class="ss-label" x="545" y="393" text-anchor="middle">6  proxy the request</text>
+  <path class="ss-unix" d="M816 432 H272" marker-end="url(#ss-head-unix)"/>
+  <text class="ss-label" x="545" y="425" text-anchor="middle">7  response</text>
+  <path class="ss-https" d="M266 464 H82" marker-end="url(#ss-head-https)"/>
+  <text class="ss-label" x="175" y="457" text-anchor="middle">8  response</text>
+
+  <!-- legend -->
+  <line class="ss-https" x1="60" y1="568" x2="92" y2="568"/>
+  <text class="ss-sub" x="102" y="572" style="font-size:13px">https over tcp</text>
+  <line class="ss-local" x1="270" y1="568" x2="302" y2="568"/>
+  <text class="ss-sub" x="312" y="572" style="font-size:13px">http on the host</text>
+  <line class="ss-cmd" x1="480" y1="568" x2="512" y2="568"/>
+  <text class="ss-sub" x="522" y="572" style="font-size:13px">commands</text>
+  <line class="ss-unix" x1="690" y1="568" x2="722" y2="568"/>
+  <text class="ss-sub" x="732" y="572" style="font-size:13px">http over unix socket</text>
+</svg>

@@ -252,8 +252,9 @@ func writeJobHeader(w io.Writer, jobIDVar string, specs *ScriptSpecs, formatTime
 	fmt.Fprintf(w, "%s\n", "echo \"Started:    $(date '+%Y-%m-%d %T')\"")
 	fmt.Fprintln(w, "echo \"========================================\"")
 	// Per-job proxy: start tunnel back to the submitting login node.
+	// A failed start prints its reason to the job log and does not fail the job.
 	if specs != nil && specs.ProxyVia != "" {
-		fmt.Fprintf(w, "%s proxy start --via %s 2>/dev/null || true\n", utils.SelfCommand(), specs.ProxyVia)
+		fmt.Fprintf(w, "%s proxy start --via %s || true\n", utils.SelfCommand(), specs.ProxyVia)
 	}
 }
 

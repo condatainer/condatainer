@@ -126,7 +126,7 @@ func NewLockedObject(ctx context.Context, spec LockedSpec) (*BuildObject, error)
 
 	switch manifest.BuildType {
 	case BuildTypeScript, BuildTypeDef:
-		err = b.lockRecipeSource(manifest, spec.Sources)
+		err = b.lockRecipeSource(ctx, manifest, spec.Sources)
 	case BuildTypeConda:
 		err = b.lockCondaSource(manifest, spec.Sources, spec.CondaSource)
 	default:
@@ -188,7 +188,7 @@ func readLockedRecipe(manifest meta.Manifest, sources map[string][]byte) (rec, r
 // it from a materialized one. A template is expanded with the manifest's
 // placeholders and the expansion runs, while the image embeds the template itself,
 // so the recipe's bytes still regenerate the recorded identity.
-func (b *BuildObject) lockRecipeSource(manifest meta.Manifest, sources map[string][]byte) error {
+func (b *BuildObject) lockRecipeSource(ctx context.Context, manifest meta.Manifest, sources map[string][]byte) error {
 	rec, runnable, err := readLockedRecipe(manifest, sources)
 	if err != nil {
 		return err
@@ -229,10 +229,11 @@ func (b *BuildObject) lockRecipeSource(manifest meta.Manifest, sources map[strin
 	b.spec.Image.Noarch = runnable.Noarch()
 	b.embedSource(file)
 
-	b.inputPrompts, b.tests, b.resources = runnable.Prompts(meta.NativeArch()), runnable.Tests, runnable.Resources
-	if b.spec.Source.RequiresInput && len(b.inputAnswers) != len(b.inputPrompts) {
+	b.setAsked(runnable.Asked(meta.NativeArch()))
+	b.tests, b.resources = runnable.Tests, runnable.Resources
+	if left := b.promptsLeft(ctx); b.spec.Source.RequiresInput && len(b.inputAnswers) != len(left) {
 		return fmt.Errorf("%w: %s asks %d questions but %d answers were supplied",
-			ErrLockedInvalid, manifest.Name, len(b.inputPrompts), len(b.inputAnswers))
+			ErrLockedInvalid, manifest.Name, len(left), len(b.inputAnswers))
 	}
 
 	path, err := writeRecipeFile(runnable, b.ws.Source)

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 
@@ -22,6 +23,8 @@ import (
 var testHarnessPath string
 
 func TestMain(m *testing.M) {
+	// Every test runs under a umask that leaves directories closed to other users.
+	syscall.Umask(0o027)
 	if bin, err := buildMountHarness(); err != nil {
 		fmt.Fprintln(os.Stderr, "building test harness:", err)
 	} else {

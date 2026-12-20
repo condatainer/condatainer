@@ -81,11 +81,13 @@ type helperInstalledEntry struct {
 	DepLines    []depLine      `json:"dep_lines,omitempty"`
 	Singleton   bool           `json:"singleton,omitempty"`
 	Params      []paramEntry   `json:"params,omitempty"`
+	// PathMode is whether the helper can be served under /h/{id}/.
+	PathMode bool `json:"path_mode"`
 }
 
 // installedEntryOf is a helper's header as the dashboard lists it.
 func installedEntryOf(name string, h helperscript.Header) helperInstalledEntry {
-	ent := helperInstalledEntry{Name: name, Description: h.Desc, EnvRequired: h.EnvRequired, Singleton: h.Singleton}
+	ent := helperInstalledEntry{Name: name, Description: h.Desc, EnvRequired: h.EnvRequired, Singleton: h.Singleton, PathMode: helper.PathURLMode(h.URLMode)}
 	for _, p := range h.Params {
 		ent.Params = append(ent.Params, paramEntry{Name: p.Name, Description: p.Desc, Default: p.Default, Optional: p.Optional, Values: p.Values})
 	}
@@ -618,23 +620,6 @@ func (s *srv) handleHelperStart(w http.ResponseWriter, r *http.Request, name str
 		}
 	}
 
-	params := req.Params
-	slots := slotValues(req.Slots)
-	if saved, err := helper.LoadHelperConfig(name); err == nil && len(saved) > 0 {
-		if params == nil {
-			params = make(map[string]string)
-		}
-		h, _ := helperscript.Read(scriptPath)
-		slots = helper.WithSavedSlots(h.Slots, saved, slots)
-		for _, p := range h.Params {
-			if v, ok := saved[helper.ParamConfigKey(p.Name)]; ok && v != "" {
-				if _, exists := params[p.Name]; !exists {
-					params[p.Name] = v
-				}
-			}
-		}
-	}
-
 	opts := helper.RunOptions{
 		ScriptPath: scriptPath,
 		ScriptName: name,
@@ -643,11 +628,14 @@ func (s *srv) handleHelperStart(w http.ResponseWriter, r *http.Request, name str
 		Partition:  req.Partition,
 		CWD:        req.CWD,
 		Overlays:   req.Overlays,
-		Slots:      slots,
-		Params:     params,
-		ForceNew:   true,
+		Slots:      slotValues(req.Slots),
+		Params:     req.Params,
 		NoProject:  req.NoProject,
 		NoSubmit:   req.NoSubmit,
+	}
+	if saved, err := helper.LoadHelperConfig(name); err == nil && len(saved) > 0 {
+		h, _ := helperscript.Read(scriptPath)
+		helper.ApplySavedDefaults(h, saved, &opts)
 	}
 	if req.Overlay != "" {
 		opts.EnvImg = req.Overlay
@@ -809,13 +797,9 @@ func (s *srv) handleOverlayCreate(w http.ResponseWriter, r *http.Request) {
 // planErrMsg converts a PlanRun error into a human-readable string for the
 // streaming start terminal (used when headers are already committed).
 func planErrMsg(err error) string {
-	var missing *helper.ErrMissingParam
-	if errors.As(err, &missing) {
-		names := make([]string, len(missing.Params))
-		for i, p := range missing.Params {
-			names[i] = p.Name
-		}
-		return "missing required parameter(s): " + strings.Join(names, ", ")
+	var values *helper.ErrMissingValues
+	if errors.As(err, &values) {
+		return values.Error()
 	}
 	var singleton *helper.ErrSingletonRunning
 	if errors.As(err, &singleton) {
@@ -823,7 +807,7 @@ func planErrMsg(err error) string {
 	}
 	var inUse *helper.ErrEnvInUse
 	if errors.As(err, &inUse) {
-		return "env overlay is in use by another running instance — stop it first or choose a different overlay"
+		return "env overlay is in use — stop what uses it or choose a different overlay"
 	}
 	return err.Error()
 }

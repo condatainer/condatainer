@@ -1,3 +1,11 @@
+// Package freeze converts a writable ext3 overlay into an immutable SquashFS
+// artifact, and back.
+//
+// Everything here reads the image as a filesystem, never as a mounted overlay.
+// What a process sees inside a container is the union of the base and the
+// overlay, so packing from there would pack the base; the delta exists in exactly
+// one place, the image's own upper/ directory, and reading it needs no inference
+// and no comparison.
 package freeze
 
 import (
@@ -17,6 +25,7 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/config"
+	"github.com/condatainer/condatainer/internal/image/ext3"
 	"github.com/condatainer/condatainer/internal/logging"
 	"github.com/condatainer/condatainer/internal/runtime/container"
 	"github.com/condatainer/condatainer/internal/toolpath"
@@ -116,7 +125,7 @@ func Freeze(ctx context.Context, opts Options) (Result, error) {
 	// against the base, which on a real environment is seconds of silence before
 	// the pack's own progress starts.
 	log.Info("Scanning overlay", "image", opts.Image)
-	entries, err := Walk(ctx, opts.Image)
+	entries, err := ext3.Walk(ctx, opts.Image, "")
 	if err != nil {
 		return Result{}, err
 	}
@@ -142,8 +151,8 @@ func Freeze(ctx context.Context, opts Options) (Result, error) {
 		log.Info("Carrying environment", "variables", len(env))
 	}
 
-	scratch := config.GetTmpDir()
-	if err := os.MkdirAll(scratch, 0o755); err != nil {
+	scratch, err := config.EnsureTmpDir()
+	if err != nil {
 		return Result{}, fmt.Errorf("stage metadata: %w", err)
 	}
 	metaDir, err := os.MkdirTemp(scratch, "cnt-freeze-meta-")
@@ -302,7 +311,7 @@ func describe(opts Options, tr Translation, env []meta.EnvVar, facts payloadFact
 
 // payloadSizeMB is what the payload needs as a filesystem: every entry occupies
 // at least a block, and a regular file occupies as many as its size rounds up to.
-func payloadSizeMB(entries []Entry) int {
+func payloadSizeMB(entries []ext3.Entry) int {
 	const block = 4096
 	var used int64
 	for _, e := range entries {
@@ -329,7 +338,23 @@ func BaseDirLister(base string) BaseLister {
 		if err != nil {
 			return nil, err
 		}
-		args := append([]string{"-l", "-d", "", "-no-progress", base}, dirs...)
+
+		scratch, err := config.EnsureTmpDir()
+		if err != nil {
+			return nil, fmt.Errorf("list base directories: %w", err)
+		}
+		list, err := os.CreateTemp(scratch, "cnt-freeze-dirs-")
+		if err != nil {
+			return nil, fmt.Errorf("list base directories: %w", err)
+		}
+		defer os.Remove(list.Name())
+		_, writeErr := list.WriteString(strings.Join(dirs, "\n"))
+		closeErr := list.Close()
+		if writeErr != nil || closeErr != nil {
+			return nil, fmt.Errorf("list base directories: %w", errors.Join(writeErr, closeErr))
+		}
+
+		args := []string{"-l", "-d", "", "-no-progress", "-extract-file", list.Name(), base}
 		cmd := exec.CommandContext(ctx, bin, args...)
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout = &stdout

@@ -19,7 +19,6 @@ import (
 	"github.com/condatainer/condatainer/internal/helper"
 	internalproxy "github.com/condatainer/condatainer/internal/runtime/proxy"
 	"github.com/condatainer/condatainer/internal/scheduler"
-	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // origHostKey is the context key for passing the original frontend Host header
@@ -286,21 +285,21 @@ func (r *proxyRegistry) establishExec(jobID string) (internalproxy.DialFunc, fun
 // establishTunnel opens an SSH tunnel to node with a socket path of its own, so
 // tunnels to several nodes never share one. stop also removes the socket's directory.
 func (r *proxyRegistry) establishTunnel(node string) (internalproxy.DialFunc, func(), <-chan struct{}, error) {
-	base := config.GetTmpDir()
-	if err := utils.MkdirAllShared(base); err != nil {
+	base, err := config.EnsureTmpDir()
+	if err != nil {
 		return nil, nil, nil, err
 	}
 	dir, err := os.MkdirTemp(base, "cnt-tunnel-")
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	dial, stop, done, method, err := internalproxy.EstablishTunnel(node, filepath.Join(dir, "s.sock"))
+	t, err := internalproxy.EstablishTunnel(node, filepath.Join(dir, "s.sock"))
 	if err != nil {
 		os.RemoveAll(dir) //nolint:errcheck
 		return nil, nil, nil, err
 	}
-	r.log.Debug("server: tunnel established", "node", node, "method", method)
-	return dial, func() { stop(); os.RemoveAll(dir) }, done, nil //nolint:errcheck
+	r.log.Debug("server: tunnel established", "node", node, "method", t.Method)
+	return t.Dial, func() { t.Stop(); os.RemoveAll(dir) }, t.Done, nil //nolint:errcheck
 }
 
 // Failures returns how many Open() calls for a helper have failed in a row.
@@ -464,6 +463,9 @@ func hostRewrite(target *url.URL) func(*httputil.ProxyRequest) {
 		if !isWebSocketUpgrade(req) {
 			proxyReq.SetXForwarded()
 			req.Header.Set("X-Forwarded-Host", originalHost)
+			if proto, ok := proxyReq.In.Context().Value(forwardedProtoKey{}).(string); ok {
+				req.Header.Set("X-Forwarded-Proto", proto)
+			}
 		}
 		// Overwrite the primary Host/Origin headers to satisfy backend binding checks.
 		req.Host = target.Host

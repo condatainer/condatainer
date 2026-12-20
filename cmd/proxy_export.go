@@ -23,11 +23,11 @@ var proxyExportCmd = &cobra.Command{
 // printProxyExports prints shell export statements for all proxy env vars.
 // Prints nothing when no proxy is active, so sourcing the output is a no-op.
 func printProxyExports() {
-	httpURL, ok := proxy.FindActiveProxy()
+	ps, ok := proxy.FindActiveProxy()
 	if !ok {
 		return
 	}
-	for _, kv := range proxy.ProxyEnvList(httpURL) {
+	for _, kv := range proxy.ProxyEnvList(ps.LoginURL()) {
 		fmt.Printf("export %s\n", kv)
 	}
 }

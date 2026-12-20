@@ -58,8 +58,23 @@ func init() {
 // Connect is how the dashboard reaches a helper service.
 func Connect() string { return keyConnect.Get() }
 
+// helperURLOverride is the mode ForceHelperURL set, or empty.
+var helperURLOverride string
+
+// ForceHelperURL makes this process serve every helper as mode, whatever server.helper_url says.
+// Call it once at start, before any run is submitted.
+func ForceHelperURL(mode string) { helperURLOverride = mode }
+
+// PathOnly reports whether every link is served under /h/{id}/, so a helper with no path mode cannot be opened.
+func PathOnly() bool { return HelperURL() == HelperURLPath }
+
 // HelperURL is how a helper's link is served: one of the HelperURL values.
-func HelperURL() string { return keyHelperURL.Get() }
+func HelperURL() string {
+	if helperURLOverride != "" {
+		return helperURLOverride
+	}
+	return keyHelperURL.Get()
+}
 
 // Notification is how a helper reports that it is ready.
 func Notification() string { return keyNotification.Get() }

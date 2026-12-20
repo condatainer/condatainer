@@ -43,6 +43,7 @@ func init() {
 	tmpl = strings.ReplaceAll(tmpl, ".LocalFlags.FlagUsages", "wrappedFlagUsages .LocalFlags")
 	tmpl = strings.ReplaceAll(tmpl, ".InheritedFlags.FlagUsages", "wrappedFlagUsages .InheritedFlags")
 	tmpl = strings.ReplaceAll(tmpl, "for more information about a command.", "for details.")
+	tmpl = strings.ReplaceAll(tmpl, "Usage:{{if .Runnable}}", `Usage:{{if and .Runnable (not (index .Annotations "`+helpOnlyAnnotation+`"))}}`)
 	rootCmd.SetUsageTemplate(tmpl)
 }
 

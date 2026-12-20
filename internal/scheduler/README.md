@@ -262,6 +262,12 @@ Both sides.
 - `squeue` and `sacct` give different exit codes for a job the scheduler ended.
 - `scancel --me` is silent and exits 0 for a job of another user.
 - One malformed ID makes `scancel` cancel none of the call, so only found IDs are passed.
+- Measured on Slurm 25.11:
+  - `scancel` exits 0 and prints nothing for an ID that never existed and for a job that has finished.
+  - `scancel` with the controller unreachable exits 8 and prints `Unable to contact slurm controller (connect failure)`.
+  - `squeue -j` exits 1 for an ID with no record, and prints `Invalid job id specified`. With the controller unreachable it exits 1 and prints `Unable to contact slurm controller (connect failure)`.
+  - Only the output text tells a gone job from an unreachable controller, for `squeue`.
+- `CancelJob` returns the error of any failed `scancel`. A caller asks `GetJobStatus` whether the job is gone, and keeps the run when the answer is not.
 
 ## Excluded nodes
 
@@ -360,3 +366,38 @@ Both sides.
 
 - HTCondor sets no variable with the request. The reader takes `CpusProvisioned`, `MemoryProvisioned` and `GpusProvisioned` from the job ad, what the slot gave.
 - `CUDA_VISIBLE_DEVICES=10000` is set in a job without GPUs, to hide them. The GPU count is never read from that variable.
+
+# To verify
+
+What the code assumes and no run has shown. Check each on the real scheduler, then move the result to that scheduler's section.
+
+## Cancel and job status
+
+The same checks apply to every scheduler below. Run the cancel tool and the status tool on:
+
+- An ID that never existed.
+- A job that has finished.
+- A job that is running.
+- An unreachable server.
+
+Record the exit code and the output text of each. Slurm's results are in its section.
+
+### PBS
+
+- `CancelJob` runs `qdel`. A failure other than our own timeout returns nil, taken as "the job is gone".
+- `GetJobStatus` runs `qstat -f`. A failure other than our own timeout is `done`.
+- Not run: `qdel` and `qstat -f` on the cases above. The docker run covered submit, job ids and history only.
+- If `qdel` or `qstat` fail the same way for a gone job and an unreachable server, a Stop is recorded as done for a job that is still running.
+
+### LSF
+
+- `CancelJob` runs `bkill`. A failure other than our own timeout returns nil, taken as "the job is gone".
+- `GetJobStatus` runs `bjobs`. A failure other than our own timeout is `done`.
+- Never run on a real system. Every command was written from IBM's documentation.
+
+### HTCondor
+
+- `CancelJob` runs `condor_rm`. A failure other than our own timeout returns nil, taken as "the job is gone".
+- `GetJobStatus` runs `condor_q`. A failure is `unknown`, and an empty answer is `done`.
+- Not run: `condor_rm` and `condor_q` on the cases above. The docker run covered submit, status, partitions and job variables only.
+- Whether `condor_q` exits non-zero with the schedd down is unknown. An exit 0 with no output reads as `done`.

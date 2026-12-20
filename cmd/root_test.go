@@ -2,9 +2,12 @@ package cmd
 
 import (
 	"context"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/spf13/cobra"
 )
 
 // A group and each command below it share the group's start-up: lightweight commands read no host setup, and host-only ones need no distro.
@@ -52,5 +55,22 @@ func TestAnInterruptIsAPlainCancel(t *testing.T) {
 	}
 	if cause := context.Cause(ctx); cause != context.Canceled {
 		t.Errorf("cause = %v, want context.Canceled", cause)
+	}
+}
+
+// A group that only prints its help has no usage line of its own, only its subcommands.
+func TestHelpOnlyGroupUsageHasNoFlagsLine(t *testing.T) {
+	newGroup := func(annotations map[string]string) *cobra.Command {
+		group := &cobra.Command{Use: "grp", Annotations: annotations, RunE: func(c *cobra.Command, _ []string) error { return c.Help() }}
+		group.AddCommand(&cobra.Command{Use: "sub", Run: func(*cobra.Command, []string) {}})
+		group.SetUsageTemplate(rootCmd.UsageTemplate())
+		return group
+	}
+	only := newGroup(map[string]string{helpOnlyAnnotation: "true"}).UsageString()
+	if !strings.Contains(only, "Usage:\n  grp [command]") {
+		t.Errorf("a help-only group should list only its [command] line:\n%s", only)
+	}
+	if other := newGroup(nil).UsageString(); !strings.Contains(other, "Usage:\n  grp\n  grp [command]") {
+		t.Errorf("a group that does something keeps its usage line:\n%s", other)
 	}
 }

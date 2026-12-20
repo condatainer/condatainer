@@ -22,7 +22,7 @@ func TestStartSocksSSHFailsFastWhenSSHExits(t *testing.T) {
 
 	sock := filepath.Join(t.TempDir(), "s.sock")
 	start := time.Now()
-	_, _, _, err := startSocksSSH(sock, "unix", sock, []string{"-N", "node"}, func() {})
+	_, err := startSocksSSH(sock, []string{"-N", "node"})
 	if err == nil || !strings.Contains(err.Error(), "Permission denied") {
 		t.Fatalf("err = %v, want ssh's message", err)
 	}

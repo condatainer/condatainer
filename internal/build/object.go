@@ -102,6 +102,8 @@ type BuildObject struct {
 	// per asked #INPUT:, consumed by the fetch. None is in Spec, so none can
 	// enter the manifest.
 	inputPrompts []string
+	// inputNames are the names of the inputs inputPrompts ask for, in the same order.
+	inputNames   []string
 	inputAnswers []string
 
 	// inputFiles is the file name each fetched #INPUT: was saved under, by input name.
@@ -810,26 +812,49 @@ func (b *BuildObject) parseRecipeHeaders(ctx context.Context) error {
 	if err := rec.CheckBuildable(); err != nil {
 		return fmt.Errorf("%s: %w", b.buildSource, err)
 	}
-	b.inputPrompts, b.tests, b.resources = rec.Prompts(planArch(ctx)), rec.Tests, rec.Resources
+	b.setAsked(rec.Asked(planArch(ctx)))
+	b.tests, b.resources = rec.Tests, rec.Resources
 	if b.spec.Dependencies == nil {
 		b.spec.Dependencies = rec.Deps
 	}
 	return nil
 }
 
-// collectInputAnswers asks for every question the recipe declares: each asked #INPUT:, in order.
+// setAsked records the questions of a recipe's asked inputs and the names they belong to.
+func (b *BuildObject) setAsked(asked []recipe.Asked) {
+	b.inputPrompts, b.inputNames = nil, nil
+	for _, a := range asked {
+		b.inputPrompts = append(b.inputPrompts, a.Prompt)
+		b.inputNames = append(b.inputNames, a.Name)
+	}
+}
+
+// promptsLeft are the questions no --input answers, in declaration order.
+func (b *BuildObject) promptsLeft(ctx context.Context) []string {
+	overrides := overridesOf(ctx)
+	var left []string
+	for i, prompt := range b.inputPrompts {
+		if i < len(b.inputNames) {
+			if _, ok := overrides[b.inputNames[i]]; ok {
+				continue
+			}
+		}
+		left = append(left, prompt)
+	}
+	return left
+}
+
+// collectInputAnswers asks for the questions the recipe declares that --input did not answer: each asked #INPUT:, in order.
+//   - --yes has no answer to give, so a question left is refused here, before anything is planned.
 func (b *BuildObject) collectInputAnswers(ctx context.Context) error {
 	b.inputAnswers = []string{}
-	if len(b.inputPrompts) == 0 || planOnly(ctx) {
+	prompts := b.promptsLeft(ctx)
+	if len(prompts) == 0 || planOnly(ctx) {
 		return nil
 	}
 
-	// If --yes flag is set, automatically provide empty responses
 	if utils.ShouldAnswerYes() {
-		for range b.inputPrompts {
-			b.inputAnswers = append(b.inputAnswers, "")
-		}
-		return nil
+		return fmt.Errorf("%s asks for a download link or the path of a file, and --yes gives none", b.spec.Image.Name)
 	}
 
 	// Prompts require a TTY or piped stdin (e.g. scheduler job with embedded heredoc)
@@ -837,7 +862,7 @@ func (b *BuildObject) collectInputAnswers(ctx context.Context) error {
 		return fmt.Errorf("recipe for %s requires input, but no TTY is available", b.spec.Image.Name)
 	}
 
-	answers, err := AskInputs(ctx, b.spec.Image.Name, b.inputPrompts)
+	answers, err := AskInputs(ctx, b.spec.Image.Name, prompts)
 	if err != nil {
 		return err
 	}
@@ -1343,7 +1368,8 @@ func resolveBuildSource(ctx context.Context, base *BuildObject, tmpDir string) (
 	base.catalogRecipe = rec
 	base.buildSource = base.ws.Source
 	base.tempSource = true
-	base.inputPrompts, base.tests, base.resources = rec.Prompts(planArch(ctx)), rec.Tests, rec.Resources
+	base.setAsked(rec.Asked(planArch(ctx)))
+	base.tests, base.resources = rec.Tests, rec.Resources
 
 	// The recipe is authoritative over the index entry, which can be stale.
 	base.spec.Image.Type = rec.Type

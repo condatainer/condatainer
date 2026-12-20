@@ -521,7 +521,7 @@ func (bg *BuildGraph) submitJob(obj *BuildObject, depIDs []string) (string, erro
 	// Create job specification
 	jobSpec := &scheduler.JobSpec{
 		Name:           obj.NameVersion(),
-		Command:        buildSchedulerCreateCommand(obj.jobTarget(), bg.jobFlagsFor(obj), bg.update, obj.StoreOverflow(), config.Global.SkipPrebuilt || obj.prebuilt.choice == prebuiltNone, obj.InputAnswers()),
+		Command:        buildSchedulerCreateCommand(obj.jobTarget(), bg.jobFlagsFor(obj), bg.update, obj.StoreOverflow(), config.Global.SkipPrebuilt || obj.prebuilt.choice == prebuiltNone, obj.jobInput(bg.ctx)),
 		Specs:          specs,
 		DepJobIDs:      depIDs,
 		OverrideOutput: true,
@@ -620,8 +620,10 @@ type PlannedStep struct {
 	// Deps are every #DEP: of the recipe as its key counts them, empty until
 	// planning can derive the key.
 	Deps          []PlannedDep
-	RequiresInput bool   // the recipe asks questions before it builds
-	Path          string // where the overlay lands
+	RequiresInput bool // the recipe asks questions before it builds
+	// Inputs are the inputs --input replaced the source of.
+	Inputs []PlannedInput
+	Path   string // where the overlay lands
 	// Registry is where a published copy was looked for. It is empty when no
 	// lookup applies, and NoRegistry says why.
 	Registry   string
@@ -629,6 +631,13 @@ type PlannedStep struct {
 	// Unreachable says the lookup could not reach the registry, so a copy that
 	// was not found may still be there.
 	Unreachable bool
+}
+
+// PlannedInput is an input whose source --input named. A link is never held, only its host.
+type PlannedInput struct {
+	Name string
+	File bool   // the source is a file, not a link
+	Host string // the host of a link
 }
 
 // PlannedDep is one dependency of a planned step, as the step's key counts it.
@@ -684,7 +693,14 @@ func (b *BuildObject) PlannedStep(ctx context.Context) PlannedStep {
 	if b.spec.Image.Noarch {
 		step.Arch = meta.ArchNone
 	}
-	if step.NoRegistry = b.noPrebuiltReason(); step.NoRegistry == "" {
+	for _, o := range b.overridesFor(ctx) {
+		in := PlannedInput{Name: o.Name, File: !isLink(o.Value)}
+		if !in.File {
+			in.Host = hostOf(o.Value)
+		}
+		step.Inputs = append(step.Inputs, in)
+	}
+	if step.NoRegistry = b.noPrebuiltReason(ctx); step.NoRegistry == "" {
 		step.Registry = b.catalogSource.Desc.OCI.Registry
 		step.Unreachable = b.prebuilt.miss == missUnavailable
 	}

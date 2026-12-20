@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/build"
@@ -28,23 +29,32 @@ func newProjectRestoreCmd() *cobra.Command {
 		keepBuildDeps bool
 		replace       bool
 		only          string
-		pins          []string
+		inputs        []string
 		usageFlag     bool
 	)
 	cmd := &cobra.Command{
-		Use:   "restore",
-		Short: "Make every locked overlay available on this machine",
-		Long: `Make every locked overlay available, by reusing, downloading, or rebuilding it.
+		Use:   "restore [overlays...]",
+		Short: "Make the locked overlays available on this machine",
+		Long: `Make the locked overlays available, by reusing, downloading, or rebuilding them.
 
+Name pins, as ` + "`project list`" + ` shows them, to restore only those.
+
+Where an overlay goes:
 - A named pin is installed under its name. A path pin goes to its own path.
+- A path that already holds a different file is left unless --replace.
+
+How it is made:
 - An overlay is downloaded only from a registry the lock records, else rebuilt.
 - A rebuild with scheduler directives is submitted as a job.
-- A path that already holds a different file is left unless --replace.
 - A recipe's questions are asked first, or read from piped input.
-- An overlay that cannot be restored is skipped, and the command then fails.`,
-		Args:         cobra.NoArgs,
+
+An overlay that cannot be restored is skipped, and the command then fails.`,
+		Example: `  condatainer project restore                   # Every pin
+  condatainer project restore star/2.7.11b      # One pin and what it needs
+  condatainer project restore --input crx=cellranger-9.0.1.tar.gz cellranger/9.0.1`,
+		Args:         cobra.ArbitraryArgs,
 		SilenceUsage: true,
-		RunE: func(cmd *cobra.Command, _ []string) error {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			root, err := projectRoot(!jsonOutput)
 			if err != nil {
 				return err
@@ -53,9 +63,17 @@ func newProjectRestoreCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			pins, err := typedPins(root, current, args)
+			if err != nil {
+				return err
+			}
+			overrides, err := inputOverrides(cmd.Context(), inputs)
+			if err != nil {
+				return err
+			}
 			opts := restore.Options{
 				SkipPrebuilt: noPrebuilt, KeepBuildDeps: keepBuildDeps,
-				Replace: replace, Pins: pins, Only: only, SubmitJobs: scheduler.Enabled(), Usage: usageFlag,
+				Replace: replace, Pins: pins, Only: only, Inputs: overrides, SubmitJobs: scheduler.Enabled(), Usage: usageFlag,
 			}
 			if build.CanAsk() {
 				opts.Ask = build.AskInputs
@@ -63,8 +81,8 @@ func newProjectRestoreCmd() *cobra.Command {
 
 			if dryRun {
 				plan := restore.Compute(root, current, opts)
-				restore.MarkJobs(cmd.Context(), root, current, plan, opts)
-				return reportPlan(cmd, current, plan, keepBuildDeps, jsonOutput)
+				restore.MarkJobs(cmd.Context(), root, plan, opts)
+				return reportPlan(cmd, plan, keepBuildDeps, jsonOutput)
 			}
 			if !jsonOutput && !utils.QuietMode {
 				opts.Show = func(plan *restore.Plan) {
@@ -73,7 +91,7 @@ func newProjectRestoreCmd() *cobra.Command {
 			}
 			usage.Configure(usage.KindCreate, usageFlag)
 			run, runErr := restore.Run(cmd.Context(), root, current, opts)
-			if err := reportRestore(cmd, current, run, jsonOutput); err != nil {
+			if err := reportRestore(cmd, run, jsonOutput); err != nil {
 				return err
 			}
 			if errors.Is(runErr, restore.ErrJobsSubmitted) {
@@ -91,23 +109,39 @@ func newProjectRestoreCmd() *cobra.Command {
 		"Keep the build dependencies of a rebuild")
 	settings.AddSwitch(cmd.Flags(), "scheduler.submit_job", "no-submit", "false", settings.Usage("Disable job submission (rebuild locally)"))
 	cmd.Flags().BoolVar(&usageFlag, usage.Flag, false, "Print the wall time, CPU time and peak memory the restore used")
+	cmd.Flags().StringArrayVar(&inputs, "input", nil, "Take an input from NAME=VALUE, a link or a file, and build from it (repeatable)")
 	cmd.Flags().BoolVar(&replace, "replace", false,
 		"Overwrite a project path holding something the lock does not name")
 	// Set by the job a submitted rebuild runs, so it produces exactly what it
 	// was sent for. Nothing a person types.
 	cmd.Flags().StringVar(&only, "only", "", "Restore one recorded overlay and its dependencies")
 	_ = cmd.Flags().MarkHidden("only")
-	// Set by a launch that is missing some pins, so it restores no others. Nothing a person types.
-	cmd.Flags().StringArrayVar(&pins, "pin", nil, "Restore these pins and their dependencies")
-	_ = cmd.Flags().MarkHidden("pin")
 	return cmd
 }
 
+// typedPins reads the overlays typed to restore as the pin keys the lock holds, each once.
+func typedPins(root string, current *lock.Lock, args []string) ([]string, error) {
+	var pins []string
+	for _, arg := range args {
+		request, err := typedRequest(root, current, arg)
+		if err != nil {
+			return nil, err
+		}
+		if request, err = lock.CanonicalRequest(request); err != nil {
+			return nil, err
+		}
+		if !slices.Contains(pins, request) {
+			pins = append(pins, request)
+		}
+	}
+	return pins, nil
+}
+
 // reportPlan prints a --dry-run plan and fails if it could not run.
-func reportPlan(cmd *cobra.Command, l *lock.Lock, plan *restore.Plan, keepBuildDeps, jsonOutput bool) error {
+func reportPlan(cmd *cobra.Command, plan *restore.Plan, keepBuildDeps, jsonOutput bool) error {
 	switch {
 	case jsonOutput:
-		if err := writeRestore(cmd, l, plan, nil); err != nil {
+		if err := writeRestore(cmd, plan, nil); err != nil {
 			return err
 		}
 	case utils.QuietMode || !plan.Runnable():
@@ -258,9 +292,9 @@ func jobsSummary(jobs []restore.Submitted) string {
 
 // reportRestore prints what a restore did. The run's own error is the exit
 // status; this only explains it.
-func reportRestore(cmd *cobra.Command, l *lock.Lock, report *restore.Report, jsonOutput bool) error {
+func reportRestore(cmd *cobra.Command, report *restore.Report, jsonOutput bool) error {
 	if jsonOutput {
-		return writeRestore(cmd, l, report.Plan, report)
+		return writeRestore(cmd, report.Plan, report)
 	}
 	installed := 0
 	for _, result := range report.Results {
@@ -345,17 +379,17 @@ func diffFields(diffs []string) []string {
 }
 
 // writeRestore prints the steps document of a restore plan, or of the run that followed it.
-func writeRestore(cmd *cobra.Command, l *lock.Lock, plan *restore.Plan, run *restore.Report) error {
-	return report.Write(cmd.OutOrStdout(), restoreDoc(plan.Root, l, plan, run))
+func writeRestore(cmd *cobra.Command, plan *restore.Plan, run *restore.Report) error {
+	return report.Write(cmd.OutOrStdout(), restoreDoc(plan, run))
 }
 
 // restoreDoc is a restore as the steps document: the plan, and with run the outcome of each step.
 //   - A step the run never reached has outcome skipped, and no outcome at all when planning stopped the run.
 //   - A step with no recorded result was built inside the job of the step that needs it.
-func restoreDoc(root string, l *lock.Lock, plan *restore.Plan, run *restore.Report) *report.ProjectSteps {
+func restoreDoc(plan *restore.Plan, run *restore.Report) *report.ProjectSteps {
 	doc := &report.ProjectSteps{Root: plan.Root, Match: string(plan.Match),
 		Steps: report.List[report.ProjectStep]{}, Problems: problemList(plan.AllProblems())}
-	verified, _ := lock.Verify(root, l)
+	verified := plan.Verified()
 
 	var results = map[stepAt]restore.Result{}
 	var failures = map[stepAt]restore.Failure{}

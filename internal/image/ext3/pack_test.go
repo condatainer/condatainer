@@ -118,6 +118,12 @@ func TestNonSparseImageStaysAllocatedAfterFormatting(t *testing.T) {
 	}
 	defer probe.Close()
 	canReserve := syscall.Fallocate(int(probe.Fd()), 0, 0, 1<<20) == nil
+	// mke2fs zeroes with zero-range and falls back to punching holes, which
+	// frees the space the image reserved.
+	const zeroRange = 0x10
+	if err := syscall.Fallocate(int(probe.Fd()), zeroRange, 0, 1<<20); err == syscall.EOPNOTSUPP {
+		t.Skip("temp directory filesystem cannot zero a range, so mke2fs punches holes")
+	}
 
 	// A filesystem without fallocate gets zeros instead.
 	for name, hook := range map[string]func(int, uint32, int64, int64) error{

@@ -63,8 +63,6 @@ type RunOptions struct {
 	Account string
 	// ExcludeNodes the job must not run on. Nil falls back to scheduler.exclude_nodes; an empty list clears it. Ignored when headless.
 	ExcludeNodes []string
-	// Behaviour
-	ForceNew bool
 	// ExtraBinds are the #BIND: lines, as written. The job script fills in their variables.
 	ExtraBinds []string
 	// Params are the #PARAM: values given, by name: by --param, the form, the saved config or a reused run.
@@ -348,11 +346,7 @@ func checkAndInstallNamedOverlays(ctx context.Context, decls []string, distro, c
 
 // restoreArgs is the command line that restores pins of the project at root.
 func restoreArgs(root string, pins []string) []string {
-	args := []string{"project", "restore", "--project", root}
-	for _, pin := range pins {
-		args = append(args, "--pin", pin)
-	}
-	return args
+	return append([]string{"project", "restore", "--project", root, "--"}, pins...)
 }
 
 // runRestore restores pins of the project at root with one `condatainer project restore`, run at cwd.
@@ -393,7 +387,7 @@ func jobsSubmitted(err error) bool {
 	return errors.As(err, &exitErr) && exitErr.ExitCode() == config.ExitCodeJobsSubmitted
 }
 
-// checkPackages checks each #ENV_PACKAGE: package against envImg's conda environment, and returns *ErrMissingPackages for the ones missing or outside their range.
+// checkPackages checks each #ENV_PACKAGE: package against envImg's conda environment, and returns *ErrMissingPackages, with every package and its status, when one is missing or outside its range.
 //   - A package is found by name. Its version is checked only against min= and max=.
 //   - It reads the image and its paired snapshot, without launching a container. No package or no envImg returns nil.
 func checkPackages(pkgs []helperscript.Package, envImg string) error {
@@ -407,27 +401,32 @@ func checkPackages(pkgs []helperscript.Package, envImg string) error {
 	if installed == nil {
 		return fmt.Errorf("no conda environment found in %s", envImg)
 	}
-	var bad []helperscript.Package
-	var msgs []string
-	for _, p := range pkgs {
-		version, ok := installed[p.Name]
-		switch {
-		case !ok:
-			bad = append(bad, p)
-			msgs = append(msgs, p.Name+" (not installed)")
-		case !p.Admits(version):
-			bad = append(bad, p)
-			msgs = append(msgs, fmt.Sprintf("%s %s (outside %s)", p.Name, version, packageRange(p)))
-		}
+	statuses := PackageStatuses(pkgs, installed)
+	if slices.ContainsFunc(statuses, func(st PackageStatus) bool { return st.State != PackageOK }) {
+		return &ErrMissingPackages{EnvImg: envImg, Statuses: statuses}
 	}
-	if len(bad) == 0 {
-		return nil
-	}
-	return &ErrMissingPackages{EnvImg: envImg, Packages: bad, Messages: msgs}
+	return nil
 }
 
-// packageRange is a package's range as written: "min=3", "max=4" or "min=3 max=4".
-func packageRange(p helperscript.Package) string {
+// PackageStatuses checks each package against the installed versions, by name, in the order written.
+func PackageStatuses(pkgs []helperscript.Package, installed map[string]string) []PackageStatus {
+	out := make([]PackageStatus, len(pkgs))
+	for i, p := range pkgs {
+		version, ok := installed[p.Name]
+		st := PackageStatus{Package: p, Installed: version, State: PackageOK}
+		switch {
+		case !ok:
+			st.State = PackageAbsent
+		case !p.Admits(version):
+			st.State = PackageOutside
+		}
+		out[i] = st
+	}
+	return out
+}
+
+// PackageRange is a package's range as written: "min=3", "max=4" or "min=3 max=4".
+func PackageRange(p helperscript.Package) string {
 	var parts []string
 	if p.Min != "" {
 		parts = append(parts, "min="+p.Min)
@@ -468,18 +467,21 @@ func buildHelperCommandBody(id, name, cwd, stateDir string, walltime time.Durati
 
 	// CNT_HELPER_TMPDIR: per-job node-local scratch dir. Unix sockets (dbus, X11, PulseAudio,
 	// rserver RPC) require local storage and do not work over NFS.
-	// For schedulers: scheduler-assigned dir (SLURM_TMPDIR etc.) when available, falling
-	// back to /tmp/cnt-$USER/$CNT_HELPER_ID. For headless: resolved at generation time.
+	// It is $CNT_HELPER_ID under cnt-$USER, which is under the scheduler's node-local dir when
+	// one is set, else /tmp. For headless: resolved at generation time.
 	// The directory is created here; cleanup is handled by the wrapper trap below.
-	if sched != nil {
-		if v := sched.TmpDirVar(); v != "" {
-			fmt.Fprintf(&sb, "export CNT_HELPER_TMPDIR=\"${%s:-/tmp/cnt-${USER:-condatainer}/${CNT_HELPER_ID}}\"\n", v)
-		} else {
-			fmt.Fprintln(&sb, `export CNT_HELPER_TMPDIR="/tmp/cnt-${USER:-condatainer}/${CNT_HELPER_ID}"`)
-		}
-	} else {
+	if sched == nil {
 		// Headless: generated and executed on the same login node, so resolve at generation time.
-		fmt.Fprintf(&sb, "export CNT_HELPER_TMPDIR=%s\n", utils.ShellWord(filepath.Join(config.GetTmpDir(), id)))
+		parent := config.GetTmpDir()
+		sb.WriteString(privateParentScript(utils.ShellWord(parent)))
+		fmt.Fprintf(&sb, "export CNT_HELPER_TMPDIR=%s\n", utils.ShellWord(filepath.Join(parent, id)))
+	} else {
+		base := "/tmp"
+		if v := sched.TmpDirVar(); v != "" {
+			base = "${" + v + ":-/tmp}"
+		}
+		sb.WriteString(privateParentScript(`"` + base + `/cnt-${USER:-condatainer}"`))
+		sb.WriteString(`export CNT_HELPER_TMPDIR="$_cnt_tmp_parent/${CNT_HELPER_ID}"` + "\n")
 	}
 	fmt.Fprintln(&sb, `mkdir -p "$CNT_HELPER_TMPDIR"`)
 
@@ -595,6 +597,19 @@ func buildHelperCommandBody(id, name, cwd, stateDir string, walltime time.Durati
 	fmt.Fprintln(&sb, `(exit $_cnt_exit)`)
 
 	return sb.String()
+}
+
+// privateParentScript is the script lines that leave _cnt_tmp_parent a directory of the user's with mode 0700.
+//   - parent is a shell word.
+//   - A link, a file or a directory of another user stops the script.
+func privateParentScript(parent string) string {
+	return "_cnt_tmp_parent=" + parent + "\n" +
+		"mkdir -p -m 700 \"$_cnt_tmp_parent\"\n" +
+		"if [ ! -d \"$_cnt_tmp_parent\" ] || [ -L \"$_cnt_tmp_parent\" ] || [ ! -O \"$_cnt_tmp_parent\" ]; then\n" +
+		"  echo \"$_cnt_tmp_parent is not a directory of yours\" >&2\n" +
+		"  exit 1\n" +
+		"fi\n" +
+		"chmod 700 \"$_cnt_tmp_parent\"\n"
 }
 
 // pruneStaleTmpdirs removes leftover /tmp/cnt-$USER/{id} dirs for helpers that are marked done in history.
@@ -927,28 +942,6 @@ func readServerState(path string) *config.ServerState {
 		return nil
 	}
 	return &ss
-}
-
-// RecentHistoryByName returns the last N distinct-CWD runs for a helper name.
-func RecentHistoryByName(name string, max int) []*HelperRun {
-	runs, _ := LoadHistory()
-	var result []*HelperRun
-	seen := make(map[string]bool)
-	for i := len(runs) - 1; i >= 0; i-- {
-		r := runs[i]
-		if r.Name != name {
-			continue
-		}
-		if seen[r.CWD] {
-			continue
-		}
-		seen[r.CWD] = true
-		result = append(result, r)
-		if len(result) >= max {
-			break
-		}
-	}
-	return result
 }
 
 // HistoryEntryForID returns the most recent JSONL record for the given helper ID.

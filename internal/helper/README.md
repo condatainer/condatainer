@@ -24,6 +24,26 @@ Runs the lifecycle of a helper service job: resolve params, check overlays, subm
   - They are applied once, in `buildHelperScriptSpecs`.
   - There is no script-header tier. `#NCPU:` and `#MEM:` describe what the workload needs. Account and partition describe the user's own cluster access, which a script cannot know.
 
+## Starting from the CLI
+
+- `condatainer helper run` resolves every value, prints one table and asks `Start? [Y/n]` once. The dashboard is the interactive path.
+  - A menu that depends on what runs or what the history holds is hard to predict, to script and to test.
+- `-y` starts without the question. With no terminal and no `-y`, `run` refuses, so a script never starts what it did not mean to.
+- A value resolves in this order: a flag, the run named by `--rerun`, the helper's saved config, the script header, then the config.
+  - Account and partition have no script tier. They come from the flag, the saved config, then the config.
+- `--rerun` applies the run to empty options first and lays the flags over it, so a flag beside it wins.
+  - A rerun is a new run with a new id. The run it came from stays as it was.
+  - A number counts the helper's finished runs, newest first, over the whole kept history. It moves when another run finishes.
+  - A run id names one run for good, so a script uses it.
+- A refusal names what is missing and prints no command, since the right command depends on what the user meant.
+- Every problem found comes back with the plan, so one table shows them all. A missing env is found beside missing values.
+
+## Check order
+
+- Slots and parameters with no value are found before any overlay is restored or built, so a run that cannot start builds nothing.
+- `RestorePins` runs before the env check, and the env check before any overlay is built.
+- `PlanRun` returns the plan resolved so far beside its error. The table is drawn from it.
+
 ## Saved config
 
 - A key is a run setting (`cpu`, `mem`, `time`, `gpu`, `account`, `partition`), `slot.NAME` or `param.NAME`, as the flags are `--cpu`, `--slot` and `--param`.
@@ -129,6 +149,7 @@ Runs the lifecycle of a helper service job: resolve params, check overlays, subm
 ## Stopping
 
 - A stop is a SIGTERM to the wrapper. The scheduler's cancel signals only the batch shell, and headless runs signal the process group.
+  - A failed SLURM cancel is a stop only when the job is gone by `squeue`. If the controller does not answer, the run stays active and ends at its real end time.
 - The wrapper runs the container in the background and `wait`s, since bash defers a trap while a foreground command runs.
 - Its trap forwards TERM to `condatainer exec` and keeps waiting, so images are unmounted before `done` is recorded (exit code 130).
 - `--stop-grace` is `stopGraceSecs`, kept inside the scheduler's TERM-to-KILL delay.
@@ -140,10 +161,8 @@ Runs the lifecycle of a helper service job: resolve params, check overlays, subm
 ## Waiting
 
 - `condatainer helper run <name>` returns once the job is submitted.
-- A hidden `_helper_watch` process keeps printing messages and the access URL until `ready`.
-- It writes straight to a terminal the shell may be waiting on, so each batch starts on a new line.
-- Without a terminal, or with `--wait`, the command waits itself. Ctrl+C there detaches and never stops the helper.
-- Later state, including `done`, is the dashboard server's to record.
+- With `--wait`, the command waits until the service is ready or the job ends. Ctrl+C there detaches and never stops the helper.
+- No background process watches a run. The dashboard server records `start`, `ready` and `done`, and `helper status` reads a run's events when none were recorded.
 
 ## State files
 
@@ -185,9 +204,10 @@ Runs the lifecycle of a helper service job: resolve params, check overlays, subm
 - A line that fails to decode is skipped, so a retyped field would hide a running helper.
 - Neither file carries a version.
 - Every duration is whole seconds, in `walltime_secs`.
-- History keeps the newest `helper.history_limit` finished runs, counted in file order. `0` keeps all.
+- History keeps the `helper.history_limit` finished runs that ended last. `0` keeps all.
   - A run that finishes prunes the file, and removes the state folder of each run it drops.
   - A pending, starting or running run is never pruned and never counts.
+  - Runs are ranked by end time, not by file order, since a long run ends after runs that started later.
 - `no_project` is set when the run ignored the project. A rerun ignores it again, since the overlays it recorded were solved without the project.
 - `params` holds the values given, by `--param`, the form, the saved config or a reused run, and leaves out one equal to its default, so a changed `default=` reaches a rerun.
   - A reuse drops a parameter the helper no longer declares, or a value no longer in its `values=`, and that parameter takes its default.

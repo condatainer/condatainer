@@ -75,6 +75,23 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
 - A lock records the full hostname, so two hosts sharing a short name are not one node.
 - Planning only reads the lock, so a dry run changes nothing. Starting a build, or submitting its job, clears a stale one.
 
+## Isolation
+
+- A script build, a Conda build and its solve run with `--contain`. They see no host home, current directory or temp directory.
+- Bound: the recipe at `/cnt_recipe` read-only, the payload, the scratch, the inputs and micromamba. Dependency overlays are mounted with `--overlay`, so no data directory is bound.
+- Micromamba is bound alone, read-only, at `/.condatainer/bin/micromamba`, and that directory goes on `PATH`. The rest of the toolchain runs on the host, so a build cannot call it and the install path stays out.
+- A Conda spec file is bound alone, read-only, never its directory.
+- `--contain` alone gives `/tmp` a 64 MiB memory filesystem. A work directory in the build workspace backs `/var/tmp` and the home instead, so a build is limited by disk and the workspace removes it.
+- A script recipe starts in the scratch, `/cnt_tmp`. The wrapper never changes directory.
+- `/tmp` is the build's scratch, the same directory as `$TMPDIR`, so a tool that hardcodes `/tmp` and a recipe that uses `$TMPDIR` share files.
+- The environment is not cleaned. Host install paths and credential variables are removed, and proxy variables pass unchanged.
+- A script or a Conda build gets no credential. A private source comes in as an `#INPUT:`, which the host fetches.
+- A definition build keeps Apptainer's own isolation, which hides the home, the current directory and the host environment from `%post`.
+  - `apptainer build` has no `--no-mount`, so a bind of an empty directory replaces the host's `/tmp`.
+  - The directory is sticky and world-writable, as `/tmp` is, since a package manager drops to another user.
+  - `%setup` and `%files` run on the host as the user.
+- The network stays open. A script downloads, and micromamba reaches its channels.
+
 ## Sources
 
 - The tool fetches an `#INPUT:` file, not the recipe, because it can only hash what it downloaded. The digests enter the identity.
@@ -91,10 +108,37 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
 - The prompts of asked sources are asked before the build is submitted, and the answers go to the job, so a submitted build needs no terminal.
 - An answer may name a local file instead of a link. It is copied, not linked, so the build reads the bytes the digest was taken of.
 - A path is made absolute where it is typed, so a submitted job finds the same file.
+- `--input NAME=VALUE` replaces the source of the input called NAME, asked or not. The source of an input is the first that exists: `--input`, then an answer, then `url=`.
 - A short read fails and deletes the partial file, since the digest of a truncated file is still a valid digest.
 - Logs name the host only. The transport error has the request URL stripped.
-- A transfer that receives nothing for five minutes fails.
+- A download is retried when a try may pass: a refused or reset connection, a timeout, a temporary DNS failure, a body that ends early, an idle stall, HTTP 429 and 5xx. Any other status is final.
+- An input is fetched through the proxy of the environment. Inside a scheduler job, the command puts the job's proxy there when it starts.
+- A proxy that answers a CONNECT with a failure is read by its status, as a server's is. A 502 from a proxy whose own connection out failed is retried, and a 407 or 403 is not.
+- Five retries in a row that got no body byte end the fetch, after about a minute. An attempt that got a byte does not count, so a link that breaks often still finishes.
+- A transfer continues from the bytes held only within one run. A `.part` file of an earlier run is removed, since nothing proves it is a prefix of the same file.
+- A continued request names a strong `ETag`, else `Last-Modified`, in `If-Range`. A file that changed is sent whole, and two versions are never joined.
+- A server with no such validator, or that does not answer with the rest, gets the file again from byte 0. That counts as a try unless it gets past what an earlier attempt held.
+- A connection not made in 10 s, and a body that sends no byte for a minute, fail the attempt. Both are retried. Neither limits a transfer that keeps arriving.
+- The wait for a server's first byte is two minutes, since a server may build a file on request.
 - Sources are transient and go with the workspace.
+
+## Input overrides
+
+- `--input` is for two cases: a mirror of the file the recipe names, and a file a person downloaded by hand because the host or its credentials refuse the tool.
+- The source of an input is recorded nowhere, whether a link, a path or an answer. The manifest and the lock hold the input's name and digest.
+  - A link may hold a token, and a manifest is published with the artifact.
+  - A path does not reach another machine.
+  - A mirror gives the same bytes, so a rebuild takes the recipe's `url=` and gets the same identity. The record would not be needed.
+  - A different file cannot be found again from any record. A rebuild of it has another identity, and the person supplies the file again.
+- A build that takes an override is not pulled as a prebuilt, since the bytes it names are the ones to build from. Its dependencies still pull theirs.
+- An override reaches a job on standard input, as `NAME=VALUE` lines before the answers, and never on the command line: a link is a per-user secret and argv is visible on the node.
+  - A line is an override when it starts with an input name and `=`. A link has a colon first and a path starts with a slash, so an answer never has that form.
+  - A job gets only the overrides of the inputs its own build declares.
+  - The lines are read only when standard input already holds data. An open pipe with nothing in it never blocks a command.
+- The job script holds the override lines and is shared like every other file here, so a group member can clean a stale lock. A link with a credential is not for `--input`: a person who cares downloads the file and passes its path.
+- A refusal of an `--input` names the input and never holds the value. A name no build of the plan declares is refused with the names that are declared, and a name two builds declare is refused with both.
+- `--yes` has no answer for a question that `--input` did not answer, so it is refused when the answers are collected, before anything is planned.
+- `create --needed-by` takes no `--input`: its plan is several graphs, and a name could not be checked against all of them.
 
 ## Tests
 

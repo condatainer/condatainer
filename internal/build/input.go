@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"log/slog"
 	"net/http"
@@ -41,13 +42,12 @@ const inputEnvPrefix = "CNT_BUILD_INPUT_"
 // two minutes is not going to.
 const inputHeaderTimeout = 2 * time.Minute
 
-// inputIdleTimeout is how long a transfer may go without a byte before it
-// fails, so a connection that died silently does not hang the build. Not a
-// bound on the transfer: a slow, steady download never trips it. A variable so
-// a test can shorten it.
-var inputIdleTimeout = 5 * time.Minute
-
-var errInputStalled = errors.New("no data received")
+// The limits of a transfer, variables so a test can shorten them. Neither bounds the transfer: a slow, steady download never trips them.
+//   - A connection that is not made in inputConnectTimeout, or a body that sends no byte for inputIdleTimeout, fails the attempt, so a connection that died silently does not hang the build.
+var (
+	inputConnectTimeout = utils.DefaultConnectTimeout
+	inputIdleTimeout    = utils.DefaultIdleTimeout
+)
 
 // declaredInputs reads the #INPUT: lines this build will fetch, with template placeholders already substituted.
 //   - Parsed from the embedded recipe rather than carried from resolution, for the reason recipeKeyArtifact exists: one spelling of the build's inputs.
@@ -82,7 +82,7 @@ func (b *BuildObject) fetchDeclaredInputs(ctx context.Context) error {
 	if err != nil || len(inputs) == 0 {
 		return err
 	}
-	inputs, err = resolveAsked(inputs, b.inputAnswers)
+	inputs, err = resolveInputs(inputs, overridesOf(ctx), b.inputAnswers)
 	if err != nil {
 		return err
 	}
@@ -97,30 +97,34 @@ func (b *BuildObject) fetchDeclaredInputs(ctx context.Context) error {
 	return nil
 }
 
-// resolveAsked gives each asked input the link or file its answer supplied, taking answers in declaration order.
-//   - An answer is an http or https link, or the path of a file that exists, made absolute.
+// resolveInputs gives each input the source it is built from, the first that exists of:
+//   - the override named for it,
+//   - for an asked input, the next answer, taking answers in declaration order,
+//   - the recipe's url=.
+//
+// An answer is an http or https link, or the path of a file that exists, made absolute.
 //   - Anything else is refused, and the refusal does not echo it: an answered link is a per-user secret.
 //   - --yes supplies empty answers, which is this refusal rather than a fetch of "".
-func resolveAsked(inputs []recipe.Input, answers []string) ([]recipe.Input, error) {
+func resolveInputs(inputs []recipe.Input, overrides map[string]string, answers []string) ([]recipe.Input, error) {
 	out := make([]recipe.Input, len(inputs))
 	next := 0
 	for i, src := range inputs {
 		out[i] = src
+		if value, ok := overrides[src.Name]; ok {
+			out[i].URL = value
+			continue
+		}
 		if src.Prompt == "" {
 			continue
 		}
 		if next >= len(answers) {
 			return nil, fmt.Errorf("input %s needs a download link or the path of a file, but none was supplied", src.Name)
 		}
-		answer := strings.TrimSpace(answers[next])
-		next++
-		if !isLink(answer) {
-			path, ok := localFile(answer)
-			if !ok {
-				return nil, fmt.Errorf("input %s needs an http or https download link, or the path of a file that exists", src.Name)
-			}
-			answer = path
+		answer, err := checkSource(src.Name, answers[next])
+		if err != nil {
+			return nil, err
 		}
+		next++
 		out[i].URL = answer
 	}
 	return out, nil
@@ -226,6 +230,7 @@ func fetchInputs(ctx context.Context, inputs []recipe.Input, dir string) ([]meta
 }
 
 // fetchInput downloads one input to destPath, or copies it when an answer named a local file, and returns the SHA-256 of what arrived.
+//   - A download that fails in a way that may pass is retried, and one that broke is continued.
 //   - A local file is copied, not linked, so the build reads the bytes the digest was taken of.
 func fetchInput(ctx context.Context, src recipe.Input, destPath string) (string, error) {
 	if filepath.IsAbs(src.URL) {
@@ -247,16 +252,26 @@ func fetchInput(ctx context.Context, src recipe.Input, destPath string) (string,
 	return sum, nil
 }
 
+// inputProxy picks the proxy of a request, from the environment. A variable so a test can name one.
+var inputProxy = http.ProxyFromEnvironment
+
 // newInputTransport reads the proxy from the environment: a compute node with
 // no route out reaches the internet through the tunnel that sets http_proxy and
 // https_proxy, and a bare Transport ignores both. Compression is off so the
 // bytes saved are the bytes the server sent, even for a .gz labelled
 // Content-Encoding: gzip.
+//   - A proxy that answers a CONNECT with a failure is reported by its status, as a server's is, so a 502 from a proxy whose own connection out failed is retried.
 func newInputTransport() *http.Transport {
 	return &http.Transport{
-		Proxy:                 http.ProxyFromEnvironment,
+		Proxy:                 inputProxy,
 		DisableCompression:    true,
 		ResponseHeaderTimeout: inputHeaderTimeout,
+		OnProxyConnectResponse: func(_ context.Context, _ *url.URL, _ *http.Request, res *http.Response) error {
+			if res.StatusCode/100 == 2 {
+				return nil
+			}
+			return fmt.Errorf("the proxy answered %w", statusError(res))
+		},
 	}
 }
 
@@ -271,33 +286,191 @@ func withoutURL(err error) error {
 	return err
 }
 
-// downloadHashed streams url to destPath, hashing on the way past, and returns the
-// hex SHA-256. A short read fails rather than being recorded: the digest of a
-// truncated file is a valid digest, so it would turn a dropped connection into a
-// permanent identity.
+// downloadHashed streams url to destPath, hashing on the way past, and returns the hex SHA-256.
+//   - A short read fails rather than being recorded: the digest of a truncated file is a valid digest, so it would turn a dropped connection into a permanent identity.
+//   - A failure that may pass is tried again, and a transfer that broke continues where it stopped when the server can.
+//   - A .part file of an earlier run is never continued.
 func downloadHashed(ctx context.Context, url, destPath, label string) (string, error) {
-	ctx, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
-	idle := time.AfterFunc(inputIdleTimeout, func() { cancel(errInputStalled) })
-	defer idle.Stop()
-
-	client := &http.Client{Transport: newInputTransport()}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	d := &download{url: url, part: destPath + ".part", label: label, total: -1}
+	os.Remove(d.part) //nolint:errcheck — a leftover of an earlier run
+	defer d.close()
+	log := logging.FromContext(ctx)
+	err := retry(ctx, func() (bool, error) { return d.attempt(ctx) }, func(r retrying) {
+		if r.Progressed {
+			log.Warn(fmt.Sprintf("Fetching input %s from %s broke at %s (%v); %s in %s", label, hostOf(url),
+				units.FormatSize(d.size), r.Err, d.continuing(), r.Wait.Round(time.Second)))
+			return
+		}
+		log.Warn(fmt.Sprintf("Fetching input %s from %s failed (%v); retrying in %s, %d of %d", label, hostOf(url),
+			r.Err, r.Wait.Round(time.Second), r.Retry, r.Of))
+	})
 	if err != nil {
+		os.Remove(d.part) //nolint:errcheck — the partial is being discarded anyway
 		return "", err
 	}
-	resp, err := client.Do(req)
+	if err := d.finish(destPath); err != nil {
+		os.Remove(d.part) //nolint:errcheck
+		return "", err
+	}
+	return hex.EncodeToString(d.digest.Sum(nil)), nil
+}
+
+// download is one input's transfer across the attempts of a fetch.
+//   - The .part file and the digest always hold the same size bytes, so an attempt that broke leaves a prefix that is hashed.
+//   - validator is what a continued request names in If-Range, so a file the server changed is never joined to the old bytes.
+type download struct {
+	url, part, label string
+	file             *os.File
+	digest           hash.Hash
+	size             int64
+	total            int64 // the whole file's length, or -1 when unknown
+	validator        string
+}
+
+// reset empties the .part file and the digest, for a transfer that starts from byte 0.
+func (d *download) reset() error {
+	d.size, d.total, d.validator, d.digest = 0, -1, "", sha256.New()
+	if d.file == nil {
+		file, err := utils.CreateFileWritable(d.part)
+		d.file = file
+		return err
+	}
+	if err := d.file.Truncate(0); err != nil {
+		return err
+	}
+	_, err := d.file.Seek(0, io.SeekStart)
+	return err
+}
+
+// canContinue reports whether the next attempt may ask for the rest.
+func (d *download) canContinue() bool { return d.size > 0 && d.validator != "" }
+
+// continuing says what the next attempt does with the bytes held.
+func (d *download) continuing() string {
+	if d.canContinue() {
+		return "resuming"
+	}
+	return "starting over"
+}
+
+// Write adds p to the .part file and the digest.
+func (d *download) Write(p []byte) (int, error) {
+	n, err := d.file.Write(p)
+	d.digest.Write(p[:n])
+	d.size += int64(n)
+	return n, err
+}
+
+// close closes the .part file.
+func (d *download) close() {
+	if d.file != nil {
+		d.file.Close() //nolint:errcheck — finish reports the close that matters
+	}
+}
+
+// finish closes the .part file and moves it to destPath. A shared filesystem reports a failed write at close.
+func (d *download) finish(destPath string) error {
+	err := d.file.Close()
+	d.file = nil
 	if err != nil {
-		return "", stalledOr(ctx, withoutURL(err))
+		return err
+	}
+	if err := os.Rename(d.part, destPath); err != nil {
+		return err
+	}
+	utils.ShareWithParentGroup(destPath)
+	return nil
+}
+
+// attempt is one try of the transfer, and reports whether it got a body byte.
+//   - It asks for the rest of the file when it holds a prefix and has a validator for it. Any other answer than the rest starts from byte 0.
+func (d *download) attempt(ctx context.Context) (progressed bool, err error) {
+	ctx, g := utils.NewGuard(ctx, inputConnectTimeout, inputIdleTimeout)
+	defer g.Stop()
+
+	transport := newInputTransport()
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Transport: transport}
+
+	held := d.size // progress is getting past what an earlier attempt already held
+	resume := d.canContinue()
+	if !resume || d.file == nil {
+		if err := d.reset(); err != nil {
+			return false, err
+		}
+		resume = false
+	}
+	resp, err := d.request(ctx, client, resume)
+	if err != nil {
+		return false, g.Err(withoutURL(err))
+	}
+	if resume && !d.continues(resp) {
+		// A 200 is the whole file, which the body below replaces the prefix with. Any other answer is asked again without a range.
+		if resp.StatusCode != http.StatusOK {
+			resp.Body.Close()
+			if resp, err = d.request(ctx, client, false); err != nil {
+				return false, g.Err(withoutURL(err))
+			}
+		}
+		if err := d.reset(); err != nil {
+			resp.Body.Close()
+			return false, err
+		}
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("HTTP %d", resp.StatusCode)
+	switch {
+	case resp.StatusCode == http.StatusPartialContent && d.size > 0:
+	case resp.StatusCode == http.StatusOK:
+		d.total, d.validator = resp.ContentLength, validatorOf(resp)
+	default:
+		return false, statusError(resp)
 	}
 
-	body := &idleReader{r: resp.Body, timer: idle}
-	return writeHashed(newInputProgress(ctx, "Downloading", label, resp.ContentLength, body), resp.ContentLength, destPath,
-		func(err error) error { return stalledOr(ctx, err) })
+	from := d.size
+	_, err = io.Copy(d, newInputProgress(ctx, "Downloading", d.label, d.total, from, g.Body(resp.Body)))
+	progressed = d.size > held
+	if err = g.Err(err); err == nil && d.total >= 0 && d.size != d.total {
+		err = fmt.Errorf("%w: received %d bytes, expected %d", errShortBody, d.size, d.total)
+	}
+	return progressed, err
+}
+
+// request sends the GET of one attempt, for the rest of the file when resume is set.
+func (d *download) request(ctx context.Context, client *http.Client, resume bool) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, d.url, nil)
+	if err != nil {
+		return nil, err
+	}
+	if resume {
+		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", d.size))
+		req.Header.Set("If-Range", d.validator)
+	}
+	return client.Do(req)
+}
+
+// continues reports whether resp is the rest of the file from d.size, and takes the file's total length from it.
+func (d *download) continues(resp *http.Response) bool {
+	if resp.StatusCode != http.StatusPartialContent {
+		return false
+	}
+	var from, to, total int64
+	if n, _ := fmt.Sscanf(resp.Header.Get("Content-Range"), "bytes %d-%d/%d", &from, &to, &total); n == 3 && from == d.size {
+		d.total = total
+		return true
+	}
+	if n, _ := fmt.Sscanf(resp.Header.Get("Content-Range"), "bytes %d-%d/*", &from, &to); n == 2 && from == d.size {
+		d.total = -1
+		return true
+	}
+	return false
+}
+
+// validatorOf is what names this version of the file in If-Range: a strong ETag, else Last-Modified, else "".
+func validatorOf(resp *http.Response) string {
+	if etag := resp.Header.Get("ETag"); etag != "" && !strings.HasPrefix(etag, "W/") {
+		return etag
+	}
+	return resp.Header.Get("Last-Modified")
 }
 
 // copyHashed copies the local file at path to destPath, hashing on the way past, and returns the hex SHA-256.
@@ -311,13 +484,12 @@ func copyHashed(ctx context.Context, path, destPath, label string) (string, erro
 	if err != nil {
 		return "", err
 	}
-	return writeHashed(newInputProgress(ctx, "Copying", label, info.Size(), src), info.Size(), destPath,
-		func(err error) error { return err })
+	return writeHashed(newInputProgress(ctx, "Copying", label, info.Size(), 0, src), info.Size(), destPath)
 }
 
 // writeHashed writes r to destPath through a .part file, hashing on the way past, and returns the hex SHA-256.
-//   - wrap names a failure of r. A count other than a known total fails, so a short read is never recorded.
-func writeHashed(r io.Reader, total int64, destPath string, wrap func(error) error) (string, error) {
+//   - A count other than a known total fails, so a short read is never recorded.
+func writeHashed(r io.Reader, total int64, destPath string) (string, error) {
 	tmpPath := destPath + ".part"
 	file, err := utils.CreateFileWritable(tmpPath)
 	if err != nil {
@@ -330,7 +502,6 @@ func writeHashed(r io.Reader, total int64, destPath string, wrap func(error) err
 	if err == nil {
 		err = closeErr
 	}
-	err = wrap(err)
 	if err == nil && total >= 0 && written != total {
 		err = fmt.Errorf("received %d bytes, expected %d", written, total)
 	}
@@ -345,28 +516,6 @@ func writeHashed(r io.Reader, total int64, destPath string, wrap func(error) err
 	}
 	utils.ShareWithParentGroup(destPath)
 	return hex.EncodeToString(digest.Sum(nil)), nil
-}
-
-// idleReader restarts the idle timer whenever bytes arrive.
-type idleReader struct {
-	r     io.Reader
-	timer *time.Timer
-}
-
-func (i *idleReader) Read(b []byte) (int, error) {
-	n, err := i.r.Read(b)
-	if n > 0 {
-		i.timer.Reset(inputIdleTimeout)
-	}
-	return n, err
-}
-
-// stalledOr names an idle timeout as such, and otherwise returns err.
-func stalledOr(ctx context.Context, err error) error {
-	if err != nil && errors.Is(context.Cause(ctx), errInputStalled) {
-		return fmt.Errorf("%w for %s", errInputStalled, inputIdleTimeout)
-	}
-	return err
 }
 
 // Report every inputProgressStep bytes or inputProgressInterval, whichever
@@ -385,16 +534,19 @@ type inputProgress struct {
 	total      int64
 	reader     io.Reader
 	done       int64
+	base       int64 // what was held before this attempt
 	nextReport int64
 	lastReport time.Time
 	lastDone   int64
 	start      time.Time
 }
 
-func newInputProgress(ctx context.Context, verb, label string, total int64, r io.Reader) io.Reader {
+// newInputProgress counts r onto the progress line, from bytes already held.
+func newInputProgress(ctx context.Context, verb, label string, total, from int64, r io.Reader) io.Reader {
 	return &inputProgress{
 		log: logging.FromContext(ctx), verb: verb, label: label, total: total, reader: r,
-		nextReport: inputProgressStep, lastReport: time.Now(), start: time.Now(),
+		done: from, base: from, lastDone: from,
+		nextReport: from + inputProgressStep, lastReport: time.Now(), start: time.Now(),
 	}
 }
 
@@ -427,7 +579,7 @@ func (p *inputProgress) report(final bool) {
 	}
 	bytes, since := p.done-p.lastDone, p.lastReport
 	if final {
-		bytes, since = p.done, p.start
+		bytes, since = p.done-p.base, p.start
 	}
 	if speed, ok := units.FormatSpeed(bytes, time.Since(since)); ok {
 		args = append(args, "speed", speed)

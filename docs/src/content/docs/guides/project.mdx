@@ -36,6 +36,8 @@ condatainer project restore
 
 When run from within the repository, `condatainer project restore` searches upward for the `cnt-lock/` directory to discover all pinned overlays. If a pinned overlay is available in the remote container registry, `restore` downloads it directly; otherwise, CondaTainer builds it locally from the locked recipe.
 
+To restore only some overlays, see [Restore Chosen Overlays](#restore-chosen-overlays).
+
 Now you can run the workflow from the project folder:
 
 ```bash
@@ -325,6 +327,29 @@ When a project is locked, `condatainer create --needed-by` is disabled to preven
 condatainer create --needed-by src/ --no-project
 condatainer project lock
 ```
+
+### Restore Chosen Overlays
+
+`restore` takes the overlays to restore, written as `project list` shows them. It restores each one with the overlays it needs:
+
+```bash
+condatainer project list                   # The pins of the project
+condatainer project restore salmon/2.7.0   # Only this pin
+condatainer project restore src/overlay/r-collect.sqf
+```
+
+A pin is a name with an exact release, such as `salmon/2.7.0`, or the path of an overlay file in the project.
+
+#### Build from your own file
+
+Some overlays are built from a downloaded file, called an *input* of the recipe. If the host refuses the download, or the recipe asks for a file you must fetch yourself, give the file with `--input NAME=VALUE`, as in [Use your own file for an input](overlays.md#use-your-own-file-for-an-input). VALUE is a link or the path of a file, and NAME is the input's name in the recipe:
+
+```bash
+condatainer project restore --input crx=cellranger-9.0.1.tar.gz cellranger/9.0.1
+```
+
+- The overlay is built from your file, not downloaded from the registry.
+- With the default match, a file that differs from the pinned one is accepted and reported as equivalent. With `identity`, it is refused. A mirror of the same file is accepted either way. See [Strictness and Matching](#strictness-and-matching).
 
 ### Keep the Environment Reproducible
 

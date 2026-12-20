@@ -505,3 +505,70 @@ func TestNewHelperIDCreatesTheStateFiles(t *testing.T) {
 		t.Cleanup(func() { os.RemoveAll(StateDir(id)) })
 	}
 }
+
+// The helper restores the pins it needs as arguments, after --, so a key is never read as a flag.
+func TestRestoreArgsPassesKeysAfterTheSeparator(t *testing.T) {
+	got := restoreArgs("/proj", []string{"star/2.7.11b", "path:data/g.sqf", "-odd"})
+	want := []string{"project", "restore", "--project", "/proj", "--", "star/2.7.11b", "path:data/g.sqf", "-odd"}
+	if !slices.Equal(got, want) {
+		t.Errorf("restoreArgs = %q, want %q", got, want)
+	}
+}
+
+// The job script leaves the tmp parent a directory of the user's with mode 0700, and stops on a link.
+func TestJobScriptMakesTheTmpParentPrivate(t *testing.T) {
+	run := func(parent string) (string, error) {
+		bash := exec.Command("bash", "-c", privateParentScript(utils.ShellWord(parent))+`printf %s "$_cnt_tmp_parent"`)
+		out, err := bash.CombinedOutput()
+		return string(out), err
+	}
+	base := t.TempDir()
+
+	missing := filepath.Join(base, "missing")
+	existing := filepath.Join(base, "existing")
+	if err := os.Mkdir(existing, 0o775); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(existing, 0o775); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{missing, existing} {
+		if out, err := run(dir); err != nil || out != dir {
+			t.Fatalf("run(%s) = %q, %v", dir, out, err)
+		}
+		if info, err := os.Stat(dir); err != nil || info.Mode().Perm() != 0o700 {
+			t.Errorf("%s mode = %v, %v, want 0700", dir, info, err)
+		}
+	}
+
+	link := filepath.Join(base, "link")
+	if err := os.Symlink(existing, link); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := run(link); err == nil {
+		t.Errorf("a link was accepted: %q", out)
+	}
+}
+
+// The job's tmp dir is <node-local dir>/cnt-$USER/<id>, and the cnt-$USER level is 0700 whatever the node-local dir is.
+func TestJobScriptTmpDirIsUnderAPrivateLevel(t *testing.T) {
+	body := buildHelperCommandBody("run-1", "x", "/", "/state", time.Hour, nil, &scheduler.SlurmScheduler{}, "true", nil, false, "")
+	setup := body[:strings.Index(body, `mkdir -p "$CNT_HELPER_TMPDIR"`)]
+	nodeLocal := t.TempDir()
+	if err := os.Chmod(nodeLocal, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	bash := exec.Command("bash", "-c", setup+`printf %s "$CNT_HELPER_TMPDIR"`)
+	bash.Env = []string{"PATH=" + os.Getenv("PATH"), "USER=alice", "SLURM_TMPDIR=" + nodeLocal, "SLURM_JOB_ID=1"}
+	out, err := bash.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	want := filepath.Join(nodeLocal, "cnt-alice", "run-1")
+	if string(out) != want {
+		t.Errorf("CNT_HELPER_TMPDIR = %q, want %q", out, want)
+	}
+	if info, err := os.Stat(filepath.Dir(want)); err != nil || info.Mode().Perm() != 0o700 {
+		t.Errorf("cnt-alice mode = %v, %v, want 0700", info, err)
+	}
+}

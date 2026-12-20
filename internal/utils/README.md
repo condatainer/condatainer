@@ -44,3 +44,23 @@
   - A pre-release starts at a dash and a letter, or at `alpha`, `beta`, `dev` or `rc` after a number. A lone letter such as `2.7.11b` or `1.1.1w` is a patch release, above `2.7.11`.
   - `a1` and `b2` are not read as pre-releases, since a lone letter after a number is a patch release.
   - Pre-release words order alphabetically, so `dev` sorts by spelling, not meaning.
+
+## Logout
+
+- `KeepAfterLogout` is for a background process of the user's: the shared proxy and `server start --daemon`.
+- The default of `KillUserProcesses` differs by site and by systemd build, so an unreadable setting is never taken as `yes`.
+- The value is asked of logind over the system bus with `busctl`, since only logind knows the default it was built with.
+- No config file is read. A failed `busctl` is an unreadable setting.
+- The per-user lists, `KillOnlyUsers` and `KillExcludeUsers`, are not read. The value is the system's, so a site that sets them may see a wrong warning.
+- The setting is claimed in a message only when it was read as `yes`.
+- A found `no`, or linger already on, ends the check with no output.
+- An unreadable setting still tries `enable-linger`, which does no harm, and a failure says what to ask the site for.
+- A site without `loginctl` gets no output.
+
+## Download timers
+
+- `Guard` is the one timer pair for an HTTP request: the input fetch, `DownloadFile` and the catalog index use it.
+- The connect timer covers the CONNECT exchange with a proxy and the TLS handshake, which a transport's own timeouts do not.
+- The idle timer is for the body. A body that keeps arriving is never cut, so no download has a limit on its total time.
+- The wait for the first byte is the transport's `ResponseHeaderTimeout`, set by each caller. A server that builds a file on request is bounded there.
+- A timeout error drops the request's own error, since that carries the URL, and a URL can carry a token.

@@ -58,6 +58,8 @@ type jobs struct {
 	ids map[string]string
 	// answers are what the job of one step reads on its standard input, keyed by stepKey.
 	answers map[string][]string
+	// inputs are the --input lines the job of one step reads before its answers, keyed by stepKey.
+	inputs map[string][]string
 }
 
 // stepKey identifies one step. A destination step is one output rather than one
@@ -131,13 +133,13 @@ func planJobs(ctx context.Context, root string, verified *lock.Verified, plan *P
 
 	j.submit, j.deferred = partition(steps, needs, transient)
 	j.answers = jobAnswers(steps, transient, opts.Answers)
+	j.inputs = jobLines(steps, transient, func(s Step) []string { return build.OverrideLines(inputsOf(s, opts.Inputs)) })
 	return j
 }
 
 // MarkJobs records on plan which rebuilds a scheduler job would run, and which are already waited on. It submits and reserves nothing.
-func MarkJobs(ctx context.Context, root string, l *lock.Lock, plan *Plan, opts Options) {
-	verified, _ := lock.Verify(root, l)
-	queue := planJobs(ctx, root, verified, plan, opts)
+func MarkJobs(ctx context.Context, root string, plan *Plan, opts Options) {
+	queue := planJobs(ctx, root, plan.verified, plan, opts)
 	for i, step := range plan.Steps {
 		if step.Action != ActionBuild || step.Skipped() {
 			continue
@@ -151,6 +153,22 @@ func MarkJobs(ctx context.Context, root string, l *lock.Lock, plan *Plan, opts O
 // jobAnswers is, per step, the answers its job reads: its own and those of the build dependencies it produces itself.
 //   - A job asks in the order of its plan, so they are listed in the order of this one.
 func jobAnswers(steps []Step, transient map[string]bool, answers map[string][]string) map[string][]string {
+	return jobLines(steps, transient, func(s Step) []string { return answers[s.Artifact] })
+}
+
+// inputsOf are the --input sources that step's artifact declares.
+func inputsOf(step Step, overrides []build.InputOverride) []build.InputOverride {
+	var out []build.InputOverride
+	for _, o := range overrides {
+		if slices.Contains(step.Inputs, o.Name) {
+			out = append(out, o)
+		}
+	}
+	return out
+}
+
+// jobLines is, per step, the lines its job reads: lines of its own rebuild and of the build dependencies it produces itself.
+func jobLines(steps []Step, transient map[string]bool, lines func(Step) []string) map[string][]string {
 	out := map[string][]string{}
 	for _, step := range steps {
 		if step.Action != ActionBuild {
@@ -168,14 +186,14 @@ func jobAnswers(steps []Step, transient map[string]bool, answers map[string][]st
 				}
 			}
 		}
-		var lines []string
+		var got []string
 		for _, other := range steps {
 			if other.Action == ActionBuild && (stepKey(other) == stepKey(step) || transient[stepKey(other)] && inside[other.Artifact]) {
-				lines = append(lines, answers[other.Artifact]...)
+				got = append(got, lines(other)...)
 			}
 		}
-		if len(lines) > 0 {
-			out[stepKey(step)] = lines
+		if len(got) > 0 {
+			out[stepKey(step)] = got
 		}
 	}
 	return out
@@ -380,7 +398,7 @@ func (j *jobs) launch(ctx context.Context, root string, entry *lock.Entry, step 
 	}
 	jobSpec := &scheduler.JobSpec{
 		Name:           jobName,
-		Command:        restoreCommand(root, step, opts) + build.AnswerInput(j.answers[stepKey(step)]),
+		Command:        restoreCommand(root, step, opts) + build.AnswerInput(slices.Concat(j.inputs[stepKey(step)], j.answers[stepKey(step)])),
 		Specs:          specs,
 		DepJobIDs:      depIDs,
 		OverrideOutput: true,

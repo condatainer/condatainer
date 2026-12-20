@@ -13,7 +13,6 @@ import (
 	"github.com/condatainer/condatainer/internal/runtime/apptainer"
 	"github.com/condatainer/condatainer/internal/runtime/container"
 	"github.com/condatainer/condatainer/internal/runtime/hostrun"
-	"github.com/condatainer/condatainer/internal/runtime/proxy"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
@@ -65,6 +64,8 @@ func Prepare(ctx context.Context, options Options) (*Plan, error) {
 		Fakeroot:       options.Fakeroot,
 		ApptainerFlags: options.ApptainerFlags,
 		GpuRequested:   options.GpuRequested,
+		Isolated:       options.Isolated,
+		Workdir:        options.Workdir,
 	})
 	if err != nil {
 		return nil, err
@@ -102,9 +103,9 @@ func Prepare(ctx context.Context, options Options) (*Plan, error) {
 		"overlays", setupResult.Overlays,
 		"bind_paths", setupResult.BindPaths,
 		"overlay_mounts", setupResult.OverlayArgs,
-		"env", setupResult.EnvList,
+		"env", envNames(setupResult.EnvList),
 		"command", strings.Join(options.Command, " "),
-		"env_overrides", options.EnvSettings,
+		"env_overrides", envNames(options.EnvSettings),
 	)
 
 	diagnostics := make([]Diagnostic, 0, len(setupResult.Diagnostics)+len(fakerootDiagnostics))
@@ -149,13 +150,7 @@ func Prepare(ctx context.Context, options Options) (*Plan, error) {
 		execLocks = append(execLocks, lock)
 	}
 
-	// Inject SOCKS5 proxy env vars if a proxy tunnel is active (inside a job only).
-	// Checks per-job local proxy first, then shared NFS proxy.
-	// Prepend so explicit --env flags from the user take precedence.
 	envList := setupResult.EnvList
-	if proxyURL, ok := proxy.GetJobProxy(); ok {
-		envList = append(proxy.ProxyEnvList(proxyURL), envList...)
-	}
 
 	// A mounted overlay's activate.d is shell script, not a static list, so
 	// apptainer's own --env can't express it: the command is rewrapped to
@@ -248,4 +243,13 @@ func RunWithBin(ctx context.Context, options Options, ioStreams IO) (apptainer.B
 		return apptainer.Bin{}, err
 	}
 	return plan.Bin, RunPrepared(ctx, plan, ioStreams)
+}
+
+// envNames returns the variable names of KEY=VALUE entries, so a log line never holds a value.
+func envNames(entries []string) []string {
+	names := make([]string, len(entries))
+	for i, entry := range entries {
+		names[i], _, _ = strings.Cut(entry, "=")
+	}
+	return names
 }

@@ -21,7 +21,7 @@ import (
 //   - The options returned carry the replies, for the run to rebuild with.
 //   - Beside an error the plan is the one the questions were taken from.
 func ask(ctx context.Context, root string, l *lock.Lock, opts Options) (*Plan, Options, error) {
-	verified, _ := lock.Verify(root, l)
+	verified, _ := opts.verify(root, l)
 	open := opts
 	open.askable = true
 	draft := Compute(root, l, open)
@@ -52,7 +52,7 @@ func ask(ctx context.Context, root string, l *lock.Lock, opts Options) (*Plan, O
 			continue
 		}
 		entry := verified.Entries[step.Artifact]
-		prompts, err := build.LockedPrompts(entry.Manifest, entry.Sources)
+		prompts, err := build.LockedPrompts(ctx, entry.Manifest, entry.Sources)
 		if err != nil {
 			unanswered[step.Artifact], lost[step.Artifact] = err.Error(), true
 			continue
@@ -60,7 +60,7 @@ func ask(ctx context.Context, root string, l *lock.Lock, opts Options) (*Plan, O
 		if opts.Show != nil && !opts.shown {
 			preview := opts
 			preview.askable = true
-			show(ctx, root, l, Compute(root, l, preview), preview)
+			show(ctx, root, Compute(root, l, preview), preview)
 			opts.shown = true
 		}
 		logging.FromContext(ctx).Info(step.Name+" asks for input", "kind", "note")
@@ -82,8 +82,8 @@ func ask(ctx context.Context, root string, l *lock.Lock, opts Options) (*Plan, O
 }
 
 // show hands plan to opts.Show with its jobs marked.
-func show(ctx context.Context, root string, l *lock.Lock, plan *Plan, opts Options) {
-	MarkJobs(ctx, root, l, plan, opts)
+func show(ctx context.Context, root string, plan *Plan, opts Options) {
+	MarkJobs(ctx, root, plan, opts)
 	opts.Show(plan)
 }
 

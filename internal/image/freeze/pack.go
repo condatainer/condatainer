@@ -13,6 +13,7 @@ import (
 
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/config"
+	"github.com/condatainer/condatainer/internal/image/ext3"
 	"github.com/condatainer/condatainer/internal/logging"
 	execpkg "github.com/condatainer/condatainer/internal/runtime/exec"
 	"github.com/condatainer/condatainer/internal/toolpath"
@@ -44,7 +45,7 @@ type PackOptions struct {
 //   - The image is made read-only meanwhile, because fuse2fs decides by permission bits, not -o ro.
 //   - The job holds no capability that skips permission checks, so that bit holds in it too.
 //   - With Snapshot set the image is packed layered over that snapshot (see packStacked).
-func Pack(ctx context.Context, opts PackOptions, entries []Entry, tr Translation) (meta.BuildTools, error) {
+func Pack(ctx context.Context, opts PackOptions, entries []ext3.Entry, tr Translation) (meta.BuildTools, error) {
 	log := logging.FromContext(ctx)
 
 	mksquashfsBin, err := toolpath.Resolve("mksquashfs")
@@ -72,8 +73,8 @@ func Pack(ctx context.Context, opts PackOptions, entries []Entry, tr Translation
 	// the scratch a build uses rather than beside the artifact, which would
 	// scatter working directories into an images directory and, on NFS, leave
 	// .nfs* placeholders behind.
-	scratch := config.GetTmpDir()
-	if err := os.MkdirAll(scratch, 0o755); err != nil {
+	scratch, err := config.EnsureTmpDir()
+	if err != nil {
 		return meta.BuildTools{}, fmt.Errorf("stage translation: %w", err)
 	}
 	stage, err := os.MkdirTemp(scratch, "cnt-freeze-")
@@ -101,7 +102,7 @@ func Pack(ctx context.Context, opts PackOptions, entries []Entry, tr Translation
 	if err := os.MkdirAll(mnt, 0o755); err != nil {
 		return meta.BuildTools{}, fmt.Errorf("stage mountpoint: %w", err)
 	}
-	upper := filepath.Join(mnt, UpperDir)
+	upper := filepath.Join(mnt, ext3.UpperDir)
 
 	args, err := stageTranslation(stage, upper, tr)
 	if err != nil {
@@ -201,7 +202,7 @@ func collided(said string) bool {
 // roots: upper/cnt_env becomes /cnt_env at mount. Excluded markers are dropped
 // here as well as in the exclude file, since a source that is itself a marker
 // would otherwise be packed under its own name.
-func archiveSources(entries []Entry, tr Translation) []string {
+func archiveSources(entries []ext3.Entry, tr Translation) []string {
 	excluded := map[string]bool{}
 	for _, p := range tr.Exclude {
 		excluded[p] = true

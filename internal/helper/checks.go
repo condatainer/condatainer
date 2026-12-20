@@ -42,15 +42,9 @@ func ResolveEnv(cwd string) string {
 	return ResolveEnvOverlayInDir("", cwd)
 }
 
-// CheckEnvPin refuses a launch whose environment is not what the project at cwd pins.
+// envPins refuses a launch whose environment is not what the project at cwd pins, and returns what the project mounts for the env.sqf. It is nothing outside a project.
 //   - An env.sqf that is the environment, and the one under a writable .img, are held to their pins.
 //   - An empty cwd is the process's own working directory.
-func CheckEnvPin(ctx context.Context, cwd, envImg string, noProject bool) error {
-	_, err := envPins(ctx, cwd, envImg, noProject)
-	return err
-}
-
-// envPins is CheckEnvPin with what the project mounts for the env.sqf, nothing outside a project.
 func envPins(ctx context.Context, cwd, envImg string, noProject bool) ([]project.Mount, error) {
 	if envImg == "" || noProject {
 		return nil, nil

@@ -7,6 +7,52 @@ The dashboard HTTP server and the reverse proxy to helper services.
 - The server listens on `127.0.0.1` only. A remote user reaches it through an SSH port forward.
 - A helper link carries the port of the browser's address bar, not the server's own. A forward may use a different local port.
 
+## Socket worker
+
+- `server worker --socket PATH` serves the dashboard on a Unix socket. File permissions are the whole lock, so it asks for no token.
+- The socket directory is the user's own and closed to others.
+- The socket is created under a umask of 0177, so it is never visible with wider rights.
+  - In a setgid directory it is then set to 0660, so the front's group can connect.
+  - In any other directory it stays 0600, since the user's own group is often a whole lab.
+- The front's `X-Forwarded-Proto` reaches a helper app, when it is `http` or `https`. The proxy sets `http` itself, which is wrong behind HTTPS.
+  - Only the worker trusts it, since its one client is the front.
+- A worker holds an exclusive `flock` on `PATH.lock` until it exits. A second worker cannot take it and stops.
+  - Two workers that start together then cannot remove each other's socket.
+  - The lock file is never removed, since a removed lock file lets two workers lock different files.
+  - The lock needs a local disk.
+- With the lock held, a socket that answers still stops the start, since systemd may own it. One that refuses connections is replaced.
+- A file at the path that is not a socket is never removed.
+- The mode comes from the command alone, not from config, because a user's config overrides the site's.
+  - Helpers are always served under `/h/{id}/`. A helper with no path mode is refused at submit.
+  - No request is routed by a `.localhost` host name.
+- Without a token, a page on another origin could use the user's logins at the front.
+  - A request that changes something, or a WebSocket upgrade, is refused when its `Origin` names another host.
+  - The check does not read `Content-Type`, since a cross-site form can send JSON as `text/plain`.
+  - It runs before the proxy, which rewrites `Origin` to the backend address.
+- A helper with no path mode cannot be opened through the worker, and the dashboard says so.
+  - Start is disabled for such a helper, and its text is the reason.
+  - A running subdomain run shows a disabled button with the reason in place of its link, since `{id}.localhost` would reach the dashboard again.
+  - Both follow `helper.PathOnly`, so a server with `server.helper_url=path` does the same.
+- The worker exits when it has been idle for `server.worker_idle`, 30 minutes by default.
+  - Idle means no request in flight and no running task. An open dashboard or helper tab is a request in flight.
+  - An open connection with no request does not count, since a front may hold one open or close it after each request.
+  - The count is taken in the handler, since Go stops tracking a hijacked WebSocket connection.
+  - The time restarts when a task ends, so a long build does not make the worker exit as it finishes.
+  - A user's own config overrides the site's value. 0 turns the exit off.
+- Without `--socket`, the worker serves the socket that systemd passes as fd 3.
+  - It is taken only when `LISTEN_PID` is the worker's own pid and `LISTEN_FDS` is 1. Any other value is refused.
+  - systemd owns the socket, so the folder, mode and stale-file checks do not apply, and the file is left in place on exit.
+  - The descriptor is closed on exec and the variables are unset, so a helper's child process does not inherit the socket.
+  - A socket that is not a Unix stream socket is refused.
+- `server launch DIR` is the start for a front that runs commands through `sudo`. It takes one fixed argument, so a sudoers rule can name the whole command line.
+  - The socket is `DIR/<user>/server.sock`, with the user taken from the process. The front cannot choose another path.
+  - It starts the same worker with no input or output and in a session of its own, then waits for the socket to answer.
+  - It checks the path and the directory itself, so a wrong setup is reported there, not lost in the worker's log.
+  - Several launches together start several workers. The lock leaves one, and every launch returns when it answers.
+- The server finishes closing its tunnels before the process exits, after a signal or an idle exit.
+- It writes no PID file. A connection says whether it is alive.
+- It runs beside a server with a port. Both read and write the same state files.
+
 ## Token
 
 - The listening port is open to every user of the login node, so every request needs the owner's token, for every route and every helper.

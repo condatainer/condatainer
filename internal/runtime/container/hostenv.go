@@ -1,5 +1,10 @@
 package container
 
+import (
+	"slices"
+	"strings"
+)
+
 // hostEnvUnset names host variables removed before launch.
 //   - Each names a host install or path.
 //   - It breaks a tool, or changes where packages are downloaded, installed or found.
@@ -46,4 +51,31 @@ var hostEnvUnset = []string{
 
 	// Dynamic loader
 	"LD_PRELOAD",
+}
+
+// credentialEnvSuffixes, credentialEnvPrefixes and credentialEnvNames say which host variables hold a secret.
+//   - A name is compared in upper case.
+//   - The list is best effort. A secret under another name passes.
+var (
+	credentialEnvSuffixes = []string{"_TOKEN", "_SECRET", "_PASSWORD", "_API_KEY"}
+	credentialEnvPrefixes = []string{"AWS_"}
+	credentialEnvNames    = []string{"SSH_AUTH_SOCK"}
+)
+
+// CredentialEnv returns the names in environ, as KEY=VALUE entries, that hold a credential.
+func CredentialEnv(environ []string) []string {
+	var names []string
+	for _, entry := range environ {
+		name, _, _ := strings.Cut(entry, "=")
+		if isCredentialEnv(strings.ToUpper(name)) {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+func isCredentialEnv(upper string) bool {
+	return slices.Contains(credentialEnvNames, upper) ||
+		slices.ContainsFunc(credentialEnvSuffixes, func(s string) bool { return strings.HasSuffix(upper, s) }) ||
+		slices.ContainsFunc(credentialEnvPrefixes, func(p string) bool { return strings.HasPrefix(upper, p) })
 }

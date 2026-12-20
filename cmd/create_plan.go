@@ -148,12 +148,23 @@ func planLines(steps []build.PlannedStep, pc planContext) (installed, block []st
 		if s.RequiresInput {
 			row.notes = append(row.notes, "requires input")
 		}
+		for _, in := range s.Inputs {
+			row.notes = append(row.notes, inputNote(in))
+		}
 		rows = append(rows, row)
 	}
 	if len(rows) == 0 {
 		return installed, nil, newer
 	}
 	return installed, append([]string{planHeader(len(rows), byName, pc.dir)}, planTable(rows, 0)...), newer
+}
+
+// inputNote says an input comes from --input, and from a link's host or a file, never the link.
+func inputNote(in build.PlannedInput) string {
+	if in.File {
+		return "input " + in.Name + " from --input (file)"
+	}
+	return "input " + in.Name + " from --input (link, host " + in.Host + ")"
 }
 
 // dependentsOf maps each step to the steps that wait for it. An installed step waits for nothing.
@@ -281,6 +292,13 @@ func reportStep(s build.PlannedStep) report.Step {
 		DependsOn:     s.DependsOn,
 		RequiresInput: s.RequiresInput,
 		Location:      plannedLocation(s.Path, s.Installed),
+	}
+	for _, in := range s.Inputs {
+		src := report.Input{Name: in.Name, Source: "link", Host: in.Host}
+		if in.File {
+			src.Source = "file"
+		}
+		step.Inputs = append(step.Inputs, src)
 	}
 	for _, d := range s.Deps {
 		step.Deps = append(step.Deps, report.Dep{

@@ -85,6 +85,7 @@ export default defineConfig({
 						{ label: 'Group Install', slug: 'deployment/group_install' },
 						{ label: 'Site Install', slug: 'deployment/site_install' },
 						{ label: 'Site Install with Modules', slug: 'deployment/site_modules' },
+						{ label: 'Site Server', slug: 'deployment/site_server' },
 					],
 				},
 				{

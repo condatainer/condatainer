@@ -52,7 +52,7 @@ func newProjectValidateCmd() *cobra.Command {
 			// An installed check is only meaningful over a lock that verifies.
 			var notInstalled []string
 			if !lockOnly && len(problems) == 0 {
-				notInstalled = installedProblems(cmd.Context(), root, current, payload)
+				notInstalled = installedProblems(cmd.Context(), root, current, verified, payload)
 			}
 
 			total := len(problems) + len(scanned.Findings) + len(needPin) + len(notInstalled) + len(lock.StalePins(current, scanned))
@@ -101,8 +101,8 @@ func newProjectValidateCmd() *cobra.Command {
 // that agrees with the lock under its match mode, and with payload each installed one
 // whose files do not match its recorded payload key. A build dependency that
 // only a rebuild would need is not a problem.
-func installedProblems(ctx context.Context, root string, l *lock.Lock, payload bool) []string {
-	plan := restore.Compute(root, l, restore.Options{})
+func installedProblems(ctx context.Context, root string, l *lock.Lock, verified *lock.Verified, payload bool) []string {
+	plan := restore.Compute(root, l, restore.Options{Verified: verified})
 	problems := plan.AllProblems()
 	for _, step := range plan.Steps {
 		if !step.Direct {

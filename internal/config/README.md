@@ -75,6 +75,11 @@
   - A shared dir gets its subdirectories only when its parent already exists. The parent is never created.
 - The cache is always written to a personal directory. A shared dir is never written to, to avoid cross-user pollution.
 - `GetWritableTmpDir` is the stable root for long-lived work. `CNT_TMPDIR` does not redirect it.
+- The fast tmp dir (`GetTmpDir`) is private to the user. `EnsureTmpDir` makes it, and every caller goes through it.
+  - It is made 0700. A wider one of the user's is set to 0700.
+  - A link, a file or another user's directory is refused.
+  - The mode never depends on which caller ran first, since another user could list what a user runs.
+  - The helper job script does the same in shell, since it runs on the compute node.
 - A data layer is a choice made at the command, not a path. Its meaning is local to the machine, so it is never recorded.
 
 ## Home override

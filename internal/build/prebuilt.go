@@ -79,7 +79,7 @@ const (
 
 // noPrebuiltReason says why no prebuilt can apply at all, or "" when one can. A
 // Conda build has none to pull.
-func (b *BuildObject) noPrebuiltReason() string {
+func (b *BuildObject) noPrebuiltReason(ctx context.Context) string {
 	switch {
 	case config.Global.SkipPrebuilt:
 		return "prebuilt lookup is turned off"
@@ -91,12 +91,16 @@ func (b *BuildObject) noPrebuiltReason() string {
 		return "its source has an invalid descriptor"
 	case b.catalogSource.Desc.OCI.Registry == "":
 		return "its source declares no registry"
+	case len(b.overridesFor(ctx)) > 0:
+		return "an input was given with --input"
 	}
 	return ""
 }
 
 // prebuiltEligible reports whether a prebuilt can apply at all.
-func (b *BuildObject) prebuiltEligible() bool { return b.noPrebuiltReason() == "" }
+func (b *BuildObject) prebuiltEligible(ctx context.Context) bool {
+	return b.noPrebuiltReason(ctx) == ""
+}
 
 // findPrebuilt reads the source's registry by metadata alone, and returns the
 // artifact published there for the planned architecture if it was made from the
@@ -160,7 +164,7 @@ func (b *BuildObject) planPrebuilt(ctx context.Context, known bool) error {
 		}
 	}
 	switch {
-	case !b.prebuiltEligible():
+	case !b.prebuiltEligible(ctx):
 		b.prebuilt = prebuiltPlan{choice: prebuiltNone}
 	case known:
 		cand, found, miss, err := b.findPrebuilt(ctx)
@@ -182,7 +186,7 @@ func (b *BuildObject) planPrebuilt(ctx context.Context, known bool) error {
 // tryPrebuilt installs the planned prebuilt, or looks for one in the selected source's registry when planning left the node undecided.
 //   - The caller already holds the target's producer lock, so pull uses the locked transport entry point and installs atomically into the final pathname.
 func (b *BuildObject) tryPrebuilt(ctx context.Context) (prebuiltResult, error) {
-	if !b.prebuiltEligible() || b.prebuilt.choice == prebuiltNone {
+	if !b.prebuiltEligible(ctx) || b.prebuilt.choice == prebuiltNone {
 		return false, nil
 	}
 

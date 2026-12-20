@@ -4,6 +4,7 @@ package utils
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"sync"
 
 	"github.com/fatih/color"
+	"golang.org/x/sys/unix"
 	"golang.org/x/term"
 )
 
@@ -202,10 +204,72 @@ var (
 )
 
 // ReadLineContext reads a trimmed line from stdin, preserving case.
-// Returns context.Canceled if ctx is done before input arrives.
+// Returns context.Canceled if ctx is done before input arrives, after ending the prompt's line on a terminal.
 func ReadLineContext(ctx context.Context) (string, error) {
 	line, _, err := readLineFrom(ctx, sharedStdin())
 	return line, err
+}
+
+// ReadLeadingLines reads the lines at the start of stdin that keep accepts, and leaves the first line it refuses unread.
+//   - It reads nothing when stdin holds no data yet, so an open pipe that stays silent does not block the caller.
+func ReadLeadingLines(ctx context.Context, keep func(line string) bool) ([]string, error) {
+	return leadingLinesFrom(ctx, os.Stdin, sharedStdin(), keep)
+}
+
+// leadingLinesFrom is ReadLeadingLines for the reader r, which buffers f.
+func leadingLinesFrom(ctx context.Context, f *os.File, r *bufio.Reader, keep func(string) bool) ([]string, error) {
+	if r.Buffered() == 0 && !hasInput(f) {
+		return nil, nil
+	}
+	return readLeadingLines(ctx, r, keep)
+}
+
+// hasInput reports whether a read of f returns at once: data is waiting, or the input has ended.
+// A poll that fails counts as ready, so the caller reads as it would without the check.
+func hasInput(f *os.File) bool {
+	fds := []unix.PollFd{{Fd: int32(f.Fd()), Events: unix.POLLIN}}
+	for {
+		n, err := unix.Poll(fds, 0)
+		if err == unix.EINTR {
+			continue
+		}
+		return err != nil || n > 0
+	}
+}
+
+func readLeadingLines(ctx context.Context, r *bufio.Reader, keep func(string) bool) ([]string, error) {
+	var out []string
+	for {
+		line, ok := peekLine(r)
+		if !ok || !keep(strings.TrimSpace(line)) {
+			return out, nil
+		}
+		text, _, err := readLineFrom(ctx, r)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, text)
+	}
+}
+
+// peekLine is the next line of r without consuming it. ok is false at the end of input, or for a line longer than the buffer.
+//   - It asks the source for more only when the buffered bytes hold no line end, so a line already buffered never waits for input.
+func peekLine(r *bufio.Reader) (line string, ok bool) {
+	for want := 1; ; want = r.Buffered() + 1 {
+		buf, err := r.Peek(want)
+		if err == nil {
+			buf, _ = r.Peek(r.Buffered())
+		}
+		if i := bytes.IndexByte(buf, '\n'); i >= 0 {
+			return string(buf[:i]), true
+		}
+		if err != nil {
+			return string(buf), len(buf) > 0 && err == io.EOF
+		}
+		if r.Buffered() >= r.Size() {
+			return "", false
+		}
+	}
 }
 
 func sharedStdin() *bufio.Reader {
@@ -227,9 +291,18 @@ func readLineFrom(ctx context.Context, r *bufio.Reader) (line string, closed boo
 	}()
 	select {
 	case <-ctx.Done():
+		endCancelledPrompt()
 		return "", false, ctx.Err()
 	case res := <-ch:
 		return strings.TrimSpace(res.raw), res.raw == "" && res.err != nil, nil
+	}
+}
+
+// endCancelledPrompt ends the line a prompt left open when its read is cancelled, so a Ctrl-C leaves the cursor at the start of a line.
+// Stdin that is not a terminal echoes no ^C, so it prints nothing.
+func endCancelledPrompt() {
+	if term.IsTerminal(int(os.Stdin.Fd())) {
+		fmt.Fprintln(os.Stderr)
 	}
 }
 
@@ -243,7 +316,10 @@ func ConfirmDefaultYes(ctx context.Context, w io.Writer, prompt string) bool {
 func confirmDefaultYes(ctx context.Context, w io.Writer, prompt string, r *bufio.Reader) bool {
 	fmt.Fprint(w, prompt)
 	choice, closed, err := readLineFrom(ctx, r)
-	if err != nil || closed {
+	if err != nil {
+		return false
+	}
+	if closed {
 		fmt.Fprintln(w)
 		return false
 	}
@@ -255,12 +331,11 @@ func confirmDefaultYes(ctx context.Context, w io.Writer, prompt string, r *bufio
 }
 
 // Confirm writes prompt to w and reports whether the answer is y or yes. When
-// reading stops, as on Ctrl-C, it ends the prompt's line and answers no.
+// reading stops, as on Ctrl-C, it answers no.
 func Confirm(ctx context.Context, w io.Writer, prompt string) bool {
 	fmt.Fprint(w, prompt)
 	choice, err := ReadLineContext(ctx)
 	if err != nil {
-		fmt.Fprintln(w)
 		return false
 	}
 	return choice == "y" || choice == "yes"

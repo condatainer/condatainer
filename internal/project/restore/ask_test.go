@@ -205,7 +205,7 @@ func TestMarkJobsMarksARebuildWithDirectives(t *testing.T) {
 	for _, submits := range []bool{true, false} {
 		opts := Options{lookup: nothingInstalled, SubmitJobs: submits}
 		plan := Compute(root, l, opts)
-		MarkJobs(context.Background(), root, l, plan, opts)
+		MarkJobs(context.Background(), root, plan, opts)
 		if step := stepNamed(t, plan, "star/2.7.11b"); step.InJob != submits {
 			t.Errorf("SubmitJobs=%v: InJob = %v", submits, step.InJob)
 		}

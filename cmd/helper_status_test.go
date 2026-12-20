@@ -91,7 +91,7 @@ func TestHelperStatusPutsTheDirectoryAndLinkUnderTheRunningHelper(t *testing.T) 
 	tok := helperListEnv(t)
 	out := statusOutput(t, "", 0, 20)
 	lines := strings.Split(out, "\n")
-	if len(lines) < 4 || !strings.HasPrefix(lines[0], "svc ") || !strings.Contains(lines[0], "[RUNNING]") || strings.Contains(lines[0], "/data/proj") ||
+	if len(lines) < 4 || !strings.HasPrefix(lines[0], "svc-20260101-000000 ") || !strings.HasSuffix(lines[0], "[RUNNING] <1m ago") || strings.Contains(lines[0], "SLURM") || strings.Contains(lines[0], "/data/proj") ||
 		lines[1] != "  ├─ /data/proj" ||
 		lines[2] != "  └─ http://svc-20260101-000000.localhost:4321/?token=jup&cnt_token="+tok {
 		t.Errorf("want the helper, its directory and its link, in that order:\n%s", out)
@@ -132,7 +132,7 @@ func TestHelperStatusNumbersRecentRuns(t *testing.T) {
 	if i1 < 0 || i2 < i1 || i3 < i2 || strings.Count(out, "/data/a") != 2 {
 		t.Errorf("want three numbered runs, newest first, two in /data/a:\n%s", out)
 	}
-	if !strings.Contains(out, "Running:\n  svc ") || !strings.Contains(out, "\n    ├─ ") || !strings.Contains(out, "Recent:\n") {
+	if !strings.Contains(out, "Running:\n  svc-20260101-000000 ") || !strings.Contains(out, "\n    ├─ ") || !strings.Contains(out, "Recent:\n") {
 		t.Errorf("a named status has a Running and a Recent part:\n%s", out)
 	}
 

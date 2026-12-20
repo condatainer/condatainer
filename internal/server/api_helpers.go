@@ -630,7 +630,6 @@ func (s *srv) handleHelperStart(w http.ResponseWriter, r *http.Request, name str
 		Overlays:   req.Overlays,
 		Slots:      slotValues(req.Slots),
 		Params:     req.Params,
-		ForceNew:   true,
 		NoProject:  req.NoProject,
 		NoSubmit:   req.NoSubmit,
 	}
@@ -798,13 +797,9 @@ func (s *srv) handleOverlayCreate(w http.ResponseWriter, r *http.Request) {
 // planErrMsg converts a PlanRun error into a human-readable string for the
 // streaming start terminal (used when headers are already committed).
 func planErrMsg(err error) string {
-	var missing *helper.ErrMissingParam
-	if errors.As(err, &missing) {
-		names := make([]string, len(missing.Params))
-		for i, p := range missing.Params {
-			names[i] = p.Name
-		}
-		return "missing required parameter(s): " + strings.Join(names, ", ")
+	var values *helper.ErrMissingValues
+	if errors.As(err, &values) {
+		return values.Error()
 	}
 	var singleton *helper.ErrSingletonRunning
 	if errors.As(err, &singleton) {
@@ -812,7 +807,7 @@ func planErrMsg(err error) string {
 	}
 	var inUse *helper.ErrEnvInUse
 	if errors.As(err, &inUse) {
-		return "env overlay is in use by another running instance — stop it first or choose a different overlay"
+		return "env overlay is in use — stop what uses it or choose a different overlay"
 	}
 	return err.Error()
 }

@@ -110,7 +110,7 @@ func exportedParams(declared []helperscript.Param, values map[string]string) map
 var RunFlagRoutes = map[string]string{
 	"overlay": RouteExec, "env-overlay": RouteExec, "cwd": RouteExec, "no-project": RouteExec, "gpu": RouteExec, "slot": RouteExec, "param": RouteExec,
 	"cpu": RouteJob, "mem": RouteJob, "time": RouteJob, "account": RouteJob, "partition": RouteJob, "exclude-nodes": RouteJob,
-	"new": RouteLauncher, "wait": RouteLauncher,
+	"rerun": RouteLauncher, "yes": RouteLauncher, "wait": RouteLauncher,
 }
 
 // The places a `helper run` flag can take effect, as RunFlagRoutes values.
@@ -152,9 +152,10 @@ func PrintRunFlags(w io.Writer, spec *scheduler.ResourceSpec) {
 	fmt.Fprintln(w, "  -A, --account     Billing/allocation account")
 	fmt.Fprintln(w, "  -p, --partition   Partition/queue")
 	fmt.Fprintln(w, "      --exclude-nodes <a,b>  Nodes the job must not run on (empty for none)")
-	fmt.Fprintln(w, "      --new         Skip reuse prompt, force new instance")
+	fmt.Fprintln(w, "      --rerun <n>   Start again as a past run did: its number or id")
 	fmt.Fprintln(w, "      --no-project  Ignore the project: its lock, root and distro")
 	fmt.Fprintln(w, "      --wait        Stay attached until the app is ready")
+	fmt.Fprintln(w, "  -y, --yes         Start without asking")
 }
 
 // PrintHelperUsage prints a helper's --help: the run flags, then its slots and its parameters.
@@ -256,7 +257,7 @@ func printPackages(w io.Writer, h helperscript.Header) {
 	fmt.Fprintln(w, "\nEnv overlay packages (--env-overlay PATH):")
 	for _, p := range h.Packages {
 		var notes []string
-		if r := packageRange(p); r != "" {
+		if r := PackageRange(p); r != "" {
 			notes = append(notes, r)
 		}
 		if p.Pin {

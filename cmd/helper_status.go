@@ -62,7 +62,7 @@ func runHelperStatus(cmd *cobra.Command, args []string) error {
 
 // writeHelperStatus lists the running helpers, of one helper when name is set. A name that is not installed and has no run is refused as not found. With a name it then lists up to recent finished runs and the project's newest overlays here.
 //   - width is the terminal width. A directory is cut from the left to fit it, and 0 cuts nothing.
-//   - A running helper's start and ready events are recorded first, so its node and link show when no watcher recorded them.
+//   - A running helper's start and ready events are recorded first, so its node and link show when nothing else recorded them.
 func writeHelperStatus(w io.Writer, name string, recent, width int) error {
 	running, err := helper.RunningHelpers(name)
 	if err != nil {
@@ -109,20 +109,21 @@ func writeHelperStatus(w io.Writer, name string, recent, width int) error {
 }
 
 // writeRunning prints each running helper on one line, with its directory and link under it as a tree.
-//   - The name is styled.
+//   - The line is the run id, its resources, its status and its age. The helper's name in the id is styled.
 //   - indent is put before every line: none under no heading, and two spaces under the Running: heading.
 func writeRunning(w io.Writer, running []*helper.HelperRun, indent string) {
 	serverPort := config.GetRunningServerPort()
+	idW, resW := 0, 0
 	for _, r := range running {
-		tag, verb := ui.RunStatusTag(r)
-		tail := fmt.Sprintf("%s %s %s ago", tag, verb, ui.FormatAge(time.Since(r.StartedAt)))
-		if r.Runner != "" {
-			tail += " [" + r.Runner + "]"
-		}
-		fmt.Fprintf(w, "%s%s  %-14s  %s\n", indent, utils.StyleName(fmt.Sprintf("%-14s", r.Name)), ui.FormatRunResources(r), tail)
+		idW, resW = max(idW, len(r.ID)), max(resW, len(ui.FormatRunResources(r)))
+	}
+	for _, r := range running {
+		tag := ui.RunStatusTag(r)
+		id := styledRunID(r) + strings.Repeat(" ", idW-len(r.ID))
+		fmt.Fprintf(w, "%s%s  %-*s  %s %s ago\n", indent, id, resW, ui.FormatRunResources(r), tag, ui.FormatAge(time.Since(r.StartedAt)))
 		var children []string
 		if r.CWD != "" {
-			children = append(children, homeRelative(r.CWD))
+			children = append(children, ui.HomeRelative(r.CWD))
 		}
 		if url := r.AccessURL(serverPort); url != "" {
 			children = append(children, server.TokenLink(url))
@@ -135,6 +136,14 @@ func writeRunning(w io.Writer, running []*helper.HelperRun, indent string) {
 			fmt.Fprintf(w, "%s  %s %s\n", indent, branch, child)
 		}
 	}
+}
+
+// styledRunID is the run id with the helper's name at its start styled, and the rest plain.
+func styledRunID(r *helper.HelperRun) string {
+	if r.Name == "" || !strings.HasPrefix(r.ID, r.Name) {
+		return utils.StyleName(r.ID)
+	}
+	return utils.StyleName(r.Name) + strings.TrimPrefix(r.ID, r.Name)
 }
 
 // writeRecent prints finished runs, numbered from 1, as helper run --rerun counts them.
@@ -150,7 +159,7 @@ func writeRecent(w io.Writer, runs []*helper.HelperRun, width int) {
 		}
 		cwd := "(no cwd)"
 		if r.CWD != "" {
-			cwd = homeRelative(r.CWD)
+			cwd = ui.HomeRelative(r.CWD)
 		}
 		rows[i] = row{fmt.Sprint(i + 1), ui.FormatRunResources(r), cwd, "ended " + ui.FormatAge(time.Since(ended)) + " ago", r.Status}
 		resW, endW, statusW = max(resW, len(rows[i].res)), max(endW, len(rows[i].ended)), max(statusW, len(r.Status))
@@ -168,7 +177,7 @@ func writeRecent(w io.Writer, runs []*helper.HelperRun, width int) {
 	}
 	if runs[0].Status == "failed" {
 		if log := helper.JobLogFilePath(runs[0].ID); utils.FileExists(log) {
-			fmt.Fprintf(w, "  %*s  Log: %s\n", numW, "", homeRelative(log))
+			fmt.Fprintf(w, "  %*s  Log: %s\n", numW, "", ui.HomeRelative(log))
 		}
 	}
 }
@@ -208,18 +217,6 @@ func projectRunLine(name string) string {
 		parts = append(parts, "-o "+overlay)
 	}
 	return strings.Join(parts, " ")
-}
-
-// homeRelative writes a path under the user's home as ~/..., and any other path as it is.
-func homeRelative(path string) string {
-	home, err := utils.RealHome()
-	if err != nil || home == "" {
-		return path
-	}
-	if rest, ok := strings.CutPrefix(path, strings.TrimRight(home, "/")+"/"); ok {
-		return "~/" + rest
-	}
-	return path
 }
 
 // cutLeft cuts s from the left to n runes, with … in front of what is left. A shorter s is returned whole.

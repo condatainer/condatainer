@@ -63,8 +63,6 @@ type RunOptions struct {
 	Account string
 	// ExcludeNodes the job must not run on. Nil falls back to scheduler.exclude_nodes; an empty list clears it. Ignored when headless.
 	ExcludeNodes []string
-	// Behaviour
-	ForceNew bool
 	// ExtraBinds are the #BIND: lines, as written. The job script fills in their variables.
 	ExtraBinds []string
 	// Params are the #PARAM: values given, by name: by --param, the form, the saved config or a reused run.
@@ -427,8 +425,8 @@ func PackageStatuses(pkgs []helperscript.Package, installed map[string]string) [
 	return out
 }
 
-// packageRange is a package's range as written: "min=3", "max=4" or "min=3 max=4".
-func packageRange(p helperscript.Package) string {
+// PackageRange is a package's range as written: "min=3", "max=4" or "min=3 max=4".
+func PackageRange(p helperscript.Package) string {
 	var parts []string
 	if p.Min != "" {
 		parts = append(parts, "min="+p.Min)
@@ -944,28 +942,6 @@ func readServerState(path string) *config.ServerState {
 		return nil
 	}
 	return &ss
-}
-
-// RecentHistoryByName returns the last N distinct-CWD runs for a helper name.
-func RecentHistoryByName(name string, max int) []*HelperRun {
-	runs, _ := LoadHistory()
-	var result []*HelperRun
-	seen := make(map[string]bool)
-	for i := len(runs) - 1; i >= 0; i-- {
-		r := runs[i]
-		if r.Name != name {
-			continue
-		}
-		if seen[r.CWD] {
-			continue
-		}
-		seen[r.CWD] = true
-		result = append(result, r)
-		if len(result) >= max {
-			break
-		}
-	}
-	return result
 }
 
 // HistoryEntryForID returns the most recent JSONL record for the given helper ID.

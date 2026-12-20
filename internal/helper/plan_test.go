@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/condatainer/condatainer/internal/helper/helperscript"
@@ -69,6 +70,33 @@ func TestPlanRunRefusesAMissingEnvBeforeBuilding(t *testing.T) {
 	}
 }
 
+// A missing slot and a missing env are found together, so one table shows both.
+func TestPlanRunReportsAMissingEnvBesideMissingValues(t *testing.T) {
+	script := writePlanHelper(t, "#SLOT: r choices=r/4.4,r/4.5 desc=R\n#ENV_PACKAGE: r-base min=4.4\n")
+	_, err := PlanRun(t.Context(), RunOptions{ScriptName: "demo", ScriptPath: script, CWD: t.TempDir(), NoSubmit: true})
+	var values *ErrMissingValues
+	var env *ErrEnvMissing
+	if !errors.As(err, &values) || values.Env == nil || !errors.As(err, &env) || len(env.Packages) != 1 {
+		t.Errorf("err = %v, want slot r missing and the missing env together", err)
+	}
+	if strings.Contains(err.Error(), "env") {
+		t.Errorf("Error() = %q, want only the missing values", err)
+	}
+}
+
+// A slot given on the command line stays in the plan beside an env refusal, with the value that was asked for.
+func TestPlanRunKeepsAGivenSlotBesideAnEnvRefusal(t *testing.T) {
+	script := writePlanHelper(t, "#SLOT: r choices=r/4.4,r/4.5 desc=R\n#ENV_PACKAGE: r-base min=4.4\n")
+	plan, err := PlanRun(t.Context(), RunOptions{ScriptName: "demo", ScriptPath: script, CWD: t.TempDir(), NoSubmit: true, Slots: []string{"r=r/4.4"}})
+	var missing *ErrEnvMissing
+	if !errors.As(err, &missing) {
+		t.Fatalf("err = %v, want *ErrEnvMissing", err)
+	}
+	if len(plan.Slots) != 1 || plan.Slots[0].Binding.Name != "r" || plan.Slots[0].Binding.Requested != "r/4.4" {
+		t.Errorf("Slots = %+v, want r as asked for", plan.Slots)
+	}
+}
+
 // A helper that needs an env overlay but names no package has none to list.
 func TestPlanRunEnvRequiredWithoutPackagesListsNone(t *testing.T) {
 	script := writePlanHelper(t, "#ENV_REQUIRED:\n")
@@ -97,8 +125,8 @@ func TestPackageStatusesListsEveryPackage(t *testing.T) {
 			t.Errorf("status %d = %+v, want %+v", i, got[i], want[i])
 		}
 	}
-	err := &ErrMissingPackages{EnvImg: "env.img", Statuses: got}
-	if names := err.Missing(); len(names) != 2 || names[0].Name != "r-base" || names[1].Name != "jupyterlab" {
-		t.Errorf("Missing = %v, want r-base and jupyterlab", names)
+	msg := (&ErrMissingPackages{EnvImg: "env.img", Statuses: got}).Error()
+	if !strings.Contains(msg, "r-base 4.3.1 (outside min=4.4 max=4.5)") || !strings.Contains(msg, "jupyterlab (not installed)") || strings.Contains(msg, "python") {
+		t.Errorf("the message should name the packages that fall short, and only those:\n%s", msg)
 	}
 }

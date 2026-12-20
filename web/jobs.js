@@ -277,6 +277,13 @@ document.addEventListener('keydown', e => {
   openDetail(item.dataset.id || item.id.replace(/^jcard-/, ''));
 });
 
+// runIdHtml is the run id with the helper's name at its start in bold, and the rest plain.
+function runIdHtml(job) {
+  const id = job.id || '';
+  if (!job.name || !id.startsWith(job.name)) return '<b>' + escHtml(id) + '</b>';
+  return '<b>' + escHtml(job.name) + '</b>' + escHtml(id.slice(job.name.length));
+}
+
 // renderDetail fills the detail panel's header, meta, resources, parameters and
 // buttons from job, and marks its card or row as selected.
 function renderDetail(job) {
@@ -289,7 +296,7 @@ function renderDetail(job) {
   gid('d-badge').innerHTML = '<span class="badge ' + badgeClass(job.status) + '">' + escHtml(job.status) + '</span>';
 
   // Meta — grouped: Location | Container | Job | Access
-  let meta = '';
+  let meta = '<span class="d-key">Run ID</span><span class="d-val">' + runIdHtml(job) + '</span>';
   // Location
   meta += '<span class="d-key">Working Dir</span>' + pathTailHtml(job.cwd, null, 'd-val');
   // Container

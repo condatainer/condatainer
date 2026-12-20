@@ -4,8 +4,11 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/artifact/meta"
@@ -14,10 +17,23 @@ import (
 )
 
 // bootstrap is one stage's Bootstrap: and From: directives. Agent is what
-// Apptainer's docs call the bootstrap agent — docker, oras, library, shub.
+// Apptainer's docs call the bootstrap agent, such as docker, oras or localimage.
 type bootstrap struct {
 	Agent string
 	From  string
+}
+
+// ErrUnsupportedBootstrap reports a definition stage that bootstraps from library or shub.
+var ErrUnsupportedBootstrap = errors.New("unsupported bootstrap agent")
+
+// checkBootstrapAgents refuses a definition with a library or shub stage.
+func checkBootstrapAgents(def []byte) error {
+	for _, stage := range splitStages(def) {
+		if agent := parseBootstrap(stage).Agent; slices.Contains([]string{"library", "shub"}, agent) {
+			return fmt.Errorf("%w %q", ErrUnsupportedBootstrap, agent)
+		}
+	}
+	return nil
 }
 
 // stageStart is where Apptainer begins a stage: any line starting with Bootstrap:, in any case, inside a section too.
@@ -75,24 +91,11 @@ func parseBootstrap(stage []byte) bootstrap {
 	return b
 }
 
-// resolvable reports whether this bootstrap pulls from an OCI registry, the only
-// kind oras can resolve to a digest.
-func (b bootstrap) resolvable() bool {
-	switch b.Agent {
-	case "docker", "oras":
-		return b.From != ""
-	}
-	return false
-}
-
-// remote reports whether this bootstrap names something that can change under a
-// fixed reference, and so needs a from line even when it cannot be resolved.
-// Everything else has no upstream, or one that is already a local file.
+// remote reports whether this bootstrap pulls from an OCI registry, the one kind
+// with an upstream digest to record. Every other agent has no upstream, or a local one.
 func (b bootstrap) remote() bool {
 	switch b.Agent {
-	// library and shub have their own protocols: unresolvable here, but moving
-	// targets all the same.
-	case "docker", "oras", "library", "shub":
+	case "docker", "oras":
 		return b.From != ""
 	}
 	return false
@@ -149,7 +152,7 @@ func pinDefinition(def []byte, from []meta.From) ([]byte, bool) {
 // pinStage rewrites the From: lines of one stage's header to name digest, and reports whether it did.
 func pinStage(stage []byte, boot bootstrap, digest string) ([]byte, bool) {
 	pinned := boot.pinned(digest)
-	if !boot.resolvable() || pinned == boot.From {
+	if pinned == boot.From {
 		return stage, false
 	}
 	lines := strings.Split(string(stage), "\n")
@@ -181,15 +184,13 @@ func (b *BuildObject) resolveUpstream(ctx context.Context, def []byte) {
 	var from []meta.From
 	for _, boot := range parseUpstreams(def) {
 		entry := meta.From{Bootstrap: boot.Agent, Ref: boot.From, Digest: meta.Unrecorded}
-		if boot.resolvable() {
-			digest, err := registry.Resolve(ctx, boot.From)
-			if err != nil {
-				logging.FromContext(ctx).Warn("Could not resolve the upstream image; building without a pinned base",
-					"from", boot.From, "err", err)
-			} else {
-				entry.Digest = digest
-				logging.FromContext(ctx).Info("Resolved upstream image", "from", boot.From, "digest", digest)
-			}
+		digest, err := registry.Resolve(ctx, boot.From)
+		if err != nil {
+			logging.FromContext(ctx).Warn("Could not resolve the upstream image; building without a pinned base",
+				"from", boot.From, "err", err)
+		} else {
+			entry.Digest = digest
+			logging.FromContext(ctx).Info("Resolved upstream image", "from", boot.From, "digest", digest)
 		}
 		from = append(from, entry)
 	}

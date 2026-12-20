@@ -63,6 +63,11 @@ func (b *BuildObject) buildDef(ctx context.Context) error {
 		return fmt.Errorf("failed to read definition %s: %w", defSource, err)
 	}
 
+	if err := checkBootstrapAgents(defData); err != nil {
+		b.Cleanup(true) //nolint:errcheck
+		return fmt.Errorf("%s: %w", filepath.Base(defSource), err)
+	}
+
 	// A synthesized definition is the only record of what a scheme:// build was.
 	b.captureSynthesizedRecipe(defSource, defData)
 

@@ -11,12 +11,12 @@ import (
 )
 
 func TestAllowedForeignBootstrap(t *testing.T) {
-	for _, agent := range []string{"docker", "oras", "library"} {
+	for _, agent := range []string{"docker", "oras"} {
 		if err := allowedForeignBootstrap(agent); err != nil {
 			t.Errorf("%s: got %v, want nil", agent, err)
 		}
 	}
-	for _, agent := range []string{"shub", "yum", "zypper", "debootstrap", "localimage", "scratch", ""} {
+	for _, agent := range []string{"library", "shub", "yum", "zypper", "debootstrap", "localimage", "scratch", ""} {
 		if err := allowedForeignBootstrap(agent); err == nil {
 			t.Errorf("%q: want an error, got nil", agent)
 		}
@@ -94,14 +94,14 @@ func TestReadForeignBootstrapTakesTheLastStage(t *testing.T) {
 // labels.json at all, which readForeignBootstrap must treat as unrecorded
 // rather than a failure — the bootstrap record is still there.
 func TestReadForeignBootstrapSandboxNoLabels(t *testing.T) {
-	root := writeSandboxRoot(t, "bootstrap: library\nfrom: alpine:3.11.5\n", "")
+	root := writeSandboxRoot(t, "bootstrap: docker\nfrom: alpine:3.11.5\n", "")
 
 	boot, digest, err := readForeignBootstrap(root, true)
 	if err != nil {
 		t.Fatalf("readForeignBootstrap: %v", err)
 	}
-	if boot.Agent != "library" || boot.From != "alpine:3.11.5" {
-		t.Errorf("boot = %+v, want {library alpine:3.11.5}", boot)
+	if boot.Agent != "docker" || boot.From != "alpine:3.11.5" {
+		t.Errorf("boot = %+v, want {docker alpine:3.11.5}", boot)
 	}
 	if digest != meta.Unrecorded {
 		t.Errorf("digest = %q, want %q", digest, meta.Unrecorded)

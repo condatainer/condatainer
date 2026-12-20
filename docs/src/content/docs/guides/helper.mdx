@@ -193,10 +193,10 @@ condatainer helper list                # List the helpers you can start
 condatainer helper upgrade             # Bring added helpers up to date
 condatainer helper remove code-server  # Remove an added helper
 
-condatainer helper run code-server     # Submit a new VS Code helper job
-condatainer helper run code-server -h  # View specific configuration options for VS Code
+condatainer helper run code-server     # Submit a new code-server helper job
+condatainer helper run code-server -h  # View specific configuration options for code-server
 
-condatainer helper                     # List all currently running helpers
+condatainer helper status              # List all currently running helpers
 condatainer helper stop                # Interactively stop a running helper
 ```
 
@@ -214,8 +214,8 @@ condatainer helper stop                # Interactively stop a running helper
 - `-w` sets the working directory. A project there is used: see [Helpers in a Project](#helpers-in-a-project).
 
 **Execution Behavior:**
-- When you start a helper from the CLI, the command submits the job and returns immediately. Once the application is fully ready, it prints the browser link to your terminal, along with any necessary authentication details (like an auto-generated password).
-- If you prefer to block the terminal until the app is ready, append the `--wait` flag.
+- When you start a helper from the CLI, the command submits the job and returns immediately. Run `condatainer helper status <name>` to see its link once the application is ready.
+- To block the terminal until the app is ready, append the `--wait` flag.
 - Pressing `Ctrl+C` while waiting only detaches your terminal from the monitor; **it does not stop the helper job**. Use `condatainer helper stop` to actually terminate the application.
 
 **Saving Defaults:**

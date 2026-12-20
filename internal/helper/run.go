@@ -63,8 +63,6 @@ type RunOptions struct {
 	Account string
 	// ExcludeNodes the job must not run on. Nil falls back to scheduler.exclude_nodes; an empty list clears it. Ignored when headless.
 	ExcludeNodes []string
-	// Behaviour
-	ForceNew bool
 	// ExtraBinds are the #BIND: lines, as written. The job script fills in their variables.
 	ExtraBinds []string
 	// Params are the #PARAM: values given, by name: by --param, the form, the saved config or a reused run.
@@ -389,7 +387,7 @@ func jobsSubmitted(err error) bool {
 	return errors.As(err, &exitErr) && exitErr.ExitCode() == config.ExitCodeJobsSubmitted
 }
 
-// checkPackages checks each #ENV_PACKAGE: package against envImg's conda environment, and returns *ErrMissingPackages for the ones missing or outside their range.
+// checkPackages checks each #ENV_PACKAGE: package against envImg's conda environment, and returns *ErrMissingPackages, with every package and its status, when one is missing or outside its range.
 //   - A package is found by name. Its version is checked only against min= and max=.
 //   - It reads the image and its paired snapshot, without launching a container. No package or no envImg returns nil.
 func checkPackages(pkgs []helperscript.Package, envImg string) error {
@@ -403,27 +401,32 @@ func checkPackages(pkgs []helperscript.Package, envImg string) error {
 	if installed == nil {
 		return fmt.Errorf("no conda environment found in %s", envImg)
 	}
-	var bad []helperscript.Package
-	var msgs []string
-	for _, p := range pkgs {
-		version, ok := installed[p.Name]
-		switch {
-		case !ok:
-			bad = append(bad, p)
-			msgs = append(msgs, p.Name+" (not installed)")
-		case !p.Admits(version):
-			bad = append(bad, p)
-			msgs = append(msgs, fmt.Sprintf("%s %s (outside %s)", p.Name, version, packageRange(p)))
-		}
+	statuses := PackageStatuses(pkgs, installed)
+	if slices.ContainsFunc(statuses, func(st PackageStatus) bool { return st.State != PackageOK }) {
+		return &ErrMissingPackages{EnvImg: envImg, Statuses: statuses}
 	}
-	if len(bad) == 0 {
-		return nil
-	}
-	return &ErrMissingPackages{EnvImg: envImg, Packages: bad, Messages: msgs}
+	return nil
 }
 
-// packageRange is a package's range as written: "min=3", "max=4" or "min=3 max=4".
-func packageRange(p helperscript.Package) string {
+// PackageStatuses checks each package against the installed versions, by name, in the order written.
+func PackageStatuses(pkgs []helperscript.Package, installed map[string]string) []PackageStatus {
+	out := make([]PackageStatus, len(pkgs))
+	for i, p := range pkgs {
+		version, ok := installed[p.Name]
+		st := PackageStatus{Package: p, Installed: version, State: PackageOK}
+		switch {
+		case !ok:
+			st.State = PackageAbsent
+		case !p.Admits(version):
+			st.State = PackageOutside
+		}
+		out[i] = st
+	}
+	return out
+}
+
+// PackageRange is a package's range as written: "min=3", "max=4" or "min=3 max=4".
+func PackageRange(p helperscript.Package) string {
 	var parts []string
 	if p.Min != "" {
 		parts = append(parts, "min="+p.Min)
@@ -939,28 +942,6 @@ func readServerState(path string) *config.ServerState {
 		return nil
 	}
 	return &ss
-}
-
-// RecentHistoryByName returns the last N distinct-CWD runs for a helper name.
-func RecentHistoryByName(name string, max int) []*HelperRun {
-	runs, _ := LoadHistory()
-	var result []*HelperRun
-	seen := make(map[string]bool)
-	for i := len(runs) - 1; i >= 0; i-- {
-		r := runs[i]
-		if r.Name != name {
-			continue
-		}
-		if seen[r.CWD] {
-			continue
-		}
-		seen[r.CWD] = true
-		result = append(result, r)
-		if len(result) >= max {
-			break
-		}
-	}
-	return result
 }
 
 // HistoryEntryForID returns the most recent JSONL record for the given helper ID.

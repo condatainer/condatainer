@@ -4,13 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
-	"time"
 
 	ui "github.com/condatainer/condatainer/cmd/internal/ui"
 	"github.com/condatainer/condatainer/internal/config"
@@ -18,12 +16,10 @@ import (
 	"github.com/condatainer/condatainer/internal/helper/helperscript"
 	"github.com/condatainer/condatainer/internal/runtime/apptainer"
 	"github.com/condatainer/condatainer/internal/scheduler"
-	"github.com/condatainer/condatainer/internal/server"
 	"github.com/condatainer/condatainer/internal/settings"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/condatainer/condatainer/internal/utils/units"
 	"github.com/spf13/cobra"
-	"golang.org/x/term"
 )
 
 var helperRunCmd = &cobra.Command{
@@ -31,8 +27,7 @@ var helperRunCmd = &cobra.Command{
 	Short: "Start a helper",
 	Long: `Start a helper on a compute node.
 
-- It submits a job, starts the app, and opens an SSH tunnel to your browser.
-- It returns after submitting, and prints the access URL when the app is ready.
+- It submits a job, starts the app, and opens an SSH tunnel.
 - ` + "`condatainer helper run <name> -h`" + ` shows what a helper takes.
 - Per-run scheduler options: cpu, mem, time, gpu, account, partition.
 - They can also be saved as defaults.`,
@@ -70,7 +65,9 @@ type postScriptHelperFlags struct {
 	partition    string
 	excludeSet   bool
 	exclude      []string
-	newSet       bool
+	rerunSet     bool
+	rerun        string
+	yesSet       bool
 	noProjectSet bool
 	waitSet      bool
 }
@@ -215,11 +212,18 @@ func parsePostScriptHelperFlags(args []string) (postScriptHelperFlags, []string,
 				}
 				flags.excludeSet = true
 				flags.exclude = names
-			case "--new":
+			case "--rerun":
+				v, err := valueFor(name, &i, val, hasVal)
+				if err != nil {
+					return flags, nil, err
+				}
+				flags.rerunSet = true
+				flags.rerun = v
+			case "--yes":
 				if hasVal {
 					return flags, nil, fmt.Errorf("flag %s does not take a value", name)
 				}
-				flags.newSet = true
+				flags.yesSet = true
 			case "--no-project":
 				if hasVal {
 					return flags, nil, fmt.Errorf("flag %s does not take a value", name)
@@ -287,6 +291,12 @@ func parsePostScriptHelperFlags(args []string) (postScriptHelperFlags, []string,
 				}
 				flags.overlaySet = true
 				flags.overlays = append(flags.overlays, v)
+			case "-y":
+				if hasAttached {
+					passthrough = append(passthrough, arg)
+					break
+				}
+				flags.yesSet = true
 			case "-w":
 				v, err := valueFor(name, &i, attached, hasAttached)
 				if err != nil {
@@ -338,7 +348,7 @@ func runHelperRun(cmd *cobra.Command, args []string) error {
 		if a == "-h" || a == "--help" {
 			scriptPath, findErr := config.FindHelperScript(scriptName)
 			if findErr != nil {
-				return fmt.Errorf("helper script '%s' not found", scriptName)
+				return fmt.Errorf("helper '%s' not found", scriptName)
 			}
 			return showHelperHelp(scriptName, scriptPath)
 		}
@@ -355,21 +365,14 @@ func runHelperRun(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	if postFlags.yesSet {
+		utils.YesMode = true
+	}
 
-	// startedWithArgs is true when the user supplied explicit resource/path/param flags,
-	// meaning we skip the history-reuse menu and go straight to settings.
-	startedWithArgs := postFlags.cpusSet || postFlags.memSet ||
-		postFlags.timeSet || postFlags.gpuSet ||
-		postFlags.envSet || postFlags.overlaySet || postFlags.slotSet || postFlags.paramSet || postFlags.cwdSet ||
-		postFlags.accountSet || postFlags.partitionSet || postFlags.excludeSet ||
-		postFlags.newSet || postFlags.noProjectSet
-
-	// Find script in all search paths.
 	scriptPath, err := config.FindHelperScript(scriptName)
 	if err != nil {
 		cmd.SilenceUsage = true
-		ExitWithError("helper script '%s' not found\nSearched: %s\n%s",
-			scriptName, strings.Join(config.GetHelperScriptSearchPaths(), ", "), missingHelperHint(cmd.Context(), scriptName))
+		return fmt.Errorf("helper '%s' not found", scriptName)
 	}
 
 	// Check apptainer is available.
@@ -378,36 +381,10 @@ func runHelperRun(cmd *cobra.Command, args []string) error {
 		ExitWithError("apptainer is required to run helper scripts: %v", err)
 	}
 
-	// Build resource overrides from explicit flags.
-	var overrides *scheduler.ResourceSpec
-	if postFlags.cpusSet || postFlags.memSet || postFlags.timeSet || postFlags.gpuSet {
-		overrides = &scheduler.ResourceSpec{}
-		if postFlags.cpusSet {
-			overrides.CpusPerTask = postFlags.cpus
-		}
-		if postFlags.memSet {
-			mb, parseErr := units.ParseSizeInput(postFlags.mem)
-			if parseErr != nil {
-				return fmt.Errorf("invalid --mem value %q: %w", postFlags.mem, parseErr)
-			}
-			overrides.MemPerNodeMB = mb
-		}
-		if postFlags.timeSet {
-			d, parseErr := units.ParseTimeInput(postFlags.time)
-			if parseErr != nil {
-				return fmt.Errorf("invalid --time value %q: %w", postFlags.time, parseErr)
-			}
-			overrides.Time = d
-		}
-		if postFlags.gpuSet {
-			gpu, parseErr := scheduler.ParseGPU(postFlags.gpu)
-			if parseErr != nil {
-				return fmt.Errorf("invalid --gpu value %q: %w", postFlags.gpu, parseErr)
-			}
-			overrides.Gpu = gpu
-		}
+	overrides, err := resourceOverrides(postFlags)
+	if err != nil {
+		return err
 	}
-
 	cwd := ""
 	if postFlags.cwdSet {
 		abs, err := filepath.Abs(postFlags.cwd)
@@ -416,93 +393,44 @@ func runHelperRun(cmd *cobra.Command, args []string) error {
 		}
 		cwd = abs
 	}
-
 	h, err := helperscript.Read(scriptPath)
 	if err != nil {
 		return err
 	}
 
-	// -e - means "no env overlay; skip auto-resolve".
-	noEnv := postFlags.envSet && postFlags.env == "-"
-	envImg := postFlags.env
-	if noEnv {
-		envImg = ""
+	opts := helper.RunOptions{ScriptPath: scriptPath, ScriptName: scriptName}
+	if postFlags.rerunSet {
+		past, err := helper.FindRerun(scriptName, postFlags.rerun)
+		if err != nil {
+			return err
+		}
+		if cwd != "" {
+			moved := *past
+			moved.CWD = cwd
+			past = &moved
+		}
+		helper.ApplyHistoryRun(&opts, past)
 	}
-
-	var excludeNodes []string
-	if postFlags.excludeSet {
-		excludeNodes = append([]string{}, postFlags.exclude...)
-	}
-
-	opts := helper.RunOptions{
-		ScriptPath:   scriptPath,
-		ScriptName:   scriptName,
-		Resources:    overrides,
-		EnvImg:       envImg,
-		Overlays:     postFlags.overlays,
-		Slots:        postFlags.slots,
-		CWD:          cwd,
-		Account:      postFlags.account,
-		Partition:    postFlags.partition,
-		ForceNew:     postFlags.newSet,
-		ExcludeNodes: excludeNodes,
-		NoProject:    postFlags.noProjectSet,
-	}
+	applyRunFlags(&opts, postFlags, overrides, cwd, given)
 
 	ctx := cmd.Context()
 	cmd.SilenceUsage = true
 
-	// Check for running instances; enforce singleton.
-	if !opts.ForceNew {
-		running, _ := helper.RunningHelpers(opts.ScriptName)
-		if helper.SingletonBlocked(h, running) {
-			return ui.OfferSingletonBlocked(opts.ScriptName, running, config.GetRunningServerPort())
+	serverPort := config.GetRunningServerPort()
+	running, _ := helper.RunningHelpers(scriptName)
+	if helper.SingletonBlocked(h, running) {
+		for _, r := range running {
+			helper.RecordStartReady(r)
 		}
-		if !startedWithArgs {
-			// Combined running + history session list.
-			serverPort := config.GetRunningServerPort()
-			chosen, isRunning, startNew, sesErr := ui.OfferRecentSessions(ctx, opts.ScriptName, running, serverPort)
-			if sesErr != nil {
-				if errors.Is(sesErr, context.Canceled) {
-					return nil
-				}
-				return sesErr
-			}
-			if isRunning && chosen != nil {
-				if chosen.Status == "pending" || chosen.Status == "starting" {
-					// Not up yet — re-attach and wait for the service URL.
-					return ui.MonitorHelper(ctx, chosen.ID, false)
-				}
-				if url := chosen.AccessURL(serverPort); url != "" {
-					utils.PrintSuccess("Access at:")
-					utils.PrintLink(server.TokenLink(url))
-				}
-				return nil
-			}
-			if !startNew && chosen != nil {
-				ui.ApplyHistoryRun(&opts, chosen)
-			}
-		} else if len(running) > 0 {
-			// User supplied explicit flags — just show a brief notice about running jobs.
-			serverPort := config.GetRunningServerPort()
-			for _, r := range running {
-				if url := r.AccessURL(serverPort); url != "" {
-					fmt.Printf("%s already running:\n  %s\n", opts.ScriptName, server.TokenLink(url))
-				} else if r.Status == "pending" || r.Status == "starting" {
-					fmt.Printf("%s already submitted (%s); check with `condatainer helper`\n",
-						opts.ScriptName, r.Status)
-				}
-			}
-		}
+		return ui.SingletonRunning(scriptName, running, serverPort)
 	}
 
-	// Ensure server is running.
 	helper.EnsureServer()
 
 	// When -e is unset, look in cwd (preferring env-$USER.img over env.img).
 	// An explicit -e value is used literally; -e - opts out.
-	if !noEnv && !postFlags.envSet && (opts.EnvImg == "" || opts.EnvImg == "env.img") {
-		resolvedCwd := cwd
+	if !postFlags.envSet && (opts.EnvImg == "" || opts.EnvImg == "env.img") {
+		resolvedCwd := opts.CWD
 		if resolvedCwd == "" {
 			resolvedCwd, _ = os.Getwd()
 		}
@@ -511,103 +439,30 @@ func runHelperRun(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	// Offer to reuse this project's shared history for this helper at this
-	// location, ahead of the settings prompt. A no-op outside a project or when
-	// -o already set opts.Overlays.
-	if err := ui.OfferProjectReuse(ctx, opts.ScriptName, &opts); err != nil {
-		if errors.Is(err, context.Canceled) {
-			return nil
-		}
-		return err
-	}
+	saved, _ := helper.LoadHelperConfig(scriptName)
+	savedKeys := helper.ApplySavedDefaults(h, saved, &opts)
 
-	// A saved slot choice fills a slot that neither --slot nor the reused run bound.
-	saved, _ := helper.LoadHelperConfig(opts.ScriptName)
-	opts.Slots = helper.WithSavedSlots(h.Slots, saved, opts.Slots)
-
-	// Resolve params and resources together in one combined prompt.
-	spec := helper.ResolveHelperSpec(h)
-	filled, err := ui.PromptSettings(ctx, h.Params, given, saved, &opts, spec)
-	if err != nil {
-		if errors.Is(err, context.Canceled) {
-			return nil
-		}
-		return err
-	}
-	opts.Params = filled
-
-	// Refused before anything is restored or created for a launch that could not mount it.
-	if err := helper.CheckOverlays(ctx, opts.CWD, opts.Overlays, opts.NoProject); err != nil {
-		return err
-	}
-
-	// Restored before the environment is checked, since a pinned env.sqf may be one of them.
-	if err := helper.RestorePins(ctx, h, opts); err != nil {
-		return err
-	}
-
-	// Refused before guided creation, which would build on a snapshot the project does not accept.
-	if err := helper.CheckEnvPin(ctx, opts.CWD, opts.EnvImg, opts.NoProject); err != nil {
-		return err
-	}
-
-	// Guided overlay creation for helpers that require a writable conda env.
-	// A resolved env.sqf (no .img yet) does not count as writable, so this
-	// still runs the wizard — CreateCondaOverlay itself is snapshot-aware, so
-	// installing here does not duplicate what the snapshot already has.
-	if len(h.Packages) > 0 && !utils.IsImg(opts.EnvImg) {
-		created, err := ui.GuidedOverlayCreate(ctx, opts.ScriptName, h, opts.CWD)
-		if err != nil {
-			if errors.Is(err, context.Canceled) {
-				return nil
-			}
-			return err
-		}
-		opts.EnvImg = created
-	}
-
-	// Plan: non-interactive validation + resource resolution.
 	plan, err := helper.PlanRun(ctx, opts)
-	// Offer to install missing conda packages, then retry planning once.
-	if err != nil {
-		var em *helper.ErrMissingPackages
-		if errors.As(err, &em) {
-			if installErr := ui.GuidedInstallMissing(ctx, em); installErr != nil {
-				if errors.Is(installErr, context.Canceled) {
-					return nil
-				}
-				return installErr
-			}
-			plan, err = helper.PlanRun(ctx, opts)
-		}
+	if plan != nil && (err == nil || shownInTable(err)) {
+		ui.PrintLaunchSpec(os.Stdout, plan, err, savedKeys, terminalWidth())
 	}
 	if err != nil {
-		var ep *helper.ErrMissingParam
-		var es *helper.ErrSingletonRunning
-		var ee *helper.ErrEnvInUse
-		switch {
-		case errors.As(err, &ep):
-			return fmt.Errorf("missing required params: %s", ep.Error())
-		case errors.As(err, &es):
-			return ui.OfferSingletonBlocked(opts.ScriptName, es.Existing, config.GetRunningServerPort())
-		case errors.As(err, &ee):
-			return fmt.Errorf("env overlay in use: %s", ee.Path)
+		if errors.Is(err, context.Canceled) {
+			return nil
 		}
+		return helperRunRefusal(plan, err, serverPort)
+	}
+
+	start, err := askToStart(ctx)
+	if err != nil {
 		if errors.Is(err, context.Canceled) {
 			return nil
 		}
 		return err
 	}
-
-	// Print launch spec and wait before submit (when the user supplied explicit flags).
-	if startedWithArgs {
-		ui.PrintLaunchSpec(plan)
-		if err := ui.WaitBeforeStart(ctx, 3*time.Second); err != nil {
-			if errors.Is(err, context.Canceled) {
-				return nil
-			}
-			return err
-		}
+	if !start {
+		utils.PrintMessage("Not started.")
+		return nil
 	}
 
 	// Execute: submit to scheduler or run headless.
@@ -619,19 +474,11 @@ func runHelperRun(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	// Without --wait, a detached watcher tells this terminal when the service is
-	// ready and records when it stops; a caller with no terminal waits here instead.
 	if !postFlags.waitSet {
-		if tty := stdoutTTY(); tty != "" {
-			if err := startHelperWatcher(helperID, tty); err != nil {
-				utils.PrintWarning("Could not start the background watcher: %v", err)
-			} else {
-				utils.PrintMessage("Started %s. It is printed here when the service is ready; stop it with `condatainer helper stop`.", helperID)
-				return nil
-			}
-		}
+		utils.PrintMessage("Started %s. Its link is shown by `condatainer helper status %s`.", helperID, scriptName)
+		return nil
 	}
-	if err := ui.MonitorHelper(ctx, helperID, false); err != nil {
+	if err := ui.MonitorHelper(ctx, helperID); err != nil {
 		if errors.Is(err, context.Canceled) {
 			return nil
 		}
@@ -640,33 +487,238 @@ func runHelperRun(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-// stdoutTTY is the terminal device this command prints to, or "" when stdout
-// is not a terminal.
-func stdoutTTY() string {
-	if !term.IsTerminal(int(os.Stdout.Fd())) {
-		return ""
+// askToStart is whether to start after the table: always with -y, never without a terminal to ask, else the answer to `Start? [Y/n]`.
+func askToStart(ctx context.Context) (bool, error) {
+	if utils.ShouldAnswerYes() {
+		return true, nil
 	}
-	tty, err := os.Readlink("/proc/self/fd/1")
-	if err != nil {
-		return ""
+	if !utils.IsInteractiveShell() {
+		return false, errors.New("not started: there is no terminal to ask, use -y to start")
 	}
-	return tty
+	return ui.ConfirmStart(ctx)
 }
 
-// startHelperWatcher launches the hidden _helper_watch command, which prints to
-// tty when the helper is ready and ends when the launching shell does.
-func startHelperWatcher(id, tty string) error {
-	exe, err := os.Executable()
-	if err != nil {
-		return err
+// resourceOverrides is the resources the flags set, or nil when they set none.
+func resourceOverrides(f postScriptHelperFlags) (*scheduler.ResourceSpec, error) {
+	if !f.cpusSet && !f.memSet && !f.timeSet && !f.gpuSet {
+		return nil, nil
 	}
-	watch := exec.Command(exe, "_helper_watch", "--id", id, "--tty", tty,
-		"--shell-pid", strconv.Itoa(os.Getppid()))
-	watch.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := watch.Start(); err != nil {
-		return err
+	overrides := &scheduler.ResourceSpec{}
+	if f.cpusSet {
+		overrides.CpusPerTask = f.cpus
 	}
-	return watch.Process.Release()
+	if f.memSet {
+		mb, err := units.ParseSizeInput(f.mem)
+		if err != nil {
+			return nil, fmt.Errorf("invalid --mem value %q: %w", f.mem, err)
+		}
+		overrides.MemPerNodeMB = mb
+	}
+	if f.timeSet {
+		d, err := units.ParseTimeInput(f.time)
+		if err != nil {
+			return nil, fmt.Errorf("invalid --time value %q: %w", f.time, err)
+		}
+		overrides.Time = d
+	}
+	if f.gpuSet {
+		gpu, err := scheduler.ParseGPU(f.gpu)
+		if err != nil {
+			return nil, fmt.Errorf("invalid --gpu value %q: %w", f.gpu, err)
+		}
+		overrides.Gpu = gpu
+	}
+	return overrides, nil
+}
+
+// applyRunFlags lays the flags given over opts, so a flag wins over a value a rerun set.
+//   - A resource flag sets that resource only. -o replaces the overlays. A --slot or --param replaces the one of its name.
+//   - -e - clears the env overlay.
+func applyRunFlags(opts *helper.RunOptions, f postScriptHelperFlags, overrides *scheduler.ResourceSpec, cwd string, params map[string]string) {
+	if overrides != nil {
+		if opts.Resources == nil {
+			opts.Resources = &scheduler.ResourceSpec{}
+		}
+		opts.Resources.Override(overrides)
+	}
+	if f.cwdSet {
+		opts.CWD = cwd
+	}
+	if f.envSet {
+		opts.EnvImg = f.env
+		if f.env == "-" {
+			opts.EnvImg = ""
+		}
+	}
+	if f.overlaySet {
+		opts.Overlays = f.overlays
+	}
+	if f.slotSet {
+		named := map[string]bool{}
+		for _, v := range f.slots {
+			name, _, _ := strings.Cut(v, "=")
+			named[strings.TrimSpace(name)] = true
+		}
+		var kept []string
+		for _, v := range opts.Slots {
+			if name, _, _ := strings.Cut(v, "="); !named[strings.TrimSpace(name)] {
+				kept = append(kept, v)
+			}
+		}
+		opts.Slots = append(kept, f.slots...)
+	}
+	if len(params) > 0 {
+		if opts.Params == nil {
+			opts.Params = map[string]string{}
+		}
+		maps.Copy(opts.Params, params)
+	}
+	if f.accountSet {
+		opts.Account = f.account
+	}
+	if f.partitionSet {
+		opts.Partition = f.partition
+	}
+	if f.excludeSet {
+		opts.ExcludeNodes = append([]string{}, f.exclude...)
+	}
+	if f.noProjectSet {
+		opts.NoProject = true
+	}
+}
+
+// shownInTable reports whether the launch table shows the problem err names, in the row it belongs to.
+func shownInTable(err error) bool {
+	var values *helper.ErrMissingValues
+	var envMissing *helper.ErrEnvMissing
+	var inUse *helper.ErrEnvInUse
+	var lacking *helper.ErrMissingPackages
+	return errors.As(err, &values) || errors.As(err, &envMissing) || errors.As(err, &inUse) || errors.As(err, &lacking)
+}
+
+// helperRunRefusal is the error a failed plan prints. It says what is missing and no command.
+// Each kind of missing value and a missing env is an error of its own: all but the last are printed here, and the last is returned.
+func helperRunRefusal(plan *helper.RunPlan, err error, serverPort int) error {
+	var values *helper.ErrMissingValues
+	var singleton *helper.ErrSingletonRunning
+	var inUse *helper.ErrEnvInUse
+	var envMissing *helper.ErrEnvMissing
+	var lacking *helper.ErrMissingPackages
+	cwd, name := "", ""
+	if plan != nil {
+		cwd, name = plan.Options.CWD, plan.Options.ScriptName
+	}
+	if cwd == "" {
+		cwd, _ = os.Getwd()
+	}
+	switch {
+	case errors.As(err, &values):
+		lines := missingValuesLines(values)
+		if values.Env != nil {
+			lines = append(lines, envMissingMessage(name, cwd, values.Env))
+		}
+		for _, line := range lines[:len(lines)-1] {
+			utils.PrintError("%s", line)
+		}
+		return errors.New(lines[len(lines)-1])
+	case errors.As(err, &singleton):
+		return ui.SingletonRunning(name, singleton.Existing, serverPort)
+	case errors.As(err, &inUse):
+		return fmt.Errorf("env overlay %s is in use", pathRelativeTo(cwd, inUse.Path))
+	case errors.As(err, &envMissing):
+		return errors.New(envMissingMessage(name, cwd, envMissing))
+	case errors.As(err, &lacking):
+		return errors.New(lackingMessage(name, cwd, lacking))
+	}
+	return err
+}
+
+// missingValuesLines is one line for the slots with no value and one for the parameters: "slots r, py missing".
+func missingValuesLines(m *helper.ErrMissingValues) []string {
+	var lines []string
+	if len(m.Slots) > 0 {
+		names := make([]string, len(m.Slots))
+		for i, d := range m.Slots {
+			names[i] = d.Name
+		}
+		lines = append(lines, plural("slot", len(names))+" "+strings.Join(names, ", ")+" missing")
+	}
+	if len(m.Params) > 0 {
+		names := make([]string, len(m.Params))
+		for i, p := range m.Params {
+			names[i] = p.Name
+		}
+		lines = append(lines, plural("parameter", len(names))+" "+strings.Join(names, ", ")+" missing")
+	}
+	return lines
+}
+
+func plural(word string, n int) string {
+	if n == 1 {
+		return word
+	}
+	return word + "s"
+}
+
+// envMissingMessage says what a helper that needs a writable env overlay found and what is missing, with each package it needs.
+func envMissingMessage(name, cwd string, e *helper.ErrEnvMissing) string {
+	var sb strings.Builder
+	if e.Snapshot != "" {
+		fmt.Fprintf(&sb, "%s needs a writable env overlay\n", name)
+		fmt.Fprintf(&sb, "  found:    %s, read-only\n", pathRelativeTo(cwd, e.Snapshot))
+		fmt.Fprintf(&sb, "  missing:  %s, the writable layer on top of %s", pathRelativeTo(cwd, e.Path), filepath.Base(e.Snapshot))
+	} else {
+		fmt.Fprintf(&sb, "%s needs a writable env overlay, and %s is not found", name, pathRelativeTo(cwd, e.Path))
+	}
+	if len(e.Packages) > 0 {
+		lines := packageLines(e.Packages, e.Snapshot != "")
+		sb.WriteString("\n  packages: ")
+		sb.WriteString(strings.Join(lines, "\n            "))
+	}
+	return sb.String()
+}
+
+// lackingMessage names an env overlay that lacks packages the helper needs, and lists every package with its status.
+func lackingMessage(name, cwd string, e *helper.ErrMissingPackages) string {
+	lines := packageLines(e.Statuses, true)
+	return fmt.Sprintf("env overlay %s lacks packages %s needs\n  %s", pathRelativeTo(cwd, e.EnvImg), name, strings.Join(lines, "\n  "))
+}
+
+// packageLines writes each package as its name and range, and with status each version found, aligned.
+func packageLines(statuses []helper.PackageStatus, withStatus bool) []string {
+	specs := make([]string, len(statuses))
+	width := 0
+	for i, st := range statuses {
+		specs[i] = st.Package.Name
+		if r := helper.PackageRange(st.Package); r != "" {
+			specs[i] += " " + r
+		}
+		width = max(width, len(specs[i]))
+	}
+	lines := make([]string, len(statuses))
+	for i, st := range statuses {
+		lines[i] = specs[i]
+		if !withStatus {
+			continue
+		}
+		status := st.Installed
+		switch st.State {
+		case helper.PackageAbsent:
+			status = "not installed"
+		case helper.PackageOutside:
+			status += ", outside the range"
+		}
+		lines[i] = fmt.Sprintf("%-*s   %s", width, specs[i], status)
+	}
+	return lines
+}
+
+// relativeTo writes path as ./name when it lies under dir, and as given otherwise.
+func pathRelativeTo(dir, path string) string {
+	if rel, err := filepath.Rel(dir, path); err == nil && filepath.IsAbs(path) && !strings.HasPrefix(rel, "..") {
+		return "./" + rel
+	}
+	return path
 }
 
 func showHelperHelp(scriptName, scriptPath string) error {
@@ -688,14 +740,4 @@ func splitNodeFlag(v string) []string {
 		}
 	}
 	return names
-}
-
-// missingHelperHint says how to get a helper that is not installed: add it when a source offers one this client can read, else list what is offered.
-func missingHelperHint(ctx context.Context, name string) string {
-	if offers, err := helper.RefreshRemoteMetadata(ctx, false, nil); err == nil {
-		if offer, ok := offers[name]; ok && offer.TooNew() == "" {
-			return fmt.Sprintf("Add it with `condatainer helper add %s`", name)
-		}
-	}
-	return "See the helpers a source offers with `condatainer helper avail`"
 }

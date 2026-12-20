@@ -204,7 +204,7 @@ var (
 )
 
 // ReadLineContext reads a trimmed line from stdin, preserving case.
-// Returns context.Canceled if ctx is done before input arrives.
+// Returns context.Canceled if ctx is done before input arrives, after ending the prompt's line on a terminal.
 func ReadLineContext(ctx context.Context) (string, error) {
 	line, _, err := readLineFrom(ctx, sharedStdin())
 	return line, err
@@ -291,9 +291,18 @@ func readLineFrom(ctx context.Context, r *bufio.Reader) (line string, closed boo
 	}()
 	select {
 	case <-ctx.Done():
+		endCancelledPrompt()
 		return "", false, ctx.Err()
 	case res := <-ch:
 		return strings.TrimSpace(res.raw), res.raw == "" && res.err != nil, nil
+	}
+}
+
+// endCancelledPrompt ends the line a prompt left open when its read is cancelled, so a Ctrl-C leaves the cursor at the start of a line.
+// Stdin that is not a terminal echoes no ^C, so it prints nothing.
+func endCancelledPrompt() {
+	if term.IsTerminal(int(os.Stdin.Fd())) {
+		fmt.Fprintln(os.Stderr)
 	}
 }
 
@@ -307,7 +316,10 @@ func ConfirmDefaultYes(ctx context.Context, w io.Writer, prompt string) bool {
 func confirmDefaultYes(ctx context.Context, w io.Writer, prompt string, r *bufio.Reader) bool {
 	fmt.Fprint(w, prompt)
 	choice, closed, err := readLineFrom(ctx, r)
-	if err != nil || closed {
+	if err != nil {
+		return false
+	}
+	if closed {
 		fmt.Fprintln(w)
 		return false
 	}
@@ -319,12 +331,11 @@ func confirmDefaultYes(ctx context.Context, w io.Writer, prompt string, r *bufio
 }
 
 // Confirm writes prompt to w and reports whether the answer is y or yes. When
-// reading stops, as on Ctrl-C, it ends the prompt's line and answers no.
+// reading stops, as on Ctrl-C, it answers no.
 func Confirm(ctx context.Context, w io.Writer, prompt string) bool {
 	fmt.Fprint(w, prompt)
 	choice, err := ReadLineContext(ctx)
 	if err != nil {
-		fmt.Fprintln(w)
 		return false
 	}
 	return choice == "y" || choice == "yes"

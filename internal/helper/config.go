@@ -6,11 +6,13 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/helper/helperscript"
 	"github.com/condatainer/condatainer/internal/runtime/mount"
+	"github.com/condatainer/condatainer/internal/scheduler"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/condatainer/condatainer/internal/utils/units"
 )
@@ -144,6 +146,72 @@ func WithSavedSlots(decls []mount.Decl, saved map[string]string, values []string
 		}
 	}
 	return values
+}
+
+// ApplySavedDefaults fills what opts leaves empty from the helper's saved config, and returns the saved keys it used.
+//   - cpu, mem, time and gpu fill opts.Resources, and account and partition fill opts.Account and opts.Partition. A value that does not parse is skipped.
+//   - param.NAME fills a parameter opts.Params does not hold, when the value is not empty.
+//   - slot.NAME fills a slot opts.Slots does not bind, as WithSavedSlots does.
+func ApplySavedDefaults(h helperscript.Header, saved map[string]string, opts *RunOptions) []string {
+	var used []string
+	fill := func(key string) { used = append(used, key) }
+	res := opts.Resources
+	if res == nil {
+		res = &scheduler.ResourceSpec{}
+	}
+	if v := saved["cpu"]; v != "" && res.CpusPerTask == 0 {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			res.CpusPerTask = n
+			fill("cpu")
+		}
+	}
+	if v := saved["mem"]; v != "" && res.GetMemPerNodeMB() == 0 {
+		if mb, err := units.ParseSizeInput(v); err == nil && mb > 0 {
+			res.MemPerNodeMB = mb
+			fill("mem")
+		}
+	}
+	if v := saved["time"]; v != "" && res.Time == 0 {
+		if d, err := units.ParseTimeInput(v); err == nil && d > 0 {
+			res.Time = d
+			fill("time")
+		}
+	}
+	if v := saved["gpu"]; v != "" && v != "(none)" && res.Gpu == nil {
+		if gpu, err := scheduler.ParseGPU(v); err == nil {
+			res.Gpu = gpu
+			fill("gpu")
+		}
+	}
+	if res.CpusPerTask != 0 || res.GetMemPerNodeMB() != 0 || res.Time != 0 || res.Gpu != nil {
+		opts.Resources = res
+	}
+	if v := saved["account"]; v != "" && opts.Account == "" {
+		opts.Account = v
+		fill("account")
+	}
+	if v := saved["partition"]; v != "" && opts.Partition == "" {
+		opts.Partition = v
+		fill("partition")
+	}
+	for _, p := range h.Params {
+		v := saved[ParamConfigKey(p.Name)]
+		if _, given := opts.Params[p.Name]; v == "" || given {
+			continue
+		}
+		if opts.Params == nil {
+			opts.Params = map[string]string{}
+		}
+		opts.Params[p.Name] = v
+		fill(ParamConfigKey(p.Name))
+	}
+	before := len(opts.Slots)
+	opts.Slots = WithSavedSlots(h.Slots, saved, opts.Slots)
+	for _, v := range opts.Slots[before:] {
+		name, _, _ := strings.Cut(v, "=")
+		fill(SlotConfigKey(name))
+	}
+	return used
 }
 
 // LoadHelperConfig reads the saved KEY=value config for a helper.

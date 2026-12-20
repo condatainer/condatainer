@@ -1,6 +1,19 @@
 package cmd
 
-import "testing"
+import (
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/condatainer/condatainer/internal/helper"
+	"github.com/condatainer/condatainer/internal/helper/helperscript"
+	"github.com/condatainer/condatainer/internal/runtime/mount"
+	"github.com/condatainer/condatainer/internal/utils"
+)
 
 func TestParsePostScriptHelperFlags(t *testing.T) {
 	flags, rest, err := parsePostScriptHelperFlags([]string{
@@ -12,7 +25,8 @@ func TestParsePostScriptHelperFlags(t *testing.T) {
 		"-o", "one.sqfs",
 		"--overlay=two.sqfs",
 		"-w", "work/dir",
-		"--new",
+		"--rerun", "2",
+		"-y",
 	})
 	if err != nil {
 		t.Fatalf("parsePostScriptHelperFlags returned error: %v", err)
@@ -35,8 +49,8 @@ func TestParsePostScriptHelperFlags(t *testing.T) {
 	if !flags.cwdSet || flags.cwd != "work/dir" {
 		t.Fatalf("cwd flag = (%v, %q), want (true, work/dir)", flags.cwdSet, flags.cwd)
 	}
-	if !flags.newSet {
-		t.Fatalf("new flag = %v, want true", flags.newSet)
+	if !flags.rerunSet || flags.rerun != "2" || !flags.yesSet {
+		t.Fatalf("rerun, yes = (%v, %q), %v; want (true, 2), true", flags.rerunSet, flags.rerun, flags.yesSet)
 	}
 	if len(flags.overlays) != 2 || flags.overlays[0] != "one.sqfs" || flags.overlays[1] != "two.sqfs" {
 		t.Fatalf("overlays = %#v, want [one.sqfs two.sqfs]", flags.overlays)
@@ -135,5 +149,138 @@ func TestParsePostScriptHelperFlagsEnvOverlay(t *testing.T) {
 	}
 	if len(rest) != 1 || rest[0] != "--env=x.img" {
 		t.Errorf("--env is not a helper flag and stays with the script: %#v", rest)
+	}
+}
+
+func TestAskToStart(t *testing.T) {
+	old := utils.YesMode
+	defer func() { utils.YesMode = old }()
+
+	utils.YesMode = true
+	if ok, err := askToStart(t.Context()); !ok || err != nil {
+		t.Errorf("with -y: %v, %v; want to start", ok, err)
+	}
+	// A test has no terminal, so without -y there is nobody to ask.
+	utils.YesMode = false
+	if ok, err := askToStart(t.Context()); ok || err == nil || !strings.Contains(err.Error(), "-y") {
+		t.Errorf("without a terminal: %v, %v; want a refusal that names -y", ok, err)
+	}
+}
+
+// A flag beside --rerun wins over the run's value, and the rest of the run stays.
+func TestApplyRunFlagsWinOverARerun(t *testing.T) {
+	script := filepath.Join(t.TempDir(), "demo")
+	text := "#!/bin/bash\n#PARAM: auth values=github,microsoft desc=login\n#SLOT: r choices=r/4.4,r/4.5 desc=R\n#SLOT: py default=python/3.12 desc=Python\n"
+	if err := os.WriteFile(script, []byte(text), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	opts := helper.RunOptions{ScriptPath: script}
+	helper.ApplyHistoryRun(&opts, &helper.HelperRun{
+		CWD: "/old", CPU: 2, Mem: "8G", WalltimeSecs: 7200, Account: "lab",
+		Params: map[string]string{"auth": "github"}, Slots: map[string]string{"r": "r/4.4", "py": "python/3.12"},
+	})
+	flags, _, err := parsePostScriptHelperFlags([]string{"-t", "4", "--slot", "r=r/4.5", "--param", "auth=microsoft", "-o", "igv/2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	overrides, err := resourceOverrides(flags)
+	if err != nil {
+		t.Fatal(err)
+	}
+	applyRunFlags(&opts, flags, overrides, "", map[string]string{"auth": "microsoft"})
+
+	if opts.Resources.Time != 4*time.Hour || opts.Resources.CpusPerTask != 2 || opts.Resources.GetMemPerNodeMB() != 8*1024 {
+		t.Errorf("Resources = %+v, want the flag's 4h over the run's 2 CPUs and 8G", opts.Resources)
+	}
+	if opts.Params["auth"] != "microsoft" || opts.Account != "lab" || opts.CWD != "/old" {
+		t.Errorf("Params, Account, CWD = %v, %q, %q; want auth=microsoft, lab, /old", opts.Params, opts.Account, opts.CWD)
+	}
+	if want := []string{"py=python/3.12", "r=r/4.5"}; !slices.Equal(opts.Slots, want) {
+		t.Errorf("Slots = %v, want %v", opts.Slots, want)
+	}
+	if !slices.Equal(opts.Overlays, []string{"igv/2"}) {
+		t.Errorf("Overlays = %v, want the flag's", opts.Overlays)
+	}
+}
+
+func TestApplyRunFlagsEnvDashClearsTheEnv(t *testing.T) {
+	opts := helper.RunOptions{EnvImg: "env.img"}
+	flags, _, _ := parsePostScriptHelperFlags([]string{"-e", "-"})
+	applyRunFlags(&opts, flags, nil, "", nil)
+	if opts.EnvImg != "" {
+		t.Errorf("EnvImg = %q, want none", opts.EnvImg)
+	}
+}
+
+func TestMissingValuesLinesSplitByKind(t *testing.T) {
+	m := &helper.ErrMissingValues{
+		Params: []helperscript.Param{{Name: "auth"}, {Name: "theme"}},
+		Slots:  []mount.Decl{{Name: "r"}},
+	}
+	if got, want := strings.Join(missingValuesLines(m), "\n"), "slot r missing\nparameters auth, theme missing"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// A missing env beside missing values is a second error on its own line.
+func TestHelperRunRefusalPrintsMissingValuesAndTheEnvAsTwoErrors(t *testing.T) {
+	env := &helper.ErrEnvMissing{Path: "/work/env.img", Packages: helper.PackageStatuses([]helperscript.Package{{Name: "r-base"}}, nil)}
+	plan := &helper.RunPlan{Options: helper.RunOptions{ScriptName: "rstudio-server", CWD: "/work"}}
+
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stderr := os.Stderr
+	os.Stderr = w
+	got := helperRunRefusal(plan, &helper.ErrMissingValues{Slots: []mount.Decl{{Name: "r"}}, Env: env}, 0)
+	os.Stderr = stderr
+	w.Close()
+	printed, _ := io.ReadAll(r)
+
+	if !strings.Contains(string(printed), "slot r missing") || strings.Contains(string(printed), "env overlay") {
+		t.Errorf("printed %q, want only the missing slot", printed)
+	}
+	if want := "rstudio-server needs a writable env overlay, and ./env.img is not found\n  packages: r-base"; got == nil || got.Error() != want {
+		t.Errorf("returned %v, want %q", got, want)
+	}
+}
+
+// The env refusals name what is missing and each package, and never a command.
+func TestEnvRefusalMessages(t *testing.T) {
+	pkgs := []helperscript.Package{{Name: "r-base", Min: "4.4", Max: "4.5"}, {Name: "jupyterlab", Min: "3"}}
+	cwd := "/work"
+
+	none := &helper.ErrEnvMissing{Path: "/work/env.img", Packages: helper.PackageStatuses(pkgs, nil)}
+	want := "rstudio-server needs a writable env overlay, and ./env.img is not found\n" +
+		"  packages: r-base min=4.4 max=4.5\n" +
+		"            jupyterlab min=3"
+	if got := envMissingMessage("rstudio-server", cwd, none); got != want {
+		t.Errorf("nothing found:\n%s\nwant:\n%s", got, want)
+	}
+
+	snapshot := &helper.ErrEnvMissing{Path: "/work/env.img", Snapshot: "/work/env.sqf", Packages: helper.PackageStatuses(pkgs, map[string]string{"r-base": "4.4.3"})}
+	want = "rstudio-server needs a writable env overlay\n" +
+		"  found:    ./env.sqf, read-only\n" +
+		"  missing:  ./env.img, the writable layer on top of env.sqf\n" +
+		"  packages: r-base min=4.4 max=4.5   4.4.3\n" +
+		"            jupyterlab min=3         not installed"
+	if got := envMissingMessage("rstudio-server", cwd, snapshot); got != want {
+		t.Errorf("snapshot only:\n%s\nwant:\n%s", got, want)
+	}
+
+	pkgs = append(pkgs, helperscript.Package{Name: "python"})
+	lacking := &helper.ErrMissingPackages{EnvImg: "/work/env.img", Statuses: helper.PackageStatuses(pkgs, map[string]string{"r-base": "4.3.1", "python": "3.12.2"})}
+	want = "env overlay ./env.img lacks packages rstudio-server needs\n" +
+		"  r-base min=4.4 max=4.5   4.3.1, outside the range\n" +
+		"  jupyterlab min=3         not installed\n" +
+		"  python                   3.12.2"
+	if got := lackingMessage("rstudio-server", cwd, lacking); got != want {
+		t.Errorf("lacking:\n%s\nwant:\n%s", got, want)
+	}
+	for _, msg := range []string{envMissingMessage("x", cwd, none), envMissingMessage("x", cwd, snapshot), lackingMessage("x", cwd, lacking)} {
+		if strings.Contains(msg, "condatainer ") {
+			t.Errorf("a refusal prints a command: %s", msg)
+		}
 	}
 }

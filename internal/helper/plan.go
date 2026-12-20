@@ -15,6 +15,7 @@ import (
 	"github.com/condatainer/condatainer/internal/logging"
 	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/project"
+	"github.com/condatainer/condatainer/internal/runtime/container"
 	"github.com/condatainer/condatainer/internal/runtime/mount"
 	"github.com/condatainer/condatainer/internal/scheduler"
 	"github.com/condatainer/condatainer/internal/utils"
@@ -42,7 +43,7 @@ type RunPlan struct {
 	URLMode string
 }
 
-// ErrMissingParam is returned by PlanRun when a required #PARAM: is not given. The server returns HTTP 400.
+// ErrMissingParam lists the required #PARAM: parameters that were not given. An *ErrMissingValues holds it.
 type ErrMissingParam struct {
 	Params []helperscript.Param
 }
@@ -55,9 +56,42 @@ func (e *ErrMissingParam) Error() string {
 	return "missing required parameter: " + strings.Join(names, ", ")
 }
 
+// ErrMissingValues is returned by PlanRun when a required parameter or a slot with no default has no value.
+//   - Both kinds are reported together. errors.As finds the *ErrMissingParam and the *mount.UnboundError it holds.
+//   - Env is the *ErrEnvMissing found at the same time, or nil. Its text is not in Error().
+type ErrMissingValues struct {
+	Params []helperscript.Param
+	Slots  []mount.Decl
+	Env    *ErrEnvMissing
+}
+
+func (e *ErrMissingValues) Error() string {
+	var parts []string
+	if len(e.Params) > 0 {
+		parts = append(parts, (&ErrMissingParam{Params: e.Params}).Error())
+	}
+	if len(e.Slots) > 0 {
+		parts = append(parts, (&mount.UnboundError{Slots: e.Slots}).Error())
+	}
+	return strings.Join(parts, "; ")
+}
+
+func (e *ErrMissingValues) Unwrap() []error {
+	var errs []error
+	if len(e.Params) > 0 {
+		errs = append(errs, &ErrMissingParam{Params: e.Params})
+	}
+	if len(e.Slots) > 0 {
+		errs = append(errs, &mount.UnboundError{Slots: e.Slots})
+	}
+	if e.Env != nil {
+		errs = append(errs, e.Env)
+	}
+	return errs
+}
+
 // ErrSingletonRunning indicates the script is marked #SINGLETON: true and at
-// least one instance is already running. CLI prints "already running"; server
-// returns HTTP 409.
+// least one instance is already running. Existing holds the running instances.
 type ErrSingletonRunning struct {
 	Existing []*HelperRun
 }
@@ -73,26 +107,68 @@ type ErrEnvInUse struct {
 	Path string
 }
 
-// ErrMissingPackages is returned by PlanRun when #ENV_PACKAGE: packages are missing from the conda environment inside EnvImg, or outside their range.
-type ErrMissingPackages struct {
-	EnvImg   string
-	Packages []helperscript.Package // the packages missing or outside their range, in the order written
-	Messages []string               // one per package: what is wrong with it
-}
-
-func (e *ErrMissingPackages) Error() string {
-	return fmt.Sprintf("conda packages not satisfied in %s:\n  %s",
-		e.EnvImg, strings.Join(e.Messages, "\n  "))
-}
-
 func (e *ErrEnvInUse) Error() string {
 	return "env overlay in use: " + e.Path
 }
 
-// PlanRun validates and resolves opts into a RunPlan without any user I/O. All prompts (param menus, resource menus, history menu, guided overlay creation) are the caller's responsibility — fill opts first.
+// How an #ENV_PACKAGE: package stands in an environment, as PackageStatus.State.
+const (
+	PackageOK      = "ok"      // installed, within its range
+	PackageOutside = "outside" // installed, outside min= or max=
+	PackageAbsent  = "absent"  // not installed
+)
+
+// PackageStatus is one #ENV_PACKAGE: against an environment.
+type PackageStatus struct {
+	Package   helperscript.Package
+	Installed string // the installed version, or "" when the package is absent
+	State     string
+}
+
+// ErrMissingPackages is returned by PlanRun when #ENV_PACKAGE: packages are missing from the conda environment inside EnvImg, or outside their range.
+//   - Statuses holds every package of the helper, in the order written, the satisfied ones too.
+type ErrMissingPackages struct {
+	EnvImg   string
+	Statuses []PackageStatus
+}
+
+func (e *ErrMissingPackages) Error() string {
+	var lines []string
+	for _, st := range e.Statuses {
+		switch st.State {
+		case PackageAbsent:
+			lines = append(lines, st.Package.Name+" (not installed)")
+		case PackageOutside:
+			lines = append(lines, fmt.Sprintf("%s %s (outside %s)", st.Package.Name, st.Installed, PackageRange(st.Package)))
+		}
+	}
+	return fmt.Sprintf("conda packages not satisfied in %s:\n  %s", e.EnvImg, strings.Join(lines, "\n  "))
+}
+
+// ErrEnvMissing is returned by PlanRun when the helper needs a writable environment overlay and none is found.
+//   - Path is the .img that is missing.
+//   - Snapshot is the read-only env.sqf found where the .img should be, or "" when nothing is found.
+//   - Packages is every #ENV_PACKAGE: of the helper, read from the snapshot when there is one, else all absent.
+type ErrEnvMissing struct {
+	Path     string
+	Snapshot string
+	Packages []PackageStatus
+}
+
+func (e *ErrEnvMissing) Error() string {
+	if e.Snapshot != "" {
+		return fmt.Sprintf("writable environment overlay missing: %s is read-only", e.Snapshot)
+	}
+	return "writable environment overlay missing: " + e.Path
+}
+
+// PlanRun validates and resolves opts into a RunPlan without any user I/O. The caller fills opts first: its flags, a rerun and the saved defaults.
 //   - It restores the missing pins and builds the missing names before it resolves them.
-//   - Returns typed errors (*ErrMissingParam, *ErrSingletonRunning, *ErrEnvInUse) so callers can react contextually.
+//   - Returns typed errors (*ErrMissingValues, *ErrSingletonRunning, *ErrEnvInUse, *ErrEnvMissing, *ErrMissingPackages) so callers can react contextually.
 //   - Other errors are plain.
+//   - The checks run in this order: params and slots with no value, the pins, the env overlay and its packages, then the overlays that are built when missing.
+//   - A missing env overlay is found beside missing values, in *ErrMissingValues.Env.
+//   - On an error after the script is read, the plan comes back beside it with what was resolved so far: the options, the header, the resources and the parameters, and the slots that bound, which name no overlay yet.
 func PlanRun(ctx context.Context, opts RunOptions) (*RunPlan, error) {
 	logger := logging.FromContext(ctx)
 
@@ -104,62 +180,24 @@ func PlanRun(ctx context.Context, opts RunOptions) (*RunPlan, error) {
 	if err != nil {
 		return nil, fmt.Errorf("helper %s: %w", opts.ScriptName, err)
 	}
+	plan := &RunPlan{Options: opts, Header: h}
+	plan.Spec = resolveSpec(h.Resources, opts.Resources)
+	plan.Scheduler, _ = detectScheduler(opts.NoSubmit)
 
 	urlMode, err := resolveURLMode(opts.ScriptName, h.URLMode)
 	if err != nil {
-		return nil, err
+		return plan, err
 	}
+	plan.URLMode = urlMode
 
-	// Singleton scripts forbid a second instance regardless of ForceNew:
-	// --new and --force print an error instead.
+	// A singleton script forbids a second instance.
 	if h.Singleton {
 		running, _ := RunningHelpers(opts.ScriptName)
 		if len(running) > 0 {
-			return nil, &ErrSingletonRunning{Existing: running}
+			return plan, &ErrSingletonRunning{Existing: running}
 		}
 	}
 
-	params, err := ResolveParams(h.Params, opts.Params)
-	if err != nil {
-		return nil, err
-	}
-
-	// Refused before anything is restored or built, and before a job that could only fail on it.
-	if err := CheckOverlays(ctx, opts.CWD, opts.Overlays, opts.NoProject); err != nil {
-		return nil, err
-	}
-
-	if err := RestorePins(ctx, h, opts); err != nil {
-		return nil, err
-	}
-
-	envMounts, err := envPins(ctx, opts.CWD, opts.EnvImg, opts.NoProject)
-	if err != nil {
-		return nil, err
-	}
-	for _, m := range envMounts {
-		noteUnpinned(ctx, m.Written, m)
-	}
-
-	if opts.EnvImg != "" {
-		logger.Info("Checking env overlay", "path", opts.EnvImg)
-		st, err := CheckEnv(ctx, opts.EnvImg)
-		if err != nil {
-			return nil, fmt.Errorf("checking env overlay: %w", err)
-		}
-		if st.InUse {
-			return nil, &ErrEnvInUse{Path: opts.EnvImg}
-		}
-		if st.Exists && st.Writable {
-			if err := checkOverlayIntegrity(ctx, opts.EnvImg); err != nil {
-				return nil, fmt.Errorf("overlay integrity check failed: %w", err)
-			}
-		}
-	}
-
-	opts.ExtraBinds = append(opts.ExtraBinds, h.Binds...)
-
-	userOverlays := opts.Overlays
 	// CheckRequiredOverlays logs whether this resolved through a project's
 	// lock or by installed name. cwd matches what ExecutePlan anchors the
 	// launch at: opts.CWD, else wherever this process itself is running.
@@ -167,13 +205,99 @@ func PlanRun(ctx context.Context, opts RunOptions) (*RunPlan, error) {
 	if cwd == "" {
 		cwd, _ = os.Getwd()
 	}
+
+	params, err := ResolveParams(h.Params, opts.Params)
+	plan.Params = params
+	var missingParam *ErrMissingParam
+	if err != nil && !errors.As(err, &missingParam) {
+		return plan, err
+	}
+	plan.Given = givenParams(h.Params, opts.Params)
+
+	// A slot with no value is found before any overlay is restored or built, and reported with the parameters.
+	var unbound *mount.UnboundError
+	if len(h.Slots) > 0 || len(opts.Slots) > 0 {
+		distro, pinned, err := slotContext(cwd, opts.NoProject)
+		if err != nil {
+			return plan, err
+		}
+		bindings, err := mount.Bind(h.Slots, opts.Slots, distro, pinned)
+		if err != nil && !errors.As(err, &unbound) {
+			return plan, err
+		}
+		for _, b := range bindings {
+			if b.Bound() {
+				plan.Slots = append(plan.Slots, SlotMount{Binding: b})
+			}
+		}
+	}
+	if missingParam != nil || unbound != nil {
+		missing := &ErrMissingValues{}
+		if missingParam != nil {
+			missing.Params = missingParam.Params
+		}
+		if unbound != nil {
+			missing.Slots = unbound.Slots
+		}
+		if h.EnvRequired && !utils.IsImg(opts.EnvImg) {
+			errors.As(envMissing(h, opts.EnvImg, cwd), &missing.Env)
+		}
+		return plan, missing
+	}
+	// Refused before anything is restored or built, and before a job that could only fail on it.
+	if err := CheckOverlays(ctx, opts.CWD, opts.Overlays, opts.NoProject); err != nil {
+		return plan, err
+	}
+
+	if err := RestorePins(ctx, h, opts); err != nil {
+		return plan, err
+	}
+
+	envMounts, err := envPins(ctx, opts.CWD, opts.EnvImg, opts.NoProject)
+	if err != nil {
+		return plan, err
+	}
+	for _, m := range envMounts {
+		noteUnpinned(ctx, m.Written, m)
+	}
+
+	if opts.EnvImg != "" {
+		st, err := CheckEnv(ctx, opts.EnvImg)
+		if err != nil {
+			return plan, fmt.Errorf("checking env overlay: %w", err)
+		}
+		if st.InUse {
+			return plan, &ErrEnvInUse{Path: opts.EnvImg}
+		}
+		if st.Exists && st.Writable {
+			logger.Info("Checking env overlay", "path", opts.EnvImg)
+			if err := checkOverlayIntegrity(ctx, opts.EnvImg); err != nil {
+				return plan, fmt.Errorf("overlay integrity check failed: %w", err)
+			}
+		}
+	}
+
+	// A writable environment overlay is needed, not just installed packages: a
+	// resolved env.sqf alone (ResolveEnvOverlayInDir's read-only fallback)
+	// does not satisfy it.
+	if h.EnvRequired && !utils.IsImg(opts.EnvImg) {
+		return plan, envMissing(h, opts.EnvImg, cwd)
+	}
+
+	if err := CheckHelperPackages(h.Packages, opts.EnvImg); err != nil {
+		return plan, err
+	}
+
+	opts.ExtraBinds = append(opts.ExtraBinds, h.Binds...)
+
+	userOverlays := opts.Overlays
 	namedOverlays, err := CheckRequiredOverlays(ctx, cwd, depDecls(h.Deps, false), opts.NoProject)
 	if err != nil {
-		return nil, err
+		return plan, err
 	}
 	optional, err := ResolveOptionalOverlays(ctx, cwd, depDecls(h.Deps, true), opts.NoProject)
 	if err != nil {
-		return nil, err
+		return plan, err
 	}
 	for _, o := range optional {
 		if o.Path == "" {
@@ -184,55 +308,46 @@ func PlanRun(ctx context.Context, opts RunOptions) (*RunPlan, error) {
 	}
 	slots, err := ResolveSlots(ctx, cwd, h.Slots, opts.Slots, opts.NoProject)
 	if err != nil {
-		return nil, err
+		return plan, err
 	}
 	mounted := declaredOverlays(h.Deps, namedOverlays, optional, slots)
 	if len(mounted) > 0 {
 		opts.Overlays = append(mounted, opts.Overlays...)
 	}
 
-	// A writable environment overlay is needed, not just installed packages: a
-	// resolved env.sqf alone (ResolveEnvOverlayInDir's read-only fallback)
-	// does not satisfy it.
-	if h.EnvRequired && !utils.IsImg(opts.EnvImg) {
-		if utils.IsSqf(opts.EnvImg) {
-			return nil, fmt.Errorf("writable environment overlay missing: %s is read-only", opts.EnvImg)
-		}
-		return nil, errors.New("writable environment overlay missing")
-	}
-
-	if err := CheckHelperPackages(h.Packages, opts.EnvImg); err != nil {
-		return nil, err
-	}
-
-	sched, _ := detectScheduler(opts.NoSubmit)
-	spec := resolveSpec(h.Resources, opts.Resources)
-	if spec.Time == 0 {
-		return nil, fmt.Errorf("walltime is required for helpers — set #TIME: in the script or pass walltime explicitly")
+	if plan.Spec.Time == 0 {
+		return plan, fmt.Errorf("walltime is required for helpers — set #TIME: in the script or pass walltime explicitly")
 	}
 
 	if err := checkRoot(ctx, cwd, opts.NoProject); err != nil {
-		return nil, err
+		return plan, err
 	}
-	containerCmd, err := buildCondatainerCmd(opts, spec)
+	containerCmd, err := buildCondatainerCmd(opts, plan.Spec)
 	if err != nil {
-		return nil, err
+		return plan, err
 	}
 
-	return &RunPlan{
-		Options:       opts,
-		Header:        h,
-		Spec:          spec,
-		Scheduler:     sched,
-		UserOverlays:  userOverlays,
-		NamedOverlays: namedOverlays,
-		Slots:         slots,
-		Optional:      optional,
-		Params:        params,
-		Given:         givenParams(h.Params, opts.Params),
-		ContainerCmd:  containerCmd,
-		URLMode:       urlMode,
-	}, nil
+	plan.Options = opts
+	plan.UserOverlays = userOverlays
+	plan.NamedOverlays = namedOverlays
+	plan.Slots = slots
+	plan.Optional = optional
+	plan.ContainerCmd = containerCmd
+	return plan, nil
+}
+
+// envMissing is the refusal of a helper that needs a writable environment overlay and has none.
+//   - Only an env.sqf found is a snapshot, whose packages are read. Anything else is nothing found, and the missing .img is env.img in the directory.
+func envMissing(h helperscript.Header, envImg, cwd string) error {
+	e := &ErrEnvMissing{Path: filepath.Join(utils.ResolveWD(cwd), "env.img")}
+	var installed map[string]string
+	if utils.IsSqf(envImg) {
+		e.Snapshot = envImg
+		e.Path = strings.TrimSuffix(envImg, filepath.Ext(envImg)) + ".img"
+		installed, _ = container.PairedPackages(envImg)
+	}
+	e.Packages = PackageStatuses(h.Packages, installed)
+	return e
 }
 
 // ExecutePlan submits the helper job, or runs it headless, and records a "pending"/"starting" history entry.

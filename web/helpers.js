@@ -1573,6 +1573,11 @@ window.addEventListener('beforeunload', e => {
 });
 
 // _applyStartDisabled greys Start while something runs, or while the helper cannot start from this form.
+// _singletonRunning is true for a #SINGLETON: helper that has an active run.
+function _singletonRunning() {
+  return !!selectedHelper?.singleton && allJobs.some(j => j.name === selectedHelper.name);
+}
+
 // _needsHostName is true for a helper that cannot be opened when links are served under a path only.
 function _needsHostName() {
   return !!srvPathNote && !!selectedHelper && selectedHelper.path_mode === false;
@@ -1583,16 +1588,24 @@ function _applyStartDisabled() {
   if (!btn) return;
   const envMissing = !!selectedHelper?.env_required && !gid('cfg-overlay').value;
   const noHost = _needsHostName();
-  btn.disabled = _startBusy || _formOpen || _opRunning || envMissing || _slotsBlocked || noHost;
+  btn.disabled = _startBusy || _formOpen || _opRunning || envMissing || _slotsBlocked || noHost || _singletonRunning();
   // A disabled button takes no pointer events, so the tooltip sits on its container.
-  if (btn.parentElement) btn.parentElement.title = noHost ? srvPathTitle : '';
+  if (btn.parentElement) {
+    btn.parentElement.title = noHost ? srvPathTitle
+      : _singletonRunning() ? 'Only one ' + selectedHelper.name + ' runs at a time. Open it or stop it from the Jobs tab.'
+      : '';
+  }
 }
 
-// _startBtnHtml is the label of the Start button: the reason when the helper cannot be opened, else its name.
+// _startBtnHtml is the label of the Start button: the reason when the helper cannot be opened or runs already, else its name.
 function _startBtnHtml() {
+  if (_singletonRunning()) return iconSvg('play_arrow') + ' ' + escHtml(selectedHelper.name) + ' already running';
   if (_needsHostName()) return iconSvg('play_arrow') + ' ' + escHtml(srvPathNote);
   return iconSvg('play_arrow') + ' Start ' + escHtml(selectedHelper?.name || '');
 }
+
+// A run that starts or ends changes whether a #SINGLETON: helper can start.
+document.addEventListener('jobs:changed', () => { if (selectedHelper) _applyStartLock(); });
 
 function _setStartBusy(busy, label) {
   _startBusy = busy;
@@ -1746,20 +1759,9 @@ async function startHelper() {
     });
 
     if (!r.ok) {
-      // An error is JSON with a code, or the plain text of a refused value such as a walltime.
+      // An error is the plain text of a refused value such as a walltime.
       const raw = await r.text().catch(() => '');
-      let e = {};
-      try { e = JSON.parse(raw); } catch {}
-      let msg = raw.trim() || 'Server error (' + r.status + ')';
-      if (e.error === 'env_in_use') {
-        msg = 'Env overlay is currently in use by another running instance. Stop it first, or choose a different overlay.';
-      } else if (e.error === 'singleton_running') {
-        msg = 'A ' + selectedHelper.name + ' instance is already running.';
-      } else if (e.detail) {
-        msg = e.detail;
-      } else if (e.error) {
-        msg = e.error;
-      }
+      const msg = raw.trim() || 'Server error (' + r.status + ')';
       term.done(false, msg);
       return;
     }

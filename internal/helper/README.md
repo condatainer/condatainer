@@ -24,6 +24,26 @@ Runs the lifecycle of a helper service job: resolve params, check overlays, subm
   - They are applied once, in `buildHelperScriptSpecs`.
   - There is no script-header tier. `#NCPU:` and `#MEM:` describe what the workload needs. Account and partition describe the user's own cluster access, which a script cannot know.
 
+## Starting from the CLI
+
+- `condatainer helper run` resolves every value, prints one table and asks `Start? [Y/n]` once. The dashboard is the interactive path.
+  - A menu that depends on what runs or what the history holds is hard to predict, to script and to test.
+- `-y` starts without the question. With no terminal and no `-y`, `run` refuses, so a script never starts what it did not mean to.
+- A value resolves in this order: a flag, the run named by `--rerun`, the helper's saved config, the script header, then the config.
+  - Account and partition have no script tier. They come from the flag, the saved config, then the config.
+- `--rerun` applies the run to empty options first and lays the flags over it, so a flag beside it wins.
+  - A rerun is a new run with a new id. The run it came from stays as it was.
+  - A number counts the helper's finished runs, newest first, over the whole kept history. It moves when another run finishes.
+  - A run id names one run for good, so a script uses it.
+- A refusal names what is missing and prints no command, since the right command depends on what the user meant.
+- Every problem found comes back with the plan, so one table shows them all. A missing env is found beside missing values.
+
+## Check order
+
+- Slots and parameters with no value are found before any overlay is restored or built, so a run that cannot start builds nothing.
+- `RestorePins` runs before the env check, and the env check before any overlay is built.
+- `PlanRun` returns the plan resolved so far beside its error. The table is drawn from it.
+
 ## Saved config
 
 - A key is a run setting (`cpu`, `mem`, `time`, `gpu`, `account`, `partition`), `slot.NAME` or `param.NAME`, as the flags are `--cpu`, `--slot` and `--param`.
@@ -141,10 +161,8 @@ Runs the lifecycle of a helper service job: resolve params, check overlays, subm
 ## Waiting
 
 - `condatainer helper run <name>` returns once the job is submitted.
-- A hidden `_helper_watch` process keeps printing messages and the access URL until `ready`.
-- It writes straight to a terminal the shell may be waiting on, so each batch starts on a new line.
-- Without a terminal, or with `--wait`, the command waits itself. Ctrl+C there detaches and never stops the helper.
-- Later state, including `done`, is the dashboard server's to record.
+- With `--wait`, the command waits until the service is ready or the job ends. Ctrl+C there detaches and never stops the helper.
+- No background process watches a run. The dashboard server records `start`, `ready` and `done`, and `helper status` reads a run's events when none were recorded.
 
 ## State files
 

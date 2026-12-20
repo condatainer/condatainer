@@ -158,16 +158,16 @@ func TestHelperHoldsItsEnvironmentToThePin(t *testing.T) {
 	sqf, img := filepath.Join(root, "env.sqf"), filepath.Join(root, "env.img")
 	refused := func(state, env, want string) {
 		t.Helper()
-		if err := CheckEnvPin(ctx, root, env, false); err == nil || !strings.Contains(err.Error(), want) {
+		if _, err := envPins(ctx, root, env, false); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s, %s: err = %v, want %q", state, filepath.Base(env), err, want)
 		}
-		if err := CheckEnvPin(ctx, root, env, true); err != nil {
+		if _, err := envPins(ctx, root, env, true); err != nil {
 			t.Errorf("%s, %s, no project: %v", state, filepath.Base(env), err)
 		}
 	}
 
 	for _, env := range []string{sqf, img, "env.img"} {
-		if err := CheckEnvPin(ctx, root, env, false); err != nil {
+		if _, err := envPins(ctx, root, env, false); err != nil {
 			t.Errorf("matching, %s: %v", env, err)
 		}
 	}

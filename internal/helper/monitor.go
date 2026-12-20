@@ -43,3 +43,26 @@ func PollOnce(id string, offset int64) PollResult {
 	}
 	return result
 }
+
+// RecordStartReady records the start and ready events of a run that its history record does not hold yet, and applies them to r.
+//   - A run that already has its link, or is not yet running, is read from its events file only when it lacks one.
+//   - It lets a command show the node and link of a run no watcher or dashboard recorded.
+func RecordStartReady(r *HelperRun) {
+	if r.Status == "running" && (r.Port > 0 || r.ExternalURL != "") {
+		return
+	}
+	polled := PollOnce(r.ID, 0)
+	if polled.Start == nil && polled.Ready == nil {
+		return
+	}
+	apply := func(run *HelperRun) {
+		if polled.Start != nil {
+			run.ApplyStart(polled.Start)
+		}
+		if polled.Ready != nil {
+			run.ApplyReady(polled.Ready)
+		}
+	}
+	apply(r)
+	_ = UpdateHistoryRun(r.ID, apply)
+}

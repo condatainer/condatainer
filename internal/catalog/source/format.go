@@ -84,14 +84,13 @@ var buildGroups = []group{
 
 // The groups of a helper, in order.
 var helperGroups = []group{
-	{keys: []string{"#MIN_VERSION", "#DESC"}},
+	{keys: []string{"#MIN_VERSION", "#DESC", "#URL_MODE"}},
 	{keys: []string{"#NCPU", "#MEM", "#TIME", "#GPU", "#SINGLETON"}},
 	{keys: []string{"#SBATCH"}}, {keys: []string{"#PBS"}}, {keys: []string{"#BSUB"}},
 	{keys: []string{"#DEP", "#SLOT"}, asWritten: true},
 	{keys: []string{"#ENV_REQUIRED", "#ENV_PACKAGE"}},
 	{keys: []string{"#BIND"}},
 	{keys: []string{"#PARAM"}},
-	{keys: []string{"#URL_MODE"}},
 	{keys: []string{"#AUTOUPDATE"}},
 }
 

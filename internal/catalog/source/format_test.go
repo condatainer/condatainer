@@ -55,6 +55,7 @@ echo "$CNT_BUILD_PREFIX"
 
 // A helper's #PARAM: and #SLOT: with a description and a list break after the description, and line 2 sits under the name.
 //   - #DEP: and #SLOT: stay in the order written, in one group.
+//   - #URL_MODE: sits in the group of #DESC:.
 func TestFormatHelper(t *testing.T) {
 	in := `#!/bin/bash
 #BIND: /data
@@ -63,11 +64,13 @@ func TestFormatHelper(t *testing.T) {
 #DEP: r/4 type=app
 #SLOT: genome desc='g' choices=a,b env=G
 #DEP: py/3 optional=true min=3
+#URL_MODE: strip
 #DESC: H
 echo hi
 `
 	want := `#!/bin/bash
 #DESC: H
+#URL_MODE: strip
 
 #DEP: r/4 type=app
 #SLOT: genome env=G desc='g' \

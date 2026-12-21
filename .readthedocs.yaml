@@ -4,7 +4,7 @@ version: 2
 build:
   os: ubuntu-24.04
   tools:
-    nodejs: "22"
+    nodejs: "latest"
     golang: "latest"
   commands:
     - CGO_ENABLED=0 go run . _gen_reference docs/src/content/docs/reference

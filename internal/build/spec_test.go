@@ -667,10 +667,9 @@ func TestRecipeBuildRecordsKeys(t *testing.T) {
 		}
 	}
 
-	// An app has no dependencies, so identity and equivalence have the same
-	// canonical bytes and SHA. Their scheme fields keep the two keys distinct.
-	if m.Keys.Identity.SHA256 != m.Keys.Equiv.SHA256 {
-		t.Errorf("untagged app keys have different SHA values: %+v", m.Keys)
+	// Identity names the architecture and equivalence does not.
+	if m.Keys.Identity.SHA256 == m.Keys.Equiv.SHA256 {
+		t.Errorf("identity and equivalence share a SHA: %+v", m.Keys)
 	}
 	derived, err := key.Verify(m, obj.keySources())
 	if err != nil {

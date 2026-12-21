@@ -200,7 +200,7 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
 - `-f` also accepts a `.sif` or an Apptainer sandbox. It is a separate constructor from a definition build, since there is nothing left to fetch.
 - Identity comes from the root's own record, never a fresh resolve. A missing `org.opencontainers.image.base.digest` label records `unrecorded` and does not fail.
 - An import records the last stage only. The root is made of it, and Apptainer's labels name no other.
-- Only `docker://`, `oras://` and `library://` roots import. The rest cannot be rebuilt on a fresh machine, or have a mirror-plus-version shape the identity model cannot represent. Without Apptainer's own fetch as a safety net, the import refuses explicitly.
+- Only `docker://` and `oras://` roots import. The rest cannot be rebuilt on a fresh machine, or have a mirror-plus-version shape the identity model cannot represent. Without Apptainer's own fetch as a safety net, the import refuses explicitly.
 - Everything is repacked with `mksquashfs -all-root -no-xattrs`, because non-root ownership breaks unfreeze's single-identity mapping.
 - The architecture is read from the SIF header. A mismatch with the host refuses the import.
 
@@ -236,6 +236,7 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
 
 ## Plans that are read, not run
 
+- An image is `noarch` only when every `#INPUT:` line is, and the script never runs `micromamba`. The recipe says so, since a prebuilt is looked up before anything runs.
 - A plan can be made for an architecture this machine is not, so one runner can ask what each architecture is missing.
 - The architecture travels in the context. Build objects are made before the graph, and the recipe's architecture check runs while they are made.
 - Every check reads it: the architectures the recipe's `#INPUT:` lines build for, the `#PH:` lists the catalog serves, the resolver, the prebuilt lookup, and which asked inputs count as questions.

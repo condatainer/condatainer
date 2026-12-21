@@ -144,18 +144,19 @@ func digestFromLabels(raw []byte) string {
 }
 
 // allowedForeignBootstrap refuses every bootstrap agent that cannot be
-// rebuilt from a fresh machine — shub is dead, localimage and scratch name
-// nothing reproducible elsewhere, and yum/zypper/debootstrap have no single
-// pinnable reference the identity model represents.
+// rebuilt from a fresh machine.
+//   - library and shub are not supported.
+//   - localimage and scratch name nothing reproducible elsewhere.
+//   - yum, zypper and debootstrap have no single pinnable reference the identity model represents.
 func allowedForeignBootstrap(agent string) error {
 	switch agent {
-	case "docker", "oras", "library":
+	case "docker", "oras":
 		return nil
 	case "":
 		return errors.New("no Bootstrap: agent recorded; cannot determine what this root was built from")
 	default:
 		return fmt.Errorf("built from bootstrap agent %q, which cannot be rebuilt from a fresh machine; "+
-			"only docker://, oras://, and library:// sources can be imported", agent)
+			"only docker:// and oras:// sources can be imported", agent)
 	}
 }
 

@@ -2,6 +2,7 @@ package build
 
 import (
 	"bytes"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -60,26 +61,39 @@ func TestParseUpstreams(t *testing.T) {
 	}
 }
 
-func TestBootstrapClassification(t *testing.T) {
+func TestBootstrapRemote(t *testing.T) {
 	tests := []struct {
-		def                string
-		resolvable, remote bool
+		def    string
+		remote bool
 	}{
-		{"Bootstrap: docker\nFrom: ubuntu:24.04\n", true, true},
-		{"Bootstrap: oras\nFrom: reg.example.com/img:1\n", true, true},
-		// Remote and moving, but not an OCI registry: unresolved, not absent.
-		{"Bootstrap: library\nFrom: ubuntu:24.04\n", false, true},
-		{"Bootstrap: scratch\n", false, false},
-		{"Bootstrap: localimage\nFrom: /tmp/x.sif\n", false, false},
-		{"Bootstrap: debootstrap\nOSVersion: noble\n", false, false},
+		{"Bootstrap: docker\nFrom: ubuntu:24.04\n", true},
+		{"Bootstrap: oras\nFrom: reg.example.com/img:1\n", true},
+		{"Bootstrap: scratch\n", false},
+		{"Bootstrap: localimage\nFrom: /tmp/x.sif\n", false},
+		{"Bootstrap: debootstrap\nOSVersion: noble\n", false},
 		// An agent that pulls, with nothing to pull.
-		{"Bootstrap: docker\n", false, false},
+		{"Bootstrap: docker\n", false},
 	}
 	for _, tt := range tests {
-		b := parseBootstrap([]byte(tt.def))
-		if b.resolvable() != tt.resolvable || b.remote() != tt.remote {
-			t.Errorf("%q: resolvable=%v remote=%v, want %v/%v",
-				tt.def, b.resolvable(), b.remote(), tt.resolvable, tt.remote)
+		if got := parseBootstrap([]byte(tt.def)).remote(); got != tt.remote {
+			t.Errorf("%q: remote = %v, want %v", tt.def, got, tt.remote)
+		}
+	}
+}
+
+// A stage that bootstraps from library or shub is refused, wherever it is in the definition.
+func TestCheckBootstrapAgents(t *testing.T) {
+	for _, def := range []string{
+		"Bootstrap: library\nFrom: ubuntu:24.04\n",
+		"Bootstrap: docker\nFrom: gcc:13\nBootstrap: SHUB\nFrom: a/b\n",
+	} {
+		if err := checkBootstrapAgents([]byte(def)); !errors.Is(err, ErrUnsupportedBootstrap) {
+			t.Errorf("%q: err = %v, want ErrUnsupportedBootstrap", def, err)
+		}
+	}
+	for _, def := range []string{"Bootstrap: docker\nFrom: ubuntu:24.04\n", "Bootstrap: yum\n", "%post\n  echo Bootstrap: library\n"} {
+		if err := checkBootstrapAgents([]byte(def)); err != nil {
+			t.Errorf("%q: err = %v, want nil", def, err)
 		}
 	}
 }
@@ -158,7 +172,7 @@ func TestPinDefinition(t *testing.T) {
 	})
 }
 
-// docker and library serve different images under one name, so the Bootstrap:
+// docker and oras serve different images under one name, so the Bootstrap:
 // directive is recorded. It stays out of the key, where the digest already
 // distinguishes them.
 func TestUpstreamRecordsTheBootstrap(t *testing.T) {
@@ -167,7 +181,6 @@ func TestUpstreamRecordsTheBootstrap(t *testing.T) {
 		want string
 	}{
 		{"Bootstrap: docker\nFrom: alpine:3.20\n", "docker://alpine:3.20"},
-		{"Bootstrap: library\nFrom: alpine:3.20\n", "library://alpine:3.20"},
 		{"Bootstrap: oras\nFrom: reg.io/img:1\n", "oras://reg.io/img:1"},
 	}
 	for _, tt := range tests {

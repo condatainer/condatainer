@@ -310,6 +310,7 @@ func recipeArtifact(m meta.Manifest, sources Sources) (Artifact, error) {
 	artifact := Artifact{
 		Name:         m.Name,
 		Type:         m.Type,
+		Arch:         m.Platform.Arch,
 		Recipe:       recipeData,
 		Env:          m.Source.Env,
 		Placeholders: m.Source.Placeholders,

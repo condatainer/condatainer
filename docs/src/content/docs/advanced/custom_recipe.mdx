@@ -229,6 +229,7 @@ An architecture is the kind of CPU a machine has, such as `amd64` (x86-64) or `a
 
 - A recipe builds on the machines that have a line for every name. Above, that is `amd64` and `arm64`. With no `#INPUT:` line, it builds on any machine, and a `#PH:` written with `arch=` limits it to those machines.
 - Give a name one line for each architecture, or a single `noarch` line. When every line of an app or data recipe is `noarch`, the overlay's content is the same on any architecture.
+- A script that runs `micromamba` installs packages for the machine it runs on. Its overlay is for that machine, even when every line is `noarch`.
 - A `noarch` overlay built with other overlays records their identities, so a build on another architecture gets a different [identity](../guides/identity.md). To use one build everywhere, publish it and download the prebuilt.
 
 #### Authenticated or expiring links

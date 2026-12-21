@@ -16,6 +16,7 @@ import (
 	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/scheduler/jobrequest"
+	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // ErrInvalid reports a recipe that does not read, or that declares something its type may not.
@@ -128,8 +129,8 @@ func Check(path string, text []byte) (*Recipe, notation.Notes, error) {
 
 	if !failed["#INPUT"] {
 		rec.Arch, err = deriveArch(rec.Inputs)
-		// An OS image is never noarch, so a definition's noarch files restrict nothing.
-		if isDef && rec.Noarch() {
+		// An OS image is never noarch, so a definition's noarch files restrict nothing. Nor is a script that runs micromamba: its packages are for the machine it builds on.
+		if rec.Noarch() && (isDef || utils.UsesMicromamba(text)) {
 			rec.Arch = nil
 		}
 		problems = append(problems, err)

@@ -17,6 +17,7 @@ func inputFile(name, text string) meta.InputFile {
 func TestSourcesEnterIdentitySortedByName(t *testing.T) {
 	gtf, genome := inputFile("gtf", "annotation"), inputFile("genome", "assembly")
 	a := Artifact{
+		Arch:   "amd64",
 		Type:   artifact.TypeData,
 		Recipe: []byte("echo build\n"),
 		Inputs: []meta.InputFile{gtf, genome},
@@ -33,6 +34,7 @@ func TestSourcesEnterIdentitySortedByName(t *testing.T) {
 
 	want := strings.Join([]string{
 		"type=data",
+		"arch=amd64",
 		"recipe=" + RecipeDigest(a.Recipe),
 		"input=genome=" + genome.Digest(),
 		"input=gtf=" + gtf.Digest(),
@@ -49,6 +51,7 @@ func TestSourcesEnterIdentitySortedByName(t *testing.T) {
 		t.Fatal(err)
 	}
 	first, _, _ := deriveScriptIdentityV1(Artifact{
+		Arch: "amd64",
 		Type: artifact.TypeData, Recipe: a.Recipe,
 		Inputs: []meta.InputFile{gtf, genome},
 	})
@@ -73,6 +76,7 @@ func TestRecutInputMovesIdentityButNotEquivalence(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			base := Artifact{
+				Arch:   "amd64",
 				Type:   tc.typ,
 				Recipe: []byte(tc.recipe),
 				Inputs: []meta.InputFile{inputFile("gtf", "release 49")},

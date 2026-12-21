@@ -28,6 +28,7 @@ func keyText(k meta.KeyRef) string { return k.Scheme + " " + k.Digest() }
 // that produced it, built against a GTF dataset and two apps.
 func starIndex() Artifact {
 	return Artifact{
+		Arch:         "amd64",
 		Name:         "grch38/star/2.7.11b/gencode49-101",
 		Type:         artifact.TypeData,
 		Env:          []meta.EnvVar{{Key: "STAR_INDEX_DIR", Value: "{prefix}", Note: "for --genomeDir"}},
@@ -238,6 +239,20 @@ func TestWhatMovesEachKey(t *testing.T) {
 	}
 	baseID, baseEq := keys(starIndex())
 
+	t.Run("the architecture moves identity alone", func(t *testing.T) {
+		for _, arch := range []string{"arm64", "noarch"} {
+			a := starIndex()
+			a.Arch = arch
+			id, eq := keys(a)
+			if id == baseID {
+				t.Errorf("%s: identity did not move", arch)
+			}
+			if eq != baseEq {
+				t.Errorf("%s: equivalence moved on the architecture", arch)
+			}
+		}
+	})
+
 	t.Run("a history-only dependency moves identity alone", func(t *testing.T) {
 		a := starIndex()
 		a.Deps[1].Identity = idKey("samtools rebuilt")
@@ -341,7 +356,7 @@ func TestProjectionFollowsTheName(t *testing.T) {
 			if got := Role(tt.artifact, d); got != tt.wantRole {
 				t.Errorf("Role = %q, want %q", got, tt.wantRole)
 			}
-			a := Artifact{Name: tt.artifact, Type: artifact.TypeData, Recipe: []byte("echo\n"), Deps: []Dep{d}}
+			a := Artifact{Arch: "amd64", Name: tt.artifact, Type: artifact.TypeData, Recipe: []byte("echo\n"), Deps: []Dep{d}}
 			_, equiv, err := deriveModelsForTest(a)
 			if err != nil {
 				t.Fatal(err)
@@ -358,6 +373,7 @@ func TestProjectionFollowsTheName(t *testing.T) {
 // differs.
 func TestOSDependencyProjectsLikeAnApp(t *testing.T) {
 	a := Artifact{
+		Arch:   "amd64",
 		Name:   "grch38/ubuntu24/pytorch/2.9/embeddings",
 		Type:   artifact.TypeData,
 		Recipe: []byte("echo\n"),
@@ -379,6 +395,7 @@ func TestOSDependencyProjectsLikeAnApp(t *testing.T) {
 
 func TestSchemeRulesRejectInvalidSubject(t *testing.T) {
 	app := Artifact{
+		Arch: "amd64",
 		Name: "samtools/1.23.1", Type: artifact.TypeApp, Recipe: []byte("echo\n"),
 		Deps: []Dep{{Name: "zlib/1.3", Type: artifact.TypeApp, Identity: idKey("z")}},
 	}
@@ -421,7 +438,7 @@ func TestHalfRecordedDependencyIsUnrecorded(t *testing.T) {
 // substitutes, which is what asking for a tag meant.
 func TestUpstreamMovesIdentityAndNotEquivalence(t *testing.T) {
 	recipe := []byte("Bootstrap: docker\nFrom: ubuntu:24.04\n")
-	january := Artifact{Name: "ubuntu24/os", Type: artifact.TypeOS, Recipe: recipe, From: []string{digestOf("build"), digestOf("january")}}
+	january := Artifact{Arch: "amd64", Name: "ubuntu24/os", Type: artifact.TypeOS, Recipe: recipe, From: []string{digestOf("build"), digestOf("january")}}
 	june := january
 	june.From = []string{digestOf("build"), digestOf("june")}
 
@@ -473,7 +490,7 @@ func TestUpstreamMovesIdentityAndNotEquivalence(t *testing.T) {
 // from a definition with no upstream at all, which writes no line.
 func TestUnresolvedUpstreamIsRecordedAsUnrecorded(t *testing.T) {
 	recipe := []byte("Bootstrap: docker\nFrom: ubuntu:24.04\n")
-	unresolved, _, err := deriveModelsForTest(Artifact{Name: "u/os", Type: artifact.TypeOS, Recipe: recipe, From: []string{meta.Unrecorded}})
+	unresolved, _, err := deriveModelsForTest(Artifact{Arch: "amd64", Name: "u/os", Type: artifact.TypeOS, Recipe: recipe, From: []string{meta.Unrecorded}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -481,7 +498,7 @@ func TestUnresolvedUpstreamIsRecordedAsUnrecorded(t *testing.T) {
 		t.Errorf("identity:\n%s", strings.Join(lines(t, unresolved), "\n"))
 	}
 
-	none, _, err := deriveModelsForTest(Artifact{Name: "u/os", Type: artifact.TypeOS, Recipe: recipe})
+	none, _, err := deriveModelsForTest(Artifact{Arch: "amd64", Name: "u/os", Type: artifact.TypeOS, Recipe: recipe})
 	if err != nil {
 		t.Fatal(err)
 	}

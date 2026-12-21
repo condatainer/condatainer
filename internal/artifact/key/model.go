@@ -66,12 +66,15 @@ func (d DependencyValue) text() string {
 }
 
 // Model is one canonical identity or equivalence model. Fields are written in this
-// order — type, env, recipe, from, input, ph, dep — and repeated keys sort within
+// order — type, arch, env, recipe, from, input, ph, dep — and repeated keys sort within
 // their own group, except from, which keeps stage order. No key preimage carries a name or a prefix: a key describes
 // what was built, and the name is what it was called.
 type Model struct {
 	Kind Kind
 	Type artifact.Type
+	// Arch is the image's architecture, or noarch. Identity models only: a build for
+	// another machine is another build, but one that substitutes for the same request.
+	Arch string
 	Env  []EnvValue
 	// Recipe is the digest of the recipe body, empty for a build with no recipe.
 	Recipe string
@@ -106,6 +109,9 @@ func Marshal(r Model) ([]byte, error) {
 
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "type=%s\n", r.Type)
+	if r.Arch != "" {
+		fmt.Fprintf(&sb, "arch=%s\n", r.Arch)
+	}
 	for _, e := range env {
 		fmt.Fprintf(&sb, "env=%s=%s\n", e.Key, e.Value)
 	}
@@ -172,6 +178,9 @@ func validate(r Model) error {
 	}
 	if err := validSubjectType(r.Type); err != nil {
 		return err
+	}
+	if r.Arch != "" && (r.Kind != KindIdentity || !validToken(r.Arch)) {
+		return fmt.Errorf("%w: arch %q belongs to identity only, as one token", ErrInvalid, r.Arch)
 	}
 	if len(r.From) > 0 && r.Kind != KindIdentity {
 		return fmt.Errorf("%w: from belongs to identity only", ErrInvalid)

@@ -188,7 +188,7 @@ func checkSameArch(final, relative string, files map[string][]byte) error {
 	if have.Platform.Arch == want.Platform.Arch {
 		return nil
 	}
-	return fmt.Errorf("%w: %s exists for %s and this overlay was built for %s; mark the recipe's #INPUT: lines arch=noarch if its result is portable",
+	return fmt.Errorf("%w: %s exists for %s and this overlay was built for %s",
 		ErrArchConflict, relative, have.Platform.Arch, want.Platform.Arch)
 }
 

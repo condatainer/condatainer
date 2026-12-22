@@ -659,15 +659,6 @@ func CurrentJobID() string {
 	return ""
 }
 
-// ActiveTmpDir returns the scheduler-assigned node-local tmp directory for the current job,
-// or "" if not inside a job or no tmp dir is exposed by the active scheduler.
-func ActiveTmpDir() string {
-	if s := ActiveScheduler(); s != nil {
-		return s.GetTmpDir()
-	}
-	return ""
-}
-
 // IsInsideJob checks if we're currently running inside a scheduler job.
 // This is useful to avoid nested job submission.
 func IsInsideJob() bool {

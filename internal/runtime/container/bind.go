@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/config"
-	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/jobenv"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
@@ -43,9 +43,8 @@ func EnvBinds() []string {
 
 // tmpDirEnvVars are the temp directory environment variables read by name, in
 // priority order: CNT_TMPDIR is condatainer's own staging root, the rest are what
-// the C++ standard library's temp_directory_path() consults. The scheduler's
-// node-local tmp is not here — its variable depends on the detected scheduler,
-// so TmpDirBinds resolves it through scheduler.ActiveTmpDir.
+// the C++ standard library's temp_directory_path() consults. Each scheduler's
+// node-local tmp variable follows them.
 var tmpDirEnvVars = []string{"CNT_TMPDIR", "TMPDIR", "TMP", "TEMP", "TEMPDIR"}
 
 // TmpDirBinds returns every host temp directory that exists, so a tool inside the
@@ -53,13 +52,14 @@ var tmpDirEnvVars = []string{"CNT_TMPDIR", "TMPDIR", "TMP", "TEMP", "TEMPDIR"}
 // default, and an unbound variable names a host path that is not there — which is
 // what micromamba dies on when the site profile exports one of these.
 func TmpDirBinds() []string {
-	dirs := make([]string, 0, len(tmpDirEnvVars)+1)
+	dirs := make([]string, 0, len(tmpDirEnvVars)+len(jobenv.Schedulers))
 	for _, env := range tmpDirEnvVars {
 		dirs = append(dirs, os.Getenv(env))
 	}
-	// Scheduler-assigned node-local tmp (fast SSD scratch): the variable it comes
-	// from is whatever the detected scheduler names.
-	dirs = append(dirs, scheduler.ActiveTmpDir())
+	// Every scheduler's variable is read, whether or not its binary is on PATH.
+	for _, s := range jobenv.Schedulers {
+		dirs = append(dirs, os.Getenv(s.TmpDir))
+	}
 
 	binds := make([]string, 0, len(dirs))
 	for _, dir := range dirs {

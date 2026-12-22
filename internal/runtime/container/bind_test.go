@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/condatainer/condatainer/internal/config"
+	"github.com/condatainer/condatainer/internal/scheduler/jobenv"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
@@ -104,6 +105,23 @@ func TestEnvBinds(t *testing.T) {
 	t.Setenv(EnvBind, "")
 	if got := EnvBinds(); len(got) != 0 {
 		t.Errorf("EnvBinds() = %v, want none", got)
+	}
+}
+
+// A job's node-local tmp is bound from its scheduler's variable with no scheduler
+// detected, and a variable naming a missing directory binds nothing.
+func TestTmpDirBindsReadsSchedulerTmpWithoutScheduler(t *testing.T) {
+	for _, env := range tmpDirEnvVars {
+		t.Setenv(env, "")
+	}
+	for _, s := range jobenv.Schedulers {
+		t.Setenv(s.TmpDir, "")
+	}
+	local := t.TempDir()
+	t.Setenv(jobenv.Slurm.TmpDir, local)
+	t.Setenv(jobenv.PBS.TmpDir, filepath.Join(local, "missing"))
+	if got, want := TmpDirBinds(), []string{local}; !slices.Equal(got, want) {
+		t.Errorf("TmpDirBinds() = %v, want %v", got, want)
 	}
 }
 

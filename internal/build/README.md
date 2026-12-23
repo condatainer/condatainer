@@ -159,6 +159,8 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
 
 - Metadata is staged in `.cnt/` beside the payload. `mksquashfs` makes one archive root per source and cannot rename one, so the staged directory is already called `.cnt`.
 - The recipe is staged as fetched. A template keeps its `{{placeholder}}` tokens, so every variant shares a recipe digest and `manifest.source.placeholders` tells them apart.
+- `mksquashfs` gets `-mem` of a quarter of the build's memory, at least 512 MB. Without it the cache is a quarter of the host's RAM, whatever the job's limit.
+- The image is flushed to storage every 2 s while it is packed. A shared file system holds unwritten pages in the job's memory, and a pack writes faster than they drain.
 - Keys are derived immediately before staging, in every backend, when everything they depend on is known.
 - A script build derives them after the recipe has run. The payload key is computed right before `mksquashfs`, and a build that cannot key its payload does not pack. The payload key is not an input to identity or equivalence.
 - `build.created` is stamped at staging, or taken from `SOURCE_DATE_EPOCH`. It never enters a key.

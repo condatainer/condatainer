@@ -97,6 +97,7 @@ func Setup(cfg SetupConfig) (*SetupResult, error) {
 	// anything else runs, so the snapshot participates in the collision check
 	// and the ordering below like any overlay the caller listed explicitly.
 	overlays, snapshotDiagnostics := autoloadSnapshot(overlays)
+	preloadRuntimes(overlays)
 
 	// Refuse a mount where one payload would disappear under another
 	if err := ensureDistinctPrefixes(overlays); err != nil {
@@ -421,6 +422,17 @@ func ensureAtMostOneSif(overlays []string) error {
 	return nil
 }
 
+// preloadRuntimes reads at once the runtime.json of every overlay a launch reads it from: all but a writable layer.
+func preloadRuntimes(overlays []string) {
+	paths := make([]string, 0, len(overlays))
+	for _, overlay := range overlays {
+		if path := cleanOverlayPath(overlay); !utils.IsWritableLayer(path) {
+			paths = append(paths, path)
+		}
+	}
+	meta.PreloadRuntimes(paths)
+}
+
 // HasRequestedRoot reports whether overlays (as given to SetupConfig.Overlays)
 // already names a root-eligible image. Callers that must decide whether to
 // build the configured default root before Setup runs — because Setup itself
@@ -432,6 +444,7 @@ func HasRequestedRoot(overlays []string) bool {
 	if err != nil {
 		return false
 	}
+	preloadRuntimes(resolved)
 	for _, overlay := range resolved {
 		if isRootEligible(cleanOverlayPath(overlay)) {
 			return true

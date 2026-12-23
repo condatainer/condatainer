@@ -34,6 +34,7 @@ What CondaTainer embeds in an image: what it says it is, what loading it does to
   - A fallback would add a second archive read and two code paths that must agree on what a runtime is.
 - A missing or unreadable runtime never blocks a mount.
 - A launch reads each image's `runtime.json` from the archive, once per process.
+  - The images are read together, at most 8 at once. Each read is a process and several round trips on shared storage.
   - Nothing an earlier run left is trusted. A wrong answer would give the wrong root or environment, silently.
   - A missing document is remembered for the process too.
   - Resolving a pin reads the keys of each candidate of that name from its image the same way, never from the cache.

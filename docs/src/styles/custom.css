@@ -34,10 +34,24 @@
 	--sl-text-h5: var(--sl-text-base);
 }
 
-/* Space above a heading that follows other content. */
+/* Space above a heading that follows other content. It is set in rem, so a small
+   heading gets nearly as much room as a large one. */
+.sl-markdown-content {
+	--cnt-heading-gap: 2rem;
+}
+
+.sl-markdown-content :is(h2, .sl-heading-wrapper.level-h2) {
+	--cnt-heading-gap: 2.5rem;
+}
+
 .sl-markdown-content :not(h1, h2, h3, h4, h5, h6, .sl-heading-wrapper) + .sl-heading-wrapper,
 .sl-markdown-content :not(h1, h2, h3, h4, h5, h6) + :is(h1, h2, h3, h4, h5, h6):not(:where(.not-content *)) {
-	margin-top: 1em;
+	margin-top: var(--cnt-heading-gap);
+}
+
+/* A heading directly under another one. */
+.sl-markdown-content :is(h1, h2, h3, h4, h5, h6, .sl-heading-wrapper) + :is(h3, h4, h5, h6, .sl-heading-wrapper):not(:where(.not-content *)) {
+	margin-top: 1.25rem;
 }
 
 /* Thin, muted scrollbars for the page, the sidebar and wide content. The sidebar's

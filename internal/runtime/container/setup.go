@@ -52,8 +52,8 @@ var ErrNoWorkdir = errors.New("an isolated launch needs a work directory")
 // SetupResult contains all the processed configuration ready for container execution
 type SetupResult struct {
 	Root           string            // Exec root pulled out of Overlays, "" if none requested (see Root selection)
-	Overlays       []string          // Resolved and ordered overlay paths, Root excluded
-	OverlayArgs    []string          // Overlay paths with :ro/:rw suffixes
+	Overlays       []string          // Resolved and ordered overlay paths without a :ro or :rw, Root excluded
+	OverlayArgs    []string          // Overlay paths as --overlay takes them, bare or with :ro
 	EnvList        []string          // Complete environment variable list
 	EnvNotes       map[string]string // Environment variable notes for display
 	UnsetEnv       []string          // Host variables removed from the launch environment
@@ -62,6 +62,7 @@ type SetupResult struct {
 	Fakeroot       bool              // Final fakeroot setting (may be auto-enabled)
 	ApptainerFlags []string          // Apptainer flags including GPU flags
 	LastImg        string            // Path to the writable .img overlay if present
+	WritableImg    bool              // Whether LastImg is mounted writable
 	EnvMounted     bool              // A conda environment is mounted at /cnt_env, in any form: LastImg's .img or a read-only env-typed .sqf
 }
 
@@ -116,22 +117,20 @@ func Setup(cfg SetupConfig) (*SetupResult, error) {
 	var lastImg string
 	var envMounted bool
 	var imageDiagnostics []Diagnostic
-	for _, ol := range mountOverlays {
+	for i, requested := range mountOverlays {
+		ol := cleanOverlayPath(requested)
+		mountOverlays[i] = ol
 		if utils.IsWritableLayer(ol) {
 			lastImg = ol
 			envMounted = true
+			cfg.WritableImg = mountsWritable(requested, cfg.WritableImg)
 
-			// Only lock .img files as requested
+			// A staging directory has no file to lock.
 			if utils.FileExists(ol) && !utils.DirExists(ol) {
-				// If it's the principal image and WritableImg is true, we need an exclusive lock.
-				// In orderOverlays, the principal image is always the last one.
-				isPrincipalImg := (ol == mountOverlays[len(mountOverlays)-1])
-				writeLock := isPrincipalImg && cfg.WritableImg
-
-				if err := image.CheckAvailable(ol, writeLock); err != nil {
+				if err := image.CheckAvailable(ol, cfg.WritableImg); err != nil {
 					return nil, err
 				}
-				if writeLock {
+				if cfg.WritableImg {
 					if clean, err := ext3.ShutDownCleanly(ol); err == nil && !clean {
 						imageDiagnostics = append(imageDiagnostics, Diagnostic{
 							Level:   "warn",
@@ -140,11 +139,11 @@ func Setup(cfg SetupConfig) (*SetupResult, error) {
 					}
 				}
 			}
-		} else if isEnvSnapshotSqf(cleanOverlayPath(ol)) {
+		} else if isEnvSnapshotSqf(ol) {
 			envMounted = true
 		}
 
-		overlayArgs = append(overlayArgs, FormatOverlayMount(ol, cfg.WritableImg))
+		overlayArgs = append(overlayArgs, FormatOverlayMount(requested, cfg.WritableImg))
 	}
 
 	// Build environment variables
@@ -187,6 +186,7 @@ func Setup(cfg SetupConfig) (*SetupResult, error) {
 		Fakeroot:       cfg.Fakeroot,
 		ApptainerFlags: apptainerFlags,
 		LastImg:        lastImg,
+		WritableImg:    lastImg != "" && cfg.WritableImg,
 		EnvMounted:     envMounted,
 	}, nil
 }
@@ -355,7 +355,7 @@ func AutoEnableFakeroot(lastImg string, writable bool, currentFakeroot bool) (bo
 func ensureSingleImage(overlays []string) error {
 	imgCount := 0
 	for _, overlay := range overlays {
-		if utils.IsWritableLayer(overlay) {
+		if utils.IsWritableLayer(cleanOverlayPath(overlay)) {
 			imgCount++
 		}
 	}

@@ -60,7 +60,7 @@ function _hmNeeds(label, release) {
 // that layer already holds the helper, and "" when it does not. With no
 // known layer it is the state across every layer.
 function _hmOfferState(offer) {
-  const layer = gid('hm-layer').value || _hm.default_layer || '';
+  const layer = _hmLayer || _hm.default_layer || '';
   if (!layer) return offer.state;
   for (const g of _hm.installed) {
     if (g.layer !== layer) continue;
@@ -122,13 +122,32 @@ function hmRender() {
   gid('hm-tab-installed-btn').textContent = 'Installed' + (outdated ? ' (' + outdated + ' to upgrade)' : '');
   gid('hm-upgrade-all').hidden = !outdated;
 
-  const sel = gid('hm-layer');
   const layers = _hm.layers || [];
-  const previous = sel.value;
-  sel.innerHTML = '<option value="">default</option>' +
-    layers.map(l => '<option value="' + escHtml(l) + '">' + escHtml(l) + '</option>').join('');
-  if (layers.includes(previous)) sel.value = previous;
+  if (!layers.includes(_hmLayer)) _hmLayer = '';
+  gid('hm-layer').innerHTML = escHtml(_hmLayer || 'default') + iconSvg('expand_more');
   gid('hm-layer-wrap').hidden = layers.length < 2 || _hmTab !== 'available';
+}
+
+// _hmLayer is the layer an Add goes to. "" is the default one.
+let _hmLayer = '';
+
+// hmToggleLayer opens the "Add to" menu under its button.
+function hmToggleLayer(ev) {
+  ev.stopPropagation();
+  const reopening = _rowMenuEl && _rowMenuEl.dataset.path === 'layer';
+  closeRowMenu();
+  if (reopening) return;
+  const html = ['', ...(_hm.layers || [])].map(l =>
+    '<div class="row-menu-item' + (l === _hmLayer ? ' on' : '') + '" onclick="closeRowMenu();hmSetLayer(' + jsArg(l) + ')">' +
+      escHtml(l || 'default') + '</div>').join('');
+  const rect = ev.currentTarget.getBoundingClientRect();
+  _openMenuAt({ top: rect.bottom + 4, above: rect.top - 4, left: rect.left }, html, 'layer');
+  _rowMenuEl.classList.add('pick-menu');
+}
+
+function hmSetLayer(layer) {
+  _hmLayer = layer;
+  hmRender();
 }
 
 // hmPost posts a change and follows its task, then quietly reloads the manager
@@ -154,7 +173,7 @@ function _hmLayerArg(layer) { return layer === 'unknown' ? '' : layer; }
 
 function hmAdd(i) {
   const h = _hmShownAvail[i];
-  hmPost('Adding ' + h.name, 'api/helpers/add', { names: [h.name], layer: gid('hm-layer').value });
+  hmPost('Adding ' + h.name, 'api/helpers/add', { names: [h.name], layer: _hmLayer });
 }
 
 function hmUpgrade(i) {
@@ -165,7 +184,7 @@ function hmUpgrade(i) {
 async function hmRemove(i) {
   const { layer, script } = _hmShownInstalled[i];
   const ok = await askConfirm('Remove helper "' + script.name + '" from the ' + layer + ' layer? A helper already running keeps its own copy.',
-    { title: 'Remove helper', okLabel: 'Remove' });
+    { title: 'Remove helper', okLabel: 'Remove', danger: true });
   if (!ok) return;
   hmPost('Removing ' + script.name, 'api/helpers/remove', { names: [script.name], layer: _hmLayerArg(layer) });
 }

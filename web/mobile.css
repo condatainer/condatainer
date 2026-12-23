@@ -1,0 +1,433 @@
+html.m-phone{--fs-sm:13px;--fs:15px;--fs-title:17px;}
+html.m-phone body{font-size:var(--fs);}
+/* Phone and touch layer. mobile.js sets m-phone (under 600px wide) and
+   m-touch (finger pointer) on <html>. */
+
+/* Elements that exist for the layer only. */
+.m-only,.m-hdr-btns,.m-summary,.m-ico,.m-reason,.m-prog{display:none;}
+
+/* The status filter above History. */
+.m-chips{display:flex;gap:6px;margin-bottom:8px;overflow-x:auto;flex-shrink:0;}
+.m-chips .btn{background:var(--surface);border-color:var(--border);}
+.m-chips .btn.on{background:var(--accent-fill);border-color:var(--accent-fill);color:#fff;}
+#hist-tbody tr.m-off{display:none!important;}
+html.m-touch .m-chips .btn{min-height:40px;}
+
+/* ── Any width ───────────────────────────── */
+html.m-switching #sidebar,html.m-switching #sidebar *{transition:none!important;}
+#sidebar .nav-item{position:relative;}
+#sidebar.collapsed .nav-count{opacity:1;position:absolute;top:2px;right:3px;padding:0 4px;line-height:14px;font-size:var(--fs-sm);}
+html:not(.m-phone) #file-tbody .file-name{display:flex;align-items:center;min-width:0;}
+.file-name>.icon{flex:none;margin-right:4px;}
+.fn-head{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:pre;}
+.fn-tail{flex:none;white-space:pre;}
+
+/* Copy buttons in messages. A phone or a finger gets a larger one, and the
+   whole of an inline box copies. */
+.code-chunk>button{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;vertical-align:middle;}
+.code-chunk .icon{width:14px;height:14px;}
+.code-chunk.block{padding-right:36px;min-height:36px;}
+.code-chunk.block>button{width:28px;height:28px;top:3px;right:3px;}
+html.m-touch .code-chunk:not(.block),html.m-phone .code-chunk:not(.block){cursor:pointer;padding:4px 2px 4px 9px;margin:2px 0;}
+html.m-touch .code-chunk>button,html.m-phone .code-chunk>button{width:32px;height:28px;}
+html.m-touch .code-chunk .icon,html.m-phone .code-chunk .icon{width:18px;height:18px;}
+html.m-touch .code-chunk.block,html.m-phone .code-chunk.block{padding-right:48px;min-height:48px;}
+html.m-touch .code-chunk.block>button,html.m-phone .code-chunk.block>button{width:44px;height:44px;top:2px;right:2px;}
+
+/* ── Touch ───────────────────────────────── */
+html.m-touch .btn{min-height:40px;}
+html.m-touch .btn-icon,html.m-touch .jc-icon-btn{min-width:44px;min-height:44px;display:inline-flex;align-items:center;justify-content:center;}
+html.m-touch .field-input,html.m-touch .search,html.m-touch .h-search,html.m-touch .modal-search input{font-size:16px;min-height:40px;}
+html.m-touch .nav-item,html.m-touch .sb-btn{min-height:48px;}
+html.m-touch .d-tab,html.m-touch .modal-tab{padding-top:12px;padding-bottom:12px;}
+html.m-touch .row-menu-item,html.m-touch .modal-row,html.m-touch .tree-item,html.m-touch .combo-item{min-height:44px;}
+html.m-touch .combo-item{align-items:center;}
+html.m-touch .modal-row-sel{visibility:visible;}
+html:not(.m-phone) .m-only{display:none!important;}
+html.m-touch:not(.m-phone) .m-paste{display:inline-flex!important;}
+html.m-touch:not(.m-phone) .file-tree{min-width:180px;}
+html.m-touch .file-list-wrap .data-table{min-width:0;}
+html.m-touch .search-clear{width:36px;height:36px;}
+html.m-touch .search-wrap>input{padding-right:40px;}
+html.m-touch .toggle-lbl{min-height:40px;}
+html.m-touch .toggle-lbl input{width:20px;height:20px;}
+html.m-touch th.file-actions-cell{width:64px;}
+html.m-touch .file-actions-cell .btn:not(:last-child){display:none;}
+html.m-touch #file-tbody td{height:48px;}
+html.m-touch #file-list-wrap{-webkit-touch-callout:none;}
+
+/* ── Sheets and full screens ─────────────── */
+.m-sheet-back{position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.5);display:flex;align-items:flex-end;justify-content:center;}
+.m-sheet{width:min(480px,100%);max-height:85dvh;overflow-y:auto;background:var(--bg);border-top:1px solid var(--border);border-radius:14px 14px 0 0;padding:6px 12px calc(12px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:10px;}
+.m-sheet-hdr{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-left:4px;}
+.m-sheet-hdr h3{font-size:var(--fs-title);margin:0;word-break:break-all;}
+.m-sheet .m-text{font-size:var(--fs);color:var(--muted);padding:0 4px;word-break:break-all;white-space:pre-line;-webkit-user-select:text;user-select:text;}
+.m-group{background:var(--surface);border:1px solid var(--border);border-radius:10px;overflow:hidden;flex-shrink:0;}
+.m-row{display:flex;align-items:center;gap:14px;width:100%;min-height:48px;padding:8px 14px;border:0;background:none;color:var(--text);font-size:var(--fs-title);font-family:var(--sans);text-align:left;cursor:pointer;}
+.m-row>.icon{width:20px;height:20px;flex:none;color:var(--muted);}
+.m-row>span{flex:1;}
+.m-row:active{background:var(--hover);}
+.m-row.m-danger,.m-row.m-danger>.icon{color:var(--danger-text);}
+.m-switch{width:40px;height:22px;flex:none;border-radius:11px;background:var(--border);position:relative;}
+.m-switch::after{content:'';position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;background:#fff;}
+.m-switch.on{background:var(--accent);}
+.m-switch.on::after{left:20px;}
+.m-choices{display:flex;align-items:center;gap:6px;padding:8px;}
+.m-choices button{flex:1;min-height:40px;border:1px solid var(--border);border-radius:8px;background:none;color:var(--text);font-size:var(--fs);font-family:var(--sans);cursor:pointer;}
+.m-choices button.on{border-color:var(--accent);color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,transparent);}
+.m-picker{position:fixed;inset:0;z-index:65;background:var(--bg);display:flex;flex-direction:column;}
+.m-picker-hdr{display:flex;align-items:center;justify-content:space-between;padding:8px 12px;border-bottom:1px solid var(--border);font-weight:600;}
+.m-picker .field-input{margin:10px 12px;width:auto;}
+.m-picker-list{flex:1;overflow-y:auto;}
+.m-opt{display:flex;align-items:center;gap:10px;min-height:48px;padding:6px 14px;border:0;border-bottom:1px solid var(--border);background:none;color:var(--text);width:100%;text-align:left;font-size:var(--fs);word-break:break-all;}
+.m-opt .combo-hint{font-size:var(--fs-sm);}
+.m-opt.chosen{color:var(--accent);}
+
+/* ── Phone ───────────────────────────────── */
+html.m-phone{--tabbar:calc(56px + env(safe-area-inset-bottom));}
+html.m-phone body{flex-direction:column;height:100dvh;}
+html.m-phone #app{order:1;flex:1;min-height:0;width:100%;}
+html.m-phone #sidebar-wrap{order:2;width:100%;height:var(--tabbar);border-top:1px solid var(--border);background:var(--surface);}
+html.m-phone #sidebar,html.m-phone #sidebar.collapsed{width:100%;min-width:0;height:100%;flex-direction:row;border:0;transition:none;padding-bottom:env(safe-area-inset-bottom);}
+html.m-phone .sb-logo,html.m-phone .sb-status,html.m-phone #theme-toggle{display:none;}
+html.m-phone .nav{display:flex;flex:5;padding:0;overflow:visible;}
+html.m-phone .sb-bottom{display:flex;flex:1;padding:0;border:0;margin:0;}
+html.m-phone .nav-item,html.m-phone .sb-btn{flex:1;flex-direction:column;justify-content:center;align-items:center;gap:2px;padding:4px 0;margin:0;border:0;border-radius:0;width:auto;min-width:0;}
+html.m-phone #sidebar .nav-label,html.m-phone #sidebar .sb-btn-label{opacity:1;font-size:var(--fs-sm);}
+html.m-phone #sidebar .sb-btn[data-section] .sb-btn-label{font-size:0;}
+html.m-phone #sidebar .sb-btn[data-section] .sb-btn-label::after{content:'More';font-size:var(--fs-sm);}
+html.m-phone .nav-count,html.m-phone #sidebar.collapsed .nav-count{opacity:1;position:absolute;top:2px;left:calc(50% + 6px);right:auto;padding:0 5px;line-height:15px;font-size:var(--fs-sm);margin:0;}
+
+html.m-phone .section{padding:10px;}
+html.m-phone .s-header{flex-wrap:wrap;gap:8px;margin-bottom:8px;align-items:center;}
+html.m-phone .s-header>div:first-child{flex:1;min-width:0;}
+html.m-phone .s-sub,html.m-phone .s-header .btn-row,html.m-phone .s-header>.btn,html.m-phone .s-header .toggle-lbl,html.m-phone .s-header .search-wrap{display:none;}
+html.m-phone .m-hdr-btns{display:flex;gap:4px;margin-left:auto;}
+html.m-phone .section.m-search .s-header .search-wrap{display:flex;order:5;flex:1 0 100%;max-width:none;}
+html.m-phone .prog-stack{left:8px;right:8px;bottom:8px;width:auto;max-height:45%;}
+html.m-phone .prog-pill-log{max-height:96px;}
+html.m-phone .m-prog{display:block;position:absolute;left:8px;right:8px;bottom:8px;z-index:21;min-height:44px;}
+html.m-phone .m-prog[hidden]{display:none;}
+html.m-phone #app.m-prog-closed .prog-stack{display:none;}
+html.m-phone #app.m-prog-open .prog-stack{bottom:60px;}
+
+/* Jobs */
+html.m-phone .job-card .jc-stop-wrap,html.m-phone .job-card .jc-env,html.m-phone .job-card .jc-env+.jc-sep,html.m-phone .job-card .jc-sep:has(+.jc-env){display:none;}
+html.m-phone .job-card a.jc-link{flex:1;}
+html.m-phone .job-card .jc-access>.jc-icon-btn{display:none;}
+html.m-phone .job-card a.jc-link{min-height:44px;align-items:center;}
+html.m-phone .job-card .jc-link-off .jc-link-text{white-space:normal;}
+
+/* Job page */
+html.m-phone #m-access{display:flex;gap:8px;padding:10px 12px;border-bottom:1px solid var(--border);flex-shrink:0;order:0;}
+html.m-phone #m-access:empty{display:none;}
+html.m-phone .m-access .btn{min-height:44px;justify-content:center;}
+html.m-phone .m-access a.jc-link{min-height:44px;align-items:center;}
+html.m-phone #detail.m-info .m-access{order:-2;}
+html.m-phone #detail{width:100%;border:0;}
+html.m-phone .d-header>.btn{order:-1;}
+html.m-phone .d-tab{flex:1;text-align:center;}
+html.m-phone #detail:not(.m-info) .d-meta,html.m-phone #detail:not(.m-info) .d-resources,html.m-phone #detail:not(.m-info) .d-params{display:none!important;}
+html.m-phone #detail.m-info .d-meta,html.m-phone #detail.m-info .d-params{flex-shrink:0;}
+html.m-phone #detail.m-info{overflow-y:auto;}
+html.m-phone #detail.m-info .d-tabs{order:-1;}
+html.m-phone #detail.m-info .d-header{order:-2;}
+html.m-phone #detail.m-info .d-tab-content{display:none;}
+html.m-phone #detail.m-info .d-footer{margin-top:auto;}
+html.m-phone .d-meta{grid-template-columns:1fr;gap:1px;}
+html.m-phone .d-key{text-align:left;font-size:var(--fs-sm);padding-top:6px;}
+html.m-phone .d-val{white-space:normal;word-break:break-all;}
+html.m-phone .d-meta .path-tail{white-space:normal;direction:ltr;}
+html.m-phone .d-tab-content{font-size:var(--fs);}
+html.m-phone .d-footer{flex-wrap:wrap;gap:8px;}
+
+/* Start */
+html.m-phone .start-layout{display:flex;flex-direction:column;min-height:0;}
+html.m-phone .helper-list{width:100%;max-width:none;min-width:0;flex:1;min-height:0;}
+html.m-phone .h-search-bar{display:none;}
+html.m-phone #sec-start.m-search .h-search-bar{display:block;}
+html.m-phone .config-placeholder,html.m-phone .config-panel.visible{display:none;}
+html.m-phone #sec-start.m-form .helper-list,html.m-phone #sec-start.m-form .s-header .m-hdr-btns{display:none;}
+html.m-phone #sec-start.m-form .config-panel.visible{display:flex;flex:1;min-height:0;padding:10px 10px 180px;}
+html.m-phone #sec-start.m-form .s-header{justify-content:flex-start;gap:6px;}
+html.m-phone #sec-start.m-form .m-back{display:inline-flex;}
+html.m-phone .m-summary{display:flex;align-items:center;gap:8px;min-height:48px;padding:6px 12px;border:1px solid var(--border);border-radius:var(--radius);background:var(--bg);color:var(--text);text-align:left;width:100%;flex-shrink:0;}
+html.m-phone .m-summary b{font-size:var(--fs);flex-shrink:0;}
+html.m-phone .m-summary span{flex:1;min-width:0;text-align:right;color:var(--muted);font-size:var(--fs-sm);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+html.m-phone .config-panel>.f-divider:first-of-type,html.m-phone .config-panel>.form-grid{display:none;}
+html.m-phone .f-environment{display:none;}
+html.m-phone .config-panel>.form-grid.m-open{display:grid;flex-shrink:0;}
+/* A path box keeps its buttons beside it; New or Edit takes its own line. */
+html.m-phone .field-row{flex-wrap:wrap;}
+html.m-phone .field-row .field-input{flex:1 1 0;min-width:0;}
+html.m-phone .field-row .btn{flex:0 0 44px;min-height:44px;padding:0;justify-content:center;}
+html.m-phone .m-ico{display:inline-flex;}
+html.m-phone .m-txt,html.m-phone #ov-clear-btn:disabled{display:none;}
+html.m-phone #ov-new-btn{flex:1 0 100%;}
+html.m-phone #ov-new-btn::after{content:'env overlay';}
+html.m-phone .config-panel>.field{flex-shrink:0;}
+html.m-phone #cfg-modules-list+.btn{width:100%;min-height:44px;justify-content:center;}
+html.m-phone #ov-new-btn,html.m-phone #cfg-modules-list+.btn{font-size:var(--fs);}
+html.m-phone .ov-create .form-grid{grid-template-columns:1fr;}
+html.m-phone .project-line{flex-wrap:wrap;}
+html.m-phone .config-panel .param-grid,html.m-phone #hcfg-body .param-grid{grid-template-columns:1fr;gap:4px;}
+html.m-phone .config-panel .field-grid{grid-template-columns:1fr;gap:4px;flex-shrink:0;}
+html.m-phone .config-panel .param-name,html.m-phone #hcfg-body .param-name{text-align:left;padding-top:8px;}
+html.m-phone .combo-list{display:none!important;}
+html.m-phone .combo-input{caret-color:transparent;}
+html.m-phone .form-actions{position:fixed;left:0;right:0;bottom:var(--tabbar);z-index:15;gap:8px;padding:8px 10px;margin:0;background:var(--surface);border-top:1px solid var(--border);}
+html.m-phone .form-actions>div:last-child{flex:1;justify-content:flex-end;}
+html.m-phone #start-btn{flex:1;min-height:46px;justify-content:center;}
+html.m-phone .form-actions{flex-wrap:wrap;}
+html.m-phone .m-reason{display:block;flex:1 0 100%;font-size:var(--fs-sm);color:var(--warn);}
+html.m-phone .m-reason:empty{display:none;}
+
+/* Tables become rows */
+html.m-phone #sec-history .data-table thead,html.m-phone #sec-overlays .data-table thead,html.m-phone #sec-files .data-table thead{display:none;}
+html.m-phone #sec-history .data-table,html.m-phone #sec-history tbody,html.m-phone #sec-overlays .data-table,html.m-phone #sec-overlays tbody,html.m-phone #sec-files .data-table,html.m-phone #sec-files tbody{display:block;width:100%;}
+html.m-phone #hist-tbody tr{display:grid;grid-template-columns:minmax(0,max-content) 1fr auto;align-items:baseline;gap:4px 8px;padding:10px;border-bottom:1px solid var(--border);}
+html.m-phone #hist-tbody td,html.m-phone #ov-tbody td{display:block;border:0;padding:0;width:auto;max-width:none;min-width:0;}
+html.m-phone #hist-tbody td:nth-child(3),html.m-phone #hist-tbody td:nth-child(6){display:none;}
+html.m-phone #hist-tbody td:nth-child(1){grid-area:1/1;}
+html.m-phone #hist-tbody td:nth-child(5){grid-area:1/2;font-size:var(--fs-sm);color:var(--muted);white-space:nowrap;}
+html.m-phone #hist-tbody td:nth-child(2){grid-area:1/3;}
+html.m-phone #hist-tbody td:nth-child(4){grid-area:2/1/3/4;font-size:var(--fs-sm);}
+html.m-phone #hist-tbody td.m-none{display:none;}
+html.m-phone #hist-tbody td.td-empty{grid-column:1/-1;display:block;}
+html.m-phone #ov-tbody tr{display:grid;grid-template-columns:minmax(0,1fr) 70px 62px;align-items:center;gap:8px;padding:6px 10px;min-height:52px;border-bottom:1px solid var(--border);cursor:pointer;}
+html.m-phone #ov-tbody td:nth-child(1){white-space:normal;overflow-wrap:anywhere;}
+html.m-phone #op-modal .modal-row-name{min-width:0;word-break:normal;overflow-wrap:anywhere;}
+html.m-phone #op-modal .modal-row-size{white-space:nowrap;}
+html.m-phone #ov-tbody td:nth-child(2),html.m-phone #ov-tbody td:nth-child(5),html.m-phone #ov-tbody td:nth-child(6){display:none;}
+html.m-phone #ov-tbody td:nth-child(3),html.m-phone #ov-tbody td:nth-child(4){font-size:var(--fs-sm);white-space:nowrap;}
+html.m-phone #ov-tbody td:nth-child(4){text-align:right;}
+html.m-phone #ov-tbody td.td-empty{display:block;grid-column:1/-1;}
+
+/* Files */
+html.m-phone .files-layout{display:flex;flex-direction:column;min-height:0;}
+html.m-phone .file-main{min-width:0;width:100%;}
+html.m-phone .file-list-wrap .data-table{min-width:0;}
+html.m-phone .file-tree{display:none;}
+html.m-phone .file-tree.m-open{display:block;position:fixed;left:0;right:0;bottom:0;top:auto;width:auto;max-width:none;max-height:75dvh;z-index:55;border-top:2px solid var(--accent);box-shadow:0 0 0 100vmax rgba(0,0,0,.5);padding:10px 10px calc(10px + env(safe-area-inset-bottom));}
+html.m-phone .file-tree .tree-item{display:flex;align-items:center;gap:6px;}
+html.m-phone .file-tree .tree-item-label{flex:1;min-width:0;word-break:break-all;}
+html.m-phone .file-toolbar{padding:6px 8px;}
+html.m-phone .file-toolbar .path-box{flex:1;min-width:0;}
+html.m-phone #new-folder-btn,html.m-phone #refresh-files-btn,html.m-phone #bookmark-star-btn,html.m-phone #upload-menu-btn{display:none;}
+html.m-phone .file-toolbar .m-places{display:inline-flex;}
+html.m-phone #upload-file-btn{position:fixed;right:14px;bottom:calc(var(--tabbar) + 14px);z-index:14;width:56px;height:56px;border-radius:50%;background:var(--accent-fill);color:#fff;border-color:var(--accent-fill);font-size:0;justify-content:center;box-shadow:0 4px 12px rgba(0,0,0,.4);}
+html.m-phone #upload-file-btn .icon{width:26px;height:26px;margin:0;}
+html.m-phone #file-list-wrap{padding-bottom:80px;}
+html.m-phone #file-tbody tr[data-idx]{display:grid;grid-template-columns:minmax(0,max-content) minmax(0,1fr) 48px;grid-template-areas:'name name act' 'size date act';column-gap:8px;padding:6px 8px;border-bottom:1px solid var(--border);}
+html.m-phone #file-tbody tr[data-idx] td{display:block;border:0;padding:0;height:auto;}
+html.m-phone #file-tbody tr[data-idx] td:nth-child(1){grid-area:name;white-space:normal;}
+html.m-phone #file-tbody tr[data-idx] td:nth-child(2){grid-area:size;font-size:var(--fs-sm);}
+html.m-phone #file-tbody tr[data-idx] td:nth-child(3){grid-area:date;font-size:var(--fs-sm);}
+html.m-phone #file-tbody tr[data-idx] td.c-mode,html.m-phone #file-tbody tr[data-idx] td.c-owner{display:none;}
+html.m-phone #file-tbody tr[data-idx] td.file-actions-cell{grid-area:act;align-self:center;}
+html.m-phone #file-tbody .file-name{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;word-break:break-all;min-height:22px;}
+html.m-phone #file-tbody tr:not([data-idx]),html.m-phone #file-tbody tr:not([data-idx]) td{display:block;white-space:normal;}
+.m-selbar{display:flex;flex-direction:column;gap:4px;padding:8px 10px;border-top:1px solid var(--border);background:var(--surface);}
+.m-selbar[hidden]{display:none;}
+.m-selbar-top{display:flex;align-items:center;gap:8px;}
+.m-selbar-top span{flex:1;font-size:var(--fs);}
+.m-selbar-top .btn{min-height:40px;}
+.m-selbar-top .m-selall,.m-selbar-top .m-invert{color:var(--accent);}
+.m-selbar-acts{display:flex;justify-content:space-between;}
+.m-selact{flex:1;max-width:96px;display:flex;flex-direction:column;align-items:center;gap:2px;min-height:48px;padding:6px 0;border:0;border-radius:var(--radius-sm);background:none;color:var(--text);font-size:var(--fs-sm);cursor:pointer;}
+.m-selact:active{background:var(--hover);}
+.m-selact.m-danger{color:var(--danger-text);}
+.m-selact:disabled{opacity:.4;pointer-events:none;}
+html.m-phone .clip-bar .btn{min-height:40px;}
+
+html.m-phone body.m-selecting #upload-file-btn{display:none;}
+html.m-phone body.m-selecting .m-prog{bottom:72px;}
+html.m-phone #sidebar .sb-btn{border:0;box-shadow:none;padding:4px 0;}
+
+/* Row menu as a sheet */
+html.m-phone .row-menu{left:0!important;right:0!important;top:auto!important;bottom:0!important;max-height:80dvh;overflow-y:auto;border-radius:12px 12px 0 0;border-top:2px solid var(--accent);box-shadow:0 0 0 100vmax rgba(0,0,0,.5);padding-bottom:calc(8px + env(safe-area-inset-bottom));z-index:56;}
+html.m-phone .row-menu.flipped{flex-direction:column;}
+
+/* More */
+html.m-phone .m-only{display:block;}
+html.m-phone .m-only[hidden]{display:none;}
+html.m-phone #sec-settings>*,html.m-phone .settings-card{max-width:none;}
+html.m-phone .info-row{flex-wrap:wrap;gap:12px 24px;}
+html.m-phone .links-list a{min-height:40px;align-items:center;}
+
+/* Dialogs */
+html.m-phone .modal-backdrop{align-items:flex-end;}
+html.m-phone .modal{width:100%;max-height:92dvh;border-radius:12px 12px 0 0;padding-bottom:env(safe-area-inset-bottom);}
+html.m-phone .modal-lg{height:100dvh;max-height:100dvh;border-radius:0;}
+html.m-phone #hcfg-modal .modal{height:100dvh;max-height:100dvh;border-radius:0;}
+html.m-phone .modal-ftr-end{flex-direction:column-reverse;align-items:stretch;}
+html.m-phone .modal-ftr-end .btn{justify-content:center;min-height:44px;}
+html.m-phone .modal-toolbar{flex-wrap:wrap;}
+html.m-phone #fp-goto-btn{height:40px;}
+html.m-phone body:has(.row-menu) .modal-backdrop{pointer-events:none;}
+html.m-phone .modal-row{flex-wrap:wrap;}
+html.m-phone .modal-row-name{min-width:0;word-break:break-all;}
+html.m-phone #hm-tab-installed-btn u{text-decoration:none;background:var(--warn);color:var(--surface);border-radius:9px;padding:0 6px;margin-left:6px;font-size:var(--fs-sm);}
+html.m-phone .modal-tab{flex:1;white-space:nowrap;}
+
+/* A phone row has room for ⋮ only; the other actions are in its menu. */
+html.m-phone .file-actions-cell .btn:not(:last-child){display:none;}
+
+/* On a phone or a touch screen a checkbox is a switch in a bordered row. */
+html.m-touch .toggle-lbl,html.m-phone .toggle-lbl{min-height:44px;padding:0 12px;gap:10px;border:1px solid var(--border);border-radius:var(--radius);color:var(--text);}
+html.m-touch .toggle-lbl input,html.m-phone .toggle-lbl input{appearance:none;width:40px;height:22px;flex:none;margin:0;border-radius:11px;background:var(--border);position:relative;cursor:pointer;}
+html.m-touch .toggle-lbl input::after,html.m-phone .toggle-lbl input::after{content:'';position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;background:#fff;transition:left 120ms;}
+html.m-touch .toggle-lbl input:checked,html.m-phone .toggle-lbl input:checked{background:var(--accent);}
+html.m-touch .toggle-lbl input:checked::after,html.m-phone .toggle-lbl input:checked::after{left:20px;}
+html.m-touch .toggle-lbl[hidden],html.m-phone .toggle-lbl[hidden]{display:none;}
+
+/* Small controls get a finger's height. */
+html.m-touch .bc-seg{display:inline-block;padding:10px 6px;}
+html.m-touch .data-table th.th-sort{padding-top:13px;padding-bottom:13px;}
+html.m-touch #collapse-tab{min-width:44px;min-height:44px;}
+html.m-touch .hm-layer .btn,html.m-phone .hm-layer .btn{min-height:44px;}
+html.m-phone .m-chips .btn{min-width:48px;justify-content:center;}
+html.m-touch a.jc-link{min-height:44px;align-items:center;}
+html.m-touch #sec-files th.file-actions-cell{font-size:0;}
+/* The round upload button holds its icon alone, inside the file list. */
+html.m-phone #upload-file-btn{gap:0;padding:0;display:flex;align-items:center;right:22px;bottom:calc(var(--tabbar) + 22px);}
+
+/* Beside the folder list the file table fits its width and never scrolls
+   sideways: it keeps ⋮ alone, then drops the date, as room runs out. */
+html:not(.m-phone) .file-main{container:filemain / inline-size;}
+html:not(.m-phone) .file-list-wrap .data-table{min-width:0;}
+@container filemain (max-width:599px){
+  html:not(.m-phone) #sec-files .file-actions-cell{width:56px;font-size:0;}
+  html:not(.m-phone) #file-tbody .file-actions-cell .btn:not(:last-child){display:none;}
+}
+@container filemain (max-width:439px){
+  html:not(.m-phone) #sec-files th#th-modified,html:not(.m-phone) #file-tbody tr[data-idx] td:nth-child(3){display:none;}
+}
+
+html.m-touch #sidebar:not(.collapsed) #collapse-tab{min-width:40px;}
+
+/* Text a phone is read at. */
+html.m-phone .field-label,html.m-phone .param-name,html.m-phone .f-divider,html.m-phone .param-desc,
+html.m-phone .h-item-desc,html.m-phone .s-sub,html.m-phone .badge,html.m-phone .jc-meta,
+html.m-phone .jc-lastmsg,html.m-phone .modal-row-size{font-size:var(--fs-sm);}
+html.m-phone .h-item-name,html.m-phone .modal-row,html.m-phone .btn-sm{font-size:var(--fs);}
+
+/* The bar above the tabs: Defaults is its gear, so Start gets the room. */
+html.m-phone #helper-config-wrap .btn{width:48px;min-height:44px;padding:0;justify-content:center;font-size:0;}
+html.m-phone #helper-config-wrap .btn .icon{width:22px;height:22px;}
+html.m-phone #start-btn{justify-content:center;white-space:nowrap;}
+
+/* A tap on a row chooses it. */
+html.m-phone .modal-row-sel .btn,html.m-touch .modal-row-sel .btn{display:none;}
+html.m-phone .m-theme{width:100%;min-height:48px;justify-content:center;gap:10px;font-size:var(--fs);}
+html.m-phone .m-theme .icon{width:20px;height:20px;}
+html.m-phone #hm-installed-list .btn{min-height:44px;}
+html.m-phone #hm-installed-list .btn-icon-danger{min-width:44px;justify-content:center;border:1px solid var(--border);color:var(--danger-text);}
+html.m-phone #hm-installed-list .btn-icon-danger .icon{width:20px;height:20px;}
+html.m-phone #hm-installed-list .modal-row-name{min-width:0;word-break:normal;overflow-wrap:anywhere;}
+html.m-phone #hm-installed-list .m-hidden-copy .modal-row-name{opacity:.5;}
+html.m-phone #hm-installed-list .m-hidden-copy .badge[title]{background:none;padding:0;font-family:var(--sans);font-weight:400;}
+/* Add and added share one column, and neither outweighs the helper's name. */
+html.m-phone #hm-available-list .modal-row>.btn{min-width:80px;min-height:40px;align-self:center;justify-content:center;}
+html.m-phone #hm-available-list .modal-row>.btn,html.m-phone #hm-installed-list .btn-primary,html.m-phone #hm-upgrade-all{min-width:80px;justify-content:center;background:none;color:var(--accent);border:1px solid var(--accent);}
+html.m-phone #hm-available-list .modal-row-size .badge-green{min-width:80px;justify-content:center;background:none;}
+html.m-phone #hm-available-list .modal-row-size .badge-grey{min-width:80px;justify-content:center;background:none;}
+
+/* Long helper names wrap inside their own space. */
+html.m-phone #hist-tbody td:nth-child(1){white-space:normal;min-width:0;overflow-wrap:anywhere;}
+html.m-phone #sec-start.m-form .s-header{flex-wrap:nowrap;}
+html.m-phone #sec-start.m-form .s-header>div:not(.m-hdr-btns){min-width:0;}
+html.m-phone .s-title{overflow-wrap:anywhere;}
+html.m-phone #hm-available-list .modal-row-name{min-width:0;word-break:normal;overflow-wrap:anywhere;}
+
+/* Open, Resources and its fields are one card. */
+html.m-phone .config-panel .m-summary:has(+.form-grid.m-open){border-radius:var(--radius) var(--radius) 0 0;margin-bottom:-11px;}
+html.m-phone .config-panel>.form-grid.m-open{background:var(--bg);border:1px solid var(--border);border-top:1px solid var(--border);border-radius:0 0 var(--radius) var(--radius);padding:10px 12px 12px;}
+
+/* A narrow window keeps the helper list beside the form, and gives the form
+   the room. */
+html:not(.m-phone) #sec-start .start-layout{container:start / inline-size;}
+html:not(.m-phone) #config-panel{container:form / inline-size;min-width:0;}
+@container start (max-width:699px){
+  html:not(.m-phone) #sec-start .helper-list{width:190px;min-width:0;}
+  html:not(.m-phone) .h-item-desc{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;}
+}
+/* The env overlay box takes its own line above its buttons. */
+@container form (max-width:499px){
+  .field-row:has(#cfg-overlay){flex-wrap:wrap;}
+  .field-row #cfg-overlay{flex:1 0 100%;}
+}
+
+/* Narrow, the project switch and Overlay history take a row of their own. */
+html.m-phone .project-actions{width:100%;margin-left:0;justify-content:space-between;}
+html.m-phone #project-distro-line .toggle-lbl{border:0;background:none;padding:0;}
+@container form (max-width:499px){
+  .project-line{flex-wrap:wrap;}
+  .project-actions{width:100%;margin-left:0;justify-content:space-between;}
+  html.m-touch #project-distro-line .toggle-lbl{border:0;background:none;padding:0;}
+}
+#project-history-btn{margin-left:auto;}
+
+/* A table gives up room by its own width, so its last buttons stay in view:
+   long names wrap, the folder column gives way, then one column goes. */
+html:not(.m-phone) #sec-history .tbl-wrap,html:not(.m-phone) #sec-overlays .tbl-wrap{container:table / inline-size;}
+html:not(.m-phone) #sec-history .td-name,html:not(.m-phone) #sec-overlays .td-name{white-space:normal;overflow-wrap:anywhere;min-width:150px;}
+html:not(.m-phone) #sec-history .path-cell,html:not(.m-phone) #sec-overlays .path-cell{min-width:110px;}
+@container table (max-width:819px){
+  #sec-history .data-table th:nth-child(3),#sec-history .data-table td:nth-child(3):not(.td-empty){display:none;}
+  #sec-history .data-table th,#sec-history .data-table td,#sec-overlays .data-table th,#sec-overlays .data-table td{padding-left:8px;padding-right:8px;}
+}
+@container table (min-width:1050px){
+  html:not(.m-phone) #sec-history .td-name,html:not(.m-phone) #sec-overlays .td-name{white-space:nowrap;}
+}
+
+/* The Layer column says where an overlay is, and its copy button has the path,
+   so the table shows no Path column and the name takes the spare width. */
+#sec-overlays .data-table th:nth-child(5),#sec-overlays .data-table td:nth-child(5){display:none;}
+html:not(.m-phone) #sec-overlays .td-name{width:auto;}
+html.m-phone .file-tree.m-open::before{content:'Bookmarks';display:block;font-weight:600;font-size:var(--fs);padding:2px 14px 8px;}
+
+/* Bookmark rows by touch or on a phone: a drag handle and an ✕, always shown. */
+html.m-phone #file-tree .tree-item-remove,html.m-touch #file-tree .tree-item-remove{display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;}
+html.m-phone #file-tree .tree-item-remove .icon,html.m-touch #file-tree .tree-item-remove .icon{width:18px;height:18px;}
+#file-tree .m-drag{touch-action:none;cursor:grab;color:var(--muted);flex-shrink:0;min-width:36px;min-height:44px;padding:0;justify-content:center;}
+html.m-phone #file-tree .tree-item-bm,html.m-touch #file-tree .tree-item-bm{gap:2px;padding-left:0;}
+#file-tree .tree-item-remove.m-armed{background:var(--danger);color:#fff;border-color:var(--danger);padding:0 10px;font-size:var(--fs);}
+
+/* While a sheet is up, what is behind it takes no tap: a tap there only closes
+   the sheet. */
+html.m-phone body:has(.file-tree.m-open) .file-main,
+html.m-phone body:has(.file-tree.m-open) .s-header,
+html.m-phone body:has(.file-tree.m-open) #sidebar,
+html.m-phone body:has(.row-menu) #app{pointer-events:none;}
+html.m-phone .row-menu,html.m-phone .file-tree.m-open{pointer-events:auto;}
+/* A row menu acts on its own row alone, so it gives way to the bar while selecting. */
+body.m-selecting #file-tbody .file-actions-cell .btn{visibility:hidden;}
+
+/* A tapped row keeps the pointer's hover, so by touch or on a phone nothing
+   shows on hover: a row is tinted while pressed, and while selected. */
+html.m-phone .data-table tbody tr:not(.selected):hover,html.m-touch .data-table tbody tr:not(.selected):hover{background:transparent;}
+html.m-phone .data-table tbody tr:not(.selected):active,html.m-touch .data-table tbody tr:not(.selected):active{background:var(--hover);}
+html.m-phone #file-tbody tr.selected,html.m-touch #file-tbody tr.selected,
+html.m-phone #file-tbody tr.selected:hover,html.m-touch #file-tbody tr.selected:hover{background:color-mix(in srgb,var(--accent) 18%,var(--surface));}
+html.m-phone .file-name:hover,html.m-touch .file-name:hover{text-decoration:none;}
+
+/* A selected file row draws its divider in the tint's own blue, so two selected
+   rows stay apart. */
+#file-tbody tr.selected td{border-bottom-color:color-mix(in srgb,var(--accent) 40%,var(--surface));}
+html.m-phone #file-tbody tr.selected{border-bottom-color:color-mix(in srgb,var(--accent) 40%,var(--surface));}
+
+/* A dragged bookmark lifts above the list; the others slide out of its way. */
+#file-tree .tree-item-bm.dragging{position:relative;z-index:1;opacity:1;background:var(--surface2);box-shadow:0 6px 16px rgba(0,0,0,.25);}
+#file-tree .tree-item-bm.m-shift{transition:transform 150ms ease;}
+
+/* The rail's menu lies over the page, which keeps its place and takes no
+   clicks until the menu closes. */
+@media (min-width:600px) and (max-width:899px){
+  #sidebar-wrap{width:var(--sidebar-col-w);flex-shrink:0;}
+  #sidebar.m-rail-open{position:fixed;top:0;bottom:0;left:0;z-index:60;box-shadow:0 0 0 100vmax rgba(0,0,0,.35);}
+  body:has(#sidebar.m-rail-open) #app{pointer-events:none;}
+}
+
+/* A tablet's bookmarks carry a handle and a ✕, so the side list is wider. */
+html.m-touch:not(.m-phone) #file-tree{min-width:200px;}

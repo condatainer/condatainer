@@ -583,6 +583,7 @@ gid('file-list-wrap').addEventListener('contextmenu', async e => {
     '<div class="row-menu-item" onclick="closeRowMenu();' + fn + '">' + iconSvg(icon) + ' ' + label + '</div>';
   _openMenuAt(pos,
     (_clipboard ? mi('content_paste', 'Paste (' + _clipboard.entries.length + ')', 'ctxPaste()') : '') +
+    mi('create_new_folder', 'New folder', 'newFolder(currentPath,()=>navigateFiles(currentPath))') +
     mi('content_copy', 'Copy path', 'ctxCopyPath()') +
     mi('check', 'Select all', 'ctxSelectAll()') +
     mi('refresh', 'Refresh', 'navigateFiles(currentPath)'));
@@ -759,10 +760,12 @@ function _fitPermCols() {
   if (!wrap || !wrap.clientWidth) return;
   const sans = getComputedStyle(document.body).fontFamily;
   const mono = getComputedStyle(document.documentElement).getPropertyValue('--mono').trim();
-  const cell = '13px ' + sans, monoCell = '13px ' + mono;
+  const size = getComputedStyle(document.body);
+  const fs = size.getPropertyValue('--fs').trim(), small = size.getPropertyValue('--fs-sm').trim();
+  const cell = fs + ' ' + sans, monoCell = fs + ' ' + mono;
   // colWidth fits the widest of the header label and the cell texts, plus cell padding.
   const colWidth = (id, label, texts, font, sortable) => {
-    const head = _textWidth('600 12px ' + sans, label.toUpperCase()) + label.length * 0.48 + (sortable ? 16 : 0);
+    const head = _textWidth('600 ' + small + ' ' + sans, label) + (sortable ? 16 : 0);
     const w = Math.ceil(Math.max(head, ...texts.map(t => _textWidth(font, t)))) + 21;
     gid(id).style.width = w + 'px';
     return w;
@@ -974,29 +977,50 @@ async function _dropDanglingBookmark(path) {
   }
 }
 
-/* ── Rename ──────────────────────────────── */
-let _renamePath = null;
-let _renameOrig = null; // original name, so an unchanged submit is a no-op
+/* ── Rename and New folder ───────────────── */
+// The two share one dialog. _nameSubmit takes what was typed.
+let _nameSubmit = null;
 
-function renamePath(path, name) {
-  _renamePath = path;
-  _renameOrig = name;
+function _askName(title, okLabel, value, submit) {
+  _nameSubmit = submit;
+  gid('rename-title').textContent = title;
+  gid('rename-ok-btn').textContent = okLabel;
   const input = gid('rename-input');
-  input.value = name;
+  input.value = value;
   gid('rename-modal').classList.add('open');
   input.focus();
   // pre-select just the base name, not the extension
-  const dot = name.lastIndexOf('.');
+  const dot = value.lastIndexOf('.');
   if (dot > 0) input.setSelectionRange(0, dot);
   else input.select();
 }
 
+function renamePath(path, name) {
+  _askName('Rename', 'Rename', name, newName => {
+    if (newName !== name) doRename(path, newName); // an unchanged name is a no-op
+  });
+}
+
+// newFolder asks for a name, creates that folder in dir and hands the folder
+// it is in to done.
+function newFolder(dir, done) {
+  _askName('New folder', 'Create', '', async name => {
+    try {
+      await _fsRequest('api/fs?path=' + encodeURIComponent(dir), 'POST', { name });
+    } catch (e) {
+      showProgressError('New folder ' + name, e.message);
+      return;
+    }
+    done(dir);
+  });
+}
+
 function confirmRename(mode) {
   gid('rename-modal').classList.remove('open');
-  const path = _renamePath;
-  _renamePath = null;
-  if (mode !== 'yes' || !path) return;
-  doRename(path);
+  const submit = _nameSubmit;
+  _nameSubmit = null;
+  const name = gid('rename-input').value.trim();
+  if (mode === 'yes' && submit && name) submit(name);
 }
 onBackdropClick(gid('rename-modal'), () => confirmRename('cancel'));
 
@@ -1004,9 +1028,7 @@ gid('rename-input').addEventListener('keydown', e => {
   if (e.key === 'Enter') confirmRename('yes');
 });
 
-async function doRename(path) {
-  const newName = gid('rename-input').value.trim();
-  if (!newName || newName === _renameOrig) return;
+async function doRename(path, newName) {
   try {
     const r = await fetch('api/fs?path=' + encodeURIComponent(path), {
       method: 'PATCH',
@@ -1466,8 +1488,7 @@ function openFilePicker(targetId, mode, fallbackId, suffix) {
   gid('fp-title').textContent = mode === 'dir' ? 'Select Directory' : 'Select File';
   const selDirBtn = gid('fp-select-dir-btn');
   if (selDirBtn) selDirBtn.style.display = mode === 'file' ? 'none' : '';
-  _renderFpBookmarkSelect();
-  loadFileBookmarks().then(_renderFpBookmarkSelect); // picks up bookmarks even if the Files tab was never visited this session
+  loadFileBookmarks(); // for Go to, even if the Files tab was never visited
   fpNavigate(fpPath);
   gid('fp-modal').classList.add('open');
 }
@@ -1487,36 +1508,32 @@ function openFilePickerForCallback(initialPath, title, onSelect, opts) {
   gid('fp-title').textContent = title || 'Select Directory';
   const selDirBtn = gid('fp-select-dir-btn');
   if (selDirBtn) selDirBtn.style.display = '';
-  _renderFpBookmarkSelect();
-  loadFileBookmarks().then(_renderFpBookmarkSelect);
+  loadFileBookmarks();
   fpNavigate(fpPath);
   gid('fp-modal').classList.add('open');
 }
 
-// _renderFpBookmarkSelect populates the file picker's "Go to…" dropdown
-// with the permanent shortcuts (Root/$HOME/$SCRATCH) and the bookmarks.
-function _renderFpBookmarkSelect() {
-  const sel = gid('fp-bookmark-select');
-  if (!sel) return;
-  const permanent = [['/', '/ Root']];
-  if (srvHome)    permanent.push([srvHome,    '$HOME']);
-  if (srvScratch) permanent.push([srvScratch, '$SCRATCH']);
-  let html = '<option value="">Go to…</option>' +
-    '<optgroup label="Shortcuts">' +
-      permanent.map(([p, label]) => '<option value="' + escHtml(p) + '">' + escHtml(label) + '</option>').join('') +
-    '</optgroup>';
+// fpToggleGoto opens the picker's "Go to" menu under its button: the
+// shortcuts (Root/$HOME/$SCRATCH) and the bookmarks.
+function fpToggleGoto(ev) {
+  ev.stopPropagation();
+  const reopening = _rowMenuEl && _rowMenuEl.dataset.path === 'goto';
+  closeRowMenu();
+  if (reopening) return;
+  const item = (path, label) =>
+    '<div class="row-menu-item' + (path === fpPath ? ' on' : '') + '" title="' + escHtml(path) +
+      '" onclick="closeRowMenu();fpNavigate(' + jsArg(path) + ')">' + escHtml(label) + '</div>';
+  const shortcuts = [['/', '/ Root']];
+  if (srvHome)    shortcuts.push([srvHome,    '$HOME']);
+  if (srvScratch) shortcuts.push([srvScratch, '$SCRATCH']);
+  let html = '<div class="row-menu-hdr">Shortcuts</div>' + shortcuts.map(s => item(...s)).join('');
   if (fileBookmarks.length) {
-    html += '<optgroup label="Bookmarks">' +
-      fileBookmarks.map(b => '<option value="' + escHtml(b.path) + '">' + escHtml(b.label || b.path) + '</option>').join('') +
-      '</optgroup>';
+    html += '<div class="row-menu-sep"></div><div class="row-menu-hdr">Bookmarks</div>' +
+      fileBookmarks.map(b => item(b.path, b.label || b.path)).join('');
   }
-  sel.innerHTML = html;
-}
-
-function fpJumpToBookmark(selectEl) {
-  const path = selectEl.value;
-  selectEl.value = '';
-  if (path) fpNavigate(path);
+  const rect = ev.currentTarget.getBoundingClientRect();
+  _openMenuAt({ top: rect.bottom + 4, above: rect.top - 4, left: rect.left }, html, 'goto');
+  _rowMenuEl.classList.add('pick-menu');
 }
 
 function _renderFpBreadcrumb(path) { _renderBreadcrumb('fp-bc', path, 'fpNavigate'); }
@@ -1543,6 +1560,7 @@ async function fpNavigate(path) {
     }
     _renderFpBreadcrumb(fpPath);
     _setVal('fp-path-input', fpPath);
+    gid('fp-new-folder-btn').hidden = fpMode !== 'dir';
     const dirs  = entries.filter(e =>  e.is_dir && (showHiddenFiles || !e.name.startsWith('.')));
     const files = fpMode !== 'dir' ? entries.filter(e => !e.is_dir && (showHiddenFiles || !e.name.startsWith('.')) && (!fpSuffix || e.name.endsWith(fpSuffix))) : [];
     gid('fp-body').innerHTML =
@@ -1557,7 +1575,7 @@ async function fpNavigate(path) {
         '<div class="modal-row" onclick="fpSelectDir(' + jsArg(f.path) + ')">' +
           '<span class="modal-row-icon">' + iconSvg('draft') + '</span>' +
           '<span class="modal-row-name">' + escHtml(f.name) + '</span>' +
-          '<span class="modal-row-size mono">' + fmtSize(f.size) + '</span>' +
+          '<span class="modal-row-size">' + fmtSize(f.size) + '</span>' +
           '<span class="modal-row-sel">' +
             '<button class="btn btn-sm btn-primary" onclick="event.stopPropagation();fpSelectDir(' + jsArg(f.path) + ')">Select</button>' +
           '</span></div>'

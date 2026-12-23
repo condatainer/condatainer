@@ -707,10 +707,10 @@ async function toggleHelperBookmark(name, e) {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ name })
         });
-    if (!r.ok) { alert('Could not update bookmark: ' + (await r.text())); return; }
+    if (!r.ok) { showProgressError('Update bookmark', await r.text()); return; }
     helperBookmarks = new Set((await r.json()) || []);
   } catch (err) {
-    alert('Could not update bookmark: ' + err);
+    showProgressError('Update bookmark', String(err));
     return;
   }
   renderHelperList(gid('h-search')?.value);
@@ -939,25 +939,11 @@ gid('cfg-overlay').addEventListener('input', function () {
   gid('ov-clear-btn').disabled = !hasOverlay;
   _scheduleOvCheck(this.value.trim());
 
-  const notice  = gid('ov-notice');
-  const required = !!(selectedHelper && selectedHelper.env_required);
-
-  if (!hasOverlay && selectedHelper) {
-    notice.classList.add('visible');
-    if (required) {
-      notice.classList.add('error');
-      notice.classList.remove('info');
-      gid('ov-notice-icon').setAttribute('href', '#i-error');
-      gid('ov-notice-text').textContent = 'No env overlay selected — required by ' + selectedHelper.name + ' helper';
-    } else {
-      notice.classList.add('info');
-      notice.classList.remove('error');
-      gid('ov-notice-icon').setAttribute('href', '#i-info');
-      gid('ov-notice-text').textContent = 'No env overlay selected — helpful for storing packages and conda env';
-    }
-  } else {
-    notice.classList.remove('visible', 'error', 'info');
-  }
+  // An empty field says in its placeholder whether the helper needs an overlay,
+  // and is marked red where it does.
+  const required = !!selectedHelper?.env_required;
+  this.placeholder = (required ? 'required' : 'optional') + ' — path to env .img';
+  this.classList.toggle('combo-invalid', required && !hasOverlay);
   _applyStartDisabled();
 });
 
@@ -1481,6 +1467,14 @@ function makeComboboxHtml(id, defVal, placeholder) {
   '</div>';
 }
 
+// An open list follows its input when something around it scrolls or resizes.
+function _placeComboLists(e) {
+  if (e.target.classList?.contains('combo-list')) return;
+  document.querySelectorAll('.combo-list.open').forEach(list => list._place?.());
+}
+window.addEventListener('scroll', _placeComboLists, true);
+window.addEventListener('resize', _placeComboLists);
+
 // initCombobox makes the input id a combobox of options.
 //   - An option is a string, or {value, hint, dim, set}: hint shows muted on the right, dim greys the entry,
 //     and set is {id, value}, another field to fill when the entry is picked.
@@ -1536,12 +1530,32 @@ function initCombobox(id, options, isOpen, onChange) {
     if (input._combo.onChange) input._combo.onChange();
   }
 
-  input.addEventListener('focus', () => {
-    list.classList.toggle('open', renderList(input.value));
-  });
+  // The list is fixed to the window so that no scrolling box cuts it off. It
+  // opens under the input, or above it where there is more room there.
+  function placeList() {
+    if (!list.classList.contains('open')) return;
+    const r = input.getBoundingClientRect();
+    const below = window.innerHeight - r.bottom - 8, above = r.top - 8;
+    list.style.maxHeight = '';
+    const want = list.offsetHeight;
+    const up = want > below && above > below;
+    const room = up ? above : below;
+    if (want > room) list.style.maxHeight = room + 'px';
+    list.style.left = r.left + 'px';
+    list.style.minWidth = Math.min(r.width, 360) + 'px';
+    list.style.maxWidth = r.width + 'px';
+    list.style.top = (up ? r.top - list.offsetHeight : r.bottom) + 'px';
+  }
+  function showList(open) {
+    list.classList.toggle('open', open);
+    placeList();
+  }
+  list._place = placeList;
+
+  input.addEventListener('focus', () => showList(renderList(input.value)));
   input.addEventListener('input', () => {
     input.dataset.value = input.value;
-    list.classList.toggle('open', renderList(input.value));
+    showList(renderList(input.value));
     if (input._combo.onChange) input._combo.onChange();
   });
   input.addEventListener('blur', () => {
@@ -1593,6 +1607,7 @@ function _applyStartDisabled() {
   if (btn.parentElement) {
     btn.parentElement.title = noHost ? srvPathTitle
       : _singletonRunning() ? 'Only one ' + selectedHelper.name + ' runs at a time. Open it or stop it from the Jobs tab.'
+      : envMissing ? 'Choose an env overlay to start.'
       : '';
   }
 }
@@ -1871,18 +1886,22 @@ function _renderProjectLine() {
   line.style.display = has ? '' : 'none';
   gid('project-distro-line').style.display = has ? '' : 'none';
   if (!has) return;
-  gid('project-path').textContent = info.root || 'none';
+  // An ignored project has no root in the answer, but it still stands.
+  gid('project-path').textContent = info.root || (info.has_project && _noProject() ? 'ignored' : 'none');
   gid('project-distro').textContent = info.distro || '';
-  gid('project-create-btn').disabled = info.root === info.cwd;
+  // Nothing is created while a standing project is ignored.
+  gid('project-create-btn').disabled = info.root === info.cwd || (info.has_project && _noProject());
 }
 
-// "Ignore project" is shown where a project stands, and is cleared where none does.
+// "Ignore project" can be ticked where a project stands. Where none does it is greyed and cleared.
 function _renderNoProject() {
   const row = gid('no-project-row');
   if (!row) return;
   const has = !!(_projectInfo && _projectInfo.has_project);
-  row.hidden = !has;
-  if (!has) gid('cfg-no-project').checked = false;
+  const box = gid('cfg-no-project');
+  box.disabled = !has;
+  row.classList.toggle('disabled', !has);
+  if (!has) box.checked = false;
 }
 
 function _noProject() {

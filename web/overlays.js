@@ -35,13 +35,13 @@ function renderOverlays(filter) {
   }
   tbody.innerHTML = rows.map(o =>
     '<tr' + (o.description ? ' title="' + escHtml(o.description) + '"' : '') + '>' +
-      '<td class="td-name">' + escHtml(o.name) + '</td>' +
+      '<td class="td-name">' + _ovName(o.name) + '</td>' +
       '<td class="td-muted td-fit">' + escHtml(o.type || '') + '</td>' +
       '<td class="td-muted td-fit">' + escHtml(o.layer || '') + '</td>' +
-      '<td class="mono td-muted td-fit">' + fmtSize(o.size) + '</td>' +
+      '<td class="td-muted td-fit">' + fmtSize(o.size) + '</td>' +
       '<td class="mono path-cell td-muted">' + pathTailHtml(o.path) + '</td>' +
       '<td class="td-nowrap td-fit">' +
-        '<button class="btn btn-sm btn-flat btn-icon" onclick="copyStr(' + jsArg(o.path) + ',this)" title="Copy path">' + iconSvg('content_copy') + '</button>' +
+        '<button class="btn btn-sm btn-flat btn-icon" onclick="copyStr(' + jsArg(o.path) + ',this)" title="Copy path: ' + escHtml(o.path) + '">' + iconSvg('content_copy') + '</button>' +
         (o.protected
           ? ' <span title="' + escHtml(o.protected) + '"><button class="btn btn-sm btn-flat btn-icon btn-icon-danger" disabled>' + iconSvg('delete') + '</button></span>'
           : ' <button class="btn btn-sm btn-flat btn-icon btn-icon-danger" onclick="deleteOverlay(' + jsArg(o.path) + ',' + jsArg(o.name) + ')" title="Delete overlay">' + iconSvg('delete') + '</button>') +
@@ -53,7 +53,7 @@ function renderOverlays(filter) {
 // deleteOverlay confirms, then removes an installed overlay via POST /api/remove.
 async function deleteOverlay(path, name) {
   const ok = await askConfirm('Delete overlay "' + name + '"? This cannot be undone.',
-    { title: 'Delete overlay', okLabel: 'Delete' });
+    { title: 'Delete overlay', okLabel: 'Delete', danger: true });
   if (!ok) return;
   let r;
   try {
@@ -123,6 +123,9 @@ function selectPinnedOverlay(path, name) {
   closeModal('op-modal');
 }
 
+// _ovName is an overlay name that wraps after a slash when it is too long.
+function _ovName(name) { return escHtml(name).replace(/\//g, '/<wbr>'); }
+
 function filterAppOverlays(q) {
   const sqfOvs = allOverlays;
   const terms  = searchTerms(q);
@@ -131,8 +134,8 @@ function filterAppOverlays(q) {
     ? hits.map(o =>
         '<div class="modal-row" onclick="selectOverlay(' + jsArg(o.path) + ')">' +
           '<span class="modal-row-icon">' + iconSvg('hexagon') + '</span>' +
-          '<span class="modal-row-name fw-bold">' + escHtml(o.name) + '</span>' +
-          '<span class="modal-row-size mono">' + fmtSize(o.size) + '</span>' +
+          '<span class="modal-row-name fw-bold">' + _ovName(o.name) + '</span>' +
+          '<span class="modal-row-size">' + fmtSize(o.size) + '</span>' +
           '<span class="modal-row-sel"><button class="btn btn-sm btn-primary">Select</button></span>' +
         '</div>'
       ).join('')
@@ -164,7 +167,7 @@ async function opFileNavigate(path) {
             '<div class="modal-row" onclick="selectExternalOverlay(' + jsArg(f.path) + ')">' +
               '<span class="modal-row-icon">' + iconSvg('draft') + '</span>' +
               '<span class="modal-row-name">' + escHtml(f.name) + '</span>' +
-              '<span class="modal-row-size mono">' + fmtSize(f.size) + '</span>' +
+              '<span class="modal-row-size">' + fmtSize(f.size) + '</span>' +
               '<span class="modal-row-sel"><button class="btn btn-sm btn-primary" onclick="event.stopPropagation();selectExternalOverlay(' + jsArg(f.path) + ')">Select</button></span>' +
             '</div>'
           ).join('')

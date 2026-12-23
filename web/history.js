@@ -53,7 +53,7 @@ function renderHistory(filter) {
       '<tr data-id="' + id + '" tabindex="0" onclick="openDetail(' + jsArg(h.id) + ')">' +
         '<td class="td-name">' + escHtml(h.label || h.name) + '</td>' +
         '<td class="td-fit"><span class="badge ' + badgeClass(h.status) + '">' + escHtml(h.status) + '</span></td>' +
-        '<td class="mono td-muted td-node" title="' + escHtml(h.node || '') + '">' + escHtml(shortNode(h.node) || '—') + '</td>' +
+        '<td class="td-muted td-node" title="' + escHtml(h.node || '') + '">' + escHtml(shortNode(h.node) || '—') + '</td>' +
         '<td class="mono path-cell td-muted">' + pathTailHtml(h.cwd) + '</td>' +
         '<td class="td-muted td-fit">' + (h.ended_at ? fmtRelTime(h.ended_at) : '—') + '</td>' +
         '<td class="td-nowrap td-fit">' +
@@ -90,13 +90,13 @@ async function clearFinishedHistory() {
   const ok = await askConfirm('Remove ' + total + ' finished ' +
     (total === 1 ? 'entry' : 'entries') + ' from history? ' +
     'This cannot be undone.',
-    { title: 'Clear finished history', okLabel: 'Clear' });
+    { title: 'Clear finished history', okLabel: 'Clear', danger: true });
   if (!ok) return;
   try {
     const r = await fetch('api/helpers/finished', { method: 'DELETE' });
-    if (!r.ok) { alert('Could not clear history: ' + await r.text()); return; }
+    if (!r.ok) { showProgressError('Clear history', await r.text()); return; }
   } catch (e) {
-    alert('Could not clear history: ' + e);
+    showProgressError('Clear history', String(e));
     return;
   }
   if (detailJobId && finished.some(h => h.id === detailJobId)) closeDetail();
@@ -136,7 +136,7 @@ async function removeHistoryEntry(ev, id, btn) {
       const msg = await r.text();
       btn.disabled = false;
       btn.innerHTML = iconSvg('delete');
-      alert('Could not remove entry: ' + msg);
+      showProgressError('Remove entry', msg);
       return;
     }
     if (detailJobId === id) closeDetail();
@@ -145,6 +145,6 @@ async function removeHistoryEntry(ev, id, btn) {
   } catch (e) {
     btn.disabled = false;
     btn.innerHTML = iconSvg('delete');
-    alert('Could not remove entry: ' + e);
+    showProgressError('Remove entry', String(e));
   }
 }

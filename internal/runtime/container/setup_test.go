@@ -12,6 +12,7 @@ import (
 
 	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
+	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/scheduler/jobenv"
 	"github.com/condatainer/condatainer/internal/settings/settingstest"
 )
@@ -558,4 +559,46 @@ func TestAutoEnableFakeroot(t *testing.T) {
 			t.Errorf("got (%v, %v, %v), want no change", fakeroot, diagnostics, err)
 		}
 	})
+}
+
+// A :ro or :rw typed on an .img decides the lock it needs and the mode reported, over WritableImg.
+func TestSetupTypedModeDecidesTheImageLock(t *testing.T) {
+	img := filepath.Join(t.TempDir(), "env.img")
+	if err := os.WriteFile(img, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		suffix         string
+		flag, writable bool
+	}{
+		{"", false, false},
+		{"", true, true},
+		{":rw", false, true},
+		{":ro", true, false},
+	} {
+		cfg := SetupConfig{Overlays: []string{img + tc.suffix}, WritableImg: tc.flag}
+		res, err := Setup(cfg)
+		if err != nil {
+			t.Fatalf("%q, flag %v: %v", tc.suffix, tc.flag, err)
+		}
+		if res.WritableImg != tc.writable || res.LastImg != img || !slices.Equal(res.Overlays, []string{img}) {
+			t.Errorf("%q, flag %v: WritableImg = %v, LastImg = %q, Overlays = %v", tc.suffix, tc.flag, res.WritableImg, res.LastImg, res.Overlays)
+		}
+
+		reader, err := image.AcquireLock(img, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = Setup(cfg)
+		reader.Close()
+		if refused := errors.Is(err, image.ErrInUse); refused != tc.writable {
+			t.Errorf("%q, flag %v, with a reader: err = %v, want refused = %v", tc.suffix, tc.flag, err, tc.writable)
+		}
+	}
+}
+
+func TestSetupRefusesTwoImagesWithATypedMode(t *testing.T) {
+	if err := ensureSingleImage([]string{"/x/a.img:rw", "/x/b.img"}); err == nil {
+		t.Error("two .img overlays were accepted")
+	}
 }

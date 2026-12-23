@@ -6,25 +6,35 @@ import (
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
-// FormatOverlayMount formats an overlay path with the appropriate :ro or :rw suffix
+// FormatOverlayMount formats an overlay path for Apptainer's --overlay.
+//   - A writable layer is the bare path when writable, else path:ro. A .sqf is always path:ro.
+//   - A :ro on the path is kept. A :rw is dropped: Apptainer mounts a bare writable layer read-write, and reads anything after the path but :ro as part of the file name.
+//   - Any other file is passed as it is.
 func FormatOverlayMount(path string, writable bool) string {
-	// Check if path already has :ro or :rw suffix
-	if strings.HasSuffix(path, ":ro") || strings.HasSuffix(path, ":rw") {
+	if strings.HasSuffix(path, ":ro") {
 		return path
 	}
-
+	if bare, ok := strings.CutSuffix(path, ":rw"); ok {
+		return bare
+	}
 	if utils.IsWritableLayer(path) {
-		// For the writable layer, add :ro or :rw suffix based on writable flag
 		if writable {
-			return path + ":rw"
+			return path
 		}
 		return path + ":ro"
-	} else if utils.IsSqf(path) {
-		// For .sqf files, always add :ro suffix (they're always read-only)
+	}
+	if utils.IsSqf(path) {
 		return path + ":ro"
 	}
-	// For .sif and other files, no suffix needed
 	return path
+}
+
+// mountsWritable reports whether a writable layer is mounted writable: a :ro or :rw on the path decides, else writable.
+func mountsWritable(overlay string, writable bool) bool {
+	if strings.HasSuffix(overlay, ":ro") {
+		return false
+	}
+	return writable || strings.HasSuffix(overlay, ":rw")
 }
 
 // BuildPathEnv constructs the PATH environment variable from the overlays:

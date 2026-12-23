@@ -67,3 +67,22 @@ func containsPathEntry(pathEnv, entry string) bool {
 	}
 	return false
 }
+
+func TestFormatOverlayMount(t *testing.T) {
+	for _, tc := range []struct {
+		path     string
+		writable bool
+		want     string
+	}{
+		{"/x/env.img", true, "/x/env.img"},
+		{"/x/env.img", false, "/x/env.img:ro"},
+		{"/x/env.img:ro", true, "/x/env.img:ro"},
+		{"/x/env.img:rw", false, "/x/env.img"},
+		{"/x/app.sqf", true, "/x/app.sqf:ro"},
+		{"/x/root.sif", true, "/x/root.sif"},
+	} {
+		if got := FormatOverlayMount(tc.path, tc.writable); got != tc.want {
+			t.Errorf("FormatOverlayMount(%q, %v) = %q, want %q", tc.path, tc.writable, got, tc.want)
+		}
+	}
+}

@@ -77,7 +77,7 @@ func Prepare(ctx context.Context, options Options) (*Plan, error) {
 	}
 
 	// Auto-enable fakeroot if needed for writable .img
-	fakeroot, fakerootDiagnostics, err := container.AutoEnableFakeroot(setupResult.LastImg, options.WritableImg, setupResult.Fakeroot)
+	fakeroot, fakerootDiagnostics, err := container.AutoEnableFakeroot(setupResult.LastImg, setupResult.WritableImg, setupResult.Fakeroot)
 	if err != nil {
 		return nil, err
 	}
@@ -92,7 +92,7 @@ func Prepare(ctx context.Context, options Options) (*Plan, error) {
 		return nil, err
 	}
 
-	if options.WritableImg && utils.IsImg(setupResult.LastImg) {
+	if setupResult.WritableImg && utils.IsImg(setupResult.LastImg) {
 		if err := bin.CheckWritableImg(); err != nil {
 			return nil, fmt.Errorf("cannot mount %s for writing: %w", filepath.Base(setupResult.LastImg), err)
 		}

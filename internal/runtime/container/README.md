@@ -42,7 +42,8 @@ Checks run before anything is locked or mounted. Each describes a container that
 
 - The writable overlay is the `.img`, the diff layer on top of the read-only `.sqf` overlays.
   - A directory holding `upper/` and `work/` counts as one too: `overlay create` installs into such a staging directory before packing it.
-- Only it gets `:rw`, and only when requested. Every other overlay is `:ro`.
+- It is mounted writable only when requested, as a bare path. Every other `.sqf` or `.img` overlay is `:ro`.
+- A `:ro` or `:rw` typed on the overlay wins over `--writable`. The lock, fakeroot and `CNT_CONDA_WRITABLE` follow the mode it is mounted with.
 - Writable adds no `--writable` to Apptainer.
 
 ## Overlay ordering

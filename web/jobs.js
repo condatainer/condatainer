@@ -128,25 +128,30 @@ function jobCardHTML(j, stableJobIds) {
   const stableURL = stableJobIds[j.name] === j.id ? stableHelperURL(j, url) : '';
   const lastMsg = j.last_message || '';
   const id      = escHtml(j.id);
+  // Where it runs: node, folder and env overlay, each only when known.
+  const where = [
+    j.node ? '<span class="jc-node" title="' + escHtml(j.node) + '">' + escHtml(shortNode(j.node)) + '</span>' : '',
+    j.cwd ? pathTailHtml(j.cwd) : '',
+    overlay ? pathTailHtml(overlay, '200px', 'jc-env') : '',
+  ].filter(Boolean).join('<span class="jc-sep">·</span>');
   return (
     '<div class="job-card" id="jcard-' + id + '" tabindex="0" role="button" onclick="openDetail(' + jsArg(j.id) + ')">' +
       '<div class="jc-top">' +
         '<span class="jc-name">' + escHtml(j.name) + '</span>' +
-        '<span class="badge ' + badgeClass(j.status) + '">' + escHtml(j.status) + '</span>' +
+        '<div class="jc-state">' +
+          '<span class="badge ' + badgeClass(j.status) + '">' + escHtml(j.status) + '</span>' +
+          '<div class="jc-walltime" id="jwall-' + id + '">' + walltimeEl + '</div>' +
+          '<div class="jc-stop-wrap" onclick="event.stopPropagation()">' +
+            '<button class="btn btn-danger btn-sm" onclick="stopJob(' + jsArg(j.id) + ',this)">Stop</button>' +
+          '</div>' +
+        '</div>' +
       '</div>' +
-      '<div class="jc-meta">' +
-        '<span title="' + escHtml(j.node || '') + '">' + escHtml(shortNode(j.node) || '—') + '</span><span class="jc-sep">|</span>' +
-        pathTailHtml(j.cwd) +
-        (overlay
-          ? '<span class="jc-sep">|</span>' + pathTailHtml(overlay, '200px')
-          : '') +
-      '</div>' +
-      '<div class="jc-walltime" id="jwall-' + id + '">' + walltimeEl + '</div>' +
+      (where ? '<div class="jc-meta">' + where + '</div>' : '') +
       (lastMsg ? '<div class="jc-lastmsg">"' + escHtml(plainText(lastMsg)) + '"</div>' : '') +
       (url
         ? '<div class="jc-access" onclick="event.stopPropagation()">' +
             '<a class="jc-link" href="' + escHtml(goURL(url)) + '" target="_blank" title="' + escHtml(url) + '">' +
-              '<span class="jc-link-text">' + escHtml(url) + '</span><span class="jc-link-ext">↗</span>' +
+              '<span class="jc-link-text">' + escHtml(url.replace(/^https?:\/\//, '')) + '</span><span class="jc-link-ext">↗</span>' +
             '</a>' +
             '<button class="btn btn-sm jc-icon-btn" onclick="copyStr(' + jsArg(url) + ',this)" title="Copy URL">' + iconSvg('content_copy') + '</button>' +
             (stableURL
@@ -157,9 +162,6 @@ function jobCardHTML(j, stableJobIds) {
           ? '<div class="jc-access"><span class="jc-link jc-link-off" title="' + escHtml(j.link_title || j.link_note) + '">' +
               '<span class="jc-link-text">' + escHtml(j.link_title || j.link_note) + '</span></span></div>'
           : '')) +
-      '<div class="jc-stop-wrap" onclick="event.stopPropagation()">' +
-        '<button class="btn btn-danger btn-sm" onclick="stopJob(' + jsArg(j.id) + ',this)">Stop</button>' +
-      '</div>' +
     '</div>'
   );
 }
@@ -260,7 +262,7 @@ function refreshDetail() {
 // The Jobs list keeps a card for a running job while History is shown, so only
 // the active section is searched.
 function markSelected() {
-  document.querySelectorAll('.job-card,.data-table tbody tr').forEach(e => e.classList.remove('selected'));
+  document.querySelectorAll('.job-card,.data-table tbody tr[data-id]').forEach(e => e.classList.remove('selected'));
   const section = document.querySelector('.section.active');
   if (!detailJobId || !section) return;
   const item = Array.from(section.querySelectorAll('.job-card, tbody tr[data-id]'))
@@ -277,13 +279,6 @@ document.addEventListener('keydown', e => {
   openDetail(item.dataset.id || item.id.replace(/^jcard-/, ''));
 });
 
-// runIdHtml is the run id with the helper's name at its start in bold, and the rest plain.
-function runIdHtml(job) {
-  const id = job.id || '';
-  if (!job.name || !id.startsWith(job.name)) return '<b>' + escHtml(id) + '</b>';
-  return '<b>' + escHtml(job.name) + '</b>' + escHtml(id.slice(job.name.length));
-}
-
 // renderDetail fills the detail panel's header, meta, resources, parameters and
 // buttons from job, and marks its card or row as selected.
 function renderDetail(job) {
@@ -296,7 +291,7 @@ function renderDetail(job) {
   gid('d-badge').innerHTML = '<span class="badge ' + badgeClass(job.status) + '">' + escHtml(job.status) + '</span>';
 
   // Meta — grouped: Location | Container | Job | Access
-  let meta = '<span class="d-key">Run ID</span><span class="d-val">' + runIdHtml(job) + '</span>';
+  let meta = '<span class="d-key">Run ID</span><span class="d-val">' + escHtml(id || '') + '</span>';
   // Location
   meta += '<span class="d-key">Working Dir</span>' + pathTailHtml(job.cwd, null, 'd-val');
   // Container
@@ -432,7 +427,7 @@ function closeDetail() {
   detail.setAttribute('inert', '');
   detail.setAttribute('aria-hidden', 'true');
   if (detail.contains(document.activeElement)) document.activeElement.blur();
-  document.querySelectorAll('.job-card,.data-table tbody tr').forEach(e => e.classList.remove('selected'));
+  document.querySelectorAll('.job-card,.data-table tbody tr[data-id]').forEach(e => e.classList.remove('selected'));
   if (detailSSE) { detailSSE.close(); detailSSE = null; }
   detailJobId = null;
   if (/^#(jobs|history)\/./.test(location.hash)) setHash(location.hash.split('/')[0], false);

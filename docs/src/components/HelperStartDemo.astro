@@ -9,11 +9,11 @@
 	<aside class="hsd-sidebar">
 		<div class="hsd-logo"><span class="hsd-logo-conda">Conda</span><span class="hsd-logo-tainer">Tainer</span></div>
 		<ul class="hsd-nav">
-			<li><button type="button" class="hsd-nav-item" data-tab="jobs" aria-selected="false">Jobs</button></li>
-			<li><button type="button" class="hsd-nav-item" data-tab="start" aria-selected="true">Start</button></li>
-			<li><button type="button" class="hsd-nav-item" data-tab="history" aria-selected="false">History</button></li>
-			<li><span class="hsd-nav-item hsd-off" title="Not in this demo">Overlay</span></li>
-			<li><span class="hsd-nav-item hsd-off" title="Not in this demo">Files</span></li>
+			<li><button type="button" class="hsd-nav-item" data-tab="jobs" aria-selected="false"><svg viewBox="0 -960 960 960" aria-hidden="true"><path d="m380-300 280-180-280-180v360ZM480-80q-83 0-156-31.5T197-197q-54-54-85.5-127T80-480q0-83 31.5-156T197-763q54-54 127-85.5T480-880q83 0 156 31.5T763-763q54 54 85.5 127T880-480q0 83-31.5 156T763-197q-54 54-127 85.5T480-80Zm0-80q134 0 227-93t93-227q0-134-93-227t-227-93q-134 0-227 93t-93 227q0 134 93 227t227 93Zm0-320Z"/></svg>Jobs</button></li>
+			<li><button type="button" class="hsd-nav-item" data-tab="start" aria-selected="true"><svg viewBox="0 -960 960 960" aria-hidden="true"><path d="M440-120v-320H120v-80h320v-320h80v320h320v80H520v320h-80Z"/></svg>Start</button></li>
+			<li><button type="button" class="hsd-nav-item" data-tab="history" aria-selected="false"><svg viewBox="0 -960 960 960" aria-hidden="true"><path d="M480-80q-155 0-269-103T82-440h81q15 121 105.5 200.5T480-160q134 0 227-93t93-227q0-134-93-227t-227-93q-86 0-159.5 42.5T204-640h116v80H88q29-140 139-230t253-90q83 0 156 31.5T763-763q54 54 85.5 127T880-480q0 83-31.5 156T763-197q-54 54-127 85.5T480-80Zm112-232L440-464v-216h80v184l128 128-56 56Z"/></svg>History</button></li>
+			<li><span class="hsd-nav-item hsd-off" title="Not in this demo"><svg viewBox="0 -960 960 960" aria-hidden="true"><path d="M272-120 64-480l208-360h416l208 360-208 360H272Zm46-80h324l161-280-161-280H318L156-480l162 280Zm162-280Z"/></svg>Overlay</span></li>
+			<li><span class="hsd-nav-item hsd-off" title="Not in this demo"><svg viewBox="0 -960 960 960" aria-hidden="true"><path d="M160-160q-33 0-56.5-23.5T80-240v-400q0-33 23.5-56.5T160-720h240l80-80h320q33 0 56.5 23.5T880-720v480q0 33-23.5 56.5T800-160H160Zm73-280h207v-207L233-440Zm-73-40 160-160H160v160Zm0 120v120h640v-480H520v280q0 33-23.5 56.5T440-360H160Zm280-160Z"/></svg>Files</span></li>
 		</ul>
 	</aside>
 
@@ -35,19 +35,19 @@
 					<div class="hsd-divider">Resources</div>
 					<div class="hsd-grid">
 						<label class="hsd-field"><span class="hsd-label">CPUs</span><input class="hsd-input" data-cpus /></label>
-						<label class="hsd-field"><span class="hsd-label">Memory (GB)</span><input class="hsd-input" data-mem /></label>
-						<label class="hsd-field"><span class="hsd-label">Walltime (hours)</span><input class="hsd-input" data-time /></label>
-						<label class="hsd-field"><span class="hsd-label">GPU (optional)</span><input class="hsd-input" data-gpu autocomplete="off" /></label>
+						<label class="hsd-field"><span class="hsd-label">Memory <span class="hsd-note">(GiB)</span></span><input class="hsd-input" data-mem /></label>
+						<label class="hsd-field"><span class="hsd-label">Walltime <span class="hsd-note">(hours)</span></span><input class="hsd-input" data-time /></label>
+						<label class="hsd-field"><span class="hsd-label">GPU <span class="hsd-note">(optional)</span></span><input class="hsd-input" data-gpu autocomplete="off" /></label>
 					</div>
+					<div class="hsd-divider">Environment</div>
 					<div class="hsd-field">
-						<label class="hsd-label" for="hsd-env">Env Overlay (.img)</label>
+						<label class="hsd-label" for="hsd-env">Env overlay <span class="hsd-note">(.img)</span></label>
 						<div class="hsd-row">
-							<input id="hsd-env" class="hsd-input" value="env.img" placeholder="optional" data-env />
+							<input id="hsd-env" class="hsd-input" value="env.img" data-env />
 							<button type="button" class="hsd-btn hsd-ghost" data-clear>Clear</button>
 							<button type="button" class="hsd-btn" data-new>New</button>
 						</div>
 					</div>
-					<div class="hsd-notice" data-notice hidden><span data-notice-text></span></div>
 					<div class="hsd-create" data-create hidden>
 						<div class="hsd-divider">Create env overlay</div>
 						<div class="hsd-grid">
@@ -62,7 +62,7 @@
 							<svg viewBox="0 -960 960 960" aria-hidden="true"><path d="m370-80-16-128q-13-5-24.5-12T307-235l-119 50L78-375l103-78q-1-7-1-13.5v-27q0-6.5 1-13.5L78-585l110-190 119 50q11-8 23-15t24-12l16-128h220l16 128q13 5 24.5 12t22.5 15l119-50 110 190-103 78q1 7 1 13.5v27q0 6.5-2 13.5l103 78-110 190-118-50q-11 8-23 15t-24 12L590-80H370Zm112-260q58 0 99-41t41-99q0-58-41-99t-99-41q-59 0-99.5 41T342-480q0 58 40.5 99t99.5 41Z" /></svg>Defaults
 						</button>
 						<button type="button" class="hsd-btn hsd-success" data-start>
-							<svg viewBox="0 -960 960 960" aria-hidden="true"><path d="M320-200v-560l440 280-440 280Z" /></svg>Start
+							<svg viewBox="0 -960 960 960" aria-hidden="true"><path d="M320-200v-560l440 280-440 280Z" /></svg><span data-start-label>Start</span>
 						</button>
 					</div>
 				</div>
@@ -86,7 +86,7 @@
 					<div class="hsd-title">History</div>
 					<div class="hsd-sub">Past helper runs</div>
 				</div>
-				<button type="button" class="hsd-btn hsd-danger hsd-sm" data-clear-finished>Clear finished</button>
+				<button type="button" class="hsd-btn hsd-danger hsd-text-icon" data-clear-finished><svg viewBox="0 -960 960 960" aria-hidden="true"><path d="M280-120q-33 0-56.5-23.5T200-200v-520h-40v-80h200v-40h240v40h200v80h-40v520q0 33-23.5 56.5T680-120H280Zm400-600H280v520h400v-520ZM360-280h80v-360h-80v360Zm160 0h80v-360h-80v360ZM280-720v520-520Z"/></svg>Clear finished</button>
 			</div>
 			<div class="hsd-tablewrap">
 				<table class="hsd-table">
@@ -118,9 +118,9 @@
 			<div class="hsd-modal-head" data-modal-title>Saved Defaults</div>
 			<div class="hsd-grid">
 				<label class="hsd-field"><span class="hsd-label">CPUs</span><input class="hsd-input" data-saved-cpus /></label>
-				<label class="hsd-field"><span class="hsd-label">Memory (GB)</span><input class="hsd-input" data-saved-mem /></label>
-				<label class="hsd-field"><span class="hsd-label">Walltime (hours)</span><input class="hsd-input" data-saved-time /></label>
-				<label class="hsd-field"><span class="hsd-label">GPU (optional)</span><input class="hsd-input" data-saved-gpu autocomplete="off" /></label>
+				<label class="hsd-field"><span class="hsd-label">Memory <span class="hsd-note">(GiB)</span></span><input class="hsd-input" data-saved-mem /></label>
+				<label class="hsd-field"><span class="hsd-label">Walltime <span class="hsd-note">(hours)</span></span><input class="hsd-input" data-saved-time /></label>
+				<label class="hsd-field"><span class="hsd-label">GPU <span class="hsd-note">(optional)</span></span><input class="hsd-input" data-saved-gpu autocomplete="off" /></label>
 			</div>
 			<div class="hsd-modal-foot">
 				<button type="button" class="hsd-btn" data-modal-cancel>Cancel</button>
@@ -132,19 +132,24 @@
 
 <style is:global>
 	.hsd {
-		--bg: #ffffff;
-		--surface: #f6f8fa;
-		--surface2: #eaeef2;
-		--hover: #e3e8ee;
-		--border: #d0d7de;
+		--bg: #eff1f5;
+		--surface: #f9fafb;
+		--surface2: #e5e8ee;
+		--hover: #eceff4;
+		--border: #dbe0e8;
 		--text: #1f2328;
 		--muted: #656d76;
+		--field: var(--surface);
 		--accent: #0969da;
+		--accent-fill: #0969da;
 		--success: #1a7f37;
+		--success-text: #1a7f37;
 		--warn: #9a6700;
 		--danger: #cf222e;
-		--radius: 6px;
-		--radius-sm: 4px;
+		--danger-text: #cf222e;
+		--radius: 12px;
+		--radius-sm: 8px;
+		--card-shadow: 0 1px 3px rgba(16, 24, 40, 0.07);
 		--mono: 'SF Mono', 'Cascadia Code', 'Consolas', 'Liberation Mono', monospace;
 		--sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
 
@@ -152,6 +157,7 @@
 		border: 1px solid var(--border);
 		border-radius: var(--radius);
 		color: var(--text);
+		color-scheme: light;
 		display: flex;
 		font-family: var(--sans);
 		font-size: 14px;
@@ -161,17 +167,22 @@
 		overflow: hidden;
 	}
 	[data-theme='dark'] .hsd {
-		--bg: #0d1117;
-		--surface: #161b22;
-		--surface2: #1c2128;
-		--hover: #262c36;
-		--border: #30363d;
+		--bg: #0f1218;
+		--surface: #1a1f28;
+		--surface2: #242b37;
+		--hover: #2a3240;
+		--border: #2a3140;
 		--text: #c9d1d9;
 		--muted: #99a1ab;
-		--accent: #58a6ff;
+		--field: var(--bg);
+		--accent: #69a9f0;
+		--accent-fill: #3b72b5;
 		--success: #2ea043;
+		--success-text: #56c271;
 		--warn: #d29922;
 		--danger: #c0392b;
+		--danger-text: #f08a80;
+		color-scheme: dark;
 	}
 	.hsd * {
 		box-sizing: border-box;
@@ -188,9 +199,9 @@
 		align-items: center;
 		border-bottom: 1px solid var(--border);
 		display: flex;
-		font-size: 13px;
-		font-weight: 700;
-		height: 44px;
+		font-size: 14px;
+		font-weight: 600;
+		height: 48px;
 		padding: 0 10px;
 	}
 	.hsd-logo-conda {
@@ -212,9 +223,8 @@
 		cursor: pointer;
 		display: flex;
 		font: inherit;
-		font-size: 14px;
-		font-weight: 500;
-		gap: 6px;
+		font-weight: 600;
+		gap: 8px;
 		padding: 8px 10px;
 		text-align: left;
 		width: 100%;
@@ -249,9 +259,12 @@
 		justify-content: space-between;
 		margin-bottom: 20px;
 	}
-	.hsd-sm {
-		font-size: 12px;
-		padding: 3px 8px;
+	.hsd-header .hsd-btn:not(.hsd-danger) {
+		background: var(--surface);
+		border-color: var(--border);
+	}
+	.hsd-header .hsd-danger {
+		border-color: color-mix(in srgb, var(--danger) 35%, transparent);
 	}
 	.hsd-text-icon {
 		gap: 4px;
@@ -282,10 +295,12 @@
 		background: var(--surface);
 		border: 1px solid var(--border);
 		border-radius: var(--radius);
+		box-shadow: var(--card-shadow);
 		display: flex;
 		flex: 0 0 8.5rem;
 		flex-direction: column;
 		align-self: flex-start;
+		overflow: hidden;
 	}
 	.hsd-item {
 		background: none;
@@ -323,6 +338,7 @@
 		background: var(--surface);
 		border: 1px solid var(--border);
 		border-radius: var(--radius);
+		box-shadow: var(--card-shadow);
 		display: flex;
 		flex: 1;
 		flex-direction: column;
@@ -332,13 +348,10 @@
 	}
 	.hsd-divider {
 		align-items: center;
-		color: var(--muted);
 		display: flex;
 		font-size: 12px;
 		font-weight: 600;
 		gap: 8px;
-		letter-spacing: 0.05em;
-		text-transform: uppercase;
 	}
 	.hsd-divider::after {
 		background: var(--border);
@@ -360,16 +373,15 @@
 		color: var(--muted);
 		font-size: 12px;
 		font-weight: 600;
-		letter-spacing: 0.04em;
-		text-transform: uppercase;
 	}
 	.hsd-input {
-		background: var(--bg);
+		background: var(--field);
 		border: 1px solid var(--border);
 		border-radius: var(--radius-sm);
 		color: var(--text);
-		font-family: var(--mono);
-		font-size: 13px;
+		font-family: var(--sans);
+		font-size: 14px;
+		min-height: 32px;
 		outline: none;
 		padding: 6px 10px;
 		width: 100%;
@@ -386,24 +398,24 @@
 	}
 	.hsd-btn {
 		align-items: center;
-		background: var(--surface);
-		border: 1px solid var(--border);
+		background: var(--surface2);
+		border: 1px solid transparent;
 		border-radius: var(--radius-sm);
 		color: var(--text);
 		cursor: pointer;
 		display: inline-flex;
 		font: inherit;
-		font-size: 13px;
-		font-weight: 500;
-		padding: 5px 12px;
+		font-size: 12px;
+		font-weight: 600;
+		justify-content: center;
+		padding: 4px 10px;
 		white-space: nowrap;
 	}
 	.hsd-btn:hover {
-		background: var(--hover);
+		background: color-mix(in srgb, var(--surface2) 92%, var(--text));
 	}
 	.hsd-ghost {
 		background: transparent;
-		border-color: var(--border);
 		color: var(--muted);
 	}
 	.hsd-success {
@@ -421,26 +433,14 @@
 		height: 18px;
 		width: 18px;
 	}
-	.hsd-notice {
-		align-items: center;
-		border: 1px solid var(--border);
-		border-radius: var(--radius-sm);
-		color: var(--muted);
-		display: flex;
-		font-size: 12px;
-		padding: 6px 10px;
-	}
-	.hsd-notice[data-level='error'] {
-		border-color: var(--danger);
-		color: var(--danger);
-	}
-	.hsd-notice[hidden] {
-		display: none;
-	}
 	.hsd-create {
+		background: var(--surface2);
+		border: 1px solid var(--border);
+		border-radius: var(--radius);
 		display: flex;
 		flex-direction: column;
 		gap: 10px;
+		padding: 10px 12px;
 	}
 	.hsd-create[hidden] {
 		display: none;
@@ -473,9 +473,9 @@
 		display: none;
 	}
 	.hsd-modal {
-		background: var(--bg);
-		border: 1px solid var(--border);
+		background: var(--surface);
 		border-radius: var(--radius);
+		box-shadow: 0 20px 50px rgba(0, 0, 0, 0.3);
 		display: flex;
 		flex-direction: column;
 		gap: 14px;
@@ -484,7 +484,7 @@
 		width: 24rem;
 	}
 	.hsd-modal-head {
-		font-size: 15px;
+		font-size: 14px;
 		font-weight: 600;
 	}
 	.hsd-modal-foot {
@@ -493,22 +493,53 @@
 		justify-content: flex-end;
 	}
 	.hsd-primary {
-		background: var(--accent);
-		border-color: var(--accent);
+		background: var(--accent-fill);
 		color: #fff;
 	}
 	.hsd-primary:hover {
-		background: color-mix(in srgb, var(--accent) 86%, #000);
+		background: color-mix(in srgb, var(--accent-fill) 86%, #000);
 	}
 	.hsd-danger {
-		background: var(--danger);
-		border-color: var(--danger);
-		color: #fff;
+		background: color-mix(in srgb, var(--danger) 13%, var(--surface));
+		color: var(--danger-text);
 	}
 	.hsd button:focus-visible,
 	.hsd input:focus-visible {
 		outline: 2px solid var(--accent);
 		outline-offset: 1px;
+	}
+
+	/* A typed path is monospace at the small size; its placeholder is not. */
+	#hsd-env,
+	[data-ov-path],
+	[data-ov-pkgs] {
+		font-family: var(--mono);
+		font-size: 12px;
+	}
+	.hsd .hsd-input::placeholder {
+		font-family: var(--sans);
+		font-size: 14px;
+	}
+	.hsd-input.hsd-invalid {
+		border-color: color-mix(in srgb, var(--danger) 50%, transparent);
+	}
+	.hsd-note {
+		font-weight: 400;
+	}
+	.hsd-nav-item svg {
+		fill: currentColor;
+		flex-shrink: 0;
+		height: 18px;
+		width: 18px;
+	}
+	.hsd-card-right {
+		align-items: center;
+		display: flex;
+		gap: 9px;
+		margin-left: auto;
+	}
+	.hsd-node {
+		flex-shrink: 0;
 	}
 
 	/* Jobs */
@@ -528,12 +559,12 @@
 		color: var(--muted);
 		cursor: pointer;
 		font: inherit;
-		padding: 6px 12px;
+		font-weight: 600;
+		padding: 8px 16px;
 	}
 	.hsd-tab[aria-selected='true'] {
 		border-bottom-color: var(--accent);
-		color: var(--text);
-		font-weight: 600;
+		color: var(--accent);
 	}
 	.hsd-hm-body {
 		height: 11rem;
@@ -556,8 +587,7 @@
 		min-width: 0;
 	}
 	.hsd-badge[data-state='added'] {
-		background: color-mix(in srgb, var(--success) 15%, transparent);
-		color: var(--success);
+		color: var(--success-text);
 	}
 	.hsd-list-empty {
 		align-items: flex-start;
@@ -581,8 +611,8 @@
 		background: var(--surface);
 		border: 1px solid var(--border);
 		border-radius: var(--radius);
-		padding: 14px 16px;
-		position: relative;
+		box-shadow: var(--card-shadow);
+		padding: 12px 16px;
 		transition: border-color 150ms;
 	}
 	.hsd-card:hover {
@@ -591,34 +621,39 @@
 	.hsd-card-top {
 		align-items: center;
 		display: flex;
-		gap: 9px;
-		margin-bottom: 5px;
-		padding-right: 80px;
+		flex-wrap: wrap;
+		gap: 2px 9px;
+		margin-bottom: 6px;
+		min-height: 28px;
 	}
 	.hsd-name {
-		font-size: 15px;
+		font-size: 16px;
 		font-weight: 600;
 	}
 	.hsd-badge {
-		border-radius: 999px;
+		align-items: center;
 		display: inline-flex;
 		font-size: 12px;
 		font-weight: 600;
+		gap: 6px;
 		line-height: 1.5;
-		padding: 2px 8px;
+	}
+	.hsd-badge::before {
+		background: currentColor;
+		border-radius: 50%;
+		content: '';
+		height: 7px;
+		width: 7px;
 	}
 	.hsd-badge[data-state='pending'],
 	.hsd-badge[data-state='starting'] {
-		background: color-mix(in srgb, var(--warn) 15%, transparent);
 		color: var(--warn);
 	}
 	.hsd-badge[data-state='done'] {
-		background: var(--surface2);
 		color: var(--muted);
 	}
 	.hsd-badge[data-state='running'] {
-		background: color-mix(in srgb, var(--success) 15%, transparent);
-		color: var(--success);
+		color: var(--success-text);
 	}
 	.hsd-meta {
 		align-items: center;
@@ -642,13 +677,14 @@
 	}
 	.hsd-walltime {
 		color: var(--muted);
-		font-size: 13px;
-		margin-bottom: 7px;
+		font-size: 14px;
+		white-space: nowrap;
 	}
 	.hsd-access {
 		align-items: center;
 		display: flex;
 		gap: 6px;
+		margin-top: 8px;
 		min-width: 0;
 	}
 	.hsd-link {
@@ -660,8 +696,8 @@
 		cursor: default;
 		display: flex;
 		flex: 1;
-		font-size: 13px;
-		font-weight: 500;
+		font-size: 14px;
+		font-weight: 600;
 		gap: 5px;
 		height: 34px;
 		min-width: 0;
@@ -688,19 +724,13 @@
 		height: 18px;
 		width: 18px;
 	}
-	.hsd-stop {
-		padding: 3px 8px;
-		font-size: 12px;
-		position: absolute;
-		right: 16px;
-		top: 14px;
-	}
 
 	/* History */
 	.hsd-tablewrap {
 		background: var(--surface);
 		border: 1px solid var(--border);
 		border-radius: var(--radius);
+		box-shadow: var(--card-shadow);
 		overflow-x: auto;
 	}
 	.hsd-table {
@@ -713,10 +743,8 @@
 		color: var(--muted);
 		font-size: 12px;
 		font-weight: 600;
-		letter-spacing: 0.04em;
 		padding: 7px 10px;
 		text-align: left;
-		text-transform: uppercase;
 		white-space: nowrap;
 	}
 	.hsd-table td {
@@ -739,7 +767,7 @@
 	}
 	.hsd-td-mono {
 		font-family: var(--mono);
-		font-size: 13px;
+		font-size: 12px;
 	}
 	.hsd-td-empty {
 		color: var(--muted);
@@ -906,28 +934,26 @@
 		const startButton = q<HTMLButtonElement>('[data-start]');
 		const defaultsButton = q<HTMLButtonElement>('[data-defaults]');
 
-		const notice = q('[data-notice]');
-		const noticeText = q('[data-notice-text]');
 		const create = q('[data-create]');
-		// Without an environment overlay the dashboard says so, and blocks Start when the helper needs one.
-		function refreshNotice() {
-			const required = !!OFFERED.find((o) => o.name === helper)?.envRequired;
-			const none = env.value.trim() === '';
-			notice.hidden = !helper || !none;
-			notice.dataset.level = required ? 'error' : 'info';
-			noticeText.textContent = required
-				? `No env overlay selected \u2014 required by ${helper} helper`
-				: 'No env overlay selected \u2014 helpful for storing packages and conda env';
-			startButton.disabled = !helper || (none && required);
-		}
-		env.addEventListener('input', refreshNotice);
+		const startLabel = q('[data-start-label]');
+	// The overlay field says whether the helper needs one, and Start waits for it.
+	function refreshEnv() {
+		const required = !!OFFERED.find((o) => o.name === helper)?.envRequired;
+		const missing = required && env.value.trim() === '';
+		env.placeholder = `${required ? 'required' : 'optional'} \u2014 path to env .img`;
+		env.classList.toggle('hsd-invalid', missing);
+		startLabel.textContent = helper ? `Start ${helper}` : 'Start';
+		startButton.disabled = !helper || missing;
+		startButton.title = missing ? 'Choose an env overlay to start.' : '';
+	}
+	env.addEventListener('input', refreshEnv);
 
-		function select(name: string) {
+	function select(name: string) {
 			helper = name;
 			for (const item of list.querySelectorAll<HTMLElement>('[data-helper]')) {
 				item.setAttribute('aria-checked', String(item.dataset.helper === name));
 			}
-			refreshNotice();
+			refreshEnv();
 			defaultsButton.disabled = !name;
 			refreshPlaceholders();
 		}
@@ -1038,7 +1064,7 @@
 
 		q('[data-clear]').addEventListener('click', () => {
 			env.value = '';
-			refreshNotice();
+			refreshEnv();
 		});
 		const ovPath = q<HTMLInputElement>('[data-ov-path]');
 		q('[data-new]').addEventListener('click', () => {
@@ -1048,7 +1074,7 @@
 		q('[data-ov-create]').addEventListener('click', () => {
 			env.value = ovPath.value.trim() || 'env.img';
 			create.hidden = true;
-			refreshNotice();
+			refreshEnv();
 		});
 
 		function refreshJobs() {
@@ -1120,8 +1146,7 @@
 			const url = `http://${id}.localhost:13182/`;
 			const stable = `http://${name}.localhost:13182/`;
 			const firstOfName = ![...jobs.children].some((card) => (card as HTMLElement).dataset.name === name);
-			const request = `${cpus} CPUs · ${mem} GB${gpu ? ' · GPU ' + gpu : ''}`;
-			const entry: Entry = { name, status: 'pending', node: '—', cwd: '/home/you/project', ended: '—', cpus, mem, hours, gpu, overlay, timers: [] };
+				const entry: Entry = { name, status: 'pending', node: '—', cwd: '/home/you/project', ended: '—', cpus, mem, hours, gpu, overlay, timers: [] };
 			history.unshift(entry);
 
 			const card = el('div', 'hsd-card');
@@ -1132,14 +1157,14 @@
 			top.append(el('span', 'hsd-name', name), state);
 
 			const meta = el('div', 'hsd-meta');
-			const node = el('span', '', '—');
-			const tail = (text: string) => el('span', 'hsd-tail', text);
-			meta.append(node, el('span', 'hsd-sep', '|'), tail(entry.cwd));
-			if (overlay) meta.append(el('span', 'hsd-sep', '|'), tail(overlay));
+		const node = el('span', 'hsd-node');
+		const tail = (text: string) => el('span', 'hsd-tail', text);
+		meta.append(tail(entry.cwd));
+		if (overlay) meta.append(el('span', 'hsd-sep', '·'), tail(overlay));
 
-			const walltime = el('div', 'hsd-walltime', `⏱ ${hours}:00:00 · ${request}`);
+		const walltime = el('span', 'hsd-walltime', `Walltime ${String(hours).padStart(2, '0')}:00:00`);
 
-			const access = el('div', 'hsd-access');
+		const access = el('div', 'hsd-access');
 			const link = el('div', 'hsd-link');
 			link.title = url;
 			link.append(el('span', 'hsd-link-text', url), el('span', 'hsd-link-ext', '↗'));
@@ -1156,7 +1181,10 @@
 			const stop = el('button', 'hsd-btn hsd-danger hsd-stop', 'Stop') as HTMLButtonElement;
 			stop.type = 'button';
 
-			card.append(top, meta, walltime, access, stop);
+			const right = el('div', 'hsd-card-right');
+		right.append(walltime, stop);
+		top.append(right);
+		card.append(top, meta, access);
 			jobs.prepend(card);
 			refreshJobs();
 			renderHistory();
@@ -1168,13 +1196,14 @@
 					state.textContent = 'starting';
 					state.dataset.state = 'starting';
 					node.textContent = 'cn101';
+				meta.prepend(node, el('span', 'hsd-sep', '·'));
 					renderHistory();
 				}, 800),
 				window.setTimeout(() => {
 					entry.status = 'running';
 					state.textContent = 'running';
 					state.dataset.state = 'running';
-					walltime.textContent = `Ends in ${hours - 1}h 59m · ${request}`;
+					walltime.textContent = `Ends in ${hours - 1}h 59m`;
 					access.hidden = false;
 					renderHistory();
 				}, 1800),

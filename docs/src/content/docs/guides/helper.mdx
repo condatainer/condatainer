@@ -118,10 +118,10 @@ In the demo below, code-server is already added. Click **Manage** to add another
   <TabItem label="Env">
     The **Env Overlay (.img)** field on the **Start** tab holds the writable environment overlay, where packages are installed (see [Environment Overlay](environments.md)).
 
-    With the field empty, the tab shows a message under it:
+    An empty field reads `optional` or `required`:
 
-    - `No env overlay selected — required by <helper> helper`: the helper needs one for its packages. **Start** stays disabled until you select one.
-    - `No env overlay selected — helpful for storing packages and conda env`: the helper runs without one.
+    - `required`: the helper needs one for its packages. The field is red, and **Start** stays disabled until you select one.
+    - `optional`: the helper runs without one.
 
     Click **New** to create an overlay on the fly. The **Create env overlay** form takes a path (`env.img` by default), a size and extra packages. **Create & Use** puts the new overlay in the field.
 

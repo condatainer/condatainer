@@ -485,7 +485,11 @@ function askConfirm(message, opts) {
   opts = opts || {};
   gid('confirm-modal-title').textContent = opts.title || 'Confirm';
   gid('confirm-modal-message').textContent = message;
-  gid('confirm-modal-ok-btn').textContent = opts.okLabel || 'OK';
+  const okBtn = gid('confirm-modal-ok-btn');
+  okBtn.textContent = opts.okLabel || 'OK';
+  // opts.danger marks an action that stops or removes something.
+  okBtn.classList.toggle('btn-danger', !!opts.danger);
+  okBtn.classList.toggle('btn-primary', !opts.danger);
   gid('confirm-modal').classList.add('open');
   return new Promise(resolve => { _confirmResolve = resolve; });
 }

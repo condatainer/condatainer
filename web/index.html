@@ -2,10 +2,11 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>CondaTainer</title>
 <link rel="icon" type="image/svg+xml" href="static/favicon.svg">
 <link rel="stylesheet" href="static/style.css">
+<link rel="stylesheet" href="static/mobile.css">
 </head>
 <body>
 <!-- ── Sidebar ───────────────────────────── -->
@@ -99,36 +100,37 @@
               <input class="field-input" id="cfg-cpu">
             </div>
             <div class="field">
-              <label class="field-label">Memory (GiB)</label>
+              <label class="field-label">Memory <span class="field-note">(GiB)</span></label>
               <input class="field-input" id="cfg-mem">
             </div>
             <div class="field">
-              <label class="field-label">Walltime (hours)</label>
+              <label class="field-label">Walltime <span class="field-note">(hours)</span></label>
               <input class="field-input" id="cfg-wall">
             </div>
             <div class="field">
-              <label class="field-label">GPU (optional)</label>
+              <label class="field-label">GPU <span class="field-note">(optional)</span></label>
               <div class="combo-wrap" id="combo-cfg-gpu">
                 <input class="field-input combo-input" id="cfg-gpu" autocomplete="off">
                 <div class="combo-list" id="combo-list-cfg-gpu"></div>
               </div>
             </div>
             <div class="field">
-              <label class="field-label">Account (optional)</label>
+              <label class="field-label">Account <span class="field-note">(optional)</span></label>
               <input class="field-input" id="cfg-account">
             </div>
             <div class="field">
-              <label class="field-label">Partition (optional)</label>
+              <label class="field-label">Partition <span class="field-note">(optional)</span></label>
               <div class="combo-wrap" id="combo-cfg-partition">
                 <input class="field-input combo-input" id="cfg-partition" autocomplete="off">
                 <div class="combo-list" id="combo-list-cfg-partition"></div>
               </div>
             </div>
           </div>
+          <div class="f-divider f-environment">Environment</div>
           <div class="field">
-            <label class="field-label">Working Directory</label>
+            <label class="field-label">Working directory</label>
             <div class="field-row">
-              <input class="field-input" id="cfg-cwd" placeholder="Working directory (default: current)">
+              <input class="field-input mono" id="cfg-cwd" placeholder="Working directory (default: current)">
               <button class="btn btn-sm" id="cfg-cwd-browse-btn" onclick="openFilePicker('cfg-cwd','dir')">Browse</button>
             </div>
             <div class="project-line" id="project-line">
@@ -138,38 +140,34 @@
             </div>
             <div class="project-line" id="project-distro-line">
               <span class="project-label">Distro</span>
-              <span class="mono" id="project-distro"></span>
+              <span id="project-distro"></span>
               <div class="project-actions">
-                <label class="toggle-lbl" id="no-project-row" title="Ignore the project's lock, root and distro for this start" hidden>
-                  <input type="checkbox" id="cfg-no-project"> Ignore project
+                <label class="toggle-lbl disabled" id="no-project-row" title="Ignore the project's lock, root and distro for this start">
+                  <input type="checkbox" id="cfg-no-project" disabled> Ignore project
                 </label>
-                <button class="btn btn-sm btn-primary" id="project-history-btn" disabled onclick="openReuseModal()">Overlay history</button>
+                <button class="btn btn-sm" id="project-history-btn" disabled onclick="openReuseModal()">Overlay history</button>
               </div>
             </div>
           </div>
           <div class="field">
-            <label class="field-label">Env Overlay (.img)</label>
+            <label class="field-label">Env overlay <span class="field-note">(.img)</span></label>
             <div class="field-row">
-              <input class="field-input" id="cfg-overlay" placeholder="optional — path to env .img">
+              <input class="field-input mono" id="cfg-overlay" placeholder="optional — path to env .img">
               <button class="btn btn-sm btn-ghost" id="ov-clear-btn" disabled onclick="clearEnvOverlay()">Clear</button>
               <button class="btn btn-sm" id="cfg-overlay-browse-btn" onclick="openFilePicker('cfg-overlay','file','cfg-cwd','.img')">Browse</button>
               <button class="btn btn-sm" id="ov-new-btn" onclick="toggleOverlayCreate()">New</button>
-            </div>
-            <div class="ov-notice" id="ov-notice">
-              <svg class="icon"><use id="ov-notice-icon" href="#i-info"></use></svg>
-              <span id="ov-notice-text"></span>
             </div>
             <div class="ov-create" id="ov-edit-form">
               <div class="f-divider">Edit env overlay</div>
               <div class="form-grid">
                 <div class="field">
-                  <label class="field-label">New size <span id="ov-edit-cur-size" style="font-weight:400;color:var(--muted)"></span></label>
+                  <label class="field-label">New size <span id="ov-edit-cur-size" class="field-note"></span></label>
                   <input class="field-input" id="ov-edit-size" placeholder="e.g. 30G">
                 </div>
               </div>
               <div class="field" id="ov-edit-pkgs-wrap" style="display:none">
                 <div class="field-label">Installed packages</div>
-                <div id="ov-edit-pkg-list" style="font-size:12px;font-family:var(--mono);color:var(--muted);max-height:72px;overflow-y:auto;line-height:1.8;word-break:break-all;"></div>
+                <div id="ov-edit-pkg-list" style="font-size:var(--fs-sm);font-family:var(--mono);color:var(--muted);max-height:72px;overflow-y:auto;line-height:1.8;word-break:break-all;"></div>
               </div>
               <div class="field">
                 <label class="field-label">Remove packages</label>
@@ -188,7 +186,7 @@
               <div class="form-grid">
                 <div class="field">
                   <label class="field-label">Path</label>
-                  <input class="field-input" id="ov-name" placeholder="env.img or /full/path/to/env.img" oninput="gid('ov-create-btn').disabled=!this.value.trim()">
+                  <input class="field-input mono" id="ov-name" placeholder="env.img or /full/path/to/env.img" oninput="gid('ov-create-btn').disabled=!this.value.trim()">
                 </div>
                 <div class="field">
                   <label class="field-label">Size</label>
@@ -198,7 +196,7 @@
               <div id="ov-token-wrap"></div>
               <div class="field">
                 <label class="field-label">Extra packages</label>
-                <input class="field-input" id="ov-pkgs" placeholder="additional packages">
+                <input class="field-input mono" id="ov-pkgs" placeholder="additional packages">
               </div>
               <div id="ov-pkg-preview-wrap">
                 <div class="field-label">Package review</div>
@@ -210,9 +208,9 @@
             </div>
           </div>
           <div class="field">
-            <label class="field-label">Module Overlays (.sqf)</label>
+            <label class="field-label">Module overlays <span class="field-note">(.sqf)</span></label>
             <div id="cfg-modules-list"></div>
-            <button class="btn btn-sm btn-start" onclick="openOverlayPicker('module')"><svg class="icon"><use href="#i-add_2"></use></svg>Add overlay</button>
+            <button class="btn btn-sm btn-start" onclick="openOverlayPicker('module')"><svg class="icon"><use href="#i-add_2"></use></svg>Add module overlay</button>
           </div>
           <div class="field-grid">
             <div id="helper-slots-wrap"></div>
@@ -283,6 +281,7 @@
               <input class="path-box-input" id="path-input"
                      placeholder="Type a path and press Enter" spellcheck="false" hidden>
             </div>
+            <button class="btn btn-sm btn-ghost btn-icon" id="new-folder-btn" onclick="newFolder(currentPath, () => navigateFiles(currentPath))" title="New folder"><svg class="icon"><use href="#i-create_new_folder"></use></svg></button>
             <button class="btn btn-sm btn-ghost btn-icon" id="refresh-files-btn" onclick="navigateFiles(currentPath)" title="Refresh"><svg class="icon"><use href="#i-refresh"></use></svg></button>
             <button class="btn btn-sm btn-ghost btn-icon" id="bookmark-star-btn" onclick="toggleBookmark(currentPath)" title="Bookmark this folder"></button>
             <input type="file" id="upload-file-input" multiple hidden onchange="handleUploadInputChange(this,false)">
@@ -406,13 +405,12 @@
       <button class="btn btn-ghost btn-sm btn-icon" onclick="closeModal('fp-modal')"><svg class="icon"><use href="#i-close"></use></svg></button>
     </div>
     <div class="modal-toolbar">
-      <select class="field-input" id="fp-bookmark-select" onchange="fpJumpToBookmark(this)">
-        <option value="">Go to…</option>
-      </select>
+      <button class="btn btn-sm" id="fp-goto-btn" onclick="fpToggleGoto(event)">Go to<svg class="icon"><use href="#i-expand_more"></use></svg></button>
       <div class="path-box">
         <div class="path-box-crumbs" id="fp-bc" title="Click to edit the path"></div>
         <input class="path-box-input" id="fp-path-input" placeholder="Type a path and press Enter" spellcheck="false" hidden>
       </div>
+      <button class="btn btn-sm btn-icon" id="fp-new-folder-btn" onclick="newFolder(fpPath, fpNavigate)" title="New folder"><svg class="icon"><use href="#i-create_new_folder"></use></svg></button>
     </div>
     <div class="modal-body" id="fp-body"></div>
     <div class="modal-ftr">
@@ -503,9 +501,9 @@
       <div class="modal-body" id="hm-installed-list"></div>
     </div>
     <div class="modal-ftr oc-ftr">
-      <label class="hm-layer" id="hm-layer-wrap" hidden>Add to <select id="hm-layer" onchange="hmRender()"></select></label>
+      <span class="hm-layer" id="hm-layer-wrap" hidden>Add to <button class="btn btn-sm" id="hm-layer" onclick="hmToggleLayer(event)"></button></span>
       <div class="btn-row">
-        <button class="btn btn-sm" id="hm-upgrade-all" onclick="hmUpgradeAll()" hidden>Upgrade all</button>
+        <button class="btn btn-sm btn-primary" id="hm-upgrade-all" onclick="hmUpgradeAll()" hidden>Upgrade all</button>
         <button class="btn btn-sm" onclick="closeModal('hm-modal')">Close</button>
       </div>
     </div>
@@ -570,7 +568,7 @@
 <div class="modal-backdrop" id="rename-modal">
   <div class="modal modal-sm">
     <div class="modal-hdr">
-      <span>Rename</span>
+      <span id="rename-title">Rename</span>
       <button class="btn btn-ghost btn-sm btn-icon" onclick="confirmRename('cancel')"><svg class="icon"><use href="#i-close"></use></svg></button>
     </div>
     <div class="modal-body modal-body-pad">
@@ -578,7 +576,7 @@
     </div>
     <div class="modal-ftr modal-ftr-end">
       <button class="btn btn-sm" onclick="confirmRename('cancel')">Cancel</button>
-      <button class="btn btn-sm btn-primary" onclick="confirmRename('yes')">Rename</button>
+      <button class="btn btn-sm btn-primary" id="rename-ok-btn" onclick="confirmRename('yes')">Rename</button>
     </div>
   </div>
 </div>
@@ -609,6 +607,7 @@
 <script src="static/overlays.js"></script>
 <script src="static/history.js"></script>
 <script src="static/files.js"></script>
+<script src="static/mobile.js"></script>
 <script>
   /* init — runs after all modules are loaded */
   pollStatus();

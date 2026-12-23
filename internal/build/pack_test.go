@@ -287,7 +287,7 @@ func TestPackedImageExcludesBuildScratch(t *testing.T) {
 }
 
 func TestSquashfsProgressFollowsQuietMode(t *testing.T) {
-	script := squashfsScript("mksquashfs", []string{"/cnt"}, "/images/out.sqf", 2, "128k", "-comp zstd", true)
+	script := squashfsScript("mksquashfs", []string{"/cnt"}, "/images/out.sqf", 2, 0, "128k", "-comp zstd", true)
 	if !strings.Contains(script, " -quiet ") {
 		t.Fatalf("mksquashfs command does not suppress final statistics:\n%s", script)
 	}
@@ -298,10 +298,32 @@ func TestSquashfsProgressFollowsQuietMode(t *testing.T) {
 	prev := utils.QuietMode
 	utils.QuietMode = true
 	t.Cleanup(func() { utils.QuietMode = prev })
-	quiet := squashfsScript("mksquashfs", []string{"/cnt"}, "/images/out.sqf", 2, "128k", "-comp zstd", true)
+	quiet := squashfsScript("mksquashfs", []string{"/cnt"}, "/images/out.sqf", 2, 0, "128k", "-comp zstd", true)
 	if !strings.Contains(quiet, " -no-progress ") || strings.Contains(quiet, "echo") {
 		t.Fatalf("quiet mode still shows progress or the announcement:\n%s", quiet)
 	}
+}
+
+// mksquashfs's cache is a quarter of the build's memory, at least 512 MB, and is left alone when the memory is unknown.
+func TestPackCacheFollowsBuildMemory(t *testing.T) {
+	for jobMB, want := range map[int64]int{0: 0, 1024: 512, 8192: 2048, 12288: 3072, 1 << 20: 262144} {
+		if got := packCacheMB(jobMB); got != want {
+			t.Errorf("packCacheMB(%d) = %d, want %d", jobMB, got, want)
+		}
+	}
+	if s := squashfsScript("mksquashfs", []string{"/cnt"}, "/o.sqf", 2, 2048, "128k", "-comp zstd", true); !strings.Contains(s, " -mem 2048M -b 128k ") {
+		t.Errorf("cache size missing from the pack command:\n%s", s)
+	}
+	if s := squashfsScript("mksquashfs", []string{"/cnt"}, "/o.sqf", 2, 0, "128k", "-comp zstd", true); strings.Contains(s, "-mem") {
+		t.Errorf("unknown memory still caps the cache:\n%s", s)
+	}
+}
+
+// Flushing a file that does not exist yet is not an error, and stopping waits for the flusher to end.
+func TestFlushWhilePackingStops(t *testing.T) {
+	stop := flushWhilePacking(filepath.Join(t.TempDir(), "missing.sqf"))
+	time.Sleep(flushInterval + 200*time.Millisecond)
+	stop()
 }
 
 // The conda install phase must not know where the image lands: that is what lets
@@ -383,7 +405,7 @@ func TestShellCommandsKeepEachValueOneWord(t *testing.T) {
 	}
 
 	source, target := filepath.Join(dir, "my payload"), filepath.Join(dir, "my images", "x.sqf")
-	args := run(squashfsScript(mm, []string{source}, target, 1, "128k", "-comp zstd", false))
+	args := run(squashfsScript(mm, []string{source}, target, 1, 0, "128k", "-comp zstd", false))
 	if !slices.Contains(args, source) || !slices.Contains(args, target) {
 		t.Errorf("pack arguments = %q, want %q and %q whole", args, source, target)
 	}

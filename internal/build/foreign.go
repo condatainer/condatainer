@@ -290,11 +290,13 @@ func packFromSIF(ctx context.Context, b *BuildObject, sifPath, metaDir, targetPa
 	io := execpkg.IOFromContext(ctx)
 
 	logging.FromContext(ctx).Info("Packing SquashFS", "source", sifPath, "target", targetPath)
-	script := squashfsScript(mksquashfsBin, []string{mnt, metaDir}, targetPath, ncpus, blockSize, compressArgs, true)
+	script := squashfsScript(mksquashfsBin, []string{mnt, metaDir}, targetPath, ncpus, b.packMemoryMB(), blockSize, compressArgs, true)
 	offsetArg := "offset=" + strconv.FormatInt(part.Offset, 10)
 
 	mounts := []freeze.Mount{{Bin: squashfuseBin, Args: []string{"-o", offsetArg, sifPath}, Path: mnt}}
+	stopFlush := flushWhilePacking(targetPath)
 	runErr := freeze.MountedRun(ctx, mounts, []string{sifPath, metaDir, targetPath, mksquashfsBin}, script, io)
+	stopFlush()
 	if runErr != nil {
 		if isCancelledByUser(runErr) {
 			return ErrBuildCancelled

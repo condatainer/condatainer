@@ -35,13 +35,15 @@ type Layout struct {
 	Strip int
 	// Member is the one path unpacked of a Single archive. A * stands for the top folder, since its name often holds the version and the CPU.
 	Member string
+	// Rename reports that the one program of a Single archive takes the app's name, since its own holds the CPU. Member then has a * for the CPU.
+	Rename bool
 	// Links are the programs a Linked archive has in bin, sorted.
 	Links []string
 }
 
 // Equal reports whether two files take the same step.
 func (l Layout) Equal(o Layout) bool {
-	return l.Kind == o.Kind && l.Strip == o.Strip && l.Member == o.Member && slices.Equal(l.Links, o.Links)
+	return l.Kind == o.Kind && l.Strip == o.Strip && l.Member == o.Member && l.Rename == o.Rename && slices.Equal(l.Links, o.Links)
 }
 
 // Input is the name of the #INPUT: line the unpack step reads.
@@ -67,11 +69,16 @@ func (l Layout) Script(app string) string {
 	case Prefix:
 		return tar("") + "\n"
 	case Single:
-		line := tar("/bin")
+		line, note := tar("/bin"), ""
+		if l.Rename {
+			// The new name is the whole path, so there is no folder to strip.
+			line = `tar -xf ` + input + ` -C "` + prefix + `/bin" --no-same-owner --transform='s|.*|` + app + `|'`
+			note = "# The program's own name holds the CPU, so it is renamed to " + app + ".\n"
+		}
 		if strings.Contains(l.Member, "*") {
 			line += " --wildcards --no-wildcards-match-slash"
 		}
-		return `mkdir -p "` + prefix + `/bin"` + "\n" + line + " " + utils.ShellWord(l.Member) + "\n"
+		return note + `mkdir -p "` + prefix + `/bin"` + "\n" + line + " " + utils.ShellWord(l.Member) + "\n"
 	case Folder:
 		return `mkdir -p "` + prefix + `/bin"` + "\n" + tar("/bin") + "\n"
 	case Linked:
@@ -180,7 +187,14 @@ func (l listing) layout(app string, bin []string) (Layout, map[string]entry, err
 		}
 		if !strings.ContainsAny(inner, "*?[\\\n") && !strings.HasPrefix(member, "-") {
 			layout := Layout{Kind: Single, Strip: strip + strings.Count(inner, "/"), Member: member}
-			programs := map[string]entry{path.Base(inner): e}
+			name := path.Base(inner)
+			if starred := path.Join(path.Dir(member), starCPU(name)); starCPU(name) != name && l.matching(starred) == 1 {
+				if l.dotted {
+					starred = "./" + starred
+				}
+				layout, name = Layout{Kind: Single, Member: starred, Rename: true}, app
+			}
+			programs := map[string]entry{name: e}
 			_, err := choose(programs, bin)
 			return layout, programs, err
 		}
@@ -218,6 +232,29 @@ func choose(programs map[string]entry, bin []string) (map[string]entry, error) {
 		}
 	}
 	return chosen, nil
+}
+
+// starCPU is a file name with a * for each word that names a CPU.
+func starCPU(name string) string {
+	lower := strings.ToLower(name)
+	at := word.FindAllStringIndex(lower, -1)
+	for _, w := range slices.Backward(at) {
+		if _, cpu := archWords[lower[w[0]:w[1]]]; cpu || slices.Contains(weakArchWords, lower[w[0]:w[1]]) {
+			name = name[:w[0]] + "*" + name[w[1]:]
+		}
+	}
+	return name
+}
+
+// matching is how many files pattern fits.
+func (l listing) matching(pattern string) int {
+	n := 0
+	for name := range l.entries {
+		if ok, err := path.Match(pattern, name); ok && err == nil {
+			n++
+		}
+	}
+	return n
 }
 
 // beside is every program directly in the folder top, by name.

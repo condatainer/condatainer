@@ -27,6 +27,8 @@ type AppArchive struct {
 	Recipe string
 	// Programs are the names the app has in bin.
 	Programs []string
+	// Renamed is the name in the archive of a program that takes the app's name, or empty.
+	Renamed string
 
 	file string
 	dir  string
@@ -100,7 +102,7 @@ func OpenArchive(ctx context.Context, source, nameVersion string, bin []string) 
 	if err := archive.CheckArch(file, found.Arch, nativeArch()); err != nil {
 		return nil, err
 	}
-	a.Programs = found.Programs
+	a.Programs, a.Renamed = found.Programs, found.Renamed
 	text := archive.Recipe{
 		Desc:   strings.ReplaceAll(name, "/", " "),
 		Inputs: []archive.Source{archive.SourceOf(nativeArch(), file, link)},

@@ -20,6 +20,7 @@ Reads the archive or the program an app ships as, and gives the shell step that 
 - A shared library with its execute bit set is not a program. Many archives set the bit on every file.
 - A program at the top that cannot run is ignored when others can, such as a `.dll`. The app's own program is refused instead.
 - The top folder is a `*` in the unpack step. Its name often holds the version and the CPU, and one step serves every version and both architectures.
+- One program whose own name holds the CPU takes the app's name, as `codex-x86_64-unknown-linux-musl` does. A command that changes with the machine is no use in a script, and one step could not serve both CPUs.
 - A path that starts with `./` strips one folder more, since GNU tar counts the `.`.
 - The whole archive is read before anything is decided, so a cut download is refused.
 

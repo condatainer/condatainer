@@ -45,6 +45,8 @@ type Found struct {
 	Arch recipe.Arch
 	// Programs are the names the app has in bin, sorted.
 	Programs []string
+	// Renamed is the name in the archive of a program that takes the app's name instead. It is empty when none does.
+	Renamed string
 }
 
 // Inspect reads the file at file, whose name upstream is name, as the app called app.
@@ -64,6 +66,9 @@ func Inspect(ctx context.Context, file, name, app string, bin ...string) (Found,
 		return Found{}, fmt.Errorf("%s: %w", name, err)
 	}
 	found := Found{Layout: layout, Arch: said.Arch, Programs: slices.Sorted(maps.Keys(programs))}
+	if layout.Rename {
+		found.Renamed = path.Base(programs[app].name)
+	}
 	var arch recipe.Arch
 	for _, base := range found.Programs {
 		p := programs[base].program

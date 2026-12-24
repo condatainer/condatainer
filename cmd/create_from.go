@@ -94,8 +94,19 @@ func createFromArchive(ctx context.Context, targetPrefix, source, imagesDir stri
 		return fmt.Errorf("build failed: %w", err)
 	}
 	printBuilt(1)
-	utils.PrintMessage("Programs in %s: %s", name, strings.Join(app.Programs, ", "))
+	printPrograms(name, app.Programs, app.Renamed)
 	return nil
+}
+
+// printPrograms says which programs the overlay called name has on PATH, and that one was renamed.
+func printPrograms(name string, programs []string, renamed string) {
+	if len(programs) == 0 {
+		return
+	}
+	utils.PrintMessage("Programs in %s: %s", name, strings.Join(programs, ", "))
+	if renamed != "" {
+		utils.PrintNote("%s is renamed to %s", renamed, programs[0])
+	}
 }
 
 // installedAt is the overlay a build of name into target would find in place: target itself, or with --name one in any images directory. It is empty when there is none.

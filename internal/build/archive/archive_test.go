@@ -131,6 +131,15 @@ func TestLayouts(t *testing.T) {
 		{"one program and no folder", []file{
 			{name: "app", mode: 0o755, body: prog}, {name: "LICENSE", mode: 0o644, body: "text"},
 		}, Layout{Kind: Single, Member: "app"}, []string{"app"}, nil},
+		{"one program named for its CPU", []file{
+			{name: "top/codex-x86_64-linux", mode: 0o755, body: prog}, {name: "top/codex.md", mode: 0o644, body: "text"},
+		}, Layout{Kind: Single, Member: "*/codex-*-linux", Rename: true}, []string{"app"}, nil},
+		{"one program named for its CPU under ./", []file{
+			{name: "./codex-x64", mode: 0o755, body: prog},
+		}, Layout{Kind: Single, Member: "./codex-*", Rename: true}, []string{"app"}, nil},
+		{"one program named for its CPU beside a file named like it", []file{
+			{name: "codex-x64", mode: 0o755, body: prog}, {name: "codex-license", mode: 0o644, body: "text"},
+		}, Layout{Kind: Single, Member: "codex-x64"}, []string{"codex-x64"}, nil},
 		{"one program under ./", []file{
 			{name: "./top/dist/my app", mode: 0o755, body: prog},
 		}, Layout{Kind: Single, Strip: 3, Member: "./*/dist/my app"}, []string{"my app"}, nil},

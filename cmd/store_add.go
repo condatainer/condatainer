@@ -32,13 +32,16 @@ func newStoreAddCmd() *cobra.Command {
 			if !utils.IsSqf(source) {
 				return fmt.Errorf("%s is not a .sqf: only a read-only overlay has an identity to file it under", source)
 			}
+			if err := utils.CheckFile(source); err != nil {
+				return fmt.Errorf("%s %w", source, err)
+			}
 			dir, err := storeAddDir(layer)
 			if err != nil {
 				return err
 			}
 			artifact, err := compare.Read(source)
 			if err != nil {
-				return fmt.Errorf("cannot read the identity of %s: %w", source, err)
+				return fmt.Errorf("cannot read the identity of %s: %s", source, compare.Reason(err))
 			}
 			// The store files an artifact under its keys, and a frozen environment
 			// has none — it is a project's own environment, addressed by path.

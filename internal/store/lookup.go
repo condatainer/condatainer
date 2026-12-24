@@ -189,7 +189,7 @@ func (r *Report) verify(path, root string, layout Layout, addressedName, prefix 
 	}
 	artifact, err := read(path)
 	if err != nil {
-		r.addIssue(path, err)
+		r.addIssue(path, errors.New(compare.Reason(err)))
 		return
 	}
 	if reason := artifact.Unusable(); reason != "" {

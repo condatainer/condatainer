@@ -2,7 +2,9 @@ package compare
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,6 +14,7 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact/key"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/image"
+	"github.com/condatainer/condatainer/internal/image/tool"
 )
 
 // Artifact is one side of a comparison: what an image says it is, and the keys
@@ -123,9 +126,27 @@ func Read(imagePath string) (Artifact, error) {
 
 	// One extraction, not one read per file: every archive read spawns a process.
 	if err := image.ExtractDir(imagePath, "/"+meta.DirName, dir); err != nil {
-		return Artifact{}, fmt.Errorf("%s carries no CondaTainer metadata: %w", imagePath, err)
+		if errors.Is(err, tool.ErrFileNotFound) {
+			return Artifact{}, fmt.Errorf("%s carries no CondaTainer metadata: %w", imagePath, err)
+		}
+		return Artifact{}, err
 	}
 	return fromDir(filepath.Join(dir, meta.DirName), imagePath)
+}
+
+// Reason words an error of Read for a message that names the image already.
+func Reason(err error) string {
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return "no such file"
+	case errors.Is(err, tool.ErrFileNotFound):
+		return "no CondaTainer metadata"
+	case errors.Is(err, tool.ErrCorrupt):
+		return "not a readable SquashFS image"
+	case errors.Is(err, fs.ErrPermission):
+		return "permission denied"
+	}
+	return err.Error()
 }
 
 // fromDir assembles an Artifact from an extracted /.cnt.

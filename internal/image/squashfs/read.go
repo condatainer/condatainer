@@ -3,6 +3,7 @@ package squashfs
 import (
 	"bytes"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/condatainer/condatainer/internal/image/tool"
 	"github.com/condatainer/condatainer/internal/toolpath"
+	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // CatFile reads a file out of a SquashFS archive, distinguishing a missing file
@@ -63,9 +65,11 @@ func classifyStderr(stderr, sqfPath string) error {
 	case strings.Contains(low, "squashfs superblock"),
 		strings.Contains(low, "can't find a squashfs"),
 		strings.Contains(low, "not a squashfs"):
-		return fmt.Errorf("%w: %s: %s", tool.ErrCorrupt, sqfPath, strings.TrimSpace(stderr))
+		utils.PrintDebug("unsquashfs on %s: %s", sqfPath, strings.TrimSpace(stderr))
+		return fmt.Errorf("%w: %s", tool.ErrCorrupt, sqfPath)
 	case strings.Contains(low, "permission denied"):
-		return fmt.Errorf("%w: %s: %s", tool.ErrUnreadable, sqfPath, strings.TrimSpace(stderr))
+		utils.PrintDebug("unsquashfs on %s: %s", sqfPath, strings.TrimSpace(stderr))
+		return fmt.Errorf("%w: %s: %w", tool.ErrUnreadable, sqfPath, fs.ErrPermission)
 	case strings.Contains(low, "-offset") && strings.Contains(low, "invalid"):
 		return fmt.Errorf("%w: unsquashfs has no -offset support (needs squashfs-tools 4.4+)", toolpath.ErrToolMissing)
 	}

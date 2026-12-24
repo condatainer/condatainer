@@ -1,6 +1,9 @@
 package compare
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -56,5 +59,41 @@ func TestRefsOfAnUnkeyedArtifactAreEmpty(t *testing.T) {
 	}
 	if got := (meta.KeyRef{}).Digest(); got != "" {
 		t.Errorf("an empty ref should render no digest, got %q", got)
+	}
+}
+
+// Each way an image cannot be read has its own reason, and only an image that
+// opens is said to carry no metadata.
+func TestReadFailureReasons(t *testing.T) {
+	if _, err := exec.LookPath("unsquashfs"); err != nil {
+		t.Skip("no unsquashfs")
+	}
+	dir := t.TempDir()
+	corrupt := filepath.Join(dir, "corrupt.sqf")
+	if err := os.WriteFile(corrupt, []byte("bad"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	closed := filepath.Join(dir, "closed.sqf")
+	if err := os.WriteFile(closed, nil, 0); err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string]string{
+		corrupt:                           "not a readable SquashFS image",
+		filepath.Join(dir, "missing.sqf"): "no such file",
+	}
+	if os.Geteuid() != 0 { // root reads any file
+		cases[closed] = "permission denied"
+	}
+	for path, want := range cases {
+		_, err := Read(path)
+		if err == nil {
+			t.Fatalf("%s was read", path)
+		}
+		if got := Reason(err); got != want {
+			t.Errorf("reason = %q, want %q", got, want)
+		}
+		if strings.Contains(err.Error(), "metadata") {
+			t.Errorf("err = %v", err)
+		}
 	}
 }

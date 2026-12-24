@@ -37,7 +37,7 @@ func TestBasePathIsExportedOnlyForAPathRun(t *testing.T) {
 		mode string
 		want bool
 	}{{"", false}, {URLModeSubdomain, false}, {URLModeStrip, true}, {URLModeBase, true}} {
-		body := buildHelperCommandBody("code-1", "code", "/w", "/w/state", time.Hour, nil, nil, "true", nil, false, tc.mode)
+		body := buildHelperCommandBody("/opt/cnt/condatainer", "code-1", "code", "/w", "/w/state", time.Hour, nil, nil, "true", nil, false, tc.mode)
 		line := "export CNT_HELPER_BASE_PATH=/h/code-1\n"
 		if got := strings.Contains(body, line); got != tc.want {
 			t.Errorf("mode %q: exports the prefix = %v, want %v", tc.mode, got, tc.want)

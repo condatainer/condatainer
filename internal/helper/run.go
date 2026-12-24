@@ -439,8 +439,9 @@ func PackageRange(p helperscript.Package) string {
 
 // buildHelperCommandBody builds the bash body CreateScriptWithSpec places between its header and footer.
 //   - It sets the helper identity variables, redirects output into the state dir, picks a free port, runs the container command and writes the done file.
+//   - exe is this program's path. The script calls it by that path, since a job's PATH may lack condatainer or hold another version.
 //   - The final `(exit $_cnt_exit)` carries the container's exit code to the `_EXIT_CODE=$?` line CreateScriptWithSpec appends.
-func buildHelperCommandBody(id, name, cwd, stateDir string, walltime time.Duration,
+func buildHelperCommandBody(exe, id, name, cwd, stateDir string, walltime time.Duration,
 	params map[string]string, sched scheduler.Scheduler, containerCmd string, binds []string, bindAll bool, urlMode string) string {
 
 	jobIDExpr := "$$" // headless: shell PID
@@ -449,6 +450,7 @@ func buildHelperCommandBody(id, name, cwd, stateDir string, walltime time.Durati
 	}
 
 	var sb strings.Builder
+	fmt.Fprintf(&sb, "_cnt_bin=%s\n", utils.ShellWord(exe))
 
 	// Helper identity — ID and state dir are fixed at submission time on the login
 	// node, so the compute node never needs to derive them from scheduler env vars.
@@ -499,14 +501,14 @@ func buildHelperCommandBody(id, name, cwd, stateDir string, walltime time.Durati
 	// shows where it ran. Headless, a child process also holds the lock file for as long as
 	// this wrapper lives, so the wrapper's liveness is visible from every host.
 	if sched == nil {
-		fmt.Fprintln(&sb, `condatainer _helper hold "$CNT_HELPER_STATE_DIR/lock" $$ &`)
-		fmt.Fprintln(&sb, `condatainer _helper started`)
+		fmt.Fprintln(&sb, `"$_cnt_bin" _helper hold "$CNT_HELPER_STATE_DIR/lock" $$ &`)
+		fmt.Fprintln(&sb, `"$_cnt_bin" _helper started`)
 	} else {
-		fmt.Fprintf(&sb, "condatainer _helper started --node \"%s\"\n", sched.NodeNameEnvExpr())
+		fmt.Fprintf(&sb, "\"$_cnt_bin\" _helper started --node \"%s\"\n", sched.NodeNameEnvExpr())
 	}
 
 	// Free port (resolved on the compute node, not the login node)
-	fmt.Fprintln(&sb, `export CNT_HELPER_PORT=$(condatainer _helper pick-port)`)
+	fmt.Fprintln(&sb, `export CNT_HELPER_PORT=$("$_cnt_bin" _helper pick-port)`)
 
 	// Bind address: 0.0.0.0 only for helper.connect=direct.
 	if bindAll {
@@ -522,7 +524,7 @@ func buildHelperCommandBody(id, name, cwd, stateDir string, walltime time.Durati
 	// CNT_HELPER_TMPDIR is always cleaned up: headless uses rm -rf on the resolved path;
 	// scheduler uses the shell variable so it works for both the scheduler-assigned dir
 	// and the /tmp fallback (scheduler-assigned dirs being wiped twice is harmless).
-	cleanupTrap := `condatainer _helper done --exit-code 130`
+	cleanupTrap := `"$_cnt_bin" _helper done --exit-code 130`
 	if sched == nil {
 		parentDir := config.GetTmpDir()
 		jobTmpDir := filepath.Join(parentDir, id)
@@ -585,7 +587,7 @@ func buildHelperCommandBody(id, name, cwd, stateDir string, walltime time.Durati
 	if sched == nil {
 		fmt.Fprintln(&sb, `kill -KILL -$_cnt_watchdog_pid 2>/dev/null`)
 	}
-	fmt.Fprintln(&sb, `condatainer _helper done --exit-code $_cnt_exit`)
+	fmt.Fprintln(&sb, `"$_cnt_bin" _helper done --exit-code $_cnt_exit`)
 	if sched == nil {
 		parentDir := config.GetTmpDir()
 		jobTmpDir := filepath.Join(parentDir, id)
@@ -727,7 +729,11 @@ func generateWrapper(id, name, cwd, scriptPath, stateDir, account, partition str
 	params map[string]string, spec *scheduler.ResourceSpec, sched scheduler.Scheduler,
 	containerCmd string, binds []string, urlMode string) (string, error) {
 
-	body := buildHelperCommandBody(id, name, cwd, stateDir, walltime, params, sched, containerCmd, binds, Connect() == ConnectDirect, urlMode)
+	exe, err := os.Executable()
+	if err != nil {
+		return "", fmt.Errorf("could not locate condatainer binary: %w", err)
+	}
+	body := buildHelperCommandBody(exe, id, name, cwd, stateDir, walltime, params, sched, containerCmd, binds, Connect() == ConnectDirect, urlMode)
 
 	if err := utils.EnsurePrivateDir(stateDir); err != nil {
 		return "", fmt.Errorf("creating state dir: %w", err)
@@ -764,7 +770,7 @@ func generateWrapper(id, name, cwd, scriptPath, stateDir, account, partition str
 		KeepScript: true,
 	}
 
-	scriptPath, err := sched.CreateScriptWithSpec(jobSpec, stateDir)
+	scriptPath, err = sched.CreateScriptWithSpec(jobSpec, stateDir)
 	if err != nil {
 		return "", fmt.Errorf("creating job script: %w", err)
 	}

@@ -213,6 +213,7 @@ func TestDeclaredOverlaysFollowTheWrittenOrder(t *testing.T) {
 	}
 }
 
+// The wrapper calls condatainer by the path it is given, and never the one on PATH.
 // A TERM sent to the wrapper while the container command runs is forwarded to
 // it, and the wrapper waits for it to exit before recording done.
 func TestWrapperForwardsTermAndWaits(t *testing.T) {
@@ -225,14 +226,18 @@ func TestWrapperForwardsTermAndWaits(t *testing.T) {
 		}
 		return p
 	}
-	write("condatainer", "#!/bin/bash\ncase \"$1 $2\" in\n\"_helper pick-port\") echo 12345;;\n\"_helper done\") echo \"done $*\" >> "+log+";;\nesac\n")
+	if err := os.MkdirAll(filepath.Join(dir, "it's here"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	exe := write("it's here/condatainer", "#!/bin/bash\ncase \"$1 $2\" in\n\"_helper pick-port\") echo 12345;;\n\"_helper done\") echo \"done $*\" >> "+log+";;\nesac\n")
+	write("condatainer", "#!/bin/bash\necho wrong-condatainer $* >> "+log+"\n")
 	child := write("child.sh", "#!/bin/bash\ntrap 'echo got-term >> "+log+"; sleep 1; echo exited >> "+log+"; exit 0' TERM\necho started >> "+log+"\nwhile :; do sleep 0.1; done\n")
 
 	stateDir := filepath.Join(dir, "state")
 	if err := os.MkdirAll(stateDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	body := buildHelperCommandBody("t-1", "t", dir, stateDir, time.Hour, nil, nil, child, nil, false, "")
+	body := buildHelperCommandBody(exe, "t-1", "t", dir, stateDir, time.Hour, nil, nil, child, nil, false, "")
 	wrapper := write("wrapper.sh", "#!/bin/bash\n"+body)
 
 	cmd := exec.Command("bash", wrapper)
@@ -264,14 +269,17 @@ func TestWrapperForwardsTermAndWaits(t *testing.T) {
 			t.Fatalf("missing %q; events:\n%s", want, got)
 		}
 	}
+	if strings.Contains(got, "wrong-condatainer") {
+		t.Errorf("the condatainer on PATH was called:\n%s", got)
+	}
 	if strings.Index(got, "exited") > strings.Index(got, "done _helper done") {
 		t.Fatalf("done was recorded before the container exited:\n%s", got)
 	}
 }
 
 func TestHelperBodyRecordsTheNodeBeforeSettingUp(t *testing.T) {
-	body := buildHelperCommandBody("t-1", "t", "/w", "/w/state", time.Hour, nil, nil, "true", nil, false, "")
-	started, port := strings.Index(body, "condatainer _helper started\n"), strings.Index(body, "_helper pick-port")
+	body := buildHelperCommandBody("/opt/cnt/condatainer", "t-1", "t", "/w", "/w/state", time.Hour, nil, nil, "true", nil, false, "")
+	started, port := strings.Index(body, "\"$_cnt_bin\" _helper started\n"), strings.Index(body, "_helper pick-port")
 	if started < 0 || started > port {
 		t.Errorf("_helper started should come before _helper pick-port:\n%s", body)
 	}
@@ -453,7 +461,7 @@ func TestHelperJobScriptKeepsValuesWhole(t *testing.T) {
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	body := buildHelperCommandBody("t-1", "t", dir, dir, time.Hour,
+	body := buildHelperCommandBody("/opt/cnt/condatainer", "t-1", "t", dir, dir, time.Hour,
 		map[string]string{"QUERY": "a;touch ran", "PICK": "x>y"}, nil, "true", nil, false, "")
 	var lines []string
 	for _, line := range strings.Split(body, "\n") {
@@ -567,7 +575,7 @@ func TestJobScriptMakesTheTmpParentPrivate(t *testing.T) {
 
 // The job's tmp dir is <node-local dir>/cnt-$USER/<id>, and the cnt-$USER level is 0700 whatever the node-local dir is.
 func TestJobScriptTmpDirIsUnderAPrivateLevel(t *testing.T) {
-	body := buildHelperCommandBody("run-1", "x", "/", "/state", time.Hour, nil, &scheduler.SlurmScheduler{}, "true", nil, false, "")
+	body := buildHelperCommandBody("/opt/cnt/condatainer", "run-1", "x", "/", "/state", time.Hour, nil, &scheduler.SlurmScheduler{}, "true", nil, false, "")
 	setup := body[:strings.Index(body, `mkdir -p "$CNT_HELPER_TMPDIR"`)]
 	nodeLocal := t.TempDir()
 	if err := os.Chmod(nodeLocal, 0o777); err != nil {

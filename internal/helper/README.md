@@ -186,6 +186,7 @@ Runs the lifecycle of a helper service job: resolve params, check overlays, subm
   - A Unix socket address holds a path of 107 bytes, so a longer one is refused.
 - A headless wrapper exports the spec's resource variables, so `NCPU` and the rest are set as in a scheduler job.
   - They are the request. No scheduler enforces them.
+- The job script calls condatainer by its full path. A job's `PATH` comes from whatever started the launch, such as a service, and may lack condatainer or hold another version.
 - `start` is written before anything else runs, so a job that fails during setup still records where it ran.
   - It carries the scheduler's own node name, the one a user can paste into `scheduler.exclude_nodes`.
   - It sets the run's node and moves `pending` to `starting`. `ready` keeps that node.

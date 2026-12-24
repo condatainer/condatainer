@@ -134,6 +134,8 @@ type ScanResult struct {
 type ScanOptions struct {
 	// ExcludeDirs are additional directory names to skip anywhere in the tree.
 	ExcludeDirs []string
+	// Unread is told of a `.gitignore` that cannot be read, which then has no rules. Without it the scan fails there.
+	Unread func(error)
 }
 
 // Scan walks a project root and returns what its scripts declare.
@@ -147,6 +149,8 @@ func Scan(root string, opts ScanOptions) (*ScanResult, error) {
 		return nil, err
 	}
 
+	m.unread = opts.Unread
+
 	merged := map[string]*Request{}
 	result := &ScanResult{}
 
@@ -156,7 +160,7 @@ func Scan(root string, opts ScanOptions) (*ScanResult, error) {
 			result.Scripts = append(result.Scripts, rel)
 		}
 		return err
-	}, func(path, rel string) { m.noteSymlink(path, rel, result) })
+	}, func(path, rel string) error { return m.noteSymlink(path, rel, result) })
 	if err != nil {
 		return nil, err
 	}
@@ -346,7 +350,7 @@ func parseRequest(key string) (module.Dep, error) {
 
 // walkScripts calls visit for every script, and symlink for every symlink it skips of the project: a regular file, not a symlink, that the members rules keep and whose first line is an interpreter line `run` accepts.
 //   - A directory symlink is never followed, and a symlinked script is not read: either can point outside the checkout, and a lock describes the checkout.
-func walkScripts(root string, m *members, visit func(path, rel string) error, symlink func(path, rel string)) error {
+func walkScripts(root string, m *members, visit func(path, rel string) error, symlink func(path, rel string) error) error {
 	return filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -360,21 +364,27 @@ func walkScripts(root string, m *members, visit func(path, rel string) error, sy
 		}
 		relSlash := filepath.ToSlash(rel)
 		if entry.IsDir() {
-			if m.ignores(relSlash, true) {
+			ignored, err := m.ignores(relSlash, true)
+			if err == nil && ignored {
 				return filepath.SkipDir
 			}
+			return err
+		}
+		link := entry.Type()&fs.ModeSymlink != 0
+		if !link && !entry.Type().IsRegular() {
 			return nil
 		}
-		if entry.Type()&fs.ModeSymlink != 0 {
-			if symlink != nil && !m.ignores(relSlash, false) {
-				symlink(path, relSlash)
+		ignored, err := m.ignores(relSlash, false)
+		if err != nil {
+			return err
+		}
+		if link {
+			if symlink != nil && !ignored {
+				return symlink(path, relSlash)
 			}
 			return nil
 		}
-		if !entry.Type().IsRegular() {
-			return nil
-		}
-		if m.ignores(relSlash, false) || notation.CheckShebangFile(path) != nil {
+		if ignored || notation.CheckShebangFile(path) != nil {
 			return nil
 		}
 		return visit(path, relSlash)

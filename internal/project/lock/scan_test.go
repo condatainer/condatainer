@@ -221,6 +221,32 @@ func TestScanAppliesGitignoreAndTheLockIgnoreList(t *testing.T) {
 	}
 }
 
+// A .gitignore that cannot be read is an error, or has no rules for a caller that asks to be told of it.
+func TestScanOfAnUnreadableGitignore(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "src/run.sh", "#!/bin/bash\n")
+	if err := os.Mkdir(filepath.Join(root, "src", ".gitignore"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Scan(root, ScanOptions{}); err == nil || !strings.Contains(err.Error(), "src/.gitignore") {
+		t.Errorf("Scan: %v", err)
+	}
+	var told []string
+	unread := func(err error) { told = append(told, err.Error()) }
+	if got, err := Scan(root, ScanOptions{Unread: unread}); err != nil || len(got.Scripts) != 1 {
+		t.Errorf("Scan = %+v, %v", got, err)
+	}
+	if member, err := IsMember(root, filepath.Join(root, "src/run.sh"), unread); err != nil || !member {
+		t.Errorf("IsMember = %v, %v", member, err)
+	}
+	if len(told) != 2 || !strings.Contains(told[0], "src/.gitignore") {
+		t.Errorf("told %q, want the file once for each", told)
+	}
+	if _, err := IgnoredByGit(root, "src/run.sh/below"); err == nil {
+		t.Error("IgnoredByGit answered without the rules")
+	}
+}
+
 // A symlink to a script the scan reads elsewhere is not reported, and one to anything else is.
 func TestScanReportsSymlinksItSkips(t *testing.T) {
 	root, outside := t.TempDir(), t.TempDir()
@@ -271,12 +297,12 @@ func TestIsMemberAsksTheRulesTheScanUses(t *testing.T) {
 		"ok.sh": true, "src/e.sh": true,
 		"venv/a.sh": false, "lib/b.sh": false, ".hidden/c.sh": false, "cnt-lock/d.sh": false,
 	} {
-		got, err := IsMember(root, filepath.Join(root, rel))
+		got, err := IsMember(root, filepath.Join(root, rel), nil)
 		if err != nil || got != want {
 			t.Errorf("%s: member %v, %v; want %v", rel, got, err, want)
 		}
 	}
-	if _, err := IsMember(root, filepath.Join(t.TempDir(), "x.sh")); err == nil {
+	if _, err := IsMember(root, filepath.Join(t.TempDir(), "x.sh"), nil); err == nil {
 		t.Error("a script outside the root has no answer")
 	}
 }

@@ -1,6 +1,7 @@
 package project
 
 import (
+	"errors"
 	"path/filepath"
 	"strings"
 
@@ -19,6 +20,22 @@ func FindFile(value, scriptDir, cwd string) (path string, found bool) {
 		}
 	}
 	return candidates[0], false
+}
+
+// CheckFile returns nil when FindFile finds the file, else why it does not.
+//   - A candidate that is there but cannot be used is the reason, before one that is not found.
+func CheckFile(value, scriptDir, cwd string) error {
+	problem := utils.ErrFileNotFound
+	for _, candidate := range fileCandidates(value, scriptDir, cwd) {
+		err := utils.CheckFile(candidate)
+		if err == nil {
+			return nil
+		}
+		if errors.Is(problem, utils.ErrFileNotFound) {
+			problem = err
+		}
+	}
+	return problem
 }
 
 // fileCandidates are the absolute paths a file value may mean, in the order they are tried.

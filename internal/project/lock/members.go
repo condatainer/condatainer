@@ -7,6 +7,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/condatainer/condatainer/internal/notation"
 )
@@ -29,6 +30,8 @@ type members struct {
 	skip  map[string]bool
 	git   map[string]*gitIgnore
 	extra *gitIgnore
+	// unread is told of a `.gitignore` that cannot be read, which then has no rules. Without it that is an error.
+	unread func(error)
 }
 
 func newMembers(root string, excludeDirs []string) (*members, error) {
@@ -55,44 +58,56 @@ func newMembers(root string, excludeDirs []string) (*members, error) {
 }
 
 // ignores reports whether a slash-separated path under the root is left out. A directory that is left out hides everything inside it.
-func (m *members) ignores(rel string, isDir bool) bool {
+func (m *members) ignores(rel string, isDir bool) (bool, error) {
 	if isDir && (m.skip[path.Base(rel)] || strings.HasPrefix(path.Base(rel), ".")) {
-		return true
+		return true, nil
 	}
-	return m.gitIgnored(rel, isDir) || m.extra.Match(rel, isDir) == ignoreYes
+	ignored, err := m.gitIgnored(rel, isDir)
+	return ignored || m.extra.Match(rel, isDir) == ignoreYes, err
 }
 
 // gitIgnored applies the `.gitignore` of the path's directory and of each parent; the deepest file that has a verdict decides.
-func (m *members) gitIgnored(rel string, isDir bool) bool {
+func (m *members) gitIgnored(rel string, isDir bool) (bool, error) {
 	for dir := path.Dir(rel); ; dir = path.Dir(dir) {
 		if dir == "." {
 			dir = ""
 		}
 		sub := strings.TrimPrefix(strings.TrimPrefix(rel, dir), "/")
-		if verdict := m.gitignore(dir).Match(sub, isDir); verdict != ignoreNone {
-			return verdict == ignoreYes
+		rules, err := m.gitignore(dir)
+		if err != nil {
+			return false, err
+		}
+		if verdict := rules.Match(sub, isDir); verdict != ignoreNone {
+			return verdict == ignoreYes, nil
 		}
 		if dir == "" {
-			return false
+			return false, nil
 		}
 	}
 }
 
-// gitignore returns the rules of one directory's `.gitignore`, read once.
-func (m *members) gitignore(dir string) *gitIgnore {
+// gitignore returns the rules of one directory's `.gitignore`, read once. A directory with none has no rules.
+func (m *members) gitignore(dir string) (*gitIgnore, error) {
 	if ig, ok := m.git[dir]; ok {
-		return ig
+		return ig, nil
 	}
-	text, _ := os.ReadFile(filepath.Join(m.root, filepath.FromSlash(dir), ".gitignore"))
+	text, err := os.ReadFile(filepath.Join(m.root, filepath.FromSlash(dir), ".gitignore"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
+		if m.unread == nil {
+			return nil, err
+		}
+		m.unread(err)
+	}
 	ig := parseIgnore(text)
 	m.git[dir] = ig
-	return ig
+	return ig, nil
 }
 
 // IsMember reports whether a script is part of the project, so its declarations are pinned.
 //   - It applies the rules `Scan` walks with, to the script and each directory above it.
 //   - The script must be inside root.
-func IsMember(root, script string) (bool, error) {
+//   - unread is told of a `.gitignore` that cannot be read, which then has no rules.
+func IsMember(root, script string, unread func(error)) (bool, error) {
 	rel, err := scriptRel(root, script)
 	if err != nil {
 		return false, err
@@ -105,18 +120,20 @@ func IsMember(root, script string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return m.member(rel), nil
+	m.unread = unread
+	return m.member(rel)
 }
 
 // member reports whether the file at a slash-separated path is kept, with every directory above it.
-func (m *members) member(rel string) bool {
+func (m *members) member(rel string) (bool, error) {
 	parts := strings.Split(rel, "/")
 	for i := range parts {
-		if m.ignores(strings.Join(parts[:i+1], "/"), i < len(parts)-1) {
-			return false
+		ignored, err := m.ignores(strings.Join(parts[:i+1], "/"), i < len(parts)-1)
+		if ignored || err != nil {
+			return false, err
 		}
 	}
-	return true
+	return true, nil
 }
 
 // scriptRel returns the slash-separated path of script under root.
@@ -139,22 +156,25 @@ func scriptRel(root, script string) (string, error) {
 // noteSymlink records a symlink the walk skipped.
 //   - A link to a directory is listed by name.
 //   - A link to a script is listed unless its target is a script of the project, which the scan reads under its own name.
-func (m *members) noteSymlink(file, rel string, result *ScanResult) {
+func (m *members) noteSymlink(file, rel string, result *ScanResult) error {
 	info, err := os.Stat(file)
 	if err != nil {
-		return
+		return nil
 	}
 	if info.IsDir() {
 		result.SymlinkedDirs = append(result.SymlinkedDirs, rel)
-		return
+		return nil
 	}
 	if !info.Mode().IsRegular() || notation.CheckShebangFile(file) != nil {
-		return
+		return nil
 	}
-	if target, ok := m.relativeTarget(file); ok && m.member(target) {
-		return
+	if target, ok := m.relativeTarget(file); ok {
+		if member, err := m.member(target); member || err != nil {
+			return err
+		}
 	}
 	result.SymlinkedScripts = append(result.SymlinkedScripts, rel)
+	return nil
 }
 
 // relativeTarget returns the project-relative path a symlink resolves to, when it stays inside the project.

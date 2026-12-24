@@ -38,6 +38,8 @@ type ProjectStatus struct {
 	// SymlinkedScripts and SymlinkedDirs are the symlinks the scan skipped.
 	SymlinkedScripts []string `json:"symlinked_scripts,omitempty"`
 	SymlinkedDirs    []string `json:"symlinked_dirs,omitempty"`
+	// UnreadGitignores says why each `.gitignore` that cannot be read failed. Its rules are not applied.
+	UnreadGitignores []string `json:"unread_gitignores,omitempty"`
 }
 
 // StatusAt reads status for the project rooted exactly at root — no walking
@@ -58,7 +60,8 @@ func StatusAt(root string) (*ProjectStatus, error) {
 // are already in hand — the only difference between the two is how that
 // root was found.
 func statusAt(root string, l *lock.Lock) (*ProjectStatus, error) {
-	scanned, err := lock.Scan(root, lock.ScanOptions{})
+	var unread []string
+	scanned, err := lock.Scan(root, lock.ScanOptions{Unread: func(err error) { unread = append(unread, err.Error()) }})
 	if err != nil {
 		return nil, err
 	}
@@ -86,6 +89,7 @@ func statusAt(root string, l *lock.Lock) (*ProjectStatus, error) {
 		ManualPinUsage:         usage,
 		SymlinkedScripts:       scanned.SymlinkedScripts,
 		SymlinkedDirs:          scanned.SymlinkedDirs,
+		UnreadGitignores:       unread,
 	}, nil
 }
 

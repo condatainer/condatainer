@@ -865,16 +865,19 @@ func dryRunRefusals(ctx context.Context, script string, header runscript.Header,
 	if err != nil {
 		return append(reasons, err.Error())
 	}
-	var missing []string
+	var missing, unusable []string
 	for _, d := range resolved {
-		if d.Missing() {
+		switch {
+		case d.Unusable():
+			unusable = append(unusable, fmt.Sprintf("%s %v", d.Request, d.Problem))
+		case d.Missing():
 			missing = append(missing, d.Request)
 		}
 	}
 	if len(missing) > 0 {
 		reasons = append(reasons, "missing dependencies: "+strings.Join(missing, ", "))
 	}
-	return reasons
+	return append(reasons, unusable...)
 }
 
 // declaredOverlays lists the overlays of the #DEP: and #SLOT: lines in the order the header writes them, so the last of a type is topmost.
@@ -915,8 +918,12 @@ func resolveDeps(ctx context.Context, header runscript.Header, contentScript, or
 	printMounts(mounts, false)
 
 	var missingDeps, externalFiles []string
+	unusable := false
 	for _, d := range resolved {
-		if d.Missing() {
+		if d.Unusable() {
+			unusable = true
+			utils.PrintError("External overlay %s %v.", d.Request, d.Problem)
+		} else if d.Missing() {
 			missingDeps = append(missingDeps, d.Request)
 			if d.IsFile() {
 				externalFiles = append(externalFiles, d.Request)
@@ -935,6 +942,8 @@ func resolveDeps(ctx context.Context, header runscript.Header, contentScript, or
 			// A range or a type may be one nothing offers, which create refuses.
 			utils.PrintHint("Please run `condatainer create --needed-by %s` to install missing dependencies.", originScriptPath)
 		}
+	}
+	if unusable || len(missingDeps) > 0 {
 		return nil, errRunAborted
 	}
 
@@ -1154,7 +1163,7 @@ func dryDependencies(base dryLine, resolved []scriptDep) {
 		line := dryLine{ok: !d.Missing(), text: d.Request}
 		switch {
 		case d.State == depMissingFile:
-			line.cause = "not found"
+			line.cause = d.Problem.Error()
 		case d.Missing():
 			line.cause = "not installed"
 		case !d.IsFile() && d.Name != "" && d.Name != d.Request:

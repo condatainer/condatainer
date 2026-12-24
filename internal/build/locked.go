@@ -153,8 +153,8 @@ func lockedOutput(output, name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if !utils.DirExists(filepath.Dir(absolute)) {
-		return "", fmt.Errorf("%w: output directory %s does not exist", ErrLockedInvalid, filepath.Dir(absolute))
+	if err := utils.CheckDir(filepath.Dir(absolute)); err != nil {
+		return "", fmt.Errorf("%w: output directory %s %w", ErrLockedInvalid, filepath.Dir(absolute), err)
 	}
 	if utils.FileExists(absolute) {
 		return "", fmt.Errorf("%w: output %s already exists", ErrLockedInvalid, absolute)

@@ -387,14 +387,14 @@ func write(path string, doc document) error {
 }
 
 // ensureDir creates the user layer's directory private, and refuses a shared
-// layer's that does not exist: it is not ours to create.
+// layer's that is not there or cannot be used: it is not ours to create.
 func ensureDir(f File) error {
 	dir := filepath.Dir(f.Path)
 	if f.Layer == "user" {
 		return os.MkdirAll(dir, 0o700)
 	}
-	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
-		return fmt.Errorf("%s does not exist", dir)
+	if err := utils.CheckDir(dir); err != nil {
+		return fmt.Errorf("%s %w", dir, err)
 	}
 	return nil
 }

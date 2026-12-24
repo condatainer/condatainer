@@ -232,8 +232,10 @@ func resolveFreezeTarget(source, dest string) (string, error) {
 	// The pack binds the artifact's directory into the container, so a missing one
 	// surfaces there as a mount failure, after the walk and the translation have
 	// already run.
-	if info, err := os.Stat(filepath.Dir(abs)); err != nil || !info.IsDir() {
+	if err := utils.CheckDir(filepath.Dir(abs)); errors.Is(err, utils.ErrFileNotFound) {
 		return "", fmt.Errorf("%s does not exist; create it or choose another destination", filepath.Dir(abs))
+	} else if err != nil {
+		return "", fmt.Errorf("%s %w", filepath.Dir(abs), err)
 	}
 	if dir := imagesDirContaining(abs); dir != "" {
 		return "", fmt.Errorf("%s is inside the images directory %s; a snapshot belongs to its project and is addressed by path, so it is never filed by name", abs, dir)

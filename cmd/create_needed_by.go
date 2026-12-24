@@ -62,11 +62,10 @@ func neededScripts(args []string) ([]string, error) {
 		return nil
 	}
 	for _, arg := range args {
-		info, err := os.Stat(arg)
-		if err != nil {
-			return nil, fmt.Errorf("%s not found", arg)
+		if err := utils.CheckPath(arg); err != nil {
+			return nil, fmt.Errorf("%s %w", arg, err)
 		}
-		if !info.IsDir() {
+		if !utils.DirExists(arg) {
 			if err := requireNeededScript(arg); err != nil {
 				return nil, err
 			}
@@ -313,7 +312,11 @@ func classifyNeeded(ctx context.Context, wanted []scriptDep) neededPlan {
 
 // neededFileSource is the source file that builds a missing overlay file, or why it cannot be built.
 //   - Only a .sqf is built, since a build writes <prefix>.sqf.
+//   - A file that is there but cannot be used is not missing, so nothing is built over it.
 func neededFileSource(overlay string) (source, reason string) {
+	if err := utils.CheckFile(overlay); err != nil && !errors.Is(err, utils.ErrFileNotFound) {
+		return "", err.Error()
+	}
 	ext := strings.ToLower(filepath.Ext(overlay))
 	switch {
 	case ext == ".sqf":

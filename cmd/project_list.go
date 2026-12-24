@@ -98,7 +98,7 @@ func newProjectListCmd() *cobra.Command {
 // markSlotOnly marks the pins that only a #SLOT: names, which the lock does not record.
 //   - It reads the scripts, so a clone with no scripts, or a scan that fails, marks nothing.
 func markSlotOnly(root string, pins []pinReport) {
-	scanned, err := lock.Scan(root, lock.ScanOptions{})
+	scanned, err := lock.Scan(root, lock.ScanOptions{Unread: warnUnreadGitignore})
 	if err != nil {
 		return
 	}

@@ -361,9 +361,9 @@ func TestFindEnvOverlayOrder(t *testing.T) {
 	}
 }
 
-// A path that cannot be checked is not known to be a file, and CheckFile says
-// which way it fails.
-func TestFileExistsAndCheckFile(t *testing.T) {
+// A path that cannot be checked is not known to exist, and each check says which
+// way it fails.
+func TestPathChecks(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "run.sh")
 	closed := filepath.Join(dir, "closed")
@@ -392,6 +392,21 @@ func TestFileExistsAndCheckFile(t *testing.T) {
 		}
 		if got != want {
 			t.Errorf("CheckFile(%s) = %q, want %q", path, got, want)
+		}
+		switch path {
+		case dir:
+			want = ""
+		case file:
+			want = "is not a directory"
+		}
+		if got = ""; CheckDir(path) != nil {
+			got = CheckDir(path).Error()
+		}
+		if got != want {
+			t.Errorf("CheckDir(%s) = %q, want %q", path, got, want)
+		}
+		if err := CheckPath(path); (err == nil) != (path == dir || path == file) {
+			t.Errorf("CheckPath(%s) = %v", path, err)
 		}
 	}
 }

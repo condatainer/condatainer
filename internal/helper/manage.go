@@ -35,6 +35,7 @@ const (
 	UpgradeEdited     UpgradeAction = "edited"
 	UpgradeDropped    UpgradeAction = "dropped"
 	UpgradeUnwritable UpgradeAction = "unwritable"
+	UpgradeUnreadable UpgradeAction = "unreadable"
 	UpgradeNewer      UpgradeAction = "newer" // the offered copy needs a newer client
 )
 
@@ -45,6 +46,7 @@ type UpgradeItem struct {
 	Layer  config.DataLayer
 	Action UpgradeAction
 	Entry  RemoteScriptEntry // what the sources offer now; zero when dropped
+	Err    error             // why the installed file cannot be read, for UpgradeUnreadable
 }
 
 func say(w io.Writer, format string, args ...any) {
@@ -219,10 +221,13 @@ func planUpgrade(offers map[string]RemoteScriptEntry, dirs, names []string) ([]U
 			found[name] = true
 			item := UpgradeItem{Name: name, Dir: dir, Layer: config.ClassifyDataDir(dir)}
 			offer, offered := offers[name]
-			local, _ := os.ReadFile(filepath.Join(dir, name))
+			local, readErr := os.ReadFile(filepath.Join(dir, name))
 			switch {
 			case !offered:
 				item.Action = UpgradeDropped
+			case readErr != nil:
+				item.Action = UpgradeUnreadable
+				item.Err = readErr
 			case hashHex(local) != recorded.SHA256:
 				item.Action = UpgradeEdited
 			case offer.SHA256 == recorded.SHA256:

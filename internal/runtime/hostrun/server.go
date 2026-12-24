@@ -276,8 +276,12 @@ func (r *Relay) run(ctx context.Context, req request, stdin []byte, stdout, stde
 		args := append(slices.Clone(sshOptions()), "--", tgt.node, remoteScript(req.Cwd, tgt.loginEnv, req.Argv, req.Exe))
 		cmd = exec.CommandContext(ctx, sshBin, args...)
 	} else {
-		if st, err := os.Stat(req.Cwd); err != nil || !st.IsDir() {
-			fmt.Fprintf(stderr, "host-run: the working directory %s does not exist on the host\n", req.Cwd)
+		if err := utils.CheckDir(req.Cwd); err != nil {
+			reason := err.Error()
+			if errors.Is(err, utils.ErrFileNotFound) {
+				reason = "does not exist"
+			}
+			fmt.Fprintf(stderr, "host-run: the working directory %s %s on the host\n", req.Cwd, reason)
 			return 1
 		}
 		cmd = exec.CommandContext(ctx, argv[0], argv[1:]...)

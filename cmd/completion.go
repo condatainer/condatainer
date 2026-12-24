@@ -170,12 +170,13 @@ func postProcessBashCompletion(script string) string {
 	// 0. Prepend fallback stubs for systems without bash-completion installed
 	script = bashCompletionFallback + script
 
-	// 1. Handle -- properly (use file completion after --)
+	// 1. Use file completion after --. Only the words before the cursor count,
+	// since a -- under the cursor is the start of a flag.
 	oldCode := `args=("${words[@]:1}")
     requestComp="${words[0]} __complete ${args[*]}"`
 
 	newCode := `args=("${words[@]:1}")
-    for word in "${words[@]}"; do
+    for word in "${words[@]:0:cword}"; do
         if [[ "$word" == "--" ]]; then
             return
         fi

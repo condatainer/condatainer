@@ -21,7 +21,7 @@ const (
 // Client asks upstreams, and remembers each answer, a failure too, for as long as it lives.
 type Client struct {
 	// The service of each source that has one address. A test points them at its own server.
-	Conda, NPM, PyPI, GitHub, DockerHub string
+	Conda, NPM, PyPI, GitHub, GitLab, Codeberg, Gitea, DockerHub string
 	// GitHubToken is sent to GitHub only.
 	GitHubToken string
 	// Connect is how long building a connection may take, and Timeout how long a request may then go without a byte.
@@ -45,6 +45,9 @@ func New() *Client {
 		NPM:       "https://registry.npmjs.org",
 		PyPI:      "https://pypi.org",
 		GitHub:    "https://api.github.com",
+		GitLab:    "https://gitlab.com",
+		Codeberg:  "https://codeberg.org",
+		Gitea:     "https://gitea.com",
 		DockerHub: "https://hub.docker.com",
 		Connect:   5 * time.Second,
 		Timeout:   20 * time.Second,

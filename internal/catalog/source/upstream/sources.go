@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -192,6 +193,124 @@ func (c *Client) releases(ctx context.Context, repo string) ([]string, error) {
 		}
 	}
 	return nil, endless(repo)
+}
+
+// Release is one release of a project, with the files it offers.
+type Release struct {
+	Tag    string
+	Assets []Asset
+}
+
+// Asset is one file of a release.
+type Asset struct {
+	Name string
+	URL  string
+	Size int64
+}
+
+// LatestRelease is the newest release of repo on host, which is github.com, gitlab.com, codeberg.org or gitea.com. All but GitLab leave out a pre-release.
+func (c *Client) LatestRelease(ctx context.Context, host, repo string) (Release, error) {
+	switch host {
+	case "github.com":
+		return c.latest(ctx, c.GitHub+"/repos/"+repo+"/releases/latest")
+	case "codeberg.org":
+		return c.latest(ctx, c.Codeberg+"/api/v1/repos/"+repo+"/releases/latest")
+	case "gitea.com":
+		return c.latest(ctx, c.Gitea+"/api/v1/repos/"+repo+"/releases/latest")
+	case "gitlab.com":
+		return c.latestGitLab(ctx, repo)
+	}
+	return Release{}, fmt.Errorf("the releases on %s are not read", host)
+}
+
+// latest reads a release as GitHub, Gitea and Forgejo, which Codeberg runs, all describe it.
+func (c *Client) latest(ctx context.Context, address string) (Release, error) {
+	var out struct {
+		Tag    string `json:"tag_name"`
+		Assets []struct {
+			Name string
+			URL  string `json:"browser_download_url"`
+			Size int64
+		}
+	}
+	if err := c.json(ctx, address, &out); err != nil {
+		return Release{}, err
+	}
+	r := Release{Tag: out.Tag}
+	for _, a := range out.Assets {
+		r.Assets = append(r.Assets, Asset(a))
+	}
+	return r, nil
+}
+
+// latestGitLab is the newest release of a GitLab project, with no sizes.
+//   - The files are the links the project added. A link's name may be a description, so the file name is the end of its address.
+//   - The direct address has the tag in it as written, where the address behind it may have the version escaped.
+//   - For a file on another server the direct address answers with a page that asks before it goes on, so the address behind it is taken.
+func (c *Client) latestGitLab(ctx context.Context, project string) (Release, error) {
+	var out struct {
+		Tag    string `json:"tag_name"`
+		Assets struct {
+			Links []struct {
+				URL    string
+				Direct string `json:"direct_asset_url"`
+			}
+		}
+	}
+	if err := c.json(ctx, c.GitLab+"/api/v4/projects/"+url.PathEscape(project)+"/releases/permalink/latest", &out); err != nil {
+		return Release{}, err
+	}
+	r := Release{Tag: out.Tag}
+	for _, l := range out.Assets.Links {
+		address := l.Direct
+		if !strings.HasPrefix(l.URL, "https://gitlab.com/") {
+			address = l.URL
+		}
+		if link, err := url.Parse(address); err == nil {
+			r.Assets = append(r.Assets, Asset{Name: path.Base(link.Path), URL: address})
+		}
+	}
+	return r, nil
+}
+
+// Package is the newest version of an npm package.
+type Package struct {
+	Version string
+	// Commands are the names it installs in bin, sorted.
+	Commands []string
+	// Repository is the address of its code as npm has it, such as git+https://github.com/o/r.git.
+	Repository string
+	// Optional is its optional dependencies: the version of each, by name.
+	Optional map[string]string
+}
+
+// LatestPackage is the version of an npm package that its latest tag names.
+func (c *Client) LatestPackage(ctx context.Context, name string) (Package, error) {
+	var out struct {
+		Version              string
+		Bin                  json.RawMessage
+		Repository           json.RawMessage
+		OptionalDependencies map[string]string
+	}
+	if err := c.json(ctx, c.NPM+"/"+url.PathEscape(name)+"/latest", &out); err != nil {
+		return Package{}, err
+	}
+	p := Package{Version: out.Version, Optional: out.OptionalDependencies}
+	// Each is one text, or an object. A single command has the package's own name.
+	var commands map[string]string
+	var one string
+	if json.Unmarshal(out.Bin, &commands) == nil {
+		p.Commands = slices.Sorted(maps.Keys(commands))
+	} else if json.Unmarshal(out.Bin, &one) == nil && one != "" {
+		p.Commands = []string{name[strings.LastIndex(name, "/")+1:]}
+	}
+	var repository struct{ URL string }
+	if json.Unmarshal(out.Repository, &repository) == nil {
+		p.Repository = repository.URL
+	} else {
+		_ = json.Unmarshal(out.Repository, &p.Repository)
+	}
+	return p, nil
 }
 
 func endless(what string) error {

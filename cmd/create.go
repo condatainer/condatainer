@@ -34,6 +34,7 @@ var (
 	createPrefix     string
 	createFile       string
 	createFrom       string
+	createBin        []string
 	createSources    []string
 	createUpdate     bool
 	createStore      bool
@@ -55,7 +56,7 @@ var (
 
 	// targetFlagNames is the set of flags shown under "Target Flags:" in help: what to create, from where, and where it lands.
 	targetFlagNames = map[string]bool{
-		"name": true, "prefix": true, "file": true, "from": true,
+		"name": true, "prefix": true, "file": true, "from": true, "bin": true,
 		"layer": true, "desc": true, "source": true, "channel": true,
 	}
 
@@ -79,6 +80,7 @@ var createJobRules = map[string]string{
 	"desc": "the build it describes repeats it",
 	"name": "the job builds by target", "prefix": "the job builds by target",
 	"file": "the job builds by target", "from": "the job builds by target",
+	"bin":    "an archive is never built in a job",
 	"update": "the command builder adds it", "store": "the command builder adds it",
 	"no-prebuilt":   "the command builder adds it",
 	"input":         "the job reads it on standard input",
@@ -150,6 +152,7 @@ var createCmd = &cobra.Command{
   condatainer create matplotlib pandas -p /path
   condatainer create -f environment.yml -p myenv
   condatainer create --from docker://ubuntu:22.04 -p ubuntu
+  condatainer create --from app-1.2-linux-x64.tar.gz -n app/1.2
   condatainer create --input crx=cellranger-9.0.1.tar.gz cellranger/9.0.1
   condatainer create --needed-by run.sh         # Install what a script declares
   condatainer create --needed-by src/ -y        # Skip the question`,
@@ -172,6 +175,9 @@ var createCmd = &cobra.Command{
 		}
 		if createFrom != "" && createName == "" && createPrefix == "" {
 			ExitWithError("When using --from, either --name or --prefix must be provided.")
+		}
+		if err := checkFromFlags(args); err != nil {
+			ExitWithError("%v", err)
 		}
 		if createJSON && !createDryRun {
 			ExitWithError("create prints JSON only with --dry-run")
@@ -302,7 +308,8 @@ func init() {
 	f.StringVarP(&createPrefix, "prefix", "p", "", "Custom prefix path for the overlay")
 	f.StringVarP(&createFile, "file", "f", "", "Path to definition file (.yaml, .txt, .sh, .def, .sif, or a sandbox dir)")
 	f.StringVar(&createDesc, "desc", "", "Description of the overlay (Conda package, --name or --prefix)")
-	f.StringVar(&createFrom, "from", "", "Build from an external image URI (e.g., docker://ubuntu:22.04)")
+	f.StringVar(&createFrom, "from", "", "Build from an image URI, or an archive or program (a link or a file)")
+	f.StringSliceVar(&createBin, "bin", nil, "With --from archive, programs to put on PATH, e.g. app,'tool*' (default all)")
 	settings.AddFlag(f, "build.block_size", "block-size", settings.Usage("SquashFS block size of all overlays except data (4k to 1m, e.g. 256k)"))
 	settings.AddFlag(f, "build.data_block_size", "data-block-size", settings.Usage("SquashFS block size of data overlays (4k to 1m, e.g. 512k)"))
 	settings.AddFlag(f, "channels", "channel", settings.Short("c"), settings.Usage("Conda channel to use (overrides config; repeatable)"))
@@ -1093,7 +1100,7 @@ func runCreateWithPrefixAndPackages(ctx context.Context, packages []string) {
 	buildObject(ctx, bo)
 }
 
-// runCreateFromSource creates a sqf from an external source (def file or remote URI)
+// runCreateFromSource creates a sqf from an external source: a def file, an image URI, or the archive of an app.
 // Example: condatainer create --from docker://ubuntu:22.04 -n myubuntu
 func runCreateFromSource(ctx context.Context) {
 	imagesDir := getWritableImagesDir()
@@ -1122,6 +1129,11 @@ func runCreateFromSource(ctx context.Context) {
 		}
 	}
 
+	if fromArchive(source) {
+		runCreateFromArchive(ctx, targetPrefix, source, imagesDir)
+		return
+	}
+
 	isApptainer := strings.HasSuffix(source, ".def") || isRemote
 	targetOverlayPath := targetPrefix + ".sqf"
 
@@ -1133,13 +1145,17 @@ func runCreateFromSource(ctx context.Context) {
 }
 
 func exitOnBuildError(err error) {
-	if errors.Is(err, build.ErrBuildCancelled) ||
-		strings.Contains(err.Error(), "signal: killed") ||
-		strings.Contains(err.Error(), "signal: interrupt") ||
-		strings.Contains(err.Error(), "context canceled") {
-		// Suppress output as inner layers handle the "cancelled" messaging
-	} else {
+	// Inner layers handle the "cancelled" messaging.
+	if !isCancelled(err) {
 		utils.PrintError("Build failed: %v", err)
 	}
 	exit(ExitCodeError)
+}
+
+// isCancelled reports whether a build ended because it was interrupted.
+func isCancelled(err error) bool {
+	return errors.Is(err, build.ErrBuildCancelled) ||
+		strings.Contains(err.Error(), "signal: killed") ||
+		strings.Contains(err.Error(), "signal: interrupt") ||
+		strings.Contains(err.Error(), "context canceled")
 }

@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 
@@ -86,7 +87,7 @@ type depState int
 const (
 	depInstalled   depState = iota
 	depMissingName          // a name nothing installed answers
-	depMissingFile          // an overlay file that does not exist
+	depMissingFile          // an overlay file that is not there or cannot be used
 )
 
 // scriptDep is one #DEP: of a script and what a run mounts for it.
@@ -97,10 +98,17 @@ type scriptDep struct {
 	// Name is the overlay name a name resolved to, empty for a file and while missing.
 	Name  string
 	State depState
+	// Problem is why a file with depMissingFile cannot be used, utils.ErrFileNotFound when it is not there.
+	Problem error
 }
 
 // Missing reports whether a run stops at the dependency.
 func (d scriptDep) Missing() bool { return d.State != depInstalled }
+
+// Unusable reports a file that is there but cannot be used, which creating it would not fix.
+func (d scriptDep) Unusable() bool {
+	return d.Problem != nil && !errors.Is(d.Problem, utils.ErrFileNotFound)
+}
 
 // IsFile reports whether the dependency is an overlay file, not a name.
 func (d scriptDep) IsFile() bool { return utils.IsOverlay(d.Request) || utils.IsSif(d.Request) }
@@ -124,6 +132,9 @@ func scriptDeps(ctx context.Context, deps []string, scriptDir string) ([]scriptD
 				d.Path = mounts[i].Path
 			} else {
 				d.State = depMissingFile
+				if d.Problem = project.CheckFile(dep, scriptDir, ""); d.Problem == nil {
+					d.Problem = utils.ErrFileNotFound
+				}
 			}
 		case solved[i] != dep:
 			d.Path = solved[i]
@@ -149,6 +160,9 @@ func installedOverlayFile(ctx context.Context, arg string) (string, error) {
 	abs, _ := filepath.Abs(resolved[0])
 	if utils.FileExists(abs) || utils.DirExists(abs) {
 		return abs, nil
+	}
+	if err := utils.CheckPath(abs); err != nil && !errors.Is(err, utils.ErrFileNotFound) {
+		return "", fmt.Errorf("overlay %s %w", arg, err)
 	}
 	paths, err := container.ResolveOverlayPaths(resolved)
 	if err != nil || len(paths) != 1 {

@@ -88,8 +88,8 @@ func NewLockedObject(ctx context.Context, spec LockedSpec) (*BuildObject, error)
 			return nil, fmt.Errorf("%w: dependency %s must be an absolute path, got %q",
 				ErrLockedInvalid, dep.Name, dep.Path)
 		}
-		if !utils.FileExists(dep.Path) {
-			return nil, fmt.Errorf("%w: dependency %s is not at %s", ErrLockedInvalid, dep.Name, dep.Path)
+		if err := utils.CheckFile(dep.Path); err != nil {
+			return nil, fmt.Errorf("%w: dependency %s: %s %w", ErrLockedInvalid, dep.Name, dep.Path, err)
 		}
 	}
 
@@ -153,8 +153,8 @@ func lockedOutput(output, name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if !utils.DirExists(filepath.Dir(absolute)) {
-		return "", fmt.Errorf("%w: output directory %s does not exist", ErrLockedInvalid, filepath.Dir(absolute))
+	if err := utils.CheckDir(filepath.Dir(absolute)); err != nil {
+		return "", fmt.Errorf("%w: output directory %s %w", ErrLockedInvalid, filepath.Dir(absolute), err)
 	}
 	if utils.FileExists(absolute) {
 		return "", fmt.Errorf("%w: output %s already exists", ErrLockedInvalid, absolute)

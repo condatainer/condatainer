@@ -256,8 +256,8 @@ func configBinds() []string {
 			utils.PrintWarning("Bind %s skipped: %v", spec, err)
 			continue
 		}
-		if _, err := os.Stat(bind.Host); err != nil {
-			utils.PrintWarning("Bind %s skipped: %s does not exist here", spec, bind.Host)
+		if err := utils.CheckPath(bind.Host); err != nil {
+			utils.PrintWarning("Bind %s skipped: %s %v", spec, bind.Host, err)
 			continue
 		}
 		out = append(out, bind.String())

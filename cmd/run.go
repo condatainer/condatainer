@@ -245,8 +245,8 @@ func runScript(cmd *cobra.Command, args []string) error {
 	scriptArgs := args[1:] // arguments for the script itself
 
 	// Validate script exists
-	if !utils.FileExists(scriptPath) {
-		ExitWithError("Script file %s not found", scriptPath)
+	if err := utils.CheckFile(scriptPath); err != nil {
+		ExitWithError("Script file %s %v", scriptPath, err)
 	}
 	if err := requireTextScript(scriptPath); err != nil {
 		ExitWithError("%v", err)
@@ -865,16 +865,19 @@ func dryRunRefusals(ctx context.Context, script string, header runscript.Header,
 	if err != nil {
 		return append(reasons, err.Error())
 	}
-	var missing []string
+	var missing, unusable []string
 	for _, d := range resolved {
-		if d.Missing() {
+		switch {
+		case d.Unusable():
+			unusable = append(unusable, fmt.Sprintf("%s %v", d.Request, d.Problem))
+		case d.Missing():
 			missing = append(missing, d.Request)
 		}
 	}
 	if len(missing) > 0 {
 		reasons = append(reasons, "missing dependencies: "+strings.Join(missing, ", "))
 	}
-	return reasons
+	return append(reasons, unusable...)
 }
 
 // declaredOverlays lists the overlays of the #DEP: and #SLOT: lines in the order the header writes them, so the last of a type is topmost.
@@ -915,8 +918,12 @@ func resolveDeps(ctx context.Context, header runscript.Header, contentScript, or
 	printMounts(mounts, false)
 
 	var missingDeps, externalFiles []string
+	unusable := false
 	for _, d := range resolved {
-		if d.Missing() {
+		if d.Unusable() {
+			unusable = true
+			utils.PrintError("External overlay %s %v.", d.Request, d.Problem)
+		} else if d.Missing() {
 			missingDeps = append(missingDeps, d.Request)
 			if d.IsFile() {
 				externalFiles = append(externalFiles, d.Request)
@@ -935,6 +942,8 @@ func resolveDeps(ctx context.Context, header runscript.Header, contentScript, or
 			// A range or a type may be one nothing offers, which create refuses.
 			utils.PrintHint("Please run `condatainer create --needed-by %s` to install missing dependencies.", originScriptPath)
 		}
+	}
+	if unusable || len(missingDeps) > 0 {
 		return nil, errRunAborted
 	}
 
@@ -1104,11 +1113,11 @@ func (l dryLine) String() string {
 }
 
 // dryBase is the root a run would use, read without building anything.
-//   - A --base is written as typed. An installed root is written by its name, and in a project by the pin's name@identity.
+//   - It is written by its name, and in a project by the pin's name@identity. A root that records no name is written by its path.
 func dryBase(ctx context.Context, projectRun *projectContext) dryLine {
 	if runBaseImage != "" {
-		if !utils.FileExists(runBaseImage) {
-			return dryLine{text: runBaseImage, cause: "not found"}
+		if err := utils.CheckFile(runBaseImage); err != nil {
+			return dryLine{text: runBaseImage, cause: err.Error()}
 		}
 		return dryLine{ok: true, text: runBaseImage}
 	}
@@ -1122,8 +1131,9 @@ func dryBase(ctx context.Context, projectRun *projectContext) dryLine {
 		return dryLine{text: "base", cause: err.Error()}
 	case path == "":
 		return dryLine{ok: true, text: "(supplied by one of the mounted overlays)"}
-	case !utils.FileExists(path):
-		return dryLine{text: path, cause: "not found"}
+	}
+	if err := utils.CheckFile(path); err != nil {
+		return dryLine{text: path, cause: err.Error()}
 	}
 	if projectRun != nil {
 		if m, ok := projectBaseMount(ctx); ok {
@@ -1153,7 +1163,7 @@ func dryDependencies(base dryLine, resolved []scriptDep) {
 		line := dryLine{ok: !d.Missing(), text: d.Request}
 		switch {
 		case d.State == depMissingFile:
-			line.cause = "not found"
+			line.cause = d.Problem.Error()
 		case d.Missing():
 			line.cause = "not installed"
 		case !d.IsFile() && d.Name != "" && d.Name != d.Request:

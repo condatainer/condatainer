@@ -51,6 +51,28 @@ func TestProjectRunContextIgnoresAScriptTheProjectIgnores(t *testing.T) {
 	}
 }
 
+// A .gitignore that cannot be read is a warning, and the script still runs with the project's pins.
+func TestProjectRunContextWarnsOfAnUnreadableGitignore(t *testing.T) {
+	root := newProject(t)
+	writeScript(t, root, "run.sh", "#DEP: env.img\nrun\n")
+	writeScript(t, root, "env.img", "")
+	if err := os.Mkdir(filepath.Join(root, ".gitignore"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	var got *projectContext
+	warned, err := stderrOf(t, func() (err error) {
+		got, err = runContext(t, filepath.Join(root, "run.sh"), false)
+		return err
+	})
+	if err != nil || got == nil {
+		t.Fatalf("context = %#v, %v; want the project's", got, err)
+	}
+	if strings.Count(warned, "its rules are not applied") != 1 {
+		t.Errorf("warned %q, want one warning", warned)
+	}
+}
+
 // The project is the current directory, so naming a project's script from
 // outside resolves by name exactly as an unlocked script does. This is what
 // replaced --no-project: `cd` elsewhere is the opt-out.

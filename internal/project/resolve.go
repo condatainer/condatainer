@@ -349,12 +349,13 @@ func Resolve(ctx context.Context, root string, l *lock.Lock, requests []lock.Req
 		// An unpinnable declaration is mounted as written: there is nowhere for
 		// a pin to point, and the scanner has already reported it as a finding.
 		if !request.Kind.Pinnable() {
-			if at := literalPath(root, request); !opts.LiveResolve || utils.FileExists(at) {
+			at := literalPath(root, request)
+			if err := utils.CheckFile(at); err != nil && opts.LiveResolve {
+				refused(Unresolved{Request: request.Key, Reason: err.Error()})
+			} else {
 				mounted(Mount{
 					Request: request.Key, Written: request.Written, Path: at, Unpinned: true,
 				})
-			} else {
-				refused(Unresolved{Request: request.Key, Reason: "not found"})
 			}
 			continue
 		}
@@ -378,13 +379,15 @@ func Resolve(ctx context.Context, root string, l *lock.Lock, requests []lock.Req
 				}
 			}
 			if request.Kind == lock.KindPath && opts.LiveResolve {
-				if at := literalPath(root, request); utils.FileExists(at) {
+				at := literalPath(root, request)
+				err := utils.CheckFile(at)
+				if err == nil {
 					mounted(Mount{
 						Request: request.Key, Written: request.Written, Path: at, Unpinned: true,
 					})
 					continue
 				}
-				reason = "not found"
+				reason = err.Error()
 			}
 			refused(Unresolved{Request: request.Key, Reason: reason})
 			continue

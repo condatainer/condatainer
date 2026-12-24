@@ -80,7 +80,7 @@ func TestAddRecordsAndRefusesWhatItDidNotInstall(t *testing.T) {
 
 func TestUpgradePlanAndApply(t *testing.T) {
 	src, dir := t.TempDir(), t.TempDir()
-	for _, name := range []string{"cur", "old", "edited", "gone"} {
+	for _, name := range []string{"cur", "old", "edited", "gone", "unread"} {
 		writeScript(t, filepath.Join(src, "helpers", name), "echo v1\n")
 	}
 	for name, entry := range offersFrom(t, src) {
@@ -95,6 +95,14 @@ func TestUpgradePlanAndApply(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// A directory in place of the script fails to read for every user.
+	if err := os.Remove(filepath.Join(dir, "unread")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "unread"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
 	offers := offersFrom(t, src)
 	items, err := planUpgrade(offers, []string{dir}, nil)
 	if err != nil {
@@ -104,7 +112,7 @@ func TestUpgradePlanAndApply(t *testing.T) {
 	for _, it := range items {
 		got[it.Name] = it.Action
 	}
-	want := map[string]UpgradeAction{"cur": UpgradeCurrent, "old": UpgradeReplace, "edited": UpgradeEdited, "gone": UpgradeDropped}
+	want := map[string]UpgradeAction{"cur": UpgradeCurrent, "old": UpgradeReplace, "edited": UpgradeEdited, "gone": UpgradeDropped, "unread": UpgradeUnreadable}
 	for name, action := range want {
 		if got[name] != action {
 			t.Errorf("%s: %s, want %s", name, got[name], action)

@@ -61,6 +61,8 @@
 - The scanner runs no `git`. A directory owned by another user, a missing `git` and a project outside a repository behave the same.
 - It reads the `.gitignore` of every directory it walks, relative to that directory. It does not read `.git/info/exclude` or the user's global ignore file.
 - An ignored directory is skipped whole, so `venv/`, `renv/` and `node_modules/` are never opened.
+- A `.gitignore` that cannot be read stops a command that writes, checks or publishes the lock. Without its rules the scan would pin what the project leaves out.
+  - `run`, `project status` and `project list` warn and go on without its rules, since they change nothing.
 - A file git tracks but `.gitignore` matches is ignored too. The scanner never asks git which files are tracked.
 - Every dot-directory and `cnt-lock/` are skipped.
 - `cnt-lock/ignore` is the lock ignore list. It leaves a script in git and out of the lock.

@@ -86,6 +86,21 @@ func TestScriptDepsFollowsTheRuleARunMounts(t *testing.T) {
 		}
 	}
 
+	// A file that is there but cannot be used is not reported as missing.
+	if err := os.Mkdir("folder.sqf", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	got, _, err := scriptDeps(context.Background(), []string{"folder.sqf", "gone.sqf"}, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got[0].Unusable() || got[0].Problem.Error() != "is a directory" || got[1].Unusable() {
+		t.Errorf("problems = %v, %v", got[0].Problem, got[1].Problem)
+	}
+	if _, reason := neededFileSource(mustAbs(t, "folder.sqf")); reason != "is a directory" {
+		t.Errorf("reason = %q", reason)
+	}
+
 	if _, _, err := scriptDeps(context.Background(), []string{"tool>=1.0"}, ""); err == nil {
 		t.Error("a version constraint was accepted")
 	}

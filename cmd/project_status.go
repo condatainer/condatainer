@@ -42,6 +42,9 @@ func newProjectStatusCmd() *cobra.Command {
 			}
 			utils.PrintMessage("Project: %s", status.Root)
 			utils.PrintMessage("%d pin(s)", status.PinCount)
+			for _, problem := range status.UnreadGitignores {
+				warnUnreadGitignore(errors.New(problem))
+			}
 			if len(status.Unpinned) > 0 {
 				utils.PrintWarning("%d declaration(s) not pinned:", len(status.Unpinned))
 				for _, key := range status.Unpinned {

@@ -58,7 +58,7 @@ func projectRunContext(ctx context.Context, contentScript string, header runscri
 	if err != nil {
 		return nil, err
 	}
-	outside, err := outsideProject(standing.Root, script)
+	outside, err := outsideProject(standing.Root, script, warnUnreadGitignore)
 	if err != nil {
 		return nil, err
 	}
@@ -227,15 +227,16 @@ func projectCoversScript(script string) bool {
 	if err != nil {
 		return false
 	}
-	outside, err := outsideProject(standing.Root, abs)
+	outside, err := outsideProject(standing.Root, abs, func(error) {})
 	return err == nil && !outside
 }
 
 // outsideProject reports whether the project's lock does not cover a script.
 //   - The project's rules can skip it, or a symlink on its path can lead outside the project or to a file the rules skip.
 //   - A symlink to a script of the project is covered, since the scan reads that script under its own name.
-func outsideProject(root, script string) (bool, error) {
-	member, err := lock.IsMember(root, script)
+//   - unread is told of a `.gitignore` that cannot be read, which then has no rules.
+func outsideProject(root, script string, unread func(error)) (bool, error) {
+	member, err := lock.IsMember(root, script, unread)
 	if err != nil || !member {
 		return !member && err == nil, err
 	}
@@ -250,8 +251,13 @@ func outsideProject(root, script string) (bool, error) {
 	if rel, err := filepath.Rel(root, script); err == nil && realScript == filepath.Join(realRoot, rel) {
 		return false, nil
 	}
-	member, err = lock.IsMember(realRoot, realScript)
+	member, err = lock.IsMember(realRoot, realScript, unread)
 	return !member || err != nil, nil
+}
+
+// warnUnreadGitignore says that a `.gitignore` cannot be read, for a command that goes on without its rules.
+func warnUnreadGitignore(err error) {
+	utils.PrintWarning("%v; its rules are not applied", err)
 }
 
 // warnOtherProject says when the lock of a project the run does not use covers the script. shown is the script as it was typed.
@@ -272,7 +278,7 @@ func warnOtherProject(script, shown string) {
 	if err != nil || standing != nil && sameFile(standing.Root, owner) {
 		return
 	}
-	if outside, err := outsideProject(owner, abs); err != nil || outside {
+	if outside, err := outsideProject(owner, abs, func(error) {}); err != nil || outside {
 		return
 	}
 	utils.PrintWarning("%s belongs to the project at %s, which is not used from here", shown, owner)

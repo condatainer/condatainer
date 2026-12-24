@@ -79,6 +79,9 @@ func printUpgradePlan(plan []helper.UpgradeItem) int {
 		case helper.UpgradeEdited:
 			kept++
 			fmt.Printf("  keep     %s: edited since it was added; `condatainer helper add --force %s` replaces it\n", item.Name, item.Name)
+		case helper.UpgradeUnreadable:
+			kept++
+			fmt.Printf("  keep     %s: %v\n", item.Name, item.Err)
 		case helper.UpgradeDropped:
 			kept++
 			fmt.Printf("  keep     %s: no source offers it any more\n", item.Name)

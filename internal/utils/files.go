@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -124,13 +125,57 @@ func FindEnvOverlay(envImg, wd string) string {
 	return ""
 }
 
-// FileExists checks if a file exists and is not a directory.
+// FileExists reports whether path is known to be a file and not a directory. It
+// is also false when the path cannot be checked, such as in a directory without
+// access.
 func FileExists(path string) bool {
 	info, err := os.Stat(path)
-	if os.IsNotExist(err) {
+	if err != nil {
 		return false
 	}
 	return !info.IsDir()
+}
+
+// ErrFileNotFound reports a path with nothing at it.
+var ErrFileNotFound = errors.New("not found")
+
+// CheckPath returns nil when something is at path, else why it cannot be used. The
+// error reads on from the path, as in "run.sh not found".
+func CheckPath(path string) error {
+	_, err := statPath(path)
+	return err
+}
+
+// CheckFile is CheckPath for a path that must be a file.
+func CheckFile(path string) error {
+	info, err := statPath(path)
+	if err == nil && info.IsDir() {
+		return errors.New("is a directory")
+	}
+	return err
+}
+
+// CheckDir is CheckPath for a path that must be a directory.
+func CheckDir(path string) error {
+	info, err := statPath(path)
+	if err == nil && !info.IsDir() {
+		return errors.New("is not a directory")
+	}
+	return err
+}
+
+func statPath(path string) (fs.FileInfo, error) {
+	info, err := os.Stat(path)
+	var pathErr *fs.PathError
+	switch {
+	case errors.Is(err, fs.ErrNotExist), errors.Is(err, unix.ENOTDIR):
+		return nil, ErrFileNotFound
+	case errors.As(err, &pathErr):
+		return nil, fmt.Errorf("cannot be read: %w", pathErr.Err)
+	case err != nil:
+		return nil, fmt.Errorf("cannot be read: %w", err)
+	}
+	return info, nil
 }
 
 // IsTextFile reports whether the file has no NUL byte in its first 8 KiB.

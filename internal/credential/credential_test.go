@@ -1,11 +1,14 @@
 package credential
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // layerFile is a layer in a directory that is not group-writable, whatever the umask,
@@ -84,7 +87,7 @@ func TestSaveRefusesAMissingSharedDirectory(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "nope", FileName)
 	cred := Credential{Username: "u", Secret: "s"}
 
-	if err := Save(File{Layer: "extra-root", Path: missing}, Registry, "ghcr.io", cred); err == nil || !strings.Contains(err.Error(), "does not exist") {
+	if err := Save(File{Layer: "extra-root", Path: missing}, Registry, "ghcr.io", cred); err == nil || !errors.Is(err, utils.ErrFileNotFound) {
 		t.Fatalf("extra-root: %v", err)
 	}
 	if err := Save(File{Layer: "user", Path: missing}, Registry, "ghcr.io", cred); err != nil {

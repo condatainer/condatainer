@@ -183,7 +183,7 @@ func TestConfigBinds(t *testing.T) {
 	if want := []string{dir + ":" + dir + ":ro", dir + ":/x"}; !slices.Equal(got, want) {
 		t.Errorf("binds = %q, want %q", got, want)
 	}
-	for _, want := range []string{"$CNT_T_UNSET is not set", `"ro" is not absolute`, "/no/such/cnt-path does not exist here"} {
+	for _, want := range []string{"$CNT_T_UNSET is not set", `"ro" is not absolute`, "/no/such/cnt-path not found"} {
 		if !strings.Contains(warned, want) {
 			t.Errorf("warnings lack %q:\n%s", want, warned)
 		}

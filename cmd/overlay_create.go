@@ -161,8 +161,8 @@ func overlayInitPackages(envFile string, packages []string) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to get absolute path of environment file: %w", err)
 	}
-	if !utils.FileExists(absEnvFile) {
-		return nil, fmt.Errorf("environment file %s not found", absEnvFile)
+	if err := utils.CheckFile(absEnvFile); err != nil {
+		return nil, fmt.Errorf("environment file %s %w", absEnvFile, err)
 	}
 	if !utils.IsCondaFile(absEnvFile) {
 		return nil, fmt.Errorf("environment file must be .yml/.yaml or an explicit spec file (.txt)")

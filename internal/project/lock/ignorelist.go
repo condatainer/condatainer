@@ -125,8 +125,9 @@ func IgnoredByGit(root, rel string) (bool, error) {
 	for _, isDir := range []bool{false, true} {
 		parts := strings.Split(strings.Trim(rel, "/"), "/")
 		for i := range parts {
-			if m.gitIgnored(strings.Join(parts[:i+1], "/"), isDir || i < len(parts)-1) {
-				return true, nil
+			ignored, err := m.gitIgnored(strings.Join(parts[:i+1], "/"), isDir || i < len(parts)-1)
+			if ignored || err != nil {
+				return ignored, err
 			}
 		}
 	}

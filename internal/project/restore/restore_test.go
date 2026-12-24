@@ -3,6 +3,7 @@ package restore
 import (
 	"context"
 	"errors"
+	"github.com/condatainer/condatainer/internal/image"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -586,5 +587,27 @@ func TestTransientStagingIsNamedForTheArtifact(t *testing.T) {
 func TestPayloadDriftNeedsARecordedKey(t *testing.T) {
 	if payloadDrifted(&lock.Entry{}, filepath.Join(t.TempDir(), "absent.sqf")) {
 		t.Error("drift reported for a lock with no payload key")
+	}
+}
+
+func TestPlaceAtRefusesADestinationInUse(t *testing.T) {
+	dir := t.TempDir()
+	output, destination := filepath.Join(dir, "built.sqf"), filepath.Join(dir, "tool.sqf")
+	for path, data := range map[string]string{output: "new", destination: "old"} {
+		if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reader, err := image.AcquireLock(destination, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close() //nolint:errcheck
+
+	if _, err := placeAt(context.Background(), destination, output); !errors.Is(err, image.ErrInUse) {
+		t.Errorf("err = %v, want ErrInUse", err)
+	}
+	if data, _ := os.ReadFile(destination); string(data) != "old" {
+		t.Errorf("a file in use now holds %q", data)
 	}
 }

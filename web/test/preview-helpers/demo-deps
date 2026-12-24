@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+#DESC: Required and optional overlays, with one of each missing
+#URL_MODE: strip
+
+#NCPU: 2
+#MEM: 8G
+#TIME: 4:00:00
+
+#DEP: demo-tool
+#DEP: demo-missing
+#DEP: demo-data optional=true
+#DEP: demo-missing-too optional=true
+
+echo "A demo helper for the web preview. It runs nothing."
+exit 1

@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+#DESC: A long form: overlays, slots, parameters, a GPU and an env overlay, with a description that takes more than one line in the list
+#URL_MODE: strip
+
+#NCPU: 16
+#MEM: 128G
+#TIME: 2-00:00:00
+#GPU: a100:1
+
+#DEP: demo-tool
+#DEP: demo-data optional=true
+#SLOT: lang     default=demo-lang/3.1 choices=demo-lang/3.1,demo-lang/3.0 sort=down desc='Language version'
+#SLOT: database choices=demo-data/2026,demo-data/2025 sort=down desc='No default, so one must be picked'
+
+#ENV_REQUIRED:
+
+#PARAM: workspace desc='Workspace name, which must be given'
+#PARAM: password  export=PASSWORD optional=true desc='Password (empty for none)'
+#PARAM: theme     default=light values=light,dark desc='Color theme'
+
+echo "A demo helper for the web preview. It runs nothing."
+exit 1

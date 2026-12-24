@@ -1,4 +1,4 @@
-.PHONY: build clean test
+.PHONY: build clean test web-preview web-preview-stop
 
 # Binary name
 BINARY_NAME=condatainer_go
@@ -29,6 +29,14 @@ clean:
 test:
 	@echo "Running tests..."
 	@go test ./...
+
+# Start or restart a dashboard with fake jobs and no token. PORT=N picks the port.
+# Only a PORT typed on the command line counts, not one from the environment.
+web-preview: build
+	@python3 web/test/preview.py start $(if $(filter command line,$(origin PORT)),--port $(PORT))
+
+web-preview-stop:
+	@python3 web/test/preview.py stop
 
 # Install dependencies
 deps:

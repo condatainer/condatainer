@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+#DESC: Parameters, each with and without a default
+#URL_MODE: strip
+
+#NCPU: 2
+#MEM: 8G
+#TIME: 4:00:00
+
+#PARAM: text_required desc='Text that must be given'
+#PARAM: text_default  default=hello desc='Text with a default'
+#PARAM: text_optional optional=true desc='Text that may stay empty'
+#PARAM: menu_required values=red,green,blue desc='A menu with no default, so one must be picked'
+#PARAM: menu_default  default=4 values=8,4,2 sort=down desc='A menu with a default'
+#PARAM: menu_optional optional=true values=small,large desc='A menu that may stay empty'
+#PARAM: a_parameter_with_a_long_name default=/scratch/demo/a/long/path/to/show/how/the/box/cuts/it desc='A long name, a long value and a long description, to show how the form wraps the text'
+
+echo "A demo helper for the web preview. It runs nothing."
+exit 1

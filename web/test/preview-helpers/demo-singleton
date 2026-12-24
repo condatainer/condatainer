@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+#DESC: Runs one at a time, and one is already running
+#URL_MODE: strip
+#SINGLETON: true
+
+#NCPU: 2
+#MEM: 8G
+#TIME: 4:00:00
+
+echo "A demo helper for the web preview. It runs nothing."
+exit 1

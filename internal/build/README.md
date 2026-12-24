@@ -53,6 +53,13 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
 - `create --name` wins over `#TARGET:`, with or without `-p`.
 - A path-addressed artifact's filename carries no naming claim. A flat or store scan still requires the filename to encode the name, since there it is the address.
 
+## An app archive
+
+- `create --from` with an archive writes a recipe and builds it as an external script, so the image embeds a recipe like any other.
+- The file is downloaded before the build, since the recipe depends on what is in it. The build takes that file through an input override, so what was inspected is what is built.
+- It never goes to a job. A job re-runs `create` from a name or a file that stays, and this recipe is neither.
+- A dry run does not download, so it cannot say whether the layout is recognized.
+
 ## Locked rebuilds
 
 - A locked rebuild builds one artifact from a project lock's vendored records instead of the catalog.

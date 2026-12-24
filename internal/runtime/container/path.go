@@ -37,7 +37,8 @@ func mountsWritable(overlay string, writable bool) bool {
 	return writable || strings.HasSuffix(overlay, ":rw")
 }
 
-// BuildPathEnv constructs the PATH environment variable from the overlays:
+// BuildPathEnv constructs the PATH environment variable from the overlays,
+// lowest layer first, so the last one is searched first:
 // anything ContributesBin() (an app, or a mounted conda environment) puts
 // <prefix>/bin on PATH, every other type nothing, deduplicated by prefix —
 // a writable .img and its paired env.sqf snapshot both claim EnvPrefix, but

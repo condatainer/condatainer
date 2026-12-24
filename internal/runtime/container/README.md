@@ -54,6 +54,7 @@ Root selection has already run, so ordering never decides which overlay becomes 
 - Then `app` and `data` overlays, in the order requested.
 - Then the one `env` snapshot present, autoloaded or explicit.
 - The writable `.img` is always last, so it is the top layer.
+- `PATH` and the variables follow this order too, with the root as the lowest layer. Any other order would run a program from under the layer the user sees on top.
 
 ## Environment
 

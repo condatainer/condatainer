@@ -105,13 +105,19 @@ func Setup(cfg SetupConfig) (*SetupResult, error) {
 	}
 
 	// Pull the exec root, if requested, out of the requested order first —
-	// see Root selection below. Environment/PATH collection still runs over
-	// the full requested list further down: becoming the exec root changes
-	// which Apptainer flag carries an overlay, not what it contributes.
+	// see Root selection below. It still contributes its environment, as the
+	// lowest layer.
 	root, mountOverlays := selectRoot(overlays)
 
 	// Layer what's left for mounting — see orderOverlays.
 	mountOverlays = orderOverlays(mountOverlays)
+
+	// PATH and the variables follow the same layers, so what is mounted on top
+	// is also found first.
+	layers := slices.Clone(mountOverlays)
+	if root != "" {
+		layers = slices.Insert(layers, 0, root)
+	}
 
 	// Process overlays and check availability
 	overlayArgs := make([]string, 0, len(mountOverlays))
@@ -148,7 +154,7 @@ func Setup(cfg SetupConfig) (*SetupResult, error) {
 	}
 
 	// Build environment variables
-	envList, envNotes, diagnostics := buildEnvironment(overlays, lastImg, envMounted, cfg)
+	envList, envNotes, diagnostics := buildEnvironment(layers, lastImg, envMounted, cfg)
 	diagnostics = append(append(snapshotDiagnostics, imageDiagnostics...), diagnostics...)
 
 	// Build bind paths
@@ -192,7 +198,8 @@ func Setup(cfg SetupConfig) (*SetupResult, error) {
 	}, nil
 }
 
-// buildEnvironment constructs the complete environment variable list
+// buildEnvironment constructs the complete environment variable list from the
+// overlays, lowest layer first.
 func buildEnvironment(overlays []string, lastImg string, envMounted bool, cfg SetupConfig) ([]string, map[string]string, []Diagnostic) {
 	// Collect overlay environment variables (from .env files)
 	configs, notes, diagnostics := CollectOverlayEnv(overlays)

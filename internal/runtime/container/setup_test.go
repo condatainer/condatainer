@@ -597,6 +597,57 @@ func TestSetupTypedModeDecidesTheImageLock(t *testing.T) {
 	}
 }
 
+// PATH and the variables follow the mounted layers, whatever order the overlays are listed in.
+func TestSetupEnvironmentFollowsLayers(t *testing.T) {
+	requireSquashfsTools(t)
+	pack := func(path string, typ artifact.Type, name, prefix string) string {
+		packRuntimeSqf(t, path, meta.Runtime{
+			SchemaVersion: meta.SchemaVersion, Name: name, Type: typ, Platform: meta.NativePlatform(), Prefix: prefix,
+			Env: []meta.EnvVar{{Key: "FROM", Value: name}},
+		})
+		return path
+	}
+	dir, paired := t.TempDir(), t.TempDir()
+	root := pack(filepath.Join(dir, "root.sqf"), artifact.TypeOS, "root", "")
+	appA := pack(filepath.Join(dir, "a.sqf"), artifact.TypeApp, "a/1", "/cnt/a")
+	appB := pack(filepath.Join(dir, "b.sqf"), artifact.TypeApp, "b/1", "/cnt/b")
+	pack(filepath.Join(paired, "env.sqf"), artifact.TypeEnv, meta.EnvName, meta.EnvPrefix)
+	writable := func(dir string) string {
+		img := filepath.Join(dir, "env.img")
+		if err := os.WriteFile(img, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(img+".env", []byte("FROM=img\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return img
+	}
+	alone, withSnapshot := writable(dir), writable(paired)
+
+	for _, tc := range []struct {
+		name     string
+		overlays []string
+		path     string
+		from     string
+	}{
+		{"an env listed before an app", []string{alone, appA}, "/cnt_env/bin:/cnt/a/bin:$PATH", "img"},
+		{"an autoloaded snapshot", []string{withSnapshot}, "/cnt_env/bin:$PATH", "img"},
+		{"the later of two apps", []string{appB, appA}, "/cnt/a/bin:/cnt/b/bin:$PATH", "a/1"},
+		{"a root listed last", []string{appA, root}, "/cnt/a/bin:$PATH", "a/1"},
+		{"a root alone", []string{root}, "$PATH", "root"},
+	} {
+		res, err := Setup(SetupConfig{Overlays: tc.overlays})
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		for _, want := range []string{"PATH=" + tc.path + ":" + BoundExecDir, "FROM=" + tc.from} {
+			if !slices.Contains(res.EnvList, want) {
+				t.Errorf("%s: no %q in %q", tc.name, want, res.EnvList)
+			}
+		}
+	}
+}
+
 func TestSetupRefusesTwoImagesWithATypedMode(t *testing.T) {
 	if err := ensureSingleImage([]string{"/x/a.img:rw", "/x/b.img"}); err == nil {
 		t.Error("two .img overlays were accepted")

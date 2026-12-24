@@ -2,6 +2,7 @@ package build
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -30,6 +31,7 @@ func prebuiltObject(t *testing.T, recipe []byte, endpoint string) *BuildObject {
 			Registry: endpoint, Audience: "restricted",
 		}}},
 	}
+	b.tgt.Prepared = b.tgt.Path + ".local-cn-1.part"
 	b.embedSource(SourceFile{Name: meta.RecipeFileName, Data: recipe})
 	return b
 }
@@ -51,8 +53,8 @@ func TestTryPrebuiltPullsAMatchingArtifact(t *testing.T) {
 	}
 	pulled := false
 	pullPrebuilt = func(_ context.Context, base, repo string, _ ocispec.Descriptor, _ map[string]string, dest string) error {
-		pulled = base == "origin.invalid" && repo == "lab" && dest == b.tgt.Path
-		return nil
+		pulled = base == "origin.invalid" && repo == "lab" && dest == b.tgt.Prepared
+		return os.WriteFile(dest, []byte("prebuilt"), 0o644)
 	}
 
 	got, err := b.tryPrebuilt(t.Context())
@@ -61,6 +63,9 @@ func TestTryPrebuiltPullsAMatchingArtifact(t *testing.T) {
 	}
 	if got != prebuiltResult(true) || !pulled {
 		t.Fatalf("result=%v pulled=%v", got, pulled)
+	}
+	if data, err := os.ReadFile(b.tgt.Path); err != nil || string(data) != "prebuilt" {
+		t.Errorf("installed %q, %v", data, err)
 	}
 }
 
@@ -175,9 +180,9 @@ func TestTryPrebuiltFollowsThePlan(t *testing.T) {
 		return registry.Found{Annotations: annotationsFor(want)}, nil
 	}
 	pulls := 0
-	pullPrebuilt = func(context.Context, string, string, ocispec.Descriptor, map[string]string, string) error {
+	pullPrebuilt = func(_ context.Context, _, _ string, _ ocispec.Descriptor, _ map[string]string, dest string) error {
 		pulls++
-		return nil
+		return os.WriteFile(dest, nil, 0o644)
 	}
 
 	if err := b.planPrebuilt(t.Context(), true); err != nil {

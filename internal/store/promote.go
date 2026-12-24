@@ -110,11 +110,18 @@ func promoteLocked(result *Promotion, candidate Candidate, flatPath string, read
 	return nil
 }
 
+// SetAside moves the flat artifact at path into its root's store/, freeing the bare name, and returns where it went.
+//   - A container reading it is no obstacle. A protected artifact is refused.
+//   - The caller holds the bare name's producer lock.
+func SetAside(path string) (string, error) {
+	return demote(Candidate{Path: path, Root: filepath.Dir(path)}, compare.Read)
+}
+
 // demote moves the incumbent flat artifact into its own root's store/, and
 // reports where it landed. Its identity is regenerated rather than trusted, so
 // it is filed under the address it actually has.
 func demote(incumbent Candidate, read artifactReader) (string, error) {
-	if err := checkFree(incumbent.Path); err != nil {
+	if err := checkMovable(incumbent.Path); err != nil {
 		return "", err
 	}
 	artifact, err := read(incumbent.Path)
@@ -146,11 +153,13 @@ func demote(incumbent Candidate, read artifactReader) (string, error) {
 	return "", fmt.Errorf("%w: no filename remains for %s", ErrIdentityCollision, artifact.Name)
 }
 
-// checkFree refuses an artifact that is protected or being read. The two stay
-// distinct: reporting a pinned image as "in use" sends the reader hunting for a
-// container that is not running.
-func checkFree(path string) error {
+// checkMovable refuses a protected artifact. One in use may move: a rename
+// keeps the inode, which the container's mount and its lock both follow.
+func checkMovable(path string) error {
 	lock, err := image.AcquireLock(path, true)
+	if errors.Is(err, image.ErrInUse) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}

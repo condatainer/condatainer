@@ -21,7 +21,7 @@ Ephemeral container execution: the container setup pipeline plus Apptainer.
 ## Locks
 
 - Shared locks are held on every `.sqf` overlay and the base image while the container runs.
-  - That stops a concurrent `remove` or `build --update` from deleting a file in use.
+  - That stops a concurrent `remove` or `build --update` from deleting a file in use. Moving it into the store is allowed, since the mount follows the inode.
   - They are taken while Apptainer starts, since both wait on the file system. The start of the container is not covered.
   - A lock that fails stops the container, and its error is the one reported.
   - They are taken one after the other. An NFS server can answer lock requests one at a time, so taking them together gains nothing.

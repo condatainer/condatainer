@@ -192,6 +192,12 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
 - Every build writes to a prepared path beside the target, tagged with the lock owner, and renames it over the target.
 - Beside the target so the rename cannot cross filesystems. Every build, so a truncated image is never indistinguishable from a finished one.
 - The installed image is never removed first. A rename is atomic, so a reader sees the old image or the new one, and a failed rename leaves the old one.
+- The rename holds the installed image's exclusive lock, since a container may start during a long build. Deleting a file that another node reads over NFS can break that reader, depending on the server.
+- An installed image in use moves to the store, so an update never waits for running containers.
+  - One that is free is deleted, so updates do not fill the store.
+  - The same identity in use is refused. The store cannot hold one identity beside its flat copy.
+  - One that cannot move sends the new build to the store, so a long build is not lost.
+  - A target outside the images directories has no store, so it is refused at the start.
 - The name derives from the lock owner, so stale-lock cleanup finds the orphan of a killed build.
 
 ## The container root

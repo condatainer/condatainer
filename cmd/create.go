@@ -142,6 +142,7 @@ var createCmd = &cobra.Command{
 	Short:   "Create a read-only SquashFS overlay",
 	Long: `Create a read-only SquashFS overlay.
 
+--update     moves an overlay that is in use into the store.
 --needed-by  refuses a script in a project. Use project restore.
 --dry-run    exits 3 if build jobs were submitted to a scheduler.`,
 	Example: `  condatainer create samtools/1.22              # From Conda

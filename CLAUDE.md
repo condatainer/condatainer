@@ -62,9 +62,10 @@ go test -v ./internal/build -run TestParseScriptMetadata
 
 **Data directories.** Reads go nearest-first and writes furthest-first: scratch, user, extra-root, cnt-root.
 
-**Locking.** `exec`/`run` hold a shared `fcntl` lock on `.sqf`/`.sif` files. `remove` and `build --update` probe an exclusive lock first.
+**Locking.** `exec`/`run` hold a shared `fcntl` lock on `.sqf`/`.sif` files. `remove` probes an exclusive lock first.
 
 - An unwritable image is protected. It is never modified or removed. `chmod a-w` pins one.
+- `create --update` and `store use` move an overlay in use into the store. They never delete one.
 - A write lock opens `O_RDWR`, not `O_RDONLY`.
 
 ## Code rules

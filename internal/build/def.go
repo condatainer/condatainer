@@ -85,6 +85,10 @@ func (b *BuildObject) buildDef(ctx context.Context) error {
 		b.Cleanup(false) //nolint:errcheck
 		return nil
 	}
+	if err := b.refuseSameInUse(func() (meta.KeyRef, error) { return b.PredictIdentity(ctx) }); err != nil {
+		b.Cleanup(true) //nolint:errcheck
+		return err
+	}
 
 	log.Info("Building image", "image", filepath.Base(targetPath), "source", b.buildSource)
 
@@ -197,7 +201,7 @@ func (b *BuildObject) buildDef(ctx context.Context) error {
 	}
 	utils.ShareWithParentGroup(preparedPath)
 
-	installed, err := b.publish(preparedPath, targetPath)
+	installed, err := b.publish(ctx, preparedPath, targetPath)
 	if err != nil {
 		b.Cleanup(true) //nolint:errcheck
 		return err

@@ -360,3 +360,27 @@ func TestFindEnvOverlayOrder(t *testing.T) {
 		t.Errorf("an explicit path was changed to %s", got)
 	}
 }
+
+// A path that cannot be checked is not a file, whatever the reason.
+func TestFileExists(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "run.sh")
+	closed := filepath.Join(dir, "closed")
+	if err := os.WriteFile(file, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(closed, 0); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]bool{
+		file:                           true,
+		dir:                            false,
+		filepath.Join(dir, "missing"):  false,
+		filepath.Join(file, "below"):   false,
+		filepath.Join(closed, "below"): false,
+	} {
+		if got := FileExists(path); got != want {
+			t.Errorf("FileExists(%s) = %v, want %v", path, got, want)
+		}
+	}
+}

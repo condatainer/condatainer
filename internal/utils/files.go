@@ -124,10 +124,12 @@ func FindEnvOverlay(envImg, wd string) string {
 	return ""
 }
 
-// FileExists checks if a file exists and is not a directory.
+// FileExists reports whether path is known to be a file and not a directory. It
+// is also false when the path cannot be checked, such as in a directory without
+// access.
 func FileExists(path string) bool {
 	info, err := os.Stat(path)
-	if os.IsNotExist(err) {
+	if err != nil {
 		return false
 	}
 	return !info.IsDir()

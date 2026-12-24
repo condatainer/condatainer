@@ -146,6 +146,43 @@ condatainer create --input crx=cellranger-9.0.1.tar.gz cellranger/9.0.1
 - A link that carries your login or a signed token does not belong on the command line. Download the file in your browser and give its path.
 - A build submitted as a job reads the path on a compute node, so give a path the compute nodes can see.
 
+### From a downloaded app
+
+Some apps have no recipe and no Conda package. Their release page offers a file to download instead: an archive such as `.tar.gz`, or the program itself. `--from` builds an overlay from that file. Give its link, or its path if you already downloaded it, and name the overlay with `-n` or `-p`:
+
+```bash
+# from a link
+condatainer create --from https://github.com/coder/code-server/releases/download/v4.151.0/code-server-4.151.0-linux-amd64.tar.gz -n code-server/4.151.0
+
+# from a file, into uv.sqf in this directory
+condatainer create --from ./uv-x86_64-unknown-linux-gnu.tar.gz -p uv
+```
+
+A release page often lists many files. Take the one for Linux and your cluster's CPU. Its name usually has `linux` and `amd64` or `x86_64` in it. It must be a `.tar.gz`, a `.tar.xz` or a single program.
+
+The end of the output lists the programs you can run. Their names may differ from the overlay's name:
+
+```text
+[CNT✓] 1 overlay installed
+[CNT] Programs in uv: uv, uvx
+```
+
+```bash
+condatainer exec -o ./uv.sqf uv --version
+```
+
+An archive may hold several programs. To have only some of them as commands, name them with `--bin`:
+
+```bash
+condatainer create --from ./uv-x86_64-unknown-linux-gnu.tar.gz -n uv/0.14.0 --bin uv
+```
+
+- For several programs, separate the names with commas or repeat `--bin`.
+- `*` stands for any text. Put quotes around it, as in `--bin 'uv*'`.
+- `--bin` cannot be used when the archive has its own `bin/` folder. All programs in that folder are commands.
+
+If the message says that the archive layout is not recognized, write a [build recipe](../advanced/custom_recipe.mdx) for the app. A recipe is also the way to offer several versions of an app, or to share it with others.
+
 ### From a build recipe
 
 `-f` also builds from a custom build recipe. If you don't give a location, the overlay is created next to the file. `-p` or `-n` overrides that:
@@ -163,7 +200,7 @@ condatainer create -f image.def  # Singularity definition
 condatainer create --from docker://ubuntu:24.04 -p ubuntu
 ```
 
-`--from` accepts any image URI (such as `docker://`) and requires you to provide a destination name (`-n`) or prefix (`-p`).
+An image URI starts with a scheme such as `docker://`. It needs a destination name (`-n`) or prefix (`-p`).
 
 ### Where it goes
 

@@ -24,26 +24,28 @@ type Diagnostic struct {
 
 // Plan is a prepared container execution. Call Close if RunPrepared is not used.
 type Plan struct {
-	Options      Options
-	Setup        *container.SetupResult
-	Fakeroot     bool
-	Bin          apptainer.Bin // The apptainer the plan runs
-	EnvList      []string
-	Diagnostics  []Diagnostic
-	ExecOptions  *apptainer.ExecOptions
-	OverlayLocks []*image.Lock
-	HostRun      *hostrun.Relay
+	Options     Options
+	Setup       *container.SetupResult
+	Fakeroot    bool
+	Bin         apptainer.Bin // The apptainer the plan runs
+	EnvList     []string
+	Diagnostics []Diagnostic
+	ExecOptions *apptainer.ExecOptions
+	LockPaths   []string // Images RunPrepared holds a read lock on while the container runs
+	HostRun     *hostrun.Relay
+
+	locks []*image.Lock
 }
 
-// Close releases resources acquired during Prepare.
+// Close releases resources acquired during Prepare and RunPrepared.
 func (p *Plan) Close() {
 	if p == nil {
 		return
 	}
-	for _, l := range p.OverlayLocks {
+	for _, l := range p.locks {
 		l.Close()
 	}
-	p.OverlayLocks = nil
+	p.locks = nil
 	p.HostRun.Close()
 	p.HostRun = nil
 }
@@ -116,38 +118,18 @@ func Prepare(ctx context.Context, options Options) (*Plan, error) {
 		diagnostics = append(diagnostics, Diagnostic{Level: d.Level, Message: d.Message})
 	}
 
-	// Acquire read locks on all overlay files for the duration of exec.
-	// This prevents concurrent remove/update from deleting files in use.
-	var execLocks []*image.Lock
-	releaseLocks := func() {
-		for _, l := range execLocks {
-			l.Close()
-		}
-	}
+	// The images held under a read lock while the container runs, so a concurrent remove or update refuses them.
+	var lockPaths []string
 	for _, ol := range setupResult.Overlays {
-		if !utils.FileExists(ol) || utils.DirExists(ol) {
-			continue
-		}
 		// Skip .img files: Apptainer locks them itself during execution, so
 		// acquiring our own lock would conflict. They are pre-checked via
 		// container.Setup() → CheckAvailable() before exec starts.
-		if utils.IsImg(ol) {
-			continue
+		if utils.FileExists(ol) && !utils.DirExists(ol) && !utils.IsImg(ol) {
+			lockPaths = append(lockPaths, ol)
 		}
-		lock, err := image.AcquireLock(ol, false) // .sqf: always read-only
-		if err != nil {
-			releaseLocks()
-			return nil, err
-		}
-		execLocks = append(execLocks, lock)
 	}
 	if utils.FileExists(options.BaseImage) {
-		lock, err := image.AcquireLock(options.BaseImage, false)
-		if err != nil {
-			releaseLocks()
-			return nil, err
-		}
-		execLocks = append(execLocks, lock)
+		lockPaths = append(lockPaths, options.BaseImage)
 	}
 
 	envList := setupResult.EnvList
@@ -192,15 +174,15 @@ func Prepare(ctx context.Context, options Options) (*Plan, error) {
 	}
 
 	return &Plan{
-		Options:      options,
-		Setup:        setupResult,
-		Fakeroot:     fakeroot,
-		Bin:          bin,
-		EnvList:      envList,
-		Diagnostics:  diagnostics,
-		ExecOptions:  opts,
-		OverlayLocks: execLocks,
-		HostRun:      relay,
+		Options:     options,
+		Setup:       setupResult,
+		Fakeroot:    fakeroot,
+		Bin:         bin,
+		EnvList:     envList,
+		Diagnostics: diagnostics,
+		ExecOptions: opts,
+		LockPaths:   lockPaths,
+		HostRun:     relay,
 	}, nil
 }
 
@@ -215,6 +197,8 @@ func wrapWithActivation(activation string, command []string) []string {
 }
 
 // RunPrepared executes a prepared plan with caller-owned IO streams.
+//   - The read locks on LockPaths are taken while Apptainer starts, since both wait on the file system.
+//   - A lock that cannot be taken stops the container, and its error is the one returned.
 func RunPrepared(ctx context.Context, plan *Plan, ioStreams IO) error {
 	defer plan.Close()
 
@@ -223,10 +207,39 @@ func RunPrepared(ctx context.Context, plan *Plan, ioStreams IO) error {
 	opts.Stdout = ioStreams.Stdout
 	opts.Stderr = ioStreams.Stderr
 
-	if err := apptainer.Exec(ctx, plan.Options.BaseImage, plan.Options.Command, &opts); err != nil {
+	runCtx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	locked := make(chan error, 1)
+	go func() {
+		locks, err := lockReadOnly(plan.LockPaths)
+		plan.locks = locks
+		if err != nil {
+			cancel(err)
+		}
+		locked <- err
+	}()
+
+	runErr := apptainer.Exec(runCtx, plan.Options.BaseImage, plan.Options.Command, &opts)
+	if err := <-locked; err != nil {
 		return err
 	}
-	return nil
+	return runErr
+}
+
+// lockReadOnly takes a shared lock on each path. On a failure it releases the locks it took and returns that path's error.
+func lockReadOnly(paths []string) ([]*image.Lock, error) {
+	locks := make([]*image.Lock, 0, len(paths))
+	for _, path := range paths {
+		lock, err := image.AcquireLock(path, false)
+		if err != nil {
+			for _, l := range locks {
+				l.Close()
+			}
+			return nil, err
+		}
+		locks = append(locks, lock)
+	}
+	return locks, nil
 }
 
 // Run executes a command inside a configured Apptainer container. It is silent by default;

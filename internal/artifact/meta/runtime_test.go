@@ -402,3 +402,27 @@ func TestReadRuntimeWritesNoCacheFile(t *testing.T) {
 		t.Fatalf("ReadRuntime left a cache file: %v", err)
 	}
 }
+
+// Every image has its verdict in memory after a preload, one without a document included.
+func TestPreloadRuntimesAnswersFromMemory(t *testing.T) {
+	requireSquashfsTools(t)
+	withFreshMemo(t)
+
+	bare := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bare, "f"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	image, missing := stagedImage(t, validRuntime(), validManifest()), packSqf(t, bare)
+	PreloadRuntimes([]string{image, missing, image, filepath.Join(bare, "absent.sqf")})
+
+	for path, documented := range map[string]bool{image: true, missing: false} {
+		fi, err := os.Lstat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		record, found := runtimeMemo.Lookup(path, fi)
+		if !found || !record.RuntimeKnown || (len(record.Runtime) > 0) != documented {
+			t.Errorf("%s: found = %v, record = %+v, want a document: %v", path, found, record, documented)
+		}
+	}
+}

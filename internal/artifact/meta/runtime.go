@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/condatainer/condatainer/internal/artifact"
 	artifactcache "github.com/condatainer/condatainer/internal/artifact/cache"
@@ -113,6 +114,31 @@ func StageRuntime(dir string, r Runtime) error {
 //   - Nothing is written to disk. A caller that inspects many images uses ReadRuntimeWithCache.
 func ReadRuntime(imagePath string) (Runtime, error) {
 	return ReadRuntimeWithCache(imagePath, runtimeMemo)
+}
+
+// preloadLimit bounds the reads PreloadRuntimes runs at once.
+const preloadLimit = 8
+
+// PreloadRuntimes reads the runtime documents of paths at once, so the ReadRuntime calls that follow are answered from memory.
+//   - Each read is a process and a few round trips to the image's file system, which overlap when run together.
+//   - Nothing is returned. A path that failed is read again by the ReadRuntime that needs it, which reports the error.
+func PreloadRuntimes(paths []string) {
+	sem := make(chan struct{}, preloadLimit)
+	var wg sync.WaitGroup
+	seen := make(map[string]bool, len(paths))
+	for _, path := range paths {
+		if seen[path] {
+			continue
+		}
+		seen[path] = true
+		wg.Add(1)
+		sem <- struct{}{}
+		go func() {
+			defer func() { <-sem; wg.Done() }()
+			_, _ = ReadRuntime(path)
+		}()
+	}
+	wg.Wait()
 }
 
 // ReadRuntimeWithCache is ReadRuntime using records. A batch over the default cache

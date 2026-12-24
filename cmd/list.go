@@ -3,6 +3,7 @@ package cmd
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -96,21 +97,12 @@ func runList(cmd *cobra.Command, args []string) error {
 	}
 	distro := projectDefaultDistro()
 	distroLower := strings.ToLower(distro)
-	installedLower := make(map[string]bool, len(installedMap))
-	for name := range installedMap {
-		lower := strings.ToLower(name)
-		installedLower[lower] = true
-		if alias := module.ShortForm(distroLower, lower); alias != lower {
-			installedLower[alias] = true
-		}
-	}
-	var listExactLookup func(string) bool
+	var query *SearchQuery
 	if listExact {
-		listExactLookup = func(string) bool { return true }
-	} else if len(filters) > 1 {
-		listExactLookup = func(t string) bool { return installedLower[t] }
+		query = NewSearchQuery(filters, func(string) bool { return true })
+	} else {
+		query = newInstalledQuery(filters, maps.Keys(installedMap), distroLower)
 	}
-	query := NewSearchQuery(filters, listExactLookup)
 
 	results := scanOverlaysByDir(scopedImageDirs(cmd), query)
 	if listJSON {
@@ -230,7 +222,7 @@ func runList(cmd *cobra.Command, args []string) error {
 	}
 
 	if !hasAnyMatch && filterActive {
-		utils.PrintWarning("No installed overlays match the provided search terms.")
+		utils.PrintWarning(noInstalledMatch)
 		os.Exit(ExitCodeError)
 	}
 
@@ -306,11 +298,8 @@ func scanOverlaysByDir(dirs []string, query *SearchQuery) []DirOverlays {
 			}
 
 			// App overlay
-			if !query.Matches(normalized) {
-				alias := module.ShortForm(distroLower, normalized)
-				if alias == normalized || !query.Matches(alias) {
-					continue
-				}
+			if !query.MatchesInstalled(normalized, distroLower) {
+				continue
 			}
 
 			name, version := presentation.name, presentation.version

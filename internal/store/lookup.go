@@ -51,8 +51,11 @@ type Issue struct {
 // ScanOptions selects namespaces and an optional normalized artifact name.
 // With neither namespace selected, both are scanned.
 type ScanOptions struct {
-	Dirs   []string
-	Name   string
+	Dirs []string
+	Name string
+	// Match keeps the names it accepts, judged from the filename before the file
+	// is read. Nil keeps every name.
+	Match  func(name string) bool
 	Flat   bool
 	Stored bool
 	// Uncached forces key regeneration for explicit validation commands.
@@ -92,7 +95,10 @@ func scan(opts ScanOptions, read artifactReader, cache artifactcache.Access) Rep
 	if !opts.Flat && !opts.Stored {
 		opts.Flat, opts.Stored = true, true
 	}
-	wanted := module.Normalize(opts.Name)
+	name := module.Normalize(opts.Name)
+	wanted := func(found string) bool {
+		return (name == "" || found == name) && (opts.Match == nil || opts.Match(found))
+	}
 	var report Report
 	for _, root := range dirs {
 		if opts.Flat {
@@ -105,7 +111,7 @@ func scan(opts ScanOptions, read artifactReader, cache artifactcache.Access) Rep
 	return report
 }
 
-func (r *Report) scanFlat(root, wanted string, read artifactReader, cache artifactcache.Access) {
+func (r *Report) scanFlat(root string, wanted func(string) bool, read artifactReader, cache artifactcache.Access) {
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		if !os.IsNotExist(err) {
@@ -118,14 +124,14 @@ func (r *Report) scanFlat(root, wanted string, read artifactReader, cache artifa
 			continue
 		}
 		name := image.DecodeArtifactName(strings.TrimSuffix(entry.Name(), ".sqf"))
-		if wanted != "" && name != wanted {
+		if !wanted(name) {
 			continue
 		}
 		r.verify(filepath.Join(root, entry.Name()), root, LayoutFlat, name, "", read, cache)
 	}
 }
 
-func (r *Report) scanStored(root, wanted string, read artifactReader, cache artifactcache.Access) {
+func (r *Report) scanStored(root string, wanted func(string) bool, read artifactReader, cache artifactcache.Access) {
 	dir := filepath.Join(root, DirName)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -151,7 +157,7 @@ func (r *Report) scanStored(root, wanted string, read artifactReader, cache arti
 			}
 			continue
 		}
-		if wanted != "" && parsed.Name != wanted {
+		if !wanted(parsed.Name) {
 			continue
 		}
 		r.verify(filepath.Join(dir, entry.Name()), root, LayoutStored, parsed.Name, parsed.Prefix, read, cache)

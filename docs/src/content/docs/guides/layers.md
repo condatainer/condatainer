@@ -78,13 +78,22 @@ To prevent newer builds from overwriting older builds, CondaTainer uses the **st
 
 ### Managing Store Entries
 
-List all entries across all layers, or inspect specific builds:
+List all builds across all layers, or inspect specific ones:
 
 ```bash
-condatainer store list                        # List all store entries by layer
-condatainer store list star/2.7.11b           # List all builds of a specific tool
-condatainer store list star/2.7.11b --detail  # Include layout, file size, and paths
+condatainer store list               # List every installed build by layer
+condatainer store list star          # Search by part of a name, as in condatainer list
 ```
+
+Each line has the build's address, a mark, and the start of its equivalence key. Builds of a name with the same `equiv` value can stand in for each other (see [Identity and Equivalence](identity.md)).
+
+The mark says which build it is:
+
+| Mark | Meaning |
+|---|---|
+| None | The build that the plain name resolves to. |
+| `(store)` | A build in the store. |
+| `(shadowed)` | A plain-name build that a nearer layer overrides. |
 
 Identity hashes can be shortened to unique prefixes, e.g., `star/2.7.11b@9f2c1ab`).
 

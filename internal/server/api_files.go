@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/user"
@@ -42,8 +43,9 @@ const maxFSEntries = 2000
 // handleFSDelete in api_files_delete.go) — PATCH /api/fs?path= —
 // renaming or moving a file or directory (see handleFSRename in
 // api_files_move.go) — and POST /api/fs?path= — creating a folder (see
-// handleFSMkdir in api_files_mkdir.go). Sets X-FS-Truncated: true when the directory
-// exceeds maxFSEntries entries.
+// handleFSMkdir in api_files_mkdir.go). A listing without path= is of the home.
+// Sets X-FS-Path to the listed directory, percent-encoded, and X-FS-Truncated: true
+// when the directory exceeds maxFSEntries entries.
 func (s *srv) handleFS(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodDelete:
@@ -71,6 +73,7 @@ func (s *srv) handleFS(w http.ResponseWriter, r *http.Request) {
 		fsErrorResponse(w, path, err)
 		return
 	}
+	w.Header().Set("X-FS-Path", url.PathEscape(filepath.Clean(path)))
 
 	if len(entries) > maxFSEntries {
 		entries = entries[:maxFSEntries]

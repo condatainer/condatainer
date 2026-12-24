@@ -4,6 +4,9 @@ let _permShown = { mode: true, owner: true }; // which permission columns fit; s
 let showHiddenFiles = localStorage.getItem('showHiddenFiles') === 'true';
 if (showHiddenFiles) { const cb = gid('show-hidden-files'); if (cb) cb.checked = true; }
 
+// _listedDir returns the directory an api/fs listing response is of.
+function _listedDir(r) { return decodeURIComponent(r.headers.get('X-FS-Path')); }
+
 async function navigateFiles(path) {
   if (_navController) _navController.abort();
   _navController = new AbortController();
@@ -27,10 +30,7 @@ async function navigateFiles(path) {
     const entries = (await r.json()) || [];
     clearTimeout(slowTimer);
     const truncated = r.headers.get('X-FS-Truncated') === 'true';
-    // Resolve actual path from first entry's parent (API returns full paths)
-    const resolved = entries.length > 0
-      ? entries[0].path.replace(/\/[^/]+$/, '') || '/'
-      : (path || '/');
+    const resolved = _listedDir(r);
     const pathChanged = resolved !== currentPath;
     if (pathChanged) {
       _selected.clear();
@@ -1554,10 +1554,7 @@ async function fpNavigate(path) {
       return;
     }
     const entries = (await r.json()) || [];
-    // Resolve actual path from API response
-    if (entries.length > 0) {
-      fpPath = entries[0].path.replace(/\/[^/]+$/, '') || '/';
-    }
+    fpPath = _listedDir(r);
     _renderFpBreadcrumb(fpPath);
     _setVal('fp-path-input', fpPath);
     gid('fp-new-folder-btn').hidden = fpMode !== 'dir';

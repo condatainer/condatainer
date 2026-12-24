@@ -150,7 +150,7 @@ async function opFileNavigate(path) {
   try {
     const r       = await fetch(url, { signal: _opFileController.signal });
     const entries = (await r.json()) || [];
-    const curPath = entries.length > 0 ? entries[0].path.replace(/\/[^/]+$/, '') || '/' : (path || '/');
+    const curPath = _listedDir(r);
     _renderBreadcrumb('op-file-bc', curPath, 'opFileNavigate');
     const dirs  = entries.filter(e =>  e.is_dir && !e.name.startsWith('.'));
     const files = entries.filter(e => !e.is_dir && e.name.endsWith('.sqf'));

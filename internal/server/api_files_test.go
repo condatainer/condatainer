@@ -79,6 +79,28 @@ func TestFSListingPermissions(t *testing.T) {
 	}
 }
 
+// TestFSListingPath checks that an empty directory still reports where it is.
+func TestFSListingPath(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "my home é%")
+	if err := os.Mkdir(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CNT_REAL_HOME", home)
+	for name, query := range map[string]string{
+		"no path is the home": "",
+		"trailing slash":      "?path=" + url.QueryEscape(home+"/"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			(&srv{}).handleFS(w, httptest.NewRequest(http.MethodGet, "/api/fs"+query, nil))
+			got, err := url.PathUnescape(w.Header().Get("X-FS-Path"))
+			if err != nil || got != home {
+				t.Errorf("X-FS-Path = %q (%v), want %q", got, err, home)
+			}
+		})
+	}
+}
+
 // TestGetentName checks that a name comes from getent, and that an id with no
 // name is an error.
 func TestGetentName(t *testing.T) {

@@ -227,6 +227,46 @@ func (c *Client) LatestRelease(ctx context.Context, repo string) (Release, error
 	return r, nil
 }
 
+// Package is the newest version of an npm package.
+type Package struct {
+	Version string
+	// Commands are the names it installs in bin, sorted.
+	Commands []string
+	// Repository is the address of its code as npm has it, such as git+https://github.com/o/r.git.
+	Repository string
+	// Optional is its optional dependencies: the version of each, by name.
+	Optional map[string]string
+}
+
+// LatestPackage is the version of an npm package that its latest tag names.
+func (c *Client) LatestPackage(ctx context.Context, name string) (Package, error) {
+	var out struct {
+		Version              string
+		Bin                  json.RawMessage
+		Repository           json.RawMessage
+		OptionalDependencies map[string]string
+	}
+	if err := c.json(ctx, c.NPM+"/"+url.PathEscape(name)+"/latest", &out); err != nil {
+		return Package{}, err
+	}
+	p := Package{Version: out.Version, Optional: out.OptionalDependencies}
+	// Each is one text, or an object. A single command has the package's own name.
+	var commands map[string]string
+	var one string
+	if json.Unmarshal(out.Bin, &commands) == nil {
+		p.Commands = slices.Sorted(maps.Keys(commands))
+	} else if json.Unmarshal(out.Bin, &one) == nil && one != "" {
+		p.Commands = []string{name[strings.LastIndex(name, "/")+1:]}
+	}
+	var repository struct{ URL string }
+	if json.Unmarshal(out.Repository, &repository) == nil {
+		p.Repository = repository.URL
+	} else {
+		_ = json.Unmarshal(out.Repository, &p.Repository)
+	}
+	return p, nil
+}
+
 func endless(what string) error {
 	return fmt.Errorf("%s did not end in %d pages, and a cut list reads as removed versions", what, maxPages)
 }

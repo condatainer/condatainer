@@ -38,8 +38,10 @@ type candidate struct {
 var (
 	cpuWord = regexp.MustCompile(`(?i)(^|[-_.])(amd64|x86[_-]64|x64|arm64v8|arm64|aarch64|armv8|linux64|64bit)($|[-_.])`)
 	// buildWord is a word that says how or for what a program was built.
-	buildWord = regexp.MustCompile(`(?i)(^|[-_.])(linux|unknown|musl|gnu)($|[-_.])`)
-	fileType  = regexp.MustCompile(`(?i)\.(tar\.gz|tgz|tar\.xz|txz)$`)
+	buildWord = regexp.MustCompile(`(?i)(^|[-_.])(linux|unknown|musl|gnu|baseline)($|[-_.])`)
+	// baseline marks a build for an old CPU, beside the usual one.
+	baseline = regexp.MustCompile(`(?i)(^|[-_.])baseline($|[-_.])`)
+	fileType = regexp.MustCompile(`(?i)\.(tar\.gz|tgz|tar\.xz|txz)$`)
 	// extension is a file extension, and not the end of a version or a CPU as in app-1.2-linux-amd64.
 	extension = regexp.MustCompile(`^\.(7z|[A-Za-z][A-Za-z0-9]*)$`)
 )
@@ -94,12 +96,17 @@ func candidates(assets []upstream.Asset) []candidate {
 	return all
 }
 
-// inOrder sorts the builds of one program: musl first, since a self-contained one runs anywhere, then a bare program, then .tar.gz.
-func inOrder(files []candidate) []candidate {
+// inOrder sorts the builds of one program: a bare one, then .tar.gz, then .tar.xz.
+//   - muslFirst puts every musl build before the others, and it puts them last when false.
+//   - A build for an old CPU comes after all of them.
+func inOrder(files []candidate, muslFirst bool) []candidate {
 	rank := func(c candidate) int {
 		r := 0
-		if !c.name.Musl {
+		if c.name.Musl != muslFirst {
 			r += 10
+		}
+		if baseline.MatchString(c.Name) {
+			r += 100
 		}
 		switch t := strings.ToLower(fileType.FindString(c.Name)); t {
 		case "":
@@ -118,14 +125,18 @@ func inOrder(files []candidate) []candidate {
 type choice struct {
 	first []candidate
 	// others are the files of the other architecture that may go with one of first.
-	others []candidate
+	others    []candidate
+	muslFirst bool
 }
 
 // choose decides which files are tried. asset names a file for one architecture or one for each, and may be empty.
-func choose(assets []upstream.Asset, asset []string) (choice, error) {
+//   - muslFirst tries a musl build first, since a self-contained one runs anywhere.
+func choose(assets []upstream.Asset, asset []string, muslFirst bool) (choice, error) {
 	all := candidates(assets)
 	if len(asset) > 0 {
-		return named(assets, all, asset)
+		c, err := named(assets, all, asset)
+		c.muslFirst = muslFirst
+		return c, err
 	}
 	if len(all) == 0 {
 		return choice{}, utils.Refuse(ErrNoFile, "the release has no Linux .tar.gz, .tar.xz or program. Its files are:\n%s", list(assets))
@@ -152,7 +163,7 @@ func choose(assets []upstream.Asset, asset []string) (choice, error) {
 			return choice{}, utils.Refuse(ErrManyPrograms, "the release has several programs for %s. Name one with --asset:\n%s", arch, list(names))
 		}
 	}
-	return choice{first: inOrder(first), others: others}, nil
+	return choice{first: inOrder(first, muslFirst), others: others, muslFirst: muslFirst}, nil
 }
 
 // named is the choice for the files --asset names: one, whose pair is looked for, or one for each architecture.
@@ -204,7 +215,7 @@ func (c choice) partners(taken candidate) []candidate {
 			same = append(same, other)
 		}
 	}
-	return append(pair, inOrder(same)...)
+	return append(pair, inOrder(same, c.muslFirst)...)
 }
 
 func list(assets []upstream.Asset) string {

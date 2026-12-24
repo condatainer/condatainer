@@ -40,6 +40,8 @@ func TestChoose(t *testing.T) {
 		{"musl first, and the pair of what is taken first",
 			"uv-x86_64-unknown-linux-gnu.tar.gz uv-x86_64-unknown-linux-musl.tar.gz uv-aarch64-unknown-linux-gnu.tar.gz uv-aarch64-unknown-linux-musl.tar.gz",
 			nil, "uv-x86_64-unknown-linux-musl.tar.gz uv-x86_64-unknown-linux-gnu.tar.gz", "uv-aarch64-unknown-linux-musl.tar.gz uv-aarch64-unknown-linux-gnu.tar.gz", nil},
+		{"a build for an old CPU last", "app-linux-x64-baseline-musl.tar.gz app-linux-x64-baseline.tar.gz app-linux-x64.tar.gz app-linux-arm64.tar.gz",
+			nil, "app-linux-x64.tar.gz app-linux-x64-baseline-musl.tar.gz app-linux-x64-baseline.tar.gz", "app-linux-arm64.tar.gz", nil},
 		{"two words for one CPU", "nvim-linux-x86_64.tar.gz nvim-linux-x86_64.appimage nvim-linux-arm64.tar.gz",
 			nil, "nvim-linux-x86_64.tar.gz", "nvim-linux-arm64.tar.gz", nil},
 		{"a bare program before its archives", "yq_linux_amd64.tar.gz yq_linux_amd64 yq_linux_amd64.tar.xz yq_linux_arm64 yq_linux_arm yq_darwin_amd64",
@@ -56,7 +58,7 @@ func TestChoose(t *testing.T) {
 		{"nothing for Linux", "app-darwin-arm64.tar.gz app-1.2.tar.bz2 app-linux-x64.zip", nil, "", "", ErrNoFile},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			got, err := choose(assetsOf(c.assets), c.asset)
+			got, err := choose(assetsOf(c.assets), c.asset, true)
 			if !errors.Is(err, c.err) {
 				t.Fatalf("err = %v, want %v", err, c.err)
 			}
@@ -111,15 +113,20 @@ func TestTemplated(t *testing.T) {
 
 func TestParseProject(t *testing.T) {
 	for arg, want := range map[string]string{
-		"https://github.com/BurntSushi/ripgrep":                                "BurntSushi/ripgrep",
-		"https://github.com/BurntSushi/ripgrep.git":                            "BurntSushi/ripgrep",
+		"https://github.com/BurntSushi/ripgrep":     "BurntSushi/ripgrep",
+		"https://github.com/BurntSushi/ripgrep.git": "BurntSushi/ripgrep",
+		"npm:esbuild":       "esbuild",
+		"npm:@openai/codex": "@openai/codex",
+		"https://www.npmjs.com/package/@openai/codex/v/0.1.0":                  "@openai/codex",
+		"https://registry.npmjs.org/@openai/codex/-/codex-0.1.0.tgz":           "@openai/codex",
+		"https://registry.npmjs.org/esbuild/-/esbuild-0.1.0.tgz":               "esbuild",
 		"https://www.github.com/a/b/releases/download/v1/b-linux-amd64.tar.gz": "a/b",
 	} {
-		if p, err := ParseProject(arg); err != nil || p.Repo != want {
+		if p, err := ParseProject(arg); err != nil || p.Repo+p.Package != want {
 			t.Errorf("ParseProject(%q) = %v, %v", arg, p, err)
 		}
 	}
-	for _, arg := range []string{"github.com/a/b", "https://github.com/a", "https://example.org/a/b.tar.gz", "a/b", ""} {
+	for _, arg := range []string{"github.com/a/b", "https://github.com/a", "https://example.org/a/b.tar.gz", "a/b", "", "npm:", "npm:a/b", "npm:x@1.2", "https://www.npmjs.com/~me", "https://www.npmjs.com/package", "https://registry.npmjs.org"} {
 		if _, err := ParseProject(arg); !errors.Is(err, ErrProject) {
 			t.Errorf("ParseProject(%q): %v", arg, err)
 		}

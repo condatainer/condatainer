@@ -20,9 +20,13 @@ import (
 )
 
 var sourceDraftCmd = &cobra.Command{
-	Use:   "draft [flags] <project-link>",
-	Short: "Write a recipe for an app from its GitHub releases",
+	Use:   "draft [flags] <project>",
+	Short: "Write a recipe for an app from GitHub or npm",
 	Long: `Write a recipe for an app that ships as an archive or a program.
+
+The project is one of:
+  https://github.com/<owner>/<name>
+  npm:<package>
 
 It reads the latest release and writes <name>-template.
 
@@ -32,7 +36,8 @@ It reads the latest release and writes <name>-template.
 - Set GITHUB_TOKEN for a higher GitHub request limit.`,
 	Example: `  condatainer source draft https://github.com/BurntSushi/ripgrep
   condatainer source draft https://github.com/cli/cli -n gh
-  condatainer source draft https://github.com/etcd-io/etcd --bin 'etcdc*'`,
+  condatainer source draft https://github.com/etcd-io/etcd --bin 'etcdc*'
+  condatainer source draft npm:@anthropic-ai/claude-code`,
 	Args:         cobra.ExactArgs(1),
 	SilenceUsage: true,
 	RunE:         runSourceDraft,
@@ -79,10 +84,14 @@ func runSourceDraft(cmd *cobra.Command, args []string) error {
 	ctx := cmd.Context()
 	client := upstream.New()
 	client.GitHubToken = os.Getenv("GITHUB_TOKEN")
-	d, err := draft.GitHub(ctx, client, project, draft.Options{
+	d, err := draft.Make(ctx, client, project, draft.Options{
 		Name: name, Asset: sourceDraftAsset, Bin: sourceDraftBin, Dir: dir,
 		Download: func(ctx context.Context, a upstream.Asset, path string) error {
-			utils.PrintMessage("Downloading %s (%s)", a.Name, units.FormatSize(a.Size))
+			size := ""
+			if a.Size > 0 {
+				size = " (" + units.FormatSize(a.Size) + ")"
+			}
+			utils.PrintMessage("Downloading %s%s", a.Name, size)
 			return utils.DownloadFile(ctx, a.URL, path)
 		},
 	})

@@ -74,7 +74,7 @@ func draftOf(t *testing.T, tag string, files map[string]string, bin ...string) (
 	defer srv.Close()
 	c := upstream.New()
 	c.GitHub, c.Waits = srv.URL, nil
-	return GitHub(t.Context(), c, Project{Repo: "o/app"}, Options{
+	return Make(t.Context(), c, Project{Repo: "o/app"}, Options{
 		Name: "app", Bin: bin, Dir: t.TempDir(),
 		Download: func(_ context.Context, a upstream.Asset, path string) error {
 			return os.WriteFile(path, []byte(files[a.Name]), 0o644)

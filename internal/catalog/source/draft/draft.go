@@ -29,29 +29,63 @@ var (
 	ErrExists = errors.New("recipe exists")
 )
 
-// Project is a repository on GitHub.
+// Project is a repository on GitHub, or an npm package.
 type Project struct {
-	// Repo is its owner/name.
+	// Repo is the owner/name of a repository, and empty for a package.
 	Repo string
+	// Package is the name of an npm package.
+	Package string
 }
 
-// ParseProject reads a project from its https:// link, or from a link to anything in it.
+// packageName is the name of an npm package, with its scope.
+var packageName = regexp.MustCompile(`^(@[a-z0-9~-][a-z0-9._~-]*/)?[a-zA-Z0-9~-][a-zA-Z0-9._~-]*$`)
+
+// ParseProject reads a project from npm:<package>, or from the https:// link of a project or of anything in it.
 func ParseProject(arg string) (Project, error) {
+	if name, ok := strings.CutPrefix(arg, "npm:"); ok {
+		if !packageName.MatchString(name) {
+			return Project{}, utils.Refuse(ErrProject, "%q is not the name of an npm package, such as npm:esbuild or npm:@openai/codex", name)
+		}
+		return Project{Package: name}, nil
+	}
+	refused := utils.Refuse(ErrProject, "source draft takes https://github.com/owner/name or npm:package")
 	link, err := url.Parse(arg)
-	if err != nil || link.Scheme != "https" && link.Scheme != "http" || strings.TrimPrefix(link.Host, "www.") != "github.com" {
-		return Project{}, utils.Refuse(ErrProject, "source draft takes the link of a GitHub project, such as https://github.com/owner/name")
+	if err != nil || link.Scheme != "https" && link.Scheme != "http" {
+		return Project{}, refused
 	}
 	parts := strings.Split(strings.Trim(link.Path, "/"), "/")
-	if len(parts) < 2 || parts[1] == "" {
-		return Project{}, utils.Refuse(ErrProject, "%s names no project: https://github.com/owner/name", arg)
+	switch strings.TrimPrefix(link.Host, "www.") {
+	case "github.com":
+		if len(parts) < 2 {
+			return Project{}, utils.Refuse(ErrProject, "%s names no project: https://github.com/owner/name", arg)
+		}
+		return Project{Repo: parts[0] + "/" + strings.TrimSuffix(parts[1], ".git")}, nil
+	case "npmjs.com":
+		if parts[0] != "package" {
+			return Project{}, refused
+		}
+		parts = parts[1:]
+	case "registry.npmjs.org":
+	default:
+		return Project{}, refused
 	}
-	return Project{Repo: parts[0] + "/" + strings.TrimSuffix(parts[1], ".git")}, nil
+	name := ""
+	if len(parts) > 0 {
+		name = parts[0]
+	}
+	if strings.HasPrefix(name, "@") && len(parts) > 1 {
+		name += "/" + parts[1]
+	}
+	if !packageName.MatchString(name) {
+		return Project{}, utils.Refuse(ErrProject, "%s is not the link of an npm package", arg)
+	}
+	return Project{Package: name}, nil
 }
 
 // Name is the module name a project gives its recipe.
 func (p Project) Name() string {
-	_, name, _ := strings.Cut(p.Repo, "/")
-	return strings.ToLower(name)
+	full := p.Repo + p.Package
+	return strings.ToLower(full[strings.LastIndex(full, "/")+1:])
 }
 
 // Target is the path of the recipe called name for the folder dir: in its recipes folder when dir is the root of a source, else in dir itself.
@@ -110,32 +144,64 @@ type File struct {
 	Name string
 }
 
-// GitHub makes the recipe of a project from its latest release.
-func GitHub(ctx context.Context, c *upstream.Client, p Project, opts Options) (Draft, error) {
-	release, err := c.LatestRelease(ctx, p.Repo)
-	var status *upstream.StatusError
-	if errors.As(err, &status) && status.Code == 404 {
-		return Draft{}, fmt.Errorf("%s is no public project with a release: %w", p.Repo, err)
+// Make makes the recipe of a project from its latest release.
+func Make(ctx context.Context, c *upstream.Client, p Project, opts Options) (Draft, error) {
+	if p.Package != "" {
+		return npm(ctx, c, p.Package, opts)
 	}
-	if err != nil {
-		return Draft{}, err
-	}
-	version, regex, err := versionOf(release.Tag)
-	if err != nil {
-		return Draft{}, err
-	}
-	files, err := choose(release.Assets, opts.Asset)
-	if err != nil {
-		return Draft{}, err
-	}
+	return gitHub(ctx, c, p.Repo, opts)
+}
 
-	d := Draft{Version: version}
-	first, err := d.take(ctx, files.first, opts)
+// release is what a host says about the newest release of a project.
+type release struct {
+	version string
+	// url is the project's page, and update its #AUTOUPDATE: line.
+	url, update string
+	files       choice
+}
+
+// gitHub makes the recipe of a repository.
+func gitHub(ctx context.Context, c *upstream.Client, repo string, opts Options) (Draft, error) {
+	latest, err := c.LatestRelease(ctx, repo)
+	if notFound(err) {
+		return Draft{}, fmt.Errorf("%s is no public project with a release: %w", repo, err)
+	}
+	if err != nil {
+		return Draft{}, err
+	}
+	version, regex, err := versionOf(latest.Tag)
+	if err != nil {
+		return Draft{}, err
+	}
+	files, err := choose(latest.Assets, opts.Asset, true)
+	if err != nil {
+		return Draft{}, err
+	}
+	return fromFiles(ctx, release{
+		version: version, url: "https://github.com/" + repo, files: files,
+		update: updateLine("github", repo, regex, version),
+	}, opts)
+}
+
+func notFound(err error) bool {
+	var status *upstream.StatusError
+	return errors.As(err, &status) && status.Code == 404
+}
+
+// updateLine is the #AUTOUPDATE: line that adds the versions after version.
+func updateLine(source, query, regex, version string) string {
+	return "ph.version source=" + source + " query=" + query + " regex=" + regex + " min=" + version
+}
+
+// fromFiles makes a recipe that unpacks a file of the release for each architecture.
+func fromFiles(ctx context.Context, rel release, opts Options) (Draft, error) {
+	d := Draft{Version: rel.version}
+	first, err := d.take(ctx, rel.files.first, opts)
 	if err != nil {
 		return Draft{}, err
 	}
 	taken := []accepted{first}
-	other, err := d.takePartner(ctx, files, first, opts)
+	other, err := d.takePartner(ctx, rel.files, first, opts)
 	if err != nil {
 		return Draft{}, err
 	}
@@ -144,24 +210,18 @@ func GitHub(ctx context.Context, c *upstream.Client, p Project, opts Options) (D
 	}
 	d.Programs, d.Renamed = first.Programs, first.Renamed
 
-	r := archive.Recipe{
-		Desc:       opts.Name + " {{version}}",
-		URL:        "https://github.com/" + p.Repo,
-		Target:     opts.Name + "/{{version}}",
-		Versions:   []string{version},
-		AutoUpdate: "ph.version source=github query=" + p.Repo + " regex=" + regex + " min=" + version,
-		Step:       first.Layout.Script(appOf(opts.Name)),
-	}
+	r := recipeOf(rel, opts)
+	r.Step = first.Layout.Script(appOf(opts.Name))
 	if first.Layout.Kind == archive.Unknown {
 		r.Step = "# TODO: the layout of the archive is not recognized. Check where this step puts its files.\n" +
 			archive.Layout{Kind: archive.Prefix, Strip: 1}.Script(appOf(opts.Name))
 		d.warn("the layout of %s is not recognized. Finish the unpack step in the recipe", first.file.Name)
 	}
-	if strings.Contains(version, ".") {
-		r.Step = templated(r.Step, version)
+	if strings.Contains(rel.version, ".") {
+		r.Step = templated(r.Step, rel.version)
 	}
 	for _, t := range taken {
-		link := templated(t.file.URL, version)
+		link := templated(t.file.URL, rel.version)
 		if left := archive.VersionOf(strings.ReplaceAll(filepath.Base(link), "{{version}}", "")); left != "" {
 			d.warn("the link of %s has %s in it, which stays the same for every version", t.file.Name, left)
 		}
@@ -170,6 +230,17 @@ func GitHub(ctx context.Context, c *upstream.Client, p Project, opts Options) (D
 	}
 	d.Text = r.Text()
 	return d, nil
+}
+
+// recipeOf is the header lines every recipe of a release has.
+func recipeOf(rel release, opts Options) archive.Recipe {
+	return archive.Recipe{
+		Desc:       opts.Name + " {{version}}",
+		URL:        rel.url,
+		Target:     opts.Name + "/{{version}}",
+		Versions:   []string{rel.version},
+		AutoUpdate: rel.update,
+	}
 }
 
 func (d *Draft) warn(format string, args ...any) {

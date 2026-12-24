@@ -68,7 +68,9 @@ func (r Recipe) Text() string {
 		b.WriteString("\n")
 		line("PH", "version sort=down values="+strings.Join(r.Versions, ","))
 	}
-	b.WriteString("\n")
+	if len(r.Inputs) > 0 {
+		b.WriteString("\n")
+	}
 	for _, in := range r.Inputs {
 		from := "url=" + in.URL
 		if in.URL == "" {

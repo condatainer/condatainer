@@ -106,7 +106,8 @@ condatainer store add ./star-2.7.11b.sqf
 condatainer store remove star/2.7.11b@9f2c1ab
 
 # Verify that store overlays match their recorded identities
-condatainer store validate star/2.7.11b@9f2c1ab
+condatainer store validate                       # Every build in the store
+condatainer store validate star/2.7.11b@9f2c1ab  # One build
 ```
 
 ### Updating an Overlay
@@ -151,4 +152,5 @@ condatainer store gc --layer user
 - **Grace Period:** An overlay has not been accessed or modified within the grace period (`store_gc_grace`, 30 days by default).
 - **Safety Scope:** Deleting requires `--layer`, ensuring garbage collection only affects the specific layer.
 - **Write-Protection:** Read-only overlays cannot be deleted by `gc`.
+- **Unverified Builds:** A file that CondaTainer cannot read or match to its identity is kept, with a warning. Delete it with `condatainer store remove`, which asks first.
 - **Projects:** A project lock does not prevent an unused store overlay from being cleaned up. Run `project restore` for overlay restore.

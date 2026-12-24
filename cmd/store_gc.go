@@ -27,7 +27,8 @@ func newStoreRemoveCmd() *cobra.Command {
 
 - Only store entries. Use ` + "`condatainer remove`" + ` for a plain-name overlay.
 - It fails while a container is using the entry.
-- A write-protected overlay is never removed.`,
+- A write-protected overlay is never removed.
+- It asks before removing an entry that cannot be verified. -y answers yes.`,
 		Example: `  condatainer store remove star/2.7.11b@9f2c1ab
   condatainer store remove star/2.7.11b --identity 9f2c1ab`,
 		Args:         cobra.ExactArgs(1),
@@ -47,21 +48,29 @@ func newStoreRemoveCmd() *cobra.Command {
 }
 
 // runStoreRemove removes the entry an address names, or with dryRun only checks
-// that it could be: its lock is free and it is not write-protected. An entry
-// that is found and cannot be removed is kept, with the reason, and ends the
-// command with its error after the document is printed.
+// that it could be: its lock is free and it is not write-protected.
+//   - An entry that cannot be verified is removed only after a yes. With asJSON and no -y it is only reported.
+//   - An entry that is found and cannot be removed is kept, with the reason, and ends the command with its error after the document is printed.
 func runStoreRemove(cmd *cobra.Command, name string, query store.IdentityQuery, dryRun, asJSON bool) error {
-	var candidate store.Candidate
-	var err error
-	if dryRun {
-		candidate, err = store.Removable(name, query, nil)
-	} else {
-		candidate, err = store.Remove(name, query, nil)
-	}
-	if candidate.Path == "" {
+	entry, err := store.FindEntry(name, query, nil)
+	if err != nil {
 		return err
 	}
-	rec := storedRecord(candidate)
+	if entry.Invalid != "" {
+		dryRun = dryRun || previewOnly(asJSON)
+		if !asJSON {
+			utils.PrintWarning("%s cannot be verified: %s", entry.Path, entry.Invalid)
+		}
+	}
+	err = entry.CheckRemovable()
+	if err == nil && !dryRun {
+		if entry.Invalid != "" && !utils.ShouldAnswerYes() &&
+			!utils.Confirm(cmd.Context(), os.Stderr, "Remove it? Cannot be undone. [y/N]: ") {
+			return nil
+		}
+		err = entry.Remove()
+	}
+	rec := storedRecord(entry.Candidate)
 	var removed []report.Removed
 	var kept []report.Kept
 	if err != nil {
@@ -84,14 +93,20 @@ func runStoreRemove(cmd *cobra.Command, name string, query store.IdentityQuery, 
 		}
 	case err != nil:
 	case dryRun:
-		utils.PrintMessage("Would remove %s (%s)%s", candidate.Path,
-			store.FormatKeyRef(candidate.Identity), config.LayerNote(candidate.Path))
+		utils.PrintMessage("Would remove %s%s", entryLabel(entry), config.LayerNote(entry.Path))
 		utils.PrintMessage("Dry run: nothing was removed.")
 	default:
-		utils.PrintSuccess("Removed %s (%s)%s", candidate.Path,
-			store.FormatKeyRef(candidate.Identity), config.LayerNote(candidate.Path))
+		utils.PrintSuccess("Removed %s%s", entryLabel(entry), config.LayerNote(entry.Path))
 	}
 	return err
+}
+
+// entryLabel is an entry's path, with its identity when it was verified.
+func entryLabel(entry store.Entry) string {
+	if entry.Invalid != "" {
+		return entry.Path
+	}
+	return fmt.Sprintf("%s (%s)", entry.Path, store.FormatKeyRef(entry.Identity))
 }
 
 func newStoreGCCmd() *cobra.Command {
@@ -107,6 +122,7 @@ func newStoreGCCmd() *cobra.Command {
 
 - It lists what can be deleted, then asks before deleting. -y answers yes.
 - A deletable entry is past the grace period, unused, and matches its identity.
+- One that cannot be verified is kept. Delete it with ` + "`store remove`" + `.
 - Age is the newest of the access, modification and change times.
 - Each row names the deciding time. All "ctime" means no access times are kept.
 - Deleting requires -l.`,
@@ -176,11 +192,9 @@ func storeGCDirs(layer string) ([]string, error) {
 	return imageDirsOfLayer(layer)
 }
 
-// printGCReport shows what was found, largest first.
-//
-// Retained entries are printed too, and not only as a count: "0 collectable"
-// with no explanation is indistinguishable from a broken scan, and the reasons
-// are what tell a locked artifact from a pinned one from a young one.
+// printGCReport shows what was found, largest first. An entry that cannot be
+// verified is a warning, since no later run frees it. The other kept entries are
+// a count, with their reasons at debug level.
 func printGCReport(found *store.GCReport) {
 	for _, entry := range found.Collectable {
 		label := entry.Name
@@ -192,6 +206,10 @@ func printGCReport(found *store.GCReport) {
 			fmt.Sprintf("%s %s", entry.Basis, units.FormatDuration(entry.Age)))
 	}
 	for _, entry := range found.Retained {
+		if entry.Invalid {
+			utils.PrintWarning("Kept %s: cannot be verified: %s", entry.Path, entry.Reason)
+			continue
+		}
 		utils.PrintDebug("kept %s: %s", entry.Path, entry.Reason)
 	}
 	if len(found.Collectable) == 0 {

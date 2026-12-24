@@ -45,8 +45,14 @@ Immutable overflow below each images root. A flat overlay keeps the only bare-na
 ## Removal and collection
 
 - `Remove` handles store entries only. A flat artifact answers to a bare name and belongs to `remove`.
+- An entry that cannot be verified is addressed by its filename, and only for removal.
+  - Nothing else can name it, so it would hold its space until deleted by hand.
+  - The command asks first, since the file may be a good build that only failed to read.
 - `GC` judges and deletes in one traversal, so the lock taken to judge an entry is still held when it is unlinked.
+- Removal and collection read the file itself, never only its cache record.
+  - A record says an earlier client verified the file. This client may not be able to.
 - An entry is collectable when its exclusive lock is free, it is older than the grace, and it validated. Any uncertainty retains it.
+  - An invalid entry is reported before its age is read. Each scan refreshes its atime, so the grace would hide it.
 - Age is `max(atime, mtime, ctime)`, and the report names which decided.
   - A refreshed atime from a backup or indexer only retains an entry.
   - A `noatime` mount leaves the other two to answer.

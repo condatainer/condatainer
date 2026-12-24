@@ -67,15 +67,19 @@ type Report struct {
 
 type artifactReader func(string) (compare.Artifact, error)
 
+// readArtifact reads the images of a scan. Injected for tests, which have no
+// real image for key regeneration to read.
+var readArtifact artifactReader = compare.Read
+
 // Scan regenerates keys for every selected candidate. Directory errors and bad
 // artifacts are returned as issues so one corrupt lower-priority entry cannot
 // hide a valid one.
 func Scan(opts ScanOptions) Report {
 	if opts.Uncached {
-		return scan(opts, compare.Read, nil)
+		return scan(opts, readArtifact, nil)
 	}
 	batch := artifactcache.Default().NewBatch()
-	report := scan(opts, compare.Read, batch)
+	report := scan(opts, readArtifact, batch)
 	batch.Flush()
 	return report
 }
@@ -229,6 +233,23 @@ func cachedAddressValid(name string, identity, equiv meta.KeyRef, addressedName,
 		return false
 	}
 	return prefix == "" || strings.HasPrefix(identity.SHA256, prefix)
+}
+
+// Select narrows the report to the entries q can name. An issue whose path does
+// not parse as a store filename stays, since it cannot be ruled out.
+func (r Report) Select(q IdentityQuery) Report {
+	var out Report
+	for _, candidate := range r.Candidates {
+		if q.Matches(candidate.Identity) {
+			out.Candidates = append(out.Candidates, candidate)
+		}
+	}
+	for _, issue := range r.Issues {
+		if parsed, err := ParseFilename(filepath.Base(issue.Path)); err != nil || q.matchesPrefix(parsed.Prefix) {
+			out.Issues = append(out.Issues, issue)
+		}
+	}
+	return out
 }
 
 // Unusable says why each image the scan found could not be taken, or "". A directory that could not be read is not an image.

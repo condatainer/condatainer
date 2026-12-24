@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/condatainer/condatainer/internal/image/freeze"
 	"github.com/condatainer/condatainer/internal/store"
@@ -13,23 +14,28 @@ import (
 func newStoreValidateCmd() *cobra.Command {
 	var payload bool
 	cmd := &cobra.Command{
-		Use:   "validate [flags] [name]",
+		Use:   "validate [flags] [<name>[@<identity>]]",
 		Short: "Check that every entry matches its identity",
 		Long: `Check that every entry still matches the identity it is filed under.
 
-- Give a name to check only its builds.
+- Give a name to check only its builds, or an address to check one.
 - It prints one line per entry, and fails if any entry does not match.
 - --payload needs squashfuse and apptainer.
 - Conda and definition builds have no payload key, so --payload skips them.`,
+		Example: `  condatainer store validate
+  condatainer store validate star/2.7.11b
+  condatainer store validate star/2.7.11b@9f2c1ab --payload`,
 		Args:         cobra.MaximumNArgs(1),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			name := ""
+			address := ""
 			if len(args) == 1 {
-				name = args[0]
+				address = args[0]
 			}
-			report := store.Scan(store.ScanOptions{Name: name, Stored: true, Uncached: true})
-			store.SortReport(&report)
+			report, err := scanToValidate(address)
+			if err != nil {
+				return err
+			}
 			for _, candidate := range report.Candidates {
 				if payload {
 					if err := freeze.VerifyPayload(cmd.Context(), candidate.Path); err != nil && !errors.Is(err, freeze.ErrNoPayloadKey) {
@@ -43,11 +49,33 @@ func newStoreValidateCmd() *cobra.Command {
 				fmt.Fprintf(os.Stderr, "invalid\t%s\t%s\n", issue.Path, issue.Error)
 			}
 			if len(report.Issues) != 0 {
-				return fmt.Errorf("store validation failed for %d entries", len(report.Issues))
+				return fmt.Errorf("store validation failed for %s", entryCount(len(report.Issues)))
 			}
 			return nil
 		},
 	}
 	cmd.Flags().BoolVar(&payload, "payload", false, "Also check each entry's file contents (reads the whole store)")
 	return cmd
+}
+
+// scanToValidate reads the store entries an address names: every entry when it
+// is empty, the builds of a name, or the one build of <name>@<identity>. An
+// address that names no entry is an error.
+func scanToValidate(address string) (store.Report, error) {
+	name, query := address, store.IdentityQuery{}
+	if strings.Contains(address, "@") {
+		var err error
+		if name, query, err = splitStoreAddress(address, ""); err != nil {
+			return store.Report{}, err
+		}
+	}
+	report := store.Scan(store.ScanOptions{Name: name, Stored: true, Uncached: true})
+	if query.SHA256 != "" {
+		report = report.Select(query)
+	}
+	if address != "" && len(report.Candidates)+len(report.Issues) == 0 {
+		return store.Report{}, fmt.Errorf("no store entry matches %s", address)
+	}
+	store.SortReport(&report)
+	return report, nil
 }

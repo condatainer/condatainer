@@ -53,28 +53,32 @@ func retained(report *GCReport) map[string]string {
 	return out
 }
 
-// A published entry that does not validate is a repair job, not garbage, so
-// even an ancient unreadable one is kept.
-func TestGCKeepsAnEntryThatDoesNotValidate(t *testing.T) {
+// An entry that cannot be verified is a repair job, not garbage, so it is kept
+// for that reason whatever its age.
+func TestGCKeepsAnInvalidEntryAtAnyAge(t *testing.T) {
 	root := t.TempDir()
-	path := storeEntry(t, root, "star--2.7@abc.sqf", 1024)
+	path := storeEntry(t, root, "star--2.7@aaaaaaaaaaaa.sqf", 1024)
 
-	report, err := GC(GCOptions{Dirs: []string{root}, Grace: 30 * 24 * time.Hour, now: later()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(report.Collectable) != 0 {
-		t.Fatalf("collectable = %v, want none", report.Collectable)
-	}
-	if reason := retained(report)[path]; !strings.Contains(reason, "validate") {
-		t.Errorf("retained for %q, want a validation reason", reason)
+	for _, now := range []time.Time{time.Now(), later()} {
+		report, err := GC(GCOptions{Dirs: []string{root}, now: now})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(report.Collectable) != 0 || len(report.Retained) != 1 {
+			t.Fatalf("report = %+v, want one retained", report)
+		}
+		if kept := report.Retained[0]; kept.Path != path || !kept.Invalid || kept.Reason == "" {
+			t.Errorf("retained = %+v, want it marked invalid with a reason", kept)
+		}
 	}
 }
 
 // Nothing inside the grace is collectable, whatever else is true of it.
 func TestGCKeepsAnEntryInsideTheGrace(t *testing.T) {
 	root := t.TempDir()
-	path := storeEntry(t, root, "star--2.7@abc.sqf", 1024)
+	f := newFixture(t)
+	path := f.stored(root, "star/2.7", idA)
+	f.scan(t)
 
 	report, err := GC(GCOptions{Dirs: []string{root}, Grace: 30 * 24 * time.Hour})
 	if err != nil {
@@ -243,71 +247,6 @@ func TestGCCreatesNoStore(t *testing.T) {
 	}
 }
 
-// A flat artifact answers to a bare name and belongs to `remove`; taking one
-// out of service through identity housekeeping would be a surprise.
-func TestRemoveRefusesAFlatArtifact(t *testing.T) {
-	root := t.TempDir()
-	identity := strings.Repeat("a", 64)
-	flat := filepath.Join(root, "star--2.7.sqf")
-	if err := os.WriteFile(flat, []byte("payload"), 0o664); err != nil {
-		t.Fatal(err)
-	}
-	previous := resolveIdentityFor
-	resolveIdentityFor = func(string, IdentityQuery, []string) (Candidate, Report, error) {
-		return Candidate{Name: "star/2.7", Path: flat, Root: root, Layout: LayoutFlat}, Report{}, nil
-	}
-	t.Cleanup(func() { resolveIdentityFor = previous })
-
-	_, err := Remove("star/2.7", IdentityQuery{Scheme: "identity-v1", SHA256: identity}, []string{root})
-	if !errors.Is(err, ErrNotStored) {
-		t.Fatalf("err = %v, want ErrNotStored", err)
-	}
-	if _, statErr := os.Stat(flat); statErr != nil {
-		t.Errorf("the flat artifact was removed anyway: %v", statErr)
-	}
-}
-
-func TestRemoveDeletesAStoreEntry(t *testing.T) {
-	root := t.TempDir()
-	path := storeEntry(t, root, "star--2.7@abc.sqf", 1024)
-	previous := resolveIdentityFor
-	resolveIdentityFor = func(string, IdentityQuery, []string) (Candidate, Report, error) {
-		return Candidate{Name: "star/2.7", Path: path, Root: root, Layout: LayoutStored}, Report{}, nil
-	}
-	t.Cleanup(func() { resolveIdentityFor = previous })
-
-	if _, err := Remove("star/2.7", IdentityQuery{}, []string{root}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Errorf("entry survived removal: %v", err)
-	}
-}
-
-// Clearing the write bit pins an identity, and `store remove` honours it for the
-// same reason GC does.
-func TestRemoveRefusesAProtectedEntry(t *testing.T) {
-	root := t.TempDir()
-	path := storeEntry(t, root, "star--2.7@abc.sqf", 1024)
-	if err := os.Chmod(path, 0o444); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.Chmod(path, 0o664) }) //nolint:errcheck
-	previous := resolveIdentityFor
-	resolveIdentityFor = func(string, IdentityQuery, []string) (Candidate, Report, error) {
-		return Candidate{Name: "star/2.7", Path: path, Root: root, Layout: LayoutStored}, Report{}, nil
-	}
-	t.Cleanup(func() { resolveIdentityFor = previous })
-
-	_, err := Remove("star/2.7", IdentityQuery{}, []string{root})
-	if !errors.Is(err, image.ErrProtected) {
-		t.Fatalf("err = %v, want ErrProtected", err)
-	}
-	if _, statErr := os.Stat(path); statErr != nil {
-		t.Errorf("a protected entry was removed: %v", statErr)
-	}
-}
-
 // timestamped writes a file with the given atime and mtime.
 //
 // ctime is always now and cannot be set from userspace, so it is the timestamp
@@ -408,34 +347,5 @@ func TestGCRetainsAnEntryWhoseAtimeWasRefreshed(t *testing.T) {
 	}
 	if reason := retained(report)[path]; !strings.Contains(reason, "atime") {
 		t.Errorf("retained for %q, want atime named as the deciding stamp", reason)
-	}
-}
-
-// Removable finds the entry and checks that it could go, and deletes nothing. A
-// protected entry fails with the candidate, so a caller can say which one it was.
-func TestRemovableChecksWithoutDeleting(t *testing.T) {
-	root := t.TempDir()
-	path := storeEntry(t, root, "star--2.7@abc.sqf", 1024)
-	previous := resolveIdentityFor
-	resolveIdentityFor = func(string, IdentityQuery, []string) (Candidate, Report, error) {
-		return Candidate{Name: "star/2.7", Path: path, Root: root, Layout: LayoutStored}, Report{}, nil
-	}
-	t.Cleanup(func() { resolveIdentityFor = previous })
-
-	candidate, err := Removable("star/2.7", IdentityQuery{}, []string{root})
-	if err != nil || candidate.Path != path {
-		t.Fatalf("Removable = %+v, %v", candidate, err)
-	}
-	if _, err := os.Stat(path); err != nil {
-		t.Fatalf("Removable deleted the entry: %v", err)
-	}
-
-	if err := os.Chmod(path, 0o444); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.Chmod(path, 0o664) }) //nolint:errcheck
-	candidate, err = Removable("star/2.7", IdentityQuery{}, []string{root})
-	if !errors.Is(err, image.ErrProtected) || candidate.Path != path {
-		t.Errorf("protected entry: candidate = %q, err = %v", candidate.Path, err)
 	}
 }

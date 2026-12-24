@@ -57,6 +57,8 @@ type Collectable struct {
 type Retained struct {
 	Path   string `json:"path"`
 	Reason string `json:"reason"`
+	// Invalid marks an entry that could not be verified, so no grace frees it.
+	Invalid bool `json:"invalid,omitempty"`
 }
 
 // GCReport is one pass over the selected stores.
@@ -107,7 +109,7 @@ func GC(opts GCOptions) (*GCReport, error) {
 	}
 
 	report := &GCReport{Dirs: dirs, Grace: grace, Applied: opts.Apply}
-	verified := verifiedByPath(dirs)
+	verified, invalid := scanByPath(dirs)
 	for _, root := range dirs {
 		storeDir := filepath.Join(root, DirName)
 		entries, err := os.ReadDir(storeDir)
@@ -122,7 +124,7 @@ func GC(opts GCOptions) (*GCReport, error) {
 				continue
 			}
 			path := filepath.Join(storeDir, entry.Name())
-			collectable, retained := judge(path, root, verified, grace, now)
+			collectable, retained := judge(path, root, verified, invalid, grace, now)
 			if retained != nil {
 				report.Retained = append(report.Retained, *retained)
 				continue
@@ -146,15 +148,19 @@ func GC(opts GCOptions) (*GCReport, error) {
 }
 
 // judge decides one file's fate, returning exactly one of the two.
-//   - The order is deliberate: age is cheapest and rejects most entries, then the lock, which is the only check that can say "a container is using this" or "someone pinned this".
-//   - Validation comes last because it is the one that already ran during the scan.
-func judge(path, root string, verified map[string]Candidate, grace time.Duration, now time.Time) (*Collectable, *Retained) {
+//   - An entry the scan could not verify is kept whatever its age. It is a repair job, not garbage.
+//   - An entry about to be collectable is read again from its file, last, since that is the only costly check.
+//   - The lock is the only check that can say "a container is using this" or "someone pinned this".
+func judge(path, root string, verified map[string]Candidate, invalid map[string]string, grace time.Duration, now time.Time) (*Collectable, *Retained) {
 	info, err := os.Lstat(path)
 	if err != nil {
 		return nil, &Retained{Path: path, Reason: err.Error()}
 	}
 	if !info.Mode().IsRegular() {
 		return nil, &Retained{Path: path, Reason: "not a regular file"}
+	}
+	if reason, bad := invalid[path]; bad {
+		return nil, &Retained{Path: path, Reason: reason, Invalid: true}
 	}
 	staging := strings.HasSuffix(path, producer.PreparedSuffix)
 	window := grace
@@ -169,10 +175,7 @@ func judge(path, root string, verified map[string]Candidate, grace time.Duration
 
 	candidate, known := verified[path]
 	if !staging && !known {
-		// The scan already regenerated keys for everything readable here, so an
-		// absence means the entry did not validate. Something unreadable under a
-		// store filename is a repair job, not garbage.
-		return nil, &Retained{Path: path, Reason: "did not validate; `condatainer store validate` explains why"}
+		return nil, &Retained{Path: path, Reason: "not a store entry"}
 	}
 
 	lock, err := image.AcquireLock(path, true)
@@ -181,10 +184,32 @@ func judge(path, root string, verified map[string]Candidate, grace time.Duration
 	}
 	lock.Close() //nolint:errcheck
 
+	if !staging {
+		if reason := reread(path, root); reason != "" {
+			return nil, &Retained{Path: path, Reason: reason, Invalid: true}
+		}
+	}
+
 	return &Collectable{
 		Path: path, Root: root, Name: candidate.Name, Identity: candidate.Identity,
 		Size: info.Size(), Age: age, Basis: basis, Staging: staging,
 	}, nil
+}
+
+// reread verifies one store entry from its file, and returns why it could not or
+// "". The scan may have answered from the artifact cache, which is no ground for
+// a deletion.
+func reread(path, root string) string {
+	parsed, err := ParseFilename(filepath.Base(path))
+	if err != nil {
+		return err.Error()
+	}
+	var report Report
+	report.verify(path, root, LayoutStored, parsed.Name, parsed.Prefix, readArtifact, nil)
+	if len(report.Issues) != 0 {
+		return report.Issues[0].Error
+	}
+	return ""
 }
 
 // ageOf is how long ago the file last mattered, from the newest of atime, mtime and ctime.
@@ -210,15 +235,20 @@ func ageOf(info os.FileInfo, now time.Time) (time.Duration, Basis) {
 	return age, basis
 }
 
-// verifiedByPath indexes the verified store entries of dirs by absolute path,
-// so one scan answers for every file GC walks.
-func verifiedByPath(dirs []string) map[string]Candidate {
+// scanByPath indexes the store entries of dirs by absolute path: the verified
+// ones, and the reason for each one that is not. One scan answers for every file
+// GC walks.
+func scanByPath(dirs []string) (map[string]Candidate, map[string]string) {
 	report := Scan(ScanOptions{Dirs: dirs, Stored: true})
-	out := make(map[string]Candidate, len(report.Candidates))
+	verified := make(map[string]Candidate, len(report.Candidates))
 	for _, candidate := range report.Candidates {
-		out[candidate.Path] = candidate
+		verified[candidate.Path] = candidate
 	}
-	return out
+	invalid := make(map[string]string, len(report.Issues))
+	for _, issue := range report.Issues {
+		invalid[issue.Path] = issue.Error
+	}
+	return verified, invalid
 }
 
 // writableRoots is the configured image roots GC may delete from. A read-only

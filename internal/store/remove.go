@@ -4,64 +4,100 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"strings"
 
 	artifactcache "github.com/condatainer/condatainer/internal/artifact/cache"
 	"github.com/condatainer/condatainer/internal/image"
+	"github.com/condatainer/condatainer/internal/module"
 )
-
-// resolveIdentityFor locates the artifact to remove. Injected for tests, which
-// have no real image for key regeneration to read.
-var resolveIdentityFor = ResolveIdentity
 
 // ErrNotStored reports an artifact that resolved to a flat install rather than
 // a store entry.
 var ErrNotStored = errors.New("overlay is not a store entry")
 
-// Remove deletes one store entry, lock and protection permitting.
-//   - Store layout only. A flat artifact answers to a bare name and belongs to `remove`.
-//   - ErrInUse: a container is running.
-//   - ErrProtected: the identity was pinned by clearing its write bit.
-//   - A missing file: a concurrent remover won.
-//   - When the entry was found and could not be removed, the candidate is returned with the error, so a caller can say which entry it was.
-func Remove(name string, q IdentityQuery, dirs []string) (Candidate, error) {
-	candidate, err := storedCandidate(name, q, dirs)
-	if err != nil {
-		return Candidate{}, err
-	}
-	if err := removeLocked(candidate.Path); err != nil {
-		return candidate, err
-	}
-	return candidate, nil
+// Entry is one store entry an address names.
+type Entry struct {
+	Candidate
+	// Invalid is why the entry could not be verified, or "". Such an entry is
+	// found by its filename, and carries no identity or equivalence key.
+	Invalid string
 }
 
-// Removable finds the entry Remove would delete and checks that it could be, by
-// taking and releasing its exclusive lock. Nothing is deleted. The candidate is
-// returned with the error when only the lock fails, so a caller can say which
-// entry it was.
-func Removable(name string, q IdentityQuery, dirs []string) (Candidate, error) {
-	candidate, err := storedCandidate(name, q, dirs)
-	if err != nil {
-		return Candidate{}, err
+// FindEntry returns the nearest store entry an address names.
+//   - Each build of the name is read from its file, never from the artifact cache, since the answer decides a deletion.
+//   - A verified entry is matched first, then one that cannot be verified, by the name and prefix in its filename.
+//   - A build installed only under its plain name is ErrNotStored.
+func FindEntry(name string, q IdentityQuery, dirs []string) (Entry, error) {
+	stored := Scan(ScanOptions{Dirs: dirs, Name: name, Stored: true, Uncached: true})
+	candidate, err := ResolveIdentityIn(name, q, stored)
+	if err == nil {
+		return Entry{Candidate: candidate}, nil
 	}
-	lock, err := image.AcquireLock(candidate.Path, true)
-	if err != nil {
-		return candidate, err
+	if !errors.Is(err, ErrNotFound) {
+		return Entry{}, err
 	}
-	lock.Close() //nolint:errcheck
-	return candidate, nil
-}
-
-// storedCandidate resolves the one store entry an address names.
-func storedCandidate(name string, q IdentityQuery, dirs []string) (Candidate, error) {
-	candidate, _, err := resolveIdentityFor(name, q, dirs)
-	if err != nil {
-		return Candidate{}, err
+	entry, found, invalidErr := invalidEntry(name, q, stored)
+	if found || invalidErr != nil {
+		return entry, invalidErr
 	}
-	if candidate.Layout != LayoutStored {
-		return Candidate{}, fmt.Errorf("%w: %s is installed flat; use `condatainer remove`",
+	flat := Scan(ScanOptions{Dirs: dirs, Name: name, Flat: true})
+	if candidate, flatErr := ResolveIdentityIn(name, q, flat); flatErr == nil {
+		return Entry{}, fmt.Errorf("%w: %s is installed flat; use `condatainer remove`",
 			ErrNotStored, candidate.Path)
 	}
-	return candidate, nil
+	return Entry{}, err
+}
+
+// invalidEntry finds the nearest unverified entry whose filename matches the
+// address. Filenames with different prefixes are ambiguous.
+func invalidEntry(name string, q IdentityQuery, scanned Report) (Entry, bool, error) {
+	var entry Entry
+	prefix := ""
+	for _, issue := range scanned.Issues {
+		parsed, err := ParseFilename(filepath.Base(issue.Path))
+		if err != nil || parsed.Name != module.Normalize(name) || !q.matchesPrefix(parsed.Prefix) {
+			continue
+		}
+		info, err := os.Lstat(issue.Path)
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		if prefix != "" {
+			if parsed.Prefix != prefix {
+				return Entry{}, false, fmt.Errorf("%w: %s %s matches several entries", ErrAmbiguous, parsed.Name, queryString(q))
+			}
+			continue
+		}
+		prefix = parsed.Prefix
+		entry = Entry{Invalid: issue.Error, Candidate: Candidate{
+			Name: parsed.Name, Path: issue.Path, Root: filepath.Dir(filepath.Dir(issue.Path)),
+			Layout: LayoutStored, Size: info.Size(),
+		}}
+	}
+	return entry, prefix != "", nil
+}
+
+// matchesPrefix reports whether q can name the entry whose filename has prefix.
+// Either may be the longer one.
+func (q IdentityQuery) matchesPrefix(prefix string) bool {
+	return strings.HasPrefix(prefix, q.SHA256) || strings.HasPrefix(q.SHA256, prefix)
+}
+
+// Remove deletes the entry, lock and protection permitting.
+//   - ErrInUse: a container is running.
+//   - ErrProtected: the identity was pinned by clearing its write bit.
+func (e Entry) Remove() error { return removeLocked(e.Path) }
+
+// CheckRemovable reports the error Remove would return, by taking and releasing
+// the entry's exclusive lock. Nothing is deleted.
+func (e Entry) CheckRemovable() error {
+	lock, err := image.AcquireLock(e.Path, true)
+	if err != nil {
+		return err
+	}
+	lock.Close() //nolint:errcheck
+	return nil
 }
 
 // removeLocked unlinks one artifact under its exclusive inode lock and forgets it from the artifact cache.

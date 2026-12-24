@@ -162,7 +162,7 @@ func isLocalHost(node string) bool {
 // Open creates (or returns existing) a reverse-proxy for the given helper. end is when the run's walltime ends, or zero.
 //   - mode is the run's URL mode. It picks how the path is forwarded and whether responses are edited.
 //   - Same-host and helper.connect=direct connect with no tunnel; otherwise the helper is reached through an SSH tunnel and/or the scheduler's exec into job jobID, as connect allows.
-//   - A run behind a gate is reached at the app's socket, or at the gate's port with its token when the socket does not answer.
+//   - A run behind a gate is reached at the app's socket, or at the gate's port with its token when the socket does not answer. The gate opens that port when asked.
 //   - Dialing happens outside the registry lock, and concurrent Open() calls for the same ID are deduplicated via the pending set.
 func (r *proxyRegistry) Open(id, name, mode, node string, port int, connect, jobID string, end time.Time) {
 	r.mu.Lock()
@@ -179,12 +179,7 @@ func (r *proxyRegistry) Open(id, name, mode, node string, port int, connect, job
 
 	gate, err := helper.ReadGate(id)
 	if err != nil {
-		r.log.Warn("server: cannot read the events of a helper", "id", id, "err", err)
-		r.mu.Lock()
-		delete(r.pending, id)
-		r.lastErrors[id] = fmt.Sprintf("cannot read the helper's events: %v", err)
-		r.failures[id]++
-		r.mu.Unlock()
+		r.fail(id, fmt.Errorf("cannot read the helper's events: %w", err))
 		return
 	}
 
@@ -194,7 +189,6 @@ func (r *proxyRegistry) Open(id, name, mode, node string, port int, connect, job
 		if direct && !isLocalHost(node) {
 			addr = node
 		}
-		target, _ := url.Parse(fmt.Sprintf("http://%s:%d", addr, port))
 		var transport http.RoundTripper
 		var stop func()
 		token := gate.Token
@@ -204,6 +198,13 @@ func (r *proxyRegistry) Open(id, name, mode, node string, port int, connect, job
 				transport, stop, token = t, t.CloseIdleConnections, ""
 			}
 		}
+		if token != "" {
+			if port, err = askGatePort(id); err != nil {
+				r.fail(id, err)
+				return
+			}
+		}
+		target, _ := url.Parse(fmt.Sprintf("http://%s:%d", addr, port))
 		rp := newEntryProxy(id, mode, target, transport, func() { r.Close(id) })
 		sendGateToken(rp, token)
 
@@ -229,6 +230,11 @@ func (r *proxyRegistry) Open(id, name, mode, node string, port int, connect, job
 	if err == nil {
 		if d := r.dialSocket(id, gate, dial); d != nil {
 			dial, token = d, ""
+		}
+		if token != "" {
+			if port, err = askGatePort(id); err != nil {
+				stop()
+			}
 		}
 	}
 	took := time.Since(started).Round(time.Millisecond)
@@ -264,7 +270,27 @@ func (r *proxyRegistry) Open(id, name, mode, node string, port int, connect, job
 	r.entries[id] = &proxyEntry{rp: rp, name: name, mode: mode, node: node, port: port, end: end, stop: stop}
 	delete(r.lastErrors, id)
 	delete(r.failures, id)
-	r.log.Debug("server: proxy tunnel opened", "id", id, "node", node, "port", port, "took", took)
+	r.log.Debug("server: proxy tunnel opened", "id", id, "node", node, "port", port, "socket", token != gate.Token, "took", took)
+}
+
+// fail records why the helper id could not be opened.
+func (r *proxyRegistry) fail(id string, err error) {
+	r.log.Warn("server: cannot open a helper", "id", id, "err", err)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.pending, id)
+	r.lastErrors[id] = err.Error()
+	r.failures[id]++
+}
+
+// gatePortTimeout is how long a gate gets to open the port it is asked for.
+var gatePortTimeout = 15 * time.Second
+
+// askGatePort returns the port of the gate of run id, which opens it if it is closed.
+func askGatePort(id string) (int, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), gatePortTimeout)
+	defer cancel()
+	return helper.OpenGatePort(ctx, id)
 }
 
 // socketProbeTimeout is how long the first connection to an app's socket may take.
@@ -280,7 +306,7 @@ func (r *proxyRegistry) dialSocket(id string, gate helper.Gate, dial internalpro
 	defer cancel()
 	conn, err := dial(ctx, "unix", gate.Socket)
 	if err != nil {
-		r.log.Debug("server: cannot reach the app's socket, using the gate's port", "id", id, "err", err)
+		r.log.Debug("server: cannot reach the app's socket, asking for the gate's port", "id", id, "err", err)
 		return nil
 	}
 	conn.Close() //nolint:errcheck

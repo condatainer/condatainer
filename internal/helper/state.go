@@ -123,7 +123,7 @@ func (r *HelperRun) EstimatedEnd() time.Time {
 }
 
 // StateEvent is one entry in the unified events JSONL file per helper run.
-// Type is one of "msg", "start", "ready", "usage", or "done".
+// Type is one of "msg", "start", "ready", "gate", "usage", or "done".
 type StateEvent struct {
 	Type string    `json:"type"`
 	Ts   time.Time `json:"ts"`
@@ -139,8 +139,11 @@ type StateEvent struct {
 	JobID       string `json:"job_id,omitempty"`
 	URLPath     string `json:"url_path,omitempty"`
 	ExternalURL string `json:"external_url,omitempty"`
-	GateToken   string `json:"gate_token,omitempty"` // the token _helper gate asks for on Port
+	GateToken   string `json:"gate_token,omitempty"` // the token _helper gate asks for on GatePort
 	Socket      string `json:"socket,omitempty"`     // the Unix socket on Node of the app behind the gate
+
+	// "gate" field, also in a "ready" event whose gate has its port open from the start
+	GatePort int `json:"gate_port,omitempty"` // the port the gate listens on
 
 	// "done" fields — pointer so exit_code:0 is preserved in JSON (not omitted by omitempty)
 	ExitCode *int `json:"exit_code,omitempty"`

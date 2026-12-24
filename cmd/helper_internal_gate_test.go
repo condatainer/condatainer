@@ -28,6 +28,7 @@ func gateRun(t *testing.T) (id string, app *exec.Cmd) {
 	t.Setenv("CNT_HELPER_STATE_DIR", dir)
 	t.Setenv("CNT_HELPER_PORT", strconv.Itoa(port))
 	t.Setenv("CNT_HELPER_BIND_ADDR", "")
+	t.Setenv("CNT_HELPER_BIND_ALL", "")
 	app = exec.Command("sleep", "30")
 	if err := app.Start(); err != nil {
 		t.Fatal(err)
@@ -63,7 +64,27 @@ func TestGateServesUntilTheAppExits(t *testing.T) {
 	if ready.GateToken == "" || ready.Socket != helperGateSocket || ready.URLPath != "?folder=/x" || strconv.Itoa(ready.Port) != os.Getenv("CNT_HELPER_PORT") {
 		t.Fatalf("ready event = %+v", ready)
 	}
-	req, _ := http.NewRequest("GET", "http://127.0.0.1:"+strconv.Itoa(ready.Port)+"/", nil)
+	// No port is open until one is asked for.
+	if conn, err := net.Dial("tcp", "127.0.0.1:"+strconv.Itoa(ready.Port)); err == nil {
+		conn.Close()
+		t.Fatal("the port is open and nobody asked for it")
+	}
+	if ready.GatePort != 0 {
+		t.Errorf("the ready event names gate port %d", ready.GatePort)
+	}
+	// The run's port is taken by then, so the gate listens on another.
+	taken, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(ready.Port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer taken.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	port, err := helper.OpenGatePort(ctx, id)
+	if err != nil || port == ready.Port {
+		t.Fatalf("gate port %d, %v", port, err)
+	}
+	req, _ := http.NewRequest("GET", "http://127.0.0.1:"+strconv.Itoa(port)+"/", nil)
 	req.Header.Set(helper.GateHeader, ready.GateToken)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -99,4 +120,32 @@ func TestGateFailsWhenTheAppExitsBeforeItsSocketOpens(t *testing.T) {
 			t.Error("a ready event was written")
 		}
 	}
+}
+
+func TestGateOpensItsPortFromTheStartForDirectAccess(t *testing.T) {
+	id, app := gateRun(t)
+	t.Setenv("CNT_HELPER_BIND_ALL", "1")
+	ln, err := net.Listen("unix", helperGateSocket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	ended := make(chan error, 1)
+	go func() { ended <- runHelperGate(context.Background()) }()
+
+	var gate helper.Gate
+	for deadline := time.Now().Add(5 * time.Second); gate.Token == ""; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("no ready event")
+		}
+		gate, _ = helper.ReadGate(id)
+	}
+	conn, err := net.Dial("tcp", "127.0.0.1:"+strconv.Itoa(gate.Port))
+	if err != nil {
+		t.Fatalf("gate port %d: %v", gate.Port, err)
+	}
+	conn.Close()
+	_ = app.Process.Kill()
+	_ = app.Wait()
+	<-ended
 }

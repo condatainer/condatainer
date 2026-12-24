@@ -17,7 +17,7 @@ import (
 
 var helperGateCmd = &cobra.Command{
 	Use:   "gate",
-	Short: "Serve an app that listens on a socket at the helper's port, behind a token",
+	Short: "Report an app that listens on a socket, and open a port with a token check when asked",
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		cmd.SilenceUsage = true
@@ -32,7 +32,7 @@ var (
 	helperGateWait    int
 )
 
-// gatePollInterval is how often the gate checks that the app still runs.
+// gatePollInterval is how often the gate checks that the app still runs and whether a port is asked for.
 const gatePollInterval = time.Second
 
 func init() {
@@ -44,7 +44,8 @@ func init() {
 	_ = helperGateCmd.MarkFlagRequired("pid")
 }
 
-// runHelperGate reports the run ready and serves its port until the app exits.
+// runHelperGate reports the run ready and stays until the app exits.
+//   - It listens on no port until the dashboard asks for one, or from the start with helper.connect=direct.
 //   - An app that exits before its socket opens is an error, and no ready event is written.
 //   - The token is in the ready event only.
 func runHelperGate(ctx context.Context) error {
@@ -82,18 +83,28 @@ func runHelperGate(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	addr := os.Getenv("CNT_HELPER_BIND_ADDR")
-	if addr == "" {
-		addr = "127.0.0.1"
-	}
-	ln, err := net.Listen("tcp", net.JoinHostPort(addr, strconv.Itoa(port)))
-	if err != nil {
-		return err
-	}
-	srv := &http.Server{Handler: helper.NewGate(helperGateSocket, token), ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Handler: helper.NewGate(socket, token), ReadHeaderTimeout: 10 * time.Second}
 	defer srv.Close() //nolint:errcheck
 	failed := make(chan error, 1)
-	go func() { failed <- srv.Serve(ln) }()
+	open := func() (int, error) {
+		ln, err := listenGate(port)
+		if err != nil {
+			return 0, err
+		}
+		go func() { failed <- srv.Serve(ln) }()
+		return ln.Addr().(*net.TCPAddr).Port, nil
+	}
+
+	gatePort := 0
+	if os.Getenv("CNT_HELPER_BIND_ALL") == "1" {
+		if gatePort, err = open(); err != nil {
+			return err
+		}
+		port = gatePort // direct access goes to the port of the ready event
+	}
+	if err := helper.PrepareGateRequest(id); err != nil {
+		return err
+	}
 
 	node, _ := os.Hostname()
 	walltimeSec, _ := strconv.ParseInt(os.Getenv("CNT_HELPER_WALLTIME_SECS"), 10, 64)
@@ -106,6 +117,7 @@ func runHelperGate(ctx context.Context) error {
 		URLPath:     helperGateURLPath,
 		GateToken:   token,
 		Socket:      socket,
+		GatePort:    gatePort,
 	}); err != nil {
 		return fmt.Errorf("writing ready event: %w", err)
 	}
@@ -122,6 +134,27 @@ func runHelperGate(ctx context.Context) error {
 			if !processExists(helperGatePID) {
 				return nil
 			}
+			if gatePort == 0 && helper.GatePortRequested(id) {
+				if gatePort, err = open(); err != nil {
+					return err
+				}
+				if err := helper.AppendEvent(id, helper.StateEvent{Type: "gate", GatePort: gatePort}); err != nil {
+					return fmt.Errorf("writing gate event: %w", err)
+				}
+			}
 		}
 	}
+}
+
+// listenGate listens on port, or on any free one when another process has taken it.
+func listenGate(port int) (net.Listener, error) {
+	addr := os.Getenv("CNT_HELPER_BIND_ADDR")
+	if addr == "" {
+		addr = "127.0.0.1"
+	}
+	ln, err := net.Listen("tcp", net.JoinHostPort(addr, strconv.Itoa(port)))
+	if err != nil {
+		return net.Listen("tcp", net.JoinHostPort(addr, "0"))
+	}
+	return ln, nil
 }

@@ -10,6 +10,11 @@ import (
 	"net"
 	"net/http"
 	"net/http/httputil"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/condatainer/condatainer/internal/utils"
 )
 
 const (
@@ -17,10 +22,15 @@ const (
 	GateHeader = "X-Cnt-Gate"
 	// maxSocketPath is the longest path a Unix socket address holds.
 	maxSocketPath = 107
+	// gateAskInterval is how often the events are read for the port a gate was asked for.
+	gateAskInterval = 300 * time.Millisecond
 )
 
 // ErrSocketPathTooLong is a socket path that does not fit in a Unix socket address.
 var ErrSocketPathTooLong = errors.New("socket path is longer than 107 bytes")
+
+// ErrGatePortClosed is a gate that was asked for a port and did not open one in time.
+var ErrGatePortClosed = errors.New("the helper's gate did not open its port")
 
 const gateRefused = "Open this helper from the CondaTainer dashboard.\n" +
 	"If you did, the dashboard is older than the helper. Run `condatainer server restart` on the login node.\n"
@@ -37,7 +47,8 @@ func NewGateToken() (string, error) {
 // Gate says how to reach an app behind a gate. A run with no gate has the zero value.
 type Gate struct {
 	Socket string // the app's own socket on the node, which asks for no token
-	Token  string // what the gate asks for on the run's port
+	Token  string // what the gate asks for on Port
+	Port   int    // the port the gate listens on, or 0 while it is closed
 }
 
 // ReadGate returns the gate a run is behind.
@@ -49,11 +60,60 @@ func ReadGate(id string) (Gate, error) {
 	}
 	var gate Gate
 	for _, ev := range events {
-		if ev.Type == "ready" {
-			gate = Gate{Socket: ev.Socket, Token: ev.GateToken}
+		switch ev.Type {
+		case "ready":
+			gate = Gate{Socket: ev.Socket, Token: ev.GateToken, Port: ev.GatePort}
+		case "gate":
+			gate.Port = ev.GatePort
 		}
 	}
 	return gate, nil
+}
+
+// gateRequestPath is the file in a run's state folder that asks its gate for a port. It is empty until someone asks.
+func gateRequestPath(id string) string { return filepath.Join(StateDir(id), "gate-request") }
+
+// PrepareGateRequest makes the empty request file of a run, before its gate reports ready.
+// The file exists from the start because a network filesystem may go on reporting a new file as missing.
+func PrepareGateRequest(id string) error {
+	return os.WriteFile(gateRequestPath(id), nil, utils.PermPrivate)
+}
+
+// GatePortRequested reports whether someone asked the gate of a run for a port.
+func GatePortRequested(id string) bool {
+	data, err := os.ReadFile(gateRequestPath(id))
+	return err == nil && len(data) > 0
+}
+
+// OpenGatePort asks the gate of a run to listen on a port, and returns the port once the gate reports it.
+// A gate that already listens is not asked again. It returns ErrGatePortClosed when ctx ends first.
+func OpenGatePort(ctx context.Context, id string) (int, error) {
+	asked := false
+	for {
+		gate, err := ReadGate(id)
+		if err != nil {
+			return 0, err
+		}
+		if gate.Port != 0 {
+			return gate.Port, nil
+		}
+		if !asked {
+			f, err := os.OpenFile(gateRequestPath(id), os.O_WRONLY, 0)
+			if err != nil {
+				return 0, err
+			}
+			_, err = f.WriteString("port\n")
+			if err := errors.Join(err, f.Close()); err != nil {
+				return 0, err
+			}
+			asked = true
+		}
+		select {
+		case <-ctx.Done():
+			return 0, ErrGatePortClosed
+		case <-time.After(gateAskInterval):
+		}
+	}
 }
 
 // CheckSocketPath refuses a socket path that is too long to connect to.

@@ -36,7 +36,7 @@ func openGated(t *testing.T, a *authServer, id, mode string) chan http.Header {
 	port := gate.Listener.Addr().(*net.TCPAddr).Port
 	// The first ready event is from before the job started again.
 	for _, tok := range []string{"old", token} {
-		if err := helper.AppendEvent(id, helper.StateEvent{Type: "ready", Node: "127.0.0.1", Port: port, GateToken: tok}); err != nil {
+		if err := helper.AppendEvent(id, helper.StateEvent{Type: "ready", Node: "127.0.0.1", Port: port, GateToken: tok, GatePort: port}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -86,10 +86,14 @@ func TestAHelperWithNoGateGetsNoGateHeader(t *testing.T) {
 	}
 }
 
-// openSocketRun opens the proxy of a run whose ready event names socket, with a gate on port.
+// openSocketRun opens the proxy of a run whose ready event names socket and whose gate has no port open.
+// port is the one the run was given.
 func openSocketRun(t *testing.T, a *authServer, id, socket string, port int) {
 	t.Helper()
 	if err := os.MkdirAll(helper.StateDir(id), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := helper.PrepareGateRequest(id); err != nil {
 		t.Fatal(err)
 	}
 	ev := helper.StateEvent{Type: "ready", Node: "127.0.0.1", Port: port, GateToken: "gate-secret", Socket: socket}
@@ -128,21 +132,43 @@ func TestAnAppIsReachedAtItsSocketWithNoPortAndNoToken(t *testing.T) {
 	if h := <-seen; h.Get(helper.GateHeader) != "" {
 		t.Errorf("the app received the gate's token: %v", h)
 	}
+	if helper.GatePortRequested("ide-socket") {
+		t.Error("the gate was asked for a port")
+	}
 }
 
-func TestTheGatesPortIsUsedWhenTheSocketDoesNotAnswer(t *testing.T) {
+func TestTheGateIsAskedForAPortWhenTheSocketDoesNotAnswer(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	a := newAuthServer(t)
 	token := make(chan string, 1)
 	gate := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { token <- r.Header.Get(helper.GateHeader) }))
 	defer gate.Close()
 
-	openSocketRun(t, a, "ide-port", filepath.Join(t.TempDir(), "missing"), gate.Listener.Addr().(*net.TCPAddr).Port)
+	// The gate answers on a port other than the run's, as when that one was taken.
+	go func() {
+		for !helper.GatePortRequested("ide-port") {
+			time.Sleep(10 * time.Millisecond)
+		}
+		helper.AppendEvent("ide-port", helper.StateEvent{Type: "gate", GatePort: gate.Listener.Addr().(*net.TCPAddr).Port}) //nolint:errcheck
+	}()
+	openSocketRun(t, a, "ide-port", filepath.Join(t.TempDir(), "missing"), 1)
 	page := a.do("localhost:"+strconv.Itoa(testPort), "/h/ide-port/", a.cookie())
 	if page.Code != http.StatusOK {
 		t.Fatalf("the page: %d %s", page.Code, page.Body)
 	}
 	if got := <-token; got != "gate-secret" {
 		t.Errorf("the gate received token %q", got)
+	}
+}
+
+func TestAGateThatOpensNoPortIsAnError(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	old := gatePortTimeout
+	gatePortTimeout = 50 * time.Millisecond
+	defer func() { gatePortTimeout = old }()
+	a := newAuthServer(t)
+	openSocketRun(t, a, "ide-none", filepath.Join(t.TempDir(), "missing"), 1)
+	if a.s.proxies.Get("ide-none") != nil || a.s.proxies.LastError("ide-none") != helper.ErrGatePortClosed.Error() {
+		t.Errorf("last error = %q", a.s.proxies.LastError("ide-none"))
 	}
 }

@@ -34,6 +34,22 @@ func NewGateToken() (string, error) {
 	return hex.EncodeToString(b), nil
 }
 
+// ReadGateToken returns the token of the gate a run is behind, or "" for a run with no gate.
+// The newest ready event decides, since a job that starts again makes a new token.
+func ReadGateToken(id string) (string, error) {
+	events, _, err := ReadEventsFrom(id, 0)
+	if err != nil {
+		return "", err
+	}
+	token := ""
+	for _, ev := range events {
+		if ev.Type == "ready" {
+			token = ev.GateToken
+		}
+	}
+	return token, nil
+}
+
 // CheckSocketPath refuses a socket path that is too long to connect to.
 func CheckSocketPath(path string) error {
 	if len(path) > maxSocketPath {

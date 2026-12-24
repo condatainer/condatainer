@@ -162,6 +162,7 @@ func isLocalHost(node string) bool {
 // Open creates (or returns existing) a reverse-proxy for the given helper. end is when the run's walltime ends, or zero.
 //   - mode is the run's URL mode. It picks how the path is forwarded and whether responses are edited.
 //   - Same-host and helper.connect=direct connect over TCP; otherwise the helper is reached through an SSH tunnel and/or the scheduler's exec into job jobID, as connect allows.
+//   - A run behind a gate gets the gate's token on every request.
 //   - Dialing happens outside the registry lock, and concurrent Open() calls for the same ID are deduplicated via the pending set.
 func (r *proxyRegistry) Open(id, name, mode, node string, port int, connect, jobID string, end time.Time) {
 	r.mu.Lock()
@@ -176,6 +177,17 @@ func (r *proxyRegistry) Open(id, name, mode, node string, port int, connect, job
 	r.pending[id] = struct{}{}
 	r.mu.Unlock()
 
+	gate, err := helper.ReadGateToken(id)
+	if err != nil {
+		r.log.Warn("server: cannot read the events of a helper", "id", id, "err", err)
+		r.mu.Lock()
+		delete(r.pending, id)
+		r.lastErrors[id] = fmt.Sprintf("cannot read the helper's events: %v", err)
+		r.failures[id]++
+		r.mu.Unlock()
+		return
+	}
+
 	direct := connect == helper.ConnectDirect
 	if direct || isLocalHost(node) {
 		addr := "127.0.0.1"
@@ -184,6 +196,7 @@ func (r *proxyRegistry) Open(id, name, mode, node string, port int, connect, job
 		}
 		target, _ := url.Parse(fmt.Sprintf("http://%s:%d", addr, port))
 		rp := newEntryProxy(id, mode, target, nil, func() { r.Close(id) })
+		sendGateToken(rp, gate)
 
 		r.mu.Lock()
 		delete(r.pending, id)
@@ -224,6 +237,7 @@ func (r *proxyRegistry) Open(id, name, mode, node string, port int, connect, job
 	target, _ := url.Parse(fmt.Sprintf("http://127.0.0.1:%d", port))
 	transport := &http.Transport{DialContext: dial}
 	rp := newEntryProxy(id, mode, target, transport, func() { r.Close(id) })
+	sendGateToken(rp, gate)
 
 	// Watch for unexpected tunnel closure and clean up.
 	go func() {
@@ -449,7 +463,7 @@ func isWebSocketUpgrade(req *http.Request) bool {
 // WebSocket origin checks in apps like JupyterLab and code-server (which
 // reject requests whose Host/Origin doesn't match their bound address) from
 // blocking proxied requests that arrive with a subdomain Host header.
-// It also drops the server's sign-in cookies from the request.
+// It also drops the server's sign-in cookies and a gate header the browser sent from the request.
 func hostRewrite(target *url.URL) func(*httputil.ProxyRequest) {
 	origin := "http://" + target.Host
 	return func(proxyReq *httputil.ProxyRequest) {
@@ -474,6 +488,19 @@ func hostRewrite(target *url.URL) func(*httputil.ProxyRequest) {
 		}
 		// The helper app never sees the server's sign-in cookie.
 		stripTokenCookies(req.Header)
+		req.Header.Del(helper.GateHeader)
+	}
+}
+
+// sendGateToken makes rp send token to the gate in front of its helper. An empty token changes nothing.
+func sendGateToken(rp *httputil.ReverseProxy, token string) {
+	if token == "" {
+		return
+	}
+	rewrite := rp.Rewrite
+	rp.Rewrite = func(pr *httputil.ProxyRequest) {
+		rewrite(pr)
+		pr.Out.Header.Set(helper.GateHeader, token)
 	}
 }
 

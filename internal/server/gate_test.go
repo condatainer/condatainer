@@ -85,3 +85,64 @@ func TestAHelperWithNoGateGetsNoGateHeader(t *testing.T) {
 		t.Errorf("the helper received %s %q", helper.GateHeader, got)
 	}
 }
+
+// openSocketRun opens the proxy of a run whose ready event names socket, with a gate on port.
+func openSocketRun(t *testing.T, a *authServer, id, socket string, port int) {
+	t.Helper()
+	if err := os.MkdirAll(helper.StateDir(id), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ev := helper.StateEvent{Type: "ready", Node: "127.0.0.1", Port: port, GateToken: "gate-secret", Socket: socket}
+	if err := helper.AppendEvent(id, ev); err != nil {
+		t.Fatal(err)
+	}
+	a.s.proxies.Open(id, "code", helper.URLModeStrip, "127.0.0.1", port, "", "", time.Time{})
+	t.Cleanup(func() { a.s.proxies.Close(id) })
+}
+
+func TestAnAppIsReachedAtItsSocketWithNoPortAndNoToken(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	a := newAuthServer(t)
+	socket := filepath.Join(t.TempDir(), "s")
+	ln, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := make(chan http.Header, 1)
+	app := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { seen <- r.Header.Clone() })}
+	go app.Serve(ln)  //nolint:errcheck
+	defer app.Close() //nolint:errcheck
+
+	closed, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := closed.Addr().(*net.TCPAddr).Port
+	closed.Close()
+
+	openSocketRun(t, a, "ide-socket", socket, port)
+	page := a.do("localhost:"+strconv.Itoa(testPort), "/h/ide-socket/", a.cookie())
+	if page.Code != http.StatusOK {
+		t.Fatalf("the page: %d %s", page.Code, page.Body)
+	}
+	if h := <-seen; h.Get(helper.GateHeader) != "" {
+		t.Errorf("the app received the gate's token: %v", h)
+	}
+}
+
+func TestTheGatesPortIsUsedWhenTheSocketDoesNotAnswer(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	a := newAuthServer(t)
+	token := make(chan string, 1)
+	gate := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { token <- r.Header.Get(helper.GateHeader) }))
+	defer gate.Close()
+
+	openSocketRun(t, a, "ide-port", filepath.Join(t.TempDir(), "missing"), gate.Listener.Addr().(*net.TCPAddr).Port)
+	page := a.do("localhost:"+strconv.Itoa(testPort), "/h/ide-port/", a.cookie())
+	if page.Code != http.StatusOK {
+		t.Fatalf("the page: %d %s", page.Code, page.Body)
+	}
+	if got := <-token; got != "gate-secret" {
+		t.Errorf("the gate received token %q", got)
+	}
+}

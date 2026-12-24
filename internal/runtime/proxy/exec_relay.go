@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"io"
 	"net"
+	"net/url"
 	"sync"
 	"time"
 )
@@ -15,7 +16,7 @@ type relayConn struct {
 }
 
 // RunExecRelay is the node side of DialViaExec: it reads frames from in, keeps
-// one loopback connection per id, and writes the service's data to out. It
+// one connection per id to a loopback port or a Unix socket, and writes the service's data to out. It
 // returns when in closes.
 func RunExecRelay(in io.Reader, out io.Writer) error {
 	var wmu sync.Mutex
@@ -48,8 +49,8 @@ func RunExecRelay(in io.Reader, out io.Writer) error {
 			continue
 		}
 		switch f.op {
-		case "O":
-			nc, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", f.arg), 10*time.Second)
+		case "O", "U":
+			nc, err := dialOnNode(f)
 			if err != nil {
 				send(frame{op: "C", id: id})
 				continue
@@ -111,6 +112,19 @@ func RunExecRelay(in io.Reader, out io.Writer) error {
 	return nil
 }
 
+// dialOnNode opens the target of f: the loopback port of an "O" frame, or the Unix socket of a "U" frame.
+func dialOnNode(f frame) (net.Conn, error) {
+	const timeout = 10 * time.Second
+	if f.op == "O" {
+		return net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", f.arg), timeout)
+	}
+	path, err := url.PathUnescape(f.arg)
+	if err != nil {
+		return nil, err
+	}
+	return net.DialTimeout("unix", path, timeout)
+}
+
 // writeLoop copies the caller's data to the service, then half-closes so the
 // service sees the caller's end of the stream.
 func (rc *relayConn) writeLoop() {
@@ -118,8 +132,8 @@ func (rc *relayConn) writeLoop() {
 		select {
 		case b, ok := <-rc.in:
 			if !ok {
-				if tc, ok := rc.c.(*net.TCPConn); ok {
-					tc.CloseWrite() //nolint:errcheck
+				if hc, ok := rc.c.(interface{ CloseWrite() error }); ok {
+					hc.CloseWrite() //nolint:errcheck
 				}
 				return
 			}

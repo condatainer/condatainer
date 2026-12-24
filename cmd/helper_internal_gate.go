@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"time"
 
@@ -58,6 +59,10 @@ func runHelperGate(ctx context.Context) error {
 	if err := helper.CheckSocketPath(helperGateSocket); err != nil {
 		return err
 	}
+	socket, err := filepath.Abs(helperGateSocket)
+	if err != nil {
+		return err
+	}
 
 	if helperGateWait > 0 {
 		timeout := time.Duration(helperGateWait) * time.Second
@@ -100,6 +105,7 @@ func runHelperGate(ctx context.Context) error {
 		JobID:       os.Getenv("CNT_HELPER_JOB_ID"),
 		URLPath:     helperGateURLPath,
 		GateToken:   token,
+		Socket:      socket,
 	}); err != nil {
 		return fmt.Errorf("writing ready event: %w", err)
 	}

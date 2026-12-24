@@ -34,20 +34,26 @@ func NewGateToken() (string, error) {
 	return hex.EncodeToString(b), nil
 }
 
-// ReadGateToken returns the token of the gate a run is behind, or "" for a run with no gate.
-// The newest ready event decides, since a job that starts again makes a new token.
-func ReadGateToken(id string) (string, error) {
+// Gate says how to reach an app behind a gate. A run with no gate has the zero value.
+type Gate struct {
+	Socket string // the app's own socket on the node, which asks for no token
+	Token  string // what the gate asks for on the run's port
+}
+
+// ReadGate returns the gate a run is behind.
+// The newest ready event decides, since a job that starts again makes a new token and socket.
+func ReadGate(id string) (Gate, error) {
 	events, _, err := ReadEventsFrom(id, 0)
 	if err != nil {
-		return "", err
+		return Gate{}, err
 	}
-	token := ""
+	var gate Gate
 	for _, ev := range events {
 		if ev.Type == "ready" {
-			token = ev.GateToken
+			gate = Gate{Socket: ev.Socket, Token: ev.GateToken}
 		}
 	}
-	return token, nil
+	return gate, nil
 }
 
 // CheckSocketPath refuses a socket path that is too long to connect to.

@@ -60,7 +60,7 @@ func TestGateServesUntilTheAppExits(t *testing.T) {
 			ready = events[0]
 		}
 	}
-	if ready.GateToken == "" || ready.URLPath != "?folder=/x" || strconv.Itoa(ready.Port) != os.Getenv("CNT_HELPER_PORT") {
+	if ready.GateToken == "" || ready.Socket != helperGateSocket || ready.URLPath != "?folder=/x" || strconv.Itoa(ready.Port) != os.Getenv("CNT_HELPER_PORT") {
 		t.Fatalf("ready event = %+v", ready)
 	}
 	req, _ := http.NewRequest("GET", "http://127.0.0.1:"+strconv.Itoa(ready.Port)+"/", nil)

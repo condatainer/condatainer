@@ -85,7 +85,7 @@ SSH tunnel and proxy for HPC compute nodes, and the transports the dashboard use
   - Only SLURM has such a command.
 - The relay is this binary's hidden `_proxy_relay`, not an interpreter. A cluster cannot be assumed to provide Python.
 - Each frame ends with a newline, because `srun` holds input back until a newline or EOF.
-- Only loopback targets are allowed.
+- Only loopback ports and Unix sockets are allowed, so a relay is no way to another host.
 - There is no flow control. A caller that stops reading without closing can stall the other connections on that relay.
 
 ## Exec liveness

@@ -299,6 +299,9 @@ func EstablishTunnel(sshDest, sockPath string) (*Tunnel, error) {
 // dialViaSocks5 returns a DialFunc that reaches targets through the SOCKS5 listener of ssh on a Unix socket.
 func dialViaSocks5(sockPath string) DialFunc {
 	return func(ctx context.Context, network, target string) (net.Conn, error) {
+		if network == "unix" {
+			return nil, errors.New("ssh -D reaches no Unix socket")
+		}
 		host, portStr, err := net.SplitHostPort(target)
 		if err != nil {
 			return nil, err

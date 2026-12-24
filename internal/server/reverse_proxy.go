@@ -161,8 +161,8 @@ func isLocalHost(node string) bool {
 
 // Open creates (or returns existing) a reverse-proxy for the given helper. end is when the run's walltime ends, or zero.
 //   - mode is the run's URL mode. It picks how the path is forwarded and whether responses are edited.
-//   - Same-host and helper.connect=direct connect over TCP; otherwise the helper is reached through an SSH tunnel and/or the scheduler's exec into job jobID, as connect allows.
-//   - A run behind a gate gets the gate's token on every request.
+//   - Same-host and helper.connect=direct connect with no tunnel; otherwise the helper is reached through an SSH tunnel and/or the scheduler's exec into job jobID, as connect allows.
+//   - A run behind a gate is reached at the app's socket, or at the gate's port with its token when the socket does not answer.
 //   - Dialing happens outside the registry lock, and concurrent Open() calls for the same ID are deduplicated via the pending set.
 func (r *proxyRegistry) Open(id, name, mode, node string, port int, connect, jobID string, end time.Time) {
 	r.mu.Lock()
@@ -177,7 +177,7 @@ func (r *proxyRegistry) Open(id, name, mode, node string, port int, connect, job
 	r.pending[id] = struct{}{}
 	r.mu.Unlock()
 
-	gate, err := helper.ReadGateToken(id)
+	gate, err := helper.ReadGate(id)
 	if err != nil {
 		r.log.Warn("server: cannot read the events of a helper", "id", id, "err", err)
 		r.mu.Lock()
@@ -195,18 +195,27 @@ func (r *proxyRegistry) Open(id, name, mode, node string, port int, connect, job
 			addr = node
 		}
 		target, _ := url.Parse(fmt.Sprintf("http://%s:%d", addr, port))
-		rp := newEntryProxy(id, mode, target, nil, func() { r.Close(id) })
-		sendGateToken(rp, gate)
+		var transport http.RoundTripper
+		var stop func()
+		token := gate.Token
+		if isLocalHost(node) {
+			if dial := r.dialSocket(id, gate, (&net.Dialer{}).DialContext); dial != nil {
+				t := &http.Transport{DialContext: dial}
+				transport, stop, token = t, t.CloseIdleConnections, ""
+			}
+		}
+		rp := newEntryProxy(id, mode, target, transport, func() { r.Close(id) })
+		sendGateToken(rp, token)
 
 		r.mu.Lock()
 		delete(r.pending, id)
 		if _, ok := r.entries[id]; !ok {
 			r.entries[id] = &proxyEntry{
-				rp: rp, name: name, mode: mode, node: node, port: port, end: end,
+				rp: rp, name: name, mode: mode, node: node, port: port, end: end, stop: stop,
 			}
 			delete(r.lastErrors, id)
 			delete(r.failures, id)
-			r.log.Debug("server: proxy direct TCP", "id", id, "port", port)
+			r.log.Debug("server: proxy with no tunnel", "id", id, "port", port, "socket", stop != nil)
 		}
 		r.mu.Unlock()
 		return
@@ -216,6 +225,12 @@ func (r *proxyRegistry) Open(id, name, mode, node string, port int, connect, job
 	r.log.Debug("server: opening tunnel", "node", node, "id", id, "connect", connect)
 	started := time.Now()
 	dial, stop, done, err := r.establish(node, connect, jobID)
+	token := gate.Token
+	if err == nil {
+		if d := r.dialSocket(id, gate, dial); d != nil {
+			dial, token = d, ""
+		}
+	}
 	took := time.Since(started).Round(time.Millisecond)
 
 	r.mu.Lock()
@@ -237,7 +252,7 @@ func (r *proxyRegistry) Open(id, name, mode, node string, port int, connect, job
 	target, _ := url.Parse(fmt.Sprintf("http://127.0.0.1:%d", port))
 	transport := &http.Transport{DialContext: dial}
 	rp := newEntryProxy(id, mode, target, transport, func() { r.Close(id) })
-	sendGateToken(rp, gate)
+	sendGateToken(rp, token)
 
 	// Watch for unexpected tunnel closure and clean up.
 	go func() {
@@ -250,6 +265,28 @@ func (r *proxyRegistry) Open(id, name, mode, node string, port int, connect, job
 	delete(r.lastErrors, id)
 	delete(r.failures, id)
 	r.log.Debug("server: proxy tunnel opened", "id", id, "node", node, "port", port, "took", took)
+}
+
+// socketProbeTimeout is how long the first connection to an app's socket may take.
+const socketProbeTimeout = 10 * time.Second
+
+// dialSocket returns a DialFunc that reaches the app's socket through dial whatever address it is given.
+// It returns nil when the run has no socket, or when a first connection to it fails.
+func (r *proxyRegistry) dialSocket(id string, gate helper.Gate, dial internalproxy.DialFunc) internalproxy.DialFunc {
+	if gate.Socket == "" {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), socketProbeTimeout)
+	defer cancel()
+	conn, err := dial(ctx, "unix", gate.Socket)
+	if err != nil {
+		r.log.Debug("server: cannot reach the app's socket, using the gate's port", "id", id, "err", err)
+		return nil
+	}
+	conn.Close() //nolint:errcheck
+	return func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return dial(ctx, "unix", gate.Socket)
+	}
 }
 
 // establish reaches the helper's node by the transports connect allows, in order:

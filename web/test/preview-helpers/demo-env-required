@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+#DESC: Needs an env overlay, with no package asked
+#URL_MODE: strip
+
+#NCPU: 2
+#MEM: 8G
+#TIME: 4:00:00
+
+#ENV_REQUIRED:
+
+echo "A demo helper for the web preview. It runs nothing."
+exit 1

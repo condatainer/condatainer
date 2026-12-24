@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+#DESC: A slot with no line for the current distro, so it cannot start
+#URL_MODE: strip
+
+#NCPU: 2
+#MEM: 8G
+#TIME: 4:00:00
+
+#SLOT: lang distro=ubuntu22 choices=demo-lang/3.1,demo-lang/3.0 sort=down desc='Only on ubuntu22'
+
+echo "A demo helper for the web preview. It runs nothing."
+exit 1

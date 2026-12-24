@@ -3,6 +3,7 @@
   --sidebar-w: 156px;
   --sidebar-col-w: 48px;
   --detail-w: 420px;
+  --page-w: 1400px;
   /* Three text sizes: notes, everything else, and names and titles. */
   --fs-sm: 12px;
   --fs: 14px;
@@ -25,17 +26,17 @@
    clear contrast — in dark mode --surface and --surface2 are nearly identical. */
 [data-theme="dark"] {
   color-scheme: dark;
-  --bg: #0f1218; --surface: #1a1f28; --surface2: #242b37; --hover: #2a3240;
-  --border: #2a3140; --text: #c9d1d9; --muted: #99a1ab; --field: var(--bg);
-  --accent: #69a9f0; --accent-fill: #3b72b5; --success: #2ea043; --success-text: #56c271; --warn: #d29922;
-  --danger: #c0392b; --danger-text: #f08a80; --term-bg: #282c34; --term-fg: #dcdfe4; --term-err: #e06c75; --term-warn: #e5c07b;
+  --bg: #21252b; --surface: #282c34; --surface2: #323842; --hover: #363c48;
+  --border: #3e4452; --text: #c9d1d9; --muted: #99a1ab; --field: var(--bg);
+  --accent: #69a9f0; --accent-fill: #3b72b5; --success: #2b7d3f; --success-text: #56c271; --warn: #d29922;
+  --danger: #c0392b; --danger-text: #f08a80; --term-bg: #1d1f23; --term-fg: #dcdfe4;
 }
 [data-theme="light"] {
   color-scheme: light;
-  --bg: #eff1f5; --surface: #f9fafb; --surface2: #e5e8ee; --hover: #eceff4;
-  --border: #dbe0e8; --text: #1f2328; --muted: #656d76; --field: var(--surface);
-  --accent: #0969da; --accent-fill: #0969da; --success: #1a7f37; --success-text: #1a7f37; --warn: #9a6700;
-  --danger: #cf222e; --danger-text: #cf222e; --term-bg: #fafafa; --term-fg: #383a42; --term-err: #e45649; --term-warn: #c18401;
+  --bg: #e6e8eb; --surface: #f0f1f3; --surface2: #dddfe3; --hover: #e4e6ea;
+  --border: #cdd0d6; --text: #1f2328; --muted: #5c646d; --field: var(--surface);
+  --accent: #0860c8; --accent-fill: #0860c8; --success: #17742f; --success-text: #146b2a; --warn: #a35a00;
+  --danger: #b93e44; --danger-text: #ad353b; --term-bg: #e6e8eb; --term-fg: #383a42;
 }
 
 /* ── Reset ──────────────────────────────── */
@@ -59,6 +60,7 @@ input,button,select,textarea{font-family:inherit;font-size:inherit;}
 ::-webkit-scrollbar-track{background:transparent;}
 ::-webkit-scrollbar-thumb{background:var(--border);border-radius:3px;}
 .mono{font-family:var(--mono);}
+::placeholder{color:var(--muted);opacity:1;}
 .field-input.mono::placeholder{font-family:var(--sans);font-size:var(--fs);}
 html.m-touch .field-input.mono::placeholder{font-size:16px;}
 .icon-sprite{position:absolute;width:0;height:0;overflow:hidden;}
@@ -98,7 +100,7 @@ html.m-touch .field-input.mono::placeholder{font-size:16px;}
 }
 .sb-logo{
   height:48px;padding:0 10px 0 14px;display:flex;align-items:center;gap:3px;
-  border-bottom:1px solid var(--border);font-weight:600;font-size:var(--fs);
+  border-bottom:1px solid var(--border);font-weight:700;font-size:var(--fs);
   white-space:nowrap;overflow:hidden;flex-shrink:0;
 }
 .sb-logo-icon{width:21px;height:21px;flex-shrink:0;display:block;object-fit:contain;}
@@ -109,7 +111,7 @@ html.m-touch .field-input.mono::placeholder{font-size:16px;}
 .nav{list-style:none;padding:6px 0;flex:1;overflow-y:auto;overflow-x:hidden;}
 .nav-item{
   display:flex;align-items:center;gap:8px;padding:8px 13px;cursor:pointer;
-  white-space:nowrap;color:var(--muted);font-size:var(--fs);font-weight:600;
+  white-space:nowrap;color:var(--muted);font-size:var(--fs);font-weight:500;
   border-left:3px solid transparent;
   transition:background 120ms,color 120ms,border-color 120ms;user-select:none;
 }
@@ -140,8 +142,8 @@ html.m-touch .field-input.mono::placeholder{font-size:16px;}
   width:20px;height:16px;display:inline-flex;align-items:center;justify-content:center;
   flex-shrink:0;
 }
-#status-dot::before{content:'';width:9px;height:9px;border-radius:50%;background:var(--success);}
-#status-dot.dead::before{background:var(--danger);}
+#status-dot::before{content:'';width:9px;height:9px;border-radius:50%;background:var(--success-text);}
+#status-dot.dead::before{background:var(--danger-text);}
 #sidebar.collapsed .sb-status #status-text{opacity:0;pointer-events:none;transition:opacity 150ms;}
 
 /* ── App layout ─────────────────────────── */
@@ -149,6 +151,8 @@ html.m-touch .field-input.mono::placeholder{font-size:16px;}
 #content{flex:1;min-width:0;height:100%;overflow:hidden;display:flex;flex-direction:column;}
 .section{display:none;flex:1;padding:var(--space-lg);min-height:0;}
 .section.active{display:flex;flex-direction:column;overflow-y:auto;}
+/* These pages share one width, so their title row buttons stay in one place. */
+:is(#sec-jobs,#sec-start,#sec-overlays,#sec-history)>*{width:100%;max-width:var(--page-w);}
 
 /* ── Section header ─────────────────────── */
 .s-header{display:flex;align-items:center;justify-content:space-between;margin-bottom:var(--space-lg);gap:var(--space-md);flex-shrink:0;}
@@ -175,7 +179,7 @@ html.m-touch .field-input.mono::placeholder{font-size:16px;}
 .btn-primary{background:var(--accent-fill);color:#fff;border-color:var(--accent-fill);}
 .btn-primary:hover{background:color-mix(in srgb,var(--accent-fill) 86%,#000);border-color:color-mix(in srgb,var(--accent-fill) 86%,#000);}
 /* The darker fill needs less fading when disabled, or the button vanishes into the panel. */
-[data-theme="dark"] .btn-primary[disabled]{opacity:.5;}
+[data-theme="dark"] :is(.btn-primary,.btn-success)[disabled]{opacity:.5;}
 /* Destructive actions are tinted; the button that confirms one is solid. */
 .btn-danger{background:color-mix(in srgb,var(--danger) 13%,var(--surface));color:var(--danger-text);border-color:transparent;}
 .btn-danger:hover{background:color-mix(in srgb,var(--danger) 22%,var(--surface));}
@@ -206,9 +210,7 @@ html.m-touch .field-input.mono::placeholder{font-size:16px;}
 .badge-amber{color:var(--warn);}
 
 /* ── Job cards ─────────────────────────── */
-/* The Jobs page is one centred column, so a card does not stretch on a wide window. */
-#sec-jobs>*{width:100%;max-width:clamp(860px,55vw,1100px);margin-left:auto;margin-right:auto;}
-#sec-settings>*{width:100%;max-width:580px;margin-left:auto;margin-right:auto;}
+#sec-settings>*{width:100%;max-width:580px;}
 .job-list{display:flex;flex-direction:column;gap:10px;}
 .job-card{box-shadow:var(--card-shadow);
   background:var(--surface);border:1px solid var(--border);
@@ -261,7 +263,6 @@ html.m-touch .field-input.mono::placeholder{font-size:16px;}
 .config-panel.creating{pointer-events:none;opacity:.6;}
 .h-search-bar{padding:6px 8px;border-bottom:1px solid var(--border);flex-shrink:0;}
 .h-search{width:100%;padding:5px 8px;background:var(--field);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--text);font-size:var(--fs);outline:none;font-family:var(--sans);}
-.h-search:focus{border-color:var(--accent);}
 .h-item{padding:9px 10px 9px 14px;cursor:pointer;border-bottom:1px solid var(--border);border-left:3px solid transparent;transition:background 120ms;display:flex;align-items:flex-start;gap:4px;}
 .h-item:last-child{border-bottom:none;}
 .h-item:hover{background:var(--hover);}
@@ -270,9 +271,9 @@ html.m-touch .field-input.mono::placeholder{font-size:16px;}
 .h-item-name{font-weight:600;font-size:var(--fs);}
 .h-item-desc{font-size:var(--fs-sm);color:var(--muted);margin-top:2px;}
 .h-item-star{flex-shrink:0;margin-top:1px;}
-.config-panel{box-shadow:var(--card-shadow);flex:1;max-width:1000px;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface);overflow-y:auto;padding:16px 16px 72px;display:none;flex-direction:column;gap:10px;}
+.config-panel{box-shadow:var(--card-shadow);flex:1;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface);overflow-y:auto;padding:16px 16px 72px;display:none;flex-direction:column;gap:10px;}
 .config-panel.visible{display:flex;}
-.config-placeholder{flex:1;max-width:1000px;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:var(--fs);border:1px dashed var(--border);border-radius:var(--radius);}
+.config-placeholder{flex:1;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:var(--fs);border:1px dashed var(--border);border-radius:var(--radius);}
 
 /* ── Form ─────────────────────────────────── */
 .form-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px 16px;}
@@ -281,10 +282,13 @@ html.m-touch .field-input.mono::placeholder{font-size:16px;}
 .field-note{font-size:var(--fs-sm);font-weight:400;text-transform:none;}
 /* Boxes in one row stay level when a label beside them takes two lines. */
 .form-grid>.field{justify-content:flex-end;}
-.field-input{padding:6px 10px;background:var(--field);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--text);font-size:var(--fs);outline:none;width:100%;transition:border-color 150ms;}
+.field-input{padding:6px 10px;background:var(--field);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--text);font-size:var(--fs);outline:none;width:100%;}
 /* Monospace runs large, so a typed value takes the small size. */
 .field-input.mono{font-size:var(--fs-sm);min-height:32px;}
-.field-input:focus{border-color:var(--accent);}
+/* Every box to type in. The inset line makes the border 2px without moving the content. */
+.field-input,.h-search,.search,.modal-search input,.path-box{box-shadow:inset 0 0 0 1px var(--border);transition:border-color 150ms,box-shadow 150ms;}
+/* The box being typed in. */
+.field-input:focus,.h-search:focus,.search:focus,.modal-search input:focus,.path-box:focus-within{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent);}
 .field-input:disabled{opacity:.6;cursor:not-allowed;}
 .field-row{display:flex;gap:6px;}
 .field-row .field-input{flex:1;}
@@ -312,23 +316,27 @@ html.m-touch .field-input.mono::placeholder{font-size:16px;}
 .combo-list.open{display:block;}
 .combo-item{display:flex;gap:12px;padding:5px 10px;font-size:var(--fs);cursor:pointer;}
 .combo-hint{margin-left:auto;color:var(--muted);}
-.combo-dim{opacity:.5;}
+.combo-dim{color:var(--muted);}
 .combo-item:hover{background:var(--hover);}
 .combo-empty{color:var(--muted);cursor:default;}
-.combo-input.combo-invalid,.field-input.combo-invalid{border-color:color-mix(in srgb,var(--term-err) 50%,transparent);}
+/* What needs the user's attention: a wrong or missing value, or an overlay that is
+   not there. Its line is as thick as the one of a box being typed in. */
+.field-input.combo-invalid,.module-chip.unresolved,.module-chip.skipped{--mark:color-mix(in srgb,var(--danger-text) 75%,transparent);border-color:var(--mark);box-shadow:inset 0 0 0 1px var(--mark);}
+.module-chip.skipped{--mark:color-mix(in srgb,var(--warn) 75%,transparent);}
 
 /* ── Progress stack ──────────────────────── */
 /* Anchored bottom-LEFT of the content area (inside #app): the app's
    primary actions — helper Start, file row buttons — cluster bottom-right,
-   so pills there would sit on top of them. */
+   so pills there would sit on top of them.
+   The padding is room for a pill's shadow, which a scrolling box cuts at its edge. */
 .prog-stack{
-  position:absolute;bottom:20px;left:20px;z-index:45;
+  position:absolute;bottom:0;left:0;z-index:45;padding:20px;
   display:flex;flex-direction:column-reverse;gap:8px;
-  max-height:calc(100% - 40px);overflow-y:auto;
-  width:min(360px,calc(100% - 40px));
+  max-height:100%;overflow-y:auto;
+  width:min(400px,100%);
   pointer-events:none; /* empty space in the stack shouldn't block clicks; pills opt back in below */
 }
-.prog-pill{pointer-events:auto;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);box-shadow:0 8px 24px rgba(0,0,0,.3);flex-shrink:0;overflow:hidden;}
+.prog-pill{pointer-events:auto;background:var(--surface);border:1px solid color-mix(in srgb,var(--border) 75%,var(--text));border-radius:var(--radius);box-shadow:0 4px 16px rgba(0,0,0,.3);flex-shrink:0;overflow:hidden;}
 @keyframes spin{to{transform:rotate(360deg)}}
 .spin{animation:spin 2s linear infinite;display:inline-block;}
 .prog-pill-hdr{display:flex;align-items:center;gap:8px;padding:8px 10px;}
@@ -351,12 +359,7 @@ html.m-touch .field-input.mono::placeholder{font-size:16px;}
 /* ── Terminal box ─────────────────────────── */
 .term-box{background:var(--term-bg);border:1px solid var(--border);border-radius:var(--radius);padding:10px 12px;font-family:var(--mono);font-size:var(--fs-sm);color:var(--term-fg);max-height:180px;overflow-y:auto;line-height:1.7;display:none;}
 .term-box.visible{display:block;}
-.tl-info{color:var(--term-fg);}
-.tl-ok{color:#3fb950;}
-.tl-warn{color:var(--term-warn);}
-.tl-err{color:var(--term-err);}
-.tv-err{font-family:var(--mono);font-size:var(--fs-sm);color:var(--term-err);white-space:pre-wrap;word-break:break-all;line-height:1.55;}
-.tl-dim{color:#484f58;}
+.tv-err{font-family:var(--mono);font-size:var(--fs-sm);color:var(--danger-text);white-space:pre-wrap;word-break:break-all;line-height:1.55;}
 
 /* ── Detail panel ─────────────────────────── */
 #detail{
@@ -394,7 +397,6 @@ html.m-touch .field-input.mono::placeholder{font-size:16px;}
 
 /* ── Data table ──────────────────────────── */
 .search{flex:1;max-width:480px;padding:6px 10px;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--text);font-size:var(--fs);outline:none;}
-.search:focus{border-color:var(--accent);}
 .data-table{width:100%;border-collapse:collapse;font-size:var(--fs);}
 .data-table th{text-align:left;padding:7px 10px;color:var(--muted);font-weight:600;font-size:var(--fs-sm);border-bottom:1px solid var(--border);white-space:nowrap;position:sticky;top:0;background:var(--surface);z-index:1;}
 .data-table td{padding:9px 10px;border-bottom:1px solid var(--border);vertical-align:middle;}
@@ -411,7 +413,6 @@ html.m-touch .field-input.mono::placeholder{font-size:16px;}
 .file-main{flex:1;display:flex;flex-direction:column;overflow:hidden;}
 /* Windows-style path control: breadcrumb that swaps to an input on click */
 .path-box{flex:1;min-width:0;display:flex;align-items:center;height:30px;background:var(--field);border:1px solid var(--border);border-radius:var(--radius-sm);overflow:hidden;}
-.path-box:focus-within{border-color:var(--accent);}
 .path-box-crumbs{flex:1;min-width:0;height:100%;display:flex;align-items:center;gap:4px;padding:0 10px;font-size:var(--fs);white-space:nowrap;overflow-x:auto;scrollbar-width:none;cursor:text;}
 .path-box-crumbs::-webkit-scrollbar{display:none;}
 .path-box-input{flex:1;min-width:0;height:100%;padding:0 10px;background:transparent;border:none;outline:none;color:var(--text);font-family:var(--mono);font-size:var(--fs-sm);}
@@ -524,7 +525,6 @@ th.file-actions-cell{width:112px;} /* fits the 3 buttons of a folder row (star, 
 .modal-tab.active{color:var(--accent);border-bottom-color:var(--accent);}
 .modal-search{padding:8px 12px;border-bottom:1px solid var(--border);flex-shrink:0;}
 .modal-search input{width:100%;padding:5px 10px;background:var(--field);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--text);font-size:var(--fs);outline:none;}
-.modal-search input:focus{border-color:var(--accent);}
 /* ── Search clear button ─────────────────── */
 /* search-wrap wraps a search input with a × clear button, shown only while
    the input is non-empty (:placeholder-shown requires the input to have a
@@ -553,13 +553,11 @@ th.file-actions-cell{width:112px;} /* fits the 3 buttons of a folder row (star, 
 .td-node{width:1%;white-space:nowrap;}
 
 /* ── Module chips ────────────────────────── */
-.module-chip{display:flex;align-items:center;gap:6px;padding:4px 8px;min-height:32px;box-sizing:border-box;background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius-sm);}
-.module-chip.required,.module-chip.optional{opacity:.5;}
-.module-chip.skipped{opacity:1;border-color:color-mix(in srgb,var(--term-warn) 50%,transparent);}
-.module-chip.skipped .module-chip-name{opacity:.5;}
-.module-chip.skipped .module-chip-name + .module-chip-label{color:var(--term-warn);}
-.module-chip.unresolved{border-color:color-mix(in srgb,var(--term-err) 50%,transparent);}
-.module-chip.unresolved .module-chip-label{color:var(--term-err);}
+.module-chip{display:flex;align-items:center;gap:6px;padding:4px 8px;min-height:32px;box-sizing:border-box;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-sm);}
+/* A row the helper asks for is gray, since it cannot be removed. */
+.module-chip.required,.module-chip.optional{color:var(--muted);}
+.module-chip.skipped .module-chip-name + .module-chip-label{color:var(--warn);font-weight:600;}
+.module-chip.unresolved .module-chip-label{color:var(--danger-text);font-weight:600;}
 .project-line{display:flex;align-items:center;gap:8px;margin-top:6px;font-size:var(--fs);}
 .project-label{color:var(--muted);min-width:52px;}
 .project-path{flex:1;word-break:break-all;}

@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+#DESC: Nothing to fill in, only the resources
+#URL_MODE: strip
+
+#NCPU: 4
+#MEM: 16G
+#TIME: 12:00:00
+
+echo "A demo helper for the web preview. It runs nothing."
+exit 1

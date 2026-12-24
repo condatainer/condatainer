@@ -104,12 +104,12 @@ html.m-phone .s-header>div:first-child{flex:1;min-width:0;}
 html.m-phone .s-sub,html.m-phone .s-header .btn-row,html.m-phone .s-header>.btn,html.m-phone .s-header .toggle-lbl,html.m-phone .s-header .search-wrap{display:none;}
 html.m-phone .m-hdr-btns{display:flex;gap:4px;margin-left:auto;}
 html.m-phone .section.m-search .s-header .search-wrap{display:flex;order:5;flex:1 0 100%;max-width:none;}
-html.m-phone .prog-stack{left:8px;right:8px;bottom:8px;width:auto;max-height:45%;}
+html.m-phone .prog-stack{right:0;width:auto;padding:8px;max-height:45%;}
 html.m-phone .prog-pill-log{max-height:96px;}
 html.m-phone .m-prog{display:block;position:absolute;left:8px;right:8px;bottom:8px;z-index:21;min-height:44px;}
 html.m-phone .m-prog[hidden]{display:none;}
 html.m-phone #app.m-prog-closed .prog-stack{display:none;}
-html.m-phone #app.m-prog-open .prog-stack{bottom:60px;}
+html.m-phone #app.m-prog-open .prog-stack{bottom:52px;}
 
 /* Jobs */
 html.m-phone .job-card .jc-stop-wrap,html.m-phone .job-card .jc-env,html.m-phone .job-card .jc-env+.jc-sep,html.m-phone .job-card .jc-sep:has(+.jc-env){display:none;}
@@ -325,7 +325,7 @@ html.m-phone #hm-installed-list .btn{min-height:44px;}
 html.m-phone #hm-installed-list .btn-icon-danger{min-width:44px;justify-content:center;border:1px solid var(--border);color:var(--danger-text);}
 html.m-phone #hm-installed-list .btn-icon-danger .icon{width:20px;height:20px;}
 html.m-phone #hm-installed-list .modal-row-name{min-width:0;word-break:normal;overflow-wrap:anywhere;}
-html.m-phone #hm-installed-list .m-hidden-copy .modal-row-name{opacity:.5;}
+html.m-phone #hm-installed-list .m-hidden-copy .modal-row-name{color:var(--muted);}
 html.m-phone #hm-installed-list .m-hidden-copy .badge[title]{background:none;padding:0;font-family:var(--sans);font-weight:400;}
 /* Add and added share one column, and neither outweighs the helper's name. */
 html.m-phone #hm-available-list .modal-row>.btn{min-width:80px;min-height:40px;align-self:center;justify-content:center;}

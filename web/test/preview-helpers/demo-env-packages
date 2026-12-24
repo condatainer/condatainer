@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+#DESC: Needs an env overlay that holds some packages
+#URL_MODE: base
+
+#NCPU: 2
+#MEM: 8G
+#TIME: 4:00:00
+
+#ENV_PACKAGE: python prompt='Python version' pin=true
+#ENV_PACKAGE: jupyterlab min=3
+
+echo "A demo helper for the web preview. It runs nothing."
+exit 1

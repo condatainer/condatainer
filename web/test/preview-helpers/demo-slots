@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+#DESC: Slots, each with and without a default
+#URL_MODE: strip
+
+#NCPU: 2
+#MEM: 8G
+#TIME: 4:00:00
+
+#SLOT: with_default default=demo-tool/2.0 choices=demo-tool/2.0,demo-tool/1.0 sort=down desc='Has a default'
+#SLOT: required     choices=demo-lang/3.1,demo-lang/3.0 sort=down desc='No default, so one must be picked'
+#SLOT: optional     optional=true choices=demo-data/2026,demo-data/2025 sort=down desc='May stay empty'
+#SLOT: open_list    default=demo-tool/2.0 choices=demo-tool/2.0,* desc='Takes a name outside the list too'
+
+echo "A demo helper for the web preview. It runs nothing."
+exit 1

@@ -488,9 +488,7 @@ func TestHelperJobScriptKeepsValuesWhole(t *testing.T) {
 }
 
 func TestNewHelperIDCreatesTheStateFiles(t *testing.T) {
-	if err := os.MkdirAll(filepath.Dir(config.GetHelperStateDir("x")), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	t.Setenv("XDG_STATE_HOME", t.TempDir()) // no helper directory yet, as on a first run
 	first, second := newHelperID("code-server"), newHelperID("code-server")
 	if first == second {
 		t.Fatalf("two runs share the id %q", first)
@@ -502,7 +500,24 @@ func TestNewHelperIDCreatesTheStateFiles(t *testing.T) {
 				t.Errorf("%s: want an empty file, got %v, %v", path, info, err)
 			}
 		}
-		t.Cleanup(func() { os.RemoveAll(StateDir(id)) })
+		for path, want := range map[string]os.FileMode{StateDir(id): 0o700, EventsFilePath(id): 0o600} {
+			if info, err := os.Stat(path); err != nil || info.Mode().Perm() != want {
+				t.Errorf("%s: want mode %o, got %v, %v", path, want, info, err)
+			}
+		}
+	}
+}
+
+func TestAppendEventCreatesAPrivateFile(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	if err := os.MkdirAll(StateDir("svc-1"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := AppendEvent("svc-1", StateEvent{Type: "ready", URLPath: "?token=x"}); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(EventsFilePath("svc-1")); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("events: want mode 600, got %v, %v", info, err)
 	}
 }
 

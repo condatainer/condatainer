@@ -243,12 +243,13 @@ func JobLogFilePath(id string) string {
 // AppendEvent appends a StateEvent to the events file for the given helper ID.
 //   - Sets Ts to now if zero.
 //   - The state directory must already exist (created by newHelperID).
+//   - The file is created 0600, since an event may hold a link's token or a password.
 func AppendEvent(id string, ev StateEvent) error {
 	if ev.Ts.IsZero() {
 		ev.Ts = time.Now()
 	}
 	path := EventsFilePath(id)
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, utils.PermFile)
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, utils.PermPrivate)
 	if err != nil {
 		return err
 	}

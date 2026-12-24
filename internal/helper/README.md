@@ -92,6 +92,9 @@ Runs the lifecycle of a helper service job: resolve params, check overlays, subm
 - The state dir is made on the login node, with `events` and `job.log` created empty in it.
   - A file the job creates on a compute node stays unseen on the login node for the NFS lookup cache time, about 30 seconds.
   - The run would stay `pending` and its tunnel closed for that time.
+- The state dir is `0700`. The events, the job script and the log can hold a token or a password, and a helper may write more files there.
+  - The mode of the folder covers a file whatever its own mode is.
+  - `events` is `0600` as well, since it always holds the token of a link.
 
 ## Binds
 

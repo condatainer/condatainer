@@ -650,16 +650,19 @@ func newHelperID(name string) string {
 	return base // fallback: extremely unlikely to reach here
 }
 
-// makeStateDir creates the state directory of a run and reports whether it is new.
+// makeStateDir creates the state directory of a run with mode 0700 and reports whether it is new.
 //   - The events file and the job log are created empty in it.
 //   - A file the job creates later would stay unseen on this host for the lookup cache time of an NFS client.
 func makeStateDir(id string) bool {
 	dir := config.GetHelperStateDir(id)
-	if err := os.Mkdir(dir, utils.PermDir); err != nil {
+	if err := utils.MkdirAllShared(filepath.Dir(dir)); err != nil {
 		return false
 	}
-	for _, name := range []string{"events", "job.log"} {
-		if f, err := utils.CreateFileWritable(filepath.Join(dir, name)); err == nil {
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		return false
+	}
+	for _, path := range []string{EventsFilePath(id), JobLogFilePath(id)} {
+		if f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, utils.PermPrivate); err == nil {
 			f.Close()
 		}
 	}
@@ -726,7 +729,7 @@ func generateWrapper(id, name, cwd, scriptPath, stateDir, account, partition str
 
 	body := buildHelperCommandBody(id, name, cwd, stateDir, walltime, params, sched, containerCmd, binds, Connect() == ConnectDirect, urlMode)
 
-	if err := utils.MkdirAllShared(stateDir); err != nil {
+	if err := utils.EnsurePrivateDir(stateDir); err != nil {
 		return "", fmt.Errorf("creating state dir: %w", err)
 	}
 	if err := copyScript(scriptPath, stateDir); err != nil {

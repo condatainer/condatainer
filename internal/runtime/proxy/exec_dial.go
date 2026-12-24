@@ -8,7 +8,9 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/url"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -40,8 +42,8 @@ var (
 )
 
 // DialViaExec runs cmd, which must end up running RunExecRelay on the node of a
-// running job, and returns a DialFunc that reaches loopback ports there through
-// it. done closes when the command exits.
+// running job, and returns a DialFunc that reaches loopback ports and Unix
+// sockets there through it. done closes when the command exits.
 //   - The command runs in its own process group, and a dead relay is killed as a group.
 //   - A relay that stays silent, or a dial the node never answers, kills the command.
 func DialViaExec(cmd []string) (DialFunc, func(), <-chan struct{}, error) {
@@ -211,16 +213,32 @@ func (m *execMux) readLoop(cmd *exec.Cmd, r *bufio.Reader) {
 	}
 }
 
-func (m *execMux) dial(ctx context.Context, _, target string) (net.Conn, error) {
+// openFrame returns the frame, with no id yet, that opens target on the node.
+// A socket path is escaped, since a frame splits at spaces and ends at a newline.
+func openFrame(network, target string) (frame, error) {
+	if network == "unix" {
+		if !filepath.IsAbs(target) {
+			return frame{}, fmt.Errorf("exec tunnel: socket path %q is not absolute", target)
+		}
+		return frame{op: "U", arg: url.PathEscape(target)}, nil
+	}
 	host, portStr, err := net.SplitHostPort(target)
 	if err != nil {
-		return nil, err
+		return frame{}, err
 	}
 	if host != "127.0.0.1" && host != "localhost" && host != "::1" {
-		return nil, fmt.Errorf("exec tunnel reaches only loopback on the node, not %q", host)
+		return frame{}, fmt.Errorf("exec tunnel reaches only loopback on the node, not %q", host)
 	}
 	if _, err := strconv.ParseUint(portStr, 10, 16); err != nil {
-		return nil, fmt.Errorf("invalid port %q: %w", portStr, err)
+		return frame{}, fmt.Errorf("invalid port %q: %w", portStr, err)
+	}
+	return frame{op: "O", arg: portStr}, nil
+}
+
+func (m *execMux) dial(ctx context.Context, network, target string) (net.Conn, error) {
+	open, err := openFrame(network, target)
+	if err != nil {
+		return nil, err
 	}
 	select {
 	case <-m.done:
@@ -238,7 +256,8 @@ func (m *execMux) dial(ctx context.Context, _, target string) (net.Conn, error) 
 	m.mu.Lock()
 	m.conns[c.id] = c
 	m.mu.Unlock()
-	m.send(frame{op: "O", id: c.id, arg: portStr})
+	open.id = c.id
+	m.send(open)
 
 	fail := func(err error) (net.Conn, error) {
 		m.send(frame{op: "C", id: c.id})

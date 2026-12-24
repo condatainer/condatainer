@@ -3,7 +3,7 @@ title: Site Install with Modules
 description: Deploy CondaTainer cluster-wide as an Lmod or Environment Modules module.
 ---
 
-On HPC clusters that use an environment module system (such as **Lmod** or **Environment Modules**), you can deploy CondaTainer as a module. Users then load the environment using `module load condatainer`. For an install without modules, see [Site Install](site_install.md).
+On HPC clusters that use an environment module system (such as **Lmod** or **Environment Modules**), CondaTainer can be deployed as a module. Users then load the environment using `module load condatainer`. For an install without modules, see [Site Install](site_install.md).
 
 ## Architecture Overview
 
@@ -49,7 +49,7 @@ The modulefile adds the versioned `bin/` to `PATH` and points CondaTainer to the
 
 ### Modulefile Templates
 
-Choose the syntax matching your cluster's module system:
+Choose the syntax matching the cluster's module system:
 
 **Lmod (Lua)**
 
@@ -103,7 +103,7 @@ condatainer config init -l r
 
 The `-l r` (or `-l cnt-root`) flag ensures changes write to `/shared/condatainer/config.yaml`.
 
-You can set additional cluster-wide defaults as needed:
+Set additional cluster-wide defaults as needed:
 
 ```bash
 condatainer config set default_distro ubuntu24 -l r
@@ -119,7 +119,7 @@ Download it with the module's own command, from a host with network access:
 CNT_LIBEXEC=/apps/condatainer/<version>/libexec condatainer update --libexec
 ```
 
-Without network access on that host, download the archive for your architecture from the [condatainer/libexec](https://github.com/condatainer/libexec/releases) releases elsewhere and unpack it:
+Without network access on that host, download the archive for its architecture from the [condatainer/libexec](https://github.com/condatainer/libexec/releases) releases elsewhere and unpack it:
 
 ```bash
 mkdir -p /apps/condatainer/<version>/libexec

@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -90,7 +91,7 @@ func RunDaemon(sshDest string, port int, localOnly bool, reportFd int) error {
 		reportPipe = nil
 	}
 
-	tunnel, err := establishTunnel(sshDest, sockPath)
+	tunnel, err := establishTunnel(sshDest, sockPath, "")
 	if err != nil {
 		msg := fmt.Sprintf("no working tunnel to %s: %v", sshDest, err)
 		record("start failed: " + msg)
@@ -179,12 +180,26 @@ func (c *cause) set(err error) { c.once.Do(func() { c.err = err }) }
 // tunnelStartTimeout is how long a system ssh -D gets to open its listener.
 const tunnelStartTimeout = 10 * time.Second
 
+// forwardable matches a path that ssh -L takes as it is. A colon, a percent sign or a dollar sign has a meaning of its own there.
+var forwardable = regexp.MustCompile(`^/[A-Za-z0-9/._+=,@-]+$`)
+
 // startSocksSSH runs `ssh -D sockPath <sshArgs>` and waits for the listener on the Unix socket.
+//   - A non-empty appSocket on the node is forwarded to a socket next to sockPath, and Dial reaches it as network "unix".
+//   - ssh accepts a connection to that socket before it knows whether the node's side answers. One that does not answer is closed.
+//
 // It gives up as soon as ssh exits, naming what ssh printed, rather than waiting out the timeout.
 // The socket is removed on stop and on failure.
-func startSocksSSH(sockPath string, sshArgs []string) (*Tunnel, error) {
+func startSocksSSH(sockPath, appSocket string, sshArgs []string) (*Tunnel, error) {
 	var stderr bytes.Buffer
-	cmd := exec.Command("ssh", append([]string{"-D", sockPath}, sshArgs...)...)
+	args := []string{"-D", sockPath}
+	appLocal := filepath.Join(filepath.Dir(sockPath), "app.sock")
+	if forwardable.MatchString(appSocket) && forwardable.MatchString(appLocal) {
+		// Before -D, so the socket exists once the SOCKS listener answers.
+		args = append([]string{"-L", appLocal + ":" + appSocket}, args...)
+	} else {
+		appSocket = ""
+	}
+	cmd := exec.Command("ssh", append(args, sshArgs...)...)
 	// Pdeathsig: if the daemon itself dies (crash, OOM-kill) before stop()
 	// runs, the kernel kills this ssh process directly instead of leaving
 	// it holding the tunnel open.
@@ -210,6 +225,9 @@ func startSocksSSH(sockPath string, sshArgs []string) (*Tunnel, error) {
 		once.Do(func() {
 			cmd.Process.Kill()  //nolint:errcheck
 			os.Remove(sockPath) //nolint:errcheck
+			if appSocket != "" {
+				os.Remove(appLocal) //nolint:errcheck
+			}
 		})
 	}
 
@@ -217,7 +235,17 @@ func startSocksSSH(sockPath string, sshArgs []string) (*Tunnel, error) {
 	for {
 		if c, err := net.DialTimeout("unix", sockPath, 200*time.Millisecond); err == nil {
 			c.Close()
-			return &Tunnel{Dial: dialViaSocks5(sockPath), Stop: stop, Done: exited, why: why}, nil
+			socks := dialViaSocks5(sockPath)
+			dial := func(ctx context.Context, network, target string) (net.Conn, error) {
+				if network != "unix" {
+					return socks(ctx, network, target)
+				}
+				if appSocket == "" || target != appSocket {
+					return nil, fmt.Errorf("ssh does not forward the socket %s", target)
+				}
+				return (&net.Dialer{}).DialContext(ctx, "unix", appLocal)
+			}
+			return &Tunnel{Dial: dial, Stop: stop, Done: exited, why: why}, nil
 		}
 		if time.Now().After(deadline) {
 			stop()
@@ -257,9 +285,10 @@ func privateDir(dir string) error {
 // EstablishTunnel creates a tunnel through sshDest by trying two methods in order.
 //   - The tunnel's Method labels the one that worked, for logging.
 //   - sockPath is where the `ssh -D` Unix socket goes, so concurrent tunnels need distinct paths. Its directory must be the user's own with mode 0700, since ssh's SOCKS listener takes no login.
+//   - appSocket is a Unix socket on the node that Dial must reach as network "unix", or "". The Go library reaches any socket there.
 //   - 1. The Go SSH library with non-interactive auth (hostbased or publickey).
-//   - 2. System `ssh -D` on a Unix socket.
-func EstablishTunnel(sshDest, sockPath string) (*Tunnel, error) {
+//   - 2. System `ssh -D` on a Unix socket, with `-L` for appSocket.
+func EstablishTunnel(sshDest, sockPath, appSocket string) (*Tunnel, error) {
 	var errs []string
 
 	// Option 1: Go SSH with non-interactive auth
@@ -285,7 +314,7 @@ func EstablishTunnel(sshDest, sockPath string) (*Tunnel, error) {
 	slog.Default().Debug("proxy tunnel: trying ssh/unix-sock", "dest", sshDest, "sock", sockPath)
 	if err = privateDir(filepath.Dir(sockPath)); err == nil {
 		os.Remove(sockPath) //nolint:errcheck
-		t, err = startSocksSSH(sockPath, sshArgs)
+		t, err = startSocksSSH(sockPath, appSocket, sshArgs)
 	}
 	if err == nil {
 		t.Method = "ssh/unix-sock"

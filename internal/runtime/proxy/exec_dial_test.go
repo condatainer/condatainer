@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -121,6 +122,60 @@ func TestDialViaExec(t *testing.T) {
 }
 
 // A relay that cannot start is reported with what the command printed.
+// A Unix socket on the node is reached by its path, and the service sees the caller's end of the stream.
+func TestDialViaExecReachesASocket(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "my app%20.sock")
+	ln, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	got := make(chan string, 1)
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		c.Write([]byte("hi")) //nolint:errcheck
+		b, _ := io.ReadAll(c)
+		got <- string(b)
+	}()
+
+	dial, stop, _, err := DialViaExec([]string{"env", "CNT_TEST_EXEC_RELAY=1", os.Args[0]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	c, err := dial(ctx, "unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := make([]byte, 2)
+	if _, err := io.ReadFull(c, b); err != nil || string(b) != "hi" {
+		t.Fatalf("read %q, %v", b, err)
+	}
+	c.Write([]byte("bye")) //nolint:errcheck
+	c.Close()
+	select {
+	case s := <-got:
+		if s != "bye" {
+			t.Errorf("the service received %q", s)
+		}
+	case <-ctx.Done():
+		t.Error("the service never saw the end of the stream")
+	}
+
+	if _, err := dial(ctx, "unix", socket+".missing"); err == nil {
+		t.Error("dial to a missing socket succeeded")
+	}
+	if _, err := dial(ctx, "unix", "relative.sock"); err == nil {
+		t.Error("dial to a relative path succeeded")
+	}
+}
+
 func TestDialViaExecReportsRelayFailure(t *testing.T) {
 	_, _, _, err := DialViaExec([]string{"sh", "-c", "echo boom >&2; exit 3"})
 	if err == nil || !strings.Contains(err.Error(), "boom") {

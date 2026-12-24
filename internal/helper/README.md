@@ -92,6 +92,9 @@ Runs the lifecycle of a helper service job: resolve params, check overlays, subm
 - The state dir is made on the login node, with `events` and `job.log` created empty in it.
   - A file the job creates on a compute node stays unseen on the login node for the NFS lookup cache time, about 30 seconds.
   - The run would stay `pending` and its tunnel closed for that time.
+- The state dir is `0700`. The events, the job script and the log can hold a token or a password, and a helper may write more files there.
+  - The mode of the folder covers a file whatever its own mode is.
+  - `events` is `0600` as well, since it always holds the token of a link.
 
 ## Binds
 
@@ -171,8 +174,19 @@ Runs the lifecycle of a helper service job: resolve params, check overlays, subm
 - `_helper ready` waits for the port to accept connections before writing `ready`, so `ready` means listening.
   - The wait has a timeout so a service that never binds cannot hang the script. It reports ready with a warning.
   - Port `0` with an external URL needs no local port and no tunnel.
+- `_helper gate` is for an app that has no token login of its own. The app listens on a Unix socket.
+  - The dashboard goes to the socket. The gate opens a port only when the dashboard asks, since a port is open to every user of the node.
+  - `helper.connect=direct` needs a port, so the gate opens it from the start.
+  - The dashboard asks through a file the gate makes before `ready`. A network filesystem can go on reporting a new file as missing.
+  - The port the run was given may be taken by the time it is asked for. The dashboard sends the token only to the port the gate reports.
+  - Every user of a node can reach a port on its `127.0.0.1`. Only the user can reach a socket in `CNT_HELPER_TMPDIR`.
+  - One command makes the token and writes `ready`, so the script never holds the token and it is in no process arguments.
+  - The token travels in a header that the dashboard adds, not in the link, so the browser never has it.
+  - The gate keeps `Host` and `Origin`, since an app compares them on a WebSocket.
+  - A Unix socket address holds a path of 107 bytes, so a longer one is refused.
 - A headless wrapper exports the spec's resource variables, so `NCPU` and the rest are set as in a scheduler job.
   - They are the request. No scheduler enforces them.
+- The job script calls condatainer by its full path. A job's `PATH` comes from whatever started the launch, such as a service, and may lack condatainer or hold another version.
 - `start` is written before anything else runs, so a job that fails during setup still records where it ran.
   - It carries the scheduler's own node name, the one a user can paste into `scheduler.exclude_nodes`.
   - It sets the run's node and moves `pending` to `starting`. `ready` keeps that node.

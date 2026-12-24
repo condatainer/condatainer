@@ -104,6 +104,14 @@ The dashboard HTTP server and the reverse proxy to helper services.
   - A response is never edited. The `Location` rewrite and the id-link cookie cap belong to the subdomain proxy.
   - The sign-in cookie of the dashboard covers it. A ticket and `/go` are for subdomain links only.
 - The proxy rewrites `Host` and `Origin` to the backend address, so the app's own host and origin checks pass.
+- An app behind `_helper gate` is reached at its own socket first. The gate's port is the fallback.
+  - The socket is private to the user and asks for no token, so the proxy sends none and the app never sees one.
+  - One request is tried when the proxy opens. A connection alone would not do, since system `ssh` accepts one before it reaches the node.
+  - A site can forbid sockets over SSH, or give each job its own `/tmp`.
+  - `helper.connect=direct` to another host needs a port, so it goes to the gate.
+- The proxy sends the token of a run at the gate's port, so the sign-in to the dashboard is the only one a user does.
+  - The token is read from the run's events when a connection opens. It is never put in the run's record, since the API sends that to the browser.
+  - A run whose events cannot be read is not opened. Without the token every page would answer 401 for as long as the connection lives.
 
 ## Cookies of an id link
 

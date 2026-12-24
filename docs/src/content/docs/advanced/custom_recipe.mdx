@@ -1,9 +1,9 @@
 ---
 title: Custom Build Recipe
-description: Write a shell script that builds your own tool or data overlay.
+description: Write a shell script that builds a tool or data overlay.
 ---
 
-When no Conda channel or recipe source provides what you need, write a **build recipe**. A build recipe is an executable shell script that installs software or creates data into `$CNT_BUILD_PREFIX`. CondaTainer executes the script inside a clean container and packages the resulting files into an overlay.
+When no Conda channel or recipe source provides a tool or data set, write a **build recipe**. A build recipe is an executable shell script that installs software or creates data into `$CNT_BUILD_PREFIX`. CondaTainer executes the script inside a clean container and packages the resulting files into an overlay.
 
 ## App Recipe
 
@@ -11,7 +11,7 @@ An application overlay provides executable software tools. Download prebuilt pro
 
 Prefer downloading prebuilt binaries with `#INPUT:` lines rather than compiling code from source during the build.
 
-For an app released on GitHub, GitLab, Codeberg, Gitea or npm, [`condatainer source draft`](custom_source.mdx#draft-a-recipe) writes a first version of the recipe for you.
+For an app released on GitHub, GitLab, Codeberg, Gitea or npm, [`condatainer source draft`](custom_source.mdx#draft-a-recipe) writes a first version of the recipe.
 
 ```bash title="Archive (tar.gz)" tabs="app"
 #!/bin/bash
@@ -102,7 +102,7 @@ condatainer exec -o ./salmon-index.sqf bash -c 'echo "$SALMON_INDEX_DIR"'
 
 ## OS Recipe (`.def`)
 
-An OS overlay is a root filesystem: a Linux distribution plus the tools and libraries you add. Write it as an Apptainer/Singularity definition file instead of a shell script. A file that ends in `.def` is built as an OS overlay:
+An OS overlay is a root filesystem: a Linux distribution plus added tools and libraries. Write it as an Apptainer/Singularity definition file instead of a shell script. A file that ends in `.def` is built as an OS overlay:
 
 ```bash title="Definition" tabs="os"
 #DESC: Ubuntu 24.04 with compilers for R packages
@@ -164,7 +164,7 @@ condatainer exec -o ./r-tools.sqf bash
 - Its name is its path under `recipes/`, without `.def`: `recipes/ubuntu24/xfce4.def` builds `ubuntu24/xfce4`. A template names itself with `#TARGET:` and `#PH:`, as in [Recipe Path and `#TARGET:`](custom_source.mdx#recipe-path-and-target).
 - `Bootstrap:` and `From:` choose the image to start from. The exact upstream image used is recorded in the overlay.
 - A `.def` takes the [headers](#headers) except `#TYPE:`, `#DEP:` and `#TEST:`.
-- `#INPUT:` downloads a file for `%post` to read at `$CNT_BUILD_INPUT_<name>`. The download is removed from the finished image, so install it or copy what you need. See [`#INPUT:`](#input).
+- `#INPUT:` downloads a file for `%post` to read at `$CNT_BUILD_INPUT_<name>`. The download is removed from the finished image, so install it or copy what is needed. See [`#INPUT:`](#input).
 - A resource header (`#NCPU:`, `#MEM:`, `#TIME:`) submits the build as a scheduler job, as for a [data recipe](#data-recipe). `%post` reads the numbers, as in `make -j "$NCPU"`.
 - To add a folder to `PATH`, the list of folders the shell searches for commands, write an [activate script](#activate-script).
 
@@ -180,7 +180,7 @@ Put the checks in a `%test` section, which runs at the end of every build:
 ```
 
 - Start with `set -e`, so the first command that fails stops the build. Without it, only the last command decides.
-- `%test` also sees the environment variables of the shell you build from.
+- `%test` also sees the environment variables of the shell that runs the build.
 
 ## Headers
 
@@ -225,7 +225,7 @@ The [Header Reference](../reference/headers.md#build-recipe) lists every header 
 | `url=` | An `http` or `https` link. |
 | `prompt='Question'` | Asks for the file when the build starts, in place of `url=`. A line has one of `url=` and `prompt=`. See [Authenticated or expiring links](#authenticated-or-expiring-links). |
 
-The file keeps its name, so a tool that goes by the extension, such as `apt` with a `.deb`, can read it. The name is the last part of the link's path, before any `?`, or the name of the file you gave.
+The file keeps its name, so a tool that goes by the extension, such as `apt` with a `.deb`, can read it. The name is the last part of the link's path, before any `?`, or the name of the given file.
 
 An architecture is the kind of CPU a machine has, such as `amd64` (x86-64) or `arm64`. Where a recipe builds comes from its `#INPUT:` lines:
 
@@ -250,7 +250,7 @@ tar -xf "$CNT_BUILD_INPUT_crx" -C "$CNT_BUILD_PREFIX" --strip-components=1 --no-
 When `condatainer create` runs, it displays the prompt and takes one of two answers:
 
 - An `http` or `https` link. CondaTainer downloads the file.
-- The path of a file you already downloaded. CondaTainer copies it.
+- The path of a file that is already downloaded. CondaTainer copies it.
 
 Either way, the recipe reads the file at `$CNT_BUILD_INPUT_crx`. A build submitted as a job reads the path on a compute node, so give a path the compute nodes can see.
 
@@ -298,7 +298,7 @@ Prefix the name with the tool name when the data is specific to that tool.
 | `arch=` | `amd64` or `arm64`: the list is for that kind of CPU. Write one line for each CPU the recipe builds on. |
 
 - The word after `#PH:` is the name: letters, digits and underscores. `{prefix}` is the install location, so do not name a placeholder `prefix`.
-- Put every placeholder in `#TARGET:`, and declare each `{{name}}` you write in a header with `#PH:` or [`#VAR:`](#var). See [Recipe Path and `#TARGET:`](custom_source.mdx#recipe-path-and-target).
+- Put every placeholder in `#TARGET:`, and declare each `{{name}}` written in a header with `#PH:` or [`#VAR:`](#var). See [Recipe Path and `#TARGET:`](custom_source.mdx#recipe-path-and-target).
 - Write a placeholder with two braces, `{{name}}`.
 - It is replaced as plain text everywhere in the file: in headers, comments and the script body.
 - Shell text stays as written, such as `${HOME}`, `${version}` and `{a,b}`.
@@ -310,7 +310,7 @@ Prefix the name with the tool name when the data is specific to that tool.
 ```bash
 #PH: version values=3.11.0,3.10.5
 #VAR: java value=17 ph.version=..3.10
-#VAR: java value=21 ph.version=3.11..
+#VAR: java value=21 ph.version=3.11
 #INPUT: jdk arch=amd64 url=https://api.adoptium.net/v3/binary/latest/{{java}}/ga/linux/x64/jdk/hotspot/normal/eclipse
 ```
 
@@ -330,7 +330,8 @@ Here version `3.10.5` downloads Java 17, and `3.11.0` downloads Java 21.
 | `ph.variant=full,slim` | Either value |
 
 - The word after `#VAR:` is the name, which differs from every `#PH:` name.
-- Give every value in a `#PH:` list exactly one line for each name. A new version needs a line that reaches it: `3.11..` does, and `..3.10` does not.
+- Give every value in a `#PH:` list exactly one line for each name.
+- End the newest line at a version that has been checked, such as `3.11`. When `3.12` comes out, [`source update`](custom_source.mdx#what-changes-in-a-list) reports an error and leaves the list as it is, until a line for `3.12` is added or the condition is changed to `3.11..3.12`. An open range such as `3.11..` gives every later version the same value, unchecked.
 - With conditions on two placeholders, both must match.
 - Write `{{name}}` in the script, `#INPUT:`, `#ENV:` or `#TEST:`.
 - Quote a value that sits beside a shell operator, as in `"nodejs>={{node}}"`.
@@ -362,7 +363,7 @@ Here version `3.10.5` downloads Java 17, and `3.11.0` downloads Java 21.
 
 ### `#MIN_VERSION:`
 
-Write `#MIN_VERSION:` first when a recipe needs a newer CondaTainer than some of your users may have, with a release number such as `1.2.0`:
+Write `#MIN_VERSION:` first when a recipe needs a newer CondaTainer than some users may have, with a release number such as `1.2.0`:
 
 ```bash
 #MIN_VERSION: 1.2.0
@@ -438,4 +439,4 @@ condatainer source lint --kind build rpvg.sh
 
 ## Share the Recipe
 
-To share recipes across your team or cluster, organize them in a [recipe source](custom_source.mdx) so users can build them directly by name. To avoid rebuild, [publish prebuilt overlays](custom_source.mdx#publish-prebuilt-overlays) to a container registry.
+To share recipes across a team or cluster, organize them in a [recipe source](custom_source.mdx) so users can build them directly by name. To avoid rebuild, [publish prebuilt overlays](custom_source.mdx#publish-prebuilt-overlays) to a container registry.

@@ -33,7 +33,7 @@ The installer:
 1. Creates `bin/` in the directory and downloads `condatainer` into it.
 2. Generates the group's `config.yaml`.
 3. Downloads the toolchain into `libexec/`: Apptainer with the tools it uses, and Micromamba.
-4. Offers to set up your own shell. You are a member too, so say yes.
+4. Offers to set up the shell of the account that installs. The maintainer is a member too, so say yes.
 
 ## 3. Add members
 
@@ -74,9 +74,9 @@ chmod -R g-w bin libexec
 - A member's `condatainer config set` writes to their own [config](../guides/config.md) instead.
 - `self-update` and `update --libexec` then work only for that person.
 
-### Share files you write in a project directory
+### Share files written in a project directory
 
-CondaTainer makes the overlays it builds group-writable. Files your own scripts and jobs write follow your `umask`, the default permissions your shell gives new files. A `umask` of `022`, common on clusters, lets the group read those files but not change them.
+CondaTainer makes the overlays it builds group-writable. Files that a member's own scripts and jobs write follow the member's `umask`, the default permissions a shell gives new files. A `umask` of `022`, common on clusters, lets the group read those files but not change them.
 
 To let the group write them, add this to each member's `~/.bashrc` or `~/.zshrc`, or to the top of a job script:
 

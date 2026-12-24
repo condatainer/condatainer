@@ -161,7 +161,8 @@ func isLocalHost(node string) bool {
 
 // Open creates (or returns existing) a reverse-proxy for the given helper. end is when the run's walltime ends, or zero.
 //   - mode is the run's URL mode. It picks how the path is forwarded and whether responses are edited.
-//   - Same-host and helper.connect=direct connect over TCP; otherwise the helper is reached through an SSH tunnel and/or the scheduler's exec into job jobID, as connect allows.
+//   - Same-host and helper.connect=direct connect with no tunnel; otherwise the helper is reached through an SSH tunnel and/or the scheduler's exec into job jobID, as connect allows.
+//   - A run behind a gate is reached at the app's socket, or at the gate's port with its token when the socket does not answer. The gate opens that port when asked.
 //   - Dialing happens outside the registry lock, and concurrent Open() calls for the same ID are deduplicated via the pending set.
 func (r *proxyRegistry) Open(id, name, mode, node string, port int, connect, jobID string, end time.Time) {
 	r.mu.Lock()
@@ -176,24 +177,46 @@ func (r *proxyRegistry) Open(id, name, mode, node string, port int, connect, job
 	r.pending[id] = struct{}{}
 	r.mu.Unlock()
 
+	gate, err := helper.ReadGate(id)
+	if err != nil {
+		r.fail(id, fmt.Errorf("cannot read the helper's events: %w", err))
+		return
+	}
+
 	direct := connect == helper.ConnectDirect
 	if direct || isLocalHost(node) {
 		addr := "127.0.0.1"
 		if direct && !isLocalHost(node) {
 			addr = node
 		}
+		var transport http.RoundTripper
+		var stop func()
+		token := gate.Token
+		if isLocalHost(node) {
+			if dial := r.dialSocket(id, gate, (&net.Dialer{}).DialContext); dial != nil {
+				t := &http.Transport{DialContext: dial}
+				transport, stop, token = t, t.CloseIdleConnections, ""
+			}
+		}
+		if token != "" {
+			if port, err = askGatePort(id); err != nil {
+				r.fail(id, err)
+				return
+			}
+		}
 		target, _ := url.Parse(fmt.Sprintf("http://%s:%d", addr, port))
-		rp := newEntryProxy(id, mode, target, nil, func() { r.Close(id) })
+		rp := newEntryProxy(id, mode, target, transport, func() { r.Close(id) })
+		sendGateToken(rp, token)
 
 		r.mu.Lock()
 		delete(r.pending, id)
 		if _, ok := r.entries[id]; !ok {
 			r.entries[id] = &proxyEntry{
-				rp: rp, name: name, mode: mode, node: node, port: port, end: end,
+				rp: rp, name: name, mode: mode, node: node, port: port, end: end, stop: stop,
 			}
 			delete(r.lastErrors, id)
 			delete(r.failures, id)
-			r.log.Debug("server: proxy direct TCP", "id", id, "port", port)
+			r.log.Debug("server: proxy with no tunnel", "id", id, "port", port, "socket", stop != nil)
 		}
 		r.mu.Unlock()
 		return
@@ -202,7 +225,18 @@ func (r *proxyRegistry) Open(id, name, mode, node string, port int, connect, job
 	// Dialing happens outside the lock — an SSH attempt may take up to 25 s on unreachable nodes.
 	r.log.Debug("server: opening tunnel", "node", node, "id", id, "connect", connect)
 	started := time.Now()
-	dial, stop, done, err := r.establish(node, connect, jobID)
+	dial, stop, done, err := r.establish(node, connect, jobID, gate.Socket)
+	token := gate.Token
+	if err == nil {
+		if d := r.dialSocket(id, gate, dial); d != nil {
+			dial, token = d, ""
+		}
+		if token != "" {
+			if port, err = askGatePort(id); err != nil {
+				stop()
+			}
+		}
+	}
 	took := time.Since(started).Round(time.Millisecond)
 
 	r.mu.Lock()
@@ -224,6 +258,7 @@ func (r *proxyRegistry) Open(id, name, mode, node string, port int, connect, job
 	target, _ := url.Parse(fmt.Sprintf("http://127.0.0.1:%d", port))
 	transport := &http.Transport{DialContext: dial}
 	rp := newEntryProxy(id, mode, target, transport, func() { r.Close(id) })
+	sendGateToken(rp, token)
 
 	// Watch for unexpected tunnel closure and clean up.
 	go func() {
@@ -235,15 +270,74 @@ func (r *proxyRegistry) Open(id, name, mode, node string, port int, connect, job
 	r.entries[id] = &proxyEntry{rp: rp, name: name, mode: mode, node: node, port: port, end: end, stop: stop}
 	delete(r.lastErrors, id)
 	delete(r.failures, id)
-	r.log.Debug("server: proxy tunnel opened", "id", id, "node", node, "port", port, "took", took)
+	r.log.Debug("server: proxy tunnel opened", "id", id, "node", node, "port", port, "socket", token != gate.Token, "took", took)
+}
+
+// fail records why the helper id could not be opened.
+func (r *proxyRegistry) fail(id string, err error) {
+	r.log.Warn("server: cannot open a helper", "id", id, "err", err)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.pending, id)
+	r.lastErrors[id] = err.Error()
+	r.failures[id]++
+}
+
+// gatePortTimeout is how long a gate gets to open the port it is asked for.
+var gatePortTimeout = 15 * time.Second
+
+// askGatePort returns the port of the gate of run id, which opens it if it is closed.
+func askGatePort(id string) (int, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), gatePortTimeout)
+	defer cancel()
+	return helper.OpenGatePort(ctx, id)
+}
+
+// socketProbeTimeout is how long the first answer from an app's socket may take.
+const socketProbeTimeout = 10 * time.Second
+
+// dialSocket returns a DialFunc that reaches the app's socket through dial whatever address it is given.
+// It returns nil when the run has no socket, or when a first request to it gets no answer.
+// A connection alone proves nothing, since system ssh accepts one before it reaches the node.
+func (r *proxyRegistry) dialSocket(id string, gate helper.Gate, dial internalproxy.DialFunc) internalproxy.DialFunc {
+	if gate.Socket == "" {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), socketProbeTimeout)
+	defer cancel()
+	if err := probeSocket(ctx, dial, gate.Socket); err != nil {
+		r.log.Debug("server: cannot reach the app's socket, asking for the gate's port", "id", id, "err", err)
+		return nil
+	}
+	return func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return dial(ctx, "unix", gate.Socket)
+	}
+}
+
+// probeSocket sends a request to the app at socket and succeeds on the first byte of any answer.
+func probeSocket(ctx context.Context, dial internalproxy.DialFunc, socket string) error {
+	conn, err := dial(ctx, "unix", socket)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()                                      //nolint:errcheck
+	stop := context.AfterFunc(ctx, func() { conn.Close() }) //nolint:errcheck
+	defer stop()
+	if _, err := conn.Write([]byte("HEAD / HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")); err != nil {
+		return err
+	}
+	if _, err := conn.Read(make([]byte, 1)); err != nil {
+		return fmt.Errorf("the app's socket gave no answer: %w", err)
+	}
+	return nil
 }
 
 // establish reaches the helper's node by the transports connect allows, in order:
 // SSH, then the scheduler's exec into the job. connect "ssh" and "scheduler" try one.
-func (r *proxyRegistry) establish(node, connect, jobID string) (internalproxy.DialFunc, func(), <-chan struct{}, error) {
+func (r *proxyRegistry) establish(node, connect, jobID, appSocket string) (internalproxy.DialFunc, func(), <-chan struct{}, error) {
 	var errs []string
 	if connect != helper.ConnectScheduler {
-		dial, stop, done, err := r.establishTunnel(node)
+		dial, stop, done, err := r.establishTunnel(node, appSocket)
 		if err == nil {
 			return dial, stop, done, nil
 		}
@@ -283,8 +377,8 @@ func (r *proxyRegistry) establishExec(jobID string) (internalproxy.DialFunc, fun
 }
 
 // establishTunnel opens an SSH tunnel to node with a socket path of its own, so
-// tunnels to several nodes never share one. stop also removes the socket's directory.
-func (r *proxyRegistry) establishTunnel(node string) (internalproxy.DialFunc, func(), <-chan struct{}, error) {
+// tunnels to several nodes never share one. appSocket is the socket to reach there, or "". stop also removes the socket's directory.
+func (r *proxyRegistry) establishTunnel(node, appSocket string) (internalproxy.DialFunc, func(), <-chan struct{}, error) {
 	base, err := config.EnsureTmpDir()
 	if err != nil {
 		return nil, nil, nil, err
@@ -293,7 +387,7 @@ func (r *proxyRegistry) establishTunnel(node string) (internalproxy.DialFunc, fu
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	t, err := internalproxy.EstablishTunnel(node, filepath.Join(dir, "s.sock"))
+	t, err := internalproxy.EstablishTunnel(node, filepath.Join(dir, "s.sock"), appSocket)
 	if err != nil {
 		os.RemoveAll(dir) //nolint:errcheck
 		return nil, nil, nil, err
@@ -449,7 +543,7 @@ func isWebSocketUpgrade(req *http.Request) bool {
 // WebSocket origin checks in apps like JupyterLab and code-server (which
 // reject requests whose Host/Origin doesn't match their bound address) from
 // blocking proxied requests that arrive with a subdomain Host header.
-// It also drops the server's sign-in cookies from the request.
+// It also drops the server's sign-in cookies and a gate header the browser sent from the request.
 func hostRewrite(target *url.URL) func(*httputil.ProxyRequest) {
 	origin := "http://" + target.Host
 	return func(proxyReq *httputil.ProxyRequest) {
@@ -474,6 +568,19 @@ func hostRewrite(target *url.URL) func(*httputil.ProxyRequest) {
 		}
 		// The helper app never sees the server's sign-in cookie.
 		stripTokenCookies(req.Header)
+		req.Header.Del(helper.GateHeader)
+	}
+}
+
+// sendGateToken makes rp send token to the gate in front of its helper. An empty token changes nothing.
+func sendGateToken(rp *httputil.ReverseProxy, token string) {
+	if token == "" {
+		return
+	}
+	rewrite := rp.Rewrite
+	rp.Rewrite = func(pr *httputil.ProxyRequest) {
+		rewrite(pr)
+		pr.Out.Header.Set(helper.GateHeader, token)
 	}
 }
 

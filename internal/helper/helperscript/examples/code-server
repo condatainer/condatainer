@@ -7,25 +7,17 @@
 
 #DEP: code-server
 #ENV_PACKAGE: python min=3.10 prompt='Python version'
-#PARAM: password export=PASSWORD optional=true desc='Password (empty for none)'
 
-if [ -n "${PASSWORD:-}" ]; then
-    export PASSWORD
-    AUTH_OPTS="--auth password"
-else
-    AUTH_OPTS="--auth none"
-fi
+SOCK="$CNT_HELPER_TMPDIR/app.sock"
 
 code-server \
     --disable-update-check \
-    --bind-addr "${CNT_HELPER_BIND_ADDR:-127.0.0.1}:${CNT_HELPER_PORT}" \
-    $AUTH_OPTS \
+    --socket "$SOCK" --socket-mode 600 \
+    --auth none \
     "${CNT_HELPER_CWD:-.}" &
 PID=$!
 
-condatainer _helper ready \
-    --port "$CNT_HELPER_PORT" \
+condatainer _helper gate \
+    --socket "$SOCK" \
     --pid "$PID" \
     --url-path "?folder=${CNT_HELPER_CWD}"
-
-wait $PID

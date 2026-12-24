@@ -34,7 +34,7 @@ func fakeTunnel() (t *Tunnel, end func(error)) {
 func runDaemon(t *testing.T, tunnel *Tunnel, local bool) (port int, result <-chan error) {
 	t.Helper()
 	old := establishTunnel
-	establishTunnel = func(string, string) (*Tunnel, error) { return tunnel, nil }
+	establishTunnel = func(string, string, string) (*Tunnel, error) { return tunnel, nil }
 	t.Cleanup(func() { establishTunnel = old })
 	port, err := FreePort()
 	if err != nil {
@@ -92,7 +92,7 @@ func TestSharedDaemonLogsWhyItsTunnelEnded(t *testing.T) {
 func TestSharedDaemonLogsAStartThatFailed(t *testing.T) {
 	isolate(t)
 	old := establishTunnel
-	establishTunnel = func(string, string) (*Tunnel, error) { return nil, errors.New("all tunnel methods failed") }
+	establishTunnel = func(string, string, string) (*Tunnel, error) { return nil, errors.New("all tunnel methods failed") }
 	t.Cleanup(func() { establishTunnel = old })
 	if err := RunDaemon("login1", 1, false, 0); err == nil {
 		t.Fatal("RunDaemon succeeded with no tunnel")

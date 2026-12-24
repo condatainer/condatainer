@@ -9,29 +9,29 @@ import (
 	"time"
 )
 
-func TestWaitForPort(t *testing.T) {
+func TestWaitForListener(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	port := ln.Addr().(*net.TCPAddr).Port
+	addr := ln.Addr().String()
 
-	if err := waitForPort(context.Background(), port, 2*time.Second, 0); err != nil {
+	if err := waitForListener(context.Background(), "tcp", addr, 2*time.Second, 0); err != nil {
 		t.Fatalf("listening port: %v", err)
 	}
 
 	ln.Close()
-	if err := waitForPort(context.Background(), port, 400*time.Millisecond, 0); !errors.Is(err, errPortTimeout) {
-		t.Fatalf("closed port: err = %v, want errPortTimeout", err)
+	if err := waitForListener(context.Background(), "tcp", addr, 400*time.Millisecond, 0); !errors.Is(err, errListenTimeout) {
+		t.Fatalf("closed port: err = %v, want errListenTimeout", err)
 	}
 }
 
-func TestWaitForPortStopsWhenServerExits(t *testing.T) {
+func TestWaitForListenerStopsWhenServerExits(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	port := ln.Addr().(*net.TCPAddr).Port
+	addr := ln.Addr().String()
 	ln.Close()
 
 	proc := exec.Command("sleep", "30")
@@ -46,7 +46,7 @@ func TestWaitForPortStopsWhenServerExits(t *testing.T) {
 		_ = proc.Process.Kill()
 		_ = proc.Wait()
 	}()
-	err = waitForPort(context.Background(), port, 10*time.Second, proc.Process.Pid)
+	err = waitForListener(context.Background(), "tcp", addr, 10*time.Second, proc.Process.Pid)
 	if !errors.Is(err, errServerExited) {
 		t.Fatalf("err = %v, want errServerExited", err)
 	}

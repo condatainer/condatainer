@@ -298,6 +298,7 @@ func notAVariableName(name string) error {
 // CollectOverlayEnv resolves environment variables for the given overlay paths,
 // returning configs, notes, and non-fatal diagnostics to present or log. It is
 // the one place degradation is reported.
+//   - The paths are lowest layer first, and the last one that sets a variable wins.
 //   - A PATH an overlay sets is dropped with a warning, since PATH is built from the overlays.
 func CollectOverlayEnv(paths []string) (map[string]string, map[string]string, []Diagnostic) {
 	configs := map[string]string{}

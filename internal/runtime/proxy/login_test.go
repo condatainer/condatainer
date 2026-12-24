@@ -128,13 +128,37 @@ func TestEstablishTunnelHasNoLoopbackPortMethod(t *testing.T) {
 	}
 	sock := filepath.Join(t.TempDir(), "proxy-sock", "proxy.sock")
 
-	_, err = EstablishTunnel("127.0.0.1:"+strconv.Itoa(port), sock)
+	_, err = EstablishTunnel("127.0.0.1:"+strconv.Itoa(port), sock, "")
 	if err == nil || !strings.Contains(err.Error(), "go-ssh:") || !strings.Contains(err.Error(), "ssh/unix-sock: ssh exited: Permission denied") {
 		t.Fatalf("err = %v, want both reasons", err)
 	}
 	data, _ := os.ReadFile(record)
 	if lines := strings.Split(strings.TrimSpace(string(data)), "\n"); len(lines) != 1 || !strings.HasPrefix(lines[0], "-D "+sock+" ") {
 		t.Errorf("ssh was run as %q, want once with -D on the socket", lines)
+	}
+}
+
+// ssh gets the app's socket as a forward only when its path means the same to ssh as to the system.
+func TestSSHForwardsTheAppsSocket(t *testing.T) {
+	bin := t.TempDir()
+	record := filepath.Join(t.TempDir(), "args")
+	script := "#!/bin/sh\necho \"$@\" > " + record + "\nexit 255\n"
+	if err := os.WriteFile(filepath.Join(bin, "ssh"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	dir := t.TempDir()
+	sock := filepath.Join(dir, "s.sock")
+	for app, want := range map[string]string{
+		"/tmp/cnt-me/run-1/app.sock": "-L " + filepath.Join(dir, "app.sock") + ":/tmp/cnt-me/run-1/app.sock -D " + sock + " node",
+		"/tmp/a:b.sock":              "-D " + sock + " node",
+		"/tmp/%h.sock":               "-D " + sock + " node",
+		"":                           "-D " + sock + " node",
+	} {
+		startSocksSSH(sock, app, []string{"node"}) //nolint:errcheck
+		if data, _ := os.ReadFile(record); strings.TrimSpace(string(data)) != want {
+			t.Errorf("app socket %q: ssh was run as %q, want %q", app, data, want)
+		}
 	}
 }
 
@@ -145,7 +169,7 @@ func TestEstablishTunnelRefusesASocketDirectoryOthersCanEnter(t *testing.T) {
 	}
 	os.Chmod(dir, 0o755) //nolint:errcheck
 	port, _ := FreePort()
-	_, err := EstablishTunnel("127.0.0.1:"+strconv.Itoa(port), filepath.Join(dir, "proxy.sock"))
+	_, err := EstablishTunnel("127.0.0.1:"+strconv.Itoa(port), filepath.Join(dir, "proxy.sock"), "")
 	if err == nil || !strings.Contains(err.Error(), ErrSocketDirNotPrivate.Error()) {
 		t.Fatalf("err = %v, want the private-directory refusal", err)
 	}

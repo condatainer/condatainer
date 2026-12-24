@@ -225,7 +225,7 @@ func (r *proxyRegistry) Open(id, name, mode, node string, port int, connect, job
 	// Dialing happens outside the lock — an SSH attempt may take up to 25 s on unreachable nodes.
 	r.log.Debug("server: opening tunnel", "node", node, "id", id, "connect", connect)
 	started := time.Now()
-	dial, stop, done, err := r.establish(node, connect, jobID)
+	dial, stop, done, err := r.establish(node, connect, jobID, gate.Socket)
 	token := gate.Token
 	if err == nil {
 		if d := r.dialSocket(id, gate, dial); d != nil {
@@ -293,34 +293,51 @@ func askGatePort(id string) (int, error) {
 	return helper.OpenGatePort(ctx, id)
 }
 
-// socketProbeTimeout is how long the first connection to an app's socket may take.
+// socketProbeTimeout is how long the first answer from an app's socket may take.
 const socketProbeTimeout = 10 * time.Second
 
 // dialSocket returns a DialFunc that reaches the app's socket through dial whatever address it is given.
-// It returns nil when the run has no socket, or when a first connection to it fails.
+// It returns nil when the run has no socket, or when a first request to it gets no answer.
+// A connection alone proves nothing, since system ssh accepts one before it reaches the node.
 func (r *proxyRegistry) dialSocket(id string, gate helper.Gate, dial internalproxy.DialFunc) internalproxy.DialFunc {
 	if gate.Socket == "" {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), socketProbeTimeout)
 	defer cancel()
-	conn, err := dial(ctx, "unix", gate.Socket)
-	if err != nil {
+	if err := probeSocket(ctx, dial, gate.Socket); err != nil {
 		r.log.Debug("server: cannot reach the app's socket, asking for the gate's port", "id", id, "err", err)
 		return nil
 	}
-	conn.Close() //nolint:errcheck
 	return func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return dial(ctx, "unix", gate.Socket)
 	}
 }
 
+// probeSocket sends a request to the app at socket and succeeds on the first byte of any answer.
+func probeSocket(ctx context.Context, dial internalproxy.DialFunc, socket string) error {
+	conn, err := dial(ctx, "unix", socket)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()                                      //nolint:errcheck
+	stop := context.AfterFunc(ctx, func() { conn.Close() }) //nolint:errcheck
+	defer stop()
+	if _, err := conn.Write([]byte("HEAD / HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")); err != nil {
+		return err
+	}
+	if _, err := conn.Read(make([]byte, 1)); err != nil {
+		return fmt.Errorf("the app's socket gave no answer: %w", err)
+	}
+	return nil
+}
+
 // establish reaches the helper's node by the transports connect allows, in order:
 // SSH, then the scheduler's exec into the job. connect "ssh" and "scheduler" try one.
-func (r *proxyRegistry) establish(node, connect, jobID string) (internalproxy.DialFunc, func(), <-chan struct{}, error) {
+func (r *proxyRegistry) establish(node, connect, jobID, appSocket string) (internalproxy.DialFunc, func(), <-chan struct{}, error) {
 	var errs []string
 	if connect != helper.ConnectScheduler {
-		dial, stop, done, err := r.establishTunnel(node)
+		dial, stop, done, err := r.establishTunnel(node, appSocket)
 		if err == nil {
 			return dial, stop, done, nil
 		}
@@ -360,8 +377,8 @@ func (r *proxyRegistry) establishExec(jobID string) (internalproxy.DialFunc, fun
 }
 
 // establishTunnel opens an SSH tunnel to node with a socket path of its own, so
-// tunnels to several nodes never share one. stop also removes the socket's directory.
-func (r *proxyRegistry) establishTunnel(node string) (internalproxy.DialFunc, func(), <-chan struct{}, error) {
+// tunnels to several nodes never share one. appSocket is the socket to reach there, or "". stop also removes the socket's directory.
+func (r *proxyRegistry) establishTunnel(node, appSocket string) (internalproxy.DialFunc, func(), <-chan struct{}, error) {
 	base, err := config.EnsureTmpDir()
 	if err != nil {
 		return nil, nil, nil, err
@@ -370,7 +387,7 @@ func (r *proxyRegistry) establishTunnel(node string) (internalproxy.DialFunc, fu
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	t, err := internalproxy.EstablishTunnel(node, filepath.Join(dir, "s.sock"))
+	t, err := internalproxy.EstablishTunnel(node, filepath.Join(dir, "s.sock"), appSocket)
 	if err != nil {
 		os.RemoveAll(dir) //nolint:errcheck
 		return nil, nil, nil, err

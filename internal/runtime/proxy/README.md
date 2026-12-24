@@ -14,6 +14,9 @@ SSH tunnel and proxy for HPC compute nodes, and the transports the dashboard use
   - A start where both methods fail names both reasons. No setting brings the port back.
 - The socket is in a directory of its own, made `0700`, and the start refuses one that is not the user's with exactly that mode.
   - The directories that hold state and tmp files are shared with the group on purpose, so the socket cannot sit in them.
+- An app's socket on the node is reached over the Go client as it is, and over system `ssh` with `-L` next to `-D`.
+  - `-D` takes only a host and a port, and it stays for the gate's port.
+  - `ssh` reads `:`, `%` and `$` in a forwarded path. A socket path with one is not forwarded, and the port is used.
 - Go SSH comes first to save process count.
   - A login node often limits how many processes a user can run.
   - The Go client is in-process, so a tunnel costs no extra process.

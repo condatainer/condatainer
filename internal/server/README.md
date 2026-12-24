@@ -106,7 +106,8 @@ The dashboard HTTP server and the reverse proxy to helper services.
 - The proxy rewrites `Host` and `Origin` to the backend address, so the app's own host and origin checks pass.
 - An app behind `_helper gate` is reached at its own socket first. The gate's port is the fallback.
   - The socket is private to the user and asks for no token, so the proxy sends none and the app never sees one.
-  - One connection is tried when the proxy opens. A site can forbid sockets over SSH, or give each job its own `/tmp`.
+  - One request is tried when the proxy opens. A connection alone would not do, since system `ssh` accepts one before it reaches the node.
+  - A site can forbid sockets over SSH, or give each job its own `/tmp`.
   - `helper.connect=direct` to another host needs a port, so it goes to the gate.
 - The proxy sends the token of a run at the gate's port, so the sign-in to the dashboard is the only one a user does.
   - The token is read from the run's events when a connection opens. It is never put in the run's record, since the API sends that to the browser.

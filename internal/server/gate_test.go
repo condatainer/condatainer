@@ -113,7 +113,11 @@ func TestAnAppIsReachedAtItsSocketWithNoPortAndNoToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	seen := make(chan http.Header, 1)
-	app := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { seen <- r.Header.Clone() })}
+	app := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodHead { // the proxy's first request
+			seen <- r.Header.Clone()
+		}
+	})}
 	go app.Serve(ln)  //nolint:errcheck
 	defer app.Close() //nolint:errcheck
 
@@ -170,5 +174,28 @@ func TestAGateThatOpensNoPortIsAnError(t *testing.T) {
 	openSocketRun(t, a, "ide-none", filepath.Join(t.TempDir(), "missing"), 1)
 	if a.s.proxies.Get("ide-none") != nil || a.s.proxies.LastError("ide-none") != helper.ErrGatePortClosed.Error() {
 		t.Errorf("last error = %q", a.s.proxies.LastError("ide-none"))
+	}
+}
+
+// System ssh accepts a connection and closes it when the node's side does not answer.
+func TestASocketThatClosesWithNoAnswerIsNotUsed(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "s")
+	ln, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			c.Close()
+		}
+	}()
+	r := newAuthServer(t).s.proxies
+	if r.dialSocket("ide", helper.Gate{Socket: socket}, (&net.Dialer{}).DialContext) != nil {
+		t.Error("the socket is used")
 	}
 }

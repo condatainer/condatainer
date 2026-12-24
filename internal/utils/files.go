@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -133,6 +134,27 @@ func FileExists(path string) bool {
 		return false
 	}
 	return !info.IsDir()
+}
+
+// ErrFileNotFound reports a path with nothing at it.
+var ErrFileNotFound = errors.New("not found")
+
+// CheckFile returns nil when path is a file, else why it is not one. The error
+// reads on from the path, as in "run.sh not found" or "run.sh is a directory".
+func CheckFile(path string) error {
+	info, err := os.Stat(path)
+	var pathErr *fs.PathError
+	switch {
+	case errors.Is(err, fs.ErrNotExist), errors.Is(err, unix.ENOTDIR):
+		return ErrFileNotFound
+	case errors.As(err, &pathErr):
+		return fmt.Errorf("cannot be read: %w", pathErr.Err)
+	case err != nil:
+		return fmt.Errorf("cannot be read: %w", err)
+	case info.IsDir():
+		return errors.New("is a directory")
+	}
+	return nil
 }
 
 // IsTextFile reports whether the file has no NUL byte in its first 8 KiB.

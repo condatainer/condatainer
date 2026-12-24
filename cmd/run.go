@@ -245,8 +245,8 @@ func runScript(cmd *cobra.Command, args []string) error {
 	scriptArgs := args[1:] // arguments for the script itself
 
 	// Validate script exists
-	if !utils.FileExists(scriptPath) {
-		ExitWithError("Script file %s not found", scriptPath)
+	if err := utils.CheckFile(scriptPath); err != nil {
+		ExitWithError("Script file %s %v", scriptPath, err)
 	}
 	if err := requireTextScript(scriptPath); err != nil {
 		ExitWithError("%v", err)
@@ -1104,11 +1104,11 @@ func (l dryLine) String() string {
 }
 
 // dryBase is the root a run would use, read without building anything.
-//   - A --base is written as typed. An installed root is written by its name, and in a project by the pin's name@identity.
+//   - It is written by its name, and in a project by the pin's name@identity. A root that records no name is written by its path.
 func dryBase(ctx context.Context, projectRun *projectContext) dryLine {
 	if runBaseImage != "" {
-		if !utils.FileExists(runBaseImage) {
-			return dryLine{text: runBaseImage, cause: "not found"}
+		if err := utils.CheckFile(runBaseImage); err != nil {
+			return dryLine{text: runBaseImage, cause: err.Error()}
 		}
 		return dryLine{ok: true, text: runBaseImage}
 	}
@@ -1122,8 +1122,9 @@ func dryBase(ctx context.Context, projectRun *projectContext) dryLine {
 		return dryLine{text: "base", cause: err.Error()}
 	case path == "":
 		return dryLine{ok: true, text: "(supplied by one of the mounted overlays)"}
-	case !utils.FileExists(path):
-		return dryLine{text: path, cause: "not found"}
+	}
+	if err := utils.CheckFile(path); err != nil {
+		return dryLine{text: path, cause: err.Error()}
 	}
 	if projectRun != nil {
 		if m, ok := projectBaseMount(ctx); ok {

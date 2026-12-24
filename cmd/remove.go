@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -325,9 +326,13 @@ func removeExternalOverlays(cmd *cobra.Command, paths []string) error {
 			utils.PrintWarning("Cannot resolve path %s: %v", p, err)
 			continue
 		}
-		if !utils.FileExists(abs) {
-			utils.PrintWarning("File not found: %s", abs)
-			kept = append(kept, report.Kept{Location: report.Location{Path: abs}, Reason: report.KeptNotFound})
+		if err := utils.CheckFile(abs); err != nil {
+			utils.PrintWarning("%s %v", abs, err)
+			entry := report.Kept{Location: report.Location{Path: abs}, Reason: report.KeptNotFound}
+			if !errors.Is(err, utils.ErrFileNotFound) {
+				entry.Reason, entry.Error = report.KeptFailed, err.Error()
+			}
+			kept = append(kept, entry)
 			continue
 		}
 		items = append(items, removalItem{path: abs})

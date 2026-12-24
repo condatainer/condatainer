@@ -361,8 +361,9 @@ func TestFindEnvOverlayOrder(t *testing.T) {
 	}
 }
 
-// A path that cannot be checked is not a file, whatever the reason.
-func TestFileExists(t *testing.T) {
+// A path that cannot be checked is not known to be a file, and CheckFile says
+// which way it fails.
+func TestFileExistsAndCheckFile(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "run.sh")
 	closed := filepath.Join(dir, "closed")
@@ -372,15 +373,25 @@ func TestFileExists(t *testing.T) {
 	if err := os.Mkdir(closed, 0); err != nil {
 		t.Fatal(err)
 	}
-	for path, want := range map[string]bool{
-		file:                           true,
-		dir:                            false,
-		filepath.Join(dir, "missing"):  false,
-		filepath.Join(file, "below"):   false,
-		filepath.Join(closed, "below"): false,
-	} {
-		if got := FileExists(path); got != want {
-			t.Errorf("FileExists(%s) = %v, want %v", path, got, want)
+	cases := map[string]string{
+		file:                          "",
+		dir:                           "is a directory",
+		filepath.Join(dir, "missing"): "not found",
+		filepath.Join(file, "below"):  "not found",
+	}
+	if os.Geteuid() != 0 { // root enters any directory
+		cases[filepath.Join(closed, "below")] = "cannot be read: permission denied"
+	}
+	for path, want := range cases {
+		if got := FileExists(path); got != (want == "") {
+			t.Errorf("FileExists(%s) = %v", path, got)
+		}
+		got := ""
+		if err := CheckFile(path); err != nil {
+			got = err.Error()
+		}
+		if got != want {
+			t.Errorf("CheckFile(%s) = %q, want %q", path, got, want)
 		}
 	}
 }

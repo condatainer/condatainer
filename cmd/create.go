@@ -1058,8 +1058,8 @@ func runCreateWithPrefix(ctx context.Context) {
 	// Use the directory from prefix path as output directory
 	outputDir := filepath.Dir(absPrefix)
 
-	if !utils.FileExists(createFile) && !utils.IsSandboxDir(createFile) {
-		ExitWithError("File %s not found", createFile)
+	if err := utils.CheckFile(createFile); err != nil && !utils.IsSandboxDir(createFile) {
+		ExitWithError("File %s %v", createFile, err)
 	}
 
 	utils.PrintDebug("[CREATE] Creating overlay with prefix: %s", createPrefix)
@@ -1122,8 +1122,8 @@ func runCreateFromSource(ctx context.Context) {
 	isRemote := strings.Contains(source, "://")
 	if !isRemote {
 		source, _ = filepath.Abs(source)
-		if !utils.FileExists(source) && !utils.IsSandboxDir(source) {
-			ExitWithError("Source %s not found", source)
+		if err := utils.CheckFile(source); err != nil && !utils.IsSandboxDir(source) {
+			ExitWithError("Source %s %v", source, err)
 		}
 		if isForeignRoot(source) {
 			ExitWithError("--from does not import an already-built .sif or sandbox; use -f %s instead", source)

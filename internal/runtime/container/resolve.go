@@ -1,6 +1,7 @@
 package container
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"path/filepath"
@@ -77,8 +78,10 @@ func ResolveOverlayPaths(inputs []string) ([]string, error) {
 			if err != nil {
 				return nil, fmt.Errorf("failed to normalize overlay path %s: %w", pathToResolve, err)
 			}
-			if !utils.FileExists(absPath) {
+			if err := utils.CheckFile(absPath); errors.Is(err, utils.ErrFileNotFound) {
 				return nil, missingOverlayError(absPath)
+			} else if err != nil {
+				return nil, fmt.Errorf("overlay file %s %w", absPath, err)
 			}
 			resolved = append(resolved, absPath+suffix)
 			continue

@@ -88,8 +88,8 @@ func NewLockedObject(ctx context.Context, spec LockedSpec) (*BuildObject, error)
 			return nil, fmt.Errorf("%w: dependency %s must be an absolute path, got %q",
 				ErrLockedInvalid, dep.Name, dep.Path)
 		}
-		if !utils.FileExists(dep.Path) {
-			return nil, fmt.Errorf("%w: dependency %s is not at %s", ErrLockedInvalid, dep.Name, dep.Path)
+		if err := utils.CheckFile(dep.Path); err != nil {
+			return nil, fmt.Errorf("%w: dependency %s: %s %w", ErrLockedInvalid, dep.Name, dep.Path, err)
 		}
 	}
 

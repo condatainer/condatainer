@@ -113,8 +113,8 @@ func (o Options) resolveBaseImage(root string) (Options, error) {
 	}
 	// An image file, or a sandbox: apptainer runs either as a root, and a
 	// definition build packs its own sandbox by running it.
-	if !utils.FileExists(o.BaseImage) && !utils.IsSandboxDir(o.BaseImage) {
-		return o, fmt.Errorf("base image not found: %s", o.BaseImage)
+	if err := utils.CheckFile(o.BaseImage); err != nil && !utils.IsSandboxDir(o.BaseImage) {
+		return o, fmt.Errorf("base image %s %w", o.BaseImage, err)
 	}
 	if utils.IsSif(o.BaseImage) {
 		if err := sif.RequireBash(o.BaseImage); err != nil {

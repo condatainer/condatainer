@@ -174,6 +174,12 @@ Runs the lifecycle of a helper service job: resolve params, check overlays, subm
 - `_helper ready` waits for the port to accept connections before writing `ready`, so `ready` means listening.
   - The wait has a timeout so a service that never binds cannot hang the script. It reports ready with a warning.
   - Port `0` with an external URL needs no local port and no tunnel.
+- `_helper gate` holds the port for an app that has no token login of its own. The app listens on a Unix socket.
+  - Every user of a node can reach a port on its `127.0.0.1`. Only the user can reach a socket in `CNT_HELPER_TMPDIR`.
+  - One command makes the token and writes `ready`, so the script never holds the token and it is in no process arguments.
+  - The token travels in a header that the dashboard adds, not in the link, so the browser never has it.
+  - The gate keeps `Host` and `Origin`, since an app compares them on a WebSocket.
+  - A Unix socket address holds a path of 107 bytes, so a longer one is refused.
 - A headless wrapper exports the spec's resource variables, so `NCPU` and the rest are set as in a scheduler job.
   - They are the request. No scheduler enforces them.
 - `start` is written before anything else runs, so a job that fails during setup still records where it ran.

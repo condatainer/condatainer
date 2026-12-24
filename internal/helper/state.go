@@ -139,6 +139,7 @@ type StateEvent struct {
 	JobID       string `json:"job_id,omitempty"`
 	URLPath     string `json:"url_path,omitempty"`
 	ExternalURL string `json:"external_url,omitempty"`
+	GateToken   string `json:"gate_token,omitempty"` // the token _helper gate asks for on Port
 
 	// "done" fields — pointer so exit_code:0 is preserved in JSON (not omitted by omitempty)
 	ExitCode *int `json:"exit_code,omitempty"`

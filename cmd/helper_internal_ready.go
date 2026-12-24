@@ -40,7 +40,8 @@ var serverReadyCmd = &cobra.Command{
 
 		if serverReadyPort > 0 && serverReadyExternalURL == "" && serverReadyWait > 0 {
 			timeout := time.Duration(serverReadyWait) * time.Second
-			err := waitForPort(cmd.Context(), serverReadyPort, timeout, serverReadyPID)
+			addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(serverReadyPort))
+			err := waitForListener(cmd.Context(), "tcp", addr, timeout, serverReadyPID)
 			switch {
 			case errors.Is(err, errServerExited):
 				text := fmt.Sprintf("service exited before listening on port %d", serverReadyPort)
@@ -80,8 +81,8 @@ var (
 )
 
 var (
-	errPortTimeout  = errors.New("port did not accept connections in time")
-	errServerExited = errors.New("service exited before accepting connections")
+	errListenTimeout = errors.New("service did not accept connections in time")
+	errServerExited  = errors.New("service exited before accepting connections")
 )
 
 func init() {
@@ -95,14 +96,13 @@ func init() {
 	serverReadyCmd.Flags().IntVar(&serverReadyPID, "pid", 0, "Service process ID; fail instead of reporting ready if it exits before the port opens")
 }
 
-// waitForPort polls 127.0.0.1:port until it accepts a connection.
+// waitForListener polls addr on network, "tcp" or "unix", until it accepts a connection.
 //   - It returns errServerExited as soon as pid (when > 0) no longer exists.
-//   - It returns errPortTimeout when timeout passes, or the context error when ctx ends.
-func waitForPort(ctx context.Context, port int, timeout time.Duration, pid int) error {
-	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+//   - It returns errListenTimeout when timeout passes, or the context error when ctx ends.
+func waitForListener(ctx context.Context, network, addr string, timeout time.Duration, pid int) error {
 	deadline := time.Now().Add(timeout)
 	for {
-		if conn, err := net.DialTimeout("tcp", addr, time.Second); err == nil {
+		if conn, err := net.DialTimeout(network, addr, time.Second); err == nil {
 			conn.Close() //nolint:errcheck
 			return nil
 		}
@@ -110,7 +110,7 @@ func waitForPort(ctx context.Context, port int, timeout time.Duration, pid int) 
 			return errServerExited
 		}
 		if time.Now().After(deadline) {
-			return errPortTimeout
+			return errListenTimeout
 		}
 		select {
 		case <-ctx.Done():

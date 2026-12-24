@@ -37,6 +37,8 @@ Immutable overflow below each images root. A flat overlay keeps the only bare-na
   - A project lock pins name and keys, not a path, so it still resolves both.
 - The incumbent is demoted into that root's `store/` before the candidate takes the bare name, both under the bare name's producer lock.
   - A crash between them leaves both in `store/` with the name free. Re-running repairs it, and no `.part` sweep can eat it.
+- An incumbent in use is demoted all the same. A rename keeps the inode, so the container's mount and its lock follow the file.
+  - A protected incumbent is refused, since `chmod a-w` pins the name as well as the bytes.
 - A candidate in a root that a nearer root shadows is refused with `ErrShadowed`. Promoting it would change nothing that reads resolve.
 - The artifact cache is not updated. Its fingerprint check misses a renamed path, and the cache is per-user so it could not reach other readers anyway.
 

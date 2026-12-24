@@ -104,3 +104,19 @@ func CheckAvailable(path string, write bool) error {
 	}
 	return lock.Close()
 }
+
+// Replace renames prepared over target, deleting what target held.
+//   - It holds target's exclusive lock across the rename, so an image that is in use or protected is refused.
+//   - Any error leaves both files as they were.
+func Replace(prepared, target string) error {
+	if _, err := os.Lstat(target); err == nil {
+		lock, err := AcquireLock(target, true)
+		if err != nil {
+			return err
+		}
+		defer lock.Close() //nolint:errcheck
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return os.Rename(prepared, target)
+}

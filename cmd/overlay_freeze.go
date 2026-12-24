@@ -171,7 +171,8 @@ var overlayFreezeCmd = &cobra.Command{
 				ExitWithError("cannot keep %s as %s: %v; nothing was changed", paired, plan.sqf, err)
 			}
 		}
-		if err := os.Rename(prepared, target); err != nil {
+		// Checked again here: a container may have started during the pack.
+		if err := image.Replace(prepared, target); err != nil {
 			os.Remove(prepared) //nolint:errcheck
 			if plan.sqf != "" {
 				os.Remove(plan.sqf) //nolint:errcheck

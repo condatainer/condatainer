@@ -95,6 +95,10 @@ func (b *BuildObject) buildScript(ctx context.Context, buildDeps bool) error {
 		b.Cleanup(false) //nolint:errcheck
 		return nil
 	}
+	if err := b.refuseSameInUse(func() (meta.KeyRef, error) { return b.PredictIdentity(ctx) }); err != nil {
+		b.Cleanup(true) //nolint:errcheck
+		return err
+	}
 
 	// A pulled artifact does not need the local build base. Resolve it only once
 	// registry acquisition has declined and recipe execution will actually run.
@@ -137,7 +141,7 @@ func (b *BuildObject) buildScript(ctx context.Context, buildDeps bool) error {
 
 	utils.ShareWithParentGroup(preparedPath)
 
-	installed, err := b.publish(preparedPath, targetPath)
+	installed, err := b.publish(ctx, preparedPath, targetPath)
 	if err != nil {
 		b.Cleanup(true) //nolint:errcheck
 		return err

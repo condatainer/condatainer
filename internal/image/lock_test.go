@@ -175,3 +175,31 @@ func TestLockMessagesDoNotRepeatTheSentinel(t *testing.T) {
 		}
 	}
 }
+
+func TestReplaceRefusesAnImageInUse(t *testing.T) {
+	dir := t.TempDir()
+	target, prepared := filepath.Join(dir, "a.sqf"), filepath.Join(dir, "a.part")
+	for path, data := range map[string]string{target: "old", prepared: "new"} {
+		if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reader, err := AcquireLock(target, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Replace(prepared, target); !errors.Is(err, ErrInUse) {
+		t.Errorf("err = %v, want ErrInUse", err)
+	}
+	if data, _ := os.ReadFile(target); string(data) != "old" {
+		t.Errorf("an image in use now holds %q", data)
+	}
+	reader.Close() //nolint:errcheck
+
+	if err := Replace(prepared, target); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(target); string(data) != "new" {
+		t.Errorf("target holds %q, want the prepared content", data)
+	}
+}

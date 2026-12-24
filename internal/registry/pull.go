@@ -36,17 +36,6 @@ func Pull(ctx context.Context, base, repo string, desc ocispec.Descriptor, annot
 		return err
 	}
 	defer guard.Release() //nolint:errcheck
-	return pull(ctx, base, repo, desc, annotations, destPath)
-}
-
-// PullLocked performs Pull while the caller already holds destPath's producer
-// lock. Build uses this after deriving the expected equivalence under its lock;
-// callers without a lock use Pull.
-func PullLocked(ctx context.Context, base, repo string, desc ocispec.Descriptor, annotations map[string]string, destPath string) error {
-	return pull(ctx, base, repo, desc, annotations, destPath)
-}
-
-func pull(ctx context.Context, base, repo string, desc ocispec.Descriptor, annotations map[string]string, destPath string) error {
 	log := logging.FromContext(ctx)
 
 	if err := checkDistributable(destPath); err != nil {

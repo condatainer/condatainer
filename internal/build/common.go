@@ -7,12 +7,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
 	"log/slog"
 
 	"github.com/condatainer/condatainer/internal/artifact/compare"
+	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/image/producer"
@@ -71,7 +73,7 @@ func InvalidateInstalledOverlays() {
 }
 
 // checkShouldBuild returns (skip=true, nil) if the overlay already exists and update=false.
-//   - In update mode, if the overlay is locked by a running container, returns an error.
+//   - In update mode, a protected overlay is an error. So is one in use that has no store to move to.
 //   - storeOverflow never skips: the point of it is to produce a second identity of a name that is already installed, and whether this build is that second one cannot be known until it has been built and its keys read.
 func checkShouldBuild(b *BuildObject) (skip bool, err error) {
 	// IsInstalled, not a stat of the target: for a base that means every image
@@ -83,10 +85,9 @@ func checkShouldBuild(b *BuildObject) (skip bool, err error) {
 		return true, nil
 	}
 	if b.update && utils.FileExists(b.tgt.Path) {
-		if lock, err := image.AcquireLock(b.tgt.Path, true); err != nil {
+		err := image.CheckAvailable(b.tgt.Path, true)
+		if err != nil && !(errors.Is(err, image.ErrInUse) && b.addressedByName()) {
 			return false, fmt.Errorf("cannot update %s: %w", b.spec.Image.Name, err)
-		} else {
-			lock.Close()
 		}
 	}
 	return false, nil
@@ -151,16 +152,89 @@ func ensureWorkspaceRoot(b *BuildObject) error {
 }
 
 // publish installs a finished build and reports where it landed.
-//   - Ordinarily that is the flat target and one rename.
+//   - Ordinarily that is the flat target and one rename. An installed overlay that cannot be replaced is publishBeside's.
 //   - Under storeOverflow the artifact is filed by its identity instead, which is what lets a second build of a name exist beside the first rather than being skipped.
-func (b *BuildObject) publish(preparedPath, targetPath string) (string, error) {
-	if !b.storeOverflow {
-		if err := atomicInstall(preparedPath, targetPath); err != nil {
-			return "", err
-		}
+func (b *BuildObject) publish(ctx context.Context, preparedPath, targetPath string) (string, error) {
+	if b.storeOverflow {
+		return b.publishToStore(preparedPath, targetPath)
+	}
+	err := atomicInstall(preparedPath, targetPath)
+	if err == nil {
 		return targetPath, nil
 	}
-	return b.publishToStore(preparedPath, targetPath)
+	if b.addressedByName() && (errors.Is(err, image.ErrInUse) || errors.Is(err, image.ErrProtected)) {
+		return b.publishBeside(ctx, preparedPath, targetPath, err)
+	}
+	return "", fmt.Errorf("cannot update %s: %w", b.spec.Image.Name, err)
+}
+
+// publishBeside installs a finished build without deleting the installed overlay, which refused the replacement with cause.
+//   - In use: the installed overlay moves into the store and the build takes the name.
+//   - In use and the same identity: refused, since the store cannot tell the two apart.
+//   - Protected, or with no identity to file it under: it stays, and the build goes into the store.
+func (b *BuildObject) publishBeside(ctx context.Context, preparedPath, targetPath string, cause error) (string, error) {
+	log := logging.FromContext(ctx)
+	old, readErr := compare.Read(targetPath)
+	movable := errors.Is(cause, image.ErrInUse) && readErr == nil &&
+		old.Unusable() == "" && old.Name == b.spec.Image.Name
+	if !movable {
+		path, err := b.publishToStore(preparedPath, targetPath)
+		if err != nil {
+			return "", err
+		}
+		if path == targetPath {
+			return "", fmt.Errorf("cannot replace %s with a build of the same identity: %w", b.spec.Image.Name, cause)
+		}
+		log.Warn(fmt.Sprintf("%s was not replaced, the new build is in the store: %v", b.spec.Image.Name, cause))
+		return path, nil
+	}
+
+	built, err := compare.Read(preparedPath)
+	if err != nil {
+		return "", fmt.Errorf("cannot read the finished build of %s: %w", b.spec.Image.Name, err)
+	}
+	if built.IdentityRef() == old.IdentityRef() {
+		return "", fmt.Errorf("cannot replace %s with a build of the same identity: %w", b.spec.Image.Name, cause)
+	}
+
+	kept, err := store.SetAside(targetPath)
+	if err != nil {
+		return "", fmt.Errorf("cannot move the installed %s into the store: %w", b.spec.Image.Name, err)
+	}
+	if err := atomicInstall(preparedPath, targetPath); err != nil {
+		if back := image.Replace(kept, targetPath); back != nil {
+			return "", fmt.Errorf("%w; the installed overlay is at %s: %w", err, kept, back)
+		}
+		return "", err
+	}
+	log.Info(fmt.Sprintf("%s is in use, its old build moved to %s", b.spec.Image.Name, kept), "kind", "note")
+	return targetPath, nil
+}
+
+// addressedByName reports whether the target is the bare-name slot of an images directory, which has a store beside it.
+func (b *BuildObject) addressedByName() bool {
+	return filepath.Base(b.tgt.Path) == image.EncodeArtifactName(b.spec.Image.Name)+".sqf" &&
+		slices.Contains(config.GetImageSearchPaths(), filepath.Dir(b.tgt.Path))
+}
+
+// refuseSameInUse refuses an update whose result is the installed overlay's own identity while that overlay is in use.
+//   - predict is called only for an overlay in use. An identity it cannot give refuses nothing.
+func (b *BuildObject) refuseSameInUse(predict func() (meta.KeyRef, error)) error {
+	if !b.update || b.storeOverflow || !utils.FileExists(b.tgt.Path) {
+		return nil
+	}
+	inUse := image.CheckAvailable(b.tgt.Path, true)
+	if !errors.Is(inUse, image.ErrInUse) {
+		return nil
+	}
+	want, err := predict()
+	if err != nil || want.Empty() {
+		return nil
+	}
+	if old, err := compare.Read(b.tgt.Path); err != nil || old.IdentityRef() != want {
+		return nil
+	}
+	return fmt.Errorf("cannot replace %s with a build of the same identity: %w", b.spec.Image.Name, inUse)
 }
 
 // publishToStore files the finished build under its own identity.
@@ -211,11 +285,16 @@ func (b *BuildObject) publishToStore(preparedPath, targetPath string) (string, e
 	return candidate.Path, nil
 }
 
-// atomicInstall renames preparedPath over targetPath and invalidates the
-// installed-overlay caches. The installed image is never removed first.
+// atomicInstall renames preparedPath over targetPath and invalidates the installed-overlay caches.
+//   - The installed image is never removed first.
+//   - One in use or protected is refused, and preparedPath is kept for the caller to place elsewhere.
 func atomicInstall(preparedPath, targetPath string) error {
 	if preparedPath != targetPath {
-		if err := os.Rename(preparedPath, targetPath); err != nil {
+		err := image.Replace(preparedPath, targetPath)
+		if errors.Is(err, image.ErrInUse) || errors.Is(err, image.ErrProtected) {
+			return err
+		}
+		if err != nil {
 			os.Remove(preparedPath) //nolint:errcheck
 			return fmt.Errorf("failed to install overlay %s: %w", targetPath, err)
 		}

@@ -109,6 +109,31 @@ condatainer store remove star/2.7.11b@9f2c1ab
 condatainer store validate star/2.7.11b@9f2c1ab
 ```
 
+### Updating an Overlay
+
+Rebuild an overlay that is already installed:
+
+```bash
+condatainer create --update ubuntu24/base
+```
+
+The new build takes the plain name. What happens to the old build depends on whether a container is using it:
+
+| Old build | Result |
+|---|---|
+| Not in use | It is deleted. |
+| In use | It moves into the store. Running containers keep working with it. |
+| In use, and the new build has the same identity | The update is refused. |
+| Write-protected | The update is refused. |
+
+To always keep the old build, build the new one into the store, then give it the plain name:
+
+```bash
+condatainer create --store ubuntu24/base
+condatainer store list ubuntu24/base            # Find the identity of the new build
+condatainer store use ubuntu24/base@<identity>  # The old build moves into the store
+```
+
 ### Cleaning Up Unused Builds (Garbage Collection)
 
 Over time, obsolete builds in the store can consume disk space. Clean them up using `condatainer store gc`:

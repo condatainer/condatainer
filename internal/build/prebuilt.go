@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/logging"
 	"github.com/condatainer/condatainer/internal/registry"
+	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // prebuiltResult says whether build should stop because an artifact was
@@ -23,7 +25,7 @@ type prebuiltResult bool
 var (
 	resolvePrebuilt = registry.Lookup
 	probePrebuilt   = registry.Probe
-	pullPrebuilt    = registry.PullLocked
+	pullPrebuilt    = registry.Fetch
 )
 
 // prebuiltChoice is what planning decided about a node's prebuilt artifact.
@@ -184,7 +186,7 @@ func (b *BuildObject) planPrebuilt(ctx context.Context, known bool) error {
 }
 
 // tryPrebuilt installs the planned prebuilt, or looks for one in the selected source's registry when planning left the node undecided.
-//   - The caller already holds the target's producer lock, so pull uses the locked transport entry point and installs atomically into the final pathname.
+//   - The caller already holds the target's producer lock, so it fetches to the prepared path and publishes like a build.
 func (b *BuildObject) tryPrebuilt(ctx context.Context) (prebuiltResult, error) {
 	if !b.prebuiltEligible(ctx) || b.prebuilt.choice == prebuiltNone {
 		return false, nil
@@ -207,11 +209,22 @@ func (b *BuildObject) tryPrebuilt(ctx context.Context) (prebuiltResult, error) {
 		// that it has already been checked against the local recipe.
 		log.Info("Prebuilt found and verified", "name", b.spec.Image.Name,
 			"endpoint", cand.endpoint, "equivalence", describePrebuiltKey(cand.equiv))
-		err := pullPrebuilt(ctx, cand.base, cand.repo, cand.desc, cand.annotations, b.tgt.Path)
+		if err := b.refuseSameInUse(func() (meta.KeyRef, error) { return registry.Identity(cand.annotations), nil }); err != nil {
+			return false, err
+		}
+		err := pullPrebuilt(ctx, cand.base, cand.repo, cand.desc, cand.annotations, b.tgt.Prepared)
+		if err != nil {
+			// A local build may follow, and it packs to the same path.
+			os.Remove(b.tgt.Prepared) //nolint:errcheck
+		}
 		switch {
 		case err == nil:
-			invalidateInstalledOverlays()
-			log.Info("Prebuilt image ready", "kind", "success", "path", b.tgt.Path, "endpoint", cand.endpoint)
+			utils.ShareWithParentGroup(b.tgt.Prepared)
+			installed, err := b.publish(ctx, b.tgt.Prepared, b.tgt.Path)
+			if err != nil {
+				return false, err
+			}
+			log.Info("Prebuilt image ready", "kind", "success", "path", installed, "endpoint", cand.endpoint)
 			return true, nil
 		case errors.Is(err, registry.ErrNotFound), errors.Is(err, registry.ErrUnsupportedPlatform),
 			closedDoor(ctx, err, cand.endpoint):

@@ -244,3 +244,28 @@ func TestDemoteLengthensACollidingPrefix(t *testing.T) {
 		}
 	}
 }
+
+// A container reading the incumbent does not stop the swap, and its lock is
+// still seen where the file went.
+func TestPromoteMovesAnIncumbentInUse(t *testing.T) {
+	root := t.TempDir()
+	f := newFixture(t)
+	flat := f.flat(root, "star/2.7", idA)
+	f.stored(root, "star/2.7", idB)
+	reader, err := image.AcquireLock(flat, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close() //nolint:errcheck
+
+	result, err := promote("star/2.7", query(idB), []string{root}, f.read)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := image.CheckAvailable(result.DemotedTo, true); !errors.Is(err, image.ErrInUse) {
+		t.Errorf("moved build: err = %v, want ErrInUse", err)
+	}
+	if err := image.CheckAvailable(flat, true); err != nil {
+		t.Errorf("promoted build: %v", err)
+	}
+}

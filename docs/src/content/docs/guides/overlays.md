@@ -441,10 +441,12 @@ bad.sh:5: #NCPU: "0" is not a positive whole number
 ## Manage
 
 ```bash
-condatainer list                  # List everything installed, grouped by directory
-condatainer list salmon           # List installed containing "salmon"
-condatainer info salmon/2.7.0     # Show details and environment variables
-condatainer remove samtools/1.22  # Delete an overlay (prompts for confirmation)
+condatainer list                    # List everything installed, grouped by directory
+condatainer list salmon             # List installed containing "salmon"
+condatainer info salmon/2.7.0       # Show details and environment variables
+condatainer create -u salmon/2.7.0  # Rebuild an installed overlay
+condatainer remove samtools/1.22    # Delete an overlay (prompts for confirmation)
 ```
 
-`remove` refuses an overlay that is write-protected or in use.
+- `remove` refuses an overlay that is write-protected or in use.
+- `create -u` works on an overlay in use. See [Updating an Overlay](layers.md#updating-an-overlay).

@@ -17,6 +17,7 @@ import (
 	"github.com/condatainer/condatainer/internal/build"
 	"github.com/condatainer/condatainer/internal/conda"
 	"github.com/condatainer/condatainer/internal/config"
+	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/image/producer"
 	"github.com/condatainer/condatainer/internal/logging"
 	"github.com/condatainer/condatainer/internal/project/lock"
@@ -821,7 +822,8 @@ func install(entry *lock.Entry, step Step, output string) (store.Candidate, erro
 }
 
 // placeAt publishes a project destination by rename, refusing to overwrite
-// anything that is not a plain file this restore may replace.
+// anything that is not a plain file this restore may replace. A file in use or
+// write-protected is refused.
 //
 // A symlink is refused rather than followed: it points somewhere the project
 // does not describe, and replacing what it points at would write outside the
@@ -847,7 +849,7 @@ func placeAt(ctx context.Context, destination, output string) (string, error) {
 	if err := utils.MkdirAllShared(filepath.Dir(destination)); err != nil {
 		return "", err
 	}
-	if err := os.Rename(output, destination); err != nil {
+	if err := image.Replace(output, destination); err != nil {
 		return "", fmt.Errorf("cannot publish %s: %w", destination, err)
 	}
 	utils.ShareWithParentGroup(destination)

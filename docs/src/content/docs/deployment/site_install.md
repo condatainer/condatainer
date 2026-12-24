@@ -21,10 +21,10 @@ Log in as the maintaining account (e.g., `condatainer-admin` or a dedicated soft
 
 ```bash
 curl -fsSL https://install.condatainer.org | bash -s -- -p /opt/condatainer --no-shell -y
-chmod 644 /opt/condatainer/config.yaml   # Only if your umask is stricter than 022
+chmod 644 /opt/condatainer/config.yaml   # Only if the umask is stricter than 022
 ```
 
-With `--no-shell`, the installer leaves your own shell alone and:
+With `--no-shell`, the installer leaves the shell of the maintaining account alone and:
 1. Creates `bin/` and downloads the `condatainer` binary.
 2. Creates the site [configuration](../guides/config.md) file, `/opt/condatainer/config.yaml`.
 3. Downloads the toolchain into `/opt/condatainer/libexec/` (including container runtime tools, fuse helpers, and `micromamba`).
@@ -66,7 +66,7 @@ apparmor_parser -r /etc/apparmor.d/condatainer-apptainer
 
 Global defaults for all users are stored in the installation directory's `config.yaml`.
 
-You can inspect and set site-wide configurations using `-l cnt-root` (or `-l r`):
+Inspect and set site-wide configurations using `-l cnt-root` (or `-l r`):
 
 ```bash
 # View active settings
@@ -91,7 +91,7 @@ Individual users can override any site setting in their own `~/.config/condatain
 
 Provide the `condatainer` executable to all users using one of the following methods.
 
-*(If your cluster uses Environment Modules or Lmod, see [Site Install with Modules](site_modules.md) instead).*
+*(If the cluster uses Environment Modules or Lmod, see [Site Install with Modules](site_modules.md) instead).*
 
 **Option A: Symlink into a shared `bin` directory** (Recommended)
 
@@ -177,7 +177,7 @@ With a site install and optional group layers, CondaTainer organizes software in
   `extra-root` → `cnt-root` → `scratch` → `user`  
   When building an overlay (`condatainer create`), CondaTainer automatically saves to the first writable layer in reverse order. If a user is part of a shared lab group (`extra-root`), new overlays land there so the entire team can reuse them.
 
-You can inspect the active layer paths at any time:
+Inspect the active layer paths at any time:
 
 ```bash
 condatainer config paths

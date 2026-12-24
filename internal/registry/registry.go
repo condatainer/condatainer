@@ -2,7 +2,7 @@
 // client, and the operations built on them. Resolving a tag to a digest is the
 // first; push and pull are the same transport.
 //
-// Registry is who you talk to; OCI is what you speak. Everything here opens a
+// A registry is the server; OCI is the protocol it speaks. Everything here opens a
 // connection or speaks the wire format, and nothing above it needs to know which.
 //
 // The cargo is a completed immutable artifact — a SquashFS `.sqf`, whether it is

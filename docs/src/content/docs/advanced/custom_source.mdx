@@ -5,7 +5,7 @@ description: Serve custom build recipes from a local directory or remote URL, co
 
 import { FileTree } from '@astrojs/starlight/components';
 
-A **recipe source** is a structured collection of build recipes and helper scripts that `condatainer create` and `condatainer avail` search. The default public source is `cnt`. You can add your own custom sources to share scripts across a lab, provide internal overlay collections.
+A **recipe source** is a structured collection of build recipes and helper scripts that `condatainer create` and `condatainer avail` search. The default public source is `cnt`. Add a custom source to share scripts across a lab or to provide internal overlay collections.
 
 For how to write individual recipe scripts, see [Custom Build Recipe](custom_recipe.mdx).
 
@@ -53,8 +53,8 @@ The **name** of an overlay is defined in one of two ways:
   - `#PH:` declares the placeholders and their allowed values (e.g., `version values=1.0,0.9`).
   - `#TARGET:` defines the target **name** pattern using `{{placeholder}}` substitutions (e.g., `rpvg/{{version}}`).
   - **Creating from a template:**
-    - If you run `condatainer create rpvg-template`, CondaTainer prompts you to fill in each placeholder.
-    - Alternatively, you can directly provide the filled target name (e.g., `condatainer create rpvg/1.0`).
+    - `condatainer create rpvg-template` asks for the value of each placeholder.
+    - Alternatively, give the filled target name directly (e.g., `condatainer create rpvg/1.0`).
 - Every placeholder declared in `#PH:` must appear in `#TARGET:`. No two recipes in a source may share the same `#TARGET:`.
 - An overlay with three or more name components (such as `myproj/gtf/47`) is automatically classified as a data overlay. Others are app overlays. `#TYPE:` sets the type explicitly.
 
@@ -105,7 +105,7 @@ These flags change the draft:
 | Flag | Effect |
 |---|---|
 | `-n`, `--name` | Name of the app. The default is the last part of the project's name, in lower case. |
-| `-o`, `--output` | Folder to write to, when you are not in the source's root folder. |
+| `-o`, `--output` | Folder to write to, when the command does not run in the source's root folder. |
 | `--asset` | The release file to use, by its file name. Needed when a release holds several programs. Repeat it to name one for each CPU. |
 | `--bin` | The programs to have as commands, as for [`create --from`](../guides/overlays.md#from-a-downloaded-app). |
 
@@ -115,17 +115,17 @@ A line that starts with `[CNT!]` is a warning. Check each one:
 
 | Warning | What to do |
 |---|---|
-| `... is on conda-forge, so it may not need a recipe` | Look at the package on [anaconda.org](https://anaconda.org). If it is the same app and works for you, delete the draft and use `condatainer create <name>`. Keep the recipe if the package is another app with the same name, is too old, or behaves differently from the official release. |
+| `... is on conda-forge, so it may not need a recipe` | Look at the package on [anaconda.org](https://anaconda.org). If it is the same app and works, delete the draft and use `condatainer create <name>`. Keep the recipe if the package is another app with the same name, is too old, or behaves differently from the official release. |
 | `the layout of ... is not recognized` | Look inside the file with `tar -tf`, then correct the unpack step under the `# TODO:` comment. The programs must end up in `$CNT_BUILD_PREFIX/bin`. |
 | `... may be source code` | The release may have no ready-built program. If so, delete the draft and look for the app on Conda. |
 | `... does not say its CPU` | Check on the release page which CPU the file is for, and correct `arch=` in its `#INPUT:` line. |
-| `no arm64: ...` | The recipe builds on amd64 machines only. If yours are all amd64, there is nothing to do. |
-| `the link of ... has ... in it, which stays the same for every version` | The link holds a second version number. Check that it is right for each version you list. |
+| `no arm64: ...` | The recipe builds on amd64 machines only. If all machines are amd64, there is nothing to do. |
+| `the link of ... has ... in it, which stays the same for every version` | The link holds a second version number. Check that it is right for each listed version. |
 
 Then finish the recipe:
 
 - Write what the app does in `#DESC:`.
-- Build it and start the program. In a source you have [added](#add-a-source), build it by name:
+- Build it and start the program. In a source that is [added](#add-a-source), build it by name:
 
 ```bash
 condatainer create ripgrep/16.0.0
@@ -229,7 +229,7 @@ The first word after `#AUTOUPDATE:` is the target:
 
 - `github` skips pre-releases and drafts. For a repository that has tags and no releases, use `git`.
 - For Docker Hub, `filter=` limits the tags to names that contain one of the words, such as `filter=jammy,noble`.
-- GitHub limits how many requests you can send without logging in. Set the `GITHUB_TOKEN` environment variable for a higher limit.
+- GitHub limits how many requests can be sent without a login. Set the `GITHUB_TOKEN` environment variable for a higher limit.
 
 ### Choose the Versions
 
@@ -318,7 +318,7 @@ To register a local directory as a recipe source, provide an alias name and its 
 condatainer config source add lab /shared/lab/recipes
 ```
 
-CondaTainer checks that the directory has a `recipes/` folder, then saves the source. It warns about each recipe it cannot read, with the file and the line. Once added, you can search and build from it:
+CondaTainer checks that the directory has a `recipes/` folder, then saves the source. It warns about each recipe it cannot read, with the file and the line. Once it is added, search and build from it:
 
 ```bash
 condatainer config source list
@@ -333,8 +333,8 @@ condatainer create --source lab rpvg/1.0
 ```
 
 - `--source <name>` limits searches or builds to that specific source. Repeat it to search multiple sources in the order given.
-- A recipe in your custom source with the same name as one in `cnt` takes precedence, because the first match is used.
-- A recipe that cannot be read is skipped until you fix it. Its names are not built from another source or from Conda: `create`, and every overlay that needs it, stop with the recipe's error.
+- A recipe in a custom source with the same name as one in `cnt` takes precedence, because the first match is used.
+- A recipe that cannot be read is skipped until it is fixed. Its names are not built from another source or from Conda: `create`, and every overlay that needs it, stop with the recipe's error.
 
 ## Search Order and Layers
 
@@ -363,7 +363,7 @@ condatainer config source add lab https://recipes.example.org/lab
 ```
 
 - The URL points to the root directory that contains `recipes/`.
-- A source served over HTTP requires an `index/` directory with `index/recipes.json.gz`. This index lists every recipe with what a lookup needs: its path, description, dependencies and placeholder values. `condatainer source index .` writes it, in the source's root folder. Run it again after you change a recipe or a helper.
+- A source served over HTTP requires an `index/` directory with `index/recipes.json.gz`. This index lists every recipe with what a lookup needs: its path, description, dependencies and placeholder values. `condatainer source index .` writes it, in the source's root folder. Run it again after a change to a recipe or a helper.
   - Both index files are an object with `"schema_version": 1` and the entries under `"recipes"` (or `"helpers"` in `index/helpers.json.gz`). A file without the version is refused.
 - Remote indices are cached locally for `metadata_cache_ttl` days (1 day by default). Run `condatainer update` to refresh them immediately.
 - A source that serves helper scripts also needs `index/helpers.json.gz`. See [Share Helpers](#share-helpers).
@@ -377,7 +377,7 @@ Users list what the configured sources offer, and add the helpers they want:
 
 ```bash
 condatainer helper avail                     # List the helpers the sources offer
-condatainer helper add code-server           # Into the first layer you can write to
+condatainer helper add code-server           # Into the first writable layer
 condatainer helper add code-server -l user   # Into one layer
 condatainer helper upgrade                   # Bring added helpers up to date
 ```
@@ -392,7 +392,7 @@ condatainer helper upgrade                   # Bring added helpers up to date
 
 A source can be restricted so only authorized users can access it:
 
-- **Filesystem directory:** Protected by standard filesystem permissions. Grant group read access to share it with your team.
+- **Filesystem directory:** Protected by standard filesystem permissions. Grant group read access to share it with a team.
 - **HTTP URL:** If the URL requires an authorization token, CondaTainer prompts for it interactively when adding the source. The token is saved in `credentials.json` within that layer.
 
 To add an authenticated source in automated scripts, pass the token on standard input:
@@ -403,7 +403,7 @@ printf '%s\n' "$RECIPE_TOKEN" | \
 ```
 
 - If the source needed a token and its `source.json` declares a registry, `add` also asks for a registry token. With `--token-stdin`, each line answers one prompt: the recipe token first, then the registry token.
-- A token saved in a layer other than `user` is asked for only after you confirm the layer. With `--token-stdin`, add `-y` to confirm.
+- A token saved in a layer other than `user` is asked for only after the layer is confirmed. With `--token-stdin`, add `-y` to confirm.
 - `condatainer config source remove` removes the source and its saved token.
 
 ## Describe the Source (`source.json`)
@@ -445,9 +445,9 @@ Now, running `condatainer create --source lab rpvg/1.0` on another machine downl
 
 - The push automatically targets the registry in `source.json` of the source the overlay was built from. `--source <name>` names a source, and `--registry <repository>` names any repository.
 - A push lists the tags it will write before it uploads anything.
-- If the overlay was built from another source's recipes, the push warns you. A GHCR package links to one code repository.
+- If the overlay was built from another source's recipes, the push prints a warning. A GHCR package links to one code repository.
 - A snapshot (a frozen environment packed with `overlay freeze`) belongs to its project. A push to a source's registry refuses it. Use [`project registry push`](../guides/project.mdx#publish-to-a-registry).
-- Newly published packages on GitHub Container Registry (GHCR) may default to private. If you want it public, change package visibility to public in GitHub's settings.
+- Newly published packages on GitHub Container Registry (GHCR) may default to private. To make one public, change package visibility to public in GitHub's settings.
 
 ### Log In to a Registry
 
@@ -504,11 +504,11 @@ condatainer registry missing --source lab star/2.7.11b 'grch38/*'
 - Pushing a build that is already published uploads nothing. It writes the tags that are missing, so a push that stopped part way is finished by running it again.
 - Pushing a different build of the same name moves the name tag to it, after asking. The older build keeps its build tag.
 - Each architecture has its own tags. Pushing one never changes another.
-- A snapshot has no name tag. Pull it by its identity, to a path you choose: `registry pull env@<identity> --prefix ./env.sqf`.
+- A snapshot has no name tag. Pull it by its identity, to a chosen path: `registry pull env@<identity> --prefix ./env.sqf`.
 
 ### Remove Overlays
 
-A registry keeps every published build until you remove it. Three forms clean up a source's repository:
+A registry keeps every published build until it is removed. Three forms clean up a source's repository:
 
 ```bash
 condatainer registry remove star/2.7.11b@9f2c1ab --source lab  # One build
@@ -529,8 +529,8 @@ condatainer registry gc --source lab                           # Builds no name 
 ### Registry Limits
 
 - GHCR limits how large one upload part may be and how fast requests may arrive. CondaTainer uploads a large overlay in several parts. When the registry asks it to slow down, it waits, and does not give up or build locally.
-- Docker Hub counts each overlay you pull against its [pull limit](https://docs.docker.com/docker-hub/usage/pulls/): 100 per 6 hours without a login, 200 with a free login.
-- A registry that does not allow deleting reports it when you run `remove` or `gc`. Remove in the registry's own console.
+- Docker Hub counts each pulled overlay against its [pull limit](https://docs.docker.com/docker-hub/usage/pulls/): 100 per 6 hours without a login, 200 with a free login.
+- A registry that does not allow deleting reports it when `remove` or `gc` runs. Remove in the registry's own console.
 
 ### What May Be Published
 

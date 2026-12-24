@@ -42,7 +42,7 @@ func CheckArchive(source string) error {
 			return errors.New("the --from link is not valid")
 		}
 		switch strings.TrimPrefix(link.Host, "www.") {
-		case "github.com", "gitlab.com", "codeberg.org":
+		case "github.com", "gitlab.com", "codeberg.org", "gitea.com":
 			if strings.Count(strings.Trim(link.Path, "/"), "/") < 2 {
 				return fmt.Errorf("%w; give the link of one release file", ErrProjectLink)
 			}

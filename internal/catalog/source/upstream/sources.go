@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -207,8 +208,23 @@ type Asset struct {
 	Size int64
 }
 
-// LatestRelease is the release GitHub calls the latest of repo, which is no draft and no pre-release.
-func (c *Client) LatestRelease(ctx context.Context, repo string) (Release, error) {
+// LatestRelease is the newest release of repo on host, which is github.com, gitlab.com, codeberg.org or gitea.com. All but GitLab leave out a pre-release.
+func (c *Client) LatestRelease(ctx context.Context, host, repo string) (Release, error) {
+	switch host {
+	case "github.com":
+		return c.latest(ctx, c.GitHub+"/repos/"+repo+"/releases/latest")
+	case "codeberg.org":
+		return c.latest(ctx, c.Codeberg+"/api/v1/repos/"+repo+"/releases/latest")
+	case "gitea.com":
+		return c.latest(ctx, c.Gitea+"/api/v1/repos/"+repo+"/releases/latest")
+	case "gitlab.com":
+		return c.latestGitLab(ctx, repo)
+	}
+	return Release{}, fmt.Errorf("the releases on %s are not read", host)
+}
+
+// latest reads a release as GitHub, Gitea and Forgejo, which Codeberg runs, all describe it.
+func (c *Client) latest(ctx context.Context, address string) (Release, error) {
 	var out struct {
 		Tag    string `json:"tag_name"`
 		Assets []struct {
@@ -217,12 +233,42 @@ func (c *Client) LatestRelease(ctx context.Context, repo string) (Release, error
 			Size int64
 		}
 	}
-	if err := c.json(ctx, fmt.Sprintf("%s/repos/%s/releases/latest", c.GitHub, repo), &out); err != nil {
+	if err := c.json(ctx, address, &out); err != nil {
 		return Release{}, err
 	}
 	r := Release{Tag: out.Tag}
 	for _, a := range out.Assets {
 		r.Assets = append(r.Assets, Asset(a))
+	}
+	return r, nil
+}
+
+// latestGitLab is the newest release of a GitLab project, with no sizes.
+//   - The files are the links the project added. A link's name may be a description, so the file name is the end of its address.
+//   - The direct address has the tag in it as written, where the address behind it may have the version escaped.
+//   - For a file on another server the direct address answers with a page that asks before it goes on, so the address behind it is taken.
+func (c *Client) latestGitLab(ctx context.Context, project string) (Release, error) {
+	var out struct {
+		Tag    string `json:"tag_name"`
+		Assets struct {
+			Links []struct {
+				URL    string
+				Direct string `json:"direct_asset_url"`
+			}
+		}
+	}
+	if err := c.json(ctx, c.GitLab+"/api/v4/projects/"+url.PathEscape(project)+"/releases/permalink/latest", &out); err != nil {
+		return Release{}, err
+	}
+	r := Release{Tag: out.Tag}
+	for _, l := range out.Assets.Links {
+		address := l.Direct
+		if !strings.HasPrefix(l.URL, "https://gitlab.com/") {
+			address = l.URL
+		}
+		if link, err := url.Parse(address); err == nil {
+			r.Assets = append(r.Assets, Asset{Name: path.Base(link.Path), URL: address})
+		}
 	}
 	return r, nil
 }

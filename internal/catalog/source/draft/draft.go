@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/build/archive"
@@ -29,10 +30,10 @@ var (
 	ErrExists = errors.New("recipe exists")
 )
 
-// Project is a repository on GitHub, or an npm package.
+// Project is a repository on GitHub, GitLab, Codeberg or Gitea, or an npm package.
 type Project struct {
-	// Repo is the owner/name of a repository, and empty for a package.
-	Repo string
+	// Host is the server of a repository, such as github.com, and Repo its owner/name there. A package has neither.
+	Host, Repo string
 	// Package is the name of an npm package.
 	Package string
 }
@@ -48,18 +49,24 @@ func ParseProject(arg string) (Project, error) {
 		}
 		return Project{Package: name}, nil
 	}
-	refused := utils.Refuse(ErrProject, "source draft takes https://github.com/owner/name or npm:package")
+	refused := utils.Refuse(ErrProject, "source draft takes the https:// link of a project on GitHub, GitLab, Codeberg or Gitea, or npm:package")
 	link, err := url.Parse(arg)
 	if err != nil || link.Scheme != "https" && link.Scheme != "http" {
 		return Project{}, refused
 	}
 	parts := strings.Split(strings.Trim(link.Path, "/"), "/")
-	switch strings.TrimPrefix(link.Host, "www.") {
-	case "github.com":
-		if len(parts) < 2 {
-			return Project{}, utils.Refuse(ErrProject, "%s names no project: https://github.com/owner/name", arg)
+	switch host := strings.TrimPrefix(link.Host, "www."); host {
+	case "github.com", "gitlab.com", "codeberg.org", "gitea.com":
+		// On GitLab a project may be in groups of groups, and a page in it comes after /-/.
+		if host != "gitlab.com" {
+			parts = parts[:min(2, len(parts))]
+		} else if page := slices.Index(parts, "-"); page >= 0 {
+			parts = parts[:page]
 		}
-		return Project{Repo: parts[0] + "/" + strings.TrimSuffix(parts[1], ".git")}, nil
+		if len(parts) < 2 {
+			return Project{}, utils.Refuse(ErrProject, "%s is not a project link, such as https://%s/owner/name", arg, host)
+		}
+		return Project{Host: host, Repo: strings.TrimSuffix(strings.Join(parts, "/"), ".git")}, nil
 	case "npmjs.com":
 		if parts[0] != "package" {
 			return Project{}, refused
@@ -149,7 +156,7 @@ func Make(ctx context.Context, c *upstream.Client, p Project, opts Options) (Dra
 	if p.Package != "" {
 		return npm(ctx, c, p.Package, opts)
 	}
-	return gitHub(ctx, c, p.Repo, opts)
+	return repository(ctx, c, p, opts)
 }
 
 // release is what a host says about the newest release of a project.
@@ -160,11 +167,12 @@ type release struct {
 	files       choice
 }
 
-// gitHub makes the recipe of a repository.
-func gitHub(ctx context.Context, c *upstream.Client, repo string, opts Options) (Draft, error) {
-	latest, err := c.LatestRelease(ctx, repo)
+// repository makes the recipe of a repository.
+func repository(ctx context.Context, c *upstream.Client, p Project, opts Options) (Draft, error) {
+	page := "https://" + p.Host + "/" + p.Repo
+	latest, err := c.LatestRelease(ctx, p.Host, p.Repo)
 	if notFound(err) {
-		return Draft{}, fmt.Errorf("%s is no public project with a release: %w", repo, err)
+		return Draft{}, fmt.Errorf("%s is not a public project, or has no release: %w", page, err)
 	}
 	if err != nil {
 		return Draft{}, err
@@ -173,14 +181,20 @@ func gitHub(ctx context.Context, c *upstream.Client, repo string, opts Options) 
 	if err != nil {
 		return Draft{}, err
 	}
-	files, err := choose(latest.Assets, opts.Asset, true)
+	// A GitLab release may link anything, such as the files of one CI job.
+	assets := slices.DeleteFunc(slices.Clone(latest.Assets), func(a upstream.Asset) bool { return templated(a.URL, version) == a.URL })
+	if len(assets) == 0 && len(latest.Assets) > 0 {
+		return Draft{}, utils.Refuse(ErrNoFile, "no file link of the release contains the version %s, so a recipe cannot follow new versions", version)
+	}
+	files, err := choose(assets, opts.Asset, true)
 	if err != nil {
 		return Draft{}, err
 	}
-	return fromFiles(ctx, release{
-		version: version, url: "https://github.com/" + repo, files: files,
-		update: updateLine("github", repo, regex, version),
-	}, opts)
+	update := updateLine("git", page, regex, version)
+	if p.Host == "github.com" {
+		update = updateLine("github", p.Repo, regex, version)
+	}
+	return fromFiles(ctx, release{version: version, url: page, update: update, files: files}, opts)
 }
 
 func notFound(err error) bool {
@@ -216,6 +230,9 @@ func fromFiles(ctx context.Context, rel release, opts Options) (Draft, error) {
 		r.Step = "# TODO: the layout of the archive is not recognized. Check where this step puts its files.\n" +
 			archive.Layout{Kind: archive.Prefix, Strip: 1}.Script(appOf(opts.Name))
 		d.warn("the layout of %s is not recognized. Finish the unpack step in the recipe", first.file.Name)
+		if first.file.name.Arch == "" {
+			d.warn("%s may be source code: its name has no CPU, and no program was found in it", first.file.Name)
+		}
 	}
 	if strings.Contains(rel.version, ".") {
 		r.Step = templated(r.Step, rel.version)

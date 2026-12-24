@@ -113,20 +113,24 @@ func TestTemplated(t *testing.T) {
 
 func TestParseProject(t *testing.T) {
 	for arg, want := range map[string]string{
-		"https://github.com/BurntSushi/ripgrep":     "BurntSushi/ripgrep",
-		"https://github.com/BurntSushi/ripgrep.git": "BurntSushi/ripgrep",
-		"npm:esbuild":       "esbuild",
-		"npm:@openai/codex": "@openai/codex",
+		"https://github.com/BurntSushi/ripgrep":                                "github.com/BurntSushi/ripgrep",
+		"https://github.com/BurntSushi/ripgrep.git":                            "github.com/BurntSushi/ripgrep",
+		"https://codeberg.org/a/b/releases":                                    "codeberg.org/a/b",
+		"https://gitea.com/a/b/releases":                                       "gitea.com/a/b",
+		"https://gitlab.com/a/b.git":                                           "gitlab.com/a/b",
+		"https://gitlab.com/a/b/c/-/releases/v1":                               "gitlab.com/a/b/c",
+		"npm:esbuild":                                                          "esbuild",
+		"npm:@openai/codex":                                                    "@openai/codex",
 		"https://www.npmjs.com/package/@openai/codex/v/0.1.0":                  "@openai/codex",
 		"https://registry.npmjs.org/@openai/codex/-/codex-0.1.0.tgz":           "@openai/codex",
 		"https://registry.npmjs.org/esbuild/-/esbuild-0.1.0.tgz":               "esbuild",
-		"https://www.github.com/a/b/releases/download/v1/b-linux-amd64.tar.gz": "a/b",
+		"https://www.github.com/a/b/releases/download/v1/b-linux-amd64.tar.gz": "github.com/a/b",
 	} {
-		if p, err := ParseProject(arg); err != nil || p.Repo+p.Package != want {
+		if p, err := ParseProject(arg); err != nil || strings.TrimPrefix(p.Host+"/"+p.Repo+p.Package, "/") != want {
 			t.Errorf("ParseProject(%q) = %v, %v", arg, p, err)
 		}
 	}
-	for _, arg := range []string{"github.com/a/b", "https://github.com/a", "https://example.org/a/b.tar.gz", "a/b", "", "npm:", "npm:a/b", "npm:x@1.2", "https://www.npmjs.com/~me", "https://www.npmjs.com/package", "https://registry.npmjs.org"} {
+	for _, arg := range []string{"github.com/a/b", "https://github.com/a", "https://gitlab.com/a/-/b", "https://example.org/a/b.tar.gz", "a/b", "", "npm:", "npm:a/b", "npm:x@1.2", "https://www.npmjs.com/~me", "https://www.npmjs.com/package", "https://registry.npmjs.org"} {
 		if _, err := ParseProject(arg); !errors.Is(err, ErrProject) {
 			t.Errorf("ParseProject(%q): %v", arg, err)
 		}

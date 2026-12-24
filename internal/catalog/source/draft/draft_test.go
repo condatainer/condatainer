@@ -74,7 +74,7 @@ func draftOf(t *testing.T, tag string, files map[string]string, bin ...string) (
 	defer srv.Close()
 	c := upstream.New()
 	c.GitHub, c.Waits = srv.URL, nil
-	return Make(t.Context(), c, Project{Repo: "o/app"}, Options{
+	return Make(t.Context(), c, Project{Host: "github.com", Repo: "o/app"}, Options{
 		Name: "app", Bin: bin, Dir: t.TempDir(),
 		Download: func(_ context.Context, a upstream.Asset, path string) error {
 			return os.WriteFile(path, []byte(files[a.Name]), 0o644)
@@ -166,6 +166,82 @@ func TestDraft(t *testing.T) {
 				t.Errorf("warnings = %q, want %q", said, c.warns)
 			}
 		})
+	}
+}
+
+// draftFrom drafts the project of repo on host from the one document its API gives, at path.
+func draftFrom(t *testing.T, host, repo, path, document string, files map[string]string) (Draft, error) {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.EscapedPath() != path {
+			http.NotFound(w, r)
+			return
+		}
+		w.Write([]byte(document)) //nolint:errcheck
+	}))
+	defer srv.Close()
+	c := upstream.New()
+	c.GitLab, c.Codeberg, c.Gitea, c.Waits = srv.URL, srv.URL, srv.URL, nil
+	return Make(t.Context(), c, Project{Host: host, Repo: repo}, Options{
+		Name: "app", Dir: t.TempDir(),
+		Download: func(_ context.Context, a upstream.Asset, path string) error {
+			return os.WriteFile(path, []byte(files[a.Name]), 0o644)
+		},
+	})
+}
+
+func TestDraftHosts(t *testing.T) {
+	files := map[string]string{"app-linux-amd64": program(t, elf.EM_X86_64, ""), "app-linux-arm64": program(t, elf.EM_AARCH64, "")}
+	const (
+		gitLab = "/api/v4/projects/g%2Fsub%2Fapp/releases/permalink/latest"
+		direct = "https://gitlab.com/g/sub/app/-/releases/v1.2.3/downloads/bin/"
+		job    = "https://gitlab.com/g/sub/app/-/jobs/12/artifacts/download"
+	)
+	for _, c := range []struct{ host, repo, path, document, link, update string }{
+		{"gitlab.com", "g/sub/app", gitLab,
+			`{"tag_name":"v1.2.3","assets":{"links":[
+				{"name":"binary: Linux amd64","url":"https://gitlab.com/api/v4/1%2E2%2E3/x","direct_asset_url":"` + direct + `app-linux-amd64"},
+				{"name":"binary: Linux arm64","url":"https://gitlab.com/api/v4/1%2E2%2E3/y","direct_asset_url":"` + direct + `app-linux-arm64"},
+				{"name":"Linux (x86_64)","url":"` + job + `","direct_asset_url":"` + job + `"}]}}`,
+			"https://gitlab.com/g/sub/app/-/releases/v{{version}}/downloads/bin/app-linux-",
+			"source=git query=https://gitlab.com/g/sub/app regex=@semver min=1.2.3"},
+		{"gitlab.com", "g/sub/app", gitLab,
+			`{"tag_name":"v1.2.3","assets":{"links":[
+				{"name":"amd64","url":"https://cdn.example.org/v1.2.3/app-linux-amd64","direct_asset_url":"` + direct + `app-linux-amd64"},
+				{"name":"arm64","url":"https://cdn.example.org/v1.2.3/app-linux-arm64","direct_asset_url":"` + direct + `app-linux-arm64"}]}}`,
+			"https://cdn.example.org/v{{version}}/app-linux-",
+			"source=git query=https://gitlab.com/g/sub/app regex=@semver min=1.2.3"},
+		{"codeberg.org", "o/app", "/api/v1/repos/o/app/releases/latest",
+			`{"tag_name":"v1.2.3","assets":[{"name":"app-linux-amd64","browser_download_url":"https://codeberg.org/o/app/releases/download/v1.2.3/app-linux-amd64"},
+				{"name":"app-linux-arm64","browser_download_url":"https://codeberg.org/o/app/releases/download/v1.2.3/app-linux-arm64"}]}`,
+			"https://codeberg.org/o/app/releases/download/v{{version}}/app-linux-",
+			"source=git query=https://codeberg.org/o/app regex=@semver min=1.2.3"},
+		{"gitea.com", "o/app", "/api/v1/repos/o/app/releases/latest",
+			`{"tag_name":"v1.2.3","assets":[{"name":"app-linux-amd64","browser_download_url":"https://gitea.com/o/app/releases/download/v1.2.3/app-linux-amd64"},
+				{"name":"app-linux-arm64","browser_download_url":"https://gitea.com/o/app/releases/download/v1.2.3/app-linux-arm64"}]}`,
+			"https://gitea.com/o/app/releases/download/v{{version}}/app-linux-",
+			"source=git query=https://gitea.com/o/app regex=@semver min=1.2.3"},
+	} {
+		d, err := draftFrom(t, c.host, c.repo, c.path, c.document, files)
+		if err != nil {
+			t.Fatal(err)
+		}
+		check(t, d.Text)
+		for _, want := range []string{"#URL: https://" + c.host + "/" + c.repo + "\n", "arch=amd64 url=" + c.link + "amd64", "arch=arm64 url=" + c.link + "arm64", c.update} {
+			if !strings.Contains(d.Text, want) {
+				t.Errorf("no %q in\n%s", want, d.Text)
+			}
+		}
+	}
+	if _, err := draftFrom(t, "gitlab.com", "g/sub/app", gitLab, `{"tag_name":"v1.2.3","assets":{"links":[{"direct_asset_url":"`+job+`"}]}}`, nil); !errors.Is(err, ErrNoFile) {
+		t.Errorf("links with no version: %v", err)
+	}
+}
+
+func TestDraftSourceCode(t *testing.T) {
+	d, err := draftOf(t, "v1.2.3", map[string]string{"app-1.2.3.tar.gz": tarGz(t, "#!/bin/sh\n", "app-1.2.3/scripts/test.sh")})
+	if err != nil || !strings.Contains(strings.Join(d.Warnings, "\n"), "may be source code") {
+		t.Errorf("warnings %q, %v", d.Warnings, err)
 	}
 }
 

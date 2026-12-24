@@ -21,11 +21,11 @@ import (
 
 var sourceDraftCmd = &cobra.Command{
 	Use:   "draft [flags] <project>",
-	Short: "Write a recipe for an app from GitHub or npm",
+	Short: "Write a recipe for an app from its project",
 	Long: `Write a recipe for an app that ships as an archive or a program.
 
 The project is one of:
-  https://github.com/<owner>/<name>
+  https://<site>/<owner>/<name>  GitHub|GitLab|Codeberg|Gitea
   npm:<package>
 
 It reads the latest release and writes <name>-template.
@@ -138,7 +138,7 @@ func condaHas(ctx context.Context, c *upstream.Client, name string, channels []s
 			said = append(said, fmt.Sprintf("cannot check whether %s has %s: %v", channel, name, err))
 		case len(found.Values) > 0:
 			newest := slices.MaxFunc(found.Values, utils.CompareVersions)
-			return append(said, fmt.Sprintf("Conda has %s %s in %s. Check that the app needs its own recipe", name, newest, channel))
+			return append(said, fmt.Sprintf("%s %s is on %s, so it may not need a recipe", name, newest, channel))
 		}
 	}
 	return said

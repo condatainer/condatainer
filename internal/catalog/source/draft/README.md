@@ -1,0 +1,17 @@
+# internal/catalog/source/draft
+
+Writes a recipe for a project from the files of its latest release, for `source draft`.
+
+## Decisions
+
+- It takes projects, not links to files. A project gives a list of versions, which is what makes a recipe worth keeping.
+- A guess that would be silent is a refusal or a warning, since a manager checks the result.
+  - Several programs in one release are listed, and none is taken.
+  - A layout that is not recognized is written with a plain unpack step and a warning. `create --from` refuses it, since its user has no recipe to finish.
+- amd64 is chosen first on any machine, so a project gives the same recipe everywhere.
+- A musl build is tried first and kept only when it is self-contained. The inspection decides, not the name.
+- The arm64 file is found by comparing names with the CPU taken out. It is never built from the amd64 name, since a project mixes words such as `x86_64` and `arm64`.
+- The arm64 file is downloaded and inspected too. No arm64 machine tests the recipe, so this is its only check.
+- One unpack step serves both architectures, so an arm64 file with another layout is left out with a warning.
+- `min=` is the version drafted. An older release may name its files in another way, and nothing has checked it.
+- An app that Conda has is a warning. A Conda build can behave differently, and a shared name does not make a shared package.

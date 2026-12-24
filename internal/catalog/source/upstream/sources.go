@@ -194,6 +194,39 @@ func (c *Client) releases(ctx context.Context, repo string) ([]string, error) {
 	return nil, endless(repo)
 }
 
+// Release is one release of a project, with the files it offers.
+type Release struct {
+	Tag    string
+	Assets []Asset
+}
+
+// Asset is one file of a release.
+type Asset struct {
+	Name string
+	URL  string
+	Size int64
+}
+
+// LatestRelease is the release GitHub calls the latest of repo, which is no draft and no pre-release.
+func (c *Client) LatestRelease(ctx context.Context, repo string) (Release, error) {
+	var out struct {
+		Tag    string `json:"tag_name"`
+		Assets []struct {
+			Name string
+			URL  string `json:"browser_download_url"`
+			Size int64
+		}
+	}
+	if err := c.json(ctx, fmt.Sprintf("%s/repos/%s/releases/latest", c.GitHub, repo), &out); err != nil {
+		return Release{}, err
+	}
+	r := Release{Tag: out.Tag}
+	for _, a := range out.Assets {
+		r.Assets = append(r.Assets, Asset(a))
+	}
+	return r, nil
+}
+
 func endless(what string) error {
 	return fmt.Errorf("%s did not end in %d pages, and a cut list reads as removed versions", what, maxPages)
 }

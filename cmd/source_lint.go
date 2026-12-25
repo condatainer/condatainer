@@ -41,19 +41,11 @@ Exits 1 when it finds a problem.`,
 	Args:         cobra.MinimumNArgs(1),
 	SilenceUsage: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		kind, err := source.ParseKind(sourceLintKind)
-		if err != nil {
-			return err
-		}
-		level, err := source.ParseLevel(sourceLintLevel)
-		if err != nil {
-			return err
-		}
 		check := source.Lint
 		if sourceLintFix {
 			check = source.Fix
 		}
-		res, err := check(args, kind, level)
+		res, err := check(args, source.Kind(sourceLintKind), source.Level(sourceLintLevel))
 		if err != nil {
 			return err
 		}
@@ -84,9 +76,8 @@ var (
 )
 
 func init() {
-	addKindFlag(sourceLintCmd, &sourceLintKind, "build", "run", "helper")
+	addKindFlag(sourceLintCmd, &sourceLintKind, source.KindBuild, source.KindRun, source.KindHelper)
 	sourceLintCmd.Flags().BoolVar(&sourceLintFix, "fix", false, "Rename old names and write #MIN_VERSION:")
-	sourceLintCmd.Flags().StringVar(&sourceLintLevel, "level", string(source.LevelRetired), "Names that are problems: retired or deprecated")
-	_ = sourceLintCmd.RegisterFlagCompletionFunc("level", cobra.FixedCompletions(
-		[]string{string(source.LevelRetired), string(source.LevelDeprecated)}, cobra.ShellCompDirectiveNoFileComp))
+	sourceLintLevel = string(source.LevelRetired)
+	choiceFlag(sourceLintCmd, &sourceLintLevel, "level", "", source.Levels, "Names that are problems", "")
 }

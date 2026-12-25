@@ -22,6 +22,7 @@ import (
 
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/registry/coord"
+	"github.com/condatainer/condatainer/internal/utils/choice"
 )
 
 // SchemaVersion is the lock format this build reads and writes.
@@ -132,6 +133,9 @@ const (
 	// much to ask when it is not.
 	MatchIdentity Match = "identity"
 )
+
+// Matches are the values a person chooses from.
+var Matches = choice.Of(MatchIdentity, MatchEquivalence)
 
 // Normalize fills in the default, so a zero value is the ordinary mode rather
 // than the strict one.

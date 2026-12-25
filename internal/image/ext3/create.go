@@ -16,6 +16,7 @@ import (
 	"github.com/condatainer/condatainer/internal/logging"
 	"github.com/condatainer/condatainer/internal/toolpath"
 	"github.com/condatainer/condatainer/internal/utils"
+	"github.com/condatainer/condatainer/internal/utils/choice"
 )
 
 // ---------------------------------------------------------
@@ -54,19 +55,26 @@ var (
 	ProfileLarge = Profile{InodeRatio: 1048576, ReservedPerc: 3}
 )
 
-// ParseProfile resolves a profile name (small/balanced/large, or an alias) to its
-// Profile. An empty name selects the default; an unrecognized name is an error.
+// Profiles are the names of the tuning profiles.
+var Profiles = choice.Set{
+	{Name: "small", Aliases: []string{"conda", "python"}},
+	{Name: "balanced", Aliases: []string{"default"}},
+	{Name: "large", Aliases: []string{"data", "genome"}},
+}
+
+// ParseProfile returns the profile a name of Profiles selects.
 func ParseProfile(name string) (Profile, error) {
-	switch strings.ToLower(name) {
-	case "small", "conda", "python":
-		return ProfileSmall, nil
-	case "large", "data", "genome":
-		return ProfileLarge, nil
-	case "balanced", "default", "":
-		return ProfileDefault, nil
-	default:
-		return Profile{}, fmt.Errorf("unknown profile %q (want: small/conda/python, balanced/default, large/data/genome)", name)
+	parsed, err := Profiles.Parse(name)
+	if err != nil {
+		return Profile{}, fmt.Errorf("unknown profile %q: %w", name, err)
 	}
+	switch parsed {
+	case "small":
+		return ProfileSmall, nil
+	case "large":
+		return ProfileLarge, nil
+	}
+	return ProfileDefault, nil
 }
 
 // ---------------------------------------------------------

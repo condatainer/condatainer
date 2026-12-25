@@ -33,7 +33,7 @@ var helperUpgradeCmd = &cobra.Command{
 
 func init() {
 	sourceFlag(helperUpgradeCmd)
-	helperUpgradeCmd.Flags().StringVarP(&helperLayer, "layer", "l", "", "Limit to a layer: "+layerChoices+" (default: every layer)")
+	layerFlag(helperUpgradeCmd, &helperLayer, "Limit to a layer", " (default: every layer)")
 }
 
 func runHelperUpgrade(cmd *cobra.Command, args []string) error {

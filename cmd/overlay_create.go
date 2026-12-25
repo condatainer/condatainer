@@ -42,12 +42,6 @@ func init() {
 	registerOverlayCreateFlags(overlayCreateCmd)
 }
 
-// overlayProfileFlag returns the chosen overlay profile.
-func overlayProfileFlag(cmd *cobra.Command) string {
-	v, _ := cmd.Flags().GetString("profile")
-	return v
-}
-
 // runOverlayCreate implements 'overlay create'. It resolves the target path, parses the flags registered by
 // registerOverlayCreateFlags, then builds the overlay with exec.CreateCondaOverlay.
 func runOverlayCreate(cmd *cobra.Command, args []string) {
@@ -85,7 +79,7 @@ func runOverlayCreate(cmd *cobra.Command, args []string) {
 	sizeStr, _ := cmd.Flags().GetString("size")
 	fakeroot, _ := cmd.Flags().GetBool("fakeroot")
 	sparse, _ := cmd.Flags().GetBool("sparse")
-	profile := overlayProfileFlag(cmd)
+	profileName, _ := cmd.Flags().GetString("profile")
 	envFile, _ := cmd.Flags().GetString("file")
 
 	if envFile != "" && len(packages) > 0 {
@@ -101,12 +95,9 @@ func runOverlayCreate(cmd *cobra.Command, args []string) {
 	}
 	sizeMB := int(sizeMB64)
 
-	// Unknown profile names fall back to balanced, but warn so a typo is visible.
-	resolvedProfile, err := ext3.ParseProfile(profile)
+	profile, err := ext3.ParseProfile(profileName)
 	if err != nil {
-		utils.PrintWarning("Unknown profile %q, using 'balanced'. Valid: %s",
-			profile, strings.Join(overlayProfiles, ", "))
-		resolvedProfile = ext3.ProfileDefault
+		ExitWithError("%v", err)
 	}
 
 	uid, gid := os.Getuid(), os.Getgid()
@@ -118,7 +109,7 @@ func runOverlayCreate(cmd *cobra.Command, args []string) {
 		SizeMB:         sizeMB,
 		UID:            uid,
 		GID:            gid,
-		Profile:        resolvedProfile,
+		Profile:        profile,
 		Sparse:         sparse,
 		FilesystemType: "ext3",
 	}

@@ -31,7 +31,7 @@ var (
 )
 
 func init() {
-	helperListCmd.Flags().StringVarP(&helperLayer, "layer", "l", "", "Limit to a layer: "+layerChoices)
+	layerFlag(helperListCmd, &helperLayer, "Limit to a layer", "")
 	helperListCmd.Flags().BoolVarP(&helperListOne, "one", "1", false, "One entry per line (disable multi-column layout)")
 	helperListCmd.Flags().BoolVar(&helperListDescription, "desc", false, "Show the description of each helper")
 }

@@ -36,7 +36,7 @@ func newRegistryResolveCommand(opts *registryOptions) *cobra.Command {
 	jsonFlag(resolve.Flags(), &asJSON)
 	addEndpointFlags(resolve, opts)
 	resolve.Flags().StringVar(&opts.digest, "digest", "", "Check the copy with this digest (sha256:<hex>)")
-	resolve.Flags().StringVar(&opts.arch, "arch", "", "Machine architecture: amd64, arm64 or noarch")
+	choiceFlag(resolve, &opts.arch, "arch", "", registry.Archs, "Machine architecture", "")
 	return resolve
 }
 

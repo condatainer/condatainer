@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/config"
@@ -92,29 +93,20 @@ A time or a memory is saved with its unit: build.time 4 saves 4h.
 }
 
 func init() {
-	configSetCmd.Flags().StringVarP(&setLayer, "layer", "l", "", "Layer to write: "+layerChoices)
+	layerFlag(configSetCmd, &setLayer, "Layer to write", "")
 }
 
-// scalarConfigKeys returns all non-array config keys.
-func scalarConfigKeys() []string {
-	var out []string
-	for k, isArr := range knownConfigKeys() {
-		if !isArr {
-			out = append(out, k)
-		}
-	}
-	return out
-}
-
-// configSetKeysCompletion returns only scalar (non-array) config keys for `config set`.
+// configSetKeysCompletion completes a key, then its value. A list key takes several values, each offered once.
 func configSetKeysCompletion(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 	if len(args) == 0 {
-		return scalarConfigKeys(), cobra.ShellCompDirectiveNoFileComp
+		return configKeysCompletion(cmd, args, toComplete)
 	}
-	if len(args) == 1 {
-		return configValueCompletion(args[0]), cobra.ShellCompDirectiveNoFileComp
+	key, given := args[0], args[1:]
+	if len(given) > 0 && !isArrayKey(key) {
+		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
-	return nil, cobra.ShellCompDirectiveNoFileComp
+	values := slices.DeleteFunc(configValueCompletion(key), func(value string) bool { return slices.Contains(given, value) })
+	return values, cobra.ShellCompDirectiveNoFileComp
 }
 
 // recipeExists reports whether a module name resolves in any configured source.

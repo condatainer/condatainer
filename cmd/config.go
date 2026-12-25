@@ -115,8 +115,10 @@ func parseArrayValue(key, value string) string {
 	return value
 }
 
+// arrayKeyCompletion completes a list key, then one value for it.
 func arrayKeyCompletion(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-	if len(args) == 0 {
+	switch len(args) {
+	case 0:
 		var keys []string
 		for k, isArr := range knownConfigKeys() {
 			if isArr {
@@ -124,10 +126,8 @@ func arrayKeyCompletion(cmd *cobra.Command, args []string, toComplete string) ([
 			}
 		}
 		return keys, cobra.ShellCompDirectiveNoFileComp
-	}
-	if len(args) == 1 {
-		switch args[0] {
-		}
+	case 1:
+		return configValueCompletion(args[0]), cobra.ShellCompDirectiveNoFileComp
 	}
 	return nil, cobra.ShellCompDirectiveNoFileComp
 }

@@ -1,8 +1,8 @@
 package cmd
 
 import (
-	"strings"
-
+	"github.com/condatainer/condatainer/internal/catalog/source"
+	"github.com/condatainer/condatainer/internal/utils/choice"
 	"github.com/spf13/cobra"
 )
 
@@ -17,9 +17,6 @@ func init() {
 }
 
 // addKindFlag adds --kind to a member that reads files outside recipes/ and helpers/. kinds are the values it takes.
-func addKindFlag(cmd *cobra.Command, kind *string, kinds ...string) {
-	cmd.Flags().StringVar(kind, "kind", "", "Kind of a file outside recipes/ and helpers/: "+strings.Join(kinds[:len(kinds)-1], ", ")+" or "+kinds[len(kinds)-1])
-	_ = cmd.RegisterFlagCompletionFunc("kind", func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
-		return kinds, cobra.ShellCompDirectiveNoFileComp
-	})
+func addKindFlag(cmd *cobra.Command, kind *string, kinds ...source.Kind) {
+	choiceFlag(cmd, kind, "kind", "", choice.Of(kinds...), "Kind of a file outside recipes/ and helpers/", "")
 }

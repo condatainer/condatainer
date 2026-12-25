@@ -19,8 +19,7 @@ var shellRemoveCmd = &cobra.Command{
 }
 
 func init() {
-	shellRemoveCmd.Flags().StringVar(&shellName, "shell", "",
-		"bash, zsh, or fish; default: all of them")
+	choiceFlag(shellRemoveCmd, &shellName, "shell", "", shell.Choices, "Shell to clean", " (default: all)")
 }
 
 func runShellRemove(cmd *cobra.Command, _ []string) error {

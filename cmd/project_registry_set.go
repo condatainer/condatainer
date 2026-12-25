@@ -5,6 +5,7 @@ import (
 
 	"github.com/condatainer/condatainer/internal/project/lock"
 	"github.com/condatainer/condatainer/internal/project/publish"
+	"github.com/condatainer/condatainer/internal/registry"
 	"github.com/condatainer/condatainer/internal/registry/coord"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/spf13/cobra"
@@ -39,7 +40,7 @@ func newProjectRegistrySetCmd() *cobra.Command {
 			previous := l.OCI
 			l.OCI = lock.OCI{
 				Push:     destination,
-				Audience: strings.ToLower(strings.TrimSpace(audience)),
+				Audience: audience,
 			}
 			fromOrigin, originPort := false, false
 			if cmd.Flags().Changed("code-url") {
@@ -72,7 +73,8 @@ func newProjectRegistrySetCmd() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&audience, "audience", "public", "Declare who can download from the registry: public or restricted")
+	audience = string(registry.Public)
+	choiceFlag(cmd, &audience, "audience", "", registry.Audiences, "Declare who can download from the registry", "")
 	cmd.Flags().StringVar(&codeURL, "code-url", "", "Code repository URL that published packages link to (default: origin remote)")
 	return cmd
 }

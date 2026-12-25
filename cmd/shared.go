@@ -4,11 +4,11 @@ import (
 	"context"
 	"fmt"
 	"iter"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/build"
@@ -30,8 +30,7 @@ import (
 // Search / filter helpers shared by avail, list, and remove
 // ============================================================================
 
-// searchSyntaxHint is the concise search-syntax note shared by the avail and
-// list help text.
+// searchSyntaxHint is the search-syntax note in the help of every command that searches names.
 const searchSyntaxHint = `Search terms:
 - Match by substring. Several terms must all match (AND).
 - Wildcards (*, ?) and regex also work.`
@@ -39,9 +38,6 @@ const searchSyntaxHint = `Search terms:
 // formatDescription wraps prose at word boundaries and indents every line.
 // A width of 0 keeps it on one line.
 // Long individual words are left intact rather than split.
-// layerChoices names the layers a --layer flag accepts, in the order they are read.
-const layerChoices = "u/user, e/extra-root, r/cnt-root"
-
 func formatDescription(description string, indent, width int) string {
 	words := strings.Fields(description)
 	if len(words) == 0 {
@@ -375,18 +371,6 @@ func ownFlag(tokens map[string]bool, arg string) (own, valueFollows bool) {
 	return own, false
 }
 
-// parseActivation validates a raw --activation value against
-// container.ActivationAll/Env/None.
-func parseActivation(raw string) (container.ActivationMode, error) {
-	v := container.ActivationMode(strings.ToLower(strings.TrimSpace(raw)))
-	switch v {
-	case container.ActivationAll, container.ActivationEnv, container.ActivationNone:
-		return v, nil
-	default:
-		return "", fmt.Errorf("invalid activation %q: want all, env, or none", raw)
-	}
-}
-
 // Exit codes used by various commands
 const (
 	// Generic error code
@@ -548,6 +532,7 @@ func overlaySuggestions(includeImg bool, toComplete string) ([]string, cobra.She
 //   - Names come from the directory listing and the project's lock. No image is opened.
 //   - It scans unaliased: container.InstalledOverlays keys bare names by the configured default_distro, which is wrong to suggest in a project that selected another one. addDistroAliasChoices adds the project-aware aliases instead.
 //   - A pinned name is offered even when nothing installed answers to it, since a project resolves it through its pin.
+//   - The picker opens only when a name is among the choices, never for files alone.
 func overlayChoices(includeImg, aliases bool, toComplete string) ([]string, cobra.ShellCompDirective) {
 	scan, err := image.ScanOverlays(image.ScanOptions{})
 	if err != nil {
@@ -574,18 +559,15 @@ func overlayChoices(includeImg, aliases bool, toComplete string) ([]string, cobr
 		addDistroAliasChoices(distro, installed, choices, toComplete)
 	}
 
+	directive := cobra.ShellCompDirectiveNoFileComp
+	if len(choices) > 0 {
+		directive |= directivePicker
+	}
 	for _, candidate := range localOverlaySuggestions(toComplete, includeImg) {
 		choices[candidate] = struct{}{}
 	}
 
-	suggestions := make([]string, 0, len(choices))
-	for choice := range choices {
-		suggestions = append(suggestions, choice)
-	}
-	sort.Strings(suggestions)
-
-	// Add space after completions (all suggestions are files now, no folders)
-	return suggestions, cobra.ShellCompDirectiveNoFileComp
+	return slices.Sorted(maps.Keys(choices)), directive
 }
 
 // findLocalFilesWithFilter is a shared helper for finding local files recursively

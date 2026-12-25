@@ -27,7 +27,7 @@ var configSourceRemoveCmd = &cobra.Command{
 }
 
 func init() {
-	configSourceRemoveCmd.Flags().StringVarP(&setLayer, "layer", "l", "", "Layer to write: "+layerChoices)
+	layerFlag(configSourceRemoveCmd, &setLayer, "Layer to write", "")
 }
 
 func runSourceRemove(cmd *cobra.Command, args []string) error {

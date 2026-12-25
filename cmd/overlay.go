@@ -19,9 +19,6 @@ var overlayCmd = &cobra.Command{
 	Short: "Manage writable ext3 overlays",
 }
 
-// overlayProfiles are the selectable filesystem tuning profiles for a new image.
-var overlayProfiles = []string{"small", "balanced", "large"}
-
 func init() {
 	rootCmd.AddCommand(overlayCmd)
 	overlayCmd.AddCommand(overlayCreateCmd, resizeCmd, infoCmd, fscheckCmd, chownCmd, exportCmd,
@@ -29,23 +26,13 @@ func init() {
 }
 
 // registerOverlayCreateFlags registers the full flag set for creating an overlay.
-// --profile matches image/ext3's Profile vocabulary.
 func registerOverlayCreateFlags(cmd *cobra.Command) {
 	cmd.Flags().StringP("size", "s", ext3.DefaultSize, "Set overlay size; a bare number is GiB")
-	cmd.Flags().StringP("profile", "p", "balanced", "Overlay profile: small/balanced/large files")
+	profile := "balanced"
+	choiceFlag(cmd, &profile, "profile", "p", ext3.Profiles, "Tune for the size of the files", "")
 	cmd.Flags().Bool("fakeroot", false, "Create a fakeroot-compatible overlay (owned by root)")
 	cmd.Flags().BoolP("sparse", "S", false, "Create a sparse overlay (no pre-allocation)")
 	cmd.Flags().StringP("file", "f", "", "Initialize with a Conda environment file (.yml/.yaml) or explicit spec (.txt)")
-
-	cmd.RegisterFlagCompletionFunc("profile", func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-		res := make([]string, 0, len(overlayProfiles))
-		for _, o := range overlayProfiles {
-			if toComplete == "" || strings.HasPrefix(o, toComplete) {
-				res = append(res, o)
-			}
-		}
-		return res, cobra.ShellCompDirectiveNoFileComp
-	}) //nolint:errcheck
 
 	cmd.RegisterFlagCompletionFunc("file", func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 		return nil, cobra.ShellCompDirectiveFilterFileExt

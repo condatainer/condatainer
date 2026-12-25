@@ -15,6 +15,7 @@ import (
 	artifactcache "github.com/condatainer/condatainer/internal/artifact/cache"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/project/lock"
+	"github.com/spf13/cobra"
 )
 
 // MatchesOrAliasWithText matches against a name and a description: AND terms may be
@@ -111,6 +112,20 @@ func TestOverlayChoicesWithoutAliases(t *testing.T) {
 	}
 }
 
+// Installed names open the picker. Files alone do not.
+func TestOverlayChoicesOpensThePickerForNames(t *testing.T) {
+	t.Chdir(t.TempDir())
+	writeInstalledImages(t, "fastp--1.1.0.sqf")
+	if err := os.WriteFile("env.img", nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for word, want := range map[string]bool{"": true, "fa": true, "en": false, "./": false} {
+		if _, directive := overlayChoices(true, true, word); (directive&directivePicker != 0) != want {
+			t.Errorf("%q: picker = %v, want %v", word, !want, want)
+		}
+	}
+}
+
 // Standing in a project, completion offers its pinned names, aliased under the
 // project's distro, whether or not anything is installed.
 func TestOverlayChoicesOffersProjectPins(t *testing.T) {
@@ -199,4 +214,23 @@ func TestFlagBinds(t *testing.T) {
 	if _, err := flagBinds([]string{"/a", "/src:ro"}); !errors.Is(err, mount.ErrBind) || !strings.Contains(err.Error(), "/src:ro") {
 		t.Errorf("err = %v, want /src:ro refused", err)
 	}
+}
+
+// Every command with --layer or --source completes it.
+func TestLayerAndSourceFlagCompletion(t *testing.T) {
+	var check func(*cobra.Command)
+	check = func(cmd *cobra.Command) {
+		for _, name := range []string{"layer", "source"} {
+			if cmd.Flags().Lookup(name) == nil {
+				continue
+			}
+			if _, ok := cmd.GetFlagCompletionFunc(name); !ok {
+				t.Errorf("%s does not complete --%s", cmd.CommandPath(), name)
+			}
+		}
+		for _, sub := range cmd.Commands() {
+			check(sub)
+		}
+	}
+	check(rootCmd)
 }

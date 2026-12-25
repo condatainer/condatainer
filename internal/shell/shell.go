@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/utils"
+	"github.com/condatainer/condatainer/internal/utils/choice"
 )
 
 // Shell is a shell the setup is written for.
@@ -42,17 +43,20 @@ const (
 // aliasPattern is a plain shell word: the alias is interpolated into the rc file.
 var aliasPattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
-// Parse returns the shell named by name.
-func Parse(name string) (Shell, error) {
-	switch Shell(name) {
-	case Bash, Zsh, Fish:
-		return Shell(name), nil
-	}
-	return "", fmt.Errorf("%w %q: use bash, zsh, or fish", ErrUnsupportedShell, name)
-}
-
 // All lists every supported shell.
 var All = []Shell{Bash, Zsh, Fish}
+
+// Choices are the values --shell takes.
+var Choices = choice.Of(All...)
+
+// Parse returns the shell named by name.
+func Parse(name string) (Shell, error) {
+	parsed, err := Choices.Parse(name)
+	if err != nil {
+		return "", fmt.Errorf("%w %q: %w", ErrUnsupportedShell, name, err)
+	}
+	return Shell(parsed), nil
+}
 
 // ValidAlias reports whether name can be an alias.
 func ValidAlias(name string) bool { return aliasPattern.MatchString(name) }

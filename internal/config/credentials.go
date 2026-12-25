@@ -12,8 +12,7 @@ var credentialLayers = []string{"user", "extra-root", "cnt-root"}
 // CredentialFile is a config layer's credential file, beside its config file,
 // whether or not it exists yet.
 func CredentialFile(layer string) (credential.File, error) {
-	layer = NormalizeConfigLayer(layer)
-	path, err := GetConfigPathByLayer(layer)
+	path, layer, err := GetConfigPathByLayer(layer)
 	if err != nil {
 		return credential.File{}, err
 	}

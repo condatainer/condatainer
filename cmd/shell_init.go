@@ -15,6 +15,7 @@ var shellInitCmd = &cobra.Command{
 	Long: `Write condatainer's setup into the shell's rc file.
 
 - It sets PATH, loads tab completion, and defines mm inside a container.
+- Bash is always set up, with any other shell you choose.
 - With home_override set, the rc file under the replacement home is set up too.
 - It is refused inside a container. Run it on the host.`,
 	Example: `  condatainer shell init
@@ -25,8 +26,7 @@ var shellInitCmd = &cobra.Command{
 }
 
 func init() {
-	shellInitCmd.Flags().StringVar(&shellName, "shell", "",
-		"bash, zsh, or fish; default: the current shell. Bash is always set up too")
+	choiceFlag(shellInitCmd, &shellName, "shell", "", shell.Choices, "Shell to set up", " (default: this one)")
 	shellInitCmd.Flags().StringVar(&shellAlias, "alias", "", "Define a short alias (e.g. cnt) and complete it too")
 }
 

@@ -9,6 +9,7 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/module"
+	"github.com/condatainer/condatainer/internal/utils/choice"
 )
 
 // Architectures a manifest is published for. A tag and the architecture
@@ -18,6 +19,9 @@ const (
 	ArchARM64  = "arm64"
 	ArchNoarch = meta.ArchNone
 )
+
+// Archs are the architectures a manifest is published for.
+var Archs = choice.Of(ArchAMD64, ArchARM64, ArchNoarch)
 
 // ValidArch reports whether arch is one a manifest is published for.
 func ValidArch(arch string) bool {

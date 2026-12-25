@@ -19,7 +19,7 @@ func newRegistryLogoutCommand(opts *registryOptions) *cobra.Command {
 		Args:         cobra.ExactArgs(1),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			layer := config.NormalizeConfigLayer(opts.layer)
+			layer := opts.layer
 			if err := registry.Logout(cmd.Context(), args[0], layer); err != nil {
 				if name := sourceHolding(registry.TrimBaseScheme(args[0]), layer); errors.Is(err, credential.ErrNotStored) && name != "" {
 					return fmt.Errorf("%s in the %s layer is the registry token of source %s; remove it with `condatainer config source remove %s`",
@@ -31,7 +31,8 @@ func newRegistryLogoutCommand(opts *registryOptions) *cobra.Command {
 			return nil
 		},
 	}
-	logout.Flags().StringVarP(&opts.layer, "layer", "l", "user", "Layer to remove from: "+layerChoices)
+	opts.layer = string(config.LayerUser)
+	layerFlag(logout, &opts.layer, "Layer to remove from", "")
 	return logout
 }
 

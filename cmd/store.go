@@ -30,11 +30,7 @@ func init() {
 
 // storeLayerFlag declares --layer on a store command. label starts its help, before the choices.
 func storeLayerFlag(cmd *cobra.Command, layer *string, label string) {
-	cmd.Flags().StringVarP(layer, "layer", "l", "", label+": "+layerChoices)
-	cmd.RegisterFlagCompletionFunc("layer", //nolint:errcheck
-		func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
-			return []string{"user", "cnt-root", "extra-root"}, cobra.ShellCompDirectiveNoFileComp
-		})
+	layerFlag(cmd, layer, label, "")
 }
 
 // storeLayerDirs returns the images directories of the layer --layer names, or nil for every layer when it is empty.
@@ -49,7 +45,7 @@ func storeLayerDirs(layer string) ([]string, error) {
 // requiredLayerDirs is storeLayerDirs for a command that writes, which never picks a layer itself.
 func requiredLayerDirs(layer string) ([]string, error) {
 	if layer == "" {
-		return nil, errors.New("--layer is required: " + layerChoices)
+		return nil, errors.New("--layer is required: " + config.LayerChoices.String())
 	}
 	return imageDirsOfLayer(layer)
 }

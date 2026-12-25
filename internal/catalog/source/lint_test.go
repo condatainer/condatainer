@@ -240,17 +240,6 @@ func TestLintKindFromLocation(t *testing.T) {
 	}
 }
 
-func TestParseKind(t *testing.T) {
-	for _, ok := range []string{"", "build", "run", "helper"} {
-		if k, err := ParseKind(ok); err != nil || string(k) != ok {
-			t.Errorf("ParseKind(%q) = %q, %v", ok, k, err)
-		}
-	}
-	if _, err := ParseKind("recipe"); !errors.Is(err, ErrKind) {
-		t.Errorf("ParseKind(recipe) error = %v, want ErrKind", err)
-	}
-}
-
 // Only the typed path counts. Inside recipes/ a bare name has no folder in it, and a source below a folder named recipes is not taken for a recipe.
 func TestLintKindIgnoresTheFoldersAboveThePath(t *testing.T) {
 	root := tree(t, map[string]string{

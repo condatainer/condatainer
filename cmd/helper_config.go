@@ -27,11 +27,22 @@ var helperConfigCmd = &cobra.Command{
 		scriptPath, _ := config.FindHelperScript(args[0])
 		return runHelperConfig(args[0], scriptPath, args[1:])
 	},
-	ValidArgsFunction: completeHelperScripts,
+	ValidArgsFunction: completeHelperConfig,
 }
 
 func init() {
 	helperConfigCmd.Flags().SetInterspersed(false)
+}
+
+// helperConfigCommands are the words that follow the helper's name.
+var helperConfigCommands = []string{"path", "list", "get", "set"}
+
+// completeHelperConfig completes the helper's name, then the command after it.
+func completeHelperConfig(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+	if len(args) == 0 {
+		return completeHelperScripts(cmd, args, toComplete)
+	}
+	return firstArgCompletion(helperConfigCommands)(cmd, args[1:], toComplete)
 }
 
 // runHelperConfig handles: condatainer helper config <name> [list|get <key>|set <key> <val>|path|-h]

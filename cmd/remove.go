@@ -4,8 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -28,15 +30,17 @@ var removeCmd = &cobra.Command{
 	Use:     "remove [flags] [terms...]",
 	Aliases: []string{"rm", "uninstall"},
 	Short:   "Remove installed overlays matching search terms",
-	Long: `Remove installed overlays by name, alias, or search terms.
+	Long: `Remove installed overlays, by full name or by search.
 
-- A single plain term must match a name exactly, unlike ` + "`list`" + ` and ` + "`avail`" + `.
-- Several terms must all match (AND).
-- Wildcards (*, ?) and regex also work.
-- It asks before removing, and exits with an error if it cannot remove.`,
+It asks before removing, and exits with an error if it cannot remove.
+
+Full names, when the first term is an installed name:
+- Each name selects only that overlay.
+
+` + searchSyntaxHint,
 	Example: `  condatainer rm cellranger/9.0.1  # One version
-  condatainer rm cellranger        # Every version of cellranger
   condatainer rm cellranger/9.0.1 cellranger/8.0.1
+  condatainer rm cellranger        # Every version of cellranger
   condatainer rm cellranger 9      # AND search (multiple terms)
   condatainer rm 'cell*'           # Wildcard`,
 	Args:         cobra.MinimumNArgs(1),
@@ -46,12 +50,9 @@ var removeCmd = &cobra.Command{
 
 func init() {
 	rootCmd.AddCommand(removeCmd)
+	removeCmd.ValidArgsFunction = completeRemove
 	jsonFlag(removeCmd.Flags(), &removeJSON)
-	removeCmd.Flags().StringP("layer", "l", "", "Limit to a layer: "+layerChoices)
-	removeCmd.RegisterFlagCompletionFunc("layer", //nolint:errcheck
-		func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
-			return []string{"user", "cnt-root", "extra-root"}, cobra.ShellCompDirectiveNoFileComp
-		})
+	layerFlag(removeCmd, new(string), "Limit to a layer", "")
 }
 
 // imageDirsOfLayer returns the images directories of the layer a --layer value names.
@@ -88,6 +89,52 @@ func isScoped(cmd *cobra.Command) bool {
 	return loc != ""
 }
 
+// overlayFiles completes overlay files and folders, by extension.
+var overlayFiles = cobra.FixedCompletions([]string{"sqf", "sqsh", "squashfs", "img", "ext3", "sif"},
+	cobra.ShellCompDirectiveFilterFileExt)
+
+// completeRemove completes installed names or overlay files, never both, since
+// a removal cannot mix them.
+//   - The first argument is a file when it looks like a path or no installed name starts with it. The others follow its kind.
+//   - With --layer only the names of that layer complete.
+func completeRemove(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+	first, scoped := len(args) == 0, isScoped(cmd)
+	isFile := !first && (utils.IsOverlay(args[0]) || utils.IsSif(args[0])) ||
+		first && toComplete != "" && strings.ContainsRune("./~", rune(toComplete[0]))
+	if !isFile {
+		if names := removableNames(cmd, toComplete); len(names) > 0 {
+			return names, cobra.ShellCompDirectiveNoFileComp | directivePicker
+		}
+	}
+	if scoped || !first && !isFile {
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
+	return overlayFiles(cmd, args, toComplete)
+}
+
+// removableNames returns the installed names that start with prefix, with their
+// forms without the default distro, limited to --layer when it is set.
+func removableNames(cmd *cobra.Command, prefix string) []string {
+	var dirs []string
+	if layer, _ := cmd.Flags().GetString("layer"); layer != "" {
+		var err error
+		if dirs, err = imageDirsOfLayer(layer); err != nil {
+			return nil
+		}
+	}
+	// An unreadable directory only costs the names in it.
+	scan, _ := image.ScanOverlays(image.ScanOptions{Dirs: dirs})
+	installed := image.Names(scan)
+	names := map[string]struct{}{}
+	for name := range installed {
+		if strings.HasPrefix(name, prefix) {
+			names[name] = struct{}{}
+		}
+	}
+	addDistroAliasChoices(projectDefaultDistro(), installed, names, prefix)
+	return slices.Sorted(maps.Keys(names))
+}
+
 func runRemove(cmd *cobra.Command, args []string) error {
 	removePreview = previewOnly(removeJSON)
 	// Split args: file paths (have overlay extension) vs search terms
@@ -121,7 +168,7 @@ func runRemove(cmd *cobra.Command, args []string) error {
 		return deleteNames(cmd, nil, false, nil)
 	}
 
-	// Build search query (exact match for single term; exact-first for multiple)
+	// A first term that is an installed name selects by full name; any other is a search.
 	distroLower := strings.ToLower(projectDefaultDistro())
 	distroPrefix := distroLower + "/"
 	installedLower := make(map[string]bool, len(installedOverlays))

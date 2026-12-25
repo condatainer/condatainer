@@ -49,7 +49,7 @@ var tokenLines *bufio.Reader
 func init() {
 	placementFlags(configSourceAddCmd)
 	configSourceAddCmd.Flags().BoolVar(&sourceOpts.tokenStdin, "token-stdin", false, "Read tokens from stdin, one per line: the recipe token, then the registry token")
-	configSourceAddCmd.Flags().StringVarP(&setLayer, "layer", "l", "", "Layer to write: "+layerChoices)
+	layerFlag(configSourceAddCmd, &setLayer, "Layer to write", "")
 }
 
 func runSourceAdd(cmd *cobra.Command, args []string) error {

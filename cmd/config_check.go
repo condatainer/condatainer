@@ -86,7 +86,7 @@ It exits 1 on a problem.
 }
 
 func init() {
-	configCheckCmd.Flags().StringVarP(&checkLayer, "layer", "l", "", "Check only this layer: "+layerChoices)
+	layerFlag(configCheckCmd, &checkLayer, "Check only this layer", "")
 	configCheckCmd.Flags().BoolVar(&checkStrict, "strict", false, "Also fail on a renamed or deprecated name")
 	configCheckCmd.Flags().BoolVar(&checkFix, "fix", false, "Rewrite renamed keys to their new names (needs -l)")
 	configCheckCmd.Flags().BoolVar(&checkKeepOld, "keep-old", false, "With --fix, keep the old name beside the new one, for older versions")

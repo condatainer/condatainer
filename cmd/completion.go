@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/shell"
@@ -71,7 +72,7 @@ func newCompletionCmd(hidden bool) *cobra.Command {
   condatainer shell completion fish | source
   # All sessions (install once)
   condatainer shell completion fish > ~/.config/fish/completions/condatainer.fish`,
-		ValidArgs: []string{"bash", "zsh", "fish"},
+		ValidArgs: shell.Choices.Names(),
 		Args:      cobra.MatchAll(cobra.MaximumNArgs(1), cobra.OnlyValidArgs),
 		Run:       runCompletion,
 	}
@@ -165,6 +166,13 @@ func fishAliasBinding(script, name, alias string) string {
 	return b.String()
 }
 
+// directivePicker marks completions that hold installed overlay names. The
+// scripts offer those in fzf when it is installed. The bit is above cobra's own.
+const directivePicker cobra.ShellCompDirective = 1 << 10
+
+// pickerBit is directivePicker as the scripts write it.
+var pickerBit = strconv.Itoa(int(directivePicker))
+
 // postProcessBashCompletion modifies the generated bash completion script
 func postProcessBashCompletion(script string) string {
 	// 0. Prepend fallback stubs for systems without bash-completion installed
@@ -185,7 +193,7 @@ func postProcessBashCompletion(script string) string {
 
 	script = strings.Replace(script, oldCode, newCode, 1)
 
-	// 2. Hide short flags, then add fzf support for overlay/artifact selectors.
+	// 2. Hide short flags, then add the fzf picker for installed overlays.
 	// Both are injected at the same anchor so there is only one replacement to keep
 	// in sync: the line where 'out' holds the candidates with the directive removed.
 	fzfInject := `# Bash lists short and long flags on separate lines, doubling the candidate
@@ -196,32 +204,15 @@ func postProcessBashCompletion(script string) string {
 
     __condatainer_debug "The completions are: ${out}"
 
-    # fzf-pick an overlay.
-    # words[0] is the binary.
-    if command -v fzf >/dev/null 2>&1 && [[ -n "$out" ]]; then
-        local sub="${words[1]}"
-        local is_overlay_cmd=false
-        local fzf_header="Select overlay"
-        if [[ "$sub" == "e" || "$sub" == "exec" || "$sub" == "info" || "$sub" == "export" ]]; then
-            is_overlay_cmd=true
-        elif [[ "$sub" == "registry" && "${words[2]}" == "push" ]]; then
-            is_overlay_cmd=true
-        fi
-
-        # Only on an argument, not while the subcommand itself is being typed.
-        if [[ "$cur" == -* ]] || (( COMP_CWORD <= 1 )) ||
-           [[ "$sub" == "registry" && $COMP_CWORD -le 2 ]]; then
-            is_overlay_cmd=false
-        fi
-
-        if [[ "$is_overlay_cmd" == "true" ]]; then
-            if [[ $(echo "$out" | wc -l) -gt 1 ]]; then
-                 local selection
-                 selection=$(echo "$out" | fzf --reverse --header="$fzf_header" --query="$cur" --select-1 --exit-0)
-                 if [[ -n "$selection" ]]; then
-                     out="$selection"
-                 fi
-            fi
+    # Pick an installed overlay in fzf.
+    # 'out' ends in a newline, which would be an empty entry.
+    local names="${out%$'\n'}"
+    if (( directive & ` + pickerBit + ` )) && [[ "$cur" != -* && "$names" == *$'\n'* ]] &&
+       command -v fzf >/dev/null 2>&1; then
+        local selection
+        selection=$(echo "$names" | fzf --reverse --header="Select overlay" --query="$cur" --select-1 --exit-0)
+        if [[ -n "$selection" ]]; then
+            out="$selection"
         fi
     fi`
 
@@ -233,38 +224,17 @@ func postProcessBashCompletion(script string) string {
 // postProcessZshCompletion modifies the generated zsh completion script
 // EXPERIMENTAL: zsh completion is not tested and may have edge cases. Feedback welcome.
 func postProcessZshCompletion(script string) string {
-	// Add fzf support for overlay/artifact selectors.
+	// Add the fzf picker for installed overlays.
 	fzfInject := `    __condatainer_debug "completions: ${out}"
 
-    # fzf-pick an overlay.
-    # words[1] is the binary in zsh.
-    if command -v fzf >/dev/null 2>&1 && [[ -n "$out" ]]; then
-        local sub="${words[2]}"
-        local is_overlay_cmd=false
-        local fzf_header="Select overlay"
-        if [[ "$sub" == "e" || "$sub" == "exec" || "$sub" == "info" || "$sub" == "export" ]]; then
-            is_overlay_cmd=true
-        elif [[ "$sub" == "registry" && "${words[3]}" == "push" ]]; then
-            is_overlay_cmd=true
-        fi
-
-        # Only on an argument, not while the subcommand itself is being typed.
-        if [[ "${words[$CURRENT]}" == -* ]] || (( CURRENT <= 2 )) ||
-           [[ "$sub" == "registry" && $CURRENT -le 3 ]]; then
-            is_overlay_cmd=false
-        fi
-
-        if [[ "$is_overlay_cmd" == "true" ]]; then
-             local -a lines
-             lines=("${(@f)out}")
-             if [[ ${#lines} -gt 1 ]]; then
-                 zle -I
-                 local selection
-                 selection=$(echo "$out" | fzf --height 40% --reverse --header="$fzf_header" --query="$lastParam" --select-1 --exit-0)
-                 if [[ -n "$selection" ]]; then
-                     out="$selection"
-                 fi
-             fi
+    # Pick an installed overlay in fzf.
+    if (( directive & ` + pickerBit + ` )) && [[ "$lastParam" != -* && "$out" == *$'\n'* ]] &&
+       command -v fzf >/dev/null 2>&1; then
+        zle -I
+        local selection
+        selection=$(echo "$out" | fzf --height 40% --reverse --header="Select overlay" --query="$lastParam" --select-1 --exit-0)
+        if [[ -n "$selection" ]]; then
+            out="$selection"
         fi
     fi`
 
@@ -276,7 +246,7 @@ func postProcessZshCompletion(script string) string {
 // postProcessFishCompletion modifies the generated fish completion script
 // EXPERIMENTAL: fish completion is not tested and may have edge cases. Feedback welcome.
 func postProcessFishCompletion(script string) string {
-	// Add fzf support if available for 'e/exec'
+	// Add the fzf picker for installed overlays.
 	// Note: We try to match the line where results are captured.
 	// Cobra sometimes generates 'eval' and sometimes not depending on version.
 	// We handle the standard pattern found in recent versions.
@@ -289,28 +259,16 @@ func postProcessFishCompletion(script string) string {
 
 	fzfInject := target + `
 
-    # fzf-pick an overlay.
-    # args[1] is the binary in fish.
-    if type -q fzf
-        set -l _is_overlay_cmd false
-        set -l _fzf_header "Select overlay"
-        if contains -- "$args[2]" e exec info export
-            set _is_overlay_cmd true
-        else if test "$args[2]" = registry; and test "$args[3]" = push
-            set _is_overlay_cmd true
-        end
-        if test $_is_overlay_cmd = true
-            if not string match -q -- "-*" (commandline -t)
-                # Check if -- is in the command line; if so, skip fzf and use default results
-                if not contains -- "--" $args
-                    set -l candidates $results[1..-2]
-                    if test (count $candidates) -gt 1
-                        set -l selection (string join \n $candidates | fzf --height 40% --reverse --select-1 --exit-0 --query (commandline -t) --header "$_fzf_header")
-                        if test -n "$selection"
-                            set results $selection $results[-1]
-                        end
-                    end
-                end
+    # Pick an installed overlay in fzf.
+    if type -q fzf; and test (count $results) -gt 2
+        set -l directive (string sub --start 2 -- $results[-1])
+        if string match -qr '^[0-9]+$' -- "$directive"
+            and test (math (math --scale 0 $directive / ` + pickerBit + `) % 2) -eq 1
+            and not string match -q -- "-*" (commandline -t)
+            and not contains -- "--" $args
+            set -l selection (string join \n $results[1..-2] | fzf --height 40% --reverse --select-1 --exit-0 --query (commandline -t) --header "Select overlay")
+            if test -n "$selection"
+                set results $selection $results[-1]
             end
         end
     end`

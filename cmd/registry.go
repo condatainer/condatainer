@@ -106,12 +106,14 @@ func reportDone(cmd *cobra.Command, verb, subject string) {
 func addEndpointFlags(cmd *cobra.Command, opts *registryOptions) {
 	cmd.Flags().StringVar(&opts.repository, "registry", "", "Registry repository to use, such as ghcr.io/my-lab/cnt")
 	cmd.Flags().StringVarP(&opts.source, "source", "s", "", "Use the registry of this source")
+	_ = cmd.RegisterFlagCompletionFunc("source", sourceHandleCompletion)
 }
 
 // addSourceOnlyFlag registers the one way to name the registry to remove from.
 // A project's repository is reached with its own command, so --registry is not offered.
 func addSourceOnlyFlag(cmd *cobra.Command, opts *registryOptions) {
 	cmd.Flags().StringVarP(&opts.source, "source", "s", "", "Source whose registry to remove from")
+	_ = cmd.RegisterFlagCompletionFunc("source", sourceHandleCompletion)
 	_ = cmd.MarkFlagRequired("source")
 }
 

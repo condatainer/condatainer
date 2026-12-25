@@ -5,11 +5,14 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/spf13/cobra"
 
+	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/report"
+	"github.com/condatainer/condatainer/internal/settings/settingstest"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
@@ -28,6 +31,96 @@ func TestPreviewOnly(t *testing.T) {
 	utils.YesMode = true
 	if previewOnly(true) {
 		t.Error("--json -y only previewed")
+	}
+}
+
+// A full name selects one overlay, even when it is part of another name. Any
+// other term selects every name that contains it.
+func TestRemoveSelectsByFullNameOrPartOfAName(t *testing.T) {
+	dir := t.TempDir()
+	for _, f := range []string{"star--2.7.sqf", "star--2.7.1.sqf", "lima--2.13.0.sqf"} {
+		if err := os.WriteFile(filepath.Join(dir, f), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	prevPaths, prevJSON, prevPreview, prevYes := config.GlobalDataPaths, removeJSON, removePreview, utils.YesMode
+	t.Cleanup(func() {
+		config.GlobalDataPaths, removeJSON, removePreview, utils.YesMode = prevPaths, prevJSON, prevPreview, prevYes
+	})
+	config.GlobalDataPaths.ImagesDirs = []string{dir}
+	removeJSON, utils.YesMode = true, false
+
+	for _, tc := range []struct {
+		terms []string
+		want  []string
+	}{
+		{[]string{"star/2.7"}, []string{"star/2.7"}},
+		{[]string{"star/2.7", "lima/2.13.0"}, []string{"lima/2.13.0", "star/2.7"}},
+		{[]string{"star"}, []string{"star/2.7", "star/2.7.1"}},
+		{[]string{"im"}, []string{"lima/2.13.0"}},
+		{[]string{"star", "7.1"}, []string{"star/2.7.1"}},
+		{[]string{"star", "lima"}, nil},
+	} {
+		cmd := &cobra.Command{}
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		if err := runRemove(cmd, tc.terms); err != nil {
+			t.Fatalf("%v: %v", tc.terms, err)
+		}
+		var doc report.RemovalPlan
+		if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+			t.Fatalf("%v: %v", tc.terms, err)
+		}
+		var got []string
+		for _, r := range doc.WouldRemove {
+			got = append(got, r.Name)
+		}
+		slices.Sort(got)
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("remove %v selects %v, want %v", tc.terms, got, tc.want)
+		}
+	}
+}
+
+// Tab offers installed names or overlay files, never both, and only names of
+// the layer with --layer. Names alone open the picker.
+func TestCompleteRemove(t *testing.T) {
+	t.Chdir(t.TempDir())
+	settingstest.Override(t, "default_distro", "ubuntu24")
+	writeInstalledImages(t, "star--2.7.sqf", "ubuntu24--igv.sqf")
+
+	const none = cobra.ShellCompDirectiveNoFileComp
+	const names = none | directivePicker
+	const files = cobra.ShellCompDirectiveFilterFileExt
+	for _, tc := range []struct {
+		layer     string
+		args      []string
+		word      string
+		want      []string // nil for files
+		directive cobra.ShellCompDirective
+	}{
+		{"", nil, "", []string{"igv", "star/2.7", "ubuntu24/igv"}, names},
+		{"", nil, "st", []string{"star/2.7"}, names},
+		{"", nil, "env", nil, files},
+		{"", nil, "./", nil, files},
+		{"", nil, "/data/", nil, files},
+		{"", []string{"star/2.7"}, "ig", []string{"igv"}, names},
+		{"", []string{"star/2.7"}, "env", nil, none},
+		{"", []string{"env.img"}, "", nil, files},
+		{"cnt-root", nil, "st", []string{"star/2.7"}, names},
+		{"cnt-root", nil, "env", nil, none},
+		{"cnt-root", nil, "./", nil, none},
+		{"nowhere", nil, "", nil, none},
+	} {
+		cmd := &cobra.Command{}
+		cmd.Flags().String("layer", tc.layer, "")
+		got, directive := completeRemove(cmd, tc.args, tc.word)
+		if directive == files {
+			got = nil // the extensions to filter by
+		}
+		if directive != tc.directive || !slices.Equal(got, tc.want) {
+			t.Errorf("-l %q %v %q: got %v (%d), want %v (%d)", tc.layer, tc.args, tc.word, got, directive, tc.want, tc.directive)
+		}
 	}
 }
 

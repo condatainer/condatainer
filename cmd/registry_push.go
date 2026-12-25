@@ -94,7 +94,8 @@ Audience:
 	}
 	jsonFlag(push.Flags(), &pushJSON)
 	addEndpointFlags(push, opts)
-	push.Flags().StringVar(&opts.audience, "audience", string(registry.Public), "Declare who can download from the registry: public or restricted")
+	opts.audience = string(registry.Public)
+	choiceFlag(push, &opts.audience, "audience", "", registry.Audiences, "Declare who can download from the registry", "")
 	return push
 }
 
@@ -212,12 +213,13 @@ func inferPushSource(repository string, cat catalog.Catalog) (*catalog.Source, e
 	return source, nil
 }
 
+// parseAudience reads an audience, which a source declares too.
 func parseAudience(raw string) (registry.Audience, error) {
-	v := registry.Audience(strings.ToLower(strings.TrimSpace(raw)))
-	if v != registry.Public && v != registry.Restricted {
-		return "", fmt.Errorf("invalid audience %q: want public or restricted", raw)
+	name, err := registry.Audiences.Parse(raw)
+	if err != nil {
+		return "", fmt.Errorf("invalid audience %q: %w", raw, err)
 	}
-	return v, nil
+	return registry.Audience(name), nil
 }
 
 func findRegistryArtifact(arg string) (registryArtifact, error) {

@@ -37,15 +37,11 @@ func TestEveryHeaderIsDescribed(t *testing.T) {
 // lintExample runs the checks of `source lint` on text as a file of kind named name.
 func lintExample(t *testing.T, kind headerKind, name string, text []byte) {
 	t.Helper()
-	lintKind, err := source.ParseKind(kind.kind)
-	if err != nil {
-		t.Fatal(err)
-	}
 	path := filepath.Join(t.TempDir(), name)
 	if err := os.WriteFile(path, text, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	res, err := source.Lint([]string{path}, lintKind, source.LevelDeprecated)
+	res, err := source.Lint([]string{path}, source.Kind(kind.kind), source.LevelDeprecated)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -35,7 +35,7 @@ func newRegistryRemoveCommand(opts *registryOptions) *cobra.Command {
 	}
 	addSourceOnlyFlag(remove, opts)
 	jsonFlag(remove.Flags(), &registryRemoveJSON)
-	remove.Flags().StringVar(&opts.arch, "arch", "", "Only this machine architecture: amd64, arm64 or noarch")
+	choiceFlag(remove, &opts.arch, "arch", "", registry.Archs, "Only this machine architecture", "")
 	return remove
 }
 

@@ -106,6 +106,8 @@ An unreadable registry is an error: unreachable, or refusing the read.`,
 	cmd.Flags().StringVar(&types, "type", "", "Types to check, comma separated: os, app")
 	jsonFlag(cmd.Flags(), &asJSON)
 	_ = cmd.RegisterFlagCompletionFunc("source", sourceHandleCompletion)
+	_ = cmd.RegisterFlagCompletionFunc("arch", cobra.FixedCompletions(
+		[]string{registry.ArchAMD64, registry.ArchARM64}, cobra.ShellCompDirectiveNoFileComp))
 	_ = cmd.RegisterFlagCompletionFunc("type", func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
 		return []string{"os", "app"}, cobra.ShellCompDirectiveNoFileComp
 	})

@@ -31,6 +31,6 @@ var helperAddCmd = &cobra.Command{
 
 func init() {
 	sourceFlag(helperAddCmd)
-	helperAddCmd.Flags().StringVarP(&helperLayer, "layer", "l", "", "Layer to add to: "+layerChoices+" (default: the furthest writable layer)")
+	layerFlag(helperAddCmd, &helperLayer, "Layer to add to", " (default: the furthest writable layer)")
 	helperAddCmd.Flags().BoolVar(&helperForce, "force", false, "Replace a file add did not install, or an edited one, and record it")
 }

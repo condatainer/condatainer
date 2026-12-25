@@ -212,6 +212,22 @@ func TestApplyRunFlagsEnvDashClearsTheEnv(t *testing.T) {
 	}
 }
 
+// --no-submit is taken after the helper's name, as the other run flags are.
+func TestApplyRunFlagsNoSubmit(t *testing.T) {
+	flags, rest, err := parsePostScriptHelperFlags([]string{"--no-submit", "--cpu", "2"})
+	if err != nil || len(rest) != 0 {
+		t.Fatalf("rest = %v, err = %v", rest, err)
+	}
+	var opts helper.RunOptions
+	applyRunFlags(&opts, flags, nil, "", nil)
+	if !opts.NoSubmit {
+		t.Error("NoSubmit is not set")
+	}
+	if _, _, err := parsePostScriptHelperFlags([]string{"--no-submit=1"}); err == nil {
+		t.Error("--no-submit=1 is accepted")
+	}
+}
+
 func TestMissingValuesLinesSplitByKind(t *testing.T) {
 	m := &helper.ErrMissingValues{
 		Params: []helperscript.Param{{Name: "auth"}, {Name: "theme"}},

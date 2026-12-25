@@ -52,10 +52,8 @@ type RunOptions struct {
 	// lock even when CWD stands inside one, falling back to the ordinary
 	// on-disk check and auto-install unconditionally.
 	NoProject bool
-	// NoSubmit forces the run headless on this node even when a scheduler is
-	// available. The CLI also honors scheduler.Enabled() (set globally by
-	// --no-submit); this field is what lets the server apply the override to
-	// one request without touching the process-wide config.
+	// NoSubmit runs this one on the current machine, also when there is a scheduler.
+	//   - It leaves the process-wide scheduler setting alone, so other requests to the server keep theirs.
 	NoSubmit bool
 	// Partition to submit under (empty falls back to scheduler.Partition(); ignored when headless)
 	Partition string

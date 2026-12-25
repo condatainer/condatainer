@@ -110,7 +110,7 @@ func exportedParams(declared []helperscript.Param, values map[string]string) map
 var RunFlagRoutes = map[string]string{
 	"overlay": RouteExec, "env-overlay": RouteExec, "cwd": RouteExec, "no-project": RouteExec, "gpu": RouteExec, "slot": RouteExec, "param": RouteExec,
 	"cpu": RouteJob, "mem": RouteJob, "time": RouteJob, "account": RouteJob, "partition": RouteJob, "exclude-nodes": RouteJob,
-	"rerun": RouteLauncher, "yes": RouteLauncher, "wait": RouteLauncher,
+	"rerun": RouteLauncher, "yes": RouteLauncher, "wait": RouteLauncher, "no-submit": RouteLauncher,
 }
 
 // The places a `helper run` flag can take effect, as RunFlagRoutes values.
@@ -151,6 +151,7 @@ func PrintRunFlags(w io.Writer, spec *scheduler.ResourceSpec) {
 		{"    --exclude-nodes <a,b>", "Nodes the job must not run on (empty for none)", ""},
 		{"    --rerun <n>", "Start again as a past run did: its number or id", ""},
 		{"    --no-project", "Ignore the project: its lock, root and distro", ""},
+		{"    --no-submit", "Disable job submission (run locally)", ""},
 		{"    --wait", "Stay attached until the app is ready", ""},
 		{"-y, --yes", "Start without asking", ""},
 	}

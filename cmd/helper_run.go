@@ -75,10 +75,13 @@ type postScriptHelperFlags struct {
 	yesSet       bool
 	noProjectSet bool
 	waitSet      bool
+	noSubmitSet  bool
 }
 
 func init() {
 	settings.AddSwitch(helperRunCmd.Flags(), "scheduler.submit_job", "no-submit", "false", settings.Usage("Disable job submission (run locally)"))
+	// Shown once, with the flags after the name.
+	_ = helperRunCmd.Flags().MarkHidden("no-submit")
 
 	// Stop flag parsing after the first positional argument so helper-specific flags
 	// (e.g. -c/--cpu) are passed through to parsePostScriptHelperFlags rather than cobra.
@@ -239,6 +242,11 @@ func parsePostScriptHelperFlags(args []string) (postScriptHelperFlags, []string,
 					return flags, nil, fmt.Errorf("flag %s does not take a value", name)
 				}
 				flags.waitSet = true
+			case "--no-submit":
+				if hasVal {
+					return flags, nil, fmt.Errorf("flag %s does not take a value", name)
+				}
+				flags.noSubmitSet = true
 			default:
 				passthrough = append(passthrough, arg)
 			}
@@ -590,6 +598,9 @@ func applyRunFlags(opts *helper.RunOptions, f postScriptHelperFlags, overrides *
 	}
 	if f.noProjectSet {
 		opts.NoProject = true
+	}
+	if f.noSubmitSet {
+		opts.NoSubmit = true
 	}
 }
 

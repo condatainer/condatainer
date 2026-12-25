@@ -440,28 +440,54 @@ func TestJobKeepsResources(t *testing.T) {
 	}
 }
 
-// The warning names the resource flags that were typed, and says nothing when none was.
-func TestWarnResourceFlagsInAJob(t *testing.T) {
-	newFlags := func(typed ...string) *pflag.FlagSet {
-		fs := pflag.NewFlagSet("", pflag.ContinueOnError)
-		fs.Int("cpu", 0, "")
-		fs.String("mem", "", "")
-		fs.String("time", "", "")
-		fs.String("gpu", "", "")
-		fs.String("partition", "", "")
-		for _, name := range typed {
-			if err := fs.Set(name, "1"); err != nil {
-				t.Fatal(err)
-			}
+// Each run flag says what it is for, so a new one is never ignored or forwarded by accident.
+func TestEveryRunFlagHasAUse(t *testing.T) {
+	runCmd.LocalFlags().VisitAll(func(f *pflag.Flag) {
+		// Cobra adds help itself, when a command first runs.
+		if _, ok := runFlagUses[f.Name]; !ok && f.Name != "help" {
+			t.Errorf("--%s has no entry in runFlagUses: say what it is for", f.Name)
 		}
-		return fs
+	})
+	for name := range runFlagUses {
+		if runCmd.LocalFlags().Lookup(name) == nil {
+			t.Errorf("runFlagUses lists --%s, which run does not have", name)
+		}
 	}
-	out, _ := stderrOf(t, func() error { warnResourceFlagsInJob(newFlags("cpu", "time", "partition")); return nil })
-	if !strings.Contains(out, "--cpu, --time") || strings.Contains(out, "partition") {
-		t.Errorf("warning = %q, want --cpu and --time, and no partition", out)
+}
+
+// A run that submits no job names the typed flags it ignores. In a job those are also the resource flags.
+func TestIgnoredRunFlags(t *testing.T) {
+	fs := pflag.NewFlagSet("", pflag.ContinueOnError)
+	for _, name := range []string{"cpu", "time", "account", "output", "env"} {
+		fs.String(name, "", "")
+		if name == "output" {
+			continue // Not typed.
+		}
+		if err := fs.Set(name, "1"); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if out, _ := stderrOf(t, func() error { warnResourceFlagsInJob(newFlags("partition")); return nil }); out != "" {
-		t.Errorf("a flag that is not a resource flag warned: %q", out)
+	job := &scheduler.ScriptSpecs{HasDirectives: true, Spec: &scheduler.ResourceSpec{CpusPerTask: 2}}
+	for _, tc := range []struct {
+		name   string
+		inJob  bool
+		submit bool
+		specs  *scheduler.ScriptSpecs
+		want   []string
+	}{
+		{"a local run", false, false, nil, []string{"--account", "--time"}},
+		{"a run in a job", true, false, job, []string{"--account", "--cpu", "--time"}},
+		{"a submitted run", false, false, job, nil},
+		{"--submit in a job", true, true, job, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setPlace(t, tc.inJob, false)
+			setRunSubmit(t, tc.submit)
+			useScheduler(t)
+			if got := ignoredRunFlags(fs, tc.specs); !slices.Equal(got, tc.want) {
+				t.Errorf("ignored = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 
@@ -490,10 +516,30 @@ func TestRunRefusalsOfMoreThanOneRank(t *testing.T) {
 			setPlace(t, false, false)
 			useScheduler(t)
 			scheduler.SetActiveScheduler(tc.sched)
-			if got := runRefusals(runscript.Header{}, specs, nil); !slices.Equal(got, tc.want) {
+			if got := runRefusals(runscript.Header{}, specs, nil, nil); !slices.Equal(got, tc.want) {
 				t.Errorf("runRefusals = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// A flag that needs a job is refused when none is submitted.
+func TestRunRefusesAFlagThatNeedsAJob(t *testing.T) {
+	setPlace(t, false, false)
+	useScheduler(t)
+	scheduler.SetActiveScheduler(slurmStub{})
+
+	needsJob := []string{"--afterok", "--array"}
+	want := []string{
+		"--afterok needs a new job, but this run stays in place",
+		"--array needs a new job, but this run stays in place",
+	}
+	if got := runRefusals(runscript.Header{}, nil, nil, needsJob); !slices.Equal(got, want) {
+		t.Errorf("a run that stays in place: refusals = %q, want %q", got, want)
+	}
+	job := &scheduler.ScriptSpecs{HasDirectives: true, Spec: &scheduler.ResourceSpec{CpusPerTask: 2}}
+	if got := runRefusals(runscript.Header{}, job, nil, needsJob); len(got) != 0 {
+		t.Errorf("a submitted run refused %q", got)
 	}
 }
 
@@ -797,13 +843,13 @@ func TestBindVariablesAreCheckedWhereTheRunStarts(t *testing.T) {
 	setPlace(t, false, false)
 	useScheduler(t)
 	scheduler.SetActiveScheduler(slurmStub{})
-	if got := runRefusals(header, specs, nil); len(got) != 0 {
+	if got := runRefusals(header, specs, nil, nil); len(got) != 0 {
 		t.Errorf("a submitted run refused %q", got)
 	}
 	if got, want := listedBinds(header, specs), []string{"$CNT_T_UNSET:/ref", "/x::ro"}; !slices.Equal(got, want) {
 		t.Errorf("a submitted run lists %q, want %q", got, want)
 	}
-	if got := runRefusals(header, nil, nil); len(got) != 1 || !strings.Contains(got[0], "$CNT_T_UNSET is not set") {
+	if got := runRefusals(header, nil, nil, nil); len(got) != 1 || !strings.Contains(got[0], "$CNT_T_UNSET is not set") {
 		t.Errorf("a run that starts here: refusals = %q", got)
 	}
 	if got, want := listedBinds(header, nil), []string{"$CNT_T_UNSET:/ref", "/x:/x:ro"}; !slices.Equal(got, want) {

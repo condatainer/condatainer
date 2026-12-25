@@ -182,7 +182,7 @@ func TestDryRunRefusalsNamesAMissingDependency(t *testing.T) {
 	dir := t.TempDir()
 	writeScript(t, dir, "run.sh", "#DEP: star/2.7.11b\nrun\n")
 
-	got := dryRunRefusals(context.Background(), "", readRunHeader(t, filepath.Join(dir, "run.sh")), nil, nil, nil)
+	got := dryRunRefusals(context.Background(), "", readRunHeader(t, filepath.Join(dir, "run.sh")), nil, nil, nil, nil)
 	if len(got) != 1 || got[0] != "missing dependencies: star/2.7.11b" {
 		t.Fatalf("refusals = %q, want the missing star/2.7.11b", got)
 	}
@@ -193,7 +193,7 @@ func TestDryRunRefusalsNamesWhatStopsTheRunBeforeItsDependencies(t *testing.T) {
 	specs := &scheduler.ScriptSpecs{HasDirectives: true}
 	array := &scheduler.ArraySpec{BlankLines: []int{3}}
 
-	got := dryRunRefusals(context.Background(), "", runscript.Header{}, specs, array, &projectContext{})
+	got := dryRunRefusals(context.Background(), "", runscript.Header{}, specs, array, &projectContext{}, []string{"--array"})
 	if len(got) != 2 || !strings.Contains(got[0], "directives") || !strings.Contains(got[1], "blank lines at [3]") {
 		t.Fatalf("refusals = %q, want the directives, then the blank lines", got)
 	}
@@ -203,7 +203,7 @@ func TestDryRunRefusalsAcceptsARunnableScript(t *testing.T) {
 	dir := t.TempDir()
 	writeScript(t, dir, "run.sh", "run\n")
 
-	if got := dryRunRefusals(context.Background(), "", readRunHeader(t, filepath.Join(dir, "run.sh")), nil, nil, nil); len(got) != 0 {
+	if got := dryRunRefusals(context.Background(), "", readRunHeader(t, filepath.Join(dir, "run.sh")), nil, nil, nil, nil); len(got) != 0 {
 		t.Fatalf("refusals = %q, want none", got)
 	}
 }
@@ -346,7 +346,7 @@ func TestProjectDryRunListsAMissingLine(t *testing.T) {
 			t.Errorf("dry run lacks %q:\n%s", want, out)
 		}
 	}
-	reasons := dryRunRefusals(context.Background(), script, header, nil, nil, projectRun)
+	reasons := dryRunRefusals(context.Background(), script, header, nil, nil, projectRun, nil)
 	if len(reasons) != 1 || reasons[0] != "missing dependencies: star/2.7.11b" {
 		t.Errorf("refusals = %q", reasons)
 	}
@@ -437,7 +437,7 @@ func TestDryRunRefusesAChangedSnapshotUnderAnImg(t *testing.T) {
 			t.Fatal(err)
 		}
 		listed = captureFile(t, &os.Stdout, func() { projectDryDependencies(dryLine{ok: true, text: "base"}, projectRun) })
-		return listed, strings.Join(dryRunRefusals(context.Background(), script, header, nil, nil, projectRun), "\n")
+		return listed, strings.Join(dryRunRefusals(context.Background(), script, header, nil, nil, projectRun, nil), "\n")
 	}
 
 	if listed, refused := preview(); !strings.Contains(listed, "1 pinned, 0 not pinned") || !strings.Contains(listed, "env.sqf") || refused != "" {

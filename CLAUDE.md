@@ -83,7 +83,7 @@ go test -v ./internal/build -run TestParseScriptMetadata
   - A group file holds the group var, an `init()` that adds the group to root and lists every member in one `AddCommand`, and helpers shared by several members.
   - A member file never calls `AddCommand` on its group.
   - A helper used by one command lives in that command's file.
-- A command that writes a job script calling condatainer back must repeat the flags that matter. `run` copies every flag that was typed except those in `runJobFlagNames`. `create`, `project restore` and `helper run` keep a rule table (`createJobRules`, `restoreJobRules`, `helper.RunFlagRoutes`), and a test fails when a flag has no rule.
+- A command that writes a job script calling condatainer back must repeat the flags that matter. `run`, `create`, `project restore` and `helper run` keep a rule table (`runFlagUses`, `createJobRules`, `restoreJobRules`, `helper.RunFlagRoutes`), and a test fails when a flag has no rule.
 - After editing Go files, run `gofmt -l .` and fix what it lists with `gofmt -w`.
 
 ## Writing rules

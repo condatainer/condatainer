@@ -69,13 +69,68 @@ var (
 // errRunAborted signals a handled stop (message already printed); caller returns nil.
 var errRunAborted = errors.New("run aborted")
 
-// runJobFlagNames is the set of flags shown under "Job Flags:" in help.
-var runJobFlagNames = map[string]bool{
-	"output": true, "error": true,
-	"afterok": true, "afternotok": true, "afterany": true,
-	"cpu": true, "mem": true, "time": true, "gpu": true, "account": true, "partition": true, "exclude-nodes": true,
-	"dry-run": true, "name": true, "array": true, "array-limit": true,
-	"no-submit": true, "submit": true, "submit-on": true,
+// runFlagUse is what a run flag is for, which decides its help section, whether a submitted job repeats it, and what it does when no job is submitted.
+type runFlagUse int
+
+const (
+	// runFlagContainer sets up the container. A submitted job repeats it.
+	runFlagContainer runFlagUse = iota
+	// runFlagNeedsJob is refused when no job is submitted.
+	runFlagNeedsJob
+	// runFlagJobOnly is ignored with a warning when no job is submitted.
+	runFlagJobOnly
+	// runFlagResource also sizes a local run. In a job it is ignored with a warning.
+	runFlagResource
+	// runFlagControl decides how the run starts.
+	runFlagControl
+)
+
+// runFlagUses says what every run flag is for.
+//   - A new run flag must be listed here, and TestEveryRunFlagHasAUse fails until it is.
+//   - Help lists the container flags under "Container Flags:" and all others under "Job Flags:".
+var runFlagUses = map[string]runFlagUse{
+	"writable": runFlagContainer, "fakeroot": runFlagContainer, "env": runFlagContainer,
+	"slot": runFlagContainer, "bind": runFlagContainer, usage.Flag: runFlagContainer,
+	"project": runFlagContainer, "no-project": runFlagContainer,
+
+	"array": runFlagNeedsJob, "afterok": runFlagNeedsJob, "afternotok": runFlagNeedsJob, "afterany": runFlagNeedsJob,
+
+	"output": runFlagJobOnly, "error": runFlagJobOnly, "name": runFlagJobOnly, "time": runFlagJobOnly,
+	"account": runFlagJobOnly, "partition": runFlagJobOnly, "exclude-nodes": runFlagJobOnly, "array-limit": runFlagJobOnly,
+
+	"cpu": runFlagResource, "mem": runFlagResource, "gpu": runFlagResource,
+
+	"dry-run": runFlagControl, "submit": runFlagControl, "no-submit": runFlagControl, "submit-on": runFlagControl,
+}
+
+// typedRunFlags lists the flags of the given uses that were typed, as --name.
+func typedRunFlags(fs *pflag.FlagSet, uses ...runFlagUse) []string {
+	var typed []string
+	fs.Visit(func(fl *pflag.Flag) {
+		if use, ok := runFlagUses[fl.Name]; ok && slices.Contains(uses, use) {
+			typed = append(typed, "--"+fl.Name)
+		}
+	})
+	return typed
+}
+
+// ignoredRunFlags lists the typed flags that have no effect because no job is submitted.
+//   - A job keeps the resources it was given, so the resource flags are among them there.
+func ignoredRunFlags(fs *pflag.FlagSet, specs *scheduler.ScriptSpecs) []string {
+	switch {
+	case willSubmitRun(specs):
+		return nil
+	case jobKeepsResources():
+		return typedRunFlags(fs, runFlagJobOnly, runFlagResource)
+	}
+	return typedRunFlags(fs, runFlagJobOnly)
+}
+
+// warnIgnoredRunFlags says which typed flags have no effect because no job is submitted.
+func warnIgnoredRunFlags(fs *pflag.FlagSet, specs *scheduler.ScriptSpecs) {
+	if ignored := ignoredRunFlags(fs, specs); len(ignored) > 0 {
+		utils.PrintWarning("Ignored, since no job is submitted: %s", strings.Join(ignored, ", "))
+	}
 }
 
 // Reasons --submit is refused. It never falls back to a local run.
@@ -174,7 +229,7 @@ func init() {
 		container := pflag.NewFlagSet("", pflag.ContinueOnError)
 		job := pflag.NewFlagSet("", pflag.ContinueOnError)
 		cmd.LocalFlags().VisitAll(func(fl *pflag.Flag) {
-			if runJobFlagNames[fl.Name] {
+			if runFlagUses[fl.Name] != runFlagContainer {
 				job.AddFlag(fl)
 			} else {
 				container.AddFlag(fl)
@@ -316,14 +371,14 @@ func runScript(cmd *cobra.Command, args []string) error {
 	}
 
 	// CLI -c/-m/-t/-g resource overrides (highest priority, only when spec is parsed)
-	if jobKeepsResources() {
-		warnResourceFlagsInJob(cmd.Flags())
-	} else if scriptSpecs != nil && scriptSpecs.Spec == nil && scriptSpecs.HasDirectives {
+	switch {
+	case scriptSpecs == nil || jobKeepsResources():
+	case scheduler.IsUnparsed(scriptSpecs):
 		// The resource directives could not be fully parsed, so overrides cannot be applied; warn if the user specified any.
 		if runCPU > 0 || runMem != "" || runTime != "" || runGPU != "" {
 			utils.PrintWarning("Resource flags ignored: the script's directives could not be parsed")
 		}
-	} else if scriptSpecs != nil && scriptSpecs.Spec != nil {
+	case scriptSpecs.Spec != nil:
 		scriptSpecs.Spec.Override(resFlags.override(scriptSpecs.Spec))
 	}
 
@@ -363,9 +418,11 @@ func runScript(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
+	needsJob := typedRunFlags(cmd.Flags(), runFlagNeedsJob)
 	// Dry run: print summary and exit without executing
 	if runDryRun {
-		reasons := dryRunRefusals(cmd.Context(), contentScript, header, scriptSpecs, arraySpec, projectRun)
+		warnIgnoredRunFlags(cmd.Flags(), scriptSpecs)
+		reasons := dryRunRefusals(cmd.Context(), contentScript, header, scriptSpecs, arraySpec, projectRun, needsJob)
 		printDryRunSummary(cmd.Context(), header, contentScript, originScriptPath, scriptSpecs, scriptArgs, arraySpec, projectRun, len(reasons) == 0)
 		if len(reasons) > 0 {
 			return fmt.Errorf("the run would not start: %s", strings.Join(reasons, "; "))
@@ -373,9 +430,10 @@ func runScript(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 
-	if reasons := runRefusals(header, scriptSpecs, arraySpec); len(reasons) > 0 {
+	if reasons := runRefusals(header, scriptSpecs, arraySpec, needsJob); len(reasons) > 0 {
 		ExitWithError("the run cannot start: %s", strings.Join(reasons, "; "))
 	}
+	warnIgnoredRunFlags(cmd.Flags(), scriptSpecs)
 	// A run that starts here fills in its #BIND: lines. A submitted job fills them in on its node.
 	if !willSubmitRun(scriptSpecs) {
 		runBindPaths, _ = startBinds(header.Binds, runBindPaths)
@@ -441,27 +499,10 @@ func runScript(cmd *cobra.Command, args []string) error {
 			return submitRunJob(cmd.Context(), sched, originScriptPath, contentScript, scriptSpecs, runDependencies(), containerFlags, scriptArgs, arraySpec)
 		}
 	}
-	jobFlags := runStdout != "" || runStderr != "" || runTime != "" || runAccount != "" || runPartition != ""
-	if note := localRunNote(noScheduler, jobFlags); note != "" {
-		utils.PrintNote("%s", note)
+	if noScheduler {
+		utils.PrintNote("No scheduler: running locally")
 	}
 	return runLocally(cmd.Context(), contentScript, projectRoot, overlays, scriptSpecs, scriptArgs)
-}
-
-// localRunNote is the one line a local run prints, or "" when it has nothing to add.
-//   - A script with no resources runs locally by definition and says nothing.
-//   - A fallback for lack of a scheduler, and the flags that only a submitted job uses, share one line.
-//   - -c, -m and -g change what a local run gets, so they are not in it.
-func localRunNote(noScheduler, jobFlags bool) string {
-	switch {
-	case noScheduler && jobFlags:
-		return "No scheduler: running locally, -o/-e/-t/-A/-p ignored"
-	case noScheduler:
-		return "No scheduler: running locally"
-	case jobFlags:
-		return "-o/-e/-t/-A/-p ignored: only a submitted job uses them"
-	}
-	return ""
 }
 
 // runDependencies returns the typed dependencies given by --afterok,
@@ -623,19 +664,6 @@ func jobKeepsResources() bool {
 	return scheduler.IsInsideJob() && !runSubmit
 }
 
-// warnResourceFlagsInJob names the resource flags that were typed and have no effect in a job.
-func warnResourceFlagsInJob(fs *pflag.FlagSet) {
-	var typed []string
-	for _, name := range []string{"cpu", "mem", "time", "gpu"} {
-		if fs.Changed(name) {
-			typed = append(typed, "--"+name)
-		}
-	}
-	if len(typed) > 0 {
-		utils.PrintWarning("Resource flags ignored in a job: %s", strings.Join(typed, ", "))
-	}
-}
-
 // overrideCPUs is the CPU count that -m is divided over: -c, else the script's #NCPU, else 1.
 func overrideCPUs(flag, script int) int {
 	switch {
@@ -766,9 +794,10 @@ func listedBinds(header runscript.Header, specs *scheduler.ScriptSpecs) []string
 }
 
 // runRefusals lists what stops a run once the script's headers are read, in the order the run checks it.
+//   - needsJob is the typed flags that are refused when no job is submitted.
 //   - The real run and the dry run both read it.
 //   - An HTCondor job is one slot on one machine, so a submit of more than one rank is refused there.
-func runRefusals(header runscript.Header, specs *scheduler.ScriptSpecs, arraySpec *scheduler.ArraySpec) []string {
+func runRefusals(header runscript.Header, specs *scheduler.ScriptSpecs, arraySpec *scheduler.ArraySpec, needsJob []string) []string {
 	var reasons []string
 	// A submitted job fills in its #BIND: lines, since a variable may exist only on its node.
 	if !willSubmitRun(specs) {
@@ -780,8 +809,10 @@ func runRefusals(header runscript.Header, specs *scheduler.ScriptSpecs, arraySpe
 	if arraySpec != nil && len(arraySpec.BlankLines) > 0 {
 		reasons = append(reasons, fmt.Sprintf("the --array file has blank lines at %v", arraySpec.BlankLines))
 	}
-	if arraySpec != nil && !scheduler.IsUnparsed(specs) && !willSubmitRun(specs) {
-		reasons = append(reasons, "--array needs a new job, but this run stays in place")
+	if !scheduler.IsUnparsed(specs) && !willSubmitRun(specs) {
+		for _, flag := range needsJob {
+			reasons = append(reasons, flag+" needs a new job, but this run stays in place")
+		}
 	}
 	if reason := writableRefusal(specs, arraySpec); reason != "" {
 		reasons = append(reasons, reason)
@@ -837,8 +868,8 @@ func unresolvedReasons(unresolved []project.Unresolved) []string {
 // dryRunRefusals lists what would stop the real run before it starts, in the
 // order the run checks it: runRefusals, then the slots and the dependencies.
 // A project run has already resolved its dependencies.
-func dryRunRefusals(ctx context.Context, script string, header runscript.Header, specs *scheduler.ScriptSpecs, arraySpec *scheduler.ArraySpec, projectRun *projectContext) []string {
-	reasons := runRefusals(header, specs, arraySpec)
+func dryRunRefusals(ctx context.Context, script string, header runscript.Header, specs *scheduler.ScriptSpecs, arraySpec *scheduler.ArraySpec, projectRun *projectContext, needsJob []string) []string {
+	reasons := runRefusals(header, specs, arraySpec, needsJob)
 	slots, err := planSlots(ctx, header, runSlots, script, projectRun != nil)
 	if err != nil {
 		var missing *errSlotMissing
@@ -1502,7 +1533,7 @@ func submittedFlagArgs(fs *pflag.FlagSet) []string {
 func forwardedFlagArgs(fs *pflag.FlagSet) []string {
 	var args []string
 	fs.VisitAll(func(fl *pflag.Flag) {
-		if !fl.Changed || runJobFlagNames[fl.Name] {
+		if !fl.Changed || runFlagUses[fl.Name] != runFlagContainer {
 			return
 		}
 		if fl.Name == "slot" || fl.Name == usage.Flag {

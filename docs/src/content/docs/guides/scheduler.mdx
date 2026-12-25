@@ -73,6 +73,7 @@ condatainer run -g a100:2 gpu_job.sh
 - A `#SBATCH`, `#PBS` or `#BSUB` line in the script keeps the scheduler's own meaning. In `#SBATCH --time=30:00`, Slurm reads 30 minutes.
 - What neither the script nor a flag sets comes from the `scheduler.ncpu`, `scheduler.mem` and `scheduler.time` [settings](config.md) unless you changed them.
 - Inside a job, it already has resources. `-c`, `-m`, `-t` and `-g` are ignored with a warning.
+- Flags that only a submitted job uses, such as `-o`, `-e`, `-t`, `-A` and `-p`, are ignored with a warning when no job is submitted.
 
 ### Memory and Time Values
 
@@ -437,6 +438,7 @@ condatainer run --afterok "$JOB_ID" step2.sh
 
 - Give several IDs separated by colons: `--afterok 123:456`.
 - With an array, the next job waits for every job in the array.
+- The next script must be submitted as a job too, so it needs a job line such as `#NCPU:`, or `--submit`. A script that would run right away is refused, since it cannot wait.
 
 For example, a pipeline over every sample in `samples.txt`: trim, align and quantify each, then one job that collects the results:
 

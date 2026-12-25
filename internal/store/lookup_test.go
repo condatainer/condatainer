@@ -2,13 +2,17 @@ package store
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	artifactcache "github.com/condatainer/condatainer/internal/artifact/cache"
 	"github.com/condatainer/condatainer/internal/artifact/compare"
+	"github.com/condatainer/condatainer/internal/image"
 )
 
 func TestScanVerifiesAddressAndResolveDetectsAmbiguity(t *testing.T) {
@@ -87,5 +91,40 @@ func TestScanUsesVerifiedFingerprintCache(t *testing.T) {
 	}
 	if got := scan(opts, read, nil); len(got.Candidates) != 1 || reads != 2 {
 		t.Fatalf("uncached validation scan = %#v, reads = %d; wanted regenerated keys", got, reads)
+	}
+}
+
+// Images are read at once, and the report keeps the order of the files.
+func TestScanKeepsOrderWhenReadsOverlap(t *testing.T) {
+	root := t.TempDir()
+	const files = 3 * scanLimit
+	for i := range files {
+		if err := os.WriteFile(filepath.Join(root, fmt.Sprintf("tool--%02d.sqf", i)), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	overlap := make(chan struct{})
+	var running atomic.Int32
+	read := func(path string) (compare.Artifact, error) {
+		if running.Add(1) == 2 {
+			close(overlap)
+		}
+		select {
+		case <-overlap:
+		case <-time.After(10 * time.Second):
+			t.Error("reads did not overlap")
+		}
+		name := image.DecodeArtifactName(strings.TrimSuffix(filepath.Base(path), ".sqf"))
+		return transactionArtifact(name, strings.Repeat("a", 64)), nil
+	}
+	cache := artifactcache.New(func() string { return "" }).NewBatch()
+	report := scan(ScanOptions{Dirs: []string{root}}, read, cache)
+	if len(report.Candidates) != files {
+		t.Fatalf("%d candidates, %d issues, want %d candidates", len(report.Candidates), len(report.Issues), files)
+	}
+	for i, candidate := range report.Candidates {
+		if want := fmt.Sprintf("tool/%02d", i); candidate.Name != want {
+			t.Errorf("candidate %d is %s, want %s", i, candidate.Name, want)
+		}
 	}
 }

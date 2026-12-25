@@ -398,7 +398,7 @@ func ExecutePlan(ctx context.Context, plan *RunPlan) (string, error) {
 			plan.Options, plan.UserOverlays, plan.Spec, plan.Given, "pending", string(plan.Scheduler.GetType()))
 		run.URLMode = plan.URLMode
 		run.Slots = plan.SlotNames()
-		_ = AppendHistory(run)
+		recordRun(ctx, run)
 		recordSharedUsage(cwd, plan, run.Overlays)
 		logger.Info("Helper submitted", "id", helperID)
 		return helperID, nil
@@ -423,11 +423,24 @@ func ExecutePlan(ctx context.Context, plan *RunPlan) (string, error) {
 		plan.Options, plan.UserOverlays, plan.Spec, plan.Given, "starting", "local")
 	run.URLMode = plan.URLMode
 	run.Slots = plan.SlotNames()
-	_ = AppendHistory(run)
+	recordRun(ctx, run)
 	recordSharedUsage(cwd, plan, run.Overlays)
 	// Reap the child while the caller lives; init reaps it afterwards.
 	go func() { _ = cmd.Wait() }()
 	return helperID, nil
+}
+
+// recordRun adds a launched run to the history. A failure is a warning, since the helper already runs.
+func recordRun(ctx context.Context, run *HelperRun) {
+	err := AppendHistory(run)
+	if err == nil {
+		return
+	}
+	what := run.ID
+	if run.JobID != "" {
+		what += " (job " + run.JobID + ")"
+	}
+	logging.FromContext(ctx).Warn(fmt.Sprintf("%s is started but not recorded, so no status or dashboard shows it: %v", what, err))
 }
 
 // recordSharedUsage records this launch's required and added overlays in the

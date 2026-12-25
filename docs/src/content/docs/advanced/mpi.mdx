@@ -114,7 +114,7 @@ condatainer overlay create env.img -- mpi4py openmpi=4.1
 `env.img` is writable, so you can add packages to it later. For an environment that never changes, build a read-only overlay from the same packages instead, and write `#DEP: mpi.sqf` in the script:
 
 ```bash
-condatainer create -p mpi mpi4py openmpi=4.1
+condatainer create -p ./mpi mpi4py openmpi=4.1
 ```
 
 ### Test the Setup

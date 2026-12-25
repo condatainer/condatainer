@@ -174,7 +174,7 @@ With a site install and optional group layers, CondaTainer organizes software in
 
 - **Creation (Furthest first):**  
   `extra-root` → `cnt-root` → `user`  
-  When building an overlay (`condatainer create`), CondaTainer automatically saves to the first writable layer in reverse order. If a user is part of a shared lab group (`extra-root`), new overlays land there so the entire team can reuse them.
+  When building an overlay (`condatainer create`), CondaTainer automatically saves to the first writable layer in this order. If a user is part of a shared lab group (`extra-root`), new overlays land there so the entire team can reuse them.
 
 Inspect the active layer paths at any time:
 

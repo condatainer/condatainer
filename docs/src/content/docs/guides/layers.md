@@ -33,7 +33,7 @@ CondaTainer resolves read and write operations using two complementary rules:
    The nearest copy found is used. This allows a personal overlay to shadow a shared one.
 
 2. **Builds target furthest first (Sharing):**
-   When building a new overlay with `condatainer create`, CondaTainer writes to the first *writable* layer in reverse order:
+   When building a new overlay with `condatainer create`, CondaTainer writes to the first *writable* layer in this order:
    `extra-root` → `cnt-root` → `user`
    This allows overlays to be shared between users in a group or site, avoiding redundant builds.
 

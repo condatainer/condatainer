@@ -259,7 +259,7 @@ condatainer e salmon/2.7.0 \
   -- salmon --version
 ```
 
-**Useful flags for both commands:**
+**Useful flags for `exec`, `e` and `run`:**
 
 | Flag | Effect |
 |---|---|
@@ -305,7 +305,7 @@ condatainer run quant.sh sample1
 
 - A `#DEP:` line takes an overlay name as `-o` does, or the path of an overlay file such as `/project/env.img`.
 - A tool or OS name can be shorter than its version, such as `samtools/1` or `r/4.6`. CondaTainer picks the newest installed version it matches, as [Version Matching](#from-a-name) says. A data overlay such as `grch38/genome/gencode` is written in full.
-- Without scheduler directives, `run` runs the script on the current machine.
+- `run` submits a script that has scheduler directives or job headers, such as `#NCPU:`, as a job. Any other script runs on the current machine. See [Scheduler](scheduler.mdx).
 - The [Header Reference](../reference/headers.md#run-script) lists every header of a run script, its options and examples.
 
 #### Limit the version
@@ -417,7 +417,7 @@ To give the script different CPUs, memory or time for each overlay, see [Resourc
 
 A script needs the overlays of its `#DEP:` lines, and the default and every choice of its `#SLOT:` lines.
 
-When none of them is installed yet, install them in one step. The version rule is the one above:
+Install the ones that are missing in one step. The version rule is the one above:
 
 ```bash
 condatainer create --needed-by quant.sh

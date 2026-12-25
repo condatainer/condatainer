@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -815,12 +816,14 @@ func runRefusals(header runscript.Header, specs *scheduler.ScriptSpecs, arraySpe
 		reasons = append(reasons, "the scheduler directives could not be fully parsed")
 	}
 	if arraySpec != nil && len(arraySpec.BlankLines) > 0 {
-		reasons = append(reasons, fmt.Sprintf("the --array file has blank lines at %v", arraySpec.BlankLines))
+		reasons = append(reasons, fmt.Sprintf("the --array file has blank lines (line %s)", joinInts(arraySpec.BlankLines)))
 	}
-	if !scheduler.IsUnparsed(specs) && !willSubmitRun(specs) {
-		for _, flag := range needsJob {
-			reasons = append(reasons, flag+" needs a new job, but this run stays in place")
+	if len(needsJob) > 0 && !scheduler.IsUnparsed(specs) && !willSubmitRun(specs) {
+		verb := "needs"
+		if len(needsJob) > 1 {
+			verb = "need"
 		}
+		reasons = append(reasons, fmt.Sprintf("%s %s a new job, but this run stays in place", strings.Join(needsJob, ", "), verb))
 	}
 	if reason := writableRefusal(specs, arraySpec); reason != "" {
 		reasons = append(reasons, reason)
@@ -833,6 +836,15 @@ func runRefusals(header runscript.Header, specs *scheduler.ScriptSpecs, arraySpe
 		}
 	}
 	return reasons
+}
+
+// joinInts writes numbers as a comma-separated list.
+func joinInts(numbers []int) string {
+	out := make([]string, len(numbers))
+	for i, n := range numbers {
+		out[i] = strconv.Itoa(n)
+	}
+	return strings.Join(out, ", ")
 }
 
 // writableRefusal says why --writable cannot be used, or "" when it can.
@@ -1195,7 +1207,7 @@ func writeDryDependencies(count string, base dryLine, lines []dryLine) {
 	}
 }
 
-// dryDependencies prints the dependencies of a dry run outside a project, in the order the script writes them. The root is counted with them.
+// dryDependencies prints the dependencies of a dry run outside a project, in the order the script writes them.
 func dryDependencies(base dryLine, resolved []scriptDep) {
 	lines := make([]dryLine, len(resolved))
 	found, missing := 0, 0
@@ -1211,7 +1223,7 @@ func dryDependencies(base dryLine, resolved []scriptDep) {
 		}
 		lines[i] = line
 	}
-	for _, line := range append([]dryLine{base}, lines...) {
+	for _, line := range lines {
 		if line.ok {
 			found++
 		} else {
@@ -1255,9 +1267,9 @@ func printDryRunSummary(ctx context.Context, header runscript.Header, contentScr
 		}
 		if hostType != scheduler.SchedulerUnknown && specs.ScriptType != hostType {
 			fmt.Printf("Resource specs: %s\n",
-				utils.StyleError(fmt.Sprintf("(not parsed — %s directives cannot be translated to %s)", specs.ScriptType, hostType)))
+				utils.StyleError(fmt.Sprintf("(not read: %s directives cannot be translated to %s)", specs.ScriptType, hostType)))
 		} else {
-			fmt.Printf("Resource specs: %s\n", utils.StyleWarning("(not parsed — directives could not be read)"))
+			fmt.Printf("Resource specs: %s\n", utils.StyleWarning("(not read: the script's directives have an error)"))
 		}
 	} else if specs != nil && specs.Spec != nil {
 		rs := effectiveResourceSpec(specs)
@@ -1320,79 +1332,8 @@ func printDryRunSummary(ctx context.Context, header runscript.Header, contentScr
 
 		printDryRunConditions(specs.Conditions)
 
-		fmt.Printf("%s\n", utils.StyleTitle("Job control:"))
-		scriptBase := strings.TrimSuffix(filepath.Base(originScript), filepath.Ext(originScript))
-		if specs.Control.JobName != "" {
-			fmt.Printf("  Name:       %s\n", specs.Control.JobName)
-		} else {
-			fmt.Printf("  Name:       %s (default)\n", scriptBase)
-		}
-		if specs.Control.WorkDir != "" {
-			fmt.Printf("  WorkDir:    %s\n", specs.Control.WorkDir)
-		} else {
-			fmt.Printf("  WorkDir:    . (default)\n")
-		}
-		if specs.Control.Account != "" {
-			fmt.Printf("  Account:    %s\n", specs.Control.Account)
-		}
-		if specs.Control.Partition != "" {
-			fmt.Printf("  Partition:  %s\n", specs.Control.Partition)
-		}
-		if nodes := specs.Control.ExcludedNodes(); len(nodes) > 0 {
-			fmt.Printf("  Excluded:   %s\n", strings.Join(nodes, ","))
-		}
-		defaultOut := filepath.Join(submitDir(), scriptBase+"_<timestamp>.out")
-		if specs.Control.Stdout != "" {
-			fmt.Printf("  Stdout:     %s\n", specs.Control.AbsStdout())
-		} else {
-			fmt.Printf("  Stdout:     %s (default)\n", defaultOut)
-		}
-		if specs.Control.Stderr != "" {
-			fmt.Printf("  Stderr:     %s\n", specs.Control.AbsStderr())
-		} else if specs.Control.Stdout != "" {
-			fmt.Printf("  Stderr:     %s (default)\n", specs.Control.AbsStdout())
-		} else {
-			fmt.Printf("  Stderr:     %s (default)\n", defaultOut)
-		}
-
-		if arraySpec != nil {
-			arrayLine := fmt.Sprintf("  Array:      %d subjobs from %s", arraySpec.Count, arraySpec.InputFile)
-			if arraySpec.Limit > 0 {
-				arrayLine += fmt.Sprintf(" (max %d concurrent)", arraySpec.Limit)
-			}
-			fmt.Println(arrayLine)
-			if len(arraySpec.BlankLines) > 0 {
-				fmt.Printf("  %s blank lines at %v — remove before submitting\n",
-					utils.StyleError("[ERR]"), arraySpec.BlankLines)
-			}
-		}
-		if runAfterOK != "" {
-			fmt.Printf("  AfterOK:     %s\n", runAfterOK)
-		}
-		if runAfterNotOK != "" {
-			fmt.Printf("  AfterNotOK:  %s\n", runAfterNotOK)
-		}
-		if runAfterAny != "" {
-			fmt.Printf("  AfterAny:    %s\n", runAfterAny)
-		}
-
-		// Email Notifications
-		var events []string
-		if specs.Control.EmailOnBegin {
-			events = append(events, "BEGIN")
-		}
-		if specs.Control.EmailOnEnd {
-			events = append(events, "END")
-		}
-		if specs.Control.EmailOnFail {
-			events = append(events, "FAIL")
-		}
-		if len(events) > 0 {
-			mailStr := strings.Join(events, ",")
-			if specs.Control.MailUser != "" {
-				mailStr += " to " + specs.Control.MailUser
-			}
-			fmt.Printf("  Mail:       %s\n", mailStr)
+		if willSubmitRun(specs) {
+			printDryRunJob(originScript, specs, arraySpec)
 		}
 	}
 
@@ -1445,9 +1386,6 @@ func printDryRunSummary(ctx context.Context, header runscript.Header, contentScr
 		fmt.Printf("Action: Would run locally (in job)\n")
 	} else if runInsideContainer() {
 		fmt.Printf("Action: Would run locally (in container)\n")
-	} else if scheduler.IsUnparsed(specs) {
-		fmt.Printf("Action: %s\n",
-			"Would fail: the scheduler directives could not be fully parsed")
 	} else if scheduler.Enabled() && scheduler.HasSchedulerSpecs(specs) {
 		sched := scheduler.ActiveScheduler()
 		if sched == nil {
@@ -1457,6 +1395,87 @@ func printDryRunSummary(ctx context.Context, header runscript.Header, contentScr
 		}
 	} else {
 		fmt.Printf("Action: Would run locally\n")
+	}
+}
+
+// printDryRunJob prints the settings of the job a run would submit: its name, logs, array, dependencies and mail.
+func printDryRunJob(originScript string, specs *scheduler.ScriptSpecs, arraySpec *scheduler.ArraySpec) {
+	fmt.Printf("%s\n", utils.StyleTitle("Job control:"))
+	scriptBase := strings.TrimSuffix(filepath.Base(originScript), filepath.Ext(originScript))
+	if specs.Control.JobName != "" {
+		fmt.Printf("  Name:       %s\n", specs.Control.JobName)
+	} else {
+		fmt.Printf("  Name:       %s (default)\n", scriptBase)
+	}
+	if specs.Control.WorkDir != "" {
+		fmt.Printf("  WorkDir:    %s\n", specs.Control.WorkDir)
+	} else {
+		fmt.Printf("  WorkDir:    . (default)\n")
+	}
+	if specs.Control.Account != "" {
+		fmt.Printf("  Account:    %s\n", specs.Control.Account)
+	}
+	if specs.Control.Partition != "" {
+		fmt.Printf("  Partition:  %s\n", specs.Control.Partition)
+	}
+	if nodes := specs.Control.ExcludedNodes(); len(nodes) > 0 {
+		fmt.Printf("  Excluded:   %s\n", strings.Join(nodes, ","))
+	}
+	fileBase := filepath.Join(runLogsDir(specs), scriptBase+"_<timestamp>")
+	defaultOut := fileBase + ".log"
+	switch {
+	case arraySpec != nil:
+		for _, l := range arrayLogs(fileBase, separateLogs(specs)) {
+			fmt.Printf("  %-11s %s\n", l.label+":", l.path)
+		}
+	case specs.Control.Stdout != "":
+		fmt.Printf("  Stdout:     %s\n", specs.Control.AbsStdout())
+		defaultOut = specs.Control.AbsStdout()
+	default:
+		fmt.Printf("  Stdout:     %s (default)\n", defaultOut)
+	}
+	switch {
+	case arraySpec != nil:
+	case specs.Control.Stderr != "":
+		fmt.Printf("  Stderr:     %s\n", specs.Control.AbsStderr())
+	default:
+		fmt.Printf("  Stderr:     %s (default)\n", defaultOut)
+	}
+
+	if arraySpec != nil {
+		arrayLine := fmt.Sprintf("  Array:      %d subjobs from %s", arraySpec.Count, arraySpec.InputFile)
+		if arraySpec.Limit > 0 {
+			arrayLine += fmt.Sprintf(" (max %d concurrent)", arraySpec.Limit)
+		}
+		fmt.Println(arrayLine)
+	}
+	if runAfterOK != "" {
+		fmt.Printf("  AfterOK:    %s\n", runAfterOK)
+	}
+	if runAfterNotOK != "" {
+		fmt.Printf("  AfterNotOK: %s\n", runAfterNotOK)
+	}
+	if runAfterAny != "" {
+		fmt.Printf("  AfterAny:   %s\n", runAfterAny)
+	}
+
+	// Email Notifications
+	var events []string
+	if specs.Control.EmailOnBegin {
+		events = append(events, "BEGIN")
+	}
+	if specs.Control.EmailOnEnd {
+		events = append(events, "END")
+	}
+	if specs.Control.EmailOnFail {
+		events = append(events, "FAIL")
+	}
+	if len(events) > 0 {
+		mailStr := strings.Join(events, ",")
+		if specs.Control.MailUser != "" {
+			mailStr += " to " + specs.Control.MailUser
+		}
+		fmt.Printf("  Mail:       %s\n", mailStr)
 	}
 }
 
@@ -1671,15 +1690,10 @@ func detectNativeArrayDirective(specs *scheduler.ScriptSpecs) string {
 // executable referenced in the .sub file, for other schedulers it equals scriptPath.
 func submitRunJob(ctx context.Context, sched scheduler.Scheduler, originScriptPath, contentScript string, specs *scheduler.ScriptSpecs, deps []scheduler.Dependency, containerFlags, scriptArgs []string, arraySpec *scheduler.ArraySpec) error {
 	// Capture separate-output intent before CreateScriptWithSpec overrides Stdout/Stderr to /dev/null
-	arraySeparateOutput := arraySpec != nil && specs.Control.Stderr != "" && specs.Control.Stderr != specs.Control.Stdout
+	arraySeparateOutput := separateLogs(specs)
 
 	// Determine log directory - use spec's Stdout path if set, otherwise the submit directory
-	var logsDir string
-	if specs.Control.Stdout != "" {
-		logsDir = filepath.Dir(specs.Control.AbsStdout())
-	} else {
-		logsDir = submitDir()
-	}
+	logsDir := runLogsDir(specs)
 
 	// Ensure logs directory exists. MkdirAllShared so a group-shared logs dir (2775,
 	// e.g. set via config for a lab-wide run) is group-readable/writable for reviewers.
@@ -1755,12 +1769,9 @@ func submitRunJob(ctx context.Context, sched scheduler.Scheduler, originScriptPa
 	}
 
 	if arraySpec != nil {
-		// Array jobs redirect output per-subjob inside the script; show glob pattern
 		safeName := strings.ReplaceAll(fileBaseName, "/", "--")
-		if arraySeparateOutput {
-			utils.PrintMessage("Per-subjob stdout/err => %s", filepath.Join(logsDir, safeName+"_*.out/*.err"))
-		} else {
-			utils.PrintMessage("Per-subjob stdout&err => %s", filepath.Join(logsDir, safeName+"_*.log"))
+		for _, l := range arrayLogs(filepath.Join(logsDir, safeName), arraySeparateOutput) {
+			utils.PrintMessage("%s => %s", l.label, l.path)
 		}
 	} else {
 		stdoutPath := jobSpec.Specs.Control.AbsStdout()
@@ -1776,6 +1787,30 @@ func submitRunJob(ctx context.Context, sched scheduler.Scheduler, originScriptPa
 	}
 
 	return nil
+}
+
+// runLogsDir is where a run job's logs go: the directory of its stdout, else the submit directory.
+func runLogsDir(specs *scheduler.ScriptSpecs) string {
+	if specs.Control.Stdout != "" {
+		return filepath.Dir(specs.Control.AbsStdout())
+	}
+	return submitDir()
+}
+
+// separateLogs reports whether a job's stderr goes to a file of its own.
+func separateLogs(specs *scheduler.ScriptSpecs) bool {
+	return specs.Control.Stderr != "" && specs.Control.Stderr != specs.Control.Stdout
+}
+
+// logPattern is a kind of log and the pattern its files match.
+type logPattern struct{ label, path string }
+
+// arrayLogs are the logs of an array job, which writes one file for each line of the array file. base is their common path.
+func arrayLogs(base string, separate bool) []logPattern {
+	if separate {
+		return []logPattern{{"Stdout", base + "_*.out"}, {"Stderr", base + "_*.err"}}
+	}
+	return []logPattern{{"Logs", base + "_*.log"}}
 }
 
 // submitDir is where a run job's logs go when -o is not given.

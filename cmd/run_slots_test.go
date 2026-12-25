@@ -225,12 +225,14 @@ func TestSlotFlagsRepeatAFileAsBound(t *testing.T) {
 	}
 }
 
-// A dry run lists a slot whose overlay is missing under its name, as it lists one that is found.
-func TestPrintDryRunSlotsListsAMissingOverlayByItsSlot(t *testing.T) {
-	installSlotImages(t)
-	header := readRunHeader(t, slotScript(t, "#SLOT: genome default=nothing/here\n"))
+// A dry run lists every slot in the order declared, also when the overlay of one is missing.
+func TestPrintDryRunSlotsListsEverySlotWhenOneIsMissing(t *testing.T) {
+	dir := installSlotImages(t)
+	mounttest.App(t, dir, "samtools/1.24", nil)
+	header := readRunHeader(t, slotScript(t, "#SLOT: genome default=nothing/here\n#SLOT: tool default=samtools/1.24\n"))
 	out := captureFile(t, &os.Stdout, func() { printDryRunSlots(context.Background(), header, "", false) })
-	if !strings.Contains(out, "  genome ") || !strings.Contains(out, "nothing/here  (not installed)") {
+	missing, found := strings.Index(out, "nothing/here  (not installed)"), strings.Index(out, "samtools/1.24  (default)")
+	if !strings.Contains(out, "  genome ") || missing < 0 || found < missing {
 		t.Errorf("slots = %q", out)
 	}
 }

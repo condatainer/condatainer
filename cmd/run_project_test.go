@@ -194,7 +194,7 @@ func TestDryRunRefusalsNamesWhatStopsTheRunBeforeItsDependencies(t *testing.T) {
 	array := &scheduler.ArraySpec{BlankLines: []int{3}}
 
 	got := dryRunRefusals(context.Background(), "", runscript.Header{}, specs, array, &projectContext{}, []string{"--array"})
-	if len(got) != 2 || !strings.Contains(got[0], "directives") || !strings.Contains(got[1], "blank lines at [3]") {
+	if len(got) != 2 || !strings.Contains(got[0], "directives") || !strings.Contains(got[1], "blank lines (line 3)") {
 		t.Fatalf("refusals = %q, want the directives, then the blank lines", got)
 	}
 }

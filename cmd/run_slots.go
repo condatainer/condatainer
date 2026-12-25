@@ -103,7 +103,12 @@ func slotSubjects(plan *slotPlan) jobrequest.Subjects {
 }
 
 // errSlotUnresolved lists the overlays of bound slots that are missing or cannot be used, each with its slot.
-type errSlotUnresolved struct{ Unresolved []project.Unresolved }
+type errSlotUnresolved struct {
+	Unresolved []project.Unresolved
+	// Bindings are all slots of the script, and Found is those whose overlay is here, for a preview to list beside the others.
+	Bindings []mount.Binding
+	Found    []slotMount
+}
 
 func (e *errSlotUnresolved) Error() string {
 	reasons := make([]string, len(e.Unresolved))
@@ -171,30 +176,37 @@ func planSlots(ctx context.Context, header runscript.Header, values []string, sc
 	if err != nil {
 		return nil, err
 	}
-	if len(unresolved) > 0 {
-		return nil, &errSlotUnresolved{Unresolved: withSlots(unresolved, requests, bound)}
-	}
+	unresolved = withSlots(unresolved, requests, bound)
+	var here []slotMount
 	var resolved []mount.Resolved
-	for i, m := range mounts {
-		if slotMountMissing(m) {
-			unresolved = append(unresolved, project.Unresolved{Request: bound[i].Request(), Slot: bound[i].Name, Missing: true, Reason: "not installed"})
+	next := 0
+	for _, b := range bound {
+		// A request that is unresolved has no mount, and the others keep their order.
+		if slices.ContainsFunc(unresolved, func(u project.Unresolved) bool { return u.Slot == b.Name }) || next == len(mounts) {
 			continue
 		}
-		resolved = append(resolved, mount.Resolved{Binding: bound[i], Path: m.Path})
+		m := mounts[next]
+		next++
+		if slotMountMissing(m) {
+			unresolved = append(unresolved, project.Unresolved{Request: b.Request(), Slot: b.Name, Missing: true, Reason: "not installed"})
+			continue
+		}
+		// The pin of the very overlay bound is the slot's own, though a range made the request another key.
+		m.Borrowed = m.Borrowed && m.Unrecorded(b.Requested)
+		here = append(here, slotMount{Binding: b, Name: m.Name, Path: m.Path, Mount: m, InProject: standing != nil})
+		resolved = append(resolved, mount.Resolved{Binding: b, Path: m.Path})
 	}
 	if len(unresolved) > 0 {
-		return nil, &errSlotUnresolved{Unresolved: unresolved}
+		return nil, &errSlotUnresolved{Unresolved: unresolved, Bindings: bindings, Found: here}
 	}
 	for i, r := range resolved {
 		name, err := mount.Check(r)
 		if err != nil {
 			return nil, err
 		}
-		found := mounts[i]
-		// The pin of the very overlay bound is the slot's own, though a range made the request another key.
-		found.Borrowed = found.Borrowed && found.Unrecorded(bound[i].Requested)
-		plan.Mounts = append(plan.Mounts, slotMount{Binding: bound[i], Name: name, Path: r.Path, Mount: found, InProject: standing != nil})
+		here[i].Name = name
 	}
+	plan.Mounts = here
 	if err := mount.Collisions(resolved); err != nil {
 		return nil, err
 	}
@@ -250,37 +262,50 @@ func printSlots(plan *slotPlan) {
 	}
 }
 
-// printDryRunSlots lists each slot, the overlay it binds to and why. A slot that cannot bind is listed with the reason.
+// printDryRunSlots lists each slot in the order it is declared, with the overlay it binds to and why.
+//   - A slot whose overlay is missing or cannot be used is listed with the reason, beside the others.
+//   - Slots that cannot be bound at all are one line with the reason.
 func printDryRunSlots(ctx context.Context, header runscript.Header, script string, inProject bool) {
 	if len(header.Slots) == 0 && len(runSlots) == 0 {
 		return
 	}
 	fmt.Printf("%s\n", utils.StyleTitle("Slots:"))
 	plan, err := planSlots(ctx, header, runSlots, script, inProject)
-	var unresolved *errSlotUnresolved
+	failed := &errSlotUnresolved{}
 	switch {
-	case errors.As(err, &unresolved):
-		for _, u := range unresolved.Unresolved {
-			slot := u.Slot
-			u.Slot = ""
-			fmt.Printf("  %-12s %s %s  (%s)\n", slot, utils.StyleError("✗"), u.Shown(), u.Reason)
-		}
 	case err == nil:
-		for _, b := range plan.Bindings {
-			if !b.Bound() {
-				fmt.Printf("  %-12s (not bound)\n", b.Name)
-			}
-		}
-		for _, m := range plan.Mounts {
-			note := string(m.Binding.Source)
-			if m.Binding.Source == mount.FromGroup {
-				note += " " + m.Binding.Group
-			}
-			text, notes := m.written()
-			fmt.Printf("  %-12s %s\n", m.Binding.Name, withNotes(text, append([]string{note}, notes...)))
-		}
-	default:
+		failed.Bindings, failed.Found = plan.Bindings, plan.Mounts
+	case !errors.As(err, &failed):
 		fmt.Printf("  %s %v\n", utils.StyleError("✗"), err)
+		return
+	}
+	lines := map[string]string{}
+	for _, m := range failed.Found {
+		note := string(m.Binding.Source)
+		if m.Binding.Source == mount.FromGroup {
+			note += " " + m.Binding.Group
+		}
+		text, notes := m.written()
+		lines[m.Binding.Name] = withNotes(text, append([]string{note}, notes...))
+	}
+	for _, u := range failed.Unresolved {
+		slot := u.Slot
+		u.Slot = ""
+		line := fmt.Sprintf("%s %s  (%s)", utils.StyleError("✗"), u.Shown(), u.Reason)
+		if slot == "" {
+			fmt.Printf("  %s\n", line)
+			continue
+		}
+		lines[slot] = line
+	}
+	for _, b := range failed.Bindings {
+		line, ok := lines[b.Name]
+		switch {
+		case ok:
+			fmt.Printf("  %-12s %s\n", b.Name, line)
+		case !b.Bound():
+			fmt.Printf("  %-12s (not bound)\n", b.Name)
+		}
 	}
 }
 

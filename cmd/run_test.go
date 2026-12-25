@@ -531,10 +531,7 @@ func TestRunRefusesAFlagThatNeedsAJob(t *testing.T) {
 	scheduler.SetActiveScheduler(slurmStub{})
 
 	needsJob := []string{"--afterok", "--array"}
-	want := []string{
-		"--afterok needs a new job, but this run stays in place",
-		"--array needs a new job, but this run stays in place",
-	}
+	want := []string{"--afterok, --array need a new job, but this run stays in place"}
 	if got := runRefusals(runscript.Header{}, nil, nil, needsJob); !slices.Equal(got, want) {
 		t.Errorf("a run that stays in place: refusals = %q, want %q", got, want)
 	}
@@ -565,6 +562,39 @@ func TestOverlayRefusalsListEveryMissingOverlayOnce(t *testing.T) {
 	}
 }
 
+// The dry run names the files a job writes: one log by default, and one for each line of an array file.
+func TestDryRunNamesTheLogsOfAJob(t *testing.T) {
+	setPlace(t, false, false)
+	useScheduler(t)
+	scheduler.SetActiveScheduler(slurmStub{})
+	t.Chdir(t.TempDir())
+	dir := submitDir()
+	array := &scheduler.ArraySpec{Count: 2, InputFile: "/s.txt"}
+	for _, tc := range []struct {
+		name           string
+		stdout, stderr string
+		array          *scheduler.ArraySpec
+		want           []string
+	}{
+		{"default", "", "", nil, []string{"Stdout:     " + dir + "/a_<timestamp>.log (default)", "Stderr:     " + dir + "/a_<timestamp>.log (default)"}},
+		{"-o", "/l/x.out", "", nil, []string{"Stdout:     /l/x.out\n", "Stderr:     /l/x.out (default)"}},
+		{"array", "/l/x.out", "", array, []string{"Logs:       /l/a_<timestamp>_*.log\n"}},
+		{"array with -e", "/l/x.out", "/l/x.err", array, []string{"Stdout:     /l/a_<timestamp>_*.out\n", "Stderr:     /l/a_<timestamp>_*.err\n"}},
+	} {
+		specs := &scheduler.ScriptSpecs{HasDirectives: true, Spec: &scheduler.ResourceSpec{CpusPerTask: 1}}
+		specs.Control.Stdout, specs.Control.Stderr = tc.stdout, tc.stderr
+		out := captureFile(t, &os.Stdout, func() { printDryRunJob("a.sh", specs, tc.array) })
+		for _, want := range tc.want {
+			if !strings.Contains(out, want) {
+				t.Errorf("%s: missing %q in\n%s", tc.name, want, out)
+			}
+		}
+		if tc.array != nil && strings.Contains(out, "x.out") {
+			t.Errorf("%s: names a file no job writes\n%s", tc.name, out)
+		}
+	}
+}
+
 // slurmStub is an active scheduler that says what it is and reports no job resources.
 type slurmStub struct{ nopScheduler }
 
@@ -572,8 +602,8 @@ func (slurmStub) GetType() scheduler.SchedulerType { return scheduler.SchedulerS
 
 func (slurmStub) GetJobResources() *scheduler.ResourceSpec { return nil }
 
-// The dry run lists a time only for a submitted job. A run neither enforces nor exports one.
-func TestDryRunTimeLine(t *testing.T) {
+// The dry run lists a time and the job settings only for a submitted job.
+func TestDryRunListsTheJobOnlyWhenOneIsSubmitted(t *testing.T) {
 	dir := t.TempDir()
 	script := filepath.Join(dir, "job.sh")
 	if err := os.WriteFile(script, []byte("#!/bin/bash\n#NCPU: 2\n#TIME: 3h\ntrue\n"), 0o755); err != nil {
@@ -613,6 +643,12 @@ func TestDryRunTimeLine(t *testing.T) {
 			})
 			if got := strings.Contains(out, "Time:       03:00:00"); got != tc.want {
 				t.Errorf("Time line shown = %v, want %v\n%s", got, tc.want, out)
+			}
+			if got := strings.Contains(out, "Job control:"); got != tc.want {
+				t.Errorf("job settings shown = %v, want %v\n%s", got, tc.want, out)
+			}
+			if !strings.Contains(out, "(0 found, 0 missing)") {
+				t.Errorf("the base image is counted as a dependency in\n%s", out)
 			}
 			if !strings.Contains(out, "CPU:        2") {
 				t.Errorf("the resources are missing from\n%s", out)

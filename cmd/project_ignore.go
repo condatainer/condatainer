@@ -77,6 +77,9 @@ func runProjectIgnore(cmd *cobra.Command, args []string, remove, list bool) erro
 	return addIgnoreLines(root, stored, lines)
 }
 
+// ignoredShown is how many of the scripts a new line leaves out are named.
+const ignoredShown = 5
+
 func addIgnoreLines(root string, stored, lines []string) error {
 	updated := slices.Clone(stored)
 	for _, line := range lines {
@@ -104,6 +107,12 @@ func addIgnoreLines(root string, stored, lines []string) error {
 			continue
 		}
 		utils.PrintSuccess("%s added: %s left out", line, utils.Count(len(matched), "script"))
+		for _, script := range matched[:min(len(matched), ignoredShown)] {
+			utils.PrintMessage("  %s", script)
+		}
+		if more := len(matched) - ignoredShown; more > 0 {
+			utils.PrintMessage("  and %d more", more)
+		}
 	}
 	if len(updated) == len(stored) {
 		return nil

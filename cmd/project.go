@@ -348,7 +348,7 @@ func missingBaseProblem(l *lock.Lock) string {
 	if _, ok := l.Pins[lock.BaseKey]; ok {
 		return ""
 	}
-	return "no root is pinned; run `condatainer project lock`"
+	return "no base is pinned; run `condatainer project lock`"
 }
 
 func problemStrings(problems []lock.Problem) []string {

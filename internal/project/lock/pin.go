@@ -592,6 +592,12 @@ func BaseDistro(root string, pin PinEntry) string {
 	return ""
 }
 
+// CheckDistro is the refusal SelectDistro gives for a base that is not installed. It writes nothing.
+func CheckDistro(root, distro, identity string, opts PinOptions) error {
+	_, err := resolveCandidate(root, distro+"/base", identity, opts)
+	return err
+}
+
 // SelectDistro pins distro's "<distro>/base" at the reserved key as a manual choice, at identity when given.
 // `project set-distro <distro> [identity]`.
 func SelectDistro(root string, l *Lock, distro, identity string, opts PinOptions) (*Pinned, error) {

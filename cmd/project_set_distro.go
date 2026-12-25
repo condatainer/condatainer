@@ -53,6 +53,10 @@ func newProjectSelectDistroCmd() *cobra.Command {
 			if !auto {
 				target = distro
 			}
+			// Refused before the question, so no one agrees to a change that cannot be made.
+			if err := lock.CheckDistro(root, target, identity, lock.PinOptions{}); err != nil {
+				return err
+			}
 			standing := &project.Standing{Root: root, Lock: current}
 			if err := confirmDistroChange(cmd.Context(), cmd.ErrOrStderr(), standing.SelectedDistro(), target); err != nil {
 				return err
@@ -73,9 +77,9 @@ func newProjectSelectDistroCmd() *cobra.Command {
 
 			build := buildAt(root, pinned.Name, pinned.Identity, pinned.Path)
 			if auto {
-				utils.PrintSuccess("Root reset to the configured default: %s", build)
+				utils.PrintSuccess("Base reset to the default distro: %s", build)
 			} else {
-				utils.PrintSuccess("Root pinned to %s", build)
+				utils.PrintSuccess("Base set to %s", build)
 			}
 			for _, other := range pinned.Others {
 				utils.PrintMessage("  also installed: %s", buildAt(root, other.Name, other.Identity, other.Path))

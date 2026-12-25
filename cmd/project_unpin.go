@@ -43,7 +43,7 @@ func newProjectUnpinCmd() *cobra.Command {
 				return fmt.Errorf("nothing pins %s", request)
 			}
 			if !entry.Manual {
-				return fmt.Errorf("%s is pinned from a project declaration; remove the declaration and run `condatainer project lock`", request)
+				return fmt.Errorf("%s is a dependency of a script; remove it there and run `condatainer project lock`", request)
 			}
 
 			// Reachability before and after says what the removal orphans.

@@ -151,7 +151,7 @@ func Run(ctx context.Context, root string, l *lock.Lock, opts Options) (*Report,
 	report := &Report{Root: plan.Root, Match: plan.Match, Problems: plan.AllProblems(), Plan: plan}
 	warnUnusedInputs(ctx, plan, opts.Inputs)
 	if !plan.Runnable() {
-		return report, fmt.Errorf("%w: %d planning problem(s)", ErrIncomplete, len(plan.Problems))
+		return report, fmt.Errorf("%w: %s", ErrIncomplete, utils.Count(len(plan.Problems), "planning problem"))
 	}
 	// Said before any work starts, which may run for a long time.
 	switch {
@@ -274,10 +274,10 @@ func Run(ctx context.Context, root string, l *lock.Lock, opts Options) (*Report,
 		// Interrupted in the last step: no summary of what is incomplete.
 		return report, ctx.Err()
 	case skipped > 0 || len(report.Failures) > 0 || len(report.Blocked) > 0:
-		return report, fmt.Errorf("%w: %d overlay(s) skipped, %d failed, %d blocked",
-			ErrIncomplete, skipped, len(report.Failures), len(report.Blocked))
+		return report, fmt.Errorf("%w: %s skipped, %d failed, %d blocked",
+			ErrIncomplete, utils.Count(skipped, "overlay"), len(report.Failures), len(report.Blocked))
 	case len(report.Submitted) > 0:
-		return report, fmt.Errorf("%w: %d job(s)", ErrJobsSubmitted, len(report.Submitted))
+		return report, fmt.Errorf("%w: %s", ErrJobsSubmitted, utils.Count(len(report.Submitted), "job"))
 	}
 	return report, nil
 }

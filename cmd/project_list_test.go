@@ -40,7 +40,7 @@ func TestProjectListShowsEveryPinAndMarksTheManualOne(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list failed: %v", err)
 	}
-	if !strings.Contains(console, "2 pin(s), 1 manual") {
+	if !strings.Contains(console, "2 pins, 1 manual") {
 		t.Errorf("the summary is not on the console:\n%s", console)
 	}
 }

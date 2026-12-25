@@ -428,3 +428,34 @@ func TestDryRunRefusesAChangedSnapshotUnderAnImg(t *testing.T) {
 		t.Errorf("changed: listed %q, refused %q", listed, refused)
 	}
 }
+
+// A dry run names the project once, in its summary, also for a script the lock does not cover.
+func TestDryRunNamesTheProjectOnce(t *testing.T) {
+	root := newProject(t)
+	if err := lock.Publish(root, lock.New()); err != nil {
+		t.Fatal(err)
+	}
+	writeScript(t, root, "in.sh", "#DEP: star/2.7.11b\nrun\n")
+	writeScript(t, root, "ignored.sh", "#DEP: star/2.7.11b\nrun\n")
+	if err := os.WriteFile(".gitignore", []byte("ignored.sh\n"), 0o664); err != nil {
+		t.Fatal(err)
+	}
+	oldAnnounced := projectAnnounced
+	t.Cleanup(func() { projectAnnounced, runDryRun = oldAnnounced, false })
+
+	for script, want := range map[string]string{
+		"in.sh":      "Project: " + root + "\n",
+		"ignored.sh": "Project: " + root + " (script not locked)\n",
+	} {
+		projectAnnounced = false
+		var stdout string
+		console, _ := stderrOf(t, func() error {
+			var err error
+			stdout, err = run(t, "run", "--dry-run", script)
+			return err
+		})
+		if strings.Count(stdout, want) != 1 || strings.Contains(console, "Project detected") {
+			t.Errorf("%s: want %q once on stdout and nothing on the console\nstdout:\n%s\nconsole:\n%s", script, want, stdout, console)
+		}
+	}
+}

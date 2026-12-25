@@ -103,7 +103,7 @@ func addIgnoreLines(root string, stored, lines []string) error {
 			utils.PrintWarning("%s added, but it matches no script now", line)
 			continue
 		}
-		utils.PrintSuccess("%s added: %d script(s) left out", line, len(matched))
+		utils.PrintSuccess("%s added: %s left out", line, utils.Count(len(matched), "script"))
 	}
 	if len(updated) == len(stored) {
 		return nil

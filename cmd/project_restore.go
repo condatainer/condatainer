@@ -153,7 +153,7 @@ func reportPlan(cmd *cobra.Command, plan *restore.Plan, keepBuildDeps, jsonOutpu
 		fmt.Fprintln(cmd.OutOrStdout(), "Dry run: nothing was built, pulled or submitted.")
 	}
 	if !plan.Complete() {
-		return fmt.Errorf("restore would not complete: %d problem(s)", len(plan.AllProblems()))
+		return fmt.Errorf("restore would not complete: %s", utils.Count(len(plan.AllProblems()), "problem"))
 	}
 	return nil
 }
@@ -282,11 +282,11 @@ func jobsSummary(jobs []restore.Submitted) string {
 	}
 	switch submitted := len(jobs) - queued; {
 	case queued == 0:
-		return fmt.Sprintf("%d scheduler job(s) submitted", submitted)
+		return utils.Count(submitted, "scheduler job") + " submitted"
 	case submitted == 0:
-		return fmt.Sprintf("%d scheduler job(s) already queued", queued)
+		return utils.Count(queued, "scheduler job") + " already queued"
 	default:
-		return fmt.Sprintf("%d scheduler job(s) submitted, %d already queued", submitted, queued)
+		return fmt.Sprintf("%s submitted, %d already queued", utils.Count(submitted, "scheduler job"), queued)
 	}
 }
 

@@ -4,10 +4,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/artifact/meta"
+	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/project/lock"
 	"github.com/condatainer/condatainer/internal/report"
@@ -124,6 +126,19 @@ func typedRequest(root string, current *lock.Lock, value string) (string, error)
 	return request.Declaration(), nil
 }
 
+// buildAt is one build as name@identity, then in brackets where it is: its path
+// in the project, else its layer, else its full path.
+func buildAt(root, name string, identity meta.KeyRef, path string) string {
+	address := name + "@" + shortDigest(identity)
+	if rel, err := filepath.Rel(root, path); err == nil && filepath.IsLocal(rel) {
+		return address + " (" + rel + ")"
+	}
+	if note := config.LayerNote(path); note != "" {
+		return address + note
+	}
+	return address + " (" + path + ")"
+}
+
 // printSymlinks reports what the scan skipped as symlinks: a script is a warning, since its #DEP: is never pinned, and a directory is a note.
 func printSymlinks(scripts, dirs []string) {
 	if len(scripts) > 0 {
@@ -139,7 +154,11 @@ func printChangedFiles(files []string) {
 	if len(files) == 0 {
 		return
 	}
-	utils.PrintWarning("%d file(s) differ from their pins:", len(files))
+	if len(files) == 1 {
+		utils.PrintWarning("1 file differs from its pin:")
+	} else {
+		utils.PrintWarning("%d files differ from their pins:", len(files))
+	}
 	for _, file := range files {
 		utils.PrintMessage("  %s%s", lock.PathPrefix, file)
 	}

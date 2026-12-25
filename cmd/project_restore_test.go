@@ -356,9 +356,9 @@ func TestRestorePlanGroupsEveryStep(t *testing.T) {
 func TestJobsSummaryCountsQueuedApart(t *testing.T) {
 	fresh, held := restore.Submitted{}, restore.Submitted{Queued: true}
 	for want, jobs := range map[string][]restore.Submitted{
-		"2 scheduler job(s) submitted":                   {fresh, fresh},
-		"1 scheduler job(s) already queued":              {held},
-		"1 scheduler job(s) submitted, 1 already queued": {fresh, held},
+		"2 scheduler jobs submitted":                  {fresh, fresh},
+		"1 scheduler job already queued":              {held},
+		"1 scheduler job submitted, 1 already queued": {fresh, held},
 	} {
 		if got := jobsSummary(jobs); got != want {
 			t.Errorf("jobsSummary = %q, want %q", got, want)

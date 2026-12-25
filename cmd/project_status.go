@@ -16,7 +16,7 @@ func newProjectStatusCmd() *cobra.Command {
 	var jsonOutput bool
 	cmd := &cobra.Command{
 		Use:   "status",
-		Short: "Show project state and unpinned declarations",
+		Short: "Show project state and unpinned dependencies",
 		Long: `Show the project the current directory is in, or the one --project names.
 
 - Number of pinned overlays.
@@ -41,12 +41,12 @@ func newProjectStatusCmd() *cobra.Command {
 				return printJSON(status)
 			}
 			utils.PrintMessage("Project: %s", status.Root)
-			utils.PrintMessage("%d pin(s)", status.PinCount)
+			utils.PrintMessage("%s", utils.Count(status.PinCount, "pin"))
 			for _, problem := range status.UnreadGitignores {
 				warnUnreadGitignore(errors.New(problem))
 			}
 			if len(status.Unpinned) > 0 {
-				utils.PrintWarning("%d declaration(s) not pinned:", len(status.Unpinned))
+				utils.PrintWarning("%s not pinned:", utils.Count(len(status.Unpinned), "dependency"))
 				for _, key := range status.Unpinned {
 					utils.PrintMessage("  %s", key)
 				}

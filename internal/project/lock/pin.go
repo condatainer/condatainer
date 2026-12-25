@@ -85,7 +85,7 @@ func Pin(root, request, target string, opts PinOptions) (*Pinned, error) {
 	}
 	if opts.Type != "" {
 		if _, why := ofType([]store.Candidate{candidate}, opts.Type); why != "" {
-			return nil, fmt.Errorf("%w: %s", ErrNoCandidate, why)
+			return nil, utils.Refuse(ErrNoCandidate, "%s", why)
 		}
 	}
 
@@ -226,22 +226,22 @@ func resolveByName(request string, opts PinOptions) (store.Candidate, []store.Ca
 			return store.Candidate{}, nil, utils.Refuse(ErrNoCandidate, "%s is installed but cannot be pinned:\n%s", name, note)
 		}
 		if versions := installedVersionsAdmitted(request, opts); len(versions) > 0 {
-			return store.Candidate{}, nil, fmt.Errorf("%w: %s is not a full version. Installed: %s. Write one in the script",
-				ErrNoCandidate, request, strings.Join(versions, ", "))
+			return store.Candidate{}, nil, utils.Refuse(ErrNoCandidate, "%s is not a full version. Installed: %s. Write one in the script",
+				request, strings.Join(versions, ", "))
 		}
 		if dep, err := module.ParseDep(request); err == nil && dep.Ranged() {
 			if versions := installedVersionsAdmitted(dep.NameVersion(), opts); len(versions) > 0 {
-				return store.Candidate{}, nil, fmt.Errorf("%w: no installed release satisfies %s. Installed: %s",
-					ErrNoCandidate, request, strings.Join(versions, ", "))
+				return store.Candidate{}, nil, utils.Refuse(ErrNoCandidate, "no installed release satisfies %s. Installed: %s",
+					request, strings.Join(versions, ", "))
 			}
 		}
-		return store.Candidate{}, nil, fmt.Errorf("%w: %s is not installed", ErrNoCandidate, declarationOf(request, opts.Type))
+		return store.Candidate{}, nil, utils.Refuse(ErrNoCandidate, "%s is not installed", declarationOf(request, opts.Type))
 	}
 
 	if opts.Type != "" {
 		kept, why := ofType(report.Candidates, opts.Type)
 		if len(kept) == 0 {
-			return store.Candidate{}, nil, fmt.Errorf("%w: %s", ErrNoCandidate, why)
+			return store.Candidate{}, nil, utils.Refuse(ErrNoCandidate, "%s", why)
 		}
 		report.Candidates = kept
 	}
@@ -334,7 +334,7 @@ func candidateFromPath(target string) (store.Candidate, error) {
 		if reason := artifact.Unusable(); reason != "" {
 			return store.Candidate{}, utils.Refuse(ErrNoCandidate, "%s carries no verifiable keys:\n%s", absolute, reason)
 		}
-		return store.Candidate{}, fmt.Errorf("%w: %s carries no verifiable keys", ErrNoCandidate, absolute)
+		return store.Candidate{}, utils.Refuse(ErrNoCandidate, "%s carries no verifiable keys", absolute)
 	}
 	return store.Candidate{
 		Name: artifact.Name, Path: absolute, Root: filepath.Dir(absolute),
@@ -800,7 +800,7 @@ func pinFirstCandidate(root string, request Request, opts PinOptions) (*Pinned, 
 		}
 	}
 	if refused == nil {
-		refused = fmt.Errorf("%w: no file at %s", ErrNoCandidate, strings.Join(absent, " or "))
+		refused = utils.Refuse(ErrNoCandidate, "no file at %s", strings.Join(absent, " or "))
 	}
 	return nil, refused
 }

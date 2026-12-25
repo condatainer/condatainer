@@ -66,27 +66,19 @@ func newProjectSelectDistroCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			upstream := orchestrate.RecordUpstream(cmd.Context(), root, current, pinned)
+			orchestrate.RecordUpstream(cmd.Context(), root, current, pinned)
 			if err := lock.Publish(root, current); err != nil {
 				return err
 			}
 
+			build := buildAt(root, pinned.Name, pinned.Identity, pinned.Path)
 			if auto {
-				utils.PrintSuccess("Root reset to the configured default: %s", pinned.Name)
+				utils.PrintSuccess("Root reset to the configured default: %s", build)
 			} else {
-				utils.PrintSuccess("Root pinned to %s", pinned.Name)
-			}
-			utils.PrintMessage("  identity %s", pinned.Identity.Digest())
-			utils.PrintMessage("  read from %s", pinned.Path)
-			for _, artifact := range pinned.Vendored {
-				line := "  vendored " + artifact
-				if remote, ok := upstream[artifact]; ok {
-					line += " (fetchable from " + remote + ")"
-				}
-				utils.PrintMessage("%s", line)
+				utils.PrintSuccess("Root pinned to %s", build)
 			}
 			for _, other := range pinned.Others {
-				utils.PrintMessage("  also installed: %s %s", other.Identity.Digest(), other.Path)
+				utils.PrintMessage("  also installed: %s", buildAt(root, other.Name, other.Identity, other.Path))
 			}
 			if len(pinned.Others) > 0 {
 				utils.PrintHint("Pick one with `condatainer project set-distro %s <identity>`.", target)

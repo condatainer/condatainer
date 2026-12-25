@@ -93,8 +93,7 @@ func reportLockState(cmd *cobra.Command, result *orchestrate.LockResult, jsonOut
 	for _, entry := range pinned {
 		for _, other := range entry.Others {
 			alternatives = true
-			utils.PrintMessage("    also installed: %s %s",
-				other.Identity.Digest(), other.Path)
+			utils.PrintMessage("    also installed: %s", buildAt(result.Root, other.Name, other.Identity, other.Path))
 		}
 	}
 	if alternatives {
@@ -129,7 +128,7 @@ func reportLockState(cmd *cobra.Command, result *orchestrate.LockResult, jsonOut
 		if len(scanned.Findings) > 0 {
 			utils.PrintMessage("Pinned %d. What is warned about above is not pinned.", len(l.Pins))
 		} else {
-			utils.PrintSuccess("Every declaration is pinned (%d).", len(l.Pins))
+			utils.PrintSuccess("Every dependency is pinned (%d).", len(l.Pins))
 		}
 		return nil
 	}
@@ -145,7 +144,7 @@ func pinFailure(failed []error) error {
 	if len(failed) == 0 {
 		return nil
 	}
-	return fmt.Errorf("%d declaration(s) could not be pinned", len(failed))
+	return fmt.Errorf("%s could not be pinned", utils.Count(len(failed), "dependency"))
 }
 
 func errorStrings(errs []error) []string {

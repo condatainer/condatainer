@@ -66,7 +66,7 @@ func newProjectValidateCmd() *cobra.Command {
 				// The exit status is the answer; the format only changes how it
 				// is explained.
 				if total > 0 {
-					return fmt.Errorf("project is not valid: %d problem(s)", total)
+					return fmt.Errorf("project is not valid: %s", utils.Count(total, "problem"))
 				}
 				return nil
 			}
@@ -82,10 +82,10 @@ func newProjectValidateCmd() *cobra.Command {
 			}
 			printSymlinks(scanned.SymlinkedScripts, scanned.SymlinkedDirs)
 			if total > 0 {
-				return fmt.Errorf("project is not valid: %d problem(s)", total)
+				return fmt.Errorf("project is not valid: %s", utils.Count(total, "problem"))
 			}
-			utils.PrintSuccess("Project is valid: %d pin(s), %d script(s)",
-				len(current.Pins), len(scanned.Scripts))
+			utils.PrintSuccess("Project is valid: %s, %s",
+				utils.Count(len(current.Pins), "pin"), utils.Count(len(scanned.Scripts), "script"))
 			return nil
 		},
 	}

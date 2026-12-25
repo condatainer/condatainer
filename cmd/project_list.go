@@ -80,7 +80,7 @@ func newProjectListCmd() *cobra.Command {
 					utils.PrintWarning("  %s", pin.Problem)
 				}
 			}
-			summary := fmt.Sprintf("%d pin(s)", len(pins))
+			summary := utils.Count(len(pins), "pin")
 			if manual > 0 {
 				summary += fmt.Sprintf(", %d manual", manual)
 			}

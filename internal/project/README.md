@@ -116,7 +116,7 @@
 - It is an ordinary pin at a fixed key. No manifest type says "this is a root", because `os` covers both.
 - `project init` and `project lock` write it when there is none, from the configured default distro. There is no closure to walk to decide, and recording one costs nothing.
 - An existing base is never replaced by `project lock`. One machine's `default_distro` must not change another's choice.
-- `project set-distro` changes it, and `--auto` goes back to the configured default distro.
+- `project set-distro` changes it, and `--default` goes back to the configured default distro.
 - `project set-distro` takes `distro`, `distro@identity` or `distro identity`. Two builds of one base can be installed, and the first found is not a choice the user made.
   - Without an identity it takes the first found and lists the others.
 - `project set-distro` asks before the base moves to another distro, and `--yes` answers it.

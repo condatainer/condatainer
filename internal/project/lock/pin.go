@@ -498,7 +498,7 @@ func sameName(root string, pin PinEntry, name string) bool {
 
 // applyEntry writes one entry at key, verifying the whole closure before
 // publishing and rolling back to what was there on failure. Apply and the
-// reserved-key base pin (DeriveBase, SelectDistro, AutoDistro) both funnel
+// reserved-key base pin (DeriveBase, SelectDistro, UseDefaultDistro) both funnel
 // through this so neither can publish a lock that does not verify.
 func applyEntry(root string, l *Lock, key string, entry PinEntry) error {
 	_, err := applyWith(root, l, key, entry, nil, nil)
@@ -604,9 +604,9 @@ func SelectDistro(root string, l *Lock, distro, identity string, opts PinOptions
 	return pinBase(root, l, distro, identity, true, opts)
 }
 
-// AutoDistro pins distro's base as the derived choice, clearing the manual mark.
-// `project set-distro --auto`.
-func AutoDistro(root string, l *Lock, distro string, opts PinOptions) (*Pinned, error) {
+// UseDefaultDistro pins distro's base as the derived choice, clearing the manual mark.
+// `project set-distro --default`.
+func UseDefaultDistro(root string, l *Lock, distro string, opts PinOptions) (*Pinned, error) {
 	return pinBase(root, l, distro, "", false, opts)
 }
 

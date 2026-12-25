@@ -15,7 +15,7 @@ import (
 )
 
 func newProjectSelectDistroCmd() *cobra.Command {
-	var auto bool
+	var useDefault bool
 	cmd := &cobra.Command{
 		Use:   "set-distro [flags] [distro[@identity]] [identity]",
 		Short: "Choose the distro this project uses as its base",
@@ -23,19 +23,19 @@ func newProjectSelectDistroCmd() *cobra.Command {
 
 - It overrides the configured default_distro for this project.
 - An identity picks one installed build. Without it, the first found is used.
-- --auto removes the override and goes back to default_distro.
+- --default removes the override and goes back to default_distro.
 - Changing from another distro asks first. Use --yes to skip the question.
 - Pinned overlays, environments and scripts are not changed.`,
 		Example: `  condatainer project set-distro ubuntu22
   condatainer project set-distro ubuntu22@b4f7d6e
   condatainer project set-distro ubuntu22 b4f7d6e
   condatainer project set-distro ubuntu22/base@b4f7d6e
-  condatainer project set-distro --auto`,
+  condatainer project set-distro --default`,
 		Args:         cobra.MaximumNArgs(2),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if auto == (len(args) > 0) {
-				return fmt.Errorf("give exactly one of a distro or --auto")
+			if useDefault == (len(args) > 0) {
+				return fmt.Errorf("give exactly one of a distro or --default")
 			}
 			distro, identity, err := parseDistroArgs(args)
 			if err != nil {
@@ -50,7 +50,7 @@ func newProjectSelectDistroCmd() *cobra.Command {
 				return err
 			}
 			target := config.ResolvedDefaultDistro()
-			if !auto {
+			if !useDefault {
 				target = distro
 			}
 			// Refused before the question, so no one agrees to a change that cannot be made.
@@ -62,8 +62,8 @@ func newProjectSelectDistroCmd() *cobra.Command {
 				return err
 			}
 			var pinned *lock.Pinned
-			if auto {
-				pinned, err = lock.AutoDistro(root, current, config.ResolvedDefaultDistro(), lock.PinOptions{})
+			if useDefault {
+				pinned, err = lock.UseDefaultDistro(root, current, config.ResolvedDefaultDistro(), lock.PinOptions{})
 			} else {
 				pinned, err = lock.SelectDistro(root, current, distro, identity, lock.PinOptions{})
 			}
@@ -76,7 +76,7 @@ func newProjectSelectDistroCmd() *cobra.Command {
 			}
 
 			build := buildAt(root, pinned.Name, pinned.Identity, pinned.Path)
-			if auto {
+			if useDefault {
 				utils.PrintSuccess("Base reset to the default distro: %s", build)
 			} else {
 				utils.PrintSuccess("Base set to %s", build)
@@ -90,7 +90,7 @@ func newProjectSelectDistroCmd() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&auto, "auto", false, "Remove the override and use the configured default_distro")
+	cmd.Flags().BoolVar(&useDefault, "default", false, "Remove the override and use the configured default_distro")
 	return cmd
 }
 

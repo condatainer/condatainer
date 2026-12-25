@@ -28,15 +28,17 @@ var removeCmd = &cobra.Command{
 	Use:     "remove [flags] [terms...]",
 	Aliases: []string{"rm", "uninstall"},
 	Short:   "Remove installed overlays matching search terms",
-	Long: `Remove installed overlays by name, alias, or search terms.
+	Long: `Remove installed overlays, by full name or by search.
 
-- A single plain term must match a name exactly, unlike ` + "`list`" + ` and ` + "`avail`" + `.
-- Several terms must all match (AND).
-- Wildcards (*, ?) and regex also work.
-- It asks before removing, and exits with an error if it cannot remove.`,
+It asks before removing, and exits with an error if it cannot remove.
+
+Full names, when the first term is an installed name:
+- Each name selects only that overlay.
+
+` + searchSyntaxHint,
 	Example: `  condatainer rm cellranger/9.0.1  # One version
-  condatainer rm cellranger        # Every version of cellranger
   condatainer rm cellranger/9.0.1 cellranger/8.0.1
+  condatainer rm cellranger        # Every version of cellranger
   condatainer rm cellranger 9      # AND search (multiple terms)
   condatainer rm 'cell*'           # Wildcard`,
 	Args:         cobra.MinimumNArgs(1),
@@ -117,7 +119,7 @@ func runRemove(cmd *cobra.Command, args []string) error {
 		return deleteNames(cmd, nil, false, nil)
 	}
 
-	// Build search query (exact match for single term; exact-first for multiple)
+	// A first term that is an installed name selects by full name; any other is a search.
 	distroLower := strings.ToLower(projectDefaultDistro())
 	distroPrefix := distroLower + "/"
 	installedLower := make(map[string]bool, len(installedOverlays))

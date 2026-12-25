@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/spf13/cobra"
 
+	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/report"
 	"github.com/condatainer/condatainer/internal/utils"
 )
@@ -28,6 +30,54 @@ func TestPreviewOnly(t *testing.T) {
 	utils.YesMode = true
 	if previewOnly(true) {
 		t.Error("--json -y only previewed")
+	}
+}
+
+// A full name selects one overlay, even when it is part of another name. Any
+// other term selects every name that contains it.
+func TestRemoveSelectsByFullNameOrPartOfAName(t *testing.T) {
+	dir := t.TempDir()
+	for _, f := range []string{"star--2.7.sqf", "star--2.7.1.sqf", "lima--2.13.0.sqf"} {
+		if err := os.WriteFile(filepath.Join(dir, f), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	prevPaths, prevJSON, prevPreview, prevYes := config.GlobalDataPaths, removeJSON, removePreview, utils.YesMode
+	t.Cleanup(func() {
+		config.GlobalDataPaths, removeJSON, removePreview, utils.YesMode = prevPaths, prevJSON, prevPreview, prevYes
+	})
+	config.GlobalDataPaths.ImagesDirs = []string{dir}
+	removeJSON, utils.YesMode = true, false
+
+	for _, tc := range []struct {
+		terms []string
+		want  []string
+	}{
+		{[]string{"star/2.7"}, []string{"star/2.7"}},
+		{[]string{"star/2.7", "lima/2.13.0"}, []string{"lima/2.13.0", "star/2.7"}},
+		{[]string{"star"}, []string{"star/2.7", "star/2.7.1"}},
+		{[]string{"im"}, []string{"lima/2.13.0"}},
+		{[]string{"star", "7.1"}, []string{"star/2.7.1"}},
+		{[]string{"star", "lima"}, nil},
+	} {
+		cmd := &cobra.Command{}
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		if err := runRemove(cmd, tc.terms); err != nil {
+			t.Fatalf("%v: %v", tc.terms, err)
+		}
+		var doc report.RemovalPlan
+		if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+			t.Fatalf("%v: %v", tc.terms, err)
+		}
+		var got []string
+		for _, r := range doc.WouldRemove {
+			got = append(got, r.Name)
+		}
+		slices.Sort(got)
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("remove %v selects %v, want %v", tc.terms, got, tc.want)
+		}
 	}
 }
 

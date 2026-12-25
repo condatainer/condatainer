@@ -30,8 +30,7 @@ import (
 // Search / filter helpers shared by avail, list, and remove
 // ============================================================================
 
-// searchSyntaxHint is the concise search-syntax note shared by the avail and
-// list help text.
+// searchSyntaxHint is the search-syntax note in the help of every command that searches names.
 const searchSyntaxHint = `Search terms:
 - Match by substring. Several terms must all match (AND).
 - Wildcards (*, ?) and regex also work.`

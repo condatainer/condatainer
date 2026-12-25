@@ -13,6 +13,7 @@ import (
 
 func newStoreValidateCmd() *cobra.Command {
 	var payload bool
+	var layer string
 	cmd := &cobra.Command{
 		Use:   "validate [flags] [<name>[@<identity>]]",
 		Short: "Check that every entry matches its identity",
@@ -32,7 +33,11 @@ func newStoreValidateCmd() *cobra.Command {
 			if len(args) == 1 {
 				address = args[0]
 			}
-			report, err := scanToValidate(address)
+			dirs, err := storeLayerDirs(layer)
+			if err != nil {
+				return err
+			}
+			report, err := scanToValidate(address, dirs)
 			if err != nil {
 				return err
 			}
@@ -55,13 +60,14 @@ func newStoreValidateCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&payload, "payload", false, "Also check each entry's file contents (reads the whole store)")
+	storeLayerFlag(cmd, &layer, "Limit to a layer")
 	return cmd
 }
 
-// scanToValidate reads the store entries an address names: every entry when it
+// scanToValidate reads the store entries an address names in dirs, or in every layer when dirs is nil: every entry when it
 // is empty, the builds of a name, or the one build of <name>@<identity>. An
 // address that names no entry is an error.
-func scanToValidate(address string) (store.Report, error) {
+func scanToValidate(address string, dirs []string) (store.Report, error) {
 	name, query := address, store.IdentityQuery{}
 	if strings.Contains(address, "@") {
 		var err error
@@ -69,12 +75,12 @@ func scanToValidate(address string) (store.Report, error) {
 			return store.Report{}, err
 		}
 	}
-	report := store.Scan(store.ScanOptions{Name: name, Stored: true, Uncached: true})
+	report := store.Scan(store.ScanOptions{Dirs: dirs, Name: name, Stored: true, Uncached: true})
 	if query.SHA256 != "" {
 		report = report.Select(query)
 	}
 	if address != "" && len(report.Candidates)+len(report.Issues) == 0 {
-		return store.Report{}, fmt.Errorf("no store entry matches %s", address)
+		return store.Report{}, inLayer(dirs, fmt.Errorf("no store entry matches %s", address))
 	}
 	store.SortReport(&report)
 	return report, nil

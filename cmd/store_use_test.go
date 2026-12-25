@@ -20,16 +20,17 @@ func TestPromotionDoc(t *testing.T) {
 		t.Fatal(err)
 	}
 	promoted.Path, promoted.Layout = flat, store.LayoutFlat
-	demoted := store.Candidate{Name: "star/2.7.11b", Path: flat, Root: root, Layout: store.LayoutFlat,
+	demoted := store.Candidate{Name: "star/2.7.11b", Path: filepath.Join(root, "store", "star--2.7.11b@0123456789ab.sqf"), Root: root, Layout: store.LayoutStored,
 		Identity: meta.KeyRef{Scheme: "script-identity-v1", SHA256: "0123456789ab"}}
 
-	doc := promotionDoc(store.Promotion{Name: "star/2.7.11b", Promoted: promoted, Demoted: demoted,
-		DemotedTo: filepath.Join(root, "store", "star--2.7.11b@0123456789ab.sqf"), Shadows: "/far/star--2.7.11b.sqf"})
+	doc := promotionDoc(store.Promotion{Name: "star/2.7.11b", Promoted: promoted, Demoted: []store.Candidate{demoted},
+		Shadows:    "/far/star--2.7.11b.sqf",
+		ShadowedBy: store.Candidate{Path: "/near/star--2.7.11b.sqf"}})
 	if doc.Outcome != report.OutcomeDone || doc.Overlay.Layout != store.LayoutFlat || doc.Overlay.Path != flat ||
-		doc.Shadows != "/far/star--2.7.11b.sqf" || doc.AlreadyCurrent {
+		doc.Shadows != "/far/star--2.7.11b.sqf" || doc.ShadowedBy != "/near/star--2.7.11b.sqf" || doc.AlreadyCurrent {
 		t.Errorf("promotion = %+v", doc)
 	}
-	if doc.Demoted == nil || doc.Demoted.Layout != store.LayoutStored || filepath.Base(doc.Demoted.Path) != "star--2.7.11b@0123456789ab.sqf" {
+	if len(doc.Demoted) != 1 || doc.Demoted[0].Layout != store.LayoutStored || filepath.Base(doc.Demoted[0].Path) != "star--2.7.11b@0123456789ab.sqf" {
 		t.Errorf("demoted = %+v", doc.Demoted)
 	}
 

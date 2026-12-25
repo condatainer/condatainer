@@ -32,14 +32,21 @@ Immutable overflow below each images root. A flat overlay keeps the only bare-na
 
 ## Promotion
 
-- `Promote` only renames, and only inside the candidate's own root.
+- A person names the layer for every command that writes: `add`, `use`, `remove`, and `gc` when it deletes.
+  - The same build can be in two layers. A command that picked one could change or delete the copy a whole group uses.
+  - A command that only reads takes a layer as a filter.
+- `Promote` only renames, and only inside each artifact's own root.
   - No identity leaves any reader's set, whatever their layers.
   - A project lock pins name and keys, not a path, so it still resolves both.
 - The incumbent is demoted into that root's `store/` before the candidate takes the bare name, both under the bare name's producer lock.
   - A crash between them leaves both in `store/` with the name free. Re-running repairs it, and no `.part` sweep can eat it.
 - An incumbent in use is demoted all the same. A rename keeps the inode, so the container's mount and its lock follow the file.
   - A protected incumbent is refused, since `chmod a-w` pins the name as well as the bytes.
-- A candidate in a root that a nearer root shadows is refused with `ErrShadowed`. Promoting it would change nothing that reads resolve.
+- The directories of one layer, `$SCRATCH` and the home folder for the user layer, have one default between them.
+  - A nearer one gives the name up to its own `store/`, or the layer would still give the other build.
+- `Promote` sets the default of the layer it is given, even when a nearer one holds the name.
+  - The person who maintains a shared layer often has a build of their own, and everyone else still gets the change.
+  - The nearer build is reported, since the name still resolves to it for this person.
 - The artifact cache is not updated. Its fingerprint check misses a renamed path, and the cache is per-user so it could not reach other readers anyway.
 
 ## Removal and collection

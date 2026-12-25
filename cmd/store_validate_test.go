@@ -26,13 +26,13 @@ func TestScanToValidate(t *testing.T) {
 		}
 	}
 	for address, want := range map[string]int{"": 3, "star/2.7": 2, "star/2.7@aaaa": 1} {
-		report, err := scanToValidate(address)
+		report, err := scanToValidate(address, nil)
 		if err != nil || len(report.Issues) != want {
 			t.Errorf("%q: %d entries, %v, want %d", address, len(report.Issues), err, want)
 		}
 	}
 	for _, address := range []string{"star/2.8", "star/2.7@dddd", "star/2.7@", "star/2.7@xyz"} {
-		if _, err := scanToValidate(address); err == nil {
+		if _, err := scanToValidate(address, nil); err == nil {
 			t.Errorf("%q was accepted", address)
 		}
 	}

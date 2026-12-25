@@ -873,16 +873,3 @@ func GetWritableImagesDirIn(layer DataLayer) (string, error) {
 	}
 	return "", fmt.Errorf("no writable images directory in the %s layer (searched: %v)", layer, paths)
 }
-
-// IsPersonalImagesDir reports whether an images directory is the caller's alone.
-//   - Personal, not the layer: a shared install whose CNT_ROOT is $SCRATCH/condatainer classifies as cnt-root and is still only this user's, which deduplicateWriteDirs already resolves.
-//   - Callers use it to decide whether an action changes what other people see.
-func IsPersonalImagesDir(path string) bool {
-	path = filepath.Clean(path)
-	for _, d := range imageWriteDirs() {
-		if filepath.Clean(d.Path) == path {
-			return d.Personal
-		}
-	}
-	return false
-}

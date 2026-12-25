@@ -26,7 +26,7 @@ func TestStoreAddRefusals(t *testing.T) {
 		corrupt:                           "cannot read the identity of",
 	} {
 		cmd := newStoreAddCmd()
-		cmd.SetArgs([]string{path})
+		cmd.SetArgs([]string{path, "-l", "user"})
 		cmd.SetErr(io.Discard)
 		err := cmd.Execute()
 		if err == nil || !strings.Contains(err.Error(), want) || strings.Count(err.Error(), path) != 1 {

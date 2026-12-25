@@ -22,7 +22,7 @@ import (
 const equivShownChars = 8
 
 func newStoreListCmd() *cobra.Command {
-	var equivalence string
+	var equivalence, layer string
 	var jsonOutput bool
 	cmd := &cobra.Command{
 		Use:     "list [flags] [terms...]",
@@ -39,18 +39,21 @@ Builds of one name with the same equiv can stand in for each other.
 
 ` + searchSyntaxHint,
 		Example: `  condatainer store list
-  condatainer store list star
+  condatainer store list star -l user
   condatainer store list star/2.7.11b --equiv 9f2c1ab`,
 		SilenceUsage: true,
 		RunE: func(_ *cobra.Command, args []string) error {
+			dirs, err := storeLayerDirs(layer)
+			if err != nil {
+				return err
+			}
 			var found store.Report
 			if equivalence != "" {
-				var err error
-				if found, err = equivalentBuilds(args, equivalence); err != nil {
+				if found, err = equivalentBuilds(args, equivalence, dirs); err != nil {
 					return err
 				}
 			} else {
-				found = searchBuilds(args)
+				found = searchBuilds(args, dirs)
 			}
 			sortStoreList(found.Candidates)
 			if jsonOutput {
@@ -68,30 +71,31 @@ Builds of one name with the same equiv can stand in for each other.
 		},
 	}
 	cmd.Flags().StringVar(&equivalence, "equiv", "", "Only builds with this equivalence key; needs a full name")
+	storeLayerFlag(cmd, &layer, "Limit to a layer")
 	jsonFlag(cmd.Flags(), &jsonOutput)
 	return cmd
 }
 
-// searchBuilds scans the builds whose name matches terms, as `list` matches them.
-func searchBuilds(terms []string) store.Report {
+// searchBuilds scans the builds in dirs whose name matches terms, as `list` matches them. Nil dirs is every layer.
+func searchBuilds(terms, dirs []string) store.Report {
 	filters := normalizeFilters(terms)
 	distro := strings.ToLower(projectDefaultDistro())
 	var names []string
 	if len(filters) > 1 {
-		store.Scan(store.ScanOptions{Match: func(name string) bool {
+		store.Scan(store.ScanOptions{Dirs: dirs, Match: func(name string) bool {
 			names = append(names, name)
 			return false
 		}})
 	}
 	query := newInstalledQuery(filters, slices.Values(names), distro)
-	return store.Scan(store.ScanOptions{Match: func(name string) bool {
+	return store.Scan(store.ScanOptions{Dirs: dirs, Match: func(name string) bool {
 		return query.MatchesInstalled(strings.ToLower(name), distro)
 	}})
 }
 
-// equivalentBuilds scans the builds of one full name that have an equivalence
+// equivalentBuilds scans the builds in dirs of one full name that have an equivalence
 // key. Builds stand in for each other only under one name.
-func equivalentBuilds(args []string, equivalence string) (store.Report, error) {
+func equivalentBuilds(args []string, equivalence string, dirs []string) (store.Report, error) {
 	if len(args) != 1 {
 		return store.Report{}, errors.New("--equiv needs one full name, such as star/2.7.11b")
 	}
@@ -99,13 +103,13 @@ func equivalentBuilds(args []string, equivalence string) (store.Report, error) {
 	if err != nil {
 		return store.Report{}, err
 	}
-	builds := store.Scan(store.ScanOptions{Name: args[0]})
+	builds := store.Scan(store.ScanOptions{Dirs: dirs, Name: args[0]})
 	if len(builds.Candidates) == 0 {
-		return store.Report{}, fmt.Errorf("no build is named %s: --equiv needs a full name, such as star/2.7.11b", args[0])
+		return store.Report{}, inLayer(dirs, fmt.Errorf("no build is named %s: --equiv needs a full name, such as star/2.7.11b", args[0]))
 	}
 	found, err := store.EquivalentIn(args[0], query, builds)
 	if err != nil {
-		return store.Report{}, fmt.Errorf("no build of %s has the equivalence key %s", args[0], equivalence)
+		return store.Report{}, inLayer(dirs, fmt.Errorf("no build of %s has the equivalence key %s", args[0], equivalence))
 	}
 	return found, nil
 }

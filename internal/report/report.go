@@ -534,16 +534,17 @@ type Added struct {
 }
 
 // Promotion is the document of making one build the one its name resolves to.
-//   - Overlay is that build. Demoted is the build that held the name, now in
-//     the store, and Shadows is a farther copy of the name this one overrules.
+//   - Overlay is that build. Demoted are the builds of the layer that held the
+//     name, now in the store, and Shadows is a farther copy of the name this one overrules.
+//   - ShadowedBy is a build in a nearer layer that the name still resolves to.
 //   - AlreadyCurrent says the build already answered to the name.
-//   - Outcome is done once it is promoted, and absent in a preview, where
-//     Overlay is the build as it is filed now.
+//   - Outcome is done once it is promoted, and skipped when AlreadyCurrent.
 type Promotion struct {
 	Doc
 	Overlay        Stored        `json:"overlay"`
-	Demoted        *Stored       `json:"demoted,omitempty"`
+	Demoted        []Stored      `json:"demoted,omitempty"`
 	Shadows        string        `json:"shadows,omitempty"`
+	ShadowedBy     string        `json:"shadowed_by,omitempty"`
 	AlreadyCurrent bool          `json:"already_current,omitempty"`
 	Outcome        Outcome       `json:"outcome,omitempty"`
 	Problems       List[Problem] `json:"problems"`

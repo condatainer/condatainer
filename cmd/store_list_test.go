@@ -123,12 +123,12 @@ func TestStoreListSearch(t *testing.T) {
 		{[]string{"^base$"}, 1},
 		{[]string{"salmon"}, 0},
 	} {
-		if got := searchBuilds(tc.terms); len(got.Issues) != tc.want {
+		if got := searchBuilds(tc.terms, nil); len(got.Issues) != tc.want {
 			t.Errorf("%q: %d builds, want %d", tc.terms, len(got.Issues), tc.want)
 		}
 	}
 	for _, args := range [][]string{nil, {"star"}, {"star/2.7", "igv/2"}} {
-		if _, err := equivalentBuilds(args, "aa"); err == nil || !strings.Contains(err.Error(), "full name") {
+		if _, err := equivalentBuilds(args, "aa", nil); err == nil || !strings.Contains(err.Error(), "full name") {
 			t.Errorf("%q: err = %v, want one asking for a full name", args, err)
 		}
 	}

@@ -8,6 +8,7 @@ import (
 
 	"github.com/condatainer/condatainer/internal/build"
 	"github.com/condatainer/condatainer/internal/settings"
+	"github.com/spf13/cobra"
 )
 
 func TestConfigValueCompletion(t *testing.T) {
@@ -23,6 +24,40 @@ func TestConfigValueCompletion(t *testing.T) {
 		}
 		if !found {
 			t.Errorf("expected completion option %q not present", e)
+		}
+	}
+}
+
+// Every config command completes what its next argument takes, and nothing past the last one.
+func TestConfigArgumentCompletion(t *testing.T) {
+	const list, scalar = "build.always_submit", "autoload_gpu"
+	for _, tc := range []struct {
+		name     string
+		complete cobra.CompletionFunc
+		args     []string
+		offers   []string
+		omits    []string
+	}{
+		{"set key", configSetKeysCompletion, nil, []string{list, scalar}, nil},
+		{"set scalar", configSetKeysCompletion, []string{scalar}, []string{"true", "false"}, nil},
+		{"set scalar twice", configSetKeysCompletion, []string{scalar, "true"}, nil, []string{"true", "false"}},
+		{"set list again", configSetKeysCompletion, []string{list, "data"}, []string{"app", "os"}, []string{"data"}},
+		{"append key", arrayKeyCompletion, nil, []string{list}, []string{scalar}},
+		{"append value", arrayKeyCompletion, []string{list}, []string{"data", "app"}, nil},
+		{"append twice", arrayKeyCompletion, []string{list, "data"}, nil, []string{"app"}},
+		{"get key", configKeysCompletion, nil, []string{list, scalar}, nil},
+		{"get value", configKeysCompletion, []string{scalar}, nil, []string{"true"}},
+	} {
+		got, _ := tc.complete(configCmd, tc.args, "")
+		for _, want := range tc.offers {
+			if !slices.Contains(got, want) {
+				t.Errorf("%s: %v does not offer %s", tc.name, got, want)
+			}
+		}
+		for _, unwanted := range tc.omits {
+			if slices.Contains(got, unwanted) {
+				t.Errorf("%s: %v offers %s", tc.name, got, unwanted)
+			}
 		}
 	}
 }

@@ -68,21 +68,16 @@ func init() {
 	configGetCmd.Flags().StringVarP(&getLayer, "layer", "l", "", "Read only this layer: "+layerChoices)
 }
 
-// configKeysCompletion returns config keys for shell completion
-func configKeysCompletion(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-	if len(args) == 0 {
-		// First arg: complete all config keys
-		var keys []string
-		for k := range knownConfigKeys() {
-			keys = append(keys, k)
-		}
-		return keys, cobra.ShellCompDirectiveNoFileComp
+// configKeysCompletion completes one config key.
+func configKeysCompletion(_ *cobra.Command, args []string, _ string) ([]string, cobra.ShellCompDirective) {
+	if len(args) > 0 {
+		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
-	if len(args) == 1 {
-		// Second arg: complete values based on the key
-		return configValueCompletion(args[0]), cobra.ShellCompDirectiveNoFileComp
+	var keys []string
+	for k := range knownConfigKeys() {
+		keys = append(keys, k)
 	}
-	return nil, cobra.ShellCompDirectiveNoFileComp
+	return keys, cobra.ShellCompDirectiveNoFileComp
 }
 
 // printEffective prints the effective value of a registered key, one line per list element.

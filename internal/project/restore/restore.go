@@ -204,8 +204,14 @@ func Run(ctx context.Context, root string, l *lock.Lock, opts Options) (*Report,
 	// same map once its own step has run — reorderBaseFirst (plan.go) is what
 	// guarantees that has already happened by the time anything else needs it.
 	available := map[string]string{}
-	// What each name pin's step gave, for the project paths that take a copy.
+	// What gave each available artifact, for the project paths that take a copy.
 	provided := map[string]*Result{}
+	// The name pin's file is the one used. A project path is, when no name pin gave one.
+	provide := func(step Step, result *Result) {
+		if step.Destination == "" || available[step.Artifact] == "" {
+			available[step.Artifact], provided[step.Artifact] = result.Path, result
+		}
+	}
 	baseArtifact := plan.Base
 	// Which artifacts cannot be attempted, mapped to the artifact that failed
 	// beneath them. Blockage propagates, so a chain reports one cause.
@@ -219,9 +225,7 @@ func Run(ctx context.Context, root string, l *lock.Lock, opts Options) (*Report,
 		key := stepKey(step)
 		if len(step.Problems) > 0 {
 			skipped++
-			if step.Action != ActionCopy {
-				stopped[step.Artifact] = step.Artifact
-			}
+			stopped[step.Artifact] = step.Artifact
 			continue
 		}
 		// Produced inside a submitted job instead of here, together with the
@@ -229,7 +233,9 @@ func Run(ctx context.Context, root string, l *lock.Lock, opts Options) (*Report,
 		if queue.deferred[key] {
 			continue
 		}
-		if cause := blockedBy(step, stopped); cause != "" {
+		if cause := blockedBy(step, stopped, func(artifact string) bool {
+			return available[artifact] != "" || queue.ids[artifact] != ""
+		}); cause != "" {
 			report.Blocked = append(report.Blocked, Blocked{
 				Artifact: step.Artifact, Name: step.Name, Cause: cause, Destination: step.Destination})
 			stopped[step.Artifact] = cause
@@ -258,8 +264,7 @@ func Run(ctx context.Context, root string, l *lock.Lock, opts Options) (*Report,
 			default:
 				// Installed between planning and submission: adopted, not queued.
 				report.Results = append(report.Results, *result)
-				available[step.Artifact] = result.Path
-				provided[step.Artifact] = result
+				provide(step, result)
 			}
 			continue
 		}
@@ -277,18 +282,11 @@ func Run(ctx context.Context, root string, l *lock.Lock, opts Options) (*Report,
 		if failure != nil {
 			failure.Destination = step.Destination
 			report.Failures = append(report.Failures, *failure)
-			if step.Action != ActionCopy {
-				stopped[step.Artifact] = step.Artifact
-			}
+			stopped[step.Artifact] = step.Artifact
 			continue
 		}
 		report.Results = append(report.Results, *result)
-		// A destination step is a project output; nothing depends on it by
-		// identity, and recording it would let it satisfy a store edge.
-		if step.Destination == "" {
-			available[step.Artifact] = result.Path
-			provided[step.Artifact] = result
-		}
+		provide(step, result)
 	}
 	switch {
 	case ctx.Err() != nil:
@@ -306,12 +304,13 @@ func Run(ctx context.Context, root string, l *lock.Lock, opts Options) (*Report,
 // blockedBy names the artifact that failed or was skipped beneath this step, or "".
 //   - A build is blocked by what it depends on and the root it runs over, and a copy by what it copies.
 //   - An adopted or fetched artifact opens none of its dependencies, so one that could not be produced does not stop it — and pruning has usually dropped that dependency already.
-func blockedBy(step Step, stopped map[string]string) string {
+//   - An artifact pinned in several places can fail at one of them and still be provided by another.
+func blockedBy(step Step, stopped map[string]string, provided func(artifact string) bool) string {
 	if step.Action != ActionBuild && step.Action != ActionCopy {
 		return ""
 	}
 	for _, dependency := range step.needs() {
-		if cause, ok := stopped[dependency]; ok {
+		if cause, ok := stopped[dependency]; ok && !provided(dependency) {
 			return cause
 		}
 	}
@@ -834,7 +833,7 @@ func fetchToDestination(ctx context.Context, root string, entry *lock.Entry, ste
 	return fetched{Path: path}, nil
 }
 
-// copyToDestination copies what source, the name pin's result, provides to step's project path.
+// copyToDestination copies what source, the result that provides the artifact, has to step's project path.
 //   - The copy is written beside the path and renamed into place, so a partial one is never there.
 //   - The source is locked while it is read, so nothing removes it.
 func copyToDestination(ctx context.Context, root string, step Step, source *Result) (*Result, *Failure) {

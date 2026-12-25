@@ -153,6 +153,20 @@ func TestPartitionTreatsTwoDestinationsAsTwoJobs(t *testing.T) {
 	}
 }
 
+func TestPartitionWaitsOnASubmittedPath(t *testing.T) {
+	path := buildStep("tool", true)
+	path.Destination = "overlays/tool.sqf"
+	other := Step{Artifact: "tool", Destination: "b/tool.sqf", Direct: true, Action: ActionAdopt}
+	index := buildStep("index", true, "tool")
+	needs := map[string]bool{stepKey(path): true}
+	if submit, _ := partition([]Step{path, index}, needs, map[string]bool{}); !submit[stepKey(index)] {
+		t.Error("a build over a path its job has not written yet was kept here")
+	}
+	if submit, _ := partition([]Step{path, other, index}, needs, map[string]bool{}); submit[stepKey(index)] {
+		t.Error("a build waits on a job for a file another path has")
+	}
+}
+
 func TestWaitForNamesOnlySubmittedDependencies(t *testing.T) {
 	j := &jobs{ids: map[string]string{"tool": "4001"}}
 	step := buildStep("report", true, "installed", "tool")

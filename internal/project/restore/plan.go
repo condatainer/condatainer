@@ -550,10 +550,11 @@ func asRebuild(step Step, entry *lock.Entry, root string) Step {
 // skip settles which rebuilds are not attempted beyond those already carrying a problem. steps are dependency-first, the root first.
 //   - One another producer holds, with no job to wait on, gets that as its problem.
 //   - A rebuild over a skipped artifact takes it as its cause, and so does a copy of one.
-//   - A skipped copy holds back nothing, since the artifact is there by name.
+//   - An artifact one of its steps still provides holds back nothing.
 //   - One whose recipe asks for input, with no answers and no one to ask, gets its own problem.
 func skip(steps []Step, opts Options) {
 	lost := map[string]string{} // skipped artifact -> the skipped one at the bottom
+	provided := map[string]bool{}
 	for i := range steps {
 		step := &steps[i]
 		if held := opts.busy[stepKey(*step)]; held != "" && len(step.Problems) == 0 {
@@ -575,10 +576,13 @@ func skip(steps []Step, opts Options) {
 			}
 		}
 		switch {
-		case step.Action == ActionCopy:
+		case !step.Skipped():
+			provided[step.Artifact] = true
+			delete(lost, step.Artifact)
+		case provided[step.Artifact]:
 		case step.Cause != "":
 			lost[step.Artifact] = step.Cause
-		case len(step.Problems) > 0:
+		default:
 			lost[step.Artifact] = step.Artifact
 		}
 	}

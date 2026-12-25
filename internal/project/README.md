@@ -240,6 +240,7 @@
 - A destination that already holds something not matching the lock is recorded as a replacement in the plan.
 - Replacing is right, since a restore exists to make the checkout match the lock. Replacing silently is not.
 - Two paths pinning one artifact are two steps.
+- What builds over an artifact pinned only by path uses the file at that path. It is the locked build, so no second one is made.
 - An artifact pinned by name and by path is acquired once, by name, and copied to the path. Both files are the same build, and two rebuilds could differ.
   - It is a copy, not a link. A project path must outlast a store cleanup.
   - A different file at the path holds back only the copy. What builds over the artifact uses the named one.

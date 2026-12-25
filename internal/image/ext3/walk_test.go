@@ -2,6 +2,7 @@ package ext3
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -135,5 +136,26 @@ func TestChownRecursivelyReachesDeepNamesWithSpaces(t *testing.T) {
 	}
 	if !strings.Contains(string(out), "User:  4242   Group:  4343") {
 		t.Errorf("owner not changed:\n%s", out)
+	}
+}
+
+// debugfs exits with 0 for a file it cannot open, which must not read as an empty overlay.
+func TestAnUnreadableImageIsNotEmpty(t *testing.T) {
+	newTree(t) // skips without the tools
+	img := filepath.Join(t.TempDir(), "junk.img")
+	if err := os.WriteFile(img, make([]byte, 8192), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Walk(context.Background(), img, ""); !errors.Is(err, ErrUnreadable) {
+		t.Errorf("Walk: err = %v, want ErrUnreadable", err)
+	}
+}
+
+func TestWalkStopsWhenCancelled(t *testing.T) {
+	img := newTree(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := Walk(ctx, img, ""); !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v, want context.Canceled", err)
 	}
 }

@@ -26,7 +26,8 @@ var helperStatusCmd = &cobra.Command{
 - With no name, it lists every running helper and its link.
 - With a name, it also lists that helper's finished runs, newest first.
 - A run's number starts it again: ` + "`helper run <name> --rerun <number>`" + `.
-- In a project, it shows the newest overlays used at this directory.`,
+- With a name in a project, it prints a command with the last used overlays.
+- The dashboard is started when it is not running, since the links need it.`,
 	Example: `  condatainer helper status
   condatainer helper status rstudio-server
   condatainer helper status rstudio-server -n 10`,
@@ -42,7 +43,7 @@ var (
 )
 
 func init() {
-	helperStatusCmd.Flags().IntVarP(&helperStatusRecent, "recent", "n", 5, "Recent runs to show; 0 shows only what runs")
+	helperStatusCmd.Flags().IntVarP(&helperStatusRecent, "recent", "n", 5, "Finished runs to show with a name; 0 for none")
 	helperStatusCmd.Flags().BoolVar(&helperStatusNoTrunc, "no-trunc", false, "Do not cut long directories")
 }
 

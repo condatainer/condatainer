@@ -137,19 +137,19 @@ func PrintRunFlags(w io.Writer, spec *scheduler.ResourceSpec) {
 		}
 	}
 	flags := []struct{ spec, text, def string }{
-		{"-c, --cpu", "CPUs per job", cpus},
-		{"-m, --mem", "Memory; a bare number is GiB", mem},
-		{"-t, --time", "Walltime; a bare number is hours", walltime},
-		{"-g, --gpu", "GPU spec (e.g. a100:1)", ""},
-		{"-e, --env-overlay", "Writable environment overlay (.img), or - for none", ""},
-		{"-o, --overlay", "Additional read-only overlay (repeatable)", ""},
-		{"    --slot <s=o>", "Bind a #SLOT: to an overlay, once per slot", ""},
-		{"    --param <n=v>", "Set a #PARAM:, once per parameter", ""},
-		{"-w, --cwd <path>", "Change working directory (e.g. -w .)", ""},
-		{"-A, --account", "Billing/allocation account", ""},
-		{"-p, --partition", "Partition/queue", ""},
+		{"-c, --cpu <n>", "CPUs per job", cpus},
+		{"-m, --mem <size>", "Memory; a bare number is GiB", mem},
+		{"-t, --time <time>", "Walltime; a bare number is hours", walltime},
+		{"-g, --gpu <gpu>", "GPUs: a count, a type or both (1, a100, a100:2)", ""},
+		{"-e, --env-overlay <img>", "Writable environment overlay (.img), or - for none", ""},
+		{"-o, --overlay <name>", "Additional read-only overlay (repeatable)", ""},
+		{"    --slot <name=overlay>", "Overlay for a slot, once per slot", ""},
+		{"    --param <name=value>", "Value of a parameter, once per parameter", ""},
+		{"-w, --cwd <path>", "Working directory of the helper", ""},
+		{"-A, --account <name>", "Billing/allocation account", ""},
+		{"-p, --partition <name>", "Partition/queue", ""},
 		{"    --exclude-nodes <a,b>", "Nodes the job must not run on (empty for none)", ""},
-		{"    --rerun <n>", "Start again as a past run did: its number or id", ""},
+		{"    --rerun <n|id>", "Use the settings of a past run, by number or id", ""},
 		{"    --no-project", "Ignore the project: its lock, root and distro", ""},
 		{"    --no-submit", "Disable job submission (run locally)", ""},
 		{"    --wait", "Stay attached until the app is ready", ""},
@@ -159,7 +159,7 @@ func PrintRunFlags(w io.Writer, spec *scheduler.ResourceSpec) {
 	for _, f := range flags {
 		longest = max(longest, len(f.spec))
 	}
-	fmt.Fprintln(w, "Run Flags:")
+	fmt.Fprintln(w, "Run Flags (after the name):")
 	for _, f := range flags {
 		if f.def != "" {
 			f.text += " (default: " + f.def + ")"

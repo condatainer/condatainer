@@ -19,6 +19,7 @@ var helperStopCmd = &cobra.Command{
 	Long: `Stop a running helper.
 
 - With no name, it asks which running helper to stop.
+- With a name, it asks only when several of that helper run.
 - With a run id, it stops that run.
 - Exits with an error unless every chosen run was stopped.`,
 	Example: `  condatainer helper stop

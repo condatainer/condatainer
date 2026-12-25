@@ -13,7 +13,9 @@ var helperPathCmd = &cobra.Command{
 	Short: "Show the helper script directories",
 	Long: `Show the helper directories in read order: user > extra-root > cnt-root.
 
-- With a name, it prints the file that name resolves to.`,
+- With a name, it prints the file that is used for it.`,
+	Example: `  condatainer helper path
+  condatainer helper path code-server`,
 	Args:              cobra.MaximumNArgs(1),
 	SilenceUsage:      true,
 	ValidArgsFunction: completeHelperScripts,

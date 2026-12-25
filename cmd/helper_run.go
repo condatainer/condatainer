@@ -23,17 +23,20 @@ import (
 )
 
 var helperRunCmd = &cobra.Command{
-	Use:   "run [flags] <name> [script-args...]",
+	Use:   "run [flags] <name> [run-flags...]",
 	Short: "Start a helper",
-	Long: `Start a helper on a compute node.
+	Long: `Start a helper in a job, or on this machine when there is no scheduler.
 
-- It submits a job, starts the app, and opens an SSH tunnel.
-- ` + "`condatainer helper run <name> -h`" + ` shows what a helper takes.
-- Per-run scheduler options: cpu, mem, time, gpu, account, partition.
-- They can also be saved as defaults.`,
+- It shows the settings and asks before it starts.
+- It returns once the job is submitted. ` + "`helper status <name>`" + ` shows the link.
+- The dashboard is started too, when it is not running.
+- ` + "`helper run <name> -h`" + ` lists the slots and parameters of a helper.
+- ` + "`helper config <name>`" + ` saves settings for every start.`,
 	Example: `  condatainer helper run code-server
   condatainer helper run code-server -h
-  condatainer helper run rstudio-server --cpu 8 --mem 32G`,
+  condatainer helper run rstudio-server --cpu 8 --mem 32G
+  condatainer helper run rstudio-server --slot r=r/4.4 -e env.img
+  condatainer helper run rstudio-server --rerun 1  # As the last run did`,
 	Args: func(cmd *cobra.Command, args []string) error {
 		if len(args) == 0 {
 			return errors.New("give a helper name")

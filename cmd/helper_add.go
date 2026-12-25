@@ -14,7 +14,8 @@ var helperAddCmd = &cobra.Command{
 	Long: `Add helpers from the sources.
 
 - The layer they go in is printed.
-- When several sources offer a name, the earliest wins.`,
+- When several sources offer a name, the first configured source is used.
+- ` + "`helper avail`" + ` lists the names.`,
 	Example: `  condatainer helper add code-server
   condatainer helper add code-server rstudio-server -l e
   condatainer helper add code-server --force`,
@@ -32,5 +33,5 @@ var helperAddCmd = &cobra.Command{
 func init() {
 	sourceFlag(helperAddCmd)
 	layerFlag(helperAddCmd, &helperLayer, "Layer to add to", " (default: the furthest writable layer)")
-	helperAddCmd.Flags().BoolVar(&helperForce, "force", false, "Replace a file add did not install, or an edited one, and record it")
+	helperAddCmd.Flags().BoolVar(&helperForce, "force", false, "Replace a helper that is already there, even one you wrote or edited")
 }

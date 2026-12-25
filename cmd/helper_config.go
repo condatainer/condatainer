@@ -18,10 +18,16 @@ import (
 var helperConfigCmd = &cobra.Command{
 	Use:   "config [flags] <name> [path|list|get <key>|set <key> <value>|remove <key>]",
 	Short: "List or save a helper's defaults",
-	Example: `  condatainer helper config code-server
+	Long: `List or save a helper's defaults.
+
+- A default is used on every start, unless a flag gives another value.
+- It can be cpu, mem, time, gpu, account, partition, a slot or a parameter.
+- ` + "`helper config <name> -h`" + ` lists the keys a helper takes.`,
+	Example: `  condatainer helper config code-server list
   condatainer helper config code-server set cpu 4
   condatainer helper config code-server get cpu
-  condatainer helper config code-server remove cpu`,
+  condatainer helper config code-server remove cpu
+  condatainer helper config rstudio-server set slot.r r/4.4`,
 	Args:         cobra.MinimumNArgs(1),
 	SilenceUsage: true,
 	RunE: func(cmd *cobra.Command, args []string) error {

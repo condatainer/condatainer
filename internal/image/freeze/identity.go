@@ -65,9 +65,13 @@ var sha256Hex = regexp.MustCompile(`^[0-9a-f]{64}$`)
 // Conda or definition build, which its other keys already pin.
 var ErrNoPayloadKey = errors.New("overlay records no payload key")
 
+// ErrPayloadMismatch reports a payload that was read and is not the one its manifest records.
+var ErrPayloadMismatch = errors.New("payload does not match")
+
 // VerifyPayload reads the packed artifact's payload and checks it against the key
 // its manifest records: the payload key, or for a frozen environment its
-// identity. An artifact with neither is ErrNoPayloadKey.
+// identity. An artifact with neither is ErrNoPayloadKey, and a different payload
+// is ErrPayloadMismatch.
 func VerifyPayload(ctx context.Context, artifact string) error {
 	m, err := meta.ReadManifest(artifact)
 	if err != nil {
@@ -85,7 +89,7 @@ func VerifyPayload(ctx context.Context, artifact string) error {
 		return err
 	}
 	if got.SHA256 != want.SHA256 {
-		return fmt.Errorf("payload of %s is %s, its manifest records %s", artifact, got.Digest(), want.Digest())
+		return fmt.Errorf("%w: %s is %s, its manifest records %s", ErrPayloadMismatch, artifact, got.Digest(), want.Digest())
 	}
 	return nil
 }

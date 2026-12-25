@@ -1,11 +1,15 @@
 package cmd
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/condatainer/condatainer/internal/config"
+	"github.com/condatainer/condatainer/internal/image/freeze"
+	"github.com/condatainer/condatainer/internal/store"
 )
 
 // An address narrows the check to the entries it names, and one that names none
@@ -35,5 +39,30 @@ func TestScanToValidate(t *testing.T) {
 		if _, err := scanToValidate(address, nil); err == nil {
 			t.Errorf("%q was accepted", address)
 		}
+	}
+}
+
+// Only a payload that matches, or has no key to match, passes. A check that could
+// not run is worded apart from a mismatch.
+func TestPrintValidationCountsFailures(t *testing.T) {
+	results := map[string]error{
+		"match":    nil,
+		"no key":   fmt.Errorf("%w: a.sqf", freeze.ErrNoPayloadKey),
+		"mismatch": fmt.Errorf("%w: b.sqf", freeze.ErrPayloadMismatch),
+		"no tool":  errors.New("squashfuse not found"),
+	}
+	found := store.Report{Issues: []store.Issue{{Path: "bad.sqf", Error: "unreadable"}}}
+	for path := range results {
+		found.Candidates = append(found.Candidates, store.Candidate{Path: path, Root: "/images"})
+	}
+	if got := printValidation(found, nil); got != 1 {
+		t.Errorf("without payloads %d failed, want the unverified entry", got)
+	}
+	if got := printValidation(found, func(path string) error { return results[path] }); got != 3 {
+		t.Errorf("with payloads %d failed, want 3", got)
+	}
+	mismatch, _ := payloadStatus(results["mismatch"])
+	if unchecked, _ := payloadStatus(results["no tool"]); unchecked == mismatch {
+		t.Errorf("both are worded %q", mismatch)
 	}
 }

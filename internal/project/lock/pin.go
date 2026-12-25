@@ -74,14 +74,14 @@ func Pin(root, request, target string, opts PinOptions) (*Pinned, error) {
 		return nil, err
 	}
 	if reason := pinnableRequest(request); reason != "" {
-		return nil, fmt.Errorf("%w: %s", ErrInvalid, reason)
+		return nil, utils.Refuse(ErrInvalid, "%s", reason)
 	}
 	candidate, err := resolveCandidate(root, request, target, opts)
 	if err != nil {
 		return nil, err
 	}
 	if reason := satisfies(request, candidate.Name); reason != "" {
-		return nil, fmt.Errorf("%w: %s", ErrInvalid, reason)
+		return nil, utils.Refuse(ErrInvalid, "%s", reason)
 	}
 	if opts.Type != "" {
 		if _, why := ofType([]store.Candidate{candidate}, opts.Type); why != "" {
@@ -125,14 +125,14 @@ func Pin(root, request, target string, opts PinOptions) (*Pinned, error) {
 func CanonicalRequest(request string) (string, error) {
 	request = strings.TrimSpace(request)
 	if request == "" {
-		return "", fmt.Errorf("%w: empty request", ErrInvalid)
+		return "", utils.Refuse(ErrInvalid, "the request is empty")
 	}
 	if strings.HasPrefix(request, PathPrefix) {
 		return request, nil
 	}
 	parsed, reason := ParseDeclaration(request)
 	if reason != "" {
-		return "", fmt.Errorf("%w: %s", ErrInvalid, reason)
+		return "", utils.Refuse(ErrInvalid, "%s", reason)
 	}
 	return parsed.Key, nil
 }
@@ -147,19 +147,23 @@ func resolveCandidate(root, request, target string, opts PinOptions) (store.Cand
 	target = strings.TrimSpace(target)
 	if destination, isPath := strings.CutPrefix(request, PathPrefix); isPath {
 		if target != "" {
-			return store.Candidate{}, fmt.Errorf(
-				"%w: %s already names the file it means, so it takes no identity", ErrInvalid, request)
+			return store.Candidate{}, utils.Refuse(ErrInvalid,
+				"%s already names the file it means, so it takes no identity", request)
 		}
-		return candidateFromPath(filepath.Join(root, filepath.FromSlash(destination)))
+		file := filepath.Join(root, filepath.FromSlash(destination))
+		if _, err := os.Lstat(file); errors.Is(err, fs.ErrNotExist) {
+			return store.Candidate{}, utils.Refuse(ErrNoCandidate, "no file at %s", destination)
+		}
+		return candidateFromPath(file)
 	}
 	if target == "" {
 		candidate, _, err := resolveByName(request, opts)
 		return candidate, err
 	}
 	if looksLikePath(target) {
-		return store.Candidate{}, fmt.Errorf(
-			"%w: %s is a file, and a pin names an identity. Install it into an images root to select it by identity, or keep it in the project and declare it as a path",
-			ErrInvalid, target)
+		return store.Candidate{}, utils.Refuse(ErrInvalid,
+			"%s is a file, and a pin names an identity. Install it into an images root to select it by identity, or keep it in the project and declare it as a path",
+			target)
 	}
 	query, err := store.ParseIdentityQuery(target)
 	if err != nil {
@@ -175,7 +179,7 @@ func resolveCandidate(root, request, target string, opts PinOptions) (store.Cand
 	candidate, _, err := store.ResolveIdentity(name, query, opts.SearchDirs)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return store.Candidate{}, fmt.Errorf("%w: %s at %s", ErrNoCandidate, name, target)
+			return store.Candidate{}, utils.Refuse(ErrNoCandidate, "%s has no installed build %s", name, target)
 		}
 		return store.Candidate{}, err
 	}
@@ -305,7 +309,7 @@ func PinnableFile(path string) bool {
 // no identity to pin, so it cannot be one.
 func candidateFromPath(target string) (store.Candidate, error) {
 	if !strings.HasSuffix(target, ".sqf") {
-		return store.Candidate{}, fmt.Errorf("%w: only .sqf can be pinned, not %s", ErrInvalid, filepath.Base(target))
+		return store.Candidate{}, utils.Refuse(ErrInvalid, "only .sqf can be pinned, not %s", filepath.Base(target))
 	}
 	absolute, err := filepath.Abs(target)
 	if err != nil {
@@ -320,14 +324,14 @@ func candidateFromPath(target string) (store.Candidate, error) {
 	// and the two have to agree or a lock could be written and never resolved.
 	info, err := os.Lstat(absolute)
 	if err != nil {
-		return store.Candidate{}, fmt.Errorf("%w: %s: %v", ErrInvalid, absolute, err)
+		return store.Candidate{}, utils.Refuse(ErrInvalid, "%s: %w", absolute, err)
 	}
 	if !info.Mode().IsRegular() {
-		return store.Candidate{}, fmt.Errorf("%w: %s is not a regular file", ErrInvalid, absolute)
+		return store.Candidate{}, utils.Refuse(ErrInvalid, "%s is not a regular file", absolute)
 	}
 	artifact, err := compare.Read(absolute)
 	if err != nil {
-		return store.Candidate{}, fmt.Errorf("%w: %s: %v", ErrInvalid, absolute, err)
+		return store.Candidate{}, utils.Refuse(ErrInvalid, "%s: %w", absolute, err)
 	}
 	identity, equiv := artifact.IdentityRef(), artifact.EquivRef()
 	if identity.Empty() || equiv.Empty() {
@@ -364,7 +368,7 @@ func pinnableRequest(request string) string {
 func requestName(request string) (string, error) {
 	dep, err := parseRequest(request)
 	if err != nil {
-		return "", fmt.Errorf("%w: %v", ErrInvalid, err)
+		return "", utils.Refuse(ErrInvalid, "%w", err)
 	}
 	return dep.NameVersion(), nil
 }

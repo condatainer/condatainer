@@ -121,7 +121,7 @@ func typedRequest(root string, current *lock.Lock, value string) (string, error)
 	standing := &project.Standing{Root: root, Lock: current}
 	request, reason := standing.Declare(value, "", "")
 	if reason != "" {
-		return "", fmt.Errorf("%w: %s", lock.ErrInvalid, reason)
+		return "", utils.Refuse(lock.ErrInvalid, "%s", reason)
 	}
 	return request.Declaration(), nil
 }

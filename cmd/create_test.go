@@ -487,3 +487,28 @@ func TestSolveCreateRefusesANameForANewerClient(t *testing.T) {
 		t.Errorf("solveCreate(channel) = %+v, %v", solved, err)
 	}
 }
+
+func TestCheckFileFlags(t *testing.T) {
+	oldFile, oldFrom := createFile, createFrom
+	t.Cleanup(func() { createFile, createFrom = oldFile, oldFrom })
+	for _, tc := range []struct {
+		file, from string
+		args       []string
+		want       string
+	}{
+		{"env.yml", "", nil, ""},
+		{"", "docker://ubuntu:24.04", nil, ""},
+		{"", "", []string{"zlib"}, ""},
+		{"env.yml", "", []string{"zlib", "xz"}, "--file takes no packages: zlib xz"},
+		{"build.sh", "app.tar.gz", nil, "--file cannot be used with --from"},
+	} {
+		createFile, createFrom = tc.file, tc.from
+		got := ""
+		if err := checkFileFlags(tc.args); err != nil {
+			got = err.Error()
+		}
+		if got != tc.want {
+			t.Errorf("%+v: %q, want %q", tc, got, tc.want)
+		}
+	}
+}

@@ -269,7 +269,7 @@ func buildObject(ctx context.Context, bo *build.BuildObject) {
 	showPlan(steps)
 	usage.Worked()
 	if err := bo.Build(ctx, false); err != nil {
-		exitOnBuildError(err)
+		exitOnBuildError(fmt.Errorf("%s: %w", bo.Label(), err))
 	}
 	printBuilt(builtCount(steps))
 }

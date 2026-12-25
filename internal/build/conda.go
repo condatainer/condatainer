@@ -73,7 +73,7 @@ func (b *BuildObject) buildConda(ctx context.Context) error {
 	defer b.removeBuildLock()
 	preparedPath := b.tgt.Prepared
 
-	log.Info("Building " + b.label())
+	log.Info("Building " + b.Label())
 
 	if err := prepareBuildWorkspace(ctx, b); err != nil {
 		b.Cleanup(true) //nolint:errcheck
@@ -329,7 +329,7 @@ func (b *BuildObject) installConda(ctx context.Context) error {
 		if isCancelledByUser(err) {
 			return ErrBuildCancelled
 		}
-		return fmt.Errorf("failed to build conda package %s: %w", b.spec.Image.Name, err)
+		return stepFailed("the Conda install", err)
 	}
 
 	return nil

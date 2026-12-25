@@ -44,7 +44,7 @@ func createSquashfs(ctx context.Context, b *BuildObject, isData bool, sourceDir,
 
 	sources, keepAsDirectory := packSources(b, sourceDir, metaDir)
 	log.Debug("creating SquashFS", "name", b.spec.Image.Name, "sources", sources, "target", targetPath)
-	log.Info("Packing " + b.label())
+	log.Info("Packing " + b.Label())
 	script := squashfsScript(mksquashfsBin, sources, targetPath, ncpus, b.packMemoryMB(), blockSize, compressArgs, keepAsDirectory)
 	stopFlush := flushWhilePacking(targetPath)
 	runErr := runHostScript(ctx, script, io)

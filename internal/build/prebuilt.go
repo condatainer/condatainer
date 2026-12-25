@@ -208,7 +208,7 @@ func (b *BuildObject) tryPrebuilt(ctx context.Context) (prebuiltResult, error) {
 		// watches a long transfer with nothing saying what is being fetched or
 		// that it has already been checked against the local recipe.
 		log.Debug("prebuilt found", "name", b.spec.Image.Name, "endpoint", cand.endpoint, "equivalence", describePrebuiltKey(cand.equiv))
-		log.Info("Pulling " + b.label() + " from " + cand.endpoint)
+		log.Info("Pulling " + b.Label() + " from " + cand.endpoint)
 		if err := b.refuseSameInUse(func() (meta.KeyRef, error) { return registry.Identity(cand.annotations), nil }); err != nil {
 			return false, err
 		}

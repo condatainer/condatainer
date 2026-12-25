@@ -107,7 +107,7 @@ func (b *BuildObject) buildScript(ctx context.Context, buildDeps bool) error {
 		return err
 	}
 
-	log.Info("Building " + b.label())
+	log.Info("Building " + b.Label())
 
 	if err := prepareBuildWorkspace(ctx, b); err != nil {
 		b.Cleanup(true) //nolint:errcheck
@@ -175,7 +175,7 @@ func (b *BuildObject) buildDependencies(ctx context.Context, buildDeps bool) err
 		return fmt.Errorf("missing dependencies for %s: %s. Please install them first", b.spec.Image.Name, depList)
 	}
 
-	logging.FromContext(ctx).Info("Building the missing dependencies of "+b.label()+": "+depList, "kind", "note")
+	logging.FromContext(ctx).Info("Building the missing dependencies of "+b.Label()+": "+depList, "kind", "note")
 
 	writableImagesDir, err := config.GetWritableImagesDir()
 	if err != nil {
@@ -303,12 +303,8 @@ trap 'exit 130' INT TERM
 %s
 mkdir -p $TMPDIR
 rm -f %s
-bash -euo pipefail %s
-if [ $? -ne 0 ]; then
-    echo %s
-    exit 1
-fi
-`, toolchainPathLine(toolchainBin), utils.ShellQuote(stagedActivateScript), utils.ShellWord(recipePath), utils.ShellQuote("Build script "+b.buildSource+" failed.")) +
+bash -euo pipefail %s || exit 1
+`, toolchainPathLine(toolchainBin), utils.ShellQuote(stagedActivateScript), utils.ShellWord(recipePath)) +
 		activateScript(b.spec.Image.Type, prefix, b.spec.Image.Name) +
 		testScript(b.tests, b.spec.Image.Type, prefix, b.spec.Image.Env)
 
@@ -389,7 +385,7 @@ func (b *BuildObject) runBuildScript(ctx context.Context) error {
 		if exitedWith(err, testFailedExit) {
 			return fmt.Errorf("%w: %s", ErrTestFailed, b.spec.Image.Name)
 		}
-		return fmt.Errorf("build script %s failed: %w", b.buildSource, err)
+		return stepFailed("the build script", err)
 	}
 
 	return nil
@@ -404,7 +400,7 @@ func (b *BuildObject) packOutput(ctx context.Context, metaDir, preparedPath stri
 	payloadDir := filepath.Join(b.ws.CntDir, b.spec.Image.Name)
 	if entries, err := os.ReadDir(payloadDir); err != nil || len(entries) == 0 {
 		b.Cleanup(true)
-		return fmt.Errorf("build produced no files in %s", payloadDir)
+		return errors.New("the build wrote no files to $CNT_BUILD_PREFIX")
 	}
 	if err := createSquashfs(ctx, b, isData, b.ws.CntDir, metaDir, preparedPath); err != nil {
 		b.Cleanup(true)

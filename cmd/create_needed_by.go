@@ -63,7 +63,7 @@ func neededScripts(args []string) ([]string, error) {
 	}
 	for _, arg := range args {
 		if err := utils.CheckPath(arg); err != nil {
-			return nil, fmt.Errorf("%s %w", arg, err)
+			return nil, fmt.Errorf("script or directory %s %w", arg, err)
 		}
 		if !utils.DirExists(arg) {
 			if err := requireNeededScript(arg); err != nil {
@@ -700,11 +700,14 @@ func buildNeededFile(ctx context.Context, f neededFile) (*build.BuildGraph, erro
 			return nil, err
 		}
 		usage.Worked()
-		return nil, bo.Build(ctx, false)
+		if err := bo.Build(ctx, false); err != nil {
+			return nil, fmt.Errorf("%s: %w", bo.Label(), err)
+		}
+		return nil, nil
 	}
 	graph, err := neededFileGraph(ctx, f)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%s: %w", utils.WorkingPath(f.Overlay), err)
 	}
 	return graph, graph.Run(ctx)
 }
@@ -803,7 +806,7 @@ func runCreateNeededBy(ctx context.Context, args []string) {
 		if ctx.Err() != nil || errors.Is(err, build.ErrBuildCancelled) {
 			exitOnBuildError(err)
 		}
-		utils.PrintError("Build failed for %s: %v", f.Overlay, err)
+		utils.PrintError("Build failed: %v", err)
 		failed = true
 	}
 	if len(plan.Names) > 0 {

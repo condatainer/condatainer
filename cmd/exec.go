@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/condatainer/condatainer/cmd/internal/ui"
@@ -167,6 +169,22 @@ func execHostRunKind() string {
 		return hostrun.KindHelper
 	}
 	return hostrun.KindExec
+}
+
+// markExecCommand puts -- before the command of an exec command line, so cobra reads no flag of the command.
+//   - Without it, cobra takes the word after an Apptainer flag with no value (--nv samtools) as the value of that flag.
+//   - args are the arguments of condatainer. Those of another subcommand, or with a typed --, are returned as they are.
+func markExecCommand(args []string) []string {
+	sub := slices.IndexFunc(args, func(arg string) bool { return !strings.HasPrefix(arg, "-") })
+	if sub < 0 || args[sub] != execCmd.Name() {
+		return args
+	}
+	start, _ := commandStart(flagTokens(&execCmd.Command), args[sub+1:])
+	start += sub + 1
+	if start == len(args) || slices.Contains(args[:start], "--") {
+		return args
+	}
+	return slices.Insert(slices.Clone(args), start, "--")
 }
 
 func execHelpRequested(args []string) bool {

@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/condatainer/condatainer/internal/runtime/hostrun"
@@ -74,5 +75,25 @@ func TestJobCpuEnv(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The command of exec is marked with --, so its own flags are not read as exec's.
+func TestMarkExecCommand(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{"exec --nv samtools view -o out.bam", "exec --nv -- samtools view -o out.bam"},
+		{"exec -wo env.img --nv sh -h", "exec -wo env.img --nv -- sh -h"},
+		{"-q exec sh -c true", "-q exec -- sh -c true"},
+		{"exec --nv -- sh -o errexit", "exec --nv -- sh -o errexit"},
+		{"exec -o env.img", "exec -o env.img"},
+		{"exec -h", "exec -h"},
+		{"exec -o", "exec -o"},
+		{"e --nv env.img", "e --nv env.img"},
+		{"run exec --nv x", "run exec --nv x"},
+		{"__complete exec -o sam", "__complete exec -o sam"},
+	} {
+		if got := strings.Join(markExecCommand(strings.Fields(tc.in)), " "); got != tc.want {
+			t.Errorf("markExecCommand(%q) = %q, want %q", tc.in, got, tc.want)
+		}
 	}
 }

@@ -285,6 +285,33 @@ func TestOwnFlagsAreNotPassedToApptainer(t *testing.T) {
 	}
 }
 
+// Joined short flags are the command's own up to the first value, and a letter it does not have goes to Apptainer.
+func TestOwnFlagReadsJoinedShortFlags(t *testing.T) {
+	tokens := flagTokens(&execCmd.Command)
+	for _, tc := range []struct {
+		arg               string
+		own, valueFollows bool
+		rest              string
+	}{
+		{"-w", true, false, ""},
+		{"-wf", true, false, ""},
+		{"-wo", true, true, ""},
+		{"-oenv.img", true, false, ""},
+		{"-wfoenv.img", true, false, ""},
+		{"-wo=env.img", true, false, ""},
+		{"-wC", true, false, "-C"},
+		{"-wCo", true, true, "-C"},
+		{"-C", false, false, ""},
+		{"-B/data:/data", false, false, ""},
+		{"--writable-tmpfs", false, false, ""},
+	} {
+		own, valueFollows, rest := ownFlag(tokens, tc.arg)
+		if own != tc.own || valueFollows != tc.valueFollows || rest != tc.rest {
+			t.Errorf("ownFlag(%q) = %v, %v, %q; want %v, %v, %q", tc.arg, own, valueFollows, rest, tc.own, tc.valueFollows, tc.rest)
+		}
+	}
+}
+
 func TestEOwnFlagsAreNotPassedToApptainer(t *testing.T) {
 	saved := os.Args
 	t.Cleanup(func() { os.Args = saved })

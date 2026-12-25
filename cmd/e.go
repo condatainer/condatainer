@@ -314,7 +314,10 @@ func parseEArgs(cmd *cobra.Command, args []string) (overlays, commands, apptaine
 		// Before -- (overlay/flag section)
 
 		// Skip the command's own flags (already handled by cobra)
-		if own, valueFollows := ownFlag(tokens, arg); own {
+		if own, valueFollows, rest := ownFlag(tokens, arg); own {
+			if rest != "" {
+				apptainerFlags = append(apptainerFlags, rest)
+			}
 			if valueFollows && i+1 < len(os.Args) {
 				i++ // Skip value
 			}

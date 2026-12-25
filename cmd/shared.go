@@ -361,14 +361,40 @@ func flagTokens(cmd *cobra.Command) map[string]bool {
 }
 
 // ownFlag reports whether arg is one of the command's own flags, and whether the next argument is its value.
-func ownFlag(tokens map[string]bool, arg string) (own, valueFollows bool) {
+//   - Joined short flags (-wo) are read letter by letter, as cobra reads them. The first one that takes a value ends them.
+//   - rest is the letters among them that are not the command's own, as one argument for Apptainer, or "".
+func ownFlag(tokens map[string]bool, arg string) (own, valueFollows bool, rest string) {
 	if takesValue, ok := tokens[arg]; ok {
-		return true, takesValue
+		return true, takesValue, ""
 	}
 	if name, _, hasValue := strings.Cut(arg, "="); hasValue {
-		_, own = tokens[name]
+		if _, ok := tokens[name]; ok {
+			return true, false, ""
+		}
 	}
-	return own, false
+	if len(arg) < 3 || arg[0] != '-' || arg[1] == '-' {
+		return false, false, ""
+	}
+	if _, ok := tokens[arg[:2]]; !ok {
+		return false, false, ""
+	}
+	var others string
+	for i := 1; i < len(arg) && !valueFollows; i++ {
+		takesValue, ok := tokens["-"+arg[i:i+1]]
+		if !ok {
+			others += arg[i : i+1]
+			continue
+		}
+		last := i == len(arg)-1
+		if !last && (takesValue || arg[i+1] == '=') {
+			break // the rest of arg is the value
+		}
+		valueFollows = takesValue
+	}
+	if others != "" {
+		rest = "-" + others
+	}
+	return true, valueFollows, rest
 }
 
 // Exit codes used by various commands
@@ -405,7 +431,6 @@ func ExitWithError(format string, a ...interface{}) {
 // ParseCommandArgs parses arguments from os.Args after cmd's name
 // Returns: commands (positional args), apptainerFlags (unknown flags for apptainer)
 func ParseCommandArgs(cmd *cobra.Command) ([]string, []string) {
-	var commands, apptainerFlags []string
 	subcommand := cmd.Name()
 
 	// Find where subcommand appears in os.Args
@@ -419,42 +444,34 @@ func ParseCommandArgs(cmd *cobra.Command) ([]string, []string) {
 
 	if cmdIdx == -1 {
 		// Fallback: no args found
-		return commands, apptainerFlags
+		return nil, nil
 	}
 
-	tokens := flagTokens(cmd)
+	args := os.Args[cmdIdx+1:]
+	start, apptainerFlags := commandStart(flagTokens(cmd), args)
+	return args[start:], apptainerFlags
+}
 
-	// Parse from after subcommand in os.Args
-	commandStarted := false
-	for i := cmdIdx + 1; i < len(os.Args); i++ {
-		arg := os.Args[i]
-
-		// Once we hit the command, everything after is part of the command
-		if commandStarted {
-			commands = append(commands, arg)
-			continue
-		}
-
-		// Skip the command's own flags (already handled by cobra)
-		if own, valueFollows := ownFlag(tokens, arg); own {
-			if valueFollows && i+1 < len(os.Args) {
+// commandStart finds the command in the arguments of exec: the index of its first word, or len(args) with no command.
+//   - A flag before it that is not the command's own is for Apptainer. It must use the --flag=value form.
+func commandStart(tokens map[string]bool, args []string) (start int, apptainerFlags []string) {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if own, valueFollows, rest := ownFlag(tokens, arg); own {
+			if rest != "" {
+				apptainerFlags = append(apptainerFlags, rest)
+			}
+			if valueFollows {
 				i++ // Skip value
 			}
 			continue
 		}
-
-		// Unknown flag → must use --flag=value format for apptainer pass-through
-		if strings.HasPrefix(arg, "-") {
-			apptainerFlags = append(apptainerFlags, arg)
-			continue
+		if !strings.HasPrefix(arg, "-") {
+			return i, apptainerFlags
 		}
-
-		// First non-flag argument starts the command
-		commandStarted = true
-		commands = append(commands, arg)
+		apptainerFlags = append(apptainerFlags, arg)
 	}
-
-	return commands, apptainerFlags
+	return len(args), apptainerFlags
 }
 
 // ensureRootBaseImage resolves the root a caller did not name: the standing project's

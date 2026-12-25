@@ -178,6 +178,7 @@ Runs the lifecycle of a helper service job: resolve params, check overlays, subm
   - The wait has a timeout so a service that never binds cannot hang the script. It reports ready with a warning.
   - Port `0` with an external URL needs no local port and no tunnel.
 - `_helper gate` is for an app that has no token login of its own. The app listens on a Unix socket.
+  - The gate starts the app, since only a parent gets an exit code. A crash after `ready` is then recorded as a failure.
   - The dashboard goes to the socket. The gate opens a port only when the dashboard asks, since a port is open to every user of the node.
   - `helper.connect=direct` needs a port, so the gate opens it from the start.
   - The dashboard asks through a file the gate makes before `ready`. A network filesystem can go on reporting a new file as missing.

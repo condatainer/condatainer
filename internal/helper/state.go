@@ -3,6 +3,7 @@ package helper
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/helper/helperscript"
+	"github.com/condatainer/condatainer/internal/scheduler"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
@@ -61,7 +63,7 @@ type HelperRun struct {
 	ExternalURL  string            `json:"external_url"`          // shown as-is, no proxy (e.g. vscode-tunnel URL)
 	Connect      string            `json:"connect,omitempty"`     // helper.connect at submission: "auto"|"ssh"|"scheduler"|"direct"
 	URLMode      string            `json:"url_mode,omitempty"`    // how the link reaches the app, fixed at submission: "subdomain"|"strip"|"base"; empty is "subdomain"
-	StartedAt    time.Time         `json:"started_at"`
+	StartedAt    time.Time         `json:"started_at"`            // when the job started; until then, when it was submitted
 	EndedAt      *time.Time        `json:"ended_at,omitempty"`
 	Status       string            `json:"status"`          // "pending"|"starting"|"running"|"done"|"failed"
 	Usage        *UsageStats       `json:"usage,omitempty"` // what the run used, from the "usage" event
@@ -114,9 +116,9 @@ func (r *HelperRun) Walltime() time.Duration {
 	return time.Duration(r.WalltimeSecs) * time.Second
 }
 
-// EstimatedEnd returns StartedAt + Walltime; zero value if walltime is unknown.
+// EstimatedEnd is when the walltime runs out. It is zero for a run still in the queue, and when the walltime is unknown.
 func (r *HelperRun) EstimatedEnd() time.Time {
-	if r.WalltimeSecs == 0 {
+	if r.WalltimeSecs == 0 || r.Status == "pending" || r.StartedAt.IsZero() {
 		return time.Time{}
 	}
 	return r.StartedAt.Add(r.Walltime())
@@ -164,12 +166,17 @@ type StartState struct {
 }
 
 // ApplyStart records the node the job started on and moves a pending run to starting.
+// Its walltime counts from the start event, not from the submission.
 func (r *HelperRun) ApplyStart(st *StartState) {
 	if st.Node != "" {
 		r.Node = st.Node
 	}
-	if r.Status == "pending" {
-		r.Status = "starting"
+	if r.Status != "pending" && r.Status != "starting" {
+		return
+	}
+	r.Status = "starting"
+	if !st.Timestamp.IsZero() {
+		r.StartedAt = st.Timestamp
 	}
 }
 
@@ -697,8 +704,9 @@ func isActiveStatus(status string) bool {
 	return status == "pending" || status == "starting" || status == "running"
 }
 
-// RunningHelpers returns all HelperRun records with an active status, verifying
-// each is still alive via the events file (no done event yet).
+// RunningHelpers returns the runs with an active status that are still alive, and closes the record of one that ended.
+//   - A run ended when it wrote a done event, when its walltime ran out, or when its headless lock is released.
+//   - A queued run has no walltime yet. It ended only when the scheduler no longer has its job.
 func RunningHelpers(name string) ([]*HelperRun, error) {
 	runs, err := LoadHistory()
 	if err != nil {
@@ -712,6 +720,9 @@ func RunningHelpers(name string) ([]*HelperRun, error) {
 		if name != "" && r.Name != name {
 			continue
 		}
+		if r.Status == "pending" {
+			RecordStartReady(r)
+		}
 		done, _ := ReadDoneEvent(r.ID)
 		if done != nil {
 			status := "done"
@@ -722,8 +733,12 @@ func RunningHelpers(name string) ([]*HelperRun, error) {
 			continue
 		}
 		// Walltime elapsed: treat as done even without a done event (e.g. SIGKILL).
-		if r.WalltimeSecs > 0 && !r.StartedAt.IsZero() && time.Now().After(r.StartedAt.Add(r.Walltime())) {
-			_ = UpdateHistoryStatus(r.ID, "done", r.StartedAt.Add(r.Walltime()))
+		if end := r.EstimatedEnd(); !end.IsZero() && time.Now().After(end) {
+			_ = UpdateHistoryStatus(r.ID, "done", end)
+			continue
+		}
+		if r.Status == "pending" && leftQueue(r) {
+			_ = UpdateHistoryStatus(r.ID, "done", time.Now())
 			continue
 		}
 		// Headless: a released lock with no done event means the wrapper was killed.
@@ -736,4 +751,17 @@ func RunningHelpers(name string) ([]*HelperRun, error) {
 		alive = append(alive, r)
 	}
 	return alive, nil
+}
+
+// leftQueue reports whether the scheduler no longer has the job of a queued run, such as one cancelled outside this program.
+// The scheduler is asked only about a run submitted longer ago than its walltime.
+func leftQueue(r *HelperRun) bool {
+	sched := scheduler.ActiveScheduler()
+	if sched == nil || r.JobID == "" || time.Since(r.StartedAt) < r.Walltime() {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	status, err := sched.GetJobStatus(ctx, r.JobID)
+	return err == nil && (status == scheduler.JobStatusDone || status == scheduler.JobStatusFailed)
 }

@@ -2,11 +2,13 @@ package helper
 
 import (
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/condatainer/condatainer/internal/config"
+	"github.com/condatainer/condatainer/internal/scheduler"
 )
 
 func TestPollOnceStart(t *testing.T) {
@@ -30,8 +32,11 @@ func TestPollOnceStart(t *testing.T) {
 
 // A start moves a pending run to starting and records the node. A later ready keeps that node.
 func TestStartThenReadyKeepsNode(t *testing.T) {
-	run := HelperRun{Status: "pending"}
-	run.ApplyStart(&StartState{Node: "node07.cluster.edu"})
+	run := HelperRun{Status: "pending", StartedAt: time.Unix(10, 0)}
+	run.ApplyStart(&StartState{Node: "node07.cluster.edu", Timestamp: time.Unix(50, 0)})
+	if !run.StartedAt.Equal(time.Unix(50, 0)) {
+		t.Errorf("started at %v; want the time of the start event", run.StartedAt)
+	}
 	if run.Status != "starting" || run.Node != "node07.cluster.edu" {
 		t.Fatalf("after start: status %q, node %q", run.Status, run.Node)
 	}
@@ -85,6 +90,56 @@ func TestHistoryRecordStoresWalltimeInSeconds(t *testing.T) {
 	}
 	if got := (&HelperRun{WalltimeSecs: 43200}).Walltime(); got != 12*time.Hour {
 		t.Errorf("Walltime() = %v, want 12h", got)
+	}
+}
+
+// A job may queue longer than its walltime, which counts only from its start.
+func TestAQueuedRunOutlivesItsWalltime(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Cleanup(func() { scheduler.SetActiveScheduler(nil) })
+	add := func(id string) {
+		t.Helper()
+		if err := os.MkdirAll(config.GetHelperStateDir(id), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := AppendHistory(&HelperRun{ID: id, Name: id, JobID: "7", Runner: "SLURM", Status: "pending",
+			StartedAt: time.Now().Add(-3 * time.Hour), WalltimeSecs: 3600}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	started := func(id string, ago time.Duration) {
+		t.Helper()
+		if err := AppendEvent(id, StateEvent{Type: "start", Node: "n1", Ts: time.Now().Add(-ago)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	alive := func(id string) bool {
+		t.Helper()
+		runs, err := RunningHelpers(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(runs) == 1
+	}
+
+	scheduler.SetActiveScheduler(cancelScheduler{status: scheduler.JobStatusPending})
+	add("queued")
+	if !alive("queued") {
+		t.Error("a job still in the queue was closed")
+	}
+	started("queued", time.Minute)
+	if !alive("queued") {
+		t.Error("a job that started a minute ago was closed")
+	}
+	add("expired")
+	started("expired", 2*time.Hour)
+	if alive("expired") {
+		t.Error("a job past its walltime is still listed")
+	}
+	scheduler.SetActiveScheduler(cancelScheduler{status: scheduler.JobStatusDone})
+	add("cancelled")
+	if alive("cancelled") {
+		t.Error("a queued job the scheduler no longer has is still listed")
 	}
 }
 

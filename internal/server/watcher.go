@@ -191,9 +191,9 @@ func (w *watcher) reconcileOnStart(ctx context.Context) {
 	}
 }
 
-// walltimeExpired reports whether the helper's known walltime has elapsed (plus autoDoneBuffer).
+// walltimeExpired reports whether the helper's known walltime has elapsed (plus autoDoneBuffer). It never has for a job still in the queue.
 func (w *watcher) walltimeExpired(inf helperInfo) bool {
-	return inf.walltime > 0 && !inf.startedAt.IsZero() &&
+	return inf.status != "pending" && inf.walltime > 0 && !inf.startedAt.IsZero() &&
 		time.Now().After(inf.startedAt.Add(inf.walltime).Add(autoDoneBuffer))
 }
 
@@ -368,8 +368,11 @@ func endOf(start time.Time, walltime time.Duration) time.Time {
 
 // applyStart records the node a helper's job started on and moves a pending run to starting.
 func (w *watcher) applyStart(id string, st *helper.StartState) {
-	if inf, ok := w.info[id]; ok && inf.status == "pending" {
+	if inf, ok := w.info[id]; ok && (inf.status == "pending" || inf.status == "starting") {
 		inf.status = "starting"
+		if !st.Timestamp.IsZero() {
+			inf.startedAt = st.Timestamp
+		}
 		w.info[id] = inf
 	}
 	_ = helper.UpdateHistoryRun(id, func(run *helper.HelperRun) { run.ApplyStart(st) })
@@ -465,11 +468,13 @@ func (w *watcher) applySchedResult(r schedResult) {
 	switch r.status {
 	case scheduler.JobStatusRunning:
 		if inf.status == "pending" {
-			inf.status = "starting"
+			// Its start event may not be readable here yet. The walltime counts from now until it is.
+			st := &helper.StartState{Timestamp: time.Now()}
+			inf.status, inf.startedAt = "starting", st.Timestamp
 			w.info[r.id] = inf
 			_ = helper.UpdateHistoryRun(r.id, func(run *helper.HelperRun) {
 				if run.Status == "pending" {
-					run.Status = "starting"
+					run.ApplyStart(st)
 				}
 			})
 			invalidateHistoryCache()

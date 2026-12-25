@@ -167,6 +167,9 @@ Runs the lifecycle of a helper service job: resolve params, check overlays, subm
 - With `--wait`, the command waits until the service is ready or the job ends. Ctrl+C there detaches and never stops the helper.
 - No background process watches a run. The dashboard server records `start`, `ready` and `done`, and `helper status` reads a run's events when none were recorded.
 
+- A run's walltime counts from its `start` event. A job can wait in the queue longer than its walltime, so a pending run never expires by time.
+  - It is closed when the scheduler no longer has its job. The scheduler is asked once the run is older than its walltime, or by the dashboard while it is open.
+
 ## State files
 
 - The compute node appends `start`, `ready`, `done` and message events to one `events` file, and the job's output goes to `job.log`. The login node reads them.

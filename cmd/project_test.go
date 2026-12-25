@@ -221,14 +221,13 @@ func TestPrintSymlinksWarnsForScriptsAndNotesFolders(t *testing.T) {
 	}
 }
 
-// A pin no script declares is a problem of `project validate`, with the way out named.
+// A pin no script declares is a problem of `project validate`.
 func TestProjectProblemsNamesAStalePin(t *testing.T) {
 	l := lock.New()
 	l.Pins["star/2.7.11b"] = lock.PinEntry{Artifacts: map[string]string{"amd64": "x"}}
 	l.Pins[lock.BaseKey] = lock.PinEntry{Artifacts: map[string]string{"amd64": "b"}}
 	got := projectProblems(l, nil, &lock.ScanResult{}, nil)
-	if len(got) != 1 || !strings.Contains(got[0], "star/2.7.11b is pinned but no script declares it") ||
-		!strings.Contains(got[0], "project lock") {
+	if len(got) != 1 || got[0] != "star/2.7.11b is pinned, but no script declares it" {
 		t.Errorf("problems = %v", got)
 	}
 }

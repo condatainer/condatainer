@@ -27,6 +27,10 @@ type ProjectStatus struct {
 	PinCount   int    `json:"pin_count"`
 	// Unpinned lists #DEP:-derived declarations with no pin yet.
 	Unpinned []string `json:"unpinned,omitempty"`
+	// StalePins are the pins no script declares.
+	StalePins []string `json:"stale_pins,omitempty"`
+	// Findings are the declarations and headers of the scripts that cannot be pinned as written.
+	Findings []lock.Finding `json:"findings,omitempty"`
 	// ChangedFiles are the project files that differ from their pins.
 	ChangedFiles []string `json:"changed_files,omitempty"`
 	// WritableOverlays are the writable overlays helpers use, which no pin can cover.
@@ -83,6 +87,8 @@ func statusAt(root string, l *lock.Lock) (*ProjectStatus, error) {
 		Root:                   root,
 		PinCount:               len(l.Pins),
 		Unpinned:               unpinnedRequests(l, verified, scanned),
+		StalePins:              lock.StalePins(l, scanned),
+		Findings:               scanned.Findings,
 		ChangedFiles:           ChangedFiles(root, l, verified),
 		WritableOverlays:       writable,
 		UnpinnedHelperOverlays: unpinnedOverlays,

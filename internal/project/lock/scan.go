@@ -109,12 +109,12 @@ func unpinnableReason(kind Kind, target string) string {
 // checkout. It is reported rather than raised so the caller decides severity:
 // `project lock` lists them, `project validate` fails on them.
 type Finding struct {
-	Script string
-	Line   int
-	Text   string
-	Reason string
+	Script string `json:"script"`
+	Line   int    `json:"line"`
+	Text   string `json:"text"`
+	Reason string `json:"reason"`
 	// Header marks a header the script's reader refused. Its Reason starts with the key.
-	Header bool
+	Header bool `json:"-"`
 }
 
 // ScanResult is what a project declares.

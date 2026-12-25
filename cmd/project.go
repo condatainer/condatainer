@@ -327,9 +327,18 @@ func printHeaderErrors(print func(string, ...any), headers []lock.Finding) {
 	print("Header errors in %d %s:\n%s", len(scripts), noun, strings.Join(lines, "\n"))
 }
 
-// stalePinProblem is the line for a pin no script declares any more.
+// printScanFindings warns about what the scan found wrong, the refused headers first.
+func printScanFindings(found []lock.Finding) {
+	headers, others := splitFindings(found)
+	printHeaderErrors(utils.PrintWarning, headers)
+	for _, finding := range others {
+		utils.PrintWarning("%s", findingLine(finding))
+	}
+}
+
+// stalePinProblem is the line for a pin no script declares.
 func stalePinProblem(key string) string {
-	return key + " is pinned but no script declares it; run `condatainer project lock` to drop it, or `condatainer project pin` to keep it as a manual pin"
+	return key + " is pinned, but no script declares it"
 }
 
 // missingBaseProblem is the one line `project validate`/`push` add when no

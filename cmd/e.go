@@ -90,6 +90,9 @@ func runE(cmd *cobra.Command, args []string) error {
 	if err := applyProjectFlag(eProjectDir); err != nil {
 		return err
 	}
+	if err := checkFlagEnv(eEnvSettings); err != nil {
+		return err
+	}
 	binds, err := flagBinds(eBindPaths)
 	if err != nil {
 		return err
@@ -98,6 +101,9 @@ func runE(cmd *cobra.Command, args []string) error {
 	// STRICT parsing: everything before -- is overlay/flag, after is command
 	overlays, commands, apptainerFlags, err := parseEArgs(cmd, args)
 	if err != nil {
+		return err
+	}
+	if err := refuseExecFlags(apptainerFlags); err != nil {
 		return err
 	}
 
@@ -265,6 +271,25 @@ func unavailableHint(img, snapshot string, readOnly bool) string {
 		return fmt.Sprintf(" (e %s loads the snapshot read-only)", filepath.Base(snapshot))
 	}
 	return ""
+}
+
+var (
+	errENoOverlayFlag  = errors.New("e has no -o: give overlays as arguments")
+	errENoWritableFlag = errors.New("e has no -w: .img overlays are writable by default")
+)
+
+// refuseExecFlags refuses the -o and -w of exec among the flags e would pass to Apptainer, alone or joined (-wo).
+//   - --overlay=FILE is a whole Apptainer flag and is passed on.
+func refuseExecFlags(apptainerFlags []string) error {
+	for _, flag := range apptainerFlags {
+		switch {
+		case flag == "--overlay", strings.HasPrefix(flag, "-o"):
+			return errENoOverlayFlag
+		case flag == "--writable", strings.HasPrefix(flag, "-w"):
+			return errENoWritableFlag
+		}
+	}
+	return nil
 }
 
 func parseEArgs(cmd *cobra.Command, args []string) (overlays, commands, apptainerFlags []string, err error) {

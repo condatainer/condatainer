@@ -247,17 +247,10 @@ func buildEnvironment(overlays []string, lastImg string, envMounted bool, cfg Se
 		)
 	}
 
-	// Add user-specified environment variables (with validation)
+	// Add user-specified environment variables
 	for _, setting := range cfg.EnvSettings {
 		setting = strings.TrimSpace(setting)
 		if setting == "" {
-			continue
-		}
-		if !strings.Contains(setting, "=") {
-			diagnostics = append(diagnostics, Diagnostic{
-				Level:   "warn",
-				Message: fmt.Sprintf("Environment setting %s skipped: not KEY=VALUE", setting),
-			})
 			continue
 		}
 		envList = append(envList, setting)

@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"iter"
 	"maps"
@@ -289,6 +290,19 @@ func configBinds() []string {
 		out = append(out, bind.String())
 	}
 	return out
+}
+
+// errNotEnvSetting marks a --env value that sets no variable.
+var errNotEnvSetting = errors.New("not KEY=VALUE")
+
+// checkFlagEnv refuses a --env value with no name or no =. An empty value sets nothing and is allowed.
+func checkFlagEnv(values []string) error {
+	for _, v := range values {
+		if name, _, ok := strings.Cut(strings.TrimSpace(v), "="); v != "" && (!ok || name == "") {
+			return fmt.Errorf("--env %q: %w", v, errNotEnvSetting)
+		}
+	}
+	return nil
 }
 
 // flagBinds checks the --bind values, in which a $ is part of a path, and returns each in full.

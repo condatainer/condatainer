@@ -78,6 +78,9 @@ func runExec(cmd *cobra.Command, args []string) error {
 	if err := applyProjectFlag(execProjectDir); err != nil {
 		return err
 	}
+	if err := checkFlagEnv(execFlags.EnvSettings); err != nil {
+		return err
+	}
 	binds, err := flagBinds(execFlags.BindPaths)
 	if err != nil {
 		return err

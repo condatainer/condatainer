@@ -298,6 +298,9 @@ func runScript(cmd *cobra.Command, args []string) error {
 		ExitWithError("%v", err)
 	}
 
+	if err := checkFlagEnv(runEnvSettings); err != nil {
+		ExitWithError("%v", err)
+	}
 	if _, err := flagBinds(runBindPaths); err != nil {
 		ExitWithError("%v", err)
 	}

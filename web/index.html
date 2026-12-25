@@ -150,15 +150,15 @@
             </div>
           </div>
           <div class="field">
-            <label class="field-label">Env overlay <span class="field-note">(.img)</span></label>
+            <label class="field-label">Environment overlay <span class="field-note">(.img)</span></label>
             <div class="field-row">
-              <input class="field-input mono" id="cfg-overlay" placeholder="optional — path to env .img">
+              <input class="field-input mono" id="cfg-overlay" placeholder="optional: path to env.img">
               <button class="btn btn-sm btn-ghost" id="ov-clear-btn" disabled onclick="clearEnvOverlay()">Clear</button>
               <button class="btn btn-sm" id="cfg-overlay-browse-btn" onclick="openFilePicker('cfg-overlay','file','cfg-cwd','.img')">Browse</button>
               <button class="btn btn-sm" id="ov-new-btn" onclick="toggleOverlayCreate()">New</button>
             </div>
             <div class="ov-create" id="ov-edit-form">
-              <div class="f-divider">Edit env overlay</div>
+              <div class="f-divider">Edit environment overlay</div>
               <div class="form-grid">
                 <div class="field">
                   <label class="field-label">New size <span id="ov-edit-cur-size" class="field-note"></span></label>
@@ -182,7 +182,7 @@
               </div>
             </div>
             <div class="ov-create" id="ov-create-form">
-              <div class="f-divider">Create env overlay</div>
+              <div class="f-divider">Create environment overlay</div>
               <div class="form-grid">
                 <div class="field">
                   <label class="field-label">Path</label>

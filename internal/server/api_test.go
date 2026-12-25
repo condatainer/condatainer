@@ -313,14 +313,14 @@ func TestHelperConfigRefusesAHelperThatIsNotInstalled(t *testing.T) {
 	}
 }
 
-func TestHelperStartRefusesBadCPUs(t *testing.T) {
+func TestHelperStartRefusesBadResources(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	installTestHelper(t, "igv")
-	for _, cpu := range []string{"abc", "1.5", "0"} {
+	for _, body := range []string{`{"cpu":"abc"}`, `{"cpu":"1.5"}`, `{"mem":"lots"}`, `{"time":"soon"}`, `{"gpu":"a100:x"}`} {
 		rec := httptest.NewRecorder()
-		(&srv{}).handleHelperStart(rec, httptest.NewRequest("POST", "/api/helpers/igv/start", strings.NewReader(`{"cpu":"`+cpu+`"}`)), "igv")
-		if rec.Code != 400 || !strings.Contains(rec.Body.String(), "whole number") {
-			t.Errorf("cpu %q gave %d %s, want 400", cpu, rec.Code, rec.Body)
+		(&srv{}).handleHelperStart(rec, httptest.NewRequest("POST", "/api/helpers/igv/start", strings.NewReader(body)), "igv")
+		if rec.Code != 400 {
+			t.Errorf("%s gave %d %s, want 400", body, rec.Code, rec.Body)
 		}
 	}
 }

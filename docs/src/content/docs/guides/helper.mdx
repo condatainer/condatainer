@@ -116,14 +116,14 @@ In the demo below, code-server is already added. Click **Manage** to add another
     The gear **Defaults** button saves the resources and options you prefer for the selected helper, such as CPUs, memory, time and the R version. The next launch of that helper starts from them.
   </TabItem>
   <TabItem label="Env">
-    The **Env Overlay (.img)** field on the **Start** tab holds the writable environment overlay, where packages are installed (see [Environment Overlay](environments.md)).
+    The **Environment overlay (.img)** field on the **Start** tab holds the writable environment overlay, where packages are installed (see [Environment Overlay](environments.md)).
 
     An empty field reads `optional` or `required`:
 
     - `required`: the helper needs one for its packages. The field is red, and **Start** stays disabled until you select one.
     - `optional`: the helper runs without one.
 
-    Click **New** to create an overlay on the fly. The **Create env overlay** form takes a path (`env.img` by default), a size and extra packages. **Create & Use** puts the new overlay in the field.
+    Click **New** to create an overlay on the fly. The **Create environment overlay** form takes a path (`env.img` by default), a size and extra packages. **Create & Use** puts the new overlay in the field.
 
     When the file already exists and is writable, **New** becomes **Edit**. The form lets you change the size and add or remove packages. Click **Update** to apply them.
   </TabItem>

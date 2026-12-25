@@ -321,8 +321,8 @@ func checkAndInstallNamedOverlays(ctx context.Context, decls []string, distro, c
 	logger.Info("Required overlays not found, building now", "overlays", strings.Join(names, " "))
 	if err := runSelf(ctx, cwd, createArgs(names, noProject)); err != nil {
 		if jobsSubmitted(err) {
-			return nil, fmt.Errorf("overlay build(s) submitted to scheduler: %s — wait for them to finish, then re-run the helper",
-				strings.Join(names, ", "))
+			return nil, fmt.Errorf("%s submitted: %s; run the helper again once built",
+				utils.Count(len(names), "overlay build"), strings.Join(names, ", "))
 		}
 		return nil, fmt.Errorf("condatainer create %s failed: %w", strings.Join(names, " "), err)
 	}
@@ -339,7 +339,7 @@ func checkAndInstallNamedOverlays(ctx context.Context, decls []string, distro, c
 		paths[i] = built[n].Path
 	}
 	if len(stillMissing) > 0 {
-		return nil, fmt.Errorf("overlay(s) not found after build: %s", strings.Join(stillMissing, ", "))
+		return nil, fmt.Errorf("not found after the build: %s", strings.Join(stillMissing, ", "))
 	}
 	return paths, nil
 }
@@ -356,7 +356,7 @@ func runRestore(ctx context.Context, root, cwd string, pins []string) error {
 	case err == nil:
 		return nil
 	case jobsSubmitted(err):
-		return errors.New("restore submitted to scheduler — the helper does not start by itself; run it again once the job(s) finish")
+		return errors.New("restore submitted; run the helper again when it finishes")
 	}
 	return fmt.Errorf("condatainer project restore failed: %w", err)
 }

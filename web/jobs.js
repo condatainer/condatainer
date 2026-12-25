@@ -295,7 +295,7 @@ function renderDetail(job) {
   // Location
   meta += '<span class="d-key">Working Dir</span>' + pathTailHtml(job.cwd, null, 'd-val');
   // Container
-  meta += '<span class="d-key">Env Overlay</span>' + pathTailHtml(job.env_overlay, null, 'd-val');
+  meta += '<span class="d-key">Environment Overlay</span>' + pathTailHtml(job.env_overlay, null, 'd-val');
   if (job.overlays && job.overlays.length) {
     meta += '<span class="d-key">Modules</span><span class="d-val-col">' +
       job.overlays.map(p => {

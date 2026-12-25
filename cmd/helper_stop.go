@@ -42,7 +42,7 @@ var helperStopAll bool
 
 // The ways a stop ends with no helper stopped. Only a stop of every chosen run exits cleanly.
 var (
-	errNoRunToStop   = errors.New("no running helpers")
+	errNoRunToStop   = errors.New("no helpers running")
 	errStopCancelled = errors.New("not stopped: cancelled")
 	errStopFailed    = errors.New("not stopped")
 )
@@ -77,9 +77,9 @@ func runHelperStop(ctx context.Context, name string, stopAll bool) error {
 		case name == "":
 			return errNoRunToStop
 		case helperInstalled(name):
-			return fmt.Errorf("%w: %s", errNoRunToStop, name)
+			return fmt.Errorf("no %s helper running", name)
 		}
-		return fmt.Errorf("%w: %s is not an installed helper or a run id", errNoRunToStop, name)
+		return fmt.Errorf("%s is not a helper or the id of a running one", name)
 	}
 
 	var toStop []*helper.HelperRun

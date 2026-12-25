@@ -141,7 +141,7 @@ func PrintRunFlags(w io.Writer, spec *scheduler.ResourceSpec) {
 		{"-m, --mem", "Memory; a bare number is GiB", mem},
 		{"-t, --time", "Walltime; a bare number is hours", walltime},
 		{"-g, --gpu", "GPU spec (e.g. a100:1)", ""},
-		{"-e, --env-overlay", "Writable env overlay (.img), or - for none", ""},
+		{"-e, --env-overlay", "Writable environment overlay (.img), or - for none", ""},
 		{"-o, --overlay", "Additional read-only overlay (repeatable)", ""},
 		{"    --slot <s=o>", "Bind a #SLOT: to an overlay, once per slot", ""},
 		{"    --param <n=v>", "Set a #PARAM:, once per parameter", ""},
@@ -260,10 +260,10 @@ func printPackages(w io.Writer, h helperscript.Header) {
 		return
 	}
 	if len(h.Packages) == 0 {
-		fmt.Fprintln(w, "\nNeeds a writable env overlay (--env-overlay PATH).")
+		fmt.Fprintln(w, "\nNeeds a writable environment overlay (--env-overlay PATH).")
 		return
 	}
-	fmt.Fprintln(w, "\nEnv overlay packages (--env-overlay PATH):")
+	fmt.Fprintln(w, "\nEnvironment overlay packages (--env-overlay PATH):")
 	for _, p := range h.Packages {
 		var notes []string
 		if r := PackageRange(p); r != "" {

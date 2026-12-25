@@ -2,9 +2,9 @@ package cmd
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/condatainer/condatainer/internal/config"
+	"github.com/condatainer/condatainer/internal/helper"
 	"github.com/spf13/cobra"
 )
 
@@ -24,9 +24,7 @@ func runHelperPath(cmd *cobra.Command, args []string) error {
 	if len(args) > 0 {
 		scriptPath, err := config.FindHelperScript(args[0])
 		if err != nil {
-			cmd.SilenceUsage = true
-			ExitWithError("helper script '%s' not found (searched: %s)",
-				args[0], strings.Join(config.GetHelperScriptSearchPaths(), ", "))
+			return helper.NotFound(args[0])
 		}
 		fmt.Println(scriptPath)
 		return nil

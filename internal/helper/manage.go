@@ -19,11 +19,11 @@ import (
 )
 
 var (
-	ErrNotOffered   = errors.New("helper: not offered by any source")
-	ErrAlreadyAdded = errors.New("helper: already added")
-	ErrNotAdded     = errors.New("helper: not added")
-	ErrUnrecorded   = errors.New("helper: file was not installed by add")
-	ErrHashMismatch = errors.New("helper: script does not match its index hash")
+	ErrNotOffered   = errors.New("not offered by any source")
+	ErrAlreadyAdded = errors.New("already added")
+	ErrNotAdded     = errors.New("not added")
+	ErrUnrecorded   = errors.New("not installed by `condatainer helper add`")
+	ErrHashMismatch = errors.New("script does not match its index hash")
 )
 
 // UpgradeAction is what an upgrade does with one added helper.
@@ -134,7 +134,7 @@ func Add(ctx context.Context, names []string, layer config.DataLayer, force bool
 	for _, name := range names {
 		entry, ok := offers[name]
 		if !ok {
-			errs = append(errs, fmt.Errorf("%s: %w", name, ErrNotOffered))
+			errs = append(errs, fmt.Errorf("helper %s is %w", name, ErrNotOffered))
 			continue
 		}
 		if err := addOne(ctx, name, entry, dir, force); err != nil {
@@ -163,7 +163,7 @@ func addOne(ctx context.Context, name string, entry RemoteScriptEntry, dir strin
 	local, readErr := os.ReadFile(dest)
 	if readErr != nil || hashHex(local) != entry.SHA256 {
 		if readErr == nil && !added && !force {
-			return fmt.Errorf("%w: %s; `--force` replaces it", ErrUnrecorded, dest)
+			return fmt.Errorf("%s was %w; `--force` replaces it", dest, ErrUnrecorded)
 		}
 		data, err := fetchScript(ctx, entry)
 		if err != nil {
@@ -248,7 +248,7 @@ func planUpgrade(offers map[string]RemoteScriptEntry, dirs, names []string) ([]U
 	var errs []error
 	for _, n := range names {
 		if !found[n] {
-			errs = append(errs, fmt.Errorf("%s: %w", n, ErrNotAdded))
+			errs = append(errs, fmt.Errorf("helper %s is %w", n, ErrNotAdded))
 		}
 	}
 	if err := errors.Join(errs...); err != nil {
@@ -309,7 +309,7 @@ func PlanRemove(names []string, layer config.DataLayer) ([]RemoveItem, error) {
 	for _, name := range names {
 		item, err := findRemovable(name, dirs)
 		if err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", name, err))
+			errs = append(errs, err)
 			continue
 		}
 		items = append(items, item)
@@ -358,9 +358,9 @@ func findRemovable(name string, dirs []string) (RemoveItem, error) {
 		return item, nil
 	}
 	if unrecorded != "" {
-		return RemoveItem{}, fmt.Errorf("%w: %s is left in place", ErrUnrecorded, unrecorded)
+		return RemoveItem{}, fmt.Errorf("%s was %w, so it is left in place", unrecorded, ErrUnrecorded)
 	}
-	return RemoveItem{}, ErrNotAdded
+	return RemoveItem{}, fmt.Errorf("helper %s is %w", name, ErrNotAdded)
 }
 
 func removeItem(item RemoveItem) error {

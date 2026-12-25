@@ -114,11 +114,11 @@ func TestFormatChoicesWraps(t *testing.T) {
 func TestPrintPackages(t *testing.T) {
 	for _, tt := range []struct{ header, want string }{
 		{"#ENV_PACKAGE: r-base min=4.4 max=4.5 pin=true\n#ENV_PACKAGE: conda-forge::jupyterlab min=4\n#ENV_PACKAGE: git\n",
-			"\nEnv overlay packages (--env-overlay PATH):\n" +
+			"\nEnvironment overlay packages (--env-overlay PATH):\n" +
 				"  r-base       min=4.4 max=4.5  pin recommended\n" +
 				"  conda-forge::jupyterlab min=4\n" +
 				"  git\n"},
-		{"#ENV_REQUIRED:\n", "\nNeeds a writable env overlay (--env-overlay PATH).\n"},
+		{"#ENV_REQUIRED:\n", "\nNeeds a writable environment overlay (--env-overlay PATH).\n"},
 		{"#DESC: none\n", ""},
 	} {
 		h, err := helperscript.Parse("h", []byte(tt.header))

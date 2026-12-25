@@ -34,7 +34,12 @@ var helperRunCmd = &cobra.Command{
 	Example: `  condatainer helper run code-server
   condatainer helper run code-server -h
   condatainer helper run rstudio-server --cpu 8 --mem 32G`,
-	Args:              cobra.MinimumNArgs(1),
+	Args: func(cmd *cobra.Command, args []string) error {
+		if len(args) == 0 {
+			return errors.New("give a helper name")
+		}
+		return nil
+	},
 	SilenceUsage:      true,
 	RunE:              runHelperRun,
 	ValidArgsFunction: completeHelperScripts,
@@ -348,7 +353,7 @@ func runHelperRun(cmd *cobra.Command, args []string) error {
 		if a == "-h" || a == "--help" {
 			scriptPath, findErr := config.FindHelperScript(scriptName)
 			if findErr != nil {
-				return fmt.Errorf("helper '%s' not found", scriptName)
+				return helper.NotFound(scriptName)
 			}
 			return showHelperHelp(scriptName, scriptPath)
 		}
@@ -372,7 +377,7 @@ func runHelperRun(cmd *cobra.Command, args []string) error {
 	scriptPath, err := config.FindHelperScript(scriptName)
 	if err != nil {
 		cmd.SilenceUsage = true
-		return fmt.Errorf("helper '%s' not found", scriptName)
+		return helper.NotFound(scriptName)
 	}
 
 	// Check apptainer is available.
@@ -625,7 +630,9 @@ func helperRunRefusal(plan *helper.RunPlan, err error, serverPort int) error {
 	case errors.As(err, &singleton):
 		return ui.SingletonRunning(name, singleton.Existing, serverPort)
 	case errors.As(err, &inUse):
-		return fmt.Errorf("env overlay %s is in use", pathRelativeTo(cwd, inUse.Path))
+		return fmt.Errorf("environment overlay %s is in use", pathRelativeTo(cwd, inUse.Path))
+	case errors.Is(err, helper.ErrNoWalltime):
+		return fmt.Errorf("%w: give one with --time", err)
 	case errors.As(err, &envMissing):
 		return errors.New(envMissingMessage(name, cwd, envMissing))
 	case errors.As(err, &lacking):
@@ -665,11 +672,11 @@ func plural(word string, n int) string {
 func envMissingMessage(name, cwd string, e *helper.ErrEnvMissing) string {
 	var sb strings.Builder
 	if e.Snapshot != "" {
-		fmt.Fprintf(&sb, "%s needs a writable env overlay\n", name)
+		fmt.Fprintf(&sb, "%s needs a writable environment overlay\n", name)
 		fmt.Fprintf(&sb, "  found:    %s, read-only\n", pathRelativeTo(cwd, e.Snapshot))
 		fmt.Fprintf(&sb, "  missing:  %s, the writable layer on top of %s", pathRelativeTo(cwd, e.Path), filepath.Base(e.Snapshot))
 	} else {
-		fmt.Fprintf(&sb, "%s needs a writable env overlay, and %s is not found", name, pathRelativeTo(cwd, e.Path))
+		fmt.Fprintf(&sb, "%s needs a writable environment overlay, and %s is not found", name, pathRelativeTo(cwd, e.Path))
 	}
 	if len(e.Packages) > 0 {
 		lines := packageLines(e.Packages, e.Snapshot != "")
@@ -682,7 +689,7 @@ func envMissingMessage(name, cwd string, e *helper.ErrEnvMissing) string {
 // lackingMessage names an env overlay that lacks packages the helper needs, and lists every package with its status.
 func lackingMessage(name, cwd string, e *helper.ErrMissingPackages) string {
 	lines := packageLines(e.Statuses, true)
-	return fmt.Sprintf("env overlay %s lacks packages %s needs\n  %s", pathRelativeTo(cwd, e.EnvImg), name, strings.Join(lines, "\n  "))
+	return fmt.Sprintf("environment overlay %s lacks packages %s needs\n  %s", pathRelativeTo(cwd, e.EnvImg), name, strings.Join(lines, "\n  "))
 }
 
 // packageLines writes each package as its name and range, and with status each version found, aligned.

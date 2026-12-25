@@ -74,7 +74,7 @@ func writeHelperStatus(w io.Writer, name string, recent, width int) error {
 	finished := helper.FinishedRuns(name)
 	if name != "" && len(running) == 0 && len(finished) == 0 {
 		if _, err := config.FindHelperScript(name); err != nil {
-			return fmt.Errorf("helper '%s' not found", name)
+			return helper.NotFound(name)
 		}
 	}
 	if name == "" || recent < 0 {
@@ -92,9 +92,9 @@ func writeHelperStatus(w io.Writer, name string, recent, width int) error {
 		}
 		writeRunning(w, running, indent)
 	case name != "":
-		fmt.Fprintf(w, "No %s helpers running. Use `condatainer helper run %s` to start.\n", name, name)
+		fmt.Fprintf(w, "No %s helper running.\n", name)
 	default:
-		fmt.Fprintln(w, "No helpers running. Use `condatainer helper run <name>` to start.")
+		fmt.Fprintln(w, "No helpers running.")
 	}
 	if len(finished) > 0 {
 		fmt.Fprintln(w, utils.StyleTitle("Recent:"))

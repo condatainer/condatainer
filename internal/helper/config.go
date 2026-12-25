@@ -55,6 +55,11 @@ func SetHelperConfigKey(name, key, value string) error {
 	return SaveHelperConfig(name, cfg)
 }
 
+// NotFound is the refusal of a helper that is not installed.
+func NotFound(name string) error {
+	return fmt.Errorf("helper %s not found", name)
+}
+
 // NormalizeConfigValue is the form a saved value is stored in.
 //   - mem and time are read as a person types them and stored with their unit, "16G" or "1h30m", so a stored value never depends on what a bare number means.
 //   - cpu is a whole number above 0, and gpu is what --gpu takes.

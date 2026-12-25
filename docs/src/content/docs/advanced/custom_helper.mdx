@@ -204,11 +204,11 @@ A writable [environment overlay](../guides/environments.md) is the project's own
 
 | Option | Meaning |
 |---|---|
-| `prompt='Question'` | The label of the version menu in the dashboard's **Create env overlay** form. The menu lists the versions Conda has within `min=` and `max=`, newest first. |
+| `prompt='Question'` | The label of the version menu in the dashboard's **Create environment overlay** form. The menu lists the versions Conda has within `min=` and `max=`, newest first. |
 | `min=`, `max=` | The versions the script runs with, both included. `max=4` admits 4.x. |
 | `pin=true` | Pin the installed version after the overlay is created, so a later install does not move it. |
 
-- By default, the helper uses `env.img` under the current directory. Without one, `helper run` offers to create it and install the packages, and so does the dashboard's **Create env overlay** form.
+- By default, the helper uses `env.img` under the current directory. Without one, `helper run` offers to create it and install the packages, and so does the dashboard's **Create environment overlay** form.
 - An existing overlay is checked by package name, and by version only where `min=` or `max=` is written. When a package is missing or outside its range, `helper run` lists each one and offers to install them.
 - `helper run -h` lists each package with its range, and marks `pin=true` as `pin recommended`. The pin is not checked.
 - The listed packages are a minimum: the user may install more packages.
@@ -400,7 +400,7 @@ condatainer _helper ready \
 wait $PID
 ```
 
-- The dashboard's **Create env overlay** form makes `env.img` with Python and JupyterLab, and offers a menu of Python versions.
+- The dashboard's **Create environment overlay** form makes `env.img` with Python and JupyterLab, and offers a menu of Python versions.
 - Later runs reuse the existing `env.img`.
 - `${CNT_HELPER_BIND_ALL:+...}` enables remote access flags only when external direct networking is active.
 

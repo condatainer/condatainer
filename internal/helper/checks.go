@@ -118,7 +118,7 @@ func CheckOverlays(ctx context.Context, cwd string, values []string, noProject b
 		}
 	}
 	if len(missing) > 0 {
-		return fmt.Errorf("-o overlay(s) not found: %s", strings.Join(missing, ", "))
+		return fmt.Errorf("-o not found: %s", strings.Join(missing, ", "))
 	}
 	return nil
 }

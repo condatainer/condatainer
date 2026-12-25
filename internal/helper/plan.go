@@ -90,6 +90,9 @@ func (e *ErrMissingValues) Unwrap() []error {
 	return errs
 }
 
+// ErrNoWalltime is a run whose script, saved defaults and options give no walltime.
+var ErrNoWalltime = errors.New("no walltime is set")
+
 // ErrSingletonRunning indicates the script is marked #SINGLETON: true and at
 // least one instance is already running. Existing holds the running instances.
 type ErrSingletonRunning struct {
@@ -97,7 +100,7 @@ type ErrSingletonRunning struct {
 }
 
 func (e *ErrSingletonRunning) Error() string {
-	return fmt.Sprintf("singleton helper already running (%d instance(s))", len(e.Existing))
+	return "helper is already running"
 }
 
 // ErrEnvInUse signals that the chosen writable overlay is locked by another
@@ -108,7 +111,7 @@ type ErrEnvInUse struct {
 }
 
 func (e *ErrEnvInUse) Error() string {
-	return "env overlay in use: " + e.Path
+	return "environment overlay in use: " + e.Path
 }
 
 // How an #ENV_PACKAGE: package stands in an environment, as PackageStatus.State.
@@ -264,13 +267,13 @@ func PlanRun(ctx context.Context, opts RunOptions) (*RunPlan, error) {
 	if opts.EnvImg != "" {
 		st, err := CheckEnv(ctx, opts.EnvImg)
 		if err != nil {
-			return plan, fmt.Errorf("checking env overlay: %w", err)
+			return plan, fmt.Errorf("checking environment overlay: %w", err)
 		}
 		if st.InUse {
 			return plan, &ErrEnvInUse{Path: opts.EnvImg}
 		}
 		if st.Exists && st.Writable {
-			logger.Info("Checking env overlay", "path", opts.EnvImg)
+			logger.Info("Checking environment overlay", "path", opts.EnvImg)
 			if err := checkOverlayIntegrity(ctx, opts.EnvImg); err != nil {
 				return plan, fmt.Errorf("overlay integrity check failed: %w", err)
 			}
@@ -316,7 +319,7 @@ func PlanRun(ctx context.Context, opts RunOptions) (*RunPlan, error) {
 	}
 
 	if plan.Spec.Time == 0 {
-		return plan, fmt.Errorf("walltime is required for helpers — set #TIME: in the script or pass walltime explicitly")
+		return plan, ErrNoWalltime
 	}
 
 	if err := checkRoot(ctx, cwd, opts.NoProject); err != nil {

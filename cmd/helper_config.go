@@ -26,7 +26,7 @@ var helperConfigCmd = &cobra.Command{
 		refuseInsideJob(cmd)
 		scriptPath, err := config.FindHelperScript(args[0])
 		if err != nil {
-			return fmt.Errorf("helper %s not found", args[0])
+			return helper.NotFound(args[0])
 		}
 		return runHelperConfig(args[0], scriptPath, args[1:])
 	},
@@ -98,7 +98,7 @@ func runHelperConfig(name, scriptPath string, args []string) error {
 		}
 		v, ok := helper.GetHelperConfigKey(name, args[1])
 		if !ok {
-			return fmt.Errorf("key %q not found in %s config", args[1], name)
+			return fmt.Errorf("%s is not set for %s", args[1], name)
 		}
 		fmt.Println(v)
 
@@ -110,7 +110,7 @@ func runHelperConfig(name, scriptPath string, args []string) error {
 			return err
 		}
 		if err := helper.SetHelperConfigKey(name, args[1], args[2]); err != nil {
-			return fmt.Errorf("saving config: %w", err)
+			return err
 		}
 
 	case "list", "ls", "show":
@@ -126,12 +126,6 @@ func runHelperConfig(name, scriptPath string, args []string) error {
 		}
 		var rows []configRow
 		// Resource rows with spec defaults.
-		resDefault := func(v string) string {
-			if v == "" {
-				return "(none)"
-			}
-			return v
-		}
 		cpuDef, memDef, timeDef := "", "", ""
 		if spec.CpusPerTask > 0 {
 			cpuDef = fmt.Sprintf("%d", spec.CpusPerTask)
@@ -143,12 +137,12 @@ func runHelperConfig(name, scriptPath string, args []string) error {
 			timeDef = units.FormatDuration(spec.Time)
 		}
 		rows = append(rows,
-			configRow{"cpu", resDefault(cpuDef)},
-			configRow{"mem", resDefault(memDef)},
-			configRow{"time", resDefault(timeDef)},
-			configRow{"gpu", "(none)"},
-			configRow{"account", resDefault(scheduler.Account())},
-			configRow{"partition", resDefault(scheduler.Partition())},
+			configRow{"cpu", cpuDef},
+			configRow{"mem", memDef},
+			configRow{"time", timeDef},
+			configRow{"gpu", ""},
+			configRow{"account", scheduler.Account()},
+			configRow{"partition", scheduler.Partition()},
 		)
 		for _, d := range slots {
 			rows = append(rows, configRow{helper.SlotConfigKey(d.Name), d.Short(d.Default)})
@@ -177,7 +171,7 @@ func runHelperConfig(name, scriptPath string, args []string) error {
 		}
 
 	default:
-		return fmt.Errorf("unknown config command %q — try `condatainer helper config %s -h`", sub, name)
+		return fmt.Errorf("unknown config command %q", sub)
 	}
 	return nil
 }

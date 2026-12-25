@@ -20,7 +20,7 @@ import (
 )
 
 // ErrIndexEntry reports a helper index entry a build cannot use.
-var ErrIndexEntry = errors.New("helper: unusable index entry")
+var ErrIndexEntry = errors.New("unusable helper index entry")
 
 // RemoteScriptEntry is one helper a source offers.
 type RemoteScriptEntry struct {
@@ -148,7 +148,7 @@ func gunzip(data []byte) ([]byte, error) {
 }
 
 // ErrNotScript reports a downloaded helper whose first line is not an allowed interpreter line.
-var ErrNotScript = errors.New("helper: not a script")
+var ErrNotScript = errors.New("not a script")
 
 // writeExecutable replaces the file at destPath with data and makes it executable.
 func writeExecutable(destPath string, data []byte) error {

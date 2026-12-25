@@ -944,7 +944,7 @@ gid('cfg-overlay').addEventListener('input', function () {
   // An empty field says in its placeholder whether the helper needs an overlay,
   // and is marked red where it does.
   const required = !!selectedHelper?.env_required;
-  this.placeholder = (required ? 'required' : 'optional') + ' — path to env .img';
+  this.placeholder = (required ? 'required' : 'optional') + ': path to env.img';
   this.classList.toggle('combo-invalid', required && !hasOverlay);
   _applyStartDisabled();
 });
@@ -1609,7 +1609,7 @@ function _applyStartDisabled() {
   if (btn.parentElement) {
     btn.parentElement.title = noHost ? srvPathTitle
       : _singletonRunning() ? 'Only one ' + selectedHelper.name + ' runs at a time. Open it or stop it from the Jobs tab.'
-      : envMissing ? 'Choose an env overlay to start.'
+      : envMissing ? 'Choose an environment overlay to start.'
       : '';
   }
 }

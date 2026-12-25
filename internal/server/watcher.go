@@ -116,6 +116,7 @@ func (w *watcher) LastMsg(id string) string {
 // prePopulateDone seeds the done-map and info-cache from history on startup.
 //   - Completed helpers go into the done-map so they are skipped on every tick.
 //   - Active helpers go into the info cache so history.jsonl is never re-read in the hot path.
+//   - What an active helper wrote while no server ran is applied: its start, its ready and its done event.
 func (w *watcher) prePopulateDone() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -139,16 +140,17 @@ func (w *watcher) prePopulateDone() {
 				connect:   r.Connect,
 				urlMode:   r.URLMode,
 			}
-			// A start event written while the server was down is applied now.
-			if r.Node == "" {
-				if st, _ := helper.ReadStartEvent(r.ID); st != nil {
-					w.applyStart(r.ID, st)
-				}
+			// The first tick reads on from here, so messages already in the file are not published again.
+			past := helper.PollOnce(r.ID, 0)
+			w.offsets[r.ID] = past.NewOffset
+			if past.Start != nil && (r.Node == "" || r.Status == "pending") {
+				w.applyStart(r.ID, past.Start)
 			}
-			// Seed the offset to the current end of the events file so the first
-			// tick does not re-publish already-existing messages to the broker.
-			if info, err := os.Stat(helper.EventsFilePath(r.ID)); err == nil {
-				w.offsets[r.ID] = info.Size()
+			if past.Ready != nil && r.Status != "running" {
+				w.applyReady(r.ID, past.Ready)
+			}
+			if past.Done != nil {
+				w.closeDone(r.ID, past.Done.ExitCode, past.Done.Ts)
 			}
 		}
 	}
@@ -167,7 +169,9 @@ func (w *watcher) reconcileOnStart(ctx context.Context) {
 	for id, inf := range infos {
 		if w.walltimeExpired(inf) {
 			logging.FromContext(w.s.ctx).Debug("server: startup reconcile — walltime expired", "id", id)
+			w.mu.Lock()
 			w.closeLost(id, inf.startedAt.Add(inf.walltime))
+			w.mu.Unlock()
 			continue
 		}
 
@@ -183,16 +187,22 @@ func (w *watcher) reconcileOnStart(ctx context.Context) {
 		switch status {
 		case scheduler.JobStatusDone, scheduler.JobStatusFailed:
 			logging.FromContext(w.s.ctx).Debug("server: startup reconcile — scheduler says done", "id", id, "jobID", inf.jobID)
+			w.mu.Lock()
 			w.closeLost(id, time.Now())
+			w.mu.Unlock()
 		}
 	}
 }
 
-// closeLost closes a helper that ended without a done event, unless it is closed already.
+// closeLost closes a helper found to have ended at endedAt, unless it is closed already. The caller holds mu.
+//   - A done event it wrote itself decides the exit code and the time.
+//   - Without one it was killed, and a done event is written on its behalf.
 func (w *watcher) closeLost(id string, endedAt time.Time) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
 	if _, done := w.done[id]; done {
+		return
+	}
+	if own, _ := helper.ReadDoneEvent(id); own != nil {
+		w.closeDone(id, own.ExitCode, own.Ts)
 		return
 	}
 	w.synthesizeDone(id)
@@ -313,8 +323,7 @@ func (w *watcher) pollHelper(id string) {
 	// Walltime-elapsed: synthesize done without querying the scheduler.
 	if inf, ok := w.info[id]; ok && w.walltimeExpired(inf) {
 		logging.FromContext(w.s.ctx).Debug("server: helper walltime expired, synthesizing done", "id", id)
-		w.synthesizeDone(id)
-		w.closeDone(id, 0, inf.startedAt.Add(inf.walltime))
+		w.closeLost(id, inf.startedAt.Add(inf.walltime))
 		return
 	}
 
@@ -323,8 +332,7 @@ func (w *watcher) pollHelper(id string) {
 	if inf, ok := w.info[id]; ok && inf.headless {
 		if live, _ := helper.HeadlessLiveness(id); live == helper.LivenessGone {
 			logging.FromContext(w.s.ctx).Debug("server: headless lock released, synthesizing done", "id", id)
-			w.synthesizeDone(id)
-			w.closeDone(id, 0, time.Now())
+			w.closeLost(id, time.Now())
 			return
 		}
 	}
@@ -349,29 +357,25 @@ func (w *watcher) pollHelper(id string) {
 
 	if r.Ready != nil {
 		rs := r.Ready
-		walltime := time.Duration(rs.WalltimeSec) * time.Second
-		if inf, ok := w.info[id]; ok {
-			if rs.Port > 0 && w.s.proxies.Get(id) == nil {
-				go w.s.proxies.Open(id, inf.name, inf.urlMode, rs.Node, rs.Port, inf.connect, inf.jobID, endOf(rs.Timestamp, walltime))
-			}
-			// Update cached info with actual start time, walltime, and service address from the ready event.
-			// connect is preserved from the initial history entry (set at submission time).
-			w.info[id] = helperInfo{
-				jobID:     inf.jobID,
-				headless:  inf.headless,
-				name:      inf.name,
-				status:    "running",
-				startedAt: rs.Timestamp,
-				walltime:  walltime,
-				port:      rs.Port,
-				node:      rs.Node,
-				connect:   inf.connect,
-				urlMode:   inf.urlMode,
-			}
+		if inf, ok := w.info[id]; ok && rs.Port > 0 && w.s.proxies.Get(id) == nil {
+			go w.s.proxies.Open(id, inf.name, inf.urlMode, rs.Node, rs.Port, inf.connect, inf.jobID, endOf(rs.Timestamp, time.Duration(rs.WalltimeSec)*time.Second))
 		}
-		_ = helper.UpdateHistoryRun(id, func(run *helper.HelperRun) { run.ApplyReady(rs) })
-		invalidateHistoryCache()
+		w.applyReady(id, rs)
 	}
+}
+
+// applyReady records the service of a helper that is ready: its address, its start time and its walltime.
+func (w *watcher) applyReady(id string, rs *helper.ReadyState) {
+	if inf, ok := w.info[id]; ok {
+		inf.status = "running"
+		inf.startedAt = rs.Timestamp
+		inf.walltime = time.Duration(rs.WalltimeSec) * time.Second
+		inf.port = rs.Port
+		inf.node = rs.Node
+		w.info[id] = inf
+	}
+	_ = helper.UpdateHistoryRun(id, func(run *helper.HelperRun) { run.ApplyReady(rs) })
+	invalidateHistoryCache()
 }
 
 // endOf is start plus walltime, or zero when the walltime is unknown.
@@ -496,8 +500,7 @@ func (w *watcher) applySchedResult(r schedResult) {
 			invalidateHistoryCache()
 		}
 	case scheduler.JobStatusDone, scheduler.JobStatusFailed:
-		w.synthesizeDone(r.id)
-		w.closeDone(r.id, 0, time.Now())
+		w.closeLost(r.id, time.Now())
 	}
 }
 

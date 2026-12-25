@@ -320,20 +320,6 @@ func ReadEventsFrom(id string, offset int64) ([]StateEvent, int64, error) {
 	return events, pos, nil
 }
 
-// ReadStartEvent returns the first "start" event for the given helper, or nil if none yet.
-func ReadStartEvent(id string) (*StartState, error) {
-	events, _, err := ReadEventsFrom(id, 0)
-	if err != nil {
-		return nil, err
-	}
-	for _, ev := range events {
-		if ev.Type == "start" {
-			return &StartState{Node: ev.Node, JobID: ev.JobID, Timestamp: ev.Ts}, nil
-		}
-	}
-	return nil, nil
-}
-
 // ReadReadyEvent returns the first "ready" event for the given helper, or nil if none yet.
 func ReadReadyEvent(id string) (*ReadyState, error) {
 	events, _, err := ReadEventsFrom(id, 0)

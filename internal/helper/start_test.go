@@ -25,9 +25,6 @@ func TestPollOnceStart(t *testing.T) {
 	if got.Ready != nil || got.Done != nil {
 		t.Errorf("Ready = %+v, Done = %+v; want neither", got.Ready, got.Done)
 	}
-	if st, _ := ReadStartEvent("demo-1"); st == nil || st.Node != "node07.cluster.edu" {
-		t.Errorf("ReadStartEvent = %+v; want node07.cluster.edu", st)
-	}
 }
 
 // A start moves a pending run to starting and records the node. A later ready keeps that node.

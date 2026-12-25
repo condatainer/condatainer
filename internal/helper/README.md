@@ -194,7 +194,7 @@ Runs the lifecycle of a helper service job: resolve params, check overlays, subm
   - It carries the scheduler's own node name, the one a user can paste into `scheduler.exclude_nodes`.
   - It sets the run's node and moves `pending` to `starting`. `ready` keeps that node.
   - A tunnel dials the node of `ready`. The scheduler's name need not resolve from the login node.
-  - The server applies a `start` written while it was down when it starts.
+  - The server applies a `start`, `ready` or `done` written while it was down when it starts.
 - Views show a node name up to its first dot, and an IPv4 address whole. History and the API carry the full name.
 - `StateDir` trusts `CNT_HELPER_STATE_DIR` inside a run, so path resolution inside the container cannot send messages elsewhere.
 

@@ -3,11 +3,11 @@ package cmd
 import (
 	"bytes"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/condatainer/condatainer/internal/artifact/meta"
-	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/report"
 	"github.com/condatainer/condatainer/internal/store"
 )
@@ -51,35 +51,36 @@ func TestWriteCollection(t *testing.T) {
 	}
 }
 
-// No scope means every writable root, which store.GC allows for a report and
-// refuses for an apply.
-func TestStoreGCDirsIsEmptyWithoutAScope(t *testing.T) {
-	dirs, err := storeGCDirs("")
-	if err != nil {
-		t.Fatal(err)
+// The report goes directory by directory: what can be deleted, then what is kept and why.
+func TestGCRows(t *testing.T) {
+	ref := func(digest string) meta.KeyRef { return meta.KeyRef{SHA256: strings.Repeat(digest, 64)} }
+	const day = 24 * time.Hour
+	rows := gcRows(&store.GCReport{
+		Dirs: []string{"/near", "/far"},
+		Collectable: []store.Collectable{
+			{Root: "/far", Name: "star/2.7", Identity: ref("a"), Size: 2048, Age: 45*day + 3*time.Hour, Basis: store.BasisAtime},
+			{Root: "/near", Path: "/near/store/x.sqf.part", Staging: true, Age: 2 * day, Basis: store.BasisCtime},
+		},
+		Retained: []store.Retained{
+			{Root: "/near", Name: "igv/2", Identity: ref("b"), Path: "/near/store/i.sqf", Reason: "/near/store/i.sqf is currently in use"},
+			{Root: "/near", Name: "igv/1", Identity: ref("d"), Path: "/near/store/p.sqf", Reason: "/near/store/p.sqf is write-protected; chmod +w to allow changes"},
+			{Root: "/near", Name: "igv/3", Identity: ref("c"), Age: 90 * time.Minute, Basis: store.BasisMtime, Reason: "mtime is 1h30m old"},
+			{Path: "/near/store/bad.sqf", Reason: "keys do not match", Invalid: true},
+		},
+	})
+	want := [][3]string{
+		{"/near", "x.sqf.part", "can be deleted, last changed 2d ago"},
+		{"/near", "igv/2@bbbbbbbbbbbb", "kept, currently in use"},
+		{"/near", "igv/1@dddddddddddd", "kept, write-protected"},
+		{"/near", "igv/3@cccccccccccc", "kept, last changed 1h ago"},
+		{"/far", "star/2.7@aaaaaaaaaaaa", "can be deleted, last read 45d ago"},
 	}
-	if dirs != nil {
-		t.Fatalf("dirs = %v, want nil so GC walks every writable root", dirs)
+	if len(rows) != len(want) {
+		t.Fatalf("rows = %+v, want %d", rows, len(want))
 	}
-}
-
-// A layer nobody can spell is an error, not an empty selection.
-func TestStoreGCDirsRejectsAnUnknownLayer(t *testing.T) {
-	_, err := storeGCDirs("nowhere")
-	if err == nil {
-		t.Fatal("an unknown layer was accepted")
-	}
-}
-
-// A layer narrows the roots to the ones that belong to it.
-func TestStoreGCDirsKeepsOnlyTheLayer(t *testing.T) {
-	dirs, err := storeGCDirs("u")
-	if err != nil {
-		t.Skipf("no user-layer image directory on this host: %v", err)
-	}
-	for _, dir := range dirs {
-		if config.ClassifyDataDir(dir) != config.LayerUser {
-			t.Errorf("%s is not in the user layer", dir)
+	for i, row := range rows {
+		if got := [3]string{row.root, row.label, row.status}; got != want[i] {
+			t.Errorf("row %d = %q, want %q", i, got, want[i])
 		}
 	}
 }

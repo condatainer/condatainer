@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/artifact/meta"
+	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/report"
 	"github.com/condatainer/condatainer/internal/store"
 	"github.com/spf13/cobra"
@@ -25,6 +26,40 @@ func init() {
 	rootCmd.AddCommand(storeCmd)
 	storeCmd.AddCommand(newStoreAddCmd(), newStoreListCmd(), newStorePathCmd(), newStoreValidateCmd(),
 		newStoreUseCmd(), newStoreRemoveCmd(), newStoreGCCmd())
+}
+
+// storeLayerFlag declares --layer on a store command. label starts its help, before the choices.
+func storeLayerFlag(cmd *cobra.Command, layer *string, label string) {
+	cmd.Flags().StringVarP(layer, "layer", "l", "", label+": "+layerChoices)
+	cmd.RegisterFlagCompletionFunc("layer", //nolint:errcheck
+		func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
+			return []string{"user", "cnt-root", "extra-root"}, cobra.ShellCompDirectiveNoFileComp
+		})
+}
+
+// storeLayerDirs returns the images directories of the layer --layer names, or nil for every layer when it is empty.
+//   - A layer that is not configured is an error, since it differs from a layer that holds nothing.
+func storeLayerDirs(layer string) ([]string, error) {
+	if layer == "" {
+		return nil, nil
+	}
+	return imageDirsOfLayer(layer)
+}
+
+// requiredLayerDirs is storeLayerDirs for a command that writes, which never picks a layer itself.
+func requiredLayerDirs(layer string) ([]string, error) {
+	if layer == "" {
+		return nil, errors.New("--layer is required: " + layerChoices)
+	}
+	return imageDirsOfLayer(layer)
+}
+
+// inLayer names the layer in the error of a lookup limited to dirs. A lookup in every layer has nil dirs.
+func inLayer(dirs []string, err error) error {
+	if err == nil || len(dirs) == 0 {
+		return err
+	}
+	return fmt.Errorf("%s layer: %w", config.ClassifyDataDir(dirs[0]), err)
 }
 
 // splitStoreAddress reads "<name>" or "<name>@<identity>", with --identity as the alternative spelling of the second half.

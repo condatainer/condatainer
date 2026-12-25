@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"fmt"
+	"iter"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -191,6 +192,35 @@ func (q *SearchQuery) Matches(name string) bool {
 		}
 		return true
 	}
+}
+
+// noInstalledMatch is what a listing of installed overlays says when a search finds none.
+const noInstalledMatch = "No installed overlays match the provided search terms."
+
+// newInstalledQuery is the query of a listing of installed overlays. Several
+// terms are full names when the first is one of names, or its form without
+// distro. distro is lowercase.
+func newInstalledQuery(filters []string, names iter.Seq[string], distro string) *SearchQuery {
+	if len(filters) < 2 {
+		return NewSearchQuery(filters, nil)
+	}
+	installed := map[string]bool{}
+	for name := range names {
+		lower := strings.ToLower(name)
+		installed[lower] = true
+		installed[module.ShortForm(distro, lower)] = true
+	}
+	return NewSearchQuery(filters, func(term string) bool { return installed[term] })
+}
+
+// MatchesInstalled is Matches for an installed name, which may also match in its
+// form without distro. Both are lowercase.
+func (q *SearchQuery) MatchesInstalled(name, distro string) bool {
+	if q.Matches(name) {
+		return true
+	}
+	alias := module.ShortForm(distro, name)
+	return alias != name && q.Matches(alias)
 }
 
 // MatchesOrAlias is like Matches but, in exact mode only, also accepts alias as an

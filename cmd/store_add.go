@@ -23,22 +23,29 @@ func newStoreAddCmd() *cobra.Command {
 - It is filed under the name and identity inside the file, not its filename.
 - The source file is copied, never moved.
 - To choose the path, use ` + "`create -p`" + ` or ` + "`registry pull -p`" + `.`,
-		Example: `  condatainer store add ./star-2.7.11b.sqf
-  condatainer store add /scratch/builds/star.sqf --layer user`,
+		Example: `  condatainer store add ./star-2.7.11b.sqf -l user
+  condatainer store add /scratch/builds/star.sqf -l cnt-root`,
 		Args:         cobra.ExactArgs(1),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			dirs, err := requiredLayerDirs(layer)
+			if err != nil {
+				return err
+			}
 			source := args[0]
 			if !utils.IsSqf(source) {
 				return fmt.Errorf("%s is not a .sqf: only a read-only overlay has an identity to file it under", source)
 			}
-			dir, err := storeAddDir(layer)
+			if err := utils.CheckFile(source); err != nil {
+				return fmt.Errorf("%s %w", source, err)
+			}
+			dir, err := config.GetWritableImagesDirIn(config.ClassifyDataDir(dirs[0]))
 			if err != nil {
 				return err
 			}
 			artifact, err := compare.Read(source)
 			if err != nil {
-				return fmt.Errorf("cannot read the identity of %s: %w", source, err)
+				return fmt.Errorf("cannot read the identity of %s: %s", source, compare.Reason(err))
 			}
 			// The store files an artifact under its keys, and a frozen environment
 			// has none — it is a project's own environment, addressed by path.
@@ -52,15 +59,9 @@ func newStoreAddCmd() *cobra.Command {
 				return fmt.Errorf("cannot read the identity of %s:\n%s", source, reason)
 			}
 
-			// A named layer scopes the search for an existing copy to that layer.
-			// Left to search every root, an identity installed anywhere would be
-			// adopted and nothing written — which is right when no destination was
-			// asked for, and wrong when one was: copying a build into the directory
-			// that owns a name is exactly how `store use` says to lift a shadow.
-			opts := store.BeginOptions{ImagesDir: dir, Equiv: artifact.EquivRef(), StoreOnly: true}
-			if cmd.Flags().Changed("layer") {
-				opts.SearchDirs = []string{dir}
-			}
+			// Only this layer is searched for an existing copy, so a build another
+			// layer has is still added here.
+			opts := store.BeginOptions{ImagesDir: dir, SearchDirs: dirs, Equiv: artifact.EquivRef(), StoreOnly: true}
 
 			// Whether the build is already installed is read before the install,
 			// which adopts an existing copy without saying so.
@@ -76,38 +77,36 @@ func newStoreAddCmd() *cobra.Command {
 				return report.Write(cmd.OutOrStdout(), &report.Added{Overlay: storedRecord(candidate), Added: added})
 			}
 			if added {
-				utils.PrintSuccess("Added %s%s", candidate.Path, config.LayerNote(candidate.Path))
+				utils.PrintSuccess("Added %s to the store%s.", utils.StyleName(storeAddress(candidate)), config.LayerNote(candidate.Path))
 			} else {
-				// Begin adopted a copy that was already installed, which may be in
-				// another directory entirely. Say where, so "nothing was written"
-				// is never read as "installed here".
-				utils.PrintSuccess("Already installed at %s%s", candidate.Path, config.LayerNote(candidate.Path))
+				utils.PrintSuccess("Already installed: %s%s.", utils.StyleName(storeAddress(candidate)), config.LayerNote(candidate.Path))
 			}
-			utils.PrintMessage("  %s  %s", utils.StyleName(candidate.Name), store.FormatKeyRef(candidate.Identity))
+			builds := store.Scan(store.ScanOptions{Name: candidate.Name}).Candidates
+			if note := nameNote(candidate, resolvedNames()[candidate.Name], builds); note != "" {
+				utils.PrintMessage("  %s", note)
+			}
 			return nil
 		},
 	}
-	cmd.Flags().StringVarP(&layer, "layer", "l", "", "Add to this layer: "+layerChoices)
+	storeLayerFlag(cmd, &layer, "Required layer")
 	jsonFlag(cmd.Flags(), &asJSON)
-	cmd.RegisterFlagCompletionFunc("layer", //nolint:errcheck
-		func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
-			return []string{"user", "cnt-root", "extra-root"}, cobra.ShellCompDirectiveNoFileComp
-		})
 	return cmd
 }
 
-// storeAddDir resolves which images directory receives the artifact.
-func storeAddDir(layer string) (string, error) {
-	if layer == "" {
-		dir, err := config.GetWritableImagesDir()
-		if err != nil {
-			return "", fmt.Errorf("no writable images directory found: %w", err)
+// nameNote says what a build's plain name resolves to when that is not the build, and is empty when it is.
+//   - resolved is the path the name resolves to, empty for none. builds are the verified builds of the name.
+func nameNote(candidate store.Candidate, resolved string, builds []store.Candidate) string {
+	if resolved == "" {
+		return candidate.Name + " resolves to no build."
+	}
+	for _, build := range builds {
+		if build.Path != resolved {
+			continue
 		}
-		return dir, nil
+		if build.Identity == candidate.Identity {
+			return ""
+		}
+		return fmt.Sprintf("%s still resolves to %s%s.", candidate.Name, storeAddress(build), config.LayerNote(resolved))
 	}
-	selected, err := config.ParseDataLayer(layer)
-	if err != nil {
-		return "", err
-	}
-	return config.GetWritableImagesDirIn(selected)
+	return candidate.Name + " does not resolve to it."
 }

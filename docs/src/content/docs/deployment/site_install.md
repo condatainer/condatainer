@@ -162,19 +162,18 @@ With a site install and optional group layers, CondaTainer organizes software in
 
 | Layer | Location | Managed By | Purpose |
 |---|---|---|---|
-| **scratch** | `$SCRATCH/condatainer` | User | Personal large storage (when `$SCRATCH` is defined). |
-| **user** | `~/.local/share/condatainer` | User | Personal private overlays. |
+| **user** | `$SCRATCH/condatainer` when `$SCRATCH` is set and writable, else `~/.local/share/condatainer` | User | Personal private overlays. |
 | **extra-root** | `$CNT_EXTRA_ROOT` | Group / Lab | Shared team overlays and tools. |
 | **cnt-root** | Site installation directory | Admin | Cluster-wide tools and base OS images. |
 
 ### How Layers Interact
 
 - **Lookup (Nearest first):**  
-  `scratch` → `user` → `extra-root` → `cnt-root`  
+  `user` → `extra-root` → `cnt-root`  
   When executing a command (`condatainer exec`), CondaTainer checks layers nearest to the user first. A personal overlay in `user` can safely shadow a shared group or site overlay.
 
 - **Creation (Furthest first):**  
-  `extra-root` → `cnt-root` → `scratch` → `user`  
+  `extra-root` → `cnt-root` → `user`  
   When building an overlay (`condatainer create`), CondaTainer automatically saves to the first writable layer in reverse order. If a user is part of a shared lab group (`extra-root`), new overlays land there so the entire team can reuse them.
 
 Inspect the active layer paths at any time:

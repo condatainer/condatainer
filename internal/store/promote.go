@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
 	artifactcache "github.com/condatainer/condatainer/internal/artifact/cache"
 	"github.com/condatainer/condatainer/internal/artifact/compare"
@@ -14,70 +15,78 @@ import (
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
-// ErrShadowed reports a promotion that would be overruled by a nearer root.
-var ErrShadowed = errors.New("promotion would be shadowed by a nearer root")
-
 // Promotion is what a promotion did, or would do.
 type Promotion struct {
 	Name string `json:"name"`
 	Root string `json:"root"`
 	// Promoted is the artifact that now answers to the bare name.
 	Promoted Candidate `json:"promoted"`
-	// Demoted is the artifact that answered to it before, now in the same
-	// root's store/. Zero when the root held no flat copy.
-	Demoted Candidate `json:"demoted,omitzero"`
-	// DemotedTo is where it went, empty when nothing was demoted.
-	DemotedTo string `json:"demoted_to,omitempty"`
+	// Demoted are the artifacts of the layer that gave way, each where it is now,
+	// in its own root's store/.
+	Demoted []Candidate `json:"demoted,omitempty"`
 	// Shadows is a flat copy in a farther root that this promotion now
 	// overrules. It is untouched and still resolvable by identity.
 	Shadows string `json:"shadows,omitempty"`
+	// ShadowedBy is a different build under the name in a nearer root, which the
+	// name still resolves to. Zero when it resolves to the promoted build.
+	ShadowedBy Candidate `json:"shadowed_by,omitzero"`
 	// AlreadyFlat reports that the requested identity already answered to the
 	// name and nothing was done.
 	AlreadyFlat bool `json:"already_flat,omitempty"`
 }
 
-// Promote makes one identity the artifact a bare name resolves to.
-//   - It only renames, and only inside the candidate's own root.
-//   - No identity leaves any reader's set, and the demoted artifact is still found by identity in store/.
-//   - A candidate in a root that a nearer root shadows is refused, since promoting it changes nothing reads resolve.
-func Promote(name string, q IdentityQuery, dirs []string) (Promotion, error) {
-	return promote(name, q, dirs, compare.Read)
+// Promote makes one identity the artifact a bare name resolves to in one layer.
+//   - within is the layer's image directories. The build is looked for only there, nearest first.
+//   - It only renames, and only inside each artifact's own root.
+//   - The directories count as one layer, so a nearer one of them gives the name up too.
+//   - No identity leaves any reader's set, and a demoted artifact is still found by identity in store/.
+//   - A nearer layer that holds the name is reported, never refused or changed.
+func Promote(name string, q IdentityQuery, within []string) (Promotion, error) {
+	return promote(name, q, within, config.GetImageSearchPaths(), compare.Read)
 }
 
-func promote(name string, q IdentityQuery, dirs []string, read artifactReader) (Promotion, error) {
-	if dirs == nil {
-		dirs = config.GetImageSearchPaths()
-	}
-	report := scan(ScanOptions{Dirs: dirs, Name: name}, read, nil)
-	candidate, err := ResolveIdentityIn(name, q, report)
+func promote(name string, q IdentityQuery, within, dirs []string, read artifactReader) (Promotion, error) {
+	candidate, err := ResolveIdentityIn(name, q, scan(ScanOptions{Dirs: within, Name: name}, read, nil))
 	if err != nil {
 		return Promotion{}, err
 	}
 	result := Promotion{Name: candidate.Name, Root: candidate.Root, Promoted: candidate}
-	if candidate.Layout == LayoutFlat {
-		result.AlreadyFlat = true
-		return result, nil
-	}
-
-	// Reads are nearest-first, so only the nearest flat copy decides the name.
-	incumbent, found := nearestFlat(report, dirs)
-	if found {
+	var incumbent Candidate
+	var giveWay []Candidate // in a nearer directory of the layer
+	for _, flat := range scan(ScanOptions{Dirs: dirs, Name: name, Flat: true}, read, nil).Candidates {
 		switch {
-		case incumbent.Root == candidate.Root:
-			result.Demoted = incumbent
-		case nearer(dirs, incumbent.Root, candidate.Root):
-			return Promotion{}, fmt.Errorf("%w: %s already answers to %s; copy this identity into that root first",
-				ErrShadowed, incumbent.Path, candidate.Name)
-		default:
-			// The incumbent is farther out. Promoting here wins outright and
-			// leaves it in place, still reachable by identity.
-			result.Shadows = incumbent.Path
+		case flat.Root == candidate.Root:
+			incumbent = flat
+		case !nearer(dirs, flat.Root, candidate.Root):
+			if result.Shadows == "" {
+				result.Shadows = flat.Path
+			}
+		case slices.Contains(within, flat.Root):
+			giveWay = append(giveWay, flat)
+		case result.ShadowedBy.Path == "" && flat.Identity != candidate.Identity:
+			result.ShadowedBy = flat
 		}
 	}
+	// The farther copy was overruled already when a nearer one held the name.
+	if incumbent.Path != "" || len(giveWay) > 0 || result.ShadowedBy.Path != "" {
+		result.Shadows = ""
+	}
 
-	flatPath := filepath.Join(candidate.Root, image.EncodeArtifactName(candidate.Name)+".sqf")
-	if err := promoteLocked(&result, candidate, flatPath, read); err != nil {
+	// Checked before any rename, so a protected artifact leaves everything as it was.
+	for _, flat := range giveWay {
+		if err := checkMovable(flat.Path); err != nil {
+			return Promotion{}, err
+		}
+	}
+	if candidate.Layout == LayoutFlat {
+		result.AlreadyFlat = len(giveWay) == 0
+	} else if err := promoteLocked(&result, candidate, incumbent, read); err != nil {
 		return Promotion{}, err
+	}
+	for _, flat := range giveWay {
+		if err := demoteLocked(&result, flat, read); err != nil {
+			return Promotion{}, err
+		}
 	}
 	return result, nil
 }
@@ -86,19 +95,18 @@ func promote(name string, q IdentityQuery, dirs []string, read artifactReader) (
 //   - The demotion completes first.
 //   - A crash between the renames leaves both in store/ with the name free, and re-running repairs it.
 //   - Staging the incumbent as a .part would leave a file GC's sweep deletes.
-func promoteLocked(result *Promotion, candidate Candidate, flatPath string, read artifactReader) error {
+func promoteLocked(result *Promotion, candidate, incumbent Candidate, read artifactReader) error {
+	flatPath := filepath.Join(candidate.Root, image.EncodeArtifactName(candidate.Name)+".sqf")
 	guard, err := producer.AcquireLocal(flatPath)
 	if err != nil {
 		return err
 	}
 	defer guard.Release() //nolint:errcheck
 
-	if result.Demoted.Path != "" {
-		demotedTo, err := demote(result.Demoted, read)
-		if err != nil {
+	if incumbent.Path != "" {
+		if err := demoteInto(result, incumbent, read); err != nil {
 			return err
 		}
-		result.DemotedTo = demotedTo
 	}
 	if err := renameChecked(candidate.Path, flatPath); err != nil {
 		return err
@@ -107,6 +115,27 @@ func promoteLocked(result *Promotion, candidate Candidate, flatPath string, read
 	artifactcache.Default().Forget(candidate.Path)
 
 	result.Promoted.Path, result.Promoted.Layout = flatPath, LayoutFlat
+	return nil
+}
+
+// demoteLocked demotes one flat artifact under its own producer lock.
+func demoteLocked(result *Promotion, flat Candidate, read artifactReader) error {
+	guard, err := producer.AcquireLocal(flat.Path)
+	if err != nil {
+		return err
+	}
+	defer guard.Release() //nolint:errcheck
+	return demoteInto(result, flat, read)
+}
+
+// demoteInto demotes a flat artifact and records where it went.
+func demoteInto(result *Promotion, flat Candidate, read artifactReader) error {
+	path, err := demote(flat, read)
+	if err != nil {
+		return err
+	}
+	flat.Path, flat.Layout = path, LayoutStored
+	result.Demoted = append(result.Demoted, flat)
 	return nil
 }
 
@@ -178,20 +207,6 @@ func renameChecked(from, to string) error {
 		return fmt.Errorf("failed to move %s to %s: %w", filepath.Base(from), to, err)
 	}
 	return nil
-}
-
-// nearestFlat returns the flat copy that currently answers to the name.
-func nearestFlat(report Report, dirs []string) (Candidate, bool) {
-	best, found := Candidate{}, false
-	for _, candidate := range report.Candidates {
-		if candidate.Layout != LayoutFlat {
-			continue
-		}
-		if !found || nearer(dirs, candidate.Root, best.Root) {
-			best, found = candidate, true
-		}
-	}
-	return best, found
 }
 
 // nearer reports whether root a is read before root b.

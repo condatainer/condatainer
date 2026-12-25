@@ -9,12 +9,11 @@ When a package has multiple distinct builds (for example, two different versions
 
 ## Layers
 
-A layer is a filesystem directory where overlays reside. CondaTainer recognizes four standard layers:
+A layer is a filesystem directory where overlays reside. CondaTainer recognizes three layers:
 
 | Layer | Flag (`-l`) | Location | Description |
 |---|---|---|---|
-| **scratch** | — | `$SCRATCH/condatainer` | Personal large storage <br/> (when `$SCRATCH` set). |
-| **user** | `u` or `user` | `~/.local/share/condatainer` <br/> (or `$XDG_DATA_HOME/condatainer`) | Personal user directory. |
+| **user** | `u` or `user` | `$SCRATCH/condatainer` when `$SCRATCH` is set and writable, <br/> else `~/.local/share/condatainer` <br/> (or `$XDG_DATA_HOME/condatainer`) | Personal directory. |
 | **extra-root** | `e` or `extra-root` | Specified by `$CNT_EXTRA_ROOT` | Shared group. |
 | **cnt-root** | `r` or `cnt-root` | Primary install dir (or `$CNT_ROOT`) | Central installation directory. |
 
@@ -30,12 +29,12 @@ CondaTainer resolves read and write operations using two complementary rules:
 
 1. **Commands search nearest first (Lookup):**
    When looking for an overlay to execute (`condatainer exec`), CondaTainer checks layers in order:
-   `scratch` → `user` → `extra-root` → `cnt-root`
+   `user` → `extra-root` → `cnt-root`
    The nearest copy found is used. This allows a personal overlay to shadow a shared one.
 
 2. **Builds target furthest first (Sharing):**
    When building a new overlay with `condatainer create`, CondaTainer writes to the first *writable* layer in reverse order:
-   `extra-root` → `cnt-root` → `scratch` → `user`
+   `extra-root` → `cnt-root` → `user`
    This allows overlays to be shared between users in a group or site, avoiding redundant builds.
 
 ### Targeting Specific Layers
@@ -78,36 +77,49 @@ To prevent newer builds from overwriting older builds, CondaTainer uses the **st
 
 ### Managing Store Entries
 
-List all entries across all layers, or inspect specific builds:
+List all builds across all layers, or inspect specific ones:
 
 ```bash
-condatainer store list                        # List all store entries by layer
-condatainer store list star/2.7.11b           # List all builds of a specific tool
-condatainer store list star/2.7.11b --detail  # Include layout, file size, and paths
+condatainer store list               # List every installed build by layer
+condatainer store list star          # Search by part of a name, as in condatainer list
+condatainer store list -l user       # Only one layer
 ```
+
+Each line has the build's address, a mark, and the start of its equivalence key. Builds of a name with the same `equiv` value can stand in for each other (see [Identity and Equivalence](identity.md)).
+
+The mark says which build it is:
+
+| Mark | Meaning |
+|---|---|
+| None | The build that the plain name resolves to. |
+| `(store)` | A build in the store. |
+| `(shadowed)` | A plain-name build that a nearer layer overrides. |
 
 Identity hashes can be shortened to unique prefixes, e.g., `star/2.7.11b@9f2c1ab`).
 
 #### Store Commands
 
-You can manipulate individual store builds with dedicated subcommands:
+You can manipulate individual store builds with dedicated subcommands. `use`, `add` and `remove` change files, so they always need a layer (`-l`):
 
 ```bash
-# Promote a store build to become the default plain name (swap)
-condatainer store use star/2.7.11b@9f2c1ab
+# Make a build the default for its plain name in your user layer (swap)
+condatainer store use star/2.7.11b@9f2c1ab -l user
 
 # Print the file path of a specific build
 condatainer store path star/2.7.11b@9f2c1ab
 
 # Import an existing standalone overlay file into the store
-condatainer store add ./star-2.7.11b.sqf
+condatainer store add ./star-2.7.11b.sqf -l user
 
 # Delete a specific build from the store
-condatainer store remove star/2.7.11b@9f2c1ab
+condatainer store remove star/2.7.11b@9f2c1ab -l user
 
 # Verify that store overlays match their recorded identities
-condatainer store validate star/2.7.11b@9f2c1ab
+condatainer store validate                       # Every build in the store
+condatainer store validate star/2.7.11b@9f2c1ab  # One build
 ```
+
+Each layer has its own default build for a plain name. `store use` changes the default only in the layer you name, and the build must already be in that layer. If a nearer layer has its own build of that name, you still get the nearer one.
 
 ### Updating an Overlay
 
@@ -129,9 +141,9 @@ The new build takes the plain name. What happens to the old build depends on whe
 To always keep the old build, build the new one into the store, then give it the plain name:
 
 ```bash
-condatainer create --store ubuntu24/base
-condatainer store list ubuntu24/base            # Find the identity of the new build
-condatainer store use ubuntu24/base@<identity>  # The old build moves into the store
+condatainer create --store -l user ubuntu24/base
+condatainer store list ubuntu24/base                    # Find the identity of the new build
+condatainer store use ubuntu24/base@<identity> -l user  # The old build moves into the store
 ```
 
 ### Cleaning Up Unused Builds (Garbage Collection)
@@ -139,16 +151,17 @@ condatainer store use ubuntu24/base@<identity>  # The old build moves into the s
 Over time, obsolete builds in the store can consume disk space. Clean them up using `condatainer store gc`:
 
 ```bash
-# Report overlays that are eligible for deletion
+# List the builds in the store, and why each can be deleted or is kept
 condatainer store gc
 
 # Delete them from your personal layer, after asking
-condatainer store gc --layer user
+condatainer store gc -l user
 ```
 
 **Garbage Collection Rules:**
 
 - **Grace Period:** An overlay has not been accessed or modified within the grace period (`store_gc_grace`, 30 days by default).
-- **Safety Scope:** Deleting requires `--layer`, ensuring garbage collection only affects the specific layer.
+- **Safety Scope:** Deleting requires `-l`, ensuring garbage collection only affects the specific layer.
 - **Write-Protection:** Read-only overlays cannot be deleted by `gc`.
+- **Unverified Builds:** A file that CondaTainer cannot read or match to its identity is kept, with a warning. Delete it with `condatainer store remove`, which asks first.
 - **Projects:** A project lock does not prevent an unused store overlay from being cleaned up. Run `project restore` for overlay restore.

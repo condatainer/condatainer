@@ -5,8 +5,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
+	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/report"
@@ -17,19 +20,20 @@ import (
 )
 
 func newStoreRemoveCmd() *cobra.Command {
-	var identity string
+	var identity, layer string
 	var dryRun, asJSON bool
 	cmd := &cobra.Command{
-		Use:     "remove [flags] <name>@<identity>",
+		Use:     "remove [flags] -l <layer> <name>@<identity>",
 		Aliases: []string{"rm"},
-		Short:   "Remove one store entry",
-		Long: `Delete one build from the store, chosen by name and identity.
+		Short:   "Remove one store entry from a layer",
+		Long: `Delete one build from a layer's store, chosen by name and identity.
 
 - Only store entries. Use ` + "`condatainer remove`" + ` for a plain-name overlay.
 - It fails while a container is using the entry.
-- A write-protected overlay is never removed.`,
-		Example: `  condatainer store remove star/2.7.11b@9f2c1ab
-  condatainer store remove star/2.7.11b --identity 9f2c1ab`,
+- A write-protected overlay is never removed.
+- It asks before removing an entry that cannot be verified. -y answers yes.`,
+		Example: `  condatainer store remove star/2.7.11b@9f2c1ab -l user
+  condatainer store remove star/2.7.11b --identity 9f2c1ab -l cnt-root`,
 		Args:         cobra.ExactArgs(1),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -37,31 +41,44 @@ func newStoreRemoveCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return runStoreRemove(cmd, name, query, dryRun, asJSON)
+			dirs, err := requiredLayerDirs(layer)
+			if err != nil {
+				return err
+			}
+			return runStoreRemove(cmd, name, query, dirs, dryRun, asJSON)
 		},
 	}
 	cmd.Flags().StringVar(&identity, "identity", "", "Complete identity or unambiguous digest prefix")
+	storeLayerFlag(cmd, &layer, "Required layer")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Show which entry would be removed, without removing")
 	jsonFlag(cmd.Flags(), &asJSON)
 	return cmd
 }
 
-// runStoreRemove removes the entry an address names, or with dryRun only checks
-// that it could be: its lock is free and it is not write-protected. An entry
-// that is found and cannot be removed is kept, with the reason, and ends the
-// command with its error after the document is printed.
-func runStoreRemove(cmd *cobra.Command, name string, query store.IdentityQuery, dryRun, asJSON bool) error {
-	var candidate store.Candidate
-	var err error
-	if dryRun {
-		candidate, err = store.Removable(name, query, nil)
-	} else {
-		candidate, err = store.Remove(name, query, nil)
+// runStoreRemove removes the entry an address names in the directories of a layer, or with dryRun only checks
+// that it could be: its lock is free and it is not write-protected.
+//   - An entry that cannot be verified is removed only after a yes. With asJSON and no -y it is only reported.
+//   - An entry that is found and cannot be removed is kept, with the reason, and ends the command with its error after the document is printed.
+func runStoreRemove(cmd *cobra.Command, name string, query store.IdentityQuery, dirs []string, dryRun, asJSON bool) error {
+	entry, err := store.FindEntry(name, query, dirs)
+	if err != nil {
+		return inLayer(dirs, err)
 	}
-	if candidate.Path == "" {
-		return err
+	if entry.Invalid != "" {
+		dryRun = dryRun || previewOnly(asJSON)
+		if !asJSON {
+			utils.PrintWarning("%s cannot be verified: %s", entry.Path, entry.Invalid)
+		}
 	}
-	rec := storedRecord(candidate)
+	err = entry.CheckRemovable()
+	if err == nil && !dryRun {
+		if entry.Invalid != "" && !utils.ShouldAnswerYes() &&
+			!utils.Confirm(cmd.Context(), os.Stderr, "Remove it? Cannot be undone. [y/N]: ") {
+			return nil
+		}
+		err = entry.Remove()
+	}
+	rec := storedRecord(entry.Candidate)
 	var removed []report.Removed
 	var kept []report.Kept
 	if err != nil {
@@ -84,14 +101,20 @@ func runStoreRemove(cmd *cobra.Command, name string, query store.IdentityQuery, 
 		}
 	case err != nil:
 	case dryRun:
-		utils.PrintMessage("Would remove %s (%s)%s", candidate.Path,
-			store.FormatKeyRef(candidate.Identity), config.LayerNote(candidate.Path))
+		utils.PrintMessage("Would remove %s from the store%s.", entryLabel(entry), config.LayerNote(entry.Path))
 		utils.PrintMessage("Dry run: nothing was removed.")
 	default:
-		utils.PrintSuccess("Removed %s (%s)%s", candidate.Path,
-			store.FormatKeyRef(candidate.Identity), config.LayerNote(candidate.Path))
+		utils.PrintSuccess("Removed %s from the store%s.", entryLabel(entry), config.LayerNote(entry.Path))
 	}
 	return err
+}
+
+// entryLabel is an entry's address, or its path when it could not be verified and has none.
+func entryLabel(entry store.Entry) string {
+	if entry.Invalid != "" {
+		return entry.Path
+	}
+	return utils.StyleName(storeAddress(entry.Candidate))
 }
 
 func newStoreGCCmd() *cobra.Command {
@@ -103,20 +126,20 @@ func newStoreGCCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "gc",
 		Short: "Report reclaimable store entries, or delete them",
-		Long: `Report which store entries can be deleted and how much space that frees.
+		Long: `List the store entries, and say which can be deleted or why one is kept.
 
-- It lists what can be deleted, then asks before deleting. -y answers yes.
-- A deletable entry is past the grace period, unused, and matches its identity.
-- Age is the newest of the access, modification and change times.
-- Each row names the deciding time. All "ctime" means no access times are kept.
-- Deleting requires -l.`,
+- An entry can be deleted once it was not read or changed for the grace period.
+- One in use, write-protected or that cannot be verified is always kept.
+- To delete one that cannot be verified, use ` + "`store remove`" + `.
+- If every row says "last changed", the file system keeps no access times.
+- Deleting requires -l. It asks first, and -y answers yes.`,
 		Example: `  condatainer store gc
-  condatainer store gc --layer user --grace 60
-  condatainer store gc --layer user -y`,
+  condatainer store gc -l user --grace 60
+  condatainer store gc -l user -y`,
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			dirs, err := storeGCDirs(layer)
+			dirs, err := storeLayerDirs(layer)
 			if err != nil {
 				return err
 			}
@@ -156,51 +179,106 @@ func newStoreGCCmd() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().IntVar(&graceDay, "grace", 0, "Never collect an entry younger than this many days (0 uses store_gc_grace)")
-	cmd.Flags().StringVarP(&layer, "layer", "l", "", "Limit to a layer: "+layerChoices)
+	cmd.Flags().IntVar(&graceDay, "grace", 0, "Keep entries younger than N days (0: store_gc_grace)")
+	storeLayerFlag(cmd, &layer, "Limit to a layer")
 	jsonFlag(cmd.Flags(), &jsonOut)
-	cmd.RegisterFlagCompletionFunc("layer", //nolint:errcheck
-		func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
-			return []string{"user", "cnt-root", "extra-root"}, cobra.ShellCompDirectiveNoFileComp
-		})
 	return cmd
 }
 
-// storeGCDirs narrows the writable image roots to the layer --layer names.
-//   - Empty means every writable root, which only a report may have: store.GC refuses an applied run with no scope.
-//   - A layer that is not configured is an error rather than an empty report, since "nothing to collect" and "you named a layer that has no root" are answers someone would act on differently.
-func storeGCDirs(layer string) ([]string, error) {
-	if layer == "" {
-		return nil, nil
-	}
-	return imageDirsOfLayer(layer)
-}
-
-// printGCReport shows what was found, largest first.
-//
-// Retained entries are printed too, and not only as a count: "0 collectable"
-// with no explanation is indistinguishable from a broken scan, and the reasons
-// are what tell a locked artifact from a pinned one from a young one.
+// printGCReport lists the entries by images directory, each with what happens to
+// it: the ones that can be deleted first, largest first, then the kept ones.
+//   - An entry that cannot be verified is a warning, since no later run frees it.
 func printGCReport(found *store.GCReport) {
-	for _, entry := range found.Collectable {
-		label := entry.Name
-		if entry.Staging {
-			label = "abandoned staging file"
+	rows := gcRows(found)
+	labelWidth, sizeWidth := 0, 0
+	for _, row := range rows {
+		labelWidth, sizeWidth = max(labelWidth, len(row.label)), max(sizeWidth, len(row.size))
+	}
+	root := ""
+	for _, row := range rows {
+		if row.root != root {
+			if root != "" {
+				fmt.Println()
+			}
+			root = row.root
+			fmt.Println(dirHeader(root))
 		}
-		fmt.Fprintf(os.Stdout, "  %-10s %-28s %8s  %s (%s)\n", "collectable", label,
-			units.FormatSize(entry.Size), entry.Path,
-			fmt.Sprintf("%s %s", entry.Basis, units.FormatDuration(entry.Age)))
+		fmt.Printf("%-*s  %*s  %s\n", labelWidth, row.label, sizeWidth, row.size, row.status)
 	}
 	for _, entry := range found.Retained {
-		utils.PrintDebug("kept %s: %s", entry.Path, entry.Reason)
+		if entry.Root == "" {
+			utils.PrintWarning("Kept %s: %s", entry.Path, keptCause(entry))
+		}
 	}
 	if len(found.Collectable) == 0 {
-		utils.PrintSuccess("Nothing to collect (%s kept, grace %s).",
+		utils.PrintSuccess("Nothing to delete (%s kept, grace %s).",
 			entryCount(len(found.Retained)), units.FormatDuration(found.Grace))
 		return
 	}
-	utils.PrintSuccess("%s collectable, %s reclaimable%s.",
+	utils.PrintSuccess("%s can be deleted, %s in total%s.",
 		entryCount(len(found.Collectable)), units.FormatSize(found.Reclaimable), config.LayerNote(collectablePaths(found)...))
+}
+
+// gcRow is one line of the report of store gc.
+type gcRow struct{ root, label, size, status string }
+
+// gcRows words the entries of a report, directory by directory in scan order.
+func gcRows(found *store.GCReport) []gcRow {
+	var rows []gcRow
+	for _, root := range found.Dirs {
+		for _, entry := range found.Collectable {
+			if entry.Root == root {
+				rows = append(rows, gcRow{root, gcLabel(entry.Name, entry.Identity, entry.Path), units.FormatSize(entry.Size),
+					"can be deleted, " + lastTouched(entry.Basis, entry.Age)})
+			}
+		}
+		for _, entry := range found.Retained {
+			if entry.Root == root {
+				rows = append(rows, gcRow{root, gcLabel(entry.Name, entry.Identity, entry.Path), units.FormatSize(entry.Size),
+					"kept, " + keptCause(entry)})
+			}
+		}
+	}
+	return rows
+}
+
+// gcLabel is an entry's address, or the filename of a partial file, which has none.
+func gcLabel(name string, identity meta.KeyRef, path string) string {
+	if name == "" {
+		return filepath.Base(path)
+	}
+	return storeAddress(store.Candidate{Name: name, Identity: identity})
+}
+
+// keptCause says why an entry is kept, without the path its reason may start with
+// or the advice that may follow it.
+func keptCause(entry store.Retained) string {
+	switch {
+	case entry.Basis != "":
+		return lastTouched(entry.Basis, entry.Age)
+	case entry.Invalid:
+		return "cannot be verified: " + entry.Reason
+	}
+	cause, _, _ := strings.Cut(strings.TrimPrefix(entry.Reason, entry.Path+" "), "; ")
+	return strings.TrimPrefix(cause, "is ")
+}
+
+// lastTouched words an entry's age in its largest unit. Only an access time says that it was read.
+func lastTouched(basis store.Basis, age time.Duration) string {
+	verb := "changed"
+	if basis == store.BasisAtime {
+		verb = "read"
+	}
+	unit := time.Minute
+	switch {
+	case age >= 24*time.Hour:
+		unit = 24 * time.Hour
+	case age >= time.Hour:
+		unit = time.Hour
+	case age < time.Minute:
+		return "last " + verb + " just now"
+	}
+	return fmt.Sprintf("last %s %s ago", verb, units.FormatDuration(age.Truncate(unit)))
 }
 
 // entryCount words a number of store entries, such as "1 entry" or "3 entries".

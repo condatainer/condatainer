@@ -32,21 +32,34 @@ Immutable overflow below each images root. A flat overlay keeps the only bare-na
 
 ## Promotion
 
-- `Promote` only renames, and only inside the candidate's own root.
+- A person names the layer for every command that writes: `add`, `use`, `remove`, and `gc` when it deletes.
+  - The same build can be in two layers. A command that picked one could change or delete the copy a whole group uses.
+  - A command that only reads takes a layer as a filter.
+- `Promote` only renames, and only inside each artifact's own root.
   - No identity leaves any reader's set, whatever their layers.
   - A project lock pins name and keys, not a path, so it still resolves both.
 - The incumbent is demoted into that root's `store/` before the candidate takes the bare name, both under the bare name's producer lock.
   - A crash between them leaves both in `store/` with the name free. Re-running repairs it, and no `.part` sweep can eat it.
 - An incumbent in use is demoted all the same. A rename keeps the inode, so the container's mount and its lock follow the file.
   - A protected incumbent is refused, since `chmod a-w` pins the name as well as the bytes.
-- A candidate in a root that a nearer root shadows is refused with `ErrShadowed`. Promoting it would change nothing that reads resolve.
+- The directories of one layer, `$SCRATCH` and the home folder for the user layer, have one default between them.
+  - A nearer one gives the name up to its own `store/`, or the layer would still give the other build.
+- `Promote` sets the default of the layer it is given, even when a nearer one holds the name.
+  - The person who maintains a shared layer often has a build of their own, and everyone else still gets the change.
+  - The nearer build is reported, since the name still resolves to it for this person.
 - The artifact cache is not updated. Its fingerprint check misses a renamed path, and the cache is per-user so it could not reach other readers anyway.
 
 ## Removal and collection
 
 - `Remove` handles store entries only. A flat artifact answers to a bare name and belongs to `remove`.
+- An entry that cannot be verified is addressed by its filename, and only for removal.
+  - Nothing else can name it, so it would hold its space until deleted by hand.
+  - The command asks first, since the file may be a good build that only failed to read.
 - `GC` judges and deletes in one traversal, so the lock taken to judge an entry is still held when it is unlinked.
+- Removal and collection read the file itself, never only its cache record.
+  - A record says an earlier client verified the file. This client may not be able to.
 - An entry is collectable when its exclusive lock is free, it is older than the grace, and it validated. Any uncertainty retains it.
+  - An invalid entry is reported before its age is read. Each scan refreshes its atime, so the grace would hide it.
 - Age is `max(atime, mtime, ctime)`, and the report names which decided.
   - A refreshed atime from a backup or indexer only retains an entry.
   - A `noatime` mount leaves the other two to answer.

@@ -15,6 +15,7 @@ import (
 	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/utils"
+	"golang.org/x/sync/errgroup"
 )
 
 var (
@@ -51,8 +52,11 @@ type Issue struct {
 // ScanOptions selects namespaces and an optional normalized artifact name.
 // With neither namespace selected, both are scanned.
 type ScanOptions struct {
-	Dirs   []string
-	Name   string
+	Dirs []string
+	Name string
+	// Match keeps the names it accepts, judged from the filename before the file
+	// is read. Nil keeps every name.
+	Match  func(name string) bool
 	Flat   bool
 	Stored bool
 	// Uncached forces key regeneration for explicit validation commands.
@@ -67,15 +71,19 @@ type Report struct {
 
 type artifactReader func(string) (compare.Artifact, error)
 
+// readArtifact reads the images of a scan. Injected for tests, which have no
+// real image for key regeneration to read.
+var readArtifact artifactReader = compare.Read
+
 // Scan regenerates keys for every selected candidate. Directory errors and bad
 // artifacts are returned as issues so one corrupt lower-priority entry cannot
 // hide a valid one.
 func Scan(opts ScanOptions) Report {
 	if opts.Uncached {
-		return scan(opts, compare.Read, nil)
+		return scan(opts, readArtifact, nil)
 	}
 	batch := artifactcache.Default().NewBatch()
-	report := scan(opts, compare.Read, batch)
+	report := scan(opts, readArtifact, batch)
 	batch.Flush()
 	return report
 }
@@ -88,70 +96,114 @@ func scan(opts ScanOptions, read artifactReader, cache artifactcache.Access) Rep
 	if !opts.Flat && !opts.Stored {
 		opts.Flat, opts.Stored = true, true
 	}
-	wanted := module.Normalize(opts.Name)
-	var report Report
+	name := module.Normalize(opts.Name)
+	wanted := func(found string) bool {
+		return (name == "" || found == name) && (opts.Match == nil || opts.Match(found))
+	}
+	var entries []scanEntry
 	for _, root := range dirs {
 		if opts.Flat {
-			report.scanFlat(root, wanted, read, cache)
+			entries = append(entries, listFlat(root, wanted)...)
 		}
 		if opts.Stored {
-			report.scanStored(root, wanted, read, cache)
+			entries = append(entries, listStored(root, wanted)...)
 		}
+	}
+	return verifyAll(entries, read, cache)
+}
+
+// scanLimit bounds the images a scan reads at once.
+const scanLimit = 8
+
+// scanEntry is one file a scan found by its name, or with err a path it cannot use.
+type scanEntry struct {
+	path, root   string
+	layout       Layout
+	name, prefix string
+	err          error
+}
+
+// verifyAll verifies entries at once and reports them in their order.
+//   - Each read is a process and a few round trips to the image's file system, which overlap when run together.
+func verifyAll(entries []scanEntry, read artifactReader, cache artifactcache.Access) Report {
+	results := make([]Report, len(entries))
+	var group errgroup.Group
+	group.SetLimit(scanLimit)
+	for i, entry := range entries {
+		if entry.err != nil {
+			results[i].addIssue(entry.path, entry.err)
+			continue
+		}
+		group.Go(func() error {
+			results[i].verify(entry.path, entry.root, entry.layout, entry.name, entry.prefix, read, cache)
+			return nil
+		})
+	}
+	_ = group.Wait()
+	var report Report
+	for _, result := range results {
+		report.Candidates = append(report.Candidates, result.Candidates...)
+		report.Issues = append(report.Issues, result.Issues...)
 	}
 	return report
 }
 
-func (r *Report) scanFlat(root, wanted string, read artifactReader, cache artifactcache.Access) {
-	entries, err := os.ReadDir(root)
+// listFlat lists the plain-name builds in root that wanted accepts.
+func listFlat(root string, wanted func(string) bool) []scanEntry {
+	files, err := os.ReadDir(root)
 	if err != nil {
-		if !os.IsNotExist(err) {
-			r.addIssue(root, err)
+		if os.IsNotExist(err) {
+			return nil
 		}
-		return
+		return []scanEntry{{path: root, err: err}}
 	}
-	for _, entry := range entries {
-		if entry.IsDir() || entry.Type()&os.ModeSymlink != 0 || filepath.Ext(entry.Name()) != ".sqf" {
+	var entries []scanEntry
+	for _, file := range files {
+		if file.IsDir() || file.Type()&os.ModeSymlink != 0 || filepath.Ext(file.Name()) != ".sqf" {
 			continue
 		}
-		name := image.DecodeArtifactName(strings.TrimSuffix(entry.Name(), ".sqf"))
-		if wanted != "" && name != wanted {
-			continue
+		name := image.DecodeArtifactName(strings.TrimSuffix(file.Name(), ".sqf"))
+		if wanted(name) {
+			entries = append(entries, scanEntry{path: filepath.Join(root, file.Name()), root: root, layout: LayoutFlat, name: name})
 		}
-		r.verify(filepath.Join(root, entry.Name()), root, LayoutFlat, name, "", read, cache)
 	}
+	return entries
 }
 
-func (r *Report) scanStored(root, wanted string, read artifactReader, cache artifactcache.Access) {
+// listStored lists the store entries of root that wanted accepts, and the .sqf files that cannot be one.
+func listStored(root string, wanted func(string) bool) []scanEntry {
 	dir := filepath.Join(root, DirName)
-	entries, err := os.ReadDir(dir)
+	files, err := os.ReadDir(dir)
 	if err != nil {
-		if !os.IsNotExist(err) {
-			r.addIssue(dir, err)
+		if os.IsNotExist(err) {
+			return nil
 		}
-		return
+		return []scanEntry{{path: dir, err: err}}
 	}
-	for _, entry := range entries {
-		if entry.IsDir() {
+	var entries []scanEntry
+	for _, file := range files {
+		if file.IsDir() {
 			continue
 		}
-		if entry.Type()&os.ModeSymlink != 0 {
-			if filepath.Ext(entry.Name()) == ".sqf" {
-				r.addIssue(filepath.Join(dir, entry.Name()), errors.New("store entries may not be symbolic links"))
+		path := filepath.Join(dir, file.Name())
+		if file.Type()&os.ModeSymlink != 0 {
+			if filepath.Ext(file.Name()) == ".sqf" {
+				entries = append(entries, scanEntry{path: path, err: errors.New("store entries may not be symbolic links")})
 			}
 			continue
 		}
-		parsed, err := ParseFilename(entry.Name())
+		parsed, err := ParseFilename(file.Name())
 		if err != nil {
-			if filepath.Ext(entry.Name()) == ".sqf" {
-				r.addIssue(filepath.Join(dir, entry.Name()), err)
+			if filepath.Ext(file.Name()) == ".sqf" {
+				entries = append(entries, scanEntry{path: path, err: err})
 			}
 			continue
 		}
-		if wanted != "" && parsed.Name != wanted {
-			continue
+		if wanted(parsed.Name) {
+			entries = append(entries, scanEntry{path: path, root: root, layout: LayoutStored, name: parsed.Name, prefix: parsed.Prefix})
 		}
-		r.verify(filepath.Join(dir, entry.Name()), root, LayoutStored, parsed.Name, parsed.Prefix, read, cache)
 	}
+	return entries
 }
 
 func (r *Report) verify(path, root string, layout Layout, addressedName, prefix string, read artifactReader, cache artifactcache.Access) {
@@ -179,7 +231,7 @@ func (r *Report) verify(path, root string, layout Layout, addressedName, prefix 
 	}
 	artifact, err := read(path)
 	if err != nil {
-		r.addIssue(path, err)
+		r.addIssue(path, errors.New(compare.Reason(err)))
 		return
 	}
 	if reason := artifact.Unusable(); reason != "" {
@@ -231,6 +283,23 @@ func cachedAddressValid(name string, identity, equiv meta.KeyRef, addressedName,
 	return prefix == "" || strings.HasPrefix(identity.SHA256, prefix)
 }
 
+// Select narrows the report to the entries q can name. An issue whose path does
+// not parse as a store filename stays, since it cannot be ruled out.
+func (r Report) Select(q IdentityQuery) Report {
+	var out Report
+	for _, candidate := range r.Candidates {
+		if q.Matches(candidate.Identity) {
+			out.Candidates = append(out.Candidates, candidate)
+		}
+	}
+	for _, issue := range r.Issues {
+		if parsed, err := ParseFilename(filepath.Base(issue.Path)); err != nil || q.matchesPrefix(parsed.Prefix) {
+			out.Issues = append(out.Issues, issue)
+		}
+	}
+	return out
+}
+
 // Unusable says why each image the scan found could not be taken, or "". A directory that could not be read is not an image.
 //   - With more than one image, each reason is under its path.
 func (r Report) Unusable() string {
@@ -277,14 +346,14 @@ func ResolveIdentityIn(name string, q IdentityQuery, report Report) (Candidate, 
 		}
 	}
 	if len(matches) == 0 {
-		err := fmt.Errorf("%w: %s %s", ErrNotFound, module.Normalize(name), queryString(q))
+		err := fmt.Errorf("%w: %s@%s", ErrNotFound, module.Normalize(name), queryString(q))
 		if note := report.Unusable(); note != "" {
 			err = fmt.Errorf("%w; installed and not usable:\n%s", err, note)
 		}
 		return Candidate{}, err
 	}
 	if len(identities) > 1 {
-		return Candidate{}, fmt.Errorf("%w: %s %s matches %d complete identities", ErrAmbiguous, module.Normalize(name), queryString(q), len(identities))
+		return Candidate{}, fmt.Errorf("%w: %s@%s matches %d complete identities", ErrAmbiguous, module.Normalize(name), queryString(q), len(identities))
 	}
 	return matches[0], nil
 }

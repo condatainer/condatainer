@@ -77,15 +77,15 @@ func TestPromoteSwapsInsideOneRoot(t *testing.T) {
 	flat := f.flat(root, "star/2.7", idA)
 	entry := f.stored(root, "star/2.7", idB)
 
-	result, err := promote("star/2.7", query(idB), []string{root}, f.read)
+	result, err := promote("star/2.7", query(idB), []string{root}, []string{root}, f.read)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if result.Promoted.Path != flat {
 		t.Errorf("promoted to %q, want %q", result.Promoted.Path, flat)
 	}
-	if result.DemotedTo == "" || filepath.Dir(result.DemotedTo) != filepath.Join(root, DirName) {
-		t.Errorf("demoted to %q, want a path in the root's store/", result.DemotedTo)
+	if len(result.Demoted) != 1 || filepath.Dir(result.Demoted[0].Path) != filepath.Join(root, DirName) {
+		t.Fatalf("demoted = %+v, want one path in the root's store/", result.Demoted)
 	}
 	if _, err := os.Stat(entry); !os.IsNotExist(err) {
 		t.Errorf("the promoted entry is still in the store: %v", err)
@@ -113,12 +113,12 @@ func TestPromoteInNearerRootShadowsRatherThanMoves(t *testing.T) {
 	farFlat := f.flat(far, "star/2.7", idA)
 	f.stored(near, "star/2.7", idB)
 
-	result, err := promote("star/2.7", query(idB), []string{near, far}, f.read)
+	result, err := promote("star/2.7", query(idB), []string{near}, []string{near, far}, f.read)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.DemotedTo != "" {
-		t.Errorf("demoted %q, but the nearer root held no flat copy", result.DemotedTo)
+	if len(result.Demoted) != 0 {
+		t.Errorf("demoted %+v, but the nearer root held no flat copy", result.Demoted)
 	}
 	if result.Shadows != farFlat {
 		t.Errorf("shadows = %q, want %q", result.Shadows, farFlat)
@@ -131,23 +131,84 @@ func TestPromoteInNearerRootShadowsRatherThanMoves(t *testing.T) {
 	}
 }
 
-// Promoting where a nearer root already answers to the name would change
-// nothing a read resolves, so it is refused instead of silently doing nothing.
-func TestPromoteRefusesWhenANearerRootShadows(t *testing.T) {
+// A farther layer's default changes while a nearer root still holds the name. The nearer
+// build is reported and left alone, and a copy of the build elsewhere is not touched.
+func TestPromoteInAFartherLayerReportsTheNearerBuild(t *testing.T) {
 	near, far := t.TempDir(), t.TempDir()
 	f := newFixture(t)
-	nearFlat := f.flat(near, "star/2.7", idA)
-	entry := f.stored(far, "star/2.7", idB)
+	nearFlat, nearEntry := f.flat(near, "star/2.7", idA), f.stored(near, "star/2.7", idB)
+	farFlat := f.flat(far, "star/2.7", idA)
+	f.stored(far, "star/2.7", idB)
 
-	_, err := promote("star/2.7", query(idB), []string{near, far}, f.read)
-	if !errors.Is(err, ErrShadowed) {
-		t.Fatalf("error = %v, want ErrShadowed", err)
+	for _, already := range []bool{false, true} {
+		result, err := promote("star/2.7", query(idB), []string{far}, []string{near, far}, f.read)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.Promoted.Path != farFlat || result.AlreadyFlat != already || result.ShadowedBy.Path != nearFlat || result.Shadows != "" {
+			t.Errorf("result = %+v, want %s promoted under %s", result, farFlat, nearFlat)
+		}
 	}
-	if !strings.Contains(err.Error(), nearFlat) {
-		t.Errorf("error does not name the shadowing file: %v", err)
+	for _, path := range []string{nearFlat, nearEntry} {
+		if _, err := os.Stat(path); err != nil {
+			t.Errorf("a build of the nearer layer moved: %v", err)
+		}
 	}
-	if _, err := os.Stat(entry); err != nil {
-		t.Errorf("a refused promotion moved the entry: %v", err)
+	if result, err := promote("star/2.7", query(idA), []string{far}, []string{near, far}, f.read); err != nil || result.ShadowedBy.Path != "" {
+		t.Errorf("result = %+v, %v; the name gives the promoted build, so nothing shadows it", result, err)
+	}
+}
+
+// Two directories of one layer have one default, so the nearer one gives the name up.
+func TestPromoteTreatsTheDirectoriesOfALayerAsOne(t *testing.T) {
+	idC := strings.Repeat("c", 64)
+	for _, stored := range []bool{false, true} {
+		scratch, home := t.TempDir(), t.TempDir()
+		layer := []string{scratch, home}
+		f := newFixture(t)
+		inScratch := f.flat(scratch, "star/2.7", idA)
+		want := 1
+		if stored {
+			f.flat(home, "star/2.7", idC)
+			f.stored(home, "star/2.7", idB)
+			want = 2
+		} else {
+			f.flat(home, "star/2.7", idB)
+		}
+
+		if err := os.Chmod(inScratch, 0o444); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := promote("star/2.7", query(idB), layer, layer, f.read); !errors.Is(err, image.ErrProtected) {
+			t.Fatalf("err = %v, want ErrProtected", err)
+		}
+		if err := os.Chmod(inScratch, 0o664); err != nil {
+			t.Fatal(err)
+		}
+
+		result, err := promote("star/2.7", query(idB), layer, layer, f.read)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.AlreadyFlat || result.ShadowedBy.Path != "" || len(result.Demoted) != want {
+			t.Errorf("result = %+v, want %d demoted", result, want)
+		}
+		if _, err := os.Stat(inScratch); !os.IsNotExist(err) {
+			t.Errorf("the nearer directory still holds the name: %v", err)
+		}
+		if data, _ := os.ReadFile(filepath.Join(home, "star--2.7.sqf")); string(data) != idB {
+			t.Error("the name does not give the promoted build")
+		}
+	}
+}
+
+// A build that only another layer has is not found.
+func TestPromoteLooksOnlyInTheLayer(t *testing.T) {
+	near, far := t.TempDir(), t.TempDir()
+	f := newFixture(t)
+	f.stored(far, "star/2.7", idB)
+	if _, err := promote("star/2.7", query(idB), []string{near}, []string{near, far}, f.read); !errors.Is(err, ErrNotFound) {
+		t.Errorf("err = %v, want ErrNotFound", err)
 	}
 }
 
@@ -157,7 +218,7 @@ func TestPromoteIsANoOpWhenAlreadyFlat(t *testing.T) {
 	f := newFixture(t)
 	flat := f.flat(root, "star/2.7", idA)
 
-	result, err := promote("star/2.7", query(idA), []string{root}, f.read)
+	result, err := promote("star/2.7", query(idA), []string{root}, []string{root}, f.read)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +242,7 @@ func TestPromoteRefusesAProtectedIncumbent(t *testing.T) {
 	}
 	defer os.Chmod(flat, 0o664) //nolint:errcheck
 
-	_, err := promote("star/2.7", query(idB), []string{root}, f.read)
+	_, err := promote("star/2.7", query(idB), []string{root}, []string{root}, f.read)
 	if !errors.Is(err, image.ErrProtected) {
 		t.Fatalf("error = %v, want ErrProtected", err)
 	}
@@ -201,15 +262,15 @@ func TestPromoteRepairsAnInterruptedSwap(t *testing.T) {
 	f.stored(root, "star/2.7", idA)
 	f.stored(root, "star/2.7", idB)
 
-	result, err := promote("star/2.7", query(idB), []string{root}, f.read)
+	result, err := promote("star/2.7", query(idB), []string{root}, []string{root}, f.read)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if want := filepath.Join(root, "star--2.7.sqf"); result.Promoted.Path != want {
 		t.Errorf("promoted to %q, want %q", result.Promoted.Path, want)
 	}
-	if result.DemotedTo != "" {
-		t.Errorf("demoted %q, but nothing held the bare name", result.DemotedTo)
+	if len(result.Demoted) != 0 {
+		t.Errorf("demoted %+v, but nothing held the bare name", result.Demoted)
 	}
 }
 
@@ -228,15 +289,15 @@ func TestDemoteLengthensACollidingPrefix(t *testing.T) {
 	}
 	f.write(filepath.Join(root, DirName, occupied), "star/2.7", strings.Repeat("c", 64))
 
-	result, err := promote("star/2.7", query(idB), []string{root}, f.read)
+	result, err := promote("star/2.7", query(idB), []string{root}, []string{root}, f.read)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if filepath.Base(result.DemotedTo) == occupied {
-		t.Fatalf("demotion overwrote the occupied filename %q", occupied)
-	}
-	if len(result.DemotedTo) == 0 {
+	if len(result.Demoted) != 1 {
 		t.Fatal("nothing was demoted")
+	}
+	if filepath.Base(result.Demoted[0].Path) == occupied {
+		t.Fatalf("demotion overwrote the occupied filename %q", occupied)
 	}
 	if _, err := os.Stat(flat); err == nil {
 		if data, _ := os.ReadFile(flat); string(data) == idA {
@@ -258,11 +319,11 @@ func TestPromoteMovesAnIncumbentInUse(t *testing.T) {
 	}
 	defer reader.Close() //nolint:errcheck
 
-	result, err := promote("star/2.7", query(idB), []string{root}, f.read)
+	result, err := promote("star/2.7", query(idB), []string{root}, []string{root}, f.read)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := image.CheckAvailable(result.DemotedTo, true); !errors.Is(err, image.ErrInUse) {
+	if err := image.CheckAvailable(result.Demoted[0].Path, true); !errors.Is(err, image.ErrInUse) {
 		t.Errorf("moved build: err = %v, want ErrInUse", err)
 	}
 	if err := image.CheckAvailable(flat, true); err != nil {

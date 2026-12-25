@@ -1,135 +1,190 @@
 package cmd
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
+	"slices"
 	"strings"
 
 	artifactcache "github.com/condatainer/condatainer/internal/artifact/cache"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
+	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/report"
 	"github.com/condatainer/condatainer/internal/store"
 	"github.com/condatainer/condatainer/internal/utils"
-	"github.com/condatainer/condatainer/internal/utils/units"
 	"github.com/spf13/cobra"
 )
 
-func newStoreListCmd() *cobra.Command {
-	var equivalence string
-	var jsonOutput bool
-	var all bool
-	var detail bool
-	cmd := &cobra.Command{
-		Use:     "list [flags] [name]",
-		Aliases: []string{"ls"},
-		Short:   "List store entries, or the builds that can stand in for one",
-		Long: `List store entries by address, grouped by images directory.
+// equivShownChars is how much of an equivalence key a row shows. It is short so
+// that a row with a long name fits 80 columns, and --equiv accepts it.
+const equivShownChars = 8
 
-- Give a name to list only its builds.
-- Each address can be pasted into the other store commands.
-- An identity in grey belongs to the build installed under the plain name.`,
+func newStoreListCmd() *cobra.Command {
+	var equivalence, layer string
+	var jsonOutput bool
+	cmd := &cobra.Command{
+		Use:     "list [flags] [terms...]",
+		Aliases: []string{"ls"},
+		Short:   "List every installed build by its address",
+		Long: `List every installed build by address, grouped by images directory.
+
+A mark after the address says which build it is:
+  (no mark)   the plain name resolves to it
+  (store)     it is in the store
+  (shadowed)  a nearer directory has the same plain name
+
+Builds of one name with the same equiv can stand in for each other.
+
+` + searchSyntaxHint,
 		Example: `  condatainer store list
-  condatainer store list star/2.7.11b --all --detail
+  condatainer store list star -l user
   condatainer store list star/2.7.11b --equiv 9f2c1ab`,
-		Args:         cobra.MaximumNArgs(1),
 		SilenceUsage: true,
 		RunE: func(_ *cobra.Command, args []string) error {
-			name := ""
-			if len(args) == 1 {
-				name = args[0]
+			dirs, err := storeLayerDirs(layer)
+			if err != nil {
+				return err
 			}
 			var found store.Report
 			if equivalence != "" {
-				if name == "" {
-					return errors.New("store list --equiv requires a name")
-				}
-				query, err := store.ParseIdentityQuery(equivalence)
-				if err != nil {
-					return err
-				}
-				found, err = store.Equivalent(name, query, nil)
-				if err != nil {
+				if found, err = equivalentBuilds(args, equivalence, dirs); err != nil {
 					return err
 				}
 			} else {
-				// Flat is opt-in: `store list` lists the store. But an overlay under
-				// the plain name is the one that currently answers to it, so any
-				// question about which build a name means needs --all to be
-				// answerable at all.
-				found = store.Scan(store.ScanOptions{Name: name, Stored: true, Flat: all})
+				found = searchBuilds(args, dirs)
 			}
-			store.SortReport(&found)
+			sortStoreList(found.Candidates)
 			if jsonOutput {
 				return report.Write(os.Stdout, storeListDoc(found))
 			}
-			return printStoreReport(found, detail)
+			switch {
+			case len(found.Candidates)+len(found.Issues) > 0:
+				printStoreReport(found, resolvedNames())
+			case len(args) > 0:
+				utils.PrintWarning(noInstalledMatch)
+			default:
+				utils.PrintMessage("No overlays are installed.")
+			}
+			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&all, "all", false, "Also list the overlay installed under the plain name")
-	cmd.Flags().BoolVar(&detail, "detail", false, "Show layout, size and path for each entry")
-	cmd.Flags().StringVar(&equivalence, "equiv", "", "List the installed builds that can stand in for an equivalence key or prefix")
+	cmd.Flags().StringVar(&equivalence, "equiv", "", "Only builds with this equivalence key; needs a full name")
+	storeLayerFlag(cmd, &layer, "Limit to a layer")
 	jsonFlag(cmd.Flags(), &jsonOutput)
 	return cmd
 }
 
-// printStoreReport lists entries grouped by images directory, as `list` does.
-//   - By default the address is the whole row, in columns: other store commands accept it. --detail adds layout, size and the filename relative to its directory heading.
-func printStoreReport(scanned store.Report, detail bool) error {
-	byRoot := map[string][]store.Candidate{}
-	var roots []string
-	for _, candidate := range scanned.Candidates {
-		if _, seen := byRoot[candidate.Root]; !seen {
-			roots = append(roots, candidate.Root)
-		}
-		byRoot[candidate.Root] = append(byRoot[candidate.Root], candidate)
+// searchBuilds scans the builds in dirs whose name matches terms, as `list` matches them. Nil dirs is every layer.
+func searchBuilds(terms, dirs []string) store.Report {
+	filters := normalizeFilters(terms)
+	distro := strings.ToLower(projectDefaultDistro())
+	var names []string
+	if len(filters) > 1 {
+		store.Scan(store.ScanOptions{Dirs: dirs, Match: func(name string) bool {
+			names = append(names, name)
+			return false
+		}})
 	}
+	query := newInstalledQuery(filters, slices.Values(names), distro)
+	return store.Scan(store.ScanOptions{Dirs: dirs, Match: func(name string) bool {
+		return query.MatchesInstalled(strings.ToLower(name), distro)
+	}})
+}
 
-	for i, root := range roots {
-		if i > 0 {
-			fmt.Println()
-		}
-		fmt.Println(dirHeader(root))
-		if !detail {
-			plain := make([]string, len(byRoot[root]))
-			styled := make([]string, len(byRoot[root]))
-			for j, candidate := range byRoot[root] {
-				plain[j] = storeAddress(candidate)
-				styled[j] = styleStoreAddress(candidate)
+// equivalentBuilds scans the builds in dirs of one full name that have an equivalence
+// key. Builds stand in for each other only under one name.
+func equivalentBuilds(args []string, equivalence string, dirs []string) (store.Report, error) {
+	if len(args) != 1 {
+		return store.Report{}, errors.New("--equiv needs one full name, such as star/2.7.11b")
+	}
+	query, err := store.ParseIdentityQuery(equivalence)
+	if err != nil {
+		return store.Report{}, err
+	}
+	builds := store.Scan(store.ScanOptions{Dirs: dirs, Name: args[0]})
+	if len(builds.Candidates) == 0 {
+		return store.Report{}, inLayer(dirs, fmt.Errorf("no build is named %s: --equiv needs a full name, such as star/2.7.11b", args[0]))
+	}
+	found, err := store.EquivalentIn(args[0], query, builds)
+	if err != nil {
+		return store.Report{}, inLayer(dirs, fmt.Errorf("no build of %s has the equivalence key %s", args[0], equivalence))
+	}
+	return found, nil
+}
+
+// resolvedNames maps each installed name to the path it resolves to. A directory
+// that cannot be read is left out, since the store scan reports it.
+func resolvedNames() map[string]string {
+	overlays, _ := image.ScanOverlays(image.ScanOptions{})
+	return image.FirstPaths(overlays)
+}
+
+// printStoreReport lists builds grouped by images directory, as `list` does. A
+// row is the address, its mark and the start of the equivalence key.
+//   - names is the path each installed name resolves to, which decides the mark.
+func printStoreReport(scanned store.Report, names map[string]string) {
+	width := 0
+	for _, candidate := range scanned.Candidates {
+		width = max(width, len(storeAddress(candidate)+storeMark(candidate, names[candidate.Name])))
+	}
+	root := ""
+	for i, candidate := range scanned.Candidates {
+		if candidate.Root != root {
+			if i > 0 {
+				fmt.Println()
 			}
-			printColumns(plain, styled, 0, terminalWidth())
-			continue
+			root = candidate.Root
+			fmt.Println(dirHeader(root))
 		}
-		for _, candidate := range byRoot[root] {
-			fmt.Fprintf(os.Stdout, "%-34s %-6s %9s  %s\n", storeAddress(candidate),
-				candidate.Layout, units.FormatSize(candidate.Size),
-				relativeTo(root, candidate.Path))
-		}
+		fmt.Println(storeRow(candidate, storeMark(candidate, names[candidate.Name]), width))
 	}
 	for _, issue := range scanned.Issues {
-		fmt.Fprintf(os.Stderr, "%-34s %s: %s\n", "invalid", issue.Path, issue.Error)
+		utils.PrintWarning("%s cannot be verified: %s", issue.Path, issue.Error)
 	}
-	return nil
 }
 
-// styleStoreAddress greys the identity of the build installed under the plain
-// name: that one answers to its name, so its identity is informational.
-func styleStoreAddress(candidate store.Candidate) string {
-	suffix := "@" + shortDigest(candidate.Identity)
-	if candidate.Layout == store.LayoutFlat {
-		return candidate.Name + utils.StyleDim(suffix)
-	}
-	return candidate.Name + suffix
+// storeRow is one line of the listing, with the equivalence key after width
+// columns. Both keys are grey, so the name and the mark stand out.
+func storeRow(candidate store.Candidate, mark string, width int) string {
+	pad := strings.Repeat(" ", width-len(storeAddress(candidate)+mark))
+	equiv := candidate.Equiv.SHA256
+	return candidate.Name + utils.StyleDim("@"+shortDigest(candidate.Identity)) + mark + pad +
+		"  " + utils.StyleDim("equiv "+equiv[:min(len(equiv), equivShownChars)])
 }
 
-// relativeTo renders a path against the directory heading it, falling back to
-// the absolute path when it lies elsewhere.
-func relativeTo(root, path string) string {
-	if rel, err := filepath.Rel(root, path); err == nil && !strings.HasPrefix(rel, "..") {
-		return rel
+// sortStoreList orders a scan as `list` does: directories nearest first, as they
+// were scanned. In a directory it goes by name, the plain-name build of a name
+// before its store entries.
+func sortStoreList(candidates []store.Candidate) {
+	rank := map[string]int{}
+	for _, candidate := range candidates {
+		if _, seen := rank[candidate.Root]; !seen {
+			rank[candidate.Root] = len(rank)
+		}
 	}
-	return path
+	slices.SortStableFunc(candidates, func(a, b store.Candidate) int {
+		return cmp.Or(
+			cmp.Compare(rank[a.Root], rank[b.Root]),
+			cmp.Compare(a.Name, b.Name),
+			cmp.Compare(a.Layout, b.Layout),
+			cmp.Compare(a.Path, b.Path),
+		)
+	})
+}
+
+// storeMark is what follows an address: "  (store)" for a store entry,
+// "  (shadowed)" for a plain-name build its name does not resolve to, and nothing
+// for one it does.
+func storeMark(candidate store.Candidate, resolved string) string {
+	switch {
+	case candidate.Layout == store.LayoutStored:
+		return "  (store)"
+	case candidate.Path != resolved:
+		return "  (shadowed)"
+	}
+	return ""
 }
 
 // storeAddress renders the address that selects one artifact, which is the form

@@ -87,8 +87,10 @@ type Update struct {
 
 // Batch collects mutations and commits them with one lock, reload, and atomic
 // gzip rewrite. Lookups still see records committed before the batch began.
+// Several goroutines may share one.
 type Batch struct {
 	cache   *Cache
+	mu      sync.Mutex // guards updates and forget
 	updates []Update
 	forget  []string
 }
@@ -308,6 +310,8 @@ func (b *Batch) Lookup(path string, info os.FileInfo) (Record, bool) {
 // Merge queues one mutation for Flush.
 func (b *Batch) Merge(path string, info os.FileInfo, update func(*Record)) {
 	abs := cleanAbsolute(path)
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	kept := b.forget[:0]
 	for _, forgotten := range b.forget {
 		if cleanAbsolute(forgotten) != abs {
@@ -321,6 +325,8 @@ func (b *Batch) Merge(path string, info os.FileInfo, update func(*Record)) {
 // Forget queues one removal for Flush.
 func (b *Batch) Forget(path string) {
 	abs := cleanAbsolute(path)
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	kept := b.updates[:0]
 	for _, update := range b.updates {
 		if cleanAbsolute(update.Path) != abs {
@@ -333,6 +339,8 @@ func (b *Batch) Forget(path string) {
 
 // Flush commits every queued mutation with one lock, reload, and atomic rewrite.
 func (b *Batch) Flush() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	updates := prepare(b.updates)
 	forget := make([]string, 0, len(b.forget))
 	for _, path := range b.forget {

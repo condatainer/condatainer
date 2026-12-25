@@ -9,7 +9,7 @@ import (
 )
 
 func newStorePathCmd() *cobra.Command {
-	var identity string
+	var identity, layer string
 	cmd := &cobra.Command{
 		Use:   "path [flags] <name>@<identity>",
 		Short: "Print the file path of one exact build",
@@ -25,14 +25,19 @@ func newStorePathCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			candidate, _, err := store.ResolveIdentity(name, query, nil)
+			dirs, err := storeLayerDirs(layer)
 			if err != nil {
 				return err
+			}
+			candidate, _, err := store.ResolveIdentity(name, query, dirs)
+			if err != nil {
+				return inLayer(dirs, err)
 			}
 			fmt.Fprintln(os.Stdout, candidate.Path)
 			return nil
 		},
 	}
 	cmd.Flags().StringVar(&identity, "identity", "", "Complete identity or unambiguous digest prefix")
+	storeLayerFlag(cmd, &layer, "Limit to a layer")
 	return cmd
 }

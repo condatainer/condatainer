@@ -35,21 +35,23 @@ var (
 // eCmd is a quick shortcut for executing commands with overlays
 var eCmd = &cobra.Command{
 	Use:   "e [flags] [overlays...] [-- command...]",
-	Short: "Shortcut for exec with overlays, writable by default",
-	Long: `Shortcut for ` + "`exec`" + ` with overlays given as arguments, writable by default.
+	Short: "Run a command with overlays, writable by default",
+	Long: `Run a command in a container, like exec, with the overlays as arguments.
+With no command, it starts bash.
 
-- Overlays and flags go before --, the command goes after it.
-- Loads environment overlay from the current directory unless -n is set.
-- Extra Apptainer flags must use --flag=value format (no space).
+- Overlays and flags go before --, and the command goes after it.
+- .img overlays are writable. -r makes them read-only.
+- Other flags go to Apptainer. Write a value with =, as in --home=/custom.
 
-The environment overlay is the first of these in the current directory:
-  1. env-$USER.img or .ext3, else env.img or .ext3, with its env.sqf.
-  2. env.sqf alone, when there is no writable overlay.`,
+With no environment overlay named, e loads one from the current directory.
+-n turns this off. The first one found is used:
+  1. env-$USER.img, else env.img, with the snapshot env.sqf when there is one
+  2. env.sqf alone, read-only`,
 	Example: `  condatainer e                               # Load env.img if present
   condatainer e testing.img
-  condatainer e samtools/1.22 bcftools/1.20
-  condatainer e samtools/1.22 -- samtools     # Run a command
-  condatainer e --home=/custom samtools/1.22  # Pass Apptainer flags`,
+  condatainer e samtools/1.22 bcftools/1.22   # Start bash with both
+  condatainer e samtools/1.22 -- samtools view file.bam
+  condatainer e --home=/custom samtools/1.22  # An Apptainer flag`,
 	SilenceUsage: true,
 	RunE:         runE,
 }
@@ -58,7 +60,7 @@ func init() {
 	rootCmd.AddCommand(eCmd)
 
 	eCmd.Flags().BoolVarP(&eReadOnly, "read-only", "r", false, "Mount .img overlays as read-only (default: writable)")
-	eCmd.Flags().BoolVarP(&eNoAutoload, "no-autoload", "n", false, "Disable auto-loading the environment overlay")
+	eCmd.Flags().BoolVarP(&eNoAutoload, "no-autoload", "n", false, "Do not load the environment overlay of the current directory")
 	eCmd.Flags().BoolVarP(&eFakeroot, "fakeroot", "f", false, "Run with fakeroot privileges")
 	eCmd.Flags().BoolVar(&eLoadGPU, "load-gpu", false, "Make the host GPU available even if autoload_gpu is off")
 	eActivation = string(container.ActivationAll)
@@ -90,6 +92,9 @@ func runE(cmd *cobra.Command, args []string) error {
 	if err := applyProjectFlag(eProjectDir); err != nil {
 		return err
 	}
+	if err := checkFlagEnv(eEnvSettings); err != nil {
+		return err
+	}
 	binds, err := flagBinds(eBindPaths)
 	if err != nil {
 		return err
@@ -98,6 +103,9 @@ func runE(cmd *cobra.Command, args []string) error {
 	// STRICT parsing: everything before -- is overlay/flag, after is command
 	overlays, commands, apptainerFlags, err := parseEArgs(cmd, args)
 	if err != nil {
+		return err
+	}
+	if err := refuseExecFlags(apptainerFlags); err != nil {
 		return err
 	}
 
@@ -267,6 +275,25 @@ func unavailableHint(img, snapshot string, readOnly bool) string {
 	return ""
 }
 
+var (
+	errENoOverlayFlag  = errors.New("e has no -o: give overlays as arguments")
+	errENoWritableFlag = errors.New("e has no -w: .img overlays are writable by default")
+)
+
+// refuseExecFlags refuses the -o and -w of exec among the flags e would pass to Apptainer, alone or joined (-wo).
+//   - --overlay=FILE is a whole Apptainer flag and is passed on.
+func refuseExecFlags(apptainerFlags []string) error {
+	for _, flag := range apptainerFlags {
+		switch {
+		case flag == "--overlay", strings.HasPrefix(flag, "-o"):
+			return errENoOverlayFlag
+		case flag == "--writable", strings.HasPrefix(flag, "-w"):
+			return errENoWritableFlag
+		}
+	}
+	return nil
+}
+
 func parseEArgs(cmd *cobra.Command, args []string) (overlays, commands, apptainerFlags []string, err error) {
 	// Parse os.Args directly to catch unknown flags that Cobra filtered out
 	eIdx := -1
@@ -314,7 +341,10 @@ func parseEArgs(cmd *cobra.Command, args []string) (overlays, commands, apptaine
 		// Before -- (overlay/flag section)
 
 		// Skip the command's own flags (already handled by cobra)
-		if own, valueFollows := ownFlag(tokens, arg); own {
+		if own, valueFollows, rest := ownFlag(tokens, arg); own {
+			if rest != "" {
+				apptainerFlags = append(apptainerFlags, rest)
+			}
 			if valueFollows && i+1 < len(os.Args) {
 				i++ // Skip value
 			}

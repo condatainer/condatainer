@@ -221,11 +221,16 @@ condatainer exec \
   -o grch38/salmon/2.7.0/gencode47-k31
 ```
 
+Each `-o` takes one overlay:
+
+- **A name**, such as `salmon/2.7.0`. A tool or OS name can be shorter: `salmon` or `salmon/2` uses the newest installed version it matches.
+- **A file**, such as `./rnaseq.sqf` or `env.img`.
+
 Inside the container:
 
-- **OS Default:** If no OS overlay specified, the `<default_distro>/base` will be used. 
-- **Software PATH Edit** `<prefix>/bin` will be added to container's `PATH`.
-- **Data ENVs** Data overlays expose their files by setting specific environment variables (like `$SALMON_INDEX_DIR`). The interactive shell will list these variables. They can be found via `condatainer info <name>`.
+- **System:** With no OS overlay, the container uses `<default_distro>/base`, such as `ubuntu24/base`.
+- **Programs:** The programs of each overlay are on `PATH`, so you can run them by name.
+- **Data:** A data overlay sets environment variables that point to its files, such as `$SALMON_INDEX_DIR`. The Bash shell lists them when it starts, and `condatainer info <name>` shows them too.
 
 :::caution
 Never write a data overlay's variables directly on an `exec` or `e` command line. The host shell expands them before the container starts, and there they are empty:
@@ -248,10 +253,7 @@ condatainer exec -o salmon/2.7.0 \
 ```
 :::
 
-The `e` command is a convenient shorthand for `exec`:
-
-- Module overlay names as direct arguments.
-- Auto load writable [environment overlay](environments.md) `env.img`.
+The `e` command is a shorter way to write `exec`. Overlays go before `--` without `-o`, and the command goes after it:
 
 ```bash
 condatainer e salmon/2.7.0 \
@@ -259,12 +261,29 @@ condatainer e salmon/2.7.0 \
   -- salmon --version
 ```
 
+`e` also loads an [environment overlay](environments.md) from the current directory. It uses the first of these it finds:
+
+1. `env-$USER.img`, your own one in a shared directory
+2. `env.img`
+3. `env.sqf`, a read-only snapshot
+
+It loads none of them when you name an environment overlay yourself, or with `-n`.
+
+`exec` and `e` open `.img` overlays differently:
+
+| Command | `.img` overlays | To change it |
+|---|---|---|
+| `exec` | read-only | `-w` makes them writable |
+| `e` | writable | `-r` makes them read-only |
+
 **Useful flags for `exec`, `e` and `run`:**
 
 | Flag | Effect |
 |---|---|
 | `--bind HOST[:CONTAINER[:ro\|rw]]` | Make a host path available inside the container. |
 | `--env KEY=VALUE` | Set an environment variable inside the container. |
+| `--fakeroot` | Appear as `root` inside the container. |
+| `--usage` | Print the time, CPU and memory the command used. `exec` and `run` only. |
 
 **`--bind`:**
 
@@ -278,13 +297,19 @@ condatainer e salmon/2.7.0 \
 - A `$` in an `--env` value is read inside the container, where `$HOME` is the container's `HOME` and `$PATH` is its `PATH`.
 - Use `\$` for a literal `$`.
 
+**Apptainer flags:** `exec` and `e` pass any flag they do not know to Apptainer. Write its value with `=`:
+
+```bash
+condatainer exec --home=/custom -o salmon/2.7.0 salmon --version
+```
+
 ### GPUs
 
 When the node has an NVIDIA or AMD GPU, `exec`, `e`, `run` and [helpers](helper.mdx) make it available inside the container automatically. To request GPUs from the scheduler, see [Important Resource Flags](scheduler.mdx#important-resource-flags).
 
 - To turn this off, run `condatainer config set autoload_gpu false` (see [Configuration](config.md)).
 - With it off, `run` and helpers still use the GPU when they request one with `-g` or a `#GPU:` line.
-- With it off, `exec --load-gpu` makes the GPU available for that one command.
+- With it off, `--load-gpu` on `exec` or `e` makes the GPU available for that one command.
 
 ### In a script
 

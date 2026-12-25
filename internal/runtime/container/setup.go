@@ -247,17 +247,10 @@ func buildEnvironment(overlays []string, lastImg string, envMounted bool, cfg Se
 		)
 	}
 
-	// Add user-specified environment variables (with validation)
+	// Add user-specified environment variables
 	for _, setting := range cfg.EnvSettings {
 		setting = strings.TrimSpace(setting)
 		if setting == "" {
-			continue
-		}
-		if !strings.Contains(setting, "=") {
-			diagnostics = append(diagnostics, Diagnostic{
-				Level:   "warn",
-				Message: fmt.Sprintf("Invalid env setting %s. It should be in KEY=VALUE format. Skipping.", setting),
-			})
 			continue
 		}
 		envList = append(envList, setting)
@@ -361,14 +354,14 @@ func AutoEnableFakeroot(lastImg string, writable bool, currentFakeroot bool) (bo
 
 // ensureSingleImage checks that at most one .img overlay is specified
 func ensureSingleImage(overlays []string) error {
-	imgCount := 0
+	var imgs []string
 	for _, overlay := range overlays {
-		if utils.IsWritableLayer(cleanOverlayPath(overlay)) {
-			imgCount++
+		if path := cleanOverlayPath(overlay); utils.IsWritableLayer(path) {
+			imgs = append(imgs, path)
 		}
 	}
-	if imgCount > 1 {
-		return fmt.Errorf("only one .img overlay is allowed, found %d", imgCount)
+	if len(imgs) > 1 {
+		return fmt.Errorf("only one .img overlay is allowed, found %d: %s", len(imgs), strings.Join(imgs, ", "))
 	}
 	return nil
 }

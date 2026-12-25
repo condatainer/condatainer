@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/condatainer/condatainer/cmd/internal/ui"
@@ -33,17 +35,25 @@ var execUsage bool
 var execCmd = &execCommand{
 	Command: cobra.Command{
 		Use:          "exec [flags] [command...]",
-		Short:        "Execute a command with overlays",
+		Short:        "Run a command with overlays",
 		SilenceUsage: true,
-		Long: `Execute a command inside a container with specified overlays.
+		Long: `Run a command in a container with the overlays you name.
+With no command, it starts bash.
 
-- All positional arguments form the command (default: bash).
-- Extra Apptainer flags must use --flag=value format (no space).`,
+Each -o takes one of these:
+  samtools/1.22  An installed overlay; samtools takes the newest version
+  ./env.img      An overlay file (.sqf, .img or .sif)
+
+- Flags go before the command. What follows the command belongs to it.
+- .img overlays are read-only. -w makes them writable.
+- With no OS overlay, the container uses <default_distro>/base.
+- In a project, names use the versions the project pins.
+- Other flags go to Apptainer. Write a value with =, as in --home=/custom.`,
 		Example: `  condatainer exec -o samtools/1.22 samtools view file.bam
-  condatainer exec -w -o env.img
-  condatainer exec --env MYVAR=value -o samtools/1.22 bash
-  # Apptainer flags take the --flag=value form
-  condatainer exec --nv --home=/custom -o samtools/1.22 python gpu_script.py`,
+  condatainer exec -o samtools/1.22 -o bcftools/1.22  # Start bash with both
+  condatainer exec -w -o env.img                      # Change env.img
+  condatainer exec --env THREADS=4 -o samtools/1.22 bash sort.sh
+  condatainer exec --home=/custom -o samtools/1.22    # An Apptainer flag`,
 		RunE: runExec,
 	},
 }
@@ -74,6 +84,9 @@ func runExec(cmd *cobra.Command, args []string) error {
 		return cmd.Help()
 	}
 	if err := applyProjectFlag(execProjectDir); err != nil {
+		return err
+	}
+	if err := checkFlagEnv(execFlags.EnvSettings); err != nil {
 		return err
 	}
 	binds, err := flagBinds(execFlags.BindPaths)
@@ -167,6 +180,22 @@ func execHostRunKind() string {
 		return hostrun.KindHelper
 	}
 	return hostrun.KindExec
+}
+
+// markExecCommand puts -- before the command of an exec command line, so cobra reads no flag of the command.
+//   - Without it, cobra takes the word after an Apptainer flag with no value (--nv samtools) as the value of that flag.
+//   - args are the arguments of condatainer. Those of another subcommand, or with a typed --, are returned as they are.
+func markExecCommand(args []string) []string {
+	sub := slices.IndexFunc(args, func(arg string) bool { return !strings.HasPrefix(arg, "-") })
+	if sub < 0 || args[sub] != execCmd.Name() {
+		return args
+	}
+	start, _ := commandStart(flagTokens(&execCmd.Command), args[sub+1:])
+	start += sub + 1
+	if start == len(args) || slices.Contains(args[:start], "--") {
+		return args
+	}
+	return slices.Insert(slices.Clone(args), start, "--")
 }
 
 func execHelpRequested(args []string) bool {

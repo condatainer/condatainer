@@ -320,6 +320,7 @@ quant_20261225_141530_1_sample1_condition_A.log
 quant_20261225_141530_2_sample2_condition_B.log
 ```
 
+- Characters other than letters, numbers, `_` and `-` become `_` in the log name, and long lines are cut at 40 characters. Your script still gets the line as you wrote it.
 - With an array, `-o` chooses only the directory: `-o log/quant.log` puts these files in `log/`.
 - With `-e` or `#ERROR:`, each line writes a `.out` and a `.err` file instead of one `.log`.
 

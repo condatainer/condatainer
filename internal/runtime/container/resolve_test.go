@@ -3,15 +3,20 @@ package container
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
-// A missing .sqf gets the plain message: it never pairs with anything.
-func TestMissingOverlayErrorSqf(t *testing.T) {
-	err := missingOverlayError("/proj/tool.sqf")
-	if err == nil || !strings.Contains(err.Error(), "/proj/tool.sqf") || strings.Contains(err.Error(), "snapshot") {
-		t.Fatalf("err = %v, want a plain not-found message", err)
+// Every overlay that is not there is in one list, as it was given, and one that is there is not.
+func TestResolveOverlayPathsListsMissing(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	if err := os.WriteFile(filepath.Join(dir, "here.sqf"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := ResolveOverlayPaths([]string{"samtools/1.22", "here.sqf", "gone.sqf:ro", "env.img"})
+	want := "missing overlays:\n  - samtools/1.22\n  - gone.sqf\n  - env.img"
+	if err == nil || err.Error() != want {
+		t.Fatalf("err = %v, want %q", err, want)
 	}
 }
 
@@ -37,34 +42,17 @@ func TestResolveOverlayPathsRelativeSif(t *testing.T) {
 	}
 }
 
-// A missing .img with no paired snapshot also gets the plain message —
-// nothing to point the reader at.
-func TestMissingOverlayErrorImgNoSnapshot(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "env.img")
-	err := missingOverlayError(path)
-	if err == nil || strings.Contains(err.Error(), "snapshot") {
-		t.Fatalf("err = %v, want a plain not-found message", err)
-	}
-}
-
-// A missing .img that would have paired with a real snapshot names it and the
-// two ways to proceed, rather than silently substituting the read-only .sqf.
-func TestMissingOverlayErrorImgWithSnapshot(t *testing.T) {
+// A missing .img that pairs with a snapshot names it, and the read-only .sqf is not mounted in its place.
+func TestResolveOverlayPathsMissingImgWithSnapshot(t *testing.T) {
 	requireSquashfsTools(t)
 	t.Setenv("USER", "alice")
 	dir := t.TempDir()
-	snapshot := filepath.Join(dir, "env.sqf")
-	packRuntimeSqf(t, snapshot, envRuntime())
-	imgPath := filepath.Join(dir, "env-alice.img")
+	packRuntimeSqf(t, filepath.Join(dir, "env.sqf"), envRuntime())
+	img := filepath.Join(dir, "env-alice.img")
 
-	err := missingOverlayError(imgPath)
-	if err == nil {
-		t.Fatal("expected an error")
-	}
-	for _, want := range []string{imgPath, snapshot, "overlay create", "exec -o"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("error %q does not mention %q", err, want)
-		}
+	_, err := ResolveOverlayPaths([]string{img})
+	want := "missing overlays:\n  - " + img + "  (its snapshot env.sqf exists)"
+	if err == nil || err.Error() != want {
+		t.Fatalf("err = %v, want %q", err, want)
 	}
 }

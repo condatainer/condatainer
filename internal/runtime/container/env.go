@@ -14,6 +14,7 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/image"
+	"github.com/condatainer/condatainer/internal/image/tool"
 	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/toolpath"
 	"github.com/condatainer/condatainer/internal/utils"
@@ -123,7 +124,7 @@ func inImageDir(path string) bool {
 
 // degradeDiagnostic turns a failed runtime read into the message the user sees.
 //
-// The three cases are kept apart so a broken host never reads as a broken image:
+// The cases are kept apart so a broken host never reads as a broken image:
 // absent runtime metadata is expected for anything built before the format and
 // for a plain Apptainer .sif, while a present-but-unreadable document, or a
 // missing tool, is something the user can act on.
@@ -144,6 +145,11 @@ func degradeDiagnostic(path string, err error) *Diagnostic {
 		return &Diagnostic{
 			Level:   "warn",
 			Message: fmt.Sprintf("cannot read metadata from %s: %v. Install squashfs-tools to restore environment setup.", name, err),
+		}
+	case errors.Is(err, tool.ErrCorrupt):
+		return &Diagnostic{
+			Level:   "warn",
+			Message: fmt.Sprintf("%s is corrupt or not an overlay, so it contributes no environment.", name),
 		}
 	default:
 		return &Diagnostic{

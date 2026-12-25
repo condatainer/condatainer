@@ -216,6 +216,17 @@ func TestFlagBinds(t *testing.T) {
 	}
 }
 
+func TestCheckFlagEnv(t *testing.T) {
+	if err := checkFlagEnv([]string{"A=1", "B=", "C=x=y", ""}); err != nil {
+		t.Errorf("err = %v, want all accepted", err)
+	}
+	for _, bad := range []string{"FOO", "=1"} {
+		if err := checkFlagEnv([]string{"A=1", bad}); !errors.Is(err, errNotEnvSetting) || !strings.Contains(err.Error(), bad) {
+			t.Errorf("--env %s: err = %v, want it refused by name", bad, err)
+		}
+	}
+}
+
 // Every command with --layer or --source completes it.
 func TestLayerAndSourceFlagCompletion(t *testing.T) {
 	var check func(*cobra.Command)

@@ -186,13 +186,20 @@ func Prepare(ctx context.Context, options Options) (*Plan, error) {
 	}, nil
 }
 
+// commandCheck stops with exit code 127 when the container has no command of the name. A path is left to exec, which reports it.
+const commandCheck = `case $1 in
+  */*) ;;
+  *) type -P -- "$1" >/dev/null || { printf '%s: command not found in the container\n' "$1" >&2; exit 127; } ;;
+esac
+`
+
 // wrapWithActivation rewraps command into one bash -c invocation that runs
 // activation first, then execs the original command/argv in its place —
 // activation is shell script sourced into the running shell, so it must run
 // ahead of the real command inside the same process rather than as a
 // separate step.
 func wrapWithActivation(activation string, command []string) []string {
-	script := activation + "exec \"$@\"\n"
+	script := activation + commandCheck + "exec \"$@\"\n"
 	return append([]string{"bash", "-c", script, "cnt-activate"}, command...)
 }
 

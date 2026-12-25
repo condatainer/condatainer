@@ -253,6 +253,7 @@ func Execute() {
 
 	rejectUnknownSubcommands(rootCmd)
 	usage.Watch(ctx)
+	rootCmd.SetArgs(markExecCommand(os.Args[1:]))
 	if err := rootCmd.ExecuteContext(ctx); err != nil {
 		// Cobra's automatic error printing is silenced. For Apptainer errors
 		// print only the captured output (trimmed) and exit with non-zero

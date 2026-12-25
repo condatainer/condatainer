@@ -184,3 +184,16 @@ func TestReportAutoloadedPin(t *testing.T) {
 		t.Errorf("an .img that cannot be used loads no environment: %q", got)
 	}
 }
+
+// e names the exec flags it does not have, and leaves every other flag to Apptainer.
+func TestRefuseExecFlags(t *testing.T) {
+	for flag, want := range map[string]error{
+		"-o": errENoOverlayFlag, "-oenv.img": errENoOverlayFlag, "--overlay": errENoOverlayFlag,
+		"-w": errENoWritableFlag, "-wo": errENoWritableFlag, "--writable": errENoWritableFlag,
+		"--overlay=env.img": nil, "--writable-tmpfs": nil, "--nv": nil, "-B/work:/w": nil,
+	} {
+		if err := refuseExecFlags([]string{"--nv", flag}); err != want {
+			t.Errorf("%s: err = %v, want %v", flag, err, want)
+		}
+	}
+}

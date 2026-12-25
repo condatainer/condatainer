@@ -155,6 +155,7 @@ Runs the lifecycle of a helper service job: resolve params, check overlays, subm
   - A failed SLURM cancel is a stop only when the job is gone by `squeue`. If the controller does not answer, the run stays active and ends at its real end time.
 - The wrapper runs the container in the background and `wait`s, since bash defers a trap while a foreground command runs.
 - Its trap forwards TERM to `condatainer exec` and keeps waiting, so images are unmounted before `done` is recorded (exit code 130).
+- Only 130 and 143 count as a stop. Another code above 128 is a failure: 137 is often a memory limit, and Apptainer gives 255 for a container it cannot start.
 - `--stop-grace` is `stopGraceSecs`, kept inside the scheduler's TERM-to-KILL delay.
   - Killing a writable image's `fuse2fs` mount leaves the image needing recovery.
   - Nothing in the wrapper kills the container before that delay expires.

@@ -523,11 +523,7 @@ func (w *watcher) closeDone(id string, exitCode int, endedAt time.Time) {
 		w.s.proxies.Close(id)
 		logging.FromContext(w.s.ctx).Debug("server: helper done, tunnel closed", "id", id, "exit", exitCode)
 	}
-	status := "done"
-	if exitCode != 0 && exitCode < 128 { // Treat SIGINT and SIGTERM as done
-		status = "failed"
-	}
-	_ = helper.UpdateHistoryStatus(id, status, endedAt)
+	_ = helper.UpdateHistoryStatus(id, helper.EndStatus(exitCode), endedAt)
 	invalidateHistoryCache()
 	w.done[id] = struct{}{}
 	delete(w.offsets, id)

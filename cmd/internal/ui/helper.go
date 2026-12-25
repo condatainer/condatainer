@@ -78,10 +78,8 @@ func MonitorHelper(ctx context.Context, id string) error {
 			}
 
 			if r.Done != nil {
-				status := "failed"
-				if r.Done.ExitCode == 0 || r.Done.ExitCode >= 128 { // 128+ is a signal: a stop
-					status = "done"
-				} else {
+				status := helper.EndStatus(r.Done.ExitCode)
+				if status == "failed" {
 					utils.PrintError("Helper %s failed (exit %d). Log: %s",
 						id, r.Done.ExitCode, helper.JobLogFilePath(id))
 				}

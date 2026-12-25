@@ -124,3 +124,12 @@ func TestAppendHistoryDuringRewrites(t *testing.T) {
 		t.Errorf("the history holds %d runs, %v; want %d", len(runs), err, added+1)
 	}
 }
+
+// A stop is not a failure. A killed or crashed app and a container that did not start are.
+func TestEndStatus(t *testing.T) {
+	for code, want := range map[int]string{0: "done", 130: "done", 143: "done", 1: "failed", 134: "failed", 137: "failed", 139: "failed", 255: "failed"} {
+		if got := EndStatus(code); got != want {
+			t.Errorf("EndStatus(%d) = %s, want %s", code, got, want)
+		}
+	}
+}

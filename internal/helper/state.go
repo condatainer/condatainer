@@ -693,6 +693,17 @@ func isActiveStatus(status string) bool {
 	return status == "pending" || status == "starting" || status == "running"
 }
 
+// EndStatus is the status of a run that ended with exitCode: "done" for 0 and for a stop, else "failed".
+//   - A stop is 130, which the wrapper records for one, or 143, an app ended by SIGTERM.
+//   - Any other signal is a failure, such as 137 when the memory ran out. So is 255, a container that did not start.
+func EndStatus(exitCode int) string {
+	switch exitCode {
+	case 0, 130, 143:
+		return "done"
+	}
+	return "failed"
+}
+
 // RunningHelpers returns the runs with an active status that are still alive, and closes the record of one that ended.
 //   - A run ended when it wrote a done event, when its walltime ran out, or when its headless lock is released.
 //   - A queued run has no walltime yet. It ended only when the scheduler no longer has its job.
@@ -714,11 +725,7 @@ func RunningHelpers(name string) ([]*HelperRun, error) {
 		}
 		done, _ := ReadDoneEvent(r.ID)
 		if done != nil {
-			status := "done"
-			if done.ExitCode != 0 && done.ExitCode < 128 {
-				status = "failed"
-			}
-			_ = UpdateHistoryStatus(r.ID, status, done.Ts)
+			_ = UpdateHistoryStatus(r.ID, EndStatus(done.ExitCode), done.Ts)
 			continue
 		}
 		// Walltime elapsed: treat as done even without a done event (e.g. SIGKILL).

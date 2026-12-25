@@ -70,6 +70,19 @@ func TestPlanRunRefusesAMissingEnvBeforeBuilding(t *testing.T) {
 	}
 }
 
+// A relative environment overlay, as a reused run records it, is read from the run's folder and not from the caller's.
+func TestPlanRunReadsARelativeEnvFromTheRunsFolder(t *testing.T) {
+	script := writePlanHelper(t, "#ENV_REQUIRED:\n#PARAM: auth desc=login\n")
+	cwd := t.TempDir()
+	plan, err := PlanRun(t.Context(), RunOptions{ScriptName: "demo", ScriptPath: script, CWD: cwd, EnvImg: "sub/my.img", NoSubmit: true})
+	if plan == nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(cwd, "sub", "my.img"); plan.Options.EnvImg != want {
+		t.Errorf("EnvImg = %q, want %q", plan.Options.EnvImg, want)
+	}
+}
+
 // A missing slot and a missing env are found together, so one table shows both.
 func TestPlanRunReportsAMissingEnvBesideMissingValues(t *testing.T) {
 	script := writePlanHelper(t, "#SLOT: r choices=r/4.4,r/4.5 desc=R\n#ENV_PACKAGE: r-base min=4.4\n")

@@ -454,7 +454,8 @@ async function rerunJob(jobOrId) {
     partition: job.partition || '',
     noProject: !!job.no_project,
     cwd:     job.cwd     || '',
-    overlay: job.env_overlay || '',
+    // Recorded relative to the run's folder. The form's checks need the full path.
+    overlay: job.env_overlay && job.cwd && !job.env_overlay.startsWith('/') ? job.cwd + '/' + job.env_overlay : job.env_overlay || '',
     modules:   (job.overlays || []).map(p => allOverlays.find(o => o.name === p || o.path === p)).filter(Boolean),
     externals: (job.overlays || []).filter(p => !allOverlays.find(o => o.name === p || o.path === p)),
     params:  job.params  || {},

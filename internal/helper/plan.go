@@ -169,11 +169,15 @@ func (e *ErrEnvMissing) Error() string {
 //   - It restores the missing pins and builds the missing names before it resolves them.
 //   - Returns typed errors (*ErrMissingValues, *ErrSingletonRunning, *ErrEnvInUse, *ErrEnvMissing, *ErrMissingPackages) so callers can react contextually.
 //   - Other errors are plain.
+//   - A relative environment overlay is read from opts.CWD, where the job reads it.
 //   - The checks run in this order: params and slots with no value, the pins, the env overlay and its packages, then the overlays that are built when missing.
 //   - A missing env overlay is found beside missing values, in *ErrMissingValues.Env.
 //   - On an error after the script is read, the plan comes back beside it with what was resolved so far: the options, the header, the resources and the parameters, and the slots that bound, which name no overlay yet.
 func PlanRun(ctx context.Context, opts RunOptions) (*RunPlan, error) {
 	logger := logging.FromContext(ctx)
+	if opts.EnvImg != "" && !filepath.IsAbs(opts.EnvImg) {
+		opts.EnvImg = filepath.Join(utils.ResolveWD(opts.CWD), opts.EnvImg)
+	}
 
 	h, err := helperscript.Read(opts.ScriptPath)
 	var bad *notation.FileError

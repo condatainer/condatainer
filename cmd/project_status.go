@@ -43,10 +43,16 @@ func newProjectStatusCmd() *cobra.Command {
 			}
 			utils.PrintMessage("Project: %s", status.Root)
 			pins := utils.Count(status.PinCount, "pin")
-			if len(status.Unpinned)+len(status.StalePins)+len(status.Findings)+len(status.ChangedFiles) == 0 {
+			if !status.NoBase && len(status.Problems)+len(status.Unpinned)+len(status.StalePins)+len(status.Findings)+len(status.ChangedFiles) == 0 {
 				pins += ". Every dependency is pinned."
 			}
 			utils.PrintMessage("%s", pins)
+			if status.NoBase {
+				utils.PrintWarning("%s", noBase)
+			}
+			for _, problem := range status.Problems {
+				utils.PrintWarning("%s", problem)
+			}
 			for _, problem := range status.UnreadGitignores {
 				warnUnreadGitignore(errors.New(problem))
 			}

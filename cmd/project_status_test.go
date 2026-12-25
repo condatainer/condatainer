@@ -1,6 +1,8 @@
 package cmd
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -12,13 +14,14 @@ func TestProjectStatusWarnsOfWhatValidateFailsOn(t *testing.T) {
 	root := newProject(t)
 	writeScript(t, root, "run.sh", "#DEP: star/2.7.11b\nrun\n")
 	l := lock.New()
+	l.Pins[lock.BaseKey] = pinOf(vendorArtifact(t, root, "ubuntu24/base", "echo base\n"))
 	l.Pins["star/2.7.11b"] = pinOf(vendorArtifact(t, root, "star/2.7.11b", "echo star\n"))
 	if err := lock.Publish(root, l); err != nil {
 		t.Fatal(err)
 	}
 	const fine = "Every dependency is pinned."
 	out, err := runConsole(t, "project", "status")
-	if err != nil || !strings.Contains(out, "1 pin. "+fine) {
+	if err != nil || !strings.Contains(out, "2 pins. "+fine) {
 		t.Errorf("err = %v, status of a pinned project:\n%s", err, out)
 	}
 
@@ -34,5 +37,32 @@ func TestProjectStatusWarnsOfWhatValidateFailsOn(t *testing.T) {
 	}
 	if strings.Contains(out, fine) {
 		t.Errorf("status says nothing is wrong:\n%s", out)
+	}
+}
+
+func TestProjectStatusWarnsOfAMissingBase(t *testing.T) {
+	newProject(t)
+	out, err := runConsole(t, "project", "status")
+	if err != nil || !strings.Contains(out, noBase) || strings.Contains(out, "Every dependency") {
+		t.Errorf("err = %v, status with no base:\n%s", err, out)
+	}
+}
+
+func TestProjectStatusWarnsOfDamagedRecords(t *testing.T) {
+	root := newProject(t)
+	writeScript(t, root, "run.sh", "#DEP: star/2.7.11b\nrun\n")
+	artifact := vendorArtifact(t, root, "star/2.7.11b", "echo star\n")
+	l := lock.New()
+	l.Pins[lock.BaseKey] = pinOf(vendorArtifact(t, root, "ubuntu24/base", "echo base\n"))
+	l.Pins["star/2.7.11b"] = pinOf(artifact)
+	if err := lock.Publish(root, l); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(lock.Dir(root), artifact)); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runConsole(t, "project", "status")
+	if err != nil || !strings.Contains(out, artifact) || strings.Contains(out, "Every dependency") {
+		t.Errorf("err = %v, status over damaged records:\n%s", err, out)
 	}
 }

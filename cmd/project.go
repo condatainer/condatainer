@@ -341,14 +341,15 @@ func stalePinProblem(key string) string {
 	return key + " is pinned, but no script declares it"
 }
 
-// missingBaseProblem is the one line `project validate`/`push` add when no
-// root is pinned, or "" when one is. `project lock` pins one when there is
-// none, so the only way to reach this is a hand-edited lock.
+// noBase is the line for a project that pins no base, as when the distro's base was not installed at `project init`.
+const noBase = "no base is pinned; run `condatainer project lock`"
+
+// missingBaseProblem is noBase for a lock with no base pin, else "".
 func missingBaseProblem(l *lock.Lock) string {
 	if _, ok := l.Pins[lock.BaseKey]; ok {
 		return ""
 	}
-	return "no base is pinned; run `condatainer project lock`"
+	return noBase
 }
 
 func problemStrings(problems []lock.Problem) []string {

@@ -18,6 +18,7 @@ import (
 	"github.com/condatainer/condatainer/internal/build"
 	"github.com/condatainer/condatainer/internal/conda"
 	"github.com/condatainer/condatainer/internal/project/lock"
+	"github.com/condatainer/condatainer/internal/store"
 )
 
 // A project whose artifacts are all present acquires nothing and reports each
@@ -609,5 +610,46 @@ func TestPlaceAtRefusesADestinationInUse(t *testing.T) {
 	}
 	if data, _ := os.ReadFile(destination); string(data) != "old" {
 		t.Errorf("a file in use now holds %q", data)
+	}
+}
+
+// A copy is the file its name pin has, beside which nothing is left, and a source that is gone fails the copy alone.
+func TestRunCopiesTheNamedArtifactToItsPath(t *testing.T) {
+	root, l, _, _, at := bothWays(t)
+	source := filepath.Join(t.TempDir(), "tool.sqf")
+	if err := os.WriteFile(source, []byte("the named build"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	opts := Options{lookupAt: missingAt, lookup: func(name string, keys meta.Keys, _ Match, _ []string) (store.Candidate, bool) {
+		return store.Candidate{Name: name, Path: source, Identity: keys.Identity, Equiv: keys.Equiv}, true
+	}}
+	report, err := Run(context.Background(), root, l, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var copied []Result
+	for _, result := range report.Results {
+		if result.Outcome == OutcomeCopied {
+			copied = append(copied, result)
+		}
+	}
+	if len(copied) != 1 || copied[0].Path != at || copied[0].Destination != "overlays/tool.sqf" {
+		t.Errorf("copied = %#v", copied)
+	}
+	if data, _ := os.ReadFile(at); string(data) != "the named build" {
+		t.Errorf("the path holds %q", data)
+	}
+	if left, _ := os.ReadDir(filepath.Dir(at)); len(left) != 1 {
+		t.Errorf("left beside the copy: %v", left)
+	}
+
+	for _, path := range []string{source, at} {
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	report, err = Run(context.Background(), root, l, opts)
+	if !errors.Is(err, ErrIncomplete) || len(report.Failures) != 1 || report.Failures[0].Destination != "overlays/tool.sqf" || len(report.Blocked) != 0 {
+		t.Errorf("err = %v, failures = %#v, blocked = %#v", err, report.Failures, report.Blocked)
 	}
 }

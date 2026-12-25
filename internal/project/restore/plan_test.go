@@ -714,22 +714,90 @@ func TestComputePlansEachProjectDestinationSeparately(t *testing.T) {
 	}
 }
 
-// One artifact cannot be both store-addressed and pinned to a project path.
-func TestComputeRefusesAnArtifactSelectedBothWays(t *testing.T) {
-	root := projectRoot(t)
-	app := newArtifact(t, "tool/1.0", "echo tool\n")
-	appPath := vendor(t, root, app, "echo tool\n")
+// bothWays is a project whose tool/1.0 is pinned by name and at overlays/tool.sqf, and index/1.0 builds over it.
+func bothWays(t *testing.T) (root string, l *lock.Lock, tool meta.Manifest, toolPath, at string) {
+	t.Helper()
+	root = projectRoot(t)
+	tool = newArtifact(t, "tool/1.0", "echo tool\n")
+	toolPath = vendor(t, root, tool, "echo tool\n")
+	index := newArtifact(t, "index/1.0", "echo index\n", edge(tool))
+	l = lock.New()
+	l.Pins["tool/1.0"] = pinOf(toolPath)
+	l.Pins[lock.PathPrefix+"overlays/tool.sqf"] = pinOf(toolPath)
+	l.Pins["index/1.0"] = pinOf(vendor(t, root, index, "echo index\n"))
+	return root, l, tool, toolPath, filepath.Join(root, "overlays", "tool.sqf")
+}
 
-	l := lock.New()
-	l.Pins["tool/1.0"] = pinOf(appPath)
-	l.Pins[lock.PathPrefix+"overlays/tool.sqf"] = pinOf(appPath)
-
-	plan := Compute(root, l, Options{lookup: nothingInstalled})
-	if plan.Complete() {
-		t.Fatal("a lock with two destinations for one artifact was accepted")
+// An artifact pinned by name and by path is acquired by name, and a missing path is a copy of it.
+func TestComputeCopiesTheNamedArtifactToItsPath(t *testing.T) {
+	root, l, tool, toolPath, at := bothWays(t)
+	for name, tc := range map[string]struct {
+		opts        Options
+		named, path Action
+	}{
+		"neither here":  {Options{lookup: nothingInstalled, lookupAt: missingAt}, ActionBuild, ActionCopy},
+		"path missing":  {Options{lookup: installed("tool/1.0"), lookupAt: missingAt}, ActionAdopt, ActionCopy},
+		"both here":     {Options{lookup: installed("tool/1.0"), lookupAt: presentAt(at, tool)}, ActionAdopt, ActionAdopt},
+		"named missing": {Options{lookup: nothingInstalled, lookupAt: presentAt(at, tool)}, ActionBuild, ActionAdopt},
+	} {
+		plan := Compute(root, l, tc.opts)
+		if !plan.Complete() {
+			t.Errorf("%s: problems: %v", name, plan.AllProblems())
+		}
+		got := stepsFor(plan, toolPath)
+		if len(got) != 2 || got[0].Destination != "" || got[1].Destination != "overlays/tool.sqf" {
+			t.Errorf("%s: steps = %#v, want the name and then the path", name, got)
+			continue
+		}
+		if got[0].Action != tc.named || got[1].Action != tc.path {
+			t.Errorf("%s: actions = %s, %s, want %s, %s", name, got[0].Action, got[1].Action, tc.named, tc.path)
+		}
 	}
-	if !strings.Contains(strings.Join(plan.Problems, "\n"), "two destinations") {
-		t.Errorf("problems = %v, want the conflict named", plan.Problems)
+}
+
+// A file in the way of a copy holds back the copy alone, and never the job that builds the artifact.
+func TestComputeSkipsOnlyTheCopyOverADifferentFile(t *testing.T) {
+	root, l, _, toolPath, at := bothWays(t)
+	if err := os.MkdirAll(filepath.Dir(at), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(at, []byte("something else"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	opts := Options{lookup: nothingInstalled, lookupAt: missingAt}
+	for _, step := range Compute(root, l, opts).Steps {
+		if step.Skipped() != (step.Action == ActionCopy) {
+			t.Errorf("%s: problems = %v, cause = %q", step.Label(), step.Problems, step.Cause)
+		}
+	}
+
+	opts.Only = toolPath
+	if plan := Compute(root, l, opts); !plan.Complete() || len(plan.Steps) != 1 {
+		t.Errorf("--only: steps = %#v", plan.Steps)
+	}
+}
+
+// A copy has the named artifact as its cause when that is skipped.
+func TestComputeSkipsTheCopyOfASkippedArtifact(t *testing.T) {
+	root, l, _, toolPath, _ := bothWays(t)
+	plan := Compute(root, l, Options{lookup: nothingInstalled, lookupAt: missingAt,
+		busy: map[string]string{artifactKey(toolPath): "held"}})
+	if got := stepsFor(plan, toolPath); len(got) != 2 || got[1].Cause != toolPath {
+		t.Errorf("steps = %#v", got)
+	}
+}
+
+// Restoring the path pin alone keeps the name it is copied from, and nothing else.
+func TestComputeKeepsTheSourceOfAChosenCopy(t *testing.T) {
+	root, l, _, toolPath, _ := bothWays(t)
+	plan := Compute(root, l, Options{lookup: nothingInstalled, lookupAt: missingAt,
+		Pins: []string{lock.PathPrefix + "overlays/tool.sqf"}})
+	if len(plan.Steps) != 2 || len(stepsFor(plan, toolPath)) != 2 {
+		t.Errorf("steps = %#v", plan.Steps)
+	}
+	plan = Compute(root, l, Options{lookup: nothingInstalled, lookupAt: missingAt, Pins: []string{"index/1.0"}})
+	if len(plan.Steps) != 2 || len(stepsFor(plan, toolPath)) != 1 {
+		t.Errorf("steps for the dependent = %#v", plan.Steps)
 	}
 }
 

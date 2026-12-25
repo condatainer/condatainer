@@ -48,6 +48,8 @@ const (
 	ActionFetch Action = "fetch"
 	// ActionBuild rebuilds from the vendored sources.
 	ActionBuild Action = "build"
+	// ActionCopy copies the artifact its name pin provides to a project path.
+	ActionCopy Action = "copy"
 	// ActionUnavailable is an artifact that is neither here nor obtainable. A
 	// plan carrying one is never complete.
 	ActionUnavailable Action = "unavailable"
@@ -130,8 +132,11 @@ func (s Step) Label() string {
 // Skipped reports that the restore leaves this step out, for its own problem or for one beneath it.
 func (s Step) Skipped() bool { return len(s.Problems) > 0 || s.Cause != "" }
 
-// needs is the artifacts that must be available before this step can be rebuilt.
+// needs is the artifacts that must be available before this step can be rebuilt or copied.
 func (s Step) needs() []string {
+	if s.Action == ActionCopy {
+		return []string{s.Artifact}
+	}
 	if s.Root == "" {
 		return s.DependsOn
 	}
@@ -357,8 +362,7 @@ func Compute(root string, l *lock.Lock, opts Options) *Plan {
 	// when it is only a build dependency.
 	edges := inboundEdges(verified)
 
-	named, destinations, conflicts := split(selection)
-	plan.Problems = append(plan.Problems, conflicts...)
+	named, destinations := split(selection)
 
 	order, cycle := topological(verified)
 	if cycle != "" {
@@ -385,45 +389,52 @@ func Compute(root string, l *lock.Lock, opts Options) *Plan {
 		base = withInputs(base, entry, opts.Inputs)
 		keys := meta.Keys{Identity: entry.Identity, Equiv: entry.Equiv}
 
-		// One step per project destination: two paths selecting one artifact are
-		// two files to produce, not one artifact to place twice.
-		if placements := destinations[artifact]; len(placements) > 0 {
-			for _, destination := range sortedKeys(placements) {
-				step := base
-				step.Direct, step.Destination = true, destination
-				step.Requests = sorted(placements[destination])
-				at := filepath.Join(root, filepath.FromSlash(destination))
-				step = classify(step, keys, hostArch, opts, func() (store.Candidate, bool) {
-					return resolveAt(at, entry.Manifest.Name, keys, match)
-				})
-				if step.Action != ActionAdopt {
-					step.Replaces = occupantAt(at)
+		placements := destinations[artifact]
+		byName := len(named[artifact]) > 0
+		// What the name pin provides, for the paths that pin the same artifact.
+		var source Step
+		if byName || len(placements) == 0 {
+			step := base
+			step.Direct = byName
+			step.Requests = sorted(named[artifact])
+			// A pin has to answer for its own keys — someone asked for it by
+			// name. A build dependency only has to leave its dependent's equivalence
+			// unchanged, which is what its edge's role states.
+			find := func() (store.Candidate, bool) {
+				if step.Direct {
+					return resolve(entry.Manifest.Name, keys, match, opts.SearchDirs)
 				}
-				if step.Replaces != "" && !opts.Replace {
-					step.Problems = append(step.Problems, "a different file is there; --replace overwrites it")
+				dep, ok := edges[artifact]
+				if !ok {
+					return resolve(entry.Manifest.Name, keys, match, opts.SearchDirs)
 				}
-				steps = append(steps, asRebuild(step, entry, plan.Base))
+				return resolveInput(dep, match, opts.SearchDirs)
 			}
-			continue
+			source = asRebuild(classify(step, keys, hostArch, opts, find), entry, plan.Base)
+			steps = append(steps, source)
 		}
 
-		step := base
-		step.Direct = len(named[artifact]) > 0
-		step.Requests = sorted(named[artifact])
-		// A pin has to answer for its own keys — someone asked for it by
-		// name. A build dependency only has to leave its dependent's equivalence
-		// unchanged, which is what its edge's role states.
-		find := func() (store.Candidate, bool) {
-			if step.Direct {
-				return resolve(entry.Manifest.Name, keys, match, opts.SearchDirs)
+		// One step per project destination: two paths selecting one artifact are
+		// two files to produce, not one artifact to place twice.
+		for _, destination := range sortedKeys(placements) {
+			step := base
+			step.Direct, step.Destination = true, destination
+			step.Requests = sorted(placements[destination])
+			at := filepath.Join(root, filepath.FromSlash(destination))
+			step = classify(step, keys, hostArch, opts, func() (store.Candidate, bool) {
+				return resolveAt(at, entry.Manifest.Name, keys, match)
+			})
+			if step.Action != ActionAdopt {
+				if byName {
+					step = asCopy(step, source)
+				}
+				step.Replaces = occupantAt(at)
 			}
-			dep, ok := edges[artifact]
-			if !ok {
-				return resolve(entry.Manifest.Name, keys, match, opts.SearchDirs)
+			if step.Replaces != "" && !opts.Replace {
+				step.Problems = append(step.Problems, "a different file is there; --replace overwrites it")
 			}
-			return resolveInput(dep, match, opts.SearchDirs)
+			steps = append(steps, asRebuild(step, entry, plan.Base))
 		}
-		steps = append(steps, asRebuild(classify(step, keys, hostArch, opts, find), entry, plan.Base))
 	}
 
 	refuseForeignBuilds(steps, hostArch)
@@ -512,6 +523,14 @@ func declaredNames(declaredBy map[string][]string) string {
 	return ". The inputs are " + strings.Join(sortedKeys(declaredBy), ", ")
 }
 
+// asCopy makes a missing project path a copy of what source, the name pin's step, provides.
+//   - How the artifact is acquired, and what prevents it, belongs to source.
+func asCopy(step, source Step) Step {
+	step.Action, step.Found = ActionCopy, source.Found
+	step.Problems, step.Remotes, step.RequiresInput = nil, nil, false
+	return step
+}
+
 // asRebuild records on a rebuild what only a rebuild depends on.
 //   - A recipe this client cannot read is its problem. A copy that is adopted or fetched never opens it.
 //   - The project's root is recorded on one that runs over it. A definition build bootstraps its own.
@@ -530,7 +549,8 @@ func asRebuild(step Step, entry *lock.Entry, root string) Step {
 
 // skip settles which rebuilds are not attempted beyond those already carrying a problem. steps are dependency-first, the root first.
 //   - One another producer holds, with no job to wait on, gets that as its problem.
-//   - A rebuild over a skipped artifact takes it as its cause.
+//   - A rebuild over a skipped artifact takes it as its cause, and so does a copy of one.
+//   - A skipped copy holds back nothing, since the artifact is there by name.
 //   - One whose recipe asks for input, with no answers and no one to ask, gets its own problem.
 func skip(steps []Step, opts Options) {
 	lost := map[string]string{} // skipped artifact -> the skipped one at the bottom
@@ -539,14 +559,14 @@ func skip(steps []Step, opts Options) {
 		if held := opts.busy[stepKey(*step)]; held != "" && len(step.Problems) == 0 {
 			step.Problems = append(step.Problems, held)
 		}
-		if len(step.Problems) == 0 && step.Action == ActionBuild {
+		if len(step.Problems) == 0 && (step.Action == ActionBuild || step.Action == ActionCopy) {
 			for _, needed := range step.needs() {
 				if cause, ok := lost[needed]; ok {
 					step.Cause = cause
 					break
 				}
 			}
-			if step.Cause == "" && step.RequiresInput && len(opts.Answers[step.Artifact]) == 0 && !opts.waived[stepKey(*step)] {
+			if step.Action == ActionBuild && step.Cause == "" && step.RequiresInput && len(opts.Answers[step.Artifact]) == 0 && !opts.waived[stepKey(*step)] {
 				if reason := opts.unanswered[step.Artifact]; reason != "" {
 					step.Problems = append(step.Problems, reason)
 				} else if opts.Ask == nil && !opts.askable {
@@ -555,6 +575,7 @@ func skip(steps []Step, opts Options) {
 			}
 		}
 		switch {
+		case step.Action == ActionCopy:
 		case step.Cause != "":
 			lost[step.Artifact] = step.Cause
 		case len(step.Problems) > 0:
@@ -601,7 +622,10 @@ func narrow(steps []Step, opts Options, baseArtifact string) ([]Step, []string) 
 		})
 	}
 	if opts.Only != "" {
-		wanted := func(s Step) bool { return s.Artifact == opts.Only }
+		// The restore that sent a job reports a copy that cannot be made. It must not fail the job, which other jobs wait on.
+		wanted := func(s Step) bool {
+			return s.Artifact == opts.Only && (s.Action != ActionCopy || len(s.Problems) == 0)
+		}
 		if !slices.ContainsFunc(steps, wanted) {
 			missed = append(missed, fmt.Sprintf("--only %s is not an overlay this restore covers", opts.Only))
 		}
@@ -619,10 +643,14 @@ func restrict(steps []Step, baseArtifact string, wanted func(Step) bool) []Step 
 	keep := make([]bool, len(steps))
 	for i := len(steps) - 1; i >= 0; i-- {
 		step := steps[i]
-		if !needed[step.Artifact] && !wanted(step) {
+		if (!needed[step.Artifact] || step.Action == ActionCopy) && !wanted(step) {
 			continue
 		}
 		keep[i] = true
+		if step.Action == ActionCopy {
+			needed[step.Artifact] = true
+			continue
+		}
 		for _, dependency := range step.DependsOn {
 			needed[dependency] = true
 		}
@@ -676,11 +704,9 @@ func occupantAt(path string) string {
 
 // split separates pins by where the artifact must end up: named ones go where the
 // store's destination rule puts them, `path:` ones to a declared place in the project.
-// It also reports any artifact pinned both ways.
-//
 //   - A named pin is satisfied by a copy in any images root; a project path must exist at one exact location.
-//   - An artifact asked for both ways has two destinations and no way to choose, so it is a lock to fix.
-func split(selection lock.Selection) (named map[string][]string, destinations map[string]map[string][]string, problems []string) {
+//   - An artifact pinned both ways is in both.
+func split(selection lock.Selection) (named map[string][]string, destinations map[string]map[string][]string) {
 	named = map[string][]string{}
 	destinations = map[string]map[string][]string{}
 	for _, request := range sortedKeys(selection.Artifacts) {
@@ -695,15 +721,7 @@ func split(selection lock.Selection) (named map[string][]string, destinations ma
 		}
 		destinations[artifact][destination] = append(destinations[artifact][destination], request)
 	}
-	for artifact := range destinations {
-		if len(named[artifact]) > 0 {
-			problems = append(problems, fmt.Sprintf(
-				"%s is pinned both by name (%s) and at a project path; it has one payload and cannot have two destinations",
-				artifact, strings.Join(sorted(named[artifact]), ", ")))
-		}
-	}
-	sort.Strings(problems)
-	return named, destinations, problems
+	return named, destinations
 }
 
 // classify decides how one step is satisfied, and records on it what keeps that from happening.
@@ -750,7 +768,7 @@ func classify(step Step, keys meta.Keys, hostArch string, opts Options,
 func refuseForeignBuilds(steps []Step, hostArch string) {
 	foreign := map[string]string{} // artifact -> the missing artifact it cannot run without
 	for i, step := range steps {
-		if step.Action == ActionAdopt {
+		if step.Action == ActionAdopt || step.Action == ActionCopy {
 			continue
 		}
 		culprit := ""

@@ -110,6 +110,7 @@ const (
 	ActionAdopt       Action = "adopt"       // already here, used as is
 	ActionFetch       Action = "fetch"       // downloaded from a registry
 	ActionBuild       Action = "build"       // built from the recipe
+	ActionCopy        Action = "copy"        // copied to a project path from its named install
 	ActionUnavailable Action = "unavailable" // neither here nor obtainable
 )
 

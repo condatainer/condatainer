@@ -113,14 +113,14 @@ func installedProblems(ctx context.Context, root string, l *lock.Lock, verified 
 			if step.Skipped() {
 				would = ""
 			}
-			problems = append(problems, fmt.Sprintf("%s is not installed here%s", step.Name, would))
+			problems = append(problems, fmt.Sprintf("%s is not installed here%s", step.Label(), would))
 			continue
 		}
 		if !payload || step.Path == "" {
 			continue
 		}
 		if err := freeze.VerifyPayload(ctx, step.Path); err != nil && !errors.Is(err, freeze.ErrNoPayloadKey) {
-			problems = append(problems, fmt.Sprintf("%s: %v", step.Name, err))
+			problems = append(problems, fmt.Sprintf("%s: %v", step.Label(), err))
 		}
 	}
 	return problems

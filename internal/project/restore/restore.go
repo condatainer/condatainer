@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -50,6 +51,8 @@ const (
 	OutcomeBuilt Outcome = "built"
 	// OutcomeFetched downloaded it from a recorded remote.
 	OutcomeFetched Outcome = "fetched"
+	// OutcomeCopied copied it to a project path from where its name pin has it.
+	OutcomeCopied Outcome = "copied"
 )
 
 // Result is one artifact that is now available, and how it got that way.
@@ -201,6 +204,8 @@ func Run(ctx context.Context, root string, l *lock.Lock, opts Options) (*Report,
 	// same map once its own step has run — reorderBaseFirst (plan.go) is what
 	// guarantees that has already happened by the time anything else needs it.
 	available := map[string]string{}
+	// What each name pin's step gave, for the project paths that take a copy.
+	provided := map[string]*Result{}
 	baseArtifact := plan.Base
 	// Which artifacts cannot be attempted, mapped to the artifact that failed
 	// beneath them. Blockage propagates, so a chain reports one cause.
@@ -214,7 +219,9 @@ func Run(ctx context.Context, root string, l *lock.Lock, opts Options) (*Report,
 		key := stepKey(step)
 		if len(step.Problems) > 0 {
 			skipped++
-			stopped[step.Artifact] = step.Artifact
+			if step.Action != ActionCopy {
+				stopped[step.Artifact] = step.Artifact
+			}
 			continue
 		}
 		// Produced inside a submitted job instead of here, together with the
@@ -226,6 +233,10 @@ func Run(ctx context.Context, root string, l *lock.Lock, opts Options) (*Report,
 			report.Blocked = append(report.Blocked, Blocked{
 				Artifact: step.Artifact, Name: step.Name, Cause: cause, Destination: step.Destination})
 			stopped[step.Artifact] = cause
+			continue
+		}
+		// The job that builds the artifact makes its copies too.
+		if step.Action == ActionCopy && queue.ids[step.Artifact] != "" {
 			continue
 		}
 		if queue.submit[key] {
@@ -248,10 +259,17 @@ func Run(ctx context.Context, root string, l *lock.Lock, opts Options) (*Report,
 				// Installed between planning and submission: adopted, not queued.
 				report.Results = append(report.Results, *result)
 				available[step.Artifact] = result.Path
+				provided[step.Artifact] = result
 			}
 			continue
 		}
-		result, failure := execute(ctx, root, verified, step, plan.Match, available, baseArtifact, scratch, opts)
+		var result *Result
+		var failure *Failure
+		if step.Action == ActionCopy {
+			result, failure = copyToDestination(ctx, root, step, provided[step.Artifact])
+		} else {
+			result, failure = execute(ctx, root, verified, step, plan.Match, available, baseArtifact, scratch, opts)
+		}
 		// An interrupt is not a failure of this overlay, and the build or the download has told it.
 		if failure != nil && (failure.cancelled || ctx.Err() != nil) {
 			return report, context.Canceled
@@ -259,7 +277,9 @@ func Run(ctx context.Context, root string, l *lock.Lock, opts Options) (*Report,
 		if failure != nil {
 			failure.Destination = step.Destination
 			report.Failures = append(report.Failures, *failure)
-			stopped[step.Artifact] = step.Artifact
+			if step.Action != ActionCopy {
+				stopped[step.Artifact] = step.Artifact
+			}
 			continue
 		}
 		report.Results = append(report.Results, *result)
@@ -267,6 +287,7 @@ func Run(ctx context.Context, root string, l *lock.Lock, opts Options) (*Report,
 		// identity, and recording it would let it satisfy a store edge.
 		if step.Destination == "" {
 			available[step.Artifact] = result.Path
+			provided[step.Artifact] = result
 		}
 	}
 	switch {
@@ -283,10 +304,10 @@ func Run(ctx context.Context, root string, l *lock.Lock, opts Options) (*Report,
 }
 
 // blockedBy names the artifact that failed or was skipped beneath this step, or "".
-//   - Only a build propagates blockage, over what it depends on and the root it runs over.
+//   - A build is blocked by what it depends on and the root it runs over, and a copy by what it copies.
 //   - An adopted or fetched artifact opens none of its dependencies, so one that could not be produced does not stop it — and pruning has usually dropped that dependency already.
 func blockedBy(step Step, stopped map[string]string) string {
-	if step.Action != ActionBuild {
+	if step.Action != ActionBuild && step.Action != ActionCopy {
 		return ""
 	}
 	for _, dependency := range step.needs() {
@@ -813,6 +834,72 @@ func fetchToDestination(ctx context.Context, root string, entry *lock.Entry, ste
 	return fetched{Path: path}, nil
 }
 
+// copyToDestination copies what source, the name pin's result, provides to step's project path.
+//   - The copy is written beside the path and renamed into place, so a partial one is never there.
+//   - The source is locked while it is read, so nothing removes it.
+func copyToDestination(ctx context.Context, root string, step Step, source *Result) (*Result, *Failure) {
+	fail := func(err error) *Failure {
+		return &Failure{Artifact: step.Artifact, Name: step.Name,
+			Reason: fmt.Sprintf("cannot copy to %s: %v", step.Destination, err)}
+	}
+	if source == nil {
+		return nil, fail(fmt.Errorf("%s is not available", step.Name))
+	}
+	usage.Worked()
+	destination := filepath.Join(root, filepath.FromSlash(step.Destination))
+	if err := utils.MkdirAllShared(filepath.Dir(destination)); err != nil {
+		return nil, fail(err)
+	}
+	guard, err := producer.AcquireLocal(destination)
+	if err != nil {
+		return nil, fail(err)
+	}
+	defer guard.Release() //nolint:errcheck
+	reading, err := image.AcquireLock(source.Path, false)
+	if err != nil {
+		return nil, fail(err)
+	}
+	defer reading.Close() //nolint:errcheck
+
+	logging.FromContext(ctx).Info("Copying to the project path", "kind", "note",
+		"name", step.Name, "path", step.Destination)
+	staged := producer.PreparedPath(destination, guard.Info())
+	defer os.Remove(staged) //nolint:errcheck
+	if err := copyFile(ctx, source.Path, staged); err != nil {
+		return nil, fail(err)
+	}
+	path, err := placeAt(ctx, destination, staged)
+	if err != nil {
+		return nil, fail(err)
+	}
+	result := *source
+	result.Outcome, result.Path, result.Destination, result.Layout = OutcomeCopied, path, step.Destination, ""
+	return &result, nil
+}
+
+// copyFile writes src to a new dst, and stops when ctx is done.
+func copyFile(ctx context.Context, src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close() //nolint:errcheck
+	_ = os.Remove(dst)
+	out, err := utils.CreateFileWritable(dst)
+	if err != nil {
+		return err
+	}
+	for err == nil {
+		if err = ctx.Err(); err == nil {
+			_, err = io.CopyN(out, in, 16<<20)
+		}
+	}
+	if err == io.EOF {
+		err = out.Sync()
+	}
+	return errors.Join(err, out.Close())
+}
+
 // install publishes a store-addressed artifact through the destination rule:
 // the flat name when it is free, the store when it is not — or when the plan
 // has already given that name to a pin.
@@ -861,12 +948,16 @@ func warnUnusedInputs(ctx context.Context, plan *Plan, overrides []build.InputOv
 	for _, o := range overrides {
 		var declaring, building int
 		var held Step
+		seen := map[string]bool{}
 		for _, step := range plan.Steps {
 			if !slices.Contains(step.Inputs, o.Name) {
 				continue
 			}
-			declaring++
-			held = step
+			if !seen[step.Artifact] {
+				seen[step.Artifact] = true
+				declaring++
+				held = step
+			}
 			if step.Action == ActionBuild {
 				building++
 			}

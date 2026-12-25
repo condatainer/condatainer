@@ -239,7 +239,11 @@
 - The restore directory is under the stable writable tmp root, not `CNT_TMPDIR`. Several conda environments exceed node-local scratch, and a job sweep must not remove it mid-restore.
 - A destination that already holds something not matching the lock is recorded as a replacement in the plan.
 - Replacing is right, since a restore exists to make the checkout match the lock. Replacing silently is not.
-- Two paths pinning one artifact are two steps. One artifact pinned by name and by path has two destinations and is refused.
+- Two paths pinning one artifact are two steps.
+- An artifact pinned by name and by path is acquired once, by name, and copied to the path. Both files are the same build, and two rebuilds could differ.
+  - It is a copy, not a link. A project path must outlast a store cleanup.
+  - A different file at the path holds back only the copy. What builds over the artifact uses the named one.
+  - A submitted build makes the copy in its own job, so one restore is enough.
 
 ## Restoring chosen overlays
 
@@ -266,7 +270,7 @@
 - What is rebuilt over a skipped overlay is skipped with it. Every rebuild but a definition build runs over the project's root.
 - A rebuild never falls back to the machine's `default_distro` when the root is not available.
 - A skipped overlay makes the restore fail, so a script does not take a partial restore for a whole one.
-- An invalid lock, a dependency cycle and conflicting destinations stop everything, since no part of the plan can be trusted.
+- An invalid lock and a dependency cycle stop everything, since no part of the plan can be trusted.
 - Restore asks no permission to go on. It produces only what the lock names, and overwriting a file needs `--replace`.
 
 ## Questions a rebuild asks

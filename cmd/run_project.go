@@ -33,7 +33,7 @@ type projectContext struct {
 	Overlays []string
 	// Placed is the same files with the line of each #DEP:, so slots can be placed among them.
 	Placed []mount.Placed
-	// Mounts is what each declaration resolved to. Unresolved is those that did not, which only a preview keeps.
+	// Mounts is what each declaration resolved to. Unresolved is those that did not.
 	Mounts     []project.Mount
 	Unresolved []project.Unresolved
 	// Snapshot is how the env.sqf under a .img of the #DEP: lines resolves, which only a preview keeps.
@@ -41,14 +41,13 @@ type projectContext struct {
 }
 
 // projectRunContext resolves a script's declarations through its project lock, or reports that there is no project to resolve against.
-//   - list prints the resolved overlays. A run that is about to submit a job leaves it to the job, whose log keeps it.
 //   - A script the lock does not cover resolves as outside the project: nothing is pinned.
 //   - The project is the nearest ancestor of the current directory holding cnt-lock/.
 //   - The working directory is left to the script and the scheduler.
 //   - A relative file is looked for beside the script, then in the working directory.
 //   - A #DEP: with no pin of its own borrows another pin, or mounts what is here.
-//   - A declaration nothing answers is refused, except in a preview, which keeps it to show.
-func projectRunContext(ctx context.Context, contentScript string, header runscript.Header, list, preview bool) (*projectContext, error) {
+//   - A declaration nothing answers is kept in Unresolved, for the caller to refuse or to show.
+func projectRunContext(ctx context.Context, contentScript string, header runscript.Header, preview bool) (*projectContext, error) {
 	standing, err := standingProjectHere()
 	if err != nil || standing == nil {
 		return nil, err
@@ -87,9 +86,6 @@ func projectRunContext(ctx context.Context, contentScript string, header runscri
 	if err != nil {
 		return nil, err
 	}
-	if refusal := resolution.Refusal(); refusal != nil && !preview {
-		return nil, refusal
-	}
 
 	projectRun := &projectContext{Root: standing.Root, Lines: lines, Mounts: resolution.Mounts, Unresolved: resolution.Unresolved}
 	projectRun.Placed = placeDeclared(lines, resolution.Mounts)
@@ -98,9 +94,6 @@ func projectRunContext(ctx context.Context, contentScript string, header runscri
 		if projectRun.Snapshot, err = pairedSnapshot(ctx, projectRun.Overlays); err != nil {
 			return nil, err
 		}
-	}
-	if list {
-		printMounts(resolution.Mounts, true)
 	}
 	return projectRun, nil
 }

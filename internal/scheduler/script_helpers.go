@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -68,7 +69,7 @@ func headerLines(path string, lines []string, extract func([]string) []string) [
 
 // parseScript is the two-stage pipeline behind each scheduler's ReadScriptSpecs.
 //   - Stage 1, ParseRuntimeConfig (job control), is critical. An error stops it, and its fields never reach RemainingFlags.
-//   - Stage 2, parseResourceSpec (geometry), is best effort. A failure returns nil, and the script is left unparsed with a warning.
+//   - Stage 2, parseResourceSpec (geometry), is best effort. A failure leaves Spec nil and its reason in SpecErr.
 //   - Unconsumed directives go to RemainingFlags. RawFlags keeps every directive.
 //   - NativeResources is true when a directive set a resource, or the resource directives did not parse.
 func parseScript(
@@ -76,7 +77,7 @@ func parseScript(
 	lines []string,
 	extractor func([]string) []string,
 	rcParser func([]string) (RuntimeConfig, []string, error),
-	rsParser func([]string) (*ResourceSpec, []string),
+	rsParser func([]string) (*ResourceSpec, []string, error),
 ) (*ScriptSpecs, error) {
 	directives := extractor(lines)
 
@@ -85,21 +86,29 @@ func parseScript(
 		return nil, err // Critical: RuntimeConfig parse failure stops everything
 	}
 
-	rs, remaining := rsParser(unconsumed)
-	if rs == nil && len(unconsumed) > 0 {
-		// Duplicate warning, already printed by the scheduler-specific parser; no need to print again here.
-		// utils.PrintWarning("Could not parse resource directives; resource directives not parsed")
-	}
+	rs, remaining, specErr := rsParser(unconsumed)
 
 	return &ScriptSpecs{
 		ScriptPath:      scriptPath,
 		Spec:            rs,
+		SpecErr:         specErr,
 		Control:         rc,
 		HasDirectives:   len(directives) > 0,
 		NativeResources: rs == nil || len(remaining) < len(unconsumed),
 		RawFlags:        directives,
 		RemainingFlags:  remaining,
 	}, nil
+}
+
+// directiveError is the error for a directive whose value does not parse.
+func directiveError(flag string, err error) error {
+	if num, ok := err.(*strconv.NumError); ok {
+		err = num.Err
+		if err == strconv.ErrSyntax {
+			err = errors.New("not a whole number")
+		}
+	}
+	return fmt.Errorf("%s: %w", flag, err)
 }
 
 // flagValue extracts the value from a CLI flag, trying each prefix in order.
@@ -277,7 +286,53 @@ func writeJobFooter(w io.Writer, jobIDVar string) {
 // arrayFileRef names the --array file in text the job's shell expands.
 const arrayFileRef = "$_ARRAY_FILE"
 
-// writeArrayBlock writes the block that extracts this task's line from inputFile into ARRAY_ARGS and redirects output to logDir.
+// ArrayArgs is the arguments of an array task, one shell word each, in a command the job script runs.
+const ArrayArgs = `"${_ARRAY_ARGV[@]}"`
+
+// SplitArrayLine splits a line of an --array file into arguments, as the job script does.
+//   - Single- and double-quoted strings are kept as one argument, without the quotes.
+//   - Unquoted spaces and tabs separate arguments. Nothing else is special, so $ and * stay as written.
+func SplitArrayLine(line string) []string {
+	var tokens []string
+	var cur strings.Builder
+	inSingle, inDouble := false, false
+	for _, ch := range line {
+		switch {
+		case ch == '\'' && !inDouble:
+			inSingle = !inSingle
+		case ch == '"' && !inSingle:
+			inDouble = !inDouble
+		case (ch == ' ' || ch == '\t') && !inSingle && !inDouble:
+			if cur.Len() > 0 {
+				tokens = append(tokens, cur.String())
+				cur.Reset()
+			}
+		default:
+			cur.WriteRune(ch)
+		}
+	}
+	if cur.Len() > 0 {
+		tokens = append(tokens, cur.String())
+	}
+	return tokens
+}
+
+// arraySplit is the shell form of SplitArrayLine. It reads ARRAY_ARGS into _ARRAY_ARGV.
+const arraySplit = `_ARRAY_ARGV=() _w= _q=
+for ((_i = 0; _i < ${#ARRAY_ARGS}; _i++)); do
+  _c=${ARRAY_ARGS:_i:1}
+  if [[ $_c == [\"\'] && ( -z $_q || $_q == "$_c" ) ]]; then
+    if [[ -z $_q ]]; then _q=$_c; else _q=; fi
+  elif [[ $_c == [$' \t'] && -z $_q ]]; then
+    if [[ -n $_w ]]; then _ARRAY_ARGV+=("$_w"); _w=; fi
+  else
+    _w+=$_c
+  fi
+done
+if [[ -n $_w ]]; then _ARRAY_ARGV+=("$_w"); fi
+`
+
+// writeArrayBlock writes the block that extracts this task's line from inputFile into ARRAY_ARGS, splits it into _ARRAY_ARGV, and redirects output to logDir.
 //   - inputFile, logDir and jobName are literal text.
 //   - Call it after the scheduler directives and before writeJobHeader.
 //   - taskIDVar is the 1-based task index expression, also the sed line number.
@@ -292,7 +347,9 @@ func writeArrayBlock(w io.Writer, taskIDVar, inputFile, logDir, jobName string,
 	fmt.Fprintf(w, "_ARRAY_IDX=%s\n", taskIDVar)
 	fmt.Fprintf(w, "_ARRAY_FILE=%s\n", utils.ShellWord(inputFile))
 	fmt.Fprintf(w, "ARRAY_ARGS=$(sed -n \"${_ARRAY_IDX}p\" %s)\n", utils.ShellWord(inputFile))
+	fmt.Fprintln(w, `ARRAY_ARGS=${ARRAY_ARGS%$'\r'}`) // a Windows line ending
 	fmt.Fprintln(w, "export ARRAY_ARGS")
+	io.WriteString(w, arraySplit) //nolint:errcheck
 	fmt.Fprintf(w, "_ARRAY_TAG=$(printf '%%s' \"$ARRAY_ARGS\" | tr -cs '[:alnum:]_-' '_' | cut -c1-40)\n")
 	fmt.Fprintln(w, "_ARRAY_TAG=${_ARRAY_TAG%_}")
 	fmt.Fprintf(w, "_PADDED_IDX=$(printf \"%%0%dd\" \"$_ARRAY_IDX\")\n", padWidth)

@@ -3,6 +3,7 @@ package scheduler
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -253,7 +254,7 @@ func (s *SlurmScheduler) parseRuntimeConfig(directives []string) (RuntimeConfig,
 //   - It returns nil on a blacklisted flag or an unresolvable interdependency.
 //   - Phase 1 scans every directive into temporaries.
 //   - Phase 2 resolves in dependency order: Nodes and Tasks, GPU, CPU, memory, time.
-func (s *SlurmScheduler) parseResourceSpec(directives []string) (*ResourceSpec, []string) {
+func (s *SlurmScheduler) parseResourceSpec(directives []string) (*ResourceSpec, []string, error) {
 	defaults := GetSpecDefaults()
 
 	// ── Phase 1: Scan ────────────────────────────────────────────────────────
@@ -295,8 +296,7 @@ func (s *SlurmScheduler) parseResourceSpec(directives []string) (*ResourceSpec, 
 		// Blacklist: topology flags we cannot translate → unparsed immediately.
 		for _, bl := range slurmBlacklistedFlags {
 			if flag == bl || flagMatches(flag, bl) {
-				logParseWarning("SLURM: unsupported topology directive %q; resource directives not parsed", flag)
-				return nil, directives
+				return nil, directives, fmt.Errorf("%s is not supported", flag)
 			}
 		}
 
@@ -326,8 +326,7 @@ func (s *SlurmScheduler) parseResourceSpec(directives []string) (*ResourceSpec, 
 			case !hasGpu:
 				consumed = false
 			case len(entries) > 1:
-				logParseWarning("SLURM: --gres mixes a GPU with other resources; resource directives not parsed")
-				return nil, directives
+				return nil, directives, errors.New("--gres mixes a GPU with other resources")
 			default:
 				gpuGresStr = v
 			}
@@ -359,8 +358,7 @@ func (s *SlurmScheduler) parseResourceSpec(directives []string) (*ResourceSpec, 
 		}
 
 		if parseErr != nil {
-			logParseWarning("SLURM: failed to parse directive %q: %v", flag, parseErr)
-			return nil, directives
+			return nil, directives, directiveError(flag, parseErr)
 		}
 		if !consumed {
 			unconsumed = append(unconsumed, flag)
@@ -379,8 +377,7 @@ func (s *SlurmScheduler) parseResourceSpec(directives []string) (*ResourceSpec, 
 
 	// Conflict Check
 	if gpuPerTaskStr != "" && hasNtasksPerGpu {
-		logParseWarning("SLURM: --gpus-per-task and --ntasks-per-gpu are mutually exclusive; resource directives not parsed")
-		return nil, directives
+		return nil, directives, errors.New("--gpus-per-task and --ntasks-per-gpu are mutually exclusive")
 	}
 
 	// 1. Nodes
@@ -388,8 +385,7 @@ func (s *SlurmScheduler) parseResourceSpec(directives []string) (*ResourceSpec, 
 	if hasNodelist {
 		// A node list longer than --nodes raises the node count, and a file of names has none to count.
 		if n, ok := slurmNodelistCount(nodelist); !ok || n > max(rs.Nodes, 1) {
-			logParseWarning("SLURM: --nodelist %q is a file or names more nodes than --nodes; resource directives not parsed", nodelist)
-			return nil, directives
+			return nil, directives, fmt.Errorf("--nodelist %q is a file or names more nodes than --nodes", nodelist)
 		}
 	}
 
@@ -398,8 +394,7 @@ func (s *SlurmScheduler) parseResourceSpec(directives []string) (*ResourceSpec, 
 	case gpuGresStr != "":
 		gpu, err := parseSlurmGpu(gpuGresStr)
 		if err != nil {
-			logParseWarning("SLURM: failed to parse --gres value %q: %v; resource directives not parsed", gpuGresStr, err)
-			return nil, directives
+			return nil, directives, fmt.Errorf("invalid --gres value %q: %w", gpuGresStr, err)
 		}
 		if rs.Nodes <= 0 {
 			rs.Nodes = 1
@@ -408,8 +403,7 @@ func (s *SlurmScheduler) parseResourceSpec(directives []string) (*ResourceSpec, 
 	case gpuPerNodeStr != "":
 		gpu, err := parseSlurmGpu(gpuPerNodeStr)
 		if err != nil {
-			logParseWarning("SLURM: failed to parse --gpus-per-node value %q: %v; resource directives not parsed", gpuPerNodeStr, err)
-			return nil, directives
+			return nil, directives, fmt.Errorf("invalid --gpus-per-node value %q: %w", gpuPerNodeStr, err)
 		}
 		if rs.Nodes <= 0 {
 			rs.Nodes = 1
@@ -418,8 +412,7 @@ func (s *SlurmScheduler) parseResourceSpec(directives []string) (*ResourceSpec, 
 	case gpuTotalStr != "":
 		gpu, err := parseSlurmGpu(gpuTotalStr)
 		if err != nil {
-			logParseWarning("SLURM: failed to parse --gpus value %q: %v; resource directives not parsed", gpuTotalStr, err)
-			return nil, directives
+			return nil, directives, fmt.Errorf("invalid --gpus value %q: %w", gpuTotalStr, err)
 		}
 		if rs.Nodes <= 0 {
 			// If total gpus provided but no nodes, default to that many nodes with 1 gpu each
@@ -427,8 +420,7 @@ func (s *SlurmScheduler) parseResourceSpec(directives []string) (*ResourceSpec, 
 			gpu.Count = 1
 		} else {
 			if gpu.Count%rs.Nodes != 0 {
-				logParseWarning("SLURM: --gpus=%d not divisible by --nodes=%d; resource directives not parsed", gpu.Count, rs.Nodes)
-				return nil, directives
+				return nil, directives, fmt.Errorf("--gpus=%d not divisible by --nodes=%d", gpu.Count, rs.Nodes)
 			}
 			gpu.Count /= rs.Nodes
 		}
@@ -445,8 +437,7 @@ func (s *SlurmScheduler) parseResourceSpec(directives []string) (*ResourceSpec, 
 			if totalNtasks%rs.Nodes == 0 {
 				rs.TasksPerNode = totalNtasks / rs.Nodes
 			} else if rs.Gpu != nil || gpuPerTaskStr != "" {
-				logParseWarning("SLURM: --ntasks=%d not evenly divisible by --nodes=%d with GPU specs; resource directives not parsed", totalNtasks, rs.Nodes)
-				return nil, directives
+				return nil, directives, fmt.Errorf("--ntasks=%d not evenly divisible by --nodes=%d with GPU specs", totalNtasks, rs.Nodes)
 			} else {
 				// Non-divisible: use ceiling to ensure all tasks fit; this matches memory allocation logic.
 				rs.TasksPerNode = (totalNtasks + rs.Nodes - 1) / rs.Nodes
@@ -458,8 +449,7 @@ func (s *SlurmScheduler) parseResourceSpec(directives []string) (*ResourceSpec, 
 		if rs.Gpu != nil {
 			rs.Ntasks = ntasksPerGpu * (rs.Nodes * rs.Gpu.Count)
 		} else {
-			logParseWarning("SLURM: --ntasks-per-gpu requires a GPU spec; resource directives not parsed")
-			return nil, directives
+			return nil, directives, errors.New("--ntasks-per-gpu requires a GPU spec")
 		}
 	} else if hasNtasksPerNode {
 		rs.TasksPerNode = ntasksPerNode
@@ -469,8 +459,7 @@ func (s *SlurmScheduler) parseResourceSpec(directives []string) (*ResourceSpec, 
 	if gpuPerTaskStr != "" {
 		gpu, err := parseSlurmGpu(gpuPerTaskStr)
 		if err != nil {
-			logParseWarning("SLURM: failed to parse --gpus-per-task value %q: %v; resource directives not parsed", gpuPerTaskStr, err)
-			return nil, directives
+			return nil, directives, fmt.Errorf("invalid --gpus-per-task value %q: %w", gpuPerTaskStr, err)
 		}
 		if rs.Nodes > 0 {
 			// e.g. nodes=2, total tasks=8 => tasksPerNode=4.
@@ -492,8 +481,7 @@ func (s *SlurmScheduler) parseResourceSpec(directives []string) (*ResourceSpec, 
 		rs.CpusPerTask = cpusPerTask
 	} else if hasCpusPerGpu {
 		if rs.Gpu == nil {
-			logParseWarning("SLURM: --cpus-per-gpu requires a GPU spec; resource directives not parsed")
-			return nil, directives
+			return nil, directives, errors.New("--cpus-per-gpu requires a GPU spec")
 		}
 		rs.CpusPerTask = cpusPerGpu * rs.Gpu.Count
 		// If MPI tasks spread things out, we need to divide CPUs evenly among tasks
@@ -520,27 +508,23 @@ func (s *SlurmScheduler) parseResourceSpec(directives []string) (*ResourceSpec, 
 	case memStr != "":
 		mem, err := parseMemoryMB(memStr)
 		if err != nil {
-			logParseWarning("SLURM: invalid --mem value %q: %v; resource directives not parsed", memStr, err)
-			return nil, directives
+			return nil, directives, fmt.Errorf("invalid --mem value %q: %w", memStr, err)
 		}
 		rs.MemPerNodeMB = mem
 	case memPerCpuStr != "":
 		memPerCpu, err := parseMemoryMB(memPerCpuStr)
 		if err != nil {
-			logParseWarning("SLURM: invalid --mem-per-cpu value %q: %v; resource directives not parsed", memPerCpuStr, err)
-			return nil, directives
+			return nil, directives, fmt.Errorf("invalid --mem-per-cpu value %q: %w", memPerCpuStr, err)
 		}
 		rs.MemPerCpuMB = memPerCpu
 		rs.MemPerNodeMB = 0 // clear default so GetMemPerNodeMB() derives correctly
 	case memPerGpuStr != "":
 		if rs.Gpu == nil {
-			logParseWarning("SLURM: --mem-per-gpu requires a GPU spec; resource directives not parsed")
-			return nil, directives
+			return nil, directives, errors.New("--mem-per-gpu requires a GPU spec")
 		}
 		memPerGpu, err := parseMemoryMB(memPerGpuStr)
 		if err != nil {
-			logParseWarning("SLURM: invalid --mem-per-gpu value %q: %v; resource directives not parsed", memPerGpuStr, err)
-			return nil, directives
+			return nil, directives, fmt.Errorf("invalid --mem-per-gpu value %q: %w", memPerGpuStr, err)
 		}
 		rs.MemPerNodeMB = memPerGpu * int64(rs.Gpu.Count)
 	}
@@ -549,13 +533,12 @@ func (s *SlurmScheduler) parseResourceSpec(directives []string) (*ResourceSpec, 
 	if timeStr != "" {
 		t, err := readSlurmTime(timeStr)
 		if err != nil {
-			logParseWarning("SLURM: invalid --time value %q: %v; resource directives not parsed", timeStr, err)
-			return nil, directives
+			return nil, directives, fmt.Errorf("invalid --time value %q: %w", timeStr, err)
 		}
 		rs.Time = t
 	}
 
-	return rs, unconsumed
+	return rs, unconsumed, nil
 }
 
 // CreateScriptWithSpec generates a SLURM batch script

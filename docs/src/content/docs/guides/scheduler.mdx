@@ -54,10 +54,84 @@ Here is an example of a script requesting 4 CPUs, 8 GB of memory, and 1 hour:
 
 When you execute `condatainer run`, CondaTainer parses these directives and headers.
 
-- If a scheduler is detected, it submits the script as a job and prints the resulting job ID.
-- If no scheduler is found, or the script has no scheduler directive and no resource or job header, it executes the script immediately on the current machine.
+- A script with a scheduler directive or a job header, such as `#NCPU:`, is submitted as a job, and `run` prints the job ID.
+- A script with neither runs right away on the current machine. So does every script where there is no scheduler.
+- Inside a job or a container, the script runs right there. See [Submitting From Inside a Job](#submitting-from-inside-a-job) to submit a new job instead.
 
 **NOTE:** This page assumes jobs with one rank. If you are looking for MPI, check the [MPI](../advanced/mpi.mdx) page.
+
+## Script Layout
+
+A script starts with a first line that names the program that runs it. Next comes the header block, the comment lines that tell CondaTainer and the scheduler what the job needs. The commands follow.
+
+<Tabs syncKey="script">
+  <TabItem label="Bash">
+    ```bash title="count.sh"
+    #!/bin/bash
+    #DEP: samtools/1.22
+
+    #NCPU: 4
+
+    samtools --version
+    ```
+  </TabItem>
+  <TabItem label="Python">
+    ```python title="count.py"
+    #!/bin/env python3
+    #DEP: samtools/1.22
+    #DEP: python/3.12.13
+
+    import subprocess
+    subprocess.run(["samtools", "--version"])
+    ```
+  </TabItem>
+  <TabItem label="R">
+    ```r title="version.R"
+    #!/bin/env Rscript
+    #DEP: ubuntu24/r/4.4.3
+    #DEP: ubuntu24/r-build-essential
+
+    cat(R.version.string, "\n")
+    ```
+  </TabItem>
+</Tabs>
+
+- The first line is `#!/bin/bash`, or `#!/bin/env <program>` for another language, such as `python3` or `Rscript`. `#!/usr/bin/bash` and `#!/usr/bin/env` work too.
+- The program must exist inside the container, in the base image or in an overlay listed by `#DEP:`.
+- A `#SLOT:` line is a `#DEP:` whose overlay can change when the script runs. See [Swap an overlay with a slot](overlays.md#swap-an-overlay-with-a-slot).
+- The header block is the first line, the blank lines and the comment lines, up to the first line of code. Directives, such as `#SBATCH` and `#NCPU:`, after the first command are ignored, and a warning names them.
+- `#DESC:` is one line that describes the script. `--dry-run` shows it.
+- `run` reports every problem in the headers before anything starts. See [A bad header](overlays.md#a-bad-header).
+
+### Container Headers
+
+Just as you use `#DEP:` to define overlays, these headers set `condatainer run` options inside the script:
+
+```bash
+#!/bin/bash
+#DEP: bcftools/1.22
+#BIND: /data:/data
+
+bcftools view /data/input.vcf | head
+```
+
+| Header | Effect |
+|---|---|
+| `#BIND: HOST[:CONTAINER[:ro\|rw]]` | Make a host path available inside. Repeat the line for more. |
+| `#WRITABLE:` | Mount `.img` overlays as writable. |
+| `#FAKEROOT:` | Appear as root inside the container. |
+
+**`#WRITABLE:` and `#FAKEROOT:`:**
+
+- They are switches. Write the line with nothing after the colon, or as `true`, to turn the option on. Write `false`, or delete the line, to leave it off.
+- Only one process can write to an overlay, so use `#WRITABLE:` without [`--array`](#job-arrays) and with one rank.
+
+**`#BIND:`:**
+
+- The form is the same as `--bind`, including `ro`, `rw` and a link in the host path: see [Run](overlays.md#run).
+- A `--bind` with the same container path replaces the line for that run.
+- A `$VAR` or `${VAR}` is filled from the environment of the machine where the container starts.
+- A variable that is not set, is empty, or holds a `:` or `,` stops the run, and the message names it.
 
 ## Overriding Resources
 
@@ -71,37 +145,10 @@ condatainer run -g a100:2 gpu_job.sh
 - A flag replaces the value in the script for this run only.
 - A plain number for `-m` is in GiB, and for `-t` in hours: `-m 16 -t 12` asks for 16 GiB for 12 hours. [Memory and Time Values](#memory-and-time-values) lists every form.
 - A `#SBATCH`, `#PBS` or `#BSUB` line in the script keeps the scheduler's own meaning. In `#SBATCH --time=30:00`, Slurm reads 30 minutes.
-- What neither the script nor a flag sets comes from the `scheduler.ncpu`, `scheduler.mem` and `scheduler.time` [settings](config.md) unless you changed them.
+- The CPUs, memory and time that neither the script nor a flag sets come from the `scheduler.ncpu`, `scheduler.mem` and `scheduler.time` [settings](config.md).
 - Inside a job, it already has resources. `-c`, `-m`, `-t` and `-g` are ignored with a warning.
-
-### Memory and Time Values
-
-`-m`, `-t`, the `#MEM:` and `#TIME:` headers, the `scheduler.mem` and `scheduler.time` settings, the Memory and Walltime fields of the dashboard, and an overlay's size (`-s`) all read a value the same way.
-
-| Memory or size | Means |
-|---|---|
-| `16` | 16 GiB: a plain number is in GiB |
-| `1.5` | 1.5 GiB |
-| `512M` | 512 MiB |
-| `16G` | 16 GiB |
-| `2T` | 2 TiB |
-
-- A unit is `K`, `M`, `G` or `T`. Each may also be written with `B` or `iB`, in upper or lower case, with or without a space: `16G`, `16gb` and `16 GiB` are the same.
-- Every unit counts in 1024s: 1 GiB is 1024 MiB, which most clusters call a GB.
-- A size with a decimal is rounded up to a whole MiB.
-
-| Time | Means |
-|---|---|
-| `12` | 12 hours: a plain number is in hours |
-| `1.5` | 1 hour 30 minutes |
-| `12:30` | 12 hours 30 minutes |
-| `12:30:15` | 12 hours 30 minutes 15 seconds |
-| `1-12` | 1 day 12 hours |
-| `1-12:30` | 1 day 12 hours 30 minutes |
-| `1-12:30:15` | 1 day 12 hours 30 minutes 15 seconds |
-| `4d12h`, `2h30m`, `90m`, `1.5h` | as written: `d` days, `h` hours, `m` minutes, `s` seconds |
-
-- The first number is always hours, so `30:00` is 30 hours.
+- Flags that only a submitted job uses, such as `-o`, `-e`, `-t`, `-A` and `-p`, are ignored with a warning when no job is submitted.
+- `--exclude-nodes node1,node2` keeps the job off those nodes. PBS does not support it.
 
 ### Important Resource Flags
 
@@ -182,64 +229,36 @@ The resources of a script come from the first of these that sets one:
 - The job name, the output and error paths, the partition and the account are read from both the directives and the headers. Set each in one place, either the directives or the headers.
 :::
 
-### Resources by overlay
+### Memory and Time Values
 
-A resource header can name a slot, so a script asks for more memory only when a larger overlay fills the slot. How to declare a slot and fill it with `--slot` is in [Swap an overlay with a slot](overlays.md#swap-an-overlay-with-a-slot).
+`-m`, `-t`, the `#MEM:` and `#TIME:` headers, the `scheduler.mem` and `scheduler.time` settings, the Memory and Walltime fields of the dashboard, and an overlay's size (`-s`) all read a value the same way.
 
-```bash title="align.sh"
-#!/bin/bash
-#DEP: star/2.7.11b
-#SLOT: star_index default=human choices=human=grch38/star/2.7.11b/gencode47-151,mouse=grcm39/star/2.7.11b/gencodeM36-151 env=STAR_INDEX_DIR
-#NCPU: 8
-#MEM: 40G
-#MEM: 32G slot.star_index=grcm39
-#TIME: 4h
-```
-
-```bash
-condatainer run --dry-run --slot star_index=mouse align.sh
-```
-
-The dry run prints the line each header used and why:
-
-```text
-Conditions:
-  #MEM   32G  line 6, star_index matched grcm39
-```
-
-`#NCPU:`, `#MEM:`, `#TIME:` and `#GPU:` take `slot.NAME=value` after the value, where `NAME` is a slot or a group the script declares. The slot is checked against its overlay name, not its short name, so with `mouse=grcm39/star/...` write `slot.star_index=grcm39`.
-
-| Value | Matches |
+| Memory or size | Means |
 |---|---|
-| `slot.star_index=grch38` | The overlay name, or the start of it by whole parts. `grch38/star/...` matches, `grch38_grcm39/star/...` does not. |
-| `slot.star_index=grch38,grcm39` | Any one entry of the list. |
-| `slot.star_index=regex:^grch38/` | A regular expression, used as written. It matches anywhere in the name unless it holds `^` or `$`. |
+| `16` | 16 GiB: a plain number is in GiB |
+| `1.5` | 1.5 GiB |
+| `512M` | 512 MiB |
+| `16G` | 16 GiB |
+| `2T` | 2 TiB |
 
-- A header with several slots needs all of them to match. A slot left unbound matches nothing.
-- The first line that matches is used. The line with no slot is used when none does.
-- Add a line with no slot to cover every other case.
-- `-c`, `-m`, `-t` and `-g` replace the header they set, so that header needs no matching line. Use them with headers, not with `#SBATCH`, `#PBS` or `#BSUB` resource lines.
+- A unit is `K`, `M`, `G` or `T`. Each may also be written with `B` or `iB`, in upper or lower case, with or without a space: `16G`, `16gb` and `16 GiB` are the same.
+- Every unit counts in 1024s: 1 GiB is 1024 MiB, which most clusters call a GB.
+- A size with a decimal is rounded up to a whole MiB.
 
-#### With a slot group
+| Time | Means |
+|---|---|
+| `12` | 12 hours: a plain number is in hours |
+| `1.5` | 1 hour 30 minutes |
+| `12:30` | 12 hours 30 minutes |
+| `12:30:15` | 12 hours 30 minutes 15 seconds |
+| `1-12` | 1 day 12 hours |
+| `1-12:30` | 1 day 12 hours 30 minutes |
+| `1-12:30:15` | 1 day 12 hours 30 minutes 15 seconds |
+| `4d12h`, `2h30m`, `90m`, `1.5h` | as written: `d` days, `h` hours, `m` minutes, `s` seconds |
 
-Slots can share a [group](overlays.md#bind-several-slots-with-one-value), which one `--slot` value fills. A header can name the group:
+- The first number is always hours, so `30:00` is 30 hours.
 
-```bash title="align.sh"
-#SLOT: gtf group=species default=human choices=human=grch38/gtf/gencode/47,mouse=grcm39/gtf/gencode/M36
-#SLOT: star_index group=species default=human choices=human=grch38/star/2.7.11b/gencode47-151,mouse=grcm39/star/2.7.11b/gencodeM36-151
-#MEM: 40G
-#MEM: 32G slot.species=mouse
-```
-
-```bash
-condatainer run --dry-run --slot species=mouse align.sh
-```
-
-- A group is checked against its short name, so write `slot.species=mouse`.
-- A group has a value only when all its slots are bound to choices with one short name.
-- When a slot of an open list (one ending in `*`) holds another overlay, as in `--slot gtf=my/custom --slot star_index=human`, a group condition matches nothing. Keep a line with no condition, or give `-m`.
-
-### Standardized Environment Variables
+## Standardized Environment Variables
 
 When your script runs through `condatainer run`, these variables hold its resources:
 
@@ -257,63 +276,52 @@ When your script runs through `condatainer run`, these variables hold its resour
 samtools sort -@ "$NCPU" -o sorted.bam input.bam
 ```
 
-## Script Layout
-
-A script starts with a first line that names the program that runs it. Next comes the header block, the comment lines that tell CondaTainer and the scheduler what the job needs. The commands follow.
-
-<Tabs syncKey="script">
-  <TabItem label="Bash">
-    ```bash title="count.sh"
-    #!/bin/bash
-    #DEP: samtools/1.22
-
-    #NCPU: 4
-
-    samtools --version
-    ```
-  </TabItem>
-  <TabItem label="Python">
-    ```python title="count.py"
-    #!/bin/env python3
-    #DEP: samtools/1.22
-    #DEP: python/3.12.13
-
-    import subprocess
-    subprocess.run(["samtools", "--version"])
-    ```
-  </TabItem>
-  <TabItem label="R">
-    ```r title="version.R"
-    #!/bin/env Rscript
-    #DEP: ubuntu24/r/4.4.3
-    #DEP: ubuntu24/r-build-essential
-
-    cat(R.version.string, "\n")
-    ```
-  </TabItem>
-</Tabs>
-
-- The first line is `#!/bin/bash`, or `#!/bin/env <program>` for another language, such as `python3` or `Rscript`. `#!/usr/bin/bash` and `#!/usr/bin/env` work too.
-- The program must exist inside the container, in the base image or in an overlay listed by `#DEP:`.
-- A `#SLOT:` line is a `#DEP:` whose overlay can change when the script runs. See [Swap an overlay with a slot](overlays.md#swap-an-overlay-with-a-slot).
-- The header block is the first line, the blank lines and the comment lines, up to the first line of code. Directives, such as `#SBATCH` and `#NCPU:`, after the first command are ignored, and a warning names them.
-- `#DESC:` is one line that describes the script. `--dry-run` shows it.
-- `run` reports every problem in the headers before anything starts. See [A bad header](overlays.md#a-bad-header).
-
 ## Run Execution Options
 
 You can control exactly how `condatainer run` behaves using the following flags:
 
 ```bash
-# Dry Run: Show what would happen without actually submitting or running anything
+# Show what would happen, without submitting or running anything
 condatainer run --dry-run analysis.sh
+
+# Run on the current machine, even if the script asks for a job
+condatainer run --no-submit analysis.sh
+
+# Print the wall time, CPU time and peak memory at the end
+condatainer run --usage analysis.sh
 ```
+
+- `--dry-run` exits with code 1 when the run would not start, and says why.
+- For a submitted job, `--usage` prints at the end of the job's log. Use it to choose the CPUs and memory of the next run.
 
 Any values provided after the script name are passed directly into the script as positional arguments (`$1`, `$2`, etc.):
 
 ```bash
 condatainer run sort.sh /data/raw/sample1.bam results/sample1/
 ```
+
+## Where the Job Runs and Writes
+
+A job starts in the directory you submit it from, with the environment variables of your shell, such as those a loaded module sets.
+
+What the script prints goes to a log file in that directory, named after the script and the time you submitted it:
+
+```text
+quant_20261225_141530.log
+```
+
+- `-o quant.log` or `#OUTPUT:` names the file instead. Its directory is created when it does not exist.
+- Errors go to the same file, unless `-e quant.err` or `#ERROR:` names another.
+
+A [job array](#job-arrays) writes one file for each line of the input file. The name ends with the line number and the arguments of that line:
+
+```text
+quant_20261225_141530_1_sample1_condition_A.log
+quant_20261225_141530_2_sample2_condition_B.log
+```
+
+- With an array, `-o` chooses only the directory: `-o log/quant.log` puts these files in `log/`.
+- With `-e` or `#ERROR:`, each line writes a `.out` and a `.err` file instead of one `.log`.
 
 ## Job Arrays
 
@@ -408,14 +416,14 @@ The script reads them as positional arguments `$1`, `$2`:
 condatainer run --array samples.txt quant.sh
 
 # Limit the array so a maximum of 4 jobs run concurrently
-condatainer run --array samples.txt --array-limit 4 quant.sh   
+condatainer run --array samples.txt --array-limit 4 quant.sh
 
 # Preview the arguments for each job without submitting
-condatainer run --dry-run --array samples.txt quant.sh         
+condatainer run --dry-run --array samples.txt quant.sh
 ```
 
 - Any manual positional arguments provided on the command line will be appended **after** the array's line arguments.
-- An array is submitted to a scheduler, so `--array` needs one and is not used inside a job.
+- An array is submitted to a scheduler, so `--array` needs one. Inside a job, add `--submit`.
 - The script cannot contain its own array directive.
 
 ## Job Chaining (Dependencies)
@@ -437,6 +445,7 @@ condatainer run --afterok "$JOB_ID" step2.sh
 
 - Give several IDs separated by colons: `--afterok 123:456`.
 - With an array, the next job waits for every job in the array.
+- The next script must be submitted as a job too, so it needs a job line such as `#NCPU:`, or `--submit`. A script that would run right away is refused, since it cannot wait.
 
 For example, a pipeline over every sample in `samples.txt`: trim, align and quantify each, then one job that collects the results:
 
@@ -459,31 +468,59 @@ condatainer run --submit --afterok "$JOB" step2.sh
 - Inside a container, `--submit` goes through [`host-run`](host-run.md), so the job needs it. For jobs started by `condatainer run`, add `run` to the `host_run.launch` [setting](config.md).
 - `--submit-on` picks the node the job is submitted from: `localhost`, `login` or a node name.
 
-## Container Headers
+## Resources by overlay
 
-Just as you use `#DEP:` to define overlays, these headers set `condatainer run` options inside the script:
+A resource header can name a slot, so a script asks for more memory only when a larger overlay fills the slot. How to declare a slot and fill it with `--slot` is in [Swap an overlay with a slot](overlays.md#swap-an-overlay-with-a-slot).
 
-```bash
+```bash title="align.sh"
 #!/bin/bash
-#DEP: bcftools/1.22
-#BIND: /data:/data
-
-bcftools view /data/input.vcf | head
+#DEP: star/2.7.11b
+#SLOT: star_index default=human choices=human=grch38/star/2.7.11b/gencode47-151,mouse=grcm39/star/2.7.11b/gencodeM36-151 env=STAR_INDEX_DIR
+#NCPU: 8
+#MEM: 40G
+#MEM: 32G slot.star_index=grcm39
+#TIME: 4h
 ```
 
-| Header | Effect |
+```bash
+condatainer run --dry-run --slot star_index=mouse align.sh
+```
+
+The dry run prints the line each header used and why:
+
+```text
+Conditions:
+  #MEM   32G  line 6, star_index matched grcm39
+```
+
+`#NCPU:`, `#MEM:`, `#TIME:` and `#GPU:` take `slot.NAME=value` after the value, where `NAME` is a slot or a group the script declares. The slot is checked against its overlay name, not its short name, so with `mouse=grcm39/star/...` write `slot.star_index=grcm39`.
+
+| Value | Matches |
 |---|---|
-| `#BIND: HOST[:CONTAINER[:ro\|rw]]` | Make a host path available inside. Repeat the line for more. |
-| `#WRITABLE:` | Mount `.img` overlays as writable. |
-| `#FAKEROOT:` | Appear as root inside the container. |
+| `slot.star_index=grch38` | The overlay name, or the start of it by whole parts. `grch38/star/...` matches, `grch38_grcm39/star/...` does not. |
+| `slot.star_index=grch38,grcm39` | Any one entry of the list. |
+| `slot.star_index=regex:^grch38/` | A regular expression, used as written. It matches anywhere in the name unless it holds `^` or `$`. |
 
-**`#WRITABLE:` and `#FAKEROOT:`:**
+- A header with several slots needs all of them to match. A slot left unbound matches nothing.
+- The first line that matches is used. The line with no slot is used when none does.
+- Add a line with no slot to cover every other case.
+- `-c`, `-m`, `-t` and `-g` replace the header they set, so that header needs no matching line. Use them with headers, not with `#SBATCH`, `#PBS` or `#BSUB` resource lines.
 
-- They are switches. Write the line with nothing after the colon, or as `true`, to turn the option on. Write `false`, or delete the line, to leave it off.
-- Only one process can write to an overlay, so use `#WRITABLE:` without `--array` and with one rank.
+### With a slot group
 
-**`#BIND:`:**
+Slots can share a [group](overlays.md#bind-several-slots-with-one-value), which one `--slot` value fills. A header can name the group:
 
-- The form is the same as `--bind`, including `ro`, `rw` and a link in the host path: see [Run](overlays.md#run).
-- A `$VAR` or `${VAR}` is filled from the environment of the machine where the container starts.
-- A variable that is not set, is empty, or holds a `:` or `,` stops the run, and the message names it.
+```bash title="align.sh"
+#SLOT: gtf group=species default=human choices=human=grch38/gtf/gencode/47,mouse=grcm39/gtf/gencode/M36
+#SLOT: star_index group=species default=human choices=human=grch38/star/2.7.11b/gencode47-151,mouse=grcm39/star/2.7.11b/gencodeM36-151
+#MEM: 40G
+#MEM: 32G slot.species=mouse
+```
+
+```bash
+condatainer run --dry-run --slot species=mouse align.sh
+```
+
+- A group is checked against its short name, so write `slot.species=mouse`.
+- A group has a value only when all its slots are bound to choices with one short name.
+- When a slot of an open list (one ending in `*`) holds another overlay, as in `--slot gtf=my/custom --slot star_index=human`, a group condition matches nothing. Keep a line with no condition, or give `-m`.

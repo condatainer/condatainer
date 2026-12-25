@@ -380,7 +380,7 @@ func (j *jobs) launch(ctx context.Context, root string, entry *lock.Entry, step 
 		specs = &copied
 	}
 	if scheduler.IsUnparsed(specs) {
-		return "", fmt.Errorf("the recipe has scheduler directives that cannot be normalized")
+		return "", fmt.Errorf("the recipe has scheduler directives that cannot be read: %w", specs.SpecErr)
 	}
 	// The same chain a catalog build resolves: the build defaults, then the
 	// recipe's own directives.

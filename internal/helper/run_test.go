@@ -168,7 +168,7 @@ func TestCheckOverlaysInAProject(t *testing.T) {
 		t.Fatal(err)
 	}
 	err := CheckOverlays(ctx, root, []string{"ref.sqf"}, false)
-	if err == nil || !strings.Contains(err.Error(), "this project cannot supply") {
+	if err == nil || !strings.Contains(err.Error(), "ref.sqf  (pinned at ") {
 		t.Errorf("pinned and missing: err = %v", err)
 	}
 }

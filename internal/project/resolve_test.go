@@ -141,8 +141,8 @@ func TestResolveRefusesRatherThanFallingBackToTheName(t *testing.T) {
 	if len(got.Mounts) != 0 {
 		t.Errorf("mounts = %#v, want none", got.Mounts)
 	}
-	if !strings.Contains(got.Unresolved[0].Reason, "star/2.7.11b") {
-		t.Errorf("reason does not name the artifact: %q", got.Unresolved[0].Reason)
+	if !got.Unresolved[0].Missing || !strings.HasPrefix(got.Unresolved[0].Note, "pinned at ") {
+		t.Errorf("unresolved = %+v, want it missing, with its pin", got.Unresolved[0])
 	}
 }
 

@@ -42,22 +42,6 @@ func TestSubmittedJobCarriesTheFlagsGiven(t *testing.T) {
 	}
 }
 
-func TestLocalRunNote(t *testing.T) {
-	for _, tc := range []struct {
-		noScheduler, jobFlags bool
-		want                  string
-	}{
-		{false, false, ""},
-		{true, false, "No scheduler: running locally"},
-		{true, true, "No scheduler: running locally, -o/-e/-t/-A/-p ignored"},
-		{false, true, "-o/-e/-t/-A/-p ignored: only a submitted job uses them"},
-	} {
-		if got := localRunNote(tc.noScheduler, tc.jobFlags); got != tc.want {
-			t.Errorf("noScheduler=%v jobFlags=%v: %q, want %q", tc.noScheduler, tc.jobFlags, got, tc.want)
-		}
-	}
-}
-
 // A submitted run carries --usage when it was typed or record_usage names run, and once.
 func TestSubmittedRunCarriesTheUsageFlag(t *testing.T) {
 	fs := pflag.NewFlagSet("run", pflag.ContinueOnError)

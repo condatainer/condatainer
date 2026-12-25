@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -16,7 +17,6 @@ import (
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/image/sif"
-	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/runtime/apptainer"
@@ -66,23 +66,76 @@ var (
 	runProjectDir   string
 )
 
-// errRunAborted signals a handled stop (message already printed); caller returns nil.
-var errRunAborted = errors.New("run aborted")
+// runFlagUse is what a run flag is for, which decides its help section, whether a submitted job repeats it, and what it does when no job is submitted.
+type runFlagUse int
 
-// runJobFlagNames is the set of flags shown under "Job Flags:" in help.
-var runJobFlagNames = map[string]bool{
-	"output": true, "error": true,
-	"afterok": true, "afternotok": true, "afterany": true,
-	"cpu": true, "mem": true, "time": true, "gpu": true, "account": true, "partition": true, "exclude-nodes": true,
-	"dry-run": true, "name": true, "array": true, "array-limit": true,
-	"no-submit": true, "submit": true, "submit-on": true,
+const (
+	// runFlagContainer sets up the container. A submitted job repeats it.
+	runFlagContainer runFlagUse = iota
+	// runFlagNeedsJob is refused when no job is submitted.
+	runFlagNeedsJob
+	// runFlagJobOnly is ignored with a warning when no job is submitted.
+	runFlagJobOnly
+	// runFlagResource also sizes a local run. In a job it is ignored with a warning.
+	runFlagResource
+	// runFlagControl decides how the run starts.
+	runFlagControl
+)
+
+// runFlagUses says what every run flag is for.
+//   - A new run flag must be listed here, and TestEveryRunFlagHasAUse fails until it is.
+//   - Help lists the container flags under "Container Flags:" and all others under "Job Flags:".
+var runFlagUses = map[string]runFlagUse{
+	"writable": runFlagContainer, "fakeroot": runFlagContainer, "env": runFlagContainer,
+	"slot": runFlagContainer, "bind": runFlagContainer, usage.Flag: runFlagContainer,
+	"project": runFlagContainer, "no-project": runFlagContainer,
+
+	"array": runFlagNeedsJob, "afterok": runFlagNeedsJob, "afternotok": runFlagNeedsJob, "afterany": runFlagNeedsJob,
+
+	"output": runFlagJobOnly, "error": runFlagJobOnly, "name": runFlagJobOnly, "time": runFlagJobOnly,
+	"account": runFlagJobOnly, "partition": runFlagJobOnly, "exclude-nodes": runFlagJobOnly, "array-limit": runFlagJobOnly,
+
+	"cpu": runFlagResource, "mem": runFlagResource, "gpu": runFlagResource,
+
+	"dry-run": runFlagControl, "submit": runFlagControl, "no-submit": runFlagControl, "submit-on": runFlagControl,
+}
+
+// typedRunFlags lists the flags of the given uses that were typed, as --name.
+func typedRunFlags(fs *pflag.FlagSet, uses ...runFlagUse) []string {
+	var typed []string
+	fs.Visit(func(fl *pflag.Flag) {
+		if use, ok := runFlagUses[fl.Name]; ok && slices.Contains(uses, use) {
+			typed = append(typed, "--"+fl.Name)
+		}
+	})
+	return typed
+}
+
+// ignoredRunFlags lists the typed flags that have no effect because no job is submitted.
+//   - A job keeps the resources it was given, so the resource flags are among them there.
+func ignoredRunFlags(fs *pflag.FlagSet, specs *scheduler.ScriptSpecs) []string {
+	switch {
+	case willSubmitRun(specs):
+		return nil
+	case jobKeepsResources():
+		return typedRunFlags(fs, runFlagJobOnly, runFlagResource)
+	}
+	return typedRunFlags(fs, runFlagJobOnly)
+}
+
+// warnIgnoredRunFlags says which typed flags have no effect because no job is submitted.
+func warnIgnoredRunFlags(fs *pflag.FlagSet, specs *scheduler.ScriptSpecs) {
+	if ignored := ignoredRunFlags(fs, specs); len(ignored) > 0 {
+		utils.PrintWarning("Ignored, since no job is submitted: %s", strings.Join(ignored, ", "))
+	}
 }
 
 // Reasons --submit is refused. It never falls back to a local run.
 var (
-	errSubmitWithNoSubmit  = errors.New("--submit and --no-submit cannot be used together")
-	errSubmitNoScheduler   = errors.New("--submit needs a scheduler, and none is available (job submission is off or none was found)")
-	errSubmitOnNeedsSubmit = errors.New("--submit-on picks the node the job is submitted from, so it needs --submit inside a container")
+	errSubmitWithNoSubmit   = errors.New("--submit and --no-submit cannot be used together")
+	errSubmitNoScheduler    = errors.New("--submit needs a scheduler, and none is available (job submission is off or none was found)")
+	errArrayLimitNeedsArray = errors.New("--array-limit needs --array")
+	errSubmitOnNeedsSubmit  = errors.New("--submit-on picks the node the job is submitted from, so it needs --submit inside a container")
 )
 
 // jobIDRe matches a single scheduler job ID.
@@ -94,33 +147,44 @@ var runCmd = &cobra.Command{
 	Short: "Run a script with the overlays its #DEP: and #SLOT: lines name",
 	Long: `Run a script with the overlays its #DEP: and #SLOT: lines name.
 
-The first line picks the interpreter:
-  Bash       : #!/bin/bash or #!/usr/bin/bash
-  Interpreter: #!/bin/env  or #!/usr/bin/env <interpreter>
+The first line picks the program:
+  Bash : #!/bin/bash or #!/usr/bin/bash
+  Other: #!/usr/bin/env <interpreter> or #!/bin/env <interpreter>
 
-The script can contain these comment tags in its header:
-  - #DESC: text           Describes the script, shown by --dry-run
-  - #DEP: name/version    Declares a dependency, loaded automatically
-  - #DEP: /path/env.img   Declares an overlay file (.sqf or .img)
-  - #SLOT: name default=o An overlay chosen with --slot NAME=OVERLAY
-  - #BIND: host:container Bind mount, repeatable. $VAR is filled in
-  - #WRITABLE:            Mount .img overlays writable
-  - #FAKEROOT:            Run with fakeroot privileges
-  - #NCPU: 4              CPUs (per rank in an MPI job)
-  - #MEM: 16G             Memory (per rank in an MPI job)
-  - #TIME: 2h             Walltime
-  - #GPU: a100:2          GPUs per node: N, TYPE or TYPE:N
-  - #NAME:                Job name
-  - #OUTPUT: #ERROR:      Log files (stdout, stderr)
-  - #PARTITION: #ACCOUNT: Partition and account
-A --bind to the container path of a #BIND: line replaces that line.
+Headers are comment lines at the top of the script.
 
-A script with any resource or job tag is submitted as a job with shell env.
-Resources come from the first source that sets one:
-  Current scheduler | TAG: | another scheduler.
-A directive that sets no resource, such as --qos, passes through to the job.
+Overlay headers:
+  #DEP: name/version      An overlay to load. It must be installed
+  #DEP: /path/env.img     An overlay file (.sqf or .img)
+  #SLOT: name default=o   An overlay that --slot name=OVERLAY can change
 
---dry-run shows what would happen, and exits 1 when the run would not start.`,
+Container headers:
+  #BIND: host:container   Bind mount, repeatable. $VAR is filled in
+  #WRITABLE:              Mount .img overlays writable
+  #FAKEROOT:              Run with fakeroot privileges
+
+Job headers:
+  #NCPU: 4                CPUs
+  #MEM: 16G               Memory; a bare number is GiB
+  #TIME: 2h               Walltime; a bare number is hours
+  #GPU: a100:2            GPUs: N, TYPE or TYPE:N
+  #NAME: job              Job name
+  #OUTPUT: and #ERROR:    Log files (stdout, stderr)
+  #PARTITION: #ACCOUNT:   Partition and account
+
+#DESC: text describes the script, and --dry-run shows it.
+
+When it is submitted:
+- A script with a job header or a scheduler directive is submitted as a job.
+- In a job or a container, or with no scheduler, it runs right away.
+- --submit always submits a job, and needs a scheduler.
+
+Resources come from the first of these that sets one:
+  1. The directives of this cluster's scheduler, such as #SBATCH.
+  2. The job headers.
+  3. The directives of another scheduler.
+
+--dry-run exits 1 when the run would not start.`,
 	Example: `  condatainer run script.sh            # Check dependencies, then run
   condatainer run script.sh arg1 arg2  # Pass arguments to the script
   condatainer run -o log/s1.out run_tool.sh sample1
@@ -137,18 +201,18 @@ A directive that sets no resource, such as --qos, passes through to the job.
 
 func init() {
 	rootCmd.AddCommand(runCmd)
-	runCmd.Flags().BoolVarP(&runWritableImg, "writable", "w", false, "Make .img overlays writable (default: read-only)")
+	runCmd.Flags().BoolVarP(&runWritableImg, "writable", "w", false, "Mount .img overlays as writable (default: read-only)")
 	runCmd.Flags().StringVarP(&runStdout, "output", "o", "", "Override job stdout path (creates parent dir if needed)")
 	runCmd.Flags().StringVarP(&runStderr, "error", "e", "", "Override job stderr path")
 	runCmd.Flags().StringVar(&runAfterOK, "afterok", "", "Run after jobs succeed (colon-separated IDs, e.g. 123:456)")
 	runCmd.Flags().StringVar(&runAfterNotOK, "afternotok", "", "Run after jobs fail (colon-separated IDs)")
 	runCmd.Flags().StringVar(&runAfterAny, "afterany", "", "Run after jobs finish, any outcome (colon-separated IDs)")
 	runCmd.Flags().StringArrayVar(&runEnvSettings, "env", nil, "Set environment variable KEY=VALUE (repeatable)")
-	runCmd.Flags().StringArrayVar(&runSlots, "slot", nil, "Bind a #SLOT: to an overlay, SLOT=OVERLAY, once per slot")
+	runCmd.Flags().StringArrayVar(&runSlots, "slot", nil, "Overlay for a #SLOT:, as NAME=OVERLAY (repeatable)")
 	runCmd.Flags().StringSliceVar(&runBindPaths, "bind", nil, "Bind mount HOST[:CONTAINER[:ro|rw]] (repeatable)")
 	runCmd.Flags().BoolVarP(&runFakeroot, "fakeroot", "f", false, "Run with fakeroot privileges")
-	runCmd.Flags().IntVarP(&runCPU, "cpu", "c", 0, "Override CPUs per rank in an MPI job (e.g. 4)")
-	runCmd.Flags().StringVarP(&runMem, "mem", "m", "", "Override memory per rank; a bare number is GiB")
+	runCmd.Flags().IntVarP(&runCPU, "cpu", "c", 0, "Override CPUs (per rank in an MPI job)")
+	runCmd.Flags().StringVarP(&runMem, "mem", "m", "", "Override memory (per rank in an MPI job); a bare number is GiB")
 	runCmd.Flags().StringVarP(&runTime, "time", "t", "", "Override walltime; a bare number is hours")
 	runCmd.Flags().StringVarP(&runGPU, "gpu", "g", "", "Override GPUs per node (e.g. 1, a100:2, a100)")
 	runCmd.Flags().StringVarP(&runAccount, "account", "A", "", "Override billing/allocation account")
@@ -157,11 +221,11 @@ func init() {
 	runCmd.Flags().BoolVar(&runDryRun, "dry-run", false, "Show what would happen, without doing it")
 	runCmd.Flags().BoolVar(&runUsage, usage.Flag, false, "Print the wall time, CPU time and peak memory the run used")
 	settings.AddSwitch(runCmd.Flags(), "scheduler.submit_job", "no-submit", "false", settings.Usage("Disable job submission (run locally)"))
-	runCmd.Flags().BoolVar(&runSubmit, "submit", false, "Submit a new job from a job or a container (via host-run)")
-	runCmd.Flags().StringVar(&runSubmitOn, "submit-on", "", "Node to submit from: localhost, login or a node name (default: host_run.on)")
+	runCmd.Flags().BoolVar(&runSubmit, "submit", false, "Submit as a job, even from inside a job or a container")
+	runCmd.Flags().StringVar(&runSubmitOn, "submit-on", "", "With --submit in a container, the node to submit from: localhost, login or a node name (default: host_run.on)")
 	runCmd.Flags().StringVarP(&runName, "name", "n", "", "Override job name (letters, digits, '.', '_' and '-')")
-	runCmd.Flags().StringVar(&runArray, "array", "", "Input file for array job (one entry per line)")
-	runCmd.Flags().IntVar(&runArrayLimit, "array-limit", 0, "Max concurrent array subjobs (0 = unlimited)")
+	runCmd.Flags().StringVar(&runArray, "array", "", "Submit one job for each line of this file, its words as arguments")
+	runCmd.Flags().IntVar(&runArrayLimit, "array-limit", 0, "With --array, the most jobs to run at once (0 = unlimited)")
 	RegisterProjectFlags(runCmd, &runProjectDir)
 	runCmd.Flags().SetInterspersed(false) // Stop flag parsing after script name; remaining args are passed to the script
 
@@ -174,7 +238,7 @@ func init() {
 		container := pflag.NewFlagSet("", pflag.ContinueOnError)
 		job := pflag.NewFlagSet("", pflag.ContinueOnError)
 		cmd.LocalFlags().VisitAll(func(fl *pflag.Flag) {
-			if runJobFlagNames[fl.Name] {
+			if runFlagUses[fl.Name] != runFlagContainer {
 				job.AddFlag(fl)
 			} else {
 				container.AddFlag(fl)
@@ -194,6 +258,9 @@ func init() {
 }
 
 func runScript(cmd *cobra.Command, args []string) error {
+	if err := checkRunFlags(cmd.Flags()); err != nil {
+		ExitWithError("%v", err)
+	}
 	switch {
 	case runSubmit && runInsideContainer():
 		return submitThroughHost(cmd, args)
@@ -316,14 +383,7 @@ func runScript(cmd *cobra.Command, args []string) error {
 	}
 
 	// CLI -c/-m/-t/-g resource overrides (highest priority, only when spec is parsed)
-	if jobKeepsResources() {
-		warnResourceFlagsInJob(cmd.Flags())
-	} else if scriptSpecs != nil && scriptSpecs.Spec == nil && scriptSpecs.HasDirectives {
-		// The resource directives could not be fully parsed, so overrides cannot be applied; warn if the user specified any.
-		if runCPU > 0 || runMem != "" || runTime != "" || runGPU != "" {
-			utils.PrintWarning("Resource flags ignored: the script's directives could not be parsed")
-		}
-	} else if scriptSpecs != nil && scriptSpecs.Spec != nil {
+	if scriptSpecs != nil && scriptSpecs.Spec != nil && !jobKeepsResources() {
 		scriptSpecs.Spec.Override(resFlags.override(scriptSpecs.Spec))
 	}
 
@@ -334,7 +394,7 @@ func runScript(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	if err := checkSubmitFlag(cmd.Flags().Changed("no-submit")); err != nil {
+	if err := checkSubmitFlag(); err != nil {
 		ExitWithError("%v", err)
 	}
 
@@ -358,14 +418,16 @@ func runScript(cmd *cobra.Command, args []string) error {
 		projectAnnounced = true // The summary names the project.
 	}
 	warnOtherProject(contentScript, originScriptPath)
-	projectRun, err := projectRunContext(cmd.Context(), contentScript, header, !runDryRun && !willSubmitRun(scriptSpecs), runDryRun)
+	projectRun, err := projectRunContext(cmd.Context(), contentScript, header, runDryRun)
 	if err != nil {
 		return err
 	}
 
+	needsJob := typedRunFlags(cmd.Flags(), runFlagNeedsJob)
 	// Dry run: print summary and exit without executing
 	if runDryRun {
-		reasons := dryRunRefusals(cmd.Context(), contentScript, header, scriptSpecs, arraySpec, projectRun)
+		warnIgnoredRunFlags(cmd.Flags(), scriptSpecs)
+		reasons := dryRunRefusals(cmd.Context(), contentScript, header, scriptSpecs, arraySpec, projectRun, needsJob)
 		printDryRunSummary(cmd.Context(), header, contentScript, originScriptPath, scriptSpecs, scriptArgs, arraySpec, projectRun, len(reasons) == 0)
 		if len(reasons) > 0 {
 			return fmt.Errorf("the run would not start: %s", strings.Join(reasons, "; "))
@@ -373,9 +435,10 @@ func runScript(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 
-	if reasons := runRefusals(header, scriptSpecs, arraySpec); len(reasons) > 0 {
+	if reasons := runRefusals(header, scriptSpecs, arraySpec, needsJob); len(reasons) > 0 {
 		ExitWithError("the run cannot start: %s", strings.Join(reasons, "; "))
 	}
+	warnIgnoredRunFlags(cmd.Flags(), scriptSpecs)
 	// A run that starts here fills in its #BIND: lines. A submitted job fills them in on its node.
 	if !willSubmitRun(scriptSpecs) {
 		runBindPaths, _ = startBinds(header.Binds, runBindPaths)
@@ -385,27 +448,39 @@ func runScript(cmd *cobra.Command, args []string) error {
 	// only the script's own directory is bound, and apptainer's automatic
 	// binds cover $HOME and the working directory alone.
 	var projectRoot string
+	var resolved []scriptDep
+	var mounts []project.Mount
 	if projectRun != nil {
 		overlays = projectRun.Overlays
 		projectRoot = projectRun.Root
-	} else if overlays, err = resolveDeps(cmd.Context(), header, contentScript, originScriptPath); err != nil {
-		if errors.Is(err, errRunAborted) {
-			exit(ExitCodeError)
-		}
+	} else if resolved, mounts, err = scriptDeps(cmd.Context(), header.DepValues(), filepath.Dir(contentScript)); err != nil {
 		return err
 	}
-
-	// The slots mount among the #DEP: lines, in the order the header writes them all. A submitted job repeats the slots by exact name.
 	if !slotsPlanned {
 		slots, slotErr = planSlots(cmd.Context(), header, runSlots, contentScript, projectRun != nil)
 	}
-	if slotErr != nil {
-		if reportSlotError(slotErr) {
-			exit(ExitCodeError)
-		}
-		return slotErr
+	missing, unusable := depProblems(resolved)
+	refusals := overlayRefusals(missing, unusable, slotErr, true)
+	if projectRun != nil {
+		refusals = projectRefusals(projectRun, slotErr)
 	}
-	// As for the #DEP: lines, a run in a project that submits a job leaves the list to the job.
+	if len(refusals) > 0 {
+		for _, refusal := range refusals {
+			utils.PrintError("%s", refusal)
+		}
+		exit(ExitCodeError)
+	}
+	// A run in a project that submits a job leaves the list to the job, whose log keeps it.
+	if projectRun == nil {
+		printMounts(mounts, false)
+		if overlays, err = depFiles(resolved); err != nil {
+			return err
+		}
+	} else if !willSubmitRun(scriptSpecs) {
+		printMounts(projectRun.Mounts, true)
+	}
+
+	// The slots mount among the #DEP: lines, in the order the header writes them all. A submitted job repeats the slots by exact name.
 	if projectRun == nil || !willSubmitRun(scriptSpecs) {
 		printSlots(slots)
 	}
@@ -441,27 +516,10 @@ func runScript(cmd *cobra.Command, args []string) error {
 			return submitRunJob(cmd.Context(), sched, originScriptPath, contentScript, scriptSpecs, runDependencies(), containerFlags, scriptArgs, arraySpec)
 		}
 	}
-	jobFlags := runStdout != "" || runStderr != "" || runTime != "" || runAccount != "" || runPartition != ""
-	if note := localRunNote(noScheduler, jobFlags); note != "" {
-		utils.PrintNote("%s", note)
+	if noScheduler {
+		utils.PrintNote("No scheduler: running locally")
 	}
 	return runLocally(cmd.Context(), contentScript, projectRoot, overlays, scriptSpecs, scriptArgs)
-}
-
-// localRunNote is the one line a local run prints, or "" when it has nothing to add.
-//   - A script with no resources runs locally by definition and says nothing.
-//   - A fallback for lack of a scheduler, and the flags that only a submitted job uses, share one line.
-//   - -c, -m and -g change what a local run gets, so they are not in it.
-func localRunNote(noScheduler, jobFlags bool) string {
-	switch {
-	case noScheduler && jobFlags:
-		return "No scheduler: running locally, -o/-e/-t/-A/-p ignored"
-	case noScheduler:
-		return "No scheduler: running locally"
-	case jobFlags:
-		return "-o/-e/-t/-A/-p ignored: only a submitted job uses them"
-	}
-	return ""
 }
 
 // runDependencies returns the typed dependencies given by --afterok,
@@ -496,15 +554,21 @@ func runsInPlace() bool {
 	return runInsideContainer() || (scheduler.IsInsideJob() && !runSubmit)
 }
 
-// checkSubmitFlag refuses --submit where it cannot submit, so it never runs the script locally instead.
-//   - noSubmitSet is whether --no-submit was typed. A config that turns submission off is the same refusal as no scheduler.
-func checkSubmitFlag(noSubmitSet bool) error {
+// checkRunFlags refuses typed flags that conflict, or that lack the flag they belong to.
+func checkRunFlags(fs *pflag.FlagSet) error {
 	switch {
-	case !runSubmit:
-		return nil
-	case noSubmitSet:
+	case runSubmit && fs.Changed("no-submit"):
 		return errSubmitWithNoSubmit
-	case !scheduler.Enabled() || scheduler.ActiveScheduler() == nil:
+	case fs.Changed("array-limit") && runArray == "":
+		return errArrayLimitNeedsArray
+	}
+	return nil
+}
+
+// checkSubmitFlag refuses --submit where it cannot submit, so it never runs the script locally instead.
+//   - A config that turns submission off is the same refusal as no scheduler.
+func checkSubmitFlag() error {
+	if runSubmit && (!scheduler.Enabled() || scheduler.ActiveScheduler() == nil) {
 		return errSubmitNoScheduler
 	}
 	return nil
@@ -623,19 +687,6 @@ func jobKeepsResources() bool {
 	return scheduler.IsInsideJob() && !runSubmit
 }
 
-// warnResourceFlagsInJob names the resource flags that were typed and have no effect in a job.
-func warnResourceFlagsInJob(fs *pflag.FlagSet) {
-	var typed []string
-	for _, name := range []string{"cpu", "mem", "time", "gpu"} {
-		if fs.Changed(name) {
-			typed = append(typed, "--"+name)
-		}
-	}
-	if len(typed) > 0 {
-		utils.PrintWarning("Resource flags ignored in a job: %s", strings.Join(typed, ", "))
-	}
-}
-
 // overrideCPUs is the CPU count that -m is divided over: -c, else the script's #NCPU, else 1.
 func overrideCPUs(flag, script int) int {
 	switch {
@@ -699,12 +750,12 @@ func resolveScriptAndSpecs(scriptPath string, job jobrequest.Request, subjects j
 
 // readRunScript refuses a script that is not a run script, and reads its run header.
 //   - A header the run does not read is refused here, before anything is resolved or submitted.
-//   - shown names the script in what is printed.
+//   - shown is the path of the same script to print.
 func readRunScript(script, shown string) runscript.Header {
-	if err := requireInterpreterLine(script); err != nil {
+	if err := requireInterpreterLine(shown); err != nil {
 		ExitWithError("%v", err)
 	}
-	if err := requireNotBuildRecipe(script); err != nil {
+	if err := requireNotBuildRecipe(shown); err != nil {
 		ExitWithError("%v", err)
 	}
 	text, err := os.ReadFile(script)
@@ -766,22 +817,27 @@ func listedBinds(header runscript.Header, specs *scheduler.ScriptSpecs) []string
 }
 
 // runRefusals lists what stops a run once the script's headers are read, in the order the run checks it.
+//   - needsJob is the typed flags that are refused when no job is submitted.
 //   - The real run and the dry run both read it.
 //   - An HTCondor job is one slot on one machine, so a submit of more than one rank is refused there.
-func runRefusals(header runscript.Header, specs *scheduler.ScriptSpecs, arraySpec *scheduler.ArraySpec) []string {
+func runRefusals(header runscript.Header, specs *scheduler.ScriptSpecs, arraySpec *scheduler.ArraySpec, needsJob []string) []string {
 	var reasons []string
 	// A submitted job fills in its #BIND: lines, since a variable may exist only on its node.
 	if !willSubmitRun(specs) {
 		_, reasons = startBinds(header.Binds, runBindPaths)
 	}
 	if scheduler.IsUnparsed(specs) {
-		reasons = append(reasons, "the scheduler directives could not be fully parsed")
+		reasons = append(reasons, fmt.Sprintf("the scheduler directives cannot be read: %v", specs.SpecErr))
 	}
 	if arraySpec != nil && len(arraySpec.BlankLines) > 0 {
-		reasons = append(reasons, fmt.Sprintf("the --array file has blank lines at %v", arraySpec.BlankLines))
+		reasons = append(reasons, fmt.Sprintf("the --array file has blank lines (line %s)", joinInts(arraySpec.BlankLines)))
 	}
-	if arraySpec != nil && !scheduler.IsUnparsed(specs) && !willSubmitRun(specs) {
-		reasons = append(reasons, "--array needs a new job, but this run stays in place")
+	if len(needsJob) > 0 && !scheduler.IsUnparsed(specs) && !willSubmitRun(specs) {
+		verb := "needs"
+		if len(needsJob) > 1 {
+			verb = "need"
+		}
+		reasons = append(reasons, fmt.Sprintf("%s %s a new job, but this run stays in place", strings.Join(needsJob, ", "), verb))
 	}
 	if reason := writableRefusal(specs, arraySpec); reason != "" {
 		reasons = append(reasons, reason)
@@ -794,6 +850,15 @@ func runRefusals(header runscript.Header, specs *scheduler.ScriptSpecs, arraySpe
 		}
 	}
 	return reasons
+}
+
+// joinInts writes numbers as a comma-separated list.
+func joinInts(numbers []int) string {
+	out := make([]string, len(numbers))
+	for i, n := range numbers {
+		out[i] = strconv.Itoa(n)
+	}
+	return strings.Join(out, ", ")
 }
 
 // writableRefusal says why --writable cannot be used, or "" when it can.
@@ -814,40 +879,60 @@ func writableRefusal(specs *scheduler.ScriptSpecs, arraySpec *scheduler.ArraySpe
 	return ""
 }
 
-// unresolvedReasons names the lines a project run cannot mount: those that are missing, and the files that differ from their pins.
-func unresolvedReasons(unresolved []project.Unresolved) []string {
-	var missing, changed []string
-	for _, u := range unresolved {
-		if u.Changed != "" {
-			changed = append(changed, u.Changed)
-		} else {
-			missing = append(missing, u.Declaration())
+// joinSlotOverlays adds the overlays of slots to those of the #DEP: lines, and returns the slot problem that is left, if any.
+//   - A problem of the lock itself is in both, and is listed once.
+func joinSlotOverlays(unresolved []project.Unresolved, slotErr error) ([]project.Unresolved, error) {
+	var slots *errSlotUnresolved
+	if !errors.As(slotErr, &slots) {
+		return unresolved, slotErr
+	}
+	all := slices.Clone(unresolved)
+	for _, u := range slots.Unresolved {
+		if u.Slot != "" || !slices.Contains(all, u) {
+			all = append(all, u)
 		}
 	}
-	var reasons []string
-	if len(missing) > 0 {
-		reasons = append(reasons, "missing dependencies: "+strings.Join(missing, ", "))
+	return all, nil
+}
+
+// projectRefusals is what stops a run in a project at its overlays: those of the #DEP: lines and the slots together, then another slot problem.
+func projectRefusals(projectRun *projectContext, slotErr error) []string {
+	unresolved, slotErr := joinSlotOverlays(projectRun.Unresolved, slotErr)
+	var refusals []string
+	if err := project.RefusalOf(projectRun.Root, unresolved); err != nil {
+		refusals = append(refusals, err.Error())
 	}
-	if len(changed) > 0 {
-		reasons = append(reasons, "changed files: "+strings.Join(changed, ", "))
+	if slotErr != nil {
+		refusals = append(refusals, slotErr.Error())
 	}
-	return reasons
+	return refusals
+}
+
+// unresolvedOverlays tells the overlays a project run finds nothing for from the files that differ from their pins, and from what else is wrong.
+func unresolvedOverlays(unresolved []project.Unresolved) (missing, others []string) {
+	var files []string
+	for _, u := range unresolved {
+		switch {
+		case u.Changed != "":
+			files = append(files, u.Changed)
+		case u.Missing:
+			missing = append(missing, u.Shown())
+		default:
+			others = append(others, u.Shown()+": "+u.Reason)
+		}
+	}
+	if len(files) > 0 {
+		others = append([]string{"changed files: " + strings.Join(files, ", ")}, others...)
+	}
+	return missing, others
 }
 
 // dryRunRefusals lists what would stop the real run before it starts, in the
-// order the run checks it: runRefusals, then the slots and the dependencies.
+// order the run checks it: runRefusals, then the overlays.
 // A project run has already resolved its dependencies.
-func dryRunRefusals(ctx context.Context, script string, header runscript.Header, specs *scheduler.ScriptSpecs, arraySpec *scheduler.ArraySpec, projectRun *projectContext) []string {
-	reasons := runRefusals(header, specs, arraySpec)
-	slots, err := planSlots(ctx, header, runSlots, script, projectRun != nil)
-	if err != nil {
-		var missing *errSlotMissing
-		if errors.As(err, &missing) {
-			reasons = append(reasons, "missing slot overlays: "+strings.Join(missing.Names, ", "))
-		} else {
-			reasons = append(reasons, err.Error())
-		}
-	}
+func dryRunRefusals(ctx context.Context, script string, header runscript.Header, specs *scheduler.ScriptSpecs, arraySpec *scheduler.ArraySpec, projectRun *projectContext, needsJob []string) []string {
+	reasons := runRefusals(header, specs, arraySpec, needsJob)
+	slots, slotErr := planSlots(ctx, header, runSlots, script, projectRun != nil)
 	if projectRun != nil {
 		unresolved := projectRun.Unresolved
 		snapshot, err := pairedSnapshot(ctx, declaredOverlays(header, nil, projectRun, slots))
@@ -862,25 +947,16 @@ func dryRunRefusals(ctx context.Context, script string, header runscript.Header,
 				}
 			}
 		}
-		return append(reasons, unresolvedReasons(unresolved)...)
+		unresolved, slotErr = joinSlotOverlays(unresolved, slotErr)
+		missing, others := unresolvedOverlays(unresolved)
+		return append(reasons, overlayRefusals(missing, others, slotErr, false)...)
 	}
 	resolved, _, err := scriptDeps(ctx, header.DepValues(), filepath.Dir(script))
 	if err != nil {
 		return append(reasons, err.Error())
 	}
-	var missing, unusable []string
-	for _, d := range resolved {
-		switch {
-		case d.Unusable():
-			unusable = append(unusable, fmt.Sprintf("%s %v", d.Request, d.Problem))
-		case d.Missing():
-			missing = append(missing, d.Request)
-		}
-	}
-	if len(missing) > 0 {
-		reasons = append(reasons, "missing dependencies: "+strings.Join(missing, ", "))
-	}
-	return append(reasons, unusable...)
+	missing, unusable := depProblems(resolved)
+	return append(reasons, overlayRefusals(missing, unusable, slotErr, false)...)
 }
 
 // declaredOverlays lists the overlays of the #DEP: and #SLOT: lines in the order the header writes them, so the last of a type is topmost.
@@ -904,61 +980,48 @@ func declaredOverlays(header runscript.Header, deps []string, projectRun *projec
 	return mount.InHeaderOrder(placed)
 }
 
-// isNarrowed reports a #DEP: declaration with a min=, a max= or a type=.
-func isNarrowed(declaration string) bool {
-	dep, err := module.ParseDep(declaration)
-	return err == nil && (dep.Ranged() || dep.Type != "")
+// depProblems tells the #DEP: overlays that are missing from the files that are there but cannot be used, each with its reason.
+func depProblems(resolved []scriptDep) (missing, unusable []string) {
+	for _, d := range resolved {
+		switch {
+		case d.Unusable():
+			unusable = append(unusable, fmt.Sprintf("%s %v", d.Request, d.Problem))
+		case d.Missing():
+			missing = append(missing, d.Request)
+		}
+	}
+	return missing, unusable
 }
 
-// resolveDeps resolves the script's #DEP: lines, checks installed overlays, and returns resolved paths.
-// Returns errRunAborted (message already printed) if any dependencies are missing.
-func resolveDeps(ctx context.Context, header runscript.Header, contentScript, originScriptPath string) (overlays []string, err error) {
-	resolved, mounts, err := scriptDeps(ctx, header.DepValues(), filepath.Dir(contentScript))
-	if err != nil {
-		utils.PrintError("%v", err)
-		return nil, errRunAborted
+// overlayRefusals is what stops a run at its overlays: every missing one in one list, then each other problem.
+//   - missing are the #DEP: overlays. The slot overlays in slotErr come after them.
+//   - lines puts each overlay of the list on its own line.
+func overlayRefusals(missing, others []string, slotErr error, lines bool) []string {
+	var slots *errSlotUnresolved
+	if errors.As(slotErr, &slots) {
+		for _, u := range slots.Unresolved {
+			missing = append(slices.Clip(missing), u.Shown())
+		}
+	} else if slotErr != nil {
+		others = slices.Concat(others, []string{slotErr.Error()})
 	}
-	printMounts(mounts, false)
+	if len(missing) == 0 {
+		return others
+	}
+	list := "missing overlays: " + strings.Join(missing, ", ")
+	if lines {
+		list = "missing overlays:\n  - " + strings.Join(missing, "\n  - ")
+	}
+	return slices.Concat([]string{list}, others)
+}
 
-	var missingDeps, externalFiles []string
-	unusable := false
-	for _, d := range resolved {
-		if d.Unusable() {
-			unusable = true
-			utils.PrintError("External overlay %s %v.", d.Request, d.Problem)
-		} else if d.Missing() {
-			missingDeps = append(missingDeps, d.Request)
-			if d.IsFile() {
-				externalFiles = append(externalFiles, d.Request)
-			}
-		}
-	}
-	if len(missingDeps) > 0 {
-		utils.PrintMessage("Missing dependencies:")
-		for _, md := range missingDeps {
-			utils.PrintMessage("  - %s", md)
-		}
-		if len(externalFiles) > 0 {
-			fileList := strings.Join(externalFiles, ", ")
-			utils.PrintError("External overlay(s) %s not found - use `condatainer create --needed-by %s` to create them.", fileList, originScriptPath)
-		} else if !slices.ContainsFunc(missingDeps, isNarrowed) {
-			// A range or a type may be one nothing offers, which create refuses.
-			utils.PrintHint("Please run `condatainer create --needed-by %s` to install missing dependencies.", originScriptPath)
-		}
-	}
-	if unusable || len(missingDeps) > 0 {
-		return nil, errRunAborted
-	}
-
-	overlays = make([]string, len(resolved))
+// depFiles are the files a run mounts for its #DEP: lines, each checked before a job is submitted or a container starts.
+//   - A .sif here is always the root the script runs in, so it needs /bin/bash.
+func depFiles(resolved []scriptDep) ([]string, error) {
+	overlays := make([]string, len(resolved))
 	for i, d := range resolved {
 		overlays[i] = d.Path
 	}
-
-	// Check .img availability, and a .sif root's own /bin/bash, before
-	// submitting or running locally — a .sif here is always the exec root
-	// (ensureAtMostOneSif refuses a second one), and failing now means before
-	// a scheduler queue wait, not after one.
 	for _, ol := range overlays {
 		if utils.IsImg(ol) && utils.FileExists(ol) {
 			if err := image.CheckAvailable(ol, runWritableImg); err != nil {
@@ -1158,7 +1221,7 @@ func writeDryDependencies(count string, base dryLine, lines []dryLine) {
 	}
 }
 
-// dryDependencies prints the dependencies of a dry run outside a project, in the order the script writes them. The root is counted with them.
+// dryDependencies prints the dependencies of a dry run outside a project, in the order the script writes them.
 func dryDependencies(base dryLine, resolved []scriptDep) {
 	lines := make([]dryLine, len(resolved))
 	found, missing := 0, 0
@@ -1174,7 +1237,7 @@ func dryDependencies(base dryLine, resolved []scriptDep) {
 		}
 		lines[i] = line
 	}
-	for _, line := range append([]dryLine{base}, lines...) {
+	for _, line := range lines {
 		if line.ok {
 			found++
 		} else {
@@ -1218,9 +1281,9 @@ func printDryRunSummary(ctx context.Context, header runscript.Header, contentScr
 		}
 		if hostType != scheduler.SchedulerUnknown && specs.ScriptType != hostType {
 			fmt.Printf("Resource specs: %s\n",
-				utils.StyleError(fmt.Sprintf("(not parsed — %s directives cannot be translated to %s)", specs.ScriptType, hostType)))
+				utils.StyleError(fmt.Sprintf("(not read: %s directives cannot be translated to %s)", specs.ScriptType, hostType)))
 		} else {
-			fmt.Printf("Resource specs: %s\n", utils.StyleWarning("(not parsed — directives could not be read)"))
+			fmt.Printf("Resource specs: %s\n", utils.StyleWarning("(not read: the script's directives have an error)"))
 		}
 	} else if specs != nil && specs.Spec != nil {
 		rs := effectiveResourceSpec(specs)
@@ -1283,79 +1346,8 @@ func printDryRunSummary(ctx context.Context, header runscript.Header, contentScr
 
 		printDryRunConditions(specs.Conditions)
 
-		fmt.Printf("%s\n", utils.StyleTitle("Job control:"))
-		scriptBase := strings.TrimSuffix(filepath.Base(originScript), filepath.Ext(originScript))
-		if specs.Control.JobName != "" {
-			fmt.Printf("  Name:       %s\n", specs.Control.JobName)
-		} else {
-			fmt.Printf("  Name:       %s (default)\n", scriptBase)
-		}
-		if specs.Control.WorkDir != "" {
-			fmt.Printf("  WorkDir:    %s\n", specs.Control.WorkDir)
-		} else {
-			fmt.Printf("  WorkDir:    . (default)\n")
-		}
-		if specs.Control.Account != "" {
-			fmt.Printf("  Account:    %s\n", specs.Control.Account)
-		}
-		if specs.Control.Partition != "" {
-			fmt.Printf("  Partition:  %s\n", specs.Control.Partition)
-		}
-		if nodes := specs.Control.ExcludedNodes(); len(nodes) > 0 {
-			fmt.Printf("  Excluded:   %s\n", strings.Join(nodes, ","))
-		}
-		defaultOut := filepath.Join(submitDir(), scriptBase+"_<timestamp>.out")
-		if specs.Control.Stdout != "" {
-			fmt.Printf("  Stdout:     %s\n", specs.Control.AbsStdout())
-		} else {
-			fmt.Printf("  Stdout:     %s (default)\n", defaultOut)
-		}
-		if specs.Control.Stderr != "" {
-			fmt.Printf("  Stderr:     %s\n", specs.Control.AbsStderr())
-		} else if specs.Control.Stdout != "" {
-			fmt.Printf("  Stderr:     %s (default)\n", specs.Control.AbsStdout())
-		} else {
-			fmt.Printf("  Stderr:     %s (default)\n", defaultOut)
-		}
-
-		if arraySpec != nil {
-			arrayLine := fmt.Sprintf("  Array:      %d subjobs from %s", arraySpec.Count, arraySpec.InputFile)
-			if arraySpec.Limit > 0 {
-				arrayLine += fmt.Sprintf(" (max %d concurrent)", arraySpec.Limit)
-			}
-			fmt.Println(arrayLine)
-			if len(arraySpec.BlankLines) > 0 {
-				fmt.Printf("  %s blank lines at %v — remove before submitting\n",
-					utils.StyleError("[ERR]"), arraySpec.BlankLines)
-			}
-		}
-		if runAfterOK != "" {
-			fmt.Printf("  AfterOK:     %s\n", runAfterOK)
-		}
-		if runAfterNotOK != "" {
-			fmt.Printf("  AfterNotOK:  %s\n", runAfterNotOK)
-		}
-		if runAfterAny != "" {
-			fmt.Printf("  AfterAny:    %s\n", runAfterAny)
-		}
-
-		// Email Notifications
-		var events []string
-		if specs.Control.EmailOnBegin {
-			events = append(events, "BEGIN")
-		}
-		if specs.Control.EmailOnEnd {
-			events = append(events, "END")
-		}
-		if specs.Control.EmailOnFail {
-			events = append(events, "FAIL")
-		}
-		if len(events) > 0 {
-			mailStr := strings.Join(events, ",")
-			if specs.Control.MailUser != "" {
-				mailStr += " to " + specs.Control.MailUser
-			}
-			fmt.Printf("  Mail:       %s\n", mailStr)
+		if willSubmitRun(specs) {
+			printDryRunJob(originScript, specs, arraySpec)
 		}
 	}
 
@@ -1408,9 +1400,6 @@ func printDryRunSummary(ctx context.Context, header runscript.Header, contentScr
 		fmt.Printf("Action: Would run locally (in job)\n")
 	} else if runInsideContainer() {
 		fmt.Printf("Action: Would run locally (in container)\n")
-	} else if scheduler.IsUnparsed(specs) {
-		fmt.Printf("Action: %s\n",
-			"Would fail: the scheduler directives could not be fully parsed")
 	} else if scheduler.Enabled() && scheduler.HasSchedulerSpecs(specs) {
 		sched := scheduler.ActiveScheduler()
 		if sched == nil {
@@ -1420,6 +1409,87 @@ func printDryRunSummary(ctx context.Context, header runscript.Header, contentScr
 		}
 	} else {
 		fmt.Printf("Action: Would run locally\n")
+	}
+}
+
+// printDryRunJob prints the settings of the job a run would submit: its name, logs, array, dependencies and mail.
+func printDryRunJob(originScript string, specs *scheduler.ScriptSpecs, arraySpec *scheduler.ArraySpec) {
+	fmt.Printf("%s\n", utils.StyleTitle("Job control:"))
+	scriptBase := strings.TrimSuffix(filepath.Base(originScript), filepath.Ext(originScript))
+	if specs.Control.JobName != "" {
+		fmt.Printf("  Name:       %s\n", specs.Control.JobName)
+	} else {
+		fmt.Printf("  Name:       %s (default)\n", scriptBase)
+	}
+	if specs.Control.WorkDir != "" {
+		fmt.Printf("  WorkDir:    %s\n", specs.Control.WorkDir)
+	} else {
+		fmt.Printf("  WorkDir:    . (default)\n")
+	}
+	if specs.Control.Account != "" {
+		fmt.Printf("  Account:    %s\n", specs.Control.Account)
+	}
+	if specs.Control.Partition != "" {
+		fmt.Printf("  Partition:  %s\n", specs.Control.Partition)
+	}
+	if nodes := specs.Control.ExcludedNodes(); len(nodes) > 0 {
+		fmt.Printf("  Excluded:   %s\n", strings.Join(nodes, ","))
+	}
+	fileBase := filepath.Join(runLogsDir(specs), scriptBase+"_<timestamp>")
+	defaultOut := fileBase + ".log"
+	switch {
+	case arraySpec != nil:
+		for _, l := range arrayLogs(fileBase, separateLogs(specs)) {
+			fmt.Printf("  %-11s %s\n", l.label+":", l.path)
+		}
+	case specs.Control.Stdout != "":
+		fmt.Printf("  Stdout:     %s\n", specs.Control.AbsStdout())
+		defaultOut = specs.Control.AbsStdout()
+	default:
+		fmt.Printf("  Stdout:     %s (default)\n", defaultOut)
+	}
+	switch {
+	case arraySpec != nil:
+	case specs.Control.Stderr != "":
+		fmt.Printf("  Stderr:     %s\n", specs.Control.AbsStderr())
+	default:
+		fmt.Printf("  Stderr:     %s (default)\n", defaultOut)
+	}
+
+	if arraySpec != nil {
+		arrayLine := fmt.Sprintf("  Array:      %d subjobs from %s", arraySpec.Count, arraySpec.InputFile)
+		if arraySpec.Limit > 0 {
+			arrayLine += fmt.Sprintf(" (max %d concurrent)", arraySpec.Limit)
+		}
+		fmt.Println(arrayLine)
+	}
+	if runAfterOK != "" {
+		fmt.Printf("  AfterOK:    %s\n", runAfterOK)
+	}
+	if runAfterNotOK != "" {
+		fmt.Printf("  AfterNotOK: %s\n", runAfterNotOK)
+	}
+	if runAfterAny != "" {
+		fmt.Printf("  AfterAny:   %s\n", runAfterAny)
+	}
+
+	// Email Notifications
+	var events []string
+	if specs.Control.EmailOnBegin {
+		events = append(events, "BEGIN")
+	}
+	if specs.Control.EmailOnEnd {
+		events = append(events, "END")
+	}
+	if specs.Control.EmailOnFail {
+		events = append(events, "FAIL")
+	}
+	if len(events) > 0 {
+		mailStr := strings.Join(events, ",")
+		if specs.Control.MailUser != "" {
+			mailStr += " to " + specs.Control.MailUser
+		}
+		fmt.Printf("  Mail:       %s\n", mailStr)
 	}
 }
 
@@ -1439,7 +1509,7 @@ func buildArraySpec() (*scheduler.ArraySpec, error) {
 		return nil, fmt.Errorf("--array: cannot read input file %q: %w", absFile, err)
 	}
 	var sampleArgs []string
-	expectedArgCount := -1
+	expectedArgCount, firstLine := -1, 0
 	count := 0
 	var blankLines []int
 	for lineNum, line := range strings.Split(strings.TrimRight(string(data), "\r\n"), "\n") {
@@ -1449,13 +1519,13 @@ func buildArraySpec() (*scheduler.ArraySpec, error) {
 			continue
 		}
 		count++
-		tokens := shellSplitLine(line)
+		tokens := scheduler.SplitArrayLine(line)
 		if expectedArgCount == -1 {
-			expectedArgCount = len(tokens)
+			expectedArgCount, firstLine = len(tokens), lineNum+1
 			sampleArgs = tokens
 		} else if len(tokens) != expectedArgCount {
-			return nil, fmt.Errorf("--array: line %d has %d arg(s) but line 1 has %d; all lines must have the same number of arguments",
-				lineNum+1, len(tokens), expectedArgCount)
+			return nil, fmt.Errorf("--array: every line needs the same number of arguments: line %d has %d, line %d has %d",
+				firstLine, expectedArgCount, lineNum+1, len(tokens))
 		}
 	}
 	if count == 0 {
@@ -1502,7 +1572,7 @@ func submittedFlagArgs(fs *pflag.FlagSet) []string {
 func forwardedFlagArgs(fs *pflag.FlagSet) []string {
 	var args []string
 	fs.VisitAll(func(fl *pflag.Flag) {
-		if !fl.Changed || runJobFlagNames[fl.Name] {
+		if !fl.Changed || runFlagUses[fl.Name] != runFlagContainer {
 			return
 		}
 		if fl.Name == "slot" || fl.Name == usage.Flag {
@@ -1536,7 +1606,7 @@ func buildMpiRunCommand(contentScript string, containerFlags, scriptArgs []strin
 	}
 	runCmd += " " + utils.ShellWord(contentScript)
 	if prependArrayArgs {
-		runCmd += " $ARRAY_ARGS"
+		runCmd += " " + scheduler.ArrayArgs
 	}
 	if len(scriptArgs) > 0 {
 		quoted := make([]string, len(scriptArgs))
@@ -1575,34 +1645,6 @@ func createRunJobScript(create func(name string) (string, error), base string, c
 	}
 }
 
-// shellSplitLine splits a shell-like line into tokens.
-//   - Single- and double-quoted strings are kept as one token (quotes stripped).
-//   - Unquoted whitespace is the delimiter.
-func shellSplitLine(line string) []string {
-	var tokens []string
-	var cur strings.Builder
-	inSingle, inDouble := false, false
-	for _, ch := range line {
-		switch {
-		case ch == '\'' && !inDouble:
-			inSingle = !inSingle
-		case ch == '"' && !inSingle:
-			inDouble = !inDouble
-		case (ch == ' ' || ch == '\t') && !inSingle && !inDouble:
-			if cur.Len() > 0 {
-				tokens = append(tokens, cur.String())
-				cur.Reset()
-			}
-		default:
-			cur.WriteRune(ch)
-		}
-	}
-	if cur.Len() > 0 {
-		tokens = append(tokens, cur.String())
-	}
-	return tokens
-}
-
 // detectNativeArrayDirective returns a non-empty string describing a native scheduler
 // array directive found in specs, or "" if none. Used to detect conflicts when the
 // --array CLI flag is also in use.
@@ -1634,15 +1676,10 @@ func detectNativeArrayDirective(specs *scheduler.ScriptSpecs) string {
 // executable referenced in the .sub file, for other schedulers it equals scriptPath.
 func submitRunJob(ctx context.Context, sched scheduler.Scheduler, originScriptPath, contentScript string, specs *scheduler.ScriptSpecs, deps []scheduler.Dependency, containerFlags, scriptArgs []string, arraySpec *scheduler.ArraySpec) error {
 	// Capture separate-output intent before CreateScriptWithSpec overrides Stdout/Stderr to /dev/null
-	arraySeparateOutput := arraySpec != nil && specs.Control.Stderr != "" && specs.Control.Stderr != specs.Control.Stdout
+	arraySeparateOutput := separateLogs(specs)
 
 	// Determine log directory - use spec's Stdout path if set, otherwise the submit directory
-	var logsDir string
-	if specs.Control.Stdout != "" {
-		logsDir = filepath.Dir(specs.Control.AbsStdout())
-	} else {
-		logsDir = submitDir()
-	}
+	logsDir := runLogsDir(specs)
 
 	// Ensure logs directory exists. MkdirAllShared so a group-shared logs dir (2775,
 	// e.g. set via config for a lab-wide run) is group-readable/writable for reviewers.
@@ -1718,12 +1755,9 @@ func submitRunJob(ctx context.Context, sched scheduler.Scheduler, originScriptPa
 	}
 
 	if arraySpec != nil {
-		// Array jobs redirect output per-subjob inside the script; show glob pattern
 		safeName := strings.ReplaceAll(fileBaseName, "/", "--")
-		if arraySeparateOutput {
-			utils.PrintMessage("Per-subjob stdout/err => %s", filepath.Join(logsDir, safeName+"_*.out/*.err"))
-		} else {
-			utils.PrintMessage("Per-subjob stdout&err => %s", filepath.Join(logsDir, safeName+"_*.log"))
+		for _, l := range arrayLogs(filepath.Join(logsDir, safeName), arraySeparateOutput) {
+			utils.PrintMessage("%s => %s", l.label, l.path)
 		}
 	} else {
 		stdoutPath := jobSpec.Specs.Control.AbsStdout()
@@ -1739,6 +1773,30 @@ func submitRunJob(ctx context.Context, sched scheduler.Scheduler, originScriptPa
 	}
 
 	return nil
+}
+
+// runLogsDir is where a run job's logs go: the directory of its stdout, else the submit directory.
+func runLogsDir(specs *scheduler.ScriptSpecs) string {
+	if specs.Control.Stdout != "" {
+		return filepath.Dir(specs.Control.AbsStdout())
+	}
+	return submitDir()
+}
+
+// separateLogs reports whether a job's stderr goes to a file of its own.
+func separateLogs(specs *scheduler.ScriptSpecs) bool {
+	return specs.Control.Stderr != "" && specs.Control.Stderr != specs.Control.Stdout
+}
+
+// logPattern is a kind of log and the pattern its files match.
+type logPattern struct{ label, path string }
+
+// arrayLogs are the logs of an array job, which writes one file for each line of the array file. base is their common path.
+func arrayLogs(base string, separate bool) []logPattern {
+	if separate {
+		return []logPattern{{"Stdout", base + "_*.out"}, {"Stderr", base + "_*.err"}}
+	}
+	return []logPattern{{"Logs", base + "_*.log"}}
 }
 
 // submitDir is where a run job's logs go when -o is not given.

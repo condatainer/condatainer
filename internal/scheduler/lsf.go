@@ -211,8 +211,8 @@ var lsfAffinityRe = regexp.MustCompile(`affinity\[cores\((\d+)\)\]`)
 
 // parseResourceSpec consumes resource fields from the directive list using a two-pass
 // approach so that -n semantics can be resolved after all -R span/affinity info is known.
-// Returns nil + all directives on any parse failure (unparsed).
-func (l *LsfScheduler) parseResourceSpec(directives []string) (*ResourceSpec, []string) {
+// Returns nil, all directives and the reason on any parse failure (unparsed).
+func (l *LsfScheduler) parseResourceSpec(directives []string) (*ResourceSpec, []string, error) {
 	defaults := GetSpecDefaults()
 	rs := &ResourceSpec{
 		CpusPerTask:  defaults.CpusPerTask,
@@ -255,8 +255,7 @@ func (l *LsfScheduler) parseResourceSpec(directives []string) (*ResourceSpec, []
 		}
 
 		if parseErr != nil {
-			logParseWarning("LSF: failed to parse directive %q: %v", flag, parseErr)
-			return nil, directives
+			return nil, directives, directiveError(flag, parseErr)
 		}
 		if !recognized {
 			remaining = append(remaining, flag)
@@ -331,7 +330,7 @@ func (l *LsfScheduler) parseResourceSpec(directives []string) (*ResourceSpec, []
 		}
 	}
 
-	return rs, remaining
+	return rs, remaining, nil
 }
 
 // parseLsfResourceIntoSpec parses LSF -R resource requirement strings into a ResourceSpec and accumulates span/affinity info in span.

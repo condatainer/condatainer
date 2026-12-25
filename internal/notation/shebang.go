@@ -8,7 +8,7 @@ import (
 )
 
 // ErrShebang reports a script whose first line is not an allowed interpreter line.
-var ErrShebang = errors.New("first line must be #!/bin/bash or #!/bin/env <interpreter>")
+var ErrShebang = errors.New("first line must be #!/bin/bash or #!/usr/bin/env <interpreter>")
 
 // ShebangCommand returns the interpreter and the argument a script's first line names, as the kernel reads it.
 //   - The argument is the rest of the line as one string, and "" when there is none.

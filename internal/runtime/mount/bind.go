@@ -39,11 +39,16 @@ type UnboundError struct {
 }
 
 func (e *UnboundError) Error() string {
-	names := make([]string, len(e.Slots))
+	names, flags := make([]string, len(e.Slots)), make([]string, len(e.Slots))
 	for i, d := range e.Slots {
 		names[i] = d.Name
+		flags[i] = "--slot " + d.Name + "=OVERLAY"
 	}
-	return fmt.Sprintf("%v: bind %s with --slot NAME=OVERLAY", ErrUnbound, strings.Join(names, ", "))
+	subject := "slot " + names[0] + " has"
+	if len(names) > 1 {
+		subject = "slots " + strings.Join(names, ", ") + " have"
+	}
+	return fmt.Sprintf("%s no overlay: give %s", subject, strings.Join(flags, " "))
 }
 
 func (e *UnboundError) Is(target error) bool { return target == ErrUnbound }

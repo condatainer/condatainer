@@ -251,6 +251,7 @@ type ClusterInfo struct {
 type ScriptSpecs struct {
 	ScriptPath    string        // Absolute path of the parsed script (for HTCondor .sub: the executable)
 	Spec          *ResourceSpec // Compute geometry (nil = resource parse failed)
+	SpecErr       error         // Why the resource parse failed (nil when Spec is set)
 	Control       RuntimeConfig // Job control settings
 	HasDirectives bool          // True if any scheduler directive (#SBATCH, #PBS, etc.) was found
 	// NativeResources is true when a native directive set a resource, or the resource directives did not parse.

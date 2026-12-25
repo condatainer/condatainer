@@ -236,7 +236,7 @@ func slotOverlayStates(ctx context.Context, requests []string) ([]scriptDep, err
 		}
 		parsed[i] = request
 	}
-	mounts, err := resolveSlotMounts(ctx, parsed, nil)
+	mounts, _, err := resolveSlotMounts(ctx, parsed, nil)
 	if err != nil {
 		return nil, err
 	}

@@ -56,7 +56,7 @@ func TestAChangedPinnedFile(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "x.sqf"), []byte("not an overlay"), 0o664); err != nil {
 		t.Fatal(err)
 	}
-	if got := refusal(); strings.Contains(got, "project pin") || !strings.Contains(got, "to bring back what is locked") {
+	if got := refusal(); strings.Contains(got, "project pin") || !strings.Contains(got, "to bring back the pinned file") {
 		t.Errorf("unpinnable file: %s", got)
 	}
 }

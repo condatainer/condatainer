@@ -407,6 +407,7 @@ func HistoryPath() string {
 }
 
 // AppendHistory appends a HelperRun record to the JSONL history file.
+//   - It takes the history lock, since a record added to a file that is being rewritten would be lost.
 //   - The file is created 0600 and never shared with the group, since a run records the parameters it was given, such as a password.
 func AppendHistory(run *HelperRun) error {
 	path := HistoryPath()
@@ -417,17 +418,19 @@ func AppendHistory(run *HelperRun) error {
 	if err := utils.MkdirAllShared(dir); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, utils.PermPrivate)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
 	data, err := json.Marshal(run)
 	if err != nil {
 		return err
 	}
-	_, err = f.Write(append(data, '\n'))
-	return err
+	return withHistoryLock(path, func() error {
+		f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, utils.PermPrivate)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		_, err = f.Write(append(data, '\n'))
+		return err
+	})
 }
 
 // LoadHistory reads the JSONL history file and returns all records (oldest first).

@@ -124,7 +124,7 @@ type ScanResult struct {
 	// Scripts are every scanned file, project-relative and sorted.
 	Scripts  []string
 	Findings []Finding
-	// SymlinkedScripts are scripts reached through a symlink whose target the scan does not read anywhere else.
+	// SymlinkedScripts are symlinks to scripts. They are never read.
 	SymlinkedScripts []string
 	// SymlinkedDirs are symlinks to directories. Their contents are never read.
 	SymlinkedDirs []string
@@ -160,7 +160,7 @@ func Scan(root string, opts ScanOptions) (*ScanResult, error) {
 			result.Scripts = append(result.Scripts, rel)
 		}
 		return err
-	}, func(path, rel string) error { return m.noteSymlink(path, rel, result) })
+	}, func(path, rel string) { m.noteSymlink(path, rel, result) })
 	if err != nil {
 		return nil, err
 	}
@@ -350,7 +350,7 @@ func parseRequest(key string) (module.Dep, error) {
 
 // walkScripts calls visit for every script, and symlink for every symlink it skips of the project: a regular file, not a symlink, that the members rules keep and whose first line is an interpreter line `run` accepts.
 //   - A directory symlink is never followed, and a symlinked script is not read: either can point outside the checkout, and a lock describes the checkout.
-func walkScripts(root string, m *members, visit func(path, rel string) error, symlink func(path, rel string) error) error {
+func walkScripts(root string, m *members, visit func(path, rel string) error, symlink func(path, rel string)) error {
 	return filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -380,7 +380,7 @@ func walkScripts(root string, m *members, visit func(path, rel string) error, sy
 		}
 		if link {
 			if symlink != nil && !ignored {
-				return symlink(path, relSlash)
+				symlink(path, relSlash)
 			}
 			return nil
 		}

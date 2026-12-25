@@ -130,6 +130,7 @@ func planSlots(ctx context.Context, header runscript.Header, values []string, sc
 			return nil, err
 		}
 		if standing != nil {
+			script = scriptInRoot(standing.Root, script)
 			pinned = func(overlay string) bool {
 				_, ok := standing.Lock.Pins[overlay]
 				return ok

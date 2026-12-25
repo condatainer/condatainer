@@ -173,8 +173,11 @@
 
 - A declaration counts wherever it is written. The scanner and `run` share one tokenizer, so they cannot disagree about a script.
 - Symlinked directories and scripts are never followed. A lock describes the checkout.
-- A symlink the scan skipped is reported, unless its target is a script the scan reads under its own name. A script link is a warning, since its `#DEP:` is never pinned. A directory link is a note.
-- `run` follows a link on a script's path. A target that is a script of the project uses the lock. Any other target is outside the project.
+- A symlink the scan skipped is reported. A script link is a warning, since its `#DEP:` is never pinned. A directory link is a note.
+- `run` applies the same rule. A script that is a link, or is below one in the project, is outside the project.
+  - Git records the link and not the target, so the lock cannot promise what the target needs.
+  - Relative files are looked for beside the link, so a run through one could mix two places.
+- The project folder itself may be reached through a link. One folder often has two paths on a cluster, and its scripts are the files the scan read.
 - `cnt-lock/` and every dot-directory are skipped. They hold tool state (`.venv`, `.snakemake`) whose scripts are not this project's.
 - A build recipe is skipped. Its `#DEP:` are build dependencies already recorded in that artifact's provenance.
 - A recipe is identified by `$CNT_BUILD_PREFIX`. That is a property of the file itself.

@@ -211,7 +211,7 @@ func TestPrintSymlinksWarnsForScriptsAndNotesFolders(t *testing.T) {
 		printSymlinks([]string{"a/step.sh", "b.sh"}, []string{"data", "results"})
 		return nil
 	})
-	for _, want := range []string{"Symlink not scanned: a/step.sh, b.sh", "Symlinked folders skipped: data, results"} {
+	for _, want := range []string{"Symlinked scripts are not locked: a/step.sh, b.sh", "Symlinked folders skipped: data, results"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in %q", want, out)
 		}

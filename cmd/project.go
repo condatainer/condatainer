@@ -142,7 +142,7 @@ func buildAt(root, name string, identity meta.KeyRef, path string) string {
 // printSymlinks reports what the scan skipped as symlinks: a script is a warning, since its #DEP: is never pinned, and a directory is a note.
 func printSymlinks(scripts, dirs []string) {
 	if len(scripts) > 0 {
-		utils.PrintWarning("Symlink not scanned: %s", strings.Join(scripts, ", "))
+		utils.PrintWarning("Symlinked scripts are not locked: %s", strings.Join(scripts, ", "))
 	}
 	if len(dirs) > 0 {
 		utils.PrintMessage("Symlinked folders skipped: %s", strings.Join(dirs, ", "))

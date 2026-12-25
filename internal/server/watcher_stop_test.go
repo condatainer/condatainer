@@ -51,3 +51,26 @@ func TestStopRunsBesideTheWatcher(t *testing.T) {
 		}
 	}
 }
+
+// Stop on an outdated page leaves the status and the end time of a run that ended by itself.
+func TestStopKeepsTheRecordOfARunThatEnded(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	failed, ended := 1, time.Now().Add(-time.Hour)
+	done := helper.StateEvent{Type: "done", ExitCode: &failed, Ts: ended}
+	addActiveRun(t, "igv-recorded", "running", done)
+	if err := helper.UpdateHistoryStatus("igv-recorded", "failed", ended); err != nil {
+		t.Fatal(err)
+	}
+	s := &srv{ctx: context.Background(), brokers: newBrokerRegistry(), proxies: newProxyRegistry(nil)}
+	s.watcher = newWatcher(s)
+	addActiveRun(t, "igv-unrecorded", "running", done)
+
+	for _, id := range []string{"igv-recorded", "igv-unrecorded"} {
+		rec := httptest.NewRecorder()
+		s.handleHelperStop(rec, httptest.NewRequest("POST", "/", nil), id)
+		r := helper.HistoryEntryForID(id)
+		if rec.Code != 200 || r.Status != "failed" || r.EndedAt == nil || !r.EndedAt.Equal(ended) {
+			t.Errorf("%s: %d, status %q, ended %v; want 200, failed at %v", id, rec.Code, r.Status, r.EndedAt, ended)
+		}
+	}
+}

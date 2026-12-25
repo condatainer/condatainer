@@ -198,21 +198,32 @@ func (w *watcher) reconcileOnStart(ctx context.Context) {
 //   - A done event it wrote itself decides the exit code and the time.
 //   - Without one it was killed, and a done event is written on its behalf.
 func (w *watcher) closeLost(id string, endedAt time.Time) {
-	if _, done := w.done[id]; done {
-		return
-	}
-	if own, _ := helper.ReadDoneEvent(id); own != nil {
-		w.closeDone(id, own.ExitCode, own.Ts)
+	if w.closeEnded(id) {
 		return
 	}
 	w.synthesizeDone(id)
 	w.closeDone(id, 0, endedAt)
 }
 
-// stopped closes a helper that the dashboard stopped. It is safe to call from an HTTP handler.
+// closeEnded closes a helper that wrote a done event, by that event, and reports whether the helper is closed. The caller holds mu.
+func (w *watcher) closeEnded(id string) bool {
+	if _, done := w.done[id]; done {
+		return true
+	}
+	own, _ := helper.ReadDoneEvent(id)
+	if own != nil {
+		w.closeDone(id, own.ExitCode, own.Ts)
+	}
+	return own != nil
+}
+
+// stopped closes a helper that the dashboard stopped, unless it ended by itself first. It is safe to call from an HTTP handler.
 func (w *watcher) stopped(id string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.closeEnded(id) {
+		return
+	}
 	w.closeDone(id, 130, time.Now()) // the exit code the wrapper records for a stop
 }
 

@@ -85,6 +85,7 @@ condatainer server stop            # Stops the server
 
 **Key Server Details:**
 - The port number is saved automatically after your first start.
+- `condatainer helper run` also starts the server when it is not running.
 - By default, the server stops when you disconnect your SSH session (designed for multi-login-nodes clusters). If you want it to run continuously in the background, use the `--daemon` flag.
 - The server commands (`start`, `stop`, `restart`) are login node only (blocked on compute nodes and in container).
 
@@ -139,8 +140,12 @@ In the demo below, code-server is already added. Click **Manage** to add another
   <TabItem label="History">
     The **History** tab provides a log of your past sessions, detailing the app name, final state, compute node used, working directory, and finish time.
 
-    - **Rerun**: Fill the Start tab with all the old settings pre-filled. You can adjust them as needed before launching.
-    - You can manually delete individual rows, or use **Clear finished** to remove all completed jobs.
+    - **done**: the app ended normally, or you stopped it.
+    - **failed**: the app stopped with an error or was killed, for example because it ran out of memory. Its job log says why.
+
+    - **Rerun**: Fills the **Start** tab with the settings of that run. You can adjust them before launching.
+    - You can manually delete individual rows, or use **Clear finished** to remove all completed jobs. This also removes their job logs.
+    - The newest 100 finished runs are kept. [`helper.history_limit`](../reference/config.md#helperhistory_limit) changes the number.
   </TabItem>
 </Tabs>
 
@@ -197,7 +202,9 @@ condatainer helper run code-server     # Submit a new code-server helper job
 condatainer helper run code-server -h  # View specific configuration options for code-server
 
 condatainer helper status              # List all currently running helpers
+condatainer helper status code-server  # Also list its finished runs
 condatainer helper stop                # Interactively stop a running helper
+condatainer helper stop code-server    # Stop the running code-server
 ```
 
 **Adding Helpers:**
@@ -210,13 +217,28 @@ condatainer helper stop                # Interactively stop a running helper
 - A **slot** is a choice of overlay, such as the R version. `--slot r=r/4.4` binds the slot `r`. A value that is not one of the slot's choices takes the newest choice that fits, so `--slot r=r/4` picks the newest 4.x.
 - The versions a slot offers can differ by **distro**, the Linux release the helper runs on, such as `ubuntu24`. `-h` shows the list for yours.
 - A **parameter** is a setting the helper takes, such as a password. `--param name=value` sets it, once for each parameter.
-- `-e` names the writable environment overlay, or `-e -` for none. `-o` adds a read-only overlay and can be repeated.
+- `-e` names the writable environment overlay, or `-e -` for none. Without `-e`, an `env.img` in the working directory is used.
+- When a helper needs a writable environment overlay and finds none, it lists the packages it needs and stops. [Create one](environments.md#create) with those packages, then start the helper again.
+- `-o` adds a read-only overlay and can be repeated.
 - `-w` sets the working directory. A project there is used: see [Helpers in a Project](#helpers-in-a-project).
 
 **Execution Behavior:**
-- When you start a helper from the CLI, the command submits the job and returns immediately. Run `condatainer helper status <name>` to see its link once the application is ready.
+- `helper run` first shows the settings it will use, and asks `Start? [Y/n]`. `-y` starts without asking.
+- It then submits the job and returns. Run `condatainer helper status <name>` to see its link once the application is ready.
+- `--no-submit` runs the helper on the current machine instead of submitting a job.
 - To block the terminal until the app is ready, append the `--wait` flag.
 - Pressing `Ctrl+C` while waiting only detaches your terminal from the monitor; **it does not stop the helper job**. Use `condatainer helper stop` to actually terminate the application.
+
+**Starting Again:**
+`helper status` with a name lists the finished runs of that helper, numbered from the newest. `--rerun` starts one of them again, with the same directory, resources, overlays and parameters:
+
+```bash
+condatainer helper status rstudio-server
+condatainer helper run rstudio-server --rerun 1          # As the last run did
+condatainer helper run rstudio-server --rerun 1 --cpu 8  # The same, with 8 CPUs
+```
+
+- When the last run failed, `helper status` also prints the path of its job log.
 
 **Saving Defaults:**
 The dashboard's gear **Defaults** button and the command line save the same per-helper defaults. A flag on the command line overrides a saved default for that run.

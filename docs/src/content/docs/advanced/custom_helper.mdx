@@ -40,6 +40,7 @@ wait $PID
 - A helper is one file. CondaTainer copies the script when the job is submitted and runs the copy, so it cannot read files that sit beside it, and changing the file later does not affect a job already submitted.
 - Bind the application port to `$CNT_HELPER_PORT` and the address to `$CNT_HELPER_BIND_ADDR`. The address defaults to `127.0.0.1` and resolves to `0.0.0.0` only when `helper.connect` is configured to `direct`.
 - The helper job runs for as long as the script executes. Use `wait $PID` when supervising a background service process, or `sleep infinity` if no single process controls the lifecycle.
+- The run shows as failed when the script ends with an error. A script that ends with `wait $PID` ends as the app did.
 - Other users of the compute node can reach that port, so give the app a login or use a socket. See [Keep Other Users Out](#keep-other-users-out).
 - To distribute a helper across a team, see [Share Helpers](custom_source.mdx#share-helpers).
 
@@ -189,7 +190,7 @@ An **app**-overlay name can be abbreviated. It resolves using the same rules as 
 
 ### Environment Overlay (Writable)
 
-A writable [environment overlay](../guides/environments.md) is the project's own `env.img`, where they install Conda packages during the session. `#ENV_PACKAGE:` names a package it must hold, one per line:
+A writable [environment overlay](../guides/environments.md) is the user's own `env.img`, where they install Conda packages during the session. `#ENV_PACKAGE:` names a package it must hold, one per line:
 
 ```bash
 #ENV_PACKAGE: python prompt='Python version'
@@ -208,8 +209,8 @@ A writable [environment overlay](../guides/environments.md) is the project's own
 | `min=`, `max=` | The versions the script runs with, both included. `max=4` admits 4.x. |
 | `pin=true` | Pin the installed version after the overlay is created, so a later install does not move it. |
 
-- By default, the helper uses `env.img` under the current directory. Without one, `helper run` offers to create it and install the packages, and so does the dashboard's **Create environment overlay** form.
-- An existing overlay is checked by package name, and by version only where `min=` or `max=` is written. When a package is missing or outside its range, `helper run` lists each one and offers to install them.
+- By default, the helper uses `env.img` under the current directory. Without one, the dashboard's **Create environment overlay** form creates it with the packages, and `helper run` lists the packages and stops.
+- An existing overlay is checked by package name, and by version only where `min=` or `max=` is written. When a package is missing or outside its range, `helper run` lists every package with its version and stops, so the user can install them.
 - `helper run -h` lists each package with its range, and marks `pin=true` as `pin recommended`. The pin is not checked.
 - The listed packages are a minimum: the user may install more packages.
 - A line with `#ENV_PACKAGE:` already requires a writable overlay, so it needs no `#ENV_REQUIRED:`.
@@ -264,8 +265,8 @@ Give each parameter its own variable.
 ```
 
 - With no `container`, the path appears inside at the same path as on the host.
-- A `$VAR` or `${VAR}` in a line is filled on the compute node. A variable that is not set or is empty stops with message.
-- When job starts the host paths must exist except those under  `$CNT_HELPER_STATE_DIR/` or `$CNT_HELPER_TMPDIR/`.
+- A `$VAR` or `${VAR}` in a line is filled on the compute node. A variable that is not set or is empty stops the helper with a message.
+- When the job starts, the host paths must exist, except those under `$CNT_HELPER_STATE_DIR/` or `$CNT_HELPER_TMPDIR/`.
 - A `container` path is absolute.
 
 ### Link Path
@@ -301,11 +302,11 @@ CondaTainer sets the following environment variables for the helper script:
 
 | Variable | Description |
 |---|---|
-| `CNT_HELPER_PORT` | Allocated free TCP port on the compute node. The service binds to this port, unless it listens on a socket for [`_helper gate`](#keep-other-users-out). |
+| `CNT_HELPER_PORT` | Allocated free TCP port on the compute node. The service binds to this port, unless it listens on a socket for [`_helper gate`](#_helper-gate). |
 | `CNT_HELPER_BIND_ADDR` | Network bind address: `127.0.0.1` (default), or `0.0.0.0` when `helper.connect` is set to `direct`. |
 | `CNT_HELPER_BIND_ALL` | Set to `1` when `helper.connect` is `direct`; unset otherwise. |
 | `CNT_HELPER_BASE_PATH` | `/h/<id>`, the path the helper is served under. Set only for a helper with `#URL_MODE: strip` or `base`, and only when the run is served under a path. See [Link Path](#link-path). |
-| `CNT_HELPER_STATE_DIR` | Dedicated run state directory on shared storage. Preserved after the job terminates. |
+| `CNT_HELPER_STATE_DIR` | Dedicated run state directory on shared storage. Kept after the job ends, until the run is removed from the history. |
 | `CNT_HELPER_TMPDIR` | Node-local scratch directory that only the job's user can open, cleaned up when the job ends. |
 | `CNT_HELPER_CWD` | Working directory selected by the user. |
 | `CNT_HELPER_NAME` | Name of the helper script. |
@@ -319,38 +320,29 @@ CondaTainer sets the following environment variables for the helper script:
 
 ## Service Readiness and Reporting
 
-Helpers use four internal utility commands to coordinate lifecycle events with CondaTainer:
+A helper script calls the commands below while it runs. Add `-h` to one to see all its flags.
+
+### `_helper ready`
+
+Reports that the service is ready on its port, so its link opens. Start the service in the background first:
 
 ```bash
-condatainer _helper ready --port "$CNT_HELPER_PORT" --url-path "?token=$TOKEN"
-condatainer _helper gate --socket "$CNT_HELPER_TMPDIR/app.sock" -- my-service --socket "$CNT_HELPER_TMPDIR/app.sock"
-condatainer _helper message --level warn "Disk space below 10%"
-condatainer _helper pick-port
+my-service --port "$CNT_HELPER_PORT" &
+PID=$!
+
+condatainer _helper ready --port "$CNT_HELPER_PORT" --pid "$PID"
+
+wait $PID
 ```
 
-- `_helper ready`: Notifies CondaTainer that the service is running and accessible.
-  - Waits up to `--wait` seconds (default 60; `0` skips waiting) for the port to begin accepting connections.
-  - `--url-path`: Appends a query string or path component to the generated access URL (e.g., authentication tokens).
-  - `--external-url`: Specifies an external URL when the service is hosted outside the current compute node. Use with `--port 0`.
-  - `--pid`: Monitors a process ID and reports failure if the target process exits.
-- `_helper gate`: Starts a service that listens on a socket, reports it as ready, and runs until the service exits. See [Keep Other Users Out](#keep-other-users-out).
-  - `--socket`: The socket file the service listens on. Required.
-  - The command that starts the service goes after `--`.
-  - `--url-path` and `--wait` work as in `_helper ready`.
-- `_helper message`: Emits status messages displayed in the user's terminal and helper web dashboard. Supported `--level` values: `info`, `warn`, `error`.
-- `_helper pick-port`: Discovers and prints an additional unused TCP port on the compute node for multi-port services.
+- It waits up to `--wait` seconds (default 60; `0` skips waiting) for the port to accept connections. After that, it warns and reports the service as ready anyway.
+- `--pid` is the process ID of the service. `ready` then fails when the service exits before its port opens.
+- `--url-path` adds a path or a query to the link, such as a login token: `--url-path "?token=$TOKEN"`.
+- `--external-url` is the link of a service that is reached at another address, such as a tunnel. Leave out `--port`.
 
-### Keep Other Users Out
+### `_helper gate`
 
-A compute node is often shared. Every user on it can connect to a port an app opens there, even on `127.0.0.1`. An app with no login, such as an editor with a terminal, would let them run commands under the account of the helper's user.
-
-A **Unix socket** is a file that programs on the same machine connect to in place of a port. Only users who can open the file can connect, and only the user who started the helper can open a file in `$CNT_HELPER_TMPDIR`.
-
-| The app | What to do |
-|---|---|
-| Can listen on a socket | Turn its login off, put the socket in `$CNT_HELPER_TMPDIR`, and end the script with `_helper gate`. |
-| Only opens a port, and has a token or password | Turn that login on, and use `_helper ready`. |
-| Only opens a port, and has no login | Other users of the node can use it. Run it only on a node that no other user shares. |
+Starts a service that listens on a **Unix socket**, a file that programs on the same machine connect to in place of a port. It reports the service as ready and runs until the service exits. The command that starts the service goes after `--`:
 
 ```bash
 SOCK="$CNT_HELPER_TMPDIR/app.sock"
@@ -360,11 +352,58 @@ condatainer _helper gate --socket "$SOCK" -- \
 ```
 
 - The dashboard connects to the socket, and the app opens from the dashboard as usual.
-- `_helper gate` starts the app and runs until it exits, so the script needs no `&` and no `wait`.
+- The script needs no `&` and no `wait`.
 - It exits with the exit code of the app, so an app that fails shows as failed.
 - The app must stay in the foreground. Turn off an option that makes it a daemon.
+- `--url-path` and `--wait` work as in [`_helper ready`](#_helper-ready).
 - When the dashboard cannot reach the socket, `_helper gate` opens `$CNT_HELPER_PORT` for it. With `helper.connect` set to `direct`, that port is open from the start. Either way, the port answers only the dashboard.
 - Look for an option such as `--socket` or `--unix-socket` in the app's `--help`.
+
+### `_helper message`
+
+Shows a message to the user, in the **Messages** tab of the run in the dashboard:
+
+```bash
+condatainer _helper message "Installing packages"
+condatainer _helper message --level warn "Disk space below 10%"
+```
+
+- `helper run --wait` prints it too, until the service is ready.
+- Write the message as one quoted text. Text between backticks is shown as code.
+- `--level` is `info` (default), `warn` or `error`.
+
+### `_helper pick-port`
+
+Prints a free port of the compute node, for a service that needs a second one:
+
+```bash
+PORT2=$(condatainer _helper pick-port)
+```
+
+- The port is not reserved, so start what uses it right away.
+
+### `_helper config-set`
+
+Saves a default for the next runs of the helper, for a value that the first run works out, such as a generated name:
+
+```bash
+condatainer _helper config-set param.machine_name "$NAME"
+```
+
+- The key is `param.<name>`, `slot.<name>` or a run setting such as `cpu`.
+- The helper must declare the parameter or slot.
+
+### Keep Other Users Out
+
+A compute node is often shared. Every user on it can connect to a port an app opens there, even on `127.0.0.1`. An app with no login, such as an editor with a terminal, would let them run commands under the account of the helper's user.
+
+Only users who can open a socket file can connect to it, and only the user who started the helper can open a file in `$CNT_HELPER_TMPDIR`.
+
+| The app | What to do |
+|---|---|
+| Can listen on a socket | Turn its login off, put the socket in `$CNT_HELPER_TMPDIR`, and start it with [`_helper gate`](#_helper-gate). |
+| Only opens a port, and has a token or password | Turn that login on, and use [`_helper ready`](#_helper-ready). |
+| Only opens a port, and has no login | Other users of the node can use it. Run it only on a node that no other user shares. |
 
 ## Example: Writable Environment (JupyterLab)
 
@@ -442,5 +481,5 @@ tail -f ~/.local/state/condatainer/helper/<id>/job.log  # Streams job execution 
 ```
 
 - State directories are stored under `$XDG_STATE_HOME/condatainer/helper/` (defaulting to `~/.local/state/condatainer/helper/`).
-- State directories persist after the job exits, retaining `job.log` and status files for post-run inspection.
+- A state directory stays after the job ends, with its `job.log`. It is removed with the run: from the dashboard's **History** tab, or when the run is older than the newest [`helper.history_limit`](../reference/config.md#helperhistory_limit) ones.
 - Insert `condatainer _helper message` calls at key milestones to identify slow initialization steps.

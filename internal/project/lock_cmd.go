@@ -25,8 +25,16 @@ type ProjectStatus struct {
 	HasProject bool   `json:"has_project"`
 	Root       string `json:"root,omitempty"`
 	PinCount   int    `json:"pin_count"`
+	// NoBase reports that the project pins no base image.
+	NoBase bool `json:"no_base,omitempty"`
+	// Problems are the pins whose records in the lock are missing or damaged.
+	Problems []string `json:"problems,omitempty"`
 	// Unpinned lists #DEP:-derived declarations with no pin yet.
 	Unpinned []string `json:"unpinned,omitempty"`
+	// StalePins are the pins no script declares.
+	StalePins []string `json:"stale_pins,omitempty"`
+	// Findings are the declarations and headers of the scripts that cannot be pinned as written.
+	Findings []lock.Finding `json:"findings,omitempty"`
 	// ChangedFiles are the project files that differ from their pins.
 	ChangedFiles []string `json:"changed_files,omitempty"`
 	// WritableOverlays are the writable overlays helpers use, which no pin can cover.
@@ -77,12 +85,21 @@ func statusAt(root string, l *lock.Lock) (*ProjectStatus, error) {
 	if err != nil {
 		return nil, err
 	}
-	verified, _ := lock.Verify(root, l)
+	verified, found := lock.Verify(root, l)
+	var problems []string
+	for _, problem := range lock.WithoutGaps(found) {
+		problems = append(problems, problem.String())
+	}
+	_, based := l.Pins[lock.BaseKey]
 	return &ProjectStatus{
 		HasProject:             true,
 		Root:                   root,
 		PinCount:               len(l.Pins),
+		NoBase:                 !based,
+		Problems:               problems,
 		Unpinned:               unpinnedRequests(l, verified, scanned),
+		StalePins:              lock.StalePins(l, scanned),
+		Findings:               scanned.Findings,
 		ChangedFiles:           ChangedFiles(root, l, verified),
 		WritableOverlays:       writable,
 		UnpinnedHelperOverlays: unpinnedOverlays,

@@ -147,6 +147,11 @@ func newStoreGCCmd() *cobra.Command {
 			if jsonOut {
 				// An unanswered question is a no: without -y it only reports.
 				opts.Apply = !previewOnly(true)
+				if opts.Apply {
+					if _, err := requiredLayerDirs(layer); err != nil {
+						return err
+					}
+				}
 				collected, err := store.GC(opts)
 				if err != nil {
 					return err
@@ -162,11 +167,11 @@ func newStoreGCCmd() *cobra.Command {
 				return nil
 			}
 			if layer == "" {
-				utils.PrintHint("add --layer to choose where to delete from")
+				utils.PrintHint("--layer is required to delete: %s", config.LayerChoices)
 				return nil
 			}
 			if !utils.ShouldAnswerYes() && !utils.Confirm(cmd.Context(), os.Stderr,
-				fmt.Sprintf("Remove %s? Cannot be undone. [y/N]: ", entryCount(len(found.Collectable)))) {
+				fmt.Sprintf("Remove %s? Cannot be undone. [y/N]: ", utils.Count(len(found.Collectable), "entry"))) {
 				return nil
 			}
 			opts.Apply = true
@@ -175,7 +180,7 @@ func newStoreGCCmd() *cobra.Command {
 				return err
 			}
 			utils.PrintSuccess("Removed %s, %s freed%s.",
-				entryCount(len(removed.Collectable)), units.FormatSize(removed.Reclaimable), config.LayerNote(collectablePaths(removed)...))
+				utils.Count(len(removed.Collectable), "entry"), units.FormatSize(removed.Reclaimable), config.LayerNote(collectablePaths(removed)...))
 			return nil
 		},
 	}
@@ -212,11 +217,11 @@ func printGCReport(found *store.GCReport) {
 	}
 	if len(found.Collectable) == 0 {
 		utils.PrintSuccess("Nothing to delete (%s kept, grace %s).",
-			entryCount(len(found.Retained)), units.FormatDuration(found.Grace))
+			utils.Count(len(found.Retained), "entry"), units.FormatDuration(found.Grace))
 		return
 	}
 	utils.PrintSuccess("%s can be deleted, %s in total%s.",
-		entryCount(len(found.Collectable)), units.FormatSize(found.Reclaimable), config.LayerNote(collectablePaths(found)...))
+		utils.Count(len(found.Collectable), "entry"), units.FormatSize(found.Reclaimable), config.LayerNote(collectablePaths(found)...))
 }
 
 // gcRow is one line of the report of store gc.
@@ -279,14 +284,6 @@ func lastTouched(basis store.Basis, age time.Duration) string {
 		return "last " + verb + " just now"
 	}
 	return fmt.Sprintf("last %s %s ago", verb, units.FormatDuration(age.Truncate(unit)))
-}
-
-// entryCount words a number of store entries, such as "1 entry" or "3 entries".
-func entryCount(n int) string {
-	if n == 1 {
-		return "1 entry"
-	}
-	return fmt.Sprintf("%d entries", n)
 }
 
 // collectablePaths lists the paths of the entries a gc run found.

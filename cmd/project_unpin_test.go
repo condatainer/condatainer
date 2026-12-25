@@ -20,12 +20,8 @@ func TestProjectUnpinRemovesAManualPinAndItsProvenance(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	out, err := runConsole(t, "project", "unpin", "ubuntu24/build-essential")
-	if err != nil {
+	if _, err := run(t, "project", "unpin", "ubuntu24/build-essential"); err != nil {
 		t.Fatalf("unpin failed: %v", err)
-	}
-	if !strings.Contains(out, artifact) {
-		t.Errorf("the pruned artifact was not reported:\n%s", out)
 	}
 	loaded, err := lock.Load(root)
 	if err != nil {
@@ -67,9 +63,35 @@ func TestProjectUnpinRefusesADeclaredPin(t *testing.T) {
 	}
 }
 
+// A pin whose declaration is gone is removed like a manual one.
+func TestProjectUnpinRemovesAStalePin(t *testing.T) {
+	root := newProject(t)
+	l := lock.New()
+	l.Pins["star/2.7.11b"] = pinOf(vendorArtifact(t, root, "star/2.7.11b", "echo star\n"))
+	if err := lock.Publish(root, l); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run(t, "project", "unpin", "star/2.7.11b"); err != nil {
+		t.Fatal(err)
+	}
+	if loaded, err := lock.Load(root); err != nil || len(loaded.Pins) != 0 {
+		t.Errorf("err = %v, pins = %#v", err, loaded)
+	}
+}
+
 func TestProjectUnpinRefusesWhatIsNotPinned(t *testing.T) {
 	newProject(t)
 	if _, err := run(t, "project", "unpin", "star/2.7.11b"); err == nil {
 		t.Fatal("unpinning nothing succeeded")
+	}
+}
+
+// The base is listed as a pin, so its refusal says how it is changed.
+func TestProjectUnpinRefusesTheBase(t *testing.T) {
+	newProject(t)
+	for _, name := range []string{"base", "base:"} {
+		if _, err := run(t, "project", "unpin", name); err == nil || !strings.Contains(err.Error(), "project set-distro") {
+			t.Errorf("unpin %s: err = %v", name, err)
+		}
 	}
 }

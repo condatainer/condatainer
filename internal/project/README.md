@@ -101,7 +101,7 @@
 - The manual flag is derived once, at pin time, then recorded. Deriving it on every run would turn the sweep into a no-op.
 - A scan that cannot run answers "declared". The pin stays sweepable, so a later `project lock` can still correct it.
 - Re-pinning never clears the flag. What changed is which artifact answers, not why the pin is there.
-- `project unpin` is the only way out. A scan-produced pin is refused there, since the next Reconcile would pin it again.
+- `project unpin` is the only way out of a manual pin. A pin a script declares is refused there, since the next Reconcile would pin it again.
 - No scan shows a manual pin, so `project list` reads the lock and marks them.
   - It also scans the scripts, only to mark a pin that a `#SLOT:` alone names. The lock does not record why a pin exists, because a build rejects a lock field it does not know.
   - A failed scan marks nothing, and the listing still works.
@@ -116,7 +116,7 @@
 - It is an ordinary pin at a fixed key. No manifest type says "this is a root", because `os` covers both.
 - `project init` and `project lock` write it when there is none, from the configured default distro. There is no closure to walk to decide, and recording one costs nothing.
 - An existing base is never replaced by `project lock`. One machine's `default_distro` must not change another's choice.
-- `project set-distro` changes it, and `--auto` goes back to the configured default distro.
+- `project set-distro` changes it, and `--default` goes back to the configured default distro.
 - `project set-distro` takes `distro`, `distro@identity` or `distro identity`. Two builds of one base can be installed, and the first found is not a choice the user made.
   - Without an identity it takes the first found and lists the others.
 - `project set-distro` asks before the base moves to another distro, and `--yes` answers it.
@@ -173,8 +173,11 @@
 
 - A declaration counts wherever it is written. The scanner and `run` share one tokenizer, so they cannot disagree about a script.
 - Symlinked directories and scripts are never followed. A lock describes the checkout.
-- A symlink the scan skipped is reported, unless its target is a script the scan reads under its own name. A script link is a warning, since its `#DEP:` is never pinned. A directory link is a note.
-- `run` follows a link on a script's path. A target that is a script of the project uses the lock. Any other target is outside the project.
+- A symlink the scan skipped is reported. A script link is a warning, since its `#DEP:` is never pinned. A directory link is a note.
+- `run` applies the same rule. A script that is a link, or is below one in the project, is outside the project.
+  - Git records the link and not the target, so the lock cannot promise what the target needs.
+  - Relative files are looked for beside the link, so a run through one could mix two places.
+- The project folder itself may be reached through a link. One folder often has two paths on a cluster, and its scripts are the files the scan read.
 - `cnt-lock/` and every dot-directory are skipped. They hold tool state (`.venv`, `.snakemake`) whose scripts are not this project's.
 - A build recipe is skipped. Its `#DEP:` are build dependencies already recorded in that artifact's provenance.
 - A recipe is identified by `$CNT_BUILD_PREFIX`. That is a property of the file itself.
@@ -236,7 +239,12 @@
 - The restore directory is under the stable writable tmp root, not `CNT_TMPDIR`. Several conda environments exceed node-local scratch, and a job sweep must not remove it mid-restore.
 - A destination that already holds something not matching the lock is recorded as a replacement in the plan.
 - Replacing is right, since a restore exists to make the checkout match the lock. Replacing silently is not.
-- Two paths pinning one artifact are two steps. One artifact pinned by name and by path has two destinations and is refused.
+- Two paths pinning one artifact are two steps.
+- What builds over an artifact pinned only by path uses the file at that path. It is the locked build, so no second one is made.
+- An artifact pinned by name and by path is acquired once, by name, and copied to the path. Both files are the same build, and two rebuilds could differ.
+  - It is a copy, not a link. A project path must outlast a store cleanup.
+  - A different file at the path holds back only the copy. What builds over the artifact uses the named one.
+  - A submitted build makes the copy in its own job, so one restore is enough.
 
 ## Restoring chosen overlays
 
@@ -263,7 +271,7 @@
 - What is rebuilt over a skipped overlay is skipped with it. Every rebuild but a definition build runs over the project's root.
 - A rebuild never falls back to the machine's `default_distro` when the root is not available.
 - A skipped overlay makes the restore fail, so a script does not take a partial restore for a whole one.
-- An invalid lock, a dependency cycle and conflicting destinations stop everything, since no part of the plan can be trusted.
+- An invalid lock and a dependency cycle stop everything, since no part of the plan can be trusted.
 - Restore asks no permission to go on. It produces only what the lock names, and overwriting a file needs `--replace`.
 
 ## Questions a rebuild asks

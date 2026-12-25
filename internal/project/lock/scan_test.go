@@ -247,7 +247,7 @@ func TestScanOfAnUnreadableGitignore(t *testing.T) {
 	}
 }
 
-// A symlink to a script the scan reads elsewhere is not reported, and one to anything else is.
+// Every symlink to a script or a directory is reported, wherever it leads. An ignored one is not.
 func TestScanReportsSymlinksItSkips(t *testing.T) {
 	root, outside := t.TempDir(), t.TempDir()
 	write(t, root, "real.sh", "#!/bin/bash\n")
@@ -269,7 +269,7 @@ func TestScanReportsSymlinksItSkips(t *testing.T) {
 	}
 
 	result := scan(t, root)
-	if want := []string{"link-out.sh", "link-to-gitnote"}; !reflect.DeepEqual(result.SymlinkedScripts, want) {
+	if want := []string{"link-in.sh", "link-out.sh", "link-to-gitnote"}; !reflect.DeepEqual(result.SymlinkedScripts, want) {
 		t.Errorf("scripts = %v, want %v", result.SymlinkedScripts, want)
 	}
 	if want := []string{"data"}; !reflect.DeepEqual(result.SymlinkedDirs, want) {
@@ -302,8 +302,8 @@ func TestIsMemberAsksTheRulesTheScanUses(t *testing.T) {
 			t.Errorf("%s: member %v, %v; want %v", rel, got, err, want)
 		}
 	}
-	if _, err := IsMember(root, filepath.Join(t.TempDir(), "x.sh"), nil); err == nil {
-		t.Error("a script outside the root has no answer")
+	if got, err := IsMember(root, filepath.Join(t.TempDir(), "x.sh"), nil); got || err != nil {
+		t.Errorf("a script outside the root: member %v, %v", got, err)
 	}
 }
 

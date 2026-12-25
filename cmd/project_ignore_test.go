@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -75,4 +76,24 @@ func ignoreList(t *testing.T, root string) string {
 		t.Fatal(err)
 	}
 	return string(text)
+}
+
+// The scripts a line leaves out are named, so one that is too wide is seen.
+func TestProjectIgnoreNamesTheScripts(t *testing.T) {
+	root := newProject(t)
+	if err := os.Mkdir(filepath.Join(root, "old"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 7 {
+		writeScript(t, root, fmt.Sprintf("old/%d.sh", i), "run\n")
+	}
+	out, err := runConsole(t, "project", "ignore", "/old/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for want, shown := range map[string]bool{"7 scripts left out": true, "  old/4.sh": true, "old/5.sh": false, "  and 2 more": true} {
+		if strings.Contains(out, want) != shown {
+			t.Errorf("%q shown = %v, want %v:\n%s", want, !shown, shown, out)
+		}
+	}
 }

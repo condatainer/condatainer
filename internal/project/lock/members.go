@@ -105,14 +105,14 @@ func (m *members) gitignore(dir string) (*gitIgnore, error) {
 
 // IsMember reports whether a script is part of the project, so its declarations are pinned.
 //   - It applies the rules `Scan` walks with, to the script and each directory above it.
-//   - The script must be inside root.
+//   - A script outside root is not, and neither is one reached through a symlink below root, which `Scan` skips.
 //   - unread is told of a `.gitignore` that cannot be read, which then has no rules.
 func IsMember(root, script string, unread func(error)) (bool, error) {
-	rel, err := scriptRel(root, script)
-	if err != nil {
-		return false, err
+	rel, ok := ScriptPath(root, script)
+	if !ok || linkedBelow(root, rel) {
+		return false, nil
 	}
-	root, err = filepath.Abs(root)
+	root, err := filepath.Abs(root)
 	if err != nil {
 		return false, err
 	}
@@ -136,60 +136,54 @@ func (m *members) member(rel string) (bool, error) {
 	return true, nil
 }
 
-// scriptRel returns the slash-separated path of script under root.
-func scriptRel(root, script string) (string, error) {
+// ScriptPath returns the slash-separated path of script under root, or false when it is outside.
+//   - The root may be reached another way, through a symlink to it or to a directory above it.
+func ScriptPath(root, script string) (string, bool) {
 	root, err := filepath.Abs(root)
 	if err != nil {
-		return "", err
+		return "", false
 	}
 	script, err = filepath.Abs(script)
 	if err != nil {
-		return "", err
+		return "", false
 	}
-	rel, err := filepath.Rel(root, script)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", fmt.Errorf("%s is not inside %s", script, root)
+	if within(root, script) {
+		return mustRel(root, script), true
 	}
-	return filepath.ToSlash(rel), nil
-}
-
-// noteSymlink records a symlink the walk skipped.
-//   - A link to a directory is listed by name.
-//   - A link to a script is listed unless its target is a script of the project, which the scan reads under its own name.
-func (m *members) noteSymlink(file, rel string, result *ScanResult) error {
-	info, err := os.Stat(file)
+	rootInfo, err := os.Stat(root)
 	if err != nil {
-		return nil
+		return "", false
 	}
-	if info.IsDir() {
-		result.SymlinkedDirs = append(result.SymlinkedDirs, rel)
-		return nil
-	}
-	if !info.Mode().IsRegular() || notation.CheckShebangFile(file) != nil {
-		return nil
-	}
-	if target, ok := m.relativeTarget(file); ok {
-		if member, err := m.member(target); member || err != nil {
-			return err
+	for dir := filepath.Dir(script); ; dir = filepath.Dir(dir) {
+		if info, err := os.Stat(dir); err == nil && os.SameFile(info, rootInfo) {
+			return mustRel(dir, script), true
+		}
+		if dir == filepath.Dir(dir) {
+			return "", false
 		}
 	}
-	result.SymlinkedScripts = append(result.SymlinkedScripts, rel)
-	return nil
 }
 
-// relativeTarget returns the project-relative path a symlink resolves to, when it stays inside the project.
-func (m *members) relativeTarget(file string) (string, bool) {
-	real, err := filepath.EvalSymlinks(file)
-	if err != nil {
-		return "", false
+// linkedBelow reports whether the path under root is a symlink or passes through one.
+func linkedBelow(root, rel string) bool {
+	at := root
+	for _, part := range strings.Split(rel, "/") {
+		at = filepath.Join(at, part)
+		if info, err := os.Lstat(at); err == nil && info.Mode()&os.ModeSymlink != 0 {
+			return true
+		}
 	}
-	root, err := filepath.EvalSymlinks(m.root)
-	if err != nil || !within(root, real) {
-		return "", false
+	return false
+}
+
+// noteSymlink records a symlink the walk skipped, when it leads to a directory or a script.
+func (m *members) noteSymlink(file, rel string, result *ScanResult) {
+	info, err := os.Stat(file)
+	switch {
+	case err != nil:
+	case info.IsDir():
+		result.SymlinkedDirs = append(result.SymlinkedDirs, rel)
+	case info.Mode().IsRegular() && notation.CheckShebangFile(file) == nil:
+		result.SymlinkedScripts = append(result.SymlinkedScripts, rel)
 	}
-	rel, err := filepath.Rel(root, real)
-	if err != nil {
-		return "", false
-	}
-	return filepath.ToSlash(rel), true
 }

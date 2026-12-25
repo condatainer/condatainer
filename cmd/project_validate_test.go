@@ -21,8 +21,12 @@ func TestProjectValidateSucceedsOnACompleteProject(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := run(t, "project", "validate", "--lock-only"); err != nil {
+	out, err := runConsole(t, "project", "validate", "--lock-only")
+	if err != nil {
 		t.Fatalf("validate failed on a complete project: %v", err)
+	}
+	if !strings.Contains(out, "Installed overlays were not checked") {
+		t.Errorf("--lock-only does not say what it left out:\n%s", out)
 	}
 }
 
@@ -51,6 +55,23 @@ func TestProjectValidateFailsWhenAPinIsNotInstalled(t *testing.T) {
 	}
 	if !strings.Contains(out, "is not installed here") {
 		t.Errorf("validate does not say which pin is missing:\n%s", out)
+	}
+}
+
+// A file that is not what its pin says is one problem, named by its pin key.
+func TestProjectValidateReportsAChangedFileOnce(t *testing.T) {
+	root := newProject(t)
+	writeScript(t, root, "run.sh", "#DEP: ./tool.sqf\nrun\n")
+	writeScript(t, root, "tool.sqf", "something else\n")
+	l := lock.New()
+	l.Pins[lock.PathPrefix+"tool.sqf"] = pinOf(vendorArtifact(t, root, "tool/1.0", "echo tool\n"))
+	if err := lock.Publish(root, l); err != nil {
+		t.Fatal(err)
+	}
+	verified, _ := lock.Verify(root, l)
+	got := installedProblems(t.Context(), root, l, verified, false)
+	if len(got) != 1 || got[0] != "path:tool.sqf differs from its pin" {
+		t.Errorf("problems = %q", got)
 	}
 }
 

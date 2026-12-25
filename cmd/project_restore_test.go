@@ -312,6 +312,7 @@ func TestRestorePlanGroupsEveryStep(t *testing.T) {
 			RequiresInput: true, DependsOn: []string{"zlib"}},
 		{Artifact: "plot", Name: "plotdata/1.0", Direct: true, Action: restore.ActionBuild,
 			Destination: "data/plot.sqf"},
+		{Artifact: "star", Name: "star/2.7.11b", Direct: true, Action: restore.ActionCopy, Destination: "data/s.sqf"},
 		{Artifact: "lic", Name: "triallic/1.0", Direct: true, Action: restore.ActionBuild,
 			Problems: []string{"requires input, and there is nothing to answer with"}},
 		{Artifact: "use", Name: "trialuse/1.0", Direct: true, Action: restore.ActionBuild, Cause: "lic"},
@@ -323,11 +324,12 @@ func TestRestorePlanGroupsEveryStep(t *testing.T) {
 		"Installed: 1",
 		"  ubuntu24/base",
 		"",
-		"To install: 4 into " + dir,
+		"To install: 5 into " + dir,
 		"  samtools/1.22   pull from ghcr.io",
 		"  zlib/1.3        build by job     for star/2.7.11b  not kept",
 		"  star/2.7.11b    build by job     requires input",
 		"  data/plot.sqf   build locally    named plotdata/1.0",
+		"  data/s.sqf      copy of star/2.7.11b",
 		"",
 		"Skipped: 2",
 		"  triallic/1.0    requires input, and there is nothing to answer with",
@@ -352,13 +354,30 @@ func TestRestorePlanGroupsEveryStep(t *testing.T) {
 	}
 }
 
+// The job that builds an artifact makes its copies, so a copy reports that job.
+func TestRestoreDocReportsTheJobOfACopy(t *testing.T) {
+	plan := &restore.Plan{Steps: []restore.Step{
+		{Artifact: "star", Name: "star/2.7.11b", Direct: true, Action: restore.ActionBuild},
+		{Artifact: "star", Name: "star/2.7.11b", Direct: true, Action: restore.ActionCopy, Destination: "data/s.sqf"},
+	}}
+	doc := restoreDoc(plan, &restore.Report{Plan: plan, Submitted: []restore.Submitted{{Artifact: "star", JobID: "7"}}})
+	for _, step := range doc.Steps {
+		if step.Outcome != report.OutcomeSubmitted || step.JobID != "7" {
+			t.Errorf("%s: outcome = %s, job = %q", step.Action, step.Outcome, step.JobID)
+		}
+	}
+	if doc.Steps[1].Action != report.ActionCopy {
+		t.Errorf("action = %s, want copy", doc.Steps[1].Action)
+	}
+}
+
 // A job that was already queued is not counted as submitted.
 func TestJobsSummaryCountsQueuedApart(t *testing.T) {
 	fresh, held := restore.Submitted{}, restore.Submitted{Queued: true}
 	for want, jobs := range map[string][]restore.Submitted{
-		"2 scheduler job(s) submitted":                   {fresh, fresh},
-		"1 scheduler job(s) already queued":              {held},
-		"1 scheduler job(s) submitted, 1 already queued": {fresh, held},
+		"2 scheduler jobs submitted":                  {fresh, fresh},
+		"1 scheduler job already queued":              {held},
+		"1 scheduler job submitted, 1 already queued": {fresh, held},
 	} {
 		if got := jobsSummary(jobs); got != want {
 			t.Errorf("jobsSummary = %q, want %q", got, want)

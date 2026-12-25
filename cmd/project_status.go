@@ -16,11 +16,12 @@ func newProjectStatusCmd() *cobra.Command {
 	var jsonOutput bool
 	cmd := &cobra.Command{
 		Use:   "status",
-		Short: "Show project state and unpinned declarations",
+		Short: "Show project state and what is not pinned",
 		Long: `Show the project the current directory is in, or the one --project names.
 
 - Number of pinned overlays.
 - #DEP: and #SLOT: overlays that have no pin yet.
+- Pins no script declares, and header errors in the scripts.
 - Project files that differ from their pins.
 - Read-only. Use ` + "`condatainer project lock`" + ` to update the lock.`,
 		Args:         cobra.NoArgs,
@@ -41,16 +42,33 @@ func newProjectStatusCmd() *cobra.Command {
 				return printJSON(status)
 			}
 			utils.PrintMessage("Project: %s", status.Root)
-			utils.PrintMessage("%d pin(s)", status.PinCount)
+			pins := utils.Count(status.PinCount, "pin")
+			if !status.NoBase && len(status.Problems)+len(status.Unpinned)+len(status.StalePins)+len(status.Findings)+len(status.ChangedFiles) == 0 {
+				pins += ". Every dependency is pinned."
+			}
+			utils.PrintMessage("%s", pins)
+			if status.NoBase {
+				utils.PrintWarning("%s", noBase)
+			}
+			for _, problem := range status.Problems {
+				utils.PrintWarning("%s", problem)
+			}
 			for _, problem := range status.UnreadGitignores {
 				warnUnreadGitignore(errors.New(problem))
 			}
 			if len(status.Unpinned) > 0 {
-				utils.PrintWarning("%d declaration(s) not pinned:", len(status.Unpinned))
+				utils.PrintWarning("%s not pinned:", utils.Count(len(status.Unpinned), "dependency"))
 				for _, key := range status.Unpinned {
 					utils.PrintMessage("  %s", key)
 				}
 			}
+			if len(status.StalePins) > 0 {
+				utils.PrintWarning("%s no script declares:", utils.Count(len(status.StalePins), "pin"))
+				for _, key := range status.StalePins {
+					utils.PrintMessage("  %s", key)
+				}
+			}
+			printScanFindings(status.Findings)
 			printChangedFiles(status.ChangedFiles)
 			printWritableOverlays(status.WritableOverlays)
 			printUnpinnedHelperOverlays(status.UnpinnedHelperOverlays)

@@ -12,8 +12,8 @@ import (
 func newProjectPinCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "pin [flags] <request> [identity]",
-		Short: "Pin one declaration to an exact overlay",
-		Long: `Pin one declaration to an exact overlay.
+		Short: "Pin one dependency to an exact overlay",
+		Long: `Pin one dependency to an exact overlay.
 
 - name/version:    pin one installed overlay.
 - a project .sqf:  record the current identity of that file.
@@ -48,23 +48,14 @@ func newProjectPinCmd() *cobra.Command {
 				return err
 			}
 			pinned.Manual = !declaredByAScript(root, pinned.Request)
-			upstream := orchestrate.RecordUpstream(cmd.Context(), root, current, pinned)
+			orchestrate.RecordUpstream(cmd.Context(), root, current, pinned)
 			if err := lock.Apply(root, current, pinned); err != nil {
 				return err
 			}
 
-			utils.PrintSuccess("Pinned %s", pinned.Name)
-			utils.PrintMessage("  identity %s", pinned.Identity.Digest())
+			utils.PrintSuccess("Pinned %s", buildAt(root, pinned.Name, pinned.Identity, pinned.Path))
 			if pinned.Manual {
 				utils.PrintMessage("  no script declares it, so it is recorded as a manual pin")
-			}
-			utils.PrintMessage("  read from %s", pinned.Path)
-			for _, artifact := range pinned.Vendored {
-				line := "  vendored " + artifact
-				if remote, ok := upstream[artifact]; ok {
-					line += " (fetchable from " + remote + ")"
-				}
-				utils.PrintMessage("%s", line)
 			}
 			printUnpublishedNote(current, []*lock.Pinned{pinned})
 			return nil

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/condatainer/condatainer/internal/image/freeze"
 	"github.com/condatainer/condatainer/internal/project/lock"
@@ -20,13 +22,11 @@ func newProjectValidateCmd() *cobra.Command {
 		Short: "Check the lock is complete and consistent with the scripts",
 		Long: `Check that the lock is complete and consistent with the scripts.
 
-- Every declaration in the scripts has a pin.
+- Every dependency of the scripts has a pin.
 - Every pin is declared by a script, or is manual.
-- Every pin points at a recorded overlay.
-- Every pin has an overlay for each locked architecture that its recipe builds.
-- Every recorded overlay still matches its keys.
-- Every dependency resolves to another recorded overlay.
-- Every pin is installed on this machine.
+- Every pin has a recorded overlay for each architecture its recipe builds.
+- Every recorded overlay matches its keys, and its dependencies are recorded.
+- Every pin is installed on this machine, and no project file was changed.
 
 --payload needs squashfuse and apptainer.`,
 		Example: `  condatainer project validate  # Lock, scripts and installed overlays
@@ -66,7 +66,7 @@ func newProjectValidateCmd() *cobra.Command {
 				// The exit status is the answer; the format only changes how it
 				// is explained.
 				if total > 0 {
-					return fmt.Errorf("project is not valid: %d problem(s)", total)
+					return fmt.Errorf("project is not valid: %s", utils.Count(total, "problem"))
 				}
 				return nil
 			}
@@ -82,10 +82,14 @@ func newProjectValidateCmd() *cobra.Command {
 			}
 			printSymlinks(scanned.SymlinkedScripts, scanned.SymlinkedDirs)
 			if total > 0 {
-				return fmt.Errorf("project is not valid: %d problem(s)", total)
+				return fmt.Errorf("project is not valid: %s", utils.Count(total, "problem"))
 			}
-			utils.PrintSuccess("Project is valid: %d pin(s), %d script(s)",
-				len(current.Pins), len(scanned.Scripts))
+			counts := utils.Count(len(current.Pins), "pin") + ", " + utils.Count(len(scanned.Scripts), "script")
+			if lockOnly {
+				utils.PrintSuccess("Lock is valid: %s. Installed overlays were not checked.", counts)
+			} else {
+				utils.PrintSuccess("Project is valid: %s", counts)
+			}
 			return nil
 		},
 	}
@@ -99,28 +103,46 @@ func newProjectValidateCmd() *cobra.Command {
 
 // installedProblems reports each pin that is not installed here, as an artifact
 // that agrees with the lock under its match mode, and with payload each installed one
-// whose files do not match its recorded payload key. A build dependency that
-// only a rebuild would need is not a problem.
+// whose files do not match its recorded payload key. A pin is one problem.
+//   - A build dependency is one only when it cannot be restored.
 func installedProblems(ctx context.Context, root string, l *lock.Lock, verified *lock.Verified, payload bool) []string {
 	plan := restore.Compute(root, l, restore.Options{Verified: verified})
-	problems := plan.AllProblems()
+	problems := slices.Clone(plan.Problems)
 	for _, step := range plan.Steps {
+		label := step.Name
+		if step.Destination != "" {
+			label = lock.PathPrefix + step.Destination
+		}
+		why := strings.Join(step.Problems, "; ")
 		if !step.Direct {
+			if why != "" {
+				problems = append(problems, label+": "+why)
+			}
+			continue
+		}
+		if step.Replaces != "" {
+			problems = append(problems, label+" differs from its pin")
 			continue
 		}
 		if step.Action != restore.ActionAdopt {
-			would := fmt.Sprintf(" (restore would %s it)", step.Action)
-			if step.Skipped() {
-				would = ""
+			line := label + " is not installed here"
+			switch {
+			case why != "":
+				line += ": " + why
+			case step.Cause != "":
+			case step.Action == restore.ActionFetch:
+				line += " (restore would pull it)"
+			default:
+				line += fmt.Sprintf(" (restore would %s it)", step.Action)
 			}
-			problems = append(problems, fmt.Sprintf("%s is not installed here%s", step.Name, would))
+			problems = append(problems, line)
 			continue
 		}
 		if !payload || step.Path == "" {
 			continue
 		}
 		if err := freeze.VerifyPayload(ctx, step.Path); err != nil && !errors.Is(err, freeze.ErrNoPayloadKey) {
-			problems = append(problems, fmt.Sprintf("%s: %v", step.Name, err))
+			problems = append(problems, fmt.Sprintf("%s: %v", label, err))
 		}
 	}
 	return problems

@@ -66,9 +66,8 @@ type jobs struct {
 // artifact, so two paths selecting one artifact are two jobs.
 func stepKey(step Step) string { return step.Artifact + "\x00" + step.Destination }
 
-// artifactKey is the stepKey of the step that produces an artifact for other
-// steps to depend on. Only a store-addressed step is ever depended on, so it is
-// the one with no destination.
+// artifactKey is the stepKey of the step that has no destination. A build
+// dependency always is one.
 func artifactKey(artifact string) string { return artifact + "\x00" }
 
 // waitFor is the job IDs a step must run after: those of the dependencies this
@@ -235,16 +234,26 @@ func partition(steps []Step, needs, transient map[string]bool) (submit, deferred
 		}
 	}
 
+	here, queued := map[string]bool{}, map[string]bool{} // artifact -> provided without a job, or by one
 	for _, step := range steps {
 		key := stepKey(step)
-		if step.Action != ActionBuild || transient[key] {
+		if step.Action != ActionBuild {
+			here[step.Artifact] = here[step.Artifact] || step.Action != ActionCopy
+			continue
+		}
+		if transient[key] {
 			continue
 		}
 		submit[key] = needs[key]
 		for _, dependency := range step.needs() {
-			if submit[artifactKey(dependency)] {
+			if queued[dependency] && !here[dependency] {
 				submit[key] = true
 			}
+		}
+		if submit[key] {
+			queued[step.Artifact] = true
+		} else {
+			here[step.Artifact] = true
 		}
 	}
 

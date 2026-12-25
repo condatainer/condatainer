@@ -18,6 +18,7 @@ import (
 	"github.com/condatainer/condatainer/internal/build"
 	"github.com/condatainer/condatainer/internal/conda"
 	"github.com/condatainer/condatainer/internal/project/lock"
+	"github.com/condatainer/condatainer/internal/store"
 )
 
 // A project whose artifacts are all present acquires nothing and reports each
@@ -414,14 +415,14 @@ func TestIsTransientFollowsWhatAskedForTheArtifact(t *testing.T) {
 func TestBlockedByNamesTheRootCause(t *testing.T) {
 	stopped := map[string]string{"a": "a"}
 	step := Step{Artifact: "b", Action: ActionBuild, DependsOn: []string{"a"}}
-	if got := blockedBy(step, stopped); got != "a" {
+	if got := blockedBy(step, stopped, func(string) bool { return false }); got != "a" {
 		t.Fatalf("blockedBy = %q, want the failed artifact", got)
 	}
 
 	// b is now blocked by a; c depends on b and must still report a.
 	stopped["b"] = "a"
 	deeper := Step{Artifact: "c", Action: ActionBuild, DependsOn: []string{"b"}}
-	if got := blockedBy(deeper, stopped); got != "a" {
+	if got := blockedBy(deeper, stopped, func(string) bool { return false }); got != "a" {
 		t.Fatalf("blockedBy = %q, want the root cause rather than the nearest edge", got)
 	}
 }
@@ -432,7 +433,7 @@ func TestBlockedByIgnoresAnArtifactThatIsNotBuilt(t *testing.T) {
 	stopped := map[string]string{"a": "a"}
 	for _, action := range []Action{ActionAdopt, ActionFetch} {
 		step := Step{Artifact: "b", Action: action, DependsOn: []string{"a"}}
-		if got := blockedBy(step, stopped); got != "" {
+		if got := blockedBy(step, stopped, func(string) bool { return false }); got != "" {
 			t.Errorf("blockedBy(%s) = %q, want no blockage", action, got)
 		}
 	}
@@ -609,5 +610,68 @@ func TestPlaceAtRefusesADestinationInUse(t *testing.T) {
 	}
 	if data, _ := os.ReadFile(destination); string(data) != "old" {
 		t.Errorf("a file in use now holds %q", data)
+	}
+}
+
+// A build over an artifact pinned only by path opens the file there, whichever of its paths is ready.
+func TestRunBuildsOverAPathOnlyDependency(t *testing.T) {
+	root, l, tool, _, at := bothWays(t)
+	l.Pins[lock.PathPrefix+"a/tool.sqf"] = l.Pins["tool/1.0"]
+	delete(l.Pins, "tool/1.0")
+	occupied := filepath.Join(root, "a", "tool.sqf")
+	if err := os.MkdirAll(filepath.Dir(occupied), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(occupied, []byte("something else"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	report, err := Run(context.Background(), root, l, Options{lookup: nothingInstalled, lookupAt: presentAt(at, tool)})
+	if !errors.Is(err, ErrIncomplete) || len(report.Blocked) != 0 || len(report.Failures) != 1 {
+		t.Fatalf("err = %v, failures = %#v, blocked = %#v", err, report.Failures, report.Blocked)
+	}
+	// Nothing real is at the path, so the build that opens it fails there.
+	if got := report.Failures[0]; got.Name != "index/1.0" || strings.Contains(got.Reason, "was not restored") {
+		t.Errorf("failure = %#v", got)
+	}
+}
+
+// A copy is the file its name pin has, beside which nothing is left, and a source that is gone fails the copy alone.
+func TestRunCopiesTheNamedArtifactToItsPath(t *testing.T) {
+	root, l, _, _, at := bothWays(t)
+	source := filepath.Join(t.TempDir(), "tool.sqf")
+	if err := os.WriteFile(source, []byte("the named build"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	opts := Options{lookupAt: missingAt, lookup: func(name string, keys meta.Keys, _ Match, _ []string) (store.Candidate, bool) {
+		return store.Candidate{Name: name, Path: source, Identity: keys.Identity, Equiv: keys.Equiv}, true
+	}}
+	report, err := Run(context.Background(), root, l, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var copied []Result
+	for _, result := range report.Results {
+		if result.Outcome == OutcomeCopied {
+			copied = append(copied, result)
+		}
+	}
+	if len(copied) != 1 || copied[0].Path != at || copied[0].Destination != "overlays/tool.sqf" {
+		t.Errorf("copied = %#v", copied)
+	}
+	if data, _ := os.ReadFile(at); string(data) != "the named build" {
+		t.Errorf("the path holds %q", data)
+	}
+	if left, _ := os.ReadDir(filepath.Dir(at)); len(left) != 1 {
+		t.Errorf("left beside the copy: %v", left)
+	}
+
+	for _, path := range []string{source, at} {
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	report, err = Run(context.Background(), root, l, opts)
+	if !errors.Is(err, ErrIncomplete) || len(report.Failures) != 1 || report.Failures[0].Destination != "overlays/tool.sqf" || len(report.Blocked) != 0 {
+		t.Errorf("err = %v, failures = %#v, blocked = %#v", err, report.Failures, report.Blocked)
 	}
 }

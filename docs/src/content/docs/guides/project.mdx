@@ -51,7 +51,7 @@ condatainer run --afterok "$QUANT" src/03_collect.sh metadata/samples.txt
 
 - Each script uses the overlays pinned in the `cnt-lock/` directory.
 - The `--array` launches one task for every line in `samples.txt`. The script receives the line's contents as positional arguments (`$1`, `$2`, etc.).
-- The `--afterok` ensures each step only starts after the previous one completes successfully (see [Scheduler](scheduler.mdx).
+- The `--afterok` ensures each step only starts after the previous one completes successfully (see [Scheduler](scheduler.mdx)).
 
 :::tip
 Compute nodes on some clusters are completely blocked from the internet. If this is the case, you need to run the download step on the login node, one sample at a time:
@@ -183,7 +183,7 @@ condatainer create --needed-by src/             # Install missing overlays
 ```
 
 - It reads the scripts directly in the folder, and skips build recipes. It lists the missing overlays and asks before it installs. Add `-y` to skip the question.
-- If you run it in a folder that already contains a `cnt-lock/`, the command will fail. This prevents accidental drift from locked versions. See [Lock the Project](#lock-the-project) below for how to update locked projects.
+- If you run it in a folder that already contains a `cnt-lock/`, the command will fail. This prevents accidental drift from locked versions. See [Updating a Locked Project](#updating-a-locked-project).
 - If a `#DEP:` points to a local `.sqf` file (like `r-collect.sqf`), CondaTainer builds it using the adjacent recipe file.
 
 Once the overlays are built, you can run the pipeline scripts just as we did in the example.
@@ -196,7 +196,7 @@ Make the folder a project once the overlays are installed:
 condatainer project init
 ```
 
-- `init` creates `cnt-lock/` and records the base image of the current `default_distro` as the project's root. Name a folder to make that one a project: `project init analysis/`.
+- `init` creates `cnt-lock/` and pins the base image of the current `default_distro`. To use another one, see [Choose the Base Image](#choose-the-base-image). Name a folder to make that one a project: `project init analysis/`.
 - Inside another project, `init` still makes the new project, and says which project it is inside. The commands there use the new one.
 - Every command in the project's folders, such as `run`, `exec` and the `project` commands, uses the nearest project above where you stand, and says which. `--project DIR` names another, and `--no-project` leaves the lock out.
 - From here, `create --needed-by` in the project is disabled. Add overlays before `init`, or see [Updating a Locked Project](#updating-a-locked-project).
@@ -264,7 +264,7 @@ What `lock` does with each way of writing a `#DEP:`:
 | A file outside the project | Cannot be pinned. Copy it into the project. |
 | A writable `.img` | Cannot be pinned. Freeze it first. |
 
-- A pin keeps the overlay chosen when the line was locked. Say a script asks for `samtools/1.22`, and only the later patch 1.22.1 was installed when it was locked. The pin then names 1.22.1. To move it to 1.22, install 1.22 and run `condatainer project pin samtools/1.22` again.
+- A pin keeps the build chosen when the line was locked, even after another build of that name is installed. To take another build, find its identity with `condatainer store list salmon/2.7.0`, and run `condatainer project pin salmon/2.7.0 <identity>`.
 - For a name that is not pinned, `lock` lists the installed versions, and `status` and `validate` report it. A run still finds it and marks it `(not pinned)`. A slot bound to an overlay outside an open `choices=` is the same.
 - For a file path, `lock` looks beside the script first, then in the project folder.
 
@@ -273,7 +273,89 @@ A script is **locked** when every line has its own pin under its full name. Read
 - A script whose header is wrong is listed with its problems, and `lock` pins what it can read. See [A bad header](overlays.md#a-bad-header).
 - The `cnt-lock/` folder contains only text-based lockfiles and recipes that are safe to commit to Git.
 
-#### Pin by Hand
+### Publish to a Registry
+
+Because compiling software and fetching large reference datasets takes time, and snapshots (`env.sqf`) cannot be rebuilt, you need to publish overlays to a container registry.
+
+First, specify your target registry:
+
+```bash
+condatainer project registry set ghcr.io/my-lab/salmon-airway
+```
+
+Next, log in using an authentication token that has write permissions:
+
+```bash
+printf '%s\n' "$TOKEN" | condatainer registry login ghcr.io -u "$USER" --password-stdin
+```
+
+Finally, preview the upload, and then push the overlays:
+
+```bash
+condatainer project registry push --dry-run
+condatainer project registry push
+```
+
+`push` records in `cnt-lock/` where each overlay can be downloaded. Commit `cnt-lock/` after it.
+
+:::caution[GHCR Package Visibility]
+GitHub Container Registry (GHCR) often defaults new packages to "Private", even if the underlying code repository is public. 
+
+To make it public: navigate to the package on GitHub → **Package settings** → **Change visibility** → **Public**.
+
+If you intend to keep the package private, every collaborator must generate a read-access token and run `condatainer registry login ghcr.io` before they can `restore` the project.
+:::
+
+Once the final lock is committed and the code is pushed to GitHub, any collaborator can restore your environment by following the steps in the [Try the Example](#try-the-example) section.
+
+For what may be published, what is uploaded and how to remove old overlays, see [Registry Details](#registry-details).
+
+## Work with a Locked Project
+
+### Check the Project
+
+Three commands show the state of a project. None of them changes it:
+
+```bash
+condatainer project list                   # The pins, and the build each one names
+condatainer project status                 # What is not pinned, and what changed
+condatainer project validate               # Fails if anything is wrong or missing
+```
+
+`list` marks a pin that no `#DEP:` line declares:
+
+| Mark | Meaning |
+|---|---|
+| `manual` | No script declares it. You pinned it by hand, and only `project unpin` removes it. |
+| `slot` | Only a `#SLOT:` line names it. |
+
+`validate` has two options:
+
+- `--lock-only` checks only the lock and the scripts. Use it where the overlays are not installed, such as a GitHub Actions check.
+- `--payload` also checks the files inside each overlay. It reads every overlay in full, so it can take a long time.
+
+### Updating a Locked Project
+
+If you modify `#DEP:` declarations in your scripts, run `condatainer project lock` again. It pins the new dependencies, and drops and lists the pins no script declares. A pin you made by hand stays.
+
+When a project is locked, `condatainer create --needed-by` is disabled to prevent accidental modifications. To add tools in bulk, run it with `--no-project` first, and then re-lock:
+
+```bash
+condatainer create --needed-by src/ --no-project
+condatainer project lock
+```
+
+If the project has a registry, push the new pins, then commit `cnt-lock/`:
+
+```bash
+condatainer project registry push
+git add cnt-lock
+git commit -m "Update the lock"
+```
+
+The registry keeps the old builds, so earlier commits can still be restored. To delete them, see [Remove Old Overlays](#remove-old-overlays).
+
+### Pin by Hand
 
 A pin that no script declares is a **manual pin**. `lock` keeps it, and `unpin` removes it:
 
@@ -288,13 +370,19 @@ condatainer project unpin igv/2.19.7
 - Helpers are where you pin by hand. `project status` and `project lock` list the overlays your helpers used here that are not pinned, as suggestions, and you decide.
 - The history behind the suggestions stays on this machine, out of Git.
 
-#### Choose Which Scripts Are Locked
+### Choose Which Scripts Are Locked
 
-`lock` reads every file in the project whose first line is `#!/bin/bash` or `#!/bin/env <program>`, whatever the file is called. A Python or R analysis script counts.
+`lock` reads every file in the project whose first line names bash or uses `env`, whatever the file is called. A Python or R analysis script counts:
+
+| First line | Read by `lock` |
+|---|---|
+| `#!/bin/bash` or `#!/usr/bin/bash` | Yes |
+| `#!/usr/bin/env python` or `#!/bin/env Rscript` | Yes |
+| `#!/usr/bin/python` or `#!/bin/sh` | No |
 
 - Files and folders that `.gitignore` ignores are skipped, so a `venv/` or `node_modules/` is never read.
 - Folders whose names start with a dot, and symbolic links, are skipped.
-- `run` resolves the `#DEP:` of a script skipped by `.gitignore`, a dot folder or the list below by name. Nothing is pinned for it.
+- `run` still runs a skipped script, and finds its `#DEP:` overlays by name. Nothing is pinned for it.
 
 To keep a script in Git but out of the lock, list it with `project ignore`:
 
@@ -313,43 +401,22 @@ condatainer project ignore --remove old_scripts/
 - The list is the file `cnt-lock/ignore`. Commit it with the lock, so everyone scans the same scripts.
 - A path that `.gitignore` already ignores is not added.
 
-#### A Changed File
+### Choose the Base Image
+
+The base image is the Linux system your scripts run on, such as Ubuntu 24. `init` pins the one of your `default_distro`. Choose another for this project with `set-distro`:
+
+```bash
+condatainer create ubuntu22/base           # The base image must be installed
+condatainer project set-distro ubuntu22
+condatainer project set-distro --default   # Go back to default_distro
+```
+
+- Choose it before you build the environment. Overlays and an `env.img` made for one distro may stop working on another, so the command asks before it changes the distro.
+- Your scripts and the other pins stay as they are.
+
+### A Changed File
 
 When the lock records a file, the file at that path must be the recorded overlay, or an accepted copy of it. If it is not, `project lock` and `project status` warn and keep the pin. Run `project pin <file>` to record the file as it is now. For `env.sqf`, see [Keep the Environment Reproducible](#keep-the-environment-reproducible).
-
-#### Updating a Locked Project
-
-If you modify `#DEP:` declarations in your scripts, run `condatainer project lock` again. It automatically adds pins for newly added dependencies and cleans up pins that are no longer referenced.
-
-When a project is locked, `condatainer create --needed-by` is disabled to prevent accidental modifications. To add tools in bulk, run it with `--no-project` first, and then re-lock:
-
-```bash
-condatainer create --needed-by src/ --no-project
-condatainer project lock
-```
-
-### Restore Chosen Overlays
-
-`restore` takes the overlays to restore, written as `project list` shows them. It restores each one with the overlays it needs:
-
-```bash
-condatainer project list                   # The pins of the project
-condatainer project restore salmon/2.7.0   # Only this pin
-condatainer project restore src/overlay/r-collect.sqf
-```
-
-A pin is a name with an exact release, such as `salmon/2.7.0`, or the path of an overlay file in the project.
-
-#### Build from your own file
-
-Some overlays are built from a downloaded file, called an *input* of the recipe. If the host refuses the download, or the recipe asks for a file you must fetch yourself, give the file with `--input NAME=VALUE`, as in [Use your own file for an input](overlays.md#use-your-own-file-for-an-input). VALUE is a link or the path of a file, and NAME is the input's name in the recipe:
-
-```bash
-condatainer project restore --input crx=cellranger-9.0.1.tar.gz cellranger/9.0.1
-```
-
-- The overlay is built from your file, not downloaded from the registry.
-- With the default match, a file that differs from the pinned one is accepted and reported as equivalent. With `identity`, it is refused. A mirror of the same file is accepted either way. See [Strictness and Matching](#strictness-and-matching).
 
 ### Keep the Environment Reproducible
 
@@ -377,6 +444,8 @@ condatainer overlay freeze env.img
 condatainer project pin env.sqf
 ```
 
+If the project has a registry, [push it again](#updating-a-locked-project) too. Nobody else can restore the new `env.sqf` until you do.
+
 For packages that are not from Conda, such as R packages, create the layer without `--` and install inside it, as in [Add packages after freezing](environments.md#add-packages-after-freezing).
 
 A pinned `env.sqf` is held to its pin, whether or not an `env.img` is on it. The `env.img` can change, and the `env.sqf` under it stays frozen.
@@ -385,38 +454,48 @@ A pinned `env.sqf` is held to its pin, whether or not an `env.img` is on it. The
 - A changed `env.sqf` is never overwritten on its own. `project pin` keeps the new one, and `project unpin` goes back to developing. `project restore --replace` brings back the pinned one if pushed.
 - In a shared project folder, `env.sqf` and the lock are shared. When one person freezes the environment and pins it again, the others' helpers use the new one.
 
-### Publish to a Registry
+## Restore Overlays
 
-Because compiling software and fetching large reference datasets takes time, and snapshots (`env.sqf`) cannot be rebuilt, you need to publish overlays to a container registry.
+### Restore Chosen Overlays
 
-First, specify your target registry:
-
-```bash
-condatainer project registry set ghcr.io/my-lab/salmon-airway
-```
-
-Next, log in using an authentication token that has write permissions:
+`restore` takes the overlays to restore, written as `project list` shows them. It restores each one with the overlays it needs:
 
 ```bash
-printf '%s\n' "$TOKEN" | condatainer registry login ghcr.io -u "$USER" --password-stdin
+condatainer project list                   # The pins of the project
+condatainer project restore salmon/2.7.0   # Only this pin
+condatainer project restore src/overlay/r-collect.sqf
 ```
 
-Finally, preview the upload, and then push the overlays:
+A pin is a name with an exact release, such as `salmon/2.7.0`, or the path of an overlay file in the project.
+
+### Rebuild an Overlay
+
+An overlay that cannot be downloaded is rebuilt from its recipe in the lock. A recipe that asks for CPUs, memory or time is built in a scheduler job:
+
+- `restore` submits the jobs, lists them, and ends with exit code 3. The overlays are ready when the jobs finish. Run `restore` again then, to finish anything left.
+- `--no-submit` builds on the current machine instead.
+- `--no-prebuilt` rebuilds overlays that could be downloaded. A snapshot such as `env.sqf` is still downloaded, since it cannot be rebuilt.
+
+### Overlay Files in the Project
+
+An overlay pinned by its path, such as `src/overlay/r-collect.sqf`, is restored to that path. If a different file is already there, `restore` leaves it and reports it. To overwrite it with the pinned one, add `--replace`:
 
 ```bash
-condatainer project registry push --dry-run
-condatainer project registry push
+condatainer project restore --replace src/overlay/r-collect.sqf
 ```
 
-:::caution[GHCR Package Visibility]
-GitHub Container Registry (GHCR) often defaults new packages to "Private", even if the underlying code repository is public. 
+### Build from your own file
 
-To make it public: navigate to the package on GitHub → **Package settings** → **Change visibility** → **Public**.
+Some overlays are built from a downloaded file, called an *input* of the recipe. If the host refuses the download, or the recipe asks for a file you must fetch yourself, give the file with `--input NAME=VALUE`, as in [Use your own file for an input](overlays.md#use-your-own-file-for-an-input). VALUE is a link or the path of a file, and NAME is the input's name in the recipe:
 
-If you intend to keep the package private, every collaborator must generate a read-access token and run `condatainer registry login ghcr.io` before they can `restore` the project.
-:::
+```bash
+condatainer project restore --input crx=cellranger-9.0.1.tar.gz cellranger/9.0.1
+```
 
-Once the final lock is committed and the code is pushed to GitHub, any collaborator can perfectly recreate your environment by following the steps in the [Try the Example](#try-the-example) section.
+- The overlay is built from your file, not downloaded from the registry.
+- With the default match, a file that differs from the pinned one is accepted and reported as equivalent. With `identity`, it is refused. A mirror of the same file is accepted either way. See [Strictness and Matching](#strictness-and-matching).
+
+## Registry Details
 
 ### Audience
 
@@ -426,7 +505,7 @@ The `--audience` flag dictates what types of software are permitted to be publis
 condatainer project registry set ghcr.io/my-lab/salmon-airway/cnt --audience restricted
 ```
 
-- **`public` (Default):** App overlays built from recipes are refused unless `#REDISTRIBUTE: yes`.
+- **`public` (Default):** App overlays built from recipes are refused unless the recipe says `#REDISTRIBUTE: yes`. Any overlay whose recipe says `#REDISTRIBUTE: no` is refused.
 - **`restricted`:** Overlays of any redistribution status are allowed. Private registries only.
 
 ### What Gets Pushed
@@ -508,10 +587,10 @@ However, when restoring a project, a dependency might share the same package nam
 - **The Store (Side-by-Side Coexistence):** If another build already occupies that plain name, `restore` places the pinned build into [the store](layers.md#the-store) (`store/name@identity`).
 - **Garbage Collection:** Periodic store cleanups (`condatainer store gc`) evaluate file access times and grace periods. If an overlay in the store is removed, running `condatainer project restore` will re-download or rebuild it.
 
-To inspect which builds your project currently pins and where they are located on your system:
+To see which builds your project pins, and where the installed builds are:
 
 ```bash
-# Summary of pinned overlays and status
+# The pins of this project, with their identities
 condatainer project list
 # All installed builds, by directory
 condatainer store list
@@ -522,9 +601,9 @@ condatainer store list
 When an overlay is pinned, CondaTainer records two distinct keys (See [Identity and Equivalence](./identity.md)):
 
 - **Identity**: A unique hash representing one exact, specific build.
-- **Equivalence**: A hash that groups together builds that differ only in superficial ways (changes that are guaranteed not to affect the scientific result).
+- **Equivalence**: A hash that groups together builds that differ only in small ways, which are unlikely to change a result.
 
-By default, CondaTainer accepts equivalent builds. If you want to enforce absolute strictness, requiring the exact bit-for-bit build:
+By default, CondaTainer accepts equivalent builds. To accept only the pinned build:
 
 ```bash
 condatainer project set-match identity

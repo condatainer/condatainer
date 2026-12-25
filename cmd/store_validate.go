@@ -56,9 +56,9 @@ func newStoreValidateCmd() *cobra.Command {
 				return err
 			}
 			if failed != 0 {
-				return fmt.Errorf("%d of %s failed validation", failed, entryCount(total))
+				return fmt.Errorf("%d of %s failed validation", failed, utils.Count(total, "entry"))
 			}
-			utils.PrintSuccess("%s checked, no problems found.", entryCount(total))
+			utils.PrintSuccess("%s checked, no problems found.", utils.Count(total, "entry"))
 			return nil
 		},
 	}

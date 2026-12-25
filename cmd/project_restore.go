@@ -45,7 +45,7 @@ Where an overlay goes:
 
 How it is made:
 - An overlay is downloaded only from a registry the lock records, else rebuilt.
-- A rebuild with scheduler directives is submitted as a job.
+- Rebuilds with scheduler directives are submitted as jobs. It then exits 3.
 - A recipe's questions are asked first, or read from piped input.
 
 An overlay that cannot be restored is skipped, and the command then fails.`,
@@ -104,14 +104,14 @@ An overlay that cannot be restored is skipped, and the command then fails.`,
 	jsonFlag(cmd.Flags(), &jsonOutput)
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Show what would happen, without doing it")
 	cmd.Flags().BoolVar(&noPrebuilt, "no-prebuilt", false,
-		"Rebuild missing overlays instead of downloading it (snapshot still downloaded; refused for one whose tools run on another architecture)")
+		"Rebuild instead of downloading (a snapshot is still downloaded)")
 	cmd.Flags().BoolVar(&keepBuildDeps, "keep-build-deps", false,
 		"Keep the build dependencies of a rebuild")
 	settings.AddSwitch(cmd.Flags(), "scheduler.submit_job", "no-submit", "false", settings.Usage("Disable job submission (rebuild locally)"))
 	cmd.Flags().BoolVar(&usageFlag, usage.Flag, false, "Print the wall time, CPU time and peak memory the restore used")
 	cmd.Flags().StringArrayVar(&inputs, "input", nil, "Take an input from NAME=VALUE, a link or a file, and build from it (repeatable)")
 	cmd.Flags().BoolVar(&replace, "replace", false,
-		"Overwrite a project path holding something the lock does not name")
+		"Overwrite a project file that differs from its pin")
 	// Set by the job a submitted rebuild runs, so it produces exactly what it
 	// was sent for. Nothing a person types.
 	cmd.Flags().StringVar(&only, "only", "", "Restore one recorded overlay and its dependencies")
@@ -153,7 +153,7 @@ func reportPlan(cmd *cobra.Command, plan *restore.Plan, keepBuildDeps, jsonOutpu
 		fmt.Fprintln(cmd.OutOrStdout(), "Dry run: nothing was built, pulled or submitted.")
 	}
 	if !plan.Complete() {
-		return fmt.Errorf("restore would not complete: %d problem(s)", len(plan.AllProblems()))
+		return fmt.Errorf("restore would not complete: %s", utils.Count(len(plan.AllProblems()), "problem"))
 	}
 	return nil
 }
@@ -175,7 +175,10 @@ func writeRestorePlan(w io.Writer, plan *restore.Plan, dir string, keepBuildDeps
 	nameW := 0
 	for _, step := range plan.Steps {
 		name := restoreRowName(plan, step)
-		labels[step.Artifact], nameW = name, max(nameW, len(name))
+		nameW = max(nameW, len(name))
+		if _, ok := labels[step.Artifact]; !ok {
+			labels[step.Artifact] = name
+		}
 		if step.Action != restore.ActionBuild || step.Skipped() {
 			continue
 		}
@@ -206,6 +209,9 @@ func writeRestorePlan(w io.Writer, plan *restore.Plan, dir string, keepBuildDeps
 				done.Endpoint = step.Remotes[0].Repository
 			}
 			row.action = planAction(done, step.Replaces != "")
+			if step.Action == restore.ActionCopy {
+				row.action = "copy of " + step.Name
+			}
 			if step.Queued {
 				row.action = "wait for its job"
 			}
@@ -247,7 +253,7 @@ func restoreRowName(plan *restore.Plan, step restore.Step) string {
 // restoreNotes is what a row to install says beyond its action. dependents are the rebuilds that open it.
 func restoreNotes(step restore.Step, dependents []string, keepBuildDeps bool) []string {
 	var notes []string
-	if step.Destination != "" &&
+	if step.Destination != "" && step.Action != restore.ActionCopy &&
 		filepath.Base(step.Destination) != image.EncodeArtifactName(step.Name)+filepath.Ext(step.Destination) {
 		notes = append(notes, "named "+step.Name)
 	}
@@ -282,11 +288,11 @@ func jobsSummary(jobs []restore.Submitted) string {
 	}
 	switch submitted := len(jobs) - queued; {
 	case queued == 0:
-		return fmt.Sprintf("%d scheduler job(s) submitted", submitted)
+		return utils.Count(submitted, "scheduler job") + " submitted"
 	case submitted == 0:
-		return fmt.Sprintf("%d scheduler job(s) already queued", queued)
+		return utils.Count(queued, "scheduler job") + " already queued"
 	default:
-		return fmt.Sprintf("%d scheduler job(s) submitted, %d already queued", submitted, queued)
+		return fmt.Sprintf("%s submitted, %d already queued", utils.Count(submitted, "scheduler job"), queued)
 	}
 }
 
@@ -300,6 +306,10 @@ func reportRestore(cmd *cobra.Command, report *restore.Report, jsonOutput bool) 
 	for _, result := range report.Results {
 		if result.Outcome != restore.OutcomeAdopted && !result.Transient {
 			installed++
+		}
+		// A copy is what its name pin has, which has said this already.
+		if result.Outcome == restore.OutcomeCopied {
+			continue
 		}
 		if !result.Found.Empty() {
 			utils.PrintWarning("%s%s", result.Name, equivalentNote(result))
@@ -424,6 +434,10 @@ func restoreDoc(plan *restore.Plan, run *restore.Report) *report.ProjectSteps {
 		if s.Cause != "" {
 			step.Cause, step.Reason = s.Cause, blockedReason(plan, s.Cause)
 		}
+		// The job that builds an artifact makes its copies too.
+		if by, ok := submitted[stepAt{s.Artifact, ""}]; ok && s.Action == restore.ActionCopy && !s.Skipped() {
+			submitted[id] = by
+		}
 		switch r, f, b, j := results[id], failures[id], blocked[id], submitted[id]; {
 		case r.Artifact != "":
 			step.Outcome = report.OutcomeDone
@@ -493,6 +507,8 @@ func restoreAction[T ~string](action T) report.Action {
 		return report.ActionFetch
 	case string(restore.ActionBuild), string(restore.OutcomeBuilt):
 		return report.ActionBuild
+	case string(restore.ActionCopy), string(restore.OutcomeCopied):
+		return report.ActionCopy
 	case string(restore.ActionUnavailable):
 		return report.ActionUnavailable
 	}

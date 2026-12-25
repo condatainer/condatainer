@@ -12,6 +12,7 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact/capsule"
 	"github.com/condatainer/condatainer/internal/artifact/key"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
+	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/project/lock"
 	"github.com/condatainer/condatainer/internal/settings/settingstest"
 	"github.com/spf13/cobra"
@@ -210,7 +211,7 @@ func TestPrintSymlinksWarnsForScriptsAndNotesFolders(t *testing.T) {
 		printSymlinks([]string{"a/step.sh", "b.sh"}, []string{"data", "results"})
 		return nil
 	})
-	for _, want := range []string{"Symlink not scanned: a/step.sh, b.sh", "Symlinked folders skipped: data, results"} {
+	for _, want := range []string{"Symlinked scripts are not locked: a/step.sh, b.sh", "Symlinked folders skipped: data, results"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in %q", want, out)
 		}
@@ -220,14 +221,13 @@ func TestPrintSymlinksWarnsForScriptsAndNotesFolders(t *testing.T) {
 	}
 }
 
-// A pin no script declares is a problem of `project validate`, with the way out named.
+// A pin no script declares is a problem of `project validate`.
 func TestProjectProblemsNamesAStalePin(t *testing.T) {
 	l := lock.New()
 	l.Pins["star/2.7.11b"] = lock.PinEntry{Artifacts: map[string]string{"amd64": "x"}}
 	l.Pins[lock.BaseKey] = lock.PinEntry{Artifacts: map[string]string{"amd64": "b"}}
 	got := projectProblems(l, nil, &lock.ScanResult{}, nil)
-	if len(got) != 1 || !strings.Contains(got[0], "star/2.7.11b is pinned but no script declares it") ||
-		!strings.Contains(got[0], "project lock") {
+	if len(got) != 1 || got[0] != "star/2.7.11b is pinned, but no script declares it" {
 		t.Errorf("problems = %v", got)
 	}
 }
@@ -246,5 +246,29 @@ func TestMarkSlotOnlyPins(t *testing.T) {
 	doc := pinsDoc(root, pins)
 	if !doc.Pins[0].SlotOnly || doc.Pins[2].SlotOnly {
 		t.Errorf("the pins document lost the mark: %+v", doc.Pins)
+	}
+}
+
+// A build says where it is: a path in the project, a layer, or a full path.
+func TestBuildAt(t *testing.T) {
+	images, err := config.GetWritableImagesDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	elsewhere := filepath.Join(t.TempDir(), "star.sqf")
+	identity := meta.KeyRef{SHA256: strings.Repeat("ab", 32)}
+	installed := filepath.Join(images, "star--2.7.sqf")
+	for path, where := range map[string]string{
+		filepath.Join(root, "overlays", "star.sqf"): " (overlays/star.sqf)",
+		installed: config.LayerNote(installed),
+		elsewhere: " (" + elsewhere + ")",
+	} {
+		if got, want := buildAt(root, "star/2.7", identity, path), "star/2.7@abababababab"+where; got != want {
+			t.Errorf("buildAt(%s) = %q, want %q", path, got, want)
+		}
+	}
+	if config.LayerNote(installed) == "" {
+		t.Error("the images directory is in no layer")
 	}
 }

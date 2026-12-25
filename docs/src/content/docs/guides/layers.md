@@ -73,7 +73,7 @@ To prevent newer builds from overwriting older builds, CondaTainer uses the **st
 - The plain name slot (`samtools/1.22`) points to one primary build.
 - Any additional builds of that same package name are placed into a `store/` sub-directory and tagged with their identity: `name@identity`.
 - Standard commands (`condatainer exec -o samtools/1.22`) continue to access the primary plain name.
-- Reproducible [projects](project.mdx) pin the exact identity hash, ensuring they always mount their intended build.
+- A [project](project.mdx) pins one build by its identity. By default, it also accepts an equivalent build. See [Strictness and Matching](project.mdx#strictness-and-matching).
 
 ### Managing Store Entries
 

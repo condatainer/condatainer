@@ -18,7 +18,7 @@ func newProjectInitCmd() *cobra.Command {
 		Short: "Create a project",
 		Long: `Make dir, or the current directory, a project. A missing dir is created.
 
-- Creates cnt-lock/ and pins the default distro's base as the project's root.
+- Creates cnt-lock/ and pins the base image of the default distro.
 - ` + "`project lock`" + ` pins what the scripts declare.`,
 		Args:         cobra.MaximumNArgs(1),
 		SilenceUsage: true,

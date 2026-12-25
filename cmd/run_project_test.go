@@ -208,24 +208,44 @@ func TestDryRunRefusalsAcceptsARunnableScript(t *testing.T) {
 	}
 }
 
-// A symlink to a script of the project is covered by the lock, and one to a script outside it is not.
-func TestProjectRunContextFollowsASymlinkedScript(t *testing.T) {
+// The project folder may be reached through a symlink. A script that is one, or is below one, is not covered.
+func TestProjectRunContextAndSymlinks(t *testing.T) {
 	root, outside := newProject(t), t.TempDir()
 	if err := lock.Publish(root, lock.New()); err != nil {
 		t.Fatal(err)
 	}
-	writeScript(t, root, "real.sh", "#DEP: env.img\nrun\n")
-	writeScript(t, root, "env.img", "")
-	writeScript(t, outside, "away.sh", "#DEP: env.img\nrun\n")
-	for name, target := range map[string]string{"in.sh": filepath.Join(root, "real.sh"), "out.sh": filepath.Join(outside, "away.sh")} {
-		if err := os.Symlink(target, filepath.Join(root, name)); err != nil {
+	writeScript(t, root, "src/real.sh", "#DEP: ./env.img\nrun\n")
+	writeScript(t, root, "src/env.img", "")
+	writeScript(t, outside, "away.sh", "#DEP: star/2.7.11b\nrun\n")
+	real := filepath.Join(root, "src/real.sh")
+	links := map[string]string{
+		filepath.Join(outside, "alias"):   root,
+		filepath.Join(outside, "home.sh"): real,
+		filepath.Join(root, "in.sh"):      real,
+		filepath.Join(root, "dir"):        filepath.Join(root, "src"),
+		filepath.Join(root, "out.sh"):     filepath.Join(outside, "away.sh"),
+	}
+	for link, target := range links {
+		if err := os.Symlink(target, link); err != nil {
 			t.Skipf("symlinks unavailable: %v", err)
 		}
 	}
-	for name, covered := range map[string]bool{"in.sh": true, "out.sh": false} {
-		got, err := runContext(t, filepath.Join(root, name), false)
+	for script, covered := range map[string]bool{
+		real: true,
+		filepath.Join(outside, "alias/src/real.sh"): true,
+		filepath.Join(outside, "home.sh"):           false,
+		filepath.Join(outside, "away.sh"):           false,
+		filepath.Join(root, "in.sh"):                false,
+		filepath.Join(root, "dir/real.sh"):          false,
+		filepath.Join(root, "out.sh"):               false,
+	} {
+		got, err := runContext(t, script, false)
 		if err != nil || (got != nil) != covered {
-			t.Errorf("%s: context %#v, %v; covered should be %v", name, got, err, covered)
+			t.Errorf("%s: context %#v, %v; covered should be %v", script, got, err, covered)
+			continue
+		}
+		if want := filepath.Join(root, "src/env.img"); covered && !slices.Equal(got.Overlays, []string{want}) {
+			t.Errorf("%s: overlays = %v, want %s", script, got.Overlays, want)
 		}
 	}
 }
@@ -426,5 +446,68 @@ func TestDryRunRefusesAChangedSnapshotUnderAnImg(t *testing.T) {
 	projecttest.WriteEnv(t, filepath.Join(root, "env.sqf"), "two")
 	if listed, refused := preview(); !strings.Contains(listed, "differs from the pinned env") || refused != "changed files: env.sqf" {
 		t.Errorf("changed: listed %q, refused %q", listed, refused)
+	}
+}
+
+// A dry run names the project once, in its summary, also for a script the lock does not cover.
+func TestDryRunNamesTheProjectOnce(t *testing.T) {
+	root := newProject(t)
+	if err := lock.Publish(root, lock.New()); err != nil {
+		t.Fatal(err)
+	}
+	writeScript(t, root, "in.sh", "#DEP: star/2.7.11b\nrun\n")
+	writeScript(t, root, "ignored.sh", "#DEP: star/2.7.11b\nrun\n")
+	if err := os.WriteFile(".gitignore", []byte("ignored.sh\n"), 0o664); err != nil {
+		t.Fatal(err)
+	}
+	oldAnnounced := projectAnnounced
+	t.Cleanup(func() { projectAnnounced, runDryRun = oldAnnounced, false })
+
+	for script, want := range map[string]string{
+		"in.sh":      "Project: " + root + "\n",
+		"ignored.sh": "Project: " + root + " (script not locked)\n",
+	} {
+		projectAnnounced = false
+		var stdout string
+		console, _ := stderrOf(t, func() error {
+			var err error
+			stdout, err = run(t, "run", "--dry-run", script)
+			return err
+		})
+		if strings.Count(stdout, want) != 1 || strings.Contains(console, "Project detected") {
+			t.Errorf("%s: want %q once on stdout and nothing on the console\nstdout:\n%s\nconsole:\n%s", script, want, stdout, console)
+		}
+	}
+}
+
+// A script outside the root runs as one the lock does not cover, from inside the project and with --project.
+func TestProjectRunContextTakesAScriptOutsideTheRoot(t *testing.T) {
+	root := newProject(t)
+	if err := lock.Publish(root, lock.New()); err != nil {
+		t.Fatal(err)
+	}
+	elsewhere := t.TempDir()
+	writeScript(t, elsewhere, "run.sh", "#DEP: star/2.7.11b\nrun\n")
+	t.Cleanup(func() { projectRootFlag, projectAnnounced = "", false })
+
+	for _, project := range []string{"", root} {
+		projectAnnounced = false
+		if err := applyProjectFlag(project); err != nil {
+			t.Fatal(err)
+		}
+		if project != "" {
+			t.Chdir(elsewhere)
+		}
+		var got *projectContext
+		console, err := stderrOf(t, func() (err error) {
+			got, err = runContext(t, filepath.Join(elsewhere, "run.sh"), true)
+			return err
+		})
+		if err != nil || got != nil {
+			t.Fatalf("--project %q: context = %#v, %v, want none", project, got, err)
+		}
+		if !strings.Contains(console, "(script not locked)") {
+			t.Errorf("--project %q: the console does not mark the script: %q", project, console)
+		}
 	}
 }

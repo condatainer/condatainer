@@ -25,7 +25,7 @@ func Init(ctx context.Context, root string) (*lock.Pinned, error) {
 	}
 	pinned, err := lock.DeriveBase(root, current, config.ResolvedDefaultDistro(), lock.PinOptions{})
 	if err != nil {
-		return nil, fmt.Errorf("project created without a root: %w", err)
+		return nil, fmt.Errorf("project created without a base: %w", err)
 	}
 	if pinned == nil {
 		return nil, nil

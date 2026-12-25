@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"io"
+	"strings"
 	"testing"
 
+	"github.com/condatainer/condatainer/internal/project/lock"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
@@ -53,5 +55,22 @@ func TestParseDistroArgs(t *testing.T) {
 		if (err != nil) != tc.bad || distro != tc.distro || identity != tc.identity {
 			t.Errorf("%v: got %q, %q, %v", tc.args, distro, identity, err)
 		}
+	}
+}
+
+// A distro that is not installed is refused before the change is asked about.
+func TestProjectSetDistroChecksBeforeItAsks(t *testing.T) {
+	root := newProject(t)
+	l := lock.New()
+	l.Pins[lock.BaseKey] = pinOf(vendorArtifact(t, root, "ubuntu24/base", "echo base\n"))
+	if err := lock.Publish(root, l); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runConsole(t, "project", "set-distro", "ubuntu22")
+	if err == nil || !strings.Contains(err.Error(), "ubuntu22/base is not installed") {
+		t.Errorf("err = %v", err)
+	}
+	if strings.Contains(out, "Changing the base") {
+		t.Errorf("the change was asked about:\n%s", out)
 	}
 }

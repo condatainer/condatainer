@@ -42,9 +42,8 @@ type projectContext struct {
 
 // projectRunContext resolves a script's declarations through its project lock, or reports that there is no project to resolve against.
 //   - list prints the resolved overlays. A run that is about to submit a job leaves it to the job, whose log keeps it.
-//   - A script the project ignores resolves as outside the project: nothing is pinned.
+//   - A script the lock does not cover resolves as outside the project: nothing is pinned.
 //   - The project is the nearest ancestor of the current directory holding cnt-lock/.
-//   - The script may live anywhere: declarations resolve against the project root.
 //   - The working directory is left to the script and the scheduler.
 //   - A relative file is looked for beside the script, then in the working directory.
 //   - A #DEP: with no pin of its own borrows another pin, or mounts what is here.
@@ -67,6 +66,7 @@ func projectRunContext(ctx context.Context, contentScript string, header runscri
 		return nil, nil
 	}
 	announceProject(standing.Root)
+	script = scriptInRoot(standing.Root, script)
 
 	var lines []projectLine
 	var requests []lock.Request
@@ -232,27 +232,19 @@ func projectCoversScript(script string) bool {
 }
 
 // outsideProject reports whether the project's lock does not cover a script.
-//   - The project's rules can skip it, or a symlink on its path can lead outside the project or to a file the rules skip.
-//   - A symlink to a script of the project is covered, since the scan reads that script under its own name.
+//   - It lies outside the root, it is a symlink or is below one in the project, or the project's rules skip it.
 //   - unread is told of a `.gitignore` that cannot be read, which then has no rules.
 func outsideProject(root, script string, unread func(error)) (bool, error) {
 	member, err := lock.IsMember(root, script, unread)
-	if err != nil || !member {
-		return !member && err == nil, err
+	return !member && err == nil, err
+}
+
+// scriptInRoot is the path of a script under root, also when it was typed through a symlink to the project.
+func scriptInRoot(root, script string) string {
+	if rel, ok := lock.ScriptPath(root, script); ok {
+		return filepath.Join(root, filepath.FromSlash(rel))
 	}
-	realScript, err := filepath.EvalSymlinks(script)
-	if err != nil {
-		return false, nil
-	}
-	realRoot, err := filepath.EvalSymlinks(root)
-	if err != nil {
-		return false, nil
-	}
-	if rel, err := filepath.Rel(root, script); err == nil && realScript == filepath.Join(realRoot, rel) {
-		return false, nil
-	}
-	member, err = lock.IsMember(realRoot, realScript, unread)
-	return !member || err != nil, nil
+	return script
 }
 
 // warnUnreadGitignore says that a `.gitignore` cannot be read, for a command that goes on without its rules.

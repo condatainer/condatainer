@@ -4,10 +4,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/artifact/meta"
+	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/project/lock"
 	"github.com/condatainer/condatainer/internal/report"
@@ -119,15 +121,28 @@ func typedRequest(root string, current *lock.Lock, value string) (string, error)
 	standing := &project.Standing{Root: root, Lock: current}
 	request, reason := standing.Declare(value, "", "")
 	if reason != "" {
-		return "", fmt.Errorf("%w: %s", lock.ErrInvalid, reason)
+		return "", utils.Refuse(lock.ErrInvalid, "%s", reason)
 	}
 	return request.Declaration(), nil
+}
+
+// buildAt is one build as name@identity, then in brackets where it is: its path
+// in the project, else its layer, else its full path.
+func buildAt(root, name string, identity meta.KeyRef, path string) string {
+	address := name + "@" + shortDigest(identity)
+	if rel, err := filepath.Rel(root, path); err == nil && filepath.IsLocal(rel) {
+		return address + " (" + rel + ")"
+	}
+	if note := config.LayerNote(path); note != "" {
+		return address + note
+	}
+	return address + " (" + path + ")"
 }
 
 // printSymlinks reports what the scan skipped as symlinks: a script is a warning, since its #DEP: is never pinned, and a directory is a note.
 func printSymlinks(scripts, dirs []string) {
 	if len(scripts) > 0 {
-		utils.PrintWarning("Symlink not scanned: %s", strings.Join(scripts, ", "))
+		utils.PrintWarning("Symlinked scripts are not locked: %s", strings.Join(scripts, ", "))
 	}
 	if len(dirs) > 0 {
 		utils.PrintMessage("Symlinked folders skipped: %s", strings.Join(dirs, ", "))
@@ -139,7 +154,11 @@ func printChangedFiles(files []string) {
 	if len(files) == 0 {
 		return
 	}
-	utils.PrintWarning("%d file(s) differ from their pins:", len(files))
+	if len(files) == 1 {
+		utils.PrintWarning("1 file differs from its pin:")
+	} else {
+		utils.PrintWarning("%d files differ from their pins:", len(files))
+	}
 	for _, file := range files {
 		utils.PrintMessage("  %s%s", lock.PathPrefix, file)
 	}
@@ -308,19 +327,29 @@ func printHeaderErrors(print func(string, ...any), headers []lock.Finding) {
 	print("Header errors in %d %s:\n%s", len(scripts), noun, strings.Join(lines, "\n"))
 }
 
-// stalePinProblem is the line for a pin no script declares any more.
-func stalePinProblem(key string) string {
-	return key + " is pinned but no script declares it; run `condatainer project lock` to drop it, or `condatainer project pin` to keep it as a manual pin"
+// printScanFindings warns about what the scan found wrong, the refused headers first.
+func printScanFindings(found []lock.Finding) {
+	headers, others := splitFindings(found)
+	printHeaderErrors(utils.PrintWarning, headers)
+	for _, finding := range others {
+		utils.PrintWarning("%s", findingLine(finding))
+	}
 }
 
-// missingBaseProblem is the one line `project validate`/`push` add when no
-// root is pinned, or "" when one is. `project lock` pins one when there is
-// none, so the only way to reach this is a hand-edited lock.
+// stalePinProblem is the line for a pin no script declares.
+func stalePinProblem(key string) string {
+	return key + " is pinned, but no script declares it"
+}
+
+// noBase is the line for a project that pins no base, as when the distro's base was not installed at `project init`.
+const noBase = "no base is pinned; run `condatainer project lock`"
+
+// missingBaseProblem is noBase for a lock with no base pin, else "".
 func missingBaseProblem(l *lock.Lock) string {
 	if _, ok := l.Pins[lock.BaseKey]; ok {
 		return ""
 	}
-	return "no root is pinned; run `condatainer project lock`"
+	return noBase
 }
 
 func problemStrings(problems []lock.Problem) []string {

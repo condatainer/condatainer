@@ -19,7 +19,7 @@ func newProjectLockCmd() *cobra.Command {
 		Short: "Create or update the lock from #DEP: and #SLOT: lines",
 		Long: `Pin the overlays the project's scripts name in #DEP: and #SLOT: lines.
 
-- A script is a file that starts with #!/bin/bash or #!/bin/env <interpreter>.
+- A script starts with a bash or env line, such as #!/usr/bin/env python.
 - Needs a project, made by ` + "`project init`" + `. Drops pins no script declares.
 - It pins this architecture and keeps the others. Run it on each to cover all.
 - Skips dot directories, symlinks, and what .gitignore or ` + "`project ignore`" + ` list.
@@ -87,14 +87,19 @@ func reportLockState(cmd *cobra.Command, result *orchestrate.LockResult, jsonOut
 			utils.PrintMessage("  %s → %s", utils.StyleName(request.Key), utils.StyleWarning("cannot be pinned"))
 		}
 	}
+	if len(result.Dropped) > 0 {
+		utils.PrintMessage("Dropped %s no script declares:", utils.Count(len(result.Dropped), "pin"))
+		for _, pin := range result.Dropped {
+			utils.PrintMessage("  %s", droppedLine(pin))
+		}
+	}
 	// Reported after the map, because an alternative only makes sense once the
 	// reader can see which one was taken.
 	alternatives := false
 	for _, entry := range pinned {
 		for _, other := range entry.Others {
 			alternatives = true
-			utils.PrintMessage("    also installed: %s %s",
-				other.Identity.Digest(), other.Path)
+			utils.PrintMessage("    also installed: %s", buildAt(result.Root, other.Name, other.Identity, other.Path))
 		}
 	}
 	if alternatives {
@@ -111,11 +116,7 @@ func reportLockState(cmd *cobra.Command, result *orchestrate.LockResult, jsonOut
 				strings.Join(scriptsOf[entry.Request], ", "), shadowed, pinnedPath, shadowed, pinnedPath)
 		}
 	}
-	headers, others := splitFindings(scanned.Findings)
-	printHeaderErrors(utils.PrintWarning, headers)
-	for _, finding := range others {
-		utils.PrintWarning("%s", findingLine(finding))
-	}
+	printScanFindings(scanned.Findings)
 	for _, reason := range result.NotBuiltHere {
 		utils.PrintWarning("%s", reason)
 	}
@@ -129,7 +130,7 @@ func reportLockState(cmd *cobra.Command, result *orchestrate.LockResult, jsonOut
 		if len(scanned.Findings) > 0 {
 			utils.PrintMessage("Pinned %d. What is warned about above is not pinned.", len(l.Pins))
 		} else {
-			utils.PrintSuccess("Every declaration is pinned (%d).", len(l.Pins))
+			utils.PrintSuccess("Every dependency is pinned (%d).", len(l.Pins))
 		}
 		return nil
 	}
@@ -139,13 +140,24 @@ func reportLockState(cmd *cobra.Command, result *orchestrate.LockResult, jsonOut
 	return pinFailure(failed)
 }
 
+// droppedLine is a dropped pin as name@identity, after its key when the key is not that name.
+func droppedLine(pin orchestrate.DroppedPin) string {
+	switch pin.Name {
+	case "":
+		return pin.Request
+	case pin.Request:
+		return pin.Name + "@" + shortDigest(pin.Identity)
+	}
+	return pin.Request + " (" + pin.Name + "@" + shortDigest(pin.Identity) + ")"
+}
+
 // pinFailure is the exit status: what could be pinned already was and is
 // published, so this says the project is incomplete, never that nothing ran.
 func pinFailure(failed []error) error {
 	if len(failed) == 0 {
 		return nil
 	}
-	return fmt.Errorf("%d declaration(s) could not be pinned", len(failed))
+	return fmt.Errorf("%s could not be pinned", utils.Count(len(failed), "dependency"))
 }
 
 func errorStrings(errs []error) []string {
@@ -175,6 +187,9 @@ func lockDoc(result *orchestrate.LockResult) *report.ProjectLock {
 		SymlinkedScripts:       scanned.SymlinkedScripts,
 		SymlinkedDirs:          scanned.SymlinkedDirs,
 		Problems:               problemList(errorStrings(result.Failed)),
+	}
+	for _, pin := range result.Dropped {
+		doc.Dropped = append(doc.Dropped, report.DroppedPin(pin))
 	}
 	if pin, ok := l.Pins[lock.BaseKey]; ok {
 		doc.Base, _ = pin.For(meta.NativeArch())

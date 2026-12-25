@@ -1,8 +1,8 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
-	"sort"
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/project/lock"
@@ -13,8 +13,8 @@ import (
 func newProjectUnpinCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "unpin [flags] <request>",
-		Short: "Remove a manual pin",
-		Long: `Remove a manual pin, one that no script declares.
+		Short: "Remove a pin no script declares",
+		Long: `Remove a pin that no script declares.
 
 - To drop any other pin, remove the lines naming it and run ` + "`project lock`" + `.
 - The overlay file itself is never deleted.`,
@@ -31,6 +31,9 @@ func newProjectUnpinCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if _, named := l.Pins["base"]; !named && strings.TrimSuffix(args[0], ":") == "base" {
+				return errors.New("the base cannot be unpinned; `condatainer project set-distro` changes it")
+			}
 			request, err := typedRequest(root, l, args[0])
 			if err != nil {
 				return err
@@ -42,12 +45,10 @@ func newProjectUnpinCmd() *cobra.Command {
 			if !pinned {
 				return fmt.Errorf("nothing pins %s", request)
 			}
-			if !entry.Manual {
-				return fmt.Errorf("%s is pinned from a project declaration; remove the declaration and run `condatainer project lock`", request)
+			if !entry.Manual && declaredByAScript(root, request) {
+				return fmt.Errorf("%s is a dependency of a script; remove it there and run `condatainer project lock`", request)
 			}
 
-			// Reachability before and after says what the removal orphans.
-			// Publish prunes exactly that, so this reports rather than decides.
 			before, _ := lock.Verify(root, l)
 			delete(l.Pins, request)
 			after, _ := before.Recheck(root, l)
@@ -56,9 +57,6 @@ func newProjectUnpinCmd() *cobra.Command {
 			}
 
 			utils.PrintSuccess("Unpinned %s", request)
-			for _, artifact := range orphaned(before, after) {
-				utils.PrintMessage("  pruned %s", artifact)
-			}
 			if destination, ok := strings.CutPrefix(request, lock.PathPrefix); ok {
 				utils.PrintMessage("  %s is left where it is", destination)
 			}
@@ -66,20 +64,4 @@ func newProjectUnpinCmd() *cobra.Command {
 		},
 	}
 	return cmd
-}
-
-// orphaned lists the readable artifacts a removal left unreachable, sorted.
-// Unreadable ones are left out because Prune leaves them on disk.
-func orphaned(before, after *lock.Verified) []string {
-	var out []string
-	for artifact := range before.Reachable {
-		if after.Reachable[artifact] {
-			continue
-		}
-		if _, readable := before.Entries[artifact]; readable {
-			out = append(out, artifact)
-		}
-	}
-	sort.Strings(out)
-	return out
 }

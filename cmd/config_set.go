@@ -93,7 +93,7 @@ A time or a memory is saved with its unit: build.time 4 saves 4h.
 }
 
 func init() {
-	configSetCmd.Flags().StringVarP(&setLayer, "layer", "l", "", "Layer to write: "+layerChoices)
+	layerFlag(configSetCmd, &setLayer, "Layer to write", "")
 }
 
 // configSetKeysCompletion completes a key, then its value. A list key takes several values, each offered once.

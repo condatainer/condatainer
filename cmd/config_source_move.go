@@ -27,7 +27,7 @@ var configSourceMoveCmd = &cobra.Command{
 
 func init() {
 	placementFlags(configSourceMoveCmd)
-	configSourceMoveCmd.Flags().StringVarP(&setLayer, "layer", "l", "", "Layer to write: "+layerChoices)
+	layerFlag(configSourceMoveCmd, &setLayer, "Layer to write", "")
 }
 
 func runSourceMove(cmd *cobra.Command, args []string) error {

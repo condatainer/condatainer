@@ -320,7 +320,7 @@ func init() {
 	f.BoolVar(&createStore, "store", false, "Build into the store, filed under its identity")
 	f.StringArrayVar(&createInputs, "input", nil, "Take an input from NAME=VALUE, a link or a file, and build from it (repeatable)")
 	f.BoolVar(&createNoPrebuilt, "no-prebuilt", false, "Build from the recipe instead of pulling a prebuilt overlay")
-	f.StringVarP(&createLayer, "layer", "l", "", "Build into this layer: "+layerChoices)
+	layerFlag(createCmd, &createLayer, "Build into this layer", "")
 	f.BoolVar(&createUsage, usage.Flag, false, "Print the wall time, CPU time and peak memory the build used")
 	f.BoolVar(&createDryRun, "dry-run", false, "Show what would be built, pulled or submitted, without doing it")
 	f.BoolVar(&createNeededBy, "needed-by", false, "Take scripts and directories, and install what they declare")

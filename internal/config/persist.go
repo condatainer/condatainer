@@ -173,41 +173,27 @@ func GetConfigSearchPaths() []ConfigSearchPath {
 	return paths
 }
 
-// NormalizeConfigLayer expands a config layer shorthand to its full name.
-//   - Returns the full name ("user", "cnt-root", "extra-root") or the input unchanged.
-//   - "root" and "r" are accepted as aliases for "cnt-root".
-func NormalizeConfigLayer(layer string) string {
-	switch layer {
-	case "u":
-		return "user"
-	case "r", "root":
-		return "cnt-root"
-	case "e":
-		return "extra-root"
-	default:
-		return layer
+// GetConfigPathByLayer returns the config path of a layer and the layer's full name.
+func GetConfigPathByLayer(layer string) (path, layerType string, err error) {
+	parsed, err := ParseDataLayer(layer)
+	if err != nil {
+		return "", "", err
 	}
-}
-
-// GetConfigPathByLayer returns the config path for the specified config layer.
-// Supported layers: "user"/"u", "cnt-root"/"root"/"r", "extra-root"/"e"
-func GetConfigPathByLayer(layer string) (string, error) {
-	switch layer {
-	case "user", "u":
-		return GetUserConfigPath()
-	case "cnt-root", "root", "r":
-		if path := GetRootConfigPath(); path != "" {
-			return path, nil
+	switch parsed {
+	case LayerCntRoot:
+		if path = GetRootConfigPath(); path == "" {
+			return "", "", fmt.Errorf("cnt-root dir not available (not a standalone layout and CNT_ROOT not set)")
 		}
-		return "", fmt.Errorf("cnt-root dir not available (not a standalone layout and CNT_ROOT not set)")
-	case "extra-root", "e":
-		if path := GetExtraRootConfigPath(); path != "" {
-			return path, nil
+	case LayerExtraRoot:
+		if path = GetExtraRootConfigPath(); path == "" {
+			return "", "", fmt.Errorf("CNT_EXTRA_ROOT is not set")
 		}
-		return "", fmt.Errorf("CNT_EXTRA_ROOT is not set")
 	default:
-		return "", fmt.Errorf("invalid layer '%s': use 'user' (u), 'extra-root' (e), or 'cnt-root' (r)", layer)
+		if path, err = GetUserConfigPath(); err != nil {
+			return "", "", err
+		}
 	}
+	return path, string(parsed), nil
 }
 
 // inferConfigLayer returns "cnt-root", "extra-root", or "user" by comparing path
@@ -241,11 +227,10 @@ func ResolveWritableConfigPathVerbose(layer string) (path, layerType, fellBackFr
 
 func resolveWritableConfigPath(layer string) (path, layerType, fellBackFrom string, err error) {
 	if layer != "" {
-		path, err = GetConfigPathByLayer(layer)
+		path, layerType, err = GetConfigPathByLayer(layer)
 		if err != nil {
 			return "", "", "", err
 		}
-		layerType = NormalizeConfigLayer(layer)
 		if !utils.CanWriteToFile(path) {
 			return "", "", "", fmt.Errorf(
 				"config layer '%s' is read-only: %s\nuse a different layer or run with appropriate permissions",
@@ -286,11 +271,7 @@ func ResolveReadableConfigPath(layer string) (path, layerType string, err error)
 		}
 		return path, "user", nil
 	}
-	path, err = GetConfigPathByLayer(layer)
-	if err != nil {
-		return "", "", err
-	}
-	return path, NormalizeConfigLayer(layer), nil
+	return GetConfigPathByLayer(layer)
 }
 
 // ReadConfigSliceKey reads a string-slice key from a config file.

@@ -30,7 +30,7 @@ func newRegistryLoginCommand(opts *registryOptions) *cobra.Command {
 		Args:         cobra.ExactArgs(1),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			layer := config.NormalizeConfigLayer(opts.layer)
+			layer := opts.layer
 			if layer != "user" {
 				if opts.passwordStdin && !utils.ShouldAnswerYes() {
 					return fmt.Errorf("saving to the %s layer needs confirmation; pass -y to confirm when the password comes from stdin", layer)
@@ -55,7 +55,8 @@ func newRegistryLoginCommand(opts *registryOptions) *cobra.Command {
 	login.Flags().StringVarP(&opts.username, "username", "u", "", "Registry username")
 	login.Flags().StringVarP(&opts.password, "password", "p", "", "Registry password or token")
 	login.Flags().BoolVar(&opts.passwordStdin, "password-stdin", false, "Read the password/token from stdin")
-	login.Flags().StringVarP(&opts.layer, "layer", "l", "user", "Layer to save in: "+layerChoices)
+	opts.layer = string(config.LayerUser)
+	layerFlag(login, &opts.layer, "Layer to save in", "")
 	return login
 }
 

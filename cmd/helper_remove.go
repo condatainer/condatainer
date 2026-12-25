@@ -27,7 +27,7 @@ var helperRemoveCmd = &cobra.Command{
 }
 
 func init() {
-	helperRemoveCmd.Flags().StringVarP(&helperLayer, "layer", "l", "", "Layer to remove from: "+layerChoices+" (default: the nearest added copy)")
+	layerFlag(helperRemoveCmd, &helperLayer, "Layer to remove from", " (default: the nearest added copy)")
 }
 
 func runHelperRemove(cmd *cobra.Command, args []string) error {

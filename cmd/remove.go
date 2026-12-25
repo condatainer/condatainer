@@ -47,11 +47,7 @@ var removeCmd = &cobra.Command{
 func init() {
 	rootCmd.AddCommand(removeCmd)
 	jsonFlag(removeCmd.Flags(), &removeJSON)
-	removeCmd.Flags().StringP("layer", "l", "", "Limit to a layer: "+layerChoices)
-	removeCmd.RegisterFlagCompletionFunc("layer", //nolint:errcheck
-		func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
-			return []string{"user", "cnt-root", "extra-root"}, cobra.ShellCompDirectiveNoFileComp
-		})
+	layerFlag(removeCmd, new(string), "Limit to a layer", "")
 }
 
 // imageDirsOfLayer returns the images directories of the layer a --layer value names.

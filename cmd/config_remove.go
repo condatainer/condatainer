@@ -69,7 +69,7 @@ var configRemoveCmd = &cobra.Command{
 }
 
 func init() {
-	configRemoveCmd.Flags().StringVarP(&setLayer, "layer", "l", "", "Layer to write: "+layerChoices)
+	layerFlag(configRemoveCmd, &setLayer, "Layer to write", "")
 }
 
 func arrayRemoveValueCompletion(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {

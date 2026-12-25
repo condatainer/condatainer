@@ -49,11 +49,7 @@ func init() {
 	rootCmd.AddCommand(listCmd)
 	listCmd.Flags().BoolVarP(&listRemove, "remove", "r", false, "Remove listed overlays after confirmation (used with search terms)")
 	listCmd.Flags().BoolVarP(&listExact, "exact", "e", false, "Force exact full-name match even for a single term")
-	listCmd.Flags().StringP("layer", "l", "", "Limit to a layer: "+layerChoices)
-	listCmd.RegisterFlagCompletionFunc("layer", //nolint:errcheck
-		func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
-			return []string{"user", "cnt-root", "extra-root"}, cobra.ShellCompDirectiveNoFileComp
-		})
+	layerFlag(listCmd, new(string), "Limit to a layer", "")
 	listCmd.Flags().BoolVarP(&listOne, "one", "1", false, "One entry per line (disable multi-column layout)")
 	listCmd.Flags().BoolVar(&listDescription, "desc", false, "Show description for each overlay (default: off)")
 	jsonFlag(listCmd.Flags(), &listJSON)

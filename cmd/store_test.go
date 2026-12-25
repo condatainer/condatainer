@@ -20,7 +20,7 @@ func TestStoreWritersRequireALayer(t *testing.T) {
 	} {
 		tc.cmd.SetArgs([]string{tc.arg})
 		tc.cmd.SetErr(io.Discard)
-		if err := tc.cmd.Execute(); err == nil || err.Error() != "--layer is required: "+layerChoices {
+		if err := tc.cmd.Execute(); err == nil || err.Error() != "--layer is required: "+config.LayerChoices.String() {
 			t.Errorf("%s: err = %v", name, err)
 		}
 	}

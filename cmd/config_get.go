@@ -34,7 +34,7 @@ var configGetCmd = &cobra.Command{
 		if getLayer != "" {
 			configPath, _, err := config.ResolveReadableConfigPath(getLayer)
 			if err != nil {
-				ExitWithError("Invalid layer: %v", err)
+				ExitWithError("%v", err)
 			}
 			if isArrayKey(key) {
 				for _, v := range config.ReadConfigSliceKey(configPath, key) {
@@ -65,7 +65,7 @@ var configGetCmd = &cobra.Command{
 }
 
 func init() {
-	configGetCmd.Flags().StringVarP(&getLayer, "layer", "l", "", "Read only this layer: "+layerChoices)
+	layerFlag(configGetCmd, &getLayer, "Read only this layer", "")
 }
 
 // configKeysCompletion completes one config key.

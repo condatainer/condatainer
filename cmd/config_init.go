@@ -39,11 +39,10 @@ Without -l, the layer is cnt-root if it is writable, otherwise user.`,
 		// Determine config path based on --layer flag or smart default
 		if initLayer != "" {
 			// User specified a layer
-			configPath, err = config.GetConfigPathByLayer(initLayer)
+			configPath, layerType, err = config.GetConfigPathByLayer(initLayer)
 			if err != nil {
-				ExitWithError("Invalid layer: %v", err)
+				ExitWithError("%v", err)
 			}
-			layerType = config.NormalizeConfigLayer(initLayer)
 			// Fail early with an actionable error if the root dir is read-only
 			if layerType == "cnt-root" {
 				if rootDir := filepath.Dir(configPath); !utils.CanWriteToDir(rootDir) {
@@ -130,5 +129,5 @@ Without -l, the layer is cnt-root if it is writable, otherwise user.`,
 }
 
 func init() {
-	configInitCmd.Flags().StringVarP(&initLayer, "layer", "l", "", "Layer to create in: "+layerChoices)
+	layerFlag(configInitCmd, &initLayer, "Layer to create in", "")
 }

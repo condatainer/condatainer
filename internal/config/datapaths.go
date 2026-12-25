@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/condatainer/condatainer/internal/utils"
+	"github.com/condatainer/condatainer/internal/utils/choice"
 )
 
 // =============================================================================
@@ -268,17 +269,20 @@ const (
 	LayerUnknown   DataLayer = "unknown"    // not under any tier root
 )
 
+// LayerChoices are the layers a person names, in the order they are read.
+var LayerChoices = choice.Set{
+	{Name: string(LayerUser), Short: "u"},
+	{Name: string(LayerExtraRoot), Short: "e", Aliases: []string{"extraroot", "extra"}},
+	{Name: string(LayerCntRoot), Short: "r", Aliases: []string{"cntroot", "root"}},
+}
+
 // ParseDataLayer resolves a user-supplied layer name or its short form.
 func ParseDataLayer(s string) (DataLayer, error) {
-	switch strings.ToLower(strings.TrimSpace(s)) {
-	case "u", "user":
-		return LayerUser, nil
-	case "r", "cnt-root", "cntroot", "root":
-		return LayerCntRoot, nil
-	case "e", "extra-root", "extraroot", "extra":
-		return LayerExtraRoot, nil
+	name, err := LayerChoices.Parse(s)
+	if err != nil {
+		return "", fmt.Errorf("unknown layer %q: %w", s, err)
 	}
-	return "", fmt.Errorf("unknown layer %q (want: u/user, e/extra-root, r/cnt-root)", s)
+	return DataLayer(name), nil
 }
 
 // ClassifyDataDir reports which layer a data directory belongs to, by comparing its parent against each tier root.

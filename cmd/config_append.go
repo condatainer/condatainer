@@ -47,5 +47,5 @@ var configAppendCmd = &cobra.Command{
 }
 
 func init() {
-	configAppendCmd.Flags().StringVarP(&setLayer, "layer", "l", "", "Layer to write: "+layerChoices)
+	layerFlag(configAppendCmd, &setLayer, "Layer to write", "")
 }

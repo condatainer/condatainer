@@ -15,6 +15,7 @@ import (
 	artifactcache "github.com/condatainer/condatainer/internal/artifact/cache"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/project/lock"
+	"github.com/spf13/cobra"
 )
 
 // MatchesOrAliasWithText matches against a name and a description: AND terms may be
@@ -199,4 +200,20 @@ func TestFlagBinds(t *testing.T) {
 	if _, err := flagBinds([]string{"/a", "/src:ro"}); !errors.Is(err, mount.ErrBind) || !strings.Contains(err.Error(), "/src:ro") {
 		t.Errorf("err = %v, want /src:ro refused", err)
 	}
+}
+
+// Every command with --layer completes it.
+func TestLayerFlagCompletion(t *testing.T) {
+	var check func(*cobra.Command)
+	check = func(cmd *cobra.Command) {
+		if cmd.Flags().Lookup("layer") != nil {
+			if _, ok := cmd.GetFlagCompletionFunc("layer"); !ok {
+				t.Errorf("%s does not complete --layer", cmd.CommandPath())
+			}
+		}
+		for _, sub := range cmd.Commands() {
+			check(sub)
+		}
+	}
+	check(rootCmd)
 }

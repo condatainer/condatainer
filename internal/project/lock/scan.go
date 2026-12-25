@@ -322,12 +322,15 @@ func ParseDeclaration(value string) (Request, string) {
 	if strings.ContainsAny(value, "{}") {
 		return Request{}, "a {placeholder} is filled by a helper script, so a project cannot pin it"
 	}
+	if strings.HasPrefix(value, "/") || strings.HasPrefix(value, "./") || strings.HasPrefix(value, "../") {
+		return Request{}, "not an overlay file (.sqf, .img or .sif)"
+	}
 	dep, err := module.ParseDep(value)
 	if err == nil {
 		err = module.CheckName(dep.NameVersion(), false)
 	}
 	if err != nil {
-		return Request{}, "not a usable dependency: " + err.Error()
+		return Request{}, err.Error()
 	}
 	if module.IsPathDep(dep.NameVersion()) {
 		return Request{}, "an overlay file takes no min=, max= or type="

@@ -7,9 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/image"
-	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
@@ -45,12 +43,14 @@ func InvalidateInstalledOverlaysCache() {
 // ResolveOverlayPaths makes each overlay path absolute and checks that it exists, keeping a :ro or :rw suffix.
 //   - It takes paths only. A name is resolved to its path before it comes here.
 //   - An absolute path to an existing file is taken whatever its extension, and so is a staging directory.
+//   - Every overlay that is not there is listed in one error.
 func ResolveOverlayPaths(inputs []string) ([]string, error) {
 	if len(inputs) == 0 {
 		return nil, nil
 	}
 
 	resolved := make([]string, 0, len(inputs))
+	var missing []string
 	for _, entry := range inputs {
 		if entry == "" {
 			continue
@@ -79,7 +79,8 @@ func ResolveOverlayPaths(inputs []string) ([]string, error) {
 				return nil, fmt.Errorf("failed to normalize overlay path %s: %w", pathToResolve, err)
 			}
 			if err := utils.CheckFile(absPath); errors.Is(err, utils.ErrFileNotFound) {
-				return nil, missingOverlayError(absPath)
+				missing = append(missing, pathToResolve)
+				continue
 			} else if err != nil {
 				return nil, fmt.Errorf("overlay file %s %w", absPath, err)
 			}
@@ -87,23 +88,27 @@ func ResolveOverlayPaths(inputs []string) ([]string, error) {
 			continue
 		}
 
-		return nil, fmt.Errorf("overlay %s not found (searched: %v)", module.Normalize(pathToResolve), config.GetImageSearchPaths())
+		missing = append(missing, pathToResolve)
+	}
+	if len(missing) > 0 {
+		return nil, missingOverlayError(missing)
 	}
 
 	return resolved, nil
 }
 
-// missingOverlayError reports an overlay path that does not exist.
-//   - Naming a specific .img is a request for a writable mount by that exact name, so substituting a read-only .sqf beside it would be a silent guess.
-//   - When the .img would have paired with a snapshot (LookupSnapshot), the message names it and the two ways to proceed.
-func missingOverlayError(absPath string) error {
-	if !utils.IsImg(absPath) {
-		return fmt.Errorf("overlay file %s not found", absPath)
+// missingOverlayError lists the overlays that are not there, each as it was given.
+//   - A missing .img that pairs with a snapshot (LookupSnapshot) names it. The read-only .sqf is never mounted in its place.
+func missingOverlayError(missing []string) error {
+	lines := []string{"missing overlays:"}
+	for _, overlay := range missing {
+		line := "  - " + overlay
+		if abs, err := filepath.Abs(overlay); err == nil && utils.IsImg(overlay) {
+			if snapshot := LookupSnapshot(abs).Path; snapshot != "" {
+				line += "  (its snapshot " + filepath.Base(snapshot) + " exists)"
+			}
+		}
+		lines = append(lines, line)
 	}
-	lookup := LookupSnapshot(absPath)
-	if lookup.Path == "" {
-		return fmt.Errorf("overlay file %s not found", absPath)
-	}
-	return fmt.Errorf("overlay file %s not found; a snapshot %s exists here — `overlay create %s` to continue from it, or `exec -o %s` to run against it read-only",
-		absPath, lookup.Path, filepath.Base(absPath), lookup.Path)
+	return errors.New(strings.Join(lines, "\n"))
 }

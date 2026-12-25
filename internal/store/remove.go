@@ -43,8 +43,8 @@ func FindEntry(name string, q IdentityQuery, dirs []string) (Entry, error) {
 	}
 	flat := Scan(ScanOptions{Dirs: dirs, Name: name, Flat: true})
 	if candidate, flatErr := ResolveIdentityIn(name, q, flat); flatErr == nil {
-		return Entry{}, fmt.Errorf("%w: %s is installed flat; use `condatainer remove`",
-			ErrNotStored, candidate.Path)
+		return Entry{}, fmt.Errorf("%w: %s@%s holds the plain name; use `condatainer remove`",
+			ErrNotStored, candidate.Name, candidate.Identity.SHA256[:min(len(candidate.Identity.SHA256), DefaultPrefixChars)])
 	}
 	return Entry{}, err
 }
@@ -65,7 +65,7 @@ func invalidEntry(name string, q IdentityQuery, scanned Report) (Entry, bool, er
 		}
 		if prefix != "" {
 			if parsed.Prefix != prefix {
-				return Entry{}, false, fmt.Errorf("%w: %s %s matches several entries", ErrAmbiguous, parsed.Name, queryString(q))
+				return Entry{}, false, fmt.Errorf("%w: %s@%s matches several entries", ErrAmbiguous, parsed.Name, queryString(q))
 			}
 			continue
 		}

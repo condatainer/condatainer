@@ -98,20 +98,20 @@ func runStoreRemove(cmd *cobra.Command, name string, query store.IdentityQuery, 
 		}
 	case err != nil:
 	case dryRun:
-		utils.PrintMessage("Would remove %s%s", entryLabel(entry), config.LayerNote(entry.Path))
+		utils.PrintMessage("Would remove %s from the store%s.", entryLabel(entry), config.LayerNote(entry.Path))
 		utils.PrintMessage("Dry run: nothing was removed.")
 	default:
-		utils.PrintSuccess("Removed %s%s", entryLabel(entry), config.LayerNote(entry.Path))
+		utils.PrintSuccess("Removed %s from the store%s.", entryLabel(entry), config.LayerNote(entry.Path))
 	}
 	return err
 }
 
-// entryLabel is an entry's path, with its identity when it was verified.
+// entryLabel is an entry's address, or its path when it could not be verified and has none.
 func entryLabel(entry store.Entry) string {
 	if entry.Invalid != "" {
 		return entry.Path
 	}
-	return fmt.Sprintf("%s (%s)", entry.Path, store.FormatKeyRef(entry.Identity))
+	return utils.StyleName(storeAddress(entry.Candidate))
 }
 
 func newStoreGCCmd() *cobra.Command {

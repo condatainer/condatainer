@@ -304,14 +304,14 @@ func ResolveIdentityIn(name string, q IdentityQuery, report Report) (Candidate, 
 		}
 	}
 	if len(matches) == 0 {
-		err := fmt.Errorf("%w: %s %s", ErrNotFound, module.Normalize(name), queryString(q))
+		err := fmt.Errorf("%w: %s@%s", ErrNotFound, module.Normalize(name), queryString(q))
 		if note := report.Unusable(); note != "" {
 			err = fmt.Errorf("%w; installed and not usable:\n%s", err, note)
 		}
 		return Candidate{}, err
 	}
 	if len(identities) > 1 {
-		return Candidate{}, fmt.Errorf("%w: %s %s matches %d complete identities", ErrAmbiguous, module.Normalize(name), queryString(q), len(identities))
+		return Candidate{}, fmt.Errorf("%w: %s@%s matches %d complete identities", ErrAmbiguous, module.Normalize(name), queryString(q), len(identities))
 	}
 	return matches[0], nil
 }

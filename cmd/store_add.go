@@ -77,15 +77,36 @@ func newStoreAddCmd() *cobra.Command {
 				return report.Write(cmd.OutOrStdout(), &report.Added{Overlay: storedRecord(candidate), Added: added})
 			}
 			if added {
-				utils.PrintSuccess("Added %s%s", candidate.Path, config.LayerNote(candidate.Path))
+				utils.PrintSuccess("Added %s to the store%s.", utils.StyleName(storeAddress(candidate)), config.LayerNote(candidate.Path))
 			} else {
-				utils.PrintSuccess("Already installed at %s%s", candidate.Path, config.LayerNote(candidate.Path))
+				utils.PrintSuccess("Already installed: %s%s.", utils.StyleName(storeAddress(candidate)), config.LayerNote(candidate.Path))
 			}
-			utils.PrintMessage("  %s  %s", utils.StyleName(candidate.Name), store.FormatKeyRef(candidate.Identity))
+			builds := store.Scan(store.ScanOptions{Name: candidate.Name}).Candidates
+			if note := nameNote(candidate, resolvedNames()[candidate.Name], builds); note != "" {
+				utils.PrintMessage("  %s", note)
+			}
 			return nil
 		},
 	}
 	storeLayerFlag(cmd, &layer, "Required layer")
 	jsonFlag(cmd.Flags(), &asJSON)
 	return cmd
+}
+
+// nameNote says what a build's plain name resolves to when that is not the build, and is empty when it is.
+//   - resolved is the path the name resolves to, empty for none. builds are the verified builds of the name.
+func nameNote(candidate store.Candidate, resolved string, builds []store.Candidate) string {
+	if resolved == "" {
+		return candidate.Name + " resolves to no build."
+	}
+	for _, build := range builds {
+		if build.Path != resolved {
+			continue
+		}
+		if build.Identity == candidate.Identity {
+			return ""
+		}
+		return fmt.Sprintf("%s still resolves to %s%s.", candidate.Name, storeAddress(build), config.LayerNote(resolved))
+	}
+	return candidate.Name + " does not resolve to it."
 }

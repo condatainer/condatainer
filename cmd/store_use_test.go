@@ -3,6 +3,7 @@ package cmd
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/condatainer/condatainer/internal/artifact/meta"
@@ -37,6 +38,26 @@ func TestPromotionDoc(t *testing.T) {
 	if doc := promotionDoc(store.Promotion{Promoted: promoted, AlreadyFlat: true}); doc.Outcome != report.OutcomeSkipped ||
 		!doc.AlreadyCurrent || doc.Demoted != nil {
 		t.Errorf("already current = %+v", doc)
+	}
+}
+
+// Builds are named by address, never by path or full key.
+func TestReportPromotionNamesBuildsByAddress(t *testing.T) {
+	build := func(path, digest string) store.Candidate {
+		return store.Candidate{Name: "star/2.7", Path: path, Identity: meta.KeyRef{Scheme: "script-identity-v1", SHA256: strings.Repeat(digest, 64)}}
+	}
+	printed, _ := stderrOf(t, func() error {
+		reportPromotion(store.Promotion{Name: "star/2.7", Promoted: build("/images/star--2.7.sqf", "a"),
+			Demoted: []store.Candidate{build("/images/store/b.sqf", "b")}, ShadowedBy: build("/near/star--2.7.sqf", "c")})
+		return nil
+	})
+	for _, want := range []string{"star/2.7@aaaaaaaaaaaa is now the default", "star/2.7@bbbbbbbbbbbb moved to the store.", "star/2.7 still resolves to star/2.7@cccccccccccc."} {
+		if !strings.Contains(printed, want) {
+			t.Errorf("output lacks %q:\n%s", want, printed)
+		}
+	}
+	if strings.Contains(printed, "/images") || strings.Contains(printed, "/near") || strings.Contains(printed, "sha256") {
+		t.Errorf("output names a path or a full key:\n%s", printed)
 	}
 }
 

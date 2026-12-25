@@ -102,7 +102,7 @@ type GCOptions struct {
 //   - Every uncertainty retains: an entry that cannot be opened, locked, stat'd or validated stays.
 func GC(opts GCOptions) (*GCReport, error) {
 	if opts.Apply && len(opts.Dirs) == 0 {
-		return nil, fmt.Errorf("%w: name one with --layer", ErrUnscoped)
+		return nil, ErrUnscoped
 	}
 	grace := opts.Grace
 	if grace <= 0 {

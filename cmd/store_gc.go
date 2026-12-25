@@ -147,6 +147,11 @@ func newStoreGCCmd() *cobra.Command {
 			if jsonOut {
 				// An unanswered question is a no: without -y it only reports.
 				opts.Apply = !previewOnly(true)
+				if opts.Apply {
+					if _, err := requiredLayerDirs(layer); err != nil {
+						return err
+					}
+				}
 				collected, err := store.GC(opts)
 				if err != nil {
 					return err
@@ -162,7 +167,7 @@ func newStoreGCCmd() *cobra.Command {
 				return nil
 			}
 			if layer == "" {
-				utils.PrintHint("add --layer to choose where to delete from")
+				utils.PrintHint("--layer is required to delete: %s", config.LayerChoices)
 				return nil
 			}
 			if !utils.ShouldAnswerYes() && !utils.Confirm(cmd.Context(), os.Stderr,

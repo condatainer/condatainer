@@ -6,19 +6,23 @@ import (
 	"testing"
 
 	"github.com/condatainer/condatainer/internal/config"
+	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/spf13/cobra"
 )
 
 // A command that writes to a store names its layer, and says which there are.
 func TestStoreWritersRequireALayer(t *testing.T) {
 	const address = "star/2.7@aaaa"
+	defer func(old bool) { utils.YesMode = old }(utils.YesMode)
+	utils.YesMode = true
 	for name, tc := range map[string]struct {
-		cmd *cobra.Command
-		arg string
+		cmd  *cobra.Command
+		args []string
 	}{
-		"add": {newStoreAddCmd(), "star.sqf"}, "use": {newStoreUseCmd(), address}, "remove": {newStoreRemoveCmd(), address},
+		"add": {newStoreAddCmd(), []string{"star.sqf"}}, "use": {newStoreUseCmd(), []string{address}},
+		"remove": {newStoreRemoveCmd(), []string{address}}, "gc --json -y": {newStoreGCCmd(), []string{"--json"}},
 	} {
-		tc.cmd.SetArgs([]string{tc.arg})
+		tc.cmd.SetArgs(tc.args)
 		tc.cmd.SetErr(io.Discard)
 		if err := tc.cmd.Execute(); err == nil || err.Error() != "--layer is required: "+config.LayerChoices.String() {
 			t.Errorf("%s: err = %v", name, err)

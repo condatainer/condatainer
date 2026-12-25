@@ -42,14 +42,14 @@ The choice is saved in the lock.`,
 				return err
 			}
 			current.Match = mode
-			copies := "identical"
+			accepted := "Only the pinned builds are accepted"
 			if mode == lock.MatchEquivalence {
-				current.Match, copies = "", "equivalent"
+				current.Match, accepted = "", "Equivalent builds are accepted too"
 			}
 			if err := lock.Publish(root, current); err != nil {
 				return err
 			}
-			utils.PrintSuccess("Project accepts %s copies", copies)
+			utils.PrintSuccess("%s. The pins are unchanged.", accepted)
 			return nil
 		},
 	}

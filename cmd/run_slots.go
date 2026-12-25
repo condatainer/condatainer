@@ -102,16 +102,20 @@ func slotSubjects(plan *slotPlan) jobrequest.Subjects {
 	return subjects
 }
 
-// errSlotMissing lists the overlays a bound slot names that are not installed.
-type errSlotMissing struct{ Names []string }
+// errSlotUnresolved lists the overlays of bound slots that are missing or cannot be used, each with its slot.
+type errSlotUnresolved struct{ Unresolved []project.Unresolved }
 
-func (e *errSlotMissing) Error() string {
-	return "slot overlays not installed: " + strings.Join(e.Names, ", ")
+func (e *errSlotUnresolved) Error() string {
+	reasons := make([]string, len(e.Unresolved))
+	for i, u := range e.Unresolved {
+		reasons[i] = u.Shown() + ": " + u.Reason
+	}
+	return strings.Join(reasons, "; ")
 }
 
 // planSlots binds the script's #SLOT: headers from the --slot values, and resolves each to an installed overlay.
 //   - It returns nil when the script declares no slots and none was given.
-//   - A slot with no default and no value is an *mount.UnboundError, and an overlay that is not installed is an *errSlotMissing. It never builds.
+//   - A slot with no default and no value is an *mount.UnboundError, and an overlay that is not installed is in an *errSlotUnresolved. It never builds.
 //   - A closed list completes a value against its choices, preferring one the project pins, as mount.Bind does.
 //   - Each overlay is then checked for the variables and commands the slot needs, and two slots may not export one variable differently.
 //   - script is the script's path, and inProject is set when the run resolves through the standing project.
@@ -163,21 +167,23 @@ func planSlots(ctx context.Context, header runscript.Header, values []string, sc
 		return plan, nil
 	}
 
-	mounts, err := resolveSlotMounts(ctx, requests, standing)
+	mounts, unresolved, err := resolveSlotMounts(ctx, requests, standing)
 	if err != nil {
 		return nil, err
 	}
-	var missing []string
+	if len(unresolved) > 0 {
+		return nil, &errSlotUnresolved{Unresolved: withSlots(unresolved, requests, bound)}
+	}
 	var resolved []mount.Resolved
 	for i, m := range mounts {
 		if slotMountMissing(m) {
-			missing = append(missing, bound[i].Request())
+			unresolved = append(unresolved, project.Unresolved{Request: bound[i].Request(), Slot: bound[i].Name, Missing: true, Reason: "not installed"})
 			continue
 		}
 		resolved = append(resolved, mount.Resolved{Binding: bound[i], Path: m.Path})
 	}
-	if len(missing) > 0 {
-		return nil, &errSlotMissing{Names: missing}
+	if len(unresolved) > 0 {
+		return nil, &errSlotUnresolved{Unresolved: unresolved}
 	}
 	for i, r := range resolved {
 		name, err := mount.Check(r)
@@ -200,17 +206,34 @@ func slotMountMissing(m project.Mount) bool {
 	return m.Path == "" || m.Unpinned && !utils.FileExists(m.Path)
 }
 
+// withSlots names the slot each unresolved overlay is for. requests are those of the bound slots, in the same order.
+//   - A problem of the lock itself is for no slot.
+func withSlots(unresolved []project.Unresolved, requests []lock.Request, bound []mount.Binding) []project.Unresolved {
+	named := make([]bool, len(requests))
+	out := slices.Clone(unresolved)
+	for i, u := range out {
+		for j, request := range requests {
+			if !named[j] && request.Declaration() == u.Declaration() {
+				named[j], out[i].Slot = true, bound[j].Name
+				break
+			}
+		}
+	}
+	return out
+}
+
 // resolveSlotMounts resolves slot overlays as `#DEP:` does, with nothing printed. standing is nil outside a project.
-func resolveSlotMounts(ctx context.Context, requests []lock.Request, standing *project.Standing) ([]project.Mount, error) {
+func resolveSlotMounts(ctx context.Context, requests []lock.Request, standing *project.Standing) ([]project.Mount, []project.Unresolved, error) {
 	opts := project.ResolveOptions{LiveResolve: true, Distro: projectDefaultDistro(), Uncached: true}
 	if standing == nil {
-		return project.ResolveUnlocked(ctx, requests, opts)
+		mounts, err := project.ResolveUnlocked(ctx, requests, opts)
+		return mounts, nil, err
 	}
-	resolution, err := standing.ResolveComplete(ctx, requests, opts)
+	resolution, err := project.Resolve(ctx, standing.Root, standing.Lock, requests, opts)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return resolution.Mounts, nil
+	return resolution.Mounts, resolution.Unresolved, nil
 }
 
 // printSlots says what each slot mounts, as printMounts says it for a #DEP:.
@@ -227,29 +250,6 @@ func printSlots(plan *slotPlan) {
 	}
 }
 
-// reportSlotError prints why the slots of a script cannot be used, with what to do, and reports whether it did.
-func reportSlotError(err error) bool {
-	var unbound *mount.UnboundError
-	var missing *errSlotMissing
-	switch {
-	case errors.As(err, &unbound):
-		utils.PrintError("%v", err)
-	case errors.As(err, &missing):
-		utils.PrintMessage("Missing slot overlays:")
-		for _, n := range missing.Names {
-			utils.PrintMessage("  - %s", n)
-		}
-		if slices.ContainsFunc(missing.Names, module.IsPathDep) {
-			utils.PrintHint("Bind another overlay with --slot.")
-		} else {
-			utils.PrintHint("Install them with `condatainer create <name>`, or bind another overlay with --slot.")
-		}
-	default:
-		return false
-	}
-	return true
-}
-
 // printDryRunSlots lists each slot, the overlay it binds to and why. A slot that cannot bind is listed with the reason.
 func printDryRunSlots(ctx context.Context, header runscript.Header, script string, inProject bool) {
 	if len(header.Slots) == 0 && len(runSlots) == 0 {
@@ -257,7 +257,14 @@ func printDryRunSlots(ctx context.Context, header runscript.Header, script strin
 	}
 	fmt.Printf("%s\n", utils.StyleTitle("Slots:"))
 	plan, err := planSlots(ctx, header, runSlots, script, inProject)
+	var unresolved *errSlotUnresolved
 	switch {
+	case errors.As(err, &unresolved):
+		for _, u := range unresolved.Unresolved {
+			slot := u.Slot
+			u.Slot = ""
+			fmt.Printf("  %-12s %s %s  (%s)\n", slot, utils.StyleError("✗"), u.Shown(), u.Reason)
+		}
 	case err == nil:
 		for _, b := range plan.Bindings {
 			if !b.Bound() {

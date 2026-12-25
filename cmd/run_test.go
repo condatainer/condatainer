@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/runtime/container"
 	"github.com/condatainer/condatainer/internal/runtime/hostrun"
 	"github.com/condatainer/condatainer/internal/runtime/runscript"
@@ -540,6 +541,27 @@ func TestRunRefusesAFlagThatNeedsAJob(t *testing.T) {
 	job := &scheduler.ScriptSpecs{HasDirectives: true, Spec: &scheduler.ResourceSpec{CpusPerTask: 2}}
 	if got := runRefusals(runscript.Header{}, job, nil, needsJob); len(got) != 0 {
 		t.Errorf("a submitted run refused %q", got)
+	}
+}
+
+// Every missing overlay is in one list, the #DEP: ones first, and any other problem follows it.
+func TestOverlayRefusalsListEveryMissingOverlayOnce(t *testing.T) {
+	slots := &errSlotUnresolved{Unresolved: []project.Unresolved{{Request: "grch38/genome/gencode", Slot: "genome", Missing: true}}}
+	for _, tc := range []struct {
+		name            string
+		missing, others []string
+		slotErr         error
+		want            []string
+	}{
+		{name: "nothing wrong"},
+		{"both kinds", []string{"samtools/1.22", "a.sqf"}, []string{"b.sqf is a directory"}, slots,
+			[]string{"missing overlays: samtools/1.22, a.sqf, grch38/genome/gencode (slot genome)", "b.sqf is a directory"}},
+		{"another slot problem", []string{"samtools/1.22"}, nil, errors.New("unbound"),
+			[]string{"missing overlays: samtools/1.22", "unbound"}},
+	} {
+		if got := overlayRefusals(tc.missing, tc.others, tc.slotErr, false); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: refusals = %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }
 

@@ -2,6 +2,7 @@ package project
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -228,6 +229,14 @@ func (m Mount) Unrecorded(value string) bool {
 type Unresolved struct {
 	Request string
 	Reason  string
+	// Missing is set when nothing for the request is here, as against something that is here and cannot be used.
+	Missing bool
+	// Note is what a list of missing overlays writes after one: how it is pinned, or that it is not.
+	Note string
+	// Unusable is why copies that are here could not be taken, empty when there are none.
+	Unusable string
+	// Slot is the #SLOT: the overlay is for, set by a caller that binds slots.
+	Slot string
 	// Pin is the lock key that answers the request, empty when none does.
 	Pin string
 	// Restorable is set when `project restore` can supply it: it is pinned, and no copy is here.
@@ -245,6 +254,15 @@ type Unresolved struct {
 // Declaration is the request as its line writes it: Request, and type= when it has one.
 func (u Unresolved) Declaration() string { return declaration(u.Request, u.Type) }
 
+// Shown is the request as a message names it: a file by its path, and with the slot it is for.
+func (u Unresolved) Shown() string {
+	shown := strings.TrimPrefix(u.Declaration(), lock.PathPrefix)
+	if u.Slot != "" {
+		shown += " (slot " + u.Slot + ")"
+	}
+	return shown
+}
+
 // Resolution is everything one script's declarations resolve to.
 type Resolution struct {
 	Root   string
@@ -260,10 +278,7 @@ func (r *Resolution) Complete() bool { return len(r.Unresolved) == 0 }
 
 // Refusal is why the project cannot run as locked, or nil when every declaration resolved.
 func (r *Resolution) Refusal() error {
-	if r.Complete() {
-		return nil
-	}
-	return unresolvedError(r.Root, r)
+	return RefusalOf(r.Root, r.Unresolved)
 }
 
 // ResolveOptions tunes resolution.
@@ -351,7 +366,7 @@ func Resolve(ctx context.Context, root string, l *lock.Lock, requests []lock.Req
 		if !request.Kind.Pinnable() {
 			at := literalPath(root, request)
 			if err := utils.CheckFile(at); err != nil && opts.LiveResolve {
-				refused(Unresolved{Request: request.Key, Reason: err.Error()})
+				refused(Unresolved{Request: request.Key, Reason: err.Error(), Missing: errors.Is(err, utils.ErrFileNotFound)})
 			} else {
 				mounted(Mount{
 					Request: request.Key, Written: request.Written, Path: at, Unpinned: true,
@@ -371,12 +386,14 @@ func Resolve(ctx context.Context, root string, l *lock.Lock, requests []lock.Req
 					continue
 				}
 			}
+			missing, note := false, ""
 			reason := "not pinned"
 			if request.Kind == lock.KindName && opts.LiveResolve {
-				reason = "not pinned, and nothing installed satisfies it"
+				missing, note = true, "not pinned"
 				if _, _, other := lock.MatchPinFor(l, nil, request, opts.Distro); other {
-					reason = fmt.Sprintf("the pin is not type=%s, and nothing installed satisfies it", request.Dep.Type)
+					note = fmt.Sprintf("the pin is not type=%s", request.Dep.Type)
 				}
+				reason = "not installed, " + note
 			}
 			if request.Kind == lock.KindPath && opts.LiveResolve {
 				at := literalPath(root, request)
@@ -387,9 +404,9 @@ func Resolve(ctx context.Context, root string, l *lock.Lock, requests []lock.Req
 					})
 					continue
 				}
-				reason = err.Error()
+				missing, reason = errors.Is(err, utils.ErrFileNotFound), err.Error()
 			}
-			refused(Unresolved{Request: request.Key, Reason: reason})
+			refused(Unresolved{Request: request.Key, Reason: reason, Missing: missing, Note: note})
 			continue
 		}
 		artifact, ok := pin.For(host)
@@ -432,18 +449,24 @@ func Resolve(ctx context.Context, root string, l *lock.Lock, requests []lock.Req
 			continue
 		}
 		if !ok {
-			accepted := "equivalent"
+			note := "pinned at " + short(entry.Identity.Digest())
+			if request.Kind == lock.KindName && request.Key != entry.Manifest.Name {
+				note = "pinned at " + entry.Manifest.Name + "@" + short(entry.Identity.Digest())
+			}
 			if match == MatchIdentity {
-				accepted = "identical"
+				note += ", no other build accepted"
 			}
-			reason := fmt.Sprintf("%s is locked at %s but no %s copy is available here",
-				entry.Manifest.Name, short(entry.Identity.Digest()), accepted)
 			if unrestorable {
-				reason += "; it cannot be restored, since the lock records no registry that holds it"
+				note += ", cannot be restored: no registry recorded"
 			}
-			refused(Unresolved{Request: request.Key, Pin: matchedKey,
+			absent := "not installed, "
+			if request.Kind == lock.KindPath {
+				absent = "not found, "
+			}
+			unusable := UnusableNote(entry.Manifest.Name, at, opts.SearchDirs)
+			refused(Unresolved{Request: request.Key, Pin: matchedKey, Missing: true, Note: note, Unusable: unusable,
 				Restorable: !unrestorable, Unrestorable: unrestorable,
-				Reason: reason + UnusableNote(entry.Manifest.Name, at, opts.SearchDirs)})
+				Reason: absent + note + unusable})
 			continue
 		}
 		mount.Path = candidate.Path
@@ -561,9 +584,8 @@ func literalPath(root string, request lock.Request) string {
 	return filepath.Join(root, filepath.FromSlash(request.Path))
 }
 
+// short is the first 12 digits of a digest, as every list of overlays writes an identity.
 func short(digest string) string {
-	if len(digest) > 19 {
-		return digest[:19]
-	}
-	return digest
+	digest = strings.TrimPrefix(digest, "sha256:")
+	return digest[:min(len(digest), 12)]
 }

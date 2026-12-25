@@ -16,7 +16,6 @@ import (
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/image/sif"
-	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/runtime/apptainer"
@@ -65,9 +64,6 @@ var (
 	runUsage        bool
 	runProjectDir   string
 )
-
-// errRunAborted signals a handled stop (message already printed); caller returns nil.
-var errRunAborted = errors.New("run aborted")
 
 // runFlagUse is what a run flag is for, which decides its help section, whether a submitted job repeats it, and what it does when no job is submitted.
 type runFlagUse int
@@ -413,7 +409,7 @@ func runScript(cmd *cobra.Command, args []string) error {
 		projectAnnounced = true // The summary names the project.
 	}
 	warnOtherProject(contentScript, originScriptPath)
-	projectRun, err := projectRunContext(cmd.Context(), contentScript, header, !runDryRun && !willSubmitRun(scriptSpecs), runDryRun)
+	projectRun, err := projectRunContext(cmd.Context(), contentScript, header, runDryRun)
 	if err != nil {
 		return err
 	}
@@ -443,27 +439,39 @@ func runScript(cmd *cobra.Command, args []string) error {
 	// only the script's own directory is bound, and apptainer's automatic
 	// binds cover $HOME and the working directory alone.
 	var projectRoot string
+	var resolved []scriptDep
+	var mounts []project.Mount
 	if projectRun != nil {
 		overlays = projectRun.Overlays
 		projectRoot = projectRun.Root
-	} else if overlays, err = resolveDeps(cmd.Context(), header, contentScript, originScriptPath); err != nil {
-		if errors.Is(err, errRunAborted) {
-			exit(ExitCodeError)
-		}
+	} else if resolved, mounts, err = scriptDeps(cmd.Context(), header.DepValues(), filepath.Dir(contentScript)); err != nil {
 		return err
 	}
-
-	// The slots mount among the #DEP: lines, in the order the header writes them all. A submitted job repeats the slots by exact name.
 	if !slotsPlanned {
 		slots, slotErr = planSlots(cmd.Context(), header, runSlots, contentScript, projectRun != nil)
 	}
-	if slotErr != nil {
-		if reportSlotError(slotErr) {
-			exit(ExitCodeError)
-		}
-		return slotErr
+	missing, unusable := depProblems(resolved)
+	refusals := overlayRefusals(missing, unusable, slotErr, true)
+	if projectRun != nil {
+		refusals = projectRefusals(projectRun, slotErr)
 	}
-	// As for the #DEP: lines, a run in a project that submits a job leaves the list to the job.
+	if len(refusals) > 0 {
+		for _, refusal := range refusals {
+			utils.PrintError("%s", refusal)
+		}
+		exit(ExitCodeError)
+	}
+	// A run in a project that submits a job leaves the list to the job, whose log keeps it.
+	if projectRun == nil {
+		printMounts(mounts, false)
+		if overlays, err = depFiles(resolved); err != nil {
+			return err
+		}
+	} else if !willSubmitRun(scriptSpecs) {
+		printMounts(projectRun.Mounts, true)
+	}
+
+	// The slots mount among the #DEP: lines, in the order the header writes them all. A submitted job repeats the slots by exact name.
 	if projectRun == nil || !willSubmitRun(scriptSpecs) {
 		printSlots(slots)
 	}
@@ -845,40 +853,60 @@ func writableRefusal(specs *scheduler.ScriptSpecs, arraySpec *scheduler.ArraySpe
 	return ""
 }
 
-// unresolvedReasons names the lines a project run cannot mount: those that are missing, and the files that differ from their pins.
-func unresolvedReasons(unresolved []project.Unresolved) []string {
-	var missing, changed []string
-	for _, u := range unresolved {
-		if u.Changed != "" {
-			changed = append(changed, u.Changed)
-		} else {
-			missing = append(missing, u.Declaration())
+// joinSlotOverlays adds the overlays of slots to those of the #DEP: lines, and returns the slot problem that is left, if any.
+//   - A problem of the lock itself is in both, and is listed once.
+func joinSlotOverlays(unresolved []project.Unresolved, slotErr error) ([]project.Unresolved, error) {
+	var slots *errSlotUnresolved
+	if !errors.As(slotErr, &slots) {
+		return unresolved, slotErr
+	}
+	all := slices.Clone(unresolved)
+	for _, u := range slots.Unresolved {
+		if u.Slot != "" || !slices.Contains(all, u) {
+			all = append(all, u)
 		}
 	}
-	var reasons []string
-	if len(missing) > 0 {
-		reasons = append(reasons, "missing dependencies: "+strings.Join(missing, ", "))
+	return all, nil
+}
+
+// projectRefusals is what stops a run in a project at its overlays: those of the #DEP: lines and the slots together, then another slot problem.
+func projectRefusals(projectRun *projectContext, slotErr error) []string {
+	unresolved, slotErr := joinSlotOverlays(projectRun.Unresolved, slotErr)
+	var refusals []string
+	if err := project.RefusalOf(projectRun.Root, unresolved); err != nil {
+		refusals = append(refusals, err.Error())
 	}
-	if len(changed) > 0 {
-		reasons = append(reasons, "changed files: "+strings.Join(changed, ", "))
+	if slotErr != nil {
+		refusals = append(refusals, slotErr.Error())
 	}
-	return reasons
+	return refusals
+}
+
+// unresolvedOverlays tells the overlays a project run finds nothing for from the files that differ from their pins, and from what else is wrong.
+func unresolvedOverlays(unresolved []project.Unresolved) (missing, others []string) {
+	var files []string
+	for _, u := range unresolved {
+		switch {
+		case u.Changed != "":
+			files = append(files, u.Changed)
+		case u.Missing:
+			missing = append(missing, u.Shown())
+		default:
+			others = append(others, u.Shown()+": "+u.Reason)
+		}
+	}
+	if len(files) > 0 {
+		others = append([]string{"changed files: " + strings.Join(files, ", ")}, others...)
+	}
+	return missing, others
 }
 
 // dryRunRefusals lists what would stop the real run before it starts, in the
-// order the run checks it: runRefusals, then the slots and the dependencies.
+// order the run checks it: runRefusals, then the overlays.
 // A project run has already resolved its dependencies.
 func dryRunRefusals(ctx context.Context, script string, header runscript.Header, specs *scheduler.ScriptSpecs, arraySpec *scheduler.ArraySpec, projectRun *projectContext, needsJob []string) []string {
 	reasons := runRefusals(header, specs, arraySpec, needsJob)
-	slots, err := planSlots(ctx, header, runSlots, script, projectRun != nil)
-	if err != nil {
-		var missing *errSlotMissing
-		if errors.As(err, &missing) {
-			reasons = append(reasons, "missing slot overlays: "+strings.Join(missing.Names, ", "))
-		} else {
-			reasons = append(reasons, err.Error())
-		}
-	}
+	slots, slotErr := planSlots(ctx, header, runSlots, script, projectRun != nil)
 	if projectRun != nil {
 		unresolved := projectRun.Unresolved
 		snapshot, err := pairedSnapshot(ctx, declaredOverlays(header, nil, projectRun, slots))
@@ -893,25 +921,16 @@ func dryRunRefusals(ctx context.Context, script string, header runscript.Header,
 				}
 			}
 		}
-		return append(reasons, unresolvedReasons(unresolved)...)
+		unresolved, slotErr = joinSlotOverlays(unresolved, slotErr)
+		missing, others := unresolvedOverlays(unresolved)
+		return append(reasons, overlayRefusals(missing, others, slotErr, false)...)
 	}
 	resolved, _, err := scriptDeps(ctx, header.DepValues(), filepath.Dir(script))
 	if err != nil {
 		return append(reasons, err.Error())
 	}
-	var missing, unusable []string
-	for _, d := range resolved {
-		switch {
-		case d.Unusable():
-			unusable = append(unusable, fmt.Sprintf("%s %v", d.Request, d.Problem))
-		case d.Missing():
-			missing = append(missing, d.Request)
-		}
-	}
-	if len(missing) > 0 {
-		reasons = append(reasons, "missing dependencies: "+strings.Join(missing, ", "))
-	}
-	return append(reasons, unusable...)
+	missing, unusable := depProblems(resolved)
+	return append(reasons, overlayRefusals(missing, unusable, slotErr, false)...)
 }
 
 // declaredOverlays lists the overlays of the #DEP: and #SLOT: lines in the order the header writes them, so the last of a type is topmost.
@@ -935,61 +954,48 @@ func declaredOverlays(header runscript.Header, deps []string, projectRun *projec
 	return mount.InHeaderOrder(placed)
 }
 
-// isNarrowed reports a #DEP: declaration with a min=, a max= or a type=.
-func isNarrowed(declaration string) bool {
-	dep, err := module.ParseDep(declaration)
-	return err == nil && (dep.Ranged() || dep.Type != "")
+// depProblems tells the #DEP: overlays that are missing from the files that are there but cannot be used, each with its reason.
+func depProblems(resolved []scriptDep) (missing, unusable []string) {
+	for _, d := range resolved {
+		switch {
+		case d.Unusable():
+			unusable = append(unusable, fmt.Sprintf("%s %v", d.Request, d.Problem))
+		case d.Missing():
+			missing = append(missing, d.Request)
+		}
+	}
+	return missing, unusable
 }
 
-// resolveDeps resolves the script's #DEP: lines, checks installed overlays, and returns resolved paths.
-// Returns errRunAborted (message already printed) if any dependencies are missing.
-func resolveDeps(ctx context.Context, header runscript.Header, contentScript, originScriptPath string) (overlays []string, err error) {
-	resolved, mounts, err := scriptDeps(ctx, header.DepValues(), filepath.Dir(contentScript))
-	if err != nil {
-		utils.PrintError("%v", err)
-		return nil, errRunAborted
+// overlayRefusals is what stops a run at its overlays: every missing one in one list, then each other problem.
+//   - missing are the #DEP: overlays. The slot overlays in slotErr come after them.
+//   - lines puts each overlay of the list on its own line.
+func overlayRefusals(missing, others []string, slotErr error, lines bool) []string {
+	var slots *errSlotUnresolved
+	if errors.As(slotErr, &slots) {
+		for _, u := range slots.Unresolved {
+			missing = append(slices.Clip(missing), u.Shown())
+		}
+	} else if slotErr != nil {
+		others = slices.Concat(others, []string{slotErr.Error()})
 	}
-	printMounts(mounts, false)
+	if len(missing) == 0 {
+		return others
+	}
+	list := "missing overlays: " + strings.Join(missing, ", ")
+	if lines {
+		list = "missing overlays:\n  - " + strings.Join(missing, "\n  - ")
+	}
+	return slices.Concat([]string{list}, others)
+}
 
-	var missingDeps, externalFiles []string
-	unusable := false
-	for _, d := range resolved {
-		if d.Unusable() {
-			unusable = true
-			utils.PrintError("External overlay %s %v.", d.Request, d.Problem)
-		} else if d.Missing() {
-			missingDeps = append(missingDeps, d.Request)
-			if d.IsFile() {
-				externalFiles = append(externalFiles, d.Request)
-			}
-		}
-	}
-	if len(missingDeps) > 0 {
-		utils.PrintMessage("Missing dependencies:")
-		for _, md := range missingDeps {
-			utils.PrintMessage("  - %s", md)
-		}
-		if len(externalFiles) > 0 {
-			fileList := strings.Join(externalFiles, ", ")
-			utils.PrintError("External overlay(s) %s not found - use `condatainer create --needed-by %s` to create them.", fileList, originScriptPath)
-		} else if !slices.ContainsFunc(missingDeps, isNarrowed) {
-			// A range or a type may be one nothing offers, which create refuses.
-			utils.PrintHint("Please run `condatainer create --needed-by %s` to install missing dependencies.", originScriptPath)
-		}
-	}
-	if unusable || len(missingDeps) > 0 {
-		return nil, errRunAborted
-	}
-
-	overlays = make([]string, len(resolved))
+// depFiles are the files a run mounts for its #DEP: lines, each checked before a job is submitted or a container starts.
+//   - A .sif here is always the root the script runs in, so it needs /bin/bash.
+func depFiles(resolved []scriptDep) ([]string, error) {
+	overlays := make([]string, len(resolved))
 	for i, d := range resolved {
 		overlays[i] = d.Path
 	}
-
-	// Check .img availability, and a .sif root's own /bin/bash, before
-	// submitting or running locally — a .sif here is always the exec root
-	// (ensureAtMostOneSif refuses a second one), and failing now means before
-	// a scheduler queue wait, not after one.
 	for _, ol := range overlays {
 		if utils.IsImg(ol) && utils.FileExists(ol) {
 			if err := image.CheckAvailable(ol, runWritableImg); err != nil {

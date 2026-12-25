@@ -120,7 +120,7 @@ func (s *Standing) ResolveNames(ctx context.Context, cwd string, names []string)
 		mounts[i] = Mount{Request: request.Key, Type: request.Dep.Type}
 	}
 	if len(refused.Unresolved) > 0 {
-		return nil, unresolvedError(s.Root, &refused)
+		return nil, RefusalOf(s.Root, refused.Unresolved)
 	}
 	return mounts, nil
 }
@@ -167,7 +167,7 @@ func (s *Standing) Absent(ctx context.Context, cwd string, names []string, env s
 		supplied = supplied && unresolved.Restorable
 	}
 	if !supplied {
-		return nil, unresolvedError(s.Root, &absent)
+		return nil, RefusalOf(s.Root, absent.Unresolved)
 	}
 	slices.Sort(pins)
 	return slices.Compact(pins), nil
@@ -218,21 +218,42 @@ func (s *Standing) SelectedDistro() string {
 	return lock.BaseDistro(s.Root, pin)
 }
 
-// unresolvedError explains why a resolution came back incomplete, one line for each declaration.
+// RefusalOf is why a project cannot mount the unresolved overlays, or nil when there are none.
+//   - Those that are missing are one list, and those that are here and cannot be used are another, each with its reason.
 //   - It names `project restore` only when a pinned artifact is absent, which is what restore supplies.
 //   - A changed file names `project pin`, which keeps it, and `project restore --replace`.
 //   - `project pin` is named only for a file it takes, and `--replace` only for one a restore can bring back.
-func unresolvedError(root string, resolution *Resolution) error {
-	var out strings.Builder
-	fmt.Fprintf(&out, "this project cannot supply what was asked of it:")
-	for _, unresolved := range resolution.Unresolved {
-		fmt.Fprintf(&out, "\n  %s: %s", unresolved.Declaration(), unresolved.Reason)
+func RefusalOf(root string, all []Unresolved) error {
+	if len(all) == 0 {
+		return nil
 	}
-	if slices.ContainsFunc(resolution.Unresolved, func(u Unresolved) bool { return u.Restorable }) {
-		fmt.Fprintf(&out, "\n\nrun `condatainer project restore --project %s` to make what is locked available", root)
+	var missing, others strings.Builder
+	for _, unresolved := range all {
+		if !unresolved.Missing {
+			fmt.Fprintf(&others, "\n  - %s: %s", unresolved.Shown(), unresolved.Reason)
+			continue
+		}
+		fmt.Fprintf(&missing, "\n  - %s", unresolved.Shown())
+		if unresolved.Note != "" {
+			fmt.Fprintf(&missing, "  (%s)", unresolved.Note)
+		}
+		missing.WriteString(unresolved.Unusable)
+	}
+	var out strings.Builder
+	if missing.Len() > 0 {
+		fmt.Fprintf(&out, "missing overlays:%s", missing.String())
+	}
+	if others.Len() > 0 {
+		if out.Len() > 0 {
+			out.WriteString("\n\n")
+		}
+		fmt.Fprintf(&out, "overlays that cannot be used:%s", others.String())
+	}
+	if slices.ContainsFunc(all, func(u Unresolved) bool { return u.Restorable }) {
+		fmt.Fprintf(&out, "\n\nrun `condatainer project restore --project %s` to restore the pinned ones", root)
 	}
 	var pinnable []string
-	for _, unresolved := range resolution.Unresolved {
+	for _, unresolved := range all {
 		if unresolved.Pinnable {
 			pinnable = append(pinnable, unresolved.Changed)
 		}
@@ -244,10 +265,10 @@ func unresolvedError(root string, resolution *Resolution) error {
 			fmt.Fprintf(&out, "\n  condatainer project pin --project %s %s%s", root, lock.PathPrefix, file)
 		}
 	}
-	if slices.ContainsFunc(resolution.Unresolved, func(u Unresolved) bool { return u.Changed != "" && !u.Unrestorable }) {
-		lead := "\n\nto bring back what is locked:"
+	if slices.ContainsFunc(all, func(u Unresolved) bool { return u.Changed != "" && !u.Unrestorable }) {
+		lead := "\n\nto bring back the pinned file:"
 		if len(pinnable) > 0 {
-			lead = "\nor bring back what is locked:"
+			lead = "\nor bring back the pinned file:"
 		}
 		fmt.Fprintf(&out, "%s\n  condatainer project restore --project %s --replace", lead, root)
 	}

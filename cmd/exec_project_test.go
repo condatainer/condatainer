@@ -40,7 +40,7 @@ func TestProjectOverlaysRefusesAnUnselectedName(t *testing.T) {
 	if !strings.Contains(err.Error(), "star/2.7.11b") {
 		t.Errorf("error does not name the overlay: %v", err)
 	}
-	if !strings.Contains(err.Error(), "not pinned, and nothing installed satisfies it") || strings.Contains(err.Error(), "declared") {
+	if !strings.Contains(err.Error(), "star/2.7.11b  (not pinned)") || strings.Contains(err.Error(), "declared") {
 		t.Errorf("err = %v, want it reported as not pinned and not installed", err)
 	}
 }
@@ -112,7 +112,7 @@ func TestProjectOverlaysMountsAFileWithNoPin(t *testing.T) {
 	if want := []string{filepath.Join(root, "overlays", "tool.sqf")}; err != nil || !slices.Equal(got, want) {
 		t.Fatalf("overlays = %v, err = %v, want %v", got, err, want)
 	}
-	if _, err := projectOverlays(context.Background(), []string{"overlays/gone.sqf"}); err == nil || !strings.Contains(err.Error(), "path:overlays/gone.sqf: not found") {
+	if _, err := projectOverlays(context.Background(), []string{"overlays/gone.sqf"}); err == nil || !strings.Contains(err.Error(), "missing overlays:\n  - overlays/gone.sqf") {
 		t.Errorf("a file that is not there: err = %v", err)
 	}
 }

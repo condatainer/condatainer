@@ -77,8 +77,8 @@ func TestPlanSlotsRefuses(t *testing.T) {
 
 	script = slotScript(t, "#SLOT: genome default=grch38/genome/gencode\n")
 	_, err := planSlots(context.Background(), readRunHeader(t, script), []string{"genome=nothing/here"}, "", false)
-	var missing *errSlotMissing
-	if !errors.As(err, &missing) || !slices.Equal(missing.Names, []string{"nothing/here"}) {
+	var missing *errSlotUnresolved
+	if !errors.As(err, &missing) || len(missing.Unresolved) != 1 || missing.Unresolved[0].Shown() != "nothing/here (slot genome)" {
 		t.Errorf("an overlay that is not installed: err = %v", err)
 	}
 
@@ -160,8 +160,8 @@ func TestPlanSlotsCompletesAgainstTheChoices(t *testing.T) {
 	// A choice that is not installed is reported missing by its name.
 	header := readRunHeader(t, slotScript(t, "#SLOT: r choices=r/4.5.1,r/4.4.3\n"))
 	_, err = planSlots(context.Background(), header, []string{"r=r/4.4"}, "", false)
-	var missing *errSlotMissing
-	if !errors.As(err, &missing) || !slices.Equal(missing.Names, []string{"r/4.4.3"}) {
+	var missing *errSlotUnresolved
+	if !errors.As(err, &missing) || len(missing.Unresolved) != 1 || missing.Unresolved[0].Shown() != "r/4.4.3 (slot r)" {
 		t.Errorf("a choice not installed: err = %v", err)
 	}
 }
@@ -172,7 +172,7 @@ func TestPlanSlotsDoesNotCompleteADataName(t *testing.T) {
 	mounttest.Image(t, dir, "grch38/genome/gencode", nil)
 	script := slotScript(t, "#SLOT: genome\n")
 	_, err := planSlots(context.Background(), readRunHeader(t, script), []string{"genome=grch38/genome"}, "", false)
-	var missing *errSlotMissing
+	var missing *errSlotUnresolved
 	if !errors.As(err, &missing) {
 		t.Fatalf("a partial data name: err = %v, want it reported as not installed", err)
 	}
@@ -222,5 +222,15 @@ func TestSlotFlagsRepeatAFileAsBound(t *testing.T) {
 	}}}
 	if want := []string{"--slot=" + utils.ShellQuote("ref=./ref.sqf")}; !slices.Equal(plan.Flags(), want) {
 		t.Errorf("flags = %v, want %v", plan.Flags(), want)
+	}
+}
+
+// A dry run lists a slot whose overlay is missing under its name, as it lists one that is found.
+func TestPrintDryRunSlotsListsAMissingOverlayByItsSlot(t *testing.T) {
+	installSlotImages(t)
+	header := readRunHeader(t, slotScript(t, "#SLOT: genome default=nothing/here\n"))
+	out := captureFile(t, &os.Stdout, func() { printDryRunSlots(context.Background(), header, "", false) })
+	if !strings.Contains(out, "  genome ") || !strings.Contains(out, "nothing/here  (not installed)") {
+		t.Errorf("slots = %q", out)
 	}
 }

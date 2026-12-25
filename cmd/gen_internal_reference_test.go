@@ -153,3 +153,21 @@ func TestCliUsageAlignsASecondLine(t *testing.T) {
 		t.Errorf("cliUsage = %q, want %q", got, want)
 	}
 }
+
+func TestCliFlagSectionTitles(t *testing.T) {
+	var titles []string
+	for _, group := range cliFlagSections("Flags:\n  --a   A\n\nBuild Flags:\n  --b   B\n\nPack Flags (default: some.key):\n  --c   C\n") {
+		titles = append(titles, group.title)
+	}
+	want := []string{"Flags", "Build flags", "Pack flags (default: some.key)"}
+	if !slices.Equal(titles, want) {
+		t.Errorf("titles = %q, want %q", titles, want)
+	}
+}
+
+func TestCliFlagTableTakesADigit(t *testing.T) {
+	group := cliFlagSections("Flags:\n  -1, --one   One per line\n")[0]
+	if got := group.markdown(); !strings.Contains(got, "| `-1, --one` | One per line |") {
+		t.Errorf("markdown = %q, want a table row", got)
+	}
+}

@@ -82,17 +82,67 @@ func TestRunsInPlace(t *testing.T) {
 	}
 }
 
+func TestCheckRunFlags(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		submit bool
+		array  string
+		typed  []string
+		want   error
+	}{
+		{name: "no flags"},
+		{name: "--no-submit", typed: []string{"no-submit"}},
+		{name: "--submit --no-submit", submit: true, typed: []string{"no-submit"}, want: errSubmitWithNoSubmit},
+		{name: "--array --array-limit", array: "samples.txt", typed: []string{"array-limit"}},
+		{name: "--array-limit", typed: []string{"array-limit"}, want: errArrayLimitNeedsArray},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setRunSubmit(t, tc.submit)
+			setRunArray(t, tc.array)
+			fs := pflag.NewFlagSet("run", pflag.ContinueOnError)
+			fs.String("no-submit", "", "")
+			fs.String("array-limit", "", "")
+			for _, name := range tc.typed {
+				if err := fs.Set(name, "1"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := checkRunFlags(fs); !errors.Is(err, tc.want) {
+				t.Errorf("checkRunFlags = %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
+
+// An uneven --array file is refused naming the first line that has arguments and the line that differs from it.
+func TestBuildArraySpecNamesTheUnevenLines(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "samples.txt")
+	if err := os.WriteFile(file, []byte("\n\na b\nc\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	setRunArray(t, file)
+	if _, err := buildArraySpec(); err == nil || !strings.Contains(err.Error(), "line 3 has 2, line 4 has 1") {
+		t.Errorf("err = %v, want lines 3 and 4 named", err)
+	}
+}
+
+func setRunArray(t *testing.T, file string) {
+	t.Helper()
+	old := runArray
+	runArray = file
+	t.Cleanup(func() { runArray = old })
+}
+
 func TestCheckSubmitFlag(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
-		sub, noSub  bool
+		sub         bool
 		noScheduler bool
 		submitOff   bool
 		want        error
 	}{
 		{name: "flag off"},
 		{name: "ready", sub: true},
-		{name: "with --no-submit", sub: true, noSub: true, want: errSubmitWithNoSubmit},
 		{name: "submission off", sub: true, submitOff: true, want: errSubmitNoScheduler},
 		{name: "no scheduler", sub: true, noScheduler: true, want: errSubmitNoScheduler},
 	} {
@@ -106,7 +156,7 @@ func TestCheckSubmitFlag(t *testing.T) {
 			if tc.submitOff {
 				settingstest.Override(t, "scheduler.submit_job", "false")
 			}
-			if err := checkSubmitFlag(tc.noSub); !errors.Is(err, tc.want) {
+			if err := checkSubmitFlag(); !errors.Is(err, tc.want) {
 				t.Errorf("checkSubmitFlag = %v, want %v", err, tc.want)
 			}
 		})

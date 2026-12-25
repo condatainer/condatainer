@@ -330,8 +330,8 @@ func (h *HTCondorScheduler) parseRuntimeConfig(directives []string) (RuntimeConf
 
 // parseResourceSpec consumes compute resource directives from the directive list.
 //   - Returns a populated ResourceSpec and any remaining (unrecognized) directives.
-//   - Returns nil ResourceSpec on parse error (unparsed).
-func (h *HTCondorScheduler) parseResourceSpec(directives []string) (*ResourceSpec, []string) {
+//   - Returns a nil ResourceSpec and the reason on a parse error (unparsed).
+func (h *HTCondorScheduler) parseResourceSpec(directives []string) (*ResourceSpec, []string, error) {
 	defaults := GetSpecDefaults()
 	rs := &ResourceSpec{
 		Nodes:        1, // HTCondor is inherently single-node
@@ -358,24 +358,21 @@ func (h *HTCondorScheduler) parseResourceSpec(directives []string) (*ResourceSpe
 		case "request_cpus":
 			n, err := strconv.Atoi(value)
 			if err != nil {
-				logParseWarning("HTCondor: invalid request_cpus value %q: %v", value, err)
-				return nil, directives
+				return nil, directives, directiveError(flag, err)
 			}
 			rs.CpusPerTask = n
 
 		case "request_memory":
 			mem, err := parseHTCondorMemory(value)
 			if err != nil {
-				logParseWarning("HTCondor: invalid request_memory value %q: %v", value, err)
-				return nil, directives
+				return nil, directives, directiveError(flag, err)
 			}
 			rs.MemPerNodeMB = mem
 
 		case "request_gpus":
 			n, err := strconv.Atoi(value)
 			if err != nil {
-				logParseWarning("HTCondor: invalid request_gpus value %q: %v", value, err)
-				return nil, directives
+				return nil, directives, directiveError(flag, err)
 			}
 			rs.Gpu = &GpuSpec{
 				Type:  "gpu",
@@ -386,8 +383,7 @@ func (h *HTCondorScheduler) parseResourceSpec(directives []string) (*ResourceSpe
 		case "+maxruntime":
 			secs, err := strconv.ParseInt(value, 10, 64)
 			if err != nil {
-				logParseWarning("HTCondor: invalid +MaxRuntime value %q: %v", value, err)
-				return nil, directives
+				return nil, directives, directiveError(flag, err)
 			}
 			rs.Time = time.Duration(secs) * time.Second
 
@@ -400,7 +396,7 @@ func (h *HTCondorScheduler) parseResourceSpec(directives []string) (*ResourceSpe
 		}
 	}
 
-	return rs, remaining
+	return rs, remaining, nil
 }
 
 // htcondorFullEnv returns flags with getenv set to True, so the job gets the

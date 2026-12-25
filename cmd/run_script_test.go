@@ -35,7 +35,7 @@ func TestRequireInterpreterLineNamesTheAllowedForms(t *testing.T) {
 			t.Fatal(err)
 		}
 		err := requireInterpreterLine(script)
-		if err == nil || !strings.Contains(err.Error(), "#!/bin/env <interpreter>") {
+		if err == nil || !strings.Contains(err.Error(), "#!/usr/bin/env <interpreter>") {
 			t.Errorf("%q: %v", body, err)
 		}
 	}

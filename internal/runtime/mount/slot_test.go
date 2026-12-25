@@ -170,6 +170,18 @@ func TestBindReportsUnboundSlots(t *testing.T) {
 	}
 }
 
+func TestUnboundErrorSaysWhatToType(t *testing.T) {
+	r, index := Decl{Name: "r"}, Decl{Name: "index"}
+	for want, slots := range map[string][]Decl{
+		"slot r has no overlay: give --slot r=OVERLAY":                               {r},
+		"slots r, index have no overlay: give --slot r=OVERLAY --slot index=OVERLAY": {r, index},
+	} {
+		if got := (&UnboundError{Slots: slots}).Error(); got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	}
+}
+
 func TestBindRefuses(t *testing.T) {
 	decls, _ := parse(t, "#SLOT: genome default=a/g choices=a/g,b/g\n#SLOT: open choices=a/x,* default=a/x\n")
 	for name, tc := range map[string]struct {

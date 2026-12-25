@@ -132,9 +132,10 @@ func warnIgnoredRunFlags(fs *pflag.FlagSet, specs *scheduler.ScriptSpecs) {
 
 // Reasons --submit is refused. It never falls back to a local run.
 var (
-	errSubmitWithNoSubmit  = errors.New("--submit and --no-submit cannot be used together")
-	errSubmitNoScheduler   = errors.New("--submit needs a scheduler, and none is available (job submission is off or none was found)")
-	errSubmitOnNeedsSubmit = errors.New("--submit-on picks the node the job is submitted from, so it needs --submit inside a container")
+	errSubmitWithNoSubmit   = errors.New("--submit and --no-submit cannot be used together")
+	errSubmitNoScheduler    = errors.New("--submit needs a scheduler, and none is available (job submission is off or none was found)")
+	errArrayLimitNeedsArray = errors.New("--array-limit needs --array")
+	errSubmitOnNeedsSubmit  = errors.New("--submit-on picks the node the job is submitted from, so it needs --submit inside a container")
 )
 
 // jobIDRe matches a single scheduler job ID.
@@ -246,6 +247,9 @@ func init() {
 }
 
 func runScript(cmd *cobra.Command, args []string) error {
+	if err := checkRunFlags(cmd.Flags()); err != nil {
+		ExitWithError("%v", err)
+	}
 	switch {
 	case runSubmit && runInsideContainer():
 		return submitThroughHost(cmd, args)
@@ -368,14 +372,7 @@ func runScript(cmd *cobra.Command, args []string) error {
 	}
 
 	// CLI -c/-m/-t/-g resource overrides (highest priority, only when spec is parsed)
-	switch {
-	case scriptSpecs == nil || jobKeepsResources():
-	case scheduler.IsUnparsed(scriptSpecs):
-		// The resource directives could not be fully parsed, so overrides cannot be applied; warn if the user specified any.
-		if runCPU > 0 || runMem != "" || runTime != "" || runGPU != "" {
-			utils.PrintWarning("Resource flags ignored: the script's directives could not be parsed")
-		}
-	case scriptSpecs.Spec != nil:
+	if scriptSpecs != nil && scriptSpecs.Spec != nil && !jobKeepsResources() {
 		scriptSpecs.Spec.Override(resFlags.override(scriptSpecs.Spec))
 	}
 
@@ -386,7 +383,7 @@ func runScript(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	if err := checkSubmitFlag(cmd.Flags().Changed("no-submit")); err != nil {
+	if err := checkSubmitFlag(); err != nil {
 		ExitWithError("%v", err)
 	}
 
@@ -546,15 +543,21 @@ func runsInPlace() bool {
 	return runInsideContainer() || (scheduler.IsInsideJob() && !runSubmit)
 }
 
-// checkSubmitFlag refuses --submit where it cannot submit, so it never runs the script locally instead.
-//   - noSubmitSet is whether --no-submit was typed. A config that turns submission off is the same refusal as no scheduler.
-func checkSubmitFlag(noSubmitSet bool) error {
+// checkRunFlags refuses typed flags that conflict, or that lack the flag they belong to.
+func checkRunFlags(fs *pflag.FlagSet) error {
 	switch {
-	case !runSubmit:
-		return nil
-	case noSubmitSet:
+	case runSubmit && fs.Changed("no-submit"):
 		return errSubmitWithNoSubmit
-	case !scheduler.Enabled() || scheduler.ActiveScheduler() == nil:
+	case fs.Changed("array-limit") && runArray == "":
+		return errArrayLimitNeedsArray
+	}
+	return nil
+}
+
+// checkSubmitFlag refuses --submit where it cannot submit, so it never runs the script locally instead.
+//   - A config that turns submission off is the same refusal as no scheduler.
+func checkSubmitFlag() error {
+	if runSubmit && (!scheduler.Enabled() || scheduler.ActiveScheduler() == nil) {
 		return errSubmitNoScheduler
 	}
 	return nil
@@ -736,12 +739,12 @@ func resolveScriptAndSpecs(scriptPath string, job jobrequest.Request, subjects j
 
 // readRunScript refuses a script that is not a run script, and reads its run header.
 //   - A header the run does not read is refused here, before anything is resolved or submitted.
-//   - shown names the script in what is printed.
+//   - shown is the path of the same script to print.
 func readRunScript(script, shown string) runscript.Header {
-	if err := requireInterpreterLine(script); err != nil {
+	if err := requireInterpreterLine(shown); err != nil {
 		ExitWithError("%v", err)
 	}
-	if err := requireNotBuildRecipe(script); err != nil {
+	if err := requireNotBuildRecipe(shown); err != nil {
 		ExitWithError("%v", err)
 	}
 	text, err := os.ReadFile(script)
@@ -813,7 +816,7 @@ func runRefusals(header runscript.Header, specs *scheduler.ScriptSpecs, arraySpe
 		_, reasons = startBinds(header.Binds, runBindPaths)
 	}
 	if scheduler.IsUnparsed(specs) {
-		reasons = append(reasons, "the scheduler directives could not be fully parsed")
+		reasons = append(reasons, fmt.Sprintf("the scheduler directives cannot be read: %v", specs.SpecErr))
 	}
 	if arraySpec != nil && len(arraySpec.BlankLines) > 0 {
 		reasons = append(reasons, fmt.Sprintf("the --array file has blank lines (line %s)", joinInts(arraySpec.BlankLines)))
@@ -1495,7 +1498,7 @@ func buildArraySpec() (*scheduler.ArraySpec, error) {
 		return nil, fmt.Errorf("--array: cannot read input file %q: %w", absFile, err)
 	}
 	var sampleArgs []string
-	expectedArgCount := -1
+	expectedArgCount, firstLine := -1, 0
 	count := 0
 	var blankLines []int
 	for lineNum, line := range strings.Split(strings.TrimRight(string(data), "\r\n"), "\n") {
@@ -1507,11 +1510,11 @@ func buildArraySpec() (*scheduler.ArraySpec, error) {
 		count++
 		tokens := shellSplitLine(line)
 		if expectedArgCount == -1 {
-			expectedArgCount = len(tokens)
+			expectedArgCount, firstLine = len(tokens), lineNum+1
 			sampleArgs = tokens
 		} else if len(tokens) != expectedArgCount {
-			return nil, fmt.Errorf("--array: line %d has %d arg(s) but line 1 has %d; all lines must have the same number of arguments",
-				lineNum+1, len(tokens), expectedArgCount)
+			return nil, fmt.Errorf("--array: every line needs the same number of arguments: line %d has %d, line %d has %d",
+				firstLine, expectedArgCount, lineNum+1, len(tokens))
 		}
 	}
 	if count == 0 {

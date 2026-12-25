@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -190,11 +191,11 @@ func TestDryRunRefusalsNamesAMissingDependency(t *testing.T) {
 
 // Directives that could not be parsed and blank lines in the array file stop the run before its dependencies are read.
 func TestDryRunRefusalsNamesWhatStopsTheRunBeforeItsDependencies(t *testing.T) {
-	specs := &scheduler.ScriptSpecs{HasDirectives: true}
+	specs := &scheduler.ScriptSpecs{HasDirectives: true, SpecErr: errors.New("--ntasks=x: not a whole number")}
 	array := &scheduler.ArraySpec{BlankLines: []int{3}}
 
 	got := dryRunRefusals(context.Background(), "", runscript.Header{}, specs, array, &projectContext{}, []string{"--array"})
-	if len(got) != 2 || !strings.Contains(got[0], "directives") || !strings.Contains(got[1], "blank lines (line 3)") {
+	if len(got) != 2 || !strings.Contains(got[0], "--ntasks=x") || !strings.Contains(got[1], "blank lines (line 3)") {
 		t.Fatalf("refusals = %q, want the directives, then the blank lines", got)
 	}
 }

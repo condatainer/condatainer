@@ -885,7 +885,7 @@ func (b *BuildObject) resolveResourceSpec() error {
 	// Scheduler directives were found but resource parsing failed (unsupported flags).
 	// Build cannot proceed without a normalized resource spec.
 	if scheduler.IsUnparsed(specs) {
-		return fmt.Errorf("build script %s has unsupported scheduler directives; remove or fix them", name)
+		return fmt.Errorf("build script %s has scheduler directives that cannot be read: %w", name, specs.SpecErr)
 	}
 
 	// Resolve using the priority chain: DefaultSpec() → script → job resources.

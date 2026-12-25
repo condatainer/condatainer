@@ -325,8 +325,8 @@ func (p *PbsScheduler) parseRuntimeConfig(directives []string) (RuntimeConfig, [
 
 // parseResourceSpec consumes PBS resource directives from the directive list.
 //   - Returns a populated ResourceSpec and any unconsumed directives.
-//   - Returns nil ResourceSpec on any parse error (unparsed).
-func (p *PbsScheduler) parseResourceSpec(directives []string) (*ResourceSpec, []string) {
+//   - Returns a nil ResourceSpec and the reason on any parse error (unparsed).
+func (p *PbsScheduler) parseResourceSpec(directives []string) (*ResourceSpec, []string, error) {
 	defaults := GetSpecDefaults()
 	rs := &ResourceSpec{
 		CpusPerTask:  defaults.CpusPerTask,
@@ -352,8 +352,7 @@ func (p *PbsScheduler) parseResourceSpec(directives []string) (*ResourceSpec, []
 
 		resourceStr := strings.TrimSpace(strings.TrimPrefix(flag, "-l"))
 		if err := p.parseResourceList(resourceStr, rs); err != nil {
-			logParseWarning("PBS: failed to parse resource directive %q: %v", flag, err)
-			return nil, directives
+			return nil, directives, directiveError(flag, err)
 		}
 	}
 
@@ -363,7 +362,7 @@ func (p *PbsScheduler) parseResourceSpec(directives []string) (*ResourceSpec, []
 		rs.Nodes = 1
 	}
 
-	return rs, unconsumed
+	return rs, unconsumed, nil
 }
 
 // parseResourceList parses PBS -l resource specifications

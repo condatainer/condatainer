@@ -44,6 +44,16 @@ func choiceFlag(cmd *cobra.Command, value *string, name, short string, choices c
 	cmd.RegisterFlagCompletionFunc(name, cobra.FixedCompletions(choices.Names(), cobra.ShellCompDirectiveNoFileComp)) //nolint:errcheck
 }
 
+// firstArgCompletion completes the first argument with names, and offers nothing after it.
+func firstArgCompletion(names []string) cobra.CompletionFunc {
+	return func(_ *cobra.Command, args []string, _ string) ([]string, cobra.ShellCompDirective) {
+		if len(args) > 0 {
+			return nil, cobra.ShellCompDirectiveNoFileComp
+		}
+		return names, cobra.ShellCompDirectiveNoFileComp
+	}
+}
+
 // layerFlag declares --layer. help starts its description, before the layers, and note ends it.
 func layerFlag(cmd *cobra.Command, value *string, help, note string) {
 	choiceFlag(cmd, value, "layer", "l", config.LayerChoices, help, note)

@@ -24,13 +24,15 @@ With identity:
 The choice is saved in the lock.`,
 		Example: `  condatainer project set-match identity     # Require the exact pinned builds
   condatainer project set-match equivalence  # Accept equivalent builds`,
-		Args:         cobra.ExactArgs(1),
-		SilenceUsage: true,
+		Args:              cobra.ExactArgs(1),
+		SilenceUsage:      true,
+		ValidArgsFunction: firstArgCompletion(lock.Matches.Names()),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			mode := lock.Match(args[0])
-			if mode != lock.MatchEquivalence && mode != lock.MatchIdentity {
-				return fmt.Errorf("unknown match %q: use %q or %q", args[0], lock.MatchEquivalence, lock.MatchIdentity)
+			name, err := lock.Matches.Parse(args[0])
+			if err != nil {
+				return fmt.Errorf("unknown match %q: %w", args[0], err)
 			}
+			mode := lock.Match(name)
 			root, err := projectRoot(true)
 			if err != nil {
 				return err

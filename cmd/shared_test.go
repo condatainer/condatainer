@@ -202,13 +202,16 @@ func TestFlagBinds(t *testing.T) {
 	}
 }
 
-// Every command with --layer completes it.
-func TestLayerFlagCompletion(t *testing.T) {
+// Every command with --layer or --source completes it.
+func TestLayerAndSourceFlagCompletion(t *testing.T) {
 	var check func(*cobra.Command)
 	check = func(cmd *cobra.Command) {
-		if cmd.Flags().Lookup("layer") != nil {
-			if _, ok := cmd.GetFlagCompletionFunc("layer"); !ok {
-				t.Errorf("%s does not complete --layer", cmd.CommandPath())
+		for _, name := range []string{"layer", "source"} {
+			if cmd.Flags().Lookup(name) == nil {
+				continue
+			}
+			if _, ok := cmd.GetFlagCompletionFunc(name); !ok {
+				t.Errorf("%s does not complete --%s", cmd.CommandPath(), name)
 			}
 		}
 		for _, sub := range cmd.Commands() {

@@ -632,7 +632,9 @@ async function saveHelperConfigModal() {
     _applyConfigPlaceholders();
     _applySlotPlaceholders();
     closeModal('hcfg-modal');
-  } catch {}
+  } catch (e) {
+    showProgressError('Saving defaults', String(e));
+  }
 }
 
 function resetStartForm(helper) {
@@ -1743,10 +1745,10 @@ async function startHelper() {
     if (empty) hasEmpty = true;
   });
   if (hasEmpty) return;
-  // Memory and walltime go as typed; the server reads a plain number as GB or hours.
+  // CPUs, memory and walltime go as typed; the server checks them and reads a plain number as GB or hours.
   const _rv  = id => { const e = gid(id); return e.value.trim() || e.placeholder; };
   const body = {
-    cpu:     parseInt(_rv('cfg-cpu')) || 0,
+    cpu:     _rv('cfg-cpu'),
     mem:     _rv('cfg-mem'),
     time:    _rv('cfg-wall'),
     gpu:     gid('cfg-gpu').value.trim() || gid('cfg-gpu').placeholder || '',

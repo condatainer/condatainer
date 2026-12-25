@@ -24,7 +24,10 @@ var helperConfigCmd = &cobra.Command{
 	SilenceUsage: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		refuseInsideJob(cmd)
-		scriptPath, _ := config.FindHelperScript(args[0])
+		scriptPath, err := config.FindHelperScript(args[0])
+		if err != nil {
+			return fmt.Errorf("helper %s not found", args[0])
+		}
 		return runHelperConfig(args[0], scriptPath, args[1:])
 	},
 	ValidArgsFunction: completeHelperConfig,
@@ -53,13 +56,9 @@ func runHelperConfig(name, scriptPath string, args []string) error {
 	}
 
 	// Read the header once: list, set and -h need its slots, parameters and resources.
-	var h helperscript.Header
-	var spec *scheduler.ResourceSpec
-	if scriptPath != "" {
-		h, _ = helperscript.Read(scriptPath)
-		h.Slots = helper.SlotsAt(h.Slots, "")
-		spec = helper.ResolveHelperSpec(h)
-	}
+	h, _ := helperscript.Read(scriptPath)
+	h.Slots = helper.SlotsAt(h.Slots, "")
+	spec := helper.ResolveHelperSpec(h)
 	slots, params := h.Slots, h.Params
 
 	switch sub {
@@ -134,16 +133,14 @@ func runHelperConfig(name, scriptPath string, args []string) error {
 			return v
 		}
 		cpuDef, memDef, timeDef := "", "", ""
-		if spec != nil {
-			if spec.CpusPerTask > 0 {
-				cpuDef = fmt.Sprintf("%d", spec.CpusPerTask)
-			}
-			if mb := spec.GetMemPerNodeMB(); mb > 0 {
-				memDef = units.FormatSizeInput(mb)
-			}
-			if spec.Time > 0 {
-				timeDef = units.FormatDuration(spec.Time)
-			}
+		if spec.CpusPerTask > 0 {
+			cpuDef = fmt.Sprintf("%d", spec.CpusPerTask)
+		}
+		if mb := spec.GetMemPerNodeMB(); mb > 0 {
+			memDef = units.FormatSizeInput(mb)
+		}
+		if spec.Time > 0 {
+			timeDef = units.FormatDuration(spec.Time)
 		}
 		rows = append(rows,
 			configRow{"cpu", resDefault(cpuDef)},

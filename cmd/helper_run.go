@@ -425,8 +425,6 @@ func runHelperRun(cmd *cobra.Command, args []string) error {
 		return ui.SingletonRunning(scriptName, running, serverPort)
 	}
 
-	helper.EnsureServer()
-
 	// When -e is unset, look in cwd (preferring env-$USER.img over env.img).
 	// An explicit -e value is used literally; -e - opts out.
 	if !postFlags.envSet && (opts.EnvImg == "" || opts.EnvImg == "env.img") {
@@ -464,6 +462,9 @@ func runHelperRun(cmd *cobra.Command, args []string) error {
 		utils.PrintMessage("Not started.")
 		return nil
 	}
+
+	// Started only for a run that goes ahead: a refused or declined one needs no dashboard.
+	helper.EnsureServer()
 
 	// Execute: submit to scheduler or run headless.
 	helperID, err := helper.ExecutePlan(ctx, plan)

@@ -451,6 +451,7 @@ func helperConfigReplyOf(cfg map[string]string) helperConfigReply {
 //   - GET returns the saved per-helper key=value config, as helperConfigReply.
 //   - POST accepts a JSON object of updates; empty string value deletes the key. A mem or time is stored with its unit, and one that does not parse is a 400.
 //   - A key that is not a run setting, slot.NAME or param.NAME the helper declares, or a value it does not take, is a 400.
+//   - A POST for a helper that is not installed is a 404.
 func (s *srv) handleHelperConfig(w http.ResponseWriter, r *http.Request, name string) {
 	switch r.Method {
 	case http.MethodGet:
@@ -460,6 +461,11 @@ func (s *srv) handleHelperConfig(w http.ResponseWriter, r *http.Request, name st
 		}
 		writeJSON(w, helperConfigReplyOf(cfg))
 	case http.MethodPost:
+		scriptPath, err := config.FindHelperScript(name)
+		if err != nil {
+			http.Error(w, "helper "+name+" not found", http.StatusNotFound)
+			return
+		}
 		var updates map[string]string
 		if err := json.NewDecoder(r.Body).Decode(&updates); err != nil {
 			http.Error(w, "bad request body", http.StatusBadRequest)
@@ -469,11 +475,8 @@ func (s *srv) handleHelperConfig(w http.ResponseWriter, r *http.Request, name st
 		if cfg == nil {
 			cfg = map[string]string{}
 		}
-		var h helperscript.Header
-		if scriptPath, err := config.FindHelperScript(name); err == nil {
-			h, _ = helperscript.Read(scriptPath)
-			h.Slots = mount.ForDistro(h.Slots, queryDistro(r))
-		}
+		h, _ := helperscript.Read(scriptPath)
+		h.Slots = mount.ForDistro(h.Slots, queryDistro(r))
 		for lk, v := range updates {
 			if v == "" {
 				delete(cfg, lk)
@@ -566,7 +569,7 @@ func (s *srv) handleHelperStart(w http.ResponseWriter, r *http.Request, name str
 	}
 
 	type startReq struct {
-		CPU       int               `json:"cpu"`
+		CPU       string            `json:"cpu"`
 		Mem       string            `json:"mem"`
 		Time      string            `json:"time"`
 		GPU       string            `json:"gpu"`
@@ -593,10 +596,15 @@ func (s *srv) handleHelperStart(w http.ResponseWriter, r *http.Request, name str
 	}
 
 	var startOverrides *scheduler.ResourceSpec
-	if req.CPU > 0 || req.Mem != "" || req.Time != "" || req.GPU != "" {
+	if req.CPU != "" || req.Mem != "" || req.Time != "" || req.GPU != "" {
 		startOverrides = &scheduler.ResourceSpec{}
-		if req.CPU > 0 {
-			startOverrides.CpusPerTask = req.CPU
+		if req.CPU != "" {
+			cpu, err := helper.NormalizeConfigValue("cpu", req.CPU)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			startOverrides.CpusPerTask, _ = strconv.Atoi(cpu)
 		}
 		mb, err := units.ParseSizeInput(req.Mem)
 		if err != nil {

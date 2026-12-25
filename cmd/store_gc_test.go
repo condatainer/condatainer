@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -46,6 +47,40 @@ func TestWriteCollection(t *testing.T) {
 		}
 		if e := entries[0]; e.Name != "old/1" || e.Age != 7200 || e.Basis != "ctime" || e.Size != 1024 || e.Layout != store.LayoutStored {
 			t.Errorf("entry = %+v", e)
+		}
+	}
+}
+
+// The report goes directory by directory: what can be deleted, then what is kept and why.
+func TestGCRows(t *testing.T) {
+	ref := func(digest string) meta.KeyRef { return meta.KeyRef{SHA256: strings.Repeat(digest, 64)} }
+	const day = 24 * time.Hour
+	rows := gcRows(&store.GCReport{
+		Dirs: []string{"/near", "/far"},
+		Collectable: []store.Collectable{
+			{Root: "/far", Name: "star/2.7", Identity: ref("a"), Size: 2048, Age: 45*day + 3*time.Hour, Basis: store.BasisAtime},
+			{Root: "/near", Path: "/near/store/x.sqf.part", Staging: true, Age: 2 * day, Basis: store.BasisCtime},
+		},
+		Retained: []store.Retained{
+			{Root: "/near", Name: "igv/2", Identity: ref("b"), Path: "/near/store/i.sqf", Reason: "/near/store/i.sqf is currently in use"},
+			{Root: "/near", Name: "igv/1", Identity: ref("d"), Path: "/near/store/p.sqf", Reason: "/near/store/p.sqf is write-protected; chmod +w to allow changes"},
+			{Root: "/near", Name: "igv/3", Identity: ref("c"), Age: 90 * time.Minute, Basis: store.BasisMtime, Reason: "mtime is 1h30m old"},
+			{Path: "/near/store/bad.sqf", Reason: "keys do not match", Invalid: true},
+		},
+	})
+	want := [][3]string{
+		{"/near", "x.sqf.part", "can be deleted, last changed 2d ago"},
+		{"/near", "igv/2@bbbbbbbbbbbb", "kept, currently in use"},
+		{"/near", "igv/1@dddddddddddd", "kept, write-protected"},
+		{"/near", "igv/3@cccccccccccc", "kept, last changed 1h ago"},
+		{"/far", "star/2.7@aaaaaaaaaaaa", "can be deleted, last read 45d ago"},
+	}
+	if len(rows) != len(want) {
+		t.Fatalf("rows = %+v, want %d", rows, len(want))
+	}
+	for i, row := range rows {
+		if got := [3]string{row.root, row.label, row.status}; got != want[i] {
+			t.Errorf("row %d = %q, want %q", i, got, want[i])
 		}
 	}
 }

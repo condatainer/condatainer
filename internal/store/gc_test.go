@@ -87,6 +87,9 @@ func TestGCKeepsAnEntryInsideTheGrace(t *testing.T) {
 	if reason := retained(report)[path]; !strings.Contains(reason, "grace") {
 		t.Errorf("retained for %q, want the grace reason", reason)
 	}
+	if kept := report.Retained[0]; kept.Name != "star/2.7" || kept.Identity.SHA256 != idA || kept.Root != root || kept.Size == 0 || kept.Basis == "" {
+		t.Errorf("retained = %+v, want the entry described", kept)
+	}
 }
 
 // An abandoned .part is crash debris rather than an artifact, so it is reported

@@ -57,6 +57,15 @@ type Collectable struct {
 type Retained struct {
 	Path   string `json:"path"`
 	Reason string `json:"reason"`
+	// Root, Name, Identity and Size describe a verified entry. A partial file has
+	// only the root and size, and an entry that could not be read has none.
+	Root     string      `json:"root,omitempty"`
+	Name     string      `json:"name,omitempty"`
+	Identity meta.KeyRef `json:"identity,omitzero"`
+	Size     int64       `json:"size,omitempty"`
+	// Age and Basis are set when the entry is kept for its age.
+	Age   time.Duration `json:"age,omitempty"`
+	Basis Basis         `json:"basis,omitempty"`
 	// Invalid marks an entry that could not be verified, so no grace frees it.
 	Invalid bool `json:"invalid,omitempty"`
 }
@@ -167,20 +176,23 @@ func judge(path, root string, verified map[string]Candidate, invalid map[string]
 	if staging {
 		window = StagingGrace
 	}
+	candidate, known := verified[path]
+	keep := func(reason string) *Retained {
+		return &Retained{Path: path, Reason: reason, Root: root, Name: candidate.Name, Identity: candidate.Identity, Size: info.Size()}
+	}
 	age, basis := ageOf(info, now)
 	if age < window {
-		return nil, &Retained{Path: path,
-			Reason: fmt.Sprintf("%s is %s old, within the %s grace", basis, units.FormatDuration(age), units.FormatDuration(window))}
+		kept := keep(fmt.Sprintf("%s is %s old, within the %s grace", basis, units.FormatDuration(age), units.FormatDuration(window)))
+		kept.Age, kept.Basis = age, basis
+		return nil, kept
 	}
-
-	candidate, known := verified[path]
 	if !staging && !known {
 		return nil, &Retained{Path: path, Reason: "not a store entry"}
 	}
 
 	lock, err := image.AcquireLock(path, true)
 	if err != nil {
-		return nil, &Retained{Path: path, Reason: err.Error()}
+		return nil, keep(err.Error())
 	}
 	lock.Close() //nolint:errcheck
 

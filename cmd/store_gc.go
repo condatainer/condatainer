@@ -5,8 +5,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
+	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/report"
@@ -123,17 +126,16 @@ func newStoreGCCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "gc",
 		Short: "Report reclaimable store entries, or delete them",
-		Long: `Report which store entries can be deleted and how much space that frees.
+		Long: `List the store entries, and say which can be deleted or why one is kept.
 
-- It lists what can be deleted, then asks before deleting. -y answers yes.
-- A deletable entry is past the grace period, unused, and matches its identity.
-- One that cannot be verified is kept. Delete it with ` + "`store remove`" + `.
-- Age is the newest of the access, modification and change times.
-- Each row names the deciding time. All "ctime" means no access times are kept.
-- Deleting requires -l.`,
+- An entry can be deleted once it was not read or changed for the grace period.
+- One in use, write-protected or that cannot be verified is always kept.
+- To delete one that cannot be verified, use ` + "`store remove`" + `.
+- If every row says "last changed", the file system keeps no access times.
+- Deleting requires -l. It asks first, and -y answers yes.`,
 		Example: `  condatainer store gc
-  condatainer store gc --layer user --grace 60
-  condatainer store gc --layer user -y`,
+  condatainer store gc -l user --grace 60
+  condatainer store gc -l user -y`,
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -177,39 +179,106 @@ func newStoreGCCmd() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().IntVar(&graceDay, "grace", 0, "Never collect an entry younger than this many days (0 uses store_gc_grace)")
+	cmd.Flags().IntVar(&graceDay, "grace", 0, "Keep entries younger than N days (0: store_gc_grace)")
 	storeLayerFlag(cmd, &layer, "Limit to a layer")
 	jsonFlag(cmd.Flags(), &jsonOut)
 	return cmd
 }
 
-// printGCReport shows what was found, largest first. An entry that cannot be
-// verified is a warning, since no later run frees it. The other kept entries are
-// a count, with their reasons at debug level.
+// printGCReport lists the entries by images directory, each with what happens to
+// it: the ones that can be deleted first, largest first, then the kept ones.
+//   - An entry that cannot be verified is a warning, since no later run frees it.
 func printGCReport(found *store.GCReport) {
-	for _, entry := range found.Collectable {
-		label := entry.Name
-		if entry.Staging {
-			label = "abandoned staging file"
+	rows := gcRows(found)
+	labelWidth, sizeWidth := 0, 0
+	for _, row := range rows {
+		labelWidth, sizeWidth = max(labelWidth, len(row.label)), max(sizeWidth, len(row.size))
+	}
+	root := ""
+	for _, row := range rows {
+		if row.root != root {
+			if root != "" {
+				fmt.Println()
+			}
+			root = row.root
+			fmt.Println(dirHeader(root))
 		}
-		fmt.Fprintf(os.Stdout, "  %-10s %-28s %8s  %s (%s)\n", "collectable", label,
-			units.FormatSize(entry.Size), entry.Path,
-			fmt.Sprintf("%s %s", entry.Basis, units.FormatDuration(entry.Age)))
+		fmt.Printf("%-*s  %*s  %s\n", labelWidth, row.label, sizeWidth, row.size, row.status)
 	}
 	for _, entry := range found.Retained {
-		if entry.Invalid {
-			utils.PrintWarning("Kept %s: cannot be verified: %s", entry.Path, entry.Reason)
-			continue
+		if entry.Root == "" {
+			utils.PrintWarning("Kept %s: %s", entry.Path, keptCause(entry))
 		}
-		utils.PrintDebug("kept %s: %s", entry.Path, entry.Reason)
 	}
 	if len(found.Collectable) == 0 {
-		utils.PrintSuccess("Nothing to collect (%s kept, grace %s).",
+		utils.PrintSuccess("Nothing to delete (%s kept, grace %s).",
 			entryCount(len(found.Retained)), units.FormatDuration(found.Grace))
 		return
 	}
-	utils.PrintSuccess("%s collectable, %s reclaimable%s.",
+	utils.PrintSuccess("%s can be deleted, %s in total%s.",
 		entryCount(len(found.Collectable)), units.FormatSize(found.Reclaimable), config.LayerNote(collectablePaths(found)...))
+}
+
+// gcRow is one line of the report of store gc.
+type gcRow struct{ root, label, size, status string }
+
+// gcRows words the entries of a report, directory by directory in scan order.
+func gcRows(found *store.GCReport) []gcRow {
+	var rows []gcRow
+	for _, root := range found.Dirs {
+		for _, entry := range found.Collectable {
+			if entry.Root == root {
+				rows = append(rows, gcRow{root, gcLabel(entry.Name, entry.Identity, entry.Path), units.FormatSize(entry.Size),
+					"can be deleted, " + lastTouched(entry.Basis, entry.Age)})
+			}
+		}
+		for _, entry := range found.Retained {
+			if entry.Root == root {
+				rows = append(rows, gcRow{root, gcLabel(entry.Name, entry.Identity, entry.Path), units.FormatSize(entry.Size),
+					"kept, " + keptCause(entry)})
+			}
+		}
+	}
+	return rows
+}
+
+// gcLabel is an entry's address, or the filename of a partial file, which has none.
+func gcLabel(name string, identity meta.KeyRef, path string) string {
+	if name == "" {
+		return filepath.Base(path)
+	}
+	return storeAddress(store.Candidate{Name: name, Identity: identity})
+}
+
+// keptCause says why an entry is kept, without the path its reason may start with
+// or the advice that may follow it.
+func keptCause(entry store.Retained) string {
+	switch {
+	case entry.Basis != "":
+		return lastTouched(entry.Basis, entry.Age)
+	case entry.Invalid:
+		return "cannot be verified: " + entry.Reason
+	}
+	cause, _, _ := strings.Cut(strings.TrimPrefix(entry.Reason, entry.Path+" "), "; ")
+	return strings.TrimPrefix(cause, "is ")
+}
+
+// lastTouched words an entry's age in its largest unit. Only an access time says that it was read.
+func lastTouched(basis store.Basis, age time.Duration) string {
+	verb := "changed"
+	if basis == store.BasisAtime {
+		verb = "read"
+	}
+	unit := time.Minute
+	switch {
+	case age >= 24*time.Hour:
+		unit = 24 * time.Hour
+	case age >= time.Hour:
+		unit = time.Hour
+	case age < time.Minute:
+		return "last " + verb + " just now"
+	}
+	return fmt.Sprintf("last %s %s ago", verb, units.FormatDuration(age.Truncate(unit)))
 }
 
 // entryCount words a number of store entries, such as "1 entry" or "3 entries".

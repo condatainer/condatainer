@@ -151,17 +151,17 @@ condatainer store use ubuntu24/base@<identity> -l user  # The old build moves in
 Over time, obsolete builds in the store can consume disk space. Clean them up using `condatainer store gc`:
 
 ```bash
-# Report overlays that are eligible for deletion
+# List the builds in the store, and why each can be deleted or is kept
 condatainer store gc
 
 # Delete them from your personal layer, after asking
-condatainer store gc --layer user
+condatainer store gc -l user
 ```
 
 **Garbage Collection Rules:**
 
 - **Grace Period:** An overlay has not been accessed or modified within the grace period (`store_gc_grace`, 30 days by default).
-- **Safety Scope:** Deleting requires `--layer`, ensuring garbage collection only affects the specific layer.
+- **Safety Scope:** Deleting requires `-l`, ensuring garbage collection only affects the specific layer.
 - **Write-Protection:** Read-only overlays cannot be deleted by `gc`.
 - **Unverified Builds:** A file that CondaTainer cannot read or match to its identity is kept, with a warning. Delete it with `condatainer store remove`, which asks first.
 - **Projects:** A project lock does not prevent an unused store overlay from being cleaned up. Run `project restore` for overlay restore.

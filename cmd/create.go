@@ -392,7 +392,7 @@ func init() {
 			fmt.Fprintf(cmd.OutOrStderr(), "\nBuild Flags:\n%s", flagUsages(build))
 		}
 		if compress.HasFlags() {
-			fmt.Fprintf(cmd.OutOrStderr(), "\nCompression Flags:\n%s", flagUsages(compress))
+			fmt.Fprintf(cmd.OutOrStderr(), "\nCompression Flags (default: build.compress_args):\n%s", flagUsages(compress))
 		}
 		if cmd.HasAvailableInheritedFlags() {
 			fmt.Fprintf(cmd.OutOrStderr(), "\nGlobal Flags:\n%s", wrappedFlagUsages(cmd.InheritedFlags()))

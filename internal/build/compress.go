@@ -11,10 +11,10 @@ type CompressOption struct {
 var CompressOptions = []CompressOption{
 	{"gzip", "-comp gzip", "Use gzip compression"},
 	{"lz4", "-comp lz4", "Use lz4 compression"},
-	{"zstd", "-comp zstd -Xcompression-level 14", "Use zstd compression level 14"},
 	{"zstd-fast", "-comp zstd -Xcompression-level 3", "Use zstd compression level 3"},
-	{"zstd-medium", "-comp zstd -Xcompression-level 8", "Use zstd compression level 8"},
-	{"zstd-high", "-comp zstd -Xcompression-level 19", "Use zstd compression level 19"},
+	{"zstd", "-comp zstd -Xcompression-level 8", "Use zstd compression level 8"},
+	{"zstd-high", "-comp zstd -Xcompression-level 14", "Use zstd compression level 14"},
+	{"zstd-max", "-comp zstd -Xcompression-level 19", "Use zstd compression level 19"},
 }
 
 // ArgsForCompress returns the full mksquashfs arguments corresponding to a

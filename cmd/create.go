@@ -138,24 +138,38 @@ func createJobFlagsFor(layer string) []string {
 }
 
 var createCmd = &cobra.Command{
-	Use:     "create [flags] [packages... | scripts...]",
+	// The second usage line is indented as cobra indents the first.
+	Use:     "create [flags] [packages...]\n  condatainer create --needed-by [flags] <scripts or directories...>",
 	Aliases: []string{"install", "i"},
-	Short:   "Create a read-only SquashFS overlay",
-	Long: `Create a read-only SquashFS overlay.
+	Short:   "Build or pull read-only overlays",
+	Long: `Build read-only .sqf overlays, or pull prebuilt ones.
 
---update     moves an overlay that is in use into the store.
---needed-by  refuses a script in a project. Use project restore.
---dry-run    exits 3 if build jobs were submitted to a scheduler.`,
-	Example: `  condatainer create samtools/1.22              # From Conda
-  condatainer create orad/2.7.0                 # From a source
-  condatainer create --source lab star/2.7.11b  # From the lab source
-  condatainer create code-server --latest       # The newest, not an installed
+What to build from:
+  samtools/1.22     A recipe, or else a Conda package
+  -n NAME pkg pkg   Several Conda packages in one overlay
+  -f FILE           A Conda file, a script, a definition or a .sif image
+  --from SOURCE     An image such as docker://ubuntu:24.04, or a downloaded app
+  --needed-by FILE  Everything your scripts declare
+
+Where the overlay goes:
+- Each package becomes an overlay with its name. -l chooses the layer.
+- -n sets the name. -p writes a file instead, such as ./env.sqf.
+- -f without -n or -p writes the overlay next to the file.
+
+- An installed overlay is skipped. -u builds it again.
+- create exits 3 when it submitted build jobs to the scheduler.
+- For the scripts of a project, use project restore, not --needed-by.`,
+	Example: `  condatainer create samtools/1.22
+  condatainer create samtools --latest          # The newest, not an installed
+  condatainer create --source lab star/2.7.11b  # Only from the source lab
   condatainer create -n nvim nvim nodejs        # Several packages, one overlay
-  condatainer create matplotlib pandas -p /path
-  condatainer create -f environment.yml -p myenv
-  condatainer create --from docker://ubuntu:22.04 -p ubuntu
+  condatainer create -p ./plot matplotlib pandas
+  condatainer create -f environment.yml -p ./myenv
+
+  # An app you download, and an input a recipe asks for
   condatainer create --from app-1.2-linux-x64.tar.gz -n app/1.2
   condatainer create --input crx=cellranger-9.0.1.tar.gz cellranger/9.0.1
+
   condatainer create --needed-by run.sh         # Install what a script declares
   condatainer create --needed-by src/ -y        # Skip the question`,
 	SilenceUsage: true,
@@ -307,9 +321,9 @@ func init() {
 	// Register Flags
 	f := createCmd.Flags()
 	createFlagSet = f
-	f.StringVarP(&createName, "name", "n", "", "Custom name for the overlay (with --prefix: the name recorded in it)")
-	f.StringVarP(&createPrefix, "prefix", "p", "", "Custom prefix path for the overlay")
-	f.StringVarP(&createFile, "file", "f", "", "Path to definition file (.yaml, .txt, .sh, .def, .sif, or a sandbox dir)")
+	f.StringVarP(&createName, "name", "n", "", "Name of the overlay, such as app/1.2 (with --prefix: the name recorded in it)")
+	f.StringVarP(&createPrefix, "prefix", "p", "", "Write the overlay to this file, with or without .sqf")
+	f.StringVarP(&createFile, "file", "f", "", "Build from this file: .yml or .txt (Conda), .sh, .def, .sif, or a sandbox directory")
 	f.StringVar(&createDesc, "desc", "", "Description of the overlay (Conda package, --name or --prefix)")
 	f.StringVar(&createFrom, "from", "", "Build from an image URI, or an archive or program (a link or a file)")
 	f.StringSliceVar(&createBin, "bin", nil, "With --from archive, programs to put on PATH, e.g. app,'tool*' (default all)")
@@ -318,9 +332,9 @@ func init() {
 	settings.AddFlag(f, "channels", "channel", settings.Short("c"), settings.Usage("Conda channel to use (overrides config; repeatable)"))
 	f.StringArrayVarP(&createSources, "source", "s", nil,
 		"Use only this configured source, in flag order (repeatable)")
-	f.BoolVarP(&createUpdate, "update", "u", false, "Rebuild overlays even if they already exist")
+	f.BoolVarP(&createUpdate, "update", "u", false, "Build overlays again, even if they are installed")
 	f.BoolVar(&createStore, "store", false, "Build into the store, filed under its identity")
-	f.StringArrayVar(&createInputs, "input", nil, "Take an input from NAME=VALUE, a link or a file, and build from it (repeatable)")
+	f.StringArrayVar(&createInputs, "input", nil, "Give a recipe its input as NAME=VALUE, a link or a file (repeatable)")
 	f.BoolVar(&createNoPrebuilt, "no-prebuilt", false, "Build from the recipe instead of pulling a prebuilt overlay")
 	layerFlag(createCmd, &createLayer, "Build into this layer", "")
 	f.BoolVar(&createUsage, usage.Flag, false, "Print the wall time, CPU time and peak memory the build used")

@@ -372,10 +372,10 @@ func writeCLICommand(b *strings.Builder, c *cobra.Command, level int) {
 	}
 }
 
-// cliUsage returns the usage line: the command path, then the arguments of its Use text.
+// cliUsage returns the usage lines: the command path, then the arguments of its Use text. A second line loses the indent it has in --help.
 func cliUsage(c *cobra.Command) string {
 	if _, args, ok := strings.Cut(c.Use, " "); ok {
-		return c.CommandPath() + " " + args
+		return c.CommandPath() + " " + strings.ReplaceAll(args, "\n  ", "\n")
 	}
 	return c.CommandPath()
 }

@@ -12,6 +12,8 @@ import (
 	"github.com/condatainer/condatainer/internal/catalog/source"
 	"github.com/condatainer/condatainer/internal/catalog/source/autoupdate"
 	"github.com/condatainer/condatainer/internal/notation"
+
+	"github.com/spf13/cobra"
 )
 
 // Every header and option has a description, with its single quotes in pairs.
@@ -142,5 +144,12 @@ func checkHeaderExample(t *testing.T, kind headerKind, key, example string) {
 	warns, err := notation.DecodeHeader([]byte(example), reflect.New(reflect.TypeOf(header)).Interface())
 	if err != nil || len(warns) > 0 {
 		t.Errorf("%s: an example of %s: %v %v\n%s", kind.title, key, err, warns, example)
+	}
+}
+
+func TestCliUsageAlignsASecondLine(t *testing.T) {
+	c := &cobra.Command{Use: "tool [a]\n  tool --b <c>"}
+	if got, want := cliUsage(c), "tool [a]\ntool --b <c>"; got != want {
+		t.Errorf("cliUsage = %q, want %q", got, want)
 	}
 }

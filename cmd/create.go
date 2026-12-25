@@ -17,6 +17,7 @@ import (
 	"github.com/condatainer/condatainer/internal/conda"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/image"
+	"github.com/condatainer/condatainer/internal/image/tool"
 	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/runtime/apptainer"
@@ -137,26 +138,41 @@ func createJobFlagsFor(layer string) []string {
 }
 
 var createCmd = &cobra.Command{
-	Use:     "create [flags] [packages... | scripts...]",
+	// The second usage line is indented as cobra indents the first.
+	Use:     "create [flags] [packages...]\n  condatainer create --needed-by [flags] <scripts or directories...>",
 	Aliases: []string{"install", "i"},
-	Short:   "Create a read-only SquashFS overlay",
-	Long: `Create a read-only SquashFS overlay.
+	Short:   "Build or pull read-only overlays",
+	Long: `Build read-only .sqf overlays, or pull prebuilt ones.
 
---update     moves an overlay that is in use into the store.
---needed-by  refuses a script in a project. Use project restore.
---dry-run    exits 3 if build jobs were submitted to a scheduler.`,
-	Example: `  condatainer create samtools/1.22              # From Conda
-  condatainer create orad/2.7.0                 # From a source
-  condatainer create --source lab star/2.7.11b  # From the lab source
-  condatainer create code-server --latest       # The newest, not an installed
+What to build from:
+  samtools/1.22     A recipe, or else a Conda package
+  -n NAME pkg pkg   Several Conda packages in one overlay
+  -f FILE           A Conda file, a script, a definition or a .sif image
+  --from SOURCE     An image such as docker://ubuntu:24.04, or a downloaded app
+  --needed-by FILE  Everything your scripts declare
+
+Where the overlay goes:
+- Each package becomes an overlay with its name. -l chooses the layer.
+- -n sets the name. -p writes a file instead, such as ./env.sqf.
+- -f without -n or -p writes the overlay next to the file.
+
+- An installed overlay is skipped. -u builds it again.
+- create exits 3 when it submitted build jobs to the scheduler.
+- For the scripts of a project, use project restore, not --needed-by.`,
+	Example: `  condatainer create samtools/1.22
+  condatainer create samtools --latest          # The newest, not an installed
+  condatainer create --source lab star/2.7.11b  # Only from the source lab
   condatainer create -n nvim nvim nodejs        # Several packages, one overlay
-  condatainer create matplotlib pandas -p /path
-  condatainer create -f environment.yml -p myenv
-  condatainer create --from docker://ubuntu:22.04 -p ubuntu
+  condatainer create -p ./plot matplotlib pandas
+  condatainer create -f environment.yml -p ./myenv
+
+  # An app you download, and an input a recipe asks for
   condatainer create --from app-1.2-linux-x64.tar.gz -n app/1.2
   condatainer create --input crx=cellranger-9.0.1.tar.gz cellranger/9.0.1
+
   condatainer create --needed-by run.sh         # Install what a script declares
-  condatainer create --needed-by src/ -y        # Skip the question`,
+  condatainer create --needed-by src/ -y        # Subfolders too, no question`,
+	SilenceUsage: true,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
 		return config.SelectSources(createSources)
 	},
@@ -172,10 +188,13 @@ var createCmd = &cobra.Command{
 			ExitWithError("--latest takes package names, not --name, --prefix, --file or --from")
 		}
 		if len(args) == 0 && createFile == "" && createFrom == "" {
-			ExitWithError("At least one of [packages], --file, or --from must be provided.")
+			ExitWithError("give a package, --file, --from or --needed-by")
 		}
 		if createFrom != "" && createName == "" && createPrefix == "" {
-			ExitWithError("When using --from, either --name or --prefix must be provided.")
+			ExitWithError("--from needs --name or --prefix")
+		}
+		if err := checkFileFlags(args); err != nil {
+			ExitWithError("%v", err)
 		}
 		if err := checkFromFlags(args); err != nil {
 			ExitWithError("%v", err)
@@ -218,17 +237,14 @@ var createCmd = &cobra.Command{
 		// builds into an images directory and can be filed by identity.
 		if createPrefix != "" {
 			if createStore {
-				ExitWithError("--store cannot be used with --prefix: a prefix names the file, and in the store the identity does. Use --name instead.")
+				ExitWithError("--store takes --name, not --prefix")
 			}
 			if createLayer != "" {
-				ExitWithError("Cannot use both --layer and --prefix: --prefix already names where the overlay goes.")
+				ExitWithError("--layer cannot be used with --prefix, which already says where the overlay goes")
 			}
 		}
-		if createPrefix != "" && createFile == "" && len(args) == 0 && createFrom == "" {
-			ExitWithError("--prefix requires either packages, --file, or --from to be specified.")
-		}
 		if createDesc != "" && createName == "" && createPrefix == "" && len(args) > 1 {
-			ExitWithError("--desc describes one overlay: give one name, or --name or --prefix.")
+			ExitWithError("--desc describes one overlay: give one package, --name or --prefix")
 		}
 
 		// 2. Apptainer runs every build, and what a build makes is mounted to use,
@@ -305,9 +321,9 @@ func init() {
 	// Register Flags
 	f := createCmd.Flags()
 	createFlagSet = f
-	f.StringVarP(&createName, "name", "n", "", "Custom name for the overlay (with --prefix: the name recorded in it)")
-	f.StringVarP(&createPrefix, "prefix", "p", "", "Custom prefix path for the overlay")
-	f.StringVarP(&createFile, "file", "f", "", "Path to definition file (.yaml, .txt, .sh, .def, .sif, or a sandbox dir)")
+	f.StringVarP(&createName, "name", "n", "", "Name of the overlay, such as app/1.2 (with --prefix: the name recorded in it)")
+	f.StringVarP(&createPrefix, "prefix", "p", "", "Write the overlay to this file, with or without .sqf")
+	f.StringVarP(&createFile, "file", "f", "", "Build from this file: .yml or .txt (Conda), .sh, .def, .sif, or a sandbox directory")
 	f.StringVar(&createDesc, "desc", "", "Description of the overlay (Conda package, --name or --prefix)")
 	f.StringVar(&createFrom, "from", "", "Build from an image URI, or an archive or program (a link or a file)")
 	f.StringSliceVar(&createBin, "bin", nil, "With --from archive, programs to put on PATH, e.g. app,'tool*' (default all)")
@@ -316,9 +332,9 @@ func init() {
 	settings.AddFlag(f, "channels", "channel", settings.Short("c"), settings.Usage("Conda channel to use (overrides config; repeatable)"))
 	f.StringArrayVarP(&createSources, "source", "s", nil,
 		"Use only this configured source, in flag order (repeatable)")
-	f.BoolVarP(&createUpdate, "update", "u", false, "Rebuild overlays even if they already exist")
+	f.BoolVarP(&createUpdate, "update", "u", false, "Build overlays again, even if they are installed")
 	f.BoolVar(&createStore, "store", false, "Build into the store, filed under its identity")
-	f.StringArrayVar(&createInputs, "input", nil, "Take an input from NAME=VALUE, a link or a file, and build from it (repeatable)")
+	f.StringArrayVar(&createInputs, "input", nil, "Give a recipe its input as NAME=VALUE, a link or a file (repeatable)")
 	f.BoolVar(&createNoPrebuilt, "no-prebuilt", false, "Build from the recipe instead of pulling a prebuilt overlay")
 	layerFlag(createCmd, &createLayer, "Build into this layer", "")
 	f.BoolVar(&createUsage, usage.Flag, false, "Print the wall time, CPU time and peak memory the build used")
@@ -376,7 +392,7 @@ func init() {
 			fmt.Fprintf(cmd.OutOrStderr(), "\nBuild Flags:\n%s", flagUsages(build))
 		}
 		if compress.HasFlags() {
-			fmt.Fprintf(cmd.OutOrStderr(), "\nCompression Flags:\n%s", flagUsages(compress))
+			fmt.Fprintf(cmd.OutOrStderr(), "\nCompression Flags (default: build.compress_args):\n%s", flagUsages(compress))
 		}
 		if cmd.HasAvailableInheritedFlags() {
 			fmt.Fprintf(cmd.OutOrStderr(), "\nGlobal Flags:\n%s", wrappedFlagUsages(cmd.InheritedFlags()))
@@ -713,7 +729,7 @@ func buildPackages(ctx context.Context, packages []string) (*build.BuildGraph, i
 			bo, err = build.NewBuildObject(ctx, pkg, false, imagesDir, createUpdate)
 		}
 		if err != nil {
-			exitUnreadable(fmt.Sprintf("Failed to create build object for %s", pkg), err)
+			exitUnreadable(pkg, err)
 		}
 		if createDesc != "" {
 			if bo.BuildType() != build.BuildTypeConda && !bo.IsInstalled() {
@@ -728,7 +744,7 @@ func buildPackages(ctx context.Context, packages []string) (*build.BuildGraph, i
 
 	graph, err := build.NewBuildGraph(ctx, buildObjects, imagesDir, scheduler.Enabled(), createUpdate)
 	if err != nil {
-		ExitWithError("Failed to create build graph: %v", err)
+		ExitWithError("cannot plan the build: %v", err)
 	}
 	if err := graph.CheckInputOverrides(); err != nil {
 		ExitWithError("%v", err)
@@ -895,14 +911,17 @@ func isForeignRoot(path string) bool {
 func buildForeignSource(ctx context.Context, targetPrefix, source, outputDir string) {
 	bo, err := build.FromForeignRoot(ctx, targetPrefix, source, outputDir, createUpdate, sourceBuildOptions()...)
 	if err != nil {
-		ExitWithError("Failed to import %s: %v", source, err)
+		if errors.Is(err, tool.ErrCorrupt) {
+			ExitWithError("cannot import %s: it is not a readable .sif image", utils.WorkingPath(source))
+		}
+		ExitWithError("cannot import %s: %v", utils.WorkingPath(source), err)
 	}
 	applyStoreOverflow(bo)
 
 	graph, err := build.NewBuildGraph(ctx, []*build.BuildObject{bo}, outputDir,
 		scheduler.Enabled(), createUpdate)
 	if err != nil {
-		ExitWithError("Failed to create build graph: %v", err)
+		ExitWithError("cannot plan the build: %v", err)
 	}
 	if err := graph.CheckInputOverrides(); err != nil {
 		ExitWithError("%v", err)
@@ -928,6 +947,19 @@ func applyStoreOverflow(bo *build.BuildObject) {
 	bo.SetStoreOverflow(true)
 }
 
+// checkFileFlags refuses what --file does not take: it is the only source of the one overlay it builds.
+func checkFileFlags(args []string) error {
+	switch {
+	case createFile == "":
+		return nil
+	case createFrom != "":
+		return errors.New("--file cannot be used with --from")
+	case len(args) > 0:
+		return fmt.Errorf("--file takes no packages: %s", strings.Join(args, " "))
+	}
+	return nil
+}
+
 // exitUnreadable exits with why a build could not be set up. A recipe that cannot be read says so itself, and anything else follows what.
 func exitUnreadable(what string, err error) {
 	var bad *notation.FileError
@@ -936,6 +968,8 @@ func exitUnreadable(what string, err error) {
 		ExitWithError("%v", bad)
 	case errors.Is(err, catalog.ErrSkippedRecipe):
 		ExitWithError("%v", err)
+	case errors.Is(err, recipe.ErrNoBuildPrefix):
+		ExitWithError("%s: %v", what, recipe.ErrNoBuildPrefix)
 	}
 	ExitWithError("%s: %v", what, err)
 }
@@ -955,7 +989,7 @@ func asTyped(err error, path, typed string) error {
 func buildExternalSource(ctx context.Context, targetPrefix, source string, isApptainer bool, outputDir string, jobArgs []string) {
 	bo, err := build.FromExternalSource(ctx, targetPrefix, source, isApptainer, outputDir, createUpdate, sourceBuildOptions()...)
 	if err != nil {
-		exitUnreadable(fmt.Sprintf("Failed to create build object from %s", source), asTyped(err, source, createFile))
+		exitUnreadable(utils.WorkingPath(source), asTyped(err, source, createFile))
 	}
 	applyStoreOverflow(bo)
 	bo.SetJobArgs(jobArgs)
@@ -969,7 +1003,7 @@ func buildExternalSource(ctx context.Context, targetPrefix, source string, isApp
 	graph, err := build.NewBuildGraph(ctx, []*build.BuildObject{bo}, depsDir,
 		scheduler.Enabled(), createUpdate)
 	if err != nil {
-		ExitWithError("Failed to create build graph: %v", err)
+		ExitWithError("cannot plan the build: %v", err)
 	}
 	graph.SetJobFlags(createJobFlags())
 	if err := graph.CheckInputOverrides(); err != nil {
@@ -1021,7 +1055,7 @@ func runCreateWithName(ctx context.Context, packages []string) {
 	// builds one, targeting the managed images dir instead of a path the user typed.
 	if createFile != "" && !utils.IsCondaFile(createFile) {
 		if !isForeignRoot(createFile) && !isExternalBuildFile(createFile) {
-			ExitWithError("File must be .yml, .yaml, .txt, .sh, .bash, .def, .sif, or a sandbox directory")
+			ExitWithError("%s is not a .yml, .yaml, .txt, .sh, .bash, .def or .sif file, or a sandbox directory", createFile)
 		}
 		absFile, _ := filepath.Abs(createFile)
 		targetPrefix := filepath.Join(imagesDir, strings.ReplaceAll(normalizedName, "/", "--"))
@@ -1044,7 +1078,7 @@ func runCreateWithName(ctx context.Context, packages []string) {
 		bo, err = build.NewCondaObjectWithPackages(normalizedName, packages, imagesDir, createUpdate, sourceBuildOptions()...)
 	}
 	if err != nil {
-		ExitWithError("Failed to create build object: %v", err)
+		ExitWithError("%v", err)
 	}
 	applyStoreOverflow(bo)
 	buildObject(ctx, bo)
@@ -1059,7 +1093,7 @@ func runCreateWithPrefix(ctx context.Context) {
 	outputDir := filepath.Dir(absPrefix)
 
 	if err := utils.CheckFile(createFile); err != nil && !utils.IsSandboxDir(createFile) {
-		ExitWithError("File %s %v", createFile, err)
+		ExitWithError("--file: %s %v", createFile, err)
 	}
 
 	utils.PrintDebug("[CREATE] Creating overlay with prefix: %s", createPrefix)
@@ -1070,7 +1104,7 @@ func runCreateWithPrefix(ctx context.Context) {
 		absFile, _ := filepath.Abs(createFile)
 		bo, err := build.NewCondaObjectWithSource(filepath.Base(absPrefix), absFile, outputDir, createUpdate, sourceBuildOptions()...)
 		if err != nil {
-			ExitWithError("Failed to create build object: %v", err)
+			ExitWithError("%v", err)
 		}
 		buildObject(ctx, bo)
 	} else if isForeignRoot(createFile) {
@@ -1083,7 +1117,7 @@ func runCreateWithPrefix(ctx context.Context) {
 		buildExternalSource(ctx, absPrefix, absFile, strings.HasSuffix(createFile, ".def"), outputDir,
 			prefixJobArgs(absPrefix, absFile))
 	} else {
-		ExitWithError("File must be .yml, .yaml, .txt, .sh, .bash, .def, .sif, or a sandbox directory")
+		ExitWithError("%s is not a .yml, .yaml, .txt, .sh, .bash, .def or .sif file, or a sandbox directory", createFile)
 	}
 }
 
@@ -1096,7 +1130,7 @@ func runCreateWithPrefixAndPackages(ctx context.Context, packages []string) {
 
 	bo, err := build.NewCondaObjectWithPackages(baseName, packages, outputDir, createUpdate, sourceBuildOptions()...)
 	if err != nil {
-		ExitWithError("Failed to create build object: %v", err)
+		ExitWithError("%v", err)
 	}
 	buildObject(ctx, bo)
 }
@@ -1105,10 +1139,6 @@ func runCreateWithPrefixAndPackages(ctx context.Context, packages []string) {
 // Example: condatainer create --from docker://ubuntu:22.04 -n myubuntu
 func runCreateFromSource(ctx context.Context) {
 	imagesDir := getWritableImagesDir()
-
-	if createPrefix == "" && createName == "" {
-		ExitWithError("--from requires either --name or --prefix")
-	}
 
 	var targetPrefix string
 	if createPrefix != "" {
@@ -1123,10 +1153,10 @@ func runCreateFromSource(ctx context.Context) {
 	if !isRemote {
 		source, _ = filepath.Abs(source)
 		if err := utils.CheckFile(source); err != nil && !utils.IsSandboxDir(source) {
-			ExitWithError("Source %s %v", source, err)
+			ExitWithError("--from: %s %v", createFrom, err)
 		}
 		if isForeignRoot(source) {
-			ExitWithError("--from does not import an already-built .sif or sandbox; use -f %s instead", source)
+			ExitWithError("--from does not take a .sif or a sandbox: use --file %s", createFrom)
 		}
 	}
 
@@ -1136,11 +1166,6 @@ func runCreateFromSource(ctx context.Context) {
 	}
 
 	isApptainer := strings.HasSuffix(source, ".def") || isRemote
-	targetOverlayPath := targetPrefix + ".sqf"
-
-	if !createDryRun {
-		utils.PrintMessage("Creating overlay %s from %s", filepath.Base(targetOverlayPath), source)
-	}
 
 	buildExternalSource(ctx, targetPrefix, source, isApptainer, imagesDir, nil)
 }

@@ -48,7 +48,7 @@ install -m 755 "$CNT_BUILD_INPUT_jq" "$CNT_BUILD_PREFIX/bin/jq"
 Build the recipe and test the resulting overlay:
 
 ```bash
-condatainer create -f rpvg.sh -p rpvg
+condatainer create -f rpvg.sh -p ./rpvg
 condatainer exec -o ./rpvg.sqf rpvg --help
 ```
 
@@ -96,7 +96,7 @@ salmon index -p "$NCPU" -t "$TRANSCRIPT_FASTA" -k 31 -i "$CNT_BUILD_PREFIX" --ge
 Build the recipe and inspect the exported environment variable:
 
 ```bash
-condatainer create -f salmon-index.sh -p salmon-index
+condatainer create -f salmon-index.sh -p ./salmon-index
 condatainer exec -o ./salmon-index.sqf bash -c 'echo "$SALMON_INDEX_DIR"'
 ```
 
@@ -156,7 +156,7 @@ From: ubuntu:24.04
 Build it, and use it as the container's root:
 
 ```bash
-condatainer create -f r-tools.def -p r-tools
+condatainer create -f r-tools.def -p ./r-tools
 condatainer exec -o ./r-tools.sqf bash
 ```
 

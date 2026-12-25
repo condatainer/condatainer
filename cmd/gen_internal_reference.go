@@ -372,10 +372,10 @@ func writeCLICommand(b *strings.Builder, c *cobra.Command, level int) {
 	}
 }
 
-// cliUsage returns the usage line: the command path, then the arguments of its Use text.
+// cliUsage returns the usage lines: the command path, then the arguments of its Use text. A second line loses the indent it has in --help.
 func cliUsage(c *cobra.Command) string {
 	if _, args, ok := strings.Cut(c.Use, " "); ok {
-		return c.CommandPath() + " " + args
+		return c.CommandPath() + " " + strings.ReplaceAll(args, "\n  ", "\n")
 	}
 	return c.CommandPath()
 }
@@ -402,21 +402,25 @@ type cliFlags struct {
 	lines []string
 }
 
-var cliFlagLine = regexp.MustCompile(`^\s+(?:(-[A-Za-z]), )?(--[A-Za-z0-9-]+)(?: (\S+))?\s{2,}(.+)$`)
+var cliFlagLine = regexp.MustCompile(`^\s+(?:(-[A-Za-z0-9]), )?(--[A-Za-z0-9-]+)(?: (\S+))?\s{2,}(.+)$`)
+
+// cliFlagTitle matches the line above a flag group: a word before "Flags", and a note in parentheses after it.
+var cliFlagTitle = regexp.MustCompile(`^(\S.* )?Flags( \(.+\))?:$`)
 
 // cliFlagSections reads the flag groups out of help text, in the order printed.
-//   - A group is a line that ends in "Flags:", followed by flag lines up to a blank line. The -h flag is left out.
+//   - A group is a "Flags:" line, followed by flag lines up to a blank line. The -h flag is left out.
+//   - The line may have a word before "Flags" and a note in parentheses after it. The title keeps both.
 func cliFlagSections(help string) []cliFlags {
 	var out []cliFlags
 	lines := strings.Split(help, "\n")
 	for i := 0; i < len(lines); i++ {
-		title, ok := strings.CutSuffix(lines[i], "Flags:")
-		if !ok || strings.HasPrefix(lines[i], " ") {
+		m := cliFlagTitle.FindStringSubmatch(lines[i])
+		if m == nil {
 			continue
 		}
-		group := cliFlags{title: strings.TrimSpace(title) + " flags"}
-		if group.title == " flags" || group.title == "flags" {
-			group.title = "Flags"
+		group := cliFlags{title: "Flags" + m[2]}
+		if m[1] != "" {
+			group.title = m[1] + "flags" + m[2]
 		}
 		for i++; i < len(lines) && lines[i] != ""; i++ {
 			if m := cliFlagLine.FindStringSubmatch(lines[i]); m != nil && m[2] == "--help" {

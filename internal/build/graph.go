@@ -404,7 +404,7 @@ func (bg *BuildGraph) runLocalStep(ctx context.Context) error {
 		usage.Worked()
 		logging.FromContext(ctx).Debug("processing overlay (local build)", "name", obj.NameVersion())
 		if err := obj.Build(ctx, len(obj.prunedDeps) > 0); err != nil {
-			return fmt.Errorf("failed to build %s: %w", obj.NameVersion(), err)
+			return fmt.Errorf("%s: %w", obj.Label(), err)
 		}
 	}
 	return nil
@@ -556,7 +556,7 @@ func (bg *BuildGraph) submitJob(obj *BuildObject, depIDs []string) (string, erro
 	submittedJobs.Store(obj.tgt.Lock, jobID)
 	obj.Cleanup(false) //nolint:errcheck
 
-	log.Info("Submitted scheduler job", "type", bg.scheduler.GetType(), "jobID", jobID, "name", obj.NameVersion())
+	log.Info(fmt.Sprintf("Submitted %s as %s job %s", obj.NameVersion(), bg.scheduler.GetType(), jobID))
 	return jobID, nil
 }
 

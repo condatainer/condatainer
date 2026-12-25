@@ -410,3 +410,19 @@ func TestPathChecks(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkingPathKeepsAFileInTheWorkingDirectoryAPath(t *testing.T) {
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]string{
+		filepath.Join(wd, "x.sqf"):               "./x.sqf",
+		filepath.Join(wd, "out", "x.sqf"):        "out/x.sqf",
+		filepath.Join(filepath.Dir(wd), "y.sqf"): filepath.Join(filepath.Dir(wd), "y.sqf"),
+	} {
+		if got := WorkingPath(path); got != want {
+			t.Errorf("WorkingPath(%s) = %q, want %q", path, got, want)
+		}
+	}
+}

@@ -90,7 +90,7 @@ func (b *BuildObject) buildDef(ctx context.Context) error {
 		return err
 	}
 
-	log.Info("Building image", "image", filepath.Base(targetPath), "source", b.buildSource)
+	log.Info("Building " + b.Label())
 
 	// Resolved directly, not via captureCommonBuildTools: a def build must run
 	// apptainer build regardless, so this is a hard prerequisite rather than a
@@ -139,7 +139,7 @@ func (b *BuildObject) buildDef(ctx context.Context) error {
 		buildDefSource = added
 	}
 
-	log.Info("Running apptainer build", "source", b.buildSource)
+	log.Debug("running apptainer build", "source", b.buildSource)
 
 	// %post gets an empty /tmp. apptainer build has no --no-mount, so a bind
 	// replaces the host's.
@@ -165,7 +165,7 @@ func (b *BuildObject) buildDef(ctx context.Context) error {
 		if apptainer.IsBuildCancelled(err) {
 			return ErrBuildCancelled
 		}
-		return fmt.Errorf("failed to build sandbox from %s: %w", b.buildSource, err)
+		return stepFailed("the definition build", err)
 	}
 
 	if added != "" {
@@ -207,7 +207,7 @@ func (b *BuildObject) buildDef(ctx context.Context) error {
 		return err
 	}
 
-	log.Info("Image ready", "kind", "success", "path", installed)
+	b.logInstalled(ctx, installed)
 	b.Cleanup(false)
 	return nil
 }

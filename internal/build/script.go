@@ -107,14 +107,14 @@ func (b *BuildObject) buildScript(ctx context.Context, buildDeps bool) error {
 		return err
 	}
 
-	log.Info("Building overlay", "overlay", filepath.Base(targetPath))
+	log.Info("Building " + b.Label())
 
 	if err := prepareBuildWorkspace(ctx, b); err != nil {
 		b.Cleanup(true) //nolint:errcheck
 		return err
 	}
 
-	log.Info("Populating overlay", "overlay", filepath.Base(targetPath), "source", b.buildSource)
+	log.Debug("running build script", "source", b.buildSource)
 
 	if err := b.runBuildScript(ctx); err != nil {
 		b.Cleanup(true)
@@ -147,7 +147,7 @@ func (b *BuildObject) buildScript(ctx context.Context, buildDeps bool) error {
 		return err
 	}
 
-	log.Info("Overlay ready", "kind", "success", "path", installed)
+	b.logInstalled(ctx, installed)
 	b.Cleanup(false)
 	return nil
 }
@@ -172,12 +172,10 @@ func (b *BuildObject) buildDependencies(ctx context.Context, buildDeps bool) err
 	}
 
 	if !buildDeps {
-		logging.FromContext(ctx).Error("Missing dependencies", "overlay", filepath.Base(b.tgt.Path), "deps", depList)
 		return fmt.Errorf("missing dependencies for %s: %s. Please install them first", b.spec.Image.Name, depList)
 	}
 
-	logging.FromContext(ctx).Info("Building missing dependencies", "kind", "note",
-		"overlay", filepath.Base(b.tgt.Path), "deps", depList)
+	logging.FromContext(ctx).Info("Building the missing dependencies of "+b.Label()+": "+depList, "kind", "note")
 
 	writableImagesDir, err := config.GetWritableImagesDir()
 	if err != nil {
@@ -209,7 +207,6 @@ func (b *BuildObject) buildDependencies(ctx context.Context, buildDeps bool) err
 		}
 	}
 
-	logging.FromContext(ctx).Info("All dependencies built", "kind", "success", "overlay", filepath.Base(b.tgt.Path))
 	return nil
 }
 
@@ -306,12 +303,8 @@ trap 'exit 130' INT TERM
 %s
 mkdir -p $TMPDIR
 rm -f %s
-bash -euo pipefail %s
-if [ $? -ne 0 ]; then
-    echo %s
-    exit 1
-fi
-`, toolchainPathLine(toolchainBin), utils.ShellQuote(stagedActivateScript), utils.ShellWord(recipePath), utils.ShellQuote("Build script "+b.buildSource+" failed.")) +
+bash -euo pipefail %s || exit 1
+`, toolchainPathLine(toolchainBin), utils.ShellQuote(stagedActivateScript), utils.ShellWord(recipePath)) +
 		activateScript(b.spec.Image.Type, prefix, b.spec.Image.Name) +
 		testScript(b.tests, b.spec.Image.Type, prefix, b.spec.Image.Env)
 
@@ -392,7 +385,7 @@ func (b *BuildObject) runBuildScript(ctx context.Context) error {
 		if exitedWith(err, testFailedExit) {
 			return fmt.Errorf("%w: %s", ErrTestFailed, b.spec.Image.Name)
 		}
-		return fmt.Errorf("build script %s failed: %w", b.buildSource, err)
+		return stepFailed("the build script", err)
 	}
 
 	return nil
@@ -402,15 +395,13 @@ func (b *BuildObject) runBuildScript(ctx context.Context) error {
 // The payload is packed from its build directory, whose basename is cnt.
 // metaDir is a second archive root and may be empty.
 func (b *BuildObject) packOutput(ctx context.Context, metaDir, preparedPath string) error {
-	log := logging.FromContext(ctx)
 	isData := b.spec.Image.Type == artifact.TypeData
 
 	payloadDir := filepath.Join(b.ws.CntDir, b.spec.Image.Name)
 	if entries, err := os.ReadDir(payloadDir); err != nil || len(entries) == 0 {
 		b.Cleanup(true)
-		return fmt.Errorf("build produced no files in %s", payloadDir)
+		return errors.New("the build wrote no files to $CNT_BUILD_PREFIX")
 	}
-	log.Info("Creating SquashFS", "source", b.ws.CntDir, "overlay", filepath.Base(b.tgt.Path))
 	if err := createSquashfs(ctx, b, isData, b.ws.CntDir, metaDir, preparedPath); err != nil {
 		b.Cleanup(true)
 		return err

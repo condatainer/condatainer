@@ -34,7 +34,7 @@ func TestHelpIsNotWrappedWithoutATerminal(t *testing.T) {
 	if got := helpWidth(); got != 0 {
 		t.Skipf("tests run on a terminal of width %d", got)
 	}
-	if !strings.Contains(createCmd.UsageString(), "Path to definition file (.yaml, .txt, .sh, .def, .sif, or a sandbox dir)") {
+	if !strings.Contains(createCmd.UsageString(), createCmd.Flag("file").Usage) {
 		t.Error("a flag description is on one line when help is not written to a terminal")
 	}
 }

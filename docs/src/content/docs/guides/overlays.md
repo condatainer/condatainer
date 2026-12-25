@@ -57,6 +57,9 @@ condatainer create samtools/1.22
 # Create one from recipe
 condatainer create cellranger/9.0.1
 
+# Create several, one overlay each
+condatainer create samtools/1.22 bwa
+
 # Create by template name
 $ condatainer i grch38/salmon-gencode-template
 Target: grch38/salmon/{{salmon_version}}/gencode{{gencode_version}}-k{{kmer_length}}
@@ -65,7 +68,7 @@ Target: grch38/salmon/{{salmon_version}}/gencode{{gencode_version}}-k{{kmer_leng
   kmer_length [suggested: 31, or any value] (default: 31):
 
 # Create by filling the value
-$ condatainer create grch38/salmon/2.7.0/gencode47-k31
+condatainer create grch38/salmon/2.7.0/gencode47-k31
 ```
 
 When you run `create`, CondaTainer first searches for a recipe; if none is found, it falls back to looking for a Conda package.
@@ -85,11 +88,25 @@ When you run `create`, CondaTainer first searches for a recipe; if none is found
 | `--latest` | Take the newest matching version of a bare or partial name, even if one is installed. |
 | `--no-prebuilt` | Force fresh build instead of downloading a prebuilt. |
 | `--input NAME=VALUE` | Build from a file or link you give for one of the recipe's inputs. See [Use your own file for an input](#use-your-own-file-for-an-input). |
+| `-c <channel>` | Look for Conda packages in this channel instead of the configured ones. Repeat it for several. |
+| `--zstd-high` | Compress more: a smaller file, but a slower build. The [CLI reference](../reference/cli.md#create) lists the other levels. |
 | `--dry-run` | Show what would be built, downloaded or submitted as a job, and do none of it. |
 
 :::note
 A build can be submitted to the scheduler as a job. `create` then exits with code 3.
 :::
+
+#### Use your own file for an input
+
+Some recipes download a file before they build, such as a genome or a release archive. The recipe calls it an *input* and gives it a name on an `#INPUT:` line. `--input NAME=VALUE` takes the input from VALUE, an `http` or `https` link or the path of a file, in place of the recipe's own source:
+
+```bash
+condatainer create --input crx=cellranger-9.0.1.tar.gz cellranger/9.0.1
+```
+
+- Use it for a mirror of the recipe's file, or for a file you downloaded yourself because the host refused the download.
+- A link that carries your login or a signed token does not belong on the command line. Download the file in your browser and give its path.
+- A build submitted as a job reads the path on a compute node, so give a path the compute nodes can see.
 
 ### From a group of Conda packages
 
@@ -100,7 +117,7 @@ To bundle several Conda packages into a single overlay, use the `-n` (name) or `
 condatainer create -n nvim nvim nodejs
 
 # one overlay, rnaseq.sqf in this directory
-condatainer create -p rnaseq salmon star samtools
+condatainer create -p ./rnaseq salmon star samtools
 ```
 
 `-f` builds an overlay from a Conda file. If you don't give a location, the overlay is created next to the file.
@@ -134,18 +151,6 @@ dependencies:
 
 `--desc` describes the resulting overlay: one Conda package, or `-n`, `-p` or `-f`.
 
-#### Use your own file for an input
-
-Some recipes download a file before they build, such as a genome or a release archive. The recipe calls it an *input* and gives it a name on an `#INPUT:` line. `--input NAME=VALUE` takes the input from VALUE, an `http` or `https` link or the path of a file, in place of the recipe's own source:
-
-```bash
-condatainer create --input crx=cellranger-9.0.1.tar.gz cellranger/9.0.1
-```
-
-- Use it for a mirror of the recipe's file, or for a file you downloaded yourself because the host refused the download.
-- A link that carries your login or a signed token does not belong on the command line. Download the file in your browser and give its path.
-- A build submitted as a job reads the path on a compute node, so give a path the compute nodes can see.
-
 ### From a downloaded app
 
 Some apps have no recipe and no Conda package. Their release page offers a file to download instead: an archive such as `.tar.gz`, or the program itself. `--from` builds an overlay from that file. Give its link, or its path if you already downloaded it, and name the overlay with `-n` or `-p`:
@@ -155,7 +160,7 @@ Some apps have no recipe and no Conda package. Their release page offers a file 
 condatainer create --from https://github.com/coder/code-server/releases/download/v4.151.0/code-server-4.151.0-linux-amd64.tar.gz -n code-server/4.151.0
 
 # from a file, into uv.sqf in this directory
-condatainer create --from ./uv-x86_64-unknown-linux-gnu.tar.gz -p uv
+condatainer create --from ./uv-x86_64-unknown-linux-gnu.tar.gz -p ./uv
 ```
 
 A release page often lists many files. Take the one for Linux and your cluster's CPU. Its name usually has `linux` and `amd64` or `x86_64` in it. It must be a `.tar.gz`, a `.tar.xz` or a single program.
@@ -163,7 +168,7 @@ A release page often lists many files. Take the one for Linux and your cluster's
 The end of the output lists the programs you can run. Their names may differ from the overlay's name:
 
 ```text
-[CNT✓] 1 overlay installed
+[CNT✓] ./uv.sqf installed
 [CNT] Programs in uv: uv, uvx
 ```
 
@@ -193,11 +198,13 @@ condatainer create -f build.sh
 
 ### From a Singularity definition or image
 
-Similarly, you can build an overlay from a Singularity definition file (`-f`) or an image URI (`--from`):
+You can also build an overlay from a Singularity definition file or an image. `-f` takes a file or a sandbox directory, and `--from` takes an image URI:
 
 ```bash
-condatainer create -f image.def  # Singularity definition
-condatainer create --from docker://ubuntu:24.04 -p ubuntu
+condatainer create -f image.def     # Singularity definition
+condatainer create -f image.sif     # Singularity image
+condatainer create -f my-sandbox/   # Sandbox directory
+condatainer create --from docker://ubuntu:24.04 -p ./ubuntu
 ```
 
 An image URI starts with a scheme such as `docker://`. It needs a destination name (`-n`) or prefix (`-p`).
@@ -209,6 +216,7 @@ By default, an overlay is saved to the writable shared installation directory. O
 You can customize the destination using these flags:
 
 - **`-l <layer>`**: Explicitly choose the destination [layer](layers.md). Use `u` (or `user`) for your personal directory, and `e` (`extra-root`) or `r` (`cnt-root`) for a shared directory.
+- **`-n <name>`**: Set the name of the overlay, such as `nvim` or `uv/0.14.0`. Use it as `exec -o nvim`.
 - **`-p <prefix>`**: Write the overlay as a specific file (e.g., `rnaseq.sqf`). To use it, refer to the overlay by its path (e.g., `exec -o ./rnaseq.sqf`).
 
 ## Run
@@ -445,8 +453,18 @@ A script needs the overlays of its `#DEP:` lines, and the default and every choi
 Install the ones that are missing in one step. The version rule is the one above:
 
 ```bash
-condatainer create --needed-by quant.sh
+condatainer create --needed-by quant.sh            # One script
+condatainer create --needed-by src/                # Every script in src/ and its subfolders
+condatainer create --needed-by --dry-run quant.sh  # Only show the plan
 ```
+
+It lists what each script needs and what it will do, then asks first. Add `-y` to skip the question.
+
+In a folder, these are skipped:
+
+- Folders whose names start with a dot, such as `.git`.
+- Symbolic links to folders, such as `src/data -> /scratch/data`. To read that folder too, add it to the command: `create --needed-by src/ src/data`.
+- Build recipes.
 
 In a locked project, `create --needed-by` is refused. Run `condatainer project restore` to install the pinned overlays instead. See [Install the Overlays](project.mdx#install-the-overlays) and [Try the Example](project.mdx#try-the-example).
 

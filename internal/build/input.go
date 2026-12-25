@@ -239,7 +239,7 @@ func fetchInput(ctx context.Context, src recipe.Input, destPath string) (string,
 		if err != nil {
 			return "", fmt.Errorf("cannot copy input %s from %s: %w", src.Name, src.URL, err)
 		}
-		logging.FromContext(ctx).Info("Input ready", "input", src.Name, "sha256", sum[:12])
+		logging.FromContext(ctx).Info(fmt.Sprintf("Input %s ready (sha256 %s)", src.Name, sum[:12]))
 		return sum, nil
 	}
 	logging.FromContext(ctx).Info(
@@ -248,7 +248,7 @@ func fetchInput(ctx context.Context, src recipe.Input, destPath string) (string,
 	if err != nil {
 		return "", fmt.Errorf("cannot fetch input %s from %s: %w", src.Name, hostOf(src.URL), err)
 	}
-	logging.FromContext(ctx).Info("Input ready", "input", src.Name, "sha256", sum[:12])
+	logging.FromContext(ctx).Info(fmt.Sprintf("Input %s ready (sha256 %s)", src.Name, sum[:12]))
 	return sum, nil
 }
 

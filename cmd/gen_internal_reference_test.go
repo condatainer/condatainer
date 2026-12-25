@@ -12,6 +12,8 @@ import (
 	"github.com/condatainer/condatainer/internal/catalog/source"
 	"github.com/condatainer/condatainer/internal/catalog/source/autoupdate"
 	"github.com/condatainer/condatainer/internal/notation"
+
+	"github.com/spf13/cobra"
 )
 
 // Every header and option has a description, with its single quotes in pairs.
@@ -142,5 +144,30 @@ func checkHeaderExample(t *testing.T, kind headerKind, key, example string) {
 	warns, err := notation.DecodeHeader([]byte(example), reflect.New(reflect.TypeOf(header)).Interface())
 	if err != nil || len(warns) > 0 {
 		t.Errorf("%s: an example of %s: %v %v\n%s", kind.title, key, err, warns, example)
+	}
+}
+
+func TestCliUsageAlignsASecondLine(t *testing.T) {
+	c := &cobra.Command{Use: "tool [a]\n  tool --b <c>"}
+	if got, want := cliUsage(c), "tool [a]\ntool --b <c>"; got != want {
+		t.Errorf("cliUsage = %q, want %q", got, want)
+	}
+}
+
+func TestCliFlagSectionTitles(t *testing.T) {
+	var titles []string
+	for _, group := range cliFlagSections("Flags:\n  --a   A\n\nBuild Flags:\n  --b   B\n\nPack Flags (default: some.key):\n  --c   C\n") {
+		titles = append(titles, group.title)
+	}
+	want := []string{"Flags", "Build flags", "Pack flags (default: some.key)"}
+	if !slices.Equal(titles, want) {
+		t.Errorf("titles = %q, want %q", titles, want)
+	}
+}
+
+func TestCliFlagTableTakesADigit(t *testing.T) {
+	group := cliFlagSections("Flags:\n  -1, --one   One per line\n")[0]
+	if got := group.markdown(); !strings.Contains(got, "| `-1, --one` | One per line |") {
+		t.Errorf("markdown = %q, want a table row", got)
 	}
 }

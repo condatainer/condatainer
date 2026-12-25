@@ -51,10 +51,10 @@ var (
 		settings.Suggest("1h", "2h", "4h", "8h"))
 
 	keyCompressArgs = settings.String("build.compress_args",
-		settings.Default("zstd-medium"), settings.Order(7),
+		settings.Default("zstd"), settings.Order(7),
 		settings.Normalize(ArgsForCompress),
 		settings.Accepts("a preset ("+strings.Join(CompressNames(), ", ")+") or mksquashfs arguments"),
-		settings.Help("mksquashfs compression arguments, or a preset name such as zstd-medium."),
+		settings.Help("mksquashfs compression arguments, or a preset name such as zstd-high."),
 		settings.Suggest(CompressNames()...))
 
 	keyBlockSize = settings.String("build.block_size",

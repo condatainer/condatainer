@@ -213,9 +213,9 @@ func WarnUnreachableSources(ctx context.Context, cat catalog.Catalog) {
 		for _, s := range cat {
 			switch {
 			case s.Err != nil:
-				log.Warn("Source unreachable, skipping it", "source", s.Name, "err", s.Err)
+				log.Warn(fmt.Sprintf("Source %s cannot be read and is skipped: %v", s.Name, s.Err))
 			case s.Stale:
-				log.Warn("Source not refreshed, using the cached index", "source", s.Name)
+				log.Warn(fmt.Sprintf("Source %s was not refreshed; its cached index is used", s.Name))
 			}
 			for _, skipped := range s.Skipped {
 				if skipped.Newer != nil {
@@ -226,10 +226,10 @@ func WarnUnreachableSources(ctx context.Context, cat catalog.Catalog) {
 					log.Warn(fmt.Sprintf("Source %s: %s is skipped until it is fixed:\n%s", s.Name, skipped.Key, bad.Lines()))
 					continue
 				}
-				log.Warn("Recipe skipped: it cannot be read, and its names are not built from elsewhere", "source", s.Name, "recipe", skipped.Key, "err", skipped.Err)
+				log.Warn(fmt.Sprintf("Source %s: %s cannot be read, so its names cannot be built: %v", s.Name, skipped.Key, skipped.Err))
 			}
 			if s.TokenRefused {
-				log.Warn("Source refused its stored token, reading it without one", "source", s.Name, "token", s.Token.String())
+				log.Warn(fmt.Sprintf("Source %s refused its stored token (%s) and is read without it", s.Name, s.Token.String()))
 			}
 		}
 	})

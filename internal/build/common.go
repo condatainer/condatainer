@@ -80,8 +80,7 @@ func checkShouldBuild(b *BuildObject) (skip bool, err error) {
 	// search path, so one supplied by a shared install is not rebuilt into the
 	// user's own directory. Identical to a stat for every other type.
 	if !b.update && !b.storeOverflow && b.IsInstalled() {
-		slog.Default().Info("Overlay already exists, skipping",
-			"overlay", filepath.Base(b.tgt.Path), "path", b.tgt.Path)
+		slog.Default().Info(b.Label() + " is already installed, skipped")
 		return true, nil
 	}
 	if b.update && utils.FileExists(b.tgt.Path) {
@@ -117,7 +116,7 @@ func watchCancel(ctx context.Context, name string) (context.Context, func(error)
 			}
 		}
 		if !interrupt.Told() {
-			logging.FromContext(ctx).Warn("Build cancelled", "name", name)
+			logging.FromContext(ctx).Warn("Build cancelled: " + name)
 		}
 	}()
 	return ctx, func(err error) {
@@ -149,6 +148,26 @@ func ensureWorkspaceRoot(b *BuildObject) error {
 		return fmt.Errorf("failed to create producer workspace %s: %w", b.ws.Root, err)
 	}
 	return nil
+}
+
+// Label is what messages call the build: its name in an images directory, else the path of the file it writes.
+func (b *BuildObject) Label() string {
+	if b.storeOverflow || b.addressedByName() {
+		return b.spec.Image.Name
+	}
+	return utils.WorkingPath(b.tgt.Path)
+}
+
+// logInstalled says where publish put the build, by layer. path is what publish returned.
+func (b *BuildObject) logInstalled(ctx context.Context, path string) {
+	where := " installed"
+	if path != b.tgt.Path {
+		where = " installed in the store"
+	}
+	if b.storeOverflow || b.addressedByName() {
+		where += config.LayerNote(path)
+	}
+	logging.FromContext(ctx).Info(b.Label()+where, "kind", "success")
 }
 
 // publish installs a finished build and reports where it landed.
@@ -207,7 +226,7 @@ func (b *BuildObject) publishBeside(ctx context.Context, preparedPath, targetPat
 		}
 		return "", err
 	}
-	log.Info(fmt.Sprintf("%s is in use, its old build moved to %s", b.spec.Image.Name, kept), "kind", "note")
+	log.Info(fmt.Sprintf("%s is in use, its old build moved into the store", b.spec.Image.Name), "kind", "note")
 	return targetPath, nil
 }
 
@@ -352,6 +371,24 @@ func exitedWith(err error, code int) bool {
 	var exitErr *exec.ExitError
 	return errors.As(err, &exitErr) && exitErr.ExitCode() == code
 }
+
+// stepFailed says that a build step ended with an error, whose own output the user has already seen. It keeps err for errors.Is and errors.As.
+func stepFailed(step string, err error) error {
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) && exitErr.ExitCode() > 0 {
+		return &stepError{fmt.Sprintf("%s failed (exit code %d)", step, exitErr.ExitCode()), err}
+	}
+	return fmt.Errorf("%s failed: %w", step, err)
+}
+
+// stepError is a short message that unwraps to the error it stands for.
+type stepError struct {
+	msg string
+	err error
+}
+
+func (e *stepError) Error() string { return e.msg }
+func (e *stepError) Unwrap() error { return e.err }
 
 // hostname returns this host's full name, which is what a build lock records.
 func hostname() string {

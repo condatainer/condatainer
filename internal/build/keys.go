@@ -10,6 +10,7 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact/capsule"
 	"github.com/condatainer/condatainer/internal/artifact/key"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
+	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/logging"
 	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/store"
@@ -272,7 +273,6 @@ func (b *BuildObject) skipIfInstalled(ctx context.Context) bool {
 	if !found {
 		return false
 	}
-	logging.FromContext(ctx).Info("This exact build is already installed, skipping",
-		"kind", "note", "name", b.spec.Image.Name, "identity", identity.Digest(), "path", path)
+	logging.FromContext(ctx).Info("This exact build of "+b.spec.Image.Name+" is already installed"+config.LayerNote(path), "kind", "note")
 	return true
 }

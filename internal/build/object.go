@@ -709,7 +709,7 @@ func (b *BuildObject) CreateBuildDirs(ctx context.Context, force bool) error {
 	if err := utils.MkdirAllShared(buildTmpDir); err != nil {
 		return fmt.Errorf("failed to create build tmp dir: %w", err)
 	}
-	logging.FromContext(ctx).Info("Build dir created", "path", buildDir)
+	logging.FromContext(ctx).Debug("build directory created", "path", buildDir)
 	return nil
 }
 
@@ -726,15 +726,9 @@ func (b *BuildObject) retargetWorkspace() {
 }
 
 // Cleanup removes the build workspace (materialized recipe, tmp overlay, build dir), plus the partial target overlay on failure.
-//   - Announces the work when there is something to remove; a no-op cleanup stays silent.
 //   - A workspace holding directories without owner write permission is made removable only if the plain removal fails.
 func (b *BuildObject) Cleanup(failed bool) error {
 	log := slog.Default()
-
-	willClean := (b.tempSource && b.buildSource != "") || b.ws.CntDir != ""
-	if willClean {
-		log.Info("Cleaning up temporary files")
-	}
 
 	// Every generated input and intermediate belongs to this producer root.
 	if b.ws.Root != "" {
@@ -753,10 +747,6 @@ func (b *BuildObject) Cleanup(failed bool) error {
 		if err := os.Remove(b.tgt.Prepared); err != nil && !os.IsNotExist(err) {
 			log.Warn("Failed to remove partial build output", "path", b.tgt.Prepared, "err", err)
 		}
-	}
-
-	if willClean {
-		log.Info("Temporary files cleaned")
 	}
 
 	return nil

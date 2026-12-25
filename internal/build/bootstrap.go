@@ -190,7 +190,7 @@ func (b *BuildObject) resolveUpstream(ctx context.Context, def []byte) {
 				"from", boot.From, "err", err)
 		} else {
 			entry.Digest = digest
-			logging.FromContext(ctx).Info("Resolved upstream image", "from", boot.From, "digest", digest)
+			logging.FromContext(ctx).Info(fmt.Sprintf("Resolved %s to %s", boot.From, digest))
 		}
 		from = append(from, entry)
 	}

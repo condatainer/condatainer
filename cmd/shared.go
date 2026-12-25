@@ -4,11 +4,11 @@ import (
 	"context"
 	"fmt"
 	"iter"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/build"
@@ -532,6 +532,7 @@ func overlaySuggestions(includeImg bool, toComplete string) ([]string, cobra.She
 //   - Names come from the directory listing and the project's lock. No image is opened.
 //   - It scans unaliased: container.InstalledOverlays keys bare names by the configured default_distro, which is wrong to suggest in a project that selected another one. addDistroAliasChoices adds the project-aware aliases instead.
 //   - A pinned name is offered even when nothing installed answers to it, since a project resolves it through its pin.
+//   - The picker opens only when a name is among the choices, never for files alone.
 func overlayChoices(includeImg, aliases bool, toComplete string) ([]string, cobra.ShellCompDirective) {
 	scan, err := image.ScanOverlays(image.ScanOptions{})
 	if err != nil {
@@ -558,18 +559,15 @@ func overlayChoices(includeImg, aliases bool, toComplete string) ([]string, cobr
 		addDistroAliasChoices(distro, installed, choices, toComplete)
 	}
 
+	directive := cobra.ShellCompDirectiveNoFileComp
+	if len(choices) > 0 {
+		directive |= directivePicker
+	}
 	for _, candidate := range localOverlaySuggestions(toComplete, includeImg) {
 		choices[candidate] = struct{}{}
 	}
 
-	suggestions := make([]string, 0, len(choices))
-	for choice := range choices {
-		suggestions = append(suggestions, choice)
-	}
-	sort.Strings(suggestions)
-
-	// Add space after completions (all suggestions are files now, no folders)
-	return suggestions, cobra.ShellCompDirectiveNoFileComp
+	return slices.Sorted(maps.Keys(choices)), directive
 }
 
 // findLocalFilesWithFilter is a shared helper for finding local files recursively

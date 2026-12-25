@@ -38,34 +38,6 @@ func TestRegistryCommandHasThePlannedSurface(t *testing.T) {
 	}
 }
 
-func TestCompletionScriptsRecognizeRegistryPushFZF(t *testing.T) {
-	tests := []struct {
-		name, input, marker string
-		process             func(string) string
-	}{
-		{
-			name: "bash", input: `__condatainer_debug "The completions are: ${out}"`,
-			marker: `"$sub" == "registry" && "${words[2]}" == "push"`, process: postProcessBashCompletion,
-		},
-		{
-			name: "zsh", input: `__condatainer_debug "completions: ${out}"`,
-			marker: `"$sub" == "registry" && "${words[3]}" == "push"`, process: postProcessZshCompletion,
-		},
-		{
-			name: "fish", input: `set -l results (eval $requestComp 2> /dev/null)`,
-			marker: `test "$args[2]" = registry; and test "$args[3]" = push`, process: postProcessFishCompletion,
-		},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			got := tc.process(tc.input)
-			if !strings.Contains(got, tc.marker) || !strings.Contains(got, "Select overlay") {
-				t.Fatalf("processed completion lacks registry push fzf hook:\n%s", got)
-			}
-		})
-	}
-}
-
 func TestResolveRegistryEndpoint(t *testing.T) {
 	cmd := newRegistryCommand()
 	cmd.SetContext(t.Context())

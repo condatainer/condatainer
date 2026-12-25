@@ -112,6 +112,20 @@ func TestOverlayChoicesWithoutAliases(t *testing.T) {
 	}
 }
 
+// Installed names open the picker. Files alone do not.
+func TestOverlayChoicesOpensThePickerForNames(t *testing.T) {
+	t.Chdir(t.TempDir())
+	writeInstalledImages(t, "fastp--1.1.0.sqf")
+	if err := os.WriteFile("env.img", nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for word, want := range map[string]bool{"": true, "fa": true, "en": false, "./": false} {
+		if _, directive := overlayChoices(true, true, word); (directive&directivePicker != 0) != want {
+			t.Errorf("%q: picker = %v, want %v", word, !want, want)
+		}
+	}
+}
+
 // Standing in a project, completion offers its pinned names, aliased under the
 // project's distro, whether or not anything is installed.
 func TestOverlayChoicesOffersProjectPins(t *testing.T) {

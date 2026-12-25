@@ -4,8 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -48,6 +50,7 @@ Full names, when the first term is an installed name:
 
 func init() {
 	rootCmd.AddCommand(removeCmd)
+	removeCmd.ValidArgsFunction = completeRemove
 	jsonFlag(removeCmd.Flags(), &removeJSON)
 	layerFlag(removeCmd, new(string), "Limit to a layer", "")
 }
@@ -84,6 +87,52 @@ func scopedImageDirs(cmd *cobra.Command) []string {
 func isScoped(cmd *cobra.Command) bool {
 	loc, _ := cmd.Flags().GetString("layer")
 	return loc != ""
+}
+
+// overlayFiles completes overlay files and folders, by extension.
+var overlayFiles = cobra.FixedCompletions([]string{"sqf", "sqsh", "squashfs", "img", "ext3", "sif"},
+	cobra.ShellCompDirectiveFilterFileExt)
+
+// completeRemove completes installed names or overlay files, never both, since
+// a removal cannot mix them.
+//   - The first argument is a file when it looks like a path or no installed name starts with it. The others follow its kind.
+//   - With --layer only the names of that layer complete.
+func completeRemove(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+	first, scoped := len(args) == 0, isScoped(cmd)
+	isFile := !first && (utils.IsOverlay(args[0]) || utils.IsSif(args[0])) ||
+		first && toComplete != "" && strings.ContainsRune("./~", rune(toComplete[0]))
+	if !isFile {
+		if names := removableNames(cmd, toComplete); len(names) > 0 {
+			return names, cobra.ShellCompDirectiveNoFileComp | directivePicker
+		}
+	}
+	if scoped || !first && !isFile {
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
+	return overlayFiles(cmd, args, toComplete)
+}
+
+// removableNames returns the installed names that start with prefix, with their
+// forms without the default distro, limited to --layer when it is set.
+func removableNames(cmd *cobra.Command, prefix string) []string {
+	var dirs []string
+	if layer, _ := cmd.Flags().GetString("layer"); layer != "" {
+		var err error
+		if dirs, err = imageDirsOfLayer(layer); err != nil {
+			return nil
+		}
+	}
+	// An unreadable directory only costs the names in it.
+	scan, _ := image.ScanOverlays(image.ScanOptions{Dirs: dirs})
+	installed := image.Names(scan)
+	names := map[string]struct{}{}
+	for name := range installed {
+		if strings.HasPrefix(name, prefix) {
+			names[name] = struct{}{}
+		}
+	}
+	addDistroAliasChoices(projectDefaultDistro(), installed, names, prefix)
+	return slices.Sorted(maps.Keys(names))
 }
 
 func runRemove(cmd *cobra.Command, args []string) error {

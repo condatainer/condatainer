@@ -12,6 +12,7 @@ import (
 
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/report"
+	"github.com/condatainer/condatainer/internal/settings/settingstest"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
@@ -77,6 +78,48 @@ func TestRemoveSelectsByFullNameOrPartOfAName(t *testing.T) {
 		slices.Sort(got)
 		if !slices.Equal(got, tc.want) {
 			t.Errorf("remove %v selects %v, want %v", tc.terms, got, tc.want)
+		}
+	}
+}
+
+// Tab offers installed names or overlay files, never both, and only names of
+// the layer with --layer. Names alone open the picker.
+func TestCompleteRemove(t *testing.T) {
+	t.Chdir(t.TempDir())
+	settingstest.Override(t, "default_distro", "ubuntu24")
+	writeInstalledImages(t, "star--2.7.sqf", "ubuntu24--igv.sqf")
+
+	const none = cobra.ShellCompDirectiveNoFileComp
+	const names = none | directivePicker
+	const files = cobra.ShellCompDirectiveFilterFileExt
+	for _, tc := range []struct {
+		layer     string
+		args      []string
+		word      string
+		want      []string // nil for files
+		directive cobra.ShellCompDirective
+	}{
+		{"", nil, "", []string{"igv", "star/2.7", "ubuntu24/igv"}, names},
+		{"", nil, "st", []string{"star/2.7"}, names},
+		{"", nil, "env", nil, files},
+		{"", nil, "./", nil, files},
+		{"", nil, "/data/", nil, files},
+		{"", []string{"star/2.7"}, "ig", []string{"igv"}, names},
+		{"", []string{"star/2.7"}, "env", nil, none},
+		{"", []string{"env.img"}, "", nil, files},
+		{"cnt-root", nil, "st", []string{"star/2.7"}, names},
+		{"cnt-root", nil, "env", nil, none},
+		{"cnt-root", nil, "./", nil, none},
+		{"nowhere", nil, "", nil, none},
+	} {
+		cmd := &cobra.Command{}
+		cmd.Flags().String("layer", tc.layer, "")
+		got, directive := completeRemove(cmd, tc.args, tc.word)
+		if directive == files {
+			got = nil // the extensions to filter by
+		}
+		if directive != tc.directive || !slices.Equal(got, tc.want) {
+			t.Errorf("-l %q %v %q: got %v (%d), want %v (%d)", tc.layer, tc.args, tc.word, got, directive, tc.want, tc.directive)
 		}
 	}
 }

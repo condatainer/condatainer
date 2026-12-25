@@ -19,7 +19,7 @@ func newProjectLockCmd() *cobra.Command {
 		Short: "Create or update the lock from #DEP: and #SLOT: lines",
 		Long: `Pin the overlays the project's scripts name in #DEP: and #SLOT: lines.
 
-- A script is a file that starts with #!/bin/bash or #!/bin/env <interpreter>.
+- A script starts with a bash or env line, such as #!/usr/bin/env python.
 - Needs a project, made by ` + "`project init`" + `. Drops pins no script declares.
 - It pins this architecture and keeps the others. Run it on each to cover all.
 - Skips dot directories, symlinks, and what .gitignore or ` + "`project ignore`" + ` list.

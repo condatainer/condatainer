@@ -22,9 +22,8 @@ func newProjectListCmd() *cobra.Command {
 
 - Works in a fresh clone that has restored nothing.
 - To check that the overlays are available, use ` + "`project restore --dry-run`" + `.
-- A 'manual' pin is one no script declares.
-- A 'slot' pin is one only a #SLOT: names.
-- ` + "`project lock`" + ` keeps it, and ` + "`project unpin`" + ` removes it.`,
+- A 'manual' pin is one no script declares. Only ` + "`project unpin`" + ` removes it.
+- A 'slot' pin is one only a #SLOT: names.`,
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {

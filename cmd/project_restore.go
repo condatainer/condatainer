@@ -45,7 +45,7 @@ Where an overlay goes:
 
 How it is made:
 - An overlay is downloaded only from a registry the lock records, else rebuilt.
-- A rebuild with scheduler directives is submitted as a job.
+- Rebuilds with scheduler directives are submitted as jobs. It then exits 3.
 - A recipe's questions are asked first, or read from piped input.
 
 An overlay that cannot be restored is skipped, and the command then fails.`,
@@ -104,14 +104,14 @@ An overlay that cannot be restored is skipped, and the command then fails.`,
 	jsonFlag(cmd.Flags(), &jsonOutput)
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Show what would happen, without doing it")
 	cmd.Flags().BoolVar(&noPrebuilt, "no-prebuilt", false,
-		"Rebuild missing overlays instead of downloading it (snapshot still downloaded; refused for one whose tools run on another architecture)")
+		"Rebuild instead of downloading (a snapshot is still downloaded)")
 	cmd.Flags().BoolVar(&keepBuildDeps, "keep-build-deps", false,
 		"Keep the build dependencies of a rebuild")
 	settings.AddSwitch(cmd.Flags(), "scheduler.submit_job", "no-submit", "false", settings.Usage("Disable job submission (rebuild locally)"))
 	cmd.Flags().BoolVar(&usageFlag, usage.Flag, false, "Print the wall time, CPU time and peak memory the restore used")
 	cmd.Flags().StringArrayVar(&inputs, "input", nil, "Take an input from NAME=VALUE, a link or a file, and build from it (repeatable)")
 	cmd.Flags().BoolVar(&replace, "replace", false,
-		"Overwrite a project path holding something the lock does not name")
+		"Overwrite a project file that differs from its pin")
 	// Set by the job a submitted rebuild runs, so it produces exactly what it
 	// was sent for. Nothing a person types.
 	cmd.Flags().StringVar(&only, "only", "", "Restore one recorded overlay and its dependencies")

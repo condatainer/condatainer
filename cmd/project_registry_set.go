@@ -19,7 +19,8 @@ func newProjectRegistrySetCmd() *cobra.Command {
 		Long: `Record where ` + "`condatainer project registry push`" + ` publishes.
 
 - Give a repository with no tag or digest. Every overlay goes into it.
-- A public destination refuses an app whose recipe forbids redistribution.
+- A public destination refuses an overlay whose recipe says #REDISTRIBUTE: no.
+- It also refuses an app from a recipe that does not say #REDISTRIBUTE: yes.
 - --audience only declares who can pull. Nothing enforces it.`,
 		Example:      `  condatainer project registry set ghcr.io/my-lab/rnaseq-2026/cnt --audience restricted`,
 		Args:         cobra.ExactArgs(1),

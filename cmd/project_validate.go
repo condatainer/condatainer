@@ -22,7 +22,7 @@ func newProjectValidateCmd() *cobra.Command {
 		Short: "Check the lock is complete and consistent with the scripts",
 		Long: `Check that the lock is complete and consistent with the scripts.
 
-- Every declaration in the scripts has a pin.
+- Every dependency of the scripts has a pin.
 - Every pin is declared by a script, or is manual.
 - Every pin has a recorded overlay for each architecture its recipe builds.
 - Every recorded overlay matches its keys, and its dependencies are recorded.

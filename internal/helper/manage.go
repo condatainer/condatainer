@@ -386,24 +386,27 @@ type ListedDir struct {
 	Dir     string
 	Layer   config.DataLayer
 	Scripts []ListedScript
+	Err     error // why the directory could not be read: fs.ErrNotExist when there is none
 }
 
 // ListScripts reads the scripts of each directory, nearest first, sorted by name.
 //   - A hidden file or a subdirectory is not a script.
-//   - A directory that cannot be read is left out.
+//   - A directory that is missing or cannot be read has its Err set and no scripts.
 func ListScripts() ([]ListedDir, error) {
 	dirs := config.GetHelperScriptSearchPaths()
 	var out []ListedDir
 	for _, dir := range dirs {
+		group := ListedDir{Dir: dir, Layer: config.ClassifyDataDir(dir)}
 		entries, err := os.ReadDir(dir)
 		if err != nil {
+			group.Err = err
+			out = append(out, group)
 			continue
 		}
 		rec, err := ReadInstalled(dir)
 		if err != nil {
 			return nil, err
 		}
-		group := ListedDir{Dir: dir, Layer: config.ClassifyDataDir(dir)}
 		for _, e := range entries {
 			name := e.Name()
 			if e.IsDir() || strings.HasPrefix(name, ".") {

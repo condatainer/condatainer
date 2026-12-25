@@ -97,6 +97,9 @@ func (s *srv) handleHelperManager(w http.ResponseWriter, r *http.Request) {
 	}
 	resp.Installed = []managerDir{}
 	for _, g := range groups {
+		if g.Err != nil {
+			continue
+		}
 		dir := managerDir{Dir: g.Dir, Layer: string(g.Layer), Scripts: []managerScript{}}
 		for _, sc := range g.Scripts {
 			dir.Scripts = append(dir.Scripts, managerScript{

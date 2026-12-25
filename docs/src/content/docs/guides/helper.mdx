@@ -222,8 +222,9 @@ condatainer helper stop                # Interactively stop a running helper
 The dashboard's gear **Defaults** button and the command line save the same per-helper defaults. A flag on the command line overrides a saved default for that run.
 
 ```bash
-condatainer helper config rstudio-server list       # Saved values
-condatainer helper config rstudio-server set cpu 8  # Save a default
+condatainer helper config rstudio-server list        # Saved values
+condatainer helper config rstudio-server set cpu 8   # Save a default
+condatainer helper config rstudio-server remove cpu  # Remove a saved default
 ```
 
 If a helper does not open, cannot install packages or fails on one node, see [Helper Issues](../troubleshooting/helper.md).

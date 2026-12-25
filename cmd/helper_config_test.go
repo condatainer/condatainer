@@ -1,8 +1,12 @@
 package cmd
 
 import (
+	"maps"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/condatainer/condatainer/internal/helper"
 )
 
 // Tab offers a command after the helper's name, and `helper config` knows each one it offers.
@@ -22,5 +26,26 @@ func TestHelperConfigKnowsWhatTabOffers(t *testing.T) {
 	}
 	if after, _ := completeHelperConfig(helperConfigCmd, []string{"igv", "path"}, ""); len(after) != 0 {
 		t.Errorf("after the command: %v", after)
+	}
+}
+
+// `remove` deletes one saved default and keeps the rest, and Tab offers the saved keys for it.
+func TestHelperConfigRemove(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	saved := map[string]string{"cpu": "4", "mem": "8G", "slot.gone": "r/4.4"}
+	if err := helper.SaveHelperConfig("igv", saved); err != nil {
+		t.Fatal(err)
+	}
+	if keys, _ := completeHelperConfig(helperConfigCmd, []string{"igv", "remove"}, ""); !slices.Equal(keys, []string{"cpu", "mem", "slot.gone"}) {
+		t.Errorf("offered %v", keys)
+	}
+	for _, args := range [][]string{{"remove", "cpu"}, {"rm", "slot.gone"}, {"remove", "time"}} {
+		if err := runHelperConfig("igv", "", args); err != nil {
+			t.Errorf("%v: %v", args, err)
+		}
+	}
+	left, err := helper.LoadHelperConfig("igv")
+	if err != nil || !maps.Equal(left, map[string]string{"mem": "8G"}) {
+		t.Errorf("left %v, %v", left, err)
 	}
 }

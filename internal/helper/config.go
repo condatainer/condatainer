@@ -55,6 +55,21 @@ func SetHelperConfigKey(name, key, value string) error {
 	return SaveHelperConfig(name, cfg)
 }
 
+// RemoveHelperConfigKey deletes key from the per-helper config and keeps the others.
+//   - It reports false, and writes nothing, when the key is not saved.
+//   - Any saved key goes, also one the helper does not declare.
+func RemoveHelperConfigKey(name, key string) (bool, error) {
+	cfg, err := LoadHelperConfig(name)
+	if err != nil {
+		return false, err
+	}
+	if _, ok := cfg[key]; !ok {
+		return false, nil
+	}
+	delete(cfg, key)
+	return true, SaveHelperConfig(name, cfg)
+}
+
 // NotFound is the refusal of a helper that is not installed.
 func NotFound(name string) error {
 	return fmt.Errorf("helper %s not found", name)

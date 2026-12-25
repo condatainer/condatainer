@@ -1519,7 +1519,7 @@ func buildArraySpec() (*scheduler.ArraySpec, error) {
 			continue
 		}
 		count++
-		tokens := shellSplitLine(line)
+		tokens := scheduler.SplitArrayLine(line)
 		if expectedArgCount == -1 {
 			expectedArgCount, firstLine = len(tokens), lineNum+1
 			sampleArgs = tokens
@@ -1606,7 +1606,7 @@ func buildMpiRunCommand(contentScript string, containerFlags, scriptArgs []strin
 	}
 	runCmd += " " + utils.ShellWord(contentScript)
 	if prependArrayArgs {
-		runCmd += " $ARRAY_ARGS"
+		runCmd += " " + scheduler.ArrayArgs
 	}
 	if len(scriptArgs) > 0 {
 		quoted := make([]string, len(scriptArgs))
@@ -1643,34 +1643,6 @@ func createRunJobScript(create func(name string) (string, error), base string, c
 		}
 		name = fmt.Sprintf("%s-%d", base, i)
 	}
-}
-
-// shellSplitLine splits a shell-like line into tokens.
-//   - Single- and double-quoted strings are kept as one token (quotes stripped).
-//   - Unquoted whitespace is the delimiter.
-func shellSplitLine(line string) []string {
-	var tokens []string
-	var cur strings.Builder
-	inSingle, inDouble := false, false
-	for _, ch := range line {
-		switch {
-		case ch == '\'' && !inDouble:
-			inSingle = !inSingle
-		case ch == '"' && !inSingle:
-			inDouble = !inDouble
-		case (ch == ' ' || ch == '\t') && !inSingle && !inDouble:
-			if cur.Len() > 0 {
-				tokens = append(tokens, cur.String())
-				cur.Reset()
-			}
-		default:
-			cur.WriteRune(ch)
-		}
-	}
-	if cur.Len() > 0 {
-		tokens = append(tokens, cur.String())
-	}
-	return tokens
 }
 
 // detectNativeArrayDirective returns a non-empty string describing a native scheduler

@@ -54,7 +54,8 @@ func init() {
 	// Register common flags
 	RegisterCommonFlags(&execCmd.Command, &execFlags)
 	execCmd.Flags().BoolVar(&execGpuRequested, "load-gpu", false, "Make the host GPU available even if autoload_gpu is off")
-	execCmd.Flags().StringVar(&execActivation, "activation", "all", "Which activate.d scripts to source before the command: all, env, or none")
+	execActivation = string(container.ActivationAll)
+	choiceFlag(&execCmd.Command, &execActivation, "activation", "", container.ActivationModes, "Which activate.d scripts to source before the command", "")
 	execCmd.Flags().IntVar(&execStopGrace, "stop-grace", 0, "Seconds the container gets to exit after this process is told to stop")
 	execCmd.Flags().MarkHidden("stop-grace") //nolint:errcheck
 	execCmd.Flags().StringVar(&execLaunchKind, "launch-kind", "", "Launch kind for host-run (set by helpers)")
@@ -106,11 +107,6 @@ func runExec(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	activation, err := parseActivation(execActivation)
-	if err != nil {
-		return err
-	}
-
 	options := exec.Options{
 		Overlays:       resolvedOverlays,
 		Command:        commandFinal,
@@ -122,7 +118,7 @@ func runExec(cmd *cobra.Command, args []string) error {
 		BaseImage:      baseImageResolved,
 		HidePrompt:     hidePrompt,
 		GpuRequested:   execGpuRequested,
-		Activation:     activation,
+		Activation:     container.ActivationMode(execActivation),
 		StopGrace:      time.Duration(execStopGrace) * time.Second,
 		HostRun:        execHostRunKind(),
 	}

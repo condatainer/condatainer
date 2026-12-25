@@ -5,6 +5,7 @@ import (
 	"os"
 
 	condapkg "github.com/condatainer/condatainer/internal/conda"
+	"github.com/condatainer/condatainer/internal/shell"
 	"github.com/spf13/cobra"
 )
 
@@ -64,16 +65,14 @@ func init() {
 	reactivateCmd := envStructuredCommand("reactivate",
 		"Print a shell snippet that reruns the activation scripts",
 		cobra.NoArgs, runEnvReactivate)
-	reactivateCmd.Flags().StringVar(&reactivateShell, "shell", "",
-		"bash, zsh, or fish; default: detected from $SHELL")
+	choiceFlag(reactivateCmd, &reactivateShell, "shell", "", shell.Choices, "Shell to write for", " (default: detected)")
 	envCmd.AddCommand(reactivateCmd)
 
 	hookCmd := envStructuredCommand("hook",
 		"Print the mm shell function and its completion",
 		cobra.NoArgs, runEnvHook)
 	hookCmd.Hidden = true
-	hookCmd.Flags().StringVar(&hookShell, "shell", "",
-		"bash, zsh, or fish; default: detected from the calling shell")
+	choiceFlag(hookCmd, &hookShell, "shell", "", shell.Choices, "Shell to write for", " (default: detected)")
 	envCmd.AddCommand(hookCmd)
 }
 
@@ -237,11 +236,7 @@ func runEnvPinRemove(cmd *cobra.Command, args []string) error {
 
 // runEnvHook prints the mm function and its completion, or nothing outside a container with an environment mounted.
 func runEnvHook(cmd *cobra.Command, _ []string) error {
-	shell, err := resolveShell(hookShell)
-	if err != nil {
-		return err
-	}
-	fmt.Fprint(cmd.OutOrStdout(), condapkg.MMHook(shell))
+	fmt.Fprint(cmd.OutOrStdout(), condapkg.MMHook(resolveShell(hookShell)))
 	return nil
 }
 
@@ -250,33 +245,19 @@ func runEnvReactivate(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	shell, err := resolveShell(reactivateShell)
-	if err != nil {
-		return err
-	}
-	fmt.Fprint(cmd.OutOrStdout(), condapkg.ReactivateScript(env.Root, shell))
+	fmt.Fprint(cmd.OutOrStdout(), condapkg.ReactivateScript(env.Root, resolveShell(reactivateShell)))
 	return nil
 }
 
 // resolveShell honors an explicit --shell value, else detects the calling shell as completionCmd does: the parent process via /proc, falling back to $SHELL.
 //   - The parent is what runs the eval, which $SHELL alone may not name.
 //   - It defaults to bash rather than failing: a wrong line is a no-op for zsh and only a problem for fish.
-func resolveShell(flag string) (condapkg.Shell, error) {
+func resolveShell(flag string) condapkg.Shell {
 	if flag != "" {
-		return parseReactivateShell(flag)
+		return condapkg.Shell(flag)
 	}
 	if detected, err := detectCompletionShell(); err == nil {
-		return condapkg.Shell(detected), nil
+		return condapkg.Shell(detected)
 	}
-	return condapkg.ShellBash, nil
-}
-
-// parseReactivateShell validates an explicit --shell value.
-func parseReactivateShell(raw string) (condapkg.Shell, error) {
-	switch condapkg.Shell(raw) {
-	case condapkg.ShellBash, condapkg.ShellZsh, condapkg.ShellFish:
-		return condapkg.Shell(raw), nil
-	default:
-		return "", fmt.Errorf("unsupported --shell %q: use bash, zsh, or fish", raw)
-	}
+	return condapkg.ShellBash
 }

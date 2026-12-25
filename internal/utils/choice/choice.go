@@ -19,6 +19,15 @@ type Option struct {
 // Set is the values something takes, in the order they are shown.
 type Set []Option
 
+// Of is the set of plain names, which have no other spelling.
+func Of[T ~string](names ...T) Set {
+	set := make(Set, len(names))
+	for i, name := range names {
+		set[i].Name = string(name)
+	}
+	return set
+}
+
 // Parse returns the name text selects, whatever its case. The error lists the choices and does not repeat text.
 func (s Set) Parse(text string) (string, error) {
 	typed := strings.ToLower(strings.TrimSpace(text))

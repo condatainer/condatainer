@@ -6,6 +6,7 @@ import (
 
 	"github.com/condatainer/condatainer/internal/conda"
 	"github.com/condatainer/condatainer/internal/utils"
+	"github.com/condatainer/condatainer/internal/utils/choice"
 )
 
 // ActivationMode selects which activate.d scripts ActivationScript sources.
@@ -21,6 +22,9 @@ const (
 	// ActivationNone sources neither.
 	ActivationNone ActivationMode = "none"
 )
+
+// ActivationModes are the values --activation takes.
+var ActivationModes = choice.Of(ActivationAll, ActivationEnv, ActivationNone)
 
 // ActivationScript returns a bash preamble sourcing activate.d scripts for mode, or ""
 // when there is nothing to source, so a caller can skip wrapping the command.

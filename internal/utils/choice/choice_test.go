@@ -19,6 +19,9 @@ func TestSet(t *testing.T) {
 			t.Errorf("Parse(%q): err = %v, want the choices", text, err)
 		}
 	}
+	if got := Of("a", "b", "c").String(); got != "a, b or c" {
+		t.Errorf("Of = %q", got)
+	}
 	if got := set.Names(); !slices.Equal(got, []string{"user", "cnt-root", "none"}) {
 		t.Errorf("Names() = %v", got)
 	}

@@ -19,6 +19,7 @@ import (
 	"github.com/condatainer/condatainer/internal/image/squashfs"
 	"github.com/condatainer/condatainer/internal/logging"
 	"github.com/condatainer/condatainer/internal/registry/coord"
+	"github.com/condatainer/condatainer/internal/utils/choice"
 )
 
 // Audience declares who can pull from an endpoint, and so decides what may be
@@ -42,6 +43,9 @@ const (
 	// Restricted is a registry only a known set of people can pull from.
 	Restricted Audience = coord.Restricted
 )
+
+// Audiences are the values an audience takes.
+var Audiences = choice.Of(Public, Restricted)
 
 // Accepts reports why an artifact may not be published to an endpoint of this
 // audience, or nil. Restricted takes everything. Public answers in order:

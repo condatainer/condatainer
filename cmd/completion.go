@@ -71,7 +71,7 @@ func newCompletionCmd(hidden bool) *cobra.Command {
   condatainer shell completion fish | source
   # All sessions (install once)
   condatainer shell completion fish > ~/.config/fish/completions/condatainer.fish`,
-		ValidArgs: []string{"bash", "zsh", "fish"},
+		ValidArgs: shell.Choices.Names(),
 		Args:      cobra.MatchAll(cobra.MaximumNArgs(1), cobra.OnlyValidArgs),
 		Run:       runCompletion,
 	}

@@ -45,7 +45,7 @@ func TestSourceFormatNamesItsKinds(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 	resetSourceFormat()
-	if _, err := run(t, "source", "format", "--kind", "run", "x.sh"); err == nil || !strings.Contains(err.Error(), "no layout") {
+	if _, err := run(t, "source", "format", "--kind", "run", "x.sh"); err == nil || !strings.Contains(err.Error(), "use build or helper") {
 		t.Errorf("--kind run: err = %v", err)
 	}
 }

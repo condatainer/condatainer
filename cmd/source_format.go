@@ -21,11 +21,7 @@ Only header layout changes. A comment above a header moves with it.`,
 	Args:         cobra.MinimumNArgs(1),
 	SilenceUsage: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		kind, err := source.ParseKind(sourceFormatKind)
-		if err != nil {
-			return err
-		}
-		res, err := source.Format(args, kind, sourceFormatCheck)
+		res, err := source.Format(args, source.Kind(sourceFormatKind), sourceFormatCheck)
 		if err != nil {
 			return err
 		}
@@ -67,6 +63,6 @@ var (
 )
 
 func init() {
-	addKindFlag(sourceFormatCmd, &sourceFormatKind, "build", "helper")
+	addKindFlag(sourceFormatCmd, &sourceFormatKind, source.KindBuild, source.KindHelper)
 	sourceFormatCmd.Flags().BoolVar(&sourceFormatCheck, "check", false, "Write nothing, and list the files that would change")
 }

@@ -61,7 +61,8 @@ func init() {
 	eCmd.Flags().BoolVarP(&eNoAutoload, "no-autoload", "n", false, "Disable auto-loading the environment overlay")
 	eCmd.Flags().BoolVarP(&eFakeroot, "fakeroot", "f", false, "Run with fakeroot privileges")
 	eCmd.Flags().BoolVar(&eLoadGPU, "load-gpu", false, "Make the host GPU available even if autoload_gpu is off")
-	eCmd.Flags().StringVar(&eActivation, "activation", "all", "Which activate.d scripts to source before the command: all, env, or none")
+	eActivation = string(container.ActivationAll)
+	choiceFlag(eCmd, &eActivation, "activation", "", container.ActivationModes, "Which activate.d scripts to source before the command", "")
 	eCmd.Flags().StringArrayVar(&eEnvSettings, "env", nil, "Set environment variable KEY=VALUE (repeatable)")
 	eCmd.Flags().StringSliceVar(&eBindPaths, "bind", nil, "Bind mount HOST[:CONTAINER[:ro|rw]] (repeatable)")
 	RegisterProjectFlags(eCmd, &eProjectDir)
@@ -143,11 +144,6 @@ func runE(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	activation, err := parseActivation(eActivation)
-	if err != nil {
-		return err
-	}
-
 	// Build options
 	options := exec.Options{
 		Overlays:       resolvedOverlays,
@@ -160,7 +156,7 @@ func runE(cmd *cobra.Command, args []string) error {
 		GpuRequested:   eLoadGPU,
 		BaseImage:      baseImageResolved,
 		HidePrompt:     hidePrompt,
-		Activation:     activation,
+		Activation:     container.ActivationMode(eActivation),
 		HostRun:        hostrun.KindExec,
 	}
 

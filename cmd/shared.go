@@ -372,18 +372,6 @@ func ownFlag(tokens map[string]bool, arg string) (own, valueFollows bool) {
 	return own, false
 }
 
-// parseActivation validates a raw --activation value against
-// container.ActivationAll/Env/None.
-func parseActivation(raw string) (container.ActivationMode, error) {
-	v := container.ActivationMode(strings.ToLower(strings.TrimSpace(raw)))
-	switch v {
-	case container.ActivationAll, container.ActivationEnv, container.ActivationNone:
-		return v, nil
-	default:
-		return "", fmt.Errorf("invalid activation %q: want all, env, or none", raw)
-	}
-}
-
 // Exit codes used by various commands
 const (
 	// Generic error code

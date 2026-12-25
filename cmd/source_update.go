@@ -49,7 +49,7 @@ var (
 )
 
 func init() {
-	addKindFlag(sourceUpdateCmd, &sourceUpdateKind, "build", "helper")
+	addKindFlag(sourceUpdateCmd, &sourceUpdateKind, source.KindBuild, source.KindHelper)
 	sourceUpdateCmd.Flags().BoolVar(&sourceUpdateCheck, "check", false, "Only check the lines: no network, nothing written")
 	sourceUpdateCmd.Flags().BoolVar(&sourceUpdateDryRun, "dry-run", false, "Report what would change, and write nothing")
 	sourceUpdateCmd.Flags().BoolVar(&sourceUpdateStrict, "strict", false, "Exit 1 on a failed line or a lost version")
@@ -60,16 +60,12 @@ func init() {
 }
 
 func runSourceUpdate(cmd *cobra.Command, args []string) error {
-	kind, err := source.ParseKind(sourceUpdateKind)
-	if err != nil {
-		return err
-	}
 	if sourceUpdateMaxNew < 1 {
 		return fmt.Errorf("--max-new must be 1 or more")
 	}
 	out := cmd.OutOrStdout()
 	if sourceUpdateCheck {
-		res, err := source.CheckUpdates(args, kind)
+		res, err := source.CheckUpdates(args, source.Kind(sourceUpdateKind))
 		if err != nil {
 			return err
 		}
@@ -88,7 +84,7 @@ func runSourceUpdate(cmd *cobra.Command, args []string) error {
 	client := upstream.New()
 	client.GitHubToken = os.Getenv("GITHUB_TOKEN")
 	opts := source.UpdateOptions{DryRun: sourceUpdateDryRun, MaxNew: sourceUpdateMaxNew}
-	res, err := source.Update(cmd.Context(), args, kind, opts, client)
+	res, err := source.Update(cmd.Context(), args, source.Kind(sourceUpdateKind), opts, client)
 	if err != nil {
 		return err
 	}

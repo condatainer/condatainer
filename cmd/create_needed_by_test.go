@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -66,17 +67,48 @@ func TestNeededScriptsReadsAScriptByItsFirstLine(t *testing.T) {
 		"README.md":     "# readme\n",
 		"build.sh":      "#!/bin/bash\ncp x $CNT_BUILD_PREFIX\n",
 		"sub/inner.sh":  "#!/bin/bash\n",
-		"copy/same.sh":  "#!/bin/bash\n",
+		".hid/x.sh":     "#!/bin/bash\n",
 		"align.sh.orig": "no interpreter\n",
 	})
+	for link, target := range map[string]string{"linked.sh": "align", "linked": "sub", "loop.sh": "loop.sh"} {
+		if err := os.Symlink(target, filepath.Join(dir, link)); err != nil {
+			t.Fatal(err)
+		}
+	}
 
-	got, err := neededScripts([]string{dir, filepath.Join(dir, "align")})
+	got, err := neededScripts(context.Background(), []string{dir, filepath.Join(dir, "align")})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{filepath.Join(dir, "align"), filepath.Join(dir, "stats.py")}
+	want := []string{filepath.Join(dir, "align"), filepath.Join(dir, "linked.sh"), filepath.Join(dir, "stats.py"), filepath.Join(dir, "sub", "inner.sh")}
 	if !slices.Equal(got, want) {
-		t.Errorf("scripts = %v, want %v: both interpreter lines, no notes, no recipe, no subdirectory, each once", got, want)
+		t.Errorf("scripts = %v, want %v: every interpreter line, no notes, no recipe, no dot-directory, no linked directory, each once", got, want)
+	}
+}
+
+func TestNeededScriptsStopsWhenInterrupted(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := neededScripts(ctx, []string{t.TempDir()}); !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v, want context.Canceled", err)
+	}
+}
+
+func TestNeededScriptsReadsANamedSymlink(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{"real/a.sh": "#!/bin/bash\n"})
+	for link, target := range map[string]string{"a.sh": "real/a.sh", "src": "real"} {
+		if err := os.Symlink(target, filepath.Join(dir, link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := neededScripts(context.Background(), []string{filepath.Join(dir, "a.sh"), filepath.Join(dir, "src")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{filepath.Join(dir, "a.sh"), filepath.Join(dir, "src", "a.sh")}
+	if !slices.Equal(got, want) {
+		t.Errorf("scripts = %v, want %v", got, want)
 	}
 }
 
@@ -93,7 +125,7 @@ func TestNeededScriptsRefusesANamedFileThatIsNotARunnableScript(t *testing.T) {
 		"job.sub":   "submit file",
 		"missing":   "not found",
 	} {
-		_, err := neededScripts([]string{filepath.Join(dir, name)})
+		_, err := neededScripts(context.Background(), []string{filepath.Join(dir, name)})
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: err = %v, want it to say %q", name, err, want)
 		}

@@ -171,7 +171,7 @@ Where the overlay goes:
   condatainer create --input crx=cellranger-9.0.1.tar.gz cellranger/9.0.1
 
   condatainer create --needed-by run.sh         # Install what a script declares
-  condatainer create --needed-by src/ -y        # Skip the question`,
+  condatainer create --needed-by src/ -y        # Subfolders too, no question`,
 	SilenceUsage: true,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
 		return config.SelectSources(createSources)

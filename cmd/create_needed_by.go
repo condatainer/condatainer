@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -47,9 +48,9 @@ func checkNeededByFlags(args []string) error {
 }
 
 // neededScripts expands the arguments to the scripts they name, each once, as absolute paths.
-//   - A directory stands for the scripts directly in it. A file there that is not a script is skipped, and so is a build recipe, with a note.
-//   - A file named as an argument must be a script, and must not be a build recipe.
-func neededScripts(args []string) ([]string, error) {
+//   - A directory stands for the scripts in it and in its subdirectories. A file there that is not a script is skipped, and so is a build recipe, with a note.
+//   - A file named as an argument must be a script, and must not be a build recipe. It may be a symlink.
+func neededScripts(ctx context.Context, args []string) ([]string, error) {
 	var scripts []string
 	add := func(path string) error {
 		abs, err := filepath.Abs(path)
@@ -74,7 +75,7 @@ func neededScripts(args []string) ([]string, error) {
 			}
 			continue
 		}
-		found, err := scriptsInDir(arg)
+		found, err := scriptsInDir(ctx, arg)
 		if err != nil {
 			return nil, err
 		}
@@ -104,29 +105,72 @@ func requireNeededScript(path string) error {
 	return requireNotBuildRecipe(path)
 }
 
-// scriptsInDir lists the scripts directly in dir: the files whose first line is an interpreter line.
+const (
+	// manyScripts is the number of scripts in one directory above which the user is told the count.
+	manyScripts = 50
+	// manyFiles is the number of files after which the user is told that reading a directory takes a while.
+	manyFiles = 10000
+)
+
+// scriptsInDir lists the scripts in dir and its subdirectories: the files whose first line is an interpreter line.
+//   - A dot-directory is left out. So is a symlinked directory, with a note, since it can loop or lead far away.
 //   - A build recipe is left out with a note, since a recipe often sits beside the overlay it builds.
-func scriptsInDir(dir string) ([]string, error) {
-	entries, err := os.ReadDir(dir)
+//   - A subdirectory that cannot be read and a broken link are left out with a warning.
+func scriptsInDir(ctx context.Context, dir string) ([]string, error) {
+	// WalkDir does not enter a root that is a symlink.
+	root, err := filepath.EvalSymlinks(dir)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read directory %s: %w", dir, err)
 	}
 	var found []string
-	for _, entry := range entries {
-		path := filepath.Join(dir, entry.Name())
-		if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
-			continue
+	files := 0
+	err = filepath.WalkDir(root, func(walked string, entry fs.DirEntry, err error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
-		if notation.CheckShebangFile(path) != nil {
-			continue
+		if walked == root {
+			return err
+		}
+		path := filepath.Join(dir, strings.TrimPrefix(walked, root))
+		if err != nil {
+			utils.PrintWarning("Skipping %s: %v", path, errors.Unwrap(err))
+			return fs.SkipDir
+		}
+		if entry.IsDir() {
+			if strings.HasPrefix(entry.Name(), ".") {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if files++; files == manyFiles {
+			utils.PrintNote("%s has many files, so reading it can take a while", dir)
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			utils.PrintWarning("Skipping %s: %v", path, errors.Unwrap(err))
+			return nil
+		}
+		if info.IsDir() {
+			utils.PrintNote("Skipping %s: a linked directory", path)
+			return nil
+		}
+		if !info.Mode().IsRegular() || notation.CheckShebangFile(path) != nil {
+			return nil
 		}
 		if err := requireNotBuildRecipe(path); err != nil {
 			if strings.Contains(err.Error(), "build recipe") {
 				utils.PrintNote("Skipping %s: a build recipe", path)
 			}
-			continue
+			return nil
 		}
 		found = append(found, path)
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to read directory %s: %w", dir, err)
+	}
+	if len(found) > manyScripts {
+		utils.PrintNote("%s has %d scripts, subdirectories included", dir, len(found))
 	}
 	return found, nil
 }
@@ -716,12 +760,14 @@ func buildNeededFile(ctx context.Context, f neededFile) (*build.BuildGraph, erro
 //   - It shows what each script declares and the plan, asks before installing, and builds the files before the names.
 //   - It exits 3 when build jobs were submitted, else 1 when an overlay could not be installed.
 func runCreateNeededBy(ctx context.Context, args []string) {
-	scripts, err := neededScripts(args)
+	scripts, err := neededScripts(ctx, args)
+	if errors.Is(err, context.Canceled) {
+		exit(ExitCodeError)
+	}
 	if err != nil {
 		ExitWithError("%v", err)
 	}
 	if len(scripts) == 0 {
-		utils.PrintWarning("No scripts found.")
 		return
 	}
 	if err := refuseProjectScripts(scripts); err != nil {

@@ -77,6 +77,13 @@ type Finding struct {
 	Reason string `json:"reason"`
 }
 
+// DroppedPin is a pin that was removed because no script declares it.
+type DroppedPin struct {
+	Request  string      `json:"request"`
+	Name     string      `json:"name,omitempty"`
+	Identity meta.KeyRef `json:"identity,omitzero"`
+}
+
 // Declaration is what the scripts ask for. Artifact is the vendored directory
 // pinned for this machine, absent when nothing is pinned. Pinnable is false for
 // a declaration nothing can pin.
@@ -138,6 +145,7 @@ type ProjectLock struct {
 	Base                   string              `json:"base,omitempty"`
 	Requests               List[Declaration]   `json:"requests"`
 	Findings               List[Finding]       `json:"findings"`
+	Dropped                []DroppedPin        `json:"dropped,omitempty"`
 	ChangedFiles           []string            `json:"changed_files,omitempty"`
 	WritableOverlays       []string            `json:"writable_overlays,omitempty"`
 	UnpinnedHelperOverlays []string            `json:"unpinned_helper_overlays,omitempty"`

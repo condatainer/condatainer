@@ -66,8 +66,12 @@ func TestProjectLockDropsAStaleSelection(t *testing.T) {
 	// No base image is installed, so the run still fails deriving the base
 	// pin — but that failure is reported alongside whatever Reconcile already
 	// published, not instead of it.
-	if _, err := run(t, "project", "lock"); err == nil {
+	out, err := runConsole(t, "project", "lock")
+	if err == nil {
 		t.Fatal("project lock succeeded with no base image installed")
+	}
+	if !strings.Contains(out, "Dropped 1 pin no script declares:") || !strings.Contains(out, "star/2.7.11b@") {
+		t.Errorf("the dropped pin is not named:\n%s", out)
 	}
 	loaded, err := lock.Load(root)
 	if err != nil {

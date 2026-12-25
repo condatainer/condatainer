@@ -67,6 +67,22 @@ func TestProjectUnpinRefusesADeclaredPin(t *testing.T) {
 	}
 }
 
+// A pin whose declaration is gone is removed like a manual one.
+func TestProjectUnpinRemovesAStalePin(t *testing.T) {
+	root := newProject(t)
+	l := lock.New()
+	l.Pins["star/2.7.11b"] = pinOf(vendorArtifact(t, root, "star/2.7.11b", "echo star\n"))
+	if err := lock.Publish(root, l); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run(t, "project", "unpin", "star/2.7.11b"); err != nil {
+		t.Fatal(err)
+	}
+	if loaded, err := lock.Load(root); err != nil || len(loaded.Pins) != 0 {
+		t.Errorf("err = %v, pins = %#v", err, loaded)
+	}
+}
+
 func TestProjectUnpinRefusesWhatIsNotPinned(t *testing.T) {
 	newProject(t)
 	if _, err := run(t, "project", "unpin", "star/2.7.11b"); err == nil {

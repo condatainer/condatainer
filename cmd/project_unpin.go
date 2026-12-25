@@ -13,8 +13,8 @@ import (
 func newProjectUnpinCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "unpin [flags] <request>",
-		Short: "Remove a manual pin",
-		Long: `Remove a manual pin, one that no script declares.
+		Short: "Remove a pin no script declares",
+		Long: `Remove a pin that no script declares.
 
 - To drop any other pin, remove the lines naming it and run ` + "`project lock`" + `.
 - The overlay file itself is never deleted.`,
@@ -42,7 +42,7 @@ func newProjectUnpinCmd() *cobra.Command {
 			if !pinned {
 				return fmt.Errorf("nothing pins %s", request)
 			}
-			if !entry.Manual {
+			if !entry.Manual && declaredByAScript(root, request) {
 				return fmt.Errorf("%s is a dependency of a script; remove it there and run `condatainer project lock`", request)
 			}
 

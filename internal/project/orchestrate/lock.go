@@ -51,6 +51,15 @@ type LockResult struct {
 	// NotBuiltHere are the pins whose recipe does not build on this machine's
 	// architecture, so nothing was pinned for it.
 	NotBuiltHere []string
+	// Dropped are the pins the run removed because no script declares them.
+	Dropped []DroppedPin
+}
+
+// DroppedPin is a pin that was removed. Name and Identity are empty when its records cannot be read.
+type DroppedPin struct {
+	Request  string
+	Name     string
+	Identity meta.KeyRef
 }
 
 // Lock creates or updates root's lock from its #DEP: declarations: scan,
@@ -65,6 +74,7 @@ func Lock(ctx context.Context, root string, opts LockOptions) (*LockResult, erro
 		return nil, err
 	}
 	current.AddArch(meta.NativeArch())
+	dropped := stalePins(root, current, scanned)
 	unpinned := lock.Reconcile(root, current, scanned)
 	if err := lock.Publish(root, current); err != nil {
 		return nil, err
@@ -126,8 +136,30 @@ func Lock(ctx context.Context, root string, opts LockOptions) (*LockResult, erro
 		ChangedFiles:           project.ChangedFiles(root, current, verified),
 		WritableOverlays:       writable,
 		UnpinnedHelperOverlays: unpinnedOverlays, ManualPinUsage: usage,
-		NotBuiltHere: notBuiltHere,
+		NotBuiltHere: notBuiltHere, Dropped: dropped,
 	}, nil
+}
+
+// stalePins are the pins of l that no script declares, with the build each names.
+func stalePins(root string, l *lock.Lock, scanned *lock.ScanResult) []DroppedPin {
+	keys := lock.StalePins(l, scanned)
+	if len(keys) == 0 {
+		return nil
+	}
+	verified, _ := lock.Verify(root, l)
+	var out []DroppedPin
+	for _, key := range keys {
+		pin, dropped := l.Pins[key], DroppedPin{Request: key}
+		artifact, ok := pin.For(meta.NativeArch())
+		if !ok {
+			artifact = pin.Paths()[0]
+		}
+		if entry, ok := verified.Entries[artifact]; ok {
+			dropped.Name, dropped.Identity = entry.Manifest.Name, entry.Identity
+		}
+		out = append(out, dropped)
+	}
+	return out
 }
 
 // RecordUpstream adds a fetch location for the pinned artifact when its own recipe collection already publishes it at the same identity, and reports it.

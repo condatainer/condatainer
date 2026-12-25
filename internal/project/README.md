@@ -101,7 +101,7 @@
 - The manual flag is derived once, at pin time, then recorded. Deriving it on every run would turn the sweep into a no-op.
 - A scan that cannot run answers "declared". The pin stays sweepable, so a later `project lock` can still correct it.
 - Re-pinning never clears the flag. What changed is which artifact answers, not why the pin is there.
-- `project unpin` is the only way out. A scan-produced pin is refused there, since the next Reconcile would pin it again.
+- `project unpin` is the only way out of a manual pin. A pin a script declares is refused there, since the next Reconcile would pin it again.
 - No scan shows a manual pin, so `project list` reads the lock and marks them.
   - It also scans the scripts, only to mark a pin that a `#SLOT:` alone names. The lock does not record why a pin exists, because a build rejects a lock field it does not know.
   - A failed scan marks nothing, and the listing still works.

@@ -87,6 +87,12 @@ func reportLockState(cmd *cobra.Command, result *orchestrate.LockResult, jsonOut
 			utils.PrintMessage("  %s → %s", utils.StyleName(request.Key), utils.StyleWarning("cannot be pinned"))
 		}
 	}
+	if len(result.Dropped) > 0 {
+		utils.PrintMessage("Dropped %s no script declares:", utils.Count(len(result.Dropped), "pin"))
+		for _, pin := range result.Dropped {
+			utils.PrintMessage("  %s", droppedLine(pin))
+		}
+	}
 	// Reported after the map, because an alternative only makes sense once the
 	// reader can see which one was taken.
 	alternatives := false
@@ -134,6 +140,17 @@ func reportLockState(cmd *cobra.Command, result *orchestrate.LockResult, jsonOut
 	return pinFailure(failed)
 }
 
+// droppedLine is a dropped pin as name@identity, after its key when the key is not that name.
+func droppedLine(pin orchestrate.DroppedPin) string {
+	switch pin.Name {
+	case "":
+		return pin.Request
+	case pin.Request:
+		return pin.Name + "@" + shortDigest(pin.Identity)
+	}
+	return pin.Request + " (" + pin.Name + "@" + shortDigest(pin.Identity) + ")"
+}
+
 // pinFailure is the exit status: what could be pinned already was and is
 // published, so this says the project is incomplete, never that nothing ran.
 func pinFailure(failed []error) error {
@@ -170,6 +187,9 @@ func lockDoc(result *orchestrate.LockResult) *report.ProjectLock {
 		SymlinkedScripts:       scanned.SymlinkedScripts,
 		SymlinkedDirs:          scanned.SymlinkedDirs,
 		Problems:               problemList(errorStrings(result.Failed)),
+	}
+	for _, pin := range result.Dropped {
+		doc.Dropped = append(doc.Dropped, report.DroppedPin(pin))
 	}
 	if pin, ok := l.Pins[lock.BaseKey]; ok {
 		doc.Base, _ = pin.For(meta.NativeArch())

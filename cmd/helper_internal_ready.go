@@ -16,7 +16,16 @@ import (
 
 var serverReadyCmd = &cobra.Command{
 	Use:   "ready",
-	Short: "Signal that a helper service is ready (called from compute node)",
+	Short: "Report that the app is ready on its port",
+	Long: `Report that the app is ready on its port, so its link opens.
+
+- Start the app in the background first, then call this.
+- It waits until the port accepts connections, for at most --wait seconds.
+- When the time is up, it warns and reports the app as ready anyway.
+- With --pid, it fails when the app exits before that.`,
+	Example: `  condatainer _helper ready --port "$CNT_HELPER_PORT" --pid "$PID"
+  condatainer _helper ready --port "$CNT_HELPER_PORT" --url-path "?token=$TOKEN"
+  condatainer _helper ready --external-url "https://example.org/my-app"`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		cmd.SilenceUsage = true
 		id := serverReadyID
@@ -86,14 +95,14 @@ var (
 )
 
 func init() {
-	serverReadyCmd.Flags().StringVar(&serverReadyID, "id", "", "Helper run ID (defaults to $CNT_HELPER_ID)")
-	serverReadyCmd.Flags().IntVar(&serverReadyPort, "port", 0, "Service port (0 = no tunnel)")
-	serverReadyCmd.Flags().StringVar(&serverReadyNode, "node", "", "Compute node hostname (defaults to $HOSTNAME)")
-	serverReadyCmd.Flags().StringVar(&serverReadyURLPath, "url-path", "", "URL path/query appended to proxy URL")
-	serverReadyCmd.Flags().StringVar(&serverReadyExternalURL, "external-url", "", "External URL shown as-is")
-	serverReadyCmd.Flags().StringVar(&serverReadyJobID, "job-id", "", "Scheduler job ID")
-	serverReadyCmd.Flags().IntVar(&serverReadyWait, "wait", 60, "Seconds to wait for the port to accept connections before reporting ready (0 = don't wait)")
-	serverReadyCmd.Flags().IntVar(&serverReadyPID, "pid", 0, "Service process ID; fail instead of reporting ready if it exits before the port opens")
+	serverReadyCmd.Flags().StringVar(&serverReadyID, "id", "", "Run id (default: $CNT_HELPER_ID)")
+	serverReadyCmd.Flags().IntVar(&serverReadyPort, "port", 0, "Port the app listens on")
+	serverReadyCmd.Flags().StringVar(&serverReadyNode, "node", "", "Node the app runs on (default: this one)")
+	serverReadyCmd.Flags().StringVar(&serverReadyURLPath, "url-path", "", "Path or query to add to the link")
+	serverReadyCmd.Flags().StringVar(&serverReadyExternalURL, "external-url", "", "Link of an app that is reached at another address")
+	serverReadyCmd.Flags().StringVar(&serverReadyJobID, "job-id", "", "Scheduler job id (default: $CNT_HELPER_JOB_ID)")
+	serverReadyCmd.Flags().IntVar(&serverReadyWait, "wait", 60, "Seconds to wait; 0 does not wait")
+	serverReadyCmd.Flags().IntVar(&serverReadyPID, "pid", 0, "Process id of the app")
 }
 
 // waitForListener polls addr on network, "tcp" or "unix", until it accepts a connection.

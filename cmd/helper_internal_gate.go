@@ -7,8 +7,10 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
+	"syscall"
 	"time"
 
 	"github.com/condatainer/condatainer/internal/helper"
@@ -16,39 +18,129 @@ import (
 )
 
 var helperGateCmd = &cobra.Command{
-	Use:   "gate",
-	Short: "Report an app that listens on a socket, and open a port with a token check when asked",
-	Args:  cobra.NoArgs,
+	Use:   "gate [flags] -- <command> [args...]",
+	Short: "Start an app that listens on a socket, and report when it is ready",
+	Long: `Start an app that listens on a Unix socket, and report when it is ready.
+
+- Use it as the last command of the script. It runs until the app exits.
+- It exits with the app's exit code, so an app that fails shows as failed.
+- The app must stay in the foreground, not turn itself into a daemon.
+- Put the socket in $CNT_HELPER_TMPDIR, which only the job's user can open.
+- After --wait seconds with no socket, it warns and reports ready anyway.`,
+	Example: `  SOCK="$CNT_HELPER_TMPDIR/app.sock"
+  condatainer _helper gate --socket "$SOCK" -- my-app --socket "$SOCK"`,
+	Args: func(cmd *cobra.Command, args []string) error {
+		if len(args) == 0 {
+			return errors.New("give the command that starts the app after --")
+		}
+		return nil
+	},
+	SilenceUsage: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		cmd.SilenceUsage = true
-		return runHelperGate(cmd.Context())
+		return runHelperGate(cmd.Context(), args)
 	},
 }
 
 var (
 	helperGateSocket  string
-	helperGatePID     int
 	helperGateURLPath string
 	helperGateWait    int
 )
 
-// gatePollInterval is how often the gate checks that the app still runs and whether a port is asked for.
-const gatePollInterval = time.Second
+const (
+	gatePollInterval = time.Second      // how often the gate checks whether a port is asked for
+	gateStopGrace    = 30 * time.Second // how long the app has to end after SIGTERM before it is killed
+)
+
+// scriptEnv is the environment the script calls with, taken before condatainer sets variables of its own.
+var scriptEnv = os.Environ()
 
 func init() {
 	helperGateCmd.Flags().StringVar(&helperGateSocket, "socket", "", "Unix socket the app listens on")
-	helperGateCmd.Flags().IntVar(&helperGatePID, "pid", 0, "App process ID; the gate ends when it exits")
-	helperGateCmd.Flags().StringVar(&helperGateURLPath, "url-path", "", "URL path/query appended to proxy URL")
-	helperGateCmd.Flags().IntVar(&helperGateWait, "wait", 60, "Seconds to wait for the socket to accept connections before reporting ready (0 = don't wait)")
+	helperGateCmd.Flags().StringVar(&helperGateURLPath, "url-path", "", "Path or query to add to the link")
+	helperGateCmd.Flags().IntVar(&helperGateWait, "wait", 60, "Seconds to wait; 0 does not wait")
 	_ = helperGateCmd.MarkFlagRequired("socket")
-	_ = helperGateCmd.MarkFlagRequired("pid")
+	// The app's own flags are not the gate's, also without the --.
+	helperGateCmd.Flags().SetInterspersed(false)
 }
 
-// runHelperGate reports the run ready and stays until the app exits.
+// gateApp is the app a gate started.
+type gateApp struct {
+	cmd    *exec.Cmd
+	exited chan struct{} // closed once the app has ended
+}
+
+// appExitError is the exit code of an app that failed, which the gate exits with too.
+type appExitError int
+
+func (e appExitError) Error() string { return fmt.Sprintf("the app exited with code %d", int(e)) }
+func (e appExitError) ExitCode() int { return int(e) }
+
+// startGateApp starts the app in the gate's process group, with the environment and the output of the script.
+func startGateApp(command []string) (*gateApp, error) {
+	cmd := exec.Command(command[0], command[1:]...)
+	cmd.Env, cmd.Stdout, cmd.Stderr = scriptEnv, os.Stdout, os.Stderr
+	if err := cmd.Start(); err != nil {
+		return nil, fmt.Errorf("starting the app: %w", err)
+	}
+	app := &gateApp{cmd: cmd, exited: make(chan struct{})}
+	go func() {
+		_ = cmd.Wait() // the result is read from ProcessState
+		close(app.exited)
+	}()
+	return app, nil
+}
+
+// result waits for the app and returns nil for exit code 0, else its code as an appExitError. An app ended by a signal has the code 128 plus the signal, as in a shell.
+func (a *gateApp) result() error {
+	<-a.exited
+	code := a.cmd.ProcessState.ExitCode()
+	if status, ok := a.cmd.ProcessState.Sys().(syscall.WaitStatus); ok && status.Signaled() {
+		code = 128 + int(status.Signal())
+	}
+	if code == 0 {
+		return nil
+	}
+	return appExitError(code)
+}
+
+// stop ends an app that still runs, and returns once it has.
+func (a *gateApp) stop() {
+	_ = a.cmd.Process.Signal(syscall.SIGTERM)
+	select {
+	case <-a.exited:
+	case <-time.After(gateStopGrace):
+		_ = a.cmd.Process.Kill()
+		<-a.exited
+	}
+}
+
+// waitForSocket waits until the app accepts connections on socket, for at most timeout. It ends early when the app exits.
+func (a *gateApp) waitForSocket(ctx context.Context, socket string, timeout time.Duration) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() {
+		select {
+		case <-a.exited:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	err := waitForListener(ctx, "unix", socket, timeout, 0)
+	select {
+	case <-a.exited:
+		return errServerExited
+	default:
+		return err
+	}
+}
+
+// runHelperGate starts the app, reports the run ready and stays until the app exits.
+//   - It returns the app's exit code. A signal that stops the gate stops the app.
 //   - It listens on no port until the dashboard asks for one, or from the start with helper.connect=direct.
 //   - An app that exits before its socket opens is an error, and no ready event is written.
 //   - The token is in the ready event only.
-func runHelperGate(ctx context.Context) error {
+func runHelperGate(ctx context.Context, command []string) error {
 	id := os.Getenv("CNT_HELPER_ID")
 	if id == "" {
 		return errors.New("$CNT_HELPER_ID is required")
@@ -65,17 +157,28 @@ func runHelperGate(ctx context.Context) error {
 		return err
 	}
 
+	app, err := startGateApp(command)
+	if err != nil {
+		_ = helper.AppendEvent(id, helper.StateEvent{Type: "msg", Level: "error", Text: err.Error()})
+		return err
+	}
+	defer app.stop()
+
 	if helperGateWait > 0 {
 		timeout := time.Duration(helperGateWait) * time.Second
-		err := waitForListener(ctx, "unix", helperGateSocket, timeout, helperGatePID)
+		err := app.waitForSocket(ctx, helperGateSocket, timeout)
 		switch {
 		case errors.Is(err, errListenTimeout):
 			fmt.Fprintf(os.Stderr, "warning: %s is not accepting connections after %s; reporting ready anyway\n", helperGateSocket, timeout)
 		case errors.Is(err, errServerExited):
 			_ = helper.AppendEvent(id, helper.StateEvent{Type: "msg", Level: "error", Text: "service exited before listening on its socket"})
+			if failed := app.result(); failed != nil {
+				return failed
+			}
 			return err
 		case err != nil:
-			return err
+			app.stop()
+			return app.result()
 		}
 	}
 
@@ -129,11 +232,11 @@ func runHelperGate(ctx context.Context) error {
 		case err := <-failed:
 			return err
 		case <-ctx.Done():
-			return ctx.Err()
+			app.stop()
+			return app.result()
+		case <-app.exited:
+			return app.result()
 		case <-tick.C:
-			if !processExists(helperGatePID) {
-				return nil
-			}
 			if gatePort == 0 && helper.GatePortRequested(id) {
 				if gatePort, err = open(); err != nil {
 					return err

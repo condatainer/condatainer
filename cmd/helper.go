@@ -14,8 +14,9 @@ var helperCmd = &cobra.Command{
 	Short: "Run web apps like RStudio on HPC",
 	Long: `Run web apps like RStudio inside CondaTainer on HPC.
 
-- It submits a job, starts the app, and opens an SSH tunnel to your browser.
-- Start one with ` + "`helper run <name>`" + `, and see what runs with ` + "`helper status`" + `.
+- A helper runs the app in a job and gives you a link to open in your browser.
+- Get one with ` + "`helper add <name>`" + `, and start it with ` + "`helper run <name>`" + `.
+- ` + "`helper status`" + ` lists what runs, with its links.
 - It cannot run inside a container or a scheduler job.`,
 }
 

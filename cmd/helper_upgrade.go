@@ -17,9 +17,11 @@ var helperUpgradeCmd = &cobra.Command{
 
 - It prints what it will replace, layer by layer, and asks before it does.
 - Without a terminal and without -y, it prints the plan and changes nothing.
-- Kept and reported: a helper you edited, and one no source offers any more.
-- Also kept and reported: a helper in a layer you cannot write.
-- Also kept and reported: one whose new copy needs a newer CondaTainer.`,
+- It keeps a helper, and says so, when:
+  - you edited it
+  - no source offers it any more
+  - you cannot write its layer
+  - its new copy needs a newer CondaTainer`,
 	Example: `  condatainer helper upgrade
   condatainer helper upgrade code-server
   condatainer helper upgrade -l extra-root -y`,

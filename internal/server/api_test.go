@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -265,6 +267,7 @@ func TestGpuOptionsOf(t *testing.T) {
 // A saved mem or time is stored with its unit, comes back as a number too, and one that does not parse is refused.
 func TestHelperConfigStoresUnitsAndGivesNumbers(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	installTestHelper(t, "igv")
 	s := &srv{}
 	post := func(body string) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
@@ -282,6 +285,43 @@ func TestHelperConfigStoresUnitsAndGivesNumbers(t *testing.T) {
 	}
 	if rec := post(`{"time":"soon"}`); rec.Code != 400 {
 		t.Errorf("a time that does not parse gave %d, want 400", rec.Code)
+	}
+}
+
+// installTestHelper makes name the only installed helper.
+func installTestHelper(t *testing.T, name string) {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/bash\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	prev := config.GlobalDataPaths
+	config.GlobalDataPaths.HelperScriptsDirs = []string{dir}
+	t.Cleanup(func() { config.GlobalDataPaths = prev })
+}
+
+func TestHelperConfigRefusesAHelperThatIsNotInstalled(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	installTestHelper(t, "igv")
+	rec := httptest.NewRecorder()
+	(&srv{}).handleHelperConfig(rec, httptest.NewRequest("POST", "/api/helpers/nosuch/config", strings.NewReader(`{"cpu":"4"}`)), "nosuch")
+	if rec.Code != 404 {
+		t.Errorf("got %d %s, want 404", rec.Code, rec.Body)
+	}
+	if cfg, _ := helper.LoadHelperConfig("nosuch"); len(cfg) != 0 {
+		t.Errorf("saved %v for a helper that is not installed", cfg)
+	}
+}
+
+func TestHelperStartRefusesBadResources(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	installTestHelper(t, "igv")
+	for _, body := range []string{`{"cpu":"abc"}`, `{"cpu":"1.5"}`, `{"mem":"lots"}`, `{"time":"soon"}`, `{"gpu":"a100:x"}`} {
+		rec := httptest.NewRecorder()
+		(&srv{}).handleHelperStart(rec, httptest.NewRequest("POST", "/api/helpers/igv/start", strings.NewReader(body)), "igv")
+		if rec.Code != 400 {
+			t.Errorf("%s gave %d %s, want 400", body, rec.Code, rec.Body)
+		}
 	}
 }
 

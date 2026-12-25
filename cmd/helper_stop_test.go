@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"context"
-	"errors"
 	"testing"
 
 	"github.com/condatainer/condatainer/internal/helper"
@@ -22,8 +21,8 @@ func TestRunByIDFindsOnlyAnExactID(t *testing.T) {
 
 func TestRunHelperStopExitsCleanlyOnlyWhenARunStops(t *testing.T) {
 	for _, name := range []string{"", "no-such-run"} {
-		if err := runHelperStop(context.Background(), name, true); !errors.Is(err, errNoRunToStop) {
-			t.Errorf("runHelperStop(%q) with nothing running = %v, want errNoRunToStop", name, err)
+		if err := runHelperStop(context.Background(), name, true); err == nil {
+			t.Errorf("runHelperStop(%q) with nothing running gives no error", name)
 		}
 	}
 }

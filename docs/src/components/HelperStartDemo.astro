@@ -41,7 +41,7 @@
 					</div>
 					<div class="hsd-divider">Environment</div>
 					<div class="hsd-field">
-						<label class="hsd-label" for="hsd-env">Env overlay <span class="hsd-note">(.img)</span></label>
+						<label class="hsd-label" for="hsd-env">Environment overlay <span class="hsd-note">(.img)</span></label>
 						<div class="hsd-row">
 							<input id="hsd-env" class="hsd-input" value="env.img" data-env />
 							<button type="button" class="hsd-btn hsd-ghost" data-clear>Clear</button>
@@ -49,7 +49,7 @@
 						</div>
 					</div>
 					<div class="hsd-create" data-create hidden>
-						<div class="hsd-divider">Create env overlay</div>
+						<div class="hsd-divider">Create environment overlay</div>
 						<div class="hsd-grid">
 							<label class="hsd-field"><span class="hsd-label">Path</span><input class="hsd-input" data-ov-path placeholder="env.img or /full/path/to/env.img" autocomplete="off" /></label>
 							<label class="hsd-field"><span class="hsd-label">Size</span><input class="hsd-input" data-ov-size placeholder="10G" autocomplete="off" /></label>
@@ -940,11 +940,11 @@
 	function refreshEnv() {
 		const required = !!OFFERED.find((o) => o.name === helper)?.envRequired;
 		const missing = required && env.value.trim() === '';
-		env.placeholder = `${required ? 'required' : 'optional'} \u2014 path to env .img`;
+		env.placeholder = `${required ? 'required' : 'optional'}: path to env.img`;
 		env.classList.toggle('hsd-invalid', missing);
 		startLabel.textContent = helper ? `Start ${helper}` : 'Start';
 		startButton.disabled = !helper || missing;
-		startButton.title = missing ? 'Choose an env overlay to start.' : '';
+		startButton.title = missing ? 'Choose an environment overlay to start.' : '';
 	}
 	env.addEventListener('input', refreshEnv);
 

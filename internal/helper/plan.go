@@ -90,6 +90,9 @@ func (e *ErrMissingValues) Unwrap() []error {
 	return errs
 }
 
+// ErrNoWalltime is a run whose script, saved defaults and options give no walltime.
+var ErrNoWalltime = errors.New("no walltime is set")
+
 // ErrSingletonRunning indicates the script is marked #SINGLETON: true and at
 // least one instance is already running. Existing holds the running instances.
 type ErrSingletonRunning struct {
@@ -97,7 +100,7 @@ type ErrSingletonRunning struct {
 }
 
 func (e *ErrSingletonRunning) Error() string {
-	return fmt.Sprintf("singleton helper already running (%d instance(s))", len(e.Existing))
+	return "helper is already running"
 }
 
 // ErrEnvInUse signals that the chosen writable overlay is locked by another
@@ -108,7 +111,7 @@ type ErrEnvInUse struct {
 }
 
 func (e *ErrEnvInUse) Error() string {
-	return "env overlay in use: " + e.Path
+	return "environment overlay in use: " + e.Path
 }
 
 // How an #ENV_PACKAGE: package stands in an environment, as PackageStatus.State.
@@ -166,11 +169,15 @@ func (e *ErrEnvMissing) Error() string {
 //   - It restores the missing pins and builds the missing names before it resolves them.
 //   - Returns typed errors (*ErrMissingValues, *ErrSingletonRunning, *ErrEnvInUse, *ErrEnvMissing, *ErrMissingPackages) so callers can react contextually.
 //   - Other errors are plain.
+//   - A relative environment overlay is read from opts.CWD, where the job reads it.
 //   - The checks run in this order: params and slots with no value, the pins, the env overlay and its packages, then the overlays that are built when missing.
 //   - A missing env overlay is found beside missing values, in *ErrMissingValues.Env.
 //   - On an error after the script is read, the plan comes back beside it with what was resolved so far: the options, the header, the resources and the parameters, and the slots that bound, which name no overlay yet.
 func PlanRun(ctx context.Context, opts RunOptions) (*RunPlan, error) {
 	logger := logging.FromContext(ctx)
+	if opts.EnvImg != "" && !filepath.IsAbs(opts.EnvImg) {
+		opts.EnvImg = filepath.Join(utils.ResolveWD(opts.CWD), opts.EnvImg)
+	}
 
 	h, err := helperscript.Read(opts.ScriptPath)
 	var bad *notation.FileError
@@ -264,13 +271,13 @@ func PlanRun(ctx context.Context, opts RunOptions) (*RunPlan, error) {
 	if opts.EnvImg != "" {
 		st, err := CheckEnv(ctx, opts.EnvImg)
 		if err != nil {
-			return plan, fmt.Errorf("checking env overlay: %w", err)
+			return plan, fmt.Errorf("checking environment overlay: %w", err)
 		}
 		if st.InUse {
 			return plan, &ErrEnvInUse{Path: opts.EnvImg}
 		}
 		if st.Exists && st.Writable {
-			logger.Info("Checking env overlay", "path", opts.EnvImg)
+			logger.Info("Checking environment overlay", "path", opts.EnvImg)
 			if err := checkOverlayIntegrity(ctx, opts.EnvImg); err != nil {
 				return plan, fmt.Errorf("overlay integrity check failed: %w", err)
 			}
@@ -316,7 +323,7 @@ func PlanRun(ctx context.Context, opts RunOptions) (*RunPlan, error) {
 	}
 
 	if plan.Spec.Time == 0 {
-		return plan, fmt.Errorf("walltime is required for helpers — set #TIME: in the script or pass walltime explicitly")
+		return plan, ErrNoWalltime
 	}
 
 	if err := checkRoot(ctx, cwd, opts.NoProject); err != nil {
@@ -391,7 +398,7 @@ func ExecutePlan(ctx context.Context, plan *RunPlan) (string, error) {
 			plan.Options, plan.UserOverlays, plan.Spec, plan.Given, "pending", string(plan.Scheduler.GetType()))
 		run.URLMode = plan.URLMode
 		run.Slots = plan.SlotNames()
-		_ = AppendHistory(run)
+		recordRun(ctx, run)
 		recordSharedUsage(cwd, plan, run.Overlays)
 		logger.Info("Helper submitted", "id", helperID)
 		return helperID, nil
@@ -416,11 +423,24 @@ func ExecutePlan(ctx context.Context, plan *RunPlan) (string, error) {
 		plan.Options, plan.UserOverlays, plan.Spec, plan.Given, "starting", "local")
 	run.URLMode = plan.URLMode
 	run.Slots = plan.SlotNames()
-	_ = AppendHistory(run)
+	recordRun(ctx, run)
 	recordSharedUsage(cwd, plan, run.Overlays)
 	// Reap the child while the caller lives; init reaps it afterwards.
 	go func() { _ = cmd.Wait() }()
 	return helperID, nil
+}
+
+// recordRun adds a launched run to the history. A failure is a warning, since the helper already runs.
+func recordRun(ctx context.Context, run *HelperRun) {
+	err := AppendHistory(run)
+	if err == nil {
+		return
+	}
+	what := run.ID
+	if run.JobID != "" {
+		what += " (job " + run.JobID + ")"
+	}
+	logging.FromContext(ctx).Warn(fmt.Sprintf("%s is started but not recorded, so no status or dashboard shows it: %v", what, err))
 }
 
 // recordSharedUsage records this launch's required and added overlays in the

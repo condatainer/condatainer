@@ -23,18 +23,26 @@ import (
 )
 
 var helperRunCmd = &cobra.Command{
-	Use:   "run [flags] <name> [script-args...]",
+	Use:   "run [flags] <name> [run-flags...]",
 	Short: "Start a helper",
-	Long: `Start a helper on a compute node.
+	Long: `Start a helper in a job, or on this machine when there is no scheduler.
 
-- It submits a job, starts the app, and opens an SSH tunnel.
-- ` + "`condatainer helper run <name> -h`" + ` shows what a helper takes.
-- Per-run scheduler options: cpu, mem, time, gpu, account, partition.
-- They can also be saved as defaults.`,
+- It shows the settings and asks before it starts.
+- It returns once the job is submitted. ` + "`helper status <name>`" + ` shows the link.
+- The dashboard is started too, when it is not running.
+- ` + "`helper run <name> -h`" + ` lists the slots and parameters of a helper.
+- ` + "`helper config <name>`" + ` saves settings for every start.`,
 	Example: `  condatainer helper run code-server
   condatainer helper run code-server -h
-  condatainer helper run rstudio-server --cpu 8 --mem 32G`,
-	Args:              cobra.MinimumNArgs(1),
+  condatainer helper run rstudio-server --cpu 8 --mem 32G
+  condatainer helper run rstudio-server --slot r=r/4.4 -e env.img
+  condatainer helper run rstudio-server --rerun 1  # As the last run did`,
+	Args: func(cmd *cobra.Command, args []string) error {
+		if len(args) == 0 {
+			return errors.New("give a helper name")
+		}
+		return nil
+	},
 	SilenceUsage:      true,
 	RunE:              runHelperRun,
 	ValidArgsFunction: completeHelperScripts,
@@ -70,10 +78,13 @@ type postScriptHelperFlags struct {
 	yesSet       bool
 	noProjectSet bool
 	waitSet      bool
+	noSubmitSet  bool
 }
 
 func init() {
 	settings.AddSwitch(helperRunCmd.Flags(), "scheduler.submit_job", "no-submit", "false", settings.Usage("Disable job submission (run locally)"))
+	// Shown once, with the flags after the name.
+	_ = helperRunCmd.Flags().MarkHidden("no-submit")
 
 	// Stop flag parsing after the first positional argument so helper-specific flags
 	// (e.g. -c/--cpu) are passed through to parsePostScriptHelperFlags rather than cobra.
@@ -234,6 +245,11 @@ func parsePostScriptHelperFlags(args []string) (postScriptHelperFlags, []string,
 					return flags, nil, fmt.Errorf("flag %s does not take a value", name)
 				}
 				flags.waitSet = true
+			case "--no-submit":
+				if hasVal {
+					return flags, nil, fmt.Errorf("flag %s does not take a value", name)
+				}
+				flags.noSubmitSet = true
 			default:
 				passthrough = append(passthrough, arg)
 			}
@@ -348,7 +364,7 @@ func runHelperRun(cmd *cobra.Command, args []string) error {
 		if a == "-h" || a == "--help" {
 			scriptPath, findErr := config.FindHelperScript(scriptName)
 			if findErr != nil {
-				return fmt.Errorf("helper '%s' not found", scriptName)
+				return helper.NotFound(scriptName)
 			}
 			return showHelperHelp(scriptName, scriptPath)
 		}
@@ -372,7 +388,7 @@ func runHelperRun(cmd *cobra.Command, args []string) error {
 	scriptPath, err := config.FindHelperScript(scriptName)
 	if err != nil {
 		cmd.SilenceUsage = true
-		return fmt.Errorf("helper '%s' not found", scriptName)
+		return helper.NotFound(scriptName)
 	}
 
 	// Check apptainer is available.
@@ -425,8 +441,6 @@ func runHelperRun(cmd *cobra.Command, args []string) error {
 		return ui.SingletonRunning(scriptName, running, serverPort)
 	}
 
-	helper.EnsureServer()
-
 	// When -e is unset, look in cwd (preferring env-$USER.img over env.img).
 	// An explicit -e value is used literally; -e - opts out.
 	if !postFlags.envSet && (opts.EnvImg == "" || opts.EnvImg == "env.img") {
@@ -464,6 +478,9 @@ func runHelperRun(cmd *cobra.Command, args []string) error {
 		utils.PrintMessage("Not started.")
 		return nil
 	}
+
+	// Started only for a run that goes ahead: a refused or declined one needs no dashboard.
+	helper.EnsureServer()
 
 	// Execute: submit to scheduler or run headless.
 	helperID, err := helper.ExecutePlan(ctx, plan)
@@ -585,6 +602,9 @@ func applyRunFlags(opts *helper.RunOptions, f postScriptHelperFlags, overrides *
 	if f.noProjectSet {
 		opts.NoProject = true
 	}
+	if f.noSubmitSet {
+		opts.NoSubmit = true
+	}
 }
 
 // shownInTable reports whether the launch table shows the problem err names, in the row it belongs to.
@@ -624,7 +644,9 @@ func helperRunRefusal(plan *helper.RunPlan, err error, serverPort int) error {
 	case errors.As(err, &singleton):
 		return ui.SingletonRunning(name, singleton.Existing, serverPort)
 	case errors.As(err, &inUse):
-		return fmt.Errorf("env overlay %s is in use", pathRelativeTo(cwd, inUse.Path))
+		return fmt.Errorf("environment overlay %s is in use", pathRelativeTo(cwd, inUse.Path))
+	case errors.Is(err, helper.ErrNoWalltime):
+		return fmt.Errorf("%w: give one with --time", err)
 	case errors.As(err, &envMissing):
 		return errors.New(envMissingMessage(name, cwd, envMissing))
 	case errors.As(err, &lacking):
@@ -664,11 +686,11 @@ func plural(word string, n int) string {
 func envMissingMessage(name, cwd string, e *helper.ErrEnvMissing) string {
 	var sb strings.Builder
 	if e.Snapshot != "" {
-		fmt.Fprintf(&sb, "%s needs a writable env overlay\n", name)
+		fmt.Fprintf(&sb, "%s needs a writable environment overlay\n", name)
 		fmt.Fprintf(&sb, "  found:    %s, read-only\n", pathRelativeTo(cwd, e.Snapshot))
 		fmt.Fprintf(&sb, "  missing:  %s, the writable layer on top of %s", pathRelativeTo(cwd, e.Path), filepath.Base(e.Snapshot))
 	} else {
-		fmt.Fprintf(&sb, "%s needs a writable env overlay, and %s is not found", name, pathRelativeTo(cwd, e.Path))
+		fmt.Fprintf(&sb, "%s needs a writable environment overlay, and %s is not found", name, pathRelativeTo(cwd, e.Path))
 	}
 	if len(e.Packages) > 0 {
 		lines := packageLines(e.Packages, e.Snapshot != "")
@@ -681,7 +703,7 @@ func envMissingMessage(name, cwd string, e *helper.ErrEnvMissing) string {
 // lackingMessage names an env overlay that lacks packages the helper needs, and lists every package with its status.
 func lackingMessage(name, cwd string, e *helper.ErrMissingPackages) string {
 	lines := packageLines(e.Statuses, true)
-	return fmt.Sprintf("env overlay %s lacks packages %s needs\n  %s", pathRelativeTo(cwd, e.EnvImg), name, strings.Join(lines, "\n  "))
+	return fmt.Sprintf("environment overlay %s lacks packages %s needs\n  %s", pathRelativeTo(cwd, e.EnvImg), name, strings.Join(lines, "\n  "))
 }
 
 // packageLines writes each package as its name and range, and with status each version found, aligned.

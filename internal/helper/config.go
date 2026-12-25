@@ -55,11 +55,42 @@ func SetHelperConfigKey(name, key, value string) error {
 	return SaveHelperConfig(name, cfg)
 }
 
+// RemoveHelperConfigKey deletes key from the per-helper config and keeps the others.
+//   - It reports false, and writes nothing, when the key is not saved.
+//   - Any saved key goes, also one the helper does not declare.
+func RemoveHelperConfigKey(name, key string) (bool, error) {
+	cfg, err := LoadHelperConfig(name)
+	if err != nil {
+		return false, err
+	}
+	if _, ok := cfg[key]; !ok {
+		return false, nil
+	}
+	delete(cfg, key)
+	return true, SaveHelperConfig(name, cfg)
+}
+
+// NotFound is the refusal of a helper that is not installed.
+func NotFound(name string) error {
+	return fmt.Errorf("helper %s not found", name)
+}
+
 // NormalizeConfigValue is the form a saved value is stored in.
 //   - mem and time are read as a person types them and stored with their unit, "16G" or "1h30m", so a stored value never depends on what a bare number means.
+//   - cpu is a whole number above 0, and gpu is what --gpu takes.
 //   - Any other key is stored as given.
 func NormalizeConfigValue(key, value string) (string, error) {
 	switch key {
+	case "cpu":
+		n, err := strconv.Atoi(value)
+		if err != nil || n <= 0 {
+			return "", fmt.Errorf("cpu: %q is not a whole number above 0", value)
+		}
+		return strconv.Itoa(n), nil
+	case "gpu":
+		if _, err := scheduler.ParseGPU(value); err != nil {
+			return "", fmt.Errorf("gpu: %q is not a GPU request: use 1, a100 or a100:2", value)
+		}
 	case "mem":
 		mb, err := units.ParseSizeInput(value)
 		if err != nil || mb == 0 {

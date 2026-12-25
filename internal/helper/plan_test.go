@@ -2,12 +2,14 @@ package helper
 
 import (
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/condatainer/condatainer/internal/helper/helperscript"
+	"github.com/condatainer/condatainer/internal/logging"
 	"github.com/condatainer/condatainer/internal/runtime/mount"
 )
 
@@ -70,6 +72,19 @@ func TestPlanRunRefusesAMissingEnvBeforeBuilding(t *testing.T) {
 	}
 }
 
+// A relative environment overlay, as a reused run records it, is read from the run's folder and not from the caller's.
+func TestPlanRunReadsARelativeEnvFromTheRunsFolder(t *testing.T) {
+	script := writePlanHelper(t, "#ENV_REQUIRED:\n#PARAM: auth desc=login\n")
+	cwd := t.TempDir()
+	plan, err := PlanRun(t.Context(), RunOptions{ScriptName: "demo", ScriptPath: script, CWD: cwd, EnvImg: "sub/my.img", NoSubmit: true})
+	if plan == nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(cwd, "sub", "my.img"); plan.Options.EnvImg != want {
+		t.Errorf("EnvImg = %q, want %q", plan.Options.EnvImg, want)
+	}
+}
+
 // A missing slot and a missing env are found together, so one table shows both.
 func TestPlanRunReportsAMissingEnvBesideMissingValues(t *testing.T) {
 	script := writePlanHelper(t, "#SLOT: r choices=r/4.4,r/4.5 desc=R\n#ENV_PACKAGE: r-base min=4.4\n")
@@ -128,5 +143,19 @@ func TestPackageStatusesListsEveryPackage(t *testing.T) {
 	msg := (&ErrMissingPackages{EnvImg: "env.img", Statuses: got}).Error()
 	if !strings.Contains(msg, "r-base 4.3.1 (outside min=4.4 max=4.5)") || !strings.Contains(msg, "jupyterlab (not installed)") || strings.Contains(msg, "python") {
 		t.Errorf("the message should name the packages that fall short, and only those:\n%s", msg)
+	}
+}
+
+// A run that cannot be written to the history is running all the same, so the user is told its job.
+func TestRecordRunWarnsWhenTheHistoryCannotBeWritten(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	if err := os.MkdirAll(HistoryPath(), 0o755); err != nil { // a directory where the file belongs
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	ctx := logging.WithLogger(t.Context(), slog.New(slog.NewTextHandler(&out, nil)))
+	recordRun(ctx, &HelperRun{ID: "igv-1", JobID: "42"})
+	if !strings.Contains(out.String(), "level=WARN") || !strings.Contains(out.String(), "igv-1 (job 42)") {
+		t.Errorf("log = %q, want a warning that names the run and its job", out.String())
 	}
 }

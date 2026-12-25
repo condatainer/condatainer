@@ -329,6 +329,25 @@ func TestEveryRunFlagHasARoute(t *testing.T) {
 	}
 }
 
+func TestRunFlagDescriptionsStartInOneColumn(t *testing.T) {
+	var out strings.Builder
+	PrintRunFlags(&out, &scheduler.ResourceSpec{CpusPerTask: 4, Time: 12 * time.Hour})
+	row := regexp.MustCompile(`^(  (?:-\w, |    )--\S+(?: \S+)?   +)\S`)
+	column := 0
+	for _, line := range strings.Split(strings.TrimSpace(out.String()), "\n")[1:] {
+		m := row.FindStringSubmatch(line)
+		if m == nil {
+			t.Fatalf("not a flag line: %q", line)
+		}
+		if column == 0 {
+			column = len(m[1])
+		}
+		if len(m[1]) != column || len(line) > 80 {
+			t.Errorf("description starts in column %d, want %d, in at most 80 columns: %q", len(m[1]), column, line)
+		}
+	}
+}
+
 // A launch that ignores the project makes the job's exec ignore it too.
 func TestRunPassesNoProjectToExec(t *testing.T) {
 	script := filepath.Join(t.TempDir(), "demo")

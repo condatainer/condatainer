@@ -295,7 +295,7 @@ function renderDetail(job) {
   // Location
   meta += '<span class="d-key">Working Dir</span>' + pathTailHtml(job.cwd, null, 'd-val');
   // Container
-  meta += '<span class="d-key">Env Overlay</span>' + pathTailHtml(job.env_overlay, null, 'd-val');
+  meta += '<span class="d-key">Environment Overlay</span>' + pathTailHtml(job.env_overlay, null, 'd-val');
   if (job.overlays && job.overlays.length) {
     meta += '<span class="d-key">Modules</span><span class="d-val-col">' +
       job.overlays.map(p => {
@@ -454,7 +454,8 @@ async function rerunJob(jobOrId) {
     partition: job.partition || '',
     noProject: !!job.no_project,
     cwd:     job.cwd     || '',
-    overlay: job.env_overlay || '',
+    // Recorded relative to the run's folder. The form's checks need the full path.
+    overlay: job.env_overlay && job.cwd && !job.env_overlay.startsWith('/') ? job.cwd + '/' + job.env_overlay : job.env_overlay || '',
     modules:   (job.overlays || []).map(p => allOverlays.find(o => o.name === p || o.path === p)).filter(Boolean),
     externals: (job.overlays || []).filter(p => !allOverlays.find(o => o.name === p || o.path === p)),
     params:  job.params  || {},

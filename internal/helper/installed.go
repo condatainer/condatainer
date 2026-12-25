@@ -21,7 +21,7 @@ const (
 )
 
 // ErrInstalledSchema reports an installed record this build does not read.
-var ErrInstalledSchema = errors.New("helper: unsupported installed record")
+var ErrInstalledSchema = errors.New("unsupported record of added helpers")
 
 // InstalledEntry is one helper that `add` put in a directory.
 type InstalledEntry struct {

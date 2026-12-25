@@ -289,14 +289,23 @@ func tailFile(path string, maxLines int) (data []byte, truncated bool, err error
 }
 
 // handleHelperStop serves POST /api/helpers/{id}/stop.
+//   - A run that already ended, which an outdated page still offers to stop, is a success. Nothing is signalled and its record is kept.
 func (s *srv) handleHelperStop(w http.ResponseWriter, r *http.Request, id string) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "POST required", http.StatusMethodNotAllowed)
 		return
 	}
 	log := logging.FromContext(s.ctx)
-	if run := helper.HistoryEntryForID(id); run == nil {
+	run := helper.HistoryEntryForID(id)
+	if run != nil && !isActiveRunStatus(run.Status) {
+		invalidateHistoryCache()
+		writeJSON(w, map[string]bool{"ok": true})
+		return
+	}
+	if run == nil {
 		log.Warn("server: stop — history entry not found", "id", id)
+	} else if own, _ := helper.ReadDoneEvent(id); own != nil {
+		log.Debug("server: stop — the helper already ended", "id", id)
 	} else if err := helper.StopRun(s.ctx, run); errors.Is(err, helper.ErrOtherHost) {
 		http.Error(w, err.Error(), http.StatusConflict)
 		return
@@ -307,11 +316,9 @@ func (s *srv) handleHelperStop(w http.ResponseWriter, r *http.Request, id string
 	} else if err != nil {
 		log.Warn("server: stop failed", "id", id, "jobID", run.JobID, "err", err)
 	}
-	// closeDone cleans up the proxy, updates history, and moves the ID to the
-	// done-map so the watcher skips it on future ticks.
-	// This ensures the job counts are correct immediately even if the trap never fires
-	// (e.g. SIGKILL, node crash, NFS issue).
-	s.watcher.closeDone(id, 130, time.Now()) // the exit code the wrapper records for a stop
+	// Closed here rather than on the job's done event, so the job counts are correct at once
+	// even if the wrapper's trap never fires (e.g. SIGKILL, node crash, NFS issue).
+	s.watcher.stopped(id)
 	w.WriteHeader(http.StatusOK)
 	fmt.Fprintf(w, `{"ok":true}`)
 }

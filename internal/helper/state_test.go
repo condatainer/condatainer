@@ -1,6 +1,7 @@
 package helper
 
 import (
+	"fmt"
 	"os"
 	"testing"
 )
@@ -88,6 +89,47 @@ func TestLinksOfARunWithNoServiceOrWithAnExternalURL(t *testing.T) {
 	for _, r := range []*HelperRun{{ID: "a", URLMode: URLModeStrip}, {ID: "a", Port: 9000, URLMode: URLModeStrip}} {
 		if r.PageURL(0) != "" || (r.Port == 0 && r.PageURL(4321) != "") {
 			t.Errorf("a run with no port or no server port has a link: %+v", r)
+		}
+	}
+}
+
+// A run added while another one is being updated stays in the history.
+func TestAppendHistoryDuringRewrites(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	if err := AppendHistory(&HelperRun{ID: "old", Status: "running"}); err != nil {
+		t.Fatal(err)
+	}
+	stop, stopped := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(stopped)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				_ = UpdateHistoryRun("old", func(r *HelperRun) { r.Port++ })
+			}
+		}
+	}()
+	const added = 200
+	for i := range added {
+		if err := AppendHistory(&HelperRun{ID: fmt.Sprintf("new-%d", i), Status: "pending"}); err != nil {
+			t.Error(err)
+		}
+	}
+	close(stop)
+	<-stopped
+	runs, err := LoadHistory()
+	if err != nil || len(runs) != added+1 {
+		t.Errorf("the history holds %d runs, %v; want %d", len(runs), err, added+1)
+	}
+}
+
+// A stop is not a failure. A killed or crashed app and a container that did not start are.
+func TestEndStatus(t *testing.T) {
+	for code, want := range map[int]string{0: "done", 130: "done", 143: "done", 1: "failed", 134: "failed", 137: "failed", 139: "failed", 255: "failed"} {
+		if got := EndStatus(code); got != want {
+			t.Errorf("EndStatus(%d) = %s, want %s", code, got, want)
 		}
 	}
 }

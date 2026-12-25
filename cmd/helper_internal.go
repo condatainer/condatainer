@@ -11,7 +11,12 @@ import (
 var helperJobCmd = &cobra.Command{
 	Use:    "_helper",
 	Hidden: true,
-	Short:  "Commands a helper job calls to report to CondaTainer",
+	Short:  "Commands a helper script calls while it runs",
+	Long: `Commands a helper script calls while it runs.
+
+- An app that can listen on a socket: start it with ` + "`gate`" + `.
+- Any other app: start it with ` + "`&`" + `, call ` + "`ready`" + `, then ` + "`wait`" + ` for it.
+- A flag they do not know is ignored, so check the spelling.`,
 }
 
 func init() {

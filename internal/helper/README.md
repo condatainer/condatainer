@@ -155,6 +155,7 @@ Runs the lifecycle of a helper service job: resolve params, check overlays, subm
   - A failed SLURM cancel is a stop only when the job is gone by `squeue`. If the controller does not answer, the run stays active and ends at its real end time.
 - The wrapper runs the container in the background and `wait`s, since bash defers a trap while a foreground command runs.
 - Its trap forwards TERM to `condatainer exec` and keeps waiting, so images are unmounted before `done` is recorded (exit code 130).
+- Only 130 and 143 count as a stop. Another code above 128 is a failure: 137 is often a memory limit, and Apptainer gives 255 for a container it cannot start.
 - `--stop-grace` is `stopGraceSecs`, kept inside the scheduler's TERM-to-KILL delay.
   - Killing a writable image's `fuse2fs` mount leaves the image needing recovery.
   - Nothing in the wrapper kills the container before that delay expires.
@@ -167,6 +168,9 @@ Runs the lifecycle of a helper service job: resolve params, check overlays, subm
 - With `--wait`, the command waits until the service is ready or the job ends. Ctrl+C there detaches and never stops the helper.
 - No background process watches a run. The dashboard server records `start`, `ready` and `done`, and `helper status` reads a run's events when none were recorded.
 
+- A run's walltime counts from its `start` event. A job can wait in the queue longer than its walltime, so a pending run never expires by time.
+  - It is closed when the scheduler no longer has its job. The scheduler is asked once the run is older than its walltime, or by the dashboard while it is open.
+
 ## State files
 
 - The compute node appends `start`, `ready`, `done` and message events to one `events` file, and the job's output goes to `job.log`. The login node reads them.
@@ -175,6 +179,7 @@ Runs the lifecycle of a helper service job: resolve params, check overlays, subm
   - The wait has a timeout so a service that never binds cannot hang the script. It reports ready with a warning.
   - Port `0` with an external URL needs no local port and no tunnel.
 - `_helper gate` is for an app that has no token login of its own. The app listens on a Unix socket.
+  - The gate starts the app, since only a parent gets an exit code. A crash after `ready` is then recorded as a failure.
   - The dashboard goes to the socket. The gate opens a port only when the dashboard asks, since a port is open to every user of the node.
   - `helper.connect=direct` needs a port, so the gate opens it from the start.
   - The dashboard asks through a file the gate makes before `ready`. A network filesystem can go on reporting a new file as missing.
@@ -191,7 +196,7 @@ Runs the lifecycle of a helper service job: resolve params, check overlays, subm
   - It carries the scheduler's own node name, the one a user can paste into `scheduler.exclude_nodes`.
   - It sets the run's node and moves `pending` to `starting`. `ready` keeps that node.
   - A tunnel dials the node of `ready`. The scheduler's name need not resolve from the login node.
-  - The server applies a `start` written while it was down when it starts.
+  - The server applies a `start`, `ready` or `done` written while it was down when it starts.
 - Views show a node name up to its first dot, and an IPv4 address whole. History and the API carry the full name.
 - `StateDir` trusts `CNT_HELPER_STATE_DIR` inside a run, so path resolution inside the container cannot send messages elsewhere.
 
@@ -211,6 +216,7 @@ Runs the lifecycle of a helper service job: resolve params, check overlays, subm
 ## Run records
 
 - `helper-history.jsonl` is created `0600` and never shared with the group, even in a group-writable directory, since a run records the parameters it was given, such as a password.
+  - An append takes the same lock as a rewrite. A rewrite replaces the file, so a record added beside it would be lost.
   - Every rewrite goes through a new temporary file, so a history written with wider bits is tightened on its next rewrite.
 - `helper-history.jsonl` and each run's `events` file are read by any build, including one older than the writer.
 - A field is added, never retyped or given a new meaning.

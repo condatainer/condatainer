@@ -212,6 +212,22 @@ func TestApplyRunFlagsEnvDashClearsTheEnv(t *testing.T) {
 	}
 }
 
+// --no-submit is taken after the helper's name, as the other run flags are.
+func TestApplyRunFlagsNoSubmit(t *testing.T) {
+	flags, rest, err := parsePostScriptHelperFlags([]string{"--no-submit", "--cpu", "2"})
+	if err != nil || len(rest) != 0 {
+		t.Fatalf("rest = %v, err = %v", rest, err)
+	}
+	var opts helper.RunOptions
+	applyRunFlags(&opts, flags, nil, "", nil)
+	if !opts.NoSubmit {
+		t.Error("NoSubmit is not set")
+	}
+	if _, _, err := parsePostScriptHelperFlags([]string{"--no-submit=1"}); err == nil {
+		t.Error("--no-submit=1 is accepted")
+	}
+}
+
 func TestMissingValuesLinesSplitByKind(t *testing.T) {
 	m := &helper.ErrMissingValues{
 		Params: []helperscript.Param{{Name: "auth"}, {Name: "theme"}},
@@ -238,10 +254,10 @@ func TestHelperRunRefusalPrintsMissingValuesAndTheEnvAsTwoErrors(t *testing.T) {
 	w.Close()
 	printed, _ := io.ReadAll(r)
 
-	if !strings.Contains(string(printed), "slot r missing") || strings.Contains(string(printed), "env overlay") {
+	if !strings.Contains(string(printed), "slot r missing") || strings.Contains(string(printed), "environment overlay") {
 		t.Errorf("printed %q, want only the missing slot", printed)
 	}
-	if want := "rstudio-server needs a writable env overlay, and ./env.img is not found\n  packages: r-base"; got == nil || got.Error() != want {
+	if want := "rstudio-server needs a writable environment overlay, and ./env.img is not found\n  packages: r-base"; got == nil || got.Error() != want {
 		t.Errorf("returned %v, want %q", got, want)
 	}
 }
@@ -252,7 +268,7 @@ func TestEnvRefusalMessages(t *testing.T) {
 	cwd := "/work"
 
 	none := &helper.ErrEnvMissing{Path: "/work/env.img", Packages: helper.PackageStatuses(pkgs, nil)}
-	want := "rstudio-server needs a writable env overlay, and ./env.img is not found\n" +
+	want := "rstudio-server needs a writable environment overlay, and ./env.img is not found\n" +
 		"  packages: r-base min=4.4 max=4.5\n" +
 		"            jupyterlab min=3"
 	if got := envMissingMessage("rstudio-server", cwd, none); got != want {
@@ -260,7 +276,7 @@ func TestEnvRefusalMessages(t *testing.T) {
 	}
 
 	snapshot := &helper.ErrEnvMissing{Path: "/work/env.img", Snapshot: "/work/env.sqf", Packages: helper.PackageStatuses(pkgs, map[string]string{"r-base": "4.4.3"})}
-	want = "rstudio-server needs a writable env overlay\n" +
+	want = "rstudio-server needs a writable environment overlay\n" +
 		"  found:    ./env.sqf, read-only\n" +
 		"  missing:  ./env.img, the writable layer on top of env.sqf\n" +
 		"  packages: r-base min=4.4 max=4.5   4.4.3\n" +
@@ -271,7 +287,7 @@ func TestEnvRefusalMessages(t *testing.T) {
 
 	pkgs = append(pkgs, helperscript.Package{Name: "python"})
 	lacking := &helper.ErrMissingPackages{EnvImg: "/work/env.img", Statuses: helper.PackageStatuses(pkgs, map[string]string{"r-base": "4.3.1", "python": "3.12.2"})}
-	want = "env overlay ./env.img lacks packages rstudio-server needs\n" +
+	want = "environment overlay ./env.img lacks packages rstudio-server needs\n" +
 		"  r-base min=4.4 max=4.5   4.3.1, outside the range\n" +
 		"  jupyterlab min=3         not installed\n" +
 		"  python                   3.12.2"

@@ -1,7 +1,9 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 
 	"github.com/condatainer/condatainer/internal/helper"
@@ -36,6 +38,9 @@ func init() {
 	helperListCmd.Flags().BoolVar(&helperListDescription, "desc", false, "Show the description of each helper")
 }
 
+// runHelperList prints each directory's helpers under its header.
+//   - A missing directory is listed as empty with --layer, and left out without it.
+//   - One that cannot be read is warned about, never listed as empty.
 func runHelperList(cmd *cobra.Command, args []string) error {
 	groups, err := helper.ListScripts()
 	if err != nil {
@@ -49,9 +54,19 @@ func runHelperList(cmd *cobra.Command, args []string) error {
 		width = 0
 	}
 
-	shown := false
+	shown, configured, unread := false, false, false
 	for _, g := range groups {
 		if layer != "" && g.Layer != layer {
+			continue
+		}
+		configured = true
+		missing := errors.Is(g.Err, fs.ErrNotExist)
+		if g.Err != nil && !missing {
+			unread = true
+			utils.PrintWarning("cannot %v", g.Err)
+			continue
+		}
+		if missing && layer == "" {
 			continue
 		}
 		var matched []helper.ListedScript
@@ -74,11 +89,14 @@ func runHelperList(cmd *cobra.Command, args []string) error {
 		}
 		printHelpers(matched, width)
 	}
+	if layer != "" && !configured {
+		return fmt.Errorf("the %s layer is not configured", layer)
+	}
 	if !shown && len(filters) > 0 {
 		utils.PrintWarning("No installed helpers match the provided search terms.")
 		os.Exit(ExitCodeError)
 	}
-	if !shown {
+	if !shown && !unread {
 		utils.PrintMessage("No helpers installed. See `condatainer helper avail`.")
 	}
 	return nil

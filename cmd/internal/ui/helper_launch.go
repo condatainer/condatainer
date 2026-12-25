@@ -215,5 +215,5 @@ func SingletonRunning(name string, running []*helper.HelperRun, serverPort int) 
 			utils.PrintMessage("  %s", server.TokenLink(url))
 		}
 	}
-	return fmt.Errorf("%s already running", name)
+	return fmt.Errorf("%s is already running", name)
 }

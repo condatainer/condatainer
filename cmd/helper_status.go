@@ -26,7 +26,8 @@ var helperStatusCmd = &cobra.Command{
 - With no name, it lists every running helper and its link.
 - With a name, it also lists that helper's finished runs, newest first.
 - A run's number starts it again: ` + "`helper run <name> --rerun <number>`" + `.
-- In a project, it shows the newest overlays used at this directory.`,
+- With a name in a project, it prints a command with the last used overlays.
+- The dashboard is started when it is not running, since the links need it.`,
 	Example: `  condatainer helper status
   condatainer helper status rstudio-server
   condatainer helper status rstudio-server -n 10`,
@@ -42,7 +43,7 @@ var (
 )
 
 func init() {
-	helperStatusCmd.Flags().IntVarP(&helperStatusRecent, "recent", "n", 5, "Recent runs to show; 0 shows only what runs")
+	helperStatusCmd.Flags().IntVarP(&helperStatusRecent, "recent", "n", 5, "Finished runs to show with a name; 0 for none")
 	helperStatusCmd.Flags().BoolVar(&helperStatusNoTrunc, "no-trunc", false, "Do not cut long directories")
 }
 
@@ -74,7 +75,7 @@ func writeHelperStatus(w io.Writer, name string, recent, width int) error {
 	finished := helper.FinishedRuns(name)
 	if name != "" && len(running) == 0 && len(finished) == 0 {
 		if _, err := config.FindHelperScript(name); err != nil {
-			return fmt.Errorf("helper '%s' not found", name)
+			return helper.NotFound(name)
 		}
 	}
 	if name == "" || recent < 0 {
@@ -92,9 +93,9 @@ func writeHelperStatus(w io.Writer, name string, recent, width int) error {
 		}
 		writeRunning(w, running, indent)
 	case name != "":
-		fmt.Fprintf(w, "No %s helpers running. Use `condatainer helper run %s` to start.\n", name, name)
+		fmt.Fprintf(w, "No %s helper running.\n", name)
 	default:
-		fmt.Fprintln(w, "No helpers running. Use `condatainer helper run <name>` to start.")
+		fmt.Fprintln(w, "No helpers running.")
 	}
 	if len(finished) > 0 {
 		fmt.Fprintln(w, utils.StyleTitle("Recent:"))

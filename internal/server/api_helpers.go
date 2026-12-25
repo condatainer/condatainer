@@ -246,7 +246,7 @@ func (s *srv) handleEnvCheck(w http.ResponseWriter, r *http.Request) {
 func (s *srv) handleHelperMissingParams(w http.ResponseWriter, r *http.Request, name string) {
 	scriptPath, err := config.FindHelperScript(name)
 	if err != nil {
-		http.Error(w, "helper not found: "+name, http.StatusNotFound)
+		http.Error(w, helper.NotFound(name).Error(), http.StatusNotFound)
 		return
 	}
 	supplied := make(map[string]string)
@@ -311,7 +311,7 @@ func queryDistro(r *http.Request) string {
 func (s *srv) handleHelperSlots(w http.ResponseWriter, r *http.Request, name string) {
 	scriptPath, err := config.FindHelperScript(name)
 	if err != nil {
-		http.Error(w, "helper not found: "+name, http.StatusNotFound)
+		http.Error(w, helper.NotFound(name).Error(), http.StatusNotFound)
 		return
 	}
 	h, _ := helperscript.Read(scriptPath)
@@ -336,7 +336,7 @@ func (s *srv) handleHelperSlots(w http.ResponseWriter, r *http.Request, name str
 func (s *srv) handleHelperPackageVersions(w http.ResponseWriter, r *http.Request, name string) {
 	scriptPath, err := config.FindHelperScript(name)
 	if err != nil {
-		http.Error(w, "helper not found: "+name, http.StatusNotFound)
+		http.Error(w, helper.NotFound(name).Error(), http.StatusNotFound)
 		return
 	}
 	h, _ := helperscript.Read(scriptPath)
@@ -372,7 +372,7 @@ func slotValues(m map[string]string) []string {
 func (s *srv) handleHelperResources(w http.ResponseWriter, r *http.Request, name string) {
 	scriptPath, err := config.FindHelperScript(name)
 	if err != nil {
-		http.Error(w, "helper not found: "+name, http.StatusNotFound)
+		http.Error(w, helper.NotFound(name).Error(), http.StatusNotFound)
 		return
 	}
 	q := r.URL.Query()
@@ -451,6 +451,7 @@ func helperConfigReplyOf(cfg map[string]string) helperConfigReply {
 //   - GET returns the saved per-helper key=value config, as helperConfigReply.
 //   - POST accepts a JSON object of updates; empty string value deletes the key. A mem or time is stored with its unit, and one that does not parse is a 400.
 //   - A key that is not a run setting, slot.NAME or param.NAME the helper declares, or a value it does not take, is a 400.
+//   - A POST for a helper that is not installed is a 404.
 func (s *srv) handleHelperConfig(w http.ResponseWriter, r *http.Request, name string) {
 	switch r.Method {
 	case http.MethodGet:
@@ -460,6 +461,11 @@ func (s *srv) handleHelperConfig(w http.ResponseWriter, r *http.Request, name st
 		}
 		writeJSON(w, helperConfigReplyOf(cfg))
 	case http.MethodPost:
+		scriptPath, err := config.FindHelperScript(name)
+		if err != nil {
+			http.Error(w, helper.NotFound(name).Error(), http.StatusNotFound)
+			return
+		}
 		var updates map[string]string
 		if err := json.NewDecoder(r.Body).Decode(&updates); err != nil {
 			http.Error(w, "bad request body", http.StatusBadRequest)
@@ -469,11 +475,8 @@ func (s *srv) handleHelperConfig(w http.ResponseWriter, r *http.Request, name st
 		if cfg == nil {
 			cfg = map[string]string{}
 		}
-		var h helperscript.Header
-		if scriptPath, err := config.FindHelperScript(name); err == nil {
-			h, _ = helperscript.Read(scriptPath)
-			h.Slots = mount.ForDistro(h.Slots, queryDistro(r))
-		}
+		h, _ := helperscript.Read(scriptPath)
+		h.Slots = mount.ForDistro(h.Slots, queryDistro(r))
 		for lk, v := range updates {
 			if v == "" {
 				delete(cfg, lk)
@@ -566,7 +569,7 @@ func (s *srv) handleHelperStart(w http.ResponseWriter, r *http.Request, name str
 	}
 
 	type startReq struct {
-		CPU       int               `json:"cpu"`
+		CPU       string            `json:"cpu"`
 		Mem       string            `json:"mem"`
 		Time      string            `json:"time"`
 		GPU       string            `json:"gpu"`
@@ -588,35 +591,27 @@ func (s *srv) handleHelperStart(w http.ResponseWriter, r *http.Request, name str
 
 	scriptPath, err := config.FindHelperScript(name)
 	if err != nil {
-		http.Error(w, "helper not found: "+name, http.StatusNotFound)
+		http.Error(w, helper.NotFound(name).Error(), http.StatusNotFound)
 		return
 	}
 
+	for _, v := range []struct{ key, value string }{{"cpu", req.CPU}, {"mem", req.Mem}, {"time", req.Time}, {"gpu", req.GPU}} {
+		if v.value == "" {
+			continue
+		}
+		if _, err := helper.NormalizeConfigValue(v.key, v.value); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
 	var startOverrides *scheduler.ResourceSpec
-	if req.CPU > 0 || req.Mem != "" || req.Time != "" || req.GPU != "" {
+	if req.CPU != "" || req.Mem != "" || req.Time != "" || req.GPU != "" {
 		startOverrides = &scheduler.ResourceSpec{}
-		if req.CPU > 0 {
-			startOverrides.CpusPerTask = req.CPU
-		}
-		mb, err := units.ParseSizeInput(req.Mem)
-		if err != nil {
-			http.Error(w, "invalid memory: "+err.Error(), http.StatusBadRequest)
-			return
-		}
-		startOverrides.MemPerNodeMB = mb
-		d, err := units.ParseTimeInput(req.Time)
-		if err != nil {
-			http.Error(w, "invalid walltime: "+err.Error(), http.StatusBadRequest)
-			return
-		}
-		startOverrides.Time = d
+		startOverrides.CpusPerTask, _ = strconv.Atoi(req.CPU)
+		startOverrides.MemPerNodeMB, _ = units.ParseSizeInput(req.Mem)
+		startOverrides.Time, _ = units.ParseTimeInput(req.Time)
 		if req.GPU != "" {
-			gpu, err := scheduler.ParseGPU(req.GPU)
-			if err != nil {
-				http.Error(w, "invalid gpu: "+err.Error(), http.StatusBadRequest)
-				return
-			}
-			startOverrides.Gpu = gpu
+			startOverrides.Gpu, _ = scheduler.ParseGPU(req.GPU)
 		}
 	}
 
@@ -659,7 +654,7 @@ func (s *srv) handleHelperStart(w http.ResponseWriter, r *http.Request, name str
 	plan, err := helper.PlanRun(planCtx, opts)
 	if err != nil {
 		flush()
-		fmt.Fprintf(w, "ERROR: %s\n", planErrMsg(err))
+		fmt.Fprintf(w, "ERROR: %s\n", planErrMsg(name, err))
 		flush()
 		return
 	}
@@ -796,18 +791,18 @@ func (s *srv) handleOverlayCreate(w http.ResponseWriter, r *http.Request) {
 
 // planErrMsg converts a PlanRun error into a human-readable string for the
 // streaming start terminal (used when headers are already committed).
-func planErrMsg(err error) string {
+func planErrMsg(name string, err error) string {
 	var values *helper.ErrMissingValues
 	if errors.As(err, &values) {
 		return values.Error()
 	}
 	var singleton *helper.ErrSingletonRunning
 	if errors.As(err, &singleton) {
-		return fmt.Sprintf("already running (%d instance(s)) — stop it first or open the existing session", len(singleton.Existing))
+		return name + " is already running; open it or stop it first"
 	}
 	var inUse *helper.ErrEnvInUse
 	if errors.As(err, &inUse) {
-		return "env overlay is in use — stop what uses it or choose a different overlay"
+		return "environment overlay " + filepath.Base(inUse.Path) + " is in use"
 	}
 	return err.Error()
 }

@@ -6,7 +6,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"testing"
@@ -15,8 +14,8 @@ import (
 	"github.com/condatainer/condatainer/internal/helper"
 )
 
-// gateRun sets the job's variables and flags for a gate in front of a process that stands for the app.
-func gateRun(t *testing.T) (id string, app *exec.Cmd) {
+// gateRun sets the job's variables and flags for a gate. The command it returns stands for the app, and end makes it exit with code 7.
+func gateRun(t *testing.T) (id string, app []string, end func()) {
 	t.Helper()
 	port, err := pickFreePort()
 	if err != nil {
@@ -29,18 +28,19 @@ func gateRun(t *testing.T) (id string, app *exec.Cmd) {
 	t.Setenv("CNT_HELPER_PORT", strconv.Itoa(port))
 	t.Setenv("CNT_HELPER_BIND_ADDR", "")
 	t.Setenv("CNT_HELPER_BIND_ALL", "")
-	app = exec.Command("sleep", "30")
-	if err := app.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = app.Process.Kill(); _ = app.Wait() })
-	helperGateSocket, helperGatePID = filepath.Join(dir, "s"), app.Process.Pid
+	helperGateSocket = filepath.Join(dir, "s")
 	helperGateURLPath, helperGateWait = "?folder=/x", 10
-	return id, app
+	ended := filepath.Join(dir, "end")
+	end = func() {
+		if err := os.WriteFile(ended, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return id, []string{"sh", "-c", `while [ ! -e "$0" ]; do sleep 0.05; done; exit 7`, ended}, end
 }
 
 func TestGateServesUntilTheAppExits(t *testing.T) {
-	id, app := gateRun(t)
+	id, app, end := gateRun(t)
 	ln, err := net.Listen("unix", helperGateSocket)
 	if err != nil {
 		t.Fatal(err)
@@ -49,7 +49,7 @@ func TestGateServesUntilTheAppExits(t *testing.T) {
 	go http.Serve(ln, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})) //nolint:errcheck
 
 	ended := make(chan error, 1)
-	go func() { ended <- runHelperGate(context.Background()) }()
+	go func() { ended <- runHelperGate(context.Background(), app) }()
 
 	var ready helper.StateEvent
 	for deadline := time.Now().Add(5 * time.Second); ready.Type != "ready"; time.Sleep(20 * time.Millisecond) {
@@ -95,35 +95,64 @@ func TestGateServesUntilTheAppExits(t *testing.T) {
 		t.Errorf("status %d with the token of the ready event", resp.StatusCode)
 	}
 
-	_ = app.Process.Kill()
-	_ = app.Wait()
+	end()
 	select {
 	case err := <-ended:
-		if err != nil {
-			t.Errorf("gate ended with %v", err)
+		if err != appExitError(7) {
+			t.Errorf("gate ended with %v, want the app's code 7", err)
 		}
 	case <-time.After(5 * time.Second):
 		t.Error("the gate outlives the app")
 	}
 }
 
+// The run is not reported ready, and a failed app's code is passed on. One that ended with 0 is a failure too.
 func TestGateFailsWhenTheAppExitsBeforeItsSocketOpens(t *testing.T) {
-	id, app := gateRun(t)
-	_ = app.Process.Kill()
-	_ = app.Wait()
-	if err := runHelperGate(context.Background()); !errors.Is(err, errServerExited) {
-		t.Fatalf("err = %v, want errServerExited", err)
-	}
-	events, _, _ := helper.ReadEventsFrom(id, 0)
-	for _, ev := range events {
-		if ev.Type == "ready" {
-			t.Error("a ready event was written")
+	for script, want := range map[string]error{"exit 3": appExitError(3), "kill -9 $$": appExitError(137), "exit 0": errServerExited} {
+		id, _, _ := gateRun(t)
+		if err := runHelperGate(context.Background(), []string{"sh", "-c", script}); !errors.Is(err, want) {
+			t.Errorf("%s: err = %v, want %v", script, err, want)
+		}
+		events, _, _ := helper.ReadEventsFrom(id, 0)
+		for _, ev := range events {
+			if ev.Type == "ready" {
+				t.Errorf("%s: a ready event was written", script)
+			}
 		}
 	}
 }
 
+// A stop reaches the app, which ends in its own way before the gate does.
+func TestGateStopsTheApp(t *testing.T) {
+	gateRun(t)
+	started := filepath.Join(t.TempDir(), "started")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ended := make(chan error, 1)
+	go func() {
+		ended <- runHelperGate(ctx, []string{"sh", "-c", `trap 'exit 5' TERM; : > "$0"; while :; do sleep 0.05; done`, started})
+	}()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if _, err := os.Stat(started); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the app did not start")
+		}
+	}
+	cancel()
+	select {
+	case err := <-ended:
+		if err != appExitError(5) {
+			t.Errorf("err = %v, want the app's code 5", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the app was not stopped")
+	}
+}
+
 func TestGateOpensItsPortFromTheStartForDirectAccess(t *testing.T) {
-	id, app := gateRun(t)
+	id, app, end := gateRun(t)
 	t.Setenv("CNT_HELPER_BIND_ALL", "1")
 	ln, err := net.Listen("unix", helperGateSocket)
 	if err != nil {
@@ -131,7 +160,7 @@ func TestGateOpensItsPortFromTheStartForDirectAccess(t *testing.T) {
 	}
 	defer ln.Close()
 	ended := make(chan error, 1)
-	go func() { ended <- runHelperGate(context.Background()) }()
+	go func() { ended <- runHelperGate(context.Background(), app) }()
 
 	var gate helper.Gate
 	for deadline := time.Now().Add(5 * time.Second); gate.Token == ""; time.Sleep(20 * time.Millisecond) {
@@ -145,7 +174,6 @@ func TestGateOpensItsPortFromTheStartForDirectAccess(t *testing.T) {
 		t.Fatalf("gate port %d: %v", gate.Port, err)
 	}
 	conn.Close()
-	_ = app.Process.Kill()
-	_ = app.Wait()
+	end()
 	<-ended
 }

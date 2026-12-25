@@ -3,6 +3,7 @@ package helper
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/helper/helperscript"
+	"github.com/condatainer/condatainer/internal/scheduler"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
@@ -61,7 +63,7 @@ type HelperRun struct {
 	ExternalURL  string            `json:"external_url"`          // shown as-is, no proxy (e.g. vscode-tunnel URL)
 	Connect      string            `json:"connect,omitempty"`     // helper.connect at submission: "auto"|"ssh"|"scheduler"|"direct"
 	URLMode      string            `json:"url_mode,omitempty"`    // how the link reaches the app, fixed at submission: "subdomain"|"strip"|"base"; empty is "subdomain"
-	StartedAt    time.Time         `json:"started_at"`
+	StartedAt    time.Time         `json:"started_at"`            // when the job started; until then, when it was submitted
 	EndedAt      *time.Time        `json:"ended_at,omitempty"`
 	Status       string            `json:"status"`          // "pending"|"starting"|"running"|"done"|"failed"
 	Usage        *UsageStats       `json:"usage,omitempty"` // what the run used, from the "usage" event
@@ -114,9 +116,9 @@ func (r *HelperRun) Walltime() time.Duration {
 	return time.Duration(r.WalltimeSecs) * time.Second
 }
 
-// EstimatedEnd returns StartedAt + Walltime; zero value if walltime is unknown.
+// EstimatedEnd is when the walltime runs out. It is zero for a run still in the queue, and when the walltime is unknown.
 func (r *HelperRun) EstimatedEnd() time.Time {
-	if r.WalltimeSecs == 0 {
+	if r.WalltimeSecs == 0 || r.Status == "pending" || r.StartedAt.IsZero() {
 		return time.Time{}
 	}
 	return r.StartedAt.Add(r.Walltime())
@@ -164,12 +166,17 @@ type StartState struct {
 }
 
 // ApplyStart records the node the job started on and moves a pending run to starting.
+// Its walltime counts from the start event, not from the submission.
 func (r *HelperRun) ApplyStart(st *StartState) {
 	if st.Node != "" {
 		r.Node = st.Node
 	}
-	if r.Status == "pending" {
-		r.Status = "starting"
+	if r.Status != "pending" && r.Status != "starting" {
+		return
+	}
+	r.Status = "starting"
+	if !st.Timestamp.IsZero() {
+		r.StartedAt = st.Timestamp
 	}
 }
 
@@ -313,20 +320,6 @@ func ReadEventsFrom(id string, offset int64) ([]StateEvent, int64, error) {
 	return events, pos, nil
 }
 
-// ReadStartEvent returns the first "start" event for the given helper, or nil if none yet.
-func ReadStartEvent(id string) (*StartState, error) {
-	events, _, err := ReadEventsFrom(id, 0)
-	if err != nil {
-		return nil, err
-	}
-	for _, ev := range events {
-		if ev.Type == "start" {
-			return &StartState{Node: ev.Node, JobID: ev.JobID, Timestamp: ev.Ts}, nil
-		}
-	}
-	return nil, nil
-}
-
 // ReadReadyEvent returns the first "ready" event for the given helper, or nil if none yet.
 func ReadReadyEvent(id string) (*ReadyState, error) {
 	events, _, err := ReadEventsFrom(id, 0)
@@ -400,6 +393,7 @@ func HistoryPath() string {
 }
 
 // AppendHistory appends a HelperRun record to the JSONL history file.
+//   - It takes the history lock, since a record added to a file that is being rewritten would be lost.
 //   - The file is created 0600 and never shared with the group, since a run records the parameters it was given, such as a password.
 func AppendHistory(run *HelperRun) error {
 	path := HistoryPath()
@@ -410,17 +404,19 @@ func AppendHistory(run *HelperRun) error {
 	if err := utils.MkdirAllShared(dir); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, utils.PermPrivate)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
 	data, err := json.Marshal(run)
 	if err != nil {
 		return err
 	}
-	_, err = f.Write(append(data, '\n'))
-	return err
+	return withHistoryLock(path, func() error {
+		f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, utils.PermPrivate)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		_, err = f.Write(append(data, '\n'))
+		return err
+	})
 }
 
 // LoadHistory reads the JSONL history file and returns all records (oldest first).
@@ -697,8 +693,20 @@ func isActiveStatus(status string) bool {
 	return status == "pending" || status == "starting" || status == "running"
 }
 
-// RunningHelpers returns all HelperRun records with an active status, verifying
-// each is still alive via the events file (no done event yet).
+// EndStatus is the status of a run that ended with exitCode: "done" for 0 and for a stop, else "failed".
+//   - A stop is 130, which the wrapper records for one, or 143, an app ended by SIGTERM.
+//   - Any other signal is a failure, such as 137 when the memory ran out. So is 255, a container that did not start.
+func EndStatus(exitCode int) string {
+	switch exitCode {
+	case 0, 130, 143:
+		return "done"
+	}
+	return "failed"
+}
+
+// RunningHelpers returns the runs with an active status that are still alive, and closes the record of one that ended.
+//   - A run ended when it wrote a done event, when its walltime ran out, or when its headless lock is released.
+//   - A queued run has no walltime yet. It ended only when the scheduler no longer has its job.
 func RunningHelpers(name string) ([]*HelperRun, error) {
 	runs, err := LoadHistory()
 	if err != nil {
@@ -712,18 +720,21 @@ func RunningHelpers(name string) ([]*HelperRun, error) {
 		if name != "" && r.Name != name {
 			continue
 		}
+		if r.Status == "pending" {
+			RecordStartReady(r)
+		}
 		done, _ := ReadDoneEvent(r.ID)
 		if done != nil {
-			status := "done"
-			if done.ExitCode != 0 && done.ExitCode < 128 {
-				status = "failed"
-			}
-			_ = UpdateHistoryStatus(r.ID, status, done.Ts)
+			_ = UpdateHistoryStatus(r.ID, EndStatus(done.ExitCode), done.Ts)
 			continue
 		}
 		// Walltime elapsed: treat as done even without a done event (e.g. SIGKILL).
-		if r.WalltimeSecs > 0 && !r.StartedAt.IsZero() && time.Now().After(r.StartedAt.Add(r.Walltime())) {
-			_ = UpdateHistoryStatus(r.ID, "done", r.StartedAt.Add(r.Walltime()))
+		if end := r.EstimatedEnd(); !end.IsZero() && time.Now().After(end) {
+			_ = UpdateHistoryStatus(r.ID, "done", end)
+			continue
+		}
+		if r.Status == "pending" && leftQueue(r) {
+			_ = UpdateHistoryStatus(r.ID, "done", time.Now())
 			continue
 		}
 		// Headless: a released lock with no done event means the wrapper was killed.
@@ -736,4 +747,17 @@ func RunningHelpers(name string) ([]*HelperRun, error) {
 		alive = append(alive, r)
 	}
 	return alive, nil
+}
+
+// leftQueue reports whether the scheduler no longer has the job of a queued run, such as one cancelled outside this program.
+// The scheduler is asked only about a run submitted longer ago than its walltime.
+func leftQueue(r *HelperRun) bool {
+	sched := scheduler.ActiveScheduler()
+	if sched == nil || r.JobID == "" || time.Since(r.StartedAt) < r.Walltime() {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	status, err := sched.GetJobStatus(ctx, r.JobID)
+	return err == nil && (status == scheduler.JobStatusDone || status == scheduler.JobStatusFailed)
 }

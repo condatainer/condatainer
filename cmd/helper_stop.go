@@ -19,6 +19,7 @@ var helperStopCmd = &cobra.Command{
 	Long: `Stop a running helper.
 
 - With no name, it asks which running helper to stop.
+- With a name, it asks only when several of that helper run.
 - With a run id, it stops that run.
 - Exits with an error unless every chosen run was stopped.`,
 	Example: `  condatainer helper stop
@@ -42,7 +43,7 @@ var helperStopAll bool
 
 // The ways a stop ends with no helper stopped. Only a stop of every chosen run exits cleanly.
 var (
-	errNoRunToStop   = errors.New("no running helpers")
+	errNoRunToStop   = errors.New("no helpers running")
 	errStopCancelled = errors.New("not stopped: cancelled")
 	errStopFailed    = errors.New("not stopped")
 )
@@ -77,9 +78,9 @@ func runHelperStop(ctx context.Context, name string, stopAll bool) error {
 		case name == "":
 			return errNoRunToStop
 		case helperInstalled(name):
-			return fmt.Errorf("%w: %s", errNoRunToStop, name)
+			return fmt.Errorf("no %s helper running", name)
 		}
-		return fmt.Errorf("%w: %s is not an installed helper or a run id", errNoRunToStop, name)
+		return fmt.Errorf("%s is not a helper or the id of a running one", name)
 	}
 
 	var toStop []*helper.HelperRun

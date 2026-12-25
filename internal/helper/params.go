@@ -110,7 +110,7 @@ func exportedParams(declared []helperscript.Param, values map[string]string) map
 var RunFlagRoutes = map[string]string{
 	"overlay": RouteExec, "env-overlay": RouteExec, "cwd": RouteExec, "no-project": RouteExec, "gpu": RouteExec, "slot": RouteExec, "param": RouteExec,
 	"cpu": RouteJob, "mem": RouteJob, "time": RouteJob, "account": RouteJob, "partition": RouteJob, "exclude-nodes": RouteJob,
-	"rerun": RouteLauncher, "yes": RouteLauncher, "wait": RouteLauncher,
+	"rerun": RouteLauncher, "yes": RouteLauncher, "wait": RouteLauncher, "no-submit": RouteLauncher,
 }
 
 // The places a `helper run` flag can take effect, as RunFlagRoutes values.
@@ -121,41 +121,51 @@ const (
 )
 
 // PrintRunFlags prints the flags `helper run` accepts after the helper name, in one list for every help screen.
+//   - The descriptions start in one column, three spaces after the longest flag, as pflag prints them.
 //   - spec fills in the defaults of a helper. Nil prints the flags without them.
 func PrintRunFlags(w io.Writer, spec *scheduler.ResourceSpec) {
-	def := func(value string) string {
-		if spec == nil {
-			return ""
-		}
-		return fmt.Sprintf("   (default: %s)", value)
-	}
-	cpus, mem, timeStr := "0", "", ""
+	var cpus, mem, walltime string
 	if spec != nil {
-		cpus = fmt.Sprint(spec.CpusPerTask)
+		if spec.CpusPerTask > 0 {
+			cpus = fmt.Sprint(spec.CpusPerTask)
+		}
 		if mb := spec.GetMemPerNodeMB(); mb > 0 {
 			mem = units.FormatSizeInput(mb)
 		}
 		if spec.Time > 0 {
-			timeStr = units.FormatDuration(spec.Time)
+			walltime = units.FormatDuration(spec.Time)
 		}
 	}
-	fmt.Fprintln(w, "Run Flags:")
-	fmt.Fprintf(w, "  -c, --cpu         CPUs per job%s\n", def(cpus))
-	fmt.Fprintf(w, "  -m, --mem         Memory; a bare number is GiB%s\n", def(mem))
-	fmt.Fprintf(w, "  -t, --time        Walltime; a bare number is hours%s\n", def(timeStr))
-	fmt.Fprintln(w, "  -g, --gpu         GPU spec (e.g. a100:1)")
-	fmt.Fprintln(w, "  -e, --env-overlay Writable env overlay (.img), or - for none")
-	fmt.Fprintln(w, "  -o, --overlay     Additional read-only overlay (repeatable)")
-	fmt.Fprintln(w, "      --slot <s=o>  Bind a #SLOT: to an overlay, once per slot")
-	fmt.Fprintln(w, "      --param <n=v> Set a #PARAM:, once per parameter")
-	fmt.Fprintln(w, "  -w, --cwd <path>  Change working directory (e.g. -w .)")
-	fmt.Fprintln(w, "  -A, --account     Billing/allocation account")
-	fmt.Fprintln(w, "  -p, --partition   Partition/queue")
-	fmt.Fprintln(w, "      --exclude-nodes <a,b>  Nodes the job must not run on (empty for none)")
-	fmt.Fprintln(w, "      --rerun <n>   Start again as a past run did: its number or id")
-	fmt.Fprintln(w, "      --no-project  Ignore the project: its lock, root and distro")
-	fmt.Fprintln(w, "      --wait        Stay attached until the app is ready")
-	fmt.Fprintln(w, "  -y, --yes         Start without asking")
+	flags := []struct{ spec, text, def string }{
+		{"-c, --cpu <n>", "CPUs per job", cpus},
+		{"-m, --mem <size>", "Memory; a bare number is GiB", mem},
+		{"-t, --time <time>", "Walltime; a bare number is hours", walltime},
+		{"-g, --gpu <gpu>", "GPUs: a count, a type or both (1, a100, a100:2)", ""},
+		{"-e, --env-overlay <img>", "Writable environment overlay (.img), or - for none", ""},
+		{"-o, --overlay <name>", "Additional read-only overlay (repeatable)", ""},
+		{"    --slot <name=overlay>", "Overlay for a slot, once per slot", ""},
+		{"    --param <name=value>", "Value of a parameter, once per parameter", ""},
+		{"-w, --cwd <path>", "Working directory of the helper", ""},
+		{"-A, --account <name>", "Billing/allocation account", ""},
+		{"-p, --partition <name>", "Partition/queue", ""},
+		{"    --exclude-nodes <a,b>", "Nodes the job must not run on (empty for none)", ""},
+		{"    --rerun <n|id>", "Use the settings of a past run, by number or id", ""},
+		{"    --no-project", "Ignore the project: its lock, root and distro", ""},
+		{"    --no-submit", "Disable job submission (run locally)", ""},
+		{"    --wait", "Stay attached until the app is ready", ""},
+		{"-y, --yes", "Start without asking", ""},
+	}
+	longest := 0
+	for _, f := range flags {
+		longest = max(longest, len(f.spec))
+	}
+	fmt.Fprintln(w, "Run Flags (after the name):")
+	for _, f := range flags {
+		if f.def != "" {
+			f.text += " (default: " + f.def + ")"
+		}
+		fmt.Fprintf(w, "  %-*s   %s\n", longest, f.spec, f.text)
+	}
 }
 
 // PrintHelperUsage prints a helper's --help: the run flags, then its slots and its parameters.
@@ -251,10 +261,10 @@ func printPackages(w io.Writer, h helperscript.Header) {
 		return
 	}
 	if len(h.Packages) == 0 {
-		fmt.Fprintln(w, "\nNeeds a writable env overlay (--env-overlay PATH).")
+		fmt.Fprintln(w, "\nNeeds a writable environment overlay (--env-overlay PATH).")
 		return
 	}
-	fmt.Fprintln(w, "\nEnv overlay packages (--env-overlay PATH):")
+	fmt.Fprintln(w, "\nEnvironment overlay packages (--env-overlay PATH):")
 	for _, p := range h.Packages {
 		var notes []string
 		if r := PackageRange(p); r != "" {

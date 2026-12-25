@@ -632,7 +632,9 @@ async function saveHelperConfigModal() {
     _applyConfigPlaceholders();
     _applySlotPlaceholders();
     closeModal('hcfg-modal');
-  } catch {}
+  } catch (e) {
+    showProgressError('Saving defaults', String(e));
+  }
 }
 
 function resetStartForm(helper) {
@@ -942,7 +944,7 @@ gid('cfg-overlay').addEventListener('input', function () {
   // An empty field says in its placeholder whether the helper needs an overlay,
   // and is marked red where it does.
   const required = !!selectedHelper?.env_required;
-  this.placeholder = (required ? 'required' : 'optional') + ' — path to env .img';
+  this.placeholder = (required ? 'required' : 'optional') + ': path to env.img';
   this.classList.toggle('combo-invalid', required && !hasOverlay);
   _applyStartDisabled();
 });
@@ -1607,7 +1609,7 @@ function _applyStartDisabled() {
   if (btn.parentElement) {
     btn.parentElement.title = noHost ? srvPathTitle
       : _singletonRunning() ? 'Only one ' + selectedHelper.name + ' runs at a time. Open it or stop it from the Jobs tab.'
-      : envMissing ? 'Choose an env overlay to start.'
+      : envMissing ? 'Choose an environment overlay to start.'
       : '';
   }
 }
@@ -1743,10 +1745,10 @@ async function startHelper() {
     if (empty) hasEmpty = true;
   });
   if (hasEmpty) return;
-  // Memory and walltime go as typed; the server reads a plain number as GB or hours.
+  // CPUs, memory and walltime go as typed; the server checks them and reads a plain number as GB or hours.
   const _rv  = id => { const e = gid(id); return e.value.trim() || e.placeholder; };
   const body = {
-    cpu:     parseInt(_rv('cfg-cpu')) || 0,
+    cpu:     _rv('cfg-cpu'),
     mem:     _rv('cfg-mem'),
     time:    _rv('cfg-wall'),
     gpu:     gid('cfg-gpu').value.trim() || gid('cfg-gpu').placeholder || '',

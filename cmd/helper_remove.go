@@ -13,7 +13,7 @@ import (
 var helperRemoveCmd = &cobra.Command{
 	Use:   "remove [flags] <name>...",
 	Short: "Remove added helpers",
-	Long: `Remove helpers that add installed.
+	Long: `Remove helpers that ` + "`helper add`" + ` installed.
 
 - It lists what it will delete and asks first.
 - A script you wrote yourself is left in place.

@@ -71,8 +71,8 @@ func TestHelperStatusPrintsLinksWithTheToken(t *testing.T) {
 func TestHelperStatusRefusesAHelperThatIsNotInstalled(t *testing.T) {
 	helperListEnv(t)
 	var out strings.Builder
-	if err := writeHelperStatus(&out, "code", 5, 0); err == nil || err.Error() != "helper 'code' not found" {
-		t.Errorf("err = %v, want helper 'code' not found", err)
+	if err := writeHelperStatus(&out, "code", 5, 0); err == nil || err.Error() != "helper code not found" {
+		t.Errorf("err = %v, want helper code not found", err)
 	}
 	dir := config.GetHelperScriptSearchPaths()[0]
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -81,7 +81,7 @@ func TestHelperStatusRefusesAHelperThatIsNotInstalled(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "code"), []byte("#!/bin/bash\n#TIME: 1h\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if got := statusOutput(t, "code", 5, 0); !strings.Contains(got, "No code helpers running") {
+	if got := statusOutput(t, "code", 5, 0); !strings.Contains(got, "No code helper running") {
 		t.Errorf("an installed helper with no run should say none runs:\n%s", got)
 	}
 }

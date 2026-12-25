@@ -13,7 +13,7 @@ const (
 )
 
 // ErrNoPathMode is a refusal at submit: links are path only, and the helper declares no path mode.
-var ErrNoPathMode = errors.New("it needs a web address of its own, and this server has only one")
+var ErrNoPathMode = errors.New("needs a web address of its own, and this server has only one")
 
 // resolveURLMode is the mode a run starts with, from the mode its helper declares and server.helper_url.
 //   - It is read once, at submit. The mode decides how the app is launched, so the run keeps it.
@@ -24,7 +24,7 @@ func resolveURLMode(name, declared string) (string, error) {
 		return URLModeSubdomain, nil
 	case HelperURLPath:
 		if !PathURLMode(declared) {
-			return "", fmt.Errorf("helper %s: %w", name, ErrNoPathMode)
+			return "", fmt.Errorf("helper %s %w", name, ErrNoPathMode)
 		}
 	}
 	if PathURLMode(declared) {

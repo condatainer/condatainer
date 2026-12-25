@@ -42,13 +42,9 @@ func createSquashfs(ctx context.Context, b *BuildObject, isData bool, sourceDir,
 		return err
 	}
 
-	source := sourceDir
-	if b.ws.UsesSandbox() {
-		source = b.ws.Sandbox
-	}
 	sources, keepAsDirectory := packSources(b, sourceDir, metaDir)
-	log.Debug("creating SquashFS", "name", b.spec.Image.Name, "sources", sources)
-	log.Info("Packing SquashFS", "source", source, "target", targetPath)
+	log.Debug("creating SquashFS", "name", b.spec.Image.Name, "sources", sources, "target", targetPath)
+	log.Info("Packing " + b.label())
 	script := squashfsScript(mksquashfsBin, sources, targetPath, ncpus, b.packMemoryMB(), blockSize, compressArgs, keepAsDirectory)
 	stopFlush := flushWhilePacking(targetPath)
 	runErr := runHostScript(ctx, script, io)
@@ -151,7 +147,7 @@ func runHostScript(ctx context.Context, script string, io execpkg.IO) error {
 //   - -no-xattrs: nothing reads them back, and shared filesystems hand mksquashfs
 //     attributes it cannot store and unsquashfs ones it cannot restore unprivileged.
 //   - -quiet hides the final statistics and keeps the progress bar, the useful output.
-//   - Quiet mode adds -no-progress and drops the announcement too.
+//   - Quiet mode adds -no-progress.
 func squashfsScript(mksquashfsBin string, sources []string, targetPath string, ncpus, memMB int, blockSize, compressArgs string, keepAsDirectory bool) string {
 	keep := ""
 	if keepAsDirectory {
@@ -161,13 +157,12 @@ func squashfsScript(mksquashfsBin string, sources []string, targetPath string, n
 	if memMB > 0 {
 		mem = fmt.Sprintf("-mem %dM ", memMB)
 	}
-	announce, progress := `echo "Packing overlay to SquashFS..."`, ""
+	progress := ""
 	if utils.QuietMode {
-		announce, progress = "", "-no-progress "
+		progress = "-no-progress "
 	}
 	return fmt.Sprintf(`
 trap 'exit 130' INT TERM
-%s
 %s %s %s -processors %d %s-b %s %s-all-root -no-xattrs -quiet %s%s
-`, announce, utils.ShellWord(mksquashfsBin), utils.ShellWords(sources), utils.ShellWord(targetPath), ncpus, mem, blockSize, keep, progress, compressArgs)
+`, utils.ShellWord(mksquashfsBin), utils.ShellWords(sources), utils.ShellWord(targetPath), ncpus, mem, blockSize, keep, progress, compressArgs)
 }

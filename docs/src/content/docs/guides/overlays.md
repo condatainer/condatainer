@@ -163,7 +163,7 @@ A release page often lists many files. Take the one for Linux and your cluster's
 The end of the output lists the programs you can run. Their names may differ from the overlay's name:
 
 ```text
-[CNT✓] 1 overlay installed
+[CNT✓] ./uv.sqf installed
 [CNT] Programs in uv: uv, uvx
 ```
 

@@ -598,7 +598,7 @@ func writeNeeded(w io.Writer, needs []scriptNeeds, plan neededPlan) {
 		for i, n := range sn.Needs {
 			shown[i] = n.Request
 			if module.IsPathDep(n.Request) {
-				shown[i] = planPath(n.Request)
+				shown[i] = utils.WorkingPath(n.Request)
 			}
 			width = max(width, len(shown[i]))
 		}

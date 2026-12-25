@@ -82,7 +82,7 @@ func TestPlanLinesNameWhatIsDoneToEachOverlay(t *testing.T) {
 	}
 	got := planOf(t, steps, planContext{typed: typed, dir: dir})
 	for _, want := range []string{
-		"Plan: 5 overlays into " + dir + " (",
+		"Plan: 5 overlays into " + dir,
 		"samtools/1.22.1         build locally    typed samtools/1.22\n",
 		"samtools/1.25           build locally    for grch38/genome/gencode\n",
 		"bwa/0.7.19              pull from ghcr.io\n",
@@ -203,35 +203,29 @@ func TestWritePlanEndsADryRunWithItsLine(t *testing.T) {
 	}
 }
 
-func TestPlanPathKeepsAFileInTheWorkingDirectoryAPath(t *testing.T) {
-	wd, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for path, want := range map[string]string{
-		filepath.Join(wd, "x.sqf"):               "./x.sqf",
-		filepath.Join(wd, "out", "x.sqf"):        "out/x.sqf",
-		filepath.Join(filepath.Dir(wd), "y.sqf"): filepath.Join(filepath.Dir(wd), "y.sqf"),
-	} {
-		if got := planPath(path); got != want {
-			t.Errorf("planPath(%s) = %q, want %q", path, got, want)
-		}
-	}
-}
-
-func TestInstalledLineSaysWhatWasTypedAndWhatIsNewer(t *testing.T) {
+func TestInstalledLineSaysWhatWasTypedTheLayerAndWhatIsNewer(t *testing.T) {
+	inRoot := func(file string) string { return filepath.Join(os.Getenv("CNT_ROOT"), "images", file) }
+	dir := t.TempDir()
 	pc := planContext{
 		typed: map[string]string{"code-server/4.100.0": "code-server", "bwa/0.7.19": "bwa/0.7.19"},
 		newer: map[string]string{"code-server/4.100.0": "4.146.0"},
 	}
-	for name, want := range map[string]string{
-		"code-server/4.100.0": "code-server is already installed as code-server/4.100.0 (newer: 4.146.0)",
-		"bwa/0.7.19":          "bwa/0.7.19 is already installed",
-		"other/1.0":           "other/1.0 is already installed",
+	for _, tc := range []struct{ name, path, want string }{
+		{"code-server/4.100.0", inRoot("code-server--4.100.0.sqf"), "code-server is already installed as code-server/4.100.0 (cnt-root layer, newer: 4.146.0)"},
+		{"bwa/0.7.19", inRoot("bwa--0.7.19.sqf"), "bwa/0.7.19 is already installed (cnt-root layer)"},
+		{"other/1.0", "", "other/1.0 is already installed"},
+		{"tool", filepath.Join(dir, "tool.sqf"), filepath.Join(dir, "tool.sqf") + " already exists"},
 	} {
-		if got := installedLine(name, pc); got != want {
-			t.Errorf("installedLine(%q) = %q, want %q", name, got, want)
+		if got := installedLine(build.PlannedStep{Name: tc.name, Path: tc.path}, pc); got != tc.want {
+			t.Errorf("installedLine(%q) = %q, want %q", tc.name, got, tc.want)
 		}
+	}
+}
+
+func TestPlanHeaderNamesTheLayer(t *testing.T) {
+	got := planHeader(2, true, filepath.Join(os.Getenv("CNT_ROOT"), "images"))
+	if want := "2 overlays into the cnt-root layer"; !strings.HasSuffix(got, want) {
+		t.Errorf("planHeader = %q, want it to end with %q", got, want)
 	}
 }
 

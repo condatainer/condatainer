@@ -107,14 +107,14 @@ func (b *BuildObject) buildScript(ctx context.Context, buildDeps bool) error {
 		return err
 	}
 
-	log.Info("Building overlay", "overlay", filepath.Base(targetPath))
+	log.Info("Building " + b.label())
 
 	if err := prepareBuildWorkspace(ctx, b); err != nil {
 		b.Cleanup(true) //nolint:errcheck
 		return err
 	}
 
-	log.Info("Populating overlay", "overlay", filepath.Base(targetPath), "source", b.buildSource)
+	log.Debug("running build script", "source", b.buildSource)
 
 	if err := b.runBuildScript(ctx); err != nil {
 		b.Cleanup(true)
@@ -147,7 +147,7 @@ func (b *BuildObject) buildScript(ctx context.Context, buildDeps bool) error {
 		return err
 	}
 
-	log.Info("Overlay ready", "kind", "success", "path", installed)
+	b.logInstalled(ctx, installed)
 	b.Cleanup(false)
 	return nil
 }
@@ -172,12 +172,10 @@ func (b *BuildObject) buildDependencies(ctx context.Context, buildDeps bool) err
 	}
 
 	if !buildDeps {
-		logging.FromContext(ctx).Error("Missing dependencies", "overlay", filepath.Base(b.tgt.Path), "deps", depList)
 		return fmt.Errorf("missing dependencies for %s: %s. Please install them first", b.spec.Image.Name, depList)
 	}
 
-	logging.FromContext(ctx).Info("Building missing dependencies", "kind", "note",
-		"overlay", filepath.Base(b.tgt.Path), "deps", depList)
+	logging.FromContext(ctx).Info("Building the missing dependencies of "+b.label()+": "+depList, "kind", "note")
 
 	writableImagesDir, err := config.GetWritableImagesDir()
 	if err != nil {
@@ -209,7 +207,6 @@ func (b *BuildObject) buildDependencies(ctx context.Context, buildDeps bool) err
 		}
 	}
 
-	logging.FromContext(ctx).Info("All dependencies built", "kind", "success", "overlay", filepath.Base(b.tgt.Path))
 	return nil
 }
 
@@ -402,7 +399,6 @@ func (b *BuildObject) runBuildScript(ctx context.Context) error {
 // The payload is packed from its build directory, whose basename is cnt.
 // metaDir is a second archive root and may be empty.
 func (b *BuildObject) packOutput(ctx context.Context, metaDir, preparedPath string) error {
-	log := logging.FromContext(ctx)
 	isData := b.spec.Image.Type == artifact.TypeData
 
 	payloadDir := filepath.Join(b.ws.CntDir, b.spec.Image.Name)
@@ -410,7 +406,6 @@ func (b *BuildObject) packOutput(ctx context.Context, metaDir, preparedPath stri
 		b.Cleanup(true)
 		return fmt.Errorf("build produced no files in %s", payloadDir)
 	}
-	log.Info("Creating SquashFS", "source", b.ws.CntDir, "overlay", filepath.Base(b.tgt.Path))
 	if err := createSquashfs(ctx, b, isData, b.ws.CntDir, metaDir, preparedPath); err != nil {
 		b.Cleanup(true)
 		return err

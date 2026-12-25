@@ -73,7 +73,7 @@ func (b *BuildObject) buildConda(ctx context.Context) error {
 	defer b.removeBuildLock()
 	preparedPath := b.tgt.Prepared
 
-	log.Info("Building overlay", "overlay", filepath.Base(targetPath))
+	log.Info("Building " + b.label())
 
 	if err := prepareBuildWorkspace(ctx, b); err != nil {
 		b.Cleanup(true) //nolint:errcheck
@@ -113,7 +113,7 @@ func (b *BuildObject) buildConda(ctx context.Context) error {
 		return err
 	}
 
-	log.Info("Overlay ready", "kind", "success", "path", installed)
+	b.logInstalled(ctx, installed)
 	b.Cleanup(false)
 	return nil
 }

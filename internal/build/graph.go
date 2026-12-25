@@ -556,7 +556,7 @@ func (bg *BuildGraph) submitJob(obj *BuildObject, depIDs []string) (string, erro
 	submittedJobs.Store(obj.tgt.Lock, jobID)
 	obj.Cleanup(false) //nolint:errcheck
 
-	log.Info("Submitted scheduler job", "type", bg.scheduler.GetType(), "jobID", jobID, "name", obj.NameVersion())
+	log.Info(fmt.Sprintf("Submitted %s as %s job %s", obj.NameVersion(), bg.scheduler.GetType(), jobID))
 	return jobID, nil
 }
 

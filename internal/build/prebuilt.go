@@ -207,8 +207,8 @@ func (b *BuildObject) tryPrebuilt(ctx context.Context) (prebuiltResult, error) {
 		// metadata, and the gigabytes start here. Without this the operator
 		// watches a long transfer with nothing saying what is being fetched or
 		// that it has already been checked against the local recipe.
-		log.Info("Prebuilt found and verified", "name", b.spec.Image.Name,
-			"endpoint", cand.endpoint, "equivalence", describePrebuiltKey(cand.equiv))
+		log.Debug("prebuilt found", "name", b.spec.Image.Name, "endpoint", cand.endpoint, "equivalence", describePrebuiltKey(cand.equiv))
+		log.Info("Pulling " + b.label() + " from " + cand.endpoint)
 		if err := b.refuseSameInUse(func() (meta.KeyRef, error) { return registry.Identity(cand.annotations), nil }); err != nil {
 			return false, err
 		}
@@ -224,7 +224,7 @@ func (b *BuildObject) tryPrebuilt(ctx context.Context) (prebuiltResult, error) {
 			if err != nil {
 				return false, err
 			}
-			log.Info("Prebuilt image ready", "kind", "success", "path", installed, "endpoint", cand.endpoint)
+			b.logInstalled(ctx, installed)
 			return true, nil
 		case errors.Is(err, registry.ErrNotFound), errors.Is(err, registry.ErrUnsupportedPlatform),
 			closedDoor(ctx, err, cand.endpoint):

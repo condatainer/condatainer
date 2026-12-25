@@ -451,3 +451,20 @@ func ValidateBinary(binPath string) bool {
 	_, err := exec.LookPath(binPath)
 	return err == nil
 }
+
+// WorkingPath is path relative to the working directory when it lies under it, else absolute.
+// A file directly in the working directory starts with ./ so it reads as a path, not a name.
+func WorkingPath(path string) string {
+	wd, err := os.Getwd()
+	if err != nil {
+		return path
+	}
+	rel, err := filepath.Rel(wd, path)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return path
+	}
+	if !strings.Contains(rel, string(filepath.Separator)) {
+		return "." + string(filepath.Separator) + rel
+	}
+	return rel
+}

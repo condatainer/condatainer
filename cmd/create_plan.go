@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/build"
@@ -122,7 +123,7 @@ func planLines(steps []build.PlannedStep, pc planContext) (installed, block []st
 	byName := false
 	for _, s := range steps {
 		if s.Installed {
-			installed = append(installed, installedLine(s.Name, pc))
+			installed = append(installed, installedLine(s, pc))
 			newer = newer || pc.newer[s.Name] != ""
 			continue
 		}
@@ -130,7 +131,7 @@ func planLines(steps []build.PlannedStep, pc planContext) (installed, block []st
 		inDir := pc.dir != "" && filepath.Dir(s.Path) == pc.dir
 		byName = byName || inDir
 		if !inDir {
-			row.name = planPath(s.Path)
+			row.name = utils.WorkingPath(s.Path)
 			if filepath.Base(s.Path) != image.EncodeArtifactName(s.Name)+filepath.Ext(s.Path) {
 				row.notes = append(row.notes, "named "+s.Name)
 			}
@@ -181,16 +182,24 @@ func dependentsOf(steps []build.PlannedStep) map[string][]string {
 	return dependents
 }
 
-// installedLine says an overlay is already installed, as what was typed when that differs, and with the newer version on offer.
-func installedLine(name string, pc planContext) string {
+// installedLine says an overlay is already installed, as what was typed when that differs, with its layer and the newer version on offer.
+//   - A file outside the images directories is shown by its path.
+func installedLine(s build.PlannedStep, pc planContext) string {
+	name, note := s.Name, config.LayerNote(s.Path)
+	if s.Path != "" && note == "" && filepath.Dir(s.Path) != pc.dir {
+		return utils.WorkingPath(s.Path) + " already exists"
+	}
 	line := name + " is already installed"
 	if from := pc.typed[name]; from != "" && from != name {
 		line = from + " is already installed as " + name
 	}
 	if v := pc.newer[name]; v != "" {
-		line += " (newer: " + v + ")"
+		if note == "" {
+			return line + " (newer: " + v + ")"
+		}
+		note = strings.TrimSuffix(note, ")") + ", newer: " + v + ")"
 	}
-	return line
+	return line + note
 }
 
 // printNewerHint says how to install the newer version an installed line named.
@@ -199,7 +208,7 @@ func printNewerHint() {
 	utils.PrintHint("a newer version exists; --latest installs it")
 }
 
-// planHeader is the count line, with the images directory when a row is shown by name.
+// planHeader is the count line, with the layer of the images directory when a row is shown by name.
 func planHeader(n int, byName bool, dir string) string {
 	noun := "overlays"
 	if n == 1 {
@@ -207,9 +216,17 @@ func planHeader(n int, byName bool, dir string) string {
 	}
 	head := fmt.Sprintf("%s %d %s", utils.StyleTitle("Plan:"), n, noun)
 	if byName {
-		head += fmt.Sprintf(" into %s (%s layer)", dir, config.ClassifyDataDir(dir))
+		head += intoLayer(dir)
 	}
 	return head
+}
+
+// intoLayer names the layer of an images directory, as the tail of a header. A directory in no layer is named by its path.
+func intoLayer(dir string) string {
+	if layer := config.LayerOfPath(dir); layer != config.LayerUnknown {
+		return fmt.Sprintf(" into the %s layer", layer)
+	}
+	return " into " + dir
 }
 
 // forNote names the first overlay that needs this one and counts the rest.
@@ -221,11 +238,9 @@ func forNote(dependents []string) string {
 }
 
 // printBuilt ends a real run that built, pulled or rebuilt overlays.
+//   - One overlay has no count, since its build said that it is installed.
 func printBuilt(built int) {
-	switch {
-	case built == 1:
-		utils.PrintSuccess("1 overlay installed")
-	case built > 1:
+	if built > 1 {
 		utils.PrintSuccess("%d overlays installed", built)
 	}
 	if newerPending {

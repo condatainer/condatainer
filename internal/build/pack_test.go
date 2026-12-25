@@ -299,8 +299,8 @@ func TestSquashfsProgressFollowsQuietMode(t *testing.T) {
 	utils.QuietMode = true
 	t.Cleanup(func() { utils.QuietMode = prev })
 	quiet := squashfsScript("mksquashfs", []string{"/cnt"}, "/images/out.sqf", 2, 0, "128k", "-comp zstd", true)
-	if !strings.Contains(quiet, " -no-progress ") || strings.Contains(quiet, "echo") {
-		t.Fatalf("quiet mode still shows progress or the announcement:\n%s", quiet)
+	if !strings.Contains(quiet, " -no-progress ") {
+		t.Fatalf("quiet mode still shows progress:\n%s", quiet)
 	}
 }
 

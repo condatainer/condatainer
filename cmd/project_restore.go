@@ -223,7 +223,7 @@ func writeRestorePlan(w io.Writer, plan *restore.Plan, dir string, keepBuildDeps
 
 	into := ""
 	if byName && dir != "" {
-		into = fmt.Sprintf(" into %s (%s layer)", dir, config.ClassifyDataDir(dir))
+		into = intoLayer(dir)
 	}
 	groups := []struct {
 		title, after string
@@ -247,7 +247,7 @@ func restoreRowName(plan *restore.Plan, step restore.Step) string {
 	if step.Destination == "" {
 		return step.Name
 	}
-	return planPath(filepath.Join(plan.Root, filepath.FromSlash(step.Destination)))
+	return utils.WorkingPath(filepath.Join(plan.Root, filepath.FromSlash(step.Destination)))
 }
 
 // restoreNotes is what a row to install says beyond its action. dependents are the rebuilds that open it.
@@ -345,7 +345,9 @@ func reportRestore(cmd *cobra.Command, report *restore.Report, jsonOutput bool) 
 		utils.PrintMessage("%s", line)
 	}
 	// A cancelled run reports no failure, and has not restored the project.
-	if installed > 0 {
+	if installed == 1 {
+		utils.PrintSuccess("1 overlay installed")
+	} else if installed > 1 {
 		printBuilt(installed)
 	} else if report.Complete() && cmd.Context().Err() == nil {
 		utils.PrintSuccess("Every locked overlay is here")

@@ -1136,11 +1136,6 @@ func runCreateFromSource(ctx context.Context) {
 	}
 
 	isApptainer := strings.HasSuffix(source, ".def") || isRemote
-	targetOverlayPath := targetPrefix + ".sqf"
-
-	if !createDryRun {
-		utils.PrintMessage("Creating overlay %s from %s", filepath.Base(targetOverlayPath), source)
-	}
 
 	buildExternalSource(ctx, targetPrefix, source, isApptainer, imagesDir, nil)
 }

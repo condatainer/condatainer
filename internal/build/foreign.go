@@ -194,7 +194,7 @@ func (b *BuildObject) buildForeign(ctx context.Context) error {
 		return err
 	}
 
-	log.Info("Importing image", "kind", "note", "image", filepath.Base(targetPath), "source", fr.path)
+	log.Info("Importing " + b.label())
 
 	if err := ensureWorkspaceRoot(b); err != nil {
 		b.Cleanup(true) //nolint:errcheck
@@ -257,7 +257,7 @@ func (b *BuildObject) buildForeign(ctx context.Context) error {
 		return err
 	}
 
-	log.Info("Image ready", "kind", "success", "path", installed)
+	b.logInstalled(ctx, installed)
 	b.Cleanup(false)
 	return nil
 }
@@ -293,7 +293,7 @@ func packFromSIF(ctx context.Context, b *BuildObject, sifPath, metaDir, targetPa
 	blockSize := BlockSize()
 	io := execpkg.IOFromContext(ctx)
 
-	logging.FromContext(ctx).Info("Packing SquashFS", "source", sifPath, "target", targetPath)
+	logging.FromContext(ctx).Info("Packing " + b.label())
 	script := squashfsScript(mksquashfsBin, []string{mnt, metaDir}, targetPath, ncpus, b.packMemoryMB(), blockSize, compressArgs, true)
 	offsetArg := "offset=" + strconv.FormatInt(part.Offset, 10)
 

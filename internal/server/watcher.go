@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"maps"
 	"os"
 	"path/filepath"
 	"sync"
@@ -71,8 +72,11 @@ type helperInfo struct {
 // It opens SSH tunnels when ready files appear and closes them when done files appear.
 // When a helper's walltime expires and no done file appears (e.g. SIGKILL), the watcher
 // synthesizes one so history and tunnels are cleaned up automatically.
+//   - A stop from the dashboard runs beside the loop, so mu guards every map but lastMsg.
+//   - mu is held for one helper at a time, and never during a scheduler query.
 type watcher struct {
 	s               *srv
+	mu              sync.Mutex
 	offsets         map[string]int64      // per-helper message file byte offset
 	done            map[string]struct{}   // IDs that have reached a terminal state
 	unrecorded      map[string]time.Time  // state directories with no history entry: when each was last looked up
@@ -113,6 +117,8 @@ func (w *watcher) LastMsg(id string) string {
 //   - Completed helpers go into the done-map so they are skipped on every tick.
 //   - Active helpers go into the info cache so history.jsonl is never re-read in the hot path.
 func (w *watcher) prePopulateDone() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	runs, err := helper.LoadHistory()
 	if err != nil {
 		return
@@ -154,22 +160,14 @@ func (w *watcher) prePopulateDone() {
 func (w *watcher) reconcileOnStart(ctx context.Context) {
 	sched := scheduler.ActiveScheduler()
 
-	// Collect IDs first to avoid mutating w.info while iterating.
-	ids := make([]string, 0, len(w.info))
-	for id := range w.info {
-		ids = append(ids, id)
-	}
+	w.mu.Lock()
+	infos := maps.Clone(w.info)
+	w.mu.Unlock()
 
-	for _, id := range ids {
-		if _, done := w.done[id]; done {
-			continue
-		}
-		inf := w.info[id]
-
+	for id, inf := range infos {
 		if w.walltimeExpired(inf) {
 			logging.FromContext(w.s.ctx).Debug("server: startup reconcile — walltime expired", "id", id)
-			w.synthesizeDone(id)
-			w.closeDone(id, 0, inf.startedAt.Add(inf.walltime))
+			w.closeLost(id, inf.startedAt.Add(inf.walltime))
 			continue
 		}
 
@@ -185,10 +183,27 @@ func (w *watcher) reconcileOnStart(ctx context.Context) {
 		switch status {
 		case scheduler.JobStatusDone, scheduler.JobStatusFailed:
 			logging.FromContext(w.s.ctx).Debug("server: startup reconcile — scheduler says done", "id", id, "jobID", inf.jobID)
-			w.synthesizeDone(id)
-			w.closeDone(id, 0, time.Now())
+			w.closeLost(id, time.Now())
 		}
 	}
+}
+
+// closeLost closes a helper that ended without a done event, unless it is closed already.
+func (w *watcher) closeLost(id string, endedAt time.Time) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if _, done := w.done[id]; done {
+		return
+	}
+	w.synthesizeDone(id)
+	w.closeDone(id, 0, endedAt)
+}
+
+// stopped closes a helper that the dashboard stopped. It is safe to call from an HTTP handler.
+func (w *watcher) stopped(id string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.closeDone(id, 130, time.Now()) // the exit code the wrapper records for a stop
 }
 
 // walltimeExpired reports whether the helper's known walltime has elapsed (plus autoDoneBuffer). It never has for a job still in the queue.
@@ -217,7 +232,9 @@ func (w *watcher) run(ctx context.Context) {
 
 // tick scans all known helper state directories.
 func (w *watcher) tick() {
+	w.mu.Lock()
 	w.applySchedResults()
+	w.mu.Unlock()
 	baseDir := filepath.Join(config.GetUserStateDir(), "helper")
 	entries, err := os.ReadDir(baseDir)
 	if err != nil {
@@ -227,11 +244,9 @@ func (w *watcher) tick() {
 		if !e.IsDir() {
 			continue
 		}
-		id := e.Name()
-		if _, isDone := w.done[id]; isDone {
-			continue
-		}
-		w.pollHelper(id)
+		w.mu.Lock()
+		w.pollHelper(e.Name())
+		w.mu.Unlock()
 	}
 }
 
@@ -241,6 +256,7 @@ func newStateDir(id string) bool {
 	return err == nil && time.Since(info.ModTime()) < unrecordedRecheck
 }
 
+// pollHelper reads what is new of one helper and applies it. The caller holds mu.
 func (w *watcher) pollHelper(id string) {
 	if _, isDone := w.done[id]; isDone {
 		return
@@ -485,7 +501,7 @@ func (w *watcher) applySchedResult(r schedResult) {
 	}
 }
 
-// closeDone closes the tunnel and marks history done/failed for the given helper.
+// closeDone closes the tunnel and marks history done/failed for the given helper. The caller holds mu.
 // endedAt should be the time the job actually ended (done-event Ts, or StartedAt+Walltime
 // for synthesised expiry) so the stored duration is accurate even after a server outage.
 func (w *watcher) closeDone(id string, exitCode int, endedAt time.Time) {

@@ -85,7 +85,7 @@ func Pack(ctx context.Context, stage string, opts *CreateOptions) error {
 		return err
 	}
 	if chown {
-		if err := ChownRecursively(ctx, partial, opts.UID, opts.GID, "/"); err != nil {
+		if _, err := ChownRecursively(ctx, partial, opts.UID, opts.GID, "/"); err != nil {
 			return err
 		}
 	}

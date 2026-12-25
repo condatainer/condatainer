@@ -243,7 +243,7 @@ func buildImage(ctx context.Context, opts UnfreezeOptions, artifact, target, sta
 	if opts.UID == os.Getuid() && opts.GID == os.Getgid() {
 		return nil
 	}
-	if err := ext3.ChownRecursively(ctx, target, opts.UID, opts.GID, "/"); err != nil {
+	if _, err := ext3.ChownRecursively(ctx, target, opts.UID, opts.GID, "/"); err != nil {
 		os.Remove(target)
 		return fmt.Errorf("fix ownership on %s: %w", target, err)
 	}

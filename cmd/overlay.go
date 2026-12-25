@@ -44,6 +44,14 @@ func completeImages(cmd *cobra.Command, args []string, toComplete string) ([]str
 	return []string{"img", "ext3"}, cobra.ShellCompDirectiveFilterFileExt
 }
 
+// requireWritableOverlay refuses a file that is not named as a writable overlay.
+func requireWritableOverlay(path string) error {
+	if !utils.IsImg(path) {
+		return fmt.Errorf("%s is not a writable overlay (.img)", path)
+	}
+	return nil
+}
+
 // displayPath is p relative to cwd when possible, so a message about a plain
 // "env.img" typed on the command line doesn't balloon into a long absolute
 // path — matches the display convention in checkDeps.

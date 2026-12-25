@@ -1,10 +1,8 @@
 package cmd
 
 import (
-	"context"
 	"errors"
 	"os"
-	"path/filepath"
 
 	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/image/ext3"
@@ -25,45 +23,37 @@ var chownCmd = &cobra.Command{
 	// Enable Smart Tab Completion for .img files
 	ValidArgsFunction: completeImages,
 
-	Run: func(cmd *cobra.Command, args []string) {
-		path := args[0]
+	SilenceUsage: true,
+	RunE:         runOverlayChown,
+}
 
-		// Parse Flags
-		isRoot, _ := cmd.Flags().GetBool("root")
-		targetUID, _ := cmd.Flags().GetInt("uid")
-		targetGID, _ := cmd.Flags().GetInt("gid")
-		internalPaths, _ := cmd.Flags().GetStringArray("path")
+func runOverlayChown(cmd *cobra.Command, args []string) error {
+	path := args[0]
+	uid, _ := cmd.Flags().GetInt("uid")
+	gid, _ := cmd.Flags().GetInt("gid")
+	inside, _ := cmd.Flags().GetStringArray("path")
+	if root, _ := cmd.Flags().GetBool("root"); root {
+		uid, gid = 0, 0
+	}
+	if uid < 0 || gid < 0 {
+		return errors.New("a user or group ID cannot be negative")
+	}
+	if err := requireWritableOverlay(path); err != nil {
+		return err
+	}
 
-		// Root flag overrides uid/gid
-		if isRoot {
-			targetUID = 0
-			targetGID = 0
-			utils.PrintDebug("Mode: Root (0:0)")
-		}
+	lock, err := image.AcquireLock(path, true)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
 
-		// Feedback to user
-		utils.PrintDebug("Chown Targets: %v inside %s", internalPaths, path)
-		utils.PrintDebug("New Owner:     UID=%d GID=%d", targetUID, targetGID)
-
-		absPath, _ := filepath.Abs(path)
-		lock, err := image.AcquireLock(absPath, true)
-		if err != nil {
-			ExitWithError("%v", err)
-		}
-		defer lock.Close()
-
-		// Perform the recursive chown for each path
-		for _, internalPath := range internalPaths {
-			err = ext3.ChownRecursively(cmd.Context(), path, targetUID, targetGID, internalPath)
-			if err != nil {
-				if errors.Is(err, context.Canceled) || errors.Is(cmd.Context().Err(), context.Canceled) {
-					utils.PrintWarning("Operation cancelled.")
-					return
-				}
-				utils.PrintDebug("Failed to chown path %s: %v", internalPath, err)
-			}
-		}
-	},
+	n, err := ext3.ChownRecursively(cmd.Context(), path, uid, gid, inside...)
+	if err != nil {
+		return err
+	}
+	utils.PrintSuccess("Set the owner of %d %s in %s to %d:%d", n, plural("file", n), path, uid, gid)
+	return nil
 }
 
 func init() {

@@ -13,7 +13,10 @@ var helperPathCmd = &cobra.Command{
 	Short: "Show the helper script directories",
 	Long: `Show the helper directories in read order: user > extra-root > cnt-root.
 
-- With a name, it prints the file that is used for it.`,
+- With a name, it prints the file that is used for it.
+
+To add your own helper, put its script in one of these directories.
+` + "`condatainer _helper -h`" + ` lists the commands the script can call.`,
 	Example: `  condatainer helper path
   condatainer helper path code-server`,
 	Args:              cobra.MaximumNArgs(1),

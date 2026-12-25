@@ -19,7 +19,16 @@ import (
 
 var helperGateCmd = &cobra.Command{
 	Use:   "gate [flags] -- <command> [args...]",
-	Short: "Report an app that listens on a socket, and open a port with a token check when asked",
+	Short: "Start an app that listens on a socket, and report when it is ready",
+	Long: `Start an app that listens on a Unix socket, and report when it is ready.
+
+- Use it as the last command of the script. It runs until the app exits.
+- It exits with the app's exit code, so an app that fails shows as failed.
+- The app must stay in the foreground, not turn itself into a daemon.
+- Put the socket in $CNT_HELPER_TMPDIR, which only the job's user can open.
+- After --wait seconds with no socket, it warns and reports ready anyway.`,
+	Example: `  SOCK="$CNT_HELPER_TMPDIR/app.sock"
+  condatainer _helper gate --socket "$SOCK" -- my-app --socket "$SOCK"`,
 	Args: func(cmd *cobra.Command, args []string) error {
 		if len(args) == 0 {
 			return errors.New("give the command that starts the app after --")
@@ -48,8 +57,8 @@ var scriptEnv = os.Environ()
 
 func init() {
 	helperGateCmd.Flags().StringVar(&helperGateSocket, "socket", "", "Unix socket the app listens on")
-	helperGateCmd.Flags().StringVar(&helperGateURLPath, "url-path", "", "URL path/query appended to proxy URL")
-	helperGateCmd.Flags().IntVar(&helperGateWait, "wait", 60, "Seconds to wait for the socket to accept connections before reporting ready (0 = don't wait)")
+	helperGateCmd.Flags().StringVar(&helperGateURLPath, "url-path", "", "Path or query to add to the link")
+	helperGateCmd.Flags().IntVar(&helperGateWait, "wait", 60, "Seconds to wait; 0 does not wait")
 	_ = helperGateCmd.MarkFlagRequired("socket")
 	// The app's own flags are not the gate's, also without the --.
 	helperGateCmd.Flags().SetInterspersed(false)

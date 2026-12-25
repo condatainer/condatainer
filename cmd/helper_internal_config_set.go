@@ -12,9 +12,15 @@ import (
 
 var helperConfigSetCmd = &cobra.Command{
 	Use:   "config-set [flags] <key> <value>",
-	Short: "Save a default for the running helper (called from compute node)",
-	Args:  cobra.ExactArgs(2),
-	RunE:  runHelperConfigSet,
+	Short: "Save a default for the next runs of this helper",
+	Long: `Save a default for the next runs of this helper.
+
+- Use it for a value the first run works out, such as a generated name.
+- A key is param.NAME, slot.NAME or a run setting such as cpu.
+- The helper must declare the parameter or slot.`,
+	Example: `  condatainer _helper config-set param.machine_name "$NAME"`,
+	Args:    cobra.ExactArgs(2),
+	RunE:    runHelperConfigSet,
 }
 
 // runHelperConfigSet saves key=value to the saved config of the helper named by $CNT_HELPER_NAME, as `helper config <name> set` does from the login node.

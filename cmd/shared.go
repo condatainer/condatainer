@@ -342,7 +342,7 @@ func ResolveFlagAlias(cmd *cobra.Command, canonical, alias string) {
 
 // RegisterCommonFlags registers common flags on a cobra command
 func RegisterCommonFlags(cmd *cobra.Command, flags *CommonFlags) {
-	cmd.Flags().StringSliceVarP(&flags.Overlays, "overlay", "o", nil, "Overlay file to mount (repeatable)")
+	cmd.Flags().StringSliceVarP(&flags.Overlays, "overlay", "o", nil, "Overlay to load, a name or a file (repeatable)")
 	cmd.Flags().BoolVarP(&flags.WritableImg, "writable", "w", false, "Mount .img overlays as writable (default: read-only)")
 	cmd.Flags().StringArrayVar(&flags.EnvSettings, "env", nil, "Set environment variable KEY=VALUE (repeatable)")
 	cmd.Flags().StringSliceVar(&flags.BindPaths, "bind", nil, "Bind mount HOST[:CONTAINER[:ro|rw]] (repeatable)")

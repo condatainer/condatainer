@@ -147,33 +147,44 @@ var runCmd = &cobra.Command{
 	Short: "Run a script with the overlays its #DEP: and #SLOT: lines name",
 	Long: `Run a script with the overlays its #DEP: and #SLOT: lines name.
 
-The first line picks the interpreter:
-  Bash       : #!/bin/bash or #!/usr/bin/bash
-  Interpreter: #!/bin/env  or #!/usr/bin/env <interpreter>
+The first line picks the program:
+  Bash : #!/bin/bash or #!/usr/bin/bash
+  Other: #!/usr/bin/env <interpreter> or #!/bin/env <interpreter>
 
-The script can contain these comment tags in its header:
-  - #DESC: text           Describes the script, shown by --dry-run
-  - #DEP: name/version    Declares a dependency, loaded automatically
-  - #DEP: /path/env.img   Declares an overlay file (.sqf or .img)
-  - #SLOT: name default=o An overlay chosen with --slot NAME=OVERLAY
-  - #BIND: host:container Bind mount, repeatable. $VAR is filled in
-  - #WRITABLE:            Mount .img overlays writable
-  - #FAKEROOT:            Run with fakeroot privileges
-  - #NCPU: 4              CPUs (per rank in an MPI job)
-  - #MEM: 16G             Memory (per rank in an MPI job)
-  - #TIME: 2h             Walltime
-  - #GPU: a100:2          GPUs per node: N, TYPE or TYPE:N
-  - #NAME:                Job name
-  - #OUTPUT: #ERROR:      Log files (stdout, stderr)
-  - #PARTITION: #ACCOUNT: Partition and account
-A --bind to the container path of a #BIND: line replaces that line.
+Headers are comment lines at the top of the script.
 
-A script with any resource or job tag is submitted as a job with shell env.
-Resources come from the first source that sets one:
-  Current scheduler | TAG: | another scheduler.
-A directive that sets no resource, such as --qos, passes through to the job.
+Overlay headers:
+  #DEP: name/version      An overlay to load. It must be installed
+  #DEP: /path/env.img     An overlay file (.sqf or .img)
+  #SLOT: name default=o   An overlay that --slot name=OVERLAY can change
 
---dry-run shows what would happen, and exits 1 when the run would not start.`,
+Container headers:
+  #BIND: host:container   Bind mount, repeatable. $VAR is filled in
+  #WRITABLE:              Mount .img overlays writable
+  #FAKEROOT:              Run with fakeroot privileges
+
+Job headers:
+  #NCPU: 4                CPUs
+  #MEM: 16G               Memory; a bare number is GiB
+  #TIME: 2h               Walltime; a bare number is hours
+  #GPU: a100:2            GPUs: N, TYPE or TYPE:N
+  #NAME: job              Job name
+  #OUTPUT: and #ERROR:    Log files (stdout, stderr)
+  #PARTITION: #ACCOUNT:   Partition and account
+
+#DESC: text describes the script, and --dry-run shows it.
+
+When it is submitted:
+- A script with a job header or a scheduler directive is submitted as a job.
+- In a job or a container, or with no scheduler, it runs right away.
+- --submit always submits a job, and needs a scheduler.
+
+Resources come from the first of these that sets one:
+  1. The directives of this cluster's scheduler, such as #SBATCH.
+  2. The job headers.
+  3. The directives of another scheduler.
+
+--dry-run exits 1 when the run would not start.`,
 	Example: `  condatainer run script.sh            # Check dependencies, then run
   condatainer run script.sh arg1 arg2  # Pass arguments to the script
   condatainer run -o log/s1.out run_tool.sh sample1
@@ -190,18 +201,18 @@ A directive that sets no resource, such as --qos, passes through to the job.
 
 func init() {
 	rootCmd.AddCommand(runCmd)
-	runCmd.Flags().BoolVarP(&runWritableImg, "writable", "w", false, "Make .img overlays writable (default: read-only)")
+	runCmd.Flags().BoolVarP(&runWritableImg, "writable", "w", false, "Mount .img overlays as writable (default: read-only)")
 	runCmd.Flags().StringVarP(&runStdout, "output", "o", "", "Override job stdout path (creates parent dir if needed)")
 	runCmd.Flags().StringVarP(&runStderr, "error", "e", "", "Override job stderr path")
 	runCmd.Flags().StringVar(&runAfterOK, "afterok", "", "Run after jobs succeed (colon-separated IDs, e.g. 123:456)")
 	runCmd.Flags().StringVar(&runAfterNotOK, "afternotok", "", "Run after jobs fail (colon-separated IDs)")
 	runCmd.Flags().StringVar(&runAfterAny, "afterany", "", "Run after jobs finish, any outcome (colon-separated IDs)")
 	runCmd.Flags().StringArrayVar(&runEnvSettings, "env", nil, "Set environment variable KEY=VALUE (repeatable)")
-	runCmd.Flags().StringArrayVar(&runSlots, "slot", nil, "Bind a #SLOT: to an overlay, SLOT=OVERLAY, once per slot")
+	runCmd.Flags().StringArrayVar(&runSlots, "slot", nil, "Overlay for a #SLOT:, as NAME=OVERLAY (repeatable)")
 	runCmd.Flags().StringSliceVar(&runBindPaths, "bind", nil, "Bind mount HOST[:CONTAINER[:ro|rw]] (repeatable)")
 	runCmd.Flags().BoolVarP(&runFakeroot, "fakeroot", "f", false, "Run with fakeroot privileges")
-	runCmd.Flags().IntVarP(&runCPU, "cpu", "c", 0, "Override CPUs per rank in an MPI job (e.g. 4)")
-	runCmd.Flags().StringVarP(&runMem, "mem", "m", "", "Override memory per rank; a bare number is GiB")
+	runCmd.Flags().IntVarP(&runCPU, "cpu", "c", 0, "Override CPUs (per rank in an MPI job)")
+	runCmd.Flags().StringVarP(&runMem, "mem", "m", "", "Override memory (per rank in an MPI job); a bare number is GiB")
 	runCmd.Flags().StringVarP(&runTime, "time", "t", "", "Override walltime; a bare number is hours")
 	runCmd.Flags().StringVarP(&runGPU, "gpu", "g", "", "Override GPUs per node (e.g. 1, a100:2, a100)")
 	runCmd.Flags().StringVarP(&runAccount, "account", "A", "", "Override billing/allocation account")
@@ -210,11 +221,11 @@ func init() {
 	runCmd.Flags().BoolVar(&runDryRun, "dry-run", false, "Show what would happen, without doing it")
 	runCmd.Flags().BoolVar(&runUsage, usage.Flag, false, "Print the wall time, CPU time and peak memory the run used")
 	settings.AddSwitch(runCmd.Flags(), "scheduler.submit_job", "no-submit", "false", settings.Usage("Disable job submission (run locally)"))
-	runCmd.Flags().BoolVar(&runSubmit, "submit", false, "Submit a new job from a job or a container (via host-run)")
-	runCmd.Flags().StringVar(&runSubmitOn, "submit-on", "", "Node to submit from: localhost, login or a node name (default: host_run.on)")
+	runCmd.Flags().BoolVar(&runSubmit, "submit", false, "Submit as a job, even from inside a job or a container")
+	runCmd.Flags().StringVar(&runSubmitOn, "submit-on", "", "With --submit in a container, the node to submit from: localhost, login or a node name (default: host_run.on)")
 	runCmd.Flags().StringVarP(&runName, "name", "n", "", "Override job name (letters, digits, '.', '_' and '-')")
-	runCmd.Flags().StringVar(&runArray, "array", "", "Input file for array job (one entry per line)")
-	runCmd.Flags().IntVar(&runArrayLimit, "array-limit", 0, "Max concurrent array subjobs (0 = unlimited)")
+	runCmd.Flags().StringVar(&runArray, "array", "", "Submit one job for each line of this file, its words as arguments")
+	runCmd.Flags().IntVar(&runArrayLimit, "array-limit", 0, "With --array, the most jobs to run at once (0 = unlimited)")
 	RegisterProjectFlags(runCmd, &runProjectDir)
 	runCmd.Flags().SetInterspersed(false) // Stop flag parsing after script name; remaining args are passed to the script
 

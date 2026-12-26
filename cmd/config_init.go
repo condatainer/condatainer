@@ -20,12 +20,9 @@ var configInitCmd = &cobra.Command{
 
 In a file that exists, only missing settings are added.
 
-` + configLayersHelp + `
-
-Without -l, the layer is cnt-root if it is writable, otherwise user.`,
+` + configLayersHelp,
 	Example: `  condatainer config init
-  condatainer config init -l cnt-root  # A specific layer
-  condatainer config init -l r         # Same, using the shortcut`,
+  condatainer config init -l cnt-root  # For everyone who uses this install`,
 	SilenceUsage: true,
 	Run: func(cmd *cobra.Command, args []string) {
 		if config.IsInsideContainer() {
@@ -75,7 +72,7 @@ Without -l, the layer is cnt-root if it is writable, otherwise user.`,
 }
 
 func init() {
-	layerFlag(configInitCmd, &initLayer, "Layer to create in", "")
+	layerFlag(configInitCmd, &initLayer, "Layer to create in", " (default: cnt-root if writable, else user)")
 }
 
 // configInitTarget is the config file init writes: the layer -l names, else cnt-root when it is writable, else user.

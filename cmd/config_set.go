@@ -15,14 +15,15 @@ import (
 
 var configSetCmd = &cobra.Command{
 	Use:   "set [flags] <key> <value>...",
-	Short: "Set a configuration value",
-	Long: `Set a configuration value and save it to a config file.
+	Short: "Change a setting",
+	Long: `Change a setting and save it to a config file.
 
-A list takes one or more values, which replace the whole list.
+- A list takes one or more values, which replace the whole list.
+- A time or memory is saved with its unit: build.time 4 saves 4h.
 
-A time or a memory is saved with its unit: build.time 4 saves 4h.
-  - Time: 4 (hours), 1.5, 12:30, 12:30:15, 1-12:00:00, 2h30m, 90m
-  - Memory: 16 (GiB), 1.5G, 512M, 2T
+Values:
+- Time: 4 (hours), 1.5, 12:30, 12:30:15, 1-12:00:00, 2h30m, 90m
+- Memory: 16 (GiB), 1.5G, 512M, 2T
 
 ` + configLayersHelp,
 	Example: `  condatainer config set host_apptainer /usr/bin/apptainer
@@ -92,7 +93,7 @@ A time or a memory is saved with its unit: build.time 4 saves 4h.
 }
 
 func init() {
-	layerFlag(configSetCmd, &setLayer, "Layer to write", "")
+	layerFlag(configSetCmd, &setLayer, "Layer to write", configWriteDefault)
 }
 
 // configSetKeysCompletion completes a key, then its value. A list key takes several values, each offered once.

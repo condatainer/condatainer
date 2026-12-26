@@ -14,11 +14,13 @@ import (
 var configRemoveCmd = &cobra.Command{
 	Use:     "remove [flags] <key> [value]",
 	Aliases: []string{"rm"},
-	Short:   "Remove a config key or one value of a list",
-	Long: `Remove a config key, or one value of a list.
+	Short:   "Remove a setting or one value of a list",
+	Long: `Remove a setting from a config file, or one value of a list.
+
+A removed setting then comes from a lower layer or its default.
 
 ` + configLayersHelp,
-	Example: `  condatainer config remove host_apptainer  # The whole key
+	Example: `  condatainer config remove host_apptainer  # The whole setting
   condatainer config remove bind /scratch   # One value of a list
   condatainer config remove bind            # The whole list`,
 	Args:              cobra.RangeArgs(1, 2),
@@ -76,7 +78,7 @@ var configRemoveCmd = &cobra.Command{
 }
 
 func init() {
-	layerFlag(configRemoveCmd, &setLayer, "Layer to write", "")
+	layerFlag(configRemoveCmd, &setLayer, "Layer to write", configWriteDefault)
 }
 
 func arrayRemoveValueCompletion(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {

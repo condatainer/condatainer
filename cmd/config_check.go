@@ -42,19 +42,15 @@ type configFinding struct {
 var configCheckCmd = &cobra.Command{
 	Use:   "check",
 	Args:  cobra.NoArgs,
-	Short: "Check the config files and environment for mistakes",
-	Long: `Check the config files and environment for mistakes commands skip silently.
+	Short: "Check the config files and variables for mistakes",
+	Long: `Check the config files and the ` + settings.EnvPrefix + `* variables for mistakes.
 
-It reports:
-- a file that cannot be read, which commands ignore
-- an unknown key, with its file and line
-- a value its key does not accept, or that is not true of this machine
-- a renamed, deprecated or removed key, with what to use instead
-- a ` + settings.EnvPrefix + `* variable that matches no key
+Problems, which make it exit 1:
+- A file that cannot be read.
+- A key or variable that does not exist, or was removed.
+- A value that its key does not accept, or that is wrong for this machine.
 
-It exits 1 on a problem.
-
---fix rewrites renamed keys to their new names and keeps comments.
+Renamed and deprecated names are listed too. They still work.
 
 ` + configLayersHelp,
 	SilenceUsage: true,
@@ -92,7 +88,7 @@ It exits 1 on a problem.
 }
 
 func init() {
-	layerFlag(configCheckCmd, &checkLayer, "Check only this layer", "")
+	layerFlag(configCheckCmd, &checkLayer, "Check only this layer", " (default: every layer)")
 	configCheckCmd.Flags().BoolVar(&checkStrict, "strict", false, "Also fail on a renamed or deprecated name")
 	configCheckCmd.Flags().BoolVar(&checkFix, "fix", false, "Rewrite renamed keys to their new names (needs -l)")
 	configCheckCmd.Flags().BoolVar(&checkKeepOld, "keep-old", false, "With --fix, keep the old name beside the new one, for older versions")

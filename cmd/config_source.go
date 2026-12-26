@@ -25,15 +25,13 @@ const sourceOrderHelp = `Search order (first match wins):
 
 var configSourceCmd = &cobra.Command{
 	Use:   "source",
-	Short: "Manage sources",
+	Short: "Manage recipe sources",
 	Long: `Add, order and remove the sources searched for recipes and helpers.
 
 A source is a URL serving a recipe collection, or a directory holding one.
-A private URL needs a token, asked for when the source is added.
+A private URL also needs a token.
 
-` + sourceOrderHelp + `
-
-` + configLayersHelp,
+` + sourceOrderHelp,
 }
 
 func init() {
@@ -41,9 +39,9 @@ func init() {
 }
 
 // placementFlags adds the flags that choose where a source goes in its layer.
-func placementFlags(c *cobra.Command) {
+func placementFlags(c *cobra.Command, lastNote string) {
 	c.Flags().BoolVar(&sourceOpts.first, "first", false, "Put it first in its layer")
-	c.Flags().BoolVar(&sourceOpts.last, "last", false, "Put it last in its layer")
+	c.Flags().BoolVar(&sourceOpts.last, "last", false, "Put it last in its layer"+lastNote)
 	c.Flags().StringVar(&sourceOpts.before, "before", "", "Put it just before this source")
 	c.Flags().StringVar(&sourceOpts.after, "after", "", "Put it just after this source")
 	c.MarkFlagsMutuallyExclusive("first", "last", "before", "after")

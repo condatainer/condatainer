@@ -390,7 +390,7 @@ func TestSourceInTwoLayers(t *testing.T) {
 
 func TestSourceTakesOnePlacement(t *testing.T) {
 	c := &cobra.Command{}
-	placementFlags(c)
+	placementFlags(c, "")
 	t.Cleanup(func() { sourceOpts.first, sourceOpts.before = false, "" })
 	if err := c.ParseFlags([]string{"--first"}); err != nil || onePlacement(c) != nil {
 		t.Errorf("one placement was refused: %v, %v", err, onePlacement(c))

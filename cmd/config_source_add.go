@@ -26,8 +26,7 @@ var configSourceAddCmd = &cobra.Command{
 	Short: "Add or replace a source",
 	Long: `Add a source, or replace the URL of one already in the layer.
 
-- The source is read first. Nothing is saved unless its recipes can be read.
-- A new source goes last in its layer unless a position flag says otherwise.
+Nothing is saved unless its recipes can be read.
 
 Tokens:
 - If the source needs a token, a recipe token is asked for.
@@ -51,9 +50,9 @@ var sourceNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 var tokenLines *bufio.Reader
 
 func init() {
-	placementFlags(configSourceAddCmd)
+	placementFlags(configSourceAddCmd, " (default for a new source)")
 	configSourceAddCmd.Flags().BoolVar(&sourceOpts.tokenStdin, "token-stdin", false, "Read tokens from stdin, one per line: the recipe token, then the registry token")
-	layerFlag(configSourceAddCmd, &setLayer, "Layer to write", "")
+	layerFlag(configSourceAddCmd, &setLayer, "Layer to write", configWriteDefault)
 }
 
 func runSourceAdd(cmd *cobra.Command, args []string) error {

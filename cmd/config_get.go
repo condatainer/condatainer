@@ -13,14 +13,11 @@ import (
 
 var configGetCmd = &cobra.Command{
 	Use:   "get [flags] <key>",
-	Short: "Get a configuration value",
-	Long: `Get a configuration value.
-
-- Without -l, it returns the effective value (environment and every layer).
+	Short: "Print the value of a setting",
+	Long: `Print the value of a setting. A list prints one value per line.
 
 ` + configLayersHelp,
-	Example: `  condatainer config get host_apptainer
-  condatainer config get build.ncpu
+	Example: `  condatainer config get build.ncpu
   condatainer config get sources
   condatainer config get sources -l cnt-root  # Only that layer's file`,
 	Args:              cobra.ExactArgs(1),
@@ -71,7 +68,7 @@ var configGetCmd = &cobra.Command{
 }
 
 func init() {
-	layerFlag(configGetCmd, &getLayer, "Read only this layer", "")
+	layerFlag(configGetCmd, &getLayer, "Read only this layer", " (default: the value in effect)")
 }
 
 // configKeysCompletion completes one config key.

@@ -17,13 +17,10 @@ var configListCmd = &cobra.Command{
 	Use:     "list",
 	Aliases: []string{"show", "ls"},
 	Args:    cobra.NoArgs,
-	Short:   "List current configuration",
-	Long: `List the current settings and where each comes from.
+	Short:   "List every setting and its value",
+	Long: `List the config files, the sources, and every setting with its value.
 
-- The config files searched: user > extra-root > cnt-root.
-- Every value.
-- Environment variable overrides.
-- Use ` + "`condatainer config paths`" + ` for the data directories.`,
+` + "`condatainer config paths`" + ` shows the data directories.`,
 	SilenceUsage: true,
 	Run: func(cmd *cobra.Command, args []string) {
 		// Show config file search paths

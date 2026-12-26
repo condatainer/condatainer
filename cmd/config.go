@@ -20,13 +20,15 @@ var (
 	setLayer  string // target layer for config set/append/prepend/remove
 )
 
-// configLayersHelp documents the -l/--layer values. Shared by every config
-// subcommand that accepts --layer so the list stays consistent, not copy-pasted.
-const configLayersHelp = `Config file layers (-l, --layer):
-  u, user        ~/.config/condatainer/config.yaml
-  e, extra-root  $CNT_EXTRA_ROOT/config.yaml
-  r, cnt-root    <cnt-root>/config.yaml
-` + cntRootHelp
+// configLayersHelp names the config file of each layer, for the config subcommands that take --layer.
+const configLayersHelp = `Each layer has its own config file:
+  user        ~/.config/condatainer/config.yaml
+  extra-root  $CNT_EXTRA_ROOT/config.yaml
+  cnt-root    $CNT_ROOT/config.yaml
+` + "`condatainer config paths` shows the ones on this system."
+
+// configWriteDefault is the layer a config write goes to without -l.
+const configWriteDefault = " (default: the first file that exists, else user)"
 
 // cntRootHelp says where cnt-root is.
 const cntRootHelp = `<cnt-root> is $CNT_ROOT, or the folder above the bin/ that holds condatainer.
@@ -38,8 +40,8 @@ const dataDirsHelp = `- Reads use the first match: user > extra-root > cnt-root.
 
 var configCmd = &cobra.Command{
 	Use:   "config",
-	Short: "Manage condatainer configuration",
-	Long: `Manage condatainer configuration.
+	Short: "See and change settings",
+	Long: `See and change the settings of condatainer.
 
 Each layer has a config file and a data directory:
   layer       config file                        data directory
@@ -52,7 +54,7 @@ Each layer has a config file and a data directory:
 
 Settings, highest priority first:
 1. Command-line flags
-2. Environment variables (CNT_CONFIG_*)
+2. Environment variables, such as CNT_CONFIG_BUILD_NCPU for build.ncpu
 3. Config files: user > extra-root > cnt-root
 4. Defaults
 

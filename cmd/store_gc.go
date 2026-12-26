@@ -60,7 +60,10 @@ func newStoreGCCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				return writeCollection(cmd.OutOrStdout(), collected)
+				if err := writeCollection(cmd.OutOrStdout(), collected); err != nil {
+					return err
+				}
+				return notDeleted(collected)
 			}
 			found, err := store.GC(opts)
 			if err != nil {
@@ -83,15 +86,36 @@ func newStoreGCCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			utils.PrintSuccess("Removed %s, %s freed%s.",
-				utils.Count(len(removed.Collectable), "entry"), units.FormatSize(removed.Reclaimable), config.LayerNote(collectablePaths(removed)...))
-			return nil
+			for _, entry := range removed.Retained {
+				if entry.Failed {
+					utils.PrintWarning("Kept %s: %s", gcLabel(entry.Name, entry.Identity, entry.Path), keptCause(entry))
+				}
+			}
+			if len(removed.Collectable) > 0 {
+				utils.PrintSuccess("Removed %s, %s freed%s.",
+					utils.Count(len(removed.Collectable), "entry"), units.FormatSize(removed.Reclaimable), config.LayerNote(collectablePaths(removed)...))
+			}
+			return notDeleted(removed)
 		},
 	}
 	cmd.Flags().IntVar(&graceDay, "grace", 0, "Days an unused entry is kept (default: store_gc_grace)")
 	storeLayerFlag(cmd, &layer, "Limit to a layer")
 	jsonFlag(cmd.Flags(), &jsonOut)
 	return cmd
+}
+
+// notDeleted is the error of a deletion that left entries it was to take, or nil.
+func notDeleted(collected *store.GCReport) error {
+	failed := 0
+	for _, entry := range collected.Retained {
+		if entry.Failed {
+			failed++
+		}
+	}
+	if failed == 0 {
+		return nil
+	}
+	return fmt.Errorf("%d of %s not deleted", failed, utils.Count(failed+len(collected.Collectable), "entry"))
 }
 
 // printGCReport lists the entries by images directory, each with what happens to

@@ -64,6 +64,19 @@ func TestStoreGCRefusesGraceBelowOne(t *testing.T) {
 	}
 }
 
+// A deletion that left an entry it was to take is an error that counts it. One kept for its age is not.
+func TestNotDeleted(t *testing.T) {
+	young := store.Retained{Path: "/images/store/young.sqf"}
+	if err := notDeleted(&store.GCReport{Collectable: make([]store.Collectable, 2), Retained: []store.Retained{young}}); err != nil {
+		t.Errorf("nothing failed: %v", err)
+	}
+	failed := store.Retained{Path: "/images/store/old.sqf", Failed: true}
+	err := notDeleted(&store.GCReport{Collectable: make([]store.Collectable, 2), Retained: []store.Retained{young, failed}})
+	if err == nil || err.Error() != "1 of 3 entries not deleted" {
+		t.Errorf("err = %v", err)
+	}
+}
+
 // The report goes directory by directory: what can be deleted, then what is kept and why.
 func TestGCRows(t *testing.T) {
 	ref := func(digest string) meta.KeyRef { return meta.KeyRef{SHA256: strings.Repeat(digest, 64)} }

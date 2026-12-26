@@ -68,6 +68,8 @@ type Retained struct {
 	Basis Basis         `json:"basis,omitempty"`
 	// Invalid marks an entry that could not be verified, so no grace frees it.
 	Invalid bool `json:"invalid,omitempty"`
+	// Failed marks an entry a deletion was to take and did not.
+	Failed bool `json:"failed,omitempty"`
 }
 
 // GCReport is one pass over the selected stores.
@@ -150,18 +152,22 @@ func GC(opts GCOptions) (*GCReport, error) {
 			path := filepath.Join(storeDir, entry.Name())
 			collectable, retained := judge(path, root, seen[path], verified, invalid, grace, now)
 			if retained != nil {
+				retained.Failed = opts.After != nil && opts.After.collects(path)
 				report.Retained = append(report.Retained, *retained)
 				continue
 			}
 			if opts.Apply {
+				failed := Retained{Path: path, Root: root, Name: collectable.Name, Identity: collectable.Identity, Size: collectable.Size, Failed: true}
 				if !collectable.Staging {
-					if reason := reread(path, root); reason != "" {
-						report.Retained = append(report.Retained, Retained{Path: path, Reason: reason, Invalid: true})
+					if failed.Reason = reread(path, root); failed.Reason != "" {
+						failed.Invalid = true
+						report.Retained = append(report.Retained, failed)
 						continue
 					}
 				}
 				if err := removeLocked(path); err != nil {
-					report.Retained = append(report.Retained, Retained{Path: path, Reason: err.Error()})
+					failed.Reason = deleteFailure(err)
+					report.Retained = append(report.Retained, failed)
 					continue
 				}
 				collectable.Removed = true
@@ -175,6 +181,19 @@ func GC(opts GCOptions) (*GCReport, error) {
 	})
 	sort.Slice(report.Retained, func(i, j int) bool { return report.Retained[i].Path < report.Retained[j].Path })
 	return report, nil
+}
+
+// collects reports whether the report lists path as deletable.
+func (r *GCReport) collects(path string) bool {
+	return slices.ContainsFunc(r.Collectable, func(entry Collectable) bool { return entry.Path == path })
+}
+
+// deleteFailure words why an unlink failed, without the path that the entry already carries.
+func deleteFailure(err error) string {
+	if bad := (*os.PathError)(nil); errors.As(err, &bad) {
+		err = bad.Err
+	}
+	return "cannot be deleted: " + err.Error()
 }
 
 // judge decides one file's fate, returning exactly one of the two.

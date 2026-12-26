@@ -209,6 +209,41 @@ func TestGCApplyDeletesAndReportsWhatItFreed(t *testing.T) {
 	}
 }
 
+// An entry that a deletion was to take and could not is marked, with the reason and what it is.
+func TestGCMarksAFailedDeletion(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores the mode of a folder")
+	}
+	root := t.TempDir()
+	path := storeEntry(t, root, "star--2.7@abc.sqf.local-1"+producer.PreparedSuffix, 64)
+	report, err := GC(GCOptions{Dirs: []string{root}, now: later()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Dir(path)
+	if err := os.Chmod(dir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(dir, 0o755) //nolint:errcheck
+	report, err = GC(GCOptions{Dirs: []string{root}, Apply: true, After: report})
+	if err != nil || len(report.Collectable) != 0 || len(report.Retained) != 1 {
+		t.Fatalf("report = %+v, %v, want the entry kept", report, err)
+	}
+	if kept := report.Retained[0]; !kept.Failed || kept.Root != root || kept.Reason != "cannot be deleted: permission denied" {
+		t.Errorf("kept = %+v", kept)
+	}
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// An entry the report did not list is kept without being a failure.
+	storeEntry(t, root, "star--2.7@def.sqf.local-1"+producer.PreparedSuffix, 64)
+	report, err = GC(GCOptions{Dirs: []string{root}, Apply: true})
+	if err != nil || len(report.Retained) != 2 || report.Retained[0].Failed || report.Retained[1].Failed {
+		t.Errorf("report = %+v, %v, want two kept for their age", report, err)
+	}
+}
+
 // Deleting across every writable tier by omission is the one thing --apply may
 // not do, and it is refused before anything is opened.
 func TestGCApplyRefusesAnUnscopedRun(t *testing.T) {

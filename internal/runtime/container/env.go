@@ -88,6 +88,9 @@ func resolveImage(cleanPath string) (Contribution, *Diagnostic) {
 			c.Notes[env.Key] = strings.ReplaceAll(env.Note, "{prefix}", rt.Prefix)
 		}
 	}
+	if rt.Type == artifact.TypeEnv {
+		return c, nil // every environment snapshot records the same name
+	}
 	return c, nameDiagnostic(cleanPath, rt.Name)
 }
 
@@ -98,15 +101,13 @@ func nameDiagnostic(cleanPath, recorded string) *Diagnostic {
 	if recorded == "" || !inImageDir(cleanPath) {
 		return nil
 	}
-	base := filepath.Base(cleanPath)
-	addressed := image.DecodeArtifactName(strings.TrimSuffix(base, filepath.Ext(base)))
+	addressed := image.InstalledName(cleanPath)
 	if addressed == recorded {
 		return nil
 	}
 	return &Diagnostic{
 		Level: "warn",
-		Message: fmt.Sprintf("%s records the name %s but is installed as %s; mounted as given. Rename the file or reinstall so the two agree.",
-			cleanPath, recorded, addressed),
+		Message: fmt.Sprintf("%s contains %s but is installed as %s.", filepath.Base(cleanPath), recorded, addressed),
 	}
 }
 

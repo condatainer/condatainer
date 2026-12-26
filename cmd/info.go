@@ -69,10 +69,18 @@ func runInfoOverlay(cmd *cobra.Command, args []string) error {
 
 	overlayPath, err := installedOverlayFile(cmd.Context(), overlayArg)
 	if err != nil && module.Normalize(overlayArg) == config.BaseRecipeName() {
-		overlayPath, err = config.FindBaseImage(), nil
+		if base := config.FindBaseImage(); base != "" {
+			overlayPath, err = base, nil
+		}
 	}
 	if err != nil {
 		return err
+	}
+	if err := utils.CheckFile(overlayPath); err != nil {
+		return fmt.Errorf("%s %w", displayPath(overlayPath), err)
+	}
+	if !utils.IsOverlay(overlayPath) && !utils.IsSif(overlayPath) {
+		return fmt.Errorf("%s: %w", displayPath(overlayPath), errNotOverlayFile)
 	}
 
 	verify, _ := cmd.Flags().GetBool("validate")
@@ -87,20 +95,16 @@ func runInfoOverlay(cmd *cobra.Command, args []string) error {
 		return runInfoJSON(cmd, overlayPath, verify)
 	}
 
-	switch {
-	case utils.IsSqf(overlayPath), utils.IsSif(overlayPath):
-		if err := displayImageInfo(overlayPath); err != nil {
-			return err
-		}
-		if verify {
-			return verifyImage(cmd, overlayPath)
-		}
-		return nil
-	case utils.IsImg(overlayPath):
+	if utils.IsImg(overlayPath) {
 		return displayImgInfo(overlayPath)
 	}
-
-	return fmt.Errorf("unsupported file type: %s", filepath.Ext(overlayPath))
+	if err := displayImageInfo(overlayPath); err != nil {
+		return err
+	}
+	if verify {
+		return verifyImage(cmd, overlayPath)
+	}
+	return nil
 }
 
 // verifyImage runs both checks and reports each, so a bad key does not hide a
@@ -665,16 +669,11 @@ func displayEnvVars(notes map[string]string, varLines []string) {
 // command once the document is printed.
 func runInfoJSON(cmd *cobra.Command, overlayPath string, validate bool) error {
 	doc := &report.Inspection{}
-	var err error
-	switch {
-	case utils.IsSqf(overlayPath), utils.IsSif(overlayPath):
-		err = describeSquashFS(overlayPath, doc)
-	case utils.IsImg(overlayPath):
-		err = describeExt3(overlayPath, doc)
-	default:
-		err = fmt.Errorf("unsupported file type: %s", filepath.Ext(overlayPath))
+	describe := describeSquashFS
+	if utils.IsImg(overlayPath) {
+		describe = describeExt3
 	}
-	if err != nil {
+	if err := describe(overlayPath, doc); err != nil {
 		return err
 	}
 

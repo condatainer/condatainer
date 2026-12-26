@@ -1,9 +1,13 @@
 package cmd
 
 import (
+	"context"
+	"os"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/spf13/cobra"
 
 	"github.com/condatainer/condatainer/internal/conda"
 )
@@ -41,5 +45,30 @@ func TestEntriesOutsideEnv(t *testing.T) {
 	got := entriesOutsideEnv([]string{".cnt", "cnt_env", "opt", "usr"})
 	if len(got) != 2 || got[0] != "opt" || got[1] != "usr" {
 		t.Errorf("outside = %v", got)
+	}
+}
+
+func TestInfoRefusesWhatIsNoOverlay(t *testing.T) {
+	installSlotImages(t)
+	for name, make := range map[string]func(string) error{
+		"dir":     func(p string) error { return os.Mkdir(p, 0o755) },
+		"dir.sqf": func(p string) error { return os.Mkdir(p, 0o755) },
+		"a.txt":   func(p string) error { return os.WriteFile(p, nil, 0o644) },
+	} {
+		if err := make(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for arg, want := range map[string]string{
+		"dir":           "dir is a directory",
+		"dir.sqf":       "dir.sqf is a directory",
+		"a.txt":         "a.txt: not an overlay file",
+		"ubuntu24/base": "overlay ubuntu24/base not found",
+	} {
+		cmd := &cobra.Command{}
+		cmd.SetContext(context.Background())
+		if err := runInfoOverlay(cmd, []string{arg}); err == nil || err.Error() != want {
+			t.Errorf("info %s: err = %v, want %q", arg, err, want)
+		}
 	}
 }

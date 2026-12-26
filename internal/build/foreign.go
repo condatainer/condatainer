@@ -44,6 +44,11 @@ func FromForeignRoot(ctx context.Context, targetPrefix, source, imagesDir string
 	if !sandbox && !utils.IsSif(source) {
 		return nil, fmt.Errorf("%s is neither a .sif nor an Apptainer sandbox directory", source)
 	}
+	if !sandbox {
+		if err := sif.CheckFormat(source); err != nil {
+			return nil, fmt.Errorf("%s %w", source, err)
+		}
+	}
 
 	boot, digest, err := readForeignBootstrap(source, sandbox)
 	if err != nil {

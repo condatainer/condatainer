@@ -9,6 +9,7 @@ import (
 
 	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/image/ext3"
+	"github.com/condatainer/condatainer/internal/image/sif"
 	"github.com/condatainer/condatainer/internal/image/squashfs"
 	"github.com/condatainer/condatainer/internal/utils"
 )
@@ -99,9 +100,9 @@ func ResolveOverlayPaths(inputs []string) ([]string, error) {
 	return resolved, nil
 }
 
-// CheckFormat refuses an overlay file whose content is not what its extension says: a .sqf holds SquashFS and an .img ext3.
+// CheckFormat refuses an overlay file whose content is not what its extension says: a .sqf holds SquashFS, an .img ext3 and a .sif SIF.
 //   - The error reads on from the path, as in "bwa.sqf is not SquashFS".
-//   - A staging directory, a .sif and a file that is not there have nothing to check here.
+//   - A staging directory and a file that is not there have nothing to check here.
 func CheckFormat(overlay string) error {
 	path := cleanOverlayPath(overlay)
 	if !utils.FileExists(path) || utils.DirExists(path) {
@@ -112,6 +113,8 @@ func CheckFormat(overlay string) error {
 		return ext3.CheckFormat(path)
 	case utils.IsSqf(path):
 		return squashfs.CheckFormat(path)
+	case utils.IsSif(path):
+		return sif.CheckFormat(path)
 	}
 	return nil
 }

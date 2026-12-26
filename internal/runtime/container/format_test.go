@@ -29,7 +29,8 @@ func TestCheckFormatComparesContentWithTheExtension(t *testing.T) {
 		{"typed.img", ":rw", []byte("junk"), "is not ext3"},
 		{"squash.img", "", []byte("hsqs..."), "is not ext3"},
 		{"ext3.sqf", "", ext3Header(), "is not SquashFS"},
-		{"root.sif", "", []byte("junk"), ""},
+		{"root.sif", "", append(make([]byte, 32), "SIF_MAGIC\x00"...), ""},
+		{"junk.sif", "", []byte("junk"), "is not SIF"},
 	} {
 		path := filepath.Join(dir, tc.name)
 		if err := os.WriteFile(path, tc.content, 0o600); err != nil {

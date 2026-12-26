@@ -39,6 +39,9 @@ func newStoreAddCmd() *cobra.Command {
 			if err := utils.CheckFile(source); err != nil {
 				return fmt.Errorf("%s %w", source, err)
 			}
+			if err := requireFormat(source); err != nil {
+				return err
+			}
 			dir, err := config.GetWritableImagesDirIn(config.ClassifyDataDir(dirs[0]))
 			if err != nil {
 				return err

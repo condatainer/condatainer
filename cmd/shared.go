@@ -721,6 +721,14 @@ func requireTextScript(path string) error {
 	return fmt.Errorf("%s is not a text file", path)
 }
 
+// requireFormat refuses an overlay file whose content is not what its extension says.
+func requireFormat(path string) error {
+	if err := container.CheckFormat(path); err != nil {
+		return fmt.Errorf("%s %w", displayPath(path), err)
+	}
+	return nil
+}
+
 // requireInterpreterLine refuses a script whose first line is not an interpreter line `run` accepts.
 func requireInterpreterLine(path string) error {
 	if err := notation.CheckShebangFile(path); err != nil {

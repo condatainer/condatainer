@@ -975,8 +975,8 @@ func dryRunRefusals(ctx context.Context, script string, header runscript.Header,
 func formatRefusals(overlays []string) []string {
 	var refusals []string
 	for _, overlay := range overlays {
-		if err := container.CheckFormat(overlay); err != nil {
-			refusals = append(refusals, fmt.Sprintf("%s %v", displayPath(overlay), err))
+		if err := requireFormat(overlay); err != nil {
+			refusals = append(refusals, err.Error())
 		}
 	}
 	return refusals

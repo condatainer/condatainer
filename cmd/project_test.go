@@ -183,6 +183,24 @@ func TestInfoValidateRefusesAnythingButASquashFS(t *testing.T) {
 	}
 }
 
+// A file whose content is not what its extension says is refused, with nothing printed about it.
+func TestInfoRefusesAFileOfAnotherFormat(t *testing.T) {
+	for name, want := range map[string]string{
+		"a.sqf": "is not SquashFS",
+		"a.sif": "is not SIF",
+		"a.img": "is not ext3",
+	} {
+		path := filepath.Join(t.TempDir(), name)
+		if err := os.WriteFile(path, []byte("just text"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		out, err := runConsole(t, "info", path, "--validate=false")
+		if err == nil || !strings.HasSuffix(err.Error(), want) || out != "" {
+			t.Errorf("%s: err = %v, output %q, want %q and no output", name, err, out, want)
+		}
+	}
+}
+
 // A submitted job re-runs create from the name alone, so everything that changes
 // what it builds or where it lands travels as a flag; submission and mode flags
 // do not.

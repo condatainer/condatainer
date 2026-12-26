@@ -39,6 +39,9 @@ var overlayUnfreezeCmd = &cobra.Command{
 		if err := utils.CheckFile(artifact); err != nil {
 			ExitWithError("%s %v", artifact, err)
 		}
+		if err := requireFormat(artifact); err != nil {
+			ExitWithError("%v", err)
+		}
 		target, err := resolveUnfreezeTarget(artifact, given)
 		if err != nil {
 			ExitWithError("%v", err)

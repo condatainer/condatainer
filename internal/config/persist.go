@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"sync"
 
 	"github.com/condatainer/condatainer/internal/settings"
@@ -308,18 +307,14 @@ func ReadConfigSliceKey(configPath, key string) []string {
 //   - A replaced list hides the nearest lower layer that sets it, else the default.
 //   - A merged list hides only the default, and only while no layer sets the key.
 func HiddenList(k *settings.Key, layer string) (list []string, from string) {
-	order := []string{"user", "extra-root", "cnt-root"}
-	rank := slices.Index(order, layer)
-	for _, l := range GetConfigLayers() {
-		if !l.InConfig(k.Name) {
-			continue
-		}
-		if k.MergesLayers() {
+	setIn := func(l *Layer) bool { return l.InConfig(k.Name) }
+	if k.MergesLayers() {
+		if slices.ContainsFunc(GetConfigLayers(), setIn) {
 			return nil, ""
 		}
-		if slices.Index(order, l.Type) > rank {
-			return l.GetStringSlice(k.Name), l.Type
-		}
+	} else if lower := lowerLayers(layer); slices.ContainsFunc(lower, setIn) {
+		l := lower[slices.IndexFunc(lower, setIn)]
+		return l.GetStringSlice(k.Name), l.Type
 	}
 	return slices.Clone(k.DefaultList), "default"
 }
@@ -351,33 +346,33 @@ func ReadConfigKey(configPath, key string) string {
 	return l.GetString(key)
 }
 
-// SaveDetectedConfigTo writes only the detected values to path, so no default values bleed in.
-// A key already set in one of lowerLayers is skipped.
-func SaveDetectedConfigTo(path string, detected map[string]string, lowerLayers []*Layer) error {
-	alreadySet := func(key string) bool {
-		for _, l := range lowerLayers {
-			if l.InConfig(key) {
-				return true
-			}
+// AddMissing sets the keys of values that neither the config file at path nor a layer below it sets, and returns them sorted.
+//   - The file is created if needed, even with nothing to add. Its other settings stay.
+func AddMissing(path, layer string, values map[string]string) (added []string, err error) {
+	for key := range values {
+		if !slices.ContainsFunc(lowerLayers(layer), func(l *Layer) bool { return l.InConfig(key) }) {
+			added = append(added, key)
 		}
-		return false
 	}
-	keys := make([]string, 0, len(detected))
-	for key := range detected {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	return editLayerFile(path, func(root *yaml.Node) error {
-		root.Content = nil
-		for _, key := range keys {
-			if alreadySet(key) {
-				continue
-			}
-			if err := setKey(root, key, detected[key]); err != nil {
+	slices.Sort(added)
+	err = editLayerFile(path, func(root *yaml.Node) error {
+		file := &Layer{root: root}
+		added = slices.DeleteFunc(added, file.InConfig)
+		for _, key := range added {
+			if err := setKey(root, key, values[key]); err != nil {
 				return err
 			}
 		}
 		return nil
+	})
+	return added, err
+}
+
+// lowerLayers returns the loaded config files below layer, highest first.
+func lowerLayers(layer string) []*Layer {
+	order := []string{"user", "extra-root", "cnt-root"}
+	return slices.DeleteFunc(slices.Clone(GetConfigLayers()), func(l *Layer) bool {
+		return slices.Index(order, l.Type) <= slices.Index(order, layer)
 	})
 }
 

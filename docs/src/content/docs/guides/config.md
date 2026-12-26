@@ -8,7 +8,7 @@ A **setting** is a named value that changes how CondaTainer behaves, such as `bu
 ## See and change a setting
 
 ```bash
-condatainer config init               # Create a config file with default values
+condatainer config init               # Create a config file with the settings found on this system
 condatainer config list               # Every setting and its current value
 condatainer config get build.ncpu     # One setting
 condatainer config help build.ncpu    # What it does, what it accepts, its default
@@ -16,7 +16,7 @@ condatainer config set build.ncpu 8   # Change it
 condatainer config remove build.ncpu  # Go back to the default
 ```
 
-- `config init -l <layer>` creates the file of a specific [layer](#choose-the-layer).
+- `config init -l <layer>` creates the file of a specific [layer](#choose-the-layer). In a file that exists, `config init` only adds what is missing.
 - `config list --origin` tags each value with the layer or environment variable that sets it, or `[default]`.
 - `config set` prints the value it replaced.
 - A time or memory setting, such as `scheduler.time` or `scheduler.mem`, takes the forms in [Memory and Time Values](scheduler.mdx#memory-and-time-values). It is saved with its unit: `config set scheduler.time 4` saves `4h`.

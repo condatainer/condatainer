@@ -28,6 +28,7 @@
   - It happens in the open file under an exclusive lock, never through a temporary file and a rename. A shared config is owned by one user and group-writable, and a rename would give it to whoever wrote last.
   - A key is read nested or flat, case-insensitively, and a null value counts as unset.
   - A scalar is converted by the reader: a string `1` reads as a true boolean, and a list key written as a plain string splits on whitespace.
+- `config init` only adds what a file and the layers below it lack. The same file holds a group's sources and settings, so running it again must not cost any.
 - There is no `/etc` layer. On a cluster `/etc` is per node, so a value there would differ between the login node and a job.
 
 ## Sources

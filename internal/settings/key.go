@@ -130,16 +130,13 @@ func (k *Key) Show(stored string) string {
 	return stored
 }
 
-// Detect returns the value `config init` should write, or "".
+// Detect returns the value `config init` writes when the key is not set, or "".
 func (k *Key) Detect() string {
 	if k.opts.detect == nil {
 		return ""
 	}
 	return k.opts.detect()
 }
-
-// CanDetect reports whether `config init` writes the key.
-func (k *Key) CanDetect() bool { return k.opts.detect != nil }
 
 var (
 	regMu    sync.RWMutex

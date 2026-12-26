@@ -259,40 +259,49 @@ type RecordedDistro struct {
 }
 
 // EnsureDefaultDistro records the default distro in config the first time one is needed, and never revises it.
-//   - It takes the first one a source names, in search order.
 //   - One is not saved while an earlier source cannot be read, since that source may name another.
 //   - With nothing to take it is ErrNoDefaultDistro.
 func EnsureDefaultDistro(cat catalog.Catalog) (RecordedDistro, error) {
 	if d := DefaultDistro(); d != "" {
 		return RecordedDistro{Name: d}, nil
 	}
-	var unread error
+	name, unsure, err := SourcesDistro(cat)
+	if err != nil {
+		return RecordedDistro{}, err
+	}
+	recommendedDistro = name
+	if unsure != nil {
+		return RecordedDistro{Name: name, Unsaved: unsure}, nil
+	}
+	path, layer, err := ResolveWritableConfigPath("")
+	if err == nil {
+		err = SetConfigKey(path, "default_distro", name)
+	}
+	if err != nil {
+		return RecordedDistro{Name: name, Unsaved: err}, nil
+	}
+	return RecordedDistro{Name: name, Layer: layer}, nil
+}
+
+// SourcesDistro is the first distro a source names, in search order.
+//   - unsure says which earlier source cannot be read, and may name another.
+//   - With none named err is ErrNoDefaultDistro.
+func SourcesDistro(cat catalog.Catalog) (name string, unsure, err error) {
 	for _, s := range cat {
 		if name := s.Desc.DefaultDistro; name != "" {
-			recommendedDistro = name
-			if unread != nil {
-				return RecordedDistro{Name: name, Unsaved: unread}, nil
-			}
-			path, layer, err := ResolveWritableConfigPath("")
-			if err == nil {
-				err = SetConfigKey(path, "default_distro", name)
-			}
-			if err != nil {
-				return RecordedDistro{Name: name, Unsaved: err}, nil
-			}
-			return RecordedDistro{Name: name, Layer: layer}, nil
+			return name, unsure, nil
 		}
-		if err := cmp.Or(s.DescriptorUnread, s.DescriptorErr); err != nil && unread == nil {
+		if err := cmp.Or(s.DescriptorUnread, s.DescriptorErr); err != nil && unsure == nil {
 			if bad := (*url.Error)(nil); errors.As(err, &bad) {
 				err = bad.Err
 			}
-			unread = fmt.Errorf("source %s cannot be read: %w", s.Name, err)
+			unsure = fmt.Errorf("source %s cannot be read: %w", s.Name, err)
 		}
 	}
-	if unread != nil {
-		return RecordedDistro{}, fmt.Errorf("%w, and %w", ErrNoDefaultDistro, unread)
+	if unsure != nil {
+		return "", nil, fmt.Errorf("%w, and %w", ErrNoDefaultDistro, unsure)
 	}
-	return RecordedDistro{}, fmt.Errorf("%w, and no source names one", ErrNoDefaultDistro)
+	return "", nil, fmt.Errorf("%w, and no source names one", ErrNoDefaultDistro)
 }
 
 // SourceDefaultDistro returns the default distro the first source recommends,

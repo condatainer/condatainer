@@ -16,14 +16,15 @@ condatainer avail                # every recipe
 condatainer avail salmon         # names containing "salmon"
 condatainer avail grch38 salmon  # names containing both
 condatainer avail 'grch38/*'     # wildcards and regex also work
+condatainer avail --type app,os  # only software and operating systems
 ```
 
-Each result displays its description and the recipe source. You can use the `--source <name>` flag to restrict your search to a specific source.
+Each result displays its type, its description and the recipe source. The type is `os` for an operating system, `app` for a tool or `data` for a dataset. You can use `--type` and `--source <name>` to restrict your search to some types or to a specific source.
 
 **Template Recipes:** Some recipes are **templates**: a single recipe designed to build many variants. The `avail` command shows templates in a collapsed format:
 
 ```text
-grch38/salmon-gencode-template  [728 variants, cnt]
+grch38/salmon-gencode-template  [data, 728 variants, cnt]
   Salmon {{salmon_version}} transcriptome index for GENCODE {{gencode_version}}
   GRCh38 (k-mer {{kmer_length}})
   → grch38/salmon/{{salmon_version}}/gencode{{gencode_version}}-k{{kmer_length}}

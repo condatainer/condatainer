@@ -1,6 +1,9 @@
 package cmd
 
 import (
+	"slices"
+	"strings"
+
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/utils/choice"
 	"github.com/spf13/cobra"
@@ -42,6 +45,52 @@ func (c choiceValue) Set(text string) error {
 func choiceFlag(cmd *cobra.Command, value *string, name, short string, choices choice.Set, help, note string) {
 	cmd.Flags().VarP(choiceValue{cmd, value, choices}, name, short, help+": "+choices.String()+note)
 	cmd.RegisterFlagCompletionFunc(name, cobra.FixedCompletions(choices.Names(), cobra.ShellCompDirectiveNoFileComp)) //nolint:errcheck
+}
+
+// choiceListValue is a flag value that takes several of a fixed set, comma separated or repeated, and stores each full name once.
+type choiceListValue struct {
+	cmd     *cobra.Command
+	values  *[]string
+	choices choice.Set
+}
+
+func (c choiceListValue) String() string {
+	if c.values == nil {
+		return ""
+	}
+	return strings.Join(*c.values, ",")
+}
+
+func (c choiceListValue) Type() string { return "string" }
+
+// Set adds the values in text. One outside the set is refused, and the usage is not printed after it.
+func (c choiceListValue) Set(text string) error {
+	for _, part := range strings.Split(text, ",") {
+		name, err := c.choices.Parse(part)
+		if err != nil {
+			c.cmd.SilenceUsage = true
+			return err
+		}
+		if !slices.Contains(*c.values, name) {
+			*c.values = append(*c.values, name)
+		}
+	}
+	return nil
+}
+
+// choiceListFlag declares a flag that takes any of choices, which it checks, completes and lists after help. Completion offers what the list does not hold yet.
+func choiceListFlag(cmd *cobra.Command, values *[]string, name, short string, choices choice.Set, help string) {
+	cmd.Flags().VarP(choiceListValue{cmd, values, choices}, name, short, help+": "+choices.String())
+	cmd.RegisterFlagCompletionFunc(name, func(_ *cobra.Command, _ []string, typed string) ([]string, cobra.ShellCompDirective) { //nolint:errcheck
+		before := typed[:strings.LastIndex(typed, ",")+1]
+		var out []string
+		for _, option := range choices.Names() {
+			if !slices.Contains(strings.Split(before, ","), option) {
+				out = append(out, before+option)
+			}
+		}
+		return out, cobra.ShellCompDirectiveNoFileComp
+	})
 }
 
 // firstArgCompletion completes the first argument with names, and offers nothing after it.

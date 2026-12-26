@@ -22,7 +22,7 @@ import (
 func TestFormatPackageLinePutsDescriptionOnSecondLine(t *testing.T) {
 	pkg := PackageInfo{
 		Name:        "ubuntu24/simple-os",
-		IsContainer: true,
+		Type:        artifact.TypeOS,
 		Source:      "test",
 		Description: "Small OS overlay providing jq",
 	}
@@ -116,7 +116,7 @@ func TestFormatDescriptionWithNoWidthStaysOnOneLine(t *testing.T) {
 	}
 }
 
-// writeRecipeSource makes a source of one template, tool/{1,2}/{31,*}, and one plain recipe, other/1.0, the only one configured for the test.
+// writeRecipeSource makes a source of one data template, tool/{1,2}/{31,*}, and one app, other/1.0, the only one configured for the test.
 func writeRecipeSource(t *testing.T) {
 	t.Helper()
 	root := t.TempDir()
@@ -178,6 +178,35 @@ func TestAvailMatchesATemplateByTheNamesItBuilds(t *testing.T) {
 				t.Errorf("avail %v, expand %v = %v, want %v", tc.terms, availExpand, got, want)
 			}
 		}
+	}
+}
+
+func TestAvailTypeListsOnlyTheTypesAsked(t *testing.T) {
+	writeRecipeSource(t)
+	t.Cleanup(func() { availTypes = nil })
+	for _, tc := range []struct {
+		types []string
+		term  string
+		want  error
+	}{
+		{[]string{"os", "app"}, "other", nil},
+		{[]string{"os", "app"}, "tool/2", errNoRecipesMatch},
+		{[]string{"data"}, "tool/2", nil},
+		{[]string{"data"}, "other", errNoRecipesMatch},
+		{[]string{"os"}, "", errNoRecipesMatch},
+	} {
+		availTypes = tc.types
+		if err := runAvail(availCmd, []string{tc.term}); !errors.Is(err, tc.want) {
+			t.Errorf("avail %q of types %v = %v, want %v", tc.term, tc.types, err, tc.want)
+		}
+	}
+}
+
+func TestFormatLinesNameTheType(t *testing.T) {
+	plain := formatPackageLine(PackageInfo{Name: "a/1", Type: artifact.TypeOS, IsInstalled: true, Source: "cnt"}, "", false)
+	template := formatTemplateLine(PackageInfo{Name: "b", Type: artifact.TypeData, IsTemplate: true, Source: "cnt"}, false)
+	if !strings.Contains(plain, "(os, ") || !strings.Contains(template, "data, ") {
+		t.Errorf("lines = %q and %q, want the type first", plain, template)
 	}
 }
 

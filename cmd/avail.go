@@ -3,11 +3,13 @@ package cmd
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"runtime"
 	"slices"
 	"sort"
 	"strings"
 
+	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/build/recipe"
 	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/config"
@@ -15,6 +17,7 @@ import (
 	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/report"
 	"github.com/condatainer/condatainer/internal/utils"
+	"github.com/condatainer/condatainer/internal/utils/choice"
 	"github.com/spf13/cobra"
 )
 
@@ -22,6 +25,7 @@ var (
 	availExpand      bool
 	availDescription bool
 	availSources     []string
+	availTypes       []string
 	availJSON        bool
 )
 
@@ -41,6 +45,7 @@ var availCmd = &cobra.Command{
   condatainer avail cellranger         # Substring match
   condatainer avail cellranger 9       # AND search (multiple terms)
   condatainer avail 'cell*'            # Wildcard
+  condatainer avail --type app,os
   condatainer avail --source lab
   condatainer install cellranger/9.0.1 # Install one of the results`,
 	SilenceUsage: true, // Runtime errors should not show usage
@@ -55,6 +60,7 @@ func init() {
 	availCmd.Flags().BoolVarP(&availExpand, "expand", "e", false, "Expand recipe templates into individual variants")
 	availCmd.Flags().BoolVar(&availDescription, "desc", false,
 		"Show and search descriptions (default: on, off with --expand)")
+	choiceListFlag(availCmd, &availTypes, "type", "t", choice.Of(artifact.TypeOS, artifact.TypeApp, artifact.TypeData), "Only these types, comma separated")
 	availCmd.Flags().StringArrayVarP(&availSources, "source", "s", nil,
 		"Use only this configured source, in flag order (repeatable)")
 	availCmd.RegisterFlagCompletionFunc("source", sourceHandleCompletion) //nolint:errcheck
@@ -70,7 +76,7 @@ var (
 type PackageInfo struct {
 	Name           string              // name/version format
 	Path           string              // full path to the recipe
-	IsContainer    bool                // true if .def file
+	Type           artifact.Type       // what it builds
 	IsInstalled    bool                // true if overlay exists
 	Source         string              // the handle of the source it came from
 	IsTemplate     bool                // true if the recipe has #PH: placeholders
@@ -97,6 +103,11 @@ func runAvail(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	listed := cat.List(ctx)
+	if len(availTypes) > 0 {
+		maps.DeleteFunc(listed, func(_ string, l catalog.Listing) bool {
+			return !slices.Contains(availTypes, string(l.Entry.Type))
+		})
+	}
 	// A missing source changes what the listing means, so say so rather than
 	// presenting a short list as if it were complete.
 	config.WarnUnreachableSources(ctx, cat)
@@ -123,7 +134,7 @@ func runAvail(cmd *cobra.Command, args []string) error {
 			Needs:          listed[name].Needs,
 			Name:           name,
 			Path:           e.Path,
-			IsContainer:    strings.HasSuffix(e.Path, ".def"),
+			Type:           e.Type,
 			IsInstalled:    installedOverlays[name],
 			Source:         source,
 			IsTemplate:     e.IsTemplate,
@@ -255,7 +266,7 @@ func runAvail(cmd *cobra.Command, args []string) error {
 	}
 
 	if len(filtered) == 0 {
-		if len(filters) == 0 {
+		if len(filters) == 0 && len(availTypes) == 0 {
 			return errNoRecipes
 		}
 		return errNoRecipesMatch
@@ -374,7 +385,7 @@ const maxInlinePLValues = 5
 // formatTemplateLine formats a template (PH) package as a collapsed group header,
 // with each placeholder's values and a variant count:
 //
-//	grch38/star-gencode  [10 variants]
+//	grch38/star-gencode  [data, 10 variants]
 //	    gencode_version: 22-49  (28 values)
 //	    read_length:     151, 101, *
 func formatTemplateLine(pkg PackageInfo, showDescription bool) string {
@@ -396,6 +407,9 @@ func formatTemplateLine(pkg PackageInfo, showDescription bool) string {
 	}
 
 	var labelParts []string
+	if pkg.Type != "" {
+		labelParts = append(labelParts, string(pkg.Type))
+	}
 	if variantCount > 0 {
 		labelParts = append(labelParts, utils.StyleDim(fmt.Sprintf("%d %s", variantCount, plural("variant", variantCount))))
 	} else {
@@ -472,11 +486,11 @@ func formatPackageLine(pkg PackageInfo, distro string, showDescription bool) str
 
 	// Build suffix
 	var suffixes []string
+	if pkg.Type != "" {
+		suffixes = append(suffixes, string(pkg.Type))
+	}
 	if pkg.IsInstalled {
 		suffixes = append(suffixes, utils.StyleSuccess("installed"))
-	}
-	if pkg.IsContainer {
-		suffixes = append(suffixes, "container")
 	}
 	for _, need := range needLabels(pkg) {
 		suffixes = append(suffixes, utils.StyleWarning(need))

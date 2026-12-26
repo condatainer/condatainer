@@ -332,6 +332,7 @@ condatainer create --source lab rpvg/1.0
 2  cnt   https://raw.githubusercontent.com/condatainer/cnt/main   default  public
 ```
 
+- To change the path or URL of a source, run `add` again with the same name.
 - `--source <name>` limits searches or builds to that specific source. Repeat it to search multiple sources in the order given.
 - A recipe in a custom source with the same name as one in `cnt` takes precedence, because the first match is used.
 - A recipe that cannot be read is skipped until it is fixed. Its names are not built from another source or from Conda: `create`, and every overlay that needs it, stop with the recipe's error.
@@ -403,8 +404,8 @@ printf '%s\n' "$RECIPE_TOKEN" | \
 ```
 
 - If the source needed a token and its `source.json` declares a registry, `add` also asks for a registry token. With `--token-stdin`, each line answers one prompt: the recipe token first, then the registry token.
-- A token saved in a layer other than `user` is asked for only after the layer is confirmed. With `--token-stdin`, add `-y` to confirm.
-- `condatainer config source remove` removes the source and its saved token.
+- A token saved in a layer other than `user` is asked for only after you confirm the layer. With `--token-stdin`, add `-y` to confirm it.
+- `condatainer config source remove` removes the source and its saved tokens.
 
 ## Describe the Source (`source.json`)
 
@@ -424,7 +425,7 @@ An optional `source.json` file in the root directory describes the source and co
 
 - `schema_version`: Required. The format version of this file, currently `1`. It changes only when an older CondaTainer would misread the file. A key CondaTainer does not know is ignored.
 - `source`: The recipe repository URL, recorded in the provenance metadata of every overlay built from this source.
-- `default_distro`: The default OS overlay that containers run on, built from the recipe `<default_distro>/base.def`. The first source in the search order that names one supplies the user's `default_distro` setting the first time it is needed.
+- `default_distro`: The default OS overlay that containers run on, built from the recipe `<default_distro>/base.def`. The first source in the search order that names one supplies the `default_distro` setting the first time a command needs it.
 - `oci.registry`: The repository, such as `ghcr.io/my-lab/cnt`, that stores prebuilt overlay images (`.sqf`). On Docker Hub it is `docker.io/<user>/<repo>`.
 - `oci.audience`: Either `public` or `restricted`. Sets what a push is permitted to publish there (see [What May Be Published](#what-may-be-published)).
 

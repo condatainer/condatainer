@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"sync"
 
 	"github.com/condatainer/condatainer/internal/settings"
@@ -19,9 +19,10 @@ const ConfigFilename = "config"
 // ConfigType is the type of config file
 const ConfigType = "yaml"
 
-// configLayers holds the loaded config files in priority order (user, extra-root, cnt-root).
+// configLayers holds the loaded config files in priority order (user, extra-root, cnt-root), and badFiles those that cannot be read.
 var (
 	configLayers []*Layer
+	badFiles     []*BadFileError
 	layersMu     sync.RWMutex
 )
 
@@ -38,43 +39,46 @@ func GetConfigLayers() []*Layer { return loadedLayers() }
 // LoadLayers reads every existing config file and sets the defaults. A scalar key
 // is won by the highest-priority layer that sets it; array keys merge across all
 // layers, channels excepted.
-func LoadLayers() error {
+//   - A file that cannot be read is left out, and the others still apply. BadFiles lists it.
+func LoadLayers() {
 	recordStamps()
-	type configSource struct{ path, label string }
-	var sources []configSource
-	if userPath, err := GetUserConfigPath(); err == nil {
-		sources = append(sources, configSource{userPath, "user"})
-	}
-	if extraRoot := GetExtraRootDir(); extraRoot != "" {
-		sources = append(sources, configSource{filepath.Join(extraRoot, ConfigFilename+"."+ConfigType), "extra-root"})
-	}
-	if rootPath := GetRootConfigPath(); rootPath != "" {
-		sources = append(sources, configSource{rootPath, "cnt-root"})
-	}
+	installLayers(readLayers())
+}
 
-	// seenPaths prevents loading the same file twice (e.g. CNT_EXTRA_ROOT == CNT_ROOT).
-	var layers []*Layer
-	seenPaths := make(map[string]bool)
-	for _, src := range sources {
-		if !fileExists(src.path) || seenPaths[src.path] {
+// BadFiles returns the config files LoadLayers left out, in priority order.
+func BadFiles() []*BadFileError {
+	layersMu.RLock()
+	defer layersMu.RUnlock()
+	return badFiles
+}
+
+// readLayers reads every existing config file, in priority order, and splits off those that cannot be read.
+func readLayers() (layers []*Layer, bad []*BadFileError) {
+	for _, src := range GetConfigSearchPaths() {
+		if !src.Exists {
 			continue
 		}
-		seenPaths[src.path] = true
-		layer, err := readLayer(src.path, src.label)
-		if err != nil {
-			return err
+		layer, err := readLayer(src.Path, src.Type)
+		var broken *BadFileError
+		switch {
+		case errors.As(err, &broken):
+			bad = append(bad, broken)
+		case err == nil:
+			layers = append(layers, layer)
 		}
-		layers = append(layers, layer)
 	}
+	return layers, bad
+}
+
+func installLayers(layers []*Layer, bad []*BadFileError) {
 	feed := make([]settings.Layer, len(layers))
 	for i, l := range layers {
 		feed[i] = l
 	}
 	layersMu.Lock()
-	configLayers = layers
+	configLayers, badFiles = layers, bad
 	layersMu.Unlock()
 	settings.SetLayers(feed)
-	return nil
 }
 
 // GetUserConfigPath returns the path to the user config file
@@ -182,7 +186,7 @@ func GetConfigPathByLayer(layer string) (path, layerType string, err error) {
 	switch parsed {
 	case LayerCntRoot:
 		if path = GetRootConfigPath(); path == "" {
-			return "", "", fmt.Errorf("cnt-root dir not available (not a standalone layout and CNT_ROOT not set)")
+			return "", "", fmt.Errorf("there is no cnt-root layer: CNT_ROOT is not set")
 		}
 	case LayerExtraRoot:
 		if path = GetExtraRootConfigPath(); path == "" {
@@ -196,21 +200,10 @@ func GetConfigPathByLayer(layer string) (path, layerType string, err error) {
 	return path, string(parsed), nil
 }
 
-// inferConfigLayer returns "cnt-root", "extra-root", or "user" by comparing path
-// against known config file paths. Returns "user" for any unrecognised path.
-func inferConfigLayer(path string) string {
-	if p := GetExtraRootConfigPath(); p != "" && path == p {
-		return "extra-root"
-	}
-	if p := GetRootConfigPath(); p != "" && path == p {
-		return "cnt-root"
-	}
-	return "user"
-}
-
 // ResolveWritableConfigPath determines where a config-mutating command should write.
 //   - A non-empty layer is resolved and checked for writability.
 //   - With no layer, the active config file is used when writable. Otherwise it falls back to the user config path, as `config init` does.
+//   - A file that cannot be read is ErrBadConfigFile, never passed over for another layer.
 //   - Writability is checked on the file itself, not just its directory. A read-only file in a writable directory, such as a frozen shared config, is not a valid target.
 func ResolveWritableConfigPath(layer string) (path, layerType string, err error) {
 	path, layerType, _, err = resolveWritableConfigPath(layer)
@@ -226,6 +219,26 @@ func ResolveWritableConfigPathVerbose(layer string) (path, layerType, fellBackFr
 }
 
 func resolveWritableConfigPath(layer string) (path, layerType, fellBackFrom string, err error) {
+	path, layerType, fellBackFrom, err = findWritableConfigPath(layer)
+	if err == nil {
+		err = CheckConfigFile(path)
+	}
+	return path, layerType, fellBackFrom, err
+}
+
+// ErrBadConfigFile reports a command that needs a config file that cannot be read. The reason is in BadFiles.
+var ErrBadConfigFile = errors.New("cannot be used until it is fixed")
+
+// CheckConfigFile returns ErrBadConfigFile when the config file at path exists and cannot be read.
+func CheckConfigFile(path string) error {
+	_, err := readLayer(path, "")
+	if bad := (*BadFileError)(nil); errors.As(err, &bad) {
+		return fmt.Errorf("%s %w", path, ErrBadConfigFile)
+	}
+	return nil
+}
+
+func findWritableConfigPath(layer string) (path, layerType, fellBackFrom string, err error) {
 	if layer != "" {
 		path, layerType, err = GetConfigPathByLayer(layer)
 		if err != nil {
@@ -233,20 +246,23 @@ func resolveWritableConfigPath(layer string) (path, layerType, fellBackFrom stri
 		}
 		if !utils.CanWriteToFile(path) {
 			return "", "", "", fmt.Errorf(
-				"config layer '%s' is read-only: %s\nuse a different layer or run with appropriate permissions",
+				"the %s config is read-only: %s",
 				layerType, path,
 			)
 		}
 		return path, layerType, "", nil
 	}
 
-	// Auto-detect: active config file when writable, else user config
-	if layers := loadedLayers(); len(layers) > 0 {
-		active := layers[0].Path
-		if utils.CanWriteToFile(active) {
-			return active, inferConfigLayer(active), "", nil
+	// Auto-detect: the first existing config file when writable, else user config
+	for _, active := range GetConfigSearchPaths() {
+		if !active.Exists {
+			continue
 		}
-		fellBackFrom = inferConfigLayer(active)
+		if utils.CanWriteToFile(active.Path) {
+			return active.Path, active.Type, "", nil
+		}
+		fellBackFrom = active.Type
+		break
 	}
 	path, err = GetUserConfigPath()
 	if err != nil {
@@ -287,6 +303,22 @@ func ReadConfigSliceKey(configPath, key string) []string {
 	return l.GetStringSlice(key)
 }
 
+// HiddenList is the list that a list key set in layer for the first time would take out of effect, and the layer it comes from or "default".
+//   - A replaced list hides the nearest lower layer that sets it, else the default.
+//   - A merged list hides only the default, and only while no layer sets the key.
+func HiddenList(k *settings.Key, layer string) (list []string, from string) {
+	setIn := func(l *Layer) bool { return l.InConfig(k.Name) }
+	if k.MergesLayers() {
+		if slices.ContainsFunc(GetConfigLayers(), setIn) {
+			return nil, ""
+		}
+	} else if lower := lowerLayers(layer); slices.ContainsFunc(lower, setIn) {
+		l := lower[slices.IndexFunc(lower, setIn)]
+		return l.GetStringSlice(k.Name), l.Type
+	}
+	return slices.Clone(k.DefaultList), "default"
+}
+
 // UpdateConfigKey sets key to value in the config file at path, creating the directory and file if needed.
 func UpdateConfigKey(path, key string, value any) error {
 	return editLayerFile(path, func(root *yaml.Node) error { return setKey(root, key, value) })
@@ -314,33 +346,33 @@ func ReadConfigKey(configPath, key string) string {
 	return l.GetString(key)
 }
 
-// SaveDetectedConfigTo writes only the detected values to path, so no default values bleed in.
-// A key already set in one of lowerLayers is skipped.
-func SaveDetectedConfigTo(path string, detected map[string]string, lowerLayers []*Layer) error {
-	alreadySet := func(key string) bool {
-		for _, l := range lowerLayers {
-			if l.InConfig(key) {
-				return true
-			}
+// AddMissing sets the keys of values that neither the config file at path nor a layer below it sets, and returns them sorted.
+//   - The file is created if needed, even with nothing to add. Its other settings stay.
+func AddMissing(path, layer string, values map[string]string) (added []string, err error) {
+	for key := range values {
+		if !slices.ContainsFunc(lowerLayers(layer), func(l *Layer) bool { return l.InConfig(key) }) {
+			added = append(added, key)
 		}
-		return false
 	}
-	keys := make([]string, 0, len(detected))
-	for key := range detected {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	return editLayerFile(path, func(root *yaml.Node) error {
-		root.Content = nil
-		for _, key := range keys {
-			if alreadySet(key) {
-				continue
-			}
-			if err := setKey(root, key, detected[key]); err != nil {
+	slices.Sort(added)
+	err = editLayerFile(path, func(root *yaml.Node) error {
+		file := &Layer{root: root}
+		added = slices.DeleteFunc(added, file.InConfig)
+		for _, key := range added {
+			if err := setKey(root, key, values[key]); err != nil {
 				return err
 			}
 		}
 		return nil
+	})
+	return added, err
+}
+
+// lowerLayers returns the loaded config files below layer, highest first.
+func lowerLayers(layer string) []*Layer {
+	order := []string{"user", "extra-root", "cnt-root"}
+	return slices.DeleteFunc(slices.Clone(GetConfigLayers()), func(l *Layer) bool {
+		return slices.Index(order, l.Type) <= slices.Index(order, layer)
 	})
 }
 

@@ -1,51 +1,23 @@
 package cmd
 
-import (
-	"strings"
-
-	"github.com/condatainer/condatainer/internal/utils"
-	"github.com/spf13/cobra"
-)
+import "github.com/spf13/cobra"
 
 var configPrependCmd = &cobra.Command{
 	Use:   "prepend [flags] <key> <value>",
-	Short: "Prepend a value to an array config key (highest priority)",
-	Long: `Prepend a value to an array config key (highest search priority).
+	Short: "Add a value at the front of a list",
+	Long: `Add a value at the front of a list setting.
+
+- A value already in the list is moved there.
+- The values from lower layers or the default are kept.
 
 ` + configLayersHelp,
 	Example:           `  condatainer config prepend channels bioconda`,
 	Args:              cobra.ExactArgs(2),
 	ValidArgsFunction: arrayKeyCompletion,
 	SilenceUsage:      true,
-	Run: func(cmd *cobra.Command, args []string) {
-		key, value := args[0], args[1]
-		if strings.TrimSpace(value) == "" {
-			ExitWithError("value cannot be empty")
-		}
-		value = parseArrayValue(key, value)
-		moved := false
-		layer, err := modifyArrayConfig(key, func(cur []string) []string {
-			out := make([]string, 0, len(cur))
-			for _, v := range cur {
-				if v == value {
-					moved = true
-					continue
-				}
-				out = append(out, v)
-			}
-			return append([]string{value}, out...)
-		})
-		if err != nil {
-			ExitWithError("%v", err)
-		}
-		if moved {
-			utils.PrintMessage("Moved %s to the front of %s (%s layer)", value, key, utils.StyleName(layer))
-		} else {
-			utils.PrintMessage("Prepended %s to %s (%s layer)", value, key, utils.StyleName(layer))
-		}
-	},
+	Run:               func(cmd *cobra.Command, args []string) { addToList(args[0], args[1], true) },
 }
 
 func init() {
-	layerFlag(configPrependCmd, &setLayer, "Layer to write", "")
+	layerFlag(configPrependCmd, &setLayer, "Layer to write", configWriteDefault)
 }

@@ -3,6 +3,7 @@ package cmd
 import (
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 
@@ -19,13 +20,15 @@ var (
 	setLayer  string // target layer for config set/append/prepend/remove
 )
 
-// configLayersHelp documents the -l/--layer values. Shared by every config
-// subcommand that accepts --layer so the list stays consistent, not copy-pasted.
-const configLayersHelp = `Config file layers (-l, --layer):
-  u, user        ~/.config/condatainer/config.yaml
-  e, extra-root  $CNT_EXTRA_ROOT/config.yaml
-  r, cnt-root    <cnt-root>/config.yaml
-` + cntRootHelp
+// configLayersHelp names the config file of each layer, for the config subcommands that take --layer.
+const configLayersHelp = `Each layer has its own config file:
+  user        ~/.config/condatainer/config.yaml
+  extra-root  $CNT_EXTRA_ROOT/config.yaml
+  cnt-root    $CNT_ROOT/config.yaml
+` + "`condatainer config paths` shows the ones on this system."
+
+// configWriteDefault is the layer a config write goes to without -l.
+const configWriteDefault = " (default: the first file that exists, else user)"
 
 // cntRootHelp says where cnt-root is.
 const cntRootHelp = `<cnt-root> is $CNT_ROOT, or the folder above the bin/ that holds condatainer.
@@ -37,8 +40,8 @@ const dataDirsHelp = `- Reads use the first match: user > extra-root > cnt-root.
 
 var configCmd = &cobra.Command{
 	Use:   "config",
-	Short: "Manage condatainer configuration",
-	Long: `Manage condatainer configuration.
+	Short: "See and change settings",
+	Long: `See and change the settings of condatainer.
 
 Each layer has a config file and a data directory:
   layer       config file                        data directory
@@ -51,7 +54,7 @@ Each layer has a config file and a data directory:
 
 Settings, highest priority first:
 1. Command-line flags
-2. Environment variables (CNT_CONFIG_*)
+2. Environment variables, such as CNT_CONFIG_BUILD_NCPU for build.ncpu
 3. Config files: user > extra-root > cnt-root
 4. Defaults
 
@@ -63,6 +66,13 @@ func init() {
 	rootCmd.AddCommand(configCmd)
 	configCmd.AddCommand(configListCmd, configGetCmd, configSetCmd, configAppendCmd, configPrependCmd, configRemoveCmd,
 		configInitCmd, configPathsCmd, configHelpCmd, configCheckCmd, configSourceCmd)
+}
+
+// warnBadConfigFiles names each config file that cannot be read, whose settings do not apply.
+func warnBadConfigFiles() {
+	for _, bad := range config.BadFiles() {
+		utils.PrintWarning("Config file ignored: %v", bad)
+	}
 }
 
 func isArrayKey(key string) bool {
@@ -77,9 +87,65 @@ func refuseSourcesKey(key string) {
 	}
 }
 
-// modifyArrayConfig applies modify to key's list in the writable config file
-// and returns that file's layer.
-func modifyArrayConfig(key string, modify func([]string) []string) (string, error) {
+// addToList puts value at the front or the end of key's list in the writable config file, moving it when it is listed already.
+//   - A layer that does not set the list starts from the one it would hide, so adding a value never drops others.
+func addToList(key, value string, front bool) {
+	if strings.TrimSpace(value) == "" {
+		ExitWithError("value cannot be empty")
+	}
+	value = parseArrayValue(key, value)
+	moved, from := false, ""
+	var started []string
+	layer, err := modifyArrayConfig(key, func(cur []string, layer string) []string {
+		if len(cur) == 0 {
+			k, _ := settings.Lookup(key)
+			started, from = config.HiddenList(k, layer)
+			cur = started
+		}
+		moved = slices.Contains(cur, value)
+		cur = slices.DeleteFunc(slices.Clone(cur), func(v string) bool { return v == value })
+		if front {
+			return append([]string{value}, cur...)
+		}
+		return append(cur, value)
+	})
+	if err != nil {
+		ExitWithError("%v", err)
+	}
+	place, verb := "end", "Appended"
+	if front {
+		place, verb = "front", "Prepended"
+	}
+	if moved {
+		utils.PrintMessage("Moved %s to the %s of %s (%s layer)", value, place, key, utils.StyleName(layer))
+	} else {
+		utils.PrintMessage("%s %s to %s (%s layer)", verb, value, key, utils.StyleName(layer))
+	}
+	if len(started) > 0 {
+		utils.PrintMessage("Started from the %s list: %s", from, strings.Join(started, ", "))
+	}
+	warnHidden(key, layer)
+}
+
+// warnHidden warns when the value of key just written to layer has no effect here, since a variable or a higher layer sets the key.
+func warnHidden(key, layer string) {
+	config.LoadLayers()
+	res, ok := settings.Resolve(key)
+	k, _ := settings.Lookup(key)
+	if !ok || res.Source == settings.SourceLayer && (res.Layer == layer || k.MergesLayers()) {
+		return
+	}
+	switch res.Source {
+	case settings.SourceEnv:
+		utils.PrintWarning("%s sets %s, so this value is not used", res.Env, key)
+	case settings.SourceLayer:
+		utils.PrintWarning("The %s layer also sets %s, so this value is not used for you", res.Layer, key)
+	}
+}
+
+// modifyArrayConfig applies modify to key's list in the writable config file, which it gets with the file's layer.
+// It returns that layer.
+func modifyArrayConfig(key string, modify func(cur []string, layer string) []string) (string, error) {
 	refuseSourcesKey(key)
 	if !isArrayKey(key) {
 		var arrayKeys []string
@@ -89,7 +155,7 @@ func modifyArrayConfig(key string, modify func([]string) []string) (string, erro
 			}
 		}
 		sort.Strings(arrayKeys)
-		return "", fmt.Errorf("'%s' is not an array config key; array keys: %s",
+		return "", fmt.Errorf("%s is not a list; the lists are %s",
 			key, strings.Join(arrayKeys, ", "))
 	}
 	configPath, layer, fellBackFrom, err := config.ResolveWritableConfigPathVerbose(setLayer)
@@ -100,7 +166,7 @@ func modifyArrayConfig(key string, modify func([]string) []string) (string, erro
 		utils.PrintWarning("%s config is read-only; saving to your user config instead (applies only to you).", fellBackFrom)
 	}
 	current := config.ReadConfigSliceKey(configPath, key)
-	updated := modify(current)
+	updated := modify(current, layer)
 	if len(updated) == 0 {
 		return layer, config.DeleteConfigKey(configPath, key)
 	}
@@ -167,7 +233,6 @@ func parseRegistered(k *settings.Key, value string) string {
 	stored, err := k.Parse(value)
 	if err != nil {
 		utils.PrintError("Invalid value: %v", err)
-		utils.PrintHint("%s takes %s", k.Name, k.Accepts())
 		os.Exit(ExitCodeError)
 	}
 	if err := k.Check(stored); err != nil {

@@ -115,3 +115,47 @@ func TestConcurrentWritesDoNotLoseKeys(t *testing.T) {
 		t.Errorf("keys = %v, want all of %v", got, keys)
 	}
 }
+
+// A key set in a file whose last key was removed stands on its own line.
+func TestSetAfterTheLastKeyIsRemoved(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	for _, err := range []error{
+		UpdateConfigKey(path, "build.ncpu", "4"),
+		DeleteConfigKey(path, "build.ncpu"),
+		UpdateConfigKey(path, "build.ncpu", "8"),
+	} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, _ := os.ReadFile(path); string(got) != "build:\n  ncpu: \"8\"\n" {
+		t.Errorf("file = %q", got)
+	}
+}
+
+func TestAddMissingKeepsWhatIsSet(t *testing.T) {
+	_, _, _, root := withAllTiers(t)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Cleanup(func() { installLayers(nil, nil) })
+	if err := UpdateConfigKey(filepath.Join(root, "config.yaml"), "scheduler.bin", "/site/sbatch"); err != nil {
+		t.Fatal(err)
+	}
+	path, err := GetUserConfigPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := UpdateConfigKey(path, "build.ncpu", "9"); err != nil {
+		t.Fatal(err)
+	}
+	LoadLayers()
+	found := map[string]string{"scheduler.bin": "/usr/bin/sbatch", "build.ncpu": "4", "default_distro": "ubuntu24"}
+	for _, want := range [][]string{{"default_distro"}, {}} {
+		added, err := AddMissing(path, "user", found)
+		if err != nil || !slices.Equal(added, want) {
+			t.Errorf("added %v, %v, want %v", added, err, want)
+		}
+	}
+	if got := ReadConfigKey(path, "build.ncpu"); got != "9" {
+		t.Errorf("build.ncpu = %q, want the value that was set", got)
+	}
+}

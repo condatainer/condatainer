@@ -14,9 +14,8 @@ var configSourceRemoveCmd = &cobra.Command{
 	Use:     "remove [flags] <name>",
 	Aliases: []string{"rm"},
 	Short:   "Remove a source and its token",
-	Long: `Remove a source from its config layer, with its recipe token.
+	Long: `Remove a source from its layer, with its saved tokens.
 
-- Its registry token goes with it.
 - Registry logins stay. ` + "`condatainer registry logout`" + ` removes them.
 - Removing cnt from a layer returns it to the default, searched last.`,
 	Example:           `  condatainer config source remove lab`,
@@ -27,7 +26,7 @@ var configSourceRemoveCmd = &cobra.Command{
 }
 
 func init() {
-	layerFlag(configSourceRemoveCmd, &setLayer, "Layer to write", "")
+	layerFlag(configSourceRemoveCmd, &setLayer, "Layer to write", " (default: the first one that lists it)")
 }
 
 func runSourceRemove(cmd *cobra.Command, args []string) error {
@@ -59,5 +58,8 @@ func runSourceRemove(cmd *cobra.Command, args []string) error {
 		dropToken(file, credential.TrimScheme(removed.Base))
 	}
 	utils.PrintMessage("Removed source %s (%s layer)", name, utils.StyleName(layer))
+	if s, ok := otherSource(name, layer); ok {
+		utils.PrintWarning("The %s layer also lists %s, so it is still searched: %s", s.Layer, name, s.Base)
+	}
 	return nil
 }

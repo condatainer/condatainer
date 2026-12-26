@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -14,14 +15,15 @@ import (
 
 var configSetCmd = &cobra.Command{
 	Use:   "set [flags] <key> <value>...",
-	Short: "Set a configuration value",
-	Long: `Set a configuration value and save it to a config file.
+	Short: "Change a setting",
+	Long: `Change a setting and save it to a config file.
 
-An array key takes one or more values and they replace the whole list.
+- A list takes one or more values, which replace the whole list.
+- A time or memory is saved with its unit: build.time 4 saves 4h.
 
-A time or a memory is saved with its unit: build.time 4 saves 4h.
-  - Time: 4 (hours), 1.5, 12:30, 12:30:15, 1-12:00:00, 2h30m, 90m
-  - Memory: 16 (GiB), 1.5G, 512M, 2T
+Values:
+- Time: 4 (hours), 1.5, 12:30, 12:30:15, 1-12:00:00, 2h30m, 90m
+- Memory: 16 (GiB), 1.5G, 512M, 2T
 
 ` + configLayersHelp,
 	Example: `  condatainer config set host_apptainer /usr/bin/apptainer
@@ -31,6 +33,7 @@ A time or a memory is saved with its unit: build.time 4 saves 4h.
   condatainer config set scheduler.exclude_nodes node1 node2`,
 	Args:              cobra.MinimumNArgs(2),
 	ValidArgsFunction: configSetKeysCompletion,
+	SilenceUsage:      true,
 	Run: func(cmd *cobra.Command, args []string) {
 		key := args[0]
 		values := args[1:]
@@ -48,20 +51,16 @@ A time or a memory is saved with its unit: build.time 4 saves 4h.
 			for i := range values {
 				values[i] = parseRegistered(k, values[i])
 			}
-		} else if refuseOldName(key) {
-			os.Exit(ExitCodeError)
+			values = uniqueValues(values)
 		} else {
-			utils.PrintError("Unknown config key: %s", key)
-			utils.PrintHint("`condatainer config help` lists the keys")
-			os.Exit(ExitCodeError)
+			refuseUnknownKey(key)
 		}
 
 		// A default distro must name a recipe that some source actually provides.
 		value := values[0]
 		if key == "default_distro" {
-			if !recipeExists(cmd.Context(), value+"/base") {
-				utils.PrintError("No recipe %s/base in any configured source", value)
-				os.Exit(ExitCodeError)
+			if err := checkRecipeExists(cmd.Context(), value+"/base"); err != nil {
+				ExitWithError("%v", err)
 			}
 		}
 
@@ -89,11 +88,12 @@ A time or a memory is saved with its unit: build.time 4 saves 4h.
 		if replaced != "" && replaced != value {
 			utils.PrintMessage("Replaced %s", replaced)
 		}
+		warnHidden(key, layerType)
 	},
 }
 
 func init() {
-	layerFlag(configSetCmd, &setLayer, "Layer to write", "")
+	layerFlag(configSetCmd, &setLayer, "Layer to write", configWriteDefault)
 }
 
 // configSetKeysCompletion completes a key, then its value. A list key takes several values, each offered once.
@@ -109,21 +109,48 @@ func configSetKeysCompletion(cmd *cobra.Command, args []string, toComplete strin
 	return values, cobra.ShellCompDirectiveNoFileComp
 }
 
-// recipeExists reports whether a module name resolves in any configured source.
-func recipeExists(ctx context.Context, name string) bool {
-	cat, err := config.OpenCatalog(ctx)
-	if err != nil {
-		return false
+// uniqueValues is values with each one kept where it first stands.
+func uniqueValues(values []string) []string {
+	var out []string
+	for _, v := range values {
+		if !slices.Contains(out, v) {
+			out = append(out, v)
+		}
 	}
-	_, found, err := cat.Lookup(ctx, name)
-	return err == nil && found
+	return out
 }
 
-// refuseOldName prints why a renamed or removed key cannot be set and reports whether it was one.
+// checkRecipeExists is an error when no source has the recipe, and names a source that cannot be read, since it may have it.
+func checkRecipeExists(ctx context.Context, name string) error {
+	cat, err := config.OpenCatalog(ctx)
+	if err != nil {
+		return err
+	}
+	_, found, err := cat.Lookup(ctx, name)
+	if err != nil || found {
+		return err
+	}
+	for _, s := range cat {
+		if s.Err != nil {
+			return fmt.Errorf("cannot check for the recipe %s: %w", name, config.SourceUnread(s, s.Err))
+		}
+	}
+	return fmt.Errorf("no recipe %s in any configured source", name)
+}
+
+// refuseUnknownKey exits for a key that no setting has, naming the new one of a renamed key.
+func refuseUnknownKey(key string) {
+	if !refuseOldName(key) {
+		utils.PrintError("Unknown config key: %s", key)
+		utils.PrintHint("`condatainer config help` lists the keys")
+	}
+	os.Exit(ExitCodeError)
+}
+
+// refuseOldName prints why a renamed or removed key cannot be used and reports whether it was one.
 func refuseOldName(key string) bool {
 	if k, a, ok := settings.LookupAlias(key); ok {
 		utils.PrintError("%s was renamed to %s", a.Old, k.Name)
-		utils.PrintHint("condatainer config set %s <value>", k.Name)
 		return true
 	}
 	if r, ok := settings.LookupRetired(key); ok {

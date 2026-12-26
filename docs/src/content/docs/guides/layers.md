@@ -47,7 +47,7 @@ condatainer list -l extra-root            # List overlays in the group directory
 condatainer remove -l user samtools/1.22  # Remove only your personal copy
 ```
 
-[Configuration](config.md) files also follow layer hierarchy: `condatainer config init -l extra-root` initializes settings for your shared group layer.
+Each layer also has its own config file. See [Choose the layer](config.md#choose-the-layer).
 
 ### Common Deployment Scenarios
 

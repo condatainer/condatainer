@@ -12,12 +12,14 @@ import (
 var configPathsCmd = &cobra.Command{
 	Use:   "paths",
 	Args:  cobra.NoArgs,
-	Short: "Show data search paths",
-	Long: `Show the search paths for overlays and helper scripts.
+	Short: "Show the data directories and config files",
+	Long: `Show where sources, overlays, helper scripts and config files are found.
 
+Data directories hold overlays and helper scripts:
 ` + dataDirsHelp + `
 
 ` + cntRootHelp,
+	SilenceUsage: true,
 	Run: func(cmd *cobra.Command, args []string) {
 		// pathStatus returns inline status tags for a search-path entry.
 		// writeTarget is the resolved writable directory for this section (empty = not applicable).

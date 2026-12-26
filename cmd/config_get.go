@@ -2,6 +2,8 @@ package cmd
 
 import (
 	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/settings"
@@ -11,18 +13,16 @@ import (
 
 var configGetCmd = &cobra.Command{
 	Use:   "get [flags] <key>",
-	Short: "Get a configuration value",
-	Long: `Get a configuration value.
-
-- Without -l, it returns the effective value (environment and every layer).
+	Short: "Print the value of a setting",
+	Long: `Print the value of a setting. A list prints one value per line.
 
 ` + configLayersHelp,
-	Example: `  condatainer config get host_apptainer
-  condatainer config get build.ncpu
+	Example: `  condatainer config get build.ncpu
   condatainer config get sources
   condatainer config get sources -l cnt-root  # Only that layer's file`,
 	Args:              cobra.ExactArgs(1),
 	ValidArgsFunction: configKeysCompletion,
+	SilenceUsage:      true,
 	Run: func(cmd *cobra.Command, args []string) {
 		key := args[0]
 		if key == "sources" {
@@ -35,6 +35,12 @@ var configGetCmd = &cobra.Command{
 			configPath, _, err := config.ResolveReadableConfigPath(getLayer)
 			if err != nil {
 				ExitWithError("%v", err)
+			}
+			if err := config.CheckConfigFile(configPath); err != nil {
+				ExitWithError("%v", err)
+			}
+			if _, ok := settings.Lookup(key); !ok && !slices.Contains(config.ReadConfigAllKeys(configPath), strings.ToLower(key)) {
+				refuseUnknownKey(key)
 			}
 			if isArrayKey(key) {
 				for _, v := range config.ReadConfigSliceKey(configPath, key) {
@@ -57,15 +63,12 @@ var configGetCmd = &cobra.Command{
 			printEffective(res)
 			return
 		}
-		if r, ok := settings.LookupRetired(key); ok {
-			ExitWithError("%s", r.Text())
-		}
-		ExitWithError("Unknown config key: %s", key)
+		refuseUnknownKey(key)
 	},
 }
 
 func init() {
-	layerFlag(configGetCmd, &getLayer, "Read only this layer", "")
+	layerFlag(configGetCmd, &getLayer, "Read only this layer", " (default: the value in effect)")
 }
 
 // configKeysCompletion completes one config key.

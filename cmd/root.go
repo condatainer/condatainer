@@ -107,9 +107,10 @@ var rootCmd = &cobra.Command{
 		// Step 1: Load defaults (paths, directories, etc.)
 		config.LoadDefaults(exe)
 
-		// Step 2: Initialize Viper (read config file, env vars)
-		if err := config.LoadLayers(); err != nil {
-			utils.PrintDebug("Error reading config file: %v", err)
+		// Step 2: Read the config files. `config check` lists the bad ones itself.
+		config.LoadLayers()
+		if !isCompleteRequest && cmd != configCheckCmd {
+			warnBadConfigFiles()
 		}
 
 		// Step 3: Load config values into Global (with runtime detection fallback)
@@ -134,15 +135,6 @@ var rootCmd = &cobra.Command{
 		} else if _, source := apptainer.Selected(); warnApptainer && source == "" {
 			utils.PrintWarning("Apptainer not accessible.")
 			utils.PrintHint("Run `condatainer update --libexec`, or set host_apptainer.")
-		}
-
-		// Everything past config management, the registry and the commands that
-		// need no container expands bare names against the default distro; without
-		// one there is nothing to run. The registry takes full names only.
-		isRegistryCommand := strings.HasPrefix(cmd.CommandPath(), "condatainer registry")
-		if !isCompleteRequest && !isConfigCommand && !isRegistryCommand && !noContainer && cmdName != "help" && !isInternalCommand(cmd) &&
-			config.ResolvedDefaultDistro() == "" {
-			ExitWithError("default_distro is not set. Run `condatainer config init`, or `condatainer config set default_distro <name>`")
 		}
 
 		// Step 5: Apply command-line flags (highest priority)
@@ -188,6 +180,16 @@ var rootCmd = &cobra.Command{
 			Stderr: os.Stderr,
 		}))
 
+		// Everything past config management, the registry and the commands that
+		// need no container expands bare names against the default distro; without
+		// one there is nothing to run. The registry takes full names only.
+		isRegistryCommand := strings.HasPrefix(cmd.CommandPath(), "condatainer registry")
+		if !isCompleteRequest && !isConfigCommand && !isRegistryCommand && !noContainer && cmdName != "help" && !isInternalCommand(cmd) {
+			if err := ensureDefaultDistro(cmd.Context()); err != nil {
+				ExitWithError("%v", err)
+			}
+		}
+
 		// Step 7: Apply resource defaults from config
 		scheduler.DefaultCommandTimeout = scheduler.CommandTimeout()
 
@@ -202,6 +204,29 @@ var rootCmd = &cobra.Command{
 		}
 
 	},
+}
+
+// ensureDefaultDistro takes the default distro from the sources when none is configured, and says so once.
+func ensureDefaultDistro(ctx context.Context) error {
+	if config.DefaultDistro() != "" {
+		return nil
+	}
+	cat, err := config.OpenCatalog(ctx)
+	if err != nil {
+		return err
+	}
+	distro, err := config.EnsureDefaultDistro(cat)
+	switch {
+	case ctx.Err() != nil:
+		return ctx.Err()
+	case err != nil:
+		return err
+	case distro.Unsaved != nil:
+		utils.PrintWarning("Default distro %s is used for this run only: %v", distro.Name, distro.Unsaved)
+	default:
+		utils.PrintMessage("Default distro set to %s (%s layer)", distro.Name, utils.StyleName(distro.Layer))
+	}
+	return nil
 }
 
 func sourceHandleCompletion(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {

@@ -8,22 +8,31 @@ A **setting** is a named value that changes how CondaTainer behaves, such as `bu
 ## See and change a setting
 
 ```bash
-condatainer config init               # Create a config file with default values
+condatainer config init               # Create a config file with the settings found on this system
 condatainer config list               # Every setting and its current value
 condatainer config get build.ncpu     # One setting
 condatainer config help build.ncpu    # What it does, what it accepts, its default
 condatainer config set build.ncpu 8   # Change it
-condatainer config remove build.ncpu  # Go back to the default
+condatainer config remove build.ncpu  # Go back to a lower layer's value or the default
 ```
 
-- `config init -l <layer>` creates the file of a specific [layer](#choose-the-layer).
+- `config init -l <layer>` creates the file of a specific [layer](#choose-the-layer). In a file that exists, `config init` only adds what is missing.
 - `config list --origin` tags each value with the layer or environment variable that sets it, or `[default]`.
-- `config set` prints the value it replaced.
+- `config set` prints the value it replaced, and warns when another layer or an environment variable still decides the value.
+- `default_distro` is the Linux system your containers run on, such as `ubuntu24`. If it is not set, the first command that needs it saves the one your [recipe sources](#recipe-sources) name.
 - A time or memory setting, such as `scheduler.time` or `scheduler.mem`, takes the forms in [Memory and Time Values](scheduler.mdx#memory-and-time-values). It is saved with its unit: `config set scheduler.time 4` saves `4h`.
 
 ## Choose the layer
 
-The layers are `user`, `extra-root` (a lab group's shared file) and `cnt-root` (the install's file). When two files set the same setting, `user` wins over `extra-root`, and `extra-root` over `cnt-root`.
+Each layer has its own file:
+
+| Layer | Config file | Applies to |
+|---|---|---|
+| `user` | `~/.config/condatainer/config.yaml` | You |
+| `extra-root` | `$CNT_EXTRA_ROOT/config.yaml` | A lab group |
+| `cnt-root` | `config.yaml` in the install directory | Everyone who uses the install |
+
+When two files set the same setting, `user` wins over `extra-root`, and `extra-root` over `cnt-root`. `condatainer config paths` shows the files on your system.
 
 ```bash
 condatainer config set default_distro ubuntu24 -l cnt-root
@@ -41,13 +50,20 @@ Some settings hold a list, such as `bind` or `channels`. `config help <key>` say
 ```bash
 condatainer config set bind /data/ref:/ref:ro /scratch/shared   # Replace the whole list
 condatainer config append bind /data/extra                      # Add a value at the end
-condatainer config prepend channels bioconda                    # Add a value at the front
+condatainer config prepend channels nvidia                     # Add a value at the front
 condatainer config remove bind /data/extra                      # Remove a value
+condatainer config remove bind                                  # Remove the whole list
 ```
 
+**Change a list**
+
 - `append` and `prepend` add one value per command, and move a value that is already in the list.
+- Values from lower layers or the default are kept. After the `prepend` above, `channels` holds `nvidia` and the default channels.
 - `remove` takes one value at a time.
 - `--bind` on `exec`, `e` and `run` adds to the `bind` list for that command. A `bind` value has the same `HOST[:CONTAINER[:ro|rw]]` form as `--bind` (see [Run](overlays.md#run)).
+
+**How layers combine**
+
 - Each list setting either **merges** its layers or **replaces**. `config help <key>` shows which, on the `Layers:` line, and so does the [Configuration Reference](../reference/config.md).
 - A merged list adds up the lists of all layers, in layer order: the values of `user` first, then `extra-root`, then `cnt-root`. A value that several layers list appears once, where the highest of those layers puts it.
 - A replaced list takes the highest layer that sets it, and the other layers' values are ignored.
@@ -67,9 +83,10 @@ condatainer config source add lab /shared/lab/recipes -l user
 condatainer config source remove lab -l user
 ```
 
-- `config set sources` is refused. And sources cannot be  configured via environment variable. Use `config source add`, `move` and `remove`.
+- `config source` is the only way to change the list. `config set` and environment variables do not work for it.
+- To change the URL of a source, run `config source add` again with the same name.
 
-The sources of all layers are combined, like other lists. When a recipe name is in more than one source, the first match wins. Two orders decide which source comes first:
+The sources of all layers are combined. When a recipe name is in more than one source, the first match wins. Two orders decide which source comes first:
 
 - **Between layers:** `user`, then `extra-root`, then `cnt-root`. The public `cnt` source comes after all of them, unless a layer lists it.
 - **Within a layer:** the order of that layer's list. A source you add goes last in its layer.
@@ -97,3 +114,18 @@ export CNT_CONFIG_BIND="/data/reference:/ref:ro|/scratch/shared"
 
 - An environment variable overrides all config files.
 - Separate the values of a list with `|`.
+
+## Check for mistakes
+
+`config check` finds mistakes in the config files and in the `CNT_CONFIG_*` variables, such as a misspelled setting:
+
+```text
+$ condatainer config check
+/home/you/.config/condatainer/config.yaml:2: unknown key "build.ncpus"
+/home/you/.config/condatainer/config.yaml:3: build.mem: "lots" is not a size: use 16 (GiB), 1.5G or 512M
+[CNT✗] 2 problems found
+```
+
+- Each line gives the file, the line number and the mistake.
+- Other commands ignore a misspelled setting without a message.
+- They also ignore a wrong value, or a whole file that cannot be read, but with a warning.

@@ -17,28 +17,28 @@ var configListCmd = &cobra.Command{
 	Use:     "list",
 	Aliases: []string{"show", "ls"},
 	Args:    cobra.NoArgs,
-	Short:   "List current configuration",
-	Long: `List the current settings and where each comes from.
+	Short:   "List every setting and its value",
+	Long: `List the config files, the sources, and every setting with its value.
 
-- The config files searched: user > extra-root > cnt-root.
-- Every value.
-- Environment variable overrides.
-- Use ` + "`condatainer config paths`" + ` for the data directories.`,
+` + "`condatainer config paths`" + ` shows the data directories.`,
+	SilenceUsage: true,
 	Run: func(cmd *cobra.Command, args []string) {
 		// Show config file search paths
 		fmt.Println(utils.StyleTitle("Config File Search Paths:"))
 		searchPaths := config.GetConfigSearchPaths()
-		foundActive := false
+		found := false
 		for i, sp := range searchPaths {
 			status := ""
-			if sp.InUse {
-				foundActive = true
-			} else if !sp.Exists {
+			switch {
+			case !sp.Exists:
 				status = " " + utils.StyleWarning("(not found)")
+			case !sp.InUse:
+				status = " " + utils.StyleWarning("(ignored)")
 			}
+			found = found || sp.Exists
 			fmt.Printf("  %d. [%s] %s%s\n", i+1, sp.Type, sp.Path, status)
 		}
-		if !foundActive {
+		if !found {
 			fmt.Printf("  %s (use `condatainer config init` to create)\n", utils.StyleWarning("No config file found"))
 		}
 		fmt.Println()
@@ -211,7 +211,12 @@ func printDistroNote(ctx context.Context, width int) {
 	if err != nil {
 		return
 	}
-	if def := config.SourceDefaultDistro(cat); def != "" && def != config.ResolvedDefaultDistro() {
+	def, now := config.SourceDefaultDistro(cat), config.ResolvedDefaultDistro()
+	switch {
+	case def == "" || def == now:
+	case now == "":
+		fmt.Printf("  %-*s %s is saved here when a command first needs it\n", width, "", def)
+	default:
 		fmt.Printf("  %-*s sources now recommend %s — `config set default_distro %s` to switch\n", width, "", def, def)
 	}
 }

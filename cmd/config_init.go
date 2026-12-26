@@ -1,10 +1,9 @@
 package cmd
 
 import (
+	"context"
 	"fmt"
 	"os"
-	"path/filepath"
-	"slices"
 
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/scheduler"
@@ -16,118 +15,89 @@ import (
 var configInitCmd = &cobra.Command{
 	Use:   "init",
 	Args:  cobra.NoArgs,
-	Short: "Create a config file with defaults",
-	Long: `Create a configuration file with default values and auto-detected settings.
+	Short: "Create a config file with detected settings",
+	Long: `Create a config file with the settings found on this system.
 
-` + configLayersHelp + `
+In a file that exists, only missing settings are added.
 
-Without -l, the layer is cnt-root if it is writable, otherwise user.`,
+` + configLayersHelp,
 	Example: `  condatainer config init
-  condatainer config init -l cnt-root  # A specific layer
-  condatainer config init -l r         # Same, using the shortcut`,
+  condatainer config init -l cnt-root  # For everyone who uses this install`,
+	SilenceUsage: true,
 	Run: func(cmd *cobra.Command, args []string) {
-		// Before anything is asked or resolved, so a container never gets as far as
-		// an overwrite prompt.
 		if config.IsInsideContainer() {
 			ExitWithError("Cannot initialize config inside a container. Please run this command on the host system.")
 		}
-
-		var configPath string
-		var err error
-		var layerType string
-
-		// Determine config path based on --layer flag or smart default
-		if initLayer != "" {
-			// User specified a layer
-			configPath, layerType, err = config.GetConfigPathByLayer(initLayer)
-			if err != nil {
-				ExitWithError("%v", err)
-			}
-			// Fail early with an actionable error if the root dir is read-only
-			if layerType == "cnt-root" {
-				if rootDir := filepath.Dir(configPath); !utils.CanWriteToDir(rootDir) {
-					ExitWithError(
-						"cnt-root config directory is read-only: %s\n"+
-							"Run as a privileged user, or use '-l user' to create a personal config instead.",
-						rootDir,
-					)
-				}
-			}
-		} else {
-			// Smart default: root if in dedicated installation AND writable, otherwise user
-			rootPath := config.GetRootConfigPath()
-			if rootPath != "" && utils.CanWriteToDir(filepath.Dir(rootPath)) {
-				configPath = rootPath
-				layerType = "cnt-root"
-			} else {
-				if rootPath != "" {
-					// Standalone layout detected but dir is read-only — fall back gracefully
-					utils.PrintNote("Standalone layout detected but directory is read-only; using user config instead.")
-				}
-				configPath, err = config.GetUserConfigPath()
-				if err != nil {
-					ExitWithError("Failed to get config path: %v", err)
-				}
-				layerType = "user"
-			}
+		path, layer, err := configInitTarget()
+		if err != nil {
+			ExitWithError("%v", err)
 		}
+		_, statErr := os.Stat(path)
+		created := os.IsNotExist(statErr)
 
-		// Check if config already exists
-		if _, err := os.Stat(configPath); err == nil {
-			utils.PrintWarning("Config file already exists: %s", configPath)
-			if !utils.ShouldAnswerYes() && !utils.Confirm(cmd.Context(), os.Stdout, "Overwrite? [y/N]: ") {
-				return
-			}
-		}
-
-		// lowerLayersFor returns loaded config layers that are lower priority than loc.
-		// Keys already set in these layers will be skipped when saving.
-		layerOrder := []string{"user", "extra-root", "cnt-root"}
-		lowerLayersFor := func(loc string) []*config.Layer {
-			cutIdx := slices.Index(layerOrder, loc) + 1
-			var result []*config.Layer
-			for _, l := range config.GetConfigLayers() {
-				if slices.Index(layerOrder, l.Type) >= cutIdx {
-					result = append(result, l)
-				}
-			}
-			return result
-		}
-
-		// Write the keys that can be detected from this host. Everything else keeps its default until set.
-		detected := map[string]string{}
+		// Only what can be found from this host and its sources. Everything else keeps its default until set.
+		found := map[string]string{}
 		for _, k := range settings.Keys() {
-			if v := k.Detect(); k.CanDetect() && v != "" {
-				detected[k.Name] = v
+			if v := k.Detect(); v != "" {
+				found[k.Name] = v
 			}
 		}
-		detectedSchedulerBin := detected["scheduler.bin"]
+		distro, distroErr := configInitDistro(cmd.Context())
+		if distro != "" {
+			found["default_distro"] = distro
+		}
 
-		if err := config.SaveDetectedConfigTo(configPath, detected, lowerLayersFor(layerType)); err != nil {
+		added, err := config.AddMissing(path, layer, found)
+		if err != nil {
 			ExitWithError("Failed to save config: %v", err)
 		}
-
-		utils.PrintMessage("Created %s (%s layer)", configPath, utils.StyleName(layerType))
-
-		// Record the default distro now, from whichever source recommends one.
-		// It is written once and never revised, so the container root stays put.
-		if cat, err := config.OpenCatalog(cmd.Context()); err == nil {
-			if distro := config.EnsureDefaultDistro(cat); distro != "" {
-				fmt.Printf("  Distro:   %s (from %s)\n", distro, "default_distro")
-			}
+		switch {
+		case created:
+			utils.PrintMessage("Created %s (%s layer)", path, utils.StyleName(layer))
+		case len(added) > 0:
+			utils.PrintMessage("Added to %s (%s layer)", path, utils.StyleName(layer))
+		default:
+			utils.PrintMessage("Nothing to add to %s (%s layer)", path, utils.StyleName(layer))
 		}
-
-		// Show what was detected
-		fmt.Println()
-		fmt.Println(utils.StyleTitle("Detected settings:"))
-		if detectedSchedulerBin != "" {
-			fmt.Printf("  Scheduler: %s (%s)\n", detectedSchedulerBin, scheduler.TypeFromBin(detectedSchedulerBin))
-		} else {
-			fmt.Printf("  Scheduler: %s\n", utils.StyleWarning("not found"))
+		for _, key := range added {
+			utils.PrintMessage("Set %s = %s", key, found[key])
+		}
+		if scheduler.Bin() == "" && found["scheduler.bin"] == "" {
+			utils.PrintMessage("No scheduler found")
+		}
+		if distroErr != nil && config.DefaultDistro() == "" {
+			utils.PrintWarning("%v", distroErr)
 		}
 	},
 }
 
 func init() {
-	layerFlag(configInitCmd, &initLayer, "Layer to create in", "")
+	layerFlag(configInitCmd, &initLayer, "Layer to create in", " (default: cnt-root if writable, else user)")
+}
+
+// configInitTarget is the config file init writes: the layer -l names, else cnt-root when it is writable, else user.
+func configInitTarget() (path, layer string, err error) {
+	if initLayer != "" {
+		return config.ResolveWritableConfigPath(initLayer)
+	}
+	if root := config.GetRootConfigPath(); root != "" {
+		if utils.CanWriteToFile(root) {
+			return config.ResolveWritableConfigPath("cnt-root")
+		}
+		utils.PrintMessage("The cnt-root layer is read-only, so the user layer is used")
+	}
+	return config.ResolveWritableConfigPath("user")
+}
+
+// configInitDistro is the distro the sources name. It is an error while an earlier source cannot be read, since that one may name another.
+func configInitDistro(ctx context.Context) (string, error) {
+	cat, err := config.OpenCatalog(ctx)
+	if err != nil {
+		return "", err
+	}
+	name, unsure, err := config.SourcesDistro(cat)
+	if unsure != nil {
+		return "", fmt.Errorf("default_distro is not saved, since %w", unsure)
+	}
+	return name, err
 }

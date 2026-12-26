@@ -1,7 +1,9 @@
 package cmd
 
 import (
+	"slices"
 	"sort"
+	"strings"
 
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/settings"
@@ -12,12 +14,15 @@ import (
 var configRemoveCmd = &cobra.Command{
 	Use:     "remove [flags] <key> [value]",
 	Aliases: []string{"rm"},
-	Short:   "Remove a config key or a value from an array key",
-	Long: `Remove a config key entirely, or one value from an array config key.
+	Short:   "Remove a setting or one value of a list",
+	Long: `Remove a setting from a config file, or one value of a list.
+
+A removed setting then comes from a lower layer or its default.
 
 ` + configLayersHelp,
-	Example: `  condatainer config remove host_apptainer  # The whole key
-  condatainer config remove bind /scratch   # One value of a list`,
+	Example: `  condatainer config remove host_apptainer  # The whole setting
+  condatainer config remove bind /scratch   # One value of a list
+  condatainer config remove bind            # The whole list`,
 	Args:              cobra.RangeArgs(1, 2),
 	ValidArgsFunction: arrayRemoveValueCompletion,
 	SilenceUsage:      true,
@@ -25,28 +30,32 @@ var configRemoveCmd = &cobra.Command{
 		key := args[0]
 		refuseSourcesKey(key)
 		if len(args) == 1 {
-			// Scalar removal: unset the key entirely
-			if isArrayKey(key) {
-				ExitWithError("'%s' is an array key; specify a value to remove: config remove %s <value>", key, key)
-			}
 			configPath, layer, err := config.ResolveWritableConfigPath(setLayer)
 			if err != nil {
 				ExitWithError("%v", err)
 			}
-			if config.ReadConfigKey(configPath, key) == "" {
+			list := config.ReadConfigSliceKey(configPath, key)
+			if !slices.Contains(config.ReadConfigAllKeys(configPath), strings.ToLower(key)) {
+				if _, ok := settings.Lookup(key); !ok {
+					refuseUnknownKey(key)
+				}
 				utils.PrintWarning("%s is not set in the %s layer", key, utils.StyleName(layer))
 				return
 			}
 			if err := config.DeleteConfigKey(configPath, key); err != nil {
 				ExitWithError("%v", err)
 			}
+			if len(list) > 0 && isArrayKey(key) {
+				utils.PrintMessage("Removed %s from %s (%s layer)", strings.Join(list, ", "), key, utils.StyleName(layer))
+				return
+			}
 			utils.PrintMessage("Removed %s (%s layer)", key, utils.StyleName(layer))
 			return
 		}
-		// Array removal
+		// One value of a list
 		value := args[1]
 		removed := false
-		layer, err := modifyArrayConfig(key, func(cur []string) []string {
+		layer, err := modifyArrayConfig(key, func(cur []string, _ string) []string {
 			var out []string
 			for _, v := range cur {
 				if v == value {
@@ -69,7 +78,7 @@ var configRemoveCmd = &cobra.Command{
 }
 
 func init() {
-	layerFlag(configRemoveCmd, &setLayer, "Layer to write", "")
+	layerFlag(configRemoveCmd, &setLayer, "Layer to write", configWriteDefault)
 }
 
 func arrayRemoveValueCompletion(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
@@ -92,7 +101,7 @@ func arrayRemoveValueCompletion(cmd *cobra.Command, args []string, toComplete st
 		return keys, cobra.ShellCompDirectiveNoFileComp
 	}
 	if len(args) == 1 && isArrayKey(args[0]) {
-		// Suggest values present in the target config file for this array key.
+		// Suggest values present in the target config file for this list.
 		if configPath, _, err := config.ResolveWritableConfigPath(loc); err == nil {
 			return config.ReadConfigSliceKey(configPath, args[0]), cobra.ShellCompDirectiveNoFileComp
 		}

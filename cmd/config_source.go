@@ -25,15 +25,13 @@ const sourceOrderHelp = `Search order (first match wins):
 
 var configSourceCmd = &cobra.Command{
 	Use:   "source",
-	Short: "Manage sources",
+	Short: "Manage recipe sources",
 	Long: `Add, order and remove the sources searched for recipes and helpers.
 
 A source is a URL serving a recipe collection, or a directory holding one.
-A private URL needs a token, asked for when the source is added.
+A private URL also needs a token.
 
-` + sourceOrderHelp + `
-
-` + configLayersHelp,
+` + sourceOrderHelp,
 }
 
 func init() {
@@ -41,14 +39,29 @@ func init() {
 }
 
 // placementFlags adds the flags that choose where a source goes in its layer.
-func placementFlags(c *cobra.Command) {
+func placementFlags(c *cobra.Command, lastNote string) {
 	c.Flags().BoolVar(&sourceOpts.first, "first", false, "Put it first in its layer")
-	c.Flags().BoolVar(&sourceOpts.last, "last", false, "Put it last in its layer")
+	c.Flags().BoolVar(&sourceOpts.last, "last", false, "Put it last in its layer"+lastNote)
 	c.Flags().StringVar(&sourceOpts.before, "before", "", "Put it just before this source")
 	c.Flags().StringVar(&sourceOpts.after, "after", "", "Put it just after this source")
 	c.MarkFlagsMutuallyExclusive("first", "last", "before", "after")
+	c.PreRunE = func(c *cobra.Command, _ []string) error { return onePlacement(c) }
 	_ = c.RegisterFlagCompletionFunc("before", sourceNamesCompletion)
 	_ = c.RegisterFlagCompletionFunc("after", sourceNamesCompletion)
+}
+
+// onePlacement refuses two flags that place a source.
+func onePlacement(c *cobra.Command) error {
+	given := 0
+	for _, name := range []string{"first", "last", "before", "after"} {
+		if c.Flags().Changed(name) {
+			given++
+		}
+	}
+	if given > 1 {
+		return errors.New("give only one of --first, --last, --before, --after")
+	}
+	return nil
 }
 
 // sourceNameCompletion completes the one source name a command takes.
@@ -113,9 +126,12 @@ func holdingLayer(name string) (path, layer string, err error) {
 
 // placeIn applies pos to list, explaining a reference to a source in another layer.
 func placeIn(list []catalog.Spec, spec catalog.Spec, pos config.Position, layer string) ([]catalog.Spec, error) {
+	other := pos.Before + pos.After
+	if other == spec.Name {
+		return nil, fmt.Errorf("%s cannot be placed next to itself", other)
+	}
 	out, err := config.PlaceSource(list, spec, pos)
 	if errors.Is(err, config.ErrSourceNotFound) {
-		other := pos.Before + pos.After
 		for _, s := range config.ResolvedSources() {
 			if s.Name == other {
 				return nil, fmt.Errorf("%s is in the %s layer, not %s; a source is placed only within its layer", other, utils.StyleName(s.Layer), utils.StyleName(layer))
@@ -124,6 +140,17 @@ func placeIn(list []catalog.Spec, spec catalog.Spec, pos config.Position, layer 
 		return nil, fmt.Errorf("no source named %s in the %s layer", other, utils.StyleName(layer))
 	}
 	return out, err
+}
+
+// otherSource is the source of that name in use once layer was written, when another layer lists it.
+func otherSource(name, layer string) (config.LayeredSource, bool) {
+	config.LoadLayers()
+	for _, s := range config.ResolvedSources() {
+		if s.Name == name && s.Layer != layer && s.Layer != config.DefaultLayer {
+			return s, true
+		}
+	}
+	return config.LayeredSource{}, false
 }
 
 // warnDescriptor says that a source's source.json is unusable, which otherwise shows only when a registry command needs it.
@@ -147,6 +174,9 @@ func printSourcesKey() {
 		path, _, err := config.ResolveReadableConfigPath(getLayer)
 		if err != nil {
 			ExitWithError("Invalid layer: %v", err)
+		}
+		if err := config.CheckConfigFile(path); err != nil {
+			ExitWithError("%v", err)
 		}
 		for _, s := range config.LayerSourceList(path) {
 			fmt.Printf("%s: %s\n", s.Name, s.Base)

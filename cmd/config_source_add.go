@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/catalog"
@@ -25,8 +26,7 @@ var configSourceAddCmd = &cobra.Command{
 	Short: "Add or replace a source",
 	Long: `Add a source, or replace the URL of one already in the layer.
 
-- The source is read first. Nothing is saved unless its recipes can be read.
-- A new source goes last in its layer unless a position flag says otherwise.
+Nothing is saved unless its recipes can be read.
 
 Tokens:
 - If the source needs a token, a recipe token is asked for.
@@ -42,19 +42,25 @@ Tokens:
 	RunE:         runSourceAdd,
 }
 
+// sourceNamePattern is what a source name may hold. Lists of names in flags split at commas, and a URL given first is refused.
+var sourceNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+
 // tokenLines answers token prompts from stdin under --token-stdin, one line
 // each, in the order they are asked. Set per run of add.
 var tokenLines *bufio.Reader
 
 func init() {
-	placementFlags(configSourceAddCmd)
+	placementFlags(configSourceAddCmd, " (default for a new source)")
 	configSourceAddCmd.Flags().BoolVar(&sourceOpts.tokenStdin, "token-stdin", false, "Read tokens from stdin, one per line: the recipe token, then the registry token")
-	layerFlag(configSourceAddCmd, &setLayer, "Layer to write", "")
+	layerFlag(configSourceAddCmd, &setLayer, "Layer to write", configWriteDefault)
 }
 
 func runSourceAdd(cmd *cobra.Command, args []string) error {
 	tokenLines = nil
 	name, base := args[0], strings.TrimRight(args[1], "/")
+	if !sourceNamePattern.MatchString(name) {
+		return fmt.Errorf("%q cannot be a source name: use letters, digits, '.', '_' and '-'", name)
+	}
 	if !isSourceURL(base) {
 		abs, err := filepath.Abs(base)
 		if err != nil {
@@ -72,23 +78,32 @@ func runSourceAdd(cmd *cobra.Command, args []string) error {
 	src, err := catalog.Probe(cmd.Context(), spec)
 	token := ""
 	if err != nil {
-		if !isSourceURL(base) || !errors.Is(err, catalog.ErrUnreadable) {
+		if !isSourceURL(base) {
 			return err
 		}
-		if layer != "user" && !confirmSharedToken(cmd, name, layer) {
-			return nil
+		if !errors.Is(err, catalog.ErrUnreadable) {
+			return fmt.Errorf("cannot read %s: %w", name, err)
 		}
+		if layer != "user" {
+			if ok, err := confirmSharedToken(cmd, name, layer); err != nil || !ok {
+				return err
+			}
+		}
+		unread := err
 		var asked bool
 		token, asked, err = readSecret(cmd, fmt.Sprintf("Recipe token for %s: ", name), sourceOpts.tokenStdin)
 		if err != nil {
 			return err
 		}
 		if !asked || token == "" {
-			return fmt.Errorf("cannot read %s; if it is private, give its token with --token-stdin", base)
+			return fmt.Errorf("cannot read %s: %w\nGive the token of a private source with --token-stdin", name, unread)
 		}
 		src, err = catalog.Probe(cmd.Context(), catalog.Spec{Name: name, Base: base, Token: catalog.NewToken(token, key, layer)})
+		if errors.Is(err, catalog.ErrTokenRefused) {
+			return fmt.Errorf("%s refused this token", name)
+		}
 		if err != nil {
-			return fmt.Errorf("cannot read %s with this token; check the URL and the token's access: %w", name, err)
+			return fmt.Errorf("cannot read %s with this token: %w", name, err)
 		}
 	}
 
@@ -101,8 +116,14 @@ func runSourceAdd(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	verb, replaced := "Added", ""
 	for _, old := range list {
-		if old.Name == name && old.Base != base {
+		if old.Name != name {
+			continue
+		}
+		verb = "Updated"
+		if old.Base != base {
+			replaced = old.Base
 			dropToken(file, credential.TrimScheme(old.Base))
 		}
 	}
@@ -116,7 +137,13 @@ func runSourceAdd(cmd *cobra.Command, args []string) error {
 	if err := config.WriteLayerSourceList(path, placed); err != nil {
 		return err
 	}
-	utils.PrintMessage("Added source %s (%s layer)", name, utils.StyleName(layer))
+	utils.PrintMessage("%s source %s (%s layer)", verb, name, utils.StyleName(layer))
+	if replaced != "" {
+		utils.PrintMessage("Replaced %s", replaced)
+	}
+	if s, ok := otherSource(name, layer); ok {
+		utils.PrintWarning("The %s layer also lists %s, so this one is not used for you", s.Layer, name)
+	}
 	warnDescriptor(name, src.DescriptorErr)
 	warnSkipped(cmd.Context(), name, src)
 
@@ -128,17 +155,24 @@ func runSourceAdd(cmd *cobra.Command, args []string) error {
 }
 
 // confirmSharedToken asks, before any token is entered, whether to save it in
-// layer rather than the user's. -y answers yes; with --token-stdin and no -y the
-// answer is no.
-func confirmSharedToken(cmd *cobra.Command, name, layer string) bool {
+// layer rather than the user's. -y answers yes. Without it, a run that cannot ask is an error.
+func confirmSharedToken(cmd *cobra.Command, name, layer string) (bool, error) {
 	if utils.ShouldAnswerYes() {
-		return true
+		return true, nil
 	}
 	if sourceOpts.tokenStdin {
-		utils.PrintError("With --token-stdin, pass -y to save the token in the %s layer", utils.StyleName(layer))
-		return false
+		return false, fmt.Errorf("%s needs a token: add -y to save it in the %s layer", name, layer)
 	}
-	return utils.Confirm(cmd.Context(), cmd.ErrOrStderr(), fmt.Sprintf("%s needs a token. Save it in the %s layer? [y/N]: ", name, utils.StyleName(layer)))
+	if _, ok := inputTerminal(cmd); !ok {
+		return false, fmt.Errorf("%s needs a token: give it with --token-stdin, and -y to save it in the %s layer", name, layer)
+	}
+	return utils.Confirm(cmd.Context(), cmd.ErrOrStderr(), fmt.Sprintf("%s needs a token. Save it in the %s layer? [y/N]: ", name, utils.StyleName(layer))), nil
+}
+
+// inputTerminal is the terminal a prompt reads from, or false when input is not one.
+func inputTerminal(cmd *cobra.Command) (*os.File, bool) {
+	file, ok := cmd.InOrStdin().(*os.File)
+	return file, ok && term.IsTerminal(int(file.Fd()))
 }
 
 // noteTokenFile shows the mode of the credential file a token was just saved
@@ -222,8 +256,8 @@ func readRawSecret(cmd *cobra.Command, prompt string, fromStdin bool) (secret st
 		}
 		return strings.TrimSpace(line), true, nil
 	}
-	file, ok := cmd.InOrStdin().(*os.File)
-	if !ok || !term.IsTerminal(int(file.Fd())) {
+	file, ok := inputTerminal(cmd)
+	if !ok {
 		return "", false, nil
 	}
 	fmt.Fprint(cmd.ErrOrStderr(), prompt)

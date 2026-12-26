@@ -57,11 +57,10 @@ func buildConfiguredRoot(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	config.EnsureDefaultDistro(cat)
-	nameVersion := config.BaseRecipeNameFrom(cat)
-	if nameVersion == "" {
-		return fmt.Errorf("no default distro configured: set `default_distro`, or configure a source declaring default_distro")
+	if _, err := config.EnsureDefaultDistro(cat); err != nil {
+		return err
 	}
+	nameVersion := config.BaseRecipeName()
 	if _, found, err := cat.Lookup(ctx, nameVersion); err != nil {
 		return fmt.Errorf("cannot look up the root image %s: %w", nameVersion, err)
 	} else if !found {

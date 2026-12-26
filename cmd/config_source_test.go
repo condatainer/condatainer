@@ -333,3 +333,69 @@ func gzipIndex(t *testing.T, doc string) []byte {
 	}
 	return buf.Bytes()
 }
+
+// A shared layer's token is saved only with a yes, so a run that cannot ask is an error rather than a quiet no.
+func TestSourceAddToASharedLayerWithoutATerminal(t *testing.T) {
+	private := recipeServer(t, true)
+	for name, tokenStdin := range map[string]bool{"token on stdin": true, "no token": false} {
+		t.Run(name, func(t *testing.T) {
+			prevLayer, prevOpts := setLayer, sourceOpts
+			t.Cleanup(func() { setLayer, sourceOpts = prevLayer, prevOpts })
+			setLayer, sourceOpts.tokenStdin = "cnt-root", tokenStdin
+			configSourceAddCmd.SetIn(strings.NewReader("good\n"))
+			configSourceAddCmd.SetContext(t.Context())
+			if err := runSourceAdd(configSourceAddCmd, []string{"lab", private}); err == nil || !strings.Contains(err.Error(), "-y") {
+				t.Errorf("err = %v, want one that names -y", err)
+			}
+			if got := config.LayerSourceList(config.GetRootConfigPath()); len(got) != 0 {
+				t.Errorf("sources = %v, want none", got)
+			}
+		})
+	}
+}
+
+func TestSourceNames(t *testing.T) {
+	for name, ok := range map[string]bool{"lab": true, "my-lab_2.0": true, "my lab": false, "a,b": false, "https://x": false, "": false, "-x": false} {
+		if got := sourceNamePattern.MatchString(name); got != ok {
+			t.Errorf("%q accepted = %v, want %v", name, got, ok)
+		}
+	}
+}
+
+// Another layer that lists the same name decides which source is used.
+func TestSourceInTwoLayers(t *testing.T) {
+	_, userPath := userSources(t)
+	rootPath := config.GetRootConfigPath()
+	t.Cleanup(func() { os.Remove(userPath); os.Remove(rootPath); config.LoadLayers() })
+	upper, lower := recipeDir(t), recipeDir(t)
+	if err := addSource(t, "lab", upper, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.WriteLayerSourceList(rootPath, []catalog.Spec{{Name: "lab", Base: lower}}); err != nil {
+		t.Fatal(err)
+	}
+	if s, ok := otherSource("lab", "cnt-root"); !ok || s.Layer != "user" {
+		t.Errorf("after writing cnt-root: %+v, %v, want the user layer's", s, ok)
+	}
+	if _, ok := otherSource("lab", "user"); ok {
+		t.Error("after writing user: another source is used")
+	}
+	if err := runInUserLayer(t, runSourceRemove, configSourceRemoveCmd, config.Position{}, "lab"); err != nil {
+		t.Fatal(err)
+	}
+	if s, ok := otherSource("lab", "user"); !ok || s.Base != lower {
+		t.Errorf("after removing it from user: %+v, %v, want %s", s, ok, lower)
+	}
+}
+
+func TestSourceTakesOnePlacement(t *testing.T) {
+	c := &cobra.Command{}
+	placementFlags(c, "")
+	t.Cleanup(func() { sourceOpts.first, sourceOpts.before = false, "" })
+	if err := c.ParseFlags([]string{"--first"}); err != nil || onePlacement(c) != nil {
+		t.Errorf("one placement was refused: %v, %v", err, onePlacement(c))
+	}
+	if err := c.ParseFlags([]string{"--before", "x"}); err != nil || onePlacement(c) == nil {
+		t.Errorf("two placements were accepted: %v", err)
+	}
+}

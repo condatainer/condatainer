@@ -20,12 +20,15 @@
   - `sources`: merged across layers, deduplicated, user entries first.
   - `bind`: merged the same way, so a site or lab adds binds and a user adds more.
   - `channels`: not merged. The highest-priority file that sets it wins.
+  - `config append` and `prepend` on a list its layer does not set start from the list the write would hide. Adding a channel must not drop the default ones.
+    - It starts from a lower layer or the default, never a higher layer or a variable, so a personal list is not copied into a shared file.
 - Priority, highest first: flags, `CNT_CONFIG_*`, user, extra-root, cnt-root, defaults.
 - A layer file is read and written through `yaml.v3` nodes, in `layer.go`.
   - A write edits the node in place, so comments and key order survive a `config set`.
   - It happens in the open file under an exclusive lock, never through a temporary file and a rename. A shared config is owned by one user and group-writable, and a rename would give it to whoever wrote last.
   - A key is read nested or flat, case-insensitively, and a null value counts as unset.
   - A scalar is converted by the reader: a string `1` reads as a true boolean, and a list key written as a plain string splits on whitespace.
+- `config init` only adds what a file and the layers below it lack. The same file holds a group's sources and settings, so running it again must not cost any.
 - There is no `/etc` layer. On a cluster `/etc` is per node, so a value there would differ between the login node and a job.
 
 ## Sources
@@ -52,11 +55,13 @@
 
 ## Default distro
 
-- It is recorded once by `config init` and never revised.
+- It is recorded once, by the first command that needs one or by `config init`, and never revised.
   - Changing it rebuilds the container root and every `os` overlay stacked on it.
   - Following an upstream bump would invalidate a whole set of images on an ordinary update.
   - A later default is something the user opts into with `config set default_distro`.
-- Commands other than `config`, `help`, completion and the hidden ones refuse to start without one.
+- The first source that names one supplies it. While an earlier source cannot be read, it holds for that run only: saving it would fix a choice that source may not agree with.
+- It is saved where `config set` writes without `-l`. An admin's first command on a shared install then sets it for everyone, which is the value they would each get from the same sources.
+- Commands other than `config`, `help`, completion and the hidden ones refuse to start when no source supplies one.
 - `ResolvedDefaultDistro` reads config only and never opens the catalog.
   - It prefixes bare installed names on offline paths like `list` and `info`.
   - Opening a source there would mean a network fetch to expand a local name.
@@ -105,6 +110,11 @@
 - Paths chosen at submit time are written into the script, so the submitting process must already resolve them under the replacement.
 - SSH never reads `$HOME`. Both the client and the `ssh` binary take the home from the passwd entry.
 - An unusable value warns and leaves `HOME` alone, so `config set` can still repair it.
+
+## A file that cannot be read
+
+- A broken config file is left out with a warning, and the other layers still apply. Refusing to start would let one bad shared file stop everyone.
+- A change is never sent past a broken file to the next layer. It would land in a shared file that the person did not choose.
 
 ## Reload
 

@@ -72,7 +72,7 @@ Inspect and set site-wide configurations using `-l cnt-root` (or `-l r`):
 # View active settings
 condatainer config list --origin
 
-# Example: Set default scheduler or default distro cluster-wide
+# Example: Set the default distro cluster-wide
 condatainer config set default_distro ubuntu24 -l r
 
 # Example: Use the site Apptainer instead of the toolchain's

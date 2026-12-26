@@ -394,7 +394,7 @@ type Recipes struct {
 // Why an overlay was left in place by a removal.
 const (
 	KeptInUse     = "in_use"    // an exclusive lock was refused: something is running it
-	KeptProtected = "protected" // its directory is not writable
+	KeptProtected = "protected" // it or its directory is not writable
 	KeptNotFound  = "not_found" // nothing installed answers the name
 	KeptAmbiguous = "ambiguous" // installed in several layers, and none was chosen
 	KeptFailed    = "failed"    // the removal itself failed; Error says why

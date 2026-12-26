@@ -25,23 +25,44 @@ var (
 	removePreview bool // --json without -y: report what would be removed
 )
 
+var (
+	errNotOverlayFile   = errors.New("not an overlay file")
+	errFilesAndNames    = errors.New("overlay files and installed names cannot be removed together")
+	errLayerWithFiles   = errors.New("--layer is for installed overlays, not files")
+	errNoInstalledMatch = errors.New("no installed overlays match")
+	errSeveralLayers    = errors.New("installed in several layers; choose one with --layer")
+	errFolderReadOnly   = errors.New("its folder is not writable")
+)
+
 var removeCmd = &cobra.Command{
-	Use:     "remove [flags] [terms...]",
+	// The second usage line is indented as cobra indents the first.
+	Use: `remove [flags] <terms...>
+  condatainer remove [flags] <files...>`,
 	Aliases: []string{"rm", "uninstall"},
-	Short:   "Remove installed overlays matching search terms",
-	Long: `Remove installed overlays, by full name or by search.
+	Short:   "Remove installed overlays or overlay files",
+	Long: `Remove installed overlays by name or search, or overlay files by path.
 
-It asks before removing, and exits with an error if it cannot remove.
+- It asks before removing.
+- An overlay that is in use or write-protected is kept.
+- It exits with an error if anything is kept.
 
-Full names, when the first term is an installed name:
-- Each name selects only that overlay.
+Installed overlays:
+- If the first term is an installed name, each term is one full name.
+- Otherwise the terms are a search.
+
+Overlay files (.sqf, .img, .sif):
+- Use this instead of plain rm, which deletes an overlay that is in use.
+- The .env file next to an overlay is removed with it.
 
 ` + searchSyntaxHint,
-	Example: `  condatainer rm cellranger/9.0.1  # One version
-  condatainer rm cellranger/9.0.1 cellranger/8.0.1
-  condatainer rm cellranger        # Every version of cellranger
-  condatainer rm cellranger 9      # AND search (multiple terms)
-  condatainer rm 'cell*'           # Wildcard`,
+	Example: `  condatainer remove cellranger/9.0.1  # One version
+  condatainer remove cellranger/9.0.1 cellranger/8.0.1
+  condatainer remove cellranger        # Every version of cellranger
+  condatainer remove cellranger 9      # AND search (multiple terms)
+  condatainer remove 'cell*'           # Wildcard
+
+  condatainer remove env.img           # A file in this folder
+  condatainer remove old/env.img old/tools.sqf`,
 	Args:         cobra.MinimumNArgs(1),
 	SilenceUsage: true,
 	RunE:         runRemove,
@@ -135,36 +156,39 @@ func removableNames(cmd *cobra.Command, prefix string) []string {
 
 func runRemove(cmd *cobra.Command, args []string) error {
 	removePreview = previewOnly(removeJSON)
-	// Split args: file paths (have overlay extension) vs search terms
-	var externalPaths []string
+	// Overlay files are given by path, anything else is a search term.
+	var files []string
 	var searchArgs []string
 	for _, arg := range args {
-		if utils.IsOverlay(arg) || utils.IsSif(arg) {
-			externalPaths = append(externalPaths, arg)
-		} else {
+		switch {
+		case utils.IsOverlay(arg) || utils.IsSif(arg):
+			files = append(files, arg)
+		case looksLikePath(arg):
+			return fmt.Errorf("%s: %w", arg, errNotOverlayFile)
+		default:
 			searchArgs = append(searchArgs, arg)
 		}
 	}
-	if len(externalPaths) > 0 && len(searchArgs) > 0 {
-		return fmt.Errorf("cannot mix file paths and search terms; use separate commands")
+	if len(files) > 0 && len(searchArgs) > 0 {
+		return errFilesAndNames
 	}
-	if len(externalPaths) > 0 {
-		return removeExternalOverlays(cmd, externalPaths)
+	if len(files) > 0 {
+		if isScoped(cmd) {
+			return errLayerWithFiles
+		}
+		return removeExternalOverlays(cmd, files)
 	}
 
 	terms := normalizeFilters(searchArgs)
 
 	// Resolve names within the scoped directories, so a copy shadowed by a
 	// higher-priority layer is reachable via --layer.
-	installedOverlays, err := getInstalledOverlaysMapIn(scopedImageDirs(cmd))
+	scan, err := image.ScanOverlays(image.ScanOptions{Dirs: scopedImageDirs(cmd)})
 	if err != nil {
-		return err
+		// An unreadable directory costs the overlays in it, not the command.
+		utils.PrintWarning("%v", err)
 	}
-
-	if len(installedOverlays) == 0 {
-		utils.PrintWarning("No installed overlays found.")
-		return deleteOverlays(cmd, nil, false, nil)
-	}
+	installedOverlays := image.FirstPaths(scan)
 
 	// A first term that is an installed name selects by full name; any other is a search.
 	distroLower := strings.ToLower(projectDefaultDistro())
@@ -214,15 +238,17 @@ func runRemove(cmd *cobra.Command, args []string) error {
 				}
 			}
 			if !found {
-				utils.PrintWarning("Overlay %s not found among installed overlays.", term)
+				utils.PrintWarning("%s is not installed.", term)
 				notFound = append(notFound, term)
 			}
 		}
 	}
 
 	if len(filtered) == 0 {
-		utils.PrintWarning("No matching installed overlays found.")
-		return deleteOverlays(cmd, nil, false, notFound)
+		if removeJSON {
+			return finishOverlayRemoval(cmd, nil, nil)
+		}
+		return errNoInstalledMatch
 	}
 
 	paths := make([]string, len(filtered))
@@ -230,6 +256,16 @@ func runRemove(cmd *cobra.Command, args []string) error {
 		paths[i] = installedOverlays[name]
 	}
 	return deleteOverlays(cmd, paths, true, notFound)
+}
+
+// looksLikePath reports whether arg is written as a path. A name can hold a slash, so an absolute one must exist.
+func looksLikePath(arg string) bool {
+	for _, prefix := range []string{"./", "../", "~/"} {
+		if strings.HasPrefix(arg, prefix) {
+			return true
+		}
+	}
+	return arg == "." || arg == ".." || filepath.IsAbs(arg) && utils.CheckPath(arg) == nil
 }
 
 // removalItem is something to remove: an installed name with its file, or a
@@ -250,48 +286,35 @@ func (it removalItem) label() string {
 //   - notFound are the exact names that matched nothing; they are reported as kept.
 //   - A name installed in several layers is refused unless --layer chose one.
 func deleteOverlays(cmd *cobra.Command, paths []string, printListing bool, notFound []string) error {
-	allCopies, err := getAllOverlayCopies()
-	if err != nil {
-		return err
-	}
-
 	var kept []report.Kept
 	for _, term := range notFound {
 		kept = append(kept, report.Kept{Overlay: report.Overlay{Name: term}, Reason: report.KeptNotFound})
 	}
-	if len(paths) == 0 {
-		return finishOverlayRemoval(cmd, nil, kept, false)
-	}
-
 	items := make([]removalItem, len(paths))
 	for i, path := range paths {
 		items[i] = removalItem{name: image.InstalledName(path), path: path}
 	}
 
-	// When not scoped, refuse to remove overlays present in multiple dirs
 	if !isScoped(cmd) {
-		var ambiguous []string
+		// The caller reported a directory that cannot be read.
+		copies, _ := image.ScanOverlays(image.ScanOptions{})
+		var ambiguous, lines []string
 		for _, it := range items {
-			if len(allCopies[it.name]) > 1 && !slices.Contains(ambiguous, it.name) {
-				ambiguous = append(ambiguous, it.name)
+			if len(copies[it.name]) < 2 || slices.Contains(ambiguous, it.name) {
+				continue
 			}
+			ambiguous = append(ambiguous, it.name)
+			lines = append(lines, "  "+it.name+config.LayerNote(copies[it.name]...))
+			kept = append(kept, report.Kept{Overlay: report.Overlay{Name: it.name}, Reason: report.KeptAmbiguous,
+				Error: "installed in several layers; choose one with --layer"})
 		}
 		if len(ambiguous) > 0 {
-			if !removeJSON {
-				utils.PrintWarning("The following overlays exist in multiple layers. Use --layer to pick one:")
-			}
-			for _, name := range ambiguous {
-				if !removeJSON {
-					fmt.Printf("  %s\n", name)
-					for _, p := range allCopies[name] {
-						dir := filepath.Dir(p)
-						fmt.Printf("    %s %s\n", dir, utils.StyleDim("("+string(config.ClassifyDataDir(dir))+")"))
-					}
+			if removeJSON {
+				if err := writeRemovalDoc(cmd.OutOrStdout(), removePreview, nil, kept); err != nil {
+					return err
 				}
-				kept = append(kept, report.Kept{Overlay: report.Overlay{Name: name}, Reason: report.KeptAmbiguous,
-					Error: "installed in several layers; choose one with --layer"})
 			}
-			return finishOverlayRemoval(cmd, nil, kept, true)
+			return fmt.Errorf("%w:\n%s", errSeveralLayers, strings.Join(lines, "\n"))
 		}
 	}
 
@@ -319,7 +342,7 @@ func deleteOverlays(cmd *cobra.Command, paths []string, printListing bool, notFo
 		}
 	}
 
-	if !confirmOverlayRemoval(cmd, len(items), "overlay(s)") {
+	if !confirmOverlayRemoval(cmd, len(items), "overlay") {
 		return nil
 	}
 	return removeItems(cmd, items, kept)
@@ -332,7 +355,7 @@ func confirmOverlayRemoval(cmd *cobra.Command, n int, what string) bool {
 		return true
 	}
 	fmt.Fprint(os.Stderr, "\n")
-	return utils.Confirm(cmd.Context(), os.Stderr, fmt.Sprintf("Remove %d %s? Cannot be undone. [y/N]: ", n, what))
+	return utils.Confirm(cmd.Context(), os.Stderr, fmt.Sprintf("Remove %d %s? Cannot be undone. [y/N]: ", n, plural(what, n)))
 }
 
 // removeExternalOverlays removes overlay files specified by direct path.
@@ -343,11 +366,13 @@ func removeExternalOverlays(cmd *cobra.Command, paths []string) error {
 	for _, p := range paths {
 		abs, err := filepath.Abs(p)
 		if err != nil {
-			utils.PrintWarning("Cannot resolve path %s: %v", p, err)
+			return err
+		}
+		if slices.ContainsFunc(items, func(it removalItem) bool { return it.path == abs }) {
 			continue
 		}
 		if err := utils.CheckFile(abs); err != nil {
-			utils.PrintWarning("%s %v", abs, err)
+			utils.PrintError("%s %v", displayPath(abs), err)
 			entry := report.Kept{Location: report.Location{Path: abs}, Reason: report.KeptNotFound}
 			if !errors.Is(err, utils.ErrFileNotFound) {
 				entry.Reason, entry.Error = report.KeptFailed, err.Error()
@@ -358,7 +383,7 @@ func removeExternalOverlays(cmd *cobra.Command, paths []string) error {
 		items = append(items, removalItem{path: abs})
 	}
 	if len(items) == 0 {
-		return finishOverlayRemoval(cmd, nil, kept, false)
+		return finishOverlayRemoval(cmd, nil, kept)
 	}
 
 	if !removeJSON {
@@ -367,7 +392,7 @@ func removeExternalOverlays(cmd *cobra.Command, paths []string) error {
 			fmt.Printf("  %s\n", it.path)
 		}
 	}
-	if !confirmOverlayRemoval(cmd, len(items), "overlay file(s)") {
+	if !confirmOverlayRemoval(cmd, len(items), "overlay file") {
 		return nil
 	}
 	return removeItems(cmd, items, kept)
@@ -384,41 +409,42 @@ func removeItems(cmd *cobra.Command, items []removalItem, kept []report.Kept) er
 		case "":
 			removed = append(removed, report.Removed{Overlay: rec.Overlay, Location: rec.Location})
 			if !removePreview && !removeJSON {
-				utils.PrintSuccess("Overlay %s removed%s.", it.label(), config.LayerNote(it.path))
+				utils.PrintSuccess("Removed %s%s.", it.label(), config.LayerNote(it.path))
 			}
 			continue
-		case report.KeptProtected:
-			if !removeJSON {
-				utils.PrintWarning("Overlay %s is in a read-only directory and cannot be removed.", it.label())
-			}
-		case report.KeptInUse:
-			if !removeJSON {
-				utils.PrintError("Cannot remove %s: %v", it.label(), err)
-			}
-		default:
-			if !removeJSON {
-				utils.PrintError("Failed to remove overlay %s: %v", it.label(), err)
-			}
 		}
-		rec.Reason = reason
-		if err != nil {
-			rec.Error = err.Error()
+		if !removeJSON {
+			utils.PrintError("Cannot remove %s%s: %s", it.label(), config.LayerNote(it.path), keptReason(it.path, err))
 		}
+		rec.Reason, rec.Error = reason, err.Error()
 		kept = append(kept, rec)
 	}
-	return finishOverlayRemoval(cmd, removed, kept, false)
+	return finishOverlayRemoval(cmd, removed, kept)
+}
+
+// keptReason is err for a message that names the overlay already: a leading path becomes "it".
+func keptReason(path string, err error) string {
+	if rest, ok := strings.CutPrefix(err.Error(), path+" "); ok {
+		return "it " + rest
+	}
+	return utils.WithoutPath(err).Error()
 }
 
 // removeOne removes one overlay file and its .env sidecar, or with preview only
-// checks that it could be: the directory is writable and no process holds the
-// file. It returns why it was kept, or "" when it was removed.
+// checks that it could be: the directory and the file are writable and no process
+// holds the file. It returns why it was kept, or "" when it was removed.
 func removeOne(it removalItem, preview bool) (string, error) {
 	if !utils.CanWriteToDir(filepath.Dir(it.path)) {
-		return report.KeptProtected, nil
+		return report.KeptProtected, errFolderReadOnly
 	}
 	lock, err := image.AcquireLock(it.path, true)
-	if err != nil {
+	switch {
+	case errors.Is(err, image.ErrInUse):
 		return report.KeptInUse, err
+	case errors.Is(err, image.ErrProtected):
+		return report.KeptProtected, err
+	case err != nil:
+		return report.KeptFailed, err
 	}
 	lock.Close()
 	if preview {
@@ -450,22 +476,15 @@ func removalRecord(it removalItem) report.Kept {
 	return rec
 }
 
-// finishOverlayRemoval prints the document under --json, and returns the error a removal that left something behind ends with.
-// refused marks a removal that did not start.
-func finishOverlayRemoval(cmd *cobra.Command, removed []report.Removed, kept []report.Kept, refused bool) error {
+// finishOverlayRemoval prints the document under --json, and returns an error when an overlay that was named or selected was kept.
+func finishOverlayRemoval(cmd *cobra.Command, removed []report.Removed, kept []report.Kept) error {
 	if removeJSON {
 		if err := writeRemovalDoc(cmd.OutOrStdout(), removePreview, removed, kept); err != nil {
 			return err
 		}
 	}
-	stuck := 0
-	for _, k := range kept {
-		if k.Reason != report.KeptNotFound {
-			stuck++
-		}
-	}
-	if stuck > 0 || refused {
-		return fmt.Errorf("%d overlay(s) could not be removed", stuck)
+	if n := len(kept); n > 0 {
+		return fmt.Errorf("%d %s not removed", n, plural("overlay", n))
 	}
 	return nil
 }
@@ -477,26 +496,4 @@ func writeRemovalDoc(w io.Writer, preview bool, removed []report.Removed, kept [
 		return report.Write(w, &report.RemovalPlan{WouldRemove: removed, Kept: kept})
 	}
 	return report.Write(w, &report.Removal{Removed: removed, Kept: kept})
-}
-
-// getAllOverlayCopies returns all paths for each overlay name across all image dirs.
-// Unlike getInstalledOverlaysMapIn, this stores every copy, not just the highest-priority one.
-func getAllOverlayCopies() (map[string][]string, error) {
-	copies, err := image.ScanOverlays(image.ScanOptions{})
-	if err != nil {
-		utils.PrintWarning("%v", err)
-	}
-	return copies, nil
-}
-
-// getInstalledOverlaysMapIn returns the path of each installed overlay in dirs, or in every search path when dirs is nil.
-//   - A name in several of them is the nearest copy.
-//   - Names resolve within dirs only, so a copy shadowed by a nearer layer stays reachable.
-func getInstalledOverlaysMapIn(dirs []string) (map[string]string, error) {
-	scan, err := image.ScanOverlays(image.ScanOptions{Dirs: dirs})
-	if err != nil {
-		// An unreadable directory costs the overlays in it, not the command.
-		utils.PrintWarning("%v", err)
-	}
-	return image.FirstPaths(scan), nil
 }

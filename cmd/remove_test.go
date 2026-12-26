@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -149,6 +150,63 @@ func TestRemoveOne(t *testing.T) {
 	}
 }
 
+// A file whose write bits are cleared is protected, not in use.
+func TestRemoveOneKeepsAWriteProtectedFile(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can write anywhere")
+	}
+	file := filepath.Join(t.TempDir(), "tool--1.sqf")
+	if err := os.WriteFile(file, []byte("x"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	reason, err := removeOne(removalItem{name: "tool/1", path: file}, false)
+	if reason != report.KeptProtected || !utils.FileExists(file) {
+		t.Errorf("reason = %q, file there = %v, want it kept as protected", reason, utils.FileExists(file))
+	}
+	if got := keptReason(file, err); got != "it is write-protected; chmod +w to allow changes" {
+		t.Errorf("reason reads %q", got)
+	}
+}
+
+func TestRemoveRefusals(t *testing.T) {
+	near, far := t.TempDir(), t.TempDir()
+	for _, p := range []string{filepath.Join(near, "star--2.7.sqf"), filepath.Join(far, "star--2.7.sqf"), filepath.Join(far, "lima--2.sqf")} {
+		if err := os.WriteFile(p, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	prevPaths, prevYes, prevJSON := config.GlobalDataPaths, utils.YesMode, removeJSON
+	t.Cleanup(func() { config.GlobalDataPaths, utils.YesMode, removeJSON = prevPaths, prevYes, prevJSON })
+	config.GlobalDataPaths.ImagesDirs = []string{near, far}
+	utils.YesMode, removeJSON = true, false
+
+	for _, tc := range []struct {
+		args []string
+		want error
+	}{
+		{[]string{"nosuch"}, errNoInstalledMatch},
+		{[]string{"./star"}, errNotOverlayFile},
+		{[]string{near}, errNotOverlayFile},
+		{[]string{"."}, errNotOverlayFile},
+		{[]string{"/2.8"}, errNoInstalledMatch},
+		{[]string{"a.sqf", "star"}, errFilesAndNames},
+		{[]string{"star", "2.7"}, errSeveralLayers},
+	} {
+		if err := runRemove(&cobra.Command{}, tc.args); !errors.Is(err, tc.want) {
+			t.Errorf("remove %v: err = %v, want %v", tc.args, err, tc.want)
+		}
+	}
+	scoped := &cobra.Command{}
+	scoped.Flags().String("layer", "user", "")
+	if err := runRemove(scoped, []string{"a.sqf"}); !errors.Is(err, errLayerWithFiles) {
+		t.Errorf("a file with --layer: err = %v, want %v", err, errLayerWithFiles)
+	}
+	// The overlay that is installed goes, and the missing one still fails the command.
+	if err := runRemove(&cobra.Command{}, []string{"lima/2", "lima/3"}); err == nil || utils.FileExists(filepath.Join(far, "lima--2.sqf")) {
+		t.Errorf("err = %v, want lima/2 removed and lima/3 reported", err)
+	}
+}
+
 func TestRemoveOneKeepsWhatIsInAReadOnlyDirectory(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "tool--1.sqf")
@@ -171,8 +229,8 @@ func TestRemoveOneKeepsWhatIsInAReadOnlyDirectory(t *testing.T) {
 	}
 }
 
-// A preview writes would_remove, a real run removed. A name that was never
-// installed is not a failure, but one that could not be removed is.
+// A preview writes would_remove, a real run removed. Anything
+// kept fails the command, a name that is not installed too.
 func TestFinishOverlayRemoval(t *testing.T) {
 	defer func(j, d bool) { removeJSON, removePreview = j, d }(removeJSON, removePreview)
 	removed := []report.Removed{{Overlay: report.Overlay{Name: "tool/1"}}}
@@ -185,7 +243,7 @@ func TestFinishOverlayRemoval(t *testing.T) {
 		removeJSON, removePreview = true, tc.preview
 		var out bytes.Buffer
 		cmd.SetOut(&out)
-		if err := finishOverlayRemoval(cmd, removed, nil, false); err != nil {
+		if err := finishOverlayRemoval(cmd, removed, nil); err != nil {
 			t.Fatal(err)
 		}
 		var doc map[string]json.RawMessage
@@ -199,10 +257,10 @@ func TestFinishOverlayRemoval(t *testing.T) {
 
 	removeJSON, removePreview = true, false
 	cmd.SetOut(&bytes.Buffer{})
-	if err := finishOverlayRemoval(cmd, nil, []report.Kept{{Reason: report.KeptNotFound}}, false); err != nil {
-		t.Errorf("a name that was not installed failed the command: %v", err)
+	if err := finishOverlayRemoval(cmd, nil, []report.Kept{{Reason: report.KeptNotFound}}); err == nil {
+		t.Error("a name that is not installed did not fail the command")
 	}
-	if err := finishOverlayRemoval(cmd, nil, []report.Kept{{Reason: report.KeptInUse}}, false); err == nil {
+	if err := finishOverlayRemoval(cmd, nil, []report.Kept{{Reason: report.KeptInUse}}); err == nil {
 		t.Error("an overlay in use did not fail the command")
 	}
 }

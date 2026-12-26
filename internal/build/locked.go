@@ -47,6 +47,8 @@ type LockedSpec struct {
 	// Output is where the finished image lands. The caller owns it: nothing
 	// here installs, and a flat name is never claimed.
 	Output string
+	// Label is what messages call the build, since Output is a staging path. Empty names Output.
+	Label string
 	// Answers are the recipe's asked #INPUT: answers, in declaration order. Supplied
 	// per invocation because they are never recorded.
 	Answers []string
@@ -113,6 +115,7 @@ func NewLockedObject(ctx context.Context, spec LockedSpec) (*BuildObject, error)
 		tgt:          targetFor(output),
 		submitJob:    scheduler.Enabled(),
 		locked:       true,
+		label:        spec.Label,
 		lockedKeys:   manifest.Keys,
 		inputAnswers: slices.Clone(spec.Answers),
 	}

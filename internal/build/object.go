@@ -88,6 +88,8 @@ type BuildObject struct {
 	// catalog: dependencies are mounted at supplied paths, the upstream digest
 	// is the recorded one, and the output belongs to the caller.
 	locked bool
+	// label is what messages call a locked build, empty for any other.
+	label string
 	// lockedKeys are the keys the lock recorded. Only their schemes are used —
 	// a rebuild derives with those rather than with the current pair, so a
 	// scheme that shipped since does not make the result incomparable.

@@ -150,8 +150,11 @@ func ensureWorkspaceRoot(b *BuildObject) error {
 	return nil
 }
 
-// Label is what messages call the build: its name in an images directory, else the path of the file it writes.
+// Label is what messages call the build: what a locked build was given, else its name in an images directory, else the path of the file it writes.
 func (b *BuildObject) Label() string {
+	if b.label != "" {
+		return b.label
+	}
 	if b.storeOverflow || b.addressedByName() {
 		return b.spec.Image.Name
 	}
@@ -159,7 +162,11 @@ func (b *BuildObject) Label() string {
 }
 
 // logInstalled says where publish put the build, by layer. path is what publish returned.
+//   - A locked build says nothing: its caller checks the result before it installs it.
 func (b *BuildObject) logInstalled(ctx context.Context, path string) {
+	if b.locked {
+		return
+	}
 	where := " installed"
 	if path != b.tgt.Path {
 		where = " installed in the store"

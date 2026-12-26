@@ -793,8 +793,8 @@ func GetRunningServerPort() int {
 
 // GetServerSavedPortPath returns the path to the shared saved-port file.
 // Path: ~/.local/state/condatainer/server.port
-// Written by "server start --port" so the same port is reused on subsequent starts
-// across all login nodes.
+// It holds the port of the first start, or the last one given with --port, so later starts
+// on any login node use the same one.
 func GetServerSavedPortPath() string {
 	stateDir := GetUserStateDir()
 	if stateDir == "" {
@@ -803,7 +803,7 @@ func GetServerSavedPortPath() string {
 	return filepath.Join(stateDir, "server.port")
 }
 
-// ReadSavedServerPort reads the port saved by a previous "server start --port" call.
+// ReadSavedServerPort reads the port saved by an earlier start.
 // Returns 0 if no port has been saved or the file cannot be read.
 func ReadSavedServerPort() int {
 	path := GetServerSavedPortPath()

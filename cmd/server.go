@@ -27,7 +27,7 @@ var serverCmd = &cobra.Command{
 Server (start, stop, restart, status):
 - It runs on the login node at http://localhost:PORT/.
 - It gives a web dashboard and a proxy to helper apps on compute nodes.
-- A port given with --port is remembered for later starts.
+- The port is remembered after the first start.
 - The token is private, and a restart keeps it.
 
 Worker (worker, launch):
@@ -71,22 +71,26 @@ func rotateServerToken() error {
 	return nil
 }
 
+// startDaemon forks the server on a port. Tests replace it.
+var startDaemon = startServerDaemon
+
 // startServerOn starts the server on asked, else on last, the port of the server before it, else on the saved port, else on a free one.
-//   - A port that was asked for is saved for later starts, once the server runs on it.
+//   - The port is saved for later starts when it was asked for, or when none is saved.
 func startServerOn(asked, last int, daemon bool) error {
-	port := cmp.Or(asked, last, config.ReadSavedServerPort())
+	saved := config.ReadSavedServerPort()
+	port := cmp.Or(asked, last, saved)
 	if port == 0 {
 		var err error
 		if port, err = pickFreePort(); err != nil {
 			return err
 		}
 	}
-	if err := startServerDaemon(port, daemon); err != nil {
+	if err := startDaemon(port, daemon); err != nil {
 		return err
 	}
-	if asked != 0 {
-		if err := config.SaveServerPort(asked); err != nil {
-			utils.PrintWarning("Port %d is not remembered for the next start: %v", asked, err)
+	if asked != 0 || saved == 0 {
+		if err := config.SaveServerPort(port); err != nil {
+			utils.PrintWarning("Port %d is not remembered for the next start: %v", port, err)
 		}
 	}
 	return nil

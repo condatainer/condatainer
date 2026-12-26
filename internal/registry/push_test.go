@@ -279,10 +279,12 @@ func TestPublishOfAPublishedBuildUploadsNothing(t *testing.T) {
 	clear(manifests.byDigest)
 	manifests.Unlock()
 	f.manifestGets = 0
-	var shown PublishPlan
-	req := f.request(source)
-	req.Confirm = func(plan PublishPlan) bool { shown = plan; return true }
-	if _, err := Publish(ctx, req); err != nil {
+	p, err := Prepare(ctx, f.request(source))
+	if err != nil {
+		t.Fatal(err)
+	}
+	shown := p.Plan
+	if _, err := p.Publish(ctx); err != nil {
 		t.Fatalf("finishing publish: %v", err)
 	}
 	for _, tag := range []string{tags.Name, tags.Equiv} {
@@ -319,10 +321,12 @@ func TestPublishAnotherBuildMovesTheNameTag(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var shown PublishPlan
-	req := restricted(second)
-	req.Confirm = func(plan PublishPlan) bool { shown = plan; return true }
-	newDesc, err := Publish(ctx, req)
+	p, err := Prepare(ctx, restricted(second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	shown := p.Plan
+	newDesc, err := p.Publish(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -430,20 +434,24 @@ func TestPublishReportsAnotherOrNoCollection(t *testing.T) {
 	unrecorded, _ := packImage(t, imageSpec{name: "hello/1.0", recipe: "#!/bin/bash\nbuild\n"})
 	f := newFakeRegistry(t)
 	push := func(path, collection string, agree bool) (*CollectionMismatch, error) {
-		var shown *CollectionMismatch
 		req := f.request(path)
 		req.Audience, req.Collection = Restricted, collection
-		req.Confirm = func(plan PublishPlan) bool { shown = plan.Mismatch; return agree }
-		_, err := Publish(context.Background(), req)
-		return shown, err
+		p, err := Prepare(context.Background(), req)
+		if err != nil {
+			return nil, err
+		}
+		if agree {
+			_, err = p.Publish(context.Background())
+		}
+		return p.Plan.Mismatch, err
 	}
 
 	got, err := push(recorded, "https://example.org/other", false)
-	if !errors.Is(err, ErrDeclined) || got == nil || got.Recorded != "https://example.org/recipes" || got.Expected != "https://example.org/other" {
-		t.Fatalf("another collection: mismatch = %+v, err = %v; want it shown and declined", got, err)
+	if err != nil || got == nil || got.Recorded != "https://example.org/recipes" || got.Expected != "https://example.org/other" {
+		t.Fatalf("another collection: mismatch = %+v, err = %v; want it shown", got, err)
 	}
 	if len(f.tags) != 0 {
-		t.Errorf("a declined push published anyway: %v", f.tags)
+		t.Errorf("preparing a push published it: %v", f.tags)
 	}
 	got, err = push(unrecorded, "https://example.org/other", true)
 	if err != nil || got == nil || got.Recorded != "" {
@@ -458,13 +466,13 @@ func TestPublishReportsAnotherOrNoCollection(t *testing.T) {
 	}
 }
 
-func TestPushRefusesAWritableOverlay(t *testing.T) {
+func TestPushRefusesAnEnvironmentOverlay(t *testing.T) {
 	f := newFakeRegistry(t)
 	_, err := Push(context.Background(), "/images/dev.img", f.base(), "cnt", []string{"dev__amd64"}, nil)
 	if err == nil {
-		t.Fatal("a writable overlay was pushed")
+		t.Fatal("an environment overlay was pushed")
 	}
-	if !strings.Contains(err.Error(), "never distributed") {
+	if !strings.Contains(err.Error(), "environment overlay") {
 		t.Errorf("the refusal does not say why: %v", err)
 	}
 }
@@ -565,34 +573,6 @@ func TestPublishKeepsTheSourceAnnotationUsable(t *testing.T) {
 	}
 }
 
-// A declined confirmation ends the push before anything is uploaded, and the
-// plan it was shown names the destination.
-func TestPublishStopsWhenTheConfirmationIsDeclined(t *testing.T) {
-	requireSquashfsTools(t)
-	source, m := packImage(t, imageSpec{
-		name: "grch38/genome/gencode49", typ: artifact.TypeData, recipe: "#!/bin/bash\nbuild index\n",
-	})
-	f := newFakeRegistry(t)
-	ctx := context.Background()
-
-	var shown PublishPlan
-	req := f.request(source)
-	req.Confirm = func(plan PublishPlan) bool { shown = plan; return false }
-	_, err := Publish(ctx, req)
-	if !errors.Is(err, ErrDeclined) {
-		t.Fatalf("err = %v, want ErrDeclined", err)
-	}
-	if shown.Layers < 1 || shown.LayerSize <= 0 {
-		t.Errorf("plan has no layer plan: %+v", shown)
-	}
-	if shown.Name != m.Name || shown.Size == 0 || !strings.HasPrefix(shown.Reference, f.base()) {
-		t.Errorf("plan = %+v", shown)
-	}
-	if _, err := Lookup(ctx, f.base(), "cnt", Address{Name: m.Name}); !errors.Is(err, ErrNotFound) {
-		t.Errorf("a declined push uploaded the artifact: %v", err)
-	}
-}
-
 // Prepare reads and checks and moves no bytes: the plan names the artifact, its
 // keys and its destination, and publishing it afterwards makes what was planned.
 // A build already there is complete, with the manifest it is published as.
@@ -611,7 +591,8 @@ func TestPrepareMovesNothingAndPublishesWhatItPlanned(t *testing.T) {
 	plan := prepared.Plan
 	if plan.Name != m.Name || plan.Type != artifact.TypeData || plan.Arch != m.Platform.Arch ||
 		plan.Identity != m.Keys.Identity || plan.Equiv != m.Keys.Equiv ||
-		plan.Repository != f.base()+"/cnt" || plan.Existing || plan.Digest != "" || len(plan.Tags) == 0 {
+		plan.Repository != f.base()+"/cnt" || plan.Existing || plan.Digest != "" || len(plan.Tags) == 0 ||
+		plan.Size == 0 || plan.Layers < 1 || plan.LayerSize <= 0 {
 		t.Errorf("plan = %+v", plan)
 	}
 	if prepared.Complete() || len(f.blobs) != 0 {

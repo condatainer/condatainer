@@ -18,6 +18,7 @@ import (
 	"log/slog"
 	"strings"
 
+	"github.com/condatainer/condatainer/internal/logging"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
@@ -42,11 +43,13 @@ func (h *Handler) Enabled(_ context.Context, level slog.Level) bool {
 func (h *Handler) Handle(_ context.Context, r slog.Record) error {
 	var kind string
 	var extras []string
+	var attrs []slog.Attr
 	visit := func(a slog.Attr) {
 		if a.Key == "kind" {
 			kind = a.Value.String()
 			return
 		}
+		attrs = append(attrs, a)
 		extras = append(extras, fmt.Sprintf("%s=%v", a.Key, a.Value.Any()))
 	}
 	for _, a := range h.attrs {
@@ -58,7 +61,9 @@ func (h *Handler) Handle(_ context.Context, r slog.Record) error {
 	})
 
 	msg := r.Message
-	if len(extras) > 0 {
+	if kind == "progress" {
+		msg = logging.ProgressText(msg, attrs)
+	} else if len(extras) > 0 {
 		msg = msg + " " + strings.Join(extras, " ")
 	}
 

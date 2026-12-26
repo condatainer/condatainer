@@ -3,15 +3,20 @@ package cmd
 import (
 	"bytes"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/build"
 	"github.com/condatainer/condatainer/internal/catalog"
+	"github.com/condatainer/condatainer/internal/config"
+	"github.com/condatainer/condatainer/internal/registry"
 	"github.com/condatainer/condatainer/internal/report"
 	"github.com/condatainer/condatainer/internal/testenv"
 )
@@ -157,5 +162,50 @@ func TestListRecipesTakesEachArchitecturesVariants(t *testing.T) {
 	got, err := listRecipes(t.Context(), cat, nil, []string{"amd64", "arm64"})
 	if want := []string{"tool/2", "tool/1", "tool/3"}; err != nil || !slices.Equal(got, want) {
 		t.Errorf("listRecipes = %v, %v; want %v", got, err, want)
+	}
+}
+
+// An overlay a public registry refuses is not missing from it: a name asked for says why, and one a pattern found is left out.
+func TestCheckCopiesLeavesOutWhatAPublicRegistryRefuses(t *testing.T) {
+	server := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(server.Close)
+	root := t.TempDir()
+	host := strings.TrimPrefix(server.URL, "http://")
+	for path, content := range map[string]string{
+		"source.json":        `{"schema_version": 1, "oci": {"registry": "` + host + `/lab/cnt"}}`,
+		"recipes/open/1.0":   "#!/bin/bash\n#REDISTRIBUTE: yes\necho $CNT_BUILD_PREFIX\n",
+		"recipes/closed/1.0": "#!/bin/bash\n#REDISTRIBUTE: no\necho $CNT_BUILD_PREFIX\n",
+	} {
+		p := filepath.Join(root, path)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if strings.HasPrefix(path, "recipes") {
+			content = testenv.Recipe(p, content)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	prev := config.Global.Sources
+	config.Global.Sources = []catalog.Spec{{Name: "lab", Base: root}}
+	config.ResetCatalog()
+	t.Cleanup(func() { config.Global.Sources = prev; config.ResetCatalog() })
+
+	names := []string{"open/1.0", "closed/1.0"}
+	for _, tc := range []struct {
+		asked    []string
+		audience registry.Audience
+		copies   int
+		problems int
+	}{
+		{[]string{"*"}, registry.Public, 1, 0},
+		{names, registry.Public, 1, 1},
+		{names, registry.Restricted, 2, 0},
+	} {
+		copies, problems, err := checkCopies(t.Context(), names, tc.asked, []string{"amd64"}, tc.audience)
+		if err != nil || len(copies) != tc.copies || len(problems) != tc.problems {
+			t.Errorf("%v for a %s registry = %+v, %+v, %v", tc.asked, tc.audience, copies, problems, err)
+		}
 	}
 }

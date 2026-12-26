@@ -174,7 +174,7 @@ func (b *BuildObject) planPrebuilt(ctx context.Context, known bool) error {
 			return err
 		}
 		if !found {
-			if miss == missUnavailable {
+			if miss == missUnavailable && !tagOnly(ctx) {
 				logging.FromContext(ctx).Warn(fmt.Sprintf("Cannot fetch prebuilt %s, building from the recipe", b.spec.Image.Name))
 			}
 			b.prebuilt = prebuiltPlan{choice: prebuiltNone, miss: miss}

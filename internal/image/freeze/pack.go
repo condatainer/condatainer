@@ -123,14 +123,18 @@ func Pack(ctx context.Context, opts PackOptions, entries []ext3.Entry, tr Transl
 	if err != nil {
 		return meta.BuildTools{}, err
 	}
+	if err := utils.CreateFileEmpty(target); err != nil {
+		return meta.BuildTools{}, fmt.Errorf("cannot create %s: %w", opts.Target, err)
+	}
 	err = MountedRun(ctx, []Mount{mount},
 		[]string{img, stage, target, mksquashfsBin, fuse2fs}, script, execpkg.IOFromContext(ctx))
 	if err != nil {
 		os.Remove(target)
 		return meta.BuildTools{}, fmt.Errorf("pack %s: %w", opts.Target, err)
 	}
-	if _, err := os.Stat(target); err != nil {
-		return meta.BuildTools{}, fmt.Errorf("pack produced no overlay at %s: %w", opts.Target, err)
+	if info, err := os.Stat(target); err != nil || info.Size() == 0 {
+		os.Remove(target)
+		return meta.BuildTools{}, fmt.Errorf("pack produced no overlay at %s", opts.Target)
 	}
 	return tools, nil
 }

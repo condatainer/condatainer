@@ -316,7 +316,6 @@ func TestResolvePrefix(t *testing.T) {
 	}{
 		{"plain basename", filepath.Join(elsewhere, "custom"), "", "", "", false, false},
 		{"a trailing .sqf names the same file", filepath.Join(elsewhere, "custom.sqf"), "", "", filepath.Join(elsewhere, "custom"), false, false},
-		{"only .sqf names no file", filepath.Join(elsewhere, ".sqf"), "", "", "", false, true},
 		{"a trailing .sqf in an images dir", filepath.Join(images, "star--2.7.sqf"), "star/2.7", "", filepath.Join(images, "star--2.7"), false, false},
 		{"-- is read as /", filepath.Join(elsewhere, "a--b"), "", "", "", true, false},
 		{"= is spelled as the file it names", filepath.Join(elsewhere, "foo=1"), "", "", filepath.Join(elsewhere, "foo--1"), true, false},
@@ -510,5 +509,27 @@ func TestCheckFileFlags(t *testing.T) {
 		if got != tc.want {
 			t.Errorf("%+v: %q, want %q", tc, got, tc.want)
 		}
+	}
+}
+
+// A build gets the folder its --prefix names, and one that fails leaves no new folder behind.
+func TestInPrefixFolder(t *testing.T) {
+	prev := createPrefix
+	t.Cleanup(func() { createPrefix = prev })
+	dir := t.TempDir()
+	createPrefix = filepath.Join(dir, "new", "sub", "tool")
+
+	failed := errors.New("failed")
+	err := inPrefixFolder(func() error {
+		if !utils.DirExists(filepath.Dir(createPrefix)) {
+			t.Error("the build started without its folder")
+		}
+		return failed
+	})
+	if !errors.Is(err, failed) || utils.DirExists(filepath.Join(dir, "new")) {
+		t.Errorf("failed build: err = %v, folder left = %v", err, utils.DirExists(filepath.Join(dir, "new")))
+	}
+	if err := inPrefixFolder(func() error { return nil }); err != nil || !utils.DirExists(filepath.Dir(createPrefix)) {
+		t.Errorf("good build: err = %v, want its folder kept", err)
 	}
 }

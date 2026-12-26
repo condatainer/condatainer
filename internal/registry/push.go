@@ -72,7 +72,7 @@ func (v Audience) Accepts(m meta.Manifest) error {
 	case artifact.TypeOS, artifact.TypeData:
 		return nil
 	}
-	return fmt.Errorf("%s overlays are not published to a %s registry: %s installs software that is not ours to redistribute; declare #REDISTRIBUTE: yes in its recipe if its licence permits it, or push to an endpoint declared restricted", m.Type, v, m.Name)
+	return fmt.Errorf("%s is an %s whose recipe does not declare #REDISTRIBUTE: yes, so a %s registry does not take it; a restricted one does", m.Name, m.Type, v)
 }
 
 // PublishRequest is one artifact and where it is going.
@@ -98,9 +98,6 @@ type PublishRequest struct {
 	// belongs to. An artifact recording another one, or none, is reported in the
 	// plan, since the package links to one code repository.
 	Collection string
-	// Confirm, when set, is asked once the destination is settled and before
-	// any bytes move. Returning false stops the push with ErrDeclined.
-	Confirm func(PublishPlan) bool
 }
 
 // PublishPlan is what a push is about to do, for a caller to show and confirm.
@@ -137,9 +134,6 @@ type CollectionMismatch struct {
 	Recorded, Expected string
 }
 
-// ErrDeclined reports a push its caller's Confirm turned down.
-var ErrDeclined = errors.New("push declined")
-
 // Prepared is a push that has been checked and surveyed, and not yet made. Plan
 // says what it would do.
 type Prepared struct {
@@ -152,7 +146,6 @@ type Prepared struct {
 	tags        Tags
 	annotations map[string]string
 	held        surveyed
-	mismatch    *CollectionMismatch
 }
 
 // Complete reports that the build and all its tags are already published.
@@ -223,7 +216,7 @@ func Prepare(ctx context.Context, req PublishRequest) (*Prepared, error) {
 	// refused: a malformed provenance URL links nothing either way, and it is not
 	// a reason to block distribution.
 	if err := coord.ValidSourceURL(annotations[AnnSource]); err != nil {
-		log.Warn("Dropping the source annotation", "name", m.Name, "err", err)
+		log.Warn(fmt.Sprintf("The published %s links to no code repository: %v", m.Name, err))
 		delete(annotations, AnnSource)
 	}
 	var mismatch *CollectionMismatch
@@ -256,7 +249,7 @@ func Prepare(ctx context.Context, req PublishRequest) (*Prepared, error) {
 		plan.Digest = held.build.Digest.String()
 	}
 	return &Prepared{Plan: plan, req: req, m: m, base: base, repo: repo, repository: repository,
-		tags: tags, annotations: annotations, held: held, mismatch: mismatch}, nil
+		tags: tags, annotations: annotations, held: held}, nil
 }
 
 // Publish makes a prepared push, and returns the manifest descriptor it
@@ -266,33 +259,22 @@ func (p *Prepared) Publish(ctx context.Context) (ocispec.Descriptor, error) {
 	ctx = withPush(ctx)
 	log := logging.FromContext(ctx)
 	if p.Complete() {
-		log.Info("Already published", "name", p.m.Name, "reference", p.Plan.Reference)
+		log.Debug("Already published", "name", p.m.Name, "reference", p.Plan.Reference)
 		return p.held.build, nil
 	}
 	if p.held.built {
-		log.Info("Tagging published build", "name", p.m.Name, "tags", strings.Join(p.held.pending, ", "))
+		log.Debug("Tagging published build", "name", p.m.Name, "tags", strings.Join(p.held.pending, ", "))
 		return p.held.build, tagAll(ctx, p.repository, p.base, p.repo, p.held.build, p.held.pending)
 	}
-	log.Info("Publishing", "name", p.m.Name, "reference", p.Plan.Reference)
+	log.Debug("Publishing", "name", p.m.Name, "reference", p.Plan.Reference)
 	return Push(ctx, p.req.Path, p.base, p.repo, p.tags.List(), p.annotations)
 }
 
-// Publish prepares a push, asks req.Confirm when it has something to do, and
-// makes it.
+// Publish prepares a push and makes it.
 func Publish(ctx context.Context, req PublishRequest) (ocispec.Descriptor, error) {
 	p, err := Prepare(ctx, req)
 	if err != nil {
 		return ocispec.Descriptor{}, err
-	}
-	if !p.Complete() {
-		if req.Confirm != nil {
-			if !req.Confirm(p.Plan) {
-				return ocispec.Descriptor{}, ErrDeclined
-			}
-		} else if p.mismatch != nil {
-			logging.FromContext(ctx).Warn("Overlay was not built from this repository's recipe collection",
-				"name", p.m.Name, "recorded", p.mismatch.Recorded, "repository", p.mismatch.Expected)
-		}
 	}
 	return p.Publish(ctx)
 }
@@ -323,13 +305,13 @@ func survey(ctx context.Context, repository *remote.Repository, tags Tags, ident
 	case errors.Is(classify(err), ErrNotFound):
 		s.pending = append(s.pending, tags.Build)
 	default:
-		return s, classify(err)
+		return s, fmt.Errorf("cannot read %s: %w", repository.Reference, classify(err))
 	}
 	for _, tag := range tags.List()[1:] {
 		current, err := repository.Resolve(ctx, tag)
 		if err != nil {
 			if err = classify(err); !errors.Is(err, ErrNotFound) {
-				return s, err
+				return s, fmt.Errorf("cannot read %s: %w", repository.Reference, err)
 			}
 		} else if s.built && current.Digest == s.build.Digest {
 			continue
@@ -431,6 +413,20 @@ func (c *manifestCapture) Push(ctx context.Context, expected ocispec.Descriptor,
 	}
 	c.raw = raw
 	return c.Repository.Push(ctx, expected, bytes.NewReader(raw))
+}
+
+// AddTags points tags at the manifest digest that "<base>/<repo>" already holds. Nothing is uploaded.
+func AddTags(ctx context.Context, base, repo, digest string, tags []string) error {
+	ctx = withPush(ctx)
+	repository, err := newRepository(base, repo)
+	if err != nil {
+		return err
+	}
+	desc, err := resolveDescriptor(ctx, repository, digest)
+	if err != nil {
+		return fmt.Errorf("cannot resolve %s: %w", FullRef(base, repo, digest), classify(err))
+	}
+	return tagAll(ctx, repository, base, repo, desc, tags)
 }
 
 // tagAll points every tag at desc, in order.

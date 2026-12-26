@@ -285,6 +285,9 @@ func TestPlanGCTakesOnlyWhatNothingServes(t *testing.T) {
 	if plan, _ = PlanGC(ctx, b, "star/1", nil); len(plan.Removes) != 1 || plan.Removes[0].Tags[0] != orphan {
 		t.Errorf("limited to star/1: removes = %+v", plan.Removes)
 	}
+	if _, err := PlanGC(ctx, b, "nosuch/1", nil); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a name with no build = %v, want ErrNotFound", err)
+	}
 }
 
 // A manifest that gained a tag after the plan was made is not removed.

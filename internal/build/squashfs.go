@@ -46,6 +46,9 @@ func createSquashfs(ctx context.Context, b *BuildObject, isData bool, sourceDir,
 	log.Debug("creating SquashFS", "name", b.spec.Image.Name, "sources", sources, "target", targetPath)
 	log.Info("Packing " + b.Label())
 	script := squashfsScript(mksquashfsBin, sources, targetPath, ncpus, b.packMemoryMB(), blockSize, compressArgs, keepAsDirectory)
+	if err := utils.CreateFileEmpty(targetPath); err != nil {
+		return fmt.Errorf("cannot create %s: %w", targetPath, err)
+	}
 	stopFlush := flushWhilePacking(targetPath)
 	runErr := runHostScript(ctx, script, io)
 	stopFlush()
@@ -147,6 +150,7 @@ func runHostScript(ctx context.Context, script string, io execpkg.IO) error {
 //   - -no-xattrs: nothing reads them back, and shared filesystems hand mksquashfs
 //     attributes it cannot store and unsquashfs ones it cannot restore unprivileged.
 //   - -quiet hides the final statistics and keeps the progress bar, the useful output.
+//   - -noappend writes over the empty file the caller made, whose permissions it keeps.
 //   - Quiet mode adds -no-progress.
 func squashfsScript(mksquashfsBin string, sources []string, targetPath string, ncpus, memMB int, blockSize, compressArgs string, keepAsDirectory bool) string {
 	keep := ""
@@ -163,6 +167,6 @@ func squashfsScript(mksquashfsBin string, sources []string, targetPath string, n
 	}
 	return fmt.Sprintf(`
 trap 'exit 130' INT TERM
-%s %s %s -processors %d %s-b %s %s-all-root -no-xattrs -quiet %s%s
+%s %s %s -noappend -processors %d %s-b %s %s-all-root -no-xattrs -quiet %s%s
 `, utils.ShellWord(mksquashfsBin), utils.ShellWords(sources), utils.ShellWord(targetPath), ncpus, mem, blockSize, keep, progress, compressArgs)
 }

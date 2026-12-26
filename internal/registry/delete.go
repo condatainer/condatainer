@@ -96,7 +96,7 @@ func (b standardBackend) Manifests(ctx context.Context) ([]Held, error) {
 				descs[i], found[i] = desc, true
 			case errors.Is(classify(err), ErrNotFound):
 			default:
-				return classify(err)
+				return fmt.Errorf("cannot read tag %s: %w", tag, classify(err))
 			}
 			return nil
 		})

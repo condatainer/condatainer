@@ -1,7 +1,6 @@
 package publish
 
 import (
-	"context"
 	"fmt"
 	"maps"
 	"slices"
@@ -9,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/artifact/meta"
-	"github.com/condatainer/condatainer/internal/logging"
 	"github.com/condatainer/condatainer/internal/project/lock"
 	"github.com/condatainer/condatainer/internal/registry"
 )
@@ -21,7 +19,7 @@ const (
 	// Upload sends the payload.
 	Upload Disposition = "upload"
 	// Present skips it: the destination already holds this exact identity, so
-	// the tags are re-applied and the digest recorded without a transfer.
+	// the digest is recorded and any missing tag added without a transfer.
 	Present Disposition = "present"
 	// Served skips it: a collection already publishes this exact identity, so
 	// the location is recorded and nothing is uploaded.
@@ -42,13 +40,15 @@ type Step struct {
 	// Destination is the project-relative path a `path:` pin lives at.
 	// Empty means the artifact is addressed by identity in an images root.
 	Destination string
-	// Tags are what this artifact publishes under, canonical first.
+	// Tags are what this artifact publishes under, canonical first. One already present lists only the tags to add.
 	Tags []string
 	// Remote is the location to record: what an upload will create, or where an
 	// existing copy was found.
 	Remote *lock.Remote
 	// Recorded are the locations the lock already records for this artifact.
 	Recorded []lock.Remote
+	// Restricted reports that a served copy is only in a restricted registry, while this push is to a public one.
+	Restricted bool
 	// Reason explains a refusal.
 	Reason string
 	// Channels are a Conda build's recorded channels, reported and never judged:
@@ -56,6 +56,9 @@ type Step struct {
 	// interpreted safely, so the operator is shown what went into the solve.
 	Channels []string
 }
+
+// refusal is the plan problem a refused step raises.
+func (s Step) refusal() string { return s.Name + ": " + s.Reason }
 
 // Plan is what a push will publish, and everything that would prevent it.
 type Plan struct {
@@ -100,7 +103,7 @@ type Options struct {
 // Everything network-shaped is left to the caller: this decides the set, the
 // tags, and the refusals from the checkout alone, so `--dry-run` can answer the
 // expensive questions cheaply and a real push can refuse before its first byte.
-func Build(ctx context.Context, root string, l *lock.Lock, verified *lock.Verified, opts Options) (*Plan, error) {
+func Build(root string, l *lock.Lock, verified *lock.Verified, opts Options) (*Plan, error) {
 	destination := strings.TrimSpace(l.OCI.Push)
 	if destination == "" {
 		return nil, fmt.Errorf("this project records no registry; set one with `condatainer project registry set`")
@@ -140,13 +143,10 @@ func Build(ctx context.Context, root string, l *lock.Lock, verified *lock.Verifi
 	}
 	for _, step := range plan.Steps {
 		if step.Disposition == Refused {
-			plan.Problems = append(plan.Problems, fmt.Sprintf("%s: %s", step.Name, step.Reason))
+			plan.Problems = append(plan.Problems, step.refusal())
 		}
 	}
 	plan.Ambiguous = dropAmbiguousPlainTags(plan)
-	for _, name := range plan.Ambiguous {
-		logging.FromContext(ctx).Warn("Two pins share a name, so neither takes the plain tag", "name", name)
-	}
 	if err := checkTagCollisions(plan); err != nil {
 		plan.Problems = append(plan.Problems, err.Error())
 	}
@@ -156,7 +156,7 @@ func Build(ctx context.Context, root string, l *lock.Lock, verified *lock.Verifi
 // planStep decides one artifact's tags and whether the endpoint will take it.
 func planStep(step Step, entry *lock.Entry, audience registry.Audience) Step {
 	if err := audience.Accepts(entry.Manifest); err != nil {
-		step.Disposition, step.Reason = Refused, err.Error()
+		step.Disposition, step.Reason = Refused, strings.TrimPrefix(err.Error(), step.Name+" ")
 		return step
 	}
 	tags, err := registry.TagsFor(entry.Manifest, registry.TagRequest{Name: true})

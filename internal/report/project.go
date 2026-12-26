@@ -45,7 +45,7 @@ type ProjectSteps struct {
 }
 
 // ProjectPush is a Push of a project's lock.
-//   - Digest is the manifest the lock records for it, and Tags are empty for a copy that is already there.
+//   - Digest is the manifest the lock records for it, and Tags are only the ones added for a copy that is already there.
 //   - Served is where a source already publishes the overlay, so nothing is uploaded.
 //   - Channels are the Conda channels a build was solved from, reported and never judged.
 type ProjectPush struct {

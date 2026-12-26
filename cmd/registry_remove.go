@@ -13,13 +13,15 @@ func newRegistryRemoveCommand(opts *registryOptions) *cobra.Command {
 		Short: "Remove published overlays from a source's registry",
 		Long: `Remove published overlays from a source's registry.
 
-- name@identity removes one build on every architecture.
-- A name alone removes all builds.
-- The name moves to the newest other build if it installed the removed one.
+What to remove:
+- name@identity removes one build, on every architecture.
+- A name alone removes all its builds.
+
+What happens:
+- It lists what it removes and asks first.
+- If the name installed the removed build, it moves to the newest one left.
 - A project that pins a removed build can no longer download it.`,
-		Example: `  # One build, every architecture
-  condatainer registry remove star/2.7.11b@9f2c1ab --source lab
-  # All builds, arm64 only
+		Example: `  condatainer registry remove star/2.7.11b@9f2c1ab --source lab
   condatainer registry remove star/2.7.11b --source lab --arch arm64`,
 		Args:         cobra.ExactArgs(1),
 		SilenceUsage: true,

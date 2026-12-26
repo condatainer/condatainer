@@ -2,8 +2,14 @@ package publish
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
+	"path"
 	"strings"
 	"testing"
+
+	"github.com/opencontainers/go-digest"
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/project/lock"
@@ -17,7 +23,7 @@ func buildPlan(t *testing.T, root string, l *lock.Lock, opts Options) *Plan {
 	if len(problems) > 0 {
 		t.Fatalf("fixture does not verify: %v", problems)
 	}
-	plan, err := Build(context.Background(), root, l, verified, opts)
+	plan, err := Build(root, l, verified, opts)
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -63,7 +69,7 @@ func TestBuildRefusesWithoutADestination(t *testing.T) {
 	root := projectRoot(t)
 	l := lock.New()
 	verified, _ := lock.Verify(root, l)
-	_, err := Build(context.Background(), root, l, verified, Options{})
+	_, err := Build(root, l, verified, Options{})
 	if err == nil || !strings.Contains(err.Error(), "project registry set") {
 		t.Errorf("err = %v, want one naming `project registry set`", err)
 	}
@@ -91,6 +97,70 @@ func TestBuildRefusesWhatTheEndpointWillNotTake(t *testing.T) {
 	l.OCI.Audience = "restricted"
 	if plan := buildPlan(t, root, l, Options{}); plan.Steps[0].Disposition != Upload {
 		t.Errorf("a restricted endpoint refused an app: %#v", plan.Steps[0])
+	}
+}
+
+// A copy the source's registry serves is never uploaded, so the endpoint's rule does not stop the push.
+func TestRefineSettlesARefusalTheSourceServes(t *testing.T) {
+	root := projectRoot(t)
+	served := vendorApp(t, root, "star/2.7.11b", "echo star\n")
+	l := lockWith(t, root, "127.0.0.1:1/p/cnt")
+	l.Pins["star/2.7.11b"] = pinOf(served)
+	cat := collection(t, serveManifest(t, nil))
+
+	plan := buildPlan(t, root, l, Options{})
+	Refine(context.Background(), root, plan, cat, Options{})
+	if step := plan.Steps[0]; step.Disposition != Served || step.Reason != "" {
+		t.Errorf("a refused overlay its source serves = %+v, want served", step)
+	}
+	if !plan.Complete() {
+		t.Errorf("a settled refusal left problems: %v", plan.Problems)
+	}
+
+	plan = buildPlan(t, root, l, Options{All: true})
+	Refine(context.Background(), root, plan, cat, Options{All: true})
+	if plan.Steps[0].Disposition != Refused || plan.Complete() {
+		t.Errorf("--all did not keep the refusal: %+v", plan.Steps[0])
+	}
+
+	plan = buildPlan(t, root, l, Options{})
+	Refine(context.Background(), root, plan, collection(t, "127.0.0.1:1"), Options{})
+	if plan.Steps[0].Disposition != Refused || plan.Complete() {
+		t.Errorf("a source that does not answer settled the refusal: %+v", plan.Steps[0])
+	}
+}
+
+// Only a public project whose overlay is nowhere but in a restricted registry is marked.
+func TestRefineMarksACopyOthersMayNotGet(t *testing.T) {
+	root := projectRoot(t)
+	app := vendorApp(t, root, "star/2.7.11b", "echo star\n")
+	const destination = "127.0.0.1:1/p/cnt"
+	own := lock.Remote{Repository: destination, ManifestDigest: "sha256:" + strings.Repeat("a", 64)}
+	address := serveManifest(t, nil)
+
+	for _, tc := range []struct {
+		name            string
+		source, project registry.Audience
+		recorded        []lock.Remote
+		want            bool
+	}{
+		{"restricted source, public project", registry.Restricted, registry.Public, nil, true},
+		{"restricted source, restricted project", registry.Restricted, registry.Restricted, nil, false},
+		{"public source, public project", registry.Public, registry.Public, nil, false},
+		{"a copy in the project's own registry", registry.Restricted, registry.Public, []lock.Remote{own}, false},
+	} {
+		l := lockWith(t, root, destination)
+		l.OCI.Audience = string(tc.project)
+		l.Pins["star/2.7.11b"] = pinOf(app)
+		plan := buildPlan(t, root, l, Options{})
+		plan.Steps[0].Recorded = tc.recorded
+		cat := collection(t, address)
+		cat[0].Desc.OCI.Audience = string(tc.source)
+
+		Refine(context.Background(), root, plan, cat, Options{})
+		if step := plan.Steps[0]; step.Disposition != Served || step.Restricted != tc.want {
+			t.Errorf("%s: disposition %s, restricted %v, want %v", tc.name, step.Disposition, step.Restricted, tc.want)
+		}
 	}
 }
 
@@ -221,6 +291,78 @@ func TestAlreadyPublishedReadsNoManifestForARecordedDigest(t *testing.T) {
 	}
 	if reads.Load() != 1 {
 		t.Errorf("an unrecorded build read %d manifests, want one", reads.Load())
+	}
+}
+
+// A build already in the destination gets the name tag it lacks, and leaves one that names another build.
+func TestPushAddsAMissingNameTag(t *testing.T) {
+	const nameTag = "grch38--genome--gencode49__noarch"
+	for _, tc := range []struct {
+		name, holds string // holds is what the name tag names at first
+		added       bool
+	}{
+		{"missing", "", true},
+		{"another build", "sha256:" + strings.Repeat("b", 64), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := projectRoot(t)
+			artifact, manifest := vendorData(t, root, "grch38/genome/gencode49", "echo index\n")
+			body := []byte(`{"schemaVersion":2,"mediaType":"` + ocispec.MediaTypeImageManifest + `"}`)
+			held := digest.FromBytes(body).String()
+			tags := map[string]string{"build": held}
+			if tc.holds != "" {
+				tags[nameTag] = tc.holds
+			}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				ref := path.Base(r.URL.Path)
+				if r.Method == http.MethodPut {
+					tags[ref] = held
+					w.Header().Set("Docker-Content-Digest", held)
+					w.WriteHeader(http.StatusCreated)
+					return
+				}
+				at := tags[ref]
+				if ref == held {
+					at = held
+				}
+				if at == "" {
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				w.Header().Set("Content-Type", ocispec.MediaTypeImageManifest)
+				w.Header().Set("Docker-Content-Digest", at)
+				w.Header().Set("Content-Length", itoa(len(body)))
+				if r.Method != http.MethodHead {
+					w.Write(body) //nolint:errcheck
+				}
+			}))
+			defer server.Close()
+
+			repository := strings.TrimPrefix(server.URL, "http://") + "/p/cnt"
+			l := lockWith(t, root, repository)
+			l.Pins["grch38/genome/gencode49"] = pinOf(artifact)
+			if err := lock.Publish(root, l); err != nil {
+				t.Fatal(err)
+			}
+			plan := &Plan{Repository: repository, Steps: []Step{{
+				Artifact: artifact, Name: manifest.Name, Identity: manifest.Keys.Identity.Digest(), Disposition: Upload,
+				Tags: []string{"build", nameTag}, Recorded: []lock.Remote{{Repository: repository, ManifestDigest: held}},
+			}}}
+			Refine(t.Context(), root, plan, nil, Options{})
+			if step := plan.Steps[0]; step.Disposition != Present || (len(step.Tags) == 1) != tc.added {
+				t.Fatalf("step = %+v", step)
+			}
+			if _, err := Run(t.Context(), root, plan, Options{}); err != nil {
+				t.Fatal(err)
+			}
+			want := tc.holds
+			if tc.added {
+				want = held
+			}
+			if tags[nameTag] != want {
+				t.Errorf("name tag holds %q, want %q", tags[nameTag], want)
+			}
+		})
 	}
 }
 

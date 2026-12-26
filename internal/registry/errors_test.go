@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"oras.land/oras-go/v2/errdef"
+	"oras.land/oras-go/v2/registry/remote/auth"
 	"oras.land/oras-go/v2/registry/remote/errcode"
 )
 
@@ -31,6 +32,7 @@ func TestClassify(t *testing.T) {
 		{"a wrapped not found", fmt.Errorf("resolving: %w", errdef.ErrNotFound), ErrNotFound},
 		{"404", responseErr(404), ErrNotFound},
 		{"401", responseErr(401), ErrUnauthorized},
+		{"no login to answer a basic challenge with", fmt.Errorf("HEAD: %w", auth.ErrBasicCredentialNotFound), ErrUnauthorized},
 		{"403", responseErr(403), ErrUnauthorized},
 		{"429", responseErr(429), ErrRateLimited},
 		{"500", responseErr(500), ErrUnavailable},
@@ -59,10 +61,26 @@ func TestClassify(t *testing.T) {
 		if !errors.Is(got, tt.want) {
 			t.Errorf("%s: classify(%v) = %v, want %v", tt.why, tt.in, got, tt.want)
 		}
-		// The category is added, never substituted: the message still has to say
-		// what actually happened.
+		// The category is added, never substituted: a retry reads the response.
 		if !errors.Is(got, tt.in) {
 			t.Errorf("%s: classify dropped the original error: %v", tt.why, got)
+		}
+	}
+}
+
+// The message says what the registry answered, without the request that was made.
+func TestClassifyMessage(t *testing.T) {
+	dial := &url.Error{Op: "Head", URL: "http://ghcr.io/v2/", Err: &net.DNSError{Err: "no such host", Name: "ghcr.io"}}
+	for want, in := range map[string]error{
+		"overlay is not published":                                 responseErr(404),
+		"registry is unavailable (503)":                            responseErr(503),
+		"registry is unavailable: lookup ghcr.io: no such host":    dial,
+		"not authorized for this registry (401)":                   codedErr(401, "UNAUTHORIZED", "unauthorized"),
+		"not authorized for this registry (403): needs read scope": codedErr(403, "DENIED", "needs read scope"),
+		"not authorized for this registry: it needs a login":       fmt.Errorf("HEAD: %w", auth.ErrBasicCredentialNotFound),
+	} {
+		if got := classify(in).Error(); got != want {
+			t.Errorf("classify(%v) = %q, want %q", in, got, want)
 		}
 	}
 }

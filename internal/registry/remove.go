@@ -84,7 +84,8 @@ func PlanRemove(ctx context.Context, base, repo string, b Backend, t RemoveTarge
 	}
 	if len(targets) == 0 {
 		if len(plan.Kept) == 0 {
-			return plan, fmt.Errorf("%w: no %s of %s in %s/%s", ErrNotFound, what(t), t.Name, registryHost(base), repo)
+			return plan, &failure{category: ErrNotFound,
+				text: fmt.Sprintf("no %s of %s in %s/%s", what(t), t.Name, registryHost(base), repo)}
 		}
 		return plan, nil
 	}

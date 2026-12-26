@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 
@@ -105,5 +106,49 @@ func TestProjectPushJSONPrintsWhyItWasRefused(t *testing.T) {
 	}
 	if doc.SchemaVersion != 1 || len(doc.Pushes) != 0 || len(doc.Problems) == 0 || !strings.Contains(doc.Problems[0].Message+doc.Problems[len(doc.Problems)-1].Message, "env.img") {
 		t.Errorf("document = %+v", doc)
+	}
+}
+
+// The closing line counts what was uploaded, not what was already there.
+func TestReportPushCountsUploads(t *testing.T) {
+	up := publish.Step{Name: "a", Disposition: publish.Upload}
+	present := publish.Step{Name: "b", Disposition: publish.Present}
+	served := publish.Step{Name: "c", Disposition: publish.Served, Remote: &lock.Remote{Repository: "s"}}
+	for _, tc := range []struct {
+		steps []publish.Step
+		want  string
+	}{
+		{[]publish.Step{up, present, served}, "Published 1 overlay to r"},
+		{[]publish.Step{present, served}, "every overlay is already published"},
+		{[]publish.Step{{Name: "b", Disposition: publish.Present, Tags: []string{"b__amd64"}}}, "already published, added tag b__amd64"},
+		{nil, "the project locks no overlay"},
+	} {
+		cmd := newProjectRegistryPushCmd()
+		cmd.SetContext(t.Context())
+		got := captureFile(t, &os.Stderr, func() {
+			if err := reportPush(cmd, "/p", &publish.Plan{}, nil, &publish.Report{Repository: "r", Published: tc.steps}, false); err != nil {
+				t.Error(err)
+			}
+		})
+		if !strings.Contains(got, tc.want) {
+			t.Errorf("output = %q, want %q", got, tc.want)
+		}
+	}
+}
+
+// However many overlays are restricted, one warning counts them and each line is marked.
+func TestReportPushWarnsOnceOfRestrictedCopies(t *testing.T) {
+	step := publish.Step{Name: "a/1", Disposition: publish.Served, Restricted: true, Remote: &lock.Remote{Repository: "ghcr.io/lab/cnt"}}
+	open := step
+	open.Restricted = false
+	cmd := newProjectRegistryPushCmd()
+	cmd.SetContext(t.Context())
+	out := captureFile(t, &os.Stderr, func() {
+		if err := reportPush(cmd, "/p", &publish.Plan{}, nil, &publish.Report{Published: []publish.Step{step, step, open}}, false); err != nil {
+			t.Error(err)
+		}
+	})
+	if strings.Count(out, "(restricted)") != 2 || strings.Count(out, "2 overlays are in a restricted registry") != 1 {
+		t.Errorf("output = %q", out)
 	}
 }

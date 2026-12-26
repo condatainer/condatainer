@@ -210,21 +210,28 @@ func TestRegistryPasswordFromStdin(t *testing.T) {
 	}
 }
 
-func TestConfirmRemovalNeedsATerminalOrYes(t *testing.T) {
+// Without a terminal an action that asks first fails, so a script never reads a skipped one as done.
+func TestAskingNeedsATerminalOrYes(t *testing.T) {
 	cmd := newRegistryCommand()
 	cmd.SetContext(t.Context())
-	plan := registry.RemovePlan{Removes: []registry.Held{{Tags: []string{"star--1__amd64"}}}}
-
 	prev := utils.YesMode
 	t.Cleanup(func() { utils.YesMode = prev })
 
-	utils.YesMode = false
-	if ok, err := confirmRemoval(cmd, "ghcr.io/lab/cnt", plan); ok || err == nil {
-		t.Errorf("without a terminal or -y = (%v, %v), want a refusal", ok, err)
-	}
-	utils.YesMode = true
-	if ok, err := confirmRemoval(cmd, "ghcr.io/lab/cnt", plan); !ok || err != nil {
-		t.Errorf("with -y = (%v, %v), want yes", ok, err)
+	for name, ask := range map[string]func() (bool, error){
+		"remove": func() (bool, error) {
+			return confirmRemoval(cmd, "ghcr.io/lab/cnt", registry.RemovePlan{Removes: []registry.Held{{Tags: []string{"star--1__amd64"}}}})
+		},
+		"push":  func() (bool, error) { return confirmPush(cmd, registry.PublishPlan{Name: "star/1"}) },
+		"login": func() (bool, error) { return confirmSharedLogin(cmd, "cnt-root") },
+	} {
+		utils.YesMode = false
+		if ok, err := ask(); ok || err == nil {
+			t.Errorf("%s without a terminal or -y = (%v, %v), want a refusal", name, ok, err)
+		}
+		utils.YesMode = true
+		if ok, err := ask(); !ok || err != nil {
+			t.Errorf("%s with -y = (%v, %v), want yes", name, ok, err)
+		}
 	}
 }
 

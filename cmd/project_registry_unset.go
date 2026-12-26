@@ -9,11 +9,11 @@ import (
 func newProjectRegistryUnsetCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "unset",
-		Short: "Clear the publish destination",
-		Long: `Clear the publish destination.
+		Short: "Clear the repository to publish to",
+		Long: `Clear the repository the project publishes to.
 
 - ` + "`project registry push`" + ` cannot publish until one is set again.
-- Published overlays stay where they are, and a restore can still download them.`,
+- Published overlays stay, and ` + "`project restore`" + ` can still download them.`,
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(_ *cobra.Command, _ []string) error {

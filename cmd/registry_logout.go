@@ -13,9 +13,14 @@ import (
 
 func newRegistryLogoutCommand(opts *registryOptions) *cobra.Command {
 	logout := &cobra.Command{
-		Use:          "logout [flags] <host>[/<owner>/<repo>]",
-		Short:        "Remove stored registry credentials",
-		Long:         `Remove the credential saved under exactly this host or repository.`,
+		Use:   "logout [flags] <host>[/<owner>/<repo>]",
+		Short: "Remove a saved registry login",
+		Long: `Remove a saved registry login.
+
+- Give the same host or repository as at login. ` + "`registry list`" + ` shows them.
+- ` + "`condatainer config source remove`" + ` removes a source's token.`,
+		Example: `  condatainer registry logout ghcr.io
+  condatainer registry logout ghcr.io/my-lab/rnaseq`,
 		Args:         cobra.ExactArgs(1),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -27,7 +32,7 @@ func newRegistryLogoutCommand(opts *registryOptions) *cobra.Command {
 				}
 				return err
 			}
-			reportDone(cmd, "logged out of", registry.TrimBaseScheme(args[0])+" ("+layer+" layer)")
+			reportDone(cmd, "Logged out of", registry.TrimBaseScheme(args[0])+" ("+layer+" layer)")
 			return nil
 		},
 	}

@@ -40,6 +40,7 @@ type Report struct {
 // serves an artifact, and whether the destination already holds it.
 //
 //   - Both only remove work. Neither adds an artifact or changes what it publishes as.
+//   - A copy a collection serves needs no upload, so it settles a refusal too, unless opts.All asks for the upload.
 //   - An unreachable or unauthorized registry leaves the plan as computed, and the push proceeds.
 //   - A redundant upload costs less than a push nobody can complete offline.
 func Refine(ctx context.Context, root string, plan *Plan, cat catalog.Catalog, opts Options) {
@@ -56,11 +57,9 @@ func Refine(ctx context.Context, root string, plan *Plan, cat catalog.Catalog, o
 // longer resolves does not count, so the default set republishes it rather than
 // leaving the project pointing at something gone.
 func markUpstreamServed(ctx context.Context, root string, plan *Plan, cat catalog.Catalog) {
-	var candidates []string
+	candidates := make([]string, 0, len(plan.Steps))
 	for _, step := range plan.Steps {
-		if step.Disposition == Upload {
-			candidates = append(candidates, step.Artifact)
-		}
+		candidates = append(candidates, step.Artifact)
 	}
 	served := Upstream(ctx, root, candidates, cat)
 	for i, step := range plan.Steps {
@@ -68,10 +67,35 @@ func markUpstreamServed(ctx context.Context, root string, plan *Plan, cat catalo
 		if !ok || len(remotes) == 0 {
 			continue
 		}
+		if step.Disposition == Refused {
+			// One occurrence: another step of the same name may be refused for the same reason.
+			if at := slices.Index(plan.Problems, step.refusal()); at >= 0 {
+				plan.Problems = slices.Delete(plan.Problems, at, at+1)
+			}
+			plan.Steps[i].Reason = ""
+		}
 		plan.Steps[i].Disposition = Served
 		plan.Steps[i].Remote = &remotes[0]
 		plan.Steps[i].Tags = nil
+		plan.Steps[i].Restricted = plan.Audience == string(registry.Public) &&
+			restrictedRegistry(cat, remotes[0].Repository) && !recordedIn(step, plan.Repository)
 	}
+}
+
+// restrictedRegistry reports whether a source declares repository as a restricted registry.
+func restrictedRegistry(cat catalog.Catalog, repository string) bool {
+	return slices.ContainsFunc(cat, func(s *catalog.Source) bool {
+		return s.Desc.OCI.Audience == string(registry.Restricted) &&
+			registry.TrimBaseScheme(s.Desc.OCI.Registry) == repository
+	})
+}
+
+// recordedIn reports whether the lock records a copy of this step in repository.
+func recordedIn(step Step, repository string) bool {
+	want := registry.TrimBaseScheme(repository)
+	return slices.ContainsFunc(step.Recorded, func(r lock.Remote) bool {
+		return registry.TrimBaseScheme(r.Repository) == want
+	})
 }
 
 // markAlreadyPublished skips an upload the destination already holds.
@@ -94,11 +118,7 @@ func markAlreadyPublished(ctx context.Context, plan *Plan) {
 			continue
 		}
 		if recorded(step, plan.Repository, head.Digest.String()) {
-			plan.Steps[i].Disposition = Present
-			plan.Steps[i].Remote = &lock.Remote{
-				Repository:     strings.TrimRight(registry.TrimBaseScheme(plan.Repository), "/"),
-				ManifestDigest: head.Digest.String(),
-			}
+			markPresent(ctx, &plan.Steps[i], plan.Repository, base, repo, head.Digest.String())
 			continue
 		}
 		desc, annotations, err := registry.ResolveArtifact(ctx, base, repo, step.Tags[0])
@@ -112,14 +132,27 @@ func markAlreadyPublished(ctx context.Context, plan *Plan) {
 			plan.Steps[i].Disposition = Refused
 			plan.Steps[i].Reason = fmt.Sprintf("%s already publishes %s, which is not this overlay",
 				step.Tags[0], describe(got))
-			plan.Problems = append(plan.Problems, fmt.Sprintf("%s: %s", step.Name, plan.Steps[i].Reason))
+			plan.Problems = append(plan.Problems, plan.Steps[i].refusal())
 			continue
 		}
-		plan.Steps[i].Disposition = Present
-		plan.Steps[i].Remote = &lock.Remote{
-			Repository:     strings.TrimRight(registry.TrimBaseScheme(plan.Repository), "/"),
-			ManifestDigest: desc.Digest.String(),
+		markPresent(ctx, &plan.Steps[i], plan.Repository, base, repo, desc.Digest.String())
+	}
+}
+
+// markPresent settles a step the destination holds at digest, leaving it the tags the destination lacks.
+//   - A tag that names another build stays there: a push that uploads nothing does not take the name over.
+//   - A tag the registry does not answer for is not counted as missing.
+func markPresent(ctx context.Context, step *Step, repository, base, repo, digest string) {
+	var missing []string
+	for _, tag := range step.Tags[1:] {
+		if _, err := registry.ResolveTag(ctx, base, repo, tag); errors.Is(err, registry.ErrNotFound) {
+			missing = append(missing, tag)
 		}
+	}
+	step.Disposition, step.Tags = Present, missing
+	step.Remote = &lock.Remote{
+		Repository:     strings.TrimRight(registry.TrimBaseScheme(repository), "/"),
+		ManifestDigest: digest,
 	}
 }
 
@@ -137,7 +170,8 @@ func recorded(step Step, repository, digest string) bool {
 func Run(ctx context.Context, root string, plan *Plan, opts Options) (*Report, error) {
 	log := logging.FromContext(ctx)
 	report := &Report{Repository: plan.Repository, AmbiguousNames: plan.Ambiguous}
-	if _, _, err := registry.SplitCoordinate(plan.Repository); err != nil {
+	base, repo, err := registry.SplitCoordinate(plan.Repository)
+	if err != nil {
 		return report, err
 	}
 	audience := registry.Audience(plan.Audience)
@@ -152,6 +186,15 @@ func Run(ctx context.Context, root string, plan *Plan, opts Options) (*Report, e
 				report.Failures = append(report.Failures, Failure{step, err.Error()})
 				continue
 			}
+			if step.Disposition == Present && len(step.Tags) > 0 {
+				if err := registry.AddTags(ctx, base, repo, step.Remote.ManifestDigest, step.Tags); err != nil {
+					if ctx.Err() != nil {
+						return report, ctx.Err()
+					}
+					report.Failures = append(report.Failures, Failure{step, err.Error()})
+					continue
+				}
+			}
 			report.Published = append(report.Published, step)
 			continue
 		}
@@ -161,7 +204,11 @@ func Run(ctx context.Context, root string, plan *Plan, opts Options) (*Report, e
 			report.Failures = append(report.Failures, Failure{step, err.Error()})
 			continue
 		}
-		log.Info("Publishing", "kind", "note", "name", step.Name, "tags", strings.Join(step.Tags, ", "))
+		label := step.Name
+		if step.Destination != "" {
+			label = lock.PathPrefix + step.Destination
+		}
+		log.Info("Publishing " + label)
 		desc, err := registry.Publish(ctx, registry.PublishRequest{
 			Path:       path,
 			Repository: plan.Repository,

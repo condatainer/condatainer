@@ -67,17 +67,19 @@ func newRegistryCommand() *cobra.Command {
 	opts := &registryOptions{}
 	cmd := &cobra.Command{
 		Use:   "registry",
-		Short: "Publish overlays to a registry and install published ones",
-		Long: `Publish overlays to a registry such as ghcr.io, and install them from it.
+		Short: "Publish overlays to a registry, and install published ones",
+		Long: `Share overlays through a registry, a server that stores them, such as ghcr.io.
 
-Credentials are used in this order:
-1. Your login, saved by ` + "`condatainer registry login`" + `.
-2. Registry tokens added with sources (` + "`condatainer config source add`" + `).
-3. GITHUB_TOKEN, for ghcr.io.
-4. Anonymous access.
+For a project's overlays, use ` + "`condatainer project registry`" + `.
 
-A build pulling from a source's registry tries that source's token first.
-For reads, a refused credential is skipped, with a warning naming it.`,
+Which credential is used:
+- Your login comes first, then source tokens and GITHUB_TOKEN (ghcr.io only).
+- Reading from a source tries that source's own token before your login.
+- A source token is one saved by ` + "`condatainer config source add`" + `.
+
+Without a working credential:
+- When reading, a refused one is skipped with a warning.
+- With none, access is anonymous.`,
 	}
 
 	cmd.AddCommand(newRegistryPushCommand(opts), newRegistryPullCommand(opts), newRegistryTagsCommand(opts),
@@ -100,6 +102,14 @@ func firstArg(args []string) string {
 // on the end of that line.
 func reportDone(cmd *cobra.Command, verb, subject string) {
 	logging.FromContext(cmd.Context()).Info(verb+" "+subject, "kind", "success")
+}
+
+// needAnswer refuses an action that asks first when there is no terminal to ask in and no -y.
+func needAnswer(action string) error {
+	if utils.ShouldAnswerYes() || utils.IsInteractiveShell() {
+		return nil
+	}
+	return fmt.Errorf("%s asks first, and there is no terminal here; run it in a terminal or pass -y", action)
 }
 
 // addEndpointFlags adds the two ways to name a repository.
@@ -213,6 +223,9 @@ func parseRegistryAddress(spec, arch string) (registry.Address, error) {
 // resolveRegistryArtifact locates the manifest an address or --digest names.
 //   - A miss on this machine's architecture says which architectures are published instead.
 func resolveRegistryArtifact(cmd *cobra.Command, opts *registryOptions, spec string) (resolvedRegistryArtifact, registryEndpoint, error) {
+	if strings.TrimSpace(spec) == "" && opts.digest == "" {
+		return resolvedRegistryArtifact{}, registryEndpoint{}, fmt.Errorf("give the name of a published overlay, or --digest")
+	}
 	ep, err := resolveRegistryEndpoint(cmd, opts)
 	if err != nil {
 		return resolvedRegistryArtifact{}, ep, err
@@ -229,7 +242,14 @@ func resolveRegistryArtifact(cmd *cobra.Command, opts *registryOptions, spec str
 			return out, ep, fmt.Errorf("--digest %q is not a sha256:<hex> digest", opts.digest)
 		}
 		if strings.TrimSpace(spec) != "" {
-			out.name = module.Normalize(spec)
+			addr, err := parseRegistryAddress(spec, opts.arch)
+			if err != nil {
+				return out, ep, err
+			}
+			if addr.Identity != "" || addr.Equiv != "" {
+				return out, ep, fmt.Errorf("--digest already picks one build; give the name alone, %s", addr.Name)
+			}
+			out.name = addr.Name
 			want.Name = out.name
 		}
 		out.desc, out.annotations, err = registry.ResolveArtifact(ep.ctx, base, repo, opts.digest)
@@ -296,10 +316,10 @@ func finishRemoval(cmd *cobra.Command, ctx context.Context, repository string, b
 	}
 	res, err := registry.Apply(ctx, base, repo, backend, p)
 	if len(res.Removed) > 0 {
-		reportDone(cmd, "removed", fmt.Sprintf("%d manifest(s) from %s", len(res.Removed), repository))
+		reportDone(cmd, "Removed", utils.Count(len(res.Removed), "build")+" from "+repository)
 	}
 	if len(res.Skipped) > 0 {
-		utils.PrintWarning("Kept %d manifest(s) that changed after the list was made.", len(res.Skipped))
+		utils.PrintWarning("Kept %s that changed after the list was made", utils.Count(len(res.Skipped), "build"))
 	}
 	return err
 }
@@ -316,12 +336,12 @@ func printFindings(findings []credential.Finding) {
 
 // confirmRemoval lists what a removal does and asks. -y answers yes; without a terminal there is nobody to ask.
 func confirmRemoval(cmd *cobra.Command, repository string, p registry.RemovePlan) (bool, error) {
-	if !utils.ShouldAnswerYes() && !utils.IsInteractiveShell() {
-		return false, fmt.Errorf("removing asks first, and there is no terminal here; run it in a terminal or pass -y")
+	if err := needAnswer("removing"); err != nil {
+		return false, err
 	}
 	utils.PrintMessage("Removing from %s", repository)
 	if len(p.Moves) > 0 {
-		utils.PrintMessage("Move %d tag(s)", len(p.Moves))
+		utils.PrintMessage("Move %s", utils.Count(len(p.Moves), "tag"))
 		for _, m := range p.Moves {
 			utils.PrintMessage("  %s", m.Tag)
 			utils.PrintMessage("    from %s", m.FromBuild)
@@ -332,7 +352,7 @@ func confirmRemoval(cmd *cobra.Command, repository string, p registry.RemovePlan
 	for _, m := range p.Moves {
 		moved[m.Tag] = true
 	}
-	utils.PrintMessage("Remove %d manifest(s)", len(p.Removes))
+	utils.PrintMessage("Remove %s", utils.Count(len(p.Removes), "build"))
 	for _, h := range p.Removes {
 		if len(h.Tags) == 0 {
 			utils.PrintMessage("  untagged %s", h.Desc.Digest)
@@ -355,7 +375,7 @@ func confirmRemoval(cmd *cobra.Command, repository string, p registry.RemovePlan
 
 func reportKept(p registry.RemovePlan) {
 	if len(p.Kept) > 0 {
-		utils.PrintWarning("Kept %d manifest(s) that hold tags this tool did not write.", len(p.Kept))
+		utils.PrintWarning("Kept %s with a tag CondaTainer did not write", utils.Count(len(p.Kept), "build"))
 	}
 }
 

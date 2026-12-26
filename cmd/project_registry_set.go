@@ -15,13 +15,13 @@ func newProjectRegistrySetCmd() *cobra.Command {
 	var audience, codeURL string
 	cmd := &cobra.Command{
 		Use:   "set [flags] <host>/<owner>/<repo>",
-		Short: "Set the publish destination",
-		Long: `Record where ` + "`condatainer project registry push`" + ` publishes.
+		Short: "Set the repository to publish to",
+		Long: `Record the repository that ` + "`condatainer project registry push`" + ` publishes to.
 
 - Give a repository with no tag or digest. Every overlay goes into it.
-- A public destination refuses an overlay whose recipe says #REDISTRIBUTE: no.
-- It also refuses an app from a recipe that does not say #REDISTRIBUTE: yes.
-- --audience only declares who can pull. Nothing enforces it.`,
+- A public registry does not take an overlay that says #REDISTRIBUTE: no.
+  - It takes an app built from a recipe only with #REDISTRIBUTE: yes.
+- --audience does not limit who can download. Set that on the website.`,
 		Example:      `  condatainer project registry set ghcr.io/my-lab/rnaseq-2026/cnt --audience restricted`,
 		Args:         cobra.ExactArgs(1),
 		SilenceUsage: true,

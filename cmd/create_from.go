@@ -90,7 +90,7 @@ func createFromArchive(ctx context.Context, targetPrefix, source, imagesDir stri
 	}
 	applyStoreOverflow(bo)
 	usage.Worked()
-	if err := bo.Build(ctx, false); err != nil {
+	if err := inPrefixFolder(func() error { return bo.Build(ctx, false) }); err != nil {
 		return fmt.Errorf("build failed: %w", err)
 	}
 	printBuilt(1)

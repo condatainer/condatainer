@@ -165,29 +165,20 @@ func (p retryPolicy) run(ctx context.Context, m mutation) error {
 		// one left open across a four-minute sleep leaves a stalled-looking byte
 		// count on screen.
 		wait := p.delay(attempt, err)
-		log.Warn(m.verb+" rate limited", m.logAttrs(
-			"retry", fmt.Sprintf("%d/%d", attempt+1, p.maxRetries),
-			"wait", wait.Round(time.Second),
-		)...)
+		log.Debug(m.verb+" rate limited", m.attrs...)
+		log.Warn(fmt.Sprintf("The registry asked to slow down; retrying in %s (%d of %d)", wait.Round(time.Second), attempt+1, p.maxRetries))
 		if sleepErr := p.sleep(ctx, wait); sleepErr != nil {
 			return sleepErr
 		}
 
 		if m.committed != nil {
 			if done, checkErr := m.committed(ctx); checkErr == nil && done {
-				log.Info(m.verb+" already accepted, the error lost the response", m.attrs...)
+				log.Debug(m.verb+" already accepted, the error lost the response", m.attrs...)
 				return nil
 			}
 		}
-		log.Info(m.verb+" resumed", m.attrs...)
+		log.Info("Retrying the " + m.verb)
 	}
-}
-
-// logAttrs returns the mutation's attributes followed by extra, without writing
-// through the shared backing array — every attempt appends to the same attrs.
-func (m mutation) logAttrs(extra ...any) []any {
-	out := make([]any, 0, len(m.attrs)+len(extra))
-	return append(append(out, m.attrs...), extra...)
 }
 
 // delay reports how long to wait before attempt+1. What the registry asked for

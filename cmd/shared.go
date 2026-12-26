@@ -757,6 +757,31 @@ func requireFormat(path string) error {
 	return nil
 }
 
+// checkPrefix refuses a --prefix that names no .sqf file: a path that ends in /, a bare .sqf, or another image extension.
+func checkPrefix(prefix string) error {
+	base := filepath.Base(prefix)
+	switch {
+	case strings.HasSuffix(prefix, string(filepath.Separator)):
+		return fmt.Errorf("--prefix %s is a folder; give the path of a file", prefix)
+	case base == ".sqf":
+		return fmt.Errorf("--prefix %s has no file name before .sqf", prefix)
+	case utils.IsImg(base) || utils.IsSif(base):
+		return fmt.Errorf("--prefix %s: the overlay is written as a .sqf file", prefix)
+	}
+	return nil
+}
+
+// checkPrefixFile refuses to write an overlay at path when a folder or a file that is not SquashFS is there.
+func checkPrefixFile(path string) error {
+	if utils.DirExists(path) {
+		return fmt.Errorf("%s is a folder; give the path of a file", displayPath(path))
+	}
+	if err := requireFormat(path); err != nil {
+		return fmt.Errorf("cannot replace a file that is not an overlay: %w", err)
+	}
+	return nil
+}
+
 // requireInterpreterLine refuses a script whose first line is not an interpreter line `run` accepts.
 func requireInterpreterLine(path string) error {
 	if err := notation.CheckShebangFile(path); err != nil {

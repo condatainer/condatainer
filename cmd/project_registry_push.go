@@ -18,16 +18,22 @@ func newProjectRegistryPushCmd() *cobra.Command {
 	var all, dryRun, jsonOutput bool
 	cmd := &cobra.Command{
 		Use:   "push",
-		Short: "Publish pinned overlays and record where they landed",
-		Long: `Publish the locked overlays to the project's registry.
+		Short: "Publish the locked overlays",
+		Long: `Publish the project's locked overlays to its registry.
 
-- A later restore downloads them instead of rebuilding.
-- The project must pass ` + "`condatainer project validate`" + `, or nothing is uploaded.
-- Only built overlays are published. Run ` + "`project restore`" + ` first for the rest.
-- Pins that a source already serves are skipped.`,
+Before:
+- The project must pass ` + "`condatainer project validate`" + `, or nothing is published.
+- An overlay must be built first. ` + "`project restore`" + ` builds what is missing.
+
+What is published:
+- Only overlays for this machine's architecture.
+- An overlay already in this registry is not uploaded again.
+
+After:
+- Commit cnt-lock/. It records where each overlay was published.
+- ` + "`project restore`" + ` on another machine then downloads them.`,
 		Example: `  condatainer project registry push --dry-run
-  condatainer project registry push
-  condatainer project registry push --all`,
+  condatainer project registry push`,
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -60,7 +66,7 @@ func newProjectRegistryPushCmd() *cobra.Command {
 			}
 
 			opts := publish.Options{All: all}
-			plan, err := publish.Build(cmd.Context(), root, l, verified, opts)
+			plan, err := publish.Build(root, l, verified, opts)
 			if err != nil {
 				return err
 			}
@@ -89,7 +95,7 @@ func newProjectRegistryPushCmd() *cobra.Command {
 			return runErr
 		},
 	}
-	cmd.Flags().BoolVar(&all, "all", false, "Publish every pin, including ones a source already serves")
+	cmd.Flags().BoolVar(&all, "all", false, "Also publish overlays that a source's registry already has")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Show what would be published, without uploading")
 	jsonFlag(cmd.Flags(), &jsonOutput)
 	return cmd
@@ -129,16 +135,7 @@ func printPushPlan(plan *publish.Plan) {
 		utils.PrintMessage("  packages link to %s", plan.Source)
 	}
 	for _, step := range plan.Steps {
-		switch step.Disposition {
-		case publish.Upload:
-			utils.PrintMessage("  upload   %s", pushLabel(step))
-		case publish.Present:
-			utils.PrintMessage("  present  %s  already published", pushLabel(step))
-		case publish.Served:
-			utils.PrintMessage("  upstream %s  %s", pushLabel(step), step.Remote.Repository)
-		case publish.Refused:
-			utils.PrintWarning("  refused  %s  %s", pushLabel(step), step.Reason)
-		}
+		printPushStep(step, false)
 		// Reported, never judged: no allowlist of channels could be maintained
 		// honestly, and interpreting a few hundred licence strings is what
 		// #LICENSE: exists not to do. The operator sees what went into the solve.
@@ -149,9 +146,52 @@ func printPushPlan(plan *publish.Plan) {
 	for _, name := range plan.Ambiguous {
 		utils.PrintWarning("  two pins are named %s, so neither takes the plain tag", name)
 	}
+	warnRestricted(plan.Steps)
 	utils.PrintMessage("%d to upload", plan.Uploads())
 	for _, problem := range plan.Problems {
 		utils.PrintError("%s", problem)
+	}
+}
+
+// printPushStep prints what a push would do with one overlay, or did when done is set.
+func printPushStep(step publish.Step, done bool) {
+	upload, add := "upload", "adds"
+	if done {
+		upload, add = "uploaded", "added"
+	}
+	switch step.Disposition {
+	case publish.Upload:
+		utils.PrintMessage("  %-8s %s", upload, pushLabel(step))
+	case publish.Present:
+		tags := ""
+		if len(step.Tags) > 0 {
+			tags = ", " + add + " tag " + strings.Join(step.Tags, ", ")
+		}
+		utils.PrintMessage("  present  %s  already published%s", pushLabel(step), tags)
+	case publish.Served:
+		mark := ""
+		if step.Restricted {
+			mark = " (restricted)"
+		}
+		utils.PrintMessage("  upstream %s  %s%s", pushLabel(step), step.Remote.Repository, mark)
+	case publish.Refused:
+		utils.PrintWarning("  refused  %s  %s", pushLabel(step), step.Reason)
+	}
+}
+
+// warnRestricted says how many of steps a public project leaves in a restricted registry.
+func warnRestricted(steps []publish.Step) {
+	n := 0
+	for _, step := range steps {
+		if step.Restricted {
+			n++
+		}
+	}
+	switch {
+	case n == 1:
+		utils.PrintWarning("1 overlay is in a restricted registry, so others may not get it")
+	case n > 1:
+		utils.PrintWarning("%d overlays are in a restricted registry, so others may not get them", n)
 	}
 }
 
@@ -160,17 +200,31 @@ func reportPush(cmd *cobra.Command, root string, plan *publish.Plan, verified *l
 		return writePush(cmd, root, plan, verified, report)
 	}
 	for _, step := range report.Published {
-		utils.PrintMessage("  %-8s %s", step.Disposition, pushLabel(step))
+		printPushStep(step, true)
 	}
 	for _, name := range report.AmbiguousNames {
 		utils.PrintWarning("  two pins are named %s, so neither takes the plain tag", name)
 	}
+	warnRestricted(report.Published)
 	for _, failure := range report.Failures {
 		utils.PrintError("  %s", failure)
 	}
 	// A cancelled run reports no failure, and has not published the project.
 	if len(report.Failures) == 0 && cmd.Context().Err() == nil {
-		utils.PrintSuccess("Published %s to %s", utils.Count(len(report.Published), "overlay"), report.Repository)
+		uploaded := 0
+		for _, step := range report.Published {
+			if step.Disposition == publish.Upload {
+				uploaded++
+			}
+		}
+		switch {
+		case uploaded > 0:
+			utils.PrintSuccess("Published %s to %s", utils.Count(uploaded, "overlay"), report.Repository)
+		case len(report.Published) > 0:
+			utils.PrintMessage("Nothing to upload: every overlay is already published")
+		default:
+			utils.PrintMessage("Nothing to upload: the project locks no overlay")
+		}
 	}
 	return nil
 }

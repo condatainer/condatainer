@@ -242,13 +242,17 @@ func packStacked(ctx context.Context, opts PackOptions, img, target, stage, mksq
 			"-o", "workdir=" + dirs["work"],
 		}},
 	}
+	if err := utils.CreateFileEmpty(target); err != nil {
+		return meta.BuildTools{}, fmt.Errorf("cannot create %s: %w", opts.Target, err)
+	}
 	err = MountedRun(ctx, mounts, []string{img, snapshot, stage, target, mksquashfsBin, fuse2fs}, script, execpkg.IOFromContext(ctx))
 	if err != nil {
 		os.Remove(target)
 		return meta.BuildTools{}, fmt.Errorf("pack %s: %w", opts.Target, err)
 	}
-	if _, err := os.Stat(target); err != nil {
-		return meta.BuildTools{}, fmt.Errorf("pack produced no overlay at %s: %w", opts.Target, err)
+	if info, err := os.Stat(target); err != nil || info.Size() == 0 {
+		os.Remove(target)
+		return meta.BuildTools{}, fmt.Errorf("pack produced no overlay at %s", opts.Target)
 	}
 	return tools, nil
 }

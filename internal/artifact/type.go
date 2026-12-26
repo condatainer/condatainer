@@ -13,7 +13,7 @@ const (
 	TypeOS   Type = "os"   // adds to a root that already exists; any os can be the container root, chosen per invocation
 	TypeApp  Type = "app"  // contributes to PATH
 	TypeData Type = "data" // does not
-	// TypeEnv is what `overlay freeze` captures from a writable overlay. No
+	// TypeEnv is what `overlay freeze` captures from an environment overlay. No
 	// recipe may declare it: DeriveType never returns it and Recipe.Validate
 	// rejects it. It stacks at the container root like an os, but is its own
 	// type because type carries publishing defaults and an undeclared os may be

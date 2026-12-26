@@ -2,9 +2,7 @@ package cmd
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -45,19 +43,22 @@ func newRegistryPushCommand(opts *registryOptions) *cobra.Command {
 		Short: "Publish an overlay to a registry",
 		Long: `Publish a local overlay to a registry, so other machines can download it.
 
-- Give a path, or the name and version of an installed overlay.
-- By default an installed overlay goes to its source's registry.
-- A new build of a name becomes the one it installs. The older build stays.
-- A snapshot is never published to a source's registry.
+Its name then installs this build. Older builds stay published.
+
+What to publish:
+- Give the full name of an installed overlay, or the path of a .sqf.
+- An installed overlay goes to the registry of the source it was built from.
+- A path needs --registry or --source.
+- A snapshot goes to a --registry repository, never to a source's registry.
 
 Audience:
-- A public registry refuses overlays that may not be redistributed.
-- A source's audience is "oci.audience" in its source.json.
-- --audience is for --registry.
-- It does not change who can access the registry on the host.`,
+- A public registry does not take an overlay that says #REDISTRIBUTE: no.
+- It takes an app built from a recipe only with #REDISTRIBUTE: yes.
+- --audience does not limit who can download. Set that on the website.
+- A source sets its audience in "oci.audience" of its source.json.`,
 		Example: `  condatainer registry push star/2.7.11b
-  condatainer registry push ./overlays/star.sqf --registry ghcr.io/my-lab/cnt
-  condatainer registry push star/2.7.11b --source lab`,
+  condatainer registry push star/2.7.11b --source lab
+  condatainer registry push ./star.sqf --registry ghcr.io/my-lab/cnt`,
 		Args:              cobra.ExactArgs(1),
 		SilenceUsage:      true,
 		ValidArgsFunction: registryPushCompletion,
@@ -76,19 +77,27 @@ Audience:
 			if err := refuseFrozenForSource(artifact.path, dest); err != nil {
 				return err
 			}
-			_, err = registry.Publish(dest.ctx, registry.PublishRequest{
-				Path: artifact.path, Repository: dest.repository, Audience: dest.audience,
-				Tags:       registry.TagRequest{Name: true, Equiv: true},
-				Collection: dest.collection,
-				Confirm:    func(plan registry.PublishPlan) bool { return confirmPush(cmd, plan) },
-			})
-			if errors.Is(err, registry.ErrDeclined) {
-				return nil
-			}
+			prepared, err := registry.Prepare(dest.ctx, pushRequest(artifact, dest))
 			if err != nil {
 				return err
 			}
-			reportDone(cmd, "published", artifact.path)
+			plan := prepared.Plan
+			if prepared.Complete() {
+				utils.PrintMessage("%s is already published at %s", utils.StyleName(plan.Name), plan.Reference)
+				return nil
+			}
+			ok, err := confirmPush(cmd, plan)
+			if err != nil || !ok {
+				return err
+			}
+			if _, err := prepared.Publish(dest.ctx); err != nil {
+				return err
+			}
+			if plan.Existing {
+				reportDone(cmd, "Tagged", plan.Name+" in "+plan.Repository)
+			} else {
+				reportDone(cmd, "Published", plan.Name+" to "+plan.Repository)
+			}
 			return nil
 		},
 	}
@@ -222,30 +231,49 @@ func parseAudience(raw string) (registry.Audience, error) {
 	return registry.Audience(name), nil
 }
 
+// findRegistryArtifact is the overlay a push argument names.
+//   - An argument with an image extension is a path. Anything else is the name of an installed overlay, whatever files the current folder holds.
+//   - A file that is not a SquashFS .sqf is refused.
 func findRegistryArtifact(arg string) (registryArtifact, error) {
-	if info, err := os.Stat(arg); err == nil && !info.IsDir() {
-		return registryArtifact{path: arg}, nil
+	if utils.IsImg(arg) || utils.IsSif(arg) {
+		return registryArtifact{}, fmt.Errorf("%s is not a .sqf: only a .sqf overlay is published", arg)
+	}
+	if utils.IsSqf(arg) {
+		if err := utils.CheckFile(arg); err != nil {
+			return registryArtifact{}, fmt.Errorf("%s %w", arg, err)
+		}
+		return registryArtifact{path: arg}, requireFormat(arg)
 	}
 	filename := strings.ReplaceAll(module.Normalize(arg), "/", "--")
 	for _, dir := range config.GetImageSearchPaths() {
-		for _, ext := range []string{".sqf"} {
-			candidate := filepath.Join(dir, filename+ext)
-			if utils.FileExists(candidate) {
-				return registryArtifact{path: candidate, managed: true}, nil
-			}
+		candidate := filepath.Join(dir, filename+".sqf")
+		if utils.FileExists(candidate) {
+			return registryArtifact{path: candidate, managed: true}, requireFormat(candidate)
 		}
 	}
-	return registryArtifact{}, fmt.Errorf("no local overlay found for %q; give its full name/version, such as ubuntu24/base, or a path", arg)
+	return registryArtifact{}, fmt.Errorf("no installed overlay is named %q; give its full name/version, or the path of a .sqf", arg)
 }
 
-// confirmPush shows what a push is about to do and asks to go on. -y answers yes.
-func confirmPush(cmd *cobra.Command, plan registry.PublishPlan) bool {
+// pushRequest publishes artifact to dest under its build, equivalence and name tags.
+func pushRequest(artifact registryArtifact, dest pushDestination) registry.PublishRequest {
+	return registry.PublishRequest{
+		Path: artifact.path, Repository: dest.repository, Audience: dest.audience,
+		Tags:       registry.TagRequest{Name: true, Equiv: true},
+		Collection: dest.collection,
+	}
+}
+
+// confirmPush shows what a push is about to do and asks to go on. -y answers yes; without a terminal there is nobody to ask.
+func confirmPush(cmd *cobra.Command, plan registry.PublishPlan) (bool, error) {
+	if err := needAnswer("publishing"); err != nil {
+		return false, err
+	}
 	utils.PrintMessage("Publish %s (%s)", plan.Name, units.FormatSize(plan.Size))
 	utils.PrintMessage("  to %s (%s)", plan.Reference, plan.Audience)
 	if plan.Existing {
-		utils.PrintMessage("  already published: nothing is uploaded")
-	} else {
-		utils.PrintMessage("  %d layer(s) of up to %s", plan.Layers, units.FormatSize(plan.LayerSize))
+		utils.PrintMessage("  already published: only the tags are written")
+	} else if plan.Layers > 1 {
+		utils.PrintMessage("  in %d parts of up to %s", plan.Layers, units.FormatSize(plan.LayerSize))
 	}
 	if len(plan.Tags) > 1 {
 		utils.PrintMessage("  tags %s", strings.Join(plan.Tags, ", "))
@@ -262,12 +290,12 @@ func confirmPush(cmd *cobra.Command, plan registry.PublishPlan) bool {
 		utils.PrintNote("A package links to one code repository.")
 	}
 	if utils.ShouldAnswerYes() {
-		return true
+		return true, nil
 	}
 	if plan.Mismatch != nil {
-		return utils.Confirm(cmd.Context(), cmd.ErrOrStderr(), "Push anyway? [y/N]: ")
+		return utils.Confirm(cmd.Context(), cmd.ErrOrStderr(), "Push anyway? [y/N]: "), nil
 	}
-	return utils.ConfirmDefaultYes(cmd.Context(), cmd.ErrOrStderr(), "Push? [Y/n]: ")
+	return utils.ConfirmDefaultYes(cmd.Context(), cmd.ErrOrStderr(), "Push? [Y/n]: "), nil
 }
 
 // runPushJSON prints the pushes document. Without -y it only reports what the
@@ -296,11 +324,7 @@ func runPushJSON(cmd *cobra.Command, opts *registryOptions, artifact registryArt
 	if err := refuseFrozenForSource(artifact.path, dest); err != nil {
 		return refuse(err)
 	}
-	prepared, err := registry.Prepare(dest.ctx, registry.PublishRequest{
-		Path: artifact.path, Repository: dest.repository, Audience: dest.audience,
-		Tags:       registry.TagRequest{Name: true, Equiv: true},
-		Collection: dest.collection,
-	})
+	prepared, err := registry.Prepare(dest.ctx, pushRequest(artifact, dest))
 	if err != nil {
 		if registryStopped(err) {
 			rec.Outcome, rec.Error = report.OutcomeFailed, err.Error()

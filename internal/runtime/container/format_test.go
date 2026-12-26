@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/condatainer/condatainer/internal/testenv"
 )
 
 // ext3Header is the start of an ext3 image: its magic number and the journal feature.
@@ -24,10 +26,10 @@ func TestCheckFormatComparesContentWithTheExtension(t *testing.T) {
 	}{
 		{"a.img", "", ext3Header(), ""},
 		{"b.ext3", ":ro", ext3Header(), ""},
-		{"a.sqf", "", []byte("hsqs..."), ""},
+		{"a.sqf", "", []byte(testenv.SquashFSHeader), ""},
 		{"junk.img", "", []byte("junk"), "is not ext3"},
 		{"typed.img", ":rw", []byte("junk"), "is not ext3"},
-		{"squash.img", "", []byte("hsqs..."), "is not ext3"},
+		{"squash.img", "", []byte(testenv.SquashFSHeader), "is not ext3"},
 		{"ext3.sqf", "", ext3Header(), "is not SquashFS"},
 		{"root.sif", "", append(make([]byte, 32), "SIF_MAGIC\x00"...), ""},
 		{"junk.sif", "", []byte("junk"), "is not SIF"},

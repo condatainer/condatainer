@@ -8,12 +8,13 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/condatainer/condatainer/internal/image/tool"
 	"github.com/condatainer/condatainer/internal/utils"
+	"github.com/condatainer/condatainer/internal/utils/units"
 )
 
 const (
 	superblockOffset = 1024
-	magicOffset      = superblockOffset + 56
 	stateOffset      = superblockOffset + 58
 	magicExt         = 0xEF53
 	stateValid       = 0x0001 // set by a clean unmount
@@ -27,8 +28,13 @@ const (
 // ErrNotExt3 marks a file that is not an ext3 image, the only writable format Apptainer mounts.
 var ErrNotExt3 = errors.New("not ext3")
 
-// superblock holds the fields of an ext2, ext3 or ext4 superblock from its magic number on.
+// superblock holds the first fields of an ext2, ext3 or ext4 superblock.
 type superblock struct {
+	_        uint32
+	Blocks   uint32
+	_        [4]uint32
+	LogBlock uint32 // the block size is 1024 << LogBlock
+	_        [7]uint32
 	Magic    uint16
 	State    uint16
 	_        [8]uint32
@@ -47,7 +53,7 @@ func readSuperblock(path string) (superblock, error) {
 	}
 	defer f.Close()
 
-	err = binary.Read(io.NewSectionReader(f, magicOffset, int64(binary.Size(sb))), binary.LittleEndian, &sb)
+	err = binary.Read(io.NewSectionReader(f, superblockOffset, int64(binary.Size(sb))), binary.LittleEndian, &sb)
 	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
 		return sb, err
 	}
@@ -77,17 +83,28 @@ func Format(path string) (string, error) {
 	return sb.format(), nil
 }
 
+// size is the size in bytes of an ext3 filesystem.
+func (sb superblock) size() int64 { return int64(sb.Blocks) << (10 + sb.LogBlock) }
+
 // CheckFormat returns nil for an ext3 image, else why it cannot be used, with the format of an ext2 or ext4 one.
-// The error reads on from the path, as in "data.img is ext4, not ext3".
+//   - The error reads on from the path, as in "data.img is ext4, not ext3".
+//   - A file shorter than its filesystem is tool.ErrCorrupt.
 func CheckFormat(path string) error {
-	format, err := Format(path)
+	sb, err := readSuperblock(path)
 	switch {
 	case errors.Is(err, ErrNotExt3):
 		return fmt.Errorf("is %w", ErrNotExt3)
 	case err != nil:
 		return fmt.Errorf("cannot be read: %w", utils.WithoutPath(err))
-	case format != "ext3":
-		return fmt.Errorf("is %s, %w", format, ErrNotExt3)
+	case sb.format() != "ext3":
+		return fmt.Errorf("is %s, %w", sb.format(), ErrNotExt3)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return fmt.Errorf("cannot be read: %w", utils.WithoutPath(err))
+	}
+	if info.Size() < sb.size() {
+		return utils.Refuse(tool.ErrCorrupt, "is incomplete: %s of %s", units.FormatSize(info.Size()), units.FormatSize(sb.size()))
 	}
 	return nil
 }

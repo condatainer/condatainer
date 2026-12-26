@@ -38,7 +38,8 @@ const overlayInfoHelp = `Show details about an installed overlay or a local over
 - ext3 (.img): filesystem stats, disk/inode usage, block size, ownership
 
 --validate (.sqf only) needs squashfuse and apptainer.
-- A Conda or definition build has no payload key; its other keys are checked.`
+- Conda and definition builds have no payload key to compare with.
+- Their files are only read, which finds damage but not every change.`
 
 // overlayInfoExample is the example block for 'info'.
 const overlayInfoExample = `  condatainer info samtools/1.22  # An installed overlay
@@ -173,7 +174,7 @@ func checkPayload(ctx context.Context, overlayPath string) (report.Check, string
 	case err == nil:
 		return report.CheckOK, "Payload matches the recorded key.", nil
 	case errors.Is(err, freeze.ErrNoPayloadKey):
-		return report.CheckNotRecorded, "No payload key recorded; a Conda or definition build is checked by its other keys.", nil
+		return report.CheckNotRecorded, "All files can be read. No payload key is recorded to compare them with.", nil
 	}
 	return report.CheckFailed, "", err
 }

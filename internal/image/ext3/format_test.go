@@ -6,6 +6,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+
+	"github.com/condatainer/condatainer/internal/image/tool"
 )
 
 func TestShutDownCleanlyReadsTheSuperblockState(t *testing.T) {
@@ -73,6 +75,14 @@ func TestFormatTellsTheExtFilesystemsApart(t *testing.T) {
 		}
 		if err != nil && err.Error() != "is "+tc.want+", not ext3" {
 			t.Errorf("%s: message = %q", tc.name, err)
+		}
+		if tc.want == "ext3" {
+			if err := os.Truncate(path, 8<<20-1); err != nil {
+				t.Fatal(err)
+			}
+			if err := CheckFormat(path); !errors.Is(err, tool.ErrCorrupt) {
+				t.Errorf("a cut file: err = %v", err)
+			}
 		}
 	}
 }

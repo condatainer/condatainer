@@ -9,13 +9,14 @@ import (
 
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/store"
+	"github.com/condatainer/condatainer/internal/testenv"
 )
 
 // A refusal names the file once and says what is wrong with it.
 func TestStoreAddRefusals(t *testing.T) {
 	dir := t.TempDir()
 	corrupt := filepath.Join(dir, "corrupt.sqf")
-	if err := os.WriteFile(corrupt, []byte("hsqs and nothing after"), 0o644); err != nil {
+	if err := os.WriteFile(corrupt, []byte(testenv.SquashFSHeader), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	text := filepath.Join(dir, "text.sqf")

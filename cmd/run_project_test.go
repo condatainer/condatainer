@@ -17,6 +17,7 @@ import (
 	"github.com/condatainer/condatainer/internal/runtime/mount"
 	"github.com/condatainer/condatainer/internal/runtime/runscript"
 	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/testenv"
 )
 
 // runContext reads the script's run header, as run does, and resolves it through the standing project.
@@ -520,7 +521,7 @@ func TestProjectRunContextTakesAScriptOutsideTheRoot(t *testing.T) {
 func TestDryRunRefusesAnOverlayOfAnotherFormat(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
-	for name, content := range map[string]string{"good.sqf": "hsqs", "junk.sqf": "junk"} {
+	for name, content := range map[string]string{"good.sqf": testenv.SquashFSHeader, "junk.sqf": "junk"} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
 			t.Fatal(err)
 		}

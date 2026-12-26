@@ -109,6 +109,7 @@ What CondaTainer embeds in an image: what it says it is, what loading it does to
 - Only a recipe's build records one.
   - A Conda environment is pinned by its export, and a definition by its upstream digests.
   - Keying an OS rootfs is the slowest walk there is.
+  - A payload check of one reads every file instead. SquashFS has no checksums, so only data that cannot be unpacked is found.
 - A build hashes the directory `mksquashfs` is about to read. An installed `.sqf` is hashed through a mount with the same `_payload_key` walk.
 - It is not a security measure. Whoever forges an archive computes the key of their own tree.
 

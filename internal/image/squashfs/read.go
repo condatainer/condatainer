@@ -2,6 +2,8 @@ package squashfs
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -49,6 +51,32 @@ func CatFile(sqfPath, filePath string, offset int64) ([]byte, error) {
 	return catExtractFile(bin, sqfPath, inner, offset)
 }
 
+// ReadAll reads every file of a .sqf and discards it, which finds data that cannot be read or unpacked.
+//   - A changed byte that still unpacks is not found, since the archive holds no checksums.
+//   - Damage is tool.ErrCorrupt.
+func ReadAll(ctx context.Context, sqfPath string) error {
+	bin := unsquashfsBin()
+	if bin == "" {
+		return fmt.Errorf("%w: %s", toolpath.ErrToolMissing, toolpath.NotFoundMessage("unsquashfs"))
+	}
+	cmd := exec.CommandContext(ctx, bin, "-pf", os.DevNull, sqfPath)
+	cmd.Env = append(os.Environ(), "LC_ALL=C")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	if err == nil || ctx.Err() != nil {
+		return ctx.Err()
+	}
+	said := strings.TrimSpace(stderr.String())
+	switch cause := classifyStderr(said, sqfPath); {
+	case errors.Is(cause, tool.ErrCorrupt):
+		return utils.Refuse(tool.ErrCorrupt, "%s is damaged: not all of its files can be read", filepath.Base(sqfPath))
+	case cause != nil:
+		return cause
+	}
+	return &tool.Error{Op: "read", Path: sqfPath, Tool: "unsquashfs", Output: said, BaseErr: err}
+}
+
 // offsetArgs returns the unsquashfs flags that skip a leading byte offset.
 func offsetArgs(offset int64) []string {
 	if offset <= 0 {
@@ -64,7 +92,10 @@ func classifyStderr(stderr, sqfPath string) error {
 	switch {
 	case strings.Contains(low, "squashfs superblock"),
 		strings.Contains(low, "can't find a squashfs"),
-		strings.Contains(low, "not a squashfs"):
+		strings.Contains(low, "not a squashfs"),
+		strings.Contains(low, "read on filesystem failed"),
+		strings.Contains(low, "file system corruption"),
+		strings.Contains(low, "failed to read/uncompress"):
 		utils.PrintDebug("unsquashfs on %s: %s", sqfPath, strings.TrimSpace(stderr))
 		return fmt.Errorf("%w: %s", tool.ErrCorrupt, sqfPath)
 	case strings.Contains(low, "permission denied"):

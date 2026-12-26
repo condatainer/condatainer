@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/image/freeze"
+	"github.com/condatainer/condatainer/internal/image/tool"
 	"github.com/condatainer/condatainer/internal/store"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/spf13/cobra"
@@ -114,6 +115,8 @@ func payloadStatus(err error) (status string, ok bool) {
 		return "ok, no payload key", true
 	case errors.Is(err, freeze.ErrPayloadMismatch):
 		return utils.StyleError(freeze.ErrPayloadMismatch.Error()), false
+	case errors.Is(err, tool.ErrCorrupt):
+		return utils.StyleError("damaged"), false
 	}
 	return utils.StyleError("payload not checked") + ": " + err.Error(), false
 }

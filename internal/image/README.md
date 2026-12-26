@@ -82,6 +82,8 @@ File operations on overlay images: create, resize, chown, check, lock, read a pa
 
 ## Archive reads
 
+- `CheckFormat` compares the file size with the size in the header, so a cut file is refused before a mount.
+  - Reading metadata from one fails like a missing file does, and it would pass for an overlay with no metadata.
 - `ExtractDir` decides by its output, not the exit code.
   - `unsquashfs` exits 0 when nothing matched.
   - It exits non-zero over warnings about files it extracted fine. An unprivileged user cannot restore `security.*` xattrs.

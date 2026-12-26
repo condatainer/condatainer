@@ -49,12 +49,8 @@ func setRunSubmit(t *testing.T, v bool) {
 // useScheduler makes submission available: the binary runs and a scheduler is active.
 func useScheduler(t *testing.T) {
 	t.Helper()
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
 	settingstest.Override(t, "scheduler.submit_job", "true")
-	settingstest.Override(t, "scheduler.bin", exe)
+	settingstest.Override(t, "scheduler.bin", testenv.Executable(t, "sbatch"))
 	scheduler.SetActiveScheduler(nopScheduler{})
 	t.Cleanup(scheduler.ClearActiveScheduler)
 }
@@ -795,18 +791,10 @@ func TestSubmitThroughHostWithNoRelayIsAnError(t *testing.T) {
 
 // Two runs of one script in the same second write their job files under two names, base and base-2.
 func TestCreateRunJobScriptTakesTheNextFreeName(t *testing.T) {
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, sched := range []func() (scheduler.Scheduler, error){
-		func() (scheduler.Scheduler, error) { return scheduler.NewSlurmSchedulerWithBinary(exe) },
-		func() (scheduler.Scheduler, error) { return scheduler.NewHTCondorSchedulerWithBinary(exe) },
+	for _, s := range []scheduler.Scheduler{
+		scheduler.NewSlurmScheduler("/x/sbatch"),
+		scheduler.NewHTCondorScheduler("/x/condor_submit"),
 	} {
-		s, err := sched()
-		if err != nil {
-			t.Fatal(err)
-		}
 		t.Run(string(s.GetType()), func(t *testing.T) {
 			dir := t.TempDir()
 			var logs []string

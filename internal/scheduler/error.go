@@ -8,8 +8,17 @@ import (
 
 // Common errors
 var (
-	// ErrSchedulerNotFound indicates the scheduler binary was not found
-	ErrSchedulerNotFound = errors.New("scheduler binary not found in PATH")
+	// ErrSchedulerNotFound indicates that no scheduler's submit command is on PATH
+	ErrSchedulerNotFound = errors.New("no job scheduler found")
+
+	// ErrSchedulerBin indicates that scheduler.bin names a command that cannot be run here
+	ErrSchedulerBin = errors.New("scheduler.bin cannot be run here")
+
+	// ErrSchedulerUnsupported indicates a submit command of a scheduler with no support
+	ErrSchedulerUnsupported = errors.New("scheduler not supported")
+
+	// ErrSubmitOff indicates that the config or --no-submit turns submission off
+	ErrSubmitOff = errors.New("job submission is off (scheduler.submit_job)")
 
 	// ErrScriptNotFound indicates the script file was not found
 	ErrScriptNotFound = errors.New("script file not found")

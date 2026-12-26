@@ -8,6 +8,7 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/scheduler"
 	"github.com/condatainer/condatainer/internal/settings/settingstest"
+	"github.com/condatainer/condatainer/internal/testenv"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
@@ -79,12 +80,8 @@ func TestUseSubmitDirKeepsTheRecipesOwnDirectory(t *testing.T) {
 // it are known: a script or a definition file, and never a scheme:// source, which
 // has no file to ask for resources.
 func TestExternalBuildIsSubmittableOnlyWithItsJobArgs(t *testing.T) {
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
 	settingstest.Override(t, "scheduler.submit_job", "true")
-	settingstest.Override(t, "scheduler.bin", exe)
+	settingstest.Override(t, "scheduler.bin", testenv.Executable(t, "sbatch"))
 
 	dir := t.TempDir()
 	src := filepath.Join(dir, "demo.sh")

@@ -79,7 +79,7 @@ func lookupQueryScheduler() (scheduler.Scheduler, error) {
 	if sched := scheduler.ActiveScheduler(); sched != nil {
 		return sched, nil
 	}
-	sched, err := scheduler.DetectSchedulerWithBinary(scheduler.Bin())
+	sched, err := scheduler.Find()
 	if err != nil {
 		return nil, noScheduler()
 	}

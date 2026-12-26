@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -30,37 +29,8 @@ type LsfScheduler struct {
 	cachedClusterInfo *ClusterInfo
 }
 
-// NewLsfScheduler creates a new LSF scheduler instance using bsub from PATH
-func NewLsfScheduler() (*LsfScheduler, error) {
-	return newLsfSchedulerWithBinary("")
-}
-
-// NewLsfSchedulerWithBinary creates an LSF scheduler using an explicit bsub path
-func NewLsfSchedulerWithBinary(bsubBin string) (*LsfScheduler, error) {
-	return newLsfSchedulerWithBinary(bsubBin)
-}
-
-func newLsfSchedulerWithBinary(bsubBin string) (*LsfScheduler, error) {
-	binPath := bsubBin
-	if binPath == "" {
-		var err error
-		binPath, err = exec.LookPath("bsub")
-		if err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrSchedulerNotFound, err)
-		}
-	} else {
-		if absPath, err := filepath.Abs(binPath); err == nil {
-			binPath = absPath
-		}
-		info, err := os.Stat(binPath)
-		if err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrSchedulerNotFound, err)
-		}
-		if info.IsDir() {
-			return nil, fmt.Errorf("%w: %s is a directory", ErrSchedulerNotFound, binPath)
-		}
-	}
-
+// NewLsfScheduler runs LSF through its commands, from the absolute path of bsub.
+func NewLsfScheduler(binPath string) *LsfScheduler {
 	bjobsCmd := siblingBin(binPath, "bjobs")
 	lshostsCmd := siblingBin(binPath, "lshosts")
 	bqueuesCmd := siblingBin(binPath, "bqueues")
@@ -72,7 +42,7 @@ func newLsfSchedulerWithBinary(bsubBin string) (*LsfScheduler, error) {
 		bqueuesBin:  bqueuesCmd,
 		directiveRe: regexp.MustCompile(`^\s*#BSUB\s+(.+)$`),
 		jobIDRe:     regexp.MustCompile(`Job <(\d+)> is submitted`),
-	}, nil
+	}
 }
 
 // JobIDVar returns the name of the LSF job ID environment variable.

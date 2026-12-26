@@ -159,25 +159,15 @@ func withHeaders(path string, lines []string, parsed *ParsedScript, err error, h
 	return parsed, nil
 }
 
-// nativeFlagNames lists, per scheduler, the directive flags that set each job control field.
-var nativeFlagNames = map[SchedulerType]struct {
-	prefix string
-	flags  map[string][]string
-}{
-	SchedulerSLURM: {"#SBATCH", map[string][]string{"#NAME": {"--job-name", "-J"}, "#OUTPUT": {"--output", "-o"}, "#ERROR": {"--error", "-e"}, "#PARTITION": {"--partition", "-p"}, "#ACCOUNT": {"--account", "-A"}}},
-	SchedulerPBS:   {"#PBS", map[string][]string{"#NAME": {"-N"}, "#OUTPUT": {"-o"}, "#ERROR": {"-e"}, "#PARTITION": {"-q"}, "#ACCOUNT": {"-A"}}},
-	SchedulerLSF:   {"#BSUB", map[string][]string{"#NAME": {"-J"}, "#OUTPUT": {"-o"}, "#ERROR": {"-e"}, "#PARTITION": {"-q"}, "#ACCOUNT": {"-P"}}},
-}
-
 // nativeFlagText is the directive that set a job control field, as written, or a plain description when it cannot be found.
 func nativeFlagText(parsed *ParsedScript, key string) string {
-	names, ok := nativeFlagNames[parsed.ScriptType]
-	if !ok {
+	k := kindOf(parsed.ScriptType)
+	if k == nil {
 		return "a native directive"
 	}
 	for _, flag := range parsed.Specs.RawFlags {
-		if flagMatches(flag, names.flags[key]...) {
-			return names.prefix + " " + flag
+		if flagMatches(flag, k.controlFlags[key]...) {
+			return k.prefix + " " + flag
 		}
 	}
 	return "a native directive"
@@ -240,21 +230,14 @@ func warnIgnoredResourceHeaders(path string, parsed *ParsedScript, written []job
 	utils.PrintWarning("%s: ignoring %s; the %s directives set resources", path, strings.Join(ignored, ", "), parsed.ScriptType)
 }
 
-// nativePrefixes are the directive prefixes a script holds, with the source each names in a note.
-var nativePrefixes = []struct{ prefix, label string }{
-	{"#SBATCH", "SLURM directives"},
-	{"#PBS", "PBS directives"},
-	{"#BSUB", "LSF directives"},
-}
-
-// nativeLines maps each kind of native directive in the header block to the first line it is on.
-func nativeLines(lines []string) map[string]int {
-	first := map[string]int{}
+// nativeLines maps each scheduler with a directive in the header block to the first line one is on.
+func nativeLines(lines []string) map[SchedulerType]int {
+	first := map[SchedulerType]int{}
 	for i, line := range lines[:notation.HeaderEnd(lines)] {
 		line = strings.TrimSpace(line)
-		for _, p := range nativePrefixes {
-			if strings.HasPrefix(line, p.prefix) && first[p.label] == 0 {
-				first[p.label] = i + 1
+		for _, k := range kinds {
+			if k.prefix != "" && strings.HasPrefix(line, k.prefix) && first[k.name] == 0 {
+				first[k.name] = i + 1
 			}
 		}
 	}
@@ -290,9 +273,9 @@ func noteIgnoredSources(path string, lines []string, parsed *ParsedScript, err e
 	}
 	first := nativeLines(lines)
 	var ignored []string
-	for _, p := range nativePrefixes {
-		if line := first[p.label]; line > 0 && !slices.Contains(read, p.label) {
-			ignored = append(ignored, fmt.Sprintf("%s on line %d", p.label, line))
+	for _, k := range kinds {
+		if line := first[k.name]; line > 0 && !slices.Contains(read, k.directives()) {
+			ignored = append(ignored, fmt.Sprintf("%s on line %d", k.directives(), line))
 		}
 	}
 	if len(ignored) > 0 {

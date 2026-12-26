@@ -28,6 +28,7 @@ type configFinding struct {
 	Where   string // file:line, or the environment variable
 	Message string
 	Problem bool // a problem fails the command; the rest is information
+	Warning bool // shown without --verbose, and does not fail the command
 
 	// Deprecated marks a name that still works but has a replacement. --strict makes it a problem.
 	Deprecated bool
@@ -74,7 +75,7 @@ Renamed and deprecated names are listed too. They still work.
 			switch {
 			case f.Problem || (checkStrict && f.Deprecated):
 				problems++
-			case !checkVerbose && !f.Deprecated && !f.Fixed:
+			case !checkVerbose && !f.Warning && !f.Deprecated && !f.Fixed:
 				continue
 			}
 			fmt.Printf("%s: %s\n", f.Where, f.Message)
@@ -156,6 +157,9 @@ func checkLayerFile(l *config.Layer) []configFinding {
 		if stored != "" {
 			if err := k.Check(stored); err != nil {
 				out = append(out, configFinding{Where: at(key), Message: fmt.Sprintf("%s %s: %v", key, stored, err), Problem: true})
+			}
+			if err := k.Caution(stored); err != nil {
+				out = append(out, configFinding{Where: at(key), Message: err.Error(), Warning: true})
 			}
 		}
 		if res, _ := settings.Resolve(key); !k.IsList() && res.Source != settings.SourceDefault && (res.Source != settings.SourceLayer || res.Layer != l.Type) {

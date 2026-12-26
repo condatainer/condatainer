@@ -7,7 +7,6 @@ import (
 
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/scheduler"
-	"github.com/condatainer/condatainer/internal/settings"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/spf13/cobra"
 )
@@ -15,8 +14,8 @@ import (
 var configInitCmd = &cobra.Command{
 	Use:   "init",
 	Args:  cobra.NoArgs,
-	Short: "Create a config file with detected settings",
-	Long: `Create a config file with the settings found on this system.
+	Short: "Create a config file",
+	Long: `Create a config file with the default distro that your sources name.
 
 In a file that exists, only missing settings are added.
 
@@ -35,13 +34,7 @@ In a file that exists, only missing settings are added.
 		_, statErr := os.Stat(path)
 		created := os.IsNotExist(statErr)
 
-		// Only what can be found from this host and its sources. Everything else keeps its default until set.
 		found := map[string]string{}
-		for _, k := range settings.Keys() {
-			if v := k.Detect(); v != "" {
-				found[k.Name] = v
-			}
-		}
 		distro, distroErr := configInitDistro(cmd.Context())
 		if distro != "" {
 			found["default_distro"] = distro
@@ -62,8 +55,10 @@ In a file that exists, only missing settings are added.
 		for _, key := range added {
 			utils.PrintMessage("Set %s = %s", key, found[key])
 		}
-		if scheduler.Bin() == "" && found["scheduler.bin"] == "" {
-			utils.PrintMessage("No scheduler found")
+		if sched, err := scheduler.Find(); err == nil {
+			utils.PrintMessage("Found %s: %s", sched.GetType(), sched.GetBinary())
+		} else {
+			utils.PrintMessage("No scheduler to submit jobs to: %v", err)
 		}
 		if distroErr != nil && config.DefaultDistro() == "" {
 			utils.PrintWarning("%v", distroErr)

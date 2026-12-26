@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -28,37 +27,8 @@ type HTCondorScheduler struct {
 	cachedClusterInfo  *ClusterInfo
 }
 
-// NewHTCondorScheduler creates a new HTCondor scheduler instance using condor_submit from PATH
-func NewHTCondorScheduler() (*HTCondorScheduler, error) {
-	return newHTCondorSchedulerWithBinary("")
-}
-
-// NewHTCondorSchedulerWithBinary creates an HTCondor scheduler using an explicit condor_submit path
-func NewHTCondorSchedulerWithBinary(condorSubmitBin string) (*HTCondorScheduler, error) {
-	return newHTCondorSchedulerWithBinary(condorSubmitBin)
-}
-
-func newHTCondorSchedulerWithBinary(condorSubmitBin string) (*HTCondorScheduler, error) {
-	binPath := condorSubmitBin
-	if binPath == "" {
-		var err error
-		binPath, err = exec.LookPath("condor_submit")
-		if err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrSchedulerNotFound, err)
-		}
-	} else {
-		if absPath, err := filepath.Abs(binPath); err == nil {
-			binPath = absPath
-		}
-		info, err := os.Stat(binPath)
-		if err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrSchedulerNotFound, err)
-		}
-		if info.IsDir() {
-			return nil, fmt.Errorf("%w: %s is a directory", ErrSchedulerNotFound, binPath)
-		}
-	}
-
+// NewHTCondorScheduler runs HTCondor through its commands, from the absolute path of condor_submit.
+func NewHTCondorScheduler(binPath string) *HTCondorScheduler {
 	condorQBin := siblingBin(binPath, "condor_q")
 	condorStatusBin := siblingBin(binPath, "condor_status")
 	condorConfigValBin := siblingBin(binPath, "condor_config_val")
@@ -69,7 +39,7 @@ func newHTCondorSchedulerWithBinary(condorSubmitBin string) (*HTCondorScheduler,
 		condorStatusBin:    condorStatusBin,
 		condorConfigValBin: condorConfigValBin,
 		jobIDRe:            regexp.MustCompile(`submitted to cluster (\d+)`),
-	}, nil
+	}
 }
 
 // JobIDVar is empty: HTCondor sets no job ID variable. The ID is an attribute of the job ad file.
@@ -624,7 +594,7 @@ func (h *HTCondorScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir str
 	return subPath, nil
 }
 
-// Submit submits an HTCondor job. Any dependency is refused: see dependencyTypes.
+// Submit submits an HTCondor job. Any dependency is refused: see kinds.
 func (h *HTCondorScheduler) Submit(ctx context.Context, scriptPath string, deps []Dependency) (string, error) {
 	if err := CheckDependencies(SchedulerHTCondor, deps); err != nil {
 		return "", err

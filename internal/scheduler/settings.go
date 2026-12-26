@@ -2,16 +2,11 @@ package scheduler
 
 import (
 	"fmt"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"regexp"
 	"slices"
-	"sync"
 	"time"
 
 	"github.com/condatainer/condatainer/internal/settings"
-	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/condatainer/condatainer/internal/utils/units"
 )
 
@@ -24,8 +19,9 @@ var (
 	keyBin = settings.String("scheduler.bin",
 		settings.Order(2),
 		settings.AllowEmpty(),
-		settings.Help("Scheduler binary, such as sbatch. Found on PATH when empty."),
-		settings.Detect(DetectBin))
+		settings.Validate(validateBin),
+		settings.Caution(func(bin string) error { _, err := hostOf(bin); return err }),
+		settings.Help("Scheduler's submit command, such as sbatch: a name on PATH or a full path. Searched for on PATH when empty."))
 
 	keyTimeout = settings.Int("scheduler.timeout",
 		settings.Order(3),
@@ -81,12 +77,11 @@ func init() {
 		}
 		return stored
 	})
-	keyBin.SetShow(func(string) string {
-		bin := Bin()
-		if t := TypeFromBin(bin); bin != "" && t != "" {
-			return bin + " (" + string(t) + ")"
+	keyBin.SetShow(func(stored string) string {
+		if h, err := findHost(); err == nil {
+			return h.bin + " (" + string(h.kind.name) + ")"
 		}
-		return bin
+		return stored
 	})
 	keyTimeout.SetShow(func(stored string) string {
 		if stored == "0" {
@@ -101,60 +96,6 @@ func schedulerDefault(stored string) string {
 		return "(scheduler default)"
 	}
 	return stored
-}
-
-var (
-	detectOnce sync.Once
-	detected   string
-)
-
-// DetectBin returns the first of sbatch, qsub, bsub and condor_submit on PATH, or "".
-func DetectBin() string {
-	for _, name := range []string{"sbatch", "qsub", "bsub", "condor_submit"} {
-		if path, err := exec.LookPath(name); err == nil {
-			return path
-		}
-	}
-	return ""
-}
-
-// TypeFromBin names the scheduler a binary belongs to, or "" when it is not recognized.
-func TypeFromBin(bin string) SchedulerType {
-	switch filepath.Base(bin) {
-	case "sbatch", "srun", "salloc", "scancel", "squeue":
-		return SchedulerSLURM
-	case "qsub", "qdel", "qstat":
-		if _, ok := os.LookupEnv("SGE_ROOT"); ok {
-			return "SGE"
-		}
-		return SchedulerPBS
-	case "bsub", "bjobs", "bkill":
-		return SchedulerLSF
-	case "condor_submit", "condor_q", "condor_status", "condor_rm":
-		return SchedulerHTCondor
-	}
-	return SchedulerUnknown
-}
-
-// Bin returns the configured scheduler binary. When none is set and submission is on, it is the one found on PATH.
-func Bin() string {
-	if bin := keyBin.Get(); bin != "" {
-		return bin
-	}
-	if !keySubmitJob.Get() {
-		return ""
-	}
-	detectOnce.Do(func() { detected = DetectBin() })
-	return detected
-}
-
-// Enabled reports whether jobs are submitted: scheduler.submit_job is on and the binary can be run.
-func Enabled() bool {
-	if !keySubmitJob.Get() {
-		return false
-	}
-	bin := Bin()
-	return bin != "" && utils.ValidateBinary(bin)
 }
 
 // Account is the account a job is submitted under when none is given, "" for the scheduler's default.

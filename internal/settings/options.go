@@ -22,7 +22,7 @@ type options struct {
 	show        func(string) string
 	suggest     []string
 	check       func(string) error
-	detect      func() string
+	caution     func(string) error
 	order       int
 }
 
@@ -86,8 +86,8 @@ func Suggest(values ...string) Option { return func(o *options) { o.suggest = va
 // Check rejects a value that is not true of the machine, such as a binary that does not exist.
 func Check(fn func(stored string) error) Option { return func(o *options) { o.check = fn } }
 
-// Detect makes `config init` write the value fn finds.
-func Detect(fn func() string) Option { return func(o *options) { o.detect = fn } }
+// Caution warns of a value that is accepted but cannot be used on this machine, such as a host path that is not in a container.
+func Caution(fn func(stored string) error) Option { return func(o *options) { o.caution = fn } }
 
 // Order places the key in a listing, lowest first, before the alphabetical rest.
 func Order(n int) Option { return func(o *options) { o.order = n } }

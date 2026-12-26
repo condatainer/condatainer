@@ -128,3 +128,13 @@ func Recipe(rel, body string) string {
 	}
 	return body + "echo \"$CNT_BUILD_PREFIX\"\n"
 }
+
+// Executable writes an executable file of the given name to a folder of its own, and returns its path.
+func Executable(t testing.TB, name string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}

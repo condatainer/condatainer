@@ -130,12 +130,12 @@ func (k *Key) Show(stored string) string {
 	return stored
 }
 
-// Detect returns the value `config init` writes when the key is not set, or "".
-func (k *Key) Detect() string {
-	if k.opts.detect == nil {
-		return ""
+// Caution says why an accepted value cannot be used on this machine, or nil.
+func (k *Key) Caution(stored string) error {
+	if k.opts.caution == nil || stored == "" {
+		return nil
 	}
-	return k.opts.detect()
+	return k.opts.caution(stored)
 }
 
 var (

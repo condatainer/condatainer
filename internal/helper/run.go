@@ -69,6 +69,9 @@ type RunOptions struct {
 
 func detectScheduler(noSubmit bool) (scheduler.Scheduler, error) {
 	if noSubmit || !scheduler.Enabled() {
+		if !noSubmit && !config.IsInsideContainer() {
+			scheduler.WarnUnusable()
+		}
 		return nil, scheduler.ErrSchedulerNotFound
 	}
 	if sched := scheduler.ActiveScheduler(); sched != nil {
@@ -77,7 +80,7 @@ func detectScheduler(noSubmit bool) (scheduler.Scheduler, error) {
 		}
 		return sched, nil
 	}
-	sched, err := scheduler.DetectSchedulerWithBinary(scheduler.Bin())
+	sched, err := scheduler.Find()
 	if err != nil {
 		return nil, scheduler.ErrSchedulerNotFound
 	}

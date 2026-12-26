@@ -133,7 +133,7 @@ func warnIgnoredRunFlags(fs *pflag.FlagSet, specs *scheduler.ScriptSpecs) {
 // Reasons --submit is refused. It never falls back to a local run.
 var (
 	errSubmitWithNoSubmit   = errors.New("--submit and --no-submit cannot be used together")
-	errSubmitNoScheduler    = errors.New("--submit needs a scheduler, and none is available (job submission is off or none was found)")
+	errSubmitNoScheduler    = errors.New("--submit cannot submit a job")
 	errArrayLimitNeedsArray = errors.New("--array-limit needs --array")
 	errSubmitOnNeedsSubmit  = errors.New("--submit-on picks the node the job is submitted from, so it needs --submit inside a container")
 )
@@ -526,6 +526,9 @@ func runScript(cmd *cobra.Command, args []string) error {
 			return submitRunJob(cmd.Context(), sched, originScriptPath, contentScript, scriptSpecs, runDependencies(), containerFlags, scriptArgs, arraySpec)
 		}
 	}
+	if scheduler.HasSchedulerSpecs(scriptSpecs) {
+		scheduler.WarnUnusable()
+	}
 	if noScheduler {
 		utils.PrintNote("No scheduler: running locally")
 	}
@@ -578,8 +581,15 @@ func checkRunFlags(fs *pflag.FlagSet) error {
 // checkSubmitFlag refuses --submit where it cannot submit, so it never runs the script locally instead.
 //   - A config that turns submission off is the same refusal as no scheduler.
 func checkSubmitFlag() error {
-	if runSubmit && (!scheduler.Enabled() || scheduler.ActiveScheduler() == nil) {
-		return errSubmitNoScheduler
+	if !runSubmit {
+		return nil
+	}
+	err := scheduler.CanSubmit()
+	if err == nil && scheduler.ActiveScheduler() == nil {
+		err = scheduler.ErrSchedulerNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("%w: %w", errSubmitNoScheduler, err)
 	}
 	return nil
 }
@@ -1296,12 +1306,7 @@ func printDryRunSummary(ctx context.Context, header runscript.Header, contentScr
 
 	// Scheduler specs
 	if specs != nil && specs.Spec == nil && specs.HasDirectives {
-		var hostType scheduler.SchedulerType
-		if s := scheduler.ActiveScheduler(); s != nil {
-			hostType = s.GetType()
-		} else {
-			hostType = scheduler.DetectType()
-		}
+		hostType := scheduler.HostType()
 		if hostType != scheduler.SchedulerUnknown && specs.ScriptType != hostType {
 			fmt.Printf("Resource specs: %s\n",
 				utils.StyleError(fmt.Sprintf("(not read: %s directives cannot be translated to %s)", specs.ScriptType, hostType)))
@@ -1431,6 +1436,9 @@ func printDryRunSummary(ctx context.Context, header runscript.Header, contentScr
 			fmt.Printf("Action: Would submit to %s\n", sched.GetType())
 		}
 	} else {
+		if scheduler.HasSchedulerSpecs(specs) {
+			scheduler.WarnUnusable()
+		}
 		fmt.Printf("Action: Would run locally\n")
 	}
 }

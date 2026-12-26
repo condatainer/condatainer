@@ -387,11 +387,12 @@ func (b *BuildObject) setCondaSpec() {
 // is enabled and the recipe carries directives, or its kind is one
 // build.always_submit names.
 func (b *BuildObject) RequiresScheduler() bool {
-	if !b.submitJob {
-		return false
-	}
-	return scheduler.HasSchedulerSpecs(b.scriptSpecs) ||
-		AlwaysSubmit(b.spec.Image.Type)
+	return b.submitJob && b.asksForJob()
+}
+
+// asksForJob reports whether the script or the image type asks for a job, whether or not one can be submitted.
+func (b *BuildObject) asksForJob() bool {
+	return scheduler.HasSchedulerSpecs(b.scriptSpecs) || AlwaysSubmit(b.spec.Image.Type)
 }
 
 // BuildLockInfo holds metadata stored inside a build lock file.

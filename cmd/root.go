@@ -153,9 +153,6 @@ var rootCmd = &cobra.Command{
 			} else {
 				utils.PrintDebug("Apptainer Binary: none (set host_apptainer, or run `condatainer update --libexec`)")
 			}
-			if scheduler.Bin() != "" {
-				utils.PrintDebug("Scheduler Binary: %s", scheduler.Bin())
-			}
 		}
 
 		if quietMode {
@@ -195,9 +192,9 @@ var rootCmd = &cobra.Command{
 
 		// Step 8: Initialize scheduler if job submission is enabled
 		if scheduler.Enabled() {
-			schedType, err := scheduler.Init(scheduler.Bin())
+			schedType, err := scheduler.Init()
 			if err == nil && schedType != scheduler.SchedulerUnknown {
-				utils.PrintDebug("Scheduler initialized: %s", schedType)
+				utils.PrintDebug("Scheduler initialized: %s (%s)", schedType, scheduler.ActiveScheduler().GetBinary())
 			} else if err != nil {
 				utils.PrintDebug("Scheduler not available: %v", err)
 			}

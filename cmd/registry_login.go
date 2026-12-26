@@ -35,8 +35,9 @@ func newRegistryLoginCommand(opts *registryOptions) *cobra.Command {
 				if opts.passwordStdin && !utils.ShouldAnswerYes() {
 					return fmt.Errorf("saving to the %s layer needs confirmation; pass -y to confirm when the password comes from stdin", layer)
 				}
-				if !confirmSharedLogin(cmd, layer) {
-					return nil
+				ok, err := confirmSharedLogin(cmd, layer)
+				if err != nil || !ok {
+					return err
 				}
 			}
 			username := registryUsername(cmd, opts)
@@ -102,14 +103,17 @@ func registryPassword(cmd *cobra.Command, opts *registryOptions) (string, error)
 }
 
 // confirmSharedLogin warns that a credential saved outside the user's own layer
-// can be read by anyone who can read that file, and asks to go on. -y answers yes.
-func confirmSharedLogin(cmd *cobra.Command, layer string) bool {
+// can be read by anyone who can read that file, and asks to go on. -y answers yes; without a terminal there is nobody to ask.
+func confirmSharedLogin(cmd *cobra.Command, layer string) (bool, error) {
+	if err := needAnswer("saving to the " + layer + " layer"); err != nil {
+		return false, err
+	}
 	utils.PrintWarning("The credential is saved in the %s layer: anyone who can read that file can use it. Use a read-only token.", layer)
 	utils.PrintNote("The file is written 0600, or 0660 when its directory is group-writable.")
 	if utils.ShouldAnswerYes() {
-		return true
+		return true, nil
 	}
-	return utils.Confirm(cmd.Context(), cmd.ErrOrStderr(), "Continue? [y/N]: ")
+	return utils.Confirm(cmd.Context(), cmd.ErrOrStderr(), "Continue? [y/N]: "), nil
 }
 
 // reportPermissions tells the person who just saved a credential if the file

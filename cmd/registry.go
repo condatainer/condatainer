@@ -102,6 +102,14 @@ func reportDone(cmd *cobra.Command, verb, subject string) {
 	logging.FromContext(cmd.Context()).Info(verb+" "+subject, "kind", "success")
 }
 
+// needAnswer refuses an action that asks first when there is no terminal to ask in and no -y.
+func needAnswer(action string) error {
+	if utils.ShouldAnswerYes() || utils.IsInteractiveShell() {
+		return nil
+	}
+	return fmt.Errorf("%s asks first, and there is no terminal here; run it in a terminal or pass -y", action)
+}
+
 // addEndpointFlags adds the two ways to name a repository.
 func addEndpointFlags(cmd *cobra.Command, opts *registryOptions) {
 	cmd.Flags().StringVar(&opts.repository, "registry", "", "Registry repository to use, such as ghcr.io/my-lab/cnt")
@@ -316,8 +324,8 @@ func printFindings(findings []credential.Finding) {
 
 // confirmRemoval lists what a removal does and asks. -y answers yes; without a terminal there is nobody to ask.
 func confirmRemoval(cmd *cobra.Command, repository string, p registry.RemovePlan) (bool, error) {
-	if !utils.ShouldAnswerYes() && !utils.IsInteractiveShell() {
-		return false, fmt.Errorf("removing asks first, and there is no terminal here; run it in a terminal or pass -y")
+	if err := needAnswer("removing"); err != nil {
+		return false, err
 	}
 	utils.PrintMessage("Removing from %s", repository)
 	if len(p.Moves) > 0 {

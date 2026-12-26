@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -76,19 +75,27 @@ Audience:
 			if err := refuseFrozenForSource(artifact.path, dest); err != nil {
 				return err
 			}
-			_, err = registry.Publish(dest.ctx, registry.PublishRequest{
-				Path: artifact.path, Repository: dest.repository, Audience: dest.audience,
-				Tags:       registry.TagRequest{Name: true, Equiv: true},
-				Collection: dest.collection,
-				Confirm:    func(plan registry.PublishPlan) bool { return confirmPush(cmd, plan) },
-			})
-			if errors.Is(err, registry.ErrDeclined) {
-				return nil
-			}
+			prepared, err := registry.Prepare(dest.ctx, pushRequest(artifact, dest))
 			if err != nil {
 				return err
 			}
-			reportDone(cmd, "published", artifact.path)
+			plan := prepared.Plan
+			if prepared.Complete() {
+				utils.PrintMessage("%s is already published at %s", utils.StyleName(plan.Name), plan.Reference)
+				return nil
+			}
+			ok, err := confirmPush(cmd, plan)
+			if err != nil || !ok {
+				return err
+			}
+			if _, err := prepared.Publish(dest.ctx); err != nil {
+				return err
+			}
+			if plan.Existing {
+				reportDone(cmd, "tagged", plan.Name)
+			} else {
+				reportDone(cmd, "published", artifact.path)
+			}
 			return nil
 		},
 	}
@@ -238,8 +245,20 @@ func findRegistryArtifact(arg string) (registryArtifact, error) {
 	return registryArtifact{}, fmt.Errorf("no local overlay found for %q; give its full name/version, such as ubuntu24/base, or a path", arg)
 }
 
-// confirmPush shows what a push is about to do and asks to go on. -y answers yes.
-func confirmPush(cmd *cobra.Command, plan registry.PublishPlan) bool {
+// pushRequest publishes artifact to dest under its build, equivalence and name tags.
+func pushRequest(artifact registryArtifact, dest pushDestination) registry.PublishRequest {
+	return registry.PublishRequest{
+		Path: artifact.path, Repository: dest.repository, Audience: dest.audience,
+		Tags:       registry.TagRequest{Name: true, Equiv: true},
+		Collection: dest.collection,
+	}
+}
+
+// confirmPush shows what a push is about to do and asks to go on. -y answers yes; without a terminal there is nobody to ask.
+func confirmPush(cmd *cobra.Command, plan registry.PublishPlan) (bool, error) {
+	if err := needAnswer("publishing"); err != nil {
+		return false, err
+	}
 	utils.PrintMessage("Publish %s (%s)", plan.Name, units.FormatSize(plan.Size))
 	utils.PrintMessage("  to %s (%s)", plan.Reference, plan.Audience)
 	if plan.Existing {
@@ -262,12 +281,12 @@ func confirmPush(cmd *cobra.Command, plan registry.PublishPlan) bool {
 		utils.PrintNote("A package links to one code repository.")
 	}
 	if utils.ShouldAnswerYes() {
-		return true
+		return true, nil
 	}
 	if plan.Mismatch != nil {
-		return utils.Confirm(cmd.Context(), cmd.ErrOrStderr(), "Push anyway? [y/N]: ")
+		return utils.Confirm(cmd.Context(), cmd.ErrOrStderr(), "Push anyway? [y/N]: "), nil
 	}
-	return utils.ConfirmDefaultYes(cmd.Context(), cmd.ErrOrStderr(), "Push? [Y/n]: ")
+	return utils.ConfirmDefaultYes(cmd.Context(), cmd.ErrOrStderr(), "Push? [Y/n]: "), nil
 }
 
 // runPushJSON prints the pushes document. Without -y it only reports what the
@@ -296,11 +315,7 @@ func runPushJSON(cmd *cobra.Command, opts *registryOptions, artifact registryArt
 	if err := refuseFrozenForSource(artifact.path, dest); err != nil {
 		return refuse(err)
 	}
-	prepared, err := registry.Prepare(dest.ctx, registry.PublishRequest{
-		Path: artifact.path, Repository: dest.repository, Audience: dest.audience,
-		Tags:       registry.TagRequest{Name: true, Equiv: true},
-		Collection: dest.collection,
-	})
+	prepared, err := registry.Prepare(dest.ctx, pushRequest(artifact, dest))
 	if err != nil {
 		if registryStopped(err) {
 			rec.Outcome, rec.Error = report.OutcomeFailed, err.Error()

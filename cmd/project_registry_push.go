@@ -170,7 +170,20 @@ func reportPush(cmd *cobra.Command, root string, plan *publish.Plan, verified *l
 	}
 	// A cancelled run reports no failure, and has not published the project.
 	if len(report.Failures) == 0 && cmd.Context().Err() == nil {
-		utils.PrintSuccess("Published %s to %s", utils.Count(len(report.Published), "overlay"), report.Repository)
+		uploaded := 0
+		for _, step := range report.Published {
+			if step.Disposition == publish.Upload {
+				uploaded++
+			}
+		}
+		switch {
+		case uploaded > 0:
+			utils.PrintSuccess("Published %s to %s", utils.Count(uploaded, "overlay"), report.Repository)
+		case len(report.Published) > 0:
+			utils.PrintMessage("Nothing to upload: every overlay is already published")
+		default:
+			utils.PrintMessage("Nothing to upload: the project locks no overlay")
+		}
 	}
 	return nil
 }

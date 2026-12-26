@@ -98,9 +98,6 @@ type PublishRequest struct {
 	// belongs to. An artifact recording another one, or none, is reported in the
 	// plan, since the package links to one code repository.
 	Collection string
-	// Confirm, when set, is asked once the destination is settled and before
-	// any bytes move. Returning false stops the push with ErrDeclined.
-	Confirm func(PublishPlan) bool
 }
 
 // PublishPlan is what a push is about to do, for a caller to show and confirm.
@@ -137,9 +134,6 @@ type CollectionMismatch struct {
 	Recorded, Expected string
 }
 
-// ErrDeclined reports a push its caller's Confirm turned down.
-var ErrDeclined = errors.New("push declined")
-
 // Prepared is a push that has been checked and surveyed, and not yet made. Plan
 // says what it would do.
 type Prepared struct {
@@ -152,7 +146,6 @@ type Prepared struct {
 	tags        Tags
 	annotations map[string]string
 	held        surveyed
-	mismatch    *CollectionMismatch
 }
 
 // Complete reports that the build and all its tags are already published.
@@ -256,7 +249,7 @@ func Prepare(ctx context.Context, req PublishRequest) (*Prepared, error) {
 		plan.Digest = held.build.Digest.String()
 	}
 	return &Prepared{Plan: plan, req: req, m: m, base: base, repo: repo, repository: repository,
-		tags: tags, annotations: annotations, held: held, mismatch: mismatch}, nil
+		tags: tags, annotations: annotations, held: held}, nil
 }
 
 // Publish makes a prepared push, and returns the manifest descriptor it
@@ -277,22 +270,11 @@ func (p *Prepared) Publish(ctx context.Context) (ocispec.Descriptor, error) {
 	return Push(ctx, p.req.Path, p.base, p.repo, p.tags.List(), p.annotations)
 }
 
-// Publish prepares a push, asks req.Confirm when it has something to do, and
-// makes it.
+// Publish prepares a push and makes it.
 func Publish(ctx context.Context, req PublishRequest) (ocispec.Descriptor, error) {
 	p, err := Prepare(ctx, req)
 	if err != nil {
 		return ocispec.Descriptor{}, err
-	}
-	if !p.Complete() {
-		if req.Confirm != nil {
-			if !req.Confirm(p.Plan) {
-				return ocispec.Descriptor{}, ErrDeclined
-			}
-		} else if p.mismatch != nil {
-			logging.FromContext(ctx).Warn("Overlay was not built from this repository's recipe collection",
-				"name", p.m.Name, "recorded", p.mismatch.Recorded, "repository", p.mismatch.Expected)
-		}
 	}
 	return p.Publish(ctx)
 }

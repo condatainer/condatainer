@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 
@@ -105,5 +106,31 @@ func TestProjectPushJSONPrintsWhyItWasRefused(t *testing.T) {
 	}
 	if doc.SchemaVersion != 1 || len(doc.Pushes) != 0 || len(doc.Problems) == 0 || !strings.Contains(doc.Problems[0].Message+doc.Problems[len(doc.Problems)-1].Message, "env.img") {
 		t.Errorf("document = %+v", doc)
+	}
+}
+
+// The closing line counts what was uploaded, not what was already there.
+func TestReportPushCountsUploads(t *testing.T) {
+	up := publish.Step{Name: "a", Disposition: publish.Upload}
+	present := publish.Step{Name: "b", Disposition: publish.Present}
+	served := publish.Step{Name: "c", Disposition: publish.Served}
+	for _, tc := range []struct {
+		steps []publish.Step
+		want  string
+	}{
+		{[]publish.Step{up, present, served}, "Published 1 overlay to r"},
+		{[]publish.Step{present, served}, "every overlay is already published"},
+		{nil, "the project locks no overlay"},
+	} {
+		cmd := newProjectRegistryPushCmd()
+		cmd.SetContext(t.Context())
+		got := captureFile(t, &os.Stderr, func() {
+			if err := reportPush(cmd, "/p", &publish.Plan{}, nil, &publish.Report{Repository: "r", Published: tc.steps}, false); err != nil {
+				t.Error(err)
+			}
+		})
+		if !strings.Contains(got, tc.want) {
+			t.Errorf("output = %q, want %q", got, tc.want)
+		}
 	}
 }

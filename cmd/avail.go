@@ -33,12 +33,10 @@ var availCmd = &cobra.Command{
 	Use:     "avail [flags] [terms...]",
 	Aliases: []string{"av"},
 	Short:   "List available recipes",
-	Long: `List available recipes (local and remote).
+	Long: `List the recipes that overlays can be created from.
 
-- When duplicates exist, local recipes take precedence.
-- needs CNT 1.2.0: the recipe needs CondaTainer 1.2.0 or newer.
+- A recipe in several sources comes from the first one.
 - A template also matches by the names it can build.
-- Install one with ` + "`condatainer install <name>`" + `.
 
 ` + searchSyntaxHint,
 	Example: `  condatainer avail                    # List all

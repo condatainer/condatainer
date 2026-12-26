@@ -32,15 +32,18 @@ var listCmd = &cobra.Command{
 	Use:     "list [flags] [terms...]",
 	Aliases: []string{"ls"},
 	Short:   "List installed overlays",
-	Long: `List installed overlays grouped by directory.
+	Long: `List installed overlays by layer, then by type: OS, app and data.
+
+- [name]: a short name for an overlay of the default distro.
+- (env): an environment with a name and no version.
 
 ` + searchSyntaxHint,
 	Example: `  condatainer list                      # List all
   condatainer list cellranger           # Substring match
   condatainer list cellranger 9         # AND search (multiple terms)
   condatainer list 'cell*'              # Wildcard
-  condatainer list cellranger/9.0.1 -e
-  condatainer list cellranger 9 -r`,
+  condatainer list cellranger/9.0.1 -e  # This name only
+  condatainer list cellranger 9 -r      # Remove what is listed`,
 	SilenceUsage: true,
 	RunE:         runList,
 }

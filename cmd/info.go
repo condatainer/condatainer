@@ -32,18 +32,18 @@ import (
 )
 
 // overlayInfoHelp is the help body for 'info'.
-const overlayInfoHelp = `Show details about an installed overlay or a local overlay file.
+const overlayInfoHelp = `Show details about an installed overlay or an overlay file.
 
-- SquashFS (.sqf): compression details, inode count, block size, mount path
-- ext3 (.img): filesystem stats, disk/inode usage, block size, ownership
+- What it holds, and the environment variables it sets
+- The packages or the recipe it was built from
+- Its size, and the free space and owner of an .img
 
---validate (.sqf only) needs squashfuse and apptainer.
-- Conda and definition builds have no payload key to compare with.
-- Their files are only read, which finds damage but not every change.`
+--validate finds a .sqf that was damaged or changed after its build.
+- An overlay of Conda packages, or from a .def, is only checked for damage.`
 
 // overlayInfoExample is the example block for 'info'.
 const overlayInfoExample = `  condatainer info samtools/1.22  # An installed overlay
-  condatainer info env.img        # A local overlay file`
+  condatainer info env.img        # A file`
 
 var infoOverlayCmd = &cobra.Command{
 	Use:               "info [flags] <overlay>",
@@ -58,7 +58,7 @@ var infoOverlayCmd = &cobra.Command{
 
 func init() {
 	rootCmd.AddCommand(infoOverlayCmd)
-	infoOverlayCmd.Flags().Bool("validate", false, "Also check the embedded keys and the file contents (reads the whole overlay)")
+	infoOverlayCmd.Flags().Bool("validate", false, "Also read and check every file of a .sqf, which takes longer")
 	jsonFlag(infoOverlayCmd.Flags(), &infoJSON)
 }
 

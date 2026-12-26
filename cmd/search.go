@@ -19,15 +19,15 @@ var searchLimit int
 
 var searchCmd = &cobra.Command{
 	Use:   "search [flags] <package>",
-	Short: "Search conda packages via anaconda.org",
-	Long: `Search Conda packages via anaconda.org API.
+	Short: "Search Conda packages on anaconda.org",
+	Long: `Show the versions of a Conda package on anaconda.org.
 
-- Results are limited to the configured channels, or to --channel.
-- By default the name must match exactly.`,
-	Example: `  condatainer search samtools              # Exact match
+- The full name is needed, in any letter case. --fuzzy takes a part of it.
+- Only the configured channels are searched.`,
+	Example: `  condatainer search samtools              # This package
   condatainer search samtools -c bioconda
-  condatainer search -f samtool            # Fuzzy match
-  condatainer search -f samtool -l 200     # Fuzzy match, more results`,
+  condatainer search -f samtool            # Similar names
+  condatainer search -f samtool -l 200     # Ask for more results`,
 	Args:         cobra.ExactArgs(1),
 	SilenceUsage: true,
 	RunE:         runSearch,
@@ -36,9 +36,9 @@ var searchCmd = &cobra.Command{
 func init() {
 	rootCmd.AddCommand(searchCmd)
 	jsonFlag(searchCmd.Flags(), &searchJSON)
-	searchCmd.Flags().BoolVarP(&searchFuzzy, "fuzzy", "f", false, "Fuzzy search: approximate name match")
-	searchCmd.Flags().StringArrayVarP(&searchChannels, "channel", "c", nil, "Conda channel to search (overrides config; repeatable)")
-	searchCmd.Flags().IntVarP(&searchLimit, "limit", "l", 100, "Fuzzy results to fetch before channel filtering, at most 1000")
+	searchCmd.Flags().BoolVarP(&searchFuzzy, "fuzzy", "f", false, "List every package with a similar name")
+	searchCmd.Flags().StringArrayVarP(&searchChannels, "channel", "c", nil, "Search this channel instead (repeatable)")
+	searchCmd.Flags().IntVarP(&searchLimit, "limit", "l", 100, "Results --fuzzy asks for (max 1000)")
 }
 
 var (

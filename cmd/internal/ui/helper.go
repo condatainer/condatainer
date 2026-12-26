@@ -63,7 +63,7 @@ func MonitorHelper(ctx context.Context, id string) error {
 				// The link follows the mode the run was submitted with.
 				_ = helper.UpdateHistoryRun(id, func(run *helper.HelperRun) {
 					run.ApplyReady(rs)
-					tmp.URLMode = run.URLMode
+					tmp.URLMode, tmp.Runner, tmp.JobID = run.URLMode, run.Runner, run.JobID
 				})
 				if u := tmp.AccessURL(config.GetRunningServerPort()); u != "" {
 					utils.PrintSuccess("Helper %s is ready. Access at:", id)

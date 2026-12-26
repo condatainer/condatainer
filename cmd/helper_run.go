@@ -480,7 +480,9 @@ func runHelperRun(cmd *cobra.Command, args []string) error {
 	}
 
 	// Started only for a run that goes ahead: a refused or declined one needs no dashboard.
-	helper.EnsureServer()
+	if plan.NeedsServer() {
+		helper.EnsureServer()
+	}
 
 	// Execute: submit to scheduler or run headless.
 	helperID, err := helper.ExecutePlan(ctx, plan)

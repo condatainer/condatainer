@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"testing"
+
+	"github.com/condatainer/condatainer/internal/settings/settingstest"
 )
 
 func TestReadEventsFromOffsets(t *testing.T) {
@@ -130,6 +132,55 @@ func TestEndStatus(t *testing.T) {
 	for code, want := range map[int]string{0: "done", 130: "done", 143: "done", 1: "failed", 134: "failed", 137: "failed", 139: "failed", 255: "failed"} {
 		if got := EndStatus(code); got != want {
 			t.Errorf("EndStatus(%d) = %s, want %s", code, got, want)
+		}
+	}
+}
+
+func TestLinksOfASiteDashboard(t *testing.T) {
+	settingstest.Override(t, "server.site_url", "https://cnt.example.org")
+	const id = "code-server-20260101-000000"
+	for name, tc := range map[string]struct {
+		run        HelperRun
+		port       int
+		link       string
+		needServer bool
+	}{
+		"a path run has the link of the site":  {run: HelperRun{Runner: "SLURM", URLMode: URLModeBase}, link: "https://cnt.example.org/h/" + id + "/?x=1"},
+		"a server on this node wins":           {run: HelperRun{Runner: "SLURM", URLMode: URLModeBase}, port: 4321, link: "http://localhost:4321/h/" + id + "/?x=1"},
+		"a subdomain run needs its own server": {run: HelperRun{Runner: "SLURM", URLMode: URLModeSubdomain}, needServer: true},
+		"a run with no job needs its own":      {run: HelperRun{Runner: "local", URLMode: URLModeBase}, needServer: true},
+		"an external link needs none":          {run: HelperRun{Runner: "SLURM", ExternalURL: "https://vscode.dev/tunnel/x"}, link: "https://vscode.dev/tunnel/x"},
+	} {
+		tc.run.ID, tc.run.Port, tc.run.URLPath = id, 9000, "?x=1"
+		if got := tc.run.AccessURL(tc.port); got != tc.link {
+			t.Errorf("%s: link %q, want %q", name, got, tc.link)
+		}
+		if got := tc.run.NeedsServer(); got != tc.needServer {
+			t.Errorf("%s: NeedsServer = %v", name, got)
+		}
+	}
+}
+
+func TestPlanNeedsServer(t *testing.T) {
+	plan := &RunPlan{URLMode: URLModeBase} // no scheduler: it runs on this machine
+	if !plan.NeedsServer() {
+		t.Error("no site dashboard: the run needs a server")
+	}
+	settingstest.Override(t, "server.site_url", "https://cnt.example.org")
+	if !plan.NeedsServer() {
+		t.Error("the site cannot open a run with no job")
+	}
+}
+
+func TestValidateSiteURL(t *testing.T) {
+	for _, ok := range []string{"https://cnt.example.org", "https://cnt.example.org/", "http://web:8080"} {
+		if err := validateSiteURL(ok); err != nil {
+			t.Errorf("%q: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"cnt.example.org", "ftp://cnt.example.org", "https://", "https://cnt.example.org/cnt", "https://a@cnt.example.org", "https://cnt.example.org?x=1"} {
+		if validateSiteURL(bad) == nil {
+			t.Errorf("%q was accepted", bad)
 		}
 	}
 }

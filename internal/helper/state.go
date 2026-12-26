@@ -87,19 +87,38 @@ func (r *HelperRun) Headless() bool {
 
 // AccessURL returns the absolute link a terminal prints.
 //   - ExternalURL comes first.
+//   - With no server on this node, a run the site's dashboard can open has the link of the site.
 //   - A path run is http://localhost:{port}/h/{id}/{urlPath}. Any other run is http://{id}.localhost:{port}/{urlPath}.
 func (r *HelperRun) AccessURL(serverPort int) string {
 	if r.ExternalURL != "" {
 		return r.ExternalURL
 	}
-	if serverPort <= 0 || r.Port <= 0 {
+	if r.Port <= 0 {
 		return ""
 	}
 	urlPath := strings.TrimPrefix(r.URLPath, "/")
+	if serverPort <= 0 {
+		if !openedBySite(r.URLMode, r.Headless()) {
+			return ""
+		}
+		return SiteURL() + BasePath(r.ID) + "/" + urlPath
+	}
 	if PathURLMode(r.URLMode) {
 		return fmt.Sprintf("http://localhost:%d%s/%s", serverPort, BasePath(r.ID), urlPath)
 	}
 	return fmt.Sprintf("http://%s.localhost:%d/%s", r.ID, serverPort, urlPath)
+}
+
+// openedBySite reports whether the site's dashboard can open a run.
+//   - It serves every helper under /h/{id}/, so a run with no path mode cannot be opened there.
+//   - It runs on another host, so it does not see a run with no job.
+func openedBySite(mode string, headless bool) bool {
+	return SiteURL() != "" && PathURLMode(mode) && !headless
+}
+
+// NeedsServer reports whether only a server of the user's own can open the run.
+func (r *HelperRun) NeedsServer() bool {
+	return r.ExternalURL == "" && !openedBySite(r.URLMode, r.Headless())
 }
 
 // PageURL returns the link a dashboard page uses.

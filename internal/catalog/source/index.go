@@ -6,8 +6,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -36,10 +38,19 @@ func Index(root string) (Result, Indexed, error) {
 	if err != nil {
 		return Result{}, Indexed{}, err
 	}
+	info, err := os.Stat(abs)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return Result{}, Indexed{}, fmt.Errorf("%w: %s", ErrNoPath, root)
+	case err != nil:
+		return Result{}, Indexed{}, err
+	case !info.IsDir():
+		return Result{}, Indexed{}, fmt.Errorf("%w: %s is a file", ErrNoSource, root)
+	}
 	if !isDir(filepath.Join(abs, catalog.RecipesDir)) && !isDir(filepath.Join(abs, catalog.HelpersDir)) {
 		return Result{}, Indexed{}, fmt.Errorf("%w: %s holds no %s/ or %s/", ErrNoSource, display(abs), catalog.RecipesDir, catalog.HelpersDir)
 	}
-	files, err := collect([]string{abs}, "", nil)
+	files, err := collect([]string{root}, "", nil)
 	if err != nil {
 		return Result{}, Indexed{}, err
 	}

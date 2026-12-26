@@ -24,6 +24,10 @@ var (
 	ErrNeedsKind = errors.New("the kind of the file is not known")
 	// ErrNoSource is a folder with no recipes/ or helpers/ in it or above it.
 	ErrNoSource = errors.New("not a source")
+	// ErrNoPath is a path that names nothing.
+	ErrNoPath = errors.New("no such file or folder")
+	// ErrNoFiles is a source, or a folder in one, that offers no script yet.
+	ErrNoFiles = errors.New("no recipe or helper script")
 )
 
 // Level says which old names fail a check, and which Fix renames.

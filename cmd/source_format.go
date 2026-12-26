@@ -31,19 +31,19 @@ Only header layout changes. A comment above a header moves with it.`,
 		for _, path := range res.Changed {
 			fmt.Fprintln(cmd.OutOrStdout(), path)
 		}
-		unread := ""
+		files, unread := utils.Count(res.Checked, "file"), ""
 		if n := len(res.Findings); n > 0 {
-			unread = fmt.Sprintf("%d header(s) cannot be read", n)
+			unread = utils.Count(n, "header") + " cannot be read"
 		}
 		switch {
 		case sourceFormatCheck && len(res.Changed) > 0:
-			return fmt.Errorf("%d of %d file(s) need formatting%s", len(res.Changed), res.Checked, withNote("; ", unread))
+			return fmt.Errorf("%d of %s not formatted%s", len(res.Changed), files, withNote("; ", unread))
 		case len(res.Changed) > 0:
-			utils.PrintMessage("Formatted %d of %d file(s)%s", len(res.Changed), res.Checked, withNote("; ", unread))
+			utils.PrintMessage("Formatted %d of %s%s", len(res.Changed), files, withNote("; ", unread))
 		case unread != "":
-			utils.PrintMessage("Checked %d file(s): %s", res.Checked, unread)
+			utils.PrintMessage("Checked %s: %s", files, unread)
 		default:
-			utils.PrintMessage("Checked %d file(s): already formatted", res.Checked)
+			utils.PrintMessage("Checked %s: already formatted", files)
 		}
 		return nil
 	},

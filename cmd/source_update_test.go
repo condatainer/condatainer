@@ -34,7 +34,7 @@ func TestSourceUpdateCheck(t *testing.T) {
 	}
 	resetSourceUpdate()
 	out, err = run(t, "source", "update", "--check", ".")
-	if err == nil || !strings.Contains(err.Error(), "1 problem(s)") || !strings.HasPrefix(out, "recipes/tool/1.0:4: error: #AUTOUPDATE: ") {
+	if err == nil || !strings.Contains(err.Error(), "1 problem in 1 file") || !strings.HasPrefix(out, "recipes/tool/1.0:4: error: #AUTOUPDATE: ") {
 		t.Errorf("out = %q, err = %v", out, err)
 	}
 
@@ -77,7 +77,7 @@ func TestSourceUpdate(t *testing.T) {
 		t.Errorf("update: err = %v, changed %v", err, changed())
 	}
 	write()
-	if _, err := run(t, "source", "update", "--strict", "."); err == nil || !strings.Contains(err.Error(), "1 listed version(s) are gone") || !changed() {
+	if _, err := run(t, "source", "update", "--strict", "."); err == nil || !strings.Contains(err.Error(), "1 listed version gone") || !changed() {
 		t.Errorf("--strict: err = %v, changed %v", err, changed())
 	}
 

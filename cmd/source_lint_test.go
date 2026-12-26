@@ -1,10 +1,13 @@
 package cmd
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/condatainer/condatainer/internal/catalog/source"
 )
 
 // sourceTree writes a source with one recipe and sets the working directory to its root.
@@ -37,7 +40,7 @@ func TestSourceLintCleanSource(t *testing.T) {
 func TestSourceLintFailsOnAProblem(t *testing.T) {
 	sourceTree(t, strings.Replace(lintRecipe, "#TARGET", "#NOPE: x\n#TARGET", 1))
 	out, err := run(t, "source", "lint", ".")
-	if err == nil || !strings.Contains(err.Error(), "1 problem(s) in 1 file(s) checked") {
+	if err == nil || !strings.Contains(err.Error(), "1 problem in 1 file") {
 		t.Errorf("err = %v", err)
 	}
 	if !strings.HasPrefix(out, "recipes/tool/1.0:3: error: #NOPE:") {
@@ -83,5 +86,27 @@ func TestSourceLintFixLeavesACleanSourceAlone(t *testing.T) {
 	}
 	if text, err := os.ReadFile(filepath.Join("recipes", "tool", "1.0")); err != nil || string(text) != lintRecipe {
 		t.Errorf("file = %q, err = %v", text, err)
+	}
+}
+
+// A source with no script yet, and a path that names nothing, are errors for every command that reads a source.
+func TestSourceCommandsRefuseNothingToRead(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.MkdirAll("recipes", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sourceLintKind, sourceLintLevel, sourceLintFix = "", "retired", false
+	resetSourceFormat()
+	resetSourceUpdate()
+	for _, name := range []string{"lint", "format", "index", "update"} {
+		if _, err := run(t, "source", name, "."); !errors.Is(err, source.ErrNoFiles) {
+			t.Errorf("%s of an empty source: err = %v, want ErrNoFiles", name, err)
+		}
+		if _, err := run(t, "source", name, "nosuch"); !errors.Is(err, source.ErrNoPath) || strings.Contains(err.Error(), "stat") {
+			t.Errorf("%s of a missing path: err = %v, want ErrNoPath alone", name, err)
+		}
+	}
+	if _, err := os.Stat("index"); err == nil {
+		t.Error("index/ was written")
 	}
 }

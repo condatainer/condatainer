@@ -1,6 +1,7 @@
 package source
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -21,7 +22,7 @@ type file struct {
 	source  string // the folder holding the recipes/ or helpers/ that the typed path names, "" when it names none
 }
 
-// collect lists the files the paths name, once each, in path order. allowed are the kinds the caller takes, for the refusal that names them.
+// collect lists the files the paths name, once each, in path order. No file at all is ErrNoFiles. allowed are the kinds the caller takes, for the refusal that names them.
 //   - A source root is a folder that holds recipes/ or helpers/, and both are read.
 //   - A path as it is typed that has a recipes folder in it is read as build recipes, and one that ends in helpers/ or sits directly in it as helpers.
 //   - Any other path takes kind. The folders above what was typed are never looked at.
@@ -40,6 +41,9 @@ func collect(paths []string, kind Kind, allowed []Kind) ([]file, error) {
 			return nil, err
 		}
 		info, err := os.Stat(abs)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, fmt.Errorf("%w: %s", ErrNoPath, p)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -57,6 +61,9 @@ func collect(paths []string, kind Kind, allowed []Kind) ([]file, error) {
 		for _, f := range found {
 			add(f)
 		}
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("%w in %s", ErrNoFiles, strings.Join(paths, ", "))
 	}
 	slices.SortStableFunc(out, func(a, b file) int { return strings.Compare(a.path, b.path) })
 	return out, nil

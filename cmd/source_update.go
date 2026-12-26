@@ -71,13 +71,17 @@ func runSourceUpdate(cmd *cobra.Command, args []string) error {
 		}
 		printSourceFindings(out, res.Findings)
 		if n := res.Errors(); n > 0 {
-			return fmt.Errorf("%d problem(s) in %d file(s) checked", n, res.Checked)
+			return fmt.Errorf("%s in %s", utils.Count(n, "problem"), utils.Count(res.Checked, "file"))
 		}
 		result := "no problem"
 		if n := len(res.Findings); n > 0 {
-			result = fmt.Sprintf("%d warning(s)", n)
+			result = utils.Count(n, "warning")
 		}
-		utils.PrintMessage("Checked %d update line(s) in %d file(s): %s", res.Lines, res.Checked, result)
+		if res.Lines == 0 && len(res.Findings) == 0 {
+			printNoUpdateLines(res.Checked)
+			return nil
+		}
+		utils.PrintMessage("Checked %s in %s: %s", utils.Count(res.Lines, "update line"), utils.Count(res.Checked, "file"), result)
 		return nil
 	}
 
@@ -93,18 +97,27 @@ func runSourceUpdate(cmd *cobra.Command, args []string) error {
 	if os.Getenv("GITHUB_ACTIONS") == "true" {
 		printAnnotations(out, res.Findings)
 	}
+	if res.Lines == 0 && len(res.Findings) == 0 {
+		printNoUpdateLines(res.Checked)
+		return nil
+	}
 	changed := "Updated"
 	if sourceUpdateDryRun {
 		changed = "Would update"
 	}
-	utils.PrintMessage("%s %d of %d file(s); %d update line(s), %d failed", changed, len(res.Changed), res.Checked, res.Lines, res.Failed)
+	utils.PrintMessage("%s %d of %s; %s, %d failed", changed, len(res.Changed), utils.Count(res.Checked, "file"), utils.Count(res.Lines, "update line"), res.Failed)
 	switch {
 	case res.Lines > 0 && res.Failed-res.Partial == res.Lines:
 		return fmt.Errorf("every update line failed")
 	case sourceUpdateStrict && (res.Failed > 0 || res.Lost > 0):
-		return fmt.Errorf("%d update line(s) failed, and %d listed version(s) are gone", res.Failed, res.Lost)
+		return fmt.Errorf("%s failed; %s gone from the source", utils.Count(res.Failed, "update line"), utils.Count(res.Lost, "listed version"))
 	}
 	return nil
+}
+
+// printNoUpdateLines says that nothing asks for an update, which is no failure.
+func printNoUpdateLines(files int) {
+	utils.PrintMessage("Checked %s: no #AUTOUPDATE: line", utils.Count(files, "file"))
 }
 
 func printSourceFindings(out io.Writer, found []source.Finding) {

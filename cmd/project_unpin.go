@@ -27,10 +27,11 @@ func newProjectUnpinCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			l, err := lock.Load(root)
+			l, held, err := lock.LoadForWrite(cmd.Context(), root)
 			if err != nil {
 				return err
 			}
+			defer held.Close() //nolint:errcheck
 			if _, named := l.Pins["base"]; !named && strings.TrimSuffix(args[0], ":") == "base" {
 				return errors.New("the base cannot be unpinned; `condatainer project set-distro` changes it")
 			}

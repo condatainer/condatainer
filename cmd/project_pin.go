@@ -31,10 +31,11 @@ func newProjectPinCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			current, err := lock.Load(root)
+			current, held, err := lock.LoadForWrite(cmd.Context(), root)
 			if err != nil {
 				return err
 			}
+			defer held.Close() //nolint:errcheck
 			var identity string
 			if len(args) > 1 {
 				identity = args[1]

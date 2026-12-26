@@ -14,7 +14,8 @@
 - Unknown fields are rejected. A lock from a newer build may mean something this one would drop on the next write.
 - One entry directory is one artifact's records: `manifest.json` plus the sources it names.
 - It is the same directory an image carries at `/.cnt/provenance/`, read by the same code. Two readers could drift into a lock that verifies against an image that does not.
-- `.helper-history/` is the one gitignored exception. It is machine-local recency, and a checkout restamps mtimes.
+- `.helper-history/` and `.lock/` are the gitignored exceptions.
+- `.helper-history/` is machine-local recency, and a checkout restamps mtimes.
 
 ## Reading older and newer locks
 
@@ -29,6 +30,17 @@
 - A command verifies once and hands the result to what it reports from. `project lock` returns it in its result, and `project status` passes it to its two checks.
   - `Standing` keeps no verification. The dashboard server and the helper UI hold one across lock edits, and a kept result would answer from before an edit.
 - The selected distro is read from the base pin's own entry, not from a verification of the lock. It is asked for on every `list`, `avail` and `run` line of work, so its cost must not grow with the lock.
+
+## Changing the lock
+
+- A command that changes the lock holds a file lock from before it reads `lock.json` until it has published.
+  - Two commands that each read first would publish over one another's pins, and pruning would delete an entry the other had written and not yet pinned.
+- A second command waits. Scripts pin several overlays in parallel, and a refusal would make each one retry.
+- `registry push` holds it for one recorded location at a time. An upload can take hours.
+- `set-distro` asks before it holds the lock, so an unanswered question stops nobody.
+- The file is in `cnt-lock/.lock/`, which git ignores, and is never deleted. A writer waiting on a deleted file would hold a lock nobody else sees.
+- `cnt-lock/` is opened again once the lock is held. NFS keeps a folder's contents cached, so a `lock.json` another machine has just created would look absent.
+- Reading takes no lock, so a run works from a read-only checkout.
 
 ## Architectures
 

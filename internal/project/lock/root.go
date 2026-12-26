@@ -74,7 +74,8 @@ func ProvenancePath(root string) string { return filepath.Join(Dir(root), Proven
 
 // Load reads and validates a project's lock. A project with a cnt-lock/ but no
 // lock.json yet is an empty lock, not an error: `project lock` creates the
-// directory before it has anything to record.
+// directory before it has anything to record. A command that changes the lock
+// reads it with LoadForWrite.
 func Load(root string) (*Lock, error) {
 	data, err := os.ReadFile(FilePath(root))
 	if errors.Is(err, os.ErrNotExist) {

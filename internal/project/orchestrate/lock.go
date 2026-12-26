@@ -65,10 +65,11 @@ type DroppedPin struct {
 // Lock creates or updates root's lock from its #DEP: declarations: scan,
 // reconcile, pin, derive the base, and report.
 func Lock(ctx context.Context, root string, opts LockOptions) (*LockResult, error) {
-	current, err := lock.Load(root)
+	current, held, err := lock.LoadForWrite(ctx, root)
 	if err != nil {
 		return nil, err
 	}
+	defer held.Close() //nolint:errcheck
 	scanned, err := lock.Scan(root, lock.ScanOptions{})
 	if err != nil {
 		return nil, err

@@ -64,3 +64,29 @@ func TestTopLevelListsTheRootOfEachFormat(t *testing.T) {
 		t.Error("a format with no listing was accepted")
 	}
 }
+
+func TestPathExistsInAnImg(t *testing.T) {
+	for _, tool := range []string{"mke2fs", "debugfs"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skip(tool + " not available")
+		}
+	}
+	img := filepath.Join(t.TempDir(), "env.img")
+	if err := os.WriteFile(img, make([]byte, 8<<20), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("mke2fs", "-q", "-t", "ext3", "-F", img).CombinedOutput(); err != nil {
+		t.Fatalf("mke2fs: %v\n%s", err, out)
+	}
+	for _, dir := range []string{"/upper", "/upper/cnt_env"} {
+		if out, err := exec.Command("debugfs", "-w", "-R", "mkdir "+dir, img).CombinedOutput(); err != nil {
+			t.Fatalf("debugfs: %v\n%s", err, out)
+		}
+	}
+	if !PathExists(img, "/cnt_env") {
+		t.Error("a folder in the overlay is not found")
+	}
+	if PathExists(img, "/cnt_env/conda-meta") {
+		t.Error("a missing path is reported as there")
+	}
+}

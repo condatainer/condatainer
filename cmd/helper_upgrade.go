@@ -53,7 +53,7 @@ func runHelperUpgrade(cmd *cobra.Command, args []string) error {
 		if !utils.IsInteractiveShell() {
 			return fmt.Errorf("`condatainer helper upgrade` asks first, and there is no terminal here; run it in a terminal or pass `-y`")
 		}
-		if !utils.ConfirmDefaultYes(ctx, os.Stdout, fmt.Sprintf("Replace %d helper(s)? [Y/n] ", replace)) {
+		if !utils.ConfirmDefaultYes(ctx, os.Stdout, fmt.Sprintf("Replace %s? [Y/n]: ", utils.Count(replace, "helper"))) {
 			return nil
 		}
 	}

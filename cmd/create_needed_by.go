@@ -825,7 +825,7 @@ func runCreateNeededBy(ctx context.Context, args []string) {
 		utils.PrintSuccess("Everything the scripts need is installed.")
 		return
 	}
-	if asking && !utils.ConfirmDefaultYes(ctx, os.Stderr, fmt.Sprintf("Install %d overlay(s)? [Y/n]: ", pending)) {
+	if asking && !utils.ConfirmDefaultYes(ctx, os.Stderr, fmt.Sprintf("Install %s? [Y/n]: ", utils.Count(pending, "overlay"))) {
 		utils.PrintMessage("Nothing was installed.")
 		if len(plan.Refused) > 0 {
 			exit(ExitCodeError)
@@ -867,7 +867,7 @@ func runCreateNeededBy(ctx context.Context, args []string) {
 	}
 	switch {
 	case len(jobs) > 0:
-		utils.PrintNote("%d scheduler job(s) submitted. exiting with code %d", len(jobs), ExitCodeJobsSubmitted)
+		utils.PrintNote("%s submitted; exiting with code %d", utils.Count(len(jobs), "scheduler job"), ExitCodeJobsSubmitted)
 		exit(ExitCodeJobsSubmitted)
 	case failed:
 		exit(ExitCodeError)

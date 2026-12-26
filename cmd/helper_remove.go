@@ -46,7 +46,7 @@ func runHelperRemove(cmd *cobra.Command, args []string) error {
 		if !utils.IsInteractiveShell() {
 			return fmt.Errorf("`condatainer helper remove` asks first, and there is no terminal here; run it in a terminal or pass `-y`")
 		}
-		if !utils.Confirm(cmd.Context(), os.Stdout, fmt.Sprintf("Remove %d helper(s)? [y/N]: ", len(items))) {
+		if !utils.Confirm(cmd.Context(), os.Stdout, fmt.Sprintf("Remove %s? [y/N]: ", utils.Count(len(items), "helper"))) {
 			return nil
 		}
 	}

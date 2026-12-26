@@ -422,8 +422,8 @@ const (
 // submission was requested and the graph shows job IDs were created.
 func ExitIfJobsSubmitted(graph *build.BuildGraph) {
 	if scheduler.Enabled() && graph != nil && len(graph.GetJobIDs()) > 0 {
-		utils.PrintNote("%d scheduler job(s) submitted. exiting with code %d",
-			len(graph.GetJobIDs()), ExitCodeJobsSubmitted)
+		utils.PrintNote("%s submitted; exiting with code %d",
+			utils.Count(len(graph.GetJobIDs()), "scheduler job"), ExitCodeJobsSubmitted)
 		exit(ExitCodeJobsSubmitted)
 	}
 }

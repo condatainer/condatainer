@@ -75,6 +75,7 @@ var rootCmd = &cobra.Command{
 	Short:         "Pack tools, data and Conda environments into modular images and run them on HPC.",
 	Version:       config.Version,
 	SilenceErrors: true,
+	SilenceUsage:  true, // for every command: an error is not buried under its help
 
 	PersistentPreRun: func(cmd *cobra.Command, args []string) {
 		// Skip initialization entirely for completion script generation
@@ -277,7 +278,8 @@ func Execute() {
 	rejectUnknownSubcommands(rootCmd)
 	usage.Watch(ctx)
 	rootCmd.SetArgs(markExecCommand(os.Args[1:]))
-	if err := rootCmd.ExecuteContext(ctx); err != nil {
+	if cmd, err := rootCmd.ExecuteContextC(ctx); err != nil {
+		err = usageError(cmd, err)
 		// Cobra's automatic error printing is silenced. For Apptainer errors
 		// print only the captured output (trimmed) and exit with non-zero
 		// status. For other errors, print the default error string.

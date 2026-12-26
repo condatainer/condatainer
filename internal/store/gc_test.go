@@ -275,6 +275,24 @@ func TestGCSortsBySizeDescending(t *testing.T) {
 	}
 }
 
+// Only builds and their partial files are entries. A lock or a stray file is not listed, at any age.
+func TestGCListsOnlyEntries(t *testing.T) {
+	root := t.TempDir()
+	storeEntry(t, root, "notes.txt", 8)
+	storeEntry(t, root, "star.sqsh", 8)
+	storeEntry(t, root, "star--2.7@aaaaaaaaaaaa.sqf"+filepath.Ext(producer.Path("x")), 8)
+	broken := storeEntry(t, root, "star.sqf", 8)
+	for _, now := range []time.Time{time.Now(), later()} {
+		report, err := GC(GCOptions{Dirs: []string{root}, now: now})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(report.Collectable) != 0 || len(report.Retained) != 1 || report.Retained[0].Path != broken {
+			t.Errorf("report = %+v, want only the .sqf", report)
+		}
+	}
+}
+
 // A root with no store/ is skipped, not given one.
 func TestGCCreatesNoStore(t *testing.T) {
 	root := t.TempDir()

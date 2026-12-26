@@ -146,7 +146,8 @@ func GC(opts GCOptions) (*GCReport, error) {
 			continue
 		}
 		for _, entry := range entries {
-			if entry.IsDir() {
+			// A lock, or a file someone left there, is not an entry.
+			if entry.IsDir() || filepath.Ext(entry.Name()) != ".sqf" && !strings.HasSuffix(entry.Name(), producer.PreparedSuffix) {
 				continue
 			}
 			path := filepath.Join(storeDir, entry.Name())

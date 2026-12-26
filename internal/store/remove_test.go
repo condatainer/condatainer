@@ -136,6 +136,24 @@ func TestEntryRemoveRefusesAProtectedEntry(t *testing.T) {
 	}
 }
 
+// A folder this user cannot write is refused by the check too, not only by the removal.
+func TestEntryRemoveRefusesAReadOnlyFolder(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores the mode of a folder")
+	}
+	path := storeEntry(t, t.TempDir(), "star--2.7@aaaaaaaaaaaa.sqf", 8)
+	if err := os.Chmod(filepath.Dir(path), 0o555); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(filepath.Dir(path), 0o755) //nolint:errcheck
+	entry := Entry{Candidate: Candidate{Path: path}}
+	for _, err := range []error{entry.CheckRemovable(), entry.Remove()} {
+		if !errors.Is(err, ErrFolderReadOnly) {
+			t.Errorf("err = %v, want ErrFolderReadOnly", err)
+		}
+	}
+}
+
 // Select keeps what the query can name, and an issue whose path names no entry.
 func TestReportSelect(t *testing.T) {
 	dir := filepath.Join("/images", DirName)

@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"errors"
+	"fmt"
 	"os"
 
 	"github.com/condatainer/condatainer/internal/config"
@@ -81,6 +82,9 @@ func runStoreRemove(cmd *cobra.Command, name string, query store.IdentityQuery, 
 			reason = report.KeptInUse
 		case errors.Is(err, image.ErrProtected):
 			reason = report.KeptProtected
+		case errors.Is(err, store.ErrFolderReadOnly):
+			reason = report.KeptProtected
+			err = fmt.Errorf("%s cannot be removed: %w", entryLabel(entry), err)
 		}
 		kept = append(kept, report.Kept{Overlay: rec.Overlay, Location: rec.Location, Reason: reason, Error: err.Error()})
 	} else {

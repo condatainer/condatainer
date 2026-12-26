@@ -13,7 +13,6 @@ import (
 
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/config"
-	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/image/producer"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/condatainer/condatainer/internal/utils/units"
@@ -167,7 +166,7 @@ func GC(opts GCOptions) (*GCReport, error) {
 					}
 				}
 				if err := removeLocked(path); err != nil {
-					failed.Reason = deleteFailure(err)
+					failed.Reason = "cannot be deleted: " + utils.WithoutPath(err).Error()
 					report.Retained = append(report.Retained, failed)
 					continue
 				}
@@ -187,14 +186,6 @@ func GC(opts GCOptions) (*GCReport, error) {
 // collects reports whether the report lists path as deletable.
 func (r *GCReport) collects(path string) bool {
 	return slices.ContainsFunc(r.Collectable, func(entry Collectable) bool { return entry.Path == path })
-}
-
-// deleteFailure words why an unlink failed, without the path that the entry already carries.
-func deleteFailure(err error) string {
-	if bad := (*os.PathError)(nil); errors.As(err, &bad) {
-		err = bad.Err
-	}
-	return "cannot be deleted: " + err.Error()
 }
 
 // judge decides one file's fate, returning exactly one of the two.
@@ -234,11 +225,9 @@ func judge(path, root string, before os.FileInfo, verified map[string]Candidate,
 		return nil, &Retained{Path: path, Reason: "not a store entry"}
 	}
 
-	lock, err := image.AcquireLock(path, true)
-	if err != nil {
+	if err := checkRemovable(path); err != nil {
 		return nil, keep(err.Error())
 	}
-	lock.Close() //nolint:errcheck
 
 	return &Collectable{
 		Path: path, Root: root, Name: candidate.Name, Identity: candidate.Identity,

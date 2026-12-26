@@ -229,7 +229,7 @@ func TestGCMarksAFailedDeletion(t *testing.T) {
 	if err != nil || len(report.Collectable) != 0 || len(report.Retained) != 1 {
 		t.Fatalf("report = %+v, %v, want the entry kept", report, err)
 	}
-	if kept := report.Retained[0]; !kept.Failed || kept.Root != root || kept.Reason != "cannot be deleted: permission denied" {
+	if kept := report.Retained[0]; !kept.Failed || kept.Root != root || kept.Reason != ErrFolderReadOnly.Error() {
 		t.Errorf("kept = %+v", kept)
 	}
 	if err := os.Chmod(dir, 0o755); err != nil {

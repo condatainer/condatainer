@@ -1,9 +1,9 @@
 ---
 title: Environment Overlay Issues
-description: Fix a writable overlay that is in use, write-protected, read-only, full, owned by another user, not shut down cleanly, or refused for writing.
+description: Fix an environment overlay that is in use, write-protected, read-only, full, owned by another user, not shut down cleanly, or refused for writing.
 ---
 
-A writable overlay (`env.img`) is one file that holds a small filesystem. When a container opens it for writing, a program called `fuse2fs` lets an ordinary user read and write that file without administrator rights.
+An environment overlay (`env.img`) is one file that holds a small filesystem. When a container opens it for writing, a program called `fuse2fs` lets an ordinary user read and write that file without administrator rights.
 
 ## Not shut down cleanly
 
@@ -21,6 +21,23 @@ condatainer overlay check env.img
 
 Add `-f` to check an overlay that is marked clean.
 
+### The check asks for a full repair
+
+```text
+env.img has errors that need a full repair, which can lose files.
+Copy it first, then run: condatainer overlay check --repair env.img
+```
+
+The check makes only the repairs that lose nothing, and this overlay needs more. Copy it, then repair it:
+
+```bash
+cp env.img env-copy.img
+condatainer overlay check --repair env.img
+```
+
+- A file that lost its folder is moved to `lost+found` inside the overlay, which a container does not show. The command says how many there are.
+- Check your packages and files afterwards. If something is missing, create the environment again, or return to the last `env.sqf` you froze.
+
 ## In use by another process
 
 ```text
@@ -28,7 +45,7 @@ env.img is currently in use
 env.img is open for writing by another process
 ```
 
-A writable overlay can be open in only one container at a time, and it cannot be opened for writing while read-only containers use it. Wait for the other container to exit, or stop it. See [Writable vs. Read-Only Modes](../guides/environments.md#writable-vs-read-only-modes).
+An environment overlay can be open for writing in only one container at a time, and it cannot be opened for writing while read-only containers use it. Wait for the other container to exit, or stop it. See [Writable vs. Read-Only Modes](../guides/environments.md#writable-vs-read-only-modes).
 
 ### Find what holds it
 

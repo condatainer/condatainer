@@ -115,3 +115,20 @@ func TestConcurrentWritesDoNotLoseKeys(t *testing.T) {
 		t.Errorf("keys = %v, want all of %v", got, keys)
 	}
 }
+
+// A key set in a file whose last key was removed stands on its own line.
+func TestSetAfterTheLastKeyIsRemoved(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	for _, err := range []error{
+		UpdateConfigKey(path, "build.ncpu", "4"),
+		DeleteConfigKey(path, "build.ncpu"),
+		UpdateConfigKey(path, "build.ncpu", "8"),
+	} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, _ := os.ReadFile(path); string(got) != "build:\n  ncpu: \"8\"\n" {
+		t.Errorf("file = %q", got)
+	}
+}

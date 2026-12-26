@@ -415,6 +415,9 @@ func editLayerFile(path string, edit func(root *yaml.Node) error) error {
 	if err != nil {
 		return fmt.Errorf("failed to read config %s: %w", path, err)
 	}
+	if len(root.Content) == 0 {
+		root.Style = 0 // an emptied file holds {}, which would keep every later key on that line
+	}
 	if err := edit(root); err != nil {
 		return err
 	}

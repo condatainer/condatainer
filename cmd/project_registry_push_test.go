@@ -120,6 +120,7 @@ func TestReportPushCountsUploads(t *testing.T) {
 	}{
 		{[]publish.Step{up, present, served}, "Published 1 overlay to r"},
 		{[]publish.Step{present, served}, "every overlay is already published"},
+		{[]publish.Step{{Name: "b", Disposition: publish.Present, Tags: []string{"b__amd64"}}}, "already published, added tag b__amd64"},
 		{nil, "the project locks no overlay"},
 	} {
 		cmd := newProjectRegistryPushCmd()

@@ -415,6 +415,20 @@ func (c *manifestCapture) Push(ctx context.Context, expected ocispec.Descriptor,
 	return c.Repository.Push(ctx, expected, bytes.NewReader(raw))
 }
 
+// AddTags points tags at the manifest digest that "<base>/<repo>" already holds. Nothing is uploaded.
+func AddTags(ctx context.Context, base, repo, digest string, tags []string) error {
+	ctx = withPush(ctx)
+	repository, err := newRepository(base, repo)
+	if err != nil {
+		return err
+	}
+	desc, err := resolveDescriptor(ctx, repository, digest)
+	if err != nil {
+		return fmt.Errorf("cannot resolve %s: %w", FullRef(base, repo, digest), classify(err))
+	}
+	return tagAll(ctx, repository, base, repo, desc, tags)
+}
+
 // tagAll points every tag at desc, in order.
 func tagAll(ctx context.Context, repository *remote.Repository, base, repo string, desc ocispec.Descriptor, tags []string) error {
 	for _, tag := range tags {

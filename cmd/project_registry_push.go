@@ -129,7 +129,7 @@ func printPushPlan(plan *publish.Plan) {
 		utils.PrintMessage("  packages link to %s", plan.Source)
 	}
 	for _, step := range plan.Steps {
-		printPushStep(step, "upload")
+		printPushStep(step, false)
 		// Reported, never judged: no allowlist of channels could be maintained
 		// honestly, and interpreting a few hundred licence strings is what
 		// #LICENSE: exists not to do. The operator sees what went into the solve.
@@ -147,13 +147,21 @@ func printPushPlan(plan *publish.Plan) {
 	}
 }
 
-// printPushStep prints what a push does, or did, with one overlay. upload is the word for an uploaded one.
-func printPushStep(step publish.Step, upload string) {
+// printPushStep prints what a push would do with one overlay, or did when done is set.
+func printPushStep(step publish.Step, done bool) {
+	upload, add := "upload", "adds"
+	if done {
+		upload, add = "uploaded", "added"
+	}
 	switch step.Disposition {
 	case publish.Upload:
 		utils.PrintMessage("  %-8s %s", upload, pushLabel(step))
 	case publish.Present:
-		utils.PrintMessage("  present  %s  already published", pushLabel(step))
+		tags := ""
+		if len(step.Tags) > 0 {
+			tags = ", " + add + " tag " + strings.Join(step.Tags, ", ")
+		}
+		utils.PrintMessage("  present  %s  already published%s", pushLabel(step), tags)
 	case publish.Served:
 		mark := ""
 		if step.Restricted {
@@ -186,7 +194,7 @@ func reportPush(cmd *cobra.Command, root string, plan *publish.Plan, verified *l
 		return writePush(cmd, root, plan, verified, report)
 	}
 	for _, step := range report.Published {
-		printPushStep(step, "uploaded")
+		printPushStep(step, true)
 	}
 	for _, name := range report.AmbiguousNames {
 		utils.PrintWarning("  two pins are named %s, so neither takes the plain tag", name)

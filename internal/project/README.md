@@ -162,6 +162,7 @@
 - It is refused at plan time as unavailable, not planned as a build that must fail.
 - `--no-prebuilt` is ignored for it. Building is impossible, so no preference is left to express.
 - Recording is one lock transaction per artifact. An interrupted push keeps everything that landed, and a rerun skips it.
+- A rerun adds the name tag of a build already there when the name has none. It never moves a name tag from another build, since only an upload changes what a name gives.
 
 ## Collecting a project's registry
 

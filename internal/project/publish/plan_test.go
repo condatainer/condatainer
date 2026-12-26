@@ -2,8 +2,14 @@ package publish
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
+	"path"
 	"strings"
 	"testing"
+
+	"github.com/opencontainers/go-digest"
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/project/lock"
@@ -285,6 +291,78 @@ func TestAlreadyPublishedReadsNoManifestForARecordedDigest(t *testing.T) {
 	}
 	if reads.Load() != 1 {
 		t.Errorf("an unrecorded build read %d manifests, want one", reads.Load())
+	}
+}
+
+// A build already in the destination gets the name tag it lacks, and leaves one that names another build.
+func TestPushAddsAMissingNameTag(t *testing.T) {
+	const nameTag = "grch38--genome--gencode49__noarch"
+	for _, tc := range []struct {
+		name, holds string // holds is what the name tag names at first
+		added       bool
+	}{
+		{"missing", "", true},
+		{"another build", "sha256:" + strings.Repeat("b", 64), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := projectRoot(t)
+			artifact, manifest := vendorData(t, root, "grch38/genome/gencode49", "echo index\n")
+			body := []byte(`{"schemaVersion":2,"mediaType":"` + ocispec.MediaTypeImageManifest + `"}`)
+			held := digest.FromBytes(body).String()
+			tags := map[string]string{"build": held}
+			if tc.holds != "" {
+				tags[nameTag] = tc.holds
+			}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				ref := path.Base(r.URL.Path)
+				if r.Method == http.MethodPut {
+					tags[ref] = held
+					w.Header().Set("Docker-Content-Digest", held)
+					w.WriteHeader(http.StatusCreated)
+					return
+				}
+				at := tags[ref]
+				if ref == held {
+					at = held
+				}
+				if at == "" {
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				w.Header().Set("Content-Type", ocispec.MediaTypeImageManifest)
+				w.Header().Set("Docker-Content-Digest", at)
+				w.Header().Set("Content-Length", itoa(len(body)))
+				if r.Method != http.MethodHead {
+					w.Write(body) //nolint:errcheck
+				}
+			}))
+			defer server.Close()
+
+			repository := strings.TrimPrefix(server.URL, "http://") + "/p/cnt"
+			l := lockWith(t, root, repository)
+			l.Pins["grch38/genome/gencode49"] = pinOf(artifact)
+			if err := lock.Publish(root, l); err != nil {
+				t.Fatal(err)
+			}
+			plan := &Plan{Repository: repository, Steps: []Step{{
+				Artifact: artifact, Name: manifest.Name, Identity: manifest.Keys.Identity.Digest(), Disposition: Upload,
+				Tags: []string{"build", nameTag}, Recorded: []lock.Remote{{Repository: repository, ManifestDigest: held}},
+			}}}
+			Refine(t.Context(), root, plan, nil, Options{})
+			if step := plan.Steps[0]; step.Disposition != Present || (len(step.Tags) == 1) != tc.added {
+				t.Fatalf("step = %+v", step)
+			}
+			if _, err := Run(t.Context(), root, plan, Options{}); err != nil {
+				t.Fatal(err)
+			}
+			want := tc.holds
+			if tc.added {
+				want = held
+			}
+			if tags[nameTag] != want {
+				t.Errorf("name tag holds %q, want %q", tags[nameTag], want)
+			}
+		})
 	}
 }
 

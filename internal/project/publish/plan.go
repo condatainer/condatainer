@@ -19,7 +19,7 @@ const (
 	// Upload sends the payload.
 	Upload Disposition = "upload"
 	// Present skips it: the destination already holds this exact identity, so
-	// the tags are re-applied and the digest recorded without a transfer.
+	// the digest is recorded and any missing tag added without a transfer.
 	Present Disposition = "present"
 	// Served skips it: a collection already publishes this exact identity, so
 	// the location is recorded and nothing is uploaded.
@@ -40,7 +40,7 @@ type Step struct {
 	// Destination is the project-relative path a `path:` pin lives at.
 	// Empty means the artifact is addressed by identity in an images root.
 	Destination string
-	// Tags are what this artifact publishes under, canonical first.
+	// Tags are what this artifact publishes under, canonical first. One already present lists only the tags to add.
 	Tags []string
 	// Remote is the location to record: what an upload will create, or where an
 	// existing copy was found.

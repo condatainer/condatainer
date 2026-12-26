@@ -118,11 +118,7 @@ func markAlreadyPublished(ctx context.Context, plan *Plan) {
 			continue
 		}
 		if recorded(step, plan.Repository, head.Digest.String()) {
-			plan.Steps[i].Disposition = Present
-			plan.Steps[i].Remote = &lock.Remote{
-				Repository:     strings.TrimRight(registry.TrimBaseScheme(plan.Repository), "/"),
-				ManifestDigest: head.Digest.String(),
-			}
+			markPresent(ctx, &plan.Steps[i], plan.Repository, base, repo, head.Digest.String())
 			continue
 		}
 		desc, annotations, err := registry.ResolveArtifact(ctx, base, repo, step.Tags[0])
@@ -139,11 +135,24 @@ func markAlreadyPublished(ctx context.Context, plan *Plan) {
 			plan.Problems = append(plan.Problems, plan.Steps[i].refusal())
 			continue
 		}
-		plan.Steps[i].Disposition = Present
-		plan.Steps[i].Remote = &lock.Remote{
-			Repository:     strings.TrimRight(registry.TrimBaseScheme(plan.Repository), "/"),
-			ManifestDigest: desc.Digest.String(),
+		markPresent(ctx, &plan.Steps[i], plan.Repository, base, repo, desc.Digest.String())
+	}
+}
+
+// markPresent settles a step the destination holds at digest, leaving it the tags the destination lacks.
+//   - A tag that names another build stays there: a push that uploads nothing does not take the name over.
+//   - A tag the registry does not answer for is not counted as missing.
+func markPresent(ctx context.Context, step *Step, repository, base, repo, digest string) {
+	var missing []string
+	for _, tag := range step.Tags[1:] {
+		if _, err := registry.ResolveTag(ctx, base, repo, tag); errors.Is(err, registry.ErrNotFound) {
+			missing = append(missing, tag)
 		}
+	}
+	step.Disposition, step.Tags = Present, missing
+	step.Remote = &lock.Remote{
+		Repository:     strings.TrimRight(registry.TrimBaseScheme(repository), "/"),
+		ManifestDigest: digest,
 	}
 }
 
@@ -161,7 +170,8 @@ func recorded(step Step, repository, digest string) bool {
 func Run(ctx context.Context, root string, plan *Plan, opts Options) (*Report, error) {
 	log := logging.FromContext(ctx)
 	report := &Report{Repository: plan.Repository, AmbiguousNames: plan.Ambiguous}
-	if _, _, err := registry.SplitCoordinate(plan.Repository); err != nil {
+	base, repo, err := registry.SplitCoordinate(plan.Repository)
+	if err != nil {
 		return report, err
 	}
 	audience := registry.Audience(plan.Audience)
@@ -175,6 +185,15 @@ func Run(ctx context.Context, root string, plan *Plan, opts Options) (*Report, e
 			if err := record(root, step); err != nil {
 				report.Failures = append(report.Failures, Failure{step, err.Error()})
 				continue
+			}
+			if step.Disposition == Present && len(step.Tags) > 0 {
+				if err := registry.AddTags(ctx, base, repo, step.Remote.ManifestDigest, step.Tags); err != nil {
+					if ctx.Err() != nil {
+						return report, ctx.Err()
+					}
+					report.Failures = append(report.Failures, Failure{step, err.Error()})
+					continue
+				}
 			}
 			report.Published = append(report.Published, step)
 			continue

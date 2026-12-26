@@ -152,10 +152,10 @@ func probePushAccess(ctx context.Context, repository *remote.Repository) error {
 	err = classify(errutilParse(resp))
 	switch {
 	case errors.Is(err, ErrUnauthorized):
-		return fmt.Errorf("%w: %s does not accept a push from %s", err, FullRef(ref.Registry, ref.Repository, ""), pushCredential(repository))
+		return fmt.Errorf("%w: %s/%s does not accept a push %s", err, ref.Registry, ref.Repository, pushCredential(repository))
 	case errors.Is(err, ErrNotFound):
-		return fmt.Errorf("%w: %s/%s does not exist; some registries require the repository to be created before a push",
-			err, ref.Registry, ref.Repository)
+		return &failure{category: ErrNotFound, cause: err,
+			text: fmt.Sprintf("%s/%s does not exist; some registries require the repository to be created before a push", ref.Registry, ref.Repository)}
 	case errors.Is(err, ErrIncompatibleRegistry):
 		return err
 	}
@@ -164,24 +164,24 @@ func probePushAccess(ctx context.Context, repository *remote.Repository) error {
 	return nil
 }
 
-// pushCredential names the credential a refused push carried, and how to log in
+// pushCredential says which credential a refused push carried, as "with GITHUB_TOKEN" or "without a login", and how to log in
 // with one that can push: a login comes first for a push.
 func pushCredential(repository *remote.Repository) string {
 	c, ok := repository.Client.(*client)
 	if !ok {
-		return "this credential"
+		return "with this credential"
 	}
 	found, sent := c.firstCredential()
 	login := fmt.Sprintf("log in with one that can push: `condatainer registry login %s`", repository.Reference.Registry)
 	switch {
 	case !sent:
-		return "no credential; " + login
+		return "without a login; " + login
 	case found.Layer == EnvLayer:
-		return EnvGitHubToken + "; " + login
+		return "with " + EnvGitHubToken + "; " + login
 	case found.Source != "":
-		return fmt.Sprintf("the registry token of source %s (%s layer); %s", found.Source, found.Layer, login)
+		return fmt.Sprintf("with the registry token of source %s (%s layer); %s", found.Source, found.Layer, login)
 	}
-	return fmt.Sprintf("the login for %s (%s layer); log in with one that can push: `condatainer registry login %s`",
+	return fmt.Sprintf("with the login for %s (%s layer); log in with one that can push: `condatainer registry login %s`",
 		found.Key, found.Layer, found.Key)
 }
 

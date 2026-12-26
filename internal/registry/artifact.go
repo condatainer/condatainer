@@ -161,6 +161,17 @@ type Found struct {
 	Arch        string
 }
 
+// String is the address as a message names it.
+func (a Address) String() string {
+	switch {
+	case a.Identity != "":
+		return "build " + a.Identity + " of " + a.Name
+	case a.Equiv != "":
+		return "a build of " + a.Name + " with equivalence key " + a.Equiv
+	}
+	return a.Name
+}
+
 // arches lists the architectures to try, in order.
 func (a Address) arches() ([]string, error) {
 	if a.Arch != "" {
@@ -223,7 +234,7 @@ func (a Address) shortBuildTag(ctx context.Context, repository *remote.Repositor
 	}
 	switch len(matches) {
 	case 0:
-		return "", fmt.Errorf("%w: no %s build of %s starts with %s", ErrNotFound, arch, a.Name, a.Identity)
+		return "", ErrNotFound
 	case 1:
 		return matches[0], nil
 	}
@@ -272,19 +283,16 @@ func lookup(ctx context.Context, base, repo string, a Address, read bool) (Found
 	if err != nil {
 		return Found{}, err
 	}
-	var miss error
 	for _, arch := range arches {
 		tag, err := a.tag(ctx, repository, arch)
 		if err != nil {
 			if errors.Is(err, ErrNotFound) {
-				miss = err
 				continue
 			}
 			return Found{}, err
 		}
 		if held, known := indexed(ctx, base, repo, tag); known {
 			if !held {
-				miss = fmt.Errorf("cannot resolve %s: %w", FullRef(base, repo, tag), ErrNotFound)
 				continue
 			}
 			if !read {
@@ -299,12 +307,10 @@ func lookup(ctx context.Context, base, repo string, a Address, read bool) (Found
 			desc, err = resolveDescriptor(ctx, repository, tag)
 		}
 		if err != nil {
-			err = fmt.Errorf("cannot resolve %s: %w", FullRef(base, repo, tag), classify(err))
-			if errors.Is(err, ErrNotFound) {
-				miss = err
+			if err = classify(err); errors.Is(err, ErrNotFound) {
 				continue
 			}
-			return Found{}, err
+			return Found{}, fmt.Errorf("cannot resolve %s: %w", FullRef(base, repo, tag), err)
 		}
 		if !read {
 			return Found{Desc: desc, Tag: tag, Arch: arch}, nil
@@ -314,7 +320,8 @@ func lookup(ctx context.Context, base, repo string, a Address, read bool) (Found
 		}
 		return Found{Desc: desc, Annotations: ann, Tag: tag, Arch: arch}, nil
 	}
-	return Found{}, miss
+	return Found{}, &failure{category: ErrNotFound,
+		text: fmt.Sprintf("%s is not published in %s/%s", a, registryHost(base), repo)}
 }
 
 // PublishedArches lists the architectures a has a manifest for, so a miss on the
@@ -343,8 +350,12 @@ func ExplainMiss(ctx context.Context, base, repo string, a Address, err error) e
 	if len(arches) == 0 {
 		return err
 	}
-	return fmt.Errorf("%w: %s is published for %s only: %w", ErrUnsupportedPlatform,
-		a.Name, strings.Join(arches, ", "), err)
+	wanted := a.Arch
+	if wanted == "" {
+		wanted = meta.NativeArch()
+	}
+	return &failure{category: ErrUnsupportedPlatform, cause: err,
+		text: fmt.Sprintf("%s is published for %s only, not %s", a, strings.Join(arches, ", "), wanted)}
 }
 
 // ListTags returns every tag published under "<base>/<repo>", in whatever order

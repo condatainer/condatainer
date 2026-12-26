@@ -46,6 +46,7 @@ func newRegistryMissingCommand(opts *registryOptions) *cobra.Command {
 - A copy is published when the registry has the tag of its equivalence key.
 - The tag counts whatever its date. The copy itself is not read.
 - A recipe that does not build on an architecture is skipped for it.
+- An overlay a public registry refuses is left out.
 - A missing copy prints as its name and architecture.
 - A repository nobody has pushed to has no copies.
 
@@ -94,7 +95,11 @@ An unreadable registry is an error: unreachable, or refusing the read.`,
 					return err
 				}
 			}
-			copies, more, err := checkCopies(ctx, names, archs)
+			audience, err := parseAudience(ep.source.Desc.OCI.Audience)
+			if err != nil {
+				return err
+			}
+			copies, more, err := checkCopies(ctx, names, args, archs, audience)
 			if err != nil {
 				return err
 			}
@@ -292,14 +297,16 @@ func withTagIndex(ep registryEndpoint, ctx context.Context) (context.Context, er
 // checkCopies asks, for each name and architecture, whether the registry holds
 // a copy built from the local recipe. An unreachable registry is an error; a
 // name that cannot be checked is a problem and leaves the others.
+//   - An overlay that a push to audience refuses is left out, with a problem when it is one of asked.
 //   - Names are checked at once, and the result keeps their order.
 //   - The error returned is the first name's.
-func checkCopies(ctx context.Context, names, archs []string) ([]report.Copy, []report.Problem, error) {
+func checkCopies(ctx context.Context, names, asked, archs []string, audience registry.Audience) ([]report.Copy, []report.Problem, error) {
 	// Only names a copy would be filed under; nothing is built here.
 	dir := filepath.Join(os.TempDir(), "cnt-registry-missing")
 	type checked struct {
 		copies   []report.Copy
 		problems []report.Problem
+		refused  error
 		err      error
 	}
 	results := make([]checked, len(names))
@@ -310,43 +317,44 @@ func checkCopies(ctx context.Context, names, archs []string) ([]report.Copy, []r
 		wg.Add(1)
 		go func() {
 			defer func() { <-slots; wg.Done() }()
-			results[i].copies, results[i].problems, results[i].err = checkName(ctx, name, archs, dir)
+			results[i].copies, results[i].problems, results[i].refused, results[i].err = checkName(ctx, name, archs, dir, audience)
 		}()
 	}
 	wg.Wait()
 
 	var copies []report.Copy
 	var problems []report.Problem
-	for _, r := range results {
+	for i, r := range results {
 		if r.err != nil {
 			return nil, nil, r.err
 		}
 		copies = append(copies, r.copies...)
 		problems = append(problems, r.problems...)
+		if r.refused != nil && slices.ContainsFunc(asked, func(a string) bool { return module.Normalize(a) == names[i] }) {
+			problems = append(problems, report.Problem{Name: names[i], Message: strings.TrimPrefix(r.refused.Error(), names[i]+" ")})
+		}
 	}
 	return copies, problems, nil
 }
 
-// checkName is checkCopies for one name.
-func checkName(ctx context.Context, raw string, archs []string, dir string) ([]report.Copy, []report.Problem, error) {
+// checkName is checkCopies for one name. refused is why audience does not take the overlay, which then has no copies.
+func checkName(ctx context.Context, raw string, archs []string, dir string, audience registry.Audience) (copies []report.Copy, problems []report.Problem, refused, err error) {
 	name := module.Normalize(raw)
 	known, err := recipeKnown(ctx, name)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if !known {
-		return nil, []report.Problem{{Name: name, Message: "the source has no recipe with this name"}}, nil
+		return nil, []report.Problem{{Name: name, Message: "the source has no recipe with this name"}}, nil, nil
 	}
-	var copies []report.Copy
-	var problems []report.Problem
 	found := false
 	for _, arch := range archs {
-		step, err := planCopy(build.TagOnly(build.PlanOnly(build.ForArch(ctx, arch))), name, dir)
+		step, manifest, err := planCopy(build.TagOnly(build.PlanOnly(build.ForArch(ctx, arch))), name, dir)
 		if errors.Is(err, recipe.ErrUnsupportedArch) {
 			continue
 		}
 		if registryStopped(err) {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		if err != nil {
 			problems = append(problems, report.Problem{Name: name, Message: err.Error()})
@@ -356,11 +364,14 @@ func checkName(ctx context.Context, raw string, archs []string, dir string) ([]r
 		found = true
 		c, problem, err := copyOf(step)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		if problem != "" {
 			problems = append(problems, report.Problem{Name: name, Message: problem})
 			break
+		}
+		if refused := audience.Accepts(manifest); refused != nil {
+			return nil, nil, refused, nil
 		}
 		copies = append(copies, c)
 		if step.Arch == meta.ArchNone {
@@ -371,7 +382,7 @@ func checkName(ctx context.Context, raw string, archs []string, dir string) ([]r
 		problems = append(problems, report.Problem{Name: name,
 			Message: fmt.Sprintf("its recipe does not build on %s", strings.Join(archs, ", "))})
 	}
-	return copies, problems, nil
+	return copies, problems, nil, nil
 }
 
 // recipeKnown reports whether the selected source has a recipe called name. A
@@ -395,22 +406,22 @@ func recipeKnown(ctx context.Context, name string) (bool, error) {
 	return true, nil
 }
 
-// planCopy plans name alone, as installed nowhere, and returns its step.
-func planCopy(ctx context.Context, name, dir string) (build.PlannedStep, error) {
+// planCopy plans name alone, as installed nowhere, and returns its step with what an audience judges it by.
+func planCopy(ctx context.Context, name, dir string) (build.PlannedStep, meta.Manifest, error) {
 	bo, err := build.NewBuildObject(ctx, name, false, dir, true)
 	if err != nil {
-		return build.PlannedStep{}, err
+		return build.PlannedStep{}, meta.Manifest{}, err
 	}
 	graph, err := build.NewBuildGraph(ctx, []*build.BuildObject{bo}, dir, false, true)
 	if err != nil {
-		return build.PlannedStep{}, err
+		return build.PlannedStep{}, meta.Manifest{}, err
 	}
 	for _, step := range graph.Plan() {
 		if step.Name == bo.NameVersion() {
-			return step, nil
+			return step, meta.Manifest{Name: step.Name, Type: step.Type, BuildType: meta.BuildType(bo.BuildType()), Redistribute: bo.Redistributable()}, nil
 		}
 	}
-	return build.PlannedStep{}, fmt.Errorf("%s is not in its own plan", name)
+	return build.PlannedStep{}, meta.Manifest{}, fmt.Errorf("%s is not in its own plan", name)
 }
 
 // copyOf reads a planned step as a published or missing copy. A step that has

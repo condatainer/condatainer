@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"oras.land/oras-go/v2/errdef"
+	"oras.land/oras-go/v2/registry/remote/auth"
 	"oras.land/oras-go/v2/registry/remote/errcode"
 )
 
@@ -79,6 +81,38 @@ var categories = []error{
 	ErrNoAnnotations, ErrInvalidArtifact,
 }
 
+// failure is an error of one category, worded for the person who ran the command.
+// errors.Is and errors.As find both the category and the cause, which holds the request.
+type failure struct {
+	text            string
+	category, cause error
+}
+
+func (f *failure) Error() string { return f.text }
+
+func (f *failure) Unwrap() []error {
+	if f.cause == nil {
+		return []error{f.category}
+	}
+	return []error{f.category, f.cause}
+}
+
+// answered is a failure of category with what the registry answered: its status, and its message when that says more than the code.
+func answered(category error, resp *errcode.ErrorResponse, cause error) error {
+	text := fmt.Sprintf("%v (%d)", category, resp.StatusCode)
+	var said []string
+	for _, e := range resp.Errors {
+		message := strings.TrimSpace(e.Message)
+		if message != "" && !strings.EqualFold(message, strings.ReplaceAll(e.Code, "_", " ")) && !strings.EqualFold(message, e.Code) {
+			said = append(said, message)
+		}
+	}
+	if len(said) > 0 {
+		text += ": " + strings.Join(said, "; ")
+	}
+	return &failure{text: text, category: category, cause: cause}
+}
+
 // classify tags a transport error with the category a caller branches on and
 // keeps the original wrapped. An unrecognized error passes through unclassified:
 // guessing [ErrUnavailable] would authorize a silent local rebuild.
@@ -100,7 +134,10 @@ func classify(err error) error {
 		}
 	}
 	if errors.Is(err, errdef.ErrNotFound) {
-		return fmt.Errorf("%w: %w", ErrNotFound, err)
+		return &failure{text: ErrNotFound.Error(), category: ErrNotFound, cause: err}
+	}
+	if errors.Is(err, auth.ErrBasicCredentialNotFound) {
+		return &failure{text: ErrUnauthorized.Error() + ": it needs a login", category: ErrUnauthorized, cause: err}
 	}
 
 	var resp *errcode.ErrorResponse
@@ -110,15 +147,15 @@ func classify(err error) error {
 		// a secondary rate limit arrives as a 403, and a registry refusing the
 		// manifest shape may too.
 		case isRateLimited(err, resp):
-			return fmt.Errorf("%w: %w", ErrRateLimited, err)
+			return answered(ErrRateLimited, resp, err)
 		case isUnsupportedFormat(err):
-			return fmt.Errorf("%w: %w", ErrIncompatibleRegistry, err)
+			return answered(ErrIncompatibleRegistry, resp, err)
 		case resp.StatusCode == http.StatusUnauthorized, resp.StatusCode == http.StatusForbidden:
-			return fmt.Errorf("%w: %w", ErrUnauthorized, err)
+			return answered(ErrUnauthorized, resp, err)
 		case resp.StatusCode == http.StatusNotFound:
-			return fmt.Errorf("%w: %w", ErrNotFound, err)
+			return &failure{text: ErrNotFound.Error(), category: ErrNotFound, cause: err}
 		case resp.StatusCode >= 500:
-			return fmt.Errorf("%w: %w", ErrUnavailable, err)
+			return answered(ErrUnavailable, resp, err)
 		}
 		return err
 	}
@@ -128,7 +165,12 @@ func classify(err error) error {
 	// a registry that did answer has already been classified by what it said.
 	var netErr net.Error
 	if errors.As(err, &netErr) || errors.Is(err, context.DeadlineExceeded) {
-		return fmt.Errorf("%w: %w", ErrUnavailable, err)
+		reason := err
+		var request *url.Error
+		if errors.As(err, &request) {
+			reason = request.Err
+		}
+		return &failure{text: fmt.Sprintf("%v: %v", ErrUnavailable, reason), category: ErrUnavailable, cause: err}
 	}
 	return err
 }

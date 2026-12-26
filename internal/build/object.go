@@ -1088,6 +1088,9 @@ func newCondaObject(nameVersion, file string, packages []string, imagesDir strin
 	return base, nil
 }
 
+// Redistributable is the recipe's #REDISTRIBUTE: answer, or nil when it gave none.
+func (b *BuildObject) Redistributable() *bool { return b.spec.Image.Redistribute }
+
 // captureLocalSourceSpec fills the Spec from a local script or definition the
 // user supplied rather than the catalog, parsed with the same reader so a recipe
 // means the same either way. A parse failure only costs descriptive metadata.

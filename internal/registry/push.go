@@ -305,13 +305,13 @@ func survey(ctx context.Context, repository *remote.Repository, tags Tags, ident
 	case errors.Is(classify(err), ErrNotFound):
 		s.pending = append(s.pending, tags.Build)
 	default:
-		return s, classify(err)
+		return s, fmt.Errorf("cannot read %s: %w", repository.Reference, classify(err))
 	}
 	for _, tag := range tags.List()[1:] {
 		current, err := repository.Resolve(ctx, tag)
 		if err != nil {
 			if err = classify(err); !errors.Is(err, ErrNotFound) {
-				return s, err
+				return s, fmt.Errorf("cannot read %s: %w", repository.Reference, err)
 			}
 		} else if s.built && current.Digest == s.build.Digest {
 			continue

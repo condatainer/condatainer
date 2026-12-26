@@ -42,7 +42,8 @@ type tagOnlyKey struct{}
 // TagOnly returns a context whose prebuilt check goes by the equivalence tag
 // alone: a copy is there when its tag is, and its manifest is not read. The
 // plan is for reading, so it carries no digest or identity of the copy. A
-// registry that refuses the read is an error, not a copy that is not there.
+// registry that refuses the read is an error, not a copy that is not there, and
+// one that cannot be reached is not warned about: PlannedStep.Unreachable says it.
 func TagOnly(ctx context.Context) context.Context {
 	return context.WithValue(ctx, tagOnlyKey{}, true)
 }

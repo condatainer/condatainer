@@ -132,22 +132,18 @@ func CurrentJobResources() *ResourceSpec {
 	if sched := ActiveScheduler(); sched != nil {
 		return sched.GetJobResources()
 	}
-	return jobEnvReader().GetJobResources()
+	return jobEnvResources()
 }
 
-// jobEnvReader is the reader of the scheduler whose job variables are set, for a process that has no active scheduler.
+// jobEnvResources reads the resources from the variables of the scheduler whose job this is, for a process that has no active scheduler.
 //   - A container in a job has no scheduler binary, and the job's variables are still in its environment.
-func jobEnvReader() interface{ GetJobResources() *ResourceSpec } {
-	readers := []interface {
-		IsInsideJob() bool
-		GetJobResources() *ResourceSpec
-	}{&SlurmScheduler{}, &PbsScheduler{}, &LsfScheduler{}}
-	for _, r := range readers {
-		if r.IsInsideJob() {
-			return r
+func jobEnvResources() *ResourceSpec {
+	for _, k := range kinds {
+		if _, ok := os.LookupEnv(k.env.Job); ok {
+			return k.used()
 		}
 	}
-	return &HTCondorScheduler{}
+	return nil
 }
 
 // resourcesFromExports reads the CNT_ variables back into a ResourceSpec.

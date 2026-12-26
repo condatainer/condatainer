@@ -4,11 +4,13 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/condatainer/condatainer/internal/report"
 	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/spf13/cobra"
 )
 
@@ -24,88 +26,87 @@ var jobsTableWidth = writerWidth
 
 var schedulerJobsCmd = &cobra.Command{
 	SilenceUsage: true, // Runtime errors should not show usage
-	Use:          "jobs [flags] [<id>...|<name>...]",
-	Short:        "List your jobs, or look one up by ID",
-	Long: `List your jobs that wait or run, one row each. With job IDs, look those jobs up.
+	Use:          "jobs [flags] [<id>...|<term>...]",
+	Short:        "List your jobs, or look jobs up by ID",
+	Long: `List your waiting and running jobs, or look up jobs by ID.
 
-Arguments are all job IDs, or all name filters. Mixing them is refused.
-A name filter is part of the job name, in any case. It sees only the queue.
-An ID is a job (245068) or one array task (245068_4). It finds ended jobs too.
+Give IDs or search terms, not both:
+- An ID is a job (245068) or one task of a job array (245068_4).
+- IDs also find jobs that ended. One ID shows that job in full.
+- Search terms match the names of your waiting and running jobs.
 
-The table has a row for each job. An array is one row with its tasks counted.
-- STATE is pending, running, success, failed or cancelled.
-- CPUS, GPUS and MEM are what a job asked for, then what it holds once running.
-- TIME is HH:MM:SS: the limit while a job waits, then the time used.
-- NODE is where the job runs.
-- NOTE is why it waits, what it waits for, or why it failed.
+Columns:
+- CPUS, GPUS and MEM are what the job asked for, or holds once it runs.
+- TIME is the limit, used/limit while it runs, or the time it took.
+- NOTE is why a job waits or failed.
+- NOTE counts the tasks of a job array, which is one row.
+- NOTE shows 2n x 4r x 2c for 2 nodes, 4 ranks on each and 2 CPUs per rank.
 
 In a cell:
-- A - is a figure the scheduler does not report.
-- inf in TIME means no limit.
-- A … ends a value cut to fit the terminal. Piped output is never cut.
-- --no-trunc keeps every value whole in a terminal.
-- An ID can also have the state notfound or unknown.
+- A - is not reported. In TIME, inf is no limit.
+- The state notfound means that the scheduler has no record of the ID.
 
-One ID shows the job in full: a line for each fact the scheduler reported.
-- A time of a day or more is written D-HH:MM:SS.
-- A finished job has its exit code, CPU time and peak memory.
-- A failed job also has why it failed.
-- An array lists its tasks by state, and the IDs of the tasks that failed.`,
+` + searchSyntaxHint,
 	Example: `  condatainer scheduler jobs
   condatainer scheduler jobs align          # Jobs with "align" in the name
+  condatainer scheduler jobs 'align_*'      # Wildcard
   condatainer scheduler jobs 245068         # One job in full, even if ended
   condatainer scheduler jobs 245068 245070  # Several jobs as rows
   condatainer scheduler jobs --tasks 245080
-  condatainer scheduler jobs --host         # Inside a container`,
+  condatainer scheduler jobs --host         # From inside a container`,
 	RunE: runSchedulerJobs,
 }
 
-// lookupJobLister finds the scheduler that lists jobs. A scheduler that was found but cannot list is returned
-// with the error, and none found is nil.
-func lookupJobLister() (scheduler.Scheduler, scheduler.JobLister, error) {
+// lookupJobLister finds the scheduler that lists jobs, for a command that is doing something. A scheduler that
+// was found but cannot list is returned with the error, and none found is nil.
+func lookupJobLister(doing string) (scheduler.Scheduler, scheduler.JobLister, error) {
 	sched, err := lookupQueryScheduler()
 	if err != nil {
 		return nil, nil, err
 	}
 	lister, ok := sched.(scheduler.JobLister)
 	if !ok {
-		return sched, nil, fmt.Errorf("scheduler %s is not supported", strings.ToLower(string(sched.GetType())))
+		return sched, nil, fmt.Errorf("%s is not supported on %s", doing, sched.GetType())
 	}
 	return sched, lister, nil
 }
 
-var errMixedJobArgs = errors.New("give job IDs or name filters, not both")
+var errMixedJobArgs = errors.New("give job IDs or search terms, not both")
 
-// splitJobArgs sorts the arguments into job IDs and name filters. Giving both is an error.
-func splitJobArgs(args []string, isID func(string) bool) (ids, names []string, err error) {
+// splitJobArgs sorts the arguments into job IDs and search terms. Giving both is an error.
+func splitJobArgs(args []string, isID func(string) bool) (ids, terms []string, err error) {
 	for _, a := range args {
 		if isID(a) {
 			ids = append(ids, a)
 		} else {
-			names = append(names, a)
+			terms = append(terms, a)
 		}
 	}
-	if len(ids) > 0 && len(names) > 0 {
+	if len(ids) > 0 && len(terms) > 0 {
 		return nil, nil, errMixedJobArgs
 	}
-	return ids, names, nil
+	return ids, terms, nil
 }
 
 // selectJobs keeps the jobs the arguments name, before arrays are folded.
 //   - An ID selects the job, and the tasks of an array of that ID.
-//   - A name filter keeps a job whose name holds every filter, in any case.
-func selectJobs(jobs []scheduler.JobInfo, ids, names []string) []scheduler.JobInfo {
-	if len(ids) == 0 && len(names) == 0 {
+//   - Search terms match the job name as they match an overlay's, but an exact name does not hide the longer ones.
+func selectJobs(jobs []scheduler.JobInfo, ids, terms []string) []scheduler.JobInfo {
+	if len(ids) == 0 && len(terms) == 0 {
 		return jobs
 	}
+	lower := make([]string, len(terms))
+	for i, t := range terms {
+		lower[i] = strings.ToLower(t)
+	}
+	query := NewSearchQuery(lower, nil)
 	var kept []scheduler.JobInfo
 	for _, j := range jobs {
 		var match bool
 		if len(ids) > 0 {
 			match = slices.Contains(ids, j.ID) || slices.Contains(ids, j.ArrayID)
 		} else {
-			lower := strings.ToLower(j.Name)
-			match = !slices.ContainsFunc(names, func(n string) bool { return !strings.Contains(lower, strings.ToLower(n)) })
+			match = query.Matches(j.Name)
 		}
 		if match {
 			kept = append(kept, j)
@@ -205,11 +206,11 @@ func runSchedulerJobs(cmd *cobra.Command, args []string) error {
 	if done, err := runOnHostIfAsked(cmd, args); done {
 		return err
 	}
-	sched, lister, err := lookupJobLister()
+	sched, lister, err := lookupJobLister("listing jobs")
 	if err != nil {
 		return jobsFailure(cmd, sched, err)
 	}
-	ids, names, err := splitJobArgs(args, lister.IsJobID)
+	ids, terms, err := splitJobArgs(args, lister.IsJobID)
 	if err != nil {
 		return err
 	}
@@ -219,7 +220,7 @@ func runSchedulerJobs(cmd *cobra.Command, args []string) error {
 		jobs, err = lister.LookupJobs(cmd.Context(), ids)
 	} else {
 		jobs, err = lister.ListJobs(cmd.Context(), scheduler.ListOptions{Full: schedulerJobsJSON || schedulerJobsDetail})
-		jobs = selectJobs(jobs, nil, names)
+		jobs = selectJobs(jobs, nil, terms)
 	}
 	if err != nil {
 		return jobsFailure(cmd, sched, err)
@@ -236,7 +237,11 @@ func runSchedulerJobs(cmd *cobra.Command, args []string) error {
 		for _, j := range jobs {
 			doc.Jobs = append(doc.Jobs, jobRecord(j))
 		}
-		return report.Write(out, doc)
+		if err := report.Write(out, doc); err != nil {
+			return err
+		}
+	case len(jobs) == 0:
+		utils.PrintMessage("%s", noJobs(terms))
 	case schedulerJobsDetail || (len(ids) == 1 && len(jobs) == 1):
 		for i, j := range jobs {
 			if i > 0 {
@@ -251,27 +256,46 @@ func runSchedulerJobs(cmd *cobra.Command, args []string) error {
 		}
 		scheduler.WriteJobTable(out, jobs, width)
 	}
-	return nil
+	return missingJobs(jobs)
 }
 
-// jobsFailure reports a call that could not list jobs. A nil sched is none found. With --json the document carries the problem
-// and the error is returned after it, so the exit status is not zero.
+// noJobs says that the queue holds none of the user's jobs, or none that the terms match.
+func noJobs(terms []string) string {
+	if len(terms) == 0 {
+		return "You have no waiting or running jobs"
+	}
+	quoted := make([]string, len(terms))
+	for i, t := range terms {
+		quoted[i] = strconv.Quote(t)
+	}
+	return "None of your waiting or running jobs match " + strings.Join(quoted, " and ")
+}
+
+// missingJobs is an error that names the IDs the scheduler has no record of, or nil.
+func missingJobs(jobs []scheduler.JobInfo) error {
+	var ids []string
+	for _, j := range jobs {
+		if j.State == scheduler.JobNotFound {
+			ids = append(ids, j.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	return fmt.Errorf("the scheduler has no record of %s", strings.Join(ids, ", "))
+}
+
+// jobsFailure reports a call that could not list jobs. A nil sched is none found.
 func jobsFailure(cmd *cobra.Command, sched scheduler.Scheduler, err error) error {
-	if !schedulerJobsJSON {
-		return err
-	}
-	doc := &report.Jobs{Jobs: report.List[report.Job]{}, Problems: report.List[report.Problem]{{Message: err.Error()}}}
-	doc.Scheduler = schedulerRecord(sched, "")
-	if werr := report.Write(cmd.OutOrStdout(), doc); werr != nil {
-		return werr
-	}
-	return err
+	return writeFailure(schedulerJobsJSON, err, func() error {
+		return report.Write(cmd.OutOrStdout(), &report.Jobs{Scheduler: schedulerRecord(sched, ""), Jobs: report.List[report.Job]{}, Problems: problemList([]string{err.Error()})})
+	})
 }
 
 func init() {
-	schedulerJobsCmd.Flags().BoolVar(&schedulerJobsTasks, "tasks", false, "List each task of an array")
+	schedulerJobsCmd.Flags().BoolVar(&schedulerJobsTasks, "tasks", false, "Show each task of a job array as its own row")
 	schedulerJobsCmd.Flags().BoolVar(&schedulerJobsDetail, "detail", false, "Show each job in full")
-	schedulerJobsCmd.Flags().BoolVar(&schedulerJobsNoTrunc, "no-trunc", false, "Do not cut long values")
+	schedulerJobsCmd.Flags().BoolVar(&schedulerJobsNoTrunc, "no-trunc", false, "Do not cut long values to fit the terminal")
 	jsonFlag(schedulerJobsCmd.Flags(), &schedulerJobsJSON)
 	schedulerJobsCmd.MarkFlagsMutuallyExclusive("detail", "json")
 	addHostFlags(schedulerJobsCmd.Flags())

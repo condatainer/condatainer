@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -192,5 +193,24 @@ func TestSchedulerPartitionsWorkInsideAJob(t *testing.T) {
 	}
 	if len(doc.Partitions) != 1 || doc.Partitions[0].Name != "gpu" || doc.Scheduler.Status != "inside_job" {
 		t.Errorf("document = %+v, want the partition and inside_job", doc)
+	}
+}
+
+// Partitions need a scheduler, so without one the command fails, also with --json.
+func TestSchedulerPartitionsWithNoSchedulerFails(t *testing.T) {
+	scheduler.ClearActiveScheduler()
+	t.Setenv("PATH", t.TempDir())
+	t.Cleanup(func() { schedulerPartitionsJSON = false })
+	for _, schedulerPartitionsJSON = range []bool{false, true} {
+		c := schedulerPartitionsCmd
+		c.SetContext(context.Background())
+		var out bytes.Buffer
+		c.SetOut(&out)
+		if err := runSchedulerPartitions(c, nil); !errors.Is(err, scheduler.ErrSchedulerNotFound) {
+			t.Errorf("--json %v: err = %v", schedulerPartitionsJSON, err)
+		}
+		if got := strings.Contains(out.String(), "not_found"); got != schedulerPartitionsJSON {
+			t.Errorf("--json %v:\n%s", schedulerPartitionsJSON, out.String())
+		}
 	}
 }

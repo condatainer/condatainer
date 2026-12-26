@@ -140,7 +140,7 @@ type ListOptions struct {
 //   - LookupJobs returns the jobs the IDs name, also after they left the queue, one JobInfo per array task.
 //     An ID the scheduler has no record of is a JobInfo in state JobNotFound, and one it could not
 //     look up is JobUnknown.
-//   - IsJobID reports whether an argument of `jobs` is a job ID of this scheduler, and not a name filter.
+//   - IsJobID reports whether an argument of `jobs` is a job ID of this scheduler, and not a search term.
 type JobLister interface {
 	ListJobs(ctx context.Context, opts ListOptions) ([]JobInfo, error)
 	LookupJobs(ctx context.Context, ids []string) ([]JobInfo, error)

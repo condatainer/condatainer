@@ -239,6 +239,9 @@ func parseRegistered(k *settings.Key, value string) string {
 		utils.PrintError("%s: %v", k.Name, err)
 		os.Exit(ExitCodeError)
 	}
+	if err := k.Caution(stored); err != nil {
+		utils.PrintWarning("%v", err)
+	}
 	return stored
 }
 

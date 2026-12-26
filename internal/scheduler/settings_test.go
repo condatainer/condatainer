@@ -1,35 +1,11 @@
 package scheduler
 
 import (
-	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/condatainer/condatainer/internal/settings/settingstest"
 )
-
-func TestEnabledNeedsSubmitJobAndARunnableBinary(t *testing.T) {
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	settingstest.Override(t, "scheduler.bin", exe)
-	if !Enabled() {
-		t.Error("submit_job defaults on and the binary runs")
-	}
-	settingstest.Override(t, "scheduler.submit_job", "false")
-	if Enabled() {
-		t.Error("submit_job off disables submission")
-	}
-}
-
-func TestEnabledIsOffWhenTheBinaryCannotRun(t *testing.T) {
-	settingstest.Override(t, "scheduler.bin", "/nonexistent/sbatch")
-	if Enabled() {
-		t.Error("a missing binary disables submission")
-	}
-}
 
 func TestDefaultSpecAndTimeout(t *testing.T) {
 	settingstest.Override(t, "scheduler.ncpu", "4")
@@ -42,29 +18,6 @@ func TestDefaultSpecAndTimeout(t *testing.T) {
 	}
 	if CommandTimeout() != 5*time.Second {
 		t.Errorf("timeout = %v", CommandTimeout())
-	}
-}
-
-func TestTypeFromBin(t *testing.T) {
-	for bin, want := range map[string]SchedulerType{
-		"/usr/bin/sbatch": SchedulerSLURM, "bsub": SchedulerLSF, "/x/qsub": SchedulerPBS,
-		"/usr/bin/condor_submit": SchedulerHTCondor, "/x/other": SchedulerUnknown,
-	} {
-		if got := TypeFromBin(bin); got != want {
-			t.Errorf("TypeFromBin(%q) = %q, want %q", bin, got, want)
-		}
-	}
-}
-
-func TestDetectBinFindsCondorSubmit(t *testing.T) {
-	dir := t.TempDir()
-	bin := filepath.Join(dir, "condor_submit")
-	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", dir)
-	if got := DetectBin(); got != bin {
-		t.Errorf("DetectBin() = %q, want %q", got, bin)
 	}
 }
 

@@ -127,7 +127,7 @@ func TestCopyAddsTheManifestOnlyWhenPublished(t *testing.T) {
 // A scheduler document says its scheduler when there is one, and a lower-bound flag is written even when false.
 func TestSchedulerDocuments(t *testing.T) {
 	empty := write(t, &SchedulerInfo{})
-	if want := "{\n  \"schema_version\": 1,\n  \"problems\": []\n}\n"; empty != want {
+	if want := "{\n  \"schema_version\": 1,\n  \"supports\": [],\n  \"problems\": []\n}\n"; empty != want {
 		t.Fatalf("empty document =\n%s\nwant\n%s", empty, want)
 	}
 

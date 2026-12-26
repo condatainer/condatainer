@@ -25,7 +25,7 @@ func TestPlainResources(t *testing.T) {
 	}
 }
 
-// withHost makes DetectType find the named scheduler binaries, and no others.
+// withHost makes HostType find the named scheduler binaries, and no others.
 func withHost(t *testing.T, binaries ...string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -236,7 +236,7 @@ func TestConditionalHeaderBesideNativeResourcesIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	parsed, err := parseNativeScript(path, lines, SchedulerSLURM)
+	parsed, err := parseNativeScript(path, lines, kindOf(SchedulerSLURM))
 	if err != nil || parsed == nil {
 		t.Fatalf("native parse = %v, %v", parsed, err)
 	}

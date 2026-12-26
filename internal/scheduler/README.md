@@ -214,13 +214,24 @@ Both sides.
 - `JobExecCommand` gives the prefix that runs a process on a running job's node, for the dashboard's scheduler connect mode.
 - Only SLURM has one. The others return `ErrExecUnsupported`, since none has a command verified to work from outside the job.
 
+## Schedulers
+
+- `kinds` is the one list of schedulers, in search order. A new scheduler is a row in it.
+  - `jobenv` keeps its own list, since it may import no other package. A test holds the two together.
+
 ## Settings
 
 - The `scheduler.*` keys are declared in `settings.go`, and a key for one scheduler type in that scheduler's file (`scheduler.slurm.emit_mem` in `slurm.go`).
   - Removing a scheduler removes its keys with it.
-- Whether jobs are submitted is `Enabled()`, not a key. It needs `scheduler.submit_job` on and a binary that can be run.
+- Whether jobs are submitted is `CanSubmit()`, not a key. It needs `scheduler.submit_job` on and a scheduler that can be run.
   - It is computed on every call, so `--no-submit` and a test override both reach it.
-  - The binary is the configured one, else the first of `sbatch`, `qsub`, `bsub` and `condor_submit` on `PATH`. That search runs once.
+  - Being inside a job is not part of it, since `run --submit` submits from there.
+- `scheduler.bin` takes a submit command only, by its own name. The name says which scheduler it is.
+  - Any other name was a guess at Slurm. A site's wrapper keeps the scheduler's name.
+  - A file that is not here is a warning, not a refusal. A host path can be missing inside a container.
+  - Its type still decides what a script is translated for, so a container agrees with the host.
+- `config init` does not save the command it finds. The search is fast, and a saved path turns it off after the site moves the scheduler.
+- `qsub` with `SGE_ROOT` set is Grid Engine's. It is refused, since it does not read PBS directives.
 
 # Slurm
 

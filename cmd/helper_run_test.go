@@ -12,6 +12,7 @@ import (
 	"github.com/condatainer/condatainer/internal/helper"
 	"github.com/condatainer/condatainer/internal/helper/helperscript"
 	"github.com/condatainer/condatainer/internal/runtime/mount"
+	"github.com/condatainer/condatainer/internal/settings/settingstest"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
@@ -214,6 +215,7 @@ func TestApplyRunFlagsEnvDashClearsTheEnv(t *testing.T) {
 
 // --no-submit is taken after the helper's name, as the other run flags are.
 func TestApplyRunFlagsNoSubmit(t *testing.T) {
+	settingstest.ClearFlags(t)
 	flags, rest, err := parsePostScriptHelperFlags([]string{"--no-submit", "--cpu", "2"})
 	if err != nil || len(rest) != 0 {
 		t.Fatalf("rest = %v, err = %v", rest, err)

@@ -15,7 +15,8 @@ Every line stays under 100 columns, so a terminal shows it without wrapping.
 - `scheduler jobs [<id>...|<name>...] [--tasks] [--detail] [--no-trunc] [--json]`.
   - A table, or each job in full. One ID is in full without `--detail`.
 - `info`, `partitions`, `jobs` and `cancel` work inside a scheduled job. Only submission is off there.
-- The scheduler record of every JSON document has one `status`: `available`, `inside_job` or `not_found`.
+- The scheduler record of every JSON document has one `status`: `available`, `submit_off`,
+  `inside_job` or `not_found`.
 - `scheduler cancel <id>...|<name>... [-y] [--json]`.
 - A job of several ranks shows its layout: `2n x 4r x 2c`, or `8r x 2c` if the scheduler placed it.
   - Nodes and ranks per node show only when the user fixed the ranks per node.
@@ -67,7 +68,7 @@ Every line stays under 100 columns, so a terminal shows it without wrapping.
 - A node type's CPUs are the node's total. A site may reserve some, so a fit can still be refused.
 - No node listing. Per-node diagnosis stays with the scheduler's own tools.
 - A per-job cap (a QOS, `resources_max`, `MEMLIMIT`) limits a job, not a node. It is not modelled.
-- `jobs` and `cancel` are SLURM only. Others print `scheduler <type> is not supported`.
+- `jobs` and `cancel` are SLURM only. Others print `listing jobs is not supported on PBS`.
 - `cancel` asks before it cancels jobs a name picked.
 
 ### Terminal output

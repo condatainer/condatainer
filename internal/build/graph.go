@@ -218,6 +218,9 @@ func (bg *BuildGraph) splitWork(order []*BuildObject, canSubmit bool) {
 			bg.schedulerBuilds = append(bg.schedulerBuilds, obj)
 			jobs[obj.NameVersion()] = true
 		} else {
+			if !canSubmit && !pull && obj.asksForJob() && !config.IsInsideContainer() {
+				scheduler.WarnUnusable()
+			}
 			bg.localBuilds = append(bg.localBuilds, obj)
 		}
 	}

@@ -14,43 +14,36 @@ var schedulerPartitionsCmd = &cobra.Command{
 	SilenceUsage: true, // Runtime errors should not show usage
 	Use:          "partitions",
 	Args:         cobra.NoArgs,
-	Short:        "List the partitions of the scheduler",
-	Long: `List the partitions/queues you can pass to --partition.
+	Short:        "List the partitions a job can be sent to",
+	Long: `List the partitions, also called queues, that a job can be sent to.
 
 A partition has a row for each type of node in it.
-A type is a group of nodes with the same CPUs and GPUs.
-
-- A * after a partition name marks the default partition.
-- Only partitions that are up are listed. --all adds the rest, last.
+Nodes of one type have the same CPUs and GPUs, and about the same memory.
+A * after the name marks the default partition.
 
 Columns:
-- AVAIL is whether the partition takes jobs. Shown only with --all.
 - NODES and IDLECPUS are idle over total, such as 3/20.
-- CPUS and MEM are per node.
-- MAXTIME is the longest one job can run.
-- MAXNODES is the most nodes one job can use. Left out if none has a limit.
-- GPUS is each GPU type of the node type, as type:count per node.
+- CPUS, MEM and GPUS are what one node has.
+- MAXTIME and MAXNODES are the most that one job can use.
+- AVAIL is the state of the partition. Only --all shows it.
 
 In a cell:
-- A + marks the smallest of nodes that differ.
-- In MAXTIME, inf means no limit and - means none is reported.
+- A + means that some nodes have more.
+- h100:4 (6) is 4 GPUs on each node, and 6 idle ones in total.
+- In MAXTIME, inf is no limit. A - is not reported.
 
-A node with any job is not idle. Its free CPUs count in IDLECPUS.
-GPUS (idle) ends each GPU type with the idle GPUs of it, such as (6).
-Idle figures show only where the scheduler reports them.`,
+A node that runs any job is not idle. Its free CPUs still count in IDLECPUS.`,
 	Example: `  condatainer scheduler partitions
   condatainer scheduler partitions --gpu
-  condatainer scheduler partitions --cpu
-  condatainer scheduler partitions --all
-  condatainer scheduler partitions --host`,
+  condatainer scheduler partitions --host  # From inside a container`,
 	RunE: runSchedulerPartitions,
 }
 
 func init() {
 	jsonFlag(schedulerPartitionsCmd.Flags(), &schedulerPartitionsJSON)
-	schedulerPartitionsCmd.Flags().Bool("cpu", false, "Show only CPU-only partitions (no GPUs)")
-	schedulerPartitionsCmd.Flags().Bool("gpu", false, "Show only GPU partitions")
-	schedulerPartitionsCmd.Flags().Bool("all", false, "Also show partitions that are not up")
+	schedulerPartitionsCmd.Flags().Bool("cpu", false, "Show only partitions without GPUs")
+	schedulerPartitionsCmd.Flags().Bool("gpu", false, "Show only partitions with GPUs")
+	schedulerPartitionsCmd.Flags().Bool("all", false, "Also show partitions that are not up, last")
 	schedulerPartitionsCmd.MarkFlagsMutuallyExclusive("cpu", "gpu")
 	addHostFlags(schedulerPartitionsCmd.Flags())
 }
@@ -113,43 +106,33 @@ func runSchedulerPartitions(cmd *cobra.Command, args []string) error {
 	gpuOnly, _ := cmd.Flags().GetBool("gpu")
 	all, _ := cmd.Flags().GetBool("all")
 
+	doc := &report.Partitions{Scheduler: schedulerRecord(nil, ""), Partitions: report.List[report.Partition]{}, Problems: report.List[report.Problem]{}}
 	sched, err := lookupQueryScheduler()
+	var info *scheduler.ClusterInfo
+	if err == nil {
+		doc.Scheduler = schedulerRecord(sched, "")
+		info, err = sched.GetClusterInfo(cmd.Context())
+	}
+	if err != nil {
+		doc.Problems = problemList([]string{err.Error()})
+		return writeFailure(schedulerPartitionsJSON, err, func() error { return report.Write(cmd.OutOrStdout(), doc) })
+	}
+	if info == nil {
+		info = &scheduler.ClusterInfo{}
+	}
 
 	if schedulerPartitionsJSON {
-		doc := &report.Partitions{Partitions: report.List[report.Partition]{}, Problems: report.List[report.Problem]{}}
-		switch {
-		case err != nil:
-			doc.Scheduler = schedulerRecord(nil, "")
-			doc.Problems = append(doc.Problems, report.Problem{Message: err.Error()})
-		default:
-			doc.Scheduler = schedulerRecord(sched, sched.GetVersion(cmd.Context()))
-			info, infoErr := sched.GetClusterInfo(cmd.Context())
-			if infoErr != nil {
-				doc.Problems = append(doc.Problems, report.Problem{Message: infoErr.Error()})
-				break
-			}
-			if info == nil || len(info.Limits) == 0 {
-				doc.Problems = append(doc.Problems, report.Problem{Message: "this scheduler reported no partitions"})
-				break
-			}
-			shown, gpus := selectPartitions(info, cpuOnly, gpuOnly, true)
-			for _, limit := range shown {
-				doc.Partitions = append(doc.Partitions, partitionRecord(limit, gpus[scheduler.PartitionName(limit.Partition)]))
-			}
+		if len(info.Limits) == 0 {
+			doc.Problems = append(doc.Problems, report.Problem{Message: "this scheduler reported no partitions"})
+		}
+		shown, gpus := selectPartitions(info, cpuOnly, gpuOnly, true)
+		for _, limit := range shown {
+			doc.Partitions = append(doc.Partitions, partitionRecord(limit, gpus[scheduler.PartitionName(limit.Partition)]))
 		}
 		return report.Write(cmd.OutOrStdout(), doc)
 	}
 
-	if err != nil {
-		printNoScheduler()
-		return nil
-	}
-
-	info, err := sched.GetClusterInfo(cmd.Context())
-	if err != nil {
-		return err
-	}
-	if info == nil || len(info.Limits) == 0 {
+	if len(info.Limits) == 0 {
 		utils.PrintWarning("This scheduler reported no partitions")
 		return nil
 	}
@@ -162,10 +145,10 @@ func runSchedulerPartitions(cmd *cobra.Command, args []string) error {
 		case cpuOnly:
 			what = "CPU-only partitions"
 		}
-		if all {
-			utils.PrintWarning("No %s available", what)
+		if rest, _ := selectPartitions(info, cpuOnly, gpuOnly, true); len(rest) > 0 {
+			utils.PrintMessage("No %s are up. --all lists the rest", what)
 		} else {
-			utils.PrintWarning("No %s are up. --all lists the rest", what)
+			utils.PrintMessage("This cluster has no %s", what)
 		}
 		return nil
 	}

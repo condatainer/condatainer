@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -53,37 +52,8 @@ type SlurmScheduler struct {
 	cachedClusterInfo *ClusterInfo
 }
 
-// NewSlurmScheduler creates a new SLURM scheduler instance using sbatch from PATH
-func NewSlurmScheduler() (*SlurmScheduler, error) {
-	return newSlurmSchedulerWithBinary("")
-}
-
-// NewSlurmSchedulerWithBinary creates a SLURM scheduler using an explicit sbatch path
-func NewSlurmSchedulerWithBinary(sbatchBin string) (*SlurmScheduler, error) {
-	return newSlurmSchedulerWithBinary(sbatchBin)
-}
-
-func newSlurmSchedulerWithBinary(sbatchBin string) (*SlurmScheduler, error) {
-	binPath := sbatchBin
-	if binPath == "" {
-		var err error
-		binPath, err = exec.LookPath("sbatch")
-		if err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrSchedulerNotFound, err)
-		}
-	} else {
-		if absPath, err := filepath.Abs(binPath); err == nil {
-			binPath = absPath
-		}
-		info, err := os.Stat(binPath)
-		if err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrSchedulerNotFound, err)
-		}
-		if info.IsDir() {
-			return nil, fmt.Errorf("%w: %s is a directory", ErrSchedulerNotFound, binPath)
-		}
-	}
-
+// NewSlurmScheduler runs SLURM through its commands, from the absolute path of sbatch.
+func NewSlurmScheduler(binPath string) *SlurmScheduler {
 	sinfoCmd := siblingBin(binPath, "sinfo")
 
 	return &SlurmScheduler{
@@ -92,7 +62,7 @@ func newSlurmSchedulerWithBinary(sbatchBin string) (*SlurmScheduler, error) {
 		srunCommand:  siblingBin(binPath, "srun"),
 		directiveRe:  regexp.MustCompile(`^\s*#SBATCH\s+(.+)$`),
 		jobIDRe:      regexp.MustCompile(`Submitted batch job (\d+)`),
-	}, nil
+	}
 }
 
 // JobIDVar returns the name of the SLURM job ID environment variable.

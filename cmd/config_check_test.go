@@ -78,6 +78,16 @@ func TestCheckReportsAValueAHigherLayerOverrides(t *testing.T) {
 	}
 }
 
+// A scheduler.bin that is not here is shown and does not fail the check. One that is no submit command is a problem.
+func TestCheckReportsSchedulerBin(t *testing.T) {
+	for text, problem := range map[string]bool{"/nonexistent/sbatch": false, "/usr/bin/ls": true} {
+		got := checkLayerFile(writeLayer(t, "config.yaml", "user", "scheduler:\n  bin: "+text+"\n"))
+		if len(got) == 0 || got[0].Problem != problem || got[0].Warning == problem || !strings.Contains(got[0].Message, text) {
+			t.Errorf("%s: findings = %+v", text, got)
+		}
+	}
+}
+
 func TestCheckReportsUnknownConfigVariables(t *testing.T) {
 	got := checkEnvironment([]string{"CNT_CONFIG_BUILD_NCPU=4", "CNT_CONFIG_BUILD_NCPUS=4", "CNT_ROOT=/x", "HOME=/h"})
 	if len(got) != 1 || got[0].Where != "CNT_CONFIG_BUILD_NCPUS" || !got[0].Problem {

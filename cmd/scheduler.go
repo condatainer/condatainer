@@ -9,7 +9,6 @@ import (
 	"github.com/condatainer/condatainer/internal/report"
 	"github.com/condatainer/condatainer/internal/runtime/hostrun"
 	"github.com/condatainer/condatainer/internal/scheduler"
-	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 )
@@ -27,8 +26,6 @@ var schedulerCmd = &cobra.Command{
 	Long:  "Show the job scheduler of this system, and your jobs on it.",
 }
 
-var errNoScheduler = errors.New("no job scheduler detected on this system")
-
 var errHostOnNeedsHost = errors.New("--host-on picks the node the command runs on, so it needs --host inside a container")
 
 func init() {
@@ -38,7 +35,7 @@ func init() {
 
 // addHostFlags adds --host and --host-on to a member of the group.
 func addHostFlags(fs *pflag.FlagSet) {
-	fs.BoolVar(&schedulerHost, "host", false, "Run on the host through host-run (inside a container)")
+	fs.BoolVar(&schedulerHost, "host", false, "Inside a container, ask the host's scheduler")
 	fs.StringVar(&schedulerHostOn, "host-on", "", "Node to run on: localhost, login or a node name (default: host_run.on)")
 }
 
@@ -65,12 +62,12 @@ func hasHostRelay() bool {
 	return runInsideContainer() && os.Getenv(hostrun.EnvSock) != ""
 }
 
-// noScheduler is errNoScheduler. A container with a relay to the host is told to add --host.
-func noScheduler() error {
+// noScheduler is why no scheduler can be asked. A container with a relay to the host is told to add --host.
+func noScheduler(err error) error {
 	if hasHostRelay() {
-		return fmt.Errorf("%w: add --host to ask the host", errNoScheduler)
+		return fmt.Errorf("%w; add --host to ask the host", err)
 	}
-	return errNoScheduler
+	return err
 }
 
 // lookupQueryScheduler finds the scheduler for a command that only reads. It also works inside a scheduled
@@ -79,15 +76,18 @@ func lookupQueryScheduler() (scheduler.Scheduler, error) {
 	if sched := scheduler.ActiveScheduler(); sched != nil {
 		return sched, nil
 	}
-	sched, err := scheduler.DetectSchedulerWithBinary(scheduler.Bin())
+	sched, err := scheduler.Find()
 	if err != nil {
-		return nil, noScheduler()
+		return nil, noScheduler(err)
 	}
 	return sched, nil
 }
 
-// schedulerStatus is what can be done with a scheduler that was found. Inside a scheduled job submission is off.
+// schedulerStatus is what can be done with a scheduler that was found.
 func schedulerStatus(sched scheduler.Scheduler) report.SchedulerStatus {
+	if errors.Is(scheduler.CanSubmit(), scheduler.ErrSubmitOff) {
+		return report.SchedulerSubmitOff
+	}
 	if scheduler.IsInsideJob() || sched.IsInsideJob() {
 		return report.SchedulerInsideJob
 	}
@@ -108,9 +108,12 @@ func schedulerRecord(sched scheduler.Scheduler, version string) *report.Schedule
 	}
 }
 
-func printNoScheduler() {
-	utils.PrintMessage("Scheduler Status: %s", utils.StyleError("Not Found"))
-	if hasHostRelay() {
-		utils.PrintMessage("Add --host to ask the host.")
+// writeFailure ends a command that could not ask the scheduler, with err. With --json, write puts out the document first.
+func writeFailure(asJSON bool, err error, write func() error) error {
+	if asJSON {
+		if werr := write(); werr != nil {
+			return werr
+		}
 	}
+	return err
 }

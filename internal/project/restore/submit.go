@@ -15,6 +15,7 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/build"
 	"github.com/condatainer/condatainer/internal/build/recipe"
+	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/image/producer"
 	"github.com/condatainer/condatainer/internal/logging"
 	"github.com/condatainer/condatainer/internal/notation"
@@ -97,6 +98,9 @@ func planJobs(ctx context.Context, root string, verified *lock.Verified, plan *P
 	log := logging.FromContext(ctx)
 	sched := submitter(opts)
 	if sched == nil {
+		if !opts.SubmitJobs && !config.IsInsideContainer() && anyCallsForJob(verified, plan) {
+			scheduler.WarnUnusable()
+		}
 		return j
 	}
 	j.sched = sched
@@ -203,6 +207,18 @@ func jobLines(steps []Step, transient map[string]bool, lines func(Step) []string
 func callsForJob(typ artifact.Type, specs *scheduler.ScriptSpecs) bool {
 	return scheduler.HasSchedulerSpecs(specs) ||
 		build.AlwaysSubmit(typ)
+}
+
+// anyCallsForJob reports whether a rebuild of the plan calls for a job.
+func anyCallsForJob(verified *lock.Verified, plan *Plan) bool {
+	return slices.ContainsFunc(plan.Steps, func(step Step) bool {
+		entry, ok := verified.Entries[step.Artifact]
+		if !ok || step.Action != ActionBuild || step.Skipped() {
+			return false
+		}
+		specs, err := recipeSpecs(entry)
+		return err == nil && callsForJob(entry.Manifest.Type, specs)
+	})
 }
 
 // partition splits a plan into the steps the scheduler runs (submit) and the build

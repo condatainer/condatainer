@@ -21,26 +21,28 @@ var (
 	confirmCancel = utils.Confirm
 )
 
-var errSomeNotCancelled = errors.New("some jobs were not cancelled")
+var (
+	errSomeNotCancelled = errors.New("some jobs were not cancelled")
+	errNoneCancelled    = errors.New("no job was cancelled")
+)
 
 var schedulerCancelCmd = &cobra.Command{
 	SilenceUsage: true, // Runtime errors should not show usage
-	Use:          "cancel [flags] <id>...|<name>...",
+	Use:          "cancel [flags] <id>...|<term>...",
 	Args:         cobra.MinimumNArgs(1),
-	Short:        "Cancel your jobs by ID or by name",
-	Long: `Cancel your own jobs that wait or run. Jobs of other users are never touched.
+	Short:        "Cancel your jobs by ID or by search term",
+	Long: `Cancel your waiting and running jobs, by ID or by search term.
 
-Arguments are all job IDs, or all name filters, as for jobs.
+Give IDs or search terms, not both:
+- An ID is a job (245068) or one task of a job array (245068_4).
+- The ID of a job array cancels all of its tasks.
+- Search terms match the job name. You see the jobs and are asked first.
 
-- An array ID cancels every task. A task ID (245068_4) cancels one.
-- IDs cancel at once. A name asks first.
-- An ID that is not your job in the queue is not found, and exits non-zero.`,
+` + searchSyntaxHint,
 	Example: `  condatainer scheduler cancel 245068 245070
-  condatainer scheduler cancel 245080        # Every task of the array
-  condatainer scheduler cancel 245080_4      # One task
-  condatainer scheduler cancel align         # Asks first
-  condatainer scheduler cancel align -y
-  condatainer scheduler cancel 245068 --host # Inside a container`,
+  condatainer scheduler cancel 245080_4       # One task of a job array
+  condatainer scheduler cancel align          # Asks first
+  condatainer scheduler cancel 245068 --host  # From inside a container`,
 	RunE: runSchedulerCancel,
 }
 
@@ -56,15 +58,15 @@ func runSchedulerCancel(cmd *cobra.Command, args []string) error {
 	if done, err := runOnHostIfAsked(cmd, args); done {
 		return err
 	}
-	sched, lister, err := lookupJobLister()
+	sched, lister, err := lookupJobLister("cancelling jobs")
 	if err != nil {
 		return cancelFailure(cmd, sched, err)
 	}
 	canceller, ok := sched.(scheduler.JobCanceller)
 	if !ok {
-		return cancelFailure(cmd, sched, fmt.Errorf("scheduler %s is not supported", strings.ToLower(string(sched.GetType()))))
+		return cancelFailure(cmd, sched, fmt.Errorf("cancelling jobs is not supported on %s", sched.GetType()))
 	}
-	ids, names, err := splitJobArgs(args, lister.IsJobID)
+	ids, terms, err := splitJobArgs(args, lister.IsJobID)
 	if err != nil {
 		return err
 	}
@@ -73,10 +75,13 @@ func runSchedulerCancel(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return cancelFailure(cmd, sched, err)
 	}
-	picks, send := pickToCancel(listed, ids, names)
+	picks, send := pickToCancel(listed, ids, terms)
+	if len(picks) == 0 {
+		return cancelFailure(cmd, sched, errors.New(noJobs(terms)))
+	}
 
 	out := cmd.OutOrStdout()
-	asks := len(names) > 0 && len(picks) > 0 && !utils.ShouldAnswerYes()
+	asks := len(terms) > 0 && !utils.ShouldAnswerYes()
 	if !schedulerCancelJSON {
 		jobs := make([]scheduler.JobInfo, 0, len(picks))
 		for _, p := range picks {
@@ -84,14 +89,16 @@ func runSchedulerCancel(cmd *cobra.Command, args []string) error {
 				jobs = append(jobs, p.job)
 			}
 		}
-		scheduler.WriteJobTable(out, jobs, writerWidth(out))
+		if len(jobs) > 0 {
+			scheduler.WriteJobTable(out, jobs, writerWidth(out))
+		}
 	}
 	if asks {
 		switch {
 		case schedulerCancelJSON:
 			return writeCancelDoc(cmd, sched, picks, false, nil)
 		case !haveTerminal():
-			return fmt.Errorf("`condatainer scheduler cancel` asks first when a name picks the jobs, and there is no terminal here; run it in a terminal or pass `-y`")
+			return fmt.Errorf("`condatainer scheduler cancel` asks first when a search term picks the jobs, and there is no terminal here; run it in a terminal or pass `-y`")
 		case !confirmCancel(cmd.Context(), out, cancelQuestion(len(picks))):
 			return nil
 		}
@@ -126,20 +133,27 @@ func runSchedulerCancel(cmd *cobra.Command, args []string) error {
 	if callErr != nil {
 		return callErr
 	}
+	sent := 0
 	for _, p := range picks {
-		if p.outcome != scheduler.CancelSent {
-			return errSomeNotCancelled
+		if p.outcome == scheduler.CancelSent {
+			sent++
 		}
 	}
-	return nil
+	switch sent {
+	case len(picks):
+		return nil
+	case 0:
+		return errNoneCancelled
+	}
+	return errSomeNotCancelled
 }
 
 // pickToCancel chooses what to cancel from the user's listed jobs, and the IDs to pass to the scheduler.
 //   - Named IDs: an ID that is in the listing is sent as the user wrote it, and one that is not is not found
 //     and never sent.
-//   - Name filters: the jobs whose names match, an array as one job.
-func pickToCancel(listed []scheduler.JobInfo, ids, names []string) (picks []cancelPick, send []string) {
-	chosen := foldArrays(selectJobs(listed, ids, names), ids, false)
+//   - Search terms: the jobs whose names match, an array as one job.
+func pickToCancel(listed []scheduler.JobInfo, ids, terms []string) (picks []cancelPick, send []string) {
+	chosen := foldArrays(selectJobs(listed, ids, terms), ids, false)
 	scheduler.SortJobs(chosen)
 	if len(ids) == 0 {
 		for _, j := range chosen {
@@ -214,18 +228,11 @@ func writeCancelDoc(cmd *cobra.Command, sched scheduler.Scheduler, picks []cance
 	return report.Write(cmd.OutOrStdout(), doc)
 }
 
-// cancelFailure reports a call that could not pick the jobs. A nil sched is none found. With --json the document carries the problem
-// and the error is returned after it, so the exit status is not zero.
+// cancelFailure reports a call that could not pick the jobs. A nil sched is none found.
 func cancelFailure(cmd *cobra.Command, sched scheduler.Scheduler, err error) error {
-	if !schedulerCancelJSON {
-		return err
-	}
-	doc := &report.Cancel{Jobs: report.List[report.CancelJob]{}, Problems: report.List[report.Problem]{{Message: err.Error()}}}
-	doc.Scheduler = schedulerRecord(sched, "")
-	if werr := report.Write(cmd.OutOrStdout(), doc); werr != nil {
-		return werr
-	}
-	return err
+	return writeFailure(schedulerCancelJSON, err, func() error {
+		return report.Write(cmd.OutOrStdout(), &report.Cancel{Scheduler: schedulerRecord(sched, ""), Jobs: report.List[report.CancelJob]{}, Problems: problemList([]string{err.Error()})})
+	})
 }
 
 func init() {

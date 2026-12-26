@@ -6,7 +6,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -386,24 +385,20 @@ type Dependency struct {
 	JobIDs []string // Job IDs to depend on
 }
 
-// dependencyTypes are the Dependency types each scheduler can express. HTCondor
-// has no entry: it needs DAGMan, which is out of scope.
-var dependencyTypes = map[SchedulerType][]string{
-	SchedulerSLURM: {DependencyAfterOK, DependencyAfterNotOK, DependencyAfterAny},
-	SchedulerPBS:   {DependencyAfterOK, DependencyAfterNotOK, DependencyAfterAny},
-	SchedulerLSF:   {DependencyAfterOK, DependencyAfterNotOK, DependencyAfterAny},
-}
-
 // CheckDependencies returns an error for the first dependency in deps that
 // scheduler t cannot express, or nil. Every Submit calls it first, so an
 // unsupported dependency is refused rather than dropped or downgraded.
 func CheckDependencies(t SchedulerType, deps []Dependency) error {
+	var known []string
+	if k := kindOf(t); k != nil {
+		known = k.dependencies
+	}
 	for _, dep := range deps {
 		if len(dep.JobIDs) == 0 {
 			continue
 		}
-		if !slices.Contains(dependencyTypes[t], dep.Type) {
-			if len(dependencyTypes[t]) == 0 {
+		if !slices.Contains(known, dep.Type) {
+			if len(known) == 0 {
 				return fmt.Errorf("%s does not support job dependencies; nothing was submitted. Re-run once job(s) %s have finished",
 					t, strings.Join(dep.JobIDs, ", "))
 			}
@@ -535,122 +530,6 @@ func ResolveResourceSpec(jobResources *ResourceSpec, scriptSpecs *ScriptSpecs) *
 	return ResolveResourceSpecFrom(GetSpecDefaults(), jobResources, scriptSpecs)
 }
 
-// DetectSchedulerWithBinary attempts to initialize a scheduler using a preferred binary path.
-//   - If preferredBin is empty, detection falls back to the default discovery path.
-//   - Returns a Scheduler instance if the scheduler binary is present, or ErrSchedulerNotFound.
-//   - Use ActiveScheduler() to get the already-initialized instance instead of re-detecting.
-func DetectSchedulerWithBinary(preferredBin string) (Scheduler, error) {
-	// If a preferred binary is specified, infer scheduler type from the binary name
-	if preferredBin != "" {
-		baseName := filepath.Base(preferredBin)
-		switch baseName {
-		case "qsub", "qdel", "qstat":
-			return NewPbsSchedulerWithBinary(preferredBin)
-		case "bsub", "bjobs", "bkill":
-			return NewLsfSchedulerWithBinary(preferredBin)
-		case "condor_submit", "condor_q", "condor_status":
-			return NewHTCondorSchedulerWithBinary(preferredBin)
-		default:
-			// Default to SLURM for sbatch and any other binary
-			return NewSlurmSchedulerWithBinary(preferredBin)
-		}
-	}
-
-	// Try SLURM via PATH (most common)
-	slurm, err := NewSlurmScheduler()
-	if err == nil {
-		return slurm, nil
-	}
-
-	// Try PBS via PATH
-	pbs, pbsErr := NewPbsScheduler()
-	if pbsErr == nil {
-		return pbs, nil
-	}
-
-	// Try LSF via PATH
-	lsf, lsfErr := NewLsfScheduler()
-	if lsfErr == nil {
-		return lsf, nil
-	}
-
-	// Try HTCondor via PATH
-	htcondor, htcondorErr := NewHTCondorScheduler()
-	if htcondorErr == nil {
-		return htcondor, nil
-	}
-
-	return nil, ErrSchedulerNotFound
-}
-
-// JobScheduler returns the scheduler to ask about a job of kind, or nil.
-//   - The active one, or else the one on this host if it is of that kind.
-//   - With submission off none is active, and asking about a job submits nothing.
-func JobScheduler(kind string) Scheduler {
-	if s := ActiveScheduler(); s != nil {
-		return s
-	}
-	s, err := DetectSchedulerWithBinary(keyBin.Get())
-	if err != nil || !strings.EqualFold(string(s.GetType()), kind) {
-		return nil
-	}
-	return s
-}
-
-// Init auto-detects and initializes the active scheduler.
-//   - If preferredBin is provided, it will be used instead of auto-detection.
-//   - Type is derived from the concrete struct — no version subprocess is run.
-//   - Returns the detected scheduler type and any error.
-func Init(preferredBin string) (SchedulerType, error) {
-	sched, err := DetectSchedulerWithBinary(preferredBin)
-	if err != nil {
-		ClearActiveScheduler()
-		return SchedulerUnknown, err
-	}
-
-	SetActiveScheduler(sched)
-
-	// Derive type from the concrete struct — no subprocess needed.
-	switch sched.(type) {
-	case *SlurmScheduler:
-		return SchedulerSLURM, nil
-	case *PbsScheduler:
-		return SchedulerPBS, nil
-	case *LsfScheduler:
-		return SchedulerLSF, nil
-	case *HTCondorScheduler:
-		return SchedulerHTCondor, nil
-	}
-	return SchedulerUnknown, nil
-}
-
-// DetectType returns the type of scheduler available on the system without initializing it.
-// This is useful for checking what scheduler is available before deciding to use it.
-func DetectType() SchedulerType {
-	// Check for SLURM (sbatch)
-	if _, err := exec.LookPath("sbatch"); err == nil {
-		return SchedulerSLURM
-	}
-
-	// Check for PBS (qsub with PBS-specific behavior)
-	if _, err := exec.LookPath("qsub"); err == nil {
-		// TODO: Distinguish PBS from other qsub implementations (SGE, etc.)
-		return SchedulerPBS
-	}
-
-	// Check for LSF (bsub)
-	if _, err := exec.LookPath("bsub"); err == nil {
-		return SchedulerLSF
-	}
-
-	// Check for HTCondor (condor_submit)
-	if _, err := exec.LookPath("condor_submit"); err == nil {
-		return SchedulerHTCondor
-	}
-
-	return SchedulerUnknown
-}
-
 // CurrentJobID returns the job ID of the currently running scheduler job,
 // or "" if not inside a scheduler job or no scheduler is configured.
 func CurrentJobID() string {
@@ -687,16 +566,9 @@ type ParsedScript struct {
 //   - A source passed over prints one note.
 //   - A script written for one scheduler can run on another.
 func parseScriptAny(scriptPath string, lines []string, headers jobHeaders) (*ParsedScript, error) {
-	// Determine current scheduler type — use active scheduler if already initialized.
-	var currentType SchedulerType
-	if s := ActiveScheduler(); s != nil {
-		currentType = s.GetType()
-	} else {
-		currentType = DetectType()
-	}
-
-	if currentType != SchedulerUnknown {
-		if parsed, err := parseNativeScript(scriptPath, lines, currentType); err != nil || parsed != nil {
+	currentType := HostType()
+	if current := kindOf(currentType); current != nil {
+		if parsed, err := parseNativeScript(scriptPath, lines, current); err != nil || parsed != nil {
 			parsed, err = withHeaders(scriptPath, lines, parsed, err, headers)
 			return noteIgnoredSources(scriptPath, lines, parsed, err)
 		}
@@ -704,11 +576,11 @@ func parseScriptAny(scriptPath string, lines []string, headers jobHeaders) (*Par
 	if parsed, err := parseHeaderScript(scriptPath, lines, currentType, headers); err != nil || parsed != nil {
 		return noteIgnoredSources(scriptPath, lines, parsed, err)
 	}
-	for _, schedType := range []SchedulerType{SchedulerSLURM, SchedulerPBS, SchedulerLSF, SchedulerHTCondor} {
-		if schedType == currentType {
+	for _, k := range kinds {
+		if k.name == currentType {
 			continue
 		}
-		if parsed, err := parseNativeScript(scriptPath, lines, schedType); err != nil || parsed != nil {
+		if parsed, err := parseNativeScript(scriptPath, lines, k); err != nil || parsed != nil {
 			parsed, err = withHeaders(scriptPath, lines, parsed, err, headers)
 			return noteIgnoredSources(scriptPath, lines, parsed, err)
 		}
@@ -719,29 +591,16 @@ func parseScriptAny(scriptPath string, lines []string, headers jobHeaders) (*Par
 }
 
 // parseNativeScript reads the directives written for one scheduler, or returns nil when the script has none.
-func parseNativeScript(scriptPath string, lines []string, schedType SchedulerType) (*ParsedScript, error) {
-	var specs *ScriptSpecs
-	var err error
-	switch schedType {
-	case SchedulerSLURM:
-		specs, err = newSlurmParser().readLines(scriptPath, lines)
-	case SchedulerPBS:
-		specs, err = newPbsParser().readLines(scriptPath, lines)
-	case SchedulerLSF:
-		specs, err = newLsfParser().readLines(scriptPath, lines)
-	case SchedulerHTCondor:
-		// Only parse as HTCondor if the file has the native .sub extension.
-		if strings.HasSuffix(scriptPath, ".sub") {
-			specs, err = (&HTCondorScheduler{}).readLines(scriptPath, lines)
-		}
-	default:
+func parseNativeScript(scriptPath string, lines []string, k *kind) (*ParsedScript, error) {
+	if !strings.HasSuffix(scriptPath, k.parseOnly) {
 		return nil, nil
 	}
+	specs, err := k.parse(scriptPath, lines)
 	if err != nil {
 		return nil, err
 	}
 	if specs != nil && HasSchedulerSpecs(specs) {
-		return &ParsedScript{Specs: specs, ScriptType: schedType, Native: true}, nil
+		return &ParsedScript{Specs: specs, ScriptType: k.name, Native: true}, nil
 	}
 	return nil, nil
 }
@@ -852,13 +711,7 @@ func specsOfLines(scriptPath string, lines []string, headers jobHeaders) (*Scrip
 	parsed.Specs.ScriptType = parsed.ScriptType
 
 	// Check for scheduler mismatch
-	var hostType SchedulerType
-	if s := ActiveScheduler(); s != nil {
-		hostType = s.GetType()
-	} else {
-		hostType = DetectType()
-	}
-	if hostType != SchedulerUnknown && parsed.ScriptType != hostType {
+	if hostType := HostType(); hostType != SchedulerUnknown && parsed.ScriptType != hostType {
 		// Clear RemainingFlags on cross-scheduler translation:
 		// scheduler-specific unrecognized flags cannot be translated.
 		// RawFlags is the immutable audit log — never cleared.

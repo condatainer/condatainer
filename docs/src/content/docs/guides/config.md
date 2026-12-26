@@ -8,7 +8,7 @@ A **setting** is a named value that changes how CondaTainer behaves, such as `bu
 ## See and change a setting
 
 ```bash
-condatainer config init               # Create a config file with the settings found on this system
+condatainer config init               # Create a config file with the default distro
 condatainer config list               # Every setting and its current value
 condatainer config get build.ncpu     # One setting
 condatainer config help build.ncpu    # What it does, what it accepts, its default

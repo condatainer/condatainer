@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -142,37 +141,8 @@ type PbsScheduler struct {
 	cachedClusterInfo *ClusterInfo
 }
 
-// NewPbsScheduler creates a new PBS scheduler instance using qsub from PATH
-func NewPbsScheduler() (*PbsScheduler, error) {
-	return newPbsSchedulerWithBinary("")
-}
-
-// NewPbsSchedulerWithBinary creates a PBS scheduler using an explicit qsub path
-func NewPbsSchedulerWithBinary(qsubBin string) (*PbsScheduler, error) {
-	return newPbsSchedulerWithBinary(qsubBin)
-}
-
-func newPbsSchedulerWithBinary(qsubBin string) (*PbsScheduler, error) {
-	binPath := qsubBin
-	if binPath == "" {
-		var err error
-		binPath, err = exec.LookPath("qsub")
-		if err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrSchedulerNotFound, err)
-		}
-	} else {
-		if absPath, err := filepath.Abs(binPath); err == nil {
-			binPath = absPath
-		}
-		info, err := os.Stat(binPath)
-		if err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrSchedulerNotFound, err)
-		}
-		if info.IsDir() {
-			return nil, fmt.Errorf("%w: %s is a directory", ErrSchedulerNotFound, binPath)
-		}
-	}
-
+// NewPbsScheduler runs PBS through its commands, from the absolute path of qsub.
+func NewPbsScheduler(binPath string) *PbsScheduler {
 	qstatCmd := siblingBin(binPath, "qstat")
 	pbsnodesCmd := siblingBin(binPath, "pbsnodes")
 
@@ -182,7 +152,7 @@ func newPbsSchedulerWithBinary(qsubBin string) (*PbsScheduler, error) {
 		pbsnodesBin: pbsnodesCmd,
 		directiveRe: regexp.MustCompile(`^\s*#PBS\s+(.+)$`),
 		jobIDRe:     regexp.MustCompile(`^(\d+\..*|^\d+)$`),
-	}, nil
+	}
 }
 
 // JobIDVar returns the name of the PBS job ID environment variable.

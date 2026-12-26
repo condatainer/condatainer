@@ -63,13 +63,17 @@ Inside the container, use `mm` to manage Conda packages:
 
 ```bash
 mm install r-base=4.4 r-tidyverse   # Install new packages
-mm install pytorch -c pytorch       # Install from a specific channel
+mm install cuda-nvcc -c nvidia      # Install from a specific channel
+mm install -f environment.yml       # Install the packages listed in a Conda env file
+mm search samtools                  # Look for a package and its versions
 mm list                             # List installed packages
 mm remove r-tidyverse               # Remove a package
 mm update --all                     # Update all installed packages
+mm pin add r-base                   # Keep r-base at its installed version
 ```
 
-**NOTE:** `mm` is a **shell function** for `condatainer env`. It requires `condatainer shell init` for zsh and fish.
+- `mm` is short for `condatainer env`. In zsh and fish, it needs `condatainer shell init`, run once on the host.
+- The channels of the first install are saved for later ones. After that, `-c` counts for one install only. To keep a channel, add it with `mm channels append <channel>`.
 
 ### Install R packages
 

@@ -7,28 +7,56 @@ On HPC clusters that use an environment module system (such as **Lmod** or **Env
 
 ## Architecture Overview
 
-A modular site installation separates versioned binaries and toolchains from the shared overlay repository:
+CondaTainer and its toolchain, called `libexec`, are installed side by side by version. The toolchain is Apptainer with the tools it uses, and Micromamba. All versions share one directory for overlays and settings:
 
 | Directory | Scope | Purpose |
 |---|---|---|
-| `/apps/condatainer/<version>/bin/` | Per version | Contains the `condatainer` executable. |
-| `/apps/condatainer/<version>/libexec/` | Per version | Contains that version's toolchain. |
-| `/shared/condatainer/` | Shared across versions | Central [`cnt-root`](../guides/layers.md) storage and config. |
+| `/apps/condatainer/<version>/` | One per CondaTainer version | Contains `bin/condatainer`. |
+| `/apps/condatainer-libexec/<libexec-version>/` | One per toolchain version | Contains Apptainer, Micromamba and the other tools. |
+| `/shared/condatainer/` | Shared by all versions | Central [`cnt-root`](../guides/layers.md) storage and config. |
 
-Because `/shared/condatainer/` is persistent across module releases, updating or installing a new CondaTainer version never requires rebuilding existing overlays.
+- Each CondaTainer version has a modulefile, which names the toolchain version it uses. Several can name the same one.
+- A version folder stays as it was installed. Another version gets its own folder, and its own modulefile.
+- Users choose a version with `module load condatainer/<version>`. All versions use the same overlays.
 
-## 1. Download the Release Binary
+## 1. Install a CondaTainer Version
 
-As the maintaining account, download the target version into its directory:
+As the maintaining account, download the version into its own folder:
 
 ```bash
 curl -fsSL https://install.condatainer.org | bash -s -- \
   -p /apps/condatainer/<version> --version <version> --download-only
 ```
 
-## 2. Create the Shared Install Directory
+## 2. Install a Toolchain Version
 
-Create the shared repository directory:
+A toolchain is named by its Apptainer version, such as `1.6.1`. The [condatainer/libexec](https://github.com/condatainer/libexec/releases) releases list them.
+
+Download one into its own folder, from a host with network access:
+
+```bash
+CNT_LIBEXEC=/apps/condatainer-libexec/<libexec-version> \
+  /apps/condatainer/<version>/bin/condatainer update --libexec apptainer@<libexec-version> micromamba
+```
+
+Without network access on that host, download two files elsewhere and copy them over. Their names depend on the CPU, which `uname -m` prints:
+
+| CPU | From [condatainer/libexec](https://github.com/condatainer/libexec/releases) | From [micromamba-releases](https://github.com/mamba-org/micromamba-releases/releases) |
+|---|---|---|
+| `x86_64` | `libexec-<libexec-version>-linux-x86_64.tar.gz` | `micromamba-linux-64` |
+| `aarch64` | `libexec-<libexec-version>-linux-aarch64.tar.gz` | `micromamba-linux-aarch64` |
+
+Then put them in the version's folder:
+
+```bash
+mkdir -p /apps/condatainer-libexec/<libexec-version>
+tar -xzf <libexec-file> -C /apps/condatainer-libexec/<libexec-version>
+install -m 755 <micromamba-file> /apps/condatainer-libexec/<libexec-version>/bin/micromamba
+```
+
+## 3. Create the Shared Install Directory
+
+Create the shared directory once. Every version uses it:
 
 ```bash
 mkdir -p /shared/condatainer
@@ -36,15 +64,15 @@ mkdir -p /shared/condatainer
 
 Regular users only need read and execute permissions here; write access is reserved for the software maintaining account.
 
-## 3. Write the Modulefile
+## 4. Write the Modulefile
 
-The modulefile adds the versioned `bin/` to `PATH` and points CondaTainer to the shared root and versioned toolchain via environment variables:
+Write one modulefile for each CondaTainer version. It sets:
 
 | Variable | Description |
 |---|---|
-| `PATH` | Prepends `/apps/condatainer/<version>/bin` |
-| `CNT_ROOT` | Points to the persistent shared install directory. |
-| `CNT_LIBEXEC` | Points to the toolchain (`/apps/condatainer/<version>/libexec`). |
+| `PATH` | Prepends `/apps/condatainer/<version>/bin`. |
+| `CNT_ROOT` | Points to the shared install directory. |
+| `CNT_LIBEXEC` | Points to the toolchain, `/apps/condatainer-libexec/<libexec-version>`. |
 | `CNT_CONFIG_HOST_APPTAINER` | *(Optional)* Full path to the host `apptainer` (1.4 or newer), used instead of the toolchain's. |
 
 ### Modulefile Templates
@@ -56,11 +84,11 @@ Choose the syntax matching the cluster's module system:
 ```lua title="<modulepath>/condatainer/<version>.lua"
 -- CondaTainer modulefile
 local version = "<version>"
-local base = "/apps/condatainer/" .. version
+local libexec = "<libexec-version>"
 
-prepend_path("PATH", pathJoin(base, "bin"))
+prepend_path("PATH", pathJoin("/apps/condatainer", version, "bin"))
 setenv("CNT_ROOT", "/shared/condatainer")
-setenv("CNT_LIBEXEC", pathJoin(base, "libexec"))
+setenv("CNT_LIBEXEC", pathJoin("/apps/condatainer-libexec", libexec))
 
 -- Optional: Use the site's native Apptainer
 -- setenv("CNT_CONFIG_HOST_APPTAINER", "/apps/apptainer/1.4.5/bin/apptainer")
@@ -73,11 +101,11 @@ setenv("CNT_LIBEXEC", pathJoin(base, "libexec"))
 #%Module1.0
 ## CondaTainer modulefile
 set version "<version>"
-set base "/apps/condatainer/$version"
+set libexec "<libexec-version>"
 
-prepend-path PATH "$base/bin"
+prepend-path PATH "/apps/condatainer/$version/bin"
 setenv CNT_ROOT "/shared/condatainer"
-setenv CNT_LIBEXEC "$base/libexec"
+setenv CNT_LIBEXEC "/apps/condatainer-libexec/$libexec"
 
 ## Optional: Use the site's native Apptainer
 # setenv CNT_CONFIG_HOST_APPTAINER "/apps/apptainer/1.4.5/bin/apptainer"
@@ -87,14 +115,14 @@ setenv CNT_LIBEXEC "$base/libexec"
 ### Using the Host Apptainer
 
 CondaTainer uses one of two Apptainer binaries:
-1. **Toolchain Apptainer (`libexec/`):** The unprivileged internal binary. It is used when `host_apptainer` is unset.
+1. **Toolchain Apptainer (`libexec`):** The unprivileged internal binary. It is used when `host_apptainer` is unset.
 2. **Host Apptainer (`host_apptainer`):** The system or module binary. When set, it runs containers and builds `.def` files outside a container. It must be Apptainer 1.4 or newer, because older versions cannot mount CondaTainer's images.
 
 If the site provides an Apptainer module with specific optimizations, site bind paths, or setuid helpers, set `CNT_CONFIG_HOST_APPTAINER` to point to that binary, and declare a module dependency (`depends_on` in Lmod or `module load` in Tcl) to ensure its environment is active.
 
-## 4. Initialize Site Configuration
+## 5. Initialize Site Configuration
 
-As the maintaining account, load the module and initialize the site configuration in the shared directory:
+As the maintaining account, load the module and initialize the site configuration in the shared directory. This is needed once, for all versions:
 
 ```bash
 module load condatainer
@@ -107,21 +135,4 @@ Change them, or set other cluster-wide defaults, as needed:
 
 ```bash
 condatainer config set default_distro ubuntu24 -l r
-```
-
-## 5. Provision the Toolchain (`libexec`)
-
-CondaTainer's runtime dependencies (Apptainer, FUSE helpers, and `micromamba`) live in `libexec/`.
-
-Download it with the module's own command, from a host with network access:
-
-```bash
-CNT_LIBEXEC=/apps/condatainer/<version>/libexec condatainer update --libexec
-```
-
-Without network access on that host, download the archive for its architecture from the [condatainer/libexec](https://github.com/condatainer/libexec/releases) releases elsewhere and unpack it:
-
-```bash
-mkdir -p /apps/condatainer/<version>/libexec
-tar -xzf libexec-<version>-linux-<arch>.tar.gz -C /apps/condatainer/<version>/libexec
 ```

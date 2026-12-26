@@ -41,6 +41,7 @@ condatainer shell init # Host only
 
 - It supports bash, zsh and fish, and detects the one you are running. Use `--shell` to name another.
 - It writes a block marked `# >>> CONDATAINER >>>` to `~/.bashrc` or `~/.zshrc`, or the file `~/.config/fish/conf.d/condatainer.fish`. Text outside the block is never changed.
+- If you use zsh or fish, it sets up bash as well, because containers open bash by default.
 
 ## Adjust configurations
 
@@ -59,6 +60,13 @@ condatainer config set host_apptainer "$(command -v apptainer)"
 
 - It must be Apptainer 1.4 or newer.
 - Without this setting, CondaTainer uses the Apptainer in `libexec`.
+
+## Update
+
+```bash
+condatainer self-update       # Update condatainer itself
+condatainer update --libexec  # Update Apptainer, Micromamba and the other tools
+```
 
 ## Uninstall
 

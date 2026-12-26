@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 210" role="img" aria-labelledby="px-title px-desc" font-family="inherit">
-  <title id="px-title">How a compute node job reaches the internet</title>
-  <desc id="px-desc">A compute node has no direct route to the internet. A job on it sends its traffic to a proxy that runs on the login node, using the http_proxy and all_proxy variables. The proxy uses an SSH tunnel to the login node to send it out to the internet.</desc>
+  <title id="px-title">How jobs reach the internet through a shared proxy</title>
+  <desc id="px-desc">Compute nodes have no direct route to the internet. All your jobs on them send their traffic to one proxy, which runs on the login node and sends it out to the internet.</desc>
   <style>
     .px-box { fill: var(--sl-color-gray-6, #f1f2f6); stroke: var(--sl-color-gray-4, #8b8f9c); stroke-width: 1.5; }
     .px-app { fill: var(--sl-color-accent-low, #dde4ff); stroke: var(--sl-color-accent, #4a63d6); stroke-width: 1.5; }
@@ -22,9 +22,9 @@
 
   <!-- compute node -->
   <rect class="px-box" x="20" y="52" width="200" height="140" rx="10"/>
-  <text class="px-strong" x="120" y="78" text-anchor="middle">Compute node</text>
+  <text class="px-strong" x="120" y="78" text-anchor="middle">Compute nodes</text>
   <rect class="px-app" x="40" y="98" width="160" height="70" rx="8"/>
-  <text class="px-text" x="120" y="126" text-anchor="middle">Your job</text>
+  <text class="px-text" x="120" y="126" text-anchor="middle">All your jobs</text>
   <text class="px-small" x="120" y="148" text-anchor="middle">condatainer run</text>
 
   <!-- login node -->

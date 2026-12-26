@@ -3,7 +3,6 @@ package proxy
 import (
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"strings"
 	"syscall"
@@ -81,18 +80,6 @@ func TestSharedDaemonLogsItsStartAndAStopBySignal(t *testing.T) {
 	}
 }
 
-func TestSharedDaemonLogsWhyItsTunnelEnded(t *testing.T) {
-	isolate(t)
-	tunnel, end := fakeTunnel()
-	_, result := runDaemon(t, tunnel, false)
-	end(errors.New("keepalive failed: broken pipe"))
-	waitFor(t, result)
-	line, ended := LastLogEvent()
-	if !strings.HasSuffix(line, " stopped: tunnel closed: keepalive failed: broken pipe") || !ended {
-		t.Errorf("last event = %q, ended %v; want the tunnel's reason", line, ended)
-	}
-}
-
 func TestSharedDaemonLogsAStartThatFailed(t *testing.T) {
 	isolate(t)
 	old := establishTunnel
@@ -134,30 +121,12 @@ func TestLastLogEventTellsAStartFromAnEnd(t *testing.T) {
 	if _, ended := LastLogEvent(); ended {
 		t.Error("a start is reported as an end")
 	}
+	appendLog(LogPath(), "reconnected to login1") //nolint:errcheck
+	if _, ended := LastLogEvent(); ended {
+		t.Error("a reconnect is reported as an end")
+	}
 	appendLog(LogPath(), "stopped: signal killed") //nolint:errcheck
 	if _, ended := LastLogEvent(); !ended {
 		t.Error("a stop is not reported as an end")
-	}
-}
-
-// A per-job proxy prints its end, and writes no log.
-func TestPerJobDaemonPrintsItsEndAndWritesNoLog(t *testing.T) {
-	isolate(t)
-	r, w, _ := os.Pipe()
-	old := os.Stderr
-	os.Stderr = w
-	t.Cleanup(func() { os.Stderr = old })
-	tunnel, end := fakeTunnel()
-	_, result := runDaemon(t, tunnel, true)
-	end(errors.New("keepalive got no reply in 30s"))
-	waitFor(t, result)
-	w.Close()
-	os.Stderr = old
-	out, _ := io.ReadAll(r)
-	if !strings.Contains(string(out), "Proxy stopped at ") || !strings.Contains(string(out), "tunnel closed: keepalive got no reply in 30s") {
-		t.Errorf("stderr = %q, want the end with its reason", out)
-	}
-	if _, err := os.Stat(LogPath()); !os.IsNotExist(err) {
-		t.Errorf("a per-job proxy wrote %s", LogPath())
 	}
 }

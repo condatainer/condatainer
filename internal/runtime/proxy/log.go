@@ -43,7 +43,7 @@ func appendLog(path, event string) error {
 }
 
 // LastLogEvent is the last line of the shared proxy's log, or "" when there is none.
-// ended is false when the line is a start, which a kill or a restart of the node leaves as the last.
+// ended is false when the line is an event of a running proxy, which a kill or a restart of the node leaves as the last.
 func LastLogEvent() (line string, ended bool) {
 	data, err := os.ReadFile(LogPath())
 	if err != nil {
@@ -53,5 +53,5 @@ func LastLogEvent() (line string, ended bool) {
 	line = lines[len(lines)-1]
 	// The line is a date, a time and the event.
 	parts := strings.SplitN(line, " ", 3)
-	return line, len(parts) == 3 && !strings.HasPrefix(parts[2], "started ")
+	return line, len(parts) == 3 && (strings.HasPrefix(parts[2], "stopped") || strings.HasPrefix(parts[2], "start failed"))
 }

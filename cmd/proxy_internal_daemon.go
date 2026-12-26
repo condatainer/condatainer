@@ -10,7 +10,7 @@ import (
 
 var proxyDaemonCmd = &cobra.Command{
 	Use:    "_proxy_daemon [flags] <ssh-destination> <port>",
-	Short:  "Run the proxy's SSH tunnel until it exits (started by `proxy start`)",
+	Short:  "Run the proxy until it is stopped (started by `proxy start`)",
 	Hidden: true,
 	Args:   cobra.ExactArgs(2),
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -24,7 +24,7 @@ var proxyDaemonCmd = &cobra.Command{
 }
 
 // _proxy_daemon is an internal hidden subcommand invoked by "proxy start" after
-// double-forking. It runs the SSH tunnel and blocks until the tunnel exits.
+// double-forking. It runs the proxy and blocks until it is stopped.
 // Without --local: shared mode (0.0.0.0, NFS PID file).
 // With --local:    per-job mode (127.0.0.1, node-local PID file).
 var proxyDaemonLocalMode bool

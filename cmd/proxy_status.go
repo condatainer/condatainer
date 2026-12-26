@@ -22,6 +22,7 @@ var proxyStatusCmd = &cobra.Command{
 					utils.PrintSuccess("Per-job proxy running on %s:%d (PID %d)", ps.Host, ps.Port, ps.PID)
 				}
 				utils.PrintMessage("This job uses: http://%s:%d", ps.Host, ps.Port)
+				warnProxyLost(ps)
 				return
 			}
 			utils.PrintWarning("Per-job proxy on %s:%d is no longer running", ps.Host, ps.Port)
@@ -51,6 +52,7 @@ func printSharedProxy(ps *proxy.ProxyState) {
 			utils.PrintSuccess("Shared proxy running on %s:%d (PID %d)", ps.Host, ps.Port, ps.PID)
 		}
 		utils.PrintMessage("Jobs will use: http://%s:%d", ps.Host, ps.Port)
+		warnProxyLost(ps)
 	case !ps.OnThisNode():
 		utils.PrintWarning("Shared proxy on %s:%d is not reachable from this node", ps.Host, ps.Port)
 	default:
@@ -60,8 +62,15 @@ func printSharedProxy(ps *proxy.ProxyState) {
 	}
 }
 
+// warnProxyLost says since when a running proxy has no connection to its SSH server.
+func warnProxyLost(ps *proxy.ProxyState) {
+	if ps.LostSince != "" {
+		utils.PrintWarning("No connection to %s since %s; reconnecting", ps.Via, ps.LostSince)
+	}
+}
+
 // printLastProxyEvent says how the shared proxy last ended, from its log.
-// A log that ends with a start has no stop, which is what a kill or a restart of the node leaves.
+// A log that ends with anything else has no stop, which is what a kill or a restart of the node leaves.
 func printLastProxyEvent() {
 	line, ended := proxy.LastLogEvent()
 	if line == "" {

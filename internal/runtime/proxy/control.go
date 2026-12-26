@@ -98,7 +98,13 @@ func (ps ProxyState) runScript(ctx context.Context, script string) error {
 // removeOwnPidFile removes the PID file at path when it still names the proxy of this process.
 // One started after it may have written its own.
 func removeOwnPidFile(path, host string) {
-	if ps, err := ReadPidFileAt(path); err == nil && ps.PID == os.Getpid() && ps.Host == host {
+	if ownPidFile(path, host) {
 		os.Remove(path) //nolint:errcheck
 	}
+}
+
+// ownPidFile reports whether the PID file at path names the proxy of this process.
+func ownPidFile(path, host string) bool {
+	ps, err := ReadPidFileAt(path)
+	return err == nil && ps.PID == os.Getpid() && ps.Host == host
 }

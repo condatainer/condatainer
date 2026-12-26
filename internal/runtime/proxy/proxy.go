@@ -55,6 +55,8 @@ type ProxyState struct {
 	Port  int    `json:"port"`
 	PID   int    `json:"pid"`
 	Token string `json:"token"`
+	// LostSince is when the connection to Via was lost, and empty while it works.
+	LostSince string `json:"lost_since,omitempty"`
 }
 
 // URL is the address of the proxy, without its login. It is the form every message prints.
@@ -76,7 +78,7 @@ func newToken() (string, error) {
 	return hex.EncodeToString(b), nil
 }
 
-// WritePidFileAt writes proxy state to an arbitrary PID file path as JSON.
+// WritePidFileAt writes proxy state to an arbitrary PID file path as JSON, for its owner only. A reader never sees half a file.
 func WritePidFileAt(path string, ps ProxyState) error {
 	if err := os.MkdirAll(filepath.Dir(path), utils.PermDir); err != nil {
 		return err
@@ -85,7 +87,21 @@ func WritePidFileAt(path string, ps ProxyState) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, data, 0600)
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".proxy.pid-*") // made 0600
+	if err != nil {
+		return err
+	}
+	_, err = tmp.Write(data)
+	if closeErr := tmp.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = os.Rename(tmp.Name(), path)
+	}
+	if err != nil {
+		os.Remove(tmp.Name()) //nolint:errcheck
+	}
+	return err
 }
 
 // ReadPidFileAt reads and parses a JSON proxy PID file.

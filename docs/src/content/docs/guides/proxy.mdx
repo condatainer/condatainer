@@ -25,7 +25,7 @@ condatainer proxy stop             # Stops the proxy service
 **Key details:**
 - Once started, the proxy remains active and serves any job you submit.
 - **Logout:** Some clusters end your processes when you log out. `condatainer proxy start` keeps the proxy running where it can, and prints a line when the proxy may stop at logout. In that case, use a [per-job proxy](#per-job-proxy) instead.
-- **A proxy that stopped:** `condatainer proxy status` shows the last event with its time and reason, such as a signal or a lost connection to the login node.
+- **A proxy that stopped:** `condatainer proxy status` shows the last event with its time and reason, such as a signal.
 
 **Prerequisites:**
 - **Network reachability:** The port on the login node must be accessible from the cluster's compute nodes.
@@ -51,7 +51,14 @@ condatainer config append scheduler.proxy_per_job run   # one kind; repeat to ad
 
 **Requirement:** Passwordless SSH connection from compute nodes back to the login node.
 
-A per-job proxy that cannot start, or that stops, says why in the job's log file.
+A per-job proxy that cannot start, that loses its connection, or that stops, says why in the job's log file.
+
+## Lost Connection
+
+A proxy that loses its SSH connection to the login node tries to reconnect 5 times over about two minutes.
+
+- **It reconnects:** the address and login stay the same, so running programs can use the proxy again without a restart. A download that was open when the connection was lost fails, so start it again.
+- **It does not:** the proxy stops. Run `condatainer proxy start` to start a new one.
 
 ## Login
 

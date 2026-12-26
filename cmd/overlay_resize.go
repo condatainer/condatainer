@@ -44,6 +44,10 @@ var resizeCmd = &cobra.Command{
 
 		sparse, _ := cmd.Flags().GetBool("sparse")
 
+		if err := requireWritableOverlay(path); err != nil {
+			ExitWithError("%v", err)
+		}
+
 		// 3. Execute — Resize takes the exclusive lock itself, so none is held here.
 		if err := ext3.Resize(cmd.Context(), path, sizeMB, sparse); err != nil {
 			ExitWithError("%v", err)

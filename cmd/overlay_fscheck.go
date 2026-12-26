@@ -20,6 +20,9 @@ var fscheckCmd = &cobra.Command{
 		path := args[0]
 		force, _ := cmd.Flags().GetBool("force")
 
+		if err := requireWritableOverlay(path); err != nil {
+			ExitWithError("%v", err)
+		}
 		if err := ext3.CheckIntegrity(cmd.Context(), path, force); err != nil {
 			ExitWithError("%v", err)
 		}

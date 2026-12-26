@@ -68,8 +68,8 @@ var overlayFreezeCmd = &cobra.Command{
 		ctx := cmd.Context()
 		source := args[0]
 
-		if !utils.IsImg(source) {
-			ExitWithError("%s is not a writable overlay; freeze takes the .img an environment lives in.", source)
+		if err := requireWritableOverlay(source); err != nil {
+			ExitWithError("%v", err)
 		}
 		dest := ""
 		if len(args) > 1 {

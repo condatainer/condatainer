@@ -80,7 +80,7 @@ func Unfreeze(ctx context.Context, opts UnfreezeOptions) (UnfreezeResult, error)
 
 	m, err := meta.ReadManifest(opts.Artifact)
 	if err != nil {
-		return UnfreezeResult{}, fmt.Errorf("%s: %w", opts.Artifact, err)
+		return UnfreezeResult{}, err
 	}
 	if m.BuildType != meta.BuildTypeSnapshot {
 		return UnfreezeResult{}, fmt.Errorf("%w: %s is a %s build; unfreeze is the inverse of freeze and takes what freeze produced",

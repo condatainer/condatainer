@@ -36,6 +36,9 @@ var overlayUnfreezeCmd = &cobra.Command{
 		if !utils.IsSqf(artifact) {
 			ExitWithError("%s is not a snapshot; unfreeze takes the .sqf that freeze produced.", artifact)
 		}
+		if err := utils.CheckFile(artifact); err != nil {
+			ExitWithError("%s %v", artifact, err)
+		}
 		target, err := resolveUnfreezeTarget(artifact, given)
 		if err != nil {
 			ExitWithError("%v", err)

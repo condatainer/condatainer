@@ -44,12 +44,15 @@ func completeImages(cmd *cobra.Command, args []string, toComplete string) ([]str
 	return []string{"img", "ext3"}, cobra.ShellCompDirectiveFilterFileExt
 }
 
-// requireWritableOverlay refuses a file that is not named as a writable overlay.
+// requireWritableOverlay refuses a file that is not a writable overlay, by its name and then by its format.
 func requireWritableOverlay(path string) error {
 	if !utils.IsImg(path) {
 		return fmt.Errorf("%s is not a writable overlay (.img)", path)
 	}
-	return nil
+	if err := utils.CheckFile(path); err != nil {
+		return fmt.Errorf("%s %w", path, err)
+	}
+	return ext3.RequireExt3(path)
 }
 
 // displayPath is p relative to cwd when possible, so a message about a plain

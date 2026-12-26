@@ -14,7 +14,7 @@ import (
 // Stats holds metadata about the overlay filesystem.
 type Stats struct {
 	// Filesystem metadata
-	FilesystemType  string // "ext3", "ext4"
+	FilesystemType  string // "ext2", "ext3" or "ext4"
 	BlockSize       int64
 	TotalBlocks     int64
 	FreeBlocks      int64
@@ -43,6 +43,10 @@ func GetStats(path string) (*Stats, error) {
 	if err := tool.CheckDependencies([]string{"tune2fs"}); err != nil {
 		return nil, err
 	}
+	format, err := Format(path)
+	if err != nil {
+		return nil, err
+	}
 
 	// tune2fs -l lists the superblock info
 	tune2fsPath, err := toolpath.Resolve("tune2fs")
@@ -57,8 +61,9 @@ func GetStats(path string) (*Stats, error) {
 	}
 
 	stats := &Stats{
-		UpperUID: -1,
-		UpperGID: -1,
+		FilesystemType: format,
+		UpperUID:       -1,
+		UpperGID:       -1,
 	}
 	lines := strings.Split(string(out), "\n")
 
@@ -71,18 +76,6 @@ func GetStats(path string) (*Stats, error) {
 		val := strings.TrimSpace(parts[1])
 
 		switch key {
-		case "Filesystem magic number":
-			if val == "0xEF53" {
-				stats.FilesystemType = "ext3/ext4"
-			}
-		case "Filesystem features":
-			if strings.Contains(val, "has_journal") {
-				if strings.Contains(val, "extent") {
-					stats.FilesystemType = "ext4"
-				} else {
-					stats.FilesystemType = "ext3"
-				}
-			}
 		case "Block size":
 			stats.BlockSize, _ = strconv.ParseInt(val, 10, 64)
 		case "Block count":

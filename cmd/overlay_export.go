@@ -152,9 +152,8 @@ func runExportOverlay(cmd *cobra.Command, args []string) error {
 	// terminal (no --prefix, stdout not redirected) shows the export directly.
 	announce := prefix != "" || !utils.IsInteractiveShell()
 
-	if !utils.IsImg(overlayPath) {
-		cmd.SilenceUsage = true
-		return fmt.Errorf("export needs a writable .img overlay; %s is not one", overlayPath)
+	if err := requireWritableOverlay(overlayPath); err != nil {
+		return err
 	}
 
 	// Reading an .img read-only does not trip Apptainer's ext3 lock, so probe it

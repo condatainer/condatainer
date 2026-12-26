@@ -21,6 +21,7 @@ File operations on overlay images: create, resize, chown, check, lock, read a pa
 ## What Apptainer treats as an overlay
 
 - A writable overlay is an ext3 image with an `upper/` and a `work/` directory at its root.
+  - A command that takes one refuses ext2 and ext4, since Apptainer mounts only ext3.
   - `upper/` is the layer the container writes to. `work/` is overlayfs scratch space.
 - Both are created owned by the requesting user's uid and gid.
   - The owner is the user the container writes as.

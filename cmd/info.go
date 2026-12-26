@@ -405,7 +405,7 @@ func displayBuildTools(imagePath string) {
 func displayImgInfo(overlayPath string) error {
 	stats, err := ext3.GetStats(overlayPath)
 	if err != nil {
-		return fmt.Errorf("failed to get stats: %w", err)
+		return err
 	}
 
 	usedBytes, diskPct := stats.Usage()
@@ -754,7 +754,7 @@ func describeSquashFS(path string, doc *report.Inspection) error {
 func describeExt3(path string, doc *report.Inspection) error {
 	stats, err := ext3.GetStats(path)
 	if err != nil {
-		return fmt.Errorf("failed to get stats: %w", err)
+		return err
 	}
 	rec := &doc.Overlay
 	rec.Location = plannedLocation(path, true)

@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -51,6 +52,18 @@ func TestWriteAvail(t *testing.T) {
 		writeAvail(&got, tc.rows, tc.width)
 		if got.String() != tc.want {
 			t.Errorf("width %d:\n%q\nwant\n%q", tc.width, got.String(), tc.want)
+		}
+	}
+}
+
+func TestHelperAvailFailsWithNothingToList(t *testing.T) {
+	writeRecipeSource(t)
+	for _, tc := range []struct {
+		args []string
+		want error
+	}{{nil, errNoHelpers}, {[]string{"nosuch"}, errNoHelpersMatch}} {
+		if err := listOffers(t.Context(), tc.args); !errors.Is(err, tc.want) {
+			t.Errorf("helper avail %v = %v, want %v", tc.args, err, tc.want)
 		}
 	}
 }

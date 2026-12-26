@@ -596,7 +596,7 @@ However, when restoring a project, a dependency might share the same package nam
 
 - **Plain Name Slot:** When you run `condatainer project restore`, it installs the pinned overlay under its standard name (e.g., `samtools/1.22`) as long as that name is free.
 - **The Store (Side-by-Side Coexistence):** If another build already occupies that plain name, `restore` places the pinned build into [the store](layers.md#the-store) (`store/name@identity`).
-- **Garbage Collection:** Periodic store cleanups (`condatainer store gc`) evaluate file access times and grace periods. If an overlay in the store is removed, running `condatainer project restore` will re-download or rebuild it.
+- **Garbage Collection:** When you run `condatainer store gc -l <layer>`, it deletes store overlays that were not used for the [grace period](layers.md#cleaning-up-unused-builds-garbage-collection), also those a project pins. Running `condatainer project restore` downloads or rebuilds them.
 
 To see which builds your project pins, and where the installed builds are:
 

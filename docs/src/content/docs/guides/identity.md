@@ -94,6 +94,6 @@ A snapshot does not have an underlying recipe file to derive keys from. Instead,
 
 These keys govern how CondaTainer optimizes workflow execution:
 
-- **Prebuilt Downloads:** When running `condatainer create`, CondaTainer checks whether a remote registry hosts an overlay with an *equivalent* key. If found, it downloads the prebuilt `.sqf instead of compiling it locally.
-- **Coexisting Builds:** Multiple builds of the same package name can coexist in your store. The default build retains the standard name (e.g., `samtools/1.24`), while alternate builds are stored under their unique identity hashes. View them with `condatainer store list`.
+- **Prebuilt Downloads:** When running `condatainer create`, CondaTainer checks whether a remote registry hosts an overlay with an *equivalent* key. If found, it downloads the prebuilt `.sqf` instead of compiling it locally.
+- **Coexisting Builds:** Several builds of one name can be installed side by side. The default build has the plain name (e.g., `samtools/1.24`), and the others are kept in [the store](layers.md#the-store) under their identities. View them with `condatainer store list`.
 - **Project Portability:** A CondaTainer [project](project.mdx) pins the exact identities of all used overlays into `cnt-lock/`. During `condatainer project restore`, CondaTainer accepts equivalent builds by default for maximum convenience, or can enforce exactness when configured via `condatainer project set-match identity`.

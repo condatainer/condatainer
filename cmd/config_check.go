@@ -58,6 +58,9 @@ It exits 1 on a problem.
 
 ` + configLayersHelp,
 	Run: func(cmd *cobra.Command, args []string) {
+		if !checkFix && (checkDryRun || checkKeepOld) {
+			ExitWithError("--dry-run and --keep-old need --fix")
+		}
 		if checkFix && checkLayer == "" {
 			ExitWithError("--fix rewrites one layer at a time: add -l user, -l extra-root or -l cnt-root")
 		}

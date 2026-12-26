@@ -122,6 +122,23 @@ func addToList(key, value string, front bool) {
 	if len(started) > 0 {
 		utils.PrintMessage("Started from the %s list: %s", from, strings.Join(started, ", "))
 	}
+	warnHidden(key, layer)
+}
+
+// warnHidden warns when the value of key just written to layer has no effect here, since a variable or a higher layer sets the key.
+func warnHidden(key, layer string) {
+	config.LoadLayers()
+	res, ok := settings.Resolve(key)
+	k, _ := settings.Lookup(key)
+	if !ok || res.Source == settings.SourceLayer && (res.Layer == layer || k.MergesLayers()) {
+		return
+	}
+	switch res.Source {
+	case settings.SourceEnv:
+		utils.PrintWarning("%s sets %s, so this value is not used", res.Env, key)
+	case settings.SourceLayer:
+		utils.PrintWarning("The %s layer also sets %s, so this value is not used for you", res.Layer, key)
+	}
 }
 
 // modifyArrayConfig applies modify to key's list in the writable config file, which it gets with the file's layer.

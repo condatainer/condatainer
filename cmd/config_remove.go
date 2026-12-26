@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"slices"
 	"sort"
 	"strings"
 
@@ -32,14 +33,17 @@ var configRemoveCmd = &cobra.Command{
 				ExitWithError("%v", err)
 			}
 			list := config.ReadConfigSliceKey(configPath, key)
-			if config.ReadConfigKey(configPath, key) == "" && len(list) == 0 {
+			if !slices.Contains(config.ReadConfigAllKeys(configPath), strings.ToLower(key)) {
+				if _, ok := settings.Lookup(key); !ok {
+					refuseUnknownKey(key)
+				}
 				utils.PrintWarning("%s is not set in the %s layer", key, utils.StyleName(layer))
 				return
 			}
 			if err := config.DeleteConfigKey(configPath, key); err != nil {
 				ExitWithError("%v", err)
 			}
-			if isArrayKey(key) {
+			if len(list) > 0 && isArrayKey(key) {
 				utils.PrintMessage("Removed %s from %s (%s layer)", strings.Join(list, ", "), key, utils.StyleName(layer))
 				return
 			}

@@ -292,16 +292,21 @@ func SourcesDistro(cat catalog.Catalog) (name string, unsure, err error) {
 			return name, unsure, nil
 		}
 		if err := cmp.Or(s.DescriptorUnread, s.DescriptorErr); err != nil && unsure == nil {
-			if bad := (*url.Error)(nil); errors.As(err, &bad) {
-				err = bad.Err
-			}
-			unsure = fmt.Errorf("source %s cannot be read: %w", s.Name, err)
+			unsure = SourceUnread(s, err)
 		}
 	}
 	if unsure != nil {
 		return "", nil, fmt.Errorf("%w, and %w", ErrNoDefaultDistro, unsure)
 	}
 	return "", nil, fmt.Errorf("%w, and no source names one", ErrNoDefaultDistro)
+}
+
+// SourceUnread says that source s cannot be read and why, without the request that failed.
+func SourceUnread(s *catalog.Source, err error) error {
+	if bad := (*url.Error)(nil); errors.As(err, &bad) {
+		err = bad.Err
+	}
+	return fmt.Errorf("source %s cannot be read: %w", s.Name, err)
 }
 
 // SourceDefaultDistro returns the default distro the first source recommends,

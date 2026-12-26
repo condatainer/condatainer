@@ -2,6 +2,8 @@ package cmd
 
 import (
 	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/settings"
@@ -39,6 +41,9 @@ var configGetCmd = &cobra.Command{
 			if err := config.CheckConfigFile(configPath); err != nil {
 				ExitWithError("%v", err)
 			}
+			if _, ok := settings.Lookup(key); !ok && !slices.Contains(config.ReadConfigAllKeys(configPath), strings.ToLower(key)) {
+				refuseUnknownKey(key)
+			}
 			if isArrayKey(key) {
 				for _, v := range config.ReadConfigSliceKey(configPath, key) {
 					fmt.Println(v)
@@ -60,10 +65,7 @@ var configGetCmd = &cobra.Command{
 			printEffective(res)
 			return
 		}
-		if r, ok := settings.LookupRetired(key); ok {
-			ExitWithError("%s", r.Text())
-		}
-		ExitWithError("Unknown config key: %s", key)
+		refuseUnknownKey(key)
 	},
 }
 

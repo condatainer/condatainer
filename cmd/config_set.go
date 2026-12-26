@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -49,20 +50,15 @@ A time or a memory is saved with its unit: build.time 4 saves 4h.
 				values[i] = parseRegistered(k, values[i])
 			}
 			values = uniqueValues(values)
-		} else if refuseOldName(key) {
-			os.Exit(ExitCodeError)
 		} else {
-			utils.PrintError("Unknown config key: %s", key)
-			utils.PrintHint("`condatainer config help` lists the keys")
-			os.Exit(ExitCodeError)
+			refuseUnknownKey(key)
 		}
 
 		// A default distro must name a recipe that some source actually provides.
 		value := values[0]
 		if key == "default_distro" {
-			if !recipeExists(cmd.Context(), value+"/base") {
-				utils.PrintError("No recipe %s/base in any configured source", value)
-				os.Exit(ExitCodeError)
+			if err := checkRecipeExists(cmd.Context(), value+"/base"); err != nil {
+				ExitWithError("%v", err)
 			}
 		}
 
@@ -90,6 +86,7 @@ A time or a memory is saved with its unit: build.time 4 saves 4h.
 		if replaced != "" && replaced != value {
 			utils.PrintMessage("Replaced %s", replaced)
 		}
+		warnHidden(key, layerType)
 	},
 }
 
@@ -121,21 +118,37 @@ func uniqueValues(values []string) []string {
 	return out
 }
 
-// recipeExists reports whether a module name resolves in any configured source.
-func recipeExists(ctx context.Context, name string) bool {
+// checkRecipeExists is an error when no source has the recipe, and names a source that cannot be read, since it may have it.
+func checkRecipeExists(ctx context.Context, name string) error {
 	cat, err := config.OpenCatalog(ctx)
 	if err != nil {
-		return false
+		return err
 	}
 	_, found, err := cat.Lookup(ctx, name)
-	return err == nil && found
+	if err != nil || found {
+		return err
+	}
+	for _, s := range cat {
+		if s.Err != nil {
+			return fmt.Errorf("cannot check for the recipe %s: %w", name, config.SourceUnread(s, s.Err))
+		}
+	}
+	return fmt.Errorf("no recipe %s in any configured source", name)
 }
 
-// refuseOldName prints why a renamed or removed key cannot be set and reports whether it was one.
+// refuseUnknownKey exits for a key that no setting has, naming the new one of a renamed key.
+func refuseUnknownKey(key string) {
+	if !refuseOldName(key) {
+		utils.PrintError("Unknown config key: %s", key)
+		utils.PrintHint("`condatainer config help` lists the keys")
+	}
+	os.Exit(ExitCodeError)
+}
+
+// refuseOldName prints why a renamed or removed key cannot be used and reports whether it was one.
 func refuseOldName(key string) bool {
 	if k, a, ok := settings.LookupAlias(key); ok {
 		utils.PrintError("%s was renamed to %s", a.Old, k.Name)
-		utils.PrintHint("condatainer config set %s <value>", k.Name)
 		return true
 	}
 	if r, ok := settings.LookupRetired(key); ok {

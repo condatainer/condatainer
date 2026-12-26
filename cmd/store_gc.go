@@ -78,7 +78,7 @@ func newStoreGCCmd() *cobra.Command {
 				fmt.Sprintf("Remove %s? Cannot be undone. [y/N]: ", utils.Count(len(found.Collectable), "entry"))) {
 				return nil
 			}
-			opts.Apply = true
+			opts.Apply, opts.After = true, found
 			removed, err := store.GC(opts)
 			if err != nil {
 				return err

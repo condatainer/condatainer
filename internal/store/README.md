@@ -56,12 +56,13 @@ Immutable overflow below each images root. A flat overlay keeps the only bare-na
   - Nothing else can name it, so it would hold its space until deleted by hand.
   - The command asks first, since the file may be a good build that only failed to read.
 - `GC` judges and deletes in one traversal, so the lock taken to judge an entry is still held when it is unlinked.
-- Removal and collection read the file itself, never only its cache record.
+- Removal and a deletion by `GC` read the file itself, never only its cache record. A report by `GC` may trust the record.
   - A record says an earlier client verified the file. This client may not be able to.
 - An entry is collectable when its exclusive lock is free, it is older than the grace, and it validated. Any uncertainty retains it.
   - An invalid entry is reported before its age is read. Each scan refreshes its atime, so the grace would hide it.
 - Age is `max(atime, mtime, ctime)`, and the report names which decided.
   - A refreshed atime from a backup or indexer only retains an entry.
+  - `GC` verifies an entry by reading it, which refreshes its atime too. So it stats every file before it reads any, and a deletion takes its ages from the report the person answered.
   - A `noatime` mount leaves the other two to answer.
 - The grace is `store_gc_grace` in days, default 30. `--grace` overrides it.
 - Deleting requires `--layer`, because the grace and the stores are per invocation.

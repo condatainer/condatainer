@@ -94,6 +94,7 @@ func TestDeletionIgnoresACachedVerification(t *testing.T) {
 	if entry, err := FindEntry("star/2.7", query(idA), []string{root}); err != nil || entry.Path != path || entry.Invalid == "" {
 		t.Errorf("entry = %+v, %v, want it invalid", entry, err)
 	}
+	opts.Apply = true
 	report, err = GC(opts)
 	if err != nil || len(report.Collectable) != 0 || len(report.Retained) != 1 || !report.Retained[0].Invalid {
 		t.Errorf("report = %+v, %v, want it retained as invalid", report, err)

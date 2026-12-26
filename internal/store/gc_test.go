@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/condatainer/condatainer/internal/artifact/compare"
 	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/image/producer"
 )
@@ -320,6 +321,51 @@ func TestAgeOfClampsClockSkewToZero(t *testing.T) {
 
 	if age, _ := ageOf(info, now); age != 0 {
 		t.Fatalf("age = %s, want 0 for a timestamp ahead of the clock", age)
+	}
+}
+
+// Verifying an entry reads it, and that read is not a use: neither the report nor
+// the deletion after it keeps the entry for it. A change after the report does.
+func TestGCIgnoresItsOwnReads(t *testing.T) {
+	old := readArtifact
+	defer func() { readArtifact = old }()
+	identity, reads := strings.Repeat("a", 64), 0
+	readArtifact = func(path string) (compare.Artifact, error) {
+		reads++
+		if _, err := os.ReadFile(path); err != nil {
+			return compare.Artifact{}, err
+		}
+		return transactionArtifact("star/2.7", identity), nil
+	}
+	for _, changed := range []bool{false, true} {
+		root := t.TempDir()
+		path := storeEntry(t, root, "star--2.7@aaaaaaaaaaaa.sqf", 1024)
+		opts := GCOptions{Dirs: []string{root}, Grace: 200 * time.Millisecond}
+		time.Sleep(300 * time.Millisecond)
+
+		reads = 0
+		report, err := GC(opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if reads != 1 {
+			t.Errorf("the report read the entry %d times, want only the scan's", reads)
+		}
+		if _, ok := collected(report)[path]; !ok {
+			t.Fatalf("the report kept the entry: %s", retained(report)[path])
+		}
+		if changed {
+			if err := os.WriteFile(path, make([]byte, 2048), 0o664); err != nil {
+				t.Fatal(err)
+			}
+		}
+		opts.Apply, opts.After = true, report
+		if report, err = GC(opts); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := collected(report)[path]; ok == changed {
+			t.Errorf("changed=%v: deleted=%v, kept for %q", changed, ok, retained(report)[path])
+		}
 	}
 }
 

@@ -47,3 +47,22 @@ func TestWriteExportReplacesTheFile(t *testing.T) {
 		t.Error("a file that cannot be made is not an error")
 	}
 }
+
+func TestBoundMicromamba(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("CNT_LIBEXEC", dir)
+	if got, err := boundMicromamba(); err == nil {
+		t.Errorf("boundMicromamba() = %q without micromamba, want an error", got)
+	}
+
+	if err := os.Mkdir(filepath.Join(dir, "bin"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "bin", "micromamba"), nil, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const want = "/.condatainer/libexec/bin/micromamba"
+	if got, err := boundMicromamba(); err != nil || got != want {
+		t.Errorf("boundMicromamba() = (%q, %v), want %q", got, err, want)
+	}
+}

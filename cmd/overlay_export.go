@@ -10,6 +10,7 @@ import (
 
 	"github.com/condatainer/condatainer/internal/conda"
 	"github.com/condatainer/condatainer/internal/image"
+	"github.com/condatainer/condatainer/internal/libexec"
 	"github.com/condatainer/condatainer/internal/runtime/apptainer"
 	"github.com/condatainer/condatainer/internal/runtime/container"
 	"github.com/condatainer/condatainer/internal/runtime/exec"
@@ -36,6 +37,15 @@ func init() {
 // overlay by name (as `exec -o` resolves it), else a file or directory path.
 func resolveOverlayArg(arg string) (string, error) {
 	return installedOverlayFile(context.Background(), arg)
+}
+
+// boundMicromamba returns the path of the toolchain's micromamba inside a container.
+// It is not on the container's PATH.
+func boundMicromamba() (string, error) {
+	if !libexec.Installed(libexec.PackageMicromamba) {
+		return "", libexec.NotInstalledError(libexec.PackageMicromamba)
+	}
+	return container.BoundLibexecDir + "/bin/" + libexec.PackageMicromamba, nil
 }
 
 // writeExport writes a finished export to path, or to stdout when path is empty.
@@ -187,6 +197,12 @@ func runExportOverlay(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("overlay %s does not contain a conda environment at %s (missing conda-meta)", overlayPath, envPrefix)
 	}
 
+	micromamba, err := boundMicromamba()
+	if err != nil {
+		cmd.SilenceUsage = true
+		return err
+	}
+
 	// stderr only, so the export on stdout is untouched.
 	if names, err := image.TopLevel(overlayPath); err == nil {
 		if outside := entriesOutsideEnv(names); len(outside) > 0 {
@@ -212,7 +228,7 @@ func runExportOverlay(cmd *cobra.Command, args []string) error {
 	}
 
 	// Build final command: micromamba -p <prefix> env export [flags]
-	cmdArgs := []string{"micromamba", "-p", envPrefix, "env", "export"}
+	cmdArgs := []string{micromamba, "-p", envPrefix, "env", "export"}
 	if len(flagsArgs) > 0 {
 		cmdArgs = append(cmdArgs, flagsArgs...)
 	}

@@ -109,7 +109,7 @@ func prepareTarget() (string, error) {
 	}
 	if entries, err := os.ReadDir(target); err == nil && !isProvisioned(target) {
 		for _, e := range entries {
-			if e.Name() != updateLockName && e.Name() != stagingName {
+			if e.Name() != updateLockName && e.Name() != stagingName && e.Name() != prevName {
 				return "", fmt.Errorf("%s exists and is not a toolchain; remove it or set CNT_LIBEXEC elsewhere", target)
 			}
 		}
@@ -212,6 +212,7 @@ func installMicromamba(ctx context.Context, target, version string, force bool) 
 		return err
 	}
 	utils.ShareWithParentGroup(next)
+	keepPrevious(target, PackageMicromamba, []string{"bin/" + PackageMicromamba})
 	if err := os.Rename(next, dest); err != nil {
 		return err
 	}

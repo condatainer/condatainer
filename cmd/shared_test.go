@@ -66,6 +66,23 @@ func TestMatchesOrAliasWithText_EmptyQuery(t *testing.T) {
 	}
 }
 
+// One full name makes every term a full name, in any place.
+func TestSeveralTermsAreFullNamesWhenOneIs(t *testing.T) {
+	known := func(term string) bool { return term == "star/2.7" }
+	for _, tc := range []struct {
+		terms []string
+		want  SearchMode
+	}{
+		{[]string{"star/2.7", "lima/3"}, SearchModeExact},
+		{[]string{"lima/3", "star/2.7"}, SearchModeExact},
+		{[]string{"star", "2.7"}, SearchModeAnd},
+	} {
+		if got := NewSearchQuery(tc.terms, known).Mode; got != tc.want {
+			t.Errorf("%v: mode = %v, want %v", tc.terms, got, tc.want)
+		}
+	}
+}
+
 // writeInstalledImages puts files that are not valid images in the images
 // directory, so a completion that opens an image fails to see them as OS layers.
 func writeInstalledImages(t *testing.T, names ...string) {

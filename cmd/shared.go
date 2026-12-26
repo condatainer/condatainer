@@ -90,7 +90,7 @@ type SearchQuery struct {
 //  3. '*' or '?' present           → SearchModePattern (wildcard anchored)
 //  4. plain string                 → SearchModeAnd (substring)
 //
-// Multiple terms: exact-first detection only.
+// Multiple terms: full names when exactLookup knows any of them, else substrings.
 func NewSearchQuery(filters []string, exactLookup func(string) bool) *SearchQuery {
 	q := &SearchQuery{Raw: filters}
 	if len(filters) == 0 {
@@ -98,9 +98,8 @@ func NewSearchQuery(filters []string, exactLookup func(string) bool) *SearchQuer
 		return q
 	}
 
-	// Multiple terms: exact-first only
 	if len(filters) > 1 {
-		if exactLookup != nil && exactLookup(filters[0]) {
+		if exactLookup != nil && slices.ContainsFunc(filters, exactLookup) {
 			q.Mode = SearchModeExact
 		} else {
 			q.Mode = SearchModeAnd
@@ -195,7 +194,7 @@ func (q *SearchQuery) Matches(name string) bool {
 const noInstalledMatch = "No installed overlays match the provided search terms."
 
 // newInstalledQuery is the query of a listing of installed overlays. Several
-// terms are full names when the first is one of names, or its form without
+// terms are full names when any is one of names, or its form without
 // distro. distro is lowercase.
 func newInstalledQuery(filters []string, names iter.Seq[string], distro string) *SearchQuery {
 	if len(filters) < 2 {

@@ -47,7 +47,7 @@ var removeCmd = &cobra.Command{
 - It exits with an error if anything is kept.
 
 Installed overlays:
-- If the first term is an installed name, each term is one full name.
+- If any term is an installed name, each term is one full name.
 - Otherwise the terms are a search.
 
 Overlay files (.sqf, .img, .sif):
@@ -190,7 +190,7 @@ func runRemove(cmd *cobra.Command, args []string) error {
 	}
 	installedOverlays := image.FirstPaths(scan)
 
-	// A first term that is an installed name selects by full name; any other is a search.
+	// With an installed name among the terms, each selects by full name; otherwise they are a search.
 	distroLower := strings.ToLower(projectDefaultDistro())
 	distroPrefix := distroLower + "/"
 	installedLower := make(map[string]bool, len(installedOverlays))

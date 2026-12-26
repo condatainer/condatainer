@@ -154,7 +154,7 @@ func runAvail(cmd *cobra.Command, args []string) error {
 		return ""
 	}
 
-	// Build search query (exact-first: check if the first term names a known script).
+	// Build search query (full names when a term names a known recipe).
 	// Templates are unexpanded here, so a concrete variant name misses the map — fall
 	// back to Lookup, which matches #TARGET: patterns without expanding.
 	var availExactLookup func(string) bool

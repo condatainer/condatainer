@@ -202,7 +202,7 @@ func TestRemoveRefusals(t *testing.T) {
 		t.Errorf("a file with --layer: err = %v, want %v", err, errLayerWithFiles)
 	}
 	// The overlay that is installed goes, and the missing one still fails the command.
-	if err := runRemove(&cobra.Command{}, []string{"lima/2", "lima/3"}); err == nil || utils.FileExists(filepath.Join(far, "lima--2.sqf")) {
+	if err := runRemove(&cobra.Command{}, []string{"lima/3", "lima/2"}); err == nil || utils.FileExists(filepath.Join(far, "lima--2.sqf")) {
 		t.Errorf("err = %v, want lima/2 removed and lima/3 reported", err)
 	}
 }

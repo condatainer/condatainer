@@ -221,6 +221,9 @@ func parseRegistryAddress(spec, arch string) (registry.Address, error) {
 // resolveRegistryArtifact locates the manifest an address or --digest names.
 //   - A miss on this machine's architecture says which architectures are published instead.
 func resolveRegistryArtifact(cmd *cobra.Command, opts *registryOptions, spec string) (resolvedRegistryArtifact, registryEndpoint, error) {
+	if strings.TrimSpace(spec) == "" && opts.digest == "" {
+		return resolvedRegistryArtifact{}, registryEndpoint{}, fmt.Errorf("give the name of a published overlay, or --digest")
+	}
 	ep, err := resolveRegistryEndpoint(cmd, opts)
 	if err != nil {
 		return resolvedRegistryArtifact{}, ep, err
@@ -237,7 +240,14 @@ func resolveRegistryArtifact(cmd *cobra.Command, opts *registryOptions, spec str
 			return out, ep, fmt.Errorf("--digest %q is not a sha256:<hex> digest", opts.digest)
 		}
 		if strings.TrimSpace(spec) != "" {
-			out.name = module.Normalize(spec)
+			addr, err := parseRegistryAddress(spec, opts.arch)
+			if err != nil {
+				return out, ep, err
+			}
+			if addr.Identity != "" || addr.Equiv != "" {
+				return out, ep, fmt.Errorf("--digest already picks one build; give the name alone, %s", addr.Name)
+			}
+			out.name = addr.Name
 			want.Name = out.name
 		}
 		out.desc, out.annotations, err = registry.ResolveArtifact(ep.ctx, base, repo, opts.digest)

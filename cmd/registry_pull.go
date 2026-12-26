@@ -42,7 +42,7 @@ func newRegistryPullCommand(opts *registryOptions) *cobra.Command {
 	jsonFlag(pull.Flags(), &pullJSON)
 	addEndpointFlags(pull, opts)
 	pull.Flags().StringVar(&opts.digest, "digest", "", "Install the copy with this digest (sha256:<hex>)")
-	pull.Flags().StringVarP(&opts.prefix, "prefix", "p", "", "Install at this path (the image extension is optional)")
+	pull.Flags().StringVarP(&opts.prefix, "prefix", "p", "", "Install at this path, with or without .sqf")
 	return pull
 }
 
@@ -56,6 +56,13 @@ func requirePrefixForFrozen(annotations map[string]string, prefix string) error 
 }
 
 func runRegistryPull(cmd *cobra.Command, opts *registryOptions, spec string) error {
+	var dest string
+	if opts.prefix != "" {
+		var err error
+		if dest, err = pullPrefixPath(opts.prefix); err != nil {
+			return err
+		}
+	}
 	resolved, ep, err := resolveRegistryArtifact(cmd, opts, spec)
 	if err != nil {
 		return err
@@ -63,11 +70,19 @@ func runRegistryPull(cmd *cobra.Command, opts *registryOptions, spec string) err
 	if err := requirePrefixForFrozen(resolved.annotations, opts.prefix); err != nil {
 		return err
 	}
-	dest, err := registryPullDestination(opts.prefix, resolved.name, resolved.annotations[registry.AnnTitle])
+	undo := func() {}
+	if dest != "" {
+		undo, err = makeOverlayParent(dest)
+	} else {
+		dest, err = registryPullDestination(resolved.name, resolved.annotations[registry.AnnTitle])
+	}
 	if err != nil {
 		return err
 	}
 	pullErr := registry.Pull(ep.ctx, resolved.base, resolved.repo, resolved.desc, resolved.annotations, dest)
+	if pullErr != nil {
+		undo()
+	}
 	if pullJSON {
 		return writePullStep(cmd, resolved, ep.repository, dest, pullErr)
 	}
@@ -102,22 +117,23 @@ func writePullStep(cmd *cobra.Command, found resolvedRegistryArtifact, repositor
 	return pullErr
 }
 
-// registryPullDestination picks where a pull installs. --prefix names the path
-// and gains the extension when it has none; otherwise the artifact's name, or the
-// one it was published as when only a digest was given, goes into the writable
-// images directory.
-func registryPullDestination(prefix, name, title string) (string, error) {
-	if prefix != "" {
-		base := filepath.Base(prefix)
-		if !utils.IsSqf(base) {
-			return prefix + pullExt, nil
-		}
-		if strings.TrimSuffix(base, filepath.Ext(base)) == "" {
-			return "", fmt.Errorf("--prefix %s has no file name before %s", prefix, filepath.Ext(base))
-		}
-		return prefix, nil
+// pullPrefixPath is the file --prefix names, with the extension added when it has none.
+func pullPrefixPath(prefix string) (string, error) {
+	if err := checkPrefix(prefix); err != nil {
+		return "", err
 	}
+	if !utils.IsSqf(prefix) {
+		prefix += pullExt
+	}
+	dest, err := filepath.Abs(prefix)
+	if err != nil {
+		return "", err
+	}
+	return dest, checkPrefixFile(dest)
+}
 
+// registryPullDestination is where a pull without --prefix installs: the writable images directory, under name, or under the title the overlay was published with when only a digest was given.
+func registryPullDestination(name, title string) (string, error) {
 	if name == "" {
 		name = module.Normalize(title)
 	}

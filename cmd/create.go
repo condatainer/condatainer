@@ -218,6 +218,9 @@ Where the overlay goes:
 		if err != nil {
 			ExitWithError("%v", err)
 		}
+		if err := checkPrefix(createPrefix); err != nil {
+			ExitWithError("%v", err)
+		}
 		if derived := derivePrefixFromFile(createFile, createPrefix, createName); derived != "" {
 			createPrefix = derived
 		}
@@ -229,6 +232,9 @@ Where the overlay goes:
 			createPrefix = resolved
 			if note != "" {
 				utils.PrintNote("%s", note)
+			}
+			if err := checkPrefixFile(createPrefix + ".sqf"); err != nil {
+				ExitWithError("%v", err)
 			}
 		}
 		// Checked after the derivation above, which turns a bare `-f env.yml` into
@@ -794,11 +800,8 @@ func scriptTarget(file string) string {
 // the name it reads as (my--env and my=1 are name/version spellings), and
 // note says so when that differs from what was typed.
 // A trailing .sqf is dropped, since the build adds it: out/x.sqf and out/x name one file.
-// A prefix that is only .sqf names no file, and one whose basename would name the overlay with a space is refused.
+// One whose basename would name the overlay with a space is refused.
 func resolvePrefix(prefix, name, file string) (resolved, note string, err error) {
-	if filepath.Base(prefix) == ".sqf" {
-		return prefix, "", fmt.Errorf("--prefix %s has no file name before .sqf", prefix)
-	}
 	prefix = strings.TrimSuffix(prefix, ".sqf")
 	if name == "" {
 		name = scriptTarget(file)
@@ -934,7 +937,7 @@ func buildForeignSource(ctx context.Context, targetPrefix, source, outputDir str
 		return
 	}
 	showPlan(steps)
-	if err := graph.Run(ctx); err != nil {
+	if err := inPrefixFolder(func() error { return graph.Run(ctx) }); err != nil {
 		exitOnBuildError(err)
 	}
 	finishBuild(graph, builtCount(steps))
@@ -1018,7 +1021,7 @@ func buildExternalSource(ctx context.Context, targetPrefix, source string, isApp
 	}
 	showPlan(steps)
 
-	if err := graph.Run(ctx); err != nil {
+	if err := inPrefixFolder(func() error { return graph.Run(ctx) }); err != nil {
 		exitOnBuildError(err)
 	}
 	finishBuild(graph, builtCount(steps))
@@ -1170,6 +1173,22 @@ func runCreateFromSource(ctx context.Context) {
 	isApptainer := strings.HasSuffix(source, ".def") || isRemote
 
 	buildExternalSource(ctx, targetPrefix, source, isApptainer, imagesDir, nil)
+}
+
+// inPrefixFolder runs a build with the folder of --prefix in place. A folder it created is removed again when the build fails.
+func inPrefixFolder(run func() error) error {
+	if createPrefix == "" {
+		return run()
+	}
+	undo, err := makeOverlayParent(createPrefix)
+	if err != nil {
+		return err
+	}
+	if err := run(); err != nil {
+		undo()
+		return err
+	}
+	return nil
 }
 
 func exitOnBuildError(err error) {

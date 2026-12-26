@@ -86,6 +86,34 @@ func TestNeededScriptsReadsAScriptByItsFirstLine(t *testing.T) {
 	}
 }
 
+// A file that cannot be read may be a script, so leaving it out is said.
+func TestNeededScriptsWarnsOfAFileItCannotRead(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every file")
+	}
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{"a.sh": "#!/bin/bash\n", "b.sh": "#!/bin/bash\n"})
+	if err := os.Chmod(filepath.Join(dir, "b.sh"), 0); err != nil {
+		t.Fatal(err)
+	}
+	console, err := os.Create(filepath.Join(t.TempDir(), "console"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer console.Close()
+	stderr := os.Stderr
+	os.Stderr = console
+	got, err := neededScripts(context.Background(), []string{dir})
+	os.Stderr = stderr
+	if err != nil || !slices.Equal(got, []string{filepath.Join(dir, "a.sh")}) {
+		t.Errorf("scripts = %v, %v, want only the one that reads", got, err)
+	}
+	said, _ := os.ReadFile(console.Name())
+	if want := "Skipping " + filepath.Join(dir, "b.sh") + ": permission denied"; !strings.Contains(string(said), want) {
+		t.Errorf("console = %q, want %q", said, want)
+	}
+}
+
 func TestNeededScriptsStopsWhenInterrupted(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()

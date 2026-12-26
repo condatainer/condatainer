@@ -101,9 +101,9 @@ module load condatainer
 condatainer config init -l r
 ```
 
-The `-l r` (or `-l cnt-root`) flag ensures changes write to `/shared/condatainer/config.yaml`.
+The `-l r` (or `-l cnt-root`) flag ensures changes write to `/shared/condatainer/config.yaml`. `config init` saves the scheduler it finds, and the `default_distro` that the recipe sources name.
 
-Set additional cluster-wide defaults as needed:
+Change them, or set other cluster-wide defaults, as needed:
 
 ```bash
 condatainer config set default_distro ubuntu24 -l r

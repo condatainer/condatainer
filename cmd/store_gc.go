@@ -40,6 +40,9 @@ func newStoreGCCmd() *cobra.Command {
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if cmd.Flags().Changed("grace") && graceDay < 1 {
+				return fmt.Errorf("--grace %d: must be at least 1", graceDay)
+			}
 			dirs, err := storeLayerDirs(layer)
 			if err != nil {
 				return err

@@ -683,3 +683,29 @@ func TestScanMergesTypes(t *testing.T) {
 		t.Errorf("findings = %v", result.Findings)
 	}
 }
+
+// A file that cannot be read may be a script. It is reported, no pin is called stale over it, and an ignore line covers it.
+func TestAFileThatCannotBeReadIsReported(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every file")
+	}
+	root := projectRoot(t)
+	write(t, root, "run.sh", "#!/bin/bash\n#DEP: star/2.7.11b\n")
+	if err := os.Chmod(filepath.Join(root, "run.sh"), 0); err != nil {
+		t.Fatal(err)
+	}
+	l := New()
+	l.Pins["star/2.7.11b"] = pinOf("provenance/star--2.7.11b@aaaaaaaaaaaa")
+
+	result := scan(t, root)
+	unread := result.Unread()
+	if len(unread) != 1 || unread[0].Script != "run.sh" || unread[0].Reason != "cannot be read: permission denied" {
+		t.Fatalf("unread = %+v", unread)
+	}
+	if stale := StalePins(l, result); len(stale) != 0 {
+		t.Errorf("stale = %v, want none", stale)
+	}
+	if got, err := ScriptsMatching(root, "/run.sh"); err != nil || len(got) != 1 {
+		t.Errorf("ScriptsMatching = %v, %v, want the file", got, err)
+	}
+}

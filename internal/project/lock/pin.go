@@ -692,7 +692,11 @@ func MatchPinFor(l *Lock, v *Verified, request Request, distro string) (key stri
 
 // StalePins lists the pins no script declares any more, sorted.
 //   - The reserved base pin and a manual pin are never stale, since a scan cannot speak to whether they belong.
+//   - None is when a file could not be read, since it may declare any of them.
 func StalePins(l *Lock, result *ScanResult) []string {
+	if len(result.Unread()) > 0 {
+		return nil
+	}
 	requested := make(map[string]bool, len(result.Requests))
 	for _, request := range result.Requests {
 		for _, key := range request.PathCandidates() {

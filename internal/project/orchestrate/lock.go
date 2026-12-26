@@ -9,6 +9,9 @@ package orchestrate
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"strings"
 
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/config"
@@ -74,6 +77,9 @@ func Lock(ctx context.Context, root string, opts LockOptions) (*LockResult, erro
 	defer held.Close() //nolint:errcheck
 	scanned, err := lock.Scan(root, lock.ScanOptions{})
 	if err != nil {
+		return nil, err
+	}
+	if err := refuseUnread(scanned); err != nil {
 		return nil, err
 	}
 	current.AddArch(meta.NativeArch())
@@ -143,6 +149,21 @@ func Lock(ctx context.Context, root string, opts LockOptions) (*LockResult, erro
 		UnpinnedHelperOverlays: unpinnedOverlays, ManualPinUsage: usage,
 		NotBuiltHere: notBuiltHere, Dropped: dropped,
 	}, nil
+}
+
+// refuseUnread is the refusal to lock a project with files that cannot be read, or nil when there are none.
+func refuseUnread(scanned *lock.ScanResult) error {
+	unread := scanned.Unread()
+	if len(unread) == 0 {
+		return nil
+	}
+	var out strings.Builder
+	out.WriteString("the lock was not changed, because these files may be scripts and cannot be read:")
+	for _, f := range unread {
+		fmt.Fprintf(&out, "\n  %s: %s", f.Script, strings.TrimPrefix(f.Reason, "cannot be read: "))
+	}
+	out.WriteString("\nto leave a file out: `condatainer project ignore <path>`")
+	return errors.New(out.String())
 }
 
 // stalePins are the pins of l that no script declares, with the build each names.

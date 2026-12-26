@@ -115,6 +115,8 @@ type Finding struct {
 	Reason string `json:"reason"`
 	// Header marks a header the script's reader refused. Its Reason starts with the key.
 	Header bool `json:"-"`
+	// Unread marks a file that cannot be read, which may be a script.
+	Unread bool `json:"-"`
 }
 
 // ScanResult is what a project declares.
@@ -130,6 +132,17 @@ type ScanResult struct {
 	SymlinkedDirs []string
 }
 
+// Unread lists the findings about files that cannot be read. What they declare is not known.
+func (r *ScanResult) Unread() []Finding {
+	var out []Finding
+	for _, f := range r.Findings {
+		if f.Unread {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
 // ScanOptions tunes discovery.
 type ScanOptions struct {
 	// ExcludeDirs are additional directory names to skip anywhere in the tree.
@@ -142,6 +155,7 @@ type ScanOptions struct {
 //
 //   - A script is any regular file whose first line is an interpreter line `run` accepts, whatever its name.
 //   - Which directories and files are left out is decided by `members`.
+//   - A file that cannot be read is a finding, since it may be a script.
 //   - Only a script's header block declares, as at run time, so the scanner and the runtime read a script the same way.
 func Scan(root string, opts ScanOptions) (*ScanResult, error) {
 	m, err := newMembers(root, opts.ExcludeDirs)
@@ -160,7 +174,13 @@ func Scan(root string, opts ScanOptions) (*ScanResult, error) {
 			result.Scripts = append(result.Scripts, rel)
 		}
 		return err
-	}, func(path, rel string) { m.noteSymlink(path, rel, result) })
+	}, func(path, rel string) { m.noteSymlink(path, rel, result) }, func(rel string, err error) {
+		var at *fs.PathError
+		if errors.As(err, &at) {
+			err = at.Err
+		}
+		result.Findings = append(result.Findings, Finding{Script: rel, Unread: true, Reason: "cannot be read: " + err.Error()})
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -351,9 +371,9 @@ func parseRequest(key string) (module.Dep, error) {
 	return module.ParseDep(key)
 }
 
-// walkScripts calls visit for every script, and symlink for every symlink it skips of the project: a regular file, not a symlink, that the members rules keep and whose first line is an interpreter line `run` accepts.
+// walkScripts calls visit for every script, symlink for every symlink it skips, and unread for every file it cannot read, of the project: a regular file, not a symlink, that the members rules keep and whose first line is an interpreter line `run` accepts.
 //   - A directory symlink is never followed, and a symlinked script is not read: either can point outside the checkout, and a lock describes the checkout.
-func walkScripts(root string, m *members, visit func(path, rel string) error, symlink func(path, rel string)) error {
+func walkScripts(root string, m *members, visit func(path, rel string) error, symlink func(path, rel string), unread func(rel string, err error)) error {
 	return filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -387,7 +407,14 @@ func walkScripts(root string, m *members, visit func(path, rel string) error, sy
 			}
 			return nil
 		}
-		if ignored || notation.CheckShebangFile(path) != nil {
+		if ignored {
+			return nil
+		}
+		if err := notation.CheckShebangFile(path); err != nil {
+			// A file deleted since the folder was listed is not in the project.
+			if unread != nil && !errors.Is(err, notation.ErrShebang) && !errors.Is(err, fs.ErrNotExist) {
+				unread(relSlash, err)
+			}
 			return nil
 		}
 		return visit(path, relSlash)

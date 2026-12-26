@@ -82,6 +82,8 @@
   - It is applied after the `.gitignore` files and has no `!` line.
   - A file `.gitignore` ignores is not part of the project. A lock that recorded it would make no sense, so bringing it back is an edit of `.gitignore`.
 - `run`, `create --needed-by` and `project lock` decide membership with the same rules (`IsMember`). A run and a lock cannot disagree about which scripts a project owns.
+- A file that cannot be read may be a script, so `project lock` refuses. Skipping it would drop the pins only that script declares.
+  - `project status` and `project validate` report it and call no pin stale, since it may declare any of them.
 - `project ignore` stores each line anchored at the root, so a line means the same from any directory.
   - It skips a path `.gitignore` already covers, since that file is already out of the project.
   - A typed path is read from the current directory, because it is naturally typed there.

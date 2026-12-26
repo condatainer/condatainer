@@ -13,8 +13,8 @@ Use the `avail` command to explore available build recipes:
 
 ```bash
 condatainer avail                # every recipe
-condatainer avail salmon         # names containing "salmon"
-condatainer avail grch38 salmon  # names containing both
+condatainer avail salmon         # name or description contains "salmon"
+condatainer avail grch38 salmon  # contains both words
 condatainer avail 'grch38/*'     # wildcards and regex also work
 condatainer avail --type app,os  # only software and operating systems
 ```
@@ -485,12 +485,27 @@ bad.sh:5: #NCPU: "0" is not a positive whole number
 ## Manage
 
 ```bash
-condatainer list                    # List everything installed, grouped by directory
-condatainer list salmon             # List installed containing "salmon"
-condatainer info salmon/2.7.0       # Show details and environment variables
-condatainer create -u salmon/2.7.0  # Rebuild an installed overlay
-condatainer remove samtools/1.22    # Delete an overlay (prompts for confirmation)
+condatainer list                           # List everything installed, by layer
+condatainer list salmon                    # List installed containing "salmon"
+condatainer info salmon/2.7.0              # Show details and environment variables
+condatainer info --validate salmon/2.7.0   # Also check the file for damage
+condatainer create -u salmon/2.7.0         # Rebuild an installed overlay
 ```
 
-- `remove` refuses an overlay that is write-protected or in use.
+- A [layer](layers.md) is a directory that holds overlays, such as your own or your group's.
 - `create -u` works on an overlay in use. See [Updating an Overlay](layers.md#updating-an-overlay).
+
+### Remove an overlay
+
+Name what to remove, or give the path of an overlay file:
+
+```bash
+condatainer remove samtools/1.22                # One overlay
+condatainer remove samtools/1.22 fastqc/0.12.1  # Several, each by its full name
+condatainer remove salmon                       # Every overlay with "salmon" in its name
+condatainer remove old/env.img tools.sqf        # Overlay files, by path
+```
+
+- It lists what it found, and asks before it removes anything.
+- An overlay that is write-protected or in use is kept.
+- Use `condatainer remove` for overlay files too. `rm` deletes a file that a container is using, which can break that container.

@@ -30,43 +30,84 @@ var envCmd = &cobra.Command{
 - ` + "`condatainer shell init`" + ` sets it up for bash, zsh and fish.`,
 }
 
+// What an env command needs, as its help says it.
+const (
+	needsEnv         = "Works only inside a container with an environment overlay."
+	needsWritableEnv = "Works only inside a container with a writable environment overlay."
+)
+
 func init() {
 	rootCmd.AddCommand(envCmd)
 
-	envCmd.AddCommand(newMicromambaCommand("install", "Install packages into the environment", runEnvInstall))
-	envCmd.AddCommand(newMicromambaCommand("update", "Update installed packages", runEnvMutation("update")))
-	envCmd.AddCommand(withRmAlias(newMicromambaCommand("remove", "Remove installed packages", runEnvMutation("remove"))))
-	envCmd.AddCommand(newMicromambaCommand("list", "List installed packages", runEnvRead("list")))
-	envCmd.AddCommand(newMicromambaCommand("export", "Print the environment specification", runEnvRead("env", "export")))
+	installCmd := newMicromambaCommand("install [flags] <package>...", "Install packages into the environment", needsWritableEnv, runEnvInstall)
+	installCmd.Example = `  condatainer env install samtools bcftools
+  condatainer env install 'python>=3.12' -c conda-forge
+  condatainer env install -f environment.yml`
+	installCmd.Flags().StringP("channel", "c", "", "Channel to install from (repeatable)")
+	installCmd.Flags().StringP("file", "f", "", "Install the packages listed in a file")
+	addChangeFlags(installCmd)
+
+	updateCmd := newMicromambaCommand("update [flags] [package]...", "Update installed packages", needsWritableEnv, runEnvMutation("update"))
+	updateCmd.Example = `  condatainer env update samtools
+  condatainer env update --all`
+	updateCmd.Flags().BoolP("all", "a", false, "Update every package")
+	addChangeFlags(updateCmd)
+
+	removeCmd := withRmAlias(newMicromambaCommand("remove [flags] <package>...", "Remove installed packages", needsWritableEnv, runEnvMutation("remove")))
+	removeCmd.Example = `  condatainer env remove samtools`
+	addChangeFlags(removeCmd)
+
+	listCmd := newMicromambaCommand("list [flags] [regex]", "List installed packages", needsEnv, runEnvRead("list"))
+	listCmd.Example = `  condatainer env list
+  condatainer env list '^r-'   # Names that start with r-
+  condatainer env list -f zlib`
+	listCmd.Flags().BoolP("full-name", "f", false, "Match the whole package name")
+	listCmd.Flags().Bool("json", false, "Print the list as JSON")
+
+	exportCmd := newMicromambaCommand("export [flags]", "Print the environment specification", needsEnv, runEnvRead("env", "export"))
+	exportCmd.Example = `  condatainer env export > environment.yml
+  condatainer env export --from-history`
+	exportCmd.Flags().Bool("from-history", false, "List only the packages you asked for, not what they need")
+	exportCmd.Flags().Bool("no-build", false, "Leave out the build strings")
+
 	// Search needs a writable overlay so its repodata cache lands in the overlay's own pkgs.
-	envCmd.AddCommand(newMicromambaCommand("search", "Search the channels for a package", runEnvMutation("search")))
-	envCmd.AddCommand(newMicromambaCommand("clean", "Clean the package caches", runEnvMutation("clean")))
+	searchCmd := newMicromambaCommand("search [flags] <package>", "Search the channels for a package", needsWritableEnv, runEnvMutation("search"))
+	searchCmd.Example = `  condatainer env search samtools
+  condatainer env search 'samtools>=1.20'`
+	searchCmd.Flags().StringP("channel", "c", "", "Channel to search (repeatable)")
+
+	cleanCmd := newMicromambaCommand("clean [flags]", "Clean the package caches", needsWritableEnv, runEnvMutation("clean"))
+	cleanCmd.Example = `  condatainer env clean --all`
+	cleanCmd.Flags().BoolP("all", "a", false, "Remove the cached index, tarballs and unused packages")
+	cleanCmd.Flags().BoolP("yes", "y", false, "Do not ask")
+
+	envCmd.AddCommand(installCmd, updateCmd, removeCmd, listCmd, exportCmd, searchCmd, cleanCmd)
 
 	channelsCmd := &cobra.Command{Use: "channels", Short: "Manage the environment's Conda channels"}
 	channelsCmd.AddCommand(
-		envStructuredCommand("list", "List the channels, highest priority first", cobra.NoArgs, runEnvChannelsList),
-		envStructuredCommand("append [flags] <channel>", "Add a channel with the lowest priority", cobra.ExactArgs(1), runEnvChannelsAppend),
-		envStructuredCommand("prepend [flags] <channel>", "Add a channel with the highest priority", cobra.ExactArgs(1), runEnvChannelsPrepend),
-		withRmAlias(envStructuredCommand("remove [flags] <channel>", "Remove a channel", cobra.ExactArgs(1), runEnvChannelsRemove)),
+		envStructuredCommand("list", "List the channels, highest priority first", needsEnv, cobra.NoArgs, runEnvChannelsList),
+		envStructuredCommand("append [flags] <channel>", "Add a channel with the lowest priority", needsWritableEnv, cobra.ExactArgs(1), runEnvChannelsAppend),
+		envStructuredCommand("prepend [flags] <channel>", "Add a channel with the highest priority", needsWritableEnv, cobra.ExactArgs(1), runEnvChannelsPrepend),
+		withRmAlias(envStructuredCommand("remove [flags] <channel>", "Remove a channel", needsWritableEnv, cobra.ExactArgs(1), runEnvChannelsRemove)),
 	)
 	envCmd.AddCommand(channelsCmd)
 
 	pinCmd := &cobra.Command{Use: "pin", Short: "Keep packages at a chosen version"}
 	pinCmd.AddCommand(
-		envStructuredCommand("list", "List the pinned packages", cobra.NoArgs, runEnvPinList),
-		envStructuredCommand("add [flags] <spec>", "Pin a package; a bare name pins the installed version", cobra.ExactArgs(1), runEnvPinAdd),
-		withRmAlias(envStructuredCommand("remove [flags] <package>", "Unpin a package", cobra.ExactArgs(1), runEnvPinRemove)),
+		envStructuredCommand("list", "List the pinned packages", needsEnv, cobra.NoArgs, runEnvPinList),
+		envStructuredCommand("add [flags] <spec>", "Pin a package; a bare name pins the installed version", needsWritableEnv, cobra.ExactArgs(1), runEnvPinAdd),
+		withRmAlias(envStructuredCommand("remove [flags] <package>", "Unpin a package", needsWritableEnv, cobra.ExactArgs(1), runEnvPinRemove)),
 	)
 	envCmd.AddCommand(pinCmd)
 
 	reactivateCmd := envStructuredCommand("reactivate",
-		"Print a shell snippet that reruns the activation scripts",
+		"Print a shell snippet that reruns the activation scripts", needsEnv,
 		cobra.NoArgs, runEnvReactivate)
 	choiceFlag(reactivateCmd, &reactivateShell, "shell", "", shell.Choices, "Shell to write for", " (default: detected)")
 	envCmd.AddCommand(reactivateCmd)
 
 	hookCmd := envStructuredCommand("hook",
-		"Print the mm shell function and its completion",
+		"Print the mm shell function and its completion", "Prints nothing without an environment overlay.",
 		cobra.NoArgs, runEnvHook)
 	hookCmd.Hidden = true
 	choiceFlag(hookCmd, &hookShell, "shell", "", shell.Choices, "Shell to write for", " (default: detected)")
@@ -79,20 +120,57 @@ func withRmAlias(c *cobra.Command) *cobra.Command {
 	return c
 }
 
-func envStructuredCommand(use, short string, args cobra.PositionalArgs, run envRunFunc) *cobra.Command {
-	return &cobra.Command{Use: use, Short: short, Args: args, RunE: run, SilenceUsage: true}
+// envStructuredCommand returns a command of CondaTainer's own. Its help adds needs, what the command works on, to short.
+func envStructuredCommand(use, short, needs string, args cobra.PositionalArgs, run envRunFunc) *cobra.Command {
+	return &cobra.Command{Use: use, Short: short, Long: short + ".\n\n" + needs, Args: args, RunE: run, SilenceUsage: true}
 }
 
 type envRunFunc func(*cobra.Command, []string) error
 
-func newMicromambaCommand(name, short string, run envRunFunc) *cobra.Command {
+// newMicromambaCommand returns a command that passes its arguments to micromamba as they were typed.
+//   - Its flags are declared for the help and the completion only. Micromamba reads them.
+//   - A call for help is answered here, so it needs no container and no environment.
+func newMicromambaCommand(use, short, needs string, run envRunFunc) *cobra.Command {
 	return &cobra.Command{
-		Use:                name + " [micromamba arguments...]",
+		Use:                use,
 		Short:              short,
+		Long:               short + ".\n\n" + needs,
 		DisableFlagParsing: true,
 		SilenceUsage:       true,
-		RunE:               run,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if asksForHelp(args) {
+				printMicromambaHelp(cmd)
+				return nil
+			}
+			return run(cmd, args)
+		},
 	}
+}
+
+// addChangeFlags declares the flags of the commands that change the installed packages.
+func addChangeFlags(cmd *cobra.Command) {
+	cmd.Flags().Bool("dry-run", false, "Show what would change, and change nothing")
+	cmd.Flags().BoolP("yes", "y", false, "Do not ask")
+}
+
+// asksForHelp reports whether args hold -h or --help before a "--".
+func asksForHelp(args []string) bool {
+	for _, arg := range args {
+		switch arg {
+		case "-h", "--help":
+			return true
+		case "--":
+			return false
+		}
+	}
+	return false
+}
+
+// printMicromambaHelp prints the help of cmd without the global flags, which micromamba does not all take.
+func printMicromambaHelp(cmd *cobra.Command) {
+	cmd.InitDefaultHelpFlag()
+	fmt.Fprintf(cmd.OutOrStdout(), "%s\n\nUsage:\n  %s\n\nExamples:\n%s\n\nFlags:\n%s",
+		cmd.Long, cmd.UseLine(), cmd.Example, cmd.LocalNonPersistentFlags().FlagUsages())
 }
 
 func envIO(cmd *cobra.Command) condapkg.IO {

@@ -200,7 +200,7 @@ func download(ctx context.Context, repository *remote.Repository, manifest ocisp
 		total += positiveSize(layer.Size)
 	}
 
-	f, err := os.OpenFile(destPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	f, err := utils.CreateFileNew(destPath)
 	if err != nil {
 		return fmt.Errorf("cannot create %s: %w", destPath, err)
 	}

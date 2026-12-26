@@ -303,6 +303,9 @@ func packFromSIF(ctx context.Context, b *BuildObject, sifPath, metaDir, targetPa
 	offsetArg := "offset=" + strconv.FormatInt(part.Offset, 10)
 
 	mounts := []freeze.Mount{{Bin: squashfuseBin, Args: []string{"-o", offsetArg, sifPath}, Path: mnt}}
+	if err := utils.CreateFileEmpty(targetPath); err != nil {
+		return fmt.Errorf("cannot create %s: %w", targetPath, err)
+	}
 	stopFlush := flushWhilePacking(targetPath)
 	runErr := freeze.MountedRun(ctx, mounts, []string{sifPath, metaDir, targetPath, mksquashfsBin}, script, io)
 	stopFlush()

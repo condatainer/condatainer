@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -206,8 +207,17 @@ func TestPackedImageMetadataIsReadable(t *testing.T) {
 	}
 
 	out := filepath.Join(t.TempDir(), "samtools--1.21.sqf")
-	if err := createSquashfs(t.Context(), b, false, b.ws.CntDir, metaDir, out); err != nil {
+	if err := os.Chmod(filepath.Dir(out), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := syscall.Umask(0o002)
+	err = createSquashfs(t.Context(), b, false, b.ws.CntDir, metaDir, out)
+	syscall.Umask(old)
+	if err != nil {
 		t.Fatalf("createSquashfs: %v", err)
+	}
+	if info, err := os.Stat(out); err != nil || info.Mode().Perm() != 0o664 {
+		t.Errorf("packed image = %v, %v; want the permissions the umask gives, 0664", info, err)
 	}
 
 	manifest, err := meta.ReadManifest(out)

@@ -261,6 +261,16 @@ func CreateFileNew(path string) (*os.File, error) {
 	return f, withHomeHint(err, path)
 }
 
+// CreateFileEmpty is CreateFileWritable for a file that another program fills in.
+//   - mksquashfs keeps the permissions of a file it writes over, and gives one it creates no group write whatever the umask.
+func CreateFileEmpty(path string) error {
+	f, err := CreateFileWritable(path)
+	if err != nil {
+		return err
+	}
+	return f.Close()
+}
+
 // ShareWithParentGroup grants the group g+rw (plus g+x on dirs and executables) when
 // path's parent is group-writable, and does nothing otherwise — so files land
 // group-writable in a shared "2775" install and untouched in a personal one.

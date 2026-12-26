@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -387,6 +388,29 @@ func TestPullInstallsGroupWritableIntoASharedDirectory(t *testing.T) {
 	}
 	if info.Mode().Perm()&0o060 != 0o060 {
 		t.Errorf("installed mode is %v, want group read-write in a shared directory", info.Mode().Perm())
+	}
+}
+
+// A pulled overlay has the permissions the umask gives any new file, not the owner's alone.
+func TestPullFollowsTheUmask(t *testing.T) {
+	for umask, want := range map[int]os.FileMode{0o022: 0o644, 0o027: 0o640, 0o077: 0o600} {
+		p := newPullFixture(t)
+		if err := os.Chmod(p.destDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		old := syscall.Umask(umask)
+		err := p.pull(context.Background())
+		syscall.Umask(old)
+		if err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Stat(p.destPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := info.Mode().Perm(); got != want {
+			t.Errorf("umask %04o: installed as %04o, want %04o", umask, got, want)
+		}
 	}
 }
 

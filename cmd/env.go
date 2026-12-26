@@ -3,6 +3,7 @@ package cmd
 import (
 	"fmt"
 	"os"
+	"strings"
 
 	condapkg "github.com/condatainer/condatainer/internal/conda"
 	"github.com/condatainer/condatainer/internal/shell"
@@ -142,9 +143,59 @@ func newMicromambaCommand(use, short, needs string, run envRunFunc) *cobra.Comma
 				printMicromambaHelp(cmd)
 				return nil
 			}
+			if err := refuseOtherEnvironment(cmd, args); err != nil {
+				return err
+			}
 			return run(cmd, args)
 		},
 	}
+}
+
+const (
+	mountedEnvOnly = "the command works on the environment of this container"
+	ownSettings    = "the environment has its own settings"
+)
+
+// refusedOptions are the micromamba options that name another environment or other settings, each with why it is refused.
+var refusedOptions = map[string]string{
+	"--prefix":          mountedEnvOnly,
+	"--name":            mountedEnvOnly,
+	"--root-prefix":     mountedEnvOnly,
+	"--relocate-prefix": mountedEnvOnly,
+	"--rc-file":         ownSettings,
+	"--no-rc":           ownSettings,
+}
+
+// refusedShort are the short forms of refusedOptions. The -p of clean is --packages, so clean has none.
+var refusedShort = map[rune]string{'p': "--prefix", 'n': "--name", 'r': "--root-prefix"}
+
+// refuseOtherEnvironment refuses args that hold one of refusedOptions before a "--".
+//   - Short flags may be joined, as in -yp. The letters after one that takes a value are its value.
+func refuseOtherEnvironment(cmd *cobra.Command, args []string) error {
+	for _, arg := range args {
+		if arg == "--" {
+			return nil
+		}
+		if strings.HasPrefix(arg, "--") {
+			name, _, _ := strings.Cut(arg, "=")
+			if why := refusedOptions[name]; why != "" {
+				return fmt.Errorf("%s cannot be used here: %s", name, why)
+			}
+			continue
+		}
+		if !strings.HasPrefix(arg, "-") || cmd.Name() == "clean" {
+			continue
+		}
+		for _, letter := range arg[1:] {
+			if name := refusedShort[letter]; name != "" {
+				return fmt.Errorf("-%c (%s) cannot be used here: %s", letter, name, refusedOptions[name])
+			}
+			if f := cmd.Flags().ShorthandLookup(string(letter)); f != nil && f.NoOptDefVal == "" {
+				break
+			}
+		}
+	}
+	return nil
 }
 
 // addChangeFlags declares the flags of the commands that change the installed packages.

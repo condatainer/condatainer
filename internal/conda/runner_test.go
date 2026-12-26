@@ -15,7 +15,7 @@ func TestInstallCreatesFreshPrefixWithNoRCAndExplicitChannels(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := readArgumentLines(t, argsPath)
-	want := []string{"--no-rc", "install", "-c", "pytorch", "-c", "conda-forge", "-c", "bioconda", "-y", "-c", "pytorch", "python"}
+	want := []string{"--no-rc", "install", "--prefix", env.Root, "-c", "pytorch", "-c", "conda-forge", "-c", "bioconda", "-y", "-c", "pytorch", "python"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("micromamba args = %v, want %v", got, want)
 	}
@@ -28,13 +28,23 @@ func TestInstallCreatesFreshPrefixWithNoRCAndExplicitChannels(t *testing.T) {
 	}
 }
 
+func TestInstallDryRunSavesNoChannels(t *testing.T) {
+	env, _ := fakeEnvironment(t)
+	if err := env.Install(context.Background(), []string{"--dry-run", "-c", "pytorch", "python"}, IO{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(env.CondarcPath); !os.IsNotExist(err) {
+		t.Errorf("a dry run wrote %s: %v", env.CondarcPath, err)
+	}
+}
+
 func TestInstallCreatesEmptyPrefixWithoutInjectingPackage(t *testing.T) {
 	env, argsPath := fakeEnvironment(t)
 	env.DefaultChannels = []string{"internal", "conda-forge"}
 	if err := env.Install(context.Background(), nil, IO{}); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := readArgumentLines(t, argsPath), []string{"--no-rc", "install", "-c", "internal", "-c", "conda-forge"}; !reflect.DeepEqual(got, want) {
+	if got, want := readArgumentLines(t, argsPath), []string{"--no-rc", "install", "--prefix", env.Root, "-c", "internal", "-c", "conda-forge"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("micromamba args = %v, want %v", got, want)
 	}
 	channels, err := ReadChannels(env.CondarcPath)
@@ -56,7 +66,7 @@ func TestProjectChannelsFromEnvironmentFileWithoutChangingArgs(t *testing.T) {
 	if err := env.Install(context.Background(), args, IO{}); err != nil {
 		t.Fatal(err)
 	}
-	wantArgs := []string{"--no-rc", "install", "-c", "bioconda", "-c", "conda-forge"}
+	wantArgs := []string{"--no-rc", "install", "--prefix", env.Root, "-c", "bioconda", "-c", "conda-forge"}
 	wantArgs = append(wantArgs, args...)
 	if got := readArgumentLines(t, argsPath); !reflect.DeepEqual(got, wantArgs) {
 		t.Fatalf("micromamba args = %v, want %v", got, wantArgs)
@@ -80,7 +90,7 @@ func TestFreshInstallPreservesExistingProjectCondarc(t *testing.T) {
 	if err := env.Install(context.Background(), args, IO{}); err != nil {
 		t.Fatal(err)
 	}
-	wantArgs := append([]string{"--rc-file", env.CondarcPath, "install"}, args...)
+	wantArgs := append([]string{"--rc-file", env.CondarcPath, "install", "--prefix", env.Root}, args...)
 	if got := readArgumentLines(t, argsPath); !reflect.DeepEqual(got, wantArgs) {
 		t.Fatalf("micromamba args = %v, want %v", got, wantArgs)
 	}
@@ -109,7 +119,7 @@ func TestInstallUsesSavedConfigForInitializedPrefix(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := readArgumentLines(t, argsPath)
-	want := []string{"--rc-file", env.CondarcPath, "install", "numpy"}
+	want := []string{"--rc-file", env.CondarcPath, "install", "--prefix", env.Root, "numpy"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("micromamba args = %v, want %v", got, want)
 	}
@@ -117,11 +127,23 @@ func TestInstallUsesSavedConfigForInitializedPrefix(t *testing.T) {
 
 func TestRunForwardsUnknownArgumentsUnchanged(t *testing.T) {
 	env, argsPath := fakeEnvironment(t)
-	args := []string{"update", "--future-option", "value", "numpy"}
+	args := []string{"remove", "--future-option", "value", "numpy"}
 	if err := env.Run(context.Background(), IO{}, args...); err != nil {
 		t.Fatal(err)
 	}
 	want := append([]string{"--no-rc"}, args...)
+	if got := readArgumentLines(t, argsPath); !reflect.DeepEqual(got, want) {
+		t.Fatalf("micromamba args = %v, want %v", got, want)
+	}
+}
+
+// The name: of an environment file would select another environment, unless the prefix is an option.
+func TestUpdateNamesThePrefix(t *testing.T) {
+	env, argsPath := fakeEnvironment(t)
+	if err := env.Run(context.Background(), IO{}, "update", "-f", "environment.yml"); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"--no-rc", "update", "--prefix", env.Root, "-f", "environment.yml"}
 	if got := readArgumentLines(t, argsPath); !reflect.DeepEqual(got, want) {
 		t.Fatalf("micromamba args = %v, want %v", got, want)
 	}

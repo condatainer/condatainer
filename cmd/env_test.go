@@ -99,3 +99,36 @@ func TestEnvFlagsAreMicromambas(t *testing.T) {
 		})
 	}
 }
+
+func TestEnvRefusesAnotherEnvironment(t *testing.T) {
+	command := func(name string) *cobra.Command {
+		c, _, err := envCmd.Find([]string{name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	for _, tc := range []struct {
+		name, args, refused string
+	}{
+		{"install", "--prefix /x zlib", "--prefix"},
+		{"install", "--prefix=/x zlib", "--prefix"},
+		{"install", "-p /x zlib", "--prefix"},
+		{"install", "-yp/x zlib", "--prefix"},
+		{"list", "-n other", "--name"},
+		{"search", "-r /x zlib", "--root-prefix"},
+		{"export", "--relocate-prefix /x", "--relocate-prefix"},
+		{"update", "--rc-file x --all", "--rc-file"},
+		{"clean", "--no-rc", "--no-rc"},
+		{"install", "-cpytorch -y zlib", ""},
+		{"install", "-fpins.yml", ""},
+		{"install", "--no-pin zlib", ""},
+		{"clean", "-p", ""},
+		{"list", "-- -p", ""},
+	} {
+		err := refuseOtherEnvironment(command(tc.name), strings.Fields(tc.args))
+		if (err != nil) != (tc.refused != "") || err != nil && !strings.Contains(err.Error(), tc.refused) {
+			t.Errorf("%s %s: got %v, want refused %q", tc.name, tc.args, err, tc.refused)
+		}
+	}
+}

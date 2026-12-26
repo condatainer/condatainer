@@ -507,6 +507,7 @@ func applyEntry(root string, l *Lock, key string, entry PinEntry) error {
 
 // applyWith is applyEntry for a pin that wrote the entries at vendored, given the verification of the pin before it.
 //   - Only the entries prior does not hold are read.
+//   - A problem of another pin that was there before does not refuse this one.
 //   - The verification returned is the one for the lock as it stands, including after a refusal.
 func applyWith(root string, l *Lock, key string, entry PinEntry, prior *Verified, vendored []string) (*Verified, error) {
 	previous, had := l.Pins[key]
@@ -521,9 +522,16 @@ func applyWith(root string, l *Lock, key string, entry PinEntry, prior *Verified
 		} else {
 			delete(l.Pins, key)
 		}
-		verified, _ = verified.with(root, l, nil)
-		return verified, fmt.Errorf("%w: pinning %s leaves the project invalid:\n  %s",
-			ErrInvalid, key, joinProblems(problems))
+		without, before := verified.with(root, l, nil)
+		own, _ := reach(verified.Entries, entry.Paths())
+		problems = slices.DeleteFunc(problems, func(p Problem) bool {
+			return p.Request != key && !own[p.Artifact] && slices.Contains(before, p)
+		})
+		if len(problems) > 0 {
+			return without, fmt.Errorf("%w: pinning %s leaves the project invalid:\n  %s",
+				ErrInvalid, key, joinProblems(problems))
+		}
+		l.Pins[key] = entry
 	}
 	l.AddArch(meta.NativeArch())
 	return publish(root, l, verified)
@@ -705,6 +713,7 @@ func StalePins(l *Lock, result *ScanResult) []string {
 // Reconcile rescans a project and drops pins nothing requests any more,
 // reporting what remains needPin. It never invents a pin: choosing an
 // artifact is an explicit act.
+//   - A pin whose records are missing or damaged is kept, for Repair.
 func Reconcile(root string, l *Lock, result *ScanResult) (needPin []Request) {
 	for _, key := range StalePins(l, result) {
 		delete(l.Pins, key)
@@ -718,28 +727,51 @@ func Reconcile(root string, l *Lock, result *ScanResult) (needPin []Request) {
 		if !request.Kind.Pinnable() {
 			continue
 		}
-		key, pin, ok := MatchPin(l, verified, request)
+		_, pin, ok := MatchPin(l, verified, request)
 		if !ok {
 			needPin = append(needPin, request)
 			continue
 		}
-		// A key that no longer verifies is dropped; the pin goes with its last one.
-		for arch, artifact := range pin.Artifacts {
-			if _, valid := verified.Entries[artifact]; !valid {
-				delete(pin.Artifacts, arch)
-			}
-		}
-		if len(pin.Artifacts) == 0 {
-			delete(l.Pins, key)
-			needPin = append(needPin, request)
-			continue
-		}
-		l.Pins[key] = pin
 		if _, answered := pin.For(host); !answered && !verified.excludes(pin, host) {
 			needPin = append(needPin, request)
 		}
 	}
 	return needPin
+}
+
+// Repair writes again the records of each pin of this machine that are missing or damaged, from the installed overlay.
+//   - It changes no pin. A pin whose build is not here is kept and reported in failed.
+//   - repaired are the pins it wrote records for, sorted.
+func Repair(root string, l *Lock, opts PinOptions) (repaired []string, failed []error) {
+	verified, _ := Verify(root, l)
+	if !verified.incomplete {
+		return nil, nil
+	}
+	for _, key := range l.Requests() {
+		artifact, ok := l.Pins[key].For(meta.NativeArch())
+		if !ok || verified.whole(artifact) {
+			continue
+		}
+		name, identity, _ := strings.Cut(filepath.Base(artifact), "@")
+		request, target := key, identity
+		switch {
+		case strings.HasPrefix(key, PathPrefix):
+			target = ""
+		case key == BaseKey:
+			request = image.DecodeArtifactName(name)
+		}
+		pinned, err := Pin(root, request, target, opts)
+		switch {
+		case err == nil && pinned.Artifact == artifact:
+			repaired = append(repaired, key)
+		case err == nil || errors.Is(err, ErrNoCandidate):
+			failed = append(failed, fmt.Errorf(
+				"%s: its files in cnt-lock/ are missing or damaged, and the pinned build %s is not installed here", key, identity))
+		default:
+			failed = append(failed, fmt.Errorf("%s: cannot copy its files into cnt-lock/ again: %w", key, err))
+		}
+	}
+	return repaired, failed
 }
 
 // PinAll resolves every request in unpinned and records what it found, so a lock

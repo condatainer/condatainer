@@ -383,6 +383,10 @@ A pin answers for its own keys. A build dependency only has to leave its depende
 - Publish marshals, writes a sibling, renames, then prunes. A failure before the rename leaves the old lock authoritative.
 - Remotes are reconciled before marshalling, so the written bytes never name an artifact the closure no longer reaches.
 - A re-pin at a new identity leaves the old directory until Publish prunes it.
-- An artifact directory is staged as a dotted sibling and renamed in. An existing entry is never rewritten, since one name and identity has one set of records.
+- An artifact directory is staged as a dotted sibling and renamed in. An existing entry that verifies is never rewritten, since one name and identity has one set of records.
 - Dotted names are invisible to the listing, so a write in progress is not a validation problem.
 - Prune leaves unreadable entries alone. Deleting on a read error would turn a corrupt file into data loss.
+- Prune removes nothing while a pin's records are missing or damaged. What they led to cannot be told from an orphan.
+- `project lock` never moves a pin because its records are broken. The pin still names one build, and another build of the name is a choice only `project pin` makes.
+  - It writes the records again when that build is installed here, and otherwise fails and keeps the pin.
+  - A broken pin does not refuse the others. One damaged file would stop the whole project from being locked.

@@ -29,7 +29,9 @@ type LockResult struct {
 	Current *lock.Lock
 	Pinned  []*lock.Pinned
 	Failed  []error
-	Scanned *lock.ScanResult
+	// Repaired are the pins whose records were written again.
+	Repaired []string
+	Scanned  *lock.ScanResult
 	// Verified is the verification of Current as the run left it. The caller reports from it instead of verifying again.
 	Verified *lock.Verified
 	// Upstream maps a vendored artifact to the repository recordUpstream
@@ -63,7 +65,7 @@ type DroppedPin struct {
 }
 
 // Lock creates or updates root's lock from its #DEP: declarations: scan,
-// reconcile, pin, derive the base, and report.
+// reconcile, repair, pin, derive the base, and report.
 func Lock(ctx context.Context, root string, opts LockOptions) (*LockResult, error) {
 	current, held, err := lock.LoadForWrite(ctx, root)
 	if err != nil {
@@ -77,6 +79,7 @@ func Lock(ctx context.Context, root string, opts LockOptions) (*LockResult, erro
 	current.AddArch(meta.NativeArch())
 	dropped := stalePins(root, current, scanned)
 	unpinned := lock.Reconcile(root, current, scanned)
+	repaired, failed := lock.Repair(root, current, lock.PinOptions{})
 	if err := lock.Publish(root, current); err != nil {
 		return nil, err
 	}
@@ -84,7 +87,8 @@ func Lock(ctx context.Context, root string, opts LockOptions) (*LockResult, erro
 	// Pinning is what makes this a lock rather than a scan: a declaration
 	// names what is needed, and the lock has to say which exact build
 	// answers it.
-	pinned, failed := lock.PinAll(root, current, unpinned, lock.PinOptions{})
+	pinned, notPinned := lock.PinAll(root, current, unpinned, lock.PinOptions{})
+	failed = append(failed, notPinned...)
 	upstream := map[string]string{}
 	for _, p := range pinned {
 		for artifact, remote := range RecordUpstream(ctx, root, current, p) {
@@ -132,7 +136,7 @@ func Lock(ctx context.Context, root string, opts LockOptions) (*LockResult, erro
 	}
 
 	return &LockResult{
-		Root: root, Current: current, Pinned: pinned, Failed: failed, Scanned: scanned, Verified: verified,
+		Root: root, Current: current, Pinned: pinned, Failed: failed, Repaired: repaired, Scanned: scanned, Verified: verified,
 		Upstream: upstream, UnpublishedFrozenEnv: unpublished,
 		ChangedFiles:           project.ChangedFiles(root, current, verified),
 		WritableOverlays:       writable,

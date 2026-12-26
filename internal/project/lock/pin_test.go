@@ -270,26 +270,47 @@ func TestReconcileDropsStaleAndReportsWhatNeedsPinning(t *testing.T) {
 	}
 }
 
-// A pin whose artifact stopped verifying is dropped and re-reported, so a
-// lock never keeps pointing at something broken.
-func TestReconcileDropsAnInvalidPin(t *testing.T) {
+// Records that are missing or damaged are written again from the pinned build. No other build takes the pin,
+// and its broken records stop neither another pin nor keep it from being repaired later.
+func TestRepairWritesRecordsAgainAndKeepsThePin(t *testing.T) {
+	path, manifest := packArtifact(t, "star--2.7.11b.sqf", "star/2.7.11b", "#TYPE:app\necho star\n")
+	opts := PinOptions{SearchDirs: []string{filepath.Dir(path)}}
 	root := projectRoot(t)
-	app, appFiles := recipeArtifact(t, "star/2.7.11b", "echo star\n")
-	appPath := vendor(t, root, app, appFiles)
-	if err := os.Remove(filepath.Join(Dir(root), appPath, meta.RecipeFileName)); err != nil {
-		t.Fatal(err)
-	}
-
+	installed := vendor(t, root, manifest, map[string][]byte{meta.RecipeFileName: []byte("#TYPE:app\necho star\n")})
+	dep, depFiles := recipeArtifact(t, "zlib/1.3", "echo zlib\n")
+	depPath := vendor(t, root, dep, depFiles)
+	gone, goneFiles := recipeArtifact(t, "cutadapt/5.0", "echo cutadapt\n", edge(dep))
+	absent := vendor(t, root, gone, goneFiles)
 	l := New()
-	l.Pins["star/2.7.11b"] = pinOf(appPath)
-	write(t, root, "run.sh", "#!/bin/bash\n#DEP: star/2.7.11b\nrun\n")
-
-	needPin := Reconcile(root, l, scan(t, root))
-	if _, kept := l.Pins["star/2.7.11b"]; kept {
-		t.Error("an invalid pin was kept")
+	l.Pins["star/2.7.11b"], l.Pins["cutadapt/5.0"] = pinOf(installed), pinOf(absent)
+	for _, artifact := range []string{installed, absent} {
+		if err := os.WriteFile(filepath.Join(Dir(root), artifact, meta.FileName), []byte("{"), 0o664); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if len(needPin) != 1 {
-		t.Fatalf("needPin = %#v", needPin)
+	write(t, root, "run.sh", "#!/bin/bash\n#DEP: star/2.7.11b\n#DEP: cutadapt/5.0\nrun\n")
+
+	if needPin := Reconcile(root, l, scan(t, root)); len(needPin) != 0 || len(l.Pins) != 2 {
+		t.Fatalf("needPin = %v, pins = %v, want both pins kept", needPin, l.Pins)
+	}
+	repaired, failed := Repair(root, l, opts)
+	if !reflect.DeepEqual(repaired, []string{"star/2.7.11b"}) || len(failed) != 1 ||
+		!strings.Contains(failed[0].Error(), "is not installed here") {
+		t.Fatalf("repaired = %v, failed = %v", repaired, failed)
+	}
+	if _, err := ReadEntry(root, installed); err != nil {
+		t.Errorf("the records do not verify after a repair: %v", err)
+	}
+
+	other, otherFiles := recipeArtifact(t, "samtools/1.24", "echo samtools\n")
+	if err := applyEntry(root, l, "samtools/1.24", pinOf(vendor(t, root, other, otherFiles))); err != nil {
+		t.Errorf("a broken pin refused another: %v", err)
+	}
+	if _, err := ReadEntry(root, depPath); err != nil {
+		t.Errorf("the records a broken pin was built from were pruned: %v", err)
+	}
+	if l.Pins["cutadapt/5.0"].Paths()[0] != absent {
+		t.Errorf("the broken pin moved to %v", l.Pins["cutadapt/5.0"].Paths())
 	}
 }
 

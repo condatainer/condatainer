@@ -97,9 +97,9 @@ func Resize(ctx context.Context, imagePath string, newSizeMB int, sparse bool) e
 	}
 
 	// Resize the filesystem to the exact target (handles grow and shrink).
-	action := "expand filesystem"
+	action := "expand"
 	if newSizeBytes < fsBytes {
-		action = "shrink filesystem"
+		action = "shrink"
 	}
 	log.Debug(fmt.Sprintf("%s to %s", action, newSize))
 	sizeArg := fmt.Sprintf("%dM", newSizeMB)

@@ -163,7 +163,7 @@ func createOverlayFile(ctx context.Context, opts *CreateOptions, filePath string
 	if execErr := cmd.Run(); execErr != nil {
 		cleanup()
 		return &tool.Error{
-			Op:      "inject structure",
+			Op:      "set up",
 			Path:    opts.Path,
 			Tool:    "debugfs",
 			Output:  debugBuf.String(),
@@ -183,7 +183,7 @@ func createOverlayFile(ctx context.Context, opts *CreateOptions, filePath string
 
 // createRawFile makes the empty image file at filePath, sparse when opts.Sparse and pre-allocated otherwise.
 func createRawFile(ctx context.Context, opts *CreateOptions, filePath string) error {
-	err := tool.RunCommand(ctx, "create_file", opts.Path, "dd",
+	err := tool.RunCommand(ctx, "create", opts.Path, "dd",
 		"if=/dev/zero", "of="+filePath, "bs=1M", "count=0", fmt.Sprintf("seek=%d", opts.SizeMB))
 	if err != nil {
 		return err

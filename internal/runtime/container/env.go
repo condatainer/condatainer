@@ -16,7 +16,6 @@ import (
 	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/image/tool"
 	"github.com/condatainer/condatainer/internal/notation"
-	"github.com/condatainer/condatainer/internal/toolpath"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
@@ -68,9 +67,8 @@ func resolveImage(cleanPath string) (Contribution, *Diagnostic) {
 	// and fails somewhere further downstream, where the cause is unrecognizable.
 	if err := compare.MountAllowed(rt); err != nil {
 		return Contribution{}, &Diagnostic{
-			Level: "warn",
-			Message: fmt.Sprintf("%s was %v; mounted, but contributes no environment.",
-				cleanPath, err),
+			Level:   "warn",
+			Message: fmt.Sprintf("%s: %v. Its PATH and variables are not set.", filepath.Base(cleanPath), err),
 		}
 	}
 
@@ -124,38 +122,25 @@ func inImageDir(path string) bool {
 }
 
 // degradeDiagnostic turns a failed runtime read into the message the user sees.
-//
-// The cases are kept apart so a broken host never reads as a broken image:
-// absent runtime metadata is expected for anything built before the format and
-// for a plain Apptainer .sif, while a present-but-unreadable document, or a
-// missing tool, is something the user can act on.
+//   - An image with no metadata is expected, such as a plain Apptainer .sif, so that is no warning.
+//   - A damaged image, and a read that failed for another reason, are told apart.
 func degradeDiagnostic(path string, err error) *Diagnostic {
-	name := path
+	name := filepath.Base(path)
 	switch {
 	case errors.Is(err, meta.ErrNoRuntime):
 		return &Diagnostic{
 			Level:   "info",
-			Message: fmt.Sprintf("%s has no CondaTainer metadata; mounted, but contributes no environment. Rebuild to add it.", name),
-		}
-	case errors.Is(err, meta.ErrInvalid), errors.Is(err, meta.ErrUnsupportedSchema):
-		return &Diagnostic{
-			Level:   "warn",
-			Message: fmt.Sprintf("%s has unreadable CondaTainer metadata: %v. Mounted, but contributes no environment.", name, err),
-		}
-	case errors.Is(err, toolpath.ErrToolMissing):
-		return &Diagnostic{
-			Level:   "warn",
-			Message: fmt.Sprintf("cannot read metadata from %s: %v. Install squashfs-tools to restore environment setup.", name, err),
+			Message: name + " has no CondaTainer metadata, so its PATH and variables are not set.",
 		}
 	case errors.Is(err, tool.ErrCorrupt):
 		return &Diagnostic{
 			Level:   "warn",
-			Message: fmt.Sprintf("%s is corrupt or not an overlay, so it contributes no environment.", name),
+			Message: name + " is damaged or not an overlay, so its PATH and variables are not set.",
 		}
 	default:
 		return &Diagnostic{
 			Level:   "warn",
-			Message: fmt.Sprintf("cannot read metadata from %s: %v. Mounted, but contributes no environment.", name, err),
+			Message: fmt.Sprintf("Cannot read the metadata of %s, so its PATH and variables are not set: %v", name, err),
 		}
 	}
 }

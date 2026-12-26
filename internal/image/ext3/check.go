@@ -137,5 +137,5 @@ func runE2fsck(ctx context.Context, path string, args ...string) (code int, err 
 	if code == fsckCorrected {
 		return code, nil
 	}
-	return code, &tool.Error{Op: "check integrity", Path: path, Tool: "e2fsck", Output: string(out), BaseErr: err}
+	return code, &tool.Error{Op: "check", Path: path, Tool: "e2fsck", Output: string(out), BaseErr: err}
 }

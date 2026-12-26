@@ -61,7 +61,7 @@ func ChownRecursively(ctx context.Context, imagePath string, uid, gid int, paths
 		return 0, ctx.Err()
 	}
 	if err != nil {
-		return 0, &tool.Error{Op: "chown", Path: absPath, Tool: "debugfs", Output: stderr.String(), BaseErr: err}
+		return 0, &tool.Error{Op: "change the owner in", Path: absPath, Tool: "debugfs", Output: stderr.String(), BaseErr: err}
 	}
 	if err := debugfsProblem(absPath, stderr.String()); err != nil {
 		return 0, err

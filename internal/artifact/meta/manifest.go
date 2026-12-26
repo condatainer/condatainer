@@ -12,6 +12,7 @@ import (
 
 	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/image/tool"
+	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // Path is where the manifest lives inside every image.
@@ -470,11 +471,11 @@ func ReadManifest(imagePath string) (Manifest, error) {
 	data, err := readRaw(imagePath, Path)
 	if err != nil {
 		if errors.Is(err, tool.ErrFileNotFound) {
-			return Manifest{}, fmt.Errorf("%w: %s", ErrNoManifest, imagePath)
+			return Manifest{}, utils.Refuse(ErrNoManifest, "%s has no CondaTainer manifest", filepath.Base(imagePath))
 		}
 		return Manifest{}, err
 	}
-	return DecodeManifest(data, imagePath)
+	return DecodeManifest(data, filepath.Base(imagePath))
 }
 
 // DecodeManifest turns a manifest document into a validated, normalized

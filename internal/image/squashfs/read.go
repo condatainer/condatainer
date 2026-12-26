@@ -97,7 +97,7 @@ func classifyStderr(stderr, sqfPath string) error {
 		strings.Contains(low, "file system corruption"),
 		strings.Contains(low, "failed to read/uncompress"):
 		utils.PrintDebug("unsquashfs on %s: %s", sqfPath, strings.TrimSpace(stderr))
-		return fmt.Errorf("%w: %s", tool.ErrCorrupt, sqfPath)
+		return utils.Refuse(tool.ErrCorrupt, "%s is damaged or not a SquashFS image", filepath.Base(sqfPath))
 	case strings.Contains(low, "permission denied"):
 		utils.PrintDebug("unsquashfs on %s: %s", sqfPath, strings.TrimSpace(stderr))
 		return fmt.Errorf("%w: %s: %w", tool.ErrUnreadable, sqfPath, fs.ErrPermission)

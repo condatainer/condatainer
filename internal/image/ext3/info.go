@@ -51,13 +51,13 @@ func GetStats(path string) (*Stats, error) {
 	// tune2fs -l lists the superblock info
 	tune2fsPath, err := toolpath.Resolve("tune2fs")
 	if err != nil {
-		return nil, &tool.Error{Op: "read stats", Path: path, Tool: "tune2fs", BaseErr: err}
+		return nil, &tool.Error{Op: "read", Path: path, Tool: "tune2fs", BaseErr: err}
 	}
 	cmd := exec.Command(tune2fsPath, "-l", path)
 	cmd.Env = append(os.Environ(), "LC_ALL=C", "LC_TIME=C")
 	out, err := cmd.Output()
 	if err != nil {
-		return nil, &tool.Error{Op: "read stats", Path: path, Tool: "tune2fs", BaseErr: err}
+		return nil, &tool.Error{Op: "read", Path: path, Tool: "tune2fs", BaseErr: err}
 	}
 
 	stats := &Stats{

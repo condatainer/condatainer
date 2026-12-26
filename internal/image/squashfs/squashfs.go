@@ -72,7 +72,7 @@ func TopLevel(sqfPath string) ([]string, error) {
 	cmd.Env = append(os.Environ(), "LC_ALL=C")
 	out, err := cmd.Output()
 	if err != nil {
-		return nil, &tool.Error{Op: "list", Path: sqfPath, Tool: "unsquashfs", BaseErr: err}
+		return nil, &tool.Error{Op: "read", Path: sqfPath, Tool: "unsquashfs", BaseErr: err}
 	}
 	seen := map[string]bool{}
 	for _, line := range strings.Split(string(out), "\n") {
@@ -199,7 +199,7 @@ func GetSquashFSStatsAt(path string, offset int64) (*SquashFSStats, error) {
 	cmd.Env = append(os.Environ(), "LC_ALL=C", "LC_TIME=C")
 	out, err := cmd.Output()
 	if err != nil {
-		return nil, &tool.Error{Op: "stat", Path: path, Tool: "unsquashfs", BaseErr: err}
+		return nil, &tool.Error{Op: "read", Path: path, Tool: "unsquashfs", BaseErr: err}
 	}
 
 	stats := &SquashFSStats{}

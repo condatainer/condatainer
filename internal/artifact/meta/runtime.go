@@ -12,6 +12,7 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact"
 	artifactcache "github.com/condatainer/condatainer/internal/artifact/cache"
 	"github.com/condatainer/condatainer/internal/image/tool"
+	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // runtimeMemo remembers each image's runtime verdict for the life of the process.
@@ -156,7 +157,7 @@ func ReadRuntimeWithCache(imagePath string, records artifactcache.Access) (Runti
 
 	if record, ok := records.Lookup(abs, fi); ok && record.RuntimeKnown {
 		if len(record.Runtime) == 0 {
-			return Runtime{}, fmt.Errorf("%w: %s", ErrNoRuntime, imagePath)
+			return Runtime{}, utils.Refuse(ErrNoRuntime, "%s has no CondaTainer metadata", filepath.Base(imagePath))
 		}
 		var rt Runtime
 		if err := json.Unmarshal(record.Runtime, &rt); err != nil {
@@ -194,11 +195,11 @@ func readRuntimeUncached(imagePath string) (Runtime, error) {
 	data, err := readRaw(imagePath, RuntimePath)
 	if err != nil {
 		if errors.Is(err, tool.ErrFileNotFound) {
-			return Runtime{}, fmt.Errorf("%w: %s", ErrNoRuntime, imagePath)
+			return Runtime{}, utils.Refuse(ErrNoRuntime, "%s has no CondaTainer metadata", filepath.Base(imagePath))
 		}
 		return Runtime{}, err
 	}
-	return DecodeRuntime(data, imagePath)
+	return DecodeRuntime(data, filepath.Base(imagePath))
 }
 
 // DecodeRuntime turns a runtime document into a validated, normalized Runtime.

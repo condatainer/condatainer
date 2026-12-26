@@ -147,7 +147,7 @@ func Setup(cfg SetupConfig) (*SetupResult, error) {
 					if clean, err := ext3.ShutDownCleanly(ol); err == nil && !clean {
 						imageDiagnostics = append(imageDiagnostics, Diagnostic{
 							Level:   "warn",
-							Message: fmt.Sprintf("%s was not shut down cleanly. Run `condatainer overlay check %s` to check it.", filepath.Base(ol), ol),
+							Message: fmt.Sprintf("%s was not shut down cleanly. Run `condatainer overlay check %s` to check it.", filepath.Base(ol), utils.ShellWord(ol)),
 						})
 					}
 				}
@@ -355,7 +355,7 @@ func AutoEnableFakeroot(lastImg string, writable bool, currentFakeroot bool) (bo
 	}
 	return false, nil, &ownerError{fmt.Sprintf(
 		"The files in %s belong to uid %d, not you (uid %d). Run `condatainer overlay chown %s` to take ownership of them.",
-		filepath.Base(lastImg), uid, os.Getuid(), lastImg)}
+		filepath.Base(lastImg), uid, os.Getuid(), utils.ShellWord(lastImg))}
 }
 
 // ensureSingleImage checks that at most one .img overlay is specified

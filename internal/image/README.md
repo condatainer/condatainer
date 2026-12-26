@@ -78,7 +78,7 @@ File operations on overlay images: create, resize, chown, check, lock, read a pa
   - A host apptainer mounts with its own `fuse2fs`, so a writable mount through it is checked first.
 - `dd` and `fallocate` are excluded. They are core-OS tools more universal than e2fsprogs.
 - Finding a tool is `internal/toolpath`'s job, not this package's. `internal/conda` needs the same lookup and is not under `internal/image`.
-- What stays in `tool` is interpreting an archive read: the failure hint text and the `ErrFileNotFound`, `ErrUnreadable` and `ErrCorrupt` sentinels.
+- What stays in `tool` is the text of a failed tool, which is what the tool itself printed and no guess at a fix, and the `ErrFileNotFound`, `ErrUnreadable` and `ErrCorrupt` sentinels.
 
 ## Archive reads
 

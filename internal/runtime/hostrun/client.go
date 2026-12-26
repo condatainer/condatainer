@@ -8,13 +8,24 @@ import (
 	"io"
 	"net"
 	"strconv"
+
+	"github.com/condatainer/condatainer/internal/config"
 )
 
-// ErrNoRelay means the container has no relay to ask.
-var ErrNoRelay = errors.New("this container has no host relay: start it from a launch that host_run.launch names")
+var (
+	// ErrNoRelay means the container has no relay to ask.
+	ErrNoRelay = errors.New("host-run is off in this container; the setting host_run.launch says where it is on")
+	// ErrNotInContainer means the command was typed on the host itself.
+	ErrNotInContainer = errors.New("host-run is for a program inside a container, and this is the host")
+	// ErrRelayGone means the relay no longer answers, since the program that started the container ended.
+	ErrRelayGone = errors.New("the host no longer answers host-run")
+)
 
 // ErrStdinTooLarge means standard input is over MaxStdin.
 var ErrStdinTooLarge = fmt.Errorf("standard input is over %d bytes: write the data to a file on the shared file system and run the command on it", MaxStdin)
+
+// insideContainer is replaced by tests, since the suite runs wherever it runs.
+var insideContainer = config.IsInsideContainer
 
 // Call is one command a container asks its host to run.
 type Call struct {
@@ -32,6 +43,9 @@ type Call struct {
 // Run sends the command and copies its output until it ends. It returns the command's exit code.
 func (c Call) Run(ctx context.Context) (int, error) {
 	if c.Sock == "" {
+		if !insideContainer() {
+			return 0, ErrNotInContainer
+		}
 		return 0, ErrNoRelay
 	}
 	var stdin []byte
@@ -48,7 +62,7 @@ func (c Call) Run(ctx context.Context) (int, error) {
 	var dialer net.Dialer
 	conn, err := dialer.DialContext(ctx, "unix", c.Sock)
 	if err != nil {
-		return 0, fmt.Errorf("%w (%v)", ErrNoRelay, err)
+		return 0, fmt.Errorf("%w: %v", ErrRelayGone, err)
 	}
 	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { conn.Close() })

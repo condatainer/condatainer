@@ -554,3 +554,23 @@ func TestLaunchListsMergeAcrossLayers(t *testing.T) {
 		t.Error("the user's none leaves helper on")
 	}
 }
+
+// Each way to have no relay has its own error: the host itself, a container without one, and one whose host side ended.
+func TestCallWithNoRelay(t *testing.T) {
+	old := insideContainer
+	t.Cleanup(func() { insideContainer = old })
+	for _, tc := range []struct {
+		inside bool
+		sock   string
+		want   error
+	}{
+		{false, "", ErrNotInContainer},
+		{true, "", ErrNoRelay},
+		{true, filepath.Join(t.TempDir(), "sock"), ErrRelayGone},
+	} {
+		insideContainer = func() bool { return tc.inside }
+		if _, err := (Call{Sock: tc.sock, Argv: []string{"true"}}).Run(t.Context()); !errors.Is(err, tc.want) {
+			t.Errorf("inside %v, socket %q: err = %v, want %v", tc.inside, tc.sock, err, tc.want)
+		}
+	}
+}

@@ -6,6 +6,7 @@ import (
 
 	condapkg "github.com/condatainer/condatainer/internal/conda"
 	"github.com/condatainer/condatainer/internal/shell"
+	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/spf13/cobra"
 )
 
@@ -27,10 +28,6 @@ var envCmd = &cobra.Command{
     condatainer e env.img
 - Inside it, mm is a shortcut for these commands.
 - ` + "`condatainer shell init`" + ` sets it up for bash, zsh and fish.`,
-	SilenceUsage: true,
-	RunE: func(cmd *cobra.Command, args []string) error {
-		return cmd.Help()
-	},
 }
 
 func init() {
@@ -144,7 +141,8 @@ func runEnvChannelsList(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	if len(channels) == 0 {
-		return fmt.Errorf("no channels are configured in %s", env.CondarcPath)
+		utils.PrintMessage("No channels are configured")
+		return nil
 	}
 	for _, channel := range channels {
 		fmt.Fprintln(cmd.OutOrStdout(), channel)
@@ -200,7 +198,7 @@ func runEnvPinList(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	if len(pins) == 0 {
-		fmt.Fprintln(cmd.OutOrStdout(), "No packages are pinned.")
+		utils.PrintMessage("No packages are pinned")
 		return nil
 	}
 	for _, pin := range pins {

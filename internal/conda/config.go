@@ -24,12 +24,12 @@ func ParseChannels(data []byte) ([]string, error) {
 		return nil, nil
 	}
 	if value.Kind != yaml.SequenceNode {
-		return nil, fmt.Errorf(".condarc channels must be a YAML list")
+		return nil, fmt.Errorf("channels must be a list")
 	}
 	channels := make([]string, 0, len(value.Content))
 	for _, item := range value.Content {
 		if item.Kind != yaml.ScalarNode || item.Value == "" {
-			return nil, fmt.Errorf(".condarc contains an invalid channel entry")
+			return nil, fmt.Errorf("channels holds an entry that is not a name")
 		}
 		channels = append(channels, item.Value)
 	}
@@ -71,7 +71,11 @@ func ReadChannels(path string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return ParseChannels(data)
+	channels, err := ParseChannels(data)
+	if err != nil {
+		return nil, fmt.Errorf("cannot read %s: %w", path, err)
+	}
+	return channels, nil
 }
 
 func WriteChannels(path string, channels []string) error {
@@ -83,7 +87,7 @@ func WriteChannels(path string, channels []string) error {
 	}
 	updated, err := SetChannels(data, channels)
 	if err != nil {
-		return err
+		return fmt.Errorf("cannot change %s: %w", path, err)
 	}
 	return writeFileAtomic(path, updated, 0o644)
 }
@@ -137,7 +141,7 @@ func parseYAMLDocument(data []byte) (*yaml.Node, error) {
 		return nil, fmt.Errorf("invalid YAML: %w", err)
 	}
 	if len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
-		return nil, fmt.Errorf("configuration must be a YAML mapping")
+		return nil, fmt.Errorf("it is not a list of keys and values")
 	}
 	return &doc, nil
 }

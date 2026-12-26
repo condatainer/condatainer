@@ -60,7 +60,7 @@ condatainer config append scheduler.exclude_nodes <node>
 ## A helper cannot run scheduler commands
 
 ```text
-this container has no host relay
+host-run is off in this container; the setting host_run.launch says where it is on
 ```
 
 A terminal in a helper runs in a container, so scheduler commands such as `sbatch` are not there. [`host-run`](../guides/host-run.md) runs them on the cluster, and helpers have it by default.

@@ -64,7 +64,7 @@ func runHostRun(cmd *cobra.Command, args []string) error {
 	}
 	code, err := call.Run(cmd.Context())
 	if err != nil {
-		return fmt.Errorf("host-run: %w", err)
+		return err
 	}
 	if code != 0 {
 		os.Exit(code)
@@ -89,8 +89,8 @@ func callerExecutable(argv []string, self string) string {
 
 // runOnHost runs argv on the host through host-run, from the current directory, and exits with its exit code.
 //   - Output comes back on the streams it was written to.
-//   - flag names the option that asked for it, in the error.
-func runOnHost(ctx context.Context, argv []string, on, flag string) error {
+//   - what names the command or option that asked for it, in the error.
+func runOnHost(ctx context.Context, argv []string, on, what string) error {
 	cwd, err := os.Getwd()
 	if err != nil {
 		return err
@@ -105,7 +105,7 @@ func runOnHost(ctx context.Context, argv []string, on, flag string) error {
 		Stderr: os.Stderr,
 	})
 	if err != nil {
-		return fmt.Errorf("%s runs through host-run: %w", flag, err)
+		return fmt.Errorf("cannot run %s on the host: %w", what, err)
 	}
 	if code != 0 {
 		os.Exit(code)

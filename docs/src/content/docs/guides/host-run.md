@@ -27,7 +27,7 @@ uid=1000(alice) gid=1000 groups=1000,2119(alice),4020(lab)
 - Its standard output and standard error come back on the same streams, so on SLURM `JOB=$(condatainer host-run sbatch --parsable job.sh)` captures the job ID alone.
 - `host-run` exits with the command's exit code. A command that is not found exits `127`, and one that cannot be run exits `126`.
 - The command is run directly, not through a shell. For a pipe or a redirect, run a shell: `condatainer host-run bash -c 'ls | head -5'`.
-- It works only in a container that was started with `host-run` turned on, as described in [Where It Is Available](#where-it-is-available). Anywhere else, including on the host itself, it stops with `this container has no host relay`.
+- It works only in a container that was started with `host-run` turned on, as described in [Where It Is Available](#where-it-is-available). Anywhere else, including on the host itself, it stops with an error.
 
 ## Where It Is Available
 
@@ -103,7 +103,7 @@ condatainer host-run --stdin sbatch < job.sh    # SLURM: read the job script fro
 
 | Message | What to do |
 |---|---|
-| `this container has no host relay` | Start the container from a launch listed in `host_run.launch`. A container started inside another container never has one. |
+| `host-run is off in this container` | Start the container from a launch listed in `host_run.launch`. A container started inside another container never has one. |
 | `the working directory ... does not exist on the host` | Run from a directory the host also has, such as one on the shared file system. |
 | `Host key verification failed.` | The node's key changed, or this `ssh` cannot accept a new key. Check it with `ssh <node>` on the host. |
 | `<command>: command not found` | The command is not on the host's `PATH`. |

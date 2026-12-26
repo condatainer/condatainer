@@ -3,6 +3,7 @@
 package conda
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,6 +11,27 @@ import (
 
 	"github.com/condatainer/condatainer/internal/toolpath"
 )
+
+var (
+	// ErrNotInContainer reports a command for the mounted environment that was typed on the host.
+	ErrNotInContainer = errors.New("this command works inside a container, on its environment overlay")
+	// ErrNoEnvironment reports a container started without an environment overlay.
+	ErrNoEnvironment = errors.New("this container has no environment overlay")
+	// ErrNotWritable reports a change to an environment that is mounted read-only.
+	ErrNotWritable = errors.New("the environment is not writable")
+	// ErrEmpty reports an environment that no package was installed in.
+	ErrEmpty = errors.New("the environment is empty")
+	// ErrIncomplete reports an environment without its package history, which an interrupted first install leaves.
+	ErrIncomplete = errors.New("the environment is incomplete")
+)
+
+// emptyError is ErrEmpty, with the command that fills the environment when it is writable.
+func emptyError(writable bool) error {
+	if writable {
+		return fmt.Errorf("%w; install a package with: condatainer env install <package>", ErrEmpty)
+	}
+	return ErrEmpty
+}
 
 // Environment is the mounted conda prefix managed by an in-container command.
 type Environment struct {
@@ -37,33 +59,33 @@ func ResolveInstallEnvironment() (*Environment, error) {
 
 func resolveEnvironment(requireWritable, allowInitialize bool) (*Environment, error) {
 	if os.Getenv("IN_CONDATAINER") == "" {
-		return nil, fmt.Errorf("env commands must run inside CondaTainer")
+		return nil, ErrNotInContainer
 	}
 
 	root := filepath.Clean(os.Getenv("CNT_CONDA_ROOT"))
 	if root == "." || root == "" {
-		return nil, fmt.Errorf("no environment overlay is mounted (CNT_CONDA_ROOT is unset)")
+		return nil, ErrNoEnvironment
 	}
 	writable := os.Getenv("CNT_CONDA_WRITABLE") == "1"
 	if requireWritable && !writable {
-		return nil, fmt.Errorf("the environment is read-only")
+		return nil, ErrNotWritable
 	}
 
 	info, err := os.Stat(root)
 	if os.IsNotExist(err) && allowInitialize {
 		if err := os.MkdirAll(root, 0o755); err != nil {
-			return nil, fmt.Errorf("initialize environment directory at %s: %w", root, err)
+			return nil, fmt.Errorf("cannot create %s: %w", root, err)
 		}
 		info, err = os.Stat(root)
 	}
 	if os.IsNotExist(err) {
-		return nil, fmt.Errorf("the environment is not initialized; initialize it in a writable container with: mm install <package>")
+		return nil, emptyError(writable)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("cannot access environment at %s: %w", root, err)
 	}
 	if !info.IsDir() {
-		return nil, fmt.Errorf("conda environment path is not a directory: %s", root)
+		return nil, fmt.Errorf("the environment is not a directory: %s", root)
 	}
 
 	mmPath, err := toolpath.Resolve("micromamba")
@@ -82,13 +104,13 @@ func resolveEnvironment(requireWritable, allowInitialize bool) (*Environment, er
 	if !allowInitialize {
 		state, err := env.State()
 		if err != nil {
-			return nil, fmt.Errorf("inspect environment at %s: %w", root, err)
+			return nil, fmt.Errorf("cannot read the environment at %s: %w", root, err)
 		}
 		switch state {
 		case PrefixFresh:
-			return nil, fmt.Errorf("the environment is not initialized; initialize it in a writable container with: mm install <package>")
+			return nil, emptyError(writable)
 		case PrefixPartial:
-			return nil, fmt.Errorf("the environment is only partially initialized; recreate the overlay or remove %s and run mm install again", root)
+			return nil, fmt.Errorf("%w: %s has no conda-meta/history", ErrIncomplete, root)
 		}
 	}
 	return env, nil

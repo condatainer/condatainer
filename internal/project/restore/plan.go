@@ -21,6 +21,7 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/build"
 	"github.com/condatainer/condatainer/internal/build/recipe"
+	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/project/lock"
 	"github.com/condatainer/condatainer/internal/store"
@@ -433,8 +434,12 @@ func Compute(root string, l *lock.Lock, opts Options) *Plan {
 					step.Problems = append(step.Problems, there+" is there; remove it first")
 				}
 			}
-			if step.Replaces != "" && !opts.Replace {
-				step.Problems = append(step.Problems, "a different file is there; --replace overwrites it")
+			if step.Replaces != "" {
+				if image.CheckWritable(at) != nil {
+					step.Problems = append(step.Problems, "a write-protected file is there")
+				} else if !opts.Replace {
+					step.Problems = append(step.Problems, "a different file is there; --replace overwrites it")
+				}
 			}
 			steps = append(steps, asRebuild(step, entry, plan.Base))
 		}

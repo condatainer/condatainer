@@ -255,6 +255,7 @@
 - When a pin and a dependency share a name at different identities, the pin keeps the bare name. The flat name answers `exec -o`, `list` and other checkouts, so it belongs to what someone asked for.
 - The restore directory is under the stable writable tmp root, not `CNT_TMPDIR`. Several conda environments exceed node-local scratch, and a job sweep must not remove it mid-restore.
 - A destination that already holds something not matching the lock is recorded as a replacement in the plan.
+- A write-protected file is skipped in the plan too. One in use is refused only when it is replaced, since it can be free by then.
 - A symlink to the pinned build is adopted. Its identity is read from the overlay, so where the file is kept does not matter.
 - Any other symlink, or a folder, is skipped even with `--replace`. Replacing what a link points at would write outside the checkout, and a rebuild can take hours before it would be refused.
 - Replacing is right, since a restore exists to make the checkout match the lock. Replacing silently is not.

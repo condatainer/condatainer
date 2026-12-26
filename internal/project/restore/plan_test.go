@@ -699,6 +699,27 @@ func TestComputeSkipsAProjectPathThatIsNotAFile(t *testing.T) {
 	}
 }
 
+// A write-protected file is never replaced, so the plan says so before anything is built, and --replace is not offered.
+func TestComputeSkipsAWriteProtectedProjectPath(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores the write bit")
+	}
+	root := projectRoot(t)
+	app := newArtifact(t, "tool/1.0", "echo tool\n")
+	l := lock.New()
+	l.Pins[lock.PathPrefix+"tool.sqf"] = pinOf(vendor(t, root, app, "echo tool\n"))
+	if err := os.WriteFile(filepath.Join(root, "tool.sqf"), []byte("another"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	for _, replace := range []bool{false, true} {
+		plan := Compute(root, l, Options{lookup: nothingInstalled, Replace: replace})
+		want := "a write-protected file is there"
+		if got := plan.Steps[0].Problems; len(got) != 1 || got[0] != want {
+			t.Errorf("replace %v: problems = %q, want %q", replace, got, want)
+		}
+	}
+}
+
 // Nothing is being replaced when the path already holds the locked artifact.
 func TestComputeReportsNoReplacementWhenAdopting(t *testing.T) {
 	root := projectRoot(t)

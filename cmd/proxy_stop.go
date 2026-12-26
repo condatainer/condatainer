@@ -3,8 +3,10 @@ package cmd
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 
+	"github.com/condatainer/condatainer/internal/nodeproc"
 	"github.com/condatainer/condatainer/internal/runtime/proxy"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/spf13/cobra"
@@ -37,14 +39,14 @@ func stopProxy(ctx context.Context) error {
 		return err
 	}
 	switch err := ps.Stop(ctx); {
-	case errors.Is(err, proxy.ErrNotRunning):
+	case errors.Is(err, nodeproc.ErrNotRunning):
 		os.Remove(path) //nolint:errcheck
 		utils.PrintMessage("%s on %s:%d had already ended", name, ps.Host, ps.Port)
 		return nil
-	case errors.Is(err, proxy.ErrNodeUnreachable):
+	case errors.Is(err, nodeproc.ErrNodeUnreachable):
 		return proxyUnknown(ps, err)
 	case err != nil:
-		return err
+		return fmt.Errorf("cannot stop the proxy on %s:%d: %w", ps.Host, ps.Port, err)
 	}
 	utils.PrintSuccess("%s on %s:%d stopped", name, ps.Host, ps.Port)
 	return nil

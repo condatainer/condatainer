@@ -47,3 +47,25 @@ func TestServerStatusLinkCarriesTheTokenAlone(t *testing.T) {
 		t.Error("the plain link carries a token")
 	}
 }
+
+// Each server is asked, on its own node, before the status says it runs.
+func TestServerStatusAsksEveryNode(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	settingstest.Override(t, "server.require_token", "false")
+	putSSH(t, "case \"$*\" in\n*login1*) exit 0;;\n*login2*) exit 3;;\nesac\necho 'Connection timed out' >&2\nexit 255\n")
+	up, gone, unknown := putServer(t, "login1.invalid", 1), putServer(t, "login2.invalid", 1), putServer(t, "login3.invalid", 1)
+	out := captureFile(t, &os.Stderr, func() { printServerStatus(t.Context()) })
+	for _, want := range []string{"] Running: login1.invalid", "No longer running: login2.invalid", "Unknown: login3.invalid", "Connection timed out"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output = %q, want %q in it", out, want)
+		}
+	}
+	if strings.Count(out, "http://") != 1 {
+		t.Errorf("output = %q, want one link", out)
+	}
+	for path, want := range map[string]bool{up: true, gone: false, unknown: true} {
+		if _, err := os.Stat(path); (err == nil) != want {
+			t.Errorf("%s: kept = %v, want %v", path, err == nil, want)
+		}
+	}
+}

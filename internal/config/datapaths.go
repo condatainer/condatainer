@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/condatainer/condatainer/internal/nodeproc"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/condatainer/condatainer/internal/utils/choice"
 )
@@ -705,6 +706,11 @@ type ServerState struct {
 	Port   int    `json:"port"`
 	PID    int    `json:"pid"`
 	Daemon bool   `json:"daemon"` // Saved for 'server restart' using same daemon mode.
+}
+
+// Proc is the process of the server.
+func (s ServerState) Proc() nodeproc.Proc {
+	return nodeproc.Proc{Host: s.Host, PID: s.PID, Command: "_server_daemon"}
 }
 
 // GetServerTokenPath returns the path to the dashboard token file, which every server of this user shares.

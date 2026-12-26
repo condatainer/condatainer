@@ -6,6 +6,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -45,7 +46,13 @@ type srv struct {
 	tasks     sync.Map // taskID → *taskEntry
 }
 
-// RunDaemon starts the HTTP server, writes the PID file, signals readiness via
+// ErrPortInUse reports a port that another program listens on.
+var ErrPortInUse = errors.New("the port is in use")
+
+// ReadyReport is what a daemon writes to its parent once the server runs. Anything else is why it did not start.
+const ReadyReport = "ready"
+
+// RunDaemon starts the HTTP server, writes the PID file, writes ReadyReport to
 // reportPipe (if non-nil), then blocks until SIGTERM/SIGINT.
 // If watchPID > 0, the server also exits when that process dies (used in
 // non-daemon mode to tie the server lifetime to the parent shell).
@@ -54,16 +61,17 @@ func RunDaemon(port int, reportPipe *os.File, watchPID int) error {
 		if reportPipe == nil {
 			return
 		}
-		if msg != "" {
-			fmt.Fprint(reportPipe, msg) //nolint:errcheck
-		}
+		fmt.Fprint(reportPipe, msg) //nolint:errcheck
 		reportPipe.Close()
 		reportPipe = nil
 	}
 
 	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
 	if err != nil {
-		report(fmt.Sprintf("listen on port %d: %v", port, err))
+		if errors.Is(err, syscall.EADDRINUSE) {
+			err = fmt.Errorf("%w: %d", ErrPortInUse, port)
+		}
+		report(err.Error())
 		return err
 	}
 	return serve(ln, serveOptions{
@@ -78,7 +86,7 @@ func RunDaemon(port int, reportPipe *os.File, watchPID int) error {
 type serveOptions struct {
 	port     int
 	socket   bool                 // trust the socket: no token, helpers under /h/{id}/, no PID file
-	report   func(string)         // tells the starting parent how startup went; "" is ready
+	report   func(string)         // tells the starting parent how startup went, ReadyReport or an error
 	watchPID int                  // exit when this process dies; 0 for none
 	idle     func() time.Duration // exit after this long with no request and no task; nil for never
 	logOut   io.Writer            // where the log lines go
@@ -127,6 +135,10 @@ func serve(ln net.Listener, o serveOptions) error {
 	}
 	httpServer := &http.Server{Handler: handler}
 
+	// A stop can come as soon as the PID file is there.
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT)
+
 	// Write PID file.
 	host, _ := os.Hostname()
 	pidFile := config.GetServerPidFilePath()
@@ -140,11 +152,16 @@ func serve(ln net.Listener, o serveOptions) error {
 			report(fmt.Sprintf("writing PID file: %v", err))
 			return err
 		}
-		defer os.Remove(pidFile)
+		// A server started after this one may have written its own.
+		defer func() {
+			if ss, err := ReadState(pidFile); err == nil && ss.PID == os.Getpid() {
+				os.Remove(pidFile) //nolint:errcheck
+			}
+		}()
 	}
 
 	// Signal parent: ready.
-	report("")
+	report(ReadyReport)
 
 	// Non-daemon: exit when the parent shell dies.
 	if o.watchPID > 0 {
@@ -183,8 +200,6 @@ func serve(ln net.Listener, o serveOptions) error {
 			s.proxies.CloseAll()
 		})
 	}
-	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT)
 	go func() {
 		<-sig
 		shutdown()
@@ -226,15 +241,8 @@ func ReadState(pidFile string) (*config.ServerState, error) {
 	return &s, nil
 }
 
-// IsAlive returns true if the server described by the PID file is running.
+// IsAlive reports whether the server of a PID file of this node runs.
 func IsAlive(pidFile string) bool {
-	s, err := ReadState(pidFile)
-	if err != nil || s.PID == 0 {
-		return false
-	}
-	p, err := os.FindProcess(s.PID)
-	if err != nil {
-		return false
-	}
-	return p.Signal(syscall.Signal(0)) == nil
+	ss, err := ReadState(pidFile)
+	return err == nil && ss.Proc().RunsHere()
 }

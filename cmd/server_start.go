@@ -31,34 +31,20 @@ var serverStartCmd = &cobra.Command{
 			}
 		}
 
-		port := serverStartPort
-		if port != 0 {
-			// Explicit --port: persist it for future starts.
-			if err := config.SaveServerPort(port); err != nil {
-				utils.PrintDebug("saving server port: %v", err)
-			}
-		} else {
-			port = config.ReadSavedServerPort()
-			if port == 0 {
-				var err error
-				port, err = pickFreePort()
-				if err != nil {
-					return fmt.Errorf("finding free port: %w", err)
-				}
-			}
-		}
-
 		pidFile := config.GetServerPidFilePath()
 		if server.IsAlive(pidFile) {
 			if ss, err := server.ReadState(pidFile); err == nil {
 				utils.PrintMessage("Server already running at:")
 				utils.PrintLink(server.TokenLink(fmt.Sprintf("http://localhost:%d/", ss.Port)))
 				utils.PrintMessage("Log: %s", config.GetServerLogPath())
+				if serverStartPort != 0 && serverStartPort != ss.Port {
+					utils.PrintWarning("--port %d was not used. To change the port, run: condatainer server restart --port %d", serverStartPort, serverStartPort)
+				}
 				return nil
 			}
 		}
 
-		return startServerDaemon(port, serverStartDaemon)
+		return startServerOn(serverStartPort, 0, serverStartDaemon)
 	},
 }
 

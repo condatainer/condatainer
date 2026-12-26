@@ -1,12 +1,11 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
-	"os"
-	"syscall"
-	"time"
 
 	"github.com/condatainer/condatainer/internal/config"
+	"github.com/condatainer/condatainer/internal/nodeproc"
 	"github.com/condatainer/condatainer/internal/server"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/spf13/cobra"
@@ -40,43 +39,19 @@ var serverRestartCmd = &cobra.Command{
 			daemon = ss.Daemon
 		}
 
-		// Determine target port: flag > saved state > saved config > free port.
-		port := serverRestartPort
-		if port != 0 {
-			if err := config.SaveServerPort(port); err != nil {
-				utils.PrintDebug("saving server port: %v", err)
-			}
-		} else if ss != nil {
-			port = ss.Port
-		} else {
-			port = config.ReadSavedServerPort()
+		if err != nil {
+			utils.PrintMessage("Server is not running; starting it")
+			return startServerOn(serverRestartPort, 0, daemon)
 		}
-
-		if err != nil || ss == nil {
-			utils.PrintMessage("Server is not running, starting fresh.")
-			return startServerDaemon(port, daemon)
+		switch err := ss.Proc().Stop(cmd.Context()); {
+		case errors.Is(err, nodeproc.ErrNotRunning):
+			utils.PrintMessage("Server is not running; starting it")
+		case err != nil:
+			return fmt.Errorf("cannot stop the server (PID %d): %w", ss.PID, err)
+		default:
+			utils.PrintMessage("Server (PID %d) stopped", ss.PID)
 		}
-
-		p, err := os.FindProcess(ss.PID)
-		if err != nil || p.Signal(syscall.Signal(0)) != nil {
-			utils.PrintMessage("Server process not found, starting fresh.")
-			return startServerDaemon(port, daemon)
-		}
-		if err := p.Signal(syscall.SIGTERM); err != nil {
-			return fmt.Errorf("sending SIGTERM to PID %d: %w", ss.PID, err)
-		}
-		utils.PrintMessage("Stopping server (PID %d)…", ss.PID)
-
-		// Wait for the process to exit (up to 10s).
-		for range 50 {
-			time.Sleep(200 * time.Millisecond)
-			if p.Signal(syscall.Signal(0)) != nil {
-				break
-			}
-		}
-
-		utils.PrintMessage("Starting server on port %d…", port)
-		return startServerDaemon(port, daemon)
+		return startServerOn(serverRestartPort, ss.Port, daemon)
 	},
 }
 

@@ -21,6 +21,7 @@ import (
 	"log/slog"
 
 	"github.com/condatainer/condatainer/internal/config"
+	"github.com/condatainer/condatainer/internal/nodeproc"
 	"github.com/condatainer/condatainer/internal/scheduler"
 	"github.com/condatainer/condatainer/internal/utils"
 )
@@ -198,8 +199,8 @@ func StartOnNode(ctx context.Context, host, via string, port int) error {
 	switch {
 	case ctx.Err() != nil:
 		return ctx.Err()
-	case errors.As(err, &exit) && exit.ExitCode() == exitSSH:
-		return fmt.Errorf("%w: %s", ErrNodeUnreachable, host)
+	case errors.As(err, &exit) && exit.ExitCode() == nodeproc.ExitSSH:
+		return fmt.Errorf("%w: %s", nodeproc.ErrNodeUnreachable, host)
 	case err != nil:
 		return fmt.Errorf("the proxy did not start on %s: %w", host, err)
 	}

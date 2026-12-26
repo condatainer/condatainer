@@ -48,6 +48,7 @@ A time or a memory is saved with its unit: build.time 4 saves 4h.
 			for i := range values {
 				values[i] = parseRegistered(k, values[i])
 			}
+			values = uniqueValues(values)
 		} else if refuseOldName(key) {
 			os.Exit(ExitCodeError)
 		} else {
@@ -107,6 +108,17 @@ func configSetKeysCompletion(cmd *cobra.Command, args []string, toComplete strin
 	}
 	values := slices.DeleteFunc(configValueCompletion(key), func(value string) bool { return slices.Contains(given, value) })
 	return values, cobra.ShellCompDirectiveNoFileComp
+}
+
+// uniqueValues is values with each one kept where it first stands.
+func uniqueValues(values []string) []string {
+	var out []string
+	for _, v := range values {
+		if !slices.Contains(out, v) {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 // recipeExists reports whether a module name resolves in any configured source.

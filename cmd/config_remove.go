@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"sort"
+	"strings"
 
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/settings"
@@ -12,12 +13,13 @@ import (
 var configRemoveCmd = &cobra.Command{
 	Use:     "remove [flags] <key> [value]",
 	Aliases: []string{"rm"},
-	Short:   "Remove a config key or a value from an array key",
-	Long: `Remove a config key entirely, or one value from an array config key.
+	Short:   "Remove a config key or one value of a list",
+	Long: `Remove a config key, or one value of a list.
 
 ` + configLayersHelp,
 	Example: `  condatainer config remove host_apptainer  # The whole key
-  condatainer config remove bind /scratch   # One value of a list`,
+  condatainer config remove bind /scratch   # One value of a list
+  condatainer config remove bind            # The whole list`,
 	Args:              cobra.RangeArgs(1, 2),
 	ValidArgsFunction: arrayRemoveValueCompletion,
 	SilenceUsage:      true,
@@ -25,20 +27,21 @@ var configRemoveCmd = &cobra.Command{
 		key := args[0]
 		refuseSourcesKey(key)
 		if len(args) == 1 {
-			// Scalar removal: unset the key entirely
-			if isArrayKey(key) {
-				ExitWithError("'%s' is an array key; specify a value to remove: config remove %s <value>", key, key)
-			}
 			configPath, layer, err := config.ResolveWritableConfigPath(setLayer)
 			if err != nil {
 				ExitWithError("%v", err)
 			}
-			if config.ReadConfigKey(configPath, key) == "" {
+			list := config.ReadConfigSliceKey(configPath, key)
+			if config.ReadConfigKey(configPath, key) == "" && len(list) == 0 {
 				utils.PrintWarning("%s is not set in the %s layer", key, utils.StyleName(layer))
 				return
 			}
 			if err := config.DeleteConfigKey(configPath, key); err != nil {
 				ExitWithError("%v", err)
+			}
+			if isArrayKey(key) {
+				utils.PrintMessage("Removed %s from %s (%s layer)", strings.Join(list, ", "), key, utils.StyleName(layer))
+				return
 			}
 			utils.PrintMessage("Removed %s (%s layer)", key, utils.StyleName(layer))
 			return
@@ -46,7 +49,7 @@ var configRemoveCmd = &cobra.Command{
 		// Array removal
 		value := args[1]
 		removed := false
-		layer, err := modifyArrayConfig(key, func(cur []string) []string {
+		layer, err := modifyArrayConfig(key, func(cur []string, _ string) []string {
 			var out []string
 			for _, v := range cur {
 				if v == value {

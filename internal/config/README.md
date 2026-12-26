@@ -20,6 +20,8 @@
   - `sources`: merged across layers, deduplicated, user entries first.
   - `bind`: merged the same way, so a site or lab adds binds and a user adds more.
   - `channels`: not merged. The highest-priority file that sets it wins.
+  - `config append` and `prepend` on a list its layer does not set start from the list the write would hide. Adding a channel must not drop the default ones.
+    - It starts from a lower layer or the default, never a higher layer or a variable, so a personal list is not copied into a shared file.
 - Priority, highest first: flags, `CNT_CONFIG_*`, user, extra-root, cnt-root, defaults.
 - A layer file is read and written through `yaml.v3` nodes, in `layer.go`.
   - A write edits the node in place, so comments and key order survive a `config set`.

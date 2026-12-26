@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"sync"
 
@@ -301,6 +302,26 @@ func ReadConfigSliceKey(configPath, key string) []string {
 		return nil
 	}
 	return l.GetStringSlice(key)
+}
+
+// HiddenList is the list that a list key set in layer for the first time would take out of effect, and the layer it comes from or "default".
+//   - A replaced list hides the nearest lower layer that sets it, else the default.
+//   - A merged list hides only the default, and only while no layer sets the key.
+func HiddenList(k *settings.Key, layer string) (list []string, from string) {
+	order := []string{"user", "extra-root", "cnt-root"}
+	rank := slices.Index(order, layer)
+	for _, l := range GetConfigLayers() {
+		if !l.InConfig(k.Name) {
+			continue
+		}
+		if k.MergesLayers() {
+			return nil, ""
+		}
+		if slices.Index(order, l.Type) > rank {
+			return l.GetStringSlice(k.Name), l.Type
+		}
+	}
+	return slices.Clone(k.DefaultList), "default"
 }
 
 // UpdateConfigKey sets key to value in the config file at path, creating the directory and file if needed.

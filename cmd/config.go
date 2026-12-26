@@ -3,6 +3,7 @@ package cmd
 import (
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 
@@ -84,9 +85,48 @@ func refuseSourcesKey(key string) {
 	}
 }
 
-// modifyArrayConfig applies modify to key's list in the writable config file
-// and returns that file's layer.
-func modifyArrayConfig(key string, modify func([]string) []string) (string, error) {
+// addToList puts value at the front or the end of key's list in the writable config file, moving it when it is listed already.
+//   - A layer that does not set the list starts from the one it would hide, so adding a value never drops others.
+func addToList(key, value string, front bool) {
+	if strings.TrimSpace(value) == "" {
+		ExitWithError("value cannot be empty")
+	}
+	value = parseArrayValue(key, value)
+	moved, from := false, ""
+	var started []string
+	layer, err := modifyArrayConfig(key, func(cur []string, layer string) []string {
+		if len(cur) == 0 {
+			k, _ := settings.Lookup(key)
+			started, from = config.HiddenList(k, layer)
+			cur = started
+		}
+		moved = slices.Contains(cur, value)
+		cur = slices.DeleteFunc(slices.Clone(cur), func(v string) bool { return v == value })
+		if front {
+			return append([]string{value}, cur...)
+		}
+		return append(cur, value)
+	})
+	if err != nil {
+		ExitWithError("%v", err)
+	}
+	place, verb := "end", "Appended"
+	if front {
+		place, verb = "front", "Prepended"
+	}
+	if moved {
+		utils.PrintMessage("Moved %s to the %s of %s (%s layer)", value, place, key, utils.StyleName(layer))
+	} else {
+		utils.PrintMessage("%s %s to %s (%s layer)", verb, value, key, utils.StyleName(layer))
+	}
+	if len(started) > 0 {
+		utils.PrintMessage("Started from the %s list: %s", from, strings.Join(started, ", "))
+	}
+}
+
+// modifyArrayConfig applies modify to key's list in the writable config file, which it gets with the file's layer.
+// It returns that layer.
+func modifyArrayConfig(key string, modify func(cur []string, layer string) []string) (string, error) {
 	refuseSourcesKey(key)
 	if !isArrayKey(key) {
 		var arrayKeys []string
@@ -107,7 +147,7 @@ func modifyArrayConfig(key string, modify func([]string) []string) (string, erro
 		utils.PrintWarning("%s config is read-only; saving to your user config instead (applies only to you).", fellBackFrom)
 	}
 	current := config.ReadConfigSliceKey(configPath, key)
-	updated := modify(current)
+	updated := modify(current, layer)
 	if len(updated) == 0 {
 		return layer, config.DeleteConfigKey(configPath, key)
 	}

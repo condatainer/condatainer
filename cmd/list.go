@@ -47,13 +47,16 @@ var listCmd = &cobra.Command{
 
 func init() {
 	rootCmd.AddCommand(listCmd)
-	listCmd.Flags().BoolVarP(&listRemove, "remove", "r", false, "Remove listed overlays after confirmation (used with search terms)")
+	listCmd.Flags().BoolVarP(&listRemove, "remove", "r", false, "Remove listed overlays after confirmation (needs a search term)")
 	listCmd.Flags().BoolVarP(&listExact, "exact", "e", false, "Force exact full-name match even for a single term")
 	layerFlag(listCmd, new(string), "Limit to a layer", "")
 	listCmd.Flags().BoolVarP(&listOne, "one", "1", false, "One entry per line (disable multi-column layout)")
 	listCmd.Flags().BoolVar(&listDescription, "desc", false, "Show description for each overlay (default: off)")
 	jsonFlag(listCmd.Flags(), &listJSON)
 }
+
+// errRemoveNeedsTerm refuses list -r without a search term, which would select every overlay.
+var errRemoveNeedsTerm = errors.New("--remove needs a search term")
 
 // DirOverlays holds the scan results for a single image directory.
 type DirOverlays struct {
@@ -85,6 +88,9 @@ type NameMismatch struct {
 func runList(cmd *cobra.Command, args []string) error {
 	filters := normalizeFilters(args)
 	filterActive := len(filters) > 0
+	if listRemove && !filterActive {
+		return errRemoveNeedsTerm
+	}
 
 	// Build exact lookup from installed overlay names (including distro-prefix aliases)
 	installedMap, err := getInstalledOverlaysMap()
@@ -222,21 +228,14 @@ func runList(cmd *cobra.Command, args []string) error {
 		os.Exit(ExitCodeError)
 	}
 
-	if listRemove && filterActive && hasAnyMatch {
-		var allMatching []string
+	if listRemove {
+		var paths []string
 		for _, d := range results {
-			for name, versions := range d.AppGroups {
-				for _, version := range versions {
-					if version == "(system app)" || version == "(env)" {
-						allMatching = append(allMatching, name)
-					} else {
-						allMatching = append(allMatching, name+"/"+version)
-					}
-				}
+			for _, file := range d.Files {
+				paths = append(paths, file.Path)
 			}
-			allMatching = append(allMatching, d.DataList...)
 		}
-		return performDelete(cmd, allMatching, false)
+		return deleteOverlays(cmd, paths, false, nil)
 	}
 
 	return nil

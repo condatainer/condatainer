@@ -15,7 +15,6 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/image"
-	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/report"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/spf13/cobra"
@@ -164,7 +163,7 @@ func runRemove(cmd *cobra.Command, args []string) error {
 
 	if len(installedOverlays) == 0 {
 		utils.PrintWarning("No installed overlays found.")
-		return deleteNames(cmd, nil, false, nil)
+		return deleteOverlays(cmd, nil, false, nil)
 	}
 
 	// A first term that is an installed name selects by full name; any other is a search.
@@ -194,6 +193,7 @@ func runRemove(cmd *cobra.Command, args []string) error {
 			filtered = append(filtered, name)
 		}
 	}
+	sort.Strings(filtered)
 
 	// Warn about terms that matched nothing in exact mode
 	var notFound []string
@@ -222,16 +222,14 @@ func runRemove(cmd *cobra.Command, args []string) error {
 
 	if len(filtered) == 0 {
 		utils.PrintWarning("No matching installed overlays found.")
-		return deleteNames(cmd, nil, false, notFound)
+		return deleteOverlays(cmd, nil, false, notFound)
 	}
 
-	return deleteNames(cmd, filtered, true, notFound)
-}
-
-// performDelete removes the named overlays of list -r, after confirmation. names should be in "name/version" format.
-//   - Pass showListing=false to skip reprinting the overlay list (e.g. when list -d already showed it).
-func performDelete(cmd *cobra.Command, names []string, showListing ...bool) error {
-	return deleteNames(cmd, names, len(showListing) == 0 || showListing[0], nil)
+	paths := make([]string, len(filtered))
+	for i, name := range filtered {
+		paths[i] = installedOverlays[name]
+	}
+	return deleteOverlays(cmd, paths, true, notFound)
 }
 
 // removalItem is something to remove: an installed name with its file, or a
@@ -248,54 +246,35 @@ func (it removalItem) label() string {
 	return filepath.Base(it.path)
 }
 
-// deleteNames handles duplicate detection, confirmation, and deletion of named overlays, reading --layer from cmd to restrict to a layer.
+// deleteOverlays removes the installed overlay files at paths, after confirmation.
 //   - notFound are the exact names that matched nothing; they are reported as kept.
-//   - A name installed in several layers is refused unless a layer is chosen.
-func deleteNames(cmd *cobra.Command, names []string, printListing bool, notFound []string) error {
-	scoped := isScoped(cmd)
-
+//   - A name installed in several layers is refused unless --layer chose one.
+func deleteOverlays(cmd *cobra.Command, paths []string, printListing bool, notFound []string) error {
 	allCopies, err := getAllOverlayCopies()
 	if err != nil {
 		return err
 	}
 
-	// Resolve within the scoped dirs rather than filtering the full map: the map
-	// keeps only the highest-priority path per name, so filtering it would drop
-	// shadowed copies instead of selecting them.
-	installedOverlays, err := getInstalledOverlaysMapIn(scopedImageDirs(cmd))
-	if err != nil {
-		return err
-	}
-
-	// Normalize and deduplicate; keep only names present in the (filtered) installed set
-	seen := make(map[string]bool)
-	var valid []string
-	for _, name := range names {
-		norm := module.Normalize(name)
-		if seen[norm] {
-			continue
-		}
-		seen[norm] = true
-		if _, ok := installedOverlays[norm]; ok {
-			valid = append(valid, norm)
-		}
-	}
-	sort.Strings(valid)
-
 	var kept []report.Kept
 	for _, term := range notFound {
 		kept = append(kept, report.Kept{Overlay: report.Overlay{Name: term}, Reason: report.KeptNotFound})
 	}
-	if len(valid) == 0 {
+	if len(paths) == 0 {
 		return finishOverlayRemoval(cmd, nil, kept, false)
 	}
 
+	items := make([]removalItem, len(paths))
+	for i, path := range paths {
+		base := filepath.Base(path)
+		items[i] = removalItem{name: image.DecodeArtifactName(strings.TrimSuffix(base, filepath.Ext(base))), path: path}
+	}
+
 	// When not scoped, refuse to remove overlays present in multiple dirs
-	if !scoped {
+	if !isScoped(cmd) {
 		var ambiguous []string
-		for _, name := range valid {
-			if len(allCopies[name]) > 1 {
-				ambiguous = append(ambiguous, name)
+		for _, it := range items {
+			if len(allCopies[it.name]) > 1 && !slices.Contains(ambiguous, it.name) {
+				ambiguous = append(ambiguous, it.name)
 			}
 		}
 		if len(ambiguous) > 0 {
@@ -319,9 +298,9 @@ func deleteNames(cmd *cobra.Command, names []string, printListing bool, notFound
 
 	// Display grouped by directory
 	byDir := make(map[string][]string)
-	for _, name := range valid {
-		dir := filepath.Dir(installedOverlays[name])
-		byDir[dir] = append(byDir[dir], name)
+	for _, it := range items {
+		dir := filepath.Dir(it.path)
+		byDir[dir] = append(byDir[dir], it.name)
 	}
 	if printListing && !removeJSON {
 		firstDir := true
@@ -341,10 +320,6 @@ func deleteNames(cmd *cobra.Command, names []string, printListing bool, notFound
 		}
 	}
 
-	items := make([]removalItem, len(valid))
-	for i, name := range valid {
-		items[i] = removalItem{name: name, path: installedOverlays[name]}
-	}
 	if !confirmOverlayRemoval(cmd, len(items), "overlay(s)") {
 		return nil
 	}

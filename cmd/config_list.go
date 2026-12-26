@@ -24,6 +24,7 @@ var configListCmd = &cobra.Command{
 - Every value.
 - Environment variable overrides.
 - Use ` + "`condatainer config paths`" + ` for the data directories.`,
+	SilenceUsage: true,
 	Run: func(cmd *cobra.Command, args []string) {
 		// Show config file search paths
 		fmt.Println(utils.StyleTitle("Config File Search Paths:"))

@@ -57,6 +57,7 @@ It exits 1 on a problem.
 --fix rewrites renamed keys to their new names and keeps comments.
 
 ` + configLayersHelp,
+	SilenceUsage: true,
 	Run: func(cmd *cobra.Command, args []string) {
 		if !checkFix && (checkDryRun || checkKeepOld) {
 			ExitWithError("--dry-run and --keep-old need --fix")
@@ -83,10 +84,10 @@ It exits 1 on a problem.
 			fmt.Printf("%s: %s\n", f.Where, f.Message)
 		}
 		if problems > 0 {
-			utils.PrintError("%d problem(s) found", problems)
+			utils.PrintError("%s found", utils.Count(problems, "problem"))
 			os.Exit(ExitCodeError)
 		}
-		utils.PrintMessage("Config is valid: %d file(s) and the environment", len(layers))
+		utils.PrintMessage("Config is valid: %s and the environment", utils.Count(len(layers), "file"))
 	},
 }
 
@@ -109,7 +110,7 @@ func checkTargetLayers(layer string) ([]*config.Layer, []*config.BadFileError, e
 		return nil, nil, err
 	}
 	if !utils.FileExists(path) {
-		return nil, nil, fmt.Errorf("%s config has no file: %s", typ, path)
+		return nil, nil, fmt.Errorf("the %s layer has no config file: %s", typ, path)
 	}
 	l, err := config.ReadLayer(path, typ)
 	if bad := (*config.BadFileError)(nil); errors.As(err, &bad) {

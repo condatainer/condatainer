@@ -18,6 +18,7 @@ var configPathsCmd = &cobra.Command{
 ` + dataDirsHelp + `
 
 ` + cntRootHelp,
+	SilenceUsage: true,
 	Run: func(cmd *cobra.Command, args []string) {
 		// pathStatus returns inline status tags for a search-path entry.
 		// writeTarget is the resolved writable directory for this section (empty = not applicable).

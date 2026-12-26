@@ -18,7 +18,7 @@ var configSetCmd = &cobra.Command{
 	Short: "Set a configuration value",
 	Long: `Set a configuration value and save it to a config file.
 
-An array key takes one or more values and they replace the whole list.
+A list takes one or more values, which replace the whole list.
 
 A time or a memory is saved with its unit: build.time 4 saves 4h.
   - Time: 4 (hours), 1.5, 12:30, 12:30:15, 1-12:00:00, 2h30m, 90m
@@ -32,6 +32,7 @@ A time or a memory is saved with its unit: build.time 4 saves 4h.
   condatainer config set scheduler.exclude_nodes node1 node2`,
 	Args:              cobra.MinimumNArgs(2),
 	ValidArgsFunction: configSetKeysCompletion,
+	SilenceUsage:      true,
 	Run: func(cmd *cobra.Command, args []string) {
 		key := args[0]
 		values := args[1:]

@@ -153,7 +153,7 @@ func modifyArrayConfig(key string, modify func(cur []string, layer string) []str
 			}
 		}
 		sort.Strings(arrayKeys)
-		return "", fmt.Errorf("'%s' is not an array config key; array keys: %s",
+		return "", fmt.Errorf("%s is not a list; the lists are %s",
 			key, strings.Join(arrayKeys, ", "))
 	}
 	configPath, layer, fellBackFrom, err := config.ResolveWritableConfigPathVerbose(setLayer)
@@ -231,7 +231,6 @@ func parseRegistered(k *settings.Key, value string) string {
 	stored, err := k.Parse(value)
 	if err != nil {
 		utils.PrintError("Invalid value: %v", err)
-		utils.PrintHint("%s takes %s", k.Name, k.Accepts())
 		os.Exit(ExitCodeError)
 	}
 	if err := k.Check(stored); err != nil {

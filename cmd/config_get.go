@@ -25,6 +25,7 @@ var configGetCmd = &cobra.Command{
   condatainer config get sources -l cnt-root  # Only that layer's file`,
 	Args:              cobra.ExactArgs(1),
 	ValidArgsFunction: configKeysCompletion,
+	SilenceUsage:      true,
 	Run: func(cmd *cobra.Command, args []string) {
 		key := args[0]
 		if key == "sources" {

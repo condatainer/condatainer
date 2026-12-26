@@ -50,7 +50,10 @@ func validateOn(on string) error {
 	if on == OnLocalhost || on == OnLogin {
 		return nil
 	}
-	return validateNode(on)
+	if validateNode(on) != nil {
+		return fmt.Errorf("%q is not localhost, login or a node name", on)
+	}
+	return nil
 }
 
 // validateNode accepts a plain host name. A node is passed to ssh, so nothing it reads as an option is allowed.

@@ -387,3 +387,15 @@ func TestSourceInTwoLayers(t *testing.T) {
 		t.Errorf("after removing it from user: %+v, %v, want %s", s, ok, lower)
 	}
 }
+
+func TestSourceTakesOnePlacement(t *testing.T) {
+	c := &cobra.Command{}
+	placementFlags(c)
+	t.Cleanup(func() { sourceOpts.first, sourceOpts.before = false, "" })
+	if err := c.ParseFlags([]string{"--first"}); err != nil || onePlacement(c) != nil {
+		t.Errorf("one placement was refused: %v, %v", err, onePlacement(c))
+	}
+	if err := c.ParseFlags([]string{"--before", "x"}); err != nil || onePlacement(c) == nil {
+		t.Errorf("two placements were accepted: %v", err)
+	}
+}

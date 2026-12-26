@@ -47,8 +47,23 @@ func placementFlags(c *cobra.Command) {
 	c.Flags().StringVar(&sourceOpts.before, "before", "", "Put it just before this source")
 	c.Flags().StringVar(&sourceOpts.after, "after", "", "Put it just after this source")
 	c.MarkFlagsMutuallyExclusive("first", "last", "before", "after")
+	c.PreRunE = func(c *cobra.Command, _ []string) error { return onePlacement(c) }
 	_ = c.RegisterFlagCompletionFunc("before", sourceNamesCompletion)
 	_ = c.RegisterFlagCompletionFunc("after", sourceNamesCompletion)
+}
+
+// onePlacement refuses two flags that place a source.
+func onePlacement(c *cobra.Command) error {
+	given := 0
+	for _, name := range []string{"first", "last", "before", "after"} {
+		if c.Flags().Changed(name) {
+			given++
+		}
+	}
+	if given > 1 {
+		return errors.New("give only one of --first, --last, --before, --after")
+	}
+	return nil
 }
 
 // sourceNameCompletion completes the one source name a command takes.

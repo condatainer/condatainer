@@ -4,8 +4,8 @@ import "github.com/spf13/cobra"
 
 var configAppendCmd = &cobra.Command{
 	Use:   "append [flags] <key> <value>",
-	Short: "Append a value to an array config key",
-	Long: `Append a value to an array config key (lowest search priority).
+	Short: "Add a value at the end of a list",
+	Long: `Add a value at the end of a list. A value already in the list is moved there.
 
 ` + configLayersHelp,
 	Example:           `  condatainer config append bind /scratch`,

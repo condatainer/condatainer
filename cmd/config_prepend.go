@@ -4,8 +4,8 @@ import "github.com/spf13/cobra"
 
 var configPrependCmd = &cobra.Command{
 	Use:   "prepend [flags] <key> <value>",
-	Short: "Prepend a value to an array config key (highest priority)",
-	Long: `Prepend a value to an array config key (highest search priority).
+	Short: "Add a value at the front of a list",
+	Long: `Add a value at the front of a list. A value already in the list is moved there.
 
 ` + configLayersHelp,
 	Example:           `  condatainer config prepend channels bioconda`,

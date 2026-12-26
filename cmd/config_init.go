@@ -26,6 +26,7 @@ Without -l, the layer is cnt-root if it is writable, otherwise user.`,
 	Example: `  condatainer config init
   condatainer config init -l cnt-root  # A specific layer
   condatainer config init -l r         # Same, using the shortcut`,
+	SilenceUsage: true,
 	Run: func(cmd *cobra.Command, args []string) {
 		if config.IsInsideContainer() {
 			ExitWithError("Cannot initialize config inside a container. Please run this command on the host system.")

@@ -20,6 +20,7 @@ var configHelpCmd = &cobra.Command{
 - A key: what it does and takes, its default, variable, flags and current value.
 - A section such as scheduler.slurm: every key under it.`,
 	ValidArgsFunction: configHelpCompletion,
+	SilenceUsage:      true,
 	Run: func(cmd *cobra.Command, args []string) {
 		if len(args) == 0 {
 			printAllHelp()

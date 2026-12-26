@@ -50,7 +50,7 @@ var configRemoveCmd = &cobra.Command{
 			utils.PrintMessage("Removed %s (%s layer)", key, utils.StyleName(layer))
 			return
 		}
-		// Array removal
+		// One value of a list
 		value := args[1]
 		removed := false
 		layer, err := modifyArrayConfig(key, func(cur []string, _ string) []string {
@@ -99,7 +99,7 @@ func arrayRemoveValueCompletion(cmd *cobra.Command, args []string, toComplete st
 		return keys, cobra.ShellCompDirectiveNoFileComp
 	}
 	if len(args) == 1 && isArrayKey(args[0]) {
-		// Suggest values present in the target config file for this array key.
+		// Suggest values present in the target config file for this list.
 		if configPath, _, err := config.ResolveWritableConfigPath(loc); err == nil {
 			return config.ReadConfigSliceKey(configPath, args[0]), cobra.ShellCompDirectiveNoFileComp
 		}

@@ -186,7 +186,7 @@ func GetConfigPathByLayer(layer string) (path, layerType string, err error) {
 	switch parsed {
 	case LayerCntRoot:
 		if path = GetRootConfigPath(); path == "" {
-			return "", "", fmt.Errorf("cnt-root dir not available (not a standalone layout and CNT_ROOT not set)")
+			return "", "", fmt.Errorf("there is no cnt-root layer: CNT_ROOT is not set")
 		}
 	case LayerExtraRoot:
 		if path = GetExtraRootConfigPath(); path == "" {
@@ -246,7 +246,7 @@ func findWritableConfigPath(layer string) (path, layerType, fellBackFrom string,
 		}
 		if !utils.CanWriteToFile(path) {
 			return "", "", "", fmt.Errorf(
-				"config layer '%s' is read-only: %s\nuse a different layer or run with appropriate permissions",
+				"the %s config is read-only: %s",
 				layerType, path,
 			)
 		}

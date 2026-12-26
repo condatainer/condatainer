@@ -24,9 +24,9 @@ import (
 // offset skips that many bytes, which is how a SquashFS partition inside a SIF
 // is read in place; pass 0 for a plain .sqf.
 func CatFile(sqfPath, filePath string, offset int64) ([]byte, error) {
-	bin := unsquashfsBin()
-	if bin == "" {
-		return nil, fmt.Errorf("%w: %s", toolpath.ErrToolMissing, toolpath.NotFoundMessage("unsquashfs"))
+	bin, err := unsquashfsBin()
+	if err != nil {
+		return nil, err
 	}
 	if _, err := os.Stat(sqfPath); err != nil {
 		return nil, fmt.Errorf("%w: %s: %w", tool.ErrUnreadable, sqfPath, err)
@@ -55,15 +55,15 @@ func CatFile(sqfPath, filePath string, offset int64) ([]byte, error) {
 //   - A changed byte that still unpacks is not found, since the archive holds no checksums.
 //   - Damage is tool.ErrCorrupt.
 func ReadAll(ctx context.Context, sqfPath string) error {
-	bin := unsquashfsBin()
-	if bin == "" {
-		return fmt.Errorf("%w: %s", toolpath.ErrToolMissing, toolpath.NotFoundMessage("unsquashfs"))
+	bin, err := unsquashfsBin()
+	if err != nil {
+		return err
 	}
 	cmd := exec.CommandContext(ctx, bin, "-pf", os.DevNull, sqfPath)
 	cmd.Env = append(os.Environ(), "LC_ALL=C")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
-	err := cmd.Run()
+	err = cmd.Run()
 	if err == nil || ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -107,7 +107,7 @@ func classifyStderr(stderr, sqfPath string) error {
 	return nil
 }
 
-// catExtractFile is catExtract with the cause preserved. In-archive symlinks are
+// catExtractFile reads a file by extracting it into a temp dir. In-archive symlinks are
 // resolved manually, since single-file extraction yields a dangling link while
 // -cat follows links itself.
 func catExtractFile(bin, sqfPath, filePath string, offset int64) ([]byte, error) {
@@ -163,9 +163,9 @@ func catExtractFile(bin, sqfPath, filePath string, offset int64) ([]byte, error)
 //   - It is one call, not one per file. Every archive read spawns an unsquashfs process.
 //   - A caller needing several files from one directory extracts it and reads the copies.
 func ExtractDir(sqfPath, dirPath, destDir string, offset int64) error {
-	bin := unsquashfsBin()
-	if bin == "" {
-		return fmt.Errorf("%w: %s", toolpath.ErrToolMissing, toolpath.NotFoundMessage("unsquashfs"))
+	bin, err := unsquashfsBin()
+	if err != nil {
+		return err
 	}
 	if _, err := os.Stat(sqfPath); err != nil {
 		return fmt.Errorf("%w: %s: %w", tool.ErrUnreadable, sqfPath, err)

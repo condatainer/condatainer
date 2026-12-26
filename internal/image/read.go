@@ -24,7 +24,8 @@ const sniffLen = 64
 //   - It returns nil if the file cannot be read.
 func ReadFile(imagePath, innerPath string) []byte {
 	if utils.IsSqf(imagePath) {
-		return squashfs.Cat(imagePath, innerPath)
+		data, _ := squashfs.CatFile(imagePath, innerPath, 0)
+		return data
 	}
 	if utils.IsImg(imagePath) {
 		return imgCat(imagePath, innerPath)

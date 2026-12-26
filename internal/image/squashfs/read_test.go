@@ -14,7 +14,7 @@ import (
 )
 
 func TestDamagedArchiveIsCorrupt(t *testing.T) {
-	if unsquashfsBin() == "" {
+	if _, err := unsquashfsBin(); err != nil {
 		t.Skip("unsquashfs not available")
 	}
 	mksquashfs, err := exec.LookPath("mksquashfs")

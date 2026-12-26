@@ -16,7 +16,12 @@ import (
 // overlayCmd is the parent command for overlay management
 var overlayCmd = &cobra.Command{
 	Use:   "overlay",
-	Short: "Manage writable ext3 overlays",
+	Short: "Create and manage environment overlays",
+	Long: `Create and manage environment overlays.
+
+- An environment overlay is one .img file whose contents you can change.
+- It holds a Conda environment and any other files you add.
+- ` + "`overlay freeze`" + ` packs one into a read-only snapshot, a .sqf file.`,
 }
 
 func init() {
@@ -25,14 +30,17 @@ func init() {
 		overlayFreezeCmd, overlayUnfreezeCmd)
 }
 
+// sparseUsage describes --sparse, for each command that makes or resizes an overlay.
+const sparseUsage = "Do not reserve the space now; the file grows as it fills"
+
 // registerOverlayCreateFlags registers the full flag set for creating an overlay.
 func registerOverlayCreateFlags(cmd *cobra.Command) {
-	cmd.Flags().StringP("size", "s", ext3.DefaultSize, "Set overlay size; a bare number is GiB")
+	cmd.Flags().StringP("size", "s", ext3.DefaultSize, "Size; a bare number is GiB")
 	profile := "balanced"
 	choiceFlag(cmd, &profile, "profile", "p", ext3.Profiles, "Tune for the size of the files", "")
-	cmd.Flags().Bool("fakeroot", false, "Create a fakeroot-compatible overlay (owned by root)")
-	cmd.Flags().BoolP("sparse", "S", false, "Create a sparse overlay (no pre-allocation)")
-	cmd.Flags().StringP("file", "f", "", "Initialize with a Conda environment file (.yml/.yaml) or explicit spec (.txt)")
+	cmd.Flags().Bool("fakeroot", false, "Give the overlay to root, for use with --fakeroot")
+	cmd.Flags().BoolP("sparse", "S", false, sparseUsage)
+	cmd.Flags().StringP("file", "f", "", "Install from an environment file (.yml, .yaml) or an explicit spec (.txt)")
 
 	cmd.RegisterFlagCompletionFunc("file", func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 		return nil, cobra.ShellCompDirectiveFilterFileExt
@@ -44,10 +52,10 @@ func completeImages(cmd *cobra.Command, args []string, toComplete string) ([]str
 	return []string{"img", "ext3"}, cobra.ShellCompDirectiveFilterFileExt
 }
 
-// requireWritableOverlay refuses a file that is not a writable overlay, by its name and then by its format.
+// requireWritableOverlay refuses a file that is not an environment overlay, by its name and then by its format.
 func requireWritableOverlay(path string) error {
 	if !utils.IsImg(path) {
-		return fmt.Errorf("%s is not a writable overlay (.img)", path)
+		return fmt.Errorf("%s is not an environment overlay (.img)", path)
 	}
 	if err := utils.CheckFile(path); err != nil {
 		return fmt.Errorf("%s %w", path, err)
@@ -70,7 +78,7 @@ func displayPath(p string) string {
 	return p
 }
 
-// resolveOverlayPath turns a path typed for a writable overlay into the absolute path it names.
+// resolveOverlayPath turns a path typed for an environment overlay into the absolute path it names.
 //   - A path ending in .img or .ext3 is kept. One with no extension gets defaultExt. Any other extension is refused.
 //   - A path that is empty or ends in a separator names no file.
 //   - An existing file or directory at the path is refused.
@@ -81,7 +89,7 @@ func resolveOverlayPath(name, defaultExt string) (string, error) {
 	}
 	if !utils.IsImg(name) {
 		if strings.Contains(filepath.Base(name), ".") {
-			return "", fmt.Errorf("%s is not a writable overlay path; it ends in .img or .ext3, or has no extension", name)
+			return "", fmt.Errorf("%s is not an environment overlay path; it ends in .img or .ext3, or has no extension", name)
 		}
 		name += defaultExt
 	}

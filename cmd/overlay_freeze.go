@@ -26,12 +26,13 @@ var (
 	freezeBackup      string
 )
 
-const overlayFreezeHelp = `Pack a writable overlay into an immutable snapshot.
+const overlayFreezeHelp = `Pack an environment overlay into a read-only snapshot, a .sqf file.
 
 - The environment is kept exactly as it is, not rebuilt.
-- Every .env line is NAME=value, unset NAME or a comment, and none sets PATH.
+- The variables in env.img.env go into it. A line that sets PATH is refused.
 - The snapshot has no recipe behind it, so back it up or push it.
 - ` + "`overlay unfreeze`" + ` makes a standalone writable copy of it.
+- Compression follows build.compress_args, unless a flag sets it.
 
 Destination:
 - By default the snapshot is <name>.sqf beside the .img, which is removed.
@@ -50,7 +51,7 @@ Per-user overlays:
 
 var overlayFreezeCmd = &cobra.Command{
 	Use:   "freeze [flags] <overlay.img> [output.sqf]",
-	Short: "Pack a writable overlay into an immutable snapshot",
+	Short: "Pack an environment overlay into a read-only snapshot",
 	Long:  overlayFreezeHelp,
 	Args:  cobra.RangeArgs(1, 2),
 	Example: `  # env.sqf beside it, env.img removed

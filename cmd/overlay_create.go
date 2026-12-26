@@ -18,13 +18,12 @@ import (
 
 var overlayCreateCmd = &cobra.Command{
 	Use:   "create [flags] [path] [-- packages...]",
-	Short: "Create a new ext3 overlay",
+	Short: "Create an environment overlay",
 	Long:  overlayCreateHelp,
-	Example: `  condatainer overlay create                           # env.img, 10G
-  condatainer overlay create my_data.img -s 50g -p large
-  condatainer overlay create --fakeroot --sparse
+	Example: `  condatainer overlay create                         # env.img, 10G
+  condatainer overlay create data.img -s 50G -p large
   condatainer overlay create -f environment.yml
-  condatainer overlay create myenv.img -- python=3.11  # With Conda packages`,
+  condatainer overlay create env.img -- python=3.11  # With Conda packages`,
 
 	Args: onePathBeforeDash,
 
@@ -32,11 +31,17 @@ var overlayCreateCmd = &cobra.Command{
 }
 
 // overlayCreateHelp is the help body for 'overlay create'.
-const overlayCreateHelp = `Create an ext3 overlay, sized and tuned by profile (-p).
+const overlayCreateHelp = `Create an environment overlay, one .img file of a fixed size.
 
-- The default path is env.img. Supports both .img and .ext3 extensions.
-- Conda packages after -- or an environment file (-f) set up Conda right away.
-- Without either, Conda is set up on the first install.`
+- With no path, it is env.img in the current folder.
+- Packages after --, or a file given with -f, are installed right away.
+- Without them, Conda is set up on the first install.
+- ` + "`overlay resize`" + ` changes the size later.
+
+The profile (-p) sets how many files fit in that size:
+  small     Many small files, such as Conda packages
+  balanced  A mix of small and large files
+  large     A few large files, such as genomes`
 
 func init() {
 	registerOverlayCreateFlags(overlayCreateCmd)

@@ -15,9 +15,15 @@ import (
 var overlayCheckCmd = &cobra.Command{
 	Use:     "check [flags] <overlay.img>",
 	Aliases: []string{"fscheck", "fsck"},
-	Short:   "Check an overlay for errors and repair them",
-	Example: `  condatainer overlay check env.img           # Check and make safe repairs
-  condatainer overlay check env.img -f
+	Short:   "Check an environment overlay for errors and repair them",
+	Long: `Check an environment overlay for errors and repair them.
+
+- It makes only the repairs that lose nothing.
+- It does not look inside an overlay that is marked clean, unless you use -f.
+- --repair fixes every error, which can lose files. Copy the overlay first.
+- Stop every container that uses the overlay first.`,
+	Example: `  condatainer overlay check env.img
+  condatainer overlay check env.img -f        # Look at everything
   condatainer overlay check env.img --repair  # When the check asks for it`,
 	Args: cobra.ExactArgs(1),
 

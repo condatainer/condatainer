@@ -12,10 +12,14 @@ import (
 
 var resizeCmd = &cobra.Command{
 	Use:   "resize [flags] <overlay.img>",
-	Short: "Expand or shrink an overlay",
-	Example: `  condatainer overlay resize env.img -s 20g
-  condatainer overlay resize data.img --size 512M
-  condatainer overlay resize env.img -s 20g --sparse`,
+	Short: "Make an environment overlay larger or smaller",
+	Long: `Make an environment overlay larger or smaller.
+
+- It cannot become smaller than the files in it.
+- The number of files it can hold changes with the size.
+- The overlay is checked first, and safe repairs are made.`,
+	Example: `  condatainer overlay resize env.img -s 20G
+  condatainer overlay resize data.img -s 512M`,
 	Args: cobra.ExactArgs(1),
 
 	// Enable Smart Tab Completion for .img files
@@ -57,6 +61,6 @@ var resizeCmd = &cobra.Command{
 
 func init() {
 	resizeCmd.Flags().StringP("size", "s", "", "New size; a bare number is GiB (e.g. 20, 512M)")
-	resizeCmd.Flags().BoolP("sparse", "S", false, "Leave the overlay sparse (no pre-allocation)")
+	resizeCmd.Flags().BoolP("sparse", "S", false, sparseUsage)
 	_ = resizeCmd.MarkFlagRequired("size")
 }

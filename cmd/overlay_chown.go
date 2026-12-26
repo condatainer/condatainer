@@ -12,12 +12,16 @@ import (
 
 var chownCmd = &cobra.Command{
 	Use:   "chown [flags] <overlay.img>",
-	Short: "Change file ownership inside an overlay",
-	Long:  `Change the UID/GID of files inside an overlay, without mounting it.`,
-	Example: `  condatainer overlay chown env.img  # Set entire image to current user
+	Short: "Change the owner of the files in an environment overlay",
+	Long: `Change the owner of the files in an environment overlay.
+
+- By default, every file in it becomes yours.
+- --root gives them to root, for use with --fakeroot.
+- -p changes only that path and everything under it.`,
+	Example: `  condatainer overlay chown env.img         # Every file becomes yours
   condatainer overlay chown env.img --root
   condatainer overlay chown env.img -u 1001 -g 1001
-  condatainer overlay chown env.img -p /ext3 -p /data`,
+  condatainer overlay chown env.img -p /cnt_env -p /data`,
 	Args: cobra.ExactArgs(1),
 
 	// Enable Smart Tab Completion for .img files
@@ -57,8 +61,11 @@ func runOverlayChown(cmd *cobra.Command, args []string) error {
 }
 
 func init() {
-	chownCmd.Flags().IntP("uid", "u", os.Getuid(), "User ID to set")
-	chownCmd.Flags().IntP("gid", "g", os.Getgid(), "Group ID to set")
-	chownCmd.Flags().Bool("root", false, "Set UID and GID to 0 (root); overrides -u and -g")
+	chownCmd.Flags().IntP("uid", "u", os.Getuid(), "User ID to set (default: yours)")
+	chownCmd.Flags().IntP("gid", "g", os.Getgid(), "Group ID to set (default: yours)")
+	// The ID of whoever runs the help is no fixed default to show.
+	chownCmd.Flags().Lookup("uid").DefValue = "0"
+	chownCmd.Flags().Lookup("gid").DefValue = "0"
+	chownCmd.Flags().Bool("root", false, "Give the files to root; overrides -u and -g")
 	chownCmd.Flags().StringArrayP("path", "p", []string{"/"}, "Path inside the overlay (repeatable)")
 }

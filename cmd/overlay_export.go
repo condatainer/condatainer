@@ -19,10 +19,18 @@ import (
 )
 
 var exportCmd = &cobra.Command{
-	Use:               "export [flags] <overlay.img>",
-	Short:             "Export the Conda environment in a writable .img overlay",
-	Long:              overlayExportHelp,
-	Example:           overlayExportExample,
+	Use:   "export [flags] <overlay.img>",
+	Short: "Export the Conda environment in an environment overlay",
+	Long: `Export the Conda environment of an environment overlay.
+
+- It exports the current environment, with packages installed since creation.
+- Files outside /cnt_env are not exported. Use ` + "`overlay freeze`" + ` to keep them.
+- Installed .sqf overlays are not exportable. Rebuild them from their recipe.
+- Output goes to stdout. --prefix writes <prefix>.yml (.txt with --explicit).`,
+	Example: `  condatainer overlay export ./env.img           # environment.yml on stdout
+  condatainer overlay export ./env.img --from-history
+  condatainer overlay export ./env.img -e        # Explicit spec (.txt)
+  condatainer overlay export ./env.img -p ./env  # Write ./env.yml`,
 	Args:              cobra.ExactArgs(1),
 	SilenceUsage:      true,
 	ValidArgsFunction: completeImages,
@@ -30,7 +38,16 @@ var exportCmd = &cobra.Command{
 }
 
 func init() {
-	registerExportFlags(exportCmd)
+	// Keep registration order so --prefix leads, ahead of the Conda-only flags,
+	// instead of cobra's alphabetical sort.
+	exportCmd.Flags().SortFlags = false
+	exportCmd.Flags().StringP("prefix", "p", "", "Write <prefix>.yml, or <prefix>.txt with -e")
+	exportCmd.Flags().BoolP("explicit", "e", false, "Write an explicit spec, the exact list of package files")
+	exportCmd.Flags().Bool("no-md5", false, "Leave out the md5 sums of an explicit spec")
+	exportCmd.Flags().Bool("no-build", false, "Leave out the build strings")
+	exportCmd.Flags().Bool("no-builds", false, "Same as --no-build")
+	exportCmd.Flags().Bool("channel-subdir", false, "Add the channel and platform to each package")
+	exportCmd.Flags().Bool("from-history", false, "Only the packages you asked for, not their dependencies")
 }
 
 // resolveOverlayArg resolves an overlay argument to an absolute path: an installed

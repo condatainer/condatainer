@@ -15,7 +15,7 @@ var (
 	unfreezeSparse bool
 )
 
-const overlayUnfreezeHelp = `Rebuild a standalone writable overlay from a snapshot.
+const overlayUnfreezeHelp = `Rebuild a standalone environment overlay from a snapshot.
 
 - It holds every file of the snapshot, not only changes on top of it.
 - To add to a snapshot instead, run ` + "`overlay create env.img`" + ` beside it.
@@ -23,7 +23,7 @@ const overlayUnfreezeHelp = `Rebuild a standalone writable overlay from a snapsh
 
 var overlayUnfreezeCmd = &cobra.Command{
 	Use:   "unfreeze [flags] <snapshot.sqf> <overlay>",
-	Short: "Rebuild a writable overlay from a snapshot",
+	Short: "Rebuild an environment overlay from a snapshot",
 	Long:  overlayUnfreezeHelp,
 	Args:  cobra.ExactArgs(2),
 	Example: `  condatainer overlay unfreeze env.sqf dev.img         # dev.img here
@@ -101,6 +101,6 @@ func reportUnfreeze(artifact string, res freeze.UnfreezeResult) {
 
 func init() {
 	f := overlayUnfreezeCmd.Flags()
-	f.StringVarP(&unfreezeSize, "size", "s", "", "Size; a bare number is GiB (default: payload plus room)")
-	f.BoolVarP(&unfreezeSparse, "sparse", "S", false, "Create a sparse overlay image (no pre-allocation)")
+	f.StringVarP(&unfreezeSize, "size", "s", "", "Size; a bare number is GiB (default: its files plus 5 GiB)")
+	f.BoolVarP(&unfreezeSparse, "sparse", "S", false, sparseUsage)
 }

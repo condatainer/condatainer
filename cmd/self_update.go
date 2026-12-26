@@ -28,8 +28,8 @@ var selfUpdateCmd = &cobra.Command{
 - The replaced binary is kept as a hidden .prev beside it.
 - Set GITHUB_TOKEN for a higher GitHub request limit.`,
 	Example: `  condatainer self-update        # Update to the latest stable version
-  condatainer self-update --yes
-  condatainer self-update -f`,
+  condatainer self-update --dev  # Or to a newer pre-release
+  condatainer self-update -f     # Without asking`,
 	Args:         cobra.NoArgs,
 	SilenceUsage: true,
 	RunE:         runSelfUpdate,

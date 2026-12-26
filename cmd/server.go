@@ -25,14 +25,14 @@ var serverCmd = &cobra.Command{
 	Long: `Manage the condatainer dashboard server.
 
 Server (start, stop, restart, status):
-- It runs on the login node at http://localhost:{port}/.
+- It runs on the login node at http://localhost:PORT/.
 - It gives a web dashboard and a proxy to helper apps on compute nodes.
-- The port is remembered after the first start.
-- The token is private and stays the same across restarts.
+- A port given with --port is remembered for later starts.
+- The token is private, and a restart keeps it.
 
 Worker (worker, launch):
 - worker serves the dashboard on a Unix socket in the foreground.
-- launch starts a worker unless one is already running, for a front.
+- launch starts a worker in the background, unless one is already running.
 - It needs no token. Socket permission controls the access.`,
 }
 

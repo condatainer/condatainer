@@ -27,8 +27,8 @@ var envCmd = &cobra.Command{
 - Enter a writable container first:
     condatainer exec -w -o env.img bash
     condatainer e env.img
-- Inside it, mm is a shortcut for these commands.
-- ` + "`condatainer shell init`" + ` sets it up for bash, zsh and fish.`,
+- Inside it, mm is a shortcut for these commands in bash.
+- For mm in zsh and fish, run ` + "`condatainer shell init`" + ` on the host.`,
 }
 
 // What an env command needs, as its help says it.

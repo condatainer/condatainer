@@ -79,5 +79,5 @@ func init() {
 	addKindFlag(sourceLintCmd, &sourceLintKind, source.KindBuild, source.KindRun, source.KindHelper)
 	sourceLintCmd.Flags().BoolVar(&sourceLintFix, "fix", false, "Rename old names and write #MIN_VERSION:")
 	sourceLintLevel = string(source.LevelRetired)
-	choiceFlag(sourceLintCmd, &sourceLintLevel, "level", "", source.Levels, "Names that are problems", "")
+	choiceFlag(sourceLintCmd, &sourceLintLevel, "level", "", source.Levels, "Fail on names", "")
 }

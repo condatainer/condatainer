@@ -20,18 +20,19 @@ var (
 )
 
 var updateCmd = &cobra.Command{
-	Use:   "update",
+	// The second usage line is indented as cobra indents the first.
+	Use: `update [flags]
+  condatainer update [flags] --libexec [tool[@version]]...`,
 	Short: "Refresh recipe and helper caches, or update the toolchain",
 	Long: `Refresh the recipe and helper script caches, or update the toolchain.
 
-- With no flags, both caches are refreshed.
+With --libexec, it installs or updates these tools instead:
+- apptainer: Apptainer and the tools it and CondaTainer use.
+- micromamba: the standalone micromamba binary.
 
---libexec updates the toolchain instead.
-  apptainer: Apptainer and the tools it and CondaTainer use.
-  micromamba: the standalone micromamba binary.
-  With no name, both are installed or updated.
-  Writes to $CNT_ROOT/libexec, or $CNT_LIBEXEC when set.
-  Set GITHUB_TOKEN for a higher GitHub request limit.`,
+With no tool named, it does both.
+It writes to $CNT_ROOT/libexec, or $CNT_LIBEXEC when set.
+Set GITHUB_TOKEN for a higher GitHub request limit.`,
 	Example: `  condatainer update                          # Refresh recipes and helpers
   condatainer update --libexec                # Apptainer and micromamba
   condatainer update --libexec apptainer      # Apptainer only
@@ -58,8 +59,8 @@ var errNoSourceRefreshed = errors.New("no source could be refreshed")
 
 func init() {
 	rootCmd.AddCommand(updateCmd)
-	updateCmd.Flags().BoolVar(&updateForce, "force", false, "With --libexec, reinstall a package that is already at the version to install")
-	updateCmd.Flags().BoolVar(&updateLibexec, "libexec", false, "Install or update the toolchain; name apptainer or micromamba to do just that one")
+	updateCmd.Flags().BoolVar(&updateForce, "force", false, "With --libexec, reinstall a tool that is up to date")
+	updateCmd.Flags().BoolVar(&updateLibexec, "libexec", false, "Install or update the toolchain, not the caches")
 }
 
 // libexecHostError refuses --libexec inside a container.

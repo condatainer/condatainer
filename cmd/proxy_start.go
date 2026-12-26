@@ -20,10 +20,21 @@ import (
 )
 
 var proxyStartCmd = &cobra.Command{
-	Use:          "start",
-	Args:         cobra.NoArgs,
-	Short:        "Start the proxy",
-	Long:         `Start a SOCKS5 proxy so compute-node jobs reach the internet via the login node.`,
+	Use:   "start",
+	Args:  cobra.NoArgs,
+	Short: "Start the proxy",
+	Long: `Start a proxy so jobs on compute nodes reach the internet via a login node.
+
+On a login node, it starts one proxy for condatainer in all your jobs.
+
+Inside a job, it starts one for that job only.
+- Run it again to bring back one that ended, also from the job's container.
+- The scheduler.proxy_per_job setting decides which jobs start one themselves.
+
+A lost connection is tried again up to 5 times.`,
+	Example: `  condatainer proxy start
+  condatainer proxy start --host login2  # On another login node
+  condatainer proxy start --via login1   # In a job, through this login node`,
 	SilenceUsage: true,
 	RunE:         runProxyStart,
 }
@@ -36,8 +47,8 @@ var (
 )
 
 func init() {
-	proxyStartCmd.Flags().StringVar(&proxyStartHost, "host", "", "Run the proxy on this login node (over SSH if it is not the current one)")
-	proxyStartCmd.Flags().StringVar(&proxyStartVia, "via", "", "SSH server to tunnel through (default: this node; in a job, its login node)")
+	proxyStartCmd.Flags().StringVar(&proxyStartHost, "host", "", "Login node to run the proxy on (default: this one)")
+	proxyStartCmd.Flags().StringVar(&proxyStartVia, "via", "", "SSH server to go through (default: the login node)")
 	proxyStartCmd.Flags().IntVarP(&proxyStartPort, "port", "p", 0, "Port to listen on (default: a free port)")
 }
 

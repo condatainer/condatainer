@@ -15,9 +15,7 @@ var serverStartCmd = &cobra.Command{
 	Short: "Start the dashboard server in the background",
 	Long: `Start the dashboard server in the background.
 
-- By default the server exits when your SSH session ends.
-- --daemon keeps it running.
-- --rotate-token replaces the dashboard token.
+- By default the server stops when your SSH session ends.
 - The token is in ~/.local/state/condatainer/server.token.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		cmd.SilenceUsage = true

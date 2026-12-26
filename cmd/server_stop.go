@@ -39,7 +39,7 @@ var serverStopCmd = &cobra.Command{
 var serverStopNodeFlag string
 
 func init() {
-	serverStopCmd.Flags().StringVarP(&serverStopNodeFlag, "node", "n", "", "Login node to stop (partial match, e.g. login2)")
+	serverStopCmd.Flags().StringVarP(&serverStopNodeFlag, "node", "n", "", "Login node to stop the server on, e.g. login2")
 }
 
 var (

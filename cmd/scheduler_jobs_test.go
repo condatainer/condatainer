@@ -174,7 +174,7 @@ func TestJobsTasksListsEachTask(t *testing.T) {
 	}
 }
 
-func TestJobsNameFiltersAreCaseInsensitiveSubstringsAndAnd(t *testing.T) {
+func TestJobsSearchTerms(t *testing.T) {
 	f := &fakeJobScheduler{jobs: fakeQueue()}
 	for _, tt := range []struct {
 		args []string
@@ -184,13 +184,16 @@ func TestJobsNameFiltersAreCaseInsensitiveSubstringsAndAnd(t *testing.T) {
 		{[]string{"ALIGN", "index"}, "9"},
 		{[]string{"align", "count"}, ""},
 		{[]string{"nomatch"}, ""},
+		{[]string{"align_*"}, "9 21"},
+		{[]string{"*_index"}, "9"},
+		{[]string{"^align_(i|x)"}, "9"},
 	} {
 		out, err := runJobs(t, f, tt.args...)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if got := strings.Join(rowIDs(out), " "); got != tt.want {
-			t.Errorf("filters %v = %q, want %q", tt.args, got, tt.want)
+			t.Errorf("terms %v = %q, want %q", tt.args, got, tt.want)
 		}
 	}
 }
@@ -556,7 +559,7 @@ func TestJobsByIDLooksUpOnceAndNeverLists(t *testing.T) {
 		t.Errorf("lookups = %v, calls = %d, want one lookup of all three IDs", f.looked, f.calls)
 	}
 	if _, err := runJobs(t, f, "align"); err != nil || len(f.looked) != 1 {
-		t.Errorf("a name filter must list, not look up: %v", f.looked)
+		t.Errorf("a search term must list, not look up: %v", f.looked)
 	}
 }
 

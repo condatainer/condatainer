@@ -26,12 +26,12 @@ var jobsTableWidth = writerWidth
 
 var schedulerJobsCmd = &cobra.Command{
 	SilenceUsage: true, // Runtime errors should not show usage
-	Use:          "jobs [flags] [<id>...|<name>...]",
+	Use:          "jobs [flags] [<id>...|<term>...]",
 	Short:        "List your jobs, or look one up by ID",
 	Long: `List your jobs that wait or run, one row each. With job IDs, look those jobs up.
 
-Arguments are all job IDs, or all name filters. Mixing them is refused.
-A name filter is part of the job name, in any case. It sees only the queue.
+Arguments are all job IDs, or all search terms for the job name.
+Terms see only the queue.
 An ID is a job (245068) or one array task (245068_4). It finds ended jobs too.
 
 The table has a row for each job. An array is one row with its tasks counted.
@@ -52,7 +52,9 @@ One ID shows the job in full: a line for each fact the scheduler reported.
 - A time of a day or more is written D-HH:MM:SS.
 - A finished job has its exit code, CPU time and peak memory.
 - A failed job also has why it failed.
-- An array lists its tasks by state, and the IDs of the tasks that failed.`,
+- An array lists its tasks by state, and the IDs of the tasks that failed.
+
+` + searchSyntaxHint,
 	Example: `  condatainer scheduler jobs
   condatainer scheduler jobs align          # Jobs with "align" in the name
   condatainer scheduler jobs 245068         # One job in full, even if ended
@@ -76,38 +78,42 @@ func lookupJobLister(doing string) (scheduler.Scheduler, scheduler.JobLister, er
 	return sched, lister, nil
 }
 
-var errMixedJobArgs = errors.New("give job IDs or name filters, not both")
+var errMixedJobArgs = errors.New("give job IDs or search terms, not both")
 
-// splitJobArgs sorts the arguments into job IDs and name filters. Giving both is an error.
-func splitJobArgs(args []string, isID func(string) bool) (ids, names []string, err error) {
+// splitJobArgs sorts the arguments into job IDs and search terms. Giving both is an error.
+func splitJobArgs(args []string, isID func(string) bool) (ids, terms []string, err error) {
 	for _, a := range args {
 		if isID(a) {
 			ids = append(ids, a)
 		} else {
-			names = append(names, a)
+			terms = append(terms, a)
 		}
 	}
-	if len(ids) > 0 && len(names) > 0 {
+	if len(ids) > 0 && len(terms) > 0 {
 		return nil, nil, errMixedJobArgs
 	}
-	return ids, names, nil
+	return ids, terms, nil
 }
 
 // selectJobs keeps the jobs the arguments name, before arrays are folded.
 //   - An ID selects the job, and the tasks of an array of that ID.
-//   - A name filter keeps a job whose name holds every filter, in any case.
-func selectJobs(jobs []scheduler.JobInfo, ids, names []string) []scheduler.JobInfo {
-	if len(ids) == 0 && len(names) == 0 {
+//   - Search terms match the job name as they match an overlay's, but an exact name does not hide the longer ones.
+func selectJobs(jobs []scheduler.JobInfo, ids, terms []string) []scheduler.JobInfo {
+	if len(ids) == 0 && len(terms) == 0 {
 		return jobs
 	}
+	lower := make([]string, len(terms))
+	for i, t := range terms {
+		lower[i] = strings.ToLower(t)
+	}
+	query := NewSearchQuery(lower, nil)
 	var kept []scheduler.JobInfo
 	for _, j := range jobs {
 		var match bool
 		if len(ids) > 0 {
 			match = slices.Contains(ids, j.ID) || slices.Contains(ids, j.ArrayID)
 		} else {
-			lower := strings.ToLower(j.Name)
-			match = !slices.ContainsFunc(names, func(n string) bool { return !strings.Contains(lower, strings.ToLower(n)) })
+			match = query.Matches(j.Name)
 		}
 		if match {
 			kept = append(kept, j)
@@ -211,7 +217,7 @@ func runSchedulerJobs(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return jobsFailure(cmd, sched, err)
 	}
-	ids, names, err := splitJobArgs(args, lister.IsJobID)
+	ids, terms, err := splitJobArgs(args, lister.IsJobID)
 	if err != nil {
 		return err
 	}
@@ -221,7 +227,7 @@ func runSchedulerJobs(cmd *cobra.Command, args []string) error {
 		jobs, err = lister.LookupJobs(cmd.Context(), ids)
 	} else {
 		jobs, err = lister.ListJobs(cmd.Context(), scheduler.ListOptions{Full: schedulerJobsJSON || schedulerJobsDetail})
-		jobs = selectJobs(jobs, nil, names)
+		jobs = selectJobs(jobs, nil, terms)
 	}
 	if err != nil {
 		return jobsFailure(cmd, sched, err)
@@ -242,7 +248,7 @@ func runSchedulerJobs(cmd *cobra.Command, args []string) error {
 			return err
 		}
 	case len(jobs) == 0:
-		utils.PrintMessage("%s", noJobs(names))
+		utils.PrintMessage("%s", noJobs(terms))
 	case schedulerJobsDetail || (len(ids) == 1 && len(jobs) == 1):
 		for i, j := range jobs {
 			if i > 0 {
@@ -260,14 +266,14 @@ func runSchedulerJobs(cmd *cobra.Command, args []string) error {
 	return missingJobs(jobs)
 }
 
-// noJobs says that the queue holds none of the user's jobs, or none with the names given.
-func noJobs(names []string) string {
-	if len(names) == 0 {
+// noJobs says that the queue holds none of the user's jobs, or none that the terms match.
+func noJobs(terms []string) string {
+	if len(terms) == 0 {
 		return "You have no waiting or running jobs"
 	}
-	quoted := make([]string, len(names))
-	for i, n := range names {
-		quoted[i] = strconv.Quote(n)
+	quoted := make([]string, len(terms))
+	for i, t := range terms {
+		quoted[i] = strconv.Quote(t)
 	}
 	return "None of your waiting or running jobs match " + strings.Join(quoted, " and ")
 }

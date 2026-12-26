@@ -28,16 +28,18 @@ var (
 
 var schedulerCancelCmd = &cobra.Command{
 	SilenceUsage: true, // Runtime errors should not show usage
-	Use:          "cancel [flags] <id>...|<name>...",
+	Use:          "cancel [flags] <id>...|<term>...",
 	Args:         cobra.MinimumNArgs(1),
 	Short:        "Cancel your jobs by ID or by name",
 	Long: `Cancel your own jobs that wait or run. Jobs of other users are never touched.
 
-Arguments are all job IDs, or all name filters, as for jobs.
+Arguments are all job IDs, or all search terms for the job name.
 
 - An array ID cancels every task. A task ID (245068_4) cancels one.
-- IDs cancel at once. A name asks first.
-- An ID that is not your job in the queue is not found, and exits non-zero.`,
+- IDs cancel at once. Search terms ask first.
+- An ID that is not your job in the queue is not found, and exits non-zero.
+
+` + searchSyntaxHint,
 	Example: `  condatainer scheduler cancel 245068 245070
   condatainer scheduler cancel 245080        # Every task of the array
   condatainer scheduler cancel 245080_4      # One task
@@ -67,7 +69,7 @@ func runSchedulerCancel(cmd *cobra.Command, args []string) error {
 	if !ok {
 		return cancelFailure(cmd, sched, fmt.Errorf("cancelling jobs is not supported on %s", sched.GetType()))
 	}
-	ids, names, err := splitJobArgs(args, lister.IsJobID)
+	ids, terms, err := splitJobArgs(args, lister.IsJobID)
 	if err != nil {
 		return err
 	}
@@ -76,13 +78,13 @@ func runSchedulerCancel(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return cancelFailure(cmd, sched, err)
 	}
-	picks, send := pickToCancel(listed, ids, names)
+	picks, send := pickToCancel(listed, ids, terms)
 	if len(picks) == 0 {
-		return cancelFailure(cmd, sched, errors.New(noJobs(names)))
+		return cancelFailure(cmd, sched, errors.New(noJobs(terms)))
 	}
 
 	out := cmd.OutOrStdout()
-	asks := len(names) > 0 && !utils.ShouldAnswerYes()
+	asks := len(terms) > 0 && !utils.ShouldAnswerYes()
 	if !schedulerCancelJSON {
 		jobs := make([]scheduler.JobInfo, 0, len(picks))
 		for _, p := range picks {
@@ -99,7 +101,7 @@ func runSchedulerCancel(cmd *cobra.Command, args []string) error {
 		case schedulerCancelJSON:
 			return writeCancelDoc(cmd, sched, picks, false, nil)
 		case !haveTerminal():
-			return fmt.Errorf("`condatainer scheduler cancel` asks first when a name picks the jobs, and there is no terminal here; run it in a terminal or pass `-y`")
+			return fmt.Errorf("`condatainer scheduler cancel` asks first when a search term picks the jobs, and there is no terminal here; run it in a terminal or pass `-y`")
 		case !confirmCancel(cmd.Context(), out, cancelQuestion(len(picks))):
 			return nil
 		}
@@ -152,9 +154,9 @@ func runSchedulerCancel(cmd *cobra.Command, args []string) error {
 // pickToCancel chooses what to cancel from the user's listed jobs, and the IDs to pass to the scheduler.
 //   - Named IDs: an ID that is in the listing is sent as the user wrote it, and one that is not is not found
 //     and never sent.
-//   - Name filters: the jobs whose names match, an array as one job.
-func pickToCancel(listed []scheduler.JobInfo, ids, names []string) (picks []cancelPick, send []string) {
-	chosen := foldArrays(selectJobs(listed, ids, names), ids, false)
+//   - Search terms: the jobs whose names match, an array as one job.
+func pickToCancel(listed []scheduler.JobInfo, ids, terms []string) (picks []cancelPick, send []string) {
+	chosen := foldArrays(selectJobs(listed, ids, terms), ids, false)
 	scheduler.SortJobs(chosen)
 	if len(ids) == 0 {
 		for _, j := range chosen {

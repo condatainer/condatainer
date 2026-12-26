@@ -123,7 +123,7 @@ func reportLockState(cmd *cobra.Command, result *orchestrate.LockResult, jsonOut
 	for _, reason := range result.NotBuiltHere {
 		utils.PrintWarning("%s", reason)
 	}
-	printChangedFiles(result.ChangedFiles)
+	printChangedFiles(result.Root, result.ChangedFiles)
 	printUnpublishedNote(l, pinned)
 	printWritableOverlays(result.WritableOverlays)
 	printUnpinnedHelperOverlays(result.UnpinnedHelperOverlays)

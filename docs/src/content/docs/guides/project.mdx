@@ -417,7 +417,7 @@ condatainer project set-distro --default   # Go back to default_distro
 
 ### A Changed File
 
-When the lock records a file, the file at that path must be the recorded overlay, or an accepted copy of it. If it is not, `project lock` and `project status` warn and keep the pin. Run `project pin <file>` to record the file as it is now. For `env.sqf`, see [Keep the Environment Reproducible](#keep-the-environment-reproducible).
+When the lock records a file, the file at that path must be the recorded overlay, or an accepted copy of it. If it is not, `project lock` and `project status` warn and keep the pin. Run `project pin <file>` to record the file as it is now. The path can also be a symlink to the overlay. `project restore` never replaces a symlink, so remove a wrong one first. For `env.sqf`, see [Keep the Environment Reproducible](#keep-the-environment-reproducible).
 
 ### Keep the Environment Reproducible
 

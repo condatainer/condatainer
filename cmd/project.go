@@ -149,8 +149,8 @@ func printSymlinks(scripts, dirs []string) {
 	}
 }
 
-// printChangedFiles warns about the project files that differ from their pins.
-func printChangedFiles(files []string) {
+// printChangedFiles warns about the project files under root that differ from their pins.
+func printChangedFiles(root string, files []string) {
 	if len(files) == 0 {
 		return
 	}
@@ -159,10 +159,18 @@ func printChangedFiles(files []string) {
 	} else {
 		utils.PrintWarning("%d files differ from their pins:", len(files))
 	}
+	pinnable := false
 	for _, file := range files {
-		utils.PrintMessage("  %s%s", lock.PathPrefix, file)
+		at, there := filepath.Join(root, filepath.FromSlash(file)), ""
+		if what := project.Obstacle(at); what != "" {
+			there = " (" + what + ")"
+		}
+		pinnable = pinnable || lock.PinnableFile(at)
+		utils.PrintMessage("  %s%s%s", lock.PathPrefix, file, there)
 	}
-	utils.PrintHint("Run `condatainer project pin <file>` to lock a file as it is now.")
+	if pinnable {
+		utils.PrintHint("Run `condatainer project pin <file>` to lock a file as it is now.")
+	}
 }
 
 // printUnpinnedHelperOverlays prints the overlays used by helpers but not

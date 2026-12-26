@@ -159,15 +159,15 @@ func TestCandidateFromPathRefusesAnUnkeyedArtifact(t *testing.T) {
 	}
 }
 
-func TestCandidateFromPathRefusesASymlink(t *testing.T) {
-	path, _ := packArtifact(t, "combined.sqf", "testdata/combined/1.0", "#TYPE:app\necho one\n")
+// An overlay is pinned by its identity, so a symlink to it is pinned as the file is.
+func TestCandidateFromPathFollowsASymlink(t *testing.T) {
+	path, manifest := packArtifact(t, "x.sqf", "testdata/new/1.0", "echo new\n")
 	link := filepath.Join(t.TempDir(), "link.sqf")
 	if err := os.Symlink(path, link); err != nil {
 		t.Fatal(err)
 	}
-
-	if _, err := candidateFromPath(link); !errors.Is(err, ErrInvalid) {
-		t.Errorf("want ErrInvalid, got %v", err)
+	if got, err := candidateFromPath(link); err != nil || got.Identity != manifest.Keys.Identity {
+		t.Errorf("candidate = %+v, %v, want the build behind the link", got, err)
 	}
 }
 

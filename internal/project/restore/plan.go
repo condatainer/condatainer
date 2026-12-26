@@ -429,6 +429,9 @@ func Compute(root string, l *lock.Lock, opts Options) *Plan {
 					step = asCopy(step, source)
 				}
 				step.Replaces = occupantAt(at)
+				if there := project.Obstacle(at); there != "" {
+					step.Problems = append(step.Problems, there+" is there; remove it first")
+				}
 			}
 			if step.Replaces != "" && !opts.Replace {
 				step.Problems = append(step.Problems, "a different file is there; --replace overwrites it")

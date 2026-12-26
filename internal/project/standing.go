@@ -265,7 +265,7 @@ func RefusalOf(root string, all []Unresolved) error {
 			fmt.Fprintf(&out, "\n  condatainer project pin --project %s %s%s", root, lock.PathPrefix, file)
 		}
 	}
-	if slices.ContainsFunc(all, func(u Unresolved) bool { return u.Changed != "" && !u.Unrestorable }) {
+	if slices.ContainsFunc(all, func(u Unresolved) bool { return u.Changed != "" && !u.Unrestorable && !u.Obstructed }) {
 		lead := "\n\nto bring back the pinned file:"
 		if len(pinnable) > 0 {
 			lead = "\nor bring back the pinned file:"

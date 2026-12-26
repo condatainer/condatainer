@@ -306,7 +306,7 @@ func PinnableFile(path string) bool {
 }
 
 // candidateFromPath verifies the .sqf a path request names. A writable .img has
-// no identity to pin, so it cannot be one.
+// no identity to pin, so it cannot be one. A symlink is followed.
 func candidateFromPath(target string) (store.Candidate, error) {
 	if !strings.HasSuffix(target, ".sqf") {
 		return store.Candidate{}, utils.Refuse(ErrInvalid, "only .sqf can be pinned, not %s", filepath.Base(target))
@@ -322,7 +322,7 @@ func candidateFromPath(target string) (store.Candidate, error) {
 	// would be refused for not being testdata--combined--1.0.sqf. This is the
 	// same rule project.LookupAt applies when it later resolves the pin,
 	// and the two have to agree or a lock could be written and never resolved.
-	info, err := os.Lstat(absolute)
+	info, err := os.Stat(absolute)
 	if err != nil {
 		return store.Candidate{}, utils.Refuse(ErrInvalid, "%s: %w", absolute, err)
 	}

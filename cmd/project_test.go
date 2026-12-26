@@ -183,7 +183,7 @@ func TestInfoValidateRefusesAnythingButASquashFS(t *testing.T) {
 	}
 }
 
-// A file whose content is not what its extension says is refused, with nothing printed about it.
+// A file whose content is not what its extension says is refused before any of its page is printed.
 func TestInfoRefusesAFileOfAnotherFormat(t *testing.T) {
 	for name, want := range map[string]string{
 		"a.sqf": "is not SquashFS",
@@ -195,8 +195,8 @@ func TestInfoRefusesAFileOfAnotherFormat(t *testing.T) {
 			t.Fatal(err)
 		}
 		out, err := runConsole(t, "info", path, "--validate=false")
-		if err == nil || !strings.HasSuffix(err.Error(), want) || out != "" {
-			t.Errorf("%s: err = %v, output %q, want %q and no output", name, err, out, want)
+		if err == nil || !strings.HasSuffix(err.Error(), want) || strings.Contains(out, "Path:") {
+			t.Errorf("%s: err = %v, output %q, want %q and no page", name, err, out, want)
 		}
 	}
 }

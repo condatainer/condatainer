@@ -174,3 +174,24 @@ func TestEstablishTunnelRefusesASocketDirectoryOthersCanEnter(t *testing.T) {
 		t.Fatalf("err = %v, want the private-directory refusal", err)
 	}
 }
+
+// A daemon given a token keeps it, so a program with the old address can log in.
+func TestDaemonKeepsTheTokenItIsGiven(t *testing.T) {
+	isolate(t)
+	tunnel, _ := fakeTunnel()
+	old := establishTunnel
+	establishTunnel = func(string, string, string) (*Tunnel, error) { return tunnel, nil }
+	t.Cleanup(func() { establishTunnel = old })
+	port, err := FreePort()
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := make(chan error, 1)
+	go func() { result <- RunDaemon("login1", port, true, 0, testToken) }()
+	eventually(t, "the PID file is there", func() bool { _, err := ReadLocalPidFile(); return err == nil })
+	if ps, err := ReadLocalPidFile(); err != nil || ps.Token != testToken {
+		t.Errorf("PID file = %+v, %v; want the given token", ps, err)
+	}
+	syscall.Kill(os.Getpid(), syscall.SIGTERM) //nolint:errcheck
+	waitFor(t, result)
+}

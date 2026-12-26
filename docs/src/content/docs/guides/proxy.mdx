@@ -58,16 +58,28 @@ A per-job proxy that cannot start, that loses its connection, or that stops, say
 A proxy that loses its SSH connection to the login node tries to reconnect 5 times over about two minutes.
 
 - **It reconnects:** the address and login stay the same, so running programs can use the proxy again without a restart. A download that was open when the connection was lost fails, so start it again.
-- **It does not:** the proxy stops. Run `condatainer proxy start` to start a new one.
+- **It does not:** the proxy stops. Run `condatainer proxy start` to start it again.
+
+### Restart a Per-Job Proxy
+
+Run `condatainer proxy start` inside the job, for example in a terminal of code-server or RStudio:
+
+```bash
+condatainer proxy start
+```
+
+- The proxy takes the same port and login as before, so programs that are already running can use it again.
+- If another program has taken that port, the proxy uses a new address and says so. Run `source <(condatainer proxy export)` in each terminal, and restart programs that still use the old address.
+- Inside a container the command goes through [`host-run`](host-run.md), so the container needs it. Helpers have it by default.
 
 ## Login
 
 Other users on the same node or cluster can reach the proxy's port, so the proxy asks every program for a login before it opens a connection. This keeps your connection to yourself.
 
-- The login is made each time the proxy starts, and is part of the proxy address: `http://condatainer:<token>@host:port`.
+- The login is part of the proxy address: `http://condatainer:<token>@host:port`.
 - Programs read the address from the proxy variables below, so you never type it.
 - `condatainer proxy url` and `condatainer proxy export` print it.
-- After a restart the proxy has a new login. A job that kept the old address gets `407 Proxy Authentication Required`.
+- A shared proxy has a new login each time it starts. A job that kept the old address gets `407 Proxy Authentication Required`.
 
 ## Using the Proxy in Commands
 

@@ -19,7 +19,11 @@ var proxyDaemonCmd = &cobra.Command{
 		if err != nil {
 			return fmt.Errorf("invalid port: %w", err)
 		}
-		return proxy.RunDaemon(sshDest, port, proxyDaemonLocalMode, proxyDaemonReportFd)
+		token := ""
+		if proxyDaemonReuseLogin {
+			_, token, _ = proxy.JobLogin()
+		}
+		return proxy.RunDaemon(sshDest, port, proxyDaemonLocalMode, proxyDaemonReportFd, token)
 	},
 }
 
@@ -31,8 +35,11 @@ var proxyDaemonLocalMode bool
 
 var proxyDaemonReportFd int
 
+var proxyDaemonReuseLogin bool
+
 func init() {
 	rootCmd.AddCommand(proxyDaemonCmd)
 	proxyDaemonCmd.Flags().BoolVar(&proxyDaemonLocalMode, "local", false, "Per-job mode: bind 127.0.0.1 and write node-local PID file")
+	proxyDaemonCmd.Flags().BoolVar(&proxyDaemonReuseLogin, "reuse-login", false, "Take the login from the proxy variables of the environment")
 	proxyDaemonCmd.Flags().IntVar(&proxyDaemonReportFd, "report-fd", 0, "File descriptor to report startup result to parent")
 }

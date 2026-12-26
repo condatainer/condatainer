@@ -35,14 +35,14 @@ const ReadyReport = "ready"
 var ErrPortTaken = errors.New("the port is in use")
 
 // RunDaemon starts a dual-protocol (SOCKS5 + HTTP) proxy on the visible port, in front of an SSH tunnel.
-//   - Every start makes a token, which a caller sends as its password and which is kept in the PID file.
+//   - A caller sends token as its password. It is kept in the PID file, and an empty one is replaced by a new one.
 //   - localOnly=false is shared mode: the proxy binds 0.0.0.0:port and writes an NFS PID file.
 //   - localOnly=true is per-job mode: it binds 127.0.0.1:port and writes a node-local PID file.
 //   - reportFd, if > 0, is a pipe back to the parent. The daemon writes ReadyReport once the port, tunnel and PID file are ready, or the error if startup fails, and closes it. The parent blocks on it instead of polling.
 //   - A tunnel that is lost is opened again behind the same port and token, for a few tries. The PID file holds since when it is lost.
 //   - It blocks until SIGTERM or SIGINT, or until no try is left, then removes the PID file and socket.
 //   - A shared proxy writes its events to its log. A per-job proxy prints them to stderr, which is the job log when the parent handed it one.
-func RunDaemon(sshDest string, port int, localOnly bool, reportFd int) error {
+func RunDaemon(sshDest string, port int, localOnly bool, reportFd int, token string) error {
 	var sockPath, pidPath, pidHost string
 	if localOnly {
 		if _, err := config.EnsureTmpDir(); err != nil {
@@ -116,10 +116,11 @@ func RunDaemon(sshDest string, port int, localOnly bool, reportFd int) error {
 	}
 	slog.Default().Debug("proxy tunnel established", "method", tunnel.Method)
 
-	token, err := newToken()
-	if err != nil {
-		tunnel.Stop()
-		return failed(fmt.Errorf("cannot make a token: %w", err))
+	if token == "" {
+		if token, err = newToken(); err != nil {
+			tunnel.Stop()
+			return failed(fmt.Errorf("cannot make a token: %w", err))
+		}
 	}
 	// A stop can come as soon as the PID file is there.
 	sig := make(chan os.Signal, 1)

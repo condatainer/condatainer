@@ -155,6 +155,16 @@ func FreePort() (int, error) {
 	return port, nil
 }
 
+// PortFree reports whether a per-job proxy can listen on port.
+func PortFree(port int) bool {
+	ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	if err != nil {
+		return false
+	}
+	ln.Close()
+	return true
+}
+
 // ErrNoLoginNode reports a job that does not record the login node it came from.
 var ErrNoLoginNode = errors.New("the login node of this job is not known")
 
@@ -212,12 +222,20 @@ func ProxyEnvList(httpURL string) []string {
 	}
 }
 
+// FindJobProxy returns the per-job proxy of this node, when it runs.
+func FindJobProxy() (ProxyState, bool) {
+	if ps, err := ReadLocalPidFile(); err == nil && ProxyAlive(ps.Host, ps.Port) {
+		return *ps, true
+	}
+	return ProxyState{}, false
+}
+
 // FindActiveProxy returns the proxy to use for the current job.
 // Checks the local per-job PID file first, then the shared NFS PID file.
 func FindActiveProxy() (ProxyState, bool) {
 	// 1. Local per-job proxy (127.0.0.1:PORT — this compute node only)
-	if ps, err := ReadLocalPidFile(); err == nil && ProxyAlive(ps.Host, ps.Port) {
-		return *ps, true
+	if ps, ok := FindJobProxy(); ok {
+		return ps, true
 	}
 	// 2. Shared NFS proxy (loginNode:PORT — all compute nodes)
 	if ps, err := ReadPidFile(); err == nil {

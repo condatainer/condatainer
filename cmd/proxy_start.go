@@ -12,7 +12,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/condatainer/condatainer/internal/config"
+	"github.com/condatainer/condatainer/internal/runtime/hostrun"
 	"github.com/condatainer/condatainer/internal/runtime/proxy"
 	"github.com/condatainer/condatainer/internal/scheduler"
 	"github.com/condatainer/condatainer/internal/utils"
@@ -42,15 +42,16 @@ func init() {
 }
 
 var (
-	errProxyInContainer = errors.New("start the proxy on the host, not inside a container")
 	errProxyNoScheduler = errors.New("no scheduler found; the proxy is for the jobs of a cluster")
 	errProxyHostInJob   = errors.New("--host starts a proxy on a login node, and cannot be used inside a job")
 )
 
 func runProxyStart(cmd *cobra.Command, _ []string) error {
 	switch {
-	case config.IsInsideContainer():
-		return errProxyInContainer
+	case runInsideContainer():
+		// The proxy of a job belongs on the job's own node, whatever host_run.on says.
+		argv := append([]string{"condatainer", "proxy", "start"}, flagArgv(cmd.Flags(), nil)...)
+		return runOnHost(cmd.Context(), argv, hostrun.OnLocalhost, "proxy start")
 	case scheduler.ActiveScheduler() == nil:
 		return errProxyNoScheduler
 	case !scheduler.ActiveScheduler().IsInsideJob():
@@ -86,7 +87,7 @@ func startSharedProxy(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return startProxyDaemon(cmp.Or(proxyStartVia, here), port, false)
+	return startProxyDaemon(cmp.Or(proxyStartVia, here), port, false, false)
 }
 
 // proxyUnknown says that the state of a proxy on another node cannot be read, and what to do when that node is gone.
@@ -95,8 +96,16 @@ func proxyUnknown(ps *proxy.ProxyState, err error) error {
 }
 
 // startJobProxy starts the proxy of this job alone, unless one is active already.
+//   - When the proxy variables name a per-job proxy that ended, the new one takes its port and login, so running programs reach it.
+//     A shared proxy does not stand in for it, since those programs do not know its address.
+//   - A taken port, or another --port, gives the new proxy an address and a login of its own.
 func startJobProxy() error {
-	if ps, ok := proxy.FindActiveProxy(); ok {
+	oldPort, _, reuse := proxy.JobLogin()
+	ps, active := proxy.FindJobProxy()
+	if !active && !reuse {
+		ps, active = proxy.FindActiveProxy()
+	}
+	if active {
 		utils.PrintMessage("Proxy already active: %s", ps.URL())
 		return nil
 	}
@@ -107,11 +116,21 @@ func startJobProxy() error {
 	if err != nil {
 		return err
 	}
+	if reuse && (proxyStartPort == 0 || proxyStartPort == oldPort) && proxy.PortFree(oldPort) {
+		return startProxyDaemon(via, oldPort, true, true)
+	}
 	port, err := proxyPort()
 	if err != nil {
 		return err
 	}
-	return startProxyDaemon(via, port, true)
+	if err := startProxyDaemon(via, port, true, false); err != nil {
+		return err
+	}
+	if reuse {
+		utils.PrintWarning("Running programs still use the old address, on port %d", oldPort)
+		utils.PrintMessage("For this shell, run: source <(condatainer proxy export)")
+	}
+	return nil
 }
 
 // proxyPort is --port, else a free one.
@@ -126,7 +145,8 @@ func proxyPort() (int, error) {
 // The daemon reports back via a pipe: proxy.ReadyReport, or why it did not start.
 // localOnly=false: shared mode (0.0.0.0, NFS PID file).
 // localOnly=true:  per-job mode (127.0.0.1, node-local PID file).
-func startProxyDaemon(sshDest string, port int, localOnly bool) error {
+// reuseLogin: the daemon takes its login from the proxy variables, not a new one.
+func startProxyDaemon(sshDest string, port int, localOnly, reuseLogin bool) error {
 	exe, err := os.Executable()
 	if err != nil {
 		return fmt.Errorf("cannot find the condatainer binary: %w", err)
@@ -141,6 +161,9 @@ func startProxyDaemon(sshDest string, port int, localOnly bool) error {
 	args := []string{"_proxy_daemon", "--report-fd", "3"}
 	if localOnly {
 		args = append(args, "--local")
+	}
+	if reuseLogin {
+		args = append(args, "--reuse-login")
 	}
 	if utils.DebugMode {
 		args = append(args, "--debug")

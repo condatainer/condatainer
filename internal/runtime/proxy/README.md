@@ -30,7 +30,7 @@ SSH tunnel and proxy for HPC compute nodes, and the transports the dashboard use
 - Both protocols ask for a login. HPC nodes are shared, so a port with none serves every user who can reach it.
   - A per-job proxy on `127.0.0.1` is open to the other users of that node.
   - A shared proxy on `0.0.0.0` is open to its network.
-- The user name is `condatainer`. The password is a token of 16 random bytes in hex, made at each start.
+- The user name is `condatainer`. The password is a token of 16 random bytes in hex.
   - 128 bits needs no rate limit. Hex needs no escaping in a proxy URL, and SOCKS5 allows 255 bytes.
   - HTTP answers `407` with `Proxy-Authenticate: Basic`. SOCKS5 offers only the user name and password method and answers `0xFF` to a client that offers no other.
   - The compare is constant time.
@@ -38,7 +38,13 @@ SSH tunnel and proxy for HPC compute nodes, and the transports the dashboard use
 - The token is in the PID file, which is `0600`. A job's proxy variables carry it in the address, so `curl`, `pip`, `git`, `conda` and Go's client use it with no change.
 - Only `proxy url` and `proxy export` print it, for a program to read. Messages and the log print the address without it.
 - The login crosses the network in clear text. It keeps out other users who reach the port, not root and not a tap on the network.
-- A new start makes a new token, so a job that kept an old address gets a `407`.
+- A shared proxy makes a new token at each start, so a job that kept an old address gets a `407`.
+- A per-job proxy started again takes the port and token of the one before, from the job's `http_proxy`.
+  - A program reads its proxy address once, so an editor or an R session started earlier could not follow a new one.
+  - The variable is in every process of the job already, so no file is needed to remember them.
+  - The daemon reads it from its environment, never from an argument, which other users can see.
+  - A shared proxy does not stand in for it, since those programs do not know the shared address.
+  - A port that another program took is not waited for. The start uses a new address and token, and says so.
 
 ## Plain HTTP
 
@@ -50,7 +56,7 @@ SSH tunnel and proxy for HPC compute nodes, and the transports the dashboard use
 ## Reconnect
 
 - A lost tunnel is opened again by the same daemon, on the same port and with the same token.
-  - A program reads its proxy address once, when it starts. A new daemon would have a new token, and running programs would get a `407`.
+  - A program reads its proxy address once, when it starts.
 - It tries 5 times, after 5, 10, 20, 40 and 60 s, and then the proxy ends.
   - This covers a short drop. After a longer one the job's step has failed anyway, and a proxy that waits only delays each request until it fails.
   - A tunnel that lasted less than a minute does not start the count again. A login node that accepts and drops would otherwise see a flood of logins.

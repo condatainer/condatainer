@@ -107,7 +107,7 @@ func TestDaemonReportsAPortInUse(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer ln.Close()
-	if err := RunDaemon("login1", ln.Addr().(*net.TCPAddr).Port, false, 0); !errors.Is(err, ErrPortTaken) {
+	if err := RunDaemon("login1", ln.Addr().(*net.TCPAddr).Port, false, 0, ""); !errors.Is(err, ErrPortTaken) {
 		t.Errorf("err = %v, want ErrPortTaken", err)
 	}
 	if _, err := ReadPidFile(); !os.IsNotExist(err) {

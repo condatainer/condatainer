@@ -40,7 +40,7 @@ func runDaemon(t *testing.T, tunnel *Tunnel, local bool) (port int, result <-cha
 		t.Fatal(err)
 	}
 	res := make(chan error, 1)
-	go func() { res <- RunDaemon("login1", port, local, 0) }()
+	go func() { res <- RunDaemon("login1", port, local, 0, "") }()
 	read := ReadPidFile
 	if local {
 		read = ReadLocalPidFile
@@ -89,7 +89,7 @@ func TestSharedDaemonLogsAStartThatFailed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := RunDaemon("login1", port, false, 0); err == nil {
+	if err := RunDaemon("login1", port, false, 0, ""); err == nil {
 		t.Fatal("RunDaemon succeeded with no tunnel")
 	}
 	line, ended := LastLogEvent()

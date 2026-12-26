@@ -3,6 +3,7 @@ package proxy
 import (
 	"net"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 
@@ -101,5 +102,25 @@ func TestApplyJobEnvIsNoneWithNoProxy(t *testing.T) {
 	ApplyJobEnv()
 	if got := os.Getenv("https_proxy"); got != "" {
 		t.Errorf("https_proxy = %q with no proxy", got)
+	}
+}
+
+// Only the address of a per-job proxy is one to take over.
+func TestJobLoginReadsOnlyAPerJobProxy(t *testing.T) {
+	token := strings.Repeat("0a", 16)
+	for address, want := range map[string]bool{
+		"http://condatainer:" + token + "@127.0.0.1:4000": true,
+		"http://condatainer:" + token + "@login1:4000":    false,
+		"http://condatainer:" + token + "@127.0.0.1":      false,
+		"http://condatainer:short@127.0.0.1:4000":         false,
+		"http://me:" + token + "@127.0.0.1:4000":          false,
+		"http://127.0.0.1:4000":                           false,
+		"":                                                false,
+	} {
+		t.Setenv("http_proxy", address)
+		port, got, ok := JobLogin()
+		if ok != want || (ok && (port != 4000 || got != token)) {
+			t.Errorf("JobLogin with %q = %d, %q, %v; want ok %v", address, port, got, ok, want)
+		}
 	}
 }

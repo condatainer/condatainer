@@ -564,7 +564,7 @@ func TestAutoEnableFakeroot(t *testing.T) {
 // A :ro or :rw typed on an .img decides the lock it needs and the mode reported, over WritableImg.
 func TestSetupTypedModeDecidesTheImageLock(t *testing.T) {
 	img := filepath.Join(t.TempDir(), "env.img")
-	if err := os.WriteFile(img, []byte("x"), 0o644); err != nil {
+	if err := os.WriteFile(img, ext3Header(), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
@@ -614,7 +614,7 @@ func TestSetupEnvironmentFollowsLayers(t *testing.T) {
 	pack(filepath.Join(paired, "env.sqf"), artifact.TypeEnv, meta.EnvName, meta.EnvPrefix)
 	writable := func(dir string) string {
 		img := filepath.Join(dir, "env.img")
-		if err := os.WriteFile(img, []byte("x"), 0o644); err != nil {
+		if err := os.WriteFile(img, ext3Header(), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(img+".env", []byte("FROM=img\n"), 0o644); err != nil {

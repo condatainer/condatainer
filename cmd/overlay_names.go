@@ -115,7 +115,7 @@ func (d scriptDep) IsFile() bool { return utils.IsOverlay(d.Request) || utils.Is
 
 // scriptDeps decides what a run mounts for each #DEP: of a script outside a project, with nothing printed.
 //   - The mounts are what the resolver answered, for a caller that names them.
-//   - A file is installed when it exists beside the script, in scriptDir, or in the current directory.
+//   - A file is installed when it exists beside the script, in scriptDir, or in the current directory, and holds what its extension says.
 //   - A name the resolver answers is that overlay. A bare or partial name resolves to the newest installed one.
 //   - A name it leaves unanswered is missing.
 func scriptDeps(ctx context.Context, deps []string, scriptDir string) ([]scriptDep, []project.Mount, error) {
@@ -130,6 +130,9 @@ func scriptDeps(ctx context.Context, deps []string, scriptDir string) ([]scriptD
 		case d.IsFile():
 			if len(mounts) == len(deps) && utils.FileExists(mounts[i].Path) {
 				d.Path = mounts[i].Path
+				if d.Problem = container.CheckFormat(d.Path); d.Problem != nil {
+					d.State = depMissingFile
+				}
 			} else {
 				d.State = depMissingFile
 				if d.Problem = project.CheckFile(dep, scriptDir, ""); d.Problem == nil {

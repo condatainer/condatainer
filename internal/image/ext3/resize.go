@@ -8,6 +8,7 @@ import (
 
 	"github.com/condatainer/condatainer/internal/image/tool"
 	"github.com/condatainer/condatainer/internal/logging"
+	"github.com/condatainer/condatainer/internal/utils/units"
 )
 
 // Resize adjusts the size of an existing ext3 overlay image to newSizeMB.
@@ -55,13 +56,13 @@ func Resize(ctx context.Context, imagePath string, newSizeMB int, sparse bool) e
 	log := logging.FromContext(ctx)
 
 	name := filepath.Base(absPath)
+	newSize := units.FormatSize(newSizeBytes)
 
 	// No-op only when both filesystem and file already match the target. Still
 	// allocate: resizing to the current size is how an existing sparse image is
 	// filled in without changing its size.
 	if fsBytes == newSizeBytes && currentFileBytes == newSizeBytes {
-		log.Info(fmt.Sprintf("Size unchanged (%s) for %s",
-			fmt.Sprintf("%d MiB", newSizeMB), name))
+		log.Info(fmt.Sprintf("%s is already %s", name, newSize))
 		if !sparse {
 			return AllocateOverlay(ctx, absPath, newSizeMB, newSizeBytes)
 		}
@@ -72,21 +73,20 @@ func Resize(ctx context.Context, imagePath string, newSizeMB int, sparse bool) e
 	// (no fsck). resize2fs still enforces the exact minimum later.
 	if newSizeBytes < fsBytes {
 		if usedBytes, _ := stats.Usage(); newSizeBytes < usedBytes {
-			return fmt.Errorf("cannot shrink %s to %s: filesystem already uses %s",
-				name,
-				fmt.Sprintf("%d MiB", newSizeMB),
-				fmt.Sprintf("%d MiB", (usedBytes+1024*1024-1)/(1024*1024)))
+			return fmt.Errorf("cannot shrink %s to %s: it already holds %s",
+				name, newSize, units.FormatSize(usedBytes))
 		}
 	}
 
-	log.Info(fmt.Sprintf("Resizing %s to %s (filesystem currently %s)",
-		name,
-		fmt.Sprintf("%d MiB", newSizeMB),
-		fmt.Sprintf("%d MiB", fsBytes/(1024*1024))))
+	log.Info(fmt.Sprintf("Resizing %s from %s to %s", name, units.FormatSize(fsBytes), newSize))
 
 	// resize2fs refuses to run unless the filesystem was force-checked first.
-	if err := checkLocked(ctx, absPath, true); err != nil {
+	repaired, err := checkLocked(ctx, absPath, true)
+	if err != nil {
 		return err
+	}
+	if repaired {
+		log.Info(fmt.Sprintf("Found errors in %s and repaired them", name))
 	}
 
 	// Grow the file first so resize2fs has room to expand into.
@@ -101,7 +101,7 @@ func Resize(ctx context.Context, imagePath string, newSizeMB int, sparse bool) e
 	if newSizeBytes < fsBytes {
 		action = "shrink filesystem"
 	}
-	log.Info(fmt.Sprintf("%s to %s", action, fmt.Sprintf("%d MiB", newSizeMB)))
+	log.Debug(fmt.Sprintf("%s to %s", action, newSize))
 	sizeArg := fmt.Sprintf("%dM", newSizeMB)
 	if err := tool.RunCommand(ctx, action, absPath, "resize2fs", "-p", absPath, sizeArg); err != nil {
 		return err
@@ -114,7 +114,7 @@ func Resize(ctx context.Context, imagePath string, newSizeMB int, sparse bool) e
 		}
 	}
 
-	if err := checkLocked(ctx, absPath, true); err != nil {
+	if _, err := checkLocked(ctx, absPath, true); err != nil {
 		return err
 	}
 
@@ -125,7 +125,6 @@ func Resize(ctx context.Context, imagePath string, newSizeMB int, sparse bool) e
 		}
 	}
 
-	log.Info(fmt.Sprintf("Overlay image resized to %s: %s",
-		fmt.Sprintf("%d MiB", newSizeMB), name), "kind", "success")
+	log.Info(fmt.Sprintf("Resized %s to %s", name, newSize), "kind", "success")
 	return nil
 }

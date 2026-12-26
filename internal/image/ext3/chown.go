@@ -1,6 +1,7 @@
 package ext3
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os/exec"
@@ -8,84 +9,64 @@ import (
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/image/tool"
-	"github.com/condatainer/condatainer/internal/logging"
 	"github.com/condatainer/condatainer/internal/toolpath"
 )
 
-// ChownRecursively changes the UID/GID of files inside an unmounted overlay image.
-// It maps the provided internalPath (e.g., "/") to the overlay's "/upper" structure.
-func ChownRecursively(ctx context.Context, imagePath string, uid, gid int, internalPath string) error {
+// ChownRecursively sets the UID and GID of everything at the paths inside an unmounted overlay image, and returns how many files and folders that is.
+//   - A path is as seen in the container: "/" is the whole overlay.
+//   - A path that is not in the overlay is refused before anything is changed.
+//   - The overlay's own folders get the owner too, so the overlay stays writable for it.
+func ChownRecursively(ctx context.Context, imagePath string, uid, gid int, paths ...string) (int, error) {
 	debugfsPath, err := toolpath.Resolve("debugfs")
 	if err != nil {
-		return err
+		return 0, err
 	}
-
 	absPath, err := filepath.Abs(imagePath)
 	if err != nil {
-		return fmt.Errorf("failed to resolve path %s: %w", imagePath, err)
+		return 0, fmt.Errorf("failed to resolve path %s: %w", imagePath, err)
 	}
 
-	targetPath := filepath.Join(UpperDir, internalPath)
-	name := filepath.Base(absPath)
-	log := logging.FromContext(ctx)
-
-	log.Info(fmt.Sprintf("Scanning %s inside %s (uid=%d gid=%d)",
-		targetPath, name, uid, gid))
-
-	inodes, err := scanInodes(ctx, debugfsPath, absPath, internalPath)
-	if err != nil {
-		return &tool.Error{
-			Op:      "scan inodes",
-			Path:    absPath,
-			Tool:    "debugfs",
-			Output:  err.Error(),
-			BaseErr: err,
+	inodes := map[string]bool{}
+	for _, p := range paths {
+		found, err := scanInodes(ctx, debugfsPath, absPath, p)
+		if err != nil {
+			return 0, err
+		}
+		if len(found) == 0 {
+			return 0, fmt.Errorf("%s is not in %s", p, filepath.Base(absPath))
+		}
+		for _, inode := range found {
+			inodes[inode] = true
 		}
 	}
 
-	skeletonInodes := []string{"/upper", "/work", "/work/work"}
-
-	uniqueInodes := make(map[string]bool)
-	for _, inode := range inodes {
-		uniqueInodes[inode] = true
+	var script strings.Builder
+	set := func(target string) {
+		fmt.Fprintf(&script, "sif %s uid %d\nsif %s gid %d\n", target, uid, target, gid)
 	}
-
-	if len(uniqueInodes) == 0 {
-		log.Debug(fmt.Sprintf("no inodes found to modify at %s", targetPath))
+	for _, p := range []string{UpperDir, "/work", "/work/work"} {
+		set(p)
 	}
-
-	log.Info(fmt.Sprintf("Updating %d inodes (uid=%d gid=%d) in %s",
-		len(uniqueInodes), uid, gid, name))
-
-	var cmds []string
-
-	for _, p := range skeletonInodes {
-		cmds = append(cmds, fmt.Sprintf("sif %s uid %d", p, uid))
-		cmds = append(cmds, fmt.Sprintf("sif %s gid %d", p, gid))
+	for inode := range inodes {
+		set("<" + inode + ">")
 	}
+	script.WriteString("quit\n")
 
-	for inode := range uniqueInodes {
-		cmds = append(cmds, fmt.Sprintf("sif <%s> uid %d", inode, uid))
-		cmds = append(cmds, fmt.Sprintf("sif <%s> gid %d", inode, gid))
-	}
-	cmds = append(cmds, "quit")
-
-	script := strings.Join(cmds, "\n")
 	cmd := exec.CommandContext(ctx, debugfsPath, "-w", absPath)
-	cmd.Stdin = strings.NewReader(script)
-
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return &tool.Error{
-			Op:      "chown inodes",
-			Path:    absPath,
-			Tool:    "debugfs",
-			Output:  string(out),
-			BaseErr: err,
-		}
+	cmd.Stdin = strings.NewReader(script.String())
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	err = cmd.Run()
+	if ctx.Err() != nil {
+		return 0, ctx.Err()
 	}
-
-	log.Info(fmt.Sprintf("Permissions updated for %s", name), "kind", "success")
-	return nil
+	if err != nil {
+		return 0, &tool.Error{Op: "chown", Path: absPath, Tool: "debugfs", Output: stderr.String(), BaseErr: err}
+	}
+	if err := debugfsProblem(absPath, stderr.String()); err != nil {
+		return 0, err
+	}
+	return len(inodes), nil
 }
 
 // scanInodes returns the inode of the directory at internalPath and of everything beneath it.

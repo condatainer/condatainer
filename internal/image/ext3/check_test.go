@@ -1,44 +1,50 @@
 package ext3
 
 import (
+	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
 )
 
-func TestShutDownCleanlyReadsTheSuperblockState(t *testing.T) {
-	if _, err := exec.LookPath("mke2fs"); err != nil {
-		t.Skip("mke2fs not available")
+func TestRepairMendsWhatTheCheckLeaves(t *testing.T) {
+	if _, err := exec.LookPath("e2fsck"); err != nil {
+		t.Skip("e2fsck not available")
 	}
-	path := filepath.Join(t.TempDir(), "env.img")
-	if err := os.WriteFile(path, make([]byte, 8<<20), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := exec.Command("mke2fs", "-q", "-t", "ext3", "-F", path).Run(); err != nil {
-		t.Fatal(err)
-	}
-	if clean, err := ShutDownCleanly(path); err != nil || !clean {
-		t.Fatalf("fresh image: clean=%v err=%v", clean, err)
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name, damage string // damage is a debugfs command
+		want         RepairResult
+	}{
+		{"a folder in upper is gone", `clri "/upper/a b"`, RepairResult{Repaired: true, Lost: 1}},
+		{"upper is gone", "clri /upper", RepairResult{Repaired: true, Lost: 1, Unusable: true}},
+	} {
+		img := newTree(t)
+		if out, err := exec.Command("debugfs", "-w", "-R", tc.damage, img).CombinedOutput(); err != nil {
+			t.Fatalf("debugfs: %v\n%s", err, out)
+		}
+		if _, err := CheckIntegrity(ctx, img, true); !errors.Is(err, ErrNeedsRepair) {
+			t.Errorf("%s: CheckIntegrity = %v, want ErrNeedsRepair", tc.name, err)
+		}
+		if got, err := Repair(ctx, img); err != nil || got != tc.want {
+			t.Errorf("%s: Repair = (%+v, %v), want %+v", tc.name, got, err, tc.want)
+		}
+		if _, err := CheckIntegrity(ctx, img, true); err != nil {
+			t.Errorf("%s: after the repair: %v", tc.name, err)
+		}
 	}
 
-	f, err := os.OpenFile(path, os.O_WRONLY, 0)
-	if err != nil {
+	clean := newTree(t)
+	if got, err := Repair(ctx, clean); err != nil || got != (RepairResult{}) {
+		t.Errorf("a clean image: Repair = (%+v, %v)", got, err)
+	}
+	junk := filepath.Join(t.TempDir(), "junk.img")
+	if err := os.WriteFile(junk, make([]byte, 8192), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
-	if _, err := f.WriteAt([]byte{0, 0}, stateOffset); err != nil {
-		t.Fatal(err)
-	}
-	if clean, err := ShutDownCleanly(path); err != nil || clean {
-		t.Fatalf("image with the valid flag cleared: clean=%v err=%v", clean, err)
-	}
-
-	plain := filepath.Join(t.TempDir(), "plain")
-	if err := os.WriteFile(plain, make([]byte, 4096), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := ShutDownCleanly(plain); err == nil {
-		t.Fatal("a file that is not a filesystem was accepted")
+	if _, err := Repair(ctx, junk); !errors.Is(err, ErrCannotRepair) {
+		t.Errorf("a file that is no image: err = %v, want ErrCannotRepair", err)
 	}
 }

@@ -44,15 +44,44 @@ func TestResolveOverlayPath(t *testing.T) {
 }
 
 func TestMakeOverlayParent(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "a", "b", "dev.img")
-	if err := makeOverlayParent(path); err != nil {
+	root := t.TempDir()
+	path := filepath.Join(root, "a", "b", "dev.img")
+	undo, err := makeOverlayParent(path)
+	if err != nil {
 		t.Fatal(err)
 	}
 	if info, err := os.Stat(filepath.Dir(path)); err != nil || !info.IsDir() {
 		t.Errorf("the folder was not made: %v", err)
 	}
-	if err := makeOverlayParent(path); err != nil {
-		t.Errorf("a folder already there is an error: %v", err)
+
+	// Only the call that made the folders removes them.
+	undoSecond, err := makeOverlayParent(path)
+	if err != nil {
+		t.Fatalf("a folder already there is an error: %v", err)
+	}
+	undoSecond()
+	if _, err := os.Stat(filepath.Dir(path)); err != nil {
+		t.Errorf("undo removed a folder it did not make: %v", err)
+	}
+	undo()
+	if entries, err := os.ReadDir(root); err != nil || len(entries) != 0 {
+		t.Errorf("undo left %v (%v)", entries, err)
+	}
+}
+
+func TestMakeOverlayParentUndoKeepsAFolderInUse(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "a", "b", "dev.img")
+	undo, err := makeOverlayParent(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(filepath.Dir(filepath.Dir(path)), "keep")
+	if err := os.WriteFile(other, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	undo()
+	if _, err := os.Stat(other); err != nil {
+		t.Errorf("undo removed a file of someone else: %v", err)
 	}
 }
 

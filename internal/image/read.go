@@ -15,9 +15,6 @@ import (
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
-// squashfsMagic marks a SquashFS superblock, little-endian, at offset 0.
-var squashfsMagic = []byte{'h', 's', 'q', 's'}
-
 // sniffLen is enough header to reach the SIF magic, which sits past its launch
 // script.
 const sniffLen = 64
@@ -94,7 +91,7 @@ func extractBySniff(imagePath, innerPath, destDir string) error {
 		return fmt.Errorf("%w: %s is not a readable image", tool.ErrCorrupt, imagePath)
 	}
 	switch {
-	case bytes.Equal(header[:len(squashfsMagic)], squashfsMagic):
+	case squashfs.HasMagic(header):
 		return squashfs.ExtractDir(imagePath, innerPath, destDir, 0)
 	case sif.HasMagic(header):
 		part, err := sif.PrimarySystemPartition(imagePath)

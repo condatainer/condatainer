@@ -13,7 +13,7 @@ import (
 )
 
 // imgPathExists checks whether entry exists inside an ext3 image.
-// It uses debugfs to stat the upper/<entry> path in the image.
+// It uses debugfs to stat the upper/<entry> path in the image. debugfs exits 0 for a missing path too, so its output decides.
 func imgPathExists(imgPath, entry string) bool {
 	entry = strings.TrimPrefix(entry, "/")
 	dbg, err := toolpath.Resolve("debugfs")
@@ -22,15 +22,8 @@ func imgPathExists(imgPath, entry string) bool {
 	}
 	statArg := "stat upper/" + entry
 	cmd := exec.Command(dbg, "-R", statArg, imgPath)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		outStr := string(out)
-		if strings.Contains(outStr, "File not found") || strings.Contains(outStr, "No such file") {
-			return false
-		}
-		return false
-	}
-	return true
+	out, err := cmd.Output()
+	return err == nil && strings.Contains(string(out), "Inode:")
 }
 
 // PathExists dispatches to the appropriate backend check depending on the image type.

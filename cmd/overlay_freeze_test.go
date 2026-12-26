@@ -9,6 +9,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/runtime/container"
 	"github.com/condatainer/condatainer/internal/utils"
 )
@@ -453,6 +454,69 @@ func TestRetireFreezeSource(t *testing.T) {
 					}
 				})
 			}
+		}
+	}
+}
+
+// A directory with a file in it stands in for a path that cannot be removed.
+func TestRetireFreezeSourceReportsWhatStays(t *testing.T) {
+	for _, tc := range []struct {
+		name, blocked string
+		wantRemoved   bool
+	}{
+		{"the .img", "env.img", false},
+		{"its .env", "env.img.env", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			source := filepath.Join(dir, "env.img")
+			for _, name := range []string{"env.img", "env.img.env"} {
+				path := filepath.Join(dir, name)
+				if name == tc.blocked {
+					path = filepath.Join(path, "x")
+					if err := os.Mkdir(filepath.Dir(path), 0o700); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := os.WriteFile(path, nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			removed, err := retireFreezeSource(source, "", freezeBackupPlan{})
+			if err == nil || !strings.Contains(err.Error(), tc.blocked+" failed") {
+				t.Errorf("err = %v, want one naming %s", err, tc.blocked)
+			}
+			if removed != tc.wantRemoved {
+				t.Errorf("removed = %v, want %v", removed, tc.wantRemoved)
+			}
+		})
+	}
+}
+
+func TestRefuseProtectedSource(t *testing.T) {
+	source := filepath.Join(t.TempDir(), "env.img")
+	if err := os.WriteFile(source, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := refuseProtectedSource(source, "", false); err != nil {
+		t.Errorf("a writable .img is refused: %v", err)
+	}
+	if err := os.Chmod(source, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		dest    string
+		backup  bool
+		refused bool
+	}{
+		{"", false, true},
+		{"", true, true},
+		{"x.sqf", true, true},
+		{"x.sqf", false, false},
+	} {
+		err := refuseProtectedSource(source, tc.dest, tc.backup)
+		if errors.Is(err, image.ErrProtected) != tc.refused {
+			t.Errorf("destination %q, backup %v: err = %v, want refused = %v", tc.dest, tc.backup, err, tc.refused)
 		}
 	}
 }

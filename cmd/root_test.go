@@ -10,12 +10,12 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// A group and each command below it share the group's start-up: lightweight commands read no host setup, and host-only ones need no distro.
+// A group and each command below it share the group's start-up: lightweight commands read no host setup, and ones that need no container need no distro.
 func TestCommandsSkipTheStartUpTheirGroupSkips(t *testing.T) {
 	tests := []struct {
 		args        []string
 		lightweight bool
-		hostOnly    bool
+		noContainer bool
 	}{
 		{[]string{"env", "hook"}, true, false},
 		{[]string{"host-run"}, true, false},
@@ -24,6 +24,11 @@ func TestCommandsSkipTheStartUpTheirGroupSkips(t *testing.T) {
 		{[]string{"update"}, false, true},
 		{[]string{"scheduler", "info"}, false, true},
 		{[]string{"search"}, false, true},
+		{[]string{"overlay", "info"}, false, true},
+		{[]string{"overlay", "check"}, false, true},
+		{[]string{"overlay", "chown"}, false, true},
+		{[]string{"overlay", "resize"}, false, true},
+		{[]string{"overlay", "create"}, false, false},
 		{[]string{"create"}, false, false},
 		{[]string{"config", "check"}, false, false},
 	}
@@ -35,8 +40,8 @@ func TestCommandsSkipTheStartUpTheirGroupSkips(t *testing.T) {
 		if got := isLightweightCommand(cmd); got != tc.lightweight {
 			t.Errorf("isLightweightCommand(%v) = %v, want %v", tc.args, got, tc.lightweight)
 		}
-		if got := isHostOnlyCommand(cmd); got != tc.hostOnly {
-			t.Errorf("isHostOnlyCommand(%v) = %v, want %v", tc.args, got, tc.hostOnly)
+		if got := needsNoContainer(cmd); got != tc.noContainer {
+			t.Errorf("needsNoContainer(%v) = %v, want %v", tc.args, got, tc.noContainer)
 		}
 	}
 }

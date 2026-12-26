@@ -244,9 +244,16 @@ func FindEnvSnapshot(cwd string) string {
 	return container.FindEnvSnapshot(cwd)
 }
 
-// checkOverlayIntegrity calls ext3.CheckIntegrity on the given image file.
+// checkOverlayIntegrity checks the given image file before a helper writes to it, and says when it was repaired.
 func checkOverlayIntegrity(ctx context.Context, imgPath string) error {
-	return ext3.CheckIntegrity(ctx, imgPath, false)
+	name := filepath.Base(imgPath)
+	log := logging.FromContext(ctx)
+	log.Info("Checking " + name)
+	repaired, err := ext3.CheckIntegrity(ctx, imgPath, false)
+	if repaired {
+		log.Info(fmt.Sprintf("Found errors in %s and repaired them", name), "kind", "success")
+	}
+	return err
 }
 
 // buildName is the module `condatainer create` builds for a missing #DEP: declaration.

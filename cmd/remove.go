@@ -90,8 +90,7 @@ func isScoped(cmd *cobra.Command) bool {
 }
 
 // overlayFiles completes overlay files and folders, by extension.
-var overlayFiles = cobra.FixedCompletions([]string{"sqf", "sqsh", "squashfs", "img", "ext3", "sif"},
-	cobra.ShellCompDirectiveFilterFileExt)
+var overlayFiles = completeFiles(slices.Concat(sqfExts, imgExts, []string{"sif"}))
 
 // completeRemove completes installed names or overlay files, never both, since
 // a removal cannot mix them.

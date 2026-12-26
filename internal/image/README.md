@@ -21,6 +21,7 @@ File operations on overlay images: create, resize, chown, check, lock, read a pa
 ## What Apptainer treats as an overlay
 
 - A writable overlay is an ext3 image with an `upper/` and a `work/` directory at its root.
+  - A command that takes one refuses ext2 and ext4, since Apptainer mounts only ext3.
   - `upper/` is the layer the container writes to. `work/` is overlayfs scratch space.
 - Both are created owned by the requesting user's uid and gid.
   - The owner is the user the container writes as.
@@ -38,6 +39,13 @@ File operations on overlay images: create, resize, chown, check, lock, read a pa
   - Apptainer mounts it with `squashfuse_ll -o`, which overrides the archive's inner uid and gid.
   - So it has none of the `.img` ownership problem, and it cannot be written.
 - A `.sif` is the container root and never an overlay.
+
+## Checking
+
+- A check makes only the repairs of `e2fsck -p`. A full repair runs only when asked for.
+  - It moves files with no parent folder to `lost+found`, which is outside `upper/`, so a container loses them.
+  - The image is clean afterwards, so nothing else would say that files are gone.
+- A full repair takes a file with no readable header, since `e2fsck` restores the header from a backup inside the image.
 
 ## Creation
 

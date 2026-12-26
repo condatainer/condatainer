@@ -225,11 +225,15 @@ func packStacked(ctx context.Context, opts PackOptions, img, target, stage, mksq
 	script := stackedScript(dirs["merged"], plan.Sources,
 		packScript([]string{`"${srcs[@]}"`}, target, args, opts, mksquashfsBin))
 
-	log.Info("Packing snapshot", "source", opts.Image, "target", opts.Target,
+	log.Debug("Packing snapshot", "source", opts.Image, "target", opts.Target,
 		"route", "stacked on "+opts.Snapshot, "roots", strings.Join(plan.Sources, " "),
 		"deletions", len(plan.Translation.Pseudo))
+	imgMount, err := fuse2fsMount(fuse2fs, img, dirs["mnt"], stage)
+	if err != nil {
+		return meta.BuildTools{}, err
+	}
 	mounts := []Mount{
-		fuse2fsMount(fuse2fs, img, dirs["mnt"]),
+		imgMount,
 		{Bin: squashfuse, Args: []string{snapshot}, Path: dirs["lower"]},
 		{Bin: overlayfs, Path: dirs["merged"], Args: []string{
 			"-o", "squash_to_root",
@@ -238,7 +242,7 @@ func packStacked(ctx context.Context, opts PackOptions, img, target, stage, mksq
 			"-o", "workdir=" + dirs["work"],
 		}},
 	}
-	err = MountedRun(ctx, mounts, []string{img, snapshot, stage, target, mksquashfsBin}, script, execpkg.IOFromContext(ctx))
+	err = MountedRun(ctx, mounts, []string{img, snapshot, stage, target, mksquashfsBin, fuse2fs}, script, execpkg.IOFromContext(ctx))
 	if err != nil {
 		os.Remove(target)
 		return meta.BuildTools{}, fmt.Errorf("pack %s: %w", opts.Target, err)

@@ -25,6 +25,7 @@ import (
 	"github.com/condatainer/condatainer/internal/report"
 	"github.com/condatainer/condatainer/internal/runtime/container"
 	"github.com/condatainer/condatainer/internal/store"
+	"github.com/condatainer/condatainer/internal/toolpath"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/condatainer/condatainer/internal/utils/units"
 	"github.com/spf13/cobra"
@@ -77,6 +78,9 @@ func runInfoOverlay(cmd *cobra.Command, args []string) error {
 	if verify && !utils.IsSqf(overlayPath) {
 		return fmt.Errorf("--validate reads a .sqf overlay, not %s", filepath.Ext(overlayPath))
 	}
+	if err := requireFormat(overlayPath); err != nil {
+		return err
+	}
 
 	if infoJSON {
 		return runInfoJSON(cmd, overlayPath, verify)
@@ -99,9 +103,13 @@ func runInfoOverlay(cmd *cobra.Command, args []string) error {
 }
 
 // verifyImage runs both checks and reports each, so a bad key does not hide a
-// bad payload.
+// bad payload. Two checks that fail for one reason report it once.
 func verifyImage(cmd *cobra.Command, overlayPath string) error {
-	return errors.Join(verifyKeys(overlayPath), verifyPayload(cmd, overlayPath))
+	keysErr, payloadErr := verifyKeys(overlayPath), verifyPayload(cmd, overlayPath)
+	if keysErr != nil && payloadErr != nil && keysErr.Error() == payloadErr.Error() {
+		return keysErr
+	}
+	return errors.Join(keysErr, payloadErr)
 }
 
 // verifyKeys reports whether the identity and equivalence keys the manifest
@@ -301,8 +309,10 @@ func displayImageInfo(overlayPath string) error {
 		if sqStats.DuplicatesRemoved {
 			fmt.Printf("  %-14s %s\n", "Deduplication:", "enabled")
 		}
-	} else {
+	} else if errors.Is(unsquashfsErr, toolpath.ErrToolMissing) {
 		fmt.Printf("  %-14s unsquashfs not available\n", "Details:")
+	} else {
+		fmt.Printf("  %-14s cannot be read; the file may be damaged\n", "Details:")
 	}
 
 	// Where the payload sits inside the container. Nothing is mounted there: the
@@ -405,7 +415,7 @@ func displayBuildTools(imagePath string) {
 func displayImgInfo(overlayPath string) error {
 	stats, err := ext3.GetStats(overlayPath)
 	if err != nil {
-		return fmt.Errorf("failed to get stats: %w", err)
+		return err
 	}
 
 	usedBytes, diskPct := stats.Usage()
@@ -754,7 +764,7 @@ func describeSquashFS(path string, doc *report.Inspection) error {
 func describeExt3(path string, doc *report.Inspection) error {
 	stats, err := ext3.GetStats(path)
 	if err != nil {
-		return fmt.Errorf("failed to get stats: %w", err)
+		return err
 	}
 	rec := &doc.Overlay
 	rec.Location = plannedLocation(path, true)

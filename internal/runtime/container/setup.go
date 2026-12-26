@@ -83,6 +83,12 @@ func Setup(cfg SetupConfig) (*SetupResult, error) {
 		return nil, err
 	}
 
+	for _, overlay := range overlays {
+		if err := CheckFormat(overlay); err != nil {
+			return nil, fmt.Errorf("%s %w", cleanOverlayPath(overlay), err)
+		}
+	}
+
 	// Ensure at most one .img overlay
 	if err := ensureSingleImage(overlays); err != nil {
 		return nil, err
@@ -141,7 +147,7 @@ func Setup(cfg SetupConfig) (*SetupResult, error) {
 					if clean, err := ext3.ShutDownCleanly(ol); err == nil && !clean {
 						imageDiagnostics = append(imageDiagnostics, Diagnostic{
 							Level:   "warn",
-							Message: fmt.Sprintf("%s was not shut down cleanly. Run `condatainer overlay fscheck %s` to check it.", filepath.Base(ol), ol),
+							Message: fmt.Sprintf("%s was not shut down cleanly. Run `condatainer overlay check %s` to check it.", filepath.Base(ol), ol),
 						})
 					}
 				}

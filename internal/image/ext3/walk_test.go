@@ -1,7 +1,9 @@
 package ext3
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -126,8 +128,12 @@ func TestWalkOfAMissingDirectoryIsEmpty(t *testing.T) {
 
 func TestChownRecursivelyReachesDeepNamesWithSpaces(t *testing.T) {
 	img := newTree(t)
-	if err := ChownRecursively(context.Background(), img, 4242, 4343, "/"); err != nil {
+	n, err := ChownRecursively(context.Background(), img, 4242, 4343, "/")
+	if err != nil {
 		t.Fatal(err)
+	}
+	if entries, _ := Walk(context.Background(), img, ""); n != len(entries)+1 {
+		t.Errorf("changed %d, want the %d entries and the overlay's root", n, len(entries))
 	}
 	out, err := exec.Command("debugfs", "-R", `stat "/upper/a b/c/d e"`, img).CombinedOutput()
 	if err != nil {
@@ -135,5 +141,44 @@ func TestChownRecursivelyReachesDeepNamesWithSpaces(t *testing.T) {
 	}
 	if !strings.Contains(string(out), "User:  4242   Group:  4343") {
 		t.Errorf("owner not changed:\n%s", out)
+	}
+}
+
+// Nothing is changed when one of the paths is not there.
+func TestChownRecursivelyRefusesAMissingPath(t *testing.T) {
+	img := newTree(t)
+	before, err := os.ReadFile(img)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ChownRecursively(context.Background(), img, 4242, 4343, "/a b", "/nothing"); err == nil || !strings.Contains(err.Error(), "/nothing") {
+		t.Errorf("err = %v, want it to name /nothing", err)
+	}
+	if after, _ := os.ReadFile(img); !bytes.Equal(before, after) {
+		t.Error("the overlay was changed")
+	}
+}
+
+// debugfs exits with 0 for a file it cannot open, which must not read as an empty overlay.
+func TestAnUnreadableImageIsNotEmpty(t *testing.T) {
+	newTree(t) // skips without the tools
+	img := filepath.Join(t.TempDir(), "junk.img")
+	if err := os.WriteFile(img, make([]byte, 8192), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Walk(context.Background(), img, ""); !errors.Is(err, ErrUnreadable) {
+		t.Errorf("Walk: err = %v, want ErrUnreadable", err)
+	}
+	if _, err := ChownRecursively(context.Background(), img, 1, 1, "/"); !errors.Is(err, ErrUnreadable) {
+		t.Errorf("ChownRecursively: err = %v, want ErrUnreadable", err)
+	}
+}
+
+func TestWalkStopsWhenCancelled(t *testing.T) {
+	img := newTree(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := Walk(ctx, img, ""); !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v, want context.Canceled", err)
 	}
 }

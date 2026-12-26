@@ -55,7 +55,7 @@ func (e Entry) Dir() string {
 // Walk lists everything under upper/<dir> in the image, without mounting it. An empty dir is upper/ itself.
 //   - debugfs has no recursive listing, so this walks level by level, batching one session per level.
 //   - A directory is listed by inode, so a name with a space or other odd character needs no quoting.
-//   - A start that is not in the image yields no entries.
+//   - A start that is not in the image yields no entries. An image that cannot be read is ErrUnreadable.
 //   - Reading never writes, which is what lets enumeration run against an image whose write bit has not been cleared.
 func Walk(ctx context.Context, imgPath, dir string) ([]Entry, error) {
 	debugfsPath, err := toolpath.Resolve("debugfs")
@@ -98,20 +98,45 @@ type listing struct {
 
 var inodeLine = regexp.MustCompile(`Inode:\s+(\d+)`)
 
-// statInode returns the inode number of p inside the image, and false when p is not there.
-// debugfs exits cleanly for a missing path, so a reply with no inode is the answer.
-func statInode(ctx context.Context, debugfsPath, imgPath, p string) (string, bool, error) {
-	out, err := exec.CommandContext(ctx, debugfsPath, "-R", `stat "`+p+`"`, imgPath).Output()
-	if err != nil {
-		var exit *exec.ExitError
-		if errors.As(err, &exit) {
-			return "", false, nil
+// ErrUnreadable marks a file that debugfs cannot open as an ext3 filesystem.
+var ErrUnreadable = errors.New("cannot be read as an ext3 overlay")
+
+// pathMissing is what debugfs prints for a path that is not in the image.
+const pathMissing = "File not found by ext2_lookup"
+
+// openFailed is the line debugfs prints for an image it cannot open, with the reason in front.
+var openFailed = regexp.MustCompile(`(?m)^debugfs: (.+) while trying to open `)
+
+// debugfsProblem is the error in what debugfs wrote to stderr, or nil. debugfs exits with 0 also when a command fails.
+//   - A path that is not in the image is no problem.
+func debugfsProblem(imgPath, stderr string) error {
+	if m := openFailed.FindStringSubmatch(stderr); m != nil {
+		return fmt.Errorf("%s %w: %s", path.Base(imgPath), ErrUnreadable, m[1])
+	}
+	for line := range strings.Lines(stderr) {
+		line = strings.TrimSpace(line)
+		if line != "" && !strings.HasPrefix(line, "debugfs 1.") && !strings.Contains(line, pathMissing) {
+			return fmt.Errorf("%s: %s", path.Base(imgPath), line)
 		}
-		return "", false, err
+	}
+	return nil
+}
+
+// statInode returns the inode number of p inside the image, and false when p is not there.
+func statInode(ctx context.Context, debugfsPath, imgPath, p string) (string, bool, error) {
+	cmd := exec.CommandContext(ctx, debugfsPath, "-R", `stat "`+p+`"`, imgPath)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if ctx.Err() != nil {
+		return "", false, ctx.Err()
+	}
+	if err != nil {
+		return "", false, &tool.Error{Op: "read overlay", Path: imgPath, Tool: "debugfs", Output: stderr.String(), BaseErr: err}
 	}
 	m := inodeLine.FindSubmatch(out)
 	if m == nil {
-		return "", false, nil
+		return "", false, debugfsProblem(imgPath, stderr.String())
 	}
 	return string(m[1]), true, nil
 }

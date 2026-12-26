@@ -1,6 +1,6 @@
 ---
 title: Environment Overlay
-description: Keep a writable overlay, add packages and other software to it, and freeze it.
+description: Keep an environment overlay, add packages and other software to it, and freeze it.
 ---
 
 An environment overlay provides a writable workspace (`env.img`) where you can actively install Conda packages and other software.
@@ -39,15 +39,14 @@ condatainer overlay create tmp.img -s 20G --sparse  # Take disk space only as it
 
 - `-s` takes a size such as `20G` or `512M`. A plain number is in GiB, and [Memory and Time Values](scheduler.mdx#memory-and-time-values) lists every form.
 - `--sparse` does not allocate the whole size in advance. The file takes disk space only as it fills.
-- An overlay holds a fixed number of files, set when it is created. A file or directory uses one **inode**. `-p` picks how many the overlay gets for its size:
+- `overlay resize` cannot make an overlay smaller than the files in it.
+- An overlay can hold a limited number of files. A file or directory uses one **inode**, and a larger overlay has more of them. `-p` picks, when you create the overlay, how many it gets for its size:
 
 | Profile | Use |
 |---|---|
 | `small` | Many small files, such as Conda and Python packages. |
 | `balanced` (default) | General use. |
 | `large` | Few large files, such as genomes and databases. |
-
-
 
 ## Make Modifications
 
@@ -80,7 +79,7 @@ You can also use your writable environment to overwrite OS overlays files, like 
 condatainer e r/4.4.3 r-build-essential env.img -- R
 ```
 
-This opens an interactive R terminal where you can install packages directly into the writable overlay:
+This opens an interactive R terminal where you can install packages directly into the environment overlay:
 
 ```r
 .libPaths() # Verify the package installation path
@@ -133,11 +132,16 @@ An `env.img` file can be opened in two different modes:
 ## Check and Repair
 
 ```bash
-condatainer overlay fscheck env.img      # Check, and repair what it can
-condatainer overlay fscheck env.img -f   # Check even if it is marked clean
+condatainer overlay check env.img            # Check, and make safe repairs
+condatainer overlay check env.img -f         # Check everything, even if it is marked clean
+condatainer overlay check env.img --repair   # Repair every error, which can lose files
 ```
 
-See [Environment Overlay Issues](../troubleshooting/environment_overlay.md) for an overlay that was not shut down cleanly.
+- Close every container that uses the overlay first.
+- An overlay is marked clean when its last container closed it properly. The plain check trusts that mark.
+- Use `--repair` only when the check asks for it, and copy the overlay first.
+
+See [Environment Overlay Issues](../troubleshooting/environment_overlay.md#not-shut-down-cleanly) for an overlay that was not shut down cleanly.
 
 ## Run with it
 
@@ -200,6 +204,15 @@ condatainer overlay freeze env.img --backup backup/v1  # Keeps it as backup/v1.i
 - A path with no extension keeps the ending of the original. A missing folder is created.
 - If `env.img` sat on top of an older `env.sqf`, that snapshot is kept as `backup/v1.sqf`.
 
+To write the snapshot somewhere else and leave `env.img` where it is, give a second path:
+
+```bash
+condatainer overlay freeze env.img snapshots/v1.sqf
+```
+
+- The folder must exist.
+- A write-protected `env.img` is never removed or moved, so it can only be frozen this way.
+
 ### Add packages after freezing
 
 To add packages afterwards, create a new `env.img` beside it:
@@ -247,7 +260,7 @@ The snapshot can carry environment variables, and an `env.img` on top of it load
 unset GOPATH
 ```
 
-- The variable is be unset when using the `.img` with the snapshot. The `env.sqf` itself does not change.
+- The variable is unset when using the `.img` with the snapshot. The `env.sqf` itself does not change.
 - When you freeze, the new `env.sqf` leaves the variable out.
 
 ## Advanced
@@ -260,7 +273,7 @@ A writable `.img` overlay consists of two internal directories:
 - **`upper`**: All file changes (installations, edits, deletions) land here.
 - **`work`**: A scratch space used by the kernel to apply changes.
 
-**File Ownership:** The `upper` directory belong to the User ID (UID) of the person who created them.
+**File Ownership:** The `upper` directory belongs to the User ID (UID) of the person who created it.
 - Normally, you retain your own UID inside the container, meaning you own the files you create.
 - If you use the `--fakeroot` flag, you appear as `root` (UID 0) inside the container. And the `upper`/`work` need to be owned by `root`
 - An overlay whose files are owned by `root` is opened with fakeroot automatically.
@@ -273,7 +286,7 @@ When CondaTainer creates a read-only `.sqf` file, it stores every file internall
 To safely share an environment with a team, freeze the base environment into a shared `env.sqf`, and let each member create their own personal `env-<user>.img` on top of it:
 
 ```bash
-# 1. The builds and freezes the base environment
+# 1. One person builds and freezes the base environment
 condatainer overlay freeze env.img
 
 # 2. Make the frozen snapshot readable by the group
@@ -294,11 +307,25 @@ condatainer e
 
 ### Fix Ownership
 
-A writable overlay whose files are owned by another user ID will not open. `overlay chown` changes the owner without mounting:
+An environment overlay whose files are owned by another user ID will not open. `overlay chown` changes the owner without mounting:
 
 ```bash
-condatainer overlay chown env.img                    # Everything owned by you
-condatainer overlay chown env.img --root             # Owned by root, for --fakeroot
-condatainer overlay chown env.img -u 1001 -g 1001    # A specific owner
-condatainer overlay chown env.img -p /ext3 -p /data  # Only these paths inside the overlay
+condatainer overlay chown env.img                       # Everything owned by you
+condatainer overlay chown env.img --root                # Owned by root, for --fakeroot
+condatainer overlay chown env.img -u 1001 -g 1001       # A specific owner
+condatainer overlay chown env.img -p /cnt_env -p /data  # Only these paths inside the overlay
 ```
+
+### Make a Standalone Copy
+
+To change a snapshot, add an `env.img` on top of it, as in [Add packages after freezing](#add-packages-after-freezing).
+
+`overlay unfreeze` instead copies the whole snapshot into one writable `.img` that works without it:
+
+```bash
+condatainer overlay unfreeze env.sqf dev.img
+```
+
+- `env.sqf` does not change.
+- Give the copy a name other than `env.img`, because `env.img` would load `env.sqf` underneath it again.
+- The variables in the snapshot are written to `dev.img.env`.

@@ -107,7 +107,7 @@ func Freeze(ctx context.Context, opts Options) (Result, error) {
 		}
 		for _, name := range sidecar.Unset {
 			if !slices.ContainsFunc(rt.Env, func(v meta.EnvVar) bool { return v.Key == name }) {
-				log.Warn("The .env unsets a variable the snapshot does not set", "name", name)
+				log.Warn(fmt.Sprintf("%s.env unsets %s, which the snapshot does not set", filepath.Base(opts.Image), name))
 			}
 		}
 		env = stackEnv(rt.Env, env, sidecar.Unset)
@@ -117,14 +117,18 @@ func Freeze(ctx context.Context, opts Options) (Result, error) {
 	}
 	if opts.Snapshot == "" {
 		for _, name := range sidecar.Unset {
-			log.Warn("The .env unsets a variable, but no snapshot is beneath the overlay", "name", name)
+			log.Warn(fmt.Sprintf("%s.env unsets %s, but the overlay has no snapshot beneath it", filepath.Base(opts.Image), name))
 		}
 	}
 
 	// The scan reads every inode in the image and resolves opaque directories
 	// against the base, which on a real environment is seconds of silence before
 	// the pack's own progress starts.
-	log.Info("Scanning overlay", "image", opts.Image)
+	if opts.Snapshot != "" {
+		log.Info(fmt.Sprintf("Packing %s together with %s", filepath.Base(opts.Image), filepath.Base(opts.Snapshot)))
+	} else {
+		log.Info("Packing " + filepath.Base(opts.Image))
+	}
 	entries, err := ext3.Walk(ctx, opts.Image, "")
 	if err != nil {
 		return Result{}, err
@@ -139,7 +143,7 @@ func Freeze(ctx context.Context, opts Options) (Result, error) {
 		return Result{}, err
 	}
 	if tr.Deletions() > 0 {
-		log.Info("Translating deletions", "count", tr.Deletions(), "convention", string(tr.Convention))
+		log.Debug("Translating deletions", "count", tr.Deletions(), "convention", string(tr.Convention))
 	}
 
 	roots := archiveSources(entries, tr)
@@ -148,7 +152,7 @@ func Freeze(ctx context.Context, opts Options) (Result, error) {
 	}
 
 	if len(env) > 0 {
-		log.Info("Carrying environment", "variables", len(env))
+		log.Debug("Carrying environment", "variables", len(env))
 	}
 
 	scratch, err := config.EnsureTmpDir()
@@ -201,7 +205,7 @@ func Freeze(ctx context.Context, opts Options) (Result, error) {
 		return Result{}, err
 	}
 
-	log.Info("Identifying the packed payload", "target", opts.Target)
+	log.Debug("Identifying the packed payload", "target", opts.Target)
 	m.Keys.Identity, err = TreeIdentity(ctx, opts.Target)
 	if err != nil {
 		os.Remove(opts.Target)

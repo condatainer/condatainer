@@ -61,7 +61,7 @@ func TestScriptDepsFollowsTheRuleARunMounts(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := os.WriteFile("here.sqf", nil, 0o644); err != nil {
+	if err := os.WriteFile("here.sqf", []byte("hsqs"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 

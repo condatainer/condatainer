@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -350,7 +351,8 @@ func init() {
 		settings.AddSwitch(f, "build.compress_args", opt.Name, opt.Name, settings.Usage(opt.Description))
 	}
 	registerSettingFlagCompletions(createCmd)
-	createCmd.RegisterFlagCompletionFunc("source", sourceHandleCompletion) //nolint:errcheck
+	createCmd.RegisterFlagCompletionFunc("file", completeFiles(slices.Concat(condaFileExts, recipeFileExts))) //nolint:errcheck
+	createCmd.RegisterFlagCompletionFunc("source", sourceHandleCompletion)                                    //nolint:errcheck
 
 	// Mark compression flags in their own section
 	compFlagNames = make(map[string]bool, len(build.CompressOptions))

@@ -18,25 +18,30 @@ import (
 
 var overlayCreateCmd = &cobra.Command{
 	Use:   "create [flags] [path] [-- packages...]",
-	Short: "Create a new ext3 overlay",
+	Short: "Create an environment overlay",
 	Long:  overlayCreateHelp,
-	Example: `  condatainer overlay create                           # env.img, 10G
-  condatainer overlay create my_data.img -s 50g -p large
-  condatainer overlay create --fakeroot --sparse
+	Example: `  condatainer overlay create                         # env.img, 10G
+  condatainer overlay create data.img -s 50G -p large
   condatainer overlay create -f environment.yml
-  condatainer overlay create myenv.img -- python=3.11  # With Conda packages`,
+  condatainer overlay create env.img -- python=3.11  # With Conda packages`,
 
-	Args: cobra.ArbitraryArgs,
+	Args: onePathBeforeDash,
 
 	Run: runOverlayCreate,
 }
 
 // overlayCreateHelp is the help body for 'overlay create'.
-const overlayCreateHelp = `Create an ext3 overlay, sized and tuned by profile (-p).
+const overlayCreateHelp = `Create an environment overlay, one .img file of a fixed size.
 
-- The default path is env.img. Supports both .img and .ext3 extensions.
-- Conda packages after -- or an environment file (-f) set up Conda right away.
-- Without either, Conda is set up on the first install.`
+- With no path, it is env.img in the current folder.
+- Packages after --, or a file given with -f, are installed right away.
+- Without them, Conda is set up on the first install.
+- ` + "`overlay resize`" + ` changes the size later.
+
+The profile (-p) sets how many files fit in that size:
+  small     Many small files, such as Conda packages
+  balanced  A mix of small and large files
+  large     A few large files, such as genomes`
 
 func init() {
 	registerOverlayCreateFlags(overlayCreateCmd)
@@ -56,15 +61,10 @@ func runOverlayCreate(cmd *cobra.Command, args []string) {
 	path := "env.img"
 	if len(args) > 0 {
 		path = args[0]
-	} else if len(args) > 1 {
-		ExitWithError("Too many positional arguments before --.")
 	}
 
 	path, err := resolveOverlayPath(path, ".img")
 	if err != nil {
-		ExitWithError("%v", err)
-	}
-	if err := makeOverlayParent(path); err != nil {
 		ExitWithError("%v", err)
 	}
 
@@ -129,16 +129,33 @@ func runOverlayCreate(cmd *cobra.Command, args []string) {
 		describeOverlayInit(path, envFile, packages)
 	}
 
+	undoParent, err := makeOverlayParent(path)
+	if err != nil {
+		ExitWithError("%v", err)
+	}
 	condaIO := exec.IO{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr}
 	if err := exec.CreateCondaOverlay(cmd.Context(), opts, pkgs, "", fakeroot, condaIO); err != nil {
+		undoParent()
 		if errors.Is(err, context.Canceled) || errors.Is(cmd.Context().Err(), context.Canceled) {
 			utils.PrintWarning("Overlay creation cancelled.")
-			return
+			exit(ExitCodeError)
 		}
 		ExitWithError("Failed to create overlay: %v", err)
 	}
 
 	utils.PrintSuccess("Created overlay %s", displayPath(path))
+}
+
+// onePathBeforeDash allows any number of packages after --, and at most one path before it.
+func onePathBeforeDash(cmd *cobra.Command, args []string) error {
+	paths := args
+	if dashAt := cmd.ArgsLenAtDash(); dashAt >= 0 {
+		paths = args[:dashAt]
+	}
+	if len(paths) > 1 {
+		return fmt.Errorf("create takes one path, not %d (%s); packages go after --", len(paths), strings.Join(paths, " "))
+	}
+	return nil
 }
 
 // overlayInitPackages is the install request for a new overlay: the arguments

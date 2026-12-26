@@ -4,13 +4,13 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/conda"
 	"github.com/condatainer/condatainer/internal/image"
+	"github.com/condatainer/condatainer/internal/libexec"
 	"github.com/condatainer/condatainer/internal/runtime/apptainer"
 	"github.com/condatainer/condatainer/internal/runtime/container"
 	"github.com/condatainer/condatainer/internal/runtime/exec"
@@ -19,18 +19,35 @@ import (
 )
 
 var exportCmd = &cobra.Command{
-	Use:               "export [flags] <overlay.img>",
-	Short:             "Export the Conda environment in a writable .img overlay",
-	Long:              overlayExportHelp,
-	Example:           overlayExportExample,
+	Use:   "export [flags] <overlay.img>",
+	Short: "Export the Conda environment in an environment overlay",
+	Long: `Export the Conda environment of an environment overlay.
+
+- It exports the current environment, with packages installed since creation.
+- Files outside /cnt_env are not exported. Use ` + "`overlay freeze`" + ` to keep them.
+- Installed .sqf overlays are not exportable. Rebuild them from their recipe.
+- Output goes to stdout. --prefix writes <prefix>.yml (.txt with --explicit).`,
+	Example: `  condatainer overlay export ./env.img           # environment.yml on stdout
+  condatainer overlay export ./env.img --from-history
+  condatainer overlay export ./env.img -e        # Explicit spec (.txt)
+  condatainer overlay export ./env.img -p ./env  # Write ./env.yml`,
 	Args:              cobra.ExactArgs(1),
 	SilenceUsage:      true,
-	ValidArgsFunction: completeImages,
+	ValidArgsFunction: completeFileArgs(imgExts),
 	RunE:              runExportOverlay,
 }
 
 func init() {
-	registerExportFlags(exportCmd)
+	// Keep registration order so --prefix leads, ahead of the Conda-only flags,
+	// instead of cobra's alphabetical sort.
+	exportCmd.Flags().SortFlags = false
+	exportCmd.Flags().StringP("prefix", "p", "", "Write <prefix>.yml, or <prefix>.txt with -e")
+	exportCmd.Flags().BoolP("explicit", "e", false, "Write an explicit spec, the exact list of package files")
+	exportCmd.Flags().Bool("no-md5", false, "Leave out the md5 sums of an explicit spec")
+	exportCmd.Flags().Bool("no-build", false, "Leave out the build strings")
+	exportCmd.Flags().Bool("no-builds", false, "Same as --no-build")
+	exportCmd.Flags().Bool("channel-subdir", false, "Add the channel and platform to each package")
+	exportCmd.Flags().Bool("from-history", false, "Only the packages you asked for, not their dependencies")
 }
 
 // resolveOverlayArg resolves an overlay argument to an absolute path: an installed
@@ -39,21 +56,33 @@ func resolveOverlayArg(arg string) (string, error) {
 	return installedOverlayFile(context.Background(), arg)
 }
 
-// openExportOutput returns a writer, a close func, and a destination label.
-// Empty prefix writes to stdout; otherwise to exportPath(prefix, ext).
-func openExportOutput(prefix, ext string) (io.Writer, func() error, string, error) {
-	if prefix == "" {
-		return os.Stdout, func() error { return nil }, "stdout", nil
+// boundMicromamba returns the path of the toolchain's micromamba inside a container.
+// It is not on the container's PATH.
+func boundMicromamba() (string, error) {
+	if !libexec.Installed(libexec.PackageMicromamba) {
+		return "", libexec.NotInstalledError(libexec.PackageMicromamba)
 	}
-	path, err := exportPath(prefix, ext)
-	if err != nil {
-		return nil, nil, "", err
+	return container.BoundLibexecDir + "/bin/" + libexec.PackageMicromamba, nil
+}
+
+// writeExport writes a finished export to path, or to stdout when path is empty.
+func writeExport(path string, export []byte) error {
+	if path == "" {
+		_, err := os.Stdout.Write(export)
+		return err
 	}
 	f, err := utils.CreateFileWritable(path)
 	if err != nil {
-		return nil, nil, "", fmt.Errorf("failed to create %s: %w", path, err)
+		return fmt.Errorf("failed to create %s: %w", path, err)
 	}
-	return f, f.Close, path, nil
+	_, err = f.Write(export)
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return fmt.Errorf("failed to write %s: %w", path, err)
+	}
+	return nil
 }
 
 // exportPath is <prefix><ext>, or prefix itself when it already ends in ext.
@@ -140,9 +169,8 @@ func runExportOverlay(cmd *cobra.Command, args []string) error {
 	// terminal (no --prefix, stdout not redirected) shows the export directly.
 	announce := prefix != "" || !utils.IsInteractiveShell()
 
-	if !utils.IsImg(overlayPath) {
-		cmd.SilenceUsage = true
-		return fmt.Errorf("export needs a writable .img overlay; %s is not one", overlayPath)
+	if err := requireWritableOverlay(overlayPath); err != nil {
+		return err
 	}
 
 	// Reading an .img read-only does not trip Apptainer's ext3 lock, so probe it
@@ -185,6 +213,12 @@ func runExportOverlay(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("overlay %s does not contain a conda environment at %s (missing conda-meta)", overlayPath, envPrefix)
 	}
 
+	micromamba, err := boundMicromamba()
+	if err != nil {
+		cmd.SilenceUsage = true
+		return err
+	}
+
 	// stderr only, so the export on stdout is untouched.
 	if names, err := image.TopLevel(overlayPath); err == nil {
 		if outside := entriesOutsideEnv(names); len(outside) > 0 {
@@ -198,17 +232,19 @@ func runExportOverlay(cmd *cobra.Command, args []string) error {
 	if explicit {
 		ext = ".txt"
 	}
-	out, closeOut, dest, err := openExportOutput(prefix, ext)
-	if err != nil {
-		return err
+	outPath, dest := "", "stdout"
+	if prefix != "" {
+		if outPath, err = exportPath(prefix, ext); err != nil {
+			return err
+		}
+		dest = outPath
 	}
-	defer closeOut() //nolint:errcheck
 	if announce {
 		utils.PrintMessage("Exporting conda environment from %s to %s", envPrefix, dest)
 	}
 
 	// Build final command: micromamba -p <prefix> env export [flags]
-	cmdArgs := []string{"micromamba", "-p", envPrefix, "env", "export"}
+	cmdArgs := []string{micromamba, "-p", envPrefix, "env", "export"}
 	if len(flagsArgs) > 0 {
 		cmdArgs = append(cmdArgs, flagsArgs...)
 	}
@@ -226,21 +262,18 @@ func runExportOverlay(cmd *cobra.Command, args []string) error {
 	stderr := apptainer.NewApptainerFilter(os.Stderr, apptainer.ApptainerMessageNonErrorPrefixes...)
 	defer stderr.Flush() //nolint:errcheck
 
-	// micromamba sorts the channels: block alphabetically, which can break
-	// re-solve. When the overlay pins channel priority in its .condarc, capture
-	// the YAML and reorder to match. The explicit (.txt) format has no channels
-	// block, so stream it straight through.
-	if priority := conda.CondarcChannels(overlayPath, envPrefix); len(priority) > 0 && !explicit {
-		var buf bytes.Buffer
-		if err := exec.Run(cmd.Context(), opts, exec.IO{Stdout: &buf, Stderr: stderr}); err != nil {
-			return fmt.Errorf("failed to export environment: %w", err)
-		}
-		_, err := out.Write(reorderChannelBlock(buf.Bytes(), priority))
-		return err
-	}
-
-	if err := exec.Run(cmd.Context(), opts, exec.IO{Stdout: out, Stderr: stderr}); err != nil {
+	// Written only once the export is complete, so a failed one leaves an existing file alone.
+	var export bytes.Buffer
+	if err := exec.Run(cmd.Context(), opts, exec.IO{Stdout: &export, Stderr: stderr}); err != nil {
 		return fmt.Errorf("failed to export environment: %w", err)
 	}
-	return nil
+
+	// micromamba sorts the channels: block alphabetically, which can break a
+	// re-solve, so it is put back in the order the overlay's .condarc gives.
+	// The explicit (.txt) format has no channels block.
+	out := export.Bytes()
+	if priority := conda.CondarcChannels(overlayPath, envPrefix); len(priority) > 0 && !explicit {
+		out = reorderChannelBlock(out, priority)
+	}
+	return writeExport(outPath, out)
 }

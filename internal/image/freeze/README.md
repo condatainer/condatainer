@@ -27,6 +27,8 @@
   - A bind cannot carry a comma or a colon, so a path with one is refused.
 - Inside a container the job runs through the libexec apptainer that every container binds, never the host's.
 - Apptainer's warnings are dropped, since the root is a bare directory and it complains about what it lacks. Errors still print.
+- `fuse2fs` starts through a script that drops its stdout. The pack clears the image's write bit itself, so the write-protected notice would blame the user's file.
+  - It shares stdout with the progress bar of `mksquashfs`, so the notice cannot be filtered from the job's output.
 - The mounts end with the job. Nothing is unmounted with `umount` or `fusermount`, so a killed run leaks no mount.
 - A write-protected `.img` mounts read-only on its own. The job holds no capability that skips permission checks, so `fuse2fs` decides by the mode bits.
 

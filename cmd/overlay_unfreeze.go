@@ -15,7 +15,7 @@ var (
 	unfreezeSparse bool
 )
 
-const overlayUnfreezeHelp = `Rebuild a standalone writable overlay from a snapshot.
+const overlayUnfreezeHelp = `Rebuild a standalone environment overlay from a snapshot.
 
 - It holds every file of the snapshot, not only changes on top of it.
 - To add to a snapshot instead, run ` + "`overlay create env.img`" + ` beside it.
@@ -23,9 +23,11 @@ const overlayUnfreezeHelp = `Rebuild a standalone writable overlay from a snapsh
 
 var overlayUnfreezeCmd = &cobra.Command{
 	Use:   "unfreeze [flags] <snapshot.sqf> <overlay>",
-	Short: "Rebuild a writable overlay from a snapshot",
+	Short: "Rebuild an environment overlay from a snapshot",
 	Long:  overlayUnfreezeHelp,
 	Args:  cobra.ExactArgs(2),
+	// The overlay is a new file, so only its folder completes.
+	ValidArgsFunction: completeFileArgs(sqfExts, nil),
 	Example: `  condatainer overlay unfreeze env.sqf dev.img         # dev.img here
   condatainer overlay unfreeze env.sqf ./work/dev      # ./work/dev.img
   condatainer overlay unfreeze env.sqf dev.img -s 40G  # dev.img, 40G`,
@@ -36,11 +38,14 @@ var overlayUnfreezeCmd = &cobra.Command{
 		if !utils.IsSqf(artifact) {
 			ExitWithError("%s is not a snapshot; unfreeze takes the .sqf that freeze produced.", artifact)
 		}
-		target, err := resolveUnfreezeTarget(artifact, given)
-		if err != nil {
+		if err := utils.CheckFile(artifact); err != nil {
+			ExitWithError("%s %v", artifact, err)
+		}
+		if err := requireFormat(artifact); err != nil {
 			ExitWithError("%v", err)
 		}
-		if err := makeOverlayParent(target); err != nil {
+		target, err := resolveUnfreezeTarget(artifact, given)
+		if err != nil {
 			ExitWithError("%v", err)
 		}
 
@@ -53,6 +58,10 @@ var overlayUnfreezeCmd = &cobra.Command{
 			sizeMB = int(parsed)
 		}
 
+		undoParent, err := makeOverlayParent(target)
+		if err != nil {
+			ExitWithError("%v", err)
+		}
 		res, err := freeze.Unfreeze(ctx, freeze.UnfreezeOptions{
 			Artifact: artifact,
 			Target:   target,
@@ -62,15 +71,16 @@ var overlayUnfreezeCmd = &cobra.Command{
 			Sparse:   unfreezeSparse,
 		})
 		if err != nil {
+			undoParent()
 			if errors.Is(err, freeze.ErrNotFrozen) {
 				ExitWithError("%v", err)
 			}
 			if errors.Is(err, freeze.ErrTooSmall) {
-				ExitWithError("%v; pass a larger -s.", err)
+				ExitWithError("%v; pass a larger -s", err)
 			}
 			ExitWithError("%v", err)
 		}
-		reportUnfreeze(res)
+		reportUnfreeze(artifact, res)
 	},
 }
 
@@ -89,13 +99,13 @@ func resolveUnfreezeTarget(artifact, dest string) (string, error) {
 }
 
 // reportUnfreeze says what came back.
-func reportUnfreeze(res freeze.UnfreezeResult) {
-	utils.PrintMessage("Unfroze %s → %s (%d MB payload, %d entries, in %d MB)",
-		res.From, res.Path, res.PayloadMB, res.Entries, res.SizeMB)
+func reportUnfreeze(artifact string, res freeze.UnfreezeResult) {
+	utils.PrintSuccess("Unfroze %s → %s (%s used of %s)", artifact, displayPath(res.Path),
+		units.FormatSize(int64(res.PayloadMB)<<20), units.FormatSize(int64(res.SizeMB)<<20))
 }
 
 func init() {
 	f := overlayUnfreezeCmd.Flags()
-	f.StringVarP(&unfreezeSize, "size", "s", "", "Size; a bare number is GiB (default: payload plus room)")
-	f.BoolVarP(&unfreezeSparse, "sparse", "S", false, "Create a sparse overlay image (no pre-allocation)")
+	f.StringVarP(&unfreezeSize, "size", "s", "", "Size; a bare number is GiB (default: its files plus 5 GiB)")
+	f.BoolVarP(&unfreezeSparse, "sparse", "S", false, sparseUsage)
 }

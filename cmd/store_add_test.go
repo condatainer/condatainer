@@ -15,7 +15,11 @@ import (
 func TestStoreAddRefusals(t *testing.T) {
 	dir := t.TempDir()
 	corrupt := filepath.Join(dir, "corrupt.sqf")
-	if err := os.WriteFile(corrupt, []byte("bad"), 0o644); err != nil {
+	if err := os.WriteFile(corrupt, []byte("hsqs and nothing after"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	text := filepath.Join(dir, "text.sqf")
+	if err := os.WriteFile(text, []byte("bad"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	folder := filepath.Join(dir, "folder.sqf")
@@ -27,6 +31,7 @@ func TestStoreAddRefusals(t *testing.T) {
 		filepath.Join(dir, "env.img"):     "is not a .sqf",
 		folder:                            "is a directory",
 		corrupt:                           "cannot read the identity of",
+		text:                              "is not SquashFS",
 	} {
 		cmd := newStoreAddCmd()
 		cmd.SetArgs([]string{path, "-l", "user"})

@@ -30,9 +30,10 @@ var (
 	yesMode   bool
 )
 
-// isHostOnlyCommand reports whether cmd, or a group it belongs to, runs no container and expands no name, so it needs neither an apptainer nor a default_distro.
-func isHostOnlyCommand(cmd *cobra.Command) bool {
-	return belongsTo(cmd, updateCmd, selfUpdateCmd, schedulerCmd, proxyCmd, searchCmd)
+// needsNoContainer reports whether cmd, or a group it belongs to, runs no container and expands no name, so it needs neither an apptainer nor a default_distro.
+func needsNoContainer(cmd *cobra.Command) bool {
+	return belongsTo(cmd, updateCmd, selfUpdateCmd, schedulerCmd, proxyCmd, searchCmd,
+		infoCmd, overlayCheckCmd, chownCmd, resizeCmd)
 }
 
 // isLightweightCommand reports whether cmd, or a group it belongs to, reads nothing of this machine's build, scheduler or Apptainer setup.
@@ -125,8 +126,8 @@ var rootCmd = &cobra.Command{
 		// `config` commands so users can inspect and repair config without
 		// seeing contradictory warnings.
 		isConfigCommand := strings.HasPrefix(cmd.CommandPath(), "condatainer config")
-		hostOnly := isHostOnlyCommand(cmd)
-		warnApptainer := !isCompleteRequest && !isConfigCommand && !hostOnly && !config.IsInsideContainer()
+		noContainer := needsNoContainer(cmd)
+		warnApptainer := !isCompleteRequest && !isConfigCommand && !noContainer && !config.IsInsideContainer()
 		if bad := toolpath.InvalidHostApptainer(); bad != "" && warnApptainer {
 			utils.PrintWarning("The host_apptainer setting %q is not usable.", bad)
 			utils.PrintHint("Fix the path, or run `condatainer config remove host_apptainer`.")
@@ -135,11 +136,11 @@ var rootCmd = &cobra.Command{
 			utils.PrintHint("Run `condatainer update --libexec`, or set host_apptainer.")
 		}
 
-		// Everything past config management, the registry and the host-only
-		// commands expands bare names against the default distro; without one
-		// there is nothing to run. The registry takes full names only.
+		// Everything past config management, the registry and the commands that
+		// need no container expands bare names against the default distro; without
+		// one there is nothing to run. The registry takes full names only.
 		isRegistryCommand := strings.HasPrefix(cmd.CommandPath(), "condatainer registry")
-		if !isCompleteRequest && !isConfigCommand && !isRegistryCommand && !hostOnly && cmdName != "help" && !isInternalCommand(cmd) &&
+		if !isCompleteRequest && !isConfigCommand && !isRegistryCommand && !noContainer && cmdName != "help" && !isInternalCommand(cmd) &&
 			config.ResolvedDefaultDistro() == "" {
 			ExitWithError("default_distro is not set. Run `condatainer config init`, or `condatainer config set default_distro <name>`")
 		}

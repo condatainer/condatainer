@@ -20,7 +20,7 @@ Checks run before anything is locked or mounted. Each describes a container that
 
 ## Unclean images
 
-- A writable `.img` whose superblock is not marked clean mounts with a warning that names `overlay fscheck`.
+- A writable `.img` whose superblock is not marked clean mounts with a warning that names `overlay check`.
   - Setup never repairs it. A repair modifies an image the user only asked to open.
   - The next clean unmount sets the flag again, so the first mount after an unclean stop is the only one that can warn.
 

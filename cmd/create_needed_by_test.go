@@ -198,7 +198,7 @@ func TestNeededOverlaysListsDepsAndEverySlotChoice(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeFiles(t, images, map[string]string{"tool--1.0.sqf": "", "grch38--genome--gencode.sqf": ""})
-	writeFiles(t, cwd, map[string]string{"here.sqf": ""})
+	writeFiles(t, cwd, map[string]string{"here.sqf": "hsqs"})
 	a := filepath.Join(cwd, "a.sh")
 	b := filepath.Join(cwd, "b.sh")
 	writeFiles(t, cwd, map[string]string{
@@ -452,5 +452,14 @@ func TestNeededPathFollowsTheRuleARunFindsAFileBy(t *testing.T) {
 		if got := neededPath(value, scripts); got != want {
 			t.Errorf("%s: path = %q, want %q", value, got, want)
 		}
+	}
+}
+
+// A file that is there with other content is refused, and its source does not replace it.
+func TestNeededFileSourceKeepsAFileOfAnotherFormat(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{"junk.sqf": "junk", "junk.yml": "dependencies: []\n"})
+	if source, reason := neededFileSource(filepath.Join(dir, "junk.sqf")); source != "" || reason != "is not SquashFS" {
+		t.Errorf("source = %q, reason = %q", source, reason)
 	}
 }

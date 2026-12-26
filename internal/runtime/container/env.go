@@ -106,7 +106,7 @@ func nameDiagnostic(cleanPath, recorded string) *Diagnostic {
 		return nil
 	}
 	return &Diagnostic{
-		Level: "warn",
+		Level:   "warn",
 		Message: fmt.Sprintf("%s contains %s but is installed as %s.", filepath.Base(cleanPath), recorded, addressed),
 	}
 }

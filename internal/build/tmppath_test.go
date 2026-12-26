@@ -29,7 +29,7 @@ func TestMain(m *testing.M) {
 	}
 	os.Setenv("CNT_TMPDIR", dir)
 	// No test lists conda's channels over the network. One that needs a listing sets its own.
-	conda.Versions = func(name string) ([]string, error) {
+	conda.Versions = func(_ context.Context, name string) ([]string, error) {
 		return nil, fmt.Errorf("no conda listing in tests: %s", name)
 	}
 	code := m.Run()

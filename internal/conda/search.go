@@ -1,40 +1,90 @@
 package conda
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
+// anacondaURL is the anaconda.org API, a variable so a test can name its own server.
+var anacondaURL = "https://api.anaconda.org"
+
+const (
+	// MaxSearchLimit is the most results one request to the search API may ask for.
+	MaxSearchLimit = 1000
+	// answerTimeout is how long anaconda.org may take to begin an answer.
+	answerTimeout = 30 * time.Second
+	// summaryTimeout bounds a whole summary lookup, which nothing depends on.
+	summaryTimeout = 10 * time.Second
+)
+
+// errNotListed reports that anaconda.org has no such channel or package.
+var errNotListed = errors.New("not on anaconda.org")
+
+// getJSON decodes the answer of the anaconda.org API at path into v.
+//   - An answer of 404 is errNotListed. Any other failure says that anaconda.org could not be read.
+//   - The total time is not limited, since the record of a package with many files is large.
+func getJSON(ctx context.Context, path string, v any) error {
+	ctx, guard := utils.NewGuard(ctx, 0, 0)
+	defer guard.Stop()
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.ResponseHeaderTimeout = answerTimeout
+	defer transport.CloseIdleConnections()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, anacondaURL+path, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := (&http.Client{Transport: transport}).Do(req)
+	if err != nil {
+		// The URL in a url.Error says nothing the message does not.
+		if wrapped := new(url.Error); errors.As(err, &wrapped) {
+			err = wrapped.Err
+		}
+		return fmt.Errorf("cannot reach anaconda.org: %w", guard.Err(err))
+	}
+	defer resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusNotFound:
+		return errNotListed
+	default:
+		return fmt.Errorf("anaconda.org answered HTTP %d", resp.StatusCode)
+	}
+	if err := json.NewDecoder(guard.Body(resp.Body)).Decode(v); err != nil {
+		return fmt.Errorf("cannot read the answer of anaconda.org: %w", guard.Err(err))
+	}
+	return nil
+}
+
+// packagePath is the API path of a package in a channel.
+func packagePath(channel, name string) string {
+	return "/package/" + url.PathEscape(channel) + "/" + url.PathEscape(name)
+}
+
 // FetchCondaSummary queries the anaconda.org API for a package summary.
 //   - Channels are tried in the order provided; returns "" if not found or on error.
 //   - The summary is truncated to at most 100 words.
-func FetchCondaSummary(packageName string, channels []string) string {
-	client := &http.Client{Timeout: 10 * time.Second}
+func FetchCondaSummary(ctx context.Context, packageName string, channels []string) string {
+	ctx, cancel := context.WithTimeout(ctx, summaryTimeout)
+	defer cancel()
 	for _, channel := range channels {
-		url := "https://api.anaconda.org/package/" + channel + "/" + packageName
-		resp, err := client.Get(url)
-		if err != nil || resp.StatusCode != http.StatusOK {
-			if resp != nil {
-				resp.Body.Close()
-			}
-			continue
-		}
 		var result struct {
 			Summary string `json:"summary"`
 		}
-		err = json.NewDecoder(resp.Body).Decode(&result)
-		resp.Body.Close()
-		if err != nil || result.Summary == "" {
-			continue
+		if err := getJSON(ctx, packagePath(channel, packageName), &result); err == nil && result.Summary != "" {
+			return truncateWords(result.Summary, 100)
 		}
-		return truncateWords(result.Summary, 100)
 	}
 	return ""
 }
@@ -52,14 +102,15 @@ type CondaSearchResult struct {
 //   - Exact match: queries each channel in order and returns the first hit, as an install would.
 //   - Fuzzy match: two /search requests, one for the current platform and one for noarch, merged.
 //   - Two are needed because the API takes one platform and drops noarch-only packages when one is set.
+//   - A name matches in any letter case, and the result has the name as the channel writes it.
+//   - A failed request is an error, never a miss.
 //   - capped is true when a request hit the limit and results may be incomplete.
-func SearchCondaPackages(name string, channels []string, fuzzy bool, limit int) ([]CondaSearchResult, bool, error) {
-	client := &http.Client{Timeout: 10 * time.Second}
-
+//   - limit is for a fuzzy match, from 1 to MaxSearchLimit.
+func SearchCondaPackages(ctx context.Context, name string, channels []string, fuzzy bool, limit int) ([]CondaSearchResult, bool, error) {
 	if fuzzy {
-		return searchCondaFuzzy(client, name, channels, limit)
+		return searchCondaFuzzy(ctx, name, channels, limit)
 	}
-	results, err := searchCondaExact(client, name, channels)
+	results, err := searchCondaExact(ctx, name, channels)
 	return results, false, err
 }
 
@@ -96,17 +147,9 @@ func CurrentCondaPlatform() string {
 // searchCondaExact queries each channel's package API in order and returns the first channel that has the package — matching install behaviour.
 //   - Versions are filtered to those available for the current platform (or noarch).
 //   - The result includes the list of supported conda platforms.
-func searchCondaExact(client *http.Client, name string, channels []string) ([]CondaSearchResult, error) {
+func searchCondaExact(ctx context.Context, name string, channels []string) ([]CondaSearchResult, error) {
 	currentPlatform := CurrentCondaPlatform()
 	for _, ch := range channels {
-		pkgURL := "https://api.anaconda.org/package/" + ch + "/" + name
-		resp, err := client.Get(pkgURL)
-		if err != nil || resp.StatusCode != http.StatusOK {
-			if resp != nil {
-				resp.Body.Close()
-			}
-			continue
-		}
 		var pkg struct {
 			Name      string   `json:"name"`
 			Summary   string   `json:"summary"`
@@ -119,9 +162,14 @@ func searchCondaExact(client *http.Client, name string, channels []string) ([]Co
 				} `json:"attrs"`
 			} `json:"files"`
 		}
-		decodeErr := json.NewDecoder(resp.Body).Decode(&pkg)
-		resp.Body.Close()
-		if decodeErr != nil || pkg.Name != name {
+		err := getJSON(ctx, packagePath(ch, name), &pkg)
+		if errors.Is(err, errNotListed) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if !strings.EqualFold(pkg.Name, name) {
 			continue
 		}
 		// Filter versions to those available for the current platform or noarch.
@@ -153,10 +201,7 @@ func searchCondaExact(client *http.Client, name string, channels []string) ([]Co
 // searchCondaFuzzy queries the anaconda.org /search API twice — once for the current platform and once for noarch — then merges and deduplicates results.
 //   - Results are channel-filtered client-side.
 //   - Returns capped=true if either request hit the limit.
-func searchCondaFuzzy(client *http.Client, name string, channels []string, limit int) ([]CondaSearchResult, bool, error) {
-	if limit <= 0 {
-		limit = 100
-	}
+func searchCondaFuzzy(ctx context.Context, name string, channels []string, limit int) ([]CondaSearchResult, bool, error) {
 	// The API only accepts a single platform value and drops noarch-only packages
 	// when platform is set. Query platform and noarch separately, then merge.
 	platform := CurrentCondaPlatform()
@@ -174,17 +219,11 @@ func searchCondaFuzzy(client *http.Client, name string, channels []string, limit
 	var order []string // preserve insertion order for stable sort base
 	var capped bool
 	for _, plat := range platforms {
-		apiURL := fmt.Sprintf("https://api.anaconda.org/search?name=%s&limit=%d&platform=%s", name, limit, plat)
-		resp, err := client.Get(apiURL)
-		if err != nil || resp.StatusCode != http.StatusOK {
-			if resp != nil {
-				resp.Body.Close()
-			}
-			continue
-		}
+		query := url.Values{"name": {name}, "limit": {strconv.Itoa(limit)}, "platform": {plat}}
 		var batch []CondaSearchResult
-		json.NewDecoder(resp.Body).Decode(&batch) //nolint:errcheck
-		resp.Body.Close()
+		if err := getJSON(ctx, "/search?"+query.Encode(), &batch); err != nil {
+			return nil, false, err
+		}
 		if len(batch) >= limit {
 			capped = true
 		}

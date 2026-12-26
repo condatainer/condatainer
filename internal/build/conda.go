@@ -88,7 +88,7 @@ func (b *BuildObject) buildConda(ctx context.Context) error {
 	b.captureMicromambaVersion(ctx)
 
 	b.captureCondaExports(ctx)
-	b.describeCondaPackage()
+	b.describeCondaPackage(ctx)
 
 	if err := b.deriveKeys(ctx); err != nil {
 		b.Cleanup(true)

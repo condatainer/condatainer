@@ -45,8 +45,8 @@ var ErrDataRange = errors.New("min= and max= bound a version, and a data overlay
 var ErrNoPackage = errors.New("no source or conda channel has it")
 
 // CondaVersions lists the versions conda's channels offer for a name the sources did not answer. A package no channel has is ErrNoPackage.
-func CondaVersions(name string) ([]string, error) {
-	versions, err := conda.Versions(name)
+func CondaVersions(ctx context.Context, name string) ([]string, error) {
+	versions, err := conda.Versions(ctx, name)
 	if errors.Is(err, conda.ErrNoPackage) {
 		return nil, ErrNoPackage
 	}
@@ -223,7 +223,7 @@ func ReleaseFor(ctx context.Context, cat catalog.Catalog, distro string, dep mod
 		}
 		return dep.NameVersion(), nil
 	}
-	v, err := newResolver(cat, nil).condaRelease(dep)
+	v, err := newResolver(cat, nil).condaRelease(ctx, dep)
 	if err != nil {
 		return "", err
 	}
@@ -290,7 +290,7 @@ func (r *resolver) resolveOne(ctx context.Context, dep module.Dep, root bool) (d
 		return node, err
 	}
 	if !strings.Contains(dep.Name, "/") {
-		v, err := r.newestConda(dep)
+		v, err := r.newestConda(ctx, dep)
 		if err != nil {
 			return node, err
 		}
@@ -300,8 +300,8 @@ func (r *resolver) resolveOne(ctx context.Context, dep module.Dep, root bool) (d
 }
 
 // newestConda is condaRelease for a #DEP: of a recipe or script, so a miss names the declaration.
-func (r *resolver) newestConda(dep module.Dep) (string, error) {
-	v, err := r.condaRelease(dep)
+func (r *resolver) newestConda(ctx context.Context, dep module.Dep) (string, error) {
+	v, err := r.condaRelease(ctx, dep)
 	if err != nil {
 		return "", fmt.Errorf("#DEP: %s: %w", dep, err)
 	}
@@ -309,11 +309,11 @@ func (r *resolver) newestConda(dep module.Dep) (string, error) {
 }
 
 // condaRelease returns the version conda's channels list that dep means, listing a package once per resolver.
-func (r *resolver) condaRelease(dep module.Dep) (string, error) {
+func (r *resolver) condaRelease(ctx context.Context, dep module.Dep) (string, error) {
 	versions, ok := r.listed[dep.Name]
 	if !ok {
 		var err error
-		if versions, err = CondaVersions(dep.Name); err != nil {
+		if versions, err = CondaVersions(ctx, dep.Name); err != nil {
 			return "", err
 		}
 		if r.listed == nil {

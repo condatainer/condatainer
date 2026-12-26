@@ -86,7 +86,7 @@ func TestSolveCreateNameExactThenBaseThenConda(t *testing.T) {
 func listConda(t *testing.T, listed map[string][]string) {
 	t.Helper()
 	old := conda.Versions
-	conda.Versions = func(name string) ([]string, error) {
+	conda.Versions = func(_ context.Context, name string) ([]string, error) {
 		if v, ok := listed[name]; ok {
 			return v, nil
 		}
@@ -114,14 +114,14 @@ func TestSolveCondaName(t *testing.T) {
 		{"nothing", "", build.ErrNoPackage},
 		{"grch38/genome/gencode/47", "", nil},
 	} {
-		got, err := solveCondaName(tc.name)
+		got, err := solveCondaName(context.Background(), tc.name)
 		if got != tc.want || !errors.Is(err, tc.err) || (tc.err != nil) != condaMiss(err) {
 			t.Errorf("solveCondaName(%q) = %q, %v; want %q, %v", tc.name, got, err, tc.want, tc.err)
 		}
 	}
 
-	conda.Versions = func(string) ([]string, error) { return nil, errors.New("network down") }
-	if got, err := solveCondaName("adaflow"); got != "" || !errors.Is(err, errCondaSearch) || !condaMiss(err) {
+	conda.Versions = func(context.Context, string) ([]string, error) { return nil, errors.New("network down") }
+	if got, err := solveCondaName(context.Background(), "adaflow"); got != "" || !errors.Is(err, errCondaSearch) || !condaMiss(err) {
 		t.Errorf("solveCondaName with a failed search = %q, %v; want errCondaSearch", got, err)
 	}
 }

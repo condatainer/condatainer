@@ -1,6 +1,7 @@
 package conda
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"strings"
@@ -16,12 +17,13 @@ var (
 )
 
 // Versions lists the versions of the first configured channel that carries the package, newest first. A package no channel carries is ErrNoPackage. Tests replace it.
-var Versions = func(name string) ([]string, error) {
-	results, _, err := SearchCondaPackages(name, Channels(), false, 0)
+var Versions = func(ctx context.Context, name string) ([]string, error) {
+	results, _, err := SearchCondaPackages(ctx, name, Channels(), false, 0)
 	if err != nil {
 		return nil, err
 	}
-	if len(results) == 0 {
+	// An install takes the name as typed, so one in another letter case is a miss.
+	if len(results) == 0 || results[0].Name != name {
 		return nil, ErrNoPackage
 	}
 	return results[0].Versions, nil

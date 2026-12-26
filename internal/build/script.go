@@ -412,9 +412,9 @@ func (b *BuildObject) packOutput(ctx context.Context, metaDir, preparedPath stri
 // describeCondaPackage fills in the description from anaconda.org, so a Conda
 // image says what it is without a recipe to take a #DESC: from. Skipped for
 // multi-package and YAML builds; a failed lookup leaves the description empty.
-func (b *BuildObject) describeCondaPackage() {
+func (b *BuildObject) describeCondaPackage(ctx context.Context) {
 	if b.packageName == "" || b.buildSource != "" || len(b.packages) > 0 || b.spec.Image.Description != "" {
 		return
 	}
-	b.spec.Image.Description = conda.FetchCondaSummary(b.packageName, conda.Channels())
+	b.spec.Image.Description = conda.FetchCondaSummary(ctx, b.packageName, conda.Channels())
 }

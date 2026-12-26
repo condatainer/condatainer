@@ -1,6 +1,7 @@
 package helper
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
@@ -11,12 +12,12 @@ import (
 // PackageVersions lists the versions conda offers for an #ENV_PACKAGE: package within its range, newest first.
 //   - A package written with a channel is looked up there. Any other is looked up in the configured channels, as an install would.
 //   - It asks anaconda.org, so it needs the network, as creating the overlay does.
-func PackageVersions(p helperscript.Package) ([]string, error) {
+func PackageVersions(ctx context.Context, p helperscript.Package) ([]string, error) {
 	channels := conda.Channels()
 	if channel, _, ok := strings.Cut(p.Spec, "::"); ok {
 		channels = []string{channel}
 	}
-	results, _, err := conda.SearchCondaPackages(p.Name, channels, false, 0)
+	results, _, err := conda.SearchCondaPackages(ctx, p.Name, channels, false, 0)
 	if err != nil {
 		return nil, err
 	}

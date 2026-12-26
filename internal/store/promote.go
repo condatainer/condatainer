@@ -15,6 +15,9 @@ import (
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
+// ErrNameHeld reports a plain name held by a file that cannot move into the store.
+var ErrNameHeld = errors.New("the plain name is taken")
+
 // Promotion is what a promotion did, or would do.
 type Promotion struct {
 	Name string `json:"name"`
@@ -41,6 +44,7 @@ type Promotion struct {
 //   - The directories count as one layer, so a nearer one of them gives the name up too.
 //   - No identity leaves any reader's set, and a demoted artifact is still found by identity in store/.
 //   - A nearer layer that holds the name is reported, never refused or changed.
+//   - A file in the layer that holds the name and is not a build is ErrNameHeld, and nothing moves.
 func Promote(name string, q IdentityQuery, within []string) (Promotion, error) {
 	return promote(name, q, within, config.GetImageSearchPaths(), compare.Read)
 }
@@ -53,7 +57,16 @@ func promote(name string, q IdentityQuery, within, dirs []string, read artifactR
 	result := Promotion{Name: candidate.Name, Root: candidate.Root, Promoted: candidate}
 	var incumbent Candidate
 	var giveWay []Candidate // in a nearer directory of the layer
-	for _, flat := range scan(ScanOptions{Dirs: dirs, Name: name, Flat: true}, read, nil).Candidates {
+	flats := scan(ScanOptions{Dirs: dirs, Name: name, Flat: true}, read, nil)
+	for _, root := range within {
+		if root != candidate.Root && !nearer(dirs, root, candidate.Root) {
+			continue
+		}
+		if err := flats.checkHolder(filepath.Join(root, image.EncodeArtifactName(candidate.Name)+".sqf")); err != nil {
+			return Promotion{}, err
+		}
+	}
+	for _, flat := range flats.Candidates {
 		switch {
 		case flat.Root == candidate.Root:
 			incumbent = flat
@@ -89,6 +102,24 @@ func promote(name string, q IdentityQuery, within, dirs []string, read artifactR
 		}
 	}
 	return result, nil
+}
+
+// checkHolder refuses a file at path, which holds a plain name, that the scan could not take as a build.
+//   - It has no address to be filed under in the store, so it cannot give the name up.
+func (r Report) checkHolder(path string) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil // free, or the rename says what is wrong
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("%w: %s is a symbolic link", ErrNameHeld, path)
+	}
+	for _, issue := range r.Issues {
+		if issue.Path == path {
+			return fmt.Errorf("%w: %s cannot be verified: %s", ErrNameHeld, path, issue.Error)
+		}
+	}
+	return nil
 }
 
 // promoteLocked performs the renames under the bare name's producer lock, so no build claims the name meanwhile.

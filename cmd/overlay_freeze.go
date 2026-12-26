@@ -36,6 +36,7 @@ const overlayFreezeHelp = `Pack a writable overlay into an immutable snapshot.
 Destination:
 - By default the snapshot is <name>.sqf beside the .img, which is removed.
 - An explicit destination leaves the .img where it is.
+- A write-protected .img is never removed or moved, so give a destination.
 
 Backup:
 - --backup moves the .img to the path instead of removing it.
@@ -73,6 +74,9 @@ var overlayFreezeCmd = &cobra.Command{
 		dest := ""
 		if len(args) > 1 {
 			dest = args[1]
+		}
+		if err := refuseProtectedSource(source, dest, cmd.Flags().Changed("backup")); err != nil {
+			ExitWithError("%v", err)
 		}
 		// The base is only used to translate a directory-level deletion into
 		// individual whiteouts against what that directory held; without one,
@@ -327,6 +331,21 @@ func copyFile(src, dst string) error {
 		os.Remove(part) //nolint:errcheck
 	}
 	return err
+}
+
+// refuseProtectedSource refuses a freeze that would remove or move an .img the caller cannot write.
+// A destination without --backup leaves the .img alone, so it is allowed.
+func refuseProtectedSource(source, dest string, backup bool) error {
+	verb := "removes"
+	if backup {
+		verb = "moves"
+	} else if dest != "" {
+		return nil
+	}
+	if err := image.CheckAvailable(source, true); errors.Is(err, image.ErrProtected) {
+		return fmt.Errorf("freeze %s the overlay, but %w", verb, err)
+	}
+	return nil
 }
 
 // checkFreezeSource refuses, before the pack, a freeze that would leave the .img

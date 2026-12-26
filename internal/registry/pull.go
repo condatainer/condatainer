@@ -90,8 +90,7 @@ func Pull(ctx context.Context, base, repo string, desc ocispec.Descriptor, annot
 		// Reported, never fatal: identity already answered whether these are the
 		// wanted bytes, and what an image answers to is decided by where its file
 		// sits, not by what it calls itself.
-		log.Warn("Published name disagrees with the overlay's own",
-			"published", name, "embedded", embedded.Name)
+		log.Warn(fmt.Sprintf("Published as %s, but the overlay names itself %s", name, embedded.Name))
 	}
 
 	// Immediately before the rename, and not before the download: an exec on
@@ -108,7 +107,7 @@ func Pull(ctx context.Context, base, repo string, desc ocispec.Descriptor, annot
 		return fmt.Errorf("failed to install pulled overlay: %w", err)
 	}
 	utils.ShareWithParentGroup(destPath)
-	log.Info("Installed", "path", destPath)
+	log.Debug("Installed", "path", destPath)
 	return nil
 }
 
@@ -158,14 +157,14 @@ func SplitCoordinate(coordinate string) (base, repo string, err error) {
 }
 
 // checkDistributable rejects a path that names something no registry moves. It
-// says what a manifest cannot: a writable overlay has no identity at all, and a
+// says what a manifest cannot: an environment overlay has no identity at all, and a
 // file that is not an image was never a candidate.
 func checkDistributable(path string) error {
 	switch {
 	case utils.IsSqf(path):
 		return nil
 	case utils.IsImg(path):
-		return fmt.Errorf("%s is a writable overlay, which has no identity and is never distributed", path)
+		return fmt.Errorf("%s is an environment overlay, which is not published", path)
 	}
 	return fmt.Errorf("%s is not a distributable image (.sqf)", path)
 }
@@ -230,7 +229,7 @@ func download(ctx context.Context, repository *remote.Repository, manifest ocisp
 		i, layer := i, layer
 		group.Go(func() error {
 			if err := fetchLayerAt(groupCtx, blobs, layer, f, offsets[i], progress); err != nil {
-				return fmt.Errorf("failed to download payload %d of %d: %w",
+				return fmt.Errorf("cannot download part %d of %d: %w",
 					i+1, len(manifest.Layers), classify(err))
 			}
 			return nil

@@ -466,13 +466,13 @@ func TestPublishReportsAnotherOrNoCollection(t *testing.T) {
 	}
 }
 
-func TestPushRefusesAWritableOverlay(t *testing.T) {
+func TestPushRefusesAnEnvironmentOverlay(t *testing.T) {
 	f := newFakeRegistry(t)
 	_, err := Push(context.Background(), "/images/dev.img", f.base(), "cnt", []string{"dev__amd64"}, nil)
 	if err == nil {
-		t.Fatal("a writable overlay was pushed")
+		t.Fatal("an environment overlay was pushed")
 	}
-	if !strings.Contains(err.Error(), "never distributed") {
+	if !strings.Contains(err.Error(), "environment overlay") {
 		t.Errorf("the refusal does not say why: %v", err)
 	}
 }

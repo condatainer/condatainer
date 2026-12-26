@@ -27,7 +27,7 @@ func newRegistryLogoutCommand(opts *registryOptions) *cobra.Command {
 				}
 				return err
 			}
-			reportDone(cmd, "logged out of", registry.TrimBaseScheme(args[0])+" ("+layer+" layer)")
+			reportDone(cmd, "Logged out of", registry.TrimBaseScheme(args[0])+" ("+layer+" layer)")
 			return nil
 		},
 	}

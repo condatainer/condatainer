@@ -60,7 +60,7 @@ func (rec *Recipe) problems(isDef, axesRead, varsRead bool) []error {
 	// recipe produces one, and DeriveType never returns it.
 	if rec.DeclaredType != "" && artifact.Type(rec.DeclaredType) != rec.Type {
 		if artifact.Type(rec.DeclaredType) == artifact.TypeEnv {
-			add("#TYPE", "env is what `overlay freeze` produces from a writable overlay, and a recipe cannot declare it")
+			add("#TYPE", "env is what `overlay freeze` produces from an environment overlay, and a recipe cannot declare it")
 		} else {
 			add("#TYPE", "%w", utils.Accepting(fmt.Errorf("%s, but the recipe is %s", rec.DeclaredType, rec.Type),
 				fmt.Sprintf("; a recipe may declare %s or %s", artifact.TypeApp, artifact.TypeData)))

@@ -161,7 +161,11 @@ func Run(ctx context.Context, root string, plan *Plan, opts Options) (*Report, e
 			report.Failures = append(report.Failures, Failure{step, err.Error()})
 			continue
 		}
-		log.Info("Publishing", "kind", "note", "name", step.Name, "tags", strings.Join(step.Tags, ", "))
+		label := step.Name
+		if step.Destination != "" {
+			label = lock.PathPrefix + step.Destination
+		}
+		log.Info("Publishing " + label)
 		desc, err := registry.Publish(ctx, registry.PublishRequest{
 			Path:       path,
 			Repository: plan.Repository,

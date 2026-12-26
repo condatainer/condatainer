@@ -34,7 +34,7 @@ func ValidSourceURL(raw string) error {
 
 // NormalizeRepository tidies an OCI repository coordinate such as ghcr.io/lab/cnt.
 //   - A scheme and trailing slashes are dropped.
-//   - It needs a host and a path. Docker Hub takes exactly user/repo.
+//   - It needs a host and a path, with no tag or digest. Docker Hub takes exactly user/repo.
 func NormalizeRepository(coordinate string) (string, error) {
 	coordinate = strings.TrimSpace(coordinate)
 	coordinate = strings.TrimPrefix(coordinate, "oci://")
@@ -43,6 +43,9 @@ func NormalizeRepository(coordinate string) (string, error) {
 	if coordinate == "" || strings.Contains(coordinate, "://") ||
 		strings.ContainsAny(coordinate, " \t\r\n") || !found || host == "" || path == "" {
 		return "", fmt.Errorf("%q must be a registry/repository coordinate, such as ghcr.io/lab/cnt", coordinate)
+	}
+	if strings.ContainsAny(path, "@:") {
+		return "", fmt.Errorf("%q has a tag or digest; give the repository alone", coordinate)
 	}
 	if strings.EqualFold(host, "docker.io") && strings.Count(path, "/") != 1 {
 		return "", fmt.Errorf("%q must be docker.io/<user>/<repo>: Docker Hub repositories have two parts", coordinate)

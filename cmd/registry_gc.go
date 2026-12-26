@@ -3,6 +3,7 @@ package cmd
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/config"
@@ -27,6 +28,9 @@ func newRegistryGCCommand(opts *registryOptions) *cobra.Command {
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name := module.Normalize(firstArg(args))
+			if strings.ContainsAny(name, "@:") {
+				return fmt.Errorf("%s: gc takes a name alone, not one build", name)
+			}
 			if opts.noRecipe {
 				// The recipe index is cached, and a stale one would call a new recipe missing.
 				if err := config.RefreshCatalogCache(); err != nil {

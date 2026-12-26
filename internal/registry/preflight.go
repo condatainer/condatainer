@@ -100,7 +100,7 @@ func preflightUpload(ctx context.Context, artifactPath, repository string, tags 
 	}
 
 	log := logging.FromContext(ctx)
-	log.Info("Upload plan",
+	log.Debug("Upload plan",
 		"size", units.FormatSize(plan.Size),
 		"layer-size", fmt.Sprintf("%s (%s)", units.FormatSize(plan.LayerSize), plan.Reason),
 		"layers", plan.Layers,
@@ -109,8 +109,7 @@ func preflightUpload(ctx context.Context, artifactPath, repository string, tags 
 	// An expectation, not a failure: the push is correct, it will simply pause,
 	// and an operator told so in advance does not report it as a hang.
 	if plan.Requests > expectedRequestCeiling {
-		log.Warn("This push is larger than registries have been observed to accept in one run; expect it to pause and resume",
-			"requests", plan.Requests, "observed-ceiling", expectedRequestCeiling)
+		log.Warn("This is a large upload: the registry may pause it, and it goes on by itself")
 	}
 	return plan, nil
 }

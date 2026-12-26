@@ -314,10 +314,10 @@ func finishRemoval(cmd *cobra.Command, ctx context.Context, repository string, b
 	}
 	res, err := registry.Apply(ctx, base, repo, backend, p)
 	if len(res.Removed) > 0 {
-		reportDone(cmd, "removed", fmt.Sprintf("%d manifest(s) from %s", len(res.Removed), repository))
+		reportDone(cmd, "Removed", utils.Count(len(res.Removed), "build")+" from "+repository)
 	}
 	if len(res.Skipped) > 0 {
-		utils.PrintWarning("Kept %d manifest(s) that changed after the list was made.", len(res.Skipped))
+		utils.PrintWarning("Kept %s that changed after the list was made", utils.Count(len(res.Skipped), "build"))
 	}
 	return err
 }
@@ -339,7 +339,7 @@ func confirmRemoval(cmd *cobra.Command, repository string, p registry.RemovePlan
 	}
 	utils.PrintMessage("Removing from %s", repository)
 	if len(p.Moves) > 0 {
-		utils.PrintMessage("Move %d tag(s)", len(p.Moves))
+		utils.PrintMessage("Move %s", utils.Count(len(p.Moves), "tag"))
 		for _, m := range p.Moves {
 			utils.PrintMessage("  %s", m.Tag)
 			utils.PrintMessage("    from %s", m.FromBuild)
@@ -350,7 +350,7 @@ func confirmRemoval(cmd *cobra.Command, repository string, p registry.RemovePlan
 	for _, m := range p.Moves {
 		moved[m.Tag] = true
 	}
-	utils.PrintMessage("Remove %d manifest(s)", len(p.Removes))
+	utils.PrintMessage("Remove %s", utils.Count(len(p.Removes), "build"))
 	for _, h := range p.Removes {
 		if len(h.Tags) == 0 {
 			utils.PrintMessage("  untagged %s", h.Desc.Digest)
@@ -373,7 +373,7 @@ func confirmRemoval(cmd *cobra.Command, repository string, p registry.RemovePlan
 
 func reportKept(p registry.RemovePlan) {
 	if len(p.Kept) > 0 {
-		utils.PrintWarning("Kept %d manifest(s) that hold tags this tool did not write.", len(p.Kept))
+		utils.PrintWarning("Kept %s with a tag CondaTainer did not write", utils.Count(len(p.Kept), "build"))
 	}
 }
 

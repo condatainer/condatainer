@@ -49,7 +49,6 @@ func newRegistryTagsCommand(opts *registryOptions) *cobra.Command {
 	return tags
 }
 
-// firstArg is the one optional argument, or empty.
 // tagsDoc is the tags document for a repository's tags.
 func tagsDoc(repository string, listed []string) *report.Tags {
 	doc := &report.Tags{Repository: repository, Tags: make(report.List[report.Tag], 0, len(listed))}

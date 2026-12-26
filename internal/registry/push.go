@@ -72,7 +72,7 @@ func (v Audience) Accepts(m meta.Manifest) error {
 	case artifact.TypeOS, artifact.TypeData:
 		return nil
 	}
-	return fmt.Errorf("%s overlays are not published to a %s registry: %s installs software that is not ours to redistribute; declare #REDISTRIBUTE: yes in its recipe if its licence permits it, or push to an endpoint declared restricted", m.Type, v, m.Name)
+	return fmt.Errorf("%s is an %s whose recipe does not declare #REDISTRIBUTE: yes, so a %s registry does not take it; a restricted one does", m.Name, m.Type, v)
 }
 
 // PublishRequest is one artifact and where it is going.
@@ -216,7 +216,7 @@ func Prepare(ctx context.Context, req PublishRequest) (*Prepared, error) {
 	// refused: a malformed provenance URL links nothing either way, and it is not
 	// a reason to block distribution.
 	if err := coord.ValidSourceURL(annotations[AnnSource]); err != nil {
-		log.Warn("Dropping the source annotation", "name", m.Name, "err", err)
+		log.Warn(fmt.Sprintf("The published %s links to no code repository: %v", m.Name, err))
 		delete(annotations, AnnSource)
 	}
 	var mismatch *CollectionMismatch
@@ -259,14 +259,14 @@ func (p *Prepared) Publish(ctx context.Context) (ocispec.Descriptor, error) {
 	ctx = withPush(ctx)
 	log := logging.FromContext(ctx)
 	if p.Complete() {
-		log.Info("Already published", "name", p.m.Name, "reference", p.Plan.Reference)
+		log.Debug("Already published", "name", p.m.Name, "reference", p.Plan.Reference)
 		return p.held.build, nil
 	}
 	if p.held.built {
-		log.Info("Tagging published build", "name", p.m.Name, "tags", strings.Join(p.held.pending, ", "))
+		log.Debug("Tagging published build", "name", p.m.Name, "tags", strings.Join(p.held.pending, ", "))
 		return p.held.build, tagAll(ctx, p.repository, p.base, p.repo, p.held.build, p.held.pending)
 	}
-	log.Info("Publishing", "name", p.m.Name, "reference", p.Plan.Reference)
+	log.Debug("Publishing", "name", p.m.Name, "reference", p.Plan.Reference)
 	return Push(ctx, p.req.Path, p.base, p.repo, p.tags.List(), p.annotations)
 }
 

@@ -178,12 +178,12 @@ func printUnpinnedHelperOverlays(names []string) {
 	utils.PrintHint("Run `condatainer project pin <name or file>` to pin one, if it should be locked.")
 }
 
-// printWritableOverlays lists the writable overlays helpers use, which no pin can cover.
+// printWritableOverlays lists the environment overlays helpers use, which no pin can cover.
 func printWritableOverlays(files []string) {
 	if len(files) == 0 {
 		return
 	}
-	utils.PrintMessage("Writable overlays used by helpers, not pinned until frozen:")
+	utils.PrintMessage("Environment overlays used by helpers, not pinned until frozen:")
 	for _, file := range files {
 		utils.PrintMessage("  %s", file)
 	}

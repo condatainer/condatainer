@@ -60,7 +60,7 @@ func newProjectRegistryPushCmd() *cobra.Command {
 			}
 
 			opts := publish.Options{All: all}
-			plan, err := publish.Build(cmd.Context(), root, l, verified, opts)
+			plan, err := publish.Build(root, l, verified, opts)
 			if err != nil {
 				return err
 			}
@@ -129,16 +129,7 @@ func printPushPlan(plan *publish.Plan) {
 		utils.PrintMessage("  packages link to %s", plan.Source)
 	}
 	for _, step := range plan.Steps {
-		switch step.Disposition {
-		case publish.Upload:
-			utils.PrintMessage("  upload   %s", pushLabel(step))
-		case publish.Present:
-			utils.PrintMessage("  present  %s  already published", pushLabel(step))
-		case publish.Served:
-			utils.PrintMessage("  upstream %s  %s", pushLabel(step), step.Remote.Repository)
-		case publish.Refused:
-			utils.PrintWarning("  refused  %s  %s", pushLabel(step), step.Reason)
-		}
+		printPushStep(step, "upload")
 		// Reported, never judged: no allowlist of channels could be maintained
 		// honestly, and interpreting a few hundred licence strings is what
 		// #LICENSE: exists not to do. The operator sees what went into the solve.
@@ -155,12 +146,26 @@ func printPushPlan(plan *publish.Plan) {
 	}
 }
 
+// printPushStep prints what a push does, or did, with one overlay. upload is the word for an uploaded one.
+func printPushStep(step publish.Step, upload string) {
+	switch step.Disposition {
+	case publish.Upload:
+		utils.PrintMessage("  %-8s %s", upload, pushLabel(step))
+	case publish.Present:
+		utils.PrintMessage("  present  %s  already published", pushLabel(step))
+	case publish.Served:
+		utils.PrintMessage("  upstream %s  %s", pushLabel(step), step.Remote.Repository)
+	case publish.Refused:
+		utils.PrintWarning("  refused  %s  %s", pushLabel(step), step.Reason)
+	}
+}
+
 func reportPush(cmd *cobra.Command, root string, plan *publish.Plan, verified *lock.Verified, report *publish.Report, jsonOutput bool) error {
 	if jsonOutput {
 		return writePush(cmd, root, plan, verified, report)
 	}
 	for _, step := range report.Published {
-		utils.PrintMessage("  %-8s %s", step.Disposition, pushLabel(step))
+		printPushStep(step, "uploaded")
 	}
 	for _, name := range report.AmbiguousNames {
 		utils.PrintWarning("  two pins are named %s, so neither takes the plain tag", name)

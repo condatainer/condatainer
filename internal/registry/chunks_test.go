@@ -392,10 +392,10 @@ func TestPushReportsCancellation(t *testing.T) {
 	}
 
 	out := logs.String()
-	if !strings.Contains(out, verbUpload+" cancelled") {
+	if !strings.Contains(out, "Upload cancelled") {
 		t.Errorf("a cancelled push said nothing:\n%s", out)
 	}
-	if !strings.Contains(out, "accepted=2/4") {
+	if !strings.Contains(out, "after 2 of 4 parts") {
 		t.Errorf("the cancellation does not say what the registry kept:\n%s", out)
 	}
 
@@ -406,7 +406,7 @@ func TestPushReportsCancellation(t *testing.T) {
 	if _, err := pushArtifactLayers(ctx, blobs, path, MediaTypeOverlayBlob, 0); !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want the cancellation", err)
 	}
-	if out := logs.String(); !strings.Contains(out, verbUpload+" cancelled") {
+	if out := logs.String(); !strings.Contains(out, "Upload cancelled") {
 		t.Errorf("a cancelled single-blob push said nothing:\n%s", out)
 	}
 }

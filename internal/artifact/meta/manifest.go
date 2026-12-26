@@ -275,7 +275,7 @@ const (
 	BuildTypeScript BuildType = "script"
 	// BuildTypeDef is an Apptainer definition file.
 	BuildTypeDef BuildType = "def"
-	// BuildTypeSnapshot is a writable overlay packed by `overlay freeze`.
+	// BuildTypeSnapshot is an environment overlay packed by `overlay freeze`.
 	// ValidateManifest requires it to accompany artifact.TypeEnv and the name
 	// EnvName.
 	BuildTypeSnapshot BuildType = "snapshot"

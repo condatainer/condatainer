@@ -91,9 +91,9 @@ Audience:
 				return err
 			}
 			if plan.Existing {
-				reportDone(cmd, "tagged", plan.Name)
+				reportDone(cmd, "Tagged", plan.Name+" in "+plan.Repository)
 			} else {
-				reportDone(cmd, "published", artifact.path)
+				reportDone(cmd, "Published", plan.Name+" to "+plan.Repository)
 			}
 			return nil
 		},
@@ -268,9 +268,9 @@ func confirmPush(cmd *cobra.Command, plan registry.PublishPlan) (bool, error) {
 	utils.PrintMessage("Publish %s (%s)", plan.Name, units.FormatSize(plan.Size))
 	utils.PrintMessage("  to %s (%s)", plan.Reference, plan.Audience)
 	if plan.Existing {
-		utils.PrintMessage("  already published: nothing is uploaded")
-	} else {
-		utils.PrintMessage("  %d layer(s) of up to %s", plan.Layers, units.FormatSize(plan.LayerSize))
+		utils.PrintMessage("  already published: only the tags are written")
+	} else if plan.Layers > 1 {
+		utils.PrintMessage("  in %d parts of up to %s", plan.Layers, units.FormatSize(plan.LayerSize))
 	}
 	if len(plan.Tags) > 1 {
 		utils.PrintMessage("  tags %s", strings.Join(plan.Tags, ", "))

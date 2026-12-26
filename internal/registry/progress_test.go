@@ -27,7 +27,7 @@ func TestProgressReaderPassesBytesThroughAndReportsOnce(t *testing.T) {
 	ctx, logs := captureLogs(t)
 	payload := bytes.Repeat([]byte("x"), 1024)
 
-	reader := newProgressReader(ctx, bytes.NewReader(payload), int64(len(payload)), verbUpload)
+	reader := newProgressReader(ctx, bytes.NewReader(payload), int64(len(payload)), uploading)
 	got, err := io.ReadAll(reader)
 	if err != nil {
 		t.Fatal(err)
@@ -39,7 +39,7 @@ func TestProgressReaderPassesBytesThroughAndReportsOnce(t *testing.T) {
 	// The caller reports success independently of the reader hitting EOF; only
 	// one of the two is guaranteed to happen, and both must not log.
 	reader.finish()
-	if n := strings.Count(logs.String(), verbUpload+" progress"); n != 1 {
+	if n := strings.Count(logs.String(), uploading); n != 1 {
 		t.Errorf("logged completion %d times, want 1:\n%s", n, logs)
 	}
 }
@@ -48,13 +48,13 @@ func TestProgressReaderPassesBytesThroughAndReportsOnce(t *testing.T) {
 // see how far a failed push got.
 func TestProgressReaderReportsWhatItSaw(t *testing.T) {
 	ctx, logs := captureLogs(t)
-	reader := newProgressReader(ctx, bytes.NewReader(bytes.Repeat([]byte("x"), 100)), 1000, verbDownload)
+	reader := newProgressReader(ctx, bytes.NewReader(bytes.Repeat([]byte("x"), 100)), 1000, downloading)
 
 	if _, err := io.CopyN(io.Discard, reader, 100); err != nil {
 		t.Fatal(err)
 	}
 	reader.finish()
-	if !strings.Contains(logs.String(), verbDownload+" progress") {
+	if !strings.Contains(logs.String(), downloading) {
 		t.Errorf("no completion report:\n%s", logs)
 	}
 }
@@ -67,7 +67,7 @@ func (zeroes) Read(p []byte) (int, error) { return len(p), nil }
 
 func TestLayerProgressReaderReportsOverallLayer(t *testing.T) {
 	ctx, logs := captureLogs(t)
-	reader := newLayerProgressReader(ctx, strings.NewReader("chunk"), 5, verbUpload, 2, 3)
+	reader := newLayerProgressReader(ctx, strings.NewReader("chunk"), 5, uploading, 2, 3)
 	if _, err := io.Copy(io.Discard, reader); err != nil {
 		t.Fatal(err)
 	}
@@ -197,16 +197,13 @@ func TestDownloadProgressReportsCancellation(t *testing.T) {
 	p.interrupted()
 
 	out := logs.String()
-	if !strings.Contains(out, verbDownload+" cancelled") {
+	if !strings.Contains(out, "Download cancelled") {
 		t.Errorf("a cancelled download said nothing:\n%s", out)
 	}
 	// How far it got is the useful part: it decides whether running it again is
 	// worth it, and the figure is gone from the screen the moment it scrolls.
-	if want := `done="` + units.FormatSize(progressStep) + `"`; !strings.Contains(out, want) {
+	if want := units.FormatSize(progressStep) + " of " + units.FormatSize(4*progressStep); !strings.Contains(out, want) {
 		t.Errorf("the cancellation does not say how far it got (%s):\n%s", want, out)
-	}
-	if !strings.Contains(out, `total="`+units.FormatSize(4*progressStep)+`"`) {
-		t.Errorf("the cancellation does not say how far there was to go:\n%s", out)
 	}
 }
 

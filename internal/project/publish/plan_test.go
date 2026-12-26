@@ -17,7 +17,7 @@ func buildPlan(t *testing.T, root string, l *lock.Lock, opts Options) *Plan {
 	if len(problems) > 0 {
 		t.Fatalf("fixture does not verify: %v", problems)
 	}
-	plan, err := Build(context.Background(), root, l, verified, opts)
+	plan, err := Build(root, l, verified, opts)
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -63,7 +63,7 @@ func TestBuildRefusesWithoutADestination(t *testing.T) {
 	root := projectRoot(t)
 	l := lock.New()
 	verified, _ := lock.Verify(root, l)
-	_, err := Build(context.Background(), root, l, verified, Options{})
+	_, err := Build(root, l, verified, Options{})
 	if err == nil || !strings.Contains(err.Error(), "project registry set") {
 		t.Errorf("err = %v, want one naming `project registry set`", err)
 	}

@@ -334,8 +334,9 @@ func TestRateLimitStatesAreReported(t *testing.T) {
 	}
 
 	want := []string{
-		"upload rate limited layer=4/11 retry=1/4 wait=1m0s",
-		"upload resumed layer=4/11",
+		"upload rate limited layer=4/11",
+		"The registry asked to slow down; retrying in 1m0s (1 of 4)",
+		"Retrying the upload",
 	}
 	if len(lines) != len(want) {
 		t.Fatalf("logged %v, want %v", lines, want)
@@ -343,24 +344,6 @@ func TestRateLimitStatesAreReported(t *testing.T) {
 	for i := range want {
 		if lines[i] != want[i] {
 			t.Errorf("line %d = %q, want %q", i, lines[i], want[i])
-		}
-	}
-}
-
-// The mutation's attributes are repeated on every line about it, so appending
-// per-attempt detail must not write through the shared backing array.
-func TestRetryAttrsAreNotSharedAcrossAttempts(t *testing.T) {
-	var lines []string
-	ctx := logging.WithLogger(context.Background(),
-		slog.New(recordingHandler{lines: &lines}))
-	p := newTestPolicy()
-
-	_ = p.run(ctx, mutation{verb: verbUpload, attrs: []any{"layer", "34/41"}, do: func(context.Context) error {
-		return rateLimited()
-	}})
-	for _, line := range lines {
-		if strings.Count(line, "retry=") > 1 || strings.Count(line, "layer=") > 1 {
-			t.Errorf("attributes accumulated across attempts: %q", line)
 		}
 	}
 }

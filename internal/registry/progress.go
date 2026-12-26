@@ -23,14 +23,20 @@ const (
 	progressInterval = 2 * time.Second
 )
 
-// Transfer directions, used as the log message stem. verbPublish covers the
-// small writes that finish a push — manifest, index, tags — which move no
-// payload and so are never narrated by byte count, only by what happens to them.
+// What a mutation does, as its messages name it. verbPublish covers the small
+// writes that finish a push — manifest, index, tags — which move no payload and
+// so are never narrated by byte count.
 const (
 	verbUpload   = "upload"
 	verbDownload = "download"
 	verbPublish  = "publish"
-	verbRemove   = "remove"
+	verbRemove   = "removal"
+)
+
+// What a progress line says is happening.
+const (
+	uploading   = "Uploading"
+	downloading = "Downloading"
 )
 
 // downloadProgress narrates a whole artifact rather than one layer at a time.
@@ -108,8 +114,7 @@ func (d *downloadProgress) interrupted() bool {
 	if already || d.log == nil {
 		return false
 	}
-	d.log.Warn(verbDownload+" cancelled",
-		"done", units.FormatSize(done), "total", units.FormatSize(d.total))
+	d.log.Warn(fmt.Sprintf("Download cancelled at %s of %s", units.FormatSize(done), units.FormatSize(d.total)))
 	return true
 }
 
@@ -142,7 +147,7 @@ func (d *downloadProgress) report(final bool) {
 	if speed, ok := units.FormatSpeed(done-from, now.Sub(since)); ok && !since.IsZero() {
 		attrs = append(attrs, "speed", speed)
 	}
-	d.log.Info(verbDownload+" progress", append(attrs, "final", final, "last", final)...)
+	d.log.Info(downloading, append(attrs, "final", final, "last", final)...)
 }
 
 // countingReader counts one attempt's bytes into the artifact's total, and gives
@@ -174,7 +179,7 @@ func (r *countingReader) Read(p []byte) (int, error) {
 type progressReader struct {
 	reader     io.Reader
 	log        *slog.Logger
-	verb       string
+	doing      string
 	total      int64
 	done       int64
 	nextReport int64
@@ -190,12 +195,12 @@ type progressReader struct {
 	sampleDone int64
 }
 
-func newProgressReader(ctx context.Context, r io.Reader, total int64, verb string) *progressReader {
-	return &progressReader{reader: r, log: logging.FromContext(ctx), verb: verb, total: total}
+func newProgressReader(ctx context.Context, r io.Reader, total int64, doing string) *progressReader {
+	return &progressReader{reader: r, log: logging.FromContext(ctx), doing: doing, total: total}
 }
 
-func newLayerProgressReader(ctx context.Context, r io.Reader, total int64, verb string, layer, layers int) *progressReader {
-	reader := newProgressReader(ctx, r, total, verb)
+func newLayerProgressReader(ctx context.Context, r io.Reader, total int64, doing string, layer, layers int) *progressReader {
+	reader := newProgressReader(ctx, r, total, doing)
 	reader.layer, reader.layers = layer, layers
 	return reader
 }
@@ -250,5 +255,5 @@ func (r *progressReader) report(final bool) {
 		attrs = append(attrs, "layer", fmt.Sprintf("%d/%d", r.layer, r.layers))
 	}
 	attrs = append(attrs, "final", final, "last", r.layers == 0 || r.layer == r.layers)
-	r.log.Info(r.verb+" progress", attrs...)
+	r.log.Info(r.doing, attrs...)
 }

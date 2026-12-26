@@ -11,6 +11,7 @@ import (
 //   - A manifest qualifies when it holds a build tag and neither a name tag nor an equivalence tag, so no name and no prebuilt check can reach it.
 //   - A version with no tag at all qualifies too, unless a name limits the run, since an untagged version carries no name.
 //   - A manifest holding a tag this package did not write is kept.
+//   - A name the repository holds no build of is ErrNotFound.
 //   - With hasRecipe, every build of a name it rejects qualifies too, served or not.
 func PlanGC(ctx context.Context, b Backend, name string, hasRecipe func(name string) bool) (RemovePlan, error) {
 	var encoded string
@@ -25,6 +26,7 @@ func PlanGC(ctx context.Context, b Backend, name string, hasRecipe func(name str
 		return RemovePlan{}, err
 	}
 	var plan RemovePlan
+	known := encoded == ""
 	for _, h := range held {
 		if len(h.Tags) == 0 {
 			if name == "" {
@@ -34,7 +36,9 @@ func PlanGC(ctx context.Context, b Backend, name string, hasRecipe func(name str
 		}
 		var built, served, foreign, named, orphan bool
 		for _, tag := range h.Tags {
-			switch p := parseTag(tag); p.Kind {
+			p := parseTag(tag)
+			known = known || p.Encoded == encoded
+			switch p.Kind {
 			case kindBuild:
 				built = true
 				named = named || encoded == "" || p.Encoded == encoded
@@ -53,6 +57,9 @@ func PlanGC(ctx context.Context, b Backend, name string, hasRecipe func(name str
 			plan.Removes = append(plan.Removes, h)
 		}
 	}
+	if !known {
+		return RemovePlan{}, &failure{category: ErrNotFound, text: name + " is not published in this registry"}
+	}
 	return plan, nil
 }
 
@@ -61,7 +68,7 @@ func PlanGC(ctx context.Context, b Backend, name string, hasRecipe func(name str
 //   - A manifest keeps all its tags if pinned, and loses them all if not; no tag moves.
 func PlanUnpinned(ctx context.Context, b Backend, pinned map[string]bool) (RemovePlan, error) {
 	if len(pinned) == 0 {
-		return RemovePlan{}, fmt.Errorf("nothing is pinned in this repository, so every manifest would be removed")
+		return RemovePlan{}, fmt.Errorf("nothing is pinned in this repository, so every overlay would be removed")
 	}
 	held, err := b.Manifests(withPush(ctx))
 	if err != nil {

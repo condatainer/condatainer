@@ -146,7 +146,7 @@ func Unfreeze(ctx context.Context, opts UnfreezeOptions) (UnfreezeResult, error)
 	}
 
 	log.Info(fmt.Sprintf("Unpacking %s", filepath.Base(opts.Artifact)))
-	log.Debug("Rebuilding writable overlay", "overlay", opts.Artifact, "target", opts.Target,
+	log.Debug("Rebuilding environment overlay", "overlay", opts.Artifact, "target", opts.Target,
 		"payload_mb", payloadMB, "size_mb", size, "entries", entries)
 	if err := buildImage(ctx, opts, artifact, target, stage, size, entries); err != nil {
 		return UnfreezeResult{}, err

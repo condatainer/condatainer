@@ -89,7 +89,11 @@ func runRegistryPull(cmd *cobra.Command, opts *registryOptions, spec string) err
 	if pullErr != nil {
 		return pullErr
 	}
-	reportDone(cmd, "pulled", dest)
+	if opts.prefix != "" {
+		reportDone(cmd, "Pulled", displayPath(dest))
+	} else {
+		reportDone(cmd, "Pulled", resolved.annotations[registry.AnnTitle]+config.LayerNote(dest))
+	}
 	return nil
 }
 

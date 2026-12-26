@@ -14,6 +14,7 @@ import (
 	"oras.land/oras-go/v2/errdef"
 
 	"github.com/condatainer/condatainer/internal/logging"
+	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // chunkSuffix formats what chunk i appends to the artifact's filename. The
@@ -52,9 +53,9 @@ func pushArtifactLayers(ctx context.Context, blobs blobPusher, path, mediaType s
 		desc, _, err := pushRange(ctx, blobs, f, 0, size, name, mediaType, true)
 		if err != nil {
 			if errors.Is(err, context.Canceled) {
-				logging.FromContext(ctx).Warn(verbUpload+" cancelled", "blob", name)
+				logging.FromContext(ctx).Warn("Upload cancelled")
 			}
-			return nil, fmt.Errorf("failed to push %s: %w", name, err)
+			return nil, fmt.Errorf("cannot upload %s: %w", name, err)
 		}
 		return []ocispec.Descriptor{desc}, nil
 	}
@@ -75,7 +76,7 @@ func pushArtifactLayers(ctx context.Context, blobs blobPusher, path, mediaType s
 		// Asked before the layer is started, because the answer stops being
 		// useful once the time has been spent.
 		if err := guard.check(bytes); err != nil {
-			return nil, fmt.Errorf("cannot push chunk %d of %d for %s: %w", i+1, count, name, err)
+			return nil, fmt.Errorf("cannot upload part %d of %d of %s: %w", i+1, count, name, err)
 		}
 
 		started := time.Now()
@@ -87,11 +88,9 @@ func pushArtifactLayers(ctx context.Context, blobs blobPusher, path, mediaType s
 			// cleaning up, but the layers already accepted stay in the registry,
 			// which is what makes running the command again cheap.
 			if errors.Is(err, context.Canceled) {
-				logging.FromContext(ctx).Warn(verbUpload+" cancelled",
-					"layer", fmt.Sprintf("%d/%d", i+1, count),
-					"accepted", fmt.Sprintf("%d/%d", i, count))
+				logging.FromContext(ctx).Warn(fmt.Sprintf("Upload cancelled after %d of %s", i, utils.Count(count, "part")))
 			}
-			return nil, fmt.Errorf("failed to push chunk %d of %d for %s: %w", i+1, count, name, err)
+			return nil, fmt.Errorf("cannot upload part %d of %d of %s: %w", i+1, count, name, err)
 		}
 		if !present {
 			// Only what was actually transferred. A layer the registry already
@@ -152,9 +151,9 @@ func pushRange(ctx context.Context, blobs blobPusher, f *os.File, offset, size i
 			last := len(parts) == 2 && parts[0] == parts[1]
 			if size >= progressMinSize || last {
 				if len(parts) == 2 {
-					progress = newLayerProgressReader(ctx, reader, size, verbUpload, parts[0], parts[1])
+					progress = newLayerProgressReader(ctx, reader, size, uploading, parts[0], parts[1])
 				} else {
-					progress = newProgressReader(ctx, reader, size, verbUpload)
+					progress = newProgressReader(ctx, reader, size, uploading)
 				}
 				reader = progress
 			}

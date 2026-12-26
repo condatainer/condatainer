@@ -113,7 +113,7 @@ func TestProjectPushJSONPrintsWhyItWasRefused(t *testing.T) {
 func TestReportPushCountsUploads(t *testing.T) {
 	up := publish.Step{Name: "a", Disposition: publish.Upload}
 	present := publish.Step{Name: "b", Disposition: publish.Present}
-	served := publish.Step{Name: "c", Disposition: publish.Served}
+	served := publish.Step{Name: "c", Disposition: publish.Served, Remote: &lock.Remote{Repository: "s"}}
 	for _, tc := range []struct {
 		steps []publish.Step
 		want  string

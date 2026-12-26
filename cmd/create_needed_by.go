@@ -369,7 +369,7 @@ func neededFileSource(overlay string) (source, reason string) {
 	switch {
 	case ext == ".sqf":
 	case utils.IsImg(overlay):
-		return "", "a writable overlay is made, not built; use `condatainer overlay create`"
+		return "", "an environment overlay is made, not built; use `condatainer overlay create`"
 	case utils.IsSif(overlay):
 		return "", "a .sif is pulled or built with Apptainer"
 	default:

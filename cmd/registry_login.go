@@ -48,7 +48,7 @@ func newRegistryLoginCommand(opts *registryOptions) *cobra.Command {
 			if err := registry.Login(cmd.Context(), args[0], layer, username, password); err != nil {
 				return err
 			}
-			reportDone(cmd, "logged in to", registry.TrimBaseScheme(args[0])+" ("+layer+" layer)")
+			reportDone(cmd, "Logged in to", registry.TrimBaseScheme(args[0])+" ("+layer+" layer)")
 			reportPermissions(layer)
 			return nil
 		},

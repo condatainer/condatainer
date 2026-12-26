@@ -1,7 +1,6 @@
 package publish
 
 import (
-	"context"
 	"fmt"
 	"maps"
 	"slices"
@@ -9,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/artifact/meta"
-	"github.com/condatainer/condatainer/internal/logging"
 	"github.com/condatainer/condatainer/internal/project/lock"
 	"github.com/condatainer/condatainer/internal/registry"
 )
@@ -100,7 +98,7 @@ type Options struct {
 // Everything network-shaped is left to the caller: this decides the set, the
 // tags, and the refusals from the checkout alone, so `--dry-run` can answer the
 // expensive questions cheaply and a real push can refuse before its first byte.
-func Build(ctx context.Context, root string, l *lock.Lock, verified *lock.Verified, opts Options) (*Plan, error) {
+func Build(root string, l *lock.Lock, verified *lock.Verified, opts Options) (*Plan, error) {
 	destination := strings.TrimSpace(l.OCI.Push)
 	if destination == "" {
 		return nil, fmt.Errorf("this project records no registry; set one with `condatainer project registry set`")
@@ -144,9 +142,6 @@ func Build(ctx context.Context, root string, l *lock.Lock, verified *lock.Verifi
 		}
 	}
 	plan.Ambiguous = dropAmbiguousPlainTags(plan)
-	for _, name := range plan.Ambiguous {
-		logging.FromContext(ctx).Warn("Two pins share a name, so neither takes the plain tag", "name", name)
-	}
 	if err := checkTagCollisions(plan); err != nil {
 		plan.Problems = append(plan.Problems, err.Error())
 	}
@@ -156,7 +151,7 @@ func Build(ctx context.Context, root string, l *lock.Lock, verified *lock.Verifi
 // planStep decides one artifact's tags and whether the endpoint will take it.
 func planStep(step Step, entry *lock.Entry, audience registry.Audience) Step {
 	if err := audience.Accepts(entry.Manifest); err != nil {
-		step.Disposition, step.Reason = Refused, err.Error()
+		step.Disposition, step.Reason = Refused, strings.TrimPrefix(err.Error(), step.Name+" ")
 		return step
 	}
 	tags, err := registry.TagsFor(entry.Manifest, registry.TagRequest{Name: true})

@@ -40,6 +40,13 @@ File operations on overlay images: create, resize, chown, check, lock, read a pa
   - So it has none of the `.img` ownership problem, and it cannot be written.
 - A `.sif` is the container root and never an overlay.
 
+## Checking
+
+- A check makes only the repairs of `e2fsck -p`. A full repair runs only when asked for.
+  - It moves files with no parent folder to `lost+found`, which is outside `upper/`, so a container loses them.
+  - The image is clean afterwards, so nothing else would say that files are gone.
+- A full repair takes a file with no readable header, since `e2fsck` restores the header from a backup inside the image.
+
 ## Creation
 
 - A blank overlay is made in place. There is nothing to stage.

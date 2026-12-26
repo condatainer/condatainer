@@ -277,9 +277,8 @@ func PlanRun(ctx context.Context, opts RunOptions) (*RunPlan, error) {
 			return plan, &ErrEnvInUse{Path: opts.EnvImg}
 		}
 		if st.Exists && st.Writable {
-			logger.Info("Checking environment overlay", "path", opts.EnvImg)
 			if err := checkOverlayIntegrity(ctx, opts.EnvImg); err != nil {
-				return plan, fmt.Errorf("overlay integrity check failed: %w", err)
+				return plan, err
 			}
 		}
 	}

@@ -137,15 +137,6 @@ var rootCmd = &cobra.Command{
 			utils.PrintHint("Run `condatainer update --libexec`, or set host_apptainer.")
 		}
 
-		// Everything past config management, the registry and the commands that
-		// need no container expands bare names against the default distro; without
-		// one there is nothing to run. The registry takes full names only.
-		isRegistryCommand := strings.HasPrefix(cmd.CommandPath(), "condatainer registry")
-		if !isCompleteRequest && !isConfigCommand && !isRegistryCommand && !noContainer && cmdName != "help" && !isInternalCommand(cmd) &&
-			config.ResolvedDefaultDistro() == "" {
-			ExitWithError("default_distro is not set. Run `condatainer config init`, or `condatainer config set default_distro <name>`")
-		}
-
 		// Step 5: Apply command-line flags (highest priority)
 		if debugMode {
 			utils.DebugMode = true
@@ -189,6 +180,16 @@ var rootCmd = &cobra.Command{
 			Stderr: os.Stderr,
 		}))
 
+		// Everything past config management, the registry and the commands that
+		// need no container expands bare names against the default distro; without
+		// one there is nothing to run. The registry takes full names only.
+		isRegistryCommand := strings.HasPrefix(cmd.CommandPath(), "condatainer registry")
+		if !isCompleteRequest && !isConfigCommand && !isRegistryCommand && !noContainer && cmdName != "help" && !isInternalCommand(cmd) {
+			if err := ensureDefaultDistro(cmd.Context()); err != nil {
+				ExitWithError("%v", err)
+			}
+		}
+
 		// Step 7: Apply resource defaults from config
 		scheduler.DefaultCommandTimeout = scheduler.CommandTimeout()
 
@@ -203,6 +204,29 @@ var rootCmd = &cobra.Command{
 		}
 
 	},
+}
+
+// ensureDefaultDistro takes the default distro from the sources when none is configured, and says so once.
+func ensureDefaultDistro(ctx context.Context) error {
+	if config.DefaultDistro() != "" {
+		return nil
+	}
+	cat, err := config.OpenCatalog(ctx)
+	if err != nil {
+		return err
+	}
+	distro, err := config.EnsureDefaultDistro(cat)
+	switch {
+	case ctx.Err() != nil:
+		return ctx.Err()
+	case err != nil:
+		return err
+	case distro.Unsaved != nil:
+		utils.PrintWarning("Default distro %s is used for this run only: %v", distro.Name, distro.Unsaved)
+	default:
+		utils.PrintMessage("Default distro set to %s (%s layer)", distro.Name, utils.StyleName(distro.Layer))
+	}
+	return nil
 }
 
 func sourceHandleCompletion(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {

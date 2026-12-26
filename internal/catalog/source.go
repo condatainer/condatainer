@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -92,6 +93,9 @@ type Source struct {
 	// remain available: a broken optional descriptor must not erase a collection,
 	// but callers must not trust its registry or provenance defaults.
 	DescriptorErr error
+	// DescriptorUnread is why source.json could not be fetched, so what it says is not known.
+	// A source that answers without one leaves it nil.
+	DescriptorUnread error
 
 	// Stale is set when an index was served from cache after a fetch failed.
 	// What that means — a note, or a stop — is the caller's.
@@ -211,6 +215,9 @@ func Probe(ctx context.Context, spec Spec) (*Source, error) {
 func (s *Source) loadDescriptor(ctx context.Context) {
 	data, err := s.b.read(ctx, descriptorFile)
 	if err != nil {
+		if !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, ErrUnreadable) {
+			s.DescriptorUnread = err
+		}
 		return
 	}
 	desc, err := parseDescriptor(data)

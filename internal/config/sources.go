@@ -1,9 +1,11 @@
 package config
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -244,35 +246,53 @@ func BaseRecipeName() string {
 	return ""
 }
 
-// BaseRecipeNameFrom is BaseRecipeName with the default_distro fallback, for
-// callers that already hold an open catalog. Config `default_distro` still wins.
-func BaseRecipeNameFrom(cat catalog.Catalog) string {
-	if name := BaseRecipeName(); name != "" {
-		return name
-	}
-	if def := cat.DefaultDistro(); def != "" {
-		return def + "/base"
-	}
-	return ""
+// ErrNoDefaultDistro reports that no distro is configured and no source names one.
+var ErrNoDefaultDistro = errors.New("default_distro is not set")
+
+// RecordedDistro is what EnsureDefaultDistro did.
+type RecordedDistro struct {
+	Name string
+	// Layer is the config layer it was saved in now, "" when it was set already or could not be saved.
+	Layer string
+	// Unsaved is why a distro found now holds for this process only.
+	Unsaved error
 }
 
-// EnsureDefaultDistro records the default distro in config the first time one
-// is needed, taking it from the first source declaring a default_distro, and
-// never revises it. Returns the resolved distro, "" when nothing supplies
-// one; a failed write is not an error.
-func EnsureDefaultDistro(cat catalog.Catalog) string {
+// EnsureDefaultDistro records the default distro in config the first time one is needed, and never revises it.
+//   - It takes the first one a source names, in search order.
+//   - One is not saved while an earlier source cannot be read, since that source may name another.
+//   - With nothing to take it is ErrNoDefaultDistro.
+func EnsureDefaultDistro(cat catalog.Catalog) (RecordedDistro, error) {
 	if d := DefaultDistro(); d != "" {
-		return d
+		return RecordedDistro{Name: d}, nil
 	}
-	def := cat.DefaultDistro()
-	if def == "" {
-		return ""
+	var unread error
+	for _, s := range cat {
+		if name := s.Desc.DefaultDistro; name != "" {
+			recommendedDistro = name
+			if unread != nil {
+				return RecordedDistro{Name: name, Unsaved: unread}, nil
+			}
+			path, layer, err := ResolveWritableConfigPath("")
+			if err == nil {
+				err = SetConfigKey(path, "default_distro", name)
+			}
+			if err != nil {
+				return RecordedDistro{Name: name, Unsaved: err}, nil
+			}
+			return RecordedDistro{Name: name, Layer: layer}, nil
+		}
+		if err := cmp.Or(s.DescriptorUnread, s.DescriptorErr); err != nil && unread == nil {
+			if bad := (*url.Error)(nil); errors.As(err, &bad) {
+				err = bad.Err
+			}
+			unread = fmt.Errorf("source %s cannot be read: %w", s.Name, err)
+		}
 	}
-	recommendedDistro = def
-	if path, _, err := ResolveWritableConfigPath(""); err == nil {
-		_ = SetConfigKey(path, "default_distro", def)
+	if unread != nil {
+		return RecordedDistro{}, fmt.Errorf("%w, and %w", ErrNoDefaultDistro, unread)
 	}
-	return def
+	return RecordedDistro{}, fmt.Errorf("%w, and no source names one", ErrNoDefaultDistro)
 }
 
 // SourceDefaultDistro returns the default distro the first source recommends,

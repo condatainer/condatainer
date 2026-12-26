@@ -112,8 +112,8 @@ Without -l, the layer is cnt-root if it is writable, otherwise user.`,
 		// Record the default distro now, from whichever source recommends one.
 		// It is written once and never revised, so the container root stays put.
 		if cat, err := config.OpenCatalog(cmd.Context()); err == nil {
-			if distro := config.EnsureDefaultDistro(cat); distro != "" {
-				fmt.Printf("  Distro:   %s (from %s)\n", distro, "default_distro")
+			if distro, err := config.EnsureDefaultDistro(cat); err == nil {
+				fmt.Printf("  Distro:   %s\n", distro.Name)
 			}
 		}
 

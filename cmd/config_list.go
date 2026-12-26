@@ -213,7 +213,12 @@ func printDistroNote(ctx context.Context, width int) {
 	if err != nil {
 		return
 	}
-	if def := config.SourceDefaultDistro(cat); def != "" && def != config.ResolvedDefaultDistro() {
+	def, now := config.SourceDefaultDistro(cat), config.ResolvedDefaultDistro()
+	switch {
+	case def == "" || def == now:
+	case now == "":
+		fmt.Printf("  %-*s %s is saved here when a command first needs it\n", width, "", def)
+	default:
 		fmt.Printf("  %-*s sources now recommend %s — `config set default_distro %s` to switch\n", width, "", def, def)
 	}
 }

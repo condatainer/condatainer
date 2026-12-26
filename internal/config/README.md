@@ -52,11 +52,13 @@
 
 ## Default distro
 
-- It is recorded once by `config init` and never revised.
+- It is recorded once, by the first command that needs one or by `config init`, and never revised.
   - Changing it rebuilds the container root and every `os` overlay stacked on it.
   - Following an upstream bump would invalidate a whole set of images on an ordinary update.
   - A later default is something the user opts into with `config set default_distro`.
-- Commands other than `config`, `help`, completion and the hidden ones refuse to start without one.
+- The first source that names one supplies it. While an earlier source cannot be read, it holds for that run only: saving it would fix a choice that source may not agree with.
+- It is saved where `config set` writes without `-l`. An admin's first command on a shared install then sets it for everyone, which is the value they would each get from the same sources.
+- Commands other than `config`, `help`, completion and the hidden ones refuse to start when no source supplies one.
 - `ResolvedDefaultDistro` reads config only and never opens the catalog.
   - It prefixes bare installed names on offline paths like `list` and `info`.
   - Opening a source there would mean a network fetch to expand a local name.

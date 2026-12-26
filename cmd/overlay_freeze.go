@@ -359,11 +359,28 @@ func retireFreezeSource(source, dest string, plan freezeBackupPlan) (removed boo
 			return false, fmt.Errorf("moving %s.env failed: %w", source, err)
 		}
 	case dest == "":
-		os.Remove(source)          //nolint:errcheck
-		os.Remove(source + ".env") //nolint:errcheck
+		if err := removeIfExists(source); err != nil {
+			return false, fmt.Errorf("removing %s failed, and it is left in place: %w", source, err)
+		}
+		if err := removeIfExists(source + ".env"); err != nil {
+			return true, fmt.Errorf("removing %s.env failed, and it is left in place: %w", source, err)
+		}
 		return true, nil
 	}
 	return false, nil
+}
+
+// removeIfExists removes a file. One that is not there is no error, and the error of one that stays holds the reason without the path.
+func removeIfExists(path string) error {
+	err := os.Remove(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	var pathErr *os.PathError
+	if errors.As(err, &pathErr) {
+		return pathErr.Err
+	}
+	return err
 }
 
 // imagesDirContaining reports which images directory holds path, if any. An

@@ -26,7 +26,7 @@ var overlayCreateCmd = &cobra.Command{
   condatainer overlay create -f environment.yml
   condatainer overlay create myenv.img -- python=3.11  # With Conda packages`,
 
-	Args: cobra.ArbitraryArgs,
+	Args: onePathBeforeDash,
 
 	Run: runOverlayCreate,
 }
@@ -56,8 +56,6 @@ func runOverlayCreate(cmd *cobra.Command, args []string) {
 	path := "env.img"
 	if len(args) > 0 {
 		path = args[0]
-	} else if len(args) > 1 {
-		ExitWithError("Too many positional arguments before --.")
 	}
 
 	path, err := resolveOverlayPath(path, ".img")
@@ -135,12 +133,24 @@ func runOverlayCreate(cmd *cobra.Command, args []string) {
 		undoParent()
 		if errors.Is(err, context.Canceled) || errors.Is(cmd.Context().Err(), context.Canceled) {
 			utils.PrintWarning("Overlay creation cancelled.")
-			return
+			exit(ExitCodeError)
 		}
 		ExitWithError("Failed to create overlay: %v", err)
 	}
 
 	utils.PrintSuccess("Created overlay %s", displayPath(path))
+}
+
+// onePathBeforeDash allows any number of packages after --, and at most one path before it.
+func onePathBeforeDash(cmd *cobra.Command, args []string) error {
+	paths := args
+	if dashAt := cmd.ArgsLenAtDash(); dashAt >= 0 {
+		paths = args[:dashAt]
+	}
+	if len(paths) > 1 {
+		return fmt.Errorf("create takes one path, not %d (%s); packages go after --", len(paths), strings.Join(paths, " "))
+	}
+	return nil
 }
 
 // overlayInitPackages is the install request for a new overlay: the arguments

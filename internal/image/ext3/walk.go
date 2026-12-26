@@ -132,7 +132,7 @@ func statInode(ctx context.Context, debugfsPath, imgPath, p string) (string, boo
 		return "", false, ctx.Err()
 	}
 	if err != nil {
-		return "", false, &tool.Error{Op: "read overlay", Path: imgPath, Tool: "debugfs", Output: stderr.String(), BaseErr: err}
+		return "", false, &tool.Error{Op: "read", Path: imgPath, Tool: "debugfs", Output: stderr.String(), BaseErr: err}
 	}
 	m := inodeLine.FindSubmatch(out)
 	if m == nil {
@@ -156,7 +156,7 @@ func listDirs(ctx context.Context, debugfsPath, imgPath string, dirs []listing) 
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
 		return nil, &tool.Error{
-			Op: "list overlay", Path: imgPath, Tool: "debugfs",
+			Op: "read", Path: imgPath, Tool: "debugfs",
 			Output: stderr.String(), BaseErr: err,
 		}
 	}

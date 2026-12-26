@@ -345,7 +345,7 @@ func (s *srv) handleHelperPackageVersions(w http.ResponseWriter, r *http.Request
 		if p.Name != want {
 			continue
 		}
-		versions, err := helper.PackageVersions(p)
+		versions, err := helper.PackageVersions(r.Context(), p)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadGateway)
 			return

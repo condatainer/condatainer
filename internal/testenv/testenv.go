@@ -138,3 +138,6 @@ func Executable(t testing.TB, name string) string {
 	}
 	return path
 }
+
+// SquashFSHeader is a file that passes as an empty SquashFS image where only the header is read.
+var SquashFSHeader = "hsqs" + strings.Repeat("\x00", 44)

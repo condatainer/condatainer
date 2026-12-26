@@ -215,7 +215,7 @@ func opaqueByXattr(ctx context.Context, imgPath string, entries []ext3.Entry) ([
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
 		return nil, &tool.Error{
-			Op: "read overlay xattrs", Path: imgPath, Tool: "debugfs",
+			Op: "read", Path: imgPath, Tool: "debugfs",
 			Output: stderr.String(), BaseErr: err,
 		}
 	}

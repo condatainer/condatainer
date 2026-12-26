@@ -13,6 +13,8 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact/key"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/config"
+	"github.com/condatainer/condatainer/internal/image/squashfs"
+	"github.com/condatainer/condatainer/internal/image/tool"
 	execpkg "github.com/condatainer/condatainer/internal/runtime/exec"
 	"github.com/condatainer/condatainer/internal/utils"
 )
@@ -70,8 +72,9 @@ var ErrPayloadMismatch = errors.New("payload does not match")
 
 // VerifyPayload reads the packed artifact's payload and checks it against the key
 // its manifest records: the payload key, or for a frozen environment its
-// identity. An artifact with neither is ErrNoPayloadKey, and a different payload
-// is ErrPayloadMismatch.
+// identity.
+//   - An artifact with neither is ErrNoPayloadKey once all its files could be read.
+//   - A different payload is ErrPayloadMismatch, and one that cannot be read is tool.ErrCorrupt.
 func VerifyPayload(ctx context.Context, artifact string) error {
 	m, err := meta.ReadManifest(artifact)
 	if err != nil {
@@ -82,10 +85,16 @@ func VerifyPayload(ctx context.Context, artifact string) error {
 		want = m.Keys.Identity
 	}
 	if want.Empty() {
+		if err := squashfs.ReadAll(ctx, artifact); err != nil {
+			return err
+		}
 		return fmt.Errorf("%w: %s", ErrNoPayloadKey, artifact)
 	}
 	got, err := TreeIdentity(ctx, artifact)
 	if err != nil {
+		if damage := squashfs.ReadAll(ctx, artifact); errors.Is(damage, tool.ErrCorrupt) {
+			return damage
+		}
 		return err
 	}
 	if got.SHA256 != want.SHA256 {

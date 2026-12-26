@@ -9,6 +9,7 @@ import (
 	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/settings/settingstest"
+	"github.com/condatainer/condatainer/internal/testenv"
 )
 
 func TestResolveOverlayValuesOutsideAProject(t *testing.T) {
@@ -61,7 +62,7 @@ func TestScriptDepsFollowsTheRuleARunMounts(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := os.WriteFile("here.sqf", []byte("hsqs"), 0o644); err != nil {
+	if err := os.WriteFile("here.sqf", []byte(testenv.SquashFSHeader), 0o644); err != nil {
 		t.Fatal(err)
 	}
 

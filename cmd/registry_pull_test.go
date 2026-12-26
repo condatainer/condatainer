@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/condatainer/condatainer/internal/config"
+	"github.com/condatainer/condatainer/internal/testenv"
 )
 
 func TestRegistryPullDestination(t *testing.T) {
@@ -30,7 +31,7 @@ func TestRegistryPullDestination(t *testing.T) {
 
 func TestPullPrefixPath(t *testing.T) {
 	dir := t.TempDir()
-	for name, content := range map[string]string{"text.sqf": "notes\n", "old.sqf": "hsqs", "x.sqf": ""} {
+	for name, content := range map[string]string{"text.sqf": "notes\n", "old.sqf": testenv.SquashFSHeader, "x.sqf": ""} {
 		if name == "x.sqf" {
 			if err := os.Mkdir(filepath.Join(dir, name), 0o755); err != nil {
 				t.Fatal(err)

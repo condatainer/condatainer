@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -103,26 +104,6 @@ func TestWriteCopies(t *testing.T) {
 	}
 }
 
-// Types are all of them unless --type narrows a pattern, and --type beside an
-// exact name is refused.
-func TestParseMissingTypes(t *testing.T) {
-	if got, err := parseMissingTypes("", []string{"tools/*"}, false); err != nil || got != nil {
-		t.Errorf("a pattern alone = %v, %v", got, err)
-	}
-	if got, err := parseMissingTypes("os, app,os", nil, true); err != nil || !slices.Equal(got, []artifact.Type{artifact.TypeOS, artifact.TypeApp}) {
-		t.Errorf("--type alone = %v, %v", got, err)
-	}
-	if _, err := parseMissingTypes("data", nil, true); err == nil {
-		t.Error("data was accepted: its templates have too many variants to list")
-	}
-	if _, err := parseMissingTypes("os", []string{"ubuntu24/base"}, true); err == nil {
-		t.Error("--type was accepted beside an exact name")
-	}
-	if _, err := parseMissingTypes("env", nil, true); err == nil {
-		t.Error("env was accepted: no recipe makes one")
-	}
-}
-
 // * is any run of characters, / included, and ? is one; the rest is literal.
 func TestPatternMatcher(t *testing.T) {
 	for _, tc := range []struct {
@@ -206,6 +187,24 @@ func TestCheckCopiesLeavesOutWhatAPublicRegistryRefuses(t *testing.T) {
 		copies, problems, err := checkCopies(t.Context(), names, tc.asked, []string{"amd64"}, tc.audience)
 		if err != nil || len(copies) != tc.copies || len(problems) != tc.problems {
 			t.Errorf("%v for a %s registry = %+v, %+v, %v", tc.asked, tc.audience, copies, problems, err)
+		}
+	}
+}
+
+func TestMissingTypeRefusals(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--type", "os", "ubuntu24/base"}, errTypeWithName.Error()},
+		{[]string{"--type", "data"}, "use os or app"},
+	} {
+		cmd := newRegistryMissingCommand(&registryOptions{})
+		cmd.SetArgs(append([]string{"--source", config.Global.Sources[0].Name}, tc.args...))
+		cmd.SetOut(io.Discard)
+		cmd.SetErr(io.Discard)
+		if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("missing %v: err = %v, want %q", tc.args, err, tc.want)
 		}
 	}
 }

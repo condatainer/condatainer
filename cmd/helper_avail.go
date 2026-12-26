@@ -1,6 +1,8 @@
 package cmd
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -39,9 +41,19 @@ func init() {
 	sourceFlag(helperAvailCmd)
 }
 
+var (
+	errNoHelpers      = errors.New("no helpers available")
+	errNoHelpersMatch = errors.New("no helpers match")
+)
+
 func runHelperAvail(cmd *cobra.Command, args []string) error {
 	refuseInsideJob(cmd)
-	offers, err := helper.RefreshRemoteMetadata(cmd.Context(), false, os.Stdout)
+	return listOffers(cmd.Context(), args)
+}
+
+// listOffers prints the helpers the sources offer that match terms.
+func listOffers(ctx context.Context, terms []string) error {
+	offers, err := helper.RefreshRemoteMetadata(ctx, false, os.Stdout)
 	if err != nil {
 		return fmt.Errorf("failed to read helper indexes: %w", err)
 	}
@@ -49,7 +61,7 @@ func runHelperAvail(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	query := NewSearchQuery(normalizeFilters(args), nil)
+	query := NewSearchQuery(normalizeFilters(terms), nil)
 	var rows []availRow
 	for name, e := range offers {
 		if query.MatchesOrAliasWithText(name, "", e.Description) {
@@ -57,8 +69,10 @@ func runHelperAvail(cmd *cobra.Command, args []string) error {
 		}
 	}
 	if len(rows) == 0 {
-		utils.PrintWarning("No matching helpers found.")
-		return nil
+		if len(terms) == 0 {
+			return errNoHelpers
+		}
+		return errNoHelpersMatch
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].name < rows[j].name })
 	writeAvail(os.Stdout, rows, writerWidth(os.Stdout))

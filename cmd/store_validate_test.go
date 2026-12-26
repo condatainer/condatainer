@@ -9,7 +9,9 @@ import (
 
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/image/freeze"
+	"github.com/condatainer/condatainer/internal/image/tool"
 	"github.com/condatainer/condatainer/internal/store"
+	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // An address narrows the check to the entries it names, and one that names none
@@ -49,6 +51,7 @@ func TestPrintValidationCountsFailures(t *testing.T) {
 		"match":    nil,
 		"no key":   fmt.Errorf("%w: a.sqf", freeze.ErrNoPayloadKey),
 		"mismatch": fmt.Errorf("%w: b.sqf", freeze.ErrPayloadMismatch),
+		"damaged":  utils.Refuse(tool.ErrCorrupt, "c.sqf is damaged"),
 		"no tool":  errors.New("squashfuse not found"),
 	}
 	found := store.Report{Issues: []store.Issue{{Path: "bad.sqf", Error: "unreadable"}}}
@@ -58,8 +61,8 @@ func TestPrintValidationCountsFailures(t *testing.T) {
 	if got := printValidation(found, nil); got != 1 {
 		t.Errorf("without payloads %d failed, want the unverified entry", got)
 	}
-	if got := printValidation(found, func(path string) error { return results[path] }); got != 3 {
-		t.Errorf("with payloads %d failed, want 3", got)
+	if got := printValidation(found, func(path string) error { return results[path] }); got != 4 {
+		t.Errorf("with payloads %d failed, want 4", got)
 	}
 	mismatch, _ := payloadStatus(results["mismatch"])
 	if unchecked, _ := payloadStatus(results["no tool"]); unchecked == mismatch {

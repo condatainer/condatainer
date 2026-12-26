@@ -1,12 +1,12 @@
 package cmd
 
 import (
-	"encoding/json"
+	"errors"
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/conda"
+	"github.com/condatainer/condatainer/internal/report"
 	"github.com/condatainer/condatainer/internal/utils"
 
 	"github.com/spf13/cobra"
@@ -19,15 +19,15 @@ var searchLimit int
 
 var searchCmd = &cobra.Command{
 	Use:   "search [flags] <package>",
-	Short: "Search conda packages via anaconda.org",
-	Long: `Search Conda packages via anaconda.org API.
+	Short: "Search Conda packages on anaconda.org",
+	Long: `Show the versions of a Conda package on anaconda.org.
 
-- Results are limited to the configured channels, or to --channel.
-- By default the name must match exactly.`,
-	Example: `  condatainer search samtools              # Exact match
+- The full name is needed, in any letter case. --fuzzy takes a part of it.
+- Only the configured channels are searched.`,
+	Example: `  condatainer search samtools              # This package
   condatainer search samtools -c bioconda
-  condatainer search -f samtool            # Fuzzy match
-  condatainer search -f samtool -l 200     # Fuzzy match, more results`,
+  condatainer search -f samtool            # Similar names
+  condatainer search -f samtool -l 200     # Ask for more results`,
 	Args:         cobra.ExactArgs(1),
 	SilenceUsage: true,
 	RunE:         runSearch,
@@ -36,10 +36,16 @@ var searchCmd = &cobra.Command{
 func init() {
 	rootCmd.AddCommand(searchCmd)
 	jsonFlag(searchCmd.Flags(), &searchJSON)
-	searchCmd.Flags().BoolVarP(&searchFuzzy, "fuzzy", "f", false, "Fuzzy search: approximate name match")
-	searchCmd.Flags().StringArrayVarP(&searchChannels, "channel", "c", nil, "Conda channel to search (overrides config; repeatable)")
-	searchCmd.Flags().IntVarP(&searchLimit, "limit", "l", 100, "Fuzzy results to fetch before channel filtering")
+	searchCmd.Flags().BoolVarP(&searchFuzzy, "fuzzy", "f", false, "List every package with a similar name")
+	searchCmd.Flags().StringArrayVarP(&searchChannels, "channel", "c", nil, "Search this channel instead (repeatable)")
+	searchCmd.Flags().IntVarP(&searchLimit, "limit", "l", 100, "Results --fuzzy asks for (max 1000)")
 }
+
+var (
+	errNoCondaPackages = errors.New("no packages found")
+	errLimitNeedsFuzzy = errors.New("--limit needs --fuzzy")
+	errSearchLimit     = fmt.Errorf("--limit must be from 1 to %d", conda.MaxSearchLimit)
+)
 
 func platformSupported(platform string, platforms []string) bool {
 	for _, p := range platforms {
@@ -52,25 +58,47 @@ func platformSupported(platform string, platforms []string) bool {
 
 func runSearch(cmd *cobra.Command, args []string) error {
 	query := args[0]
+	if cmd.Flags().Changed("limit") && !searchFuzzy {
+		return errLimitNeedsFuzzy
+	}
+	if searchLimit < 1 || searchLimit > conda.MaxSearchLimit {
+		return errSearchLimit
+	}
 	channels := conda.Channels()
 	if len(searchChannels) > 0 {
 		channels = searchChannels
 	}
 
-	results, capped, err := conda.SearchCondaPackages(query, channels, searchFuzzy, searchLimit)
+	results, capped, err := conda.SearchCondaPackages(cmd.Context(), query, channels, searchFuzzy, searchLimit)
 	if err != nil {
 		return err
 	}
 
-	if len(results) == 0 {
-		utils.PrintWarning("No packages found for %q in channels: %s", query, strings.Join(channels, ", "))
-		os.Exit(ExitCodeError)
+	incomplete := ""
+	if capped {
+		incomplete = fmt.Sprintf("Results may be incomplete: reached the limit of %d.", searchLimit)
+		if searchLimit < conda.MaxSearchLimit {
+			incomplete += " Use -l to raise it."
+		}
 	}
 
 	if searchJSON {
-		enc := json.NewEncoder(os.Stdout)
-		enc.SetIndent("", "  ")
-		return enc.Encode(results)
+		doc := &report.CondaPackages{}
+		for _, r := range results {
+			doc.Packages = append(doc.Packages, report.CondaPackage{Name: r.Name, Channel: r.Channel,
+				Summary: r.Summary, Versions: r.Versions, Platforms: r.Platforms})
+		}
+		if capped {
+			doc.Problems = problemList([]string{incomplete})
+		}
+		return report.Write(cmd.OutOrStdout(), doc)
+	}
+
+	if len(results) == 0 {
+		if capped {
+			utils.PrintWarning("%s", incomplete)
+		}
+		return fmt.Errorf("%w for %q in channels: %s", errNoCondaPackages, query, strings.Join(channels, ", "))
 	}
 
 	currentPlatform := conda.CurrentCondaPlatform()
@@ -113,8 +141,7 @@ func runSearch(cmd *cobra.Command, args []string) error {
 	}
 
 	if capped {
-		utils.PrintWarning("Results may be incomplete: reached the limit of %d results. Use -l to increase.", searchLimit)
+		utils.PrintWarning("%s", incomplete)
 	}
-
 	return nil
 }

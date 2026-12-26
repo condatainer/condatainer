@@ -58,3 +58,29 @@ func TestChoiceFlag(t *testing.T) {
 		}
 	}
 }
+
+func TestChoiceListFlag(t *testing.T) {
+	var got []string
+	cmd := &cobra.Command{Use: "x"}
+	choiceListFlag(cmd, &got, "type", "t", choice.Of("os", "app", "data"), "Types")
+	for _, text := range []string{"app, OS", "app"} {
+		if err := cmd.Flags().Set("type", text); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !slices.Equal(got, []string{"app", "os"}) {
+		t.Errorf("values = %v, want app and os once each", got)
+	}
+	for _, text := range []string{"", "app,", "env"} {
+		if err := cmd.Flags().Set("type", text); err == nil {
+			t.Errorf("--type %q was accepted", text)
+		}
+	}
+
+	complete, _ := cmd.GetFlagCompletionFunc("type")
+	for typed, want := range map[string][]string{"": {"os", "app", "data"}, "app,d": {"app,os", "app,data"}} {
+		if out, _ := complete(cmd, nil, typed); !slices.Equal(out, want) {
+			t.Errorf("completion of %q = %v, want %v", typed, out, want)
+		}
+	}
+}

@@ -140,6 +140,12 @@ func runOverlayCreate(cmd *cobra.Command, args []string) {
 			utils.PrintWarning("Overlay creation cancelled.")
 			exit(ExitCodeError)
 		}
+		switch {
+		case errors.Is(err, ext3.ErrTooManyFiles) && profile != ext3.ProfileSmall:
+			err = fmt.Errorf("%w; pass --profile small or a larger --size", err)
+		case errors.Is(err, ext3.ErrTooManyFiles), errors.Is(err, ext3.ErrTooSmall):
+			err = fmt.Errorf("%w; pass a larger --size", err)
+		}
 		ExitWithError("Failed to create overlay: %v", err)
 	}
 

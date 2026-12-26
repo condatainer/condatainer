@@ -198,7 +198,7 @@ func TestNeededOverlaysListsDepsAndEverySlotChoice(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeFiles(t, images, map[string]string{"tool--1.0.sqf": "", "grch38--genome--gencode.sqf": ""})
-	writeFiles(t, cwd, map[string]string{"here.sqf": "hsqs"})
+	writeFiles(t, cwd, map[string]string{"here.sqf": testenv.SquashFSHeader})
 	a := filepath.Join(cwd, "a.sh")
 	b := filepath.Join(cwd, "b.sh")
 	writeFiles(t, cwd, map[string]string{

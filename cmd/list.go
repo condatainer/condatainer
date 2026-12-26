@@ -32,22 +32,25 @@ var listCmd = &cobra.Command{
 	Use:     "list [flags] [terms...]",
 	Aliases: []string{"ls"},
 	Short:   "List installed overlays",
-	Long: `List installed overlays grouped by directory.
+	Long: `List installed overlays by layer, then by type: OS, app and data.
+
+- [name]: a short name for an overlay of the default distro.
+- (env): an environment with a name and no version.
 
 ` + searchSyntaxHint,
 	Example: `  condatainer list                      # List all
   condatainer list cellranger           # Substring match
   condatainer list cellranger 9         # AND search (multiple terms)
   condatainer list 'cell*'              # Wildcard
-  condatainer list cellranger/9.0.1 -e
-  condatainer list cellranger 9 -r`,
+  condatainer list cellranger/9.0.1 -e  # This name only
+  condatainer list cellranger 9 -r      # Remove what is listed`,
 	SilenceUsage: true,
 	RunE:         runList,
 }
 
 func init() {
 	rootCmd.AddCommand(listCmd)
-	listCmd.Flags().BoolVarP(&listRemove, "remove", "r", false, "Remove listed overlays after confirmation (used with search terms)")
+	listCmd.Flags().BoolVarP(&listRemove, "remove", "r", false, "Remove listed overlays after confirmation (needs a search term)")
 	listCmd.Flags().BoolVarP(&listExact, "exact", "e", false, "Force exact full-name match even for a single term")
 	layerFlag(listCmd, new(string), "Limit to a layer", "")
 	listCmd.Flags().BoolVarP(&listOne, "one", "1", false, "One entry per line (disable multi-column layout)")
@@ -55,16 +58,22 @@ func init() {
 	jsonFlag(listCmd.Flags(), &listJSON)
 }
 
+var (
+	// errRemoveNeedsTerm refuses list -r without a search term, which would select every overlay.
+	errRemoveNeedsTerm = errors.New("--remove needs a search term")
+	// errRemoveWithJSON refuses list -r --json, since the removal asks for confirmation.
+	errRemoveWithJSON = errors.New("--remove and --json cannot be used together")
+)
+
 // DirOverlays holds the scan results for a single image directory.
 type DirOverlays struct {
 	Dir       string
 	AppGroups map[string][]string // name → sorted []version
 	DataList  []string
 	Paths     map[string]string // normalized name/version → full overlay path
-	// Misnamed holds images whose recorded name is not the one their filename
-	// addresses. They are listed under the recorded name, which is the one that
-	// describes the content — and the one -o cannot resolve them by.
-	Misnamed []NameMismatch
+	Err       error             // why the directory could not be read
+	// Misnamed are the listed images that record another name than the one they are installed as.
+	Misnamed []ListedFile
 	// Files is every listed image, one entry each, in directory order.
 	Files []ListedFile
 }
@@ -76,41 +85,46 @@ type ListedFile struct {
 	RuntimeErr error
 }
 
-// NameMismatch is one image listed under a name its filename does not address.
-type NameMismatch struct {
-	File     string // basename as installed
-	Recorded string // the name inside the image
+// misnamed reports whether the image records another name than the one it is installed as.
+// Every environment snapshot records the same name, which says nothing about its file.
+func (f ListedFile) misnamed() bool {
+	return f.RuntimeErr == nil && f.Runtime.Name != "" && f.Runtime.Type != artifact.TypeEnv &&
+		f.Runtime.Name != image.InstalledName(f.Path)
 }
 
 func runList(cmd *cobra.Command, args []string) error {
 	filters := normalizeFilters(args)
 	filterActive := len(filters) > 0
-
-	// Build exact lookup from installed overlay names (including distro-prefix aliases)
-	installedMap, err := getInstalledOverlaysMap()
-	if err != nil {
-		return err
+	switch {
+	case listRemove && listJSON:
+		return errRemoveWithJSON
+	case listRemove && !filterActive:
+		return errRemoveNeedsTerm
 	}
+
 	distro := projectDefaultDistro()
 	distroLower := strings.ToLower(distro)
 	var query *SearchQuery
 	if listExact {
 		query = NewSearchQuery(filters, func(string) bool { return true })
 	} else {
-		query = newInstalledQuery(filters, maps.Keys(installedMap), distroLower)
+		// A directory that cannot be read is reported with the listing.
+		installed, _ := image.ScanOverlays(image.ScanOptions{})
+		query = newInstalledQuery(filters, maps.Keys(installed), distroLower)
 	}
 
 	results := scanOverlaysByDir(scopedImageDirs(cmd), query)
 	if listJSON {
-		if listRemove {
-			return errors.New("--remove asks for confirmation and cannot be combined with --json; use `condatainer remove`")
-		}
 		return report.Write(os.Stdout, listDoc(results, distro, manifestKeys))
 	}
 
 	hasAnyMatch := false
 	firstSection := true
 	for _, d := range results {
+		if d.Err != nil {
+			utils.PrintWarning("%v", d.Err)
+			continue
+		}
 		total := len(d.AppGroups) + len(d.DataList)
 		// When filtering, skip dirs with no matches
 		if filterActive && total == 0 {
@@ -151,7 +165,7 @@ func runList(cmd *cobra.Command, args []string) error {
 		}
 
 		if len(osOverlays) > 0 {
-			fmt.Println(utils.StyleTitle("Available OS overlays:"))
+			fmt.Println(utils.StyleTitle("OS overlays:"))
 			names := sortedKeys(osOverlays)
 			plain := make([]string, len(names))
 			styled := make([]string, len(names))
@@ -175,7 +189,7 @@ func runList(cmd *cobra.Command, args []string) error {
 		}
 
 		if len(moduleOverlays) > 0 {
-			fmt.Println(utils.StyleTitle("Available app overlays:"))
+			fmt.Println(utils.StyleTitle("App overlays:"))
 			var plain, styled []string
 			var keys []string // parallel slice for path lookup
 			for _, name := range sortedKeys(moduleOverlays) {
@@ -201,7 +215,7 @@ func runList(cmd *cobra.Command, args []string) error {
 		}
 
 		if len(d.DataList) > 0 {
-			fmt.Println(utils.StyleTitle("Available data overlays:"))
+			fmt.Println(utils.StyleTitle("Data overlays:"))
 			if listDescription {
 				for _, data := range d.DataList {
 					printListDescription(utils.StyleName(data), d.description(d.Paths[data]))
@@ -212,8 +226,8 @@ func runList(cmd *cobra.Command, args []string) error {
 		}
 
 		for _, m := range d.Misnamed {
-			utils.PrintWarning("%s records the name %s; it is listed under that name but only %s resolves it.",
-				m.File, m.Recorded, image.DecodeArtifactName(strings.TrimSuffix(m.File, filepath.Ext(m.File))))
+			utils.PrintWarning("%s contains %s but is installed as %s.",
+				filepath.Base(m.Path), m.Runtime.Name, image.InstalledName(m.Path))
 		}
 	}
 
@@ -222,28 +236,21 @@ func runList(cmd *cobra.Command, args []string) error {
 		os.Exit(ExitCodeError)
 	}
 
-	if listRemove && filterActive && hasAnyMatch {
-		var allMatching []string
+	if listRemove {
+		var paths []string
 		for _, d := range results {
-			for name, versions := range d.AppGroups {
-				for _, version := range versions {
-					if version == "(system app)" || version == "(env)" {
-						allMatching = append(allMatching, name)
-					} else {
-						allMatching = append(allMatching, name+"/"+version)
-					}
-				}
+			for _, file := range d.Files {
+				paths = append(paths, file.Path)
 			}
-			allMatching = append(allMatching, d.DataList...)
 		}
-		return performDelete(cmd, allMatching, false)
+		return deleteOverlays(cmd, paths, false, nil)
 	}
 
 	return nil
 }
 
 // scanOverlaysByDir scans each image directory independently and returns per-dir results.
-// Missing directories are skipped; empty directories are included with empty groups.
+// Missing directories are skipped. Empty and unreadable ones are included with empty groups.
 func scanOverlaysByDir(dirs []string, query *SearchQuery) []DirOverlays {
 	distroLower := strings.ToLower(projectDefaultDistro())
 	var result []DirOverlays
@@ -256,28 +263,15 @@ func scanOverlaysByDir(dirs []string, query *SearchQuery) []DirOverlays {
 		}
 		d := DirOverlays{Dir: imageDir, AppGroups: map[string][]string{}, Paths: map[string]string{}}
 
-		entries, err := os.ReadDir(imageDir)
-		if err != nil {
-			result = append(result, d)
-			continue
-		}
+		paths, err := image.ListDir(imageDir)
+		d.Err = err
 
 		appGrouped := map[string]map[string]struct{}{}
-		for _, entry := range entries {
-			if entry.IsDir() || !utils.IsOverlay(entry.Name()) {
-				continue
-			}
-			nameVersion := strings.TrimSuffix(entry.Name(), filepath.Ext(entry.Name()))
+		for _, overlayPath := range paths {
+			nameVersion := strings.TrimSuffix(filepath.Base(overlayPath), filepath.Ext(overlayPath))
 			normalized := strings.ToLower(module.Normalize(nameVersion))
-			overlayPath := filepath.Join(imageDir, entry.Name())
 			runtime, runtimeErr := meta.ReadRuntimeWithCache(overlayPath, cacheBatch)
 			presentation := presentListOverlay(nameVersion, runtime, runtimeErr == nil)
-			// Recorded only where it was read; the mismatch is noted for the
-			// images that are actually listed, not for every file in the dir.
-			misnamed := runtimeErr == nil && runtime.Name != "" &&
-				runtime.Name != image.DecodeArtifactName(nameVersion)
-			mismatch := NameMismatch{File: entry.Name(), Recorded: runtime.Name}
-
 			file := ListedFile{Path: overlayPath, Runtime: runtime, RuntimeErr: runtimeErr}
 
 			if presentation.data {
@@ -286,8 +280,8 @@ func scanOverlaysByDir(dirs []string, query *SearchQuery) []DirOverlays {
 					d.DataList = append(d.DataList, presentation.name)
 					d.Paths[presentation.name] = overlayPath
 					d.Files = append(d.Files, file)
-					if misnamed {
-						d.Misnamed = append(d.Misnamed, mismatch)
+					if file.misnamed() {
+						d.Misnamed = append(d.Misnamed, file)
 					}
 				}
 				continue
@@ -308,8 +302,8 @@ func scanOverlaysByDir(dirs []string, query *SearchQuery) []DirOverlays {
 			appGrouped[name][version] = struct{}{}
 			d.Paths[name+"/"+version] = overlayPath
 			d.Files = append(d.Files, file)
-			if misnamed {
-				d.Misnamed = append(d.Misnamed, mismatch)
+			if file.misnamed() {
+				d.Misnamed = append(d.Misnamed, file)
 			}
 		}
 
@@ -333,28 +327,21 @@ type listPresentation struct {
 	data    bool
 }
 
-// presentListOverlay trusts recorded runtime type and name. An image without
-// readable metadata is classified by the depth of its filename instead.
+// presentListOverlay names an image by its filename, which is what it is loaded by, and types it as recorded.
+// An image without readable metadata is typed by the depth of its filename instead.
 func presentListOverlay(encodedName string, runtime meta.Runtime, recorded bool) listPresentation {
 	decoded := strings.ReplaceAll(encodedName, "--", "/")
 	if recorded {
-		name := runtime.Name
-		if name == "" {
-			name = decoded
-		}
 		switch runtime.Type {
 		case artifact.TypeData:
-			return listPresentation{name: name, data: true}
+			return listPresentation{name: decoded, data: true}
 		case artifact.TypeOS:
-			return listPresentation{name: name, version: "(system app)"}
+			return listPresentation{name: decoded, version: "(system app)"}
 		default:
-			if base, version, ok := strings.Cut(name, "/"); ok {
-				if i := strings.LastIndex(name, "/"); i >= 0 {
-					base, version = name[:i], name[i+1:]
-				}
-				return listPresentation{name: base, version: version}
+			if i := strings.LastIndex(decoded, "/"); i >= 0 {
+				return listPresentation{name: decoded[:i], version: decoded[i+1:]}
 			}
-			return listPresentation{name: name, version: "(env)"}
+			return listPresentation{name: decoded, version: "(env)"}
 		}
 	}
 	if strings.Count(encodedName, "--") > 1 {
@@ -465,31 +452,34 @@ func (d DirOverlays) description(path string) string {
 
 // listDoc is the overlays document for a scan: one record per image, nearest
 // directory first, with the keys keysOf reads from it. A name already seen in a nearer directory is shadowed there.
+// A directory that cannot be read is a problem.
 func listDoc(results []DirOverlays, distro string, keysOf func(path string) (*meta.Keys, error)) *report.Overlays[report.Installed] {
 	doc := &report.Overlays[report.Installed]{Overlays: report.List[report.Installed]{}}
 	distroLower := strings.ToLower(distro)
 	seen := map[string]bool{}
 	for _, d := range results {
+		if d.Err != nil {
+			doc.Problems = append(doc.Problems, report.Problem{Message: d.Err.Error()})
+		}
 		for _, file := range d.Files {
 			rec := report.Installed{Location: plannedLocation(file.Path, true), Shadowed: false}
 			rec.Layout = store.LayoutFlat
-			fileName := image.DecodeArtifactName(strings.TrimSuffix(filepath.Base(file.Path), filepath.Ext(file.Path)))
-			rec.Name = fileName
+			rec.Name = image.InstalledName(file.Path)
 			if file.RuntimeErr != nil {
-				doc.Problems = append(doc.Problems, report.Problem{Name: fileName,
+				doc.Problems = append(doc.Problems, report.Problem{Name: rec.Name,
 					Message: fmt.Sprintf("cannot read the runtime of %s: %v", filepath.Base(file.Path), file.RuntimeErr)})
 			} else {
 				rt := file.Runtime
-				rec.Name, rec.Type, rec.Arch, rec.Runtime = rt.Name, rt.Type, rt.Platform.Arch, &rt
+				rec.Type, rec.Arch, rec.Runtime = rt.Type, rt.Platform.Arch, &rt
 				if keys, err := keysOf(file.Path); err != nil {
-					doc.Problems = append(doc.Problems, report.Problem{Name: rt.Name,
+					doc.Problems = append(doc.Problems, report.Problem{Name: rec.Name,
 						Message: fmt.Sprintf("cannot read the manifest of %s: %v", filepath.Base(file.Path), err)})
 				} else {
 					rec.Keys = keys
 				}
-				if rt.Name != "" && rt.Name != fileName {
-					doc.Problems = append(doc.Problems, report.Problem{Name: rt.Name,
-						Message: fmt.Sprintf("the file is named %s; the image says %s", filepath.Base(file.Path), rt.Name)})
+				if file.misnamed() {
+					doc.Problems = append(doc.Problems, report.Problem{Name: rec.Name,
+						Message: fmt.Sprintf("%s contains %s but is installed as %s", filepath.Base(file.Path), rt.Name, rec.Name)})
 				}
 			}
 			lower := strings.ToLower(rec.Name)

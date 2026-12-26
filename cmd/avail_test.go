@@ -1,18 +1,28 @@
 package cmd
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/build/recipe"
+	"github.com/condatainer/condatainer/internal/catalog"
+	"github.com/condatainer/condatainer/internal/config"
+	"github.com/condatainer/condatainer/internal/report"
+	"github.com/condatainer/condatainer/internal/testenv"
 )
 
 func TestFormatPackageLinePutsDescriptionOnSecondLine(t *testing.T) {
 	pkg := PackageInfo{
 		Name:        "ubuntu24/simple-os",
-		IsContainer: true,
+		Type:        artifact.TypeOS,
 		Source:      "test",
 		Description: "Small OS overlay providing jq",
 	}
@@ -64,9 +74,8 @@ func TestAvailMarksARecipeThisMachineCannotBuild(t *testing.T) {
 	}
 }
 
-// A template is one record holding every value of each placeholder, and with
-// --expand its variants replace it, each with the one value it was expanded
-// with and its dependencies filled in.
+// A template is one record holding every value of each placeholder. A variant has
+// the one value it was expanded with and its dependencies filled in.
 func TestAvailDocListsTemplatesAndVariants(t *testing.T) {
 	entry := &recipe.Entry{Type: artifact.TypeData, Deps: []string{"star/{{star_version}}"}, Arch: []recipe.Arch{"amd64"}}
 	template := PackageInfo{
@@ -80,8 +89,6 @@ func TestAvailDocListsTemplatesAndVariants(t *testing.T) {
 	}
 	noAlias := func(string) string { return "" }
 
-	defer func(old bool) { availExpand = old }(availExpand)
-	availExpand = false
 	doc := availDoc([]PackageInfo{template, variant}, noAlias, nil)
 	if len(doc.Recipes) != 2 {
 		t.Fatalf("recipes = %+v", doc.Recipes)
@@ -93,12 +100,7 @@ func TestAvailDocListsTemplatesAndVariants(t *testing.T) {
 		t.Errorf("template = %+v", got)
 	}
 
-	availExpand = true
-	doc = availDoc([]PackageInfo{template, variant}, noAlias, nil)
-	if len(doc.Recipes) != 1 {
-		t.Fatalf("expanded recipes = %+v", doc.Recipes)
-	}
-	got = doc.Recipes[0]
+	got = doc.Recipes[1]
 	if got.Name != "grch38/star/2.7.11b" || !got.Installed || got.Template.Placeholders["star_version"] != "2.7.11b" ||
 		got.Template.Values != nil || !slices.Equal(got.Deps, []string{"star/2.7.11b"}) {
 		t.Errorf("variant = %+v", got)
@@ -111,5 +113,111 @@ func TestAvailDocListsTemplatesAndVariants(t *testing.T) {
 func TestFormatDescriptionWithNoWidthStaysOnOneLine(t *testing.T) {
 	if got, want := formatDescription("one two three four", 2, 0), "  one two three four"; got != want {
 		t.Fatalf("formatDescription = %q, want %q", got, want)
+	}
+}
+
+// writeRecipeSource makes a source of one data template, tool/{1,2}/{31,*}, and one app, other/1.0, the only one configured for the test.
+func writeRecipeSource(t *testing.T) {
+	t.Helper()
+	root := t.TempDir()
+	for path, content := range map[string]string{
+		"recipes/tool-template": "#!/bin/bash\n#TARGET: tool/{{v}}/k{{k}}\n#PH: v values=2,1\n#PH: k values=31,*\n",
+		"recipes/other/1.0":     "#!/bin/bash\necho $CNT_BUILD_PREFIX\n",
+	} {
+		p := filepath.Join(root, path)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(testenv.Recipe(p, content)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	availCmd.SetContext(context.Background())
+	prev := config.Global.Sources
+	config.Global.Sources = []catalog.Spec{{Name: "lab", Base: root}}
+	config.ResetCatalog()
+	t.Cleanup(func() { config.Global.Sources = prev; config.ResetCatalog() })
+}
+
+func TestAvailMatchesATemplateByTheNamesItBuilds(t *testing.T) {
+	writeRecipeSource(t)
+	t.Cleanup(func() { availExpand, availJSON = false, false; availCmd.SetOut(nil) })
+	availJSON = true
+	const header = "tool-template"
+	for _, tc := range []struct {
+		terms    []string
+		plain    []string
+		expanded []string
+	}{
+		{[]string{"other"}, []string{"other/1.0"}, []string{"other/1.0"}},
+		{[]string{"tool", "2"}, []string{header}, []string{"tool/2/k31"}},
+		{[]string{"tool/2/k25"}, []string{header}, []string{"tool/2/k25"}},
+		{[]string{"tool/2/k*"}, []string{header}, []string{"tool/2/k31"}},
+		{[]string{"tool", "k25"}, nil, nil},
+		{[]string{"tool/3/k31"}, nil, nil},
+	} {
+		for _, availExpand = range []bool{false, true} {
+			want := tc.plain
+			if availExpand {
+				want = tc.expanded
+			}
+			var out bytes.Buffer
+			availCmd.SetOut(&out)
+			if err := runAvail(availCmd, tc.terms); err != nil {
+				t.Fatal(err)
+			}
+			var doc report.Recipes
+			if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, r := range doc.Recipes {
+				got = append(got, r.Name)
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("avail %v, expand %v = %v, want %v", tc.terms, availExpand, got, want)
+			}
+		}
+	}
+}
+
+func TestAvailTypeListsOnlyTheTypesAsked(t *testing.T) {
+	writeRecipeSource(t)
+	t.Cleanup(func() { availTypes = nil })
+	for _, tc := range []struct {
+		types []artifact.Type
+		term  string
+		want  error
+	}{
+		{[]artifact.Type{artifact.TypeOS, artifact.TypeApp}, "other", nil},
+		{[]artifact.Type{artifact.TypeOS, artifact.TypeApp}, "tool/2", errNoRecipesMatch},
+		{[]artifact.Type{artifact.TypeData}, "tool/2", nil},
+		{[]artifact.Type{artifact.TypeData}, "other", errNoRecipesMatch},
+		{[]artifact.Type{artifact.TypeOS}, "", errNoRecipesMatch},
+	} {
+		availTypes = tc.types
+		if err := runAvail(availCmd, []string{tc.term}); !errors.Is(err, tc.want) {
+			t.Errorf("avail %q of types %v = %v, want %v", tc.term, tc.types, err, tc.want)
+		}
+	}
+}
+
+func TestFormatLinesNameTheType(t *testing.T) {
+	plain := formatPackageLine(PackageInfo{Name: "a/1", Type: artifact.TypeOS, IsInstalled: true, Source: "cnt"}, "", false)
+	template := formatTemplateLine(PackageInfo{Name: "b", Type: artifact.TypeData, IsTemplate: true, Source: "cnt"}, false)
+	if !strings.Contains(plain, "(os, ") || !strings.Contains(template, "data, ") {
+		t.Errorf("lines = %q and %q, want the type first", plain, template)
+	}
+}
+
+func TestAvailFailsWithNothingToList(t *testing.T) {
+	writeRecipeSource(t)
+	if err := runAvail(availCmd, []string{"nosuch"}); !errors.Is(err, errNoRecipesMatch) {
+		t.Errorf("a miss = %v, want errNoRecipesMatch", err)
+	}
+	config.Global.Sources = []catalog.Spec{{Name: "gone", Base: filepath.Join(t.TempDir(), "gone")}}
+	config.ResetCatalog()
+	if err := runAvail(availCmd, nil); !errors.Is(err, errNoRecipes) {
+		t.Errorf("avail with no source to read = %v, want errNoRecipes", err)
 	}
 }

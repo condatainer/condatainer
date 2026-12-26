@@ -3,11 +3,9 @@ package squashfs
 
 import (
 	"bufio"
-	"fmt"
 	"maps"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -25,8 +23,8 @@ import (
 // PathExists reports whether `entry` exists in a SquashFS archive, by listing it
 // with `unsquashfs -lc -d ""` and matching "/entry" or "/entry/" exactly.
 func PathExists(sqfPath, entry string) bool {
-	bin := unsquashfsBin()
-	if bin == "" {
+	bin, err := unsquashfsBin()
+	if err != nil {
 		return false
 	}
 	// Normalize entry (strip leading slash)
@@ -64,15 +62,15 @@ func PathExists(sqfPath, entry string) bool {
 
 // TopLevel lists the names directly under the archive root, sorted.
 func TopLevel(sqfPath string) ([]string, error) {
-	bin := unsquashfsBin()
-	if bin == "" {
-		return nil, fmt.Errorf("%w: %s", toolpath.ErrToolMissing, toolpath.NotFoundMessage("unsquashfs"))
+	bin, err := unsquashfsBin()
+	if err != nil {
+		return nil, err
 	}
 	cmd := exec.Command(bin, "-lc", "-d", "", sqfPath)
 	cmd.Env = append(os.Environ(), "LC_ALL=C")
 	out, err := cmd.Output()
 	if err != nil {
-		return nil, &tool.Error{Op: "list", Path: sqfPath, Tool: "unsquashfs", BaseErr: err}
+		return nil, &tool.Error{Op: "read", Path: sqfPath, Tool: "unsquashfs", BaseErr: err}
 	}
 	seen := map[string]bool{}
 	for _, line := range strings.Split(string(out), "\n") {
@@ -84,82 +82,8 @@ func TopLevel(sqfPath string) ([]string, error) {
 	return slices.Sorted(maps.Keys(seen)), nil
 }
 
-// Cat reads a file from a SquashFS archive using unsquashfs -cat.
-// unsquashfs older than 4.5 (e.g. 4.4 on Ubuntu 20.04) has no -cat, so on
-// failure fall back to extracting the file into a temp dir.
-// Returns nil if the file cannot be read.
-func Cat(sqfPath, filePath string) []byte {
-	bin := unsquashfsBin()
-	if bin == "" {
-		return nil
-	}
-	filePath = strings.TrimPrefix(filePath, "/")
-
-	cmd := exec.Command(bin, "-cat", sqfPath, filePath)
-	cmd.Env = append(os.Environ(), "LC_ALL=C")
-	out, err := cmd.Output()
-	if err == nil {
-		return out
-	}
-	return catExtract(bin, sqfPath, filePath)
-}
-
-// catExtract reads a file from a SquashFS archive by extracting it into a
-// temp dir. In-archive symlinks are resolved manually (single-file extraction
-// yields a dangling link, while -cat follows links itself).
-func catExtract(bin, sqfPath, filePath string) []byte {
-	tmpDir, err := os.MkdirTemp("", "cnt-sqf-cat-")
-	if err != nil {
-		return nil
-	}
-	defer os.RemoveAll(tmpDir) //nolint:errcheck
-
-	for hop := 0; hop < 4; hop++ {
-		dest := filepath.Join(tmpDir, strconv.Itoa(hop))
-		cmd := exec.Command(bin, "-q", "-n", "-d", dest, sqfPath, filePath)
-		cmd.Env = append(os.Environ(), "LC_ALL=C")
-		if err := cmd.Run(); err != nil {
-			return nil
-		}
-		extracted := filepath.Join(dest, filePath)
-		fi, err := os.Lstat(extracted)
-		if err != nil {
-			return nil
-		}
-		if fi.Mode()&os.ModeSymlink == 0 {
-			data, err := os.ReadFile(extracted)
-			if err != nil {
-				return nil
-			}
-			return data
-		}
-		target, err := os.Readlink(extracted)
-		if err != nil {
-			return nil
-		}
-		if filepath.IsAbs(target) {
-			filePath = strings.TrimPrefix(filepath.Clean(target), "/")
-		} else {
-			filePath = filepath.Clean(filepath.Join(filepath.Dir(filePath), target))
-		}
-	}
-	return nil
-}
-
-// unsquashfsBin resolves the unsquashfs binary once per process via
-// toolpath.Resolve: the self-provisioned squashfs-tools copy first
-// (internal/libexec), then PATH, then the FHS fallback directories. Empty
-// when none exists — sync.OnceValue caches only the string, not the error, so
-// each caller that needs a message on the empty case rebuilds one via
-// toolpath.NotFoundMessage("unsquashfs") rather than toolpath.Resolve's own
-// (which would need a second, uncached call to get back).
-var unsquashfsBin = sync.OnceValue(func() string {
-	path, err := toolpath.Resolve("unsquashfs")
-	if err != nil {
-		return ""
-	}
-	return path
-})
+// unsquashfsBin finds unsquashfs once per process, with toolpath.Resolve.
+var unsquashfsBin = sync.OnceValues(func() (string, error) { return toolpath.Resolve("unsquashfs") })
 
 // ============================================================================
 // SquashFS stats
@@ -187,9 +111,9 @@ func GetSquashFSStats(path string) (*SquashFSStats, error) {
 // GetSquashFSStatsAt is GetSquashFSStats for an archive that starts partway into
 // the file, as a SIF's system partition does.
 func GetSquashFSStatsAt(path string, offset int64) (*SquashFSStats, error) {
-	bin := unsquashfsBin()
-	if bin == "" {
-		return nil, fmt.Errorf("%w: %s", toolpath.ErrToolMissing, toolpath.NotFoundMessage("unsquashfs"))
+	bin, err := unsquashfsBin()
+	if err != nil {
+		return nil, err
 	}
 	args := []string{"-stat"}
 	if offset > 0 {
@@ -199,7 +123,7 @@ func GetSquashFSStatsAt(path string, offset int64) (*SquashFSStats, error) {
 	cmd.Env = append(os.Environ(), "LC_ALL=C", "LC_TIME=C")
 	out, err := cmd.Output()
 	if err != nil {
-		return nil, &tool.Error{Op: "stat", Path: path, Tool: "unsquashfs", BaseErr: err}
+		return nil, &tool.Error{Op: "read", Path: path, Tool: "unsquashfs", BaseErr: err}
 	}
 
 	stats := &SquashFSStats{}

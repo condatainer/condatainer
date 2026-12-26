@@ -13,6 +13,7 @@ import (
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/registry"
 	"github.com/condatainer/condatainer/internal/report"
+	"github.com/condatainer/condatainer/internal/testenv"
 	"github.com/spf13/cobra"
 )
 
@@ -88,7 +89,7 @@ func TestFindRegistryArtifactSeparatesManagedFromPointedAt(t *testing.T) {
 		t.Fatal(err)
 	}
 	for path, content := range map[string]string{
-		installed: "hsqs", external: "hsqs", recipe: "#!/bin/bash\n",
+		installed: testenv.SquashFSHeader, external: testenv.SquashFSHeader, recipe: "#!/bin/bash\n",
 		filepath.Join(here, "text.sqf"): "notes\n", filepath.Join(here, "env.img"): "x",
 	} {
 		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {

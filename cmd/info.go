@@ -32,17 +32,18 @@ import (
 )
 
 // overlayInfoHelp is the help body for 'info'.
-const overlayInfoHelp = `Show details about an installed overlay or a local overlay file.
+const overlayInfoHelp = `Show details about an installed overlay or an overlay file.
 
-- SquashFS (.sqf): compression details, inode count, block size, mount path
-- ext3 (.img): filesystem stats, disk/inode usage, block size, ownership
+- What it holds, and the environment variables it sets
+- The packages or the recipe it was built from
+- Its size, and the free space and owner of an .img
 
---validate (.sqf only) needs squashfuse and apptainer.
-- A Conda or definition build has no payload key; its other keys are checked.`
+--validate finds a .sqf that was damaged or changed after its build.
+- An overlay of Conda packages, or from a .def, is only checked for damage.`
 
 // overlayInfoExample is the example block for 'info'.
 const overlayInfoExample = `  condatainer info samtools/1.22  # An installed overlay
-  condatainer info env.img        # A local overlay file`
+  condatainer info env.img        # A file`
 
 var infoOverlayCmd = &cobra.Command{
 	Use:               "info [flags] <overlay>",
@@ -57,7 +58,7 @@ var infoOverlayCmd = &cobra.Command{
 
 func init() {
 	rootCmd.AddCommand(infoOverlayCmd)
-	infoOverlayCmd.Flags().Bool("validate", false, "Also check the embedded keys and the file contents (reads the whole overlay)")
+	infoOverlayCmd.Flags().Bool("validate", false, "Also read and check every file of a .sqf, which takes longer")
 	jsonFlag(infoOverlayCmd.Flags(), &infoJSON)
 }
 
@@ -68,10 +69,18 @@ func runInfoOverlay(cmd *cobra.Command, args []string) error {
 
 	overlayPath, err := installedOverlayFile(cmd.Context(), overlayArg)
 	if err != nil && module.Normalize(overlayArg) == config.BaseRecipeName() {
-		overlayPath, err = config.FindBaseImage(), nil
+		if base := config.FindBaseImage(); base != "" {
+			overlayPath, err = base, nil
+		}
 	}
 	if err != nil {
 		return err
+	}
+	if err := utils.CheckFile(overlayPath); err != nil {
+		return fmt.Errorf("%s %w", displayPath(overlayPath), err)
+	}
+	if !utils.IsOverlay(overlayPath) && !utils.IsSif(overlayPath) {
+		return fmt.Errorf("%s: %w", displayPath(overlayPath), errNotOverlayFile)
 	}
 
 	verify, _ := cmd.Flags().GetBool("validate")
@@ -86,20 +95,16 @@ func runInfoOverlay(cmd *cobra.Command, args []string) error {
 		return runInfoJSON(cmd, overlayPath, verify)
 	}
 
-	switch {
-	case utils.IsSqf(overlayPath), utils.IsSif(overlayPath):
-		if err := displayImageInfo(overlayPath); err != nil {
-			return err
-		}
-		if verify {
-			return verifyImage(cmd, overlayPath)
-		}
-		return nil
-	case utils.IsImg(overlayPath):
+	if utils.IsImg(overlayPath) {
 		return displayImgInfo(overlayPath)
 	}
-
-	return fmt.Errorf("unsupported file type: %s", filepath.Ext(overlayPath))
+	if err := displayImageInfo(overlayPath); err != nil {
+		return err
+	}
+	if verify {
+		return verifyImage(cmd, overlayPath)
+	}
+	return nil
 }
 
 // verifyImage runs both checks and reports each, so a bad key does not hide a
@@ -173,7 +178,7 @@ func checkPayload(ctx context.Context, overlayPath string) (report.Check, string
 	case err == nil:
 		return report.CheckOK, "Payload matches the recorded key.", nil
 	case errors.Is(err, freeze.ErrNoPayloadKey):
-		return report.CheckNotRecorded, "No payload key recorded; a Conda or definition build is checked by its other keys.", nil
+		return report.CheckNotRecorded, "All files can be read. No payload key is recorded to compare them with.", nil
 	}
 	return report.CheckFailed, "", err
 }
@@ -664,16 +669,11 @@ func displayEnvVars(notes map[string]string, varLines []string) {
 // command once the document is printed.
 func runInfoJSON(cmd *cobra.Command, overlayPath string, validate bool) error {
 	doc := &report.Inspection{}
-	var err error
-	switch {
-	case utils.IsSqf(overlayPath), utils.IsSif(overlayPath):
-		err = describeSquashFS(overlayPath, doc)
-	case utils.IsImg(overlayPath):
-		err = describeExt3(overlayPath, doc)
-	default:
-		err = fmt.Errorf("unsupported file type: %s", filepath.Ext(overlayPath))
+	describe := describeSquashFS
+	if utils.IsImg(overlayPath) {
+		describe = describeExt3
 	}
-	if err != nil {
+	if err := describe(overlayPath, doc); err != nil {
 		return err
 	}
 

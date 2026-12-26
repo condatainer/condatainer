@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"regexp/syntax"
 	"slices"
 	"strings"
 
@@ -89,7 +90,7 @@ type SearchQuery struct {
 //  3. '*' or '?' present           → SearchModePattern (wildcard anchored)
 //  4. plain string                 → SearchModeAnd (substring)
 //
-// Multiple terms: exact-first detection only.
+// Multiple terms: full names when exactLookup knows any of them, else substrings.
 func NewSearchQuery(filters []string, exactLookup func(string) bool) *SearchQuery {
 	q := &SearchQuery{Raw: filters}
 	if len(filters) == 0 {
@@ -97,9 +98,8 @@ func NewSearchQuery(filters []string, exactLookup func(string) bool) *SearchQuer
 		return q
 	}
 
-	// Multiple terms: exact-first only
 	if len(filters) > 1 {
-		if exactLookup != nil && exactLookup(filters[0]) {
+		if exactLookup != nil && slices.ContainsFunc(filters, exactLookup) {
 			q.Mode = SearchModeExact
 		} else {
 			q.Mode = SearchModeAnd
@@ -120,7 +120,12 @@ func NewSearchQuery(filters []string, exactLookup func(string) bool) *SearchQuer
 	if strings.ContainsAny(term, `^$([+{|`) {
 		re, err := regexp.Compile("(?i)" + term)
 		if err != nil {
-			utils.PrintWarning("Invalid regex pattern %q, using substring match: %v", term, err)
+			reason := err.Error()
+			var bad *syntax.Error
+			if errors.As(err, &bad) {
+				reason = bad.Code.String()
+			}
+			utils.PrintWarning("%q is not a valid pattern: %s. It is matched as plain text.", term, reason)
 			q.Mode = SearchModeAnd
 			return q
 		}
@@ -131,14 +136,8 @@ func NewSearchQuery(filters []string, exactLookup func(string) bool) *SearchQuer
 
 	// 3. Wildcard (* or ?)
 	if strings.ContainsAny(term, "*?") {
-		re, err := regexp.Compile("(?i)^" + wildcardToRegex(term) + "$")
-		if err != nil {
-			utils.PrintWarning("Invalid wildcard pattern %q, using substring match: %v", term, err)
-			q.Mode = SearchModeAnd
-			return q
-		}
 		q.Mode = SearchModePattern
-		q.pattern = re
+		q.pattern = regexp.MustCompile("(?i)^" + wildcardToRegex(term) + "$")
 		return q
 	}
 
@@ -195,7 +194,7 @@ func (q *SearchQuery) Matches(name string) bool {
 const noInstalledMatch = "No installed overlays match the provided search terms."
 
 // newInstalledQuery is the query of a listing of installed overlays. Several
-// terms are full names when the first is one of names, or its form without
+// terms are full names when any is one of names, or its form without
 // distro. distro is lowercase.
 func newInstalledQuery(filters []string, names iter.Seq[string], distro string) *SearchQuery {
 	if len(filters) < 2 {

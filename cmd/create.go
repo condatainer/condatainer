@@ -635,7 +635,7 @@ func solveCreate(ctx context.Context, nameVersion string, latest bool) (createSo
 		return solved, nil
 	}
 
-	resolved, err := solveCondaName(normalized)
+	resolved, err := solveCondaName(ctx, normalized)
 	if err != nil {
 		return createSolved{Name: normalized}, err
 	}
@@ -676,12 +676,12 @@ func condaMiss(err error) bool {
 // solveCondaName resolves name against the first configured channel that carries it, so a bare or partial name lands on an exact version before micromamba solves.
 //   - A version no channel lists, a package no channel carries and a failed search are errors that name no package.
 //   - A name with a slash before its version is no conda package, and is returned as "".
-func solveCondaName(name string) (string, error) {
+func solveCondaName(ctx context.Context, name string) (string, error) {
 	dep, err := module.ParseDep(name)
 	if err != nil || strings.Contains(dep.Name, "/") {
 		return "", nil
 	}
-	versions, err := build.CondaVersions(dep.Name)
+	versions, err := build.CondaVersions(ctx, dep.Name)
 	if errors.Is(err, build.ErrNoPackage) {
 		return "", err
 	}

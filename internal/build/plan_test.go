@@ -1,6 +1,7 @@
 package build
 
 import (
+	"context"
 	"errors"
 	"github.com/condatainer/condatainer/internal/artifact"
 	"os"
@@ -53,7 +54,7 @@ func listConda(t *testing.T, versions map[string][]string) *int {
 	t.Helper()
 	calls := new(int)
 	old := conda.Versions
-	conda.Versions = func(name string) ([]string, error) {
+	conda.Versions = func(_ context.Context, name string) ([]string, error) {
 		*calls++
 		if v, ok := versions[name]; ok {
 			return v, nil

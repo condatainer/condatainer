@@ -19,7 +19,7 @@ var (
 	// ErrCreateInProgress means another process is writing the same overlay.
 	ErrCreateInProgress = errors.New("overlay is being created by another process")
 	// ErrTooManyFiles means the staged payload has more entries than the profile's inode ratio allows.
-	ErrTooManyFiles = errors.New("too many files for the overlay's inode ratio")
+	ErrTooManyFiles = errors.New("too many files for the overlay")
 )
 
 const (
@@ -172,12 +172,11 @@ func prepareStage(stage, upper string) (entries, payloadMB int, err error) {
 func checkFits(opts *CreateOptions, entries, payloadMB int) error {
 	inodes := opts.SizeMB * 1024 * 1024 / opts.Profile.InodeRatio
 	if entries > inodes {
-		return fmt.Errorf("%w: %d files, %d inodes at 1 per %d bytes; use a smaller inode ratio (-p small)",
-			ErrTooManyFiles, entries, inodes, opts.Profile.InodeRatio)
+		return fmt.Errorf("%w: %d files, room for %d", ErrTooManyFiles, entries, inodes)
 	}
 	tableMB := inodes * inodeSize / (1024 * 1024)
 	if payloadMB+tableMB > opts.SizeMB {
-		return fmt.Errorf("%w: needs about %d MiB, requested %d MiB; use a larger -s",
+		return fmt.Errorf("%w: needs about %d MiB, requested %d MiB",
 			ErrTooSmall, payloadMB+tableMB, opts.SizeMB)
 	}
 	return nil

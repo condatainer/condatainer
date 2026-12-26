@@ -183,7 +183,7 @@ func archiveSize(ctx context.Context, sqf string) (sizeMB, entries int, err erro
 	}
 	out, err := exec.CommandContext(ctx, bin, "-ll", sqf).Output()
 	if err != nil {
-		return 0, 0, &tool.Error{Op: "list", Path: sqf, Tool: "unsquashfs", BaseErr: err}
+		return 0, 0, &tool.Error{Op: "read", Path: sqf, Tool: "unsquashfs", BaseErr: err}
 	}
 
 	const block = 4096
@@ -269,7 +269,7 @@ func dropMetadata(ctx context.Context, img string) error {
 		fmt.Fprintf(&script, "rm %s/%s\n", dir, name)
 	}
 	fmt.Fprintf(&script, "rmdir %s\nquit\n", dir)
-	return runDebugfs(ctx, img, script.String(), "remove embedded metadata")
+	return runDebugfs(ctx, img, script.String(), "remove the metadata from")
 }
 
 // metadataNames lists what the embedded metadata directory holds.

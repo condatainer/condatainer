@@ -45,7 +45,7 @@ func imgTopLevel(imgPath string) ([]string, error) {
 	}
 	out, err := exec.Command(dbg, "-R", "ls -p upper", imgPath).Output()
 	if err != nil {
-		return nil, &tool.Error{Op: "list", Path: imgPath, Tool: "debugfs", BaseErr: err}
+		return nil, &tool.Error{Op: "read", Path: imgPath, Tool: "debugfs", BaseErr: err}
 	}
 	var names []string
 	for _, line := range strings.Split(string(out), "\n") {

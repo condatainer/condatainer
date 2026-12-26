@@ -166,9 +166,10 @@ Each step is a bash script, which declares the overlays using `#DEP:` comments. 
 To see how this works from the ground up, let's remove the overlays installed by the `restore` command, as well as the lock directory itself:
 
 ```bash
-condatainer rm fastp/1.1.0 fastqc/0.12.1 parallel-fastq-dump/0.6.7 \
+condatainer remove fastp/1.1.0 fastqc/0.12.1 parallel-fastq-dump/0.6.7 \
     salmon/2.7.0 grch38/salmon/2.7.0/gencode47-decoy-k31 grch38/gtf/gencode/47
-rm -r cnt-lock src/overlay/r-collect.sqf env.sqf
+condatainer remove src/overlay/r-collect.sqf env.sqf
+rm -r cnt-lock
 ```
 
 ### Install the Overlays
@@ -182,7 +183,7 @@ condatainer create --needed-by src/ --dry-run   # Show the missing overlays
 condatainer create --needed-by src/             # Install missing overlays
 ```
 
-- It reads the scripts directly in the folder, and skips build recipes. It lists the missing overlays and asks before it installs. Add `-y` to skip the question.
+- It reads the scripts in the folder and its subfolders, and skips build recipes. It lists the missing overlays and asks before it installs. Add `-y` to skip the question.
 - If you run it in a folder that already contains a `cnt-lock/`, the command will fail. This prevents accidental drift from locked versions. See [Updating a Locked Project](#updating-a-locked-project).
 - If a `#DEP:` points to a local `.sqf` file (like `r-collect.sqf`), CondaTainer builds it using the adjacent recipe file.
 

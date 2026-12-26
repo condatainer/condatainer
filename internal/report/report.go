@@ -391,10 +391,26 @@ type Recipes struct {
 	Problems List[Problem] `json:"problems"`
 }
 
+// CondaPackage is a package of a Conda channel. Versions are newest first.
+type CondaPackage struct {
+	Name      string       `json:"name"`
+	Channel   string       `json:"channel"`
+	Summary   string       `json:"summary,omitempty"`
+	Versions  List[string] `json:"versions"`
+	Platforms List[string] `json:"platforms"`
+}
+
+// CondaPackages is the document of a command that searches Conda channels.
+type CondaPackages struct {
+	Doc
+	Packages List[CondaPackage] `json:"packages"`
+	Problems List[Problem]      `json:"problems"`
+}
+
 // Why an overlay was left in place by a removal.
 const (
 	KeptInUse     = "in_use"    // an exclusive lock was refused: something is running it
-	KeptProtected = "protected" // its directory is not writable
+	KeptProtected = "protected" // it or its directory is not writable
 	KeptNotFound  = "not_found" // nothing installed answers the name
 	KeptAmbiguous = "ambiguous" // installed in several layers, and none was chosen
 	KeptFailed    = "failed"    // the removal itself failed; Error says why

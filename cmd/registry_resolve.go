@@ -13,6 +13,9 @@ func newRegistryResolveCommand(opts *registryOptions) *cobra.Command {
 	resolve := &cobra.Command{
 		Use:   "resolve [flags] <name|name@identity>",
 		Short: "Print the digest of a published overlay without downloading it",
+		Long: `Print the digest of a published overlay, without downloading it.
+
+- A digest (sha256:<hex>) names one published copy and never changes.`,
 		Example: `  condatainer registry resolve star/2.7.11b --registry ghcr.io/my-lab/cnt
   condatainer registry resolve star/2.7.11b --source lab --arch arm64`,
 		Args:         cobra.MaximumNArgs(1),
@@ -36,7 +39,7 @@ func newRegistryResolveCommand(opts *registryOptions) *cobra.Command {
 	jsonFlag(resolve.Flags(), &asJSON)
 	addEndpointFlags(resolve, opts)
 	resolve.Flags().StringVar(&opts.digest, "digest", "", "Check the copy with this digest (sha256:<hex>)")
-	choiceFlag(resolve, &opts.arch, "arch", "", registry.Archs, "Machine architecture", "")
+	choiceFlag(resolve, &opts.arch, "arch", "", registry.Archs, "Machine architecture", " (default: this machine's)")
 	return resolve
 }
 

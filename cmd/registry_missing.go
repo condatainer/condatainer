@@ -41,24 +41,21 @@ func newRegistryMissingCommand(opts *registryOptions) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "missing [flags] [name|pattern]...",
 		Short: "List the overlays a source's registry does not hold yet",
-		Long: `List the overlays whose recipe has no published copy in a source's registry.
+		Long: `List the overlays a source has recipes for but its registry does not hold.
 
-- A copy is published when the registry has the tag of its equivalence key.
-- The tag counts whatever its date. The copy itself is not read.
-- A recipe that does not build on an architecture is skipped for it.
-- An overlay a public registry refuses is left out.
-- A missing copy prints as its name and architecture.
-- A repository nobody has pushed to has no copies.
+Each one prints as its name and architecture.
 
-What it checks:
-- A name is exact, or a quoted pattern with * and ?, such as 'ubuntu24/r/*'.
-- --type alone checks every recipe of those types.
-- With no name, pattern or --type, this help is shown.
+What to check:
+- Give full names, or quoted patterns with * and ?, such as 'ubuntu24/r/*'.
+- With no names, give --type to check every recipe of those types.
 
-An unreadable registry is an error: unreachable, or refusing the read.`,
-		Example: `  condatainer registry missing --source cnt --type os
-  condatainer registry missing --source cnt --arch amd64,arm64 ubuntu24/base 'ubuntu24/r/*'
-  condatainer registry missing --source lab 'tools/*' --type app`,
+What is left out:
+- An overlay when an equivalent build is published.
+- A recipe that does not build on the architecture.
+- An overlay that a public registry does not take.`,
+		Example: `  condatainer registry missing --source lab star/2.7.11b
+  condatainer registry missing --source lab 'tools/*' --type app
+  condatainer registry missing --source lab --type os --arch amd64,arm64`,
 		SilenceUsage: true,
 		PreRunE: func(cmd *cobra.Command, args []string) error {
 			if bareMissing(cmd, args) {

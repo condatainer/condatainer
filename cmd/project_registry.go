@@ -9,11 +9,10 @@ import (
 func newProjectRegistryCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "registry",
-		Short: "Manage the publish destination, and publish to it",
-		Long: `Show where ` + "`condatainer project registry push`" + ` publishes.
+		Short: "Publish the project's overlays to a registry",
+		Long: `Show the registry this project publishes to.
 
-- ` + "`set`" + ` records the destination, and ` + "`unset`" + ` clears it.
-- ` + "`push`" + ` publishes to it, and ` + "`gc`" + ` removes what the lock no longer pins.`,
+A registry is a server that stores overlays, such as ghcr.io.`,
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(_ *cobra.Command, _ []string) error {

@@ -43,19 +43,22 @@ func newRegistryPushCommand(opts *registryOptions) *cobra.Command {
 		Short: "Publish an overlay to a registry",
 		Long: `Publish a local overlay to a registry, so other machines can download it.
 
-- Give a path, or the name and version of an installed overlay.
-- By default an installed overlay goes to its source's registry.
-- A new build of a name becomes the one it installs. The older build stays.
-- A snapshot is never published to a source's registry.
+Its name then installs this build. Older builds stay published.
+
+What to publish:
+- Give the full name of an installed overlay, or the path of a .sqf.
+- An installed overlay goes to the registry of the source it was built from.
+- A path needs --registry or --source.
+- A snapshot goes to a --registry repository, never to a source's registry.
 
 Audience:
-- A public registry refuses overlays that may not be redistributed.
-- A source's audience is "oci.audience" in its source.json.
-- --audience is for --registry.
-- It does not change who can access the registry on the host.`,
+- A public registry does not take an overlay that says #REDISTRIBUTE: no.
+- It takes an app built from a recipe only with #REDISTRIBUTE: yes.
+- --audience does not limit who can download. Set that on the website.
+- A source sets its audience in "oci.audience" of its source.json.`,
 		Example: `  condatainer registry push star/2.7.11b
-  condatainer registry push ./overlays/star.sqf --registry ghcr.io/my-lab/cnt
-  condatainer registry push star/2.7.11b --source lab`,
+  condatainer registry push star/2.7.11b --source lab
+  condatainer registry push ./star.sqf --registry ghcr.io/my-lab/cnt`,
 		Args:              cobra.ExactArgs(1),
 		SilenceUsage:      true,
 		ValidArgsFunction: registryPushCompletion,

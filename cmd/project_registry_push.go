@@ -18,16 +18,22 @@ func newProjectRegistryPushCmd() *cobra.Command {
 	var all, dryRun, jsonOutput bool
 	cmd := &cobra.Command{
 		Use:   "push",
-		Short: "Publish pinned overlays and record where they landed",
-		Long: `Publish the locked overlays to the project's registry.
+		Short: "Publish the locked overlays",
+		Long: `Publish the project's locked overlays to its registry.
 
-- A later restore downloads them instead of rebuilding.
-- The project must pass ` + "`condatainer project validate`" + `, or nothing is uploaded.
-- Only built overlays are published. Run ` + "`project restore`" + ` first for the rest.
-- Pins that a source already serves are skipped.`,
+Before:
+- The project must pass ` + "`condatainer project validate`" + `, or nothing is published.
+- An overlay must be built first. ` + "`project restore`" + ` builds what is missing.
+
+What is published:
+- Only overlays for this machine's architecture.
+- An overlay already in this registry is not uploaded again.
+
+After:
+- Commit cnt-lock/. It records where each overlay was published.
+- ` + "`project restore`" + ` on another machine then downloads them.`,
 		Example: `  condatainer project registry push --dry-run
-  condatainer project registry push
-  condatainer project registry push --all`,
+  condatainer project registry push`,
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -89,7 +95,7 @@ func newProjectRegistryPushCmd() *cobra.Command {
 			return runErr
 		},
 	}
-	cmd.Flags().BoolVar(&all, "all", false, "Publish every pin, including ones a source already serves")
+	cmd.Flags().BoolVar(&all, "all", false, "Also publish overlays that a source's registry already has")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Show what would be published, without uploading")
 	jsonFlag(cmd.Flags(), &jsonOutput)
 	return cmd

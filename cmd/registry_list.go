@@ -14,12 +14,12 @@ func newRegistryListCommand() *cobra.Command {
 	list := &cobra.Command{
 		Use:     "list",
 		Aliases: []string{"ls"},
-		Short:   "List stored registry credentials",
-		Long: `List the saved registry credentials with their layer and username.
+		Short:   "List saved registry logins and source tokens",
+		Long: `List the saved registry logins and source tokens.
 
-- FROM is login for a saved login, or the source a token was added with.
+- FROM says login, or the source a token was added with.
 - Passwords and tokens are never shown.
-- GITHUB_TOKEN, when set, is used for ghcr.io when none of these matches.`,
+- GITHUB_TOKEN is mentioned when it is set. It is used for ghcr.io only.`,
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {

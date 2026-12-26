@@ -67,17 +67,19 @@ func newRegistryCommand() *cobra.Command {
 	opts := &registryOptions{}
 	cmd := &cobra.Command{
 		Use:   "registry",
-		Short: "Publish overlays to a registry and install published ones",
-		Long: `Publish overlays to a registry such as ghcr.io, and install them from it.
+		Short: "Publish overlays to a registry, and install published ones",
+		Long: `Share overlays through a registry, a server that stores them, such as ghcr.io.
 
-Credentials are used in this order:
-1. Your login, saved by ` + "`condatainer registry login`" + `.
-2. Registry tokens added with sources (` + "`condatainer config source add`" + `).
-3. GITHUB_TOKEN, for ghcr.io.
-4. Anonymous access.
+For a project's overlays, use ` + "`condatainer project registry`" + `.
 
-A build pulling from a source's registry tries that source's token first.
-For reads, a refused credential is skipped, with a warning naming it.`,
+Which credential is used:
+- Your login comes first, then source tokens and GITHUB_TOKEN (ghcr.io only).
+- Reading from a source tries that source's own token before your login.
+- A source token is one saved by ` + "`condatainer config source add`" + `.
+
+Without a working credential:
+- When reading, a refused one is skipped with a warning.
+- With none, access is anonymous.`,
 	}
 
 	cmd.AddCommand(newRegistryPushCommand(opts), newRegistryPullCommand(opts), newRegistryTagsCommand(opts),

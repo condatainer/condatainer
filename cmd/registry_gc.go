@@ -15,13 +15,17 @@ import (
 func newRegistryGCCommand(opts *registryOptions) *cobra.Command {
 	gc := &cobra.Command{
 		Use:   "gc [flags] [name]",
-		Short: "Remove builds no name installs from a source's registry",
-		Long: `Remove builds that no name installs from a source's registry.
+		Short: "Remove old builds from a source's registry",
+		Long: `Remove old builds from a source's registry.
 
-- A build stays while its name installs it.
-- A build also stays while it is the newest built from its recipe.
-- A name limits the run to that name.
-- A project that pins a removed build can no longer download it.`,
+What stays:
+- The build that a name installs.
+- The newest of each set of equivalent builds.
+
+What is removed:
+- Give a full name to clean only that name.
+- A project that pins a removed build can no longer download it.
+- It lists what it removes and asks first.`,
 		Example: `  condatainer registry gc --source lab
   condatainer registry gc star/2.7.11b --source lab`,
 		Args:         cobra.MaximumNArgs(1),

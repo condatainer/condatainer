@@ -16,10 +16,11 @@ func newProjectRegistryGCCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "gc",
 		Short: "Remove published overlays the project no longer pins",
-		Long: `Remove overlays from the project's registry that its lock does not pin.
+		Long: `Remove overlays from the project's registry that the project no longer pins.
 
 - The project must pass ` + "`condatainer project validate`" + `, or nothing is removed.
-- An older commit of the project can no longer download an overlay removed here.`,
+- An older commit can no longer download an overlay removed here.
+- It lists what it removes and asks first.`,
 		Example: `  condatainer project registry gc
   condatainer project registry gc --git-history`,
 		Args:         cobra.NoArgs,

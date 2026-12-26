@@ -27,12 +27,17 @@ func newRegistryPullCommand(opts *registryOptions) *cobra.Command {
 		Short: "Install a published overlay",
 		Long: `Install a published overlay, using the copy for this machine's architecture.
 
-- A name installs the current build of that name, such as star/2.7.11b.
-- name@identity installs one particular build.
-- A snapshot must be pulled with --prefix.`,
-		Example: `  condatainer registry pull star/2.7.11b --registry ghcr.io/my-lab/cnt
+What to install:
+- A name installs its current build, such as star/2.7.11b.
+- name@identity installs one exact build. ` + "`registry tags`" + ` lists identities.
+
+Where it goes:
+- It goes to the first writable layer: extra-root, cnt-root, then user.
+- An installed overlay of that name in the layer is replaced.
+- A snapshot needs --prefix.`,
+		Example: `  condatainer registry pull star/2.7.11b --source lab
   condatainer registry pull star/2.7.11b@9f2c1ab --source lab
-  condatainer registry pull star/2.7.11b --source lab -p ./overlays/star.sqf`,
+  condatainer registry pull star/2.7.11b --registry ghcr.io/my-lab/cnt -p ./star`,
 		Args:         cobra.MaximumNArgs(1),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {

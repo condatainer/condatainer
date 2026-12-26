@@ -115,12 +115,16 @@ func Pack(ctx context.Context, opts PackOptions, entries []ext3.Entry, tr Transl
 	}
 
 	script := packScript(packSources, target, args, opts, mksquashfsBin)
-	log.Info("Packing snapshot",
+	log.Debug("Packing snapshot",
 		"source", opts.Image, "target", opts.Target,
 		"roots", strings.Join(sources, " "), "deletions", tr.Deletions())
 
-	err = MountedRun(ctx, []Mount{fuse2fsMount(fuse2fs, img, mnt)},
-		[]string{img, stage, target, mksquashfsBin}, script, execpkg.IOFromContext(ctx))
+	mount, err := fuse2fsMount(fuse2fs, img, mnt, stage)
+	if err != nil {
+		return meta.BuildTools{}, err
+	}
+	err = MountedRun(ctx, []Mount{mount},
+		[]string{img, stage, target, mksquashfsBin, fuse2fs}, script, execpkg.IOFromContext(ctx))
 	if err != nil {
 		os.Remove(target)
 		return meta.BuildTools{}, fmt.Errorf("pack %s: %w", opts.Target, err)

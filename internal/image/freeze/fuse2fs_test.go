@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -22,11 +23,19 @@ func TestFuse2fsMountAddsFakerootOnlyWhereItIsSupported(t *testing.T) {
 	with := fakeTool(t, "    -o fakeroot            pretend to be root for permission checks")
 	without := fakeTool(t, "    -o minixdf             minix-style df")
 
-	got := fuse2fsMount(with, "/i.img", "/m")
-	if want := []string{"-o", "ro", "-o", "fakeroot", "/i.img"}; !slices.Equal(got.Args, want) || got.Bin != with || got.Path != "/m" {
+	stage := t.TempDir()
+	got, err := fuse2fsMount(with, "/i.img", "/m", stage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	script, err := os.ReadFile(got.Bin)
+	if err != nil || !strings.Contains(string(script), with) || !strings.Contains(string(script), ">/dev/null") {
+		t.Errorf("the mount starts %q (%v), want a script that runs %s with no stdout", script, err, with)
+	}
+	if want := []string{"-o", "ro", "-o", "fakeroot", "/i.img"}; !slices.Equal(got.Args, want) || got.Path != "/m" {
 		t.Errorf("mount = %+v, want args %v", got, want)
 	}
-	if got := fuse2fsMount(without, "/i.img", "/m"); !slices.Equal(got.Args, []string{"-o", "ro", "/i.img"}) {
+	if got, err := fuse2fsMount(without, "/i.img", "/m", stage); err != nil || !slices.Equal(got.Args, []string{"-o", "ro", "/i.img"}) {
 		t.Errorf("args = %v, want no fakeroot for a fuse2fs without it", got.Args)
 	}
 }

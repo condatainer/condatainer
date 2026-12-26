@@ -71,11 +71,11 @@ var overlayUnfreezeCmd = &cobra.Command{
 				ExitWithError("%v", err)
 			}
 			if errors.Is(err, freeze.ErrTooSmall) {
-				ExitWithError("%v; pass a larger -s.", err)
+				ExitWithError("%v; pass a larger -s", err)
 			}
 			ExitWithError("%v", err)
 		}
-		reportUnfreeze(res)
+		reportUnfreeze(artifact, res)
 	},
 }
 
@@ -94,9 +94,9 @@ func resolveUnfreezeTarget(artifact, dest string) (string, error) {
 }
 
 // reportUnfreeze says what came back.
-func reportUnfreeze(res freeze.UnfreezeResult) {
-	utils.PrintMessage("Unfroze %s → %s (%d MB payload, %d entries, in %d MB)",
-		res.From, res.Path, res.PayloadMB, res.Entries, res.SizeMB)
+func reportUnfreeze(artifact string, res freeze.UnfreezeResult) {
+	utils.PrintSuccess("Unfroze %s → %s (%s used of %s)", artifact, displayPath(res.Path),
+		units.FormatSize(int64(res.PayloadMB)<<20), units.FormatSize(int64(res.SizeMB)<<20))
 }
 
 func init() {

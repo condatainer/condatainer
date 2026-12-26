@@ -22,6 +22,7 @@ import (
 	execpkg "github.com/condatainer/condatainer/internal/runtime/exec"
 	"github.com/condatainer/condatainer/internal/toolpath"
 	"github.com/condatainer/condatainer/internal/utils"
+	"github.com/condatainer/condatainer/internal/utils/units"
 )
 
 // Errors a caller distinguishes.
@@ -29,7 +30,7 @@ var (
 	// ErrNotFrozen reports an artifact that is not a frozen environment.
 	ErrNotFrozen = errors.New("not a snapshot")
 	// ErrTooSmall reports a requested size the payload does not fit in.
-	ErrTooSmall = errors.New("requested size is smaller than the payload")
+	ErrTooSmall = errors.New("too small")
 )
 
 // headroomMB is added to the payload when no size is given. An environment being
@@ -117,8 +118,8 @@ func Unfreeze(ctx context.Context, opts UnfreezeOptions) (UnfreezeResult, error)
 	// mke2fs -d accepts an undersized target and only discovers the problem
 	// while writing, so the refusal has to be ours and has to come first.
 	if size <= payloadMB {
-		return UnfreezeResult{}, fmt.Errorf("%w: %s holds %d MB and %d MB was asked for",
-			ErrTooSmall, opts.Artifact, payloadMB, size)
+		return UnfreezeResult{}, fmt.Errorf("%s holds %s, so %s is %w", opts.Artifact,
+			units.FormatSize(int64(payloadMB)<<20), units.FormatSize(int64(size)<<20), ErrTooSmall)
 	}
 
 	stageRoot := opts.StageDir
@@ -144,7 +145,8 @@ func Unfreeze(ctx context.Context, opts UnfreezeOptions) (UnfreezeResult, error)
 		}
 	}
 
-	log.Info("Rebuilding writable overlay", "overlay", opts.Artifact, "target", opts.Target,
+	log.Info(fmt.Sprintf("Unpacking %s", filepath.Base(opts.Artifact)))
+	log.Debug("Rebuilding writable overlay", "overlay", opts.Artifact, "target", opts.Target,
 		"payload_mb", payloadMB, "size_mb", size, "entries", entries)
 	if err := buildImage(ctx, opts, artifact, target, stage, size, entries); err != nil {
 		return UnfreezeResult{}, err
@@ -234,7 +236,8 @@ func buildImage(ctx context.Context, opts UnfreezeOptions, artifact, target, sta
 	if !opts.Sparse {
 		script += fmt.Sprintf("dd if=/dev/zero of=%s bs=1M count=%d status=none\n", utils.ShellWord(target), sizeMB)
 	}
-	script += "mke2fs " + utils.ShellWords(args) + "\n"
+	// Even with -q it names a file it creates, on stdout.
+	script += "mke2fs " + utils.ShellWords(args) + " >/dev/null\n"
 
 	owner := []string{"-o", fmt.Sprintf("uid=%d", opts.UID), "-o", fmt.Sprintf("gid=%d", opts.GID)}
 	mounts := []Mount{{Bin: squashfuse, Args: append(owner, artifact), Path: upper}}

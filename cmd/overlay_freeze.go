@@ -83,7 +83,7 @@ var overlayFreezeCmd = &cobra.Command{
 		// freeze still runs, just without that translation.
 		base, err := config.GetBaseImage()
 		if err != nil {
-			utils.PrintWarning("No base image found (%v); a directory deleted wholesale (not file by file) will not be recorded as deleted, and its original contents will come back when this overlay is used", err)
+			utils.PrintWarning("No base image found (%v). A system folder deleted as a whole comes back when the snapshot is used.", err)
 		}
 		// Held across the whole freeze rather than probed: a payload being written
 		// to has no defined content to pack, and the pack takes minutes, so a
@@ -115,10 +115,10 @@ var overlayFreezeCmd = &cobra.Command{
 		// artifact, and a collision there is more likely a real mistake.
 		if utils.FileExists(target) {
 			if dest != "" {
-				ExitWithError("%s already exists.", target)
+				ExitWithError("%s already exists", displayPath(target))
 			}
 			if err := image.CheckAvailable(target, true); err != nil {
-				ExitWithError("cannot replace %s: %v", target, err)
+				ExitWithError("cannot replace %s: %v", displayPath(target), err)
 			}
 		}
 
@@ -164,7 +164,7 @@ var overlayFreezeCmd = &cobra.Command{
 		if freezeErr != nil {
 			undoParent()
 			if errors.Is(freezeErr, freeze.ErrEmptyOverlay) {
-				ExitWithError("%s has no payload to freeze.", source)
+				ExitWithError("%s is empty; there is nothing to freeze", source)
 			}
 			ExitWithError("%v", freezeErr)
 		}
@@ -175,7 +175,7 @@ var overlayFreezeCmd = &cobra.Command{
 			if err := linkOrCopy(paired, plan.sqf); err != nil {
 				os.Remove(prepared) //nolint:errcheck
 				undoParent()
-				ExitWithError("cannot keep %s as %s: %v; nothing was changed", paired, plan.sqf, err)
+				ExitWithError("cannot keep %s as %s: %v; nothing was changed", displayPath(paired), displayPath(plan.sqf), err)
 			}
 		}
 		// Checked again here: a container may have started during the pack.
@@ -185,7 +185,7 @@ var overlayFreezeCmd = &cobra.Command{
 				os.Remove(plan.sqf) //nolint:errcheck
 			}
 			undoParent()
-			ExitWithError("failed to install %s: %v", target, err)
+			ExitWithError("failed to install %s: %v", displayPath(target), err)
 		}
 		res.Path = target
 
@@ -194,7 +194,7 @@ var overlayFreezeCmd = &cobra.Command{
 		// follows the .img's own fate, one rule rather than a separate decision.
 		removed, err := retireFreezeSource(source, dest, plan)
 		if err != nil {
-			ExitWithError("frozen to %s, but %v", target, err)
+			ExitWithError("frozen to %s, but %v", displayPath(target), err)
 		}
 		reportFreeze(res, source, removed, plan)
 	},
@@ -418,19 +418,21 @@ func imagesDirContaining(path string) string {
 // reportFreeze prints what was produced. What the artifact contains is what
 // `info` is for, read back from the file itself.
 func reportFreeze(res freeze.Result, source string, removed bool, plan freezeBackupPlan) {
-	utils.PrintSuccess("Frozen %s → %s", source, res.Path)
+	utils.PrintSuccess("Frozen %s → %s", source, displayPath(res.Path))
 	if removed {
-		utils.PrintMessage("  %s removed; the next overlay create starts fresh on top of the snapshot", source)
+		utils.PrintMessage("Removed %s. A new overlay of that name starts on top of the snapshot.", source)
 	}
 	switch {
 	case plan.sqf != "":
-		utils.PrintMessage("  backup: %s and %s, the previous state as a pair", plan.img, plan.sqf)
+		utils.PrintMessage("Backup: %s with its snapshot %s", displayPath(plan.img), displayPath(plan.sqf))
 	case plan.img != "":
-		utils.PrintMessage("  backup: %s, the previous state", plan.img)
+		utils.PrintMessage("Backup: %s", displayPath(plan.img))
 	}
-	if n := res.Translation.Deletions(); n > 0 {
-		utils.PrintMessage("  carries %d deletion(s), translated from %s markers",
-			n, string(res.Translation.Convention))
+	switch n := res.Translation.Deletions(); {
+	case n == 1:
+		utils.PrintMessage("The file deleted in the overlay stays deleted")
+	case n > 1:
+		utils.PrintMessage("The %d files deleted in the overlay stay deleted", n)
 	}
 }
 

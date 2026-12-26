@@ -3,10 +3,13 @@ package freeze
 import (
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/toolpath"
+	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // ErrNoFuse2fs reports that no fuse2fs could be found to read the overlay with.
@@ -52,10 +55,16 @@ func FindFuseOverlayfs() (string, error) {
 // fuse2fsMount is the read-only mount of an overlay image at path.
 //   - fuse2fs checks permissions as the user who mounted it. A job runs as that user, so it would refuse a file whose owner is another uid and whose mode excludes everyone else.
 //   - With -o fakeroot it checks as root, and every file reads. A fuse2fs without the option is mounted without it, and the pack refuses a file it could not read.
-func fuse2fsMount(bin, img, path string) Mount {
+//   - It starts through a script in stage that drops its notices, such as the one for the write bit protect cleared. Its errors are on stderr and stay.
+func fuse2fsMount(bin, img, path, stage string) (Mount, error) {
 	args := []string{"-o", "ro"}
 	if help, _ := exec.Command(bin, "-h").CombinedOutput(); strings.Contains(string(help), "-o fakeroot") {
 		args = append(args, "-o", "fakeroot")
 	}
-	return Mount{Bin: bin, Args: append(args, img), Path: path}
+	quiet := filepath.Join(stage, "fuse2fs.sh")
+	script := fmt.Sprintf("#!/bin/bash\nexec %s \"$@\" >/dev/null\n", utils.ShellWord(bin))
+	if err := os.WriteFile(quiet, []byte(script), 0o755); err != nil {
+		return Mount{}, fmt.Errorf("stage fuse2fs: %w", err)
+	}
+	return Mount{Bin: quiet, Args: append(args, img), Path: path}, nil
 }

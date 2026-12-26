@@ -67,7 +67,7 @@ Because downloads can take a long time, it is highly recommended to run this loo
 
 Once the pipeline finishes, you can launch RStudio Server using a [helper](helper.mdx) to analyze the data. The restored `env.sqf` already contains the necessary R packages for the Quarto reports.
 
-Because RStudio requires a writable layer, create a writable overlay next to `env.sqf` before launching (see [Environment Overlay](environments.md)):
+Because RStudio requires a writable layer, create an environment overlay next to `env.sqf` before launching (see [Environment Overlay](environments.md)):
 
 ```bash
 condatainer overlay create --sparse -s 5g env.img
@@ -470,11 +470,11 @@ A pin is a name with an exact release, such as `salmon/2.7.0`, or the path of an
 
 ### Rebuild an Overlay
 
-An overlay that cannot be downloaded is rebuilt from its recipe in the lock. A recipe that asks for CPUs, memory or time is built in a scheduler job:
+An overlay that was never published is rebuilt from its recipe in the lock. A recipe that asks for CPUs, memory or time is built in a scheduler job:
 
 - `restore` submits the jobs, lists them, and ends with exit code 3. The overlays are ready when the jobs finish. Run `restore` again then, to finish anything left.
 - `--no-submit` builds on the current machine instead.
-- `--no-prebuilt` rebuilds overlays that could be downloaded. A snapshot such as `env.sqf` is still downloaded, since it cannot be rebuilt.
+- `--no-prebuilt` rebuilds overlays instead of downloading them. Use it when a published copy was removed, or when you have no access to its registry. A snapshot such as `env.sqf` is still downloaded, since it cannot be rebuilt.
 
 ### Overlay Files in the Project
 
@@ -521,10 +521,19 @@ condatainer project registry push --all
 condatainer project registry unset
 ```
 
-- By default, a pin that a configured [recipe source](../advanced/custom_source.mdx) already serves at that exact build is skipped. Use `--all` to push all overlays.
+[Log in](../advanced/custom_source.mdx#log-in-to-a-registry) with a token that has write permissions before pushing. Collaborators need read permissions to restore from private repositories.
+
+**What is uploaded**
+
+- Only overlays for this machine's architecture are pushed. Run it on each architecture the project is locked for.
 - A snapshot (`env.sqf`) needs to be pushed too. It cannot be rebuilt, so this copy is the only one.
 - Every pushed build also keeps a tag with its identity hash (`<name>__<identity>__<architecture>`). Re-pinning a tool and pushing again does not prevent an older Git commit from restoring its specific build.
-- [Log in](../advanced/custom_source.mdx#log-in-to-a-registry) with a token that has write permissions before pushing. Collaborators need read permissions to restore from private repositories.
+
+**What is skipped**
+
+- An overlay that is already in the project's registry is not uploaded again. The output marks it `present`.
+- An overlay whose exact build is already in the registry of its [recipe source](../advanced/custom_source.mdx) is marked `upstream`. `restore` downloads it from there. Use `--all` to push a copy to your registry too.
+- If the project's registry is `public` and the source's is `restricted`, the overlay is marked `(restricted)` and the push warns. People who cannot read the source's registry can rebuild the overlay with `project restore --no-prebuilt <name>`.
 
 ### Remove Old Overlays
 
@@ -538,6 +547,7 @@ condatainer project registry gc --git-history
 ```
 
 - Everything the lock in your project folder pins stays. Everything else in the repository is removed.
+- It lists what it will remove and asks first. In a script or a job, add `-y`.
 - An older commit can no longer download a removed overlay. `--git-history` keeps what earlier commits on the current branch pin. It needs a full clone.
 - The project must pass `condatainer project validate`, and the login needs permission to delete. See [Remove Overlays](../advanced/custom_source.mdx#remove-overlays).
 

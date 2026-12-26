@@ -443,10 +443,15 @@ condatainer registry push rpvg/1.0
 
 Now, running `condatainer create --source lab rpvg/1.0` on another machine downloads the prebuilt overlay image directly. Use `--no-prebuilt` to force a local build from source instead.
 
+**Where a push goes**
+
 - The push automatically targets the registry in `source.json` of the source the overlay was built from. `--source <name>` names a source, and `--registry <repository>` names any repository.
-- A push lists the tags it will write before it uploads anything.
-- If the overlay was built from another source's recipes, the push prints a warning. A GHCR package links to one code repository.
 - A snapshot (a frozen environment packed with `overlay freeze`) belongs to its project. A push to a source's registry refuses it. Use [`project registry push`](../guides/project.mdx#publish-to-a-registry).
+
+**What a push does**
+
+- A push lists the tags it will write and asks before it uploads. In a script or a job there is no one to ask, so add `-y`.
+- If the overlay was built from another source's recipes, the push prints a warning. A GHCR package links to one code repository.
 - Newly published packages on GitHub Container Registry (GHCR) may default to private. To make one public, change package visibility to public in GitHub's settings.
 
 ### Log In to a Registry
@@ -454,19 +459,22 @@ Now, running `condatainer create --source lab rpvg/1.0` on another machine downl
 ```bash
 printf '%s\n' "$TOKEN" | condatainer registry login ghcr.io -u "$USER" --password-stdin
 # One repository only
-condatainer registry login ghcr.io/my-lab/recipes -u "$USER" --password-stdin
-condatainer registry list            # List configured registries
-condatainer registry logout ghcr.io  # Logout specific url
+printf '%s\n' "$TOKEN" | condatainer registry login ghcr.io/my-lab/recipes -u "$USER" --password-stdin
+condatainer registry list            # List saved logins and source tokens
+condatainer registry logout ghcr.io  # Remove a saved login
 ```
 
 - `-l` chooses the config layer that keeps the login: `user` (default), `extra-root` or `cnt-root`. Everyone who reads that layer finds it.
-- A credential is looked up in this order:
-  1. A login saved by `registry login`.
-  2. A registry token saved when the source was added with `config source add`.
-  3. `GITHUB_TOKEN`, for `ghcr.io` only.
-  4. No credential.
-- A download that a credential refuses moves on to the next one, with a warning. A push never moves on, and names the credential that was refused.
 - On GHCR, a token needs the `write:packages` scope to push and `read:packages` to download from a private package.
+
+A credential is looked up in this order:
+
+1. A login saved by `registry login`.
+2. A registry token saved when the source was added with `config source add`.
+3. `GITHUB_TOKEN`, for `ghcr.io` only.
+4. No credential.
+
+A download from a source tries that source's own token first, then the rest in the same order. If a credential is refused, a download moves on to the next one with a warning. A push never moves on, and names the credential that was refused.
 
 ### Names and Tags
 
@@ -476,9 +484,9 @@ All of a source's overlays go into the one repository set in `oci.registry`. A t
 
 | Tag | Points at |
 |---|---|
-| `star--2.7.11b__amd64` | The build the name serves now. A pull by name takes it. |
+| `star--2.7.11b__amd64` | The build the name installs. A pull by name takes it. |
 | `star--2.7.11b__9f2c1ab4d3e8__amd64` | This exact build, named by the first 12 characters of its identity. |
-| `star--2.7.11b__eq-e90d3b7714cf__amd64` | The newest build made from this recipe. `create` takes it, so a recipe finds its prebuilt overlay. Only overlays built from a script or an Apptainer definition get it. |
+| `star--2.7.11b__eq-e90d3b7714cf__amd64` | The newest of its *equivalent* builds, which differ only in ways that should not matter. `create` looks for this tag, so a recipe finds its prebuilt overlay. Only overlays built from a script or an Apptainer definition get it. |
 
 The architecture ends every tag: `amd64`, `arm64`, or `noarch` for an overlay that runs anywhere.
 
@@ -487,24 +495,36 @@ The architecture ends every tag: `amd64`, `arm64`, or `noarch` for an overlay th
 condatainer registry tags --source lab
 # Print the digest, download nothing
 condatainer registry resolve star/2.7.11b --source lab
-# Install the build the name serves, or one exact build
+# Install the build of that name, or one exact build
 condatainer registry pull star/2.7.11b --source lab
 condatainer registry pull star/2.7.11b@9f2c1ab --source lab
-# List the overlays whose recipe has no published copy yet
+# List the overlays that are not published yet
 condatainer registry missing --source lab --type os
 condatainer registry missing --source lab star/2.7.11b 'grch38/*'
 ```
 
-- `--source lab` uses the registry of the configured source `lab`. `--registry <repository>` takes any repository.
-- `registry missing` prints `name architecture` for each overlay the registry lacks a copy of. A copy counts as published when one was built from the same recipe.
-  - A name is exact, or a quoted pattern with `*` and `?`.
-  - `--type os,app,data` checks every recipe of those types, or narrows a pattern. It cannot be used with an exact name. With no name, pattern or `--type`, the command shows its help.
-  - `--arch amd64,arm64` checks other architectures. An unreachable registry is an error.
+`--source lab` uses the registry of the configured source `lab`. `--registry <repository>` takes any repository.
+
+**Pull an overlay**
+
+- A pull installs to the first layer you can write to, and replaces an overlay of that name there. `-p ./star.sqf` installs to a path instead.
 - A pull takes the machine's architecture, then `noarch`. `resolve --arch arm64` prints the digest for another architecture.
+- A snapshot has no name tag. Pull it by its identity, to a chosen path: `registry pull env@<identity> -p ./env.sqf`.
+
+**Push again**
+
 - Pushing a build that is already published uploads nothing. It writes the tags that are missing, so a push that stopped part way is finished by running it again.
-- Pushing a different build of the same name moves the name tag to it, after asking. The older build keeps its build tag.
+- Pushing a different build of the same name moves the name tag to it. The older build keeps its build tag.
 - Each architecture has its own tags. Pushing one never changes another.
-- A snapshot has no name tag. Pull it by its identity, to a chosen path: `registry pull env@<identity> --prefix ./env.sqf`.
+
+**Find what is not published**
+
+`registry missing` prints `name architecture` for each overlay the registry lacks a copy of.
+
+- A name is exact, or a quoted pattern with `*` and `?`.
+- `--type os,app` checks every recipe of those types, or narrows a pattern. For data overlays, give a name or a pattern.
+- `--arch amd64,arm64` checks other architectures.
+- An overlay counts as published when an equivalent build is. One that the source's `public` registry does not take is left out. See [What May Be Published](#what-may-be-published).
 
 ### Remove Overlays
 
@@ -513,18 +533,27 @@ A registry keeps every published build until it is removed. Three forms clean up
 ```bash
 condatainer registry remove star/2.7.11b@9f2c1ab --source lab  # One build
 condatainer registry remove star/2.7.11b --source lab          # Every build of the name
-condatainer registry gc --source lab                           # Builds no name installs
+condatainer registry gc --source lab                           # Old builds
 ```
 
-- Each command lists what it will remove before it removes anything.
-- `remove` and `gc` need `--source`. A project's own registry is cleaned with [`project registry gc`](../guides/project.mdx#remove-old-overlays).
-- Removing the build a name serves moves the name, and the equivalence tag, to the newest other build.
-- `gc` keeps a build while a name serves it or it is the newest made from its recipe, and removes the rest. `gc star/2.7.11b` limits it to one name. `--arch` limits `remove` to one architecture.
+Each command lists what it will remove and asks first. In a script or a job, add `-y`.
+
+**What is removed**
+
+- `remove` takes one build, or every build of a name. `--arch` limits it to one architecture.
+- Removing the build a name installs moves the name to the newest build left.
+- `gc` keeps the build each name installs and the newest of each set of equivalent builds, and removes the rest. `gc star/2.7.11b` limits it to one name.
 - `gc --no-recipe` also removes every build of a name the source has no recipe for. It refreshes the source's recipe list first, and stops if the list cannot be read or is empty.
-- A project that pins a removed build can no longer download it. It rebuilds the overlay from the recipe it stores, unless the overlay is a snapshot.
+
+**Projects**
+
+- A project that pins a removed build can no longer download it. `condatainer project restore --no-prebuilt <name>` rebuilds it from the recipe stored in the project. A snapshot cannot be rebuilt.
+- `remove` and `gc` need `--source`. A project's own registry is cleaned with [`project registry gc`](../guides/project.mdx#remove-old-overlays).
+
+**Permissions**
+
 - Removing needs a login that may delete: the `delete:packages` scope on GHCR, or an access token with Read, Write and Delete permission on Docker Hub.
 - GHCR keeps the last tagged version of a package. To remove it, delete the package in GitHub's package settings.
-- A registry that does not allow deleting says so. Remove in its own console.
 
 ### Registry Limits
 
@@ -534,7 +563,7 @@ condatainer registry gc --source lab                           # Builds no name 
 
 ### What May Be Published
 
-A push is checked against who can pull from the registry. A source declares it as `audience` in `source.json`: `public` (default) or `restricted`. For a repository named with `--registry`, `--audience` does the same. It cannot override a source's own. It does not read or change a package's visibility on GitHub.
+A push is checked against who can pull from the registry. A source declares it as `audience` in `source.json`: `public` (default) or `restricted`. For a repository named with `--registry`, `--audience` does the same. Neither changes who can see a package: set that on the registry's website.
 
 | Overlay | `public` | `restricted` |
 |---|---|---|

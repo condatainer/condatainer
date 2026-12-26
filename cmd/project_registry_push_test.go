@@ -134,3 +134,20 @@ func TestReportPushCountsUploads(t *testing.T) {
 		}
 	}
 }
+
+// However many overlays are restricted, one warning counts them and each line is marked.
+func TestReportPushWarnsOnceOfRestrictedCopies(t *testing.T) {
+	step := publish.Step{Name: "a/1", Disposition: publish.Served, Restricted: true, Remote: &lock.Remote{Repository: "ghcr.io/lab/cnt"}}
+	open := step
+	open.Restricted = false
+	cmd := newProjectRegistryPushCmd()
+	cmd.SetContext(t.Context())
+	out := captureFile(t, &os.Stderr, func() {
+		if err := reportPush(cmd, "/p", &publish.Plan{}, nil, &publish.Report{Published: []publish.Step{step, step, open}}, false); err != nil {
+			t.Error(err)
+		}
+	})
+	if strings.Count(out, "(restricted)") != 2 || strings.Count(out, "2 overlays are in a restricted registry") != 1 {
+		t.Errorf("output = %q", out)
+	}
+}

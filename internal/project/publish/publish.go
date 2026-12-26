@@ -40,6 +40,7 @@ type Report struct {
 // serves an artifact, and whether the destination already holds it.
 //
 //   - Both only remove work. Neither adds an artifact or changes what it publishes as.
+//   - A copy a collection serves needs no upload, so it settles a refusal too, unless opts.All asks for the upload.
 //   - An unreachable or unauthorized registry leaves the plan as computed, and the push proceeds.
 //   - A redundant upload costs less than a push nobody can complete offline.
 func Refine(ctx context.Context, root string, plan *Plan, cat catalog.Catalog, opts Options) {
@@ -56,11 +57,9 @@ func Refine(ctx context.Context, root string, plan *Plan, cat catalog.Catalog, o
 // longer resolves does not count, so the default set republishes it rather than
 // leaving the project pointing at something gone.
 func markUpstreamServed(ctx context.Context, root string, plan *Plan, cat catalog.Catalog) {
-	var candidates []string
+	candidates := make([]string, 0, len(plan.Steps))
 	for _, step := range plan.Steps {
-		if step.Disposition == Upload {
-			candidates = append(candidates, step.Artifact)
-		}
+		candidates = append(candidates, step.Artifact)
 	}
 	served := Upstream(ctx, root, candidates, cat)
 	for i, step := range plan.Steps {
@@ -68,10 +67,35 @@ func markUpstreamServed(ctx context.Context, root string, plan *Plan, cat catalo
 		if !ok || len(remotes) == 0 {
 			continue
 		}
+		if step.Disposition == Refused {
+			// One occurrence: another step of the same name may be refused for the same reason.
+			if at := slices.Index(plan.Problems, step.refusal()); at >= 0 {
+				plan.Problems = slices.Delete(plan.Problems, at, at+1)
+			}
+			plan.Steps[i].Reason = ""
+		}
 		plan.Steps[i].Disposition = Served
 		plan.Steps[i].Remote = &remotes[0]
 		plan.Steps[i].Tags = nil
+		plan.Steps[i].Restricted = plan.Audience == string(registry.Public) &&
+			restrictedRegistry(cat, remotes[0].Repository) && !recordedIn(step, plan.Repository)
 	}
+}
+
+// restrictedRegistry reports whether a source declares repository as a restricted registry.
+func restrictedRegistry(cat catalog.Catalog, repository string) bool {
+	return slices.ContainsFunc(cat, func(s *catalog.Source) bool {
+		return s.Desc.OCI.Audience == string(registry.Restricted) &&
+			registry.TrimBaseScheme(s.Desc.OCI.Registry) == repository
+	})
+}
+
+// recordedIn reports whether the lock records a copy of this step in repository.
+func recordedIn(step Step, repository string) bool {
+	want := registry.TrimBaseScheme(repository)
+	return slices.ContainsFunc(step.Recorded, func(r lock.Remote) bool {
+		return registry.TrimBaseScheme(r.Repository) == want
+	})
 }
 
 // markAlreadyPublished skips an upload the destination already holds.
@@ -112,7 +136,7 @@ func markAlreadyPublished(ctx context.Context, plan *Plan) {
 			plan.Steps[i].Disposition = Refused
 			plan.Steps[i].Reason = fmt.Sprintf("%s already publishes %s, which is not this overlay",
 				step.Tags[0], describe(got))
-			plan.Problems = append(plan.Problems, fmt.Sprintf("%s: %s", step.Name, plan.Steps[i].Reason))
+			plan.Problems = append(plan.Problems, plan.Steps[i].refusal())
 			continue
 		}
 		plan.Steps[i].Disposition = Present

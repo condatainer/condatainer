@@ -47,6 +47,8 @@ type Step struct {
 	Remote *lock.Remote
 	// Recorded are the locations the lock already records for this artifact.
 	Recorded []lock.Remote
+	// Restricted reports that a served copy is only in a restricted registry, while this push is to a public one.
+	Restricted bool
 	// Reason explains a refusal.
 	Reason string
 	// Channels are a Conda build's recorded channels, reported and never judged:
@@ -54,6 +56,9 @@ type Step struct {
 	// interpreted safely, so the operator is shown what went into the solve.
 	Channels []string
 }
+
+// refusal is the plan problem a refused step raises.
+func (s Step) refusal() string { return s.Name + ": " + s.Reason }
 
 // Plan is what a push will publish, and everything that would prevent it.
 type Plan struct {
@@ -138,7 +143,7 @@ func Build(root string, l *lock.Lock, verified *lock.Verified, opts Options) (*P
 	}
 	for _, step := range plan.Steps {
 		if step.Disposition == Refused {
-			plan.Problems = append(plan.Problems, fmt.Sprintf("%s: %s", step.Name, step.Reason))
+			plan.Problems = append(plan.Problems, step.refusal())
 		}
 	}
 	plan.Ambiguous = dropAmbiguousPlainTags(plan)

@@ -140,6 +140,7 @@ func printPushPlan(plan *publish.Plan) {
 	for _, name := range plan.Ambiguous {
 		utils.PrintWarning("  two pins are named %s, so neither takes the plain tag", name)
 	}
+	warnRestricted(plan.Steps)
 	utils.PrintMessage("%d to upload", plan.Uploads())
 	for _, problem := range plan.Problems {
 		utils.PrintError("%s", problem)
@@ -154,9 +155,29 @@ func printPushStep(step publish.Step, upload string) {
 	case publish.Present:
 		utils.PrintMessage("  present  %s  already published", pushLabel(step))
 	case publish.Served:
-		utils.PrintMessage("  upstream %s  %s", pushLabel(step), step.Remote.Repository)
+		mark := ""
+		if step.Restricted {
+			mark = " (restricted)"
+		}
+		utils.PrintMessage("  upstream %s  %s%s", pushLabel(step), step.Remote.Repository, mark)
 	case publish.Refused:
 		utils.PrintWarning("  refused  %s  %s", pushLabel(step), step.Reason)
+	}
+}
+
+// warnRestricted says how many of steps a public project leaves in a restricted registry.
+func warnRestricted(steps []publish.Step) {
+	n := 0
+	for _, step := range steps {
+		if step.Restricted {
+			n++
+		}
+	}
+	switch {
+	case n == 1:
+		utils.PrintWarning("1 overlay is in a restricted registry, so others may not get it")
+	case n > 1:
+		utils.PrintWarning("%d overlays are in a restricted registry, so others may not get them", n)
 	}
 }
 
@@ -170,6 +191,7 @@ func reportPush(cmd *cobra.Command, root string, plan *publish.Plan, verified *l
 	for _, name := range report.AmbiguousNames {
 		utils.PrintWarning("  two pins are named %s, so neither takes the plain tag", name)
 	}
+	warnRestricted(report.Published)
 	for _, failure := range report.Failures {
 		utils.PrintError("  %s", failure)
 	}

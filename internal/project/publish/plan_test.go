@@ -94,6 +94,70 @@ func TestBuildRefusesWhatTheEndpointWillNotTake(t *testing.T) {
 	}
 }
 
+// A copy the source's registry serves is never uploaded, so the endpoint's rule does not stop the push.
+func TestRefineSettlesARefusalTheSourceServes(t *testing.T) {
+	root := projectRoot(t)
+	served := vendorApp(t, root, "star/2.7.11b", "echo star\n")
+	l := lockWith(t, root, "127.0.0.1:1/p/cnt")
+	l.Pins["star/2.7.11b"] = pinOf(served)
+	cat := collection(t, serveManifest(t, nil))
+
+	plan := buildPlan(t, root, l, Options{})
+	Refine(context.Background(), root, plan, cat, Options{})
+	if step := plan.Steps[0]; step.Disposition != Served || step.Reason != "" {
+		t.Errorf("a refused overlay its source serves = %+v, want served", step)
+	}
+	if !plan.Complete() {
+		t.Errorf("a settled refusal left problems: %v", plan.Problems)
+	}
+
+	plan = buildPlan(t, root, l, Options{All: true})
+	Refine(context.Background(), root, plan, cat, Options{All: true})
+	if plan.Steps[0].Disposition != Refused || plan.Complete() {
+		t.Errorf("--all did not keep the refusal: %+v", plan.Steps[0])
+	}
+
+	plan = buildPlan(t, root, l, Options{})
+	Refine(context.Background(), root, plan, collection(t, "127.0.0.1:1"), Options{})
+	if plan.Steps[0].Disposition != Refused || plan.Complete() {
+		t.Errorf("a source that does not answer settled the refusal: %+v", plan.Steps[0])
+	}
+}
+
+// Only a public project whose overlay is nowhere but in a restricted registry is marked.
+func TestRefineMarksACopyOthersMayNotGet(t *testing.T) {
+	root := projectRoot(t)
+	app := vendorApp(t, root, "star/2.7.11b", "echo star\n")
+	const destination = "127.0.0.1:1/p/cnt"
+	own := lock.Remote{Repository: destination, ManifestDigest: "sha256:" + strings.Repeat("a", 64)}
+	address := serveManifest(t, nil)
+
+	for _, tc := range []struct {
+		name            string
+		source, project registry.Audience
+		recorded        []lock.Remote
+		want            bool
+	}{
+		{"restricted source, public project", registry.Restricted, registry.Public, nil, true},
+		{"restricted source, restricted project", registry.Restricted, registry.Restricted, nil, false},
+		{"public source, public project", registry.Public, registry.Public, nil, false},
+		{"a copy in the project's own registry", registry.Restricted, registry.Public, []lock.Remote{own}, false},
+	} {
+		l := lockWith(t, root, destination)
+		l.OCI.Audience = string(tc.project)
+		l.Pins["star/2.7.11b"] = pinOf(app)
+		plan := buildPlan(t, root, l, Options{})
+		plan.Steps[0].Recorded = tc.recorded
+		cat := collection(t, address)
+		cat[0].Desc.OCI.Audience = string(tc.source)
+
+		Refine(context.Background(), root, plan, cat, Options{})
+		if step := plan.Steps[0]; step.Disposition != Served || step.Restricted != tc.want {
+			t.Errorf("%s: disposition %s, restricted %v, want %v", tc.name, step.Disposition, step.Restricted, tc.want)
+		}
+	}
+}
+
 // Two pins sharing a manifest name: neither can hold the name tag, since
 // it is a claim about which one the project uses.
 func TestAmbiguousNamesLoseTheNameTag(t *testing.T) {

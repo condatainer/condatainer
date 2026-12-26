@@ -155,6 +155,8 @@
 - Publishing something the checkout did not describe would put bytes in a registry that no lock vouches for.
 - Planning has two halves. `Build` works from the checkout alone. `Refine` asks the network whether a collection or the destination already has each artifact.
 - Refine only removes work, so an unreachable registry leaves the plan as computed.
+- An overlay its source's registry serves is not uploaded, so the project's audience does not refuse it. `--all` asks for the upload, so there it does.
+- A public project may rest on a restricted source's copy. That warns and is not uploaded, since a push must not copy a restricted source's overlay to a public registry unasked.
 - A frozen environment inverts the usual fallback.
 - Every other artifact can be rebuilt from its vendored recipe, so a registry is an optimisation. A snapshot vendors nothing, so a registry copy is the only source.
 - It is refused at plan time as unavailable, not planned as a build that must fail.

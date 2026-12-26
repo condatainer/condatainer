@@ -8,7 +8,7 @@ A writable overlay (`env.img`) is one file that holds a small filesystem. When a
 ## Not shut down cleanly
 
 ```text
-env.img was not shut down cleanly. Run `condatainer overlay fscheck env.img` to check it.
+env.img was not shut down cleanly. Run `condatainer overlay check env.img` to check it.
 ```
 
 A container stopped before it released the overlay, for example when a job reached its time limit and was killed. The overlay still opens, and nothing is changed.
@@ -16,7 +16,7 @@ A container stopped before it released the overlay, for example when a job reach
 Check and repair it when no container is using it:
 
 ```bash
-condatainer overlay fscheck env.img
+condatainer overlay check env.img
 ```
 
 Add `-f` to check an overlay that is marked clean.

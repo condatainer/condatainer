@@ -12,13 +12,13 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var fscheckCmd = &cobra.Command{
-	Use:     "fscheck [flags] <overlay.img>",
-	Aliases: []string{"fsck"},
-	Short:   "Verify filesystem integrity (e2fsck)",
-	Example: `  condatainer overlay fscheck env.img           # Check and make safe repairs
-  condatainer overlay fscheck env.img -f
-  condatainer overlay fscheck env.img --repair  # When the check asks for it`,
+var overlayCheckCmd = &cobra.Command{
+	Use:     "check [flags] <overlay.img>",
+	Aliases: []string{"fscheck", "fsck"},
+	Short:   "Check an overlay for errors and repair them",
+	Example: `  condatainer overlay check env.img           # Check and make safe repairs
+  condatainer overlay check env.img -f
+  condatainer overlay check env.img --repair  # When the check asks for it`,
 	Args: cobra.ExactArgs(1),
 
 	// Enable Smart Tab Completion for .img files
@@ -53,8 +53,8 @@ var fscheckCmd = &cobra.Command{
 }
 
 func init() {
-	fscheckCmd.Flags().BoolP("force", "f", false, "Check everything, even if the overlay is marked clean")
-	fscheckCmd.Flags().Bool("repair", false, "Repair all errors, which can lose files")
+	overlayCheckCmd.Flags().BoolP("force", "f", false, "Check everything, even if the overlay is marked clean")
+	overlayCheckCmd.Flags().Bool("repair", false, "Repair all errors, which can lose files")
 }
 
 // repairOverlay runs the full repair and says what it could not keep.

@@ -133,8 +133,8 @@ An `env.img` file can be opened in two different modes:
 ## Check and Repair
 
 ```bash
-condatainer overlay fscheck env.img      # Check, and repair what it can
-condatainer overlay fscheck env.img -f   # Check even if it is marked clean
+condatainer overlay check env.img      # Check, and repair what it can
+condatainer overlay check env.img -f   # Check even if it is marked clean
 ```
 
 See [Environment Overlay Issues](../troubleshooting/environment_overlay.md) for an overlay that was not shut down cleanly.

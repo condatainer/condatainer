@@ -52,7 +52,7 @@ func checkLocked(ctx context.Context, path string, force bool) (repaired bool, e
 	}
 	code, err := runE2fsck(ctx, path, args...)
 	if code&fsckUncorrected != 0 {
-		return false, fmt.Errorf("%s %w.\nCopy it first, then run: condatainer overlay fscheck --repair %s",
+		return false, fmt.Errorf("%s %w.\nCopy it first, then run: condatainer overlay check --repair %s",
 			filepath.Base(path), ErrNeedsRepair, utils.ShellWord(path))
 	}
 	return code&fsckCorrected != 0, err

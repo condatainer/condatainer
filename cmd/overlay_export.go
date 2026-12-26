@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -39,21 +38,24 @@ func resolveOverlayArg(arg string) (string, error) {
 	return installedOverlayFile(context.Background(), arg)
 }
 
-// openExportOutput returns a writer, a close func, and a destination label.
-// Empty prefix writes to stdout; otherwise to exportPath(prefix, ext).
-func openExportOutput(prefix, ext string) (io.Writer, func() error, string, error) {
-	if prefix == "" {
-		return os.Stdout, func() error { return nil }, "stdout", nil
-	}
-	path, err := exportPath(prefix, ext)
-	if err != nil {
-		return nil, nil, "", err
+// writeExport writes a finished export to path, or to stdout when path is empty.
+func writeExport(path string, export []byte) error {
+	if path == "" {
+		_, err := os.Stdout.Write(export)
+		return err
 	}
 	f, err := utils.CreateFileWritable(path)
 	if err != nil {
-		return nil, nil, "", fmt.Errorf("failed to create %s: %w", path, err)
+		return fmt.Errorf("failed to create %s: %w", path, err)
 	}
-	return f, f.Close, path, nil
+	_, err = f.Write(export)
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return fmt.Errorf("failed to write %s: %w", path, err)
+	}
+	return nil
 }
 
 // exportPath is <prefix><ext>, or prefix itself when it already ends in ext.
@@ -198,11 +200,13 @@ func runExportOverlay(cmd *cobra.Command, args []string) error {
 	if explicit {
 		ext = ".txt"
 	}
-	out, closeOut, dest, err := openExportOutput(prefix, ext)
-	if err != nil {
-		return err
+	outPath, dest := "", "stdout"
+	if prefix != "" {
+		if outPath, err = exportPath(prefix, ext); err != nil {
+			return err
+		}
+		dest = outPath
 	}
-	defer closeOut() //nolint:errcheck
 	if announce {
 		utils.PrintMessage("Exporting conda environment from %s to %s", envPrefix, dest)
 	}
@@ -226,21 +230,18 @@ func runExportOverlay(cmd *cobra.Command, args []string) error {
 	stderr := apptainer.NewApptainerFilter(os.Stderr, apptainer.ApptainerMessageNonErrorPrefixes...)
 	defer stderr.Flush() //nolint:errcheck
 
-	// micromamba sorts the channels: block alphabetically, which can break
-	// re-solve. When the overlay pins channel priority in its .condarc, capture
-	// the YAML and reorder to match. The explicit (.txt) format has no channels
-	// block, so stream it straight through.
-	if priority := conda.CondarcChannels(overlayPath, envPrefix); len(priority) > 0 && !explicit {
-		var buf bytes.Buffer
-		if err := exec.Run(cmd.Context(), opts, exec.IO{Stdout: &buf, Stderr: stderr}); err != nil {
-			return fmt.Errorf("failed to export environment: %w", err)
-		}
-		_, err := out.Write(reorderChannelBlock(buf.Bytes(), priority))
-		return err
-	}
-
-	if err := exec.Run(cmd.Context(), opts, exec.IO{Stdout: out, Stderr: stderr}); err != nil {
+	// Written only once the export is complete, so a failed one leaves an existing file alone.
+	var export bytes.Buffer
+	if err := exec.Run(cmd.Context(), opts, exec.IO{Stdout: &export, Stderr: stderr}); err != nil {
 		return fmt.Errorf("failed to export environment: %w", err)
 	}
-	return nil
+
+	// micromamba sorts the channels: block alphabetically, which can break a
+	// re-solve, so it is put back in the order the overlay's .condarc gives.
+	// The explicit (.txt) format has no channels block.
+	out := export.Bytes()
+	if priority := conda.CondarcChannels(overlayPath, envPrefix); len(priority) > 0 && !explicit {
+		out = reorderChannelBlock(out, priority)
+	}
+	return writeExport(outPath, out)
 }

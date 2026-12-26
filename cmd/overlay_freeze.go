@@ -125,8 +125,9 @@ var overlayFreezeCmd = &cobra.Command{
 		if err := checkFreezeSource(source, target, dest, plan); err != nil {
 			ExitWithError("%v", err)
 		}
+		undoParent := func() {}
 		if plan.img != "" {
-			if err := makeOverlayParent(plan.img); err != nil {
+			if undoParent, err = makeOverlayParent(plan.img); err != nil {
 				ExitWithError("%v", err)
 			}
 		}
@@ -157,6 +158,7 @@ var overlayFreezeCmd = &cobra.Command{
 			Processors:   build.DefaultSpec().CpusPerTask,
 		})
 		if freezeErr != nil {
+			undoParent()
 			if errors.Is(freezeErr, freeze.ErrEmptyOverlay) {
 				ExitWithError("%s has no payload to freeze.", source)
 			}
@@ -168,6 +170,7 @@ var overlayFreezeCmd = &cobra.Command{
 		if plan.sqf != "" {
 			if err := linkOrCopy(paired, plan.sqf); err != nil {
 				os.Remove(prepared) //nolint:errcheck
+				undoParent()
 				ExitWithError("cannot keep %s as %s: %v; nothing was changed", paired, plan.sqf, err)
 			}
 		}
@@ -177,6 +180,7 @@ var overlayFreezeCmd = &cobra.Command{
 			if plan.sqf != "" {
 				os.Remove(plan.sqf) //nolint:errcheck
 			}
+			undoParent()
 			ExitWithError("failed to install %s: %v", target, err)
 		}
 		res.Path = target

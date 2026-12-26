@@ -156,9 +156,11 @@ func Unfreeze(ctx context.Context, opts UnfreezeOptions) (UnfreezeResult, error)
 		env = rt.Env
 	}
 	if err := dropMetadata(ctx, target); err != nil {
+		os.Remove(target)
 		return UnfreezeResult{}, err
 	}
 	if err := writeSidecar(target, m, env); err != nil {
+		os.Remove(target)
 		return UnfreezeResult{}, err
 	}
 

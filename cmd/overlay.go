@@ -90,8 +90,24 @@ func resolveOverlayPath(name, defaultExt string) (string, error) {
 }
 
 // makeOverlayParent creates the folder that holds the overlay at path.
-func makeOverlayParent(path string) error {
-	return utils.MkdirAllShared(filepath.Dir(path))
+//   - undo removes the folders it created, for a command that fails later. One that holds something stays.
+func makeOverlayParent(path string) (undo func(), err error) {
+	var created []string // deepest first
+	for dir := filepath.Dir(path); !utils.DirExists(dir) && dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
+		created = append(created, dir)
+	}
+	undo = func() {
+		for _, dir := range created {
+			if os.Remove(dir) != nil {
+				return
+			}
+		}
+	}
+	if err := utils.MkdirAllShared(filepath.Dir(path)); err != nil {
+		undo()
+		return nil, err
+	}
+	return undo, nil
 }
 
 // refusePairing refuses an overlay that would load together with snapshot, for an overlay that holds everything the snapshot holds.

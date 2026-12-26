@@ -64,9 +64,6 @@ func runOverlayCreate(cmd *cobra.Command, args []string) {
 	if err != nil {
 		ExitWithError("%v", err)
 	}
-	if err := makeOverlayParent(path); err != nil {
-		ExitWithError("%v", err)
-	}
 
 	// lookup.Path is always beside path (LookupSnapshot's own invariant), so
 	// only its filename is shown — path's directory already covers it.
@@ -129,8 +126,13 @@ func runOverlayCreate(cmd *cobra.Command, args []string) {
 		describeOverlayInit(path, envFile, packages)
 	}
 
+	undoParent, err := makeOverlayParent(path)
+	if err != nil {
+		ExitWithError("%v", err)
+	}
 	condaIO := exec.IO{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr}
 	if err := exec.CreateCondaOverlay(cmd.Context(), opts, pkgs, "", fakeroot, condaIO); err != nil {
+		undoParent()
 		if errors.Is(err, context.Canceled) || errors.Is(cmd.Context().Err(), context.Canceled) {
 			utils.PrintWarning("Overlay creation cancelled.")
 			return

@@ -40,9 +40,6 @@ var overlayUnfreezeCmd = &cobra.Command{
 		if err != nil {
 			ExitWithError("%v", err)
 		}
-		if err := makeOverlayParent(target); err != nil {
-			ExitWithError("%v", err)
-		}
 
 		sizeMB := 0
 		if unfreezeSize != "" {
@@ -53,6 +50,10 @@ var overlayUnfreezeCmd = &cobra.Command{
 			sizeMB = int(parsed)
 		}
 
+		undoParent, err := makeOverlayParent(target)
+		if err != nil {
+			ExitWithError("%v", err)
+		}
 		res, err := freeze.Unfreeze(ctx, freeze.UnfreezeOptions{
 			Artifact: artifact,
 			Target:   target,
@@ -62,6 +63,7 @@ var overlayUnfreezeCmd = &cobra.Command{
 			Sparse:   unfreezeSparse,
 		})
 		if err != nil {
+			undoParent()
 			if errors.Is(err, freeze.ErrNotFrozen) {
 				ExitWithError("%v", err)
 			}

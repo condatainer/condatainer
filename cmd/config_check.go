@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -45,6 +46,7 @@ var configCheckCmd = &cobra.Command{
 	Long: `Check the config files and environment for mistakes commands skip silently.
 
 It reports:
+- a file that cannot be read, which commands ignore
 - an unknown key, with its file and line
 - a value its key does not accept, or that is not true of this machine
 - a renamed, deprecated or removed key, with what to use instead
@@ -59,11 +61,11 @@ It exits 1 on a problem.
 		if checkFix && checkLayer == "" {
 			ExitWithError("--fix rewrites one layer at a time: add -l user, -l extra-root or -l cnt-root")
 		}
-		layers, err := checkTargetLayers(checkLayer)
+		layers, bad, err := checkTargetLayers(checkLayer)
 		if err != nil {
 			ExitWithError("%v", err)
 		}
-		findings := checkConfig(layers, os.Environ())
+		findings := append(badFileFindings(bad), checkConfig(layers, os.Environ())...)
 		if checkFix {
 			findings = fixRenames(findings, fixOptions{keepOld: checkKeepOld, dryRun: checkDryRun})
 		}
@@ -94,23 +96,35 @@ func init() {
 	configCheckCmd.Flags().BoolVarP(&checkVerbose, "verbose", "v", false, "Also show values that a higher layer overrides")
 }
 
-// checkTargetLayers returns the layers to check: the loaded ones, or the file of one named layer.
-func checkTargetLayers(layer string) ([]*config.Layer, error) {
+// checkTargetLayers returns the layers to check and the files that cannot be read: the loaded ones, or the file of one named layer.
+func checkTargetLayers(layer string) ([]*config.Layer, []*config.BadFileError, error) {
 	if layer == "" {
-		return config.GetConfigLayers(), nil
+		return config.GetConfigLayers(), config.BadFiles(), nil
 	}
 	path, typ, err := config.ResolveReadableConfigPath(layer)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if !utils.FileExists(path) {
-		return nil, fmt.Errorf("%s config has no file: %s", typ, path)
+		return nil, nil, fmt.Errorf("%s config has no file: %s", typ, path)
 	}
 	l, err := config.ReadLayer(path, typ)
-	if err != nil {
-		return nil, err
+	if bad := (*config.BadFileError)(nil); errors.As(err, &bad) {
+		return nil, []*config.BadFileError{bad}, nil
 	}
-	return []*config.Layer{l}, nil
+	if err != nil {
+		return nil, nil, err
+	}
+	return []*config.Layer{l}, nil, nil
+}
+
+// badFileFindings is a problem for each file that cannot be read.
+func badFileFindings(bad []*config.BadFileError) []configFinding {
+	var out []configFinding
+	for _, b := range bad {
+		out = append(out, configFinding{Where: b.Where(), Message: b.Reason, Problem: true})
+	}
+	return out
 }
 
 // checkConfig inspects layers and environment, in file order and then by variable name.

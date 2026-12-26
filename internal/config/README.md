@@ -106,6 +106,11 @@
 - SSH never reads `$HOME`. Both the client and the `ssh` binary take the home from the passwd entry.
 - An unusable value warns and leaves `HOME` alone, so `config set` can still repair it.
 
+## A file that cannot be read
+
+- A broken config file is left out with a warning, and the other layers still apply. Refusing to start would let one bad shared file stop everyone.
+- A change is never sent past a broken file to the next layer. It would land in a shared file that the person did not choose.
+
 ## Reload
 
 - A long-lived process (the dashboard server) re-reads the config files when one is created, edited or removed. The CLI reads them once.

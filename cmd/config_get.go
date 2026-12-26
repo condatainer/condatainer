@@ -36,6 +36,9 @@ var configGetCmd = &cobra.Command{
 			if err != nil {
 				ExitWithError("%v", err)
 			}
+			if err := config.CheckConfigFile(configPath); err != nil {
+				ExitWithError("%v", err)
+			}
 			if isArrayKey(key) {
 				for _, v := range config.ReadConfigSliceKey(configPath, key) {
 					fmt.Println(v)

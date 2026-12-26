@@ -65,6 +65,13 @@ func init() {
 		configInitCmd, configPathsCmd, configHelpCmd, configCheckCmd, configSourceCmd)
 }
 
+// warnBadConfigFiles names each config file that cannot be read, whose settings do not apply.
+func warnBadConfigFiles() {
+	for _, bad := range config.BadFiles() {
+		utils.PrintWarning("Config file ignored: %v", bad)
+	}
+}
+
 func isArrayKey(key string) bool {
 	k, ok := settings.Lookup(key)
 	return ok && k.IsList()

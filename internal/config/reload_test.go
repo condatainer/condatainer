@@ -1,8 +1,11 @@
 package config
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -37,9 +40,7 @@ func TestReloadIfChangedPicksUpEditsAndKeepsTheOldConfigOnABadFile(t *testing.T)
 	}
 	t.Cleanup(func() { settings.SetLayers(nil); configLayers = nil; ResetCatalog() })
 
-	if err := LoadLayers(); err != nil {
-		t.Fatal(err)
-	}
+	LoadLayers()
 	if got, err := ReloadIfChanged(); got || err != nil {
 		t.Fatalf("nothing changed: %v, %v", got, err)
 	}
@@ -89,9 +90,7 @@ func TestReloadIfChangedReopensTheSources(t *testing.T) {
 	prev := Global.Sources
 	t.Cleanup(func() { settings.SetLayers(nil); configLayers = nil; Global.Sources = prev; ResetCatalog() })
 
-	if err := LoadLayers(); err != nil {
-		t.Fatal(err)
-	}
+	LoadLayers()
 	LoadSources()
 	touch(t, path, "sources:\n  - lab: /shared/lab\n", 0)
 	if got, err := ReloadIfChanged(); !got || err != nil {
@@ -99,5 +98,41 @@ func TestReloadIfChangedReopensTheSources(t *testing.T) {
 	}
 	if len(Global.Sources) == 0 || Global.Sources[0] != (catalog.Spec{Name: "lab", Base: "/shared/lab"}) {
 		t.Errorf("sources = %+v", Global.Sources)
+	}
+}
+
+// One bad file must not take the settings of the others with it, or send a change to another layer.
+func TestLoadLayersLeavesOutOnlyTheBadFile(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", "")
+	extra := t.TempDir()
+	t.Setenv("CNT_ROOT", t.TempDir())
+	t.Setenv("CNT_EXTRA_ROOT", extra)
+	extraRootOnce, extraRootCache = sync.Once{}, ""
+	path, _ := GetUserConfigPath()
+	t.Cleanup(func() {
+		settings.SetLayers(nil)
+		configLayers, badFiles = nil, nil
+		extraRootOnce, extraRootCache = sync.Once{}, ""
+	})
+	touch(t, filepath.Join(extra, "config.yaml"), "metadata_cache_ttl: 7\n", 0)
+	touch(t, path, "metadata_cache_ttl: 3\nbad\n", 0)
+
+	LoadLayers()
+	if MetadataCacheTTL() != 7*24*time.Hour {
+		t.Errorf("ttl = %v, want the extra-root file's", MetadataCacheTTL())
+	}
+	bad := BadFiles()
+	if len(bad) != 1 || bad[0].Path != path || bad[0].Line == 0 || !strings.HasPrefix(bad[0].Reason, "not valid YAML: ") {
+		t.Fatalf("bad files = %v", bad)
+	}
+	if got, _, err := ResolveWritableConfigPath(""); got != path || !errors.Is(err, ErrBadConfigFile) {
+		t.Errorf("a change goes to %s, %v; want the bad file refused", got, err)
+	}
+
+	touch(t, path, "", 2*time.Second)
+	LoadLayers()
+	if len(BadFiles()) != 0 {
+		t.Errorf("a fixed file is still bad: %v", BadFiles())
 	}
 }

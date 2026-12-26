@@ -53,9 +53,12 @@ func ReloadIfChanged() (bool, error) {
 	if known == nil || sameStamps(known, stampConfigFiles()) {
 		return false, nil
 	}
-	if err := LoadLayers(); err != nil {
-		return false, fmt.Errorf("config not reloaded: %w", err)
+	recordStamps()
+	layers, bad := readLayers()
+	if len(bad) > 0 {
+		return false, fmt.Errorf("config not reloaded: %w", bad[0])
 	}
+	installLayers(layers, nil)
 	reloadSources()
 	return true, nil
 }

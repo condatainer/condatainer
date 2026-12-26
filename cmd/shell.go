@@ -38,9 +38,8 @@ func loadHomeOverride() {
 	if exe, err := os.Executable(); err == nil {
 		config.LoadDefaults(exe)
 	}
-	if err := config.LoadLayers(); err != nil {
-		utils.PrintDebug("Error reading config file: %v", err)
-	}
+	config.LoadLayers()
+	warnBadConfigFiles()
 }
 
 func printShellResult(res shell.Result) {

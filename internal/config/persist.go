@@ -19,9 +19,10 @@ const ConfigFilename = "config"
 // ConfigType is the type of config file
 const ConfigType = "yaml"
 
-// configLayers holds the loaded config files in priority order (user, extra-root, cnt-root).
+// configLayers holds the loaded config files in priority order (user, extra-root, cnt-root), and badFiles those that cannot be read.
 var (
 	configLayers []*Layer
+	badFiles     []*BadFileError
 	layersMu     sync.RWMutex
 )
 
@@ -38,43 +39,46 @@ func GetConfigLayers() []*Layer { return loadedLayers() }
 // LoadLayers reads every existing config file and sets the defaults. A scalar key
 // is won by the highest-priority layer that sets it; array keys merge across all
 // layers, channels excepted.
-func LoadLayers() error {
+//   - A file that cannot be read is left out, and the others still apply. BadFiles lists it.
+func LoadLayers() {
 	recordStamps()
-	type configSource struct{ path, label string }
-	var sources []configSource
-	if userPath, err := GetUserConfigPath(); err == nil {
-		sources = append(sources, configSource{userPath, "user"})
-	}
-	if extraRoot := GetExtraRootDir(); extraRoot != "" {
-		sources = append(sources, configSource{filepath.Join(extraRoot, ConfigFilename+"."+ConfigType), "extra-root"})
-	}
-	if rootPath := GetRootConfigPath(); rootPath != "" {
-		sources = append(sources, configSource{rootPath, "cnt-root"})
-	}
+	installLayers(readLayers())
+}
 
-	// seenPaths prevents loading the same file twice (e.g. CNT_EXTRA_ROOT == CNT_ROOT).
-	var layers []*Layer
-	seenPaths := make(map[string]bool)
-	for _, src := range sources {
-		if !fileExists(src.path) || seenPaths[src.path] {
+// BadFiles returns the config files LoadLayers left out, in priority order.
+func BadFiles() []*BadFileError {
+	layersMu.RLock()
+	defer layersMu.RUnlock()
+	return badFiles
+}
+
+// readLayers reads every existing config file, in priority order, and splits off those that cannot be read.
+func readLayers() (layers []*Layer, bad []*BadFileError) {
+	for _, src := range GetConfigSearchPaths() {
+		if !src.Exists {
 			continue
 		}
-		seenPaths[src.path] = true
-		layer, err := readLayer(src.path, src.label)
-		if err != nil {
-			return err
+		layer, err := readLayer(src.Path, src.Type)
+		var broken *BadFileError
+		switch {
+		case errors.As(err, &broken):
+			bad = append(bad, broken)
+		case err == nil:
+			layers = append(layers, layer)
 		}
-		layers = append(layers, layer)
 	}
+	return layers, bad
+}
+
+func installLayers(layers []*Layer, bad []*BadFileError) {
 	feed := make([]settings.Layer, len(layers))
 	for i, l := range layers {
 		feed[i] = l
 	}
 	layersMu.Lock()
-	configLayers = layers
+	configLayers, badFiles = layers, bad
 	layersMu.Unlock()
 	settings.SetLayers(feed)
-	return nil
 }
 
 // GetUserConfigPath returns the path to the user config file
@@ -196,21 +200,10 @@ func GetConfigPathByLayer(layer string) (path, layerType string, err error) {
 	return path, string(parsed), nil
 }
 
-// inferConfigLayer returns "cnt-root", "extra-root", or "user" by comparing path
-// against known config file paths. Returns "user" for any unrecognised path.
-func inferConfigLayer(path string) string {
-	if p := GetExtraRootConfigPath(); p != "" && path == p {
-		return "extra-root"
-	}
-	if p := GetRootConfigPath(); p != "" && path == p {
-		return "cnt-root"
-	}
-	return "user"
-}
-
 // ResolveWritableConfigPath determines where a config-mutating command should write.
 //   - A non-empty layer is resolved and checked for writability.
 //   - With no layer, the active config file is used when writable. Otherwise it falls back to the user config path, as `config init` does.
+//   - A file that cannot be read is ErrBadConfigFile, never passed over for another layer.
 //   - Writability is checked on the file itself, not just its directory. A read-only file in a writable directory, such as a frozen shared config, is not a valid target.
 func ResolveWritableConfigPath(layer string) (path, layerType string, err error) {
 	path, layerType, _, err = resolveWritableConfigPath(layer)
@@ -226,6 +219,26 @@ func ResolveWritableConfigPathVerbose(layer string) (path, layerType, fellBackFr
 }
 
 func resolveWritableConfigPath(layer string) (path, layerType, fellBackFrom string, err error) {
+	path, layerType, fellBackFrom, err = findWritableConfigPath(layer)
+	if err == nil {
+		err = CheckConfigFile(path)
+	}
+	return path, layerType, fellBackFrom, err
+}
+
+// ErrBadConfigFile reports a command that needs a config file that cannot be read. The reason is in BadFiles.
+var ErrBadConfigFile = errors.New("cannot be used until it is fixed")
+
+// CheckConfigFile returns ErrBadConfigFile when the config file at path exists and cannot be read.
+func CheckConfigFile(path string) error {
+	_, err := readLayer(path, "")
+	if bad := (*BadFileError)(nil); errors.As(err, &bad) {
+		return fmt.Errorf("%s %w", path, ErrBadConfigFile)
+	}
+	return nil
+}
+
+func findWritableConfigPath(layer string) (path, layerType, fellBackFrom string, err error) {
 	if layer != "" {
 		path, layerType, err = GetConfigPathByLayer(layer)
 		if err != nil {
@@ -240,13 +253,16 @@ func resolveWritableConfigPath(layer string) (path, layerType, fellBackFrom stri
 		return path, layerType, "", nil
 	}
 
-	// Auto-detect: active config file when writable, else user config
-	if layers := loadedLayers(); len(layers) > 0 {
-		active := layers[0].Path
-		if utils.CanWriteToFile(active) {
-			return active, inferConfigLayer(active), "", nil
+	// Auto-detect: the first existing config file when writable, else user config
+	for _, active := range GetConfigSearchPaths() {
+		if !active.Exists {
+			continue
 		}
-		fellBackFrom = inferConfigLayer(active)
+		if utils.CanWriteToFile(active.Path) {
+			return active.Path, active.Type, "", nil
+		}
+		fellBackFrom = active.Type
+		break
 	}
 	path, err = GetUserConfigPath()
 	if err != nil {

@@ -148,6 +148,9 @@ func printSourcesKey() {
 		if err != nil {
 			ExitWithError("Invalid layer: %v", err)
 		}
+		if err := config.CheckConfigFile(path); err != nil {
+			ExitWithError("%v", err)
+		}
 		for _, s := range config.LayerSourceList(path) {
 			fmt.Printf("%s: %s\n", s.Name, s.Base)
 		}

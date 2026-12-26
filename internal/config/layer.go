@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -33,15 +35,53 @@ func (l *Layer) Line(key string) int {
 	return 0
 }
 
+// BadFileError reports a config file that exists and cannot be read.
+type BadFileError struct {
+	Path   string
+	Line   int // 0 when the reason has no line
+	Reason string
+}
+
+func (e *BadFileError) Error() string { return e.Where() + ": " + e.Reason }
+
+// Where is the file, with the line when there is one.
+func (e *BadFileError) Where() string {
+	if e.Line == 0 {
+		return e.Path
+	}
+	return fmt.Sprintf("%s:%d", e.Path, e.Line)
+}
+
+var yamlErrorLine = regexp.MustCompile(`^yaml: (?:line (\d+): )?`)
+
+// badFile turns an error of reading or parsing the file at path into a BadFileError.
+func badFile(path string, err error) *BadFileError {
+	var pathErr *os.PathError
+	if errors.As(err, &pathErr) {
+		return &BadFileError{Path: path, Reason: pathErr.Err.Error()}
+	}
+	text := err.Error()
+	m := yamlErrorLine.FindStringSubmatch(text)
+	if m == nil {
+		return &BadFileError{Path: path, Reason: text}
+	}
+	line, _ := strconv.Atoi(m[1])
+	return &BadFileError{Path: path, Line: line, Reason: "not valid YAML: " + strings.TrimPrefix(text, m[0])}
+}
+
 // readLayer parses the file at path. An empty file is an empty layer.
+//   - A missing file is fs.ErrNotExist, and one that cannot be read or parsed is a BadFileError.
 func readLayer(path, typ string) (*Layer, error) {
 	data, err := os.ReadFile(path)
-	if err != nil {
+	if errors.Is(err, fs.ErrNotExist) {
 		return nil, err
+	}
+	if err != nil {
+		return nil, badFile(path, err)
 	}
 	_, root, err := parseRoot(data)
 	if err != nil {
-		return nil, fmt.Errorf("error reading config %s: %w", path, err)
+		return nil, badFile(path, err)
 	}
 	return &Layer{Path: path, Type: typ, root: root}, nil
 }
@@ -63,7 +103,7 @@ func parseRoot(data []byte) (doc, root *yaml.Node, err error) {
 		doc.Content[0] = root
 	}
 	if root.Kind != yaml.MappingNode {
-		return nil, nil, errors.New("top level is not a mapping")
+		return nil, nil, errors.New("not a list of `key: value` settings")
 	}
 	return doc, root, nil
 }

@@ -28,17 +28,19 @@ var configListCmd = &cobra.Command{
 		// Show config file search paths
 		fmt.Println(utils.StyleTitle("Config File Search Paths:"))
 		searchPaths := config.GetConfigSearchPaths()
-		foundActive := false
+		found := false
 		for i, sp := range searchPaths {
 			status := ""
-			if sp.InUse {
-				foundActive = true
-			} else if !sp.Exists {
+			switch {
+			case !sp.Exists:
 				status = " " + utils.StyleWarning("(not found)")
+			case !sp.InUse:
+				status = " " + utils.StyleWarning("(ignored)")
 			}
+			found = found || sp.Exists
 			fmt.Printf("  %d. [%s] %s%s\n", i+1, sp.Type, sp.Path, status)
 		}
-		if !foundActive {
+		if !found {
 			fmt.Printf("  %s (use `condatainer config init` to create)\n", utils.StyleWarning("No config file found"))
 		}
 		fmt.Println()

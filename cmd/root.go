@@ -107,9 +107,10 @@ var rootCmd = &cobra.Command{
 		// Step 1: Load defaults (paths, directories, etc.)
 		config.LoadDefaults(exe)
 
-		// Step 2: Initialize Viper (read config file, env vars)
-		if err := config.LoadLayers(); err != nil {
-			utils.PrintDebug("Error reading config file: %v", err)
+		// Step 2: Read the config files. `config check` lists the bad ones itself.
+		config.LoadLayers()
+		if !isCompleteRequest && cmd != configCheckCmd {
+			warnBadConfigFiles()
 		}
 
 		// Step 3: Load config values into Global (with runtime detection fallback)

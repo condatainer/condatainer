@@ -225,3 +225,25 @@ func TestFixDryRunWritesNothing(t *testing.T) {
 		t.Error("a dry run changed the file")
 	}
 }
+
+func TestCheckReportsAFileThatCannotBeRead(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	path, err := config.GetUserConfigPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("build:\n  ncpu: 4\n bad\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	layers, bad, err := checkTargetLayers("user")
+	if err != nil || len(layers) != 0 {
+		t.Fatalf("layers = %v, err = %v", layers, err)
+	}
+	got := badFileFindings(bad)
+	if len(got) != 1 || !got[0].Problem || !strings.HasPrefix(got[0].Where, path+":") {
+		t.Errorf("findings = %+v", got)
+	}
+}

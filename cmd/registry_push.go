@@ -3,7 +3,6 @@ package cmd
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -229,20 +228,27 @@ func parseAudience(raw string) (registry.Audience, error) {
 	return registry.Audience(name), nil
 }
 
+// findRegistryArtifact is the overlay a push argument names.
+//   - An argument with an image extension is a path. Anything else is the name of an installed overlay, whatever files the current folder holds.
+//   - A file that is not a SquashFS .sqf is refused.
 func findRegistryArtifact(arg string) (registryArtifact, error) {
-	if info, err := os.Stat(arg); err == nil && !info.IsDir() {
-		return registryArtifact{path: arg}, nil
+	if utils.IsImg(arg) || utils.IsSif(arg) {
+		return registryArtifact{}, fmt.Errorf("%s is not a .sqf: only a .sqf overlay is published", arg)
+	}
+	if utils.IsSqf(arg) {
+		if err := utils.CheckFile(arg); err != nil {
+			return registryArtifact{}, fmt.Errorf("%s %w", arg, err)
+		}
+		return registryArtifact{path: arg}, requireFormat(arg)
 	}
 	filename := strings.ReplaceAll(module.Normalize(arg), "/", "--")
 	for _, dir := range config.GetImageSearchPaths() {
-		for _, ext := range []string{".sqf"} {
-			candidate := filepath.Join(dir, filename+ext)
-			if utils.FileExists(candidate) {
-				return registryArtifact{path: candidate, managed: true}, nil
-			}
+		candidate := filepath.Join(dir, filename+".sqf")
+		if utils.FileExists(candidate) {
+			return registryArtifact{path: candidate, managed: true}, requireFormat(candidate)
 		}
 	}
-	return registryArtifact{}, fmt.Errorf("no local overlay found for %q; give its full name/version, such as ubuntu24/base, or a path", arg)
+	return registryArtifact{}, fmt.Errorf("no installed overlay is named %q; give its full name/version, or the path of a .sqf", arg)
 }
 
 // pushRequest publishes artifact to dest under its build, equivalence and name tags.

@@ -65,6 +65,8 @@ func TestParseAudience(t *testing.T) {
 	}
 }
 
+// A name is an installed overlay even when the current folder holds a file at that path, and only a SquashFS .sqf is taken as a path.
+//
 // An installed name/version is addressed by this system and infers where it
 // publishes; a path the user pointed at does not, so it must say where it goes.
 func TestFindRegistryArtifactSeparatesManagedFromPointedAt(t *testing.T) {
@@ -79,13 +81,21 @@ func TestFindRegistryArtifactSeparatesManagedFromPointedAt(t *testing.T) {
 	config.GlobalDataPaths.ImagesDirs = []string{images}
 	t.Cleanup(func() { config.GlobalDataPaths = prevPaths })
 	installed := filepath.Join(images, "hello--1.0.sqf")
-	if err := os.WriteFile(installed, []byte("payload"), 0o644); err != nil {
+	here := t.TempDir()
+	external := filepath.Join(here, "hello.sqf")
+	recipe := filepath.Join(here, "hello", "1.0")
+	if err := os.Mkdir(filepath.Dir(recipe), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	external := filepath.Join(t.TempDir(), "hello.sqf")
-	if err := os.WriteFile(external, []byte("payload"), 0o644); err != nil {
-		t.Fatal(err)
+	for path, content := range map[string]string{
+		installed: "hsqs", external: "hsqs", recipe: "#!/bin/bash\n",
+		filepath.Join(here, "text.sqf"): "notes\n", filepath.Join(here, "env.img"): "x",
+	} {
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
+	t.Chdir(here)
 
 	got, err := findRegistryArtifact("hello/1.0")
 	if err != nil || got.path != installed || !got.managed {
@@ -94,8 +104,15 @@ func TestFindRegistryArtifactSeparatesManagedFromPointedAt(t *testing.T) {
 	if got, err = findRegistryArtifact(external); err != nil || got.path != external || got.managed {
 		t.Fatalf("path = %+v, error = %v; want %s unmanaged", got, err, external)
 	}
-	if _, err = findRegistryArtifact("absent/9.9"); err == nil {
-		t.Error("a name matching nothing resolved anyway")
+	for arg, want := range map[string]string{
+		"absent/9.9": "no installed overlay",
+		"gone.sqf":   "gone.sqf",
+		"text.sqf":   "not SquashFS",
+		"env.img":    "not a .sqf",
+	} {
+		if _, err = findRegistryArtifact(arg); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: error = %v, want %q", arg, err, want)
+		}
 	}
 }
 

@@ -27,8 +27,7 @@ var overlayCheckCmd = &cobra.Command{
   condatainer overlay check env.img --repair  # When the check asks for it`,
 	Args: cobra.ExactArgs(1),
 
-	// Enable Smart Tab Completion for .img files
-	ValidArgsFunction: completeImages,
+	ValidArgsFunction: completeFileArgs(imgExts),
 
 	Run: func(cmd *cobra.Command, args []string) {
 		path := args[0]

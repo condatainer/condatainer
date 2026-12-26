@@ -24,8 +24,7 @@ var chownCmd = &cobra.Command{
   condatainer overlay chown env.img -p /cnt_env -p /data`,
 	Args: cobra.ExactArgs(1),
 
-	// Enable Smart Tab Completion for .img files
-	ValidArgsFunction: completeImages,
+	ValidArgsFunction: completeFileArgs(imgExts),
 
 	SilenceUsage: true,
 	RunE:         runOverlayChown,

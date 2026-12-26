@@ -543,9 +543,37 @@ func overlayFlagCompletion(includeImg bool) func(*cobra.Command, []string, strin
 	}
 }
 
+// The extensions of the files a command takes, without the dot, as the shell filters by them.
+var (
+	imgExts        = []string{"img", "ext3"}
+	sqfExts        = []string{"sqf", "sqsh", "squashfs"}
+	condaFileExts  = []string{"yml", "yaml", "txt"}
+	recipeFileExts = []string{"sh", "bash", "def", "sif"} // what create -f builds from besides a Conda file
+)
+
+// completeFiles completes folders and the files with one of the extensions. The files are not opened.
+func completeFiles(exts []string) cobra.CompletionFunc {
+	return cobra.FixedCompletions(exts, cobra.ShellCompDirectiveFilterFileExt)
+}
+
+// completeFileArgs completes each argument with its own extensions, and nothing after the last one.
+//   - An argument with none completes folders only.
+func completeFileArgs(exts ...[]string) cobra.CompletionFunc {
+	return func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+		switch n := len(args); {
+		case n >= len(exts):
+			return nil, cobra.ShellCompDirectiveNoFileComp
+		case len(exts[n]) == 0:
+			return nil, cobra.ShellCompDirectiveFilterDirs
+		default:
+			return completeFiles(exts[n])(cmd, args, toComplete)
+		}
+	}
+}
+
 // completeOverlayArg completes the overlay argument of top-level info/export
 // with installed overlay names and local .sqf/.img files. The 'overlay *'
-// subcommands use completeInfoArgs (files only).
+// subcommands use completeFileArgs (files only).
 func completeOverlayArg(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 	if len(args) > 0 {
 		return nil, cobra.ShellCompDirectiveNoFileComp

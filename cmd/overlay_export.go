@@ -33,7 +33,7 @@ var exportCmd = &cobra.Command{
   condatainer overlay export ./env.img -p ./env  # Write ./env.yml`,
 	Args:              cobra.ExactArgs(1),
 	SilenceUsage:      true,
-	ValidArgsFunction: completeImages,
+	ValidArgsFunction: completeFileArgs(imgExts),
 	RunE:              runExportOverlay,
 }
 

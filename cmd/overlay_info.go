@@ -18,8 +18,7 @@ var infoCmd = &cobra.Command{
 	Args:         cobra.ExactArgs(1),
 	SilenceUsage: true,
 
-	// Enable Smart Tab Completion for .img files
-	ValidArgsFunction: completeImages,
+	ValidArgsFunction: completeFileArgs(imgExts),
 
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if !utils.IsImg(args[0]) {

@@ -26,6 +26,8 @@ var overlayUnfreezeCmd = &cobra.Command{
 	Short: "Rebuild an environment overlay from a snapshot",
 	Long:  overlayUnfreezeHelp,
 	Args:  cobra.ExactArgs(2),
+	// The overlay is a new file, so only its folder completes.
+	ValidArgsFunction: completeFileArgs(sqfExts, nil),
 	Example: `  condatainer overlay unfreeze env.sqf dev.img         # dev.img here
   condatainer overlay unfreeze env.sqf ./work/dev      # ./work/dev.img
   condatainer overlay unfreeze env.sqf dev.img -s 40G  # dev.img, 40G`,

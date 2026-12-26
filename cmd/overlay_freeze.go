@@ -54,6 +54,8 @@ var overlayFreezeCmd = &cobra.Command{
 	Short: "Pack an environment overlay into a read-only snapshot",
 	Long:  overlayFreezeHelp,
 	Args:  cobra.RangeArgs(1, 2),
+	// The output is a new file, so only its folder completes.
+	ValidArgsFunction: completeFileArgs(imgExts, nil),
 	Example: `  # env.sqf beside it, env.img removed
   condatainer overlay freeze env.img
 

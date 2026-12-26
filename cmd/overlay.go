@@ -42,14 +42,7 @@ func registerOverlayCreateFlags(cmd *cobra.Command) {
 	cmd.Flags().BoolP("sparse", "S", false, sparseUsage)
 	cmd.Flags().StringP("file", "f", "", "Install from an environment file (.yml, .yaml) or an explicit spec (.txt)")
 
-	cmd.RegisterFlagCompletionFunc("file", func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-		return nil, cobra.ShellCompDirectiveFilterFileExt
-	}) //nolint:errcheck
-}
-
-// completeImages tells the shell to suggest ext3 overlay files (.img, .ext3).
-func completeImages(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-	return []string{"img", "ext3"}, cobra.ShellCompDirectiveFilterFileExt
+	cmd.RegisterFlagCompletionFunc("file", completeFiles(condaFileExts)) //nolint:errcheck
 }
 
 // requireWritableOverlay refuses a file that is not an environment overlay, by its name and then by its format.

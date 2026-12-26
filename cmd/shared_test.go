@@ -15,6 +15,7 @@ import (
 	artifactcache "github.com/condatainer/condatainer/internal/artifact/cache"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/project/lock"
+	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/spf13/cobra"
 )
 
@@ -244,4 +245,39 @@ func TestLayerAndSourceFlagCompletion(t *testing.T) {
 		}
 	}
 	check(rootCmd)
+}
+
+// Each argument completes its own kinds of file, a new file only its folder, and nothing follows the last one.
+func TestCompleteFileArgs(t *testing.T) {
+	const files, dirs, none = cobra.ShellCompDirectiveFilterFileExt, cobra.ShellCompDirectiveFilterDirs, cobra.ShellCompDirectiveNoFileComp
+	complete := completeFileArgs(sqfExts, nil)
+	for i, want := range []struct {
+		exts      []string
+		directive cobra.ShellCompDirective
+	}{{sqfExts, files}, {nil, dirs}, {nil, none}} {
+		got, directive := complete(nil, make([]string, i), "")
+		if directive != want.directive || !slices.Equal(got, want.exts) {
+			t.Errorf("argument %d: got %v (%d), want %v (%d)", i+1, got, directive, want.exts, want.directive)
+		}
+	}
+}
+
+// Tab offers only extensions that the command it completes then accepts.
+func TestCompletedExtensionsAreAccepted(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		exts     []string
+		accepted func(string) bool
+	}{
+		{"imgExts", imgExts, utils.IsImg},
+		{"sqfExts", sqfExts, utils.IsSqf},
+		{"condaFileExts", condaFileExts, utils.IsCondaFile},
+		{"recipeFileExts", recipeFileExts, func(p string) bool { return isExternalBuildFile(p) || isForeignRoot(p) }},
+	} {
+		for _, ext := range tc.exts {
+			if !tc.accepted("a." + ext) {
+				t.Errorf("%s offers .%s, which is refused", tc.name, ext)
+			}
+		}
+	}
 }

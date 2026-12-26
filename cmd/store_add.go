@@ -25,8 +25,9 @@ func newStoreAddCmd() *cobra.Command {
 - To choose the path, use ` + "`create -p`" + ` or ` + "`registry pull -p`" + `.`,
 		Example: `  condatainer store add ./star-2.7.11b.sqf -l user
   condatainer store add /scratch/builds/star.sqf -l cnt-root`,
-		Args:         cobra.ExactArgs(1),
-		SilenceUsage: true,
+		Args:              cobra.ExactArgs(1),
+		SilenceUsage:      true,
+		ValidArgsFunction: completeFileArgs(sqfExts),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			dirs, err := requiredLayerDirs(layer)
 			if err != nil {

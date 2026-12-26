@@ -16,6 +16,7 @@
   - This package cannot make that bind itself, since it already runs inside the container.
 - `CONDA_PREFIX` and `MAMBA_ROOT_PREFIX` are reset to the mounted environment for every command.
 - Ambient Conda and Micromamba prefix and rc variables are removed.
+- `install` and `update` also get `--prefix`. The `name:` of an environment file wins over the variables, and only an option wins over it.
 - With `/cnt_env/.condarc`, Micromamba runs with `--rc-file`. Without it, `--no-rc` during creation.
 - The first install uses explicit project channels, then saves them to `.condarc` after success.
 - User arguments are forwarded unchanged. Micromamba owns transaction locking.

@@ -58,12 +58,12 @@ Exits 1 when it finds a problem.`,
 		switch warnings := len(res.Findings); {
 		case res.Errors() > 0:
 		case warnings > 0:
-			utils.PrintMessage("Checked %d file(s): %d warning(s)", res.Checked, warnings)
+			utils.PrintMessage("Checked %s: %s", utils.Count(res.Checked, "file"), utils.Count(warnings, "warning"))
 		default:
-			utils.PrintMessage("Checked %d file(s): no problem", res.Checked)
+			utils.PrintMessage("Checked %s: no problem", utils.Count(res.Checked, "file"))
 		}
 		if n := res.Errors(); n > 0 {
-			return fmt.Errorf("%d problem(s) in %d file(s) checked", n, res.Checked)
+			return fmt.Errorf("%s in %s", utils.Count(n, "problem"), utils.Count(res.Checked, "file"))
 		}
 		return nil
 	},
@@ -79,5 +79,5 @@ func init() {
 	addKindFlag(sourceLintCmd, &sourceLintKind, source.KindBuild, source.KindRun, source.KindHelper)
 	sourceLintCmd.Flags().BoolVar(&sourceLintFix, "fix", false, "Rename old names and write #MIN_VERSION:")
 	sourceLintLevel = string(source.LevelRetired)
-	choiceFlag(sourceLintCmd, &sourceLintLevel, "level", "", source.Levels, "Names that are problems", "")
+	choiceFlag(sourceLintCmd, &sourceLintLevel, "level", "", source.Levels, "Fail on names", "")
 }

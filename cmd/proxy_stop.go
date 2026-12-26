@@ -1,12 +1,12 @@
 package cmd
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
-	"os/exec"
-	"strconv"
-	"syscall"
 
+	"github.com/condatainer/condatainer/internal/nodeproc"
 	"github.com/condatainer/condatainer/internal/runtime/proxy"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/spf13/cobra"
@@ -18,39 +18,36 @@ var proxyStopCmd = &cobra.Command{
 	Short:        "Stop the proxy",
 	SilenceUsage: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		ps, err := proxy.ReadPidFile()
-		if err != nil {
-			utils.PrintMessage("Proxy is not running (no PID file found)")
-			return nil
-		}
-
-		currentHost, _ := os.Hostname()
-		if ps.Host == currentHost {
-			// Same node — kill directly
-			proc, err := os.FindProcess(ps.PID)
-			if err != nil || proc.Signal(syscall.Signal(0)) == syscall.ESRCH {
-				utils.PrintMessage("Proxy already stopped (stale PID file)")
-				proxy.RemovePidFile()
-				return nil
-			}
-			if err := proc.Signal(syscall.SIGTERM); err != nil {
-				return fmt.Errorf("failed to stop proxy (PID %d): %w", ps.PID, err)
-			}
-		} else {
-			// Different login node — SSH kill
-			out, err := exec.Command("ssh", ps.Host,
-				"-o", "BatchMode=yes",
-				"-o", "ConnectTimeout=5",
-				"kill", strconv.Itoa(ps.PID),
-			).CombinedOutput()
-			if err != nil {
-				proxy.RemovePidFile()
-				utils.PrintMessage("Proxy already stopped or unreachable: %s", string(out))
-				return nil
-			}
-		}
-
-		utils.PrintSuccess("Proxy stopped")
-		return nil
+		return stopProxy(cmd.Context())
 	},
+}
+
+// stopProxy stops the per-job proxy of this node when there is one, else the shared proxy.
+//   - The PID file goes only when the proxy is known to be gone. One on a node that cannot be reached may still run.
+func stopProxy(ctx context.Context) error {
+	name, path := "Per-job proxy", proxy.LocalPidFilePath()
+	ps, err := proxy.ReadPidFileAt(path)
+	if errors.Is(err, os.ErrNotExist) {
+		name, path = "Shared proxy", proxy.PidFilePath()
+		ps, err = proxy.ReadPidFileAt(path)
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		utils.PrintMessage("Proxy not running")
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	switch err := ps.Stop(ctx); {
+	case errors.Is(err, nodeproc.ErrNotRunning):
+		os.Remove(path) //nolint:errcheck
+		utils.PrintMessage("%s on %s:%d had already ended", name, ps.Host, ps.Port)
+		return nil
+	case errors.Is(err, nodeproc.ErrNodeUnreachable):
+		return proxyUnknown(ps, err)
+	case err != nil:
+		return fmt.Errorf("cannot stop the proxy on %s:%d: %w", ps.Host, ps.Port, err)
+	}
+	utils.PrintSuccess("%s on %s:%d stopped", name, ps.Host, ps.Port)
+	return nil
 }

@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -33,8 +34,8 @@ func statusEvent(t *testing.T, lines string) string {
 }
 
 func TestStatusShowsHowTheProxyLastEnded(t *testing.T) {
-	out := statusEvent(t, "2026-12-14 14:00:00 started on port 1 via login1\n2026-12-14 14:03:07 stopped: tunnel closed: keepalive failed\n")
-	if !strings.Contains(out, "Last event: 2026-12-14 14:03:07 stopped: tunnel closed: keepalive failed") || strings.Contains(out, "No stop was recorded") {
+	out := statusEvent(t, "2026-12-14 14:00:00 started on port 1 via login1\n2026-12-14 14:03:07 stopped: signal terminated\n")
+	if !strings.Contains(out, "Last event: 2026-12-14 14:03:07 stopped: signal terminated") || strings.Contains(out, "No stop was recorded") {
 		t.Errorf("output = %q, want the last stop only", out)
 	}
 }
@@ -60,7 +61,7 @@ func TestStatusRemovesThePIDFileOnlyOfAProxyOnThisNode(t *testing.T) {
 		wantRemoved bool
 		wantOutput  string
 	}{
-		"on this node":    {here, true, "stale PID file"},
+		"on this node":    {here, true, "is no longer running"},
 		"on another node": {"other-node.invalid", false, "not reachable from this node"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -89,5 +90,19 @@ func TestStatusRemovesThePIDFileOnlyOfAProxyOnThisNode(t *testing.T) {
 				t.Errorf("output = %q, want %q in it", out, tc.wantOutput)
 			}
 		})
+	}
+}
+
+// A proxy that is reconnecting still answers on its port, so the status says what does not work.
+func TestStatusSaysSinceWhenTheConnectionIsLost(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	ps := proxy.ProxyState{Host: "127.0.0.1", Via: "login1", Port: ln.Addr().(*net.TCPAddr).Port, LostSince: "2026-12-14 14:03:07"}
+	out := captureFile(t, &os.Stderr, func() { printSharedProxy(&ps) })
+	if !strings.Contains(out, "No connection to login1 since 2026-12-14 14:03:07; reconnecting") {
+		t.Errorf("output = %q, want the lost connection", out)
 	}
 }

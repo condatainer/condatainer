@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -68,16 +69,8 @@ func TestStaleBeatsFailing(t *testing.T) {
 	}
 
 	// Expire everything cached for this source, then cut the network.
-	dir := filepath.Dir(cache.file(srv.URL, RecipeIndex))
-	old := time.Now().Add(-2 * time.Hour)
-	entries, err := os.ReadDir(dir)
-	if err != nil {
+	if err := cache.Expire([]string{srv.URL}); err != nil {
 		t.Fatal(err)
-	}
-	for _, e := range entries {
-		if err := os.Chtimes(filepath.Join(dir, e.Name()), old, old); err != nil {
-			t.Fatal(err)
-		}
 	}
 	srv.Close()
 
@@ -105,5 +98,44 @@ func TestStaleBeatsFailing(t *testing.T) {
 	}
 	if bare[0].Err == nil {
 		t.Error("an unreachable, uncached source should carry its error")
+	}
+}
+
+func TestExpireDropsOtherBases(t *testing.T) {
+	c := Cache{Dir: t.TempDir(), TTL: time.Hour}
+	for _, base := range []string{"kept", "gone"} {
+		if err := c.put(base, "index/p", []byte("v")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := c.Expire([]string{"kept", "never read"}); err != nil {
+		t.Fatal(err)
+	}
+	if data, fresh := c.get("kept", "index/p"); string(data) != "v" || fresh {
+		t.Errorf("kept = %q fresh=%v, want the expired copy", data, fresh)
+	}
+	if data, _ := c.get("gone", "index/p"); data != nil {
+		t.Errorf("a base not named still has %q", data)
+	}
+	if err := (Cache{Dir: filepath.Join(c.Dir, "none")}).Expire(nil); err != nil {
+		t.Errorf("a cache not made yet: %v", err)
+	}
+}
+
+// A file the source answers 404 for is gone, so its expired copy is not served.
+func TestNotFoundBeatsStale(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(srv.Close)
+	c := Cache{Dir: t.TempDir(), TTL: time.Hour}
+	if err := c.put(srv.URL, HelperIndex, []byte("old")); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Expire([]string{srv.URL}); err != nil {
+		t.Fatal(err)
+	}
+	h := &httpBackend{src: &Source{Base: srv.URL}, cache: c}
+	data, err := h.read(t.Context(), HelperIndex)
+	if !errors.Is(err, ErrNotFound) || !errors.Is(err, ErrUnreadable) || h.src.Stale {
+		t.Errorf("read = %q, %v, stale=%v, want ErrNotFound", data, err, h.src.Stale)
 	}
 }

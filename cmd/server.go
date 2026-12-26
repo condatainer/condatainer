@@ -2,6 +2,8 @@ package cmd
 
 import (
 	"bytes"
+	"cmp"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -23,14 +25,14 @@ var serverCmd = &cobra.Command{
 	Long: `Manage the condatainer dashboard server.
 
 Server (start, stop, restart, status):
-- It runs on the login node at http://localhost:{port}/.
+- It runs on the login node at http://localhost:PORT/.
 - It gives a web dashboard and a proxy to helper apps on compute nodes.
 - The port is remembered after the first start.
-- The token is private and stays the same across restarts.
+- The token is private, and a restart keeps it.
 
 Worker (worker, launch):
 - worker serves the dashboard on a Unix socket in the foreground.
-- launch starts a worker unless one is already running, for a front.
+- launch starts a worker in the background, unless one is already running.
 - It needs no token. Socket permission controls the access.`,
 }
 
@@ -59,14 +61,61 @@ func requireLoginNode(cmd *cobra.Command) error {
 // A running server follows the file within seconds, so it needs no restart.
 func rotateServerToken() error {
 	if !server.TokenRequired() {
-		utils.PrintWarning("server.require_token is off, so there is no token to replace.")
+		utils.PrintWarning("server.require_token is off, so there is no token to replace")
 		return nil
 	}
 	if _, err := server.RotateToken(); err != nil {
-		return fmt.Errorf("replacing the token: %w", err)
+		return fmt.Errorf("cannot replace the token: %w", err)
 	}
 	utils.PrintMessage("Dashboard token replaced. Every browser signs in again.")
 	return nil
+}
+
+// startDaemon forks the server on a port. Tests replace it.
+var startDaemon = startServerDaemon
+
+// startServerOn starts the server on asked, else on last, the port of the server before it, else on the saved port, else on a free one.
+//   - The port is saved for later starts when it was asked for, or when none is saved.
+func startServerOn(asked, last int, daemon bool) error {
+	saved := config.ReadSavedServerPort()
+	port := cmp.Or(asked, last, saved)
+	if port == 0 {
+		var err error
+		if port, err = pickFreePort(); err != nil {
+			return err
+		}
+	}
+	if err := startDaemon(port, daemon); err != nil {
+		return err
+	}
+	if asked != 0 || saved == 0 {
+		if err := config.SaveServerPort(port); err != nil {
+			utils.PrintWarning("Port %d is not remembered for the next start: %v", port, err)
+		}
+	}
+	return nil
+}
+
+// serverUnknown says that the state of a server on another node cannot be read, and what to do when that node is gone.
+func serverUnknown(node serverNode, err error) error {
+	return fmt.Errorf("the server on %s may still run: %w\nIf that node is gone, remove %s", node.Host, err, node.pidFile)
+}
+
+// serverNode is a server that a PID file names.
+type serverNode struct {
+	config.ServerState
+	pidFile string
+}
+
+// serverNodes are the servers of every node that a PID file names, whether or not they run.
+func serverNodes() []serverNode {
+	var nodes []serverNode
+	for _, pidFile := range config.ListServerPidFiles() {
+		if ss, err := server.ReadState(pidFile); err == nil {
+			nodes = append(nodes, serverNode{*ss, pidFile})
+		}
+	}
+	return nodes
 }
 
 // startServerDaemon forks the server using the pipe-readiness protocol.
@@ -75,7 +124,7 @@ func rotateServerToken() error {
 func startServerDaemon(port int, daemon bool) error {
 	exe, err := os.Executable()
 	if err != nil {
-		return fmt.Errorf("finding executable: %w", err)
+		return fmt.Errorf("cannot find the condatainer binary: %w", err)
 	}
 
 	// Open log file before forking so errors are visible to the user.
@@ -92,7 +141,7 @@ func startServerDaemon(port int, daemon bool) error {
 		if logFile != nil {
 			logFile.Close()
 		}
-		return fmt.Errorf("creating pipe: %w", err)
+		return err
 	}
 
 	args := []string{"_server_daemon", "--report-fd", "3", "--port", strconv.Itoa(port)}
@@ -120,7 +169,7 @@ func startServerDaemon(port int, daemon bool) error {
 		if logFile != nil {
 			logFile.Close()
 		}
-		return fmt.Errorf("starting server: %w", err)
+		return fmt.Errorf("cannot start the server: %w", err)
 	}
 	pw.Close()
 	if logFile != nil {
@@ -130,8 +179,14 @@ func startServerDaemon(port int, daemon bool) error {
 
 	msg, _ := io.ReadAll(pr)
 	pr.Close()
-	if len(msg) > 0 {
-		return fmt.Errorf("%s", strings.TrimSpace(string(msg)))
+	switch said := strings.TrimSpace(string(msg)); {
+	case said == server.ReadyReport:
+	case said == "":
+		return fmt.Errorf("the server ended before it was ready; its log is %s", logPath)
+	case strings.HasPrefix(said, server.ErrPortInUse.Error()):
+		return errors.New(said + "; choose another with --port")
+	default:
+		return errors.New(said)
 	}
 
 	utils.PrintSuccess("Server dashboard started:")

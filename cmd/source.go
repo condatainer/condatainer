@@ -18,5 +18,5 @@ func init() {
 
 // addKindFlag adds --kind to a member that reads files outside recipes/ and helpers/. kinds are the values it takes.
 func addKindFlag(cmd *cobra.Command, kind *string, kinds ...source.Kind) {
-	choiceFlag(cmd, kind, "kind", "", choice.Of(kinds...), "Kind of a file outside recipes/ and helpers/", "")
+	choiceFlag(cmd, kind, "kind", "", choice.Of(kinds...), "Kind when the path does not tell", "")
 }

@@ -253,3 +253,28 @@ func TestCutLeft(t *testing.T) {
 		}
 	}
 }
+
+// With a site dashboard, only a running helper that it cannot open starts the user's own server.
+func TestStatusNeedsServer(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	if !statusNeedsServer("") {
+		t.Error("no site dashboard: the status needs a server")
+	}
+	settingstest.Override(t, "server.site_url", "https://cnt.example.org")
+	add := func(id, mode string) {
+		if err := helper.AppendHistory(&helper.HelperRun{ID: id, Name: "svc", Runner: "SLURM", JobID: "1", Port: 9000, Status: "running", URLMode: mode, StartedAt: time.Now(), WalltimeSecs: 3600}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("svc-20260101-000000", helper.URLModeBase)
+	if statusNeedsServer("") {
+		t.Error("the site opens the only running helper")
+	}
+	if out := statusOutput(t, "", 0, 0); !strings.Contains(out, "https://cnt.example.org/h/svc-20260101-000000/\n") {
+		t.Errorf("no link of the site:\n%s", out)
+	}
+	add("svc-20260101-000001", helper.URLModeSubdomain)
+	if !statusNeedsServer("") {
+		t.Error("the site cannot open the second helper")
+	}
+}

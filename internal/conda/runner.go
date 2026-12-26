@@ -39,10 +39,15 @@ func (e *Environment) commandEnv() []string {
 	return env
 }
 
+// command returns the micromamba process for command, whose first word is the operation.
+//   - install and update also read a file, whose name: would select another environment, so they are given this one as an option.
 func (e *Environment) command(ctx context.Context, command ...string) *exec.Cmd {
 	configArgs := []string{"--rc-file", e.CondarcPath}
 	if _, err := os.Stat(e.CondarcPath); os.IsNotExist(err) {
 		configArgs = []string{"--no-rc"}
+	}
+	if len(command) > 0 && (command[0] == "install" || command[0] == "update") {
+		command = slices.Insert(slices.Clone(command), 1, "--prefix", e.Root)
 	}
 	commandArgs := append(configArgs, command...)
 	cmd := exec.CommandContext(ctx, e.Micromamba, commandArgs...)
@@ -82,6 +87,7 @@ func (e *Environment) runOutput(ctx context.Context, command ...string) ([]byte,
 }
 
 // Install lets Micromamba initialize a missing root or modify an existing one.
+//   - The channels of the first install are saved for later ones, unless it is a dry run.
 func (e *Environment) Install(ctx context.Context, args []string, streams IO) error {
 	if _, err := os.Stat(e.CondarcPath); err == nil {
 		command := append([]string{"install"}, args...)
@@ -98,6 +104,9 @@ func (e *Environment) Install(ctx context.Context, args []string, streams IO) er
 	command = append(command, args...)
 	if err := e.Run(ctx, streams, command...); err != nil {
 		return err
+	}
+	if slices.Contains(args, "--dry-run") {
+		return nil
 	}
 	return WriteChannels(e.CondarcPath, channels)
 }

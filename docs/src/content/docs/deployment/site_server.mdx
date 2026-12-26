@@ -58,9 +58,19 @@ Sites differ in how they log users in and how a login name maps to a Unix accoun
 
 A helper never runs on this host. Jobs go to the scheduler, and the worker reaches the helper on its compute node.
 
-## 1. Set the idle time
+## 1. Set the address and the idle time
 
-A worker with no request in flight and no running task exits after [`server.worker_idle`](../reference/config.md#serverworker_idle). The default is 30 minutes. `0` never exits. Set it in the site [configuration](../guides/config.md) with the installing account:
+Set the address users open, with the installing account:
+
+```bash
+condatainer config set server.site_url https://cnt.example.org -l r
+```
+
+- `condatainer helper run` and `helper status`, typed on a login node, then print links to this address. Without the setting they start a server of the user's own on a port.
+- They still start one for a helper the site cannot open: one whose app cannot run under a path, or one that runs without a scheduler job.
+- A user who has started their own server with `condatainer server start` gets its links instead, on that login node.
+
+A worker with no request in flight and no running task exits after [`server.worker_idle`](../reference/config.md#serverworker_idle). The default is 30 minutes. `0` never exits. Set it in the site [configuration](../guides/config.md):
 
 ```bash
 condatainer config set server.worker_idle 30m -l r

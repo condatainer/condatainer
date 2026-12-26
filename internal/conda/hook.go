@@ -12,11 +12,12 @@ func EnvMounted() bool {
 
 // MMFunction returns the mm shell function for shell.
 //   - mm runs `condatainer env` with its arguments.
-//   - After install, update or remove it evaluates `condatainer env reactivate` for the same shell.
+//   - After install, update or remove it evaluates `condatainer env reactivate` for the same shell, unless only help was asked for.
 func MMFunction(shell Shell) string {
 	if shell == ShellFish {
 		return `function mm
     condatainer env $argv; or return
+    contains -- -h $argv; or contains -- --help $argv; and return
     switch $argv[1]
         case install update remove
             condatainer env reactivate --shell fish | source
@@ -26,6 +27,7 @@ end
 	}
 	return fmt.Sprintf(`mm() {
     condatainer env "$@" || return
+    case " $* " in *" -h "*|*" --help "*) return ;; esac
     case "$1" in
         install|update|remove) eval "$(condatainer env reactivate --shell %s)" ;;
     esac

@@ -1,15 +1,13 @@
 package cmd
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
-	"os/exec"
-	"strconv"
 	"strings"
-	"syscall"
 
-	"github.com/condatainer/condatainer/internal/config"
-	"github.com/condatainer/condatainer/internal/server"
+	"github.com/condatainer/condatainer/internal/nodeproc"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/spf13/cobra"
 )
@@ -30,74 +28,80 @@ var serverStopCmd = &cobra.Command{
 			return err
 		}
 
-		nodePattern := serverStopNodeFlag
-		if nodePattern == "" && len(args) > 0 {
-			nodePattern = args[0]
+		pattern := serverStopNodeFlag
+		if pattern == "" && len(args) > 0 {
+			pattern = args[0]
 		}
-
-		currentHost, _ := os.Hostname()
-
-		// No pattern or pattern matches local host → stop local server.
-		if nodePattern == "" || matchHost(nodePattern, currentHost) {
-			pidFile := config.GetServerPidFilePath()
-			ss, err := server.ReadState(pidFile)
-			if err != nil {
-				utils.PrintMessage("Server is not running.")
-				return nil
-			}
-			p, err := os.FindProcess(ss.PID)
-			if err != nil || p.Signal(syscall.Signal(0)) != nil {
-				utils.PrintMessage("Server is not running (stale PID file).")
-				os.Remove(pidFile)
-				return nil
-			}
-			if err := p.Signal(syscall.SIGTERM); err != nil {
-				return fmt.Errorf("sending SIGTERM to PID %d: %w", ss.PID, err)
-			}
-			utils.PrintSuccess("Server (PID %d) stopped.", ss.PID)
-			return nil
-		}
-
-		// Pattern given → scan all PID files and stop on matching remote host.
-		for _, pidFile := range config.ListServerPidFiles() {
-			ss, err := server.ReadState(pidFile)
-			if err != nil {
-				continue
-			}
-			if !matchHost(nodePattern, ss.Host) {
-				continue
-			}
-			if err := stopRemoteServer(ss); err != nil {
-				return fmt.Errorf("stopping server on %s: %w", ss.Host, err)
-			}
-			utils.PrintSuccess("Server on %s (PID %d) stopped.", ss.Host, ss.PID)
-			return nil
-		}
-
-		utils.PrintMessage("No server found matching %q.", nodePattern)
-		return nil
+		return stopServer(cmd.Context(), pattern)
 	},
 }
 
 var serverStopNodeFlag string
 
 func init() {
-	serverStopCmd.Flags().StringVarP(&serverStopNodeFlag, "node", "n", "", "Login node to stop (partial match, e.g. login2)")
+	serverStopCmd.Flags().StringVarP(&serverStopNodeFlag, "node", "n", "", "Login node to stop the server on, e.g. login2")
 }
 
-// matchHost reports whether pattern partially matches hostname.
-// Exact match, or hostname starts with pattern+"." (subdomain prefix), or contains.
-func matchHost(pattern, hostname string) bool {
-	if hostname == pattern {
-		return true
+var (
+	errNoServerMatch      = errors.New("no server on a node that matches")
+	errManyServersMatched = errors.New("more than one node matches")
+)
+
+// stopServer stops the server of the node that pattern names, or of this node when it is empty.
+//   - The PID file goes only when the server is known to be gone. One on a node that cannot be reached may still run.
+func stopServer(ctx context.Context, pattern string) error {
+	here, _ := os.Hostname()
+	node, err := findServer(serverNodes(), pattern, here)
+	if errors.Is(err, errNoServerMatch) && pattern == "" {
+		utils.PrintMessage("Server is not running on %s", here)
+		return nil
 	}
-	if strings.HasPrefix(hostname, pattern+".") {
-		return true
+	if err != nil {
+		return err
 	}
-	return strings.Contains(hostname, pattern)
+	switch err := node.Proc().Stop(ctx); {
+	case errors.Is(err, nodeproc.ErrNotRunning):
+		os.Remove(node.pidFile) //nolint:errcheck
+		utils.PrintMessage("Server on %s had already ended", node.Host)
+		return nil
+	case errors.Is(err, nodeproc.ErrNodeUnreachable):
+		return serverUnknown(node, err)
+	case err != nil:
+		return fmt.Errorf("cannot stop the server on %s (PID %d): %w", node.Host, node.PID, err)
+	}
+	utils.PrintSuccess("Server on %s (PID %d) stopped", node.Host, node.PID)
+	return nil
 }
 
-// stopRemoteServer sends SIGTERM to a server on a remote login node via SSH.
-func stopRemoteServer(ss *config.ServerState) error {
-	return exec.Command("ssh", ss.Host, "kill", "-TERM", strconv.Itoa(ss.PID)).Run()
+// findServer returns the one server whose node matches pattern, or that is on here when pattern is empty.
+//   - A full name, or the name before the first dot, wins over a part of a name.
+func findServer(nodes []serverNode, pattern, here string) (serverNode, error) {
+	var full, part []serverNode
+	for _, n := range nodes {
+		switch {
+		case pattern == "":
+			if n.Host == here {
+				return n, nil
+			}
+		case n.Host == pattern || strings.HasPrefix(n.Host, pattern+"."):
+			full = append(full, n)
+		case strings.Contains(n.Host, pattern):
+			part = append(part, n)
+		}
+	}
+	found := full
+	if len(found) == 0 {
+		found = part
+	}
+	switch len(found) {
+	case 0:
+		return serverNode{}, fmt.Errorf("%w: %s", errNoServerMatch, pattern)
+	case 1:
+		return found[0], nil
+	}
+	var hosts []string
+	for _, n := range found {
+		hosts = append(hosts, n.Host)
+	}
+	return serverNode{}, fmt.Errorf("%w %s: %s", errManyServersMatched, pattern, strings.Join(hosts, ", "))
 }

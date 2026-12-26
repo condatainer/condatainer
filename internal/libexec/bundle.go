@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"path"
@@ -35,6 +36,9 @@ var (
 // stagingName is the directory inside the toolchain where an update unpacks before installing.
 // It is inside so that renaming a staged file into place never crosses a filesystem.
 const stagingName = ".staging"
+
+// prevName is the directory inside the toolchain that keeps the last replaced version of each package.
+const prevName = ".prev"
 
 // release is the part of a GitHub release this package reads.
 type release struct {
@@ -119,7 +123,7 @@ func installBundle(ctx context.Context, target, version string, force bool) erro
 		return err
 	}
 	if !force && previous.Apptainer == apptainerVersion && (previous.Archive == "" || previous.Archive == digest) {
-		utils.PrintMessage("apptainer %s is already installed. Use --force to reinstall.", apptainerVersion)
+		utils.PrintMessage("apptainer %s is already installed.", apptainerVersion)
 		return nil
 	}
 	if size := rel.assetSize(archive); size > 0 {
@@ -208,7 +212,7 @@ func fetchRelease(ctx context.Context, version, arch string) (release, error) {
 	}
 	tag, err := pickTag(tags, version)
 	if err != nil {
-		return release{}, fmt.Errorf("apptainer bundle: %w", err)
+		return release{}, err
 	}
 	return rels[slices.Index(tags, tag)], nil
 }
@@ -437,15 +441,12 @@ func writeManifest(dir string, m manifest) error {
 
 // replaceFiles moves the unpacked tree into target.
 //   - Each file and new directory also gets the group bits of the directory it lands in, as every other install does.
-//   - Files that the previous bundle had and the new one lacks are removed first.
+//   - The files of the previous bundle are kept in .prev/ first.
 //   - Each file is renamed over its old one, so a running process keeps the old inode.
+//   - Files that the previous bundle had and the new one lacks are removed once the new ones are in place.
 //   - The manifest goes last: a failure before it leaves the previous manifest, and running the update again repairs the install.
 func replaceFiles(target, tree string, previous, next manifest) error {
-	for name := range previous.Files {
-		if _, kept := next.Files[name]; !kept {
-			os.Remove(filepath.Join(target, filepath.FromSlash(name))) //nolint:errcheck // already gone is fine
-		}
-	}
+	keepPrevious(target, PackageApptainer, slices.Sorted(maps.Keys(previous.Files)))
 	err := filepath.WalkDir(tree, func(src string, d os.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -456,6 +457,9 @@ func replaceFiles(target, tree string, previous, next manifest) error {
 		}
 		dst := filepath.Join(target, rel)
 		if d.IsDir() {
+			if _, file := previous.Files[filepath.ToSlash(rel)]; file {
+				os.Remove(dst) //nolint:errcheck // makeDir reports a file that stays
+			}
 			return makeDir(dst)
 		}
 		if d.Type()&os.ModeSymlink != 0 {
@@ -479,5 +483,33 @@ func replaceFiles(target, tree string, previous, next manifest) error {
 	if err != nil {
 		return err
 	}
+	for name := range previous.Files {
+		if _, kept := next.Files[name]; !kept {
+			os.Remove(filepath.Join(target, filepath.FromSlash(name))) //nolint:errcheck // already gone is fine
+		}
+	}
 	return os.Rename(filepath.Join(tree, manifestName), filepath.Join(target, manifestName))
+}
+
+// keepPrevious hardlinks the installed files of a package into .prev/<pkg>/, in place of what is there.
+//   - A program on another node that still runs an old file keeps one to read.
+//   - Best effort: an update goes on without the copies, as on a filesystem with no hard links.
+func keepPrevious(target, pkg string, names []string) {
+	prev := filepath.Join(target, prevName, pkg)
+	err := utils.RemoveAllWritable(prev)
+	for _, name := range names {
+		if err != nil {
+			break
+		}
+		installed, kept := filepath.Join(target, filepath.FromSlash(name)), filepath.Join(prev, filepath.FromSlash(name))
+		if _, missing := os.Lstat(installed); missing != nil {
+			continue
+		}
+		if err = utils.MkdirAllShared(filepath.Dir(kept)); err == nil {
+			err = os.Link(installed, kept)
+		}
+	}
+	if err != nil {
+		utils.PrintDebug("not keeping the previous %s: %v", pkg, err)
+	}
 }

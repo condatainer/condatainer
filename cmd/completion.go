@@ -94,7 +94,7 @@ func runCompletion(cmd *cobra.Command, args []string) {
 	}
 
 	if completionAlias != "" && !shell.ValidAlias(completionAlias) {
-		ExitWithError("Invalid --alias %q: use letters, digits, '-' or '_' only.", completionAlias)
+		ExitWithError("%v %q: use letters, digits, '-' or '_' only", shell.ErrInvalidAlias, completionAlias)
 	}
 	bin := cmd.Root().Name()
 

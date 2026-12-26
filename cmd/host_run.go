@@ -28,12 +28,12 @@ var hostRunCmd = &cobra.Command{
 - --on login is the node the job was submitted from.
 - Without --stdin the command reads nothing.
 
-It works in a container started from a launch listed in host_run.launch.
-The command runs directly, not through a shell.
-For a pipe on the host, use ` + "`host-run bash -c 'squeue | head'`" + `.`,
+The host_run.launch setting decides which containers have it.
+The command runs directly, not through a shell.`,
 	Example: `  condatainer host-run squeue --me
   condatainer host-run --on login sbatch job.sh
-  condatainer host-run --stdin sbatch < job.sh`,
+  condatainer host-run --stdin sbatch < job.sh
+  condatainer host-run bash -c 'squeue | head'  # A pipe on the host`,
 	Args:         cobra.MinimumNArgs(1),
 	SilenceUsage: true,
 	RunE:         runHostRun,
@@ -41,7 +41,7 @@ For a pipe on the host, use ` + "`host-run bash -c 'squeue | head'`" + `.`,
 
 func init() {
 	rootCmd.AddCommand(hostRunCmd)
-	hostRunCmd.Flags().StringVar(&hostRunOn, "on", "", "Node to run on: localhost, login or a node name (default: host_run.on)")
+	hostRunCmd.Flags().StringVar(&hostRunOn, "on", "", "Node: localhost, login or a name (default: host_run.on)")
 	hostRunCmd.Flags().BoolVar(&hostRunStdin, "stdin", false, "Send standard input, up to 1 MiB")
 	hostRunCmd.Flags().SetInterspersed(false) // Stop flag parsing at the command; its own flags are its own
 }
@@ -64,7 +64,7 @@ func runHostRun(cmd *cobra.Command, args []string) error {
 	}
 	code, err := call.Run(cmd.Context())
 	if err != nil {
-		return fmt.Errorf("host-run: %w", err)
+		return err
 	}
 	if code != 0 {
 		os.Exit(code)
@@ -89,8 +89,8 @@ func callerExecutable(argv []string, self string) string {
 
 // runOnHost runs argv on the host through host-run, from the current directory, and exits with its exit code.
 //   - Output comes back on the streams it was written to.
-//   - flag names the option that asked for it, in the error.
-func runOnHost(ctx context.Context, argv []string, on, flag string) error {
+//   - what names the command or option that asked for it, in the error.
+func runOnHost(ctx context.Context, argv []string, on, what string) error {
 	cwd, err := os.Getwd()
 	if err != nil {
 		return err
@@ -105,7 +105,7 @@ func runOnHost(ctx context.Context, argv []string, on, flag string) error {
 		Stderr: os.Stderr,
 	})
 	if err != nil {
-		return fmt.Errorf("%s runs through host-run: %w", flag, err)
+		return fmt.Errorf("cannot run %s on the host: %w", what, err)
 	}
 	if code != 0 {
 		os.Exit(code)

@@ -36,7 +36,7 @@ var serverWorkerSocket string
 
 func init() {
 	serverWorkerCmd.Flags().StringVar(&serverWorkerSocket, "socket", "", "Socket file to listen on (full path)")
-	settings.AddFlag(serverWorkerCmd.Flags(), "server.worker_idle", "idle")
+	settings.AddFlag(serverWorkerCmd.Flags(), "server.worker_idle", "idle", settings.Usage("Exit when unused for this long; 0 never exits"))
 }
 
 func runServerWorker(cmd *cobra.Command, args []string) error {

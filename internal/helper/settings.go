@@ -1,6 +1,12 @@
 package helper
 
-import "github.com/condatainer/condatainer/internal/settings"
+import (
+	"errors"
+	"net/url"
+	"strings"
+
+	"github.com/condatainer/condatainer/internal/settings"
+)
 
 // How a service on a compute node is reached.
 const (
@@ -44,6 +50,12 @@ var (
 		settings.Values(HelperURLAuto, HelperURLPath, HelperURLSubdomain),
 		settings.Default(HelperURLAuto), settings.Order(5),
 		settings.Help("How a helper's link is served. auto serves a helper that declares a path mode under /h/{id}/ and any other at {id}.localhost. path does the same and refuses a helper with no path mode. subdomain serves every helper at {id}.localhost. A run keeps the mode it started with."))
+
+	keySiteURL = settings.String("server.site_url",
+		settings.Order(6),
+		settings.Normalize(func(s string) string { return strings.TrimRight(s, "/") }),
+		settings.Validate(validateSiteURL), settings.Accepts("a web address, such as https://cnt.example.org"),
+		settings.Help("The address of the site's dashboard. When set, the helper commands print its links and start no server of the user's own."))
 )
 
 func init() {
@@ -74,6 +86,19 @@ func HelperURL() string {
 		return helperURLOverride
 	}
 	return keyHelperURL.Get()
+}
+
+// SiteURL is the address of the site's dashboard with no slash at the end, or empty when the site has none.
+func SiteURL() string { return keySiteURL.Get() }
+
+// validateSiteURL accepts the root of a web address, since the site's dashboard is served at the root.
+func validateSiteURL(text string) error {
+	u, err := url.Parse(text)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" ||
+		strings.Trim(u.Path, "/") != "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
+		return errors.New("it must be a web address with no path, such as https://cnt.example.org")
+	}
+	return nil
 }
 
 // Notification is how a helper reports that it is ready.

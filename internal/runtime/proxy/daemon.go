@@ -28,14 +28,21 @@ import (
 // establishTunnel is EstablishTunnel, a variable so a test can name a tunnel.
 var establishTunnel = EstablishTunnel
 
+// ReadyReport is what a daemon writes to its parent once the proxy runs. Anything else is why it did not start.
+const ReadyReport = "ready"
+
+// ErrPortTaken reports a port that another program listens on.
+var ErrPortTaken = errors.New("the port is in use")
+
 // RunDaemon starts a dual-protocol (SOCKS5 + HTTP) proxy on the visible port, in front of an SSH tunnel.
-//   - Every start makes a token, which a caller sends as its password and which is kept in the PID file.
+//   - A caller sends token as its password. It is kept in the PID file, and an empty one is replaced by a new one.
 //   - localOnly=false is shared mode: the proxy binds 0.0.0.0:port and writes an NFS PID file.
 //   - localOnly=true is per-job mode: it binds 127.0.0.1:port and writes a node-local PID file.
-//   - reportFd, if > 0, is a pipe back to the parent. The daemon closes it once the tunnel and PID file are ready, or writes an error first if startup fails. The parent blocks on it instead of polling.
-//   - It blocks until SIGTERM or SIGINT or the tunnel ends, then removes the PID file and socket.
-//   - A shared proxy appends its start and its end, with the reason, to its log. A per-job proxy prints its end to stderr, which is the job log when the parent handed it one.
-func RunDaemon(sshDest string, port int, localOnly bool, reportFd int) error {
+//   - reportFd, if > 0, is a pipe back to the parent. The daemon writes ReadyReport once the port, tunnel and PID file are ready, or the error if startup fails, and closes it. The parent blocks on it instead of polling.
+//   - A tunnel that is lost is opened again behind the same port and token, for a few tries. The PID file holds since when it is lost.
+//   - It blocks until SIGTERM or SIGINT, or until no try is left, then removes the PID file and socket.
+//   - A shared proxy writes its events to its log. A per-job proxy prints them to stderr, which is the job log when the parent handed it one.
+func RunDaemon(sshDest string, port int, localOnly bool, reportFd int, token string) error {
 	var sockPath, pidPath, pidHost string
 	if localOnly {
 		if _, err := config.EnsureTmpDir(); err != nil {
@@ -59,23 +66,16 @@ func RunDaemon(sshDest string, port int, localOnly bool, reportFd int) error {
 			slog.Default().Debug("proxy log not written", "err", err)
 		}
 	}
-	// ended notes the end of the proxy once. A per-job proxy prints it, as a warning when the tunnel ended.
-	var endOnce sync.Once
-	ended := func(reason string, tunnelEnded bool) {
-		endOnce.Do(func() {
-			if !localOnly {
-				record("stopped: " + reason)
-				return
-			}
-			if tunnelEnded {
-				utils.PrintWarning("Proxy stopped at %s: %s", time.Now().Format("2006-01-02 15:04:05"), reason)
-			} else {
-				utils.PrintMessage("Proxy stopped at %s: %s", time.Now().Format("2006-01-02 15:04:05"), reason)
-			}
-		})
+	// tell notes an event of a running proxy: in the log of a shared one, on stderr for a per-job one.
+	tell := func(print func(string, ...any), event, detail string) {
+		if !localOnly {
+			record(event + detail)
+			return
+		}
+		print("Proxy %s at %s%s", event, time.Now().Format("2006-01-02 15:04:05"), detail)
 	}
 
-	// report writes msg to the parent pipe and closes it. Empty msg = success (EOF).
+	// report writes msg to the parent pipe and closes it.
 	var reportPipe *os.File
 	if reportFd > 0 {
 		reportPipe = os.NewFile(uintptr(reportFd), "report")
@@ -84,67 +84,118 @@ func RunDaemon(sshDest string, port int, localOnly bool, reportFd int) error {
 		if reportPipe == nil {
 			return
 		}
-		if msg != "" {
-			fmt.Fprint(reportPipe, msg) //nolint:errcheck
-		}
+		fmt.Fprint(reportPipe, msg) //nolint:errcheck
 		reportPipe.Close()
 		reportPipe = nil
 	}
 
+	// failed notes a start that failed, in the log and to the parent.
+	failed := func(err error) error {
+		record("start failed: " + err.Error())
+		report(err.Error())
+		return err
+	}
+
+	// The port is taken before anything says the proxy runs.
+	bind := "0.0.0.0"
+	if localOnly {
+		bind = "127.0.0.1"
+	}
+	ln, err := net.Listen("tcp", net.JoinHostPort(bind, strconv.Itoa(port)))
+	if err != nil {
+		if errors.Is(err, syscall.EADDRINUSE) {
+			err = fmt.Errorf("%w: %d", ErrPortTaken, port)
+		}
+		return failed(err)
+	}
+	defer ln.Close()
+
 	tunnel, err := establishTunnel(sshDest, sockPath, "")
 	if err != nil {
-		msg := fmt.Sprintf("no working tunnel to %s: %v", sshDest, err)
-		record("start failed: " + msg)
-		report(msg)
-		return fmt.Errorf("no working tunnel to %s: %w", sshDest, err)
+		return failed(fmt.Errorf("no working tunnel to %s: %w", sshDest, err))
 	}
-	defer tunnel.Stop()
 	slog.Default().Debug("proxy tunnel established", "method", tunnel.Method)
 
-	token, err := newToken()
-	if err != nil {
-		record(fmt.Sprintf("start failed: no token: %v", err))
-		report(fmt.Sprintf("no token: %v", err))
-		return fmt.Errorf("no token: %w", err)
+	if token == "" {
+		if token, err = newToken(); err != nil {
+			tunnel.Stop()
+			return failed(fmt.Errorf("cannot make a token: %w", err))
+		}
 	}
-	if err := WritePidFileAt(pidPath, ProxyState{
+	// A stop can come as soon as the PID file is there.
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT)
+	state := ProxyState{
 		Host:  pidHost,
 		Via:   sshDest,
 		Port:  port,
 		PID:   os.Getpid(),
 		Token: token,
-	}); err != nil {
-		record(fmt.Sprintf("start failed: failed to write PID file: %v", err))
-		report(fmt.Sprintf("failed to write PID file: %v", err))
-		return fmt.Errorf("failed to write PID file: %w", err)
 	}
-	defer os.Remove(pidPath)
+	if err := WritePidFileAt(pidPath, state); err != nil {
+		tunnel.Stop()
+		return failed(fmt.Errorf("cannot write the PID file: %w", err))
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	// pidMu keeps a late update from writing the PID file again after its removal.
+	var pidMu sync.Mutex
+	defer func() {
+		cancel()
+		pidMu.Lock()
+		defer pidMu.Unlock()
+		removeOwnPidFile(pidPath, pidHost)
+	}()
+	setLost := func(since string) {
+		pidMu.Lock()
+		defer pidMu.Unlock()
+		if ctx.Err() != nil || !ownPidFile(pidPath, pidHost) {
+			return
+		}
+		state.LostSince = since
+		if err := WritePidFileAt(pidPath, state); err != nil {
+			slog.Default().Debug("proxy PID file not updated", "err", err)
+		}
+	}
 
 	record(fmt.Sprintf("started on port %d via %s", port, sshDest))
-	// Signal parent: tunnel up and PID file written.
-	report("")
+	report(ReadyReport)
 
-	ctx, cancel := context.WithCancel(context.Background())
-	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT)
+	l := newLink(tunnel,
+		func() (*Tunnel, error) { return establishTunnel(sshDest, sockPath, "") },
+		func(why error) {
+			setLost(time.Now().Format("2006-01-02 15:04:05"))
+			tell(utils.PrintWarning, "lost its connection to "+sshDest, fmt.Sprintf(" and is reconnecting: %v", why))
+		},
+		func() {
+			setLost("")
+			tell(utils.PrintMessage, "reconnected to "+sshDest, "")
+		})
+	kept := make(chan struct{})
+	go func() {
+		defer close(kept)
+		if err := l.keep(ctx); err != nil {
+			tell(utils.PrintWarning, "stopped", fmt.Sprintf(": no connection to %s after %d tries: %v", sshDest, reconnectTries, err))
+			cancel()
+		}
+	}()
 	go func() {
 		select {
 		case s := <-sig:
-			ended("signal "+s.String(), false)
-		case <-tunnel.Done: // tunnel exited unexpectedly
-			ended(fmt.Sprintf("tunnel closed: %v", tunnel.Why()), true)
+			tell(utils.PrintMessage, "stopped", ": signal "+s.String())
+			cancel()
+		case <-ctx.Done():
 		}
-		cancel()
-		tunnel.Stop()
 	}()
 
-	bind := "0.0.0.0"
-	if localOnly {
-		bind = "127.0.0.1"
-	}
-	err = RunProxy(ctx, fmt.Sprintf("%s:%d", bind, port), tunnel.Dial, token)
+	err = RunProxy(ctx, ln, l.Dial, token)
 	if err != nil {
-		ended(err.Error(), true)
+		tell(utils.PrintWarning, "stopped", ": "+err.Error())
+	}
+	cancel()
+	// A try to reconnect can take longer than a stop waits. The end of the process closes it.
+	select {
+	case <-kept:
+	case <-time.After(time.Second):
 	}
 	return err
 }

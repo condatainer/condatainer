@@ -7,6 +7,17 @@ The dashboard HTTP server and the reverse proxy to helper services.
 - The server listens on `127.0.0.1` only. A remote user reaches it through an SSH port forward.
 - A helper link carries the port of the browser's address bar, not the server's own. A forward may use a different local port.
 
+## PID file
+
+- Each login node has its own file in the shared state directory, so a server can be found and stopped from another node.
+- The file is the only way to find a server, so it goes only when the server is known to be gone.
+  - Another node is asked over SSH. One that cannot be reached is reported as unknown, and its file stays.
+  - A PID is a server only when its command line says so. After a restart of the node the number can belong to another program.
+- A stop waits for the server to end. A restart that did not would find the old server still on its port.
+- The port of the first start is saved, picked or given. An SSH forward and the browser's sign-in both hold for one port only.
+  - It is saved once the server runs on it, so a port that cannot be used is never kept.
+  - A port that is in use is an error. A server on another port could not be reached through the user's forward.
+
 ## Socket worker
 
 - `server worker --socket PATH` serves the dashboard on a Unix socket. File permissions are the whole lock, so it asks for no token.

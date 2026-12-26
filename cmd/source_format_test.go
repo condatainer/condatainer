@@ -15,7 +15,7 @@ func TestSourceFormat(t *testing.T) {
 	sourceTree(t, unformatted)
 	resetSourceFormat()
 	out, err := run(t, "source", "format", "--check", ".")
-	if err == nil || !strings.Contains(err.Error(), "1 of 1 file(s) need formatting") || out != "recipes/tool/1.0\n" {
+	if err == nil || !strings.Contains(err.Error(), "1 of 1 file not formatted") || out != "recipes/tool/1.0\n" {
 		t.Errorf("out = %q, err = %v", out, err)
 	}
 	if data, _ := os.ReadFile("recipes/tool/1.0"); string(data) != unformatted {

@@ -17,6 +17,10 @@ Runs the lifecycle of a helper service job: resolve params, check overlays, subm
   - `path` refuses a helper that declares no path mode. `subdomain` ignores the declaration and passes no prefix.
   - A path run gets `CNT_HELPER_BASE_PATH`, `/h/{id}`. A script works with it unset, since an older client sets none.
   - The browser's landing URL plays no part. A path link is relative, so it holds on any host.
+- `server.site_url` says that the site has a dashboard. Nothing on a login node can show it: the worker's socket is on the web host, and an idle worker exits.
+  - A run the site can open starts no server of the user's own, and has the link of the site.
+  - A run with no path mode, or with no job, cannot be opened there and still starts one.
+  - A server that already runs on this node wins, since the user started it.
 - Headers are read by `helperscript`, one decode of the whole block. A line that does not read refuses the run and names its line.
 - Account and partition resolve the same way on every entry point: flag or dashboard field, then config.
   - A rerun from history fills them as a typed flag does, so they win over the saved config.

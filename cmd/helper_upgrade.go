@@ -41,7 +41,7 @@ func init() {
 func runHelperUpgrade(cmd *cobra.Command, args []string) error {
 	refuseInsideJob(cmd)
 	ctx := cmd.Context()
-	plan, err := helper.PlanUpgrade(ctx, args, helperLayerFlag(cmd), os.Stdout)
+	plan, err := helper.PlanUpgrade(ctx, args, helperLayerFlag(cmd))
 	if err != nil {
 		return err
 	}
@@ -53,7 +53,7 @@ func runHelperUpgrade(cmd *cobra.Command, args []string) error {
 		if !utils.IsInteractiveShell() {
 			return fmt.Errorf("`condatainer helper upgrade` asks first, and there is no terminal here; run it in a terminal or pass `-y`")
 		}
-		if !utils.ConfirmDefaultYes(ctx, os.Stdout, fmt.Sprintf("Replace %d helper(s)? [Y/n] ", replace)) {
+		if !utils.ConfirmDefaultYes(ctx, os.Stdout, fmt.Sprintf("Replace %s? [Y/n]: ", utils.Count(replace, "helper"))) {
 			return nil
 		}
 	}

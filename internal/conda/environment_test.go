@@ -1,6 +1,7 @@
 package conda
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -39,7 +40,7 @@ func TestResolveEnvironmentReadAndWrite(t *testing.T) {
 	if env.Writable {
 		t.Fatal("read-only environment reported writable")
 	}
-	if _, err := ResolveEnvironment(true); err == nil || !strings.Contains(err.Error(), "read-only") {
+	if _, err := ResolveEnvironment(true); !errors.Is(err, ErrNotWritable) {
 		t.Fatalf("write resolution error = %v", err)
 	}
 
@@ -56,7 +57,7 @@ func TestResolveEnvironmentReadAndWrite(t *testing.T) {
 func TestResolveEnvironmentRequiresContainer(t *testing.T) {
 	t.Setenv("IN_CONDATAINER", "")
 	t.Setenv("CNT_CONDA_ROOT", t.TempDir())
-	if _, err := ResolveEnvironment(false); err == nil || !strings.Contains(err.Error(), "inside CondaTainer") {
+	if _, err := ResolveEnvironment(false); !errors.Is(err, ErrNotInContainer) {
 		t.Fatalf("error = %v", err)
 	}
 }
@@ -67,7 +68,7 @@ func TestResolveEnvironmentReportsUninitialized(t *testing.T) {
 	t.Setenv("CNT_CONDA_ROOT", root)
 	t.Setenv("CNT_CONDA_WRITABLE", "1")
 
-	if _, err := ResolveEnvironment(false); err == nil || !strings.Contains(err.Error(), "not initialized") {
+	if _, err := ResolveEnvironment(false); !errors.Is(err, ErrEmpty) || !strings.Contains(err.Error(), "env install") {
 		t.Fatalf("read resolution error = %v", err)
 	}
 	if _, err := os.Stat(root); !os.IsNotExist(err) {
@@ -82,7 +83,7 @@ func TestResolveEnvironmentReportsExistingButUninitializedRoot(t *testing.T) {
 	t.Setenv("CNT_CONDA_ROOT", root)
 	t.Setenv("CNT_CONDA_WRITABLE", "1")
 
-	if _, err := ResolveEnvironment(false); err == nil || !strings.Contains(err.Error(), "not initialized") {
+	if _, err := ResolveEnvironment(false); !errors.Is(err, ErrEmpty) || !strings.Contains(err.Error(), "env install") {
 		t.Fatalf("read resolution error = %v", err)
 	}
 }
@@ -117,7 +118,7 @@ func TestResolveInstallEnvironmentRequiresWritableOverlay(t *testing.T) {
 	t.Setenv("CNT_CONDA_ROOT", root)
 	t.Setenv("CNT_CONDA_WRITABLE", "0")
 
-	if _, err := ResolveInstallEnvironment(); err == nil || !strings.Contains(err.Error(), "read-only") {
+	if _, err := ResolveInstallEnvironment(); !errors.Is(err, ErrNotWritable) {
 		t.Fatalf("install resolution error = %v", err)
 	}
 	if _, err := os.Stat(root); !os.IsNotExist(err) {

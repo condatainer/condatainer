@@ -34,13 +34,13 @@ Exits 1 when it finds a problem.`,
 			fmt.Fprintln(cmd.OutOrStdout(), f)
 		}
 		if n := res.Errors(); n > 0 {
-			return fmt.Errorf("%d problem(s) in %d file(s) checked: no index written", n, res.Checked)
+			return fmt.Errorf("%s in %s; no index written", utils.Count(n, "problem"), utils.Count(res.Checked, "file"))
 		}
 		if len(out.Changed) == 0 {
-			utils.PrintMessage("Index is current: %d recipe(s), %d helper(s)", out.Recipes, out.Helpers)
+			utils.PrintMessage("Index is current: %s, %s", utils.Count(out.Recipes, "recipe"), utils.Count(out.Helpers, "helper"))
 			return nil
 		}
-		utils.PrintMessage("Indexed %d recipe(s) and %d helper(s): %d file(s) written", out.Recipes, out.Helpers, len(out.Changed))
+		utils.PrintMessage("Indexed %s and %s: %s written", utils.Count(out.Recipes, "recipe"), utils.Count(out.Helpers, "helper"), utils.Count(len(out.Changed), "file"))
 		return nil
 	},
 }

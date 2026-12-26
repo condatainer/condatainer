@@ -1,12 +1,16 @@
 package cmd
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -24,8 +28,8 @@ var selfUpdateCmd = &cobra.Command{
 - The replaced binary is kept as a hidden .prev beside it.
 - Set GITHUB_TOKEN for a higher GitHub request limit.`,
 	Example: `  condatainer self-update        # Update to the latest stable version
-  condatainer self-update --yes
-  condatainer self-update -f`,
+  condatainer self-update --dev  # Or to a newer pre-release
+  condatainer self-update -f     # Without asking`,
 	Args:         cobra.NoArgs,
 	SilenceUsage: true,
 	RunE:         runSelfUpdate,
@@ -38,8 +42,8 @@ var (
 
 func init() {
 	rootCmd.AddCommand(selfUpdateCmd)
-	selfUpdateCmd.Flags().BoolVarP(&selfUpdateForce, "force", "f", false, "Force update even if already on latest version")
-	selfUpdateCmd.Flags().BoolVar(&selfUpdateDev, "dev", false, "Include pre-release versions")
+	selfUpdateCmd.Flags().BoolVarP(&selfUpdateForce, "force", "f", false, "Do not ask, and replace the same or a newer version too")
+	selfUpdateCmd.Flags().BoolVar(&selfUpdateDev, "dev", false, "Include pre-releases")
 }
 
 // authorizeGitHub sends GITHUB_TOKEN, when it is set, with a request to the GitHub API and to no other host.
@@ -49,55 +53,71 @@ func authorizeGitHub(req *http.Request) {
 	}
 }
 
-func runSelfUpdate(cmd *cobra.Command, args []string) error {
-	// Get current executable path
-	exePath, err := os.Executable()
+// githubReleases is where the releases are described, replaceable by tests.
+var githubReleases = "https://api.github.com/repos/" + config.GitHubRepo + "/releases"
+
+var errNoRelease = errors.New("no release found")
+
+// selfRelease is the part of a GitHub release that an update reads.
+type selfRelease struct {
+	TagName    string             `json:"tag_name"`
+	Draft      bool               `json:"draft"`
+	Prerelease bool               `json:"prerelease"`
+	Assets     []selfReleaseAsset `json:"assets"`
+}
+
+type selfReleaseAsset struct {
+	Name               string `json:"name"`
+	Size               int64  `json:"size"`
+	BrowserDownloadURL string `json:"browser_download_url"`
+}
+
+// binary is the asset for this system, named condatainer_<os>_<arch>.
+func (r selfRelease) binary() (selfReleaseAsset, error) {
+	name := fmt.Sprintf("condatainer_%s_%s", runtime.GOOS, runtime.GOARCH)
+	for _, a := range r.Assets {
+		if a.Name == name {
+			return a, nil
+		}
+	}
+	return selfReleaseAsset{}, fmt.Errorf("release %s has no binary for %s/%s", r.TagName, runtime.GOOS, runtime.GOARCH)
+}
+
+// newestRelease finds the latest stable release, or with dev the highest version of all, pre-releases included.
+func newestRelease(ctx context.Context, dev bool) (selfRelease, error) {
+	if !dev {
+		var latest selfRelease
+		err := getRelease(ctx, githubReleases+"/latest", &latest)
+		return latest, err
+	}
+	var all []selfRelease
+	if err := getRelease(ctx, githubReleases+"?per_page=100", &all); err != nil {
+		return selfRelease{}, err
+	}
+	all = slices.DeleteFunc(all, func(r selfRelease) bool { return r.Draft || !semver.IsValid(r.TagName) })
+	if len(all) == 0 {
+		return selfRelease{}, errNoRelease
+	}
+	return slices.MaxFunc(all, func(a, b selfRelease) int { return compareVersions(a.TagName, b.TagName) }), nil
+}
+
+// getRelease reads the JSON at address into out.
+func getRelease(ctx context.Context, address string, out any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
-		return fmt.Errorf("failed to get executable path: %w", err)
-	}
-
-	// Resolve symlinks
-	exePath, err = filepath.EvalSymlinks(exePath)
-	if err != nil {
-		return fmt.Errorf("failed to resolve symlink: %w", err)
-	}
-	if binDir := filepath.Dir(exePath); !utils.CanWriteToDir(binDir) {
-		return fmt.Errorf("%s is not writable", binDir)
-	}
-
-	// Detect OS and architecture
-	osName := runtime.GOOS
-	arch := runtime.GOARCH
-
-	if selfUpdateDev {
-		utils.PrintNote("Dev mode enabled, including pre-release versions")
-	}
-
-	utils.PrintMessage("Fetching latest release information...")
-
-	// Get release from GitHub API
-	var releaseURL string
-	if selfUpdateDev {
-		// Fetch all releases to find the latest (including pre-releases)
-		releaseURL = fmt.Sprintf("https://api.github.com/repos/%s/releases", config.GitHubRepo)
-	} else {
-		// Fetch only the latest stable release
-		releaseURL = fmt.Sprintf("https://api.github.com/repos/%s/releases/latest", config.GitHubRepo)
-	}
-
-	req, err := http.NewRequestWithContext(cmd.Context(), http.MethodGet, releaseURL, nil)
-	if err != nil {
-		return fmt.Errorf("failed to fetch release information: %w", err)
+		return err
 	}
 	authorizeGitHub(req)
 	resp, err := (&http.Client{Timeout: time.Minute}).Do(req)
 	if err != nil {
-		return fmt.Errorf("failed to fetch release information: %w", err)
+		if bad := (*url.Error)(nil); errors.As(err, &bad) {
+			err = bad.Err // the message says what was read, so the request is left out
+		}
+		return fmt.Errorf("cannot look up the releases on GitHub: %w", err)
 	}
 	defer resp.Body.Close()
-
 	if resp.StatusCode != http.StatusOK {
-		err := fmt.Errorf("failed to fetch release: HTTP %d", resp.StatusCode)
+		err := fmt.Errorf("cannot look up the releases on GitHub: HTTP %d", resp.StatusCode)
 		if resp.StatusCode == http.StatusForbidden && resp.Header.Get("X-RateLimit-Remaining") == "0" {
 			err = fmt.Errorf("%w, the request limit is used up", err)
 			if os.Getenv("GITHUB_TOKEN") == "" {
@@ -106,110 +126,71 @@ func runSelfUpdate(cmd *cobra.Command, args []string) error {
 		}
 		return err
 	}
+	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+		return fmt.Errorf("cannot read the list of releases: %w", err)
+	}
+	return nil
+}
 
-	type releaseAsset struct {
-		Name               string `json:"name"`
-		Size               int64  `json:"size"`
-		BrowserDownloadURL string `json:"browser_download_url"`
+func runSelfUpdate(cmd *cobra.Command, args []string) error {
+	exePath, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("cannot find the condatainer binary: %w", err)
+	}
+	if exePath, err = filepath.EvalSymlinks(exePath); err != nil {
+		return fmt.Errorf("cannot find the condatainer binary: %w", err)
+	}
+	if binDir := filepath.Dir(exePath); !utils.CanWriteToDir(binDir) {
+		return fmt.Errorf("%s is not writable", binDir)
 	}
 
-	type releaseInfo struct {
-		TagName    string         `json:"tag_name"`
-		Prerelease bool           `json:"prerelease"`
-		Assets     []releaseAsset `json:"assets"`
+	utils.PrintMessage("Looking up the latest release")
+	release, err := newestRelease(cmd.Context(), selfUpdateDev)
+	if err != nil {
+		return err
 	}
+	current, latest := "v"+config.Version, release.TagName
 
-	var release releaseInfo
-
-	if selfUpdateDev {
-		// Parse array of releases and find the latest
-		var releases []releaseInfo
-		if err := json.NewDecoder(resp.Body).Decode(&releases); err != nil {
-			return fmt.Errorf("failed to parse release information: %w", err)
-		}
-
-		if len(releases) == 0 {
-			return fmt.Errorf("no releases found")
-		}
-
-		// The releases are already sorted by creation date (newest first)
-		// Take the first one (latest release, stable or pre-release)
-		release = releases[0]
-	} else {
-		// Parse single latest stable release
-		if err := json.NewDecoder(resp.Body).Decode(&release); err != nil {
-			return fmt.Errorf("failed to parse release information: %w", err)
-		}
-	}
-
-	// Check if already on latest version
-	currentVersion := "v" + config.Version
-	latestVersion := strings.TrimSpace(release.TagName)
-
-	// Compare versions semantically; if parsing fails we assume the
-	// latest version is newer (so we update).
-	cmp := compareVersions(currentVersion, latestVersion)
-
-	if cmp >= 0 && !selfUpdateForce {
-		// Current version >= latest version (equal or newer)
+	if cmp := compareVersions(current, latest); cmp >= 0 && !selfUpdateForce {
 		if cmp == 0 {
-			utils.PrintSuccess("Already on the latest version %s!", latestVersion)
+			utils.PrintSuccess("Already on the latest version %s", latest)
 		} else {
-			utils.PrintSuccess("Already on a newer version %s (latest: %s)",
-				currentVersion, latestVersion)
+			utils.PrintSuccess("Already on a newer version %s (latest: %s)", current, latest)
 		}
 		return nil
 	}
-
-	utils.PrintMessage("Current version: %s", currentVersion)
-	if release.Prerelease {
-		utils.PrintMessage("Latest pre-release: %s", latestVersion)
-	} else {
-		utils.PrintMessage("Latest version: %s", latestVersion)
+	asset, err := release.binary()
+	if err != nil {
+		return err
 	}
 
-	// Ask for confirmation unless global --yes flag or --force flag is provided
+	utils.PrintMessage("Current version: %s", current)
+	if release.Prerelease {
+		utils.PrintMessage("Latest pre-release: %s", latest)
+	} else {
+		utils.PrintMessage("Latest version: %s", latest)
+	}
 	if !utils.ShouldAnswerYes() && !selfUpdateForce {
-		if !utils.Confirm(cmd.Context(), os.Stdout, "Update to the latest version? [y/N]: ") {
+		if !utils.Confirm(cmd.Context(), os.Stdout, fmt.Sprintf("Update to %s? [y/N]: ", latest)) {
 			return nil
 		}
 	}
 
-	// Find matching binary for current OS/arch
-	// Expected format: condatainer_{os}_{arch} (e.g., condatainer_linux_amd64)
-	binaryName := fmt.Sprintf("condatainer_%s_%s", osName, arch)
-	var asset *releaseAsset
-	for i := range release.Assets {
-		if release.Assets[i].Name == binaryName {
-			asset = &release.Assets[i]
-			break
-		}
-	}
-
-	if asset == nil {
-		return fmt.Errorf("no binary found for %s/%s in release %s", osName, arch, release.TagName)
-	}
-
-	utils.PrintMessage("Downloading condatainer %s for %s/%s...", release.TagName, osName, arch)
-
+	utils.PrintMessage("Downloading condatainer %s", latest)
 	tempPath := filepath.Join(filepath.Dir(exePath), fmt.Sprintf(".%s.tmp.%d", filepath.Base(exePath), os.Getpid()))
+	defer os.Remove(tempPath) //nolint:errcheck // gone once it is in place
 	if err := utils.DownloadExecutable(cmd.Context(), asset.BrowserDownloadURL, tempPath); err != nil {
-		os.Remove(tempPath)
-		return fmt.Errorf("failed to download latest version: %w", err)
+		return fmt.Errorf("cannot download condatainer %s: %w", latest, err)
 	}
 	if info, err := os.Stat(tempPath); err != nil || info.Size() != asset.Size {
-		os.Remove(tempPath)
-		return fmt.Errorf("the downloaded binary is incomplete; run the update again")
+		return errors.New("the downloaded binary is incomplete; run the update again")
 	}
 
 	keepPrevious(exePath)
 	if err := os.Rename(tempPath, exePath); err != nil {
-		os.Remove(tempPath)
-		return fmt.Errorf("failed to replace executable: %w", err)
+		return fmt.Errorf("cannot replace %s: %w", exePath, err)
 	}
-
-	utils.PrintSuccess("CondaTainer updated to %s!", release.TagName)
-
+	utils.PrintSuccess("Updated condatainer to %s", latest)
 	return nil
 }
 

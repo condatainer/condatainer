@@ -40,17 +40,21 @@ The self-provisioned toolchain: one directory holding micromamba and the Apptain
   - Its sha256 is checked before anything is unpacked.
   - It is unpacked into `.staging/` inside the toolchain, so renaming a file into place never crosses a filesystem.
   - Apptainer and squashfs-tools are run from there and checked against their version floors before any installed file changes.
-  - Then each file is renamed over the old one, and `MANIFEST.json` goes last.
+  - Then each file is renamed over the old one, the files the new bundle lacks are removed, and `MANIFEST.json` goes last.
+  - New files go in before old ones are removed, so a container that starts meanwhile misses none.
 - **Replacing files.** `MANIFEST.json` lists every file of the installed bundle.
   - A file of the previous bundle that the new one lacks is removed.
   - A file the manifest never listed is left alone, including `bin/micromamba`.
   - A running process keeps its old inode when a file is renamed over it.
+- **The last version is kept.** The replaced files are hardlinked into `.prev/apptainer/` and `.prev/micromamba/`.
+  - An NFS server may drop a replaced file that a program on another node still runs, and that program then crashes. A second link keeps the file.
+  - Each package keeps one version, so a program that runs through two updates of it is not covered.
 - A download prints one line before it starts, with the size when the release lists it, and one when the package is installed.
   - It has no limit on its total time. It fails when no data arrives for a minute, so a slow link finishes and a stalled one does not hang.
 - A package already at the version to install is left alone, and `--force` reinstalls it.
   - A release is named by its Apptainer version alone, so the bundle also compares the archive's sha256, recorded in `MANIFEST.json`.
   - A rebuilt archive of the same version is installed. A bundle with no recorded archive is kept on its version.
-- A failed update leaves the previous manifest. Running it again repairs the install. There is no rollback copy.
+- A failed update leaves the previous manifest. Running it again repairs the install. `.prev/` is not a rollback: nothing reads it back.
 - **Micromamba.** The standalone release for this platform is downloaded and checked beside `bin/micromamba`, then renamed over it.
 - **Release lookups.** The GitHub API limits a request with no login by address.
   - Runners and clusters share addresses, so a lookup is refused at times with HTTP 403.

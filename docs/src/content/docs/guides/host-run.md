@@ -1,11 +1,11 @@
 ---
 title: Host Run
-description: Run a command on the host from a container, such as scheduler's commands from a helper, with full user and group identity.
+description: Run a command on the host from a container, such as scheduler commands from a helper, with full user and group identity.
 ---
 
 `condatainer host-run` runs one command on the **host**, the node a container runs on, from a program inside that **container**. The output and the exit code come back.
 
-Use it when a program inside a container needs something only the host has: scheduler's commands, such as `sbatch` and `squeue` on SLURM, or full user and group identity. A [helper](helper.mdx) such as code-server is the usual case, so a terminal in it can submit and check jobs.
+Use it when a program inside a container needs something only the host has: scheduler commands, such as `sbatch` and `squeue` on SLURM, or full user and group identity. A [helper](helper.mdx) such as code-server is the usual case, so a terminal in it can submit and check jobs.
 
 ```bash
 condatainer host-run squeue --me      # SLURM: your jobs
@@ -14,7 +14,7 @@ condatainer host-run sbatch job.sh    # SLURM: submit a job
 
 ## What It Does
 
-Inside a container scheduler's commands are not there, and your user shows only some of its groups. `host-run` runs the command on the host instead, as you, with all of them:
+Inside a container, scheduler commands are not there, and your user shows only some of its groups. `host-run` runs the command on the host instead, as you, with all of them:
 
 ```text
 > id
@@ -27,7 +27,7 @@ uid=1000(alice) gid=1000 groups=1000,2119(alice),4020(lab)
 - Its standard output and standard error come back on the same streams, so on SLURM `JOB=$(condatainer host-run sbatch --parsable job.sh)` captures the job ID alone.
 - `host-run` exits with the command's exit code. A command that is not found exits `127`, and one that cannot be run exits `126`.
 - The command is run directly, not through a shell. For a pipe or a redirect, run a shell: `condatainer host-run bash -c 'ls | head -5'`.
-- It works only in a container that was started with `host-run` turned on, as described in [Where It Is Available](#where-it-is-available). Anywhere else, including on the host itself, it stops with `this container has no host relay`.
+- It works only in a container that was started with `host-run` turned on, as described in [Where It Is Available](#where-it-is-available). Anywhere else, including on the host itself, it stops with an error.
 
 ## Where It Is Available
 
@@ -68,7 +68,7 @@ Use `login` where compute nodes may not submit jobs.
 
 - `login` works in a job that CondaTainer submitted, such as one from `run`, a helper, `create` or `project restore`. A job submitted from such a job still has the first login node.
 - On a login node, `login` is that node.
-- A command on another node, runs through `ssh` with the keys and settings on the host. It needs a passwordless login.
+- A command on another node runs through `ssh` with the keys and settings on the host. It needs a passwordless login.
 - The first connection to a node adds its host key to `~/.ssh/known_hosts`. A changed key is refused.
 
 ## Submit Jobs From a Job
@@ -103,7 +103,8 @@ condatainer host-run --stdin sbatch < job.sh    # SLURM: read the job script fro
 
 | Message | What to do |
 |---|---|
-| `this container has no host relay` | Start the container from a launch listed in `host_run.launch`. A container started inside another container never has one. |
+| `host-run is off in this container` | Start the container from a launch listed in `host_run.launch`. A container started inside another container never has one. |
+| `the host no longer answers host-run` | The program that started the container has ended. Start the container again. |
 | `the working directory ... does not exist on the host` | Run from a directory the host also has, such as one on the shared file system. |
 | `Host key verification failed.` | The node's key changed, or this `ssh` cannot accept a new key. Check it with `ssh <node>` on the host. |
 | `<command>: command not found` | The command is not on the host's `PATH`. |

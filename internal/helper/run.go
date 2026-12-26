@@ -16,7 +16,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/condatainer/condatainer/internal/artifact/meta"
@@ -939,14 +938,7 @@ func EnsureServer() {
 
 func isServerAlive(pidFile string) bool {
 	ss := readServerState(pidFile)
-	if ss == nil || ss.PID == 0 {
-		return false
-	}
-	p, err := os.FindProcess(ss.PID)
-	if err != nil {
-		return false
-	}
-	return p.Signal(syscall.Signal(0)) == nil
+	return ss != nil && ss.Proc().RunsHere()
 }
 
 func readServerState(path string) *config.ServerState {

@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -53,12 +54,23 @@ func runHelperStatus(cmd *cobra.Command, args []string) error {
 	if len(args) > 0 {
 		name = args[0]
 	}
-	helper.EnsureServer()
+	if statusNeedsServer(name) {
+		helper.EnsureServer()
+	}
 	width := terminalWidth()
 	if helperStatusNoTrunc {
 		width = 0
 	}
 	return writeHelperStatus(cmd.OutOrStdout(), name, helperStatusRecent, width)
+}
+
+// statusNeedsServer reports whether `helper status` starts the user's own server. With a site dashboard, only a running helper it cannot open needs one.
+func statusNeedsServer(name string) bool {
+	if helper.SiteURL() == "" {
+		return true
+	}
+	running, _ := helper.RunningHelpers(name)
+	return slices.ContainsFunc(running, (*helper.HelperRun).NeedsServer)
 }
 
 // writeHelperStatus lists the running helpers, of one helper when name is set. A name that is not installed and has no run is refused as not found. With a name it then lists up to recent finished runs and the project's newest overlays here.

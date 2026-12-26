@@ -1,9 +1,14 @@
 package cmd
 
 import (
+	"errors"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -70,5 +75,51 @@ func TestAuthorizeGitHubSendsTheTokenToTheGitHubAPIOnly(t *testing.T) {
 	authorizeGitHub(req)
 	if got := req.Header.Get("Authorization"); got != "" {
 		t.Errorf("no token: Authorization = %q, want none", got)
+	}
+}
+
+// serveSelfReleases answers the release list with body and the latest release with latest.
+func serveSelfReleases(t *testing.T, latest, body string) {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/latest") {
+			fmt.Fprint(w, latest)
+			return
+		}
+		fmt.Fprint(w, body)
+	}))
+	t.Cleanup(srv.Close)
+	old := githubReleases
+	githubReleases = srv.URL + "/releases"
+	t.Cleanup(func() { githubReleases = old })
+}
+
+func TestNewestReleaseTakesTheHighestVersion(t *testing.T) {
+	serveSelfReleases(t, `{"tag_name":"v1.2.0"}`, `[
+		{"tag_name":"v1.1.9"},
+		{"tag_name":"nightly","prerelease":true},
+		{"tag_name":"v9.0.0","draft":true},
+		{"tag_name":"v1.3.0-rc1","prerelease":true},
+		{"tag_name":"v1.2.0"}]`)
+	for dev, want := range map[bool]string{false: "v1.2.0", true: "v1.3.0-rc1"} {
+		if got, err := newestRelease(t.Context(), dev); err != nil || got.TagName != want {
+			t.Errorf("dev=%v: %s, %v, want %s", dev, got.TagName, err, want)
+		}
+	}
+	serveSelfReleases(t, "", `[]`)
+	if _, err := newestRelease(t.Context(), true); !errors.Is(err, errNoRelease) {
+		t.Errorf("no releases: %v, want errNoRelease", err)
+	}
+}
+
+func TestReleaseBinaryIsTheOneForThisSystem(t *testing.T) {
+	mine := fmt.Sprintf("condatainer_%s_%s", runtime.GOOS, runtime.GOARCH)
+	r := selfRelease{TagName: "v1", Assets: []selfReleaseAsset{{Name: "condatainer_plan9_mips"}, {Name: mine}}}
+	if a, err := r.binary(); err != nil || a.Name != mine {
+		t.Errorf("binary = %q, %v, want %s", a.Name, err, mine)
+	}
+	r.Assets = r.Assets[:1]
+	if _, err := r.binary(); err == nil || !strings.Contains(err.Error(), "release v1 has no binary for") {
+		t.Errorf("err = %v, want it to name the release", err)
 	}
 }

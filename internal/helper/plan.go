@@ -43,6 +43,12 @@ type RunPlan struct {
 	URLMode string
 }
 
+// submits reports whether the run becomes a scheduler job.
+func (p *RunPlan) submits() bool { return p.Scheduler != nil && p.Scheduler.IsAvailable() }
+
+// NeedsServer reports whether only a server of the user's own can open the run.
+func (p *RunPlan) NeedsServer() bool { return !openedBySite(p.URLMode, !p.submits()) }
+
 // ErrMissingParam lists the required #PARAM: parameters that were not given. An *ErrMissingValues holds it.
 type ErrMissingParam struct {
 	Params []helperscript.Param
@@ -386,7 +392,7 @@ func ExecutePlan(ctx context.Context, plan *RunPlan) (string, error) {
 		return "", fmt.Errorf("generating wrapper: %w", err)
 	}
 
-	if plan.Scheduler != nil && plan.Scheduler.IsAvailable() {
+	if plan.submits() {
 		logger.Info("Submitting helper job", "name", plan.Options.ScriptName)
 		jobID, err := plan.Scheduler.Submit(ctx, wrapperPath, nil)
 		if err != nil {

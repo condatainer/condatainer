@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 210" role="img" aria-labelledby="pp-title pp-desc" font-family="inherit">
+  <title id="pp-title">How a job reaches the internet through its own proxy</title>
+  <desc id="pp-desc">A compute node has no direct route to the internet. The job sends its traffic to its own proxy, which runs on the same compute node. The proxy sends it through an SSH tunnel to the login node, and from there it goes out to the internet.</desc>
+  <style>
+    .pp-box { fill: var(--sl-color-gray-6, #f1f2f6); stroke: var(--sl-color-gray-4, #8b8f9c); stroke-width: 1.5; }
+    .pp-app { fill: var(--sl-color-accent-low, #dde4ff); stroke: var(--sl-color-accent, #4a63d6); stroke-width: 1.5; }
+    .pp-text { fill: var(--sl-color-text, #2b2e38); font-size: 15px; }
+    .pp-strong { fill: var(--sl-color-white, #14161c); font-size: 16px; font-weight: 600; }
+    .pp-small { fill: var(--sl-color-gray-3, #5c606d); font-size: 13px; }
+    .pp-label { fill: var(--sl-color-gray-3, #5c606d); font-size: 13px; }
+    .pp-arrow { fill: none; stroke: var(--sl-color-accent, #4a63d6); stroke-width: 2; }
+    .pp-head { fill: var(--sl-color-accent, #4a63d6); }
+    .pp-blocked { fill: none; stroke: var(--sl-color-gray-4, #8b8f9c); stroke-width: 1.5; stroke-dasharray: 6 5; }
+    .pp-gap { fill: var(--sl-color-bg, #fff); }
+    .pp-cross { stroke: var(--sl-color-red, #d1453b); stroke-width: 3; stroke-linecap: round; }
+  </style>
+  <defs>
+    <marker id="pp-arrowhead" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" class="pp-head"/>
+    </marker>
+  </defs>
+
+  <!-- compute node -->
+  <rect class="pp-box" x="16" y="52" width="368" height="140" rx="10"/>
+  <text class="pp-strong" x="200" y="78" text-anchor="middle">Compute node</text>
+  <rect class="pp-app" x="32" y="98" width="104" height="70" rx="8"/>
+  <text class="pp-text" x="84" y="138" text-anchor="middle">Your job</text>
+  <rect class="pp-app" x="224" y="98" width="144" height="70" rx="8"/>
+  <text class="pp-text" x="296" y="126" text-anchor="middle">Its proxy</text>
+  <text class="pp-small" x="296" y="148" text-anchor="middle">SOCKS5 and HTTP</text>
+
+  <!-- login node -->
+  <rect class="pp-box" x="488" y="52" width="120" height="140" rx="10"/>
+  <text class="pp-strong" x="548" y="127" text-anchor="middle">Login node</text>
+
+  <!-- internet -->
+  <rect class="pp-box" x="688" y="52" width="156" height="140" rx="10"/>
+  <text class="pp-strong" x="766" y="116" text-anchor="middle">Internet</text>
+  <text class="pp-small" x="766" y="138" text-anchor="middle">packages, downloads</text>
+
+  <!-- no direct route -->
+  <path class="pp-blocked" d="M200 52 V26 H766 V48" marker-end="url(#pp-arrowhead)"/>
+  <rect class="pp-gap" x="467" y="16" width="30" height="20"/>
+  <line class="pp-cross" x1="475" y1="19" x2="489" y2="33"/>
+  <line class="pp-cross" x1="489" y1="19" x2="475" y2="33"/>
+  <text class="pp-label" x="482" y="13" text-anchor="middle">no route out</text>
+
+  <!-- through the proxy -->
+  <path class="pp-arrow" d="M140 133 H220" marker-end="url(#pp-arrowhead)"/>
+  <text class="pp-label" x="178" y="123" text-anchor="middle">http_proxy</text>
+  <path class="pp-arrow" d="M388 133 H484" marker-end="url(#pp-arrowhead)"/>
+  <text class="pp-label" x="434" y="123" text-anchor="middle">SSH tunnel</text>
+  <path class="pp-arrow" d="M612 133 H684" marker-end="url(#pp-arrowhead)"/>
+  <text class="pp-label" x="646" y="123" text-anchor="middle">outbound</text>
+</svg>

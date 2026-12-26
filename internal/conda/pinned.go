@@ -15,7 +15,7 @@ var matchSpecName = regexp.MustCompile(`^(?:[^:[:space:]]+::)?([A-Za-z0-9_.-]+)`
 func matchSpecPackage(spec string) (string, error) {
 	m := matchSpecName.FindStringSubmatch(strings.TrimSpace(spec))
 	if len(m) != 2 {
-		return "", fmt.Errorf("invalid package MatchSpec %q", spec)
+		return "", fmt.Errorf("invalid package %q", spec)
 	}
 	return m[1], nil
 }

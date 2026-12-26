@@ -198,6 +198,57 @@ func TestUpdateReplacesThePreviousBundle(t *testing.T) {
 	}
 }
 
+// An update keeps the version it replaces in .prev/, one per package, and a file it kept is the old one itself.
+func TestUpdateKeepsTheLastVersion(t *testing.T) {
+	dir := withLibexecDir(t)
+	kept := func(name string) string {
+		data, _ := os.ReadFile(filepath.Join(dir, prevName, name))
+		return string(data)
+	}
+	serveMicromamba(t, []string{"2.1.0-0", "2.0.5-0"}, "")
+	for _, spec := range []string{"micromamba@2.0.5", "micromamba@2.1.0"} {
+		if err := Update(context.Background(), false, spec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var replaced os.FileInfo
+	for _, v := range []string{"1.5.3", "1.5.4", "1.5.5"} {
+		replaced, _ = os.Stat(filepath.Join(dir, "bin", "apptainer"))
+		only := map[string]fakeFile{"lib/only-" + v: {body: v}}
+		serveRelease(t, v, tarball(t, fakeBundle(t, v, only)), "")
+		if err := Update(context.Background(), false, PackageApptainer); err != nil {
+			t.Fatalf("update to %s: %v", v, err)
+		}
+	}
+	old, err := os.Stat(filepath.Join(dir, prevName, "apptainer", "bin", "apptainer"))
+	if err != nil || !os.SameFile(old, replaced) {
+		t.Errorf("the kept apptainer is not the replaced file: %v", err)
+	}
+	if got := kept("apptainer/lib/only-1.5.4"); got != "1.5.4" {
+		t.Errorf("a file the new bundle lacks was not kept: %q", got)
+	}
+	if got := kept("apptainer/lib/only-1.5.3"); got != "" {
+		t.Errorf("a version before the last is still kept: %q", got)
+	}
+	if got := kept("micromamba/bin/micromamba"); !strings.Contains(got, "2.0.5-0") {
+		t.Errorf("the kept micromamba is %q, want 2.0.5-0", got)
+	}
+}
+
+// A path that was a file in the last bundle can be a directory in the new one.
+func TestUpdateReplacesAFileWithADirectory(t *testing.T) {
+	dir := withLibexecDir(t)
+	for _, b := range []struct{ version, extra string }{{"1.5.4", "lib/x"}, {"1.5.5", "lib/x/y"}} {
+		serveRelease(t, b.version, tarball(t, fakeBundle(t, b.version, map[string]fakeFile{b.extra: {body: "x"}})), "")
+		if err := Update(context.Background(), false, PackageApptainer); err != nil {
+			t.Fatalf("update to %s: %v", b.version, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "lib", "x", "y")); err != nil {
+		t.Error(err)
+	}
+}
+
 // The installed archive is left alone unless force is set.
 // A different archive of the same Apptainer version is installed.
 func TestUpdateSkipsTheInstalledArchiveUnlessForced(t *testing.T) {

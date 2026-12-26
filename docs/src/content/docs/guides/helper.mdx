@@ -80,12 +80,14 @@ After tunnel setup, you can start CondaTainer server using the command line:
 ```bash
 condatainer server start -p 13182  # Starts the server on a specific port
 condatainer server status          # Checks if it's running and displays the port
+condatainer server restart         # Stops the server and starts it on the same port
 condatainer server stop            # Stops the server
+condatainer server stop login2     # Stops the server you left on another login node
 ```
 
 **Key Server Details:**
 - The port number is saved automatically after your first start.
-- `condatainer helper run` also starts the server when it is not running.
+- `condatainer helper run` also starts the server when it is not running. On a cluster with a [site server](../deployment/site_server.mdx), it uses the site's dashboard instead.
 - By default, the server stops when you disconnect your SSH session (designed for multi-login-nodes clusters). If you want it to run continuously in the background, use the `--daemon` flag.
 - The server commands (`start`, `stop`, `restart`) are login node only (blocked on compute nodes and in container).
 

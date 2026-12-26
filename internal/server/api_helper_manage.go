@@ -7,12 +7,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"sort"
 	"time"
 
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/helper"
+	"github.com/condatainer/condatainer/internal/logging"
+	"github.com/condatainer/condatainer/internal/logging/weblog"
 )
 
 // managerOffer is a helper a source offers. State is "added", "newer" (added, and a newer version is offered) or "".
@@ -51,7 +54,7 @@ type managerResp struct {
 //   - An index that cannot be read leaves the offered list empty with offered_error set. The installed list does not depend on it.
 func (s *srv) handleHelperManager(w http.ResponseWriter, r *http.Request) {
 	var notes bytes.Buffer
-	offers, offerErr := helper.RefreshRemoteMetadata(r.Context(), false, &notes)
+	offers, offerErr := helper.ReadOffers(logging.WithLogger(r.Context(), slog.New(weblog.New(&notes))))
 	resp := managerResp{Notes: notes.String(), Offered: []managerOffer{}, Layers: []string{}}
 	if offerErr != nil {
 		resp.OfferedError = offerErr.Error()
@@ -163,7 +166,8 @@ func (s *srv) startHelperTask(w http.ResponseWriter, prefix string, change func(
 	go func() {
 		defer cancel()
 		defer s.scheduleTaskCleanup(taskID)
-		err := change(ctx, &brokerWriter{broker})
+		out := &brokerWriter{broker}
+		err := change(logging.WithLogger(ctx, slog.New(weblog.New(out))), out)
 		invalidateHelperInstalledCache()
 		broadcastResult(broker, ctx, err)
 	}()
@@ -218,7 +222,7 @@ func (s *srv) handleHelperUpgrade(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.DryRun {
-		plan, err := helper.PlanUpgrade(r.Context(), req.Names, layer, io.Discard)
+		plan, err := helper.PlanUpgrade(r.Context(), req.Names, layer)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
@@ -235,7 +239,7 @@ func (s *srv) handleHelperUpgrade(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.startHelperTask(w, "helpers-upgrade", func(ctx context.Context, out io.Writer) error {
-		plan, err := helper.PlanUpgrade(ctx, req.Names, layer, out)
+		plan, err := helper.PlanUpgrade(ctx, req.Names, layer)
 		if err != nil {
 			return err
 		}

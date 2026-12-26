@@ -1,7 +1,10 @@
 package proxy
 
 import (
+	"net/url"
 	"os"
+	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -29,4 +32,22 @@ func ApplyJobEnv() {
 			os.Setenv(name, value) //nolint:errcheck — a name from ProxyEnvList is valid
 		}
 	}
+}
+
+// tokenForm is the form of a token that newToken makes.
+var tokenForm = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+// JobLogin returns the port and token of the per-job proxy that http_proxy names, whether or not it still runs.
+//   - A shared proxy, and any proxy that is not CondaTainer's, is not one.
+func JobLogin() (port int, token string, ok bool) {
+	u, err := url.Parse(os.Getenv("http_proxy"))
+	if err != nil || u.User.Username() != loginUser || u.Hostname() != "127.0.0.1" {
+		return 0, "", false
+	}
+	token, _ = u.User.Password()
+	port, err = strconv.Atoi(u.Port())
+	if err != nil || port < 1 || !tokenForm.MatchString(token) {
+		return 0, "", false
+	}
+	return port, token, true
 }

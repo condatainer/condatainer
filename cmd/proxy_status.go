@@ -22,9 +22,10 @@ var proxyStatusCmd = &cobra.Command{
 					utils.PrintSuccess("Per-job proxy running on %s:%d (PID %d)", ps.Host, ps.Port, ps.PID)
 				}
 				utils.PrintMessage("This job uses: http://%s:%d", ps.Host, ps.Port)
+				warnProxyLost(ps)
 				return
 			}
-			utils.PrintWarning("Per-job proxy dead — stale PID file at %s", proxy.LocalPidFilePath())
+			utils.PrintWarning("Per-job proxy on %s:%d is no longer running", ps.Host, ps.Port)
 			os.Remove(proxy.LocalPidFilePath()) //nolint:errcheck
 		}
 
@@ -51,18 +52,25 @@ func printSharedProxy(ps *proxy.ProxyState) {
 			utils.PrintSuccess("Shared proxy running on %s:%d (PID %d)", ps.Host, ps.Port, ps.PID)
 		}
 		utils.PrintMessage("Jobs will use: http://%s:%d", ps.Host, ps.Port)
-	case !onThisNode(ps):
+		warnProxyLost(ps)
+	case !ps.OnThisNode():
 		utils.PrintWarning("Shared proxy on %s:%d is not reachable from this node", ps.Host, ps.Port)
 	default:
-		utils.PrintWarning("Proxy dead — stale PID file at %s", proxy.PidFilePath())
+		utils.PrintWarning("Shared proxy on %s:%d is no longer running", ps.Host, ps.Port)
 		proxy.RemovePidFile()
 		printLastProxyEvent()
-		utils.PrintMessage("Run `condatainer proxy start` to start a new one.")
+	}
+}
+
+// warnProxyLost says since when a running proxy has no connection to its SSH server.
+func warnProxyLost(ps *proxy.ProxyState) {
+	if ps.LostSince != "" {
+		utils.PrintWarning("No connection to %s since %s; reconnecting", ps.Via, ps.LostSince)
 	}
 }
 
 // printLastProxyEvent says how the shared proxy last ended, from its log.
-// A log that ends with a start has no stop, which is what a kill or a restart of the node leaves.
+// A log that ends with anything else has no stop, which is what a kill or a restart of the node leaves.
 func printLastProxyEvent() {
 	line, ended := proxy.LastLogEvent()
 	if line == "" {
@@ -72,10 +80,4 @@ func printLastProxyEvent() {
 	if !ended {
 		utils.PrintMessage("No stop was recorded. The process may have been killed, or the node restarted.")
 	}
-}
-
-// onThisNode reports whether the proxy of a PID file runs on the node this command is on.
-func onThisNode(ps *proxy.ProxyState) bool {
-	host, err := os.Hostname()
-	return err == nil && host == ps.Host
 }

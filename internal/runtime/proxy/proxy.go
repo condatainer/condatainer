@@ -4,6 +4,7 @@
 package proxy
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -14,13 +15,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
 	"log/slog"
 
 	"github.com/condatainer/condatainer/internal/config"
+	"github.com/condatainer/condatainer/internal/nodeproc"
 	"github.com/condatainer/condatainer/internal/scheduler"
 	"github.com/condatainer/condatainer/internal/utils"
 )
@@ -55,6 +56,8 @@ type ProxyState struct {
 	Port  int    `json:"port"`
 	PID   int    `json:"pid"`
 	Token string `json:"token"`
+	// LostSince is when the connection to Via was lost, and empty while it works.
+	LostSince string `json:"lost_since,omitempty"`
 }
 
 // URL is the address of the proxy, without its login. It is the form every message prints.
@@ -76,7 +79,7 @@ func newToken() (string, error) {
 	return hex.EncodeToString(b), nil
 }
 
-// WritePidFileAt writes proxy state to an arbitrary PID file path as JSON.
+// WritePidFileAt writes proxy state to an arbitrary PID file path as JSON, for its owner only. A reader never sees half a file.
 func WritePidFileAt(path string, ps ProxyState) error {
 	if err := os.MkdirAll(filepath.Dir(path), utils.PermDir); err != nil {
 		return err
@@ -85,7 +88,21 @@ func WritePidFileAt(path string, ps ProxyState) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, data, 0600)
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".proxy.pid-*") // made 0600
+	if err != nil {
+		return err
+	}
+	_, err = tmp.Write(data)
+	if closeErr := tmp.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = os.Rename(tmp.Name(), path)
+	}
+	if err != nil {
+		os.Remove(tmp.Name()) //nolint:errcheck
+	}
+	return err
 }
 
 // ReadPidFileAt reads and parses a JSON proxy PID file.
@@ -132,54 +149,62 @@ func ProxyAlive(host string, port int) bool {
 func FreePort() (int, error) {
 	ln, err := net.Listen("tcp", "0.0.0.0:0")
 	if err != nil {
-		return 0, fmt.Errorf("failed to find free port: %w", err)
+		return 0, fmt.Errorf("cannot find a free port: %w", err)
 	}
 	port := ln.Addr().(*net.TCPAddr).Port
 	ln.Close()
 	return port, nil
 }
 
-// ResolveViaHost resolves the SSH server to tunnel through for a per-job proxy.
-//   - The --via value wins, then the login node the job was submitted from.
-//   - It is an error when neither is known.
-func ResolveViaHost(flagVia string) (string, error) {
-	if flagVia != "" {
-		return flagVia, nil
+// PortFree reports whether a per-job proxy can listen on port.
+func PortFree(port int) bool {
+	ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	if err != nil {
+		return false
+	}
+	ln.Close()
+	return true
+}
+
+// ErrNoLoginNode reports a job that does not record the login node it came from.
+var ErrNoLoginNode = errors.New("the login node of this job is not known")
+
+// ResolveViaHost resolves the SSH server to tunnel through for a per-job proxy: via when it is set, else the login node the job was submitted from.
+func ResolveViaHost(via string) (string, error) {
+	if via != "" {
+		return via, nil
 	}
 	if node := scheduler.LoginNode(); node != "" {
 		return node, nil
 	}
-	return "", errors.New("cannot determine login node: use --via to specify the SSH server to tunnel through")
+	return "", ErrNoLoginNode
 }
 
-// StartOnNode SSHes to host and runs "condatainer proxy start" there (delegation).
-//   - Passes --via and --port if set.
-//   - Waits up to 10s for the NFS PID file to appear.
-func StartOnNode(host, via string, port int) error {
-	args := []string{
-		host,
-		"-o", "BatchMode=yes",
-		"-o", "ConnectTimeout=10",
-		utils.SelfCommand(), "proxy", "start",
+// StartOnNode runs `condatainer proxy start` on host over SSH, and passes on what it prints.
+func StartOnNode(ctx context.Context, host, via string, port int) error {
+	remote := utils.SelfCommand() + " proxy start"
+	if utils.QuietMode {
+		remote += " --quiet"
 	}
 	if via != "" {
-		args = append(args, "--via", via)
+		remote += " --via " + utils.ShellWord(via)
 	}
 	if port > 0 {
-		args = append(args, "--port", strconv.Itoa(port))
+		remote += " --port " + strconv.Itoa(port)
 	}
-	out, err := exec.Command("ssh", args...).CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("failed to start proxy on %s: %w\n%s", host, err, strings.TrimSpace(string(out)))
+	cmd := exec.CommandContext(ctx, "ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host, remote)
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	err := cmd.Run()
+	var exit *exec.ExitError
+	switch {
+	case ctx.Err() != nil:
+		return ctx.Err()
+	case errors.As(err, &exit) && exit.ExitCode() == nodeproc.ExitSSH:
+		return fmt.Errorf("%w: %s", nodeproc.ErrNodeUnreachable, host)
+	case err != nil:
+		return fmt.Errorf("the proxy did not start on %s: %w", host, err)
 	}
-	// Wait up to 10s for NFS PID file to appear (NFS flush lag)
-	for range 20 {
-		if _, err := ReadPidFile(); err == nil {
-			return nil
-		}
-		time.Sleep(500 * time.Millisecond)
-	}
-	return fmt.Errorf("proxy started on %s but PID file not yet visible — NFS lag?", host)
+	return nil
 }
 
 // ProxyEnvList returns env var assignments for an http:// proxy URL, which may carry its login.
@@ -198,19 +223,27 @@ func ProxyEnvList(httpURL string) []string {
 	}
 }
 
+// FindJobProxy returns the per-job proxy of this node, when it runs.
+func FindJobProxy() (ProxyState, bool) {
+	if ps, err := ReadLocalPidFile(); err == nil && ProxyAlive(ps.Host, ps.Port) {
+		return *ps, true
+	}
+	return ProxyState{}, false
+}
+
 // FindActiveProxy returns the proxy to use for the current job.
 // Checks the local per-job PID file first, then the shared NFS PID file.
 func FindActiveProxy() (ProxyState, bool) {
 	// 1. Local per-job proxy (127.0.0.1:PORT — this compute node only)
-	if ps, err := ReadLocalPidFile(); err == nil && ProxyAlive(ps.Host, ps.Port) {
-		return *ps, true
+	if ps, ok := FindJobProxy(); ok {
+		return ps, true
 	}
 	// 2. Shared NFS proxy (loginNode:PORT — all compute nodes)
 	if ps, err := ReadPidFile(); err == nil {
 		if ProxyAlive(ps.Host, ps.Port) {
 			return *ps, true
 		}
-		slog.Default().Warn("Shared proxy is unreachable", "host", ps.Host, "port", ps.Port)
+		slog.Default().Warn(fmt.Sprintf("Shared proxy on %s:%d is not reachable from this node", ps.Host, ps.Port))
 	}
 	return ProxyState{}, false
 }

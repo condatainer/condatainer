@@ -49,7 +49,7 @@ func ParseProject(arg string) (Project, error) {
 		}
 		return Project{Package: name}, nil
 	}
-	refused := utils.Refuse(ErrProject, "source draft takes the https:// link of a project on GitHub, GitLab, Codeberg or Gitea, or npm:package")
+	refused := utils.Refuse(ErrProject, "%q is not a project: give the https:// link of one on GitHub, GitLab, Codeberg or Gitea, or npm:package", arg)
 	link, err := url.Parse(arg)
 	if err != nil || link.Scheme != "https" && link.Scheme != "http" {
 		return Project{}, refused

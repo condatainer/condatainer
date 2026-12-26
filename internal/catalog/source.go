@@ -35,6 +35,9 @@ var ErrNotProvided = errors.New("no source provides this")
 // ErrUnreadable reports a URL that refused a read or has nothing there: a wrong one, or a private repository read without a token.
 var ErrUnreadable = errors.New("the URL is wrong, or the source is private")
 
+// ErrNotFound is the ErrUnreadable of a URL that answered 404. It reads the same.
+var ErrNotFound = fmt.Errorf("%w", ErrUnreadable)
+
 // ErrTokenRefused reports that a source refused its stored token, and refused
 // the read without it too.
 var ErrTokenRefused = errors.New("the stored token was refused")

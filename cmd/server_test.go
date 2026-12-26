@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/condatainer/condatainer/internal/config"
+	"github.com/condatainer/condatainer/internal/server"
 	"github.com/condatainer/condatainer/internal/settings/settingstest"
 )
 
@@ -39,5 +40,56 @@ func TestRotateServerTokenWritesNothingWithTheTokenOff(t *testing.T) {
 	}
 	if _, err := os.Stat(config.GetServerTokenPath()); err == nil {
 		t.Error("a token file was written with server.require_token off")
+	}
+}
+
+func TestStartServerOnPort(t *testing.T) {
+	const inUse, saved, asked = 1001, 1002, 1003
+	for name, tc := range map[string]struct {
+		asked, last, saved int
+		runs, keeps        int // 0 is a picked port
+		refused            bool
+	}{
+		"the first start saves the port it picks": {},
+		"a later start uses the saved port":       {saved: saved, runs: saved, keeps: saved},
+		"a port asked for is saved":               {asked: asked, saved: saved, runs: asked, keeps: asked},
+		"a restart keeps the port":                {last: asked, saved: saved, runs: asked, keeps: saved},
+		"a saved port that is in use fails":       {saved: inUse, keeps: inUse, refused: true},
+		"a port asked for that is in use fails":   {asked: inUse, saved: saved, keeps: saved, refused: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("XDG_STATE_HOME", t.TempDir())
+			if tc.saved != 0 {
+				if err := config.SaveServerPort(tc.saved); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ran := 0
+			startDaemon = func(port int, _ bool) error {
+				if port == inUse {
+					return server.ErrPortInUse
+				}
+				ran = port
+				return nil
+			}
+			t.Cleanup(func() { startDaemon = startServerDaemon })
+
+			err := startServerOn(tc.asked, tc.last, false)
+			if (err != nil) != tc.refused {
+				t.Fatalf("err = %v, want refused %v", err, tc.refused)
+			}
+			if tc.refused {
+				ran = 0
+			} else if ran == 0 || (tc.runs != 0 && ran != tc.runs) {
+				t.Errorf("the server runs on %d, want %d", ran, tc.runs)
+			}
+			want := tc.keeps
+			if want == 0 {
+				want = ran
+			}
+			if got := config.ReadSavedServerPort(); got != want {
+				t.Errorf("saved port = %d, want %d", got, want)
+			}
+		})
 	}
 }

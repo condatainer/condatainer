@@ -18,13 +18,9 @@ var (
 )
 
 var shellCmd = &cobra.Command{
-	Use:          "shell",
-	Short:        "Set up condatainer in the shell",
-	Long:         "Set up condatainer in the shell: PATH, tab completion, and the mm command.",
-	SilenceUsage: true,
-	RunE: func(cmd *cobra.Command, args []string) error {
-		return cmd.Help()
-	},
+	Use:   "shell",
+	Short: "Set up condatainer in the shell",
+	Long:  "Set up condatainer in the shell: PATH, tab completion, and the mm command.",
 }
 
 func init() {
@@ -42,8 +38,11 @@ func loadHomeOverride() {
 	warnBadConfigFiles()
 }
 
+// printShellResult prints what was done to each file. A shell reads its file when it starts, so a change is followed by where it takes effect.
 func printShellResult(res shell.Result) {
+	changed := false
 	for _, c := range res.Changes {
+		changed = changed || (c.Action != shell.Unchanged && c.Action != shell.Absent)
 		switch c.Action {
 		case shell.Created:
 			utils.PrintMessage("Created %s", c.Path)
@@ -58,6 +57,9 @@ func printShellResult(res shell.Result) {
 		case shell.Absent:
 			utils.PrintMessage("No setup in %s", c.Path)
 		}
+	}
+	if changed {
+		utils.PrintMessage("It takes effect in new shells")
 	}
 	for _, w := range res.Warnings {
 		utils.PrintWarning("%s", w)

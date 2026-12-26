@@ -323,15 +323,15 @@ func CatalogCacheDir() string {
 	return filepath.Join(dir, "catalog")
 }
 
-// RefreshCatalogCache discards everything cached for every source, so the next
-// read refetches. Removing the whole directory also drops entries for sources no
-// longer configured.
+// RefreshCatalogCache makes the next read of every configured source fetch again.
+//   - What is cached stays to be served when a source cannot be reached.
+//   - What is cached for a source no longer configured is removed.
 func RefreshCatalogCache() error {
-	dir := CatalogCacheDir()
-	if dir == "" {
-		return nil
+	bases := make([]string, len(Global.Sources))
+	for i, s := range Global.Sources {
+		bases[i] = s.Base
 	}
-	if err := os.RemoveAll(dir); err != nil {
+	if err := (catalog.Cache{Dir: CatalogCacheDir()}).Expire(bases); err != nil {
 		return err
 	}
 	ResetCatalog()

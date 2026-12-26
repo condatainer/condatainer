@@ -231,7 +231,7 @@ func DialGoSSH(sshDest string) (*Tunnel, error) {
 	why := &cause{}
 	go func() {
 		err := client.Wait()
-		why.set(fmt.Errorf("connection to %s lost: %v", sshDest, err))
+		why.set(fmt.Errorf("ssh connection ended: %v", err))
 		close(done)
 	}()
 

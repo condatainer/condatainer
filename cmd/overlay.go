@@ -52,7 +52,10 @@ func requireWritableOverlay(path string) error {
 	if err := utils.CheckFile(path); err != nil {
 		return fmt.Errorf("%s %w", path, err)
 	}
-	return ext3.RequireExt3(path)
+	if err := ext3.CheckFormat(path); err != nil {
+		return fmt.Errorf("%s %w", path, err)
+	}
+	return nil
 }
 
 // displayPath is p relative to cwd when possible, so a message about a plain

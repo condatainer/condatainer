@@ -19,6 +19,7 @@ import (
 	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/project/lock"
 	"github.com/condatainer/condatainer/internal/report"
+	"github.com/condatainer/condatainer/internal/runtime/container"
 	"github.com/condatainer/condatainer/internal/runtime/runscript"
 	"github.com/condatainer/condatainer/internal/runtime/usage"
 	"github.com/condatainer/condatainer/internal/scheduler"
@@ -359,6 +360,9 @@ func classifyNeeded(ctx context.Context, wanted []scriptDep) neededPlan {
 //   - A file that is there but cannot be used is not missing, so nothing is built over it.
 func neededFileSource(overlay string) (source, reason string) {
 	if err := utils.CheckFile(overlay); err != nil && !errors.Is(err, utils.ErrFileNotFound) {
+		return "", err.Error()
+	}
+	if err := container.CheckFormat(overlay); err != nil {
 		return "", err.Error()
 	}
 	ext := strings.ToLower(filepath.Ext(overlay))

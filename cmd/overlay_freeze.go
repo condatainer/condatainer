@@ -395,11 +395,7 @@ func removeIfExists(path string) error {
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
-	var pathErr *os.PathError
-	if errors.As(err, &pathErr) {
-		return pathErr.Err
-	}
-	return err
+	return utils.WithoutPath(err)
 }
 
 // imagesDirContaining reports which images directory holds path, if any. An

@@ -7,6 +7,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+
+	"github.com/condatainer/condatainer/internal/utils"
 )
 
 const (
@@ -75,13 +77,19 @@ func Format(path string) (string, error) {
 	return sb.format(), nil
 }
 
-// RequireExt3 refuses a file that is not an ext3 image, and names the format of an ext2 or ext4 one.
-func RequireExt3(path string) error {
+// CheckFormat returns nil for an ext3 image, else why it cannot be used, with the format of an ext2 or ext4 one.
+// The error reads on from the path, as in "data.img is ext4, not ext3".
+func CheckFormat(path string) error {
 	format, err := Format(path)
-	if err == nil && format != "ext3" {
-		return fmt.Errorf("%s is %s, %w", filepath.Base(path), format, ErrNotExt3)
+	switch {
+	case errors.Is(err, ErrNotExt3):
+		return fmt.Errorf("is %w", ErrNotExt3)
+	case err != nil:
+		return fmt.Errorf("cannot be read: %w", utils.WithoutPath(err))
+	case format != "ext3":
+		return fmt.Errorf("is %s, %w", format, ErrNotExt3)
 	}
-	return err
+	return nil
 }
 
 // ShutDownCleanly reports whether the image's superblock says its last mount ended cleanly.

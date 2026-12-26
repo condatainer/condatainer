@@ -67,23 +67,23 @@ func TestFormatTellsTheExtFilesystemsApart(t *testing.T) {
 		if got, err := Format(path); err != nil || got != tc.want {
 			t.Errorf("%s: Format = (%q, %v), want %q", tc.name, got, err, tc.want)
 		}
-		err := RequireExt3(path)
+		err := CheckFormat(path)
 		if (err == nil) != (tc.want == "ext3") {
-			t.Errorf("%s: RequireExt3 = %v", tc.name, err)
+			t.Errorf("%s: CheckFormat = %v", tc.name, err)
 		}
-		if err != nil && err.Error() != "data.img is "+tc.want+", not ext3" {
+		if err != nil && err.Error() != "is "+tc.want+", not ext3" {
 			t.Errorf("%s: message = %q", tc.name, err)
 		}
 	}
 }
 
-func TestRequireExt3RefusesOtherFiles(t *testing.T) {
+func TestCheckFormatRefusesOtherFiles(t *testing.T) {
 	for _, size := range []int{0, 100, 8192} {
 		path := filepath.Join(t.TempDir(), "junk.img")
 		if err := os.WriteFile(path, make([]byte, size), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if err := RequireExt3(path); !errors.Is(err, ErrNotExt3) {
+		if err := CheckFormat(path); !errors.Is(err, ErrNotExt3) {
 			t.Errorf("%d bytes: err = %v, want ErrNotExt3", size, err)
 		}
 	}

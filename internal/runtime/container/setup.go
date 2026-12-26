@@ -83,6 +83,12 @@ func Setup(cfg SetupConfig) (*SetupResult, error) {
 		return nil, err
 	}
 
+	for _, overlay := range overlays {
+		if err := CheckFormat(overlay); err != nil {
+			return nil, fmt.Errorf("%s %w", cleanOverlayPath(overlay), err)
+		}
+	}
+
 	// Ensure at most one .img overlay
 	if err := ensureSingleImage(overlays); err != nil {
 		return nil, err

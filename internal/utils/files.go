@@ -146,6 +146,15 @@ func CheckPath(path string) error {
 	return err
 }
 
+// WithoutPath is the reason in a file error, for a message that already names the file.
+func WithoutPath(err error) error {
+	var pathErr *fs.PathError
+	if errors.As(err, &pathErr) {
+		return pathErr.Err
+	}
+	return err
+}
+
 // CheckFile is CheckPath for a path that must be a file.
 func CheckFile(path string) error {
 	info, err := statPath(path)

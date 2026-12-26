@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"io"
 	"os"
@@ -424,7 +425,11 @@ func TestDryRunRefusesAChangedSnapshotUnderAnImg(t *testing.T) {
 		t.Fatal(err)
 	}
 	projecttest.PinEnv(t, root, "env.sqf", "one")
-	if err := os.WriteFile(filepath.Join(root, "env.img"), []byte("img"), 0o644); err != nil {
+	// The magic number and the journal feature make it ext3.
+	img := make([]byte, 2048)
+	binary.LittleEndian.PutUint16(img[1080:], 0xEF53)
+	binary.LittleEndian.PutUint32(img[1116:], 0x4)
+	if err := os.WriteFile(filepath.Join(root, "env.img"), img, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	writeScript(t, root, "run.sh", "#DEP: ./env.img\nrun\n")
@@ -509,5 +514,21 @@ func TestProjectRunContextTakesAScriptOutsideTheRoot(t *testing.T) {
 		if !strings.Contains(console, "(script not locked)") {
 			t.Errorf("--project %q: the console does not mark the script: %q", project, console)
 		}
+	}
+}
+
+func TestDryRunRefusesAnOverlayOfAnotherFormat(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	for name, content := range map[string]string{"good.sqf": "hsqs", "junk.sqf": "junk"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeScript(t, dir, "run.sh", "#DEP: ./good.sqf\n#DEP: ./junk.sqf\nrun\n")
+	script := filepath.Join(dir, "run.sh")
+	got := strings.Join(dryRunRefusals(context.Background(), script, readRunHeader(t, script), nil, nil, nil, nil), "\n")
+	if got != "./junk.sqf is not SquashFS" {
+		t.Errorf("refusals = %q", got)
 	}
 }

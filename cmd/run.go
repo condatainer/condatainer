@@ -488,6 +488,13 @@ func runScript(cmd *cobra.Command, args []string) error {
 		printSlots(slots)
 	}
 	overlays = declaredOverlays(header, overlays, projectRun, slots)
+	// Checked here too, so a job is not submitted only to fail on it.
+	if refusals := formatRefusals(overlays); len(refusals) > 0 {
+		for _, refusal := range refusals {
+			utils.PrintError("%s", refusal)
+		}
+		exit(ExitCodeError)
+	}
 	if projectRun != nil {
 		if err := holdPairedSnapshot(cmd.Context(), overlays, !willSubmitRun(scriptSpecs)); err != nil {
 			return err
@@ -952,14 +959,27 @@ func dryRunRefusals(ctx context.Context, script string, header runscript.Header,
 		}
 		unresolved, slotErr = joinSlotOverlays(unresolved, slotErr)
 		missing, others := unresolvedOverlays(unresolved)
-		return append(reasons, overlayRefusals(missing, others, slotErr, false)...)
+		reasons = append(reasons, overlayRefusals(missing, others, slotErr, false)...)
+		return append(reasons, formatRefusals(declaredOverlays(header, nil, projectRun, slots))...)
 	}
 	resolved, _, err := scriptDeps(ctx, header.DepValues(), filepath.Dir(script))
 	if err != nil {
 		return append(reasons, err.Error())
 	}
 	missing, unusable := depProblems(resolved)
-	return append(reasons, overlayRefusals(missing, unusable, slotErr, false)...)
+	reasons = append(reasons, overlayRefusals(missing, unusable, slotErr, false)...)
+	return append(reasons, formatRefusals(slots.Paths())...)
+}
+
+// formatRefusals lists the overlay files whose content is not what their extension says.
+func formatRefusals(overlays []string) []string {
+	var refusals []string
+	for _, overlay := range overlays {
+		if err := container.CheckFormat(overlay); err != nil {
+			refusals = append(refusals, fmt.Sprintf("%s %v", displayPath(overlay), err))
+		}
+	}
+	return refusals
 }
 
 // declaredOverlays lists the overlays of the #DEP: and #SLOT: lines in the order the header writes them, so the last of a type is topmost.

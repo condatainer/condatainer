@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -44,5 +45,39 @@ func TestListRemoveNeedsATerm(t *testing.T) {
 	listRemove = true
 	if err := runList(&cobra.Command{}, nil); !errors.Is(err, errRemoveNeedsTerm) {
 		t.Errorf("err = %v, want %v", err, errRemoveNeedsTerm)
+	}
+}
+
+// An image is listed under the name it is loaded by, whatever name it records.
+func TestListNamesAnImageByItsFile(t *testing.T) {
+	dir := installSlotImages(t)
+	data, err := os.ReadFile(mounttest.Image(t, dir, "tool/1.0", []meta.EnvVar{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "other--2.0.sqf"), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	d := scanOverlaysByDir([]string{dir}, NewSearchQuery(nil, nil))[0]
+	if !slices.Equal(d.DataList, []string{"other/2.0", "tool/1.0"}) {
+		t.Errorf("listed %v, want both by file name", d.DataList)
+	}
+	if len(d.Misnamed) != 1 || d.Misnamed[0].Runtime.Name != "tool/1.0" {
+		t.Errorf("misnamed = %+v, want only the copy", d.Misnamed)
+	}
+}
+
+func TestListReportsAnUnreadableDirectory(t *testing.T) {
+	closed := t.TempDir()
+	if err := os.Chmod(closed, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(closed, 0o755) }) //nolint:errcheck
+	if _, err := os.ReadDir(closed); err == nil {
+		t.Skip("this user can read every directory")
+	}
+	if got := scanOverlaysByDir([]string{closed}, NewSearchQuery(nil, nil)); len(got) != 1 || got[0].Err == nil {
+		t.Errorf("scan = %+v, want the directory with its error", got)
 	}
 }

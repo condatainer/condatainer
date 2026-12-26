@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"regexp/syntax"
 	"slices"
 	"strings"
 
@@ -120,7 +121,12 @@ func NewSearchQuery(filters []string, exactLookup func(string) bool) *SearchQuer
 	if strings.ContainsAny(term, `^$([+{|`) {
 		re, err := regexp.Compile("(?i)" + term)
 		if err != nil {
-			utils.PrintWarning("Invalid regex pattern %q, using substring match: %v", term, err)
+			reason := err.Error()
+			var bad *syntax.Error
+			if errors.As(err, &bad) {
+				reason = bad.Code.String()
+			}
+			utils.PrintWarning("%q is not a valid pattern: %s. It is matched as plain text.", term, reason)
 			q.Mode = SearchModeAnd
 			return q
 		}
@@ -131,14 +137,8 @@ func NewSearchQuery(filters []string, exactLookup func(string) bool) *SearchQuer
 
 	// 3. Wildcard (* or ?)
 	if strings.ContainsAny(term, "*?") {
-		re, err := regexp.Compile("(?i)^" + wildcardToRegex(term) + "$")
-		if err != nil {
-			utils.PrintWarning("Invalid wildcard pattern %q, using substring match: %v", term, err)
-			q.Mode = SearchModeAnd
-			return q
-		}
 		q.Mode = SearchModePattern
-		q.pattern = re
+		q.pattern = regexp.MustCompile("(?i)^" + wildcardToRegex(term) + "$")
 		return q
 	}
 

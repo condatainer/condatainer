@@ -1,6 +1,7 @@
 package image
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -19,9 +20,35 @@ type ScanOptions struct {
 	Aliases bool
 }
 
+// ListDir returns the overlay files directly in dir, sorted by name.
+//   - A directory that is not there has none.
+//   - The error reads as a sentence that starts with the directory.
+func ListDir(dir string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("%s cannot be read: %w", dir, utils.WithoutPath(err))
+	}
+	var paths []string
+	for _, entry := range entries {
+		if !entry.IsDir() && utils.IsOverlay(entry.Name()) {
+			paths = append(paths, filepath.Join(dir, entry.Name()))
+		}
+	}
+	return paths, nil
+}
+
+// InstalledName is the name an overlay file answers to: samtools--1.21.sqf is samtools/1.21.
+func InstalledName(path string) string {
+	base := filepath.Base(path)
+	return DecodeArtifactName(strings.TrimSuffix(base, filepath.Ext(base)))
+}
+
 // ScanOverlays walks the image search paths and returns every installed overlay
 // keyed by normalized name (samtools--1.21.sqf → "samtools/1.21"), with its
-// copies in search order. An unreadable directory is reported with a usable map.
+// copies in search order. The error names every unreadable directory, and the map holds the rest.
 func ScanOverlays(opts ScanOptions) (map[string][]string, error) {
 	dirs := opts.Dirs
 	if dirs == nil {
@@ -36,28 +63,22 @@ func ScanOverlays(opts ScanOptions) (map[string][]string, error) {
 	}
 
 	overlays := make(map[string][]string)
-	var firstErr error
+	var errs []error
 	for _, dir := range dirs {
-		entries, err := os.ReadDir(dir)
+		paths, err := ListDir(dir)
 		if err != nil {
-			if !os.IsNotExist(err) && firstErr == nil {
-				firstErr = fmt.Errorf("unable to list overlays in %s: %w", dir, err)
-			}
+			errs = append(errs, err)
 			continue
 		}
-		for _, entry := range entries {
-			if entry.IsDir() || !utils.IsOverlay(entry.Name()) {
-				continue
-			}
-			name := strings.ReplaceAll(strings.TrimSuffix(entry.Name(), filepath.Ext(entry.Name())), "--", "/")
-			path := filepath.Join(dir, entry.Name())
+		for _, path := range paths {
+			name := InstalledName(path)
 			overlays[name] = append(overlays[name], path)
 			if bare, ok := strings.CutPrefix(name, alias); alias != "" && ok && bare != "" {
 				overlays[bare] = append(overlays[bare], path)
 			}
 		}
 	}
-	return overlays, firstErr
+	return overlays, errors.Join(errs...)
 }
 
 // FirstPaths reduces a scan to the highest-priority copy of each overlay.

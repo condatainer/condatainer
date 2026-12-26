@@ -265,8 +265,7 @@ func deleteOverlays(cmd *cobra.Command, paths []string, printListing bool, notFo
 
 	items := make([]removalItem, len(paths))
 	for i, path := range paths {
-		base := filepath.Base(path)
-		items[i] = removalItem{name: image.DecodeArtifactName(strings.TrimSuffix(base, filepath.Ext(base))), path: path}
+		items[i] = removalItem{name: image.InstalledName(path), path: path}
 	}
 
 	// When not scoped, refuse to remove overlays present in multiple dirs
@@ -481,7 +480,7 @@ func writeRemovalDoc(w io.Writer, preview bool, removed []report.Removed, kept [
 }
 
 // getAllOverlayCopies returns all paths for each overlay name across all image dirs.
-// Unlike getInstalledOverlaysMap, this stores every copy, not just the highest-priority one.
+// Unlike getInstalledOverlaysMapIn, this stores every copy, not just the highest-priority one.
 func getAllOverlayCopies() (map[string][]string, error) {
 	copies, err := image.ScanOverlays(image.ScanOptions{})
 	if err != nil {
@@ -490,15 +489,9 @@ func getAllOverlayCopies() (map[string][]string, error) {
 	return copies, nil
 }
 
-// getInstalledOverlaysMap returns a map of overlay name to path from all search paths.
-// Only the highest-priority (first found) copy per name is kept.
-func getInstalledOverlaysMap() (map[string]string, error) {
-	return getInstalledOverlaysMapIn(nil)
-}
-
-// getInstalledOverlaysMapIn is getInstalledOverlaysMap scoped to specific
-// directories; nil means every search path. Names resolve within dirs only, so a
-// copy shadowed by a higher-priority layer stays reachable.
+// getInstalledOverlaysMapIn returns the path of each installed overlay in dirs, or in every search path when dirs is nil.
+//   - A name in several of them is the nearest copy.
+//   - Names resolve within dirs only, so a copy shadowed by a nearer layer stays reachable.
 func getInstalledOverlaysMapIn(dirs []string) (map[string]string, error) {
 	scan, err := image.ScanOverlays(image.ScanOptions{Dirs: dirs})
 	if err != nil {

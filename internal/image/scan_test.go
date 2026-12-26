@@ -165,3 +165,20 @@ func TestScanDoesNotDescendTheStore(t *testing.T) {
 		t.Fatalf("copies = %v, want only the flat one in %s", copies, root)
 	}
 }
+
+// An unreadable directory costs only its own overlays, and each one is named.
+func TestScanNamesEveryUnreadableDirectory(t *testing.T) {
+	root := t.TempDir()
+	good := writeImages(t, filepath.Join(root, "good"), "lima--2.13.0.sqf")
+	writeImages(t, root, "a", "b")
+	bad := []string{filepath.Join(root, "a"), filepath.Join(root, "b")}
+
+	scan, err := ScanOverlays(ScanOptions{Dirs: []string{bad[0], good, bad[1], filepath.Join(root, "missing")}})
+	if len(scan["lima/2.13.0"]) != 1 {
+		t.Errorf("scan = %v, want the readable directory's overlay", scan)
+	}
+	want := bad[0] + " cannot be read: not a directory\n" + bad[1] + " cannot be read: not a directory"
+	if err == nil || err.Error() != want {
+		t.Errorf("err = %v, want %q", err, want)
+	}
+}

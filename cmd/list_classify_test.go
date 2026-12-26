@@ -80,8 +80,8 @@ func TestScanOverlaysByDirDoesNotDescendTheStore(t *testing.T) {
 	}
 }
 
-// Each image is one record, nearest directory first. The name, type and
-// architecture come from the runtime document, a name already seen nearer is
+// Each image is one record, nearest directory first. The name is the one it is
+// installed as, the type and architecture come from the runtime document, a name already seen nearer is
 // shadowed, and a file the image disagrees with, or whose runtime cannot be
 // read, is a problem.
 func TestListDocHasOneRecordPerImage(t *testing.T) {
@@ -102,6 +102,7 @@ func TestListDocHasOneRecordPerImage(t *testing.T) {
 			{Path: write(near, "star--2.7.11a.sqf"), Runtime: rt("star/2.7.11b", artifact.TypeApp)},
 			{Path: write(near, "broken.sqf"), RuntimeErr: errors.New("no runtime")},
 		}},
+		{Dir: "/closed", Err: errors.New("/closed cannot be read")},
 		{Dir: far, Files: []ListedFile{
 			{Path: write(far, "ubuntu24--base.sqf"), Runtime: rt("ubuntu24/base", artifact.TypeOS)},
 		}},
@@ -121,7 +122,7 @@ func TestListDocHasOneRecordPerImage(t *testing.T) {
 	if base.Keys == nil || base.Keys.Identity.SHA256 != "9f2c" || broken.Keys != nil {
 		t.Errorf("keys: base = %+v, broken = %+v", base.Keys, broken.Keys)
 	}
-	if star.Name != "star/2.7.11b" || star.Alias != "" {
+	if star.Name != "star/2.7.11a" || star.Runtime.Name != "star/2.7.11b" || star.Alias != "" {
 		t.Errorf("star = %+v", star)
 	}
 	if broken.Name != "broken" || broken.Type != "" || broken.Runtime != nil {
@@ -130,7 +131,7 @@ func TestListDocHasOneRecordPerImage(t *testing.T) {
 	if !shadowed.Shadowed || shadowed.Dir != far {
 		t.Errorf("far copy = %+v", shadowed)
 	}
-	if len(doc.Problems) != 2 {
-		t.Errorf("problems = %+v, want the misnamed file and the unreadable one", doc.Problems)
+	if len(doc.Problems) != 3 {
+		t.Errorf("problems = %+v, want the misnamed file, the unreadable one and the unreadable directory", doc.Problems)
 	}
 }

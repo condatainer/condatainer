@@ -14,43 +14,36 @@ var schedulerPartitionsCmd = &cobra.Command{
 	SilenceUsage: true, // Runtime errors should not show usage
 	Use:          "partitions",
 	Args:         cobra.NoArgs,
-	Short:        "List the partitions of the scheduler",
-	Long: `List the partitions/queues you can pass to --partition.
+	Short:        "List the partitions a job can be sent to",
+	Long: `List the partitions, also called queues, that a job can be sent to.
 
 A partition has a row for each type of node in it.
-A type is a group of nodes with the same CPUs and GPUs.
-
-- A * after a partition name marks the default partition.
-- Only partitions that are up are listed. --all adds the rest, last.
+Nodes of one type have the same CPUs and GPUs, and about the same memory.
+A * after the name marks the default partition.
 
 Columns:
-- AVAIL is whether the partition takes jobs. Shown only with --all.
 - NODES and IDLECPUS are idle over total, such as 3/20.
-- CPUS and MEM are per node.
-- MAXTIME is the longest one job can run.
-- MAXNODES is the most nodes one job can use. Left out if none has a limit.
-- GPUS is each GPU type of the node type, as type:count per node.
+- CPUS, MEM and GPUS are what one node has.
+- MAXTIME and MAXNODES are the most that one job can use.
+- AVAIL is the state of the partition. Only --all shows it.
 
 In a cell:
-- A + marks the smallest of nodes that differ.
-- In MAXTIME, inf means no limit and - means none is reported.
+- A + means that some nodes have more.
+- h100:4 (6) is 4 GPUs on each node, and 6 idle ones in total.
+- In MAXTIME, inf is no limit. A - is not reported.
 
-A node with any job is not idle. Its free CPUs count in IDLECPUS.
-GPUS (idle) ends each GPU type with the idle GPUs of it, such as (6).
-Idle figures show only where the scheduler reports them.`,
+A node that runs any job is not idle. Its free CPUs still count in IDLECPUS.`,
 	Example: `  condatainer scheduler partitions
   condatainer scheduler partitions --gpu
-  condatainer scheduler partitions --cpu
-  condatainer scheduler partitions --all
-  condatainer scheduler partitions --host`,
+  condatainer scheduler partitions --host  # From inside a container`,
 	RunE: runSchedulerPartitions,
 }
 
 func init() {
 	jsonFlag(schedulerPartitionsCmd.Flags(), &schedulerPartitionsJSON)
-	schedulerPartitionsCmd.Flags().Bool("cpu", false, "Show only CPU-only partitions (no GPUs)")
-	schedulerPartitionsCmd.Flags().Bool("gpu", false, "Show only GPU partitions")
-	schedulerPartitionsCmd.Flags().Bool("all", false, "Also show partitions that are not up")
+	schedulerPartitionsCmd.Flags().Bool("cpu", false, "Show only partitions without GPUs")
+	schedulerPartitionsCmd.Flags().Bool("gpu", false, "Show only partitions with GPUs")
+	schedulerPartitionsCmd.Flags().Bool("all", false, "Also show partitions that are not up, last")
 	schedulerPartitionsCmd.MarkFlagsMutuallyExclusive("cpu", "gpu")
 	addHostFlags(schedulerPartitionsCmd.Flags())
 }

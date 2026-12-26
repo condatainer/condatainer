@@ -30,22 +30,19 @@ var schedulerCancelCmd = &cobra.Command{
 	SilenceUsage: true, // Runtime errors should not show usage
 	Use:          "cancel [flags] <id>...|<term>...",
 	Args:         cobra.MinimumNArgs(1),
-	Short:        "Cancel your jobs by ID or by name",
-	Long: `Cancel your own jobs that wait or run. Jobs of other users are never touched.
+	Short:        "Cancel your jobs by ID or by search term",
+	Long: `Cancel your waiting and running jobs, by ID or by search term.
 
-Arguments are all job IDs, or all search terms for the job name.
-
-- An array ID cancels every task. A task ID (245068_4) cancels one.
-- IDs cancel at once. Search terms ask first.
-- An ID that is not your job in the queue is not found, and exits non-zero.
+Give IDs or search terms, not both:
+- An ID is a job (245068) or one task of a job array (245068_4).
+- The ID of a job array cancels all of its tasks.
+- Search terms match the job name. You see the jobs and are asked first.
 
 ` + searchSyntaxHint,
 	Example: `  condatainer scheduler cancel 245068 245070
-  condatainer scheduler cancel 245080        # Every task of the array
-  condatainer scheduler cancel 245080_4      # One task
-  condatainer scheduler cancel align         # Asks first
-  condatainer scheduler cancel align -y
-  condatainer scheduler cancel 245068 --host # Inside a container`,
+  condatainer scheduler cancel 245080_4       # One task of a job array
+  condatainer scheduler cancel align          # Asks first
+  condatainer scheduler cancel 245068 --host  # From inside a container`,
 	RunE: runSchedulerCancel,
 }
 

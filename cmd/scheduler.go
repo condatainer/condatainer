@@ -35,7 +35,7 @@ func init() {
 
 // addHostFlags adds --host and --host-on to a member of the group.
 func addHostFlags(fs *pflag.FlagSet) {
-	fs.BoolVar(&schedulerHost, "host", false, "Run on the host through host-run (inside a container)")
+	fs.BoolVar(&schedulerHost, "host", false, "Inside a container, ask the host's scheduler")
 	fs.StringVar(&schedulerHostOn, "host-on", "", "Node to run on: localhost, login or a node name (default: host_run.on)")
 }
 

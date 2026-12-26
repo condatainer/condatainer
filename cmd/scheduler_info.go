@@ -15,13 +15,15 @@ var schedulerInfoCmd = &cobra.Command{
 	SilenceUsage: true, // Runtime errors should not show usage
 	Use:          "info",
 	Args:         cobra.NoArgs,
-	Short:        "Show the detected job scheduler",
-	Long: `Show the detected job scheduler: type, binary path, version, and availability.
+	Short:        "Show the job scheduler of this system",
+	Long: `Show the job scheduler that CondaTainer submits jobs to.
 
-Inside a scheduled job the status says that job submission is disabled.
-Listing jobs and partitions still works there.`,
+It is the one set in scheduler.bin, or the first one found on PATH.
+
+- Status is whether a job can be submitted from here.
+- Supports is what else CondaTainer can do with this type of scheduler.`,
 	Example: `  condatainer scheduler info
-  condatainer scheduler info --host`,
+  condatainer scheduler info --host  # From inside a container`,
 	RunE: runSchedulerInfo,
 }
 

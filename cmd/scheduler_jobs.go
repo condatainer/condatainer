@@ -27,40 +27,33 @@ var jobsTableWidth = writerWidth
 var schedulerJobsCmd = &cobra.Command{
 	SilenceUsage: true, // Runtime errors should not show usage
 	Use:          "jobs [flags] [<id>...|<term>...]",
-	Short:        "List your jobs, or look one up by ID",
-	Long: `List your jobs that wait or run, one row each. With job IDs, look those jobs up.
+	Short:        "List your jobs, or look jobs up by ID",
+	Long: `List your waiting and running jobs, or look up jobs by ID.
 
-Arguments are all job IDs, or all search terms for the job name.
-Terms see only the queue.
-An ID is a job (245068) or one array task (245068_4). It finds ended jobs too.
+Give IDs or search terms, not both:
+- An ID is a job (245068) or one task of a job array (245068_4).
+- IDs also find jobs that ended. One ID shows that job in full.
+- Search terms match the names of your waiting and running jobs.
 
-The table has a row for each job. An array is one row with its tasks counted.
-- STATE is pending, running, success, failed or cancelled.
-- CPUS, GPUS and MEM are what a job asked for, then what it holds once running.
-- TIME is HH:MM:SS: the limit while a job waits, then the time used.
-- NODE is where the job runs.
-- NOTE is why it waits, what it waits for, or why it failed.
+Columns:
+- CPUS, GPUS and MEM are what the job asked for, or holds once it runs.
+- TIME is the limit, used/limit while it runs, or the time it took.
+- NOTE is why a job waits or failed.
+- NOTE counts the tasks of a job array, which is one row.
+- NOTE shows 2n x 4r x 2c for 2 nodes, 4 ranks on each and 2 CPUs per rank.
 
 In a cell:
-- A - is a figure the scheduler does not report.
-- inf in TIME means no limit.
-- A … ends a value cut to fit the terminal. Piped output is never cut.
-- --no-trunc keeps every value whole in a terminal.
-- An ID can also have the state notfound or unknown.
-
-One ID shows the job in full: a line for each fact the scheduler reported.
-- A time of a day or more is written D-HH:MM:SS.
-- A finished job has its exit code, CPU time and peak memory.
-- A failed job also has why it failed.
-- An array lists its tasks by state, and the IDs of the tasks that failed.
+- A - is not reported. In TIME, inf is no limit.
+- The state notfound means that the scheduler has no record of the ID.
 
 ` + searchSyntaxHint,
 	Example: `  condatainer scheduler jobs
   condatainer scheduler jobs align          # Jobs with "align" in the name
+  condatainer scheduler jobs 'align_*'      # Wildcard
   condatainer scheduler jobs 245068         # One job in full, even if ended
   condatainer scheduler jobs 245068 245070  # Several jobs as rows
   condatainer scheduler jobs --tasks 245080
-  condatainer scheduler jobs --host         # Inside a container`,
+  condatainer scheduler jobs --host         # From inside a container`,
 	RunE: runSchedulerJobs,
 }
 
@@ -300,9 +293,9 @@ func jobsFailure(cmd *cobra.Command, sched scheduler.Scheduler, err error) error
 }
 
 func init() {
-	schedulerJobsCmd.Flags().BoolVar(&schedulerJobsTasks, "tasks", false, "List each task of an array")
+	schedulerJobsCmd.Flags().BoolVar(&schedulerJobsTasks, "tasks", false, "Show each task of a job array as its own row")
 	schedulerJobsCmd.Flags().BoolVar(&schedulerJobsDetail, "detail", false, "Show each job in full")
-	schedulerJobsCmd.Flags().BoolVar(&schedulerJobsNoTrunc, "no-trunc", false, "Do not cut long values")
+	schedulerJobsCmd.Flags().BoolVar(&schedulerJobsNoTrunc, "no-trunc", false, "Do not cut long values to fit the terminal")
 	jsonFlag(schedulerJobsCmd.Flags(), &schedulerJobsJSON)
 	schedulerJobsCmd.MarkFlagsMutuallyExclusive("detail", "json")
 	addHostFlags(schedulerJobsCmd.Flags())

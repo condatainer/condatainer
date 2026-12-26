@@ -59,5 +59,8 @@ func runSourceRemove(cmd *cobra.Command, args []string) error {
 		dropToken(file, credential.TrimScheme(removed.Base))
 	}
 	utils.PrintMessage("Removed source %s (%s layer)", name, utils.StyleName(layer))
+	if s, ok := otherSource(name, layer); ok {
+		utils.PrintWarning("The %s layer also lists %s, so it is still searched: %s", s.Layer, name, s.Base)
+	}
 	return nil
 }

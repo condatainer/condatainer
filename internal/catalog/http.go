@@ -5,10 +5,12 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
 	"net/http"
+	neturl "net/url"
 	"slices"
 	"time"
 
@@ -93,7 +95,10 @@ func (h *httpBackend) get(ctx context.Context, path string, token *Token) ([]byt
 	resp, err := h.httpClient().Do(req)
 	if err != nil {
 		if timedOut := g.Err(err); timedOut != err {
-			return nil, 0, fmt.Errorf("catalog: %s: %w", url, timedOut)
+			return nil, 0, fmt.Errorf("%s: %w", url, timedOut)
+		}
+		if bad := (*neturl.Error)(nil); errors.As(err, &bad) {
+			err = bad.Err // the caller names the source, so the request is left out
 		}
 		return nil, 0, err
 	}
@@ -101,13 +106,13 @@ func (h *httpBackend) get(ctx context.Context, path string, token *Token) ([]byt
 	switch resp.StatusCode {
 	case http.StatusOK:
 	case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound:
-		return nil, resp.StatusCode, fmt.Errorf("%w: %s: %s", ErrUnreadable, url, resp.Status)
+		return nil, resp.StatusCode, fmt.Errorf("%s: %s: %w", url, resp.Status, ErrUnreadable)
 	default:
-		return nil, resp.StatusCode, fmt.Errorf("catalog: %s: %s", url, resp.Status)
+		return nil, resp.StatusCode, fmt.Errorf("%s: %s", url, resp.Status)
 	}
 	data, err := io.ReadAll(io.LimitReader(g.Body(resp.Body), maxIndexSize))
 	if timedOut := g.Err(err); timedOut != err {
-		err = fmt.Errorf("catalog: %s: %w", url, timedOut)
+		err = fmt.Errorf("%s: %w", url, timedOut)
 	}
 	return data, resp.StatusCode, err
 }

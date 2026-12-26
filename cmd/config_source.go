@@ -113,9 +113,12 @@ func holdingLayer(name string) (path, layer string, err error) {
 
 // placeIn applies pos to list, explaining a reference to a source in another layer.
 func placeIn(list []catalog.Spec, spec catalog.Spec, pos config.Position, layer string) ([]catalog.Spec, error) {
+	other := pos.Before + pos.After
+	if other == spec.Name {
+		return nil, fmt.Errorf("%s cannot be placed next to itself", other)
+	}
 	out, err := config.PlaceSource(list, spec, pos)
 	if errors.Is(err, config.ErrSourceNotFound) {
-		other := pos.Before + pos.After
 		for _, s := range config.ResolvedSources() {
 			if s.Name == other {
 				return nil, fmt.Errorf("%s is in the %s layer, not %s; a source is placed only within its layer", other, utils.StyleName(s.Layer), utils.StyleName(layer))
@@ -124,6 +127,17 @@ func placeIn(list []catalog.Spec, spec catalog.Spec, pos config.Position, layer 
 		return nil, fmt.Errorf("no source named %s in the %s layer", other, utils.StyleName(layer))
 	}
 	return out, err
+}
+
+// otherSource is the source of that name in use once layer was written, when another layer lists it.
+func otherSource(name, layer string) (config.LayeredSource, bool) {
+	config.LoadLayers()
+	for _, s := range config.ResolvedSources() {
+		if s.Name == name && s.Layer != layer && s.Layer != config.DefaultLayer {
+			return s, true
+		}
+	}
+	return config.LayeredSource{}, false
 }
 
 // warnDescriptor says that a source's source.json is unusable, which otherwise shows only when a registry command needs it.

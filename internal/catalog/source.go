@@ -30,15 +30,14 @@ const (
 
 // ErrNotProvided reports that no source offers a name. It is an outcome rather
 // than a failure: the caller has a fallback this package must not know about.
-var ErrNotProvided = errors.New("catalog: no source provides this")
+var ErrNotProvided = errors.New("no source provides this")
 
-// ErrUnreadable reports a source that refused a read, or has nothing at the
-// path: a wrong URL or directory, or a private repository read without a token.
-var ErrUnreadable = errors.New("catalog: source refused the read or has nothing there")
+// ErrUnreadable reports a URL that refused a read or has nothing there: a wrong one, or a private repository read without a token.
+var ErrUnreadable = errors.New("the URL is wrong, or the source is private")
 
 // ErrTokenRefused reports that a source refused its stored token, and refused
 // the read without it too.
-var ErrTokenRefused = errors.New("catalog: the stored token was refused")
+var ErrTokenRefused = errors.New("the stored token was refused")
 
 // Spec is one configured source: a local handle, a base, and the token stored
 // for it, if any. This is how config gets in without being imported.
@@ -166,12 +165,12 @@ type backend interface {
 // source's recipes under first-wins ordering.
 func Open(ctx context.Context, specs []Spec, cache Cache) (Catalog, error) {
 	if len(specs) == 0 {
-		return nil, errors.New("catalog: no sources configured")
+		return nil, errors.New("no sources configured")
 	}
 	cat := make(Catalog, 0, len(specs))
 	for _, spec := range specs {
 		if spec.Base == "" {
-			return nil, fmt.Errorf("catalog: source %q has no base", spec.Name)
+			return nil, fmt.Errorf("source %q has no base", spec.Name)
 		}
 		s := &Source{Name: spec.Name, Base: spec.Base}
 		if isURL(spec.Base) {
@@ -193,7 +192,7 @@ func Probe(ctx context.Context, spec Spec) (*Source, error) {
 	s := &Source{Name: spec.Name, Base: spec.Base}
 	if !isURL(spec.Base) {
 		if info, err := os.Stat(filepath.Join(spec.Base, RecipesDir)); err != nil || !info.IsDir() {
-			return nil, fmt.Errorf("%w: %s has no %s directory", ErrUnreadable, spec.Base, RecipesDir)
+			return nil, fmt.Errorf("%s has no %s directory", spec.Base, RecipesDir)
 		}
 		s.b = &dirBackend{src: s}
 		s.loadDescriptor(ctx)
@@ -240,22 +239,22 @@ func parseDescriptor(data []byte) (Descriptor, error) {
 		SchemaVersion int `json:"schema_version"`
 	}
 	if err := json.Unmarshal(data, &head); err != nil {
-		return Descriptor{}, fmt.Errorf("catalog: decode source descriptor: %w", err)
+		return Descriptor{}, fmt.Errorf("decode source descriptor: %w", err)
 	}
 	if head.SchemaVersion != DescriptorSchemaVersion {
 		hint := ""
 		if head.SchemaVersion > DescriptorSchemaVersion {
 			hint = "; update CondaTainer"
 		}
-		return Descriptor{}, fmt.Errorf("catalog: source descriptor is schema_version %d (this build reads %d)%s",
+		return Descriptor{}, fmt.Errorf("source descriptor is schema_version %d (this build reads %d)%s",
 			head.SchemaVersion, DescriptorSchemaVersion, hint)
 	}
 	var desc Descriptor
 	if err := json.Unmarshal(data, &desc); err != nil {
-		return Descriptor{}, fmt.Errorf("catalog: decode source descriptor: %w", err)
+		return Descriptor{}, fmt.Errorf("decode source descriptor: %w", err)
 	}
 	if err := coord.ValidSourceURL(desc.Source); err != nil {
-		return Descriptor{}, fmt.Errorf("catalog: source descriptor: %w", err)
+		return Descriptor{}, fmt.Errorf("source descriptor: %w", err)
 	}
 	if err := desc.OCI.normalize(); err != nil {
 		return Descriptor{}, err
@@ -269,7 +268,7 @@ func (o *OCI) normalize() error {
 		o.Audience = coord.Public
 	}
 	if o.Audience != coord.Public && o.Audience != coord.Restricted {
-		return fmt.Errorf("catalog: OCI audience must be public or restricted, got %q", o.Audience)
+		return fmt.Errorf("OCI audience must be public or restricted, got %q", o.Audience)
 	}
 	if strings.TrimSpace(o.Registry) == "" {
 		o.Registry = ""
@@ -277,7 +276,7 @@ func (o *OCI) normalize() error {
 	}
 	var err error
 	if o.Registry, err = coord.NormalizeRepository(o.Registry); err != nil {
-		return fmt.Errorf("catalog: OCI registry: %w", err)
+		return fmt.Errorf("OCI registry: %w", err)
 	}
 	return nil
 }

@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -301,11 +300,8 @@ func SourcesDistro(cat catalog.Catalog) (name string, unsure, err error) {
 	return "", nil, fmt.Errorf("%w, and no source names one", ErrNoDefaultDistro)
 }
 
-// SourceUnread says that source s cannot be read and why, without the request that failed.
+// SourceUnread says that source s cannot be read and why.
 func SourceUnread(s *catalog.Source, err error) error {
-	if bad := (*url.Error)(nil); errors.As(err, &bad) {
-		err = bad.Err
-	}
 	return fmt.Errorf("source %s cannot be read: %w", s.Name, err)
 }
 

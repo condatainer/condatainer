@@ -43,6 +43,7 @@ func init() {
 
 var (
 	errNoCondaPackages = errors.New("no packages found")
+	errLimitNeedsFuzzy = errors.New("--limit needs --fuzzy")
 	errSearchLimit     = fmt.Errorf("--limit must be from 1 to %d", conda.MaxSearchLimit)
 )
 
@@ -57,6 +58,9 @@ func platformSupported(platform string, platforms []string) bool {
 
 func runSearch(cmd *cobra.Command, args []string) error {
 	query := args[0]
+	if cmd.Flags().Changed("limit") && !searchFuzzy {
+		return errLimitNeedsFuzzy
+	}
 	if searchLimit < 1 || searchLimit > conda.MaxSearchLimit {
 		return errSearchLimit
 	}

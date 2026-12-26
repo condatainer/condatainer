@@ -14,3 +14,12 @@ func TestSearchRefusesALimitTheServiceDoesNotTake(t *testing.T) {
 		}
 	}
 }
+
+func TestSearchLimitNeedsFuzzy(t *testing.T) {
+	limit := searchCmd.Flags().Lookup("limit")
+	t.Cleanup(func() { limit.Changed = false })
+	limit.Changed = true
+	if err := runSearch(searchCmd, []string{"samtools"}); !errors.Is(err, errLimitNeedsFuzzy) {
+		t.Errorf("err = %v, want errLimitNeedsFuzzy", err)
+	}
+}

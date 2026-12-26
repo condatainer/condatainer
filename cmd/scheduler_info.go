@@ -1,9 +1,12 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/condatainer/condatainer/internal/report"
+	"github.com/condatainer/condatainer/internal/scheduler"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/spf13/cobra"
 )
@@ -34,40 +37,48 @@ func runSchedulerInfo(cmd *cobra.Command, args []string) error {
 	sched, err := lookupQueryScheduler()
 
 	if schedulerInfoJSON {
-		doc := &report.SchedulerInfo{Problems: report.List[report.Problem]{}}
+		doc := &report.SchedulerInfo{Scheduler: schedulerRecord(nil, ""), Supports: report.List[string]{}, Problems: report.List[report.Problem]{}}
 		if err != nil {
-			doc.Problems = append(doc.Problems, report.Problem{Message: err.Error()})
-			doc.Scheduler = schedulerRecord(nil, "")
+			doc.Problems = problemList([]string{err.Error()})
 		} else {
 			doc.Scheduler = schedulerRecord(sched, sched.GetVersion(cmd.Context()))
+			doc.Supports = scheduler.Features(sched)
 		}
 		return report.Write(cmd.OutOrStdout(), doc)
 	}
 
+	// Structured output has no [CNT] prefix.
+	out := cmd.OutOrStdout()
+	fmt.Fprintln(out, "Scheduler Information:")
 	if err != nil {
-		printNoScheduler()
+		reason := ""
+		if !errors.Is(err, scheduler.ErrSchedulerNotFound) || hasHostRelay() {
+			reason = " (" + err.Error() + ")"
+		}
+		fmt.Fprintf(out, "  Status:    %s%s\n", utils.StyleError("Not found"), reason)
 		return nil
 	}
-
-	// Structured output has no [CNT] prefix.
-	fmt.Println("Scheduler Information:")
-	fmt.Printf("  Type:      %s\n", string(sched.GetType()))
-	fmt.Printf("  Binary:    %s\n", sched.GetBinary())
+	source := "found on PATH"
+	if scheduler.Configured() {
+		source = "scheduler.bin"
+	}
+	fmt.Fprintf(out, "  Type:      %s\n", sched.GetType())
+	fmt.Fprintf(out, "  Binary:    %s (%s)\n", sched.GetBinary(), source)
 	if version := sched.GetVersion(cmd.Context()); version != "" {
-		fmt.Printf("  Version:   %s\n", version)
+		fmt.Fprintf(out, "  Version:   %s\n", version)
 	}
-
-	switch schedulerStatus(sched) {
-	case report.SchedulerInsideJob:
-		fmt.Printf("  Status:    %s\n", utils.StyleWarning("Submission disabled (inside job)"))
-		fmt.Println()
-		fmt.Println("You are inside a scheduled job (detected via environment).")
-		fmt.Println("Job submission is disabled to prevent nested job submissions.")
-		fmt.Println("Listing jobs and partitions still works.")
-	default:
-		fmt.Printf("  Status:    %s\n", utils.StyleSuccess("Available"))
-		fmt.Println()
-		fmt.Println("The scheduler is available and ready for job submission.")
-	}
+	fmt.Fprintf(out, "  Status:    %s\n", schedulerStatusText(schedulerStatus(sched)))
+	fmt.Fprintf(out, "  Supports:  %s\n", strings.Join(scheduler.Features(sched), ", "))
 	return nil
+}
+
+// schedulerStatusText says in words what can be done with a scheduler that was found.
+func schedulerStatusText(status report.SchedulerStatus) string {
+	switch status {
+	case report.SchedulerSubmitOff:
+		return utils.StyleWarning("Submission is off") + " (scheduler.submit_job)"
+	case report.SchedulerInsideJob:
+		return utils.StyleWarning("Inside a job") + " (only `run --submit` submits from here)"
+	}
+	return utils.StyleSuccess("Available")
 }

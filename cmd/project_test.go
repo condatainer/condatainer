@@ -95,6 +95,7 @@ func resetFlags(cmd *cobra.Command) {
 // run executes the project command tree with args and captures stdout.
 func run(t *testing.T, args ...string) (string, error) {
 	t.Helper()
+	settingstest.ClearFlags(t)
 	resetFlags(projectCmd)
 	stdout := os.Stdout
 	read, write, err := os.Pipe()

@@ -4,51 +4,20 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"io"
-	"os"
 	"strings"
 	"testing"
 
 	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/settings/settingstest"
+	"github.com/condatainer/condatainer/internal/testenv"
 )
 
-// runInfo runs `scheduler info` against a fake scheduler inside a scheduled job. It returns what went to the document
-// writer and what went to standard output.
-func runInfo(t *testing.T, asJSON bool) (doc, stdout string) {
+// runInfo runs `scheduler info` against sched and returns what it printed.
+func runInfo(t *testing.T, sched scheduler.Scheduler, asJSON bool) string {
 	t.Helper()
-	t.Setenv("SLURM_JOB_ID", "1")
-	scheduler.SetActiveScheduler(partitionLister{})
+	scheduler.SetActiveScheduler(sched)
 	t.Cleanup(scheduler.ClearActiveScheduler)
 	schedulerInfoJSON = asJSON
-	t.Cleanup(func() { schedulerInfoJSON = false })
-
-	c := schedulerInfoCmd
-	c.SetContext(context.Background())
-	var out bytes.Buffer
-	c.SetOut(&out)
-
-	oldStdout := os.Stdout
-	read, write, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	os.Stdout = write
-	runErr := runSchedulerInfo(c, nil)
-	write.Close()
-	os.Stdout = oldStdout
-	text, _ := io.ReadAll(read)
-	if runErr != nil {
-		t.Fatal(runErr)
-	}
-	return out.String(), string(text)
-}
-
-// With no scheduler found the document has a scheduler whose status says so, and the problem.
-func TestSchedulerInfoJSONWithNoScheduler(t *testing.T) {
-	clearJobEnv(t)
-	scheduler.ClearActiveScheduler()
-	t.Setenv("PATH", t.TempDir())
-	schedulerInfoJSON = true
 	t.Cleanup(func() { schedulerInfoJSON = false })
 
 	c := schedulerInfoCmd
@@ -58,35 +27,63 @@ func TestSchedulerInfoJSONWithNoScheduler(t *testing.T) {
 	if err := runSchedulerInfo(c, nil); err != nil {
 		t.Fatal(err)
 	}
+	return out.String()
+}
+
+// With no scheduler found the document has a scheduler whose status says so, and the problem.
+func TestSchedulerInfoJSONWithNoScheduler(t *testing.T) {
+	clearJobEnv(t)
+	t.Setenv("PATH", t.TempDir())
+	out := runInfo(t, nil, true)
 	var doc struct {
 		Scheduler map[string]any `json:"scheduler"`
 		Problems  []struct {
 			Message string `json:"message"`
 		} `json:"problems"`
 	}
-	if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
-		t.Fatalf("%v\n%s", err, out.String())
+	if err := json.Unmarshal([]byte(out), &doc); err != nil {
+		t.Fatalf("%v\n%s", err, out)
 	}
 	if len(doc.Scheduler) != 1 || doc.Scheduler["status"] != "not_found" || len(doc.Problems) != 1 {
 		t.Errorf("document = %+v, want only the status not_found, and one problem", doc)
 	}
 }
 
-// Inside a scheduled job the scheduler is still shown, and the status says that submission is off.
-func TestSchedulerInfoInsideAJobShowsTheScheduler(t *testing.T) {
-	_, text := runInfo(t, false)
-	for _, want := range []string{"Type:      FAKE", "Binary:    /fake/bin/fsub", "Version:   1.0", "Submission disabled (inside job)"} {
-		if !strings.Contains(text, want) {
+// The scheduler is shown with where it was found, what can be done with it, and what the commands support on it.
+func TestSchedulerInfoText(t *testing.T) {
+	clearJobEnv(t)
+	inside := runInfo(t, partitionLister{}, false)
+	for _, want := range []string{"Type:      FAKE", "Binary:    /fake/bin/fsub (found on PATH)", "Version:   1.0", "Inside a job", "Supports:  partitions\n"} {
+		if !strings.Contains(inside, want) {
+			t.Errorf("output lacks %q:\n%s", want, inside)
+		}
+	}
+	settingstest.Override(t, "scheduler.bin", testenv.Executable(t, "sbatch"))
+	real, err := scheduler.Find()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"sbatch (scheduler.bin)", "Status:    Available", "Supports:  partitions, jobs, cancel, dependencies"} {
+		if text := runInfo(t, real, false); !strings.Contains(text, want) {
 			t.Errorf("output lacks %q:\n%s", want, text)
 		}
 	}
-	if strings.Contains(text, "Unavailable") {
-		t.Errorf("output calls the scheduler unavailable:\n%s", text)
+}
+
+// With no scheduler to ask, the reason is given when it is a setting that is wrong.
+func TestSchedulerInfoWithNoScheduler(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	if text := runInfo(t, nil, false); !strings.Contains(text, "Status:    Not found\n") {
+		t.Errorf("output:\n%s", text)
+	}
+	settingstest.Override(t, "scheduler.bin", "/nonexistent/sbatch")
+	if text := runInfo(t, nil, false); !strings.Contains(text, "Not found (scheduler.bin cannot be run here: /nonexistent/sbatch)") {
+		t.Errorf("output:\n%s", text)
 	}
 }
 
 func TestSchedulerInfoJSONInsideAJob(t *testing.T) {
-	doc, _ := runInfo(t, true)
+	doc := runInfo(t, partitionLister{}, true)
 	var got struct {
 		Scheduler struct {
 			Type   string `json:"type"`

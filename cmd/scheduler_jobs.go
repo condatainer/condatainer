@@ -4,11 +4,13 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/condatainer/condatainer/internal/report"
 	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/spf13/cobra"
 )
 
@@ -60,16 +62,16 @@ One ID shows the job in full: a line for each fact the scheduler reported.
 	RunE: runSchedulerJobs,
 }
 
-// lookupJobLister finds the scheduler that lists jobs. A scheduler that was found but cannot list is returned
-// with the error, and none found is nil.
-func lookupJobLister() (scheduler.Scheduler, scheduler.JobLister, error) {
+// lookupJobLister finds the scheduler that lists jobs, for a command that is doing something. A scheduler that
+// was found but cannot list is returned with the error, and none found is nil.
+func lookupJobLister(doing string) (scheduler.Scheduler, scheduler.JobLister, error) {
 	sched, err := lookupQueryScheduler()
 	if err != nil {
 		return nil, nil, err
 	}
 	lister, ok := sched.(scheduler.JobLister)
 	if !ok {
-		return sched, nil, fmt.Errorf("scheduler %s is not supported", strings.ToLower(string(sched.GetType())))
+		return sched, nil, fmt.Errorf("%s is not supported on %s", doing, sched.GetType())
 	}
 	return sched, lister, nil
 }
@@ -205,7 +207,7 @@ func runSchedulerJobs(cmd *cobra.Command, args []string) error {
 	if done, err := runOnHostIfAsked(cmd, args); done {
 		return err
 	}
-	sched, lister, err := lookupJobLister()
+	sched, lister, err := lookupJobLister("listing jobs")
 	if err != nil {
 		return jobsFailure(cmd, sched, err)
 	}
@@ -236,7 +238,11 @@ func runSchedulerJobs(cmd *cobra.Command, args []string) error {
 		for _, j := range jobs {
 			doc.Jobs = append(doc.Jobs, jobRecord(j))
 		}
-		return report.Write(out, doc)
+		if err := report.Write(out, doc); err != nil {
+			return err
+		}
+	case len(jobs) == 0:
+		utils.PrintMessage("%s", noJobs(names))
 	case schedulerJobsDetail || (len(ids) == 1 && len(jobs) == 1):
 		for i, j := range jobs {
 			if i > 0 {
@@ -251,21 +257,40 @@ func runSchedulerJobs(cmd *cobra.Command, args []string) error {
 		}
 		scheduler.WriteJobTable(out, jobs, width)
 	}
-	return nil
+	return missingJobs(jobs)
 }
 
-// jobsFailure reports a call that could not list jobs. A nil sched is none found. With --json the document carries the problem
-// and the error is returned after it, so the exit status is not zero.
+// noJobs says that the queue holds none of the user's jobs, or none with the names given.
+func noJobs(names []string) string {
+	if len(names) == 0 {
+		return "You have no waiting or running jobs"
+	}
+	quoted := make([]string, len(names))
+	for i, n := range names {
+		quoted[i] = strconv.Quote(n)
+	}
+	return "None of your waiting or running jobs match " + strings.Join(quoted, " and ")
+}
+
+// missingJobs is an error that names the IDs the scheduler has no record of, or nil.
+func missingJobs(jobs []scheduler.JobInfo) error {
+	var ids []string
+	for _, j := range jobs {
+		if j.State == scheduler.JobNotFound {
+			ids = append(ids, j.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	return fmt.Errorf("the scheduler has no record of %s", strings.Join(ids, ", "))
+}
+
+// jobsFailure reports a call that could not list jobs. A nil sched is none found.
 func jobsFailure(cmd *cobra.Command, sched scheduler.Scheduler, err error) error {
-	if !schedulerJobsJSON {
-		return err
-	}
-	doc := &report.Jobs{Jobs: report.List[report.Job]{}, Problems: report.List[report.Problem]{{Message: err.Error()}}}
-	doc.Scheduler = schedulerRecord(sched, "")
-	if werr := report.Write(cmd.OutOrStdout(), doc); werr != nil {
-		return werr
-	}
-	return err
+	return writeFailure(schedulerJobsJSON, err, func() error {
+		return report.Write(cmd.OutOrStdout(), &report.Jobs{Scheduler: schedulerRecord(sched, ""), Jobs: report.List[report.Job]{}, Problems: problemList([]string{err.Error()})})
+	})
 }
 
 func init() {

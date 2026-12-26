@@ -115,7 +115,7 @@ func TestCancelAnIDTheListingDoesNotHaveIsNeverSent(t *testing.T) {
 func TestCancelOnlyUnknownIDsCallsNothing(t *testing.T) {
 	f := &fakeJobScheduler{jobs: fakeQueue()}
 	out, err := runCancel(t, f, &cancelSetup{}, "999")
-	if !errors.Is(err, errSomeNotCancelled) || len(f.cancelled) != 0 || !strings.Contains(out, "Not found: 999") {
+	if !errors.Is(err, errNoneCancelled) || len(f.cancelled) != 0 || out != "Not found: 999\n" {
 		t.Errorf("err = %v, sent %v:\n%s", err, f.cancelled, out)
 	}
 }
@@ -202,7 +202,7 @@ func TestCancelByNameFoldsAnArrayIntoItsID(t *testing.T) {
 func TestCancelByNameMatchingNothingCancelsNothing(t *testing.T) {
 	f := &fakeJobScheduler{jobs: fakeQueue()}
 	out, err := runCancel(t, f, &cancelSetup{terminal: true}, "nomatch")
-	if err != nil || len(f.cancelled) != 0 || !strings.HasPrefix(out, "JOBID") {
+	if err == nil || err.Error() != `None of your waiting or running jobs match "nomatch"` || len(f.cancelled) != 0 || out != "" {
 		t.Errorf("err = %v, sent %v:\n%s", err, f.cancelled, out)
 	}
 }
@@ -223,7 +223,7 @@ func TestCancelRefusesIDsMixedWithNamesAndNoArguments(t *testing.T) {
 func TestCancelOnASchedulerWithoutCancel(t *testing.T) {
 	f := &fakeJobScheduler{jobs: fakeQueue()}
 	_, err := runCancel(t, listsOnly{inner: f}, &cancelSetup{}, "21")
-	if err == nil || err.Error() != "scheduler pbs is not supported" {
+	if err == nil || err.Error() != "cancelling jobs is not supported on PBS" {
 		t.Errorf("err = %v", err)
 	}
 }

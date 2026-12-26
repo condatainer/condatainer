@@ -11,6 +11,7 @@ import (
 	"github.com/condatainer/condatainer/internal/report"
 	"github.com/condatainer/condatainer/internal/runtime/hostrun"
 	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/settings/settingstest"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/spf13/cobra"
 )
@@ -142,9 +143,9 @@ func TestNoSchedulerHintsHostOnlyWithARelay(t *testing.T) {
 	for _, c := range cases {
 		runInsideContainer = func() bool { return c.container }
 		t.Setenv(hostrun.EnvSock, c.sock)
-		err := noScheduler()
-		if !errors.Is(err, errNoScheduler) {
-			t.Errorf("container %v, socket %q: err = %v, want errNoScheduler", c.container, c.sock, err)
+		err := noScheduler(scheduler.ErrSchedulerNotFound)
+		if !errors.Is(err, scheduler.ErrSchedulerNotFound) {
+			t.Errorf("container %v, socket %q: err = %v, want ErrSchedulerNotFound", c.container, c.sock, err)
 		}
 		if got := strings.Contains(err.Error(), "--host"); got != c.hint {
 			t.Errorf("container %v, socket %q: hint %v, want %v", c.container, c.sock, got, c.hint)
@@ -172,7 +173,7 @@ func clearJobEnv(t *testing.T) {
 	}
 }
 
-// The status is one word: inside a job submission is off, else a found scheduler is available.
+// The status is one word: submission off by the config, else inside a job, else available.
 func TestSchedulerStatus(t *testing.T) {
 	clearJobEnv(t)
 	tests := []struct {
@@ -193,6 +194,12 @@ func TestSchedulerStatus(t *testing.T) {
 	if got := schedulerStatus(statusScheduler{available: true}); got != report.SchedulerInsideJob {
 		t.Errorf("with a job in the environment: %q, want %q", got, report.SchedulerInsideJob)
 	}
+
+	settingstest.Override(t, "scheduler.submit_job", "false")
+	if got := schedulerStatus(statusScheduler{available: true}); got != report.SchedulerSubmitOff {
+		t.Errorf("with submission off: %q, want %q", got, report.SchedulerSubmitOff)
+	}
+	settingstest.Override(t, "scheduler.submit_job", "true")
 
 	if rec := schedulerRecord(nil, ""); rec.Status != report.SchedulerNotFound || rec.Type != "" || rec.Binary != "" {
 		t.Errorf("no scheduler found: record = %+v, want only the status not_found", rec)

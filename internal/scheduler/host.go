@@ -92,6 +92,24 @@ func Find() (Scheduler, error) {
 	return h.kind.open(h.bin), nil
 }
 
+// Configured reports whether scheduler.bin names the scheduler, so it was not searched for on PATH.
+func Configured() bool { return keyBin.Get() != "" }
+
+// Features are the things CondaTainer does with a scheduler beyond submitting to it, in the words of the commands.
+func Features(s Scheduler) []string {
+	features := []string{"partitions"}
+	if _, ok := s.(JobLister); ok {
+		features = append(features, "jobs")
+		if _, ok := s.(JobCanceller); ok {
+			features = append(features, "cancel")
+		}
+	}
+	if k := kindOf(s.GetType()); k != nil && len(k.dependencies) > 0 {
+		features = append(features, "dependencies")
+	}
+	return features
+}
+
 // CanSubmit is nil when jobs are submitted, else the reason they are not: ErrSubmitOff or the error of Find.
 // Being inside a job is not a reason, since a command may submit from there.
 func CanSubmit() error {

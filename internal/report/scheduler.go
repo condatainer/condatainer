@@ -5,8 +5,9 @@ type SchedulerStatus string
 
 const (
 	SchedulerAvailable SchedulerStatus = "available"  // a job can be submitted
-	SchedulerInsideJob SchedulerStatus = "inside_job" // inside a scheduled job, where submission is off and reading works
-	SchedulerNotFound  SchedulerStatus = "not_found"  // no scheduler was found, so there is no type or binary
+	SchedulerInsideJob SchedulerStatus = "inside_job" // inside a scheduled job, where only `run --submit` submits
+	SchedulerSubmitOff SchedulerStatus = "submit_off" // the config turns submission off, and reading works
+	SchedulerNotFound  SchedulerStatus = "not_found"  // none was found or it cannot be run, so there is no type or binary
 )
 
 // Scheduler is the job scheduler of the system. Status is always written.
@@ -18,10 +19,11 @@ type Scheduler struct {
 }
 
 // SchedulerInfo is the document of the command that shows the scheduler. The commands set Scheduler always, and
-// its status says when none was found.
+// its status says when none was found. Supports lists what CondaTainer does with it beyond submitting.
 type SchedulerInfo struct {
 	Doc
 	Scheduler *Scheduler    `json:"scheduler,omitempty"`
+	Supports  List[string]  `json:"supports"`
 	Problems  List[Problem] `json:"problems"`
 }
 

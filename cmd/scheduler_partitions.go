@@ -113,43 +113,33 @@ func runSchedulerPartitions(cmd *cobra.Command, args []string) error {
 	gpuOnly, _ := cmd.Flags().GetBool("gpu")
 	all, _ := cmd.Flags().GetBool("all")
 
+	doc := &report.Partitions{Scheduler: schedulerRecord(nil, ""), Partitions: report.List[report.Partition]{}, Problems: report.List[report.Problem]{}}
 	sched, err := lookupQueryScheduler()
+	var info *scheduler.ClusterInfo
+	if err == nil {
+		doc.Scheduler = schedulerRecord(sched, "")
+		info, err = sched.GetClusterInfo(cmd.Context())
+	}
+	if err != nil {
+		doc.Problems = problemList([]string{err.Error()})
+		return writeFailure(schedulerPartitionsJSON, err, func() error { return report.Write(cmd.OutOrStdout(), doc) })
+	}
+	if info == nil {
+		info = &scheduler.ClusterInfo{}
+	}
 
 	if schedulerPartitionsJSON {
-		doc := &report.Partitions{Partitions: report.List[report.Partition]{}, Problems: report.List[report.Problem]{}}
-		switch {
-		case err != nil:
-			doc.Scheduler = schedulerRecord(nil, "")
-			doc.Problems = append(doc.Problems, report.Problem{Message: err.Error()})
-		default:
-			doc.Scheduler = schedulerRecord(sched, sched.GetVersion(cmd.Context()))
-			info, infoErr := sched.GetClusterInfo(cmd.Context())
-			if infoErr != nil {
-				doc.Problems = append(doc.Problems, report.Problem{Message: infoErr.Error()})
-				break
-			}
-			if info == nil || len(info.Limits) == 0 {
-				doc.Problems = append(doc.Problems, report.Problem{Message: "this scheduler reported no partitions"})
-				break
-			}
-			shown, gpus := selectPartitions(info, cpuOnly, gpuOnly, true)
-			for _, limit := range shown {
-				doc.Partitions = append(doc.Partitions, partitionRecord(limit, gpus[scheduler.PartitionName(limit.Partition)]))
-			}
+		if len(info.Limits) == 0 {
+			doc.Problems = append(doc.Problems, report.Problem{Message: "this scheduler reported no partitions"})
+		}
+		shown, gpus := selectPartitions(info, cpuOnly, gpuOnly, true)
+		for _, limit := range shown {
+			doc.Partitions = append(doc.Partitions, partitionRecord(limit, gpus[scheduler.PartitionName(limit.Partition)]))
 		}
 		return report.Write(cmd.OutOrStdout(), doc)
 	}
 
-	if err != nil {
-		printNoScheduler()
-		return nil
-	}
-
-	info, err := sched.GetClusterInfo(cmd.Context())
-	if err != nil {
-		return err
-	}
-	if info == nil || len(info.Limits) == 0 {
+	if len(info.Limits) == 0 {
 		utils.PrintWarning("This scheduler reported no partitions")
 		return nil
 	}
@@ -162,10 +152,10 @@ func runSchedulerPartitions(cmd *cobra.Command, args []string) error {
 		case cpuOnly:
 			what = "CPU-only partitions"
 		}
-		if all {
-			utils.PrintWarning("No %s available", what)
+		if rest, _ := selectPartitions(info, cpuOnly, gpuOnly, true); len(rest) > 0 {
+			utils.PrintMessage("No %s are up. --all lists the rest", what)
 		} else {
-			utils.PrintWarning("No %s are up. --all lists the rest", what)
+			utils.PrintMessage("This cluster has no %s", what)
 		}
 		return nil
 	}

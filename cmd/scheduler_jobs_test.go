@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -131,8 +132,11 @@ func runJobs(t *testing.T, sched scheduler.Scheduler, args ...string) (string, e
 	return out.String(), err
 }
 
-// rowIDs is the job IDs of a table, or the one ID a detail block starts with.
+// rowIDs is the job IDs of a table, or the one ID a detail block starts with. No output is no IDs.
 func rowIDs(out string) []string {
+	if out == "" {
+		return nil
+	}
 	if !strings.HasPrefix(out, "JOBID") {
 		return []string{strings.Fields(out)[0]}
 	}
@@ -191,10 +195,23 @@ func TestJobsNameFiltersAreCaseInsensitiveSubstringsAndAnd(t *testing.T) {
 	}
 }
 
-func TestJobsNothingMatchingPrintsTheHeaderAndSucceeds(t *testing.T) {
-	out, err := runJobs(t, &fakeJobScheduler{jobs: nil})
-	if err != nil || strings.Count(out, "\n") != 1 || !strings.HasPrefix(out, "JOBID") {
-		t.Errorf("out = %q, err = %v, want the header only", out, err)
+// An empty answer leaves standard output empty and says so on standard error.
+func TestJobsWithNothingToShow(t *testing.T) {
+	for _, tt := range []struct {
+		jobs []scheduler.JobInfo
+		args []string
+		want string
+	}{
+		{nil, nil, "You have no waiting or running jobs"},
+		{nil, []string{"--detail"}, "You have no waiting or running jobs"},
+		{fakeQueue(), []string{"no", "match"}, `None of your waiting or running jobs match "no" and "match"`},
+	} {
+		var out string
+		var err error
+		said := captureFile(t, &os.Stderr, func() { out, err = runJobs(t, &fakeJobScheduler{jobs: tt.jobs}, tt.args...) })
+		if err != nil || out != "" || !strings.Contains(said, tt.want) {
+			t.Errorf("%v: out %q, said %q, err %v", tt.args, out, said, err)
+		}
 	}
 }
 
@@ -262,7 +279,7 @@ func TestJobsFailedListingIsAnError(t *testing.T) {
 
 func TestJobsOnASchedulerWithoutListing(t *testing.T) {
 	_, err := runJobs(t, notALister{})
-	if err == nil || err.Error() != "scheduler pbs is not supported" {
+	if err == nil || err.Error() != "listing jobs is not supported on PBS" {
 		t.Errorf("err = %v, want the scheduler named as not supported", err)
 	}
 }
@@ -323,13 +340,6 @@ func TestJobsDetailWithTasksShowsEachTask(t *testing.T) {
 	}
 	if got := len(strings.Split(strings.TrimRight(out, "\n"), "\n\n")); got != 5 {
 		t.Errorf("%d blocks, want one for each of the 2 jobs and 3 tasks:\n%s", got, out)
-	}
-}
-
-func TestJobsDetailOfNothingPrintsNothing(t *testing.T) {
-	out, err := runJobs(t, &fakeJobScheduler{}, "--detail")
-	if err != nil || out != "" {
-		t.Errorf("out %q, err %v, want nothing", out, err)
 	}
 }
 
@@ -566,14 +576,16 @@ func TestJobsOneIDShowsTheDetailAndSeveralShowTheTable(t *testing.T) {
 	}
 }
 
-func TestJobsNotFoundIsAStateNotAnError(t *testing.T) {
+// An ID with no record is shown in that state, and makes the command fail.
+func TestJobsNotFoundIsShownAndFails(t *testing.T) {
 	f := &fakeJobScheduler{lookup: lookupInQueue}
-	out, err := runJobs(t, f, "999")
-	if err != nil || strings.TrimSpace(out) != "999  notfound" {
-		t.Errorf("out = %q, err = %v", out, err)
+	for _, arg := range []string{"--detail", "--json"} {
+		if out, err := runJobs(t, f, arg, "999"); err == nil || !strings.Contains(err.Error(), "no record of 999") || !strings.Contains(out, "notfound") {
+			t.Errorf("%s: out = %q, err = %v", arg, out, err)
+		}
 	}
-	out, _ = runJobs(t, f, "999", "21")
-	if !strings.Contains(out, "999") || !strings.Contains(out, "notfound") || strings.HasPrefix(out, "999") {
+	out, err := runJobs(t, f, "999", "21")
+	if err == nil || !strings.Contains(out, "999") || !strings.Contains(out, "notfound") || strings.HasPrefix(out, "999") {
 		t.Errorf("table:\n%s", out)
 	}
 }
@@ -589,8 +601,8 @@ func TestJobsJSONOfALookupHasTheFinishedFields(t *testing.T) {
 		}
 	}}
 	out, err := runJobs(t, f, "--json", "5", "6")
-	if err != nil {
-		t.Fatal(err)
+	if err == nil {
+		t.Error("6 has no record, and the command did not fail")
 	}
 	jobs := jsonJobs(t, out)
 	failed := jobs[0]

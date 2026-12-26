@@ -15,7 +15,8 @@ func newStorePathCmd() *cobra.Command {
 		Short: "Print the file path of one exact build",
 		Long: `Print the file path of one exact build, for use in a script.
 
-- It fails unless the name and identity select exactly one overlay.`,
+- When several layers have the build, it prints the nearest one.
+- It fails when no build matches, or several different ones do.`,
 		Example: `  condatainer store path star/2.7.11b@9f2c1ab
   condatainer store path star/2.7.11b --identity 9f2c1ab`,
 		Args:         cobra.ExactArgs(1),
@@ -37,7 +38,7 @@ func newStorePathCmd() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&identity, "identity", "", "Complete identity or unambiguous digest prefix")
+	cmd.Flags().StringVar(&identity, "identity", "", "Identity of the build, or its first characters")
 	storeLayerFlag(cmd, &layer, "Limit to a layer")
 	return cmd
 }

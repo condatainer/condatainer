@@ -14,11 +14,10 @@ func newStoreUseCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "use [flags] -l <layer> <name>@<identity>",
 		Short: "Make one build the default for its name in a layer",
-		Long: `Make one build the one that a plain name gives in a layer.
+		Long: `Make one build the default for its name in a layer.
 
 - The build must be in that layer. ` + "`store add`" + ` copies one there.
-- The build that held the plain name moves into the store.
-- Files are only renamed. Every build stays reachable.`,
+- The build that was the default moves into the store.`,
 		Example: `  condatainer store use star/2.7.11b@9f2c1ab -l user
   condatainer store use star/2.7.11b --identity 9f2c1ab -l cnt-root`,
 		Args:         cobra.ExactArgs(1),
@@ -43,7 +42,7 @@ func newStoreUseCmd() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&identity, "identity", "", "Complete identity or unambiguous digest prefix")
+	cmd.Flags().StringVar(&identity, "identity", "", "Identity of the build, or its first characters")
 	storeLayerFlag(cmd, &layer, "Required layer")
 	jsonFlag(cmd.Flags(), &jsonOutput)
 	return cmd

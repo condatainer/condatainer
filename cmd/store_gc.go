@@ -48,7 +48,7 @@ func newStoreRemoveCmd() *cobra.Command {
 			return runStoreRemove(cmd, name, query, dirs, dryRun, asJSON)
 		},
 	}
-	cmd.Flags().StringVar(&identity, "identity", "", "Complete identity or unambiguous digest prefix")
+	cmd.Flags().StringVar(&identity, "identity", "", "Identity of the build, or its first characters")
 	storeLayerFlag(cmd, &layer, "Required layer")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Show which entry would be removed, without removing")
 	jsonFlag(cmd.Flags(), &asJSON)
@@ -131,8 +131,9 @@ func newStoreGCCmd() *cobra.Command {
 - An entry can be deleted once it was not read or changed for the grace period.
 - One in use, write-protected or that cannot be verified is always kept.
 - To delete one that cannot be verified, use ` + "`store remove`" + `.
-- If every row says "last changed", the file system keeps no access times.
-- Deleting requires -l. It asks first, and -y answers yes.`,
+
+- Without -l it covers every layer you can write to, and deletes nothing.
+- With -l it asks before it deletes. -y answers yes.`,
 		Example: `  condatainer store gc
   condatainer store gc -l user --grace 60
   condatainer store gc -l user -y`,
@@ -184,7 +185,7 @@ func newStoreGCCmd() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().IntVar(&graceDay, "grace", 0, "Keep entries younger than N days (0: store_gc_grace)")
+	cmd.Flags().IntVar(&graceDay, "grace", 0, "Days an unused entry is kept (default: store_gc_grace)")
 	storeLayerFlag(cmd, &layer, "Limit to a layer")
 	jsonFlag(cmd.Flags(), &jsonOut)
 	return cmd

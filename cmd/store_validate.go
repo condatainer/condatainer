@@ -18,13 +18,11 @@ func newStoreValidateCmd() *cobra.Command {
 	var layer string
 	cmd := &cobra.Command{
 		Use:   "validate [flags] [<name>[@<identity>]]",
-		Short: "Check that every entry matches its identity",
-		Long: `Check that every entry still matches the identity it is filed under.
+		Short: "Check that store entries match their identity",
+		Long: `Check that store entries still match the identity they are filed under.
 
 - Give a name to check only its builds, or an address to check one.
-- It prints one line per entry, and fails if any entry does not match.
-- --payload needs squashfuse and apptainer.
-- Conda and definition builds have no payload key. --payload marks them so.`,
+- It prints one line per entry, and fails if any entry does not match.`,
 		Example: `  condatainer store validate
   condatainer store validate star/2.7.11b
   condatainer store validate star/2.7.11b@9f2c1ab --payload`,

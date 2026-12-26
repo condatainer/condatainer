@@ -28,14 +28,15 @@ func newStoreListCmd() *cobra.Command {
 		Use:     "list [flags] [terms...]",
 		Aliases: []string{"ls"},
 		Short:   "List every installed build by its address",
-		Long: `List every installed build by address, grouped by images directory.
+		Long: `List every installed build by address, grouped by layer.
 
 A mark after the address says which build it is:
   (no mark)   the plain name resolves to it
   (store)     it is in the store
-  (shadowed)  a nearer directory has the same plain name
+  (shadowed)  a nearer layer has the same plain name
 
-Builds of one name with the same equiv can stand in for each other.
+The equiv value is the start of the build's equivalence key.
+Builds of one name with the same key can replace each other.
 
 ` + searchSyntaxHint,
 		Example: `  condatainer store list

@@ -18,11 +18,10 @@ func newStoreAddCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "add [flags] <file.sqf>",
 		Short: "Install an existing overlay file into the store",
-		Long: `Copy one .sqf into the store.
+		Long: `Copy one .sqf into the store of a layer.
 
 - It is filed under the name and identity inside the file, not its filename.
-- The source file is copied, never moved.
-- To choose the path, use ` + "`create -p`" + ` or ` + "`registry pull -p`" + `.`,
+- Nothing is copied when the layer already has that build.`,
 		Example: `  condatainer store add ./star-2.7.11b.sqf -l user
   condatainer store add /scratch/builds/star.sqf -l cnt-root`,
 		Args:              cobra.ExactArgs(1),

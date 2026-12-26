@@ -14,11 +14,11 @@ import (
 
 var storeCmd = &cobra.Command{
 	Use:   "store",
-	Short: "Inspect overlays kept under an exact build identity",
-	Long: `Inspect and manage overlays kept under an exact build identity.
+	Short: "Manage overlays kept under an exact build identity",
+	Long: `Manage overlays kept under an exact build identity.
 
-- It holds builds that could not take a plain name because another build had it.
-- An entry is <name>@<identity>, so several builds of a name can coexist.
+- Several builds of one name can be installed side by side in the store.
+- Each is addressed as <name>@<identity>.
 - Overlays under a plain name: use ` + "`condatainer list`" + ` and ` + "`condatainer remove`" + `.`,
 }
 

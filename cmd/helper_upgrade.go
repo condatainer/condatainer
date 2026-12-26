@@ -41,7 +41,7 @@ func init() {
 func runHelperUpgrade(cmd *cobra.Command, args []string) error {
 	refuseInsideJob(cmd)
 	ctx := cmd.Context()
-	plan, err := helper.PlanUpgrade(ctx, args, helperLayerFlag(cmd), os.Stdout)
+	plan, err := helper.PlanUpgrade(ctx, args, helperLayerFlag(cmd))
 	if err != nil {
 		return err
 	}

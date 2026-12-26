@@ -19,7 +19,7 @@ func offersFrom(t *testing.T, src string) map[string]RemoteScriptEntry {
 	if err != nil {
 		t.Fatal(err)
 	}
-	offers, err := readHelperIndex(t.Context(), cat, cat[0], nil)
+	offers, err := readHelperIndex(t.Context(), cat, cat[0])
 	if err != nil {
 		t.Fatal(err)
 	}

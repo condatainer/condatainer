@@ -94,7 +94,7 @@ func run(ctx context.Context, want []spec, ifMissing, force bool) error {
 			err = installBundle(ctx, target, w.version, force)
 		}
 		if err != nil {
-			return fmt.Errorf("failed to install %s: %w", w.name, err)
+			return fmt.Errorf("cannot install %s: %w", w.name, err)
 		}
 	}
 	return nil
@@ -171,7 +171,7 @@ func installMicromamba(ctx context.Context, target, version string, force bool) 
 			tags[i] = r.Tag
 		}
 		if tag, err = pickTag(tags, version); err != nil {
-			return fmt.Errorf("micromamba: %w", err)
+			return err
 		}
 	} else if installed != "" {
 		var latest release
@@ -182,7 +182,7 @@ func installMicromamba(ctx context.Context, target, version string, force bool) 
 	if tag != "" {
 		base = micromambaDownloads + "/download/" + tag + "/"
 		if m := tagPattern.FindStringSubmatch(tag); m != nil && m[1] == installed {
-			utils.PrintMessage("micromamba %s is already installed. Use --force to reinstall.", installed)
+			utils.PrintMessage("micromamba %s is already installed.", installed)
 			return nil
 		}
 	}

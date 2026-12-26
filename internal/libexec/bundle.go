@@ -119,7 +119,7 @@ func installBundle(ctx context.Context, target, version string, force bool) erro
 		return err
 	}
 	if !force && previous.Apptainer == apptainerVersion && (previous.Archive == "" || previous.Archive == digest) {
-		utils.PrintMessage("apptainer %s is already installed. Use --force to reinstall.", apptainerVersion)
+		utils.PrintMessage("apptainer %s is already installed.", apptainerVersion)
 		return nil
 	}
 	if size := rel.assetSize(archive); size > 0 {
@@ -208,7 +208,7 @@ func fetchRelease(ctx context.Context, version, arch string) (release, error) {
 	}
 	tag, err := pickTag(tags, version)
 	if err != nil {
-		return release{}, fmt.Errorf("apptainer bundle: %w", err)
+		return release{}, err
 	}
 	return rels[slices.Index(tags, tag)], nil
 }

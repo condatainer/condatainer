@@ -3,6 +3,8 @@ package catalog
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"time"
@@ -63,6 +65,44 @@ func (c Cache) put(base, path string, data []byte) error {
 		return err
 	}
 	return os.Rename(tmp.Name(), name)
+}
+
+// Expire marks everything cached for bases as past the TTL, and removes what is cached for any other base.
+//   - The next read fetches again, and still has the expired copy to serve when the fetch fails.
+func (c Cache) Expire(bases []string) error {
+	if !c.enabled() {
+		return nil
+	}
+	dirs, err := os.ReadDir(c.Dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	keep := map[string]bool{}
+	for _, base := range bases {
+		keep[c.file(base, "")] = true
+	}
+	for _, d := range dirs {
+		dir := filepath.Join(c.Dir, d.Name())
+		if !keep[dir] {
+			if err := os.RemoveAll(dir); err != nil {
+				return err
+			}
+			continue
+		}
+		err := filepath.WalkDir(dir, func(path string, e fs.DirEntry, err error) error {
+			if err != nil || e.IsDir() {
+				return err
+			}
+			return os.Chtimes(path, time.Unix(0, 0), time.Unix(0, 0))
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // file is where a source path lands: one directory per source base, keyed by a

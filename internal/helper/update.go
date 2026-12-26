@@ -10,12 +10,12 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
-	"strings"
 
 	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/helper/helperscript"
 	"github.com/condatainer/condatainer/internal/lifecycle"
+	"github.com/condatainer/condatainer/internal/logging"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
@@ -39,39 +39,39 @@ func (e RemoteScriptEntry) TooNew() string {
 	return ""
 }
 
-// RefreshRemoteMetadata reads the helper index from every configured source, merged with earlier sources winning.
-//   - Fetching and caching belong to the catalog, which already bounds staleness and serves a cached copy when a source is unreachable.
-//   - A source with no helper index simply contributes nothing.
-func RefreshRemoteMetadata(ctx context.Context, force bool, w io.Writer) (map[string]RemoteScriptEntry, error) {
-	if force {
-		if err := config.RefreshCatalogCache(); err != nil && w != nil {
-			fmt.Fprintf(w, "WARN: failed to clear the source cache: %v\n", err)
-		}
-	}
-
+// ReadOffers reads the helpers every configured source offers, merged with earlier sources winning.
+//   - A source with no helper index contributes nothing.
+//   - A source whose index cannot be read, or is read from an expired cache, is logged as a warning, unless the catalog already has it as such.
+//   - It is an error when no helper is found and an index cannot be read.
+func ReadOffers(ctx context.Context) (map[string]RemoteScriptEntry, error) {
 	cat, err := config.OpenCatalog(ctx)
 	if err != nil {
 		return nil, err
 	}
+	log := logging.FromContext(ctx)
 
 	merged := map[string]RemoteScriptEntry{}
 	var firstErr error
 	for _, src := range cat {
-		meta, err := readHelperIndex(ctx, cat, src, w)
+		known := src.Err != nil || src.Stale
+		meta, err := readHelperIndex(ctx, cat, src)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if errors.Is(err, catalog.ErrNotFound) {
+			continue
+		}
 		if err != nil {
-			if helperIndexNotFound(err) {
-				continue
-			}
-			if w != nil {
-				fmt.Fprintf(w, "WARN: no helper index in %s: %v\n", src.Name, err)
+			if !known {
+				log.Warn(fmt.Sprintf("Helpers of source %s cannot be read: %v", src.Name, err))
 			}
 			if firstErr == nil {
 				firstErr = err
 			}
 			continue
 		}
-		if src.Stale && w != nil {
-			fmt.Fprintf(w, "WARN: %s was unreachable; using its cached helper index\n", src.Name)
+		if src.Stale && !known {
+			log.Warn(fmt.Sprintf("Source %s was not refreshed; its cached helper index is used", src.Name))
 		}
 		for name, entry := range meta {
 			if _, exists := merged[name]; !exists {
@@ -87,17 +87,10 @@ func RefreshRemoteMetadata(ctx context.Context, force bool, w io.Writer) (map[st
 	return merged, nil
 }
 
-// helperIndexNotFound identifies an optional index that an HTTP source does not
-// publish. The catalog's HTTP errors include the response status in their
-// stable message.
-func helperIndexNotFound(err error) bool {
-	return strings.HasSuffix(err.Error(), ": 404 Not Found")
-}
-
 // readHelperIndex lists the helpers a source offers.
 //   - A directory source is scanned for helpers/, and has no index to read.
 //   - An HTTP source lists them in index/helpers.json.gz.
-func readHelperIndex(ctx context.Context, cat catalog.Catalog, src *catalog.Source, w io.Writer) (map[string]RemoteScriptEntry, error) {
+func readHelperIndex(ctx context.Context, cat catalog.Catalog, src *catalog.Source) (map[string]RemoteScriptEntry, error) {
 	if files, local, err := src.HelperFiles(); local {
 		if err != nil {
 			return nil, err

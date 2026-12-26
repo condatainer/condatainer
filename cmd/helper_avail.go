@@ -53,7 +53,7 @@ func runHelperAvail(cmd *cobra.Command, args []string) error {
 
 // listOffers prints the helpers the sources offer that match terms.
 func listOffers(ctx context.Context, terms []string) error {
-	offers, err := helper.RefreshRemoteMetadata(ctx, false, os.Stdout)
+	offers, err := helper.ReadOffers(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to read helper indexes: %w", err)
 	}

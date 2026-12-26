@@ -111,7 +111,7 @@ func noteShadow(w io.Writer, dirs []string, dir, name string) {
 //   - A name already added is refused, and so is a file there that add did not install. force replaces either.
 //   - A failure on one name does not stop the others. The errors are joined.
 func Add(ctx context.Context, names []string, layer config.DataLayer, force bool, w io.Writer) error {
-	offers, err := RefreshRemoteMetadata(ctx, false, w)
+	offers, err := ReadOffers(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to read helper indexes: %w", err)
 	}
@@ -183,8 +183,8 @@ func addOne(ctx context.Context, name string, entry RemoteScriptEntry, dir strin
 //   - names limits it to those helpers. Empty covers every added helper.
 //   - layer limits it to the directories of one layer.
 //   - A helper is replaced only when the sources offer a different hash, this client meets its minimum and the file is as it was added.
-func PlanUpgrade(ctx context.Context, names []string, layer config.DataLayer, w io.Writer) ([]UpgradeItem, error) {
-	offers, err := RefreshRemoteMetadata(ctx, false, w)
+func PlanUpgrade(ctx context.Context, names []string, layer config.DataLayer) ([]UpgradeItem, error) {
+	offers, err := ReadOffers(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read helper indexes: %w", err)
 	}

@@ -1,10 +1,12 @@
 package cmd
 
 import (
+	"context"
 	"errors"
 	"fmt"
-	"os"
+	"slices"
 
+	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/helper"
 	"github.com/condatainer/condatainer/internal/libexec"
@@ -51,6 +53,9 @@ var updateCmd = &cobra.Command{
 // errLibexecInContainer is why --libexec does nothing inside a container.
 var errLibexecInContainer = errors.New("--libexec must be run on the host, not inside a container")
 
+// errNoSourceRefreshed is an update that fetched nothing. The warnings before it say why.
+var errNoSourceRefreshed = errors.New("no source could be refreshed")
+
 func init() {
 	rootCmd.AddCommand(updateCmd)
 	updateCmd.Flags().BoolVar(&updateForce, "force", false, "With --libexec, reinstall a package that is already at the version to install")
@@ -67,45 +72,58 @@ func libexecHostError(insideContainer bool) error {
 
 func runUpdate(cmd *cobra.Command, args []string) error {
 	if updateLibexec {
-		if err := libexecHostError(config.IsInsideContainer()); err != nil {
-			return err
-		}
+		return updateToolchain(cmd.Context(), args)
 	}
+	return refreshSources(cmd.Context())
+}
 
-	if !updateLibexec {
-		if err := config.RefreshCatalogCache(); err != nil {
-			return fmt.Errorf("failed to clear the recipe cache: %w", err)
-		}
-		cat, err := config.OpenCatalog(cmd.Context())
-		if err != nil {
-			return fmt.Errorf("failed to open sources: %w", err)
-		}
-		for _, src := range cat {
-			utils.PrintMessage("Fetching recipes from %s (%s) ...", src.Name, src.Base)
-		}
-		entries := cat.Entries(cmd.Context())
-		config.WarnUnreachableSources(cmd.Context(), cat)
-		utils.PrintSuccess("%d recipes available.", len(entries))
-
-		if _, err := helper.RefreshRemoteMetadata(cmd.Context(), true, os.Stdout); err != nil {
-			utils.PrintWarning("Failed to update helper script metadata: %v", err)
-		} else {
-			utils.PrintSuccess("Helper script metadata updated.")
-		}
+// refreshSources fetches the recipes and helpers of every source again. It is an error when none could be.
+func refreshSources(ctx context.Context) error {
+	if err := config.RefreshCatalogCache(); err != nil {
+		return fmt.Errorf("cannot clear the recipe cache: %w", err)
 	}
-
-	if updateLibexec {
-		utils.PrintMessage("Updating the self-provisioned toolchain...")
-		if err := libexec.Update(cmd.Context(), updateForce, args...); err != nil {
-			return fmt.Errorf("failed to update the toolchain: %w", err)
-		}
-		utils.PrintSuccess("Toolchain is up to date.")
-		if versions, err := libexec.Versions(cmd.Context()); err == nil {
-			for _, v := range versions {
-				utils.PrintMessage("  %-10s %s", v.Name, v.Version)
-			}
-		}
+	cat, err := config.OpenCatalog(ctx)
+	if err != nil {
+		return err
 	}
+	for _, src := range cat {
+		utils.PrintMessage("Reading recipes and helpers from %s (%s)", src.Name, src.Base)
+	}
+	recipes := cat.Entries(ctx)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	config.WarnUnreachableSources(ctx, cat)
+	if !slices.ContainsFunc(cat, func(s *catalog.Source) bool { return s.Err == nil && !s.Stale }) {
+		return errNoSourceRefreshed
+	}
+	offers, err := helper.ReadOffers(ctx)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	found := utils.Count(len(recipes), "recipe")
+	if err == nil {
+		found += " and " + utils.Count(len(offers), "helper")
+	}
+	utils.PrintSuccess("%s available", found)
+	return nil
+}
 
+// updateToolchain installs or updates the named tools, or all of them with no names.
+func updateToolchain(ctx context.Context, tools []string) error {
+	if err := libexecHostError(config.IsInsideContainer()); err != nil {
+		return err
+	}
+	if err := libexec.Update(ctx, updateForce, tools...); err != nil {
+		return err
+	}
+	versions, err := libexec.Versions(ctx)
+	if err != nil {
+		return err
+	}
+	utils.PrintSuccess("The toolchain is ready:")
+	for _, v := range versions {
+		utils.PrintMessage("  %-10s %s", v.Name, v.Version)
+	}
 	return nil
 }

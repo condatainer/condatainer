@@ -41,6 +41,11 @@ func (h *httpBackend) read(ctx context.Context, path string) ([]byte, error) {
 		return data, nil
 	}
 
+	// A 404 is an answer: the file is gone, so its cached copy is not served.
+	if errors.Is(err, ErrNotFound) {
+		return nil, err
+	}
+
 	// Expired with no route out is the normal state of a compute node, not an
 	// error. Serve what is cached and say that it happened.
 	if stale, _ := h.cache.get(h.src.Base, path); stale != nil {
@@ -105,7 +110,9 @@ func (h *httpBackend) get(ctx context.Context, path string, token *Token) ([]byt
 	defer resp.Body.Close()
 	switch resp.StatusCode {
 	case http.StatusOK:
-	case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound:
+	case http.StatusNotFound:
+		return nil, resp.StatusCode, fmt.Errorf("%s: %s: %w", url, resp.Status, ErrNotFound)
+	case http.StatusUnauthorized, http.StatusForbidden:
 		return nil, resp.StatusCode, fmt.Errorf("%s: %s: %w", url, resp.Status, ErrUnreadable)
 	default:
 		return nil, resp.StatusCode, fmt.Errorf("%s: %s", url, resp.Status)

@@ -1,6 +1,9 @@
 package cmd
 
 import (
+	"cmp"
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -22,80 +25,7 @@ var proxyStartCmd = &cobra.Command{
 	Short:        "Start the proxy",
 	Long:         `Start a SOCKS5 proxy so compute-node jobs reach the internet via the login node.`,
 	SilenceUsage: true,
-	RunE: func(cmd *cobra.Command, args []string) error {
-		if config.IsInsideContainer() {
-			return fmt.Errorf("proxy must be started outside a container")
-		}
-		if scheduler.ActiveScheduler() == nil {
-			return fmt.Errorf("no scheduler detected — proxy is only needed on HPC clusters")
-		}
-
-		currentHost, _ := os.Hostname()
-		isInsideJob := scheduler.ActiveScheduler().IsInsideJob()
-
-		if !isInsideJob {
-			// ── Login node ──────────────────────────────────────────────────
-			targetHost := proxyStartHost
-			if targetHost == "" {
-				targetHost = currentHost
-			}
-
-			// Delegate to another login node if --host points elsewhere
-			if targetHost != currentHost {
-				utils.PrintMessage("Delegating proxy start to %s…", targetHost)
-				return proxy.StartOnNode(targetHost, proxyStartVia, proxyStartPort)
-			}
-
-			// Start shared proxy on this node
-			// Check if already running
-			if ps, err := proxy.ReadPidFile(); err == nil {
-				if proxy.ProxyAlive(ps.Host, ps.Port) {
-					utils.PrintMessage("Proxy already running on %s:%d (PID %d)", ps.Host, ps.Port, ps.PID)
-					return nil
-				}
-				proxy.RemovePidFile()
-			}
-
-			sshDest := proxyStartVia
-			if sshDest == "" {
-				sshDest = currentHost
-			}
-
-			port := proxyStartPort
-			if port == 0 {
-				var err error
-				port, err = proxy.FreePort()
-				if err != nil {
-					return fmt.Errorf("failed to find free port: %w", err)
-				}
-			}
-
-			return startProxyDaemon(sshDest, port, false)
-
-		} else {
-			// ── Compute node (inside job) ────────────────────────────────────
-			// Check if already running (local or shared)
-			if ps, ok := proxy.FindActiveProxy(); ok {
-				utils.PrintMessage("Proxy already active: %s", ps.URL())
-				return nil
-			}
-
-			viaHost, err := proxy.ResolveViaHost(proxyStartVia)
-			if err != nil {
-				return err
-			}
-
-			port := proxyStartPort
-			if port == 0 {
-				port, err = proxy.FreePort()
-				if err != nil {
-					return fmt.Errorf("failed to find free port: %w", err)
-				}
-			}
-
-			return startProxyDaemon(viaHost, port, true)
-		}
-	},
+	RunE:         runProxyStart,
 }
 
 // proxy start flags
@@ -111,20 +41,101 @@ func init() {
 	proxyStartCmd.Flags().IntVarP(&proxyStartPort, "port", "p", 0, "Port to listen on (default: a free port)")
 }
 
+var (
+	errProxyInContainer = errors.New("start the proxy on the host, not inside a container")
+	errProxyNoScheduler = errors.New("no scheduler found; the proxy is for the jobs of a cluster")
+	errProxyHostInJob   = errors.New("--host starts a proxy on a login node, and cannot be used inside a job")
+)
+
+func runProxyStart(cmd *cobra.Command, _ []string) error {
+	switch {
+	case config.IsInsideContainer():
+		return errProxyInContainer
+	case scheduler.ActiveScheduler() == nil:
+		return errProxyNoScheduler
+	case !scheduler.ActiveScheduler().IsInsideJob():
+		return startSharedProxy(cmd.Context())
+	case proxyStartHost != "":
+		return errProxyHostInJob
+	}
+	return startJobProxy()
+}
+
+// startSharedProxy starts the proxy that every job can use, on this login node or on the one of --host.
+func startSharedProxy(ctx context.Context) error {
+	here, _ := os.Hostname()
+	if proxyStartHost != "" && proxyStartHost != here {
+		return proxy.StartOnNode(ctx, proxyStartHost, proxyStartVia, proxyStartPort)
+	}
+	if ps, err := proxy.ReadPidFile(); err == nil {
+		if proxy.ProxyAlive(ps.Host, ps.Port) {
+			utils.PrintMessage("Proxy already running on %s:%d (PID %d)", ps.Host, ps.Port, ps.PID)
+			return nil
+		}
+		// A port may be blocked from this node, so its process is asked too.
+		running, err := ps.Running(ctx)
+		if err != nil {
+			return proxyUnknown(ps, err)
+		}
+		if running {
+			return fmt.Errorf("the proxy on %s (PID %d) runs, but port %d does not answer from this node; stop it first", ps.Host, ps.PID, ps.Port)
+		}
+		proxy.RemovePidFile()
+	}
+	port, err := proxyPort()
+	if err != nil {
+		return err
+	}
+	return startProxyDaemon(cmp.Or(proxyStartVia, here), port, false)
+}
+
+// proxyUnknown says that the state of a proxy on another node cannot be read, and what to do when that node is gone.
+func proxyUnknown(ps *proxy.ProxyState, err error) error {
+	return fmt.Errorf("the proxy on %s may still run: %w\nIf that node is gone, remove %s", ps.Host, err, proxy.PidFilePath())
+}
+
+// startJobProxy starts the proxy of this job alone, unless one is active already.
+func startJobProxy() error {
+	if ps, ok := proxy.FindActiveProxy(); ok {
+		utils.PrintMessage("Proxy already active: %s", ps.URL())
+		return nil
+	}
+	via, err := proxy.ResolveViaHost(proxyStartVia)
+	if errors.Is(err, proxy.ErrNoLoginNode) {
+		return fmt.Errorf("%w; name one with --via", err)
+	}
+	if err != nil {
+		return err
+	}
+	port, err := proxyPort()
+	if err != nil {
+		return err
+	}
+	return startProxyDaemon(via, port, true)
+}
+
+// proxyPort is --port, else a free one.
+func proxyPort() (int, error) {
+	if proxyStartPort != 0 {
+		return proxyStartPort, nil
+	}
+	return proxy.FreePort()
+}
+
 // startProxyDaemon forks the proxy daemon and waits for it to signal readiness.
-// The daemon reports back via a pipe: EOF = ready, non-empty message = error.
+// The daemon reports back via a pipe: proxy.ReadyReport, or why it did not start.
 // localOnly=false: shared mode (0.0.0.0, NFS PID file).
 // localOnly=true:  per-job mode (127.0.0.1, node-local PID file).
 func startProxyDaemon(sshDest string, port int, localOnly bool) error {
 	exe, err := os.Executable()
 	if err != nil {
-		return fmt.Errorf("failed to determine executable path: %w", err)
+		return fmt.Errorf("cannot find the condatainer binary: %w", err)
 	}
 
 	// Report pipe: daemon closes write end (EOF) on success or writes error message.
 	pr, pw, err := os.Pipe()
 	if err != nil {
-		return fmt.Errorf("report pipe: %w", err)
+		return err
 	}
 
 	args := []string{"_proxy_daemon", "--report-fd", "3"}
@@ -147,16 +158,19 @@ func startProxyDaemon(sshDest string, port int, localOnly bool) error {
 	if err := daemonCmd.Start(); err != nil {
 		pw.Close()
 		pr.Close()
-		return fmt.Errorf("failed to start proxy daemon: %w", err)
+		return fmt.Errorf("cannot start the proxy: %w", err)
 	}
 	pw.Close()                  // parent closes its copy of the write end
 	daemonCmd.Process.Release() //nolint:errcheck
 
-	// Block until daemon signals ready (EOF) or reports an error.
 	msg, _ := io.ReadAll(pr)
 	pr.Close()
-	if len(msg) > 0 {
-		return fmt.Errorf("%s", strings.TrimSpace(string(msg)))
+	switch said := strings.TrimSpace(string(msg)); said {
+	case proxy.ReadyReport:
+	case "":
+		return errors.New("the proxy ended before it was ready")
+	default:
+		return errors.New(said)
 	}
 
 	if localOnly {

@@ -4,6 +4,7 @@
 package proxy
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -14,7 +15,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -132,54 +132,52 @@ func ProxyAlive(host string, port int) bool {
 func FreePort() (int, error) {
 	ln, err := net.Listen("tcp", "0.0.0.0:0")
 	if err != nil {
-		return 0, fmt.Errorf("failed to find free port: %w", err)
+		return 0, fmt.Errorf("cannot find a free port: %w", err)
 	}
 	port := ln.Addr().(*net.TCPAddr).Port
 	ln.Close()
 	return port, nil
 }
 
-// ResolveViaHost resolves the SSH server to tunnel through for a per-job proxy.
-//   - The --via value wins, then the login node the job was submitted from.
-//   - It is an error when neither is known.
-func ResolveViaHost(flagVia string) (string, error) {
-	if flagVia != "" {
-		return flagVia, nil
+// ErrNoLoginNode reports a job that does not record the login node it came from.
+var ErrNoLoginNode = errors.New("the login node of this job is not known")
+
+// ResolveViaHost resolves the SSH server to tunnel through for a per-job proxy: via when it is set, else the login node the job was submitted from.
+func ResolveViaHost(via string) (string, error) {
+	if via != "" {
+		return via, nil
 	}
 	if node := scheduler.LoginNode(); node != "" {
 		return node, nil
 	}
-	return "", errors.New("cannot determine login node: use --via to specify the SSH server to tunnel through")
+	return "", ErrNoLoginNode
 }
 
-// StartOnNode SSHes to host and runs "condatainer proxy start" there (delegation).
-//   - Passes --via and --port if set.
-//   - Waits up to 10s for the NFS PID file to appear.
-func StartOnNode(host, via string, port int) error {
-	args := []string{
-		host,
-		"-o", "BatchMode=yes",
-		"-o", "ConnectTimeout=10",
-		utils.SelfCommand(), "proxy", "start",
+// StartOnNode runs `condatainer proxy start` on host over SSH, and passes on what it prints.
+func StartOnNode(ctx context.Context, host, via string, port int) error {
+	remote := utils.SelfCommand() + " proxy start"
+	if utils.QuietMode {
+		remote += " --quiet"
 	}
 	if via != "" {
-		args = append(args, "--via", via)
+		remote += " --via " + utils.ShellWord(via)
 	}
 	if port > 0 {
-		args = append(args, "--port", strconv.Itoa(port))
+		remote += " --port " + strconv.Itoa(port)
 	}
-	out, err := exec.Command("ssh", args...).CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("failed to start proxy on %s: %w\n%s", host, err, strings.TrimSpace(string(out)))
+	cmd := exec.CommandContext(ctx, "ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host, remote)
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	err := cmd.Run()
+	var exit *exec.ExitError
+	switch {
+	case ctx.Err() != nil:
+		return ctx.Err()
+	case errors.As(err, &exit) && exit.ExitCode() == exitSSH:
+		return fmt.Errorf("%w: %s", ErrNodeUnreachable, host)
+	case err != nil:
+		return fmt.Errorf("the proxy did not start on %s: %w", host, err)
 	}
-	// Wait up to 10s for NFS PID file to appear (NFS flush lag)
-	for range 20 {
-		if _, err := ReadPidFile(); err == nil {
-			return nil
-		}
-		time.Sleep(500 * time.Millisecond)
-	}
-	return fmt.Errorf("proxy started on %s but PID file not yet visible — NFS lag?", host)
+	return nil
 }
 
 // ProxyEnvList returns env var assignments for an http:// proxy URL, which may carry its login.
@@ -210,7 +208,7 @@ func FindActiveProxy() (ProxyState, bool) {
 		if ProxyAlive(ps.Host, ps.Port) {
 			return *ps, true
 		}
-		slog.Default().Warn("Shared proxy is unreachable", "host", ps.Host, "port", ps.Port)
+		slog.Default().Warn(fmt.Sprintf("Shared proxy on %s:%d is not reachable from this node", ps.Host, ps.Port))
 	}
 	return ProxyState{}, false
 }

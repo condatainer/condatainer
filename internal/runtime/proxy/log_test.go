@@ -30,7 +30,7 @@ func fakeTunnel() (t *Tunnel, end func(error)) {
 	}
 }
 
-// runDaemon runs a daemon on a tunnel, and returns once it answers on its port.
+// runDaemon runs a daemon on a tunnel, and returns once its PID file is there.
 func runDaemon(t *testing.T, tunnel *Tunnel, local bool) (port int, result <-chan error) {
 	t.Helper()
 	old := establishTunnel
@@ -42,13 +42,17 @@ func runDaemon(t *testing.T, tunnel *Tunnel, local bool) (port int, result <-cha
 	}
 	res := make(chan error, 1)
 	go func() { res <- RunDaemon("login1", port, local, 0) }()
+	read := ReadPidFile
+	if local {
+		read = ReadLocalPidFile
+	}
 	for range 100 {
-		if ProxyAlive("127.0.0.1", port) {
+		if _, err := read(); err == nil {
 			return port, res
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	t.Fatal("the daemon did not start listening")
+	t.Fatal("the daemon did not start")
 	return 0, nil
 }
 
@@ -94,7 +98,11 @@ func TestSharedDaemonLogsAStartThatFailed(t *testing.T) {
 	old := establishTunnel
 	establishTunnel = func(string, string, string) (*Tunnel, error) { return nil, errors.New("all tunnel methods failed") }
 	t.Cleanup(func() { establishTunnel = old })
-	if err := RunDaemon("login1", 1, false, 0); err == nil {
+	port, err := FreePort()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := RunDaemon("login1", port, false, 0); err == nil {
 		t.Fatal("RunDaemon succeeded with no tunnel")
 	}
 	line, ended := LastLogEvent()

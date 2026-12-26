@@ -350,7 +350,7 @@ func TestAConnectionThatLoggedInIsNotCutAtTheLoginLimit(t *testing.T) {
 }
 
 func TestProxyWithoutATokenDoesNotStart(t *testing.T) {
-	if err := RunProxy(context.Background(), "127.0.0.1:0", nil, ""); !errors.Is(err, ErrNoToken) {
+	if err := RunProxy(context.Background(), nil, nil, ""); !errors.Is(err, ErrNoToken) {
 		t.Fatalf("RunProxy = %v, want ErrNoToken", err)
 	}
 }

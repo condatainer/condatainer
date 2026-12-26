@@ -53,8 +53,12 @@ SSH tunnel and proxy for HPC compute nodes, and the transports the dashboard use
   - The end names its reason: a signal, or why the tunnel closed.
   - `proxy status` prints the last line when the proxy is not running.
   - A SIGKILL or a restart of the node writes nothing. A log that ends with a start says so.
-- `proxy status` removes the PID file only of a proxy that runs on its own node and does not answer.
-  - From another node, a port that does not answer may be blocked there, and the proxy may run.
+- The PID file is the only way to find a proxy, so it goes only when the proxy is known to be gone.
+  - From another node, a port that does not answer may be blocked there, and the proxy may run. `proxy status` leaves the file.
+  - `proxy start` and `proxy stop` ask the node over SSH. A node that cannot be reached is an error that names the file.
+  - A PID is a proxy only when its command line says so. After a restart of the node the number can belong to another program.
+  - A daemon that ends removes the file only while it names itself, since a newer one may have written its own.
+- The port is taken before the PID file is written and the start reported, so a start on a used port fails.
 - The daemon writes the line, not the status command. Only the daemon knows whether a signal or the tunnel ended it.
 - The tunnel keeps the first reason set. The keepalive sets its own before it closes the client, so the connection error that follows does not replace it.
 - A per-job proxy has no log file. Its end is printed to stderr, which is the job log when `proxy start` ran with stderr on a file.

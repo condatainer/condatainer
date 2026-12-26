@@ -67,16 +67,11 @@ func dialFor(ctx context.Context, conn net.Conn, br *bufio.Reader, dial DialFunc
 // net.Dialer.DialContext and http.Transport.DialContext.
 type DialFunc func(ctx context.Context, network, addr string) (net.Conn, error)
 
-// RunProxy listens on listenAddr and serves both SOCKS5 and HTTP,
-// forwarding connections through dial. Stops when ctx is cancelled.
+// RunProxy serves both SOCKS5 and HTTP on ln, forwarding connections through dial. It closes ln and stops when ctx is cancelled.
 //   - A caller must log in as loginUser with token. A connection that has not sent its login after loginLimit is closed.
-func RunProxy(ctx context.Context, listenAddr string, dial DialFunc, token string) error {
+func RunProxy(ctx context.Context, ln net.Listener, dial DialFunc, token string) error {
 	if token == "" {
 		return ErrNoToken
-	}
-	ln, err := net.Listen("tcp", listenAddr)
-	if err != nil {
-		return fmt.Errorf("proxy listen on %s: %w", listenAddr, err)
 	}
 	go func() {
 		<-ctx.Done()

@@ -28,11 +28,17 @@ import (
 // establishTunnel is EstablishTunnel, a variable so a test can name a tunnel.
 var establishTunnel = EstablishTunnel
 
+// ReadyReport is what a daemon writes to its parent once the proxy runs. Anything else is why it did not start.
+const ReadyReport = "ready"
+
+// ErrPortTaken reports a port that another program listens on.
+var ErrPortTaken = errors.New("the port is in use")
+
 // RunDaemon starts a dual-protocol (SOCKS5 + HTTP) proxy on the visible port, in front of an SSH tunnel.
 //   - Every start makes a token, which a caller sends as its password and which is kept in the PID file.
 //   - localOnly=false is shared mode: the proxy binds 0.0.0.0:port and writes an NFS PID file.
 //   - localOnly=true is per-job mode: it binds 127.0.0.1:port and writes a node-local PID file.
-//   - reportFd, if > 0, is a pipe back to the parent. The daemon closes it once the tunnel and PID file are ready, or writes an error first if startup fails. The parent blocks on it instead of polling.
+//   - reportFd, if > 0, is a pipe back to the parent. The daemon writes ReadyReport once the port, tunnel and PID file are ready, or the error if startup fails, and closes it. The parent blocks on it instead of polling.
 //   - It blocks until SIGTERM or SIGINT or the tunnel ends, then removes the PID file and socket.
 //   - A shared proxy appends its start and its end, with the reason, to its log. A per-job proxy prints its end to stderr, which is the job log when the parent handed it one.
 func RunDaemon(sshDest string, port int, localOnly bool, reportFd int) error {
@@ -75,7 +81,7 @@ func RunDaemon(sshDest string, port int, localOnly bool, reportFd int) error {
 		})
 	}
 
-	// report writes msg to the parent pipe and closes it. Empty msg = success (EOF).
+	// report writes msg to the parent pipe and closes it.
 	var reportPipe *os.File
 	if reportFd > 0 {
 		reportPipe = os.NewFile(uintptr(reportFd), "report")
@@ -84,29 +90,46 @@ func RunDaemon(sshDest string, port int, localOnly bool, reportFd int) error {
 		if reportPipe == nil {
 			return
 		}
-		if msg != "" {
-			fmt.Fprint(reportPipe, msg) //nolint:errcheck
-		}
+		fmt.Fprint(reportPipe, msg) //nolint:errcheck
 		reportPipe.Close()
 		reportPipe = nil
 	}
 
+	// failed notes a start that failed, in the log and to the parent.
+	failed := func(err error) error {
+		record("start failed: " + err.Error())
+		report(err.Error())
+		return err
+	}
+
+	// The port is taken before anything says the proxy runs.
+	bind := "0.0.0.0"
+	if localOnly {
+		bind = "127.0.0.1"
+	}
+	ln, err := net.Listen("tcp", net.JoinHostPort(bind, strconv.Itoa(port)))
+	if err != nil {
+		if errors.Is(err, syscall.EADDRINUSE) {
+			err = fmt.Errorf("%w: %d", ErrPortTaken, port)
+		}
+		return failed(err)
+	}
+	defer ln.Close()
+
 	tunnel, err := establishTunnel(sshDest, sockPath, "")
 	if err != nil {
-		msg := fmt.Sprintf("no working tunnel to %s: %v", sshDest, err)
-		record("start failed: " + msg)
-		report(msg)
-		return fmt.Errorf("no working tunnel to %s: %w", sshDest, err)
+		return failed(fmt.Errorf("no working tunnel to %s: %w", sshDest, err))
 	}
 	defer tunnel.Stop()
 	slog.Default().Debug("proxy tunnel established", "method", tunnel.Method)
 
 	token, err := newToken()
 	if err != nil {
-		record(fmt.Sprintf("start failed: no token: %v", err))
-		report(fmt.Sprintf("no token: %v", err))
-		return fmt.Errorf("no token: %w", err)
+		return failed(fmt.Errorf("cannot make a token: %w", err))
 	}
+	// A stop can come as soon as the PID file is there.
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT)
 	if err := WritePidFileAt(pidPath, ProxyState{
 		Host:  pidHost,
 		Via:   sshDest,
@@ -114,19 +137,14 @@ func RunDaemon(sshDest string, port int, localOnly bool, reportFd int) error {
 		PID:   os.Getpid(),
 		Token: token,
 	}); err != nil {
-		record(fmt.Sprintf("start failed: failed to write PID file: %v", err))
-		report(fmt.Sprintf("failed to write PID file: %v", err))
-		return fmt.Errorf("failed to write PID file: %w", err)
+		return failed(fmt.Errorf("cannot write the PID file: %w", err))
 	}
-	defer os.Remove(pidPath)
+	defer removeOwnPidFile(pidPath, pidHost)
 
 	record(fmt.Sprintf("started on port %d via %s", port, sshDest))
-	// Signal parent: tunnel up and PID file written.
-	report("")
+	report(ReadyReport)
 
 	ctx, cancel := context.WithCancel(context.Background())
-	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT)
 	go func() {
 		select {
 		case s := <-sig:
@@ -138,11 +156,7 @@ func RunDaemon(sshDest string, port int, localOnly bool, reportFd int) error {
 		tunnel.Stop()
 	}()
 
-	bind := "0.0.0.0"
-	if localOnly {
-		bind = "127.0.0.1"
-	}
-	err = RunProxy(ctx, fmt.Sprintf("%s:%d", bind, port), tunnel.Dial, token)
+	err = RunProxy(ctx, ln, tunnel.Dial, token)
 	if err != nil {
 		ended(err.Error(), true)
 	}

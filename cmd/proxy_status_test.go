@@ -60,7 +60,7 @@ func TestStatusRemovesThePIDFileOnlyOfAProxyOnThisNode(t *testing.T) {
 		wantRemoved bool
 		wantOutput  string
 	}{
-		"on this node":    {here, true, "stale PID file"},
+		"on this node":    {here, true, "is no longer running"},
 		"on another node": {"other-node.invalid", false, "not reachable from this node"},
 	} {
 		t.Run(name, func(t *testing.T) {

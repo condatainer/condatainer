@@ -185,15 +185,15 @@ func TestAvailTypeListsOnlyTheTypesAsked(t *testing.T) {
 	writeRecipeSource(t)
 	t.Cleanup(func() { availTypes = nil })
 	for _, tc := range []struct {
-		types []string
+		types []artifact.Type
 		term  string
 		want  error
 	}{
-		{[]string{"os", "app"}, "other", nil},
-		{[]string{"os", "app"}, "tool/2", errNoRecipesMatch},
-		{[]string{"data"}, "tool/2", nil},
-		{[]string{"data"}, "other", errNoRecipesMatch},
-		{[]string{"os"}, "", errNoRecipesMatch},
+		{[]artifact.Type{artifact.TypeOS, artifact.TypeApp}, "other", nil},
+		{[]artifact.Type{artifact.TypeOS, artifact.TypeApp}, "tool/2", errNoRecipesMatch},
+		{[]artifact.Type{artifact.TypeData}, "tool/2", nil},
+		{[]artifact.Type{artifact.TypeData}, "other", errNoRecipesMatch},
+		{[]artifact.Type{artifact.TypeOS}, "", errNoRecipesMatch},
 	} {
 		availTypes = tc.types
 		if err := runAvail(availCmd, []string{tc.term}); !errors.Is(err, tc.want) {

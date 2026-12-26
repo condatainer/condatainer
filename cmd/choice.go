@@ -48,39 +48,43 @@ func choiceFlag(cmd *cobra.Command, value *string, name, short string, choices c
 }
 
 // choiceListValue is a flag value that takes several of a fixed set, comma separated or repeated, and stores each full name once.
-type choiceListValue struct {
+type choiceListValue[T ~string] struct {
 	cmd     *cobra.Command
-	values  *[]string
+	values  *[]T
 	choices choice.Set
 }
 
-func (c choiceListValue) String() string {
+func (c choiceListValue[T]) String() string {
 	if c.values == nil {
 		return ""
 	}
-	return strings.Join(*c.values, ",")
+	names := make([]string, len(*c.values))
+	for i, value := range *c.values {
+		names[i] = string(value)
+	}
+	return strings.Join(names, ",")
 }
 
-func (c choiceListValue) Type() string { return "string" }
+func (c choiceListValue[T]) Type() string { return "string" }
 
 // Set adds the values in text. One outside the set is refused, and the usage is not printed after it.
-func (c choiceListValue) Set(text string) error {
+func (c choiceListValue[T]) Set(text string) error {
 	for _, part := range strings.Split(text, ",") {
 		name, err := c.choices.Parse(part)
 		if err != nil {
 			c.cmd.SilenceUsage = true
 			return err
 		}
-		if !slices.Contains(*c.values, name) {
-			*c.values = append(*c.values, name)
+		if value := T(name); !slices.Contains(*c.values, value) {
+			*c.values = append(*c.values, value)
 		}
 	}
 	return nil
 }
 
 // choiceListFlag declares a flag that takes any of choices, which it checks, completes and lists after help. Completion offers what the list does not hold yet.
-func choiceListFlag(cmd *cobra.Command, values *[]string, name, short string, choices choice.Set, help string) {
-	cmd.Flags().VarP(choiceListValue{cmd, values, choices}, name, short, help+": "+choices.String())
+func choiceListFlag[T ~string](cmd *cobra.Command, values *[]T, name, short string, choices choice.Set, help string) {
+	cmd.Flags().VarP(choiceListValue[T]{cmd, values, choices}, name, short, help+": "+choices.String())
 	cmd.RegisterFlagCompletionFunc(name, func(_ *cobra.Command, _ []string, typed string) ([]string, cobra.ShellCompDirective) { //nolint:errcheck
 		before := typed[:strings.LastIndex(typed, ",")+1]
 		var out []string

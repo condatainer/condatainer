@@ -25,7 +25,7 @@ var (
 	availExpand      bool
 	availDescription bool
 	availSources     []string
-	availTypes       []string
+	availTypes       []artifact.Type
 	availJSON        bool
 )
 
@@ -103,7 +103,7 @@ func runAvail(cmd *cobra.Command, args []string) error {
 	listed := cat.List(ctx)
 	if len(availTypes) > 0 {
 		maps.DeleteFunc(listed, func(_ string, l catalog.Listing) bool {
-			return !slices.Contains(availTypes, string(l.Entry.Type))
+			return !slices.Contains(availTypes, l.Entry.Type)
 		})
 	}
 	// A missing source changes what the listing means, so say so rather than

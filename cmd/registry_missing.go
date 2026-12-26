@@ -25,6 +25,7 @@ import (
 	"github.com/condatainer/condatainer/internal/registry"
 	"github.com/condatainer/condatainer/internal/report"
 	"github.com/condatainer/condatainer/internal/utils"
+	"github.com/condatainer/condatainer/internal/utils/choice"
 	"github.com/spf13/cobra"
 )
 
@@ -35,8 +36,12 @@ const tagIndexMinLookups = 50
 // missingWorkers is how many names checkCopies looks up at once.
 const missingWorkers = 8
 
+// errTypeWithName refuses --type beside an exact name, which it does not narrow.
+var errTypeWithName = errors.New("--type applies to patterns and to a run with no name, not to an exact name")
+
 func newRegistryMissingCommand(opts *registryOptions) *cobra.Command {
-	var arch, types string
+	var arch string
+	var types []artifact.Type
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "missing [flags] [name|pattern]...",
@@ -74,16 +79,15 @@ What is left out:
 			if err != nil {
 				return err
 			}
-			kinds, err := parseMissingTypes(types, args, cmd.Flags().Changed("type"))
-			if err != nil {
-				return err
+			if len(types) > 0 && slices.ContainsFunc(args, func(a string) bool { return !isPattern(a) }) {
+				return errTypeWithName
 			}
 			ep, err := resolveRegistryEndpoint(cmd, &registryOptions{source: opts.source})
 			if err != nil {
 				return err
 			}
 			ctx := quietly(cmd.Context())
-			names, problems, err := selectRecipes(ctx, args, kinds, archs)
+			names, problems, err := selectRecipes(ctx, args, types, archs)
 			if err != nil {
 				return err
 			}
@@ -105,14 +109,12 @@ What is left out:
 	}
 	cmd.Flags().StringVarP(&opts.source, "source", "s", "", "Source to read recipes and the registry from (required)")
 	cmd.Flags().StringVar(&arch, "arch", "", "Architectures to check, comma separated: amd64, arm64 (default: this machine's)")
-	cmd.Flags().StringVar(&types, "type", "", "Types to check, comma separated: os, app")
+	// Data is left out: a template of data overlays has too many variants to look up each one.
+	choiceListFlag(cmd, &types, "type", "", choice.Of(artifact.TypeOS, artifact.TypeApp), "Only these types, comma separated")
 	jsonFlag(cmd.Flags(), &asJSON)
 	_ = cmd.RegisterFlagCompletionFunc("source", sourceHandleCompletion)
 	_ = cmd.RegisterFlagCompletionFunc("arch", cobra.FixedCompletions(
 		[]string{registry.ArchAMD64, registry.ArchARM64}, cobra.ShellCompDirectiveNoFileComp))
-	_ = cmd.RegisterFlagCompletionFunc("type", func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
-		return []string{"os", "app"}, cobra.ShellCompDirectiveNoFileComp
-	})
 	return cmd
 }
 
@@ -144,32 +146,6 @@ func bareMissing(cmd *cobra.Command, args []string) bool {
 // isPattern reports whether an argument is a pattern, not an exact name.
 func isPattern(arg string) bool { return strings.ContainsAny(arg, "*?") }
 
-// parseMissingTypes reads --type: the types a pattern or no name selects, all
-// of them when unset. --type beside an exact name is refused, since it does not
-// narrow one.
-func parseMissingTypes(raw string, args []string, given bool) ([]artifact.Type, error) {
-	if !given {
-		return nil, nil
-	}
-	if slices.ContainsFunc(args, func(a string) bool { return !isPattern(a) }) {
-		return nil, errors.New("--type applies to patterns and to a run with no name, not to an exact name")
-	}
-	var kinds []artifact.Type
-	for _, t := range strings.Split(raw, ",") {
-		kind := artifact.Type(strings.TrimSpace(t))
-		if kind == artifact.TypeData {
-			return nil, errors.New("--type does not take data: a template of data overlays has too many variants to list; give a name or a pattern")
-		}
-		if kind != artifact.TypeOS && kind != artifact.TypeApp {
-			return nil, fmt.Errorf("--type: %q is not os or app", t)
-		}
-		if !slices.Contains(kinds, kind) {
-			kinds = append(kinds, kind)
-		}
-	}
-	return kinds, nil
-}
-
 // patternMatcher matches names against a pattern in which * is any run of
 // characters and ? is one.
 func patternMatcher(pattern string) *regexp.Regexp {
@@ -183,7 +159,7 @@ func patternMatcher(pattern string) *regexp.Regexp {
 // of the selected source that a pattern matches, or all of them with no name.
 // Only recipes of the wanted types are listed, and a template is expanded into
 // its variants on each of archs. A pattern that matches nothing is a problem.
-func selectRecipes(ctx context.Context, args []string, kinds []artifact.Type, archs []string) ([]string, []report.Problem, error) {
+func selectRecipes(ctx context.Context, args []string, types []artifact.Type, archs []string) ([]string, []report.Problem, error) {
 	var names []string
 	var patterns []string
 	for _, arg := range args {
@@ -201,7 +177,7 @@ func selectRecipes(ctx context.Context, args []string, kinds []artifact.Type, ar
 	if err != nil {
 		return nil, nil, err
 	}
-	listed, err := listRecipes(ctx, cat, kinds, archs)
+	listed, err := listRecipes(ctx, cat, types, archs)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -226,7 +202,7 @@ func selectRecipes(ctx context.Context, args []string, kinds []artifact.Type, ar
 }
 
 // listRecipes lists the recipes of cat of the wanted types, each template as the variants each of archs offers, in source order and once each.
-func listRecipes(ctx context.Context, cat catalog.Catalog, kinds []artifact.Type, archs []string) ([]string, error) {
+func listRecipes(ctx context.Context, cat catalog.Catalog, types []artifact.Type, archs []string) ([]string, error) {
 	var listed []string
 	seen := map[string]bool{}
 	list := func(name string) {
@@ -243,7 +219,7 @@ func listRecipes(ctx context.Context, cat catalog.Catalog, kinds []artifact.Type
 			}
 			for _, key := range slices.Sorted(maps.Keys(entries)) {
 				e := entries[key]
-				if kinds != nil && !slices.Contains(kinds, e.Type) {
+				if len(types) > 0 && !slices.Contains(types, e.Type) {
 					continue
 				}
 				if !e.IsTemplate {

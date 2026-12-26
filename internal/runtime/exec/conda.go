@@ -90,6 +90,7 @@ func InitCondaEnv(ctx context.Context, imgPath, snapshot string, pkgs []string, 
 	if len(pkgs) == 0 {
 		return nil
 	}
+	io = quietIO(io)
 	overlays := condaScratchOverlays(imgPath, snapshot)
 	cmd := append([]string{container.BoundExecPath, "env", "install", "-y"}, pkgs...)
 	if err := Run(ctx, Options{
@@ -110,6 +111,15 @@ func InitCondaEnv(ctx context.Context, imgPath, snapshot string, pkgs []string, 
 		HidePrompt:  true,
 	}, IO{})
 	return nil
+}
+
+// quietIO drops the standard output in quiet mode, and keeps the warnings and errors on stderr.
+// micromamba's own -q also hides why an install failed.
+func quietIO(io IO) IO {
+	if utils.QuietMode {
+		io.Stdout = nil
+	}
+	return io
 }
 
 // condaScratchOverlays is the overlay list for a conda operation on imgPath,

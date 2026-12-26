@@ -32,7 +32,7 @@ grch38/salmon-gencode-template  [728 variants, cnt]
   - kmer_length:      31, *
 ```
 
-A `*` among the values means the template accepts any custom value. For example, passing `kmer_length` as 25 gives `...-k25`. You can use `avail -e` to list every possible variant by its full rendered name.
+A `*` among the values means the template accepts any custom value. For example, passing `kmer_length` as 25 gives `...-k25`. A search also matches the names a template can build, so `avail cellranger 9` shows the Cell Ranger template. You can use `avail -e` to list every possible variant by its full rendered name.
 
 ### Conda packages
 

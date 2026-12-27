@@ -293,6 +293,10 @@ Both sides.
 
 ## Jobs and cancel
 
+- A Slurm release that lacks an option is asked again without it. The release is not asked for, since a site can patch its tools.
+  - `squeue --expand-patterns`, and the `sacct` fields `StdOut` and `StdErr`, start in 24.05. Without them a queued job's log path keeps its `%j`, and an ended job has none.
+  - `sacct --array` starts in 23.02. Without it `sacct` joins the tasks that wait in one row, and `squeue` lists those.
+- `scancel` gets `--user` with the numeric ID. `scancel --me` starts in 22.05.
 - `scontrol` is not called. `squeue -t all` gives the same records.
 - `JobID` is the raw ID of each array element, so a task comes from `ArrayJobID` and `ArrayTaskID`.
 - Whether `tres-alloc` counts GPUs depends on the site.

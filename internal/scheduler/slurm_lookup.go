@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -101,9 +102,9 @@ func (s *slurmClient) LookupJobs(ctx context.Context, ids []string) ([]JobInfo, 
 	if squeueBin == "" {
 		return nil, NewClusterError("SLURM", "look up jobs", fmt.Errorf("squeue not found"))
 	}
-	args := []string{"--me", "-r", "-h", "-t", "all", "--expand-patterns", "-j", strings.Join(ids, ","),
+	args := []string{"--me", "-r", "-h", "-t", "all", "-j", strings.Join(ids, ","),
 		"-O", squeueFormat(squeueLookupFields)}
-	out, err := runCommandEnv(ctx, slurmToolEnv("SQUEUE_", true), "SLURM", "look-up-jobs", squeueBin, args...)
+	out, err := squeueExpanded(ctx, "look-up-jobs", squeueBin, args...)
 	if err != nil {
 		if _, ok := err.(*TimeoutError); ok {
 			return nil, err
@@ -208,28 +209,38 @@ func lookupMiss(historyErr error) JobState {
 }
 
 // sacctJobs reads the jobs named by ids from the accounting records with one sacct call.
+// A release that lacks --array or the log path fields is asked again without them, and tells no log path.
 func (s *slurmClient) sacctJobs(ctx context.Context, ids []string) ([]JobInfo, error) {
 	sacctBin := siblingBin(s.sbatchBin, "sacct")
 	if sacctBin == "" {
 		return nil, NewClusterError("SLURM", "look up job history", fmt.Errorf("sacct not found"))
 	}
-	args := []string{"--array", "-n", "-P", "-j", strings.Join(ids, ","), "-o", strings.Join(sacctFields, ",")}
-	out, err := runCommandEnv(ctx, slurmToolEnv("SACCT_", true), "SLURM", "look-up-history", sacctBin, args...)
+	env := slurmToolEnv("SACCT_", true)
+	ask := func(fields []string, options ...string) ([]byte, error) {
+		args := append(options, "-n", "-P", "-j", strings.Join(ids, ","), "-o", strings.Join(fields, ","))
+		return runCommandEnv(ctx, env, "SLURM", "look-up-history", sacctBin, args...)
+	}
+	fields := sacctFields
+	out, err := ask(fields, "--array")
+	if slurmLacksOption(err, out) {
+		fields = slices.DeleteFunc(slices.Clone(fields), func(f string) bool { return f == "StdOut" || f == "StdErr" })
+		out, err = ask(fields)
+	}
 	if err != nil {
 		if _, ok := err.(*TimeoutError); ok {
 			return nil, err
 		}
 		return nil, NewClusterError("SLURM", "look up job history", fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out))))
 	}
-	return parseSacctJobs(string(out)), nil
+	return parseSacctJobs(string(out), fields), nil
 }
 
 var slurmTaskIDRe = regexp.MustCompile(`^([0-9]+)_([0-9]+)$`)
 
-// parseSacctJobs reads sacct -P rows of sacctFields into one JobInfo per job.
+// parseSacctJobs reads sacct -P rows of fields into one JobInfo per job.
 //   - A job row has an ID with no ".". Its step rows follow it, and the highest MaxRSS of them is the peak memory.
 //   - A row for tasks not yet run, such as "9_[4-9%4]", is not a job and is skipped.
-func parseSacctJobs(output string) []JobInfo {
+func parseSacctJobs(output string, fields []string) []JobInfo {
 	var jobs []JobInfo
 	at := map[string]int{}
 	peak := map[string]int64{}
@@ -237,12 +248,12 @@ func parseSacctJobs(output string) []JobInfo {
 		if strings.TrimSpace(line) == "" {
 			continue
 		}
-		cols := strings.SplitN(line, "|", len(sacctFields))
-		if len(cols) < len(sacctFields) {
+		cols := strings.SplitN(line, "|", len(fields))
+		if len(cols) < len(fields) {
 			continue
 		}
 		row := map[string]string{}
-		for i, name := range sacctFields {
+		for i, name := range fields {
 			row[name] = cols[i]
 		}
 		id := row["JobID"]

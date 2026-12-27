@@ -33,8 +33,8 @@ func TestSlurmCancelMakesOneCallForAllIDs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f.count("scancel") != 1 || f.calls()[0] != "scancel --me 5 6 7_2" {
-		t.Errorf("calls = %v, want one scancel --me with every ID", f.calls())
+	if f.count("scancel") != 1 || f.calls()[0] != fmt.Sprintf("scancel --user=%d 5 6 7_2", os.Getuid()) {
+		t.Errorf("calls = %v, want one scancel --user with every ID", f.calls())
 	}
 	for i, id := range []string{"5", "6", "7_2"} {
 		if results[i] != (CancelResult{ID: id, Outcome: CancelSent}) {

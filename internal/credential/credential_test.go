@@ -70,9 +70,9 @@ func TestListShowsKeysAndLayersWithoutSecrets(t *testing.T) {
 	if err := Save(group, Registry, "ghcr.io", Credential{Username: "group", Secret: "s"}); err != nil {
 		t.Fatal(err)
 	}
-	got, err := List([]File{user, group}, Registry)
-	if err != nil {
-		t.Fatal(err)
+	got, unread := List([]File{user, group}, Registry)
+	if len(unread) != 0 {
+		t.Fatal(unread)
 	}
 	want := []Stored{
 		{Key: "ghcr.io", Layer: "extra-root", Username: "group", Path: group.Path, Perm: "0600"},
@@ -80,6 +80,31 @@ func TestListShowsKeysAndLayersWithoutSecrets(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v, want %+v", got, want)
+	}
+}
+
+// One broken shared file must not hide a person's own logins.
+func TestListShowsTheRestWhenAFileCannotBeRead(t *testing.T) {
+	user, group := layerFile(t, "user"), layerFile(t, "cnt-root")
+	if err := Save(user, Registry, "ghcr.io", Credential{Username: "bob", Secret: "s"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveSourceRegistry(user, "github.com/lab/cnt", "ghcr.io/lab", Credential{Username: "bob", Secret: "s"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(group.Path, []byte("not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	files := []File{group, user}
+	logins, unread := List(files, Registry)
+	tokens, unreadTokens := ListSourceRegistries(files)
+	if len(logins) != 1 || len(tokens) != 1 {
+		t.Errorf("logins = %+v, tokens = %+v; want bob's of each", logins, tokens)
+	}
+	for _, errs := range [][]error{unread, unreadTokens} {
+		if len(errs) != 1 || !strings.Contains(errs[0].Error(), group.Path) {
+			t.Errorf("errors = %v, want one naming %s", errs, group.Path)
+		}
 	}
 }
 

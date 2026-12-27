@@ -7,6 +7,7 @@ import (
 
 	"github.com/condatainer/condatainer/internal/credential"
 	"github.com/condatainer/condatainer/internal/registry"
+	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/spf13/cobra"
 )
 
@@ -23,9 +24,9 @@ func newRegistryListCommand() *cobra.Command {
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			stored, err := registryCredentials()
-			if err != nil {
-				return err
+			stored, unread := registryCredentials()
+			for _, err := range unread {
+				utils.PrintWarning("Some logins are not listed: %v", err)
 			}
 			out := cmd.OutOrStdout()
 			if len(stored) == 0 {

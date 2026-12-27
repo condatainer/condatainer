@@ -25,9 +25,9 @@ func TestLogoutRemovesOnlyTheNamedKey(t *testing.T) {
 	if err := Logout(t.Context(), "ghcr.io/my-lab/rnaseq", "user"); err != nil {
 		t.Fatal(err)
 	}
-	stored, err := credential.List([]credential.File{files["user"]}, credential.Registry)
-	if err != nil {
-		t.Fatal(err)
+	stored, unread := credential.List([]credential.File{files["user"]}, credential.Registry)
+	if len(unread) != 0 {
+		t.Fatal(unread)
 	}
 	if len(stored) != 1 || stored[0].Key != "ghcr.io" {
 		t.Errorf("stored = %+v, want only the host entry", stored)

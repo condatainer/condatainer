@@ -44,10 +44,7 @@ func newRegistryLogoutCommand(opts *registryOptions) *cobra.Command {
 // sourceHolding names the source whose registry token is stored under key in
 // layer, or "".
 func sourceHolding(key, layer string) string {
-	stored, err := registryCredentials()
-	if err != nil {
-		return ""
-	}
+	stored, _ := registryCredentials()
 	for _, c := range stored {
 		if c.Source != "" && c.Key == key && c.Layer == layer {
 			return c.Source

@@ -54,7 +54,8 @@ Run side.
     - A script whose directives did not parse has no fallback. It gets the job's memory or none.
 - A job with more than one rank, an MPI job, is not read.
   - `mpiexec` and the tool place the ranks, and each rank gets the MPI library's variables.
-  - The only read of ranks is their count, as a yes or no: `CNT_NRANK` first, then the scheduler's own.
+  - The only read of ranks is their count, as a yes or no, from `CNT_NRANK`.
+  - A job started without CondaTainer has no `CNT_NRANK` and counts as one rank. Its size is the user's to read from the scheduler's own variables.
   - Only an unset `OMP_NUM_THREADS` is filled, from the CPUs of one rank.
 - `-c`, `-m`, `-t` and `-g` have no effect in a job, since the allocation is fixed.
   - They warn and never fail, so one wrapper command works on a laptop and in a job.
@@ -141,7 +142,7 @@ Both sides.
   - One `unset` line of every name and its `CNT_` copy comes first, so a layout variable the submitting shell had, and this job leaves out, does not survive.
 - Which scheduler can be used and which scheduler's job this is are two questions. `Find` answers the first from the commands on `PATH`, `JobKind` the second from the job's variables.
   - A container in a job, and a compute node at some sites, have no scheduler command. The job's ID and resources are still needed there: a build job knows its own lock by the ID.
-- `CurrentJobResources` reads the CPUs, the memory and the GPUs. The rank count is `CNT_NRANK` first, then the scheduler's variables.
+- `CurrentJobResources` reads the CPUs, the memory, the GPUs and the rank count. The rank count is `CNT_NRANK` only.
   - It reads the `CNT_` copies first, so a user's own `NCPU` cannot change what is read. Only then does it read the scheduler's own variables.
   - The exports describe the job as submitted. `CNT_JOB_ID` records which job that is, as the value of the scheduler's variable that every job has.
   - A job that a script inside another job submits by hand inherits the other job's exports. They are not read, since `CNT_JOB_ID` differs. Its shell still holds them under the short names until a run sets its own.
@@ -328,7 +329,7 @@ Both sides.
   - `NCPUS` is not the exported name, since one name would mean two things.
   - The reader takes `NCPUS`. It is right for one rank per chunk, such as an interactive allocation, and for a chunk that sets `ompthreads`.
   - A run finds `OMP_NUM_THREADS` already set, so it adds nothing.
-- PBS Pro sets `PBS_TASKNUM=1` in every job, so it is not read. The ranks and nodes are the lines and the distinct hosts of `$PBS_NODEFILE`.
+- PBS Pro sets `PBS_TASKNUM=1` in every job, so it is not read.
 - A shell opened with `ssh` on a node of an MPI job is not supported.
 - PBS documents no variable with a running job's memory, so a job gives none.
 
@@ -399,9 +400,7 @@ Both sides.
 
 ## Job variables
 
-- LSF reads no per-rank variable. Each LSF slot counts as one rank with one CPU, which is wrong with `affinity[cores(C)]`, where a slot is C cores.
-  - The node count is not read, though `LSB_HOSTS` lists the hosts.
-  - `LSB_DJOB_NUMPROC` and `LSB_MAX_NUM_PROCESSORS` were not confirmed against IBM's documentation.
+- No CPUs are read from an LSF job. Its slot count does not tell one rank with 4 CPUs from 4 ranks with one.
 - LSF documents no variable with a running job's memory, so a job gives none.
 
 ## Time

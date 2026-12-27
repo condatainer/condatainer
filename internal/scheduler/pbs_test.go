@@ -985,27 +985,6 @@ func TestPbsJobResources(t *testing.T) {
 		}
 	})
 
-	t.Run("nodes and tasks", func(t *testing.T) {
-		clearJobEnvVars(t)
-		t.Setenv("PBS_JOBID", "67890.pbs-server")
-		t.Setenv("NCPUS", "2") // cpus per task (ompthreads per chunk)
-		t.Setenv("PBS_NODEFILE", nodeFile(t, "a", "a", "b", "b", "b"))
-
-		res := KindOf(SchedulerPBS).Resources()
-		if res == nil {
-			t.Fatal("expected non-nil")
-		}
-		if res.Nodes != 2 {
-			t.Errorf("Nodes = %d; want 2", res.Nodes)
-		}
-		if res.Ntasks != 5 {
-			t.Errorf("Ntasks = %d; want 5, one per node file line", res.Ntasks)
-		}
-		if res.CpusPerTask != 2 {
-			t.Errorf("CpusPerTask = %d; want 2", res.CpusPerTask)
-		}
-	})
-
 	t.Run("NCPUS direct", func(t *testing.T) {
 		clearJobEnvVars(t)
 		t.Setenv("PBS_JOBID", "67890")

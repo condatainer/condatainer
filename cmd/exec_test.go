@@ -59,7 +59,8 @@ func TestJobCpuEnv(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			setPlace(t, tc.job, false)
 			if tc.job {
-				t.Setenv("SLURM_NTASKS", tc.tasks)
+				t.Setenv("CNT_JOB_ID", "1")
+				t.Setenv("CNT_NRANK", tc.tasks)
 			}
 			for k, v := range tc.set {
 				t.Setenv(k, v)

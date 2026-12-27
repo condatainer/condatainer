@@ -730,14 +730,12 @@ func parsePbsMemory(memStr string) (int64, error) {
 // pbsJobResources reads allocated resources from PBS environment variables.
 //   - Fields with value 0 were not exposed by PBS.
 //   - PBS sets no variable with the job's memory, so MemPerNodeMB is never set.
-//   - The ranks and nodes are counted in the file PBS_NODEFILE names, which has mpiprocs lines per chunk. PBS sets no variable with either count.
 //   - https://github.com/openpbs/openpbs/blob/master/doc/man1/pbs_resources.7B
 func pbsJobResources() *ResourceSpec {
 	if _, ok := os.LookupEnv(jobenv.PBS.Job); !ok {
 		return nil
 	}
 	res := &ResourceSpec{}
-	_, res.Nodes = pbsNodeFile()
 	// NCPUS is the first select chunk's ompthreads, else its ncpus, which counts every rank on the node.
 	// It is the CPUs of one rank for a job with one rank per chunk, such as an interactive allocation, or one that sets ompthreads.
 	// A script CondaTainer generated exports the CPUs of one rank as NCPU, which CurrentJobResources reads first.
@@ -746,27 +744,8 @@ func pbsJobResources() *ResourceSpec {
 		res.CpusPerTask = *v
 	}
 
-	res.Ntasks = jobRankCount()
 	if n := jobGpuCount(); n != nil && *n > 0 {
 		res.Gpu = &GpuSpec{Count: *n}
 	}
 	return res
-}
-
-// pbsNodeFile returns the ranks and the distinct nodes listed in the file PBS_NODEFILE names, or 0, 0 when it is unset or unreadable.
-func pbsNodeFile() (ranks, nodes int) {
-	path := os.Getenv("PBS_NODEFILE")
-	if path == "" {
-		return 0, 0
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return 0, 0
-	}
-	seen := map[string]bool{}
-	for _, host := range strings.Fields(string(data)) {
-		ranks++
-		seen[host] = true
-	}
-	return ranks, len(seen)
 }

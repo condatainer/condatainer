@@ -693,11 +693,6 @@ func slurmJobResources() *ResourceSpec {
 		return nil
 	}
 	res := &ResourceSpec{}
-	if v := getEnvInt("SLURM_JOB_NUM_NODES"); v != nil {
-		res.Nodes = *v
-	}
-
-	res.Ntasks = jobRankCount()
 	if v := getEnvInt("SLURM_CPUS_PER_TASK"); v != nil {
 		res.CpusPerTask = *v
 	}

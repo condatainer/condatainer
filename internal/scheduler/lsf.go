@@ -714,8 +714,7 @@ func formatLsfTime(d time.Duration) string {
 }
 
 // lsfJobResources reads the allocated resources from LSF environment variables.
-//   - LSF exposes no node count or tasks per node.
-//   - LSB_DJOB_NUMPROC or LSB_MAX_NUM_PROCESSORS is the total slot count. Each slot counts as one rank.
+//   - CpusPerTask is not set. The slot count does not tell one rank with 4 CPUs from 4 ranks with one.
 //   - LSF sets no variable with a running job's memory, so it is not set.
 //   - A job CondaTainer submitted also exports its geometry, which CurrentJobResources reads first.
 //   - https://www.ibm.com/docs/en/spectrum-lsf/10.1.0?topic=variables-environment-set-job-execution
@@ -724,11 +723,6 @@ func lsfJobResources() *ResourceSpec {
 		return nil
 	}
 	res := &ResourceSpec{}
-
-	// Each slot is one rank with one CPU.
-	if res.Ntasks = jobRankCount(); res.Ntasks > 0 {
-		res.CpusPerTask = 1
-	}
 
 	if n := jobGpuCount(); n != nil && *n > 0 {
 		res.Gpu = &GpuSpec{Count: *n}

@@ -298,12 +298,8 @@ func TestExportsOfAnotherJobAreNotRead(t *testing.T) {
 	os.Unsetenv("PBS_JOBID")
 	t.Setenv("SLURM_JOB_ID", "2")
 	t.Setenv("SLURM_CPUS_PER_TASK", "16")
-	t.Setenv("SLURM_NTASKS", "8")
-	if res := CurrentJobResources(); res == nil || res.CpusPerTask != 16 || res.Ntasks != 8 {
-		t.Errorf("CurrentJobResources = %+v; want this job's 16 CPUs and 8 ranks", res)
-	}
-	if got := MultiRankEnvVars(); !slices.Equal(got, []string{"OMP_NUM_THREADS=16"}) {
-		t.Errorf("MultiRankEnvVars = %v", got)
+	if res := CurrentJobResources(); res == nil || res.CpusPerTask != 16 {
+		t.Errorf("CurrentJobResources = %+v; want this job's 16 CPUs", res)
 	}
 }
 
@@ -323,44 +319,25 @@ func TestCurrentJobResourcesWithoutJob(t *testing.T) {
 	}
 }
 
-// nodeFile writes a PBS node file with one line per host given and returns its path.
-func nodeFile(t *testing.T, hosts ...string) string {
-	t.Helper()
-	path := filepath.Join(t.TempDir(), "nodes")
-	if err := os.WriteFile(path, []byte(strings.Join(hosts, "\n")+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return path
-}
-
-// The task count is CNT_NRANK first, then the scheduler's own variables. An MPI library's variables are not read.
-func TestJobTaskCount(t *testing.T) {
-	for _, tc := range []struct {
-		name string
+// Ranks come only from the CNT_NRANK of this job's script. A job started without CondaTainer counts as one rank.
+func TestInMultiRankJob(t *testing.T) {
+	for name, tc := range map[string]struct {
 		env  map[string]string
-		want int
+		want bool
 	}{
-		{"no job", nil, 0},
-		{"SLURM", map[string]string{"SLURM_JOB_ID": "1", "SLURM_NTASKS": "4"}, 4},
-		{"PBS node file", map[string]string{"PBS_JOBID": "1.srv", "PBS_NODEFILE": nodeFile(t, "n1", "n1", "n2")}, 3},
-		{"PBS node file with one rank", map[string]string{"PBS_JOBID": "1.srv", "PBS_NODEFILE": nodeFile(t, "n1"), "PBS_TASKNUM": "6"}, 1},
-		{"PBS node file unreadable", map[string]string{"PBS_JOBID": "1.srv", "PBS_NODEFILE": "/missing/nodes"}, 0},
-		{"LSF slots", map[string]string{"LSB_JOBID": "1", "LSB_DJOB_NUMPROC": "3"}, 3},
-		{"one task", map[string]string{"SLURM_JOB_ID": "1", "SLURM_NTASKS": "1"}, 1},
-		{"CNT_NRANK", map[string]string{"PBS_JOBID": "1.srv", "CNT_JOB_ID": "1.srv", "CNT_NRANK": "2", "PBS_NODEFILE": nodeFile(t, "n1")}, 2},
-		{"CNT_NRANK wins", map[string]string{"SLURM_JOB_ID": "1", "CNT_JOB_ID": "1", "CNT_NRANK": "9", "SLURM_NTASKS": "1"}, 9},
-		{"MPI library is not read", map[string]string{"SLURM_JOB_ID": "1", "OMPI_COMM_WORLD_SIZE": "9"}, 0},
+		"no job":                      {nil, false},
+		"several ranks":               {map[string]string{"SLURM_JOB_ID": "1", "CNT_JOB_ID": "1", "CNT_NRANK": "4"}, true},
+		"one rank":                    {map[string]string{"SLURM_JOB_ID": "1", "CNT_JOB_ID": "1", "CNT_NRANK": "1"}, false},
+		"exports of another job":      {map[string]string{"SLURM_JOB_ID": "2", "CNT_JOB_ID": "1", "CNT_NRANK": "4"}, false},
+		"started without condatainer": {map[string]string{"SLURM_JOB_ID": "1", "SLURM_NTASKS": "4"}, false},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(name, func(t *testing.T) {
 			clearJobEnvVars(t)
 			for k, v := range tc.env {
 				t.Setenv(k, v)
 			}
-			if got := jobRankCount(); got != tc.want {
-				t.Errorf("jobRankCount = %d, want %d", got, tc.want)
-			}
-			if got, want := InMultiRankJob(), tc.want > 1 && IsInsideJob(); got != want {
-				t.Errorf("InMultiRankJob = %v, want %v", got, want)
+			if got := InMultiRankJob(); got != tc.want {
+				t.Errorf("InMultiRankJob = %v, want %v", got, tc.want)
 			}
 		})
 	}
@@ -423,8 +400,7 @@ func TestMultiRankEnvVars(t *testing.T) {
 		want []string
 	}{
 		{"already set", map[string]string{"SLURM_JOB_ID": "1", "CNT_JOB_ID": "1", "OMP_NUM_THREADS": "8", "CNT_NCPU": "2"}, nil},
-		{"from the CondaTainer header", map[string]string{"SLURM_JOB_ID": "1", "CNT_JOB_ID": "1", "CNT_NCPU": "2", "SLURM_CPUS_PER_TASK": "6"}, []string{"OMP_NUM_THREADS=2"}},
-		{"from SLURM", map[string]string{"SLURM_CPUS_PER_TASK": "6"}, []string{"OMP_NUM_THREADS=6"}},
+		{"from the CondaTainer header", map[string]string{"SLURM_JOB_ID": "1", "CNT_JOB_ID": "1", "CNT_NCPU": "2"}, []string{"OMP_NUM_THREADS=2"}},
 		{"nothing known", nil, []string{"OMP_NUM_THREADS=1"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

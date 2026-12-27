@@ -792,10 +792,7 @@ func TestSlurmJobResources(t *testing.T) {
 	t.Run("full resources", func(t *testing.T) {
 		clearJobEnvVars(t)
 		t.Setenv("SLURM_JOB_ID", "12345")
-		t.Setenv("SLURM_NTASKS", "4")
 		t.Setenv("SLURM_CPUS_PER_TASK", "16")
-		t.Setenv("SLURM_NTASKS_PER_NODE", "2")
-		t.Setenv("SLURM_JOB_NUM_NODES", "2")
 		t.Setenv("SLURM_MEM_PER_NODE", "8192")
 		t.Setenv("CUDA_VISIBLE_DEVICES", "0,1")
 
@@ -803,14 +800,8 @@ func TestSlurmJobResources(t *testing.T) {
 		if res == nil {
 			t.Fatal("expected non-nil")
 		}
-		if res.Ntasks != 4 {
-			t.Errorf("Ntasks = %d; want 4", res.Ntasks)
-		}
 		if res.CpusPerTask != 16 {
 			t.Errorf("CpusPerTask = %d; want 16", res.CpusPerTask)
-		}
-		if res.Nodes != 2 {
-			t.Errorf("Nodes = %d; want 2", res.Nodes)
 		}
 		if res.MemPerNodeMB != 8192 {
 			t.Errorf("MemPerNodeMB = %d; want 8192", res.MemPerNodeMB)

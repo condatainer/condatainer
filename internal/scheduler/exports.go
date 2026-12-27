@@ -150,10 +150,12 @@ func exportedInt(name string) *int {
 // CurrentJobResources returns the CPUs, memory and GPUs of the job CondaTainer runs in, or nil outside a job.
 //   - The CNT_ variables a CondaTainer job script exports come first, whichever scheduler ran the job, when they are this job's.
 //   - Otherwise the variables of the scheduler whose job this is are read.
-//   - Ntasks is the rank count the scheduler reports, 0 when it does not say.
+//   - Ntasks is set only from CNT_NRANK. A scheduler's own rank and node counts are not read.
 func CurrentJobResources() *ResourceSpec {
 	if res := resourcesFromExports(); res != nil {
-		res.Ntasks = jobRankCount()
+		if ranks := exportedInt("NRANK"); ranks != nil {
+			res.Ntasks = *ranks
+		}
 		return res
 	}
 	if k := JobKind(); k != nil {
@@ -164,7 +166,7 @@ func CurrentJobResources() *ResourceSpec {
 
 // resourcesFromExports reads the CNT_ variables back into a ResourceSpec.
 //   - CNT_NCPU marks them as present.
-//   - Only the CPUs, the memory and the GPUs are read. The rank count is jobRankCount's.
+//   - They are the CPUs, the memory and the GPUs.
 func resourcesFromExports() *ResourceSpec {
 	cpus := exportedInt("NCPU")
 	if cpus == nil {
@@ -180,30 +182,11 @@ func resourcesFromExports() *ResourceSpec {
 	return res
 }
 
-// jobRankCount is the number of tasks of the job, or 0 when nothing says.
-//   - The CNT_NRANK a CondaTainer job script exports comes first, since PBS Pro sets no variable with its ranks.
-//   - Otherwise SLURM_NTASKS, the lines of the PBS node file, then LSF's slots. Each LSF slot is one rank.
-func jobRankCount() int {
-	if v := exportedInt("NRANK"); v != nil {
-		return *v
-	}
-	if v := getEnvInt("SLURM_NTASKS"); v != nil {
-		return *v
-	}
-	if ranks, _ := pbsNodeFile(); ranks > 0 {
-		return ranks
-	}
-	for _, name := range []string{"LSB_DJOB_NUMPROC", "LSB_MAX_NUM_PROCESSORS"} {
-		if v := getEnvInt(name); v != nil {
-			return *v
-		}
-	}
-	return 0
-}
-
-// InMultiRankJob reports whether the job this process runs in has more than one rank.
+// InMultiRankJob reports whether this process runs in a job whose script exports a CNT_NRANK above one.
+//   - A job started without CondaTainer exports none, and counts as one rank.
 func InMultiRankJob() bool {
-	return IsInsideJob() && jobRankCount() > 1
+	ranks := exportedInt("NRANK")
+	return ranks != nil && *ranks > 1
 }
 
 // ompThreadsSet reports whether OMP_NUM_THREADS already has a value.
@@ -241,15 +224,13 @@ func RunEnvVars(rs *ResourceSpec, forceThreads bool) []string {
 }
 
 // MultiRankEnvVars returns what a script in a job with more than one rank gets: OMP_NUM_THREADS when it is not set, and nothing else.
-//   - The value is the CPUs of one rank: CNT_NCPU, else SLURM_CPUS_PER_TASK, else 1.
+//   - The value is the CPUs of one rank, CNT_NCPU.
 func MultiRankEnvVars() []string {
 	if ompThreadsSet() {
 		return nil
 	}
 	cpus := 1
 	if v := exportedInt("NCPU"); v != nil {
-		cpus = *v
-	} else if v := getEnvInt("SLURM_CPUS_PER_TASK"); v != nil {
 		cpus = *v
 	}
 	return []string{"OMP_NUM_THREADS=" + strconv.Itoa(cpus)}

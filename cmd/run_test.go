@@ -227,7 +227,7 @@ func TestEffectiveResourceSpecInAJob(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			setPlace(t, true, false)
 			setRunSubmit(t, tc.sub)
-			t.Setenv("SLURM_NTASKS", "1")
+			t.Setenv("CNT_NRANK", "1")
 			t.Setenv("CNT_JOB_ID", "1")
 			t.Setenv("CNT_NCPU", "4")
 			got := effectiveResourceSpec(specs)
@@ -242,8 +242,7 @@ func TestEffectiveResourceSpecInAJob(t *testing.T) {
 func jobEnv(t *testing.T, tasks string) {
 	t.Helper()
 	setPlace(t, true, false)
-	t.Setenv("SLURM_NTASKS", tasks)
-	t.Setenv("SLURM_CPUS_PER_TASK", "4")
+	t.Setenv("CNT_NRANK", tasks)
 	t.Setenv("CNT_JOB_ID", "1")
 	t.Setenv("CNT_NCPU", "4")
 	t.Setenv("CNT_MEM", "16384")
@@ -861,7 +860,7 @@ func TestMemoryGuessWarning(t *testing.T) {
 		{"a job a job script started", true, map[string]string{"CNT_JOB_ID": "1", "CNT_NCPU": "4", "CNT_MEM": "16384"}, nil, false},
 		{"a job whose scheduler reports memory", true, nil, &scheduler.ResourceSpec{CpusPerTask: 4, MemPerNodeMB: 8192}, false},
 		{"a job whose scheduler reports no memory", true, nil, &scheduler.ResourceSpec{CpusPerTask: 4}, true},
-		{"a job with more than one rank", true, map[string]string{"SLURM_NTASKS": "4"}, &scheduler.ResourceSpec{CpusPerTask: 4}, false},
+		{"a job with more than one rank", true, map[string]string{"CNT_JOB_ID": "1", "CNT_NRANK": "4"}, &scheduler.ResourceSpec{CpusPerTask: 4}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			setPlace(t, tc.job, false)

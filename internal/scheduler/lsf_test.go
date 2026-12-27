@@ -1489,78 +1489,19 @@ func TestLsfJobResources(t *testing.T) {
 		}
 	})
 
-	// Pure MPI: LSB_DJOB_NUMPROC = total tasks.
-	t.Run("pure MPI via LSB_DJOB_NUMPROC", func(t *testing.T) {
+	// LSF gives no CPUs of one rank and no memory.
+	t.Run("only the GPUs are read", func(t *testing.T) {
 		clearJobEnvVars(t)
 		t.Setenv("LSB_JOBID", "99999")
 		t.Setenv("LSB_DJOB_NUMPROC", "32")
 		t.Setenv("CUDA_VISIBLE_DEVICES", "0")
 
 		res := KindOf(SchedulerLSF).Resources()
-		if res == nil {
-			t.Fatal("expected non-nil")
-		}
-		if res.Ntasks != 32 {
-			t.Errorf("Ntasks = %d; want 32", res.Ntasks)
-		}
-		if res.CpusPerTask != 1 {
-			t.Errorf("CpusPerTask = %d; want 1", res.CpusPerTask)
+		if res == nil || res.Ntasks != 0 || res.CpusPerTask != 0 || res.MemPerNodeMB != 0 || res.MemPerCpuMB != 0 {
+			t.Fatalf("res = %+v; want no CPUs, ranks or memory", res)
 		}
 		if res.Gpu == nil || res.Gpu.Count != 1 {
-			t.Errorf("Gpu.Count = %v; want 1", res.Gpu)
-		}
-	})
-
-	// LSB_MAX_NUM_PROCESSORS is the fallback for LSB_DJOB_NUMPROC.
-	t.Run("LSB_MAX_NUM_PROCESSORS fallback", func(t *testing.T) {
-		clearJobEnvVars(t)
-		t.Setenv("LSB_JOBID", "99999")
-		t.Setenv("LSB_MAX_NUM_PROCESSORS", "64")
-
-		res := KindOf(SchedulerLSF).Resources()
-		if res == nil {
-			t.Fatal("expected non-nil")
-		}
-		if res.Ntasks != 64 {
-			t.Errorf("Ntasks = %d; want 64", res.Ntasks)
-		}
-	})
-
-	t.Run("partial data", func(t *testing.T) {
-		clearJobEnvVars(t)
-		t.Setenv("LSB_JOBID", "99999")
-		t.Setenv("LSB_DJOB_NUMPROC", "4")
-
-		res := KindOf(SchedulerLSF).Resources()
-		if res == nil {
-			t.Fatal("expected non-nil")
-		}
-		if res.Ntasks != 4 {
-			t.Errorf("Ntasks = %d; want 4", res.Ntasks)
-		}
-		if res.MemPerCpuMB != 0 {
-			t.Errorf("MemPerCpuMB should be 0 (not set), got %d", res.MemPerCpuMB)
-		}
-		if res.Gpu != nil {
-			t.Errorf("Gpu should be nil, got %+v", res.Gpu)
-		}
-	})
-
-	t.Run("invalid values", func(t *testing.T) {
-		clearJobEnvVars(t)
-		t.Setenv("LSB_JOBID", "99999")
-		t.Setenv("LSB_DJOB_NUMPROC", "not-a-number")
-		t.Setenv("LSB_MAX_MEM_RUSAGE", "-100")
-
-		res := KindOf(SchedulerLSF).Resources()
-		if res == nil {
-			t.Fatal("expected non-nil")
-		}
-		if res.Ntasks != 0 {
-			t.Errorf("Ntasks should be 0 for invalid value, got %d", res.Ntasks)
-		}
-		if res.MemPerCpuMB != 0 {
-			t.Errorf("MemPerCpuMB should be 0 for negative value, got %d", res.MemPerCpuMB)
+			t.Errorf("Gpu = %+v; want 1", res.Gpu)
 		}
 	})
 }

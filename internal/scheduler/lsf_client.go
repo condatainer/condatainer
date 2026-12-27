@@ -3,7 +3,6 @@ package scheduler
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -365,7 +364,7 @@ func parseLsfHostMemoryMB(memStr string) (int64, error) {
 	}
 	unit := strings.TrimSuffix(strings.TrimPrefix(memStr, digits), "B")
 	if unit == "" {
-		unit = strings.TrimSuffix(strings.ToUpper(strings.TrimSpace(os.Getenv("LSF_UNIT_FOR_LIMITS"))), "B")
+		unit = strings.TrimSuffix(strings.ToUpper(lsfConf("LSF_UNIT_FOR_LIMITS")), "B")
 	}
 	if unit == "" {
 		unit = "K"

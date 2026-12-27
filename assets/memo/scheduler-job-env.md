@@ -2,7 +2,7 @@
 
 A job learns its CPUs, memory, ranks and GPUs from environment variables. What each scheduler sets differs, and much of it is set only when the user asked for it. CondaTainer's job scripts export `CNT_*` copies for that reason.
 
-Each fact is marked: **doc** is the scheduler's documentation, **measured** is a real job. SLURM was measured on one cluster, HTCondor in the `htcondor/mini` container, PBS Pro 19.0.0 in the `pbspro/pbspro` container, and OpenPBS 23.06.06 in a container where it says so. LSF is from its documentation only.
+Each fact is marked: **doc** is the scheduler's documentation, **measured** is a real job. SLURM was measured on one cluster, HTCondor in the `htcondor/mini` container, PBS Pro 19.0.0 in the `pbspro/pbspro` container, and OpenPBS 23.06.06 in a container where it says so. LSF is from its documentation, but for what was measured on 10.1.0.15 in a container.
 
 ## SLURM
 
@@ -91,6 +91,7 @@ Facts:
 - `LSB_HOSTS` lists the hosts the job runs on, several for a parallel job (doc).
 - `LSB_BIND_CPU_LIST` and `LSB_AFFINITY_HOSTFILE`: only with affinity (doc).
 - No variable gives a running job its memory limit or reservation (doc).
+- `LSB_CG_MEMLIMIT` is the `-M` of a task in bytes, as hexadecimal. It is set with `-M` where cgroups limit memory (measured).
 - `LSB_MAX_MEM_RUSAGE` is set only after the job, for post-exec (doc).
 
 ## HTCondor

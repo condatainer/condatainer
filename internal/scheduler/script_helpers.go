@@ -309,8 +309,11 @@ func directivePath(path string) string {
 	if !strings.ContainsAny(path, " \"'\\#") {
 		return path
 	}
-	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(path) + `"`
+	return `"` + directiveEscape.Replace(path) + `"`
 }
+
+// directiveEscape writes text for between double quotes on a directive line.
+var directiveEscape = strings.NewReplacer(`\`, `\\`, `"`, `\"`)
 
 // unquotePath reads a path from a directive line: quotes group, and a backslash keeps the character after it.
 func unquotePath(value string) string {

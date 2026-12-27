@@ -354,7 +354,7 @@ Both sides.
   - A run finds `OMP_NUM_THREADS` already set, so it adds nothing.
 - PBS Pro sets `PBS_TASKNUM=1` in every job, so it is not read.
 - A shell opened with `ssh` on a node of an MPI job is not supported.
-- PBS documents no variable with a running job's memory, so a job gives none.
+- PBS documents no variable with a running job's memory, so a job gives none. `LSB_CG_MEMLIMIT` is a limit, and only with `-M`.
 
 ## Select, time and log
 
@@ -442,14 +442,21 @@ Both sides.
 ## Time
 
 - LSF `-W` takes minutes and `HH:MM`, so LSF and PBS have separate time parsers.
+- A time is rounded up to a minute. LSF ends a job of `-W 00:00` at once.
 
 ## Memory
 
-- `rusage[mem=X]` is a per-slot scheduling reservation, and it is the memory source when parsing.
-- `-M` is a limit, not a request. It is never read as memory and passes through as-is.
-- On generation `-M` is emitted only when the site enforces memory, detected from the LSF environment.
+- `rusage[mem=X]` is a reservation, and it is the memory source when parsing.
+- A plain X is for each host by default, and for each task where `lsb.params` has `RESOURCE_RESERVE_PER_TASK=Y`. Measured on 10.1.0.15.
+  - The site is asked with `bparams -a`, for reading a script and for writing one.
+  - The value is written plain, in the site's terms. 10.1.0.15 takes `/task` and `/host` and reserves as the site's setting says.
+  - Ranks without a `span` are the exception. Their number on a host is not known, so a per-host site gets `/task`.
+    - Where LSF does not act on `/task`, a host with several of these ranks reserves the memory of one.
+- `-M` is a limit, not a request. It is never read as memory.
+- `-M` is written only when the site enforces memory, which `lsf.conf` says and the environment of a user does not.
   - The limit is 10% over the request.
-  - Whether `-M` is per process or per job depends on the site's mode, so the base differs.
+  - `-M` counts for each task, and the cgroup of a host holds the sum. `LSB_JOB_MEMLIMIT` makes it the whole job's.
+  - A script's own `-M` is kept. The computed one could come from the default memory, below what the script allows itself.
 
 ## Cluster limits
 

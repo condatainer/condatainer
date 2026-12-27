@@ -22,6 +22,14 @@ func newTestLsfClient() *lsfClient {
 	}
 }
 
+// lsfSite sets how the site reads a plain rusage[mem=X] for the test: for each task, or for each host.
+func lsfSite(t *testing.T, perTask bool) {
+	t.Helper()
+	old := lsfReservesPerTask
+	lsfReservesPerTask = func() bool { return perTask }
+	t.Cleanup(func() { lsfReservesPerTask = old })
+}
+
 // Test that scheduler uses outputDir for log files
 func TestLsfCreateScriptUsesOutputDir(t *testing.T) {
 	tmpOutputDir := t.TempDir()
@@ -634,6 +642,8 @@ func TestLsfTimeFormatting(t *testing.T) {
 		{time.Hour, "01:00"},
 		{2*time.Hour + 30*time.Minute, "02:30"},
 		{30 * time.Minute, "00:30"},
+		{30 * time.Second, "00:01"},
+		{90 * time.Second, "00:02"},
 		{24 * time.Hour, "24:00"},
 		{168 * time.Hour, "168:00"},
 		{0, ""},
@@ -1106,6 +1116,7 @@ func TestLsfScriptGenerationGpu(t *testing.T) {
 }
 
 func TestLsfScriptGenerationMem(t *testing.T) {
+	lsfSite(t, true)
 	tests := []struct {
 		name       string
 		spec       *ResourceSpec
@@ -1184,8 +1195,8 @@ func TestLsfScriptGenerationMem(t *testing.T) {
 }
 
 func TestLsfScriptGenerationMemLimit(t *testing.T) {
-	// -M is emitted only when a memory enforcement env var is set,
-	// at 10% above the per-slot rusage[mem=] value.
+	// -M is emitted only when the site enforces memory,
+	// at 10% above the memory of a slot.
 	spec := &ResourceSpec{Nodes: 1, CpusPerTask: 4, MemPerCpuMB: 1000}
 	// per-slot = 1000 MB (OpenMP, cpuPerSlot=1); -M = ceil(1000*1.1) = 1100 MB
 
@@ -1251,6 +1262,7 @@ func TestLsfScriptGenerationMemLimit(t *testing.T) {
 }
 
 func TestLsfMemPerCpuRoundTrip(t *testing.T) {
+	lsfSite(t, true)
 	tests := []struct {
 		name     string
 		script   string

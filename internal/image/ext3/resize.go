@@ -31,20 +31,16 @@ func Resize(ctx context.Context, imagePath string, newSizeMB int, sparse bool) e
 		return fmt.Errorf("failed to resolve path %s: %w", imagePath, err)
 	}
 
-	info, err := os.Stat(absPath)
-	if os.IsNotExist(err) {
-		return fmt.Errorf("overlay image not found: %s", absPath)
-	}
-	if err != nil {
-		return fmt.Errorf("failed to stat %s: %w", absPath, err)
-	}
-
 	lock, err := lockForWrite(absPath)
 	if err != nil {
 		return err
 	}
 	defer lock.Close()
 
+	info, err := os.Stat(absPath)
+	if err != nil {
+		return fmt.Errorf("failed to stat %s: %w", absPath, err)
+	}
 	currentFileBytes := info.Size()
 	newSizeBytes := int64(newSizeMB) * 1024 * 1024
 

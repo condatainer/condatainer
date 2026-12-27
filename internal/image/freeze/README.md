@@ -40,6 +40,7 @@
 - `mksquashfs` packs a file it cannot read as an empty one, or leaves it out, and exits 0. The pack script reads its messages and fails on either.
 - `debugfs` exits 0 on a damaged folder and lists nothing. A freeze stops on what it prints, since a bare freeze removes the `.img` afterwards.
 - The archive is packed `-all-root`, so the owner it records does not change.
+- `mksquashfs` sizes its cache from the host's memory, not the job's. A freeze gives it the limits a build does.
 
 ## The job's command
 

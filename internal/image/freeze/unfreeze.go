@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -213,6 +215,7 @@ func archiveSize(ctx context.Context, sqf string) (sizeMB, entries int, err erro
 }
 
 // buildImage creates the ext3 image with the artifact mounted as its payload.
+//   - The file is made first, allocated unless Sparse, and mke2fs must not discard what was reserved.
 //   - The inode count comes from the payload, not mke2fs's one-per-16KB ratio, which a conda prefix exhausts with space to spare.
 //   - squashfuse reports the owner's uid and gid, so mke2fs records them. The skeleton directories belong to the caller.
 //   - An owner other than the caller's is applied afterward with ChownRecursively.
@@ -225,19 +228,19 @@ func buildImage(ctx context.Context, opts UnfreezeOptions, artifact, target, sta
 
 	// -m matches what overlay create makes: the mke2fs default reserves blocks
 	// for root, which nothing in an unprivileged overlay can use.
-	args := []string{"-q", "-t", "ext3", "-d", stage,
+	args := []string{"-q", "-t", "ext3", "-E", "nodiscard", "-d", stage,
 		"-m", strconv.Itoa(ext3.ProfileSmall.ReservedPerc), "-F", target}
 	if entries > 0 {
 		args = append(args, "-N", strconv.Itoa(max(entries*2, 1024)))
 	}
 	args = append(args, fmt.Sprintf("%dM", sizeMB))
 
-	script := "set -e\n"
-	if !opts.Sparse {
-		script += fmt.Sprintf("dd if=/dev/zero of=%s bs=1M count=%d status=none\n", utils.ShellWord(target), sizeMB)
+	if err := ext3.CreateRawFile(ctx, target, sizeMB, opts.Sparse); err != nil {
+		os.Remove(target)
+		return err
 	}
 	// Even with -q it names a file it creates, on stdout.
-	script += "mke2fs " + utils.ShellWords(args) + " >/dev/null\n"
+	script := "mke2fs " + utils.ShellWords(args) + " >/dev/null\n"
 
 	owner := []string{"-o", fmt.Sprintf("uid=%d", opts.UID), "-o", fmt.Sprintf("gid=%d", opts.GID)}
 	mounts := []Mount{{Bin: squashfuse, Args: append(owner, artifact), Path: upper}}
@@ -259,62 +262,29 @@ func buildImage(ctx context.Context, opts UnfreezeOptions, artifact, target, sta
 //   - A writable overlay carries no embedded metadata by design: it is mutable working state, so what it needs travels beside it in the sidecar instead.
 //   - The artifact was mounted read-only, so this is deleted from the image afterwards rather than skipped on the way in.
 func dropMetadata(ctx context.Context, img string) error {
-	dir := "/upper/" + meta.DirName
-	names, err := metadataNames(ctx, img, dir)
-	if err != nil || len(names) == 0 {
+	entries, err := ext3.Walk(ctx, img, meta.DirName)
+	if err != nil || len(entries) == 0 {
 		return err
 	}
-	var script bytes.Buffer
-	for _, name := range names {
-		fmt.Fprintf(&script, "rm %s/%s\n", dir, name)
-	}
-	fmt.Fprintf(&script, "rmdir %s\nquit\n", dir)
-	return runDebugfs(ctx, img, script.String(), "remove the metadata from")
-}
-
-// metadataNames lists what the embedded metadata directory holds.
-func metadataNames(ctx context.Context, img, dir string) ([]string, error) {
-	debugfsPath, err := toolpath.Resolve("debugfs")
-	if err != nil {
-		return nil, nil // no metadata directory is not a problem
-	}
-	out, err := exec.CommandContext(ctx, debugfsPath, "-R", "ls -p "+dir, img).Output()
-	if err != nil {
-		return nil, nil // no metadata directory is not a problem
-	}
-	var names []string
-	for _, line := range strings.Split(string(out), "\n") {
-		fields := strings.Split(strings.ReplaceAll(strings.TrimSpace(line), " ", ""), "/")
-		if len(fields) < 7 || fields[5] == "" || fields[5] == "." || fields[5] == ".." {
-			continue
+	dir := path.Join(ext3.UpperDir, meta.DirName)
+	var script strings.Builder
+	for _, e := range slices.Backward(entries) { // a folder comes after what it holds
+		command := "rm"
+		if e.IsDir() {
+			command = "rmdir"
 		}
-		names = append(names, fields[5])
+		fmt.Fprintf(&script, "%s \"%s\"\n", command, path.Join(dir, e.Path))
 	}
-	return names, nil
-}
-
-func runDebugfs(ctx context.Context, img, script, op string) error {
-	debugfsPath, err := toolpath.Resolve("debugfs")
-	if err != nil {
-		return &tool.Error{Op: op, Path: img, Tool: "debugfs", BaseErr: err}
-	}
-	cmd := exec.CommandContext(ctx, debugfsPath, "-w", img)
-	cmd.Stdin = strings.NewReader(script)
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	cmd.Stderr = &out
-	if err := cmd.Run(); err != nil {
-		return &tool.Error{Op: op, Path: img, Tool: "debugfs", Output: out.String(), BaseErr: err}
-	}
-	return nil
+	fmt.Fprintf(&script, "rmdir %s\n", dir)
+	return ext3.Edit(ctx, img, "remove the metadata from", script.String())
 }
 
 // writeSidecar records what this overlay was unfrozen from.
 //   - A writable overlay carries no embedded metadata, so the sidecar is the only place this can live.
 //   - It is written as a comment: the sidecar's parser skips those, so provenance cannot be mistaken for an environment variable, and a person reading the file three months later still sees the answer.
 func writeSidecar(img string, m meta.Manifest, env []meta.EnvVar) error {
-	path := img + ".env"
-	if _, err := os.Stat(path); err == nil {
+	sidecar := img + ".env"
+	if _, err := os.Stat(sidecar); err == nil {
 		return nil // never overwrite an environment the user maintains
 	}
 	var b strings.Builder
@@ -328,5 +298,5 @@ func writeSidecar(img string, m meta.Manifest, env []meta.EnvVar) error {
 	for _, v := range env {
 		b.WriteString(notation.FormatAssignment(v.Key, v.Value, v.Note) + "\n")
 	}
-	return os.WriteFile(path, []byte(b.String()), 0o644)
+	return os.WriteFile(sidecar, []byte(b.String()), 0o644)
 }

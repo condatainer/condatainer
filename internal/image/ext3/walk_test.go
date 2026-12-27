@@ -163,6 +163,17 @@ func TestWalkOfAMissingDirectoryIsEmpty(t *testing.T) {
 	}
 }
 
+// debugfs exits with 0 when a command fails, so the failure is read from what it prints.
+func TestEditReportsAFailedCommand(t *testing.T) {
+	img := newTree(t)
+	if err := Edit(context.Background(), img, "change", "mkdir /upper/new\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := Edit(context.Background(), img, "change", "rmdir \"/upper/a b\"\n"); err == nil {
+		t.Error("removing a folder that is not empty was reported as done")
+	}
+}
+
 func TestChownRecursivelyReachesDeepNamesWithSpaces(t *testing.T) {
 	img := newTree(t)
 	n, err := ChownRecursively(context.Background(), img, 4242, 4343, "/")

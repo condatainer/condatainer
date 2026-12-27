@@ -2,19 +2,16 @@
 package ext3
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
 
 	"github.com/condatainer/condatainer/internal/image/tool"
 	"github.com/condatainer/condatainer/internal/logging"
-	"github.com/condatainer/condatainer/internal/toolpath"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/condatainer/condatainer/internal/utils/choice"
 )
@@ -119,7 +116,7 @@ func createOverlayFile(ctx context.Context, opts *CreateOptions, filePath string
 	cleanup := func() { os.Remove(filePath) }
 
 	// 1. Create raw file
-	if err := createRawFile(ctx, opts, filePath); err != nil {
+	if err := CreateRawFile(ctx, filePath, opts.SizeMB, opts.Sparse); err != nil {
 		cleanup()
 		return err
 	}
@@ -143,32 +140,10 @@ func createOverlayFile(ctx context.Context, opts *CreateOptions, filePath string
 	fmt.Fprintf(&script, "set_inode_field upper gid %d\n", opts.GID)
 	fmt.Fprintf(&script, "set_inode_field work uid %d\n", opts.UID)
 	fmt.Fprintf(&script, "set_inode_field work gid %d\n", opts.GID)
-	script.WriteString("quit\n")
 
-	debugfsPath, err := toolpath.Resolve("debugfs")
-	if err != nil {
+	if err := Edit(ctx, filePath, "set up", script.String()); err != nil {
 		cleanup()
 		return err
-	}
-	cmd := exec.CommandContext(ctx, debugfsPath, "-w", filePath)
-	cmd.Stdin = strings.NewReader(script.String())
-	var debugBuf bytes.Buffer
-	if w := logging.WriterFromCtx(ctx); w != nil {
-		cmd.Stdout = w
-		cmd.Stderr = w
-	} else {
-		cmd.Stdout = &debugBuf
-		cmd.Stderr = &debugBuf
-	}
-	if execErr := cmd.Run(); execErr != nil {
-		cleanup()
-		return &tool.Error{
-			Op:      "set up",
-			Path:    opts.Path,
-			Tool:    "debugfs",
-			Output:  debugBuf.String(),
-			BaseErr: execErr,
-		}
 	}
 
 	// 4. Set permissions
@@ -181,15 +156,15 @@ func createOverlayFile(ctx context.Context, opts *CreateOptions, filePath string
 // 3. Public API
 // ---------------------------------------------------------
 
-// createRawFile makes the empty image file at filePath, sparse when opts.Sparse and pre-allocated otherwise.
-func createRawFile(ctx context.Context, opts *CreateOptions, filePath string) error {
-	err := tool.RunCommand(ctx, "create", opts.Path, "dd",
-		"if=/dev/zero", "of="+filePath, "bs=1M", "count=0", fmt.Sprintf("seek=%d", opts.SizeMB))
+// CreateRawFile makes the empty image file at path, sparse when sparse is set and pre-allocated otherwise.
+func CreateRawFile(ctx context.Context, path string, sizeMB int, sparse bool) error {
+	err := tool.RunCommand(ctx, "create", path, "dd",
+		"if=/dev/zero", "of="+path, "bs=1M", "count=0", fmt.Sprintf("seek=%d", sizeMB))
 	if err != nil {
 		return err
 	}
-	if !opts.Sparse {
-		return AllocateOverlay(ctx, filePath, opts.SizeMB, 0)
+	if !sparse {
+		return AllocateOverlay(ctx, path, sizeMB, 0)
 	}
 	return nil
 }

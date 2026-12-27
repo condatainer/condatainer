@@ -283,6 +283,16 @@ func TestPackScriptAlwaysBudgetsCpus(t *testing.T) {
 	}
 }
 
+// A memory limit reaches mksquashfs, and none leaves its default.
+func TestPackScriptCapsTheCache(t *testing.T) {
+	if s := packScript([]string{"/src"}, "/out.sqf", nil, PackOptions{MemMB: 512}, "mksquashfs"); !strings.Contains(s, "-mem 512M") {
+		t.Errorf("no cache limit in %q", s)
+	}
+	if s := packScript([]string{"/src"}, "/out.sqf", nil, PackOptions{}, "mksquashfs"); strings.Contains(s, "-mem") {
+		t.Errorf("an unset limit was passed on: %q", s)
+	}
+}
+
 func TestPackScriptHidesProgressInQuietMode(t *testing.T) {
 	if strings.Contains(packScript([]string{"/src"}, "/out.sqf", nil, PackOptions{}, "mksquashfs"), "-no-progress") {
 		t.Error("packScript hides progress outside quiet mode")

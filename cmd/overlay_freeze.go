@@ -154,6 +154,7 @@ var overlayFreezeCmd = &cobra.Command{
 		// never a gap, and a crash mid-pack leaves only an orphaned .part rather
 		// than a truncated snapshot at the real path.
 		prepared := target + producer.PreparedSuffix
+		cpus, memMB := build.PackLimits()
 		res, freezeErr := freeze.Freeze(ctx, freeze.Options{
 			Image:        source,
 			Target:       prepared,
@@ -162,7 +163,8 @@ var overlayFreezeCmd = &cobra.Command{
 			Snapshot:     paired,
 			CompressArgs: compressArgs,
 			BlockSize:    blockSize,
-			Processors:   build.DefaultSpec().CpusPerTask,
+			Processors:   cpus,
+			MemMB:        memMB,
 		})
 		if freezeErr != nil {
 			undoParent()

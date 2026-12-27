@@ -76,6 +76,12 @@ func (b *BuildObject) packMemoryMB() int {
 	return packCacheMB(EffectiveResourceSpec(b.scriptSpecs).MemPerNodeMB)
 }
 
+// PackLimits are the CPUs and the mksquashfs cache size, in MB, of a pack that is not a build: those of the job, else the build settings.
+func PackLimits() (cpus, memMB int) {
+	rs := EffectiveResourceSpec(nil)
+	return rs.CpusPerTask * max(rs.TasksPerNode, 1), packCacheMB(rs.MemPerNodeMB)
+}
+
 func packCacheMB(jobMB int64) int {
 	if jobMB <= 0 {
 		return 0

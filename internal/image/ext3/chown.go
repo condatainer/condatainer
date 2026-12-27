@@ -50,23 +50,34 @@ func ChownRecursively(ctx context.Context, imagePath string, uid, gid int, paths
 	for inode := range inodes {
 		set("<" + inode + ">")
 	}
-	script.WriteString("quit\n")
+	if err := Edit(ctx, absPath, "change the owner in", script.String()); err != nil {
+		return 0, err
+	}
+	return len(inodes), nil
+}
 
-	cmd := exec.CommandContext(ctx, debugfsPath, "-w", absPath)
-	cmd.Stdin = strings.NewReader(script.String())
+// Edit runs debugfs commands that change an unmounted image. op says what they do, for the error.
+//   - debugfs exits with 0 also when a command fails, so what it prints decides.
+func Edit(ctx context.Context, imagePath, op, script string) error {
+	debugfsPath, err := toolpath.Resolve("debugfs")
+	if err != nil {
+		return err
+	}
+	cmd := exec.CommandContext(ctx, debugfsPath, "-w", imagePath)
+	cmd.Stdin = strings.NewReader(script + "quit\n")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	err = cmd.Run()
 	if ctx.Err() != nil {
-		return 0, ctx.Err()
+		return ctx.Err()
+	}
+	if err == nil {
+		err = debugfsProblem(imagePath, stderr.String())
 	}
 	if err != nil {
-		return 0, &tool.Error{Op: "change the owner in", Path: absPath, Tool: "debugfs", Output: stderr.String(), BaseErr: err}
+		return &tool.Error{Op: op, Path: imagePath, Tool: "debugfs", Output: stderr.String(), BaseErr: err}
 	}
-	if err := debugfsProblem(absPath, stderr.String()); err != nil {
-		return 0, err
-	}
-	return len(inodes), nil
+	return nil
 }
 
 // scanInodes returns the inode of the directory at internalPath and of everything beneath it.

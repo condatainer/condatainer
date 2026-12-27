@@ -18,6 +18,9 @@ import (
 type dirBackend struct{ src *Source }
 
 func (d *dirBackend) read(_ context.Context, path string) ([]byte, error) {
+	if err := checkPath(path); err != nil {
+		return nil, err
+	}
 	return os.ReadFile(filepath.Join(d.src.Base, filepath.FromSlash(path)))
 }
 

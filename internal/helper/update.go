@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"strings"
 
 	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/config"
@@ -124,6 +125,10 @@ func decodeHelperIndex(data []byte) (map[string]RemoteScriptEntry, error) {
 		return nil, fmt.Errorf("failed to parse helper index: %w", err)
 	}
 	for name, entry := range meta {
+		// The name becomes a file name in the helper folder.
+		if name != filepath.Base(name) || strings.HasPrefix(name, ".") {
+			return nil, fmt.Errorf("%w: %q is not a file name", ErrIndexEntry, name)
+		}
 		if entry.SHA256 == "" {
 			return nil, fmt.Errorf("%w: %q has no sha256", ErrIndexEntry, name)
 		}

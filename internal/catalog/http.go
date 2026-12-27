@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"mime"
 	"net/http"
 	neturl "net/url"
 	"slices"
@@ -30,19 +31,28 @@ type httpBackend struct {
 	client *http.Client
 }
 
+// read returns one file of the source, from the cache while that is fresh.
+//   - Only a file that checkContent accepts is cached. Anything else is a failed fetch, so it never replaces a good copy.
 func (h *httpBackend) read(ctx context.Context, path string) ([]byte, error) {
+	if err := checkPath(path); err != nil {
+		return nil, err
+	}
 	if data, fresh := h.cache.get(h.src.Base, path); fresh {
 		return data, nil
 	}
 
 	data, err := h.fetch(ctx, path)
 	if err == nil {
+		err = checkContent(path, data)
+	}
+	if err == nil {
 		_ = h.cache.put(h.src.Base, path, data)
 		return data, nil
 	}
 
-	// A 404 is an answer: the file is gone, so its cached copy is not served.
+	// A 404 is an answer: the file is gone, and so is its cached copy.
 	if errors.Is(err, ErrNotFound) {
+		h.cache.remove(h.src.Base, path)
 		return nil, err
 	}
 
@@ -57,7 +67,29 @@ func (h *httpBackend) read(ctx context.Context, path string) ([]byte, error) {
 
 // readFresh fetches one file past the cache, and does not cache it.
 func (h *httpBackend) readFresh(ctx context.Context, path string) ([]byte, error) {
+	if err := checkPath(path); err != nil {
+		return nil, err
+	}
 	return h.fetch(ctx, path)
+}
+
+// checkContent reports an index or a descriptor that does not decode as ErrDamaged. What it says is the reader's to check.
+func checkContent(path string, data []byte) error {
+	switch path {
+	case RecipeIndex, HelperIndex:
+		text, err := gunzip(data)
+		if err != nil {
+			return fmt.Errorf("%s: %w: %w", path, ErrDamaged, err)
+		}
+		data = text
+	case descriptorFile:
+	default:
+		return nil
+	}
+	if !json.Valid(data) {
+		return fmt.Errorf("%s: %w: it is not JSON", path, ErrDamaged)
+	}
+	return nil
 }
 
 // fetch reads one file of the source, sending its token when it has one.
@@ -83,8 +115,8 @@ func (h *httpBackend) fetch(ctx context.Context, path string) ([]byte, error) {
 	return nil, err
 }
 
-// get sends one GET the way the source's host serves a file, with the token
-// when set, and reports the status alongside any error.
+// get sends one GET the way the source's host serves a file, with the token when set, and reports the status alongside any error.
+//   - A web page is ErrDamaged. A login or proxy page answers 200 for any file, and no file of a source is one.
 func (h *httpBackend) get(ctx context.Context, path string, token *Token) ([]byte, int, error) {
 	api := hostFor(h.src.Base)
 	url := api.fileURL(h.src.Base, path)
@@ -116,6 +148,9 @@ func (h *httpBackend) get(ctx context.Context, path string, token *Token) ([]byt
 		return nil, resp.StatusCode, fmt.Errorf("%s: %s: %w", url, resp.Status, ErrUnreadable)
 	default:
 		return nil, resp.StatusCode, fmt.Errorf("%s: %s", url, resp.Status)
+	}
+	if kind, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type")); kind == "text/html" {
+		return nil, resp.StatusCode, fmt.Errorf("%s: %w: it is a web page", url, ErrDamaged)
 	}
 	data, err := io.ReadAll(io.LimitReader(g.Body(resp.Body), maxIndexSize))
 	if timedOut := g.Err(err); timedOut != err {

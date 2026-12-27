@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -62,5 +63,15 @@ func TestHelperIndexEntryNeedsAHash(t *testing.T) {
 	bad := `{"schema_version": 1, "helpers": {"a": {"path": "helpers/a", "sha256": "ab"}, "b": {"path": "helpers/b"}}}`
 	if _, err := decodeHelperIndex([]byte(bad)); !errors.Is(err, ErrIndexEntry) || !strings.Contains(err.Error(), `"b"`) {
 		t.Errorf("an entry with no sha256: %v", err)
+	}
+}
+
+// The name of a helper becomes a file name, so one that is a path is refused.
+func TestHelperIndexNameIsAFileName(t *testing.T) {
+	for _, name := range []string{"../x", "a/b", "/x", "..", ".hidden", ""} {
+		doc := fmt.Sprintf(`{"schema_version":1,"helpers":{%q:{"path":"helpers/x","sha256":"00"}}}`, name)
+		if _, err := decodeHelperIndex([]byte(doc)); !errors.Is(err, ErrIndexEntry) {
+			t.Errorf("%q: err = %v, want ErrIndexEntry", name, err)
+		}
 	}
 }

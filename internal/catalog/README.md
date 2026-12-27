@@ -69,6 +69,8 @@ Resolves a module name to a recipe.
 - A remote source skips only what needs a newer client, which the entry's `min_version` says. Its index is built ahead, and a recipe is read only when a build fetches it, so a bad one fails that build alone.
 - A stale index beats a failed fetch. An expired entry with no route out is served with a flag set. That is a compute node, not an error.
   - A 404 is an answer, not a failed fetch: the file is gone, and an old copy would list what the source no longer offers.
+  - A web page, or an index that does not decode, is a failed fetch. A login or proxy page answers 200, and caching one would break the source until it expires.
+- A path in an index is refused when it leaves the source, since the source chose it and it names a file in the cache too.
 - A private HTTP source is one read with a token, tested on GitHub's raw host only.
   - No token on a private repository gives 404, as does a wrong URL. A bad token gives 401, retried once without it, and a refusal after that is reported as the token's.
   - A host outside the host table is tried with the standard Bearer scheme.

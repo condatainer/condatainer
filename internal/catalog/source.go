@@ -38,6 +38,12 @@ var ErrUnreadable = errors.New("the URL is wrong, or the source is private")
 // ErrNotFound is the ErrUnreadable of a URL that answered 404. It reads the same.
 var ErrNotFound = fmt.Errorf("%w", ErrUnreadable)
 
+// ErrOutsideSource reports a path of an index that is not below the source's folder.
+var ErrOutsideSource = errors.New("the path is not inside the source")
+
+// ErrDamaged reports a file of a source that arrived, but is not what the source serves there.
+var ErrDamaged = errors.New("the answer is not the file asked for")
+
 // ErrTokenRefused reports that a source refused its stored token, and refused
 // the read without it too.
 var ErrTokenRefused = errors.New("the stored token was refused")
@@ -161,6 +167,14 @@ type backend interface {
 	entries(ctx context.Context) (map[string]*recipe.Entry, []SkippedRecipe, error)
 	read(ctx context.Context, path string) ([]byte, error)
 	readFresh(ctx context.Context, path string) ([]byte, error)
+}
+
+// checkPath refuses a path that leaves the source. It comes from an index, and names a file in the source and in the cache.
+func checkPath(path string) error {
+	if !fs.ValidPath(path) || path == "." {
+		return fmt.Errorf("%w: %q", ErrOutsideSource, path)
+	}
+	return nil
 }
 
 // Open prepares the configured sources. A source that cannot be reached keeps

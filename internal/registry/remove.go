@@ -218,7 +218,7 @@ func planMoves(ctx context.Context, repository *remote.Repository, all, targets 
 				continue
 			}
 			to := newest(pool)
-			moves = append(moves, TagMove{Tag: tag, FromBuild: m.buildTag, ToBuild: to.tag, To: to.desc})
+			moves = append(moves, TagMove{Tag: tag, FromBuild: m.buildTag, ToBuild: to.tag, From: m.held.Desc.Digest, To: to.desc})
 		}
 	}
 	return moves, nil

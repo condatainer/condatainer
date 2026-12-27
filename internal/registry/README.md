@@ -139,6 +139,7 @@ Storage and lookup are in `internal/credential`. What is particular to registrie
 - The `ghcr.io` credential is sent to `api.github.com` and to no other host.
 - GHCR refuses to remove the last tagged version of a package. Deleting a package also drops its visibility and repository link, so no command does it.
 - Tags move off a manifest before the manifest is removed. A name or equivalence tag never points at nothing.
+- A tag is checked before it moves. One that left its build since the plan stays where a later push put it.
 - The registry is read again after the answer. A push writes the build tag before the others, and a user can take a while to answer, so a fresh upload briefly looks unserved.
 - `gc --no-recipe` removes builds of names the source has no recipe for. The recipe list is cached, so it is refreshed first. An unreadable or empty list stops the run, since every name would look unrecipe'd.
 - `remove` and `gc` take only `--source`. A project's repository has no declaring source, so neither can empty one by accident.

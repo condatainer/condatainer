@@ -318,6 +318,9 @@ func finishRemoval(cmd *cobra.Command, ctx context.Context, repository string, b
 	if len(res.Removed) > 0 {
 		reportDone(cmd, "Removed", utils.Count(len(res.Removed), "build")+" from "+repository)
 	}
+	for _, m := range res.Left {
+		utils.PrintWarning("Left %s where it is: it changed after the list was made", m.Tag)
+	}
 	if len(res.Skipped) > 0 {
 		utils.PrintWarning("Kept %s that changed after the list was made", utils.Count(len(res.Skipped), "build"))
 	}

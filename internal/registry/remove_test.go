@@ -435,3 +435,25 @@ func TestApplyLeavesATagThatAnotherPushMoved(t *testing.T) {
 		t.Errorf("the name serves %s, %v; want the newer push %s", got.Digest, err, pushed.Digest)
 	}
 }
+
+func TestPlanRemoveTakesACompleteIdentity(t *testing.T) {
+	f := newFakeRegistry(t)
+	seed(t, f, seededBuild{name: "star/1", arch: "amd64", id: "aaaaaaaaaaaa", eq: "eeeeeeeeeeee", created: time.Now()})
+	b, full := backendOf(t, f), hexKey("aaaaaaaaaaaa")
+	for _, tt := range []struct {
+		identity, scheme string
+		found            bool
+	}{
+		{full, "", true},
+		{full, "script-identity-v1", true},
+		{full[:20], "", true},
+		{full, "conda-identity-v1", false},
+		// Same tag prefix, another build.
+		{full[:63] + "1", "", false},
+	} {
+		plan, err := PlanRemove(t.Context(), f.base(), removeRepo, b, RemoveTarget{Name: "star/1", Identity: tt.identity, Scheme: tt.scheme})
+		if tt.found && (err != nil || len(plan.Removes) != 1) || !tt.found && !errors.Is(err, ErrNotFound) {
+			t.Errorf("%s %s: removes %d, err = %v; want found %v", tt.scheme, tt.identity, len(plan.Removes), err, tt.found)
+		}
+	}
+}

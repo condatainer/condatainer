@@ -16,8 +16,10 @@ import (
 // RemoveTarget says which builds a removal covers.
 type RemoveTarget struct {
 	Name string
-	// Identity is a hex prefix of one build's identity. Empty covers every build of the name.
+	// Identity is one build's identity or a hex prefix of it. Empty covers every build of the name.
 	Identity string
+	// Scheme, when set, must also match the identity's.
+	Scheme string
 	// Arch limits the removal to one architecture. Empty covers every architecture.
 	Arch string
 }
@@ -70,8 +72,14 @@ func PlanRemove(ctx context.Context, base, repo string, b Backend, t RemoveTarge
 		if !m.of(encoded, t.Arch) {
 			continue
 		}
-		if t.Identity != "" && !strings.HasPrefix(m.qualifier(kindBuild), t.Identity) {
-			continue
+		if t.Identity != "" {
+			match, err := t.matches(ctx, repository, m)
+			if err != nil {
+				return plan, err
+			}
+			if !match {
+				continue
+			}
 		}
 		if m.foreign() {
 			if t.Identity != "" {
@@ -106,6 +114,23 @@ func PlanRemove(ctx context.Context, base, repo string, b Backend, t RemoveTarge
 	}
 	plan.Moves = moves
 	return plan, nil
+}
+
+// matches reports whether m is the build t identifies.
+//   - A build tag carries only a key prefix, so a longer identity, or a scheme, is compared with the manifest.
+func (t RemoveTarget) matches(ctx context.Context, repository *remote.Repository, m tagged) (bool, error) {
+	short := t.Identity[:min(len(t.Identity), keyChars)]
+	if !strings.HasPrefix(m.qualifier(kindBuild), short) {
+		return false, nil
+	}
+	if len(t.Identity) <= keyChars && t.Scheme == "" {
+		return true, nil
+	}
+	_, ann, err := resolveManifest(ctx, repository, m.buildTag)
+	if err != nil {
+		return false, fmt.Errorf("cannot read %s: %w", m.buildTag, classify(err))
+	}
+	return Address{Identity: t.Identity, Scheme: t.Scheme}.verify(ann) == nil, nil
 }
 
 func what(t RemoveTarget) string {

@@ -100,7 +100,7 @@ Add a `#DEP:` line for each overlay the script needs, beside its scheduler direc
     ```bash title="sort.sh"
     #!/bin/bash
     #BSUB -n 4
-    #BSUB -R "span[hosts=1] rusage[mem=2048]"
+    #BSUB -R "span[hosts=1] rusage[mem=8192]"
     #BSUB -W 1:00
 
     #DEP: samtools/1.22

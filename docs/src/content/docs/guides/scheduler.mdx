@@ -39,7 +39,7 @@ Here is an example of a script requesting 4 CPUs, 8 GB of memory, and 1 hour:
   <TabItem label="LSF">
     ```bash
     #BSUB -n 4
-    #BSUB -R "span[hosts=1] rusage[mem=2048]"
+    #BSUB -R "span[hosts=1] rusage[mem=8192]"
     #BSUB -W 1:00
     ```
   </TabItem>
@@ -185,7 +185,7 @@ Each scheduler uses different directive syntax, but `condatainer run` standardiz
     | Resource | Directive | `run` flag |
     |---|---|---|
     | CPUs | `#BSUB -n 4` | `-c 4` |
-    | Memory | `#BSUB -R "span[hosts=1] rusage[mem=2048]"` | `-m 8G` |
+    | Memory | `#BSUB -R "span[hosts=1] rusage[mem=8192]"` | `-m 8G` |
     | Time | `#BSUB -W 1:00` | `-t 1h` |
     | GPUs | `#BSUB -gpu "num=2:gmodel=a100"` | `-g a100:2` |
     | Queue | `#BSUB -q gpu` | `-p gpu` |
@@ -195,6 +195,8 @@ Each scheduler uses different directive syntax, but `condatainer run` standardiz
     | Stderr | `#BSUB -e quant.err` | `-e quant.err` |
 
     `span[hosts=1]` keeps all the cores on one node. Without it, LSF can spread them.
+
+    `rusage[mem=8192]` is the memory on each node, in MB. Some sites count it for each core instead, so 4 cores with 8 GB is `rusage[mem=2048]` there. `bparams -a | grep RESERVE_PER_TASK` prints `Y` at such a site.
   </TabItem>
   <TabItem label="CondaTainer">
     | Resource | Header | `run` flag |
@@ -382,7 +384,7 @@ The script reads them as positional arguments `$1`, `$2`:
     ```bash title="quant.sh"
     #!/bin/bash
     #BSUB -n 4
-    #BSUB -R "span[hosts=1] rusage[mem=2048]"
+    #BSUB -R "span[hosts=1] rusage[mem=8192]"
     #BSUB -W 1:00
 
     #DEP: salmon/2.7.0

@@ -345,6 +345,16 @@ Both sides.
   - A script that wants other thread counts sets `OMP_NUM_THREADS` in its body.
 - A PBS time is `[[HH:]MM:]SS`, so a bare number is seconds and `1:30` is a minute and a half.
 
+## Jobs and cancel
+
+- Measured on PBS Pro 19.0.0 and OpenPBS 23.06.06:
+  - `qstat -f` exits 153 with `Unknown Job Id` for an ID with no record. With no job history, that is every ended job.
+  - It exits 35 with `Job has finished` for an ended job in the history. `qstat -x -f` then has its `Exit_status`.
+  - It exits 255 with `cannot connect to server` when the server is stopped.
+  - `qstat -x` with no job history exits 0 and prints nothing on stdout, for a running job too. So `qstat -f` is asked first.
+  - `qdel` uses the same codes and words for a job that is gone. A stopped server is exit 111 or 162, by version.
+- A job is taken as gone on the exit status and the words together, since a site can wrap `qstat`.
+
 ## Excluded nodes
 
 - PBS has no directive for it, so a PBS submit with any list set is refused.
@@ -419,9 +429,6 @@ Record the exit code and the output text of each. Slurm's results are in its sec
 ### PBS
 
 - A node with no `queue` serves every queue that has no node of its own, as the PBS manual says. Not run on nodes with and without one.
-- `qdel` and `qstat -f` are taken as failed for a job that is gone, since what they print for one is not known.
-- Not run: `qdel` and `qstat -f` on the cases above. The docker run covered submit, job ids and history only.
-- Until then a job that has left the queue has no state, so its lock and its helper stay until the time limit or a person ends them.
 
 ### LSF
 

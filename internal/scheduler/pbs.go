@@ -2,8 +2,10 @@ package scheduler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -1148,13 +1150,28 @@ func pbsNodeFile() (ranks, nodes int) {
 	return ranks, len(seen)
 }
 
-// States asks qstat for the state of each job. A failed qstat is an error, a job it does not know included.
+// The low byte of a PBS server error is the exit status of qstat.
+const (
+	pbsExitUnknownJob  = 153 // PBSE_UNKJOBID: the server has no record of the job
+	pbsExitFinishedJob = 35  // PBSE_HISTJOBID: the job has ended, and only qstat -x shows it
+)
+
+// States asks qstat for the state of each job.
+//   - A job the server does not know is JobNotFound.
+//   - An ended job is read from the job history.
+//   - Any other failure is an error, since it says nothing about the job.
 func (p *PbsScheduler) States(ctx context.Context, ids []string) (map[string]JobState, error) {
 	if p.qstatBin == "" {
 		return nil, NewClusterError("PBS", "job status", fmt.Errorf("qstat not found"))
 	}
 	return statesEach(ids, func(id string) (JobState, error) {
 		out, err := runCommand(ctx, "PBS", "job-status", p.qstatBin, "-f", id)
+		if pbsSaid(err, out, pbsExitFinishedJob, "Job has finished") {
+			out, err = runCommand(ctx, "PBS", "job-history", p.qstatBin, "-x", "-f", id)
+		}
+		if pbsSaid(err, out, pbsExitUnknownJob, "Unknown Job Id") {
+			return JobNotFound, nil
+		}
 		if err != nil {
 			return JobUnknown, NewClusterError("PBS", "job status", withOutput(err, out))
 		}
@@ -1162,7 +1179,14 @@ func (p *PbsScheduler) States(ctx context.Context, ids []string) (map[string]Job
 	})
 }
 
+// pbsSaid reports whether a PBS command failed with this exit status and these words.
+func pbsSaid(err error, out []byte, status int, words string) bool {
+	var exit *exec.ExitError
+	return errors.As(err, &exit) && exit.ExitCode() == status && strings.Contains(string(out), words)
+}
+
 // pbsJobState reads job_state from qstat -f. A finished job succeeded when its Exit_status is 0.
+//   - B is an array with a task that has started, and S a suspended job.
 func pbsJobState(out string) JobState {
 	fields := map[string]string{}
 	for _, line := range strings.Split(out, "\n") {
@@ -1173,7 +1197,7 @@ func pbsJobState(out string) JobState {
 	switch fields["job_state"] {
 	case "Q", "H", "W", "T":
 		return JobPending
-	case "R", "E":
+	case "R", "E", "B", "S":
 		return JobRunning
 	case "C", "F":
 		if fields["Exit_status"] == "0" {

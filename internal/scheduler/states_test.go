@@ -63,8 +63,9 @@ func TestPbsAndLsfJobState(t *testing.T) {
 	}
 	for out, want := range map[string]JobState{
 		pbs("Q", ""): JobPending, pbs("H", ""): JobPending, pbs("R", ""): JobRunning, pbs("E", ""): JobRunning,
+		pbs("B", ""): JobRunning, pbs("S", ""): JobRunning,
 		pbs("F", "    Exit_status = 0\n"): JobSuccess, pbs("F", "    Exit_status = 271\n"): JobFailed, pbs("F", ""): JobFailed,
-		pbs("S", ""): JobUnknown, "": JobUnknown,
+		pbs("?", ""): JobUnknown, "": JobUnknown,
 	} {
 		if got := pbsJobState(out); got != want {
 			t.Errorf("pbsJobState(%q) = %v, want %v", out, got, want)
@@ -80,7 +81,38 @@ func TestPbsAndLsfJobState(t *testing.T) {
 	}
 }
 
-// Every tool but squeue is only known to have failed: its job is not taken as gone, and its cancel not as sent.
+// The answers of qstat are those of PBS Pro 19.0.0 and OpenPBS 23.06.06.
+func TestPbsStatesTellsAGoneJobFromNoAnswer(t *testing.T) {
+	const finished = "echo 'qstat: 5.srv Job has finished, use -x or -H to obtain historical job information' >&2; exit 35"
+	for _, c := range []struct {
+		name, plain, history string
+		want                 JobState
+		answered             bool
+	}{
+		{"no record", "echo 'qstat: Unknown Job Id 5.srv' >&2; exit 153", "", JobNotFound, true},
+		{"ended well", finished, "printf 'Job Id: 5.srv\n    job_state = F\n    Exit_status = 0\n'", JobSuccess, true},
+		{"ended badly", finished, "printf 'Job Id: 5.srv\n    job_state = F\n    Exit_status = 1\n'", JobFailed, true},
+		{"left the history meanwhile", finished, "echo 'qstat: Unknown Job Id 5.srv' >&2; exit 153", JobNotFound, true},
+		{"server stopped", "echo 'qstat: cannot connect to server srv (errno=111)' >&2; exit 255", "", JobUnknown, false},
+		{"the exit status without the words", "exit 153", "", JobUnknown, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			script := "#!/bin/sh\nif [ \"$1\" = -x ]; then\n" + c.history + "\nexit $?\nfi\n" + c.plain + "\n"
+			for name, text := range map[string]string{"qsub": "#!/bin/sh\n", "qstat": script} {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			state, err := StateOf(context.Background(), NewPbsScheduler(filepath.Join(dir, "qsub")), "5.srv")
+			if state != c.want || (err == nil) != c.answered {
+				t.Errorf("state = %v, %v; want %v, answered %v", state, err, c.want, c.answered)
+			}
+		})
+	}
+}
+
+// A tool that fails in words of its own gave no answer: its job is not taken as gone, and its cancel not as sent.
 func TestAFailedToolIsAnError(t *testing.T) {
 	dir := t.TempDir()
 	tool := func(name, script string) string {

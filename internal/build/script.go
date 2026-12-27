@@ -379,7 +379,7 @@ func (b *BuildObject) runBuildScript(ctx context.Context) error {
 	bin, err := execpkg.RunWithBin(ctx, opts, ioStreams)
 	b.apptainerBin = bin
 	if err != nil {
-		if isCancelledByUser(err) {
+		if interrupted(err) {
 			return ErrBuildCancelled
 		}
 		if exitedWith(err, testFailedExit) {

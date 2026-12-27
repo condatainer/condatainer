@@ -1289,8 +1289,5 @@ func exitOnBuildError(err error) {
 
 // isCancelled reports whether a build ended because it was interrupted.
 func isCancelled(err error) bool {
-	return errors.Is(err, build.ErrBuildCancelled) ||
-		strings.Contains(err.Error(), "signal: killed") ||
-		strings.Contains(err.Error(), "signal: interrupt") ||
-		strings.Contains(err.Error(), "context canceled")
+	return errors.Is(err, context.Canceled)
 }

@@ -8,8 +8,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"strings"
 	"sync"
+	"syscall"
 
 	"log/slog"
 
@@ -365,22 +365,29 @@ func prepareBuildWorkspace(ctx context.Context, b *BuildObject) error {
 	return nil
 }
 
-// isCancelledByUser checks if the error is due to user cancellation (Ctrl+C)
-// Exit code 130 = 128 + SIGINT(2), checks for "signal: killed/interrupt" or context errors
-func isCancelledByUser(err error) bool {
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+// interrupted reports whether a step ended because the build was told to stop: by its context, or by a signal that reached the step first.
+//   - A step that was killed was not told to stop. The kernel kills one that runs out of memory.
+func interrupted(err error) bool {
+	if errors.Is(err, context.Canceled) {
 		return true
 	}
-	errMsg := err.Error()
-	if strings.Contains(errMsg, "signal: killed") || strings.Contains(errMsg, "signal: interrupt") {
-		return true
-	}
+	return endedBy(err, syscall.SIGINT) || endedBySignal(err) == syscall.SIGTERM
+}
+
+// endedBy reports whether err is a process that sig ended, or a shell that reports so of its command.
+func endedBy(err error, sig syscall.Signal) bool {
+	return endedBySignal(err) == sig || exitedWith(err, 128+int(sig))
+}
+
+// endedBySignal returns the signal that ended the process err is of, or 0 when it exited by itself.
+func endedBySignal(err error) syscall.Signal {
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) {
-		// 130 (SIGINT) or -1 (signal killed)
-		return exitErr.ExitCode() == 130 || exitErr.ExitCode() == -1
+		if status, ok := exitErr.Sys().(syscall.WaitStatus); ok && status.Signaled() {
+			return status.Signal()
+		}
 	}
-	return false
+	return 0
 }
 
 // exitedWith reports whether err is a process that exited with code.
@@ -391,6 +398,9 @@ func exitedWith(err error, code int) bool {
 
 // stepFailed says that a build step ended with an error, whose own output the user has already seen. It keeps err for errors.Is and errors.As.
 func stepFailed(step string, err error) error {
+	if endedBy(err, syscall.SIGKILL) {
+		return &stepError{step + " was killed", err}
+	}
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) && exitErr.ExitCode() > 0 {
 		return &stepError{fmt.Sprintf("%s failed (exit code %d)", step, exitErr.ExitCode()), err}

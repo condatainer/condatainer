@@ -160,6 +160,7 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
 
 - A cancelled build is told once, for every step and every build inside it.
 - A prebuilt download tells it instead, since it knows how far it got.
+- A build is cancelled only when it was told to stop. A step that was killed is a failure: the kernel kills one that runs out of memory.
 - `ErrBuildCancelled` is a `context.Canceled`, so a command that builds on the way, such as `exec` making a missing base, exits without a second line.
 
 ## Staging and packing

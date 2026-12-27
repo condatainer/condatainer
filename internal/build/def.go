@@ -2,7 +2,6 @@ package build
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -162,7 +161,7 @@ func (b *BuildObject) buildDef(ctx context.Context) error {
 
 	if err := apptainer.Build(ctx, b.ws.Sandbox, buildDefSource, buildOpts); err != nil {
 		b.Cleanup(true)
-		if apptainer.IsBuildCancelled(err) {
+		if interrupted(err) {
 			return ErrBuildCancelled
 		}
 		return stepFailed("the definition build", err)
@@ -194,9 +193,6 @@ func (b *BuildObject) buildDef(ctx context.Context) error {
 	if err := createSquashfs(ctx, b, false, b.ws.Sandbox, "", preparedPath); err != nil {
 		os.Remove(preparedPath) //nolint:errcheck
 		b.Cleanup(true)
-		if errors.Is(err, context.Canceled) || apptainer.IsBuildCancelled(err) {
-			return ErrBuildCancelled
-		}
 		return err
 	}
 	utils.ShareWithParentGroup(preparedPath)

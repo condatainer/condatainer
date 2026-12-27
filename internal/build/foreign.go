@@ -310,10 +310,10 @@ func packFromSIF(ctx context.Context, b *BuildObject, sifPath, metaDir, targetPa
 	runErr := freeze.MountedRun(ctx, mounts, []string{sifPath, metaDir, targetPath, mksquashfsBin}, script, io)
 	stopFlush()
 	if runErr != nil {
-		if isCancelledByUser(runErr) {
+		if interrupted(runErr) {
 			return ErrBuildCancelled
 		}
-		return fmt.Errorf("failed to create SquashFS: %w", runErr)
+		return stepFailed("packing the overlay", runErr)
 	}
 	return nil
 }

@@ -69,7 +69,7 @@ After a job is killed while it wrote to the overlay, [check it](#not-shut-down-c
 ## Write-protected
 
 ```text
-env.img is write-protected; chmod u+w to allow changes
+env.img is write-protected
 env.img is not writable by you (owner: alice)
 ```
 

@@ -3,6 +3,7 @@ package container
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/config"
@@ -47,31 +48,38 @@ func EnvBinds() []string {
 // node-local tmp variable follows them.
 var tmpDirEnvVars = []string{"CNT_TMPDIR", "TMPDIR", "TMP", "TEMP", "TEMPDIR"}
 
+// tmpDirVars returns every variable that names a temp directory: tmpDirEnvVars, then each scheduler's, whether or not its binary is on PATH.
+func tmpDirVars() []string {
+	names := slices.Clone(tmpDirEnvVars)
+	for _, s := range jobenv.Schedulers {
+		names = append(names, s.TmpDir)
+	}
+	return names
+}
+
 // TmpDirBinds returns every host temp directory that exists, so a tool inside the
 // container can follow whichever variable it reads. Apptainer binds only /tmp by
 // default, and an unbound variable names a host path that is not there — which is
 // what micromamba dies on when the site profile exports one of these.
 func TmpDirBinds() []string {
-	dirs := make([]string, 0, len(tmpDirEnvVars)+len(jobenv.Schedulers))
-	for _, env := range tmpDirEnvVars {
-		dirs = append(dirs, os.Getenv(env))
-	}
-	// Every scheduler's variable is read, whether or not its binary is on PATH.
-	for _, s := range jobenv.Schedulers {
-		dirs = append(dirs, os.Getenv(s.TmpDir))
-	}
-
-	binds := make([]string, 0, len(dirs))
-	for _, dir := range dirs {
-		if dir == "" {
-			continue
-		}
-		if _, err := os.Stat(dir); err != nil {
-			continue
-		}
-		binds = append(binds, dir)
+	var binds []string
+	for _, name := range tmpDirVars() {
+		binds = append(binds, namedDirBinds(os.Getenv(name))...)
 	}
 	return binds
+}
+
+// namedDirBinds binds a directory a variable names, or nothing when it is not there.
+//   - One reached through a symlink is bound at its real path and at the named one, which the variable still holds in the container.
+func namedDirBinds(dir string) []string {
+	if dir == "" || !utils.DirExists(dir) {
+		return nil
+	}
+	named, real := filepath.Clean(dir), followed(dir)
+	if !filepath.IsAbs(named) || named == real {
+		return []string{dir}
+	}
+	return []string{real, real + ":" + named}
 }
 
 // DeduplicateBindPaths resolves host paths, collapses repeats and drops child paths a parent already covers.
@@ -169,15 +177,12 @@ func BindPaths(paths ...string) []string {
 		bindPaths = append(bindPaths, path)
 	}
 
-	// Add current working directory
-	if cwd, err := os.Getwd(); err == nil && cwd != "" {
+	// Add current working directory. A bind of / would hide the container's own files.
+	if cwd, err := os.Getwd(); err == nil && cwd != "" && followed(cwd) != "/" {
 		bindPaths = append(bindPaths, cwd)
 	}
 
-	// Add $SCRATCH if set
-	if scratch := os.Getenv("SCRATCH"); scratch != "" {
-		bindPaths = append(bindPaths, scratch)
-	}
+	bindPaths = append(bindPaths, namedDirBinds(os.Getenv("SCRATCH"))...)
 
 	// Add every temp directory the host advertises.
 	bindPaths = append(bindPaths, TmpDirBinds()...)

@@ -67,6 +67,12 @@ Root selection has already run, so ordering never decides which overlay becomes 
   - They would point at files absent from the container.
   - Only the inherited environment is cleaned. Variables set by shell startup files inside the container stay.
   - `HOME`, `TMPDIR` and proxy variables are kept.
+- A launch sets what a condatainer inside reads as its own variables, not only as inherited ones (`KeptHostEnv`). `--cleanenv` and `--containall` clear the inherited ones only.
+  - Without the job's variables, a condatainer inside does not know that it is in a job, which scheduler runs it, or its size.
+  - Without `TMPDIR` and the scheduler's own, programs write to `/tmp`. Where that is a tmpfs, it uses the job's memory.
+  - Without its own settings, it falls back to the default folders and can write to the wrong config.
+  - The rest is cleared, since that is what the flag asks for. Other thread variables are a user's own: the math libraries follow `OMP_NUM_THREADS`.
+  - A name given to `--no-env` or set through `APPTAINERENV_` is left alone.
 - A bad image never blocks a mount. One with no readable document mounts and contributes nothing.
 - An image built for another architecture is mounted, contributes nothing and warns.
   - `runtime.json` is already in hand, so the check is a string comparison.
@@ -102,6 +108,9 @@ Root selection has already run, so ordering never decides which overlay becomes 
 - A `--bind` to the container path of a `#BIND:` line replaces it, and the rest of that line's variables are not checked. So a flag can stand in for a line whose host variable is not set.
 - A `#BIND:` is filled in where the container starts. A submission checks no variable, since one may exist only on the node.
 - A `--bind` is never filled in. The user's own shell has read it.
+- A temp directory or `$SCRATCH` behind a symlink is bound at its real path and at the named one. The variable still holds the named one, and the folder with the link may not be mounted.
+  - One that is not there is skipped. A site profile may set it on hosts that do not have it.
+- The current directory is not bound when it is `/`.
 - A host path is followed through symlinks. A written container path is kept as written, and the target is not bound a second time.
 - `ro` on a bind whose container path is a link cannot be relied on. When the folder holding the link is mounted, the link is already there. Protecting files takes a read-only bind of their real path.
 - `#WRITABLE:` and `#FAKEROOT:` are flags, read from the script that runs. A job re-reads them, so they are never forwarded as flags.

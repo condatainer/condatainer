@@ -125,6 +125,39 @@ func TestTmpDirBindsReadsSchedulerTmpWithoutScheduler(t *testing.T) {
 	}
 }
 
+// A temp directory behind a symlink is also bound at the path its variable holds.
+func TestNamedDirBindsKeepTheNamedPath(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	real, link := filepath.Join(root, "nvme"), filepath.Join(root, "localscratch")
+	if err := os.Mkdir(real, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	for dir, want := range map[string][]string{
+		real:                       {real},
+		link:                       {real, real + ":" + link},
+		filepath.Join(root, "not"): nil,
+		"":                         nil,
+	} {
+		if got := namedDirBinds(dir); !slices.Equal(got, want) {
+			t.Errorf("namedDirBinds(%q) = %q, want %q", dir, got, want)
+		}
+	}
+}
+
+// A bind of / would hide the container's own files.
+func TestTheRootDirectoryIsNotBound(t *testing.T) {
+	t.Chdir("/")
+	if got := BindPaths(); slices.Contains(got, "/") {
+		t.Errorf("binds = %q", got)
+	}
+}
+
 // The executable is bound under the one hidden directory CondaTainer uses at the root of a container.
 func TestBoundExecutableIsUnderTheContainerRoot(t *testing.T) {
 	if !strings.HasPrefix(BoundExecPath, config.ContainerRoot+"/") || filepath.Dir(BoundExecPath) != BoundExecDir {

@@ -215,8 +215,11 @@ func buildEnvironment(overlays []string, lastImg string, envMounted bool, cfg Se
 	}
 	sort.Strings(envKeys)
 
-	// Start with overlay-specific vars
-	envList := make([]string, 0, len(envKeys)+20)
+	// The host's come first, so an overlay's or the user's value of the same variable wins
+	var envList []string
+	if !cfg.Isolated {
+		envList = KeptHostEnv(os.Environ(), cfg.ApptainerFlags)
+	}
 	for _, key := range envKeys {
 		envList = append(envList, fmt.Sprintf("%s=%s", key, configs[key]))
 	}

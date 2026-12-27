@@ -782,8 +782,40 @@ func buildPbsDepFlag(deps []Dependency) string {
 // A site can print notes on lines around it.
 var pbsJobIDRe = regexp.MustCompile(`(?m)^[0-9]+(\[\])?(\.\S+)?[ \t\r]*$`)
 
+// openDependencies returns the dependencies that still have to be waited for.
+//   - qsub accepts a job that waits for an ended one, and PBS may then hold it for ever or delete it without a word.
+//   - A dependency that an ended job already meets is left out, and one it can never meet is an error.
+//   - So is a job PBS has no record of, since how it ended is not known.
+//   - A job whose state cannot be read is kept, and qsub answers for it.
+func (p *PbsScheduler) openDependencies(ctx context.Context, deps []Dependency) ([]Dependency, error) {
+	var open []Dependency
+	for _, dep := range deps {
+		var waiting []string
+		for _, id := range dep.JobIDs {
+			state, err := StateOf(ctx, p, id)
+			switch {
+			case err != nil || !state.Gone():
+				waiting = append(waiting, id)
+			case state == JobNotFound:
+				return nil, fmt.Errorf("%w: PBS has no record of job %s, which may have ended; nothing was submitted", ErrDependencyEnded, id)
+			case dep.Type == DependencyAfterOK && state != JobSuccess, dep.Type == DependencyAfterNotOK && state == JobSuccess:
+				return nil, fmt.Errorf("%w: job %s has already ended (%s), so %s cannot be met; nothing was submitted", ErrDependencyEnded, id, state, dep.Type)
+			}
+		}
+		if len(waiting) > 0 {
+			open = append(open, Dependency{Type: dep.Type, JobIDs: waiting})
+		}
+	}
+	return open, nil
+}
+
+// Submit submits a job with qsub and returns its ID.
 func (p *PbsScheduler) Submit(ctx context.Context, scriptPath string, deps []Dependency) (string, error) {
 	if err := CheckDependencies(SchedulerPBS, deps); err != nil {
+		return "", err
+	}
+	deps, err := p.openDependencies(ctx, deps)
+	if err != nil {
 		return "", err
 	}
 	args := []string{scriptPath}

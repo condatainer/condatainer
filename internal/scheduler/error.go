@@ -50,6 +50,9 @@ var (
 	// ErrExcludeNodesUnsupported indicates the scheduler has no way to keep a job off named nodes
 	ErrExcludeNodesUnsupported = errors.New("scheduler cannot exclude nodes")
 
+	// ErrDependencyEnded indicates a job to wait for has ended in a way that never lets the new job start
+	ErrDependencyEnded = errors.New("the job would never start")
+
 	// ErrArrayLimitUnsupported indicates the scheduler takes no limit on the running tasks of an array
 	ErrArrayLimitUnsupported = errors.New("scheduler cannot limit the running tasks of an array")
 

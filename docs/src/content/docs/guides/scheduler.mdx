@@ -446,6 +446,7 @@ condatainer run --afterok "$JOB_ID" step2.sh
 
 - Give several IDs separated by colons, `--afterok 123:456`, or repeat the flag.
 - With an array, the next job waits for every job in the array.
+- On PBS, a previous job that PBS has no record of is refused. It may have ended already: check its log, then submit without the flag.
 - The next script must be submitted as a job too, so it needs a job line such as `#NCPU:`, or `--submit`. A script that would run right away is refused, since it cannot wait.
 
 For example, a pipeline over every sample in `samples.txt`: trim, align and quantify each, then one job that collects the results:

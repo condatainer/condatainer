@@ -353,6 +353,15 @@ Both sides.
 - Both refuse a range of one task, `-J 1-1`. An `--array` file of one line is submitted as a plain job.
 - `PBS_JOBID` is the ID of the task, `7[2].server`. `PBS_ARRAY_ID` is the array's, `7[].server`, the ID `qsub` printed.
 
+## Dependencies
+
+- `qsub` exits 0 for a job that waits for an ended one, so its answer says nothing.
+  - With no job history, both versions drop the new job without a message.
+  - With history, PBS Pro 19.0.0 holds it for ever, even when the first job succeeded. OpenPBS 23.06.06 runs it.
+- So the state of each job is read before `qsub`. A dependency that is already met is not written, and one that can never be met is refused.
+- An ID with no record is refused, `afterany` included. The job may have ended, or the ID may be wrong.
+- A job that ends between the check and `qsub` is still lost with no history. Nothing in PBS closes that gap.
+
 ## Jobs and cancel
 
 - Measured on PBS Pro 19.0.0 and OpenPBS 23.06.06:

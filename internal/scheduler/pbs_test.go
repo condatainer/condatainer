@@ -24,8 +24,6 @@ func newTestPbsScheduler() *PbsScheduler {
 func TestPbsCreateScriptUsesOutputDir(t *testing.T) {
 	tmpOutputDir := t.TempDir()
 
-	pbs := newTestPbsScheduler()
-
 	jobSpec := &JobSpec{
 		Name:    "pbstest/job",
 		Command: "echo 'hello'",
@@ -37,9 +35,9 @@ func TestPbsCreateScriptUsesOutputDir(t *testing.T) {
 		},
 	}
 
-	scriptPath, err := pbs.CreateScriptWithSpec(jobSpec, tmpOutputDir)
+	scriptPath, err := writeScript(SchedulerPBS, jobSpec, tmpOutputDir)
 	if err != nil {
-		t.Fatalf("CreateScriptWithSpec failed: %v", err)
+		t.Fatalf("writeScript failed: %v", err)
 	}
 
 	// Ensure the generated script uses outputDir for logs
@@ -64,7 +62,7 @@ func TestPbsScriptChangesToTheWorkDir(t *testing.T) {
 			Spec:    &ResourceSpec{CpusPerTask: 1},
 		},
 	}
-	scriptPath, err := newTestPbsScheduler().CreateScriptWithSpec(jobSpec, t.TempDir())
+	scriptPath, err := writeScript(SchedulerPBS, jobSpec, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +94,7 @@ func TestPbsScriptMergesOneLog(t *testing.T) {
 					Spec:    &ResourceSpec{CpusPerTask: 1},
 				},
 			}
-			scriptPath, err := newTestPbsScheduler().CreateScriptWithSpec(jobSpec, t.TempDir())
+			scriptPath, err := writeScript(SchedulerPBS, jobSpec, t.TempDir())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -220,8 +218,7 @@ func TestPbsEmailParsing(t *testing.T) {
 				t.Fatalf("Failed to create test script: %v", err)
 			}
 
-			pbs := newTestPbsScheduler()
-			specs, err := pbs.ReadScriptSpecs(scriptPath)
+			specs, err := readSpecs(SchedulerPBS, scriptPath)
 			if err != nil {
 				t.Fatalf("Failed to parse script: %v", err)
 			}
@@ -300,7 +297,6 @@ func TestPbsEmailScriptGeneration(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			tmpDir := t.TempDir()
-			pbs := newTestPbsScheduler()
 
 			jobSpec := &JobSpec{
 				Name:    "test_job",
@@ -322,7 +318,7 @@ func TestPbsEmailScriptGeneration(t *testing.T) {
 				},
 			}
 
-			scriptPath, err := pbs.CreateScriptWithSpec(jobSpec, tmpDir)
+			scriptPath, err := writeScript(SchedulerPBS, jobSpec, tmpDir)
 			if err != nil {
 				t.Fatalf("Failed to create script: %v", err)
 			}
@@ -377,10 +373,8 @@ echo "Running job"
 		t.Fatalf("Failed to create test script: %v", err)
 	}
 
-	pbs := newTestPbsScheduler()
-
 	// Parse the original script
-	specs, err := pbs.ReadScriptSpecs(scriptPath)
+	specs, err := readSpecs(SchedulerPBS, scriptPath)
 	if err != nil {
 		t.Fatalf("Failed to parse script: %v", err)
 	}
@@ -413,7 +407,7 @@ echo "Running job"
 		Specs:   specs,
 	}
 
-	newScriptPath, err := pbs.CreateScriptWithSpec(jobSpec, tmpDir)
+	newScriptPath, err := writeScript(SchedulerPBS, jobSpec, tmpDir)
 	if err != nil {
 		t.Fatalf("Failed to create script: %v", err)
 	}
@@ -545,8 +539,7 @@ func TestPbsResourceParsing(t *testing.T) {
 				t.Fatalf("Failed to create test script: %v", err)
 			}
 
-			pbs := newTestPbsScheduler()
-			specs, err := pbs.ReadScriptSpecs(scriptPath)
+			specs, err := readSpecs(SchedulerPBS, scriptPath)
 			if err != nil {
 				t.Fatalf("Failed to parse script: %v", err)
 			}
@@ -685,9 +678,9 @@ echo "Running job"
 		t.Fatalf("Failed to create test script: %v", err)
 	}
 
-	specs, err := newPbsParser().ReadScriptSpecs(scriptPath)
+	specs, err := readSpecs(SchedulerPBS, scriptPath)
 	if err != nil {
-		t.Fatalf("ReadScriptSpecs failed: %v", err)
+		t.Fatalf("readSpecs failed: %v", err)
 	}
 
 	if specs.Spec == nil {
@@ -803,8 +796,7 @@ func TestPbsNodeTaskParsing(t *testing.T) {
 				t.Fatalf("Failed to create test script: %v", err)
 			}
 
-			pbs := newTestPbsScheduler()
-			specs, err := pbs.ReadScriptSpecs(scriptPath)
+			specs, err := readSpecs(SchedulerPBS, scriptPath)
 			if err != nil {
 				t.Fatalf("Failed to parse script: %v", err)
 			}
@@ -934,8 +926,7 @@ func TestPbsMultiChunkParsing(t *testing.T) {
 				t.Fatalf("Failed to create test script: %v", err)
 			}
 
-			pbs := newTestPbsScheduler()
-			specs, err := pbs.ReadScriptSpecs(scriptPath)
+			specs, err := readSpecs(SchedulerPBS, scriptPath)
 			if err != nil {
 				t.Fatalf("Failed to parse script: %v", err)
 			}
@@ -1019,7 +1010,7 @@ func TestPbsScriptWalltime(t *testing.T) {
 		if err := os.WriteFile(scriptPath, []byte(body), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		specs, err := newTestPbsScheduler().ReadScriptSpecs(scriptPath)
+		specs, err := readSpecs(SchedulerPBS, scriptPath)
 		if err != nil {
 			t.Fatalf("walltime=%s: %v", tt.value, err)
 		}
@@ -1030,11 +1021,10 @@ func TestPbsScriptWalltime(t *testing.T) {
 }
 
 func TestPbsGetJobResources(t *testing.T) {
-	sched := &PbsScheduler{}
 
 	t.Run("not in job", func(t *testing.T) {
 		clearJobEnvVars(t)
-		if res := sched.GetJobResources(); res != nil {
+		if res := kindOf(SchedulerPBS).used(); res != nil {
 			t.Fatalf("expected nil, got %+v", res)
 		}
 	})
@@ -1045,7 +1035,7 @@ func TestPbsGetJobResources(t *testing.T) {
 		t.Setenv("NCPUS", "8")
 		t.Setenv("CUDA_VISIBLE_DEVICES", "0,1,2")
 
-		res := sched.GetJobResources()
+		res := kindOf(SchedulerPBS).used()
 		if res == nil {
 			t.Fatal("expected non-nil")
 		}
@@ -1063,7 +1053,7 @@ func TestPbsGetJobResources(t *testing.T) {
 		t.Setenv("NCPUS", "2") // cpus per task (ompthreads per chunk)
 		t.Setenv("PBS_NODEFILE", nodeFile(t, "a", "a", "b", "b", "b"))
 
-		res := sched.GetJobResources()
+		res := kindOf(SchedulerPBS).used()
 		if res == nil {
 			t.Fatal("expected non-nil")
 		}
@@ -1083,7 +1073,7 @@ func TestPbsGetJobResources(t *testing.T) {
 		t.Setenv("PBS_JOBID", "67890")
 		t.Setenv("NCPUS", "12")
 
-		res := sched.GetJobResources()
+		res := kindOf(SchedulerPBS).used()
 		if res == nil {
 			t.Fatal("expected non-nil")
 		}
@@ -1097,7 +1087,7 @@ func TestPbsGetJobResources(t *testing.T) {
 		t.Setenv("PBS_JOBID", "67890")
 		t.Setenv("NCPUS", "4")
 
-		res := sched.GetJobResources()
+		res := kindOf(SchedulerPBS).used()
 		if res == nil {
 			t.Fatal("expected non-nil")
 		}
@@ -1118,7 +1108,7 @@ func TestPbsGetJobResources(t *testing.T) {
 		t.Setenv("NCPUS", "not-a-number")
 		t.Setenv("PBS_VMEM", "-100")
 
-		res := sched.GetJobResources()
+		res := kindOf(SchedulerPBS).used()
 		if res == nil {
 			t.Fatal("expected non-nil")
 		}
@@ -1186,10 +1176,9 @@ func TestPbsOldStyleResourceUnparsed(t *testing.T) {
 				t.Fatalf("Failed to create test script: %v", err)
 			}
 
-			pbs := newTestPbsScheduler()
-			specs, err := pbs.ReadScriptSpecs(scriptPath)
+			specs, err := readSpecs(SchedulerPBS, scriptPath)
 			if err != nil {
-				t.Fatalf("ReadScriptSpecs failed: %v", err)
+				t.Fatalf("readSpecs failed: %v", err)
 			}
 			if specs.Spec != nil {
 				t.Errorf("Spec = %+v; want nil (expected unparsed for old Torque syntax)", specs.Spec)
@@ -1198,7 +1187,7 @@ func TestPbsOldStyleResourceUnparsed(t *testing.T) {
 	}
 }
 
-// TestPbsNonUniformMpiScriptGen tests CreateScriptWithSpec for non-uniform MPI distributions
+// TestPbsNonUniformMpiScriptGen tests the job script of non-uniform MPI distributions
 // where Ntasks % Nodes != 0. The scheduler should emit two select= chunks.
 func TestPbsNonUniformMpiScriptGen(t *testing.T) {
 	tests := []struct {
@@ -1293,7 +1282,6 @@ func TestPbsNonUniformMpiScriptGen(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			tmpDir := t.TempDir()
-			pbs := newTestPbsScheduler()
 
 			jobSpec := &JobSpec{
 				Name:    "mpi_job",
@@ -1304,15 +1292,15 @@ func TestPbsNonUniformMpiScriptGen(t *testing.T) {
 				},
 			}
 
-			scriptPath, err := pbs.CreateScriptWithSpec(jobSpec, tmpDir)
+			scriptPath, err := writeScript(SchedulerPBS, jobSpec, tmpDir)
 			if tt.wantErr {
 				if err == nil {
-					t.Errorf("CreateScriptWithSpec succeeded; want error")
+					t.Errorf("writeScript succeeded; want error")
 				}
 				return
 			}
 			if err != nil {
-				t.Fatalf("CreateScriptWithSpec failed: %v", err)
+				t.Fatalf("writeScript failed: %v", err)
 			}
 
 			content, err := os.ReadFile(scriptPath)
@@ -1344,7 +1332,7 @@ func TestPbsRanksWithoutNodes(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			rs := tc.rs
 			jobSpec := &JobSpec{Name: "free", Command: "mpirun ./app", Specs: &ScriptSpecs{Spec: &rs, RemainingFlags: []string{}}}
-			scriptPath, err := newTestPbsScheduler().CreateScriptWithSpec(jobSpec, t.TempDir())
+			scriptPath, err := writeScript(SchedulerPBS, jobSpec, t.TempDir())
 			if tc.err {
 				if err == nil {
 					t.Error("expected an error")
@@ -1390,7 +1378,7 @@ func TestPbsMultiChunkMemory(t *testing.T) {
 			if err := os.WriteFile(scriptPath, []byte(body), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			specs, err := newTestPbsScheduler().ReadScriptSpecs(scriptPath)
+			specs, err := readSpecs(SchedulerPBS, scriptPath)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1432,12 +1420,11 @@ func TestPbsUnevenSelectRoundTrip(t *testing.T) {
 				Command: "mpirun ./app",
 				Specs:   &ScriptSpecs{Spec: &rs, RemainingFlags: []string{}},
 			}
-			pbs := newTestPbsScheduler()
-			scriptPath, err := pbs.CreateScriptWithSpec(jobSpec, t.TempDir())
+			scriptPath, err := writeScript(SchedulerPBS, jobSpec, t.TempDir())
 			if err != nil {
-				t.Fatalf("CreateScriptWithSpec: %v", err)
+				t.Fatalf("writeScript: %v", err)
 			}
-			specs, err := pbs.ReadScriptSpecs(scriptPath)
+			specs, err := readSpecs(SchedulerPBS, scriptPath)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1476,8 +1463,7 @@ func TestPbsOmpThreads(t *testing.T) {
 			if err := os.WriteFile(scriptPath, []byte("#!/bin/bash\n#PBS -l select="+tt.selectBody+"\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			pbs := newTestPbsScheduler()
-			specs, err := pbs.ReadScriptSpecs(scriptPath)
+			specs, err := readSpecs(SchedulerPBS, scriptPath)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1490,7 +1476,7 @@ func TestPbsOmpThreads(t *testing.T) {
 			if specs.Spec == nil {
 				t.Fatal("unparsed; want a parsed spec")
 			}
-			out, err := pbs.CreateScriptWithSpec(&JobSpec{Name: "omp", Command: "true", Specs: specs}, t.TempDir())
+			out, err := writeScript(SchedulerPBS, &JobSpec{Name: "omp", Command: "true", Specs: specs}, t.TempDir())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1527,8 +1513,7 @@ func TestPbsSelectExtra(t *testing.T) {
 			if err := os.WriteFile(scriptPath, []byte("#!/bin/bash\n#PBS -l select="+tt.selectBody+"\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			pbs := newTestPbsScheduler()
-			specs, err := pbs.ReadScriptSpecs(scriptPath)
+			specs, err := readSpecs(SchedulerPBS, scriptPath)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1544,7 +1529,7 @@ func TestPbsSelectExtra(t *testing.T) {
 			if specs.Spec == nil {
 				t.Fatal("unparsed; want a parsed spec")
 			}
-			out, err := pbs.CreateScriptWithSpec(&JobSpec{Name: "extra", Command: "true", Specs: specs}, t.TempDir())
+			out, err := writeScript(SchedulerPBS, &JobSpec{Name: "extra", Command: "true", Specs: specs}, t.TempDir())
 			if err != nil {
 				t.Fatal(err)
 			}

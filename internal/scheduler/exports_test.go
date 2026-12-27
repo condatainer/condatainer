@@ -62,9 +62,9 @@ func TestWriteResourceExportsUnsetsFirst(t *testing.T) {
 // The Slurm, PBS and LSF job scripts export the same variables, from the one helper.
 func TestScriptsExportResourceVars(t *testing.T) {
 	writers := map[string]func(*JobSpec, string) (string, error){
-		"slurm": func(j *JobSpec, d string) (string, error) { return newTestSlurmScheduler().CreateScriptWithSpec(j, d) },
-		"pbs":   func(j *JobSpec, d string) (string, error) { return newTestPbsScheduler().CreateScriptWithSpec(j, d) },
-		"lsf":   func(j *JobSpec, d string) (string, error) { return newTestLsfScheduler().CreateScriptWithSpec(j, d) },
+		"slurm": func(j *JobSpec, d string) (string, error) { return writeScript(SchedulerSLURM, j, d) },
+		"pbs":   func(j *JobSpec, d string) (string, error) { return writeScript(SchedulerPBS, j, d) },
+		"lsf":   func(j *JobSpec, d string) (string, error) { return writeScript(SchedulerLSF, j, d) },
 	}
 
 	for name, write := range writers {
@@ -76,7 +76,7 @@ func TestScriptsExportResourceVars(t *testing.T) {
 			}
 			path, err := write(jobSpec, t.TempDir())
 			if err != nil {
-				t.Fatalf("CreateScriptWithSpec: %v", err)
+				t.Fatalf("writeScript: %v", err)
 			}
 			body, err := os.ReadFile(path)
 			if err != nil {
@@ -101,8 +101,8 @@ func TestHTCondorScriptExportsResourceVars(t *testing.T) {
 		Command: "echo hi",
 		Specs:   &ScriptSpecs{Spec: &ResourceSpec{CpusPerTask: 3}, RemainingFlags: []string{}},
 	}
-	if _, err := newTestHTCondorScheduler().CreateScriptWithSpec(jobSpec, dir); err != nil {
-		t.Fatalf("CreateScriptWithSpec: %v", err)
+	if _, err := writeScript(SchedulerHTCondor, jobSpec, dir); err != nil {
+		t.Fatalf("writeScript: %v", err)
 	}
 	body, err := os.ReadFile(filepath.Join(dir, "exports.sh"))
 	if err != nil {
@@ -118,7 +118,7 @@ func TestHTCondorScriptExportsResourceVars(t *testing.T) {
 // An unparsed script has no spec to export.
 func TestScriptsWithoutSpecExportNoResources(t *testing.T) {
 	jobSpec := &JobSpec{Name: "none", Command: "echo hi", Specs: &ScriptSpecs{RemainingFlags: []string{}}}
-	path, err := newTestPbsScheduler().CreateScriptWithSpec(jobSpec, t.TempDir())
+	path, err := writeScript(SchedulerPBS, jobSpec, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,11 +183,11 @@ func TestLoginNode(t *testing.T) {
 // Every scheduler's job script records the login node, whether or not it has a resource spec.
 func TestScriptsExportTheLoginNode(t *testing.T) {
 	writers := map[string]func(*JobSpec, string) (string, error){
-		"slurm": func(j *JobSpec, d string) (string, error) { return newTestSlurmScheduler().CreateScriptWithSpec(j, d) },
-		"pbs":   func(j *JobSpec, d string) (string, error) { return newTestPbsScheduler().CreateScriptWithSpec(j, d) },
-		"lsf":   func(j *JobSpec, d string) (string, error) { return newTestLsfScheduler().CreateScriptWithSpec(j, d) },
+		"slurm": func(j *JobSpec, d string) (string, error) { return writeScript(SchedulerSLURM, j, d) },
+		"pbs":   func(j *JobSpec, d string) (string, error) { return writeScript(SchedulerPBS, j, d) },
+		"lsf":   func(j *JobSpec, d string) (string, error) { return writeScript(SchedulerLSF, j, d) },
 		"htcondor": func(j *JobSpec, d string) (string, error) {
-			if _, err := newTestHTCondorScheduler().CreateScriptWithSpec(j, d); err != nil {
+			if _, err := writeScript(SchedulerHTCondor, j, d); err != nil {
 				return "", err
 			}
 			return filepath.Join(d, j.Name+".sh"), nil
@@ -204,7 +204,7 @@ func TestScriptsExportTheLoginNode(t *testing.T) {
 				t.Setenv(LoginNodeVar, "login01")
 				path, err := write(&JobSpec{Name: "login", Command: "echo hi", Specs: spec}, t.TempDir())
 				if err != nil {
-					t.Fatalf("CreateScriptWithSpec: %v", err)
+					t.Fatalf("writeScript: %v", err)
 				}
 				body, err := os.ReadFile(path)
 				if err != nil {
@@ -224,7 +224,7 @@ func TestScriptExportsNoLoginNodeWhenNoneIsKnown(t *testing.T) {
 	t.Setenv("SLURM_JOB_ID", "1")
 	unsetLoginNode(t)
 	jobSpec := &JobSpec{Name: "none", Command: "echo hi", Specs: &ScriptSpecs{RemainingFlags: []string{}}}
-	path, err := newTestSlurmScheduler().CreateScriptWithSpec(jobSpec, t.TempDir())
+	path, err := writeScript(SchedulerSLURM, jobSpec, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

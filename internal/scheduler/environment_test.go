@@ -75,9 +75,9 @@ func TestSlurmSubmitRepeatsExportOnTheCommandLine(t *testing.T) {
 			Spec:           &ResourceSpec{CpusPerTask: 1},
 		},
 	}
-	scriptPath, err := newTestSlurmScheduler().CreateScriptWithSpec(jobSpec, t.TempDir())
+	scriptPath, err := writeScript(SchedulerSLURM, jobSpec, t.TempDir())
 	if err != nil {
-		t.Fatalf("CreateScriptWithSpec: %v", err)
+		t.Fatalf("writeScript: %v", err)
 	}
 	content, err := os.ReadFile(scriptPath)
 	if err != nil {
@@ -104,9 +104,9 @@ func TestPbsScriptCarriesTheEnvironment(t *testing.T) {
 				Command: "echo hello",
 				Specs:   &ScriptSpecs{RemainingFlags: flags, Spec: &ResourceSpec{CpusPerTask: 1}},
 			}
-			scriptPath, err := newTestPbsScheduler().CreateScriptWithSpec(jobSpec, t.TempDir())
+			scriptPath, err := writeScript(SchedulerPBS, jobSpec, t.TempDir())
 			if err != nil {
-				t.Fatalf("CreateScriptWithSpec: %v", err)
+				t.Fatalf("writeScript: %v", err)
 			}
 			content, err := os.ReadFile(scriptPath)
 			if err != nil {

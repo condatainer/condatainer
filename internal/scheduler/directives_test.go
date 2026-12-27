@@ -8,9 +8,9 @@ import (
 )
 
 // writtenDirectives reads a script with the given directives and returns those of the job script written for it, or nil when it does not parse.
-func writtenDirectives(t *testing.T, s Scheduler, lines ...string) (*ScriptSpecs, []string) {
+func writtenDirectives(t *testing.T, s SchedulerType, lines ...string) (*ScriptSpecs, []string) {
 	t.Helper()
-	k := kindOf(s.GetType())
+	k := kindOf(s)
 	specs, err := k.parse("job.sh", append([]string{"#!/bin/bash"}, lines...))
 	if err != nil {
 		t.Fatalf("%q: %v", lines, err)
@@ -18,7 +18,7 @@ func writtenDirectives(t *testing.T, s Scheduler, lines ...string) (*ScriptSpecs
 	if specs.Spec == nil {
 		return specs, nil
 	}
-	path, err := s.CreateScriptWithSpec(&JobSpec{Name: "j", Command: "true", Specs: specs}, t.TempDir())
+	path, err := writeScript(s, &JobSpec{Name: "j", Command: "true", Specs: specs}, t.TempDir())
 	if err != nil {
 		t.Fatalf("%q: %v", lines, err)
 	}
@@ -65,9 +65,9 @@ func TestSplitDirective(t *testing.T) {
 
 // Every way to write a resource reaches the job, and none is followed by a default that replaces it.
 func TestDirectiveFormsReachTheJob(t *testing.T) {
-	slurm, pbs, lsf := NewSlurmScheduler("/x/sbatch"), NewPbsScheduler("/x/qsub"), NewLsfScheduler("/x/bsub")
+	slurm, pbs, lsf := SchedulerSLURM, SchedulerPBS, SchedulerLSF
 	for _, tc := range []struct {
-		s     Scheduler
+		s     SchedulerType
 		lines []string
 		want  []string
 		none  []string // no directive may start with these
@@ -109,7 +109,7 @@ func TestDirectiveFormsReachTheJob(t *testing.T) {
 
 // A line that only passes through does not hide the #KEY: headers, and one that is read in part does.
 func TestNativeResourcesOfAPartlyReadLine(t *testing.T) {
-	pbs := NewPbsScheduler("/x/qsub")
+	pbs := SchedulerPBS
 	for line, want := range map[string]bool{"#PBS -l software=x": false, "#PBS -l software=x,walltime=1:00:00": true} {
 		if specs, _ := writtenDirectives(t, pbs, line); specs.NativeResources != want {
 			t.Errorf("%q: NativeResources = %v, want %v", line, specs.NativeResources, want)
@@ -119,7 +119,7 @@ func TestNativeResourcesOfAPartlyReadLine(t *testing.T) {
 
 func TestSlurmGpuRequestsThatDoNotParse(t *testing.T) {
 	for _, line := range []string{"#SBATCH --gpus=a100:1,t4:1", "#SBATCH --gres=gpu:a100:x", "#SBATCH --gpus-per-node=a100:2K"} {
-		if specs, _ := writtenDirectives(t, NewSlurmScheduler("/x/sbatch"), line); specs.Spec != nil {
+		if specs, _ := writtenDirectives(t, SchedulerSLURM, line); specs.Spec != nil {
 			t.Errorf("%q gives %+v, want no spec", line, specs.Spec.Gpu)
 		}
 	}

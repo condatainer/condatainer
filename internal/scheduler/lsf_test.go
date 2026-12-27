@@ -26,8 +26,6 @@ func newTestLsfScheduler() *LsfScheduler {
 func TestLsfCreateScriptUsesOutputDir(t *testing.T) {
 	tmpOutputDir := t.TempDir()
 
-	lsf := newTestLsfScheduler()
-
 	jobSpec := &JobSpec{
 		Name:    "lsftest/job",
 		Command: "echo 'hello'",
@@ -37,9 +35,9 @@ func TestLsfCreateScriptUsesOutputDir(t *testing.T) {
 		},
 	}
 
-	scriptPath, err := lsf.CreateScriptWithSpec(jobSpec, tmpOutputDir)
+	scriptPath, err := writeScript(SchedulerLSF, jobSpec, tmpOutputDir)
 	if err != nil {
-		t.Fatalf("CreateScriptWithSpec failed: %v", err)
+		t.Fatalf("writeScript failed: %v", err)
 	}
 
 	// Ensure the generated script uses outputDir for logs
@@ -143,8 +141,7 @@ func TestLsfEmailParsing(t *testing.T) {
 				t.Fatalf("Failed to create test script: %v", err)
 			}
 
-			lsf := newTestLsfScheduler()
-			specs, err := lsf.ReadScriptSpecs(scriptPath)
+			specs, err := readSpecs(SchedulerLSF, scriptPath)
 			if err != nil {
 				t.Fatalf("Failed to parse script: %v", err)
 			}
@@ -214,7 +211,6 @@ func TestLsfEmailScriptGeneration(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			tmpDir := t.TempDir()
-			lsf := newTestLsfScheduler()
 
 			jobSpec := &JobSpec{
 				Name:    "test_job",
@@ -235,7 +231,7 @@ func TestLsfEmailScriptGeneration(t *testing.T) {
 				},
 			}
 
-			scriptPath, err := lsf.CreateScriptWithSpec(jobSpec, tmpDir)
+			scriptPath, err := writeScript(SchedulerLSF, jobSpec, tmpDir)
 			if err != nil {
 				t.Fatalf("Failed to create script: %v", err)
 			}
@@ -302,10 +298,8 @@ echo "Running job"
 		t.Fatalf("Failed to create test script: %v", err)
 	}
 
-	lsf := newTestLsfScheduler()
-
 	// Parse the original script
-	specs, err := lsf.ReadScriptSpecs(scriptPath)
+	specs, err := readSpecs(SchedulerLSF, scriptPath)
 	if err != nil {
 		t.Fatalf("Failed to parse script: %v", err)
 	}
@@ -339,7 +333,7 @@ echo "Running job"
 		Specs:   specs,
 	}
 
-	newScriptPath, err := lsf.CreateScriptWithSpec(jobSpec, tmpDir)
+	newScriptPath, err := writeScript(SchedulerLSF, jobSpec, tmpDir)
 	if err != nil {
 		t.Fatalf("Failed to create script: %v", err)
 	}
@@ -511,8 +505,7 @@ func TestLsfResourceParsing(t *testing.T) {
 				t.Fatalf("Failed to create test script: %v", err)
 			}
 
-			lsf := newTestLsfScheduler()
-			specs, err := lsf.ReadScriptSpecs(scriptPath)
+			specs, err := readSpecs(SchedulerLSF, scriptPath)
 			if err != nil {
 				t.Fatalf("Failed to parse script: %v", err)
 			}
@@ -696,8 +689,7 @@ func TestLsfRusageParsing(t *testing.T) {
 				t.Fatalf("Failed to create test script: %v", err)
 			}
 
-			lsf := newTestLsfScheduler()
-			specs, err := lsf.ReadScriptSpecs(scriptPath)
+			specs, err := readSpecs(SchedulerLSF, scriptPath)
 			if err != nil {
 				t.Fatalf("Failed to parse script: %v", err)
 			}
@@ -863,8 +855,7 @@ func TestLsfSpanHostsParsing(t *testing.T) {
 				t.Fatalf("Failed to create test script: %v", err)
 			}
 
-			lsf := newTestLsfScheduler()
-			specs, err := lsf.ReadScriptSpecs(scriptPath)
+			specs, err := readSpecs(SchedulerLSF, scriptPath)
 			if err != nil {
 				t.Fatalf("Failed to parse script: %v", err)
 			}
@@ -985,7 +976,6 @@ func TestLsfScriptGenerationNodesCpus(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			tmpDir := t.TempDir()
-			lsf := newTestLsfScheduler()
 
 			jobSpec := &JobSpec{
 				Name:    "test_job",
@@ -993,7 +983,7 @@ func TestLsfScriptGenerationNodesCpus(t *testing.T) {
 				Specs:   tt.specs,
 			}
 
-			scriptPath, err := lsf.CreateScriptWithSpec(jobSpec, tmpDir)
+			scriptPath, err := writeScript(SchedulerLSF, jobSpec, tmpDir)
 			if err != nil {
 				t.Fatalf("Failed to create script: %v", err)
 			}
@@ -1065,7 +1055,6 @@ func TestLsfScriptGenerationGpu(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			tmpDir := t.TempDir()
-			lsf := newTestLsfScheduler()
 
 			jobSpec := &JobSpec{
 				Name:    "test_gpu",
@@ -1076,9 +1065,9 @@ func TestLsfScriptGenerationGpu(t *testing.T) {
 				},
 			}
 
-			scriptPath, err := lsf.CreateScriptWithSpec(jobSpec, tmpDir)
+			scriptPath, err := writeScript(SchedulerLSF, jobSpec, tmpDir)
 			if err != nil {
-				t.Fatalf("CreateScriptWithSpec failed: %v", err)
+				t.Fatalf("writeScript failed: %v", err)
 			}
 			content, err := os.ReadFile(scriptPath)
 			if err != nil {
@@ -1152,7 +1141,6 @@ func TestLsfScriptGenerationMem(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			tmpDir := t.TempDir()
-			lsf := newTestLsfScheduler()
 
 			jobSpec := &JobSpec{
 				Name:    "test_mem",
@@ -1163,9 +1151,9 @@ func TestLsfScriptGenerationMem(t *testing.T) {
 				},
 			}
 
-			scriptPath, err := lsf.CreateScriptWithSpec(jobSpec, tmpDir)
+			scriptPath, err := writeScript(SchedulerLSF, jobSpec, tmpDir)
 			if err != nil {
-				t.Fatalf("CreateScriptWithSpec failed: %v", err)
+				t.Fatalf("writeScript failed: %v", err)
 			}
 			content, err := os.ReadFile(scriptPath)
 			if err != nil {
@@ -1192,15 +1180,14 @@ func TestLsfScriptGenerationMemLimit(t *testing.T) {
 	makeScript := func(t *testing.T) string {
 		t.Helper()
 		tmpDir := t.TempDir()
-		lsf := newTestLsfScheduler()
 		jobSpec := &JobSpec{
 			Name:    "memlimit_test",
 			Command: "echo test",
 			Specs:   &ScriptSpecs{Spec: spec, RemainingFlags: []string{}},
 		}
-		scriptPath, err := lsf.CreateScriptWithSpec(jobSpec, tmpDir)
+		scriptPath, err := writeScript(SchedulerLSF, jobSpec, tmpDir)
 		if err != nil {
-			t.Fatalf("CreateScriptWithSpec failed: %v", err)
+			t.Fatalf("writeScript failed: %v", err)
 		}
 		content, err := os.ReadFile(scriptPath)
 		if err != nil {
@@ -1291,16 +1278,15 @@ func TestLsfMemPerCpuRoundTrip(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			tmpDir := t.TempDir()
-			lsf := newTestLsfScheduler()
 
 			scriptPath := filepath.Join(tmpDir, "original.sh")
 			if err := os.WriteFile(scriptPath, []byte(tt.script), 0644); err != nil {
 				t.Fatalf("Write original script: %v", err)
 			}
 
-			specs, err := lsf.ReadScriptSpecs(scriptPath)
+			specs, err := readSpecs(SchedulerLSF, scriptPath)
 			if err != nil {
-				t.Fatalf("ReadScriptSpecs: %v", err)
+				t.Fatalf("readSpecs: %v", err)
 			}
 			if specs.Spec == nil {
 				t.Fatal("Spec is nil")
@@ -1315,9 +1301,9 @@ func TestLsfMemPerCpuRoundTrip(t *testing.T) {
 				Command: "echo hello",
 				Specs:   specs,
 			}
-			newPath, err := lsf.CreateScriptWithSpec(jobSpec, tmpDir)
+			newPath, err := writeScript(SchedulerLSF, jobSpec, tmpDir)
 			if err != nil {
-				t.Fatalf("CreateScriptWithSpec: %v", err)
+				t.Fatalf("writeScript: %v", err)
 			}
 			content, err := os.ReadFile(newPath)
 			if err != nil {
@@ -1334,7 +1320,6 @@ func TestLsfMemPerCpuRoundTrip(t *testing.T) {
 
 func TestLsfScriptPreservesRusageWithSpan(t *testing.T) {
 	tmpDir := t.TempDir()
-	lsf := newTestLsfScheduler()
 
 	jobSpec := &JobSpec{
 		Name:    "test_job",
@@ -1345,7 +1330,7 @@ func TestLsfScriptPreservesRusageWithSpan(t *testing.T) {
 		},
 	}
 
-	scriptPath, err := lsf.CreateScriptWithSpec(jobSpec, tmpDir)
+	scriptPath, err := writeScript(SchedulerLSF, jobSpec, tmpDir)
 	if err != nil {
 		t.Fatalf("Failed to create script: %v", err)
 	}
@@ -1368,7 +1353,6 @@ func TestLsfScriptPreservesRusageWithSpan(t *testing.T) {
 }
 
 func TestLsfNodeTaskRoundTrip(t *testing.T) {
-	lsf := newTestLsfScheduler()
 
 	// Create a script with span[ptile=4] and -n 16 → 4 nodes × 4 tasks/node
 	lines := []string{
@@ -1383,7 +1367,7 @@ func TestLsfNodeTaskRoundTrip(t *testing.T) {
 	os.WriteFile(tmpFile, []byte(strings.Join(lines, "\n")), 0644)
 
 	// Parse
-	specs, err := lsf.ReadScriptSpecs(tmpFile)
+	specs, err := readSpecs(SchedulerLSF, tmpFile)
 	if err != nil {
 		t.Fatalf("parse failed: %v", err)
 	}
@@ -1407,13 +1391,13 @@ func TestLsfNodeTaskRoundTrip(t *testing.T) {
 		Command: "echo hello",
 		Specs:   specs,
 	}
-	scriptPath, err := lsf.CreateScriptWithSpec(jobSpec, outputDir)
+	scriptPath, err := writeScript(SchedulerLSF, jobSpec, outputDir)
 	if err != nil {
 		t.Fatalf("generate failed: %v", err)
 	}
 
 	// Re-parse generated script
-	specs2, err := lsf.ReadScriptSpecs(scriptPath)
+	specs2, err := readSpecs(SchedulerLSF, scriptPath)
 	if err != nil {
 		t.Fatalf("re-parse failed: %v", err)
 	}
@@ -1513,9 +1497,9 @@ echo "Running job"
 		t.Fatalf("Failed to create test script: %v", err)
 	}
 
-	specs, err := newLsfParser().ReadScriptSpecs(scriptPath)
+	specs, err := readSpecs(SchedulerLSF, scriptPath)
 	if err != nil {
-		t.Fatalf("ReadScriptSpecs failed: %v", err)
+		t.Fatalf("readSpecs failed: %v", err)
 	}
 
 	if specs.Spec == nil {
@@ -1551,11 +1535,10 @@ echo "Running job"
 }
 
 func TestLsfGetJobResources(t *testing.T) {
-	sched := &LsfScheduler{}
 
 	t.Run("not in job", func(t *testing.T) {
 		clearJobEnvVars(t)
-		if res := sched.GetJobResources(); res != nil {
+		if res := kindOf(SchedulerLSF).used(); res != nil {
 			t.Fatalf("expected nil, got %+v", res)
 		}
 	})
@@ -1567,7 +1550,7 @@ func TestLsfGetJobResources(t *testing.T) {
 		t.Setenv("LSB_DJOB_NUMPROC", "32")
 		t.Setenv("CUDA_VISIBLE_DEVICES", "0")
 
-		res := sched.GetJobResources()
+		res := kindOf(SchedulerLSF).used()
 		if res == nil {
 			t.Fatal("expected non-nil")
 		}
@@ -1588,7 +1571,7 @@ func TestLsfGetJobResources(t *testing.T) {
 		t.Setenv("LSB_JOBID", "99999")
 		t.Setenv("LSB_MAX_NUM_PROCESSORS", "64")
 
-		res := sched.GetJobResources()
+		res := kindOf(SchedulerLSF).used()
 		if res == nil {
 			t.Fatal("expected non-nil")
 		}
@@ -1602,7 +1585,7 @@ func TestLsfGetJobResources(t *testing.T) {
 		t.Setenv("LSB_JOBID", "99999")
 		t.Setenv("LSB_DJOB_NUMPROC", "4")
 
-		res := sched.GetJobResources()
+		res := kindOf(SchedulerLSF).used()
 		if res == nil {
 			t.Fatal("expected non-nil")
 		}
@@ -1623,7 +1606,7 @@ func TestLsfGetJobResources(t *testing.T) {
 		t.Setenv("LSB_DJOB_NUMPROC", "not-a-number")
 		t.Setenv("LSB_MAX_MEM_RUSAGE", "-100")
 
-		res := sched.GetJobResources()
+		res := kindOf(SchedulerLSF).used()
 		if res == nil {
 			t.Fatal("expected non-nil")
 		}

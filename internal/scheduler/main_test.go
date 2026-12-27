@@ -13,3 +13,17 @@ func TestMain(m *testing.M) {
 	cleanup()
 	os.Exit(code)
 }
+
+// writeScript writes the job script of a scheduler type.
+func writeScript(t SchedulerType, job *JobSpec, dir string) (string, error) {
+	return writeJobScript(kindOf(t), job, dir)
+}
+
+// readSpecs reads the directives of a script written for a scheduler type.
+func readSpecs(t SchedulerType, path string) (*ScriptSpecs, error) {
+	lines, err := readFileLines(path)
+	if err != nil {
+		return nil, err
+	}
+	return kindOf(t).parse(path, lines)
+}

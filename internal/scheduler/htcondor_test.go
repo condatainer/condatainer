@@ -116,8 +116,7 @@ func TestHTCondorEmailParsing(t *testing.T) {
 				t.Fatalf("Failed to create test submit file: %v", err)
 			}
 
-			htcondor := newTestHTCondorScheduler()
-			specs, err := htcondor.ReadScriptSpecs(scriptPath)
+			specs, err := readSpecs(SchedulerHTCondor, scriptPath)
 			if err != nil {
 				t.Fatalf("Failed to parse submit file: %v", err)
 			}
@@ -189,8 +188,6 @@ func TestHTCondorEmailScriptGeneration(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			tmpDir := t.TempDir()
 
-			htcondor := newTestHTCondorScheduler()
-
 			jobSpec := &JobSpec{
 				Name:    "test_job",
 				Command: "echo 'test'",
@@ -213,7 +210,7 @@ func TestHTCondorEmailScriptGeneration(t *testing.T) {
 				},
 			}
 
-			subPath, err := htcondor.CreateScriptWithSpec(jobSpec, tmpDir)
+			subPath, err := writeScript(SchedulerHTCondor, jobSpec, tmpDir)
 			if err != nil {
 				t.Fatalf("Failed to create script: %v", err)
 			}
@@ -265,10 +262,8 @@ queue
 		t.Fatalf("Failed to create test script: %v", err)
 	}
 
-	htcondor := newTestHTCondorScheduler()
-
 	// Parse the original script
-	specs, err := htcondor.ReadScriptSpecs(scriptPath)
+	specs, err := readSpecs(SchedulerHTCondor, scriptPath)
 	if err != nil {
 		t.Fatalf("Failed to parse script: %v", err)
 	}
@@ -292,7 +287,7 @@ queue
 		Specs:   specs,
 	}
 
-	subPath, err := htcondor.CreateScriptWithSpec(jobSpec, tmpDir)
+	subPath, err := writeScript(SchedulerHTCondor, jobSpec, tmpDir)
 	if err != nil {
 		t.Fatalf("Failed to create script: %v", err)
 	}
@@ -347,8 +342,6 @@ queue
 func TestHTCondorCreateScriptUsesOutputDir(t *testing.T) {
 	tmpOutputDir := t.TempDir()
 
-	htcondor := newTestHTCondorScheduler()
-
 	jobSpec := &JobSpec{
 		Name:    "test/job",
 		Command: "echo 'hello'",
@@ -361,9 +354,9 @@ func TestHTCondorCreateScriptUsesOutputDir(t *testing.T) {
 		},
 	}
 
-	subPath, err := htcondor.CreateScriptWithSpec(jobSpec, tmpOutputDir)
+	subPath, err := writeScript(SchedulerHTCondor, jobSpec, tmpOutputDir)
 	if err != nil {
-		t.Fatalf("CreateScriptWithSpec failed: %v", err)
+		t.Fatalf("writeScript failed: %v", err)
 	}
 
 	// Ensure the generated submit file uses outputDir for logs
@@ -503,8 +496,7 @@ func TestHTCondorResourceParsing(t *testing.T) {
 				t.Fatalf("Failed to create test submit file: %v", err)
 			}
 
-			htcondor := newTestHTCondorScheduler()
-			specs, err := htcondor.ReadScriptSpecs(scriptPath)
+			specs, err := readSpecs(SchedulerHTCondor, scriptPath)
 			if err != nil {
 				t.Fatalf("Failed to parse submit file: %v", err)
 			}
@@ -534,7 +526,6 @@ func TestHTCondorResourceParsing(t *testing.T) {
 }
 
 func TestHTCondorGetJobResources(t *testing.T) {
-	sched := &HTCondorScheduler{}
 	ad := func(t *testing.T, lines string) {
 		t.Helper()
 		path := filepath.Join(t.TempDir(), ".job.ad")
@@ -546,7 +537,7 @@ func TestHTCondorGetJobResources(t *testing.T) {
 
 	t.Run("not in job", func(t *testing.T) {
 		clearJobEnvVars(t)
-		if res := sched.GetJobResources(); res != nil {
+		if res := kindOf(SchedulerHTCondor).used(); res != nil {
 			t.Fatalf("expected nil, got %+v", res)
 		}
 	})
@@ -555,7 +546,7 @@ func TestHTCondorGetJobResources(t *testing.T) {
 		clearJobEnvVars(t)
 		ad(t, "RequestCpus = 2\nRequestMemory = 1500\nCpusProvisioned = 2\nMemoryProvisioned = 1536\nGpusProvisioned = 2\nRequestGPUs = 2\n")
 		t.Setenv("CUDA_VISIBLE_DEVICES", "GPU-a,GPU-b")
-		res := sched.GetJobResources()
+		res := kindOf(SchedulerHTCondor).used()
 		if res == nil || res.CpusPerTask != 2 || res.MemPerNodeMB != 1536 || res.Gpu == nil || res.Gpu.Count != 2 {
 			t.Errorf("res = %+v", res)
 		}
@@ -564,7 +555,7 @@ func TestHTCondorGetJobResources(t *testing.T) {
 	t.Run("the request without provisioned values", func(t *testing.T) {
 		clearJobEnvVars(t)
 		ad(t, "RequestCpus = 4\nRequestMemory = 8192\n")
-		res := sched.GetJobResources()
+		res := kindOf(SchedulerHTCondor).used()
 		if res == nil || res.CpusPerTask != 4 || res.MemPerNodeMB != 8192 || res.Gpu != nil {
 			t.Errorf("res = %+v", res)
 		}
@@ -573,7 +564,7 @@ func TestHTCondorGetJobResources(t *testing.T) {
 	t.Run("a memory expression is not a size", func(t *testing.T) {
 		clearJobEnvVars(t)
 		ad(t, "RequestCpus = 1\nRequestMemory = ifthenelse(MemoryUsage =!= undefined,MemoryUsage,128)\n")
-		if res := sched.GetJobResources(); res == nil || res.CpusPerTask != 1 || res.MemPerNodeMB != 0 {
+		if res := kindOf(SchedulerHTCondor).used(); res == nil || res.CpusPerTask != 1 || res.MemPerNodeMB != 0 {
 			t.Errorf("res = %+v", res)
 		}
 	})
@@ -582,7 +573,7 @@ func TestHTCondorGetJobResources(t *testing.T) {
 		clearJobEnvVars(t)
 		ad(t, "CpusProvisioned = 1\nMemoryProvisioned = 128\nGpusProvisioned = 0\n")
 		t.Setenv("CUDA_VISIBLE_DEVICES", "10000")
-		if res := sched.GetJobResources(); res == nil || res.Gpu != nil {
+		if res := kindOf(SchedulerHTCondor).used(); res == nil || res.Gpu != nil {
 			t.Errorf("res = %+v", res)
 		}
 	})
@@ -606,8 +597,6 @@ func TestJobGpuCountOfAnHTCondorJobIgnoresTheHiddenDevices(t *testing.T) {
 func TestHTCondorSubmitFileFormat(t *testing.T) {
 	tmpDir := t.TempDir()
 
-	htcondor := newTestHTCondorScheduler()
-
 	jobSpec := &JobSpec{
 		Name:    "format_test",
 		Command: "echo 'hello world'",
@@ -627,7 +616,7 @@ func TestHTCondorSubmitFileFormat(t *testing.T) {
 		},
 	}
 
-	subPath, err := htcondor.CreateScriptWithSpec(jobSpec, tmpDir)
+	subPath, err := writeScript(SchedulerHTCondor, jobSpec, tmpDir)
 	if err != nil {
 		t.Fatalf("Failed to create script: %v", err)
 	}
@@ -731,8 +720,7 @@ func TestHTCondorTimeParsing(t *testing.T) {
 				t.Fatalf("Failed to create test submit file: %v", err)
 			}
 
-			htcondor := newTestHTCondorScheduler()
-			specs, err := htcondor.ReadScriptSpecs(scriptPath)
+			specs, err := readSpecs(SchedulerHTCondor, scriptPath)
 			if err != nil {
 				t.Fatalf("Failed to parse submit file: %v", err)
 			}
@@ -786,8 +774,7 @@ func TestHTCondorDefaultNodesTasks(t *testing.T) {
 				t.Fatalf("Failed to create test submit file: %v", err)
 			}
 
-			htcondor := newTestHTCondorScheduler()
-			specs, err := htcondor.ReadScriptSpecs(scriptPath)
+			specs, err := readSpecs(SchedulerHTCondor, scriptPath)
 			if err != nil {
 				t.Fatalf("Failed to parse submit file: %v", err)
 			}
@@ -875,9 +862,9 @@ queue
 		t.Fatalf("Failed to create test submit file: %v", err)
 	}
 
-	specs, err := (&HTCondorScheduler{}).ReadScriptSpecs(scriptPath)
+	specs, err := readSpecs(SchedulerHTCondor, scriptPath)
 	if err != nil {
-		t.Fatalf("ReadScriptSpecs failed: %v", err)
+		t.Fatalf("readSpecs failed: %v", err)
 	}
 
 	if specs.ScriptPath != absPath("job.sh") {
@@ -935,10 +922,9 @@ install_app() {
 		t.Fatalf("Failed to create test script: %v", err)
 	}
 
-	sched := newTestHTCondorScheduler()
-	specs, err := sched.ReadScriptSpecs(scriptPath)
+	specs, err := readSpecs(SchedulerHTCondor, scriptPath)
 	if err != nil {
-		t.Fatalf("ReadScriptSpecs failed: %v", err)
+		t.Fatalf("readSpecs failed: %v", err)
 	}
 
 	if specs.HasDirectives {
@@ -1040,8 +1026,8 @@ func TestHTCondorWrapperJobID(t *testing.T) {
 		Specs:   &ScriptSpecs{Spec: &ResourceSpec{CpusPerTask: 1}, RemainingFlags: []string{}},
 		Array:   &ArraySpec{InputFile: "args.txt", Count: 2},
 	}
-	if _, err := newTestHTCondorScheduler().CreateScriptWithSpec(jobSpec, dir); err != nil {
-		t.Fatalf("CreateScriptWithSpec: %v", err)
+	if _, err := writeScript(SchedulerHTCondor, jobSpec, dir); err != nil {
+		t.Fatalf("writeScript: %v", err)
 	}
 	body, err := os.ReadFile(filepath.Join(dir, "idtest.sh"))
 	if err != nil {
@@ -1064,8 +1050,8 @@ func TestHTCondorArrayLogInWrapper(t *testing.T) {
 		Specs:   &ScriptSpecs{Spec: &ResourceSpec{CpusPerTask: 1}, RemainingFlags: []string{}},
 		Array:   &ArraySpec{InputFile: "/in/args.txt", Count: 3},
 	}
-	if _, err := newTestHTCondorScheduler().CreateScriptWithSpec(jobSpec, dir); err != nil {
-		t.Fatalf("CreateScriptWithSpec: %v", err)
+	if _, err := writeScript(SchedulerHTCondor, jobSpec, dir); err != nil {
+		t.Fatalf("writeScript: %v", err)
 	}
 	sh, err := os.ReadFile(filepath.Join(dir, "arr.sh"))
 	if err != nil {
@@ -1146,7 +1132,7 @@ func TestHTCondorRequestsTheMemoryOfTheTask(t *testing.T) {
 		Command: "true",
 		Specs:   &ScriptSpecs{Spec: &ResourceSpec{Nodes: 1, CpusPerTask: 4, MemPerCpuMB: 1024}},
 	}
-	subPath, err := newTestHTCondorScheduler().CreateScriptWithSpec(jobSpec, dir)
+	subPath, err := writeScript(SchedulerHTCondor, jobSpec, dir)
 	if err != nil {
 		t.Fatal(err)
 	}

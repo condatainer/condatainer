@@ -332,6 +332,17 @@ func TestEOwnFlagsAreNotPassedToApptainer(t *testing.T) {
 	}
 }
 
+// Only the first -- of e ends the overlays. A later one is an argument of the command.
+func TestEKeepsALaterDoubleDash(t *testing.T) {
+	saved := os.Args
+	t.Cleanup(func() { os.Args = saved })
+	os.Args = []string{"condatainer", "e", "ol.sqf", "--", "git", "checkout", "--", "file"}
+	overlays, command, _, err := parseEArgs(eCmd, nil)
+	if err != nil || !slices.Equal(overlays, []string{"ol.sqf"}) || !slices.Equal(command, []string{"git", "checkout", "--", "file"}) {
+		t.Errorf("overlays %q, command %q, %v", overlays, command, err)
+	}
+}
+
 // A project's pinned names are what completion offers from its lock: the
 // plain name/version keys, not the root, a path or a constraint.
 func TestCompletionProjectReadsThePinnedNames(t *testing.T) {

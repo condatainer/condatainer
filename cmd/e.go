@@ -281,6 +281,9 @@ func refuseExecFlags(apptainerFlags []string) error {
 	return nil
 }
 
+// parseEArgs splits the arguments of e at the first --: overlays and flags before it, the command after it.
+//   - A later -- belongs to the command.
+//   - A flag that is not the command's own is for Apptainer.
 func parseEArgs(cmd *cobra.Command, args []string) (overlays, commands, apptainerFlags []string, err error) {
 	// Parse os.Args directly to catch unknown flags that Cobra filtered out
 	eIdx := -1
@@ -298,12 +301,12 @@ func parseEArgs(cmd *cobra.Command, args []string) (overlays, commands, apptaine
 	if eIdx == -1 {
 		// Fallback: no os.Args parsing, just return cobra's positional args as overlays
 		for _, arg := range args {
-			if arg == "--" {
-				commandStarted = true
-				continue
-			}
 			if commandStarted {
 				commands = append(commands, arg)
+				continue
+			}
+			if arg == "--" {
+				commandStarted = true
 				continue
 			}
 			overlays = append(overlays, arg)
@@ -314,14 +317,13 @@ func parseEArgs(cmd *cobra.Command, args []string) (overlays, commands, apptaine
 	for i := eIdx + 1; i < len(os.Args); i++ {
 		arg := os.Args[i]
 
-		if arg == "--" {
-			commandStarted = true
+		if commandStarted {
+			commands = append(commands, arg)
 			continue
 		}
 
-		if commandStarted {
-			// Everything after -- is command
-			commands = append(commands, arg)
+		if arg == "--" {
+			commandStarted = true
 			continue
 		}
 

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -636,7 +637,7 @@ func TestHTCondorSubmitFileFormat(t *testing.T) {
 		"request_memory = 16384",
 		"request_gpus = 2",
 		"+MaxRuntime = 7200",
-		"periodic_remove = JobStatus == 2 && time() - JobCurrentStartDate > 7200",
+		"periodic_remove = (JobStatus == 5 && HoldReasonCode == 34) || (JobStatus == 2 && time() - JobCurrentStartDate > 7200)",
 		"notification = Never",
 		"queue",
 	}
@@ -842,44 +843,64 @@ queue
 	}
 }
 
-// TestHTCondorFalsePositiveBashScript verifies that a plain bash build script containing
-// bash variable assignments (e.g. "gencode_version=M6") is NOT misidentified as an
-// HTCondor submit file. HasDirectives must be false so ParseScriptAny does not return
-// the script as HTCondor type.
-func TestHTCondorFalsePositiveBashScript(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	// Simulate a typical CondaTainer build script with bash key=value assignments
-	// but no valid HTCondor directives.
-	script := `#!/usr/bin/bash
-#DEP:samtools/1.22.1
-#DESC:GRCm39 GENCODE M6 transcript FASTA
-#ENV:TRANSCRIPT_FASTA=$app_root/gencode.vM6.transcripts.fa
-
-gencode_version=M6
-reference_index=/opt/references/index
-
-install_app() {
-    cd "$target_dir"
-    wget -nv -O "gencode.v${gencode_version}.transcripts.fa.gz" "https://example.com"
+// A shell script has "key = value" lines too, so only a .sub file is read as a submit file.
+func TestHTCondorReadsOnlySubmitFiles(t *testing.T) {
+	lines := []string{"request_cpus = 4", "queue"}
+	if parsed, err := parseNativeScript("job.sh", lines, htcondorKind); err != nil || parsed != nil {
+		t.Errorf("job.sh: %+v, %v; want nothing read", parsed, err)
+	}
+	if parsed, err := parseNativeScript("job.sub", lines, htcondorKind); err != nil || parsed == nil {
+		t.Errorf("job.sub: %+v, %v; want it read", parsed, err)
+	}
 }
+
+// What a submit file says beyond the job's size reaches the job, and what describes the user's own executable does not.
+func TestHTCondorKeepsTheLinesOfASubmitFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "job.sub")
+	text := `universe = vanilla
+executable = job.sh
+arguments = a b
+log = mine.log
+request_cpus = 2
++RequestRuntime = 86400
++JobDurationCategory = "Long"
+requirements = HasFast && \
+  Machine != "bad"
+periodic_remove = NumJobStarts > 3
+if version >= 8.0
+  concurrency_limits = licence
+endif
+queue 5
+request_cpus = 9
 `
-	// Write with a non-.sub extension (as build scripts always are)
-	scriptPath := filepath.Join(tmpDir, "transcript-gencode-M6")
-	if err := os.WriteFile(scriptPath, []byte(script), 0644); err != nil {
-		t.Fatalf("Failed to create test script: %v", err)
+	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
 	}
-
-	specs, err := readSpecs(SchedulerHTCondor, scriptPath)
+	specs, err := readSpecs(SchedulerHTCondor, path)
 	if err != nil {
-		t.Fatalf("readSpecs failed: %v", err)
+		t.Fatal(err)
 	}
-
-	if specs.HasDirectives {
-		t.Errorf("HasDirectives = true for plain bash script; bash variable assignments must not be treated as HTCondor directives (RawFlags: %v)", specs.RawFlags)
+	if specs.Spec.CpusPerTask != 2 {
+		t.Errorf("CPUs = %d, want the 2 before the queue statement", specs.Spec.CpusPerTask)
 	}
-	if len(specs.RawFlags) != 0 {
-		t.Errorf("RawFlags = %v; want empty for plain bash script", specs.RawFlags)
+	specs.Control.ExcludeNodes = []string{"node7"}
+	specs.Spec.Time = time.Hour
+	out := "\n" + string(htcondorSubmitFile(&JobSpec{Specs: specs}, "/logs/job_1.sh"))
+	for _, want := range []string{
+		`+RequestRuntime = 86400`, `+JobDurationCategory = "Long"`,
+		`requirements = (HasFast && Machine != "bad") && (Machine != "node7")`,
+		`periodic_remove = (JobStatus == 5 && HoldReasonCode == 34) || (JobStatus == 2 && time() - JobCurrentStartDate > 3600) || (NumJobStarts > 3)`,
+		"if version >= 8.0\nconcurrency_limits = licence\nendif", "executable = /logs/job_1.sh", "queue",
+	} {
+		if strings.Count(out, "\n"+want+"\n") != 1 {
+			t.Errorf("want %q once in\n%s", want, out)
+		}
+	}
+	for _, not := range []string{"arguments", "mine.log", "queue 5", "= job.sh"} {
+		if strings.Contains(out, not) {
+			t.Errorf("%q is in\n%s", not, out)
+		}
 	}
 }
 
@@ -1069,6 +1090,17 @@ func TestHTCondorPoolIsOneDefaultPartition(t *testing.T) {
 	}
 	if strings.Join(nodes, ",") != "1,2" || strings.Join(gpus, ",") != "gpu:1,-" {
 		t.Errorf("NODES = %v, GPUS = %v", nodes, gpus)
+	}
+}
+
+func TestHTCondorFixedSlotsOfAMachineAddUp(t *testing.T) {
+	pool := parseHTCondorPool("4 4096 1 cut\n4 4096 1 cut\n4 4096 0 cut\n24 31877 undefined whole\n")
+	want := []NodeType{
+		{Nodes: 1, Cpus: 12, MemMB: 12288, Gpus: []NodeGpu{{Type: "gpu", PerNode: 2}}},
+		{Nodes: 1, Cpus: 24, MemMB: 31877},
+	}
+	if pool.machines != 2 || !reflect.DeepEqual(pool.nodeTypes, want) {
+		t.Errorf("machines = %d, node types = %+v; want %+v", pool.machines, pool.nodeTypes, want)
 	}
 }
 

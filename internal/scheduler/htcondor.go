@@ -5,11 +5,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/condatainer/condatainer/internal/scheduler/jobenv"
+	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // A dependency needs DAGMan, which is out of scope, so none is listed.
@@ -68,7 +71,10 @@ func jobAdInt(attrs ...string) (int64, bool) {
 
 // parseHTCondor reads a submit file, in its own key = value lines.
 //   - ScriptPath is the executable it names. A relative one is resolved against initialdir, else against the current directory.
-func parseHTCondor(_ string, lines []string) (*ScriptSpecs, error) {
+//   - A line that is neither read nor replaced goes to RemainingFlags, and so to the job.
+func parseHTCondor(path string, lines []string) (*ScriptSpecs, error) {
+	lines, queue := submitStatements(lines)
+	warnReplacedSubmitLines(path, lines, queue)
 	executable, initialDir := extractHTCondorHeader(lines)
 	if executable != "" && !filepath.IsAbs(executable) {
 		if initialDir != "" {
@@ -80,42 +86,75 @@ func parseHTCondor(_ string, lines []string) (*ScriptSpecs, error) {
 	return parseScript(executable, lines, htcondorDirectiveLines, parseHTCondorControl, parseHTCondorResources)
 }
 
-// htcondorKnownKeys is the whitelist of submit-file keys that carry resource or
-// control information. Structural keys (universe, executable, queue) are left out:
-// extractHTCondorHeader handles the executable, and the rest are not directives.
-var htcondorKnownKeys = map[string]bool{
-	// Runtime config (parseHTCondorControl)
-	"output": true, "log": true, "error": true,
-	"notify_user": true, "accounting_group": true, "notification": true,
-	"initialdir": true,
-	// Resource spec (parseHTCondorResources)
-	"request_cpus": true, "request_memory": true, "request_gpus": true,
-	"+maxruntime": true, "allowed_execute_duration": true,
+// submitStatements returns the statements of a submit file before its first queue statement, and that statement.
+//   - Comments and empty lines are left out.
+//   - A line that ends in a backslash is joined with the next one.
+func submitStatements(lines []string) (statements []string, queue string) {
+	joined := ""
+	for _, line := range lines {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if head, more := strings.CutSuffix(line, "\\"); more {
+			joined += head
+			continue
+		}
+		line, joined = joined+line, ""
+		if word := strings.Fields(line)[0]; strings.EqualFold(word, "queue") && submitKey(line) == "" {
+			return statements, line
+		}
+		statements = append(statements, line)
+	}
+	if joined != "" {
+		statements = append(statements, joined)
+	}
+	return statements, ""
 }
 
-// htcondorDirectiveLines parses native HTCondor submit file lines.
-//   - Comments (#), empty lines, and lines whose key is not in htcondorKnownKeys are skipped.
-//   - Returns key=value directive strings for parsing by parseHTCondorControl and parseHTCondorResources.
-func htcondorDirectiveLines(lines []string) []string {
-	var out []string
-	for _, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		// Skip comments, empty lines
-		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
-			continue
-		}
-		// Parse key from key=value or bare keyword
-		key := trimmed
-		if idx := strings.IndexByte(trimmed, '='); idx >= 0 {
-			key = strings.TrimSpace(trimmed[:idx])
-		}
-		// Only collect lines with a recognized HTCondor key.
-		if !htcondorKnownKeys[strings.ToLower(key)] {
-			continue
-		}
-		out = append(out, trimmed)
+// submitKey is the key of a "key = value" line in lower case, or "" for another statement.
+func submitKey(line string) string {
+	key, _, ok := strings.Cut(line, "=")
+	if key = strings.TrimSpace(key); !ok || strings.ContainsAny(key, " \t") {
+		return ""
 	}
-	return out
+	return strings.ToLower(key)
+}
+
+// htcondorReplacedKeys are the submit-file keys that describe the user's executable. The job runs a script of CondaTainer,
+// which has lines of its own for them. The value is whether the user is told that the line has no effect.
+var htcondorReplacedKeys = map[string]bool{
+	"universe": false, "executable": false, "transfer_executable": false, "log": false,
+	"arguments": true, "docker_image": true, "container_image": true,
+}
+
+var warnedSubmitLines sync.Map
+
+// warnReplacedSubmitLines warns once per submit file about the lines that have no effect on the job.
+func warnReplacedSubmitLines(path string, statements []string, queue string) {
+	var ignored []string
+	for _, line := range statements {
+		if htcondorReplacedKeys[submitKey(line)] {
+			ignored = append(ignored, strconv.Quote(line))
+		}
+	}
+	if f := strings.Fields(queue); len(f) > 1 && !slices.Equal(f[1:], []string{"1"}) {
+		ignored = append(ignored, strconv.Quote(queue))
+	}
+	if len(ignored) == 0 {
+		return
+	}
+	if _, seen := warnedSubmitLines.LoadOrStore(path, true); !seen {
+		utils.PrintWarning("%s: ignoring %s", path, strings.Join(ignored, ", "))
+	}
+}
+
+// htcondorDirectiveLines returns the statements of a submit file but those CondaTainer replaces.
+func htcondorDirectiveLines(statements []string) []string {
+	return slices.DeleteFunc(slices.Clone(statements), func(line string) bool {
+		_, replaced := htcondorReplacedKeys[submitKey(line)]
+		return replaced
+	})
 }
 
 // extractHTCondorHeader scans submit file lines for the executable and initialdir values.
@@ -302,6 +341,23 @@ func htcondorSpec(rs *ResourceSpec) *ResourceSpec {
 	return one
 }
 
+// htcondorHoldMemory is the HoldReasonCode of a job that went over the memory it asked for.
+//   - https://htcondor.readthedocs.io/en/latest/classad-attributes/job-classad-attributes.html
+const htcondorHoldMemory = 34
+
+// takeSubmitValue returns the last value flags give key, or "", and the flags without it.
+func takeSubmitValue(flags []string, key string) (value string, rest []string) {
+	for _, flag := range flags {
+		if submitKey(flag) != key {
+			rest = append(rest, flag)
+			continue
+		}
+		_, value, _ = strings.Cut(flag, "=")
+		value = strings.TrimSpace(value)
+	}
+	return value, rest
+}
+
 // htcondorSubmitFile is the submit file of a job that runs script.
 func htcondorSubmitFile(job *JobSpec, script string) []byte {
 	specs := job.Specs
@@ -317,8 +373,11 @@ func htcondorSubmitFile(job *JobSpec, script string) []byte {
 	}
 	fmt.Fprintln(w, "")
 
-	// Write unrecognized flags (RemainingFlags only contains flags not parsed into typed fields)
-	for _, flag := range htcondorFullEnv(specs.RemainingFlags) {
+	// Write unrecognized flags (RemainingFlags only contains flags not parsed into typed fields).
+	// A key counts once, so the script's own value of one written below is joined with it.
+	requirements, flags := takeSubmitValue(specs.RemainingFlags, "requirements")
+	remove, flags := takeSubmitValue(flags, "periodic_remove")
+	for _, flag := range htcondorFullEnv(flags) {
 		fmt.Fprintf(w, "%s\n", flag)
 	}
 
@@ -329,11 +388,14 @@ func htcondorSubmitFile(job *JobSpec, script string) []byte {
 	if specs.Control.Partition != "" {
 		fmt.Fprintf(w, "accounting_group = %s\n", specs.Control.Partition)
 	}
-	if nodes := specs.Control.ExcludedNodes(); len(nodes) > 0 {
-		clauses := make([]string, len(nodes))
-		for i, n := range nodes {
-			clauses[i] = fmt.Sprintf("(Machine != %q)", n)
-		}
+	var clauses []string
+	if requirements != "" {
+		clauses = append(clauses, "("+requirements+")")
+	}
+	for _, n := range specs.Control.ExcludedNodes() {
+		clauses = append(clauses, fmt.Sprintf("(Machine != %q)", n))
+	}
+	if len(clauses) > 0 {
 		fmt.Fprintf(w, "requirements = %s\n", strings.Join(clauses, " && "))
 	}
 
@@ -345,6 +407,9 @@ func htcondorSubmitFile(job *JobSpec, script string) []byte {
 		fmt.Fprintf(w, "error = %s\n", specs.Control.AbsStderr())
 	}
 	fmt.Fprintf(w, "log = %s.condor.log\n", strings.TrimSuffix(script, ".sh"))
+
+	// A job over its memory is held, and would stay in the queue. It is ended instead.
+	ends := []string{fmt.Sprintf("(JobStatus == 5 && HoldReasonCode == %d)", htcondorHoldMemory)}
 
 	// Resource directives -- only when Spec is available
 	if specs.Spec != nil {
@@ -362,9 +427,13 @@ func htcondorSubmitFile(job *JobSpec, script string) []byte {
 			secs := int64(specs.Spec.Time.Seconds())
 			fmt.Fprintf(w, "+MaxRuntime = %d\n", secs)
 			// Only some sites act on MaxRuntime, so the job also carries the rule that ends it.
-			fmt.Fprintf(w, "periodic_remove = JobStatus == 2 && time() - JobCurrentStartDate > %d\n", secs)
+			ends = append(ends, fmt.Sprintf("(JobStatus == 2 && time() - JobCurrentStartDate > %d)", secs))
 		}
 	}
+	if remove != "" {
+		ends = append(ends, "("+remove+")")
+	}
+	fmt.Fprintf(w, "periodic_remove = %s\n", strings.Join(ends, " || "))
 
 	// Email notifications
 	if specs.Control.EmailOnBegin || specs.Control.EmailOnEnd || specs.Control.EmailOnFail {

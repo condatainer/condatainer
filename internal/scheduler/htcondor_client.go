@@ -124,22 +124,30 @@ type htcondorPool struct {
 	nodeTypes []NodeType // one per machine; the table joins alike ones
 }
 
+// htcondorSlots is what the slots of one machine add up to.
+type htcondorSlots struct {
+	cpus, gpus int
+	memMB      int64
+}
+
 // getNodeAndGpuInfo queries HTCondor for CPU, memory, and GPU info in a single condor_status call.
 func (h *htcondorClient) getNodeAndGpuInfo(ctx context.Context) (htcondorPool, error) {
 	output, err := runCommand(ctx, "HTCondor", "query-node-info", h.condorStatusBin,
-		"-compact", "-af", "TotalSlotCpus", "TotalSlotMemory", "TotalGpus", "Machine")
+		"-constraint", "DynamicSlot =!= true", "-af", "TotalSlotCpus", "TotalSlotMemory", "TotalSlotGPUs", "Machine")
 	if err != nil {
 		return htcondorPool{}, NewClusterError("HTCondor", "query node info", withOutput(err, output))
 	}
 	return parseHTCondorPool(string(output)), nil
 }
 
-// parseHTCondorPool reads condor_status -compact -af TotalSlotCpus TotalSlotMemory TotalGpus Machine, one line per machine.
-//   - A machine with no GPUs prints undefined for TotalGpus.
+// parseHTCondorPool reads condor_status -af TotalSlotCpus TotalSlotMemory TotalSlotGPUs Machine, one line per slot.
+//   - A machine has one partitionable slot, or several fixed ones that add up. The dynamic slots are parts of a partitionable one and are not listed.
+//   - A slot with no GPUs prints undefined or 0 for TotalSlotGPUs.
 //   - HTCondor names no GPU type, so every GPU is of type gpu.
 func parseHTCondorPool(output string) htcondorPool {
 	var pool htcondorPool
-	totalGpus := 0
+	slots := map[string]*htcondorSlots{}
+	var machines []string
 	for _, line := range strings.Split(strings.TrimSpace(output), "\n") {
 		fields := strings.Fields(line)
 		if len(fields) < 4 {
@@ -151,13 +159,25 @@ func parseHTCondorPool(output string) htcondorPool {
 		fmt.Sscanf(fields[1], "%d", &memMB)
 		fmt.Sscanf(fields[2], "%d", &gpuCount)
 
-		pool.machines++
-		pool.maxCpus = max(pool.maxCpus, cpus)
-		pool.maxMemMB = max(pool.maxMemMB, memMB)
-		t := NodeType{Nodes: 1, Cpus: cpus, MemMB: memMB}
-		if gpuCount > 0 {
-			t.Gpus = []NodeGpu{{Type: "gpu", PerNode: gpuCount}}
-			totalGpus += gpuCount
+		name := strings.Join(fields[3:], " ")
+		if slots[name] == nil {
+			slots[name] = &htcondorSlots{}
+			machines = append(machines, name)
+		}
+		m := slots[name]
+		m.cpus, m.memMB, m.gpus = m.cpus+cpus, m.memMB+memMB, m.gpus+gpuCount
+	}
+
+	pool.machines = len(machines)
+	totalGpus := 0
+	for _, name := range machines {
+		m := slots[name]
+		pool.maxCpus = max(pool.maxCpus, m.cpus)
+		pool.maxMemMB = max(pool.maxMemMB, m.memMB)
+		t := NodeType{Nodes: 1, Cpus: m.cpus, MemMB: m.memMB}
+		if m.gpus > 0 {
+			t.Gpus = []NodeGpu{{Type: "gpu", PerNode: m.gpus}}
+			totalGpus += m.gpus
 		}
 		pool.nodeTypes = append(pool.nodeTypes, t)
 	}

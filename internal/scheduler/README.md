@@ -435,6 +435,12 @@ Both sides.
   - A vanilla job is one HTCondor slot on one machine, and MPI across machines needs the parallel universe.
   - MPI inside one container needs nothing from CondaTainer: the script asks for one large job and runs its own `mpiexec`.
 - A job asks for the memory of its one rank, whether the spec gave it per node or per CPU.
+- Every line of a user's submit file reaches the job, but those that describe the user's own executable.
+  - Sites give meaning to names of their own, such as `+JobFlavour`, so no list of keys can be complete.
+  - A dropped line that would have an effect gets a warning. `queue` is one, since a run is one job.
+  - The user's `requirements` and `periodic_remove` are joined with CondaTainer's, since the last line of a key wins.
+- A job over its memory is held with code 34, and `periodic_remove` then ends it. It would stay in the queue and keep its build lock.
+  - Memory is enforced only where the site has cgroups for it.
 - The time limit is written as `periodic_remove`. HTCondor itself ignores `+MaxRuntime`, which stays for the sites that read it.
   - `allowed_execute_duration` holds a job instead. It would stay in the queue and keep its build lock.
   - HTCondor checks about once a minute, so a job can run that much longer.
@@ -444,6 +450,10 @@ Both sides.
 - The limit of an array is `max_materialize`, the jobs of a cluster in the queue at once. It needs no setup by the site, as `concurrency_limits` would.
 - A dependency is not supported, since that would need DAGMan.
 - An array was run with a limit and without one. The limit held, every task ran, and a task that ended first left the script for the rest.
+
+## Machines
+
+- `condor_status` is asked for every slot but the dynamic ones. `-compact` prints one slot for a machine that is cut in fixed slots.
 
 ## Jobs and cancel
 

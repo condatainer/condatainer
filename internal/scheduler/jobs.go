@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"sort"
 	"strconv"
@@ -20,6 +21,67 @@ const (
 	JobNotFound  JobState = "notfound"  // the scheduler has no record of the ID
 	JobUnknown   JobState = "unknown"   // the scheduler reported a state that has no mapping
 )
+
+// Active reports whether the job waits or runs.
+func (s JobState) Active() bool { return s == JobPending || s == JobRunning }
+
+// Gone reports whether the job will not run any more. A job in state JobUnknown is neither active nor gone.
+func (s JobState) Gone() bool { return s == JobNotFound || ended(s) }
+
+// StateOf is the state of one job, JobUnknown when the scheduler gave none.
+func StateOf(ctx context.Context, s Scheduler, id string) (JobState, error) {
+	states, err := s.States(ctx, []string{id})
+	if err != nil {
+		return JobUnknown, err
+	}
+	if state, ok := states[id]; ok {
+		return state, nil
+	}
+	return JobUnknown, nil
+}
+
+// CancelOne cancels one job. A cancel the scheduler refused is an error with its message.
+func CancelOne(ctx context.Context, s Scheduler, id string) error {
+	results, err := s.Cancel(ctx, []string{id})
+	if err != nil {
+		return err
+	}
+	for _, r := range results {
+		if r.Outcome != CancelSent {
+			return fmt.Errorf("%s job %s was not cancelled: %s", s.GetType(), r.ID, r.Message)
+		}
+	}
+	return nil
+}
+
+// statesEach asks for the state of each job with a call of its own, for a tool whose answer for several IDs is not known.
+func statesEach(ids []string, state func(id string) (JobState, error)) (map[string]JobState, error) {
+	states := make(map[string]JobState, len(ids))
+	for _, id := range ids {
+		st, err := state(id)
+		if err != nil {
+			return nil, err
+		}
+		states[id] = st
+	}
+	return states, nil
+}
+
+// cancelEach cancels each job with a call of its own. A call that fails is a CancelError with what the tool printed.
+func cancelEach(ctx context.Context, schedulerName, bin string, ids []string) ([]CancelResult, error) {
+	results := make([]CancelResult, len(ids))
+	for i, id := range ids {
+		results[i] = CancelResult{ID: id, Outcome: CancelSent}
+		out, err := runCommand(ctx, schedulerName, "cancel-job", bin, id)
+		if _, timedOut := err.(*TimeoutError); timedOut {
+			return nil, err
+		}
+		if err != nil {
+			results[i] = CancelResult{ID: id, Outcome: CancelError, Message: withOutput(err, out).Error()}
+		}
+	}
+	return results, nil
+}
 
 // JobGpu is a GPU type a job holds or asks for, and how many.
 type JobGpu struct {
@@ -147,7 +209,7 @@ type JobLister interface {
 	IsJobID(arg string) bool
 }
 
-// CancelOutcome is what became of one ID passed to CancelJobs.
+// CancelOutcome is what became of one ID passed to Cancel.
 type CancelOutcome string
 
 const (
@@ -161,14 +223,6 @@ type CancelResult struct {
 	ID      string
 	Outcome CancelOutcome
 	Message string
-}
-
-// JobCanceller is a scheduler that cancels jobs.
-// CancelJobs cancels the current user's jobs the IDs name with one call and returns a result for each ID, in order.
-// An ID that is an array cancels every task, and a task ID cancels that task.
-// A failure of the call itself, as opposed to one ID, is an error.
-type JobCanceller interface {
-	CancelJobs(ctx context.Context, ids []string) ([]CancelResult, error)
 }
 
 // GroupArrayTasks folds the task rows of each array into one row that sorts its tasks by what became of them.

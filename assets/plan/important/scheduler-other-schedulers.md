@@ -38,7 +38,7 @@ Every line stays under 100 columns, so a terminal shows it without wrapping.
 ### Code
 
 - Neutral model in `internal/scheduler/jobs.go`:
-  - `JobInfo`, `JobState`, `JobLister`, `JobCanceller`, `GroupArrayTasks`, `SortJobs`.
+  - `JobInfo`, `JobState`, `JobLister`, `GroupArrayTasks`, `SortJobs`.
 - The table (`table.go`), the detail block (`jobs_detail.go`), the report types
   (`internal/report/scheduler.go`) and the commands use only that model.
 - SLURM side: `slurm_jobs.go` (`squeue`), `slurm_lookup.go` (`squeue -t all`, `sacct`),
@@ -186,15 +186,14 @@ Fix these before, or with, the first other scheduler.
 - `ResourceLimits.State` and `IsUp()` use SLURM's word `up`.
   - PBS (enabled and started) and LSF (`Open:Active`) must map to it for `partitions`.
 - `ResourceSpec.SelectExtra` is a PBS-only field in a shared struct.
-- The existing `GetJobStatus` of PBS, LSF and HTCondor do not match the new model.
-  - PBS and LSF return "done" when the status tool fails. HTCondor returns "unknown".
-  - HTCondor reads `JobStatus` from `condor_q -af`, and a job that has left the queue is done.
-  - None reads a finished job's result. `jobs` and `cancel` must not reuse them.
+- `States` and `Cancel` of PBS, LSF and HTCondor make one call for each ID, and take a failed call as no answer.
+  - Read the tool's words for a job that is gone once a run shows them. Until then such a job stays `unknown` on PBS and LSF.
+  - HTCondor reads `JobStatus` from `condor_q -af`, and a job that has left the queue is `notfound`.
 
 ## Other schedulers
 
 None of this is verified.
-State words come from the existing `GetJobStatus` of each scheduler and from documentation.
+State words come from the existing `States` of each scheduler and from documentation.
 Confirm every command and field against the site's documentation and a probe before building.
 
 ### Partitions on the other schedulers
@@ -323,7 +322,7 @@ Open:
    - Write its probe script covering every open item. The user runs it.
    - Read the full documentation of each call.
    - Write its section here with the call budget and the state map.
-3. Implement `JobLister`, then `JobCanceller`, behind the same interfaces.
+3. Implement `JobLister`, and one call for many IDs in `States` and `Cancel`.
    - Test on fixed output from the probe, on fakes of its tools, and on the shared fake lister.
 4. Update the README decisions and the help only for what that scheduler does differently.
 5. Write the user docs only when the feature is promoted. See the next section.

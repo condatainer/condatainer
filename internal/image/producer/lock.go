@@ -342,31 +342,31 @@ func Read(path string) (Info, error) {
 // IsStale reports whether the producer recorded in the lock at path is definitely gone.
 //   - A scheduler job is asked of the scheduler. One that cannot be verified is treated as alive, with an explanatory error.
 //   - Anything else, a local holder or a submission still waiting for its job ID, is alive exactly while its fcntl lock is held.
-func IsStale(path string, info Info) (stale bool, status scheduler.JobStatus, err error) {
+func IsStale(path string, info Info) (stale bool, status scheduler.JobState, err error) {
 	if info.Runner != "" && info.Runner != "local" && info.JobID != "" {
 		sched := scheduler.JobScheduler(info.Runner)
 		if sched == nil {
-			return false, scheduler.JobStatusUnknown, fmt.Errorf("scheduler unavailable, cannot verify job %s", info.JobID)
+			return false, scheduler.JobUnknown, fmt.Errorf("scheduler unavailable, cannot verify job %s", info.JobID)
 		}
-		st, err := sched.GetJobStatus(context.Background(), info.JobID)
+		st, err := scheduler.StateOf(context.Background(), sched, info.JobID)
 		if err != nil {
-			return false, scheduler.JobStatusUnknown, fmt.Errorf("cannot check job %s: %w", info.JobID, err)
+			return false, scheduler.JobUnknown, fmt.Errorf("cannot check job %s: %w", info.JobID, err)
 		}
-		if st == scheduler.JobStatusUnknown {
+		if st == scheduler.JobUnknown {
 			return false, st, fmt.Errorf("cannot determine status of job %s", info.JobID)
 		}
-		return !st.IsAlive(), st, nil
+		return st.Gone(), st, nil
 	}
 
 	held, err := isHeld(path)
 	if os.IsNotExist(err) {
-		return true, scheduler.JobStatusUnknown, nil
+		return true, scheduler.JobUnknown, nil
 	}
 	if err != nil {
-		return false, scheduler.JobStatusUnknown, fmt.Errorf("cannot check producer lock %s: %w", path, err)
+		return false, scheduler.JobUnknown, fmt.Errorf("cannot check producer lock %s: %w", path, err)
 	}
 	if held {
-		return false, scheduler.JobStatusRunning, nil
+		return false, scheduler.JobRunning, nil
 	}
-	return true, scheduler.JobStatusUnknown, nil
+	return true, scheduler.JobUnknown, nil
 }

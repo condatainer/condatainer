@@ -1160,53 +1160,48 @@ func (s *LsfScheduler) GetJobResources() *ResourceSpec {
 	return res
 }
 
-// GetJobStatus returns the current status of the given LSF job ID.
-// Uses bjobs; returns JobStatusUnknown conservatively when bjobs is unavailable or times out.
-func (l *LsfScheduler) GetJobStatus(ctx context.Context, jobID string) (JobStatus, error) {
+// States asks bjobs for the state of each job. A failed bjobs is an error, a job it does not know included.
+func (l *LsfScheduler) States(ctx context.Context, ids []string) (map[string]JobState, error) {
 	if l.bjobsBin == "" {
-		return JobStatusUnknown, nil // conservative: can't check
+		return nil, NewClusterError("LSF", "job status", fmt.Errorf("bjobs not found"))
 	}
-	out, err := runCommand(ctx, "LSF", "job-status", l.bjobsBin, jobID)
-	if err != nil {
-		if _, ok := err.(*TimeoutError); ok {
-			return JobStatusUnknown, nil // conservative: timed out
+	return statesEach(ids, func(id string) (JobState, error) {
+		out, err := runCommand(ctx, "LSF", "job-status", l.bjobsBin, id)
+		if err != nil {
+			return JobUnknown, NewClusterError("LSF", "job status", withOutput(err, out))
 		}
-		return JobStatusDone, nil // bjobs exits non-zero for unknown/finished jobs
-	}
-	lines := strings.Split(string(out), "\n")
-	for _, line := range lines[1:] { // skip header line
-		fields := strings.Fields(line)
-		if len(fields) >= 3 {
-			switch fields[2] {
-			case "PEND", "WAIT", "SSUSP", "USUSP", "PSUSP":
-				return JobStatusPending, nil
-			case "RUN", "UNKWN":
-				return JobStatusRunning, nil
-			case "DONE":
-				return JobStatusDone, nil
-			case "EXIT", "ZOMBI":
-				return JobStatusFailed, nil
-			}
-		}
-	}
-	return JobStatusUnknown, nil
+		return lsfJobState(string(out)), nil
+	})
 }
 
-// CancelJob cancels the LSF job with the given ID using bkill.
-// Returns nil if the job is already gone.
-func (l *LsfScheduler) CancelJob(ctx context.Context, jobID string) error {
+// lsfJobState reads the STAT column of the first job bjobs lists.
+func lsfJobState(out string) JobState {
+	for _, line := range strings.Split(out, "\n")[1:] { // the first line is the header
+		fields := strings.Fields(line)
+		if len(fields) < 3 {
+			continue
+		}
+		switch fields[2] {
+		case "PEND", "WAIT", "PSUSP":
+			return JobPending
+		case "RUN", "SSUSP", "USUSP", "UNKWN":
+			return JobRunning
+		case "DONE":
+			return JobSuccess
+		case "EXIT", "ZOMBI":
+			return JobFailed
+		}
+	}
+	return JobUnknown
+}
+
+// Cancel runs bkill for each job.
+func (l *LsfScheduler) Cancel(ctx context.Context, ids []string) ([]CancelResult, error) {
 	bkillBin := siblingBin(l.bsubBin, "bkill")
 	if bkillBin == "" {
-		return fmt.Errorf("bkill not found")
+		return nil, NewClusterError("LSF", "cancel jobs", fmt.Errorf("bkill not found"))
 	}
-	_, err := runCommand(ctx, "LSF", "cancel-job", bkillBin, jobID)
-	if err != nil {
-		if _, ok := err.(*TimeoutError); ok {
-			return err
-		}
-		return nil // bkill exits non-zero for already-gone jobs
-	}
-	return nil
+	return cancelEach(ctx, "LSF", bkillBin, ids)
 }
 
 // newLsfParser returns a scheduler that only reads directives, with no scheduler installed.

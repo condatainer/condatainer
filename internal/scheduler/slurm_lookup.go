@@ -31,6 +31,64 @@ var sacctFields = []string{
 // ended reports whether a job's state is final.
 func ended(s JobState) bool { return s == JobSuccess || s == JobFailed || s == JobCancelled }
 
+// unknownSlurmJob is what squeue prints for one ID the controller has no record of. With several IDs it leaves
+// out the ones it does not know and succeeds.
+const unknownSlurmJob = "Invalid job id specified"
+
+// States asks for the state of every ID with one squeue -t all, which also answers for a job that ended a short time ago.
+//   - The user's defaults for squeue are removed, since a filter among them would hide a live job.
+//   - An ID squeue does not return is JobNotFound.
+//   - The ID of an array has the state of its tasks together, and the ID of a task its own.
+func (s *SlurmScheduler) States(ctx context.Context, ids []string) (map[string]JobState, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	squeueBin := siblingBin(s.sbatchBin, "squeue")
+	if squeueBin == "" {
+		return nil, NewClusterError("SLURM", "job status", fmt.Errorf("squeue not found"))
+	}
+	out, err := runCommandEnv(ctx, slurmToolEnv("SQUEUE_", false), "SLURM", "job-status", squeueBin,
+		"-h", "-t", "all", "-j", strings.Join(ids, ","), "-o", "%A|%F|%T")
+	if err != nil {
+		if _, ok := err.(*TimeoutError); ok {
+			return nil, err
+		}
+		if !strings.Contains(string(out), unknownSlurmJob) {
+			return nil, NewClusterError("SLURM", "job status", withOutput(err, out))
+		}
+		out = nil
+	}
+	return parseSqueueStates(ids, string(out)), nil
+}
+
+// parseSqueueStates reads the "job|array|state" lines of States.
+func parseSqueueStates(ids []string, output string) map[string]JobState {
+	own := map[string]JobState{}
+	arrays := map[string]*ArrayTasks{}
+	for _, line := range strings.Split(output, "\n") {
+		f := strings.Split(strings.TrimSpace(line), "|")
+		if len(f) != 3 {
+			continue
+		}
+		state, _ := slurmJobState(f[2])
+		own[f[0]] = state
+		if arrays[f[1]] == nil {
+			arrays[f[1]] = &ArrayTasks{}
+		}
+		arrays[f[1]].add(JobInfo{ID: f[0], State: state})
+	}
+	states := make(map[string]JobState, len(ids))
+	for _, id := range ids {
+		states[id] = JobNotFound
+		if tasks := arrays[id]; tasks != nil {
+			states[id] = tasks.state()
+		} else if state, ok := own[id]; ok {
+			states[id] = state
+		}
+	}
+	return states
+}
+
 // LookupJobs finds the jobs the IDs name with at most two calls.
 //   - One squeue -t all answers for every job the controller still holds, whatever its state.
 //   - One sacct answers for the IDs squeue did not return, for those it returned as ended, which
@@ -50,8 +108,7 @@ func (s *SlurmScheduler) LookupJobs(ctx context.Context, ids []string) ([]JobInf
 		if _, ok := err.(*TimeoutError); ok {
 			return nil, err
 		}
-		// One ID the controller does not know is an error, and says nothing about the others.
-		if !strings.Contains(string(out), "Invalid job id specified") {
+		if !strings.Contains(string(out), unknownSlurmJob) {
 			return nil, NewClusterError("SLURM", "look up jobs", fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out))))
 		}
 		out = nil

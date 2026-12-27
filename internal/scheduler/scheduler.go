@@ -27,38 +27,6 @@ const (
 	SchedulerHTCondor SchedulerType = "HTCondor"
 )
 
-// JobStatus represents the current state of a scheduler job.
-type JobStatus int
-
-const (
-	JobStatusUnknown JobStatus = iota // cannot determine (tool unavailable or timeout)
-	JobStatusPending                  // queued, waiting for resources
-	JobStatusRunning                  // currently executing on a node
-	JobStatusDone                     // completed successfully
-	JobStatusFailed                   // completed with failure or was cancelled
-)
-
-// IsAlive returns true if the job is pending or running.
-func (s JobStatus) IsAlive() bool {
-	return s == JobStatusPending || s == JobStatusRunning
-}
-
-// String returns a human-readable job status label.
-func (s JobStatus) String() string {
-	switch s {
-	case JobStatusPending:
-		return "pending"
-	case JobStatusRunning:
-		return "running"
-	case JobStatusDone:
-		return "done"
-	case JobStatusFailed:
-		return "failed"
-	default:
-		return "unknown"
-	}
-}
-
 // GpuSpec holds GPU requirements parsed from scheduler directives.
 // Count is per node (not total). Total GPUs = Count * ResourceSpec.Nodes.
 type GpuSpec struct {
@@ -461,10 +429,10 @@ type Scheduler interface {
 	// Returns nil if not running inside a job of this scheduler type.
 	GetJobResources() *ResourceSpec
 
-	// GetJobStatus returns the current status of the given job ID.
-	// Returns JobStatusUnknown conservatively when the status cannot be determined
-	// (tool unavailable, timeout). Returns JobStatusDone when definitely absent.
-	GetJobStatus(ctx context.Context, jobID string) (JobStatus, error)
+	// States returns the state of each job the IDs name.
+	//   - JobNotFound says the scheduler answered and has no record of the job.
+	//   - An error means it did not answer for them all, so nothing is known.
+	States(ctx context.Context, ids []string) (map[string]JobState, error)
 
 	// GetCurrentJobID returns the job ID of the currently running job for this
 	// scheduler type, read from the scheduler-specific environment variable.
@@ -502,11 +470,11 @@ type Scheduler interface {
 	// when the scheduler has no such command.
 	JobExecCommand(jobID string) ([]string, error)
 
-	// CancelJob cancels the job with the given ID. Returns nil on success.
-	// SLURM also returns an error when the command fails because the job is
-	// gone; the caller asks GetJobStatus to tell that from an unreachable
-	// scheduler. The other schedulers return nil for a job that is gone.
-	CancelJob(ctx context.Context, jobID string) error
+	// Cancel cancels the current user's jobs the IDs name and returns a result for each ID, in order.
+	//   - An ID that is an array cancels every task, and a task ID cancels that task.
+	//   - A failure of the call itself, as opposed to one ID, is an error.
+	//   - A job that is already gone may be a CancelError. The caller asks States.
+	Cancel(ctx context.Context, ids []string) ([]CancelResult, error)
 }
 
 // ResolveResourceSpecFrom merges resources in priority order. The result is never nil.

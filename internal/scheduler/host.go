@@ -99,10 +99,7 @@ func Configured() bool { return keyBin.Get() != "" }
 func Features(s Scheduler) []string {
 	features := []string{"partitions"}
 	if _, ok := s.(JobLister); ok {
-		features = append(features, "jobs")
-		if _, ok := s.(JobCanceller); ok {
-			features = append(features, "cancel")
-		}
+		features = append(features, "jobs", "cancel")
 	}
 	if k := kindOf(s.GetType()); k != nil && len(k.dependencies) > 0 {
 		features = append(features, "dependencies")
@@ -138,18 +135,18 @@ func HostType() SchedulerType {
 	return SchedulerUnknown
 }
 
-// JobScheduler returns the scheduler to ask about a job of a type, or nil.
-//   - The active one, or else the one on this host if it is of that type.
+// JobScheduler returns the scheduler to ask about a job of a type, or nil when this host has none of that type.
+//   - An empty type is any scheduler.
 //   - With submission off none is active, and asking about a job submits nothing.
 func JobScheduler(jobType string) Scheduler {
-	if s := ActiveScheduler(); s != nil {
+	is := func(s Scheduler) bool { return jobType == "" || strings.EqualFold(string(s.GetType()), jobType) }
+	if s := ActiveScheduler(); s != nil && is(s) {
 		return s
 	}
-	s, err := Find()
-	if err != nil || !strings.EqualFold(string(s.GetType()), jobType) {
-		return nil
+	if s, err := Find(); err == nil && is(s) {
+		return s
 	}
-	return s
+	return nil
 }
 
 // Init finds the scheduler of this machine and makes it the active one.

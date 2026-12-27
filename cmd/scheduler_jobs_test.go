@@ -26,12 +26,12 @@ type fakeJobScheduler struct {
 	lookup func(ids []string) []scheduler.JobInfo
 	looked [][]string
 
-	// cancel answers CancelJobs. The default sends every ID.
+	// cancel answers Cancel. The default sends every ID.
 	cancel    func(ids []string) ([]scheduler.CancelResult, error)
 	cancelled [][]string
 }
 
-func (f *fakeJobScheduler) CancelJobs(_ context.Context, ids []string) ([]scheduler.CancelResult, error) {
+func (f *fakeJobScheduler) Cancel(_ context.Context, ids []string) ([]scheduler.CancelResult, error) {
 	f.cancelled = append(f.cancelled, ids)
 	if f.cancel != nil {
 		return f.cancel(ids)
@@ -41,24 +41,6 @@ func (f *fakeJobScheduler) CancelJobs(_ context.Context, ids []string) ([]schedu
 		results[i] = scheduler.CancelResult{ID: id, Outcome: scheduler.CancelSent}
 	}
 	return results, nil
-}
-
-// listsOnly lists and looks up jobs but cannot cancel them.
-type listsOnly struct {
-	scheduler.Scheduler
-	inner *fakeJobScheduler
-}
-
-func (l listsOnly) GetType() scheduler.SchedulerType { return "PBS" }
-func (l listsOnly) GetBinary() string                { return "/fake/qsub" }
-func (l listsOnly) IsAvailable() bool                { return true }
-func (l listsOnly) IsInsideJob() bool                { return false }
-func (l listsOnly) IsJobID(a string) bool            { return l.inner.IsJobID(a) }
-func (l listsOnly) ListJobs(ctx context.Context, o scheduler.ListOptions) ([]scheduler.JobInfo, error) {
-	return l.inner.ListJobs(ctx, o)
-}
-func (l listsOnly) LookupJobs(ctx context.Context, ids []string) ([]scheduler.JobInfo, error) {
-	return l.inner.LookupJobs(ctx, ids)
 }
 
 func (f *fakeJobScheduler) GetType() scheduler.SchedulerType { return "FAKE" }

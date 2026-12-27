@@ -25,18 +25,18 @@ func StopRun(ctx context.Context, r *HelperRun) error {
 	if r.Headless() {
 		return KillHeadlessProcess(r)
 	}
-	sched := scheduler.ActiveScheduler()
+	sched := scheduler.JobScheduler(r.Runner)
 	if sched == nil {
 		return fmt.Errorf("%w: %w for job %s", ErrCancelUnconfirmed, ErrNoScheduler, r.JobID)
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	err := sched.CancelJob(ctx, r.JobID)
+	err := scheduler.CancelOne(ctx, sched, r.JobID)
 	if err == nil {
 		return nil
 	}
 	// A failed cancel is a success when the scheduler says the job is gone.
-	if status, serr := sched.GetJobStatus(ctx, r.JobID); serr == nil && (status == scheduler.JobStatusDone || status == scheduler.JobStatusFailed) {
+	if state, serr := scheduler.StateOf(ctx, sched, r.JobID); serr == nil && state.Gone() {
 		return nil
 	}
 	return fmt.Errorf("%w: %w", ErrCancelUnconfirmed, err)

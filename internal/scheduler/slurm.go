@@ -1189,52 +1189,6 @@ func (s *SlurmScheduler) GetJobResources() *ResourceSpec {
 	return res
 }
 
-// GetJobStatus returns the current status of the given SLURM job ID.
-// Uses squeue --format=%T; returns JobStatusUnknown conservatively when squeue is unavailable or times out.
-// squeue only lists active jobs; empty output means the job has finished or is absent.
-func (s *SlurmScheduler) GetJobStatus(ctx context.Context, jobID string) (JobStatus, error) {
-	squeueBin := siblingBin(s.sbatchBin, "squeue")
-	if squeueBin == "" {
-		return JobStatusUnknown, nil // conservative: can't check
-	}
-	out, err := runCommand(ctx, "SLURM", "job-status", squeueBin, "-j", jobID, "--noheader", "--format=%T")
-	if err != nil {
-		// squeue exits non-zero when the job ID is no longer known (completed/cancelled).
-		// "Invalid job id" covers both old IDs and IDs that never existed.
-		if strings.Contains(strings.ToLower(string(out)), "invalid job id") {
-			return JobStatusDone, nil
-		}
-		return JobStatusUnknown, nil // conservative: timeout or unavailable
-	}
-	state := strings.TrimSpace(string(out))
-	if state == "" {
-		return JobStatusDone, nil // not in queue → finished or absent
-	}
-	switch strings.ToUpper(state) {
-	case "PENDING", "CONFIGURING", "STAGE_IN":
-		return JobStatusPending, nil
-	default: // RUNNING, COMPLETING, STAGE_OUT, or any other active state
-		return JobStatusRunning, nil
-	}
-}
-
-// CancelJob cancels the SLURM job with the given ID using scancel.
-// A failed command is an error, whether the job is already gone or the scheduler did not answer.
-func (s *SlurmScheduler) CancelJob(ctx context.Context, jobID string) error {
-	scancelBin := siblingBin(s.sbatchBin, "scancel")
-	if scancelBin == "" {
-		return fmt.Errorf("scancel not found")
-	}
-	out, err := runCommand(ctx, "SLURM", "cancel-job", scancelBin, jobID)
-	if err != nil {
-		if _, ok := err.(*TimeoutError); ok {
-			return err
-		}
-		return NewClusterError("SLURM", "cancel job", fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out))))
-	}
-	return nil
-}
-
 // newSlurmParser returns a scheduler that only reads directives, with no scheduler installed.
 func newSlurmParser() *SlurmScheduler {
 	return &SlurmScheduler{directiveRe: regexp.MustCompile(`^\s*#SBATCH\s+(.+)$`)}

@@ -16,7 +16,7 @@ import (
 type lockScheduler struct {
 	scheduler.Scheduler
 	current   string
-	jobs      map[string]scheduler.JobStatus
+	jobs      map[string]scheduler.JobState
 	submitErr error
 	atSubmit  func()
 	submitted int
@@ -28,12 +28,16 @@ func (s *lockScheduler) GetCurrentJobID() string { return s.current }
 
 func (s *lockScheduler) GetJobResources() *scheduler.ResourceSpec { return nil }
 
-func (s *lockScheduler) GetJobStatus(_ context.Context, id string) (scheduler.JobStatus, error) {
-	status, ok := s.jobs[id]
-	if !ok {
-		return scheduler.JobStatusUnknown, errors.New("the controller did not answer")
+func (s *lockScheduler) States(_ context.Context, ids []string) (map[string]scheduler.JobState, error) {
+	states := map[string]scheduler.JobState{}
+	for _, id := range ids {
+		state, ok := s.jobs[id]
+		if !ok {
+			return nil, errors.New("the controller did not answer")
+		}
+		states[id] = state
 	}
-	return status, nil
+	return states, nil
 }
 
 func (s *lockScheduler) CreateScriptWithSpec(*scheduler.JobSpec, string) (string, error) {
@@ -117,8 +121,8 @@ func TestALiveLockIsNeverCleared(t *testing.T) {
 		"a job nobody answers for": {BuildLockInfo{Runner: "SLURM", JobID: "13"}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			sched := &lockScheduler{jobs: map[string]scheduler.JobStatus{
-				"11": scheduler.JobStatusPending, "12": scheduler.JobStatusRunning,
+			sched := &lockScheduler{jobs: map[string]scheduler.JobState{
+				"11": scheduler.JobPending, "12": scheduler.JobRunning,
 			}}
 			useScheduler(t, sched)
 			imagesDir, target := lockTarget(t)
@@ -158,8 +162,8 @@ func TestAnAbandonedLockIsReplaced(t *testing.T) {
 	} {
 		for _, submits := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s, submits=%v", name, submits), func(t *testing.T) {
-				sched := &lockScheduler{jobs: map[string]scheduler.JobStatus{
-					"11": scheduler.JobStatusDone, "12": scheduler.JobStatusFailed,
+				sched := &lockScheduler{jobs: map[string]scheduler.JobState{
+					"11": scheduler.JobSuccess, "12": scheduler.JobFailed,
 				}}
 				useScheduler(t, sched)
 				imagesDir, target := lockTarget(t)
@@ -202,7 +206,7 @@ func TestAnAbandonedLockIsReplaced(t *testing.T) {
 func TestSubmissionLocksTheTarget(t *testing.T) {
 	for name, refused := range map[string]error{"accepted": nil, "refused": errors.New("queue closed")} {
 		t.Run(name, func(t *testing.T) {
-			sched := &lockScheduler{submitErr: refused, jobs: map[string]scheduler.JobStatus{"77": scheduler.JobStatusPending}}
+			sched := &lockScheduler{submitErr: refused, jobs: map[string]scheduler.JobState{"77": scheduler.JobPending}}
 			useScheduler(t, sched)
 			imagesDir, target := lockTarget(t)
 			obj, second := planTool(t, imagesDir), planTool(t, imagesDir)
@@ -246,7 +250,7 @@ func TestABuildHoldsTheLock(t *testing.T) {
 		"a job": {job: "77", submitted: &BuildLockInfo{Runner: "SLURM", JobID: "77"}, runner: "SLURM"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			sched := &lockScheduler{current: tc.job, jobs: map[string]scheduler.JobStatus{"77": scheduler.JobStatusRunning}}
+			sched := &lockScheduler{current: tc.job, jobs: map[string]scheduler.JobState{"77": scheduler.JobRunning}}
 			useScheduler(t, sched)
 			imagesDir, target := lockTarget(t)
 			if tc.submitted != nil {
@@ -278,7 +282,7 @@ func TestABuildHoldsTheLock(t *testing.T) {
 
 // A second plan of the same run waits for the job the first one submitted.
 func TestAJobThisProcessSubmittedIsWaitedFor(t *testing.T) {
-	sched := &lockScheduler{jobs: map[string]scheduler.JobStatus{"77": scheduler.JobStatusPending}}
+	sched := &lockScheduler{jobs: map[string]scheduler.JobState{"77": scheduler.JobPending}}
 	useScheduler(t, sched)
 	imagesDir, _ := lockTarget(t)
 	bg := &BuildGraph{ctx: t.Context(), scheduler: sched}

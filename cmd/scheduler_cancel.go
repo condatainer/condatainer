@@ -62,10 +62,6 @@ func runSchedulerCancel(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return cancelFailure(cmd, sched, err)
 	}
-	canceller, ok := sched.(scheduler.JobCanceller)
-	if !ok {
-		return cancelFailure(cmd, sched, fmt.Errorf("cancelling jobs is not supported on %s", sched.GetType()))
-	}
 	ids, terms, err := splitJobArgs(args, lister.IsJobID)
 	if err != nil {
 		return err
@@ -107,7 +103,7 @@ func runSchedulerCancel(cmd *cobra.Command, args []string) error {
 	var results []scheduler.CancelResult
 	var callErr error
 	if len(send) > 0 {
-		results, callErr = canceller.CancelJobs(cmd.Context(), send)
+		results, callErr = sched.Cancel(cmd.Context(), send)
 	}
 	if callErr != nil {
 		results = make([]scheduler.CancelResult, len(send))

@@ -1233,51 +1233,49 @@ func pbsNodeFile() (ranks, nodes int) {
 	return ranks, len(seen)
 }
 
-// GetJobStatus returns the current status of the given PBS job ID.
-// Uses qstat -f; returns JobStatusUnknown conservatively when qstat is unavailable or times out.
-func (p *PbsScheduler) GetJobStatus(ctx context.Context, jobID string) (JobStatus, error) {
+// States asks qstat for the state of each job. A failed qstat is an error, a job it does not know included.
+func (p *PbsScheduler) States(ctx context.Context, ids []string) (map[string]JobState, error) {
 	if p.qstatBin == "" {
-		return JobStatusUnknown, nil // conservative: can't check
+		return nil, NewClusterError("PBS", "job status", fmt.Errorf("qstat not found"))
 	}
-	out, err := runCommand(ctx, "PBS", "job-status", p.qstatBin, "-f", jobID)
-	if err != nil {
-		// qstat exits non-zero when job ID is unknown or finished.
-		if _, ok := err.(*TimeoutError); ok {
-			return JobStatusUnknown, nil // conservative: timed out
+	return statesEach(ids, func(id string) (JobState, error) {
+		out, err := runCommand(ctx, "PBS", "job-status", p.qstatBin, "-f", id)
+		if err != nil {
+			return JobUnknown, NewClusterError("PBS", "job status", withOutput(err, out))
 		}
-		return JobStatusDone, nil
-	}
-	for _, line := range strings.Split(string(out), "\n") {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "job_state = ") {
-			switch strings.TrimPrefix(line, "job_state = ") {
-			case "Q", "H", "W", "T":
-				return JobStatusPending, nil
-			case "R", "E":
-				return JobStatusRunning, nil
-			case "C", "F":
-				return JobStatusDone, nil
-			}
-		}
-	}
-	return JobStatusUnknown, nil
+		return pbsJobState(string(out)), nil
+	})
 }
 
-// CancelJob cancels the PBS job with the given ID using qdel.
-// Returns nil if the job is already gone.
-func (p *PbsScheduler) CancelJob(ctx context.Context, jobID string) error {
+// pbsJobState reads job_state from qstat -f. A finished job succeeded when its Exit_status is 0.
+func pbsJobState(out string) JobState {
+	fields := map[string]string{}
+	for _, line := range strings.Split(out, "\n") {
+		if key, value, ok := strings.Cut(strings.TrimSpace(line), " = "); ok {
+			fields[key] = value
+		}
+	}
+	switch fields["job_state"] {
+	case "Q", "H", "W", "T":
+		return JobPending
+	case "R", "E":
+		return JobRunning
+	case "C", "F":
+		if fields["Exit_status"] == "0" {
+			return JobSuccess
+		}
+		return JobFailed
+	}
+	return JobUnknown
+}
+
+// Cancel runs qdel for each job.
+func (p *PbsScheduler) Cancel(ctx context.Context, ids []string) ([]CancelResult, error) {
 	qdelBin := siblingBin(p.qsubBin, "qdel")
 	if qdelBin == "" {
-		return fmt.Errorf("qdel not found")
+		return nil, NewClusterError("PBS", "cancel jobs", fmt.Errorf("qdel not found"))
 	}
-	_, err := runCommand(ctx, "PBS", "cancel-job", qdelBin, jobID)
-	if err != nil {
-		if _, ok := err.(*TimeoutError); ok {
-			return err
-		}
-		return nil // qdel exits non-zero for already-gone jobs
-	}
-	return nil
+	return cancelEach(ctx, "PBS", qdelBin, ids)
 }
 
 // newPbsParser returns a scheduler that only reads directives, with no scheduler installed.

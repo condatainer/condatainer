@@ -178,6 +178,11 @@ Both sides.
 - A state the map does not know is `unknown`, never a guess.
 - An exit code is reported only when the job's own program ended it.
   - When the scheduler ended the job, the code is its kill, and its tools can disagree on it.
+- A job counts as gone only when the scheduler says so about that ID. A build lock is freed and a helper is closed on that answer.
+  - A failed or timed-out call says nothing about the job, whatever tool made it.
+  - A tool whose words for a missing job are not known always gives a failure. A stale lock is then removed by hand, which is better than two builds of one target.
+- A failed cancel is an error with the tool's message. The caller asks for the state to learn whether the job is gone.
+- A job is asked about only on a host with its scheduler type, since IDs of two schedulers can be equal.
 - An ID with no record is `notfound`, never `success`.
   - A failed history call is `unknown`, unless the site says it keeps no history.
 - A waiting job's start and a running job's end are estimates, so they are not reported.
@@ -279,7 +284,9 @@ Both sides.
   - `scancel` with the controller unreachable exits 8 and prints `Unable to contact slurm controller (connect failure)`.
   - `squeue -j` exits 1 for an ID with no record, and prints `Invalid job id specified`. With the controller unreachable it exits 1 and prints `Unable to contact slurm controller (connect failure)`.
   - Only the output text tells a gone job from an unreachable controller, for `squeue`.
-- `CancelJob` returns the error of any failed `scancel`. A caller asks `GetJobStatus` whether the job is gone, and keeps the run when the answer is not.
+- Measured on Slurm 26.11:
+  - `squeue -j` with several IDs exits 0, prints the ones it knows and leaves out the others.
+  - `squeue` applies a user's `SQUEUE_STATES`, `SQUEUE_PARTITION` and `SQUEUE_USERS` to a call that names a job, and then prints nothing for a live one.
 
 ## Excluded nodes
 
@@ -396,20 +403,17 @@ Record the exit code and the output text of each. Slurm's results are in its sec
 
 ### PBS
 
-- `CancelJob` runs `qdel`. A failure other than our own timeout returns nil, taken as "the job is gone".
-- `GetJobStatus` runs `qstat -f`. A failure other than our own timeout is `done`.
+- `qdel` and `qstat -f` are taken as failed for a job that is gone, since what they print for one is not known.
 - Not run: `qdel` and `qstat -f` on the cases above. The docker run covered submit, job ids and history only.
-- If `qdel` or `qstat` fail the same way for a gone job and an unreachable server, a Stop is recorded as done for a job that is still running.
+- Until then a job that has left the queue has no state, so its lock and its helper stay until the time limit or a person ends them.
 
 ### LSF
 
-- `CancelJob` runs `bkill`. A failure other than our own timeout returns nil, taken as "the job is gone".
-- `GetJobStatus` runs `bjobs`. A failure other than our own timeout is `done`.
+- `bkill` and `bjobs` are taken as failed for a job that is gone, as on PBS.
 - Never run on a real system. Every command was written from IBM's documentation.
 
 ### HTCondor
 
-- `CancelJob` runs `condor_rm`. A failure other than our own timeout returns nil, taken as "the job is gone".
-- `GetJobStatus` runs `condor_q`. A failure is `unknown`, and an empty answer is `done`.
+- `condor_rm` is taken as failed for a job that is gone. A `condor_q` that succeeds and prints nothing is a job that is gone.
 - Not run: `condor_rm` and `condor_q` on the cases above. The docker run covered submit, status, partitions and job variables only.
-- Whether `condor_q` exits non-zero with the schedd down is unknown. An exit 0 with no output reads as `done`.
+- Whether `condor_q` exits non-zero with the schedd down is unknown. An exit 0 with no output reads as a job that is gone.

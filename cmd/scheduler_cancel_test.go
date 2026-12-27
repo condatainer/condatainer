@@ -220,14 +220,6 @@ func TestCancelRefusesIDsMixedWithNamesAndNoArguments(t *testing.T) {
 	}
 }
 
-func TestCancelOnASchedulerWithoutCancel(t *testing.T) {
-	f := &fakeJobScheduler{jobs: fakeQueue()}
-	_, err := runCancel(t, listsOnly{inner: f}, &cancelSetup{}, "21")
-	if err == nil || err.Error() != "cancelling jobs is not supported on PBS" {
-		t.Errorf("err = %v", err)
-	}
-}
-
 func TestCancelJSONOfAByNamePreviewCancelsNothing(t *testing.T) {
 	f := &fakeJobScheduler{jobs: fakeQueue()}
 	out, err := runCancel(t, f, &cancelSetup{}, "--json", "align")

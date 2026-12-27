@@ -794,59 +794,55 @@ func parseHTCondorMemory(memStr string) (int64, error) {
 	return parseMemoryMB(memStr)
 }
 
-// GetJobStatus returns the state of an HTCondor job from its JobStatus attribute.
-//   - condor_q prints no line for a job that has left the queue, which is done.
-//   - 1 (idle) and 5 (held) are pending; 2 (running), 6 (transferring output) and 7 (suspended) running; 3 (removed) failed; 4 (completed) done.
-//   - A cluster of several procs is running while one runs, else pending while one waits.
-//   - A failed or timed-out condor_q is unknown.
-func (h *HTCondorScheduler) GetJobStatus(ctx context.Context, jobID string) (JobStatus, error) {
+// States asks condor_q for the JobStatus attribute of each job. A failed condor_q is an error.
+func (h *HTCondorScheduler) States(ctx context.Context, ids []string) (map[string]JobState, error) {
 	if h.condorQBin == "" {
-		return JobStatusUnknown, nil
+		return nil, NewClusterError("HTCondor", "job status", fmt.Errorf("condor_q not found"))
 	}
-	out, err := runCommand(ctx, "HTCondor", "job-status", h.condorQBin, jobID, "-af", "JobStatus")
-	if err != nil {
-		return JobStatusUnknown, nil
-	}
-	return htcondorJobStatus(string(out)), nil
-}
-
-// htcondorJobStatus reads the JobStatus lines that condor_q -af JobStatus prints, one per proc.
-func htcondorJobStatus(out string) JobStatus {
-	var pending, running, failed bool
-	for _, line := range strings.Split(out, "\n") {
-		switch strings.TrimSpace(line) {
-		case "1", "5":
-			pending = true
-		case "2", "6", "7":
-			running = true
-		case "3":
-			failed = true
+	return statesEach(ids, func(id string) (JobState, error) {
+		out, err := runCommand(ctx, "HTCondor", "job-status", h.condorQBin, id, "-af", "JobStatus")
+		if err != nil {
+			return JobUnknown, NewClusterError("HTCondor", "job status", withOutput(err, out))
 		}
-	}
-	switch {
-	case running:
-		return JobStatusRunning
-	case pending:
-		return JobStatusPending
-	case failed:
-		return JobStatusFailed
-	}
-	return JobStatusDone
+		return htcondorJobState(string(out)), nil
+	})
 }
 
-// CancelJob cancels the HTCondor job with the given ID using condor_rm.
-// Returns nil if the job is already gone.
-func (h *HTCondorScheduler) CancelJob(ctx context.Context, jobID string) error {
+// htcondorJobState reads the JobStatus lines that condor_q -af JobStatus prints, one per proc.
+//   - 1 (idle) and 5 (held) are pending, 2 (running), 6 (transferring output) and 7 (suspended) running, 3 (removed) cancelled, 4 (completed) success.
+//   - A cluster of several procs is running while one runs, else pending while one waits.
+//   - condor_q prints no line for a job that has left the queue.
+func htcondorJobState(out string) JobState {
+	var procs ArrayTasks
+	for _, line := range strings.Split(out, "\n") {
+		var state JobState
+		switch strings.TrimSpace(line) {
+		case "":
+			continue
+		case "1", "5":
+			state = JobPending
+		case "2", "6", "7":
+			state = JobRunning
+		case "3":
+			state = JobCancelled
+		case "4":
+			state = JobSuccess
+		default:
+			state = JobUnknown
+		}
+		procs.add(JobInfo{State: state})
+	}
+	if procs.Total() == 0 {
+		return JobNotFound
+	}
+	return procs.state()
+}
+
+// Cancel runs condor_rm for each job.
+func (h *HTCondorScheduler) Cancel(ctx context.Context, ids []string) ([]CancelResult, error) {
 	condorRmBin := siblingBin(h.condorSubmitBin, "condor_rm")
 	if condorRmBin == "" {
-		return fmt.Errorf("condor_rm not found")
+		return nil, NewClusterError("HTCondor", "cancel jobs", fmt.Errorf("condor_rm not found"))
 	}
-	_, err := runCommand(ctx, "HTCondor", "cancel-job", condorRmBin, jobID)
-	if err != nil {
-		if _, ok := err.(*TimeoutError); ok {
-			return err
-		}
-		return nil // condor_rm exits non-zero for already-gone jobs
-	}
-	return nil
+	return cancelEach(ctx, "HTCondor", condorRmBin, ids)
 }

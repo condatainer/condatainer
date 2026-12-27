@@ -367,19 +367,20 @@ func (w *watcher) pollHelper(id string) {
 	}
 
 	if r.Ready != nil {
-		rs := r.Ready
-		if inf, ok := w.info[id]; ok && rs.Port > 0 && w.s.proxies.Get(id) == nil {
-			go w.s.proxies.Open(id, inf.name, inf.urlMode, rs.Node, rs.Port, inf.connect, inf.jobID, endOf(rs.Timestamp, time.Duration(rs.WalltimeSec)*time.Second))
+		w.applyReady(id, r.Ready)
+		if inf, ok := w.info[id]; ok && inf.port > 0 && w.s.proxies.Get(id) == nil {
+			go w.s.proxies.Open(id, inf.name, inf.urlMode, inf.node, inf.port, inf.connect, inf.jobID, endOf(inf.startedAt, inf.walltime))
 		}
-		w.applyReady(id, rs)
 	}
 }
 
-// applyReady records the service of a helper that is ready: its address, its start time and its walltime.
+// applyReady records the service of a helper that is ready: its address and its walltime. Its start time is the start event's, when one was seen.
 func (w *watcher) applyReady(id string, rs *helper.ReadyState) {
 	if inf, ok := w.info[id]; ok {
+		if inf.status == "pending" {
+			inf.startedAt = rs.Timestamp
+		}
 		inf.status = "running"
-		inf.startedAt = rs.Timestamp
 		inf.walltime = time.Duration(rs.WalltimeSec) * time.Second
 		inf.port = rs.Port
 		inf.node = rs.Node
@@ -555,7 +556,7 @@ func (w *watcher) restoreExisting() {
 		if err != nil || rs == nil || rs.Port == 0 {
 			continue
 		}
-		w.s.proxies.Open(r.ID, r.Name, r.URLMode, rs.Node, rs.Port, r.Connect, r.JobID, endOf(rs.Timestamp, time.Duration(rs.WalltimeSec)*time.Second))
+		w.s.proxies.Open(r.ID, r.Name, r.URLMode, rs.Node, rs.Port, r.Connect, r.JobID, r.EstimatedEnd())
 		logging.FromContext(w.s.ctx).Debug("server: restored tunnel", "id", r.ID, "node", rs.Node, "port", rs.Port)
 	}
 }

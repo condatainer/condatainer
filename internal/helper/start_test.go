@@ -27,8 +27,8 @@ func TestPollOnceStart(t *testing.T) {
 	}
 }
 
-// A start moves a pending run to starting and records the node. A later ready keeps that node.
-func TestStartThenReadyKeepsNode(t *testing.T) {
+// A start moves a pending run to starting and records the node. A later ready keeps that node and the time, which the walltime counts from.
+func TestStartThenReadyKeepsNodeAndTime(t *testing.T) {
 	run := HelperRun{Status: "pending", StartedAt: time.Unix(10, 0)}
 	run.ApplyStart(&StartState{Node: "node07.cluster.edu", Timestamp: time.Unix(50, 0)})
 	if !run.StartedAt.Equal(time.Unix(50, 0)) {
@@ -41,6 +41,9 @@ func TestStartThenReadyKeepsNode(t *testing.T) {
 	run.ApplyReady(&ReadyState{Node: "node07", Port: 8080, WalltimeSec: 3600, Timestamp: time.Unix(100, 0)})
 	if run.Status != "running" || run.Node != "node07.cluster.edu" {
 		t.Errorf("after ready: status %q, node %q; want running, node07.cluster.edu", run.Status, run.Node)
+	}
+	if !run.EstimatedEnd().Equal(time.Unix(50, 0).Add(time.Hour)) {
+		t.Errorf("ends at %v; want 1h after the start event", run.EstimatedEnd())
 	}
 	if run.Port != 8080 || run.Walltime() != time.Hour {
 		t.Errorf("port %d, walltime %v; want 8080, 1h", run.Port, run.Walltime())

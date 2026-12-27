@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -14,8 +15,11 @@ import (
 // A user's own NCPU or MEM cannot shadow it.
 const exportPrefix = "CNT_"
 
+// exportJobIDVar names the variable that records which job the exports describe.
+const exportJobIDVar = exportPrefix + "JOB_ID"
+
 // LoginNodeVar names the variable that records the login node a job was submitted from.
-const LoginNodeVar = "CNT_LOGIN_NODE"
+const LoginNodeVar = exportPrefix + "LOGIN_NODE"
 
 // LoginNode returns the login node a job is tied to, or "" when none is known.
 //   - A recorded value that is a plain host name wins, so a chain of jobs keeps the first login node.
@@ -107,7 +111,8 @@ func ResourceEnvVars(rs *ResourceSpec) []string {
 // writeResourceExports writes the resource variables of rs as export lines.
 //   - Every scheduler's job script calls it, so a job shows the same variables whichever scheduler runs it.
 //   - One unset line comes first, so a variable the job inherited from its submitter and rs leaves out does not survive.
-func writeResourceExports(w io.Writer, rs *ResourceSpec) {
+//   - jobVar is the scheduler's variable that is set in every job. Its value is recorded beside them.
+func writeResourceExports(w io.Writer, rs *ResourceSpec, jobVar string) {
 	names := make([]string, 0, 2*len(jobenv.Resources))
 	for _, name := range jobenv.Resources {
 		names = append(names, name, exportPrefix+name)
@@ -116,13 +121,35 @@ func writeResourceExports(w io.Writer, rs *ResourceSpec) {
 	for _, kv := range ResourceEnvVars(rs) {
 		fmt.Fprintf(w, "export %s\n", kv)
 	}
-	fmt.Fprintln(w, "")
+	fmt.Fprintf(w, "export %s=\"$%s\"\n\n", exportJobIDVar, jobVar)
+}
+
+// exportsAreOfThisJob reports whether the CNT_ resource variables describe the job this process runs in.
+//   - A job that a script inside another job submits by hand inherits the variables of that other job.
+func exportsAreOfThisJob() bool {
+	job := os.Getenv(exportJobIDVar)
+	return job != "" && slices.ContainsFunc(jobenv.Schedulers, func(s jobenv.Scheduler) bool { return os.Getenv(s.Job) == job })
+}
+
+// exportedInt64 reads the CNT_ copy of a resource variable, or nil when it is unset or describes another job.
+func exportedInt64(name string) *int64 {
+	if !exportsAreOfThisJob() {
+		return nil
+	}
+	return getEnvInt64(exportPrefix + name)
+}
+
+// exportedInt is exportedInt64 for a count.
+func exportedInt(name string) *int {
+	if !exportsAreOfThisJob() {
+		return nil
+	}
+	return getEnvInt(exportPrefix + name)
 }
 
 // CurrentJobResources returns the CPUs, memory and GPUs of the job CondaTainer runs in, or nil outside a job.
-//   - The CNT_ variables a CondaTainer job script exports come first, whichever scheduler ran the job.
+//   - The CNT_ variables a CondaTainer job script exports come first, whichever scheduler ran the job, when they are this job's.
 //   - Otherwise the active scheduler's own variables are read, or those of the scheduler whose job variables are set.
-//   - The exports describe the job as submitted. A job that a script inside it submits by hand inherits them.
 //   - Ntasks is the rank count the scheduler reports, 0 when it does not say.
 func CurrentJobResources() *ResourceSpec {
 	if res := resourcesFromExports(); res != nil {
@@ -150,12 +177,12 @@ func jobEnvResources() *ResourceSpec {
 //   - CNT_NCPU marks them as present.
 //   - Only the CPUs, the memory and the GPUs are read. The rank count is jobRankCount's.
 func resourcesFromExports() *ResourceSpec {
-	cpus := getEnvInt(exportPrefix + "NCPU")
+	cpus := exportedInt("NCPU")
 	if cpus == nil {
 		return nil
 	}
 	res := &ResourceSpec{CpusPerTask: *cpus}
-	if mem := getEnvInt64(exportPrefix + "MEM"); mem != nil {
+	if mem := exportedInt64("MEM"); mem != nil {
 		res.MemPerNodeMB = *mem
 	}
 	if n := jobGpuCount(); n != nil && *n > 0 {
@@ -168,7 +195,7 @@ func resourcesFromExports() *ResourceSpec {
 //   - The CNT_NRANK a CondaTainer job script exports comes first, since PBS Pro sets no variable with its ranks.
 //   - Otherwise SLURM_NTASKS, the lines of the PBS node file, then LSF's slots. Each LSF slot is one rank.
 func jobRankCount() int {
-	if v := getEnvInt(exportPrefix + "NRANK"); v != nil {
+	if v := exportedInt("NRANK"); v != nil {
 		return *v
 	}
 	if v := getEnvInt("SLURM_NTASKS"); v != nil {
@@ -231,7 +258,7 @@ func MultiRankEnvVars() []string {
 		return nil
 	}
 	cpus := 1
-	if v := getEnvInt(exportPrefix + "NCPU"); v != nil {
+	if v := exportedInt("NCPU"); v != nil {
 		cpus = *v
 	} else if v := getEnvInt("SLURM_CPUS_PER_TASK"); v != nil {
 		cpus = *v

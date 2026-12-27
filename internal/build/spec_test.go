@@ -342,6 +342,7 @@ func TestBuildEnvTakesTheJobAllocation(t *testing.T) {
 	testenv.ClearJobEnvFor(t)
 	t.Setenv("SLURM_JOB_ID", "1")
 	t.Setenv("SLURM_NTASKS", "1")
+	t.Setenv("CNT_JOB_ID", "1")
 	t.Setenv("CNT_NCPU", "4")
 	t.Setenv("CNT_MEM", "16384")
 	t.Setenv("CNT_NRANK", "1")

@@ -445,7 +445,7 @@ func (h *HTCondorScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir str
 
 	// The nested "condatainer run <bash_script>" cannot re-read HTCondor specs (they live in the
 	// .sub file, not the bash script), so the script exports them.
-	writeResourceExports(shWriter, htcRS)
+	writeResourceExports(shWriter, htcRS, jobenv.HTCondor.Job)
 	writeLoginNodeExport(shWriter)
 
 	// Array job: extract input line, set ARRAY_ARGS, and redirect output. ProcId is 0-based.

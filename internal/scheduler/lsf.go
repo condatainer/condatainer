@@ -1,7 +1,6 @@
 package scheduler
 
 import (
-	"bufio"
 	"context"
 	"fmt"
 	"os"
@@ -117,13 +116,15 @@ func (l *LsfScheduler) readLines(scriptPath string, lines []string) (*ScriptSpec
 	return parseScript(scriptPath, lines, l.extractDirectives, l.parseRuntimeConfig, l.parseResourceSpec)
 }
 
-// extractDirectives extracts #BSUB directive strings from script lines.
+// lsfAttached is a short bsub option with a number joined to it. LSF has options of several letters, so a letter after one is never split off.
+var lsfAttached = regexp.MustCompile(`^-[nWM][0-9]`)
+
+// extractDirectives returns the options of the #BSUB lines, one each.
 func (l *LsfScheduler) extractDirectives(lines []string) []string {
 	directives := make([]string, 0)
 	for _, line := range lines {
 		if matches := l.directiveRe.FindStringSubmatch(line); matches != nil {
-			flag := stripInlineComment(matches[1])
-			directives = append(directives, flag)
+			directives = append(directives, splitDirective(stripInlineComment(matches[1]), lsfAttached)...)
 		}
 	}
 	return directives
@@ -218,6 +219,17 @@ func (l *LsfScheduler) parseResourceSpec(directives []string) (*ResourceSpec, []
 			resStr, _ := flagValue(flag, "-R")
 			resStr = strings.Trim(resStr, "\"'")
 			parseErr = l.parseLsfResourceIntoSpec(resStr, rs, &span)
+			switch rest := lsfOtherRequirements(resStr); rest {
+			case "":
+			case resStr:
+				recognized = false
+			default:
+				quote := `"`
+				if strings.Contains(rest, quote) {
+					quote = "'"
+				}
+				remaining = append(remaining, "-R "+quote+rest+quote)
+			}
 		case flag == "-x":
 			rs.Exclusive = true
 		default:
@@ -301,6 +313,52 @@ func (l *LsfScheduler) parseResourceSpec(directives []string) (*ResourceSpec, []
 	}
 
 	return rs, remaining, nil
+}
+
+// lsfModelled are the parts of an -R string that parseLsfResourceIntoSpec reads.
+var lsfModelled = regexp.MustCompile(`(span|rusage)\[[^\]]*\]|affinity\[cores\(\d+\)\]`)
+
+// lsfOtherRequirements is what an -R string asks for beside the parts the spec holds, such as select[...] or order[...].
+//   - A rusage keeps its other resources. How long the memory is reserved belongs to the memory and is left out.
+func lsfOtherRequirements(res string) string {
+	rest := lsfModelled.ReplaceAllStringFunc(res, func(part string) string {
+		body, ok := strings.CutPrefix(part, "rusage[")
+		if !ok {
+			return " "
+		}
+		var other []string
+		for _, pair := range strings.FieldsFunc(strings.TrimSuffix(body, "]"), func(r rune) bool { return r == ':' || r == ',' }) {
+			key, _, _ := strings.Cut(strings.TrimSpace(pair), "=")
+			switch strings.TrimSpace(key) {
+			case "mem", "ngpus", "ngpus_physical", "duration", "decay":
+			default:
+				other = append(other, strings.TrimSpace(pair))
+			}
+		}
+		if len(other) == 0 {
+			return " "
+		}
+		return "rusage[" + strings.Join(other, ",") + "]"
+	})
+	if rest == res {
+		return res
+	}
+	return strings.Join(strings.Fields(rest), " ")
+}
+
+// lsfGpuOptions is the options of a -gpu value beside the count and the type, each after a ":", such as ":mode=shared".
+func lsfGpuOptions(gpu *GpuSpec) string {
+	var b strings.Builder
+	for _, part := range strings.Split(gpu.Raw, ":") {
+		switch key, _, ok := strings.Cut(part, "="); strings.TrimSpace(key) {
+		case "num", "type", "gmodel", "ngpus", "ngpus_physical":
+		default:
+			if ok {
+				fmt.Fprintf(&b, ":%s", strings.TrimSpace(part))
+			}
+		}
+	}
+	return b.String()
 }
 
 // parseLsfResourceIntoSpec parses LSF -R resource requirement strings into a ResourceSpec and accumulates span/affinity info in span.
@@ -459,58 +517,15 @@ func lsfFullEnv(flags []string) []string {
 	return append(rest, env)
 }
 
-// CreateScriptWithSpec generates an LSF batch script
+// CreateScriptWithSpec writes the LSF job script and returns its path.
 func (l *LsfScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string) (string, error) {
-	specs := jobSpec.Specs
+	return writeJobScript(kindOf(SchedulerLSF), jobSpec, outputDir)
+}
 
-	// No TasksPerNode normalization: TasksPerNode=0 means "freely distributed" and
-	// routes to the no-span MPI path in generation. span[ptile=0] is never emitted.
-
-	if err := checkJobLines(jobSpec, outputDir); err != nil {
-		return "", err
-	}
-
-	// Create output directory if specified
-	if outputDir != "" {
-		if err := utils.MkdirAllShared(outputDir); err != nil {
-			return "", NewScriptCreationError(jobSpec.Name, outputDir, err)
-		}
-	}
-
-	// Set log path based on job name; only override if caller requests it or script has no output set
-	// Capture before override: separate output when stderr is explicitly set to a different path
-	arraySeparateOutput := jobSpec.Array != nil && specs.Control.Stderr != "" && specs.Control.Stderr != specs.Control.Stdout
-	if jobSpec.Array != nil {
-		// Array job: silence scheduler output; exec redirect in script body handles per-task logs
-		specs.Control.Stdout = "/dev/null"
-		specs.Control.Stderr = "/dev/null"
-	} else if jobSpec.Name != "" && (jobSpec.OverrideOutput || specs.Control.Stdout == "") {
-		specs.Control.Stdout = filepath.Join(outputDir, fmt.Sprintf("%s.log", safeJobName(jobSpec.Name)))
-	}
-	if specs.Control.Stderr == "" && specs.Control.Stdout != "" {
-		specs.Control.Stderr = specs.Control.Stdout
-	}
-
-	// Generate script filename
-	scriptName := "job.lsf"
-	if jobSpec.Name != "" {
-		scriptName = fmt.Sprintf("%s.lsf", safeJobName(jobSpec.Name))
-	}
-
-	scriptPath := filepath.Join(outputDir, scriptName)
-
-	// Create the batch script
-	file, err := createScriptFile(scriptPath, jobSpec.UniqueName)
-	if err != nil {
-		return "", NewScriptCreationError(jobSpec.Name, scriptPath, err)
-	}
-	defer file.Close()
-
-	writer := bufio.NewWriter(file)
-	defer writer.Flush()
-
-	// Write shebang
-	fmt.Fprintln(writer, "#!/bin/bash")
+// lsfDirectives are the #BSUB lines of a job, without the prefix.
+func lsfDirectives(job *JobSpec) ([]string, error) {
+	specs := job.Specs
+	var d directiveLines
 
 	// Write unrecognized flags (RemainingFlags only contains flags not parsed into typed fields).
 	// Skip any -M flags when enforcement is active: a computed -M will be emitted in the
@@ -533,52 +548,47 @@ func (l *LsfScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string) 
 		if len(excluded) > 0 && flagMatches(flag, "-m") {
 			continue
 		}
-		fmt.Fprintf(writer, "#BSUB %s\n", flag)
+		d.add("%s", flag)
 	}
 
 	// Add job name if specified; for array jobs embed the range inside the name
 	if specs.Control.JobName != "" {
-		if jobSpec.Array != nil {
-			arr := jobSpec.Array
-			r := fmt.Sprintf("[1-%d", arr.Count)
-			if arr.Limit > 0 {
-				r += fmt.Sprintf("%%%d", arr.Limit)
-			}
-			fmt.Fprintf(writer, "#BSUB -J \"%s%s]\"\n", specs.Control.JobName, r)
+		if job.Array != nil {
+			d.add("-J \"%s[%s]\"", specs.Control.JobName, arrayRange(job.Array))
 		} else {
-			fmt.Fprintf(writer, "#BSUB -J %s\n", specs.Control.JobName)
+			d.add("-J %s", specs.Control.JobName)
 		}
 	}
 
 	// Add custom stdout if specified
 	if specs.Control.WorkDir != "" {
-		fmt.Fprintf(writer, "#BSUB -cwd %s\n", directivePath(specs.Control.WorkDir))
+		d.add("-cwd %s", directivePath(specs.Control.WorkDir))
 	}
 	if specs.Control.Stdout != "" {
-		fmt.Fprintf(writer, "#BSUB -o %s\n", directivePath(specs.Control.AbsStdout()))
+		d.add("-o %s", directivePath(specs.Control.AbsStdout()))
 	}
 	if specs.Control.Stderr != "" {
-		fmt.Fprintf(writer, "#BSUB -e %s\n", directivePath(specs.Control.AbsStderr()))
+		d.add("-e %s", directivePath(specs.Control.AbsStderr()))
 	}
 
 	// Add email notifications if specified
 	if specs.Control.EmailOnBegin {
-		fmt.Fprintln(writer, "#BSUB -B")
+		d.add("-B")
 	}
 	if specs.Control.EmailOnEnd {
-		fmt.Fprintln(writer, "#BSUB -N")
+		d.add("-N")
 	}
 	if specs.Control.MailUser != "" {
-		fmt.Fprintf(writer, "#BSUB -u %s\n", specs.Control.MailUser)
+		d.add("-u %s", specs.Control.MailUser)
 	}
 	if specs.Control.Partition != "" {
-		fmt.Fprintf(writer, "#BSUB -q %s\n", specs.Control.Partition)
+		d.add("-q %s", specs.Control.Partition)
 	}
 	if specs.Control.Account != "" {
-		fmt.Fprintf(writer, "#BSUB -P %s\n", specs.Control.Account)
+		d.add("-P %s", specs.Control.Account)
 	}
 	if len(excluded) > 0 {
-		fmt.Fprintf(writer, "#BSUB -m \"all ~%s\"\n", strings.Join(excluded, " ~"))
+		d.add("-m \"all ~%s\"", strings.Join(excluded, " ~"))
 	}
 
 	// Resource directives — only when Spec is available
@@ -636,21 +646,21 @@ func (l *LsfScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string) 
 		case !isMPI:
 			// OpenMP / single-node: -n = total CPUs; span[hosts=1]
 			if rs.CpusPerTask > 0 {
-				fmt.Fprintf(writer, "#BSUB -n %d\n", rs.CpusPerTask)
+				d.add("-n %d", rs.CpusPerTask)
 			}
-			fmt.Fprintf(writer, "#BSUB -R \"span[hosts=1]%s\"\n", memStr)
+			d.add("-R \"span[hosts=1]%s\"", memStr)
 		case tasksPerNode > 0:
 			// MPI/Hybrid with known tasks-per-node: span[ptile=M]
-			fmt.Fprintf(writer, "#BSUB -n %d\n", rs.GetNtasks())
+			d.add("-n %d", rs.GetNtasks())
 			if rs.CpusPerTask > 1 {
-				fmt.Fprintf(writer, "#BSUB -R \"span[ptile=%d] affinity[cores(%d)]%s\"\n",
+				d.add("-R \"span[ptile=%d] affinity[cores(%d)]%s\"",
 					tasksPerNode, rs.CpusPerTask, memStr)
 			} else {
-				fmt.Fprintf(writer, "#BSUB -R \"span[ptile=%d]%s\"\n", tasksPerNode, memStr)
+				d.add("-R \"span[ptile=%d]%s\"", tasksPerNode, memStr)
 			}
 		default:
 			// MPI/Hybrid, free distribution: no Nodes specified, only Ntasks
-			fmt.Fprintf(writer, "#BSUB -n %d\n", rs.GetNtasks())
+			d.add("-n %d", rs.GetNtasks())
 			rStr := ""
 			if rs.CpusPerTask > 1 {
 				rStr = fmt.Sprintf("affinity[cores(%d)]%s", rs.CpusPerTask, memStr)
@@ -658,21 +668,21 @@ func (l *LsfScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string) 
 				rStr = strings.TrimSpace(memStr)
 			}
 			if rStr != "" {
-				fmt.Fprintf(writer, "#BSUB -R \"%s\"\n", rStr)
+				d.add("-R \"%s\"", rStr)
 			}
 		}
 		if rs.Gpu != nil && rs.Gpu.Count > 0 {
 			if rs.Gpu.Type != "" && rs.Gpu.Type != "gpu" {
-				fmt.Fprintf(writer, "#BSUB -gpu \"num=%d:gmodel=%s\"\n", rs.Gpu.Count, rs.Gpu.Type)
+				d.add("-gpu \"num=%d:gmodel=%s%s\"", rs.Gpu.Count, rs.Gpu.Type, lsfGpuOptions(rs.Gpu))
 			} else {
-				fmt.Fprintf(writer, "#BSUB -gpu \"num=%d\"\n", rs.Gpu.Count)
+				d.add("-gpu \"num=%d%s\"", rs.Gpu.Count, lsfGpuOptions(rs.Gpu))
 			}
 		}
 		if rs.Time > 0 {
-			fmt.Fprintf(writer, "#BSUB -W %s\n", formatLsfTime(rs.Time))
+			d.add("-W %s", formatLsfTime(rs.Time))
 		}
 		if rs.Exclusive {
-			fmt.Fprintln(writer, "#BSUB -x")
+			d.add("-x")
 		}
 		// -M: only emitted when the cluster is configured to enforce memory limits.
 		// The base value depends on enforcement semantics:
@@ -696,60 +706,12 @@ func (l *LsfScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string) 
 					mBase = memPerSlotMB * totalSlots
 				}
 				mLimit := (mBase*11 + 9) / 10 // ceiling of 110%
-				fmt.Fprintf(writer, "#BSUB -M %dMB\n", mLimit)
+				d.add("-M %dMB", mLimit)
 			}
 		}
 	}
 
-	fmt.Fprintln(writer, "")
-
-	// LSF's native variables do not give the job geometry, so the script exports it.
-	if specs.Spec != nil {
-		writeResourceExports(writer, specs.Spec, jobenv.LSF.Job)
-	}
-	writeLoginNodeExport(writer)
-
-	// Array job: extract input line, set ARRAY_ARGS, and redirect output
-	var arrayRows map[string]string
-	if jobSpec.Array != nil {
-		// LSF is 1-indexed; LSB_JOBINDEX maps directly to the sed line number
-		writeArrayBlock(writer, "$LSB_JOBINDEX",
-			jobSpec.Array.InputFile, outputDir, safeJobName(jobSpec.Name),
-			jobSpec.Array.Count, arraySeparateOutput)
-		arrayRows = map[string]string{
-			"Array Job ID": "$LSB_JOBID",
-			"Array Index":  "$LSB_JOBINDEX",
-			"Array File":   arrayFileRef,
-			"Array Args":   "$ARRAY_ARGS",
-		}
-	}
-
-	// Print job information at start
-	writeJobHeader(writer, "$LSB_JOBID", specs, units.FormatTimeDetail, jobSpec.Metadata, arrayRows)
-	fmt.Fprintln(writer, "")
-
-	// Write the command and capture exit code
-	fmt.Fprintln(writer, jobSpec.Command)
-	fmt.Fprintln(writer, "_EXIT_CODE=$?")
-
-	// Print completion info
-	fmt.Fprintln(writer, "")
-	writeJobFooter(writer, "$LSB_JOBID")
-
-	// Self-delete the script after execution (unless in debug mode or KeepScript)
-	if !utils.DebugMode && !jobSpec.KeepScript {
-		fmt.Fprintf(writer, "rm -f %s\n", utils.ShellWord(scriptPath))
-	}
-
-	// Exit with command's exit code
-	fmt.Fprintln(writer, "exit $_EXIT_CODE")
-
-	// Make executable
-	if err := utils.MakeExecutable(scriptPath); err != nil {
-		return "", NewScriptCreationError(jobSpec.Name, scriptPath, err)
-	}
-
-	return scriptPath, nil
+	return d, nil
 }
 
 // buildLsfDepCondition returns the condition expression for bsub -w, or "" if deps is empty.
@@ -816,39 +778,37 @@ func (l *LsfScheduler) GetClusterInfo(ctx context.Context) (*ClusterInfo, error)
 		Limits:        make([]ResourceLimits, 0),
 	}
 
+	var failed []error
 	// Two lshosts calls: CPUs and memory per host, then one row per GPU.
 	if l.lshostsBin != "" {
-		maxCpus, maxMem, err := l.getHostResources()
-		if err == nil {
-			info.MaxCpusPerNode = maxCpus
-			info.MaxMemMBPerNode = maxMem
+		var err error
+		if info.MaxCpusPerNode, info.MaxMemMBPerNode, err = l.getHostResources(ctx); err != nil {
+			failed = append(failed, err)
 		}
-
-		gpus, err := l.getGpuInfo()
-		if err == nil {
-			info.AvailableGpus = gpus
+		if info.AvailableGpus, err = l.getGpuInfo(ctx); err != nil {
+			failed = append(failed, err)
 		}
 	}
-
 	// Get queue limits; pass already-computed host maxima to avoid re-querying.
 	if l.bqueuesBin != "" {
-		limits, err := l.getQueueLimits(info.MaxCpusPerNode, info.MaxMemMBPerNode, info.AvailableGpus)
-		if err == nil {
-			info.Limits = limits
+		var err error
+		if info.Limits, err = l.getQueueLimits(ctx, info.MaxCpusPerNode, info.MaxMemMBPerNode, info.AvailableGpus); err != nil {
+			failed = append(failed, err)
 		}
 	}
 
-	if info.MaxCpusPerNode == 0 && info.MaxMemMBPerNode == 0 && len(info.AvailableGpus) == 0 {
-		return nil, ErrClusterInfoUnavailable
+	if err := info.check(failed); err != nil {
+		return nil, err
 	}
-
-	l.cachedClusterInfo = info
+	if len(failed) == 0 {
+		l.cachedClusterInfo = info
+	}
 	return info, nil
 }
 
 // getHostResources queries LSF for the largest host CPU count and memory using lshosts -w.
-func (l *LsfScheduler) getHostResources() (int, int64, error) {
-	output, err := runCommand(context.Background(), "LSF", "query-hosts", l.lshostsBin, "-w")
+func (l *LsfScheduler) getHostResources(ctx context.Context) (int, int64, error) {
+	output, err := runCommand(ctx, "LSF", "query-hosts", l.lshostsBin, "-w")
 	if err != nil {
 		return 0, 0, NewClusterError("LSF", "query hosts", withOutput(err, output))
 	}
@@ -880,8 +840,8 @@ func parseLshostsResources(output string) (int, int64) {
 
 // getQueueLimits queries LSF for queue resource limits using bqueues.
 // maxCpus/maxMemMB (from getHostResources) are merged in to avoid re-querying hosts.
-func (l *LsfScheduler) getQueueLimits(maxCpus int, maxMemMB int64, gpuInfo []GpuInfo) ([]ResourceLimits, error) {
-	output, err := runCommand(context.Background(), "LSF", "query-queues", l.bqueuesBin, "-l")
+func (l *LsfScheduler) getQueueLimits(ctx context.Context, maxCpus int, maxMemMB int64, gpuInfo []GpuInfo) ([]ResourceLimits, error) {
+	output, err := runCommand(ctx, "LSF", "query-queues", l.bqueuesBin, "-l")
 	if err != nil {
 		return nil, NewClusterError("LSF", "query queues", withOutput(err, output))
 	}
@@ -1004,8 +964,8 @@ func (l *LsfScheduler) getQueueLimits(maxCpus int, maxMemMB int64, gpuInfo []Gpu
 }
 
 // getGpuInfo queries LSF for the GPUs of every host using lshosts -gpu.
-func (l *LsfScheduler) getGpuInfo() ([]GpuInfo, error) {
-	output, err := runCommand(context.Background(), "LSF", "query-gpu-info", l.lshostsBin, "-gpu")
+func (l *LsfScheduler) getGpuInfo(ctx context.Context) ([]GpuInfo, error) {
+	output, err := runCommand(ctx, "LSF", "query-gpu-info", l.lshostsBin, "-gpu")
 	if err != nil {
 		return nil, NewClusterError("LSF", "query GPU info", withOutput(err, output))
 	}
@@ -1160,53 +1120,48 @@ func (s *LsfScheduler) GetJobResources() *ResourceSpec {
 	return res
 }
 
-// GetJobStatus returns the current status of the given LSF job ID.
-// Uses bjobs; returns JobStatusUnknown conservatively when bjobs is unavailable or times out.
-func (l *LsfScheduler) GetJobStatus(ctx context.Context, jobID string) (JobStatus, error) {
+// States asks bjobs for the state of each job. A failed bjobs is an error, a job it does not know included.
+func (l *LsfScheduler) States(ctx context.Context, ids []string) (map[string]JobState, error) {
 	if l.bjobsBin == "" {
-		return JobStatusUnknown, nil // conservative: can't check
+		return nil, NewClusterError("LSF", "job status", fmt.Errorf("bjobs not found"))
 	}
-	out, err := runCommand(ctx, "LSF", "job-status", l.bjobsBin, jobID)
-	if err != nil {
-		if _, ok := err.(*TimeoutError); ok {
-			return JobStatusUnknown, nil // conservative: timed out
+	return statesEach(ids, func(id string) (JobState, error) {
+		out, err := runCommand(ctx, "LSF", "job-status", l.bjobsBin, id)
+		if err != nil {
+			return JobUnknown, NewClusterError("LSF", "job status", withOutput(err, out))
 		}
-		return JobStatusDone, nil // bjobs exits non-zero for unknown/finished jobs
-	}
-	lines := strings.Split(string(out), "\n")
-	for _, line := range lines[1:] { // skip header line
-		fields := strings.Fields(line)
-		if len(fields) >= 3 {
-			switch fields[2] {
-			case "PEND", "WAIT", "SSUSP", "USUSP", "PSUSP":
-				return JobStatusPending, nil
-			case "RUN", "UNKWN":
-				return JobStatusRunning, nil
-			case "DONE":
-				return JobStatusDone, nil
-			case "EXIT", "ZOMBI":
-				return JobStatusFailed, nil
-			}
-		}
-	}
-	return JobStatusUnknown, nil
+		return lsfJobState(string(out)), nil
+	})
 }
 
-// CancelJob cancels the LSF job with the given ID using bkill.
-// Returns nil if the job is already gone.
-func (l *LsfScheduler) CancelJob(ctx context.Context, jobID string) error {
+// lsfJobState reads the STAT column of the first job bjobs lists.
+func lsfJobState(out string) JobState {
+	for _, line := range strings.Split(out, "\n")[1:] { // the first line is the header
+		fields := strings.Fields(line)
+		if len(fields) < 3 {
+			continue
+		}
+		switch fields[2] {
+		case "PEND", "WAIT", "PSUSP":
+			return JobPending
+		case "RUN", "SSUSP", "USUSP", "UNKWN":
+			return JobRunning
+		case "DONE":
+			return JobSuccess
+		case "EXIT", "ZOMBI":
+			return JobFailed
+		}
+	}
+	return JobUnknown
+}
+
+// Cancel runs bkill for each job.
+func (l *LsfScheduler) Cancel(ctx context.Context, ids []string) ([]CancelResult, error) {
 	bkillBin := siblingBin(l.bsubBin, "bkill")
 	if bkillBin == "" {
-		return fmt.Errorf("bkill not found")
+		return nil, NewClusterError("LSF", "cancel jobs", fmt.Errorf("bkill not found"))
 	}
-	_, err := runCommand(ctx, "LSF", "cancel-job", bkillBin, jobID)
-	if err != nil {
-		if _, ok := err.(*TimeoutError); ok {
-			return err
-		}
-		return nil // bkill exits non-zero for already-gone jobs
-	}
-	return nil
+	return cancelEach(ctx, "LSF", bkillBin, ids)
 }
 
 // newLsfParser returns a scheduler that only reads directives, with no scheduler installed.

@@ -450,7 +450,7 @@ func readBuildLockFile(path string) (BuildLockInfo, error) {
 // isBuildLockStale returns whether the lock at path is stale, the job's current status, and any
 // uncertainty error. Returns (true, Unknown, nil) when definitely stale, (false, status, nil)
 // when definitely alive, or (false, Unknown, err) when the state cannot be verified.
-func isBuildLockStale(path string, info BuildLockInfo) (stale bool, status scheduler.JobStatus, err error) {
+func isBuildLockStale(path string, info BuildLockInfo) (stale bool, status scheduler.JobState, err error) {
 	return producer.IsStale(path, info)
 }
 

@@ -1,7 +1,6 @@
 package scheduler
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -15,7 +14,6 @@ import (
 
 	"github.com/condatainer/condatainer/internal/scheduler/jobenv"
 	"github.com/condatainer/condatainer/internal/settings"
-	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/condatainer/condatainer/internal/utils/units"
 )
 
@@ -147,12 +145,15 @@ func (s *SlurmScheduler) readLines(scriptPath string, lines []string) (*ScriptSp
 	return parseScript(scriptPath, lines, s.extractDirectives, s.parseRuntimeConfig, s.parseResourceSpec)
 }
 
-// extractDirectives extracts raw directive strings from script lines (strips the #SBATCH prefix).
+// slurmAttached is a short sbatch option that takes a value, with the value joined to it.
+var slurmAttached = regexp.MustCompile(`^-[aAbBcCdDeFGiJLmMnNopqStwx][^\s=]`)
+
+// extractDirectives returns the options of the #SBATCH lines, one each.
 func (s *SlurmScheduler) extractDirectives(lines []string) []string {
 	var out []string
 	for _, line := range lines {
 		if m := s.directiveRe.FindStringSubmatch(line); m != nil {
-			out = append(out, stripInlineComment(m[1]))
+			out = append(out, splitDirective(stripInlineComment(m[1]), slurmAttached)...)
 		}
 	}
 	return out
@@ -195,6 +196,7 @@ func (s *SlurmScheduler) parseRuntimeConfig(directives []string) (RuntimeConfig,
 				rc.EmailOnEnd = false
 				rc.EmailOnFail = false
 			} else {
+				// A word with no field here, such as TIME_LIMIT_80, keeps the whole line for the job.
 				for _, t := range strings.Split(mailType, ",") {
 					switch strings.TrimSpace(t) {
 					case "ALL":
@@ -207,6 +209,8 @@ func (s *SlurmScheduler) parseRuntimeConfig(directives []string) (RuntimeConfig,
 						rc.EmailOnEnd = true
 					case "FAIL", "REQUEUE", "INVALID_DEPEND":
 						rc.EmailOnFail = true
+					default:
+						consumed = false
 					}
 				}
 			}
@@ -222,6 +226,7 @@ func (s *SlurmScheduler) parseRuntimeConfig(directives []string) (RuntimeConfig,
 
 // parseResourceSpec consumes the compute resource directives and returns the ResourceSpec with the unused directives.
 //   - It returns nil on a blacklisted flag or an unresolvable interdependency.
+//   - A memory of zero, which is all of the node's, and no time limit have no field in the spec. They pass through as written.
 //   - Phase 1 scans every directive into temporaries.
 //   - Phase 2 resolves in dependency order: Nodes and Tasks, GPU, CPU, memory, time.
 func (s *SlurmScheduler) parseResourceSpec(directives []string) (*ResourceSpec, []string, error) {
@@ -276,8 +281,8 @@ func (s *SlurmScheduler) parseResourceSpec(directives []string) (*ResourceSpec, 
 		switch {
 		case flagMatches(flag, "--nodes", "-N"):
 			_, parseErr = flagScanInt(flag, &nodes, "--nodes", "-N")
-		case flagMatches(flag, "--ntasks-per-node"):
-			_, parseErr = flagScanInt(flag, &ntasksPerNode, "--ntasks-per-node")
+		case flagMatches(flag, "--ntasks-per-node", "--tasks-per-node"):
+			_, parseErr = flagScanInt(flag, &ntasksPerNode, "--ntasks-per-node", "--tasks-per-node")
 			hasNtasksPerNode = true
 		case flagMatches(flag, "--ntasks", "-n"):
 			_, parseErr = flagScanInt(flag, &totalNtasks, "--ntasks", "-n")
@@ -300,8 +305,8 @@ func (s *SlurmScheduler) parseResourceSpec(directives []string) (*ResourceSpec, 
 			default:
 				gpuGresStr = v
 			}
-		case flagMatches(flag, "--gpus"):
-			gpuTotalStr, _ = flagValue(flag, "--gpus")
+		case flagMatches(flag, "--gpus", "-G"):
+			gpuTotalStr, _ = flagValue(flag, "--gpus", "-G")
 		case flagMatches(flag, "--gpus-per-node"):
 			gpuPerNodeStr, _ = flagValue(flag, "--gpus-per-node")
 		case flagMatches(flag, "--gpus-per-task"):
@@ -311,13 +316,18 @@ func (s *SlurmScheduler) parseResourceSpec(directives []string) (*ResourceSpec, 
 			hasNtasksPerGpu = true
 		case flagMatches(flag, "--mem"):
 			memStr, _ = flagValue(flag, "--mem")
+			consumed = !slurmZero(memStr)
 		case flagMatches(flag, "--mem-per-cpu"):
 			memPerCpuStr, _ = flagValue(flag, "--mem-per-cpu")
+			consumed = !slurmZero(memPerCpuStr)
 		case flagMatches(flag, "--mem-per-gpu"):
 			memPerGpuStr, _ = flagValue(flag, "--mem-per-gpu")
 		case flagMatches(flag, "--time", "-t"):
 			timeStr, _ = flagValue(flag, "--time", "-t")
-		case flag == "--exclusive", strings.HasPrefix(flag, "--exclusive="):
+			if consumed = !slurmNoTimeLimit(timeStr); !consumed {
+				timeStr = "0"
+			}
+		case flag == "--exclusive": // one with a value, such as =user, shares the node and passes through
 			exclusive = true
 		case flagMatches(flag, "--nodelist", "-w"):
 			nodelist, _ = flagValue(flag, "--nodelist", "-w")
@@ -384,11 +394,15 @@ func (s *SlurmScheduler) parseResourceSpec(directives []string) (*ResourceSpec, 
 		if err != nil {
 			return nil, directives, fmt.Errorf("invalid --gpus value %q: %w", gpuTotalStr, err)
 		}
-		if rs.Nodes <= 0 {
-			// If total gpus provided but no nodes, default to that many nodes with 1 gpu each
+		switch {
+		case rs.Nodes <= 0 && totalNtasks <= 1:
+			// One process uses the GPUs of one node only, so they are all on it.
+			rs.Nodes = 1
+		case rs.Nodes <= 0:
+			// Several ranks and no node count: that many nodes with 1 GPU each.
 			rs.Nodes = gpu.Count
 			gpu.Count = 1
-		} else {
+		default:
 			if gpu.Count%rs.Nodes != 0 {
 				return nil, directives, fmt.Errorf("--gpus=%d not divisible by --nodes=%d", gpu.Count, rs.Nodes)
 			}
@@ -511,80 +525,39 @@ func (s *SlurmScheduler) parseResourceSpec(directives []string) (*ResourceSpec, 
 	return rs, unconsumed, nil
 }
 
-// CreateScriptWithSpec generates a SLURM batch script
-// Returns the script path or any critical error.
+// CreateScriptWithSpec writes the SLURM job script and returns its path.
 func (s *SlurmScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string) (string, error) {
-	specs := jobSpec.Specs
+	return writeJobScript(kindOf(SchedulerSLURM), jobSpec, outputDir)
+}
 
-	if err := checkJobLines(jobSpec, outputDir); err != nil {
-		return "", err
-	}
-
-	// Create output directory if specified (scripts still live in outputDir)
-	if outputDir != "" {
-		if err := utils.MkdirAllShared(outputDir); err != nil {
-			return "", NewScriptCreationError(jobSpec.Name, outputDir, err)
-		}
-	}
-
-	// Set log path based on job name; only override if caller requests it or script has no output set
-	// Capture before override: separate output when stderr is explicitly set to a different path
-	arraySeparateOutput := jobSpec.Array != nil && specs.Control.Stderr != "" && specs.Control.Stderr != specs.Control.Stdout
-	if jobSpec.Array != nil {
-		// Array job: silence scheduler output; exec redirect in script body handles per-task logs
-		specs.Control.Stdout = "/dev/null"
-		specs.Control.Stderr = "/dev/null"
-	} else if jobSpec.Name != "" && (jobSpec.OverrideOutput || specs.Control.Stdout == "") {
-		specs.Control.Stdout = filepath.Join(outputDir, fmt.Sprintf("%s.log", safeJobName(jobSpec.Name)))
-	}
-	if specs.Control.Stderr == "" && specs.Control.Stdout != "" {
-		specs.Control.Stderr = specs.Control.Stdout
-	}
-
-	// Generate script filename
-	scriptName := "job.sbatch"
-	if jobSpec.Name != "" {
-		scriptName = fmt.Sprintf("%s.sbatch", safeJobName(jobSpec.Name))
-	}
-
-	scriptPath := filepath.Join(outputDir, scriptName)
-
-	// Create the batch script
-	file, err := createScriptFile(scriptPath, jobSpec.UniqueName)
-	if err != nil {
-		return "", NewScriptCreationError(jobSpec.Name, scriptPath, err)
-	}
-	defer file.Close()
-
-	writer := bufio.NewWriter(file)
-	defer writer.Flush()
-
-	// Write shebang
-	fmt.Fprintln(writer, "#!/bin/bash")
+// slurmDirectives are the #SBATCH lines of a job, without the prefix.
+func slurmDirectives(job *JobSpec) ([]string, error) {
+	specs := job.Specs
+	var d directiveLines
 
 	// Write the directives not consumed by Spec or Control, with
 	// the environment directive replaced by one that copies everything.
 	kept, export := slurmFullEnv(specs.RemainingFlags)
 	for _, flag := range kept {
-		fmt.Fprintf(writer, "#SBATCH %s\n", flag)
+		d.add("%s", flag)
 	}
-	fmt.Fprintf(writer, "#SBATCH %s\n", export)
+	d.add("%s", export)
 
 	// Write RuntimeConfig directives
 	ctrl := specs.Control
 	if ctrl.JobName != "" {
-		fmt.Fprintf(writer, "#SBATCH --job-name=%s\n", ctrl.JobName)
+		d.add("--job-name=%s", ctrl.JobName)
 	}
 	if ctrl.WorkDir != "" {
-		fmt.Fprintf(writer, "#SBATCH --chdir=%s\n", directivePath(ctrl.WorkDir))
+		d.add("--chdir=%s", directivePath(ctrl.WorkDir))
 	}
 	if ctrl.Stdout != "" {
-		fmt.Fprintf(writer, "#SBATCH --output=%s\n", directivePath(ctrl.AbsStdout()))
+		d.add("--output=%s", directivePath(ctrl.AbsStdout()))
 	}
 	if ctrl.Stderr != "" {
-		fmt.Fprintf(writer, "#SBATCH --error=%s\n", directivePath(ctrl.AbsStderr()))
+		d.add("--error=%s", directivePath(ctrl.AbsStderr()))
 	}
-	if ctrl.EmailOnBegin || ctrl.EmailOnEnd || ctrl.EmailOnFail {
+	if (ctrl.EmailOnBegin || ctrl.EmailOnEnd || ctrl.EmailOnFail) && !hasFlag(specs.RemainingFlags, "--mail-type") {
 		var mailTypes []string
 		if ctrl.EmailOnBegin {
 			mailTypes = append(mailTypes, "BEGIN")
@@ -595,19 +568,19 @@ func (s *SlurmScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string
 		if ctrl.EmailOnFail {
 			mailTypes = append(mailTypes, "FAIL")
 		}
-		fmt.Fprintf(writer, "#SBATCH --mail-type=%s\n", strings.Join(mailTypes, ","))
+		d.add("--mail-type=%s", strings.Join(mailTypes, ","))
 	}
 	if ctrl.MailUser != "" {
-		fmt.Fprintf(writer, "#SBATCH --mail-user=%s\n", ctrl.MailUser)
+		d.add("--mail-user=%s", ctrl.MailUser)
 	}
 	if ctrl.Partition != "" {
-		fmt.Fprintf(writer, "#SBATCH --partition=%s\n", ctrl.Partition)
+		d.add("--partition=%s", ctrl.Partition)
 	}
 	if ctrl.Account != "" {
-		fmt.Fprintf(writer, "#SBATCH --account=%s\n", ctrl.Account)
+		d.add("--account=%s", ctrl.Account)
 	}
 	if nodes := ctrl.ExcludedNodes(); len(nodes) > 0 {
-		fmt.Fprintf(writer, "#SBATCH --exclude=%s\n", strings.Join(nodes, ","))
+		d.add("--exclude=%s", strings.Join(nodes, ","))
 	}
 
 	// Write ResourceSpec directives (only when the resources parsed)
@@ -616,15 +589,15 @@ func (s *SlurmScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string
 
 		if !rs.IsMPI() {
 			// Pure OpenMP: pin to 1 node and 1 task so --mem is unambiguous.
-			fmt.Fprintf(writer, "#SBATCH --nodes=1\n")
-			fmt.Fprintf(writer, "#SBATCH --ntasks=1\n")
+			d.add("--nodes=1")
+			d.add("--ntasks=1")
 			if rs.CpusPerTask > 0 {
-				fmt.Fprintf(writer, "#SBATCH --cpus-per-task=%d\n", rs.CpusPerTask)
+				d.add("--cpus-per-task=%d", rs.CpusPerTask)
 			}
 		} else {
-			fmt.Fprintf(writer, "#SBATCH --ntasks=%d\n", rs.GetNtasks())
+			d.add("--ntasks=%d", rs.GetNtasks())
 			if rs.Nodes > 0 {
-				fmt.Fprintf(writer, "#SBATCH --nodes=%d\n", rs.Nodes)
+				d.add("--nodes=%d", rs.Nodes)
 			}
 			// Calculate and enforce TasksPerNode when both Nodes and Ntasks are set
 			tasksPerNode := rs.TasksPerNode
@@ -633,96 +606,41 @@ func (s *SlurmScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string
 				tasksPerNode = (rs.GetNtasks() + rs.Nodes - 1) / rs.Nodes
 			}
 			if tasksPerNode > 0 {
-				fmt.Fprintf(writer, "#SBATCH --ntasks-per-node=%d\n", tasksPerNode)
+				d.add("--ntasks-per-node=%d", tasksPerNode)
 			}
 			if rs.CpusPerTask > 0 {
-				fmt.Fprintf(writer, "#SBATCH --cpus-per-task=%d\n", rs.CpusPerTask)
+				d.add("--cpus-per-task=%d", rs.CpusPerTask)
 			}
 		}
 
 		if emitMem.Get() {
 			if rs.MemPerCpuMB > 0 {
-				fmt.Fprintf(writer, "#SBATCH --mem-per-cpu=%dmb\n", rs.MemPerCpuMB)
+				d.add("--mem-per-cpu=%dmb", rs.MemPerCpuMB)
 			} else if rs.MemPerNodeMB > 0 {
-				fmt.Fprintf(writer, "#SBATCH --mem=%dmb\n", rs.MemPerNodeMB)
+				d.add("--mem=%dmb", rs.MemPerNodeMB)
 			}
 		}
 		if rs.Time > 0 {
-			fmt.Fprintf(writer, "#SBATCH --time=%s\n", formatSlurmTimeSpec(rs.Time))
+			d.add("--time=%s", formatSlurmTimeSpec(rs.Time))
 		}
 		if rs.Gpu != nil && rs.Gpu.Count > 0 {
 			if rs.Gpu.Type != "" && rs.Gpu.Type != "gpu" {
-				fmt.Fprintf(writer, "#SBATCH --gpus-per-node=%s:%d\n", rs.Gpu.Type, rs.Gpu.Count)
+				d.add("--gpus-per-node=%s:%d", rs.Gpu.Type, rs.Gpu.Count)
 			} else {
-				fmt.Fprintf(writer, "#SBATCH --gpus-per-node=%d\n", rs.Gpu.Count)
+				d.add("--gpus-per-node=%d", rs.Gpu.Count)
 			}
 		}
 		if rs.Exclusive {
-			fmt.Fprintln(writer, "#SBATCH --exclusive")
+			d.add("--exclusive")
 		}
 	}
 
 	// Array directive
-	if jobSpec.Array != nil {
-		arr := jobSpec.Array
-		r := fmt.Sprintf("1-%d", arr.Count)
-		if arr.Limit > 0 {
-			r += fmt.Sprintf("%%%d", arr.Limit)
-		}
-		fmt.Fprintf(writer, "#SBATCH --array=%s\n", r)
+	if job.Array != nil {
+		d.add("--array=%s", arrayRange(job.Array))
 	}
 
-	fmt.Fprintln(writer, "")
-
-	if specs.Spec != nil {
-		writeResourceExports(writer, specs.Spec, jobenv.Slurm.Job)
-	}
-	writeLoginNodeExport(writer)
-
-	// Array job: extract input line, set ARRAY_ARGS, and redirect output
-	var arrayRows map[string]string
-	if jobSpec.Array != nil {
-		writeArrayBlock(writer, "$SLURM_ARRAY_TASK_ID",
-			jobSpec.Array.InputFile, outputDir, safeJobName(jobSpec.Name),
-			jobSpec.Array.Count, arraySeparateOutput)
-		arrayRows = map[string]string{
-			"Array Job ID": "$SLURM_ARRAY_JOB_ID",
-			"Array Index":  "$SLURM_ARRAY_TASK_ID",
-			"Array File":   arrayFileRef,
-			"Array Args":   "$ARRAY_ARGS",
-		}
-	}
-
-	// Print job information at start
-	jobIDVar := "$SLURM_JOB_ID"
-	if jobSpec.Array != nil {
-		jobIDVar = "$SLURM_ARRAY_JOB_ID"
-	}
-	writeJobHeader(writer, jobIDVar, specs, units.FormatTimeDetail, jobSpec.Metadata, arrayRows)
-	fmt.Fprintln(writer, "")
-
-	// Write the command and capture exit code
-	fmt.Fprintln(writer, jobSpec.Command)
-	fmt.Fprintln(writer, "_EXIT_CODE=$?")
-
-	// Print completion info
-	fmt.Fprintln(writer, "")
-	writeJobFooter(writer, jobIDVar)
-
-	// Self-dispose: remove this script file (unless in debug mode or KeepScript)
-	if !utils.DebugMode && !jobSpec.KeepScript {
-		fmt.Fprintf(writer, "rm -f %s\n", utils.ShellWord(scriptPath))
-	}
-
-	// Exit with command's exit code
-	fmt.Fprintln(writer, "exit $_EXIT_CODE")
-
-	// Make executable
-	if err := utils.MakeExecutable(scriptPath); err != nil {
-		return "", NewScriptCreationError(jobSpec.Name, scriptPath, err)
-	}
-
-	return scriptPath, nil
+	return d, nil
 }
 
 // buildSlurmDepFlag returns the --dependency flag string for sbatch, or "" if deps is empty.
@@ -1080,71 +998,34 @@ func readSlurmTime(s string) (time.Duration, error) {
 //   - "gpu:2" and "a100:1"
 //   - "gpu:a100:2"
 //   - a MIG profile such as "nvidia_h100_80gb_hbm3_1g.10gb", with an optional ":count"
+//   - Several GPU types in one value are an error, and so is a count that is not a whole number.
 func parseSlurmGpu(gpuStr string) (*GpuSpec, error) {
 	if gpuStr == "" {
 		return nil, nil
 	}
-
-	spec := &GpuSpec{
-		Raw:   gpuStr,
-		Count: 1,
+	if strings.ContainsAny(gpuStr, ", \t") {
+		return nil, fmt.Errorf("%w: more than one GPU type", ErrInvalidGpuSpec)
 	}
-
-	// Check if this is a MIG profile (contains dots and underscores)
-	// MIG format: nvidia_h100_80gb_hbm3_1g.10gb or nvidia_h100_80gb_hbm3_1g.10gb:2
-	if strings.Contains(gpuStr, ".") && strings.Contains(gpuStr, "_") {
-		// This looks like a MIG profile
-		parts := strings.Split(gpuStr, ":")
-		if len(parts) == 1 {
-			// Just the MIG profile name
-			spec.Type = parts[0]
-			spec.Count = 1
-		} else if len(parts) == 2 {
-			// MIG profile with count
-			spec.Type = parts[0]
-			if count, err := strconv.Atoi(parts[1]); err == nil {
-				spec.Count = count
-			}
-		}
-		return spec, nil
-	}
-
+	spec := &GpuSpec{Raw: gpuStr, Type: "gpu", Count: 1}
 	parts := strings.Split(gpuStr, ":")
-
-	switch len(parts) {
-	case 1:
-		if count, err := strconv.Atoi(parts[0]); err == nil {
-			spec.Count = count
-			spec.Type = "gpu"
-		} else {
-			spec.Type = parts[0]
-			spec.Count = 1
-		}
-
-	case 2:
-		spec.Type = parts[0]
-		if count, err := strconv.Atoi(parts[1]); err == nil {
-			spec.Count = count
-		}
-
-	case 3:
-		spec.Type = parts[1]
-		if count, err := strconv.Atoi(parts[2]); err == nil {
-			spec.Count = count
-		}
-
-	default:
-		lastColon := strings.LastIndex(gpuStr, ":")
-		if lastColon > 0 {
-			spec.Type = gpuStr[:lastColon]
-			if count, err := strconv.Atoi(gpuStr[lastColon+1:]); err == nil {
-				spec.Count = count
+	if len(parts) > 1 || strings.Trim(gpuStr, "0123456789") == "" {
+		last := parts[len(parts)-1]
+		count, err := strconv.Atoi(last)
+		if err != nil {
+			if parts[0] != "gpu" || len(parts) != 2 {
+				return nil, fmt.Errorf("%w: %q is not a GPU count", ErrInvalidGpuSpec, last)
 			}
-		} else {
-			spec.Type = gpuStr
+			spec.Type = last // "gpu:a100" is one a100
+			return spec, nil
 		}
+		spec.Count, parts = count, parts[:len(parts)-1]
 	}
-
+	if len(parts) > 1 && parts[0] == "gpu" {
+		parts = parts[1:]
+	}
+	if len(parts) > 0 {
+		spec.Type = strings.Join(parts, ":")
+	}
 	return spec, nil
 }
 
@@ -1189,50 +1070,19 @@ func (s *SlurmScheduler) GetJobResources() *ResourceSpec {
 	return res
 }
 
-// GetJobStatus returns the current status of the given SLURM job ID.
-// Uses squeue --format=%T; returns JobStatusUnknown conservatively when squeue is unavailable or times out.
-// squeue only lists active jobs; empty output means the job has finished or is absent.
-func (s *SlurmScheduler) GetJobStatus(ctx context.Context, jobID string) (JobStatus, error) {
-	squeueBin := siblingBin(s.sbatchBin, "squeue")
-	if squeueBin == "" {
-		return JobStatusUnknown, nil // conservative: can't check
-	}
-	out, err := runCommand(ctx, "SLURM", "job-status", squeueBin, "-j", jobID, "--noheader", "--format=%T")
-	if err != nil {
-		// squeue exits non-zero when the job ID is no longer known (completed/cancelled).
-		// "Invalid job id" covers both old IDs and IDs that never existed.
-		if strings.Contains(strings.ToLower(string(out)), "invalid job id") {
-			return JobStatusDone, nil
-		}
-		return JobStatusUnknown, nil // conservative: timeout or unavailable
-	}
-	state := strings.TrimSpace(string(out))
-	if state == "" {
-		return JobStatusDone, nil // not in queue → finished or absent
-	}
-	switch strings.ToUpper(state) {
-	case "PENDING", "CONFIGURING", "STAGE_IN":
-		return JobStatusPending, nil
-	default: // RUNNING, COMPLETING, STAGE_OUT, or any other active state
-		return JobStatusRunning, nil
-	}
+// slurmZero reports whether a memory value is zero, such as "0" or "0G".
+func slurmZero(value string) bool {
+	mb, err := parseMemoryMB(value)
+	return err == nil && mb == 0 && strings.Trim(value, "0KMGTBkmgtb") == ""
 }
 
-// CancelJob cancels the SLURM job with the given ID using scancel.
-// A failed command is an error, whether the job is already gone or the scheduler did not answer.
-func (s *SlurmScheduler) CancelJob(ctx context.Context, jobID string) error {
-	scancelBin := siblingBin(s.sbatchBin, "scancel")
-	if scancelBin == "" {
-		return fmt.Errorf("scancel not found")
+// slurmNoTimeLimit reports whether a time value asks for no limit.
+func slurmNoTimeLimit(value string) bool {
+	if strings.EqualFold(value, "UNLIMITED") || strings.EqualFold(value, "INFINITE") {
+		return true
 	}
-	out, err := runCommand(ctx, "SLURM", "cancel-job", scancelBin, jobID)
-	if err != nil {
-		if _, ok := err.(*TimeoutError); ok {
-			return err
-		}
-		return NewClusterError("SLURM", "cancel job", fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out))))
-	}
-	return nil
+	d, err := readSlurmTime(value)
+	return err == nil && d == 0
 }
 
 // newSlurmParser returns a scheduler that only reads directives, with no scheduler installed.

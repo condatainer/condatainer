@@ -134,7 +134,7 @@ func TestAQueuedRunOutlivesItsWalltime(t *testing.T) {
 		return len(runs) == 1
 	}
 
-	scheduler.SetActiveScheduler(cancelScheduler{status: scheduler.JobStatusPending})
+	scheduler.SetActiveScheduler(cancelScheduler{state: scheduler.JobPending})
 	add("queued")
 	if !alive("queued") {
 		t.Error("a job still in the queue was closed")
@@ -148,7 +148,7 @@ func TestAQueuedRunOutlivesItsWalltime(t *testing.T) {
 	if alive("expired") {
 		t.Error("a job past its walltime is still listed")
 	}
-	scheduler.SetActiveScheduler(cancelScheduler{status: scheduler.JobStatusDone})
+	scheduler.SetActiveScheduler(cancelScheduler{state: scheduler.JobNotFound})
 	add("cancelled")
 	if alive("cancelled") {
 		t.Error("a queued job the scheduler no longer has is still listed")

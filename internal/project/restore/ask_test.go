@@ -219,8 +219,12 @@ func (runningScheduler) GetCurrentJobID() string { return "" }
 
 func (runningScheduler) GetType() scheduler.SchedulerType { return scheduler.SchedulerSLURM }
 
-func (runningScheduler) GetJobStatus(context.Context, string) (scheduler.JobStatus, error) {
-	return scheduler.JobStatusRunning, nil
+func (runningScheduler) States(_ context.Context, ids []string) (map[string]scheduler.JobState, error) {
+	states := map[string]scheduler.JobState{}
+	for _, id := range ids {
+		states[id] = scheduler.JobRunning
+	}
+	return states, nil
 }
 
 // A rebuild another producer holds asks nothing, nor does a build dependency only it would use.

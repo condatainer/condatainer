@@ -477,9 +477,9 @@ func (b *BuildObject) abandonedLock() (*BuildLockInfo, error) {
 
 	statusHint := ""
 	switch jobStatus {
-	case scheduler.JobStatusPending:
+	case scheduler.JobPending:
 		statusHint = fmt.Sprintf(" (job %s is pending in queue)", info.JobID)
-	case scheduler.JobStatusRunning:
+	case scheduler.JobRunning:
 		if info.JobID != "" {
 			statusHint = fmt.Sprintf(" (job %s is running)", info.JobID)
 		} else if info.PID != 0 {

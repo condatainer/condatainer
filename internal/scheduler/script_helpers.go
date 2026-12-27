@@ -1,15 +1,15 @@
 package scheduler
 
 import (
-	"bufio"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
-	"time"
 	"unicode"
 
 	"log/slog"
@@ -40,17 +40,70 @@ func readFileLines(path string) ([]string, error) {
 	return scanLines(file)
 }
 
-// scanLines returns the lines of a script, without their endings.
+// scanLines returns the lines of a script, without their endings. A line may have any length, since a script can hold a payload.
 func scanLines(r io.Reader) ([]string, error) {
-	var lines []string
-	scanner := bufio.NewScanner(r)
-	for scanner.Scan() {
-		lines = append(lines, scanner.Text())
-	}
-	if err := scanner.Err(); err != nil {
+	data, err := io.ReadAll(r)
+	if err != nil {
 		return nil, fmt.Errorf("error reading script: %w", err)
 	}
+	var lines []string
+	for line := range strings.Lines(string(data)) {
+		lines = append(lines, strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r"))
+	}
 	return lines, nil
+}
+
+// splitDirective splits the text of a directive into its options, since a scheduler reads several from one line.
+//   - An option starts at a "-" and a letter after a space, outside quotes. Other words stay with the option before them.
+//   - A value after a tab or several spaces is written after one space.
+//   - attached matches a short option with its value joined to it, such as "-c8", which becomes "-c 8".
+func splitDirective(text string, attached *regexp.Regexp) []string {
+	var options []string
+	var quote byte
+	start := 0
+	for i := 0; i < len(text); i++ {
+		switch c := text[i]; {
+		case c == '\\':
+			i++
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			}
+		case c == '"' || c == '\'':
+			quote = c
+		case (c == ' ' || c == '\t') && startsOption(text[i+1:]):
+			options = append(options, text[start:i])
+			start = i + 1
+		}
+	}
+	options = append(options, text[start:])
+
+	var out []string
+	for _, option := range options {
+		option = strings.TrimSpace(option)
+		if option == "" {
+			continue
+		}
+		if attached.MatchString(option) {
+			option = option[:2] + " " + option[2:]
+		}
+		if i := strings.IndexAny(option, " \t="); i > 0 && option[i] != '=' && option[0] == '-' {
+			option = option[:i] + " " + strings.TrimSpace(option[i:])
+		}
+		out = append(out, option)
+	}
+	return out
+}
+
+// startsOption reports whether text starts with "-x" or "--x", x a letter, so a negative number does not.
+func startsOption(text string) bool {
+	name := strings.TrimPrefix(strings.TrimPrefix(text, "-"), "-")
+	return len(name) < len(text) && name != "" && unicode.IsLetter(rune(name[0]))
+}
+
+// hasFlag reports whether one of flags sets any of the prefixes.
+func hasFlag(flags []string, prefixes ...string) bool {
+	return slices.ContainsFunc(flags, func(flag string) bool { return flagMatches(flag, prefixes...) })
 }
 
 // headerLines returns the header block of a script: the lines a scheduler reads directives from.
@@ -94,7 +147,7 @@ func parseScript(
 		SpecErr:         specErr,
 		Control:         rc,
 		HasDirectives:   len(directives) > 0,
-		NativeResources: rs == nil || len(remaining) < len(unconsumed),
+		NativeResources: rs == nil || !slices.Equal(remaining, unconsumed),
 		RawFlags:        directives,
 		RemainingFlags:  remaining,
 	}, nil
@@ -153,14 +206,6 @@ func flagScanInt(flag string, dest *int, prefixes ...string) (bool, error) {
 	return flagScan(flag, dest, strconv.Atoi, prefixes...)
 }
 
-// createScriptFile creates a job file. With unique it fails with os.ErrExist when the path is taken, and never overwrites it.
-func createScriptFile(path string, unique bool) (*os.File, error) {
-	if unique {
-		return utils.CreateFileNew(path)
-	}
-	return utils.CreateFileWritable(path)
-}
-
 // safeJobName converts a job name to a filesystem-safe string by replacing "/" with "--".
 func safeJobName(name string) string {
 	return strings.ReplaceAll(name, "/", "--")
@@ -176,111 +221,6 @@ func absPath(path string) string {
 		return abs
 	}
 	return path
-}
-
-// writeJobHeader writes the job info echo block.
-//   - With JobHome set it first replaces HOME, saving the current one in CNT_REAL_HOME.
-//   - jobIDVar is the shell expression for the job ID.
-//   - Resource lines print only when specs.Spec is set, and specs.ScriptPath when present.
-//   - A job with one rank prints its node name. An MPI job does not, since the script runs on one of its nodes only.
-//   - formatTime renders rs.Time for a person to read, as the footer does. nil skips that line.
-//   - Names, paths and metadata values print as written. The job's shell reads jobIDVar and the values of expanded.
-func writeJobHeader(w io.Writer, jobIDVar string, specs *ScriptSpecs, formatTime func(time.Duration) string, metadata, expanded map[string]string) {
-	if JobHome != "" {
-		fmt.Fprintln(w, "# Replace HOME (home_override)")
-		fmt.Fprintf(w, "export %s=\"${%s:-${HOME:-}}\"\n", utils.EnvRealHome, utils.EnvRealHome)
-		fmt.Fprintf(w, "export HOME=%s\n", utils.ShellQuote(JobHome))
-		fmt.Fprintln(w, "mkdir -p \"$HOME\"")
-	}
-	fmt.Fprintln(w, "# Print job information")
-	fmt.Fprintln(w, "_START_TIME=$SECONDS")
-	// io.WriteString, not Fprintln: the line holds printf directives for the shell.
-	io.WriteString(w, "_format_time() { local s=$1 d=$(($1/86400)); if [ $d -gt 0 ]; then printf '%d-' $d; s=$((s%86400)); fi; printf '%02d:%02d:%02d' $((s/3600)) $((s%3600/60)) $((s%60)); }\n") //nolint:errcheck
-	fmt.Fprintln(w, "echo \"========================================\"")
-	fmt.Fprintf(w, "echo \"Job ID:     %s\"\n", jobIDVar)
-	jobName := ""
-	if specs != nil {
-		jobName = specs.Control.JobName
-	}
-	writeEcho(w, "Job Name:   "+jobName)
-	if specs != nil && specs.ScriptPath != "" {
-		writeEcho(w, "Script:     "+specs.ScriptPath)
-	}
-
-	// Extract ResourceSpec (may be nil when the resources did not parse)
-	rs := (*ResourceSpec)(nil)
-	if specs != nil {
-		rs = specs.Spec
-	}
-	isMPI := rs != nil && rs.GetNtasks() > 1
-	if !isMPI {
-		fmt.Fprintln(w, "echo \"Node:       ${HOSTNAME:-$(hostname)}\"")
-	}
-	if rs != nil {
-		nodes := rs.Nodes
-		if nodes <= 0 {
-			nodes = 1
-		}
-		cpuLabel, memLabel := "CPUs:      ", "Mem:       "
-		if isMPI {
-			fmt.Fprintf(w, "echo \"Nodes:      %d\"\n", nodes)
-			fmt.Fprintf(w, "echo \"Ranks:      %d\"\n", rs.GetNtasks())
-			if rs.TasksPerNode > 0 {
-				fmt.Fprintf(w, "echo \"Ranks/Node: %d\"\n", rs.TasksPerNode)
-			}
-			cpuLabel, memLabel = "CPUs/Rank: ", "Mem/Rank:  "
-		}
-		if rs.CpusPerTask > 0 {
-			fmt.Fprintf(w, "echo \"%s %d\"\n", cpuLabel, rs.CpusPerTask)
-		}
-		if memPerTaskMB := rs.GetMemPerTaskMB(); memPerTaskMB > 0 {
-			fmt.Fprintf(w, "echo \"%s %s\"\n", memLabel, units.FormatSizeInput(memPerTaskMB))
-		}
-		if rs.Time > 0 && formatTime != nil {
-			fmt.Fprintf(w, "echo \"Time:       %s\"\n", formatTime(rs.Time))
-		}
-	}
-	fmt.Fprintln(w, "echo \"PWD:        $(pwd)\"")
-	width := 0
-	for _, values := range []map[string]string{metadata, expanded} {
-		for key := range values {
-			width = max(width, len(key))
-		}
-	}
-	row := func(key, value string) string {
-		return fmt.Sprintf("%s:%s %s", key, strings.Repeat(" ", width-len(key)+4), value)
-	}
-	for key, value := range metadata {
-		if value != "" {
-			writeEcho(w, row(key, value))
-		}
-	}
-	for key, value := range expanded {
-		fmt.Fprintf(w, "echo \"%s\"\n", row(key, value))
-	}
-	fmt.Fprintf(w, "%s\n", "echo \"Started:    $(date '+%Y-%m-%d %T')\"")
-	fmt.Fprintln(w, "echo \"========================================\"")
-	// Per-job proxy: start tunnel back to the submitting login node.
-	// A failed start prints its reason to the job log and does not fail the job.
-	if specs != nil && specs.ProxyVia != "" {
-		fmt.Fprintf(w, "%s proxy start --via %s || true\n", utils.SelfCommand(), specs.ProxyVia)
-	}
-}
-
-// writeEcho writes a command that prints line as written.
-func writeEcho(w io.Writer, line string) {
-	fmt.Fprintf(w, "echo %s\n", utils.ShellQuote(line))
-}
-
-// writeJobFooter writes the job completion footer echo block to w.
-// jobIDVar is the shell expression for the job ID (e.g. "$SLURM_JOB_ID").
-func writeJobFooter(w io.Writer, jobIDVar string) {
-	fmt.Fprintln(w, "echo \"========================================\"")
-	fmt.Fprintf(w, "echo \"Job ID:    %s\"\n", jobIDVar)
-	fmt.Fprintln(w, "echo \"Elapsed:   $(_format_time $(($SECONDS - $_START_TIME)))\"")
-	fmt.Fprintf(w, "%s\n", "echo \"Completed: $(date '+%Y-%m-%d %T')\"")
-	fmt.Fprintln(w, "echo \"Exit Code: $_EXIT_CODE\"")
-	fmt.Fprintln(w, "echo \"========================================\"")
 }
 
 // arrayFileRef names the --array file in text the job's shell expands.
@@ -331,37 +271,6 @@ for ((_i = 0; _i < ${#ARRAY_ARGS}; _i++)); do
 done
 if [[ -n $_w ]]; then _ARRAY_ARGV+=("$_w"); fi
 `
-
-// writeArrayBlock writes the block that extracts this task's line from inputFile into ARRAY_ARGS, splits it into _ARRAY_ARGV, and redirects output to logDir.
-//   - inputFile, logDir and jobName are literal text.
-//   - Call it after the scheduler directives and before writeJobHeader.
-//   - taskIDVar is the 1-based task index expression, also the sed line number.
-//   - Log names use jobName, the index padded to the width of count, and _ARRAY_TAG.
-//   - _ARRAY_TAG is ARRAY_ARGS made filename-safe: non-alphanumerics become "_", runs squeeze, capped at 40 characters.
-//   - Combined output goes to .log, or to .out and .err when separateOutput is set.
-func writeArrayBlock(w io.Writer, taskIDVar, inputFile, logDir, jobName string,
-	count int, separateOutput bool) {
-
-	padWidth := len(fmt.Sprintf("%d", count))
-	fmt.Fprintln(w, "# Array job: extract input and redirect output")
-	fmt.Fprintf(w, "_ARRAY_IDX=%s\n", taskIDVar)
-	fmt.Fprintf(w, "_ARRAY_FILE=%s\n", utils.ShellWord(inputFile))
-	fmt.Fprintf(w, "ARRAY_ARGS=$(sed -n \"${_ARRAY_IDX}p\" %s)\n", utils.ShellWord(inputFile))
-	fmt.Fprintln(w, `ARRAY_ARGS=${ARRAY_ARGS%$'\r'}`) // a Windows line ending
-	fmt.Fprintln(w, "export ARRAY_ARGS")
-	io.WriteString(w, arraySplit) //nolint:errcheck
-	fmt.Fprintf(w, "_ARRAY_TAG=$(printf '%%s' \"$ARRAY_ARGS\" | tr -cs '[:alnum:]_-' '_' | cut -c1-40)\n")
-	fmt.Fprintln(w, "_ARRAY_TAG=${_ARRAY_TAG%_}")
-	fmt.Fprintf(w, "_PADDED_IDX=$(printf \"%%0%dd\" \"$_ARRAY_IDX\")\n", padWidth)
-
-	logBase := utils.ShellWord(logDir+"/"+jobName) + "\"_${_PADDED_IDX}_${_ARRAY_TAG}\""
-	if separateOutput {
-		fmt.Fprintf(w, "exec > %s.out 2> %s.err\n", logBase, logBase)
-	} else {
-		fmt.Fprintf(w, "exec &> %s.log\n", logBase)
-	}
-	fmt.Fprintln(w)
-}
 
 // parseMemoryMB reads a memory a scheduler wrote, such as "8G", "1024M" or "512K", in MB.
 //   - A bare number is MB, as in a scheduler's own directives and output. What a person types is read by units.ParseSizeInput.
@@ -422,15 +331,4 @@ func unquotePath(value string) string {
 		}
 	}
 	return b.String()
-}
-
-// checkJobLines refuses a job whose name, paths or accounting values hold a control character: a newline would end the line they are written in.
-func checkJobLines(jobSpec *JobSpec, outputDir string) error {
-	c := jobSpec.Specs.Control
-	for _, value := range []string{jobSpec.Name, outputDir, c.JobName, c.WorkDir, c.AbsStdout(), c.AbsStderr(), c.Partition, c.Account, c.MailUser} {
-		if strings.ContainsFunc(value, unicode.IsControl) {
-			return fmt.Errorf("%w: %q", ErrControlChar, value)
-		}
-	}
-	return nil
 }

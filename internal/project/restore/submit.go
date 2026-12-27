@@ -427,10 +427,10 @@ func (j *jobs) launch(ctx context.Context, root string, entry *lock.Entry, step 
 		Specs:          specs,
 		DepJobIDs:      depIDs,
 		OverrideOutput: true,
-		Metadata: map[string]string{
-			"Target":   entry.Manifest.Name,
-			"Identity": step.Identity.Digest(),
-			"Project":  root,
+		Metadata: []scheduler.HeaderRow{
+			{Name: "Target", Value: entry.Manifest.Name},
+			{Name: "Identity", Value: step.Identity.Digest()},
+			{Name: "Project", Value: root},
 		},
 	}
 	scriptPath, err := j.sched.CreateScriptWithSpec(jobSpec, build.LogsDir())

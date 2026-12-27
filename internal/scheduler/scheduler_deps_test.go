@@ -1,7 +1,12 @@
 package scheduler
 
 import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -326,6 +331,47 @@ func TestBuildLsfArgs(t *testing.T) {
 				t.Errorf("buildLsfArgs() = %v; want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+// Jobs 1 and 2 have ended, 3 runs, 4 has no record, and 5 gets no answer.
+func TestPbsDependencyOnAnEndedJob(t *testing.T) {
+	dir := t.TempDir()
+	for name, script := range map[string]string{
+		"qstat": `case "$*" in
+"-f 1" | "-f 2") echo "qstat: Job has finished" >&2; exit 35 ;;
+"-x -f 1") printf 'job_state = F\nExit_status = 0\n' ;;
+"-x -f 2") printf 'job_state = F\nExit_status = 1\n' ;;
+"-f 3") echo 'job_state = R' ;;
+"-f 4") echo "qstat: Unknown Job Id 4" >&2; exit 153 ;;
+*) echo "cannot connect" >&2; exit 255 ;;
+esac`,
+		"qsub": `echo "$*" >"` + dir + `/args"; echo 9.srv`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		dep     Dependency
+		args    string // what qsub is given
+		refused bool
+	}{
+		{Dependency{DependencyAfterOK, []string{"1"}}, "j.pbs", false},
+		{Dependency{DependencyAfterOK, []string{"1", "3"}}, "-W depend=afterok:3 j.pbs", false},
+		{Dependency{DependencyAfterOK, []string{"3", "2"}}, "", true},
+		{Dependency{DependencyAfterNotOK, []string{"2"}}, "j.pbs", false},
+		{Dependency{DependencyAfterNotOK, []string{"1"}}, "", true},
+		{Dependency{DependencyAfterAny, []string{"1", "2"}}, "j.pbs", false},
+		{Dependency{DependencyAfterAny, []string{"4"}}, "", true},
+		{Dependency{DependencyAfterOK, []string{"5"}}, "-W depend=afterok:5 j.pbs", false},
+	} {
+		os.Remove(filepath.Join(dir, "args"))
+		_, err := NewPbsScheduler(filepath.Join(dir, "qsub")).Submit(context.Background(), "j.pbs", []Dependency{c.dep})
+		args, _ := os.ReadFile(filepath.Join(dir, "args"))
+		if errors.Is(err, ErrDependencyEnded) != c.refused || (err != nil) != c.refused || strings.TrimSpace(string(args)) != c.args {
+			t.Errorf("%v: qsub %q, err %v; want %q, refused %v", c.dep, args, err, c.args, c.refused)
+		}
 	}
 }
 

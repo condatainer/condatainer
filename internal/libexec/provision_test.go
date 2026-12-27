@@ -2,6 +2,7 @@ package libexec
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -191,6 +192,32 @@ func writeFakeVersionBin(t *testing.T, bin, name, output string) {
 	script := "#!/bin/sh\ncat <<'EOF'\n" + output + "EOF\n"
 	if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0755); err != nil {
 		t.Fatalf("failed to write stub %s: %v", name, err)
+	}
+}
+
+// What the loader prints is never read as the version of the tool.
+func TestCheckFloorOnAnUnsupportedLibc(t *testing.T) {
+	for name, c := range map[string]struct{ script, want string }{
+		"old glibc":        {"#!/bin/sh\necho \"$0: /lib64/libc.so.6: version \\`GLIBC_2.28' not found (required by $0)\" >&2\nexit 1\n", "glibc 2.28"},
+		"no loader":        {"#!/no/such/loader\n", "musl"},
+		"musl with a shim": {"#!/bin/sh\necho \"Error relocating $0: fcntl64: symbol not found\" >&2\nexit 127\n", "musl"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "apptainer")
+			if err := os.WriteFile(path, []byte(c.script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := CheckFloor(context.Background(), path, "apptainer"); !errors.Is(err, ErrUnsupportedLibc) || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("CheckFloor = %v, want ErrUnsupportedLibc with %q", err, c.want)
+			}
+			if v := binaryVersion(path, "apptainer"); v != "" {
+				t.Errorf("version = %q, want none", v)
+			}
+		})
+	}
+	missing := filepath.Join(t.TempDir(), "apptainer")
+	if err := CheckFloor(context.Background(), missing, "apptainer"); err == nil || errors.Is(err, ErrUnsupportedLibc) {
+		t.Errorf("CheckFloor on no file = %v, want an error that does not blame the C library", err)
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/nodeproc"
@@ -51,6 +52,10 @@ func waitingServer(t *testing.T) (int, <-chan struct{}) {
 	ended := make(chan struct{})
 	go func() { c.Wait(); close(ended) }() //nolint:errcheck
 	t.Cleanup(func() { stdin.Close(); <-ended })
+	// A process that just started has no command line to read for a moment.
+	for proc := (&config.ServerState{PID: c.Process.Pid}).Proc(); !proc.RunsHere(); {
+		time.Sleep(time.Millisecond)
+	}
 	return c.Process.Pid, ended
 }
 

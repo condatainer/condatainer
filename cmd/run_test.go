@@ -578,6 +578,23 @@ func TestRunRefusalsOfMoreThanOneRank(t *testing.T) {
 	}
 }
 
+// The mpiexec that PBS ships needs a real one, so it is passed over wherever it is on PATH.
+func TestDetectMpiPassesOverThePbsWrapper(t *testing.T) {
+	pbs, mpi := t.TempDir(), t.TempDir()
+	for dir, body := range map[string]string{pbs: "#!/bin/sh\nlogerr \"unexpected error - no non-PBS mpiexec in PATH\"\n", mpi: "#!/bin/sh\n"} {
+		if err := os.WriteFile(filepath.Join(dir, "mpiexec"), []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mpiexec := filepath.Join(mpi, "mpiexec")
+	for path, want := range map[string]string{pbs: "", pbs + ":" + mpi: mpiexec, mpi + ":" + pbs: mpiexec} {
+		t.Setenv("PATH", path)
+		if got, ok := detectMpi(); got != want || ok != (want != "") {
+			t.Errorf("PATH=%s: detectMpi = %q, %v; want %q", path, got, ok, want)
+		}
+	}
+}
+
 // A flag that needs a job is refused when none is submitted.
 func TestRunRefusesAFlagThatNeedsAJob(t *testing.T) {
 	setPlace(t, false, false)

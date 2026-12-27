@@ -4,8 +4,10 @@ One interface over SLURM, PBS, LSF and HTCondor: submit, parse a script's direct
 
 - What was run on a real system:
   - SLURM is the tested target, run on a cluster.
-  - HTCondor was run end to end in a docker container: submit, status, partitions and the variables a job gets.
-  - PBS was run in a docker container: submit, job ids, job history, the job script and its log, and the variables a job gets.
+  - HTCondor 26.0.3 was run end to end in a docker container: submit, arrays, status, cancel, partitions and the variables a job gets.
+  - PBS Pro 19.0.0 and OpenPBS 23.06.06 were run in docker containers: submit, arrays, dependencies, status, cancel, partitions and the variables a job gets.
+    - A job ran in a container on OpenPBS only, since the PBS Pro image has a glibc older than Apptainer needs.
+    - MPI ran on OpenPBS, with MPICH and with Open MPI built for PBS, on one machine and across two.
   - LSF was never run. Its code was written from IBM's documentation.
 - What belongs to one scheduler is in its own section at the end: Slurm, PBS, LSF and HTCondor.
 
@@ -21,7 +23,10 @@ One interface over SLURM, PBS, LSF and HTCondor: submit, parse a script's direct
 - A directive that changes the CPUs, ranks or nodes a job gets, in a way the geometry cannot hold, leaves the script unparsed.
   - Passing it through would make the exported `NCPU`, `MEM` and `NRANK` wrong.
   - Other directives pass through as written.
-- `RawFlags` keeps every original directive. Only what is not absorbed goes to `RemainingFlags`.
+- A line may hold several options, and a short option its value joined, as the scheduler reads them.
+  - An option that is not read is written before the values CondaTainer writes, which replace it. So an unread form of a resource is lost, not only unknown.
+- The part of a line with no field passes through, and the rest is read.
+- `RawFlags` keeps every original directive, one option each. Only what is not absorbed goes to `RemainingFlags`.
 
 ## Resource priority
 
@@ -178,6 +183,11 @@ Both sides.
 - A state the map does not know is `unknown`, never a guess.
 - An exit code is reported only when the job's own program ended it.
   - When the scheduler ended the job, the code is its kill, and its tools can disagree on it.
+- A job counts as gone only when the scheduler says so about that ID. A build lock is freed and a helper is closed on that answer.
+  - A failed or timed-out call says nothing about the job, whatever tool made it.
+  - A tool whose words for a missing job are not known always gives a failure. A stale lock is then removed by hand, which is better than two builds of one target.
+- A failed cancel is an error with the tool's message. The caller asks for the state to learn whether the job is gone.
+- A job is asked about only on a host with its scheduler type, since IDs of two schedulers can be equal.
 - An ID with no record is `notfound`, never `success`.
   - A failed history call is `unknown`, unless the site says it keeps no history.
 - A waiting job's start and a running job's end are estimates, so they are not reported.
@@ -219,6 +229,8 @@ Both sides.
 
 - `kinds` is the one list of schedulers, in search order. A new scheduler is a row in it.
   - `jobenv` keeps its own list, since it may import no other package. A test holds the two together.
+- One function writes every job script, and a row supplies only what its scheduler does differently.
+  - A fix to the shared text reaches the schedulers that nobody here can run.
 
 ## Settings
 
@@ -234,12 +246,20 @@ Both sides.
 - `config init` does not save the command it finds. The search is fast, and a saved path turns it off after the site moves the scheduler.
 - `qsub` with `SGE_ROOT` set is Grid Engine's. It is refused, since it does not read PBS directives.
 
+## Scheduler commands
+
+- A command stopped at `scheduler.timeout` may be a site's wrapper script. Its child is left to end by itself.
+  - Killing the whole process group needs a group of its own, and then Ctrl-C in a terminal no longer reaches the command.
+
 # Slurm
 
 ## Directives
 
 - A SLURM directive that changes the CPUs, ranks or nodes a job gets, in a way the geometry cannot hold, leaves the script unparsed.
   - A `--nodelist` longer than `--nodes` is one, since it raises the node count.
+- `--mem=0`, `--mem-per-cpu=0` and a time of zero or `UNLIMITED` mean all of it, which no figure can hold. They pass through, and the job then exports no `MEM`.
+- `--gpus=N` with no node count and one rank is N GPUs on one node, since one process uses the GPUs of its own node only.
+- Several GPU types in one request leave the script unparsed, since a job has one GPU type.
 
 ## Job variables
 
@@ -279,7 +299,9 @@ Both sides.
   - `scancel` with the controller unreachable exits 8 and prints `Unable to contact slurm controller (connect failure)`.
   - `squeue -j` exits 1 for an ID with no record, and prints `Invalid job id specified`. With the controller unreachable it exits 1 and prints `Unable to contact slurm controller (connect failure)`.
   - Only the output text tells a gone job from an unreachable controller, for `squeue`.
-- `CancelJob` returns the error of any failed `scancel`. A caller asks `GetJobStatus` whether the job is gone, and keeps the run when the answer is not.
+- Measured on Slurm 26.11:
+  - `squeue -j` with several IDs exits 0, prints the ones it knows and leaves out the others.
+  - `squeue` applies a user's `SQUEUE_STATES`, `SQUEUE_PARTITION` and `SQUEUE_USERS` to a call that names a job, and then prints nothing for a live one.
 
 ## Excluded nodes
 
@@ -324,6 +346,43 @@ Both sides.
   - A read value that differs has no field in the spec, so the script is unparsed.
   - A script that wants other thread counts sets `OMP_NUM_THREADS` in its body.
 - A PBS time is `[[HH:]MM:]SS`, so a bare number is seconds and `1:30` is a minute and a half.
+
+## MPI
+
+- PBS ships its own `mpiexec` and adds its directory to every `PATH`. It only starts another `mpiexec`, and a job without one fails.
+  - So it is not taken as the host's MPI, and the real one is called directly.
+
+## Arrays
+
+- PBS Pro 19.0.0 refuses a limit, `-J 1-5%2`, and OpenPBS 23.06.06 takes and obeys it. The first version with it is not known.
+  - The version is not checked. `qsub` refuses with `illegal -J value`, and the error says to submit without the limit.
+  - The limit is never dropped, since the user set it to protect something.
+- Both refuse a range of one task, `-J 1-1`. An `--array` file of one line is submitted as a plain job.
+- `PBS_JOBID` is the ID of the task, `7[2].server`. `PBS_ARRAY_ID` is the array's, `7[].server`, the ID `qsub` printed.
+
+## Dependencies
+
+- `qsub` exits 0 for a job that waits for an ended one, so its answer says nothing.
+  - With no job history, both versions drop the new job without a message.
+  - With history, PBS Pro 19.0.0 holds it for ever, even when the first job succeeded. OpenPBS 23.06.06 runs it.
+- So the state of each job is read before `qsub`. A dependency that is already met is not written, and one that can never be met is refused.
+- An ID with no record is refused, `afterany` included. The job may have ended, or the ID may be wrong.
+- A job that ends between the check and `qsub` is still lost with no history. Nothing in PBS closes that gap.
+
+## Jobs and cancel
+
+- Measured on PBS Pro 19.0.0 and OpenPBS 23.06.06:
+  - `qstat -f` exits 153 with `Unknown Job Id` for an ID with no record. With no job history, that is every ended job.
+  - It exits 35 with `Job has finished` for an ended job in the history. `qstat -x -f` then has its `Exit_status`.
+  - It exits 255 with `cannot connect to server` when the server is stopped.
+  - `qstat -x` with no job history exits 0 and prints nothing on stdout, for a running job too. So `qstat -f` is asked first.
+  - `qdel` uses the same codes and words for a job that is gone. A stopped server is exit 111 or 162, by version.
+- A job is taken as gone on the exit status and the words together, since a site can wrap `qstat`.
+
+## Queues
+
+- A node with no `queue` serves every queue that has no node of its own, and one that names a queue serves only that queue. Jobs were run in both cases.
+- `qstat -Qf` lists a disabled queue with `enabled = False`, and `partitions` leaves it out.
 
 ## Excluded nodes
 
@@ -372,7 +431,20 @@ Both sides.
 - A job asks for the memory of its one rank, whether the spec gave it per node or per CPU.
 - The job script is read when the job starts, so a shared job file name would run another job's script.
 - A job has no account. Its `accounting_group` is a fairshare group, so it fills the partition and the account stays unset.
+- An array keeps its `.sh` and `.sub`, since every task reads the one script and none knows it is the last.
+- The limit of an array is `max_materialize`, the jobs of a cluster in the queue at once. It needs no setup by the site, as `concurrency_limits` would.
 - A dependency is not supported, since that would need DAGMan.
+
+- An array was run with a limit and without one. The limit held, every task ran, and a task that ended first left the script for the rest.
+
+## Jobs and cancel
+
+- Measured on HTCondor 26.0.3:
+  - `condor_q -af JobStatus` exits 0 and prints nothing for a job that has left the queue, and for an ID that never existed.
+  - With the schedd stopped or not answering it exits 1, so no output with exit 0 is a job that is gone.
+  - Between two tasks of an array with a limit it still prints a line, since the next task is in the queue before the last one leaves.
+  - `condor_rm` exits 1 for a job that is gone, `Couldn't find/remove all jobs in cluster`, and with the schedd stopped, `Can't find address for schedd`. Only the text tells them apart.
+  - `condor_status` exits 1 with its own message when the collector is stopped.
 
 ## Job variables
 
@@ -383,33 +455,14 @@ Both sides.
 
 What the code assumes and no run has shown. Check each on the real scheduler, then move the result to that scheduler's section.
 
-## Cancel and job status
+## PBS
 
-The same checks apply to every scheduler below. Run the cancel tool and the status tool on:
+- Where `qsub` prints a site's note for a job it accepts. A server hook cannot print one, so it needs a site with a wrapper or a `qsub` plugin.
+- The first PBS version that takes `-J 1-5%2`.
 
-- An ID that never existed.
-- A job that has finished.
-- A job that is running.
-- An unreachable server.
+## LSF
 
-Record the exit code and the output text of each. Slurm's results are in its section.
-
-### PBS
-
-- `CancelJob` runs `qdel`. A failure other than our own timeout returns nil, taken as "the job is gone".
-- `GetJobStatus` runs `qstat -f`. A failure other than our own timeout is `done`.
-- Not run: `qdel` and `qstat -f` on the cases above. The docker run covered submit, job ids and history only.
-- If `qdel` or `qstat` fail the same way for a gone job and an unreachable server, a Stop is recorded as done for a job that is still running.
-
-### LSF
-
-- `CancelJob` runs `bkill`. A failure other than our own timeout returns nil, taken as "the job is gone".
-- `GetJobStatus` runs `bjobs`. A failure other than our own timeout is `done`.
 - Never run on a real system. Every command was written from IBM's documentation.
-
-### HTCondor
-
-- `CancelJob` runs `condor_rm`. A failure other than our own timeout returns nil, taken as "the job is gone".
-- `GetJobStatus` runs `condor_q`. A failure is `unknown`, and an empty answer is `done`.
-- Not run: `condor_rm` and `condor_q` on the cases above. The docker run covered submit, status, partitions and job variables only.
-- Whether `condor_q` exits non-zero with the schedd down is unknown. An exit 0 with no output reads as `done`.
+- `bkill` and `bjobs` are taken as failed for a job that is gone. Run both on a job that runs, one that has finished, an ID that never existed, and with the server unreachable. Record the exit code and the text.
+- A `-R` line for what the script asked beside span, memory and cores, and one for those. IBM documents that several `-R` are joined.
+- `-n8` with the number joined is read as `-n 8`.

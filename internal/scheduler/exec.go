@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -51,13 +52,6 @@ func commandEnv() []string {
 	return append(env, "HOME="+real)
 }
 
-// schedulerCommand is exec.CommandContext with env. A nil env inherits the process's.
-func schedulerCommand(ctx context.Context, env []string, bin string, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, bin, args...)
-	cmd.Env = env
-	return cmd
-}
-
 // withOutput is err followed by what the command printed, since that is where the scheduler says why it failed.
 func withOutput(err error, out []byte) error {
 	text := strings.TrimSpace(string(out))
@@ -67,8 +61,12 @@ func withOutput(err error, out []byte) error {
 	return fmt.Errorf("%w: %s", err, text)
 }
 
+// outputWaitDelay is how long a stopped or ended command's children may hold its output open.
+const outputWaitDelay = 2 * time.Second
+
 // runCommand executes a scheduler CLI command with DefaultCommandTimeout.
 //   - Returns TimeoutError if the command does not respond within the timeout.
+//   - Returns the error of ctx if the caller's own deadline or cancel stopped it.
 //   - If DefaultCommandTimeout is 0, the command runs without a time limit.
 //   - It runs with the user's own HOME, not home_override.
 func runCommand(ctx context.Context, schedulerName, operation, bin string, args ...string) ([]byte, error) {
@@ -80,15 +78,26 @@ func runCommandEnv(ctx context.Context, env []string, schedulerName, operation, 
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if DefaultCommandTimeout == 0 {
-		out, err := schedulerCommand(ctx, env, bin, args...).CombinedOutput()
-		return out, err
+	runCtx := ctx
+	if DefaultCommandTimeout > 0 {
+		var cancel context.CancelFunc
+		runCtx, cancel = context.WithTimeout(ctx, DefaultCommandTimeout)
+		defer cancel()
 	}
-	ctx, cancel := context.WithTimeout(ctx, DefaultCommandTimeout)
-	defer cancel()
-	out, err := schedulerCommand(ctx, env, bin, args...).CombinedOutput()
-	if ctx.Err() == context.DeadlineExceeded {
+	cmd := exec.CommandContext(runCtx, bin, args...)
+	cmd.Env = env
+	cmd.WaitDelay = outputWaitDelay
+	out, err := cmd.CombinedOutput()
+	switch {
+	case err == nil:
+		return out, nil
+	case ctx.Err() != nil:
+		return nil, fmt.Errorf("%s: %q stopped: %w", schedulerName, operation, ctx.Err())
+	case runCtx.Err() != nil:
 		return nil, &TimeoutError{Scheduler: schedulerName, Operation: operation, Timeout: DefaultCommandTimeout}
+	case errors.Is(err, exec.ErrWaitDelay):
+		// The command succeeded, and only a child it left behind held the output open.
+		return out, nil
 	}
 	return out, err
 }

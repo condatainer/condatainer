@@ -14,6 +14,7 @@ import (
 
 	"github.com/condatainer/condatainer/internal/scheduler/jobenv"
 	"github.com/condatainer/condatainer/internal/scheduler/jobrequest"
+	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // SchedulerType represents the type of job scheduler
@@ -26,38 +27,6 @@ const (
 	SchedulerLSF      SchedulerType = "LSF"
 	SchedulerHTCondor SchedulerType = "HTCondor"
 )
-
-// JobStatus represents the current state of a scheduler job.
-type JobStatus int
-
-const (
-	JobStatusUnknown JobStatus = iota // cannot determine (tool unavailable or timeout)
-	JobStatusPending                  // queued, waiting for resources
-	JobStatusRunning                  // currently executing on a node
-	JobStatusDone                     // completed successfully
-	JobStatusFailed                   // completed with failure or was cancelled
-)
-
-// IsAlive returns true if the job is pending or running.
-func (s JobStatus) IsAlive() bool {
-	return s == JobStatusPending || s == JobStatusRunning
-}
-
-// String returns a human-readable job status label.
-func (s JobStatus) String() string {
-	switch s {
-	case JobStatusPending:
-		return "pending"
-	case JobStatusRunning:
-		return "running"
-	case JobStatusDone:
-		return "done"
-	case JobStatusFailed:
-		return "failed"
-	default:
-		return "unknown"
-	}
-}
 
 // GpuSpec holds GPU requirements parsed from scheduler directives.
 // Count is per node (not total). Total GPUs = Count * ResourceSpec.Nodes.
@@ -246,6 +215,21 @@ type ClusterInfo struct {
 	MaxMemMBPerNode int64            // Maximum memory available per node in MB (from node info)
 }
 
+// check is the error of a cluster that told nothing: why the first query failed, or ErrClusterInfoUnavailable when none did.
+// When some queries told something, the failed ones are only printed with --debug.
+func (c *ClusterInfo) check(failed []error) error {
+	if c.MaxCpusPerNode == 0 && c.MaxMemMBPerNode == 0 && len(c.AvailableGpus) == 0 && len(c.Limits) == 0 {
+		if len(failed) > 0 {
+			return failed[0]
+		}
+		return ErrClusterInfoUnavailable
+	}
+	for _, err := range failed {
+		utils.PrintDebug("not all of the cluster was read: %v", err)
+	}
+	return nil
+}
+
 // ScriptSpecs holds the full result of parsing a scheduler script.
 type ScriptSpecs struct {
 	ScriptPath    string        // Absolute path of the parsed script (for HTCondor .sub: the executable)
@@ -408,17 +392,22 @@ func CheckDependencies(t SchedulerType, deps []Dependency) error {
 	return nil
 }
 
+// HeaderRow is a named value in the header a job prints to its log.
+type HeaderRow struct {
+	Name, Value string
+}
+
 // JobSpec represents specifications for submitting a batch job
 type JobSpec struct {
-	Name           string            // Job name (for temp and log file naming)
-	Command        string            // Command to execute
-	Specs          *ScriptSpecs      // Job specifications
-	DepJobIDs      []string          // Job IDs this job depends on (always afterok, used by build chain)
-	Metadata       map[string]string // Additional metadata: ScriptPath, BuildSource, etc.
-	OverrideOutput bool              // If true, always set Stdout/Stderr from Name (ignores script directives)
-	Array          *ArraySpec        // Non-nil → emit array job directives
-	KeepScript     bool              // If true, skip self-removal of the generated script after execution
-	UniqueName     bool              // If true, the script is created only when its path is free; a taken path fails with os.ErrExist
+	Name           string       // Job name (for temp and log file naming)
+	Command        string       // Command to execute
+	Specs          *ScriptSpecs // Job specifications
+	DepJobIDs      []string     // Job IDs this job depends on (always afterok, used by build chain)
+	Metadata       []HeaderRow  // Extra rows of the log header, in the order printed
+	OverrideOutput bool         // If true, always set Stdout/Stderr from Name (ignores script directives)
+	Array          *ArraySpec   // Non-nil → emit array job directives
+	KeepScript     bool         // If true, skip self-removal of the generated script after execution
+	UniqueName     bool         // If true, the script is created only when its path is free; a taken path fails with os.ErrExist
 }
 
 // Scheduler defines the interface for job schedulers
@@ -442,8 +431,9 @@ type Scheduler interface {
 	// Returns the job ID assigned by the scheduler.
 	Submit(ctx context.Context, scriptPath string, deps []Dependency) (string, error)
 
-	// GetClusterInfo retrieves cluster configuration (GPUs, limits)
-	// Returns nil if information is not available
+	// GetClusterInfo retrieves cluster configuration (GPUs, limits). It asks the cluster once.
+	//   - An error means nothing was learned, and says why. It is not remembered, so the next call asks again.
+	//   - A scheduler that takes several queries returns what it learned when only some failed.
 	GetClusterInfo(ctx context.Context) (*ClusterInfo, error)
 
 	// GetType returns the scheduler type.
@@ -461,10 +451,10 @@ type Scheduler interface {
 	// Returns nil if not running inside a job of this scheduler type.
 	GetJobResources() *ResourceSpec
 
-	// GetJobStatus returns the current status of the given job ID.
-	// Returns JobStatusUnknown conservatively when the status cannot be determined
-	// (tool unavailable, timeout). Returns JobStatusDone when definitely absent.
-	GetJobStatus(ctx context.Context, jobID string) (JobStatus, error)
+	// States returns the state of each job the IDs name.
+	//   - JobNotFound says the scheduler answered and has no record of the job.
+	//   - An error means it did not answer for them all, so nothing is known.
+	States(ctx context.Context, ids []string) (map[string]JobState, error)
 
 	// GetCurrentJobID returns the job ID of the currently running job for this
 	// scheduler type, read from the scheduler-specific environment variable.
@@ -502,11 +492,11 @@ type Scheduler interface {
 	// when the scheduler has no such command.
 	JobExecCommand(jobID string) ([]string, error)
 
-	// CancelJob cancels the job with the given ID. Returns nil on success.
-	// SLURM also returns an error when the command fails because the job is
-	// gone; the caller asks GetJobStatus to tell that from an unreachable
-	// scheduler. The other schedulers return nil for a job that is gone.
-	CancelJob(ctx context.Context, jobID string) error
+	// Cancel cancels the current user's jobs the IDs name and returns a result for each ID, in order.
+	//   - An ID that is an array cancels every task, and a task ID cancels that task.
+	//   - A failure of the call itself, as opposed to one ID, is an error.
+	//   - A job that is already gone may be a CancelError. The caller asks States.
+	Cancel(ctx context.Context, ids []string) ([]CancelResult, error)
 }
 
 // ResolveResourceSpecFrom merges resources in priority order. The result is never nil.
@@ -647,17 +637,20 @@ func jobGpuCount() *int {
 	return getCudaDeviceCount()
 }
 
-// getCudaDeviceCount parses CUDA_VISIBLE_DEVICES and returns the number of devices.
-// Returns nil if the variable is unset or empty.
+// getCudaDeviceCount is the number of devices CUDA_VISIBLE_DEVICES names, or nil if it is unset or empty.
+// A negative index or "NoDevFiles" names no device and ends the list, as CUDA reads it.
 func getCudaDeviceCount() *int {
 	val := os.Getenv("CUDA_VISIBLE_DEVICES")
 	if val == "" {
 		return nil
 	}
-	// Count comma-separated items (e.g., "0,1,2" → 3)
-	count := len(strings.Split(val, ","))
-	if count <= 0 {
-		return nil
+	count := 0
+	for _, device := range strings.Split(val, ",") {
+		device = strings.TrimSpace(device)
+		if device == "NoDevFiles" || strings.HasPrefix(device, "-") {
+			break
+		}
+		count++
 	}
 	return &count
 }

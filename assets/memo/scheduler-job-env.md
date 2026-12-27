@@ -2,7 +2,7 @@
 
 A job learns its CPUs, memory, ranks and GPUs from environment variables. What each scheduler sets differs, and much of it is set only when the user asked for it. CondaTainer's job scripts export `CNT_*` copies for that reason.
 
-Each fact is marked: **doc** is the scheduler's documentation, **measured** is a real job. SLURM was measured on one cluster, HTCondor in the `htcondor/mini` container, PBS Pro 19.0.0 in the `pbspro/pbspro` container. LSF is from its documentation only.
+Each fact is marked: **doc** is the scheduler's documentation, **measured** is a real job. SLURM was measured on one cluster, HTCondor in the `htcondor/mini` container, PBS Pro 19.0.0 in the `pbspro/pbspro` container, and OpenPBS 23.06.06 in a container where it says so. LSF is from its documentation only.
 
 ## SLURM
 
@@ -76,6 +76,13 @@ Facts:
   - `qsub` prints the job id and nothing else, such as `3.pbs`, and `6[].pbs` for an array.
   - `/opt/pbs/bin/mpiexec` is PBS's wrapper. It fails with `no non-PBS mpiexec in PBS_O_PATH` when no other MPI is installed.
   - The image's glibc is 2.17, and the Apptainer CondaTainer downloads needs 2.28, so no container starts in it.
+- To run a container in a PBS job, build `assets/docker/openpbs/Dockerfile`: OpenPBS 23.06.06 on Rocky Linux 8 (glibc 2.28). Its first lines say how to start it, and `compose.yaml` beside it starts two machines, for MPI.
+  - OpenPBS writes no `PBS_START_MOM` line to `/etc/pbs.conf`, and without `PBS_START_MOM=1` no job runs. The image adds it.
+- Measured on both PBS Pro 19.0.0 and OpenPBS 23.06.06:
+  - `qsub "-W depend=afterok:1"` as one word sets the dependency, as two words do.
+  - The exit status of `qstat` and `qdel` is the low byte of the server's error: 153 `Unknown Job Id`, 35 `Job has finished`.
+  - An array that runs has `job_state = B`, and a suspended job `S`. An ended array has an `Exit_status` of its own, 1 when a task failed.
+  - A job deleted before it ran has no `Exit_status`. One deleted while it ran has 271.
 
 ## LSF
 

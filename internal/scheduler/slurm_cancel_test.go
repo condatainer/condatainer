@@ -24,10 +24,10 @@ func (f *fakeSlurm) withScancel(t *testing.T, out string, rc int) *fakeSlurm {
 
 func cancel(t *testing.T, f *fakeSlurm, ids ...string) ([]CancelResult, error) {
 	t.Helper()
-	return f.CancelJobs(context.Background(), ids)
+	return f.Cancel(context.Background(), ids)
 }
 
-func TestCancelJobsMakesOneCallForAllIDs(t *testing.T) {
+func TestSlurmCancelMakesOneCallForAllIDs(t *testing.T) {
 	f := newFakeSlurm(t, "", 0, "", 0).withScancel(t, "", 0)
 	results, err := cancel(t, f, "5", "6", "7_2")
 	if err != nil {
@@ -43,7 +43,7 @@ func TestCancelJobsMakesOneCallForAllIDs(t *testing.T) {
 	}
 }
 
-func TestCancelJobsReportsTheIDScancelRefused(t *testing.T) {
+func TestSlurmCancelReportsTheIDScancelRefused(t *testing.T) {
 	out := "scancel: error: Kill job error on job id 6: Invalid job id specified\n"
 	results, err := cancel(t, newFakeSlurm(t, "", 0, "", 0).withScancel(t, out, 1), "5", "6", "7")
 	if err != nil {
@@ -57,7 +57,7 @@ func TestCancelJobsReportsTheIDScancelRefused(t *testing.T) {
 	}
 }
 
-func TestCancelJobsFailedCallIsAnError(t *testing.T) {
+func TestSlurmCancelFailedCallIsAnError(t *testing.T) {
 	for name, out := range map[string]string{
 		"no error line":       "",
 		"a line of its own":   "scancel: error: Unable to contact slurm controller\n",
@@ -74,7 +74,7 @@ func TestCancelJobsFailedCallIsAnError(t *testing.T) {
 	}
 }
 
-func TestCancelJobsRunsWithoutUserDefaults(t *testing.T) {
+func TestSlurmCancelRunsWithoutUserDefaults(t *testing.T) {
 	t.Setenv("SCANCEL_PARTITION", "elsewhere")
 	f := newFakeSlurm(t, "", 0, "", 0).withScancel(t, "", 0)
 	if _, err := cancel(t, f, "5"); err != nil {
@@ -86,7 +86,7 @@ func TestCancelJobsRunsWithoutUserDefaults(t *testing.T) {
 	}
 }
 
-func TestCancelJobsWithNoIDsCallsNothing(t *testing.T) {
+func TestSlurmCancelWithNoIDsCallsNothing(t *testing.T) {
 	f := newFakeSlurm(t, "", 0, "", 0).withScancel(t, "", 0)
 	if results, err := cancel(t, f); err != nil || results != nil {
 		t.Errorf("results = %v, err = %v", results, err)

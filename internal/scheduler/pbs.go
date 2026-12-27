@@ -1,10 +1,11 @@
 package scheduler
 
 import (
-	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -14,7 +15,6 @@ import (
 	"time"
 
 	"github.com/condatainer/condatainer/internal/scheduler/jobenv"
-	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/condatainer/condatainer/internal/utils/units"
 )
 
@@ -228,12 +228,15 @@ func (p *PbsScheduler) readLines(scriptPath string, lines []string) (*ScriptSpec
 	return parseScript(scriptPath, lines, p.extractDirectives, p.parseRuntimeConfig, p.parseResourceSpec)
 }
 
-// extractDirectives extracts raw directive strings from script lines (strips the #PBS prefix).
+// pbsAttached is a short qsub option that takes a value, with the value joined to it.
+var pbsAttached = regexp.MustCompile(`^-[aAcCejJklmMNopPqrRSuvW][^\s=]`)
+
+// extractDirectives returns the options of the #PBS lines, one each.
 func (p *PbsScheduler) extractDirectives(lines []string) []string {
 	var out []string
 	for _, line := range lines {
 		if m := p.directiveRe.FindStringSubmatch(line); m != nil {
-			out = append(out, stripInlineComment(m[1]))
+			out = append(out, splitDirective(stripInlineComment(m[1]), pbsAttached)...)
 		}
 	}
 	return out
@@ -321,8 +324,12 @@ func (p *PbsScheduler) parseResourceSpec(directives []string) (*ResourceSpec, []
 		}
 
 		resourceStr := strings.TrimSpace(strings.TrimPrefix(flag, "-l"))
-		if err := p.parseResourceList(resourceStr, rs); err != nil {
+		rest, err := p.parseResourceList(resourceStr, rs)
+		if err != nil {
 			return nil, directives, directiveError(flag, err)
+		}
+		if len(rest) > 0 {
+			unconsumed = append(unconsumed, "-l "+strings.Join(rest, ","))
 		}
 	}
 
@@ -341,7 +348,9 @@ func (p *PbsScheduler) parseResourceSpec(directives []string) (*ResourceSpec, []
 //   - walltime=01:00:00
 //   - ngpus=1
 //   - nodes=1:ppn=4:ncpus:2 (reject the nodes directive)
-func (p *PbsScheduler) parseResourceList(resourceStr string, rs *ResourceSpec) error {
+//
+// rest is the resources with no field in the spec, such as place=scatter, which pass through as written.
+func (p *PbsScheduler) parseResourceList(resourceStr string, rs *ResourceSpec) (rest []string, err error) {
 	// Split by comma, but be careful with select= which can have colons
 	resources := strings.Split(resourceStr, ",")
 
@@ -362,7 +371,7 @@ func (p *PbsScheduler) parseResourceList(resourceStr string, rs *ResourceSpec) e
 			for _, chunkStr := range chunkStrs {
 				chunk, err := parsePbsChunk(chunkStr)
 				if err != nil {
-					return err
+					return nil, err
 				}
 				chunks = append(chunks, chunk)
 			}
@@ -378,16 +387,16 @@ func (p *PbsScheduler) parseResourceList(resourceStr string, rs *ResourceSpec) e
 				// populate ResourceSpec (parsed). If not, return a plain error to leave the script unparsed.
 				for _, chunk := range chunks {
 					if chunk.ngpus > 0 {
-						return fmt.Errorf("ngpus= inside multi-chunk (+) select is not supported")
+						return nil, fmt.Errorf("ngpus= inside multi-chunk (+) select is not supported")
 					}
 				}
 				firstMPI := max(chunks[0].mpiprocs, 1)
 				if chunks[0].ncpus%firstMPI != 0 {
-					return fmt.Errorf("ncpus=%d not divisible by mpiprocs=%d in first chunk", chunks[0].ncpus, firstMPI)
+					return nil, fmt.Errorf("ncpus=%d not divisible by mpiprocs=%d in first chunk", chunks[0].ncpus, firstMPI)
 				}
 				firstCpusPerTask := chunks[0].ncpus / firstMPI
 				if err := checkOmpThreads(chunks[0], firstCpusPerTask); err != nil {
-					return err
+					return nil, err
 				}
 				memPerCpu := func(c pbsChunkSpec) int64 {
 					if c.memMB > 0 && c.ncpus > 0 {
@@ -401,22 +410,22 @@ func (p *PbsScheduler) parseResourceList(resourceStr string, rs *ResourceSpec) e
 				for _, chunk := range chunks[1:] {
 					nMPI := max(chunk.mpiprocs, 1)
 					if chunk.ncpus%nMPI != 0 {
-						return fmt.Errorf("ncpus=%d not divisible by mpiprocs=%d in multi-chunk select", chunk.ncpus, nMPI)
+						return nil, fmt.Errorf("ncpus=%d not divisible by mpiprocs=%d in multi-chunk select", chunk.ncpus, nMPI)
 					}
 					if chunk.ncpus/nMPI != firstCpusPerTask {
-						return fmt.Errorf("non-uniform CpusPerTask across + chunks (%d vs %d)", chunk.ncpus/nMPI, firstCpusPerTask)
+						return nil, fmt.Errorf("non-uniform CpusPerTask across + chunks (%d vs %d)", chunk.ncpus/nMPI, firstCpusPerTask)
 					}
 					if err := checkOmpThreads(chunk, firstCpusPerTask); err != nil {
-						return err
+						return nil, err
 					}
 					if chunk.extra != chunks[0].extra {
-						return fmt.Errorf("select resources differ across + chunks (%q vs %q)", chunk.extra, chunks[0].extra)
+						return nil, fmt.Errorf("select resources differ across + chunks (%q vs %q)", chunk.extra, chunks[0].extra)
 					}
 					perCpuUniform = perCpuUniform && memPerCpu(chunk) == firstMemPerCpuMB
 					perNodeUniform = perNodeUniform && chunk.memMB == chunks[0].memMB
 				}
 				if !perCpuUniform && !perNodeUniform {
-					return fmt.Errorf("memory across + chunks is neither the same per CPU nor the same per node")
+					return nil, fmt.Errorf("memory across + chunks is neither the same per CPU nor the same per node")
 				}
 				// CpusPerTask and memory are uniform: aggregate and populate ResourceSpec.
 				totalNodes, totalTasks := 0, 0
@@ -442,7 +451,6 @@ func (p *PbsScheduler) parseResourceList(resourceStr string, rs *ResourceSpec) e
 					rs.MemPerCpuMB = 0
 					rs.MemPerNodeMB = chunks[0].memMB
 				}
-				return nil
 			} else {
 				// Single-chunk select=: fully populate ResourceSpec.
 				rs.Nodes = chunks[0].count
@@ -450,11 +458,11 @@ func (p *PbsScheduler) parseResourceList(resourceStr string, rs *ResourceSpec) e
 				rs.TasksPerNode = firstNTasks
 				rs.Ntasks = rs.Nodes * firstNTasks
 				if chunks[0].ncpus%firstNTasks != 0 {
-					return fmt.Errorf("ncpus=%d not evenly divisible by mpiprocs=%d; resource directives not parsed", chunks[0].ncpus, firstNTasks)
+					return nil, fmt.Errorf("ncpus=%d not evenly divisible by mpiprocs=%d; resource directives not parsed", chunks[0].ncpus, firstNTasks)
 				}
 				rs.CpusPerTask = chunks[0].ncpus / firstNTasks
 				if err := checkOmpThreads(chunks[0], rs.CpusPerTask); err != nil {
-					return err
+					return nil, err
 				}
 				rs.MemPerNodeMB = chunks[0].memMB
 				rs.SelectExtra = chunks[0].extra
@@ -467,24 +475,28 @@ func (p *PbsScheduler) parseResourceList(resourceStr string, rs *ResourceSpec) e
 
 		// Reject legacy nodes=N:ppn=M format to leave the script unparsed
 		if strings.HasPrefix(res, "nodes=") {
-			return fmt.Errorf("old style nodes=... directives are not supported; please use select=... syntax")
+			return nil, fmt.Errorf("old style nodes=... directives are not supported; please use select=... syntax")
 		}
 
-		if err := p.parseSingleResource(res, rs); err != nil {
-			return err
+		used, err := p.parseSingleResource(res, rs)
+		if err != nil {
+			return nil, err
+		}
+		if !used {
+			rest = append(rest, res)
 		}
 	}
 
-	return nil
+	return rest, nil
 }
 
-// parseSingleResource parses a single resource=value specification.
-//   - Only walltime= and place= are valid standalone -l resources in PBS Pro.
+// parseSingleResource parses a single resource=value specification and reports whether the spec holds all of it.
+//   - A place= that says more than excl also sets Exclusive, for another scheduler.
 //   - Old Torque-style standalone resources (ncpus=, mem=, ngpus=, nodes=) are rejected here to leave the script unparsed, just like nodes= in parseResourceList.
-func (p *PbsScheduler) parseSingleResource(res string, rs *ResourceSpec) error {
+func (p *PbsScheduler) parseSingleResource(res string, rs *ResourceSpec) (used bool, err error) {
 	parts := strings.SplitN(res, "=", 2)
 	if len(parts) != 2 {
-		return nil // Not a key=value, skip
+		return false, nil
 	}
 
 	key := strings.TrimSpace(parts[0])
@@ -494,85 +506,44 @@ func (p *PbsScheduler) parseSingleResource(res string, rs *ResourceSpec) error {
 	case "walltime":
 		dur, err := parsePbsWalltime(value)
 		if err != nil {
-			return fmt.Errorf("invalid walltime value %q: %w", value, err)
+			return false, fmt.Errorf("invalid walltime value %q: %w", value, err)
 		}
 		rs.Time = dur
+		return true, nil
 
 	case "place":
-		// place=excl (or place=excl:...) requests exclusive node access
-		if strings.Contains(value, "excl") {
-			rs.Exclusive = true
-		}
+		rs.Exclusive = rs.Exclusive || strings.Contains(value, "excl")
+		return value == "excl", nil
 
 	case "ncpus", "mem", "ngpus", "gpus", "procs", "pmem", "pvmem":
 		// Old Torque-style standalone resource directives are not supported in PBS Pro.
 		// These must be specified inside a select= chunk (e.g. select=1:ncpus=4:mem=8gb).
-		return fmt.Errorf("old-style standalone -l %s= is not supported in PBS Pro; use select= syntax", key)
+		return false, fmt.Errorf("old-style standalone -l %s= is not supported in PBS Pro; use select= syntax", key)
 	}
 
-	return nil
+	return false, nil
 }
 
-// CreateScriptWithSpec generates a PBS batch script
+// CreateScriptWithSpec writes the PBS job script and returns its path.
 func (p *PbsScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string) (string, error) {
-	specs := jobSpec.Specs
+	return writeJobScript(kindOf(SchedulerPBS), jobSpec, outputDir)
+}
+
+// pbsDirectives are the #PBS lines of a job, without the prefix.
+func pbsDirectives(job *JobSpec) ([]string, error) {
+	specs := job.Specs
 	if len(specs.Control.ExcludedNodes()) > 0 {
-		return "", fmt.Errorf("%w: PBS has no directive for it; clear scheduler.exclude_nodes and --exclude-nodes to submit", ErrExcludeNodesUnsupported)
+		return nil, fmt.Errorf("%w: PBS has no directive for it; clear scheduler.exclude_nodes and --exclude-nodes to submit", ErrExcludeNodesUnsupported)
 	}
-
-	if err := checkJobLines(jobSpec, outputDir); err != nil {
-		return "", err
-	}
-
-	// Create output directory if specified (scripts still live in outputDir)
-	if outputDir != "" {
-		if err := utils.MkdirAllShared(outputDir); err != nil {
-			return "", NewScriptCreationError(jobSpec.Name, outputDir, err)
-		}
-	}
-
-	// Set log path based on job name; only override if caller requests it or script has no output set
-	// Capture before override: separate output when stderr is explicitly set to a different path
-	arraySeparateOutput := jobSpec.Array != nil && specs.Control.Stderr != "" && specs.Control.Stderr != specs.Control.Stdout
-	if jobSpec.Array != nil {
-		// Array job: silence scheduler output; exec redirect in script body handles per-task logs
-		specs.Control.Stdout = "/dev/null"
-		specs.Control.Stderr = "/dev/null"
-	} else if jobSpec.Name != "" && (jobSpec.OverrideOutput || specs.Control.Stdout == "") {
-		specs.Control.Stdout = filepath.Join(outputDir, fmt.Sprintf("%s.log", safeJobName(jobSpec.Name)))
-	}
-	if specs.Control.Stderr == "" && specs.Control.Stdout != "" {
-		specs.Control.Stderr = specs.Control.Stdout
-	}
-
-	// Generate script filename
-	scriptName := "job.pbs"
-	if jobSpec.Name != "" {
-		scriptName = fmt.Sprintf("%s.pbs", safeJobName(jobSpec.Name))
-	}
-
-	scriptPath := filepath.Join(outputDir, scriptName)
-
-	// Create the batch script
-	file, err := createScriptFile(scriptPath, jobSpec.UniqueName)
-	if err != nil {
-		return "", NewScriptCreationError(jobSpec.Name, scriptPath, err)
-	}
-	defer file.Close()
-
-	writer := bufio.NewWriter(file)
-	defer writer.Flush()
-
-	// Write shebang
-	fmt.Fprintln(writer, "#!/bin/bash")
+	var d directiveLines
 
 	// Write the directives not consumed by Spec or Control
 	for _, flag := range specs.RemainingFlags {
-		fmt.Fprintf(writer, "#PBS %s\n", flag)
+		d.add("%s", flag)
 	}
 	// The job gets the whole submit environment. A script's own -v only adds.
 	if !slices.Contains(specs.RemainingFlags, "-V") {
-		fmt.Fprintln(writer, "#PBS -V")
+		d.add("-V")
 	}
 
 	// Write RuntimeConfig directives
@@ -583,23 +554,23 @@ func (p *PbsScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string) 
 		if len(jobName) > 15 {
 			jobName = jobName[:15]
 		}
-		fmt.Fprintf(writer, "#PBS -N %s\n", jobName)
+		d.add("-N %s", jobName)
 	}
 	// One file for both streams is -j oe. Two -o and -e of one path make the later copy replace the earlier.
 	mergeOutput := ctrl.Stdout != "" && ctrl.AbsStdout() == ctrl.AbsStderr()
 	if ctrl.Stdout != "" {
-		fmt.Fprintf(writer, "#PBS -o %s\n", directivePath(ctrl.AbsStdout()))
+		d.add("-o %s", directivePath(ctrl.AbsStdout()))
 	}
 	if mergeOutput {
-		fmt.Fprintln(writer, "#PBS -j oe")
+		d.add("-j oe")
 	} else if ctrl.Stderr != "" {
-		fmt.Fprintf(writer, "#PBS -e %s\n", directivePath(ctrl.AbsStderr()))
+		d.add("-e %s", directivePath(ctrl.AbsStderr()))
 	}
 	if ctrl.Partition != "" {
-		fmt.Fprintf(writer, "#PBS -q %s\n", ctrl.Partition)
+		d.add("-q %s", ctrl.Partition)
 	}
 	if ctrl.Account != "" {
-		fmt.Fprintf(writer, "#PBS -A %s\n", ctrl.Account)
+		d.add("-A %s", ctrl.Account)
 	}
 
 	// Write ResourceSpec directives (only when the resources parsed)
@@ -607,14 +578,13 @@ func (p *PbsScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string) 
 		rs := specs.Spec
 
 		// Generate select= directive when node count or task distribution is specified.
-		// Multi-chunk (when Ntasks % Nodes != 0) is handled below at line 541.
 		if rs.TasksPerNode > 0 || rs.Nodes > 0 {
 			nodes := rs.Nodes
 			if nodes <= 0 {
 				// Nodes unspecified: safe to default to 1 for single-rank jobs.
 				// Multi-rank jobs need an explicit node count to distribute correctly.
 				if rs.IsMPI() {
-					return "", fmt.Errorf("PBS needs a node count when ranks per node is set (%d ranks, no nodes)", rs.GetNtasks())
+					return nil, fmt.Errorf("PBS needs a node count when ranks per node is set (%d ranks, no nodes)", rs.GetNtasks())
 				}
 				nodes = 1
 			}
@@ -633,7 +603,7 @@ func (p *PbsScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string) 
 			//   - Otherwise the remainder nodes have one rank more than the others, and a node with no rank is left out.
 			if rs.Ntasks > 0 && nodes > 0 && rs.Ntasks%nodes != 0 {
 				if rs.Gpu != nil && rs.Gpu.Count > 0 {
-					return "", fmt.Errorf("PBS GPU jobs need the same ranks on every node (%d ranks over %d nodes)", rs.Ntasks, nodes)
+					return nil, fmt.Errorf("PBS GPU jobs need the same ranks on every node (%d ranks over %d nodes)", rs.Ntasks, nodes)
 				}
 				bigTasks := (rs.Ntasks + nodes - 1) / nodes
 				bigNodes := rs.Ntasks / bigTasks
@@ -655,7 +625,7 @@ func (p *PbsScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string) 
 				if smallTasks > 0 {
 					chunks += "+" + pbsSelectChunkBody(smallNodes, cpuPerTask*smallTasks, smallTasks, memFor(smallTasks), rs.SelectExtra)
 				}
-				fmt.Fprintf(writer, "#PBS -l select=%s\n", chunks)
+				d.add("-l select=%s", chunks)
 			} else {
 				// Uniform distribution: single-chunk select=.
 				if tasksPerNode <= 0 {
@@ -685,7 +655,7 @@ func (p *PbsScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string) 
 				if rs.SelectExtra != "" {
 					selectParts = append(selectParts, rs.SelectExtra)
 				}
-				fmt.Fprintf(writer, "#PBS -l %s\n", strings.Join(selectParts, ":"))
+				d.add("-l %s", strings.Join(selectParts, ":"))
 			}
 		} else {
 			// TasksPerNode=0 and Nodes=0: either an unparsed multi-chunk job
@@ -703,10 +673,10 @@ func (p *PbsScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string) 
 				// Ranks with no node count: one chunk per rank, placed as the site's default place says.
 				if ranks := rs.GetNtasks(); ranks > 1 {
 					if rs.Gpu != nil && rs.Gpu.Count > 0 {
-						return "", fmt.Errorf("PBS GPU jobs need a node count (%d ranks, no nodes)", ranks)
+						return nil, fmt.Errorf("PBS GPU jobs need a node count (%d ranks, no nodes)", ranks)
 					}
 					cpuPerTask := max(rs.CpusPerTask, 1)
-					fmt.Fprintf(writer, "#PBS -l select=%s\n", pbsSelectChunkBody(ranks, cpuPerTask, 1, rs.GetMemPerTaskMB(), rs.SelectExtra))
+					d.add("-l select=%s", pbsSelectChunkBody(ranks, cpuPerTask, 1, rs.GetMemPerTaskMB(), rs.SelectExtra))
 				} else {
 					// Single task (Ntasks=0 or 1): default to select=1.
 					cpuPerTask := rs.CpusPerTask
@@ -732,16 +702,19 @@ func (p *PbsScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string) 
 					if rs.SelectExtra != "" {
 						selectParts = append(selectParts, rs.SelectExtra)
 					}
-					fmt.Fprintf(writer, "#PBS -l %s\n", strings.Join(selectParts, ":"))
+					d.add("-l %s", strings.Join(selectParts, ":"))
 				}
 			}
 		}
 
 		if rs.Time > 0 {
-			fmt.Fprintf(writer, "#PBS -l walltime=%s\n", units.FormatHMS(rs.Time))
+			d.add("-l walltime=%s", units.FormatHMS(rs.Time))
 		}
-		if rs.Exclusive {
-			fmt.Fprintln(writer, "#PBS -l place=excl")
+		hasPlace := slices.ContainsFunc(specs.RemainingFlags, func(flag string) bool {
+			return strings.HasPrefix(flag, "-l ") && strings.Contains(flag, "place=")
+		})
+		if rs.Exclusive && !hasPlace {
+			d.add("-l place=excl")
 		}
 	}
 
@@ -757,74 +730,18 @@ func (p *PbsScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string) 
 		if ctrl.EmailOnFail {
 			mailOpts += "a"
 		}
-		fmt.Fprintf(writer, "#PBS -m %s\n", mailOpts)
+		d.add("-m %s", mailOpts)
 	}
 	if ctrl.MailUser != "" {
-		fmt.Fprintf(writer, "#PBS -M %s\n", ctrl.MailUser)
+		d.add("-M %s", ctrl.MailUser)
 	}
 
-	// Array directive
-	if jobSpec.Array != nil {
-		arr := jobSpec.Array
-		r := fmt.Sprintf("1-%d", arr.Count)
-		if arr.Limit > 0 {
-			r += fmt.Sprintf("%%%d", arr.Limit)
-		}
-		fmt.Fprintf(writer, "#PBS -J %s\n", r)
+	// Array directive. PBS refuses a range of one task, which is submitted as a plain job.
+	if job.Array != nil && job.Array.Count > 1 {
+		d.add("-J %s", arrayRange(job.Array))
 	}
 
-	fmt.Fprintln(writer, "")
-
-	// PBS has no directive for the working directory, and a job starts in the home directory.
-	if specs.Control.WorkDir != "" {
-		fmt.Fprintf(writer, "cd %s || exit 1\n\n", utils.ShellQuote(specs.Control.WorkDir))
-	}
-
-	if specs.Spec != nil {
-		writeResourceExports(writer, specs.Spec, jobenv.PBS.Job)
-	}
-	writeLoginNodeExport(writer)
-
-	// Array job: extract input line, set ARRAY_ARGS, and redirect output
-	var arrayRows map[string]string
-	if jobSpec.Array != nil {
-		writeArrayBlock(writer, "$PBS_ARRAY_INDEX",
-			jobSpec.Array.InputFile, outputDir, safeJobName(jobSpec.Name),
-			jobSpec.Array.Count, arraySeparateOutput)
-		arrayRows = map[string]string{
-			"Array Job ID": "$PBS_JOBID",
-			"Array Index":  "$PBS_ARRAY_INDEX",
-			"Array File":   arrayFileRef,
-			"Array Args":   "$ARRAY_ARGS",
-		}
-	}
-
-	// Print job information at start
-	writeJobHeader(writer, "$PBS_JOBID", specs, units.FormatTimeDetail, jobSpec.Metadata, arrayRows)
-	fmt.Fprintln(writer, "")
-
-	// Write the command and capture exit code
-	fmt.Fprintln(writer, jobSpec.Command)
-	fmt.Fprintln(writer, "_EXIT_CODE=$?")
-
-	// Print completion info
-	fmt.Fprintln(writer, "")
-	writeJobFooter(writer, "$PBS_JOBID")
-
-	// Self-delete the script after execution (unless in debug mode or KeepScript)
-	if !utils.DebugMode && !jobSpec.KeepScript {
-		fmt.Fprintf(writer, "rm -f %s\n", utils.ShellWord(scriptPath))
-	}
-
-	// Exit with command's exit code
-	fmt.Fprintln(writer, "exit $_EXIT_CODE")
-
-	// Make executable
-	if err := utils.MakeExecutable(scriptPath); err != nil {
-		return "", NewScriptCreationError(jobSpec.Name, scriptPath, err)
-	}
-
-	return scriptPath, nil
+	return d, nil
 }
 
 // pbsSelectChunkBody builds the body of a single PBS select chunk (without the "select=" prefix).
@@ -861,8 +778,44 @@ func buildPbsDepFlag(deps []Dependency) string {
 	return fmt.Sprintf("-W depend=%s", strings.Join(parts, ","))
 }
 
+// pbsJobIDRe matches the line of qsub's output that is the job ID, such as "123.server" or "123[].server".
+// A site can print notes on lines around it.
+var pbsJobIDRe = regexp.MustCompile(`(?m)^[0-9]+(\[\])?(\.\S+)?[ \t\r]*$`)
+
+// openDependencies returns the dependencies that still have to be waited for.
+//   - qsub accepts a job that waits for an ended one, and PBS may then hold it for ever or delete it without a word.
+//   - A dependency that an ended job already meets is left out, and one it can never meet is an error.
+//   - So is a job PBS has no record of, since how it ended is not known.
+//   - A job whose state cannot be read is kept, and qsub answers for it.
+func (p *PbsScheduler) openDependencies(ctx context.Context, deps []Dependency) ([]Dependency, error) {
+	var open []Dependency
+	for _, dep := range deps {
+		var waiting []string
+		for _, id := range dep.JobIDs {
+			state, err := StateOf(ctx, p, id)
+			switch {
+			case err != nil || !state.Gone():
+				waiting = append(waiting, id)
+			case state == JobNotFound:
+				return nil, fmt.Errorf("%w: PBS has no record of job %s, which may have ended; nothing was submitted", ErrDependencyEnded, id)
+			case dep.Type == DependencyAfterOK && state != JobSuccess, dep.Type == DependencyAfterNotOK && state == JobSuccess:
+				return nil, fmt.Errorf("%w: job %s has already ended (%s), so %s cannot be met; nothing was submitted", ErrDependencyEnded, id, state, dep.Type)
+			}
+		}
+		if len(waiting) > 0 {
+			open = append(open, Dependency{Type: dep.Type, JobIDs: waiting})
+		}
+	}
+	return open, nil
+}
+
+// Submit submits a job with qsub and returns its ID.
 func (p *PbsScheduler) Submit(ctx context.Context, scriptPath string, deps []Dependency) (string, error) {
 	if err := CheckDependencies(SchedulerPBS, deps); err != nil {
+		return "", err
+	}
+	deps, err := p.openDependencies(ctx, deps)
+	if err != nil {
 		return "", err
 	}
 	args := []string{scriptPath}
@@ -875,11 +828,14 @@ func (p *PbsScheduler) Submit(ctx context.Context, scriptPath string, deps []Dep
 	// Execute qsub
 	output, err := runCommand(ctx, "PBS", "submit", p.qsubBin, args...)
 	if err != nil {
+		// Every range written is valid, so what an older PBS refuses in it is the %limit.
+		if strings.Contains(string(output), "illegal -J value") {
+			return "", fmt.Errorf("%w: this PBS is too old for it; submit without --array-limit", ErrArrayLimitUnsupported)
+		}
 		return "", NewSubmissionError("PBS", filepath.Base(scriptPath), string(output), err)
 	}
 
-	// Parse job ID from output
-	jobID := strings.TrimSpace(string(output))
+	jobID := strings.TrimSpace(pbsJobIDRe.FindString(string(output)))
 	if jobID == "" {
 		return "", fmt.Errorf("%w: %s", ErrJobIDParseFailed, string(output))
 	}
@@ -899,44 +855,76 @@ func (p *PbsScheduler) GetClusterInfo(ctx context.Context) (*ClusterInfo, error)
 		Limits:        make([]ResourceLimits, 0),
 	}
 
-	// Single pbsnodes call: CPU/mem per queue, GPU info.
+	var failed []error
 	var nodeInfo map[string]ResourceLimits
 	if p.pbsnodesBin != "" {
-		ni, gpus, err := p.getNodeInfoByQueue()
-		if err == nil {
-			nodeInfo = ni
-			info.AvailableGpus = gpus
-			for _, r := range ni {
-				if r.MaxCpusPerNode > info.MaxCpusPerNode {
-					info.MaxCpusPerNode = r.MaxCpusPerNode
-				}
-				if r.MaxMemMBPerNode > info.MaxMemMBPerNode {
-					info.MaxMemMBPerNode = r.MaxMemMBPerNode
-				}
-			}
+		var err error
+		if nodeInfo, info.AvailableGpus, err = p.getNodeInfoByQueue(ctx); err != nil {
+			failed = append(failed, err)
+		}
+		for _, r := range nodeInfo {
+			info.MaxCpusPerNode = max(info.MaxCpusPerNode, r.MaxCpusPerNode)
+			info.MaxMemMBPerNode = max(info.MaxMemMBPerNode, r.MaxMemMBPerNode)
 		}
 	}
-
-	// Get queue limits
 	if p.qstatBin != "" {
-		limits, err := p.getQueueLimits(nodeInfo, info.AvailableGpus)
-		if err == nil {
+		limits, err := p.getQueueLimits(ctx)
+		if err != nil {
+			failed = append(failed, err)
+		} else {
+			info.AvailableGpus = joinPbsNodes(limits, nodeInfo, info.AvailableGpus)
 			info.Limits = limits
 		}
 	}
 
-	if info.MaxCpusPerNode == 0 && info.MaxMemMBPerNode == 0 && len(info.AvailableGpus) == 0 {
-		return nil, ErrClusterInfoUnavailable
+	if err := info.check(failed); err != nil {
+		return nil, err
 	}
-
-	p.cachedClusterInfo = info
+	if len(failed) == 0 {
+		p.cachedClusterInfo = info
+	}
 	return info, nil
 }
 
+// joinPbsNodes gives each queue the size and the GPUs of its nodes, and returns the GPUs with the queue each is in.
+//   - A node that names a queue serves that queue alone, and the queue has no other nodes.
+//   - The nodes that name none, under "" in nodes and gpus, serve every other queue.
+func joinPbsNodes(queues []ResourceLimits, nodes map[string]ResourceLimits, gpus []GpuInfo) []GpuInfo {
+	own := map[string]bool{}
+	for queue := range nodes {
+		own[queue] = true
+	}
+	for _, gpu := range gpus {
+		own[gpu.Partition] = true
+	}
+	joined := make([]GpuInfo, 0, len(gpus))
+	for i := range queues {
+		queue := &queues[i]
+		from := queue.Partition
+		if !own[from] {
+			from = ""
+		}
+		if node := nodes[from]; node.MaxCpusPerNode > 0 {
+			queue.MaxCpusPerNode = node.MaxCpusPerNode
+		}
+		if node := nodes[from]; node.MaxMemMBPerNode > 0 {
+			queue.MaxMemMBPerNode = node.MaxMemMBPerNode
+		}
+		for _, gpu := range gpus {
+			if gpu.Partition == from {
+				gpu.Partition = queue.Partition
+				queue.MaxGpus += gpu.Total
+				joined = append(joined, gpu)
+			}
+		}
+	}
+	return joined
+}
+
 // getNodeInfoByQueue queries PBS for node CPU/mem and GPU info in a single pbsnodes -a call.
-// Returns per-queue max CPU/mem and a GPU list.
-func (p *PbsScheduler) getNodeInfoByQueue() (map[string]ResourceLimits, []GpuInfo, error) {
-	output, err := runCommand(context.Background(), "PBS", "query-node-info", p.pbsnodesBin, "-a")
+// Returns per-queue max CPU/mem and a GPU list. The nodes that name no queue are under "".
+func (p *PbsScheduler) getNodeInfoByQueue(ctx context.Context) (map[string]ResourceLimits, []GpuInfo, error) {
+	output, err := runCommand(ctx, "PBS", "query-node-info", p.pbsnodesBin, "-a")
 	if err != nil {
 		return nil, nil, NewClusterError("PBS", "query node info", withOutput(err, output))
 	}
@@ -959,7 +947,7 @@ func (p *PbsScheduler) getNodeInfoByQueue() (map[string]ResourceLimits, []GpuInf
 		active := nodeState == "free" || nodeState == "job-exclusive" || strings.Contains(nodeState, "busy")
 
 		// Per-queue max CPU/mem (active nodes only)
-		if nodeQueue != "" && active {
+		if active {
 			nodeMB := nodeMemKB / 1024
 			if existing, ok := nodeInfo[nodeQueue]; ok {
 				if nodeCpus > existing.MaxCpusPerNode {
@@ -1042,9 +1030,8 @@ func (p *PbsScheduler) getNodeInfoByQueue() (map[string]ResourceLimits, []GpuInf
 }
 
 // getQueueLimits queries PBS for queue resource limits using qstat -Qf.
-// nodeInfo (from getNodeInfoByQueue) provides actual node CPU/mem maxima per queue.
-func (p *PbsScheduler) getQueueLimits(nodeInfo map[string]ResourceLimits, gpuInfo []GpuInfo) ([]ResourceLimits, error) {
-	output, err := runCommand(context.Background(), "PBS", "query-queues", p.qstatBin, "-Qf")
+func (p *PbsScheduler) getQueueLimits(ctx context.Context) ([]ResourceLimits, error) {
+	output, err := runCommand(ctx, "PBS", "query-queues", p.qstatBin, "-Qf")
 	if err != nil {
 		return nil, NewClusterError("PBS", "query queues", withOutput(err, output))
 	}
@@ -1109,47 +1096,13 @@ func (p *PbsScheduler) getQueueLimits(nodeInfo map[string]ResourceLimits, gpuInf
 			// Skip disabled queues
 			if value == "False" {
 				delete(queueLimits, currentQueue)
+				currentQueue = ""
 			}
 		}
 	}
 
-	// Merge actual node CPU/mem into queue limits
-	if nodeInfo != nil {
-		for queueName, limit := range queueLimits {
-			if node, ok := nodeInfo[queueName]; ok {
-				if node.MaxCpusPerNode > 0 {
-					limit.MaxCpusPerNode = node.MaxCpusPerNode
-				}
-				if node.MaxMemMBPerNode > 0 {
-					limit.MaxMemMBPerNode = node.MaxMemMBPerNode
-				}
-				queueLimits[queueName] = limit
-			}
-		}
-	}
-
-	// Convert map to slice
 	limits := make([]ResourceLimits, 0, len(queueLimits))
-
-	// Calculate GPU count per queue from GPU info
-	gpusByQueue := make(map[string]int)
-	for _, gpu := range gpuInfo {
-		queue := gpu.Partition
-		if queue == "" {
-			// If no queue assigned, add to all queues
-			for qName := range queueLimits {
-				gpusByQueue[qName] += gpu.Total
-			}
-		} else {
-			gpusByQueue[queue] += gpu.Total
-		}
-	}
-
-	for queueName, limit := range queueLimits {
-		// Assign GPU count for this queue
-		if maxGpus, ok := gpusByQueue[queueName]; ok {
-			limit.MaxGpus = maxGpus
-		}
+	for _, limit := range queueLimits {
 		limits = append(limits, *limit)
 	}
 
@@ -1233,51 +1186,71 @@ func pbsNodeFile() (ranks, nodes int) {
 	return ranks, len(seen)
 }
 
-// GetJobStatus returns the current status of the given PBS job ID.
-// Uses qstat -f; returns JobStatusUnknown conservatively when qstat is unavailable or times out.
-func (p *PbsScheduler) GetJobStatus(ctx context.Context, jobID string) (JobStatus, error) {
+// The low byte of a PBS server error is the exit status of qstat.
+const (
+	pbsExitUnknownJob  = 153 // PBSE_UNKJOBID: the server has no record of the job
+	pbsExitFinishedJob = 35  // PBSE_HISTJOBID: the job has ended, and only qstat -x shows it
+)
+
+// States asks qstat for the state of each job.
+//   - A job the server does not know is JobNotFound.
+//   - An ended job is read from the job history.
+//   - Any other failure is an error, since it says nothing about the job.
+func (p *PbsScheduler) States(ctx context.Context, ids []string) (map[string]JobState, error) {
 	if p.qstatBin == "" {
-		return JobStatusUnknown, nil // conservative: can't check
+		return nil, NewClusterError("PBS", "job status", fmt.Errorf("qstat not found"))
 	}
-	out, err := runCommand(ctx, "PBS", "job-status", p.qstatBin, "-f", jobID)
-	if err != nil {
-		// qstat exits non-zero when job ID is unknown or finished.
-		if _, ok := err.(*TimeoutError); ok {
-			return JobStatusUnknown, nil // conservative: timed out
+	return statesEach(ids, func(id string) (JobState, error) {
+		out, err := runCommand(ctx, "PBS", "job-status", p.qstatBin, "-f", id)
+		if pbsSaid(err, out, pbsExitFinishedJob, "Job has finished") {
+			out, err = runCommand(ctx, "PBS", "job-history", p.qstatBin, "-x", "-f", id)
 		}
-		return JobStatusDone, nil
-	}
-	for _, line := range strings.Split(string(out), "\n") {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "job_state = ") {
-			switch strings.TrimPrefix(line, "job_state = ") {
-			case "Q", "H", "W", "T":
-				return JobStatusPending, nil
-			case "R", "E":
-				return JobStatusRunning, nil
-			case "C", "F":
-				return JobStatusDone, nil
-			}
+		if pbsSaid(err, out, pbsExitUnknownJob, "Unknown Job Id") {
+			return JobNotFound, nil
 		}
-	}
-	return JobStatusUnknown, nil
+		if err != nil {
+			return JobUnknown, NewClusterError("PBS", "job status", withOutput(err, out))
+		}
+		return pbsJobState(string(out)), nil
+	})
 }
 
-// CancelJob cancels the PBS job with the given ID using qdel.
-// Returns nil if the job is already gone.
-func (p *PbsScheduler) CancelJob(ctx context.Context, jobID string) error {
+// pbsSaid reports whether a PBS command failed with this exit status and these words.
+func pbsSaid(err error, out []byte, status int, words string) bool {
+	var exit *exec.ExitError
+	return errors.As(err, &exit) && exit.ExitCode() == status && strings.Contains(string(out), words)
+}
+
+// pbsJobState reads job_state from qstat -f. A finished job succeeded when its Exit_status is 0.
+//   - B is an array with a task that has started, and S a suspended job.
+func pbsJobState(out string) JobState {
+	fields := map[string]string{}
+	for _, line := range strings.Split(out, "\n") {
+		if key, value, ok := strings.Cut(strings.TrimSpace(line), " = "); ok {
+			fields[key] = value
+		}
+	}
+	switch fields["job_state"] {
+	case "Q", "H", "W", "T":
+		return JobPending
+	case "R", "E", "B", "S":
+		return JobRunning
+	case "C", "F":
+		if fields["Exit_status"] == "0" {
+			return JobSuccess
+		}
+		return JobFailed
+	}
+	return JobUnknown
+}
+
+// Cancel runs qdel for each job.
+func (p *PbsScheduler) Cancel(ctx context.Context, ids []string) ([]CancelResult, error) {
 	qdelBin := siblingBin(p.qsubBin, "qdel")
 	if qdelBin == "" {
-		return fmt.Errorf("qdel not found")
+		return nil, NewClusterError("PBS", "cancel jobs", fmt.Errorf("qdel not found"))
 	}
-	_, err := runCommand(ctx, "PBS", "cancel-job", qdelBin, jobID)
-	if err != nil {
-		if _, ok := err.(*TimeoutError); ok {
-			return err
-		}
-		return nil // qdel exits non-zero for already-gone jobs
-	}
-	return nil
+	return cancelEach(ctx, "PBS", qdelBin, ids)
 }
 
 // newPbsParser returns a scheduler that only reads directives, with no scheduler installed.

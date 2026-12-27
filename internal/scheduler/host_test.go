@@ -23,6 +23,9 @@ func TestKindsAreComplete(t *testing.T) {
 		if k.name == "" || k.submit == "" || k.open == nil || k.used == nil || k.parse == nil {
 			t.Errorf("%s: a field is not set", k.name)
 		}
+		if p := k.script; p.ext == "" || p.jobID == "" || p.arrayIndex == "" || (p.directives == nil) != (k.prefix == "") || (p.directives == nil) != (p.submitFile != nil) {
+			t.Errorf("%s: a job script needs its IDs, and either directives or a submit file", k.name)
+		}
 		if k.env.Job != jobenv.Schedulers[i].Job {
 			t.Errorf("%s: job variable %q, jobenv has %q", k.name, k.env.Job, jobenv.Schedulers[i].Job)
 		}

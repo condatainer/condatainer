@@ -1302,7 +1302,6 @@ func TestPbsNonUniformMpiScriptGen(t *testing.T) {
 					Spec:           tt.spec,
 					RemainingFlags: []string{},
 				},
-				Metadata: map[string]string{},
 			}
 
 			scriptPath, err := pbs.CreateScriptWithSpec(jobSpec, tmpDir)
@@ -1344,7 +1343,7 @@ func TestPbsRanksWithoutNodes(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rs := tc.rs
-			jobSpec := &JobSpec{Name: "free", Command: "mpirun ./app", Specs: &ScriptSpecs{Spec: &rs, RemainingFlags: []string{}}, Metadata: map[string]string{}}
+			jobSpec := &JobSpec{Name: "free", Command: "mpirun ./app", Specs: &ScriptSpecs{Spec: &rs, RemainingFlags: []string{}}}
 			scriptPath, err := newTestPbsScheduler().CreateScriptWithSpec(jobSpec, t.TempDir())
 			if tc.err {
 				if err == nil {
@@ -1429,10 +1428,9 @@ func TestPbsUnevenSelectRoundTrip(t *testing.T) {
 			rs := mem.rs
 			rs.Nodes, rs.Ntasks, rs.CpusPerTask = 4, 14, 2
 			jobSpec := &JobSpec{
-				Name:     "uneven",
-				Command:  "mpirun ./app",
-				Specs:    &ScriptSpecs{Spec: &rs, RemainingFlags: []string{}},
-				Metadata: map[string]string{},
+				Name:    "uneven",
+				Command: "mpirun ./app",
+				Specs:   &ScriptSpecs{Spec: &rs, RemainingFlags: []string{}},
 			}
 			pbs := newTestPbsScheduler()
 			scriptPath, err := pbs.CreateScriptWithSpec(jobSpec, t.TempDir())
@@ -1492,7 +1490,7 @@ func TestPbsOmpThreads(t *testing.T) {
 			if specs.Spec == nil {
 				t.Fatal("unparsed; want a parsed spec")
 			}
-			out, err := pbs.CreateScriptWithSpec(&JobSpec{Name: "omp", Command: "true", Specs: specs, Metadata: map[string]string{}}, t.TempDir())
+			out, err := pbs.CreateScriptWithSpec(&JobSpec{Name: "omp", Command: "true", Specs: specs}, t.TempDir())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1546,7 +1544,7 @@ func TestPbsSelectExtra(t *testing.T) {
 			if specs.Spec == nil {
 				t.Fatal("unparsed; want a parsed spec")
 			}
-			out, err := pbs.CreateScriptWithSpec(&JobSpec{Name: "extra", Command: "true", Specs: specs, Metadata: map[string]string{}}, t.TempDir())
+			out, err := pbs.CreateScriptWithSpec(&JobSpec{Name: "extra", Command: "true", Specs: specs}, t.TempDir())
 			if err != nil {
 				t.Fatal(err)
 			}

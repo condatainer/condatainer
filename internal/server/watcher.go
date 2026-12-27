@@ -57,6 +57,7 @@ func reopenInterval(failures int) time.Duration {
 // Avoids re-reading history.jsonl on every tick.
 type helperInfo struct {
 	jobID     string
+	runner    string // the scheduler type of the job
 	headless  bool   // a local process, not a scheduler job
 	name      string // helper script name (e.g. "code-server")
 	status    string
@@ -130,6 +131,7 @@ func (w *watcher) prePopulateDone() {
 		} else {
 			w.info[r.ID] = helperInfo{
 				jobID:     r.JobID,
+				runner:    r.Runner,
 				headless:  r.Headless(),
 				name:      r.Name,
 				status:    r.Status,
@@ -160,8 +162,6 @@ func (w *watcher) prePopulateDone() {
 // It catches jobs that died during a server outage: walltime-elapsed is checked first
 // (free), then the scheduler is queried once per job while it may still have a record.
 func (w *watcher) reconcileOnStart(ctx context.Context) {
-	sched := scheduler.ActiveScheduler()
-
 	w.mu.Lock()
 	infos := maps.Clone(w.info)
 	w.mu.Unlock()
@@ -175,17 +175,20 @@ func (w *watcher) reconcileOnStart(ctx context.Context) {
 			continue
 		}
 
-		if inf.jobID == "" || sched == nil {
+		if inf.jobID == "" {
+			continue
+		}
+		sched := scheduler.JobScheduler(inf.runner)
+		if sched == nil {
 			continue
 		}
 		qCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		status, err := sched.GetJobStatus(qCtx, inf.jobID)
+		state, err := scheduler.StateOf(qCtx, sched, inf.jobID)
 		cancel()
 		if err != nil {
 			continue // scheduler unavailable — conservative, don't mark done
 		}
-		switch status {
-		case scheduler.JobStatusDone, scheduler.JobStatusFailed:
+		if state.Gone() {
 			logging.FromContext(w.s.ctx).Debug("server: startup reconcile — scheduler says done", "id", id, "jobID", inf.jobID)
 			w.mu.Lock()
 			w.closeLost(id, time.Now())
@@ -304,6 +307,7 @@ func (w *watcher) pollHelper(id string) {
 		delete(w.unrecorded, id)
 		w.info[id] = helperInfo{
 			jobID:     run.JobID,
+			runner:    run.Runner,
 			headless:  run.Headless(),
 			name:      run.Name,
 			status:    run.Status,
@@ -429,15 +433,15 @@ func connectNode(id, recorded string) string {
 
 // schedResult is the scheduler's answer about one helper's job.
 type schedResult struct {
-	id     string
-	status scheduler.JobStatus
-	err    error
+	id    string
+	state scheduler.JobState
+	err   error
 }
 
 // requestSchedulerStatus starts a scheduler query for the helper's job in the background
 // and reports whether one is running for it.
 //   - It starts none while one is running, or inside the poll interval unless force is set.
-//   - It starts none for a helper with no job, or when no scheduler is active.
+//   - It starts none for a helper with no job, or when this host has no scheduler of its job's type.
 //   - The answer arrives through schedResults and is applied by the next tick, so a slow
 //     scheduler never delays the watcher's other work.
 func (w *watcher) requestSchedulerStatus(id string, force bool) bool {
@@ -462,7 +466,7 @@ func (w *watcher) requestSchedulerStatus(id string, force bool) bool {
 	if last, ok := w.lastSchedPoll[id]; ok && !force && time.Since(last) < interval {
 		return false
 	}
-	sched := scheduler.ActiveScheduler()
+	sched := scheduler.JobScheduler(inf.runner)
 	if sched == nil {
 		return false
 	}
@@ -472,9 +476,9 @@ func (w *watcher) requestSchedulerStatus(id string, force bool) bool {
 	go func() {
 		ctx, cancel := context.WithTimeout(w.s.ctx, 30*time.Second)
 		defer cancel()
-		status, err := sched.GetJobStatus(ctx, jobID)
+		state, err := scheduler.StateOf(ctx, sched, jobID)
 		select {
-		case w.schedResults <- schedResult{id: id, status: status, err: err}:
+		case w.schedResults <- schedResult{id: id, state: state, err: err}:
 		case <-w.s.ctx.Done():
 		}
 	}()
@@ -501,11 +505,11 @@ func (w *watcher) applySchedResult(r schedResult) {
 	}
 	w.schedCheckedAt[r.id] = time.Now()
 	if r.err != nil {
-		logging.FromContext(w.s.ctx).Debug("server: GetJobStatus failed", "jobID", inf.jobID, "err", r.err)
+		logging.FromContext(w.s.ctx).Debug("server: job state not read", "jobID", inf.jobID, "err", r.err)
 		return
 	}
-	switch r.status {
-	case scheduler.JobStatusRunning:
+	switch {
+	case r.state == scheduler.JobRunning:
 		if inf.status == "pending" {
 			// Its start event may not be readable here yet. The walltime counts from now until it is.
 			st := &helper.StartState{Timestamp: time.Now()}
@@ -518,7 +522,7 @@ func (w *watcher) applySchedResult(r schedResult) {
 			})
 			invalidateHistoryCache()
 		}
-	case scheduler.JobStatusDone, scheduler.JobStatusFailed:
+	case r.state.Gone():
 		w.closeLost(r.id, time.Now())
 	}
 }

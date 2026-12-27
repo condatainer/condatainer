@@ -1,7 +1,7 @@
 package scheduler
 
 import (
-	"bufio"
+	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -12,8 +12,6 @@ import (
 	"time"
 
 	"github.com/condatainer/condatainer/internal/scheduler/jobenv"
-	"github.com/condatainer/condatainer/internal/utils"
-	"github.com/condatainer/condatainer/internal/utils/units"
 )
 
 // HTCondorScheduler implements the Scheduler interface for HTCondor
@@ -389,209 +387,112 @@ func htcondorFullEnv(flags []string) []string {
 	return append(rest, full)
 }
 
-// CreateScriptWithSpec generates an HTCondor submit description file and wrapper script
+// CreateScriptWithSpec writes the job script and the submit file that names it, and returns the submit file's path.
 func (h *HTCondorScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string) (string, error) {
-	specs := jobSpec.Specs
+	return writeJobScript(kindOf(SchedulerHTCondor), jobSpec, outputDir)
+}
 
-	if err := checkJobLines(jobSpec, outputDir); err != nil {
-		return "", err
+// htcondorSpec is what an HTCondor job exports: always one rank on one node, with the memory of that rank.
+func htcondorSpec(rs *ResourceSpec) *ResourceSpec {
+	one := &ResourceSpec{Nodes: 1, TasksPerNode: 1}
+	if rs != nil {
+		one.CpusPerTask = rs.CpusPerTask
+		one.MemPerNodeMB = rs.GetMemPerTaskMB()
 	}
+	return one
+}
 
-	// Create output directory if specified
-	if outputDir != "" {
-		if err := utils.MkdirAllShared(outputDir); err != nil {
-			return "", NewScriptCreationError(jobSpec.Name, outputDir, err)
-		}
-	}
-
-	// Generate safe name for files
-	name := "job"
-	if jobSpec.Name != "" {
-		name = safeJobName(jobSpec.Name)
-	}
-
-	// Set log path based on job name; only override if caller requests it or script has no output set
-	// Capture before override: separate output when stderr is explicitly set to a different path
-	arraySeparateOutput := jobSpec.Array != nil && specs.Control.Stderr != "" && specs.Control.Stderr != specs.Control.Stdout
-	if jobSpec.Array != nil {
-		// Array job: the wrapper script redirects each task's output
-		specs.Control.Stdout = ""
-		specs.Control.Stderr = ""
-	} else if jobSpec.Name != "" && (jobSpec.OverrideOutput || specs.Control.Stdout == "") {
-		specs.Control.Stdout = filepath.Join(outputDir, fmt.Sprintf("%s.log", name))
-	}
-	if specs.Control.Stderr == "" && specs.Control.Stdout != "" {
-		specs.Control.Stderr = specs.Control.Stdout
-	}
-
-	// === Create wrapper bash script ===
-	shPath := filepath.Join(outputDir, fmt.Sprintf("%s.sh", name))
-	shFile, err := createScriptFile(shPath, jobSpec.UniqueName)
-	if err != nil {
-		return "", NewScriptCreationError(jobSpec.Name, shPath, err)
-	}
-
-	shWriter := bufio.NewWriter(shFile)
-	fmt.Fprintln(shWriter, "#!/bin/bash")
-	fmt.Fprintln(shWriter, "")
-
-	// HTCondor is always single-node; synthesize a ResourceSpec with Nodes=1,
-	// TasksPerNode=1, and copy CpusPerTask/MemPerNodeMB from the actual spec if available.
-	htcRS := &ResourceSpec{Nodes: 1, TasksPerNode: 1}
-	if specs.Spec != nil {
-		htcRS.CpusPerTask = specs.Spec.CpusPerTask
-		htcRS.MemPerNodeMB = specs.Spec.GetMemPerTaskMB()
-	}
-
-	// The nested "condatainer run <bash_script>" cannot re-read HTCondor specs (they live in the
-	// .sub file, not the bash script), so the script exports them.
-	writeResourceExports(shWriter, htcRS, jobenv.HTCondor.Job)
-	writeLoginNodeExport(shWriter)
-
-	// Array job: extract input line, set ARRAY_ARGS, and redirect output. ProcId is 0-based.
-	var arrayRows map[string]string
-	if jobSpec.Array != nil {
-		writeArrayBlock(shWriter, "$(("+jobAdExpr("ProcId")+" + 1))",
-			jobSpec.Array.InputFile, outputDir, name,
-			jobSpec.Array.Count, arraySeparateOutput)
-		arrayRows = map[string]string{
-			"Array Index": jobAdExpr("ProcId"),
-			"Array File":  arrayFileRef,
-			"Array Args":  "$ARRAY_ARGS",
-		}
-	}
-
-	// Print job information at start
-	writeJobHeader(shWriter, jobAdLabelExpr, specs, units.FormatTimeDetail, jobSpec.Metadata, arrayRows)
-	fmt.Fprintln(shWriter, "")
-
-	// Write the command and capture exit code
-	fmt.Fprintln(shWriter, jobSpec.Command)
-	fmt.Fprintln(shWriter, "_EXIT_CODE=$?")
-
-	// Print completion info
-	fmt.Fprintln(shWriter, "")
-	writeJobFooter(shWriter, jobAdLabelExpr)
-
-	shWriter.Flush()
-	shFile.Close()
-
-	if err := utils.MakeExecutable(shPath); err != nil {
-		return "", NewScriptCreationError(jobSpec.Name, shPath, err)
-	}
-
-	// === Create HTCondor submit file ===
-	subPath := filepath.Join(outputDir, fmt.Sprintf("%s.sub", name))
-	subFile, err := createScriptFile(subPath, jobSpec.UniqueName)
-	if err != nil {
-		os.Remove(shPath) // the name is not this job's: the next one takes it whole
-		return "", NewScriptCreationError(jobSpec.Name, subPath, err)
-	}
-	defer subFile.Close()
-
-	subWriter := bufio.NewWriter(subFile)
-	defer subWriter.Flush()
+// htcondorSubmitFile is the submit file of a job that runs script.
+func htcondorSubmitFile(job *JobSpec, script string) []byte {
+	specs := job.Specs
+	w := &bytes.Buffer{}
 
 	// Write submit file header
-	fmt.Fprintln(subWriter, "# HTCondor Submit File")
-	fmt.Fprintln(subWriter, "universe = vanilla")
-	fmt.Fprintf(subWriter, "executable = %s\n", shPath)
-	fmt.Fprintln(subWriter, "transfer_executable = false")
+	fmt.Fprintln(w, "# HTCondor Submit File")
+	fmt.Fprintln(w, "universe = vanilla")
+	fmt.Fprintf(w, "executable = %s\n", script)
+	fmt.Fprintln(w, "transfer_executable = false")
 	if specs.Control.WorkDir != "" {
-		fmt.Fprintf(subWriter, "initialdir = %s\n", specs.Control.WorkDir)
+		fmt.Fprintf(w, "initialdir = %s\n", specs.Control.WorkDir)
 	}
-	fmt.Fprintln(subWriter, "")
+	fmt.Fprintln(w, "")
 
 	// Write unrecognized flags (RemainingFlags only contains flags not parsed into typed fields)
 	for _, flag := range htcondorFullEnv(specs.RemainingFlags) {
-		fmt.Fprintf(subWriter, "%s\n", flag)
+		fmt.Fprintf(w, "%s\n", flag)
 	}
 
 	// Write resource specifications
 	if specs.Control.JobName != "" {
-		fmt.Fprintf(subWriter, "+JobName = \"%s\"\n", specs.Control.JobName)
+		fmt.Fprintf(w, "+JobName = \"%s\"\n", specs.Control.JobName)
 	}
 	if specs.Control.Partition != "" {
-		fmt.Fprintf(subWriter, "accounting_group = %s\n", specs.Control.Partition)
+		fmt.Fprintf(w, "accounting_group = %s\n", specs.Control.Partition)
 	}
 	if nodes := specs.Control.ExcludedNodes(); len(nodes) > 0 {
 		clauses := make([]string, len(nodes))
 		for i, n := range nodes {
 			clauses[i] = fmt.Sprintf("(Machine != %q)", n)
 		}
-		fmt.Fprintf(subWriter, "requirements = %s\n", strings.Join(clauses, " && "))
+		fmt.Fprintf(w, "requirements = %s\n", strings.Join(clauses, " && "))
 	}
 
 	// Output/error/log
-	if jobSpec.Array != nil {
-		// Array job: silence scheduler output; exec redirect in the wrapper handles per-task logs
-		fmt.Fprintln(subWriter, "output = /dev/null")
-		fmt.Fprintln(subWriter, "error = /dev/null")
-	} else {
-		if specs.Control.Stdout != "" {
-			fmt.Fprintf(subWriter, "output = %s\n", specs.Control.AbsStdout())
-		}
-		if specs.Control.Stderr != "" {
-			fmt.Fprintf(subWriter, "error = %s\n", specs.Control.AbsStderr())
-		}
+	if specs.Control.Stdout != "" {
+		fmt.Fprintf(w, "output = %s\n", specs.Control.AbsStdout())
 	}
-	condorLogPath := filepath.Join(outputDir, fmt.Sprintf("%s.condor.log", name))
-	fmt.Fprintf(subWriter, "log = %s\n", condorLogPath)
+	if specs.Control.Stderr != "" {
+		fmt.Fprintf(w, "error = %s\n", specs.Control.AbsStderr())
+	}
+	fmt.Fprintf(w, "log = %s.condor.log\n", strings.TrimSuffix(script, ".sh"))
 
 	// Resource directives -- only when Spec is available
 	if specs.Spec != nil {
 		if specs.Spec.CpusPerTask > 0 {
-			fmt.Fprintf(subWriter, "request_cpus = %d\n", specs.Spec.CpusPerTask)
+			fmt.Fprintf(w, "request_cpus = %d\n", specs.Spec.CpusPerTask)
 		}
 		// The one rank's memory, whether the spec gave it per node or per CPU.
 		if mem := specs.Spec.GetMemPerTaskMB(); mem > 0 {
-			fmt.Fprintf(subWriter, "request_memory = %d\n", mem)
+			fmt.Fprintf(w, "request_memory = %d\n", mem)
 		}
 		if specs.Spec.Gpu != nil && specs.Spec.Gpu.Count > 0 {
-			fmt.Fprintf(subWriter, "request_gpus = %d\n", specs.Spec.Gpu.Count)
+			fmt.Fprintf(w, "request_gpus = %d\n", specs.Spec.Gpu.Count)
 		}
 		if specs.Spec.Time > 0 {
 			secs := int64(specs.Spec.Time.Seconds())
-			fmt.Fprintf(subWriter, "+MaxRuntime = %d\n", secs)
+			fmt.Fprintf(w, "+MaxRuntime = %d\n", secs)
 		}
 	}
 
 	// Email notifications
 	if specs.Control.EmailOnBegin || specs.Control.EmailOnEnd || specs.Control.EmailOnFail {
 		if specs.Control.EmailOnBegin && specs.Control.EmailOnEnd && specs.Control.EmailOnFail {
-			fmt.Fprintln(subWriter, "notification = Always")
+			fmt.Fprintln(w, "notification = Always")
 		} else if specs.Control.EmailOnEnd {
-			fmt.Fprintln(subWriter, "notification = Complete")
+			fmt.Fprintln(w, "notification = Complete")
 		} else if specs.Control.EmailOnFail {
-			fmt.Fprintln(subWriter, "notification = Error")
+			fmt.Fprintln(w, "notification = Error")
 		}
 	} else {
-		fmt.Fprintln(subWriter, "notification = Never")
+		fmt.Fprintln(w, "notification = Never")
 	}
 	if specs.Control.MailUser != "" {
-		fmt.Fprintf(subWriter, "notify_user = %s\n", specs.Control.MailUser)
+		fmt.Fprintf(w, "notify_user = %s\n", specs.Control.MailUser)
 	}
 
 	// Queue directive
-	fmt.Fprintln(subWriter, "")
-	if jobSpec.Array != nil {
-		fmt.Fprintf(subWriter, "queue %d\n", jobSpec.Array.Count)
-	} else {
-		fmt.Fprintln(subWriter, "queue")
-	}
-
-	// Self-dispose: the wrapper script removes itself (unless in debug mode)
-	shAppend, err := os.OpenFile(shPath, os.O_APPEND|os.O_WRONLY, utils.PermExec)
-	if err == nil {
-		if !utils.DebugMode && !jobSpec.KeepScript {
-			fmt.Fprintf(shAppend, "\n# Self-dispose\nrm -f %s\n", utils.ShellWords([]string{shPath, subPath}))
+	fmt.Fprintln(w, "")
+	if job.Array != nil {
+		if job.Array.Limit > 0 {
+			// At most this many jobs of the cluster are in the queue at once.
+			fmt.Fprintf(w, "max_materialize = %d\n", job.Array.Limit)
 		}
-		// Exit with command's exit code
-		fmt.Fprintln(shAppend, "exit $_EXIT_CODE")
-		shAppend.Close()
+		fmt.Fprintf(w, "queue %d\n", job.Array.Count)
+	} else {
+		fmt.Fprintln(w, "queue")
 	}
 
-	return subPath, nil
+	return w.Bytes()
 }
 
 // Submit submits an HTCondor job. Any dependency is refused: see kinds.
@@ -629,24 +530,18 @@ func (h *HTCondorScheduler) GetClusterInfo(ctx context.Context) (*ClusterInfo, e
 	}
 
 	if h.condorStatusBin == "" {
-		return info, nil
+		return nil, ErrClusterInfoUnavailable
 	}
 
 	// Single condor_status call: CPU, mem, and GPU info per machine.
-	pool, err := h.getNodeAndGpuInfo()
-	if err == nil {
-		info.MaxCpusPerNode = pool.maxCpus
-		info.MaxMemMBPerNode = pool.maxMemMB
-		info.AvailableGpus = pool.gpus
+	pool, err := h.getNodeAndGpuInfo(ctx)
+	if err != nil {
+		return nil, err
 	}
-
-	// Get cluster limits (HTCondor uses global/accounting group limits rather than queues)
-	if h.condorConfigValBin != "" || h.condorStatusBin != "" {
-		limits, err := h.getClusterLimits(pool)
-		if err == nil {
-			info.Limits = limits
-		}
-	}
+	info.MaxCpusPerNode = pool.maxCpus
+	info.MaxMemMBPerNode = pool.maxMemMB
+	info.AvailableGpus = pool.gpus
+	info.Limits = h.getClusterLimits(ctx, pool)
 
 	h.cachedClusterInfo = info
 	return info, nil
@@ -665,8 +560,8 @@ type htcondorPool struct {
 }
 
 // getNodeAndGpuInfo queries HTCondor for CPU, memory, and GPU info in a single condor_status call.
-func (h *HTCondorScheduler) getNodeAndGpuInfo() (htcondorPool, error) {
-	output, err := runCommand(context.Background(), "HTCondor", "query-node-info", h.condorStatusBin,
+func (h *HTCondorScheduler) getNodeAndGpuInfo(ctx context.Context) (htcondorPool, error) {
+	output, err := runCommand(ctx, "HTCondor", "query-node-info", h.condorStatusBin,
 		"-compact", "-af", "TotalSlotCpus", "TotalSlotMemory", "TotalGpus", "Machine")
 	if err != nil {
 		return htcondorPool{}, NewClusterError("HTCondor", "query node info", withOutput(err, output))
@@ -709,7 +604,7 @@ func parseHTCondorPool(output string) htcondorPool {
 
 // getClusterLimits queries HTCondor for cluster-wide resource limits.
 // HTCondor has no partitions or queues, so the pool is one "default" partition of its machines.
-func (h *HTCondorScheduler) getClusterLimits(pool htcondorPool) ([]ResourceLimits, error) {
+func (h *HTCondorScheduler) getClusterLimits(ctx context.Context, pool htcondorPool) []ResourceLimits {
 	limit := &ResourceLimits{
 		Partition:       htcondorDefaultPartition,
 		Nodes:           pool.machines,
@@ -720,7 +615,7 @@ func (h *HTCondorScheduler) getClusterLimits(pool htcondorPool) ([]ResourceLimit
 
 	// Try to get max walltime from config if condor_config_val is available
 	if h.condorConfigValBin != "" {
-		if maxTime, err := h.getConfigValue("MAX_JOB_RUNTIME"); err == nil && maxTime != "" {
+		if maxTime, err := h.getConfigValue(ctx, "MAX_JOB_RUNTIME"); err == nil && maxTime != "" {
 			// MAX_JOB_RUNTIME is in seconds
 			if seconds, err := strconv.ParseInt(maxTime, 10, 64); err == nil && seconds > 0 {
 				limit.MaxTime = time.Duration(seconds) * time.Second
@@ -734,19 +629,19 @@ func (h *HTCondorScheduler) getClusterLimits(pool htcondorPool) ([]ResourceLimit
 
 	// If we have any limits set, return them
 	if limit.MaxCpusPerNode > 0 || limit.MaxMemMBPerNode > 0 || limit.MaxTime > 0 || limit.MaxGpus > 0 {
-		return []ResourceLimits{*limit}, nil
+		return []ResourceLimits{*limit}
 	}
 
-	return []ResourceLimits{}, nil
+	return []ResourceLimits{}
 }
 
 // getConfigValue queries HTCondor configuration for a specific parameter
-func (h *HTCondorScheduler) getConfigValue(param string) (string, error) {
+func (h *HTCondorScheduler) getConfigValue(ctx context.Context, param string) (string, error) {
 	if h.condorConfigValBin == "" {
 		return "", fmt.Errorf("condor_config_val not available")
 	}
 
-	output, err := runCommand(context.Background(), "HTCondor", "query-config", h.condorConfigValBin, param)
+	output, err := runCommand(ctx, "HTCondor", "query-config", h.condorConfigValBin, param)
 	if err != nil {
 		return "", err
 	}
@@ -794,59 +689,55 @@ func parseHTCondorMemory(memStr string) (int64, error) {
 	return parseMemoryMB(memStr)
 }
 
-// GetJobStatus returns the state of an HTCondor job from its JobStatus attribute.
-//   - condor_q prints no line for a job that has left the queue, which is done.
-//   - 1 (idle) and 5 (held) are pending; 2 (running), 6 (transferring output) and 7 (suspended) running; 3 (removed) failed; 4 (completed) done.
-//   - A cluster of several procs is running while one runs, else pending while one waits.
-//   - A failed or timed-out condor_q is unknown.
-func (h *HTCondorScheduler) GetJobStatus(ctx context.Context, jobID string) (JobStatus, error) {
+// States asks condor_q for the JobStatus attribute of each job. A failed condor_q is an error.
+func (h *HTCondorScheduler) States(ctx context.Context, ids []string) (map[string]JobState, error) {
 	if h.condorQBin == "" {
-		return JobStatusUnknown, nil
+		return nil, NewClusterError("HTCondor", "job status", fmt.Errorf("condor_q not found"))
 	}
-	out, err := runCommand(ctx, "HTCondor", "job-status", h.condorQBin, jobID, "-af", "JobStatus")
-	if err != nil {
-		return JobStatusUnknown, nil
-	}
-	return htcondorJobStatus(string(out)), nil
-}
-
-// htcondorJobStatus reads the JobStatus lines that condor_q -af JobStatus prints, one per proc.
-func htcondorJobStatus(out string) JobStatus {
-	var pending, running, failed bool
-	for _, line := range strings.Split(out, "\n") {
-		switch strings.TrimSpace(line) {
-		case "1", "5":
-			pending = true
-		case "2", "6", "7":
-			running = true
-		case "3":
-			failed = true
+	return statesEach(ids, func(id string) (JobState, error) {
+		out, err := runCommand(ctx, "HTCondor", "job-status", h.condorQBin, id, "-af", "JobStatus")
+		if err != nil {
+			return JobUnknown, NewClusterError("HTCondor", "job status", withOutput(err, out))
 		}
-	}
-	switch {
-	case running:
-		return JobStatusRunning
-	case pending:
-		return JobStatusPending
-	case failed:
-		return JobStatusFailed
-	}
-	return JobStatusDone
+		return htcondorJobState(string(out)), nil
+	})
 }
 
-// CancelJob cancels the HTCondor job with the given ID using condor_rm.
-// Returns nil if the job is already gone.
-func (h *HTCondorScheduler) CancelJob(ctx context.Context, jobID string) error {
+// htcondorJobState reads the JobStatus lines that condor_q -af JobStatus prints, one per proc.
+//   - 1 (idle) and 5 (held) are pending, 2 (running), 6 (transferring output) and 7 (suspended) running, 3 (removed) cancelled, 4 (completed) success.
+//   - A cluster of several procs is running while one runs, else pending while one waits.
+//   - condor_q prints no line for a job that has left the queue.
+func htcondorJobState(out string) JobState {
+	var procs ArrayTasks
+	for _, line := range strings.Split(out, "\n") {
+		var state JobState
+		switch strings.TrimSpace(line) {
+		case "":
+			continue
+		case "1", "5":
+			state = JobPending
+		case "2", "6", "7":
+			state = JobRunning
+		case "3":
+			state = JobCancelled
+		case "4":
+			state = JobSuccess
+		default:
+			state = JobUnknown
+		}
+		procs.add(JobInfo{State: state})
+	}
+	if procs.Total() == 0 {
+		return JobNotFound
+	}
+	return procs.state()
+}
+
+// Cancel runs condor_rm for each job.
+func (h *HTCondorScheduler) Cancel(ctx context.Context, ids []string) ([]CancelResult, error) {
 	condorRmBin := siblingBin(h.condorSubmitBin, "condor_rm")
 	if condorRmBin == "" {
-		return fmt.Errorf("condor_rm not found")
+		return nil, NewClusterError("HTCondor", "cancel jobs", fmt.Errorf("condor_rm not found"))
 	}
-	_, err := runCommand(ctx, "HTCondor", "cancel-job", condorRmBin, jobID)
-	if err != nil {
-		if _, ok := err.(*TimeoutError); ok {
-			return err
-		}
-		return nil // condor_rm exits non-zero for already-gone jobs
-	}
-	return nil
+	return cancelEach(ctx, "HTCondor", condorRmBin, ids)
 }

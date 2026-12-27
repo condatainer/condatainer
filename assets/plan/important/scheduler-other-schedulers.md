@@ -2,7 +2,9 @@
 
 Status: SLURM is done and checked on two real clusters. The other schedulers are open.
 The feature is not promoted. It is under testing, and the user docs do not mention it.
-PBS, LSF and HTCondor have no `jobs`, job lookup, `cancel` or idle figures. None has run on a real cluster.
+PBS, LSF and HTCondor have no `jobs`, job lookup, `cancel` or idle figures.
+PBS and HTCondor were run in Docker containers with `run` jobs. Helper jobs were not run there.
+Neither has run on a real cluster, and LSF has never run.
 
 This plan records what SLURM settled and what each other scheduler needs.
 Every line stays under 100 columns, so a terminal shows it without wrapping.
@@ -38,7 +40,7 @@ Every line stays under 100 columns, so a terminal shows it without wrapping.
 ### Code
 
 - Neutral model in `internal/scheduler/jobs.go`:
-  - `JobInfo`, `JobState`, `JobLister`, `JobCanceller`, `GroupArrayTasks`, `SortJobs`.
+  - `JobInfo`, `JobState`, `JobLister`, `GroupArrayTasks`, `SortJobs`.
 - The table (`table.go`), the detail block (`jobs_detail.go`), the report types
   (`internal/report/scheduler.go`) and the commands use only that model.
 - SLURM side: `slurm_jobs.go` (`squeue`), `slurm_lookup.go` (`squeue -t all`, `sacct`),
@@ -186,15 +188,40 @@ Fix these before, or with, the first other scheduler.
 - `ResourceLimits.State` and `IsUp()` use SLURM's word `up`.
   - PBS (enabled and started) and LSF (`Open:Active`) must map to it for `partitions`.
 - `ResourceSpec.SelectExtra` is a PBS-only field in a shared struct.
-- The existing `GetJobStatus` of PBS, LSF and HTCondor do not match the new model.
-  - PBS and LSF return "done" when the status tool fails. HTCondor returns "unknown".
-  - HTCondor reads `JobStatus` from `condor_q -af`, and a job that has left the queue is done.
-  - None reads a finished job's result. `jobs` and `cancel` must not reuse them.
+- `States` and `Cancel` of PBS, LSF and HTCondor make one call for each ID.
+  - PBS and HTCondor tell a job that is gone from a server that does not answer.
+  - LSF takes any failed call as no answer, so a job that is gone stays `unknown`.
+    Read the words of `bjobs` once a run shows them.
+
+## PBS and HTCondor in containers: done
+
+Run on PBS Pro 19.0.0, OpenPBS 23.06.06 and HTCondor 26.0.3.
+
+- Submitting, the job script, its log and exit code, arrays, `partitions`, and the state of a job.
+- On OpenPBS, MPI with MPICH and Open MPI: even and uneven chunks, threads, arrays, two machines.
+- What was settled for PBS:
+  - A job is gone when `qstat -f` says `Unknown Job Id` or `Job has finished`.
+    With job history, the result is read from `qstat -x -f`.
+  - `qsub` accepts a job that waits for an ended one, then holds or drops it.
+    So the state of each job is read first. A dependency already met is left out.
+    One that cannot be met, or whose job has no record, is refused.
+  - PBS Pro 19.0.0 refuses `-J 1-5%2`. The limit is never dropped, and the error says so.
+  - An array of one task is submitted as a plain job, since PBS refuses `-J 1-1`.
+  - The `mpiexec` PBS ships only starts another one, so it is not taken as the host's MPI.
+- What was settled for HTCondor: nothing changed. The array limit and `condor_q` work as written.
+- Still open on PBS:
+  - A job that ends between the state check and `qsub` is lost when the site keeps no history.
+  - Where a site's note for an accepted job is printed, and which version first took `%2`.
+- To repeat a run, use the images `pbspro/pbspro` and `htcondor/mini:lts`.
+  - The `pbspro/pbspro` image has glibc 2.17, too old for Apptainer. For a job that runs a
+    container, build `assets/docker/openpbs/Dockerfile`. `compose.yaml` beside it starts
+    two machines, for MPI across nodes.
+  - Test with job history on and off (`job_history_enable`). It changes most PBS answers.
 
 ## Other schedulers
 
-None of this is verified.
-State words come from the existing `GetJobStatus` of each scheduler and from documentation.
+This part is what listing, looking up and cancelling jobs still needs.
+A line that says "measured" was seen in a container. The rest comes from documentation.
 Confirm every command and field against the site's documentation and a probe before building.
 
 ### Partitions on the other schedulers
@@ -205,7 +232,8 @@ Confirm every command and field against the site's documentation and a probe bef
 | LSF | queue | `lshosts -w` per host and `lshosts -gpu` per GPU |
 | HTCondor | one synthetic `default` | `condor_status` per machine: CPUs, memory, `TotalGpus` |
 
-- PBS groups nodes by CPUs and GPUs. A node with no `queue` has no queue.
+- PBS groups nodes by CPUs and GPUs. A node with no `queue` serves every queue that has no node
+  of its own, and one that names a queue serves only that queue (measured).
 - PBS has no standard GPU type field. `gpu_model` is a site-defined name, read with `gpu_type`.
   - A site may use another name or none. Confirm it on a real cluster.
 - LSF does not link hosts to queues in these calls. HTCondor reports no GPU type.
@@ -213,7 +241,7 @@ Confirm every command and field against the site's documentation and a probe bef
 - Idle nodes, CPUs and GPUs stay unset until a scheduler reports them. The table then leaves them out.
 - Open on LSF: whether `lshosts -gpu` without a host lists every host.
   - Whether `ncpus` matches what a job can use, and which memory unit the site prints.
-- Open on PBS and HTCondor: their output needs a run on a real cluster.
+- Open on PBS and HTCondor: idle figures over several machines, real GPUs on PBS, and other sites' output.
 - PBS drops a disabled queue today. It should show it as down once `State` is filled.
 
 ### PBS (PBS Pro and OpenPBS, not Torque)
@@ -230,26 +258,35 @@ Facts to build on:
 - IDs: `123.server`, an array parent `123[].server`, a sub-job `123[4].server`.
   - `IsJobID` must accept the server suffix, which may be absent in a short form.
   - A task is a sub-job, shown under its parent.
-- States (to confirm):
+- States:
   - `Q`, `H`, `W`, `T` map to `pending`. `R`, `E`, `B`, `S` map to `running`.
-  - `F` and `X` are finished. The result comes from `Exit_status`.
+    `Q`, `H`, `R`, `B` (an array that runs) and `S` (suspended) are measured.
+  - `F` is finished, and `X` is a finished sub-job of an array that still runs (measured).
+    The result comes from `Exit_status`.
   - A crashed job is still `F`, so success needs `Exit_status` 0.
+  - An ended array has an `Exit_status` of its own, not 0 when a task failed (measured).
 - Failure:
   - `Exit_status` of 256 plus a signal means a signal ended the job.
   - A walltime or memory kill has a `comment` and its own values.
-  - A `qdel` ends as a signal exit, so a cancel cannot be told from a crash.
+  - A `qdel` of a running job gives 271, a signal exit, so a cancel cannot be told from a crash.
+    A job deleted before it ran has no `Exit_status` (measured).
   - Report `cancelled` as `failed` until a field separates them.
 - Usage: `resources_used.cput`, `resources_used.mem`, `resources_used.walltime`.
   - Memory can be the sum over nodes.
 - Resources: `Resource_List.select`, `ncpus`, `mem`, `ngpus`, and `exec_vnode` for nodes.
   - A select with several chunks must be summed.
-- With no job history, a finished job is `notfound` or `unknown`, never `success`.
+- With no job history, a finished job is `notfound`, never `success` (measured).
+  - `qstat -x` then exits 0 and prints nothing on stdout, for a running job too.
+- `qstat` and `qdel` exit 153 with `Unknown Job Id` for an ID with no record, and 35 with
+  `Job has finished` for an ended job in the history (measured).
+- With the server stopped, `qstat` exits 255. `qdel` exits 111 or 162, by version (measured).
 
 Open:
 
-- The `qstat` field format, and how arrays and history appear.
+- The `qstat` field format.
 - `Exit_status` for a walltime kill, and the site's history retention.
-- What `qdel` prints for an ended or foreign job, and whether a manager can delete foreign jobs.
+- What `qdel` prints for a foreign job, and whether a manager can delete foreign jobs.
+- What `qstat` and `qdel` print for several IDs when only some are gone.
 
 ### LSF
 
@@ -299,6 +336,7 @@ Facts to build on:
   - 1 (idle) and 5 (held) map to `pending`.
   - 2 (running), 6 (transferring output) and 7 (suspended) map to `running`.
   - 4 (completed) is `success` or `failed` by `ExitCode`.
+    The job leaves the queue at once, so the code is read from `condor_history` (measured).
   - 3 (removed) is `cancelled`, which HTCondor reports natively.
 - Failure: `ExitCode`, `ExitBySignal`, `ExitSignal`.
   - A held job has a `HoldReason`. Memory or time limits show there.
@@ -307,13 +345,18 @@ Facts to build on:
 - Usage: `RemoteUserCpu` plus `RemoteSysCpu` for CPU time, `MemoryUsage` for peak MB.
 - Resources: `RequestCpus`, `RequestMemory`, `RequestGpus`.
 - Dependencies: none, since they need DAGMan. `DependsOn` stays empty.
+- `condor_q` exits 0 and prints nothing for a job that is gone.
+  With the schedd stopped it exits 1 (measured).
+- `condor_rm` exits 1 in both cases, and only its text tells them apart (measured).
+  - `Couldn't find/remove all jobs in cluster` is a job that is gone.
+  - `Can't find address for schedd` is no answer.
 - History is local to the schedd, and a pool can have several schedds.
 
 Open:
 
 - JSON output on the site's version, and where history lives.
 - Parsing the per-job `.condor.log` events.
-- What `condor_rm` prints for a missing job, and whether it can remove another user's job.
+- Whether `condor_rm` can remove another user's job.
 - Pools with more than one schedd.
 
 ## Build order
@@ -323,7 +366,7 @@ Open:
    - Write its probe script covering every open item. The user runs it.
    - Read the full documentation of each call.
    - Write its section here with the call budget and the state map.
-3. Implement `JobLister`, then `JobCanceller`, behind the same interfaces.
+3. Implement `JobLister`, and one call for many IDs in `States` and `Cancel`.
    - Test on fixed output from the probe, on fakes of its tools, and on the shared fake lister.
 4. Update the README decisions and the help only for what that scheduler does differently.
 5. Write the user docs only when the feature is promoted. See the next section.

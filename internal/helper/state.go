@@ -794,12 +794,12 @@ func RunningHelpers(name string) ([]*HelperRun, error) {
 // leftQueue reports whether the scheduler no longer has the job of a queued run, such as one cancelled outside this program.
 // The scheduler is asked only about a run submitted longer ago than its walltime.
 func leftQueue(r *HelperRun) bool {
-	sched := scheduler.ActiveScheduler()
+	sched := scheduler.JobScheduler(r.Runner)
 	if sched == nil || r.JobID == "" || time.Since(r.StartedAt) < r.Walltime() {
 		return false
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	status, err := sched.GetJobStatus(ctx, r.JobID)
-	return err == nil && (status == scheduler.JobStatusDone || status == scheduler.JobStatusFailed)
+	state, err := scheduler.StateOf(ctx, sched, r.JobID)
+	return err == nil && state.Gone()
 }

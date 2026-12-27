@@ -1,9 +1,11 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	osexec "os/exec"
 	"path/filepath"
@@ -1639,14 +1641,27 @@ func getNtasks(specs *scheduler.ScriptSpecs) int {
 	return effectiveResourceSpec(specs).GetNtasks()
 }
 
-// detectMpi checks whether mpiexec is available in the current PATH.
-// Returns the full path and true when found; empty string and false otherwise.
+// detectMpi returns the full path of the first mpiexec on PATH that belongs to an MPI, and false when there is none.
+// PBS puts an mpiexec of its own on PATH, which only starts another one, so it is passed over.
 func detectMpi() (string, bool) {
-	path, err := osexec.LookPath("mpiexec")
-	if err != nil {
-		return "", false
+	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		path, err := osexec.LookPath(filepath.Join(dir, "mpiexec"))
+		if err == nil && filepath.IsAbs(path) && !isPbsMpiexec(path) {
+			return path, true
+		}
 	}
-	return path, true
+	return "", false
+}
+
+// isPbsMpiexec reports whether the file at path is the script PBS ships as mpiexec, known by its own error message.
+func isPbsMpiexec(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	data, _ := io.ReadAll(io.LimitReader(f, 64<<10))
+	return bytes.HasPrefix(data, []byte("#!")) && bytes.Contains(data, []byte("no non-PBS mpiexec"))
 }
 
 // submittedFlagArgs is what a submitted run's command repeats: the flags typed, and the usage flag when record_usage names run.
@@ -1812,7 +1827,6 @@ func submitRunJob(ctx context.Context, sched scheduler.Scheduler, originScriptPa
 		Command:    runCommand,
 		Specs:      specs,
 		DepJobIDs:  allDepIDs,
-		Metadata:   map[string]string{},
 		Array:      arraySpec,
 		UniqueName: true,
 	}

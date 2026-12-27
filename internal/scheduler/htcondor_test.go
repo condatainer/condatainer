@@ -1035,11 +1035,10 @@ func TestHTCondorJobIDExpressions(t *testing.T) {
 func TestHTCondorWrapperJobID(t *testing.T) {
 	dir := t.TempDir()
 	jobSpec := &JobSpec{
-		Name:     "idtest",
-		Command:  "echo hi",
-		Specs:    &ScriptSpecs{Spec: &ResourceSpec{CpusPerTask: 1}, RemainingFlags: []string{}},
-		Metadata: map[string]string{},
-		Array:    &ArraySpec{InputFile: "args.txt", Count: 2},
+		Name:    "idtest",
+		Command: "echo hi",
+		Specs:   &ScriptSpecs{Spec: &ResourceSpec{CpusPerTask: 1}, RemainingFlags: []string{}},
+		Array:   &ArraySpec{InputFile: "args.txt", Count: 2},
 	}
 	if _, err := newTestHTCondorScheduler().CreateScriptWithSpec(jobSpec, dir); err != nil {
 		t.Fatalf("CreateScriptWithSpec: %v", err)
@@ -1060,11 +1059,10 @@ func TestHTCondorWrapperJobID(t *testing.T) {
 func TestHTCondorArrayLogInWrapper(t *testing.T) {
 	dir := t.TempDir()
 	jobSpec := &JobSpec{
-		Name:     "arr",
-		Command:  "echo hi",
-		Specs:    &ScriptSpecs{Spec: &ResourceSpec{CpusPerTask: 1}, RemainingFlags: []string{}},
-		Metadata: map[string]string{},
-		Array:    &ArraySpec{InputFile: "/in/args.txt", Count: 3},
+		Name:    "arr",
+		Command: "echo hi",
+		Specs:   &ScriptSpecs{Spec: &ResourceSpec{CpusPerTask: 1}, RemainingFlags: []string{}},
+		Array:   &ArraySpec{InputFile: "/in/args.txt", Count: 3},
 	}
 	if _, err := newTestHTCondorScheduler().CreateScriptWithSpec(jobSpec, dir); err != nil {
 		t.Fatalf("CreateScriptWithSpec: %v", err)
@@ -1092,44 +1090,25 @@ func TestHTCondorArrayLogInWrapper(t *testing.T) {
 	}
 }
 
-func TestHTCondorJobStatus(t *testing.T) {
-	for out, want := range map[string]JobStatus{
-		"":          JobStatusDone,
-		"1\n":       JobStatusPending,
-		"5\n":       JobStatusPending,
-		"2\n":       JobStatusRunning,
-		"6\n":       JobStatusRunning,
-		"7\n":       JobStatusRunning,
-		"3\n":       JobStatusFailed,
-		"4\n":       JobStatusDone,
-		"4\n1\n":    JobStatusPending,
-		"1\n2\n4\n": JobStatusRunning,
-		"3\n4\n":    JobStatusFailed,
-		"\n4\n\n":   JobStatusDone,
+func TestHTCondorJobState(t *testing.T) {
+	for out, want := range map[string]JobState{
+		"":          JobNotFound,
+		"1\n":       JobPending,
+		"5\n":       JobPending,
+		"2\n":       JobRunning,
+		"6\n":       JobRunning,
+		"7\n":       JobRunning,
+		"3\n":       JobCancelled,
+		"4\n":       JobSuccess,
+		"4\n1\n":    JobPending,
+		"1\n2\n4\n": JobRunning,
+		"3\n4\n":    JobCancelled,
+		"\n4\n\n":   JobSuccess,
+		"9\n":       JobUnknown,
 	} {
-		if got := htcondorJobStatus(out); got != want {
-			t.Errorf("htcondorJobStatus(%q) = %v, want %v", out, got, want)
+		if got := htcondorJobState(out); got != want {
+			t.Errorf("htcondorJobState(%q) = %v, want %v", out, got, want)
 		}
-	}
-}
-
-func TestHTCondorGetJobStatusAsksForTheAttribute(t *testing.T) {
-	dir := t.TempDir()
-	args := filepath.Join(dir, "args")
-	condorQ := filepath.Join(dir, "condor_q")
-	script := "#!/bin/sh\necho \"$@\" > " + args + "\necho 2\n"
-	if err := os.WriteFile(condorQ, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	h := newTestHTCondorScheduler()
-	h.condorQBin = condorQ
-	status, err := h.GetJobStatus(context.Background(), "12")
-	if err != nil || status != JobStatusRunning {
-		t.Fatalf("GetJobStatus = %v, %v", status, err)
-	}
-	got, _ := os.ReadFile(args)
-	if strings.TrimSpace(string(got)) != "12 -af JobStatus" {
-		t.Errorf("condor_q args = %q", got)
 	}
 }
 
@@ -1142,9 +1121,9 @@ func TestHTCondorPoolIsOneDefaultPartition(t *testing.T) {
 		t.Errorf("gpus = %+v", pool.gpus)
 	}
 	h := newTestHTCondorScheduler()
-	limits, err := h.getClusterLimits(pool)
-	if err != nil || len(limits) != 1 {
-		t.Fatalf("limits = %+v, %v", limits, err)
+	limits := h.getClusterLimits(context.Background(), pool)
+	if len(limits) != 1 {
+		t.Fatalf("limits = %+v", limits)
 	}
 	if limits[0].Partition != "default" || limits[0].Nodes != 3 || limits[0].MaxGpus != 1 {
 		t.Errorf("limit = %+v", limits[0])

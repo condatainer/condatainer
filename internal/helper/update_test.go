@@ -75,3 +75,25 @@ func TestHelperIndexNameIsAFileName(t *testing.T) {
 		}
 	}
 }
+
+func TestAHelperThatCannotBeReadIsLeftOut(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "helpers")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "good"), []byte("#!/bin/bash\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("nowhere", filepath.Join(dir, "gone")); err != nil {
+		t.Fatal(err)
+	}
+	cat, err := catalog.Open(t.Context(), []catalog.Spec{{Name: "local", Base: root}}, catalog.Cache{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := readHelperIndex(t.Context(), cat, cat[0])
+	if _, ok := got["good"]; err != nil || len(got) != 1 || !ok {
+		t.Errorf("helpers = %v, %v; want good alone", got, err)
+	}
+}

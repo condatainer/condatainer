@@ -28,25 +28,41 @@ func (d *dirBackend) readFresh(ctx context.Context, path string) ([]byte, error)
 	return d.read(ctx, path)
 }
 
-// entries walks recipes/ and parses each file's headers. A recipe that does not read is skipped, and the rest are kept.
+// entries walks recipes/ and parses each file's headers.
+//   - A recipe or folder that does not read is skipped, and the rest are kept. A link to a folder does not read.
+//   - Names that SkipName drops are left out, a folder with all it holds.
+//   - recipes/ itself may be a link.
 func (d *dirBackend) entries(_ context.Context) (map[string]*recipe.Entry, []SkippedRecipe, error) {
 	root := filepath.Join(d.src.Base, RecipesDir)
 	out := map[string]*recipe.Entry{}
 	var skipped []SkippedRecipe
 
-	err := filepath.WalkDir(root, func(p string, entry fs.DirEntry, err error) error {
-		if err != nil || entry.IsDir() || SkipName(entry.Name()) {
+	err := fs.WalkDir(os.DirFS(root), ".", func(p string, entry fs.DirEntry, err error) error {
+		path := RecipesDir + "/" + p
+		switch {
+		case p == ".":
 			return err
+		case SkipName(entry.Name()):
+			if entry.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		case err != nil:
+			skipped = append(skipped, skipFolder(path, err))
+			return nil
+		case entry.IsDir():
+			return nil
 		}
-		rel, err := filepath.Rel(root, p)
+		file := filepath.Join(root, filepath.FromSlash(p))
+		text, err := os.ReadFile(file)
 		if err != nil {
-			return err
+			if info, statErr := os.Stat(file); statErr == nil && info.IsDir() {
+				skipped = append(skipped, skipFolder(path, err))
+			} else {
+				skipped = append(skipped, skip(path, nil, err))
+			}
+			return nil
 		}
-		text, err := os.ReadFile(p)
-		if err != nil {
-			return err
-		}
-		path := RecipesDir + "/" + filepath.ToSlash(rel)
 		rec, err := recipe.Parse(path, bytes.NewReader(text))
 		if err == nil {
 			err = rec.CheckBuildable()

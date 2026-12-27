@@ -140,20 +140,24 @@ func within(typed, abs string, isFile bool) (base string, kind Kind, ok bool) {
 }
 
 // walk lists the files below dir that a source offers. base is the folder a recipe's name is counted from.
+//   - dir itself may be a link. Names that catalog.SkipName drops are left out, a folder with all it holds.
 func walk(dir, base string, kind Kind, recursive bool) ([]file, error) {
 	var out []file
-	err := filepath.WalkDir(dir, func(p string, entry fs.DirEntry, err error) error {
+	err := fs.WalkDir(os.DirFS(dir), ".", func(rel string, entry fs.DirEntry, err error) error {
 		switch {
 		case err != nil:
 			return err
+		case rel == ".":
+			return nil
 		case entry.IsDir():
-			if p != dir && !recursive {
-				return filepath.SkipDir
+			if !recursive || catalog.SkipName(entry.Name()) {
+				return fs.SkipDir
 			}
 			return nil
 		case catalog.SkipName(entry.Name()):
 			return nil
 		}
+		p := filepath.Join(dir, filepath.FromSlash(rel))
 		name := entry.Name()
 		if kind == KindBuild {
 			rel, err := filepath.Rel(base, p)

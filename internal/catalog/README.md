@@ -48,6 +48,7 @@ Resolves a module name to a recipe.
   - A template claims every name its `#TARGET:` fits, with any value, and the bare family name. `#TARGET:` is read alone, so a template whose other headers are broken still claims.
   - A template whose `#TARGET:` cannot be read claims by its file name without `-template`.
   - An older version that is usable answers a bare or partial name.
+  - A folder that does not read claims every name below it, since what it holds is not known.
   - An installed overlay still resolves past it, since it runs without its recipe.
   - A `channel::` name is conda's, whatever the recipes claim.
 - A recipe for a newer client is listed with the release it needs. One that does not read is reported instead.

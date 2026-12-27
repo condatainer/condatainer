@@ -21,6 +21,7 @@ type SkippedRecipe struct {
 	Key    string // the index key, the recipe's path
 	Target string // #TARGET: as written, "" when it could not be read
 	Err    error
+	Folder bool // Key is a folder that does not read, so the names below it are not known
 	// Newer is set for a recipe that needs a newer client. It holds what a list shows: the path, description, URL, target and minimum.
 	Newer *recipe.Entry
 }
@@ -53,6 +54,11 @@ func skip(path string, text []byte, err error) SkippedRecipe {
 	return SkippedRecipe{Key: key, Target: e.TargetTemplate, Err: err}
 }
 
+// skipFolder records a folder of recipes that failed to read.
+func skipFolder(path string, err error) SkippedRecipe {
+	return SkippedRecipe{Key: recipe.Key(path), Folder: true, Err: err}
+}
+
 // skipNewer records a recipe that needs a newer client.
 func skipNewer(key string, e *recipe.Entry) SkippedRecipe {
 	e.Derive(key)
@@ -60,13 +66,16 @@ func skipNewer(key string, e *recipe.Entry) SkippedRecipe {
 }
 
 // Claims reports whether name is one the recipe would have served.
-//   - Its index key.
+//   - Its index key, and for a folder every name below it.
 //   - For a template, every name its #TARGET: fits with any value, and every name under the target's fixed leading parts, the bare family name included.
 //   - For a template whose #TARGET: could not be read, the names under its file name without "-template".
 func (s SkippedRecipe) Claims(name string) bool {
 	name = strings.TrimSuffix(module.Normalize(name), "/")
 	if name == s.Key {
 		return true
+	}
+	if s.Folder {
+		return strings.HasPrefix(name, s.Key+"/")
 	}
 	if strings.Contains(s.Target, "{{") {
 		t := recipe.NewTemplate(s.Target)

@@ -3,6 +3,7 @@ package registry
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -468,7 +469,7 @@ func TestPublishReportsAnotherOrNoCollection(t *testing.T) {
 
 func TestPushRefusesAnEnvironmentOverlay(t *testing.T) {
 	f := newFakeRegistry(t)
-	_, err := Push(context.Background(), "/images/dev.img", f.base(), "cnt", []string{"dev__amd64"}, nil)
+	_, err := Push(context.Background(), "/images/dev.img", nil, f.base(), "cnt", []string{"dev__amd64"}, nil)
 	if err == nil {
 		t.Fatal("an environment overlay was pushed")
 	}
@@ -479,7 +480,7 @@ func TestPushRefusesAnEnvironmentOverlay(t *testing.T) {
 
 func TestPushRefusesNoTags(t *testing.T) {
 	f := newFakeRegistry(t)
-	if _, err := Push(context.Background(), "/images/x.sqf", f.base(), "cnt", nil, nil); err == nil {
+	if _, err := Push(context.Background(), "/images/x.sqf", nil, f.base(), "cnt", nil, nil); err == nil {
 		t.Fatal("a push with no tags was accepted")
 	}
 }
@@ -612,5 +613,29 @@ func TestPrepareMovesNothingAndPublishesWhatItPlanned(t *testing.T) {
 	}
 	if !again.Complete() || !again.Plan.Existing || again.Plan.Digest != desc.Digest.String() || len(again.Plan.Tags) != 0 {
 		t.Errorf("published build = %+v", again.Plan)
+	}
+}
+
+// Publishing under the checked keys a file that took its place would leave a build every pull refuses.
+func TestPublishRefusesAFileReplacedAfterPrepare(t *testing.T) {
+	requireSquashfsTools(t)
+	spec := imageSpec{name: "grch38/genome/gencode49", typ: artifact.TypeData, recipe: "#!/bin/bash\necho one\n"}
+	source, _ := packImage(t, spec)
+	spec.recipe = "#!/bin/bash\necho two\n"
+	other, _ := packImage(t, spec)
+	f := newFakeRegistry(t)
+
+	prepared, err := Prepare(t.Context(), f.request(source))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(other, source); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := prepared.Publish(t.Context()); err == nil || !strings.Contains(err.Error(), "changed after it was checked") {
+		t.Errorf("err = %v, want the replaced file refused", err)
+	}
+	if len(f.blobs) != 0 || len(f.content) != 0 {
+		t.Errorf("the replaced file was uploaded: %d blobs, %d manifests", len(f.blobs), len(f.content))
 	}
 }

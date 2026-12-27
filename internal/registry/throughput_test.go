@@ -112,13 +112,13 @@ func TestPresentLayersAreNotMeasured(t *testing.T) {
 	guard := newThroughputGuard(profileFor("ghcr.io"))
 	ctx := withThroughputGuard(context.Background(), guard)
 
-	if _, err := pushArtifactLayers(ctx, blobs, path, MediaTypeOverlayBlob, 4); err != nil {
+	if _, err := pushFile(t, ctx, blobs, path, MediaTypeOverlayBlob, 4); err != nil {
 		t.Fatal(err)
 	}
 	measured := len(guard.rates)
 
 	// Every layer is present now, so the second push transfers nothing.
-	if _, err := pushArtifactLayers(ctx, blobs, path, MediaTypeOverlayBlob, 4); err != nil {
+	if _, err := pushFile(t, ctx, blobs, path, MediaTypeOverlayBlob, 4); err != nil {
 		t.Fatal(err)
 	}
 	if len(guard.rates) != measured {
@@ -149,7 +149,7 @@ func TestThroughputGuardIgnoresARateLimitWait(t *testing.T) {
 	path := writeArtifact(t, t.TempDir(), "sample.sqf", "abcdefghij")
 	blobs := &flakyBlobs{memoryBlobs: newMemoryBlobs(), refusals: 1}
 
-	if _, err := pushArtifactLayers(ctx, blobs, path, MediaTypeOverlayBlob, 4); err != nil {
+	if _, err := pushFile(t, ctx, blobs, path, MediaTypeOverlayBlob, 4); err != nil {
 		t.Errorf("a push that waited out a rate limit was refused: %v", err)
 	}
 }

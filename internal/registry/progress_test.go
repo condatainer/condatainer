@@ -92,7 +92,7 @@ func TestLastLayerClosesTheProgressLineHoweverSmall(t *testing.T) {
 	body := strings.Repeat("x", int(progressMinSize)+16)
 	path := writeArtifact(t, dir, "sample.sqf", body)
 
-	if _, err := pushArtifactLayers(ctx, newMemoryBlobs(), path, MediaTypeOverlayBlob, progressMinSize); err != nil {
+	if _, err := pushFile(t, ctx, newMemoryBlobs(), path, MediaTypeOverlayBlob, progressMinSize); err != nil {
 		t.Fatal(err)
 	}
 

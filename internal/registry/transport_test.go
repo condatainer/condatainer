@@ -259,7 +259,7 @@ func TestRetryHonoursRetryAfterThroughORAS(t *testing.T) {
 	policy := newTestPolicy()
 	ctx := withRetryPolicy(context.Background(), policy.retryPolicy)
 
-	if _, err := pushArtifactLayers(ctx, repository.Blobs(), path, MediaTypeOverlayBlob, 1<<20); err != nil {
+	if _, err := pushFile(t, ctx, repository.Blobs(), path, MediaTypeOverlayBlob, 1<<20); err != nil {
 		t.Fatalf("pushArtifactLayers: %v", err)
 	}
 	if puts != 2 {

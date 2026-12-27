@@ -143,13 +143,13 @@ func TestExistingBlobIsNotPaced(t *testing.T) {
 	p, waits := testPacer(time.Hour)
 	ctx := withPacer(context.Background(), p)
 
-	if _, err := pushArtifactLayers(ctx, blobs, path, MediaTypeOverlayBlob, 4); err != nil {
+	if _, err := pushFile(t, ctx, blobs, path, MediaTypeOverlayBlob, 4); err != nil {
 		t.Fatal(err)
 	}
 	sent := len(*waits)
 
 	// Every layer is present now, so the second push writes nothing.
-	if _, err := pushArtifactLayers(ctx, blobs, path, MediaTypeOverlayBlob, 4); err != nil {
+	if _, err := pushFile(t, ctx, blobs, path, MediaTypeOverlayBlob, 4); err != nil {
 		t.Fatal(err)
 	}
 	if len(*waits) != sent {

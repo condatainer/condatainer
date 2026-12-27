@@ -58,6 +58,17 @@ func writeArtifact(t *testing.T, dir, name, content string) string {
 	return path
 }
 
+// pushFile uploads the file at path in layers of layerSize.
+func pushFile(t *testing.T, ctx context.Context, blobs blobPusher, path, mediaType string, layerSize int64) ([]ocispec.Descriptor, error) {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close() //nolint:errcheck
+	return pushArtifactLayers(ctx, blobs, f, mediaType, layerSize)
+}
+
 func titleOf(desc ocispec.Descriptor) string { return desc.Annotations[ocispec.AnnotationTitle] }
 
 func TestPushArtifactLayersChunks(t *testing.T) {
@@ -65,7 +76,7 @@ func TestPushArtifactLayersChunks(t *testing.T) {
 	path := writeArtifact(t, t.TempDir(), "sample.sqf", content)
 
 	blobs := newMemoryBlobs()
-	layers, err := pushArtifactLayers(context.Background(), blobs, path, MediaTypeOverlayBlob, 4)
+	layers, err := pushFile(t, context.Background(), blobs, path, MediaTypeOverlayBlob, 4)
 	if err != nil {
 		t.Fatalf("pushArtifactLayers: %v", err)
 	}
@@ -98,7 +109,7 @@ func TestPushArtifactLayersDigestsTheRange(t *testing.T) {
 	const content = "abcdefghij"
 	path := writeArtifact(t, t.TempDir(), "sample.sqf", content)
 
-	layers, err := pushArtifactLayers(context.Background(), newMemoryBlobs(), path, MediaTypeOverlayBlob, 4)
+	layers, err := pushFile(t, context.Background(), newMemoryBlobs(), path, MediaTypeOverlayBlob, 4)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +129,7 @@ func TestPushArtifactLayersStagesNothing(t *testing.T) {
 	staging := t.TempDir()
 	t.Setenv("TMPDIR", staging)
 
-	if _, err := pushArtifactLayers(context.Background(), newMemoryBlobs(), path, MediaTypeOverlayBlob, 4); err != nil {
+	if _, err := pushFile(t, context.Background(), newMemoryBlobs(), path, MediaTypeOverlayBlob, 4); err != nil {
 		t.Fatal(err)
 	}
 	left, err := os.ReadDir(staging)
@@ -135,7 +146,7 @@ func TestPushArtifactLayersStagesNothing(t *testing.T) {
 func TestPushArtifactLayersSingleLayer(t *testing.T) {
 	path := writeArtifact(t, t.TempDir(), "sample.sqf", "abcd")
 
-	layers, err := pushArtifactLayers(context.Background(), newMemoryBlobs(), path, MediaTypeOverlayBlob, 4)
+	layers, err := pushFile(t, context.Background(), newMemoryBlobs(), path, MediaTypeOverlayBlob, 4)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,13 +165,13 @@ func TestPushArtifactLayersSkipsBlobsAlreadyPresent(t *testing.T) {
 	ctx := context.Background()
 
 	blobs := newMemoryBlobs()
-	first, err := pushArtifactLayers(ctx, blobs, path, MediaTypeOverlayBlob, 4)
+	first, err := pushFile(t, ctx, blobs, path, MediaTypeOverlayBlob, 4)
 	if err != nil {
 		t.Fatal(err)
 	}
 	sent := len(blobs.pushed)
 
-	second, err := pushArtifactLayers(ctx, blobs, path, MediaTypeOverlayBlob, 4)
+	second, err := pushFile(t, ctx, blobs, path, MediaTypeOverlayBlob, 4)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +189,7 @@ func TestPushArtifactLayersSkipsBlobsAlreadyPresent(t *testing.T) {
 func TestPushArtifactLayersEmptyFile(t *testing.T) {
 	path := writeArtifact(t, t.TempDir(), "empty.sqf", "")
 
-	layers, err := pushArtifactLayers(context.Background(), newMemoryBlobs(), path, MediaTypeOverlayBlob, 4)
+	layers, err := pushFile(t, context.Background(), newMemoryBlobs(), path, MediaTypeOverlayBlob, 4)
 	if err != nil {
 		t.Fatalf("pushArtifactLayers: %v", err)
 	}
@@ -227,7 +238,7 @@ func TestPushArtifactLayersRetriesWithAFreshReader(t *testing.T) {
 	blobs := &flakyBlobs{memoryBlobs: newMemoryBlobs(), refusals: 2}
 
 	ctx := withRetryPolicy(context.Background(), newTestPolicy().retryPolicy)
-	layers, err := pushArtifactLayers(ctx, blobs, path, MediaTypeOverlayBlob, 4)
+	layers, err := pushFile(t, ctx, blobs, path, MediaTypeOverlayBlob, 4)
 	if err != nil {
 		t.Fatalf("pushArtifactLayers: %v", err)
 	}
@@ -256,7 +267,7 @@ func TestRetryDoesNotRescanCommittedLayers(t *testing.T) {
 	blobs := &flakyBlobs{memoryBlobs: newMemoryBlobs(), refusals: 1}
 
 	ctx := withRetryPolicy(context.Background(), newTestPolicy().retryPolicy)
-	if _, err := pushArtifactLayers(ctx, blobs, path, MediaTypeOverlayBlob, 4); err != nil {
+	if _, err := pushFile(t, ctx, blobs, path, MediaTypeOverlayBlob, 4); err != nil {
 		t.Fatal(err)
 	}
 	// One probe on the first layer, plus the one recheck after the refusal.
@@ -273,7 +284,7 @@ func TestFreshPushProbesOnce(t *testing.T) {
 	path := writeArtifact(t, t.TempDir(), "sample.sqf", "abcdefghijklmnop")
 	blobs := &flakyBlobs{memoryBlobs: newMemoryBlobs()}
 
-	layers, err := pushArtifactLayers(context.Background(), blobs, path, MediaTypeOverlayBlob, 4)
+	layers, err := pushFile(t, context.Background(), blobs, path, MediaTypeOverlayBlob, 4)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -295,12 +306,12 @@ func TestResumedPushProbesEveryLayer(t *testing.T) {
 	blobs := &flakyBlobs{memoryBlobs: newMemoryBlobs()}
 	ctx := context.Background()
 
-	if _, err := pushArtifactLayers(ctx, blobs, path, MediaTypeOverlayBlob, 4); err != nil {
+	if _, err := pushFile(t, ctx, blobs, path, MediaTypeOverlayBlob, 4); err != nil {
 		t.Fatal(err)
 	}
 	sent, probed := blobs.attempts, blobs.exists
 
-	if _, err := pushArtifactLayers(ctx, blobs, path, MediaTypeOverlayBlob, 4); err != nil {
+	if _, err := pushFile(t, ctx, blobs, path, MediaTypeOverlayBlob, 4); err != nil {
 		t.Fatal(err)
 	}
 	if blobs.attempts != sent {
@@ -318,7 +329,7 @@ func TestBlindUploadOfAPresentBlobSucceeds(t *testing.T) {
 	path := writeArtifact(t, t.TempDir(), "sample.sqf", "abcdefghijklmnop")
 	blobs := &alreadyHasEverything{memoryBlobs: newMemoryBlobs()}
 
-	layers, err := pushArtifactLayers(context.Background(), blobs, path, MediaTypeOverlayBlob, 4)
+	layers, err := pushFile(t, context.Background(), blobs, path, MediaTypeOverlayBlob, 4)
 	if err != nil {
 		t.Fatalf("a blind upload of an existing blob failed: %v", err)
 	}
@@ -349,7 +360,7 @@ func TestPushArtifactLayersStopsWhenTheBlobLandedAnyway(t *testing.T) {
 	blobs := &committingBlobs{memoryBlobs: newMemoryBlobs()}
 
 	ctx := withRetryPolicy(context.Background(), newTestPolicy().retryPolicy)
-	layers, err := pushArtifactLayers(ctx, blobs, path, MediaTypeOverlayBlob, 4)
+	layers, err := pushFile(t, ctx, blobs, path, MediaTypeOverlayBlob, 4)
 	if err != nil {
 		t.Fatalf("pushArtifactLayers: %v", err)
 	}
@@ -386,7 +397,7 @@ func TestPushReportsCancellation(t *testing.T) {
 	path := writeArtifact(t, t.TempDir(), "sample.sqf", "abcdefghijklmnop")
 
 	blobs := &cancellingBlobs{memoryBlobs: newMemoryBlobs(), cancel: cancel, after: 2}
-	_, err := pushArtifactLayers(ctx, blobs, path, MediaTypeOverlayBlob, 4)
+	_, err := pushFile(t, ctx, blobs, path, MediaTypeOverlayBlob, 4)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want the cancellation", err)
 	}
@@ -403,7 +414,7 @@ func TestPushReportsCancellation(t *testing.T) {
 	ctx, logs = captureLogs(t)
 	ctx, cancel = context.WithCancel(ctx)
 	blobs = &cancellingBlobs{memoryBlobs: newMemoryBlobs(), cancel: cancel}
-	if _, err := pushArtifactLayers(ctx, blobs, path, MediaTypeOverlayBlob, 0); !errors.Is(err, context.Canceled) {
+	if _, err := pushFile(t, ctx, blobs, path, MediaTypeOverlayBlob, 0); !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want the cancellation", err)
 	}
 	if out := logs.String(); !strings.Contains(out, "Upload cancelled") {

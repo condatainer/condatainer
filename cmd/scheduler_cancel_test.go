@@ -21,7 +21,7 @@ type cancelSetup struct {
 }
 
 // runCancel runs `scheduler cancel` against sched and returns what it printed.
-func runCancel(t *testing.T, sched scheduler.Scheduler, setup *cancelSetup, args ...string) (string, error) {
+func runCancel(t *testing.T, sched scheduler.Client, setup *cancelSetup, args ...string) (string, error) {
 	t.Helper()
 	scheduler.SetActiveScheduler(sched)
 	oldYes, oldTerm, oldConfirm := utils.YesMode, haveTerminal, confirmCancel

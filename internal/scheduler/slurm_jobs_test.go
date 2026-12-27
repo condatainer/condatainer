@@ -60,7 +60,7 @@ func TestSqueueFormatGivesEveryFieldAWidthAndABar(t *testing.T) {
 }
 
 func TestSlurmJobIDs(t *testing.T) {
-	s := &SlurmScheduler{}
+	s := &slurmClient{}
 	for id, want := range map[string]bool{
 		"245068": true, "245068_4": true, "": false, "abc": false, "245068_": false,
 		"245068_[1-3]": false, "12+1": false, "step04": false,
@@ -298,7 +298,7 @@ func TestSqueueRunsWithoutUserDefaults(t *testing.T) {
 	t.Setenv("SLURM_TIME_FORMAT", "relative")
 	t.Setenv("SLURM_CONF", "/etc/slurm.conf")
 
-	s := &SlurmScheduler{sbatchBin: filepath.Join(dir, "sbatch")}
+	s := &slurmClient{sbatchBin: filepath.Join(dir, "sbatch")}
 	if _, err := s.ListJobs(context.Background(), ListOptions{}); err != nil {
 		t.Fatal(err)
 	}
@@ -323,7 +323,7 @@ func TestFullListingExpandsLogPatterns(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "squeue"), []byte("#!/bin/sh\necho \"$@\" > "+log+"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	s := &SlurmScheduler{sbatchBin: filepath.Join(dir, "sbatch")}
+	s := &slurmClient{sbatchBin: filepath.Join(dir, "sbatch")}
 	if _, err := s.ListJobs(context.Background(), ListOptions{Full: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -338,7 +338,7 @@ func TestListJobsReportsAFailedSqueue(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "squeue"), []byte("#!/bin/sh\necho 'slurm_load_jobs error: Unable to contact slurm controller' >&2\nexit 1\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	s := &SlurmScheduler{sbatchBin: filepath.Join(dir, "sbatch")}
+	s := &slurmClient{sbatchBin: filepath.Join(dir, "sbatch")}
 	jobs, err := s.ListJobs(context.Background(), ListOptions{})
 	if err == nil || !strings.Contains(err.Error(), "Unable to contact slurm controller") || jobs != nil {
 		t.Errorf("jobs = %v, err = %v: a failed call must be an error with squeue's message", jobs, err)

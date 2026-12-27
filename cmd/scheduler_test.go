@@ -153,16 +153,11 @@ func TestNoSchedulerHintsHostOnlyWithARelay(t *testing.T) {
 	}
 }
 
-// statusScheduler is a scheduler with a binary that works or not, and a flag for being inside its own job.
-type statusScheduler struct {
-	scheduler.Scheduler
-	available, inside bool
-}
+// statusScheduler is a scheduler that is only described.
+type statusScheduler struct{ scheduler.Client }
 
-func (s statusScheduler) GetType() scheduler.SchedulerType { return "FAKE" }
-func (s statusScheduler) GetBinary() string                { return "/fake/bin/fsub" }
-func (s statusScheduler) IsAvailable() bool                { return s.available }
-func (s statusScheduler) IsInsideJob() bool                { return s.inside }
+func (statusScheduler) Kind() *scheduler.Kind { return &scheduler.Kind{Type: "FAKE"} }
+func (statusScheduler) Bin() string           { return "/fake/bin/fsub" }
 
 // clearJobEnv removes the variables that say a process runs inside a scheduled job.
 func clearJobEnv(t *testing.T) {
@@ -176,27 +171,17 @@ func clearJobEnv(t *testing.T) {
 // The status is one word: submission off by the config, else inside a job, else available.
 func TestSchedulerStatus(t *testing.T) {
 	clearJobEnv(t)
-	tests := []struct {
-		name  string
-		sched statusScheduler
-		want  report.SchedulerStatus
-	}{
-		{"a scheduler", statusScheduler{available: true}, report.SchedulerAvailable},
-		{"inside the scheduler's own job", statusScheduler{available: true, inside: true}, report.SchedulerInsideJob},
-	}
-	for _, tt := range tests {
-		if got := schedulerStatus(tt.sched); got != tt.want {
-			t.Errorf("%s: %q, want %q", tt.name, got, tt.want)
-		}
+	if got := schedulerStatus(); got != report.SchedulerAvailable {
+		t.Errorf("a scheduler: %q, want %q", got, report.SchedulerAvailable)
 	}
 
 	t.Setenv("SLURM_JOB_ID", "1")
-	if got := schedulerStatus(statusScheduler{available: true}); got != report.SchedulerInsideJob {
+	if got := schedulerStatus(); got != report.SchedulerInsideJob {
 		t.Errorf("with a job in the environment: %q, want %q", got, report.SchedulerInsideJob)
 	}
 
 	settingstest.Override(t, "scheduler.submit_job", "false")
-	if got := schedulerStatus(statusScheduler{available: true}); got != report.SchedulerSubmitOff {
+	if got := schedulerStatus(); got != report.SchedulerSubmitOff {
 		t.Errorf("with submission off: %q, want %q", got, report.SchedulerSubmitOff)
 	}
 	settingstest.Override(t, "scheduler.submit_job", "true")
@@ -205,7 +190,7 @@ func TestSchedulerStatus(t *testing.T) {
 		t.Errorf("no scheduler found: record = %+v, want only the status not_found", rec)
 	}
 
-	rec := schedulerRecord(statusScheduler{available: true}, "1.0")
+	rec := schedulerRecord(statusScheduler{}, "1.0")
 	if rec.Type != "fake" || rec.Binary != "/fake/bin/fsub" || rec.Version != "1.0" || rec.Status != report.SchedulerInsideJob {
 		t.Errorf("record = %+v", rec)
 	}

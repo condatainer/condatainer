@@ -3,20 +3,22 @@ package scheduler
 import (
 	"context"
 	"fmt"
+	"os"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
 // scancelKillErrorRe is the line scancel prints for one job it could not cancel.
 var scancelKillErrorRe = regexp.MustCompile(`Kill job error on job id (\S+?): (.*)$`)
 
-// Cancel cancels the current user's jobs with one scancel --me for every ID.
-//   - --me limits the call to the user's own jobs, so a user who may cancel any job still cancels only theirs.
+// Cancel cancels the current user's jobs with one scancel --user for every ID.
+//   - --user limits the call to the user's own jobs, so a user who may cancel any job still cancels only theirs.
 //   - scancel prints nothing for a job it cancelled and an error line for each ID it could not,
 //     so an ID is sent unless it has an error line.
 //   - The caller passes only IDs it found among the user's jobs. scancel is silent for a job of
 //     another user, so its silence says nothing about ownership.
-func (s *SlurmScheduler) Cancel(ctx context.Context, ids []string) ([]CancelResult, error) {
+func (s *slurmClient) Cancel(ctx context.Context, ids []string) ([]CancelResult, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -24,7 +26,7 @@ func (s *SlurmScheduler) Cancel(ctx context.Context, ids []string) ([]CancelResu
 	if scancelBin == "" {
 		return nil, NewClusterError("SLURM", "cancel jobs", fmt.Errorf("scancel not found"))
 	}
-	out, err := runCommandEnv(ctx, slurmToolEnv("SCANCEL_", false), "SLURM", "cancel-jobs", scancelBin, append([]string{"--me"}, ids...)...)
+	out, err := runCommandEnv(ctx, slurmToolEnv("SCANCEL_", false), "SLURM", "cancel-jobs", scancelBin, append([]string{"--user=" + strconv.Itoa(os.Getuid())}, ids...)...)
 	if _, timedOut := err.(*TimeoutError); timedOut {
 		return nil, err
 	}

@@ -29,7 +29,7 @@ func (s JobState) Active() bool { return s == JobPending || s == JobRunning }
 func (s JobState) Gone() bool { return s == JobNotFound || ended(s) }
 
 // StateOf is the state of one job, JobUnknown when the scheduler gave none.
-func StateOf(ctx context.Context, s Scheduler, id string) (JobState, error) {
+func StateOf(ctx context.Context, s Client, id string) (JobState, error) {
 	states, err := s.States(ctx, []string{id})
 	if err != nil {
 		return JobUnknown, err
@@ -41,14 +41,14 @@ func StateOf(ctx context.Context, s Scheduler, id string) (JobState, error) {
 }
 
 // CancelOne cancels one job. A cancel the scheduler refused is an error with its message.
-func CancelOne(ctx context.Context, s Scheduler, id string) error {
+func CancelOne(ctx context.Context, s Client, id string) error {
 	results, err := s.Cancel(ctx, []string{id})
 	if err != nil {
 		return err
 	}
 	for _, r := range results {
 		if r.Outcome != CancelSent {
-			return fmt.Errorf("%s job %s was not cancelled: %s", s.GetType(), r.ID, r.Message)
+			return fmt.Errorf("%s job %s was not cancelled: %s", s.Kind().Type, r.ID, r.Message)
 		}
 	}
 	return nil
@@ -195,18 +195,6 @@ func (j JobInfo) IsArray() bool { return j.Tasks != nil }
 // Full asks for the times, the log paths and the process layout, which a table does not show.
 type ListOptions struct {
 	Full bool
-}
-
-// JobLister is a scheduler that lists and looks up jobs.
-//   - ListJobs returns the current user's jobs that wait or run, one JobInfo per array task.
-//   - LookupJobs returns the jobs the IDs name, also after they left the queue, one JobInfo per array task.
-//     An ID the scheduler has no record of is a JobInfo in state JobNotFound, and one it could not
-//     look up is JobUnknown.
-//   - IsJobID reports whether an argument of `jobs` is a job ID of this scheduler, and not a search term.
-type JobLister interface {
-	ListJobs(ctx context.Context, opts ListOptions) ([]JobInfo, error)
-	LookupJobs(ctx context.Context, ids []string) ([]JobInfo, error)
-	IsJobID(arg string) bool
 }
 
 // CancelOutcome is what became of one ID passed to Cancel.

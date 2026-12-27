@@ -236,7 +236,7 @@ func TestConditionalHeaderBesideNativeResourcesIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	parsed, err := parseNativeScript(path, lines, kindOf(SchedulerSLURM))
+	parsed, err := parseNativeScript(path, lines, KindOf(SchedulerSLURM))
 	if err != nil || parsed == nil {
 		t.Fatalf("native parse = %v, %v", parsed, err)
 	}

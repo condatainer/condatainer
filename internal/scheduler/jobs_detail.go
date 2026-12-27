@@ -17,7 +17,8 @@ const maxListedTasks = 10
 
 // WriteJobDetail prints one job as a block: its ID, state and name, then a line for each fact the
 // scheduler reported. A line's label is the JSON key of the fact, with "_" shown as a space and the
-// unit suffix dropped. A fact that is not reported has no line.
+// unit suffix dropped. A fact that is not reported has no line,
+// except the log path of a job from the history.
 func WriteJobDetail(w io.Writer, j JobInfo) {
 	title := j.ID + "  " + string(j.State)
 	if j.State == JobFailed {
@@ -74,6 +75,9 @@ func WriteJobDetail(w io.Writer, j JobInfo) {
 	add("end time", timeOf(j.EndTime))
 	if !j.StartTime.IsZero() && !j.SubmitTime.IsZero() {
 		add("queued", units.FormatTimeDetail(j.StartTime.Sub(j.SubmitTime)))
+	}
+	if j.Stdout == "" && j.Source == SourceHistory {
+		add("stdout", "not available")
 	}
 	add("stdout", j.Stdout)
 	if j.Stderr != j.Stdout {

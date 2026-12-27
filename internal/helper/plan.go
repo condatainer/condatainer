@@ -27,7 +27,7 @@ type RunPlan struct {
 	Options       RunOptions
 	Header        helperscript.Header
 	Spec          *scheduler.ResourceSpec
-	Scheduler     scheduler.Scheduler
+	Scheduler     scheduler.Client
 	UserOverlays  []string
 	NamedOverlays []string
 	// Slots lists each bound #SLOT:, in the order declared, with the overlay it mounts.
@@ -44,7 +44,7 @@ type RunPlan struct {
 }
 
 // submits reports whether the run becomes a scheduler job.
-func (p *RunPlan) submits() bool { return p.Scheduler != nil && p.Scheduler.IsAvailable() }
+func (p *RunPlan) submits() bool { return p.Scheduler != nil }
 
 // NeedsServer reports whether only a server of the user's own can open the run.
 func (p *RunPlan) NeedsServer() bool { return !openedBySite(p.URLMode, !p.submits()) }
@@ -400,7 +400,7 @@ func ExecutePlan(ctx context.Context, plan *RunPlan) (string, error) {
 			return "", fmt.Errorf("job submission failed: %w", err)
 		}
 		run := newHelperRun(helperID, plan.Options.ScriptName, jobID, cwd, plan.Spec.Time,
-			plan.Options, plan.UserOverlays, plan.Spec, plan.Given, "pending", string(plan.Scheduler.GetType()))
+			plan.Options, plan.UserOverlays, plan.Spec, plan.Given, "pending", string(plan.Scheduler.Kind().Type))
 		run.URLMode = plan.URLMode
 		run.Slots = plan.SlotNames()
 		recordRun(ctx, run)

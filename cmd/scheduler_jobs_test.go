@@ -18,7 +18,7 @@ import (
 // fakeJobScheduler lists the jobs it is given and knows no SLURM word. The embedded interface is nil,
 // so a call to any other method fails the test loudly.
 type fakeJobScheduler struct {
-	scheduler.Scheduler
+	scheduler.Client
 	jobs   []scheduler.JobInfo
 	err    error
 	calls  int
@@ -43,10 +43,8 @@ func (f *fakeJobScheduler) Cancel(_ context.Context, ids []string) ([]scheduler.
 	return results, nil
 }
 
-func (f *fakeJobScheduler) GetType() scheduler.SchedulerType { return "FAKE" }
-func (f *fakeJobScheduler) GetBinary() string                { return "/fake/bin/fsub" }
-func (f *fakeJobScheduler) IsAvailable() bool                { return true }
-func (f *fakeJobScheduler) IsInsideJob() bool                { return false }
+func (f *fakeJobScheduler) Kind() *scheduler.Kind { return &scheduler.Kind{Type: "FAKE"} }
+func (f *fakeJobScheduler) Bin() string           { return "/fake/bin/fsub" }
 func (f *fakeJobScheduler) IsJobID(arg string) bool {
 	return len(arg) > 0 && strings.Trim(arg, "0123456789_") == ""
 }
@@ -66,9 +64,9 @@ func (f *fakeJobScheduler) LookupJobs(_ context.Context, ids []string) ([]schedu
 }
 
 // notALister is a scheduler without job listing.
-type notALister struct{ scheduler.Scheduler }
+type notALister struct{ scheduler.Client }
 
-func (notALister) GetType() scheduler.SchedulerType { return "PBS" }
+func (notALister) Kind() *scheduler.Kind { return scheduler.KindOf(scheduler.SchedulerPBS) }
 
 func fakeQueue() []scheduler.JobInfo {
 	task := func(id string, state scheduler.JobState) scheduler.JobInfo {
@@ -82,7 +80,7 @@ func fakeQueue() []scheduler.JobInfo {
 }
 
 // runJobs runs `scheduler jobs` against sched and returns what it printed.
-func runJobs(t *testing.T, sched scheduler.Scheduler, args ...string) (string, error) {
+func runJobs(t *testing.T, sched scheduler.Client, args ...string) (string, error) {
 	t.Helper()
 	scheduler.SetActiveScheduler(sched)
 	t.Cleanup(scheduler.ClearActiveScheduler)
@@ -347,7 +345,7 @@ func TestJobsDetailAndJSONExclude(t *testing.T) {
 // A scheduler that was found but cannot list jobs is named in the document, and is not "not_found".
 func TestJobsJSONNamesASchedulerThatCannotList(t *testing.T) {
 	clearJobEnv(t)
-	out, err := runJobs(t, statusScheduler{available: true}, "--json")
+	out, err := runJobs(t, statusScheduler{}, "--json")
 	if err == nil {
 		t.Fatal("a scheduler that cannot list jobs did not fail")
 	}

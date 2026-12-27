@@ -48,7 +48,7 @@ type Submitted struct {
 // jobs is one restore's scheduler partition: which steps the scheduler runs,
 // which are produced inside somebody else's job, and the IDs to wait on.
 type jobs struct {
-	sched scheduler.Scheduler
+	sched scheduler.Client
 	// submit and deferred are keyed by stepKey, and record decisions made
 	// before any step ran.
 	submit   map[string]bool
@@ -364,7 +364,7 @@ func (j *jobs) submitStep(ctx context.Context, root string, entry *lock.Entry, s
 		return nil, nil, fail("%v", err)
 	}
 	info := producer.Info{
-		Runner:    string(j.sched.GetType()),
+		Runner:    string(j.sched.Kind().Type),
 		JobID:     jobID,
 		Node:      producer.Hostname(),
 		PID:       os.Getpid(),
@@ -433,7 +433,7 @@ func (j *jobs) launch(ctx context.Context, root string, entry *lock.Entry, step 
 			{Name: "Project", Value: root},
 		},
 	}
-	scriptPath, err := j.sched.CreateScriptWithSpec(jobSpec, build.LogsDir())
+	scriptPath, err := scheduler.WriteJobScript(j.sched.Kind(), jobSpec, build.LogsDir())
 	if err != nil {
 		return "", fmt.Errorf("cannot create the batch script: %w", err)
 	}
@@ -446,7 +446,7 @@ func (j *jobs) launch(ctx context.Context, root string, entry *lock.Entry, step 
 		return "", fmt.Errorf("cannot submit: %w", err)
 	}
 	logging.FromContext(ctx).Info("Submitted scheduler job", "kind", "note",
-		"type", j.sched.GetType(), "jobID", jobID, "name", step.Name)
+		"type", j.sched.Kind().Type, "jobID", jobID, "name", step.Name)
 	return jobID, nil
 }
 

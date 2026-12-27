@@ -369,13 +369,13 @@ func (s *srv) handleGpuOptions(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
-	info, err := sched.GetClusterInfo(ctx)
+	info, err := sched.ClusterInfo(ctx)
 	if err != nil || info == nil {
 		logging.FromContext(s.ctx).Warn("server: GPU options not read", "err", err)
 		http.Error(w, "scheduler query failed", http.StatusServiceUnavailable)
 		return
 	}
-	writeJSON(w, gpuOptionsOf(info, sched.GetType()))
+	writeJSON(w, gpuOptionsOf(info, sched.Kind().Type))
 }
 
 // gpuOptions is what the start form suggests for its GPU field.
@@ -436,7 +436,7 @@ func (s *srv) handlePartitions(w http.ResponseWriter, r *http.Request) {
 	if sched := scheduler.ActiveScheduler(); sched != nil {
 		ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 		defer cancel()
-		info, err := sched.GetClusterInfo(ctx)
+		info, err := sched.ClusterInfo(ctx)
 		if err != nil || info == nil {
 			logging.FromContext(s.ctx).Warn("server: partitions not read", "err", err)
 			http.Error(w, "scheduler query failed", http.StatusServiceUnavailable)

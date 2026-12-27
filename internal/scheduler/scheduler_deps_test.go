@@ -367,7 +367,7 @@ esac`,
 		{Dependency{DependencyAfterOK, []string{"5"}}, "-W depend=afterok:5 j.pbs", false},
 	} {
 		os.Remove(filepath.Join(dir, "args"))
-		_, err := NewPbsScheduler(filepath.Join(dir, "qsub")).Submit(context.Background(), "j.pbs", []Dependency{c.dep})
+		_, err := newPbsClient(filepath.Join(dir, "qsub")).Submit(context.Background(), "j.pbs", []Dependency{c.dep})
 		args, _ := os.ReadFile(filepath.Join(dir, "args"))
 		if errors.Is(err, ErrDependencyEnded) != c.refused || (err != nil) != c.refused || strings.TrimSpace(string(args)) != c.args {
 			t.Errorf("%v: qsub %q, err %v; want %q, refused %v", c.dep, args, err, c.args, c.refused)

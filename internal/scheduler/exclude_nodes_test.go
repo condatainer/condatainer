@@ -12,15 +12,15 @@ import (
 func TestExcludeNodesRendersEachSchedulersDirective(t *testing.T) {
 	settingstest.OverrideList(t, "scheduler.exclude_nodes", "node-a", "node-b.example")
 	for name, tc := range map[string]struct {
-		sched Scheduler
+		sched SchedulerType
 		want  string
 	}{
-		"slurm":    {newTestSlurmScheduler(), "#SBATCH --exclude=node-a,node-b.example\n"},
-		"lsf":      {newTestLsfScheduler(), "#BSUB -m \"all ~node-a ~node-b.example\"\n"},
-		"htcondor": {newTestHTCondorScheduler(), "requirements = (Machine != \"node-a\") && (Machine != \"node-b.example\")\n"},
+		"slurm":    {SchedulerSLURM, "#SBATCH --exclude=node-a,node-b.example\n"},
+		"lsf":      {SchedulerLSF, "#BSUB -m \"all ~node-a ~node-b.example\"\n"},
+		"htcondor": {SchedulerHTCondor, "requirements = (Machine != \"node-a\") && (Machine != \"node-b.example\")\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			path, err := tc.sched.CreateScriptWithSpec(&JobSpec{Name: "j", Command: "true", Specs: &ScriptSpecs{}}, t.TempDir())
+			path, err := writeScript(tc.sched, &JobSpec{Name: "j", Command: "true", Specs: &ScriptSpecs{}}, t.TempDir())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -37,12 +37,12 @@ func TestExcludeNodesRendersEachSchedulersDirective(t *testing.T) {
 
 func TestExcludeNodesIsRefusedByPBS(t *testing.T) {
 	settingstest.OverrideList(t, "scheduler.exclude_nodes", "node-a")
-	_, err := newTestPbsScheduler().CreateScriptWithSpec(&JobSpec{Name: "j", Command: "true", Specs: &ScriptSpecs{}}, t.TempDir())
+	_, err := writeScript(SchedulerPBS, &JobSpec{Name: "j", Command: "true", Specs: &ScriptSpecs{}}, t.TempDir())
 	if !errors.Is(err, ErrExcludeNodesUnsupported) {
 		t.Errorf("err = %v, want ErrExcludeNodesUnsupported", err)
 	}
 	cleared := &ScriptSpecs{Control: RuntimeConfig{ExcludeNodes: []string{}}}
-	if _, err := newTestPbsScheduler().CreateScriptWithSpec(&JobSpec{Name: "j", Command: "true", Specs: cleared}, t.TempDir()); err != nil {
+	if _, err := writeScript(SchedulerPBS, &JobSpec{Name: "j", Command: "true", Specs: cleared}, t.TempDir()); err != nil {
 		t.Errorf("an empty job list should submit on PBS: %v", err)
 	}
 }
@@ -57,20 +57,20 @@ func TestExcludeNodesAcceptsHostNamesOnly(t *testing.T) {
 
 // excludeScript creates a script with the given directive lines and returns the script
 // the scheduler generates from its parsed specs, with ctrl applied on top.
-func excludeScript(t *testing.T, sched Scheduler, directive string, jobList []string) string {
+func excludeScript(t *testing.T, sched SchedulerType, directive string, jobList []string) string {
 	t.Helper()
 	src := t.TempDir() + "/in.sh"
 	if err := os.WriteFile(src, []byte("#!/bin/bash\n"+directive+"\necho hi\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	specs, err := sched.ReadScriptSpecs(src)
+	specs, err := readSpecs(sched, src)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if jobList != nil {
 		specs.Control.ExcludeNodes = jobList
 	}
-	path, err := sched.CreateScriptWithSpec(&JobSpec{Name: "j", Command: "true", Specs: specs}, t.TempDir())
+	path, err := writeScript(sched, &JobSpec{Name: "j", Command: "true", Specs: specs}, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +83,7 @@ func excludeScript(t *testing.T, sched Scheduler, directive string, jobList []st
 
 func TestExcludeNodesJobListBeatsScriptBeatsConfig(t *testing.T) {
 	settingstest.OverrideList(t, "scheduler.exclude_nodes", "from-config")
-	slurm := newTestSlurmScheduler()
+	slurm := SchedulerSLURM
 
 	got := excludeScript(t, slurm, "#SBATCH --exclude=bad[1,3],x", nil)
 	if !strings.Contains(got, "#SBATCH --exclude=bad[1,3],x\n") || strings.Contains(got, "from-config") {
@@ -100,11 +100,11 @@ func TestExcludeNodesJobListBeatsScriptBeatsConfig(t *testing.T) {
 		t.Errorf("the config list applies when nothing else is set:\n%s", got)
 	}
 
-	lsf := newTestLsfScheduler()
+	lsf := SchedulerLSF
 	if got = excludeScript(t, lsf, "#BSUB -c 1", []string{}); strings.Contains(got, "#BSUB -m") {
 		t.Errorf("an empty job list should clear the config list on LSF:\n%s", got)
 	}
-	if got = excludeScript(t, newTestHTCondorScheduler(), "request_cpus = 1", []string{}); strings.Contains(got, "requirements") {
+	if got = excludeScript(t, SchedulerHTCondor, "request_cpus = 1", []string{}); strings.Contains(got, "requirements") {
 		t.Errorf("an empty job list should clear the config list on HTCondor:\n%s", got)
 	}
 	got = excludeScript(t, lsf, "#BSUB -m hostA", nil)

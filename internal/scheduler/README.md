@@ -54,7 +54,8 @@ Run side.
     - A script whose directives did not parse has no fallback. It gets the job's memory or none.
 - A job with more than one rank, an MPI job, is not read.
   - `mpiexec` and the tool place the ranks, and each rank gets the MPI library's variables.
-  - The only read of ranks is their count, as a yes or no: `CNT_NRANK` first, then the scheduler's own.
+  - The only read of ranks is their count, as a yes or no, from `CNT_NRANK`.
+  - A job started without CondaTainer has no `CNT_NRANK` and counts as one rank. Its size is the user's to read from the scheduler's own variables.
   - Only an unset `OMP_NUM_THREADS` is filled, from the CPUs of one rank.
 - `-c`, `-m`, `-t` and `-g` have no effect in a job, since the allocation is fixed.
   - They warn and never fail, so one wrapper command works on a laptop and in a job.
@@ -139,9 +140,10 @@ Both sides.
   - Each is exported under its short name and as `CNT_<name>`. `OMP_NUM_THREADS` is not one of them.
   - A job with no parsed spec exports nothing.
   - One `unset` line of every name and its `CNT_` copy comes first, so a layout variable the submitting shell had, and this job leaves out, does not survive.
-- `CurrentJobResources` reads the CPUs, the memory and the GPUs. The rank count is `CNT_NRANK` first, then the scheduler's variables.
-  - It reads the `CNT_` copies first, so a user's own `NCPU` cannot change what is read. Only then does it ask the active scheduler.
-  - A container in a job has no scheduler binary and so no active scheduler. It reads the variables of the scheduler whose job variables are set.
+- Which scheduler can be used and which scheduler's job this is are two questions. `Find` answers the first from the commands on `PATH`, `JobKind` the second from the job's variables.
+  - A container in a job, and a compute node at some sites, have no scheduler command. The job's ID and resources are still needed there: a build job knows its own lock by the ID.
+- `CurrentJobResources` reads the CPUs, the memory, the GPUs and the rank count. The rank count is `CNT_NRANK` only.
+  - It reads the `CNT_` copies first, so a user's own `NCPU` cannot change what is read. Only then does it read the scheduler's own variables.
   - The exports describe the job as submitted. `CNT_JOB_ID` records which job that is, as the value of the scheduler's variable that every job has.
   - A job that a script inside another job submits by hand inherits the other job's exports. They are not read, since `CNT_JOB_ID` differs. Its shell still holds them under the short names until a run sets its own.
   - An `srun` or `mpiexec` step inherits them too, and a step with another shape reads the job's values.
@@ -222,12 +224,17 @@ Both sides.
 
 ## Running inside a job
 
-- `JobExecCommand` gives the prefix that runs a process on a running job's node, for the dashboard's scheduler connect mode.
-- Only SLURM has one. The others return `ErrExecUnsupported`, since none has a command verified to work from outside the job.
+- `NodeExec` runs a process on a running job's node, for the dashboard's scheduler connect mode.
+- Only SLURM has it, since no other scheduler has a command verified to work from outside the job.
 
 ## Schedulers
 
-- `kinds` is the one list of schedulers, in search order. A new scheduler is a row in it.
+- What is known without a cluster is a `Kind`. What runs a scheduler command is a `Client`.
+  - A script is read and written on a machine that has no scheduler, so neither may need a `Client`.
+  - A `Client` exists only when its submit command was found, so no caller asks whether it is available.
+- A feature that only some schedulers have is an interface of its own (`JobLister`, `NodeExec`), not a method that fails on the others.
+- `cmd` asks a field of the `Kind`, such as `MultiRank`, and never compares a scheduler's name. A new scheduler then needs no edit there.
+- `kinds` is the one list of schedulers, in search order. A new scheduler is a `Kind` in it and two files: `<type>.go` for its directives, `<type>_client.go` for its commands.
   - `jobenv` keeps its own list, since it may import no other package. A test holds the two together.
 - One function writes every job script, and a row supplies only what its scheduler does differently.
   - A fix to the shared text reaches the schedulers that nobody here can run.
@@ -286,6 +293,10 @@ Both sides.
 
 ## Jobs and cancel
 
+- A Slurm release that lacks an option is asked again without it. The release is not asked for, since a site can patch its tools.
+  - `squeue --expand-patterns`, and the `sacct` fields `StdOut` and `StdErr`, start in 24.05. Without them a queued job's log path keeps its `%j`, and an ended job has none.
+  - `sacct --array` starts in 23.02. Without it `sacct` joins the tasks that wait in one row, and `squeue` lists those.
+- `scancel` gets `--user` with the numeric ID. `scancel --me` starts in 22.05.
 - `scontrol` is not called. `squeue -t all` gives the same records.
 - `JobID` is the raw ID of each array element, so a task comes from `ArrayJobID` and `ArrayTaskID`.
 - Whether `tres-alloc` counts GPUs depends on the site.
@@ -322,7 +333,7 @@ Both sides.
   - `NCPUS` is not the exported name, since one name would mean two things.
   - The reader takes `NCPUS`. It is right for one rank per chunk, such as an interactive allocation, and for a chunk that sets `ompthreads`.
   - A run finds `OMP_NUM_THREADS` already set, so it adds nothing.
-- PBS Pro sets `PBS_TASKNUM=1` in every job, so it is not read. The ranks and nodes are the lines and the distinct hosts of `$PBS_NODEFILE`.
+- PBS Pro sets `PBS_TASKNUM=1` in every job, so it is not read.
 - A shell opened with `ssh` on a node of an MPI job is not supported.
 - PBS documents no variable with a running job's memory, so a job gives none.
 
@@ -355,7 +366,8 @@ Both sides.
 ## Arrays
 
 - PBS Pro 19.0.0 refuses a limit, `-J 1-5%2`, and OpenPBS 23.06.06 takes and obeys it. The first version with it is not known.
-  - The version is not checked. `qsub` refuses with `illegal -J value`, and the error says to submit without the limit.
+  - The version is not checked. `qsub` refuses with `illegal -J value`, and the error names the limit.
+  - `qsub` says the same for a wrong range, so the limit is named only when the range is right without it. Any other refusal is shown in PBS's words.
   - The limit is never dropped, since the user set it to protect something.
 - Both refuse a range of one task, `-J 1-1`. An `--array` file of one line is submitted as a plain job.
 - `PBS_JOBID` is the ID of the task, `7[2].server`. `PBS_ARRAY_ID` is the array's, `7[].server`, the ID `qsub` printed.
@@ -378,11 +390,20 @@ Both sides.
   - `qstat -x` with no job history exits 0 and prints nothing on stdout, for a running job too. So `qstat -f` is asked first.
   - `qdel` uses the same codes and words for a job that is gone. A stopped server is exit 111 or 162, by version.
 - A job is taken as gone on the exit status and the words together, since a site can wrap `qstat`.
+- `substate` 91 is a deleted job. Its `Exit_status` is 271, which PBS Pro 19.0.0 also gives a job over its time or memory.
+- A job that never ran has no `Exit_status`. One dropped since its dependency failed has `substate` 92, the same as a success.
 
 ## Queues
 
+- Nodes are read with `pbsnodes -av`. With `-a`, the vnodes of a host are one record that has `<various>` where they differ.
+- The vnodes of a host add up, since one chunk of a job can span them.
+- The queues, the nodes and the server are read as JSON, one call each, at the same time. `qstat` of OpenPBS 23.06.06 takes 0.2 seconds whatever it reads.
+- A queue's own `resources_max` replaces the server's, even when it is the larger one.
+- `resources_max.ncpus` and `.mem` are for one job, so they are not read as the size of a node.
+- A site ties a queue to nodes by `queue` on the node, or by a resource of its own in the queue's `default_chunk`.
+- A queue that only some users, groups or hosts may use is shown as any other. Whether this user is one of them is the server's to say.
 - A node with no `queue` serves every queue that has no node of its own, and one that names a queue serves only that queue. Jobs were run in both cases.
-- `qstat -Qf` lists a disabled queue with `enabled = False`, and `partitions` leaves it out.
+- A queue that is not enabled refuses jobs, and one that is not started takes them and runs none. Both are down for `partitions`.
 
 ## Excluded nodes
 
@@ -392,9 +413,7 @@ Both sides.
 
 ## Job variables
 
-- LSF reads no per-rank variable. Each LSF slot counts as one rank with one CPU, which is wrong with `affinity[cores(C)]`, where a slot is C cores.
-  - The node count is not read, though `LSB_HOSTS` lists the hosts.
-  - `LSB_DJOB_NUMPROC` and `LSB_MAX_NUM_PROCESSORS` were not confirmed against IBM's documentation.
+- No CPUs are read from an LSF job. Its slot count does not tell one rank with 4 CPUs from 4 ranks with one.
 - LSF documents no variable with a running job's memory, so a job gives none.
 
 ## Time
@@ -429,13 +448,25 @@ Both sides.
   - A vanilla job is one HTCondor slot on one machine, and MPI across machines needs the parallel universe.
   - MPI inside one container needs nothing from CondaTainer: the script asks for one large job and runs its own `mpiexec`.
 - A job asks for the memory of its one rank, whether the spec gave it per node or per CPU.
+- Every line of a user's submit file reaches the job, but those that describe the user's own executable.
+  - Sites give meaning to names of their own, such as `+JobFlavour`, so no list of keys can be complete.
+  - A dropped line that would have an effect gets a warning. `queue` is one, since a run is one job.
+  - The user's `requirements` and `periodic_remove` are joined with CondaTainer's, since the last line of a key wins.
+- A job over its memory is held with code 34, and `periodic_remove` then ends it. It would stay in the queue and keep its build lock.
+  - Memory is enforced only where the site has cgroups for it.
+- The time limit is written as `periodic_remove`. HTCondor itself ignores `+MaxRuntime`, which stays for the sites that read it.
+  - `allowed_execute_duration` holds a job instead. It would stay in the queue and keep its build lock.
+  - HTCondor checks about once a minute, so a job can run that much longer.
 - The job script is read when the job starts, so a shared job file name would run another job's script.
 - A job has no account. Its `accounting_group` is a fairshare group, so it fills the partition and the account stays unset.
 - An array keeps its `.sh` and `.sub`, since every task reads the one script and none knows it is the last.
 - The limit of an array is `max_materialize`, the jobs of a cluster in the queue at once. It needs no setup by the site, as `concurrency_limits` would.
 - A dependency is not supported, since that would need DAGMan.
-
 - An array was run with a limit and without one. The limit held, every task ran, and a task that ended first left the script for the rest.
+
+## Machines
+
+- `condor_status` is asked for every slot but the dynamic ones. `-compact` prints one slot for a machine that is cut in fixed slots.
 
 ## Jobs and cancel
 

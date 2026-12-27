@@ -59,14 +59,14 @@ In a cell:
 
 // lookupJobLister finds the scheduler that lists jobs, for a command that is doing something. A scheduler that
 // was found but cannot list is returned with the error, and none found is nil.
-func lookupJobLister(doing string) (scheduler.Scheduler, scheduler.JobLister, error) {
+func lookupJobLister(doing string) (scheduler.Client, scheduler.JobLister, error) {
 	sched, err := lookupQueryScheduler()
 	if err != nil {
 		return nil, nil, err
 	}
 	lister, ok := sched.(scheduler.JobLister)
 	if !ok {
-		return sched, nil, fmt.Errorf("%s is not supported on %s", doing, sched.GetType())
+		return sched, nil, fmt.Errorf("%s is not supported on %s", doing, sched.Kind().Type)
 	}
 	return sched, lister, nil
 }
@@ -286,7 +286,7 @@ func missingJobs(jobs []scheduler.JobInfo) error {
 }
 
 // jobsFailure reports a call that could not list jobs. A nil sched is none found.
-func jobsFailure(cmd *cobra.Command, sched scheduler.Scheduler, err error) error {
+func jobsFailure(cmd *cobra.Command, sched scheduler.Client, err error) error {
 	return writeFailure(schedulerJobsJSON, err, func() error {
 		return report.Write(cmd.OutOrStdout(), &report.Jobs{Scheduler: schedulerRecord(sched, ""), Jobs: report.List[report.Job]{}, Problems: problemList([]string{err.Error()})})
 	})

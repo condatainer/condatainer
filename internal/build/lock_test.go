@@ -14,19 +14,16 @@ import (
 
 // lockScheduler is a SLURM that answers for the jobs it is told about and submits job "77". Nothing else of it is reached.
 type lockScheduler struct {
-	scheduler.Scheduler
-	current   string
+	scheduler.Client
 	jobs      map[string]scheduler.JobState
 	submitErr error
 	atSubmit  func()
 	submitted int
 }
 
-func (s *lockScheduler) GetType() scheduler.SchedulerType { return scheduler.SchedulerSLURM }
-
-func (s *lockScheduler) GetCurrentJobID() string { return s.current }
-
-func (s *lockScheduler) GetJobResources() *scheduler.ResourceSpec { return nil }
+func (s *lockScheduler) Kind() *scheduler.Kind {
+	return scheduler.KindOf(scheduler.SchedulerSLURM)
+}
 
 func (s *lockScheduler) States(_ context.Context, ids []string) (map[string]scheduler.JobState, error) {
 	states := map[string]scheduler.JobState{}
@@ -40,10 +37,6 @@ func (s *lockScheduler) States(_ context.Context, ids []string) (map[string]sche
 	return states, nil
 }
 
-func (s *lockScheduler) CreateScriptWithSpec(*scheduler.JobSpec, string) (string, error) {
-	return "job.sh", nil
-}
-
 func (s *lockScheduler) Submit(context.Context, string, []scheduler.Dependency) (string, error) {
 	s.submitted++
 	if s.atSubmit != nil {
@@ -52,7 +45,7 @@ func (s *lockScheduler) Submit(context.Context, string, []scheduler.Dependency) 
 	return "77", s.submitErr
 }
 
-func useScheduler(t *testing.T, s scheduler.Scheduler) {
+func useScheduler(t *testing.T, s scheduler.Client) {
 	t.Helper()
 	previous := scheduler.ActiveScheduler()
 	scheduler.SetActiveScheduler(s)
@@ -239,19 +232,26 @@ func TestSubmissionLocksTheTarget(t *testing.T) {
 	}
 }
 
-// A local build holds a lock of its own, and a job takes over the one it was submitted under.
+// A local build holds a lock of its own, and a job takes over the one it was submitted under, also on a node with no scheduler command.
 func TestABuildHoldsTheLock(t *testing.T) {
 	for name, tc := range map[string]struct {
 		job       string
+		noCommand bool
 		submitted *BuildLockInfo
 		runner    string
 	}{
-		"local": {runner: "local"},
-		"a job": {job: "77", submitted: &BuildLockInfo{Runner: "SLURM", JobID: "77"}, runner: "SLURM"},
+		"local":                 {runner: "local"},
+		"a job":                 {job: "77", submitted: &BuildLockInfo{Runner: "SLURM", JobID: "77"}, runner: "SLURM"},
+		"a job, without sbatch": {job: "77", noCommand: true, submitted: &BuildLockInfo{Runner: "SLURM", JobID: "77"}, runner: "SLURM"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			sched := &lockScheduler{current: tc.job, jobs: map[string]scheduler.JobState{"77": scheduler.JobRunning}}
-			useScheduler(t, sched)
+			if tc.job != "" {
+				t.Setenv("SLURM_JOB_ID", tc.job)
+			}
+			useScheduler(t, &lockScheduler{jobs: map[string]scheduler.JobState{"77": scheduler.JobRunning}})
+			if tc.noCommand {
+				scheduler.ClearActiveScheduler()
+			}
 			imagesDir, target := lockTarget(t)
 			if tc.submitted != nil {
 				leaveLock(t, target, *tc.submitted, false)

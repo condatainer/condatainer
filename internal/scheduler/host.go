@@ -14,7 +14,7 @@ import (
 
 // host is the scheduler of this machine: its type and the absolute path of its submit command.
 type host struct {
-	kind *kind
+	kind *Kind
 	bin  string
 }
 
@@ -84,7 +84,7 @@ func searchPath() (*host, error) {
 }
 
 // Find opens the scheduler of this machine, whether or not jobs are submitted to it.
-func Find() (Scheduler, error) {
+func Find() (Client, error) {
 	h, err := findHost()
 	if err != nil {
 		return nil, err
@@ -96,12 +96,12 @@ func Find() (Scheduler, error) {
 func Configured() bool { return keyBin.Get() != "" }
 
 // Features are the things CondaTainer does with a scheduler beyond submitting to it, in the words of the commands.
-func Features(s Scheduler) []string {
+func Features(s Client) []string {
 	features := []string{"partitions"}
 	if _, ok := s.(JobLister); ok {
 		features = append(features, "jobs", "cancel")
 	}
-	if k := kindOf(s.GetType()); k != nil && len(k.dependencies) > 0 {
+	if len(s.Kind().dependencies) > 0 {
 		features = append(features, "dependencies")
 	}
 	return features
@@ -124,13 +124,13 @@ func Enabled() bool { return CanSubmit() == nil }
 //   - The active scheduler, else the one scheduler.bin names, also when the file is not here, else the one on PATH.
 func HostType() SchedulerType {
 	if s := ActiveScheduler(); s != nil {
-		return s.GetType()
+		return s.Kind().Type
 	}
 	if k := kindOfBin(keyBin.Get()); k != nil {
-		return k.name
+		return k.Type
 	}
 	if h, err := searchPathOnce(); err == nil {
-		return h.kind.name
+		return h.kind.Type
 	}
 	return SchedulerUnknown
 }
@@ -138,8 +138,8 @@ func HostType() SchedulerType {
 // JobScheduler returns the scheduler to ask about a job of a type, or nil when this host has none of that type.
 //   - An empty type is any scheduler.
 //   - With submission off none is active, and asking about a job submits nothing.
-func JobScheduler(jobType string) Scheduler {
-	is := func(s Scheduler) bool { return jobType == "" || strings.EqualFold(string(s.GetType()), jobType) }
+func JobScheduler(jobType string) Client {
+	is := func(s Client) bool { return jobType == "" || strings.EqualFold(string(s.Kind().Type), jobType) }
 	if s := ActiveScheduler(); s != nil && is(s) {
 		return s
 	}
@@ -157,7 +157,7 @@ func Init() (SchedulerType, error) {
 		return SchedulerUnknown, err
 	}
 	SetActiveScheduler(s)
-	return s.GetType(), nil
+	return s.Kind().Type, nil
 }
 
 var warnedUnusable sync.Once

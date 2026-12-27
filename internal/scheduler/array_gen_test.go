@@ -16,8 +16,6 @@ func TestSlurmArrayJobScriptGeneration(t *testing.T) {
 	inputFile := filepath.Join(tmpDir, "input.txt")
 	os.WriteFile(inputFile, []byte("sampleA\nsampleB extra_arg\nsampleC\n"), 0644)
 
-	sched := newTestSlurmScheduler()
-
 	jobSpec := &JobSpec{
 		Name:    "testjob_20260226",
 		Command: "condatainer run myscript.sh",
@@ -32,9 +30,9 @@ func TestSlurmArrayJobScriptGeneration(t *testing.T) {
 		},
 	}
 
-	scriptPath, err := sched.CreateScriptWithSpec(jobSpec, tmpDir)
+	scriptPath, err := writeScript(SchedulerSLURM, jobSpec, tmpDir)
 	if err != nil {
-		t.Fatalf("CreateScriptWithSpec failed: %v", err)
+		t.Fatalf("writeScript failed: %v", err)
 	}
 	data, _ := os.ReadFile(scriptPath)
 	script := string(data)
@@ -68,9 +66,9 @@ func TestSlurmArrayJobScriptGeneration(t *testing.T) {
 			Control: RuntimeConfig{JobName: "plainjob"},
 		},
 	}
-	plainPath, err := sched.CreateScriptWithSpec(jobSpecPlain, tmpDir)
+	plainPath, err := writeScript(SchedulerSLURM, jobSpecPlain, tmpDir)
 	if err != nil {
-		t.Fatalf("plain CreateScriptWithSpec failed: %v", err)
+		t.Fatalf("plain writeScript failed: %v", err)
 	}
 	plainData, _ := os.ReadFile(plainPath)
 	plain := string(plainData)
@@ -98,7 +96,7 @@ func TestHTCondorArrayKeepsItsScriptAndLimit(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			dir := t.TempDir()
-			sub, err := newTestHTCondorScheduler().CreateScriptWithSpec(&JobSpec{Name: "j", Command: "true", Specs: &ScriptSpecs{}, Array: c.array}, dir)
+			sub, err := writeScript(SchedulerHTCondor, &JobSpec{Name: "j", Command: "true", Specs: &ScriptSpecs{}, Array: c.array}, dir)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -126,7 +124,7 @@ func TestPbsArrayRange(t *testing.T) {
 		{ArraySpec{InputFile: "in.txt", Count: 5, Limit: 2}, "#PBS -J 1-5%2\n"},
 		{ArraySpec{InputFile: "in.txt", Count: 1, Limit: 2}, ""},
 	} {
-		path, err := newTestPbsScheduler().CreateScriptWithSpec(&JobSpec{Name: "j", Command: "true", Specs: &ScriptSpecs{}, Array: &c.array}, t.TempDir())
+		path, err := writeScript(SchedulerPBS, &JobSpec{Name: "j", Command: "true", Specs: &ScriptSpecs{}, Array: &c.array}, t.TempDir())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -137,20 +135,29 @@ func TestPbsArrayRange(t *testing.T) {
 	}
 }
 
-func TestPbsTooOldForAnArrayLimit(t *testing.T) {
-	qsub := filepath.Join(t.TempDir(), "qsub")
+// qsub says the same for any -J it refuses, so the limit is named only when the script has one.
+func TestPbsRefusesAnArray(t *testing.T) {
+	dir := t.TempDir()
+	qsub, script := filepath.Join(dir, "qsub"), filepath.Join(dir, "j.pbs")
 	if err := os.WriteFile(qsub, []byte("#!/bin/sh\necho 'qsub: illegal -J value' >&2\nexit 2\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := NewPbsScheduler(qsub).Submit(context.Background(), "j.pbs", nil); !errors.Is(err, ErrArrayLimitUnsupported) {
-		t.Errorf("err = %v, want ErrArrayLimitUnsupported", err)
+	for line, limit := range map[string]bool{"-J 1-5%2": true, "-J 1-12%3": true, "-J 5-1": false, "-J 5-1%2": false, "-J 1-1%2": false} {
+		if err := os.WriteFile(script, []byte("#!/bin/bash\n#PBS "+line+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_, err := newPbsClient(qsub).Submit(context.Background(), script, nil)
+		var refused *SubmissionError
+		if errors.Is(err, ErrArrayLimitUnsupported) != limit || errors.As(err, &refused) == limit {
+			t.Errorf("%s: err = %v, want the limit named: %v", line, err, limit)
+		}
 	}
 }
 
 func TestRefusedScriptLeavesNoFile(t *testing.T) {
 	dir := t.TempDir()
 	specs := &ScriptSpecs{Spec: &ResourceSpec{TasksPerNode: 2, Ntasks: 4, CpusPerTask: 1}}
-	if _, err := newTestPbsScheduler().CreateScriptWithSpec(&JobSpec{Name: "j", Command: "true", Specs: specs}, dir); err == nil {
+	if _, err := writeScript(SchedulerPBS, &JobSpec{Name: "j", Command: "true", Specs: specs}, dir); err == nil {
 		t.Fatal("ranks per node without a node count were accepted")
 	}
 	if left, _ := os.ReadDir(dir); len(left) != 0 {

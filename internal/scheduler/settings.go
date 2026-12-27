@@ -79,7 +79,7 @@ func init() {
 	})
 	keyBin.SetShow(func(stored string) string {
 		if h, err := findHost(); err == nil {
-			return h.bin + " (" + string(h.kind.name) + ")"
+			return h.bin + " (" + string(h.kind.Type) + ")"
 		}
 		return stored
 	})

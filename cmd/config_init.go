@@ -56,7 +56,7 @@ In a file that exists, only missing settings are added.
 			utils.PrintMessage("Set %s = %s", key, found[key])
 		}
 		if sched, err := scheduler.Find(); err == nil {
-			utils.PrintMessage("Found %s: %s", sched.GetType(), sched.GetBinary())
+			utils.PrintMessage("Found %s: %s", sched.Kind().Type, sched.Bin())
 		} else {
 			utils.PrintMessage("No scheduler to submit jobs to: %v", err)
 		}

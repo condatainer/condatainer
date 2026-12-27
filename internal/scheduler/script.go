@@ -38,10 +38,10 @@ func (d *directiveLines) add(format string, args ...any) {
 	*d = append(*d, fmt.Sprintf(format, args...))
 }
 
-// writeJobScript writes the script of a job for the scheduler k, and returns the path to submit.
+// WriteJobScript writes the script of a job for the scheduler k, and returns the path to submit.
 //   - It sets the job's Stdout and Stderr to the paths the job logs to, /dev/null for an array.
 //   - Nothing is written when the job is refused.
-func writeJobScript(k *kind, job *JobSpec, dir string) (string, error) {
+func WriteJobScript(k *Kind, job *JobSpec, dir string) (string, error) {
 	if err := checkJobLines(job, dir); err != nil {
 		return "", err
 	}
@@ -100,7 +100,7 @@ func setLogPaths(job *JobSpec, log string) (separate bool) {
 }
 
 // jobScriptText is the text of a job script. files are the job's own files, which it removes when it ends.
-func jobScriptText(k *kind, job *JobSpec, dir, name string, separateLogs bool, files []string) ([]byte, error) {
+func jobScriptText(k *Kind, job *JobSpec, dir, name string, separateLogs bool, files []string) ([]byte, error) {
 	w := &bytes.Buffer{}
 	specs, parts := job.Specs, k.script
 

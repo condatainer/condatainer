@@ -16,7 +16,7 @@ import (
 // fakeSlurm is a directory with a squeue and a sacct that print the given output and exit with the given status.
 // calls reads the lines the two commands logged, each "squeue <args>" or "sacct <args>".
 type fakeSlurm struct {
-	*SlurmScheduler
+	*slurmClient
 	dir string
 }
 
@@ -35,7 +35,7 @@ func newFakeSlurm(t *testing.T, squeueOut string, squeueRC int, sacctOut string,
 	}
 	write("squeue", squeueOut, squeueRC)
 	write("sacct", sacctOut, sacctRC)
-	return &fakeSlurm{SlurmScheduler: &SlurmScheduler{sbatchBin: filepath.Join(dir, "sbatch")}, dir: dir}
+	return &fakeSlurm{slurmClient: &slurmClient{sbatchBin: filepath.Join(dir, "sbatch")}, dir: dir}
 }
 
 func (f *fakeSlurm) calls() []string {
@@ -87,7 +87,7 @@ func TestLookupOfAWaitingOrRunningJobNeedsNoSacct(t *testing.T) {
 	if f.count("squeue") != 1 || f.count("sacct") != 0 {
 		t.Errorf("calls = %v, want one squeue and no sacct", f.calls())
 	}
-	if args := f.calls()[0]; !strings.Contains(args, "--me -r -h -t all --expand-patterns -j 5,6,7_3 ") {
+	if args := f.calls()[0]; !strings.Contains(args, "--expand-patterns --me -r -h -t all -j 5,6,7_3 ") {
 		t.Errorf("squeue call = %s", args)
 	}
 }
@@ -318,7 +318,7 @@ func TestLookupWithNoIDsCallsNothing(t *testing.T) {
 }
 
 func TestParseSacctJobsKeepsABarInTheName(t *testing.T) {
-	jobs := parseSacctJobs(sacctRow(map[string]string{"JobID": "4", "State": "COMPLETED", "JobName": "a|b|c"}))
+	jobs := parseSacctJobs(sacctRow(map[string]string{"JobID": "4", "State": "COMPLETED", "JobName": "a|b|c"}), sacctFields)
 	if len(jobs) != 1 || jobs[0].Name != "a|b|c" {
 		t.Errorf("jobs = %+v", jobs)
 	}
@@ -327,7 +327,7 @@ func TestParseSacctJobsKeepsABarInTheName(t *testing.T) {
 func TestParseSacctJobsUsesTheJobRowsCPUTime(t *testing.T) {
 	out := sacctRow(map[string]string{"JobID": "4", "State": "COMPLETED", "Start": "2026-11-12T10:00:00", "TotalCPU": "10:00.000"}) +
 		sacctRow(map[string]string{"JobID": "4.batch", "State": "COMPLETED", "TotalCPU": "99:00:00"})
-	jobs := parseSacctJobs(out)
+	jobs := parseSacctJobs(out, sacctFields)
 	if len(jobs) != 1 || *jobs[0].CpuTime != 10*time.Minute {
 		t.Errorf("jobs = %+v", jobs)
 	}
@@ -335,7 +335,7 @@ func TestParseSacctJobsUsesTheJobRowsCPUTime(t *testing.T) {
 
 func TestParseSacctJobsOfAJobThatNeverStartedHasNoCPUTime(t *testing.T) {
 	jobs := parseSacctJobs(sacctRow(map[string]string{"JobID": "4", "State": "CANCELLED", "Start": "Unknown", "TotalCPU": "00:00:00", "NodeList": "None assigned",
-		"ReqTRES": "billing=1,cpu=1,mem=100M,node=1"}))
+		"ReqTRES": "billing=1,cpu=1,mem=100M,node=1"}), sacctFields)
 	j := jobs[0]
 	if j.CpuTime != nil || !j.StartTime.IsZero() || j.NodeList != nil || j.Cpus != 1 || j.MemMB != 100 {
 		t.Errorf("job = %+v: the request stands in for the allocation", j)
@@ -365,5 +365,33 @@ func TestIDsNeedingHistory(t *testing.T) {
 	got := idsNeedingHistory([]string{"1", "2", "3", "4_2", "5"}, queued)
 	if want := []string{"2", "3", "5"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("need = %v, want %v: an ended job, an array and an unknown ID", got, want)
+	}
+}
+
+// A release that lacks an option still answers. A path keeps its pattern, and an ended job tells none.
+func TestSlurmReleaseWithoutTheNewOptionsStillAnswers(t *testing.T) {
+	line := lookupLine(map[string]string{"ArrayJobID": "5", "ArrayTaskID": "N/A", "State": "RUNNING", "STDOUT": "/s/a-%j.out"})
+	f := newFakeSlurm(t, line, 0, "6|COMPLETED|0:0|||||||||||1M|old|name\n", 0)
+	for tool, reject := range map[string]string{
+		"squeue": `*--expand-patterns*) echo "squeue: unrecognized option '--expand-patterns'" >&2; exit 1`,
+		"sacct": `*--array*) echo "sacct: unrecognized option '--array'" >&2; exit 1;;
+*StdOut*) echo 'sacct: error: Invalid field requested: "StdOut"' >&2; exit 1`,
+	} {
+		path := filepath.Join(f.dir, tool)
+		script, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		guarded := strings.Replace(string(script), "#!/bin/sh\n", "#!/bin/sh\ncase \"$*\" in\n"+reject+";;\nesac\n", 1)
+		if err := os.WriteFile(path, []byte(guarded), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	jobs := lookup(t, f, "5", "6")
+	if len(jobs) != 2 || jobs[0].Stdout != "/s/a-%j.out" || jobs[1].State != JobSuccess || jobs[1].Name != "old|name" || jobs[1].Stdout != "" {
+		t.Fatalf("jobs = %+v", jobs)
+	}
+	if text := detailText(jobs[1]); !strings.Contains(text, "stdout     not available") {
+		t.Errorf("detail does not say that the log path is missing:\n%s", text)
 	}
 }

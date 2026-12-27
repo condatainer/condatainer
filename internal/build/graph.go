@@ -29,7 +29,7 @@ type BuildGraph struct {
 	schedulerBuilds []*BuildObject          // Builds to submit via scheduler
 	jobIDs          map[string]string       // Job IDs for scheduler builds (name/version -> job ID)
 	resolved        map[string]string       // each #DEP: as written to the node the plan resolved it to
-	scheduler       scheduler.Scheduler     // Active scheduler (SLURM, PBS, etc.)
+	scheduler       scheduler.Client        // Active scheduler (SLURM, PBS, etc.)
 
 	// Config
 	ctx        context.Context
@@ -81,7 +81,7 @@ func NewBuildGraph(ctx context.Context, buildObjects []*BuildObject, imagesDir s
 			log.Info("Already inside a scheduler job, all builds will run locally", "kind", "note")
 		} else if sched := scheduler.ActiveScheduler(); sched != nil {
 			bg.scheduler = sched
-			log.Debug("using scheduler", "type", sched.GetType(), "binary", sched.GetBinary())
+			log.Debug("using scheduler", "type", sched.Kind().Type, "binary", sched.Bin())
 		} else {
 			log.Warn("No scheduler detected, all builds will run locally")
 		}
@@ -480,7 +480,7 @@ func (bg *BuildGraph) runSchedulerStep() error {
 // micromamba first when the build needs it.
 func (bg *BuildGraph) submitJob(obj *BuildObject, depIDs []string) (string, error) {
 	log := logging.FromContext(bg.ctx)
-	log.Debug("submitting scheduler job", "type", bg.scheduler.GetType(), "name", obj.NameVersion(), "deps", depIDs)
+	log.Debug("submitting scheduler job", "type", bg.scheduler.Kind().Type, "name", obj.NameVersion(), "deps", depIDs)
 
 	// The job runs the build on a compute node, which may have no outbound
 	// access, so the toolchain is provisioned here on the submitting host.
@@ -494,7 +494,7 @@ func (bg *BuildGraph) submitJob(obj *BuildObject, depIDs []string) (string, erro
 	// The lock is created with an empty job_id and updated after Submit() returns.
 	lockPath := obj.LockPath()
 	pendingLock := BuildLockInfo{
-		Runner:    string(bg.scheduler.GetType()), // e.g. "slurm", "pbs", "lsf", "htcondor"
+		Runner:    string(bg.scheduler.Kind().Type), // e.g. "slurm", "pbs", "lsf", "htcondor"
 		Node:      hostname(),
 		PID:       os.Getpid(),
 		CreatedAt: time.Now().Format(time.RFC3339),
@@ -546,7 +546,7 @@ func (bg *BuildGraph) submitJob(obj *BuildObject, depIDs []string) (string, erro
 	}
 
 	// Create batch script
-	scriptPath, err := bg.scheduler.CreateScriptWithSpec(jobSpec, LogsDir())
+	scriptPath, err := scheduler.WriteJobScript(bg.scheduler.Kind(), jobSpec, LogsDir())
 	if err != nil {
 		os.Remove(lockPath)
 		return "", fmt.Errorf("failed to create batch script: %w", err)
@@ -570,7 +570,7 @@ func (bg *BuildGraph) submitJob(obj *BuildObject, depIDs []string) (string, erro
 	submittedJobs.Store(obj.tgt.Lock, jobID)
 	obj.Cleanup(false) //nolint:errcheck
 
-	log.Info(fmt.Sprintf("Submitted %s as %s job %s", obj.NameVersion(), bg.scheduler.GetType(), jobID))
+	log.Info(fmt.Sprintf("Submitted %s as %s job %s", obj.NameVersion(), bg.scheduler.Kind().Type, jobID))
 	return jobID, nil
 }
 

@@ -88,7 +88,7 @@ func show(ctx context.Context, root string, plan *Plan, opts Options) {
 }
 
 // submitter is the scheduler this restore hands rebuilds to, or nil when every rebuild runs here.
-func submitter(opts Options) scheduler.Scheduler {
+func submitter(opts Options) scheduler.Client {
 	if !opts.SubmitJobs || scheduler.IsInsideJob() {
 		return nil
 	}

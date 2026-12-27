@@ -13,7 +13,7 @@ import (
 )
 
 // runInfo runs `scheduler info` against sched and returns what it printed.
-func runInfo(t *testing.T, sched scheduler.Scheduler, asJSON bool) string {
+func runInfo(t *testing.T, sched scheduler.Client, asJSON bool) string {
 	t.Helper()
 	scheduler.SetActiveScheduler(sched)
 	t.Cleanup(scheduler.ClearActiveScheduler)
@@ -52,7 +52,9 @@ func TestSchedulerInfoJSONWithNoScheduler(t *testing.T) {
 // The scheduler is shown with where it was found, what can be done with it, and what the commands support on it.
 func TestSchedulerInfoText(t *testing.T) {
 	clearJobEnv(t)
+	t.Setenv("SLURM_JOB_ID", "1")
 	inside := runInfo(t, partitionLister{}, false)
+	clearJobEnv(t)
 	for _, want := range []string{"Type:      FAKE", "Binary:    /fake/bin/fsub (found on PATH)", "Version:   1.0", "Inside a job", "Supports:  partitions\n"} {
 		if !strings.Contains(inside, want) {
 			t.Errorf("output lacks %q:\n%s", want, inside)
@@ -83,6 +85,7 @@ func TestSchedulerInfoWithNoScheduler(t *testing.T) {
 }
 
 func TestSchedulerInfoJSONInsideAJob(t *testing.T) {
+	t.Setenv("SLURM_JOB_ID", "1")
 	doc := runInfo(t, partitionLister{}, true)
 	var got struct {
 		Scheduler struct {

@@ -111,7 +111,7 @@ func runSchedulerPartitions(cmd *cobra.Command, args []string) error {
 	var info *scheduler.ClusterInfo
 	if err == nil {
 		doc.Scheduler = schedulerRecord(sched, "")
-		info, err = sched.GetClusterInfo(cmd.Context())
+		info, err = sched.ClusterInfo(cmd.Context())
 	}
 	if err != nil {
 		doc.Problems = problemList([]string{err.Error()})

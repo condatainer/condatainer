@@ -217,12 +217,12 @@ func TestResourceEnvVars(t *testing.T) {
 // is not part of the script's request.
 func TestScriptDirectivesAreReadFromTheHeaderOnly(t *testing.T) {
 	for name, tc := range map[string]struct {
-		parse func(string) (*ScriptSpecs, error)
+		sched SchedulerType
 		line  string
 	}{
-		"slurm": {newSlurmParser().ReadScriptSpecs, "#SBATCH --cpus-per-task=%d"},
-		"pbs":   {newPbsParser().ReadScriptSpecs, "#PBS -l select=1:ncpus=%d"},
-		"lsf":   {newLsfParser().ReadScriptSpecs, "#BSUB -n %d"},
+		"slurm": {SchedulerSLURM, "#SBATCH --cpus-per-task=%d"},
+		"pbs":   {SchedulerPBS, "#PBS -l select=1:ncpus=%d"},
+		"lsf":   {SchedulerLSF, "#BSUB -n %d"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "job.sh")
@@ -230,7 +230,7 @@ func TestScriptDirectivesAreReadFromTheHeaderOnly(t *testing.T) {
 			if err := os.WriteFile(path, []byte(text), 0o755); err != nil {
 				t.Fatal(err)
 			}
-			specs, err := tc.parse(path)
+			specs, err := readSpecs(tc.sched, path)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -328,7 +328,7 @@ func TestArrayJobTakesPathsAsWritten(t *testing.T) {
 			if err := os.WriteFile(input, []byte("first\nsecond\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			script, err := newTestSlurmScheduler().CreateScriptWithSpec(&JobSpec{
+			script, err := writeScript(SchedulerSLURM, &JobSpec{
 				Name:    "job $(touch ran4)",
 				Command: `echo "args=$ARRAY_ARGS"`,
 				Specs:   &ScriptSpecs{Control: RuntimeConfig{Stderr: tc.stderr}},
@@ -362,11 +362,11 @@ func TestArrayJobTakesPathsAsWritten(t *testing.T) {
 // A job script prints its paths and names as written, runs nothing found in
 // them, and removes no file but its own.
 func TestJobScriptRunsNothingFromItsPaths(t *testing.T) {
-	for name, sched := range map[string]Scheduler{
-		"slurm":    newTestSlurmScheduler(),
-		"pbs":      newTestPbsScheduler(),
-		"lsf":      newTestLsfScheduler(),
-		"htcondor": newTestHTCondorScheduler(),
+	for name, sched := range map[string]SchedulerType{
+		"slurm":    SchedulerSLURM,
+		"pbs":      SchedulerPBS,
+		"lsf":      SchedulerLSF,
+		"htcondor": SchedulerHTCondor,
 	} {
 		t.Run(name, func(t *testing.T) {
 			work := t.TempDir()
@@ -383,7 +383,7 @@ func TestJobScriptRunsNothingFromItsPaths(t *testing.T) {
 				"Script:":   dir + "/it's.sh",
 				"Project:":  dir,
 			}
-			written, err := sched.CreateScriptWithSpec(&JobSpec{
+			written, err := writeScript(sched, &JobSpec{
 				Name:    "job $(touch ran4)",
 				Command: "true",
 				Specs: &ScriptSpecs{

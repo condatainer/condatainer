@@ -14,7 +14,7 @@ import (
 var slurmJobIDRe = regexp.MustCompile(`^[0-9]+(_[0-9]+)?$`)
 
 // IsJobID reports whether arg is a SLURM job ID, such as "245068" or the array task "245068_4".
-func (s *SlurmScheduler) IsJobID(arg string) bool { return slurmJobIDRe.MatchString(arg) }
+func (s *slurmClient) IsJobID(arg string) bool { return slurmJobIDRe.MatchString(arg) }
 
 // squeueField is a squeue -O field and the width it is printed in.
 type squeueField struct {
@@ -92,9 +92,26 @@ func slurmToolEnv(prefix string, standardTime bool) []string {
 	return kept
 }
 
+// slurmLacksOption reports whether a SLURM command failed since its release does not know an option or a sacct field.
+func slurmLacksOption(err error, out []byte) bool {
+	text := string(out)
+	return err != nil && (strings.Contains(text, "unrecognized option") || strings.Contains(text, "Invalid field requested"))
+}
+
+// squeueExpanded runs squeue with log paths expanded. A release that cannot expand them is asked again
+// without that, and prints a path with its pattern, such as %j.
+func squeueExpanded(ctx context.Context, operation, bin string, args ...string) ([]byte, error) {
+	env := slurmToolEnv("SQUEUE_", true)
+	out, err := runCommandEnv(ctx, env, "SLURM", operation, bin, append([]string{"--expand-patterns"}, args...)...)
+	if slurmLacksOption(err, out) {
+		return runCommandEnv(ctx, env, "SLURM", operation, bin, args...)
+	}
+	return out, err
+}
+
 // ListJobs lists the current user's jobs that wait or run with one squeue call.
 // -r gives each array task its own row, so no task range is read.
-func (s *SlurmScheduler) ListJobs(ctx context.Context, opts ListOptions) ([]JobInfo, error) {
+func (s *slurmClient) ListJobs(ctx context.Context, opts ListOptions) ([]JobInfo, error) {
 	squeueBin := siblingBin(s.sbatchBin, "squeue")
 	if squeueBin == "" {
 		return nil, NewClusterError("SLURM", "list jobs", fmt.Errorf("squeue not found"))
@@ -103,11 +120,16 @@ func (s *SlurmScheduler) ListJobs(ctx context.Context, opts ListOptions) ([]JobI
 	args := []string{"--me", "-r", "-h"}
 	if opts.Full {
 		fields = append(append([]squeueField{}, fields...), squeueFullFields...)
-		args = append(args, "--expand-patterns")
 	}
 	args = append(args, "-O", squeueFormat(fields))
 
-	out, err := runCommandEnv(ctx, slurmToolEnv("SQUEUE_", true), "SLURM", "list-jobs", squeueBin, args...)
+	var out []byte
+	var err error
+	if opts.Full {
+		out, err = squeueExpanded(ctx, "list-jobs", squeueBin, args...)
+	} else {
+		out, err = runCommandEnv(ctx, slurmToolEnv("SQUEUE_", true), "SLURM", "list-jobs", squeueBin, args...)
+	}
 	if err != nil {
 		if _, ok := err.(*TimeoutError); ok {
 			return nil, err

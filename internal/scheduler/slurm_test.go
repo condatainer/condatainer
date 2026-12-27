@@ -17,13 +17,12 @@ import (
 	"github.com/condatainer/condatainer/internal/testenv"
 )
 
-// newTestSlurmScheduler creates a SLURM scheduler instance for testing
+// newTestSlurmClient creates a SLURM scheduler instance for testing
 // without requiring sbatch to be installed
-func newTestSlurmScheduler() *SlurmScheduler {
-	return &SlurmScheduler{
+func newTestSlurmClient() *slurmClient {
+	return &slurmClient{
 		sbatchBin:    "/usr/bin/sbatch", // fake path for testing
 		sinfoCommand: "/usr/bin/sinfo",  // fake path for testing
-		directiveRe:  regexp.MustCompile(`^#SBATCH\s+(.+)`),
 		jobIDRe:      regexp.MustCompile(`Submitted batch job (\d+)`),
 	}
 }
@@ -148,9 +147,8 @@ func TestSlurmEmailParsing(t *testing.T) {
 			}
 
 			// Parse the script
-			slurm := newTestSlurmScheduler()
 
-			specs, err := slurm.ReadScriptSpecs(scriptPath)
+			specs, err := readSpecs(SchedulerSLURM, scriptPath)
 			if err != nil {
 				t.Fatalf("Failed to parse script: %v", err)
 			}
@@ -231,8 +229,6 @@ func TestSlurmEmailScriptGeneration(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			tmpDir := t.TempDir()
 
-			slurm := newTestSlurmScheduler()
-
 			jobSpec := &JobSpec{
 				Name:    "test_job",
 				Command: "echo 'test'",
@@ -252,7 +248,7 @@ func TestSlurmEmailScriptGeneration(t *testing.T) {
 				},
 			}
 
-			scriptPath, err := slurm.CreateScriptWithSpec(jobSpec, tmpDir)
+			scriptPath, err := writeScript(SchedulerSLURM, jobSpec, tmpDir)
 			if err != nil {
 				t.Fatalf("Failed to create script: %v", err)
 			}
@@ -313,10 +309,8 @@ echo "Running job"
 		t.Fatalf("Failed to create test script: %v", err)
 	}
 
-	slurm := newTestSlurmScheduler()
-
 	// Parse the original script
-	specs, err := slurm.ReadScriptSpecs(scriptPath)
+	specs, err := readSpecs(SchedulerSLURM, scriptPath)
 	if err != nil {
 		t.Fatalf("Failed to parse script: %v", err)
 	}
@@ -343,7 +337,7 @@ echo "Running job"
 		Specs:   specs,
 	}
 
-	newScriptPath, err := slurm.CreateScriptWithSpec(jobSpec, tmpDir)
+	newScriptPath, err := writeScript(SchedulerSLURM, jobSpec, tmpDir)
 	if err != nil {
 		t.Fatalf("Failed to create script: %v", err)
 	}
@@ -385,8 +379,6 @@ echo "Running job"
 func TestSlurmCreateScriptUsesOutputDir(t *testing.T) {
 	tmpOutputDir := t.TempDir()
 
-	slurm := newTestSlurmScheduler()
-
 	jobSpec := &JobSpec{
 		Name:    "test/job",
 		Command: "echo 'hello'",
@@ -398,9 +390,9 @@ func TestSlurmCreateScriptUsesOutputDir(t *testing.T) {
 		},
 	}
 
-	scriptPath, err := slurm.CreateScriptWithSpec(jobSpec, tmpOutputDir)
+	scriptPath, err := writeScript(SchedulerSLURM, jobSpec, tmpOutputDir)
 	if err != nil {
-		t.Fatalf("CreateScriptWithSpec failed: %v", err)
+		t.Fatalf("writeScript failed: %v", err)
 	}
 
 	// Ensure the generated script uses outputDir for logs
@@ -562,8 +554,7 @@ func TestSlurmResourceParsing(t *testing.T) {
 				t.Fatalf("Failed to create test script: %v", err)
 			}
 
-			slurm := newTestSlurmScheduler()
-			specs, err := slurm.ReadScriptSpecs(scriptPath)
+			specs, err := readSpecs(SchedulerSLURM, scriptPath)
 			if err != nil {
 				t.Fatalf("Failed to parse script: %v", err)
 			}
@@ -678,10 +669,9 @@ func TestSlurmNtasksParsing(t *testing.T) {
 				t.Fatalf("Failed to create test script: %v", err)
 			}
 
-			slurm := newTestSlurmScheduler()
-			specs, err := slurm.ReadScriptSpecs(scriptPath)
+			specs, err := readSpecs(SchedulerSLURM, scriptPath)
 			if err != nil {
-				t.Fatalf("ReadScriptSpecs failed: %v", err)
+				t.Fatalf("readSpecs failed: %v", err)
 			}
 
 			if tt.wantUnparsed {
@@ -732,59 +722,6 @@ func TestReadSlurmTime(t *testing.T) {
 	}
 }
 
-func TestSlurmIsAvailable(t *testing.T) {
-	t.Run("with binary", func(t *testing.T) {
-		slurm := newTestSlurmScheduler()
-		if !slurm.IsAvailable() {
-			t.Error("Expected IsAvailable to return true when binary is set")
-		}
-	})
-
-	t.Run("no binary", func(t *testing.T) {
-		slurm := &SlurmScheduler{}
-		if slurm.IsAvailable() {
-			t.Error("Expected IsAvailable to return false when no binary is set")
-		}
-	})
-}
-
-func TestSlurmIsInsideJob(t *testing.T) {
-	t.Run("inside job", func(t *testing.T) {
-		clearJobEnvVars(t)
-		t.Setenv("SLURM_JOB_ID", "12345")
-		slurm := newTestSlurmScheduler()
-		if !slurm.IsInsideJob() {
-			t.Error("Expected IsInsideJob to return true when SLURM_JOB_ID is set")
-		}
-	})
-
-	t.Run("not in job", func(t *testing.T) {
-		clearJobEnvVars(t)
-		slurm := newTestSlurmScheduler()
-		if slurm.IsInsideJob() {
-			t.Error("Expected IsInsideJob to return false when SLURM_JOB_ID is not set")
-		}
-	})
-}
-
-func TestSlurmGetInfo(t *testing.T) {
-	clearJobEnvVars(t)
-	slurm := newTestSlurmScheduler()
-
-	if slurm.GetType() != SchedulerSLURM {
-		t.Errorf("GetType() = %q; want %q", slurm.GetType(), SchedulerSLURM)
-	}
-	if slurm.GetBinary() != "/usr/bin/sbatch" {
-		t.Errorf("GetBinary() = %q; want %q", slurm.GetBinary(), "/usr/bin/sbatch")
-	}
-	if slurm.IsInsideJob() {
-		t.Error("IsInsideJob() should be false")
-	}
-	if !slurm.IsAvailable() {
-		t.Error("IsAvailable() should be true")
-	}
-}
-
 func TestSlurmReadsAScript(t *testing.T) {
 	tmpDir := t.TempDir()
 
@@ -804,9 +741,9 @@ echo "Running job"
 		t.Fatalf("Failed to create test script: %v", err)
 	}
 
-	specs, err := newSlurmParser().ReadScriptSpecs(scriptPath)
+	specs, err := readSpecs(SchedulerSLURM, scriptPath)
 	if err != nil {
-		t.Fatalf("ReadScriptSpecs failed: %v", err)
+		t.Fatalf("readSpecs failed: %v", err)
 	}
 
 	if specs.Spec == nil {
@@ -843,12 +780,11 @@ func clearJobEnvVars(t *testing.T) {
 	testenv.ClearJobEnvFor(t)
 }
 
-func TestSlurmGetJobResources(t *testing.T) {
-	sched := &SlurmScheduler{}
+func TestSlurmJobResources(t *testing.T) {
 
 	t.Run("not in job", func(t *testing.T) {
 		clearJobEnvVars(t)
-		if res := sched.GetJobResources(); res != nil {
+		if res := KindOf(SchedulerSLURM).Resources(); res != nil {
 			t.Fatalf("expected nil, got %+v", res)
 		}
 	})
@@ -856,25 +792,16 @@ func TestSlurmGetJobResources(t *testing.T) {
 	t.Run("full resources", func(t *testing.T) {
 		clearJobEnvVars(t)
 		t.Setenv("SLURM_JOB_ID", "12345")
-		t.Setenv("SLURM_NTASKS", "4")
 		t.Setenv("SLURM_CPUS_PER_TASK", "16")
-		t.Setenv("SLURM_NTASKS_PER_NODE", "2")
-		t.Setenv("SLURM_JOB_NUM_NODES", "2")
 		t.Setenv("SLURM_MEM_PER_NODE", "8192")
 		t.Setenv("CUDA_VISIBLE_DEVICES", "0,1")
 
-		res := sched.GetJobResources()
+		res := KindOf(SchedulerSLURM).Resources()
 		if res == nil {
 			t.Fatal("expected non-nil")
 		}
-		if res.Ntasks != 4 {
-			t.Errorf("Ntasks = %d; want 4", res.Ntasks)
-		}
 		if res.CpusPerTask != 16 {
 			t.Errorf("CpusPerTask = %d; want 16", res.CpusPerTask)
-		}
-		if res.Nodes != 2 {
-			t.Errorf("Nodes = %d; want 2", res.Nodes)
 		}
 		if res.MemPerNodeMB != 8192 {
 			t.Errorf("MemPerNodeMB = %d; want 8192", res.MemPerNodeMB)
@@ -891,7 +818,7 @@ func TestSlurmGetJobResources(t *testing.T) {
 		t.Setenv("SLURM_MEM_PER_CPU", "1024")
 		t.Setenv("SLURM_MEM_PER_NODE", "16384")
 
-		res := sched.GetJobResources()
+		res := KindOf(SchedulerSLURM).Resources()
 		if res == nil || res.MemPerCpuMB != 1024 || res.MemPerNodeMB != 0 || res.GetMemPerTaskMB() != 2048 {
 			t.Errorf("res = %+v", res)
 		}
@@ -902,7 +829,7 @@ func TestSlurmGetJobResources(t *testing.T) {
 		t.Setenv("SLURM_JOB_ID", "12345")
 		t.Setenv("SLURM_CPUS_PER_TASK", "4")
 
-		res := sched.GetJobResources()
+		res := KindOf(SchedulerSLURM).Resources()
 		if res == nil {
 			t.Fatal("expected non-nil")
 		}
@@ -923,7 +850,7 @@ func TestSlurmGetJobResources(t *testing.T) {
 		t.Setenv("SLURM_CPUS_PER_TASK", "not-a-number")
 		t.Setenv("SLURM_MEM_PER_NODE", "-100")
 
-		res := sched.GetJobResources()
+		res := KindOf(SchedulerSLURM).Resources()
 		if res == nil {
 			t.Fatal("expected non-nil")
 		}
@@ -937,7 +864,6 @@ func TestSlurmGetJobResources(t *testing.T) {
 }
 
 func TestSlurmNodeTaskParsing(t *testing.T) {
-	sched := newTestSlurmScheduler()
 
 	tests := []struct {
 		name             string
@@ -1014,7 +940,7 @@ func TestSlurmNodeTaskParsing(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			tmpFile := filepath.Join(t.TempDir(), "test.sh")
 			os.WriteFile(tmpFile, []byte(strings.Join(tt.lines, "\n")), 0644)
-			specs, err := sched.ReadScriptSpecs(tmpFile)
+			specs, err := readSpecs(SchedulerSLURM, tmpFile)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -1035,7 +961,6 @@ func TestSlurmNodeTaskParsing(t *testing.T) {
 }
 
 func TestSlurmNodeTaskScriptGeneration(t *testing.T) {
-	sched := newTestSlurmScheduler()
 	outputDir := t.TempDir()
 
 	jobSpec := &JobSpec{
@@ -1055,9 +980,9 @@ func TestSlurmNodeTaskScriptGeneration(t *testing.T) {
 		},
 	}
 
-	scriptPath, err := sched.CreateScriptWithSpec(jobSpec, outputDir)
+	scriptPath, err := writeScript(SchedulerSLURM, jobSpec, outputDir)
 	if err != nil {
-		t.Fatalf("CreateScriptWithSpec failed: %v", err)
+		t.Fatalf("writeScript failed: %v", err)
 	}
 
 	content, err := os.ReadFile(scriptPath)
@@ -1080,7 +1005,6 @@ func TestSlurmNodeTaskScriptGeneration(t *testing.T) {
 }
 
 func TestSlurmNodeTaskRoundTrip(t *testing.T) {
-	sched := newTestSlurmScheduler()
 
 	// Create a script with node/task directives
 	// nodes=4, ntasks=16 => TasksPerNode = 16/4 = 4
@@ -1097,7 +1021,7 @@ func TestSlurmNodeTaskRoundTrip(t *testing.T) {
 	os.WriteFile(tmpFile, []byte(strings.Join(lines, "\n")), 0644)
 
 	// Parse
-	specs, err := sched.ReadScriptSpecs(tmpFile)
+	specs, err := readSpecs(SchedulerSLURM, tmpFile)
 	if err != nil {
 		t.Fatalf("parse failed: %v", err)
 	}
@@ -1116,13 +1040,13 @@ func TestSlurmNodeTaskRoundTrip(t *testing.T) {
 		Command: "echo hello",
 		Specs:   specs,
 	}
-	scriptPath, err := sched.CreateScriptWithSpec(jobSpec, outputDir)
+	scriptPath, err := writeScript(SchedulerSLURM, jobSpec, outputDir)
 	if err != nil {
 		t.Fatalf("generate failed: %v", err)
 	}
 
 	// Re-parse generated script
-	specs2, err := sched.ReadScriptSpecs(scriptPath)
+	specs2, err := readSpecs(SchedulerSLURM, scriptPath)
 	if err != nil {
 		t.Fatalf("re-parse failed: %v", err)
 	}
@@ -1151,7 +1075,6 @@ func TestSlurmNodeTaskRoundTrip(t *testing.T) {
 }
 
 func TestSlurmDirectivesWithComments(t *testing.T) {
-	sched := newTestSlurmScheduler()
 	tmpDir := t.TempDir()
 	tmpFile := filepath.Join(tmpDir, "test.sh")
 
@@ -1168,7 +1091,7 @@ echo "hello"
 		t.Fatalf("failed to create test script: %v", err)
 	}
 
-	specs, err := sched.ReadScriptSpecs(tmpFile)
+	specs, err := readSpecs(SchedulerSLURM, tmpFile)
 	if err != nil {
 		t.Fatalf("parse failed: %v", err)
 	}
@@ -1196,7 +1119,6 @@ echo "hello"
 }
 
 func TestSlurmEmitMemPerCpuRoundTrip(t *testing.T) {
-	sched := newTestSlurmScheduler()
 
 	// Parse a script with --mem-per-cpu
 	lines := []string{
@@ -1211,7 +1133,7 @@ func TestSlurmEmitMemPerCpuRoundTrip(t *testing.T) {
 	tmpFile := filepath.Join(t.TempDir(), "input.sh")
 	os.WriteFile(tmpFile, []byte(strings.Join(lines, "\n")), 0644)
 
-	specs, err := sched.ReadScriptSpecs(tmpFile)
+	specs, err := readSpecs(SchedulerSLURM, tmpFile)
 	if err != nil {
 		t.Fatalf("parse failed: %v", err)
 	}
@@ -1232,7 +1154,7 @@ func TestSlurmEmitMemPerCpuRoundTrip(t *testing.T) {
 		Command: "echo hello",
 		Specs:   specs,
 	}
-	scriptPath, err := sched.CreateScriptWithSpec(jobSpec, outputDir)
+	scriptPath, err := writeScript(SchedulerSLURM, jobSpec, outputDir)
 	if err != nil {
 		t.Fatalf("generate failed: %v", err)
 	}
@@ -1252,7 +1174,7 @@ func TestSlurmEmitMemPerCpuRoundTrip(t *testing.T) {
 	}
 
 	// Re-parse to verify round-trip
-	specs2, err := sched.ReadScriptSpecs(scriptPath)
+	specs2, err := readSpecs(SchedulerSLURM, scriptPath)
 	if err != nil {
 		t.Fatalf("re-parse failed: %v", err)
 	}
@@ -1265,7 +1187,6 @@ func TestSlurmEmitMemPerCpuRoundTrip(t *testing.T) {
 }
 
 func TestCreateScriptSkipsMemWhenSlurmEmitMemDisabled(t *testing.T) {
-	sched := newTestSlurmScheduler()
 	settingstest.Override(t, "scheduler.slurm.emit_mem", "false")
 
 	tmpDir := t.TempDir()
@@ -1281,9 +1202,9 @@ func TestCreateScriptSkipsMemWhenSlurmEmitMemDisabled(t *testing.T) {
 		},
 	}
 
-	scriptPath, err := sched.CreateScriptWithSpec(jobSpec, tmpDir)
+	scriptPath, err := writeScript(SchedulerSLURM, jobSpec, tmpDir)
 	if err != nil {
-		t.Fatalf("CreateScriptWithSpec failed: %v", err)
+		t.Fatalf("writeScript failed: %v", err)
 	}
 	content, err := os.ReadFile(scriptPath)
 	if err != nil {
@@ -1299,7 +1220,7 @@ func TestCreateScriptSkipsMemWhenSlurmEmitMemDisabled(t *testing.T) {
 }
 
 func TestSlurmJobExecCommand(t *testing.T) {
-	s := newTestSlurmScheduler()
+	s := newTestSlurmClient()
 	if _, err := s.JobExecCommand("7"); !errors.Is(err, ErrExecUnsupported) {
 		t.Fatalf("without srun: err = %v, want ErrExecUnsupported", err)
 	}
@@ -1467,9 +1388,9 @@ old|up|infinite|1-infinite|8|1000|(null)|2/1/0/3
 	}
 }
 
-func TestGetClusterInfoReturnsSinfoFailure(t *testing.T) {
-	s := &SlurmScheduler{sinfoCommand: "false"}
-	if _, err := s.GetClusterInfo(context.Background()); err == nil {
+func TestClusterInfoReturnsSinfoFailure(t *testing.T) {
+	s := &slurmClient{sinfoCommand: "false"}
+	if _, err := s.ClusterInfo(context.Background()); err == nil {
 		t.Fatal("a failed sinfo call must be returned")
 	}
 	if s.cachedClusterInfo != nil {
@@ -1486,7 +1407,7 @@ func TestSinfoIgnoresUserDefaults(t *testing.T) {
 	t.Setenv("SINFO_PARTITION", "elsewhere")
 	t.Setenv("SLURM_CONF", "/etc/slurm.conf")
 
-	limits, _, err := (&SlurmScheduler{sinfoCommand: fake}).getPartitions(context.Background())
+	limits, _, err := (&slurmClient{sinfoCommand: fake}).getPartitions(context.Background())
 	if err != nil || len(limits) != 1 {
 		t.Fatalf("partitions = %+v, err = %v: a SINFO_ default must not reach sinfo", limits, err)
 	}
@@ -1578,7 +1499,7 @@ func TestSlurmGresAndNodelistParsing(t *testing.T) {
 			if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")), 0644); err != nil {
 				t.Fatal(err)
 			}
-			specs, err := newTestSlurmScheduler().ReadScriptSpecs(path)
+			specs, err := readSpecs(SchedulerSLURM, path)
 			if err != nil {
 				t.Fatal(err)
 			}

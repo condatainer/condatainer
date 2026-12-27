@@ -172,8 +172,7 @@ func PrintDebug(format string, a ...any) {
 // 4. Terminal Detection
 // ---------------------------------------------------------
 
-// IsInteractiveShell checks if stdout is connected to a TTY (interactive terminal).
-// Returns true if the program is running in an interactive shell, false otherwise.
+// IsInteractiveShell reports whether both stdin and stdout are a terminal.
 func IsInteractiveShell() bool {
 	return term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd()))
 }

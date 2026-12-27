@@ -18,8 +18,8 @@ const (
 	killYes
 )
 
-// lingerTimeout bounds `loginctl enable-linger`, which may wait on the system's message bus.
-const lingerTimeout = 10 * time.Second
+// logindTimeout bounds each question to logind, which may wait on the system's message bus.
+const logindTimeout = 10 * time.Second
 
 // KeepAfterLogout makes a background process of the user's, named what, survive a full logout where it can.
 //   - Nothing happens without loginctl, with KillUserProcesses found `no`, or with linger on.
@@ -54,7 +54,9 @@ func KeepAfterLogout(what string) {
 //   - The property is read over the system bus with busctl, which needs no privilege.
 //   - Any failure answers unknown. The answer is never assumed.
 func readKillUserProcesses() killSetting {
-	out, err := exec.Command("busctl", "get-property", "org.freedesktop.login1", "/org/freedesktop/login1",
+	ctx, cancel := context.WithTimeout(context.Background(), logindTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "busctl", "get-property", "org.freedesktop.login1", "/org/freedesktop/login1",
 		"org.freedesktop.login1.Manager", "KillUserProcesses").Output()
 	if err != nil {
 		return killUnknown
@@ -86,13 +88,15 @@ func currentUsername() string {
 
 // lingerOn reports whether linger is enabled for name.
 func lingerOn(name string) bool {
-	out, err := exec.Command("loginctl", "show-user", name, "--property=Linger", "--value").Output()
+	ctx, cancel := context.WithTimeout(context.Background(), logindTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "loginctl", "show-user", name, "--property=Linger", "--value").Output()
 	return err == nil && strings.TrimSpace(string(out)) == "yes"
 }
 
 // enableLinger turns linger on for name.
 func enableLinger(name string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), lingerTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), logindTimeout)
 	defer cancel()
 	return exec.CommandContext(ctx, "loginctl", "enable-linger", name).Run()
 }

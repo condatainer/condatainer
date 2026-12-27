@@ -4,8 +4,10 @@ One interface over SLURM, PBS, LSF and HTCondor: submit, parse a script's direct
 
 - What was run on a real system:
   - SLURM is the tested target, run on a cluster.
-  - HTCondor was run end to end in a docker container: submit, status, partitions and the variables a job gets.
-  - PBS was run in a docker container: submit, job ids, job history, the job script and its log, and the variables a job gets.
+  - HTCondor 26.0.3 was run end to end in a docker container: submit, arrays, status, cancel, partitions and the variables a job gets.
+  - PBS Pro 19.0.0 and OpenPBS 23.06.06 were run in docker containers: submit, arrays, dependencies, status, cancel, partitions and the variables a job gets.
+    - A job ran in a container on OpenPBS only, since the PBS Pro image has a glibc older than Apptainer needs.
+    - MPI ran on OpenPBS, with MPICH and with Open MPI built for PBS, on one machine and across two.
   - LSF was never run. Its code was written from IBM's documentation.
 - What belongs to one scheduler is in its own section at the end: Slurm, PBS, LSF and HTCondor.
 
@@ -345,6 +347,11 @@ Both sides.
   - A script that wants other thread counts sets `OMP_NUM_THREADS` in its body.
 - A PBS time is `[[HH:]MM:]SS`, so a bare number is seconds and `1:30` is a minute and a half.
 
+## MPI
+
+- PBS ships its own `mpiexec` and adds its directory to every `PATH`. It only starts another `mpiexec`, and a job without one fails.
+  - So it is not taken as the host's MPI, and the real one is called directly.
+
 ## Arrays
 
 - PBS Pro 19.0.0 refuses a limit, `-J 1-5%2`, and OpenPBS 23.06.06 takes and obeys it. The first version with it is not known.
@@ -371,6 +378,11 @@ Both sides.
   - `qstat -x` with no job history exits 0 and prints nothing on stdout, for a running job too. So `qstat -f` is asked first.
   - `qdel` uses the same codes and words for a job that is gone. A stopped server is exit 111 or 162, by version.
 - A job is taken as gone on the exit status and the words together, since a site can wrap `qstat`.
+
+## Queues
+
+- A node with no `queue` serves every queue that has no node of its own, and one that names a queue serves only that queue. Jobs were run in both cases.
+- `qstat -Qf` lists a disabled queue with `enabled = False`, and `partitions` leaves it out.
 
 ## Excluded nodes
 
@@ -423,6 +435,17 @@ Both sides.
 - The limit of an array is `max_materialize`, the jobs of a cluster in the queue at once. It needs no setup by the site, as `concurrency_limits` would.
 - A dependency is not supported, since that would need DAGMan.
 
+- An array was run with a limit and without one. The limit held, every task ran, and a task that ended first left the script for the rest.
+
+## Jobs and cancel
+
+- Measured on HTCondor 26.0.3:
+  - `condor_q -af JobStatus` exits 0 and prints nothing for a job that has left the queue, and for an ID that never existed.
+  - With the schedd stopped or not answering it exits 1, so no output with exit 0 is a job that is gone.
+  - Between two tasks of an array with a limit it still prints a line, since the next task is in the queue before the last one leaves.
+  - `condor_rm` exits 1 for a job that is gone, `Couldn't find/remove all jobs in cluster`, and with the schedd stopped, `Can't find address for schedd`. Only the text tells them apart.
+  - `condor_status` exits 1 with its own message when the collector is stopped.
+
 ## Job variables
 
 - HTCondor sets no variable with the request. The reader takes `CpusProvisioned`, `MemoryProvisioned` and `GpusProvisioned` from the job ad, what the slot gave.
@@ -432,31 +455,14 @@ Both sides.
 
 What the code assumes and no run has shown. Check each on the real scheduler, then move the result to that scheduler's section.
 
-## Cancel and job status
+## PBS
 
-The same checks apply to every scheduler below. Run the cancel tool and the status tool on:
+- Where `qsub` prints a site's note for a job it accepts. A server hook cannot print one, so it needs a site with a wrapper or a `qsub` plugin.
+- The first PBS version that takes `-J 1-5%2`.
 
-- An ID that never existed.
-- A job that has finished.
-- A job that is running.
-- An unreachable server.
+## LSF
 
-Record the exit code and the output text of each. Slurm's results are in its section.
-
-### PBS
-
-- A node with no `queue` serves every queue that has no node of its own, as the PBS manual says. Not run on nodes with and without one.
-
-### LSF
-
+- Never run on a real system. Every command was written from IBM's documentation.
+- `bkill` and `bjobs` are taken as failed for a job that is gone. Run both on a job that runs, one that has finished, an ID that never existed, and with the server unreachable. Record the exit code and the text.
 - A `-R` line for what the script asked beside span, memory and cores, and one for those. IBM documents that several `-R` are joined.
 - `-n8` with the number joined is read as `-n 8`.
-- `bkill` and `bjobs` are taken as failed for a job that is gone, as on PBS.
-- Never run on a real system. Every command was written from IBM's documentation.
-
-### HTCondor
-
-- `condor_rm` is taken as failed for a job that is gone. A `condor_q` that succeeds and prints nothing is a job that is gone.
-- Not run: `condor_rm` and `condor_q` on the cases above. The docker run covered submit, status, partitions and job variables only.
-- `max_materialize` is from HTCondor's manual. An array with a limit was not run.
-- Whether `condor_q` exits non-zero with the schedd down is unknown. An exit 0 with no output reads as a job that is gone.

@@ -535,9 +535,9 @@ func (w *watcher) closeDone(id string, exitCode int, endedAt time.Time) {
 // forget closes the tunnel of a helper that ended and drops what the watcher holds of it. The caller holds mu.
 func (w *watcher) forget(id string) {
 	if w.s.proxies.Get(id) != nil {
-		w.s.proxies.Close(id)
-		logging.FromContext(w.s.ctx).Debug("server: tunnel closed", "id", id)
+		logging.FromContext(w.s.ctx).Debug("server: closing the tunnel", "id", id)
 	}
+	w.s.proxies.End(id)
 	invalidateHistoryCache()
 	w.done[id] = struct{}{}
 	delete(w.offsets, id)

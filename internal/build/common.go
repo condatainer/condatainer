@@ -80,13 +80,22 @@ func checkShouldBuild(b *BuildObject) (skip bool, err error) {
 		slog.Default().Info(b.Label() + " is already installed, skipped")
 		return true, nil
 	}
-	if b.update && utils.FileExists(b.tgt.Path) {
-		err := image.CheckAvailable(b.tgt.Path, true)
-		if err != nil && !(errors.Is(err, image.ErrInUse) && b.addressedByName()) {
-			return false, fmt.Errorf("cannot update %s: %w", b.spec.Image.Name, err)
-		}
+	if b.update && !b.storeOverflow {
+		return false, CheckUpdate(b.spec.Image.Name, b.tgt.Path)
 	}
 	return false, nil
+}
+
+// CheckUpdate refuses to replace the overlay at path with a build of name: one that is protected, or in use with no store to move to. No file there is fine.
+func CheckUpdate(name, path string) error {
+	if !utils.FileExists(path) {
+		return nil
+	}
+	err := image.CheckAvailable(path, true)
+	if err == nil || errors.Is(err, image.ErrInUse) && addressedByName(name, path) {
+		return nil
+	}
+	return fmt.Errorf("cannot update %s: %w", name, err)
 }
 
 // watchCancel reports a cancelled build once, as soon as ctx is cancelled. It returns the context to build with, and a stop to call with the build's error.
@@ -236,8 +245,12 @@ func (b *BuildObject) publishBeside(ctx context.Context, preparedPath, targetPat
 
 // addressedByName reports whether the target is the bare-name slot of an images directory, which has a store beside it.
 func (b *BuildObject) addressedByName() bool {
-	return filepath.Base(b.tgt.Path) == image.EncodeArtifactName(b.spec.Image.Name)+".sqf" &&
-		slices.Contains(config.GetImageSearchPaths(), filepath.Dir(b.tgt.Path))
+	return addressedByName(b.spec.Image.Name, b.tgt.Path)
+}
+
+func addressedByName(name, path string) bool {
+	return filepath.Base(path) == image.EncodeArtifactName(name)+".sqf" &&
+		slices.Contains(config.GetImageSearchPaths(), filepath.Dir(path))
 }
 
 // refuseSameInUse refuses an update whose result is the installed overlay's own identity while that overlay is in use.

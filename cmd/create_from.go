@@ -52,7 +52,7 @@ func runCreateFromArchive(ctx context.Context, targetPrefix, source, imagesDir s
 }
 
 // createFromArchive is runCreateFromArchive with its failure returned, so the download is removed before the command exits.
-//   - A dry run and an overlay that is installed read nothing and download nothing.
+//   - A dry run downloads nothing and reads only the first bytes of a file. An overlay that is installed reads nothing.
 func createFromArchive(ctx context.Context, targetPrefix, source, imagesDir string) error {
 	if err := build.CheckArchive(source); err != nil {
 		return err
@@ -65,6 +65,14 @@ func createFromArchive(ctx context.Context, targetPrefix, source, imagesDir stri
 	step := build.PlannedStep{Name: name, Type: artifact.TypeApp, Arch: meta.NativeArch(), Path: target}
 	if !createUpdate && !createStore && utils.FileExists(target) {
 		step = installedStep(name, target)
+	}
+	if !step.Installed {
+		if err := build.CheckArchiveFile(source); err != nil {
+			return err
+		}
+		if err := checkUpdate(name, target); err != nil {
+			return err
+		}
 	}
 	if createDryRun {
 		reportCreatePlan([]build.PlannedStep{step})

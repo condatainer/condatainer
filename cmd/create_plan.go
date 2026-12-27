@@ -290,6 +290,9 @@ func builtCount(steps []build.PlannedStep) int {
 
 // buildObject plans one build that runs by itself, outside a graph, and builds it unless this is a dry run.
 func buildObject(ctx context.Context, bo *build.BuildObject) {
+	if err := checkUpdate(bo.NameVersion(), bo.TargetOverlayPath()); err != nil {
+		ExitWithError("%v", err)
+	}
 	steps := []build.PlannedStep{bo.PlannedStep(ctx)}
 	if createDryRun {
 		reportCreatePlan(steps)

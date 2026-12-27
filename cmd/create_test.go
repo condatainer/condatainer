@@ -590,3 +590,24 @@ func TestCreateDirFor(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckCondaInputs(t *testing.T) {
+	t.Cleanup(func() { createInputs, createName, createPrefix, createFile, createFrom = nil, "", "", "", "" })
+	for _, tc := range []struct {
+		name, prefix, file string
+		refused            bool
+	}{
+		{"", "", "", false},
+		{"x", "", "", true},
+		{"", "./x", "", true},
+		{"x", "", "env.yml", true},
+		{"", "", "env.yml", true},
+		{"x", "", "build.sh", false},
+		{"", "./x", "tool.def", false},
+	} {
+		createInputs, createName, createPrefix, createFile = []string{"a=b"}, tc.name, tc.prefix, tc.file
+		if err := checkCondaInputs(); (err != nil) != tc.refused {
+			t.Errorf("%+v: err = %v", tc, err)
+		}
+	}
+}

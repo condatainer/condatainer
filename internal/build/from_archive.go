@@ -51,6 +51,17 @@ func CheckArchive(source string) error {
 	return archive.CheckName(archiveName(source), nativeArch())
 }
 
+// CheckArchiveFile refuses a file whose first bytes show that it is no archive or program that can be read. A link passes, since it is not downloaded.
+func CheckArchiveFile(source string) error {
+	if isLink(source) {
+		return nil
+	}
+	if err := archive.CheckHead(source); err != nil {
+		return fmt.Errorf("%s: %w", archiveName(source), err)
+	}
+	return nil
+}
+
 // OpenArchive reads source, a link or a file, and writes the recipe that builds it as the app nameVersion names.
 //   - A link is downloaded, and Context has the build take that file. So it is fetched once, and what was inspected is what is built.
 //   - bin names the programs to have in bin. With none, all of them are there.

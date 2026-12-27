@@ -44,7 +44,7 @@ func TestCheckFromFlags(t *testing.T) {
 	}
 }
 
-// A dry run and an installed overlay end before the archive is read. This one could not be.
+// A dry run and an installed overlay end before the archive is unpacked. This one could not be.
 func TestCreateFromArchiveReadsNothing(t *testing.T) {
 	prev := config.GlobalDataPaths
 	t.Cleanup(func() { config.GlobalDataPaths = prev; createDryRun, createPrefix = false, "" })
@@ -53,13 +53,24 @@ func TestCreateFromArchiveReadsNothing(t *testing.T) {
 	createPrefix = filepath.Join(dir, "app")
 	unread := filepath.Join(dir, "app.tar.gz")
 
+	if err := os.WriteFile(unread, []byte("\x1f\x8b"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	notes := filepath.Join(dir, "notes.yml")
+	if err := os.WriteFile(notes, []byte("name: x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
 	createDryRun = true
+	if err := createFromArchive(t.Context(), createPrefix, notes, dir); err == nil {
+		t.Error("dry run: a text file was planned as an archive")
+	}
 	if err := createFromArchive(t.Context(), createPrefix, unread, dir); err != nil {
 		t.Errorf("dry run: %v", err)
 	}
 	createDryRun = false
 	if err := createFromArchive(t.Context(), createPrefix, unread, dir); err == nil {
-		t.Error("a missing archive was built")
+		t.Error("a damaged archive was built")
 	}
 	if err := os.WriteFile(createPrefix+".sqf", nil, 0o644); err != nil {
 		t.Fatal(err)

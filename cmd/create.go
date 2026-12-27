@@ -202,6 +202,14 @@ Where the overlay goes:
 		if err := checkFromFlags(args); err != nil {
 			ExitWithError("%v", err)
 		}
+		if err := checkCondaInputs(); err != nil {
+			ExitWithError("%v", err)
+		}
+		if createFile != "" && !utils.IsSandboxDir(createFile) {
+			if err := utils.CheckFile(createFile); err != nil {
+				ExitWithError("--file: %s %v", createFile, err)
+			}
+		}
 		if createJSON && !createDryRun {
 			ExitWithError("create prints JSON only with --dry-run")
 		}
@@ -807,6 +815,9 @@ func buildPackages(ctx context.Context, packages []string) (*build.BuildGraph, i
 			bo.SetDescription(createDesc)
 		}
 		applyStoreOverflow(bo)
+		if err := checkUpdate(bo.NameVersion(), bo.TargetOverlayPath()); err != nil {
+			ExitWithError("%v", err)
+		}
 		utils.PrintDebug("[CREATE] BuildObject created:\n%s", bo)
 		buildObjects = append(buildObjects, bo)
 	}
@@ -983,6 +994,9 @@ func buildForeignSource(ctx context.Context, targetPrefix, source, outputDir str
 		ExitWithError("cannot import %s: %v", utils.WorkingPath(source), err)
 	}
 	applyStoreOverflow(bo)
+	if err := checkUpdate(bo.NameVersion(), bo.TargetOverlayPath()); err != nil {
+		ExitWithError("%v", err)
+	}
 
 	graph, err := build.NewBuildGraph(ctx, []*build.BuildObject{bo}, outputDir,
 		scheduler.Enabled(), createUpdate)
@@ -1026,6 +1040,23 @@ func checkFileFlags(args []string) error {
 	return nil
 }
 
+// checkCondaInputs refuses --input for a build of Conda packages or of a Conda file, which has no inputs.
+func checkCondaInputs() error {
+	named := createName != "" || createPrefix != ""
+	if len(createInputs) > 0 && createFrom == "" && (utils.IsCondaFile(createFile) || createFile == "" && named) {
+		return errors.New("--input works only with a recipe, a script or a definition, not with Conda packages")
+	}
+	return nil
+}
+
+// checkUpdate refuses an --update that cannot replace the overlay at path. With --store the overlay stays as it is.
+func checkUpdate(name, path string) error {
+	if !createUpdate || createStore {
+		return nil
+	}
+	return build.CheckUpdate(name, path)
+}
+
 // exitUnreadable exits with why a build could not be set up. A recipe that cannot be read says so itself, and anything else follows what.
 func exitUnreadable(what string, err error) {
 	var bad *notation.FileError
@@ -1059,6 +1090,9 @@ func buildExternalSource(ctx context.Context, targetPrefix, source string, isApp
 	}
 	applyStoreOverflow(bo)
 	bo.SetJobArgs(jobArgs)
+	if err := checkUpdate(bo.NameVersion(), bo.TargetOverlayPath()); err != nil {
+		ExitWithError("%v", err)
+	}
 
 	// What the file declares installs where overlays do, and only its own overlay goes to the prefix.
 	depsDir := outputDir
@@ -1156,10 +1190,6 @@ func runCreateWithPrefix(ctx context.Context) {
 	absPrefix, _ := filepath.Abs(createPrefix)
 	// Use the directory from prefix path as output directory
 	outputDir := filepath.Dir(absPrefix)
-
-	if err := utils.CheckFile(createFile); err != nil && !utils.IsSandboxDir(createFile) {
-		ExitWithError("--file: %s %v", createFile, err)
-	}
 
 	utils.PrintDebug("[CREATE] Creating overlay with prefix: %s", createPrefix)
 

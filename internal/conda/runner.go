@@ -22,7 +22,7 @@ type IO struct {
 
 func (e *Environment) commandEnv() []string {
 	managed := map[string]bool{
-		"CONDA_PREFIX": true, "CONDARC": true, "MAMBA_NO_RC": true,
+		"CONDA_PREFIX": true, "CONDARC": true, "MAMBARC": true, "MAMBA_NO_RC": true,
 		"MAMBA_ROOT_PREFIX": true, "MAMBA_TARGET_PREFIX": true,
 	}
 	env := make([]string, 0, len(os.Environ())+4)

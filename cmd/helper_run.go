@@ -479,11 +479,6 @@ func runHelperRun(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 
-	// Started only for a run that goes ahead: a refused or declined one needs no dashboard.
-	if plan.NeedsServer() {
-		helper.EnsureServer()
-	}
-
 	// Execute: submit to scheduler or run headless.
 	helperID, err := helper.ExecutePlan(ctx, plan)
 	if err != nil {
@@ -491,6 +486,11 @@ func runHelperRun(cmd *cobra.Command, args []string) error {
 			return nil
 		}
 		return err
+	}
+
+	// Only a run that started needs the dashboard. Its port is part of the link --wait shows.
+	if plan.NeedsServer() {
+		helper.EnsureServer()
 	}
 
 	if !postFlags.waitSet {

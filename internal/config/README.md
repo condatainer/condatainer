@@ -50,7 +50,7 @@
   - The rest still answer, and a compute node with no route out is ordinary.
   - It cannot be silent either. Sources are first-wins, so an unreachable one promotes the next source's recipe or falls through to conda, and the build looks normal.
   - `WarnUnreachableSources` warns once per process. Call it after the catalog has been used, since a source's error is set when it is first read.
-- `-s` on `avail` and `create` restricts the list. Flag order becomes lookup precedence.
+- `-s` on `search` and `create` restricts the list. Flag order becomes lookup precedence.
   - Dependencies and the default distro use the same restricted catalog.
 
 ## Default distro

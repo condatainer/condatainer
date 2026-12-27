@@ -29,7 +29,7 @@
   - An entry that pruning removes is dropped from the carried verification, so a later pin that writes it again reads it.
 - A command verifies once and hands the result to what it reports from. `project lock` returns it in its result, and `project status` passes it to its two checks.
   - `Standing` keeps no verification. The dashboard server and the helper UI hold one across lock edits, and a kept result would answer from before an edit.
-- The selected distro is read from the base pin's own entry, not from a verification of the lock. It is asked for on every `list`, `avail` and `run` line of work, so its cost must not grow with the lock.
+- The selected distro is read from the base pin's own entry, not from a verification of the lock. It is asked for on every `list`, `search` and `run` line of work, so its cost must not grow with the lock.
 
 ## Changing the lock
 
@@ -142,7 +142,7 @@
 - `--only` cannot drop it. A job rebuilding one artifact must resolve its root from the lock, not from the compute node's configuration.
 - A `.def` rebuild ignores it. It bootstraps its own root.
 - Inside a project, `exec`, `e` and `run` resolve the root from the lock. An unresolved root refuses, naming `project restore`. It never falls back to the machine's `default_distro`.
-- Bare names (`avail`, `list`, `remove`, `info`, completion, `create`) use the project's distro too, so `build-essential` means one artifact whoever types it.
+- Bare names (`search`, `list`, `remove`, `inspect`, `show`, completion, `create`) use the project's distro too, so `build-essential` means one artifact whoever types it.
 - The distro is read from the base pin's manifest name, so a fresh clone answers before restoring anything.
 - Those lookups fall back to the configured distro instead of refusing. They serve display and completion.
 

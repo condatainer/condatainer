@@ -298,9 +298,9 @@ func (l *lsfClient) getQueueLimits(ctx context.Context, maxCpus int, maxMemMB in
 	return limits, nil
 }
 
-// getGpuInfo queries LSF for the GPUs of every host using lshosts -gpu.
+// getGpuInfo queries LSF for the GPUs of every host using lshosts -gpu. Without -w it cuts long model names.
 func (l *lsfClient) getGpuInfo(ctx context.Context) ([]GpuInfo, error) {
-	output, err := runCommand(ctx, "LSF", "query-gpu-info", l.lshostsBin, "-gpu")
+	output, err := runCommand(ctx, "LSF", "query-gpu-info", l.lshostsBin, "-gpu", "-w")
 	if err != nil {
 		return nil, NewClusterError("LSF", "query GPU info", withOutput(err, output))
 	}
@@ -308,20 +308,24 @@ func (l *lsfClient) getGpuInfo(ctx context.Context) ([]GpuInfo, error) {
 }
 
 // parseLshostsGpu reads lshosts -gpu rows of "HOST_NAME gpu_id gpu_model gpu_driver ...".
-// There is one row per GPU, so a model's total is its row count. Models keep the order of
-// their first row. The queue is not known, so the partition stays empty.
+//   - There is one row per GPU, so a model's total is its row count. Models keep the order of their first row.
+//   - Only the first row of a host names it. The others start with a space.
+//   - The queue is not known, so the partition stays empty.
 func parseLshostsGpu(output string) []GpuInfo {
 	var gpus []GpuInfo
 	idx := make(map[string]int)
 	for _, line := range strings.Split(output, "\n") {
 		fields := strings.Fields(line)
-		if len(fields) < 3 || fields[0] == "HOST_NAME" {
+		if len(fields) > 0 && !strings.HasPrefix(line, " ") {
+			fields = fields[1:]
+		}
+		if len(fields) < 2 {
 			continue
 		}
-		if _, err := strconv.Atoi(fields[1]); err != nil {
+		if _, err := strconv.Atoi(fields[0]); err != nil {
 			continue
 		}
-		model := fields[2]
+		model := fields[1]
 		i, ok := idx[model]
 		if !ok {
 			gpus = append(gpus, GpuInfo{Type: model})

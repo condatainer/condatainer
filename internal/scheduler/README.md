@@ -531,6 +531,6 @@ What the code assumes and no run has shown. Check each on the real scheduler, th
 
 ## LSF
 
-- GPUs: the rows of `lshosts -gpu` and a job with `-gpu`. The test machines have none.
+- GPUs: the rows of `lshosts -gpu -w` and a job with `-gpu`. Not checked on a real GPU cluster. The rows are read as in a sample IBM published.
 - `bjobs` and `bkill` with the server unreachable. Record the exit code and the text.
 - A site with `LSB_JOB_MEMLIMIT` or `LSB_MEMLIMIT_ENFORCE`. Only the cgroup limit of `LSB_RESOURCE_ENFORCE` was seen to end a job.

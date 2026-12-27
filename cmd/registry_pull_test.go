@@ -56,6 +56,9 @@ func TestPullPrefixPath(t *testing.T) {
 		"x.sqf":    "",
 		"text.sqf": "",
 		"text":     "",
+		"..":       "",
+		"a,b/out":  "",
+		"a:b":      "",
 	} {
 		got, err := pullPrefixPath(dir + "/" + prefix)
 		if want == "" {

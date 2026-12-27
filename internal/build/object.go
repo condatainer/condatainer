@@ -1042,6 +1042,11 @@ func NewCondaObjectWithPackages(nameVersion string, packages []string, imagesDir
 }
 
 func newCondaObject(nameVersion, file string, packages []string, imagesDir string, update bool, opts []Option) (*BuildObject, error) {
+	if file != "" {
+		if err := checkSourcePath(file); err != nil {
+			return nil, err
+		}
+	}
 	normalized := module.Normalize(nameVersion)
 	name, fileStem := normalized, strings.ReplaceAll(normalized, "/", "--")
 	if o := applyOptions(opts); o.name != "" {
@@ -1141,6 +1146,11 @@ func FromExternalSource(ctx context.Context, targetPrefix, source string, isAppt
 	// Determine build type from source file extension
 	isDef := isApptainer || strings.HasSuffix(source, ".def")
 	isShell := strings.HasSuffix(source, ".sh") || strings.HasSuffix(source, ".bash")
+	if isShell {
+		if err := checkSourcePath(source); err != nil {
+			return nil, err
+		}
+	}
 	var declared, target string
 	var deps []string
 	// A script and a definition are read as a recipe is; a remote URI has no file to read.

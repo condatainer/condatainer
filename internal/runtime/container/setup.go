@@ -313,6 +313,14 @@ func nestedRootEnv(inherited, root string) string {
 // ErrOverlayPath marks an overlay path Apptainer cannot take: it splits an --overlay value at commas and colons.
 var ErrOverlayPath = errors.New("an overlay path cannot contain a comma or a colon")
 
+// CheckOverlayPath refuses a path that no overlay can be mounted from.
+func CheckOverlayPath(path string) error {
+	if strings.ContainsAny(path, ",:") {
+		return fmt.Errorf("%s: %w", path, ErrOverlayPath)
+	}
+	return nil
+}
+
 // CheckOverlays is Setup's refusal of overlays that cannot be mounted together, for a caller that starts the container later.
 //   - Each is the path of a file that is there. It takes no lock.
 func CheckOverlays(overlays []string) error {
@@ -337,8 +345,8 @@ func combine(overlays []string) (root string, mounted []string, notes []Diagnost
 	}
 	root, mounted = selectRoot(overlays)
 	for _, overlay := range mounted {
-		if path := cleanOverlayPath(overlay); strings.ContainsAny(path, ",:") {
-			return "", nil, nil, fmt.Errorf("%s: %w", path, ErrOverlayPath)
+		if err := CheckOverlayPath(cleanOverlayPath(overlay)); err != nil {
+			return "", nil, nil, err
 		}
 	}
 	return root, mounted, notes, nil

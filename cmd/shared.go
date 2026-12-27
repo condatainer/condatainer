@@ -787,9 +787,12 @@ func requireFormat(path string) error {
 
 // checkPrefix refuses a --prefix that names no .sqf file: a path that ends in /, a bare .sqf, or another image extension.
 func checkPrefix(prefix string) error {
+	if prefix == "" {
+		return nil
+	}
 	base := filepath.Base(prefix)
-	switch {
-	case strings.HasSuffix(prefix, string(filepath.Separator)):
+	switch stem := strings.TrimSuffix(base, ".sqf"); {
+	case strings.HasSuffix(prefix, string(filepath.Separator)), stem == ".", stem == "..":
 		return fmt.Errorf("--prefix %s is a folder; give the path of a file", prefix)
 	case base == ".sqf":
 		return fmt.Errorf("--prefix %s has no file name before .sqf", prefix)
@@ -799,8 +802,13 @@ func checkPrefix(prefix string) error {
 	return nil
 }
 
-// checkPrefixFile refuses to write an overlay at path when a folder or a file that is not SquashFS is there.
+// checkPrefixFile refuses to write an overlay at path when it could not be mounted from there, or a folder or a file that is not SquashFS is there.
 func checkPrefixFile(path string) error {
+	if abs, err := filepath.Abs(path); err == nil {
+		if err := container.CheckOverlayPath(abs); err != nil {
+			return err
+		}
+	}
 	if utils.DirExists(path) {
 		return fmt.Errorf("%s is a folder; give the path of a file", displayPath(path))
 	}

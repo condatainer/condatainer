@@ -205,8 +205,10 @@ Where the overlay goes:
 		if createJSON && !createDryRun {
 			ExitWithError("create prints JSON only with --dry-run")
 		}
-		if err := checkNameSpaces("--name", module.Normalize(createName)); err != nil {
-			ExitWithError("%v", err)
+		if createName != "" {
+			if err := module.CheckName(normalizedTargetName(), false); err != nil {
+				ExitWithError("--name %q: %v", createName, err)
+			}
 		}
 		createDesc = strings.TrimSpace(createDesc)
 		if strings.ContainsAny(createDesc, "\r\n") {
@@ -870,7 +872,7 @@ func resolvePrefix(prefix, name, file string) (resolved, note string, err error)
 	}
 	base := filepath.Base(prefix)
 	named := module.Normalize(base)
-	if err := checkNameSpaces("file name", named); err != nil {
+	if err := checkNameSpaces(named); err != nil {
 		return prefix, "", err
 	}
 	if named == base {
@@ -884,10 +886,10 @@ func resolvePrefix(prefix, name, file string) (resolved, note string, err error)
 	return filepath.Join(filepath.Dir(prefix), spelled), note, nil
 }
 
-// checkNameSpaces refuses an overlay name that holds a space. from is what the name was read from.
-func checkNameSpaces(from, name string) error {
+// checkNameSpaces refuses a file name that would give its overlay a name with a space.
+func checkNameSpaces(name string) error {
 	if strings.ContainsFunc(name, unicode.IsSpace) {
-		return utils.Refuse(module.ErrInvalidName, "%s %q: an overlay name cannot hold a space", from, name)
+		return utils.Refuse(module.ErrInvalidName, "file name %q: an overlay name cannot hold a space", name)
 	}
 	return nil
 }
@@ -1134,6 +1136,9 @@ func runCreateWithName(ctx context.Context, packages []string) {
 	if createFile != "" {
 		absFile, _ := filepath.Abs(createFile)
 		bo, err = build.NewCondaObjectWithSource(normalizedName, absFile, imagesDir, createUpdate, sourceBuildOptions()...)
+		if err != nil {
+			ExitWithError("%s: %v", createFile, err)
+		}
 	} else {
 		bo, err = build.NewCondaObjectWithPackages(normalizedName, packages, imagesDir, createUpdate, sourceBuildOptions()...)
 	}
@@ -1164,7 +1169,7 @@ func runCreateWithPrefix(ctx context.Context) {
 		absFile, _ := filepath.Abs(createFile)
 		bo, err := build.NewCondaObjectWithSource(filepath.Base(absPrefix), absFile, outputDir, createUpdate, sourceBuildOptions()...)
 		if err != nil {
-			ExitWithError("%v", err)
+			ExitWithError("%s: %v", createFile, err)
 		}
 		buildObject(ctx, bo)
 	} else if isForeignRoot(createFile) {

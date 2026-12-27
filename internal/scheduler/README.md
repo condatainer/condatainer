@@ -435,6 +435,9 @@ Both sides.
   - A vanilla job is one HTCondor slot on one machine, and MPI across machines needs the parallel universe.
   - MPI inside one container needs nothing from CondaTainer: the script asks for one large job and runs its own `mpiexec`.
 - A job asks for the memory of its one rank, whether the spec gave it per node or per CPU.
+- The time limit is written as `periodic_remove`. HTCondor itself ignores `+MaxRuntime`, which stays for the sites that read it.
+  - `allowed_execute_duration` holds a job instead. It would stay in the queue and keep its build lock.
+  - HTCondor checks about once a minute, so a job can run that much longer.
 - The job script is read when the job starts, so a shared job file name would run another job's script.
 - A job has no account. Its `accounting_group` is a fairshare group, so it fills the partition and the account stays unset.
 - An array keeps its `.sh` and `.sub`, since every task reads the one script and none knows it is the last.

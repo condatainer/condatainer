@@ -636,6 +636,7 @@ func TestHTCondorSubmitFileFormat(t *testing.T) {
 		"request_memory = 16384",
 		"request_gpus = 2",
 		"+MaxRuntime = 7200",
+		"periodic_remove = JobStatus == 2 && time() - JobCurrentStartDate > 7200",
 		"notification = Never",
 		"queue",
 	}
@@ -702,20 +703,20 @@ func TestHTCondorMemoryParsing(t *testing.T) {
 func TestHTCondorTimeParsing(t *testing.T) {
 	tests := []struct {
 		name     string
-		seconds  string
+		line     string
 		wantTime time.Duration
 	}{
-		{"1 hour", "3600", time.Hour},
-		{"24 hours", "86400", 24 * time.Hour},
-		{"30 minutes", "1800", 30 * time.Minute},
-		{"1 second", "1", time.Second},
+		{"1 hour", "+MaxRuntime = 3600", time.Hour},
+		{"24 hours", "+MaxRuntime = 86400", 24 * time.Hour},
+		{"1 second", "+MaxRuntime = 1", time.Second},
+		{"HTCondor's own limit", "allowed_execute_duration = 1800", 30 * time.Minute},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			tmpDir := t.TempDir()
 			scriptPath := filepath.Join(tmpDir, "test.sub")
-			content := fmt.Sprintf("# HTCondor Submit File\n+MaxRuntime = %s\nqueue\n", tt.seconds)
+			content := fmt.Sprintf("# HTCondor Submit File\n%s\nqueue\n", tt.line)
 			if err := os.WriteFile(scriptPath, []byte(content), 0644); err != nil {
 				t.Fatalf("Failed to create test submit file: %v", err)
 			}

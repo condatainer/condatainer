@@ -90,7 +90,7 @@ var htcondorKnownKeys = map[string]bool{
 	"initialdir": true,
 	// Resource spec (parseHTCondorResources)
 	"request_cpus": true, "request_memory": true, "request_gpus": true,
-	"+maxruntime": true,
+	"+maxruntime": true, "allowed_execute_duration": true,
 }
 
 // htcondorDirectiveLines parses native HTCondor submit file lines.
@@ -253,7 +253,7 @@ func parseHTCondorResources(directives []string) (*ResourceSpec, []string, error
 				Raw:   value,
 			}
 
-		case "+maxruntime":
+		case "+maxruntime", "allowed_execute_duration":
 			secs, err := strconv.ParseInt(value, 10, 64)
 			if err != nil {
 				return nil, directives, directiveError(flag, err)
@@ -361,6 +361,8 @@ func htcondorSubmitFile(job *JobSpec, script string) []byte {
 		if specs.Spec.Time > 0 {
 			secs := int64(specs.Spec.Time.Seconds())
 			fmt.Fprintf(w, "+MaxRuntime = %d\n", secs)
+			// Only some sites act on MaxRuntime, so the job also carries the rule that ends it.
+			fmt.Fprintf(w, "periodic_remove = JobStatus == 2 && time() - JobCurrentStartDate > %d\n", secs)
 		}
 	}
 

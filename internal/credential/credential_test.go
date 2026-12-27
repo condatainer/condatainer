@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/condatainer/condatainer/internal/utils"
@@ -200,5 +201,23 @@ func TestUnknownFieldsSurviveASaveAndARemove(t *testing.T) {
 		if !strings.Contains(string(data), want) {
 			t.Errorf("rewritten file lost %s:\n%s", want, data)
 		}
+	}
+}
+
+// Logins saved at the same moment are all kept.
+func TestSavesAtOnceAreAllKept(t *testing.T) {
+	f := File{Layer: "user", Path: filepath.Join(t.TempDir(), FileName)}
+	hosts := []string{"a.io", "b.io", "c.io", "d.io"}
+	var wg sync.WaitGroup
+	for _, host := range hosts {
+		wg.Go(func() {
+			if err := Save(f, Registry, host, Credential{Username: "u", Secret: "s"}); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	if stored, err := List([]File{f}, Registry); err != nil || len(stored) != len(hosts) {
+		t.Errorf("stored %v, %v; want %v", stored, err, hosts)
 	}
 }

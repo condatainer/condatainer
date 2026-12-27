@@ -4,9 +4,9 @@ import (
 	"bytes"
 	"fmt"
 	"os"
-	"path/filepath"
 	"slices"
 
+	"github.com/condatainer/condatainer/internal/utils"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -78,18 +78,27 @@ func ReadChannels(path string) ([]string, error) {
 	return channels, nil
 }
 
+// WriteChannels saves channels as the channel list of the file at path, and keeps its other settings.
 func WriteChannels(path string, channels []string) error {
-	data, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
-		data = nil
-	} else if err != nil {
-		return err
-	}
-	updated, err := SetChannels(data, channels)
-	if err != nil {
-		return fmt.Errorf("cannot change %s: %w", path, err)
-	}
-	return writeFileAtomic(path, updated, 0o644)
+	return updateChannels(path, func([]string) ([]string, error) { return channels, nil })
+}
+
+// updateChannels applies change to the channel list of the file at path.
+func updateChannels(path string, change func([]string) ([]string, error)) error {
+	return utils.UpdateFile(path, utils.PermFile, func(old []byte) ([]byte, error) {
+		channels, err := ParseChannels(old)
+		if err != nil {
+			return nil, fmt.Errorf("cannot read %s: %w", path, err)
+		}
+		if channels, err = change(channels); err != nil {
+			return nil, err
+		}
+		updated, err := SetChannels(old, channels)
+		if err != nil {
+			return nil, fmt.Errorf("cannot change %s: %w", path, err)
+		}
+		return updated, nil
+	})
 }
 
 type ChannelChange int
@@ -106,30 +115,24 @@ func (e *Environment) ChangeChannel(channel string, change ChannelChange) (bool,
 	if channel == "" {
 		return false, fmt.Errorf("channel cannot be empty")
 	}
-	channels, err := ReadChannels(e.CondarcPath)
-	if err != nil {
-		return false, err
-	}
-	found := slices.Contains(channels, channel)
-	updated := make([]string, 0, len(channels)+1)
-	for _, existing := range channels {
-		if existing != channel {
-			updated = append(updated, existing)
+	found := false
+	err := updateChannels(e.CondarcPath, func(channels []string) ([]string, error) {
+		found = slices.Contains(channels, channel)
+		updated := slices.DeleteFunc(slices.Clone(channels), func(c string) bool { return c == channel })
+		switch change {
+		case ChannelRemove:
+			if !found {
+				return nil, fmt.Errorf("channel %q is not configured", channel)
+			}
+			return updated, nil
+		case ChannelPrepend:
+			return slices.Insert(updated, 0, channel), nil
+		case ChannelAppend:
+			return append(updated, channel), nil
 		}
-	}
-	switch change {
-	case ChannelRemove:
-		if !found {
-			return false, fmt.Errorf("channel %q is not configured", channel)
-		}
-	case ChannelPrepend:
-		updated = append([]string{channel}, updated...)
-	case ChannelAppend:
-		updated = append(updated, channel)
-	default:
-		return false, fmt.Errorf("unknown channel change")
-	}
-	return found, WriteChannels(e.CondarcPath, updated)
+		return nil, fmt.Errorf("unknown channel change")
+	})
+	return found && err == nil, err
 }
 
 func parseYAMLDocument(data []byte) (*yaml.Node, error) {
@@ -166,37 +169,4 @@ func encodeYAML(doc *yaml.Node) ([]byte, error) {
 		return nil, err
 	}
 	return out.Bytes(), nil
-}
-
-func writeFileAtomic(path string, data []byte, defaultMode os.FileMode) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	mode := defaultMode
-	if info, err := os.Stat(path); err == nil {
-		mode = info.Mode().Perm()
-	}
-	tmp, err := os.CreateTemp(dir, ".condatainer-*")
-	if err != nil {
-		return err
-	}
-	tmpPath := tmp.Name()
-	defer os.Remove(tmpPath) //nolint:errcheck
-	if err := tmp.Chmod(mode); err != nil {
-		tmp.Close()
-		return err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmpPath, path)
 }

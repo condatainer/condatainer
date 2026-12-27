@@ -1,13 +1,15 @@
 package conda
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
+
+	"github.com/condatainer/condatainer/internal/utils"
 )
 
 var matchSpecName = regexp.MustCompile(`^(?:[^:[:space:]]+::)?([A-Za-z0-9_.-]+)`)
@@ -28,15 +30,18 @@ func ReadPins(path string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	return parsePins(data), nil
+}
+
+// parsePins returns the pins in data, without comments and blank lines.
+func parsePins(data []byte) []string {
 	var pins []string
-	scanner := bufio.NewScanner(bytes.NewReader(data))
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line != "" && !strings.HasPrefix(line, "#") {
+	for line := range strings.Lines(string(data)) {
+		if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, "#") {
 			pins = append(pins, line)
 		}
 	}
-	return pins, scanner.Err()
+	return pins
 }
 
 func AddPin(path, spec string) error {
@@ -44,19 +49,9 @@ func AddPin(path, spec string) error {
 	if err != nil {
 		return err
 	}
-	pins, err := ReadPins(path)
-	if err != nil {
-		return err
-	}
-	updated := make([]string, 0, len(pins)+1)
-	for _, pin := range pins {
-		pinName, parseErr := matchSpecPackage(pin)
-		if parseErr != nil || pinName != name {
-			updated = append(updated, pin)
-		}
-	}
-	updated = append(updated, strings.TrimSpace(spec))
-	return writePins(path, updated)
+	return updatePins(path, func(pins []string) ([]string, error) {
+		return append(withoutPin(pins, name), strings.TrimSpace(spec)), nil
+	})
 }
 
 // ResolvePin converts a bare package name to an exact installed-version pin.
@@ -93,31 +88,33 @@ func RemovePin(path, packageName string) error {
 	if err != nil {
 		return err
 	}
-	pins, err := ReadPins(path)
-	if err != nil {
-		return err
-	}
-	found := false
-	updated := make([]string, 0, len(pins))
-	for _, pin := range pins {
-		pinName, parseErr := matchSpecPackage(pin)
-		if parseErr == nil && pinName == name {
-			found = true
-			continue
+	return updatePins(path, func(pins []string) ([]string, error) {
+		updated := withoutPin(pins, name)
+		if len(updated) == len(pins) {
+			return nil, fmt.Errorf("package %q is not pinned", name)
 		}
-		updated = append(updated, pin)
-	}
-	if !found {
-		return fmt.Errorf("package %q is not pinned", name)
-	}
-	return writePins(path, updated)
+		return updated, nil
+	})
 }
 
-func writePins(path string, pins []string) error {
-	var out strings.Builder
-	for _, pin := range pins {
-		out.WriteString(pin)
-		out.WriteByte('\n')
+// withoutPin returns pins without those of the package name.
+func withoutPin(pins []string, name string) []string {
+	return slices.DeleteFunc(slices.Clone(pins), func(pin string) bool {
+		pinName, err := matchSpecPackage(pin)
+		return err == nil && pinName == name
+	})
+}
+
+// updatePins applies change to the pins in the file at path.
+func updatePins(path string, change func([]string) ([]string, error)) error {
+	if err := utils.MkdirAllShared(filepath.Dir(path)); err != nil {
+		return err
 	}
-	return writeFileAtomic(path, []byte(out.String()), 0o644)
+	return utils.UpdateFile(path, utils.PermFile, func(old []byte) ([]byte, error) {
+		pins, err := change(parsePins(old))
+		if err != nil || len(pins) == 0 {
+			return nil, err
+		}
+		return []byte(strings.Join(pins, "\n") + "\n"), nil
+	})
 }

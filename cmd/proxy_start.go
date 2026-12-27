@@ -65,7 +65,7 @@ func runProxyStart(cmd *cobra.Command, _ []string) error {
 		return runOnHost(cmd.Context(), argv, hostrun.OnLocalhost, "proxy start")
 	case scheduler.ActiveScheduler() == nil:
 		return errProxyNoScheduler
-	case !scheduler.ActiveScheduler().IsInsideJob():
+	case !scheduler.ActiveScheduler().Kind().InsideJob():
 		return startSharedProxy(cmd.Context())
 	case proxyStartHost != "":
 		return errProxyHostInJob

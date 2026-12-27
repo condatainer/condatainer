@@ -14,7 +14,7 @@ import (
 var slurmJobIDRe = regexp.MustCompile(`^[0-9]+(_[0-9]+)?$`)
 
 // IsJobID reports whether arg is a SLURM job ID, such as "245068" or the array task "245068_4".
-func (s *SlurmScheduler) IsJobID(arg string) bool { return slurmJobIDRe.MatchString(arg) }
+func (s *slurmClient) IsJobID(arg string) bool { return slurmJobIDRe.MatchString(arg) }
 
 // squeueField is a squeue -O field and the width it is printed in.
 type squeueField struct {
@@ -94,7 +94,7 @@ func slurmToolEnv(prefix string, standardTime bool) []string {
 
 // ListJobs lists the current user's jobs that wait or run with one squeue call.
 // -r gives each array task its own row, so no task range is read.
-func (s *SlurmScheduler) ListJobs(ctx context.Context, opts ListOptions) ([]JobInfo, error) {
+func (s *slurmClient) ListJobs(ctx context.Context, opts ListOptions) ([]JobInfo, error) {
 	squeueBin := siblingBin(s.sbatchBin, "squeue")
 	if squeueBin == "" {
 		return nil, NewClusterError("SLURM", "list jobs", fmt.Errorf("squeue not found"))

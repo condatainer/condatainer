@@ -19,13 +19,13 @@ func TestQueryFailureReportsTheCommandOutput(t *testing.T) {
 	}
 	ctx := context.Background()
 	for name, query := range map[string]func() error{
-		"slurm partitions": func() error { _, _, err := (&SlurmScheduler{sinfoCommand: fake}).getPartitions(ctx); return err },
-		"lsf hosts":        func() error { _, _, err := (&LsfScheduler{lshostsBin: fake}).getHostResources(ctx); return err },
-		"lsf queues":       func() error { _, err := (&LsfScheduler{bqueuesBin: fake}).getQueueLimits(ctx, 0, 0, nil); return err },
-		"lsf gpus":         func() error { _, err := (&LsfScheduler{lshostsBin: fake}).getGpuInfo(ctx); return err },
-		"pbs nodes":        func() error { _, _, err := (&PbsScheduler{pbsnodesBin: fake}).getNodeInfoByQueue(ctx); return err },
-		"pbs queues":       func() error { _, err := (&PbsScheduler{qstatBin: fake}).getQueueLimits(ctx); return err },
-		"htcondor nodes":   func() error { _, err := (&HTCondorScheduler{condorStatusBin: fake}).getNodeAndGpuInfo(ctx); return err },
+		"slurm partitions": func() error { _, _, err := (&slurmClient{sinfoCommand: fake}).getPartitions(ctx); return err },
+		"lsf hosts":        func() error { _, _, err := (&lsfClient{lshostsBin: fake}).getHostResources(ctx); return err },
+		"lsf queues":       func() error { _, err := (&lsfClient{bqueuesBin: fake}).getQueueLimits(ctx, 0, 0, nil); return err },
+		"lsf gpus":         func() error { _, err := (&lsfClient{lshostsBin: fake}).getGpuInfo(ctx); return err },
+		"pbs nodes":        func() error { _, _, err := (&pbsClient{pbsnodesBin: fake}).getNodeInfoByQueue(ctx); return err },
+		"pbs queues":       func() error { _, err := (&pbsClient{qstatBin: fake}).getQueueLimits(ctx); return err },
+		"htcondor nodes":   func() error { _, err := (&htcondorClient{condorStatusBin: fake}).getNodeAndGpuInfo(ctx); return err },
 	} {
 		if err := query(); err == nil || !strings.Contains(err.Error(), said) {
 			t.Errorf("%s: error = %v, want it to hold %q", name, err, said)
@@ -96,12 +96,12 @@ func TestPbsJobIDIsReadApartFromNotes(t *testing.T) {
 		"echo '123[].srv-1'": "123[].srv-1",
 		"echo 'qsub: 2 nodes were added' >&2; echo 7.server; echo '3 credits left'": "7.server",
 	} {
-		id, err := (&PbsScheduler{qsubBin: fakeTool(t, said)}).Submit(context.Background(), "job.pbs", nil)
+		id, err := (&pbsClient{qsubBin: fakeTool(t, said)}).Submit(context.Background(), "job.pbs", nil)
 		if err != nil || id != want {
 			t.Errorf("%s: id = %q, %v; want %q", said, id, err, want)
 		}
 	}
-	_, err := (&PbsScheduler{qsubBin: fakeTool(t, "echo no job here")}).Submit(context.Background(), "job.pbs", nil)
+	_, err := (&pbsClient{qsubBin: fakeTool(t, "echo no job here")}).Submit(context.Background(), "job.pbs", nil)
 	if !errors.Is(err, ErrJobIDParseFailed) {
 		t.Errorf("no ID: error = %v, want ErrJobIDParseFailed", err)
 	}
@@ -118,7 +118,7 @@ Queue: work
     resources_max.ncpus = 8
     enabled = True
 E`)
-	limits, err := (&PbsScheduler{qstatBin: qstat}).getQueueLimits(context.Background())
+	limits, err := (&pbsClient{qstatBin: qstat}).getQueueLimits(context.Background())
 	if err != nil || len(limits) != 1 || limits[0].Partition != "work" || limits[0].MaxCpusPerNode != 8 {
 		t.Errorf("limits = %+v, %v; want only work with 8 CPUs", limits, err)
 	}
@@ -136,26 +136,26 @@ func TestCudaDeviceCountEndsAtNoDevice(t *testing.T) {
 // A cluster that does not answer says why, and is asked again the next time.
 func TestClusterInfoFailureIsNotRemembered(t *testing.T) {
 	down := fakeTool(t, "echo 'cannot reach the server' >&2; exit 1")
-	pbs := &PbsScheduler{pbsnodesBin: down, qstatBin: down}
-	lsf := &LsfScheduler{lshostsBin: down, bqueuesBin: down}
-	condor := &HTCondorScheduler{condorStatusBin: down}
-	for _, s := range []Scheduler{pbs, lsf, condor} {
-		if _, err := s.GetClusterInfo(context.Background()); err == nil || !strings.Contains(err.Error(), "cannot reach the server") {
-			t.Errorf("%s: error = %v, want the tool's message", s.GetType(), err)
+	pbs := &pbsClient{pbsnodesBin: down, qstatBin: down}
+	lsf := &lsfClient{lshostsBin: down, bqueuesBin: down}
+	condor := &htcondorClient{condorStatusBin: down}
+	for _, s := range []Client{pbs, lsf, condor} {
+		if _, err := s.ClusterInfo(context.Background()); err == nil || !strings.Contains(err.Error(), "cannot reach the server") {
+			t.Errorf("%s: error = %v, want the tool's message", s.Kind().Type, err)
 		}
 	}
 	condor.condorStatusBin = fakeTool(t, "echo 8 16000 undefined node1")
-	if info, err := condor.GetClusterInfo(context.Background()); err != nil || info.MaxCpusPerNode != 8 {
+	if info, err := condor.ClusterInfo(context.Background()); err != nil || info.MaxCpusPerNode != 8 {
 		t.Errorf("after the pool came back: %+v, %v", info, err)
 	}
 }
 
 func TestPbsQueuesKeepWhatTheNodesDoNotTell(t *testing.T) {
-	pbs := &PbsScheduler{
+	pbs := &pbsClient{
 		pbsnodesBin: fakeTool(t, "exit 1"),
 		qstatBin:    fakeTool(t, "echo 'Queue: work'; echo '    enabled = True'"),
 	}
-	info, err := pbs.GetClusterInfo(context.Background())
+	info, err := pbs.ClusterInfo(context.Background())
 	if err != nil || len(info.Limits) != 1 {
 		t.Errorf("info = %+v, %v; want the queue", info, err)
 	}
@@ -165,7 +165,7 @@ func TestPbsQueuesKeepWhatTheNodesDoNotTell(t *testing.T) {
 }
 
 func TestPbsNodeWithNoQueueServesTheOtherQueues(t *testing.T) {
-	pbs := &PbsScheduler{
+	pbs := &pbsClient{
 		pbsnodesBin: fakeTool(t, `cat <<'E'
 n1
      state = free
@@ -181,7 +181,7 @@ n2
 E`),
 		qstatBin: fakeTool(t, "for q in own work; do echo \"Queue: $q\"; echo '    enabled = True'; done"),
 	}
-	info, err := pbs.GetClusterInfo(context.Background())
+	info, err := pbs.ClusterInfo(context.Background())
 	if err != nil || len(info.Limits) != 2 {
 		t.Fatalf("info = %+v, %v", info, err)
 	}

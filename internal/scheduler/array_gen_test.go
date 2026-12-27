@@ -146,7 +146,7 @@ func TestPbsRefusesAnArray(t *testing.T) {
 		if err := os.WriteFile(script, []byte("#!/bin/bash\n#PBS "+line+"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		_, err := NewPbsScheduler(qsub).Submit(context.Background(), script, nil)
+		_, err := newPbsClient(qsub).Submit(context.Background(), script, nil)
 		var refused *SubmissionError
 		if errors.Is(err, ErrArrayLimitUnsupported) != limit || errors.As(err, &refused) == limit {
 			t.Errorf("%s: err = %v, want the limit named: %v", line, err, limit)

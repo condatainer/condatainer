@@ -209,7 +209,7 @@ func printCancelSummary(w io.Writer, picks []cancelPick) {
 }
 
 // writeCancelDoc writes the document of a cancel. acted is false for a preview, which has no outcome.
-func writeCancelDoc(cmd *cobra.Command, sched scheduler.Scheduler, picks []cancelPick, acted bool, callErr error) error {
+func writeCancelDoc(cmd *cobra.Command, sched scheduler.Client, picks []cancelPick, acted bool, callErr error) error {
 	doc := &report.Cancel{Scheduler: schedulerRecord(sched, ""), Jobs: report.List[report.CancelJob]{}, Problems: report.List[report.Problem]{}}
 	if callErr != nil {
 		doc.Problems = append(doc.Problems, report.Problem{Message: callErr.Error()})
@@ -225,7 +225,7 @@ func writeCancelDoc(cmd *cobra.Command, sched scheduler.Scheduler, picks []cance
 }
 
 // cancelFailure reports a call that could not pick the jobs. A nil sched is none found.
-func cancelFailure(cmd *cobra.Command, sched scheduler.Scheduler, err error) error {
+func cancelFailure(cmd *cobra.Command, sched scheduler.Client, err error) error {
 	return writeFailure(schedulerCancelJSON, err, func() error {
 		return report.Write(cmd.OutOrStdout(), &report.Cancel{Scheduler: schedulerRecord(sched, ""), Jobs: report.List[report.CancelJob]{}, Problems: problemList([]string{err.Error()})})
 	})

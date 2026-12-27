@@ -55,7 +55,7 @@ func PrintLaunchSpec(w io.Writer, plan *helper.RunPlan, problem error, saved []s
 			add("GPU", gpu, "gpu")
 		}
 	}
-	if plan.Scheduler != nil && plan.Scheduler.IsAvailable() {
+	if plan.Scheduler != nil {
 		account, partition := opts.Account, opts.Partition
 		if account == "" {
 			account = scheduler.Account()

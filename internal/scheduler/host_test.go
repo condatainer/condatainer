@@ -20,31 +20,47 @@ func TestKindsAreComplete(t *testing.T) {
 		t.Fatalf("%d kinds and %d schedulers in jobenv", len(kinds), len(jobenv.Schedulers))
 	}
 	for i, k := range kinds {
-		if k.name == "" || k.submit == "" || k.open == nil || k.used == nil || k.parse == nil {
-			t.Errorf("%s: a field is not set", k.name)
+		if k.Type == "" || k.submit == "" || k.open == nil || k.parse == nil || k.env.TmpDir == "" {
+			t.Errorf("%s: a field is not set", k.Type)
+		}
+		if k.JobID == nil || k.Resources == nil || k.JobIDExpr == "" || k.NodeNameExpr == "" {
+			t.Errorf("%s: a field about its jobs is not set", k.Type)
 		}
 		if p := k.script; p.ext == "" || p.jobID == "" || p.arrayIndex == "" || (p.directives == nil) != (k.prefix == "") || (p.directives == nil) != (p.submitFile != nil) {
-			t.Errorf("%s: a job script needs its IDs, and either directives or a submit file", k.name)
+			t.Errorf("%s: a job script needs its IDs, and either directives or a submit file", k.Type)
 		}
 		if k.env.Job != jobenv.Schedulers[i].Job {
-			t.Errorf("%s: job variable %q, jobenv has %q", k.name, k.env.Job, jobenv.Schedulers[i].Job)
+			t.Errorf("%s: job variable %q, jobenv has %q", k.Type, k.env.Job, jobenv.Schedulers[i].Job)
 		}
-		if s := k.open("/x/" + k.submit); s.GetType() != k.name || s.GetBinary() != "/x/"+k.submit {
-			t.Errorf("%s opens a %s at %s", k.name, s.GetType(), s.GetBinary())
+		if s := k.open("/x/" + k.submit); s.Kind().Type != k.Type || s.Bin() != "/x/"+k.submit {
+			t.Errorf("%s opens a %s at %s", k.Type, s.Kind().Type, s.Bin())
 		}
 		if (k.prefix == "") != (k.controlFlags == nil) || (k.prefix == "") != (k.parseOnly != "") {
-			t.Errorf("%s: a scheduler has directives with flags, or a file of its own", k.name)
+			t.Errorf("%s: a scheduler has directives with flags, or a file of its own", k.Type)
+		}
+	}
+}
+
+// Only the scheduler whose job variable is set says that the process runs in its job.
+func TestKindInsideJob(t *testing.T) {
+	for _, in := range kinds {
+		clearJobEnvVars(t)
+		t.Setenv(in.env.Job, "1")
+		for _, k := range kinds {
+			if got := k.InsideJob(); got != (k == in) {
+				t.Errorf("in a job of %s: %s says %v", in.Type, k.Type, got)
+			}
 		}
 	}
 }
 
 func TestFindSearchesPathInOrder(t *testing.T) {
 	withHost(t, "condor_submit")
-	if s, err := Find(); err != nil || s.GetType() != SchedulerHTCondor {
+	if s, err := Find(); err != nil || s.Kind().Type != SchedulerHTCondor {
 		t.Errorf("Find = %v, %v", s, err)
 	}
 	withHost(t, "bsub", "sbatch")
-	if s, err := Find(); err != nil || s.GetType() != SchedulerSLURM {
+	if s, err := Find(); err != nil || s.Kind().Type != SchedulerSLURM {
 		t.Errorf("Find = %v, %v", s, err)
 	}
 	withHost(t)
@@ -60,7 +76,7 @@ func TestFindGridEngine(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 	withHost(t, "qsub", "bsub")
-	if s, err := Find(); err != nil || s.GetType() != SchedulerLSF {
+	if s, err := Find(); err != nil || s.Kind().Type != SchedulerLSF {
 		t.Errorf("Find = %v, %v", s, err)
 	}
 }
@@ -68,12 +84,12 @@ func TestFindGridEngine(t *testing.T) {
 func TestFindConfiguredBin(t *testing.T) {
 	withHost(t, "sbatch", "bsub")
 	settingstest.Override(t, "scheduler.bin", "bsub")
-	if s, err := Find(); err != nil || s.GetType() != SchedulerLSF || !filepath.IsAbs(s.GetBinary()) {
+	if s, err := Find(); err != nil || s.Kind().Type != SchedulerLSF || !filepath.IsAbs(s.Bin()) {
 		t.Errorf("a plain name: %v, %v", s, err)
 	}
 	full := testenv.Executable(t, "qsub")
 	settingstest.Override(t, "scheduler.bin", full)
-	if s, err := Find(); err != nil || s.GetBinary() != full {
+	if s, err := Find(); err != nil || s.Bin() != full {
 		t.Errorf("a full path: %v, %v", s, err)
 	}
 

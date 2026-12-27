@@ -16,7 +16,7 @@ var scancelKillErrorRe = regexp.MustCompile(`Kill job error on job id (\S+?): (.
 //     so an ID is sent unless it has an error line.
 //   - The caller passes only IDs it found among the user's jobs. scancel is silent for a job of
 //     another user, so its silence says nothing about ownership.
-func (s *SlurmScheduler) Cancel(ctx context.Context, ids []string) ([]CancelResult, error) {
+func (s *slurmClient) Cancel(ctx context.Context, ids []string) ([]CancelResult, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}

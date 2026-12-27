@@ -127,74 +127,35 @@ func parsePbsWalltime(value string) (time.Duration, error) {
 	return time.Duration(seconds) * time.Second, nil
 }
 
-// PbsScheduler implements the Scheduler interface for PBS
+// pbsClient is the Client of PBS
 //
 // NOTE: Only PBS Pro/OpenPBS is supported; Torque is not in the plan.
 //
 // EXPERIMENTAL: PBS is not tested on real clusters and may have edge cases. Feedback welcome.
-type PbsScheduler struct {
+type pbsClient struct {
 	qsubBin           string
 	qstatBin          string
 	pbsnodesBin       string
-	directiveRe       *regexp.Regexp
-	jobIDRe           *regexp.Regexp
 	cachedClusterInfo *ClusterInfo
 }
 
-// NewPbsScheduler runs PBS through its commands, from the absolute path of qsub.
-func NewPbsScheduler(binPath string) *PbsScheduler {
+// newPbsClient runs PBS through its commands, from the absolute path of qsub.
+func newPbsClient(binPath string) *pbsClient {
 	qstatCmd := siblingBin(binPath, "qstat")
 	pbsnodesCmd := siblingBin(binPath, "pbsnodes")
 
-	return &PbsScheduler{
+	return &pbsClient{
 		qsubBin:     binPath,
 		qstatBin:    qstatCmd,
 		pbsnodesBin: pbsnodesCmd,
-		directiveRe: regexp.MustCompile(`^\s*#PBS\s+(.+)$`),
-		jobIDRe:     regexp.MustCompile(`^(\d+\..*|^\d+)$`),
 	}
 }
 
-// JobIDVar returns the name of the PBS job ID environment variable.
-func (p *PbsScheduler) JobIDVar() string { return jobenv.PBS.JobID }
+func (p *pbsClient) Kind() *Kind { return KindOf(SchedulerPBS) }
+func (p *pbsClient) Bin() string { return p.qsubBin }
 
-// GetCurrentJobID returns the PBS job ID of the currently running job, or "".
-func (p *PbsScheduler) GetCurrentJobID() string { return os.Getenv(p.JobIDVar()) }
-
-// JobIDEnvExpr is the whole job ID, server included ("123.server"), the form qsub prints and GetCurrentJobID reads.
-func (p *PbsScheduler) JobIDEnvExpr() string { return "${" + p.JobIDVar() + "}" }
-
-// NodeNameEnvExpr is the first host of the job's node file.
-func (p *PbsScheduler) NodeNameEnvExpr() string { return `$(head -n 1 "$PBS_NODEFILE" 2>/dev/null)` }
-
-// TmpDirVar returns the name of the PBS per-job node-local tmpdir env var.
-func (p *PbsScheduler) TmpDirVar() string { return jobenv.PBS.TmpDir }
-
-// GetTmpDir returns the PBS node-local tmp directory for the current job, or "".
-func (p *PbsScheduler) GetTmpDir() string { return os.Getenv(p.TmpDirVar()) }
-
-// JobExecCommand is unsupported: PBS has no command that runs a process in an existing job from outside it.
-func (p *PbsScheduler) JobExecCommand(string) ([]string, error) { return nil, ErrExecUnsupported }
-
-// IsAvailable checks if the PBS binary is present on this system.
-func (p *PbsScheduler) IsAvailable() bool {
-	return p.qsubBin != ""
-}
-
-// IsInsideJob returns true if the current process is running inside a PBS job.
-func (p *PbsScheduler) IsInsideJob() bool {
-	_, ok := os.LookupEnv(jobenv.PBS.Job)
-	return ok
-}
-
-func (p *PbsScheduler) GetType() SchedulerType { return SchedulerPBS }
-func (p *PbsScheduler) GetBinary() string      { return p.qsubBin }
-
-// GetVersion returns the PBS version string, or "" on failure.
-func (p *PbsScheduler) GetVersion(ctx context.Context) string {
-	if p.qsubBin == "" {
-		return ""
-	}
+// Version returns the PBS version string, or "" on failure.
+func (p *pbsClient) Version(ctx context.Context) string {
 	version, err := p.getPbsVersion(ctx)
 	if err != nil {
 		return ""
@@ -203,7 +164,7 @@ func (p *PbsScheduler) GetVersion(ctx context.Context) string {
 }
 
 // getPbsVersion attempts to get the PBS version
-func (p *PbsScheduler) getPbsVersion(ctx context.Context) (string, error) {
+func (p *pbsClient) getPbsVersion(ctx context.Context) (string, error) {
 	output, err := runCommand(ctx, "PBS", "get-version", p.qsubBin, "--version")
 	if err != nil {
 		return "", err
@@ -213,39 +174,32 @@ func (p *PbsScheduler) getPbsVersion(ctx context.Context) (string, error) {
 	return versionStr, nil
 }
 
-// ReadScriptSpecs parses #PBS directives from a build script
-func (p *PbsScheduler) ReadScriptSpecs(scriptPath string) (*ScriptSpecs, error) {
-	lines, err := readFileLines(scriptPath)
-	if err != nil {
-		return nil, err
-	}
-	return p.readLines(scriptPath, lines)
+// parsePbs reads the directives of a script.
+func parsePbs(scriptPath string, lines []string) (*ScriptSpecs, error) {
+	lines = headerLines(scriptPath, lines, pbsDirectiveLines)
+	return parseScript(scriptPath, lines, pbsDirectiveLines, parsePbsControl, parsePbsResources)
 }
 
-// readLines is ReadScriptSpecs on the lines of a script.
-func (p *PbsScheduler) readLines(scriptPath string, lines []string) (*ScriptSpecs, error) {
-	lines = headerLines(scriptPath, lines, p.extractDirectives)
-	return parseScript(scriptPath, lines, p.extractDirectives, p.parseRuntimeConfig, p.parseResourceSpec)
-}
+var pbsDirectiveRe = regexp.MustCompile(`^\s*#PBS\s+(.+)$`)
 
 // pbsAttached is a short qsub option that takes a value, with the value joined to it.
 var pbsAttached = regexp.MustCompile(`^-[aAcCejJklmMNopPqrRSuvW][^\s=]`)
 
-// extractDirectives returns the options of the #PBS lines, one each.
-func (p *PbsScheduler) extractDirectives(lines []string) []string {
+// pbsDirectiveLines returns the options of the #PBS lines, one each.
+func pbsDirectiveLines(lines []string) []string {
 	var out []string
 	for _, line := range lines {
-		if m := p.directiveRe.FindStringSubmatch(line); m != nil {
+		if m := pbsDirectiveRe.FindStringSubmatch(line); m != nil {
 			out = append(out, splitDirective(stripInlineComment(m[1]), pbsAttached)...)
 		}
 	}
 	return out
 }
 
-// parseRuntimeConfig consumes PBS job control directives (name, I/O, email) from the directive list.
+// parsePbsControl consumes PBS job control directives (name, I/O, email) from the directive list.
 //   - Returns the populated RuntimeConfig, unconsumed directives, and any critical error.
 //   - PBS control fields never hard-fail — unknown or malformed control flags are passed through.
-func (p *PbsScheduler) parseRuntimeConfig(directives []string) (RuntimeConfig, []string, error) {
+func parsePbsControl(directives []string) (RuntimeConfig, []string, error) {
 	var rc RuntimeConfig
 	var unconsumed []string
 
@@ -296,10 +250,10 @@ func (p *PbsScheduler) parseRuntimeConfig(directives []string) (RuntimeConfig, [
 	return rc, unconsumed, nil
 }
 
-// parseResourceSpec consumes PBS resource directives from the directive list.
+// parsePbsResources consumes PBS resource directives from the directive list.
 //   - Returns a populated ResourceSpec and any unconsumed directives.
 //   - Returns a nil ResourceSpec and the reason on any parse error (unparsed).
-func (p *PbsScheduler) parseResourceSpec(directives []string) (*ResourceSpec, []string, error) {
+func parsePbsResources(directives []string) (*ResourceSpec, []string, error) {
 	defaults := GetSpecDefaults()
 	rs := &ResourceSpec{
 		CpusPerTask:  defaults.CpusPerTask,
@@ -324,7 +278,7 @@ func (p *PbsScheduler) parseResourceSpec(directives []string) (*ResourceSpec, []
 		}
 
 		resourceStr := strings.TrimSpace(strings.TrimPrefix(flag, "-l"))
-		rest, err := p.parseResourceList(resourceStr, rs)
+		rest, err := parsePbsResourceList(resourceStr, rs)
 		if err != nil {
 			return nil, directives, directiveError(flag, err)
 		}
@@ -342,7 +296,7 @@ func (p *PbsScheduler) parseResourceSpec(directives []string) (*ResourceSpec, []
 	return rs, unconsumed, nil
 }
 
-// parseResourceList parses PBS -l resource specifications
+// parsePbsResourceList parses PBS -l resource specifications
 // Examples:
 //   - select=1:ncpus=4:mem=8gb
 //   - walltime=01:00:00
@@ -350,7 +304,7 @@ func (p *PbsScheduler) parseResourceSpec(directives []string) (*ResourceSpec, []
 //   - nodes=1:ppn=4:ncpus:2 (reject the nodes directive)
 //
 // rest is the resources with no field in the spec, such as place=scatter, which pass through as written.
-func (p *PbsScheduler) parseResourceList(resourceStr string, rs *ResourceSpec) (rest []string, err error) {
+func parsePbsResourceList(resourceStr string, rs *ResourceSpec) (rest []string, err error) {
 	// Split by comma, but be careful with select= which can have colons
 	resources := strings.Split(resourceStr, ",")
 
@@ -478,7 +432,7 @@ func (p *PbsScheduler) parseResourceList(resourceStr string, rs *ResourceSpec) (
 			return nil, fmt.Errorf("old style nodes=... directives are not supported; please use select=... syntax")
 		}
 
-		used, err := p.parseSingleResource(res, rs)
+		used, err := parsePbsResource(res, rs)
 		if err != nil {
 			return nil, err
 		}
@@ -490,10 +444,10 @@ func (p *PbsScheduler) parseResourceList(resourceStr string, rs *ResourceSpec) (
 	return rest, nil
 }
 
-// parseSingleResource parses a single resource=value specification and reports whether the spec holds all of it.
+// parsePbsResource parses a single resource=value specification and reports whether the spec holds all of it.
 //   - A place= that says more than excl also sets Exclusive, for another scheduler.
-//   - Old Torque-style standalone resources (ncpus=, mem=, ngpus=, nodes=) are rejected here to leave the script unparsed, just like nodes= in parseResourceList.
-func (p *PbsScheduler) parseSingleResource(res string, rs *ResourceSpec) (used bool, err error) {
+//   - Old Torque-style standalone resources (ncpus=, mem=, ngpus=, nodes=) are rejected here to leave the script unparsed, just like nodes= in parsePbsResourceList.
+func parsePbsResource(res string, rs *ResourceSpec) (used bool, err error) {
 	parts := strings.SplitN(res, "=", 2)
 	if len(parts) != 2 {
 		return false, nil
@@ -522,11 +476,6 @@ func (p *PbsScheduler) parseSingleResource(res string, rs *ResourceSpec) (used b
 	}
 
 	return false, nil
-}
-
-// CreateScriptWithSpec writes the PBS job script and returns its path.
-func (p *PbsScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string) (string, error) {
-	return writeJobScript(kindOf(SchedulerPBS), jobSpec, outputDir)
 }
 
 // pbsDirectives are the #PBS lines of a job, without the prefix.
@@ -787,7 +736,7 @@ var pbsJobIDRe = regexp.MustCompile(`(?m)^[0-9]+(\[\])?(\.\S+)?[ \t\r]*$`)
 //   - A dependency that an ended job already meets is left out, and one it can never meet is an error.
 //   - So is a job PBS has no record of, since how it ended is not known.
 //   - A job whose state cannot be read is kept, and qsub answers for it.
-func (p *PbsScheduler) openDependencies(ctx context.Context, deps []Dependency) ([]Dependency, error) {
+func (p *pbsClient) openDependencies(ctx context.Context, deps []Dependency) ([]Dependency, error) {
 	var open []Dependency
 	for _, dep := range deps {
 		var waiting []string
@@ -825,7 +774,7 @@ func limitedPbsArray(scriptPath string) string {
 }
 
 // Submit submits a job with qsub and returns its ID.
-func (p *PbsScheduler) Submit(ctx context.Context, scriptPath string, deps []Dependency) (string, error) {
+func (p *pbsClient) Submit(ctx context.Context, scriptPath string, deps []Dependency) (string, error) {
 	if err := CheckDependencies(SchedulerPBS, deps); err != nil {
 		return "", err
 	}
@@ -860,9 +809,9 @@ func (p *PbsScheduler) Submit(ctx context.Context, scriptPath string, deps []Dep
 	return jobID, nil
 }
 
-// GetClusterInfo retrieves cluster configuration (GPUs, limits)
+// ClusterInfo retrieves cluster configuration (GPUs, limits)
 // Returns nil if information is not available
-func (p *PbsScheduler) GetClusterInfo(ctx context.Context) (*ClusterInfo, error) {
+func (p *pbsClient) ClusterInfo(ctx context.Context) (*ClusterInfo, error) {
 	if p.cachedClusterInfo != nil {
 		return p.cachedClusterInfo, nil
 	}
@@ -940,7 +889,7 @@ func joinPbsNodes(queues []ResourceLimits, nodes map[string]ResourceLimits, gpus
 
 // getNodeInfoByQueue queries PBS for node CPU/mem and GPU info in a single pbsnodes -a call.
 // Returns per-queue max CPU/mem and a GPU list. The nodes that name no queue are under "".
-func (p *PbsScheduler) getNodeInfoByQueue(ctx context.Context) (map[string]ResourceLimits, []GpuInfo, error) {
+func (p *pbsClient) getNodeInfoByQueue(ctx context.Context) (map[string]ResourceLimits, []GpuInfo, error) {
 	output, err := runCommand(ctx, "PBS", "query-node-info", p.pbsnodesBin, "-a")
 	if err != nil {
 		return nil, nil, NewClusterError("PBS", "query node info", withOutput(err, output))
@@ -1047,7 +996,7 @@ func (p *PbsScheduler) getNodeInfoByQueue(ctx context.Context) (map[string]Resou
 }
 
 // getQueueLimits queries PBS for queue resource limits using qstat -Qf.
-func (p *PbsScheduler) getQueueLimits(ctx context.Context) ([]ResourceLimits, error) {
+func (p *pbsClient) getQueueLimits(ctx context.Context) ([]ResourceLimits, error) {
 	output, err := runCommand(ctx, "PBS", "query-queues", p.qstatBin, "-Qf")
 	if err != nil {
 		return nil, NewClusterError("PBS", "query queues", withOutput(err, output))
@@ -1159,12 +1108,12 @@ func parsePbsMemory(memStr string) (int64, error) {
 	}
 }
 
-// GetJobResources reads allocated resources from PBS environment variables.
+// pbsJobResources reads allocated resources from PBS environment variables.
 //   - Fields with value 0 were not exposed by PBS.
 //   - PBS sets no variable with the job's memory, so MemPerNodeMB is never set.
 //   - The ranks and nodes are counted in the file PBS_NODEFILE names, which has mpiprocs lines per chunk. PBS sets no variable with either count.
 //   - https://github.com/openpbs/openpbs/blob/master/doc/man1/pbs_resources.7B
-func (s *PbsScheduler) GetJobResources() *ResourceSpec {
+func pbsJobResources() *ResourceSpec {
 	if _, ok := os.LookupEnv(jobenv.PBS.Job); !ok {
 		return nil
 	}
@@ -1213,7 +1162,7 @@ const (
 //   - A job the server does not know is JobNotFound.
 //   - An ended job is read from the job history.
 //   - Any other failure is an error, since it says nothing about the job.
-func (p *PbsScheduler) States(ctx context.Context, ids []string) (map[string]JobState, error) {
+func (p *pbsClient) States(ctx context.Context, ids []string) (map[string]JobState, error) {
 	if p.qstatBin == "" {
 		return nil, NewClusterError("PBS", "job status", fmt.Errorf("qstat not found"))
 	}
@@ -1262,15 +1211,10 @@ func pbsJobState(out string) JobState {
 }
 
 // Cancel runs qdel for each job.
-func (p *PbsScheduler) Cancel(ctx context.Context, ids []string) ([]CancelResult, error) {
+func (p *pbsClient) Cancel(ctx context.Context, ids []string) ([]CancelResult, error) {
 	qdelBin := siblingBin(p.qsubBin, "qdel")
 	if qdelBin == "" {
 		return nil, NewClusterError("PBS", "cancel jobs", fmt.Errorf("qdel not found"))
 	}
 	return cancelEach(ctx, "PBS", qdelBin, ids)
-}
-
-// newPbsParser returns a scheduler that only reads directives, with no scheduler installed.
-func newPbsParser() *PbsScheduler {
-	return &PbsScheduler{directiveRe: regexp.MustCompile(`^\s*#PBS\s+(.+)$`)}
 }

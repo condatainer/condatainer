@@ -12,10 +12,10 @@ import (
 	"time"
 )
 
-// newTestHTCondorScheduler creates an HTCondor scheduler instance for testing
+// newTestHTCondorClient creates an HTCondor scheduler instance for testing
 // without requiring condor_submit to be installed
-func newTestHTCondorScheduler() *HTCondorScheduler {
-	return &HTCondorScheduler{
+func newTestHTCondorClient() *htcondorClient {
+	return &htcondorClient{
 		condorSubmitBin: "/usr/bin/condor_submit", // fake path for testing
 		condorQBin:      "/usr/bin/condor_q",      // fake path for testing
 		condorStatusBin: "/usr/bin/condor_status", // fake path for testing
@@ -525,7 +525,7 @@ func TestHTCondorResourceParsing(t *testing.T) {
 	}
 }
 
-func TestHTCondorGetJobResources(t *testing.T) {
+func TestHTCondorJobResources(t *testing.T) {
 	ad := func(t *testing.T, lines string) {
 		t.Helper()
 		path := filepath.Join(t.TempDir(), ".job.ad")
@@ -537,7 +537,7 @@ func TestHTCondorGetJobResources(t *testing.T) {
 
 	t.Run("not in job", func(t *testing.T) {
 		clearJobEnvVars(t)
-		if res := kindOf(SchedulerHTCondor).used(); res != nil {
+		if res := KindOf(SchedulerHTCondor).Resources(); res != nil {
 			t.Fatalf("expected nil, got %+v", res)
 		}
 	})
@@ -546,7 +546,7 @@ func TestHTCondorGetJobResources(t *testing.T) {
 		clearJobEnvVars(t)
 		ad(t, "RequestCpus = 2\nRequestMemory = 1500\nCpusProvisioned = 2\nMemoryProvisioned = 1536\nGpusProvisioned = 2\nRequestGPUs = 2\n")
 		t.Setenv("CUDA_VISIBLE_DEVICES", "GPU-a,GPU-b")
-		res := kindOf(SchedulerHTCondor).used()
+		res := KindOf(SchedulerHTCondor).Resources()
 		if res == nil || res.CpusPerTask != 2 || res.MemPerNodeMB != 1536 || res.Gpu == nil || res.Gpu.Count != 2 {
 			t.Errorf("res = %+v", res)
 		}
@@ -555,7 +555,7 @@ func TestHTCondorGetJobResources(t *testing.T) {
 	t.Run("the request without provisioned values", func(t *testing.T) {
 		clearJobEnvVars(t)
 		ad(t, "RequestCpus = 4\nRequestMemory = 8192\n")
-		res := kindOf(SchedulerHTCondor).used()
+		res := KindOf(SchedulerHTCondor).Resources()
 		if res == nil || res.CpusPerTask != 4 || res.MemPerNodeMB != 8192 || res.Gpu != nil {
 			t.Errorf("res = %+v", res)
 		}
@@ -564,7 +564,7 @@ func TestHTCondorGetJobResources(t *testing.T) {
 	t.Run("a memory expression is not a size", func(t *testing.T) {
 		clearJobEnvVars(t)
 		ad(t, "RequestCpus = 1\nRequestMemory = ifthenelse(MemoryUsage =!= undefined,MemoryUsage,128)\n")
-		if res := kindOf(SchedulerHTCondor).used(); res == nil || res.CpusPerTask != 1 || res.MemPerNodeMB != 0 {
+		if res := KindOf(SchedulerHTCondor).Resources(); res == nil || res.CpusPerTask != 1 || res.MemPerNodeMB != 0 {
 			t.Errorf("res = %+v", res)
 		}
 	})
@@ -573,7 +573,7 @@ func TestHTCondorGetJobResources(t *testing.T) {
 		clearJobEnvVars(t)
 		ad(t, "CpusProvisioned = 1\nMemoryProvisioned = 128\nGpusProvisioned = 0\n")
 		t.Setenv("CUDA_VISIBLE_DEVICES", "10000")
-		if res := kindOf(SchedulerHTCondor).used(); res == nil || res.Gpu != nil {
+		if res := KindOf(SchedulerHTCondor).Resources(); res == nil || res.Gpu != nil {
 			t.Errorf("res = %+v", res)
 		}
 	})
@@ -790,59 +790,6 @@ func TestHTCondorDefaultNodesTasks(t *testing.T) {
 	}
 }
 
-func TestHTCondorIsAvailable(t *testing.T) {
-	t.Run("with binary", func(t *testing.T) {
-		htcondor := newTestHTCondorScheduler()
-		if !htcondor.IsAvailable() {
-			t.Error("Expected IsAvailable to return true when binary is set")
-		}
-	})
-
-	t.Run("no binary", func(t *testing.T) {
-		htcondor := &HTCondorScheduler{}
-		if htcondor.IsAvailable() {
-			t.Error("Expected IsAvailable to return false when no binary is set")
-		}
-	})
-}
-
-func TestHTCondorIsInsideJob(t *testing.T) {
-	t.Run("inside job", func(t *testing.T) {
-		clearJobEnvVars(t)
-		t.Setenv("_CONDOR_JOB_AD", "/tmp/condor_job_ad")
-		htcondor := newTestHTCondorScheduler()
-		if !htcondor.IsInsideJob() {
-			t.Error("Expected IsInsideJob to return true when _CONDOR_JOB_AD is set")
-		}
-	})
-
-	t.Run("not in job", func(t *testing.T) {
-		clearJobEnvVars(t)
-		htcondor := newTestHTCondorScheduler()
-		if htcondor.IsInsideJob() {
-			t.Error("Expected IsInsideJob to return false when _CONDOR_JOB_AD is not set")
-		}
-	})
-}
-
-func TestHTCondorGetInfo(t *testing.T) {
-	clearJobEnvVars(t)
-	htcondor := newTestHTCondorScheduler()
-
-	if htcondor.GetType() != SchedulerHTCondor {
-		t.Errorf("GetType() = %q; want %q", htcondor.GetType(), SchedulerHTCondor)
-	}
-	if htcondor.GetBinary() != "/usr/bin/condor_submit" {
-		t.Errorf("GetBinary() = %q; want %q", htcondor.GetBinary(), "/usr/bin/condor_submit")
-	}
-	if htcondor.IsInsideJob() {
-		t.Error("IsInsideJob() should be false")
-	}
-	if !htcondor.IsAvailable() {
-		t.Error("IsAvailable() should be true")
-	}
-}
-
 func TestHTCondorReadsAScript(t *testing.T) {
 	tmpDir := t.TempDir()
 
@@ -944,7 +891,7 @@ func TestHTCondorSubmitRefusesDependencies(t *testing.T) {
 	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	sched := &HTCondorScheduler{condorSubmitBin: bin, jobIDRe: regexp.MustCompile(`submitted to cluster (\d+)`)}
+	sched := &htcondorClient{condorSubmitBin: bin, jobIDRe: regexp.MustCompile(`submitted to cluster (\d+)`)}
 
 	deps := []Dependency{{Type: DependencyAfterOK, JobIDs: []string{"5"}}}
 	if _, err := sched.Submit(t.Context(), "job.sub", deps); err == nil {
@@ -970,20 +917,20 @@ func writeJobAd(t *testing.T) string {
 }
 
 func TestHTCondorCurrentJobID(t *testing.T) {
-	h := newTestHTCondorScheduler()
+	k := KindOf(SchedulerHTCondor)
 
 	t.Run("outside a job", func(t *testing.T) {
 		t.Setenv("_CONDOR_JOB_AD", "")
-		if got := h.GetCurrentJobID(); got != "" {
-			t.Errorf("GetCurrentJobID = %q; want empty", got)
+		if got := k.JobID(); got != "" {
+			t.Errorf("JobID = %q; want empty", got)
 		}
 	})
 
 	// Submit returns the cluster ID, so that is the ID a running job compares against.
 	t.Run("cluster ID from the job ad", func(t *testing.T) {
 		t.Setenv("_CONDOR_JOB_AD", writeJobAd(t))
-		if got := h.GetCurrentJobID(); got != "42" {
-			t.Errorf("GetCurrentJobID = %q; want 42", got)
+		if got := k.JobID(); got != "42" {
+			t.Errorf("JobID = %q; want 42", got)
 		}
 	})
 
@@ -993,8 +940,8 @@ func TestHTCondorCurrentJobID(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Setenv("_CONDOR_JOB_AD", path)
-		if got := h.GetCurrentJobID(); got != "" {
-			t.Errorf("GetCurrentJobID = %q; want empty", got)
+		if got := k.JobID(); got != "" {
+			t.Errorf("JobID = %q; want empty", got)
 		}
 	})
 }
@@ -1003,7 +950,7 @@ func TestHTCondorCurrentJobID(t *testing.T) {
 func TestHTCondorJobIDExpressions(t *testing.T) {
 	t.Setenv("_CONDOR_JOB_AD", writeJobAd(t))
 	for _, tt := range []struct{ name, expr, want string }{
-		{"cluster", newTestHTCondorScheduler().JobIDEnvExpr(), "42"},
+		{"cluster", KindOf(SchedulerHTCondor).JobIDExpr, "42"},
 		{"label", jobAdLabelExpr, "42.3"},
 		{"process", jobAdExpr("ProcId"), "3"},
 	} {
@@ -1106,7 +1053,7 @@ func TestHTCondorPoolIsOneDefaultPartition(t *testing.T) {
 	if len(pool.gpus) != 1 || pool.gpus[0].Total != 1 || pool.gpus[0].Partition != "default" {
 		t.Errorf("gpus = %+v", pool.gpus)
 	}
-	h := newTestHTCondorScheduler()
+	h := newTestHTCondorClient()
 	limits := h.getClusterLimits(context.Background(), pool)
 	if len(limits) != 1 {
 		t.Fatalf("limits = %+v", limits)

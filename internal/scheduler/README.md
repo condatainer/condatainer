@@ -222,12 +222,17 @@ Both sides.
 
 ## Running inside a job
 
-- `JobExecCommand` gives the prefix that runs a process on a running job's node, for the dashboard's scheduler connect mode.
-- Only SLURM has one. The others return `ErrExecUnsupported`, since none has a command verified to work from outside the job.
+- `NodeExec` runs a process on a running job's node, for the dashboard's scheduler connect mode.
+- Only SLURM has it, since no other scheduler has a command verified to work from outside the job.
 
 ## Schedulers
 
-- `kinds` is the one list of schedulers, in search order. A new scheduler is a row in it.
+- What is known without a cluster is a `Kind`. What runs a scheduler command is a `Client`.
+  - A script is read and written on a machine that has no scheduler, so neither may need a `Client`.
+  - A `Client` exists only when its submit command was found, so no caller asks whether it is available.
+- A feature that only some schedulers have is an interface of its own (`JobLister`, `NodeExec`), not a method that fails on the others.
+- `cmd` asks a field of the `Kind`, such as `MultiRank`, and never compares a scheduler's name. A new scheduler then needs no edit there.
+- `kinds` is the one list of schedulers, in search order. A new scheduler is a `Kind` in it.
   - `jobenv` keeps its own list, since it may import no other package. A test holds the two together.
 - One function writes every job script, and a row supplies only what its scheduler does differently.
   - A fix to the shared text reaches the schedulers that nobody here can run.

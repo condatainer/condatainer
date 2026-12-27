@@ -157,7 +157,7 @@ func CurrentJobResources() *ResourceSpec {
 		return res
 	}
 	if sched := ActiveScheduler(); sched != nil {
-		return sched.GetJobResources()
+		return sched.Kind().Resources()
 	}
 	return jobEnvResources()
 }
@@ -167,7 +167,7 @@ func CurrentJobResources() *ResourceSpec {
 func jobEnvResources() *ResourceSpec {
 	for _, k := range kinds {
 		if _, ok := os.LookupEnv(k.env.Job); ok {
-			return k.used()
+			return k.Resources()
 		}
 	}
 	return nil

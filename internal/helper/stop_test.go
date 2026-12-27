@@ -12,13 +12,15 @@ import (
 // cancelScheduler is a SLURM that answers Cancel with err, and States with state and stateErr.
 // The embedded interface is nil, so a call to any other method fails the test loudly.
 type cancelScheduler struct {
-	scheduler.Scheduler
+	scheduler.Client
 	err      error
 	state    scheduler.JobState
 	stateErr error
 }
 
-func (c cancelScheduler) GetType() scheduler.SchedulerType { return scheduler.SchedulerSLURM }
+func (c cancelScheduler) Kind() *scheduler.Kind {
+	return scheduler.KindOf(scheduler.SchedulerSLURM)
+}
 
 func (c cancelScheduler) Cancel(_ context.Context, ids []string) ([]scheduler.CancelResult, error) {
 	if c.err != nil {

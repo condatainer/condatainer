@@ -594,7 +594,7 @@ func TestJobScriptMakesTheTmpParentPrivate(t *testing.T) {
 
 // The job's tmp dir is <node-local dir>/cnt-$USER/<id>, and the cnt-$USER level is 0700 whatever the node-local dir is.
 func TestJobScriptTmpDirIsUnderAPrivateLevel(t *testing.T) {
-	body := buildHelperCommandBody("/opt/cnt/condatainer", "run-1", "x", "/", "/state", time.Hour, nil, &scheduler.SlurmScheduler{}, "true", nil, false, "")
+	body := buildHelperCommandBody("/opt/cnt/condatainer", "run-1", "x", "/", "/state", time.Hour, nil, cancelScheduler{}, "true", nil, false, "")
 	setup := body[:strings.Index(body, `mkdir -p "$CNT_HELPER_TMPDIR"`)]
 	nodeLocal := t.TempDir()
 	if err := os.Chmod(nodeLocal, 0o777); err != nil {

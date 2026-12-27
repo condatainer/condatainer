@@ -40,72 +40,40 @@ var slurmBlacklistedFlags = []string{
 	"hetjob",
 }
 
-// SlurmScheduler implements the Scheduler interface for SLURM
-type SlurmScheduler struct {
+// slurmClient is the Client of SLURM
+type slurmClient struct {
 	sbatchBin         string
 	sinfoCommand      string
 	srunCommand       string
-	directiveRe       *regexp.Regexp
 	jobIDRe           *regexp.Regexp
 	cachedClusterInfo *ClusterInfo
 }
 
-// NewSlurmScheduler runs SLURM through its commands, from the absolute path of sbatch.
-func NewSlurmScheduler(binPath string) *SlurmScheduler {
+// newSlurmClient runs SLURM through its commands, from the absolute path of sbatch.
+func newSlurmClient(binPath string) *slurmClient {
 	sinfoCmd := siblingBin(binPath, "sinfo")
 
-	return &SlurmScheduler{
+	return &slurmClient{
 		sbatchBin:    binPath,
 		sinfoCommand: sinfoCmd,
 		srunCommand:  siblingBin(binPath, "srun"),
-		directiveRe:  regexp.MustCompile(`^\s*#SBATCH\s+(.+)$`),
 		jobIDRe:      regexp.MustCompile(`Submitted batch job (\d+)`),
 	}
 }
 
-// JobIDVar returns the name of the SLURM job ID environment variable.
-func (s *SlurmScheduler) JobIDVar() string { return jobenv.Slurm.JobID }
-
-// GetCurrentJobID returns the SLURM job ID of the currently running job, or "".
-func (s *SlurmScheduler) GetCurrentJobID() string { return os.Getenv(s.JobIDVar()) }
-func (s *SlurmScheduler) JobIDEnvExpr() string    { return "${" + s.JobIDVar() + "}" }
-
-// NodeNameEnvExpr is the name the node is registered under.
-func (s *SlurmScheduler) NodeNameEnvExpr() string { return "${SLURMD_NODENAME}" }
-
-// TmpDirVar returns the name of the SLURM per-job node-local tmpdir env var.
-func (s *SlurmScheduler) TmpDirVar() string { return jobenv.Slurm.TmpDir }
-
-// GetTmpDir returns the SLURM node-local tmp directory for the current job, or "".
-func (s *SlurmScheduler) GetTmpDir() string { return os.Getenv(s.TmpDirVar()) }
-
 // JobExecCommand returns the srun prefix that starts a step inside a running job.
-func (s *SlurmScheduler) JobExecCommand(jobID string) ([]string, error) {
+func (s *slurmClient) JobExecCommand(jobID string) ([]string, error) {
 	if s.srunCommand == "" {
 		return nil, fmt.Errorf("%w: srun not found", ErrExecUnsupported)
 	}
 	return []string{s.srunCommand, "--jobid", jobID, "--overlap", "--nodes=1", "--ntasks=1"}, nil
 }
 
-// IsAvailable checks if the SLURM binary is present on this system.
-func (s *SlurmScheduler) IsAvailable() bool {
-	return s.sbatchBin != ""
-}
+func (s *slurmClient) Kind() *Kind { return KindOf(SchedulerSLURM) }
+func (s *slurmClient) Bin() string { return s.sbatchBin }
 
-// IsInsideJob returns true if the current process is running inside a SLURM job.
-func (s *SlurmScheduler) IsInsideJob() bool {
-	_, ok := os.LookupEnv(jobenv.Slurm.Job)
-	return ok
-}
-
-func (s *SlurmScheduler) GetType() SchedulerType { return SchedulerSLURM }
-func (s *SlurmScheduler) GetBinary() string      { return s.sbatchBin }
-
-// GetVersion returns the SLURM version string, or "" on failure.
-func (s *SlurmScheduler) GetVersion(ctx context.Context) string {
-	if s.sbatchBin == "" {
-		return ""
-	}
+// Version returns the SLURM version string, or "" on failure.
+func (s *slurmClient) Version(ctx context.Context) string {
 	version, err := s.getSlurmVersion(ctx)
 	if err != nil {
 		return ""
@@ -114,7 +82,7 @@ func (s *SlurmScheduler) GetVersion(ctx context.Context) string {
 }
 
 // getSlurmVersion attempts to get the SLURM version
-func (s *SlurmScheduler) getSlurmVersion(ctx context.Context) (string, error) {
+func (s *slurmClient) getSlurmVersion(ctx context.Context) (string, error) {
 	output, err := runCommand(ctx, "SLURM", "get-version", s.sbatchBin, "--version")
 	if err != nil {
 		return "", err
@@ -130,38 +98,31 @@ func (s *SlurmScheduler) getSlurmVersion(ctx context.Context) (string, error) {
 	return versionStr, nil
 }
 
-// ReadScriptSpecs parses #SBATCH directives from a build script
-func (s *SlurmScheduler) ReadScriptSpecs(scriptPath string) (*ScriptSpecs, error) {
-	lines, err := readFileLines(scriptPath)
-	if err != nil {
-		return nil, err
-	}
-	return s.readLines(scriptPath, lines)
+// parseSlurm reads the directives of a script.
+func parseSlurm(scriptPath string, lines []string) (*ScriptSpecs, error) {
+	lines = headerLines(scriptPath, lines, slurmDirectiveLines)
+	return parseScript(scriptPath, lines, slurmDirectiveLines, parseSlurmControl, parseSlurmResources)
 }
 
-// readLines is ReadScriptSpecs on the lines of a script.
-func (s *SlurmScheduler) readLines(scriptPath string, lines []string) (*ScriptSpecs, error) {
-	lines = headerLines(scriptPath, lines, s.extractDirectives)
-	return parseScript(scriptPath, lines, s.extractDirectives, s.parseRuntimeConfig, s.parseResourceSpec)
-}
+var slurmDirectiveRe = regexp.MustCompile(`^\s*#SBATCH\s+(.+)$`)
 
 // slurmAttached is a short sbatch option that takes a value, with the value joined to it.
 var slurmAttached = regexp.MustCompile(`^-[aAbBcCdDeFGiJLmMnNopqStwx][^\s=]`)
 
-// extractDirectives returns the options of the #SBATCH lines, one each.
-func (s *SlurmScheduler) extractDirectives(lines []string) []string {
+// slurmDirectiveLines returns the options of the #SBATCH lines, one each.
+func slurmDirectiveLines(lines []string) []string {
 	var out []string
 	for _, line := range lines {
-		if m := s.directiveRe.FindStringSubmatch(line); m != nil {
+		if m := slurmDirectiveRe.FindStringSubmatch(line); m != nil {
 			out = append(out, splitDirective(stripInlineComment(m[1]), slurmAttached)...)
 		}
 	}
 	return out
 }
 
-// parseRuntimeConfig consumes job control directives (name, I/O, email) from the directive list.
+// parseSlurmControl consumes job control directives (name, I/O, email) from the directive list.
 // Returns the populated RuntimeConfig, unconsumed directives, and any critical error.
-func (s *SlurmScheduler) parseRuntimeConfig(directives []string) (RuntimeConfig, []string, error) {
+func parseSlurmControl(directives []string) (RuntimeConfig, []string, error) {
 	var rc RuntimeConfig
 	var unconsumed []string
 
@@ -224,12 +185,12 @@ func (s *SlurmScheduler) parseRuntimeConfig(directives []string) (RuntimeConfig,
 	return rc, unconsumed, nil
 }
 
-// parseResourceSpec consumes the compute resource directives and returns the ResourceSpec with the unused directives.
+// parseSlurmResources consumes the compute resource directives and returns the ResourceSpec with the unused directives.
 //   - It returns nil on a blacklisted flag or an unresolvable interdependency.
 //   - A memory of zero, which is all of the node's, and no time limit have no field in the spec. They pass through as written.
 //   - Phase 1 scans every directive into temporaries.
 //   - Phase 2 resolves in dependency order: Nodes and Tasks, GPU, CPU, memory, time.
-func (s *SlurmScheduler) parseResourceSpec(directives []string) (*ResourceSpec, []string, error) {
+func parseSlurmResources(directives []string) (*ResourceSpec, []string, error) {
 	defaults := GetSpecDefaults()
 
 	// ── Phase 1: Scan ────────────────────────────────────────────────────────
@@ -525,11 +486,6 @@ func (s *SlurmScheduler) parseResourceSpec(directives []string) (*ResourceSpec, 
 	return rs, unconsumed, nil
 }
 
-// CreateScriptWithSpec writes the SLURM job script and returns its path.
-func (s *SlurmScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string) (string, error) {
-	return writeJobScript(kindOf(SchedulerSLURM), jobSpec, outputDir)
-}
-
 // slurmDirectives are the #SBATCH lines of a job, without the prefix.
 func slurmDirectives(job *JobSpec) ([]string, error) {
 	specs := job.Specs
@@ -708,7 +664,7 @@ func buildSlurmSubmitArgs(deps []Dependency, scriptPath string) []string {
 	return args
 }
 
-func (s *SlurmScheduler) Submit(ctx context.Context, scriptPath string, deps []Dependency) (string, error) {
+func (s *slurmClient) Submit(ctx context.Context, scriptPath string, deps []Dependency) (string, error) {
 	if err := CheckDependencies(SchedulerSLURM, deps); err != nil {
 		return "", err
 	}
@@ -730,8 +686,8 @@ func (s *SlurmScheduler) Submit(ctx context.Context, scriptPath string, deps []D
 	return jobID, nil
 }
 
-// GetClusterInfo retrieves SLURM cluster configuration. A failed sinfo call is returned and not cached.
-func (s *SlurmScheduler) GetClusterInfo(ctx context.Context) (*ClusterInfo, error) {
+// ClusterInfo retrieves SLURM cluster configuration. A failed sinfo call is returned and not cached.
+func (s *slurmClient) ClusterInfo(ctx context.Context) (*ClusterInfo, error) {
 	if s.cachedClusterInfo != nil {
 		return s.cachedClusterInfo, nil
 	}
@@ -756,7 +712,7 @@ func (s *SlurmScheduler) GetClusterInfo(ctx context.Context) (*ClusterInfo, erro
 
 // getPartitions queries SLURM for every partition's state, time limits, node shape and GPUs in one sinfo call.
 // It never passes -N, which lists a row per node per partition and is far slower on a large cluster.
-func (s *SlurmScheduler) getPartitions(ctx context.Context) ([]ResourceLimits, []GpuInfo, error) {
+func (s *slurmClient) getPartitions(ctx context.Context) ([]ResourceLimits, []GpuInfo, error) {
 	// %P=partition (* marks the default) %a=state %l=max time %s=job size
 	// %c=CPUs/node %m=mem/node(MB) %G=GRES %F=nodes and %C=CPUs allocated/idle/other/total
 	output, err := runCommandEnv(ctx, slurmToolEnv("SINFO_", false), "SLURM", "query-partitions", s.sinfoCommand, "-e", "-o", sinfoPartitionFormat, "--noheader")
@@ -1041,12 +997,12 @@ func formatSlurmTimeSpec(d time.Duration) string {
 	return units.FormatHMS(d)
 }
 
-// GetJobResources reads allocated resources from SLURM environment variables.
+// slurmJobResources reads allocated resources from SLURM environment variables.
 //   - Fields with value 0 were not exposed by SLURM.
 //   - SLURM_CPUS_PER_TASK is set only when the job asked for CPUs per task.
 //   - SLURM_MEM_PER_CPU and SLURM_MEM_PER_NODE (MB) follow --mem-per-cpu and --mem. A job with both reads per CPU, which a per-node figure SLURM derives can disagree with.
 //   - https://slurm.schedmd.com/sbatch.html#SECTION_OUTPUT-ENVIRONMENT-VARIABLES
-func (s *SlurmScheduler) GetJobResources() *ResourceSpec {
+func slurmJobResources() *ResourceSpec {
 	if _, ok := os.LookupEnv(jobenv.Slurm.Job); !ok {
 		return nil
 	}
@@ -1083,11 +1039,6 @@ func slurmNoTimeLimit(value string) bool {
 	}
 	d, err := readSlurmTime(value)
 	return err == nil && d == 0
-}
-
-// newSlurmParser returns a scheduler that only reads directives, with no scheduler installed.
-func newSlurmParser() *SlurmScheduler {
-	return &SlurmScheduler{directiveRe: regexp.MustCompile(`^\s*#SBATCH\s+(.+)$`)}
 }
 
 // slurmNodelistCount counts the nodes a --nodelist value names. It reports false for a file name.

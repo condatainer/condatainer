@@ -366,11 +366,11 @@ func (r *proxyRegistry) establish(node, connect, jobID, appSocket string) (inter
 // establishExec runs this binary's relay inside running job jobID through the
 // active scheduler; the binary must be readable at the same path on the node.
 func (r *proxyRegistry) establishExec(jobID string) (internalproxy.DialFunc, func(), <-chan struct{}, error) {
-	sched := scheduler.ActiveScheduler()
-	if sched == nil || jobID == "" {
+	node, ok := scheduler.ActiveScheduler().(scheduler.NodeExec)
+	if !ok || jobID == "" {
 		return nil, nil, nil, scheduler.ErrExecUnsupported
 	}
-	prefix, err := sched.JobExecCommand(jobID)
+	prefix, err := node.JobExecCommand(jobID)
 	if err != nil {
 		return nil, nil, nil, err
 	}

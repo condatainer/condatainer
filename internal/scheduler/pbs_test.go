@@ -5,20 +5,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 )
-
-func newTestPbsScheduler() *PbsScheduler {
-	return &PbsScheduler{
-		qsubBin:     "/usr/bin/qsub",
-		directiveRe: regexp.MustCompile(`^\s*#PBS\s+(.+)$`),
-		jobIDRe:     regexp.MustCompile(`^(\d+\..*|^\d+)$`),
-	}
-}
 
 // Test that scheduler uses outputDir for log files
 func TestPbsCreateScriptUsesOutputDir(t *testing.T) {
@@ -608,59 +599,6 @@ func TestPbsMemoryParsing(t *testing.T) {
 
 }
 
-func TestPbsIsAvailable(t *testing.T) {
-	t.Run("with binary", func(t *testing.T) {
-		pbs := newTestPbsScheduler()
-		if !pbs.IsAvailable() {
-			t.Error("Expected IsAvailable to return true when binary is set")
-		}
-	})
-
-	t.Run("no binary", func(t *testing.T) {
-		pbs := &PbsScheduler{}
-		if pbs.IsAvailable() {
-			t.Error("Expected IsAvailable to return false when no binary is set")
-		}
-	})
-}
-
-func TestPbsIsInsideJob(t *testing.T) {
-	t.Run("inside job", func(t *testing.T) {
-		clearJobEnvVars(t)
-		t.Setenv("PBS_JOBID", "67890.pbs-server")
-		pbs := newTestPbsScheduler()
-		if !pbs.IsInsideJob() {
-			t.Error("Expected IsInsideJob to return true when PBS_JOBID is set")
-		}
-	})
-
-	t.Run("not in job", func(t *testing.T) {
-		clearJobEnvVars(t)
-		pbs := newTestPbsScheduler()
-		if pbs.IsInsideJob() {
-			t.Error("Expected IsInsideJob to return false when PBS_JOBID is not set")
-		}
-	})
-}
-
-func TestPbsGetInfo(t *testing.T) {
-	clearJobEnvVars(t)
-	pbs := newTestPbsScheduler()
-
-	if pbs.GetType() != SchedulerPBS {
-		t.Errorf("GetType() = %q; want %q", pbs.GetType(), SchedulerPBS)
-	}
-	if pbs.GetBinary() != "/usr/bin/qsub" {
-		t.Errorf("GetBinary() = %q; want %q", pbs.GetBinary(), "/usr/bin/qsub")
-	}
-	if pbs.IsInsideJob() {
-		t.Error("IsInsideJob() should be false")
-	}
-	if !pbs.IsAvailable() {
-		t.Error("IsAvailable() should be true")
-	}
-}
-
 func TestPbsReadsAScript(t *testing.T) {
 	tmpDir := t.TempDir()
 
@@ -1020,11 +958,11 @@ func TestPbsScriptWalltime(t *testing.T) {
 	}
 }
 
-func TestPbsGetJobResources(t *testing.T) {
+func TestPbsJobResources(t *testing.T) {
 
 	t.Run("not in job", func(t *testing.T) {
 		clearJobEnvVars(t)
-		if res := kindOf(SchedulerPBS).used(); res != nil {
+		if res := KindOf(SchedulerPBS).Resources(); res != nil {
 			t.Fatalf("expected nil, got %+v", res)
 		}
 	})
@@ -1035,7 +973,7 @@ func TestPbsGetJobResources(t *testing.T) {
 		t.Setenv("NCPUS", "8")
 		t.Setenv("CUDA_VISIBLE_DEVICES", "0,1,2")
 
-		res := kindOf(SchedulerPBS).used()
+		res := KindOf(SchedulerPBS).Resources()
 		if res == nil {
 			t.Fatal("expected non-nil")
 		}
@@ -1053,7 +991,7 @@ func TestPbsGetJobResources(t *testing.T) {
 		t.Setenv("NCPUS", "2") // cpus per task (ompthreads per chunk)
 		t.Setenv("PBS_NODEFILE", nodeFile(t, "a", "a", "b", "b", "b"))
 
-		res := kindOf(SchedulerPBS).used()
+		res := KindOf(SchedulerPBS).Resources()
 		if res == nil {
 			t.Fatal("expected non-nil")
 		}
@@ -1073,7 +1011,7 @@ func TestPbsGetJobResources(t *testing.T) {
 		t.Setenv("PBS_JOBID", "67890")
 		t.Setenv("NCPUS", "12")
 
-		res := kindOf(SchedulerPBS).used()
+		res := KindOf(SchedulerPBS).Resources()
 		if res == nil {
 			t.Fatal("expected non-nil")
 		}
@@ -1087,7 +1025,7 @@ func TestPbsGetJobResources(t *testing.T) {
 		t.Setenv("PBS_JOBID", "67890")
 		t.Setenv("NCPUS", "4")
 
-		res := kindOf(SchedulerPBS).used()
+		res := KindOf(SchedulerPBS).Resources()
 		if res == nil {
 			t.Fatal("expected non-nil")
 		}
@@ -1108,7 +1046,7 @@ func TestPbsGetJobResources(t *testing.T) {
 		t.Setenv("NCPUS", "not-a-number")
 		t.Setenv("PBS_VMEM", "-100")
 
-		res := kindOf(SchedulerPBS).used()
+		res := KindOf(SchedulerPBS).Resources()
 		if res == nil {
 			t.Fatal("expected non-nil")
 		}
@@ -1545,9 +1483,9 @@ func TestPbsSelectExtra(t *testing.T) {
 }
 
 // The helper's job ID keeps the server, the same ID qsub printed at submit.
-func TestPbsJobIDEnvExprKeepsTheServer(t *testing.T) {
+func TestPbsJobIDExprKeepsTheServer(t *testing.T) {
 	t.Setenv("PBS_JOBID", "123[4].pbs-server")
-	out, err := exec.Command("bash", "-c", `echo "`+(&PbsScheduler{}).JobIDEnvExpr()+`"`).Output()
+	out, err := exec.Command("bash", "-c", `echo "`+KindOf(SchedulerPBS).JobIDExpr+`"`).Output()
 	if err != nil {
 		t.Fatal(err)
 	}

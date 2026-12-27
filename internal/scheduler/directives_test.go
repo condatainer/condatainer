@@ -10,7 +10,7 @@ import (
 // writtenDirectives reads a script with the given directives and returns those of the job script written for it, or nil when it does not parse.
 func writtenDirectives(t *testing.T, s SchedulerType, lines ...string) (*ScriptSpecs, []string) {
 	t.Helper()
-	k := kindOf(s)
+	k := KindOf(s)
 	specs, err := k.parse("job.sh", append([]string{"#!/bin/bash"}, lines...))
 	if err != nil {
 		t.Fatalf("%q: %v", lines, err)

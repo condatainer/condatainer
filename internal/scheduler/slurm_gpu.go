@@ -18,7 +18,7 @@ var sinfoGpuFields = []squeueField{
 
 // addIdleGpus fills the idle GPUs of the node types that have GPUs. It makes one grouped sinfo call over the
 // partitions that have GPUs, and none when no partition has. A call that fails leaves the figures unreported.
-func (s *SlurmScheduler) addIdleGpus(ctx context.Context, limits []ResourceLimits) {
+func (s *slurmClient) addIdleGpus(ctx context.Context, limits []ResourceLimits) {
 	var names []string
 	for _, l := range limits {
 		for _, t := range l.NodeTypes {

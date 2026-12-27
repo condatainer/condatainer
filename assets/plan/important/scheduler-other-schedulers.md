@@ -251,7 +251,7 @@ Commands:
 - Queue: `qstat -f`, or a field format. Array sub-jobs need `-t`. Your jobs only, by user.
 - Finished jobs: `qstat -x`, only when the site keeps history (`job_history_enable`).
 - Cancel: `qdel <ids>`.
-- Partitions: `qstat -Q`, `qstat -Qf`, `pbsnodes` (existing `GetClusterInfo`).
+- Partitions: `qstat -Q`, `qstat -Qf`, `pbsnodes` (existing `ClusterInfo`).
 
 Facts to build on:
 
@@ -295,7 +295,7 @@ Commands:
 - Queue: `bjobs`, with `-o` for chosen fields and `-json` where the version has it.
 - Finished jobs: `bjobs -a` for recent ones, then `bhist -l` for the record.
 - Cancel: `bkill <ids>`.
-- Partitions: `bqueues`, `bhosts` or `lshosts` (existing `GetClusterInfo`, untested).
+- Partitions: `bqueues`, `bhosts` or `lshosts` (existing `ClusterInfo`, untested).
 
 Facts to build on:
 
@@ -327,7 +327,7 @@ Commands:
 - Finished jobs: `condor_history <cluster.proc>`.
   - Or `condor_history -userlog <file>` on the `.condor.log` condatainer writes.
 - Cancel: `condor_rm <ids>`.
-- Partitions: `condor_status` (existing `GetClusterInfo`). There are no partitions as such.
+- Partitions: `condor_status` (existing `ClusterInfo`). There are no partitions as such.
 
 Facts to build on:
 

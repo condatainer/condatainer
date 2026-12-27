@@ -104,7 +104,7 @@ func TestPbsStatesTellsAGoneJobFromNoAnswer(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			state, err := StateOf(context.Background(), NewPbsScheduler(filepath.Join(dir, "qsub")), "5.srv")
+			state, err := StateOf(context.Background(), newPbsClient(filepath.Join(dir, "qsub")), "5.srv")
 			if state != c.want || (err == nil) != c.answered {
 				t.Errorf("state = %v, %v; want %v, answered %v", state, err, c.want, c.answered)
 			}
@@ -125,14 +125,14 @@ func TestAFailedToolIsAnError(t *testing.T) {
 	for _, name := range []string{"qstat", "bjobs", "condor_q", "qdel", "bkill", "condor_rm"} {
 		tool(name, fmt.Sprintf("echo '%s: no answer' >&2\nexit 1\n", name))
 	}
-	for _, s := range []Scheduler{
-		NewPbsScheduler(tool("qsub", "")), NewLsfScheduler(tool("bsub", "")), NewHTCondorScheduler(tool("condor_submit", "")),
+	for _, s := range []Client{
+		newPbsClient(tool("qsub", "")), newLsfClient(tool("bsub", "")), newHTCondorClient(tool("condor_submit", "")),
 	} {
 		if state, err := StateOf(context.Background(), s, "12"); err == nil || state != JobUnknown || !strings.Contains(err.Error(), "no answer") {
-			t.Errorf("%s: state %v, %v; want unknown and the tool's message", s.GetType(), state, err)
+			t.Errorf("%s: state %v, %v; want unknown and the tool's message", s.Kind().Type, state, err)
 		}
 		if err := CancelOne(context.Background(), s, "12"); err == nil || !strings.Contains(err.Error(), "no answer") {
-			t.Errorf("%s: cancel = %v; want the tool's message", s.GetType(), err)
+			t.Errorf("%s: cancel = %v; want the tool's message", s.Kind().Type, err)
 		}
 	}
 
@@ -140,19 +140,19 @@ func TestAFailedToolIsAnError(t *testing.T) {
 	tool("qstat", "exec sleep 5\n")
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
-	if state, err := StateOf(ctx, NewPbsScheduler(filepath.Join(dir, "qsub")), "12"); err == nil || state != JobUnknown {
+	if state, err := StateOf(ctx, newPbsClient(filepath.Join(dir, "qsub")), "12"); err == nil || state != JobUnknown {
 		t.Errorf("a caller's deadline: %v, %v", state, err)
 	}
 }
 
 func TestJobSchedulerIsOfTheJobsType(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
-	SetActiveScheduler(NewSlurmScheduler("/x/sbatch"))
+	SetActiveScheduler(newSlurmClient("/x/sbatch"))
 	t.Cleanup(ClearActiveScheduler)
 	if JobScheduler("slurm") == nil || JobScheduler("") == nil {
 		t.Error("the active scheduler is not given for its own type")
 	}
 	if s := JobScheduler("PBS"); s != nil {
-		t.Errorf("a PBS job is asked of %s", s.GetType())
+		t.Errorf("a PBS job is asked of %s", s.Kind().Type)
 	}
 }

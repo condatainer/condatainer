@@ -3,7 +3,6 @@ package scheduler
 
 import (
 	"bytes"
-	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -374,7 +373,7 @@ type Dependency struct {
 // unsupported dependency is refused rather than dropped or downgraded.
 func CheckDependencies(t SchedulerType, deps []Dependency) error {
 	var known []string
-	if k := kindOf(t); k != nil {
+	if k := KindOf(t); k != nil {
 		known = k.dependencies
 	}
 	for _, dep := range deps {
@@ -410,95 +409,6 @@ type JobSpec struct {
 	UniqueName     bool         // If true, the script is created only when its path is free; a taken path fails with os.ErrExist
 }
 
-// Scheduler defines the interface for job schedulers
-type Scheduler interface {
-	// IsAvailable checks if the scheduler binary is present on this system.
-	IsAvailable() bool
-
-	// IsInsideJob returns true if the current process is running inside a job
-	// of this specific scheduler type, based on scheduler-set environment variables.
-	IsInsideJob() bool
-
-	// ReadScriptSpecs parses scheduler-specific directives from a build script
-	// Returns ScriptSpecs with parsed scheduler directives (excludes #DEP and module directives)
-	ReadScriptSpecs(scriptPath string) (*ScriptSpecs, error)
-
-	// CreateScriptWithSpec generates a batch script with the given specifications
-	// Returns the path to the created script
-	CreateScriptWithSpec(spec *JobSpec, outputDir string) (string, error)
-
-	// Submit submits a job script with optional typed dependency list.
-	// Returns the job ID assigned by the scheduler.
-	Submit(ctx context.Context, scriptPath string, deps []Dependency) (string, error)
-
-	// GetClusterInfo retrieves cluster configuration (GPUs, limits). It asks the cluster once.
-	//   - An error means nothing was learned, and says why. It is not remembered, so the next call asks again.
-	//   - A scheduler that takes several queries returns what it learned when only some failed.
-	GetClusterInfo(ctx context.Context) (*ClusterInfo, error)
-
-	// GetType returns the scheduler type.
-	GetType() SchedulerType
-
-	// GetBinary returns the path to the scheduler binary.
-	GetBinary() string
-
-	// GetVersion runs the scheduler version command and returns the version string.
-	// Returns "" on failure. This is slow — only call when the result will be displayed.
-	GetVersion(ctx context.Context) string
-
-	// GetJobResources reads allocated resources from scheduler environment variables.
-	// Fields with value 0 were not exposed by the scheduler.
-	// Returns nil if not running inside a job of this scheduler type.
-	GetJobResources() *ResourceSpec
-
-	// States returns the state of each job the IDs name.
-	//   - JobNotFound says the scheduler answered and has no record of the job.
-	//   - An error means it did not answer for them all, so nothing is known.
-	States(ctx context.Context, ids []string) (map[string]JobState, error)
-
-	// GetCurrentJobID returns the job ID of the currently running job for this
-	// scheduler type, read from the scheduler-specific environment variable.
-	// Returns "" if not inside a job of this type.
-	GetCurrentJobID() string
-
-	// JobIDVar returns the name of the scheduler-assigned job ID environment
-	// variable (e.g. "SLURM_JOB_ID", "PBS_JOBID"). Returns "" if this scheduler
-	// does not expose a job ID variable.
-	JobIDVar() string
-
-	// JobIDEnvExpr returns a shell expression that expands to the job ID at
-	// runtime inside a submitted job (e.g. "${SLURM_JOB_ID}"). Used by the
-	// helper wrapper to set CNT_HELPER_JOB_ID scheduler-specifically.
-	// Derived from JobIDVar(), except on HTCondor, which reads the job ad.
-	JobIDEnvExpr() string
-
-	// NodeNameEnvExpr returns a shell expression that expands, inside a submitted job, to the
-	// name the scheduler gives the node the job runs on. It may expand to nothing.
-	NodeNameEnvExpr() string
-
-	// TmpDirVar returns the name of the scheduler-assigned per-job node-local tmpdir
-	// environment variable (e.g. "SLURM_TMPDIR", "PBS_TMPDIR"). Returns "" if this
-	// scheduler does not expose a per-job tmpdir variable.
-	TmpDirVar() string
-
-	// GetTmpDir returns the scheduler-assigned node-local tmp directory for the
-	// current job (e.g. SLURM_TMPDIR, PBS_TMPDIR). Returns "" if not in a job
-	// or if the scheduler does not expose a tmp directory variable.
-	GetTmpDir() string
-
-	// JobExecCommand returns the command prefix that runs a process on the node
-	// of a running job, with its stdin and stdout attached to the caller. The
-	// caller appends the program and its arguments. Returns ErrExecUnsupported
-	// when the scheduler has no such command.
-	JobExecCommand(jobID string) ([]string, error)
-
-	// Cancel cancels the current user's jobs the IDs name and returns a result for each ID, in order.
-	//   - An ID that is an array cancels every task, and a task ID cancels that task.
-	//   - A failure of the call itself, as opposed to one ID, is an error.
-	//   - A job that is already gone may be a CancelError. The caller asks States.
-	Cancel(ctx context.Context, ids []string) ([]CancelResult, error)
-}
-
 // ResolveResourceSpecFrom merges resources in priority order. The result is never nil.
 //   - defaults, then scriptSpecs.Spec when HasDirectives is true, then the non-zero fields of jobResources.
 //   - It tests HasDirectives, not Spec != nil. A script without directives gets Spec filled with scheduler defaults, which would replace the caller's.
@@ -524,7 +434,7 @@ func ResolveResourceSpec(jobResources *ResourceSpec, scriptSpecs *ScriptSpecs) *
 // or "" if not inside a scheduler job or no scheduler is configured.
 func CurrentJobID() string {
 	if s := ActiveScheduler(); s != nil {
-		return s.GetCurrentJobID()
+		return s.Kind().JobID()
 	}
 	return ""
 }
@@ -557,7 +467,7 @@ type ParsedScript struct {
 //   - A script written for one scheduler can run on another.
 func parseScriptAny(scriptPath string, lines []string, headers jobHeaders) (*ParsedScript, error) {
 	currentType := HostType()
-	if current := kindOf(currentType); current != nil {
+	if current := KindOf(currentType); current != nil {
 		if parsed, err := parseNativeScript(scriptPath, lines, current); err != nil || parsed != nil {
 			parsed, err = withHeaders(scriptPath, lines, parsed, err, headers)
 			return noteIgnoredSources(scriptPath, lines, parsed, err)
@@ -567,7 +477,7 @@ func parseScriptAny(scriptPath string, lines []string, headers jobHeaders) (*Par
 		return noteIgnoredSources(scriptPath, lines, parsed, err)
 	}
 	for _, k := range kinds {
-		if k.name == currentType {
+		if k.Type == currentType {
 			continue
 		}
 		if parsed, err := parseNativeScript(scriptPath, lines, k); err != nil || parsed != nil {
@@ -581,7 +491,7 @@ func parseScriptAny(scriptPath string, lines []string, headers jobHeaders) (*Par
 }
 
 // parseNativeScript reads the directives written for one scheduler, or returns nil when the script has none.
-func parseNativeScript(scriptPath string, lines []string, k *kind) (*ParsedScript, error) {
+func parseNativeScript(scriptPath string, lines []string, k *Kind) (*ParsedScript, error) {
 	if !strings.HasSuffix(scriptPath, k.parseOnly) {
 		return nil, nil
 	}
@@ -590,7 +500,7 @@ func parseNativeScript(scriptPath string, lines []string, k *kind) (*ParsedScrip
 		return nil, err
 	}
 	if specs != nil && HasSchedulerSpecs(specs) {
-		return &ParsedScript{Specs: specs, ScriptType: k.name, Native: true}, nil
+		return &ParsedScript{Specs: specs, ScriptType: k.Type, Native: true}, nil
 	}
 	return nil, nil
 }

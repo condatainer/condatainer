@@ -10,15 +10,14 @@ import (
 	"time"
 )
 
-// newTestLsfScheduler creates an LSF scheduler instance for testing
+// newTestLsfClient creates an LSF scheduler instance for testing
 // without requiring bsub to be installed
-func newTestLsfScheduler() *LsfScheduler {
-	return &LsfScheduler{
-		bsubBin:     "/usr/bin/bsub",
-		bjobsBin:    "/usr/bin/bjobs",
-		lshostsBin:  "/usr/bin/lshosts",
-		directiveRe: regexp.MustCompile(`^\s*#BSUB\s+(.+)$`),
-		jobIDRe:     regexp.MustCompile(`Job <(\d+)> is submitted`),
+func newTestLsfClient() *lsfClient {
+	return &lsfClient{
+		bsubBin:    "/usr/bin/bsub",
+		bjobsBin:   "/usr/bin/bjobs",
+		lshostsBin: "/usr/bin/lshosts",
+		jobIDRe:    regexp.MustCompile(`Job <(\d+)> is submitted`),
 	}
 }
 
@@ -1425,59 +1424,6 @@ func TestLsfNodeTaskRoundTrip(t *testing.T) {
 	}
 }
 
-func TestLsfIsAvailable(t *testing.T) {
-	t.Run("with binary", func(t *testing.T) {
-		lsf := newTestLsfScheduler()
-		if !lsf.IsAvailable() {
-			t.Error("Expected IsAvailable to return true when binary is set")
-		}
-	})
-
-	t.Run("no binary", func(t *testing.T) {
-		lsf := &LsfScheduler{}
-		if lsf.IsAvailable() {
-			t.Error("Expected IsAvailable to return false when no binary is set")
-		}
-	})
-}
-
-func TestLsfIsInsideJob(t *testing.T) {
-	t.Run("inside job", func(t *testing.T) {
-		clearJobEnvVars(t)
-		t.Setenv("LSB_JOBID", "99999")
-		lsf := newTestLsfScheduler()
-		if !lsf.IsInsideJob() {
-			t.Error("Expected IsInsideJob to return true when LSB_JOBID is set")
-		}
-	})
-
-	t.Run("not in job", func(t *testing.T) {
-		clearJobEnvVars(t)
-		lsf := newTestLsfScheduler()
-		if lsf.IsInsideJob() {
-			t.Error("Expected IsInsideJob to return false when LSB_JOBID is not set")
-		}
-	})
-}
-
-func TestLsfGetInfo(t *testing.T) {
-	clearJobEnvVars(t)
-	lsf := newTestLsfScheduler()
-
-	if lsf.GetType() != SchedulerLSF {
-		t.Errorf("GetType() = %q; want %q", lsf.GetType(), SchedulerLSF)
-	}
-	if lsf.GetBinary() != "/usr/bin/bsub" {
-		t.Errorf("GetBinary() = %q; want %q", lsf.GetBinary(), "/usr/bin/bsub")
-	}
-	if lsf.IsInsideJob() {
-		t.Error("IsInsideJob() should be false")
-	}
-	if !lsf.IsAvailable() {
-		t.Error("IsAvailable() should be true")
-	}
-}
-
 func TestLsfReadsAScript(t *testing.T) {
 	tmpDir := t.TempDir()
 
@@ -1534,11 +1480,11 @@ echo "Running job"
 	}
 }
 
-func TestLsfGetJobResources(t *testing.T) {
+func TestLsfJobResources(t *testing.T) {
 
 	t.Run("not in job", func(t *testing.T) {
 		clearJobEnvVars(t)
-		if res := kindOf(SchedulerLSF).used(); res != nil {
+		if res := KindOf(SchedulerLSF).Resources(); res != nil {
 			t.Fatalf("expected nil, got %+v", res)
 		}
 	})
@@ -1550,7 +1496,7 @@ func TestLsfGetJobResources(t *testing.T) {
 		t.Setenv("LSB_DJOB_NUMPROC", "32")
 		t.Setenv("CUDA_VISIBLE_DEVICES", "0")
 
-		res := kindOf(SchedulerLSF).used()
+		res := KindOf(SchedulerLSF).Resources()
 		if res == nil {
 			t.Fatal("expected non-nil")
 		}
@@ -1571,7 +1517,7 @@ func TestLsfGetJobResources(t *testing.T) {
 		t.Setenv("LSB_JOBID", "99999")
 		t.Setenv("LSB_MAX_NUM_PROCESSORS", "64")
 
-		res := kindOf(SchedulerLSF).used()
+		res := KindOf(SchedulerLSF).Resources()
 		if res == nil {
 			t.Fatal("expected non-nil")
 		}
@@ -1585,7 +1531,7 @@ func TestLsfGetJobResources(t *testing.T) {
 		t.Setenv("LSB_JOBID", "99999")
 		t.Setenv("LSB_DJOB_NUMPROC", "4")
 
-		res := kindOf(SchedulerLSF).used()
+		res := KindOf(SchedulerLSF).Resources()
 		if res == nil {
 			t.Fatal("expected non-nil")
 		}
@@ -1606,7 +1552,7 @@ func TestLsfGetJobResources(t *testing.T) {
 		t.Setenv("LSB_DJOB_NUMPROC", "not-a-number")
 		t.Setenv("LSB_MAX_MEM_RUSAGE", "-100")
 
-		res := kindOf(SchedulerLSF).used()
+		res := KindOf(SchedulerLSF).Resources()
 		if res == nil {
 			t.Fatal("expected non-nil")
 		}
@@ -1710,7 +1656,7 @@ func TestLsfSubmitKeepsArgumentsWhole(t *testing.T) {
 	if err := os.WriteFile(script, []byte("the script\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	lsf := newTestLsfScheduler()
+	lsf := newTestLsfClient()
 	lsf.bsubBin = stub
 	id, err := lsf.Submit(t.Context(), script, []Dependency{{Type: DependencyAfterOK, JobIDs: []string{"1", "2"}}})
 	if err != nil || id != "42" {

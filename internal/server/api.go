@@ -93,7 +93,7 @@ func (s *srv) handleStatus(w http.ResponseWriter, r *http.Request) {
 	hostname, _ := os.Hostname()
 	var schedType string
 	if sched := scheduler.ActiveScheduler(); sched != nil {
-		schedType = string(sched.GetType())
+		schedType = string(sched.Kind().Type)
 	}
 	writeJSON(w, map[string]interface{}{
 		"port":            s.port,

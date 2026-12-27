@@ -14,7 +14,7 @@ import (
 
 // lockScheduler is a SLURM that answers for the jobs it is told about and submits job "77". Nothing else of it is reached.
 type lockScheduler struct {
-	scheduler.Scheduler
+	scheduler.Client
 	current   string
 	jobs      map[string]scheduler.JobState
 	submitErr error
@@ -22,11 +22,12 @@ type lockScheduler struct {
 	submitted int
 }
 
-func (s *lockScheduler) GetType() scheduler.SchedulerType { return scheduler.SchedulerSLURM }
-
-func (s *lockScheduler) GetCurrentJobID() string { return s.current }
-
-func (s *lockScheduler) GetJobResources() *scheduler.ResourceSpec { return nil }
+func (s *lockScheduler) Kind() *scheduler.Kind {
+	k := *scheduler.KindOf(scheduler.SchedulerSLURM)
+	k.JobID = func() string { return s.current }
+	k.Resources = func() *scheduler.ResourceSpec { return nil }
+	return &k
+}
 
 func (s *lockScheduler) States(_ context.Context, ids []string) (map[string]scheduler.JobState, error) {
 	states := map[string]scheduler.JobState{}
@@ -40,10 +41,6 @@ func (s *lockScheduler) States(_ context.Context, ids []string) (map[string]sche
 	return states, nil
 }
 
-func (s *lockScheduler) CreateScriptWithSpec(*scheduler.JobSpec, string) (string, error) {
-	return "job.sh", nil
-}
-
 func (s *lockScheduler) Submit(context.Context, string, []scheduler.Dependency) (string, error) {
 	s.submitted++
 	if s.atSubmit != nil {
@@ -52,7 +49,7 @@ func (s *lockScheduler) Submit(context.Context, string, []scheduler.Dependency) 
 	return "77", s.submitErr
 }
 
-func useScheduler(t *testing.T, s scheduler.Scheduler) {
+func useScheduler(t *testing.T, s scheduler.Client) {
 	t.Helper()
 	previous := scheduler.ActiveScheduler()
 	scheduler.SetActiveScheduler(s)

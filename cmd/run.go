@@ -393,7 +393,7 @@ func runScript(cmd *cobra.Command, args []string) error {
 	// A dependency the scheduler cannot express is refused here, before any
 	// overlay is built or job submitted for this run.
 	if deps := runDependencies(); len(deps) > 0 && willSubmitRun(scriptSpecs) {
-		if err := scheduler.CheckDependencies(scheduler.ActiveScheduler().GetType(), deps); err != nil {
+		if err := scheduler.CheckDependencies(scheduler.ActiveScheduler().Kind().Type, deps); err != nil {
 			ExitWithError("%v", err)
 		}
 	}
@@ -889,8 +889,8 @@ func runRefusals(header runscript.Header, specs *scheduler.ScriptSpecs, arraySpe
 		reasons = append(reasons, logRefusals(specs)...)
 	}
 	if ranks := getNtasks(specs); ranks > 1 && willSubmitRun(specs) {
-		if scheduler.ActiveScheduler().GetType() == scheduler.SchedulerHTCondor {
-			reasons = append(reasons, fmt.Sprintf("HTCondor runs no job with more than one rank (%d ranks)", ranks))
+		if k := scheduler.ActiveScheduler().Kind(); !k.MultiRank {
+			reasons = append(reasons, fmt.Sprintf("%s runs no job with more than one rank (%d ranks)", k.Type, ranks))
 		} else if _, ok := detectMpi(); !ok {
 			reasons = append(reasons, fmt.Sprintf("%d ranks need mpiexec, which is not on PATH", ranks))
 		}
@@ -899,9 +899,9 @@ func runRefusals(header runscript.Header, specs *scheduler.ScriptSpecs, arraySpe
 }
 
 // logRefusals says which of a job's log paths is a folder.
-//   - PBS and LSF write a file of their own into it, so it is refused only on the others.
+//   - A scheduler that writes a file of its own into it is not refused.
 func logRefusals(specs *scheduler.ScriptSpecs) []string {
-	if t := scheduler.ActiveScheduler().GetType(); t == scheduler.SchedulerPBS || t == scheduler.SchedulerLSF {
+	if scheduler.ActiveScheduler().Kind().LogsIntoFolder {
 		return nil
 	}
 	var reasons []string
@@ -1493,7 +1493,7 @@ func printDryRunSummary(ctx context.Context, header runscript.Header, contentScr
 		if sched == nil {
 			fmt.Printf("Action: Would run locally (scheduler not available)\n")
 		} else {
-			fmt.Printf("Action: Would submit to %s\n", sched.GetType())
+			fmt.Printf("Action: Would submit to %s\n", sched.Kind().Type)
 		}
 	} else {
 		if scheduler.HasSchedulerSpecs(specs) {
@@ -1778,8 +1778,8 @@ func detectNativeArrayDirective(specs *scheduler.ScriptSpecs) string {
 // submitRunJob creates and submits a scheduler job to run the script.
 // contentScript is the bash script containing the #DEP and container headers — for HTCondor this is the
 // executable referenced in the .sub file, for other schedulers it equals scriptPath.
-func submitRunJob(ctx context.Context, sched scheduler.Scheduler, originScriptPath, contentScript string, specs *scheduler.ScriptSpecs, deps []scheduler.Dependency, containerFlags, scriptArgs []string, arraySpec *scheduler.ArraySpec) error {
-	// Capture separate-output intent before CreateScriptWithSpec overrides Stdout/Stderr to /dev/null
+func submitRunJob(ctx context.Context, sched scheduler.Client, originScriptPath, contentScript string, specs *scheduler.ScriptSpecs, deps []scheduler.Dependency, containerFlags, scriptArgs []string, arraySpec *scheduler.ArraySpec) error {
+	// Capture separate-output intent before WriteJobScript overrides Stdout/Stderr to /dev/null
 	arraySeparateOutput := separateLogs(specs)
 
 	// Determine log directory - use spec's Stdout path if set, otherwise the submit directory
@@ -1834,7 +1834,7 @@ func submitRunJob(ctx context.Context, sched scheduler.Scheduler, originScriptPa
 	// Create the job script in the same directory as logs, under a name no other run holds
 	jobScriptPath, fileBaseName, err := createRunJobScript(func(name string) (string, error) {
 		jobSpec.Name = name
-		return sched.CreateScriptWithSpec(jobSpec, logsDir)
+		return scheduler.WriteJobScript(sched.Kind(), jobSpec, logsDir)
 	}, fileBaseName, &specs.Control)
 	if err != nil {
 		return fmt.Errorf("failed to create job script: %w", err)
@@ -1852,9 +1852,9 @@ func submitRunJob(ctx context.Context, sched scheduler.Scheduler, originScriptPa
 		for _, dep := range deps {
 			depSummary = append(depSummary, fmt.Sprintf("%s(%s)", dep.Type, strings.Join(dep.JobIDs, ",")))
 		}
-		utils.PrintSuccess("Submitted %s job %s for %s (after: %s)", sched.GetType(), jobID, originScriptPath, strings.Join(depSummary, " "))
+		utils.PrintSuccess("Submitted %s job %s for %s (after: %s)", sched.Kind().Type, jobID, originScriptPath, strings.Join(depSummary, " "))
 	} else {
-		utils.PrintSuccess("Submitted %s job %s for %s", sched.GetType(), jobID, originScriptPath)
+		utils.PrintSuccess("Submitted %s job %s for %s", sched.Kind().Type, jobID, originScriptPath)
 	}
 
 	if arraySpec != nil {

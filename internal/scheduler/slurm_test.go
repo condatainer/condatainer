@@ -17,13 +17,12 @@ import (
 	"github.com/condatainer/condatainer/internal/testenv"
 )
 
-// newTestSlurmScheduler creates a SLURM scheduler instance for testing
+// newTestSlurmClient creates a SLURM scheduler instance for testing
 // without requiring sbatch to be installed
-func newTestSlurmScheduler() *SlurmScheduler {
-	return &SlurmScheduler{
+func newTestSlurmClient() *slurmClient {
+	return &slurmClient{
 		sbatchBin:    "/usr/bin/sbatch", // fake path for testing
 		sinfoCommand: "/usr/bin/sinfo",  // fake path for testing
-		directiveRe:  regexp.MustCompile(`^#SBATCH\s+(.+)`),
 		jobIDRe:      regexp.MustCompile(`Submitted batch job (\d+)`),
 	}
 }
@@ -723,59 +722,6 @@ func TestReadSlurmTime(t *testing.T) {
 	}
 }
 
-func TestSlurmIsAvailable(t *testing.T) {
-	t.Run("with binary", func(t *testing.T) {
-		slurm := newTestSlurmScheduler()
-		if !slurm.IsAvailable() {
-			t.Error("Expected IsAvailable to return true when binary is set")
-		}
-	})
-
-	t.Run("no binary", func(t *testing.T) {
-		slurm := &SlurmScheduler{}
-		if slurm.IsAvailable() {
-			t.Error("Expected IsAvailable to return false when no binary is set")
-		}
-	})
-}
-
-func TestSlurmIsInsideJob(t *testing.T) {
-	t.Run("inside job", func(t *testing.T) {
-		clearJobEnvVars(t)
-		t.Setenv("SLURM_JOB_ID", "12345")
-		slurm := newTestSlurmScheduler()
-		if !slurm.IsInsideJob() {
-			t.Error("Expected IsInsideJob to return true when SLURM_JOB_ID is set")
-		}
-	})
-
-	t.Run("not in job", func(t *testing.T) {
-		clearJobEnvVars(t)
-		slurm := newTestSlurmScheduler()
-		if slurm.IsInsideJob() {
-			t.Error("Expected IsInsideJob to return false when SLURM_JOB_ID is not set")
-		}
-	})
-}
-
-func TestSlurmGetInfo(t *testing.T) {
-	clearJobEnvVars(t)
-	slurm := newTestSlurmScheduler()
-
-	if slurm.GetType() != SchedulerSLURM {
-		t.Errorf("GetType() = %q; want %q", slurm.GetType(), SchedulerSLURM)
-	}
-	if slurm.GetBinary() != "/usr/bin/sbatch" {
-		t.Errorf("GetBinary() = %q; want %q", slurm.GetBinary(), "/usr/bin/sbatch")
-	}
-	if slurm.IsInsideJob() {
-		t.Error("IsInsideJob() should be false")
-	}
-	if !slurm.IsAvailable() {
-		t.Error("IsAvailable() should be true")
-	}
-}
-
 func TestSlurmReadsAScript(t *testing.T) {
 	tmpDir := t.TempDir()
 
@@ -834,11 +780,11 @@ func clearJobEnvVars(t *testing.T) {
 	testenv.ClearJobEnvFor(t)
 }
 
-func TestSlurmGetJobResources(t *testing.T) {
+func TestSlurmJobResources(t *testing.T) {
 
 	t.Run("not in job", func(t *testing.T) {
 		clearJobEnvVars(t)
-		if res := kindOf(SchedulerSLURM).used(); res != nil {
+		if res := KindOf(SchedulerSLURM).Resources(); res != nil {
 			t.Fatalf("expected nil, got %+v", res)
 		}
 	})
@@ -853,7 +799,7 @@ func TestSlurmGetJobResources(t *testing.T) {
 		t.Setenv("SLURM_MEM_PER_NODE", "8192")
 		t.Setenv("CUDA_VISIBLE_DEVICES", "0,1")
 
-		res := kindOf(SchedulerSLURM).used()
+		res := KindOf(SchedulerSLURM).Resources()
 		if res == nil {
 			t.Fatal("expected non-nil")
 		}
@@ -881,7 +827,7 @@ func TestSlurmGetJobResources(t *testing.T) {
 		t.Setenv("SLURM_MEM_PER_CPU", "1024")
 		t.Setenv("SLURM_MEM_PER_NODE", "16384")
 
-		res := kindOf(SchedulerSLURM).used()
+		res := KindOf(SchedulerSLURM).Resources()
 		if res == nil || res.MemPerCpuMB != 1024 || res.MemPerNodeMB != 0 || res.GetMemPerTaskMB() != 2048 {
 			t.Errorf("res = %+v", res)
 		}
@@ -892,7 +838,7 @@ func TestSlurmGetJobResources(t *testing.T) {
 		t.Setenv("SLURM_JOB_ID", "12345")
 		t.Setenv("SLURM_CPUS_PER_TASK", "4")
 
-		res := kindOf(SchedulerSLURM).used()
+		res := KindOf(SchedulerSLURM).Resources()
 		if res == nil {
 			t.Fatal("expected non-nil")
 		}
@@ -913,7 +859,7 @@ func TestSlurmGetJobResources(t *testing.T) {
 		t.Setenv("SLURM_CPUS_PER_TASK", "not-a-number")
 		t.Setenv("SLURM_MEM_PER_NODE", "-100")
 
-		res := kindOf(SchedulerSLURM).used()
+		res := KindOf(SchedulerSLURM).Resources()
 		if res == nil {
 			t.Fatal("expected non-nil")
 		}
@@ -1283,7 +1229,7 @@ func TestCreateScriptSkipsMemWhenSlurmEmitMemDisabled(t *testing.T) {
 }
 
 func TestSlurmJobExecCommand(t *testing.T) {
-	s := newTestSlurmScheduler()
+	s := newTestSlurmClient()
 	if _, err := s.JobExecCommand("7"); !errors.Is(err, ErrExecUnsupported) {
 		t.Fatalf("without srun: err = %v, want ErrExecUnsupported", err)
 	}
@@ -1452,8 +1398,8 @@ old|up|infinite|1-infinite|8|1000|(null)|2/1/0/3
 }
 
 func TestGetClusterInfoReturnsSinfoFailure(t *testing.T) {
-	s := &SlurmScheduler{sinfoCommand: "false"}
-	if _, err := s.GetClusterInfo(context.Background()); err == nil {
+	s := &slurmClient{sinfoCommand: "false"}
+	if _, err := s.ClusterInfo(context.Background()); err == nil {
 		t.Fatal("a failed sinfo call must be returned")
 	}
 	if s.cachedClusterInfo != nil {
@@ -1470,7 +1416,7 @@ func TestSinfoIgnoresUserDefaults(t *testing.T) {
 	t.Setenv("SINFO_PARTITION", "elsewhere")
 	t.Setenv("SLURM_CONF", "/etc/slurm.conf")
 
-	limits, _, err := (&SlurmScheduler{sinfoCommand: fake}).getPartitions(context.Background())
+	limits, _, err := (&slurmClient{sinfoCommand: fake}).getPartitions(context.Background())
 	if err != nil || len(limits) != 1 {
 		t.Fatalf("partitions = %+v, err = %v: a SINFO_ default must not reach sinfo", limits, err)
 	}

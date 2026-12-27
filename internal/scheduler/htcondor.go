@@ -14,9 +14,9 @@ import (
 	"github.com/condatainer/condatainer/internal/scheduler/jobenv"
 )
 
-// HTCondorScheduler implements the Scheduler interface for HTCondor
+// htcondorClient is the Client of HTCondor
 // EXPERIMENTAL: HTCondor is not tested on real clusters and may have edge cases. Feedback welcome.
-type HTCondorScheduler struct {
+type htcondorClient struct {
 	condorSubmitBin    string
 	condorQBin         string
 	condorStatusBin    string
@@ -25,13 +25,13 @@ type HTCondorScheduler struct {
 	cachedClusterInfo  *ClusterInfo
 }
 
-// NewHTCondorScheduler runs HTCondor through its commands, from the absolute path of condor_submit.
-func NewHTCondorScheduler(binPath string) *HTCondorScheduler {
+// newHTCondorClient runs HTCondor through its commands, from the absolute path of condor_submit.
+func newHTCondorClient(binPath string) *htcondorClient {
 	condorQBin := siblingBin(binPath, "condor_q")
 	condorStatusBin := siblingBin(binPath, "condor_status")
 	condorConfigValBin := siblingBin(binPath, "condor_config_val")
 
-	return &HTCondorScheduler{
+	return &htcondorClient{
 		condorSubmitBin:    binPath,
 		condorQBin:         condorQBin,
 		condorStatusBin:    condorStatusBin,
@@ -39,15 +39,6 @@ func NewHTCondorScheduler(binPath string) *HTCondorScheduler {
 		jobIDRe:            regexp.MustCompile(`submitted to cluster (\d+)`),
 	}
 }
-
-// JobIDVar is empty: HTCondor sets no job ID variable. The ID is an attribute of the job ad file.
-func (h *HTCondorScheduler) JobIDVar() string { return "" }
-
-// GetCurrentJobID returns the cluster ID of the running job, the ID Submit returns, or "".
-func (h *HTCondorScheduler) GetCurrentJobID() string { return jobAdValue("ClusterId") }
-
-// JobIDEnvExpr reads the cluster ID from the job ad.
-func (h *HTCondorScheduler) JobIDEnvExpr() string { return jobAdExpr("ClusterId") }
 
 // jobAdLabelExpr is the cluster and process ID, "12.0", for the job header.
 var jobAdLabelExpr = jobAdExpr("ClusterId") + "." + jobAdExpr("ProcId")
@@ -83,39 +74,11 @@ func jobAdInt(attrs ...string) (int64, bool) {
 	return 0, false
 }
 
-// NodeNameEnvExpr is the Machine attribute of the slot the job runs in.
-func (h *HTCondorScheduler) NodeNameEnvExpr() string {
-	return `$(sed -n 's/^Machine = "\(.*\)"/\1/p' "$_CONDOR_MACHINE_AD" 2>/dev/null)`
-}
+func (h *htcondorClient) Kind() *Kind { return KindOf(SchedulerHTCondor) }
+func (h *htcondorClient) Bin() string { return h.condorSubmitBin }
 
-// TmpDirVar returns the name of the HTCondor per-job node-local tmpdir env var.
-func (h *HTCondorScheduler) TmpDirVar() string { return jobenv.HTCondor.TmpDir }
-
-// GetTmpDir returns the HTCondor node-local tmp directory for the current job, or "".
-func (h *HTCondorScheduler) GetTmpDir() string { return os.Getenv(h.TmpDirVar()) }
-
-// JobExecCommand is unsupported: HTCondor has no command that runs a process in an existing job from outside it.
-func (h *HTCondorScheduler) JobExecCommand(string) ([]string, error) { return nil, ErrExecUnsupported }
-
-// IsAvailable checks if the HTCondor binary is present on this system.
-func (h *HTCondorScheduler) IsAvailable() bool {
-	return h.condorSubmitBin != ""
-}
-
-// IsInsideJob returns true if the current process is running inside an HTCondor job.
-func (h *HTCondorScheduler) IsInsideJob() bool {
-	_, ok := os.LookupEnv(jobenv.HTCondor.Job)
-	return ok
-}
-
-func (h *HTCondorScheduler) GetType() SchedulerType { return SchedulerHTCondor }
-func (h *HTCondorScheduler) GetBinary() string      { return h.condorSubmitBin }
-
-// GetVersion returns the HTCondor version string, or "" on failure.
-func (h *HTCondorScheduler) GetVersion(ctx context.Context) string {
-	if h.condorSubmitBin == "" {
-		return ""
-	}
+// Version returns the HTCondor version string, or "" on failure.
+func (h *htcondorClient) Version(ctx context.Context) string {
 	version, err := h.getHTCondorVersion(ctx)
 	if err != nil {
 		return ""
@@ -124,7 +87,7 @@ func (h *HTCondorScheduler) GetVersion(ctx context.Context) string {
 }
 
 // getHTCondorVersion attempts to get the HTCondor version
-func (h *HTCondorScheduler) getHTCondorVersion(ctx context.Context) (string, error) {
+func (h *htcondorClient) getHTCondorVersion(ctx context.Context) (string, error) {
 	output, err := runCommand(ctx, "HTCondor", "get-version", h.condorSubmitBin, "-version")
 	if err != nil {
 		return "", err
@@ -151,19 +114,9 @@ func (h *HTCondorScheduler) getHTCondorVersion(ctx context.Context) (string, err
 	return versionStr, nil
 }
 
-// ReadScriptSpecs parses an HTCondor submit file (.sub) in native key=value format.
-//   - The executable line is extracted as the ScriptPath.
-//   - Relative executable paths are resolved: first against initialdir (if set), then against the process CWD — matching real HTCondor behaviour and ensuring ScriptPath is always absolute.
-func (h *HTCondorScheduler) ReadScriptSpecs(scriptPath string) (*ScriptSpecs, error) {
-	lines, err := readFileLines(scriptPath)
-	if err != nil {
-		return nil, err
-	}
-	return h.readLines(scriptPath, lines)
-}
-
-// readLines is ReadScriptSpecs on the lines of a submit file.
-func (h *HTCondorScheduler) readLines(_ string, lines []string) (*ScriptSpecs, error) {
+// parseHTCondor reads a submit file, in its own key = value lines.
+//   - ScriptPath is the executable it names. A relative one is resolved against initialdir, else against the current directory.
+func parseHTCondor(_ string, lines []string) (*ScriptSpecs, error) {
 	executable, initialDir := extractHTCondorHeader(lines)
 	if executable != "" && !filepath.IsAbs(executable) {
 		if initialDir != "" {
@@ -172,26 +125,26 @@ func (h *HTCondorScheduler) readLines(_ string, lines []string) (*ScriptSpecs, e
 			executable = abs
 		}
 	}
-	return parseScript(executable, lines, h.extractDirectives, h.parseRuntimeConfig, h.parseResourceSpec)
+	return parseScript(executable, lines, htcondorDirectiveLines, parseHTCondorControl, parseHTCondorResources)
 }
 
 // htcondorKnownKeys is the whitelist of submit-file keys that carry resource or
 // control information. Structural keys (universe, executable, queue) are left out:
 // extractHTCondorHeader handles the executable, and the rest are not directives.
 var htcondorKnownKeys = map[string]bool{
-	// Runtime config (parseRuntimeConfig)
+	// Runtime config (parseHTCondorControl)
 	"output": true, "log": true, "error": true,
 	"notify_user": true, "accounting_group": true, "notification": true,
 	"initialdir": true,
-	// Resource spec (parseResourceSpec)
+	// Resource spec (parseHTCondorResources)
 	"request_cpus": true, "request_memory": true, "request_gpus": true,
 	"+maxruntime": true,
 }
 
-// extractDirectives parses native HTCondor submit file lines.
+// htcondorDirectiveLines parses native HTCondor submit file lines.
 //   - Comments (#), empty lines, and lines whose key is not in htcondorKnownKeys are skipped.
-//   - Returns key=value directive strings for parsing by parseRuntimeConfig and parseResourceSpec.
-func (h *HTCondorScheduler) extractDirectives(lines []string) []string {
+//   - Returns key=value directive strings for parsing by parseHTCondorControl and parseHTCondorResources.
+func htcondorDirectiveLines(lines []string) []string {
 	var out []string
 	for _, line := range lines {
 		trimmed := strings.TrimSpace(line)
@@ -241,9 +194,9 @@ func extractHTCondorHeader(lines []string) (executable, initialDir string) {
 	return
 }
 
-// parseRuntimeConfig consumes job control directives (name, I/O, email) from the directive list.
+// parseHTCondorControl consumes job control directives (name, I/O, email) from the directive list.
 // Returns the populated RuntimeConfig, unconsumed directives, and any critical error.
-func (h *HTCondorScheduler) parseRuntimeConfig(directives []string) (RuntimeConfig, []string, error) {
+func parseHTCondorControl(directives []string) (RuntimeConfig, []string, error) {
 	var rc RuntimeConfig
 	var unconsumed []string
 
@@ -296,10 +249,10 @@ func (h *HTCondorScheduler) parseRuntimeConfig(directives []string) (RuntimeConf
 	return rc, unconsumed, nil
 }
 
-// parseResourceSpec consumes compute resource directives from the directive list.
+// parseHTCondorResources consumes compute resource directives from the directive list.
 //   - Returns a populated ResourceSpec and any remaining (unrecognized) directives.
 //   - Returns a nil ResourceSpec and the reason on a parse error (unparsed).
-func (h *HTCondorScheduler) parseResourceSpec(directives []string) (*ResourceSpec, []string, error) {
+func parseHTCondorResources(directives []string) (*ResourceSpec, []string, error) {
 	defaults := GetSpecDefaults()
 	rs := &ResourceSpec{
 		Nodes:        1, // HTCondor is inherently single-node
@@ -385,11 +338,6 @@ func htcondorFullEnv(flags []string) []string {
 		}
 	}
 	return append(rest, full)
-}
-
-// CreateScriptWithSpec writes the job script and the submit file that names it, and returns the submit file's path.
-func (h *HTCondorScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string) (string, error) {
-	return writeJobScript(kindOf(SchedulerHTCondor), jobSpec, outputDir)
 }
 
 // htcondorSpec is what an HTCondor job exports: always one rank on one node, with the memory of that rank.
@@ -496,7 +444,7 @@ func htcondorSubmitFile(job *JobSpec, script string) []byte {
 }
 
 // Submit submits an HTCondor job. Any dependency is refused: see kinds.
-func (h *HTCondorScheduler) Submit(ctx context.Context, scriptPath string, deps []Dependency) (string, error) {
+func (h *htcondorClient) Submit(ctx context.Context, scriptPath string, deps []Dependency) (string, error) {
 	if err := CheckDependencies(SchedulerHTCondor, deps); err != nil {
 		return "", err
 	}
@@ -518,8 +466,8 @@ func (h *HTCondorScheduler) Submit(ctx context.Context, scriptPath string, deps 
 	return jobID, nil
 }
 
-// GetClusterInfo retrieves HTCondor cluster configuration
-func (h *HTCondorScheduler) GetClusterInfo(ctx context.Context) (*ClusterInfo, error) {
+// ClusterInfo retrieves HTCondor cluster configuration
+func (h *htcondorClient) ClusterInfo(ctx context.Context) (*ClusterInfo, error) {
 	if h.cachedClusterInfo != nil {
 		return h.cachedClusterInfo, nil
 	}
@@ -560,7 +508,7 @@ type htcondorPool struct {
 }
 
 // getNodeAndGpuInfo queries HTCondor for CPU, memory, and GPU info in a single condor_status call.
-func (h *HTCondorScheduler) getNodeAndGpuInfo(ctx context.Context) (htcondorPool, error) {
+func (h *htcondorClient) getNodeAndGpuInfo(ctx context.Context) (htcondorPool, error) {
 	output, err := runCommand(ctx, "HTCondor", "query-node-info", h.condorStatusBin,
 		"-compact", "-af", "TotalSlotCpus", "TotalSlotMemory", "TotalGpus", "Machine")
 	if err != nil {
@@ -604,7 +552,7 @@ func parseHTCondorPool(output string) htcondorPool {
 
 // getClusterLimits queries HTCondor for cluster-wide resource limits.
 // HTCondor has no partitions or queues, so the pool is one "default" partition of its machines.
-func (h *HTCondorScheduler) getClusterLimits(ctx context.Context, pool htcondorPool) []ResourceLimits {
+func (h *htcondorClient) getClusterLimits(ctx context.Context, pool htcondorPool) []ResourceLimits {
 	limit := &ResourceLimits{
 		Partition:       htcondorDefaultPartition,
 		Nodes:           pool.machines,
@@ -636,7 +584,7 @@ func (h *HTCondorScheduler) getClusterLimits(ctx context.Context, pool htcondorP
 }
 
 // getConfigValue queries HTCondor configuration for a specific parameter
-func (h *HTCondorScheduler) getConfigValue(ctx context.Context, param string) (string, error) {
+func (h *htcondorClient) getConfigValue(ctx context.Context, param string) (string, error) {
 	if h.condorConfigValBin == "" {
 		return "", fmt.Errorf("condor_config_val not available")
 	}
@@ -649,13 +597,13 @@ func (h *HTCondorScheduler) getConfigValue(ctx context.Context, param string) (s
 	return strings.TrimSpace(string(output)), nil
 }
 
-// GetJobResources reads what the slot gave the job from its job ad, $_CONDOR_JOB_AD.
+// htcondorJobResources reads what the slot gave the job from its job ad, $_CONDOR_JOB_AD.
 //   - HTCondor sets no variable with the request. The job ad holds it.
 //   - CpusProvisioned and MemoryProvisioned (MiB) are what the slot gave, which may be more than requested. RequestCpus and RequestMemory are read without them.
 //   - The GPUs are GpusProvisioned (jobGpuCount).
 //   - A vanilla job is one rank on one node, so Nodes and TasksPerNode are not set.
 //   - https://htcondor.readthedocs.io/en/latest/users-manual/env-of-job.html
-func (h *HTCondorScheduler) GetJobResources() *ResourceSpec {
+func htcondorJobResources() *ResourceSpec {
 	if _, ok := os.LookupEnv(jobenv.HTCondor.Job); !ok {
 		return nil
 	}
@@ -690,7 +638,7 @@ func parseHTCondorMemory(memStr string) (int64, error) {
 }
 
 // States asks condor_q for the JobStatus attribute of each job. A failed condor_q is an error.
-func (h *HTCondorScheduler) States(ctx context.Context, ids []string) (map[string]JobState, error) {
+func (h *htcondorClient) States(ctx context.Context, ids []string) (map[string]JobState, error) {
 	if h.condorQBin == "" {
 		return nil, NewClusterError("HTCondor", "job status", fmt.Errorf("condor_q not found"))
 	}
@@ -734,7 +682,7 @@ func htcondorJobState(out string) JobState {
 }
 
 // Cancel runs condor_rm for each job.
-func (h *HTCondorScheduler) Cancel(ctx context.Context, ids []string) ([]CancelResult, error) {
+func (h *htcondorClient) Cancel(ctx context.Context, ids []string) ([]CancelResult, error) {
 	condorRmBin := siblingBin(h.condorSubmitBin, "condor_rm")
 	if condorRmBin == "" {
 		return nil, NewClusterError("HTCondor", "cancel jobs", fmt.Errorf("condor_rm not found"))

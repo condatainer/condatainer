@@ -27,7 +27,6 @@ func logParseWarning(format string, args ...any) {
 }
 
 // readFileLines opens a file and returns all its lines.
-// Shared helper used by all scheduler ReadScriptSpecs implementations.
 func readFileLines(path string) ([]string, error) {
 	file, err := os.Open(path)
 	if err != nil {
@@ -120,8 +119,8 @@ func headerLines(path string, lines []string, extract func([]string) []string) [
 	return lines[:end]
 }
 
-// parseScript is the two-stage pipeline behind each scheduler's ReadScriptSpecs.
-//   - Stage 1, ParseRuntimeConfig (job control), is critical. An error stops it, and its fields never reach RemainingFlags.
+// parseScript is the two-stage pipeline behind each scheduler's parser.
+//   - Stage 1, parseRuntimeConfig (job control), is critical. An error stops it, and its fields never reach RemainingFlags.
 //   - Stage 2, parseResourceSpec (geometry), is best effort. A failure leaves Spec nil and its reason in SpecErr.
 //   - Unconsumed directives go to RemainingFlags. RawFlags keeps every directive.
 //   - NativeResources is true when a directive set a resource, or the resource directives did not parse.

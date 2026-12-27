@@ -66,7 +66,7 @@ type RunOptions struct {
 	Params map[string]string
 }
 
-func detectScheduler(noSubmit bool) (scheduler.Scheduler, error) {
+func detectScheduler(noSubmit bool) (scheduler.Client, error) {
 	if noSubmit || !scheduler.Enabled() {
 		if !noSubmit && !config.IsInsideContainer() {
 			scheduler.WarnUnusable()
@@ -74,7 +74,7 @@ func detectScheduler(noSubmit bool) (scheduler.Scheduler, error) {
 		return nil, scheduler.ErrSchedulerNotFound
 	}
 	if sched := scheduler.ActiveScheduler(); sched != nil {
-		if sched.IsInsideJob() {
+		if sched.Kind().InsideJob() {
 			return nil, scheduler.ErrSchedulerNotFound
 		}
 		return sched, nil
@@ -83,7 +83,7 @@ func detectScheduler(noSubmit bool) (scheduler.Scheduler, error) {
 	if err != nil {
 		return nil, scheduler.ErrSchedulerNotFound
 	}
-	if sched.IsInsideJob() {
+	if sched.Kind().InsideJob() {
 		return nil, scheduler.ErrSchedulerNotFound
 	}
 	return sched, nil
@@ -444,16 +444,16 @@ func PackageRange(p helperscript.Package) string {
 	return strings.Join(parts, " ")
 }
 
-// buildHelperCommandBody builds the bash body CreateScriptWithSpec places between its header and footer.
+// buildHelperCommandBody builds the bash body WriteJobScript places between its header and footer.
 //   - It sets the helper identity variables, redirects output into the state dir, picks a free port, runs the container command and writes the done file.
 //   - exe is this program's path. The script calls it by that path, since a job's PATH may lack condatainer or hold another version.
-//   - The final `(exit $_cnt_exit)` carries the container's exit code to the `_EXIT_CODE=$?` line CreateScriptWithSpec appends.
+//   - The final `(exit $_cnt_exit)` carries the container's exit code to the `_EXIT_CODE=$?` line WriteJobScript appends.
 func buildHelperCommandBody(exe, id, name, cwd, stateDir string, walltime time.Duration,
-	params map[string]string, sched scheduler.Scheduler, containerCmd string, binds []string, bindAll bool, urlMode string) string {
+	params map[string]string, sched scheduler.Client, containerCmd string, binds []string, bindAll bool, urlMode string) string {
 
 	jobIDExpr := "$$" // headless: shell PID
 	if sched != nil {
-		jobIDExpr = sched.JobIDEnvExpr()
+		jobIDExpr = sched.Kind().JobIDExpr
 	}
 
 	var sb strings.Builder
@@ -486,7 +486,7 @@ func buildHelperCommandBody(exe, id, name, cwd, stateDir string, walltime time.D
 		fmt.Fprintf(&sb, "export CNT_HELPER_TMPDIR=%s\n", utils.ShellWord(filepath.Join(parent, id)))
 	} else {
 		base := "/tmp"
-		if v := sched.TmpDirVar(); v != "" {
+		if v := sched.Kind().TmpDirVar(); v != "" {
 			base = "${" + v + ":-/tmp}"
 		}
 		sb.WriteString(privateParentScript(`"` + base + `/cnt-${USER:-condatainer}"`))
@@ -511,7 +511,7 @@ func buildHelperCommandBody(exe, id, name, cwd, stateDir string, walltime time.D
 		fmt.Fprintln(&sb, `"$_cnt_bin" _helper hold "$CNT_HELPER_STATE_DIR/lock" $$ &`)
 		fmt.Fprintln(&sb, `"$_cnt_bin" _helper started`)
 	} else {
-		fmt.Fprintf(&sb, "\"$_cnt_bin\" _helper started --node \"%s\"\n", sched.NodeNameEnvExpr())
+		fmt.Fprintf(&sb, "\"$_cnt_bin\" _helper started --node \"%s\"\n", sched.Kind().NodeNameExpr)
 	}
 
 	// Free port (resolved on the compute node, not the login node)
@@ -678,7 +678,7 @@ func makeStateDir(id string) bool {
 	return true
 }
 
-// buildHelperScriptSpecs constructs a ScriptSpecs for use with CreateScriptWithSpec.
+// buildHelperScriptSpecs constructs a ScriptSpecs for use with WriteJobScript.
 // Stdout and Stderr are /dev/null because the command body uses `exec >>` to
 // redirect output to the per-ID state dir; the scheduler-level log is unused.
 // account/partition fall back to scheduler.Account()/.Partition when empty —
@@ -734,9 +734,9 @@ func copyScript(scriptPath, stateDir string) error {
 // generateWrapper writes the job script into the run's state dir and returns its path for Submit.
 //   - Script, logs and state files sit together, and the state dir is permanent.
 //   - Headless (sched == nil) writes job.sh directly, exporting the spec's resource variables as a scheduler job script does.
-//   - Otherwise it delegates to sched.CreateScriptWithSpec with the state dir as output dir.
+//   - Otherwise it delegates to scheduler.WriteJobScript with the state dir as output dir.
 func generateWrapper(id, name, cwd, scriptPath, stateDir, account, partition string, excludeNodes []string, walltime time.Duration,
-	params map[string]string, spec *scheduler.ResourceSpec, sched scheduler.Scheduler,
+	params map[string]string, spec *scheduler.ResourceSpec, sched scheduler.Client,
 	containerCmd string, binds []string, urlMode string) (string, error) {
 
 	exe, err := os.Executable()
@@ -753,7 +753,7 @@ func generateWrapper(id, name, cwd, scriptPath, stateDir, account, partition str
 	}
 
 	// Headless: plain bash script in the state dir.
-	if sched == nil || !sched.IsAvailable() {
+	if sched == nil {
 		shPath := filepath.Join(stateDir, wrapperName)
 		f, err := utils.CreateFileWritable(shPath)
 		if err != nil {
@@ -780,7 +780,7 @@ func generateWrapper(id, name, cwd, scriptPath, stateDir, account, partition str
 		KeepScript: true,
 	}
 
-	scriptPath, err = sched.CreateScriptWithSpec(jobSpec, stateDir)
+	scriptPath, err = scheduler.WriteJobScript(sched.Kind(), jobSpec, stateDir)
 	if err != nil {
 		return "", fmt.Errorf("creating job script: %w", err)
 	}

@@ -195,7 +195,7 @@ var rootCmd = &cobra.Command{
 		if scheduler.Enabled() {
 			schedType, err := scheduler.Init()
 			if err == nil && schedType != scheduler.SchedulerUnknown {
-				utils.PrintDebug("Scheduler initialized: %s (%s)", schedType, scheduler.ActiveScheduler().GetBinary())
+				utils.PrintDebug("Scheduler initialized: %s (%s)", schedType, scheduler.ActiveScheduler().Bin())
 			} else if err != nil {
 				utils.PrintDebug("Scheduler not available: %v", err)
 			}

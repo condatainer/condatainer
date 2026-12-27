@@ -213,11 +213,13 @@ func TestMarkJobsMarksARebuildWithDirectives(t *testing.T) {
 }
 
 // runningScheduler is an installed scheduler outside any job, where every job asked about is running. Nothing else of it is reached.
-type runningScheduler struct{ scheduler.Scheduler }
+type runningScheduler struct{ scheduler.Client }
 
-func (runningScheduler) GetCurrentJobID() string { return "" }
-
-func (runningScheduler) GetType() scheduler.SchedulerType { return scheduler.SchedulerSLURM }
+func (runningScheduler) Kind() *scheduler.Kind {
+	k := *scheduler.KindOf(scheduler.SchedulerSLURM)
+	k.JobID = func() string { return "" }
+	return &k
+}
 
 func (runningScheduler) States(_ context.Context, ids []string) (map[string]scheduler.JobState, error) {
 	states := map[string]scheduler.JobState{}

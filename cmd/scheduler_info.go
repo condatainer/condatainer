@@ -43,7 +43,7 @@ func runSchedulerInfo(cmd *cobra.Command, args []string) error {
 		if err != nil {
 			doc.Problems = problemList([]string{err.Error()})
 		} else {
-			doc.Scheduler = schedulerRecord(sched, sched.GetVersion(cmd.Context()))
+			doc.Scheduler = schedulerRecord(sched, sched.Version(cmd.Context()))
 			doc.Supports = scheduler.Features(sched)
 		}
 		return report.Write(cmd.OutOrStdout(), doc)
@@ -64,12 +64,12 @@ func runSchedulerInfo(cmd *cobra.Command, args []string) error {
 	if scheduler.Configured() {
 		source = "scheduler.bin"
 	}
-	fmt.Fprintf(out, "  Type:      %s\n", sched.GetType())
-	fmt.Fprintf(out, "  Binary:    %s (%s)\n", sched.GetBinary(), source)
-	if version := sched.GetVersion(cmd.Context()); version != "" {
+	fmt.Fprintf(out, "  Type:      %s\n", sched.Kind().Type)
+	fmt.Fprintf(out, "  Binary:    %s (%s)\n", sched.Bin(), source)
+	if version := sched.Version(cmd.Context()); version != "" {
 		fmt.Fprintf(out, "  Version:   %s\n", version)
 	}
-	fmt.Fprintf(out, "  Status:    %s\n", schedulerStatusText(schedulerStatus(sched)))
+	fmt.Fprintf(out, "  Status:    %s\n", schedulerStatusText(schedulerStatus()))
 	fmt.Fprintf(out, "  Supports:  %s\n", strings.Join(scheduler.Features(sched), ", "))
 	return nil
 }

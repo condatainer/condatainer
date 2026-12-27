@@ -16,7 +16,7 @@ import (
 // fakeSlurm is a directory with a squeue and a sacct that print the given output and exit with the given status.
 // calls reads the lines the two commands logged, each "squeue <args>" or "sacct <args>".
 type fakeSlurm struct {
-	*SlurmScheduler
+	*slurmClient
 	dir string
 }
 
@@ -35,7 +35,7 @@ func newFakeSlurm(t *testing.T, squeueOut string, squeueRC int, sacctOut string,
 	}
 	write("squeue", squeueOut, squeueRC)
 	write("sacct", sacctOut, sacctRC)
-	return &fakeSlurm{SlurmScheduler: &SlurmScheduler{sbatchBin: filepath.Join(dir, "sbatch")}, dir: dir}
+	return &fakeSlurm{slurmClient: &slurmClient{sbatchBin: filepath.Join(dir, "sbatch")}, dir: dir}
 }
 
 func (f *fakeSlurm) calls() []string {

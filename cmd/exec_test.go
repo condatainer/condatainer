@@ -14,12 +14,14 @@ type allocationStub struct {
 	res *scheduler.ResourceSpec
 }
 
-// GetJobResources reports the resources only inside a job, as a real scheduler does.
-func (a allocationStub) GetJobResources() *scheduler.ResourceSpec {
-	if !scheduler.IsInsideJob() {
-		return nil
-	}
-	return a.res
+// Kind reports the resources only inside a job, as a real scheduler does.
+func (a allocationStub) Kind() *scheduler.Kind {
+	return slurmKind(func() *scheduler.ResourceSpec {
+		if !scheduler.IsInsideJob() {
+			return nil
+		}
+		return a.res
+	})
 }
 
 // A helper's wrapper names itself. Any other exec, whatever it is told, is a typed exec.

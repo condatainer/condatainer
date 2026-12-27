@@ -29,7 +29,7 @@ func (s JobState) Active() bool { return s == JobPending || s == JobRunning }
 func (s JobState) Gone() bool { return s == JobNotFound || ended(s) }
 
 // StateOf is the state of one job, JobUnknown when the scheduler gave none.
-func StateOf(ctx context.Context, s Scheduler, id string) (JobState, error) {
+func StateOf(ctx context.Context, s Client, id string) (JobState, error) {
 	states, err := s.States(ctx, []string{id})
 	if err != nil {
 		return JobUnknown, err
@@ -41,14 +41,14 @@ func StateOf(ctx context.Context, s Scheduler, id string) (JobState, error) {
 }
 
 // CancelOne cancels one job. A cancel the scheduler refused is an error with its message.
-func CancelOne(ctx context.Context, s Scheduler, id string) error {
+func CancelOne(ctx context.Context, s Client, id string) error {
 	results, err := s.Cancel(ctx, []string{id})
 	if err != nil {
 		return err
 	}
 	for _, r := range results {
 		if r.Outcome != CancelSent {
-			return fmt.Errorf("%s job %s was not cancelled: %s", s.GetType(), r.ID, r.Message)
+			return fmt.Errorf("%s job %s was not cancelled: %s", s.Kind().Type, r.ID, r.Message)
 		}
 	}
 	return nil

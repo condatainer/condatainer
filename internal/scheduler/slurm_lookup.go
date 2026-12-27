@@ -39,7 +39,7 @@ const unknownSlurmJob = "Invalid job id specified"
 //   - The user's defaults for squeue are removed, since a filter among them would hide a live job.
 //   - An ID squeue does not return is JobNotFound.
 //   - The ID of an array has the state of its tasks together, and the ID of a task its own.
-func (s *SlurmScheduler) States(ctx context.Context, ids []string) (map[string]JobState, error) {
+func (s *slurmClient) States(ctx context.Context, ids []string) (map[string]JobState, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -93,7 +93,7 @@ func parseSqueueStates(ids []string, output string) map[string]JobState {
 //   - One squeue -t all answers for every job the controller still holds, whatever its state.
 //   - One sacct answers for the IDs squeue did not return, for those it returned as ended, which
 //     squeue has no CPU time for, and for arrays, whose tasks that left the queue only it lists.
-func (s *SlurmScheduler) LookupJobs(ctx context.Context, ids []string) ([]JobInfo, error) {
+func (s *slurmClient) LookupJobs(ctx context.Context, ids []string) ([]JobInfo, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -208,7 +208,7 @@ func lookupMiss(historyErr error) JobState {
 }
 
 // sacctJobs reads the jobs named by ids from the accounting records with one sacct call.
-func (s *SlurmScheduler) sacctJobs(ctx context.Context, ids []string) ([]JobInfo, error) {
+func (s *slurmClient) sacctJobs(ctx context.Context, ids []string) ([]JobInfo, error) {
 	sacctBin := siblingBin(s.sbatchBin, "sacct")
 	if sacctBin == "" {
 		return nil, NewClusterError("SLURM", "look up job history", fmt.Errorf("sacct not found"))

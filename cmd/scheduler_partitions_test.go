@@ -118,18 +118,16 @@ func TestSelectPartitionsFiltersAndOrders(t *testing.T) {
 	}
 }
 
-// partitionLister is a scheduler that reports partitions, and says it runs inside a job.
+// partitionLister is a scheduler that reports partitions.
 type partitionLister struct {
-	scheduler.Scheduler
+	scheduler.Client
 	info *scheduler.ClusterInfo
 }
 
-func (partitionLister) GetType() scheduler.SchedulerType  { return "FAKE" }
-func (partitionLister) GetBinary() string                 { return "/fake/bin/fsub" }
-func (partitionLister) GetVersion(context.Context) string { return "1.0" }
-func (partitionLister) IsAvailable() bool                 { return true }
-func (partitionLister) IsInsideJob() bool                 { return true }
-func (p partitionLister) GetClusterInfo(context.Context) (*scheduler.ClusterInfo, error) {
+func (partitionLister) Kind() *scheduler.Kind          { return &scheduler.Kind{Type: "FAKE"} }
+func (partitionLister) Bin() string                    { return "/fake/bin/fsub" }
+func (partitionLister) Version(context.Context) string { return "1.0" }
+func (p partitionLister) ClusterInfo(context.Context) (*scheduler.ClusterInfo, error) {
 	return p.info, nil
 }
 

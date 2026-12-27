@@ -161,7 +161,7 @@ func withHeaders(path string, lines []string, parsed *ParsedScript, err error, h
 
 // nativeFlagText is the directive that set a job control field, as written, or a plain description when it cannot be found.
 func nativeFlagText(parsed *ParsedScript, key string) string {
-	k := kindOf(parsed.ScriptType)
+	k := KindOf(parsed.ScriptType)
 	if k == nil {
 		return "a native directive"
 	}
@@ -236,8 +236,8 @@ func nativeLines(lines []string) map[SchedulerType]int {
 	for i, line := range lines[:notation.HeaderEnd(lines)] {
 		line = strings.TrimSpace(line)
 		for _, k := range kinds {
-			if k.prefix != "" && strings.HasPrefix(line, k.prefix) && first[k.name] == 0 {
-				first[k.name] = i + 1
+			if k.prefix != "" && strings.HasPrefix(line, k.prefix) && first[k.Type] == 0 {
+				first[k.Type] = i + 1
 			}
 		}
 	}
@@ -274,7 +274,7 @@ func noteIgnoredSources(path string, lines []string, parsed *ParsedScript, err e
 	first := nativeLines(lines)
 	var ignored []string
 	for _, k := range kinds {
-		if line := first[k.name]; line > 0 && !slices.Contains(read, k.directives()) {
+		if line := first[k.Type]; line > 0 && !slices.Contains(read, k.directives()) {
 			ignored = append(ignored, fmt.Sprintf("%s on line %d", k.directives(), line))
 		}
 	}

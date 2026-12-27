@@ -26,7 +26,7 @@ import (
 )
 
 // nopScheduler is an active scheduler that is never called.
-type nopScheduler struct{ scheduler.Scheduler }
+type nopScheduler struct{ scheduler.Client }
 
 // setPlace makes the process look like it is in a job, in a container, both or neither.
 // Every job variable of the real environment is cleared first, so a test sets what it needs.
@@ -549,7 +549,7 @@ func TestIgnoredRunFlags(t *testing.T) {
 // htcondorStub is an active scheduler that says it is HTCondor.
 type htcondorStub struct{ nopScheduler }
 
-func (htcondorStub) GetType() scheduler.SchedulerType { return scheduler.SchedulerHTCondor }
+func (htcondorStub) Kind() *scheduler.Kind { return scheduler.KindOf(scheduler.SchedulerHTCondor) }
 
 // An HTCondor job is one slot on one machine, so a submit of more than one rank is refused there and only there.
 func TestRunRefusalsOfMoreThanOneRank(t *testing.T) {
@@ -561,7 +561,7 @@ func TestRunRefusalsOfMoreThanOneRank(t *testing.T) {
 	specs := &scheduler.ScriptSpecs{HasDirectives: true, Spec: &scheduler.ResourceSpec{Ntasks: 4, CpusPerTask: 2}}
 	for _, tc := range []struct {
 		name  string
-		sched scheduler.Scheduler
+		sched scheduler.Client
 		want  []string
 	}{
 		{"HTCondor", htcondorStub{}, []string{"HTCondor runs no job with more than one rank (4 ranks)"}},
@@ -669,9 +669,16 @@ func TestDryRunNamesTheLogsOfAJob(t *testing.T) {
 // slurmStub is an active scheduler that says what it is and reports no job resources.
 type slurmStub struct{ nopScheduler }
 
-func (slurmStub) GetType() scheduler.SchedulerType { return scheduler.SchedulerSLURM }
+func (slurmStub) Kind() *scheduler.Kind {
+	return slurmKind(func() *scheduler.ResourceSpec { return nil })
+}
 
-func (slurmStub) GetJobResources() *scheduler.ResourceSpec { return nil }
+// slurmKind is SLURM, in a job that was given the resources.
+func slurmKind(resources func() *scheduler.ResourceSpec) *scheduler.Kind {
+	k := *scheduler.KindOf(scheduler.SchedulerSLURM)
+	k.Resources = resources
+	return &k
+}
 
 // The dry run lists a time and the job settings only for a submitted job.
 func TestDryRunListsTheJobOnlyWhenOneIsSubmitted(t *testing.T) {
@@ -817,11 +824,8 @@ func TestSubmitThroughHostWithNoRelayIsAnError(t *testing.T) {
 
 // Two runs of one script in the same second write their job files under two names, base and base-2.
 func TestCreateRunJobScriptTakesTheNextFreeName(t *testing.T) {
-	for _, s := range []scheduler.Scheduler{
-		scheduler.NewSlurmScheduler("/x/sbatch"),
-		scheduler.NewHTCondorScheduler("/x/condor_submit"),
-	} {
-		t.Run(string(s.GetType()), func(t *testing.T) {
+	for _, sched := range []scheduler.SchedulerType{scheduler.SchedulerSLURM, scheduler.SchedulerHTCondor} {
+		t.Run(string(sched), func(t *testing.T) {
 			dir := t.TempDir()
 			var logs []string
 			for _, want := range []string{"job_20261124_043410", "job_20261124_043410-2"} {
@@ -829,7 +833,7 @@ func TestCreateRunJobScriptTakesTheNextFreeName(t *testing.T) {
 				jobSpec := &scheduler.JobSpec{Command: "true", Specs: specs, UniqueName: true}
 				_, name, err := createRunJobScript(func(name string) (string, error) {
 					jobSpec.Name = name
-					return s.CreateScriptWithSpec(jobSpec, dir)
+					return scheduler.WriteJobScript(scheduler.KindOf(sched), jobSpec, dir)
 				}, "job_20261124_043410", &specs.Control)
 				if err != nil || name != want {
 					t.Fatalf("name = %q, %v; want %q", name, err, want)

@@ -16,7 +16,7 @@ func TestExcludeNodesRendersEachSchedulersDirective(t *testing.T) {
 		want  string
 	}{
 		"slurm":    {SchedulerSLURM, "#SBATCH --exclude=node-a,node-b.example\n"},
-		"lsf":      {SchedulerLSF, "#BSUB -m \"all ~node-a ~node-b.example\"\n"},
+		"lsf":      {SchedulerLSF, "#BSUB -R \"select[hname!='node-a' && hname!='node-b.example']\"\n"},
 		"htcondor": {SchedulerHTCondor, "requirements = (Machine != \"node-a\") && (Machine != \"node-b.example\")\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -101,7 +101,7 @@ func TestExcludeNodesJobListBeatsScriptBeatsConfig(t *testing.T) {
 	}
 
 	lsf := SchedulerLSF
-	if got = excludeScript(t, lsf, "#BSUB -c 1", []string{}); strings.Contains(got, "#BSUB -m") {
+	if got = excludeScript(t, lsf, "#BSUB -c 1", []string{}); strings.Contains(got, "hname") {
 		t.Errorf("an empty job list should clear the config list on LSF:\n%s", got)
 	}
 	if got = excludeScript(t, SchedulerHTCondor, "request_cpus = 1", []string{}); strings.Contains(got, "requirements") {
@@ -112,7 +112,7 @@ func TestExcludeNodesJobListBeatsScriptBeatsConfig(t *testing.T) {
 		t.Errorf("a script's -m should stand over the config list:\n%s", got)
 	}
 	got = excludeScript(t, lsf, "#BSUB -m hostA", []string{"from-job"})
-	if strings.Contains(got, "hostA") || !strings.Contains(got, "#BSUB -m \"all ~from-job\"\n") {
-		t.Errorf("job list should replace the script's -m:\n%s", got)
+	if !strings.Contains(got, "#BSUB -m hostA\n") || !strings.Contains(got, "#BSUB -R \"select[hname!='from-job']\"\n") {
+		t.Errorf("job list should narrow the script's -m:\n%s", got)
 	}
 }

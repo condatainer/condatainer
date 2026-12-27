@@ -57,7 +57,7 @@ A job asks for ranks with scheduler directives in the script, where they are cal
     ```bash title="simulate.sh"
     #!/bin/bash
     #BSUB -n 8
-    #BSUB -R "span[ptile=4] affinity[cores(2)] rusage[mem=2048]"
+    #BSUB -R "span[ptile=4] affinity[core(2)] rusage[mem=8192]"
     #BSUB -W 1:00
 
     #DEP: env.img

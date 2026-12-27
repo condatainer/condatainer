@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +20,14 @@ func newTestLsfClient() *lsfClient {
 		lshostsBin: "/usr/bin/lshosts",
 		jobIDRe:    regexp.MustCompile(`Job <(\d+)> is submitted`),
 	}
+}
+
+// lsfSite sets how the site reads a plain rusage[mem=X] for the test: for each task, or for each host.
+func lsfSite(t *testing.T, perTask bool) {
+	t.Helper()
+	old := lsfReservesPerTask
+	lsfReservesPerTask = func() bool { return perTask }
+	t.Cleanup(func() { lsfReservesPerTask = old })
 }
 
 // Test that scheduler uses outputDir for log files
@@ -51,6 +60,18 @@ func TestLsfCreateScriptUsesOutputDir(t *testing.T) {
 	// Verify single-node enforcement via span
 	if !strings.Contains(string(content), `span[hosts=1]`) {
 		t.Errorf("Generated script does not contain span[hosts=1]\nScript:\n%s", string(content))
+	}
+}
+
+func TestLsfArrayLimitFollowsTheIndexList(t *testing.T) {
+	for limit, want := range map[int]string{0: `-J "a[1-5]"`, 2: `-J "a[1-5]%2"`} {
+		got, err := lsfDirectives(&JobSpec{
+			Specs: &ScriptSpecs{Control: RuntimeConfig{JobName: "a"}},
+			Array: &ArraySpec{Count: 5, Limit: limit},
+		})
+		if err != nil || !slices.Contains(got, want) {
+			t.Errorf("limit %d: %q, %v, want %s", limit, got, err, want)
+		}
 	}
 }
 
@@ -621,6 +642,8 @@ func TestLsfTimeFormatting(t *testing.T) {
 		{time.Hour, "01:00"},
 		{2*time.Hour + 30*time.Minute, "02:30"},
 		{30 * time.Minute, "00:30"},
+		{30 * time.Second, "00:01"},
+		{90 * time.Second, "00:02"},
 		{24 * time.Hour, "24:00"},
 		{168 * time.Hour, "168:00"},
 		{0, ""},
@@ -752,11 +775,11 @@ func TestLsfSpanHostsParsing(t *testing.T) {
 			wantCpusPerTask:  1, // pure MPI: single-threaded tasks
 		},
 		{
-			name: "span ptile=4 affinity[cores(8)]: MPI+OpenMP",
+			name: "span ptile=4 affinity[core(8)]: MPI+OpenMP",
 			lines: []string{
 				"#!/bin/bash",
 				"#BSUB -n 16",
-				`#BSUB -R "span[ptile=4] affinity[cores(8)]"`,
+				`#BSUB -R "span[ptile=4] affinity[core(8)]"`,
 			},
 			wantNodes:        4,
 			wantTasksPerNode: 4,
@@ -788,16 +811,16 @@ func TestLsfSpanHostsParsing(t *testing.T) {
 			wantCpusPerTask:  1, // pure MPI (no affinity)
 		},
 		{
-			name: "span hosts=1 affinity[cores(T)]: hybrid single-node",
+			name: "span hosts=1 affinity[core(T)]: hybrid single-node",
 			lines: []string{
 				"#!/bin/bash",
 				"#BSUB -n 4",
-				`#BSUB -R "span[hosts=1] affinity[cores(8)]"`,
+				`#BSUB -R "span[hosts=1] affinity[core(8)]"`,
 			},
 			wantNodes:        1,
 			wantTasksPerNode: 4, // 4 processes on 1 node
 			wantNtasks:       4, // -n 4 = 4 processes
-			wantCpusPerTask:  8, // affinity[cores(8)] = 8 cores per process
+			wantCpusPerTask:  8, // affinity[core(8)] = 8 cores per process
 		},
 		{
 			name: "span hosts=1 on separate -R line",
@@ -922,7 +945,7 @@ func TestLsfScriptGenerationNodesCpus(t *testing.T) {
 				Spec:           &ResourceSpec{Nodes: 4, TasksPerNode: 4, CpusPerTask: 8},
 				RemainingFlags: []string{},
 			},
-			wantSpan:  `span[ptile=4] affinity[cores(8)]`,
+			wantSpan:  `span[ptile=4] affinity[core(8)]`,
 			wantNcpus: "#BSUB -n 16",
 		},
 		{
@@ -967,7 +990,7 @@ func TestLsfScriptGenerationNodesCpus(t *testing.T) {
 				Spec:           &ResourceSpec{Ntasks: 14, CpusPerTask: 4},
 				RemainingFlags: []string{},
 			},
-			wantSpan:  "affinity[cores(4)]",
+			wantSpan:  "affinity[core(4)]",
 			wantNcpus: "#BSUB -n 14",
 		},
 	}
@@ -1093,6 +1116,7 @@ func TestLsfScriptGenerationGpu(t *testing.T) {
 }
 
 func TestLsfScriptGenerationMem(t *testing.T) {
+	lsfSite(t, true)
 	tests := []struct {
 		name       string
 		spec       *ResourceSpec
@@ -1126,14 +1150,14 @@ func TestLsfScriptGenerationMem(t *testing.T) {
 			name: "MemPerCpuMB only — hybrid MPI+OpenMP",
 			spec: &ResourceSpec{Nodes: 2, TasksPerNode: 4, CpusPerTask: 4, MemPerCpuMB: 1024},
 			// cpuPerSlot = CpusPerTask = 4; rusage_mem = 1024*4 = 4096
-			wantLine: `#BSUB -R "span[ptile=4] affinity[cores(4)] rusage[mem=4096MB]"`,
+			wantLine: `#BSUB -R "span[ptile=4] affinity[core(4)] rusage[mem=4096MB]"`,
 		},
 		{
 			name: "MemPerCpuMB — hybrid single-node (Ntasks=TasksPerNode=Nodes=1 forced via Nodes=1)",
 			// Nodes=1, TasksPerNode=4, CpusPerTask=8 → isMPI=true, TasksPerNode>0 → ptile path
 			spec: &ResourceSpec{Nodes: 1, TasksPerNode: 4, CpusPerTask: 8, MemPerCpuMB: 512},
 			// cpuPerSlot = 8; rusage_mem = 512*8 = 4096 MB per slot
-			wantLine: `#BSUB -R "span[ptile=4] affinity[cores(8)] rusage[mem=4096MB]"`,
+			wantLine: `#BSUB -R "span[ptile=4] affinity[core(8)] rusage[mem=4096MB]"`,
 		},
 	}
 
@@ -1171,8 +1195,8 @@ func TestLsfScriptGenerationMem(t *testing.T) {
 }
 
 func TestLsfScriptGenerationMemLimit(t *testing.T) {
-	// -M is emitted only when a memory enforcement env var is set,
-	// at 10% above the per-slot rusage[mem=] value.
+	// -M is emitted only when the site enforces memory,
+	// at 10% above the memory of a slot.
 	spec := &ResourceSpec{Nodes: 1, CpusPerTask: 4, MemPerCpuMB: 1000}
 	// per-slot = 1000 MB (OpenMP, cpuPerSlot=1); -M = ceil(1000*1.1) = 1100 MB
 
@@ -1238,6 +1262,7 @@ func TestLsfScriptGenerationMemLimit(t *testing.T) {
 }
 
 func TestLsfMemPerCpuRoundTrip(t *testing.T) {
+	lsfSite(t, true)
 	tests := []struct {
 		name     string
 		script   string
@@ -1252,11 +1277,11 @@ func TestLsfMemPerCpuRoundTrip(t *testing.T) {
 		},
 		{
 			name:   "Hybrid single-node: rusage per slot (=per process) round-trips",
-			script: "#!/bin/bash\n#BSUB -J rt_hybrid_sn\n#BSUB -n 4\n#BSUB -R \"span[hosts=1] affinity[cores(8)] rusage[mem=8192MB]\"\necho hello\n",
+			script: "#!/bin/bash\n#BSUB -J rt_hybrid_sn\n#BSUB -n 4\n#BSUB -R \"span[hosts=1] affinity[core(8)] rusage[mem=8192MB]\"\necho hello\n",
 			// parsed: singleNode+affinity(8) → Ntasks=4, TasksPerNode=4, CpusPerTask=8
 			//         MemPerCpuMB = 8192/8 = 1024 (per core)
 			// generated: isMPI=true, TasksPerNode=4 → span[ptile=4]; cpuPerSlot=8 → rusage[mem=8192MB]
-			wantLine: `#BSUB -R "span[ptile=4] affinity[cores(8)] rusage[mem=8192MB]"`,
+			wantLine: `#BSUB -R "span[ptile=4] affinity[core(8)] rusage[mem=8192MB]"`,
 		},
 		{
 			name:   "Pure MPI: rusage mem round-trips via MemPerCpuMB",
@@ -1267,10 +1292,10 @@ func TestLsfMemPerCpuRoundTrip(t *testing.T) {
 		},
 		{
 			name:   "Hybrid MPI+OpenMP: rusage mem round-trips via MemPerCpuMB",
-			script: "#!/bin/bash\n#BSUB -J rt_hybrid\n#BSUB -n 8\n#BSUB -R \"span[ptile=4] affinity[cores(4)] rusage[mem=4096MB]\"\necho hello\n",
+			script: "#!/bin/bash\n#BSUB -J rt_hybrid\n#BSUB -n 8\n#BSUB -R \"span[ptile=4] affinity[core(4)] rusage[mem=4096MB]\"\necho hello\n",
 			// parsed: MemPerCpuMB=4096/4=1024, CpusPerTask=4, TasksPerNode=4, Ntasks=8, Nodes=2
 			// generated: cpuPerSlot=4 → rusage_mem=1024*4=4096MB
-			wantLine: `#BSUB -R "span[ptile=4] affinity[cores(4)] rusage[mem=4096MB]"`,
+			wantLine: `#BSUB -R "span[ptile=4] affinity[core(4)] rusage[mem=4096MB]"`,
 		},
 	}
 
@@ -1521,22 +1546,21 @@ node03     X86_64  Intel_Xeon  60.0     -      -      -    Yes ()
 	}
 }
 
-func TestParseLshostsGpuCountsOneRowPerGpu(t *testing.T) {
-	out := `HOST_NAME   gpu_id       gpu_model   gpu_driver   gpu_factor      numa_id
-kilenc           0 TeslaV100_PCIE_       396.37          7.0            8
-kilenc           1 TeslaV100_PCIE_       396.37          7.0            8
-tizenot          0 A100_SXM4_       535.54          8.0            0
-kilenc           2 TeslaV100_PCIE_       396.37          7.0            8
+func TestParseLshostsGpuCountsEveryRowOfAHost(t *testing.T) {
+	const out = `HOST_NAME   gpu_id       gpu_model   gpu_driver   gpu_factor      numa_id       vendor          mig
+ma1gpu04         0         TeslaT4    590.48.01          7.5            0       Nvidia            N
+                 1         TeslaT4    590.48.01          7.5            1       Nvidia            N
+ma1gpu03         0       NVIDIAA40    590.48.01          8.6            1       Nvidia            N
+ma1gpu05         0         TeslaT4    590.48.01          7.5            0       Nvidia            N
+                 1         TeslaT4    590.48.01          7.5            1       Nvidia            N
 `
-	gpus := parseLshostsGpu(out)
-	if len(gpus) != 2 {
-		t.Fatalf("got %d models, want 2: %+v", len(gpus), gpus)
+	want := []GpuInfo{{Type: "TeslaT4", Total: 4, Available: 4}, {Type: "NVIDIAA40", Total: 1, Available: 1}}
+	if got := parseLshostsGpu(out); !slices.Equal(got, want) {
+		t.Errorf("GPUs = %+v, want %+v", got, want)
 	}
-	if gpus[0].Type != "TeslaV100_PCIE_" || gpus[0].Total != 3 {
-		t.Errorf("first model = %+v, want TeslaV100_PCIE_ x3", gpus[0])
-	}
-	if gpus[1].Type != "A100_SXM4_" || gpus[1].Total != 1 {
-		t.Errorf("second model = %+v, want A100_SXM4_ x1", gpus[1])
+	none := "lshosts: Waiting for LIM to collect GPU resource usage values or no hosts with GPU devices are detected.\n"
+	if got := parseLshostsGpu(none); len(got) != 0 {
+		t.Errorf("GPUs = %+v, want none", got)
 	}
 }
 

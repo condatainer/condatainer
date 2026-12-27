@@ -8,7 +8,7 @@ One interface over SLURM, PBS, LSF and HTCondor: submit, parse a script's direct
   - PBS Pro 19.0.0 and OpenPBS 23.06.06 were run in docker containers: submit, arrays, dependencies, status, cancel, partitions and the variables a job gets.
     - A job ran in a container on OpenPBS only, since the PBS Pro image has a glibc older than Apptainer needs.
     - MPI ran on OpenPBS, with MPICH and with Open MPI built for PBS, on one machine and across two.
-  - LSF was never run. Its code was written from IBM's documentation.
+  - LSF 10.1.0.15 (Community Edition 10.2.0.15) was run in two docker containers: submit, arrays, dependencies, status, partitions, chained builds and ranks across two machines.
 - What belongs to one scheduler is in its own section at the end: Slurm, PBS, LSF and HTCondor.
 
 ## Directives
@@ -251,7 +251,26 @@ Both sides.
   - A file that is not here is a warning, not a refusal. A host path can be missing inside a container.
   - Its type still decides what a script is translated for, so a container agrees with the host.
 - `config init` does not save the command it finds. The search is fast, and a saved path turns it off after the site moves the scheduler.
-- `qsub` with `SGE_ROOT` set is Grid Engine's. It is refused, since it does not read PBS directives.
+- `scheduler.type` names the scheduler, and its submit command is then taken without a check.
+  - It is for a wrapper that is slow to answer, a machine with two schedulers, and a container without the scheduler's commands.
+  - `config init` does not write it. Two clusters can share a home and have different schedulers.
+  - A `scheduler.bin` of another scheduler is refused, since either setting could be the wrong one.
+
+## Whose `qsub` it is
+
+- PBS, LSF, Torque and Grid Engine each have a `qsub`. Only PBS Pro's and OpenPBS's reads `#PBS` directives as they are written here.
+- `bsub` is looked for before `qsub`, since LSF ships both.
+- `pbs_rstat` beside `qsub` says PBS. Every open PBS release from 14.1.0 to 23.06.06 has it, also in its client package.
+- `qconf` beside it says Grid Engine. `SGE_ROOT` does not, since Debian's package does not set it.
+- Any other `qsub` is run with `--version`, and only `pbs_version` in the answer is PBS. The exit code says nothing, since Torque exits 0.
+- Nothing is saved between commands. The files are found faster than a cache is read, and a cache goes wrong when a site changes its scheduler.
+
+| `qsub --version` of | prints | exit |
+|---|---|---|
+| OpenPBS 23.06.06, PBS Pro 19.0.0 | `pbs_version = 23.06.06` | 0 |
+| Torque 4.2.10 | `Version: 4.2.10` and a commit | 0 |
+| LSF 10.1.0.15 | `No command is specified.` | 255 |
+| Grid Engine, Debian 12 | `invalid option argument "--version"` | 2 |
 
 ## Scheduler commands
 
@@ -414,27 +433,46 @@ Both sides.
 ## Job variables
 
 - No CPUs are read from an LSF job. Its slot count does not tell one rank with 4 CPUs from 4 ranks with one.
-- LSF documents no variable with a running job's memory, so a job gives none.
+- LSF documents no variable with a running job's memory, so a job gives none. `LSB_CG_MEMLIMIT` is a limit, and only with `-M`.
+
+## Arrays
+
+- The limit follows the index list: `-J "name[1-5]%2"`. Inside the brackets it is refused as a bad job name.
 
 ## Time
 
 - LSF `-W` takes minutes and `HH:MM`, so LSF and PBS have separate time parsers.
+- A time is rounded up to a minute. LSF ends a job of `-W 00:00` at once.
 
 ## Memory
 
-- `rusage[mem=X]` is a per-slot scheduling reservation, and it is the memory source when parsing.
-- `-M` is a limit, not a request. It is never read as memory and passes through as-is.
-- On generation `-M` is emitted only when the site enforces memory, detected from the LSF environment.
+- `rusage[mem=X]` is a reservation, and it is the memory source when parsing.
+- A plain X is for each host by default, and for each task where `lsb.params` has `RESOURCE_RESERVE_PER_TASK=Y`. Measured on 10.1.0.15.
+  - The site is asked with `bparams -a`, for reading a script and for writing one.
+  - The value is written plain, in the site's terms. 10.1.0.15 takes `/task` and `/host` and reserves as the site's setting says.
+  - Ranks without a `span` are the exception. Their number on a host is not known, so a per-host site gets `/task`.
+    - Where LSF does not act on `/task`, a host with several of these ranks reserves the memory of one.
+- `-M` is a limit, not a request. It is never read as memory.
+- `-M` is written only when the site enforces memory, which `lsf.conf` says and the environment of a user does not.
   - The limit is 10% over the request.
-  - Whether `-M` is per process or per job depends on the site's mode, so the base differs.
+  - `-M` counts for each task, and the cgroup of a host holds the sum. `LSB_JOB_MEMLIMIT` makes it the whole job's.
+  - A script's own `-M` is kept. The computed one could come from the default memory, below what the script allows itself.
+
+## Status
+
+- `bjobs` for a job LSF has no record of prints `Job <7> is not found` and exits 0, or 255 when it was asked for several. So the words are read, not the exit status.
+- LSF forgets an ended job after `CLEAN_PERIOD`, one hour by default. It is then `notfound`.
 
 ## Cluster limits
 
-- Hosts and GPUs come from `lshosts`, not `bhosts`. This is untested on a real cluster.
+- Hosts and GPUs come from `lshosts`, not `bhosts`.
+- The maximum time is the `RUNLIMIT` under a queue's maximum limits. Its default limits bind only a job that asks for no time.
+- `MEMLIMIT` is for a task and `TASKLIMIT` for a job, so neither is a queue's CPUs or memory per node.
 
 ## Excluded nodes
 
-- A script's directive `-m` is read. An LSF `-m` cannot be merged with a list, so it stands over the config list.
+- A list is written as `-R "select[hname!='node']"`. `-m` has no form that leaves a host out: 10.1.0.15 refuses `all ~node`.
+- A script that names its hosts with `-m` is not narrowed by the config list. The job's own list still applies to it.
 
 ## Running inside a job
 
@@ -493,7 +531,6 @@ What the code assumes and no run has shown. Check each on the real scheduler, th
 
 ## LSF
 
-- Never run on a real system. Every command was written from IBM's documentation.
-- `bkill` and `bjobs` are taken as failed for a job that is gone. Run both on a job that runs, one that has finished, an ID that never existed, and with the server unreachable. Record the exit code and the text.
-- A `-R` line for what the script asked beside span, memory and cores, and one for those. IBM documents that several `-R` are joined.
-- `-n8` with the number joined is read as `-n 8`.
+- GPUs: the rows of `lshosts -gpu -w` and a job with `-gpu`. Not checked on a real GPU cluster. The rows are read as in a sample IBM published.
+- `bjobs` and `bkill` with the server unreachable. Record the exit code and the text.
+- A site with `LSB_JOB_MEMLIMIT` or `LSB_MEMLIMIT_ENFORCE`. Only the cgroup limit of `LSB_RESOURCE_ENFORCE` was seen to end a job.

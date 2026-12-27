@@ -16,54 +16,66 @@ var (
 		settings.Default(true),
 		settings.Help("Submit jobs to the scheduler. Turn off to build and run on this node."))
 
-	keyBin = settings.String("scheduler.bin",
+	keyType = settings.Enum("scheduler.type",
 		settings.Order(2),
+		settings.Values(typeNames()...),
+		settings.AllowEmpty(),
+		settings.Help("Scheduler of this system, when the search picks the wrong one or its command is slow. Detected when empty."),
+		settings.Show(func(stored string) string {
+			if stored == "" {
+				return "(detected)"
+			}
+			return stored
+		}))
+
+	keyBin = settings.String("scheduler.bin",
+		settings.Order(3),
 		settings.AllowEmpty(),
 		settings.Validate(validateBin),
-		settings.Caution(func(bin string) error { _, err := hostOf(bin); return err }),
+		settings.Caution(func(bin string) error { _, err := hostOf(bin, kindNamed(keyType.Get())); return err }),
 		settings.Help("Scheduler's submit command, such as sbatch: a name on PATH or a full path. Searched for on PATH when empty."))
 
 	keyTimeout = settings.Int("scheduler.timeout",
-		settings.Order(3),
+		settings.Order(4),
 		settings.Default(0), settings.Min(0),
 		settings.Help("Seconds to wait for a scheduler command. 0 waits without limit."))
 
 	keyAccount = settings.String("scheduler.account",
-		settings.Order(4),
+		settings.Order(5),
 		settings.AllowEmpty(),
 		settings.Help("Account to submit under. Empty uses the scheduler's own default."),
 		settings.Show(schedulerDefault))
 
 	keyPartition = settings.String("scheduler.partition",
-		settings.Order(5),
+		settings.Order(6),
 		settings.AllowEmpty(),
 		settings.Help("Partition or queue to submit to. Empty uses the scheduler's own default."),
 		settings.Show(schedulerDefault))
 
 	keyNcpu = settings.Int("scheduler.ncpu",
-		settings.Order(6),
+		settings.Order(7),
 		settings.Default(1), settings.Min(1),
 		settings.Help("CPUs for a job or a run when the script does not set them."))
 
 	keyMem = settings.MemoryMB("scheduler.mem",
-		settings.Order(7),
+		settings.Order(8),
 		settings.Default("2G"),
 		settings.Help("Memory for a job or a run when the script does not set it."),
 		settings.Suggest("2g", "4g", "8g", "16g"))
 
 	keyTime = settings.Walltime("scheduler.time",
-		settings.Order(8),
+		settings.Order(9),
 		settings.Default("2h"),
 		settings.Help("Time limit for a job when the script does not set one."),
 		settings.Suggest("1h", "2h", "4h", "8h"))
 
 	keyExcludeNodes = settings.List("scheduler.exclude_nodes",
-		settings.Order(9), settings.MergeLists(),
+		settings.Order(10), settings.MergeLists(),
 		settings.Validate(validateNodeName),
 		settings.Help("Nodes jobs must not run on, as the scheduler names them. PBS refuses it."))
 
 	keyProxyPerJob = settings.List("scheduler.proxy_per_job",
-		settings.Order(10), settings.MergeLists(),
+		settings.Order(11), settings.MergeLists(),
 		settings.Validate(validateProxyJobKind),
 		settings.Accepts("a list of create, helper, run or all"),
 		settings.Suggest(ProxyAll, ProxyCreate, ProxyHelper, ProxyRun),

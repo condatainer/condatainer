@@ -2,7 +2,7 @@
 
 A job learns its CPUs, memory, ranks and GPUs from environment variables. What each scheduler sets differs, and much of it is set only when the user asked for it. CondaTainer's job scripts export `CNT_*` copies for that reason.
 
-Each fact is marked: **doc** is the scheduler's documentation, **measured** is a real job. SLURM was measured on one cluster, HTCondor in the `htcondor/mini` container, PBS Pro 19.0.0 in the `pbspro/pbspro` container, and OpenPBS 23.06.06 in a container where it says so. LSF is from its documentation only.
+Each fact is marked: **doc** is the scheduler's documentation, **measured** is a real job. SLURM was measured on one cluster, HTCondor in the `htcondor/mini` container, PBS Pro 19.0.0 in the `pbspro/pbspro` container, and OpenPBS 23.06.06 in a container where it says so. LSF is from its documentation, but for what was measured on 10.1.0.15 in a container.
 
 ## SLURM
 
@@ -76,7 +76,7 @@ Facts:
   - `qsub` prints the job id and nothing else, such as `3.pbs`, and `6[].pbs` for an array.
   - `/opt/pbs/bin/mpiexec` is PBS's wrapper. It fails with `no non-PBS mpiexec in PBS_O_PATH` when no other MPI is installed.
   - The image's glibc is 2.17, and the Apptainer CondaTainer downloads needs 2.28, so no container starts in it.
-- To run a container in a PBS job, build `assets/docker/openpbs/Dockerfile`: OpenPBS 23.06.06 on Rocky Linux 8 (glibc 2.28). Its first lines say how to start it, and `compose.yaml` beside it starts two machines, for MPI.
+- To run a container in a PBS job, build `assets/docker/openpbs/Dockerfile`: OpenPBS 23.06.06 on Rocky Linux 8 (glibc 2.28). The `README.md` beside it says how to start one machine, or two for MPI.
   - OpenPBS writes no `PBS_START_MOM` line to `/etc/pbs.conf`, and without `PBS_START_MOM=1` no job runs. The image adds it.
 - Measured on both PBS Pro 19.0.0 and OpenPBS 23.06.06:
   - `qsub "-W depend=afterok:1"` as one word sets the dependency, as two words do.
@@ -91,6 +91,7 @@ Facts:
 - `LSB_HOSTS` lists the hosts the job runs on, several for a parallel job (doc).
 - `LSB_BIND_CPU_LIST` and `LSB_AFFINITY_HOSTFILE`: only with affinity (doc).
 - No variable gives a running job its memory limit or reservation (doc).
+- `LSB_CG_MEMLIMIT` is the `-M` of a task in bytes, as hexadecimal. It is set with `-M` where cgroups limit memory (measured).
 - `LSB_MAX_MEM_RUSAGE` is set only after the job, for post-exec (doc).
 
 ## HTCondor

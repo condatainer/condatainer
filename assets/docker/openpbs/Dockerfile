@@ -1,20 +1,10 @@
 # OpenPBS on one machine, to test PBS jobs that run a container.
 #
-#   docker build -t openpbs:23.06.06 .
-#   docker run -dit --privileged --name openpbs -h pbs openpbs:23.06.06
-#   docker exec -it openpbs su - pbsuser
+# README.md says how to build and run it.
 #
 # - glibc is 2.28, the oldest that CondaTainer's Apptainer runs on.
-# - --privileged lets Apptainer run inside the container.
-# - The server, the scheduler and the one node are this container. pbsuser submits.
-#   PBS answers a few seconds after the container starts.
-# - MPICH is in /usr/lib64/mpich/bin. Put it on PATH before submitting an MPI job.
-# - For MPI across two machines, use compose.yaml, which sets PBS_HEAD and PBS_NODES.
-# - Job history is off, the PBS default. As root, to turn it on:
-#     qmgr -c "set server job_history_enable=True"
+# - The server, the scheduler and the one node are this container, unless PBS_HEAD and PBS_NODES are set.
 FROM rockylinux:8
-
-ARG OPENPBS_VERSION=23.06.06
 
 RUN dnf -y install dnf-plugins-core epel-release \
  && dnf config-manager --set-enabled powertools \
@@ -25,6 +15,8 @@ RUN dnf -y install dnf-plugins-core epel-release \
       libX11-devel libXext-devel libXft-devel libXt-devel \
       postgresql-server postgresql-contrib procps-ng hostname which sudo \
  && dnf clean all
+
+ARG OPENPBS_VERSION=23.06.06
 
 RUN curl -fsSL "https://github.com/openpbs/openpbs/archive/refs/tags/v${OPENPBS_VERSION}.tar.gz" | tar -xz -C /usr/src \
  && cd "/usr/src/openpbs-${OPENPBS_VERSION}" \

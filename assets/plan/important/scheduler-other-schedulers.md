@@ -4,7 +4,8 @@ Status: SLURM is done and checked on two real clusters. The other schedulers are
 The feature is not promoted. It is under testing, and the user docs do not mention it.
 PBS, LSF and HTCondor have no `jobs`, job lookup, `cancel` or idle figures.
 PBS and HTCondor were run in Docker containers with `run` jobs. Helper jobs were not run there.
-Neither has run on a real cluster, and LSF has never run.
+LSF 10.1.0.15 was run in Docker containers with `run` and `create` jobs.
+None of the three has run on a real cluster.
 
 This plan records what SLURM settled and what each other scheduler needs.
 Every line stays under 100 columns, so a terminal shows it without wrapping.
@@ -189,9 +190,7 @@ Fix these before, or with, the first other scheduler.
   - PBS (enabled and started) and LSF (`Open:Active`) must map to it for `partitions`.
 - `ResourceSpec.SelectExtra` is a PBS-only field in a shared struct.
 - `States` and `Cancel` of PBS, LSF and HTCondor make one call for each ID.
-  - PBS and HTCondor tell a job that is gone from a server that does not answer.
-  - LSF takes any failed call as no answer, so a job that is gone stays `unknown`.
-    Read the words of `bjobs` once a run shows them.
+  - All three tell a job that is gone from a server that does not answer.
 
 ## PBS and HTCondor in containers: done
 
@@ -236,11 +235,11 @@ Confirm every command and field against the site's documentation and a probe bef
   of its own, and one that names a queue serves only that queue (measured).
 - PBS has no standard GPU type field. `gpu_model` is a site-defined name, read with `gpu_type`.
   - A site may use another name or none. Confirm it on a real cluster.
-- LSF does not link hosts to queues in these calls. HTCondor reports no GPU type.
+- LSF does not link hosts to queues in these calls.
 - A node type with no partition applies to every partition.
 - Idle nodes, CPUs and GPUs stay unset until a scheduler reports them. The table then leaves them out.
-- Open on LSF: whether `lshosts -gpu` without a host lists every host.
-  - Whether `ncpus` matches what a job can use, and which memory unit the site prints.
+- `lshosts -gpu` without a host lists every host, in a sample by IBM.
+  Not checked on a real GPU cluster.
 - Open on PBS and HTCondor: idle figures over several machines, real GPUs on PBS, and other sites' output.
 - PBS drops a disabled queue today. It should show it as down once `State` is filled.
 
@@ -268,9 +267,8 @@ Facts to build on:
 - Failure:
   - `Exit_status` of 256 plus a signal means a signal ended the job.
   - A walltime or memory kill has a `comment` and its own values.
-  - A `qdel` of a running job gives 271, a signal exit, so a cancel cannot be told from a crash.
-    A job deleted before it ran has no `Exit_status` (measured).
-  - Report `cancelled` as `failed` until a field separates them.
+  - A `qdel` of a running job gives 271, and `substate` 91 tells it from a crash (measured).
+    A job deleted before it ran has `substate` 91 and no `Exit_status` (measured).
 - Usage: `resources_used.cput`, `resources_used.mem`, `resources_used.walltime`.
   - Memory can be the sum over nodes.
 - Resources: `Resource_List.select`, `ncpus`, `mem`, `ngpus`, and `exec_vnode` for nodes.
@@ -283,10 +281,8 @@ Facts to build on:
 
 Open:
 
-- The `qstat` field format.
-- `Exit_status` for a walltime kill, and the site's history retention.
-- What `qdel` prints for a foreign job, and whether a manager can delete foreign jobs.
-- What `qstat` and `qdel` print for several IDs when only some are gone.
+- The site's history retention.
+- Whether a manager can delete foreign jobs.
 
 ### LSF
 
@@ -295,29 +291,34 @@ Commands:
 - Queue: `bjobs`, with `-o` for chosen fields and `-json` where the version has it.
 - Finished jobs: `bjobs -a` for recent ones, then `bhist -l` for the record.
 - Cancel: `bkill <ids>`.
-- Partitions: `bqueues`, `bhosts` or `lshosts` (existing `ClusterInfo`, untested).
+- Partitions: `bqueues` and `lshosts` (existing `ClusterInfo`).
+  - Queues, CPUs, memory and time limits were run. GPUs were not.
 
 Facts to build on:
 
 - IDs: `123`, an array element `123[4]`, the array `123[1-10]`. A task is an element.
+  - `bjobs` prints one row for each task, with its number in `jobindex` (measured).
 - States:
-  - `PEND`, `PSUSP`, `WAIT` map to `pending`. `RUN`, `USUSP`, `SSUSP` map to `running`.
-  - `DONE` is `success`, `EXIT` is `failed`, `UNKWN` and `ZOMBI` are `unknown`.
+  - `PEND`, `PSUSP`, `WAIT` map to `pending`. `RUN`, `USUSP`, `SSUSP`, `UNKWN` map to `running`.
+  - `DONE` is `success`. `EXIT` and `ZOMBI` are `failed`.
+  - `WAIT`, `SSUSP`, `UNKWN` and `ZOMBI` were not seen in a run.
 - Failure:
-  - `EXIT` has an exit code.
-  - A termination reason (`TERM_RUNLIMIT`, `TERM_MEMLIMIT`, `TERM_OWNER`, ...) is in `bhist -l`.
-  - It would give `timeout`, `out_of_memory` and `cancelled`.
-  - Whether `-o` can read it is not confirmed.
-- Usage: CPU time and `MAX MEM` from `bjobs -l` or `bhist -l`.
-  - The unit follows the site's `LSF_UNIT_FOR_LIMITS`.
-- Resources: slots, `rusage[mem=...]` per slot, `span[hosts=1]`, `-gpu` requests.
-- `bkill` prints one line per ID. Read those lines like SLURM's after confirming the wording.
+  - `EXIT` has an exit code, in the field `exit_code`. A job that never ran has none (measured).
+  - `bjobs -o exit_reason` says why the job ended (measured):
+    `TERM_RUNLIMIT` is `timeout`, and `TERM_MEMLIMIT` is `out_of_memory`.
+    `TERM_OWNER` is `cancelled`, and so is `TERM_ORPHAN_SYSTEM`, a job whose parent failed.
+- Usage: CPU time and peak memory from `bjobs -o`, as `cpu_used` and `max_mem` (measured).
+- Resources: slots, `span[hosts=1]`, `-gpu` requests, and `rusage[mem=...]`.
+  - The memory is per host or per task, as the site is set.
+- `bkill` prints one line per ID (measured). It exits 255 when one of them failed.
+  - `Job <1> is being terminated`: done.
+  - `Job <1>: Job has already finished`, and `Job <1>: No matching job found`.
+  - `Job <1>: User permission denied`: another user's job. It is not cancelled.
 
 Open:
 
-- The `-o` field names of the site's version, and where the termination reason is readable.
-- How array elements appear, and how long `bhist` keeps a record.
-- Whether `bkill` of another user's job fails for a normal user.
+- Which versions have each `-o` field. One that is not known fails the whole call.
+- How long `bhist` keeps a record.
 
 ### HTCondor
 
@@ -356,7 +357,6 @@ Open:
 
 - JSON output on the site's version, and where history lives.
 - Parsing the per-job `.condor.log` events.
-- Whether `condor_rm` can remove another user's job.
 - Pools with more than one schedd.
 
 ## Build order

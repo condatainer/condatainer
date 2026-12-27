@@ -78,6 +78,11 @@ func TestSchedulerInfoWithNoScheduler(t *testing.T) {
 	if text := runInfo(t, nil, false); !strings.Contains(text, "Status:    Not found\n") {
 		t.Errorf("output:\n%s", text)
 	}
+	settingstest.Override(t, "scheduler.type", "pbs")
+	if text := runInfo(t, nil, false); !strings.Contains(text, "Not found (no job scheduler found: qsub is not on PATH)") {
+		t.Errorf("output:\n%s", text)
+	}
+	settingstest.Override(t, "scheduler.type", "")
 	settingstest.Override(t, "scheduler.bin", "/nonexistent/sbatch")
 	if text := runInfo(t, nil, false); !strings.Contains(text, "Not found (scheduler.bin cannot be run here: /nonexistent/sbatch)") {
 		t.Errorf("output:\n%s", text)

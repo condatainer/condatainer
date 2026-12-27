@@ -18,51 +18,63 @@ type host struct {
 	bin  string
 }
 
-// findHost finds the scheduler of this machine: the one scheduler.bin names, else the first submit command on PATH.
+// findHost finds the scheduler of this machine: the one the settings name, else the first submit command on PATH.
 //   - ErrSchedulerBin is a scheduler.bin that cannot be run here. PATH is not searched then.
+//   - ErrSchedulerType is a scheduler.bin that is not the command of scheduler.type.
 //   - ErrSchedulerUnsupported is a submit command that is another scheduler's.
 func findHost() (*host, error) {
-	if bin := keyBin.Get(); bin != "" {
-		return hostOf(bin)
+	bin, k := keyBin.Get(), kindNamed(keyType.Get())
+	switch {
+	case bin != "":
+		return hostOf(bin, k)
+	case k == nil:
+		return searchPathOnce()
 	}
-	return searchPathOnce()
+	if _, err := exec.LookPath(k.submit); err != nil {
+		return nil, fmt.Errorf("%w: %s is not on PATH", ErrSchedulerNotFound, k.submit)
+	}
+	return hostOf(k.submit, k)
 }
 
-// hostOf is the scheduler of a configured submit command. A plain name is looked up on PATH.
-func hostOf(bin string) (*host, error) {
+// hostOf is the scheduler of a submit command. A plain name is looked up on PATH.
+// A command of the scheduler that scheduler.type names, set, is taken without a check. With a nil set it must not be another scheduler's.
+func hostOf(bin string, set *Kind) (*host, error) {
 	k := kindOfBin(bin)
 	path, err := exec.LookPath(bin)
-	if k == nil || err != nil {
+	switch {
+	case k != nil && set != nil && k != set:
+		return nil, fmt.Errorf("%w: %s is not %s", ErrSchedulerType, bin, set.submit)
+	case k == nil || err != nil:
 		return nil, fmt.Errorf("%w: %s", ErrSchedulerBin, bin)
-	}
-	if k.refuse != nil {
-		if err := k.refuse(); err != nil {
-			return nil, err
-		}
 	}
 	if path, err = filepath.Abs(path); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrSchedulerBin, err)
 	}
+	if k.refuse != nil && set == nil {
+		if err := k.refuse(path); err != nil {
+			return nil, err
+		}
+	}
 	return &host{kind: k, bin: path}, nil
 }
 
-// found is the scheduler last found on PATH, and the environment it was found in.
+// found is the scheduler last found on PATH, and the PATH it was found on.
 var found struct {
 	sync.Mutex
-	key  string
+	path string
 	host *host
 }
 
-// searchPathOnce is searchPath, repeated until a scheduler is found and when the environment it reads changes.
+// searchPathOnce is searchPath, repeated until a scheduler is found and when PATH changes.
 func searchPathOnce() (*host, error) {
 	found.Lock()
 	defer found.Unlock()
-	key := os.Getenv("PATH") + "\n" + os.Getenv("SGE_ROOT")
-	if found.host != nil && found.key == key {
+	path := os.Getenv("PATH")
+	if found.host != nil && found.path == path {
 		return found.host, nil
 	}
 	h, err := searchPath()
-	found.key, found.host = key, h
+	found.path, found.host = path, h
 	return h, err
 }
 
@@ -74,7 +86,7 @@ func searchPath() (*host, error) {
 		if _, lookErr := exec.LookPath(k.submit); lookErr != nil {
 			continue
 		}
-		h, hostErr := hostOf(k.submit)
+		h, hostErr := hostOf(k.submit, nil)
 		if hostErr == nil {
 			return h, nil
 		}
@@ -121,10 +133,13 @@ func CanSubmit() error {
 func Enabled() bool { return CanSubmit() == nil }
 
 // HostType is the type of this machine's scheduler, which a script is translated for.
-//   - The active scheduler, else the one scheduler.bin names, also when the file is not here, else the one on PATH.
+//   - The active scheduler, else the one scheduler.type or scheduler.bin names, also when its command is not here, else the one on PATH.
 func HostType() SchedulerType {
 	if s := ActiveScheduler(); s != nil {
 		return s.Kind().Type
+	}
+	if k := kindNamed(keyType.Get()); k != nil {
+		return k.Type
 	}
 	if k := kindOfBin(keyBin.Get()); k != nil {
 		return k.Type
@@ -166,7 +181,8 @@ var warnedUnusable sync.Once
 //   - Submission turned off and no scheduler at all are normal, and so is a missing host path inside a job.
 func WarnUnusable() {
 	err := CanSubmit()
-	if IsInsideJob() || !errors.Is(err, ErrSchedulerBin) && !errors.Is(err, ErrSchedulerUnsupported) {
+	unusable := errors.Is(err, ErrSchedulerBin) || errors.Is(err, ErrSchedulerType) || errors.Is(err, ErrSchedulerUnsupported)
+	if IsInsideJob() || !unusable {
 		return
 	}
 	warnedUnusable.Do(func() { utils.PrintWarning("No job is submitted: %v", err) })

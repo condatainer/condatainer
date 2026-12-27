@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -72,7 +73,7 @@ func parseLsfControl(directives []string) (RuntimeConfig, []string, error) {
 		recognized := true
 		switch {
 		case flagMatches(flag, "-J"):
-			rc.JobName, _ = flagValue(flag, "-J")
+			rc.JobName = lsfWord(flag, "-J")
 		case flagMatches(flag, "-cwd"):
 			v, _ := flagValue(flag, "-cwd")
 			rc.WorkDir = absPath(unquotePath(v))
@@ -87,11 +88,11 @@ func parseLsfControl(directives []string) (RuntimeConfig, []string, error) {
 		case flag == "-N":
 			rc.EmailOnEnd = true
 		case flagMatches(flag, "-u"):
-			rc.MailUser, _ = flagValue(flag, "-u")
+			rc.MailUser = lsfWord(flag, "-u")
 		case flagMatches(flag, "-q"):
-			rc.Partition, _ = flagValue(flag, "-q")
+			rc.Partition = lsfWord(flag, "-q")
 		case flagMatches(flag, "-P"):
-			rc.Account, _ = flagValue(flag, "-P")
+			rc.Account = lsfWord(flag, "-P")
 		default:
 			recognized = false
 		}
@@ -102,16 +103,46 @@ func parseLsfControl(directives []string) (RuntimeConfig, []string, error) {
 	return rc, remaining, nil
 }
 
-// lsfSpanInfo accumulates span[...], affinity[cores(...)] and per-slot memory info from -R.
-type lsfSpanInfo struct {
-	singleNode      bool  // span[hosts=1]
-	ptile           int   // span[ptile=M], 0 = not set
-	cores           int   // affinity[cores(T)], 0 = not set
-	rawMemPerSlotMB int64 // rusage[mem=X] converted to MB, 0 = not set
+// lsfWord is the value of an option without the quotes around it.
+func lsfWord(flag, name string) string {
+	value, _ := flagValue(flag, name)
+	return unquotePath(value)
 }
 
-// lsfAffinityRe matches affinity[cores(N)] in an LSF -R resource string.
-var lsfAffinityRe = regexp.MustCompile(`affinity\[cores\((\d+)\)\]`)
+// lsfSpanInfo accumulates span[...], affinity[core(...)] and the memory from -R.
+type lsfSpanInfo struct {
+	singleNode bool   // span[hosts=1]
+	ptile      int    // span[ptile=M], 0 = not set
+	cores      int    // affinity[core(T)], 0 = not set
+	memMB      int64  // rusage[mem=X] in MB, 0 = not set
+	memPer     string // what X is for: "host", "task", "job", or "" when the script does not say
+}
+
+// setMemory writes the memory of rusage[mem=X] to rs, whose tasks are already known.
+//   - X for each host is the memory per node. So is any X without -n, since the tasks are not known.
+//   - X for each task is divided over the CPUs of a task. A task is one CPU, or T with affinity[core(T)].
+//   - X for the job is divided over its nodes, or over its tasks when LSF chooses the nodes.
+func (span lsfSpanInfo) setMemory(rs *ResourceSpec, hasN bool) {
+	per := span.memPer
+	if per == "" && lsfReservesPerTask() {
+		per = "task"
+	}
+	cpus := int64(max(span.cores, 1))
+	switch {
+	case hasN && per == "task":
+		rs.MemPerCpuMB, rs.MemPerNodeMB = span.memMB/cpus, 0
+	case hasN && per == "job" && rs.Nodes == 0:
+		all := cpus * int64(max(rs.Ntasks, 1))
+		rs.MemPerCpuMB, rs.MemPerNodeMB = (span.memMB+all-1)/all, 0
+	case hasN && per == "job":
+		rs.MemPerNodeMB = (span.memMB + int64(rs.Nodes) - 1) / int64(rs.Nodes)
+	default:
+		rs.MemPerNodeMB = span.memMB
+	}
+}
+
+// lsfAffinityRe matches affinity[core(N)] in an LSF -R resource string.
+var lsfAffinityRe = regexp.MustCompile(`affinity\[core\((\d+)\)\]`)
 
 // parseLsfResources consumes resource fields from the directive list using a two-pass
 // approach so that -n semantics can be resolved after all -R span/affinity info is known.
@@ -183,7 +214,7 @@ func parseLsfResources(directives []string) (*ResourceSpec, []string, error) {
 		case span.singleNode:
 			rs.Nodes = 1
 			if span.cores > 0 {
-				// Hybrid single-node: -n is number of processes; affinity[cores(T)] is CPUs per process.
+				// Hybrid single-node: -n is number of processes; affinity[core(T)] is CPUs per process.
 				// slot = one process = T cores; -n M → M processes × T cores on one node.
 				rs.Ntasks = rawN
 				rs.TasksPerNode = rawN
@@ -209,47 +240,26 @@ func parseLsfResources(directives []string) (*ResourceSpec, []string, error) {
 		default:
 			// No span: -n is total tasks, free distribution (no ptile constraint).
 			// Nodes=0 and TasksPerNode=0 signal "unspecified" — generation omits span.
-			// affinity[cores(T)] without ptile → hybrid free-dist; otherwise pure MPI.
+			// affinity[core(T)] without ptile → hybrid free-dist; otherwise pure MPI.
 			rs.Nodes = 0
 			rs.Ntasks = rawN
 			rs.TasksPerNode = 0
 			if span.cores > 0 {
-				rs.CpusPerTask = span.cores // affinity[cores(T)] without ptile → hybrid
+				rs.CpusPerTask = span.cores // affinity[core(T)] without ptile → hybrid
 			} else {
 				rs.CpusPerTask = 1 // pure MPI
 			}
 		}
 	}
-	// Resolve memory: both rusage[mem=X] and -M are per-slot (per-task in LSF).
-	// Resolve rusage[mem=X]: per-slot memory reservation (MB, per LSF docs).
-	// Slot semantics depend on affinity:
-	//   span[hosts=1] no affinity : slot = 1 core  → MemPerCpuMB = X
-	//   span[hosts=1] affinity[T] : slot = T cores → MemPerCpuMB = X/T
-	//   span[ptile=M]             : slot = 1 task  → MemPerCpuMB = X/1 (pure MPI)
-	//                                                MemPerCpuMB = X/T (hybrid, affinity[T])
-	//   no span (free-dist)       : slot = 1 task  → same as ptile
-	// When -n is absent: treat memory value as per-node directly.
-	cpt := span.cores
-	if cpt <= 0 {
-		cpt = 1
-	}
-	if hasN {
-		if span.rawMemPerSlotMB > 0 {
-			rs.MemPerCpuMB = span.rawMemPerSlotMB / int64(cpt)
-			rs.MemPerNodeMB = 0 // clear default so GetMemPerNodeMB() derives correctly
-		}
-	} else {
-		// No -n: can't determine slot count; treat memory value as per-node directly.
-		if span.rawMemPerSlotMB > 0 {
-			rs.MemPerNodeMB = span.rawMemPerSlotMB
-		}
+	if span.memMB > 0 {
+		span.setMemory(rs, hasN)
 	}
 
 	return rs, remaining, nil
 }
 
 // lsfModelled are the parts of an -R string that parseLsfRequirement reads.
-var lsfModelled = regexp.MustCompile(`(span|rusage)\[[^\]]*\]|affinity\[cores\(\d+\)\]`)
+var lsfModelled = regexp.MustCompile(`(span|rusage)\[[^\]]*\]|affinity\[core\(\d+\)\]`)
 
 // lsfOtherRequirements is what an -R string asks for beside the parts the spec holds, such as select[...] or order[...].
 //   - A rusage keeps its other resources. How long the memory is reserved belongs to the memory and is left out.
@@ -295,7 +305,7 @@ func lsfGpuOptions(gpu *GpuSpec) string {
 }
 
 // parseLsfRequirement parses LSF -R resource requirement strings into a ResourceSpec and accumulates span/affinity info in span.
-//   - Supports: rusage[mem=N], rusage[ngpus_physical=N], span[hosts=1], span[ptile=M], affinity[cores(T)].
+//   - Supports: rusage[mem=N], rusage[ngpus_physical=N], span[hosts=1], span[ptile=M], affinity[core(T)].
 //   - Returns an error if a known key has an invalid value.
 func parseLsfRequirement(resStr string, rs *ResourceSpec, span *lsfSpanInfo) error {
 	// Look for span[...] block
@@ -337,7 +347,7 @@ func parseLsfRequirement(resStr string, rs *ResourceSpec, span *lsfSpanInfo) err
 		}
 	}
 
-	// Look for affinity[cores(N)] block
+	// Look for affinity[core(N)] block
 	if m := lsfAffinityRe.FindStringSubmatch(resStr); m != nil {
 		n, err := strconv.Atoi(m[1])
 		if err == nil {
@@ -376,12 +386,15 @@ func parseLsfRequirement(resStr string, rs *ResourceSpec, span *lsfSpanInfo) err
 
 		switch key {
 		case "mem":
-			// rusage[mem=N] defaults to MB per LSF docs; LSF_UNIT_FOR_LIMITS overrides.
-			mem, err := parseLsfMemoryWithUnits(value)
+			amount, per, _ := strings.Cut(value, "/")
+			mem, err := parseLsfMemoryWithUnits(amount)
+			if err == nil && per != "" && per != "host" && per != "task" && per != "job" {
+				err = ErrInvalidMemoryFormat
+			}
 			if err != nil {
 				return fmt.Errorf("invalid rusage[mem=] value %q: %w", value, err)
 			}
-			span.rawMemPerSlotMB = mem // per-slot; resolved to per-cpu in Pass 2
+			span.memMB, span.memPer = mem, per // resolved in Pass 2, once the tasks are known
 		case "ngpus_physical", "ngpus":
 			count, err := strconv.Atoi(value)
 			if err != nil {
@@ -450,41 +463,36 @@ func lsfFullEnv(flags []string) []string {
 	return append(rest, env)
 }
 
+// lsfArrayLimit is what follows the index list of an array that runs a limited number of tasks at once, such as "%2".
+func lsfArrayLimit(a *ArraySpec) string {
+	if a.Limit <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("%%%d", a.Limit)
+}
+
 // lsfDirectives are the #BSUB lines of a job, without the prefix.
 func lsfDirectives(job *JobSpec) ([]string, error) {
 	specs := job.Specs
 	var d directiveLines
 
-	// Write unrecognized flags (RemainingFlags only contains flags not parsed into typed fields).
-	// Skip any -M flags when enforcement is active: a computed -M will be emitted in the
-	// resource section below, so preserving the original would produce a duplicate.
-	skipExistingM := specs.Spec != nil && lsfMemoryEnforcement() != lsfMemEnforcementNone
-	// A script's own -m is a host list that cannot be merged with an excluded-node list, so
-	// the job's list replaces it and scheduler.exclude_nodes yields to it.
-	scriptHasHosts := false
-	for _, flag := range specs.RemainingFlags {
-		scriptHasHosts = scriptHasHosts || flagMatches(flag, "-m")
-	}
+	// A script's own -M is kept, and then no limit is computed.
+	scriptLimitsMemory := slices.ContainsFunc(specs.RemainingFlags, func(flag string) bool { return flagMatches(flag, "-M") })
+	// A script that names its hosts with -m is not narrowed by scheduler.exclude_nodes, only by the job's own list.
 	excluded := specs.Control.ExcludedNodes()
-	if specs.Control.ExcludeNodes == nil && scriptHasHosts {
+	if specs.Control.ExcludeNodes == nil && slices.ContainsFunc(specs.RemainingFlags, func(flag string) bool { return flagMatches(flag, "-m") }) {
 		excluded = nil
 	}
 	for _, flag := range lsfFullEnv(specs.RemainingFlags) {
-		if skipExistingM && flagMatches(flag, "-M") {
-			continue
-		}
-		if len(excluded) > 0 && flagMatches(flag, "-m") {
-			continue
-		}
 		d.add("%s", flag)
 	}
 
 	// Add job name if specified; for array jobs embed the range inside the name
 	if specs.Control.JobName != "" {
 		if job.Array != nil {
-			d.add("-J \"%s[%s]\"", specs.Control.JobName, arrayRange(job.Array))
+			d.add("-J \"%s[1-%d]%s\"", directiveEscape.Replace(specs.Control.JobName), job.Array.Count, lsfArrayLimit(job.Array))
 		} else {
-			d.add("-J %s", specs.Control.JobName)
+			d.add("-J %s", directivePath(specs.Control.JobName))
 		}
 	}
 
@@ -507,23 +515,23 @@ func lsfDirectives(job *JobSpec) ([]string, error) {
 		d.add("-N")
 	}
 	if specs.Control.MailUser != "" {
-		d.add("-u %s", specs.Control.MailUser)
+		d.add("-u %s", directivePath(specs.Control.MailUser))
 	}
 	if specs.Control.Partition != "" {
-		d.add("-q %s", specs.Control.Partition)
+		d.add("-q %s", directivePath(specs.Control.Partition))
 	}
 	if specs.Control.Account != "" {
-		d.add("-P %s", specs.Control.Account)
+		d.add("-P %s", directivePath(specs.Control.Account))
 	}
 	if len(excluded) > 0 {
-		d.add("-m \"all ~%s\"", strings.Join(excluded, " ~"))
+		d.add("-R \"select[hname!='%s']\"", strings.Join(excluded, "' && hname!='"))
 	}
 
 	// Resource directives — only when Spec is available
 	if specs.Spec != nil {
 		rs := specs.Spec
 
-		// rusage[mem=X] is the per-slot memory allocation request in LSF.
+		// The memory of a slot, which is what -M limits.
 		// Ceiling-divide per-node MB by slotsPerNode to get per-slot MB.
 		// MPI jobs: slot = one rank (slotsPerNode = TasksPerNode).
 		// OpenMP / single-node / no-span: slot = one CPU (slotsPerNode = CpusPerTask).
@@ -540,9 +548,8 @@ func lsfDirectives(job *JobSpec) ([]string, error) {
 			tasksPerNode = (rs.GetNtasks() + rs.Nodes - 1) / rs.Nodes
 		}
 
-		// Compute per-slot memory (MB) for rusage[mem=] and -M.
-		// rusage_mem (per-slot) = MemPerCpuMB × affinity_cores.
-		// Hybrid uses affinity[cores(CpusPerTask)]; all other cases affinity_cores = 1.
+		// Per-slot memory (MB) = MemPerCpuMB × affinity_cores.
+		// Hybrid uses affinity[core(CpusPerTask)]; all other cases affinity_cores = 1.
 		var memPerSlotMB int64
 		if rs.MemPerCpuMB > 0 {
 			cpuPerSlot := 1
@@ -567,7 +574,7 @@ func lsfDirectives(job *JobSpec) ([]string, error) {
 		}
 		memStr := ""
 		if memPerSlotMB > 0 {
-			memStr = fmt.Sprintf(" rusage[mem=%dMB]", memPerSlotMB)
+			memStr = fmt.Sprintf(" rusage[mem=%s]", lsfMemoryRequest(rs, isMPI, tasksPerNode, memPerSlotMB))
 		}
 
 		switch {
@@ -581,7 +588,7 @@ func lsfDirectives(job *JobSpec) ([]string, error) {
 			// MPI/Hybrid with known tasks-per-node: span[ptile=M]
 			d.add("-n %d", rs.GetNtasks())
 			if rs.CpusPerTask > 1 {
-				d.add("-R \"span[ptile=%d] affinity[cores(%d)]%s\"",
+				d.add("-R \"span[ptile=%d] affinity[core(%d)]%s\"",
 					tasksPerNode, rs.CpusPerTask, memStr)
 			} else {
 				d.add("-R \"span[ptile=%d]%s\"", tasksPerNode, memStr)
@@ -591,7 +598,7 @@ func lsfDirectives(job *JobSpec) ([]string, error) {
 			d.add("-n %d", rs.GetNtasks())
 			rStr := ""
 			if rs.CpusPerTask > 1 {
-				rStr = fmt.Sprintf("affinity[cores(%d)]%s", rs.CpusPerTask, memStr)
+				rStr = fmt.Sprintf("affinity[core(%d)]%s", rs.CpusPerTask, memStr)
 			} else {
 				rStr = strings.TrimSpace(memStr)
 			}
@@ -619,7 +626,7 @@ func lsfDirectives(job *JobSpec) ([]string, error) {
 		//   PerJob (LSB_JOB_MEMLIMIT): -M is the total job aggregate →
 		//     base = memPerSlotMB × totalSlots (-n value)
 		// In both cases -M is set to ceil(base × 110%) to give 10% headroom.
-		if memPerSlotMB > 0 {
+		if memPerSlotMB > 0 && !scriptLimitsMemory {
 			enforcement := lsfMemoryEnforcement()
 			if enforcement != lsfMemEnforcementNone {
 				mBase := memPerSlotMB
@@ -640,6 +647,24 @@ func lsfDirectives(job *JobSpec) ([]string, error) {
 	}
 
 	return d, nil
+}
+
+// lsfMemoryRequest is the value of rusage[mem=], in the terms of the site: for each task, or for each host.
+//   - Tasks that LSF spreads as it likes have no known number on a host, so theirs says /task.
+func lsfMemoryRequest(rs *ResourceSpec, isMPI bool, tasksPerNode int, perSlotMB int64) string {
+	slots := rs.CpusPerTask
+	if isMPI {
+		slots = tasksPerNode
+	}
+	switch {
+	case lsfReservesPerTask():
+		return fmt.Sprintf("%dMB", perSlotMB)
+	case rs.MemPerCpuMB == 0:
+		return fmt.Sprintf("%dMB", rs.MemPerNodeMB)
+	case isMPI && tasksPerNode == 0:
+		return fmt.Sprintf("%dMB/task", perSlotMB)
+	}
+	return fmt.Sprintf("%dMB", perSlotMB*int64(max(slots, 1)))
 }
 
 // parseLsfRunLimit reads the value of bsub -W: [hours:]minutes. "90" is 90 minutes, "1:30" is 1 hour 30 minutes.
@@ -665,7 +690,7 @@ func parseLsfMemoryWithUnits(memStr string) (int64, error) {
 	if memStr == "" {
 		return 0, fmt.Errorf("empty memory string")
 	}
-	defaultUnit := strings.ToUpper(strings.TrimSpace(os.Getenv("LSF_UNIT_FOR_LIMITS")))
+	defaultUnit := strings.ToUpper(lsfConf("LSF_UNIT_FOR_LIMITS"))
 	if defaultUnit == "" {
 		defaultUnit = "MB" // rusage[mem=] and select[mem=] default to MB per LSF docs
 	}
@@ -685,32 +710,30 @@ const (
 	lsfMemEnforcementPerJob                       // LSB_JOB_MEMLIMIT=y: -M is total per-job
 )
 
-// lsfMemoryEnforcement returns the memory enforcement mode from the LSF environment.
+// lsfMemoryEnforcement returns the memory enforcement mode of the site.
 //   - LSB_JOB_MEMLIMIT=y: -M is a per-job limit.
 //   - LSB_MEMLIMIT_ENFORCE=y: -M is a per-process RSS limit.
 //   - LSB_RESOURCE_ENFORCE containing "memory": a cgroup per-job limit, with -M as a per-process backstop.
 func lsfMemoryEnforcement() lsfMemEnforcement {
-	if strings.EqualFold(strings.TrimSpace(os.Getenv("LSB_JOB_MEMLIMIT")), "y") {
+	if strings.EqualFold(lsfConf("LSB_JOB_MEMLIMIT"), "y") {
 		return lsfMemEnforcementPerJob
 	}
-	if strings.EqualFold(strings.TrimSpace(os.Getenv("LSB_MEMLIMIT_ENFORCE")), "y") {
+	if strings.EqualFold(lsfConf("LSB_MEMLIMIT_ENFORCE"), "y") {
 		return lsfMemEnforcementPerProcess
 	}
-	if strings.Contains(strings.ToLower(os.Getenv("LSB_RESOURCE_ENFORCE")), "memory") {
+	if strings.Contains(strings.ToLower(lsfConf("LSB_RESOURCE_ENFORCE")), "memory") {
 		return lsfMemEnforcementPerProcess
 	}
 	return lsfMemEnforcementNone
 }
 
-// formatLsfTime formats a duration as LSF walltime (HH:MM)
+// formatLsfTime is a duration as LSF walltime (HH:MM). Seconds round up to a minute, since LSF ends a job of 00:00 at once.
 func formatLsfTime(d time.Duration) string {
 	if d <= 0 {
 		return ""
 	}
-	total := int64(d.Seconds())
-	hours := total / 3600
-	minutes := (total % 3600) / 60
-	return fmt.Sprintf("%02d:%02d", hours, minutes)
+	minutes := int64((d + time.Minute - 1) / time.Minute)
+	return fmt.Sprintf("%02d:%02d", minutes/60, minutes%60)
 }
 
 // lsfJobResources reads the allocated resources from LSF environment variables.

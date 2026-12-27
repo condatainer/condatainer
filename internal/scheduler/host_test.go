@@ -102,15 +102,85 @@ func TestFindSearchesPathInOrder(t *testing.T) {
 	}
 }
 
-func TestFindGridEngine(t *testing.T) {
-	t.Setenv("SGE_ROOT", "/opt/sge")
-	withHost(t, "qsub")
-	if _, err := Find(); !errors.Is(err, ErrSchedulerUnsupported) {
-		t.Errorf("err = %v", err)
+// fakeQsub puts a qsub that runs a shell text alone on PATH, with empty commands beside it, and returns its path.
+func fakeQsub(t *testing.T, text string, beside ...string) string {
+	t.Helper()
+	withHost(t, beside...)
+	path := filepath.Join(os.Getenv("PATH"), "qsub")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+text+"\n"), 0o755); err != nil {
+		t.Fatal(err)
 	}
-	withHost(t, "qsub", "bsub")
-	if s, err := Find(); err != nil || s.Kind().Type != SchedulerLSF {
-		t.Errorf("Find = %v, %v", s, err)
+	return path
+}
+
+// The texts are what each scheduler's own qsub --version prints.
+func TestFindTellsQsubsApart(t *testing.T) {
+	const pbsText = "echo 'pbs_version = 23.06.06'"
+	for name, tc := range map[string]struct {
+		text   string
+		beside []string
+		want   SchedulerType
+		reason string
+	}{
+		"PBS, not run":          {"exit 1", []string{"pbs_rstat"}, SchedulerPBS, ""},
+		"a wrapper of PBS":      {pbsText, nil, SchedulerPBS, ""},
+		"LSF's beside bsub":     {pbsText, []string{"bsub"}, SchedulerLSF, ""},
+		"LSF's without bsub":    {"echo 'No command is specified.'; exit 255", nil, "", "is not PBS Pro's or OpenPBS's"},
+		"Torque, which exits 0": {"echo 'Version: 4.2.10'; echo 'Commit: ddf5c4f'", nil, "", "is Torque's"},
+		"Grid Engine, not run":  {pbsText, []string{"qconf"}, "", "is Grid Engine's"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fakeQsub(t, tc.text, tc.beside...)
+			s, err := Find()
+			if tc.want == "" {
+				if !errors.Is(err, ErrSchedulerUnsupported) || !strings.Contains(err.Error(), tc.reason) {
+					t.Errorf("err = %v, want %q", err, tc.reason)
+				}
+				return
+			}
+			if err != nil || s.Kind().Type != tc.want {
+				t.Errorf("Find = %v, %v", s, err)
+			}
+		})
+	}
+}
+
+func TestQsubIsAskedOnce(t *testing.T) {
+	log := filepath.Join(t.TempDir(), "log")
+	bin := fakeQsub(t, "echo run >>"+log+"; echo 'Version: 4.2.10'")
+	settingstest.Override(t, "scheduler.bin", bin)
+	for range 3 {
+		if err := CanSubmit(); !errors.Is(err, ErrSchedulerUnsupported) {
+			t.Fatalf("err = %v", err)
+		}
+	}
+	if out, _ := os.ReadFile(log); strings.Count(string(out), "run") != 1 {
+		t.Errorf("qsub ran as %q, want once", out)
+	}
+}
+
+func TestSchedulerType(t *testing.T) {
+	bin := fakeQsub(t, "exit 1", "bsub", "sbatch")
+	settingstest.Override(t, "scheduler.type", "pbs")
+	if s, err := Find(); err != nil || s.Bin() != bin {
+		t.Errorf("a qsub that says nothing, set by type: %v, %v", s, err)
+	}
+	settingstest.Override(t, "scheduler.bin", "bsub")
+	if _, err := Find(); !errors.Is(err, ErrSchedulerType) {
+		t.Errorf("a bin of another type: %v", err)
+	}
+	if got := HostType(); got != SchedulerPBS {
+		t.Errorf("HostType = %q", got)
+	}
+
+	// A container without the command still writes scripts for the type.
+	settingstest.Override(t, "scheduler.bin", "")
+	withHost(t, "bsub")
+	if _, err := Find(); !errors.Is(err, ErrSchedulerNotFound) {
+		t.Errorf("no qsub here: %v", err)
+	}
+	if got := HostType(); got != SchedulerPBS {
+		t.Errorf("HostType = %q", got)
 	}
 }
 
@@ -120,7 +190,7 @@ func TestFindConfiguredBin(t *testing.T) {
 	if s, err := Find(); err != nil || s.Kind().Type != SchedulerLSF || !filepath.IsAbs(s.Bin()) {
 		t.Errorf("a plain name: %v, %v", s, err)
 	}
-	full := testenv.Executable(t, "qsub")
+	full := testenv.Executable(t, "condor_submit")
 	settingstest.Override(t, "scheduler.bin", full)
 	if s, err := Find(); err != nil || s.Bin() != full {
 		t.Errorf("a full path: %v, %v", s, err)

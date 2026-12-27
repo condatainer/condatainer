@@ -1,12 +1,15 @@
 package scheduler
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/condatainer/condatainer/internal/scheduler/jobenv"
@@ -16,7 +19,7 @@ import (
 var pbsKind = &Kind{
 	Type:   SchedulerPBS,
 	submit: "qsub",
-	refuse: refuseGridEngine,
+	refuse: refuseOtherQsub,
 	open:   func(bin string) Client { return newPbsClient(bin) },
 	env:    jobenv.PBS,
 
@@ -44,12 +47,37 @@ var pbsKind = &Kind{
 	},
 }
 
-// refuseGridEngine reports that qsub is Grid Engine's, which sets SGE_ROOT for its users.
-func refuseGridEngine() error {
-	if _, ok := os.LookupEnv("SGE_ROOT"); ok {
-		return fmt.Errorf("%w: Grid Engine", ErrSchedulerUnsupported)
+// qsubChecks holds what refuseOtherQsub said of each path, so the command runs once in a process.
+var qsubChecks sync.Map
+
+// refuseOtherQsub reports that a qsub is not PBS Pro's or OpenPBS's. LSF, Grid Engine and Torque each have one.
+//   - pbs_rstat beside it is only PBS's, and qconf only Grid Engine's, so neither case runs the command.
+//   - Any other is asked for its version, which PBS alone answers with pbs_version. Torque answers too, and exits 0.
+func refuseOtherQsub(bin string) error {
+	if siblingBin(bin, "pbs_rstat") != "" {
+		return nil
 	}
-	return nil
+	if siblingBin(bin, "qconf") != "" {
+		return fmt.Errorf("%w: %s is Grid Engine's", ErrSchedulerUnsupported, bin)
+	}
+	if known, ok := qsubChecks.Load(bin); ok {
+		err, _ := known.(error)
+		return err
+	}
+	var refused error
+	out, err := runCommand(context.Background(), "PBS", "get-version", bin, "--version")
+	var timeout *TimeoutError
+	switch text := string(out); {
+	case strings.Contains(text, "pbs_version"):
+	case errors.As(err, &timeout):
+		refused = fmt.Errorf("%w: %s --version did not answer in %s", ErrSchedulerUnsupported, bin, timeout.Timeout)
+	case strings.HasPrefix(strings.TrimSpace(text), "Version:"):
+		refused = fmt.Errorf("%w: %s is Torque's", ErrSchedulerUnsupported, bin)
+	default:
+		refused = fmt.Errorf("%w: %s is not PBS Pro's or OpenPBS's", ErrSchedulerUnsupported, bin)
+	}
+	qsubChecks.Store(bin, refused)
+	return refused
 }
 
 // pbsChunkSpec holds the parsed resource values for a single PBS select chunk.

@@ -89,6 +89,9 @@ func TestEnvFlagsAreMicromambas(t *testing.T) {
 			t.Fatal(err)
 		}
 		c.LocalNonPersistentFlags().VisitAll(func(f *pflag.Flag) {
+			if f.Hidden {
+				return
+			}
 			want := `--` + f.Name + `\b`
 			if f.Shorthand != "" {
 				want = `-` + f.Shorthand + `, +` + want
@@ -129,6 +132,24 @@ func TestEnvRefusesAnotherEnvironment(t *testing.T) {
 		err := refuseOtherEnvironment(command(tc.name), strings.Fields(tc.args))
 		if (err != nil) != (tc.refused != "") || err != nil && !strings.Contains(err.Error(), tc.refused) {
 			t.Errorf("%s %s: got %v, want refused %q", tc.name, tc.args, err, tc.refused)
+		}
+	}
+}
+
+// Tab offers the flags the help of a micromamba command lists, and no global flag of condatainer.
+func TestEnvCompletionOffersNoGlobalFlag(t *testing.T) {
+	for name, want := range map[string]bool{"list": false, "install": true} {
+		c, _, err := envCmd.Find([]string{name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, flag := range []string{"debug", "quiet"} {
+			if f := c.Flags().Lookup(flag); f == nil || !f.Hidden {
+				t.Errorf("env %s offers --%s", name, flag)
+			}
+		}
+		if f := c.Flags().Lookup("yes"); f == nil || f.Hidden == want {
+			t.Errorf("env %s offers --yes: %v, want %v", name, f != nil && !f.Hidden, want)
 		}
 	}
 }

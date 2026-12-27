@@ -2,6 +2,7 @@ package build
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -90,5 +91,23 @@ func TestActivateScript(t *testing.T) {
 	run()
 	if got := readFile(t, filepath.Join(prefix, "etc", "conda", "activate.d", "tool--1.0.sh")); got != "export TOOL=1\n" {
 		t.Errorf("activate script = %q", got)
+	}
+}
+
+// A build script's exit status is kept, except one that would read as a stopped build or a failed test.
+func TestTheBuildScriptsExitStatusIsKept(t *testing.T) {
+	for code, want := range map[int]int{0: 0, 1: 1, 3: 3, 137: 137, 130: 1, testFailedExit: 1} {
+		err := exec.Command("bash", "-c", fmt.Sprintf("bash -c 'exit %d' || %s", code, exitAsScript)).Run()
+		got := 0
+		if err != nil {
+			var exitErr *exec.ExitError
+			if !errors.As(err, &exitErr) {
+				t.Fatal(err)
+			}
+			got = exitErr.ExitCode()
+		}
+		if got != want {
+			t.Errorf("a script that exits %d gives %d, want %d", code, got, want)
+		}
 	}
 }

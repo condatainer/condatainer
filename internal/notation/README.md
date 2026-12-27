@@ -46,6 +46,9 @@ Reads the `#KEY: value options ## comment` header lines of recipes, run scripts 
   - `FormatAssignment` writes the line back, quoting a value only where `Assignment` would read it differently.
 - A list keeps the order written and is never sorted.
   - `sort=up` or `sort=down` declares the order a value list keeps. Reading never checks it, since order changes nothing that is built or resolved, and lint does.
+- A range in a value list is `first..last`. A version holds `-`, as `2024-10` does, and never `..`, so the two cannot be confused.
+  - It counts whole numbers only. What lies between two dotted versions depends on what was published.
+  - A list holds at most 1,000 values, so a typo such as `1..999999999` is refused. Lists multiply in a template, so the limit is kept low.
 - A continued line puts a blank where it breaks, unless one is there or the break follows a comma or `=`. Joining with nothing would glue two words that were only wrapped.
 - Nothing wraps after `##`, since the backslash is part of the note. `source lint` warns when a comment line below is then not read.
   - So a word cannot be split across lines.
@@ -127,8 +130,8 @@ A first word, then `name=value` options.
 | `#PARAM: x values=fast,'very slow'` | `x`, with `values` = `fast` and `very slow` |
 | `#MEM: 48G slot.genome=grch38` | `48G`, with the condition `genome` = `grch38` |
 | `#ENV: MSG value='hello world'` | `MSG`, with `value` = `hello world` |
-| `#PH: v values=50-22` | `v`, with `values` = `50-22` as written, never sorted |
-| `#PH: v values=50-22 sort=down` | the same list, declared to count down |
+| `#PH: v values=50..22` | `v`, with `values` = 50, 49, … 22, never sorted |
+| `#PH: v values=50..22 sort=down` | the same list, declared to count down |
 
 ### Text headers
 

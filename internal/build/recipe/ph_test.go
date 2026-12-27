@@ -11,7 +11,7 @@ import (
 
 // #PH: keeps its values in the order written, expands a range as written, and records default= and sort=, whose order it does not check.
 func TestParseReadsAnAxis(t *testing.T) {
-	r, err := Parse("recipes/tool-template", strings.NewReader("#!/bin/bash\n#PH: v values=2.1,10.0,3-1,* default=10.0 sort=down\n#TARGET: tool/{{v}}\n"))
+	r, err := Parse("recipes/tool-template", strings.NewReader("#!/bin/bash\n#PH: v values=2.1,10.0,3..1,* default=10.0 sort=down\n#TARGET: tool/{{v}}\n"))
 	if err != nil {
 		t.Fatal(err)
 	}

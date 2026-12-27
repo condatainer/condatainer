@@ -81,8 +81,8 @@ func TestUpdateAList(t *testing.T) {
 		lost                       int
 		said, refused              string
 	}{
-		"a range grows":  {axis: "sort=down values=3-1", gives: "1 2 3 4 5", want: "sort=down values=5-1", said: "added 4, 5"},
-		"a range splits": {axis: "sort=down values=7-1", gives: "1 2 3 5 6 7", want: "sort=down values=7-5,3-1", lost: 1, said: "removed 4"},
+		"a range grows":  {axis: "sort=down values=3..1", gives: "1 2 3 4 5", want: "sort=down values=5..1", said: "added 4, 5"},
+		"a range splits": {axis: "sort=down values=7..1", gives: "1 2 3 5 6 7", want: "sort=down values=7..5,3..1", lost: 1, said: "removed 4"},
 		"up, and open":   {axis: "sort=up values=1.0,1.2,*", gives: "1.0 1.1 1.2", want: "sort=up values=1.0,1.1,1.2,*", said: "added 1.1"},
 		"a backport leaves the default": {axis: "default=2.0 sort=down values=2.0,1.0", gives: "1.0 1.1 2.0",
 			want: "default=2.0 sort=down values=2.0,1.1,1.0", options: "update_default=true", said: "added 1.1"},
@@ -96,10 +96,11 @@ func TestUpdateAList(t *testing.T) {
 			want: "default=2.0 sort=down values=3.0,2.0", options: "min=2.0", said: "removed 1.0"},
 		"latest adds and keeps": {axis: "sort=down values=1.0", gives: "2.0", want: "sort=down values=2.0,1.0",
 			options: "mode=latest", said: "added 2.0"},
-		"nothing to do": {axis: "sort=down values=2.0,1.0", gives: "1.0 2.0", want: "sort=down values=2.0,1.0"},
-		"what is not a version is not written": {axis: "sort=down values=1.0", gives: "1.0 2;rm 3$(x) 4-5 *",
+		"a version with a dash is added": {axis: "sort=down values=2024-9", gives: "2024-9 2024-10", want: "sort=down values=2024-10,2024-9", said: "added 2024-10"},
+		"nothing to do":                  {axis: "sort=down values=2.0,1.0", gives: "1.0 2.0", want: "sort=down values=2.0,1.0"},
+		"what is not a version is not written": {axis: "sort=down values=1.0", gives: "1.0 2;rm 3$(x) 4..5 *",
 			want: "sort=down values=1.0"},
-		"too many gone":   {axis: "sort=down values=6-1", gives: "1 2", want: "sort=down values=6-1", refused: "4 listed values are gone"},
+		"too many gone":   {axis: "sort=down values=6..1", gives: "1 2", want: "sort=down values=6..1", refused: "4 listed values are gone"},
 		"all gone":        {axis: "sort=down values=2,1", gives: "9", want: "sort=down values=2,1", refused: "none of the listed values"},
 		"nothing matched": {axis: "sort=down values=1", gives: "", want: "sort=down values=1", refused: "no version that matches"},
 		"too many new":    {axis: "sort=down values=1", gives: "1 2 3 4 5 6 7 8 9 10 11 12", want: "sort=down values=1", refused: "11 new values"},
@@ -239,7 +240,7 @@ echo "$CNT_BUILD_PREFIX"
 
 const gtf = `#!/bin/bash
 #TARGET: grcm39/gtf/gencode/M{{g}}
-#PH: g sort=down values=37-35
+#PH: g sort=down values=37..35
 #AUTOUPDATE: ph.g source=npm query=g
 echo "$CNT_BUILD_PREFIX" {{g}}
 `

@@ -66,7 +66,7 @@ Checks the files of a source, writes its index and lays out its headers, for its
 ### What is written
 
 - Only letters, digits and `._+~-` are written from an upstream, since a value goes into a script that runs.
-- A `#PH:` or `#PARAM:` value that looks like a range, such as `1-2`, is not added.
+- A value that holds `..` is not added, since `..` marks a range.
 - A range stays a range. Runs of three or more are written as one.
 
 ### Removing

@@ -450,7 +450,7 @@ func TestResolvedTemplateEmbedsTheTemplate(t *testing.T) {
 		"#DESC:STAR {{star_version}} index for GENCODE {{gencode_version}}",
 		"#TARGET:grch38/star/{{star_version}}/gencode{{gencode_version}}",
 		"#PH: star_version values=2.7.11b,2.7.11a",
-		"#PH: gencode_version values=47-49",
+		"#PH: gencode_version values=47..49",
 		"echo building {{star_version}} against {{gencode_version}}",
 		"",
 	}, "\n")))

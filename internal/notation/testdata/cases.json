@@ -462,7 +462,7 @@
  ],
  "values": [
   {
-   "text": "22-25",
+   "text": "22..25",
    "entries": [
     "22",
     "23",
@@ -473,7 +473,7 @@
    "error": false
   },
   {
-   "text": "50-48,*",
+   "text": "50..48,*",
    "entries": [
     "50",
     "49",
@@ -492,19 +492,32 @@
    "error": false
   },
   {
-   "text": "2026.06.0-242,1-1",
+   "text": "2026.06.0-242,2024-10,50-48",
    "entries": [
     "2026.06.0-242",
+    "2024-10",
+    "50-48"
+   ],
+   "open": false,
+   "error": false
+  },
+  {
+   "text": "7,3..3,0..1",
+   "entries": [
+    "7",
+    "3",
+    "0",
     "1"
    ],
    "open": false,
    "error": false
   },
   {
-   "text": "gencode47-101,v1-2",
+   "text": "../data,a..b,5..",
    "entries": [
-    "gencode47-101",
-    "v1-2"
+    "../data",
+    "a..b",
+    "5.."
    ],
    "open": false,
    "error": false
@@ -516,7 +529,7 @@
    "error": true
   },
   {
-   "text": "20-22,21",
+   "text": "20..22,21",
    "entries": [],
    "open": false,
    "error": true
@@ -529,6 +542,42 @@
   },
   {
    "text": "*",
+   "entries": [],
+   "open": false,
+   "error": true
+  },
+  {
+   "text": "01..03",
+   "entries": [],
+   "open": false,
+   "error": true
+  },
+  {
+   "text": "2.1.358..2.1.354",
+   "entries": [],
+   "open": false,
+   "error": true
+  },
+  {
+   "text": "2.7.5a..2.7.5c",
+   "entries": [],
+   "open": false,
+   "error": true
+  },
+  {
+   "text": "1..99999999999999999999",
+   "entries": [],
+   "open": false,
+   "error": true
+  },
+  {
+   "text": "1..999999999",
+   "entries": [],
+   "open": false,
+   "error": true
+  },
+  {
+   "text": "1..600,700..1200",
    "entries": [],
    "open": false,
    "error": true

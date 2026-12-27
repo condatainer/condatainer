@@ -15,7 +15,7 @@ const updatedRecipe = `#!/bin/bash
 #TARGET: grch38/star/{{star}}/gencode{{gencode}}-{{loose}}{{split}}
 
 #PH: star sort=down values=2.7.11b,2.7.10a
-#PH: gencode sort=down values=50-22
+#PH: gencode sort=down values=50..22
 #PH: loose values=1,2
 #PH: split arch=amd64 sort=down values=1
 #PH: split arch=arm64 sort=down values=1

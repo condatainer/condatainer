@@ -65,7 +65,7 @@ Resolves a module name to a recipe.
 - `#PH:` lists per architecture:
   - A source hands out its entries as one machine sees them. Every caller that reads a template's lists sees that machine's, and none passes an architecture.
   - A name only another machine's list holds is `ErrUnsupportedArch`, not a miss. A miss would let a later source or the conda fallback build a version the recipe withholds from this machine.
-  - The index keeps the `#PH:` lines as written: under `ph`, each axis is a list of lines, each with its `arch=`, values and `default=`. One shape serves an axis with and without `arch=`, and a default stays beside its own list.
+  - The index keeps one entry for each `#PH:` line: under `ph`, each axis is a list of lines, each with its `arch=`, values and `default=`. A range is counted out, so a reader needs no rule for it. One shape serves an axis with and without `arch=`, and a default stays beside its own list.
   - A machine's lists are derived when a source is read, and never stored. The index is built from the recipes, never from one machine's view of them.
 - A remote source skips only what needs a newer client, which the entry's `min_version` says. Its index is built ahead, and a recipe is read only when a build fetches it, so a bad one fails that build alone.
 - A stale index beats a failed fetch. An expired entry with no route out is served with a flag set. That is a compute node, not an error.

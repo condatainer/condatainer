@@ -321,7 +321,7 @@ func TestFormatKeepsWhatABuildReads(t *testing.T) {
 #ENV: GENOME_FASTA desc='Genome of release {{release}}' value={prefix}/genome.fa
 #INPUT: genome url=https://example.test/{{release}}.fa.gz arch=noarch
 #INPUT: key prompt='Paste the link' arch=noarch
-#PH: release default=49 values=47-49 sort=up
+#PH: release default=49 values=47..49 sort=up
 # the k-mer sizes
 #PH: kmer values=31,21,* \
 #   default=31   ## others are taken too

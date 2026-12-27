@@ -14,11 +14,8 @@ import (
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
-// safeValue is what a version from an upstream may hold. It is written into a script that runs.
+// safeValue is what a version from an upstream may hold, `..` aside, which marks a range. It is written into a script that runs.
 var safeValue = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z._+~-]{0,127}$`)
-
-// rangeLike is a value that a #PH: or #PARAM: list would read as a range.
-var rangeLike = regexp.MustCompile(`^\d+-\d+$`)
 
 // DefaultMaxNew is how many versions a line may add at once when UpdateOptions says nothing.
 const DefaultMaxNew = 10
@@ -122,7 +119,7 @@ func (l list) write(entries []listed) string {
 	return strings.Join(words, ",")
 }
 
-// ranges writes each run of three or more whole numbers that count by one as first-last.
+// ranges writes each run of three or more whole numbers that count by one as first..last.
 func ranges(entries []listed) []string {
 	number := func(i int) (int, bool) {
 		n, err := strconv.Atoi(entries[i].value)
@@ -142,7 +139,7 @@ func ranges(entries []listed) []string {
 			end++
 		}
 		if end-i >= 2 {
-			out = append(out, entries[i].value+"-"+entries[end].value)
+			out = append(out, entries[i].value+".."+entries[end].value)
 		} else {
 			for _, e := range entries[i : end+1] {
 				out = append(out, e.written)
@@ -166,7 +163,6 @@ type listRule struct {
 	min, max  string
 	latest    bool // mode=latest: the source reports only the current value
 	ownSource bool // source=dep: the values come from the source's own recipes
-	rangeSafe bool // a slot, whose entries are never read as ranges
 	maxNew    int  // how many values may be added at once, 0 for any number
 }
 
@@ -181,7 +177,7 @@ func (l list) compare(values []string, withdrawn map[string]bool, rule listRule)
 		}
 		// A listed value the source gives is kept whatever it holds. Only a new one must be safe to write.
 		given[v] = true
-		if in(v) && safeValue.MatchString(v) && (rule.rangeSafe || !rangeLike.MatchString(v)) {
+		if in(v) && safeValue.MatchString(v) && !strings.Contains(v, "..") {
 			usable = append(usable, v)
 		}
 	}

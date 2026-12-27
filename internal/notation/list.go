@@ -1,8 +1,7 @@
 package notation
 
 import (
-	"regexp"
-	"slices"
+	"errors"
 	"strconv"
 	"strings"
 
@@ -43,8 +42,12 @@ func (l *List) UnmarshalList(entries []string) error {
 	return nil
 }
 
-// Values is the value list of #PH: and a helper #PARAM:: a List whose `lo-hi` entries expand in the direction written, so `50-22` counts down.
+// maxValues is how many values one list may hold, its ranges counted out.
+const maxValues = 1000
+
+// Values is the value list of #PH: and a helper #PARAM:: a List whose `first..last` entries count through the whole numbers in the direction written, so `50..22` counts down.
 //   - A value written twice, by hand or by a range, is refused.
+//   - A list of more than maxValues is refused before it is counted out.
 type Values struct {
 	List
 }
@@ -82,8 +85,6 @@ func (s *Sort) UnmarshalText(b []byte) error {
 	return utils.Accepting(utils.Refuse(ErrValue, "sort=%s is not an order", string(b)), "; the values are up and down")
 }
 
-var valueRange = regexp.MustCompile(`^(\d+)-(\d+)$`)
-
 // UnmarshalText reads a value list written with no quotes, split at its commas.
 func (v *Values) UnmarshalText(b []byte) error { return v.UnmarshalList(strings.Split(string(b), ",")) }
 
@@ -94,11 +95,17 @@ func (v *Values) UnmarshalList(entries []string) error {
 		return err
 	}
 	var out []string
+	seen := map[string]bool{}
 	for _, e := range l.Entries {
-		for _, value := range expandRange(e) {
-			if slices.Contains(out, value) {
+		values, err := expandRange(e, maxValues-len(out))
+		if err != nil {
+			return err
+		}
+		for _, value := range values {
+			if seen[value] {
 				return utils.Refuse(ErrValue, "%q lists %s twice", strings.Join(entries, ","), value)
 			}
+			seen[value] = true
 			out = append(out, value)
 		}
 	}
@@ -106,23 +113,55 @@ func (v *Values) UnmarshalList(entries []string) error {
 	return nil
 }
 
-// expandRange turns `lo-hi` into every whole number between, in the direction written, or returns the entry.
-func expandRange(entry string) []string {
-	m := valueRange.FindStringSubmatch(entry)
-	if m == nil {
-		return []string{entry}
-	}
-	lo, _ := strconv.Atoi(m[1])
-	hi, _ := strconv.Atoi(m[2])
-	step := 1
-	if lo > hi {
-		step = -1
-	}
-	var out []string
-	for n := lo; ; n += step {
-		out = append(out, strconv.Itoa(n))
-		if n == hi {
-			return out
+// expandRange turns `first..last` into every whole number between, in the direction written. Any other entry is one value.
+//   - An entry is a range when both sides of its `..` start with a digit, so a text such as `../data` is a value.
+//   - An end that is not a whole number, has a leading zero or is too large is refused, and so is an entry of more than room values.
+func expandRange(entry string, room int) ([]string, error) {
+	from, to, found := strings.Cut(entry, "..")
+	if !found || !startsWithDigit(from) || !startsWithDigit(to) {
+		if room < 1 {
+			return nil, tooManyValues()
 		}
+		return []string{entry}, nil
 	}
+	first, err := rangeEnd(entry, from)
+	if err != nil {
+		return nil, err
+	}
+	last, err := rangeEnd(entry, to)
+	if err != nil {
+		return nil, err
+	}
+	step, steps := 1, last-first
+	if steps < 0 {
+		step, steps = -1, -steps
+	}
+	if steps >= room {
+		return nil, tooManyValues()
+	}
+	out := make([]string, 0, steps+1)
+	for i := 0; i <= steps; i++ {
+		out = append(out, strconv.Itoa(first+i*step))
+	}
+	return out, nil
 }
+
+// rangeEnd reads one end of the range entry.
+func rangeEnd(entry, end string) (int, error) {
+	n, err := strconv.Atoi(end)
+	switch {
+	case errors.Is(err, strconv.ErrRange):
+		return 0, utils.Refuse(ErrValue, "%s: %s is too large", entry, end)
+	case err != nil:
+		return 0, utils.Refuse(ErrValue, "%s: a range counts whole numbers, and %s is not one", entry, end)
+	case strconv.Itoa(n) != end:
+		return 0, utils.Refuse(ErrValue, "%s: %s has a leading zero", entry, end)
+	}
+	return n, nil
+}
+
+func tooManyValues() error {
+	return utils.Refuse(ErrValue, "the list has more than %d values", maxValues)
+}
+
+func startsWithDigit(s string) bool { return s != "" && s[0] >= '0' && s[0] <= '9' }

@@ -255,10 +255,10 @@ func TestResolveTemplateDep(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write("grch38/gtf-gencode", "#TARGET:grch38/gtf/{{gencode_version}}\n#PH: gencode_version values=47-49\n")
+	write("grch38/gtf-gencode", "#TARGET:grch38/gtf/{{gencode_version}}\n#PH: gencode_version values=47..49\n")
 	write("grch38/star-gencode",
 		"#TARGET:grch38/star/{{star_version}}/gencode{{gencode_version}}\n"+
-			"#PH: star_version values=2.7.11b\n#PH: gencode_version values=47-49\n"+
+			"#PH: star_version values=2.7.11b\n#PH: gencode_version values=47..49\n"+
 			"#DEP:grch38/gtf/{{gencode_version}}\n")
 
 	cat, err := catalog.Open(t.Context(), []catalog.Spec{{Name: "local", Base: root}}, catalog.Cache{})

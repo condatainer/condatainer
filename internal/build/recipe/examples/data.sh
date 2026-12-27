@@ -1,7 +1,7 @@
 #!/bin/bash
 #DESC: Salmon index, GENCODE {{release}}, k={{kmer}}
 #TARGET: myproj/salmon/gencode{{release}}-k{{kmer}}
-#PH: release values=47-49 default=49
+#PH: release values=47..49 default=49
 #PH: kmer values=31,21,* default=31
 #DEP: salmon/2.7.0
 #INPUT: transcripts arch=noarch \

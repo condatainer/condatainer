@@ -2,6 +2,7 @@ package ext3
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,10 +14,11 @@ import (
 
 // Resize adjusts the size of an existing ext3 overlay image to newSizeMB.
 //   - It holds the exclusive lock from the first check to the last step, and fails if the image is in use.
-//   - Flow: fsck, grow the file if growing, resize2fs to the exact target, shrink the file if shrinking, fsck, allocate.
+//   - Flow: fsck, grow and allocate the file if growing, resize2fs to the exact target, shrink the file if shrinking, fsck, allocate.
 //   - Sizes are compared against the ext3 filesystem, not the container file's byte size, since the two can diverge.
 //   - sparse leaves the image sparse. Otherwise blocks are pre-allocated to the new size, as Create does.
-//   - Without fallocate only the part added by growing is filled with zeros. The existing filesystem is never overwritten.
+//   - Without fallocate only the part added by growing is filled with zeros, before resize2fs writes its tables there. A filesystem is never overwritten.
+//   - A file that cannot be allocated goes back to its old size.
 //   - Growing always leaves a hole (os.Truncate), so without allocation a write can hit ENOSPC while the filesystem reports space free.
 //   - Allocation runs in both directions and on a no-op resize. fallocate is idempotent, so it costs nothing on an allocated image.
 func Resize(ctx context.Context, imagePath string, newSizeMB int, sparse bool) error {
@@ -94,6 +96,11 @@ func Resize(ctx context.Context, imagePath string, newSizeMB int, sparse bool) e
 		if err := os.Truncate(absPath, newSizeBytes); err != nil {
 			return fmt.Errorf("failed to expand file: %w", err)
 		}
+		if !sparse {
+			if err := AllocateOverlay(ctx, absPath, newSizeMB, currentFileBytes); err != nil {
+				return errors.Join(err, os.Truncate(absPath, currentFileBytes))
+			}
+		}
 	}
 
 	// Resize the filesystem to the exact target (handles grow and shrink).
@@ -118,9 +125,9 @@ func Resize(ctx context.Context, imagePath string, newSizeMB int, sparse bool) e
 		return err
 	}
 
-	// Reserve the blocks only once the resized filesystem checks out.
-	if !sparse {
-		if err := AllocateOverlay(ctx, absPath, newSizeMB, min(currentFileBytes, newSizeBytes)); err != nil {
+	// The whole file is filesystem now, so nothing may be zeroed.
+	if !sparse && newSizeBytes <= currentFileBytes {
+		if err := AllocateOverlay(ctx, absPath, newSizeMB, newSizeBytes); err != nil {
 			return err
 		}
 	}

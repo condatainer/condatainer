@@ -47,10 +47,10 @@ func TestBuildEnvironmentCondaMarkers(t *testing.T) {
 		}
 	}
 	wantTail := []string{
-		"CNT_CONDA_ROOT=/cnt_env", "CONDA_PREFIX=/cnt_env",
+		"CNT_CONDA_ROOT=/cnt_env", "CONDA_PREFIX=/cnt_env", "CONDA_DEFAULT_ENV=/cnt_env",
 		"MAMBA_ROOT_PREFIX=/cnt_env", "CNT_CONDA_WRITABLE=1",
 	}
-	if got := writable[len(writable)-4:]; !slices.Equal(got, wantTail) {
+	if got := writable[len(writable)-len(wantTail):]; !slices.Equal(got, wantTail) {
 		t.Fatalf("runtime markers must override user settings; tail = %v", got)
 	}
 }

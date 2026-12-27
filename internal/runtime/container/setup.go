@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
@@ -248,17 +249,15 @@ func buildEnvironment(overlays []string, lastImg string, envMounted bool, cfg Se
 	)
 	envList = append(envList, commonEnvVars...)
 
-	// Add conda-env-specific environment variables
+	// A default, which a user's setting below can change
 	if envMounted {
-		envList = append(envList,
-			"CONDA_DEFINE_ENV=env",
-			"RETICULATE_PYTHON=/cnt_env/bin/python",
-		)
+		envList = append(envList, "RETICULATE_PYTHON=/cnt_env/bin/python")
 	}
 
 	// Add user-specified environment variables
 	for _, setting := range cfg.EnvSettings {
-		setting = strings.TrimSpace(setting)
+		// Spaces at the end belong to the value
+		setting = strings.TrimLeftFunc(setting, unicode.IsSpace)
 		if setting == "" {
 			continue
 		}
@@ -281,6 +280,7 @@ func buildEnvironment(overlays []string, lastImg string, envMounted bool, cfg Se
 		envList = append(envList,
 			"CNT_CONDA_ROOT=/cnt_env",
 			"CONDA_PREFIX=/cnt_env",
+			"CONDA_DEFAULT_ENV=/cnt_env",
 			"MAMBA_ROOT_PREFIX=/cnt_env",
 			"CNT_CONDA_WRITABLE="+writable,
 		)

@@ -41,3 +41,22 @@ func TestKeptHostEnvYieldsToASetting(t *testing.T) {
 		t.Errorf("an isolated launch sets the job's variables: %q", env)
 	}
 }
+
+func TestCondaDefaultEnvNamesOnlyAMountedEnvironment(t *testing.T) {
+	if !slices.Contains(hostEnvUnset, "CONDA_DEFAULT_ENV") {
+		t.Error("the host's CONDA_DEFAULT_ENV reaches the container")
+	}
+	for _, mounted := range []bool{true, false} {
+		env, _, _ := buildEnvironment(nil, "", mounted, SetupConfig{})
+		if got := slices.Contains(env, "CONDA_DEFAULT_ENV=/cnt_env"); got != mounted {
+			t.Errorf("environment mounted %v: CONDA_DEFAULT_ENV set %v", mounted, got)
+		}
+	}
+}
+
+func TestASettingKeepsTheSpacesOfItsValue(t *testing.T) {
+	env, _, _ := buildEnvironment(nil, "", false, SetupConfig{EnvSettings: []string{" X= a "}})
+	if !slices.Contains(env, "X= a ") {
+		t.Errorf("the value lost its spaces: %q", env)
+	}
+}

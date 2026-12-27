@@ -12,8 +12,9 @@ import (
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
-var matchSpecName = regexp.MustCompile(`^(?:[^:[:space:]]+::)?([A-Za-z0-9_.-]+)`)
+var matchSpecName = regexp.MustCompile(`^(?:[^[:space:]]+::)?([A-Za-z0-9_.-]+)`)
 
+// matchSpecPackage returns the package name of a MatchSpec, without a channel before it: samtools for bioconda::samtools=1.21.
 func matchSpecPackage(spec string) (string, error) {
 	m := matchSpecName.FindStringSubmatch(strings.TrimSpace(spec))
 	if len(m) != 2 {

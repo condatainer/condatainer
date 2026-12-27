@@ -267,6 +267,10 @@ func (b *BuildObject) recipeEquivalence(ctx context.Context) (meta.KeyRef, []met
 	if !ok {
 		return meta.KeyRef{}, nil, errors.New("selected source has no recipe")
 	}
+	deps, err := b.dependencyKeys(ctx)
+	if err != nil {
+		return meta.KeyRef{}, nil, err
+	}
 	manifest := b.Manifest()
 	manifest.Dependencies, _ = key.Manifest(key.Artifact{
 		Name:         b.spec.Image.Name,
@@ -275,7 +279,7 @@ func (b *BuildObject) recipeEquivalence(ctx context.Context) (meta.KeyRef, []met
 		Recipe:       recipe.Data,
 		Placeholders: b.spec.Source.Placeholders,
 		Vars:         b.spec.Source.Vars,
-		Deps:         b.dependencyKeys(ctx),
+		Deps:         deps,
 		From:         b.spec.Source.UpstreamDigests(),
 	})
 	derived, err := key.Generate(manifest, b.keySources())

@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/condatainer/condatainer/internal/artifact"
@@ -71,7 +72,10 @@ func TestDependencyKeysReadsAPathDependencysKeys(t *testing.T) {
 	path, manifest := packDependency(t, "zlib--1.3.sqf", "zlib/1.3", "#TYPE:app\necho zlib\n")
 
 	b := &BuildObject{spec: Spec{Dependencies: []string{path}}}
-	deps := b.dependencyKeys(context.Background())
+	deps, err := b.dependencyKeys(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	if len(deps) != 1 {
 		t.Fatalf("got %d edges, want 1", len(deps))
@@ -90,14 +94,15 @@ func TestDependencyKeysReadsAPathDependencysKeys(t *testing.T) {
 	}
 }
 
-// The path must survive as written even when nothing can be read from it. Under
-// the parse-first order it came back mangled, which is what made the failure
-// silent: an edge named for a path that does not exist, carrying no keys.
-func TestDependencyKeysKeepsAnUnreadablePathIntact(t *testing.T) {
+// A path that is not there keeps the name it was given.
+func TestDependencyKeysKeepsAMissingPathIntact(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "hello--1.0.sqf")
 
 	b := &BuildObject{spec: Spec{Dependencies: []string{path}}}
-	deps := b.dependencyKeys(context.Background())
+	deps, err := b.dependencyKeys(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	if len(deps) != 1 {
 		t.Fatalf("got %d edges, want 1", len(deps))
@@ -111,7 +116,10 @@ func TestDependencyKeysKeepsAnUnreadablePathIntact(t *testing.T) {
 // never part of the edge an artifact records.
 func TestDependencyKeysNormalizesANameDependency(t *testing.T) {
 	b := &BuildObject{spec: Spec{Dependencies: []string{"samtools/1.21 max=1.21.5"}}}
-	deps := b.dependencyKeys(context.Background())
+	deps, err := b.dependencyKeys(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	if len(deps) != 1 {
 		t.Fatalf("got %d edges, want 1", len(deps))
@@ -145,7 +153,10 @@ func TestDependencyKeysRecordsTheVersionAConstraintResolvesTo(t *testing.T) {
 	t.Cleanup(func() { config.InitDataPaths(); InvalidateInstalledOverlays() })
 
 	b := &BuildObject{spec: Spec{Dependencies: []string{"samtools/1 min=1.10"}}}
-	deps := b.dependencyKeys(context.Background())
+	deps, err := b.dependencyKeys(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	if len(deps) != 1 {
 		t.Fatalf("got %d edges, want 1", len(deps))
@@ -155,9 +166,51 @@ func TestDependencyKeysRecordsTheVersionAConstraintResolvesTo(t *testing.T) {
 	}
 }
 
+// The recipe runs with the images the keys were read from, whatever takes their names afterwards.
+func TestRecipeRunsWithTheDependenciesItsKeysRecord(t *testing.T) {
+	first, manifest := packDependency(t, "zlib--1.3.sqf", "zlib/1.3", "#TYPE:app\necho one\n")
+	b, _ := isolatedScriptBuild(t)
+	b.spec.Image = ImageSpec{Name: "grch38/index", Type: artifact.TypeData}
+	b.ws.MetaDir = filepath.Join(b.ws.Root, meta.DirName)
+	recipe := SourceFile{Name: meta.RecipeFileName, Data: []byte("echo build\n")}
+	b.spec.Source = SourceSpec{Script: &ScriptSource{File: recipe}}
+	b.embedSource(recipe)
+	b.spec.Dependencies = []string{first}
+	if err := b.deriveKeys(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	opts, _, err := b.buildExecOpts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(opts.Overlays, []string{first}) {
+		t.Errorf("Overlays = %v, want %s", opts.Overlays, first)
+	}
+	if len(b.dependencies) != 1 || b.dependencies[0].Identity != manifest.Keys.Identity {
+		t.Errorf("dependencies = %+v, want the identity of the mounted image", b.dependencies)
+	}
+
+	b.spec.Dependencies = []string{filepath.Join(t.TempDir(), "gone--1.sqf")}
+	if err := b.deriveKeys(context.Background()); err == nil {
+		t.Error("keys were derived without an installed dependency")
+	}
+}
+
+func TestDependencyKeysRefusesAnUnreadableImage(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hello--1.0.sqf")
+	if err := os.WriteFile(path, []byte("hsqs"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	b := &BuildObject{spec: Spec{Dependencies: []string{path}}}
+	if deps, err := b.dependencyKeys(context.Background()); err == nil {
+		t.Errorf("got %+v, want an error", deps)
+	}
+}
+
 func TestDependencyKeysReturnsNothingForNoDependencies(t *testing.T) {
 	b := &BuildObject{}
-	if deps := b.dependencyKeys(context.Background()); deps != nil {
+	if deps, err := b.dependencyKeys(context.Background()); deps != nil || err != nil {
 		t.Errorf("got %v, want nil", deps)
 	}
 }

@@ -153,6 +153,7 @@ func TestCommandEnvSelectsMountedEnvironmentWithoutArguments(t *testing.T) {
 	env, _ := fakeEnvironment(t)
 	t.Setenv("CONDA_PREFIX", "/host/env")
 	t.Setenv("CONDARC", "/host/.condarc")
+	t.Setenv("MAMBARC", "/host/.mambarc")
 	t.Setenv("MAMBA_NO_RC", "true")
 	t.Setenv("MAMBA_TARGET_PREFIX", "/host/target")
 	if err := WriteChannels(env.CondarcPath, []string{"conda-forge"}); err != nil {
@@ -174,7 +175,7 @@ func TestCommandEnvSelectsMountedEnvironmentWithoutArguments(t *testing.T) {
 	if _, found := values["MAMBA_TARGET_PREFIX"]; found {
 		t.Error("MAMBA_TARGET_PREFIX should be unset")
 	}
-	for _, name := range []string{"CONDARC", "MAMBA_NO_RC"} {
+	for _, name := range []string{"CONDARC", "MAMBARC", "MAMBA_NO_RC"} {
 		if _, found := values[name]; found {
 			t.Errorf("ambient %s should not be inherited", name)
 		}

@@ -51,7 +51,6 @@ type Artifact struct {
 
 // IdentityRef is the identity as a meta.KeyRef.
 //   - An Artifact digest is "sha256:<hex>" and a meta.KeyRef holds the bare hex, so assigning one to the other directly yields a key that compares equal to nothing and fails validation.
-//   - That mistake has been made at four separate call sites; this is the only correct crossing.
 func (a Artifact) IdentityRef() meta.KeyRef {
 	return meta.KeyRef{Scheme: a.IdentityScheme, SHA256: strings.TrimPrefix(a.Identity, "sha256:")}
 }
@@ -152,7 +151,9 @@ func Reason(err error) string {
 // fromDir assembles an Artifact from an extracted /.cnt.
 func fromDir(dir, imagePath string) (Artifact, error) {
 	var rt meta.Runtime
-	if err := readJSON(filepath.Join(dir, meta.RuntimeFileName), &rt); err != nil {
+	if err := readJSON(filepath.Join(dir, meta.RuntimeFileName), &rt); errors.Is(err, fs.ErrNotExist) {
+		return Artifact{}, fmt.Errorf("%s: %w: %s", imagePath, tool.ErrFileNotFound, meta.RuntimePath)
+	} else if err != nil {
 		return Artifact{}, fmt.Errorf("%s: %w", imagePath, err)
 	}
 	rt.Normalize()
@@ -193,6 +194,10 @@ func fromDir(dir, imagePath string) (Artifact, error) {
 		return artifact, nil
 	}
 	artifact.identity = derived.IdentityModel
+	if field := misstated(rt, m); field != "" {
+		artifact.unusable = fmt.Sprintf("%s: runtime.json does not match the manifest: %s", rt.Name, field)
+		return artifact, nil
+	}
 	if reason := artifact.runtimeAgrees(); reason != "" {
 		artifact.unusable = fmt.Sprintf("%s: %s", rt.Name, reason)
 		return artifact, nil
@@ -202,6 +207,19 @@ func fromDir(dir, imagePath string) (Artifact, error) {
 	artifact.IdentityScheme = derived.Identity.Ref.Scheme
 	artifact.EquivScheme = derived.Equiv.Ref.Scheme
 	return artifact, nil
+}
+
+// misstated names what runtime.json says of the image that its manifest does not, or "".
+func misstated(rt meta.Runtime, m meta.Manifest) string {
+	switch {
+	case rt.Name != m.Name:
+		return "name"
+	case rt.Type != m.Type:
+		return "type"
+	case rt.Platform.Arch != m.Platform.Arch:
+		return "architecture"
+	}
+	return ""
 }
 
 func readJSON(path string, into any) error {

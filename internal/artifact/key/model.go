@@ -176,7 +176,7 @@ func validate(r Model) error {
 	default:
 		return fmt.Errorf("%w: unknown kind %q", ErrInvalid, r.Kind)
 	}
-	if err := validSubjectType(r.Type); err != nil {
+	if err := validType(r.Type); err != nil {
 		return err
 	}
 	if r.Arch != "" && (r.Kind != KindIdentity || !validToken(r.Arch)) {
@@ -249,7 +249,7 @@ func validate(r Model) error {
 	// Repeated dependency lines are kept, not collapsed: a recipe that mounted
 	// two inputs which happen to be equivalent says so twice.
 	for _, d := range r.Deps {
-		if err := validDepType(d.Type); err != nil {
+		if err := validType(d.Type); err != nil {
 			return fmt.Errorf("%w (dependency)", err)
 		}
 		if len(d.Fields) == 0 {
@@ -267,19 +267,8 @@ func validate(r Model) error {
 	return nil
 }
 
-// validSubjectType reports whether an artifact type can be what a record
-// describes. Every type can.
-func validSubjectType(t artifact.Type) error {
-	switch t {
-	case artifact.TypeApp, artifact.TypeData, artifact.TypeOS:
-		return nil
-	default:
-		return fmt.Errorf("%w: unknown type %q", ErrInvalid, t)
-	}
-}
-
-// validDepType reports whether an artifact type can appear on a dep line.
-func validDepType(t artifact.Type) error {
+// validType reports whether a key can describe or depend on an artifact of type t.
+func validType(t artifact.Type) error {
 	switch t {
 	case artifact.TypeApp, artifact.TypeData, artifact.TypeOS:
 		return nil

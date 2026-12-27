@@ -45,9 +45,11 @@ func CatFile(sqfPath, filePath string, offset int64) ([]byte, error) {
 	if cause := classifyStderr(stderr.String(), sqfPath); cause != nil {
 		return nil, cause
 	}
+	if strings.Contains(stderr.String(), "no matches for") {
+		return nil, fmt.Errorf("%w: %s in %s", tool.ErrFileNotFound, inner, sqfPath)
+	}
 
-	// Either the file is absent, or this unsquashfs predates -cat (4.5). Only
-	// extraction tells the two apart, and it is the fallback either way.
+	// This unsquashfs may predate -cat (4.5), so extraction decides.
 	return catExtractFile(bin, sqfPath, inner, offset)
 }
 
@@ -75,6 +77,14 @@ func ReadAll(ctx context.Context, sqfPath string) error {
 		return cause
 	}
 	return &tool.Error{Op: "read", Path: sqfPath, Tool: "unsquashfs", Output: said, BaseErr: err}
+}
+
+// unreadable is the error of an unsquashfs run that failed without saying anything about the archive, as when it cannot start a thread.
+func unreadable(sqfPath string, err error, stderr string) error {
+	if said := strings.TrimSpace(stderr); said != "" {
+		return fmt.Errorf("%w: %s: %s", tool.ErrUnreadable, sqfPath, said)
+	}
+	return fmt.Errorf("%w: %s: %w", tool.ErrUnreadable, sqfPath, err)
 }
 
 // offsetArgs returns the unsquashfs flags that skip a leading byte offset.
@@ -129,7 +139,7 @@ func catExtractFile(bin, sqfPath, filePath string, offset int64) ([]byte, error)
 			if cause := classifyStderr(stderr.String(), sqfPath); cause != nil {
 				return nil, cause
 			}
-			return nil, fmt.Errorf("%w: %s in %s", tool.ErrFileNotFound, filePath, sqfPath)
+			return nil, unreadable(sqfPath, err, stderr.String())
 		}
 		extracted := filepath.Join(dest, filePath)
 		fi, err := os.Lstat(extracted)
@@ -184,11 +194,16 @@ func ExtractDir(sqfPath, dirPath, destDir string, offset int64) error {
 	if cause := classifyStderr(stderr.String(), sqfPath); cause != nil {
 		return cause
 	}
-	// The output decides, not the exit code: unsquashfs exits 0 when nothing
-	// matched and non-zero over warnings about things it did extract.
+	// Exit 2 is a warning about something it did extract. Any other failure may
+	// have left part of the directory out.
+	var exit *exec.ExitError
+	if runErr != nil && (!errors.As(runErr, &exit) || exit.ExitCode() != 2) {
+		return unreadable(sqfPath, runErr, stderr.String())
+	}
+	// unsquashfs exits 0 when nothing matched, so the output says what was there.
 	if _, err := os.Stat(filepath.Join(destDir, inner)); err != nil {
 		if runErr != nil {
-			return fmt.Errorf("%w: %s: %s", tool.ErrUnreadable, sqfPath, strings.TrimSpace(stderr.String()))
+			return unreadable(sqfPath, runErr, stderr.String())
 		}
 		return fmt.Errorf("%w: %s in %s", tool.ErrFileNotFound, dirPath, sqfPath)
 	}

@@ -205,6 +205,49 @@ func TestComposeWithAnUnrecordedDependency(t *testing.T) {
 	}
 }
 
+// A dependency whose own provenance is missing or cannot be read is refused, never called complete.
+func TestComposeRefusesLostProvenance(t *testing.T) {
+	below := meta.KeyRef{Scheme: string(key.ScriptIdentityV1), SHA256: strings.Repeat("a", 64)}
+	equiv := meta.KeyRef{Scheme: string(key.ScriptEquivV1), SHA256: strings.Repeat("b", 64)}
+	const recipe = "echo gtf\n"
+	dep, _ := depImage(t, "grch38/gtf/49", map[string]string{meta.RecipeFileName: recipe}, nil, true)
+	manifest, err := ReadManifest(dep, PlainReader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest.Dependencies = []meta.Dependency{{Name: "grch38/genome", Type: artifact.TypeData, Role: meta.RoleData, Identity: below, Equiv: equiv}}
+	derived, err := key.Generate(manifest, key.Sources{meta.RecipeFileName: []byte(recipe)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest.Keys = derived.Keys()
+	if err := meta.StageManifest(dep, manifest); err != nil {
+		t.Fatal(err)
+	}
+	from := []Dep{{Name: manifest.Name, Identity: manifest.Keys.Identity, ImagePath: dep}}
+
+	if _, err := compose(t.TempDir(), from, staged); err == nil {
+		t.Error("a missing capsule was accepted")
+	}
+	inherited := filepath.Join(dep, DirName)
+	if err := os.MkdirAll(filepath.Join(inherited, EntryName("grch38/genome", below.Digest())), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if complete, err := compose(t.TempDir(), from, staged); err != nil || !complete {
+		t.Errorf("complete = %v, err = %v, want a complete capsule", complete, err)
+	}
+	if os.Geteuid() == 0 { // root reads any directory
+		return
+	}
+	if err := os.Chmod(inherited, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(inherited, 0o755) })
+	if _, err := compose(t.TempDir(), from, staged); err == nil {
+		t.Error("an unreadable capsule was accepted")
+	}
+}
+
 // Incompleteness is inherited one level up: if a dependency's own manifest says
 // its closure is incomplete, so is everything built on it.
 func TestComposeInheritsIncompleteness(t *testing.T) {

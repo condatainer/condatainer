@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -114,6 +113,13 @@ func (b *BuildObject) buildScript(ctx context.Context, buildDeps bool) error {
 		return err
 	}
 
+	// The keys and the capsule are taken from the dependencies the recipe is about
+	// to run with. Another process may replace one while it runs.
+	if err := b.deriveKeys(ctx); err != nil {
+		b.Cleanup(true) //nolint:errcheck
+		return err
+	}
+
 	log.Debug("running build script", "source", b.buildSource)
 
 	if err := b.runBuildScript(ctx); err != nil {
@@ -121,13 +127,6 @@ func (b *BuildObject) buildScript(ctx context.Context, buildDeps bool) error {
 		return err
 	}
 	b.captureCommonBuildTools(ctx)
-
-	// After the build, so every dependency it needed is installed and can be
-	// read for the identity its records pin.
-	if err := b.deriveKeys(ctx); err != nil {
-		b.Cleanup(true)
-		return err
-	}
 
 	metaDir, err := stageMetadata(ctx, b)
 	if err != nil {
@@ -312,13 +311,6 @@ bash -euo pipefail %s || %s
 		activateScript(b.spec.Image.Type, prefix, b.spec.Image.Name) +
 		testScript(b.tests, b.spec.Image.Type, prefix, b.spec.Image.Env)
 
-	depOverlays, err := dependencyOverlays(b.spec.Dependencies)
-	if err != nil {
-		slog.Default().Warn("Failed to resolve dependency overlays", "err", err)
-	}
-
-	overlays := depOverlays
-
 	// Only what the build is given is bound: the recipe, micromamba, the
 	// payload and the scratch. The host's home, current directory and data
 	// directories stay out.
@@ -350,7 +342,7 @@ bash -euo pipefail %s || %s
 
 	opts := execpkg.Options{
 		BaseImage:   b.spec.Base,
-		Overlays:    overlays,
+		Overlays:    b.depOverlays,
 		BindPaths:   bindDirs,
 		EnvSettings: envSettings,
 		Command:     []string{"/bin/bash", "-c", bashScript},

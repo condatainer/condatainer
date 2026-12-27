@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
+	"slices"
 
 	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/artifact/capsule"
@@ -30,8 +30,8 @@ func (b *BuildObject) generateKeys() (key.Derived, error) {
 	return key.Generate(manifest, b.keySources())
 }
 
-// deriveKeys computes the scheme-backed identity and equivalence immediately
-// before staging, when every source and dependency input is known.
+// deriveKeys computes the scheme-backed identity and equivalence once every source
+// and dependency input is known: before a recipe runs, and after a Conda install.
 func (b *BuildObject) deriveKeys(ctx context.Context) error {
 	if b.spec.Source.Conda != nil {
 		b.keysFromSources(ctx)
@@ -55,12 +55,16 @@ func (b *BuildObject) keysFromSources(ctx context.Context) {
 }
 
 // recipeKeyArtifact assembles the key inputs of a recipe-backed build.
-//   - One spelling, used both to derive the real keys after the build and to predict the identity before it.
+//   - One spelling, used both to derive the real keys and to predict the identity.
 //   - A second construction of the same inputs is a second preimage, and two preimages that drift produce two identities for one artifact.
-func (b *BuildObject) recipeKeyArtifact(ctx context.Context) (key.Artifact, bool) {
+func (b *BuildObject) recipeKeyArtifact(ctx context.Context) (key.Artifact, bool, error) {
 	recipe, ok := b.spec.Source.RecipeFile()
 	if !ok {
-		return key.Artifact{}, false
+		return key.Artifact{}, false, nil
+	}
+	deps, err := b.dependencyKeys(ctx)
+	if err != nil {
+		return key.Artifact{}, false, err
 	}
 	return key.Artifact{
 		Name:         b.spec.Image.Name,
@@ -70,18 +74,21 @@ func (b *BuildObject) recipeKeyArtifact(ctx context.Context) (key.Artifact, bool
 		Recipe:       recipe.Data,
 		Placeholders: b.spec.Source.Placeholders,
 		Vars:         b.spec.Source.Vars,
-		Deps:         b.dependencyKeys(ctx),
+		Deps:         deps,
 		From:         b.spec.Source.UpstreamDigests(),
 		Inputs:       b.spec.Source.Inputs,
-	}, true
+	}, true, nil
 }
 
 // deriveRecipeKeys freezes dependency adjacency, derives both keys from the
 // manifest and recipe, and composes the rebuild-source capsule.
 func (b *BuildObject) deriveRecipeKeys(ctx context.Context) error {
-	artifact, ok := b.recipeKeyArtifact(ctx)
-	if !ok {
-		return nil
+	artifact, ok, err := b.recipeKeyArtifact(ctx)
+	if err != nil || !ok {
+		return err
+	}
+	if i := slices.Index(b.depOverlays, ""); i >= 0 {
+		return fmt.Errorf("dependency %s of %s is not installed", b.spec.Dependencies[i], b.spec.Image.Name)
 	}
 
 	b.dependencies, b.provenanceComplete = key.Manifest(artifact)
@@ -91,7 +98,7 @@ func (b *BuildObject) deriveRecipeKeys(ctx context.Context) error {
 		return fmt.Errorf("refusing to pack %s: %w", b.spec.Image.Name, err)
 	}
 	b.keys = derived.Keys()
-	return b.composeCapsule(ctx)
+	return b.composeCapsule()
 }
 
 func (b *BuildObject) keySources() key.Sources {
@@ -107,26 +114,15 @@ func (b *BuildObject) keySources() key.Sources {
 // composeCapsule embeds the closure this artifact was built from, by union from its dependencies' own images.
 //   - Only data has dependencies, so only data has one.
 //   - Completeness is the manifest's, corrected by what the capsule found: an unrecorded dependency anywhere below makes everything above it incomplete.
-func (b *BuildObject) composeCapsule(ctx context.Context) error {
+func (b *BuildObject) composeCapsule() error {
 	if len(b.dependencies) == 0 {
 		return nil
 	}
 
 	deps := make([]capsule.Dep, 0, len(b.dependencies))
 	for _, dep := range b.dependencies {
-		entry := capsule.Dep{Name: dep.Name, Identity: dep.Identity}
-		if !dep.Identity.Empty() {
-			// The path dependencyKeys already read this dependency's manifest
-			// from. Resolving the name again could land on a different image
-			// than the one whose keys were just recorded, and a locked rebuild
-			// has no name resolution to fall back on at all.
-			entry.ImagePath = b.depImagePaths[dep.Name]
-			if entry.ImagePath == "" {
-				logging.FromContext(ctx).Warn("Dependency vanished before its provenance was read", "dep", dep.Name)
-				continue
-			}
-		}
-		deps = append(deps, entry)
+		// The image whose keys were recorded, never a second lookup of its name.
+		deps = append(deps, capsule.Dep{Name: dep.Name, Identity: dep.Identity, ImagePath: b.depImagePaths[dep.Name]})
 	}
 
 	complete, err := capsule.Compose(b.ws.MetaDir, deps)
@@ -141,75 +137,57 @@ func (b *BuildObject) composeCapsule(ctx context.Context) error {
 
 // dependencyKeys reads what each direct dependency's image says about itself.
 //
-//   - An unreadable dependency contributes its name and type alone, marked unrecorded.
+//   - It records the images it read, so the recipe is run with the ones the keys describe.
 //   - An edge records the name the dependency's own manifest declares, never the
 //     string that located it: a path is machine-local and could not match its child.
-//   - It reads the image the build mounts: the newest installed release in the
-//     #DEP:'s range.
-func (b *BuildObject) dependencyKeys(ctx context.Context) []key.Dep {
+//   - An image with no manifest contributes its name alone, marked unrecorded. One
+//     that is not installed does too, unless the plan knows what it will be.
+//   - An image that cannot be read is an error.
+func (b *BuildObject) dependencyKeys(ctx context.Context) ([]key.Dep, error) {
 	if len(b.spec.Dependencies) == 0 {
-		return nil
+		return nil, nil
 	}
-	log := logging.FromContext(ctx)
+	paths, err := dependencyOverlays(b.spec.Dependencies)
+	if err != nil {
+		return nil, err
+	}
 
-	b.depImagePaths = make(map[string]string, len(b.spec.Dependencies))
-	out := make([]key.Dep, 0, len(b.spec.Dependencies))
-	for _, raw := range b.spec.Dependencies {
-		// A path is recognized before it is parsed, never after. ParseDep
-		// succeeds on an overlay path and normalizes it into a name — turning
-		// .../hello--1.0.sqf into ".../hello/1.0.sqf", which names nothing, reads
-		// no manifest, and records an edge with no keys at all. A locked rebuild
-		// supplies every dependency as a path, so this is its whole edge set.
-		requested, constrained := raw, raw
+	b.depOverlays = paths
+	b.depImagePaths = make(map[string]string, len(paths))
+	out := make([]key.Dep, 0, len(paths))
+	for i, raw := range b.spec.Dependencies {
+		// A path is recognized before it is parsed: ParseDep succeeds on one and
+		// normalizes it into a name that names nothing.
+		requested := raw
 		if !module.IsPathDep(raw) {
 			parsed, err := module.ParseDep(raw)
 			if err != nil {
-				log.Warn("Skipping an unparsable dependency", "dep", raw, "err", err)
-				continue
+				return nil, fmt.Errorf("dependency %s: %w", raw, err)
 			}
-			requested, constrained = parsed.NameVersion(), parsed.String()
+			requested = parsed.NameVersion()
 		}
 		dep := key.Dep{Name: requested, Type: artifact.TypeApp}
 
-		// Read from what the build mounts: a constraint picks the highest installed
-		// version it admits, so the edge names that one and carries its keys.
-		path, manifest, err := readDependencyManifest(installedRelease(constrained))
-		if err != nil {
+		if paths[i] == "" {
 			if planned, ok := b.plannedDeps[requested]; ok {
-				out = append(out, key.Dep{Name: planned.Name, Type: planned.Type, Equiv: planned.Equiv})
-				continue
+				dep = key.Dep{Name: planned.Name, Type: planned.Type, Equiv: planned.Equiv}
 			}
-			log.Debug("dependency carries no scheme-backed keys", "dep", requested, "err", err)
 			out = append(out, dep)
 			continue
 		}
-		if manifest.Name != "" {
-			dep.Name = manifest.Name
+		manifest, err := meta.ReadManifest(paths[i])
+		switch {
+		case errors.Is(err, meta.ErrNoManifest):
+			logging.FromContext(ctx).Debug("dependency carries no scheme-backed keys", "dep", requested)
+		case err != nil:
+			return nil, fmt.Errorf("cannot read dependency %s: %w", requested, err)
+		default:
+			dep = key.Dep{Name: manifest.Name, Type: manifest.Type, Identity: manifest.Keys.Identity, Equiv: manifest.Keys.Equiv}
 		}
-		dep.Type = manifest.Type
-		dep.Identity = manifest.Keys.Identity
-		dep.Equiv = manifest.Keys.Equiv
-		b.depImagePaths[dep.Name] = path
+		b.depImagePaths[dep.Name] = paths[i]
 		out = append(out, dep)
 	}
-	return out
-}
-
-// readDependencyManifest resolves a dependency to the image providing it and
-// reads what that image records about itself, reporting both. The path is what
-// the capsule is then composed from, so provenance is read out of the same
-// image the keys came from.
-func readDependencyManifest(nameVersion string) (string, meta.Manifest, error) {
-	paths, err := releasePaths([]string{nameVersion})
-	if err != nil {
-		return "", meta.Manifest{}, err
-	}
-	if len(paths) == 0 {
-		return "", meta.Manifest{}, fmt.Errorf("no image provides %s", nameVersion)
-	}
-	path := strings.TrimSuffix(strings.TrimSuffix(paths[0], ":ro"), ":rw")
-	manifest, err := meta.ReadManifest(path)
-	return path, manifest, err
+	return out, nil
 }
 
 // ErrNoPrediction reports that this build's identity cannot be known before it
@@ -224,7 +202,10 @@ func (b *BuildObject) PredictIdentity(ctx context.Context) (meta.KeyRef, error) 
 	if b.spec.Source.Conda != nil {
 		return b.predictCondaIdentity(ctx)
 	}
-	artifact, ok := b.recipeKeyArtifact(ctx)
+	artifact, ok, err := b.recipeKeyArtifact(ctx)
+	if err != nil {
+		return meta.KeyRef{}, fmt.Errorf("%w: %w", ErrNoPrediction, err)
+	}
 	if !ok {
 		return meta.KeyRef{}, ErrNoPrediction
 	}

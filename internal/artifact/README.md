@@ -121,7 +121,7 @@ What CondaTainer embeds in an image: what it says it is, what loading it does to
 - It is composed, not traversed: a capsule is the union of each direct dependency's sources and that dependency's own capsule.
   - Completeness is inductive. If every dependency's capsule is complete, the union is.
   - Cycles cannot occur, since a dependency image existed before the artifact that mounts it.
-  - `Validate` still rejects a self-reference. A capsule read from elsewhere is not trusted.
+  - A dependency that holds no records of a recorded dependency of its own, or whose records cannot be read, stops the build.
   - There is no catalog access and no network at build time.
 - `provenance_complete` is inherited. One unrecorded dependency below makes everything above it incomplete.
 - The closure is shallow. Only data has dependencies, so it is a chain through data with apps and OS as leaves.
@@ -130,11 +130,11 @@ What CondaTainer embeds in an image: what it says it is, what loading it does to
 
 - `compare` is the one place that decides whether a candidate is the artifact that was asked for.
 - `Read` recomputes every key from the file `manifest.keys` names. A key that disagrees with its own file is what verification catches.
-- `Read` gives no keys unless `runtime.json`'s `env` equals the identity record's `env=` lines.
+- `Read` gives no keys unless `runtime.json` has the manifest's name, type and architecture, and its `env` equals the identity record's `env=` lines.
   - So every path that reads an image's keys refuses it: pull, push, pin, the store and restore.
   - `runtime.json` was never hashed, so an edited one cannot agree with the record.
   - `prefix` is not checked. The image states where its payload sits.
-  - A snapshot is not checked. Its variables come from the environment's sidecar file, and no record holds them.
+  - A snapshot's `env` is not checked. Its variables come from the environment's sidecar file, and no record holds them.
 - Gates run first, then keys.
   - Architecture, against the host and not the other artifact. `noarch` passes anywhere.
   - Type. An app and a dataset are never interchangeable.

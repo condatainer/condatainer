@@ -61,3 +61,32 @@ func TestDamagedArchiveIsCorrupt(t *testing.T) {
 		}
 	}
 }
+
+// A run of unsquashfs that failed says nothing about what the image holds, even when it left part of a directory behind.
+func TestFailedReadIsNotAMissingFile(t *testing.T) {
+	dir := t.TempDir()
+	failing := filepath.Join(dir, "unsquashfs")
+	script := `#!/bin/sh
+while [ $# -gt 0 ]; do [ "$1" = -d ] && mkdir -p "$2/.cnt"; shift; done
+echo "FATAL ERROR: Failed to create thread" >&2
+exit 1
+`
+	if err := os.WriteFile(failing, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	image := filepath.Join(dir, "image.sqf")
+	if err := os.WriteFile(image, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	real := unsquashfsBin
+	unsquashfsBin = func() (string, error) { return failing, nil }
+	t.Cleanup(func() { unsquashfsBin = real })
+
+	_, catErr := CatFile(image, ".cnt/runtime.json", 0)
+	extractErr := ExtractDir(image, ".cnt", filepath.Join(dir, "out"), 0)
+	for name, err := range map[string]error{"CatFile": catErr, "ExtractDir": extractErr} {
+		if !errors.Is(err, tool.ErrUnreadable) || errors.Is(err, tool.ErrFileNotFound) {
+			t.Errorf("%s = %v, want ErrUnreadable", name, err)
+		}
+	}
+}

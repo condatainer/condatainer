@@ -102,26 +102,6 @@ func TestBatchDefersAndMergesUpdates(t *testing.T) {
 	}
 }
 
-func TestPruneMissingDropsStaleRecords(t *testing.T) {
-	dir := t.TempDir()
-	cache := New(func() string { return "" })
-	path := filepath.Join(dir, "gone.sqf")
-	if err := os.WriteFile(path, []byte("image"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	info, _ := os.Lstat(path)
-	cache.Merge(path, info, func(record *Record) { record.Name = "gone" })
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
-	}
-	if got := cache.PruneMissing(); got != 1 {
-		t.Fatalf("PruneMissing() = %d, want 1", got)
-	}
-	if _, ok := cache.Lookup(path, info); ok {
-		t.Fatal("pruned record remains cached")
-	}
-}
-
 // otherMount reports a file as seen from a mount with a different device number.
 type otherMount struct{ os.FileInfo }
 

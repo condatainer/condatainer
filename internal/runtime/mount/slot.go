@@ -126,7 +126,7 @@ func (c *Choices) UnmarshalText(b []byte) error {
 
 // UnmarshalList reads a choices= list already split into its entries.
 //   - A short name is letters, digits and underscores, starting with a letter, and is written once.
-//   - An overlay is named in full, by the character rule, or is an overlay file.
+//   - An overlay is named in full, by the character rule, or is an overlay file, and is listed once.
 func (c *Choices) UnmarshalList(entries []string) error {
 	var list notation.List
 	if err := list.UnmarshalList(entries); err != nil {
@@ -142,6 +142,9 @@ func (c *Choices) UnmarshalList(entries []string) error {
 		}
 		if err := checkOverlayName(overlay); err != nil {
 			return fmt.Errorf("%s: %w", entry, err)
+		}
+		if slices.Contains(out.Overlays, overlay) {
+			return fmt.Errorf("%s is listed twice", overlay)
 		}
 		out.Overlays = append(out.Overlays, overlay)
 		if named {

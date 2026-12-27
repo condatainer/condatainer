@@ -17,6 +17,8 @@ func TestParseRefusesPlaceholderProblems(t *testing.T) {
 		{"PH without TARGET", "#PH: v values=1,2\necho\n", "there is no #TARGET:"},
 		{"PH missing from TARGET", "#PH: v values=1,2\n#PH: w values=3\n#TARGET:tool/{{v}}\necho\n", "#PH: w is declared"},
 		{"TARGET token without any PH", "#TARGET:tool/{{v}}\necho\n", "there is no #PH: v"},
+		{"target outside the name rule", "#PH: a values=x\n#TARGET:../x/{{a}}\necho\n", "../x/{{a}}: .."},
+		{"target with a blank", "#PH: a values=x\n#TARGET:foo bar/{{a}}\necho\n", "foo bar/{{a}}: ' ' is not allowed in a name"},
 		{"adjacent open-ended", "#PH: a values=x,*\n#PH: b values=y,*\n#TARGET:tool/{{a}}{{b}}\necho\n", "adjacent and both are open-ended"},
 		{"SOURCE token without PH", "#PH: v values=1,2\n#TARGET:tool/{{v}}\n#INPUT: bin arch=noarch url=https://x/{{other}}.tgz\necho\n", "3: #INPUT: uses {{other}}"},
 	}

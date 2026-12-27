@@ -45,3 +45,19 @@ func TestUsesMicromamba(t *testing.T) {
 		}
 	}
 }
+
+func TestExpandsBuildPrefix(t *testing.T) {
+	for text, want := range map[string]bool{
+		"cp x $CNT_BUILD_PREFIX/bin\n":        true,
+		"cp x \"${CNT_BUILD_PREFIX}/bin\"\n":  true,
+		"cd \"${CNT_BUILD_PREFIX:?}\"\n":      true,
+		"./configure ${CNT_BUILD_PREFIX%/}\n": true,
+		"# cp x $CNT_BUILD_PREFIX\necho a\n":  false,
+		"echo CNT_BUILD_PREFIX\n":             false,
+		"echo $CNT_BUILD_PREFIX_OLD\n":        false,
+	} {
+		if got := ExpandsBuildPrefix([]byte(text)); got != want {
+			t.Errorf("%q: got %v, want %v", text, got, want)
+		}
+	}
+}

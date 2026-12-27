@@ -410,11 +410,12 @@ func walkScripts(root string, m *members, visit func(path, rel string) error, sy
 		if ignored {
 			return nil
 		}
-		if err := notation.CheckShebangFile(path); err != nil {
-			// A file deleted since the folder was listed is not in the project.
-			if unread != nil && !errors.Is(err, notation.ErrShebang) && !errors.Is(err, fs.ErrNotExist) {
-				unread(relSlash, err)
-			}
+		script, err := notation.IsScriptFile(path)
+		// A file deleted since the folder was listed is not in the project.
+		if err != nil && unread != nil && !errors.Is(err, fs.ErrNotExist) {
+			unread(relSlash, err)
+		}
+		if !script {
 			return nil
 		}
 		return visit(path, relSlash)

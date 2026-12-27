@@ -242,6 +242,8 @@ func TestShortNamesRefuse(t *testing.T) {
 	for name, tc := range map[string]struct{ text, want string }{
 		"bad short name":   {"#SLOT: g choices=_mouse=a/b\n", "not a short name"},
 		"written twice":    {"#SLOT: g choices=m=a/b,m=c/d\n", "written twice"},
+		"overlay twice":    {"#SLOT: g choices=m=a/b,a/b\n", "a/b is listed twice"},
+		"two short names":  {"#SLOT: g choices=m=a/b,n=a/b\n", "a/b is listed twice"},
 		"name=version":     {"#SLOT: g choices=star=2.7.11b=x\n", "= introduces a short name"},
 		"default= with =":  {"#SLOT: g default=a=b choices=a/b\n", "= introduces a short name"},
 		"default unlisted": {"#SLOT: g default=rat choices=m=a/b\n", "is not one of choices="},

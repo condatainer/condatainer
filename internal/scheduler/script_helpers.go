@@ -207,12 +207,35 @@ func flagScanInt(flag string, dest *int, prefixes ...string) (bool, error) {
 	return flagScan(flag, dest, strconv.Atoi, prefixes...)
 }
 
-// createScriptFile creates a job file. With unique it fails with os.ErrExist when the path is taken, and never overwrites it.
-func createScriptFile(path string, unique bool) (*os.File, error) {
-	if unique {
-		return utils.CreateFileNew(path)
+// writeScriptFile writes a job script, which is executable.
+//   - With unique it fails with os.ErrExist when the path is taken, and never overwrites it.
+//   - A file that could not be written whole is removed.
+func writeScriptFile(path string, data []byte, unique bool) error {
+	if err := writeJobFile(path, data, unique); err != nil {
+		return err
 	}
-	return utils.CreateFileWritable(path)
+	if err := utils.MakeExecutable(path); err != nil {
+		os.Remove(path) //nolint:errcheck
+		return err
+	}
+	return nil
+}
+
+// writeJobFile is writeScriptFile for a file that is not run.
+func writeJobFile(path string, data []byte, unique bool) error {
+	create := utils.CreateFileWritable
+	if unique {
+		create = utils.CreateFileNew
+	}
+	file, err := create(path)
+	if err != nil {
+		return err
+	}
+	_, err = file.Write(data)
+	if err = errors.Join(err, file.Close()); err != nil {
+		os.Remove(path) //nolint:errcheck
+	}
+	return err
 }
 
 // safeJobName converts a job name to a filesystem-safe string by replacing "/" with "--".
@@ -239,7 +262,7 @@ func absPath(path string) string {
 //   - A job with one rank prints its node name. An MPI job does not, since the script runs on one of its nodes only.
 //   - formatTime renders rs.Time for a person to read, as the footer does. nil skips that line.
 //   - Names, paths and metadata values print as written. The job's shell reads jobIDVar and the values of expanded.
-func writeJobHeader(w io.Writer, jobIDVar string, specs *ScriptSpecs, formatTime func(time.Duration) string, metadata, expanded map[string]string) {
+func writeJobHeader(w io.Writer, jobIDVar string, specs *ScriptSpecs, formatTime func(time.Duration) string, metadata, expanded []HeaderRow) {
 	if JobHome != "" {
 		fmt.Fprintln(w, "# Replace HOME (home_override)")
 		fmt.Fprintf(w, "export %s=\"${%s:-${HOME:-}}\"\n", utils.EnvRealHome, utils.EnvRealHome)
@@ -296,21 +319,19 @@ func writeJobHeader(w io.Writer, jobIDVar string, specs *ScriptSpecs, formatTime
 	}
 	fmt.Fprintln(w, "echo \"PWD:        $(pwd)\"")
 	width := 0
-	for _, values := range []map[string]string{metadata, expanded} {
-		for key := range values {
-			width = max(width, len(key))
+	for _, row := range slices.Concat(metadata, expanded) {
+		width = max(width, len(row.Name))
+	}
+	line := func(row HeaderRow) string {
+		return fmt.Sprintf("%s:%s %s", row.Name, strings.Repeat(" ", width-len(row.Name)+4), row.Value)
+	}
+	for _, row := range metadata {
+		if row.Value != "" {
+			writeEcho(w, line(row))
 		}
 	}
-	row := func(key, value string) string {
-		return fmt.Sprintf("%s:%s %s", key, strings.Repeat(" ", width-len(key)+4), value)
-	}
-	for key, value := range metadata {
-		if value != "" {
-			writeEcho(w, row(key, value))
-		}
-	}
-	for key, value := range expanded {
-		fmt.Fprintf(w, "echo \"%s\"\n", row(key, value))
+	for _, row := range expanded {
+		fmt.Fprintf(w, "echo \"%s\"\n", line(row))
 	}
 	fmt.Fprintf(w, "%s\n", "echo \"Started:    $(date '+%Y-%m-%d %T')\"")
 	fmt.Fprintln(w, "echo \"========================================\"")

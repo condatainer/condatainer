@@ -1,7 +1,7 @@
 package scheduler
 
 import (
-	"bufio"
+	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -426,12 +426,8 @@ func (h *HTCondorScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir str
 
 	// === Create wrapper bash script ===
 	shPath := filepath.Join(outputDir, fmt.Sprintf("%s.sh", name))
-	shFile, err := createScriptFile(shPath, jobSpec.UniqueName)
-	if err != nil {
-		return "", NewScriptCreationError(jobSpec.Name, shPath, err)
-	}
-
-	shWriter := bufio.NewWriter(shFile)
+	subPath := filepath.Join(outputDir, fmt.Sprintf("%s.sub", name))
+	shWriter := &bytes.Buffer{}
 	fmt.Fprintln(shWriter, "#!/bin/bash")
 	fmt.Fprintln(shWriter, "")
 
@@ -449,15 +445,15 @@ func (h *HTCondorScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir str
 	writeLoginNodeExport(shWriter)
 
 	// Array job: extract input line, set ARRAY_ARGS, and redirect output. ProcId is 0-based.
-	var arrayRows map[string]string
+	var arrayRows []HeaderRow
 	if jobSpec.Array != nil {
 		writeArrayBlock(shWriter, "$(("+jobAdExpr("ProcId")+" + 1))",
 			jobSpec.Array.InputFile, outputDir, name,
 			jobSpec.Array.Count, arraySeparateOutput)
-		arrayRows = map[string]string{
-			"Array Index": jobAdExpr("ProcId"),
-			"Array File":  arrayFileRef,
-			"Array Args":  "$ARRAY_ARGS",
+		arrayRows = []HeaderRow{
+			{"Array Index", jobAdExpr("ProcId")},
+			{"Array File", arrayFileRef},
+			{"Array Args", "$ARRAY_ARGS"},
 		}
 	}
 
@@ -473,24 +469,14 @@ func (h *HTCondorScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir str
 	fmt.Fprintln(shWriter, "")
 	writeJobFooter(shWriter, jobAdLabelExpr)
 
-	shWriter.Flush()
-	shFile.Close()
-
-	if err := utils.MakeExecutable(shPath); err != nil {
-		return "", NewScriptCreationError(jobSpec.Name, shPath, err)
+	// Every task of an array reads the one script, so no task may remove it.
+	if !utils.DebugMode && !jobSpec.KeepScript && jobSpec.Array == nil {
+		fmt.Fprintf(shWriter, "\n# Self-dispose\nrm -f %s\n", utils.ShellWords([]string{shPath, subPath}))
 	}
+	fmt.Fprintln(shWriter, "exit $_EXIT_CODE")
 
 	// === Create HTCondor submit file ===
-	subPath := filepath.Join(outputDir, fmt.Sprintf("%s.sub", name))
-	subFile, err := createScriptFile(subPath, jobSpec.UniqueName)
-	if err != nil {
-		os.Remove(shPath) // the name is not this job's: the next one takes it whole
-		return "", NewScriptCreationError(jobSpec.Name, subPath, err)
-	}
-	defer subFile.Close()
-
-	subWriter := bufio.NewWriter(subFile)
-	defer subWriter.Flush()
+	subWriter := &bytes.Buffer{}
 
 	// Write submit file header
 	fmt.Fprintln(subWriter, "# HTCondor Submit File")
@@ -575,20 +561,21 @@ func (h *HTCondorScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir str
 	// Queue directive
 	fmt.Fprintln(subWriter, "")
 	if jobSpec.Array != nil {
+		if jobSpec.Array.Limit > 0 {
+			// At most this many jobs of the cluster are in the queue at once.
+			fmt.Fprintf(subWriter, "max_materialize = %d\n", jobSpec.Array.Limit)
+		}
 		fmt.Fprintf(subWriter, "queue %d\n", jobSpec.Array.Count)
 	} else {
 		fmt.Fprintln(subWriter, "queue")
 	}
 
-	// Self-dispose: the wrapper script removes itself (unless in debug mode)
-	shAppend, err := os.OpenFile(shPath, os.O_APPEND|os.O_WRONLY, utils.PermExec)
-	if err == nil {
-		if !utils.DebugMode && !jobSpec.KeepScript {
-			fmt.Fprintf(shAppend, "\n# Self-dispose\nrm -f %s\n", utils.ShellWords([]string{shPath, subPath}))
-		}
-		// Exit with command's exit code
-		fmt.Fprintln(shAppend, "exit $_EXIT_CODE")
-		shAppend.Close()
+	if err := writeScriptFile(shPath, shWriter.Bytes(), jobSpec.UniqueName); err != nil {
+		return "", NewScriptCreationError(jobSpec.Name, shPath, err)
+	}
+	if err := writeJobFile(subPath, subWriter.Bytes(), jobSpec.UniqueName); err != nil {
+		os.Remove(shPath) // the name is not this job's: the next one takes it whole
+		return "", NewScriptCreationError(jobSpec.Name, subPath, err)
 	}
 
 	return subPath, nil

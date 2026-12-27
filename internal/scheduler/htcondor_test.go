@@ -1034,11 +1034,10 @@ func TestHTCondorJobIDExpressions(t *testing.T) {
 func TestHTCondorWrapperJobID(t *testing.T) {
 	dir := t.TempDir()
 	jobSpec := &JobSpec{
-		Name:     "idtest",
-		Command:  "echo hi",
-		Specs:    &ScriptSpecs{Spec: &ResourceSpec{CpusPerTask: 1}, RemainingFlags: []string{}},
-		Metadata: map[string]string{},
-		Array:    &ArraySpec{InputFile: "args.txt", Count: 2},
+		Name:    "idtest",
+		Command: "echo hi",
+		Specs:   &ScriptSpecs{Spec: &ResourceSpec{CpusPerTask: 1}, RemainingFlags: []string{}},
+		Array:   &ArraySpec{InputFile: "args.txt", Count: 2},
 	}
 	if _, err := newTestHTCondorScheduler().CreateScriptWithSpec(jobSpec, dir); err != nil {
 		t.Fatalf("CreateScriptWithSpec: %v", err)
@@ -1059,11 +1058,10 @@ func TestHTCondorWrapperJobID(t *testing.T) {
 func TestHTCondorArrayLogInWrapper(t *testing.T) {
 	dir := t.TempDir()
 	jobSpec := &JobSpec{
-		Name:     "arr",
-		Command:  "echo hi",
-		Specs:    &ScriptSpecs{Spec: &ResourceSpec{CpusPerTask: 1}, RemainingFlags: []string{}},
-		Metadata: map[string]string{},
-		Array:    &ArraySpec{InputFile: "/in/args.txt", Count: 3},
+		Name:    "arr",
+		Command: "echo hi",
+		Specs:   &ScriptSpecs{Spec: &ResourceSpec{CpusPerTask: 1}, RemainingFlags: []string{}},
+		Array:   &ArraySpec{InputFile: "/in/args.txt", Count: 3},
 	}
 	if _, err := newTestHTCondorScheduler().CreateScriptWithSpec(jobSpec, dir); err != nil {
 		t.Fatalf("CreateScriptWithSpec: %v", err)

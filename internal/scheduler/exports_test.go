@@ -70,10 +70,9 @@ func TestScriptsExportResourceVars(t *testing.T) {
 	for name, write := range writers {
 		t.Run(name, func(t *testing.T) {
 			jobSpec := &JobSpec{
-				Name:     "exports",
-				Command:  "echo hi",
-				Specs:    &ScriptSpecs{Spec: hybridSpec(), RemainingFlags: []string{}},
-				Metadata: map[string]string{},
+				Name:    "exports",
+				Command: "echo hi",
+				Specs:   &ScriptSpecs{Spec: hybridSpec(), RemainingFlags: []string{}},
 			}
 			path, err := write(jobSpec, t.TempDir())
 			if err != nil {
@@ -98,10 +97,9 @@ func TestScriptsExportResourceVars(t *testing.T) {
 func TestHTCondorScriptExportsResourceVars(t *testing.T) {
 	dir := t.TempDir()
 	jobSpec := &JobSpec{
-		Name:     "exports",
-		Command:  "echo hi",
-		Specs:    &ScriptSpecs{Spec: &ResourceSpec{CpusPerTask: 3}, RemainingFlags: []string{}},
-		Metadata: map[string]string{},
+		Name:    "exports",
+		Command: "echo hi",
+		Specs:   &ScriptSpecs{Spec: &ResourceSpec{CpusPerTask: 3}, RemainingFlags: []string{}},
 	}
 	if _, err := newTestHTCondorScheduler().CreateScriptWithSpec(jobSpec, dir); err != nil {
 		t.Fatalf("CreateScriptWithSpec: %v", err)
@@ -119,7 +117,7 @@ func TestHTCondorScriptExportsResourceVars(t *testing.T) {
 
 // An unparsed script has no spec to export.
 func TestScriptsWithoutSpecExportNoResources(t *testing.T) {
-	jobSpec := &JobSpec{Name: "none", Command: "echo hi", Specs: &ScriptSpecs{RemainingFlags: []string{}}, Metadata: map[string]string{}}
+	jobSpec := &JobSpec{Name: "none", Command: "echo hi", Specs: &ScriptSpecs{RemainingFlags: []string{}}}
 	path, err := newTestPbsScheduler().CreateScriptWithSpec(jobSpec, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -204,7 +202,7 @@ func TestScriptsExportTheLoginNode(t *testing.T) {
 			t.Run(name+" "+kind, func(t *testing.T) {
 				clearJobEnvVars(t)
 				t.Setenv(LoginNodeVar, "login01")
-				path, err := write(&JobSpec{Name: "login", Command: "echo hi", Specs: spec, Metadata: map[string]string{}}, t.TempDir())
+				path, err := write(&JobSpec{Name: "login", Command: "echo hi", Specs: spec}, t.TempDir())
 				if err != nil {
 					t.Fatalf("CreateScriptWithSpec: %v", err)
 				}
@@ -225,7 +223,7 @@ func TestScriptExportsNoLoginNodeWhenNoneIsKnown(t *testing.T) {
 	clearJobEnvVars(t)
 	t.Setenv("SLURM_JOB_ID", "1")
 	unsetLoginNode(t)
-	jobSpec := &JobSpec{Name: "none", Command: "echo hi", Specs: &ScriptSpecs{RemainingFlags: []string{}}, Metadata: map[string]string{}}
+	jobSpec := &JobSpec{Name: "none", Command: "echo hi", Specs: &ScriptSpecs{RemainingFlags: []string{}}}
 	path, err := newTestSlurmScheduler().CreateScriptWithSpec(jobSpec, t.TempDir())
 	if err != nil {
 		t.Fatal(err)

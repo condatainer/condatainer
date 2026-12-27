@@ -1053,7 +1053,6 @@ func TestSlurmNodeTaskScriptGeneration(t *testing.T) {
 				JobName: "test-job",
 			},
 		},
-		Metadata: map[string]string{},
 	}
 
 	scriptPath, err := sched.CreateScriptWithSpec(jobSpec, outputDir)
@@ -1113,10 +1112,9 @@ func TestSlurmNodeTaskRoundTrip(t *testing.T) {
 	// Generate
 	outputDir := t.TempDir()
 	jobSpec := &JobSpec{
-		Name:     "roundtrip",
-		Command:  "echo hello",
-		Specs:    specs,
-		Metadata: map[string]string{},
+		Name:    "roundtrip",
+		Command: "echo hello",
+		Specs:   specs,
 	}
 	scriptPath, err := sched.CreateScriptWithSpec(jobSpec, outputDir)
 	if err != nil {
@@ -1230,10 +1228,9 @@ func TestSlurmEmitMemPerCpuRoundTrip(t *testing.T) {
 	// Generate the script
 	outputDir := t.TempDir()
 	jobSpec := &JobSpec{
-		Name:     "mem-per-cpu-test",
-		Command:  "echo hello",
-		Specs:    specs,
-		Metadata: map[string]string{},
+		Name:    "mem-per-cpu-test",
+		Command: "echo hello",
+		Specs:   specs,
 	}
 	scriptPath, err := sched.CreateScriptWithSpec(jobSpec, outputDir)
 	if err != nil {

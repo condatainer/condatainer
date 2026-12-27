@@ -376,17 +376,22 @@ func CheckDependencies(t SchedulerType, deps []Dependency) error {
 	return nil
 }
 
+// HeaderRow is a named value in the header a job prints to its log.
+type HeaderRow struct {
+	Name, Value string
+}
+
 // JobSpec represents specifications for submitting a batch job
 type JobSpec struct {
-	Name           string            // Job name (for temp and log file naming)
-	Command        string            // Command to execute
-	Specs          *ScriptSpecs      // Job specifications
-	DepJobIDs      []string          // Job IDs this job depends on (always afterok, used by build chain)
-	Metadata       map[string]string // Additional metadata: ScriptPath, BuildSource, etc.
-	OverrideOutput bool              // If true, always set Stdout/Stderr from Name (ignores script directives)
-	Array          *ArraySpec        // Non-nil → emit array job directives
-	KeepScript     bool              // If true, skip self-removal of the generated script after execution
-	UniqueName     bool              // If true, the script is created only when its path is free; a taken path fails with os.ErrExist
+	Name           string       // Job name (for temp and log file naming)
+	Command        string       // Command to execute
+	Specs          *ScriptSpecs // Job specifications
+	DepJobIDs      []string     // Job IDs this job depends on (always afterok, used by build chain)
+	Metadata       []HeaderRow  // Extra rows of the log header, in the order printed
+	OverrideOutput bool         // If true, always set Stdout/Stderr from Name (ignores script directives)
+	Array          *ArraySpec   // Non-nil → emit array job directives
+	KeepScript     bool         // If true, skip self-removal of the generated script after execution
+	UniqueName     bool         // If true, the script is created only when its path is free; a taken path fails with os.ErrExist
 }
 
 // Scheduler defines the interface for job schedulers

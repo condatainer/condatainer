@@ -1,7 +1,7 @@
 package scheduler
 
 import (
-	"bufio"
+	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -558,15 +558,7 @@ func (l *LsfScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string) 
 
 	scriptPath := filepath.Join(outputDir, scriptName)
 
-	// Create the batch script
-	file, err := createScriptFile(scriptPath, jobSpec.UniqueName)
-	if err != nil {
-		return "", NewScriptCreationError(jobSpec.Name, scriptPath, err)
-	}
-	defer file.Close()
-
-	writer := bufio.NewWriter(file)
-	defer writer.Flush()
+	writer := &bytes.Buffer{}
 
 	// Write shebang
 	fmt.Fprintln(writer, "#!/bin/bash")
@@ -769,17 +761,17 @@ func (l *LsfScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string) 
 	writeLoginNodeExport(writer)
 
 	// Array job: extract input line, set ARRAY_ARGS, and redirect output
-	var arrayRows map[string]string
+	var arrayRows []HeaderRow
 	if jobSpec.Array != nil {
 		// LSF is 1-indexed; LSB_JOBINDEX maps directly to the sed line number
 		writeArrayBlock(writer, "$LSB_JOBINDEX",
 			jobSpec.Array.InputFile, outputDir, safeJobName(jobSpec.Name),
 			jobSpec.Array.Count, arraySeparateOutput)
-		arrayRows = map[string]string{
-			"Array Job ID": "$LSB_JOBID",
-			"Array Index":  "$LSB_JOBINDEX",
-			"Array File":   arrayFileRef,
-			"Array Args":   "$ARRAY_ARGS",
+		arrayRows = []HeaderRow{
+			{"Array Job ID", "$LSB_JOBID"},
+			{"Array Index", "$LSB_JOBINDEX"},
+			{"Array File", arrayFileRef},
+			{"Array Args", "$ARRAY_ARGS"},
 		}
 	}
 
@@ -803,8 +795,7 @@ func (l *LsfScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string) 
 	// Exit with command's exit code
 	fmt.Fprintln(writer, "exit $_EXIT_CODE")
 
-	// Make executable
-	if err := utils.MakeExecutable(scriptPath); err != nil {
+	if err := writeScriptFile(scriptPath, writer.Bytes(), jobSpec.UniqueName); err != nil {
 		return "", NewScriptCreationError(jobSpec.Name, scriptPath, err)
 	}
 

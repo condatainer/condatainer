@@ -1812,7 +1812,6 @@ func submitRunJob(ctx context.Context, sched scheduler.Scheduler, originScriptPa
 		Command:    runCommand,
 		Specs:      specs,
 		DepJobIDs:  allDepIDs,
-		Metadata:   map[string]string{},
 		Array:      arraySpec,
 		UniqueName: true,
 	}

@@ -535,9 +535,9 @@ func (bg *BuildGraph) submitJob(obj *BuildObject, depIDs []string) (string, erro
 		Specs:          specs,
 		DepJobIDs:      depIDs,
 		OverrideOutput: true,
-		Metadata: map[string]string{
-			"Target":     obj.NameVersion(),
-			"Build Type": obj.BuildType().String(),
+		Metadata: []scheduler.HeaderRow{
+			{Name: "Target", Value: obj.NameVersion()},
+			{Name: "Build Type", Value: obj.BuildType().String()},
 		},
 	}
 

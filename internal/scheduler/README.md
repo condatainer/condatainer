@@ -390,6 +390,8 @@ Both sides.
 - A job asks for the memory of its one rank, whether the spec gave it per node or per CPU.
 - The job script is read when the job starts, so a shared job file name would run another job's script.
 - A job has no account. Its `accounting_group` is a fairshare group, so it fills the partition and the account stays unset.
+- An array keeps its `.sh` and `.sub`, since every task reads the one script and none knows it is the last.
+- The limit of an array is `max_materialize`, the jobs of a cluster in the queue at once. It needs no setup by the site, as `concurrency_limits` would.
 - A dependency is not supported, since that would need DAGMan.
 
 ## Job variables
@@ -429,4 +431,5 @@ Record the exit code and the output text of each. Slurm's results are in its sec
 
 - `condor_rm` is taken as failed for a job that is gone. A `condor_q` that succeeds and prints nothing is a job that is gone.
 - Not run: `condor_rm` and `condor_q` on the cases above. The docker run covered submit, status, partitions and job variables only.
+- `max_materialize` is from HTCondor's manual. An array with a limit was not run.
 - Whether `condor_q` exits non-zero with the schedd down is unknown. An exit 0 with no output reads as a job that is gone.

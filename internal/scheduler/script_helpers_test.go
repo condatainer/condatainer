@@ -242,21 +242,19 @@ func TestScriptDirectivesAreReadFromTheHeaderOnly(t *testing.T) {
 }
 
 // A unique job file never replaces one that exists; any other job file does.
-func TestCreateScriptFileUnique(t *testing.T) {
+func TestWriteScriptFileUnique(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "job.sbatch")
 	if err := os.WriteFile(path, []byte("old"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := createScriptFile(path, true); !errors.Is(err, os.ErrExist) {
+	if err := writeScriptFile(path, []byte("new"), true); !errors.Is(err, os.ErrExist) {
 		t.Errorf("unique create of a taken path: err = %v, want os.ErrExist", err)
 	}
-	f, err := createScriptFile(path, false)
-	if err != nil {
+	if err := writeScriptFile(path, []byte("new"), false); err != nil {
 		t.Fatal(err)
 	}
-	f.Close()
-	if got, _ := os.ReadFile(path); len(got) != 0 {
-		t.Errorf("a create that is not unique keeps %q", got)
+	if got, _ := os.ReadFile(path); string(got) != "new" {
+		t.Errorf("a write that is not unique leaves %q", got)
 	}
 }
 
@@ -331,11 +329,10 @@ func TestArrayJobTakesPathsAsWritten(t *testing.T) {
 				t.Fatal(err)
 			}
 			script, err := newTestSlurmScheduler().CreateScriptWithSpec(&JobSpec{
-				Name:     "job $(touch ran4)",
-				Command:  `echo "args=$ARRAY_ARGS"`,
-				Specs:    &ScriptSpecs{Control: RuntimeConfig{Stderr: tc.stderr}},
-				Array:    &ArraySpec{InputFile: input, Count: 2},
-				Metadata: map[string]string{},
+				Name:    "job $(touch ran4)",
+				Command: `echo "args=$ARRAY_ARGS"`,
+				Specs:   &ScriptSpecs{Control: RuntimeConfig{Stderr: tc.stderr}},
+				Array:   &ArraySpec{InputFile: input, Count: 2},
 			}, dir)
 			if err != nil {
 				t.Fatal(err)
@@ -393,7 +390,7 @@ func TestJobScriptRunsNothingFromItsPaths(t *testing.T) {
 					ScriptPath: literal["Script:"],
 					Control:    RuntimeConfig{JobName: literal["Job Name:"]},
 				},
-				Metadata: map[string]string{"Project": literal["Project:"]},
+				Metadata: []HeaderRow{{"Project", literal["Project:"]}},
 			}, dir)
 			if err != nil {
 				t.Fatal(err)

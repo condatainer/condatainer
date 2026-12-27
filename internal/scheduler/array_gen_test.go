@@ -23,7 +23,6 @@ func TestSlurmArrayJobScriptGeneration(t *testing.T) {
 			Spec:    &ResourceSpec{CpusPerTask: 4, MemPerNodeMB: 8192, Time: time.Hour, Nodes: 1, TasksPerNode: 1},
 			Control: RuntimeConfig{JobName: "testjob"},
 		},
-		Metadata: map[string]string{},
 		Array: &ArraySpec{
 			InputFile: inputFile,
 			Count:     3,
@@ -66,7 +65,6 @@ func TestSlurmArrayJobScriptGeneration(t *testing.T) {
 			Spec:    &ResourceSpec{CpusPerTask: 2, MemPerNodeMB: 4096, Time: 30 * time.Minute, Nodes: 1, TasksPerNode: 1},
 			Control: RuntimeConfig{JobName: "plainjob"},
 		},
-		Metadata: map[string]string{},
 	}
 	plainPath, err := sched.CreateScriptWithSpec(jobSpecPlain, tmpDir)
 	if err != nil {
@@ -82,5 +80,64 @@ func TestSlurmArrayJobScriptGeneration(t *testing.T) {
 	}
 	if !strings.Contains(plain, "plainjob.log") {
 		t.Error("plain job should have named log file")
+	}
+}
+
+// HTCondor reads the wrapper script when each task starts, so a task that removed it would fail the later ones.
+func TestHTCondorArrayKeepsItsScriptAndLimit(t *testing.T) {
+	for _, c := range []struct {
+		name         string
+		array        *ArraySpec
+		limit, erase bool
+	}{
+		{"one job", nil, false, true},
+		{"array", &ArraySpec{InputFile: "in.txt", Count: 9}, false, false},
+		{"array with a limit", &ArraySpec{InputFile: "in.txt", Count: 9, Limit: 4}, true, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			sub, err := newTestHTCondorScheduler().CreateScriptWithSpec(&JobSpec{Name: "j", Command: "true", Specs: &ScriptSpecs{}, Array: c.array}, dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			submit, _ := os.ReadFile(sub)
+			script, _ := os.ReadFile(filepath.Join(dir, "j.sh"))
+			if got := strings.Contains(string(submit), "max_materialize = 4\nqueue 9\n"); got != c.limit {
+				t.Errorf("limit written = %v, want %v:\n%s", got, c.limit, submit)
+			}
+			if got := strings.Contains(string(script), "rm -f "); got != c.erase {
+				t.Errorf("script removes itself = %v, want %v", got, c.erase)
+			}
+			if !strings.HasSuffix(string(script), "exit $_EXIT_CODE\n") {
+				t.Errorf("script does not end with the exit code:\n%s", script)
+			}
+		})
+	}
+}
+
+func TestRefusedScriptLeavesNoFile(t *testing.T) {
+	dir := t.TempDir()
+	specs := &ScriptSpecs{Spec: &ResourceSpec{TasksPerNode: 2, Ntasks: 4, CpusPerTask: 1}}
+	if _, err := newTestPbsScheduler().CreateScriptWithSpec(&JobSpec{Name: "j", Command: "true", Specs: specs}, dir); err == nil {
+		t.Fatal("ranks per node without a node count were accepted")
+	}
+	if left, _ := os.ReadDir(dir); len(left) != 0 {
+		t.Errorf("left behind: %v", left)
+	}
+}
+
+func TestLogHeaderRowsKeepTheirOrder(t *testing.T) {
+	var out strings.Builder
+	writeJobHeader(&out, "$ID", nil, nil, []HeaderRow{{"Target", "t"}, {"Build Type", "b"}, {"Empty", ""}}, []HeaderRow{{"Array Index", "$I"}, {"Array Args", "$A"}})
+	last := -1
+	for _, row := range []string{"Target:", "Build Type:", "Array Index:", "Array Args:"} {
+		at := strings.Index(out.String(), row)
+		if at <= last {
+			t.Errorf("%s is out of order:\n%s", row, out.String())
+		}
+		last = at
+	}
+	if strings.Contains(out.String(), "Empty") {
+		t.Error("a row with no value is printed")
 	}
 }

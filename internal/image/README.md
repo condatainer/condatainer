@@ -68,6 +68,7 @@ File operations on overlay images: create, resize, chown, check, lock, read a pa
 - Space is reserved with `fallocate`, and a failure other than "not supported" fails the create or resize.
   - NFS before 4.2 has no `fallocate`. Zeros are written instead, and creating takes longer.
   - Zeros go only where no data exists: a new file, or the part a resize adds. A formatted image is never overwritten.
+  - A resize allocates before `resize2fs`, which writes its tables into the added part.
 
 ## External tools
 

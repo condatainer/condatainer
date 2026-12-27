@@ -113,28 +113,27 @@ func TestPackTranslatesWhiteouts(t *testing.T) {
 	img := newImage(t, `cd upper
 mkdir usr
 cd usr
-mkdir bin`)
-	writeInto(t, img, "/upper/usr/bin", ".wh.micromamba", "")
+mkdir bin
+cd bin
+write /dev/null .wh.micromamba
+write /dev/null ".wh.my tool"`)
 	sqf := packImage(t, img)
 
-	if contains(listArchive(t, sqf), "usr/bin/.wh.micromamba") {
-		t.Error("the marker file was packed; it would surface as an ordinary file at mount")
-	}
-	out, err := exec.Command(hostTool(t, "unsquashfs"), "-ll", sqf).CombinedOutput()
+	nodes, err := readArchive(context.Background(), sqf)
 	if err != nil {
-		t.Fatalf("unsquashfs -ll: %v\n%s", err, out)
+		t.Fatal(err)
 	}
-	var line string
-	for _, l := range strings.Split(string(out), "\n") {
-		if strings.HasSuffix(strings.TrimSpace(l), "usr/bin/micromamba") {
-			line = strings.TrimSpace(l)
+	whiteouts := map[string]bool{}
+	for _, n := range nodes {
+		if strings.Contains(n.Path, whPrefix) {
+			t.Errorf("the marker %s was packed; it would surface as an ordinary file at mount", n.Path)
 		}
+		whiteouts[n.Path] = n.IsWhiteout()
 	}
-	if line == "" {
-		t.Fatalf("no whiteout for the deleted file:\n%s", out)
-	}
-	if !strings.HasPrefix(line, "c") || !strings.Contains(line, "0,   0") && !strings.Contains(line, "0,  0") {
-		t.Errorf("whiteout is not a char 0:0 node: %q", line)
+	for _, p := range []string{"usr/bin/micromamba", "usr/bin/my tool"} {
+		if !whiteouts[p] {
+			t.Errorf("no whiteout for the deleted file %q: %v", p, nodes)
+		}
 	}
 }
 
@@ -284,6 +283,16 @@ func TestPackScriptAlwaysBudgetsCpus(t *testing.T) {
 	}
 }
 
+// A memory limit reaches mksquashfs, and none leaves its default.
+func TestPackScriptCapsTheCache(t *testing.T) {
+	if s := packScript([]string{"/src"}, "/out.sqf", nil, PackOptions{MemMB: 512}, "mksquashfs"); !strings.Contains(s, "-mem 512M") {
+		t.Errorf("no cache limit in %q", s)
+	}
+	if s := packScript([]string{"/src"}, "/out.sqf", nil, PackOptions{}, "mksquashfs"); strings.Contains(s, "-mem") {
+		t.Errorf("an unset limit was passed on: %q", s)
+	}
+}
+
 func TestPackScriptHidesProgressInQuietMode(t *testing.T) {
 	if strings.Contains(packScript([]string{"/src"}, "/out.sqf", nil, PackOptions{}, "mksquashfs"), "-no-progress") {
 		t.Error("packScript hides progress outside quiet mode")
@@ -308,8 +317,8 @@ func TestCollidedReadsMksquashfsAnnouncement(t *testing.T) {
 	}
 }
 
-// mksquashfs packs a file it cannot read as an empty one and exits 0. The pack must fail then, and pass its status on otherwise.
-func TestPackScriptFailsWhenAFileWasPackedEmpty(t *testing.T) {
+// mksquashfs packs a file it cannot read as an empty one, or leaves it out, and exits 0. The pack must fail then, and pass its status on otherwise.
+func TestPackScriptFailsWhenAFileCannotBeRead(t *testing.T) {
 	run := func(stderr string, exit int) error {
 		bin := filepath.Join(t.TempDir(), "mksquashfs")
 		body := fmt.Sprintf("#!/bin/sh\necho '%s' >&2\nexit %d\n", stderr, exit)
@@ -319,8 +328,10 @@ func TestPackScriptFailsWhenAFileWasPackedEmpty(t *testing.T) {
 		return exec.Command("/bin/bash", "-c", packScript([]string{"/src"}, "/out.sqf", nil, PackOptions{}, bin)).Run()
 	}
 
-	if err := run("Failed to read file /a, creating empty file", 0); err == nil {
-		t.Error("a file packed empty did not fail the pack")
+	for _, said := range []string{"Failed to read file /a, creating empty file", "Cannot stat dir/file /a because Input/output error, ignoring", "Could not open /a, skipping..."} {
+		if err := run(said, 0); err == nil {
+			t.Errorf("%q did not fail the pack", said)
+		}
 	}
 	if err := run("", 0); err != nil {
 		t.Errorf("a clean pack failed: %v", err)

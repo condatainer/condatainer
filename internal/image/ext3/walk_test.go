@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -21,35 +22,27 @@ func entryPaths(entries []Entry) []string {
 }
 
 // The echoed command is never read for its path, since readline redraws a long one split by a carriage return and cursor sequences.
-func TestParseListingIgnoresTheEchoedPath(t *testing.T) {
-	dirs := []listing{{inode: "15", path: "cnt_env"}, {inode: "30", path: "cnt_env/deep/nested/path"}}
+func TestSplitBlocksIgnoresTheEchoedCommand(t *testing.T) {
 	out := "debugfs:  ls -p <15>\n" +
-		"/15/040755/10295/10295/.//\n" +
-		"/12/040755/10295/10295/..//\n" +
 		"/16/100700/10295/10295/.wh..wh..opq/0/\n" +
 		"debugfs:  ls -p <3\r\x1bM\x1b[C\x1b[C\x1b[K0>\n" +
 		"/20/100644/10295/10295/tool/512/\n" +
 		"debugfs:  quit\n"
 
-	entries, err := parseListing(out, dirs)
+	got, err := splitBlocks(out, 2)
 	if err != nil {
-		t.Fatalf("parseListing: %v", err)
+		t.Fatalf("splitBlocks: %v", err)
 	}
-	want := []string{"cnt_env/.wh..wh..opq", "cnt_env/deep/nested/path/tool"}
-	if got := entryPaths(entries); !reflect.DeepEqual(got, want) {
-		t.Errorf("entries = %v, want %v", got, want)
-	}
-	if entries[1].Inode != "20" {
-		t.Errorf("inode = %q, want 20", entries[1].Inode)
+	want := [][]string{{"/16/100700/10295/10295/.wh..wh..opq/0/"}, {"/20/100644/10295/10295/tool/512/"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("blocks = %q, want %q", got, want)
 	}
 }
 
-// Output that cannot be attributed to every directory asked for is an error, since entries after the gap would be filed under the wrong parent.
-func TestParseListingRefusesUnattributableOutput(t *testing.T) {
-	_, err := parseListing("debugfs:  ls -p <1>\n/15/040755/0/0/f/1/\n",
-		[]listing{{inode: "1"}, {inode: "2"}})
-	if err == nil {
-		t.Fatal("a short listing was accepted")
+// Output that cannot be attributed to every command is an error, since what follows the gap would be filed under the wrong one.
+func TestSplitBlocksRefusesUnattributableOutput(t *testing.T) {
+	if _, err := splitBlocks("debugfs:  ls -p <1>\n/15/040755/0/0/f/1/\n", 2); err == nil {
+		t.Fatal("a short answer was accepted")
 	}
 }
 
@@ -77,7 +70,7 @@ func newTree(t *testing.T) string {
 		t.Fatal(err)
 	}
 	f.Close()
-	if out, err := exec.Command("mke2fs", "-q", "-t", "ext3", "-F", img).CombinedOutput(); err != nil {
+	if out, err := exec.Command("mke2fs", "-q", "-t", "ext3", "-b", "1024", "-F", img).CombinedOutput(); err != nil {
 		t.Fatalf("mke2fs: %v\n%s", err, out)
 	}
 	script := "mkdir /upper\nmkdir \"/upper/a b\"\nmkdir \"/upper/a b/c\"\n" +
@@ -107,6 +100,50 @@ func TestWalkListsEveryLevelAndNamesWithSpaces(t *testing.T) {
 	}
 }
 
+// A directory whose block is overwritten is an error, never an empty directory.
+func TestWalkFailsOnADamagedDirectory(t *testing.T) {
+	img := newTree(t)
+	out, err := exec.Command("debugfs", "-R", `blocks "/upper/a b/c"`, img).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, err := strconv.ParseInt(strings.TrimSpace(string(out)), 10, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(img, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := f.WriteAt(bytes.Repeat([]byte{0xff}, 1024), block*1024); err != nil {
+		t.Fatal(err)
+	}
+	if entries, err := Walk(context.Background(), img, ""); !errors.Is(err, ErrDamaged) {
+		t.Errorf("entries = %v, err = %v, want ErrDamaged", entryPaths(entries), err)
+	}
+}
+
+// An attribute is credited to the entry that has it, whatever its path holds.
+func TestWithXattrFindsTheEntry(t *testing.T) {
+	img := newTree(t)
+	cmd := exec.Command("debugfs", "-w", "-R", `ea_set "/upper/a b/c" trusted.overlay.opaque y`, img)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("debugfs: %v\n%s", err, out)
+	}
+	entries, err := Walk(context.Background(), img, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	marked, err := WithXattr(context.Background(), img, entries, "overlay.opaque")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := entryPaths(marked), []string{"a b/c"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("marked = %v, want %v", got, want)
+	}
+}
+
 func TestWalkStartsInTheDirectoryGiven(t *testing.T) {
 	img := newTree(t)
 	entries, err := Walk(context.Background(), img, "/a b")
@@ -123,6 +160,17 @@ func TestWalkOfAMissingDirectoryIsEmpty(t *testing.T) {
 	entries, err := Walk(context.Background(), img, "nothing")
 	if err != nil || len(entries) != 0 {
 		t.Errorf("entries = %v, err = %v", entries, err)
+	}
+}
+
+// debugfs exits with 0 when a command fails, so the failure is read from what it prints.
+func TestEditReportsAFailedCommand(t *testing.T) {
+	img := newTree(t)
+	if err := Edit(context.Background(), img, "change", "mkdir /upper/new\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := Edit(context.Background(), img, "change", "rmdir \"/upper/a b\"\n"); err == nil {
+		t.Error("removing a folder that is not empty was reported as done")
 	}
 }
 

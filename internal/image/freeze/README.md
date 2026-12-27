@@ -37,8 +37,10 @@
 - Without a root map, a file owned by another uid shows as the overflow uid.
   - `fuse2fs` checks permissions as the user, so it refuses a file whose owner is another uid and whose mode excludes the rest. The image is mounted with `-o fakeroot` to check as root, when its `fuse2fs` has the option.
   - The other mounts read every file already: `squashfuse` and `fuse-overlayfs` do not enforce the mode bits for the user who mounted them.
-- `mksquashfs` packs a file it cannot read as an empty one and exits 0. The pack script reads its messages and fails on `creating empty file`.
+- `mksquashfs` packs a file it cannot read as an empty one, or leaves it out, and exits 0. The pack script reads its messages and fails on either.
+- `debugfs` exits 0 on a damaged folder and lists nothing. A freeze stops on what it prints, since a bare freeze removes the `.img` afterwards.
 - The archive is packed `-all-root`, so the owner it records does not change.
+- `mksquashfs` sizes its cache from the host's memory, not the job's. A freeze gives it the limits a build does.
 
 ## The job's command
 
@@ -83,6 +85,7 @@
   - The `.img`'s own, including the char `0:0` nodes it holds.
   - The snapshot's, read from its archive listing. Its whiteouts hide base files, and dropping them would bring those back.
   - A snapshot whiteout is skipped when the `.img` recreates the path, or hides a directory above it. A pseudo-file cannot sit under a missing directory.
+- The union does not see a folder the kernel's overlayfs marked as replaced, since a `trusted.*` attribute is hidden from it. What the snapshot holds there is excluded from the pack.
 - A deletion stays a whiteout even where nothing beneath it needs one, since the base may hold the same path.
 - The snapshot's own `.cnt` metadata is not carried. The new archive gets its own.
 - Its variables are carried, with the `.env`'s over them. A new `.img` has no `.env` that holds them.

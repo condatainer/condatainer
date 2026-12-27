@@ -163,12 +163,12 @@ func RunDaemon(sshDest string, port int, localOnly bool, reportFd int, token str
 	l := newLink(tunnel,
 		func() (*Tunnel, error) { return establishTunnel(sshDest, sockPath, "") },
 		func(why error) {
-			setLost(time.Now().Format("2006-01-02 15:04:05"))
 			tell(utils.PrintWarning, "lost its connection to "+sshDest, fmt.Sprintf(" and is reconnecting: %v", why))
+			setLost(time.Now().Format("2006-01-02 15:04:05"))
 		},
 		func() {
-			setLost("")
 			tell(utils.PrintMessage, "reconnected to "+sshDest, "")
+			setLost("")
 		})
 	kept := make(chan struct{})
 	go func() {

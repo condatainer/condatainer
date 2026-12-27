@@ -52,10 +52,11 @@ type Options struct {
 	// Base is the base .sqf an opaque translation resolves its directories
 	// against. Empty skips that translation.
 	Base string
-	// CompressArgs, BlockSize and Processors tune the pack.
+	// CompressArgs, BlockSize, Processors and MemMB tune the pack.
 	CompressArgs string
 	BlockSize    string
 	Processors   int
+	MemMB        int
 	// Snapshot is the frozen environment the image continues from. Set, the
 	// artifact is the image layered over it, so it holds both and is
 	// self-contained.
@@ -79,7 +80,7 @@ type Result struct {
 //
 // It does not rebuild, re-solve or relocate: the payload keeps the paths it has,
 // because a conda prefix is full of absolute ones.
-func Freeze(ctx context.Context, opts Options) (Result, error) {
+func Freeze(ctx context.Context, opts Options) (_ Result, err error) {
 	log := logging.FromContext(ctx)
 
 	if _, err := os.Stat(opts.Image); err != nil {
@@ -168,7 +169,7 @@ func Freeze(ctx context.Context, opts Options) (Result, error) {
 	packOpts := PackOptions{
 		Image: opts.Image, Target: opts.Target,
 		CompressArgs: opts.CompressArgs,
-		BlockSize:    opts.BlockSize, Processors: opts.Processors,
+		BlockSize:    opts.BlockSize, Processors: opts.Processors, MemMB: opts.MemMB,
 		Snapshot: opts.Snapshot,
 	}
 
@@ -186,36 +187,36 @@ func Freeze(ctx context.Context, opts Options) (Result, error) {
 	tools.Fuse2fs = packTools.Fuse2fs
 	tools.FuseOverlayfs = packTools.FuseOverlayfs
 
-	// Pack has already written opts.Target, so a rejected manifest must clean it
-	// up rather than leave an untracked artifact behind.
+	// Pack has written opts.Target, and an archive without its metadata must not stay.
+	defer func() {
+		if err != nil {
+			os.Remove(opts.Target)
+		}
+	}()
+
 	facts := payloadFacts{MB: payloadSizeMB(entries), Entries: len(entries), Whiteouts: tr.Deletions(), Roots: roots}
 	if opts.Snapshot != "" {
 		if facts, err = archiveFacts(ctx, opts.Target); err != nil {
-			os.Remove(opts.Target)
 			return Result{}, err
 		}
 	}
 	m, rt := describe(opts, tr, env, facts, tools)
 	if err := meta.ValidateManifest(m); err != nil {
-		os.Remove(opts.Target)
 		return Result{}, err
 	}
 	if err := meta.ValidateRuntime(rt); err != nil {
-		os.Remove(opts.Target)
 		return Result{}, err
 	}
 
 	log.Debug("Identifying the packed payload", "target", opts.Target)
 	m.Keys.Identity, err = TreeIdentity(ctx, opts.Target)
 	if err != nil {
-		os.Remove(opts.Target)
 		return Result{}, err
 	}
 	// Equivalence is the same value. A snapshot has no inputs to abstract away,
 	// so "can this substitute" and "is this the same" are one question here.
 	m.Keys.Equiv = m.Keys.Identity
 	if err := meta.ValidateManifest(m); err != nil {
-		os.Remove(opts.Target)
 		return Result{}, err
 	}
 
@@ -231,7 +232,6 @@ func Freeze(ctx context.Context, opts Options) (Result, error) {
 	}
 	packOpts.MetaDir = staged
 	if err := AppendMeta(ctx, packOpts); err != nil {
-		os.Remove(opts.Target)
 		return Result{}, err
 	}
 	// In a shared folder a teammate's freeze replaces this file only if they can write it.

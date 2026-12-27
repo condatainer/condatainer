@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -109,6 +110,26 @@ func TestLogKeepsTheLastLines(t *testing.T) {
 	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
 	if len(lines) != logKeep || !strings.HasSuffix(lines[len(lines)-1], fmt.Sprintf("event %d", logKeep+9)) {
 		t.Errorf("%d lines, last %q; want %d, ending at the newest", len(lines), lines[len(lines)-1], logKeep)
+	}
+}
+
+// Events that come together each keep their own line.
+func TestLogKeepsEventsThatComeTogether(t *testing.T) {
+	isolate(t)
+	const events = 20
+	var wg sync.WaitGroup
+	for i := range events {
+		wg.Go(func() { appendLog(LogPath(), fmt.Sprintf("event %d.", i)) }) //nolint:errcheck
+	}
+	wg.Wait()
+	data, _ := os.ReadFile(LogPath())
+	if n := strings.Count(string(data), "\n"); n != events {
+		t.Errorf("%d lines, want %d", n, events)
+	}
+	for i := range events {
+		if !strings.Contains(string(data), fmt.Sprintf(" event %d.\n", i)) {
+			t.Errorf("event %d is missing", i)
+		}
 	}
 }
 

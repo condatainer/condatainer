@@ -1,7 +1,6 @@
 package ext3
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -9,6 +8,7 @@ import (
 	"os/exec"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -55,7 +55,7 @@ func (e Entry) Dir() string {
 // Walk lists everything under upper/<dir> in the image, without mounting it. An empty dir is upper/ itself.
 //   - debugfs has no recursive listing, so this walks level by level, batching one session per level.
 //   - A directory is listed by inode, so a name with a space or other odd character needs no quoting.
-//   - A start that is not in the image yields no entries. An image that cannot be read is ErrUnreadable.
+//   - A start that is not in the image yields no entries. An image that cannot be read is ErrUnreadable, and one with a damaged directory is ErrDamaged.
 //   - Reading never writes, which is what lets enumeration run against an image whose write bit has not been cleared.
 func Walk(ctx context.Context, imgPath, dir string) ([]Entry, error) {
 	debugfsPath, err := toolpath.Resolve("debugfs")
@@ -101,6 +101,9 @@ var inodeLine = regexp.MustCompile(`Inode:\s+(\d+)`)
 // ErrUnreadable marks a file that debugfs cannot open as an ext3 filesystem.
 var ErrUnreadable = errors.New("cannot be read as an ext3 overlay")
 
+// ErrDamaged marks an image with a folder or file that debugfs cannot read.
+var ErrDamaged = errors.New("is damaged, and part of it cannot be read")
+
 // pathMissing is what debugfs prints for a path that is not in the image.
 const pathMissing = "File not found by ext2_lookup"
 
@@ -141,11 +144,64 @@ func statInode(ctx context.Context, debugfsPath, imgPath, p string) (string, boo
 	return string(m[1]), true, nil
 }
 
-// listDirs runs one debugfs session listing every directory in dirs.
+// listDirs lists every directory in dirs. One that cannot be read is an error, never an empty directory.
 func listDirs(ctx context.Context, debugfsPath, imgPath string, dirs []listing) ([]Entry, error) {
+	inodes := make([]string, len(dirs))
+	for i, d := range dirs {
+		inodes[i] = d.inode
+	}
+	blocks, err := eachInode(ctx, debugfsPath, imgPath, "ls -p", inodes)
+	if err != nil {
+		return nil, err
+	}
+	var entries []Entry
+	for i, block := range blocks {
+		for _, line := range block {
+			if e, ok := parseEntry(strings.TrimSpace(line), dirs[i].path); ok {
+				entries = append(entries, e)
+			}
+		}
+	}
+	return entries, nil
+}
+
+// WithXattr returns the entries that have an extended attribute whose name ends in suffix.
+//   - It reads the raw filesystem, so it sees the trusted.* names a mount hides from an unprivileged reader.
+func WithXattr(ctx context.Context, imgPath string, entries []Entry, suffix string) ([]Entry, error) {
+	if len(entries) == 0 {
+		return nil, nil
+	}
+	debugfsPath, err := toolpath.Resolve("debugfs")
+	if err != nil {
+		return nil, err
+	}
+	inodes := make([]string, len(entries))
+	for i, e := range entries {
+		inodes[i] = e.Inode
+	}
+	blocks, err := eachInode(ctx, debugfsPath, imgPath, "ea_list", inodes)
+	if err != nil {
+		return nil, err
+	}
+	var out []Entry
+	for i, block := range blocks {
+		// An attribute is the line "name (length) = value".
+		if slices.ContainsFunc(block, func(line string) bool {
+			f := strings.Fields(line)
+			return len(f) > 1 && strings.HasSuffix(f[0], suffix)
+		}) {
+			out = append(out, entries[i])
+		}
+	}
+	return out, nil
+}
+
+// eachInode runs a debugfs command on every inode in one session, and returns the lines each one printed.
+//   - An inode needs no quoting, unlike a path.
+func eachInode(ctx context.Context, debugfsPath, imgPath, command string, inodes []string) ([][]string, error) {
 	var script bytes.Buffer
-	for _, d := range dirs {
-		fmt.Fprintf(&script, "ls -p <%s>\n", d.inode)
+	for _, inode := range inodes {
+		fmt.Fprintf(&script, "%s <%s>\n", command, inode)
 	}
 	script.WriteString("quit\n")
 
@@ -160,46 +216,40 @@ func listDirs(ctx context.Context, debugfsPath, imgPath string, dirs []listing) 
 			Output: stderr.String(), BaseErr: err,
 		}
 	}
-	return parseListing(stdout.String(), dirs)
+	if err := debugfsProblem(imgPath, stderr.String()); errors.Is(err, ErrUnreadable) {
+		return nil, err
+	} else if err != nil {
+		said := err.Error()
+		reason := said[strings.LastIndex(said, ": ")+2:] // debugfs puts a word of the command in front
+		return nil, fmt.Errorf("%s %w: %s", path.Base(imgPath), ErrDamaged, reason)
+	}
+	return splitBlocks(stdout.String(), len(inodes))
 }
 
-// debugfsPrompt precedes every command debugfs echoes, and so separates one
-// directory's entries from the next.
+// debugfsPrompt precedes every command debugfs echoes, and so separates the output of one command from the next.
 const debugfsPrompt = "debugfs:"
 
-// parseListing reads batched `ls -p` output and attributes each block to the directory asked for in that position.
-//   - The echoed command is counted, never parsed for its path. debugfs redraws a long command through readline and truncates it under TERM=dumb.
+// splitBlocks splits the output of a session of n commands into the lines each one printed.
+//   - The echoed command is counted, never parsed. debugfs redraws a long command through readline and truncates it under TERM=dumb.
 //   - Order is reliable: one prompt per command.
-func parseListing(out string, dirs []listing) ([]Entry, error) {
-	var entries []Entry
+func splitBlocks(out string, n int) ([][]string, error) {
+	blocks := make([][]string, n)
 	idx := -1
-	scanner := bufio.NewScanner(strings.NewReader(out))
-	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
-
-	for scanner.Scan() {
-		line := scanner.Text()
+	for line := range strings.Lines(out) {
 		if strings.HasPrefix(line, debugfsPrompt) {
 			idx++
 			continue
 		}
-		if idx < 0 || idx >= len(dirs) {
-			continue
+		if idx >= 0 && idx < n {
+			blocks[idx] = append(blocks[idx], strings.TrimRight(line, "\n"))
 		}
-		e, ok := parseEntry(strings.TrimSpace(line), dirs[idx].path)
-		if !ok {
-			continue
-		}
-		entries = append(entries, e)
-	}
-	if err := scanner.Err(); err != nil {
-		return nil, err
 	}
 	// Fewer blocks than commands means the output cannot be attributed, and
-	// guessing would silently misplace every entry after the gap.
-	if idx < len(dirs) {
-		return nil, fmt.Errorf("debugfs listed %d of %d directories; its output cannot be attributed", idx+1, len(dirs))
+	// guessing would silently misplace everything after the gap.
+	if idx < n {
+		return nil, fmt.Errorf("debugfs answered %d of %d commands; its output cannot be attributed", idx+1, n)
 	}
-	return entries, nil
+	return blocks, nil
 }
 
 func parseEntry(line, dir string) (Entry, bool) {

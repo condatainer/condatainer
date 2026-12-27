@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/condatainer/condatainer/internal/artifact"
@@ -26,7 +27,6 @@ func unfreezeInto(t *testing.T, sqf string, opts UnfreezeOptions) UnfreezeResult
 	if opts.UID == 0 && opts.GID == 0 {
 		opts.UID, opts.GID = os.Getuid(), os.Getgid()
 	}
-	opts.Sparse = true
 	res, err := Unfreeze(context.Background(), opts)
 	if err != nil {
 		t.Fatalf("unfreeze: %v", err)
@@ -67,7 +67,7 @@ cd cnt_env
 mkdir bin`)
 	writeInto(t, img, "/upper/cnt_env/bin", "tool", "payload\n")
 
-	res := unfreezeInto(t, freezeImage(t, img).Path, UnfreezeOptions{})
+	res := unfreezeInto(t, freezeImage(t, img).Path, UnfreezeOptions{Sparse: true})
 	if res.From != meta.EnvName {
 		t.Errorf("From = %q", res.From)
 	}
@@ -101,7 +101,7 @@ mkdir bin`)
 	writeInto(t, img, "/upper/cnt_env", "f", "x\n")
 	writeInto(t, img, "/upper/usr/bin", ".wh.micromamba", "")
 
-	res := unfreezeInto(t, freezeImage(t, img).Path, UnfreezeOptions{})
+	res := unfreezeInto(t, freezeImage(t, img).Path, UnfreezeOptions{Sparse: true})
 	mode, found := imgEntry(t, res.Path, "/upper/usr/bin", "micromamba")
 	if !found {
 		t.Fatal("the whiteout did not survive the round trip; the deleted file is back")
@@ -121,7 +121,7 @@ func TestUnfreezeOwnsThePayload(t *testing.T) {
 	writeInto(t, img, "/upper/cnt_env", "f", "x\n")
 	writeInto(t, img, "/upper/cnt_env", ".wh.gone", "")
 
-	res := unfreezeInto(t, freezeImage(t, img).Path, UnfreezeOptions{})
+	res := unfreezeInto(t, freezeImage(t, img).Path, UnfreezeOptions{Sparse: true})
 	out, err := exec.Command(hostTool(t, "debugfs"), "-R", "ls -l /upper/cnt_env", res.Path).Output()
 	if err != nil {
 		t.Fatal(err)
@@ -210,7 +210,7 @@ func TestUnfreezeWritesTheSidecar(t *testing.T) {
 	img := newImage(t, "cd upper\nmkdir cnt_env")
 	writeInto(t, img, "/upper/cnt_env", "f", "x\n")
 
-	res := unfreezeInto(t, freezeImage(t, img).Path, UnfreezeOptions{})
+	res := unfreezeInto(t, freezeImage(t, img).Path, UnfreezeOptions{Sparse: true})
 	data, err := os.ReadFile(res.Path + ".env")
 	if err != nil {
 		t.Fatalf("no sidecar: %v", err)
@@ -223,5 +223,26 @@ func TestUnfreezeWritesTheSidecar(t *testing.T) {
 		if !strings.HasPrefix(strings.TrimSpace(line), "#") {
 			t.Errorf("sidecar line is not a comment and would parse as a variable: %q", line)
 		}
+	}
+}
+
+// Without Sparse the image keeps every block reserved, so a later write cannot run out of space.
+func TestUnfreezeAllocatesTheImageUnlessSparse(t *testing.T) {
+	requireSquashfs(t)
+	t.Parallel()
+	sqf := freezeImage(t, newImage(t, "cd upper\nmkdir cnt_env")).Path
+	allocated := func(opts UnfreezeOptions) int64 {
+		info, err := os.Stat(unfreezeInto(t, sqf, opts).Path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info.Sys().(*syscall.Stat_t).Blocks * 512
+	}
+	const size = 64 << 20
+	if got := allocated(UnfreezeOptions{SizeMB: 64}); got < size {
+		t.Errorf("%d bytes on disk, want at least %d", got, size)
+	}
+	if got := allocated(UnfreezeOptions{SizeMB: 64, Sparse: true}); got >= size {
+		t.Errorf("a sparse image has %d bytes on disk", got)
 	}
 }

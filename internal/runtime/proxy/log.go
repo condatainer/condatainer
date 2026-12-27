@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/condatainer/condatainer/internal/config"
@@ -18,8 +19,13 @@ func LogPath() string {
 	return filepath.Join(config.GetUserStateDir(), "proxy.log")
 }
 
+// logMu lets one event at a time rewrite the log. A reconnect and a stop can come together.
+var logMu sync.Mutex
+
 // appendLog adds a line of event to the log at path, stamped with the time, and keeps the last logKeep lines.
 func appendLog(path, event string) error {
+	logMu.Lock()
+	defer logMu.Unlock()
 	if err := utils.MkdirAllShared(filepath.Dir(path)); err != nil {
 		return err
 	}

@@ -71,7 +71,7 @@ func Pack(ctx context.Context, stage string, opts *CreateOptions) error {
 		}
 	}()
 
-	if err := createRawFile(ctx, opts, partial); err != nil {
+	if err := CreateRawFile(ctx, partial, opts.SizeMB, opts.Sparse); err != nil {
 		return err
 	}
 	mkfs := []string{

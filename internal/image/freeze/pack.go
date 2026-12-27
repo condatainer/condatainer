@@ -34,6 +34,8 @@ type PackOptions struct {
 	CompressArgs string
 	BlockSize    string
 	Processors   int
+	// MemMB caps the cache of mksquashfs. Zero leaves its own default.
+	MemMB int
 	// Snapshot is the frozen environment the image continues from. Set, the
 	// archive is the image layered over it and is self-contained.
 	Snapshot string
@@ -174,6 +176,9 @@ func AppendMeta(ctx context.Context, opts PackOptions) error {
 		"-keep-as-directory", "-all-root", "-no-xattrs", "-quiet", "-no-progress", "-no-recovery",
 		"-processors", fmt.Sprint(processors(opts.Processors)),
 	}
+	if opts.MemMB > 0 {
+		args = append(args, "-mem", fmt.Sprintf("%dM", opts.MemMB))
+	}
 	if opts.BlockSize != "" {
 		args = append(args, "-b", opts.BlockSize)
 	}
@@ -271,7 +276,6 @@ func protect(img string) (func(), error) {
 
 // processors is how many compressor threads the pack may use.
 //   - Never zero and never omitted: without -processors mksquashfs takes every core on the machine.
-//   - A freeze budgets them as a build does (build.ncpu).
 func processors(n int) int {
 	if n > 0 {
 		return n
@@ -293,6 +297,9 @@ func packScript(sources []string, target string, translation []string, opts Pack
 		args = append(args, "-no-progress")
 	}
 	args = append(args, "-processors", fmt.Sprint(processors(opts.Processors)))
+	if opts.MemMB > 0 {
+		args = append(args, "-mem", fmt.Sprintf("%dM", opts.MemMB))
+	}
 	if opts.BlockSize != "" {
 		args = append(args, "-b", opts.BlockSize)
 	}
@@ -302,15 +309,15 @@ func packScript(sources []string, target string, translation []string, opts Pack
 	if opts.CompressArgs != "" {
 		args = append(args, opts.CompressArgs)
 	}
-	// mksquashfs packs a file it cannot read as an empty one and still exits 0, so its messages are read.
+	// mksquashfs packs a file it cannot read as an empty one, or leaves it out, and still exits 0, so its messages are read.
 	return fmt.Sprintf(`trap 'exit 130' INT TERM
 errs=$(mktemp)
 trap 'rm -f "$errs"' EXIT
 rc=0
 %s %s 2>"$errs" || rc=$?
 cat "$errs" >&2
-if grep -q 'creating empty file' "$errs"; then
-	echo "a file could not be read, so it was packed empty" >&2
+if grep -qE ', (creating empty file|ignoring|skipping)' "$errs"; then
+	echo "a file or folder could not be read" >&2
 	exit 1
 fi
 exit $rc

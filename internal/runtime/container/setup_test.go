@@ -667,3 +667,18 @@ func TestSetupRefusesTwoImagesWithATypedMode(t *testing.T) {
 		t.Error("two .img overlays were accepted")
 	}
 }
+
+func TestSetupRefusesAnOverlayPathApptainerSplits(t *testing.T) {
+	for _, dir := range []string{"a,b", "a:b"} {
+		img := filepath.Join(t.TempDir(), dir, "env.img")
+		if err := os.MkdirAll(filepath.Dir(img), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(img, ext3Header(), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Setup(SetupConfig{Overlays: []string{img + ":ro"}}); !errors.Is(err, ErrOverlayPath) || !strings.Contains(err.Error(), img+": ") {
+			t.Errorf("%s: err = %v, want the path refused", dir, err)
+		}
+	}
+}

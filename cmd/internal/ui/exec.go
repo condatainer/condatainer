@@ -27,7 +27,7 @@ func RenderExecPlan(plan *execpkg.Plan) {
 		}
 	}
 
-	if !utils.IsInteractiveShell() || plan.Options.HidePrompt {
+	if utils.QuietMode || !utils.IsInteractiveShell() || plan.Options.HidePrompt {
 		return
 	}
 	if len(plan.Setup.EnvNotes) > 0 {

@@ -133,6 +133,9 @@ func Setup(cfg SetupConfig) (*SetupResult, error) {
 	var imageDiagnostics []Diagnostic
 	for i, requested := range mountOverlays {
 		ol := cleanOverlayPath(requested)
+		if strings.ContainsAny(ol, ",:") {
+			return nil, fmt.Errorf("%s: %w", ol, ErrOverlayPath)
+		}
 		mountOverlays[i] = ol
 		if utils.IsWritableLayer(ol) {
 			lastImg = ol
@@ -325,6 +328,9 @@ func nestedRootEnv(inherited, root string) string {
 	}
 	return "CNT_ROOT=" + root
 }
+
+// ErrOverlayPath marks an overlay path Apptainer cannot take: it splits an --overlay value at commas and colons.
+var ErrOverlayPath = errors.New("an overlay path cannot contain a comma or a colon")
 
 // ErrImageOwner marks a writable .img whose files belong to a user the run cannot write as.
 var ErrImageOwner = errors.New("image files are owned by another user")

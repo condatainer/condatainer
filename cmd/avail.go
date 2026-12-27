@@ -22,7 +22,6 @@ import (
 )
 
 var (
-	availExpand      bool
 	availDescription bool
 	availSources     []string
 	availTypes       []artifact.Type
@@ -37,12 +36,15 @@ var availCmd = &cobra.Command{
 
 - A recipe in several sources comes from the first one.
 - A template also matches by the names it can build.
+- A search shows only the values it matches. A long list is shortened.
+- A search reads names only. --desc searches the descriptions too.
 
 ` + searchSyntaxHint,
 	Example: `  condatainer avail                    # List all
   condatainer avail cellranger         # Substring match
-  condatainer avail cellranger 9       # AND search (multiple terms)
+  condatainer avail cellranger 9       # Only the versions with a 9
   condatainer avail 'cell*'            # Wildcard
+  condatainer avail --desc single-cell # Search the descriptions too
   condatainer avail --type app,os
   condatainer avail --source lab
   condatainer install cellranger/9.0.1 # Install one of the results`,
@@ -55,9 +57,7 @@ var availCmd = &cobra.Command{
 
 func init() {
 	rootCmd.AddCommand(availCmd)
-	availCmd.Flags().BoolVarP(&availExpand, "expand", "e", false, "Expand recipe templates into individual variants")
-	availCmd.Flags().BoolVar(&availDescription, "desc", false,
-		"Show and search descriptions (default: on, off with --expand)")
+	availCmd.Flags().BoolVar(&availDescription, "desc", false, "Search the descriptions too")
 	choiceListFlag(availCmd, &availTypes, "type", "t", choice.Of(artifact.TypeOS, artifact.TypeApp, artifact.TypeData), "Only these types, comma separated")
 	availCmd.Flags().StringArrayVarP(&availSources, "source", "s", nil,
 		"Use only this configured source, in flag order (repeatable)")
@@ -80,8 +80,9 @@ type PackageInfo struct {
 	IsTemplate     bool                // true if the recipe has #PH: placeholders
 	Description    string              // description string
 	TargetTemplate string              // raw #TARGET: pattern (e.g. "grch38/star/{{star_version}}/gencode{{gencode_version}}-{{read_length}}")
-	PH             map[string][]string // placeholder values (all values for templates; single-element for expanded)
+	PH             map[string][]string // the values of each placeholder
 	PHNames        []string            // placeholders in target order
+	Matched        map[string]bool     // "name=value" of each value a search matches; nil shows every value
 	NeedsArch      string              // the architectures it builds on, when this machine is not one
 	Needs          string              // the release it needs, when this client is too old for it
 	Entry          *recipe.Entry       // the index entry it was made from
@@ -172,21 +173,9 @@ func runAvail(cmd *cobra.Command, args []string) error {
 	}
 	query := NewSearchQuery(filters, availExactLookup)
 
-	// Descriptions are shown by default, but not under --expand where they would repeat
-	// on every variant. An explicit --desc=false overrides either default.
-	showDescription := !availExpand
-	if cmd.Flags().Changed("desc") {
-		showDescription = availDescription
-	}
-
-	// Match names always, descriptions only while they are shown, so every hit is
-	// visible in the output.
-	matches := func(name string) bool {
-		return query.MatchesOrAlias(name, aliasOf(name))
-	}
 	matchesEntry := func(name, description string) bool {
-		if !showDescription {
-			return matches(name)
+		if !availDescription {
+			description = ""
 		}
 		return query.MatchesOrAliasWithText(name, aliasOf(name), description)
 	}
@@ -206,52 +195,36 @@ func runAvail(cmd *cobra.Command, args []string) error {
 		}
 		return out
 	}
-	variantMatches := func(e *recipe.Entry) bool {
-		return slices.ContainsFunc(variantsOf(e), func(v recipe.Variant) bool {
-			return matchesEntry(v.Name, interpolate(e.Description, v.Vars))
-		})
-	}
-
-	// Collect matches. Without --expand a template is one header, listed when it or
-	// one of its variants matches.
-	filtered := make([]PackageInfo, 0)
-	seen := make(map[string]bool)
-	// Plain entries and template headers. Under --expand the variants replace the
-	// header. A template for a newer client has no variants to list, so its header stays.
-	for name, l := range listed {
-		seen[name] = true
-		if availExpand && l.Entry.IsTemplate && l.Needs == "" {
-			continue
-		}
-		if matchesEntry(name, l.Entry.Description) || (l.Entry.IsTemplate && l.Needs == "" && variantMatches(l.Entry)) {
-			filtered = append(filtered, entryToPackageInfo(name, l.Entry))
-		}
-	}
-
-	// --expand: list variants individually. A matching template contributes all of
-	// its variants; otherwise each variant must match on its own.
-	if availExpand {
-		for _, l := range listed {
-			e := l.Entry
-			if !e.IsTemplate || l.Needs != "" {
+	// matchedValues is the "name=value" of each value in a variant that matches, or nil when none does.
+	matchedValues := func(e *recipe.Entry) map[string]bool {
+		var out map[string]bool
+		for _, v := range variantsOf(e) {
+			if !matchesEntry(v.Name, interpolate(e.Description, v.Vars)) {
 				continue
 			}
-			templateMatched := matchesEntry(e.Name, e.Description)
-			for _, variant := range variantsOf(e) {
-				if seen[variant.Name] {
-					continue
-				}
-				seen[variant.Name] = true
-				description := interpolate(e.Description, variant.Vars)
-				if templateMatched || matchesEntry(variant.Name, description) {
-					pi := entryToPackageInfo(variant.Name, e)
-					pi.Description = description
-					pi.IsTemplate = false
-					pi.PH = singleValues(variant.Vars)
-					filtered = append(filtered, pi)
-				}
+			if out == nil {
+				out = map[string]bool{}
+			}
+			for name, value := range v.Vars {
+				out[name+"="+value] = true
 			}
 		}
+		return out
+	}
+
+	// A template is one line, listed when it or one of its variants matches. One for a newer client has no variants to read.
+	filtered := make([]PackageInfo, 0)
+	for name, l := range listed {
+		var matched map[string]bool
+		if l.Entry.IsTemplate && l.Needs == "" && len(filters) > 0 {
+			matched = matchedValues(l.Entry)
+		}
+		if matched == nil && !matchesEntry(name, l.Entry.Description) {
+			continue
+		}
+		pkg := entryToPackageInfo(name, l.Entry)
+		pkg.Matched = matched
+		filtered = append(filtered, pkg)
 	}
 
 	// Sort by name
@@ -272,9 +245,9 @@ func runAvail(cmd *cobra.Command, args []string) error {
 
 	for _, pkg := range filtered {
 		if pkg.IsTemplate {
-			fmt.Println(formatTemplateLine(pkg, showDescription))
+			fmt.Println(formatTemplateLine(pkg))
 		} else {
-			fmt.Println(formatPackageLine(pkg, distro, showDescription))
+			fmt.Println(formatPackageLine(pkg, distro))
 		}
 	}
 
@@ -327,22 +300,8 @@ func availDoc(listed []PackageInfo, aliasOf func(string) string, cat catalog.Cat
 		for _, arch := range e.Arch {
 			rec.BuildsOn = append(rec.BuildsOn, string(arch))
 		}
-		switch {
-		case pkg.IsTemplate:
+		if pkg.IsTemplate {
 			rec.Template = &report.Template{Target: pkg.TargetTemplate, Order: pkg.PHNames, Values: pkg.PH}
-		case pkg.TargetTemplate != "":
-			// A variant: each placeholder has the one value it was expanded with.
-			vars := make(map[string]string, len(pkg.PH))
-			for name, values := range pkg.PH {
-				if len(values) == 1 {
-					vars[name] = values[0]
-				}
-			}
-			rec.Template = &report.Template{Target: pkg.TargetTemplate, Placeholders: vars}
-			rec.Deps = make([]string, len(e.Deps))
-			for i, dep := range e.Deps {
-				rec.Deps[i] = interpolate(dep, vars)
-			}
 		}
 		doc.Recipes = append(doc.Recipes, rec)
 	}
@@ -357,15 +316,6 @@ func interpolate(text string, vars map[string]string) string {
 	return text
 }
 
-// singleValues records the one value chosen per placeholder for a variant.
-func singleValues(vars map[string]string) map[string][]string {
-	out := make(map[string][]string, len(vars))
-	for k, v := range vars {
-		out[k] = []string{v}
-	}
-	return out
-}
-
 // getInstalledOverlays returns a set of installed overlay names from all search paths
 func getInstalledOverlays() map[string]bool {
 	scan, err := image.ScanOverlays(image.ScanOptions{})
@@ -376,17 +326,16 @@ func getInstalledOverlays() map[string]bool {
 }
 
 // maxInlinePLValues is the largest number of concrete placeholder values listed
-// inline. Longer lists collapse to a "first-last  (n values)" range summary;
-// users can <Tab>-complete the individual values when prompted.
+// inline when a search does not narrow them. Longer lists collapse to "first, ..., last  (n values)".
 const maxInlinePLValues = 5
 
 // formatTemplateLine formats a template (PH) package as a collapsed group header,
 // with each placeholder's values and a variant count:
 //
 //	grch38/star-gencode  [data, 10 variants]
-//	    gencode_version: 22-49  (28 values)
+//	    gencode_version: 49, ..., 22  (28 values)
 //	    read_length:     151, 101, *
-func formatTemplateLine(pkg PackageInfo, showDescription bool) string {
+func formatTemplateLine(pkg PackageInfo) string {
 	// Compute variant count as the Cartesian product of concrete (non-*) values.
 	variantCount := 1
 	for _, vals := range pkg.PH {
@@ -422,7 +371,7 @@ func formatTemplateLine(pkg PackageInfo, showDescription bool) string {
 
 	line := fmt.Sprintf("%s  %s%s%s", utils.StyleName(pkg.Name),
 		utils.StyleDim("["), strings.Join(labelParts, utils.StyleDim(", ")), utils.StyleDim("]"))
-	if showDescription && pkg.Description != "" {
+	if pkg.Description != "" {
 		line += "\n" + formatDescription(pkg.Description, 2, terminalWidth())
 	}
 	if pkg.TargetTemplate != "" {
@@ -442,36 +391,62 @@ func formatTemplateLine(pkg PackageInfo, showDescription bool) string {
 		if !ok {
 			continue
 		}
-		var concrete []string
-		hasOpen := false
-		for _, v := range vals {
-			if v == "*" {
-				hasOpen = true
-			} else {
-				concrete = append(concrete, v)
-			}
-		}
-		n := len(concrete)
-		var display string
-		if n > maxInlinePLValues {
-			display = fmt.Sprintf("%s-%s  %s", concrete[n-1], concrete[0], utils.StyleDim(fmt.Sprintf("(%d values)", n)))
-		} else {
-			display = strings.Join(concrete, ", ")
-		}
-		if hasOpen {
-			display += ", *"
-		}
-		// Pad key to align values column
-		padding := strings.Repeat(" ", maxKeyLen-len(key))
-		line += fmt.Sprintf("\n  - %s:%s  %s", key, padding, display)
+		// Pad the key to align the values column.
+		label := fmt.Sprintf("  - %s:%s  ", key, strings.Repeat(" ", maxKeyLen-len(key)))
+		line += "\n" + label + formatTemplateValues(pkg, key, vals, len(label))
 	}
 
 	return line
 }
 
+// formatTemplateValues writes the values of one placeholder, from column indent on.
+//   - A list a search narrows is the values it matches, and how many of the list those are.
+//   - Any other long list is its two ends and how many it holds.
+//   - The values are wrapped to the terminal.
+//   - A `*` always stays, since the template takes any value.
+func formatTemplateValues(pkg PackageInfo, key string, vals []string, indent int) string {
+	var shown []string
+	total, open := 0, false
+	for _, v := range vals {
+		if v == "*" {
+			open = true
+			continue
+		}
+		total++
+		if pkg.Matched == nil || pkg.Matched[key+"="+v] {
+			shown = append(shown, v)
+		}
+	}
+	count := ""
+	switch n := len(shown); {
+	case n > 0 && n < total:
+		count = fmt.Sprintf("(%d of %d)", n, total)
+	case n > maxInlinePLValues:
+		count = fmt.Sprintf("(%d values)", n)
+		shown = []string{shown[0], "...", shown[n-1]}
+	}
+	if open {
+		shown = append(shown, "*")
+	}
+	out := strings.TrimLeft(formatDescription(strings.Join(shown, ", "), indent, terminalWidth()), " ")
+	if count == "" {
+		return out
+	}
+	// The count goes below the values when it does not fit after them.
+	gap := "  "
+	last := len(out) - strings.LastIndex(out, "\n") - 1
+	if !strings.Contains(out, "\n") {
+		last += indent
+	}
+	if width := terminalWidth(); width > 0 && last+len(gap)+len(count) > width {
+		gap = "\n" + strings.Repeat(" ", indent)
+	}
+	return out + gap + utils.StyleDim(count)
+}
+
 // formatPackageLine formats a package for display. Descriptions use their own
 // indented line, matching template entries and keeping metadata/aliases compact.
-func formatPackageLine(pkg PackageInfo, distro string, showDescription bool) string {
+func formatPackageLine(pkg PackageInfo, distro string) string {
 	line := utils.StyleName(pkg.Name)
 
 	// Compute alias before highlighting (e.g. "ubuntu24/build-essential" → "[build-essential]")
@@ -505,7 +480,7 @@ func formatPackageLine(pkg PackageInfo, distro string, showDescription bool) str
 		line += "  " + ("[" + alias + "]")
 	}
 
-	if showDescription && pkg.Description != "" {
+	if pkg.Description != "" {
 		line += "\n" + formatDescription(pkg.Description, 2, terminalWidth())
 	}
 

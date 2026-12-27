@@ -27,19 +27,12 @@ func TestFormatPackageLinePutsDescriptionOnSecondLine(t *testing.T) {
 		Description: "Small OS overlay providing jq",
 	}
 
-	got := formatPackageLine(pkg, "", true)
+	got := formatPackageLine(pkg, "")
 	if !strings.Contains(got, "\n  "+pkg.Description) {
 		t.Fatalf("formatPackageLine = %q, want an indented description line", got)
 	}
 	if strings.Contains(strings.SplitN(got, "\n", 2)[0], pkg.Description) {
 		t.Fatalf("description remained on the metadata line: %q", got)
-	}
-}
-
-func TestFormatPackageLineCanHideDescription(t *testing.T) {
-	pkg := PackageInfo{Name: "hello/1.0", Description: "distinct description"}
-	if got := formatPackageLine(pkg, "", false); strings.Contains(got, pkg.Description) {
-		t.Fatalf("formatPackageLine = %q, want no description", got)
 	}
 }
 
@@ -61,52 +54,35 @@ func TestFormatListDescriptionUsesSecondLine(t *testing.T) {
 
 // A recipe this machine cannot build is listed with the architectures it needs.
 func TestAvailMarksARecipeThisMachineCannotBuild(t *testing.T) {
-	plain := formatPackageLine(PackageInfo{Name: "cellranger/9.0.1", NeedsArch: "amd64"}, "", false)
+	plain := formatPackageLine(PackageInfo{Name: "cellranger/9.0.1", NeedsArch: "amd64"}, "")
 	if !strings.Contains(plain, "needs amd64") {
 		t.Errorf("plain line = %q, want it to say the recipe needs amd64", plain)
 	}
-	template := formatTemplateLine(PackageInfo{Name: "cellranger", IsTemplate: true, NeedsArch: "amd64"}, false)
+	template := formatTemplateLine(PackageInfo{Name: "cellranger", IsTemplate: true, NeedsArch: "amd64"})
 	if !strings.Contains(template, "needs amd64") {
 		t.Errorf("template line = %q, want it to say the recipe needs amd64", template)
 	}
-	if got := formatPackageLine(PackageInfo{Name: "hello/1.0"}, "", false); strings.Contains(got, "needs") {
+	if got := formatPackageLine(PackageInfo{Name: "hello/1.0"}, ""); strings.Contains(got, "needs") {
 		t.Errorf("a buildable recipe was marked: %q", got)
 	}
 }
 
-// A template is one record holding every value of each placeholder. A variant has
-// the one value it was expanded with and its dependencies filled in.
-func TestAvailDocListsTemplatesAndVariants(t *testing.T) {
+// A template is one record holding every value of each placeholder, whatever a search matched.
+func TestAvailDocListsATemplate(t *testing.T) {
 	entry := &recipe.Entry{Type: artifact.TypeData, Deps: []string{"star/{{star_version}}"}, Arch: []recipe.Arch{"amd64"}}
-	template := PackageInfo{
+	doc := availDoc([]PackageInfo{{
 		Name: "grch38/star", Source: "cnt", Path: "recipes/star.sh", IsTemplate: true, Entry: entry,
 		TargetTemplate: "grch38/star/{{star_version}}", PHNames: []string{"star_version"},
-		PH: map[string][]string{"star_version": {"2.7.11b", "2.7.10a"}},
-	}
-	variant := PackageInfo{
-		Name: "grch38/star/2.7.11b", Source: "cnt", Path: "recipes/star.sh", IsInstalled: true, Entry: entry,
-		TargetTemplate: "grch38/star/{{star_version}}", PH: map[string][]string{"star_version": {"2.7.11b"}},
-	}
-	noAlias := func(string) string { return "" }
-
-	doc := availDoc([]PackageInfo{template, variant}, noAlias, nil)
-	if len(doc.Recipes) != 2 {
+		PH: map[string][]string{"star_version": {"2.7.11b", "2.7.10a"}}, Matched: map[string]bool{"star_version=2.7.10a": true},
+	}}, func(string) string { return "" }, nil)
+	if len(doc.Recipes) != 1 {
 		t.Fatalf("recipes = %+v", doc.Recipes)
 	}
 	got := doc.Recipes[0]
 	if got.Template == nil || !slices.Equal(got.Template.Values["star_version"], []string{"2.7.11b", "2.7.10a"}) ||
-		got.Template.Placeholders != nil || got.Type != artifact.TypeData || got.Source != "cnt" ||
+		got.Type != artifact.TypeData || got.Source != "cnt" ||
 		got.Recipe != "recipes/star.sh" || !slices.Equal(got.BuildsOn, []string{"amd64"}) || !got.Buildable {
 		t.Errorf("template = %+v", got)
-	}
-
-	got = doc.Recipes[1]
-	if got.Name != "grch38/star/2.7.11b" || !got.Installed || got.Template.Placeholders["star_version"] != "2.7.11b" ||
-		got.Template.Values != nil || !slices.Equal(got.Deps, []string{"star/2.7.11b"}) {
-		t.Errorf("variant = %+v", got)
-	}
-	if entry.Deps[0] != "star/{{star_version}}" {
-		t.Error("filling in a variant changed the recipe's own dependencies")
 	}
 }
 
@@ -121,7 +97,7 @@ func writeRecipeSource(t *testing.T) {
 	t.Helper()
 	root := t.TempDir()
 	for path, content := range map[string]string{
-		"recipes/tool-template": "#!/bin/bash\n#TARGET: tool/{{v}}/k{{k}}\n#PH: v values=2,1\n#PH: k values=31,*\n",
+		"recipes/tool-template": "#!/bin/bash\n#DESC: An aligner\n#TARGET: tool/{{v}}/k{{k}}\n#PH: v values=2,1\n#PH: k values=31,*\n",
 		"recipes/other/1.0":     "#!/bin/bash\necho $CNT_BUILD_PREFIX\n",
 	} {
 		p := filepath.Join(root, path)
@@ -139,44 +115,74 @@ func writeRecipeSource(t *testing.T) {
 	t.Cleanup(func() { config.Global.Sources = prev; config.ResetCatalog() })
 }
 
+// availNames runs avail and returns the names it lists.
+func availNames(t *testing.T, terms []string) []string {
+	t.Helper()
+	availJSON = true
+	t.Cleanup(func() { availJSON = false; availCmd.SetOut(nil) })
+	var out bytes.Buffer
+	availCmd.SetOut(&out)
+	if err := runAvail(availCmd, terms); err != nil {
+		t.Fatal(err)
+	}
+	var doc report.Recipes
+	if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, r := range doc.Recipes {
+		names = append(names, r.Name)
+	}
+	return names
+}
+
 func TestAvailMatchesATemplateByTheNamesItBuilds(t *testing.T) {
 	writeRecipeSource(t)
-	t.Cleanup(func() { availExpand, availJSON = false, false; availCmd.SetOut(nil) })
-	availJSON = true
 	const header = "tool-template"
-	for _, tc := range []struct {
-		terms    []string
-		plain    []string
-		expanded []string
-	}{
-		{[]string{"other"}, []string{"other/1.0"}, []string{"other/1.0"}},
-		{[]string{"tool", "2"}, []string{header}, []string{"tool/2/k31"}},
-		{[]string{"tool/2/k25"}, []string{header}, []string{"tool/2/k25"}},
-		{[]string{"tool/2/k*"}, []string{header}, []string{"tool/2/k31"}},
-		{[]string{"tool", "k25"}, nil, nil},
-		{[]string{"tool/3/k31"}, nil, nil},
+	for _, tc := range []struct{ terms, want []string }{
+		{[]string{"other"}, []string{"other/1.0"}},
+		{[]string{"tool", "2"}, []string{header}},
+		{[]string{"tool/2/k25"}, []string{header}},
+		{[]string{"tool/2/k*"}, []string{header}},
+		{[]string{"tool", "k25"}, nil},
+		{[]string{"tool/3/k31"}, nil},
 	} {
-		for _, availExpand = range []bool{false, true} {
-			want := tc.plain
-			if availExpand {
-				want = tc.expanded
-			}
-			var out bytes.Buffer
-			availCmd.SetOut(&out)
-			if err := runAvail(availCmd, tc.terms); err != nil {
-				t.Fatal(err)
-			}
-			var doc report.Recipes
-			if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
-				t.Fatal(err)
-			}
-			var got []string
-			for _, r := range doc.Recipes {
-				got = append(got, r.Name)
-			}
-			if !slices.Equal(got, want) {
-				t.Errorf("avail %v, expand %v = %v, want %v", tc.terms, availExpand, got, want)
-			}
+		if got := availNames(t, tc.terms); !slices.Equal(got, tc.want) {
+			t.Errorf("avail %v = %v, want %v", tc.terms, got, tc.want)
+		}
+	}
+}
+
+// A search reads the names, and the descriptions only with --desc.
+func TestAvailSearchesDescriptionsWhenAsked(t *testing.T) {
+	writeRecipeSource(t)
+	t.Cleanup(func() { availDescription = false })
+	if got := availNames(t, []string{"aligner"}); got != nil {
+		t.Errorf("without --desc: %v", got)
+	}
+	availDescription = true
+	if got := availNames(t, []string{"aligner"}); !slices.Equal(got, []string{"tool-template"}) {
+		t.Errorf("with --desc: %v", got)
+	}
+}
+
+// A long list is shortened, and one a search narrows is the values it matches and how many there are.
+func TestFormatTemplateValues(t *testing.T) {
+	vals := []string{"10.1", "10.0", "9.0", "8.0", "7.1", "7.0"}
+	matched := map[string]bool{"v=10.1": true, "v=10.0": true}
+	for _, tc := range []struct {
+		pkg  PackageInfo
+		vals []string
+		want string
+	}{
+		{PackageInfo{}, vals, "10.1, ..., 7.0  (6 values)"},
+		{PackageInfo{}, []string{"2", "1", "*"}, "2, 1, *"},
+		{PackageInfo{Matched: matched}, vals, "10.1, 10.0  (2 of 6)"},
+		{PackageInfo{Matched: matched}, []string{"10.1", "9.0", "*"}, "10.1, *  (1 of 2)"},
+		{PackageInfo{Matched: matched}, []string{"9.0", "*"}, "*"},
+	} {
+		if got := formatTemplateValues(tc.pkg, "v", tc.vals, 4); got != tc.want {
+			t.Errorf("values %v = %q, want %q", tc.vals, got, tc.want)
 		}
 	}
 }
@@ -203,8 +209,8 @@ func TestAvailTypeListsOnlyTheTypesAsked(t *testing.T) {
 }
 
 func TestFormatLinesNameTheType(t *testing.T) {
-	plain := formatPackageLine(PackageInfo{Name: "a/1", Type: artifact.TypeOS, IsInstalled: true, Source: "cnt"}, "", false)
-	template := formatTemplateLine(PackageInfo{Name: "b", Type: artifact.TypeData, IsTemplate: true, Source: "cnt"}, false)
+	plain := formatPackageLine(PackageInfo{Name: "a/1", Type: artifact.TypeOS, IsInstalled: true, Source: "cnt"}, "")
+	template := formatTemplateLine(PackageInfo{Name: "b", Type: artifact.TypeData, IsTemplate: true, Source: "cnt"})
 	if !strings.Contains(plain, "(os, ") || !strings.Contains(template, "data, ") {
 		t.Errorf("lines = %q and %q, want the type first", plain, template)
 	}

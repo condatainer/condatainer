@@ -13,7 +13,7 @@ func TestPlanStackedCarriesInheritedWhiteouts(t *testing.T) {
 	dir := func(p string) archiveNode { return archiveNode{Path: p, Kind: 'd'} }
 	snapshot := []archiveNode{
 		dir("usr"), dir("usr/bin"), wh("usr/bin/kept"), wh("usr/bin/recreated"),
-		dir("gone"), wh("gone/x"),
+		dir("gone gone"), wh("gone gone/x"),
 		dir("opq"), dir("opq/sub"), wh("opq/sub/y"),
 		dir("swap"), wh("swap/z"),
 		dir(".cnt"),
@@ -25,12 +25,12 @@ func TestPlanStackedCarriesInheritedWhiteouts(t *testing.T) {
 		{Path: "swap", Mode: 0o100644},              // a directory replaced by a file
 	}
 	tr := Translation{
-		Pseudo: []string{pseudoWhiteout("gone")}, // the image deleted the directory
-		Opaque: []string{"opq"},
+		Deleted: []string{"gone gone"}, // the image deleted the directory
+		Opaque:  []string{"opq"},
 	}
 
-	got := planStacked(snapshot, entries, tr).Translation.Pseudo
-	want := []string{pseudoWhiteout("gone"), pseudoWhiteout("usr/bin/kept")}
+	got := planStacked(snapshot, entries, tr).Translation.Deleted
+	want := []string{"gone gone", "usr/bin/kept"}
 	if !slices.Equal(got, want) {
 		t.Errorf("whiteouts = %v, want %v", got, want)
 	}

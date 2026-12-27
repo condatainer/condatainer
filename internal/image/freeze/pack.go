@@ -302,15 +302,15 @@ func packScript(sources []string, target string, translation []string, opts Pack
 	if opts.CompressArgs != "" {
 		args = append(args, opts.CompressArgs)
 	}
-	// mksquashfs packs a file it cannot read as an empty one and still exits 0, so its messages are read.
+	// mksquashfs packs a file it cannot read as an empty one, or leaves it out, and still exits 0, so its messages are read.
 	return fmt.Sprintf(`trap 'exit 130' INT TERM
 errs=$(mktemp)
 trap 'rm -f "$errs"' EXIT
 rc=0
 %s %s 2>"$errs" || rc=$?
 cat "$errs" >&2
-if grep -q 'creating empty file' "$errs"; then
-	echo "a file could not be read, so it was packed empty" >&2
+if grep -qE ', (creating empty file|ignoring|skipping)' "$errs"; then
+	echo "a file or folder could not be read" >&2
 	exit 1
 fi
 exit $rc

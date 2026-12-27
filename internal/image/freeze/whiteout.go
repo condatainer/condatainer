@@ -1,19 +1,15 @@
 package freeze
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"fmt"
-	"os/exec"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/image/ext3"
-	"github.com/condatainer/condatainer/internal/image/tool"
 	"github.com/condatainer/condatainer/internal/logging"
-	"github.com/condatainer/condatainer/internal/toolpath"
 )
 
 // Whiteout conventions. Which one an overlay carries is decided by the driver
@@ -25,9 +21,9 @@ import (
 //	                 a replaced directory carries .wh..wh..opq, and often
 //	                 user.fuseoverlayfs.opaque as well
 const (
-	whPrefix    = ".wh."
-	opqMarker   = ".wh..wh..opq"
-	opqXattrKey = "overlay.opaque" // matches trusted.* and user.fuseoverlayfs.*
+	whPrefix       = ".wh."
+	opqMarker      = ".wh..wh..opq"
+	opqXattrSuffix = "overlay.opaque" // of trusted.* and user.*
 )
 
 // Convention is the shape of the whiteouts an overlay was found to carry. It is
@@ -51,11 +47,10 @@ type Translation struct {
 	// Exclude are paths relative to upper/ that must not be packed: the marker
 	// files themselves, which have no meaning in the artifact.
 	Exclude []string
-	// Pseudo are mksquashfs pseudo-file definitions, one per whiteout, in the
-	// form "<path> c <mode> <uid> <gid> <major> <minor>". They put a device node
-	// in the archive without creating one on disk, which is what makes the whole
-	// translation possible unprivileged.
-	Pseudo []string
+	// Deleted are paths relative to upper/ that need a whiteout. Each becomes a
+	// mksquashfs pseudo-file definition, which puts a device node in the archive
+	// without creating one on disk, so no privilege is needed.
+	Deleted []string
 	// Devices are whiteouts the image already holds as char 0:0 nodes, by path
 	// relative to upper/. They need no definition when the pack reads the image
 	// directly — mksquashfs copies the node as it stands — so they are listed
@@ -75,12 +70,8 @@ func (t Translation) ForUnion() Translation {
 		return t
 	}
 	out := t
-	out.Pseudo = make([]string, 0, len(t.Pseudo)+len(t.Devices))
-	out.Pseudo = append(out.Pseudo, t.Pseudo...)
-	for _, p := range t.Devices {
-		out.Pseudo = append(out.Pseudo, pseudoWhiteout(p))
-	}
-	sort.Strings(out.Pseudo)
+	out.Deleted = slices.Concat(t.Deleted, t.Devices)
+	sort.Strings(out.Deleted)
 	out.Devices = nil
 	return out
 }
@@ -111,7 +102,7 @@ func Translate(ctx context.Context, imgPath string, entries []ext3.Entry, base B
 		case strings.HasPrefix(e.Name(), whPrefix):
 			seenFile = true
 			t.Exclude = append(t.Exclude, e.Path)
-			t.Pseudo = append(t.Pseudo, pseudoWhiteout(path.Join(e.Dir(), strings.TrimPrefix(e.Name(), whPrefix))))
+			t.Deleted = append(t.Deleted, path.Join(e.Dir(), strings.TrimPrefix(e.Name(), whPrefix)))
 		}
 	}
 
@@ -156,7 +147,7 @@ func Translate(ctx context.Context, imgPath string, entries []ext3.Entry, base B
 				if present[p] {
 					continue // the overlay provides its own; nothing to hide
 				}
-				t.Pseudo = append(t.Pseudo, pseudoWhiteout(p))
+				t.Deleted = append(t.Deleted, p)
 			}
 		}
 	}
@@ -171,72 +162,36 @@ func Translate(ctx context.Context, imgPath string, entries []ext3.Entry, base B
 	}
 
 	sort.Strings(t.Exclude)
-	sort.Strings(t.Pseudo)
+	sort.Strings(t.Deleted)
 	sort.Strings(t.Devices)
 	return t, nil
 }
 
+// pseudoEscaper escapes what ends or alters a path in a pseudo-file definition.
+var pseudoEscaper = strings.NewReplacer(`\`, `\\`, `"`, `\"`, " ", `\ `, "\t", "\\\t")
+
 // pseudoWhiteout renders one mksquashfs pseudo-file definition for a whiteout:
 // a character device 0:0 with mode 0, which is what OverlayFS reads as "deleted".
-func pseudoWhiteout(p string) string { return p + " c 0 0 0 0 0" }
+func pseudoWhiteout(p string) string { return pseudoEscaper.Replace(p) + " c 0 0 0 0 0\n" }
 
 // opaqueByXattr finds directories marked opaque by extended attribute rather
 // than by a marker file.
-//
-// The kernel hides trusted.* from an unprivileged reader through a mount, which
-// is why this reads the raw filesystem instead: debugfs is not subject to that
-// restriction, so freeze needs no privilege on either driver.
 func opaqueByXattr(ctx context.Context, imgPath string, entries []ext3.Entry) ([]string, error) {
-	var dirs []string
+	var dirs []ext3.Entry
 	for _, e := range entries {
 		if e.IsDir() {
-			dirs = append(dirs, e.Path)
+			dirs = append(dirs, e)
 		}
 	}
-	if len(dirs) == 0 {
-		return nil, nil
-	}
-
-	debugfsPath, err := toolpath.Resolve("debugfs")
+	marked, err := ext3.WithXattr(ctx, imgPath, dirs, opqXattrSuffix)
 	if err != nil {
 		return nil, err
 	}
-
-	var script bytes.Buffer
-	for _, d := range dirs {
-		fmt.Fprintf(&script, "ea_list %s\n", path.Join(ext3.UpperDir, d))
-	}
-	script.WriteString("quit\n")
-
-	cmd := exec.CommandContext(ctx, debugfsPath, imgPath)
-	cmd.Stdin = &script
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		return nil, &tool.Error{
-			Op: "read", Path: imgPath, Tool: "debugfs",
-			Output: stderr.String(), BaseErr: err,
-		}
-	}
-
 	var out []string
-	dir := ""
-	scanner := bufio.NewScanner(&stdout)
-	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
-	for scanner.Scan() {
-		line := scanner.Text()
-		if i := strings.Index(line, "ea_list "); i >= 0 {
-			dir = strings.TrimSpace(line[i+len("ea_list "):])
-			dir = strings.TrimPrefix(strings.TrimPrefix(dir, ext3.UpperDir), "/")
-			continue
-		}
-		if dir != "" && strings.Contains(line, opqXattrKey) {
-			out = append(out, dir)
-			dir = "" // one hit per directory is enough
-		}
+	for _, e := range marked {
+		out = append(out, e.Path)
 	}
-	return out, scanner.Err()
+	return out, nil
 }
 
 // ExcludeFile renders the -ef list mksquashfs reads, one path per line, each
@@ -252,12 +207,13 @@ func (t Translation) ExcludeFile(mountUpper string) string {
 
 // PseudoFile renders the -pf definitions mksquashfs reads.
 func (t Translation) PseudoFile() string {
-	if len(t.Pseudo) == 0 {
-		return ""
+	var b strings.Builder
+	for _, p := range t.Deleted {
+		b.WriteString(pseudoWhiteout(p))
 	}
-	return strings.Join(t.Pseudo, "\n") + "\n"
+	return b.String()
 }
 
 // Deletions is how many whiteouts the artifact will carry, by either route: the
 // ones being translated plus the ones already in the form the archive needs.
-func (t Translation) Deletions() int { return len(t.Pseudo) + len(t.Devices) }
+func (t Translation) Deletions() int { return len(t.Deleted) + len(t.Devices) }

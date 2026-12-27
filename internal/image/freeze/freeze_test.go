@@ -179,8 +179,8 @@ mkdir bin`)
 	if !contains(tr.Exclude, "usr/bin/.wh.micromamba") {
 		t.Errorf("marker not excluded: %v", tr.Exclude)
 	}
-	if !contains(tr.Pseudo, "usr/bin/micromamba c 0 0 0 0 0") {
-		t.Errorf("no whiteout emitted for the deleted file: %v", tr.Pseudo)
+	if !contains(tr.Deleted, "usr/bin/micromamba") {
+		t.Errorf("no whiteout emitted for the deleted file: %v", tr.Deleted)
 	}
 }
 
@@ -206,8 +206,8 @@ mknod micromamba c 0 0`)
 	if tr.Convention != ConventionCharDev {
 		t.Errorf("convention = %q, want %q", tr.Convention, ConventionCharDev)
 	}
-	if len(tr.Exclude) != 0 || len(tr.Pseudo) != 0 {
-		t.Errorf("a char device was rewritten: exclude=%v pseudo=%v", tr.Exclude, tr.Pseudo)
+	if len(tr.Exclude) != 0 || len(tr.Deleted) != 0 {
+		t.Errorf("a char device was rewritten: exclude=%v pseudo=%v", tr.Exclude, tr.Deleted)
 	}
 }
 
@@ -239,12 +239,12 @@ mkdir etc`)
 	if !contains(tr.Exclude, "etc/"+opqMarker) {
 		t.Errorf("opaque marker not excluded: %v", tr.Exclude)
 	}
-	for _, want := range []string{"etc/hosts c 0 0 0 0 0", "etc/passwd c 0 0 0 0 0"} {
-		if !contains(tr.Pseudo, want) {
-			t.Errorf("missing %q; got %v", want, tr.Pseudo)
+	for _, want := range []string{"etc/hosts", "etc/passwd"} {
+		if !contains(tr.Deleted, want) {
+			t.Errorf("missing %q; got %v", want, tr.Deleted)
 		}
 	}
-	if contains(tr.Pseudo, "etc/mine.conf c 0 0 0 0 0") {
+	if contains(tr.Deleted, "etc/mine.conf") {
 		t.Error("whiteouted a file the overlay provides itself")
 	}
 	if !contains(tr.Opaque, "etc") {
@@ -279,8 +279,8 @@ ea_set /upper/etc trusted.overlay.opaque y`)
 	if !contains(tr.Opaque, "etc") {
 		t.Fatalf("xattr-marked opaque directory not found: %+v", tr)
 	}
-	if !contains(tr.Pseudo, "etc/hosts c 0 0 0 0 0") {
-		t.Errorf("no whiteout for the hidden base entry: %v", tr.Pseudo)
+	if !contains(tr.Deleted, "etc/hosts") {
+		t.Errorf("no whiteout for the hidden base entry: %v", tr.Deleted)
 	}
 }
 

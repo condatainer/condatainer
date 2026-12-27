@@ -86,15 +86,16 @@ type stackedPlan struct {
 // snapshot listed in snapshotNodes.
 //   - The image's own deletions are injected, including its char 0:0 nodes, since a union swallows them.
 //   - The snapshot's own whiteouts are injected too, unless the image recreates the path or hides its parent.
+//   - What the snapshot holds under a directory the image replaced is excluded, since the union cannot see a mark kept in a trusted.* attribute.
 //   - The snapshot's own metadata directory is not a root. The new archive gets its own.
 //   - A whiteout is injected only where its parent exists in the merged view, since mksquashfs cannot define a node under a missing directory.
 func planStacked(snapshotNodes []archiveNode, entries []ext3.Entry, tr Translation) stackedPlan {
 	out := tr.ForUnion()
-	out.Exclude = nil
+	out.Exclude = nil // the union applies the image's markers itself
 
 	deleted := map[string]bool{}
-	for _, line := range out.Pseudo {
-		deleted[strings.Fields(line)[0]] = true
+	for _, p := range out.Deleted {
+		deleted[p] = true
 	}
 	provided := map[string]ext3.Entry{}
 	for _, e := range entries {
@@ -109,6 +110,9 @@ func planStacked(snapshotNodes []archiveNode, entries []ext3.Entry, tr Translati
 	}
 
 	for _, n := range snapshotNodes {
+		if _, kept := provided[n.Path]; !kept && !n.IsWhiteout() && underOpaque(n.Path, opaque) {
+			out.Exclude = append(out.Exclude, n.Path)
+		}
 		if !n.IsWhiteout() || deleted[n.Path] {
 			continue
 		}
@@ -119,9 +123,10 @@ func planStacked(snapshotNodes []archiveNode, entries []ext3.Entry, tr Translati
 			continue
 		}
 		deleted[n.Path] = true
-		out.Pseudo = append(out.Pseudo, pseudoWhiteout(n.Path))
+		out.Deleted = append(out.Deleted, n.Path)
 	}
-	sort.Strings(out.Pseudo)
+	sort.Strings(out.Deleted)
+	sort.Strings(out.Exclude)
 
 	roots := map[string]bool{}
 	for _, r := range archiveSources(entries, tr) {
@@ -139,6 +144,19 @@ func planStacked(snapshotNodes []archiveNode, entries []ext3.Entry, tr Translati
 	sort.Strings(sources)
 	return stackedPlan{Translation: out, Sources: sources}
 }
+
+// underOpaque reports whether a directory above p is opaque.
+func underOpaque(p string, opaque map[string]bool) bool {
+	for d := path.Dir(p); d != "."; d = path.Dir(d) {
+		if opaque[d] {
+			return true
+		}
+	}
+	return false
+}
+
+// patternEscaper escapes what mksquashfs -wildcards gives a meaning in a path.
+var patternEscaper = strings.NewReplacer(`\`, `\\`, "*", `\*`, "?", `\?`, "[", `\[`, "]", `\]`, "(", `\(`, ")", `\)`)
 
 // parentVisible reports whether every directory above p exists in the merged view.
 //   - A directory the image deleted, replaced with a file, or left opaque without recreating a level hides what the snapshot holds beneath it.
@@ -218,16 +236,21 @@ func packStacked(ctx context.Context, opts PackOptions, img, target, stage, mksq
 	if err := os.Chmod(dirs["upper"], 0o755); err != nil {
 		return meta.BuildTools{}, fmt.Errorf("stage upper: %w", err)
 	}
+	// Excluded by pattern, since an exclude without -wildcards must exist and also takes every hard link of the file.
+	for i, p := range plan.Translation.Exclude {
+		plan.Translation.Exclude[i] = patternEscaper.Replace(p)
+	}
 	args, err := stageTranslation(stage, "", plan.Translation)
 	if err != nil {
 		return meta.BuildTools{}, err
 	}
+	args = append(args, "-wildcards")
 	script := stackedScript(dirs["merged"], plan.Sources,
 		packScript([]string{`"${srcs[@]}"`}, target, args, opts, mksquashfsBin))
 
 	log.Debug("Packing snapshot", "source", opts.Image, "target", opts.Target,
 		"route", "stacked on "+opts.Snapshot, "roots", strings.Join(plan.Sources, " "),
-		"deletions", len(plan.Translation.Pseudo))
+		"deletions", len(plan.Translation.Deleted))
 	imgMount, err := fuse2fsMount(fuse2fs, img, dirs["mnt"], stage)
 	if err != nil {
 		return meta.BuildTools{}, err

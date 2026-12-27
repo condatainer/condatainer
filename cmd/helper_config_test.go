@@ -49,3 +49,15 @@ func TestHelperConfigRemove(t *testing.T) {
 		t.Errorf("left %v, %v", left, err)
 	}
 }
+
+func TestHelperConfigRefusesAnExtraWord(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	for _, args := range [][]string{{"set", "cpu", "4", "8"}, {"get", "cpu", "mem"}} {
+		if err := runHelperConfig("igv", "", args); err == nil || !strings.Contains(err.Error(), "usage:") {
+			t.Errorf("%v: %v, want the usage", args, err)
+		}
+	}
+	if saved, _ := helper.LoadHelperConfig("igv"); len(saved) != 0 {
+		t.Errorf("saved %v", saved)
+	}
+}

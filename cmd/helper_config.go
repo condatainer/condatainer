@@ -106,7 +106,7 @@ func runHelperConfig(name, scriptPath string, args []string) error {
 		fmt.Println(p)
 
 	case "get":
-		if len(args) < 2 {
+		if len(args) != 2 {
 			return fmt.Errorf("usage: `condatainer helper config %s get <key>`", name)
 		}
 		v, ok := helper.GetHelperConfigKey(name, args[1])
@@ -116,7 +116,7 @@ func runHelperConfig(name, scriptPath string, args []string) error {
 		fmt.Println(v)
 
 	case "set":
-		if len(args) < 3 {
+		if len(args) != 3 {
 			return fmt.Errorf("usage: `condatainer helper config %s set <key> <value>`", name)
 		}
 		if err := helper.CheckConfigKey(h, args[1], args[2]); err != nil {

@@ -32,7 +32,7 @@ The script asks where to install (default `$SCRATCH/condatainer/`, else `$HOME/c
 [Find, install and use a tool](https://docs.condatainer.org/get_started/quick_start/). Default recipes come from the [cnt](https://github.com/condatainer/cnt) collection:
 
 ```bash
-condatainer avail                  # List available recipes
+condatainer search                 # List available recipes
 condatainer create salmon/1.10.2   # Install one
 condatainer exec -o salmon/1.10.2 salmon --version
 ```

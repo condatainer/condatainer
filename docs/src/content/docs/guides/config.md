@@ -70,7 +70,7 @@ condatainer config remove bind                                  # Remove the who
 
 ## Recipe sources
 
-A **recipe source** is a collection of recipes, given as a URL or a directory, that `create` and `avail` search. The list of sources is the `sources` setting, kept in each layer's config file. Change it with `config source`:
+A **recipe source** is a collection of recipes, given as a URL or a directory, that `create` and `search` read. The list of sources is the `sources` setting, kept in each layer's config file. Change it with `config source`:
 
 ```bash
 # Every source in search order, with its layer

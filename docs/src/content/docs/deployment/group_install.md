@@ -49,7 +49,7 @@ Check from a member's account:
 
 ```bash
 condatainer config paths
-condatainer avail
+condatainer search
 ```
 
 ## Where overlays go

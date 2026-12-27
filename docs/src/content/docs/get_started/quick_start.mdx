@@ -15,12 +15,13 @@ This guide will walk you through finding, creating, and running overlays, and su
 
 CondaTainer creates overlays from two primary sources:
 
-- **Conda packages**: Packages from configured Conda channels (defaults are `conda-forge` and `bioconda`). Use `condatainer search` to look up packages, or search on [anaconda.org](https://anaconda.org).
-- **[Recipes](../advanced/custom_recipe.mdx)**: Build instructions for software and data which are not available through Conda (e.g. genome index). Use `condatainer avail` to list available recipes.
+- **Conda packages**: Packages from configured Conda channels (defaults are `conda-forge` and `bioconda`). Use `condatainer search <name>` to look up a package, or search on [anaconda.org](https://anaconda.org).
+- **[Recipes](../advanced/custom_recipe.mdx)**: Build instructions for software and data which are not available through Conda (e.g. genome index). Use `condatainer search` to list available recipes.
 
 ```bash
-condatainer avail grch38      # List recipes with "grch38" in the name
-condatainer search samtools   # Search for Conda package versions of samtools
+condatainer search grch38    # List recipes with "grch38" in the name
+condatainer search samtools  # Find the Conda package samtools
+condatainer show samtools    # Show every version of samtools
 ```
 
 Recipes come from **[recipe sources](../advanced/custom_source.mdx)**. The public collection [cnt](https://github.com/condatainer/cnt) is always available by default. Research groups can also add its own custom recipe source.
@@ -155,7 +156,7 @@ subprocess.run(["samtools", "--version"])
 
 ## List and remove overlays
 
-`list` shows what is installed. `avail` shows what you can create.
+`list` shows what is installed. `search` shows what you can create.
 
 ```bash
 condatainer list                 # everything installed, by directory

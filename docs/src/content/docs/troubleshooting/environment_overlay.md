@@ -99,7 +99,7 @@ No space left on device
 The overlay is full. Leave the container, then check the disk and inode usage and grow the overlay:
 
 ```bash
-condatainer info env.img
+condatainer inspect env.img
 condatainer overlay resize env.img -s 30G
 ```
 

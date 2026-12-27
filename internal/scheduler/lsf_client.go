@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -14,7 +15,7 @@ import (
 )
 
 // lsfClient is the Client of IBM Spectrum LSF.
-// EXPERIMENTAL: LSF is not tested on real clusters and may have edge cases. Feedback welcome.
+// EXPERIMENTAL: LSF is tested on a small test cluster only and may have edge cases. Feedback welcome.
 type lsfClient struct {
 	bsubBin           string
 	bjobsBin          string
@@ -59,9 +60,18 @@ func (l *lsfClient) getLsfVersion(ctx context.Context) (string, error) {
 		return "", err
 	}
 
-	// Parse version from output like "IBM Spectrum LSF 10.1.0.0, ..."
-	versionStr := strings.TrimSpace(string(output))
-	return versionStr, nil
+	return parseLsfVersion(string(output)), nil
+}
+
+var lsfVersionRe = regexp.MustCompile(`LSF\D*(\d+(?:\.\d+)+)`)
+
+// parseLsfVersion reads the version from "IBM Spectrum LSF 10.1.0.0 build 602464, May 13 2025". Else it is the first line.
+func parseLsfVersion(out string) string {
+	if m := lsfVersionRe.FindStringSubmatch(out); m != nil {
+		return m[1]
+	}
+	line, _, _ := strings.Cut(strings.TrimSpace(out), "\n")
+	return line
 }
 
 // buildLsfDepCondition returns the condition expression for bsub -w, or "" if deps is empty.
@@ -188,6 +198,50 @@ func parseLshostsResources(output string) (int, int64) {
 	return maxCpus, maxMemMB
 }
 
+// lsfLimitRe is one value of a bqueues -l limit row: a number, its unit, and the host a time is measured on.
+var lsfLimitRe = regexp.MustCompile(`([\d.]+)(?:\s+(min|[KMGTPE]))?(?:\s+of\s+\S+)?`)
+
+// parseLsfQueues reads the queues of bqueues -l and the longest run time of each.
+//   - A row of names, such as "CPULIMIT RUNLIMIT", is followed by a row with a value for each.
+//   - What follows "DEFAULT LIMITS:" is what a job gets when it asks for nothing, so it is not a limit.
+//   - MEMLIMIT and TASKLIMIT are for a task and for a job, so they say nothing about a node and are not read.
+func parseLsfQueues(output string) map[string]*ResourceLimits {
+	queues := make(map[string]*ResourceLimits)
+	var queue *ResourceLimits
+	var names []string
+	defaults := false
+	for _, line := range strings.Split(output, "\n") {
+		line = strings.TrimSpace(line)
+		if name, ok := strings.CutPrefix(line, "QUEUE:"); ok {
+			queue = &ResourceLimits{Partition: strings.TrimSpace(name)}
+			queues[queue.Partition] = queue
+			names, defaults = nil, false
+			continue
+		}
+		if queue == nil {
+			continue
+		}
+		if at := slices.Index(names, "RUNLIMIT"); at >= 0 && !defaults {
+			if values := lsfLimitRe.FindAllStringSubmatch(line, -1); at < len(values) && values[at][2] == "min" {
+				if minutes, err := strconv.ParseFloat(values[at][1], 64); err == nil {
+					queue.MaxTime = time.Duration(minutes * float64(time.Minute))
+				}
+			}
+		}
+		if rest, ok := strings.CutPrefix(line, "DEFAULT LIMITS:"); ok {
+			line, defaults = rest, true
+		} else if rest, ok := strings.CutPrefix(line, "MAXIMUM LIMITS:"); ok {
+			line, defaults = rest, false
+		}
+		names = strings.Fields(line)
+		if slices.ContainsFunc(names, func(name string) bool { return !strings.HasSuffix(name, "LIMIT") }) {
+			names = nil
+		}
+	}
+	delete(queues, "")
+	return queues
+}
+
 // getQueueLimits queries LSF for queue resource limits using bqueues.
 // maxCpus/maxMemMB (from getHostResources) are merged in to avoid re-querying hosts.
 func (l *lsfClient) getQueueLimits(ctx context.Context, maxCpus int, maxMemMB int64, gpuInfo []GpuInfo) ([]ResourceLimits, error) {
@@ -196,76 +250,7 @@ func (l *lsfClient) getQueueLimits(ctx context.Context, maxCpus int, maxMemMB in
 		return nil, NewClusterError("LSF", "query queues", withOutput(err, output))
 	}
 
-	queueLimits := make(map[string]*ResourceLimits)
-	var currentQueue string
-
-	lines := strings.Split(string(output), "\n")
-	for _, line := range lines {
-		line = strings.TrimSpace(line)
-
-		// Queue name line starts with "QUEUE: "
-		if strings.HasPrefix(line, "QUEUE: ") {
-			currentQueue = strings.TrimSpace(strings.TrimPrefix(line, "QUEUE:"))
-			if currentQueue != "" {
-				queueLimits[currentQueue] = &ResourceLimits{
-					Partition: currentQueue,
-				}
-			}
-			continue
-		}
-
-		// Skip if no current queue
-		if currentQueue == "" {
-			continue
-		}
-
-		limit := queueLimits[currentQueue]
-
-		// Parse RUNLIMIT (walltime)
-		if strings.Contains(line, "RUNLIMIT") {
-			// Format: "RUNLIMIT  600.0 min"
-			fields := strings.Fields(line)
-			for i, field := range fields {
-				if field == "RUNLIMIT" && i+1 < len(fields) {
-					// Parse value and unit
-					var minutes float64
-					if _, err := fmt.Sscanf(fields[i+1], "%f", &minutes); err == nil {
-						limit.MaxTime = time.Duration(minutes * 60 * float64(time.Second))
-					}
-					break
-				}
-			}
-		}
-
-		// Parse MEMLIMIT (per-process memory limit)
-		if strings.Contains(line, "MEMLIMIT") {
-			fields := strings.Fields(line)
-			for i, field := range fields {
-				if field == "MEMLIMIT" && i+1 < len(fields) {
-					// Parse memory value (in MB)
-					var memMB int64
-					if _, err := fmt.Sscanf(fields[i+1], "%d", &memMB); err == nil && memMB > 0 {
-						limit.MaxMemMBPerNode = memMB
-					}
-					break
-				}
-			}
-		}
-
-		// Parse CPULIMIT or PROCLIMIT
-		if strings.Contains(line, "PROCLIMIT") {
-			fields := strings.Fields(line)
-			for i, field := range fields {
-				if field == "PROCLIMIT" && i+1 < len(fields) {
-					var procs int
-					if _, err := fmt.Sscanf(fields[i+1], "%d", &procs); err == nil && procs > 0 {
-						limit.MaxCpusPerNode = procs
-					}
-					break
-				}
-			}
-		}
-	}
+	queueLimits := parseLsfQueues(string(output))
 
 	// Merge host-level maxima into each queue that has no config-set value.
 	if maxCpus > 0 || maxMemMB > 0 {
@@ -376,13 +361,18 @@ func parseLsfHostMemoryMB(memStr string) (int64, error) {
 	return int64(value * factor), nil
 }
 
-// States asks bjobs for the state of each job. A failed bjobs is an error, a job it does not know included.
+// States asks bjobs for the state of each job.
+//   - A job LSF has no record of is JobNotFound. bjobs says so in words, and its exit status can be 0.
+//   - Any other failure is an error, since it says nothing about the job.
 func (l *lsfClient) States(ctx context.Context, ids []string) (map[string]JobState, error) {
 	if l.bjobsBin == "" {
 		return nil, NewClusterError("LSF", "job status", fmt.Errorf("bjobs not found"))
 	}
 	return statesEach(ids, func(id string) (JobState, error) {
 		out, err := runCommand(ctx, "LSF", "job-status", l.bjobsBin, id)
+		if strings.Contains(string(out), "Job <"+id+"> is not found") {
+			return JobNotFound, nil
+		}
 		if err != nil {
 			return JobUnknown, NewClusterError("LSF", "job status", withOutput(err, out))
 		}

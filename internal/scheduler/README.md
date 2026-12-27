@@ -8,7 +8,7 @@ One interface over SLURM, PBS, LSF and HTCondor: submit, parse a script's direct
   - PBS Pro 19.0.0 and OpenPBS 23.06.06 were run in docker containers: submit, arrays, dependencies, status, cancel, partitions and the variables a job gets.
     - A job ran in a container on OpenPBS only, since the PBS Pro image has a glibc older than Apptainer needs.
     - MPI ran on OpenPBS, with MPICH and with Open MPI built for PBS, on one machine and across two.
-  - LSF was never run. Its code was written from IBM's documentation.
+  - LSF 10.1.0.15 (Community Edition 10.2.0.15) was run in two docker containers: submit, arrays, dependencies, status, partitions, chained builds and ranks across two machines.
 - What belongs to one scheduler is in its own section at the end: Slurm, PBS, LSF and HTCondor.
 
 ## Directives
@@ -354,7 +354,7 @@ Both sides.
   - A run finds `OMP_NUM_THREADS` already set, so it adds nothing.
 - PBS Pro sets `PBS_TASKNUM=1` in every job, so it is not read.
 - A shell opened with `ssh` on a node of an MPI job is not supported.
-- PBS documents no variable with a running job's memory, so a job gives none. `LSB_CG_MEMLIMIT` is a limit, and only with `-M`.
+- PBS documents no variable with a running job's memory, so a job gives none.
 
 ## Select, time and log
 
@@ -433,7 +433,7 @@ Both sides.
 ## Job variables
 
 - No CPUs are read from an LSF job. Its slot count does not tell one rank with 4 CPUs from 4 ranks with one.
-- LSF documents no variable with a running job's memory, so a job gives none.
+- LSF documents no variable with a running job's memory, so a job gives none. `LSB_CG_MEMLIMIT` is a limit, and only with `-M`.
 
 ## Arrays
 
@@ -458,9 +458,16 @@ Both sides.
   - `-M` counts for each task, and the cgroup of a host holds the sum. `LSB_JOB_MEMLIMIT` makes it the whole job's.
   - A script's own `-M` is kept. The computed one could come from the default memory, below what the script allows itself.
 
+## Status
+
+- `bjobs` for a job LSF has no record of prints `Job <7> is not found` and exits 0, or 255 when it was asked for several. So the words are read, not the exit status.
+- LSF forgets an ended job after `CLEAN_PERIOD`, one hour by default. It is then `notfound`.
+
 ## Cluster limits
 
-- Hosts and GPUs come from `lshosts`, not `bhosts`. This is untested on a real cluster.
+- Hosts and GPUs come from `lshosts`, not `bhosts`.
+- The maximum time is the `RUNLIMIT` under a queue's maximum limits. Its default limits bind only a job that asks for no time.
+- `MEMLIMIT` is for a task and `TASKLIMIT` for a job, so neither is a queue's CPUs or memory per node.
 
 ## Excluded nodes
 
@@ -524,7 +531,6 @@ What the code assumes and no run has shown. Check each on the real scheduler, th
 
 ## LSF
 
-- Never run on a real system. Every command was written from IBM's documentation.
-- `bkill` and `bjobs` are taken as failed for a job that is gone. Run both on a job that runs, one that has finished, an ID that never existed, and with the server unreachable. Record the exit code and the text.
-- A `-R` line for what the script asked beside span, memory and cores, and one for those. IBM documents that several `-R` are joined.
-- `-n8` with the number joined is read as `-n 8`.
+- GPUs: the rows of `lshosts -gpu` and a job with `-gpu`. The test machines have none.
+- `bjobs` and `bkill` with the server unreachable. Record the exit code and the text.
+- A site with `LSB_JOB_MEMLIMIT` or `LSB_MEMLIMIT_ENFORCE`. Only the cgroup limit of `LSB_RESOURCE_ENFORCE` was seen to end a job.

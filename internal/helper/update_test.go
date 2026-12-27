@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -62,5 +63,37 @@ func TestHelperIndexEntryNeedsAHash(t *testing.T) {
 	bad := `{"schema_version": 1, "helpers": {"a": {"path": "helpers/a", "sha256": "ab"}, "b": {"path": "helpers/b"}}}`
 	if _, err := decodeHelperIndex([]byte(bad)); !errors.Is(err, ErrIndexEntry) || !strings.Contains(err.Error(), `"b"`) {
 		t.Errorf("an entry with no sha256: %v", err)
+	}
+}
+
+// The name of a helper becomes a file name, so one that is a path is refused.
+func TestHelperIndexNameIsAFileName(t *testing.T) {
+	for _, name := range []string{"../x", "a/b", "/x", "..", ".hidden", ""} {
+		doc := fmt.Sprintf(`{"schema_version":1,"helpers":{%q:{"path":"helpers/x","sha256":"00"}}}`, name)
+		if _, err := decodeHelperIndex([]byte(doc)); !errors.Is(err, ErrIndexEntry) {
+			t.Errorf("%q: err = %v, want ErrIndexEntry", name, err)
+		}
+	}
+}
+
+func TestAHelperThatCannotBeReadIsLeftOut(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "helpers")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "good"), []byte("#!/bin/bash\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("nowhere", filepath.Join(dir, "gone")); err != nil {
+		t.Fatal(err)
+	}
+	cat, err := catalog.Open(t.Context(), []catalog.Spec{{Name: "local", Base: root}}, catalog.Cache{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := readHelperIndex(t.Context(), cat, cat[0])
+	if _, ok := got["good"]; err != nil || len(got) != 1 || !ok {
+		t.Errorf("helpers = %v, %v; want good alone", got, err)
 	}
 }

@@ -101,10 +101,10 @@ func parseCondaHistory(content string) *CondaInfo {
 				continue
 			}
 			for _, spec := range specs {
-				// Base package name: everything before the first version operator.
-				name := strings.FieldsFunc(spec, func(r rune) bool {
-					return r == '=' || r == '>' || r == '<' || r == '!'
-				})[0]
+				name, err := matchSpecPackage(spec)
+				if err != nil {
+					continue
+				}
 				if !specNamesSeen[name] {
 					specNamesSeen[name] = true
 					specNames = append(specNames, name)
@@ -119,10 +119,9 @@ func parseCondaHistory(content string) *CondaInfo {
 				continue
 			}
 			for _, spec := range specs {
-				name := strings.FieldsFunc(spec, func(r rune) bool {
-					return r == '=' || r == '>' || r == '<' || r == '!'
-				})[0]
-				delete(specMap, name)
+				if name, err := matchSpecPackage(spec); err == nil {
+					delete(specMap, name)
+				}
 			}
 		}
 	}

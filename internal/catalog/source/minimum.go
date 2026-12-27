@@ -82,8 +82,8 @@ func Fix(paths []string, kind Kind, level Level) (Result, error) {
 		if bytes.Equal(fixed, text) {
 			continue
 		}
-		if err := rewrite(f.path, fixed); err != nil {
-			return Result{}, err
+		if err := rewrite(f.path, text, fixed); err != nil {
+			return Result{}, fmt.Errorf("%s: %w", f.display, err)
 		}
 		changed = append(changed, f.display)
 	}

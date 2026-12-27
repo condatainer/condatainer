@@ -60,6 +60,7 @@ Checks the files of a source, writes its index and lays out its headers, for its
 - A target says what the line edits, and nothing is found by a bare name.
 - One word of a header changes, and `default=` with it. The layout is the author's.
 - A rewritten file is linted, and a change that leaves an error is not made.
+- A file edited during the run is not written, and its lines count as failed. A run waits on many hosts, so an author may save in between.
 - Files are written at the end, so a stopped run writes nothing and `--dry-run` reports what a run writes.
 
 ### What is written

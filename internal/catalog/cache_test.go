@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"bytes"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -137,5 +138,74 @@ func TestNotFoundBeatsStale(t *testing.T) {
 	data, err := h.read(t.Context(), HelperIndex)
 	if !errors.Is(err, ErrNotFound) || !errors.Is(err, ErrUnreadable) || h.src.Stale {
 		t.Errorf("read = %q, %v, stale=%v, want ErrNotFound", data, err, h.src.Stale)
+	}
+	if data, _ := c.get(srv.URL, HelperIndex); data != nil {
+		t.Errorf("the cache still has %q to serve offline", data)
+	}
+}
+
+// An answer that is not the file is a failed fetch: the cached copy is served, and stays.
+func TestADamagedAnswerNeverReplacesTheCachedCopy(t *testing.T) {
+	good := gzipped(t, []byte(`{"schema_version":1,"recipes":{}}`))
+	for name, answer := range map[string]struct {
+		path, kind string
+		body       []byte
+	}{
+		"a login page":        {RecipeIndex, "text/html; charset=utf-8", []byte("<html>log in</html>")},
+		"a cut-off index":     {RecipeIndex, "application/gzip", good[:len(good)-12]},
+		"text for an index":   {HelperIndex, "text/plain", []byte("try later")},
+		"a page for a recipe": {"recipes/tool/1.0", "text/html", []byte("<html>log in</html>")},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", answer.kind)
+			w.Write(answer.body) //nolint:errcheck
+		}))
+		t.Cleanup(srv.Close)
+		c := Cache{Dir: t.TempDir(), TTL: time.Hour}
+		h := &httpBackend{src: &Source{Base: srv.URL}, cache: c}
+		if _, err := h.read(t.Context(), answer.path); !errors.Is(err, ErrDamaged) {
+			t.Errorf("%s: read = %v, want ErrDamaged", name, err)
+		}
+		if err := c.put(srv.URL, answer.path, good); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Expire([]string{srv.URL}); err != nil {
+			t.Fatal(err)
+		}
+		data, err := h.read(t.Context(), answer.path)
+		if err != nil || !bytes.Equal(data, good) || !h.src.Stale {
+			t.Errorf("%s: read = %q, %v, stale=%v; want the cached copy", name, data, err, h.src.Stale)
+		}
+		if data, _ := c.get(srv.URL, answer.path); !bytes.Equal(data, good) {
+			t.Errorf("%s: it replaced the cached copy", name)
+		}
+	}
+}
+
+// A path that leaves the source is refused before anything is read or written.
+func TestAPathOutsideTheSourceIsRefused(t *testing.T) {
+	root := t.TempDir()
+	victim := filepath.Join(root, "victim")
+	if err := os.WriteFile(victim, []byte("mine"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	asked := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { asked++ }))
+	t.Cleanup(srv.Close)
+	src := &Source{Base: srv.URL}
+	remote := &httpBackend{src: src, cache: Cache{Dir: filepath.Join(root, "cache")}}
+	local := &dirBackend{src: &Source{Base: filepath.Join(root, "cache")}}
+	for _, path := range []string{"../victim", "../../victim", "recipes/../../victim", victim, ""} {
+		for _, b := range []backend{remote, local} {
+			if data, err := b.read(t.Context(), path); !errors.Is(err, ErrOutsideSource) {
+				t.Errorf("%T read %q = %q, %v", b, path, data, err)
+			}
+			if data, err := b.readFresh(t.Context(), path); !errors.Is(err, ErrOutsideSource) {
+				t.Errorf("%T readFresh %q = %q, %v", b, path, data, err)
+			}
+		}
+	}
+	if data, _ := os.ReadFile(victim); string(data) != "mine" || asked != 0 {
+		t.Errorf("victim = %q after %d requests", data, asked)
 	}
 }

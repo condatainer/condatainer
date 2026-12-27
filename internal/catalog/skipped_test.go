@@ -42,6 +42,41 @@ func openSources(t *testing.T, roots ...string) Catalog {
 	return cat
 }
 
+// A file or folder that cannot be opened is skipped as well, and claims the names it may hold.
+func TestDirSourceSkipsWhatItCannotOpen(t *testing.T) {
+	root := dirSource(t, map[string]string{
+		"samtools/1.22":                   "#DESC: samtools\n",
+		"samtools/.ipynb_checkpoints/1.0": "#DESC: a copy\n",
+	})
+	recipes := filepath.Join(root, RecipesDir)
+	for link, target := range map[string]string{"gone": "nowhere", "folder": "samtools"} {
+		if err := os.Symlink(target, filepath.Join(recipes, link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The recipes folder of the source is a link too.
+	linked := t.TempDir()
+	if err := os.Symlink(recipes, filepath.Join(linked, RecipesDir)); err != nil {
+		t.Fatal(err)
+	}
+	later := dirSource(t, map[string]string{"folder/2.0": "#DESC: x\n", "gone": "#DESC: x\n", "other/1.0": "#DESC: x\n"})
+	for _, first := range []string{root, linked} {
+		cat := openSources(t, first, later)
+		entries, err := cat[0].Entries(t.Context())
+		if err != nil || len(entries) != 1 || entries["samtools/1.22"] == nil {
+			t.Errorf("entries = %v, %v; want samtools/1.22 alone", entries, err)
+		}
+		for _, name := range []string{"folder/2.0", "gone"} {
+			if _, found, err := cat.Lookup(t.Context(), name); found || !errors.Is(err, ErrSkippedRecipe) {
+				t.Errorf("Lookup(%s) = %v, %v; want it refused, not taken from the next source", name, found, err)
+			}
+		}
+		if _, found, err := cat.Lookup(t.Context(), "other/1.0"); !found || err != nil {
+			t.Errorf("Lookup(other/1.0) = %v, %v; want the next source", found, err)
+		}
+	}
+}
+
 // One recipe that does not read is skipped. The source keeps the others.
 func TestDirSourceSkipsABadRecipe(t *testing.T) {
 	cat := openSources(t, dirSource(t, map[string]string{

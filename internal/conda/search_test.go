@@ -27,9 +27,11 @@ func TestExactSearchTakesTheFirstChannelThatHasTheName(t *testing.T) {
 			return
 		}
 		fmt.Fprintf(w, `{"name":"samtools","files":[
-			{"version":"1.9","attrs":{"subdir":%q}},
-			{"version":"1.21","attrs":{"subdir":"noarch"}},
-			{"version":"2.0","attrs":{"subdir":"other-1"}}]}`, CurrentCondaPlatform())
+			{"version":"1.9","labels":["main","old"],"attrs":{"subdir":%q}},
+			{"version":"1.21","labels":["main"],"attrs":{"subdir":"noarch"}},
+			{"version":"1.22","labels":["x_beta"],"attrs":{"subdir":"noarch"}},
+			{"version":"1.23","labels":["main","broken"],"attrs":{"subdir":"noarch"}},
+			{"version":"2.0","labels":["main"],"attrs":{"subdir":"other-1"}}]}`, CurrentCondaPlatform())
 	})
 	got, _, err := SearchCondaPackages(context.Background(), "Samtools", []string{"conda-forge", "bioconda"}, false, 0)
 	if err != nil || len(got) != 1 || got[0].Name != "samtools" || got[0].Channel != "bioconda" ||
@@ -38,6 +40,34 @@ func TestExactSearchTakesTheFirstChannelThatHasTheName(t *testing.T) {
 	}
 	if _, err := Versions(context.Background(), "Samtools"); !errors.Is(err, ErrNoPackage) {
 		t.Errorf("Versions in another letter case = %v, want ErrNoPackage", err)
+	}
+}
+
+func TestExactSearchPassesOverAChannelWithNothingToInstall(t *testing.T) {
+	files := map[string]string{
+		"/package/beta/x":  `{"version":"3.0","labels":["x_beta"],"attrs":{"subdir":"noarch"}}`,
+		"/package/other/x": `{"version":"2.0","labels":["main"],"attrs":{"subdir":"other-1"}}`,
+		"/package/good/x":  `{"version":"1.0","labels":["main"],"attrs":{"subdir":"noarch"}}`,
+	}
+	anaconda(t, func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `{"name":"x","files":[%s]}`, files[r.URL.Path])
+	})
+	for _, tc := range []struct {
+		channels []string
+		want     string
+	}{
+		{[]string{"beta", "other", "good"}, "good [1.0]"},
+		{[]string{"beta", "other"}, "other []"},
+		{[]string{"beta"}, ""},
+	} {
+		results, _, err := SearchCondaPackages(context.Background(), "x", tc.channels, false, 0)
+		got := ""
+		for _, r := range results {
+			got += fmt.Sprintf("%s %v", r.Channel, r.Versions)
+		}
+		if err != nil || got != tc.want {
+			t.Errorf("%v: %q, %v; want %q", tc.channels, got, err, tc.want)
+		}
 	}
 }
 

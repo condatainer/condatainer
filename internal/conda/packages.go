@@ -85,20 +85,17 @@ func ListCondaPackagesSqf(sqfPath string) (map[string]string, error) {
 	return pkgs, nil
 }
 
-// parseCondaMetaFilename parses a conda-meta filename into its name and version.
+// parseCondaMetaFilename parses a conda-meta filename, <name>-<version>-<build>.json, into its name and version.
+//   - It splits from the right, since only a name can hold a dash: gcc_impl_linux-64-13.2.0-h1_0.json.
 func parseCondaMetaFilename(filename string) (name, version string) {
 	s := strings.TrimSuffix(filename, ".json")
-	for i := 0; i < len(s)-1; i++ {
-		if s[i] == '-' && s[i+1] >= '0' && s[i+1] <= '9' {
-			name = s[:i]
-			rest := s[i+1:]
-			if j := strings.Index(rest, "-"); j >= 0 {
-				version = rest[:j]
-			} else {
-				version = rest
-			}
-			return
-		}
+	build := strings.LastIndex(s, "-")
+	if build < 0 {
+		return "", ""
 	}
-	return "", ""
+	i := strings.LastIndex(s[:build], "-")
+	if i <= 0 {
+		return "", ""
+	}
+	return s[:i], s[i+1 : build]
 }

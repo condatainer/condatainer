@@ -9,6 +9,22 @@ import (
 	"testing"
 )
 
+// -cNAME and -fFILE, as Micromamba also takes them, count as their long forms.
+func TestProjectChannelsReadsAttachedValues(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "env.yml")
+	if err := os.WriteFile(file, []byte("channels: [nvidia]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ arg, want string }{
+		{"-cbioconda", "bioconda,conda-forge"},
+		{"-f" + file, "nvidia"},
+	} {
+		if got := strings.Join(projectChannels([]string{"-y", tc.arg}, []string{"conda-forge"}), ","); got != tc.want {
+			t.Errorf("%s: channels = %s, want %s", tc.arg, got, tc.want)
+		}
+	}
+}
+
 func TestInstallCreatesFreshPrefixWithNoRCAndExplicitChannels(t *testing.T) {
 	env, argsPath := fakeEnvironment(t)
 	if err := env.Install(context.Background(), []string{"-y", "-c", "pytorch", "python"}, IO{}); err != nil {

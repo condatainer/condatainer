@@ -195,6 +195,25 @@ func TestTimeout(t *testing.T) {
 	}
 }
 
+// git is given up in time too, although the program it starts holds its output open.
+func TestGitTimeout(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	stop := make(chan struct{})
+	c, server := testClient(t, func(w http.ResponseWriter, r *http.Request) { <-stop })
+	t.Cleanup(func() { close(stop) })
+	c.Waits, c.Timeout = nil, 300*time.Millisecond
+	started := time.Now()
+	_, err := c.Versions(context.Background(), autoupdate.Update{Source: "git", Query: server + "/r.git", Regex: "@semver"})
+	if err == nil || !strings.Contains(err.Error(), "did not answer in 300ms") {
+		t.Errorf("err = %v, want that it did not answer", err)
+	}
+	if took := time.Since(started); took > c.Timeout+gitWaitDelay+3*time.Second {
+		t.Errorf("git was given up after %s", took)
+	}
+}
+
 // A registry is given up when no page comes in time, not when the whole list takes longer.
 func TestRegistryPages(t *testing.T) {
 	var mu sync.Mutex

@@ -80,6 +80,22 @@ func TestNPMBuilds(t *testing.T) {
 	}
 }
 
+// The address goes into a header line, so one that would add a line is not used.
+func TestCodePageStaysOnOneLine(t *testing.T) {
+	const npm = "https://www.npmjs.com/package/app"
+	for repository, want := range map[string]string{
+		"git+https://github.com/o/app.git":       "https://github.com/o/app",
+		"https://github.com/o/app\n#DEP: evil/1": npm,
+		"https://github.com/o/app\r#DEP: evil/1": npm,
+		"https://github.com/o/app\tx":            npm,
+		"github:o/app":                           npm,
+	} {
+		if got := codePage(repository, "app"); got != want {
+			t.Errorf("codePage(%q) = %q, want %q", repository, got, want)
+		}
+	}
+}
+
 func TestNPMJavaScript(t *testing.T) {
 	// A build of another project does not make the app one.
 	const document = `{"version":"1.2.3","bin":{"b":"b.js","a":"a.js"},"repository":"github:o/app","optionalDependencies":{"@x/pty-linux-x64":"1.0.0"}}`

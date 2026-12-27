@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"strings"
 
 	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/config"
@@ -88,7 +89,7 @@ func ReadOffers(ctx context.Context) (map[string]RemoteScriptEntry, error) {
 }
 
 // readHelperIndex lists the helpers a source offers.
-//   - A directory source is scanned for helpers/, and has no index to read.
+//   - A directory source is scanned for helpers/, and has no index to read. A file that does not read is left out with a warning.
 //   - An HTTP source lists them in index/helpers.json.gz.
 func readHelperIndex(ctx context.Context, cat catalog.Catalog, src *catalog.Source) (map[string]RemoteScriptEntry, error) {
 	if files, local, err := src.HelperFiles(); local {
@@ -99,7 +100,8 @@ func readHelperIndex(ctx context.Context, cat catalog.Catalog, src *catalog.Sour
 		for _, file := range files {
 			data, err := src.ReadFresh(ctx, file)
 			if err != nil {
-				return nil, err
+				logging.FromContext(ctx).Warn(fmt.Sprintf("Helper %s of source %s cannot be read: %v", filepath.Base(file), src.Name, err))
+				continue
 			}
 			sum := sha256.Sum256(data)
 			h, _ := helperscript.Parse(file, data) // a header that does not read still lists what did
@@ -124,6 +126,10 @@ func decodeHelperIndex(data []byte) (map[string]RemoteScriptEntry, error) {
 		return nil, fmt.Errorf("failed to parse helper index: %w", err)
 	}
 	for name, entry := range meta {
+		// The name becomes a file name in the helper folder.
+		if name != filepath.Base(name) || strings.HasPrefix(name, ".") {
+			return nil, fmt.Errorf("%w: %q is not a file name", ErrIndexEntry, name)
+		}
 		if entry.SHA256 == "" {
 			return nil, fmt.Errorf("%w: %q has no sha256", ErrIndexEntry, name)
 		}

@@ -475,7 +475,10 @@ func (c *Client) xmlPath(ctx context.Context, address, path string) ([]string, e
 	}
 }
 
-// gitTags is the tags git lists for a repository.
+// gitWaitDelay is how long the program git starts to talk to the server may hold git's output open once git has ended.
+const gitWaitDelay = 2 * time.Second
+
+// gitTags is the tags git lists for a repository, given up when git takes longer than c.Timeout.
 func (c *Client) gitTags(ctx context.Context, address string) ([]string, error) {
 	a, ok := c.cache["git "+address]
 	if !ok {
@@ -485,6 +488,7 @@ func (c *Client) gitTags(ctx context.Context, address string) ([]string, error) 
 			defer cancel()
 			cmd := exec.CommandContext(bounded, "git", "ls-remote", "--tags", "--refs", "--", address)
 			cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+			cmd.WaitDelay = gitWaitDelay
 			var stderr bytes.Buffer
 			cmd.Stderr = &stderr
 			out, err := cmd.Output()
@@ -494,6 +498,9 @@ func (c *Client) gitTags(ctx context.Context, address string) ([]string, error) 
 			}
 			if errors.Is(err, exec.ErrNotFound) {
 				return err
+			}
+			if bounded.Err() != nil && ctx.Err() == nil {
+				return transient{fmt.Errorf("%s did not answer in %s", address, c.Timeout)}
 			}
 			said := strings.Join(strings.Fields(stderr.String()), " ")
 			return transient{fmt.Errorf("git ls-remote %s failed: %s", address, said)}

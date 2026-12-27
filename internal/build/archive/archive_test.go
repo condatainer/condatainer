@@ -285,6 +285,31 @@ func TestTarXZ(t *testing.T) {
 	}
 }
 
+// git archive writes the commit in a global header, which is no file of the archive.
+func TestAGitArchiveIsRead(t *testing.T) {
+	var b bytes.Buffer
+	w := tar.NewWriter(&b)
+	body := elfFile(t, elf.EM_X86_64, glibc, 120)
+	for _, h := range []*tar.Header{
+		{Typeflag: tar.TypeXGlobalHeader, Name: "pax_global_header", PAXRecords: map[string]string{"comment": "0123"}},
+		{Typeflag: tar.TypeReg, Name: "p/bin/app", Mode: 0o755, Size: int64(len(body))},
+	} {
+		if err := w.WriteHeader(h); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := w.Write([]byte(body)); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Inspect(context.Background(), write(t, gzipped(t, b.Bytes())), "app.tar.gz", "app")
+	if err != nil || !slices.Equal(got.Programs, []string{"app"}) {
+		t.Errorf("got %+v, %v; want app", got, err)
+	}
+}
+
 func TestRefused(t *testing.T) {
 	amd64 := elfFile(t, elf.EM_X86_64, glibc, 120)
 	pack := func(files ...file) string { return string(gzipped(t, tarOf(t, files))) }

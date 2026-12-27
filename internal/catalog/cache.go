@@ -67,6 +67,13 @@ func (c Cache) put(base, path string, data []byte) error {
 	return os.Rename(tmp.Name(), name)
 }
 
+// remove drops the cached copy of a source path.
+func (c Cache) remove(base, path string) {
+	if c.enabled() {
+		os.Remove(c.file(base, path)) //nolint:errcheck // a copy that stays is only served when offline
+	}
+}
+
 // Expire marks everything cached for bases as past the TTL, and removes what is cached for any other base.
 //   - The next read fetches again, and still has the expired copy to serve when the fetch fails.
 func (c Cache) Expire(bases []string) error {

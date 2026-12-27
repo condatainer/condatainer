@@ -48,6 +48,7 @@ Resolves a module name to a recipe.
   - A template claims every name its `#TARGET:` fits, with any value, and the bare family name. `#TARGET:` is read alone, so a template whose other headers are broken still claims.
   - A template whose `#TARGET:` cannot be read claims by its file name without `-template`.
   - An older version that is usable answers a bare or partial name.
+  - A folder that does not read claims every name below it, since what it holds is not known.
   - An installed overlay still resolves past it, since it runs without its recipe.
   - A `channel::` name is conda's, whatever the recipes claim.
 - A recipe for a newer client is listed with the release it needs. One that does not read is reported instead.
@@ -69,6 +70,8 @@ Resolves a module name to a recipe.
 - A remote source skips only what needs a newer client, which the entry's `min_version` says. Its index is built ahead, and a recipe is read only when a build fetches it, so a bad one fails that build alone.
 - A stale index beats a failed fetch. An expired entry with no route out is served with a flag set. That is a compute node, not an error.
   - A 404 is an answer, not a failed fetch: the file is gone, and an old copy would list what the source no longer offers.
+  - A web page, or an index that does not decode, is a failed fetch. A login or proxy page answers 200, and caching one would break the source until it expires.
+- A path in an index is refused when it leaves the source, since the source chose it and it names a file in the cache too.
 - A private HTTP source is one read with a token, tested on GitHub's raw host only.
   - No token on a private repository gives 404, as does a wrong URL. A bad token gives 401, retried once without it, and a refusal after that is reported as the token's.
   - A host outside the host table is tried with the standard Bearer scheme.

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -99,7 +100,7 @@ type CondaSearchResult struct {
 }
 
 // SearchCondaPackages looks up conda packages on anaconda.org, versions sorted newest first.
-//   - Exact match: queries each channel in order and returns the first hit, as an install would.
+//   - Exact match: queries each channel in order and returns the first that an install would take the package from.
 //   - Fuzzy match: two /search requests, one for the current platform and one for noarch, merged.
 //   - Two are needed because the API takes one platform and drops noarch-only packages when one is set.
 //   - A name matches in any letter case, and the result has the name as the channel writes it.
@@ -144,19 +145,27 @@ func CurrentCondaPlatform() string {
 	return condaOS + "-" + condaArch
 }
 
-// searchCondaExact queries each channel's package API in order and returns the first channel that has the package — matching install behaviour.
-//   - Versions are filtered to those available for the current platform (or noarch).
-//   - The result includes the list of supported conda platforms.
+const (
+	// mainLabel is the label of the files a channel serves under its plain name.
+	mainLabel = "main"
+	// brokenLabel is the label of a withdrawn file, which is not served even with mainLabel.
+	brokenLabel = "broken"
+)
+
+// searchCondaExact queries each channel's package API in order and returns the first channel that has a version to install.
+//   - A version counts when a file of it has the main label, is not broken, and is for the current platform or noarch.
+//   - When every channel has the package for other platforms only, the first of them is returned with no versions.
 func searchCondaExact(ctx context.Context, name string, channels []string) ([]CondaSearchResult, error) {
 	currentPlatform := CurrentCondaPlatform()
+	var otherPlatforms []CondaSearchResult
 	for _, ch := range channels {
 		var pkg struct {
 			Name      string   `json:"name"`
 			Summary   string   `json:"summary"`
-			Versions  []string `json:"versions"`
 			Platforms []string `json:"conda_platforms"`
 			Files     []struct {
-				Version string `json:"version"`
+				Version string   `json:"version"`
+				Labels  []string `json:"labels"`
 				Attrs   struct {
 					Subdir string `json:"subdir"`
 				} `json:"attrs"`
@@ -172,30 +181,40 @@ func searchCondaExact(ctx context.Context, name string, channels []string) ([]Co
 		if !strings.EqualFold(pkg.Name, name) {
 			continue
 		}
-		// Filter versions to those available for the current platform or noarch.
-		versions := pkg.Versions
-		if currentPlatform != "" && len(pkg.Files) > 0 {
-			seen := make(map[string]bool)
-			for _, f := range pkg.Files {
-				subdir := f.Attrs.Subdir
-				if subdir == currentPlatform || subdir == "noarch" {
-					seen[f.Version] = true
-				}
+		served := false
+		seen := make(map[string]bool)
+		for _, f := range pkg.Files {
+			if !slices.Contains(f.Labels, mainLabel) || slices.Contains(f.Labels, brokenLabel) {
+				continue
 			}
-			versions = make([]string, 0, len(seen))
-			for v := range seen {
-				versions = append(versions, v)
+			served = true
+			subdir := f.Attrs.Subdir
+			if currentPlatform == "" || subdir == currentPlatform || subdir == "noarch" {
+				seen[f.Version] = true
 			}
 		}
-		return []CondaSearchResult{{
+		if !served {
+			continue
+		}
+		versions := make([]string, 0, len(seen))
+		for v := range seen {
+			versions = append(versions, v)
+		}
+		result := []CondaSearchResult{{
 			Name:      pkg.Name,
 			Channel:   ch,
 			Summary:   truncateWords(pkg.Summary, 100),
 			Versions:  utils.SortVersionsDescending(versions),
 			Platforms: pkg.Platforms,
-		}}, nil
+		}}
+		if len(versions) > 0 {
+			return result, nil
+		}
+		if otherPlatforms == nil {
+			otherPlatforms = result
+		}
 	}
-	return nil, nil
+	return otherPlatforms, nil
 }
 
 // searchCondaFuzzy queries the anaconda.org /search API twice — once for the current platform and once for noarch — then merges and deduplicates results.

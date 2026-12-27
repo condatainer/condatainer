@@ -10,7 +10,7 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// ParseChannels returns the top-level channels list in priority order.
+// ParseChannels returns the top-level channels list in priority order. A channels key with nothing below it is an empty list.
 func ParseChannels(data []byte) ([]string, error) {
 	if len(bytes.TrimSpace(data)) == 0 {
 		return nil, nil
@@ -20,7 +20,7 @@ func ParseChannels(data []byte) ([]string, error) {
 		return nil, err
 	}
 	value := mappingValue(doc.Content[0], "channels")
-	if value == nil {
+	if value == nil || value.Tag == "!!null" {
 		return nil, nil
 	}
 	if value.Kind != yaml.SequenceNode {

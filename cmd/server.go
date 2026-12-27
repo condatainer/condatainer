@@ -184,7 +184,7 @@ func startServerDaemon(port int, daemon bool) error {
 	case said == "":
 		return fmt.Errorf("the server ended before it was ready; its log is %s", logPath)
 	case strings.HasPrefix(said, server.ErrPortInUse.Error()):
-		return errors.New(said + "; choose another with --port")
+		return portError(fmt.Errorf("%w%s", server.ErrPortInUse, strings.TrimPrefix(said, server.ErrPortInUse.Error())))
 	default:
 		return errors.New(said)
 	}
@@ -198,6 +198,14 @@ func startServerDaemon(port int, daemon bool) error {
 		utils.KeepAfterLogout("server")
 	}
 	return nil
+}
+
+// portError adds the way out to an error of a port that is in use. Any other error, and nil, is returned as it is.
+func portError(err error) error {
+	if errors.Is(err, server.ErrPortInUse) {
+		return fmt.Errorf("%w; choose another with --port", err)
+	}
+	return err
 }
 
 // sshSessionLeaderPID returns the PID of the current session leader by reading /proc/self/stat.

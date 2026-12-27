@@ -306,7 +306,7 @@ func (s *srv) handleHelperStop(w http.ResponseWriter, r *http.Request, id string
 		log.Warn("server: stop — history entry not found", "id", id)
 	} else if own, _ := helper.ReadDoneEvent(id); own != nil {
 		log.Debug("server: stop — the helper already ended", "id", id)
-	} else if err := helper.StopRun(s.ctx, run); errors.Is(err, helper.ErrOtherHost) {
+	} else if err := helper.StopRun(s.ctx, run); errors.Is(err, helper.ErrOtherHost) || errors.Is(err, helper.ErrStarting) {
 		http.Error(w, err.Error(), http.StatusConflict)
 		return
 	} else if errors.Is(err, helper.ErrCancelUnconfirmed) {

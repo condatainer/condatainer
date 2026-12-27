@@ -24,7 +24,7 @@ func TestStopRunsBesideTheWatcher(t *testing.T) {
 		if err := os.MkdirAll(config.GetHelperStateDir(id), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		if err := helper.AppendHistory(&helper.HelperRun{ID: id, Name: "igv", Runner: "local", Status: "running", StartedAt: time.Now()}); err != nil {
+		if err := helper.AppendHistory(&helper.HelperRun{ID: id, Name: "igv", Runner: "local", Status: "running", StartedAt: time.Now().Add(-time.Hour)}); err != nil {
 			t.Fatal(err)
 		}
 	}

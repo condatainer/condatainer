@@ -135,8 +135,8 @@ func stopRuns(ctx context.Context, runs []*helper.HelperRun) error {
 }
 
 // stopHelperRun stops a single helper run with helper.StopRun and marks its
-// history entry "done". A helper on another host, or a scheduled job whose
-// cancel did not finish, stays active and the error is returned.
+// history entry "done". When helper.StopKeepsRun says the run stays active, the
+// error is returned and the entry is left.
 func stopHelperRun(ctx context.Context, r *helper.HelperRun) error {
 	if err := helper.StopRun(ctx, r); helper.StopKeepsRun(err) {
 		return err

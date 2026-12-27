@@ -2,6 +2,7 @@ package helper
 
 import (
 	"os"
+	"path/filepath"
 	"strconv"
 	"testing"
 	"time"
@@ -149,5 +150,26 @@ func TestHistoryIsPrivate(t *testing.T) {
 	}
 	if got := mode(); got != 0o600 {
 		t.Errorf("rewritten %o, want 600", got)
+	}
+}
+
+// The temp folder of a finished run is removed, also of one that failed. An active run and a folder of no run keep theirs.
+func TestPruneStaleTmpdirsRemovesThoseOfFinishedRuns(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("CNT_TMPDIR", t.TempDir())
+	left := map[string]bool{"done": false, "failed": false, "running": true, "unknown": true}
+	for id := range left {
+		if id != "unknown" {
+			addHistoryRun(t, id, id, 1)
+		}
+		if err := os.MkdirAll(filepath.Join(config.GetTmpDir(), id), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pruneStaleTmpdirs()
+	for id, want := range left {
+		if _, err := os.Stat(filepath.Join(config.GetTmpDir(), id)); (err == nil) != want {
+			t.Errorf("%s left = %v, want %v", id, err == nil, want)
+		}
 	}
 }

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -197,5 +198,39 @@ func TestASocketThatClosesWithNoAnswerIsNotUsed(t *testing.T) {
 	r := newAuthServer(t).s.proxies
 	if r.dialSocket("ide", helper.Gate{Socket: socket}, (&net.Dialer{}).DialContext) != nil {
 		t.Error("the socket is used")
+	}
+}
+
+// A helper that ends while its proxy is being opened is not opened, then or later.
+func TestAHelperThatEndsWhileItIsOpenedStaysClosed(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	const id = "ide-1"
+	if err := os.MkdirAll(helper.StateDir(id), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := helper.PrepareGateRequest(id); err != nil {
+		t.Fatal(err)
+	}
+	if err := helper.AppendEvent(id, helper.StateEvent{Type: "ready", Node: "127.0.0.1", Port: 9, GateToken: "t"}); err != nil {
+		t.Fatal(err)
+	}
+	r := newProxyRegistry(slog.New(slog.DiscardHandler))
+	open := func() { r.Open(id, "ide", helper.URLModeStrip, "127.0.0.1", 9, "", "", time.Time{}) }
+	opened := make(chan struct{})
+	go func() { open(); close(opened) }()
+	for !helper.GatePortRequested(id) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	r.End(id)
+	if err := helper.AppendEvent(id, helper.StateEvent{Type: "gate", GatePort: 9}); err != nil {
+		t.Fatal(err)
+	}
+	<-opened
+	if r.Get(id) != nil {
+		t.Error("the helper is open after it ended")
+	}
+	open()
+	if r.Get(id) != nil {
+		t.Error("the helper was opened again")
 	}
 }

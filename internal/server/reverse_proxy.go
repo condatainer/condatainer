@@ -134,6 +134,7 @@ type proxyRegistry struct {
 	pending    map[string]struct{} // IDs with an in-flight Open() dial
 	lastErrors map[string]string   // last Open() failure reason per ID
 	failures   map[string]int      // consecutive failed Open() calls per ID
+	ended      map[string]struct{} // IDs of helpers that ended, which are never opened again
 	log        *slog.Logger
 }
 
@@ -143,6 +144,7 @@ func newProxyRegistry(log *slog.Logger) *proxyRegistry {
 		pending:    make(map[string]struct{}),
 		lastErrors: make(map[string]string),
 		failures:   make(map[string]int),
+		ended:      make(map[string]struct{}),
 		log:        log,
 	}
 }
@@ -164,8 +166,13 @@ func isLocalHost(node string) bool {
 //   - Same-host and helper.connect=direct connect with no tunnel; otherwise the helper is reached through an SSH tunnel and/or the scheduler's exec into job jobID, as connect allows.
 //   - A run behind a gate is reached at the app's socket, or at the gate's port with its token when the socket does not answer. The gate opens that port when asked.
 //   - Dialing happens outside the registry lock, and concurrent Open() calls for the same ID are deduplicated via the pending set.
+//   - A helper that ended is not opened, also when it ends while its tunnel is being dialed.
 func (r *proxyRegistry) Open(id, name, mode, node string, port int, connect, jobID string, end time.Time) {
 	r.mu.Lock()
+	if _, ok := r.ended[id]; ok {
+		r.mu.Unlock()
+		return
+	}
 	if _, ok := r.entries[id]; ok {
 		r.mu.Unlock()
 		return
@@ -210,7 +217,8 @@ func (r *proxyRegistry) Open(id, name, mode, node string, port int, connect, job
 
 		r.mu.Lock()
 		delete(r.pending, id)
-		if _, ok := r.entries[id]; !ok {
+		_, ended := r.ended[id]
+		if _, ok := r.entries[id]; !ok && !ended {
 			r.entries[id] = &proxyEntry{
 				rp: rp, name: name, mode: mode, node: node, port: port, end: end, stop: stop,
 			}
@@ -249,8 +257,9 @@ func (r *proxyRegistry) Open(id, name, mode, node string, port int, connect, job
 		r.failures[id]++
 		return
 	}
-	// Double-check: another goroutine may have opened it while we were dialing.
-	if _, already := r.entries[id]; already {
+	// Double-check: another goroutine may have opened it, or the helper may have ended, while we were dialing.
+	_, already := r.entries[id]
+	if _, ended := r.ended[id]; already || ended {
 		stop()
 		return
 	}
@@ -415,6 +424,14 @@ func (r *proxyRegistry) Close(id string) {
 	if entry != nil && entry.stop != nil {
 		entry.stop()
 	}
+}
+
+// End closes the proxy of a helper that ended and lets no Open bring it back.
+func (r *proxyRegistry) End(id string) {
+	r.mu.Lock()
+	r.ended[id] = struct{}{}
+	r.mu.Unlock()
+	r.Close(id)
 }
 
 // CloseAll closes every open proxy, so a shutting-down server leaves no tunnel behind.

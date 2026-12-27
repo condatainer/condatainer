@@ -621,7 +621,7 @@ func privateParentScript(parent string) string {
 		"chmod 700 \"$_cnt_tmp_parent\"\n"
 }
 
-// pruneStaleTmpdirs removes leftover /tmp/cnt-$USER/{id} dirs for helpers that are marked done in history.
+// pruneStaleTmpdirs removes leftover /tmp/cnt-$USER/{id} dirs for helpers that history marks as finished.
 //   - Handles SIGKILL leaks where the bash wrapper's trap never fired.
 //   - Called in a goroutine — errors are ignored.
 func pruneStaleTmpdirs() {
@@ -636,7 +636,7 @@ func pruneStaleTmpdirs() {
 		}
 		id := e.Name()
 		run := HistoryEntryForID(id)
-		if run != nil && run.Status == "done" {
+		if run != nil && !isActiveStatus(run.Status) {
 			os.RemoveAll(filepath.Join(parentDir, id))
 		}
 	}
@@ -713,6 +713,9 @@ func buildHelperScriptSpecs(name, cwd, account, partition string, excludeNodes [
 // copiedScriptName is the helper script's name in the run's state dir.
 const copiedScriptName = "script"
 
+// wrapperName is the name of a headless run's job script in the run's state dir.
+const wrapperName = "job.sh"
+
 // copyScript copies the helper script into the state dir, so the run uses the script as it was submitted.
 //   - The script must start with an allowed interpreter line.
 //   - The copy is not made executable: the interpreter reads it.
@@ -751,7 +754,7 @@ func generateWrapper(id, name, cwd, scriptPath, stateDir, account, partition str
 
 	// Headless: plain bash script in the state dir.
 	if sched == nil || !sched.IsAvailable() {
-		shPath := filepath.Join(stateDir, "job.sh")
+		shPath := filepath.Join(stateDir, wrapperName)
 		f, err := utils.CreateFileWritable(shPath)
 		if err != nil {
 			return "", err

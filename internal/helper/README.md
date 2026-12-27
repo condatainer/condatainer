@@ -156,10 +156,13 @@ Runs the lifecycle of a helper service job: resolve params, check overlays, subm
 ## Stopping
 
 - A stop is a SIGTERM to the wrapper. The scheduler's cancel signals only the batch shell, and headless runs signal the process group.
+  - A headless process is signalled only when its command line names the run, since a process id is used again.
+  - A run with no lock record is refused for its first minute, since a network disk shows a new file late. After that its wrapper is taken as gone.
   - A failed SLURM cancel is a stop only when the job is gone by `squeue`. If the controller does not answer, the run stays active and ends at its real end time.
 - The wrapper runs the container in the background and `wait`s, since bash defers a trap while a foreground command runs.
 - Its trap forwards TERM to `condatainer exec` and keeps waiting, so images are unmounted before `done` is recorded (exit code 130).
 - Only 130 and 143 count as a stop. Another code above 128 is a failure: 137 is often a memory limit, and Apptainer gives 255 for a container it cannot start.
+- A run that ends with no exit code recorded is a failure, since its wrapper was killed. It is `done` when it never left the queue, its time was up or the user stopped it.
 - `--stop-grace` is `stopGraceSecs`, kept inside the scheduler's TERM-to-KILL delay.
   - Killing a writable image's `fuse2fs` mount leaves the image needing recovery.
   - Nothing in the wrapper kills the container before that delay expires.

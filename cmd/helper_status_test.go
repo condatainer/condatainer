@@ -25,7 +25,8 @@ func helperListEnv(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pid, _ := json.Marshal(config.ServerState{Host: "h", Port: 4321, PID: os.Getpid()})
+	serverPID, _ := waitingServer(t)
+	pid, _ := json.Marshal(config.ServerState{Host: "h", Port: 4321, PID: serverPID})
 	pidFile := config.GetServerPidFilePath()
 	if err := os.MkdirAll(config.GetUserStateDir(), 0o755); err != nil {
 		t.Fatal(err)
@@ -64,6 +65,18 @@ func TestHelperStatusPrintsLinksWithTheToken(t *testing.T) {
 	}
 	if !strings.Contains(out, "  └─ https://vscode.dev/tunnel/abc\n") {
 		t.Errorf("the external link was changed:\n%s", out)
+	}
+}
+
+// A server that was killed leaves its PID file, and its port gives no link.
+func TestHelperStatusPrintsNoLinkOfADeadServer(t *testing.T) {
+	helperListEnv(t)
+	dead, _ := json.Marshal(config.ServerState{Host: "h", Port: 4321, PID: os.Getpid()})
+	if err := os.WriteFile(config.GetServerPidFilePath(), dead, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out := statusOutput(t, "", 0, 0); strings.Contains(out, "4321") {
+		t.Errorf("a link of a server that does not run:\n%s", out)
 	}
 }
 

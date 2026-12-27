@@ -200,8 +200,15 @@ func (r *HelperRun) ApplyStart(st *StartState) {
 }
 
 // ApplyReady records the service a ready run offers. The node of a "start" event stays: it is
-// the scheduler's name, while the ready node is only the address a tunnel dials.
+// the scheduler's name, while the ready node is only the address a tunnel dials. Its time stays too,
+// since the walltime counts from it. A run that ended stays as it is.
 func (r *HelperRun) ApplyReady(rs *ReadyState) {
+	if r.EndedAt != nil {
+		return
+	}
+	if r.Status == "pending" {
+		r.StartedAt = rs.Timestamp
+	}
 	r.Status = "running"
 	if r.Node == "" {
 		r.Node = rs.Node
@@ -209,7 +216,6 @@ func (r *HelperRun) ApplyReady(rs *ReadyState) {
 	r.Port = rs.Port
 	r.URLPath = rs.URLPath
 	r.ExternalURL = rs.ExternalURL
-	r.StartedAt = rs.Timestamp
 	r.WalltimeSecs = rs.WalltimeSec
 }
 
@@ -723,6 +729,22 @@ func EndStatus(exitCode int) string {
 	return "failed"
 }
 
+// exitKilled is the exit code of a process ended by SIGKILL.
+const exitKilled = 137
+
+// LostExitCode is the exit code of a run that ended at endedAt and recorded none.
+//   - It is 0 for a run that never left the queue, and for one that ended when its time was up. end is that time, or zero when it is unknown.
+//   - Any other was killed, such as by a memory limit or a node that crashed.
+//   - A run found ended within lostSlack of its end counts as out of time, since the clocks of two nodes differ.
+func LostExitCode(status string, end, endedAt time.Time) int {
+	if status == "pending" || !end.IsZero() && endedAt.After(end.Add(-lostSlack)) {
+		return 0
+	}
+	return exitKilled
+}
+
+const lostSlack = time.Minute
+
 // RunningHelpers returns the runs with an active status that are still alive, and closes the record of one that ended.
 //   - A run ended when it wrote a done event, when its walltime ran out, or when its headless lock is released.
 //   - A queued run has no walltime yet. It ended only when the scheduler no longer has its job.
@@ -759,7 +781,8 @@ func RunningHelpers(name string) ([]*HelperRun, error) {
 		// Headless: a released lock with no done event means the wrapper was killed.
 		if r.Headless() {
 			if live, _ := HeadlessLiveness(r.ID); live == LivenessGone {
-				_ = UpdateHistoryStatus(r.ID, "done", time.Now())
+				now := time.Now()
+				_ = UpdateHistoryStatus(r.ID, EndStatus(LostExitCode(r.Status, r.EstimatedEnd(), now)), now)
 				continue
 			}
 		}

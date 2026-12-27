@@ -1,7 +1,10 @@
 package cmd
 
 import (
+	"errors"
+	"net"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/condatainer/condatainer/internal/config"
@@ -91,5 +94,26 @@ func TestStartServerOnPort(t *testing.T) {
 				t.Errorf("saved port = %d, want %d", got, want)
 			}
 		})
+	}
+}
+
+// A restart on a port another program has is refused while the server still runs. The server's own port is not in its way.
+func TestRestartChecksTheNewPortFirst(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	busy := ln.Addr().(*net.TCPAddr).Port
+	pid, _ := waitingServer(t)
+
+	if err := checkRestartPort(&config.ServerState{Port: 1, PID: pid}, busy); !errors.Is(err, server.ErrPortInUse) || !strings.Contains(err.Error(), "--port") {
+		t.Errorf("a busy port: %v, want ErrPortInUse and --port", err)
+	}
+	if err := checkRestartPort(&config.ServerState{Port: busy, PID: pid}, busy); err != nil {
+		t.Errorf("the server's own port: %v", err)
+	}
+	if err := checkRestartPort(nil, 0); err != nil {
+		t.Errorf("no port asked for: %v", err)
 	}
 }

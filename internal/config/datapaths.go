@@ -773,8 +773,8 @@ func GetServerWorkerLogPath() string {
 	return filepath.Join(stateDir, "server-worker-"+host+".log")
 }
 
-// GetRunningServerPort returns the port of the currently running server on this host,
-// reading it directly from the PID file. Returns 0 if the server is not running.
+// GetRunningServerPort returns the port of the server that runs on this host, or 0 when none does.
+// A server that was killed leaves its PID file, so the process is checked too.
 func GetRunningServerPort() int {
 	pidFile := GetServerPidFilePath()
 	if pidFile == "" {
@@ -785,7 +785,7 @@ func GetRunningServerPort() int {
 		return 0
 	}
 	var ss ServerState
-	if err := json.Unmarshal(data, &ss); err != nil {
+	if err := json.Unmarshal(data, &ss); err != nil || !ss.Proc().RunsHere() {
 		return 0
 	}
 	return ss.Port

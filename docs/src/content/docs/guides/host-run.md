@@ -97,7 +97,7 @@ condatainer host-run --stdin sbatch < job.sh    # SLURM: read the job script fro
 ## Safety and Limits
 
 - Any program in the container can run any command as you on the host through `host-run`. Choose the launches that have it with `host_run.launch`.
-- Closing `host-run`, for example with Ctrl-C, stops the command on the host. Over `ssh`, the command on the other node may keep running.
+- Closing `host-run`, for example with Ctrl-C, stops the command and what it started on the host. Over `ssh`, the command on the other node may keep running.
 
 ## If It Does Not Work
 

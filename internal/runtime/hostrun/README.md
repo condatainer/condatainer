@@ -58,8 +58,9 @@ The relay that lets a program in a container run a command on the host.
 - Standard input is sent only with `--stdin`, up to 1 MiB.
   - A caller whose stdin is an open pipe that never closes cannot hang a call.
 - A command is run directly, never through a shell.
+- It runs in a session of its own, so a stop reaches its children. It has no terminal, so a program that asks a question there fails instead of waiting.
 - The working directory is the container's. A directory missing on the host is an error.
-- Closing the client stops the command. Over `ssh` that stops the local `ssh`, and the remote command may keep running.
+- Closing the client stops the command and what it started. Over `ssh` that stops the local `ssh`, and the remote command may keep running.
 
 ## Protocol
 

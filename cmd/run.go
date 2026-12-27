@@ -430,6 +430,9 @@ func runScript(cmd *cobra.Command, args []string) error {
 	if runDryRun {
 		warnIgnoredRunFlags(cmd.Flags(), scriptSpecs)
 		reasons := dryRunRefusals(cmd.Context(), contentScript, header, scriptSpecs, arraySpec, projectRun, needsJob)
+		if err := checkRunDirs(contentScript, projectRun); err != nil {
+			reasons = append(reasons, err.Error())
+		}
 		printDryRunSummary(cmd.Context(), header, contentScript, originScriptPath, scriptSpecs, scriptArgs, arraySpec, projectRun, len(reasons) == 0)
 		if len(reasons) > 0 {
 			return fmt.Errorf("the run would not start: %s", strings.Join(reasons, "; "))
@@ -439,6 +442,9 @@ func runScript(cmd *cobra.Command, args []string) error {
 
 	if reasons := runRefusals(header, scriptSpecs, arraySpec, needsJob); len(reasons) > 0 {
 		ExitWithError("the run cannot start: %s", strings.Join(reasons, "; "))
+	}
+	if err := checkRunDirs(contentScript, projectRun); err != nil {
+		return err
 	}
 	warnIgnoredRunFlags(cmd.Flags(), scriptSpecs)
 	// A run that starts here fills in its #BIND: lines. A submitted job fills them in on its node.
@@ -1127,7 +1133,18 @@ func liveJobResourceEnvSettings() []string {
 //   - The script's directory and the project root come first, then the configured binds, then those of #BIND: and --bind.
 //   - An empty projectRoot is a run outside a project.
 func localBinds(scriptDir, projectRoot string, configured, own []string) []string {
-	return slices.Concat([]string{scriptDir, projectRoot}, configured, own)
+	return slices.Concat(container.NamedDirBinds(scriptDir), container.NamedDirBinds(projectRoot), configured, own)
+}
+
+// checkRunDirs refuses a script, a project or a current directory whose path cannot be mounted.
+//   - It is checked before a job is submitted, since the job starts in the same directory.
+func checkRunDirs(script string, projectRun *projectContext) error {
+	dirs := []string{filepath.Dir(script)}
+	if projectRun != nil {
+		dirs = append(dirs, projectRun.Root)
+	}
+	binds, _ := resolveConfigBinds()
+	return container.CheckDirs(binds, dirs...)
 }
 
 // runLocally executes the script in the container with the given overlays.

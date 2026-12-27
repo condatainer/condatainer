@@ -111,9 +111,11 @@ Root selection has already run, so ordering never decides which overlay becomes 
 - A `--bind` to the container path of a `#BIND:` line replaces it, and the rest of that line's variables are not checked. So a flag can stand in for a line whose host variable is not set.
 - A `#BIND:` is filled in where the container starts. A submission checks no variable, since one may exist only on the node.
 - A `--bind` is never filled in. The user's own shell has read it.
-- A temp directory or `$SCRATCH` behind a symlink is bound at its real path and at the named one. The variable still holds the named one, and the folder with the link may not be mounted.
+- An automatic bind behind a symlink is bound at its real path and at the named one: the current directory, the script's directory, the project root, `$SCRATCH` and the temp directories.
+  - The command or the variable still holds the named one, and the folder with the link may not be mounted.
   - One that is not there is skipped. A site profile may set it on hosts that do not have it.
-- The current directory is not bound when it is `/`.
+- `/` is not bound as an automatic bind.
+- The current directory, the script's directory and the project root are refused with a comma or a colon in the path, at which Apptainer splits a bind. One with a comma passes when a parent is mounted.
 - A host path is followed through symlinks. A written container path is kept as written, and the target is not bound a second time.
 - `ro` on a bind whose container path is a link cannot be relied on. When the folder holding the link is mounted, the link is already there. Protecting files takes a read-only bind of their real path.
 - `#WRITABLE:` and `#FAKEROOT:` are flags, read from the script that runs. A job re-reads them, so they are never forwarded as flags.

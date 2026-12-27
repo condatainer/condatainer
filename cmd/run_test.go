@@ -955,13 +955,33 @@ func TestBindVariablesAreCheckedWhereTheRunStarts(t *testing.T) {
 
 // A configured bind or --bind at the container path of the script's directory or the project root replaces it.
 func TestOwnBindsReplaceTheScriptDirAndProjectRoot(t *testing.T) {
-	got := container.DeduplicateBindPaths(localBinds("/cnt-t/scripts", "/cnt-t/project",
-		[]string{"/cnt-t/site:/cnt-t/scripts"}, []string{"/cnt-t/mine:/cnt-t/project:ro"}))
-	if want := []string{"/cnt-t/site:/cnt-t/scripts", "/cnt-t/mine:/cnt-t/project:ro"}; !slices.Equal(got, want) {
+	scripts, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := container.DeduplicateBindPaths(localBinds(scripts, root,
+		[]string{"/cnt-t/site:" + scripts}, []string{"/cnt-t/mine:" + root + ":ro"}))
+	if want := []string{"/cnt-t/site:" + scripts, "/cnt-t/mine:" + root + ":ro"}; !slices.Equal(got, want) {
 		t.Errorf("binds = %q, want %q", got, want)
 	}
-	got = container.DeduplicateBindPaths(localBinds("/cnt-t/scripts", "", nil, nil))
-	if want := []string{"/cnt-t/scripts"}; !slices.Equal(got, want) {
-		t.Errorf("outside a project: binds = %q, want %q", got, want)
+	if got = localBinds(scripts, "", nil, nil); !slices.Equal(got, []string{scripts}) {
+		t.Errorf("outside a project: binds = %q, want only the script's directory", got)
+	}
+}
+
+func TestCheckRunDirs(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "a:b")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkRunDirs(filepath.Join(dir, "run.sh"), nil); !errors.Is(err, container.ErrDirPath) {
+		t.Errorf("the script's directory: err = %v, want it refused", err)
+	}
+	if err := checkRunDirs("/bin/x.sh", &projectContext{Root: dir}); !errors.Is(err, container.ErrDirPath) {
+		t.Errorf("the project root: err = %v, want it refused", err)
 	}
 }

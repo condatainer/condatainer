@@ -170,6 +170,9 @@ func Setup(cfg SetupConfig) (*SetupResult, error) {
 	// Build bind paths
 	var bindPaths []string
 	if !cfg.Isolated {
+		if err := CheckDirs(cfg.BindPaths); err != nil {
+			return nil, err
+		}
 		bindPaths = BindPaths()
 	}
 	bindPaths = append(bindPaths, cfg.BindPaths...)

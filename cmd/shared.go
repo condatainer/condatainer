@@ -273,23 +273,31 @@ func normalizeFilters(filters []string) []string {
 //   - One that is no bind, uses a variable that cannot be used, or names a host path missing here is skipped with a warning, since the same config serves hosts that differ.
 //   - They go after the automatic binds and before --bind, so an explicit flag wins.
 func configBinds() []string {
-	var out []string
+	binds, skipped := resolveConfigBinds()
+	for _, reason := range skipped {
+		utils.PrintWarning("Bind %s", reason)
+	}
+	return binds
+}
+
+// resolveConfigBinds is configBinds with nothing printed. skipped says why each bind left out was.
+func resolveConfigBinds() (binds, skipped []string) {
 	for _, spec := range slices.Concat(container.Binds(), container.EnvBinds()) {
 		bind, err := mount.ParseVarBind(spec)
 		if err == nil {
 			bind, err = bind.Fill(os.LookupEnv)
 		}
 		if err != nil {
-			utils.PrintWarning("Bind %s skipped: %v", spec, err)
+			skipped = append(skipped, fmt.Sprintf("%s skipped: %v", spec, err))
 			continue
 		}
 		if err := utils.CheckPath(bind.Host); err != nil {
-			utils.PrintWarning("Bind %s skipped: %s %v", spec, bind.Host, err)
+			skipped = append(skipped, fmt.Sprintf("%s skipped: %s %v", spec, bind.Host, err))
 			continue
 		}
-		out = append(out, bind.String())
+		binds = append(binds, bind.String())
 	}
-	return out
+	return binds, skipped
 }
 
 // errNotEnvSetting marks a --env value that sets no variable.

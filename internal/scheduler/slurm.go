@@ -46,7 +46,7 @@ var slurmKind = &Kind{
 
 var emitMem = settings.Bool("scheduler.slurm.emit_mem",
 
-	settings.Default(true), settings.Order(9),
+	settings.Default(true), settings.Order(10),
 	settings.Help("Write --mem or --mem-per-cpu in generated Slurm scripts. Turn off where memory is not a scheduled resource."))
 
 // slurmBlacklistedFlags lists SLURM directives that change the CPUs, tasks or nodes a job gets in a

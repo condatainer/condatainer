@@ -14,6 +14,9 @@ var (
 	// ErrSchedulerBin indicates that scheduler.bin names a command that cannot be run here
 	ErrSchedulerBin = errors.New("scheduler.bin cannot be run here")
 
+	// ErrSchedulerType indicates that scheduler.bin is the submit command of another scheduler than scheduler.type
+	ErrSchedulerType = errors.New("scheduler.bin and scheduler.type do not match")
+
 	// ErrSchedulerUnsupported indicates a submit command of a scheduler with no support
 	ErrSchedulerUnsupported = errors.New("scheduler not supported")
 

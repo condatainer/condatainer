@@ -122,6 +122,7 @@ func TestRegisteredKeyNames(t *testing.T) {
 		"scheduler.submit_job CNT_CONFIG_SCHEDULER_SUBMIT_JOB",
 		"scheduler.time CNT_CONFIG_SCHEDULER_TIME",
 		"scheduler.timeout CNT_CONFIG_SCHEDULER_TIMEOUT",
+		"scheduler.type CNT_CONFIG_SCHEDULER_TYPE",
 		"server.download_warn_files CNT_CONFIG_SERVER_DOWNLOAD_WARN_FILES",
 		"server.download_warn_size CNT_CONFIG_SERVER_DOWNLOAD_WARN_SIZE",
 		"server.helper_url CNT_CONFIG_SERVER_HELPER_URL",

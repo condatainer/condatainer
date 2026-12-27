@@ -251,7 +251,26 @@ Both sides.
   - A file that is not here is a warning, not a refusal. A host path can be missing inside a container.
   - Its type still decides what a script is translated for, so a container agrees with the host.
 - `config init` does not save the command it finds. The search is fast, and a saved path turns it off after the site moves the scheduler.
-- `qsub` with `SGE_ROOT` set is Grid Engine's. It is refused, since it does not read PBS directives.
+- `scheduler.type` names the scheduler, and its submit command is then taken without a check.
+  - It is for a wrapper that is slow to answer, a machine with two schedulers, and a container without the scheduler's commands.
+  - `config init` does not write it. Two clusters can share a home and have different schedulers.
+  - A `scheduler.bin` of another scheduler is refused, since either setting could be the wrong one.
+
+## Whose `qsub` it is
+
+- PBS, LSF, Torque and Grid Engine each have a `qsub`. Only PBS Pro's and OpenPBS's reads `#PBS` directives as they are written here.
+- `bsub` is looked for before `qsub`, since LSF ships both.
+- `pbs_rstat` beside `qsub` says PBS. Every open PBS release from 14.1.0 to 23.06.06 has it, also in its client package.
+- `qconf` beside it says Grid Engine. `SGE_ROOT` does not, since Debian's package does not set it.
+- Any other `qsub` is run with `--version`, and only `pbs_version` in the answer is PBS. The exit code says nothing, since Torque exits 0.
+- Nothing is saved between commands. The files are found faster than a cache is read, and a cache goes wrong when a site changes its scheduler.
+
+| `qsub --version` of | prints | exit |
+|---|---|---|
+| OpenPBS 23.06.06, PBS Pro 19.0.0 | `pbs_version = 23.06.06` | 0 |
+| Torque 4.2.10 | `Version: 4.2.10` and a commit | 0 |
+| LSF 10.1.0.15 | `No command is specified.` | 255 |
+| Grid Engine, Debian 12 | `invalid option argument "--version"` | 2 |
 
 ## Scheduler commands
 

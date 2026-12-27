@@ -25,10 +25,13 @@ func TestPlainResources(t *testing.T) {
 	}
 }
 
-// withHost makes HostType find the named scheduler binaries, and no others.
+// withHost makes HostType find the named scheduler binaries, and no others. A qsub is PBS's, with pbs_rstat beside it.
 func withHost(t *testing.T, binaries ...string) {
 	t.Helper()
 	dir := t.TempDir()
+	if slices.Contains(binaries, "qsub") {
+		binaries = append(binaries, "pbs_rstat")
+	}
 	for _, name := range binaries {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"), 0o755); err != nil {
 			t.Fatal(err)

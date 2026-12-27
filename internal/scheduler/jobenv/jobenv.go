@@ -41,7 +41,7 @@ var (
 )
 
 // Schedulers are every scheduler, in the order a job's variables are looked up.
-var Schedulers = []Scheduler{Slurm, PBS, LSF, HTCondor}
+var Schedulers = []Scheduler{Slurm, LSF, PBS, HTCondor}
 
 // Owner names whose a job variable of this name is: "CondaTainer", "the scheduler", or "" for neither.
 //   - A scheduler's names are known by prefix only. The names it sets outside one, such as NCPUS, are never complete, so they are no one's here.

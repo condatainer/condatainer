@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"errors"
 	"fmt"
 	"strings"
 
@@ -18,7 +17,8 @@ var schedulerInfoCmd = &cobra.Command{
 	Short:        "Show the job scheduler of this system",
 	Long: `Show the job scheduler that CondaTainer submits jobs to.
 
-It is the one set in scheduler.bin, or the first one found on PATH.
+It is the one set in scheduler.type or scheduler.bin, or the first one found
+on PATH.
 
 - Status is whether a job can be submitted from here.
 - Supports is what else CondaTainer can do with this type of scheduler.`,
@@ -54,7 +54,7 @@ func runSchedulerInfo(cmd *cobra.Command, args []string) error {
 	fmt.Fprintln(out, "Scheduler Information:")
 	if err != nil {
 		reason := ""
-		if !errors.Is(err, scheduler.ErrSchedulerNotFound) || hasHostRelay() {
+		if err != scheduler.ErrSchedulerNotFound { // a bare one says no more than "Not found"
 			reason = " (" + err.Error() + ")"
 		}
 		fmt.Fprintf(out, "  Status:    %s%s\n", utils.StyleError("Not found"), reason)

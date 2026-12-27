@@ -24,7 +24,7 @@ func TestCommandsSkipTheStartUpTheirGroupSkips(t *testing.T) {
 		{[]string{"update"}, false, true},
 		{[]string{"scheduler", "info"}, false, true},
 		{[]string{"search"}, false, true},
-		{[]string{"overlay", "info"}, false, true},
+		{[]string{"overlay", "inspect"}, false, true},
 		{[]string{"overlay", "check"}, false, true},
 		{[]string{"overlay", "chown"}, false, true},
 		{[]string{"overlay", "resize"}, false, true},

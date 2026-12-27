@@ -171,12 +171,12 @@ func runConsole(t *testing.T, args ...string) (string, error) {
 }
 
 // --validate reads a .sqf; anything else is refused before it reads a byte.
-func TestInfoValidateRefusesAnythingButASquashFS(t *testing.T) {
+func TestInspectValidateRefusesAnythingButASquashFS(t *testing.T) {
 	img := filepath.Join(t.TempDir(), "env.img")
 	if err := os.WriteFile(img, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	out, err := runConsole(t, "info", img, "--validate")
+	out, err := runConsole(t, "inspect", img, "--validate")
 	if err == nil {
 		t.Fatalf("--validate accepted an .img:\n%s", out)
 	}
@@ -186,7 +186,7 @@ func TestInfoValidateRefusesAnythingButASquashFS(t *testing.T) {
 }
 
 // A file whose content is not what its extension says is refused before any of its page is printed.
-func TestInfoRefusesAFileOfAnotherFormat(t *testing.T) {
+func TestInspectRefusesAFileOfAnotherFormat(t *testing.T) {
 	for name, want := range map[string]string{
 		"a.sqf": "is not SquashFS",
 		"a.sif": "is not SIF",
@@ -196,7 +196,7 @@ func TestInfoRefusesAFileOfAnotherFormat(t *testing.T) {
 		if err := os.WriteFile(path, []byte("just text"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		out, err := runConsole(t, "info", path, "--validate=false")
+		out, err := runConsole(t, "inspect", path, "--validate=false")
 		if err == nil || !strings.HasSuffix(err.Error(), want) || strings.Contains(out, "Path:") {
 			t.Errorf("%s: err = %v, output %q, want %q and no page", name, err, out, want)
 		}

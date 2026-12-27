@@ -772,7 +772,7 @@ func requireTextScript(path string) error {
 	case utils.IsImg(path):
 		return fmt.Errorf("%s is not a text file; to check an overlay, run `condatainer overlay check %s`", path, path)
 	case utils.IsSqf(path):
-		return fmt.Errorf("%s is not a text file; to check an overlay, run `condatainer info %s --validate`", path, path)
+		return fmt.Errorf("%s is not a text file; to check an overlay, run `condatainer inspect %s --validate`", path, path)
 	}
 	return fmt.Errorf("%s is not a text file", path)
 }

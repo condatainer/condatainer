@@ -43,7 +43,7 @@ var errNoSuchRecipe = errors.New("no recipe is named")
 func runShow(cmd *cobra.Command, args []string) error {
 	ctx := cmd.Context()
 	if utils.IsOverlay(args[0]) || utils.IsSif(args[0]) {
-		return fmt.Errorf("%s is an overlay, not a recipe; use `condatainer info` for an overlay", args[0])
+		return fmt.Errorf("%s is an overlay, not a recipe; use `condatainer inspect` for an overlay", args[0])
 	}
 	cat, err := config.OpenCatalog(ctx)
 	if err != nil {

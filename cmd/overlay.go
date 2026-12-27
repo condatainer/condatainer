@@ -26,7 +26,7 @@ var overlayCmd = &cobra.Command{
 
 func init() {
 	rootCmd.AddCommand(overlayCmd)
-	overlayCmd.AddCommand(overlayCreateCmd, resizeCmd, infoCmd, overlayCheckCmd, chownCmd, exportCmd,
+	overlayCmd.AddCommand(overlayCreateCmd, resizeCmd, overlayInspectCmd, overlayCheckCmd, chownCmd, exportCmd,
 		overlayFreezeCmd, overlayUnfreezeCmd)
 }
 

@@ -386,11 +386,20 @@ Both sides.
   - `qstat -x` with no job history exits 0 and prints nothing on stdout, for a running job too. So `qstat -f` is asked first.
   - `qdel` uses the same codes and words for a job that is gone. A stopped server is exit 111 or 162, by version.
 - A job is taken as gone on the exit status and the words together, since a site can wrap `qstat`.
+- `substate` 91 is a deleted job. Its `Exit_status` is 271, which PBS Pro 19.0.0 also gives a job over its time or memory.
+- A job that never ran has no `Exit_status`. One dropped since its dependency failed has `substate` 92, the same as a success.
 
 ## Queues
 
+- Nodes are read with `pbsnodes -av`. With `-a`, the vnodes of a host are one record that has `<various>` where they differ.
+- The vnodes of a host add up, since one chunk of a job can span them.
+- The queues, the nodes and the server are read as JSON, one call each, at the same time. `qstat` of OpenPBS 23.06.06 takes 0.2 seconds whatever it reads.
+- A queue's own `resources_max` replaces the server's, even when it is the larger one.
+- `resources_max.ncpus` and `.mem` are for one job, so they are not read as the size of a node.
+- A site ties a queue to nodes by `queue` on the node, or by a resource of its own in the queue's `default_chunk`.
+- A queue that only some users, groups or hosts may use is shown as any other. Whether this user is one of them is the server's to say.
 - A node with no `queue` serves every queue that has no node of its own, and one that names a queue serves only that queue. Jobs were run in both cases.
-- `qstat -Qf` lists a disabled queue with `enabled = False`, and `partitions` leaves it out.
+- A queue that is not enabled refuses jobs, and one that is not started takes them and runs none. Both are down for `partitions`.
 
 ## Excluded nodes
 

@@ -23,8 +23,7 @@ func TestQueryFailureReportsTheCommandOutput(t *testing.T) {
 		"lsf hosts":        func() error { _, _, err := (&lsfClient{lshostsBin: fake}).getHostResources(ctx); return err },
 		"lsf queues":       func() error { _, err := (&lsfClient{bqueuesBin: fake}).getQueueLimits(ctx, 0, 0, nil); return err },
 		"lsf gpus":         func() error { _, err := (&lsfClient{lshostsBin: fake}).getGpuInfo(ctx); return err },
-		"pbs nodes":        func() error { _, _, err := (&pbsClient{pbsnodesBin: fake}).getNodeInfoByQueue(ctx); return err },
-		"pbs queues":       func() error { _, err := (&pbsClient{qstatBin: fake}).getQueueLimits(ctx); return err },
+		"pbs":              func() error { _, err := (&pbsClient{qstatBin: fake}).ClusterInfo(ctx); return err },
 		"htcondor nodes":   func() error { _, err := (&htcondorClient{condorStatusBin: fake}).getNodeAndGpuInfo(ctx); return err },
 	} {
 		if err := query(); err == nil || !strings.Contains(err.Error(), said) {
@@ -107,23 +106,6 @@ func TestPbsJobIDIsReadApartFromNotes(t *testing.T) {
 	}
 }
 
-func TestPbsDisabledQueueIsLeftOut(t *testing.T) {
-	qstat := fakeTool(t, `cat <<'E'
-Queue: old
-    enabled = False
-    resources_max.walltime = 01:00:00
-    resources_max.ncpus = 4
-
-Queue: work
-    resources_max.ncpus = 8
-    enabled = True
-E`)
-	limits, err := (&pbsClient{qstatBin: qstat}).getQueueLimits(context.Background())
-	if err != nil || len(limits) != 1 || limits[0].Partition != "work" || limits[0].MaxCpusPerNode != 8 {
-		t.Errorf("limits = %+v, %v; want only work with 8 CPUs", limits, err)
-	}
-}
-
 func TestCudaDeviceCountEndsAtNoDevice(t *testing.T) {
 	for value, want := range map[string]int{"0": 1, "0,1": 2, "GPU-a,GPU-b": 2, "NoDevFiles": 0, "-1": 0, "0,-1,1": 1} {
 		t.Setenv("CUDA_VISIBLE_DEVICES", value)
@@ -147,52 +129,5 @@ func TestClusterInfoFailureIsNotRemembered(t *testing.T) {
 	condor.condorStatusBin = fakeTool(t, "echo 8 16000 undefined node1")
 	if info, err := condor.ClusterInfo(context.Background()); err != nil || info.MaxCpusPerNode != 8 {
 		t.Errorf("after the pool came back: %+v, %v", info, err)
-	}
-}
-
-func TestPbsQueuesKeepWhatTheNodesDoNotTell(t *testing.T) {
-	pbs := &pbsClient{
-		pbsnodesBin: fakeTool(t, "exit 1"),
-		qstatBin:    fakeTool(t, "echo 'Queue: work'; echo '    enabled = True'"),
-	}
-	info, err := pbs.ClusterInfo(context.Background())
-	if err != nil || len(info.Limits) != 1 {
-		t.Errorf("info = %+v, %v; want the queue", info, err)
-	}
-	if pbs.cachedClusterInfo != nil {
-		t.Error("a partial answer is remembered")
-	}
-}
-
-func TestPbsNodeWithNoQueueServesTheOtherQueues(t *testing.T) {
-	pbs := &pbsClient{
-		pbsnodesBin: fakeTool(t, `cat <<'E'
-n1
-     state = free
-     resources_available.ncpus = 32
-     resources_available.mem = 64gb
-     resources_available.ngpus = 2
-
-n2
-     state = free
-     queue = own
-     resources_available.ncpus = 8
-     resources_available.mem = 16gb
-E`),
-		qstatBin: fakeTool(t, "for q in own work; do echo \"Queue: $q\"; echo '    enabled = True'; done"),
-	}
-	info, err := pbs.ClusterInfo(context.Background())
-	if err != nil || len(info.Limits) != 2 {
-		t.Fatalf("info = %+v, %v", info, err)
-	}
-	own, work := info.Limits[0], info.Limits[1]
-	if own.MaxCpusPerNode != 8 || own.MaxGpus != 0 {
-		t.Errorf("a queue with its own nodes: %+v, want 8 CPUs and no GPU", own)
-	}
-	if work.MaxCpusPerNode != 32 || work.MaxMemMBPerNode != 64*1024 || work.MaxGpus != 2 {
-		t.Errorf("a queue without: %+v, want 32 CPUs, 64 GB and 2 GPUs", work)
-	}
-	if len(info.AvailableGpus) != 1 || info.AvailableGpus[0].Partition != "work" {
-		t.Errorf("GPUs = %+v, want them under work", info.AvailableGpus)
 	}
 }

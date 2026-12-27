@@ -1,15 +1,20 @@
 package scheduler
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"sort"
+	"slices"
+	"strconv"
 	"strings"
+	"sync"
 )
 
 // pbsClient is the Client of PBS.
@@ -157,37 +162,53 @@ func (p *pbsClient) Submit(ctx context.Context, scriptPath string, deps []Depend
 	return jobID, nil
 }
 
-// ClusterInfo retrieves cluster configuration (GPUs, limits)
-// Returns nil if information is not available
+// ClusterInfo reads the nodes, the queues and the server of PBS, each with one call.
+//   - What a failed call would have told is left out, and such an answer is not remembered.
 func (p *pbsClient) ClusterInfo(ctx context.Context) (*ClusterInfo, error) {
 	if p.cachedClusterInfo != nil {
 		return p.cachedClusterInfo, nil
 	}
 
-	info := &ClusterInfo{
-		AvailableGpus: make([]GpuInfo, 0),
-		Limits:        make([]ResourceLimits, 0),
+	var nodes struct {
+		Nodes map[string]pbsNode `json:"nodes"`
 	}
+	var queues struct {
+		Queues map[string]pbsQueue `json:"Queue"`
+	}
+	var server struct {
+		Servers map[string]pbsServer `json:"Server"`
+	}
+	calls := []struct {
+		what, bin, args string
+		into            any
+	}{
+		{"query nodes", p.pbsnodesBin, "-av", &nodes},
+		{"query queues", p.qstatBin, "-Qf", &queues},
+		{"query server", p.qstatBin, "-Bf", &server},
+	}
+	errs := make([]error, len(calls))
+	var wg sync.WaitGroup
+	for i, c := range calls {
+		if c.bin != "" {
+			wg.Go(func() { errs[i] = readPbsJSON(ctx, c.into, c.what, c.bin, c.args) })
+		}
+	}
+	wg.Wait()
+	failed := slices.DeleteFunc(errs, func(err error) bool { return err == nil })
 
-	var failed []error
-	var nodeInfo map[string]ResourceLimits
-	if p.pbsnodesBin != "" {
-		var err error
-		if nodeInfo, info.AvailableGpus, err = p.getNodeInfoByQueue(ctx); err != nil {
-			failed = append(failed, err)
-		}
-		for _, r := range nodeInfo {
-			info.MaxCpusPerNode = max(info.MaxCpusPerNode, r.MaxCpusPerNode)
-			info.MaxMemMBPerNode = max(info.MaxMemMBPerNode, r.MaxMemMBPerNode)
-		}
+	info := &ClusterInfo{AvailableGpus: []GpuInfo{}, Limits: []ResourceLimits{}}
+	for _, t := range pbsNodeTypes(nodes.Nodes, func(pbsNode) bool { return true }) {
+		info.MaxCpusPerNode = max(info.MaxCpusPerNode, t.Cpus)
+		info.MaxMemMBPerNode = max(info.MaxMemMBPerNode, t.MemMB)
 	}
-	if p.qstatBin != "" {
-		limits, err := p.getQueueLimits(ctx)
-		if err != nil {
-			failed = append(failed, err)
-		} else {
-			info.AvailableGpus = joinPbsNodes(limits, nodeInfo, info.AvailableGpus)
-			info.Limits = limits
+	var defaults pbsServer
+	for _, s := range server.Servers {
+		defaults = s
+	}
+	info.Limits = pbsLimits(queues.Queues, nodes.Nodes, defaults)
+	for _, l := range info.Limits {
+		if l.MaxGpus > 0 {
+			info.AvailableGpus = append(info.AvailableGpus, GpuInfo{Type: "gpu", Total: l.MaxGpus, Partition: l.Partition})
 		}
 	}
 
@@ -200,232 +221,223 @@ func (p *pbsClient) ClusterInfo(ctx context.Context) (*ClusterInfo, error) {
 	return info, nil
 }
 
-// joinPbsNodes gives each queue the size and the GPUs of its nodes, and returns the GPUs with the queue each is in.
-//   - A node that names a queue serves that queue alone, and the queue has no other nodes.
-//   - The nodes that name none, under "" in nodes and gpus, serve every other queue.
-func joinPbsNodes(queues []ResourceLimits, nodes map[string]ResourceLimits, gpus []GpuInfo) []GpuInfo {
-	own := map[string]bool{}
-	for queue := range nodes {
-		own[queue] = true
+// readPbsJSON runs a PBS query with JSON output and decodes it.
+func readPbsJSON(ctx context.Context, into any, what, bin, args string) error {
+	output, err := runCommand(ctx, "PBS", what, bin, args, "-F", "json")
+	if err != nil {
+		return NewClusterError("PBS", what, withOutput(err, output))
 	}
-	for _, gpu := range gpus {
-		own[gpu.Partition] = true
+	// The output holds what the tool printed on stderr too, which comes before or after the document.
+	start := max(bytes.IndexByte(output, '{'), 0)
+	if err := json.NewDecoder(bytes.NewReader(output[start:])).Decode(into); err != nil {
+		return NewClusterError("PBS", what, fmt.Errorf("unreadable output: %w", err))
 	}
-	joined := make([]GpuInfo, 0, len(gpus))
-	for i := range queues {
-		queue := &queues[i]
-		from := queue.Partition
-		if !own[from] {
-			from = ""
-		}
-		if node := nodes[from]; node.MaxCpusPerNode > 0 {
-			queue.MaxCpusPerNode = node.MaxCpusPerNode
-		}
-		if node := nodes[from]; node.MaxMemMBPerNode > 0 {
-			queue.MaxMemMBPerNode = node.MaxMemMBPerNode
-		}
-		for _, gpu := range gpus {
-			if gpu.Partition == from {
-				gpu.Partition = queue.Partition
-				queue.MaxGpus += gpu.Total
-				joined = append(joined, gpu)
-			}
-		}
-	}
-	return joined
+	return nil
 }
 
-// getNodeInfoByQueue queries PBS for node CPU/mem and GPU info in a single pbsnodes -a call.
-// Returns per-queue max CPU/mem and a GPU list. The nodes that name no queue are under "".
-func (p *pbsClient) getNodeInfoByQueue(ctx context.Context) (map[string]ResourceLimits, []GpuInfo, error) {
-	output, err := runCommand(ctx, "PBS", "query-node-info", p.pbsnodesBin, "-a")
-	if err != nil {
-		return nil, nil, NewClusterError("PBS", "query node info", withOutput(err, output))
+// pbsValue is a value of a PBS document, which has a whole number bare and any other value quoted.
+type pbsValue string
+
+func (v *pbsValue) UnmarshalJSON(data []byte) error {
+	var text string
+	if json.Unmarshal(data, &text) != nil {
+		text = string(data)
 	}
-
-	nodeInfo := make(map[string]ResourceLimits)
-	gpuMap := make(map[string]*GpuInfo)
-
-	lines := strings.Split(string(output), "\n")
-	var currentNode string
-	var nodeCpus int
-	var nodeMemKB int64
-	var nodeState string
-	var nodeQueue string
-	var nodeGpus int
-
-	flushNode := func() {
-		if currentNode == "" {
-			return
-		}
-		active := nodeState == "free" || nodeState == "job-exclusive" || strings.Contains(nodeState, "busy")
-
-		// Per-queue max CPU/mem (active nodes only)
-		if active {
-			nodeMB := nodeMemKB / 1024
-			if existing, ok := nodeInfo[nodeQueue]; ok {
-				if nodeCpus > existing.MaxCpusPerNode {
-					existing.MaxCpusPerNode = nodeCpus
-				}
-				if nodeMB > existing.MaxMemMBPerNode {
-					existing.MaxMemMBPerNode = nodeMB
-				}
-				nodeInfo[nodeQueue] = existing
-			} else {
-				nodeInfo[nodeQueue] = ResourceLimits{
-					Partition:       nodeQueue,
-					MaxCpusPerNode:  nodeCpus,
-					MaxMemMBPerNode: nodeMB,
-				}
-			}
-		}
-
-		// GPU info: PBS names no GPU model, and a request carries a count alone, so every GPU is of type gpu.
-		if nodeGpus > 0 {
-			if existing, ok := gpuMap[nodeQueue]; ok {
-				existing.Total += nodeGpus
-			} else {
-				gpuMap[nodeQueue] = &GpuInfo{
-					Type:      "gpu",
-					Total:     nodeGpus,
-					Partition: nodeQueue,
-				}
-			}
-		}
-	}
-
-	for _, line := range lines {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-
-		if !strings.Contains(line, "=") {
-			flushNode()
-			currentNode = line
-			nodeCpus, nodeMemKB, nodeGpus = 0, 0, 0
-			nodeState, nodeQueue = "", ""
-			continue
-		}
-
-		if currentNode == "" {
-			continue
-		}
-
-		parts := strings.SplitN(line, "=", 2)
-		if len(parts) != 2 {
-			continue
-		}
-		key := strings.TrimSpace(parts[0])
-		value := strings.TrimSpace(parts[1])
-
-		switch key {
-		case "state":
-			nodeState = value
-		case "queue":
-			nodeQueue = value
-		case "np", "pcpus":
-			fmt.Sscanf(value, "%d", &nodeCpus)
-		case "resources_available.ncpus":
-			fmt.Sscanf(value, "%d", &nodeCpus)
-		case "resources_available.mem":
-			nodeMemKB, _ = parsePbsMemory(value)
-		case "resources_available.ngpus":
-			fmt.Sscanf(value, "%d", &nodeGpus)
-		}
-	}
-	flushNode()
-
-	gpus := make([]GpuInfo, 0, len(gpuMap))
-	for _, g := range gpuMap {
-		gpus = append(gpus, *g)
-	}
-	return nodeInfo, gpus, nil
+	*v = pbsValue(text)
+	return nil
 }
 
-// getQueueLimits queries PBS for queue resource limits using qstat -Qf.
-func (p *pbsClient) getQueueLimits(ctx context.Context) ([]ResourceLimits, error) {
-	output, err := runCommand(ctx, "PBS", "query-queues", p.qstatBin, "-Qf")
-	if err != nil {
-		return nil, NewClusterError("PBS", "query queues", withOutput(err, output))
-	}
+func (v pbsValue) count() int {
+	n, _ := strconv.Atoi(string(v))
+	return n
+}
 
-	queueLimits := make(map[string]*ResourceLimits)
-	var currentQueue string
+func (v pbsValue) memMB() int64 {
+	kb, _ := parsePbsMemory(string(v))
+	return kb / 1024
+}
 
-	lines := strings.Split(string(output), "\n")
-	for _, line := range lines {
-		// Queue name line starts with "Queue: "
-		if strings.HasPrefix(line, "Queue: ") {
-			currentQueue = strings.TrimSpace(strings.TrimPrefix(line, "Queue:"))
-			if currentQueue != "" {
-				queueLimits[currentQueue] = &ResourceLimits{
-					Partition: currentQueue,
-				}
-			}
-			continue
-		}
+// pbsNode is a vnode, a host or a part of one.
+type pbsNode struct {
+	State     string              `json:"state"`
+	Queue     string              `json:"queue"`
+	Jobs      []pbsValue          `json:"jobs"`
+	Resv      pbsValue            `json:"resv"`
+	Pcpus     pbsValue            `json:"pcpus"`
+	Available map[string]pbsValue `json:"resources_available"`
+	Assigned  map[string]pbsValue `json:"resources_assigned"`
+}
 
-		// Skip if no current queue
-		if currentQueue == "" {
-			continue
-		}
+type pbsQueue struct {
+	Type         string              `json:"queue_type"`
+	Enabled      string              `json:"enabled"`
+	Started      string              `json:"started"`
+	Max          map[string]pbsValue `json:"resources_max"`
+	DefaultChunk map[string]pbsValue `json:"default_chunk"`
+}
 
-		// Parse key = value pairs (indented lines)
-		line = strings.TrimSpace(line)
-		if !strings.Contains(line, "=") {
-			continue
-		}
+type pbsServer struct {
+	DefaultQueue string              `json:"default_queue"`
+	Max          map[string]pbsValue `json:"resources_max"`
+}
 
-		parts := strings.SplitN(line, "=", 2)
-		if len(parts) != 2 {
-			continue
-		}
-
-		key := strings.TrimSpace(parts[0])
-		value := strings.TrimSpace(parts[1])
-		limit := queueLimits[currentQueue]
-
-		switch key {
-		case "resources_max.walltime", "max_walltime":
-			if duration, err := parsePbsWalltime(value); err == nil && duration > 0 {
-				limit.MaxTime = duration
-			}
-		case "resources_max.mem", "max_mem":
-			if memKB, err := parsePbsMemory(value); err == nil && memKB > 0 {
-				memMB := memKB / 1024
-				limit.MaxMemMBPerNode = memMB
-			}
-		case "resources_max.ncpus", "max_ncpus":
-			var cpus int
-			if _, err := fmt.Sscanf(value, "%d", &cpus); err == nil && cpus > 0 {
-				limit.MaxCpusPerNode = cpus
-			}
-		case "resources_available.nodect", "total_nodes":
-			var nodes int
-			if _, err := fmt.Sscanf(value, "%d", &nodes); err == nil && nodes > 0 {
-				limit.MaxNodes = nodes
-			}
-		case "enabled":
-			// Skip disabled queues
-			if value == "False" {
-				delete(queueLimits, currentQueue)
-				currentQueue = ""
-			}
+// up reports whether the vnode works, with jobs or without. Its state can be a list, such as "down,offline".
+func (n pbsNode) up() bool {
+	for state := range strings.SplitSeq(n.State, ",") {
+		switch strings.TrimSpace(state) {
+		case "free", "busy", "job-busy", "job-exclusive", "resv-exclusive":
+		default:
+			return false
 		}
 	}
+	return true
+}
 
-	limits := make([]ResourceLimits, 0, len(queueLimits))
-	for _, limit := range queueLimits {
-		limits = append(limits, *limit)
+// free reports whether the vnode takes more jobs. It may run some.
+func (n pbsNode) free() bool { return n.State == "free" }
+
+func (n pbsNode) cpus() int {
+	if v, ok := n.Available["ncpus"]; ok {
+		return v.count()
+	}
+	return n.Pcpus.count()
+}
+
+// pbsNodeTypes describes the hosts of the vnodes that serve picks, one per host. The vnodes of a host add up.
+//   - A host is up when a vnode of it is, and idle when no job or reservation holds a vnode that is up.
+//   - Only a vnode that takes more jobs has idle CPUs and GPUs.
+//   - PBS names no GPU model, and a request carries a count alone, so every GPU is of type gpu.
+func pbsNodeTypes(nodes map[string]pbsNode, serves func(pbsNode) bool) []NodeType {
+	type host struct {
+		cpus, idleCpus, gpus, idleGpus int
+		memMB                          int64
+		up, held                       bool
+	}
+	hosts := map[string]*host{}
+	for name, n := range nodes {
+		if !serves(n) {
+			continue
+		}
+		if h := string(n.Available["host"]); h != "" {
+			name = h
+		}
+		if hosts[name] == nil {
+			hosts[name] = &host{}
+		}
+		h := hosts[name]
+		cpus, gpus := n.cpus(), n.Available["ngpus"].count()
+		h.cpus, h.gpus, h.memMB = h.cpus+cpus, h.gpus+gpus, h.memMB+n.Available["mem"].memMB()
+		if n.free() {
+			h.idleCpus += max(cpus-n.Assigned["ncpus"].count(), 0)
+			h.idleGpus += max(gpus-n.Assigned["ngpus"].count(), 0)
+		}
+		if n.up() {
+			h.up = true
+			h.held = h.held || !n.free() || len(n.Jobs) > 0
+		}
 	}
 
-	// Sort by queue name for consistent output
-	sort.Slice(limits, func(i, j int) bool {
-		return limits[i].Partition < limits[j].Partition
-	})
+	types := make([]NodeType, 0, len(hosts))
+	for _, name := range slices.Sorted(maps.Keys(hosts)) {
+		h := hosts[name]
+		up, idle := 0, 0
+		if h.up {
+			up = 1
+			if !h.held {
+				idle = 1
+			}
+		}
+		t := NodeType{Nodes: 1, NodesUp: &up, NodesIdle: &idle, CpusIdle: &h.idleCpus, CpusTotal: &h.cpus, Cpus: h.cpus, MemMB: h.memMB}
+		if h.gpus > 0 {
+			t.Gpus = []NodeGpu{{Type: "gpu", PerNode: h.gpus, Idle: &h.idleGpus}}
+		}
+		types = append(types, t)
+	}
+	return types
+}
 
-	return limits, nil
+// pbsChunkAmounts are the resources of a chunk that say how much, not which nodes.
+var pbsChunkAmounts = []string{"ncpus", "mem", "vmem", "ngpus", "mpiprocs", "ompthreads"}
+
+// servesPbsQueue returns whether a vnode runs the jobs of a queue.
+//   - A vnode that names a queue serves that queue alone, and the queue has no other vnodes.
+//   - A queue can send its jobs to the vnodes that offer a resource, such as Qlist=long, in default_chunk.
+//     A resource that no vnode has ties nothing.
+func servesPbsQueue(name string, q pbsQueue, nodes map[string]pbsNode) func(pbsNode) bool {
+	own := false
+	ties := map[string]string{}
+	for _, n := range nodes {
+		own = own || n.Queue == name
+		for key, value := range q.DefaultChunk {
+			if _, has := n.Available[key]; has && !slices.Contains(pbsChunkAmounts, key) {
+				ties[key] = string(value)
+			}
+		}
+	}
+	return func(n pbsNode) bool {
+		if own || n.Queue != "" {
+			return n.Queue == name
+		}
+		for key, want := range ties {
+			offered := strings.Split(string(n.Available[key]), ",")
+			if !slices.ContainsFunc(offered, func(v string) bool { return strings.TrimSpace(v) == want }) {
+				return false
+			}
+		}
+		return true
+	}
+}
+
+// pbsResvQueue matches the name of a reservation's queue in the reservation's ID, R12 in R12.server.
+var pbsResvQueue = regexp.MustCompile(`[RSM][0-9]+`)
+
+// pbsLimits describes the queues, by name.
+//   - A queue is up when it takes jobs and runs them.
+//   - A limit the queue does not set is the server's.
+//   - A routing queue passes jobs on to other queues and has no nodes.
+//   - The queue of a reservation is left out.
+func pbsLimits(queues map[string]pbsQueue, nodes map[string]pbsNode, server pbsServer) []ResourceLimits {
+	resvs := map[string]bool{}
+	for _, n := range nodes {
+		for _, id := range pbsResvQueue.FindAllString(string(n.Resv), -1) {
+			resvs[id] = true
+		}
+	}
+	limits := []ResourceLimits{}
+	for _, name := range slices.Sorted(maps.Keys(queues)) {
+		if resvs[name] {
+			continue
+		}
+		q := queues[name]
+		l := ResourceLimits{Partition: name, State: "up", Default: name == server.DefaultQueue}
+		switch {
+		case q.Enabled != "True":
+			l.State = "disabled"
+		case q.Started != "True":
+			l.State = "stopped"
+		}
+		limit := func(resource string) pbsValue {
+			if v, ok := q.Max[resource]; ok {
+				return v
+			}
+			return server.Max[resource]
+		}
+		l.MaxTime, _ = parsePbsWalltime(string(limit("walltime")))
+		l.MaxNodes = limit("nodect").count()
+		if q.Type != "Route" {
+			l.NodeTypes = pbsNodeTypes(nodes, servesPbsQueue(name, q, nodes))
+		}
+		for _, t := range l.NodeTypes {
+			l.Nodes += t.Nodes
+			l.MaxCpusPerNode = max(l.MaxCpusPerNode, t.Cpus)
+			l.MaxMemMBPerNode = max(l.MaxMemMBPerNode, t.MemMB)
+			for _, g := range t.Gpus {
+				l.MaxGpus += g.PerNode
+			}
+		}
+		limits = append(limits, l)
+	}
+	return limits
 }
 
 // The low byte of a PBS server error is the exit status of qstat.
@@ -463,8 +475,13 @@ func pbsSaid(err error, out []byte, status int, words string) bool {
 	return errors.As(err, &exit) && exit.ExitCode() == status && strings.Contains(string(out), words)
 }
 
+// pbsSubstateDeleted is the substate of a job that ended because a user deleted it.
+const pbsSubstateDeleted = "91"
+
 // pbsJobState reads job_state from qstat -f. A finished job succeeded when its Exit_status is 0.
 //   - B is an array with a task that has started, and S a suspended job.
+//   - F is a job that ended, and X a task that ended in an array that still runs.
+//   - A job without an Exit_status never ran: it was deleted while it waited, or its dependency could not be met.
 func pbsJobState(out string) JobState {
 	fields := map[string]string{}
 	for _, line := range strings.Split(out, "\n") {
@@ -477,8 +494,11 @@ func pbsJobState(out string) JobState {
 		return JobPending
 	case "R", "E", "B", "S":
 		return JobRunning
-	case "C", "F":
-		if fields["Exit_status"] == "0" {
+	case "C", "F", "X":
+		switch {
+		case fields["substate"] == pbsSubstateDeleted || fields["Exit_status"] == "":
+			return JobCancelled
+		case fields["Exit_status"] == "0":
 			return JobSuccess
 		}
 		return JobFailed

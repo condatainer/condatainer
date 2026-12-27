@@ -64,7 +64,9 @@ func TestPbsAndLsfJobState(t *testing.T) {
 	for out, want := range map[string]JobState{
 		pbs("Q", ""): JobPending, pbs("H", ""): JobPending, pbs("R", ""): JobRunning, pbs("E", ""): JobRunning,
 		pbs("B", ""): JobRunning, pbs("S", ""): JobRunning,
-		pbs("F", "    Exit_status = 0\n"): JobSuccess, pbs("F", "    Exit_status = 271\n"): JobFailed, pbs("F", ""): JobFailed,
+		pbs("F", "    Exit_status = 0\n"): JobSuccess, pbs("F", "    Exit_status = 271\n"): JobFailed, pbs("F", ""): JobCancelled,
+		pbs("F", "    substate = 93\n    Exit_status = 271\n"): JobFailed, pbs("F", "    substate = 91\n    Exit_status = 271\n"): JobCancelled,
+		pbs("X", "    substate = 92\n    Exit_status = 0\n"): JobSuccess, pbs("X", "    substate = 93\n    Exit_status = 1\n"): JobFailed,
 		pbs("?", ""): JobUnknown, "": JobUnknown,
 	} {
 		if got := pbsJobState(out); got != want {

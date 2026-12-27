@@ -336,6 +336,7 @@ func survey(ctx context.Context, repository *remote.Repository, tags Tags, ident
 //
 //   - annotations are carried, never read: policy lives in [Publish].
 //   - checked is the file as [Prepare] read it. Another file at the path is refused. Nil skips that.
+//   - The manifest is written under the first tag, so it is never in the repository without one.
 //   - Each architecture is its own manifest, so nothing of another architecture is read or merged.
 func Push(ctx context.Context, artifactPath string, checked os.FileInfo, base, repo string, tags []string, annotations map[string]string) (ocispec.Descriptor, error) {
 	if len(tags) == 0 {
@@ -392,8 +393,8 @@ func Push(ctx context.Context, artifactPath string, checked os.FileInfo, base, r
 	// blob, when a provider's request counter is at its hottest, so it is the
 	// most likely single mutation in a large push to be refused.
 	var manifestDesc ocispec.Descriptor
-	err = retryPolicyFrom(ctx).run(ctx, mutation{verb: verbPublish, attrs: []any{"target", "manifest"}, do: func(ctx context.Context) error {
-		capture := &manifestCapture{Repository: repository}
+	err = retryPolicyFrom(ctx).run(ctx, mutation{verb: verbPublish, attrs: []any{"tag", tags[0]}, do: func(ctx context.Context) error {
+		capture := &manifestCapture{Repository: repository, tag: tags[0]}
 		var packErr error
 		manifestDesc, packErr = oras.PackManifest(ctx, capture, oras.PackManifestVersion1_1, ArtifactTypeOverlay, oras.PackManifestOptions{
 			Layers:              layers,
@@ -405,10 +406,10 @@ func Push(ctx context.Context, artifactPath string, checked os.FileInfo, base, r
 		return packErr
 	}})
 	if err != nil {
-		return ocispec.Descriptor{}, fmt.Errorf("failed to publish manifest: %w", err)
+		return ocispec.Descriptor{}, fmt.Errorf("failed to publish %s: %w", FullRef(base, repo, tags[0]), err)
 	}
 	manifestDesc.ArtifactType = ArtifactTypeOverlay
-	return manifestDesc, tagAll(ctx, repository, base, repo, manifestDesc, tags)
+	return manifestDesc, tagAll(ctx, repository, base, repo, manifestDesc, tags[1:])
 }
 
 // requireSameFile refuses an open artifact that is not the file checked describes.
@@ -423,9 +424,10 @@ func requireSameFile(f *os.File, checked os.FileInfo) error {
 	return nil
 }
 
-// manifestCapture keeps the bytes of the manifest packed through it, so tagging it later reads nothing back.
+// manifestCapture writes the manifest packed through it under tag, and keeps its bytes so another tag reads nothing back.
 type manifestCapture struct {
 	*remote.Repository
+	tag string
 	raw []byte
 }
 
@@ -438,7 +440,7 @@ func (c *manifestCapture) Push(ctx context.Context, expected ocispec.Descriptor,
 		return err
 	}
 	c.raw = raw
-	return c.Repository.Push(ctx, expected, bytes.NewReader(raw))
+	return c.Manifests().PushReference(ctx, expected, bytes.NewReader(raw), c.tag)
 }
 
 // AddTags points tags at the manifest digest that "<base>/<repo>" already holds. Nothing is uploaded.

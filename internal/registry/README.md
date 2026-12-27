@@ -44,7 +44,8 @@ GHCR is the registry these come from.
 The request limit shapes the design.
 
 - Layers are planned by count. They are 2 GiB until the artifact passes 48 GiB, then grow to keep the count near 24.
-- A push costs about two requests per layer and nine more, and each tag is one write.
+- A push costs about two requests per layer and eight more.
+- The manifest and its build tag are one write. Each other tag is one more.
 - A registry's documented layer limit caps the growth, so a very large artifact then gets more layers.
 - Writes are spaced out.
 - A rate limit is waited out, never treated as a failure.
@@ -111,7 +112,8 @@ Storage and lookup are in `internal/credential`. What is particular to registrie
 
 ## Which tags a push writes
 
-- Order is build tag, equivalence tag, name tag. A push that stops part way leaves a tagged manifest.
+- Order is build tag, equivalence tag, name tag.
+- The manifest is written under its build tag. A push that stops part way never leaves an untagged one, which a cleanup would delete.
 - The build tag is the retention anchor. A lock pins a manifest digest, and a registry cleans up untagged versions.
 - The build tag is immutable. Publishing a build whose tag exists uploads nothing and writes the missing tags.
 - The name tag moves to every published build. The build it leaves keeps its own tag.

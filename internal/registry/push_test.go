@@ -639,3 +639,27 @@ func TestPublishRefusesAFileReplacedAfterPrepare(t *testing.T) {
 		t.Errorf("the replaced file was uploaded: %d blobs, %d manifests", len(f.blobs), len(f.content))
 	}
 }
+
+// A registry's cleanup deletes an untagged manifest, so a push never leaves one.
+func TestPublishNeverLeavesAnUntaggedManifest(t *testing.T) {
+	requireSquashfsTools(t)
+	source, m := packImage(t, imageSpec{name: "grch38/genome/gencode49", typ: artifact.TypeData, recipe: "#!/bin/bash\n"})
+	tags := tagsOf(t, m)
+
+	f := newFakeRegistry(t)
+	f.refusePut = tags.Build
+	if _, err := Publish(t.Context(), f.request(source)); err == nil {
+		t.Fatal("a refused build tag was not reported")
+	}
+	if len(f.content) != 0 {
+		t.Errorf("content = %v, want no manifest without its build tag", f.content)
+	}
+
+	f.refusePut = tags.Equiv
+	if _, err := Publish(t.Context(), f.request(source)); err == nil {
+		t.Fatal("a refused equivalence tag was not reported")
+	}
+	if !slices.Equal(f.tags["cnt"], []string{tags.Build}) {
+		t.Errorf("tags = %v, want the build tag alone", f.tags["cnt"])
+	}
+}

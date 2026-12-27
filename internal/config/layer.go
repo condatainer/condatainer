@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -400,7 +401,9 @@ func editLayerFile(path string, edit func(root *yaml.Node) error) error {
 	if err != nil {
 		return fmt.Errorf("failed to write config to %s: %w", path, err)
 	}
-	lock, err := lockWithRetry(f)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	lock, err := utils.WaitLockOpenFile(ctx, f, true, nil)
 	if err != nil {
 		f.Close()
 		return fmt.Errorf("failed to lock config %s: %w", path, err)
@@ -438,15 +441,4 @@ func editLayerFile(path string, edit func(root *yaml.Node) error) error {
 	}
 	utils.ShareWithParentGroup(path)
 	return nil
-}
-
-func lockWithRetry(f *os.File) (*utils.FileLock, error) {
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		lock, err := utils.LockOpenFile(f, true)
-		if err == nil || !errors.Is(err, utils.ErrLockConflict) || time.Now().After(deadline) {
-			return lock, err
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
 }

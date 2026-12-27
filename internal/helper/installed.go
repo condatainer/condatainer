@@ -1,23 +1,19 @@
 package helper
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"time"
 
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
 const (
 	installedFile   = ".installed.json"
-	installedLock   = ".installed.lock"
 	installedSchema = 1
-
-	// installedWait bounds how long an update waits for another writer.
-	installedWait = 10 * time.Second
 )
 
 // ErrInstalledSchema reports an installed record this build does not read.
@@ -39,11 +35,16 @@ type Installed struct {
 //   - The version is read first. A newer one says to update.
 func ReadInstalled(dir string) (*Installed, error) {
 	data, err := os.ReadFile(filepath.Join(dir, installedFile))
-	if os.IsNotExist(err) {
-		return &Installed{SchemaVersion: installedSchema, Helpers: map[string]InstalledEntry{}}, nil
-	}
-	if err != nil {
+	if err != nil && !os.IsNotExist(err) {
 		return nil, err
+	}
+	return parseInstalled(dir, data)
+}
+
+// parseInstalled decodes the content of dir's record. Empty content is an empty record.
+func parseInstalled(dir string, data []byte) (*Installed, error) {
+	if len(bytes.TrimSpace(data)) == 0 {
+		return &Installed{SchemaVersion: installedSchema, Helpers: map[string]InstalledEntry{}}, nil
 	}
 	var rec Installed
 	if err := json.Unmarshal(data, &rec); err != nil {
@@ -82,69 +83,19 @@ func UpdateInstalled(dir string, change func(*Installed) error) error {
 	if err := utils.MkdirAllShared(dir); err != nil {
 		return err
 	}
-	lockPath := filepath.Join(dir, installedLock)
-	if f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, utils.PermFile); err == nil {
-		f.Close() //nolint:errcheck
-	} else {
-		return err
-	}
-	lock, err := lockInstalled(lockPath)
-	if err != nil {
-		return err
-	}
-	defer lock.Close() //nolint:errcheck
-
-	rec, err := ReadInstalled(dir)
-	if err != nil {
-		return err
-	}
-	if err := change(rec); err != nil {
-		return err
-	}
-	return writeInstalled(dir, rec)
-}
-
-func lockInstalled(path string) (*utils.FileLock, error) {
-	deadline := time.Now().Add(installedWait)
-	for {
-		lock, err := utils.AcquireFileLock(path, true)
-		if !errors.Is(err, utils.ErrLockConflict) {
-			return lock, err
+	return utils.UpdateFile(filepath.Join(dir, installedFile), utils.PermFile, func(old []byte) ([]byte, error) {
+		rec, err := parseInstalled(dir, old)
+		if err != nil {
+			return nil, err
 		}
-		if time.Now().After(deadline) {
-			return nil, fmt.Errorf("another process is updating %s", installedFile)
+		if err := change(rec); err != nil {
+			return nil, err
 		}
-		time.Sleep(20 * time.Millisecond)
-	}
-}
-
-func writeInstalled(dir string, rec *Installed) error {
-	rec.SchemaVersion = installedSchema
-	data, err := json.MarshalIndent(rec, "", "  ")
-	if err != nil {
-		return err
-	}
-	staged := filepath.Join(dir, fmt.Sprintf(".installed-%d-%d.json", os.Getpid(), time.Now().UnixNano()))
-	defer os.Remove(staged) //nolint:errcheck
-	f, err := utils.CreateFileWritable(staged)
-	if err != nil {
-		return err
-	}
-	if _, err := f.Write(append(data, '\n')); err != nil {
-		f.Close() //nolint:errcheck
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		f.Close() //nolint:errcheck
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	path := filepath.Join(dir, installedFile)
-	if err := os.Rename(staged, path); err != nil {
-		return err
-	}
-	utils.ShareWithParentGroup(path)
-	return nil
+		rec.SchemaVersion = installedSchema
+		data, err := json.MarshalIndent(rec, "", "  ")
+		if err != nil {
+			return nil, err
+		}
+		return append(data, '\n'), nil
+	})
 }

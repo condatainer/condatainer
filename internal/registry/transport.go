@@ -233,14 +233,16 @@ func (t *inspectTransport) cancelUpload(ctx context.Context, session, authorizat
 }
 
 // uploadSessionURL returns the session a request was finalizing, or "". Only a
-// PUT has one to abandon; the digest query is dropped because the session is
-// addressed without it.
+// PUT has one to abandon. The digest is dropped, and the rest of the query is
+// kept, since some registries carry the session's state in it.
 func uploadSessionURL(req *http.Request) string {
 	if req.Method != http.MethodPut || !strings.Contains(req.URL.Path, "/blobs/upload") {
 		return ""
 	}
 	session := *req.URL
-	session.RawQuery = ""
+	query := session.Query()
+	query.Del("digest")
+	session.RawQuery = query.Encode()
 	return session.String()
 }
 

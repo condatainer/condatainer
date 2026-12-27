@@ -155,7 +155,7 @@ func TestTransportCancelsAnAbandonedUploadSession(t *testing.T) {
 	var deleted, deletedAuth string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodDelete {
-			deleted, deletedAuth = r.URL.Path, r.Header.Get("Authorization")
+			deleted, deletedAuth = r.URL.RequestURI(), r.Header.Get("Authorization")
 			w.WriteHeader(http.StatusAccepted)
 			return
 		}
@@ -163,7 +163,7 @@ func TestTransportCancelsAnAbandonedUploadSession(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	req := newRequest(t, http.MethodPut, srv.URL+"/v2/lab/cnt/blobs/upload/7.abc?digest=sha256%3Adead", nil)
+	req := newRequest(t, http.MethodPut, srv.URL+"/v2/lab/cnt/blobs/upload/7.abc?_state=s1&digest=sha256%3Adead", nil)
 	req.Header.Set("Authorization", "Bearer token-from-the-post")
 	_, failure := roundTrip(t, srv, req)
 
@@ -172,8 +172,8 @@ func TestTransportCancelsAnAbandonedUploadSession(t *testing.T) {
 	}
 	failure.cancel(context.Background())
 
-	if deleted != "/v2/lab/cnt/blobs/upload/7.abc" {
-		t.Errorf("cancelled %q, want the session without its digest query", deleted)
+	if deleted != "/v2/lab/cnt/blobs/upload/7.abc?_state=s1" {
+		t.Errorf("cancelled %q, want the session with its state and without the digest", deleted)
 	}
 	// The credential lives on the failed request and nowhere else by this point.
 	if deletedAuth != "Bearer token-from-the-post" {

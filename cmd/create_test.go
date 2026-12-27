@@ -611,3 +611,29 @@ func TestCheckCondaInputs(t *testing.T) {
 		}
 	}
 }
+
+func TestOneOverlayIsNotBuiltFromTwoChannels(t *testing.T) {
+	for _, tc := range []struct {
+		packages []string
+		refused  bool
+	}{
+		{[]string{"tool/1.0", "tool/1.0"}, false},
+		{[]string{"bioconda::tool/1.0", "bioconda::tool/1.0"}, false},
+		{[]string{"bioconda::tool/1.0", "tool/2.0"}, false},
+		{[]string{"bioconda::tool/1.0", "tool/1.0"}, true},
+		{[]string{"bioconda::tool/1.0", "conda-forge::tool/1.0"}, true},
+	} {
+		given := map[string]string{}
+		var err error
+		for _, pkg := range tc.packages {
+			name := pkg
+			if _, rest, ok := strings.Cut(pkg, "::"); ok {
+				name = rest
+			}
+			err = errors.Join(err, checkOneChannel(given, name, pkg))
+		}
+		if (err != nil) != tc.refused {
+			t.Errorf("%v: err = %v, want refused = %v", tc.packages, err, tc.refused)
+		}
+	}
+}

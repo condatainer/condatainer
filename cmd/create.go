@@ -770,6 +770,7 @@ func buildPackages(ctx context.Context, packages []string) (*build.BuildGraph, i
 	}
 
 	buildObjects := make([]*build.BuildObject, 0, len(packages))
+	given := map[string]string{}
 	for _, pkg := range packages {
 		// A bare template name does not identify an artifact; ask which member.
 		if cat, err := config.OpenCatalog(ctx); err == nil {
@@ -795,6 +796,9 @@ func buildPackages(ctx context.Context, packages []string) (*build.BuildGraph, i
 		name := pkg
 		if _, rest, ok := strings.Cut(pkg, "::"); ok {
 			name = rest
+		}
+		if err := checkOneChannel(given, name, pkg); err != nil {
+			ExitWithError("%v", err)
 		}
 		dir := createDirFor(name, copies, imagesDir)
 
@@ -843,6 +847,27 @@ func buildPackages(ctx context.Context, packages []string) (*build.BuildGraph, i
 		exitOnBuildError(err)
 	}
 	return graph, builtCount(steps)
+}
+
+// checkOneChannel refuses a second package that builds the overlay called name from another channel. given holds the package seen for each name.
+func checkOneChannel(given map[string]string, name, pkg string) error {
+	name = module.Normalize(name)
+	first, ok := given[name]
+	if !ok {
+		given[name] = pkg
+		return nil
+	}
+	channel := func(p string) string {
+		c, _, ok := strings.Cut(p, "::")
+		if !ok {
+			return ""
+		}
+		return c
+	}
+	if channel(first) != channel(pkg) {
+		return fmt.Errorf("%s and %s are the same overlay: give one of them", first, pkg)
+	}
+	return nil
 }
 
 // derivePrefixFromFile returns the prefix --file implies, or "" when the user

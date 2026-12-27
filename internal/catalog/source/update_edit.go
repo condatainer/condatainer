@@ -155,7 +155,7 @@ type listChange struct {
 	keep  []listed
 	fresh []string // to add
 	gone  []string // removed: the source no longer gives them
-	cut   []string // removed: min= or max= excludes them
+	cut   []string // removed: min=, max= or keep= excludes them
 }
 
 // listRule is what decides the change of a list.
@@ -163,6 +163,7 @@ type listRule struct {
 	min, max  string
 	latest    bool // mode=latest: the source reports only the current value
 	ownSource bool // source=dep: the values come from the source's own recipes
+	keep      int  // how many of the newest versions the list holds, 0 for all
 	maxNew    int  // how many values may be added at once, 0 for any number
 }
 
@@ -212,6 +213,13 @@ func (l list) compare(values []string, withdrawn map[string]bool, rule listRule)
 			change.fresh = append(change.fresh, v)
 		}
 	}
+	// A version too old for keep= is never added. The listed ones stay until the downloads have answered.
+	all := slices.Clone(change.keep)
+	for _, v := range change.fresh {
+		all = append(all, listed{value: v})
+	}
+	_, old := newestOf(all, rule.keep)
+	change.fresh = slices.DeleteFunc(change.fresh, func(v string) bool { return slices.Contains(old, v) })
 	return change, suspicious(l.values(), change.fresh, rule.maxNew)
 }
 
@@ -263,6 +271,24 @@ func newest(values []string) string {
 		}
 	}
 	return out
+}
+
+// newestOf splits entries into the n newest, in the order given, and the values of the rest. An n of 0 keeps all.
+func newestOf(entries []listed, n int) (kept []listed, old []string) {
+	if n == 0 || len(entries) <= n {
+		return entries, nil
+	}
+	sorted := slices.Clone(entries)
+	slices.SortStableFunc(sorted, func(a, b listed) int { return utils.CompareVersions(b.value, a.value) })
+	for _, e := range sorted[n:] {
+		old = append(old, e.value)
+	}
+	for _, e := range entries {
+		if !slices.Contains(old, e.value) {
+			kept = append(kept, e)
+		}
+	}
+	return kept, old
 }
 
 // newDefault is the version default= is to name after the list became entries, or "" to leave it.

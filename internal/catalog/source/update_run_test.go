@@ -97,7 +97,19 @@ func TestUpdateAList(t *testing.T) {
 		"latest adds and keeps": {axis: "sort=down values=1.0", gives: "2.0", want: "sort=down values=2.0,1.0",
 			options: "mode=latest", said: "added 2.0"},
 		"a version with a dash is added": {axis: "sort=down values=2024-9", gives: "2024-9 2024-10", want: "sort=down values=2024-10,2024-9", said: "added 2024-10"},
-		"nothing to do":                  {axis: "sort=down values=2.0,1.0", gives: "1.0 2.0", want: "sort=down values=2.0,1.0"},
+		"keep holds the newest": {axis: "sort=down values=4,3", gives: "1 2 3 4 5 6", want: "sort=down values=6,5,4",
+			options: "keep=3", said: "removed 3"},
+		"keep cuts a long list": {axis: "sort=up values=1,2,3,*", gives: "1 2 3", want: "sort=up values=2,3,*",
+			options: "keep=2", said: "removed 1"},
+		"keep fills a short list": {axis: "sort=down values=3", gives: "1 2 3", want: "sort=down values=3,2",
+			options: "keep=2", said: "added 2"},
+		"keep limits what is new": {axis: "sort=down values=1", gives: "1 2 3 4 5 6 7 8 9 10 11 12", want: "sort=down values=12,11",
+			options: "keep=2", said: "added 11, 12"},
+		"keep with latest": {axis: "sort=down values=2.0,1.0", gives: "3.0", want: "sort=down values=3.0,2.0",
+			options: "mode=latest keep=2", said: "removed 1.0"},
+		"keep moves an old default": {axis: "default=1.0 sort=down values=2.0,1.0", gives: "1.0 2.0 3.0",
+			want: "default=2.0 sort=down values=3.0,2.0", options: "keep=2", said: "default 2.0"},
+		"nothing to do": {axis: "sort=down values=2.0,1.0", gives: "1.0 2.0", want: "sort=down values=2.0,1.0"},
 		"what is not a version is not written": {axis: "sort=down values=1.0", gives: "1.0 2;rm 3$(x) 4..5 *",
 			want: "sort=down values=1.0"},
 		"too many gone":   {axis: "sort=down values=6..1", gives: "1 2", want: "sort=down values=6..1", refused: "4 listed values are gone"},
@@ -159,6 +171,16 @@ func TestUpdateLimitOfNewValues(t *testing.T) {
 		if err != nil || res.Failed != tc.failed || len(res.Changed) != tc.changed {
 			t.Errorf("MaxNew %d: failed %d, changed %v, err %v\n%s", tc.maxNew, res.Failed, res.Changed, err, messages(res.Findings))
 		}
+	}
+}
+
+// A version whose download is not there does not push an older one out of a keep= list.
+func TestUpdateKeepAndAMissingDownload(t *testing.T) {
+	text := build("sort=down values=2.0,1.0", "#INPUT: f arch=noarch url=https://example.test/{{v}}.tgz", "#AUTOUPDATE: ph.v source=npm query=q keep=2")
+	dir := tree(t, map[string]string{"recipes/tool-template": text})
+	res := update(t, &fake{versions: map[string]string{"q": "1.0 2.0 3.0"}, missing: []string{"/3.0"}}, dir)
+	if got := read(t, filepath.Join(dir, "recipes/tool-template")); got != text {
+		t.Errorf("got\n%s\n%s", got, messages(res.Findings))
 	}
 }
 

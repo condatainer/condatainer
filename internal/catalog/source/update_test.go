@@ -126,6 +126,8 @@ func TestCheckUpdatesRefuses(t *testing.T) {
 		{KindBuild, "dep.samtools.max update_default=true" + conda, "update_default= is for a list"},
 		{KindBuild, "dep.samtools.max mode=latest" + conda, "mode= is for a list"},
 		{KindBuild, "ph.star mode=newest" + conda, "mode=newest is not latest"},
+		{KindBuild, "dep.samtools.max keep=3" + conda, "keep= is for a list"},
+		{KindBuild, "ph.star keep=0" + conda, "is not a whole number of 1 or more"},
 		{KindBuild, "ph.star query=x", "source= is required"},
 		{KindBuild, "ph.star source=cmd query=x", "source=cmd is not a source"},
 		{KindBuild, "ph.star source=conda", "needs query="},

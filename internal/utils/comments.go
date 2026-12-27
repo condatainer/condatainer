@@ -3,7 +3,6 @@ package utils
 import (
 	"bytes"
 	"regexp"
-	"strings"
 )
 
 // StripComments removes every whole-line comment from a recipe, keeping blank lines
@@ -32,11 +31,12 @@ func StripComments(text []byte) []byte {
 	return out
 }
 
-// ExpandsBuildPrefix reports whether a script reads $CNT_BUILD_PREFIX, where a build writes its payload.
-//   - Comments are stripped first, and both $CNT_BUILD_PREFIX and ${CNT_BUILD_PREFIX} count.
+var buildPrefix = regexp.MustCompile(`\$\{?CNT_BUILD_PREFIX\b`)
+
+// ExpandsBuildPrefix reports whether a script reads $CNT_BUILD_PREFIX outside a comment, where a build writes its payload.
+//   - A form such as ${CNT_BUILD_PREFIX:?} or ${CNT_BUILD_PREFIX%/} reads it too.
 func ExpandsBuildPrefix(text []byte) bool {
-	stripped := string(StripComments(text))
-	return strings.Contains(stripped, "$CNT_BUILD_PREFIX") || strings.Contains(stripped, "${CNT_BUILD_PREFIX}")
+	return buildPrefix.Match(StripComments(text))
 }
 
 var micromambaWord = regexp.MustCompile(`\bmicromamba\b`)

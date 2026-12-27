@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/artifact"
+	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/utils"
 )
@@ -28,13 +29,18 @@ func (rec *Recipe) CheckBuildable() error {
 //   - axesRead is false when a #PH: or #TARGET: line did not read, and then nothing is checked against them.
 //   - varsRead is false when a #VAR: line did not read, and then the vars and the tokens are not checked.
 //   - They are checked when the file is read, so a recipe that breaks one is skipped by a directory source and never reaches a build.
-//   - #TARGET: and #PH: agree, and every {{name}} in a header is a #PH: axis or a #VAR:. A single-brace {name} is refused.
+//   - The #TARGET: of a template follows the character rule of a name, #TARGET: and #PH: agree, and every {{name}} in a header is a #PH: axis or a #VAR:. A single-brace {name} is refused.
 //   - A definition declares #INPUT: only with a %post, which is what reads the file.
 //   - A definition declares no #TEST:. Apptainer builds it from its own bootstrap, so nothing would run one.
 //   - #TYPE: agrees with the type, and #REDISTRIBUTE: is yes or no. A typo read as silence would build or publish what the author did not mean.
 func (rec *Recipe) problems(isDef, axesRead, varsRead bool) []error {
 	var out []error
 	if axesRead {
+		if rec.IsTemplate {
+			if err := module.CheckName(rec.TargetTemplate, true); err != nil {
+				out = append(out, notation.ErrorAt("#TARGET", lineOf(rec.Text, "#TARGET"), "%s: %w", rec.TargetTemplate, err))
+			}
+		}
 		axes := slices.Collect(maps.Keys(rec.Axes))
 		slices.Sort(axes)
 		out = append(out, placeholderProblems(rec)...)

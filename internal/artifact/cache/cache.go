@@ -203,15 +203,7 @@ func (c *Cache) commit(updates []preparedUpdate, forget []string) {
 // Forget eagerly removes path. A later inode replacement would also miss by
 // fingerprint, so a failed cache write remains safe.
 func (c *Cache) Forget(path string) {
-	c.forgetBatch([]string{path})
-}
-
-func (c *Cache) forgetBatch(paths []string) {
-	abs := make([]string, 0, len(paths))
-	for _, path := range paths {
-		abs = append(abs, cleanAbsolute(path))
-	}
-	c.commit(nil, abs)
+	c.commit(nil, []string{cleanAbsolute(path)})
 }
 
 type preparedUpdate struct {
@@ -271,35 +263,6 @@ func (c *Cache) remove(paths []string) bool {
 		}
 	}
 	return removed
-}
-
-// PruneMissing opportunistically removes records whose path is absent or no
-// longer has the recorded fingerprint. It is never needed for correctness.
-func (c *Cache) PruneMissing() int {
-	c.mu.Lock()
-	c.load()
-	snapshot := make(map[string]Record, len(c.records))
-	for path, record := range c.records {
-		snapshot[path] = record
-	}
-	c.mu.Unlock()
-
-	stale := make([]string, 0)
-	for path, record := range snapshot {
-		info, err := os.Lstat(path)
-		if err != nil {
-			stale = append(stale, path)
-			continue
-		}
-		current, ok := fingerprint(info)
-		if !ok || current != record.Fingerprint {
-			stale = append(stale, path)
-		}
-	}
-	if len(stale) != 0 {
-		c.forgetBatch(stale)
-	}
-	return len(stale)
 }
 
 // Lookup implements Access without exposing uncommitted mutations.

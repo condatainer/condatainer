@@ -460,6 +460,42 @@ func TestAnUnkeyedImageIsUnverifiable(t *testing.T) {
 	}
 }
 
+// The keys come from the manifest, so an image whose runtime.json names something else has none.
+func TestRuntimeThatIsNotTheManifestsGivesNoKeys(t *testing.T) {
+	for field, edit := range map[string]func(*meta.Runtime){
+		"name":         func(rt *meta.Runtime) { rt.Name = "other/1" },
+		"type":         func(rt *meta.Runtime) { rt.Type = artifact.TypeApp },
+		"architecture": func(rt *meta.Runtime) { rt.Platform.Arch = meta.ArchNone },
+	} {
+		b := starIndex()
+		b.tamper = func(dir string) {
+			rt := meta.Runtime{
+				SchemaVersion: meta.SchemaVersion, Name: b.name, Type: b.typ,
+				Platform: meta.NativePlatform(), Prefix: meta.Prefix(b.name, b.typ), Env: b.env,
+			}
+			edit(&rt)
+			if err := meta.StageRuntime(dir, rt); err != nil {
+				t.Fatal(err)
+			}
+		}
+		got := read(t, b)
+		if !got.IdentityRef().Empty() || !strings.HasSuffix(got.Unusable(), "does not match the manifest: "+field) {
+			t.Errorf("%s: identity = %q, reason = %q", field, got.Identity, got.Unusable())
+		}
+	}
+}
+
+func TestAnImageWithNoRuntimeHasNoMetadata(t *testing.T) {
+	_, dir := stage(t, starIndex())
+	if err := os.Remove(filepath.Join(dir, meta.RuntimeFileName)); err != nil {
+		t.Fatal(err)
+	}
+	_, err := fromDir(dir, "x.sqf")
+	if got := Reason(err); got != "no CondaTainer metadata" {
+		t.Errorf("reason = %q", got)
+	}
+}
+
 // A frozen environment's variables are in runtime.json alone, so they are not a
 // disagreement.
 func TestASnapshotWithVariablesMatchesItself(t *testing.T) {

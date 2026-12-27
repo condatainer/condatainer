@@ -45,9 +45,9 @@ var (
 	runFakeroot     bool
 	runStdout       string
 	runStderr       string
-	runAfterOK      string
-	runAfterNotOK   string
-	runAfterAny     string
+	runAfterOK      []string
+	runAfterNotOK   []string
+	runAfterAny     []string
 	runCPU          int
 	runMem          string
 	runTime         string
@@ -129,17 +129,18 @@ func warnIgnoredRunFlags(fs *pflag.FlagSet, specs *scheduler.ScriptSpecs) {
 	}
 }
 
-// Reasons --submit is refused. It never falls back to a local run.
+// Reasons a combination of flags is refused. --submit never falls back to a local run.
 var (
 	errSubmitWithNoSubmit   = errors.New("--submit and --no-submit cannot be used together")
 	errSubmitNoScheduler    = errors.New("--submit cannot submit a job")
 	errArrayLimitNeedsArray = errors.New("--array-limit needs --array")
+	errArrayLimitNegative   = errors.New("--array-limit must be 0 or more")
 	errSubmitOnNeedsSubmit  = errors.New("--submit-on picks the node the job is submitted from, so it needs --submit inside a container")
 )
 
 // jobIDRe matches a single scheduler job ID.
-// Slurm/LSF: pure digits. PBS: digits followed by .hostname (e.g. 12345.school.edu). HTCondor: ClusterID.ProcessID (e.g. 12345.0).
-var jobIDRe = regexp.MustCompile(`^\d+(\.\S+)?$`)
+// Slurm/LSF: pure digits. PBS: digits followed by .hostname (e.g. 12345.school.edu), with [] after the digits for an array. HTCondor: ClusterID.ProcessID (e.g. 12345.0).
+var jobIDRe = regexp.MustCompile(`^\d+(\[\d*\])?(\.\S+)?$`)
 
 var runCmd = &cobra.Command{
 	Use:   "run [flags] <script> [script-args...]",
@@ -203,9 +204,9 @@ func init() {
 	runCmd.Flags().BoolVarP(&runWritableImg, "writable", "w", false, "Mount .img overlays as writable (default: read-only)")
 	runCmd.Flags().StringVarP(&runStdout, "output", "o", "", "Override job stdout path (creates parent dir if needed)")
 	runCmd.Flags().StringVarP(&runStderr, "error", "e", "", "Override job stderr path")
-	runCmd.Flags().StringVar(&runAfterOK, "afterok", "", "Run after jobs succeed (colon-separated IDs, e.g. 123:456)")
-	runCmd.Flags().StringVar(&runAfterNotOK, "afternotok", "", "Run after jobs fail (colon-separated IDs)")
-	runCmd.Flags().StringVar(&runAfterAny, "afterany", "", "Run after jobs finish, any outcome (colon-separated IDs)")
+	runCmd.Flags().StringArrayVar(&runAfterOK, "afterok", nil, "Run after jobs succeed (colon-separated IDs, e.g. 123:456; repeatable)")
+	runCmd.Flags().StringArrayVar(&runAfterNotOK, "afternotok", nil, "Run after jobs fail (colon-separated IDs; repeatable)")
+	runCmd.Flags().StringArrayVar(&runAfterAny, "afterany", nil, "Run after jobs finish, any outcome (colon-separated IDs; repeatable)")
 	runCmd.Flags().StringArrayVar(&runEnvSettings, "env", nil, "Set environment variable KEY=VALUE (repeatable)")
 	runCmd.Flags().StringArrayVar(&runSlots, "slot", nil, "Overlay for a #SLOT:, as NAME=OVERLAY (repeatable)")
 	runCmd.Flags().StringSliceVar(&runBindPaths, "bind", nil, "Bind mount HOST[:CONTAINER[:ro|rw]] (repeatable)")
@@ -269,21 +270,8 @@ func runScript(cmd *cobra.Command, args []string) error {
 	if err := applyProjectFlag(runProjectDir); err != nil {
 		return err
 	}
-	for _, flagInfo := range []struct{ name, val string }{
-		{"afterok", runAfterOK},
-		{"afternotok", runAfterNotOK},
-		{"afterany", runAfterAny},
-	} {
-		if cmd.Flags().Changed(flagInfo.name) {
-			if flagInfo.val == "" {
-				ExitWithError("--%s is empty; the upstream job may have failed to submit or run locally", flagInfo.name)
-			}
-			for id := range strings.SplitSeq(flagInfo.val, ":") {
-				if id = strings.TrimSpace(id); !jobIDRe.MatchString(id) {
-					ExitWithError("--%s %q is not a valid job ID", flagInfo.name, id)
-				}
-			}
-		}
+	if err := checkDependencyIDs(); err != nil {
+		ExitWithError("%v", err)
 	}
 
 	if runName != "" {
@@ -542,22 +530,48 @@ func runScript(cmd *cobra.Command, args []string) error {
 // --afternotok and --afterany.
 func runDependencies() []scheduler.Dependency {
 	var deps []scheduler.Dependency
-	for _, flag := range []struct{ val, depType string }{
+	for _, flag := range []struct {
+		values  []string
+		depType string
+	}{
 		{runAfterOK, scheduler.DependencyAfterOK},
 		{runAfterNotOK, scheduler.DependencyAfterNotOK},
 		{runAfterAny, scheduler.DependencyAfterAny},
 	} {
-		var ids []string
-		for id := range strings.SplitSeq(flag.val, ":") {
-			if id = strings.TrimSpace(id); id != "" {
-				ids = append(ids, id)
-			}
-		}
-		if len(ids) > 0 {
+		if ids := splitJobIDs(flag.values); len(ids) > 0 {
 			deps = append(deps, scheduler.Dependency{Type: flag.depType, JobIDs: ids})
 		}
 	}
 	return deps
+}
+
+// splitJobIDs lists the job IDs of a dependency flag's values, each of which holds one or more joined by colons.
+func splitJobIDs(values []string) []string {
+	var ids []string
+	for _, value := range values {
+		for id := range strings.SplitSeq(value, ":") {
+			ids = append(ids, strings.TrimSpace(id))
+		}
+	}
+	return ids
+}
+
+// checkDependencyIDs refuses an --afterok, --afternotok or --afterany value that is empty or holds what is no job ID.
+func checkDependencyIDs() error {
+	for _, flag := range []struct {
+		name   string
+		values []string
+	}{{"afterok", runAfterOK}, {"afternotok", runAfterNotOK}, {"afterany", runAfterAny}} {
+		if slices.Contains(flag.values, "") {
+			return fmt.Errorf("--%s is empty; the upstream job may have failed to submit or run locally", flag.name)
+		}
+		for _, id := range splitJobIDs(flag.values) {
+			if !jobIDRe.MatchString(id) {
+				return fmt.Errorf("--%s %q is not a valid job ID", flag.name, id)
+			}
+		}
+	}
+	return nil
 }
 
 // runInsideContainer is config.IsInsideContainer, replaceable by tests.
@@ -577,6 +591,8 @@ func checkRunFlags(fs *pflag.FlagSet) error {
 		return errSubmitWithNoSubmit
 	case fs.Changed("array-limit") && runArray == "":
 		return errArrayLimitNeedsArray
+	case runArrayLimit < 0:
+		return fmt.Errorf("%w, not %d", errArrayLimitNegative, runArrayLimit)
 	}
 	return nil
 }
@@ -622,7 +638,7 @@ func submitThroughHost(cmd *cobra.Command, args []string) error {
 }
 
 // flagArgv is the flags that were set on the command line, as arguments, except the ones in skip.
-//   - A bool or a value is --name=value, and a list is one --name=value for each element.
+//   - A bool or a value is --name=value, and a list is one --name=value for each element. An empty list is --name=.
 func flagArgv(fs *pflag.FlagSet, skip map[string]bool) []string {
 	var argv []string
 	fs.Visit(func(fl *pflag.Flag) {
@@ -631,7 +647,9 @@ func flagArgv(fs *pflag.FlagSet, skip map[string]bool) []string {
 		}
 		values := []string{fl.Value.String()}
 		if list, ok := fl.Value.(pflag.SliceValue); ok {
-			values = list.GetSlice()
+			if values = list.GetSlice(); len(values) == 0 {
+				values = []string{""}
+			}
 		}
 		for _, v := range values {
 			argv = append(argv, "--"+fl.Name+"="+v)
@@ -865,11 +883,32 @@ func runRefusals(header runscript.Header, specs *scheduler.ScriptSpecs, arraySpe
 	if reason := writableRefusal(specs, arraySpec); reason != "" {
 		reasons = append(reasons, reason)
 	}
+	if willSubmitRun(specs) {
+		reasons = append(reasons, logRefusals(specs)...)
+	}
 	if ranks := getNtasks(specs); ranks > 1 && willSubmitRun(specs) {
 		if scheduler.ActiveScheduler().GetType() == scheduler.SchedulerHTCondor {
 			reasons = append(reasons, fmt.Sprintf("HTCondor runs no job with more than one rank (%d ranks)", ranks))
 		} else if _, ok := detectMpi(); !ok {
 			reasons = append(reasons, fmt.Sprintf("%d ranks need mpiexec, which is not on PATH", ranks))
+		}
+	}
+	return reasons
+}
+
+// logRefusals says which of a job's log paths is a folder.
+//   - PBS and LSF write a file of their own into it, so it is refused only on the others.
+func logRefusals(specs *scheduler.ScriptSpecs) []string {
+	if t := scheduler.ActiveScheduler().GetType(); t == scheduler.SchedulerPBS || t == scheduler.SchedulerLSF {
+		return nil
+	}
+	var reasons []string
+	for _, log := range []struct{ name, written, path string }{
+		{"stdout", specs.Control.Stdout, specs.Control.AbsStdout()},
+		{"stderr", specs.Control.Stderr, specs.Control.AbsStderr()},
+	} {
+		if log.written != "" && (strings.HasSuffix(log.written, "/") || utils.DirExists(log.path)) {
+			reasons = append(reasons, fmt.Sprintf("the job's %s %s is a folder, not a file", log.name, log.written))
 		}
 	}
 	return reasons
@@ -1513,14 +1552,14 @@ func printDryRunJob(originScript string, specs *scheduler.ScriptSpecs, arraySpec
 		}
 		fmt.Println(arrayLine)
 	}
-	if runAfterOK != "" {
-		fmt.Printf("  AfterOK:    %s\n", runAfterOK)
+	if len(runAfterOK) > 0 {
+		fmt.Printf("  AfterOK:    %s\n", strings.Join(splitJobIDs(runAfterOK), ":"))
 	}
-	if runAfterNotOK != "" {
-		fmt.Printf("  AfterNotOK: %s\n", runAfterNotOK)
+	if len(runAfterNotOK) > 0 {
+		fmt.Printf("  AfterNotOK: %s\n", strings.Join(splitJobIDs(runAfterNotOK), ":"))
 	}
-	if runAfterAny != "" {
-		fmt.Printf("  AfterAny:   %s\n", runAfterAny)
+	if len(runAfterAny) > 0 {
+		fmt.Printf("  AfterAny:   %s\n", strings.Join(splitJobIDs(runAfterAny), ":"))
 	}
 
 	// Email Notifications

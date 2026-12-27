@@ -141,4 +141,7 @@ The self-provisioned toolchain: one directory holding micromamba and the Apptain
   - apptainer `>= 1.4`. Below that it cannot mount a zstd-compressed SquashFS.
   - squashfs-tools `>= 4.4`. Below that `mksquashfs` cannot write zstd, and `unsquashfs` has no `-offset`, which reading a SquashFS inside a SIF needs.
 - The floor is read from the binary's own output, not its exit status. `unsquashfs` prints its version and exits 1.
+- A host that cannot load a tool is refused, before any file of that package changes. micromamba is checked for this too.
+  - With an older glibc the loader prints a glibc version, which would read as the tool's.
+  - musl, as on Alpine, has no glibc loader. `gcompat` does not help: apptainer and micromamba use symbols it lacks.
 - The apptainer floor is independent of `runtime/apptainer.CheckZstdSupport`. Checking a bundle must never touch that package's live-apptainer state.

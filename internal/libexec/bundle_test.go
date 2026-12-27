@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -442,6 +443,24 @@ func TestUpdateSkipsTheInstalledMicromambaUnlessForced(t *testing.T) {
 	}
 	if got := micromambaSays(t, dir); got != "2.1.0-0" {
 		t.Errorf("a newer release installed %s, want 2.1.0-0", got)
+	}
+}
+
+func TestUpdateRefusesAMicromambaTheHostCannotLoad(t *testing.T) {
+	dir := withLibexecDir(t)
+	// The stub echoes its tag, which the shell expands to what the loader prints.
+	t.Setenv("LOADER", "Error relocating micromamba: symbol not found")
+	serveMicromamba(t, []string{"$LOADER"}, "")
+	if err := Update(context.Background(), false, PackageMicromamba); !errors.Is(err, ErrUnsupportedLibc) {
+		t.Fatalf("Update() = %v, want ErrUnsupportedLibc", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "bin", "micromamba")); !os.IsNotExist(err) {
+		t.Errorf("a micromamba that cannot run was installed: %v", err)
+	}
+	// The directory is still taken as a place for the toolchain.
+	serveMicromamba(t, []string{"2.1.0-0"}, "")
+	if err := Update(context.Background(), false, PackageMicromamba); err != nil {
+		t.Errorf("Update() after a refused one = %v", err)
 	}
 }
 

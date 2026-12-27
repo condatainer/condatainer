@@ -123,6 +123,9 @@ func installBundle(ctx context.Context, target, version string, force bool) erro
 		return err
 	}
 	if !force && previous.Apptainer == apptainerVersion && (previous.Archive == "" || previous.Archive == digest) {
+		if err := CheckFloor(ctx, filepath.Join(target, "bin", "apptainer"), "apptainer"); errors.Is(err, ErrUnsupportedLibc) {
+			return err
+		}
 		utils.PrintMessage("apptainer %s is already installed.", apptainerVersion)
 		return nil
 	}

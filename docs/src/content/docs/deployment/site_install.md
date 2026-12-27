@@ -11,7 +11,7 @@ A **site install** provides CondaTainer cluster-wide to all users from a central
 ## Prerequisites
 
 Before installing CondaTainer cluster-wide, ensure that the compute and login nodes satisfy:
-- **A recent enough system:** RHEL 8, Ubuntu 20.04 or Debian 10, or newer, or another distribution as recent. The toolchain needs glibc 2.28 and Linux 4.18 or newer.
+- **A recent enough system:** RHEL 8, Ubuntu 20.04 or Debian 10, or newer, or another distribution as recent. The toolchain needs glibc 2.28 and Linux 4.18 or newer. Alpine and other musl systems are not supported.
 - **Unprivileged user namespaces:** Required by container runtimes for unprivileged execution. Ubuntu 24.04 and later blocks them by default, see [Ubuntu 24.04 and later](#ubuntu-2404-and-later).
 - **FUSE support:** The `/dev/fuse` device must be available with read/write permissions for unprivileged users.
 

@@ -1,6 +1,7 @@
 package libexec
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -190,6 +191,8 @@ func installMicromamba(ctx context.Context, target, version string, force bool) 
 	if err := makeDir(bin); err != nil {
 		return notWritable(target, err)
 	}
+	// Only an empty directory is removed, one a failed first install would leave to be taken for a user's own.
+	defer os.Remove(bin) //nolint:errcheck
 	dest := filepath.Join(bin, PackageMicromamba)
 	next, sum := dest+".new", dest+".sha256"
 	defer os.Remove(next) //nolint:errcheck
@@ -209,6 +212,10 @@ func installMicromamba(ctx context.Context, target, version string, force bool) 
 		return err
 	}
 	if err := os.Chmod(next, 0o755); err != nil {
+		return err
+	}
+	out, runErr := exec.CommandContext(ctx, next, versionFlag(PackageMicromamba)).CombinedOutput()
+	if err := loadProblem(next, PackageMicromamba, out, runErr); err != nil {
 		return err
 	}
 	utils.ShareWithParentGroup(next)
@@ -260,6 +267,9 @@ func CheckFloor(ctx context.Context, path, name string) error {
 	}
 	// Exit status is ignored: unsquashfs prints its version and exits 1.
 	out, runErr := exec.CommandContext(ctx, path, versionFlag(name)).CombinedOutput()
+	if err := loadProblem(path, name, out, runErr); err != nil {
+		return err
+	}
 	version := parseVersion(string(out))
 	if version == "" {
 		if runErr != nil {
@@ -275,7 +285,31 @@ func CheckFloor(ctx context.Context, path, name string) error {
 
 var versionPattern = regexp.MustCompile(`(\d+)\.(\d+)(\.\d+)?`)
 
+// ErrUnsupportedLibc indicates a host whose C library cannot run a tool: a glibc older than it was built for, or no glibc.
+var ErrUnsupportedLibc = errors.New("unsupported C library on this host")
+
+// missingGlibc matches what the loader prints in place of running such a tool.
+var missingGlibc = regexp.MustCompile("version `GLIBC_([0-9.]+)' not found")
+
+// loadProblem returns why the tool at path was never started, or nil when it ran. out and runErr are what running it gave.
+//   - A host without glibc has no loader for the tool, and running it says the tool itself does not exist.
+//   - musl with a glibc shim starts loading it and stops at the symbols the shim lacks.
+func loadProblem(path, name string, out []byte, runErr error) error {
+	if m := missingGlibc.FindSubmatch(out); m != nil {
+		return fmt.Errorf("%w: %s needs glibc %s or newer", ErrUnsupportedLibc, name, m[1])
+	}
+	noLoader := errors.Is(runErr, os.ErrNotExist) && utils.FileExists(path)
+	if noLoader || bytes.Contains(out, []byte("Error relocating ")) {
+		return fmt.Errorf("%w: %s needs glibc, which musl systems such as Alpine do not have", ErrUnsupportedLibc, name)
+	}
+	return nil
+}
+
+// parseVersion is the first version in what a tool printed, "" when there is none or the tool could not be loaded.
 func parseVersion(output string) string {
+	if missingGlibc.MatchString(output) {
+		return ""
+	}
 	return versionPattern.FindString(strings.TrimSpace(output))
 }
 

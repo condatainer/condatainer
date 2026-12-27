@@ -49,7 +49,8 @@ func resolveOn(ctx context.Context, ref string, platform *ocispec.Platform) (str
 }
 
 // Normalize expands a short reference the way a container runtime does, so
-// `ubuntu:24.04` and `docker.io/library/ubuntu:24.04` resolve identically.
+// `ubuntu:24.04` and `docker.io/library/ubuntu:24.04` resolve identically. A ref
+// with no tag or digest names latest.
 func Normalize(ref string) (string, error) {
 	ref = strings.TrimSpace(ref)
 	if ref == "" {
@@ -57,6 +58,11 @@ func Normalize(ref string) (string, error) {
 	}
 	if strings.Contains(ref, "://") {
 		return "", fmt.Errorf("%q is a URI, not a registry reference", ref)
+	}
+
+	// Only after the last slash, since a colon before it is a registry port.
+	if !strings.ContainsAny(ref[strings.LastIndex(ref, "/")+1:], ":@") {
+		ref += ":latest"
 	}
 
 	// A leading component is a registry host only if it looks like one, the same

@@ -158,7 +158,8 @@ Where the overlay goes:
 - -n sets the name. -p writes a file instead, such as ./env.sqf.
 - -f without -n or -p writes the overlay next to the file.
 
-- An installed overlay is skipped. -u builds it again.
+- An overlay installed in any layer is skipped. With -l, only that layer counts.
+- -u builds an installed overlay again, over the copy found first.
 - create exits 3 when it submitted build jobs to the scheduler.
 - For the scripts of a project, use project restore, not --needed-by.`,
 	Example: `  condatainer create samtools/1.22
@@ -443,6 +444,45 @@ func getWritableImagesDir() string {
 	return dir
 }
 
+// createCopies are the installed overlays that count for this create, by name: those of --layer, else of every layer, the nearest copy of each.
+func createCopies() (map[string]string, error) {
+	var dirs []string
+	if createLayer != "" {
+		var err error
+		if dirs, err = imageDirsOfLayer(createLayer); err != nil {
+			return nil, err
+		}
+	}
+	// Exact names only: an alias would make a bare name look installed when only <base>/<name> is.
+	scan, _ := image.ScanOverlays(image.ScanOptions{Dirs: dirs})
+	return image.FirstPaths(scan), nil
+}
+
+// createDirFor is the images directory a build of name goes to: the one its installed copy is in, else fallback.
+//   - An update builds over the copy, unless its directory is not writable.
+//   - --store files a build beside any copy, so it takes fallback.
+func createDirFor(name string, copies map[string]string, fallback string) string {
+	path := copies[name]
+	if path == "" || createStore {
+		return fallback
+	}
+	dir := filepath.Dir(path)
+	if createUpdate && !utils.CanWriteToDir(dir) {
+		return fallback
+	}
+	return dir
+}
+
+// namedImagesDir is the images directory the overlay called name goes to, and the installed copies it was chosen from. It exits on failure.
+func namedImagesDir(name string) (string, map[string]string) {
+	fallback := getWritableImagesDir()
+	copies, err := createCopies()
+	if err != nil {
+		ExitWithError("%v", err)
+	}
+	return createDirFor(name, copies, fallback), copies
+}
+
 // readLineWithCompletion reads a line from stdin with tab-completion over completions.
 // Ctrl-C / EOF and context cancellation all return context.Canceled.
 func readLineWithCompletion(ctx context.Context, prompt string, completions []string) (string, error) {
@@ -495,7 +535,11 @@ func resolveTemplateInteractively(ctx context.Context, info *recipe.Entry) (stri
 	tmpl := recipe.NewTemplate(info.TargetTemplate)
 	names := tmpl.Names()
 	chosenVars := make(map[string]string, len(names))
-	defaults := catalog.AxisDefaults(info, build.InstalledVersions(nil))
+	copies, err := createCopies()
+	if err != nil {
+		return "", err
+	}
+	defaults := catalog.AxisDefaults(info, build.VersionsOf(copies))
 
 	for _, key := range names {
 		vals, ok := info.PH[key]
@@ -599,7 +643,7 @@ type createSolved struct {
 }
 
 // solveCreate resolves a create argument to one concrete module: catalog.SolveName, then anaconda.org's package index, so "r", "rstudio-server" and a bare or partial Conda name like "openjdk/17" each land on one version.
-//   - A bare or partial name resolves to the newest installed version it admits, and to the newest anywhere only when none is installed. latest skips the installed ones.
+//   - A bare or partial name resolves to the newest installed version it admits, and to the newest anywhere only when none is installed. With --layer only that layer's count, and latest skips the installed ones.
 //   - A name that landed on an installed version carries the newer version the sources offer, if there is one. Conda is not asked.
 //   - A template's index key that is not a module name is returned as the key, for the variant prompt that follows.
 //   - A channel-annotated name, and a name with a slash before its version that no source answers, are returned unchanged.
@@ -616,7 +660,11 @@ func solveCreate(ctx context.Context, nameVersion string, latest bool) (createSo
 	}
 	var have module.Have
 	if !latest {
-		have = build.InstalledVersions(nil)
+		copies, err := createCopies()
+		if err != nil {
+			return createSolved{Name: normalized}, err
+		}
+		have = build.VersionsOf(copies)
 	}
 	distro := projectDefaultDistro()
 	res, found, err := cat.SolveNameOrFamily(ctx, have, distro, normalized)
@@ -706,6 +754,10 @@ func runCreatePackages(ctx context.Context, packages []string) {
 // buildPackages builds the packages as separate overlays. It returns the graph and how many overlays it builds, pulls or rebuilds, or nil for a dry run.
 func buildPackages(ctx context.Context, packages []string) (*build.BuildGraph, int) {
 	imagesDir := getWritableImagesDir()
+	copies, err := createCopies()
+	if err != nil {
+		ExitWithError("%v", err)
+	}
 
 	buildObjects := make([]*build.BuildObject, 0, len(packages))
 	for _, pkg := range packages {
@@ -730,12 +782,18 @@ func buildPackages(ctx context.Context, packages []string) (*build.BuildGraph, i
 			typedName(pkg, pkg)
 		}
 
+		name := pkg
+		if _, rest, ok := strings.Cut(pkg, "::"); ok {
+			name = rest
+		}
+		dir := createDirFor(name, copies, imagesDir)
+
 		var bo *build.BuildObject
 		var err error
 		if createStore {
-			bo, err = build.NewStoreBuildObject(ctx, pkg, imagesDir, createUpdate)
+			bo, err = build.NewStoreBuildObject(ctx, pkg, dir, createUpdate)
 		} else {
-			bo, err = build.NewBuildObject(ctx, pkg, false, imagesDir, createUpdate)
+			bo, err = build.NewBuildObject(ctx, pkg, false, dir, createUpdate)
 		}
 		if err != nil {
 			exitUnreadable(pkg, err)
@@ -1033,18 +1091,14 @@ func buildExternalSource(ctx context.Context, targetPrefix, source string, isApp
 // Example: condatainer create -n myenv -f environment.yml
 // Example: condatainer create -n myenv -f build.sh
 func runCreateWithName(ctx context.Context, packages []string) {
-	imagesDir := getWritableImagesDir()
-
 	normalizedName := normalizedTargetName()
+	imagesDir, copies := namedImagesDir(normalizedName)
 
-	// Check if already exists (search all paths), skip only when not updating.
+	// Check if already exists, skip only when not updating.
 	// --store is asking for a build filed under its own identity, so an installed
 	// artifact of that name is what it expects to find, not a reason to stop.
 	if !createUpdate && !createStore {
-		// Exact names only: an alias would make a bare name look installed when
-		// only <base>/<name> is.
-		scan, _ := image.ScanOverlays(image.ScanOptions{})
-		if existingPath := image.FirstPaths(scan)[normalizedName]; existingPath != "" {
+		if existingPath := copies[normalizedName]; existingPath != "" {
 			installed := []build.PlannedStep{installedStep(normalizedName, existingPath)}
 			if createDryRun {
 				reportCreatePlan(installed)
@@ -1144,14 +1198,14 @@ func runCreateWithPrefixAndPackages(ctx context.Context, packages []string) {
 // runCreateFromSource creates a sqf from an external source: a def file, an image URI, or the archive of an app.
 // Example: condatainer create --from docker://ubuntu:22.04 -n myubuntu
 func runCreateFromSource(ctx context.Context) {
-	imagesDir := getWritableImagesDir()
-
-	var targetPrefix string
+	var imagesDir, targetPrefix string
 	if createPrefix != "" {
+		imagesDir = getWritableImagesDir()
 		targetPrefix, _ = filepath.Abs(createPrefix)
 	} else {
-		fileName := strings.ReplaceAll(normalizedTargetName(), "/", "--")
-		targetPrefix = filepath.Join(imagesDir, fileName)
+		name := normalizedTargetName()
+		imagesDir, _ = namedImagesDir(name)
+		targetPrefix = filepath.Join(imagesDir, strings.ReplaceAll(name, "/", "--"))
 	}
 
 	source := createFrom

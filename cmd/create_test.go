@@ -557,3 +557,36 @@ func TestInputOverridesLeaveStandardInputAlone(t *testing.T) {
 		t.Errorf("standard input has %q left, want every line", left)
 	}
 }
+
+// A build goes over the nearest installed copy. An update cannot when that directory is read-only, and a store build never does.
+func TestCreateDirFor(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can write to a read-only directory")
+	}
+	t.Cleanup(func() { createUpdate, createStore = false, false })
+	writable, readOnly := t.TempDir(), t.TempDir()
+	if err := os.Chmod(readOnly, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	copies := map[string]string{
+		"mine/1":   filepath.Join(writable, "mine--1.sqf"),
+		"shared/1": filepath.Join(readOnly, "shared--1.sqf"),
+	}
+	for _, tc := range []struct {
+		name          string
+		update, store bool
+		want          string
+	}{
+		{"new/1", false, false, "/default"},
+		{"mine/1", false, false, writable},
+		{"shared/1", false, false, readOnly},
+		{"mine/1", true, false, writable},
+		{"shared/1", true, false, "/default"},
+		{"mine/1", false, true, "/default"},
+	} {
+		createUpdate, createStore = tc.update, tc.store
+		if got := createDirFor(tc.name, copies, "/default"); got != tc.want {
+			t.Errorf("createDirFor(%s, update=%v, store=%v) = %s, want %s", tc.name, tc.update, tc.store, got, tc.want)
+		}
+	}
+}

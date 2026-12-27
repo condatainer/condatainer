@@ -76,9 +76,6 @@ func InvalidateInstalledOverlays() {
 //   - In update mode, a protected overlay is an error. So is one in use that has no store to move to.
 //   - storeOverflow never skips: the point of it is to produce a second identity of a name that is already installed, and whether this build is that second one cannot be known until it has been built and its keys read.
 func checkShouldBuild(b *BuildObject) (skip bool, err error) {
-	// IsInstalled, not a stat of the target: for a base that means every image
-	// search path, so one supplied by a shared install is not rebuilt into the
-	// user's own directory. Identical to a stat for every other type.
 	if !b.update && !b.storeOverflow && b.IsInstalled() {
 		slog.Default().Info(b.Label() + " is already installed, skipped")
 		return true, nil

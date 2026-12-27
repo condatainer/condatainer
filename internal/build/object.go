@@ -651,14 +651,8 @@ func (b *BuildObject) effectiveNcpus() int {
 	return cpus
 }
 
-// IsInstalled reports whether this image is already built. The configured
-// default root (config.BaseRecipeName, still conventionally named ".../base")
-// is searched across every image path, not just its target, so one from a
-// shared install is not rebuilt into the user's own directory.
+// IsInstalled reports whether the file this build writes is there. A copy in another images directory does not count.
 func (b *BuildObject) IsInstalled() bool {
-	if b.spec.Image.Name == config.BaseRecipeName() {
-		return config.FindBaseImage() != ""
-	}
 	_, err := os.Stat(b.tgt.Path)
 	return err == nil
 }

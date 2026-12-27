@@ -47,6 +47,8 @@ condatainer list -l extra-root            # List overlays in the group directory
 condatainer remove -l user samtools/1.22  # Remove only your personal copy
 ```
 
+Without `-l`, `create` skips an overlay that is installed in any layer. With `-l`, only that layer counts, so you can keep your own copy of a shared overlay.
+
 Each layer also has its own config file. See [Choose the layer](config.md#choose-the-layer).
 
 ### Common Deployment Scenarios
@@ -136,6 +138,8 @@ Rebuild an overlay that is already installed:
 ```bash
 condatainer create --update ubuntu24/base
 ```
+
+The overlay is rebuilt in the layer it is in. If several layers have the overlay, the copy found first is rebuilt. If you cannot write to that layer, the new build goes to the layer a new overlay would. Use `-l` to choose the layer.
 
 The new build takes the plain name. What happens to the old build depends on whether a container is using it:
 

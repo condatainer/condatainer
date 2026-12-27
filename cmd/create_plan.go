@@ -33,8 +33,7 @@ var newerPending bool
 // planShown is set when the caller has printed the plan, so a build it starts prints none of its own.
 var planShown bool
 
-// createPlanDir is the images directory a build installs into. A plan line
-// whose file is elsewhere is shown by its path.
+// createPlanDir is the images directory a new build installs into.
 var createPlanDir string
 
 // typedName records that name was asked for, as typed.
@@ -78,7 +77,7 @@ func printPlan(w io.Writer, steps []build.PlannedStep, dryRun bool) {
 // planContext is what a plan shows beyond the steps.
 //   - typed holds each name that was asked for, mapped to what was typed.
 //   - newer maps an installed name to a newer version on offer.
-//   - dir is the images directory. A file there is shown by name, any other by its path.
+//   - dir is the images directory a new build installs into. A file there or in another images directory is shown by name, any other by its path.
 //   - from maps a file's path to the source that builds it.
 type planContext struct {
 	typed  map[string]string
@@ -115,12 +114,13 @@ func writePlan(w io.Writer, steps []build.PlannedStep, pc planContext, dryRun bo
 
 // planLines returns the installed lines and the plan block for steps, and whether an installed line says a newer version exists.
 //   - An installed step has a line, and no row. It says what was typed when that differs, and the newer version when there is one.
-//   - A file in dir is shown by its name, any other by its path.
+//   - A file in an images directory is shown by its name, any other by its path.
+//   - The header names the layer of the files shown by name. When there are several, each row names its own.
 //   - A name that was typed has no "for" note. One that was expanded says what was typed.
 func planLines(steps []build.PlannedStep, pc planContext) (installed, block []string, newer bool) {
 	dependents := dependentsOf(steps)
 	var rows []planRow
-	byName := false
+	var dirs []string // the images directory of each row, or "" for a path
 	for _, s := range steps {
 		if s.Installed {
 			installed = append(installed, installedLine(s, pc))
@@ -128,9 +128,9 @@ func planLines(steps []build.PlannedStep, pc planContext) (installed, block []st
 			continue
 		}
 		row := planRow{name: s.Name, action: planAction(s, pc.update && utils.FileExists(s.Path))}
-		inDir := pc.dir != "" && filepath.Dir(s.Path) == pc.dir
-		byName = byName || inDir
-		if !inDir {
+		dir := filepath.Dir(s.Path)
+		if dir != pc.dir && !slices.Contains(config.GetImageSearchPaths(), dir) {
+			dir = ""
 			row.name = utils.WorkingPath(s.Path)
 			if filepath.Base(s.Path) != image.EncodeArtifactName(s.Name)+filepath.Ext(s.Path) {
 				row.notes = append(row.notes, "named "+s.Name)
@@ -153,11 +153,36 @@ func planLines(steps []build.PlannedStep, pc planContext) (installed, block []st
 			row.notes = append(row.notes, inputNote(in))
 		}
 		rows = append(rows, row)
+		dirs = append(dirs, dir)
 	}
 	if len(rows) == 0 {
 		return installed, nil, newer
 	}
-	return installed, append([]string{planHeader(len(rows), byName, pc.dir)}, planTable(rows, 0)...), newer
+	into := nameLayers(rows, dirs)
+	return installed, append([]string{planHeader(len(rows)) + into}, planTable(rows, 0)...), newer
+}
+
+// nameLayers returns the tail of the header for rows that go into dirs, where "" is a row shown by its path.
+//   - One layer is named in the tail. Of several the tail gives the count, and each row's action is followed by its layer.
+func nameLayers(rows []planRow, dirs []string) string {
+	tails := map[string]bool{}
+	tail, actionW := "", 0
+	for i, dir := range dirs {
+		actionW = max(actionW, len(rows[i].action))
+		if dir != "" {
+			tail = intoLayer(dir)
+			tails[tail] = true
+		}
+	}
+	if len(tails) < 2 {
+		return tail
+	}
+	for i, dir := range dirs {
+		if dir != "" {
+			rows[i].action += strings.Repeat(" ", 3+actionW-len(rows[i].action)) + layerLabel(dir)
+		}
+	}
+	return fmt.Sprintf(" into %d layers", len(tails))
 }
 
 // inputNote says an input comes from --input, and from a link's host or a file, never the link.
@@ -208,17 +233,21 @@ func printNewerHint() {
 	utils.PrintHint("a newer version exists; --latest installs it")
 }
 
-// planHeader is the count line, with the layer of the images directory when a row is shown by name.
-func planHeader(n int, byName bool, dir string) string {
+// planHeader is the count at the start of the plan's first line.
+func planHeader(n int) string {
 	noun := "overlays"
 	if n == 1 {
 		noun = "overlay"
 	}
-	head := fmt.Sprintf("%s %d %s", utils.StyleTitle("Plan:"), n, noun)
-	if byName {
-		head += intoLayer(dir)
+	return fmt.Sprintf("%s %d %s", utils.StyleTitle("Plan:"), n, noun)
+}
+
+// layerLabel is the layer of an images directory, such as "user layer". A directory in no layer is its path.
+func layerLabel(dir string) string {
+	if layer := config.LayerOfPath(dir); layer != config.LayerUnknown {
+		return string(layer) + " layer"
 	}
-	return head
+	return dir
 }
 
 // intoLayer names the layer of an images directory, as the tail of a header. A directory in no layer is named by its path.

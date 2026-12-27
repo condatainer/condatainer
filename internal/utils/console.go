@@ -287,10 +287,12 @@ func endCancelledPrompt() {
 //   - An empty line, y and yes agree.
 //   - Input that has ended answers no, so a closed stdin never agrees by default.
 func ConfirmDefaultYes(ctx context.Context, w io.Writer, prompt string) bool {
-	return confirmDefaultYes(ctx, w, prompt, sharedStdin())
+	return confirm(ctx, w, prompt, true, sharedStdin())
 }
 
-func confirmDefaultYes(ctx context.Context, w io.Writer, prompt string, r *bufio.Reader) bool {
+// confirm asks prompt and reads y or yes, in any case, as agreement. An empty line answers byDefault.
+//   - When input has ended, it ends the prompt's line, since nobody typed Enter.
+func confirm(ctx context.Context, w io.Writer, prompt string, byDefault bool, r *bufio.Reader) bool {
 	fmt.Fprint(w, prompt)
 	choice, closed, err := readLineFrom(ctx, r)
 	if err != nil {
@@ -301,19 +303,15 @@ func confirmDefaultYes(ctx context.Context, w io.Writer, prompt string, r *bufio
 		return false
 	}
 	switch strings.ToLower(choice) {
-	case "", "y", "yes":
+	case "":
+		return byDefault
+	case "y", "yes":
 		return true
 	}
 	return false
 }
 
-// Confirm writes prompt to w and reports whether the answer is y or yes. When
-// reading stops, as on Ctrl-C, it answers no.
+// Confirm writes prompt to w and reports whether the answer is y or yes. When reading stops, as on Ctrl-C, it answers no.
 func Confirm(ctx context.Context, w io.Writer, prompt string) bool {
-	fmt.Fprint(w, prompt)
-	choice, err := ReadLineContext(ctx)
-	if err != nil {
-		return false
-	}
-	return choice == "y" || choice == "yes"
+	return confirm(ctx, w, prompt, false, sharedStdin())
 }

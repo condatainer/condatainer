@@ -8,22 +8,28 @@ import (
 	"testing"
 )
 
-func TestConfirmDefaultYes(t *testing.T) {
+func TestConfirm(t *testing.T) {
 	for _, tc := range []struct {
-		why, input string
-		want       bool
+		why, input  string
+		yes, no     bool // the answer when Enter means yes, and when it means no
+		endsTheLine bool
 	}{
-		{"Enter agrees", "\n", true},
-		{"y agrees", "y\n", true},
-		{"yes agrees in any case", "YES\n", true},
-		{"n declines", "n\n", false},
-		{"anything else declines", "maybe\n", false},
-		{"input that ended declines", "", false},
+		{"Enter takes the default", "\n", true, false, false},
+		{"y agrees", "y\n", true, true, false},
+		{"yes agrees in any case", "YES\n", true, true, false},
+		{"n declines", "n\n", false, false, false},
+		{"anything else declines", "maybe\n", false, false, false},
+		{"input that ended declines", "", false, false, true},
 	} {
-		var out bytes.Buffer
-		got := confirmDefaultYes(context.Background(), &out, "Push? [Y/n]: ", bufio.NewReader(strings.NewReader(tc.input)))
-		if got != tc.want {
-			t.Errorf("%s: answered %v, want %v", tc.why, got, tc.want)
+		for byDefault, want := range map[bool]bool{true: tc.yes, false: tc.no} {
+			var out bytes.Buffer
+			got := confirm(context.Background(), &out, "Push? ", byDefault, bufio.NewReader(strings.NewReader(tc.input)))
+			if got != want {
+				t.Errorf("%s: answered %v with default %v, want %v", tc.why, got, byDefault, want)
+			}
+			if ended := strings.HasSuffix(out.String(), "\n"); ended != tc.endsTheLine {
+				t.Errorf("%s: ended the prompt's line: %v, want %v", tc.why, ended, tc.endsTheLine)
+			}
 		}
 	}
 }

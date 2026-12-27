@@ -117,13 +117,15 @@ func (l *LsfScheduler) readLines(scriptPath string, lines []string) (*ScriptSpec
 	return parseScript(scriptPath, lines, l.extractDirectives, l.parseRuntimeConfig, l.parseResourceSpec)
 }
 
-// extractDirectives extracts #BSUB directive strings from script lines.
+// lsfAttached is a short bsub option with a number joined to it. LSF has options of several letters, so a letter after one is never split off.
+var lsfAttached = regexp.MustCompile(`^-[nWM][0-9]`)
+
+// extractDirectives returns the options of the #BSUB lines, one each.
 func (l *LsfScheduler) extractDirectives(lines []string) []string {
 	directives := make([]string, 0)
 	for _, line := range lines {
 		if matches := l.directiveRe.FindStringSubmatch(line); matches != nil {
-			flag := stripInlineComment(matches[1])
-			directives = append(directives, flag)
+			directives = append(directives, splitDirective(stripInlineComment(matches[1]), lsfAttached)...)
 		}
 	}
 	return directives
@@ -218,6 +220,17 @@ func (l *LsfScheduler) parseResourceSpec(directives []string) (*ResourceSpec, []
 			resStr, _ := flagValue(flag, "-R")
 			resStr = strings.Trim(resStr, "\"'")
 			parseErr = l.parseLsfResourceIntoSpec(resStr, rs, &span)
+			switch rest := lsfOtherRequirements(resStr); rest {
+			case "":
+			case resStr:
+				recognized = false
+			default:
+				quote := `"`
+				if strings.Contains(rest, quote) {
+					quote = "'"
+				}
+				remaining = append(remaining, "-R "+quote+rest+quote)
+			}
 		case flag == "-x":
 			rs.Exclusive = true
 		default:
@@ -301,6 +314,52 @@ func (l *LsfScheduler) parseResourceSpec(directives []string) (*ResourceSpec, []
 	}
 
 	return rs, remaining, nil
+}
+
+// lsfModelled are the parts of an -R string that parseLsfResourceIntoSpec reads.
+var lsfModelled = regexp.MustCompile(`(span|rusage)\[[^\]]*\]|affinity\[cores\(\d+\)\]`)
+
+// lsfOtherRequirements is what an -R string asks for beside the parts the spec holds, such as select[...] or order[...].
+//   - A rusage keeps its other resources. How long the memory is reserved belongs to the memory and is left out.
+func lsfOtherRequirements(res string) string {
+	rest := lsfModelled.ReplaceAllStringFunc(res, func(part string) string {
+		body, ok := strings.CutPrefix(part, "rusage[")
+		if !ok {
+			return " "
+		}
+		var other []string
+		for _, pair := range strings.FieldsFunc(strings.TrimSuffix(body, "]"), func(r rune) bool { return r == ':' || r == ',' }) {
+			key, _, _ := strings.Cut(strings.TrimSpace(pair), "=")
+			switch strings.TrimSpace(key) {
+			case "mem", "ngpus", "ngpus_physical", "duration", "decay":
+			default:
+				other = append(other, strings.TrimSpace(pair))
+			}
+		}
+		if len(other) == 0 {
+			return " "
+		}
+		return "rusage[" + strings.Join(other, ",") + "]"
+	})
+	if rest == res {
+		return res
+	}
+	return strings.Join(strings.Fields(rest), " ")
+}
+
+// lsfGpuOptions is the options of a -gpu value beside the count and the type, each after a ":", such as ":mode=shared".
+func lsfGpuOptions(gpu *GpuSpec) string {
+	var b strings.Builder
+	for _, part := range strings.Split(gpu.Raw, ":") {
+		switch key, _, ok := strings.Cut(part, "="); strings.TrimSpace(key) {
+		case "num", "type", "gmodel", "ngpus", "ngpus_physical":
+		default:
+			if ok {
+				fmt.Fprintf(&b, ":%s", strings.TrimSpace(part))
+			}
+		}
+	}
+	return b.String()
 }
 
 // parseLsfResourceIntoSpec parses LSF -R resource requirement strings into a ResourceSpec and accumulates span/affinity info in span.
@@ -663,9 +722,9 @@ func (l *LsfScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string) 
 		}
 		if rs.Gpu != nil && rs.Gpu.Count > 0 {
 			if rs.Gpu.Type != "" && rs.Gpu.Type != "gpu" {
-				fmt.Fprintf(writer, "#BSUB -gpu \"num=%d:gmodel=%s\"\n", rs.Gpu.Count, rs.Gpu.Type)
+				fmt.Fprintf(writer, "#BSUB -gpu \"num=%d:gmodel=%s%s\"\n", rs.Gpu.Count, rs.Gpu.Type, lsfGpuOptions(rs.Gpu))
 			} else {
-				fmt.Fprintf(writer, "#BSUB -gpu \"num=%d\"\n", rs.Gpu.Count)
+				fmt.Fprintf(writer, "#BSUB -gpu \"num=%d%s\"\n", rs.Gpu.Count, lsfGpuOptions(rs.Gpu))
 			}
 		}
 		if rs.Time > 0 {

@@ -228,12 +228,15 @@ func (p *PbsScheduler) readLines(scriptPath string, lines []string) (*ScriptSpec
 	return parseScript(scriptPath, lines, p.extractDirectives, p.parseRuntimeConfig, p.parseResourceSpec)
 }
 
-// extractDirectives extracts raw directive strings from script lines (strips the #PBS prefix).
+// pbsAttached is a short qsub option that takes a value, with the value joined to it.
+var pbsAttached = regexp.MustCompile(`^-[aAcCejJklmMNopPqrRSuvW][^\s=]`)
+
+// extractDirectives returns the options of the #PBS lines, one each.
 func (p *PbsScheduler) extractDirectives(lines []string) []string {
 	var out []string
 	for _, line := range lines {
 		if m := p.directiveRe.FindStringSubmatch(line); m != nil {
-			out = append(out, stripInlineComment(m[1]))
+			out = append(out, splitDirective(stripInlineComment(m[1]), pbsAttached)...)
 		}
 	}
 	return out
@@ -321,8 +324,12 @@ func (p *PbsScheduler) parseResourceSpec(directives []string) (*ResourceSpec, []
 		}
 
 		resourceStr := strings.TrimSpace(strings.TrimPrefix(flag, "-l"))
-		if err := p.parseResourceList(resourceStr, rs); err != nil {
+		rest, err := p.parseResourceList(resourceStr, rs)
+		if err != nil {
 			return nil, directives, directiveError(flag, err)
+		}
+		if len(rest) > 0 {
+			unconsumed = append(unconsumed, "-l "+strings.Join(rest, ","))
 		}
 	}
 
@@ -341,7 +348,9 @@ func (p *PbsScheduler) parseResourceSpec(directives []string) (*ResourceSpec, []
 //   - walltime=01:00:00
 //   - ngpus=1
 //   - nodes=1:ppn=4:ncpus:2 (reject the nodes directive)
-func (p *PbsScheduler) parseResourceList(resourceStr string, rs *ResourceSpec) error {
+//
+// rest is the resources with no field in the spec, such as place=scatter, which pass through as written.
+func (p *PbsScheduler) parseResourceList(resourceStr string, rs *ResourceSpec) (rest []string, err error) {
 	// Split by comma, but be careful with select= which can have colons
 	resources := strings.Split(resourceStr, ",")
 
@@ -362,7 +371,7 @@ func (p *PbsScheduler) parseResourceList(resourceStr string, rs *ResourceSpec) e
 			for _, chunkStr := range chunkStrs {
 				chunk, err := parsePbsChunk(chunkStr)
 				if err != nil {
-					return err
+					return nil, err
 				}
 				chunks = append(chunks, chunk)
 			}
@@ -378,16 +387,16 @@ func (p *PbsScheduler) parseResourceList(resourceStr string, rs *ResourceSpec) e
 				// populate ResourceSpec (parsed). If not, return a plain error to leave the script unparsed.
 				for _, chunk := range chunks {
 					if chunk.ngpus > 0 {
-						return fmt.Errorf("ngpus= inside multi-chunk (+) select is not supported")
+						return nil, fmt.Errorf("ngpus= inside multi-chunk (+) select is not supported")
 					}
 				}
 				firstMPI := max(chunks[0].mpiprocs, 1)
 				if chunks[0].ncpus%firstMPI != 0 {
-					return fmt.Errorf("ncpus=%d not divisible by mpiprocs=%d in first chunk", chunks[0].ncpus, firstMPI)
+					return nil, fmt.Errorf("ncpus=%d not divisible by mpiprocs=%d in first chunk", chunks[0].ncpus, firstMPI)
 				}
 				firstCpusPerTask := chunks[0].ncpus / firstMPI
 				if err := checkOmpThreads(chunks[0], firstCpusPerTask); err != nil {
-					return err
+					return nil, err
 				}
 				memPerCpu := func(c pbsChunkSpec) int64 {
 					if c.memMB > 0 && c.ncpus > 0 {
@@ -401,22 +410,22 @@ func (p *PbsScheduler) parseResourceList(resourceStr string, rs *ResourceSpec) e
 				for _, chunk := range chunks[1:] {
 					nMPI := max(chunk.mpiprocs, 1)
 					if chunk.ncpus%nMPI != 0 {
-						return fmt.Errorf("ncpus=%d not divisible by mpiprocs=%d in multi-chunk select", chunk.ncpus, nMPI)
+						return nil, fmt.Errorf("ncpus=%d not divisible by mpiprocs=%d in multi-chunk select", chunk.ncpus, nMPI)
 					}
 					if chunk.ncpus/nMPI != firstCpusPerTask {
-						return fmt.Errorf("non-uniform CpusPerTask across + chunks (%d vs %d)", chunk.ncpus/nMPI, firstCpusPerTask)
+						return nil, fmt.Errorf("non-uniform CpusPerTask across + chunks (%d vs %d)", chunk.ncpus/nMPI, firstCpusPerTask)
 					}
 					if err := checkOmpThreads(chunk, firstCpusPerTask); err != nil {
-						return err
+						return nil, err
 					}
 					if chunk.extra != chunks[0].extra {
-						return fmt.Errorf("select resources differ across + chunks (%q vs %q)", chunk.extra, chunks[0].extra)
+						return nil, fmt.Errorf("select resources differ across + chunks (%q vs %q)", chunk.extra, chunks[0].extra)
 					}
 					perCpuUniform = perCpuUniform && memPerCpu(chunk) == firstMemPerCpuMB
 					perNodeUniform = perNodeUniform && chunk.memMB == chunks[0].memMB
 				}
 				if !perCpuUniform && !perNodeUniform {
-					return fmt.Errorf("memory across + chunks is neither the same per CPU nor the same per node")
+					return nil, fmt.Errorf("memory across + chunks is neither the same per CPU nor the same per node")
 				}
 				// CpusPerTask and memory are uniform: aggregate and populate ResourceSpec.
 				totalNodes, totalTasks := 0, 0
@@ -442,7 +451,6 @@ func (p *PbsScheduler) parseResourceList(resourceStr string, rs *ResourceSpec) e
 					rs.MemPerCpuMB = 0
 					rs.MemPerNodeMB = chunks[0].memMB
 				}
-				return nil
 			} else {
 				// Single-chunk select=: fully populate ResourceSpec.
 				rs.Nodes = chunks[0].count
@@ -450,11 +458,11 @@ func (p *PbsScheduler) parseResourceList(resourceStr string, rs *ResourceSpec) e
 				rs.TasksPerNode = firstNTasks
 				rs.Ntasks = rs.Nodes * firstNTasks
 				if chunks[0].ncpus%firstNTasks != 0 {
-					return fmt.Errorf("ncpus=%d not evenly divisible by mpiprocs=%d; resource directives not parsed", chunks[0].ncpus, firstNTasks)
+					return nil, fmt.Errorf("ncpus=%d not evenly divisible by mpiprocs=%d; resource directives not parsed", chunks[0].ncpus, firstNTasks)
 				}
 				rs.CpusPerTask = chunks[0].ncpus / firstNTasks
 				if err := checkOmpThreads(chunks[0], rs.CpusPerTask); err != nil {
-					return err
+					return nil, err
 				}
 				rs.MemPerNodeMB = chunks[0].memMB
 				rs.SelectExtra = chunks[0].extra
@@ -467,24 +475,28 @@ func (p *PbsScheduler) parseResourceList(resourceStr string, rs *ResourceSpec) e
 
 		// Reject legacy nodes=N:ppn=M format to leave the script unparsed
 		if strings.HasPrefix(res, "nodes=") {
-			return fmt.Errorf("old style nodes=... directives are not supported; please use select=... syntax")
+			return nil, fmt.Errorf("old style nodes=... directives are not supported; please use select=... syntax")
 		}
 
-		if err := p.parseSingleResource(res, rs); err != nil {
-			return err
+		used, err := p.parseSingleResource(res, rs)
+		if err != nil {
+			return nil, err
+		}
+		if !used {
+			rest = append(rest, res)
 		}
 	}
 
-	return nil
+	return rest, nil
 }
 
-// parseSingleResource parses a single resource=value specification.
-//   - Only walltime= and place= are valid standalone -l resources in PBS Pro.
+// parseSingleResource parses a single resource=value specification and reports whether the spec holds all of it.
+//   - A place= that says more than excl also sets Exclusive, for another scheduler.
 //   - Old Torque-style standalone resources (ncpus=, mem=, ngpus=, nodes=) are rejected here to leave the script unparsed, just like nodes= in parseResourceList.
-func (p *PbsScheduler) parseSingleResource(res string, rs *ResourceSpec) error {
+func (p *PbsScheduler) parseSingleResource(res string, rs *ResourceSpec) (used bool, err error) {
 	parts := strings.SplitN(res, "=", 2)
 	if len(parts) != 2 {
-		return nil // Not a key=value, skip
+		return false, nil
 	}
 
 	key := strings.TrimSpace(parts[0])
@@ -494,23 +506,22 @@ func (p *PbsScheduler) parseSingleResource(res string, rs *ResourceSpec) error {
 	case "walltime":
 		dur, err := parsePbsWalltime(value)
 		if err != nil {
-			return fmt.Errorf("invalid walltime value %q: %w", value, err)
+			return false, fmt.Errorf("invalid walltime value %q: %w", value, err)
 		}
 		rs.Time = dur
+		return true, nil
 
 	case "place":
-		// place=excl (or place=excl:...) requests exclusive node access
-		if strings.Contains(value, "excl") {
-			rs.Exclusive = true
-		}
+		rs.Exclusive = rs.Exclusive || strings.Contains(value, "excl")
+		return value == "excl", nil
 
 	case "ncpus", "mem", "ngpus", "gpus", "procs", "pmem", "pvmem":
 		// Old Torque-style standalone resource directives are not supported in PBS Pro.
 		// These must be specified inside a select= chunk (e.g. select=1:ncpus=4:mem=8gb).
-		return fmt.Errorf("old-style standalone -l %s= is not supported in PBS Pro; use select= syntax", key)
+		return false, fmt.Errorf("old-style standalone -l %s= is not supported in PBS Pro; use select= syntax", key)
 	}
 
-	return nil
+	return false, nil
 }
 
 // CreateScriptWithSpec generates a PBS batch script
@@ -740,7 +751,10 @@ func (p *PbsScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string) 
 		if rs.Time > 0 {
 			fmt.Fprintf(writer, "#PBS -l walltime=%s\n", units.FormatHMS(rs.Time))
 		}
-		if rs.Exclusive {
+		hasPlace := slices.ContainsFunc(specs.RemainingFlags, func(flag string) bool {
+			return strings.HasPrefix(flag, "-l ") && strings.Contains(flag, "place=")
+		})
+		if rs.Exclusive && !hasPlace {
 			fmt.Fprintln(writer, "#PBS -l place=excl")
 		}
 	}

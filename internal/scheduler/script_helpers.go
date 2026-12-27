@@ -1,12 +1,13 @@
 package scheduler
 
 import (
-	"bufio"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -40,17 +41,70 @@ func readFileLines(path string) ([]string, error) {
 	return scanLines(file)
 }
 
-// scanLines returns the lines of a script, without their endings.
+// scanLines returns the lines of a script, without their endings. A line may have any length, since a script can hold a payload.
 func scanLines(r io.Reader) ([]string, error) {
-	var lines []string
-	scanner := bufio.NewScanner(r)
-	for scanner.Scan() {
-		lines = append(lines, scanner.Text())
-	}
-	if err := scanner.Err(); err != nil {
+	data, err := io.ReadAll(r)
+	if err != nil {
 		return nil, fmt.Errorf("error reading script: %w", err)
 	}
+	var lines []string
+	for line := range strings.Lines(string(data)) {
+		lines = append(lines, strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r"))
+	}
 	return lines, nil
+}
+
+// splitDirective splits the text of a directive into its options, since a scheduler reads several from one line.
+//   - An option starts at a "-" and a letter after a space, outside quotes. Other words stay with the option before them.
+//   - A value after a tab or several spaces is written after one space.
+//   - attached matches a short option with its value joined to it, such as "-c8", which becomes "-c 8".
+func splitDirective(text string, attached *regexp.Regexp) []string {
+	var options []string
+	var quote byte
+	start := 0
+	for i := 0; i < len(text); i++ {
+		switch c := text[i]; {
+		case c == '\\':
+			i++
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			}
+		case c == '"' || c == '\'':
+			quote = c
+		case (c == ' ' || c == '\t') && startsOption(text[i+1:]):
+			options = append(options, text[start:i])
+			start = i + 1
+		}
+	}
+	options = append(options, text[start:])
+
+	var out []string
+	for _, option := range options {
+		option = strings.TrimSpace(option)
+		if option == "" {
+			continue
+		}
+		if attached.MatchString(option) {
+			option = option[:2] + " " + option[2:]
+		}
+		if i := strings.IndexAny(option, " \t="); i > 0 && option[i] != '=' && option[0] == '-' {
+			option = option[:i] + " " + strings.TrimSpace(option[i:])
+		}
+		out = append(out, option)
+	}
+	return out
+}
+
+// startsOption reports whether text starts with "-x" or "--x", x a letter, so a negative number does not.
+func startsOption(text string) bool {
+	name := strings.TrimPrefix(strings.TrimPrefix(text, "-"), "-")
+	return len(name) < len(text) && name != "" && unicode.IsLetter(rune(name[0]))
+}
+
+// hasFlag reports whether one of flags sets any of the prefixes.
+func hasFlag(flags []string, prefixes ...string) bool {
+	return slices.ContainsFunc(flags, func(flag string) bool { return flagMatches(flag, prefixes...) })
 }
 
 // headerLines returns the header block of a script: the lines a scheduler reads directives from.
@@ -94,7 +148,7 @@ func parseScript(
 		SpecErr:         specErr,
 		Control:         rc,
 		HasDirectives:   len(directives) > 0,
-		NativeResources: rs == nil || len(remaining) < len(unconsumed),
+		NativeResources: rs == nil || !slices.Equal(remaining, unconsumed),
 		RawFlags:        directives,
 		RemainingFlags:  remaining,
 	}, nil

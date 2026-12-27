@@ -474,7 +474,7 @@ func TestSlurmResourceParsing(t *testing.T) {
 				"#SBATCH --gpus=v100:4",
 			},
 			wantCpus: 1, // default
-			wantGpu:  &GpuSpec{Type: "v100", Count: 1},
+			wantGpu:  &GpuSpec{Type: "v100", Count: 4},
 		},
 		{
 			name: "GPU gpus-per-node",

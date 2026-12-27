@@ -21,7 +21,10 @@ One interface over SLURM, PBS, LSF and HTCondor: submit, parse a script's direct
 - A directive that changes the CPUs, ranks or nodes a job gets, in a way the geometry cannot hold, leaves the script unparsed.
   - Passing it through would make the exported `NCPU`, `MEM` and `NRANK` wrong.
   - Other directives pass through as written.
-- `RawFlags` keeps every original directive. Only what is not absorbed goes to `RemainingFlags`.
+- A line may hold several options, and a short option its value joined, as the scheduler reads them.
+  - An option that is not read is written before the values CondaTainer writes, which replace it. So an unread form of a resource is lost, not only unknown.
+- The part of a line with no field passes through, and the rest is read.
+- `RawFlags` keeps every original directive, one option each. Only what is not absorbed goes to `RemainingFlags`.
 
 ## Resource priority
 
@@ -245,6 +248,9 @@ Both sides.
 
 - A SLURM directive that changes the CPUs, ranks or nodes a job gets, in a way the geometry cannot hold, leaves the script unparsed.
   - A `--nodelist` longer than `--nodes` is one, since it raises the node count.
+- `--mem=0`, `--mem-per-cpu=0` and a time of zero or `UNLIMITED` mean all of it, which no figure can hold. They pass through, and the job then exports no `MEM`.
+- `--gpus=N` with no node count and one rank is N GPUs on one node, since one process uses the GPUs of its own node only.
+- Several GPU types in one request leave the script unparsed, since a job has one GPU type.
 
 ## Job variables
 
@@ -409,6 +415,8 @@ Record the exit code and the output text of each. Slurm's results are in its sec
 
 ### LSF
 
+- A `-R` line for what the script asked beside span, memory and cores, and one for those. IBM documents that several `-R` are joined.
+- `-n8` with the number joined is read as `-n 8`.
 - `bkill` and `bjobs` are taken as failed for a job that is gone, as on PBS.
 - Never run on a real system. Every command was written from IBM's documentation.
 

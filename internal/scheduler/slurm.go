@@ -147,12 +147,15 @@ func (s *SlurmScheduler) readLines(scriptPath string, lines []string) (*ScriptSp
 	return parseScript(scriptPath, lines, s.extractDirectives, s.parseRuntimeConfig, s.parseResourceSpec)
 }
 
-// extractDirectives extracts raw directive strings from script lines (strips the #SBATCH prefix).
+// slurmAttached is a short sbatch option that takes a value, with the value joined to it.
+var slurmAttached = regexp.MustCompile(`^-[aAbBcCdDeFGiJLmMnNopqStwx][^\s=]`)
+
+// extractDirectives returns the options of the #SBATCH lines, one each.
 func (s *SlurmScheduler) extractDirectives(lines []string) []string {
 	var out []string
 	for _, line := range lines {
 		if m := s.directiveRe.FindStringSubmatch(line); m != nil {
-			out = append(out, stripInlineComment(m[1]))
+			out = append(out, splitDirective(stripInlineComment(m[1]), slurmAttached)...)
 		}
 	}
 	return out
@@ -195,6 +198,7 @@ func (s *SlurmScheduler) parseRuntimeConfig(directives []string) (RuntimeConfig,
 				rc.EmailOnEnd = false
 				rc.EmailOnFail = false
 			} else {
+				// A word with no field here, such as TIME_LIMIT_80, keeps the whole line for the job.
 				for _, t := range strings.Split(mailType, ",") {
 					switch strings.TrimSpace(t) {
 					case "ALL":
@@ -207,6 +211,8 @@ func (s *SlurmScheduler) parseRuntimeConfig(directives []string) (RuntimeConfig,
 						rc.EmailOnEnd = true
 					case "FAIL", "REQUEUE", "INVALID_DEPEND":
 						rc.EmailOnFail = true
+					default:
+						consumed = false
 					}
 				}
 			}
@@ -222,6 +228,7 @@ func (s *SlurmScheduler) parseRuntimeConfig(directives []string) (RuntimeConfig,
 
 // parseResourceSpec consumes the compute resource directives and returns the ResourceSpec with the unused directives.
 //   - It returns nil on a blacklisted flag or an unresolvable interdependency.
+//   - A memory of zero, which is all of the node's, and no time limit have no field in the spec. They pass through as written.
 //   - Phase 1 scans every directive into temporaries.
 //   - Phase 2 resolves in dependency order: Nodes and Tasks, GPU, CPU, memory, time.
 func (s *SlurmScheduler) parseResourceSpec(directives []string) (*ResourceSpec, []string, error) {
@@ -276,8 +283,8 @@ func (s *SlurmScheduler) parseResourceSpec(directives []string) (*ResourceSpec, 
 		switch {
 		case flagMatches(flag, "--nodes", "-N"):
 			_, parseErr = flagScanInt(flag, &nodes, "--nodes", "-N")
-		case flagMatches(flag, "--ntasks-per-node"):
-			_, parseErr = flagScanInt(flag, &ntasksPerNode, "--ntasks-per-node")
+		case flagMatches(flag, "--ntasks-per-node", "--tasks-per-node"):
+			_, parseErr = flagScanInt(flag, &ntasksPerNode, "--ntasks-per-node", "--tasks-per-node")
 			hasNtasksPerNode = true
 		case flagMatches(flag, "--ntasks", "-n"):
 			_, parseErr = flagScanInt(flag, &totalNtasks, "--ntasks", "-n")
@@ -300,8 +307,8 @@ func (s *SlurmScheduler) parseResourceSpec(directives []string) (*ResourceSpec, 
 			default:
 				gpuGresStr = v
 			}
-		case flagMatches(flag, "--gpus"):
-			gpuTotalStr, _ = flagValue(flag, "--gpus")
+		case flagMatches(flag, "--gpus", "-G"):
+			gpuTotalStr, _ = flagValue(flag, "--gpus", "-G")
 		case flagMatches(flag, "--gpus-per-node"):
 			gpuPerNodeStr, _ = flagValue(flag, "--gpus-per-node")
 		case flagMatches(flag, "--gpus-per-task"):
@@ -311,13 +318,18 @@ func (s *SlurmScheduler) parseResourceSpec(directives []string) (*ResourceSpec, 
 			hasNtasksPerGpu = true
 		case flagMatches(flag, "--mem"):
 			memStr, _ = flagValue(flag, "--mem")
+			consumed = !slurmZero(memStr)
 		case flagMatches(flag, "--mem-per-cpu"):
 			memPerCpuStr, _ = flagValue(flag, "--mem-per-cpu")
+			consumed = !slurmZero(memPerCpuStr)
 		case flagMatches(flag, "--mem-per-gpu"):
 			memPerGpuStr, _ = flagValue(flag, "--mem-per-gpu")
 		case flagMatches(flag, "--time", "-t"):
 			timeStr, _ = flagValue(flag, "--time", "-t")
-		case flag == "--exclusive", strings.HasPrefix(flag, "--exclusive="):
+			if consumed = !slurmNoTimeLimit(timeStr); !consumed {
+				timeStr = "0"
+			}
+		case flag == "--exclusive": // one with a value, such as =user, shares the node and passes through
 			exclusive = true
 		case flagMatches(flag, "--nodelist", "-w"):
 			nodelist, _ = flagValue(flag, "--nodelist", "-w")
@@ -384,11 +396,15 @@ func (s *SlurmScheduler) parseResourceSpec(directives []string) (*ResourceSpec, 
 		if err != nil {
 			return nil, directives, fmt.Errorf("invalid --gpus value %q: %w", gpuTotalStr, err)
 		}
-		if rs.Nodes <= 0 {
-			// If total gpus provided but no nodes, default to that many nodes with 1 gpu each
+		switch {
+		case rs.Nodes <= 0 && totalNtasks <= 1:
+			// One process uses the GPUs of one node only, so they are all on it.
+			rs.Nodes = 1
+		case rs.Nodes <= 0:
+			// Several ranks and no node count: that many nodes with 1 GPU each.
 			rs.Nodes = gpu.Count
 			gpu.Count = 1
-		} else {
+		default:
 			if gpu.Count%rs.Nodes != 0 {
 				return nil, directives, fmt.Errorf("--gpus=%d not divisible by --nodes=%d", gpu.Count, rs.Nodes)
 			}
@@ -584,7 +600,7 @@ func (s *SlurmScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string
 	if ctrl.Stderr != "" {
 		fmt.Fprintf(writer, "#SBATCH --error=%s\n", directivePath(ctrl.AbsStderr()))
 	}
-	if ctrl.EmailOnBegin || ctrl.EmailOnEnd || ctrl.EmailOnFail {
+	if (ctrl.EmailOnBegin || ctrl.EmailOnEnd || ctrl.EmailOnFail) && !hasFlag(specs.RemainingFlags, "--mail-type") {
 		var mailTypes []string
 		if ctrl.EmailOnBegin {
 			mailTypes = append(mailTypes, "BEGIN")
@@ -1080,71 +1096,34 @@ func readSlurmTime(s string) (time.Duration, error) {
 //   - "gpu:2" and "a100:1"
 //   - "gpu:a100:2"
 //   - a MIG profile such as "nvidia_h100_80gb_hbm3_1g.10gb", with an optional ":count"
+//   - Several GPU types in one value are an error, and so is a count that is not a whole number.
 func parseSlurmGpu(gpuStr string) (*GpuSpec, error) {
 	if gpuStr == "" {
 		return nil, nil
 	}
-
-	spec := &GpuSpec{
-		Raw:   gpuStr,
-		Count: 1,
+	if strings.ContainsAny(gpuStr, ", \t") {
+		return nil, fmt.Errorf("%w: more than one GPU type", ErrInvalidGpuSpec)
 	}
-
-	// Check if this is a MIG profile (contains dots and underscores)
-	// MIG format: nvidia_h100_80gb_hbm3_1g.10gb or nvidia_h100_80gb_hbm3_1g.10gb:2
-	if strings.Contains(gpuStr, ".") && strings.Contains(gpuStr, "_") {
-		// This looks like a MIG profile
-		parts := strings.Split(gpuStr, ":")
-		if len(parts) == 1 {
-			// Just the MIG profile name
-			spec.Type = parts[0]
-			spec.Count = 1
-		} else if len(parts) == 2 {
-			// MIG profile with count
-			spec.Type = parts[0]
-			if count, err := strconv.Atoi(parts[1]); err == nil {
-				spec.Count = count
-			}
-		}
-		return spec, nil
-	}
-
+	spec := &GpuSpec{Raw: gpuStr, Type: "gpu", Count: 1}
 	parts := strings.Split(gpuStr, ":")
-
-	switch len(parts) {
-	case 1:
-		if count, err := strconv.Atoi(parts[0]); err == nil {
-			spec.Count = count
-			spec.Type = "gpu"
-		} else {
-			spec.Type = parts[0]
-			spec.Count = 1
-		}
-
-	case 2:
-		spec.Type = parts[0]
-		if count, err := strconv.Atoi(parts[1]); err == nil {
-			spec.Count = count
-		}
-
-	case 3:
-		spec.Type = parts[1]
-		if count, err := strconv.Atoi(parts[2]); err == nil {
-			spec.Count = count
-		}
-
-	default:
-		lastColon := strings.LastIndex(gpuStr, ":")
-		if lastColon > 0 {
-			spec.Type = gpuStr[:lastColon]
-			if count, err := strconv.Atoi(gpuStr[lastColon+1:]); err == nil {
-				spec.Count = count
+	if len(parts) > 1 || strings.Trim(gpuStr, "0123456789") == "" {
+		last := parts[len(parts)-1]
+		count, err := strconv.Atoi(last)
+		if err != nil {
+			if parts[0] != "gpu" || len(parts) != 2 {
+				return nil, fmt.Errorf("%w: %q is not a GPU count", ErrInvalidGpuSpec, last)
 			}
-		} else {
-			spec.Type = gpuStr
+			spec.Type = last // "gpu:a100" is one a100
+			return spec, nil
 		}
+		spec.Count, parts = count, parts[:len(parts)-1]
 	}
-
+	if len(parts) > 1 && parts[0] == "gpu" {
+		parts = parts[1:]
+	}
+	if len(parts) > 0 {
+		spec.Type = strings.Join(parts, ":")
+	}
 	return spec, nil
 }
 
@@ -1187,6 +1166,21 @@ func (s *SlurmScheduler) GetJobResources() *ResourceSpec {
 		res.Gpu = &GpuSpec{Count: *n}
 	}
 	return res
+}
+
+// slurmZero reports whether a memory value is zero, such as "0" or "0G".
+func slurmZero(value string) bool {
+	mb, err := parseMemoryMB(value)
+	return err == nil && mb == 0 && strings.Trim(value, "0KMGTBkmgtb") == ""
+}
+
+// slurmNoTimeLimit reports whether a time value asks for no limit.
+func slurmNoTimeLimit(value string) bool {
+	if strings.EqualFold(value, "UNLIMITED") || strings.EqualFold(value, "INFINITE") {
+		return true
+	}
+	d, err := readSlurmTime(value)
+	return err == nil && d == 0
 }
 
 // newSlurmParser returns a scheduler that only reads directives, with no scheduler installed.

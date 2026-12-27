@@ -4,13 +4,12 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
-	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/utils"
@@ -55,8 +54,8 @@ func Format(paths []string, kind Kind, check bool) (Formatted, error) {
 		}
 		out.Changed = append(out.Changed, f.display)
 		if !check {
-			if err := rewrite(f.path, laid); err != nil {
-				return Formatted{}, err
+			if err := rewrite(f.path, text, laid); err != nil {
+				return Formatted{}, fmt.Errorf("%s: %w", f.display, err)
 			}
 		}
 	}
@@ -429,27 +428,17 @@ func contentOf(text []byte) map[string][]string {
 	return out
 }
 
-// rewrite replaces the file at path with data, keeping its mode.
-func rewrite(path string, data []byte) error {
-	info, err := os.Stat(path)
-	if err != nil {
-		return err
-	}
-	tmp := fmt.Sprintf("%s.%d-%d.tmp", path, os.Getpid(), time.Now().UnixNano())
-	f, err := utils.CreateFileWritable(tmp)
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp)
-	if _, err := f.Write(data); err != nil {
-		f.Close()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	if err := os.Chmod(tmp, info.Mode().Perm()); err != nil {
-		return err
-	}
-	return os.Rename(tmp, filepath.Clean(path))
+// errEdited reports a file that changed after it was read, so what was worked out for it is not written over the change.
+var errEdited = errors.New("the file was changed in the meantime; run the command again")
+
+// rewrite changes the file at path from before to after, keeping its mode.
+//   - A file that no longer holds before is left as it is, with errEdited.
+//   - A symlink stays, and the file it names is changed.
+func rewrite(path string, before, after []byte) error {
+	return utils.UpdateFile(path, fs.ModePerm, func(now []byte) ([]byte, error) {
+		if !bytes.Equal(now, before) {
+			return nil, errEdited
+		}
+		return after, nil
+	})
 }

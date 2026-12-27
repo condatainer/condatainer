@@ -415,3 +415,54 @@ echo start
 		t.Errorf("an unreadable recipe: failed %d\n%s", res.Failed, got)
 	}
 }
+
+// editing changes a file while the run asks for versions, as an author with an open editor does.
+type editing struct {
+	fake
+	path, text string
+}
+
+func (e *editing) Versions(ctx context.Context, u autoupdate.Update) (upstream.Versions, error) {
+	if err := os.WriteFile(e.path, []byte(e.text), 0o644); err != nil {
+		return upstream.Versions{}, err
+	}
+	return e.fake.Versions(ctx, u)
+}
+
+func TestUpdateKeepsAnEditMadeDuringTheRun(t *testing.T) {
+	text := build("values=1.0 sort=down", "#AUTOUPDATE: ph.v source=github query=o/r regex=@semver")
+	root := tree(t, map[string]string{"recipes/a-template": text, "recipes/b-template": strings.ReplaceAll(text, "tool/", "other/")})
+	a, b := filepath.Join(root, "recipes/a-template"), filepath.Join(root, "recipes/b-template")
+	edited := text + "# my line\n"
+	res := update(t, &editing{fake{versions: map[string]string{"o/r": "1.0 1.1"}}, a, edited}, root)
+	if got := read(t, a); got != edited {
+		t.Errorf("the edit was lost:\n%s", got)
+	}
+	if !strings.Contains(read(t, b), "1.1") || len(res.Changed) != 1 || len(res.Edits) != 1 {
+		t.Errorf("changed %v, edits %v; want only b", res.Changed, res.Edits)
+	}
+	if res.Failed != 1 || !strings.Contains(messages(res.Findings), "not written: the file was changed") {
+		t.Errorf("failed %d: %s", res.Failed, messages(res.Findings))
+	}
+}
+
+func TestRewriteFollowsALinkAndKeepsTheMode(t *testing.T) {
+	dir := t.TempDir()
+	file, link := filepath.Join(dir, "file"), filepath.Join(dir, "link")
+	if err := os.WriteFile(file, []byte("old"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("file", link); err != nil {
+		t.Fatal(err)
+	}
+	if err := rewrite(link, []byte("old"), []byte("new")); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Lstat(link)
+	if err != nil || info.Mode()&os.ModeSymlink == 0 || read(t, file) != "new" {
+		t.Errorf("link is %v, %v, and the file holds %q", info.Mode(), err, read(t, file))
+	}
+	if info, err := os.Stat(file); err != nil || info.Mode().Perm()&0o700 != 0o700 {
+		t.Errorf("mode = %v, %v", info.Mode(), err)
+	}
+}

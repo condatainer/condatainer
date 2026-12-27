@@ -62,6 +62,7 @@ type UpdateOptions struct {
 //   - Lines of source=dep run after the others, and again while a list changes.
 //   - A rewrite that leaves lint with an error is not made.
 //   - Files are written at the end, and not at all with DryRun or when ctx is done.
+//   - A file that cannot be written, or was edited during the run, is left as it is. Its changed lines are reported as failed.
 func Update(ctx context.Context, paths []string, kind Kind, opts UpdateOptions, up Upstream) (UpdateResult, error) {
 	if kind == KindRun {
 		return UpdateResult{}, fmt.Errorf("%w: a run script is not updated; --kind is build or helper", ErrKind)
@@ -114,6 +115,13 @@ func Update(ctx context.Context, paths []string, kind Kind, opts UpdateOptions, 
 	}
 
 	for _, s := range u.files {
+		changed := !bytes.Equal(s.before, s.text)
+		if changed && !opts.DryRun {
+			if err := rewrite(s.path, s.before, s.text); err != nil {
+				s.unwritten(err)
+				changed = false
+			}
+		}
 		edits := []Finding{}
 		all := found[s]
 		for _, l := range s.lines {
@@ -132,17 +140,21 @@ func Update(ctx context.Context, paths []string, kind Kind, opts UpdateOptions, 
 		slices.SortStableFunc(all, byLine)
 		res.Edits = append(res.Edits, edits...)
 		res.Findings = append(res.Findings, all...)
-		if bytes.Equal(s.before, s.text) {
-			continue
+		if changed {
+			res.Changed = append(res.Changed, s.display)
 		}
-		if !opts.DryRun {
-			if err := rewrite(s.path, s.text); err != nil {
-				return res, err
-			}
-		}
-		res.Changed = append(res.Changed, s.display)
 	}
 	return res, nil
+}
+
+// unwritten turns the edits of s into failures, since err kept them from its file.
+func (s *updating) unwritten(err error) {
+	for _, l := range s.lines {
+		if len(l.edits) > 0 {
+			l.edits, l.lost = nil, 0
+			l.failure, l.partial = "not written: "+err.Error(), false
+		}
+	}
 }
 
 // finding is a report about a line. A message from an upstream is put on one line.

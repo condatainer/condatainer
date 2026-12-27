@@ -169,3 +169,14 @@ func TestDependencyJobFlagsLeaveTheFileItsOwn(t *testing.T) {
 		t.Errorf("file flags = %v", got)
 	}
 }
+
+// The job of a channel's package names the channel, so no recipe or other channel answers for it.
+func TestJobTargetKeepsTheChannel(t *testing.T) {
+	b, err := NewBuildObject(t.Context(), "bioconda::star/2.7.11b", false, t.TempDir(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := b.jobTarget(); len(got) != 1 || got[0] != "bioconda::star/2.7.11b" {
+		t.Errorf("jobTarget = %q, want the channel and the name", got)
+	}
+}

@@ -71,7 +71,7 @@ func printPlan(w io.Writer, steps []build.PlannedStep, dryRun bool) {
 	if utils.QuietMode {
 		return
 	}
-	writePlan(w, steps, planContext{typed: createTyped, newer: createNewer, dir: createPlanDir, update: createUpdate}, dryRun)
+	writePlan(w, steps, planContext{typed: createTyped, newer: createNewer, dir: createPlanDir, update: createUpdate && !createStore}, dryRun)
 }
 
 // planContext is what a plan shows beyond the steps.

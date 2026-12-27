@@ -81,7 +81,7 @@ var createJobRules = map[string]string{
 	"block-size": jobRepeats, "data-block-size": jobRepeats,
 	"desc": "the build it describes repeats it",
 	"name": "the job builds by target", "prefix": "the job builds by target",
-	"file": "the job builds by target", "from": "the job builds by target",
+	"file": "the job builds by target", "from": "an image or an archive is never built in a job",
 	"bin":    "an archive is never built in a job",
 	"update": "the command builder adds it", "store": "the command builder adds it",
 	"no-prebuilt":   "the command builder adds it",
@@ -1230,7 +1230,7 @@ func runCreateWithPrefixAndPackages(ctx context.Context, packages []string) {
 	buildObject(ctx, bo)
 }
 
-// runCreateFromSource creates a sqf from an external source: a def file, an image URI, or the archive of an app.
+// runCreateFromSource creates a sqf from an image URI, or from the archive or program of an app.
 // Example: condatainer create --from docker://ubuntu:22.04 -n myubuntu
 func runCreateFromSource(ctx context.Context) {
 	var imagesDir, targetPrefix string
@@ -1250,8 +1250,8 @@ func runCreateFromSource(ctx context.Context) {
 		if err := utils.CheckFile(source); err != nil && !utils.IsSandboxDir(source) {
 			ExitWithError("--from: %s %v", createFrom, err)
 		}
-		if isForeignRoot(source) {
-			ExitWithError("--from does not take a .sif or a sandbox: use --file %s", createFrom)
+		if isForeignRoot(source) || isExternalBuildFile(source) {
+			ExitWithError("--from does not take a script, a definition, a .sif or a sandbox: use --file %s", createFrom)
 		}
 	}
 
@@ -1260,9 +1260,7 @@ func runCreateFromSource(ctx context.Context) {
 		return
 	}
 
-	isApptainer := strings.HasSuffix(source, ".def") || isRemote
-
-	buildExternalSource(ctx, targetPrefix, source, isApptainer, imagesDir, nil)
+	buildExternalSource(ctx, targetPrefix, source, true, imagesDir, nil)
 }
 
 // inPrefixFolder runs a build with the folder of --prefix in place. A folder it created is removed again when the build fails.

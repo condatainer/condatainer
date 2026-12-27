@@ -255,7 +255,11 @@ func (b *BuildObject) SetJobArgs(args []string) {
 // jobTarget is what a submitted create command names the build by, and the
 // description it was given.
 func (b *BuildObject) jobTarget() []string {
-	target := []string{b.spec.Image.Name}
+	name := b.spec.Image.Name
+	if channel, _, ok := strings.Cut(b.condaChannelPkg, "::"); ok {
+		name = channel + "::" + name
+	}
+	target := []string{name}
 	if len(b.jobArgs) > 0 {
 		target = slices.Clone(b.jobArgs)
 	}

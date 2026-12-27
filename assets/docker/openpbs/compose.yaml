@@ -1,20 +1,12 @@
-# OpenPBS on two machines, to test jobs and MPI across nodes.
-#
-# In this folder:
-#
-#   docker compose up -d --build
-#   docker compose exec head su - pbsuser
-#   docker compose down -v
-#
-# - head has the server and is a node. node2 is only a node. Both share /home.
-# - Both are free a few seconds after they start: pbsnodes -a
-# - PBS may put several chunks on one machine. To use both: #PBS -l place=scatter
-# - down -v deletes the shared /home too.
+# OpenPBS on two machines, to test jobs and MPI across nodes. README.md says how to use it.
 name: openpbs
 
 x-pbs: &pbs
-  image: openpbs:23.06.06
-  build: .
+  image: openpbs:${OPENPBS_VERSION:-23.06.06}
+  build:
+    context: .
+    args:
+      OPENPBS_VERSION: ${OPENPBS_VERSION:-23.06.06}
   privileged: true # Apptainer runs inside the container
   stdin_open: true
   tty: true

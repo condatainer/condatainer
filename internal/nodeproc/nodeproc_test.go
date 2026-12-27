@@ -8,6 +8,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // fakeDaemon starts a process that waits, with name in its command line, and returns its PID.
@@ -20,6 +21,13 @@ func fakeDaemon(t *testing.T, name string) (pid int, ended <-chan struct{}) {
 	}
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
+	}
+	// A process that has just started shows an empty command line for a moment.
+	for deadline := time.Now().Add(5 * time.Second); !(Proc{PID: cmd.Process.Pid, Command: name}).RunsHere(); {
+		if time.Now().After(deadline) {
+			t.Fatal("the process never showed its command line")
+		}
+		time.Sleep(time.Millisecond)
 	}
 	done := make(chan struct{})
 	go func() { cmd.Wait(); close(done) }() //nolint:errcheck

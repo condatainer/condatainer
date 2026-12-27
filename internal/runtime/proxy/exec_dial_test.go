@@ -286,7 +286,9 @@ func TestExecStalledConnectionHoldsUpNoOther(t *testing.T) {
 			return
 		}
 		defer c.Close()
-		go c.Write(data) //nolint:errcheck
+		sent := make(chan struct{})
+		go func() { c.Write(data); close(sent) }() //nolint:errcheck
+		defer func() { <-sent }()                  // closing earlier would cut the download
 		<-resume
 		got := make([]byte, size)
 		io.ReadFull(c, got) //nolint:errcheck

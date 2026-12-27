@@ -533,3 +533,27 @@ func TestInPrefixFolder(t *testing.T) {
 		t.Errorf("good build: err = %v, want its folder kept", err)
 	}
 }
+
+// A create that is not given --input - leaves its standard input to the caller, such as a loop over a list of names.
+func TestInputOverridesLeaveStandardInputAlone(t *testing.T) {
+	list := filepath.Join(t.TempDir(), "list")
+	if err := os.WriteFile(list, []byte("bzip2=1.0.8\nxz=5.8.1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(list)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	old := os.Stdin
+	os.Stdin = f
+	t.Cleanup(func() { os.Stdin = old })
+
+	got, err := inputOverrides(context.Background(), []string{"human=" + list})
+	if err != nil || len(got) != 1 {
+		t.Fatalf("inputOverrides = %v, %v; want the one override", got, err)
+	}
+	if left, _ := io.ReadAll(f); string(left) != "bzip2=1.0.8\nxz=5.8.1\n" {
+		t.Errorf("standard input has %q left, want every line", left)
+	}
+}

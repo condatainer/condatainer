@@ -423,7 +423,7 @@ func (j *jobs) launch(ctx context.Context, root string, entry *lock.Entry, step 
 	}
 	jobSpec := &scheduler.JobSpec{
 		Name:           jobName,
-		Command:        restoreCommand(root, step, opts) + build.AnswerInput(slices.Concat(j.inputs[stepKey(step)], j.answers[stepKey(step)])),
+		Command:        restoreCommand(root, step, opts) + build.JobInput(j.inputs[stepKey(step)], j.answers[stepKey(step)]),
 		Specs:          specs,
 		DepJobIDs:      depIDs,
 		OverrideOutput: true,

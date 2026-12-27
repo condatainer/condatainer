@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/artifact/meta"
@@ -64,12 +65,17 @@ func CheckAnswers(answers []string) error {
 	return nil
 }
 
-// AnswerInput is what follows a command in a job script so that it reads answers on its standard input, or "" for none.
-func AnswerInput(answers []string) string {
-	if len(answers) == 0 {
+// JobInput is what follows a command in a job script so that it reads overrides, as OverrideLines writes them, and then answers on its standard input, or "" for neither.
+//   - --input - makes the command read the overrides. The answers are read when it asks.
+func JobInput(overrides, answers []string) string {
+	if len(overrides)+len(answers) == 0 {
 		return ""
 	}
-	return " << 'CNT_INPUTS_EOF'\n" + strings.Join(answers, "\n") + "\nCNT_INPUTS_EOF"
+	flag := ""
+	if len(overrides) > 0 {
+		flag = " --input " + StdinInput
+	}
+	return flag + " << 'CNT_INPUTS_EOF'\n" + strings.Join(slices.Concat(overrides, answers), "\n") + "\nCNT_INPUTS_EOF"
 }
 
 // LockedInputs is what a rebuild of a locked artifact reads of its recipe's inputs.

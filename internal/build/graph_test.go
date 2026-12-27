@@ -16,20 +16,20 @@ import (
 // The job re-runs create on a node, so every choice the user made on the command
 // line that changes what is built has to be in that command.
 func TestSchedulerCreateCommandCarriesTheBuildFlags(t *testing.T) {
-	got := buildSchedulerCreateCommand([]string{"star/2.7.11b"}, nil, true, true, true, nil)
+	got := buildSchedulerCreateCommand([]string{"star/2.7.11b"}, nil, true, true, true, "")
 	for _, want := range []string{"--update", "--store", "--no-prebuilt", "star/2.7.11b"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("command %q lacks %q", got, want)
 		}
 	}
-	if plain := buildSchedulerCreateCommand([]string{"star/2.7.11b"}, nil, false, false, false, nil); plain != utils.SelfCommand()+" create star/2.7.11b" {
+	if plain := buildSchedulerCreateCommand([]string{"star/2.7.11b"}, nil, false, false, false, ""); plain != utils.SelfCommand()+" create star/2.7.11b" {
 		t.Errorf("a plain build renders %q", plain)
 	}
 }
 
 // A flag value is quoted, so a channel or source name cannot break the job script.
 func TestSchedulerCreateCommandQuotesFlagValues(t *testing.T) {
-	got := buildSchedulerCreateCommand([]string{"star/2.7.11b"}, []string{"--channel", "my chan; rm -rf /"}, false, false, false, nil)
+	got := buildSchedulerCreateCommand([]string{"star/2.7.11b"}, []string{"--channel", "my chan; rm -rf /"}, false, false, false, "")
 	want := utils.SelfCommand() + " create --channel 'my chan; rm -rf /' star/2.7.11b"
 	if got != want {
 		t.Errorf("command = %q, want %q", got, want)

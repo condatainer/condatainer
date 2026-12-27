@@ -577,8 +577,8 @@ func useSubmitDir(specs *scheduler.ScriptSpecs) {
 // buildSchedulerCreateCommand returns the condatainer create command for a
 // scheduler job, naming the build by target (a catalog name, or the arguments of
 // an external script), and propagating flags, --update, --store and --no-prebuilt and
-// embedding any input answers as a heredoc so the node needs no TTY.
-func buildSchedulerCreateCommand(target, flags []string, update, store, noPrebuilt bool, inputAnswers []string) string {
+// ending with input, the heredoc jobInput writes, so the node needs no TTY.
+func buildSchedulerCreateCommand(target, flags []string, update, store, noPrebuilt bool, input string) string {
 	var cmd strings.Builder
 	cmd.WriteString(utils.SelfCommand())
 	cmd.WriteString(" create")
@@ -599,7 +599,7 @@ func buildSchedulerCreateCommand(target, flags []string, update, store, noPrebui
 		cmd.WriteString(" ")
 		cmd.WriteString(utils.ShellWord(token))
 	}
-	cmd.WriteString(AnswerInput(inputAnswers))
+	cmd.WriteString(input)
 	return cmd.String()
 }
 

@@ -96,7 +96,7 @@ var createJobRules = map[string]string{
 	"usage":         jobRepeats,
 }
 
-// withInputOverrides puts the sources named for inputs into ctx: --input, and the lines a job reads on standard input.
+// withInputOverrides puts the sources named for inputs into ctx: --input, and the lines --input - reads.
 func withInputOverrides(ctx context.Context) (context.Context, error) {
 	overrides, err := inputOverrides(ctx, createInputs)
 	if err != nil {
@@ -105,11 +105,12 @@ func withInputOverrides(ctx context.Context) (context.Context, error) {
 	return build.WithInputOverrides(ctx, overrides), nil
 }
 
-// inputOverrides reads the --input values, then the override lines a submitted job reads on standard input.
+// inputOverrides reads the --input values. Only the value - reads lines on standard input, which is how a submitted job gets its overrides.
 func inputOverrides(ctx context.Context, values []string) ([]build.InputOverride, error) {
-	overrides, err := build.ParseInputOverrides(values)
-	if err != nil {
-		return nil, err
+	named := slices.DeleteFunc(slices.Clone(values), func(v string) bool { return v == build.StdinInput })
+	overrides, err := build.ParseInputOverrides(named)
+	if err != nil || len(named) == len(values) {
+		return overrides, err
 	}
 	piped, err := build.ReadOverrideLines(ctx)
 	if err != nil {

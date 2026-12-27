@@ -82,7 +82,10 @@ func init() {
 	cleanCmd.Flags().BoolP("all", "a", false, "Remove the cached index, tarballs and unused packages")
 	cleanCmd.Flags().BoolP("yes", "y", false, "Do not ask")
 
-	envCmd.AddCommand(installCmd, updateCmd, removeCmd, listCmd, exportCmd, searchCmd, cleanCmd)
+	for _, c := range []*cobra.Command{installCmd, updateCmd, removeCmd, listCmd, exportCmd, searchCmd, cleanCmd} {
+		hideGlobalFlags(c)
+		envCmd.AddCommand(c)
+	}
 
 	channelsCmd := &cobra.Command{Use: "channels", Short: "Manage the environment's Conda channels"}
 	channelsCmd.AddCommand(
@@ -113,6 +116,16 @@ func init() {
 	hookCmd.Hidden = true
 	choiceFlag(hookCmd, &hookShell, "shell", "", shell.Choices, "Shell to write for", " (default: detected)")
 	envCmd.AddCommand(hookCmd)
+}
+
+// hideGlobalFlags keeps condatainer's global flags out of the completion of a micromamba command, which reads its own flags. One that cmd declares itself stays.
+func hideGlobalFlags(cmd *cobra.Command) {
+	for _, name := range []string{"debug", "quiet", "yes"} {
+		if cmd.Flags().Lookup(name) == nil {
+			cmd.Flags().Bool(name, false, "")
+			_ = cmd.Flags().MarkHidden(name)
+		}
+	}
 }
 
 // withRmAlias lets a remove command also be typed as rm.

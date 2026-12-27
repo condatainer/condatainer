@@ -321,6 +321,9 @@ func runApptainerWithOutput(ctx context.Context, bin Bin, op string, imagePath s
 	}
 
 	err := cmd.Run()
+	if cmd.ProcessState == nil && ctx.Err() != nil {
+		return ctx.Err() // cancelled before apptainer started
+	}
 	if err != nil {
 		fullCmd := fmt.Sprintf("%s %s", bin.Path, strings.Join(args, " "))
 		failure := &ApptainerError{

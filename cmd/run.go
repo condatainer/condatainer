@@ -19,7 +19,6 @@ import (
 	"github.com/condatainer/condatainer/internal/image/sif"
 	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/project"
-	"github.com/condatainer/condatainer/internal/runtime/apptainer"
 	"github.com/condatainer/condatainer/internal/runtime/container"
 	execpkg "github.com/condatainer/condatainer/internal/runtime/exec"
 	"github.com/condatainer/condatainer/internal/runtime/hostrun"
@@ -1163,16 +1162,11 @@ func runLocally(ctx context.Context, contentScript, projectRoot string, overlays
 		HostRun:      hostrun.KindRun,
 	}
 
-	if err := execpkg.Run(ctx, options, execpkg.IO{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr}); err != nil {
-		// Propagate exit code from container command
-		if appErr, ok := err.(*apptainer.ApptainerError); ok {
-			if code := appErr.ExitCode(); code >= 0 {
-				exit(code)
-			}
-		}
+	plan, err := execpkg.Prepare(ctx, options)
+	if err != nil {
 		return err
 	}
-	return nil
+	return launchContainer(ctx, plan)
 }
 
 // scriptCommand returns the command that runs a script inside the container.

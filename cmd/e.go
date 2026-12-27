@@ -13,7 +13,6 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/helper"
 	"github.com/condatainer/condatainer/internal/image"
-	"github.com/condatainer/condatainer/internal/runtime/apptainer"
 	"github.com/condatainer/condatainer/internal/runtime/container"
 	"github.com/condatainer/condatainer/internal/runtime/exec"
 	"github.com/condatainer/condatainer/internal/runtime/hostrun"
@@ -173,19 +172,7 @@ func runE(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	ui.RenderExecPlan(plan)
-	if err := exec.RunPrepared(cmd.Context(), plan, exec.IO{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr}); err != nil {
-		if errors.Is(err, context.Canceled) || errors.Is(cmd.Context().Err(), context.Canceled) {
-			return nil
-		}
-		// Propagate exit code from container command
-		if appErr, ok := err.(*apptainer.ApptainerError); ok {
-			if code := appErr.ExitCode(); code >= 0 {
-				os.Exit(code)
-			}
-		}
-		return err
-	}
-	return nil
+	return launchContainer(cmd.Context(), plan)
 }
 
 // autoloadEnv picks the environment overlays in dir for a run that named no .img, and the message to print once the run is set up.

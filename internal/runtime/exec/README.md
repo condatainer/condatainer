@@ -27,6 +27,14 @@ Ephemeral container execution: the container setup pipeline plus Apptainer.
   - They are taken one after the other. An NFS server can answer lock requests one at a time, so taking them together gains nothing.
 - `.img` overlays are skipped. Apptainer locks them itself, and ours would conflict.
 
+## Signals
+
+- `exec`, `e` and `run` leave an interrupt typed at the terminal to the command. The terminal sends it to the whole foreground group, so the command has it already.
+  - Python and R return to their prompt on it. Stopping the container would end the session.
+- An interrupt that did not come from the terminal stops the container, since it may have reached CondaTainer alone.
+- A termination signal always stops the container, as a scheduler sends it at the end of the walltime.
+- The exit code is the command's own after any of these. A script must not go on as if a stopped command had finished.
+
 ## Logs
 
 - The debug line of a launch lists variable names, never values. A value can be a credential.

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+	"syscall"
 )
 
 // ApptainerNotFoundError is returned when the apptainer binary cannot be found
@@ -33,12 +34,17 @@ func (e *ApptainerError) Unwrap() error {
 	return e.BaseErr
 }
 
-// ExitCode returns the exit code from the underlying command, or -1 if not available
+// ExitCode returns the exit code of the underlying command, or -1 when it did not run.
+//   - A command ended by a signal has 128 plus the signal, as in a shell.
 func (e *ApptainerError) ExitCode() int {
-	if exitErr, ok := e.BaseErr.(*exec.ExitError); ok {
-		return exitErr.ExitCode()
+	exitErr, ok := e.BaseErr.(*exec.ExitError)
+	if !ok {
+		return -1
 	}
-	return -1
+	if status, ok := exitErr.Sys().(syscall.WaitStatus); ok && status.Signaled() {
+		return 128 + int(status.Signal())
+	}
+	return exitErr.ExitCode()
 }
 
 func (e *ApptainerError) Error() string {

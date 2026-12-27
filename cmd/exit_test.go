@@ -10,7 +10,7 @@ import (
 // A command that runs work ends through exit, which prints the usage line first. os.Exit skips deferred calls, so a bare one in these files would end a run with no line.
 func TestWorkCommandsExitThroughExit(t *testing.T) {
 	for _, file := range []string{
-		"run.go", "exec.go", "root.go", "create.go", "create_needed_by.go", "project_restore.go", "shared.go",
+		"run.go", "container_launch.go", "exec.go", "root.go", "create.go", "create_needed_by.go", "project_restore.go", "shared.go",
 	} {
 		data, err := os.ReadFile(file)
 		if err != nil {

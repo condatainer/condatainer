@@ -1397,7 +1397,7 @@ old|up|infinite|1-infinite|8|1000|(null)|2/1/0/3
 	}
 }
 
-func TestGetClusterInfoReturnsSinfoFailure(t *testing.T) {
+func TestClusterInfoReturnsSinfoFailure(t *testing.T) {
 	s := &slurmClient{sinfoCommand: "false"}
 	if _, err := s.ClusterInfo(context.Background()); err == nil {
 		t.Fatal("a failed sinfo call must be returned")

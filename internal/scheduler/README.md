@@ -232,7 +232,7 @@ Both sides.
   - A `Client` exists only when its submit command was found, so no caller asks whether it is available.
 - A feature that only some schedulers have is an interface of its own (`JobLister`, `NodeExec`), not a method that fails on the others.
 - `cmd` asks a field of the `Kind`, such as `MultiRank`, and never compares a scheduler's name. A new scheduler then needs no edit there.
-- `kinds` is the one list of schedulers, in search order. A new scheduler is a `Kind` in it.
+- `kinds` is the one list of schedulers, in search order. A new scheduler is a `Kind` in it and two files: `<type>.go` for its directives, `<type>_client.go` for its commands.
   - `jobenv` keeps its own list, since it may import no other package. A test holds the two together.
 - One function writes every job script, and a row supplies only what its scheduler does differently.
   - A fix to the shared text reaches the schedulers that nobody here can run.

@@ -33,6 +33,18 @@ type Client interface {
 	ClusterInfo(ctx context.Context) (*ClusterInfo, error)
 }
 
+// JobLister is a Client that lists and looks up jobs.
+//   - ListJobs returns the current user's jobs that wait or run, one JobInfo per array task.
+//   - LookupJobs returns the jobs the IDs name, also after they left the queue, one JobInfo per array task.
+//     An ID the scheduler has no record of is a JobInfo in state JobNotFound, and one it could not
+//     look up is JobUnknown.
+//   - IsJobID reports whether an argument of `jobs` is a job ID of this scheduler, and not a search term.
+type JobLister interface {
+	ListJobs(ctx context.Context, opts ListOptions) ([]JobInfo, error)
+	LookupJobs(ctx context.Context, ids []string) ([]JobInfo, error)
+	IsJobID(arg string) bool
+}
+
 // NodeExec is a Client that can run a process on the node of a running job.
 type NodeExec interface {
 	// JobExecCommand is the command that runs a process there, with its stdin and stdout attached to the caller.

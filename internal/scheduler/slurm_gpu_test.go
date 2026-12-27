@@ -158,7 +158,7 @@ func fakeSinfo(t *testing.T, partitions, usage string, exitCode int) (bin, argsF
 	return bin, argsFile
 }
 
-func TestGetClusterInfoReadsIdleGpus(t *testing.T) {
+func TestClusterInfoReadsIdleGpus(t *testing.T) {
 	usage := gpuUsageLine("b4", "2", "112", "2048000", migGres, "gpu:mig3:4(IDX:0-3)", "mixed")
 	bin, argsFile := fakeSinfo(t, migPartition+"cpu|up|infinite|1-infinite|8|1000|(null)|3/0/0/3|0/0/0/24\n", usage, 0)
 	info, err := (&slurmClient{sinfoCommand: bin}).ClusterInfo(context.Background())
@@ -177,7 +177,7 @@ func TestGetClusterInfoReadsIdleGpus(t *testing.T) {
 	}
 }
 
-func TestGetClusterInfoWithoutGpuPartitionsMakesNoUsageCall(t *testing.T) {
+func TestClusterInfoWithoutGpuPartitionsMakesNoUsageCall(t *testing.T) {
 	bin, argsFile := fakeSinfo(t, "cpu|up|infinite|1-infinite|8|1000|(null)|3/0/0/3|0/0/0/24\n", "", 0)
 	if _, err := (&slurmClient{sinfoCommand: bin}).ClusterInfo(context.Background()); err != nil {
 		t.Fatal(err)
@@ -187,7 +187,7 @@ func TestGetClusterInfoWithoutGpuPartitionsMakesNoUsageCall(t *testing.T) {
 	}
 }
 
-func TestGetClusterInfoKeepsPartitionsWhenTheUsageCallFails(t *testing.T) {
+func TestClusterInfoKeepsPartitionsWhenTheUsageCallFails(t *testing.T) {
 	bin, _ := fakeSinfo(t, migPartition, "", 1)
 	info, err := (&slurmClient{sinfoCommand: bin}).ClusterInfo(context.Background())
 	if err != nil {

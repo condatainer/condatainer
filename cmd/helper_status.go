@@ -54,6 +54,9 @@ func runHelperStatus(cmd *cobra.Command, args []string) error {
 	if len(args) > 0 {
 		name = args[0]
 	}
+	if err := checkStatusName(name); err != nil {
+		return err
+	}
 	if statusNeedsServer(name) {
 		helper.EnsureServer()
 	}
@@ -62,6 +65,24 @@ func runHelperStatus(cmd *cobra.Command, args []string) error {
 		width = 0
 	}
 	return writeHelperStatus(cmd.OutOrStdout(), name, helperStatusRecent, width)
+}
+
+// checkStatusName refuses a name that is not installed and has no run. An empty name passes.
+func checkStatusName(name string) error {
+	if name == "" {
+		return nil
+	}
+	if _, err := config.FindHelperScript(name); err == nil {
+		return nil
+	}
+	running, err := helper.RunningHelpers(name)
+	if err != nil {
+		return err
+	}
+	if len(running) == 0 && len(helper.FinishedRuns(name)) == 0 {
+		return helper.NotFound(name)
+	}
+	return nil
 }
 
 // statusNeedsServer reports whether `helper status` starts the user's own server. With a site dashboard, only a running helper it cannot open needs one.
@@ -73,7 +94,7 @@ func statusNeedsServer(name string) bool {
 	return slices.ContainsFunc(running, (*helper.HelperRun).NeedsServer)
 }
 
-// writeHelperStatus lists the running helpers, of one helper when name is set. A name that is not installed and has no run is refused as not found. With a name it then lists up to recent finished runs and the project's newest overlays here.
+// writeHelperStatus lists the running helpers, of one helper when name is set. With a name it then lists up to recent finished runs and the project's newest overlays here.
 //   - width is the terminal width. A directory is cut from the left to fit it, and 0 cuts nothing.
 //   - A running helper's start and ready events are recorded first, so its node and link show when nothing else recorded them.
 func writeHelperStatus(w io.Writer, name string, recent, width int) error {
@@ -85,11 +106,6 @@ func writeHelperStatus(w io.Writer, name string, recent, width int) error {
 		helper.RecordStartReady(r)
 	}
 	finished := helper.FinishedRuns(name)
-	if name != "" && len(running) == 0 && len(finished) == 0 {
-		if _, err := config.FindHelperScript(name); err != nil {
-			return helper.NotFound(name)
-		}
-	}
 	if name == "" || recent < 0 {
 		finished = nil
 	} else if len(finished) > recent {

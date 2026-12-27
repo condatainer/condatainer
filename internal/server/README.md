@@ -14,6 +14,7 @@ The dashboard HTTP server and the reverse proxy to helper services.
   - Another node is asked over SSH. One that cannot be reached is reported as unknown, and its file stays.
   - A PID is a server only when its command line says so. After a restart of the node the number can belong to another program.
 - A stop waits for the server to end. A restart that did not would find the old server still on its port.
+- A restart on a new port checks that port before it stops the server, so a refused one leaves the server running.
 - The port of the first start is saved, picked or given. An SSH forward and the browser's sign-in both hold for one port only.
   - It is saved once the server runs on it, so a port that cannot be used is never kept.
   - A port that is in use is an error. A server on another port could not be reached through the user's forward.

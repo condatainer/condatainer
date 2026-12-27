@@ -21,14 +21,15 @@ var serverRestartCmd = &cobra.Command{
 		if err := requireLoginNode(cmd); err != nil {
 			return err
 		}
+		ss, err := server.ReadState(config.GetServerPidFilePath())
+		if err := checkRestartPort(ss, serverRestartPort); err != nil {
+			return err
+		}
 		if serverRestartRotateToken {
 			if err := rotateServerToken(); err != nil {
 				return err
 			}
 		}
-
-		pidFile := config.GetServerPidFilePath()
-		ss, err := server.ReadState(pidFile)
 
 		// Keep the running server's daemon mode unless --daemon was given.
 		daemon := serverRestartDaemon
@@ -63,4 +64,13 @@ func init() {
 	serverRestartCmd.Flags().IntVarP(&serverRestartPort, "port", "p", 0, "New port, also for later starts (default: current port)")
 	serverRestartCmd.Flags().BoolVar(&serverRestartDaemon, "daemon", false, "Keep running after SSH logout (default: current mode)")
 	serverRestartCmd.Flags().BoolVar(&serverRestartRotateToken, "rotate-token", false, "Replace the dashboard token")
+}
+
+// checkRestartPort refuses a new port the server could not listen on, before the server that runs is stopped.
+// asked is the value of --port, or 0. ss is the last server of this node, or nil.
+func checkRestartPort(ss *config.ServerState, asked int) error {
+	if asked == 0 || ss != nil && ss.Port == asked && ss.Proc().RunsHere() {
+		return nil
+	}
+	return portError(server.CheckPort(asked))
 }

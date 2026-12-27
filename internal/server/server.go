@@ -66,11 +66,8 @@ func RunDaemon(port int, reportPipe *os.File, watchPID int) error {
 		reportPipe = nil
 	}
 
-	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+	ln, err := listen(port)
 	if err != nil {
-		if errors.Is(err, syscall.EADDRINUSE) {
-			err = fmt.Errorf("%w: %d", ErrPortInUse, port)
-		}
 		report(err.Error())
 		return err
 	}
@@ -80,6 +77,24 @@ func RunDaemon(port int, reportPipe *os.File, watchPID int) error {
 		watchPID: watchPID,
 		logOut:   os.Stderr,
 	})
+}
+
+// listen opens port on this host for the server. A port another program has is ErrPortInUse.
+func listen(port int) (net.Listener, error) {
+	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+	if errors.Is(err, syscall.EADDRINUSE) {
+		err = fmt.Errorf("%w: %d", ErrPortInUse, port)
+	}
+	return ln, err
+}
+
+// CheckPort returns the error a server started on port would end with, or nil when it can listen there.
+func CheckPort(port int) error {
+	ln, err := listen(port)
+	if err != nil {
+		return err
+	}
+	return ln.Close()
 }
 
 // serveOptions is what differs between the server with a port and the socket worker.

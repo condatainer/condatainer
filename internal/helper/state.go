@@ -201,8 +201,11 @@ func (r *HelperRun) ApplyStart(st *StartState) {
 
 // ApplyReady records the service a ready run offers. The node of a "start" event stays: it is
 // the scheduler's name, while the ready node is only the address a tunnel dials. Its time stays too,
-// since the walltime counts from it.
+// since the walltime counts from it. A run that ended stays as it is.
 func (r *HelperRun) ApplyReady(rs *ReadyState) {
+	if r.EndedAt != nil {
+		return
+	}
 	if r.Status == "pending" {
 		r.StartedAt = rs.Timestamp
 	}

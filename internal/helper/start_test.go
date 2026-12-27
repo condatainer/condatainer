@@ -3,6 +3,7 @@ package helper
 import (
 	"encoding/json"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -64,6 +65,17 @@ func TestApplyStartKeepsLaterStatus(t *testing.T) {
 	run.ApplyStart(&StartState{Node: "a.b"})
 	if run.Status != "running" {
 		t.Errorf("status %q; want running", run.Status)
+	}
+}
+
+// A ready event read after the run was stopped does not make it active again.
+func TestReadyAfterTheEndKeepsTheRunEnded(t *testing.T) {
+	ended := time.Unix(90, 0)
+	run := HelperRun{Status: "done", StartedAt: time.Unix(50, 0), EndedAt: &ended}
+	want := run
+	run.ApplyReady(&ReadyState{Node: "node07", Port: 8080, WalltimeSec: 3600, Timestamp: time.Unix(100, 0)})
+	if !reflect.DeepEqual(run, want) {
+		t.Errorf("run = %+v; want it unchanged", run)
 	}
 }
 

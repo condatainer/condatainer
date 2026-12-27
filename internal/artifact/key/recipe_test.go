@@ -12,7 +12,7 @@ const templateRecipe = `#!/usr/bin/env bash
 #DESC:STAR {{star_version}} index for GENCODE {{gencode_version}}
 #TARGET:grch38/star/{{star_version}}/gencode{{gencode_version}}
 #PH: star_version values=2.7.11b,2.7.11a
-#PH: gencode_version values=47-49
+#PH: gencode_version values=47..49
 #DEP:star/{{star_version}}
 #ENV: STAR_INDEX value={prefix}/index desc='pass to --genomeDir'
 #SBATCH --mem=64G

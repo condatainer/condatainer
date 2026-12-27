@@ -57,7 +57,7 @@ CondaTainer categorizes overlays into four types, each serving a distinct purpos
 
 **App overlays** have their `bin` directory automatically added to the container's `PATH`, meaning you can run their commands directly by name.
 
-**Data overlays** automatically set **environment variables** pointing to their contents. You can see these variables by running `condatainer info <overlay>`.
+**Data overlays** automatically set **environment variables** pointing to their contents. You can see these variables by running `condatainer inspect <overlay>`.
 
 OS, App and Data overlays are together called **[module overlays](overlays.md)**. They are all read-only.
 

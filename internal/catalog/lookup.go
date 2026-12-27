@@ -107,7 +107,7 @@ func (c Catalog) Versions(ctx context.Context, name string) ([]string, error) {
 			if rest, ok := strings.CutPrefix(key, name+"/"); ok && !strings.Contains(rest, "/") {
 				add(rest)
 			}
-			if axis, ok := versionAxis(name, e); ok {
+			if axis, ok := VersionAxis(name, e); ok {
 				for _, v := range e.PH[axis] {
 					add(v)
 				}
@@ -119,9 +119,9 @@ func (c Catalog) Versions(ctx context.Context, name string) ([]string, error) {
 	return out, nil
 }
 
-// versionAxis reports the placeholder that is a name's version: the target must
+// VersionAxis reports the placeholder that is a name's version: the target must
 // be exactly the name followed by one placeholder, as in ubuntu24/r/{{version}}.
-func versionAxis(name string, e *recipe.Entry) (string, bool) {
+func VersionAxis(name string, e *recipe.Entry) (string, bool) {
 	if !e.IsTemplate {
 		return "", false
 	}

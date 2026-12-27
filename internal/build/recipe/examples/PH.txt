@@ -1,6 +1,6 @@
 #PH: version values=1.8.1,1.7.1 default=1.8.1
 ---
-#PH: release values=47-49            ## 47, 48 and 49
+#PH: release values=47..49            ## 47, 48 and 49
 ---
 #PH: kmer values=31,21,*             ## other values are accepted too
 ---

@@ -153,7 +153,7 @@ func TestCreateFlagsForCompressOptions(t *testing.T) {
 }
 
 func TestRecipeCommandsHaveRepeatableSourceFlag(t *testing.T) {
-	for _, cmd := range []*cobra.Command{availCmd, createCmd} {
+	for _, cmd := range []*cobra.Command{searchCmd, createCmd} {
 		flag := cmd.Flags().Lookup("source")
 		if flag == nil {
 			t.Errorf("%s command has no --source flag", cmd.Name())
@@ -177,7 +177,7 @@ func TestSourceHandleCompletion(t *testing.T) {
 	}
 	t.Cleanup(func() { config.Global.Sources = oldSources })
 
-	got, directive := sourceHandleCompletion(availCmd, nil, "s")
+	got, directive := sourceHandleCompletion(searchCmd, nil, "s")
 	if directive != cobra.ShellCompDirectiveNoFileComp || len(got) != 1 || got[0] != "site" {
 		t.Fatalf("completion = %v, %v", got, directive)
 	}

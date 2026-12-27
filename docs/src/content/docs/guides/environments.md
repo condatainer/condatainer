@@ -31,7 +31,7 @@ Reading and writing a writable layer is slower than host fast storage. If you kn
 ### Size and Files
 
 ```bash
-condatainer info env.img                            # Size, disk and inode usage, owner, packages
+condatainer inspect env.img                         # Size, disk and inode usage, owner, packages
 condatainer overlay resize env.img -s 30G           # Grow or shrink
 condatainer overlay create big.img -s 40G -p large  # Few, large files
 condatainer overlay create tmp.img -s 20G --sparse  # Take disk space only as it fills

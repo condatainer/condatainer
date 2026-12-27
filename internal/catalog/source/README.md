@@ -66,7 +66,7 @@ Checks the files of a source, writes its index and lays out its headers, for its
 ### What is written
 
 - Only letters, digits and `._+~-` are written from an upstream, since a value goes into a script that runs.
-- A `#PH:` or `#PARAM:` value that looks like a range, such as `1-2`, is not added.
+- A value that holds `..` is not added, since `..` marks a range.
 - A range stays a range. Runs of three or more are written as one.
 
 ### Removing
@@ -80,6 +80,10 @@ Checks the files of a source, writes its index and lays out its headers, for its
   - `--max-new` sets the 10, since how many releases pile up depends on how often a run is made.
   - A named `regex=` passes only whole versions, and `source=dep` reads the source's own recipes, so neither has a limit.
 - `min=` and `max=` read as they do on `#DEP:`, so `max=2` admits 2.1.
+- `keep=N` holds the newest N versions, for a tool that releases almost daily. Its list would grow without end, and few ask for an old version.
+  - What leaves the list this way is not gone from the source, so it is no warning and no loss, as with `min=`.
+  - The list is cut after the downloads have answered, so a version whose file is not there yet does not cost an older one.
+  - The option is here and not on `#PH:`, since only this command needs it and a client ignores the header.
 
 ### Downloads
 

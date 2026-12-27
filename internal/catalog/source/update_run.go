@@ -297,7 +297,7 @@ func (u *updater) applyList(ctx context.Context, s *updating, l *running, text [
 		return out, err
 	}
 
-	rule := listRule{min: l.Min, max: l.Max, latest: l.Mode == "latest", ownSource: l.Source == "dep", rangeSafe: l.target.kind == "slot"}
+	rule := listRule{min: l.Min, max: l.Max, latest: l.Mode == "latest", ownSource: l.Source == "dep", keep: int(l.Keep)}
 	// A named regex= passes only versions, and source=dep reads the source's own recipes, so many at once are releases.
 	if !rule.ownSource && !autoupdate.Named(l.Regex) {
 		rule.maxNew = u.maxNew
@@ -318,6 +318,8 @@ func (u *updater) applyList(ctx context.Context, s *updating, l *running, text [
 		added = append(added, v)
 		entries = append(entries, current.entry(v))
 	}
+	entries, old := newestOf(entries, rule.keep)
+	change.cut = append(change.cut, old...)
 	if len(added)+len(change.gone)+len(change.cut) == 0 {
 		return out, nil
 	}

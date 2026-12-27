@@ -28,7 +28,7 @@ To install for a group or a whole cluster, see [Group install](../deployment/gro
 Restart your terminal, or run `source ~/.bashrc`. Then list the available [recipes](quick_start.mdx#find-an-overlay-source):
 
 ```bash
-condatainer avail
+condatainer search
 ```
 
 ## Set up your shell

@@ -30,10 +30,10 @@ var (
 	yesMode   bool
 )
 
-// needsNoContainer reports whether cmd, or a group it belongs to, runs no container and expands no name, so it needs neither an apptainer nor a default_distro.
+// needsNoContainer reports whether cmd, or a group it belongs to, runs no container and expands no name, so it needs neither an apptainer nor a default_distro. A search of recipes reads names under the distro, and one of Conda packages does not.
 func needsNoContainer(cmd *cobra.Command) bool {
-	return belongsTo(cmd, updateCmd, selfUpdateCmd, schedulerCmd, proxyCmd, searchCmd,
-		infoCmd, overlayCheckCmd, chownCmd, resizeCmd)
+	return cmd == searchCmd && searchConda || belongsTo(cmd, updateCmd, selfUpdateCmd, schedulerCmd, proxyCmd,
+		overlayInspectCmd, overlayCheckCmd, chownCmd, resizeCmd)
 }
 
 // isLightweightCommand reports whether cmd, or a group it belongs to, reads nothing of this machine's build, scheduler or Apptainer setup.

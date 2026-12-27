@@ -358,12 +358,11 @@ type Inspection struct {
 
 // Template is the placeholder part of a recipe. A template lists every value of
 // each placeholder in Values, with Order giving the placeholder order in the
-// target. A variant has the one value it was expanded with in Placeholders.
+// target.
 type Template struct {
-	Target       string              `json:"target"`
-	Order        []string            `json:"order,omitempty"`
-	Values       map[string][]string `json:"values,omitempty"`
-	Placeholders map[string]string   `json:"placeholders,omitempty"`
+	Target string              `json:"target"`
+	Order  []string            `json:"order,omitempty"`
+	Values map[string][]string `json:"values,omitempty"`
 }
 
 // Recipe is something a source can build. Installed says an overlay answers its

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"runtime"
@@ -97,6 +98,8 @@ type CondaSearchResult struct {
 	Summary   string   `json:"summary"`
 	Versions  []string `json:"versions"`
 	Platforms []string `json:"conda_platforms"` // supported conda platforms, e.g. ["linux-64", "osx-arm64"]
+	License   string   `json:"license"`
+	Home      string   `json:"home"`
 }
 
 // SearchCondaPackages looks up conda packages on anaconda.org, versions sorted newest first.
@@ -163,6 +166,8 @@ func searchCondaExact(ctx context.Context, name string, channels []string) ([]Co
 			Name      string   `json:"name"`
 			Summary   string   `json:"summary"`
 			Platforms []string `json:"conda_platforms"`
+			License   string   `json:"license"`
+			Home      string   `json:"home"`
 			Files     []struct {
 				Version string   `json:"version"`
 				Labels  []string `json:"labels"`
@@ -196,16 +201,15 @@ func searchCondaExact(ctx context.Context, name string, channels []string) ([]Co
 		if !served {
 			continue
 		}
-		versions := make([]string, 0, len(seen))
-		for v := range seen {
-			versions = append(versions, v)
-		}
+		versions := slices.Collect(maps.Keys(seen))
 		result := []CondaSearchResult{{
 			Name:      pkg.Name,
 			Channel:   ch,
 			Summary:   truncateWords(pkg.Summary, 100),
 			Versions:  utils.SortVersionsDescending(versions),
 			Platforms: pkg.Platforms,
+			License:   pkg.License,
+			Home:      pkg.Home,
 		}}
 		if len(versions) > 0 {
 			return result, nil

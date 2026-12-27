@@ -48,7 +48,7 @@ func TestEntriesOutsideEnv(t *testing.T) {
 	}
 }
 
-func TestInfoRefusesWhatIsNoOverlay(t *testing.T) {
+func TestInspectRefusesWhatIsNoOverlay(t *testing.T) {
 	installSlotImages(t)
 	for name, make := range map[string]func(string) error{
 		"dir":     func(p string) error { return os.Mkdir(p, 0o755) },
@@ -67,8 +67,8 @@ func TestInfoRefusesWhatIsNoOverlay(t *testing.T) {
 	} {
 		cmd := &cobra.Command{}
 		cmd.SetContext(context.Background())
-		if err := runInfoOverlay(cmd, []string{arg}); err == nil || err.Error() != want {
-			t.Errorf("info %s: err = %v, want %q", arg, err, want)
+		if err := runInspect(cmd, []string{arg}); err == nil || err.Error() != want {
+			t.Errorf("inspect %s: err = %v, want %q", arg, err, want)
 		}
 	}
 }

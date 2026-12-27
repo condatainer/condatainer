@@ -374,7 +374,7 @@ func recipeKnown(ctx context.Context, name string) (bool, error) {
 		return false, err
 	}
 	if m.Entry.IsTemplate && len(m.Vars) == 0 {
-		return false, fmt.Errorf("%s is a template; give the full name of one variant, as `condatainer avail -e %s` lists them", name, name)
+		return false, fmt.Errorf("%s is a template; give the full name of one variant; `condatainer show %s` lists the values", name, name)
 	}
 	return true, nil
 }

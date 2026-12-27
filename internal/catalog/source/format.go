@@ -101,7 +101,7 @@ var nativeKeys = []string{"#SBATCH", "#PBS", "#BSUB"}
 type options map[string][]string
 
 // updateOptions goes from where a line looks, to how it picks values, to what it keeps. Build recipes and helpers share it.
-var updateOptions = []string{"source", "query", "filter", "path", "regex", "min", "max", "mode", "update_default"}
+var updateOptions = []string{"source", "query", "filter", "path", "regex", "min", "max", "keep", "mode", "update_default"}
 
 var buildOptions = options{
 	"#AUTOUPDATE": updateOptions,

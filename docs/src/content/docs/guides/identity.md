@@ -19,15 +19,15 @@ To balance exact and practical reproducibility, every overlay is assigned two fi
 
 ## Inspecting Keys
 
-You can inspect the keys assigned to any installed overlay using `condatainer info`:
+You can inspect the keys assigned to any installed overlay using `condatainer inspect`:
 
 ```bash
-condatainer info samtools/1.24
+condatainer inspect samtools/1.24
 ```
 
 ```text
 Keys
-  Artifact:      samtools/1.24
+  Overlay:       samtools/1.24
   Identity:      conda-explicit-v1@sha256:4b53c176...
   Equivalence:   conda-environment-v1@sha256:a0ee3b83...
 ```

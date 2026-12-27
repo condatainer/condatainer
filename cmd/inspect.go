@@ -31,8 +31,8 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// overlayInfoHelp is the help body for 'info'.
-const overlayInfoHelp = `Show details about an installed overlay or an overlay file.
+// inspectHelp is the help body for 'inspect'.
+const inspectHelp = `Show details about an installed overlay or an overlay file.
 
 - What it holds, and the environment variables it sets
 - The packages or the recipe it was built from
@@ -41,30 +41,30 @@ const overlayInfoHelp = `Show details about an installed overlay or an overlay f
 --validate finds a .sqf that was damaged or changed after its build.
 - An overlay of Conda packages, or from a .def, is only checked for damage.`
 
-// overlayInfoExample is the example block for 'info'.
-const overlayInfoExample = `  condatainer info samtools/1.22  # An installed overlay
-  condatainer info env.img        # A file`
+// inspectExample is the example block for 'inspect'.
+const inspectExample = `  condatainer inspect samtools/1.22  # An installed overlay
+  condatainer inspect env.img        # A file`
 
-var infoOverlayCmd = &cobra.Command{
-	Use:               "info [flags] <overlay>",
+var inspectCmd = &cobra.Command{
+	Use:               "inspect [flags] <overlay>",
 	Short:             "Show details about an overlay",
-	Long:              overlayInfoHelp,
-	Example:           overlayInfoExample,
+	Long:              inspectHelp,
+	Example:           inspectExample,
 	Args:              cobra.ExactArgs(1),
 	SilenceUsage:      true,
 	ValidArgsFunction: completeOverlayArg,
-	RunE:              runInfoOverlay,
+	RunE:              runInspect,
 }
 
 func init() {
-	rootCmd.AddCommand(infoOverlayCmd)
-	infoOverlayCmd.Flags().Bool("validate", false, "Also read and check every file of a .sqf, which takes longer")
-	jsonFlag(infoOverlayCmd.Flags(), &infoJSON)
+	rootCmd.AddCommand(inspectCmd)
+	inspectCmd.Flags().Bool("validate", false, "Also read and check every file of a .sqf, which takes longer")
+	jsonFlag(inspectCmd.Flags(), &inspectJSON)
 }
 
-var infoJSON bool
+var inspectJSON bool
 
-func runInfoOverlay(cmd *cobra.Command, args []string) error {
+func runInspect(cmd *cobra.Command, args []string) error {
 	overlayArg := args[0]
 
 	overlayPath, err := installedOverlayFile(cmd.Context(), overlayArg)
@@ -91,8 +91,8 @@ func runInfoOverlay(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	if infoJSON {
-		return runInfoJSON(cmd, overlayPath, verify)
+	if inspectJSON {
+		return runInspectJSON(cmd, overlayPath, verify)
 	}
 
 	if utils.IsImg(overlayPath) {
@@ -416,7 +416,7 @@ func displayBuildTools(imagePath string) {
 }
 
 // displayImgInfo prints rich info for an ext3 overlay image,
-// identical to what `condatainer overlay info` shows.
+// identical to what `condatainer overlay inspect` shows.
 func displayImgInfo(overlayPath string) error {
 	stats, err := ext3.GetStats(overlayPath)
 	if err != nil {
@@ -508,7 +508,7 @@ func displayImgInfo(overlayPath string) error {
 // readEnvFile resolves an image's description, notes, var lines, and non-fatal diagnostics from its runtime metadata, with {prefix} resolved to the install prefix.
 //   - A writable .img reads its .env sidecar instead, merged with a paired snapshot's own variables when one is autoloaded.
 //   - Var lines are sorted KEY=VALUE.
-//   - Called once per `info` invocation — its caller prints the diagnostics once, rather than once per section that wants a piece of this.
+//   - Called once per `inspect` run — its caller prints the diagnostics once, rather than once per section that wants a piece of this.
 func readEnvFile(overlayPath string) (description string, notes map[string]string, varLines []string, diagnostics []container.Diagnostic) {
 	description, configs, notes, diagnostics := container.ResolveOverlayEnv(overlayPath)
 	keys := make([]string, 0, len(configs))
@@ -664,10 +664,10 @@ func displayEnvVars(notes map[string]string, varLines []string) {
 	}
 }
 
-// runInfoJSON prints the inspection document of one overlay file. With
+// runInspectJSON prints the inspection document of one overlay file. With
 // validate, the checks run after it is built, and a failed one fails the
 // command once the document is printed.
-func runInfoJSON(cmd *cobra.Command, overlayPath string, validate bool) error {
+func runInspectJSON(cmd *cobra.Command, overlayPath string, validate bool) error {
 	doc := &report.Inspection{}
 	describe := describeSquashFS
 	if utils.IsImg(overlayPath) {

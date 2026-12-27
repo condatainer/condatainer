@@ -5,7 +5,7 @@ description: Serve custom build recipes from a local directory or remote URL, co
 
 import { FileTree } from '@astrojs/starlight/components';
 
-A **recipe source** is a structured collection of build recipes and helper scripts that `condatainer create` and `condatainer avail` search. The default public source is `cnt`. Add a custom source to share scripts across a lab or to provide internal overlay collections.
+A **recipe source** is a structured collection of build recipes and helper scripts that `condatainer create` and `condatainer search` read. The default public source is `cnt`. Add a custom source to share scripts across a lab or to provide internal overlay collections.
 
 For how to write individual recipe scripts, see [Custom Build Recipe](custom_recipe.mdx).
 
@@ -237,6 +237,7 @@ The first word after `#AUTOUPDATE:` is the target:
 |---|---|
 | `regex=` | Which names are versions: a built-in name below, or a [regular expression](https://github.com/google/re2/wiki/Syntax) whose first `(...)` group is the version. |
 | `min=`, `max=` | The oldest and newest version to list. `max=3.10` includes `3.10.5`. Listed versions outside the range are removed. |
+| `keep=` | How many versions to list, such as `keep=20`. The newest ones stay, and older ones are removed. |
 | `update_default=true` | Sets `default=` to the newest version in the list. |
 | `mode=latest` | For a source that gives only the current version: new ones are added, and old ones stay. |
 
@@ -248,6 +249,12 @@ The first word after `#AUTOUPDATE:` is the target:
 | `@semver-pre` | `4.5.1`, `5.0.0-rc.1` |
 
 A leading `v` is dropped, so `v4.5.1` is listed as `4.5.1`. Give a `regex=` with `github`, `git` and `docker`, where names such as `latest` are common.
+
+Use `keep=` for a tool that releases often, so its list stays short:
+
+```bash
+#AUTOUPDATE: ph.version source=github query=coder/code-server regex=@version keep=20
+```
 
 ### Follow Other Recipes
 
@@ -322,7 +329,7 @@ CondaTainer checks that the directory has a `recipes/` folder, then saves the so
 
 ```bash
 condatainer config source list
-condatainer avail --source lab
+condatainer search --source lab
 condatainer create --source lab rpvg/1.0
 ```
 

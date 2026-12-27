@@ -434,7 +434,7 @@ func neededName(ctx context.Context, request string) (name, reason string) {
 	}
 	if cat, err := config.OpenCatalog(ctx); err == nil {
 		if m, found, err := cat.Lookup(ctx, name); err == nil && found && m.Entry.IsTemplate && len(m.Vars) == 0 {
-			return "", fmt.Sprintf("%s is a template; name one variant, as `condatainer avail -e %s` lists them", name, name)
+			return "", fmt.Sprintf("%s is a template; name one variant; `condatainer show %s` lists the values", name, name)
 		}
 	}
 	return name, ""

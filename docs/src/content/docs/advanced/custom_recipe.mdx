@@ -190,7 +190,7 @@ The [Header Reference](../reference/headers.md#build-recipe) lists every header 
 
 | Header | Meaning |
 |---|---|
-| `#DESC:` | One-line summary description, displayed in `condatainer avail`. |
+| `#DESC:` | One-line summary description, displayed in `condatainer search`. |
 | [`#MIN_VERSION:`](#min_version) | The oldest CondaTainer release that reads the recipe. |
 | `#URL:` | Homepage, recorded in the overlay metadata. |
 | `#TARGET:` | Overlay name. Recipe organized inside a [recipe source](custom_source.mdx) derives its name from the path unless `#TARGET:` specified. |
@@ -265,7 +265,7 @@ Either way, the recipe reads the file at `$CNT_BUILD_INPUT_crx`. A build submitt
 | Option | Meaning |
 |---|---|
 | `value=` | Required. The text the variable is set to. `{prefix}` is where the overlay is mounted, the same path as `$CNT_BUILD_PREFIX`. |
-| `desc=` | What the variable holds, shown by `condatainer info`. Write a self-contained note. |
+| `desc=` | What the variable holds, shown by `condatainer inspect`. Write a self-contained note. |
 
 - The word after `#ENV:` is the variable name. Set each name once per recipe. CondaTainer builds `PATH` from the overlays, so put tools in the overlay's `bin/`.
 
@@ -286,13 +286,13 @@ Prefix the name with the tool name when the data is specific to that tool.
 
 ```bash
 #PH: version values=1.0,0.9 default=1.0
-#PH: build values=47-49
+#PH: build values=47..49
 #PH: kmer values=21,31,*
 ```
 
 | Option | Meaning |
 |---|---|
-| `values=` | Required. The values the placeholder takes. A range such as `47-49` counts through the numbers, and a `*` at the end also accepts a value that is not listed. |
+| `values=` | Required. The values the placeholder takes. A range such as `47..49` counts through the whole numbers, and a `*` at the end also accepts a value that is not listed. |
 | `default=` | One of the values. |
 | `sort=` | `up` or `down`: the order the values are written in. |
 | `arch=` | `amd64` or `arm64`: the list is for that kind of CPU. Write one line for each CPU the recipe builds on. |
@@ -328,6 +328,8 @@ Here version `3.10.5` downloads Java 17, and `3.11.0` downloads Java 21.
 | `ph.version=3.11..` | `3.11` and newer |
 | `ph.version=3.11..3.12` | `3.11` to `3.12.x` |
 | `ph.variant=full,slim` | Either value |
+
+A range here compares versions, so `3.11..3.12` also covers `3.11.4`. In the `values=` of a `#PH:`, a range counts whole numbers.
 
 - The word after `#VAR:` is the name, which differs from every `#PH:` name.
 - Give every value in a `#PH:` list exactly one line for each name.
@@ -369,7 +371,7 @@ Write `#MIN_VERSION:` first when a recipe needs a newer CondaTainer than some us
 #MIN_VERSION: 1.2.0
 ```
 
-- An older CondaTainer lists the recipe in `condatainer avail` with `needs CNT 1.2.0`. `create` takes an older version that works, or says which release it needs.
+- An older CondaTainer lists the recipe in `condatainer search` with `needs CNT 1.2.0`. `create` takes an older version that works, or says which release it needs.
 - [`condatainer source lint`](custom_source.mdx#check-a-source) reports a line that is missing or too low, and `--fix` writes it.
 
 ## Inside the Build

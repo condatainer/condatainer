@@ -777,7 +777,7 @@ func buildPackages(ctx context.Context, packages []string) (*build.BuildGraph, i
 			if m, found, err := cat.Lookup(ctx, pkg); err == nil && found &&
 				m.Entry.IsTemplate && len(m.Vars) == 0 {
 				if createJSON {
-					ExitWithError("%s is a template; with --json, give the full name of one variant, as `condatainer avail -e %s` lists them", pkg, pkg)
+					ExitWithError("%s is a template; with --json, give the full name of one variant; `condatainer show %s` lists the values", pkg, pkg)
 				}
 				resolved, err := resolveTemplateInteractively(ctx, m.Entry)
 				if err != nil {

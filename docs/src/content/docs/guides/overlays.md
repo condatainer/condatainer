@@ -9,43 +9,90 @@ Overlays are the building blocks of CondaTainer. The `create` command builds **m
 
 ### Recipes
 
-Use the `avail` command to explore available build recipes:
+Use the `search` command to explore available build recipes:
 
 ```bash
-condatainer avail                # every recipe
-condatainer avail salmon         # name or description contains "salmon"
-condatainer avail grch38 salmon  # contains both words
-condatainer avail 'grch38/*'     # wildcards and regex also work
-condatainer avail --type app,os  # only software and operating systems
+condatainer search                     # every recipe
+condatainer search salmon              # name contains "salmon"
+condatainer search grch38 salmon       # contains both words
+condatainer search 'grch38/*'          # wildcards and regex also work
+condatainer search --desc single-cell  # search the descriptions too
+condatainer search --type app,os       # only software and operating systems
 ```
 
 Each result displays its type, its description and the recipe source. The type is `os` for an operating system, `app` for a tool or `data` for a dataset. You can use `--type` and `--source <name>` to restrict your search to some types or to a specific source.
 
-**Template Recipes:** Some recipes are **templates**: a single recipe designed to build many variants. The `avail` command shows templates in a collapsed format:
+**Template Recipes:** Some recipes are **templates**: a single recipe designed to build many variants. The `search` command shows a template with the values it can be built with:
 
 ```text
-grch38/salmon-gencode-template  [data, 728 variants, cnt]
+grch38/salmon-gencode-template  [data, 924 variants, cnt]
   Salmon {{salmon_version}} transcriptome index for GENCODE {{gencode_version}}
   GRCh38 (k-mer {{kmer_length}})
   → grch38/salmon/{{salmon_version}}/gencode{{gencode_version}}-k{{kmer_length}}
-  - salmon_version:   1.9.0-2.8.0  (26 values)
-  - gencode_version:  23-50  (28 values)
+  - salmon_version:   2.14.0, ..., 1.9.0  (33 values)
+  - gencode_version:  50, ..., 23  (28 values)
   - kmer_length:      31, *
 ```
 
-A `*` among the values means the template accepts any custom value. For example, passing `kmer_length` as 25 gives `...-k25`. A search also matches the names a template can build, so `avail cellranger 9` shows the Cell Ranger template. You can use `avail -e` to list every possible variant by its full rendered name.
+A `*` among the values means the template accepts any custom value. For example, passing `kmer_length` as 25 gives `...-k25`.
+
+A search also matches the names a template can build, and then shows only the values that match:
+
+```text
+$ condatainer search cellranger 9
+cellranger-template  [app, 20 variants, cnt]
+  10x Genomics Cell Ranger {{version}}, single-cell gene expression analysis
+  → cellranger/{{version}}
+  - version:  9.0.1  (1 of 20)
+```
 
 ### Conda packages
 
-You can also search for standard Conda packages:
+`search` also finds the Conda package with exactly the name you type. When a recipe has the same name, only the recipe is listed, since `create` uses the recipe:
+
+```text
+$ condatainer search samtools
+samtools (bioconda)
+  Tools for dealing with SAM, BAM and CRAM files
+  - version:  1.25, ..., 0.1.12  (42 values)
+```
+
+If you do not know the exact name, add `--conda` to list the Conda packages with a similar name:
 
 ```bash
-condatainer search samtools              # List versions of samtools
-condatainer search -f samtool            # Allow approximate name matching
-condatainer search samtools -c bioconda  # Restrict search channel
+condatainer search --conda samtool              # Packages with "samtool" in the name
+condatainer search --conda -c bioconda samtool  # In this channel only
 ```
 
 Alternatively, you can search directly on [anaconda.org](https://anaconda.org). Any package found there can be created as an overlay, provided it belongs to one of your configured channels (which default to `conda-forge` and `bioconda`).
+
+### Show the details
+
+`show` prints the details of one recipe or Conda package, with every version you can create:
+
+```bash
+condatainer show cellranger          # A recipe
+condatainer show samtools            # A Conda package
+condatainer show samtools/1.22       # One version
+condatainer show conda-forge::codex  # The Conda package, when a recipe has the same name
+```
+
+```text
+$ condatainer show samtools
+Conda Package
+  Name:          samtools
+  Description:   Tools for dealing with SAM, BAM and CRAM files
+  Homepage:      https://github.com/samtools/samtools
+  License:       MIT
+  Channel:       bioconda
+  Installed:     no
+Versions (42)
+  1.25, 1.24, 1.23.1, 1.23, 1.22.1, 1.22, 1.21, 1.20, 1.19.2, 1.19.1, 1.19,
+  ...
+```
+
+- For a recipe, it also shows what the build needs, such as CPUs and memory, and the environment variables the overlay sets.
+- A recipe with several values is shown by the name `search` prints first, such as `grcm39/star-gencode-template`.
 
 ## Create
 
@@ -64,8 +111,8 @@ condatainer create samtools/1.22 bwa
 # Create by template name
 $ condatainer i grch38/salmon-gencode-template
 Target: grch38/salmon/{{salmon_version}}/gencode{{gencode_version}}-k{{kmer_length}}
-  salmon_version [1.9.0-2.10.0] (default: 2.7.0): 
-  gencode_version [23-50] (default: 50): 47
+  salmon_version [2.14.0, ..., 1.9.0] (default: 2.7.0): 
+  gencode_version [50, ..., 23] (default: 50): 47
   kmer_length [suggested: 31, or any value] (default: 31):
 
 # Create by filling the value
@@ -240,7 +287,7 @@ Inside the container:
 
 - **System:** With no OS overlay, the container uses `<default_distro>/base`, such as `ubuntu24/base`.
 - **Programs:** The programs of each overlay are on `PATH`, so you can run them by name.
-- **Data:** A data overlay sets environment variables that point to its files, such as `$SALMON_INDEX_DIR`. The Bash shell lists them when it starts, and `condatainer info <name>` shows them too.
+- **Data:** A data overlay sets environment variables that point to its files, such as `$SALMON_INDEX_DIR`. The Bash shell lists them when it starts, and `condatainer inspect <name>` shows them too.
 
 :::caution
 Never write a data overlay's variables directly on an `exec` or `e` command line. The host shell expands them before the container starts, and there they are empty:
@@ -486,11 +533,11 @@ bad.sh:5: #NCPU: "0" is not a positive whole number
 ## Manage
 
 ```bash
-condatainer list                           # List everything installed, by layer
-condatainer list salmon                    # List installed containing "salmon"
-condatainer info salmon/2.7.0              # Show details and environment variables
-condatainer info --validate salmon/2.7.0   # Also check the file for damage
-condatainer create -u salmon/2.7.0         # Rebuild an installed overlay
+condatainer list                             # List everything installed, by layer
+condatainer list salmon                      # List installed containing "salmon"
+condatainer inspect salmon/2.7.0             # Show details and environment variables
+condatainer inspect --validate salmon/2.7.0  # Also check the file for damage
+condatainer create -u salmon/2.7.0           # Rebuild an installed overlay
 ```
 
 - A [layer](layers.md) is a directory that holds overlays, such as your own or your group's.

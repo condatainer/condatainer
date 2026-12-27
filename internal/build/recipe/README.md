@@ -27,7 +27,7 @@ Reads one build recipe file: its headers, the checks across them, its `#TARGET:`
 - Expanding a template leaves `Text` alone. `Expand` sets `Rendered`, the copy a build runs. `Text` is what an artifact embeds, so every variant shares one recipe digest, told apart by the recorded placeholder values.
 - Placeholder key order is not stored. It derives from the `#TARGET:` token order. Value order is stored, because it is the order a person is offered the values in.
 - A template match is not a wildcard. Names match the declared `#PH:` values, and only an explicit `*` is permissive. A half-filled name determines nothing.
-- A value list is never sorted. It keeps the order written, and a range `lo-hi` counts in the direction written.
+- A value list is never sorted. It keeps the order written, and a range `first..last` counts in the direction written.
 - `sort=` declares the order a list keeps. The reader takes any order, since order changes nothing that is built or resolved, and lint checks it.
 - A `#PH:` value fills a token in a name, so it follows the character rule of a name's part.
 

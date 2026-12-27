@@ -199,6 +199,9 @@ func checkUpdate(u autoupdate.Update, doc declared, say report) updateTarget {
 		if u.Mode != "" {
 			fail("mode= is for a list, not a #DEP:")
 		}
+		if u.Keep != 0 {
+			fail("keep= is for a list, not a #DEP:")
+		}
 	}
 	if u.Mode != "" && u.Mode != "latest" {
 		fail("mode=%s is not latest", u.Mode)

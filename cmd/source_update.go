@@ -25,6 +25,7 @@ An #AUTOUPDATE: line names what to update and where its versions come from:
 - A listed version that is gone from its source is removed, with a warning.
 - A line adding more versions than --max-new, and than it lists, is refused.
 - A built-in regex=, such as @version, and source=dep have no such limit.
+- keep=20 on the line lists only the newest 20 versions.
 - A line that fails is left as written, and the others go on.
 - Set GITHUB_TOKEN for a higher GitHub request limit.
 

@@ -96,7 +96,8 @@ func TestListEntries(t *testing.T) {
 	}
 }
 
-// A value list keeps the order written, a range expands in the direction written, and a plain entry with a dash stays as written.
+// A value list keeps the order written, and `first..last` counts through whole numbers in the direction written.
+// An entry with a dash is one value. A range that is not of whole numbers, or a list of too many values, is refused.
 func TestValues(t *testing.T) {
 	for _, tc := range readCases(t).Values {
 		var v Values

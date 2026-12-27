@@ -13,7 +13,8 @@ import (
 const execMaxPayload = 1 << 20
 
 // frame is one message between the dashboard and the relay. Control frames are
-// one text line "op id [arg]"; a data frame ("D") is the line "D id len"
+// one text line "op id [arg]", such as "W id n" which lets the other side send n
+// more bytes; a data frame ("D") is the line "D id len"
 // followed by len raw bytes and a newline. The trailing newline is what makes
 // srun deliver the frame instead of holding it back.
 type frame struct {

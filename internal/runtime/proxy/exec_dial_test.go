@@ -121,7 +121,6 @@ func TestDialViaExec(t *testing.T) {
 	}
 }
 
-// A relay that cannot start is reported with what the command printed.
 // A Unix socket on the node is reached by its path, and the service sees the caller's end of the stream.
 func TestDialViaExecReachesASocket(t *testing.T) {
 	socket := filepath.Join(t.TempDir(), "my app%20.sock")
@@ -176,6 +175,7 @@ func TestDialViaExecReachesASocket(t *testing.T) {
 	}
 }
 
+// A relay that cannot start is reported with what the command printed.
 func TestDialViaExecReportsRelayFailure(t *testing.T) {
 	_, _, _, err := DialViaExec([]string{"sh", "-c", "echo boom >&2; exit 3"})
 	if err == nil || !strings.Contains(err.Error(), "boom") {
@@ -265,5 +265,78 @@ func TestExecDialAckTimeout(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("relay still open after a dial timed out")
+	}
+}
+
+// A connection whose reader stops, on either side, holds up no other and does not end the relay. It goes on when it is read again.
+func TestExecStalledConnectionHoldsUpNoOther(t *testing.T) {
+	setExecLimits(t, 20*time.Millisecond, 300*time.Millisecond, 5*time.Second)
+	const size = 3 * execWindow
+	data := make([]byte, size)
+	rand.Read(data) //nolint:errcheck
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	resume, uploaded := make(chan struct{}), make(chan []byte, 1)
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		go c.Write(data) //nolint:errcheck
+		<-resume
+		got := make([]byte, size)
+		io.ReadFull(c, got) //nolint:errcheck
+		uploaded <- got
+	}()
+
+	dial, stop, done, err := DialViaExec([]string{"env", "CNT_TEST_EXEC_RELAY=1", os.Args[0]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	stalled, err := dial(ctx, "tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stalled.Close()
+	go stalled.Write(data)             //nolint:errcheck
+	time.Sleep(800 * time.Millisecond) // longer than a silent relay lives
+
+	other, err := dial(ctx, "tcp", echoServer(t))
+	if err != nil {
+		t.Fatalf("dial beside a stalled connection: %v", err)
+	}
+	defer other.Close()
+	other.SetDeadline(time.Now().Add(5 * time.Second)) //nolint:errcheck
+	other.Write([]byte("hi"))                          //nolint:errcheck
+	b := make([]byte, 2)
+	if _, err := io.ReadFull(other, b); err != nil || string(b) != "hi" {
+		t.Errorf("echo beside a stalled connection = %q, %v", b, err)
+	}
+	select {
+	case <-done:
+		t.Fatal("the relay ended")
+	default:
+	}
+
+	close(resume)
+	stalled.SetReadDeadline(time.Now().Add(10 * time.Second)) //nolint:errcheck
+	got := make([]byte, size)
+	if _, err := io.ReadFull(stalled, got); err != nil || !bytes.Equal(got, data) {
+		t.Errorf("download after the stall: err=%v equal=%v", err, bytes.Equal(got, data))
+	}
+	select {
+	case up := <-uploaded:
+		if !bytes.Equal(up, data) {
+			t.Error("the upload arrived changed")
+		}
+	case <-ctx.Done():
+		t.Error("the upload never arrived")
 	}
 }

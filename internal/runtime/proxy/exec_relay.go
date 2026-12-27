@@ -11,8 +11,8 @@ import (
 
 type relayConn struct {
 	c    net.Conn
-	in   chan []byte   // caller -> service; closed by the frame loop on "C"
-	gone chan struct{} // closed when the service side has ended
+	in   *byteQueue // caller -> service
+	down *window    // what the service may still send to the caller
 }
 
 // RunExecRelay is the node side of DialViaExec: it reads frames from in, keeps
@@ -55,48 +55,35 @@ func RunExecRelay(in io.Reader, out io.Writer) error {
 				send(frame{op: "C", id: id})
 				continue
 			}
-			rc := &relayConn{c: nc, in: make(chan []byte, execQueueLen), gone: make(chan struct{})}
+			rc := &relayConn{c: nc, in: newByteQueue(), down: newWindow()}
 			mu.Lock()
 			conns[id] = rc
 			mu.Unlock()
 			send(frame{op: "A", id: id})
-			go rc.writeLoop()
+			go rc.writeLoop(id, send)
 			go func() {
-				buf := make([]byte, execChunk)
-				for {
-					n, err := nc.Read(buf)
-					if n > 0 {
-						send(frame{op: "D", id: id, data: buf[:n]})
-					}
-					if err != nil {
-						break
-					}
-				}
+				copyIn(id, rc.down, nc.Read, send)
 				send(frame{op: "C", id: id})
 				mu.Lock()
 				if conns[id] == rc {
 					delete(conns, id)
 				}
 				mu.Unlock()
-				close(rc.gone)
+				rc.in.close()
 				nc.Close() //nolint:errcheck
 			}()
 		case "D":
-			rc := lookup(id)
-			if rc == nil {
-				continue
+			if rc := lookup(id); rc != nil {
+				rc.in.put(f.data)
 			}
-			select {
-			case rc.in <- f.data:
-			case <-rc.gone:
+		case "W":
+			if rc := lookup(id); rc != nil {
+				rc.down.grant(f.arg)
 			}
 		case "C":
-			mu.Lock()
-			rc := conns[id]
-			delete(conns, id)
-			mu.Unlock()
-			if rc != nil {
-				close(rc.in)
+			// The connection stays listed, since the service may still send.
+			if rc := lookup(id); rc != nil {
+				rc.in.close()
 			}
 		}
 	}
@@ -106,7 +93,8 @@ func RunExecRelay(in io.Reader, out io.Writer) error {
 	conns = map[string]*relayConn{}
 	mu.Unlock()
 	for _, rc := range open {
-		close(rc.in)
+		rc.in.close()
+		rc.down.close()
 		rc.c.Close() //nolint:errcheck
 	}
 	return nil
@@ -127,21 +115,9 @@ func dialOnNode(f frame) (net.Conn, error) {
 
 // writeLoop copies the caller's data to the service, then half-closes so the
 // service sees the caller's end of the stream.
-func (rc *relayConn) writeLoop() {
-	for {
-		select {
-		case b, ok := <-rc.in:
-			if !ok {
-				if hc, ok := rc.c.(interface{ CloseWrite() error }); ok {
-					hc.CloseWrite() //nolint:errcheck
-				}
-				return
-			}
-			if _, err := rc.c.Write(b); err != nil {
-				return
-			}
-		case <-rc.gone:
-			return
-		}
+func (rc *relayConn) writeLoop(id string, send func(frame)) {
+	copyOut(id, rc.in, rc.c.Write, send)
+	if hc, ok := rc.c.(interface{ CloseWrite() error }); ok {
+		hc.CloseWrite() //nolint:errcheck
 	}
 }

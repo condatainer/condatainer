@@ -239,6 +239,10 @@ var ErrTestFailed = errors.New("a #TEST: command failed")
 // testFailedExit is the exit status the container script gives a failed test, so it is told apart from a failed build script.
 const testFailedExit = 86
 
+// exitAsScript ends the container script with the exit status of the build script.
+//   - 130 and testFailedExit mean a stopped build and a failed test, so a build script that ends with one counts as 1.
+var exitAsScript = fmt.Sprintf(`{ code=$?; case $code in 130|%d) code=1;; esac; exit $code; }`, testFailedExit)
+
 // testScript runs each #TEST: command after the build script, stopping at the first that exits non-zero.
 //   - A test sees the overlay as it will be loaded: an app's bin/ first on PATH, the recipe's #ENV: variables with {prefix} filled,
 //     and then what an app's activate.d scripts export.
@@ -303,8 +307,8 @@ trap 'exit 130' INT TERM
 %s
 mkdir -p $TMPDIR
 rm -f %s
-bash -euo pipefail %s || exit 1
-`, toolchainPathLine(toolchainBin), utils.ShellQuote(stagedActivateScript), utils.ShellWord(recipePath)) +
+bash -euo pipefail %s || %s
+`, toolchainPathLine(toolchainBin), utils.ShellQuote(stagedActivateScript), utils.ShellWord(recipePath), exitAsScript) +
 		activateScript(b.spec.Image.Type, prefix, b.spec.Image.Name) +
 		testScript(b.tests, b.spec.Image.Type, prefix, b.spec.Image.Env)
 

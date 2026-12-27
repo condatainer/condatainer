@@ -10,6 +10,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/utils"
@@ -434,7 +435,7 @@ func rewrite(path string, data []byte) error {
 	if err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
+	tmp := fmt.Sprintf("%s.%d-%d.tmp", path, os.Getpid(), time.Now().UnixNano())
 	f, err := utils.CreateFileWritable(tmp)
 	if err != nil {
 		return err

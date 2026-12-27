@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/condatainer/condatainer/internal/build/recipe"
 	"github.com/condatainer/condatainer/internal/catalog"
@@ -251,7 +252,7 @@ func holds(path string, text []byte, packed bool) bool {
 
 // writeFile replaces path with data through a temporary file beside it.
 func writeFile(path string, data []byte) error {
-	tmp := path + ".tmp"
+	tmp := fmt.Sprintf("%s.%d-%d.tmp", path, os.Getpid(), time.Now().UnixNano())
 	f, err := utils.CreateFileWritable(tmp)
 	if err != nil {
 		return err

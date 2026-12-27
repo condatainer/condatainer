@@ -345,12 +345,11 @@ wait $PID
 Starts a service that listens on a **Unix socket**, a file that programs on the same machine connect to in place of a port. It reports the service as ready and runs until the service exits. The command that starts the service goes after `--`:
 
 ```bash
-SOCK="$CNT_HELPER_TMPDIR/app.sock"
-
-condatainer _helper gate --socket "$SOCK" -- \
-    my-service --socket "$SOCK"
+condatainer _helper gate -- my-service --socket {socket}
 ```
 
+- Write `{socket}` where the app takes the path of its socket. `_helper gate` picks a path in `$CNT_HELPER_TMPDIR` and fills it in. It also works inside an argument, such as `--bind unix:{socket}`.
+- `--socket <path>` names the socket yourself, for an app that reads the path from a configuration file. `{socket}` is then not filled in.
 - The dashboard connects to the socket, and the app opens from the dashboard as usual.
 - The script needs no `&` and no `wait`.
 - It exits with the exit code of the app, so an app that fails shows as failed.
@@ -401,7 +400,7 @@ Only users who can open a socket file can connect to it, and only the user who s
 
 | The app | What to do |
 |---|---|
-| Can listen on a socket | Turn its login off, put the socket in `$CNT_HELPER_TMPDIR`, and start it with [`_helper gate`](#_helper-gate). |
+| Can listen on a socket | Turn its login off, and start it with [`_helper gate`](#_helper-gate) and `{socket}`. |
 | Only opens a port, and has a token or password | Turn that login on, and use [`_helper ready`](#_helper-ready). |
 | Only opens a port, and has no login | Other users of the node can use it. Run it only on a node that no other user shares. |
 
@@ -457,15 +456,12 @@ This example runs code-server from a module overlay. It listens on a socket, so 
 
 #DEP: code-server
 
-SOCK="$CNT_HELPER_TMPDIR/app.sock"
-
 condatainer _helper gate \
-    --socket "$SOCK" \
     --url-path "?folder=${CNT_HELPER_CWD}" \
     -- \
     code-server \
     --disable-update-check \
-    --socket "$SOCK" --socket-mode 600 \
+    --socket {socket} --socket-mode 600 \
     --auth none \
     "${CNT_HELPER_CWD:-.}"
 ```

@@ -9,7 +9,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -25,10 +27,11 @@ var helperGateCmd = &cobra.Command{
 - Use it as the last command of the script. It runs until the app exits.
 - It exits with the app's exit code, so an app that fails shows as failed.
 - The app must stay in the foreground, not turn itself into a daemon.
-- Put the socket in $CNT_HELPER_TMPDIR, which only the job's user can open.
+- {socket} in the command becomes the path of a socket the gate chooses.
+- With --socket, the command is used as written.
 - After --wait seconds with no socket, it warns and reports ready anyway.`,
-	Example: `  SOCK="$CNT_HELPER_TMPDIR/app.sock"
-  condatainer _helper gate --socket "$SOCK" -- my-app --socket "$SOCK"`,
+	Example: `  condatainer _helper gate -- my-app --socket {socket}
+  condatainer _helper gate -- my-app --bind unix:{socket}`,
 	Args: func(cmd *cobra.Command, args []string) error {
 		if len(args) == 0 {
 			return errors.New("give the command that starts the app after --")
@@ -48,6 +51,7 @@ var (
 )
 
 const (
+	gateSocketMark   = "{socket}"       // what the gate replaces with the socket's path in the app's command
 	gatePollInterval = time.Second      // how often the gate checks whether a port is asked for
 	gateStopGrace    = 30 * time.Second // how long the app has to end after SIGTERM before it is killed
 )
@@ -56,12 +60,33 @@ const (
 var scriptEnv = os.Environ()
 
 func init() {
-	helperGateCmd.Flags().StringVar(&helperGateSocket, "socket", "", "Unix socket the app listens on")
+	helperGateCmd.Flags().StringVar(&helperGateSocket, "socket", "", "Unix socket the app listens on, in place of {socket}")
 	helperGateCmd.Flags().StringVar(&helperGateURLPath, "url-path", "", "Path or query to add to the link")
 	helperGateCmd.Flags().IntVar(&helperGateWait, "wait", 60, "Seconds to wait; 0 does not wait")
-	_ = helperGateCmd.MarkFlagRequired("socket")
 	// The app's own flags are not the gate's, also without the --.
 	helperGateCmd.Flags().SetInterspersed(false)
+}
+
+// gateSocketFor returns the socket the app listens on, and the command that starts the app.
+//   - Without --socket, it is a socket in the job's private folder, whose path replaces {socket} anywhere in an argument.
+//   - With --socket, the command is left as written.
+func gateSocketFor(socket string, command []string) (string, []string, error) {
+	if socket != "" {
+		return socket, command, nil
+	}
+	if !slices.ContainsFunc(command, func(arg string) bool { return strings.Contains(arg, gateSocketMark) }) {
+		return "", nil, errors.New("the command has no " + gateSocketMark + ", and --socket is not given")
+	}
+	dir := os.Getenv("CNT_HELPER_TMPDIR")
+	if dir == "" {
+		return "", nil, errors.New("$CNT_HELPER_TMPDIR is required")
+	}
+	socket = filepath.Join(dir, "app.sock")
+	filled := make([]string, len(command))
+	for i, arg := range command {
+		filled[i] = strings.ReplaceAll(arg, gateSocketMark, socket)
+	}
+	return socket, filled, nil
 }
 
 // gateApp is the app a gate started.
@@ -149,10 +174,14 @@ func runHelperGate(ctx context.Context, command []string) error {
 	if err != nil {
 		return fmt.Errorf("reading $CNT_HELPER_PORT: %w", err)
 	}
-	if err := helper.CheckSocketPath(helperGateSocket); err != nil {
+	given, command, err := gateSocketFor(helperGateSocket, command)
+	if err != nil {
 		return err
 	}
-	socket, err := filepath.Abs(helperGateSocket)
+	if err := helper.CheckSocketPath(given); err != nil {
+		return err
+	}
+	socket, err := filepath.Abs(given)
 	if err != nil {
 		return err
 	}
@@ -166,10 +195,10 @@ func runHelperGate(ctx context.Context, command []string) error {
 
 	if helperGateWait > 0 {
 		timeout := time.Duration(helperGateWait) * time.Second
-		err := app.waitForSocket(ctx, helperGateSocket, timeout)
+		err := app.waitForSocket(ctx, given, timeout)
 		switch {
 		case errors.Is(err, errListenTimeout):
-			fmt.Fprintf(os.Stderr, "warning: %s is not accepting connections after %s; reporting ready anyway\n", helperGateSocket, timeout)
+			fmt.Fprintf(os.Stderr, "warning: %s is not accepting connections after %s; reporting ready anyway\n", given, timeout)
 		case errors.Is(err, errServerExited):
 			_ = helper.AppendEvent(id, helper.StateEvent{Type: "msg", Level: "error", Text: "service exited before listening on its socket"})
 			if failed := app.result(); failed != nil {

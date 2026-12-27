@@ -192,6 +192,7 @@ Runs the lifecycle of a helper service job: resolve params, check overlays, subm
   - One command makes the token and writes `ready`, so the script never holds the token and it is in no process arguments.
   - The token travels in a header that the dashboard adds, not in the link, so the browser never has it.
   - The gate keeps `Host` and `Origin`, since an app compares them on a WebSocket.
+  - The gate chooses the socket for `{socket}`, so the path the app gets and the path the gate waits on cannot differ.
   - A Unix socket address holds a path of 107 bytes, so a longer one is refused.
 - A headless wrapper exports the spec's resource variables, so `NCPU` and the rest are set as in a scheduler job.
   - They are the request. No scheduler enforces them.

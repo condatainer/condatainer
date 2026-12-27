@@ -530,24 +530,18 @@ func (h *HTCondorScheduler) GetClusterInfo(ctx context.Context) (*ClusterInfo, e
 	}
 
 	if h.condorStatusBin == "" {
-		return info, nil
+		return nil, ErrClusterInfoUnavailable
 	}
 
 	// Single condor_status call: CPU, mem, and GPU info per machine.
-	pool, err := h.getNodeAndGpuInfo()
-	if err == nil {
-		info.MaxCpusPerNode = pool.maxCpus
-		info.MaxMemMBPerNode = pool.maxMemMB
-		info.AvailableGpus = pool.gpus
+	pool, err := h.getNodeAndGpuInfo(ctx)
+	if err != nil {
+		return nil, err
 	}
-
-	// Get cluster limits (HTCondor uses global/accounting group limits rather than queues)
-	if h.condorConfigValBin != "" || h.condorStatusBin != "" {
-		limits, err := h.getClusterLimits(pool)
-		if err == nil {
-			info.Limits = limits
-		}
-	}
+	info.MaxCpusPerNode = pool.maxCpus
+	info.MaxMemMBPerNode = pool.maxMemMB
+	info.AvailableGpus = pool.gpus
+	info.Limits = h.getClusterLimits(ctx, pool)
 
 	h.cachedClusterInfo = info
 	return info, nil
@@ -566,8 +560,8 @@ type htcondorPool struct {
 }
 
 // getNodeAndGpuInfo queries HTCondor for CPU, memory, and GPU info in a single condor_status call.
-func (h *HTCondorScheduler) getNodeAndGpuInfo() (htcondorPool, error) {
-	output, err := runCommand(context.Background(), "HTCondor", "query-node-info", h.condorStatusBin,
+func (h *HTCondorScheduler) getNodeAndGpuInfo(ctx context.Context) (htcondorPool, error) {
+	output, err := runCommand(ctx, "HTCondor", "query-node-info", h.condorStatusBin,
 		"-compact", "-af", "TotalSlotCpus", "TotalSlotMemory", "TotalGpus", "Machine")
 	if err != nil {
 		return htcondorPool{}, NewClusterError("HTCondor", "query node info", withOutput(err, output))
@@ -610,7 +604,7 @@ func parseHTCondorPool(output string) htcondorPool {
 
 // getClusterLimits queries HTCondor for cluster-wide resource limits.
 // HTCondor has no partitions or queues, so the pool is one "default" partition of its machines.
-func (h *HTCondorScheduler) getClusterLimits(pool htcondorPool) ([]ResourceLimits, error) {
+func (h *HTCondorScheduler) getClusterLimits(ctx context.Context, pool htcondorPool) []ResourceLimits {
 	limit := &ResourceLimits{
 		Partition:       htcondorDefaultPartition,
 		Nodes:           pool.machines,
@@ -621,7 +615,7 @@ func (h *HTCondorScheduler) getClusterLimits(pool htcondorPool) ([]ResourceLimit
 
 	// Try to get max walltime from config if condor_config_val is available
 	if h.condorConfigValBin != "" {
-		if maxTime, err := h.getConfigValue("MAX_JOB_RUNTIME"); err == nil && maxTime != "" {
+		if maxTime, err := h.getConfigValue(ctx, "MAX_JOB_RUNTIME"); err == nil && maxTime != "" {
 			// MAX_JOB_RUNTIME is in seconds
 			if seconds, err := strconv.ParseInt(maxTime, 10, 64); err == nil && seconds > 0 {
 				limit.MaxTime = time.Duration(seconds) * time.Second
@@ -635,19 +629,19 @@ func (h *HTCondorScheduler) getClusterLimits(pool htcondorPool) ([]ResourceLimit
 
 	// If we have any limits set, return them
 	if limit.MaxCpusPerNode > 0 || limit.MaxMemMBPerNode > 0 || limit.MaxTime > 0 || limit.MaxGpus > 0 {
-		return []ResourceLimits{*limit}, nil
+		return []ResourceLimits{*limit}
 	}
 
-	return []ResourceLimits{}, nil
+	return []ResourceLimits{}
 }
 
 // getConfigValue queries HTCondor configuration for a specific parameter
-func (h *HTCondorScheduler) getConfigValue(param string) (string, error) {
+func (h *HTCondorScheduler) getConfigValue(ctx context.Context, param string) (string, error) {
 	if h.condorConfigValBin == "" {
 		return "", fmt.Errorf("condor_config_val not available")
 	}
 
-	output, err := runCommand(context.Background(), "HTCondor", "query-config", h.condorConfigValBin, param)
+	output, err := runCommand(ctx, "HTCondor", "query-config", h.condorConfigValBin, param)
 	if err != nil {
 		return "", err
 	}

@@ -418,6 +418,7 @@ Record the exit code and the output text of each. Slurm's results are in its sec
 
 ### PBS
 
+- A node with no `queue` serves every queue that has no node of its own, as the PBS manual says. Not run on nodes with and without one.
 - `qdel` and `qstat -f` are taken as failed for a job that is gone, since what they print for one is not known.
 - Not run: `qdel` and `qstat -f` on the cases above. The docker run covered submit, job ids and history only.
 - Until then a job that has left the queue has no state, so its lock and its helper stay until the time limit or a person ends them.

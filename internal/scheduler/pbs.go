@@ -817,44 +817,76 @@ func (p *PbsScheduler) GetClusterInfo(ctx context.Context) (*ClusterInfo, error)
 		Limits:        make([]ResourceLimits, 0),
 	}
 
-	// Single pbsnodes call: CPU/mem per queue, GPU info.
+	var failed []error
 	var nodeInfo map[string]ResourceLimits
 	if p.pbsnodesBin != "" {
-		ni, gpus, err := p.getNodeInfoByQueue()
-		if err == nil {
-			nodeInfo = ni
-			info.AvailableGpus = gpus
-			for _, r := range ni {
-				if r.MaxCpusPerNode > info.MaxCpusPerNode {
-					info.MaxCpusPerNode = r.MaxCpusPerNode
-				}
-				if r.MaxMemMBPerNode > info.MaxMemMBPerNode {
-					info.MaxMemMBPerNode = r.MaxMemMBPerNode
-				}
-			}
+		var err error
+		if nodeInfo, info.AvailableGpus, err = p.getNodeInfoByQueue(ctx); err != nil {
+			failed = append(failed, err)
+		}
+		for _, r := range nodeInfo {
+			info.MaxCpusPerNode = max(info.MaxCpusPerNode, r.MaxCpusPerNode)
+			info.MaxMemMBPerNode = max(info.MaxMemMBPerNode, r.MaxMemMBPerNode)
 		}
 	}
-
-	// Get queue limits
 	if p.qstatBin != "" {
-		limits, err := p.getQueueLimits(nodeInfo, info.AvailableGpus)
-		if err == nil {
+		limits, err := p.getQueueLimits(ctx)
+		if err != nil {
+			failed = append(failed, err)
+		} else {
+			info.AvailableGpus = joinPbsNodes(limits, nodeInfo, info.AvailableGpus)
 			info.Limits = limits
 		}
 	}
 
-	if info.MaxCpusPerNode == 0 && info.MaxMemMBPerNode == 0 && len(info.AvailableGpus) == 0 {
-		return nil, ErrClusterInfoUnavailable
+	if err := info.check(failed); err != nil {
+		return nil, err
 	}
-
-	p.cachedClusterInfo = info
+	if len(failed) == 0 {
+		p.cachedClusterInfo = info
+	}
 	return info, nil
 }
 
+// joinPbsNodes gives each queue the size and the GPUs of its nodes, and returns the GPUs with the queue each is in.
+//   - A node that names a queue serves that queue alone, and the queue has no other nodes.
+//   - The nodes that name none, under "" in nodes and gpus, serve every other queue.
+func joinPbsNodes(queues []ResourceLimits, nodes map[string]ResourceLimits, gpus []GpuInfo) []GpuInfo {
+	own := map[string]bool{}
+	for queue := range nodes {
+		own[queue] = true
+	}
+	for _, gpu := range gpus {
+		own[gpu.Partition] = true
+	}
+	joined := make([]GpuInfo, 0, len(gpus))
+	for i := range queues {
+		queue := &queues[i]
+		from := queue.Partition
+		if !own[from] {
+			from = ""
+		}
+		if node := nodes[from]; node.MaxCpusPerNode > 0 {
+			queue.MaxCpusPerNode = node.MaxCpusPerNode
+		}
+		if node := nodes[from]; node.MaxMemMBPerNode > 0 {
+			queue.MaxMemMBPerNode = node.MaxMemMBPerNode
+		}
+		for _, gpu := range gpus {
+			if gpu.Partition == from {
+				gpu.Partition = queue.Partition
+				queue.MaxGpus += gpu.Total
+				joined = append(joined, gpu)
+			}
+		}
+	}
+	return joined
+}
+
 // getNodeInfoByQueue queries PBS for node CPU/mem and GPU info in a single pbsnodes -a call.
-// Returns per-queue max CPU/mem and a GPU list.
-func (p *PbsScheduler) getNodeInfoByQueue() (map[string]ResourceLimits, []GpuInfo, error) {
-	output, err := runCommand(context.Background(), "PBS", "query-node-info", p.pbsnodesBin, "-a")
+// Returns per-queue max CPU/mem and a GPU list. The nodes that name no queue are under "".
+func (p *PbsScheduler) getNodeInfoByQueue(ctx context.Context) (map[string]ResourceLimits, []GpuInfo, error) {
+	output, err := runCommand(ctx, "PBS", "query-node-info", p.pbsnodesBin, "-a")
 	if err != nil {
 		return nil, nil, NewClusterError("PBS", "query node info", withOutput(err, output))
 	}
@@ -877,7 +909,7 @@ func (p *PbsScheduler) getNodeInfoByQueue() (map[string]ResourceLimits, []GpuInf
 		active := nodeState == "free" || nodeState == "job-exclusive" || strings.Contains(nodeState, "busy")
 
 		// Per-queue max CPU/mem (active nodes only)
-		if nodeQueue != "" && active {
+		if active {
 			nodeMB := nodeMemKB / 1024
 			if existing, ok := nodeInfo[nodeQueue]; ok {
 				if nodeCpus > existing.MaxCpusPerNode {
@@ -960,9 +992,8 @@ func (p *PbsScheduler) getNodeInfoByQueue() (map[string]ResourceLimits, []GpuInf
 }
 
 // getQueueLimits queries PBS for queue resource limits using qstat -Qf.
-// nodeInfo (from getNodeInfoByQueue) provides actual node CPU/mem maxima per queue.
-func (p *PbsScheduler) getQueueLimits(nodeInfo map[string]ResourceLimits, gpuInfo []GpuInfo) ([]ResourceLimits, error) {
-	output, err := runCommand(context.Background(), "PBS", "query-queues", p.qstatBin, "-Qf")
+func (p *PbsScheduler) getQueueLimits(ctx context.Context) ([]ResourceLimits, error) {
+	output, err := runCommand(ctx, "PBS", "query-queues", p.qstatBin, "-Qf")
 	if err != nil {
 		return nil, NewClusterError("PBS", "query queues", withOutput(err, output))
 	}
@@ -1032,43 +1063,8 @@ func (p *PbsScheduler) getQueueLimits(nodeInfo map[string]ResourceLimits, gpuInf
 		}
 	}
 
-	// Merge actual node CPU/mem into queue limits
-	if nodeInfo != nil {
-		for queueName, limit := range queueLimits {
-			if node, ok := nodeInfo[queueName]; ok {
-				if node.MaxCpusPerNode > 0 {
-					limit.MaxCpusPerNode = node.MaxCpusPerNode
-				}
-				if node.MaxMemMBPerNode > 0 {
-					limit.MaxMemMBPerNode = node.MaxMemMBPerNode
-				}
-				queueLimits[queueName] = limit
-			}
-		}
-	}
-
-	// Convert map to slice
 	limits := make([]ResourceLimits, 0, len(queueLimits))
-
-	// Calculate GPU count per queue from GPU info
-	gpusByQueue := make(map[string]int)
-	for _, gpu := range gpuInfo {
-		queue := gpu.Partition
-		if queue == "" {
-			// If no queue assigned, add to all queues
-			for qName := range queueLimits {
-				gpusByQueue[qName] += gpu.Total
-			}
-		} else {
-			gpusByQueue[queue] += gpu.Total
-		}
-	}
-
-	for queueName, limit := range queueLimits {
-		// Assign GPU count for this queue
-		if maxGpus, ok := gpusByQueue[queueName]; ok {
-			limit.MaxGpus = maxGpus
-		}
+	for _, limit := range queueLimits {
 		limits = append(limits, *limit)
 	}
 

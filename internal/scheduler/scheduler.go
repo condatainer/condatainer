@@ -14,6 +14,7 @@ import (
 
 	"github.com/condatainer/condatainer/internal/scheduler/jobenv"
 	"github.com/condatainer/condatainer/internal/scheduler/jobrequest"
+	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // SchedulerType represents the type of job scheduler
@@ -212,6 +213,21 @@ type ClusterInfo struct {
 	Limits          []ResourceLimits // Resource limits per partition
 	MaxCpusPerNode  int              // Maximum CPUs available per node (from node info)
 	MaxMemMBPerNode int64            // Maximum memory available per node in MB (from node info)
+}
+
+// check is the error of a cluster that told nothing: why the first query failed, or ErrClusterInfoUnavailable when none did.
+// When some queries told something, the failed ones are only printed with --debug.
+func (c *ClusterInfo) check(failed []error) error {
+	if c.MaxCpusPerNode == 0 && c.MaxMemMBPerNode == 0 && len(c.AvailableGpus) == 0 && len(c.Limits) == 0 {
+		if len(failed) > 0 {
+			return failed[0]
+		}
+		return ErrClusterInfoUnavailable
+	}
+	for _, err := range failed {
+		utils.PrintDebug("not all of the cluster was read: %v", err)
+	}
+	return nil
 }
 
 // ScriptSpecs holds the full result of parsing a scheduler script.
@@ -415,8 +431,9 @@ type Scheduler interface {
 	// Returns the job ID assigned by the scheduler.
 	Submit(ctx context.Context, scriptPath string, deps []Dependency) (string, error)
 
-	// GetClusterInfo retrieves cluster configuration (GPUs, limits)
-	// Returns nil if information is not available
+	// GetClusterInfo retrieves cluster configuration (GPUs, limits). It asks the cluster once.
+	//   - An error means nothing was learned, and says why. It is not remembered, so the next call asks again.
+	//   - A scheduler that takes several queries returns what it learned when only some failed.
 	GetClusterInfo(ctx context.Context) (*ClusterInfo, error)
 
 	// GetType returns the scheduler type.

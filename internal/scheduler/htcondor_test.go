@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -1120,9 +1121,9 @@ func TestHTCondorPoolIsOneDefaultPartition(t *testing.T) {
 		t.Errorf("gpus = %+v", pool.gpus)
 	}
 	h := newTestHTCondorScheduler()
-	limits, err := h.getClusterLimits(pool)
-	if err != nil || len(limits) != 1 {
-		t.Fatalf("limits = %+v, %v", limits, err)
+	limits := h.getClusterLimits(context.Background(), pool)
+	if len(limits) != 1 {
+		t.Fatalf("limits = %+v", limits)
 	}
 	if limits[0].Partition != "default" || limits[0].Nodes != 3 || limits[0].MaxGpus != 1 {
 		t.Errorf("limit = %+v", limits[0])

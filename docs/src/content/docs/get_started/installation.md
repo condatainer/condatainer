@@ -40,7 +40,7 @@ condatainer shell init # Host only
 ```
 
 - It supports bash, zsh and fish, and detects the one you are running. Use `--shell` to name another.
-- It writes a block marked `# >>> CONDATAINER >>>` to `~/.bashrc` or `~/.zshrc`, or the file `~/.config/fish/conf.d/condatainer.fish`. Text outside the block is never changed.
+- It writes a block marked `# >>> CONDATAINER >>>` to `~/.bashrc` or `~/.zshrc`, or the file `~/.config/fish/conf.d/condatainer.fish` (in `$XDG_CONFIG_HOME/fish/conf.d/` when that is set). Text outside the block is never changed.
 - If you use zsh or fish, it sets up bash as well, because containers open bash by default.
 
 ## Adjust configurations

@@ -111,7 +111,8 @@ func (s Setup) aliasFlag() string {
 
 // RCFile returns the file that holds the setup for sh under home.
 //   - zshDir is ZDOTDIR; when set, zsh reads its .zshrc there instead of home.
-func RCFile(sh Shell, home, zshDir string) string {
+//   - configHome is XDG_CONFIG_HOME; when set, fish reads its files there instead of ~/.config.
+func RCFile(sh Shell, home, zshDir, configHome string) string {
 	switch sh {
 	case Zsh:
 		if zshDir != "" {
@@ -119,7 +120,10 @@ func RCFile(sh Shell, home, zshDir string) string {
 		}
 		return filepath.Join(home, ".zshrc")
 	case Fish:
-		return filepath.Join(home, ".config", "fish", "conf.d", "condatainer.fish")
+		if configHome == "" {
+			configHome = filepath.Join(home, ".config")
+		}
+		return filepath.Join(configHome, "fish", "conf.d", "condatainer.fish")
 	}
 	return filepath.Join(home, ".bashrc")
 }

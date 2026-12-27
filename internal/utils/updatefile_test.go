@@ -90,12 +90,19 @@ func TestUpdateFileMode(t *testing.T) {
 	}
 }
 
-// A symlink stays one, and the file it leads to is changed.
+// A symlink stays one, and the file it leads to is changed, or created when it is missing.
 func TestUpdateFileFollowsASymlink(t *testing.T) {
+	t.Run("target there", func(t *testing.T) { updateThroughLink(t, true) })
+	t.Run("target missing", func(t *testing.T) { updateThroughLink(t, false) })
+}
+
+func updateThroughLink(t *testing.T, there bool) {
 	dir := t.TempDir()
 	target, link := filepath.Join(dir, "target"), filepath.Join(dir, "link")
-	if err := os.WriteFile(target, nil, 0o644); err != nil {
-		t.Fatal(err)
+	if there {
+		if err := os.WriteFile(target, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := os.Symlink(target, link); err != nil {
 		t.Fatal(err)

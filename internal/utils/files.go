@@ -125,6 +125,35 @@ func FindEnvOverlay(envImg, wd string) string {
 	return ""
 }
 
+// maxLinks bounds the symlinks FollowLinks follows.
+const maxLinks = 40
+
+// FollowLinks follows path through any symlinks, including one whose target does not exist yet.
+func FollowLinks(path string) (string, error) {
+	start := path
+	for range maxLinks {
+		info, err := os.Lstat(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			return path, nil
+		}
+		if err != nil {
+			return "", err
+		}
+		if info.Mode()&os.ModeSymlink == 0 {
+			return path, nil
+		}
+		target, err := os.Readlink(path)
+		if err != nil {
+			return "", err
+		}
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(filepath.Dir(path), target)
+		}
+		path = target
+	}
+	return "", fmt.Errorf("too many symbolic links at %s", start)
+}
+
 // FileExists reports whether path is known to be a file and not a directory. It
 // is also false when the path cannot be checked, such as in a directory without
 // access.

@@ -196,13 +196,20 @@ func (w *watcher) reconcileOnStart(ctx context.Context) {
 
 // closeLost closes a helper found to have ended at endedAt, unless it is closed already. The caller holds mu.
 //   - A done event it wrote itself decides the exit code and the time.
-//   - Without one it was killed, and a done event is written on its behalf.
+//   - Without one, a run that history already marks as finished, such as one stopped on the command line, keeps that end.
+//   - Any other gets the exit code helper.LostExitCode gives, and a done event is written on its behalf.
 func (w *watcher) closeLost(id string, endedAt time.Time) {
 	if w.closeEnded(id) {
 		return
 	}
-	w.synthesizeDone(id)
-	w.closeDone(id, 0, endedAt)
+	if run := helper.HistoryEntryForID(id); run != nil && !isActiveRunStatus(run.Status) {
+		w.forget(id)
+		return
+	}
+	inf := w.info[id]
+	exitCode := helper.LostExitCode(inf.status, endOf(inf.startedAt, inf.walltime), endedAt)
+	w.synthesizeDone(id, exitCode)
+	w.closeDone(id, exitCode, endedAt)
 }
 
 // closeEnded closes a helper that wrote a done event, by that event, and reports whether the helper is closed. The caller holds mu.
@@ -520,11 +527,17 @@ func (w *watcher) applySchedResult(r schedResult) {
 // endedAt should be the time the job actually ended (done-event Ts, or StartedAt+Walltime
 // for synthesised expiry) so the stored duration is accurate even after a server outage.
 func (w *watcher) closeDone(id string, exitCode int, endedAt time.Time) {
+	logging.FromContext(w.s.ctx).Debug("server: helper done", "id", id, "exit", exitCode)
+	_ = helper.UpdateHistoryStatus(id, helper.EndStatus(exitCode), endedAt)
+	w.forget(id)
+}
+
+// forget closes the tunnel of a helper that ended and drops what the watcher holds of it. The caller holds mu.
+func (w *watcher) forget(id string) {
 	if w.s.proxies.Get(id) != nil {
 		w.s.proxies.Close(id)
-		logging.FromContext(w.s.ctx).Debug("server: helper done, tunnel closed", "id", id, "exit", exitCode)
+		logging.FromContext(w.s.ctx).Debug("server: tunnel closed", "id", id)
 	}
-	_ = helper.UpdateHistoryStatus(id, helper.EndStatus(exitCode), endedAt)
 	invalidateHistoryCache()
 	w.done[id] = struct{}{}
 	delete(w.offsets, id)
@@ -536,11 +549,10 @@ func (w *watcher) closeDone(id string, exitCode int, endedAt time.Time) {
 	w.lastMsg.Delete(id)
 }
 
-// synthesizeDone appends a done event on behalf of a helper that was killed without
+// synthesizeDone appends a done event with exitCode on behalf of a helper that ended without
 // recording one itself (e.g. SIGKILL at walltime, node crash).
-func (w *watcher) synthesizeDone(id string) {
-	ec := 0
-	if err := helper.AppendEvent(id, helper.StateEvent{Type: "done", ExitCode: &ec}); err != nil {
+func (w *watcher) synthesizeDone(id string, exitCode int) {
+	if err := helper.AppendEvent(id, helper.StateEvent{Type: "done", ExitCode: &exitCode}); err != nil {
 		logging.FromContext(w.s.ctx).Debug("server: synthesize done event failed", "id", id, "err", err)
 	}
 }

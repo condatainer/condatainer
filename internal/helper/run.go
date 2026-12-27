@@ -621,7 +621,7 @@ func privateParentScript(parent string) string {
 		"chmod 700 \"$_cnt_tmp_parent\"\n"
 }
 
-// pruneStaleTmpdirs removes leftover /tmp/cnt-$USER/{id} dirs for helpers that are marked done in history.
+// pruneStaleTmpdirs removes leftover /tmp/cnt-$USER/{id} dirs for helpers that history marks as finished.
 //   - Handles SIGKILL leaks where the bash wrapper's trap never fired.
 //   - Called in a goroutine — errors are ignored.
 func pruneStaleTmpdirs() {
@@ -636,7 +636,7 @@ func pruneStaleTmpdirs() {
 		}
 		id := e.Name()
 		run := HistoryEntryForID(id)
-		if run != nil && run.Status == "done" {
+		if run != nil && !isActiveStatus(run.Status) {
 			os.RemoveAll(filepath.Join(parentDir, id))
 		}
 	}

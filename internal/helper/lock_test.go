@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/condatainer/condatainer/internal/image/producer"
 )
@@ -94,5 +95,28 @@ func TestKillHeadlessProcessSignalsOnlyTheWrapper(t *testing.T) {
 		if pid, err := syscall.Wait4(cmd.Process.Pid, &ws, syscall.WNOHANG, nil); pid != 0 || err != nil {
 			t.Errorf("another process was signalled: %v, %v", ws, err)
 		}
+	}
+}
+
+// A wrapper whose lock is free and that recorded no end was killed, so its run failed.
+func TestRunningHelpersClosesAKilledHeadlessRunAsFailed(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	const id = "igv-1"
+	if !makeStateDir(id) {
+		t.Fatal("no state dir")
+	}
+	if err := AppendHistory(&HelperRun{ID: id, Name: "igv", Runner: "local", Status: "running", StartedAt: time.Now(), WalltimeSecs: 3600}); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := HoldLock(LockFilePath(id), producer.Info{Runner: "local", Node: producer.Hostname(), PID: 4242})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock.Close()
+	if runs, err := RunningHelpers("igv"); err != nil || len(runs) != 0 {
+		t.Fatalf("running: %v, %v", runs, err)
+	}
+	if got := HistoryEntryForID(id).Status; got != "failed" {
+		t.Errorf("status = %q, want failed", got)
 	}
 }

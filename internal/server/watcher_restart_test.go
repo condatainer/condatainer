@@ -67,3 +67,40 @@ func TestOwnDoneEventDecidesOverTheScheduler(t *testing.T) {
 		t.Errorf("status = %q, want failed", got)
 	}
 }
+
+// A job that is gone with no done event failed, unless it never started, its time was up or it was stopped.
+func TestAJobGoneWithNoDoneEventFailedWhenItWasKilled(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	add := func(id, status string, ago time.Duration) {
+		t.Helper()
+		if err := os.MkdirAll(config.GetHelperStateDir(id), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := helper.AppendHistory(&helper.HelperRun{ID: id, Name: "igv", JobID: "7", Runner: "SLURM", Status: status,
+			StartedAt: time.Now().Add(-ago), WalltimeSecs: 3600}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("killed", "running", 10*time.Minute)
+	add("cancelled-in-queue", "pending", 10*time.Minute)
+	add("out-of-time", "running", 61*time.Minute)
+	add("stopped", "running", 10*time.Minute)
+	w := newWatcher(&srv{ctx: context.Background(), proxies: newProxyRegistry(nil)})
+	w.prePopulateDone()
+	stoppedAt := time.Now().Add(-time.Minute)
+	if err := helper.UpdateHistoryStatus("stopped", "done", stoppedAt); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]string{"killed": "failed", "cancelled-in-queue": "done", "out-of-time": "done", "stopped": "done"} {
+		w.applySchedResult(schedResult{id: id, status: scheduler.JobStatusDone})
+		if got := helper.HistoryEntryForID(id).Status; got != want {
+			t.Errorf("%s: status = %q, want %q", id, got, want)
+		}
+		if _, held := w.info[id]; held {
+			t.Errorf("%s is still watched", id)
+		}
+	}
+	if r := helper.HistoryEntryForID("stopped"); !r.EndedAt.Equal(stoppedAt) {
+		t.Errorf("stopped: ended %v, want %v", r.EndedAt, stoppedAt)
+	}
+}

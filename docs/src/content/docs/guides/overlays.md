@@ -78,6 +78,7 @@ When you run `create`, CondaTainer first searches for a recipe; if none is found
   - Among the matches, an installed one is preferred. When none is installed, the newest available one is taken.
   - If the version you write exists, you get exactly that one. With samtools 1.22 and 1.22.1 both available, `samtools/1.22` gives 1.22.
   - If it does not exist, you get the newest release that starts with it. With only 1.22.1 available, `samtools/1.22` gives 1.22.1.
+  - A Conda pre-release, such as `numpy/2.6.0rc1`, is taken only when you write it in full or no release matches.
   - A data overlay, such as `grch38/genome/gencode`, is always written in full.
 - **Templates Fill:** Template targets can be directly created by providing its full rendered name.
 - **Dependencies:** Any dependencies declared by a recipe are built automatically. For example, building a Salmon index overlay will create the transcript overlay.

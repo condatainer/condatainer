@@ -11,6 +11,7 @@ import (
 func TestRelease(t *testing.T) {
 	numbered := []string{"2.0", "1.24.0", "1.22.1", "1.22", "1.9"}
 	lettered := []string{"r204", "r190", "r170"}
+	early := []string{"2.6.0rc1", "2.5.1.dev3", "2.5.0b2", "2.5.0", "2.4.1b", "2.4.1"}
 	for _, tc := range []struct {
 		dep      string
 		versions []string
@@ -39,6 +40,13 @@ func TestRelease(t *testing.T) {
 		{"adaflow", []string{"v0.0.2", "v0.0.1"}, "v0.0.2"},
 		{"adaflow/1", []string{"v0.0.2", "v0.0.1"}, ""},
 		{"samtools", nil, ""},
+		{"numpy", early, "2.5.0"},
+		{"numpy/2.5", early, "2.5.0"},
+		{"numpy/2.4", early, "2.4.1b"},
+		{"numpy/2.6", early, "2.6.0rc1"},
+		{"numpy/2.5.0b2", early, "2.5.0b2"},
+		{"numpy min=2.5.1", early, "2.6.0rc1"},
+		{"foldseek", []string{"11.b853a93", "10.941cd33"}, "11.b853a93"},
 	} {
 		dep, err := module.ParseDep(tc.dep)
 		if err != nil {

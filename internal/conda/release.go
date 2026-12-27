@@ -3,6 +3,7 @@ package conda
 import (
 	"context"
 	"errors"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -16,7 +17,7 @@ var (
 	ErrNoPackage = errors.New("no conda channel has it")
 )
 
-// Versions lists the versions of the first configured channel that carries the package, newest first. A package no channel carries is ErrNoPackage. Tests replace it.
+// Versions lists the versions of the first configured channel that has the package to install, newest first. A package no channel carries is ErrNoPackage. Tests replace it.
 var Versions = func(ctx context.Context, name string) ([]string, error) {
 	results, _, err := SearchCondaPackages(ctx, name, Channels(), false, 0)
 	if err != nil {
@@ -46,15 +47,23 @@ func Pool(name string, versions []string) module.Pool {
 	}
 }
 
+// preRelease matches a Conda version that is a pre-release: 2.6.0rc1, 4.7.0b3, 1.0.dev2.
+//   - An a or b needs a number on both sides that fills its part of the version. 2.7.11b is a patch release, and b853a93 a commit.
+var preRelease = regexp.MustCompile(`(?i)[0-9][._]?(?:alpha|beta|dev|rc)|(?:^|[._])[0-9]+[._]?[ab][0-9]+(?:$|[._+])`)
+
 // Release returns the version of dep.Name among versions that dep means, by the rules module.Complete applies to installed overlays and recipes.
-// Nothing listed answering it is ErrNoRelease.
+//   - A pre-release is taken only when no release answers, so one written in full still resolves to itself.
+//   - Nothing listed answering it is ErrNoRelease.
 func Release(dep module.Dep, versions []string) (string, error) {
-	m, found, err := module.Complete(dep, "", Pool(dep.Name, versions))
-	if err != nil {
-		return "", err
+	releases := slices.DeleteFunc(slices.Clone(versions), preRelease.MatchString)
+	for _, listed := range [][]string{releases, versions} {
+		m, found, err := module.Complete(dep, "", Pool(dep.Name, listed))
+		if err != nil {
+			return "", err
+		}
+		if found {
+			return strings.TrimPrefix(m.Name, dep.Name+"/"), nil
+		}
 	}
-	if !found {
-		return "", ErrNoRelease
-	}
-	return strings.TrimPrefix(m.Name, dep.Name+"/"), nil
+	return "", ErrNoRelease
 }

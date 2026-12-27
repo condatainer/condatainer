@@ -875,6 +875,10 @@ func buildPbsDepFlag(deps []Dependency) string {
 	return fmt.Sprintf("-W depend=%s", strings.Join(parts, ","))
 }
 
+// pbsJobIDRe matches the line of qsub's output that is the job ID, such as "123.server" or "123[].server".
+// A site can print notes on lines around it.
+var pbsJobIDRe = regexp.MustCompile(`(?m)^[0-9]+(\[\])?(\.\S+)?[ \t\r]*$`)
+
 func (p *PbsScheduler) Submit(ctx context.Context, scriptPath string, deps []Dependency) (string, error) {
 	if err := CheckDependencies(SchedulerPBS, deps); err != nil {
 		return "", err
@@ -892,8 +896,7 @@ func (p *PbsScheduler) Submit(ctx context.Context, scriptPath string, deps []Dep
 		return "", NewSubmissionError("PBS", filepath.Base(scriptPath), string(output), err)
 	}
 
-	// Parse job ID from output
-	jobID := strings.TrimSpace(string(output))
+	jobID := strings.TrimSpace(pbsJobIDRe.FindString(string(output)))
 	if jobID == "" {
 		return "", fmt.Errorf("%w: %s", ErrJobIDParseFailed, string(output))
 	}
@@ -1123,6 +1126,7 @@ func (p *PbsScheduler) getQueueLimits(nodeInfo map[string]ResourceLimits, gpuInf
 			// Skip disabled queues
 			if value == "False" {
 				delete(queueLimits, currentQueue)
+				currentQueue = ""
 			}
 		}
 	}

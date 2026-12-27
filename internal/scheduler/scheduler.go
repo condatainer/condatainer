@@ -615,17 +615,20 @@ func jobGpuCount() *int {
 	return getCudaDeviceCount()
 }
 
-// getCudaDeviceCount parses CUDA_VISIBLE_DEVICES and returns the number of devices.
-// Returns nil if the variable is unset or empty.
+// getCudaDeviceCount is the number of devices CUDA_VISIBLE_DEVICES names, or nil if it is unset or empty.
+// A negative index or "NoDevFiles" names no device and ends the list, as CUDA reads it.
 func getCudaDeviceCount() *int {
 	val := os.Getenv("CUDA_VISIBLE_DEVICES")
 	if val == "" {
 		return nil
 	}
-	// Count comma-separated items (e.g., "0,1,2" → 3)
-	count := len(strings.Split(val, ","))
-	if count <= 0 {
-		return nil
+	count := 0
+	for _, device := range strings.Split(val, ",") {
+		device = strings.TrimSpace(device)
+		if device == "NoDevFiles" || strings.HasPrefix(device, "-") {
+			break
+		}
+		count++
 	}
 	return &count
 }

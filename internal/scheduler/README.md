@@ -242,6 +242,11 @@ Both sides.
 - `config init` does not save the command it finds. The search is fast, and a saved path turns it off after the site moves the scheduler.
 - `qsub` with `SGE_ROOT` set is Grid Engine's. It is refused, since it does not read PBS directives.
 
+## Scheduler commands
+
+- A command stopped at `scheduler.timeout` may be a site's wrapper script. Its child is left to end by itself.
+  - Killing the whole process group needs a group of its own, and then Ctrl-C in a terminal no longer reaches the command.
+
 # Slurm
 
 ## Directives

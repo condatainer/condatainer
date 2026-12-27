@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/condatainer/condatainer/internal/build/archive"
 	"github.com/condatainer/condatainer/internal/catalog/source/upstream"
@@ -92,10 +93,11 @@ func javaScript(rel release, name string, p upstream.Package, opts Options) (Dra
 	return Draft{Text: r.Text(), Version: rel.version, Programs: p.Commands}, nil
 }
 
-// codePage is the web page of a package's code when npm has an https address of it, else its page on npm.
+// codePage is the web page of a package's code when npm has an https address of it that fits on a header line, else its page on npm.
 func codePage(repository, name string) string {
 	page := strings.TrimSuffix(strings.TrimPrefix(repository, "git+"), ".git")
-	if strings.HasPrefix(page, "https://") && !strings.ContainsAny(page, " {}@") {
+	unsafe := func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) || strings.ContainsRune("{}@", r) }
+	if strings.HasPrefix(page, "https://") && !strings.ContainsFunc(page, unsafe) {
 		return page
 	}
 	return "https://www.npmjs.com/package/" + name

@@ -91,7 +91,6 @@ func Inspect(ctx context.Context, file, name, app string, bin ...string) (Found,
 	return found, nil
 }
 
-// read tells an archive from a program by the first bytes of file, and finds its layout.
 // CheckHead refuses a file by its first bytes: one that is no archive or program, or an archive of another type. It unpacks nothing.
 func CheckHead(file string) error {
 	f, err := os.Open(file)
@@ -117,6 +116,7 @@ var (
 	xzMagic   = []byte("\xfd7zXZ\x00")
 )
 
+// read tells an archive from a program by the first bytes of file, and finds its layout.
 func read(ctx context.Context, file, app string, bin []string) (Layout, map[string]entry, error) {
 	f, err := os.Open(file)
 	if err != nil {
@@ -241,7 +241,8 @@ func readTar(ctx context.Context, r io.Reader) (listing, error) {
 		if err != nil {
 			return list, fmt.Errorf("the archive is damaged: %w", err)
 		}
-		if h.Typeflag == tar.TypeDir {
+		// git archive starts its files with a global header, which holds the commit.
+		if h.Typeflag == tar.TypeDir || h.Typeflag == tar.TypeXGlobalHeader {
 			continue
 		}
 		name := path.Clean(h.Name)

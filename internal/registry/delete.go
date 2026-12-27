@@ -74,9 +74,12 @@ type standardBackend struct {
 // A tag removed since the listing is skipped.
 func (b standardBackend) Manifests(ctx context.Context) ([]Held, error) {
 	var tags []string
-	err := b.repository.Tags(ctx, "", func(page []string) error {
-		tags = append(tags, page...)
-		return nil
+	err := waitOut(ctx, func(ctx context.Context) error {
+		tags = nil
+		return b.repository.Tags(ctx, "", func(page []string) error {
+			tags = append(tags, page...)
+			return nil
+		})
 	})
 	if err != nil {
 		if err = classify(err); errors.Is(err, ErrNotFound) {
@@ -90,7 +93,7 @@ func (b standardBackend) Manifests(ctx context.Context) ([]Held, error) {
 	group.SetLimit(workers)
 	for i, tag := range tags {
 		group.Go(func() error {
-			desc, err := b.repository.Resolve(ctx, tag)
+			desc, err := resolveRef(ctx, b.repository, tag)
 			switch {
 			case err == nil:
 				descs[i], found[i] = desc, true
@@ -219,11 +222,11 @@ func (b *ghcrBackend) call(ctx context.Context, method, path string) (int, []byt
 
 // get is a read through call that waits out a rate limit.
 func (b *ghcrBackend) get(ctx context.Context, path string) (code int, body []byte, err error) {
-	err = retryPolicyFrom(ctx).run(ctx, mutation{verb: verbList, attrs: []any{"path", path}, do: func(ctx context.Context) error {
+	err = waitOut(ctx, func(ctx context.Context) error {
 		var err error
 		code, body, err = b.call(ctx, http.MethodGet, path)
 		return err
-	}})
+	})
 	return code, body, err
 }
 
@@ -235,7 +238,7 @@ func githubRateLimited(resp *http.Response, body []byte) bool {
 		return true
 	case http.StatusForbidden:
 		message := strings.ToLower(githubMessage(body))
-		return resp.Header.Get("Retry-After") != "" || resp.Header.Get("X-RateLimit-Remaining") == "0" ||
+		return failureOf(resp).asksToWait() ||
 			slices.ContainsFunc(secondaryLimitPhrases, func(p string) bool { return strings.Contains(message, p) })
 	}
 	return false

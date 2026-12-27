@@ -3,12 +3,15 @@ package registry
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"oras.land/oras-go/v2/registry/remote/errcode"
 
 	"github.com/condatainer/condatainer/internal/config"
 )
@@ -40,6 +43,21 @@ type transferFailure struct {
 	// A closure rather than a URL because cancelling needs the credential the
 	// failed request carried, and this is the last place that has it.
 	cancel func(context.Context)
+}
+
+// limited returns err as ErrRateLimited when a 403 came with the headers of a rate limit, and err otherwise.
+//   - The answer to a HEAD has no message, so there the headers are the only sign.
+func (f *transferFailure) limited(err error) error {
+	var resp *errcode.ErrorResponse
+	if f == nil || !errors.As(err, &resp) || resp.StatusCode != http.StatusForbidden || f.StatusCode != http.StatusForbidden || !f.asksToWait() {
+		return err
+	}
+	return answered(ErrRateLimited, resp, err)
+}
+
+// asksToWait reports whether the headers say to come back later.
+func (f *transferFailure) asksToWait() bool {
+	return strings.TrimSpace(f.RetryAfter) != "" || strings.TrimSpace(f.Remaining) == "0"
 }
 
 // failureOf reads what a refusing response says about waiting.

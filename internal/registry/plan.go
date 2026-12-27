@@ -52,7 +52,7 @@ func Apply(ctx context.Context, base, repo string, b Backend, p RemovePlan) (App
 			return res, err
 		}
 		for _, m := range p.Moves {
-			at, err := repository.Resolve(ctx, m.Tag)
+			at, err := resolveRef(ctx, repository, m.Tag)
 			if err != nil && !errors.Is(classify(err), ErrNotFound) {
 				return res, fmt.Errorf("cannot check %s: %w", FullRef(base, repo, m.Tag), classify(err))
 			}
@@ -68,7 +68,7 @@ func Apply(ctx context.Context, base, repo string, b Backend, p RemovePlan) (App
 			if err != nil {
 				return res, fmt.Errorf("cannot move %s: %w", FullRef(base, repo, m.Tag), classify(err))
 			}
-			got, err := repository.Resolve(ctx, m.Tag)
+			got, err := resolveRef(ctx, repository, m.Tag)
 			if err != nil {
 				return res, fmt.Errorf("cannot check %s: %w", FullRef(base, repo, m.Tag), classify(err))
 			}

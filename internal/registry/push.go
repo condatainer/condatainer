@@ -311,7 +311,7 @@ func survey(ctx context.Context, repository *remote.Repository, tags Tags, ident
 		return s, fmt.Errorf("cannot read %s: %w", repository.Reference, classify(err))
 	}
 	for _, tag := range tags.List()[1:] {
-		current, err := repository.Resolve(ctx, tag)
+		current, err := resolveRef(ctx, repository, tag)
 		if err != nil {
 			if err = classify(err); !errors.Is(err, ErrNotFound) {
 				return s, fmt.Errorf("cannot read %s: %w", repository.Reference, err)

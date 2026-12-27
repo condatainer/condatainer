@@ -57,7 +57,8 @@ Only documented limits are recorded per registry. An undocumented guess becomes 
 - A caller falls back to a local build only when an artifact is unavailable.
 - A rate limit is not unavailable. Waiting is enough, and falling back would turn a wait into a rebuild.
 - A throttled pull therefore waits. It never falls back.
-- A rate limit is recognized only on positive evidence, never guessed.
+- A rate limit is recognized only on positive evidence, never guessed. That is a 429, the limit's message, or the headers that say when to return.
+- A lookup reads no body, so a 403 to it with none of those headers counts as a refusal.
 
 ## Identity and digest
 

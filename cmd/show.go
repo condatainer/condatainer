@@ -11,6 +11,7 @@ import (
 
 	"github.com/condatainer/condatainer/internal/build/recipe"
 	"github.com/condatainer/condatainer/internal/catalog"
+	"github.com/condatainer/condatainer/internal/conda"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/utils"
@@ -18,17 +19,17 @@ import (
 )
 
 var showCmd = &cobra.Command{
-	Use:   "show [flags] <recipe>",
-	Short: "Show the details of a recipe",
-	Long: `Show the details of a recipe, installed or not.
+	Use:   "show [flags] <name>",
+	Short: "Show the details of a recipe or a Conda package",
+	Long: `Show the details of a recipe or a Conda package, installed or not.
 
-- Every version or value it can be built with
-- What it depends on, and the resources its build asks for
-- The questions its build asks, and the variables the overlay sets
+- Every version it can be installed in
+- For a recipe, what its build needs and the variables it sets
 
-A full name shows that one version.`,
-	Example: `  condatainer show cellranger        # Every version
-  condatainer show cellranger/9.0.1  # One version`,
+A recipe comes before a Conda package of the same name.`,
+	Example: `  condatainer show cellranger          # Every version
+  condatainer show cellranger/9.0.1    # One version
+  condatainer show conda-forge::codex  # The Conda package`,
 	Args:         cobra.ExactArgs(1),
 	SilenceUsage: true,
 	RunE:         runShow,
@@ -38,27 +39,49 @@ func init() {
 	rootCmd.AddCommand(showCmd)
 }
 
-var errNoSuchRecipe = errors.New("no recipe is named")
+var (
+	errNothingNamed   = errors.New("no recipe or Conda package is named")
+	errNoCondaPackage = errors.New("no Conda package is named")
+)
 
 func runShow(cmd *cobra.Command, args []string) error {
 	ctx := cmd.Context()
 	if utils.IsOverlay(args[0]) || utils.IsSif(args[0]) {
-		return fmt.Errorf("%s is an overlay, not a recipe; use `condatainer inspect` for an overlay", args[0])
+		return fmt.Errorf("%s is an overlay file; use `condatainer inspect %s`", args[0], args[0])
 	}
+	channel, name, inChannel := strings.Cut(args[0], "::")
+	if !inChannel {
+		channel, name = "", args[0]
+	}
+	if inChannel && channel == "" {
+		return fmt.Errorf("%s: no channel is given", args[0])
+	}
+	name = strings.TrimSuffix(module.Normalize(name), "/")
+	if err := module.CheckName(name, false); err != nil {
+		return fmt.Errorf("%s: %w", args[0], err)
+	}
+	installed := slices.Sorted(maps.Keys(getInstalledOverlays()))
+	if inChannel {
+		err := showConda(ctx, []string{channel}, name, installed)
+		if errors.Is(err, errNothingNamed) {
+			return fmt.Errorf("%w %s in %s", errNoCondaPackage, name, channel)
+		}
+		return err
+	}
+
 	cat, err := config.OpenCatalog(ctx)
 	if err != nil {
 		return err
 	}
 	config.WarnUnreachableSources(ctx, cat)
 
-	found, err := recipesNamed(ctx, cat, projectDefaultDistro(), args[0])
+	found, err := recipesNamed(ctx, cat, projectDefaultDistro(), name)
 	if err != nil {
 		return err
 	}
 	if len(found) == 0 {
-		return fmt.Errorf("%w %s", errNoSuchRecipe, args[0])
+		return showConda(ctx, conda.Channels(), name, installed)
 	}
-	installed := slices.Sorted(maps.Keys(getInstalledOverlays()))
 	for i, r := range found {
 		if i > 0 {
 			fmt.Println()
@@ -79,11 +102,7 @@ type shownRecipe struct {
 // recipesNamed finds the recipes a name stands for, as written and then under the distro.
 //   - A recipe's own name, or a full name it builds, is that one recipe.
 //   - Any other name is each recipe that lacks only the version: cellranger is the template that builds cellranger/{{version}}.
-func recipesNamed(ctx context.Context, cat catalog.Catalog, distro, raw string) ([]shownRecipe, error) {
-	name := strings.TrimSuffix(module.Normalize(raw), "/")
-	if name == "" {
-		return nil, nil
-	}
+func recipesNamed(ctx context.Context, cat catalog.Catalog, distro, name string) ([]shownRecipe, error) {
 	names := []string{name}
 	if distro != "" {
 		names = append(names, distro+"/"+name)
@@ -159,11 +178,7 @@ func displayRecipe(ctx context.Context, cat catalog.Catalog, r shownRecipe, inst
 	if err := e.BuildableOn(runtime.GOARCH); err != nil {
 		showField("Builds on:", utils.StyleWarning(strings.Join(archNames(e.Arch), " or ")))
 	}
-	if have := installedVariants(rec, installed); len(have) > 0 {
-		showField("Installed:", utils.StyleSuccess(strings.Join(have, ", ")))
-	} else {
-		showField("Installed:", "no")
-	}
+	showInstalled(installedVariants(rec, installed))
 
 	if rec.IsTemplate && r.Needs == "" {
 		fmt.Println(utils.StyleTitle("Values"))
@@ -182,6 +197,62 @@ func displayRecipe(ctx context.Context, cat catalog.Catalog, r shownRecipe, inst
 	}
 	displayEnvVars(notes, lines)
 	return nil
+}
+
+// showConda prints the package of the first channel that has it to install.
+func showConda(ctx context.Context, channels []string, name string, installed []string) error {
+	dep, err := module.ParseDep(name)
+	if err != nil || strings.Contains(dep.Name, "/") {
+		return fmt.Errorf("%w %s", errNothingNamed, name)
+	}
+	results, _, err := conda.SearchCondaPackages(ctx, dep.Name, channels, false, 0)
+	if err != nil {
+		return err
+	}
+	if len(results) == 0 {
+		return fmt.Errorf("%w %s", errNothingNamed, name)
+	}
+	return displayConda(results[0], dep.Version, installed)
+}
+
+// displayConda prints one package, or the version of it that an install completes want to.
+func displayConda(pkg conda.CondaSearchResult, want string, installed []string) error {
+	version, err := conda.Release(module.Dep{Name: pkg.Name, Version: want}, pkg.Versions)
+	if err != nil && want != "" {
+		return fmt.Errorf("%s/%s: %w in %s", pkg.Name, want, err, pkg.Channel)
+	}
+	title := pkg.Name
+	if want != "" {
+		title += "/" + version
+	}
+	have := slices.DeleteFunc(slices.Clone(installed), func(n string) bool {
+		return n != title && !strings.HasPrefix(n, title+"/")
+	})
+
+	fmt.Println(utils.StyleTitle("Conda Package"))
+	showField("Name:", utils.StyleName(title))
+	showField("Description:", pkg.Summary)
+	showField("Homepage:", pkg.Home)
+	showField("License:", pkg.License)
+	showField("Channel:", pkg.Channel)
+	if version == "" {
+		showField("Builds on:", utils.StyleWarning(strings.Join(pkg.Platforms, ", ")))
+	}
+	showInstalled(have)
+	if want == "" && version != "" {
+		fmt.Println(utils.StyleTitle("Versions") + fmt.Sprintf(" (%d)", len(pkg.Versions)))
+		fmt.Println(formatDescription(strings.Join(pkg.Versions, ", "), 2, terminalWidth()))
+	}
+	return nil
+}
+
+// showInstalled prints which overlays of the thing shown are installed.
+func showInstalled(names []string) {
+	if len(names) == 0 {
+		showField("Installed:", "no")
+		return
+	}
+	showField("Installed:", utils.StyleSuccess(strings.Join(names, ", ")))
 }
 
 // showField prints one line of a section, wrapped below its value. An empty value prints nothing.

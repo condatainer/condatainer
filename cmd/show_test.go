@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/condatainer/condatainer/internal/catalog"
+	"github.com/condatainer/condatainer/internal/conda"
 	"github.com/condatainer/condatainer/internal/config"
 )
 
@@ -55,7 +56,6 @@ func TestRecipesNamed(t *testing.T) {
 		{"ref/idx-template", []string{"ref/idx-template"}},
 		{"ref/idx/3/k25", []string{"ref/idx-template v=3"}},
 		{"ref/alt", []string{"ref/alt-template"}},
-		{"ref/alt/", []string{"ref/alt-template"}},
 		{"ref/idx", nil},
 		{"ref/idx/3", nil},
 		{"other", []string{"other/1.0", "other/2.0"}},
@@ -81,8 +81,8 @@ func TestRecipesNamed(t *testing.T) {
 	}
 }
 
-// showOutput runs show and returns what it prints.
-func showOutput(t *testing.T, name string) (string, error) {
+// captureStdout runs fn and returns what it prints.
+func captureStdout(t *testing.T, fn func() error) (string, error) {
 	t.Helper()
 	read, write, err := os.Pipe()
 	if err != nil {
@@ -90,7 +90,7 @@ func showOutput(t *testing.T, name string) (string, error) {
 	}
 	stdout := os.Stdout
 	os.Stdout = write
-	runErr := runShow(showCmd, []string{name})
+	runErr := fn()
 	os.Stdout = stdout
 	write.Close()
 	out, err := io.ReadAll(read)
@@ -98,6 +98,20 @@ func showOutput(t *testing.T, name string) (string, error) {
 		t.Fatal(err)
 	}
 	return string(out), runErr
+}
+
+func checkOutput(t *testing.T, name, out string, want, omit []string) {
+	t.Helper()
+	for _, s := range want {
+		if !strings.Contains(out, s) {
+			t.Errorf("%s lacks %q:\n%s", name, s, out)
+		}
+	}
+	for _, s := range omit {
+		if strings.Contains(out, s) {
+			t.Errorf("%s holds %q:\n%s", name, s, out)
+		}
+	}
 }
 
 // A template lists every value and keeps its tokens. A variant has its values filled in and no lists.
@@ -113,29 +127,54 @@ func TestShowPrintsATemplateAndAVariant(t *testing.T) {
 			[]string{"Name:          ref/idx-template", "Builds:        ref/idx/3/k25", "Index 3", "idx/3", "The link of 3"}, []string{"Values", "{{"}},
 		{"other/1.0", []string{"Name:          other/1.0", "no"}, []string{"Builds:", "Values", "Build", "Environment"}},
 	} {
-		out, err := showOutput(t, tc.name)
+		out, err := captureStdout(t, func() error { return runShow(showCmd, []string{tc.name}) })
 		if err != nil {
 			t.Fatalf("%s: %v\n%s", tc.name, err, out)
 		}
-		for _, want := range tc.want {
-			if !strings.Contains(out, want) {
-				t.Errorf("show %s lacks %q:\n%s", tc.name, want, out)
-			}
-		}
-		for _, omit := range tc.omit {
-			if strings.Contains(out, omit) {
-				t.Errorf("show %s holds %q:\n%s", tc.name, omit, out)
-			}
+		checkOutput(t, tc.name, out, tc.want, tc.omit)
+	}
+}
+
+func TestShowRefusesWhatNamesNothing(t *testing.T) {
+	writeShowSource(t)
+	for _, tc := range []struct{ arg, want string }{
+		{"no/such/name", "no recipe or Conda package is named no/such/name"},
+		{"lab::no/such/name", "no Conda package is named no/such/name in lab"},
+		{"::x", "::x: no channel is given"},
+		{"env.img", "env.img is an overlay file; use `condatainer inspect env.img`"},
+		{"other*", "other*: '*' is not allowed in a name"},
+	} {
+		if err := runShow(showCmd, []string{tc.arg}); err == nil || err.Error() != tc.want {
+			t.Errorf("show %s: %v, want %q", tc.arg, err, tc.want)
 		}
 	}
 }
 
-func TestShowRefusesAnUnknownNameAndAnOverlay(t *testing.T) {
-	writeShowSource(t)
-	if err := runShow(showCmd, []string{"nosuch"}); !errors.Is(err, errNoSuchRecipe) {
-		t.Errorf("unknown name: %v", err)
+// A package lists every version. A version shows itself alone.
+func TestDisplayConda(t *testing.T) {
+	pkg := conda.CondaSearchResult{Name: "tool", Channel: "lab", License: "MIT", Home: "https://tool.org",
+		Versions: []string{"2.0rc1", "1.10", "1.9"}, Platforms: []string{"linux-64"}}
+	installed := []string{"tool/1.9", "tool2/1.0"}
+	for _, tc := range []struct {
+		version    string
+		want, omit []string
+	}{
+		{"", []string{"MIT", "https://tool.org", "lab", "tool/1.9", "Versions (3)", "2.0rc1, 1.10, 1.9"}, []string{"tool2", "Builds on"}},
+		{"1.9", []string{"tool/1.9"}, []string{"Versions"}},
+	} {
+		out, err := captureStdout(t, func() error { return displayConda(pkg, tc.version, installed) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkOutput(t, "tool "+tc.version, out, tc.want, tc.omit)
 	}
-	if err := runShow(showCmd, []string{"env.img"}); err == nil || errors.Is(err, errNoSuchRecipe) {
-		t.Errorf("overlay file: %v", err)
+	if err := displayConda(pkg, "3", nil); !errors.Is(err, conda.ErrNoRelease) {
+		t.Errorf("a version not listed: %v", err)
 	}
+	pkg.Versions = nil
+	out, err := captureStdout(t, func() error { return displayConda(pkg, "", nil) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkOutput(t, "no version for this machine", out, []string{"Builds on:", "linux-64"}, []string{"Versions"})
 }

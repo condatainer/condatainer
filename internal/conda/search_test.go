@@ -71,6 +71,16 @@ func TestExactSearchPassesOverAChannelWithNothingToInstall(t *testing.T) {
 	}
 }
 
+func TestExactSearchReadsTheLicenseAndHomepage(t *testing.T) {
+	anaconda(t, func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `{"name":"x","license":"MIT","home":"https://x.org","files":[{"version":"1.0","labels":["main"],"attrs":{"subdir":"noarch"}}]}`)
+	})
+	got, _, err := SearchCondaPackages(context.Background(), "x", []string{"bioconda"}, false, 0)
+	if err != nil || len(got) != 1 || got[0].License != "MIT" || got[0].Home != "https://x.org" {
+		t.Errorf("search = %+v, %v", got, err)
+	}
+}
+
 func TestSearchSendsTheNameAsTyped(t *testing.T) {
 	const name = "a/b?c&limit=1"
 	var paths, names []string

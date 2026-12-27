@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"os"
 	"os/exec"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/runtime/container"
 	"github.com/condatainer/condatainer/internal/runtime/hostrun"
@@ -985,5 +987,40 @@ func TestCheckRunDirs(t *testing.T) {
 	}
 	if err := checkRunDirs("/bin/x.sh", &projectContext{Root: dir}); !errors.Is(err, container.ErrDirPath) {
 		t.Errorf("the project root: err = %v, want it refused", err)
+	}
+}
+
+func TestMountRefusals(t *testing.T) {
+	header := make([]byte, 2048)
+	binary.LittleEndian.PutUint16(header[1080:], 0xEF53)
+	binary.LittleEndian.PutUint32(header[1116:], 0x4)
+	dir := t.TempDir()
+	img := func(name string) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, header, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	one, two, comma, held := img("env.img"), img("other.img"), img("a,b.img"), img("held.img")
+	lock, err := image.AcquireLock(held, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	for _, tc := range []struct {
+		name     string
+		overlays []string
+		want     string
+	}{
+		{"in use", []string{held}, "open for writing by another process"},
+		{"free", []string{one}, ""},
+		{"two images", []string{one, two}, "only one .img overlay is allowed"},
+		{"a comma", []string{comma}, "cannot contain a comma or a colon"},
+	} {
+		got := strings.Join(mountRefusals(tc.overlays), "\n")
+		if tc.want == "" && got != "" || !strings.Contains(got, tc.want) {
+			t.Errorf("%s: refusals = %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }

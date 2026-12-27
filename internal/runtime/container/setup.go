@@ -90,31 +90,12 @@ func Setup(cfg SetupConfig) (*SetupResult, error) {
 		}
 	}
 
-	// Ensure at most one .img overlay
-	if err := ensureSingleImage(overlays); err != nil {
+	// The exec root, if requested, is pulled out of the requested order first.
+	// It still contributes its environment, as the lowest layer.
+	root, mountOverlays, snapshotDiagnostics, err := combine(overlays)
+	if err != nil {
 		return nil, err
 	}
-
-	// Ensure at most one .sif overlay — its only valid use is the root
-	if err := ensureAtMostOneSif(overlays); err != nil {
-		return nil, err
-	}
-
-	// A writable .img looks beside itself for a paired frozen snapshot before
-	// anything else runs, so the snapshot participates in the collision check
-	// and the ordering below like any overlay the caller listed explicitly.
-	overlays, snapshotDiagnostics := autoloadSnapshot(overlays)
-	preloadRuntimes(overlays)
-
-	// Refuse a mount where one payload would disappear under another
-	if err := ensureDistinctPrefixes(overlays); err != nil {
-		return nil, err
-	}
-
-	// Pull the exec root, if requested, out of the requested order first —
-	// see Root selection below. It still contributes its environment, as the
-	// lowest layer.
-	root, mountOverlays := selectRoot(overlays)
 
 	// Layer what's left for mounting — see orderOverlays.
 	mountOverlays = orderOverlays(mountOverlays)
@@ -133,9 +114,6 @@ func Setup(cfg SetupConfig) (*SetupResult, error) {
 	var imageDiagnostics []Diagnostic
 	for i, requested := range mountOverlays {
 		ol := cleanOverlayPath(requested)
-		if strings.ContainsAny(ol, ",:") {
-			return nil, fmt.Errorf("%s: %w", ol, ErrOverlayPath)
-		}
 		mountOverlays[i] = ol
 		if utils.IsWritableLayer(ol) {
 			lastImg = ol
@@ -334,6 +312,37 @@ func nestedRootEnv(inherited, root string) string {
 
 // ErrOverlayPath marks an overlay path Apptainer cannot take: it splits an --overlay value at commas and colons.
 var ErrOverlayPath = errors.New("an overlay path cannot contain a comma or a colon")
+
+// CheckOverlays is Setup's refusal of overlays that cannot be mounted together, for a caller that starts the container later.
+//   - Each is the path of a file that is there. It takes no lock.
+func CheckOverlays(overlays []string) error {
+	_, _, _, err := combine(overlays)
+	return err
+}
+
+// combine tells the exec root among overlays from the ones to mount, with the snapshot of a writable .img added.
+//   - It refuses two .img or two .sif files, two overlays of which one would hide the other, and a path Apptainer splits.
+//   - The snapshot is added first, so it is checked and ordered like an overlay the caller listed.
+func combine(overlays []string) (root string, mounted []string, notes []Diagnostic, err error) {
+	if err := ensureSingleImage(overlays); err != nil {
+		return "", nil, nil, err
+	}
+	if err := ensureAtMostOneSif(overlays); err != nil {
+		return "", nil, nil, err
+	}
+	overlays, notes = autoloadSnapshot(overlays)
+	preloadRuntimes(overlays)
+	if err := ensureDistinctPrefixes(overlays); err != nil {
+		return "", nil, nil, err
+	}
+	root, mounted = selectRoot(overlays)
+	for _, overlay := range mounted {
+		if path := cleanOverlayPath(overlay); strings.ContainsAny(path, ",:") {
+			return "", nil, nil, fmt.Errorf("%s: %w", path, ErrOverlayPath)
+		}
+	}
+	return root, mounted, notes, nil
+}
 
 // ErrImageOwner marks a writable .img whose files belong to a user the run cannot write as.
 var ErrImageOwner = errors.New("image files are owned by another user")

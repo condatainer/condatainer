@@ -481,9 +481,7 @@ func runScript(cmd *cobra.Command, args []string) error {
 	// A run in a project that submits a job leaves the list to the job, whose log keeps it.
 	if projectRun == nil {
 		printMounts(mounts, false)
-		if overlays, err = depFiles(resolved); err != nil {
-			return err
-		}
+		overlays = depFiles(resolved)
 	} else if !willSubmitRun(scriptSpecs) {
 		printMounts(projectRun.Mounts, true)
 	}
@@ -494,7 +492,7 @@ func runScript(cmd *cobra.Command, args []string) error {
 	}
 	overlays = declaredOverlays(header, overlays, projectRun, slots)
 	// Checked here too, so a job is not submitted only to fail on it.
-	if refusals := formatRefusals(overlays); len(refusals) > 0 {
+	if refusals := mountRefusals(overlays); len(refusals) > 0 {
 		for _, refusal := range refusals {
 			utils.PrintError("%s", refusal)
 		}
@@ -974,27 +972,51 @@ func dryRunRefusals(ctx context.Context, script string, header runscript.Header,
 		}
 		unresolved, slotErr = joinSlotOverlays(unresolved, slotErr)
 		missing, others := unresolvedOverlays(unresolved)
-		reasons = append(reasons, overlayRefusals(missing, others, slotErr, false)...)
-		return append(reasons, formatRefusals(declaredOverlays(header, nil, projectRun, slots))...)
+		refusals := overlayRefusals(missing, others, slotErr, false)
+		if len(refusals) == 0 {
+			refusals = mountRefusals(declaredOverlays(header, nil, projectRun, slots))
+		}
+		return append(reasons, refusals...)
 	}
 	resolved, _, err := scriptDeps(ctx, header.DepValues(), filepath.Dir(script))
 	if err != nil {
 		return append(reasons, err.Error())
 	}
 	missing, unusable := depProblems(resolved)
-	reasons = append(reasons, overlayRefusals(missing, unusable, slotErr, false)...)
-	return append(reasons, formatRefusals(slots.Paths())...)
+	refusals := overlayRefusals(missing, unusable, slotErr, false)
+	if len(refusals) == 0 {
+		refusals = mountRefusals(declaredOverlays(header, depFiles(resolved), nil, slots))
+	}
+	return append(reasons, refusals...)
 }
 
-// formatRefusals lists the overlay files whose content is not what their extension says.
-func formatRefusals(overlays []string) []string {
+// mountRefusals lists why a container could not mount overlays, which are all there.
+//   - Each is checked by itself, then all together.
+//   - A .sif here is always the root the script runs in, so it needs /bin/bash.
+func mountRefusals(overlays []string) []string {
 	var refusals []string
 	for _, overlay := range overlays {
-		if err := requireFormat(overlay); err != nil {
+		err := requireFormat(overlay)
+		switch {
+		case err != nil:
+		case utils.IsImg(overlay):
+			if err = image.CheckAvailable(overlay, runWritableImg); err == nil {
+				_, _, err = container.AutoEnableFakeroot(overlay, runWritableImg, runFakeroot)
+			}
+		case utils.IsSif(overlay):
+			err = sif.RequireBash(overlay)
+		}
+		if err != nil {
 			refusals = append(refusals, err.Error())
 		}
 	}
-	return refusals
+	if len(refusals) > 0 {
+		return refusals
+	}
+	if err := container.CheckOverlays(overlays); err != nil {
+		return []string{err.Error()}
+	}
+	return nil
 }
 
 // declaredOverlays lists the overlays of the #DEP: and #SLOT: lines in the order the header writes them, so the last of a type is topmost.
@@ -1053,27 +1075,13 @@ func overlayRefusals(missing, others []string, slotErr error, lines bool) []stri
 	return slices.Concat([]string{list}, others)
 }
 
-// depFiles are the files a run mounts for its #DEP: lines, each checked before a job is submitted or a container starts.
-//   - A .sif here is always the root the script runs in, so it needs /bin/bash.
-func depFiles(resolved []scriptDep) ([]string, error) {
+// depFiles are the files a run mounts for its #DEP: lines, one for each line.
+func depFiles(resolved []scriptDep) []string {
 	overlays := make([]string, len(resolved))
 	for i, d := range resolved {
 		overlays[i] = d.Path
 	}
-	for _, ol := range overlays {
-		if utils.IsImg(ol) && utils.FileExists(ol) {
-			if err := image.CheckAvailable(ol, runWritableImg); err != nil {
-				return nil, err
-			}
-		}
-		if utils.IsSif(ol) {
-			if err := sif.RequireBash(ol); err != nil {
-				return nil, err
-			}
-		}
-	}
-
-	return overlays, nil
+	return overlays
 }
 
 // effectiveResourceSpec resolves the resources of a run: the config defaults, then the script's spec with the flags on it, then the allocation of the job it runs in.

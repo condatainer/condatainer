@@ -73,6 +73,20 @@ func TestBuildEnvironmentSqfOnlyEnvMountIsNeverWritable(t *testing.T) {
 	}
 }
 
+func TestTheNestingLevelIsNotTheUsersToSet(t *testing.T) {
+	t.Setenv("CNT_LEVEL", "1")
+	env, _, _ := buildEnvironment(nil, "", false, SetupConfig{EnvSettings: []string{"CNT_LEVEL=9"}})
+	var last string
+	for _, entry := range env {
+		if strings.HasPrefix(entry, "CNT_LEVEL=") {
+			last = entry
+		}
+	}
+	if last != "CNT_LEVEL=2" {
+		t.Errorf("a container started inside another gets %q", last)
+	}
+}
+
 func TestNestedRootEnv(t *testing.T) {
 	tests := []struct{ name, inherited, root, want string }{
 		{"detected root is handed over", "", "/opt/cnt", "CNT_ROOT=/opt/cnt"},

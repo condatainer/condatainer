@@ -164,7 +164,7 @@ func TestEnsureMicromambaLeavesAProvisionedToolchainAlone(t *testing.T) {
 
 // The advice names the host inside a container, where the update itself is refused.
 func TestMessagesSayWhereToUpdate(t *testing.T) {
-	t.Setenv("IN_CONDATAINER", "1")
+	t.Setenv("CNT_LEVEL", "1")
 	if got := NotProvisionedMessage("mksquashfs"); !strings.Contains(got, "on the host") {
 		t.Errorf("inside a container: %q does not say to update on the host", got)
 	}

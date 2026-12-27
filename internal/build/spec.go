@@ -250,7 +250,7 @@ func buildEnv(spec Spec, opts Options) []string {
 		"CNT_BUILD_PREFIX="+prefix,
 		"CNT_BUILD_TMPDIR="+ScratchPath,
 		"TMPDIR="+ScratchPath,
-		"IN_CONDATAINER=1",
+		"CNT_LEVEL=1",
 	)
 }
 

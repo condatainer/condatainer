@@ -68,8 +68,8 @@ const ContainerRoot = "/.condatainer"
 
 // IsInsideContainer checks if we're currently running inside a container
 func IsInsideContainer() bool {
-	// Check for IN_CONDATAINER environment variable (our own containers)
-	if os.Getenv("IN_CONDATAINER") != "" {
+	// Check for CNT_LEVEL environment variable (our own containers)
+	if os.Getenv("CNT_LEVEL") != "" {
 		return true
 	}
 

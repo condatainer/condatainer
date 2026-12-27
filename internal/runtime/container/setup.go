@@ -227,7 +227,7 @@ func buildEnvironment(overlays []string, lastImg string, envMounted bool, cfg Se
 
 	// Add layer tracking
 	layer := 0
-	if raw := os.Getenv("IN_CONDATAINER"); raw != "" {
+	if raw := os.Getenv("CNT_LEVEL"); raw != "" {
 		if parsed, err := strconv.Atoi(raw); err == nil && parsed >= 1 {
 			layer = parsed
 		}
@@ -245,7 +245,6 @@ func buildEnvironment(overlays []string, lastImg string, envMounted bool, cfg Se
 	envList = append(envList,
 		fmt.Sprintf("PATH=%s", pathEnv),
 		fmt.Sprintf("PS1=%s \\[\\e[0;34m\\]\\w\\[\\e[0m\\]> ", ps1Prefix),
-		fmt.Sprintf("IN_CONDATAINER=%d", layer),
 	)
 	envList = append(envList, commonEnvVars...)
 
@@ -266,6 +265,7 @@ func buildEnvironment(overlays []string, lastImg string, envMounted bool, cfg Se
 
 	// Runtime-owned markers go last so user-provided environment settings
 	// cannot redirect management commands away from the mounted image.
+	envList = append(envList, fmt.Sprintf("CNT_LEVEL=%d", layer))
 	if envMounted {
 		// A read-only env-typed .sqf with no paired .img has nothing to write
 		// to, regardless of cfg.WritableImg — only the writable .img itself

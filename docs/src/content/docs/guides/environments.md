@@ -87,7 +87,7 @@ This opens an interactive R terminal where you can install packages directly int
 
 ```r
 .libPaths() # Verify the package installation path
-# [1] "/opt/R/4.4.3/lib/R/library" (to writable overlay)
+# [1] "/opt/R/4.4.3/lib/R/library" (in the environment overlay)
 install.packages("pak")
 library(pak)
 ```

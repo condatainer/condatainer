@@ -201,7 +201,7 @@ A writable [environment overlay](../guides/environments.md) is the user's own `e
 | Header | Meaning |
 |---|---|
 | `#ENV_PACKAGE:` | A Conda package the overlay must hold. The name may start with a channel, as in `conda-forge::r-base`, and takes no version. |
-| `#ENV_REQUIRED:` | The helper needs a writable overlay and lists no package. Write the line with nothing after the colon. |
+| `#ENV_REQUIRED:` | The helper needs an environment overlay and lists no package. Write the line with nothing after the colon. |
 
 | Option | Meaning |
 |---|---|
@@ -213,7 +213,7 @@ A writable [environment overlay](../guides/environments.md) is the user's own `e
 - An existing overlay is checked by package name, and by version only where `min=` or `max=` is written. When a package is missing or outside its range, `helper run` lists every package with its version and stops, so the user can install them.
 - `helper run -h` lists each package with its range, and marks `pin=true` as `pin recommended`. The pin is not checked.
 - The listed packages are a minimum: the user may install more packages.
-- A line with `#ENV_PACKAGE:` already requires a writable overlay, so it needs no `#ENV_REQUIRED:`.
+- A line with `#ENV_PACKAGE:` already requires an environment overlay, so it needs no `#ENV_REQUIRED:`.
 - Use it when users need to install packages during their interactive sessions. Use module overlays for a fixed tool.
 
 ### Parameters

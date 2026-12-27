@@ -41,7 +41,7 @@ func TestWriteLockTellsProtectedFromInUse(t *testing.T) {
 }
 
 // An image writable by its owner but not the caller is protected too, and the
-// message names the owner instead of a chmod the caller cannot run.
+// message names the owner.
 func TestWriteLockNamesTheOwnerOfSomeoneElsesImage(t *testing.T) {
 	path := ""
 	for _, candidate := range []string{"/etc/passwd", "/etc/hosts", "/etc/group"} {
@@ -62,8 +62,8 @@ func TestWriteLockNamesTheOwnerOfSomeoneElsesImage(t *testing.T) {
 	if !errors.Is(err, ErrProtected) {
 		t.Fatalf("want ErrProtected, got %v", err)
 	}
-	if !strings.Contains(err.Error(), "not writable by you (owner: ") || strings.Contains(err.Error(), "chmod") {
-		t.Errorf("got %q, want the owner named and no chmod hint", err)
+	if !strings.Contains(err.Error(), "not writable by you (owner: ") {
+		t.Errorf("got %q, want the owner named", err)
 	}
 }
 

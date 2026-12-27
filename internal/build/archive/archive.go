@@ -92,6 +92,31 @@ func Inspect(ctx context.Context, file, name, app string, bin ...string) (Found,
 }
 
 // read tells an archive from a program by the first bytes of file, and finds its layout.
+// CheckHead refuses a file by its first bytes: one that is no archive or program, or an archive of another type. It unpacks nothing.
+func CheckHead(file string) error {
+	f, err := os.Open(file)
+	if err != nil {
+		return err
+	}
+	head := make([]byte, len(xzMagic))
+	n, err := io.ReadFull(f, head)
+	f.Close() //nolint:errcheck
+	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
+		return err
+	}
+	if head = head[:n]; bytes.HasPrefix(head, gzipMagic) || bytes.HasPrefix(head, xzMagic) {
+		return nil
+	}
+	_, _, err = read(context.Background(), file, "app", nil)
+	return err
+}
+
+// The first bytes of the compressed files that are read.
+var (
+	gzipMagic = []byte("\x1f\x8b")
+	xzMagic   = []byte("\xfd7zXZ\x00")
+)
+
 func read(ctx context.Context, file, app string, bin []string) (Layout, map[string]entry, error) {
 	f, err := os.Open(file)
 	if err != nil {
@@ -106,7 +131,7 @@ func read(ctx context.Context, file, app string, bin []string) (Layout, map[stri
 
 	var list listing
 	switch {
-	case bytes.HasPrefix(head, []byte("\x1f\x8b")):
+	case bytes.HasPrefix(head, gzipMagic):
 		z, err := gzip.NewReader(r)
 		if err != nil {
 			return Layout{}, nil, err
@@ -114,7 +139,7 @@ func read(ctx context.Context, file, app string, bin []string) (Layout, map[stri
 		if list, err = readTar(ctx, z); err != nil {
 			return Layout{}, nil, err
 		}
-	case bytes.HasPrefix(head, []byte("\xfd7zXZ\x00")):
+	case bytes.HasPrefix(head, xzMagic):
 		if list, err = readXZ(ctx, r); err != nil {
 			return Layout{}, nil, err
 		}

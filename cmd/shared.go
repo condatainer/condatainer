@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"regexp/syntax"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/build"
@@ -272,23 +273,31 @@ func normalizeFilters(filters []string) []string {
 //   - One that is no bind, uses a variable that cannot be used, or names a host path missing here is skipped with a warning, since the same config serves hosts that differ.
 //   - They go after the automatic binds and before --bind, so an explicit flag wins.
 func configBinds() []string {
-	var out []string
+	binds, skipped := resolveConfigBinds()
+	for _, reason := range skipped {
+		utils.PrintWarning("Bind %s", reason)
+	}
+	return binds
+}
+
+// resolveConfigBinds is configBinds with nothing printed. skipped says why each bind left out was.
+func resolveConfigBinds() (binds, skipped []string) {
 	for _, spec := range slices.Concat(container.Binds(), container.EnvBinds()) {
 		bind, err := mount.ParseVarBind(spec)
 		if err == nil {
 			bind, err = bind.Fill(os.LookupEnv)
 		}
 		if err != nil {
-			utils.PrintWarning("Bind %s skipped: %v", spec, err)
+			skipped = append(skipped, fmt.Sprintf("%s skipped: %v", spec, err))
 			continue
 		}
 		if err := utils.CheckPath(bind.Host); err != nil {
-			utils.PrintWarning("Bind %s skipped: %s %v", spec, bind.Host, err)
+			skipped = append(skipped, fmt.Sprintf("%s skipped: %s %v", spec, bind.Host, err))
 			continue
 		}
-		out = append(out, bind.String())
+		binds = append(binds, bind.String())
 	}
-	return out
+	return binds, skipped
 }
 
 // errNotEnvSetting marks a --env value that sets no variable.
@@ -299,6 +308,26 @@ func checkFlagEnv(values []string) error {
 	for _, v := range values {
 		if name, _, ok := strings.Cut(strings.TrimSpace(v), "="); v != "" && (!ok || name == "") {
 			return fmt.Errorf("--env %q: %w", v, errNotEnvSetting)
+		}
+	}
+	return nil
+}
+
+var (
+	errNoEval = errors.New("--no-eval cannot be used: CondaTainer needs Apptainer to evaluate PATH")
+	errCompat = errors.New("--compat cannot be used: it turns on --no-eval")
+)
+
+// refuseNoEval refuses the Apptainer flags that leave the container without a PATH. One set to false is allowed.
+func refuseNoEval(apptainerFlags []string) error {
+	refused := map[string]error{"--no-eval": errNoEval, "--compat": errCompat}
+	for _, flag := range apptainerFlags {
+		name, value, _ := strings.Cut(flag, "=")
+		if on, err := strconv.ParseBool(value); err == nil && !on {
+			continue
+		}
+		if err := refused[name]; err != nil {
+			return err
 		}
 	}
 	return nil
@@ -758,9 +787,12 @@ func requireFormat(path string) error {
 
 // checkPrefix refuses a --prefix that names no .sqf file: a path that ends in /, a bare .sqf, or another image extension.
 func checkPrefix(prefix string) error {
+	if prefix == "" {
+		return nil
+	}
 	base := filepath.Base(prefix)
-	switch {
-	case strings.HasSuffix(prefix, string(filepath.Separator)):
+	switch stem := strings.TrimSuffix(base, ".sqf"); {
+	case strings.HasSuffix(prefix, string(filepath.Separator)), stem == ".", stem == "..":
 		return fmt.Errorf("--prefix %s is a folder; give the path of a file", prefix)
 	case base == ".sqf":
 		return fmt.Errorf("--prefix %s has no file name before .sqf", prefix)
@@ -770,8 +802,13 @@ func checkPrefix(prefix string) error {
 	return nil
 }
 
-// checkPrefixFile refuses to write an overlay at path when a folder or a file that is not SquashFS is there.
+// checkPrefixFile refuses to write an overlay at path when it could not be mounted from there, or a folder or a file that is not SquashFS is there.
 func checkPrefixFile(path string) error {
+	if abs, err := filepath.Abs(path); err == nil {
+		if err := container.CheckOverlayPath(abs); err != nil {
+			return err
+		}
+	}
 	if utils.DirExists(path) {
 		return fmt.Errorf("%s is a folder; give the path of a file", displayPath(path))
 	}

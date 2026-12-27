@@ -7,7 +7,7 @@ import (
 
 // EnvMounted reports whether this process runs in a container with an environment overlay mounted.
 func EnvMounted() bool {
-	return os.Getenv("IN_CONDATAINER") != "" && os.Getenv("CNT_CONDA_ROOT") != ""
+	return os.Getenv("CNT_LEVEL") != "" && os.Getenv("CNT_CONDA_ROOT") != ""
 }
 
 // MMFunction returns the mm shell function for shell.

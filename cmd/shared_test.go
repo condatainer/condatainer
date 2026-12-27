@@ -245,6 +245,17 @@ func TestCheckFlagEnv(t *testing.T) {
 	}
 }
 
+func TestRefuseNoEval(t *testing.T) {
+	for flag, want := range map[string]error{
+		"--no-eval": errNoEval, "--no-eval=true": errNoEval, "--compat": errCompat, "--compat=1": errCompat,
+		"--no-eval=false": nil, "--compat=false": nil, "--no-env=FOO": nil,
+	} {
+		if err := refuseNoEval([]string{"--nv", flag}); err != want {
+			t.Errorf("%s: err = %v, want %v", flag, err, want)
+		}
+	}
+}
+
 // Every command with --layer or --source completes it.
 func TestLayerAndSourceFlagCompletion(t *testing.T) {
 	var check func(*cobra.Command)

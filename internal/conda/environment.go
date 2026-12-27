@@ -58,7 +58,7 @@ func ResolveInstallEnvironment() (*Environment, error) {
 }
 
 func resolveEnvironment(requireWritable, allowInitialize bool) (*Environment, error) {
-	if os.Getenv("IN_CONDATAINER") == "" {
+	if os.Getenv("CNT_LEVEL") == "" {
 		return nil, ErrNotInContainer
 	}
 

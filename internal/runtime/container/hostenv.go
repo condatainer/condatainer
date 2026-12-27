@@ -3,6 +3,8 @@ package container
 import (
 	"slices"
 	"strings"
+
+	"github.com/condatainer/condatainer/internal/scheduler/jobenv"
 )
 
 // hostEnvUnset names host variables removed before launch.
@@ -46,11 +48,55 @@ var hostEnvUnset = []string{
 	"LIBRARY_PATH", "PKG_CONFIG_PATH", "CMAKE_PREFIX_PATH",
 
 	// Conda
-	"CONDA_PREFIX", "CONDARC", "MAMBA_ROOT_PREFIX",
+	"CONDA_PREFIX", "CONDA_DEFAULT_ENV", "CONDARC", "MAMBA_ROOT_PREFIX",
 	"CONDA_PKGS_DIRS", "CONDA_ENVS_PATH", "CONDA_ENVS_DIRS",
 
 	// Dynamic loader
 	"LD_PRELOAD",
+}
+
+// noEvalEnv names the host variables that act as --no-eval or --compat, with which PATH is not evaluated and no command is found.
+var noEvalEnv = []string{
+	"APPTAINER_NO_EVAL", "APPTAINER_COMPAT", "SINGULARITY_NO_EVAL", "SINGULARITY_COMPAT",
+}
+
+// keptEnv names the host variables a condatainer inside reads, besides its own CNT_ ones, those of the job and those of the temp directories.
+var keptEnv = []string{
+	"USER", "SCRATCH", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME",
+	"CUDA_VISIBLE_DEVICES", "OMP_NUM_THREADS",
+}
+
+// KeptHostEnv returns the entries of environ that a launch sets itself, so they reach the container when a flag clears its environment.
+//   - They are what a condatainer inside reads: the CNT_ variables, those of the job, those that name a temp directory, and keptEnv.
+//   - One is left out when --no-env among flags names it, or when the user sets it through APPTAINERENV_.
+//   - Apptainer evaluates a value, so what a shell expands in double quotes is escaped.
+func KeptHostEnv(environ, flags []string) []string {
+	var dropped []string
+	for _, flag := range flags {
+		if names, ok := strings.CutPrefix(flag, "--no-env="); ok {
+			dropped = append(dropped, strings.Split(names, ",")...)
+		}
+	}
+	for _, entry := range environ {
+		name, _, _ := strings.Cut(entry, "=")
+		for _, prefix := range []string{"APPTAINERENV_", "SINGULARITYENV_"} {
+			if name, ok := strings.CutPrefix(name, prefix); ok {
+				dropped = append(dropped, name)
+			}
+		}
+	}
+	escape := strings.NewReplacer(`\`, `\\`, "$", `\$`, "`", "\\`")
+	var kept []string
+	for _, entry := range environ {
+		name, value, _ := strings.Cut(entry, "=")
+		if slices.Contains(dropped, name) {
+			continue
+		}
+		if strings.HasPrefix(name, "CNT_") || jobenv.Owner(name) != "" || slices.Contains(tmpDirVars(), name) || slices.Contains(keptEnv, name) {
+			kept = append(kept, name+"="+escape.Replace(value))
+		}
+	}
+	return kept
 }
 
 // credentialEnvSuffixes, credentialEnvPrefixes and credentialEnvNames say which host variables hold a secret.

@@ -342,6 +342,7 @@ func TestBuildEnvTakesTheJobAllocation(t *testing.T) {
 	testenv.ClearJobEnvFor(t)
 	t.Setenv("SLURM_JOB_ID", "1")
 	t.Setenv("SLURM_NTASKS", "1")
+	t.Setenv("CNT_JOB_ID", "1")
 	t.Setenv("CNT_NCPU", "4")
 	t.Setenv("CNT_MEM", "16384")
 	t.Setenv("CNT_NRANK", "1")
@@ -384,8 +385,8 @@ func TestBuildEnvFromSpec(t *testing.T) {
 	if env["CNT_BUILD_TMPDIR"] != ScratchPath || env["TMPDIR"] != ScratchPath {
 		t.Errorf("scratch = %q / %q, want %s", env["CNT_BUILD_TMPDIR"], env["TMPDIR"], ScratchPath)
 	}
-	if env["IN_CONDATAINER"] != "1" {
-		t.Errorf("IN_CONDATAINER = %q", env["IN_CONDATAINER"])
+	if env["CNT_LEVEL"] != "1" {
+		t.Errorf("CNT_LEVEL = %q", env["CNT_LEVEL"])
 	}
 	// The resource variables come under a short name and a CNT_ copy.
 	for _, name := range []string{"NCPU", "CNT_NCPU"} {

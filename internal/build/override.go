@@ -98,11 +98,13 @@ func OverrideLines(overrides []InputOverride) []string {
 	return lines
 }
 
-// ReadOverrideLines reads the override lines that lead a job's standard input, and leaves the answers after them.
-//   - It reads nothing at a terminal, when no input is piped, or when stdin holds no data yet.
+// StdinInput is the --input value that reads override lines on standard input.
+const StdinInput = "-"
+
+// ReadOverrideLines reads the override lines that lead standard input, and leaves the answers after them.
 func ReadOverrideLines(ctx context.Context) ([]InputOverride, error) {
-	if utils.IsInteractiveShell() || !utils.IsStdinPiped() {
-		return nil, nil
+	if !utils.IsStdinPiped() {
+		return nil, errors.New("--input - reads NAME=VALUE lines from a pipe or a file")
 	}
 	lines, err := utils.ReadLeadingLines(ctx, IsOverrideLine)
 	if err != nil {
@@ -130,9 +132,9 @@ func (b *BuildObject) overridesFor(ctx context.Context) []InputOverride {
 	return out
 }
 
-// jobInput are the lines a build's job reads on standard input: the overrides of its inputs, then its answers.
-func (b *BuildObject) jobInput(ctx context.Context) []string {
-	return slices.Concat(OverrideLines(b.overridesFor(ctx)), b.inputAnswers)
+// jobInput ends the command of a build's job: the overrides of its inputs, then its answers, on standard input.
+func (b *BuildObject) jobInput(ctx context.Context) string {
+	return JobInput(OverrideLines(b.overridesFor(ctx)), b.inputAnswers)
 }
 
 // CheckInputOverrides refuses an --input that no build of the plan can take, and warns of one that no build will use.

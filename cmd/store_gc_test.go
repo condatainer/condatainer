@@ -89,7 +89,7 @@ func TestGCRows(t *testing.T) {
 		},
 		Retained: []store.Retained{
 			{Root: "/near", Name: "igv/2", Identity: ref("b"), Path: "/near/store/i.sqf", Reason: "/near/store/i.sqf is currently in use"},
-			{Root: "/near", Name: "igv/1", Identity: ref("d"), Path: "/near/store/p.sqf", Reason: "/near/store/p.sqf is write-protected; chmod +w to allow changes"},
+			{Root: "/near", Name: "igv/1", Identity: ref("d"), Path: "/near/store/p.sqf", Reason: "/near/store/p.sqf is write-protected"},
 			{Root: "/near", Name: "igv/3", Identity: ref("c"), Age: 90 * time.Minute, Basis: store.BasisMtime, Reason: "mtime is 1h30m old"},
 			{Path: "/near/store/bad.sqf", Reason: "keys do not match", Invalid: true},
 		},

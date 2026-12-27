@@ -54,10 +54,10 @@ func createSquashfs(ctx context.Context, b *BuildObject, isData bool, sourceDir,
 	stopFlush()
 
 	if runErr != nil {
-		if isCancelledByUser(runErr) {
+		if interrupted(runErr) {
 			return ErrBuildCancelled
 		}
-		return fmt.Errorf("failed to create SquashFS: %w", runErr)
+		return stepFailed("packing the overlay", runErr)
 	}
 
 	return nil

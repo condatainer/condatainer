@@ -705,7 +705,7 @@ func (l *LsfScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string) 
 
 	// LSF's native variables do not give the job geometry, so the script exports it.
 	if specs.Spec != nil {
-		writeResourceExports(writer, specs.Spec)
+		writeResourceExports(writer, specs.Spec, jobenv.LSF.Job)
 	}
 	writeLoginNodeExport(writer)
 

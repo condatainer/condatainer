@@ -1,6 +1,7 @@
 package container
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -34,6 +35,7 @@ func TestDeduplicateBindPaths(t *testing.T) {
 		{"a later bind to the same container path replaces it", []string{x + ":/ref:ro", y + ":/ref"}, []string{y + ":/ref"}},
 		{"a remap keeps the plain bind", []string{x, x + ":/work"}, []string{x, x + ":/work"}},
 		{"a plain parent covers a plain child", []string{x, y}, []string{x}},
+		{"a remapped parent covers a child remapped the same way", []string{x + ":/work", y + ":/work/y"}, []string{x + ":/work"}},
 		{"a remapped parent does not", []string{x + ":/work", y}, []string{x + ":/work", y}},
 		{"a read-only parent does not", []string{x + ":" + x + ":ro", y}, []string{x + ":" + x + ":ro", y}},
 	} {
@@ -122,6 +124,71 @@ func TestTmpDirBindsReadsSchedulerTmpWithoutScheduler(t *testing.T) {
 	t.Setenv(jobenv.PBS.TmpDir, filepath.Join(local, "missing"))
 	if got, want := TmpDirBinds(), []string{local}; !slices.Equal(got, want) {
 		t.Errorf("TmpDirBinds() = %v, want %v", got, want)
+	}
+}
+
+// A temp directory behind a symlink is also bound at the path its variable holds.
+func TestNamedDirBindsKeepTheNamedPath(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	real, link := filepath.Join(root, "nvme"), filepath.Join(root, "localscratch")
+	if err := os.Mkdir(real, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	for dir, want := range map[string][]string{
+		real:                       {real},
+		link:                       {real, real + ":" + link},
+		filepath.Join(root, "not"): nil,
+		"":                         nil,
+		"/":                        nil,
+	} {
+		if got := NamedDirBinds(dir); !slices.Equal(got, want) {
+			t.Errorf("NamedDirBinds(%q) = %q, want %q", dir, got, want)
+		}
+	}
+}
+
+// A bind of / would hide the container's own files.
+func TestTheRootDirectoryIsNotBound(t *testing.T) {
+	t.Chdir("/")
+	if got := BindPaths(); slices.Contains(got, "/") {
+		t.Errorf("binds = %q", got)
+	}
+}
+
+func TestCheckDirsRefusesAPathApptainerSplits(t *testing.T) {
+	root := t.TempDir()
+	mk := func(name string) string {
+		dir := filepath.Join(root, name)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	plain, comma, colon := mk("plain"), mk("a,b"), mk("a:b")
+	for _, v := range append(tmpDirVars(), "SCRATCH") {
+		t.Setenv(v, "")
+	}
+	t.Chdir(plain)
+	if err := CheckDirs(nil, plain, ""); err != nil {
+		t.Errorf("a plain path: %v", err)
+	}
+	for _, dir := range []string{comma, colon} {
+		if err := CheckDirs(nil, dir); !errors.Is(err, ErrDirPath) || !strings.Contains(err.Error(), dir) {
+			t.Errorf("%s: err = %v, want it refused", dir, err)
+		}
+	}
+	if err := CheckDirs([]string{root}, comma); err != nil {
+		t.Errorf("a comma below a mounted folder: %v", err)
+	}
+	t.Chdir(comma)
+	if err := CheckDirs(nil); !errors.Is(err, ErrDirPath) {
+		t.Errorf("the current directory: err = %v, want it refused", err)
 	}
 }
 

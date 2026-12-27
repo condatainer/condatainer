@@ -15,7 +15,7 @@ func hybridSpec() *ResourceSpec {
 
 func TestWriteResourceExports(t *testing.T) {
 	var b strings.Builder
-	writeResourceExports(&b, hybridSpec())
+	writeResourceExports(&b, hybridSpec(), "SLURM_JOB_ID")
 	got := b.String()
 	for _, want := range []string{
 		"export NNODE=2\n", "export CNT_NNODE=2\n",
@@ -24,6 +24,7 @@ func TestWriteResourceExports(t *testing.T) {
 		"export NCPU=2\n", "export CNT_NCPU=2\n",
 		"export MEM=4096\n", "export CNT_MEM=4096\n",
 		"export MEM_GB=4\n", "export CNT_MEM_GB=4\n",
+		"export CNT_JOB_ID=\"$SLURM_JOB_ID\"\n",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("exports missing %q\n%s", want, got)
@@ -37,7 +38,7 @@ func TestWriteResourceExports(t *testing.T) {
 // The unset line names every variable the exports can write, and comes before them.
 func TestWriteResourceExportsUnsetsFirst(t *testing.T) {
 	var b strings.Builder
-	writeResourceExports(&b, hybridSpec())
+	writeResourceExports(&b, hybridSpec(), "SLURM_JOB_ID")
 	got := b.String()
 	line, _, _ := strings.Cut(got, "\n")
 	if !strings.HasPrefix(line, "unset ") {
@@ -235,9 +236,12 @@ func TestScriptExportsNoLoginNodeWhenNoneIsKnown(t *testing.T) {
 	}
 }
 
+// setExports puts the process in a PBS job whose job script exports rs.
 func setExports(t *testing.T, rs *ResourceSpec) {
 	t.Helper()
 	clearJobEnvVars(t)
+	t.Setenv("PBS_JOBID", "1.srv")
+	t.Setenv("CNT_JOB_ID", "1.srv")
 	for _, kv := range ResourceEnvVars(rs) {
 		k, v, _ := strings.Cut(kv, "=")
 		t.Setenv(k, v)
@@ -287,10 +291,26 @@ func TestResourcesFromExports(t *testing.T) {
 	})
 }
 
-// Outside a scheduler job the exports are still what a nested run reads.
+// A job submitted by hand inside another job inherits its exports, and is read from the scheduler's own variables.
+func TestExportsOfAnotherJobAreNotRead(t *testing.T) {
+	ClearActiveScheduler()
+	t.Cleanup(ClearActiveScheduler)
+	setExports(t, &ResourceSpec{Ntasks: 1, CpusPerTask: 2, MemPerNodeMB: 1024})
+	t.Setenv("PBS_JOBID", "")
+	os.Unsetenv("PBS_JOBID")
+	t.Setenv("SLURM_JOB_ID", "2")
+	t.Setenv("SLURM_CPUS_PER_TASK", "16")
+	t.Setenv("SLURM_NTASKS", "8")
+	if res := CurrentJobResources(); res == nil || res.CpusPerTask != 16 || res.Ntasks != 8 {
+		t.Errorf("CurrentJobResources = %+v; want this job's 16 CPUs and 8 ranks", res)
+	}
+	if got := MultiRankEnvVars(); !slices.Equal(got, []string{"OMP_NUM_THREADS=16"}) {
+		t.Errorf("MultiRankEnvVars = %v", got)
+	}
+}
+
 func TestCurrentJobResourcesPrefersExports(t *testing.T) {
 	setExports(t, hybridSpec())
-	t.Setenv("PBS_JOBID", "1.srv")
 	t.Setenv("NCPUS", "8") // PBS's own value: the first chunk's CPUs
 	res := CurrentJobResources()
 	if res == nil || res.CpusPerTask != 2 {
@@ -329,8 +349,8 @@ func TestJobTaskCount(t *testing.T) {
 		{"PBS node file unreadable", map[string]string{"PBS_JOBID": "1.srv", "PBS_NODEFILE": "/missing/nodes"}, 0},
 		{"LSF slots", map[string]string{"LSB_JOBID": "1", "LSB_DJOB_NUMPROC": "3"}, 3},
 		{"one task", map[string]string{"SLURM_JOB_ID": "1", "SLURM_NTASKS": "1"}, 1},
-		{"CNT_NRANK", map[string]string{"PBS_JOBID": "1.srv", "CNT_NRANK": "2", "PBS_NODEFILE": nodeFile(t, "n1")}, 2},
-		{"CNT_NRANK wins", map[string]string{"SLURM_JOB_ID": "1", "CNT_NRANK": "9", "SLURM_NTASKS": "1"}, 9},
+		{"CNT_NRANK", map[string]string{"PBS_JOBID": "1.srv", "CNT_JOB_ID": "1.srv", "CNT_NRANK": "2", "PBS_NODEFILE": nodeFile(t, "n1")}, 2},
+		{"CNT_NRANK wins", map[string]string{"SLURM_JOB_ID": "1", "CNT_JOB_ID": "1", "CNT_NRANK": "9", "SLURM_NTASKS": "1"}, 9},
 		{"MPI library is not read", map[string]string{"SLURM_JOB_ID": "1", "OMPI_COMM_WORLD_SIZE": "9"}, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -404,8 +424,8 @@ func TestMultiRankEnvVars(t *testing.T) {
 		env  map[string]string
 		want []string
 	}{
-		{"already set", map[string]string{"OMP_NUM_THREADS": "8", "CNT_NCPU": "2"}, nil},
-		{"from the CondaTainer header", map[string]string{"CNT_NCPU": "2", "SLURM_CPUS_PER_TASK": "6"}, []string{"OMP_NUM_THREADS=2"}},
+		{"already set", map[string]string{"SLURM_JOB_ID": "1", "CNT_JOB_ID": "1", "OMP_NUM_THREADS": "8", "CNT_NCPU": "2"}, nil},
+		{"from the CondaTainer header", map[string]string{"SLURM_JOB_ID": "1", "CNT_JOB_ID": "1", "CNT_NCPU": "2", "SLURM_CPUS_PER_TASK": "6"}, []string{"OMP_NUM_THREADS=2"}},
 		{"from SLURM", map[string]string{"SLURM_CPUS_PER_TASK": "6"}, []string{"OMP_NUM_THREADS=6"}},
 		{"nothing known", nil, []string{"OMP_NUM_THREADS=1"}},
 	} {

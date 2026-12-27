@@ -781,7 +781,7 @@ func (p *PbsScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string) 
 	}
 
 	if specs.Spec != nil {
-		writeResourceExports(writer, specs.Spec)
+		writeResourceExports(writer, specs.Spec, jobenv.PBS.Job)
 	}
 	writeLoginNodeExport(writer)
 

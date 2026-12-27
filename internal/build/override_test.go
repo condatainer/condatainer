@@ -112,15 +112,12 @@ func TestJobInputHoldsOverridesThenAnswers(t *testing.T) {
 	ctx := WithInputOverrides(context.Background(), []InputOverride{
 		{Name: "human", Value: file}, {Name: "other", Value: secretLink},
 	})
-	want := []string{"human=" + file, "/data/crx.tar.gz"}
-	if got := b.jobInput(ctx); !reflect.DeepEqual(got, want) {
+	want := " --input - << 'CNT_INPUTS_EOF'\nhuman=" + file + "\n/data/crx.tar.gz\nCNT_INPUTS_EOF"
+	if got := b.jobInput(ctx); got != want {
 		t.Errorf("jobInput = %q, want %q", got, want)
 	}
-	if cmd := buildSchedulerCreateCommand([]string{"demo/1"}, nil, false, false, false, b.jobInput(ctx)); strings.Contains(cmd, file+" ") || !strings.Contains(cmd, "<< 'CNT_INPUTS_EOF'\nhuman="+file) {
-		t.Errorf("the command line holds a value, or the heredoc lacks it:\n%s", cmd)
-	}
-	if lines := b.jobInput(context.Background()); !reflect.DeepEqual(lines, []string{"/data/crx.tar.gz"}) {
-		t.Errorf("without overrides jobInput = %q", lines)
+	if got := b.jobInput(context.Background()); got != " << 'CNT_INPUTS_EOF'\n/data/crx.tar.gz\nCNT_INPUTS_EOF" {
+		t.Errorf("without overrides jobInput = %q", got)
 	}
 }
 

@@ -26,7 +26,7 @@ func TestEnvListsOfNothing(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "conda-meta", "history"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("IN_CONDATAINER", "1")
+	t.Setenv("CNT_LEVEL", "1")
 	t.Setenv("CNT_CONDA_ROOT", root)
 	for want, run := range map[string]envRunFunc{
 		"No channels are configured": runEnvChannelsList,
@@ -48,7 +48,7 @@ func TestEnvListsOfNothing(t *testing.T) {
 
 // Help for a micromamba command is printed on the host and for a read-only environment, where the command itself is refused.
 func TestEnvHelpNeedsNoEnvironment(t *testing.T) {
-	t.Setenv("IN_CONDATAINER", "")
+	t.Setenv("CNT_LEVEL", "")
 	t.Setenv("CNT_CONDA_ROOT", "")
 	for _, c := range envCmd.Commands() {
 		if !c.DisableFlagParsing {

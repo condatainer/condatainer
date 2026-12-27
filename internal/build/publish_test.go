@@ -210,3 +210,18 @@ func TestRefuseSameInUse(t *testing.T) {
 		t.Errorf("err = %v, want ErrInUse", err)
 	}
 }
+
+// A store build leaves the installed overlay alone, so a protected one does not stop its update.
+func TestUpdateIntoTheStoreIgnoresAProtectedOverlay(t *testing.T) {
+	b := updateObject(t, "echo old\n", "echo new\n")
+	if err := os.Chmod(b.tgt.Path, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := checkShouldBuild(b); !errors.Is(err, image.ErrProtected) {
+		t.Errorf("plain update: err = %v, want ErrProtected", err)
+	}
+	b.storeOverflow = true
+	if _, err := checkShouldBuild(b); err != nil {
+		t.Errorf("store update: %v", err)
+	}
+}

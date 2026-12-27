@@ -82,4 +82,5 @@
   - Entries it does not pass, such as a site's, are kept.
 - Definition builds pass `--fix-perms`, so an OCI base's owner-unreadable files and no-write directories are packed with their content and removable at cleanup.
 - Cancellation sends SIGTERM, then SIGKILL after `ExecOptions.StopGrace` (5s when unset).
+- A command ended by a signal has the exit code 128 plus the signal, so 137 still says that the memory ran out.
 - Environment values go as `APPTAINERENV_*`, not `--env`, which is parsed with CSV rules and also exposes values in `ps`.

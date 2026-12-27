@@ -533,3 +533,107 @@ func TestInPrefixFolder(t *testing.T) {
 		t.Errorf("good build: err = %v, want its folder kept", err)
 	}
 }
+
+// A create that is not given --input - leaves its standard input to the caller, such as a loop over a list of names.
+func TestInputOverridesLeaveStandardInputAlone(t *testing.T) {
+	list := filepath.Join(t.TempDir(), "list")
+	if err := os.WriteFile(list, []byte("bzip2=1.0.8\nxz=5.8.1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(list)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	old := os.Stdin
+	os.Stdin = f
+	t.Cleanup(func() { os.Stdin = old })
+
+	got, err := inputOverrides(context.Background(), []string{"human=" + list})
+	if err != nil || len(got) != 1 {
+		t.Fatalf("inputOverrides = %v, %v; want the one override", got, err)
+	}
+	if left, _ := io.ReadAll(f); string(left) != "bzip2=1.0.8\nxz=5.8.1\n" {
+		t.Errorf("standard input has %q left, want every line", left)
+	}
+}
+
+// A build goes over the nearest installed copy. An update cannot when that directory is read-only, and a store build never does.
+func TestCreateDirFor(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can write to a read-only directory")
+	}
+	t.Cleanup(func() { createUpdate, createStore = false, false })
+	writable, readOnly := t.TempDir(), t.TempDir()
+	if err := os.Chmod(readOnly, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	copies := map[string]string{
+		"mine/1":   filepath.Join(writable, "mine--1.sqf"),
+		"shared/1": filepath.Join(readOnly, "shared--1.sqf"),
+	}
+	for _, tc := range []struct {
+		name          string
+		update, store bool
+		want          string
+	}{
+		{"new/1", false, false, "/default"},
+		{"mine/1", false, false, writable},
+		{"shared/1", false, false, readOnly},
+		{"mine/1", true, false, writable},
+		{"shared/1", true, false, "/default"},
+		{"mine/1", false, true, "/default"},
+	} {
+		createUpdate, createStore = tc.update, tc.store
+		if got := createDirFor(tc.name, copies, "/default"); got != tc.want {
+			t.Errorf("createDirFor(%s, update=%v, store=%v) = %s, want %s", tc.name, tc.update, tc.store, got, tc.want)
+		}
+	}
+}
+
+func TestCheckCondaInputs(t *testing.T) {
+	t.Cleanup(func() { createInputs, createName, createPrefix, createFile, createFrom = nil, "", "", "", "" })
+	for _, tc := range []struct {
+		name, prefix, file string
+		refused            bool
+	}{
+		{"", "", "", false},
+		{"x", "", "", true},
+		{"", "./x", "", true},
+		{"x", "", "env.yml", true},
+		{"", "", "env.yml", true},
+		{"x", "", "build.sh", false},
+		{"", "./x", "tool.def", false},
+	} {
+		createInputs, createName, createPrefix, createFile = []string{"a=b"}, tc.name, tc.prefix, tc.file
+		if err := checkCondaInputs(); (err != nil) != tc.refused {
+			t.Errorf("%+v: err = %v", tc, err)
+		}
+	}
+}
+
+func TestOneOverlayIsNotBuiltFromTwoChannels(t *testing.T) {
+	for _, tc := range []struct {
+		packages []string
+		refused  bool
+	}{
+		{[]string{"tool/1.0", "tool/1.0"}, false},
+		{[]string{"bioconda::tool/1.0", "bioconda::tool/1.0"}, false},
+		{[]string{"bioconda::tool/1.0", "tool/2.0"}, false},
+		{[]string{"bioconda::tool/1.0", "tool/1.0"}, true},
+		{[]string{"bioconda::tool/1.0", "conda-forge::tool/1.0"}, true},
+	} {
+		given := map[string]string{}
+		var err error
+		for _, pkg := range tc.packages {
+			name := pkg
+			if _, rest, ok := strings.Cut(pkg, "::"); ok {
+				name = rest
+			}
+			err = errors.Join(err, checkOneChannel(given, name, pkg))
+		}
+		if (err != nil) != tc.refused {
+			t.Errorf("%v: err = %v, want refused = %v", tc.packages, err, tc.refused)
+		}
+	}
+}

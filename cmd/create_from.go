@@ -10,7 +10,6 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/build"
-	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/runtime/usage"
 	"github.com/condatainer/condatainer/internal/utils"
@@ -53,7 +52,7 @@ func runCreateFromArchive(ctx context.Context, targetPrefix, source, imagesDir s
 }
 
 // createFromArchive is runCreateFromArchive with its failure returned, so the download is removed before the command exits.
-//   - A dry run and an overlay that is installed read nothing and download nothing.
+//   - A dry run downloads nothing and reads only the first bytes of a file. An overlay that is installed reads nothing.
 func createFromArchive(ctx context.Context, targetPrefix, source, imagesDir string) error {
 	if err := build.CheckArchive(source); err != nil {
 		return err
@@ -64,9 +63,15 @@ func createFromArchive(ctx context.Context, targetPrefix, source, imagesDir stri
 	}
 	target := targetPrefix + ".sqf"
 	step := build.PlannedStep{Name: name, Type: artifact.TypeApp, Arch: meta.NativeArch(), Path: target}
-	if !createUpdate && !createStore {
-		if path := installedAt(name, target); path != "" {
-			step = installedStep(name, path)
+	if !createUpdate && !createStore && utils.FileExists(target) {
+		step = installedStep(name, target)
+	}
+	if !step.Installed {
+		if err := build.CheckArchiveFile(source); err != nil {
+			return err
+		}
+		if err := checkUpdate(name, target); err != nil {
+			return err
 		}
 	}
 	if createDryRun {
@@ -107,16 +112,4 @@ func printPrograms(name string, programs []string, renamed string) {
 	if renamed != "" {
 		utils.PrintNote("%s is renamed to %s", renamed, programs[0])
 	}
-}
-
-// installedAt is the overlay a build of name into target would find in place: target itself, or with --name one in any images directory. It is empty when there is none.
-func installedAt(name, target string) string {
-	if utils.FileExists(target) {
-		return target
-	}
-	if createPrefix != "" {
-		return ""
-	}
-	scan, _ := image.ScanOverlays(image.ScanOptions{})
-	return image.FirstPaths(scan)[name]
 }

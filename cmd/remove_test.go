@@ -163,7 +163,7 @@ func TestRemoveOneKeepsAWriteProtectedFile(t *testing.T) {
 	if reason != report.KeptProtected || !utils.FileExists(file) {
 		t.Errorf("reason = %q, file there = %v, want it kept as protected", reason, utils.FileExists(file))
 	}
-	if got := keptReason(file, err); got != "it is write-protected; chmod +w to allow changes" {
+	if got := keptReason(file, err); got != "it is write-protected" {
 		t.Errorf("reason reads %q", got)
 	}
 }

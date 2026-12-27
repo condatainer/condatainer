@@ -460,7 +460,7 @@ func TestOnSettingValidation(t *testing.T) {
 
 // A launch inside a container has the container as its host parent, so it opens no relay of its own.
 func TestALaunchInsideAContainerOpensNoRelay(t *testing.T) {
-	t.Setenv("IN_CONDATAINER", "1")
+	t.Setenv("CNT_LEVEL", "1")
 	settingstest.OverrideList(t, "host_run.launch", KindHelper, KindExec, KindRun)
 	for _, kind := range []string{KindHelper, KindExec, KindRun} {
 		if r, err := Open(kind); r != nil || err != nil {

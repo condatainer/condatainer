@@ -101,7 +101,7 @@ func TestExternalBuildIsSubmittableOnlyWithItsJobArgs(t *testing.T) {
 		t.Error("an external script with directives is not submitted")
 	}
 	want := utils.SelfCommand() + " create --prefix " + filepath.Join(dir, "demo") + " --file " + src
-	if got := buildSchedulerCreateCommand(b.jobTarget(), nil, false, false, false, nil); got != want {
+	if got := buildSchedulerCreateCommand(b.jobTarget(), nil, false, false, false, ""); got != want {
 		t.Errorf("command = %q, want %q", got, want)
 	}
 

@@ -8,6 +8,7 @@ import (
 
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/build"
+	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/report"
 	"github.com/condatainer/condatainer/internal/utils"
 )
@@ -222,13 +223,6 @@ func TestInstalledLineSaysWhatWasTypedTheLayerAndWhatIsNewer(t *testing.T) {
 	}
 }
 
-func TestPlanHeaderNamesTheLayer(t *testing.T) {
-	got := planHeader(2, true, filepath.Join(os.Getenv("CNT_ROOT"), "images"))
-	if want := "2 overlays into the cnt-root layer"; !strings.HasSuffix(got, want) {
-		t.Errorf("planHeader = %q, want it to end with %q", got, want)
-	}
-}
-
 func TestPlanLinesReportAnInstalledNameWithANewerVersion(t *testing.T) {
 	steps := []build.PlannedStep{{Name: "code-server/4.100.0", Path: "/images/c.sqf", Installed: true}}
 	_, _, newer := planLines(steps, planContext{newer: map[string]string{"code-server/4.100.0": "4.146.0"}})
@@ -265,4 +259,29 @@ func TestWritePlanTimesTheNewerHint(t *testing.T) {
 		}
 	}
 	newerPending = false
+}
+
+// One layer is named in the header. Several are counted there, and each row names its own.
+func TestPlanLinesNameTheLayers(t *testing.T) {
+	prev := config.GlobalDataPaths
+	t.Cleanup(func() { config.GlobalDataPaths = prev })
+	shared, other := filepath.Join(os.Getenv("CNT_ROOT"), "images"), t.TempDir()
+	config.GlobalDataPaths.ImagesDirs = []string{other, shared}
+	a := build.PlannedStep{Name: "a/1", Path: filepath.Join(shared, "a--1.sqf"), InJob: true}
+	b := build.PlannedStep{Name: "b/1", Path: filepath.Join(other, "b--1.sqf")}
+	file := build.PlannedStep{Name: "c", Path: "/elsewhere/c.sqf"}
+	for _, tc := range []struct {
+		steps []build.PlannedStep
+		want  string
+	}{
+		{[]build.PlannedStep{a, file}, "Plan: 2 overlays into the cnt-root layer\n  a/1                build by job\n  /elsewhere/c.sqf   build locally\n"},
+		{[]build.PlannedStep{a, b, file}, "Plan: 3 overlays into 2 layers\n" +
+			"  a/1                build by job    cnt-root layer\n" +
+			"  b/1                build locally   " + other + "\n" +
+			"  /elsewhere/c.sqf   build locally\n"},
+	} {
+		if got := planOf(t, tc.steps, planContext{dir: shared}); got != tc.want {
+			t.Errorf("plan =\n%s\nwant\n%s", got, tc.want)
+		}
+	}
 }

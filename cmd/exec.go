@@ -1,8 +1,6 @@
 package cmd
 
 import (
-	"context"
-	"errors"
 	"os"
 	"slices"
 	"strconv"
@@ -11,7 +9,6 @@ import (
 
 	"github.com/condatainer/condatainer/cmd/internal/ui"
 	"github.com/condatainer/condatainer/internal/helper"
-	"github.com/condatainer/condatainer/internal/runtime/apptainer"
 	"github.com/condatainer/condatainer/internal/runtime/container"
 	"github.com/condatainer/condatainer/internal/runtime/exec"
 	"github.com/condatainer/condatainer/internal/runtime/hostrun"
@@ -96,6 +93,9 @@ func runExec(cmd *cobra.Command, args []string) error {
 
 	// Parse arguments - treat all positional args as commands
 	commandFinal, apptainerFlags := ParseCommandArgs(cmd)
+	if err := refuseNoEval(apptainerFlags); err != nil {
+		return err
+	}
 
 	// Use overlays from -o flag
 	overlayFinal := execFlags.Overlays
@@ -142,19 +142,7 @@ func runExec(cmd *cobra.Command, args []string) error {
 	}
 	ui.RenderExecPlan(plan)
 	configureUsage()
-	if err := exec.RunPrepared(cmd.Context(), plan, exec.IO{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr}); err != nil {
-		if errors.Is(err, context.Canceled) || errors.Is(cmd.Context().Err(), context.Canceled) {
-			return nil
-		}
-		// Propagate exit code from container command
-		if appErr, ok := err.(*apptainer.ApptainerError); ok {
-			if code := appErr.ExitCode(); code >= 0 {
-				exit(code)
-			}
-		}
-		return err
-	}
-	return nil
+	return launchContainer(cmd.Context(), plan)
 }
 
 // execHostRunKind is the launch kind of this exec: a helper's wrapper names itself, any other is a typed exec.

@@ -47,10 +47,10 @@ func TestBuildEnvironmentCondaMarkers(t *testing.T) {
 		}
 	}
 	wantTail := []string{
-		"CNT_CONDA_ROOT=/cnt_env", "CONDA_PREFIX=/cnt_env",
+		"CNT_CONDA_ROOT=/cnt_env", "CONDA_PREFIX=/cnt_env", "CONDA_DEFAULT_ENV=/cnt_env",
 		"MAMBA_ROOT_PREFIX=/cnt_env", "CNT_CONDA_WRITABLE=1",
 	}
-	if got := writable[len(writable)-4:]; !slices.Equal(got, wantTail) {
+	if got := writable[len(writable)-len(wantTail):]; !slices.Equal(got, wantTail) {
 		t.Fatalf("runtime markers must override user settings; tail = %v", got)
 	}
 }
@@ -70,6 +70,20 @@ func TestBuildEnvironmentSqfOnlyEnvMountIsNeverWritable(t *testing.T) {
 	notMounted, _, _ := buildEnvironment(nil, "", false, SetupConfig{})
 	if slices.ContainsFunc(notMounted, func(v string) bool { return strings.HasPrefix(v, "CNT_CONDA_ROOT=") }) {
 		t.Fatal("no conda environment mounted must not set CNT_CONDA_ROOT")
+	}
+}
+
+func TestTheNestingLevelIsNotTheUsersToSet(t *testing.T) {
+	t.Setenv("CNT_LEVEL", "1")
+	env, _, _ := buildEnvironment(nil, "", false, SetupConfig{EnvSettings: []string{"CNT_LEVEL=9"}})
+	var last string
+	for _, entry := range env {
+		if strings.HasPrefix(entry, "CNT_LEVEL=") {
+			last = entry
+		}
+	}
+	if last != "CNT_LEVEL=2" {
+		t.Errorf("a container started inside another gets %q", last)
 	}
 }
 
@@ -651,5 +665,20 @@ func TestSetupEnvironmentFollowsLayers(t *testing.T) {
 func TestSetupRefusesTwoImagesWithATypedMode(t *testing.T) {
 	if err := ensureSingleImage([]string{"/x/a.img:rw", "/x/b.img"}); err == nil {
 		t.Error("two .img overlays were accepted")
+	}
+}
+
+func TestSetupRefusesAnOverlayPathApptainerSplits(t *testing.T) {
+	for _, dir := range []string{"a,b", "a:b"} {
+		img := filepath.Join(t.TempDir(), dir, "env.img")
+		if err := os.MkdirAll(filepath.Dir(img), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(img, ext3Header(), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Setup(SetupConfig{Overlays: []string{img + ":ro"}}); !errors.Is(err, ErrOverlayPath) || !strings.Contains(err.Error(), img+": ") {
+			t.Errorf("%s: err = %v, want the path refused", dir, err)
+		}
 	}
 }

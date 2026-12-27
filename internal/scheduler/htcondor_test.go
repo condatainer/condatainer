@@ -596,6 +596,7 @@ func TestJobGpuCountOfAnHTCondorJobIgnoresTheHiddenDevices(t *testing.T) {
 	}
 	t.Setenv("_CONDOR_JOB_AD", path)
 	t.Setenv("CUDA_VISIBLE_DEVICES", "10000")
+	t.Setenv("CNT_JOB_ID", path)
 	t.Setenv("CNT_NCPU", "2")
 	if res := resourcesFromExports(); res == nil || res.Gpu != nil {
 		t.Errorf("resourcesFromExports = %+v", res)

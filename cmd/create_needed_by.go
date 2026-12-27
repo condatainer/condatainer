@@ -371,6 +371,9 @@ func neededFileSource(overlay string) (source, reason string) {
 	if err := container.CheckFormat(overlay); err != nil {
 		return "", err.Error()
 	}
+	if err := container.CheckOverlayPath(overlay); err != nil {
+		return "", container.ErrOverlayPath.Error()
+	}
 	ext := strings.ToLower(filepath.Ext(overlay))
 	switch {
 	case ext == ".sqf":

@@ -6,7 +6,7 @@ import (
 )
 
 func TestEnvHookOutsideAContainerPrintsNothing(t *testing.T) {
-	t.Setenv("IN_CONDATAINER", "")
+	t.Setenv("CNT_LEVEL", "")
 	t.Setenv("CNT_CONDA_ROOT", "")
 	var stdout, stderr bytes.Buffer
 	rootCmd.SetOut(&stdout)

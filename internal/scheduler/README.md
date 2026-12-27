@@ -137,7 +137,8 @@ Both sides.
 - `CurrentJobResources` reads the CPUs, the memory and the GPUs. The rank count is `CNT_NRANK` first, then the scheduler's variables.
   - It reads the `CNT_` copies first, so a user's own `NCPU` cannot change what is read. Only then does it ask the active scheduler.
   - A container in a job has no scheduler binary and so no active scheduler. It reads the variables of the scheduler whose job variables are set.
-  - The exports describe the job as submitted. A job that a script inside it submits by hand inherits them.
+  - The exports describe the job as submitted. `CNT_JOB_ID` records which job that is, as the value of the scheduler's variable that every job has.
+  - A job that a script inside another job submits by hand inherits the other job's exports. They are not read, since `CNT_JOB_ID` differs. Its shell still holds them under the short names until a run sets its own.
   - An `srun` or `mpiexec` step inherits them too, and a step with another shape reads the job's values.
 - Each reader works without the `CNT_` exports, since a job submitted without CondaTainer has none.
   - A reader reads the variables its scheduler documents. A scheduler that documents none with a running job's memory gives none.

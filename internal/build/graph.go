@@ -113,18 +113,25 @@ func NewBuildGraph(ctx context.Context, buildObjects []*BuildObject, imagesDir s
 // last segment and nothing deeper counts. hidden drops entries the graph
 // intends to rebuild, as --update does; pass nil outside a build graph.
 func InstalledVersions(hidden map[string]bool) module.Have {
-	return func(name string) []string {
-		prefix := name + "/"
-		var out []string
-		for key := range getInstalledOverlays() {
-			version, ok := strings.CutPrefix(key, prefix)
-			if !ok || version == "" || strings.Contains(version, "/") || hidden[key] {
-				continue
-			}
-			out = append(out, version)
+	return func(name string) []string { return versionsIn(getInstalledOverlays(), hidden, name) }
+}
+
+// VersionsOf is InstalledVersions over the overlay names that are the keys of names.
+func VersionsOf[V any](names map[string]V) module.Have {
+	return func(name string) []string { return versionsIn(names, nil, name) }
+}
+
+func versionsIn[V any](names map[string]V, hidden map[string]bool, name string) []string {
+	prefix := name + "/"
+	var out []string
+	for key := range names {
+		version, ok := strings.CutPrefix(key, prefix)
+		if !ok || version == "" || strings.Contains(version, "/") || hidden[key] {
+			continue
 		}
-		return out
+		out = append(out, version)
 	}
+	return out
 }
 
 // resolvePlan expands the seeded roots into a dependency-first build order and
@@ -577,8 +584,8 @@ func useSubmitDir(specs *scheduler.ScriptSpecs) {
 // buildSchedulerCreateCommand returns the condatainer create command for a
 // scheduler job, naming the build by target (a catalog name, or the arguments of
 // an external script), and propagating flags, --update, --store and --no-prebuilt and
-// embedding any input answers as a heredoc so the node needs no TTY.
-func buildSchedulerCreateCommand(target, flags []string, update, store, noPrebuilt bool, inputAnswers []string) string {
+// ending with input, the heredoc jobInput writes, so the node needs no TTY.
+func buildSchedulerCreateCommand(target, flags []string, update, store, noPrebuilt bool, input string) string {
 	var cmd strings.Builder
 	cmd.WriteString(utils.SelfCommand())
 	cmd.WriteString(" create")
@@ -599,7 +606,7 @@ func buildSchedulerCreateCommand(target, flags []string, update, store, noPrebui
 		cmd.WriteString(" ")
 		cmd.WriteString(utils.ShellWord(token))
 	}
-	cmd.WriteString(AnswerInput(inputAnswers))
+	cmd.WriteString(input)
 	return cmd.String()
 }
 
@@ -714,10 +721,6 @@ func (b *BuildObject) PlannedStep(ctx context.Context) PlannedStep {
 			Installed: path != "", Path: path,
 			Identity: edge.Identity, Equiv: edge.Equiv,
 		})
-	}
-	// The base is installed wherever it is found, not only at its build target.
-	if step.Installed && b.spec.Image.Name == config.BaseRecipeName() {
-		step.Path = config.FindBaseImage()
 	}
 	return step
 }

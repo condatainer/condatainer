@@ -7,19 +7,19 @@ import (
 )
 
 func TestMMHookEmptyOutsideAMountedEnvironment(t *testing.T) {
-	t.Setenv("IN_CONDATAINER", "")
+	t.Setenv("CNT_LEVEL", "")
 	t.Setenv("CNT_CONDA_ROOT", "")
 	if got := MMHook(ShellBash); got != "" {
 		t.Errorf("MMHook = %q, want empty", got)
 	}
-	t.Setenv("IN_CONDATAINER", "1")
+	t.Setenv("CNT_LEVEL", "1")
 	if got := MMHook(ShellBash); got != "" {
 		t.Errorf("MMHook without CNT_CONDA_ROOT = %q, want empty", got)
 	}
 }
 
 func TestMMHookHasTheFunctionAndItsCompletion(t *testing.T) {
-	t.Setenv("IN_CONDATAINER", "1")
+	t.Setenv("CNT_LEVEL", "1")
 	t.Setenv("CNT_CONDA_ROOT", "/cnt_env")
 	want := map[Shell][]string{
 		ShellBash: {"mm() {", "reactivate --shell bash", "complete -o default -F _mm_complete mm"},
@@ -38,7 +38,7 @@ func TestMMHookHasTheFunctionAndItsCompletion(t *testing.T) {
 
 // The text is parsed by the shell itself, where one is installed.
 func TestMMHookParsesInEachShell(t *testing.T) {
-	t.Setenv("IN_CONDATAINER", "1")
+	t.Setenv("CNT_LEVEL", "1")
 	t.Setenv("CNT_CONDA_ROOT", "/cnt_env")
 	checks := map[Shell][]string{
 		ShellBash: {"bash", "-n"},

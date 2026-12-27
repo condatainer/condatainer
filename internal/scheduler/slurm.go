@@ -675,7 +675,7 @@ func (s *SlurmScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string
 	fmt.Fprintln(writer, "")
 
 	if specs.Spec != nil {
-		writeResourceExports(writer, specs.Spec)
+		writeResourceExports(writer, specs.Spec, jobenv.Slurm.Job)
 	}
 	writeLoginNodeExport(writer)
 

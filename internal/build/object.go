@@ -255,7 +255,11 @@ func (b *BuildObject) SetJobArgs(args []string) {
 // jobTarget is what a submitted create command names the build by, and the
 // description it was given.
 func (b *BuildObject) jobTarget() []string {
-	target := []string{b.spec.Image.Name}
+	name := b.spec.Image.Name
+	if channel, _, ok := strings.Cut(b.condaChannelPkg, "::"); ok {
+		name = channel + "::" + name
+	}
+	target := []string{name}
 	if len(b.jobArgs) > 0 {
 		target = slices.Clone(b.jobArgs)
 	}
@@ -651,14 +655,8 @@ func (b *BuildObject) effectiveNcpus() int {
 	return cpus
 }
 
-// IsInstalled reports whether this image is already built. The configured
-// default root (config.BaseRecipeName, still conventionally named ".../base")
-// is searched across every image path, not just its target, so one from a
-// shared install is not rebuilt into the user's own directory.
+// IsInstalled reports whether the file this build writes is there. A copy in another images directory does not count.
 func (b *BuildObject) IsInstalled() bool {
-	if b.spec.Image.Name == config.BaseRecipeName() {
-		return config.FindBaseImage() != ""
-	}
 	_, err := os.Stat(b.tgt.Path)
 	return err == nil
 }
@@ -1048,6 +1046,11 @@ func NewCondaObjectWithPackages(nameVersion string, packages []string, imagesDir
 }
 
 func newCondaObject(nameVersion, file string, packages []string, imagesDir string, update bool, opts []Option) (*BuildObject, error) {
+	if file != "" {
+		if err := checkSourcePath(file); err != nil {
+			return nil, err
+		}
+	}
 	normalized := module.Normalize(nameVersion)
 	name, fileStem := normalized, strings.ReplaceAll(normalized, "/", "--")
 	if o := applyOptions(opts); o.name != "" {
@@ -1147,6 +1150,11 @@ func FromExternalSource(ctx context.Context, targetPrefix, source string, isAppt
 	// Determine build type from source file extension
 	isDef := isApptainer || strings.HasSuffix(source, ".def")
 	isShell := strings.HasSuffix(source, ".sh") || strings.HasSuffix(source, ".bash")
+	if isShell {
+		if err := checkSourcePath(source); err != nil {
+			return nil, err
+		}
+	}
 	var declared, target string
 	var deps []string
 	// A script and a definition are read as a recipe is; a remote URI has no file to read.

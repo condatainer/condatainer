@@ -43,9 +43,8 @@ func mountsWritable(overlay string, writable bool) bool {
 // <prefix>/bin on PATH, every other type nothing, deduplicated by prefix —
 // a writable .img and its paired env.sqf snapshot both claim EnvPrefix, but
 // merge into the one physical directory at mount time, so it needs only one
-// PATH entry. MPI_DIR's bin/ is prepended when set.
+// PATH entry.
 func BuildPathEnv(overlays []string) string {
-	// paths := []string{"/usr/sbin", "/usr/bin"}
 	paths := []string{"$PATH"} // $PATH here is the PATH from the base image
 
 	seen := map[string]bool{}

@@ -2,8 +2,10 @@ package build
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/build/recipe"
@@ -24,18 +26,26 @@ func readExternal(path string) (*recipe.Recipe, string, error) {
 		return nil, "", err
 	}
 	if rec.IsTemplate {
-		return nil, "", fmt.Errorf("%s: #TARGET: %s: an external build takes a plain name, not a {{placeholder}}", path, rec.TargetTemplate)
+		return nil, "", fmt.Errorf("#TARGET: %s: an external build takes a plain name, not a {{placeholder}}", rec.TargetTemplate)
 	}
-	// Trimmed and checked for empty components, because key.Role splits the name
-	// on "/". An empty component would quietly stop a dependency matching and
-	// downgrade it to build history.
 	target := strings.Trim(module.Normalize(rec.TargetTemplate), "/")
-	for _, component := range strings.Split(target, "/") {
-		if target != "" && component == "" {
-			return nil, "", fmt.Errorf("%s: #TARGET: %s has an empty path component", path, rec.TargetTemplate)
+	if target != "" {
+		if err := module.CheckName(target, false); err != nil {
+			return nil, "", fmt.Errorf("#TARGET: %s: %w", rec.TargetTemplate, err)
 		}
 	}
 	return rec, target, nil
+}
+
+// ErrSourcePath marks a build file Apptainer cannot bind into the build: it splits a --bind value at commas and colons.
+var ErrSourcePath = errors.New("the path of a build file cannot contain a comma or a colon")
+
+// checkSourcePath refuses a script or Conda file whose path cannot be bound. A definition is not bound. The caller names the file.
+func checkSourcePath(path string) error {
+	if abs, err := filepath.Abs(path); err == nil && strings.ContainsAny(abs, ",:") {
+		return ErrSourcePath
+	}
+	return nil
 }
 
 // ExternalTarget returns the name an external build script or definition declares with #TARGET:, or "" when it declares none.

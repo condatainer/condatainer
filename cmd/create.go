@@ -81,7 +81,7 @@ var createJobRules = map[string]string{
 	"block-size": jobRepeats, "data-block-size": jobRepeats,
 	"desc": "the build it describes repeats it",
 	"name": "the job builds by target", "prefix": "the job builds by target",
-	"file": "the job builds by target", "from": "the job builds by target",
+	"file": "the job builds by target", "from": "an image or an archive is never built in a job",
 	"bin":    "an archive is never built in a job",
 	"update": "the command builder adds it", "store": "the command builder adds it",
 	"no-prebuilt":   "the command builder adds it",
@@ -96,7 +96,7 @@ var createJobRules = map[string]string{
 	"usage":         jobRepeats,
 }
 
-// withInputOverrides puts the sources named for inputs into ctx: --input, and the lines a job reads on standard input.
+// withInputOverrides puts the sources named for inputs into ctx: --input, and the lines --input - reads.
 func withInputOverrides(ctx context.Context) (context.Context, error) {
 	overrides, err := inputOverrides(ctx, createInputs)
 	if err != nil {
@@ -105,11 +105,12 @@ func withInputOverrides(ctx context.Context) (context.Context, error) {
 	return build.WithInputOverrides(ctx, overrides), nil
 }
 
-// inputOverrides reads the --input values, then the override lines a submitted job reads on standard input.
+// inputOverrides reads the --input values. Only the value - reads lines on standard input, which is how a submitted job gets its overrides.
 func inputOverrides(ctx context.Context, values []string) ([]build.InputOverride, error) {
-	overrides, err := build.ParseInputOverrides(values)
-	if err != nil {
-		return nil, err
+	named := slices.DeleteFunc(slices.Clone(values), func(v string) bool { return v == build.StdinInput })
+	overrides, err := build.ParseInputOverrides(named)
+	if err != nil || len(named) == len(values) {
+		return overrides, err
 	}
 	piped, err := build.ReadOverrideLines(ctx)
 	if err != nil {
@@ -157,7 +158,8 @@ Where the overlay goes:
 - -n sets the name. -p writes a file instead, such as ./env.sqf.
 - -f without -n or -p writes the overlay next to the file.
 
-- An installed overlay is skipped. -u builds it again.
+- An overlay installed in any layer is skipped. With -l, only that layer counts.
+- -u builds an installed overlay again, over the copy found first.
 - create exits 3 when it submitted build jobs to the scheduler.
 - For the scripts of a project, use project restore, not --needed-by.`,
 	Example: `  condatainer create samtools/1.22
@@ -200,11 +202,21 @@ Where the overlay goes:
 		if err := checkFromFlags(args); err != nil {
 			ExitWithError("%v", err)
 		}
+		if err := checkCondaInputs(); err != nil {
+			ExitWithError("%v", err)
+		}
+		if createFile != "" && !utils.IsSandboxDir(createFile) {
+			if err := utils.CheckFile(createFile); err != nil {
+				ExitWithError("--file: %s %v", createFile, err)
+			}
+		}
 		if createJSON && !createDryRun {
 			ExitWithError("create prints JSON only with --dry-run")
 		}
-		if err := checkNameSpaces("--name", module.Normalize(createName)); err != nil {
-			ExitWithError("%v", err)
+		if createName != "" {
+			if err := module.CheckName(normalizedTargetName(), false); err != nil {
+				ExitWithError("--name %q: %v", createName, err)
+			}
 		}
 		createDesc = strings.TrimSpace(createDesc)
 		if strings.ContainsAny(createDesc, "\r\n") {
@@ -442,6 +454,45 @@ func getWritableImagesDir() string {
 	return dir
 }
 
+// createCopies are the installed overlays that count for this create, by name: those of --layer, else of every layer, the nearest copy of each.
+func createCopies() (map[string]string, error) {
+	var dirs []string
+	if createLayer != "" {
+		var err error
+		if dirs, err = imageDirsOfLayer(createLayer); err != nil {
+			return nil, err
+		}
+	}
+	// Exact names only: an alias would make a bare name look installed when only <base>/<name> is.
+	scan, _ := image.ScanOverlays(image.ScanOptions{Dirs: dirs})
+	return image.FirstPaths(scan), nil
+}
+
+// createDirFor is the images directory a build of name goes to: the one its installed copy is in, else fallback.
+//   - An update builds over the copy, unless its directory is not writable.
+//   - --store files a build beside any copy, so it takes fallback.
+func createDirFor(name string, copies map[string]string, fallback string) string {
+	path := copies[name]
+	if path == "" || createStore {
+		return fallback
+	}
+	dir := filepath.Dir(path)
+	if createUpdate && !utils.CanWriteToDir(dir) {
+		return fallback
+	}
+	return dir
+}
+
+// namedImagesDir is the images directory the overlay called name goes to, and the installed copies it was chosen from. It exits on failure.
+func namedImagesDir(name string) (string, map[string]string) {
+	fallback := getWritableImagesDir()
+	copies, err := createCopies()
+	if err != nil {
+		ExitWithError("%v", err)
+	}
+	return createDirFor(name, copies, fallback), copies
+}
+
 // readLineWithCompletion reads a line from stdin with tab-completion over completions.
 // Ctrl-C / EOF and context cancellation all return context.Canceled.
 func readLineWithCompletion(ctx context.Context, prompt string, completions []string) (string, error) {
@@ -494,7 +545,11 @@ func resolveTemplateInteractively(ctx context.Context, info *recipe.Entry) (stri
 	tmpl := recipe.NewTemplate(info.TargetTemplate)
 	names := tmpl.Names()
 	chosenVars := make(map[string]string, len(names))
-	defaults := catalog.AxisDefaults(info, build.InstalledVersions(nil))
+	copies, err := createCopies()
+	if err != nil {
+		return "", err
+	}
+	defaults := catalog.AxisDefaults(info, build.VersionsOf(copies))
 
 	for _, key := range names {
 		vals, ok := info.PH[key]
@@ -598,7 +653,7 @@ type createSolved struct {
 }
 
 // solveCreate resolves a create argument to one concrete module: catalog.SolveName, then anaconda.org's package index, so "r", "rstudio-server" and a bare or partial Conda name like "openjdk/17" each land on one version.
-//   - A bare or partial name resolves to the newest installed version it admits, and to the newest anywhere only when none is installed. latest skips the installed ones.
+//   - A bare or partial name resolves to the newest installed version it admits, and to the newest anywhere only when none is installed. With --layer only that layer's count, and latest skips the installed ones.
 //   - A name that landed on an installed version carries the newer version the sources offer, if there is one. Conda is not asked.
 //   - A template's index key that is not a module name is returned as the key, for the variant prompt that follows.
 //   - A channel-annotated name, and a name with a slash before its version that no source answers, are returned unchanged.
@@ -615,7 +670,11 @@ func solveCreate(ctx context.Context, nameVersion string, latest bool) (createSo
 	}
 	var have module.Have
 	if !latest {
-		have = build.InstalledVersions(nil)
+		copies, err := createCopies()
+		if err != nil {
+			return createSolved{Name: normalized}, err
+		}
+		have = build.VersionsOf(copies)
 	}
 	distro := projectDefaultDistro()
 	res, found, err := cat.SolveNameOrFamily(ctx, have, distro, normalized)
@@ -705,8 +764,13 @@ func runCreatePackages(ctx context.Context, packages []string) {
 // buildPackages builds the packages as separate overlays. It returns the graph and how many overlays it builds, pulls or rebuilds, or nil for a dry run.
 func buildPackages(ctx context.Context, packages []string) (*build.BuildGraph, int) {
 	imagesDir := getWritableImagesDir()
+	copies, err := createCopies()
+	if err != nil {
+		ExitWithError("%v", err)
+	}
 
 	buildObjects := make([]*build.BuildObject, 0, len(packages))
+	given := map[string]string{}
 	for _, pkg := range packages {
 		// A bare template name does not identify an artifact; ask which member.
 		if cat, err := config.OpenCatalog(ctx); err == nil {
@@ -729,12 +793,21 @@ func buildPackages(ctx context.Context, packages []string) (*build.BuildGraph, i
 			typedName(pkg, pkg)
 		}
 
+		name := pkg
+		if _, rest, ok := strings.Cut(pkg, "::"); ok {
+			name = rest
+		}
+		if err := checkOneChannel(given, name, pkg); err != nil {
+			ExitWithError("%v", err)
+		}
+		dir := createDirFor(name, copies, imagesDir)
+
 		var bo *build.BuildObject
 		var err error
 		if createStore {
-			bo, err = build.NewStoreBuildObject(ctx, pkg, imagesDir, createUpdate)
+			bo, err = build.NewStoreBuildObject(ctx, pkg, dir, createUpdate)
 		} else {
-			bo, err = build.NewBuildObject(ctx, pkg, false, imagesDir, createUpdate)
+			bo, err = build.NewBuildObject(ctx, pkg, false, dir, createUpdate)
 		}
 		if err != nil {
 			exitUnreadable(pkg, err)
@@ -746,6 +819,9 @@ func buildPackages(ctx context.Context, packages []string) (*build.BuildGraph, i
 			bo.SetDescription(createDesc)
 		}
 		applyStoreOverflow(bo)
+		if err := checkUpdate(bo.NameVersion(), bo.TargetOverlayPath()); err != nil {
+			ExitWithError("%v", err)
+		}
 		utils.PrintDebug("[CREATE] BuildObject created:\n%s", bo)
 		buildObjects = append(buildObjects, bo)
 	}
@@ -771,6 +847,27 @@ func buildPackages(ctx context.Context, packages []string) (*build.BuildGraph, i
 		exitOnBuildError(err)
 	}
 	return graph, builtCount(steps)
+}
+
+// checkOneChannel refuses a second package that builds the overlay called name from another channel. given holds the package seen for each name.
+func checkOneChannel(given map[string]string, name, pkg string) error {
+	name = module.Normalize(name)
+	first, ok := given[name]
+	if !ok {
+		given[name] = pkg
+		return nil
+	}
+	channel := func(p string) string {
+		c, _, ok := strings.Cut(p, "::")
+		if !ok {
+			return ""
+		}
+		return c
+	}
+	if channel(first) != channel(pkg) {
+		return fmt.Errorf("%s and %s are the same overlay: give one of them", first, pkg)
+	}
+	return nil
 }
 
 // derivePrefixFromFile returns the prefix --file implies, or "" when the user
@@ -811,7 +908,7 @@ func resolvePrefix(prefix, name, file string) (resolved, note string, err error)
 	}
 	base := filepath.Base(prefix)
 	named := module.Normalize(base)
-	if err := checkNameSpaces("file name", named); err != nil {
+	if err := checkNameSpaces(named); err != nil {
 		return prefix, "", err
 	}
 	if named == base {
@@ -825,10 +922,10 @@ func resolvePrefix(prefix, name, file string) (resolved, note string, err error)
 	return filepath.Join(filepath.Dir(prefix), spelled), note, nil
 }
 
-// checkNameSpaces refuses an overlay name that holds a space. from is what the name was read from.
-func checkNameSpaces(from, name string) error {
+// checkNameSpaces refuses a file name that would give its overlay a name with a space.
+func checkNameSpaces(name string) error {
 	if strings.ContainsFunc(name, unicode.IsSpace) {
-		return utils.Refuse(module.ErrInvalidName, "%s %q: an overlay name cannot hold a space", from, name)
+		return utils.Refuse(module.ErrInvalidName, "file name %q: an overlay name cannot hold a space", name)
 	}
 	return nil
 }
@@ -922,6 +1019,9 @@ func buildForeignSource(ctx context.Context, targetPrefix, source, outputDir str
 		ExitWithError("cannot import %s: %v", utils.WorkingPath(source), err)
 	}
 	applyStoreOverflow(bo)
+	if err := checkUpdate(bo.NameVersion(), bo.TargetOverlayPath()); err != nil {
+		ExitWithError("%v", err)
+	}
 
 	graph, err := build.NewBuildGraph(ctx, []*build.BuildObject{bo}, outputDir,
 		scheduler.Enabled(), createUpdate)
@@ -965,6 +1065,23 @@ func checkFileFlags(args []string) error {
 	return nil
 }
 
+// checkCondaInputs refuses --input for a build of Conda packages or of a Conda file, which has no inputs.
+func checkCondaInputs() error {
+	named := createName != "" || createPrefix != ""
+	if len(createInputs) > 0 && createFrom == "" && (utils.IsCondaFile(createFile) || createFile == "" && named) {
+		return errors.New("--input works only with a recipe, a script or a definition, not with Conda packages")
+	}
+	return nil
+}
+
+// checkUpdate refuses an --update that cannot replace the overlay at path. With --store the overlay stays as it is.
+func checkUpdate(name, path string) error {
+	if !createUpdate || createStore {
+		return nil
+	}
+	return build.CheckUpdate(name, path)
+}
+
 // exitUnreadable exits with why a build could not be set up. A recipe that cannot be read says so itself, and anything else follows what.
 func exitUnreadable(what string, err error) {
 	var bad *notation.FileError
@@ -998,6 +1115,9 @@ func buildExternalSource(ctx context.Context, targetPrefix, source string, isApp
 	}
 	applyStoreOverflow(bo)
 	bo.SetJobArgs(jobArgs)
+	if err := checkUpdate(bo.NameVersion(), bo.TargetOverlayPath()); err != nil {
+		ExitWithError("%v", err)
+	}
 
 	// What the file declares installs where overlays do, and only its own overlay goes to the prefix.
 	depsDir := outputDir
@@ -1032,18 +1152,14 @@ func buildExternalSource(ctx context.Context, targetPrefix, source string, isApp
 // Example: condatainer create -n myenv -f environment.yml
 // Example: condatainer create -n myenv -f build.sh
 func runCreateWithName(ctx context.Context, packages []string) {
-	imagesDir := getWritableImagesDir()
-
 	normalizedName := normalizedTargetName()
+	imagesDir, copies := namedImagesDir(normalizedName)
 
-	// Check if already exists (search all paths), skip only when not updating.
+	// Check if already exists, skip only when not updating.
 	// --store is asking for a build filed under its own identity, so an installed
 	// artifact of that name is what it expects to find, not a reason to stop.
 	if !createUpdate && !createStore {
-		// Exact names only: an alias would make a bare name look installed when
-		// only <base>/<name> is.
-		scan, _ := image.ScanOverlays(image.ScanOptions{})
-		if existingPath := image.FirstPaths(scan)[normalizedName]; existingPath != "" {
+		if existingPath := copies[normalizedName]; existingPath != "" {
 			installed := []build.PlannedStep{installedStep(normalizedName, existingPath)}
 			if createDryRun {
 				reportCreatePlan(installed)
@@ -1079,6 +1195,9 @@ func runCreateWithName(ctx context.Context, packages []string) {
 	if createFile != "" {
 		absFile, _ := filepath.Abs(createFile)
 		bo, err = build.NewCondaObjectWithSource(normalizedName, absFile, imagesDir, createUpdate, sourceBuildOptions()...)
+		if err != nil {
+			ExitWithError("%s: %v", createFile, err)
+		}
 	} else {
 		bo, err = build.NewCondaObjectWithPackages(normalizedName, packages, imagesDir, createUpdate, sourceBuildOptions()...)
 	}
@@ -1097,10 +1216,6 @@ func runCreateWithPrefix(ctx context.Context) {
 	// Use the directory from prefix path as output directory
 	outputDir := filepath.Dir(absPrefix)
 
-	if err := utils.CheckFile(createFile); err != nil && !utils.IsSandboxDir(createFile) {
-		ExitWithError("--file: %s %v", createFile, err)
-	}
-
 	utils.PrintDebug("[CREATE] Creating overlay with prefix: %s", createPrefix)
 
 	// Determine file type and create appropriate BuildObject
@@ -1109,7 +1224,7 @@ func runCreateWithPrefix(ctx context.Context) {
 		absFile, _ := filepath.Abs(createFile)
 		bo, err := build.NewCondaObjectWithSource(filepath.Base(absPrefix), absFile, outputDir, createUpdate, sourceBuildOptions()...)
 		if err != nil {
-			ExitWithError("%v", err)
+			ExitWithError("%s: %v", createFile, err)
 		}
 		buildObject(ctx, bo)
 	} else if isForeignRoot(createFile) {
@@ -1140,17 +1255,17 @@ func runCreateWithPrefixAndPackages(ctx context.Context, packages []string) {
 	buildObject(ctx, bo)
 }
 
-// runCreateFromSource creates a sqf from an external source: a def file, an image URI, or the archive of an app.
+// runCreateFromSource creates a sqf from an image URI, or from the archive or program of an app.
 // Example: condatainer create --from docker://ubuntu:22.04 -n myubuntu
 func runCreateFromSource(ctx context.Context) {
-	imagesDir := getWritableImagesDir()
-
-	var targetPrefix string
+	var imagesDir, targetPrefix string
 	if createPrefix != "" {
+		imagesDir = getWritableImagesDir()
 		targetPrefix, _ = filepath.Abs(createPrefix)
 	} else {
-		fileName := strings.ReplaceAll(normalizedTargetName(), "/", "--")
-		targetPrefix = filepath.Join(imagesDir, fileName)
+		name := normalizedTargetName()
+		imagesDir, _ = namedImagesDir(name)
+		targetPrefix = filepath.Join(imagesDir, strings.ReplaceAll(name, "/", "--"))
 	}
 
 	source := createFrom
@@ -1160,8 +1275,8 @@ func runCreateFromSource(ctx context.Context) {
 		if err := utils.CheckFile(source); err != nil && !utils.IsSandboxDir(source) {
 			ExitWithError("--from: %s %v", createFrom, err)
 		}
-		if isForeignRoot(source) {
-			ExitWithError("--from does not take a .sif or a sandbox: use --file %s", createFrom)
+		if isForeignRoot(source) || isExternalBuildFile(source) {
+			ExitWithError("--from does not take a script, a definition, a .sif or a sandbox: use --file %s", createFrom)
 		}
 	}
 
@@ -1170,9 +1285,7 @@ func runCreateFromSource(ctx context.Context) {
 		return
 	}
 
-	isApptainer := strings.HasSuffix(source, ".def") || isRemote
-
-	buildExternalSource(ctx, targetPrefix, source, isApptainer, imagesDir, nil)
+	buildExternalSource(ctx, targetPrefix, source, true, imagesDir, nil)
 }
 
 // inPrefixFolder runs a build with the folder of --prefix in place. A folder it created is removed again when the build fails.
@@ -1201,8 +1314,5 @@ func exitOnBuildError(err error) {
 
 // isCancelled reports whether a build ended because it was interrupted.
 func isCancelled(err error) bool {
-	return errors.Is(err, build.ErrBuildCancelled) ||
-		strings.Contains(err.Error(), "signal: killed") ||
-		strings.Contains(err.Error(), "signal: interrupt") ||
-		strings.Contains(err.Error(), "context canceled")
+	return errors.Is(err, context.Canceled)
 }

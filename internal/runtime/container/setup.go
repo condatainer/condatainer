@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
@@ -89,31 +90,12 @@ func Setup(cfg SetupConfig) (*SetupResult, error) {
 		}
 	}
 
-	// Ensure at most one .img overlay
-	if err := ensureSingleImage(overlays); err != nil {
+	// The exec root, if requested, is pulled out of the requested order first.
+	// It still contributes its environment, as the lowest layer.
+	root, mountOverlays, snapshotDiagnostics, err := combine(overlays)
+	if err != nil {
 		return nil, err
 	}
-
-	// Ensure at most one .sif overlay — its only valid use is the root
-	if err := ensureAtMostOneSif(overlays); err != nil {
-		return nil, err
-	}
-
-	// A writable .img looks beside itself for a paired frozen snapshot before
-	// anything else runs, so the snapshot participates in the collision check
-	// and the ordering below like any overlay the caller listed explicitly.
-	overlays, snapshotDiagnostics := autoloadSnapshot(overlays)
-	preloadRuntimes(overlays)
-
-	// Refuse a mount where one payload would disappear under another
-	if err := ensureDistinctPrefixes(overlays); err != nil {
-		return nil, err
-	}
-
-	// Pull the exec root, if requested, out of the requested order first —
-	// see Root selection below. It still contributes its environment, as the
-	// lowest layer.
-	root, mountOverlays := selectRoot(overlays)
 
 	// Layer what's left for mounting — see orderOverlays.
 	mountOverlays = orderOverlays(mountOverlays)
@@ -166,6 +148,9 @@ func Setup(cfg SetupConfig) (*SetupResult, error) {
 	// Build bind paths
 	var bindPaths []string
 	if !cfg.Isolated {
+		if err := CheckDirs(cfg.BindPaths); err != nil {
+			return nil, err
+		}
 		bindPaths = BindPaths()
 	}
 	bindPaths = append(bindPaths, cfg.BindPaths...)
@@ -178,10 +163,10 @@ func Setup(cfg SetupConfig) (*SetupResult, error) {
 
 	// Detect GPU flags
 	apptainerFlags := append([]string{}, DetectGPUFlags(cfg.GpuRequested)...)
-	unsetEnv := hostEnvUnset
+	unsetEnv := slices.Concat(hostEnvUnset, noEvalEnv)
 	if cfg.Isolated {
 		apptainerFlags = append(apptainerFlags, "--contain", "--workdir", cfg.Workdir)
-		unsetEnv = slices.Concat(hostEnvUnset, CredentialEnv(os.Environ()))
+		unsetEnv = append(unsetEnv, CredentialEnv(os.Environ())...)
 	} else {
 		apptainerFlags = append(apptainerFlags, replacedHomeFlags(cfg.ApptainerFlags)...)
 	}
@@ -215,15 +200,18 @@ func buildEnvironment(overlays []string, lastImg string, envMounted bool, cfg Se
 	}
 	sort.Strings(envKeys)
 
-	// Start with overlay-specific vars
-	envList := make([]string, 0, len(envKeys)+20)
+	// The host's come first, so an overlay's or the user's value of the same variable wins
+	var envList []string
+	if !cfg.Isolated {
+		envList = KeptHostEnv(os.Environ(), cfg.ApptainerFlags)
+	}
 	for _, key := range envKeys {
 		envList = append(envList, fmt.Sprintf("%s=%s", key, configs[key]))
 	}
 
 	// Add layer tracking
 	layer := 0
-	if raw := os.Getenv("IN_CONDATAINER"); raw != "" {
+	if raw := os.Getenv("CNT_LEVEL"); raw != "" {
 		if parsed, err := strconv.Atoi(raw); err == nil && parsed >= 1 {
 			layer = parsed
 		}
@@ -241,21 +229,18 @@ func buildEnvironment(overlays []string, lastImg string, envMounted bool, cfg Se
 	envList = append(envList,
 		fmt.Sprintf("PATH=%s", pathEnv),
 		fmt.Sprintf("PS1=%s \\[\\e[0;34m\\]\\w\\[\\e[0m\\]> ", ps1Prefix),
-		fmt.Sprintf("IN_CONDATAINER=%d", layer),
 	)
 	envList = append(envList, commonEnvVars...)
 
-	// Add conda-env-specific environment variables
+	// A default, which a user's setting below can change
 	if envMounted {
-		envList = append(envList,
-			"CONDA_DEFINE_ENV=env",
-			"RETICULATE_PYTHON=/cnt_env/bin/python",
-		)
+		envList = append(envList, "RETICULATE_PYTHON=/cnt_env/bin/python")
 	}
 
 	// Add user-specified environment variables
 	for _, setting := range cfg.EnvSettings {
-		setting = strings.TrimSpace(setting)
+		// Spaces at the end belong to the value
+		setting = strings.TrimLeftFunc(setting, unicode.IsSpace)
 		if setting == "" {
 			continue
 		}
@@ -264,6 +249,7 @@ func buildEnvironment(overlays []string, lastImg string, envMounted bool, cfg Se
 
 	// Runtime-owned markers go last so user-provided environment settings
 	// cannot redirect management commands away from the mounted image.
+	envList = append(envList, fmt.Sprintf("CNT_LEVEL=%d", layer))
 	if envMounted {
 		// A read-only env-typed .sqf with no paired .img has nothing to write
 		// to, regardless of cfg.WritableImg — only the writable .img itself
@@ -278,6 +264,7 @@ func buildEnvironment(overlays []string, lastImg string, envMounted bool, cfg Se
 		envList = append(envList,
 			"CNT_CONDA_ROOT=/cnt_env",
 			"CONDA_PREFIX=/cnt_env",
+			"CONDA_DEFAULT_ENV=/cnt_env",
 			"MAMBA_ROOT_PREFIX=/cnt_env",
 			"CNT_CONDA_WRITABLE="+writable,
 		)
@@ -321,6 +308,48 @@ func nestedRootEnv(inherited, root string) string {
 		return ""
 	}
 	return "CNT_ROOT=" + root
+}
+
+// ErrOverlayPath marks an overlay path Apptainer cannot take: it splits an --overlay value at commas and colons.
+var ErrOverlayPath = errors.New("an overlay path cannot contain a comma or a colon")
+
+// CheckOverlayPath refuses a path that no overlay can be mounted from.
+func CheckOverlayPath(path string) error {
+	if strings.ContainsAny(path, ",:") {
+		return fmt.Errorf("%s: %w", path, ErrOverlayPath)
+	}
+	return nil
+}
+
+// CheckOverlays is Setup's refusal of overlays that cannot be mounted together, for a caller that starts the container later.
+//   - Each is the path of a file that is there. It takes no lock.
+func CheckOverlays(overlays []string) error {
+	_, _, _, err := combine(overlays)
+	return err
+}
+
+// combine tells the exec root among overlays from the ones to mount, with the snapshot of a writable .img added.
+//   - It refuses two .img or two .sif files, two overlays of which one would hide the other, and a path Apptainer splits.
+//   - The snapshot is added first, so it is checked and ordered like an overlay the caller listed.
+func combine(overlays []string) (root string, mounted []string, notes []Diagnostic, err error) {
+	if err := ensureSingleImage(overlays); err != nil {
+		return "", nil, nil, err
+	}
+	if err := ensureAtMostOneSif(overlays); err != nil {
+		return "", nil, nil, err
+	}
+	overlays, notes = autoloadSnapshot(overlays)
+	preloadRuntimes(overlays)
+	if err := ensureDistinctPrefixes(overlays); err != nil {
+		return "", nil, nil, err
+	}
+	root, mounted = selectRoot(overlays)
+	for _, overlay := range mounted {
+		if err := CheckOverlayPath(cleanOverlayPath(overlay)); err != nil {
+			return "", nil, nil, err
+		}
+	}
+	return root, mounted, notes, nil
 }
 
 // ErrImageOwner marks a writable .img whose files belong to a user the run cannot write as.

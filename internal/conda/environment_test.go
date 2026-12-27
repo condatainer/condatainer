@@ -29,7 +29,7 @@ func TestResolveEnvironmentReadAndWrite(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "conda-meta", "history"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("IN_CONDATAINER", "1")
+	t.Setenv("CNT_LEVEL", "1")
 	t.Setenv("CNT_CONDA_ROOT", root)
 	t.Setenv("CNT_CONDA_WRITABLE", "0")
 
@@ -55,7 +55,7 @@ func TestResolveEnvironmentReadAndWrite(t *testing.T) {
 }
 
 func TestResolveEnvironmentRequiresContainer(t *testing.T) {
-	t.Setenv("IN_CONDATAINER", "")
+	t.Setenv("CNT_LEVEL", "")
 	t.Setenv("CNT_CONDA_ROOT", t.TempDir())
 	if _, err := ResolveEnvironment(false); !errors.Is(err, ErrNotInContainer) {
 		t.Fatalf("error = %v", err)
@@ -64,7 +64,7 @@ func TestResolveEnvironmentRequiresContainer(t *testing.T) {
 
 func TestResolveEnvironmentReportsUninitialized(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "env")
-	t.Setenv("IN_CONDATAINER", "1")
+	t.Setenv("CNT_LEVEL", "1")
 	t.Setenv("CNT_CONDA_ROOT", root)
 	t.Setenv("CNT_CONDA_WRITABLE", "1")
 
@@ -79,7 +79,7 @@ func TestResolveEnvironmentReportsUninitialized(t *testing.T) {
 func TestResolveEnvironmentReportsExistingButUninitializedRoot(t *testing.T) {
 	requireMicromamba(t)
 	root := t.TempDir()
-	t.Setenv("IN_CONDATAINER", "1")
+	t.Setenv("CNT_LEVEL", "1")
 	t.Setenv("CNT_CONDA_ROOT", root)
 	t.Setenv("CNT_CONDA_WRITABLE", "1")
 
@@ -91,7 +91,7 @@ func TestResolveEnvironmentReportsExistingButUninitializedRoot(t *testing.T) {
 func TestResolveInstallEnvironmentCreatesRoot(t *testing.T) {
 	requireMicromamba(t)
 	root := filepath.Join(t.TempDir(), "env")
-	t.Setenv("IN_CONDATAINER", "1")
+	t.Setenv("CNT_LEVEL", "1")
 	t.Setenv("CNT_CONDA_ROOT", root)
 	t.Setenv("CNT_CONDA_WRITABLE", "1")
 	t.Setenv("CNT_CONFIG_CHANNELS", "unrelated")
@@ -114,7 +114,7 @@ func TestResolveInstallEnvironmentCreatesRoot(t *testing.T) {
 
 func TestResolveInstallEnvironmentRequiresWritableOverlay(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "env")
-	t.Setenv("IN_CONDATAINER", "1")
+	t.Setenv("CNT_LEVEL", "1")
 	t.Setenv("CNT_CONDA_ROOT", root)
 	t.Setenv("CNT_CONDA_WRITABLE", "0")
 

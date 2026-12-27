@@ -326,7 +326,7 @@ func (b *BuildObject) installConda(ctx context.Context) error {
 	bin, err := exec.RunWithBin(ctx, opts, exec.IOFromContext(ctx))
 	b.apptainerBin = bin
 	if err != nil {
-		if isCancelledByUser(err) {
+		if interrupted(err) {
 			return ErrBuildCancelled
 		}
 		return stepFailed("the Conda install", err)

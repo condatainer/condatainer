@@ -85,16 +85,16 @@ func CheckWritable(path string) error {
 }
 
 // unwritableReason says why path cannot be opened for writing.
-//   - With no write bit at all, it is pinned, and chmod +w undoes that.
-//   - Otherwise it belongs to someone else, whose chmod it is not the caller's to run.
+//   - With no write bit at all, or when it is the caller's own, it is write-protected.
+//   - Otherwise it belongs to someone else, who is named.
 func unwritableReason(path string) string {
 	info, err := os.Stat(path)
 	if err != nil || info.Mode().Perm()&0o222 == 0 {
-		return " is write-protected; chmod +w to allow changes"
+		return " is write-protected"
 	}
 	st, ok := info.Sys().(*syscall.Stat_t)
 	if !ok || int(st.Uid) == os.Geteuid() {
-		return " is write-protected; chmod u+w to allow changes"
+		return " is write-protected"
 	}
 	owner := strconv.FormatUint(uint64(st.Uid), 10)
 	if u, err := user.LookupId(owner); err == nil {

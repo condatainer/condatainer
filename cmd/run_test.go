@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"os"
 	"os/exec"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/runtime/container"
 	"github.com/condatainer/condatainer/internal/runtime/hostrun"
@@ -83,6 +85,7 @@ func TestCheckRunFlags(t *testing.T) {
 		name   string
 		submit bool
 		array  string
+		limit  int
 		typed  []string
 		want   error
 	}{
@@ -91,10 +94,13 @@ func TestCheckRunFlags(t *testing.T) {
 		{name: "--submit --no-submit", submit: true, typed: []string{"no-submit"}, want: errSubmitWithNoSubmit},
 		{name: "--array --array-limit", array: "samples.txt", typed: []string{"array-limit"}},
 		{name: "--array-limit", typed: []string{"array-limit"}, want: errArrayLimitNeedsArray},
+		{name: "a negative --array-limit", array: "samples.txt", limit: -1, typed: []string{"array-limit"}, want: errArrayLimitNegative},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			setRunSubmit(t, tc.submit)
 			setRunArray(t, tc.array)
+			runArrayLimit = tc.limit
+			t.Cleanup(func() { runArrayLimit = 0 })
 			fs := pflag.NewFlagSet("run", pflag.ContinueOnError)
 			fs.String("no-submit", "", "")
 			fs.String("array-limit", "", "")
@@ -222,6 +228,7 @@ func TestEffectiveResourceSpecInAJob(t *testing.T) {
 			setPlace(t, true, false)
 			setRunSubmit(t, tc.sub)
 			t.Setenv("SLURM_NTASKS", "1")
+			t.Setenv("CNT_JOB_ID", "1")
 			t.Setenv("CNT_NCPU", "4")
 			got := effectiveResourceSpec(specs)
 			if got.CpusPerTask != tc.cpus || got.GetNtasks() != tc.ranks {
@@ -237,6 +244,7 @@ func jobEnv(t *testing.T, tasks string) {
 	setPlace(t, true, false)
 	t.Setenv("SLURM_NTASKS", tasks)
 	t.Setenv("SLURM_CPUS_PER_TASK", "4")
+	t.Setenv("CNT_JOB_ID", "1")
 	t.Setenv("CNT_NCPU", "4")
 	t.Setenv("CNT_MEM", "16384")
 	t.Setenv("OMP_NUM_THREADS", "")
@@ -728,14 +736,15 @@ func TestFlagArgv(t *testing.T) {
 	fs.String("submit-on", "", "")
 	fs.String("afterok", "", "")
 	fs.StringSlice("bind", nil, "")
+	fs.StringSlice("exclude-nodes", nil, "")
 	fs.Int("cpu", 0, "")
-	for _, kv := range [][2]string{{"submit", "true"}, {"submit-on", "login"}, {"afterok", "12:13"}, {"bind", "/a b"}, {"bind", "/c"}} {
+	for _, kv := range [][2]string{{"exclude-nodes", ""}, {"submit", "true"}, {"submit-on", "login"}, {"afterok", "12:13"}, {"bind", "/a b"}, {"bind", "/c"}} {
 		if err := fs.Set(kv[0], kv[1]); err != nil {
 			t.Fatal(err)
 		}
 	}
 	got := flagArgv(fs, map[string]bool{"submit-on": true})
-	want := []string{"--afterok=12:13", "--bind=/a b", "--bind=/c", "--submit=true"}
+	want := []string{"--afterok=12:13", "--bind=/a b", "--bind=/c", "--exclude-nodes=", "--submit=true"}
 	if !slices.Equal(got, want) {
 		t.Errorf("flagArgv = %q, want %q", got, want)
 	}
@@ -828,7 +837,7 @@ func TestMemoryGuessWarning(t *testing.T) {
 		want bool
 	}{
 		{"no job", false, nil, nil, false},
-		{"a job a job script started", true, map[string]string{"CNT_NCPU": "4", "CNT_MEM": "16384"}, nil, false},
+		{"a job a job script started", true, map[string]string{"CNT_JOB_ID": "1", "CNT_NCPU": "4", "CNT_MEM": "16384"}, nil, false},
 		{"a job whose scheduler reports memory", true, nil, &scheduler.ResourceSpec{CpusPerTask: 4, MemPerNodeMB: 8192}, false},
 		{"a job whose scheduler reports no memory", true, nil, &scheduler.ResourceSpec{CpusPerTask: 4}, true},
 		{"a job with more than one rank", true, map[string]string{"SLURM_NTASKS": "4"}, &scheduler.ResourceSpec{CpusPerTask: 4}, false},
@@ -955,13 +964,100 @@ func TestBindVariablesAreCheckedWhereTheRunStarts(t *testing.T) {
 
 // A configured bind or --bind at the container path of the script's directory or the project root replaces it.
 func TestOwnBindsReplaceTheScriptDirAndProjectRoot(t *testing.T) {
-	got := container.DeduplicateBindPaths(localBinds("/cnt-t/scripts", "/cnt-t/project",
-		[]string{"/cnt-t/site:/cnt-t/scripts"}, []string{"/cnt-t/mine:/cnt-t/project:ro"}))
-	if want := []string{"/cnt-t/site:/cnt-t/scripts", "/cnt-t/mine:/cnt-t/project:ro"}; !slices.Equal(got, want) {
+	scripts, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := container.DeduplicateBindPaths(localBinds(scripts, root,
+		[]string{"/cnt-t/site:" + scripts}, []string{"/cnt-t/mine:" + root + ":ro"}))
+	if want := []string{"/cnt-t/site:" + scripts, "/cnt-t/mine:" + root + ":ro"}; !slices.Equal(got, want) {
 		t.Errorf("binds = %q, want %q", got, want)
 	}
-	got = container.DeduplicateBindPaths(localBinds("/cnt-t/scripts", "", nil, nil))
-	if want := []string{"/cnt-t/scripts"}; !slices.Equal(got, want) {
-		t.Errorf("outside a project: binds = %q, want %q", got, want)
+	if got = localBinds(scripts, "", nil, nil); !slices.Equal(got, []string{scripts}) {
+		t.Errorf("outside a project: binds = %q, want only the script's directory", got)
+	}
+}
+
+func TestCheckRunDirs(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "a:b")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkRunDirs(filepath.Join(dir, "run.sh"), nil); !errors.Is(err, container.ErrDirPath) {
+		t.Errorf("the script's directory: err = %v, want it refused", err)
+	}
+	if err := checkRunDirs("/bin/x.sh", &projectContext{Root: dir}); !errors.Is(err, container.ErrDirPath) {
+		t.Errorf("the project root: err = %v, want it refused", err)
+	}
+}
+
+func TestMountRefusals(t *testing.T) {
+	header := make([]byte, 2048)
+	binary.LittleEndian.PutUint16(header[1080:], 0xEF53)
+	binary.LittleEndian.PutUint32(header[1116:], 0x4)
+	dir := t.TempDir()
+	img := func(name string) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, header, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	one, two, comma, held := img("env.img"), img("other.img"), img("a,b.img"), img("held.img")
+	lock, err := image.AcquireLock(held, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	for _, tc := range []struct {
+		name     string
+		overlays []string
+		want     string
+	}{
+		{"in use", []string{held}, "open for writing by another process"},
+		{"free", []string{one}, ""},
+		{"two images", []string{one, two}, "only one .img overlay is allowed"},
+		{"a comma", []string{comma}, "cannot contain a comma or a colon"},
+	} {
+		got := strings.Join(mountRefusals(tc.overlays), "\n")
+		if tc.want == "" && got != "" || !strings.Contains(got, tc.want) {
+			t.Errorf("%s: refusals = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestRunDependencies(t *testing.T) {
+	set := func(ok ...string) { runAfterOK = ok }
+	t.Cleanup(func() { set() })
+	set("5:6", "7[].srv", "8.srv")
+	if err := checkDependencyIDs(); err != nil {
+		t.Errorf("valid IDs: %v", err)
+	}
+	deps := runDependencies()
+	if len(deps) != 1 || deps[0].Type != scheduler.DependencyAfterOK || !slices.Equal(deps[0].JobIDs, []string{"5", "6", "7[].srv", "8.srv"}) {
+		t.Errorf("dependencies = %+v, want every ID of every flag", deps)
+	}
+	for _, bad := range [][]string{{""}, {"5", ""}, {"5::6"}, {"x"}, {"5[a]"}} {
+		if set(bad...); checkDependencyIDs() == nil {
+			t.Errorf("--afterok %q was accepted", bad)
+		}
+	}
+}
+
+func TestLogRefusals(t *testing.T) {
+	dir := t.TempDir()
+	setPlace(t, false, false)
+	useScheduler(t)
+	scheduler.SetActiveScheduler(slurmStub{})
+	for path, want := range map[string]int{dir: 1, "new/": 1, filepath.Join(dir, "job.log"): 0, "": 0} {
+		specs := &scheduler.ScriptSpecs{HasDirectives: true}
+		specs.Control.Stdout = path
+		if got := logRefusals(specs); len(got) != want {
+			t.Errorf("stdout %q: refusals = %q, want %d", path, got, want)
+		}
 	}
 }

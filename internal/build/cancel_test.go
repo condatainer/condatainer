@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os/exec"
 	"strings"
 	"testing"
 
@@ -58,5 +59,28 @@ func TestCancelledBuildIsReportedOnce(t *testing.T) {
 func TestACancelledBuildIsACancel(t *testing.T) {
 	if !errors.Is(fmt.Errorf("cannot build x: %w", ErrBuildCancelled), context.Canceled) {
 		t.Error("ErrBuildCancelled is not a context.Canceled")
+	}
+}
+
+// A step told to stop is a cancel. One that was killed is a failure that says so.
+func TestAKilledStepIsNotACancel(t *testing.T) {
+	for script, tc := range map[string]struct {
+		cancelled bool
+		failure   string
+	}{
+		"kill -INT $$":  {true, ""},
+		"kill -TERM $$": {true, ""},
+		"exit 130":      {true, ""},
+		"kill -KILL $$": {false, "the step was killed"},
+		"exit 137":      {false, "the step was killed"},
+		"exit 3":        {false, "the step failed (exit code 3)"},
+	} {
+		err := exec.Command("/bin/sh", "-c", script).Run()
+		if got := interrupted(err); got != tc.cancelled {
+			t.Errorf("%s: interrupted = %v, want %v", script, got, tc.cancelled)
+		}
+		if got := stepFailed("the step", err).Error(); !tc.cancelled && got != tc.failure {
+			t.Errorf("%s: %q, want %q", script, got, tc.failure)
+		}
 	}
 }

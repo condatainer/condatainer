@@ -1,8 +1,11 @@
 package container
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/config"
@@ -47,38 +50,76 @@ func EnvBinds() []string {
 // node-local tmp variable follows them.
 var tmpDirEnvVars = []string{"CNT_TMPDIR", "TMPDIR", "TMP", "TEMP", "TEMPDIR"}
 
+// tmpDirVars returns every variable that names a temp directory: tmpDirEnvVars, then each scheduler's, whether or not its binary is on PATH.
+func tmpDirVars() []string {
+	names := slices.Clone(tmpDirEnvVars)
+	for _, s := range jobenv.Schedulers {
+		names = append(names, s.TmpDir)
+	}
+	return names
+}
+
 // TmpDirBinds returns every host temp directory that exists, so a tool inside the
 // container can follow whichever variable it reads. Apptainer binds only /tmp by
 // default, and an unbound variable names a host path that is not there — which is
 // what micromamba dies on when the site profile exports one of these.
 func TmpDirBinds() []string {
-	dirs := make([]string, 0, len(tmpDirEnvVars)+len(jobenv.Schedulers))
-	for _, env := range tmpDirEnvVars {
-		dirs = append(dirs, os.Getenv(env))
-	}
-	// Every scheduler's variable is read, whether or not its binary is on PATH.
-	for _, s := range jobenv.Schedulers {
-		dirs = append(dirs, os.Getenv(s.TmpDir))
-	}
-
-	binds := make([]string, 0, len(dirs))
-	for _, dir := range dirs {
-		if dir == "" {
-			continue
-		}
-		if _, err := os.Stat(dir); err != nil {
-			continue
-		}
-		binds = append(binds, dir)
+	var binds []string
+	for _, name := range tmpDirVars() {
+		binds = append(binds, NamedDirBinds(os.Getenv(name))...)
 	}
 	return binds
+}
+
+// NamedDirBinds binds a directory that a command or a variable names by path, or nothing when it is not there.
+//   - One reached through a symlink is bound at its real path and at the named one, which the container still sees written.
+//   - The root directory is not bound, since it would hide the container's own files.
+func NamedDirBinds(dir string) []string {
+	if dir == "" || !utils.DirExists(dir) {
+		return nil
+	}
+	named, real := filepath.Clean(dir), followed(dir)
+	if real == "/" {
+		return nil
+	}
+	if !filepath.IsAbs(named) || named == real {
+		return []string{dir}
+	}
+	return []string{real, real + ":" + named}
+}
+
+// ErrDirPath marks a directory that cannot be bound: Apptainer splits a --bind value at commas and colons.
+var ErrDirPath = errors.New("a folder with a comma or a colon in its path cannot be mounted")
+
+// CheckDirs refuses a path Apptainer splits among dirs and the current directory, which a launch binds.
+//   - binds are the launch's other binds. A directory with a comma passes when one of them, or an automatic one, mounts it already.
+func CheckDirs(binds []string, dirs ...string) error {
+	if cwd, err := os.Getwd(); err == nil {
+		dirs = append(slices.Clip(dirs), cwd)
+	}
+	all := BindPaths()
+	for _, dir := range dirs {
+		all = append(all, NamedDirBinds(dir)...)
+	}
+	all = DeduplicateBindPaths(append(all, binds...))
+	for _, dir := range dirs {
+		if strings.Contains(dir, ":") || strings.Contains(followed(dir), ":") {
+			return fmt.Errorf("%s: %w", dir, ErrDirPath)
+		}
+		for _, bind := range NamedDirBinds(dir) {
+			if strings.Contains(bind, ",") && slices.Contains(all, bind) {
+				return fmt.Errorf("%s: %w", dir, ErrDirPath)
+			}
+		}
+	}
+	return nil
 }
 
 // DeduplicateBindPaths resolves host paths, collapses repeats and drops child paths a parent already covers.
 //   - Formats: "/path", "/path:/container", "/path:/container:opts".
 //   - A host path is followed through symlinks. A written container path is kept as written.
 //   - A container path is bound once, compared cleaned. When one repeats, the later bind wins, whatever its host, so an explicit remap or ro replaces an automatic bind.
-//   - A plain child is dropped only under a parent bound at its own path with no options.
+//   - A child is dropped when a parent with no options already shows it at the same container path.
 func DeduplicateBindPaths(paths []string) []string {
 	type bind struct{ host, dest, opts string }
 	var binds []bind
@@ -106,22 +147,20 @@ func DeduplicateBindPaths(paths []string) []string {
 	}
 
 	plain := func(b bind) bool { return b.dest == b.host && b.opts == "" }
+	covers := func(p, b bind) bool {
+		if p == b || p.opts != "" {
+			return false
+		}
+		host, errHost := filepath.Rel(p.host, b.host)
+		dest, errDest := filepath.Rel(p.dest, b.dest)
+		return errHost == nil && errDest == nil && host == dest && !strings.HasPrefix(host, "..")
+	}
 	out := make([]string, 0, len(binds))
 	for _, b := range binds {
+		if b.opts == "" && slices.ContainsFunc(binds, func(p bind) bool { return covers(p, b) }) {
+			continue
+		}
 		if plain(b) {
-			covered := false
-			for _, p := range binds {
-				if p.host == b.host || !plain(p) {
-					continue
-				}
-				if rel, err := filepath.Rel(p.host, b.host); err == nil && !strings.HasPrefix(rel, "..") {
-					covered = true
-					break
-				}
-			}
-			if covered {
-				continue
-			}
 			out = append(out, b.host)
 			continue
 		}
@@ -153,31 +192,17 @@ func followed(host string) string {
 	return host
 }
 
-// BindPaths collects all directories suitable for --bind flags.
+// BindPaths collects the automatic binds.
 // Deduplication and child path filtering is handled by DeduplicateBindPaths().
-func BindPaths(paths ...string) []string {
-	bindPaths := make([]string, 0, len(paths)+10)
-
-	// Add provided paths
-	for _, path := range paths {
-		if path == "" {
-			continue
-		}
-		if _, err := os.Stat(path); err != nil {
-			continue
-		}
-		bindPaths = append(bindPaths, path)
-	}
+func BindPaths() []string {
+	var bindPaths []string
 
 	// Add current working directory
-	if cwd, err := os.Getwd(); err == nil && cwd != "" {
-		bindPaths = append(bindPaths, cwd)
+	if cwd, err := os.Getwd(); err == nil {
+		bindPaths = append(bindPaths, NamedDirBinds(cwd)...)
 	}
 
-	// Add $SCRATCH if set
-	if scratch := os.Getenv("SCRATCH"); scratch != "" {
-		bindPaths = append(bindPaths, scratch)
-	}
+	bindPaths = append(bindPaths, NamedDirBinds(os.Getenv("SCRATCH"))...)
 
 	// Add every temp directory the host advertises.
 	bindPaths = append(bindPaths, TmpDirBinds()...)

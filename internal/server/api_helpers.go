@@ -471,33 +471,18 @@ func (s *srv) handleHelperConfig(w http.ResponseWriter, r *http.Request, name st
 			http.Error(w, "bad request body", http.StatusBadRequest)
 			return
 		}
-		cfg, _ := helper.LoadHelperConfig(name)
-		if cfg == nil {
-			cfg = map[string]string{}
-		}
 		h, _ := helperscript.Read(scriptPath)
 		h.Slots = mount.ForDistro(h.Slots, queryDistro(r))
-		for lk, v := range updates {
-			if v == "" {
-				delete(cfg, lk)
-				continue
-			}
-			// A value saved before is kept unchecked, so one for another distro does not stop the other settings being saved.
-			if cfg[lk] == v {
-				continue
-			}
-			if err := helper.CheckConfigKey(h, lk, v); err != nil {
-				http.Error(w, err.Error(), http.StatusBadRequest)
-				return
-			}
-			stored, err := helper.NormalizeConfigValue(lk, v)
-			if err != nil {
-				http.Error(w, err.Error(), http.StatusBadRequest)
-				return
-			}
-			cfg[lk] = stored
+		var refused error
+		cfg, err := helper.UpdateHelperConfig(name, func(cfg map[string]string) error {
+			refused = applyHelperConfig(h, cfg, updates)
+			return refused
+		})
+		if refused != nil {
+			http.Error(w, refused.Error(), http.StatusBadRequest)
+			return
 		}
-		if err := helper.SaveHelperConfig(name, cfg); err != nil {
+		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
@@ -505,6 +490,29 @@ func (s *srv) handleHelperConfig(w http.ResponseWriter, r *http.Request, name st
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
+}
+
+// applyHelperConfig puts updates into the saved config of h. An empty value deletes its key.
+//   - A value saved before is kept unchecked, so one for another distro does not stop the other settings being saved.
+func applyHelperConfig(h helperscript.Header, cfg, updates map[string]string) error {
+	for key, value := range updates {
+		if value == "" {
+			delete(cfg, key)
+			continue
+		}
+		if cfg[key] == value {
+			continue
+		}
+		if err := helper.CheckConfigKey(h, key, value); err != nil {
+			return err
+		}
+		stored, err := helper.NormalizeConfigValue(key, value)
+		if err != nil {
+			return err
+		}
+		cfg[key] = stored
+	}
+	return nil
 }
 
 // handleHelperReuse serves GET /api/helpers/{name}/reuse?cwd=... with the

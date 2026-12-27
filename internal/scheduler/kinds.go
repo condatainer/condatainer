@@ -54,7 +54,8 @@ var kinds = []*kind{
 		dependencies: []string{DependencyAfterOK, DependencyAfterNotOK, DependencyAfterAny},
 		script: scriptParts{
 			ext: ".pbs", directives: pbsDirectives, setWorkDir: true,
-			jobID: "$PBS_JOBID", arrayJobID: "$PBS_JOBID", arrayIndex: "$PBS_ARRAY_INDEX",
+			// An array of one task is a plain job, with neither variable.
+			jobID: "$PBS_JOBID", arrayJobID: "${PBS_ARRAY_ID:-$PBS_JOBID}", arrayIndex: "${PBS_ARRAY_INDEX:-1}",
 		},
 	},
 	{

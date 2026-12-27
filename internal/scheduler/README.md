@@ -345,6 +345,14 @@ Both sides.
   - A script that wants other thread counts sets `OMP_NUM_THREADS` in its body.
 - A PBS time is `[[HH:]MM:]SS`, so a bare number is seconds and `1:30` is a minute and a half.
 
+## Arrays
+
+- PBS Pro 19.0.0 refuses a limit, `-J 1-5%2`, and OpenPBS 23.06.06 takes and obeys it. The first version with it is not known.
+  - The version is not checked. `qsub` refuses with `illegal -J value`, and the error says to submit without the limit.
+  - The limit is never dropped, since the user set it to protect something.
+- Both refuse a range of one task, `-J 1-1`. An `--array` file of one line is submitted as a plain job.
+- `PBS_JOBID` is the ID of the task, `7[2].server`. `PBS_ARRAY_ID` is the array's, `7[].server`, the ID `qsub` printed.
+
 ## Jobs and cancel
 
 - Measured on PBS Pro 19.0.0 and OpenPBS 23.06.06:

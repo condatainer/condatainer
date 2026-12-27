@@ -1,6 +1,8 @@
 package scheduler
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -112,6 +114,36 @@ func TestHTCondorArrayKeepsItsScriptAndLimit(t *testing.T) {
 				t.Errorf("script does not end with the exit code:\n%s", script)
 			}
 		})
+	}
+}
+
+func TestPbsArrayRange(t *testing.T) {
+	for _, c := range []struct {
+		array ArraySpec
+		want  string // the -J line, "" for none
+	}{
+		{ArraySpec{InputFile: "in.txt", Count: 5}, "#PBS -J 1-5\n"},
+		{ArraySpec{InputFile: "in.txt", Count: 5, Limit: 2}, "#PBS -J 1-5%2\n"},
+		{ArraySpec{InputFile: "in.txt", Count: 1, Limit: 2}, ""},
+	} {
+		path, err := newTestPbsScheduler().CreateScriptWithSpec(&JobSpec{Name: "j", Command: "true", Specs: &ScriptSpecs{}, Array: &c.array}, t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, _ := os.ReadFile(path)
+		if script := string(data); !strings.Contains(script, c.want) || strings.Contains(script, "#PBS -J") != (c.want != "") {
+			t.Errorf("%+v: want %q in:\n%s", c.array, c.want, script)
+		}
+	}
+}
+
+func TestPbsTooOldForAnArrayLimit(t *testing.T) {
+	qsub := filepath.Join(t.TempDir(), "qsub")
+	if err := os.WriteFile(qsub, []byte("#!/bin/sh\necho 'qsub: illegal -J value' >&2\nexit 2\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewPbsScheduler(qsub).Submit(context.Background(), "j.pbs", nil); !errors.Is(err, ErrArrayLimitUnsupported) {
+		t.Errorf("err = %v, want ErrArrayLimitUnsupported", err)
 	}
 }
 

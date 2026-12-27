@@ -736,8 +736,8 @@ func pbsDirectives(job *JobSpec) ([]string, error) {
 		d.add("-M %s", ctrl.MailUser)
 	}
 
-	// Array directive
-	if job.Array != nil {
+	// Array directive. PBS refuses a range of one task, which is submitted as a plain job.
+	if job.Array != nil && job.Array.Count > 1 {
 		d.add("-J %s", arrayRange(job.Array))
 	}
 
@@ -796,6 +796,10 @@ func (p *PbsScheduler) Submit(ctx context.Context, scriptPath string, deps []Dep
 	// Execute qsub
 	output, err := runCommand(ctx, "PBS", "submit", p.qsubBin, args...)
 	if err != nil {
+		// Every range written is valid, so what an older PBS refuses in it is the %limit.
+		if strings.Contains(string(output), "illegal -J value") {
+			return "", fmt.Errorf("%w: this PBS is too old for it; submit without --array-limit", ErrArrayLimitUnsupported)
+		}
 		return "", NewSubmissionError("PBS", filepath.Base(scriptPath), string(output), err)
 	}
 

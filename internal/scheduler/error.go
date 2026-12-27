@@ -50,6 +50,9 @@ var (
 	// ErrExcludeNodesUnsupported indicates the scheduler has no way to keep a job off named nodes
 	ErrExcludeNodesUnsupported = errors.New("scheduler cannot exclude nodes")
 
+	// ErrArrayLimitUnsupported indicates the scheduler takes no limit on the running tasks of an array
+	ErrArrayLimitUnsupported = errors.New("scheduler cannot limit the running tasks of an array")
+
 	// ErrControlChar indicates a value for a job script line holds a control character
 	ErrControlChar = errors.New("a job script line cannot hold a control character")
 

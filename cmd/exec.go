@@ -93,6 +93,9 @@ func runExec(cmd *cobra.Command, args []string) error {
 
 	// Parse arguments - treat all positional args as commands
 	commandFinal, apptainerFlags := ParseCommandArgs(cmd)
+	if err := refuseNoEval(apptainerFlags); err != nil {
+		return err
+	}
 
 	// Use overlays from -o flag
 	overlayFinal := execFlags.Overlays

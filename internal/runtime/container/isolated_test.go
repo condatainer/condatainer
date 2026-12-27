@@ -50,6 +50,9 @@ func TestSetupSharedLaunchKeepsCredentialVariables(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !slices.Contains(res.UnsetEnv, "APPTAINER_NO_EVAL") || !slices.Contains(res.UnsetEnv, "SINGULARITY_COMPAT") {
+		t.Errorf("UnsetEnv = %v, want the variables that turn evaluation off", res.UnsetEnv)
+	}
 	if slices.Contains(res.UnsetEnv, "CNT_TEST_TOKEN") || slices.Contains(res.ApptainerFlags, "--contain") {
 		t.Errorf("a launch that is not isolated changed: unset %v, flags %v", res.UnsetEnv, res.ApptainerFlags)
 	}

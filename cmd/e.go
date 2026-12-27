@@ -107,6 +107,9 @@ func runE(cmd *cobra.Command, args []string) error {
 	if err := refuseExecFlags(apptainerFlags); err != nil {
 		return err
 	}
+	if err := refuseNoEval(apptainerFlags); err != nil {
+		return err
+	}
 
 	// Auto-load env.img if not disabled and no .img in overlays.
 	// Reported after Project detection

@@ -55,6 +55,11 @@ var hostEnvUnset = []string{
 	"LD_PRELOAD",
 }
 
+// noEvalEnv names the host variables that act as --no-eval or --compat, with which PATH is not evaluated and no command is found.
+var noEvalEnv = []string{
+	"APPTAINER_NO_EVAL", "APPTAINER_COMPAT", "SINGULARITY_NO_EVAL", "SINGULARITY_COMPAT",
+}
+
 // keptEnv names the host variables a condatainer inside reads, besides its own CNT_ ones, those of the job and those of the temp directories.
 var keptEnv = []string{
 	"USER", "SCRATCH", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME",

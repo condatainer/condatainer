@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"regexp/syntax"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/build"
@@ -299,6 +300,26 @@ func checkFlagEnv(values []string) error {
 	for _, v := range values {
 		if name, _, ok := strings.Cut(strings.TrimSpace(v), "="); v != "" && (!ok || name == "") {
 			return fmt.Errorf("--env %q: %w", v, errNotEnvSetting)
+		}
+	}
+	return nil
+}
+
+var (
+	errNoEval = errors.New("--no-eval cannot be used: CondaTainer needs Apptainer to evaluate PATH")
+	errCompat = errors.New("--compat cannot be used: it turns on --no-eval")
+)
+
+// refuseNoEval refuses the Apptainer flags that leave the container without a PATH. One set to false is allowed.
+func refuseNoEval(apptainerFlags []string) error {
+	refused := map[string]error{"--no-eval": errNoEval, "--compat": errCompat}
+	for _, flag := range apptainerFlags {
+		name, value, _ := strings.Cut(flag, "=")
+		if on, err := strconv.ParseBool(value); err == nil && !on {
+			continue
+		}
+		if err := refused[name]; err != nil {
+			return err
 		}
 	}
 	return nil

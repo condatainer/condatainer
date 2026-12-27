@@ -73,6 +73,9 @@ Root selection has already run, so ordering never decides which overlay becomes 
   - Without its own settings, it falls back to the default folders and can write to the wrong config.
   - The rest is cleared, since that is what the flag asks for. Other thread variables are a user's own: the math libraries follow `OMP_NUM_THREADS`.
   - A name given to `--no-env` or set through `APPTAINERENV_` is left alone.
+- Apptainer must evaluate the environment, since `PATH` is built from a value it expands.
+  - `exec` and `e` refuse `--no-eval` and `--compat`, which includes it. The variables that act as these flags are removed.
+  - Other Apptainer flags pass through, since they leave the launch working.
 - A bad image never blocks a mount. One with no readable document mounts and contributes nothing.
 - An image built for another architecture is mounted, contributes nothing and warns.
   - `runtime.json` is already in hand, so the check is a string comparison.

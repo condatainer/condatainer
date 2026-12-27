@@ -179,10 +179,10 @@ func Setup(cfg SetupConfig) (*SetupResult, error) {
 
 	// Detect GPU flags
 	apptainerFlags := append([]string{}, DetectGPUFlags(cfg.GpuRequested)...)
-	unsetEnv := hostEnvUnset
+	unsetEnv := slices.Concat(hostEnvUnset, noEvalEnv)
 	if cfg.Isolated {
 		apptainerFlags = append(apptainerFlags, "--contain", "--workdir", cfg.Workdir)
-		unsetEnv = slices.Concat(hostEnvUnset, CredentialEnv(os.Environ()))
+		unsetEnv = append(unsetEnv, CredentialEnv(os.Environ())...)
 	} else {
 		apptainerFlags = append(apptainerFlags, replacedHomeFlags(cfg.ApptainerFlags)...)
 	}

@@ -42,6 +42,17 @@ type transferFailure struct {
 	cancel func(context.Context)
 }
 
+// failureOf reads what a refusing response says about waiting.
+func failureOf(resp *http.Response) *transferFailure {
+	return &transferFailure{
+		StatusCode: resp.StatusCode,
+		Host:       resp.Request.URL.Host,
+		RetryAfter: resp.Header.Get("Retry-After"),
+		Reset:      firstHeader(resp.Header, "X-RateLimit-Reset", "RateLimit-Reset"),
+		Remaining:  firstHeader(resp.Header, "X-RateLimit-Remaining", "RateLimit-Remaining"),
+	}
+}
+
 // failureSlot holds the most recent failure of one attempt. One attempt may make
 // several requests — a token exchange, then the write — and the last failure is
 // the one that ended it.
@@ -156,13 +167,7 @@ func (t *inspectTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 		return resp, err
 	}
 
-	failure := &transferFailure{
-		StatusCode: resp.StatusCode,
-		Host:       req.URL.Host,
-		RetryAfter: resp.Header.Get("Retry-After"),
-		Reset:      firstHeader(resp.Header, "X-RateLimit-Reset", "RateLimit-Reset"),
-		Remaining:  firstHeader(resp.Header, "X-RateLimit-Remaining", "RateLimit-Remaining"),
-	}
+	failure := failureOf(resp)
 	if session := uploadSessionURL(req); session != "" {
 		auth := req.Header.Get("Authorization")
 		failure.cancel = func(ctx context.Context) { t.cancelUpload(ctx, session, auth) }

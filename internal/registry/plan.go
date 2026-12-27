@@ -44,6 +44,7 @@ type ApplyResult struct {
 //  3. The rest are removed.
 func Apply(ctx context.Context, base, repo string, b Backend, p RemovePlan) (ApplyResult, error) {
 	ctx = withPush(ctx)
+	ctx = withPacer(ctx, newPacer(profileFor(registryHost(base)).MinMutationGap))
 	var res ApplyResult
 	if len(p.Moves) > 0 {
 		repository, err := newRepository(base, repo)

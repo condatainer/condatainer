@@ -189,7 +189,7 @@ type ghcrVersion struct {
 	} `json:"metadata"`
 }
 
-// call sends one request with the repository's credential. A body is returned for any status.
+// call sends one request with the repository's credential. A body is returned for any status but a rate limit, which is ErrRateLimited with the wait GitHub asked for.
 func (b *ghcrBackend) call(ctx context.Context, method, path string) (int, []byte, error) {
 	ctx = withPush(ctx)
 	found := chain(ctx, b.scope, ghcrHost)
@@ -210,13 +210,48 @@ func (b *ghcrBackend) call(ctx context.Context, method, path string) (int, []byt
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err == nil && githubRateLimited(resp, body) {
+		return 0, nil, failureOf(resp).annotate(&failure{category: ErrRateLimited,
+			text: fmt.Sprintf("%v (%d): %s", ErrRateLimited, resp.StatusCode, githubMessage(body))})
+	}
 	return resp.StatusCode, body, err
+}
+
+// get is a read through call that waits out a rate limit.
+func (b *ghcrBackend) get(ctx context.Context, path string) (code int, body []byte, err error) {
+	err = retryPolicyFrom(ctx).run(ctx, mutation{verb: verbList, attrs: []any{"path", path}, do: func(ctx context.Context) error {
+		var err error
+		code, body, err = b.call(ctx, http.MethodGet, path)
+		return err
+	}})
+	return code, body, err
+}
+
+// githubRateLimited reports whether GitHub refused a request for arriving too often.
+//   - It answers 403 or 429 for that, and 403 for a missing right too, so a 403 needs the limit's own message or headers.
+func githubRateLimited(resp *http.Response, body []byte) bool {
+	switch resp.StatusCode {
+	case http.StatusTooManyRequests:
+		return true
+	case http.StatusForbidden:
+		message := strings.ToLower(githubMessage(body))
+		return resp.Header.Get("Retry-After") != "" || resp.Header.Get("X-RateLimit-Remaining") == "0" ||
+			slices.ContainsFunc(secondaryLimitPhrases, func(p string) bool { return strings.Contains(message, p) })
+	}
+	return false
+}
+
+// githubMessage is the message of a GitHub error document, or "".
+func githubMessage(body []byte) string {
+	var msg struct{ Message string }
+	_ = json.Unmarshal(body, &msg)
+	return msg.Message
 }
 
 // packages is the API prefix for the package owner's packages.
 func (b *ghcrBackend) packages(ctx context.Context) (string, error) {
 	if b.prefix == "" {
-		code, body, err := b.call(ctx, http.MethodGet, "/users/"+url.PathEscape(b.owner))
+		code, body, err := b.get(ctx, "/users/"+url.PathEscape(b.owner))
 		if err != nil {
 			return "", err
 		}
@@ -243,9 +278,7 @@ func (b *ghcrBackend) refused(code int, body []byte, doing string) error {
 	case http.StatusNotFound:
 		return fmt.Errorf("%w: GitHub has no package for %s", ErrNotFound, doing)
 	}
-	var msg struct{ Message string }
-	_ = json.Unmarshal(body, &msg)
-	return fmt.Errorf("GitHub answered %d trying to %s: %s", code, doing, msg.Message)
+	return fmt.Errorf("GitHub answered %d trying to %s: %s", code, doing, githubMessage(body))
 }
 
 // Manifests lists the package's versions, a page at a time. A package that does not exist yet has none.
@@ -257,7 +290,7 @@ func (b *ghcrBackend) Manifests(ctx context.Context) ([]Held, error) {
 	const perPage = 100
 	var out []Held
 	for page := 1; ; page++ {
-		code, body, err := b.call(ctx, http.MethodGet, fmt.Sprintf("%s/versions?per_page=%d&page=%d", base, perPage, page))
+		code, body, err := b.get(ctx, fmt.Sprintf("%s/versions?per_page=%d&page=%d", base, perPage, page))
 		if err != nil {
 			return nil, err
 		}

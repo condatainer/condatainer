@@ -31,6 +31,7 @@ const (
 	verbDownload = "download"
 	verbPublish  = "publish"
 	verbRemove   = "removal"
+	verbList     = "listing"
 )
 
 // What a progress line says is happening.

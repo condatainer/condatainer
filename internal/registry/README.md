@@ -136,6 +136,7 @@ Storage and lookup are in `internal/credential`. What is particular to registrie
 
 - A delete by digest drops every tag on the manifest, and GHCR has no single-tag delete.
 - GHCR refuses the standard delete calls, so its packages are managed through GitHub's REST API. Every other host uses the standard calls.
+- GitHub answers a rate limit and a missing right with the same 403, so the limit is told by its message or headers.
 - The `ghcr.io` credential is sent to `api.github.com` and to no other host.
 - GHCR refuses to remove the last tagged version of a package. Deleting a package also drops its visibility and repository link, so no command does it.
 - Tags move off a manifest before the manifest is removed. A name or equivalence tag never points at nothing.

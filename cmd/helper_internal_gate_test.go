@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -176,4 +177,29 @@ func TestGateOpensItsPortFromTheStartForDirectAccess(t *testing.T) {
 	conn.Close()
 	end()
 	<-ended
+}
+
+// The gate chooses the socket and writes its path into the command, unless --socket names one.
+func TestGateFillsInTheSocket(t *testing.T) {
+	t.Setenv("CNT_HELPER_TMPDIR", "/job/tmp")
+	for _, tc := range []struct {
+		socket        string
+		command, want []string
+		wantSocket    string
+	}{
+		{"", []string{"app", "--socket", "{socket}", "--bind=unix:{socket}"}, []string{"app", "--socket", "/job/tmp/app.sock", "--bind=unix:/job/tmp/app.sock"}, "/job/tmp/app.sock"},
+		{"/x/s", []string{"app", "{socket}"}, []string{"app", "{socket}"}, "/x/s"},
+	} {
+		socket, command, err := gateSocketFor(tc.socket, tc.command)
+		if err != nil || socket != tc.wantSocket || !slices.Equal(command, tc.want) {
+			t.Errorf("%q %q = %q, %q, %v", tc.socket, tc.command, socket, command, err)
+		}
+	}
+	if _, _, err := gateSocketFor("", []string{"app", "--port", "1"}); err == nil {
+		t.Error("a command with no socket was accepted")
+	}
+	t.Setenv("CNT_HELPER_TMPDIR", "")
+	if _, _, err := gateSocketFor("", []string{"app", "{socket}"}); err == nil {
+		t.Error("a socket was chosen outside a job's folder")
+	}
 }

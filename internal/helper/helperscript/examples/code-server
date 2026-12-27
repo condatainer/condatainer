@@ -8,14 +8,11 @@
 #DEP: code-server
 #ENV_PACKAGE: python min=3.10 prompt='Python version'
 
-SOCK="$CNT_HELPER_TMPDIR/app.sock"
-
 condatainer _helper gate \
-    --socket "$SOCK" \
     --url-path "?folder=${CNT_HELPER_CWD}" \
     -- \
     code-server \
     --disable-update-check \
-    --socket "$SOCK" --socket-mode 600 \
+    --socket {socket} --socket-mode 600 \
     --auth none \
     "${CNT_HELPER_CWD:-.}"

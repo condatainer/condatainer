@@ -6,10 +6,15 @@ import (
 	"io"
 	"os"
 	"strings"
+
+	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // ErrShebang reports a script whose first line is not an allowed interpreter line.
 var ErrShebang = errors.New("first line must be #!/bin/bash or #!/usr/bin/env <interpreter>")
+
+// errShebangWords reports a first line that names an allowed interpreter and gives it more than one word, which it cannot run with.
+var errShebangWords = errors.New("the first line has too many words")
 
 // ShebangCommand returns the interpreter and the argument a script's first line names, as the kernel reads it.
 //   - The argument is the rest of the line as one string, and "" when there is none.
@@ -27,8 +32,9 @@ func ShebangCommand(script []byte) (interpreter, argument string, err error) {
 }
 
 // CheckShebang reports whether a script's first line names an interpreter that every container has.
-//   - Allowed: #!/bin/bash and #!/usr/bin/bash, with any arguments, and #!/usr/bin/env or #!/bin/env followed by an interpreter.
-//   - The word after env must not be a flag, so `env -S` is refused.
+//   - Allowed: #!/bin/bash and #!/usr/bin/bash, and #!/usr/bin/env or #!/bin/env followed by an interpreter.
+//   - The kernel passes the rest of the line as a single argument, so bash takes one option and env takes the interpreter alone.
+//   - `env -S` splits that argument itself, so the interpreter after it takes options. env takes no other flag.
 func CheckShebang(script []byte) error {
 	first, _, _ := bytes.Cut(script, []byte("\n"))
 	line := strings.TrimSpace(string(first))
@@ -36,18 +42,42 @@ func CheckShebang(script []byte) error {
 	if !strings.HasPrefix(line, "#!") || len(fields) == 0 {
 		return ErrShebang
 	}
-	switch fields[0] {
+	program, rest := fields[0], fields[1:]
+	switch program {
 	case "/bin/bash", "/usr/bin/bash":
+		if len(rest) > 1 {
+			return utils.Refuse(errShebangWords, "first line can have only one option after %s, not %q", program, strings.Join(rest, " "))
+		}
 		return nil
 	case "/usr/bin/env", "/bin/env":
-		if len(fields) > 1 && !strings.HasPrefix(fields[1], "-") {
-			return nil
+		split := len(rest) > 0 && rest[0] == "-S"
+		if split {
+			rest = rest[1:]
 		}
+		if len(rest) == 0 || strings.HasPrefix(rest[0], "-") {
+			return ErrShebang
+		}
+		if len(rest) > 1 && !split {
+			return utils.Refuse(errShebangWords, "first line can have only the program name after %s; write \"%s -S %s\"", program, program, strings.Join(rest, " "))
+		}
+		return nil
 	}
 	return ErrShebang
 }
 
-// CheckShebangFile applies CheckShebang to the head of a file. A file that cannot be read gives that error, not ErrShebang.
+// IsScriptFile reports whether a file's first line names an allowed interpreter, even with words it cannot run with. The error is of a file that cannot be read.
+func IsScriptFile(file string) (bool, error) {
+	err := CheckShebangFile(file)
+	if errors.Is(err, ErrShebang) {
+		return false, nil
+	}
+	if err != nil && !errors.Is(err, errShebangWords) {
+		return false, err
+	}
+	return true, nil
+}
+
+// CheckShebangFile applies CheckShebang to the head of a file. A file that cannot be read gives that error.
 func CheckShebangFile(file string) error {
 	f, err := os.Open(file)
 	if err != nil {

@@ -36,7 +36,7 @@ condatainer _helper ready --port "$CNT_HELPER_PORT"
 wait $PID
 ```
 
-- The first line must be `#!/bin/bash`, `#!/usr/bin/bash`, `#!/usr/bin/env <interpreter>` or `#!/bin/env <interpreter>`, such as `#!/usr/bin/env python3`. The file needs no executable permission.
+- The first line must be `#!/bin/bash`, `#!/usr/bin/bash`, or `#!/usr/bin/env <interpreter>`, such as `#!/usr/bin/env python3`. To give the interpreter options, put `-S` after `env`, as in `#!/usr/bin/env -S python3 -u`. The file needs no executable permission.
 - A helper is one file. CondaTainer copies the script when the job is submitted and runs the copy, so it cannot read files that sit beside it, and changing the file later does not affect a job already submitted.
 - Bind the application port to `$CNT_HELPER_PORT` and the address to `$CNT_HELPER_BIND_ADDR`. The address defaults to `127.0.0.1` and resolves to `0.0.0.0` only when `helper.connect` is configured to `direct`.
 - The helper job runs for as long as the script executes. Use `wait $PID` when supervising a background service process, or `sleep infinity` if no single process controls the lifecycle.

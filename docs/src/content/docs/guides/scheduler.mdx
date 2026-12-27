@@ -97,6 +97,7 @@ A script starts with a first line that names the program that runs it. Next come
 </Tabs>
 
 - The first line is `#!/bin/bash`, or `#!/bin/env <program>` for another language, such as `python3` or `Rscript`. `#!/usr/bin/bash` and `#!/usr/bin/env` work too.
+- To give the program options, put `-S` after `env`, as in `#!/bin/env -S Rscript --vanilla`.
 - The program must exist inside the container, in the base image or in an overlay listed by `#DEP:`.
 - A `#SLOT:` line is a `#DEP:` whose overlay can change when the script runs. See [Swap an overlay with a slot](overlays.md#swap-an-overlay-with-a-slot).
 - The header block is the first line, the blank lines and the comment lines, up to the first line of code. Directives, such as `#SBATCH` and `#NCPU:`, after the first command are ignored, and a warning names them.

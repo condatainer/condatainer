@@ -158,10 +158,11 @@ func scriptsInDir(ctx context.Context, dir string) ([]string, error) {
 		if !info.Mode().IsRegular() {
 			return nil
 		}
-		if err := notation.CheckShebangFile(path); err != nil {
-			if !errors.Is(err, notation.ErrShebang) {
-				utils.PrintWarning("Skipping %s: %v", path, errors.Unwrap(err))
-			}
+		script, err := notation.IsScriptFile(path)
+		if err != nil {
+			utils.PrintWarning("Skipping %s: %v", path, errors.Unwrap(err))
+		}
+		if !script {
 			return nil
 		}
 		if err := requireNotBuildRecipe(path); err != nil {

@@ -152,6 +152,7 @@ var runCmd = &cobra.Command{
 The first line picks the program:
   Bash : #!/bin/bash or #!/usr/bin/bash
   Other: #!/usr/bin/env <interpreter> or #!/bin/env <interpreter>
+  With options: #!/usr/bin/env -S <interpreter> <options>
 
 Headers are comment lines at the top of the script.
 

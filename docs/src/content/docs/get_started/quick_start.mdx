@@ -152,6 +152,7 @@ subprocess.run(["samtools", "--version"])
 ```
 
 - Use `#!/bin/bash` for bash, or `#!/bin/env <program>` for another language, such as `python3` or `Rscript`.
+- To give the program options, put `-S` after `env`, as in `#!/bin/env -S Rscript --vanilla`.
 - The program must exist inside the container, in the base image or in an overlay listed by `#DEP:`.
 
 ## List and remove overlays

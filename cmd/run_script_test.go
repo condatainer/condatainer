@@ -29,7 +29,7 @@ func TestScriptCommandReadsTheInterpreterFromTheFirstLine(t *testing.T) {
 
 func TestRequireInterpreterLineNamesTheAllowedForms(t *testing.T) {
 	dir := t.TempDir()
-	for _, body := range []string{"echo hi\n", "#!/bin/sh\n", "#!/usr/bin/env -S bash -e\n"} {
+	for _, body := range []string{"echo hi\n", "#!/bin/sh\n", "#!/usr/bin/env -i bash\n"} {
 		script := filepath.Join(dir, "s")
 		if err := os.WriteFile(script, []byte(body), 0o644); err != nil {
 			t.Fatal(err)

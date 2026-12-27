@@ -183,7 +183,9 @@ func (m *members) noteSymlink(file, rel string, result *ScanResult) {
 	case err != nil:
 	case info.IsDir():
 		result.SymlinkedDirs = append(result.SymlinkedDirs, rel)
-	case info.Mode().IsRegular() && notation.CheckShebangFile(file) == nil:
-		result.SymlinkedScripts = append(result.SymlinkedScripts, rel)
+	case info.Mode().IsRegular():
+		if script, _ := notation.IsScriptFile(file); script {
+			result.SymlinkedScripts = append(result.SymlinkedScripts, rel)
+		}
 	}
 }

@@ -1092,3 +1092,24 @@ func TestHTCondorRequestsTheMemoryOfTheTask(t *testing.T) {
 		t.Errorf("job script:\n%s", sh)
 	}
 }
+
+func TestHTCondorVersion(t *testing.T) {
+	for name, tc := range map[string]struct{ script, want string }{
+		"the version":     {"#!/bin/sh\necho '$CondorVersion: 26.0.3 2026-12-16 BuildID: 991011 $'\necho '$CondorPlatform: x86_64_AlmaLinux9 $'\n", "26.0.3"},
+		"another answer":  {"#!/bin/sh\necho hello\n", ""},
+		"a failure":       {"#!/bin/sh\nexit 1\n", ""},
+		"no such command": {"", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			if tc.script != "" {
+				if err := os.WriteFile(filepath.Join(dir, "condor_version"), []byte(tc.script), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := newHTCondorClient(filepath.Join(dir, "condor_submit")).Version(t.Context()); got != tc.want {
+				t.Errorf("Version = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

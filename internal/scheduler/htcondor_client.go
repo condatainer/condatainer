@@ -40,41 +40,24 @@ func (h *htcondorClient) Kind() *Kind { return KindOf(SchedulerHTCondor) }
 
 func (h *htcondorClient) Bin() string { return h.condorSubmitBin }
 
+// htcondorVersionRe matches the version in "$CondorVersion: 26.0.3 2026-12-16 ... $".
+var htcondorVersionRe = regexp.MustCompile(`\$CondorVersion: (\S+)`)
+
 // Version returns the HTCondor version string, or "" on failure.
+//   - It asks condor_version, since condor_submit has no option for it.
 func (h *htcondorClient) Version(ctx context.Context) string {
-	version, err := h.getHTCondorVersion(ctx)
+	bin := siblingBin(h.condorSubmitBin, "condor_version")
+	if bin == "" {
+		return ""
+	}
+	output, err := runCommand(ctx, "HTCondor", "get-version", bin)
 	if err != nil {
 		return ""
 	}
-	return version
-}
-
-// getHTCondorVersion attempts to get the HTCondor version
-func (h *htcondorClient) getHTCondorVersion(ctx context.Context) (string, error) {
-	output, err := runCommand(ctx, "HTCondor", "get-version", h.condorSubmitBin, "-version")
-	if err != nil {
-		return "", err
+	if m := htcondorVersionRe.FindSubmatch(output); m != nil {
+		return string(m[1])
 	}
-
-	// Parse version from output like "$CondorVersion: 10.0.0 ..."
-	versionStr := strings.TrimSpace(string(output))
-	lines := strings.Split(versionStr, "\n")
-	if len(lines) > 0 {
-		line := lines[0]
-		// Try to extract version from $CondorVersion: X.Y.Z ...
-		if strings.Contains(line, "$CondorVersion:") {
-			parts := strings.Fields(line)
-			for i, p := range parts {
-				if p == "$CondorVersion:" && i+1 < len(parts) {
-					return parts[i+1], nil
-				}
-			}
-		}
-		// Fallback: return first line
-		return strings.TrimSpace(line), nil
-	}
-
-	return versionStr, nil
+	return ""
 }
 
 // Submit submits an HTCondor job. Any dependency is refused, since its kind lists none.

@@ -3,6 +3,7 @@ package cmd
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/credential"
@@ -46,7 +47,7 @@ func newRegistryLogoutCommand(opts *registryOptions) *cobra.Command {
 func sourceHolding(key, layer string) string {
 	stored, _ := registryCredentials()
 	for _, c := range stored {
-		if c.Source != "" && c.Key == key && c.Layer == layer {
+		if c.Source != "" && strings.EqualFold(c.Key, key) && c.Layer == layer {
 			return c.Source
 		}
 	}

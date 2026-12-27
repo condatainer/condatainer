@@ -18,12 +18,12 @@ var ErrCancelUnconfirmed = errors.New("the cancel did not finish; the job may st
 
 // StopRun asks a helper run to stop.
 //   - A scheduled job is cancelled through the scheduler. A failed cancel counts when the scheduler says the job is gone. Any other failure wraps ErrCancelUnconfirmed.
-//   - A headless one gets SIGTERM to its process group. A failure other than ErrOtherHost means the process may already be gone.
+//   - A headless one gets SIGTERM to its process group. A failure other than ErrOtherHost and ErrStarting means the process may already be gone.
 //
 // StopKeepsRun tells a caller whether the run stays active after an error.
 func StopRun(ctx context.Context, r *HelperRun) error {
 	if r.Headless() {
-		return KillHeadlessProcess(r.ID)
+		return KillHeadlessProcess(r)
 	}
 	sched := scheduler.ActiveScheduler()
 	if sched == nil {
@@ -43,7 +43,7 @@ func StopRun(ctx context.Context, r *HelperRun) error {
 }
 
 // StopKeepsRun reports whether a StopRun error leaves the run active: the
-// helper is on another host, or the scheduler did not confirm the cancel.
+// helper is on another host or still starting, or the scheduler did not confirm the cancel.
 func StopKeepsRun(err error) bool {
-	return errors.Is(err, ErrOtherHost) || errors.Is(err, ErrCancelUnconfirmed)
+	return errors.Is(err, ErrOtherHost) || errors.Is(err, ErrStarting) || errors.Is(err, ErrCancelUnconfirmed)
 }

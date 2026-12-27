@@ -713,6 +713,9 @@ func buildHelperScriptSpecs(name, cwd, account, partition string, excludeNodes [
 // copiedScriptName is the helper script's name in the run's state dir.
 const copiedScriptName = "script"
 
+// wrapperName is the name of a headless run's job script in the run's state dir.
+const wrapperName = "job.sh"
+
 // copyScript copies the helper script into the state dir, so the run uses the script as it was submitted.
 //   - The script must start with an allowed interpreter line.
 //   - The copy is not made executable: the interpreter reads it.
@@ -751,7 +754,7 @@ func generateWrapper(id, name, cwd, scriptPath, stateDir, account, partition str
 
 	// Headless: plain bash script in the state dir.
 	if sched == nil || !sched.IsAvailable() {
-		shPath := filepath.Join(stateDir, "job.sh")
+		shPath := filepath.Join(stateDir, wrapperName)
 		f, err := utils.CreateFileWritable(shPath)
 		if err != nil {
 			return "", err

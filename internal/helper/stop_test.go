@@ -69,10 +69,14 @@ func TestStopRunScheduled(t *testing.T) {
 	}
 }
 
-// A headless run whose process is gone is still closed out.
-func TestStopRunHeadlessGone(t *testing.T) {
-	err := StopRun(context.Background(), &HelperRun{ID: "no-lock-1", Runner: "local"})
-	if err == nil || StopKeepsRun(err) {
-		t.Errorf("headless run with no lock: %v; want an error that does not keep the run", err)
+// A headless run with no lock record stays active only while it may still be starting.
+func TestStopRunHeadlessWithNoLockRecord(t *testing.T) {
+	run := &HelperRun{ID: "no-lock-1", Runner: "local", StartedAt: time.Now().Add(-time.Hour)}
+	if err := StopRun(context.Background(), run); err == nil || StopKeepsRun(err) {
+		t.Errorf("an old run: %v; want an error that does not keep the run", err)
+	}
+	run.StartedAt = time.Now()
+	if err := StopRun(context.Background(), run); !errors.Is(err, ErrStarting) || !StopKeepsRun(err) {
+		t.Errorf("a run just started: %v; want ErrStarting, run kept", err)
 	}
 }

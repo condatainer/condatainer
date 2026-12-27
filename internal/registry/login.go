@@ -71,12 +71,12 @@ func Logout(_ context.Context, target, layer string) error {
 }
 
 // splitTarget turns a login target into its key: a bare host, or a host with a
-// repository path, nothing else.
+// repository path, nothing else, in lowercase, as every lookup asks for it.
 func splitTarget(target string) (key string, err error) {
 	key = TrimBaseScheme(target)
 	host, _, _ := strings.Cut(key, "/")
 	if host == "" || strings.Contains(key, "//") || strings.ContainsAny(key, " \t?#@") {
 		return "", fmt.Errorf("%q is not a registry host or host/owner/repository", target)
 	}
-	return key, nil
+	return strings.ToLower(key), nil
 }

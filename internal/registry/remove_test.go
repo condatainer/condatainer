@@ -405,3 +405,55 @@ func TestApplyRemovesNothingWhenAMoveFails(t *testing.T) {
 		t.Errorf("tags after the failed move = %v, want the current build and its name tag kept", tags)
 	}
 }
+
+// A push made while the question is open owns the name tag, and the removal does not take it back.
+func TestApplyLeavesATagThatAnotherPushMoved(t *testing.T) {
+	f := newFakeRegistry(t)
+	now := time.Now()
+	name := spellTag(t, "star/1", "", "amd64")
+	seed(t, f, seededBuild{name: "star/1", arch: "amd64", id: "aaaaaaaaaaaa", eq: "eeeeeeeeeeee", created: now.Add(-2 * time.Hour)})
+	seed(t, f, seededBuild{name: "star/1", arch: "amd64", id: "bbbbbbbbbbbb", eq: "ffffffffffff", created: now.Add(-time.Hour), extra: []string{name}})
+	b, ctx := backendOf(t, f), t.Context()
+	plan, err := PlanRemove(ctx, f.base(), removeRepo, b, RemoveTarget{Name: "star/1", Identity: "bbbb"})
+	if err != nil || len(plan.Moves) != 1 {
+		t.Fatalf("plan = %+v, err = %v", plan, err)
+	}
+	newer := seed(t, f, seededBuild{name: "star/1", arch: "amd64", id: "cccccccccccc", eq: "dddddddddddd", created: now})
+	f.mu.Lock()
+	pushed := f.content[removeRepo+"/"+newer]
+	f.content[removeRepo+"/"+name] = pushed
+	f.mu.Unlock()
+
+	res, err := Apply(ctx, f.base(), removeRepo, b, plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Left) != 1 || len(res.Moved) != 0 || len(res.Removed) != 1 {
+		t.Errorf("result = %+v, want the tag left and the build removed", res)
+	}
+	if got, err := ResolveTag(ctx, f.base(), removeRepo, name); err != nil || got.Digest != pushed.Digest {
+		t.Errorf("the name serves %s, %v; want the newer push %s", got.Digest, err, pushed.Digest)
+	}
+}
+
+func TestPlanRemoveTakesACompleteIdentity(t *testing.T) {
+	f := newFakeRegistry(t)
+	seed(t, f, seededBuild{name: "star/1", arch: "amd64", id: "aaaaaaaaaaaa", eq: "eeeeeeeeeeee", created: time.Now()})
+	b, full := backendOf(t, f), hexKey("aaaaaaaaaaaa")
+	for _, tt := range []struct {
+		identity, scheme string
+		found            bool
+	}{
+		{full, "", true},
+		{full, "script-identity-v1", true},
+		{full[:20], "", true},
+		{full, "conda-identity-v1", false},
+		// Same tag prefix, another build.
+		{full[:63] + "1", "", false},
+	} {
+		plan, err := PlanRemove(t.Context(), f.base(), removeRepo, b, RemoveTarget{Name: "star/1", Identity: tt.identity, Scheme: tt.scheme})
+		if tt.found && (err != nil || len(plan.Removes) != 1) || !tt.found && !errors.Is(err, ErrNotFound) {
+			t.Errorf("%s %s: removes %d, err = %v; want found %v", tt.scheme, tt.identity, len(plan.Removes), err, tt.found)
+		}
+	}
+}

@@ -21,7 +21,7 @@ type transferProfile struct {
 	// the credential when it opens an upload session and reuses it to finalize,
 	// so a layer that outlives its token cannot be saved in place.
 	TokenLifetime time.Duration
-	// MinMutationGap is the pause between completed writes.
+	// MinMutationGap is the least time from the start of one write to the start of the next.
 	MinMutationGap time.Duration
 }
 
@@ -45,7 +45,7 @@ func profileFor(host string) transferProfile {
 	}
 }
 
-// pacer spaces out completed writes. The zero gap makes every method a no-op, so
+// pacer spaces out the starts of writes. The zero gap makes every method a no-op, so
 // an unknown registry pays nothing.
 type pacer struct {
 	gap   time.Duration
@@ -59,10 +59,10 @@ func newPacer(gap time.Duration) *pacer {
 	return &pacer{gap: gap, sleep: sleepContext}
 }
 
-// wait blocks until at least gap has passed since the previous write, then
+// wait blocks until at least gap has passed since the previous write began, then
 // records this one as the most recent.
 //
-// The clock starts when the last write *finished*, so a layer that took four
+// The clock starts when the last write *started*, so a layer that took four
 // minutes pays nothing: the gap stops a burst of small requests, it does not add
 // latency to work that was already slow.
 func (p *pacer) wait(ctx context.Context) error {

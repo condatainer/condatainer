@@ -3,12 +3,15 @@ package registry
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"oras.land/oras-go/v2/registry/remote/errcode"
 
 	"github.com/condatainer/condatainer/internal/config"
 )
@@ -40,6 +43,32 @@ type transferFailure struct {
 	// A closure rather than a URL because cancelling needs the credential the
 	// failed request carried, and this is the last place that has it.
 	cancel func(context.Context)
+}
+
+// limited returns err as ErrRateLimited when a 403 came with the headers of a rate limit, and err otherwise.
+//   - The answer to a HEAD has no message, so there the headers are the only sign.
+func (f *transferFailure) limited(err error) error {
+	var resp *errcode.ErrorResponse
+	if f == nil || !errors.As(err, &resp) || resp.StatusCode != http.StatusForbidden || f.StatusCode != http.StatusForbidden || !f.asksToWait() {
+		return err
+	}
+	return answered(ErrRateLimited, resp, err)
+}
+
+// asksToWait reports whether the headers say to come back later.
+func (f *transferFailure) asksToWait() bool {
+	return strings.TrimSpace(f.RetryAfter) != "" || strings.TrimSpace(f.Remaining) == "0"
+}
+
+// failureOf reads what a refusing response says about waiting.
+func failureOf(resp *http.Response) *transferFailure {
+	return &transferFailure{
+		StatusCode: resp.StatusCode,
+		Host:       resp.Request.URL.Host,
+		RetryAfter: resp.Header.Get("Retry-After"),
+		Reset:      firstHeader(resp.Header, "X-RateLimit-Reset", "RateLimit-Reset"),
+		Remaining:  firstHeader(resp.Header, "X-RateLimit-Remaining", "RateLimit-Remaining"),
+	}
 }
 
 // failureSlot holds the most recent failure of one attempt. One attempt may make
@@ -156,13 +185,7 @@ func (t *inspectTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 		return resp, err
 	}
 
-	failure := &transferFailure{
-		StatusCode: resp.StatusCode,
-		Host:       req.URL.Host,
-		RetryAfter: resp.Header.Get("Retry-After"),
-		Reset:      firstHeader(resp.Header, "X-RateLimit-Reset", "RateLimit-Reset"),
-		Remaining:  firstHeader(resp.Header, "X-RateLimit-Remaining", "RateLimit-Remaining"),
-	}
+	failure := failureOf(resp)
 	if session := uploadSessionURL(req); session != "" {
 		auth := req.Header.Get("Authorization")
 		failure.cancel = func(ctx context.Context) { t.cancelUpload(ctx, session, auth) }
@@ -210,14 +233,16 @@ func (t *inspectTransport) cancelUpload(ctx context.Context, session, authorizat
 }
 
 // uploadSessionURL returns the session a request was finalizing, or "". Only a
-// PUT has one to abandon; the digest query is dropped because the session is
-// addressed without it.
+// PUT has one to abandon. The digest is dropped, and the rest of the query is
+// kept, since some registries carry the session's state in it.
 func uploadSessionURL(req *http.Request) string {
 	if req.Method != http.MethodPut || !strings.Contains(req.URL.Path, "/blobs/upload") {
 		return ""
 	}
 	session := *req.URL
-	session.RawQuery = ""
+	query := session.Query()
+	query.Del("digest")
+	session.RawQuery = query.Encode()
 	return session.String()
 }
 

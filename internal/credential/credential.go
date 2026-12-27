@@ -298,13 +298,16 @@ type Stored struct {
 }
 
 // ListSourceRegistries returns every registry token stored with a source in
-// files, keyed by registry, by registry and then in the order of files.
-func ListSourceRegistries(files []File) ([]Stored, error) {
+// files, keyed by registry, by registry and then in the order of files. A file
+// that cannot be read adds an error, and the others are still listed.
+func ListSourceRegistries(files []File) ([]Stored, []error) {
 	var out []Stored
+	var unread []error
 	for _, f := range files {
 		doc, err := read(f.Path)
 		if err != nil {
-			return nil, err
+			unread = append(unread, err)
+			continue
 		}
 		for key, e := range doc.Sources {
 			cred, ok := e.registryCredential()
@@ -318,19 +321,22 @@ func ListSourceRegistries(files []File) ([]Stored, error) {
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Key < out[j].Key })
-	return out, nil
+	return out, unread
 }
 
 // List returns every saved kind credential in files, by key and then in the
-// order of files.
-func List(files []File, kind Kind) ([]Stored, error) {
+// order of files. A file that cannot be read adds an error, and the others are
+// still listed.
+func List(files []File, kind Kind) ([]Stored, []error) {
 	var out []Stored
+	var unread []error
 	rank := map[string]int{}
 	for i, f := range files {
 		rank[f.Layer] = i
 		doc, err := read(f.Path)
 		if err != nil {
-			return nil, err
+			unread = append(unread, err)
+			continue
 		}
 		for key, e := range doc.section(kind, false) {
 			cred, _ := e.credential()
@@ -346,7 +352,7 @@ func List(files []File, kind Kind) ([]Stored, error) {
 		}
 		return rank[out[i].Layer] < rank[out[j].Layer]
 	})
-	return out, nil
+	return out, unread
 }
 
 // read reads a credential file; a missing file holds nothing.
@@ -356,6 +362,11 @@ func read(path string) (document, error) {
 		return document{}, nil
 	}
 	if err != nil {
+		// The message names the path already.
+		var pathErr *fs.PathError
+		if errors.As(err, &pathErr) {
+			err = pathErr.Err
+		}
 		return document{}, fmt.Errorf("cannot read %s: %w", path, err)
 	}
 	return parse(path, data)

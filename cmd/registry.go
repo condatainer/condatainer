@@ -318,6 +318,9 @@ func finishRemoval(cmd *cobra.Command, ctx context.Context, repository string, b
 	if len(res.Removed) > 0 {
 		reportDone(cmd, "Removed", utils.Count(len(res.Removed), "build")+" from "+repository)
 	}
+	for _, m := range res.Left {
+		utils.PrintWarning("Left %s where it is: it changed after the list was made", m.Tag)
+	}
 	if len(res.Skipped) > 0 {
 		utils.PrintWarning("Kept %s that changed after the list was made", utils.Count(len(res.Skipped), "build"))
 	}
@@ -381,16 +384,12 @@ func reportKept(p registry.RemovePlan) {
 
 // registryCredentials lists the logins and the registry tokens stored with
 // sources, by registry, logins first. A source token's Source is its name.
-func registryCredentials() ([]credential.Stored, error) {
+// The errors name the files that could not be read.
+func registryCredentials() ([]credential.Stored, []error) {
 	files := config.CredentialFiles()
-	logins, err := credential.List(files, credential.Registry)
-	if err != nil {
-		return nil, err
-	}
-	tokens, err := credential.ListSourceRegistries(files)
-	if err != nil {
-		return nil, err
-	}
+	logins, unread := credential.List(files, credential.Registry)
+	// The same files, so the same ones cannot be read.
+	tokens, _ := credential.ListSourceRegistries(files)
 	names := map[string]string{}
 	for _, s := range config.ResolvedSources() {
 		names[credential.TrimScheme(s.Base)] = s.Name
@@ -402,7 +401,7 @@ func registryCredentials() ([]credential.Stored, error) {
 	}
 	out := append(logins, tokens...)
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Key < out[j].Key })
-	return out, nil
+	return out, unread
 }
 
 func (h warningsOnly) Enabled(ctx context.Context, l slog.Level) bool {

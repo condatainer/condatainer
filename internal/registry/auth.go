@@ -80,7 +80,7 @@ func chain(ctx context.Context, scope, host string) []credential.Found {
 	}
 	files := credentialFiles()
 	var login, env []credential.Found
-	if found, ok := credential.Lookup(files, credential.Registry, key); ok {
+	if found, ok := credential.Lookup(files, credential.Registry, strings.ToLower(key)); ok {
 		login = append(login, found)
 	}
 	if cred, ok := envCredential(host); ok {

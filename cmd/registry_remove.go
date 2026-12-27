@@ -50,5 +50,5 @@ func parseRemoveTarget(spec, arch string) (registry.RemoveTarget, error) {
 	if addr.Equiv != "" {
 		return registry.RemoveTarget{}, fmt.Errorf("%q is not a build; give a name or name@identity", spec)
 	}
-	return registry.RemoveTarget{Name: addr.Name, Identity: addr.Identity, Arch: arch}, nil
+	return registry.RemoveTarget{Name: addr.Name, Identity: addr.Identity, Scheme: addr.Scheme, Arch: arch}, nil
 }

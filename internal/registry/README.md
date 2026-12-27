@@ -44,7 +44,8 @@ GHCR is the registry these come from.
 The request limit shapes the design.
 
 - Layers are planned by count. They are 2 GiB until the artifact passes 48 GiB, then grow to keep the count near 24.
-- A push costs about two requests per layer and nine more, and each tag is one write.
+- A push costs about two requests per layer and eight more.
+- The manifest and its build tag are one write. Each other tag is one more.
 - A registry's documented layer limit caps the growth, so a very large artifact then gets more layers.
 - Writes are spaced out.
 - A rate limit is waited out, never treated as a failure.
@@ -56,7 +57,8 @@ Only documented limits are recorded per registry. An undocumented guess becomes 
 - A caller falls back to a local build only when an artifact is unavailable.
 - A rate limit is not unavailable. Waiting is enough, and falling back would turn a wait into a rebuild.
 - A throttled pull therefore waits. It never falls back.
-- A rate limit is recognized only on positive evidence, never guessed.
+- A rate limit is recognized only on positive evidence, never guessed. That is a 429, the limit's message, or the headers that say when to return.
+- A lookup reads no body, so a 403 to it with none of those headers counts as a refusal.
 
 ## Identity and digest
 
@@ -111,7 +113,8 @@ Storage and lookup are in `internal/credential`. What is particular to registrie
 
 ## Which tags a push writes
 
-- Order is build tag, equivalence tag, name tag. A push that stops part way leaves a tagged manifest.
+- Order is build tag, equivalence tag, name tag.
+- The manifest is written under its build tag. A push that stops part way never leaves an untagged one, which a cleanup would delete.
 - The build tag is the retention anchor. A lock pins a manifest digest, and a registry cleans up untagged versions.
 - The build tag is immutable. Publishing a build whose tag exists uploads nothing and writes the missing tags.
 - The name tag moves to every published build. The build it leaves keeps its own tag.
@@ -134,9 +137,11 @@ Storage and lookup are in `internal/credential`. What is particular to registrie
 
 - A delete by digest drops every tag on the manifest, and GHCR has no single-tag delete.
 - GHCR refuses the standard delete calls, so its packages are managed through GitHub's REST API. Every other host uses the standard calls.
+- GitHub answers a rate limit and a missing right with the same 403, so the limit is told by its message or headers.
 - The `ghcr.io` credential is sent to `api.github.com` and to no other host.
 - GHCR refuses to remove the last tagged version of a package. Deleting a package also drops its visibility and repository link, so no command does it.
 - Tags move off a manifest before the manifest is removed. A name or equivalence tag never points at nothing.
+- A tag is checked before it moves. One that left its build since the plan stays where a later push put it.
 - The registry is read again after the answer. A push writes the build tag before the others, and a user can take a while to answer, so a fresh upload briefly looks unserved.
 - `gc --no-recipe` removes builds of names the source has no recipe for. The recipe list is cached, so it is refreshed first. An unreadable or empty list stops the run, since every name would look unrecipe'd.
 - `remove` and `gc` take only `--source`. A project's repository has no declaring source, so neither can empty one by accident.

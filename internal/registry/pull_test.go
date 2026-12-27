@@ -136,7 +136,7 @@ func publishImage(t *testing.T, f *fakeRegistry, repo, artifactPath string, ann 
 	t.Helper()
 	// A real derived size would leave these fixtures in one layer; 64 KiB keeps
 	// the multi-layer reassembly path under test without a multi-gigabyte image.
-	layers, err := pushArtifactLayers(context.Background(), fakeBlobs{f}, artifactPath, layerType, 64<<10)
+	layers, err := pushFile(t, context.Background(), fakeBlobs{f}, artifactPath, layerType, 64<<10)
 	if err != nil {
 		t.Fatal(err)
 	}

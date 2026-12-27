@@ -59,6 +59,19 @@ type mutation struct {
 	// can commit a blob and then have an intermediary answer 403, and the next
 	// attempt would retransmit gigabytes that are already there. Optional.
 	committed func(context.Context) (bool, error)
+	// lookup marks a small read. It is not spaced like a write, and a 401 is not
+	// asked again, since the client has tried every credential.
+	lookup bool
+}
+
+// waitOut runs a small read, and repeats it while the registry rate limits this client.
+//   - do starts over on each attempt, so it resets whatever it collects.
+//   - Inside another mutation it runs once, since that one repeats it.
+func waitOut(ctx context.Context, do func(context.Context) error) error {
+	if failureSlotFrom(ctx) != nil {
+		return do(ctx)
+	}
+	return retryPolicyFrom(ctx).run(ctx, mutation{verb: verbLookup, lookup: true, do: do})
 }
 
 // retryPolicy bounds how long a mutation is retried. The zero value is not
@@ -123,16 +136,19 @@ func (p retryPolicy) run(ctx context.Context, m mutation) error {
 	for attempt := 0; ; attempt++ {
 		// Spaced here rather than after a write, so an Exists hit costs nothing:
 		// pushRange returns before reaching this.
-		if err := pacerFrom(ctx).wait(ctx); err != nil {
-			return err
+		if !m.lookup {
+			if err := pacerFrom(ctx).wait(ctx); err != nil {
+				return err
+			}
 		}
 		// A slot per attempt, so what the transport saw is this attempt's.
 		slot := &failureSlot{}
-		err := classify(m.do(withFailureSlot(ctx, slot)))
+		err := m.do(withFailureSlot(ctx, slot))
 		if err == nil {
 			return nil
 		}
 		failure := slot.get()
+		err = classify(failure.limited(err))
 		if errors.Is(err, context.Canceled) {
 			if failure != nil && failure.cancel != nil {
 				failure.cancel(ctx)
@@ -142,7 +158,7 @@ func (p retryPolicy) run(ctx context.Context, m mutation) error {
 		err = failure.annotate(err)
 
 		switch {
-		case errors.Is(err, ErrUnauthorized) && !authRetried && isExpiredCredential(err):
+		case !m.lookup && errors.Is(err, ErrUnauthorized) && !authRetried && isExpiredCredential(err):
 			// No wait: nothing is throttling us, the credential simply aged out
 			// during an upload long enough for that to happen.
 			authRetried = true

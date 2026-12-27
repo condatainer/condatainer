@@ -30,24 +30,18 @@ type blobPusher interface {
 	Push(ctx context.Context, expected ocispec.Descriptor, content io.Reader) error
 }
 
-// pushArtifactLayers uploads path as one blob per layerSize bytes and returns the
+// pushArtifactLayers uploads f as one blob per layerSize bytes and returns the
 // descriptors in offset order, the order a pull concatenates them in.
 //
 //   - Each carries its filename as the OCI title. Pull takes the order from the manifest.
 //   - layerSize comes from [planLayerSize] and is recorded nowhere.
 //   - Each chunk streams from an [io.SectionReader]; nothing is staged.
-func pushArtifactLayers(ctx context.Context, blobs blobPusher, path, mediaType string, layerSize int64) ([]ocispec.Descriptor, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close() //nolint:errcheck
-
+func pushArtifactLayers(ctx context.Context, blobs blobPusher, f *os.File, mediaType string, layerSize int64) ([]ocispec.Descriptor, error) {
 	info, err := f.Stat()
 	if err != nil {
 		return nil, err
 	}
-	name, size := filepath.Base(path), info.Size()
+	name, size := filepath.Base(f.Name()), info.Size()
 
 	if layerSize <= 0 || size <= layerSize {
 		desc, _, err := pushRange(ctx, blobs, f, 0, size, name, mediaType, true)
@@ -79,7 +73,6 @@ func pushArtifactLayers(ctx context.Context, blobs blobPusher, path, mediaType s
 			return nil, fmt.Errorf("cannot upload part %d of %d of %s: %w", i+1, count, name, err)
 		}
 
-		started := time.Now()
 		desc, present, err := pushRange(ctx, blobs, f, offset, bytes,
 			name+fmt.Sprintf(chunkSuffix, i), mediaType, probe, i+1, count)
 		if err != nil {
@@ -91,11 +84,6 @@ func pushArtifactLayers(ctx context.Context, blobs blobPusher, path, mediaType s
 				logging.FromContext(ctx).Warn(fmt.Sprintf("Upload cancelled after %d of %s", i, utils.Count(count, "part")))
 			}
 			return nil, fmt.Errorf("cannot upload part %d of %d of %s: %w", i+1, count, name, err)
-		}
-		if !present {
-			// Only what was actually transferred. A layer the registry already
-			// had returns at once and would otherwise read as infinite bandwidth.
-			guard.observe(bytes, time.Since(started))
 		}
 		if i == 0 {
 			probe = present
@@ -157,7 +145,13 @@ func pushRange(ctx context.Context, blobs blobPusher, f *os.File, offset, size i
 				}
 				reader = progress
 			}
-			if err := blobs.Push(ctx, desc, reader); err != nil && !errors.Is(err, errdef.ErrAlreadyExists) {
+			started := time.Now()
+			switch err := blobs.Push(ctx, desc, reader); {
+			case err == nil:
+				// Only an upload that went through is measured, without the
+				// digest pass or the wait after a refused attempt.
+				throughputGuardFrom(ctx).observe(size, time.Since(started))
+			case !errors.Is(err, errdef.ErrAlreadyExists):
 				return err
 			}
 			if progress != nil {

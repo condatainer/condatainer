@@ -33,10 +33,20 @@ func ResolveArtifact(ctx context.Context, base, repo, ref string) (ocispec.Descr
 	return desc, annotations, nil
 }
 
+// resolveRef is the descriptor of what ref names, waiting out a rate limit.
+func resolveRef(ctx context.Context, repository *remote.Repository, ref string) (desc ocispec.Descriptor, err error) {
+	err = waitOut(ctx, func(ctx context.Context) error {
+		var err error
+		desc, err = repository.Resolve(ctx, ref)
+		return err
+	})
+	return desc, err
+}
+
 // resolveDescriptor resolves ref to its image manifest's descriptor without reading the manifest.
 //   - Resolving is a HEAD, which no pull limit counts. Reading the manifest is a GET, which one does.
 func resolveDescriptor(ctx context.Context, repository *remote.Repository, ref string) (ocispec.Descriptor, error) {
-	desc, err := repository.Resolve(ctx, ref)
+	desc, err := resolveRef(ctx, repository, ref)
 	if err != nil {
 		return ocispec.Descriptor{}, err
 	}
@@ -115,7 +125,12 @@ func rememberedFor(ctx context.Context, repository *remote.Repository, desc ocis
 	if ok {
 		return cached, nil
 	}
-	data, err := content.FetchAll(ctx, repository, desc)
+	var data []byte
+	err := waitOut(ctx, func(ctx context.Context) error {
+		var err error
+		data, err = content.FetchAll(ctx, repository, desc)
+		return err
+	})
 	if err != nil {
 		return rememberedManifest{}, fmt.Errorf("failed to fetch manifest: %w", err)
 	}
@@ -217,17 +232,20 @@ func (a Address) shortBuildTag(ctx context.Context, repository *remote.Repositor
 	}
 	head, tail := encoded+tagSeparator, tagSeparator+arch
 	var matches []string
-	err = repository.Tags(ctx, "", func(page []string) error {
-		for _, tag := range page {
-			qualifier, ok := strings.CutPrefix(tag, head)
-			if !ok {
-				continue
+	err = waitOut(ctx, func(ctx context.Context) error {
+		matches = nil
+		return repository.Tags(ctx, "", func(page []string) error {
+			for _, tag := range page {
+				qualifier, ok := strings.CutPrefix(tag, head)
+				if !ok {
+					continue
+				}
+				if qualifier, ok = strings.CutSuffix(qualifier, tail); ok && strings.HasPrefix(qualifier, a.Identity) && isHex(qualifier) {
+					matches = append(matches, tag)
+				}
 			}
-			if qualifier, ok = strings.CutSuffix(qualifier, tail); ok && strings.HasPrefix(qualifier, a.Identity) && isHex(qualifier) {
-				matches = append(matches, tag)
-			}
-		}
-		return nil
+			return nil
+		})
 	})
 	if err != nil {
 		return "", classify(err)
@@ -363,16 +381,21 @@ func ExplainMiss(ctx context.Context, base, repo string, a Address, err error) e
 //
 // A repository with nothing in it answers 404, which is reported as no tags
 // rather than as an error: a name nobody has pushed yet is the ordinary state of
-// a name, not a failure.
-func ListTags(ctx context.Context, base, repo string) ([]string, error) {
-	return ListTagPages(ctx, base, repo, 0, nil)
+// a name, not a failure. A rate limit is waited out.
+func ListTags(ctx context.Context, base, repo string) (tags []string, err error) {
+	err = waitOut(ctx, func(ctx context.Context) error {
+		var err error
+		tags, err = ListTagPages(ctx, base, repo, 0, nil)
+		return err
+	})
+	return tags, err
 }
 
 // ErrTooManyPages is a tag list longer than the pages the caller allowed.
 var ErrTooManyPages = errors.New("the tag list does not end")
 
 // ListTagPages is ListTags that fails with ErrTooManyPages past limit pages, so a cut list is never taken for a whole one.
-// A limit of 0 is none. received, when not nil, is called for each page.
+// A limit of 0 is none. received, when not nil, is called for each page. A rate limit is an error, and the caller decides the wait.
 func ListTagPages(ctx context.Context, base, repo string, limit int, received func()) ([]string, error) {
 	repository, err := newRepository(base, repo)
 	if err != nil {

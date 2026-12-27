@@ -76,7 +76,7 @@ func TestPacerSpacesConsecutiveWrites(t *testing.T) {
 	}
 }
 
-// The clock runs from when the last write finished, so a layer that took four
+// The clock runs from when the last write began, so a layer that took four
 // minutes pays nothing. The gap exists to stop a burst of small requests, not to
 // add latency to work that was already slow.
 func TestPacerDoesNotDelayAfterSlowWork(t *testing.T) {
@@ -143,13 +143,13 @@ func TestExistingBlobIsNotPaced(t *testing.T) {
 	p, waits := testPacer(time.Hour)
 	ctx := withPacer(context.Background(), p)
 
-	if _, err := pushArtifactLayers(ctx, blobs, path, MediaTypeOverlayBlob, 4); err != nil {
+	if _, err := pushFile(t, ctx, blobs, path, MediaTypeOverlayBlob, 4); err != nil {
 		t.Fatal(err)
 	}
 	sent := len(*waits)
 
 	// Every layer is present now, so the second push writes nothing.
-	if _, err := pushArtifactLayers(ctx, blobs, path, MediaTypeOverlayBlob, 4); err != nil {
+	if _, err := pushFile(t, ctx, blobs, path, MediaTypeOverlayBlob, 4); err != nil {
 		t.Fatal(err)
 	}
 	if len(*waits) != sent {

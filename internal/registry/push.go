@@ -139,7 +139,9 @@ type CollectionMismatch struct {
 type Prepared struct {
 	Plan PublishPlan
 
-	req         PublishRequest
+	req PublishRequest
+	// file is the artifact as it was checked, so another file put in its place is not published.
+	file        os.FileInfo
 	m           meta.Manifest
 	base, repo  string
 	repository  *remote.Repository
@@ -166,6 +168,10 @@ func Prepare(ctx context.Context, req PublishRequest) (*Prepared, error) {
 		return nil, err
 	}
 
+	file, err := os.Stat(req.Path)
+	if err != nil {
+		return nil, err
+	}
 	m, err := meta.ReadManifest(req.Path)
 	if err != nil {
 		return nil, err
@@ -233,10 +239,7 @@ func Prepare(ctx context.Context, req PublishRequest) (*Prepared, error) {
 		return nil, err
 	}
 
-	var size int64
-	if info, err := os.Stat(req.Path); err == nil {
-		size = info.Size()
-	}
+	size := file.Size()
 	layerSize, _ := planLayerSize(size, profileFor(registryHost(base)).MaxLayerSize)
 	plan := PublishPlan{
 		Name: m.Name, Type: m.Type, Arch: m.Platform.Arch, Identity: m.Keys.Identity, Equiv: m.Keys.Equiv,
@@ -248,7 +251,7 @@ func Prepare(ctx context.Context, req PublishRequest) (*Prepared, error) {
 	if held.built {
 		plan.Digest = held.build.Digest.String()
 	}
-	return &Prepared{Plan: plan, req: req, m: m, base: base, repo: repo, repository: repository,
+	return &Prepared{Plan: plan, req: req, file: file, m: m, base: base, repo: repo, repository: repository,
 		tags: tags, annotations: annotations, held: held}, nil
 }
 
@@ -267,7 +270,7 @@ func (p *Prepared) Publish(ctx context.Context) (ocispec.Descriptor, error) {
 		return p.held.build, tagAll(ctx, p.repository, p.base, p.repo, p.held.build, p.held.pending)
 	}
 	log.Debug("Publishing", "name", p.m.Name, "reference", p.Plan.Reference)
-	return Push(ctx, p.req.Path, p.base, p.repo, p.tags.List(), p.annotations)
+	return Push(ctx, p.req.Path, p.file, p.base, p.repo, p.tags.List(), p.annotations)
 }
 
 // Publish prepares a push and makes it.
@@ -308,7 +311,7 @@ func survey(ctx context.Context, repository *remote.Repository, tags Tags, ident
 		return s, fmt.Errorf("cannot read %s: %w", repository.Reference, classify(err))
 	}
 	for _, tag := range tags.List()[1:] {
-		current, err := repository.Resolve(ctx, tag)
+		current, err := resolveRef(ctx, repository, tag)
 		if err != nil {
 			if err = classify(err); !errors.Is(err, ErrNotFound) {
 				return s, fmt.Errorf("cannot read %s: %w", repository.Reference, err)
@@ -332,13 +335,25 @@ func survey(ctx context.Context, repository *remote.Repository, tags Tags, ident
 // tag, in order.
 //
 //   - annotations are carried, never read: policy lives in [Publish].
+//   - checked is the file as [Prepare] read it. Another file at the path is refused. Nil skips that.
+//   - The manifest is written under the first tag, so it is never in the repository without one.
 //   - Each architecture is its own manifest, so nothing of another architecture is read or merged.
-func Push(ctx context.Context, artifactPath, base, repo string, tags []string, annotations map[string]string) (ocispec.Descriptor, error) {
+func Push(ctx context.Context, artifactPath string, checked os.FileInfo, base, repo string, tags []string, annotations map[string]string) (ocispec.Descriptor, error) {
 	if len(tags) == 0 {
 		return ocispec.Descriptor{}, fmt.Errorf("no tags to push %s under", artifactPath)
 	}
 	if err := checkDistributable(artifactPath); err != nil {
 		return ocispec.Descriptor{}, err
+	}
+	f, err := os.Open(artifactPath)
+	if err != nil {
+		return ocispec.Descriptor{}, err
+	}
+	defer f.Close() //nolint:errcheck
+	if checked != nil {
+		if err := requireSameFile(f, checked); err != nil {
+			return ocispec.Descriptor{}, err
+		}
 	}
 	if _, err := meta.ReadManifest(artifactPath); err != nil {
 		return ocispec.Descriptor{}, fmt.Errorf("%s: %w", artifactPath, err)
@@ -366,7 +381,7 @@ func Push(ctx context.Context, artifactPath, base, repo string, tags []string, a
 
 	// Blobs first: a manifest may not reference what the registry does not yet
 	// hold. Nothing is staged on the way — see pushArtifactLayers.
-	layers, err := pushArtifactLayers(ctx, repository.Blobs(), artifactPath, MediaTypeOverlayBlob, plan.LayerSize)
+	layers, err := pushArtifactLayers(ctx, repository.Blobs(), f, MediaTypeOverlayBlob, plan.LayerSize)
 	if err != nil {
 		return ocispec.Descriptor{}, classify(err)
 	}
@@ -378,8 +393,8 @@ func Push(ctx context.Context, artifactPath, base, repo string, tags []string, a
 	// blob, when a provider's request counter is at its hottest, so it is the
 	// most likely single mutation in a large push to be refused.
 	var manifestDesc ocispec.Descriptor
-	err = retryPolicyFrom(ctx).run(ctx, mutation{verb: verbPublish, attrs: []any{"target", "manifest"}, do: func(ctx context.Context) error {
-		capture := &manifestCapture{Repository: repository}
+	err = retryPolicyFrom(ctx).run(ctx, mutation{verb: verbPublish, attrs: []any{"tag", tags[0]}, do: func(ctx context.Context) error {
+		capture := &manifestCapture{Repository: repository, tag: tags[0]}
 		var packErr error
 		manifestDesc, packErr = oras.PackManifest(ctx, capture, oras.PackManifestVersion1_1, ArtifactTypeOverlay, oras.PackManifestOptions{
 			Layers:              layers,
@@ -391,15 +406,28 @@ func Push(ctx context.Context, artifactPath, base, repo string, tags []string, a
 		return packErr
 	}})
 	if err != nil {
-		return ocispec.Descriptor{}, fmt.Errorf("failed to publish manifest: %w", err)
+		return ocispec.Descriptor{}, fmt.Errorf("failed to publish %s: %w", FullRef(base, repo, tags[0]), err)
 	}
 	manifestDesc.ArtifactType = ArtifactTypeOverlay
-	return manifestDesc, tagAll(ctx, repository, base, repo, manifestDesc, tags)
+	return manifestDesc, tagAll(ctx, repository, base, repo, manifestDesc, tags[1:])
 }
 
-// manifestCapture keeps the bytes of the manifest packed through it, so tagging it later reads nothing back.
+// requireSameFile refuses an open artifact that is not the file checked describes.
+func requireSameFile(f *os.File, checked os.FileInfo) error {
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(info, checked) || info.Size() != checked.Size() || !info.ModTime().Equal(checked.ModTime()) {
+		return fmt.Errorf("%s changed after it was checked, so it is not published; push it again", f.Name())
+	}
+	return nil
+}
+
+// manifestCapture writes the manifest packed through it under tag, and keeps its bytes so another tag reads nothing back.
 type manifestCapture struct {
 	*remote.Repository
+	tag string
 	raw []byte
 }
 
@@ -412,7 +440,7 @@ func (c *manifestCapture) Push(ctx context.Context, expected ocispec.Descriptor,
 		return err
 	}
 	c.raw = raw
-	return c.Repository.Push(ctx, expected, bytes.NewReader(raw))
+	return c.Manifests().PushReference(ctx, expected, bytes.NewReader(raw), c.tag)
 }
 
 // AddTags points tags at the manifest digest that "<base>/<repo>" already holds. Nothing is uploaded.

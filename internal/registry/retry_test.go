@@ -5,6 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -370,5 +373,54 @@ func TestRetryAbandonsTheSessionAnInterruptCutOff(t *testing.T) {
 	}})
 	if !errors.Is(err, context.Canceled) || attempts != 1 || abandoned != 1 {
 		t.Errorf("err = %v, attempts = %d, abandoned = %d; want the cancellation, 1, 1", err, attempts, abandoned)
+	}
+}
+
+// A lookup is a HEAD, whose 403 has no message. The headers of a rate limit are waited out, and a 403 without them is a refusal.
+func TestLookupWaitsOutARateLimit(t *testing.T) {
+	for name, tt := range map[string]struct {
+		header, value string
+		waits         []time.Duration
+		want          error
+	}{
+		"asked to come back": {"Retry-After", "90", []time.Duration{90 * time.Second}, ErrNotFound},
+		"no requests left":   {"X-RateLimit-Remaining", "0", []time.Duration{time.Minute}, ErrNotFound},
+		"refused":            {"X-RateLimit-Remaining", "12", nil, ErrUnauthorized},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv(EnvGitHubToken, "")
+			useLayers(t, nil)
+			first := true
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if !first {
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				first = false
+				w.Header().Set(tt.header, tt.value)
+				w.WriteHeader(http.StatusForbidden)
+			}))
+			defer server.Close()
+			policy := newTestPolicy()
+			ctx := withRetryPolicy(t.Context(), policy.retryPolicy)
+
+			_, err := Lookup(ctx, strings.TrimPrefix(server.URL, "http://"), "lab/cnt", Address{Name: "star/1", Arch: "amd64"})
+			if !errors.Is(err, tt.want) || !slices.Equal(*policy.waits, tt.waits) {
+				t.Errorf("err = %v, waits = %v; want %v after %v", err, *policy.waits, tt.want, tt.waits)
+			}
+		})
+	}
+}
+
+// A lookup made by a write is repeated with it, not once more on its own.
+func TestALookupInsideAWriteIsNotRepeatedTwice(t *testing.T) {
+	policy := newTestPolicy()
+	ctx := withRetryPolicy(t.Context(), policy.retryPolicy)
+	calls := 0
+	err := policy.run(ctx, mutation{verb: verbPublish, do: func(ctx context.Context) error {
+		return waitOut(ctx, func(context.Context) error { calls++; return rateLimited() })
+	}})
+	if !errors.Is(err, ErrRateLimited) || calls != maxRateLimitRetries+1 {
+		t.Errorf("calls = %d, err = %v; want %d", calls, err, maxRateLimitRetries+1)
 	}
 }

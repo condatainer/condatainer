@@ -2,6 +2,7 @@ package registry
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -14,7 +15,9 @@ type TagMove struct {
 	Tag string
 	// FromBuild and ToBuild are the build tags of the manifests the tag leaves and joins.
 	FromBuild, ToBuild string
-	To                 ocispec.Descriptor
+	// From is the manifest the tag is on when planned.
+	From digest.Digest
+	To   ocispec.Descriptor
 }
 
 // RemovePlan is what a removal is about to do.
@@ -27,18 +30,21 @@ type RemovePlan struct {
 
 // ApplyResult is what Apply did.
 type ApplyResult struct {
-	Moved   []TagMove
+	Moved []TagMove
+	// Left are planned moves not made, since the tag had left the build it was planned to leave.
+	Left    []TagMove
 	Removed []Held
 	// Skipped are planned manifests that changed after the plan was made.
 	Skipped []Held
 }
 
 // Apply carries out a plan and stops at the first failure.
-//  1. Every tag move is made and checked.
+//  1. Every tag move is made and checked. A tag that is no longer on the build it was to leave stays where it is.
 //  2. The repository is read again, and a planned manifest that gained a tag, or took back a moved one, is skipped.
 //  3. The rest are removed.
 func Apply(ctx context.Context, base, repo string, b Backend, p RemovePlan) (ApplyResult, error) {
 	ctx = withPush(ctx)
+	ctx = withPacer(ctx, newPacer(profileFor(registryHost(base)).MinMutationGap))
 	var res ApplyResult
 	if len(p.Moves) > 0 {
 		repository, err := newRepository(base, repo)
@@ -46,7 +52,15 @@ func Apply(ctx context.Context, base, repo string, b Backend, p RemovePlan) (App
 			return res, err
 		}
 		for _, m := range p.Moves {
-			err := retryPolicyFrom(ctx).run(ctx, mutation{
+			at, err := resolveRef(ctx, repository, m.Tag)
+			if err != nil && !errors.Is(classify(err), ErrNotFound) {
+				return res, fmt.Errorf("cannot check %s: %w", FullRef(base, repo, m.Tag), classify(err))
+			}
+			if err != nil || at.Digest != m.From {
+				res.Left = append(res.Left, m)
+				continue
+			}
+			err = retryPolicyFrom(ctx).run(ctx, mutation{
 				verb:  verbPublish,
 				attrs: []any{"tag", m.Tag},
 				do:    func(ctx context.Context) error { return tagManifest(ctx, repository, m.To, m.Tag) },
@@ -54,7 +68,7 @@ func Apply(ctx context.Context, base, repo string, b Backend, p RemovePlan) (App
 			if err != nil {
 				return res, fmt.Errorf("cannot move %s: %w", FullRef(base, repo, m.Tag), classify(err))
 			}
-			got, err := repository.Resolve(ctx, m.Tag)
+			got, err := resolveRef(ctx, repository, m.Tag)
 			if err != nil {
 				return res, fmt.Errorf("cannot check %s: %w", FullRef(base, repo, m.Tag), classify(err))
 			}

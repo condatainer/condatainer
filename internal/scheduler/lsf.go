@@ -1,7 +1,6 @@
 package scheduler
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -518,50 +517,15 @@ func lsfFullEnv(flags []string) []string {
 	return append(rest, env)
 }
 
-// CreateScriptWithSpec generates an LSF batch script
+// CreateScriptWithSpec writes the LSF job script and returns its path.
 func (l *LsfScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string) (string, error) {
-	specs := jobSpec.Specs
+	return writeJobScript(kindOf(SchedulerLSF), jobSpec, outputDir)
+}
 
-	// No TasksPerNode normalization: TasksPerNode=0 means "freely distributed" and
-	// routes to the no-span MPI path in generation. span[ptile=0] is never emitted.
-
-	if err := checkJobLines(jobSpec, outputDir); err != nil {
-		return "", err
-	}
-
-	// Create output directory if specified
-	if outputDir != "" {
-		if err := utils.MkdirAllShared(outputDir); err != nil {
-			return "", NewScriptCreationError(jobSpec.Name, outputDir, err)
-		}
-	}
-
-	// Set log path based on job name; only override if caller requests it or script has no output set
-	// Capture before override: separate output when stderr is explicitly set to a different path
-	arraySeparateOutput := jobSpec.Array != nil && specs.Control.Stderr != "" && specs.Control.Stderr != specs.Control.Stdout
-	if jobSpec.Array != nil {
-		// Array job: silence scheduler output; exec redirect in script body handles per-task logs
-		specs.Control.Stdout = "/dev/null"
-		specs.Control.Stderr = "/dev/null"
-	} else if jobSpec.Name != "" && (jobSpec.OverrideOutput || specs.Control.Stdout == "") {
-		specs.Control.Stdout = filepath.Join(outputDir, fmt.Sprintf("%s.log", safeJobName(jobSpec.Name)))
-	}
-	if specs.Control.Stderr == "" && specs.Control.Stdout != "" {
-		specs.Control.Stderr = specs.Control.Stdout
-	}
-
-	// Generate script filename
-	scriptName := "job.lsf"
-	if jobSpec.Name != "" {
-		scriptName = fmt.Sprintf("%s.lsf", safeJobName(jobSpec.Name))
-	}
-
-	scriptPath := filepath.Join(outputDir, scriptName)
-
-	writer := &bytes.Buffer{}
-
-	// Write shebang
-	fmt.Fprintln(writer, "#!/bin/bash")
+// lsfDirectives are the #BSUB lines of a job, without the prefix.
+func lsfDirectives(job *JobSpec) ([]string, error) {
+	specs := job.Specs
+	var d directiveLines
 
 	// Write unrecognized flags (RemainingFlags only contains flags not parsed into typed fields).
 	// Skip any -M flags when enforcement is active: a computed -M will be emitted in the
@@ -584,52 +548,47 @@ func (l *LsfScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string) 
 		if len(excluded) > 0 && flagMatches(flag, "-m") {
 			continue
 		}
-		fmt.Fprintf(writer, "#BSUB %s\n", flag)
+		d.add("%s", flag)
 	}
 
 	// Add job name if specified; for array jobs embed the range inside the name
 	if specs.Control.JobName != "" {
-		if jobSpec.Array != nil {
-			arr := jobSpec.Array
-			r := fmt.Sprintf("[1-%d", arr.Count)
-			if arr.Limit > 0 {
-				r += fmt.Sprintf("%%%d", arr.Limit)
-			}
-			fmt.Fprintf(writer, "#BSUB -J \"%s%s]\"\n", specs.Control.JobName, r)
+		if job.Array != nil {
+			d.add("-J \"%s[%s]\"", specs.Control.JobName, arrayRange(job.Array))
 		} else {
-			fmt.Fprintf(writer, "#BSUB -J %s\n", specs.Control.JobName)
+			d.add("-J %s", specs.Control.JobName)
 		}
 	}
 
 	// Add custom stdout if specified
 	if specs.Control.WorkDir != "" {
-		fmt.Fprintf(writer, "#BSUB -cwd %s\n", directivePath(specs.Control.WorkDir))
+		d.add("-cwd %s", directivePath(specs.Control.WorkDir))
 	}
 	if specs.Control.Stdout != "" {
-		fmt.Fprintf(writer, "#BSUB -o %s\n", directivePath(specs.Control.AbsStdout()))
+		d.add("-o %s", directivePath(specs.Control.AbsStdout()))
 	}
 	if specs.Control.Stderr != "" {
-		fmt.Fprintf(writer, "#BSUB -e %s\n", directivePath(specs.Control.AbsStderr()))
+		d.add("-e %s", directivePath(specs.Control.AbsStderr()))
 	}
 
 	// Add email notifications if specified
 	if specs.Control.EmailOnBegin {
-		fmt.Fprintln(writer, "#BSUB -B")
+		d.add("-B")
 	}
 	if specs.Control.EmailOnEnd {
-		fmt.Fprintln(writer, "#BSUB -N")
+		d.add("-N")
 	}
 	if specs.Control.MailUser != "" {
-		fmt.Fprintf(writer, "#BSUB -u %s\n", specs.Control.MailUser)
+		d.add("-u %s", specs.Control.MailUser)
 	}
 	if specs.Control.Partition != "" {
-		fmt.Fprintf(writer, "#BSUB -q %s\n", specs.Control.Partition)
+		d.add("-q %s", specs.Control.Partition)
 	}
 	if specs.Control.Account != "" {
-		fmt.Fprintf(writer, "#BSUB -P %s\n", specs.Control.Account)
+		d.add("-P %s", specs.Control.Account)
 	}
 	if len(excluded) > 0 {
-		fmt.Fprintf(writer, "#BSUB -m \"all ~%s\"\n", strings.Join(excluded, " ~"))
+		d.add("-m \"all ~%s\"", strings.Join(excluded, " ~"))
 	}
 
 	// Resource directives — only when Spec is available
@@ -687,21 +646,21 @@ func (l *LsfScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string) 
 		case !isMPI:
 			// OpenMP / single-node: -n = total CPUs; span[hosts=1]
 			if rs.CpusPerTask > 0 {
-				fmt.Fprintf(writer, "#BSUB -n %d\n", rs.CpusPerTask)
+				d.add("-n %d", rs.CpusPerTask)
 			}
-			fmt.Fprintf(writer, "#BSUB -R \"span[hosts=1]%s\"\n", memStr)
+			d.add("-R \"span[hosts=1]%s\"", memStr)
 		case tasksPerNode > 0:
 			// MPI/Hybrid with known tasks-per-node: span[ptile=M]
-			fmt.Fprintf(writer, "#BSUB -n %d\n", rs.GetNtasks())
+			d.add("-n %d", rs.GetNtasks())
 			if rs.CpusPerTask > 1 {
-				fmt.Fprintf(writer, "#BSUB -R \"span[ptile=%d] affinity[cores(%d)]%s\"\n",
+				d.add("-R \"span[ptile=%d] affinity[cores(%d)]%s\"",
 					tasksPerNode, rs.CpusPerTask, memStr)
 			} else {
-				fmt.Fprintf(writer, "#BSUB -R \"span[ptile=%d]%s\"\n", tasksPerNode, memStr)
+				d.add("-R \"span[ptile=%d]%s\"", tasksPerNode, memStr)
 			}
 		default:
 			// MPI/Hybrid, free distribution: no Nodes specified, only Ntasks
-			fmt.Fprintf(writer, "#BSUB -n %d\n", rs.GetNtasks())
+			d.add("-n %d", rs.GetNtasks())
 			rStr := ""
 			if rs.CpusPerTask > 1 {
 				rStr = fmt.Sprintf("affinity[cores(%d)]%s", rs.CpusPerTask, memStr)
@@ -709,21 +668,21 @@ func (l *LsfScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string) 
 				rStr = strings.TrimSpace(memStr)
 			}
 			if rStr != "" {
-				fmt.Fprintf(writer, "#BSUB -R \"%s\"\n", rStr)
+				d.add("-R \"%s\"", rStr)
 			}
 		}
 		if rs.Gpu != nil && rs.Gpu.Count > 0 {
 			if rs.Gpu.Type != "" && rs.Gpu.Type != "gpu" {
-				fmt.Fprintf(writer, "#BSUB -gpu \"num=%d:gmodel=%s%s\"\n", rs.Gpu.Count, rs.Gpu.Type, lsfGpuOptions(rs.Gpu))
+				d.add("-gpu \"num=%d:gmodel=%s%s\"", rs.Gpu.Count, rs.Gpu.Type, lsfGpuOptions(rs.Gpu))
 			} else {
-				fmt.Fprintf(writer, "#BSUB -gpu \"num=%d%s\"\n", rs.Gpu.Count, lsfGpuOptions(rs.Gpu))
+				d.add("-gpu \"num=%d%s\"", rs.Gpu.Count, lsfGpuOptions(rs.Gpu))
 			}
 		}
 		if rs.Time > 0 {
-			fmt.Fprintf(writer, "#BSUB -W %s\n", formatLsfTime(rs.Time))
+			d.add("-W %s", formatLsfTime(rs.Time))
 		}
 		if rs.Exclusive {
-			fmt.Fprintln(writer, "#BSUB -x")
+			d.add("-x")
 		}
 		// -M: only emitted when the cluster is configured to enforce memory limits.
 		// The base value depends on enforcement semantics:
@@ -747,59 +706,12 @@ func (l *LsfScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string) 
 					mBase = memPerSlotMB * totalSlots
 				}
 				mLimit := (mBase*11 + 9) / 10 // ceiling of 110%
-				fmt.Fprintf(writer, "#BSUB -M %dMB\n", mLimit)
+				d.add("-M %dMB", mLimit)
 			}
 		}
 	}
 
-	fmt.Fprintln(writer, "")
-
-	// LSF's native variables do not give the job geometry, so the script exports it.
-	if specs.Spec != nil {
-		writeResourceExports(writer, specs.Spec, jobenv.LSF.Job)
-	}
-	writeLoginNodeExport(writer)
-
-	// Array job: extract input line, set ARRAY_ARGS, and redirect output
-	var arrayRows []HeaderRow
-	if jobSpec.Array != nil {
-		// LSF is 1-indexed; LSB_JOBINDEX maps directly to the sed line number
-		writeArrayBlock(writer, "$LSB_JOBINDEX",
-			jobSpec.Array.InputFile, outputDir, safeJobName(jobSpec.Name),
-			jobSpec.Array.Count, arraySeparateOutput)
-		arrayRows = []HeaderRow{
-			{"Array Job ID", "$LSB_JOBID"},
-			{"Array Index", "$LSB_JOBINDEX"},
-			{"Array File", arrayFileRef},
-			{"Array Args", "$ARRAY_ARGS"},
-		}
-	}
-
-	// Print job information at start
-	writeJobHeader(writer, "$LSB_JOBID", specs, units.FormatTimeDetail, jobSpec.Metadata, arrayRows)
-	fmt.Fprintln(writer, "")
-
-	// Write the command and capture exit code
-	fmt.Fprintln(writer, jobSpec.Command)
-	fmt.Fprintln(writer, "_EXIT_CODE=$?")
-
-	// Print completion info
-	fmt.Fprintln(writer, "")
-	writeJobFooter(writer, "$LSB_JOBID")
-
-	// Self-delete the script after execution (unless in debug mode or KeepScript)
-	if !utils.DebugMode && !jobSpec.KeepScript {
-		fmt.Fprintf(writer, "rm -f %s\n", utils.ShellWord(scriptPath))
-	}
-
-	// Exit with command's exit code
-	fmt.Fprintln(writer, "exit $_EXIT_CODE")
-
-	if err := writeScriptFile(scriptPath, writer.Bytes(), jobSpec.UniqueName); err != nil {
-		return "", NewScriptCreationError(jobSpec.Name, scriptPath, err)
-	}
-
-	return scriptPath, nil
+	return d, nil
 }
 
 // buildLsfDepCondition returns the condition expression for bsub -w, or "" if deps is empty.

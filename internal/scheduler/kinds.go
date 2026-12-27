@@ -23,6 +23,7 @@ type kind struct {
 	prefix       string              // starts its directives, "" when a script holds none
 	controlFlags map[string][]string // the directive flags that set each job control header
 	dependencies []string            // the Dependency types it can express
+	script       scriptParts         // what its job scripts add to the shared text
 }
 
 // kinds are the schedulers, in the order they are looked for on PATH and in a script.
@@ -37,6 +38,10 @@ var kinds = []*kind{
 		prefix:       "#SBATCH",
 		controlFlags: map[string][]string{"#NAME": {"--job-name", "-J"}, "#OUTPUT": {"--output", "-o"}, "#ERROR": {"--error", "-e"}, "#PARTITION": {"--partition", "-p"}, "#ACCOUNT": {"--account", "-A"}},
 		dependencies: []string{DependencyAfterOK, DependencyAfterNotOK, DependencyAfterAny},
+		script: scriptParts{
+			ext: ".sbatch", directives: slurmDirectives,
+			jobID: "$SLURM_JOB_ID", arrayJobID: "$SLURM_ARRAY_JOB_ID", arrayIndex: "$SLURM_ARRAY_TASK_ID",
+		},
 	},
 	{
 		name: SchedulerPBS, submit: "qsub", env: jobenv.PBS,
@@ -47,6 +52,10 @@ var kinds = []*kind{
 		prefix:       "#PBS",
 		controlFlags: map[string][]string{"#NAME": {"-N"}, "#OUTPUT": {"-o"}, "#ERROR": {"-e"}, "#PARTITION": {"-q"}, "#ACCOUNT": {"-A"}},
 		dependencies: []string{DependencyAfterOK, DependencyAfterNotOK, DependencyAfterAny},
+		script: scriptParts{
+			ext: ".pbs", directives: pbsDirectives, setWorkDir: true,
+			jobID: "$PBS_JOBID", arrayJobID: "$PBS_JOBID", arrayIndex: "$PBS_ARRAY_INDEX",
+		},
 	},
 	{
 		name: SchedulerLSF, submit: "bsub", env: jobenv.LSF,
@@ -56,6 +65,10 @@ var kinds = []*kind{
 		prefix:       "#BSUB",
 		controlFlags: map[string][]string{"#NAME": {"-J"}, "#OUTPUT": {"-o"}, "#ERROR": {"-e"}, "#PARTITION": {"-q"}, "#ACCOUNT": {"-P"}},
 		dependencies: []string{DependencyAfterOK, DependencyAfterNotOK, DependencyAfterAny},
+		script: scriptParts{
+			ext: ".lsf", directives: lsfDirectives,
+			jobID: "$LSB_JOBID", arrayJobID: "$LSB_JOBID", arrayIndex: "$LSB_JOBINDEX",
+		},
 	},
 	{
 		// A dependency needs DAGMan, which is out of scope, so none is listed.
@@ -66,6 +79,10 @@ var kinds = []*kind{
 			return (&HTCondorScheduler{}).readLines(path, lines)
 		},
 		parseOnly: ".sub",
+		script: scriptParts{
+			ext: ".sh", submitFile: htcondorSubmitFile, exports: htcondorSpec,
+			jobID: jobAdLabelExpr, arrayIndex: jobAdExpr("ProcId"), arrayLine: "$((" + jobAdExpr("ProcId") + " + 1))",
+		},
 	},
 }
 

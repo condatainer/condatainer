@@ -1,7 +1,6 @@
 package scheduler
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -14,7 +13,6 @@ import (
 	"time"
 
 	"github.com/condatainer/condatainer/internal/scheduler/jobenv"
-	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/condatainer/condatainer/internal/utils/units"
 )
 
@@ -524,58 +522,26 @@ func (p *PbsScheduler) parseSingleResource(res string, rs *ResourceSpec) (used b
 	return false, nil
 }
 
-// CreateScriptWithSpec generates a PBS batch script
+// CreateScriptWithSpec writes the PBS job script and returns its path.
 func (p *PbsScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string) (string, error) {
-	specs := jobSpec.Specs
+	return writeJobScript(kindOf(SchedulerPBS), jobSpec, outputDir)
+}
+
+// pbsDirectives are the #PBS lines of a job, without the prefix.
+func pbsDirectives(job *JobSpec) ([]string, error) {
+	specs := job.Specs
 	if len(specs.Control.ExcludedNodes()) > 0 {
-		return "", fmt.Errorf("%w: PBS has no directive for it; clear scheduler.exclude_nodes and --exclude-nodes to submit", ErrExcludeNodesUnsupported)
+		return nil, fmt.Errorf("%w: PBS has no directive for it; clear scheduler.exclude_nodes and --exclude-nodes to submit", ErrExcludeNodesUnsupported)
 	}
-
-	if err := checkJobLines(jobSpec, outputDir); err != nil {
-		return "", err
-	}
-
-	// Create output directory if specified (scripts still live in outputDir)
-	if outputDir != "" {
-		if err := utils.MkdirAllShared(outputDir); err != nil {
-			return "", NewScriptCreationError(jobSpec.Name, outputDir, err)
-		}
-	}
-
-	// Set log path based on job name; only override if caller requests it or script has no output set
-	// Capture before override: separate output when stderr is explicitly set to a different path
-	arraySeparateOutput := jobSpec.Array != nil && specs.Control.Stderr != "" && specs.Control.Stderr != specs.Control.Stdout
-	if jobSpec.Array != nil {
-		// Array job: silence scheduler output; exec redirect in script body handles per-task logs
-		specs.Control.Stdout = "/dev/null"
-		specs.Control.Stderr = "/dev/null"
-	} else if jobSpec.Name != "" && (jobSpec.OverrideOutput || specs.Control.Stdout == "") {
-		specs.Control.Stdout = filepath.Join(outputDir, fmt.Sprintf("%s.log", safeJobName(jobSpec.Name)))
-	}
-	if specs.Control.Stderr == "" && specs.Control.Stdout != "" {
-		specs.Control.Stderr = specs.Control.Stdout
-	}
-
-	// Generate script filename
-	scriptName := "job.pbs"
-	if jobSpec.Name != "" {
-		scriptName = fmt.Sprintf("%s.pbs", safeJobName(jobSpec.Name))
-	}
-
-	scriptPath := filepath.Join(outputDir, scriptName)
-
-	writer := &bytes.Buffer{}
-
-	// Write shebang
-	fmt.Fprintln(writer, "#!/bin/bash")
+	var d directiveLines
 
 	// Write the directives not consumed by Spec or Control
 	for _, flag := range specs.RemainingFlags {
-		fmt.Fprintf(writer, "#PBS %s\n", flag)
+		d.add("%s", flag)
 	}
 	// The job gets the whole submit environment. A script's own -v only adds.
 	if !slices.Contains(specs.RemainingFlags, "-V") {
-		fmt.Fprintln(writer, "#PBS -V")
+		d.add("-V")
 	}
 
 	// Write RuntimeConfig directives
@@ -586,23 +552,23 @@ func (p *PbsScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string) 
 		if len(jobName) > 15 {
 			jobName = jobName[:15]
 		}
-		fmt.Fprintf(writer, "#PBS -N %s\n", jobName)
+		d.add("-N %s", jobName)
 	}
 	// One file for both streams is -j oe. Two -o and -e of one path make the later copy replace the earlier.
 	mergeOutput := ctrl.Stdout != "" && ctrl.AbsStdout() == ctrl.AbsStderr()
 	if ctrl.Stdout != "" {
-		fmt.Fprintf(writer, "#PBS -o %s\n", directivePath(ctrl.AbsStdout()))
+		d.add("-o %s", directivePath(ctrl.AbsStdout()))
 	}
 	if mergeOutput {
-		fmt.Fprintln(writer, "#PBS -j oe")
+		d.add("-j oe")
 	} else if ctrl.Stderr != "" {
-		fmt.Fprintf(writer, "#PBS -e %s\n", directivePath(ctrl.AbsStderr()))
+		d.add("-e %s", directivePath(ctrl.AbsStderr()))
 	}
 	if ctrl.Partition != "" {
-		fmt.Fprintf(writer, "#PBS -q %s\n", ctrl.Partition)
+		d.add("-q %s", ctrl.Partition)
 	}
 	if ctrl.Account != "" {
-		fmt.Fprintf(writer, "#PBS -A %s\n", ctrl.Account)
+		d.add("-A %s", ctrl.Account)
 	}
 
 	// Write ResourceSpec directives (only when the resources parsed)
@@ -610,14 +576,13 @@ func (p *PbsScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string) 
 		rs := specs.Spec
 
 		// Generate select= directive when node count or task distribution is specified.
-		// Multi-chunk (when Ntasks % Nodes != 0) is handled below at line 541.
 		if rs.TasksPerNode > 0 || rs.Nodes > 0 {
 			nodes := rs.Nodes
 			if nodes <= 0 {
 				// Nodes unspecified: safe to default to 1 for single-rank jobs.
 				// Multi-rank jobs need an explicit node count to distribute correctly.
 				if rs.IsMPI() {
-					return "", fmt.Errorf("PBS needs a node count when ranks per node is set (%d ranks, no nodes)", rs.GetNtasks())
+					return nil, fmt.Errorf("PBS needs a node count when ranks per node is set (%d ranks, no nodes)", rs.GetNtasks())
 				}
 				nodes = 1
 			}
@@ -636,7 +601,7 @@ func (p *PbsScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string) 
 			//   - Otherwise the remainder nodes have one rank more than the others, and a node with no rank is left out.
 			if rs.Ntasks > 0 && nodes > 0 && rs.Ntasks%nodes != 0 {
 				if rs.Gpu != nil && rs.Gpu.Count > 0 {
-					return "", fmt.Errorf("PBS GPU jobs need the same ranks on every node (%d ranks over %d nodes)", rs.Ntasks, nodes)
+					return nil, fmt.Errorf("PBS GPU jobs need the same ranks on every node (%d ranks over %d nodes)", rs.Ntasks, nodes)
 				}
 				bigTasks := (rs.Ntasks + nodes - 1) / nodes
 				bigNodes := rs.Ntasks / bigTasks
@@ -658,7 +623,7 @@ func (p *PbsScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string) 
 				if smallTasks > 0 {
 					chunks += "+" + pbsSelectChunkBody(smallNodes, cpuPerTask*smallTasks, smallTasks, memFor(smallTasks), rs.SelectExtra)
 				}
-				fmt.Fprintf(writer, "#PBS -l select=%s\n", chunks)
+				d.add("-l select=%s", chunks)
 			} else {
 				// Uniform distribution: single-chunk select=.
 				if tasksPerNode <= 0 {
@@ -688,7 +653,7 @@ func (p *PbsScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string) 
 				if rs.SelectExtra != "" {
 					selectParts = append(selectParts, rs.SelectExtra)
 				}
-				fmt.Fprintf(writer, "#PBS -l %s\n", strings.Join(selectParts, ":"))
+				d.add("-l %s", strings.Join(selectParts, ":"))
 			}
 		} else {
 			// TasksPerNode=0 and Nodes=0: either an unparsed multi-chunk job
@@ -706,10 +671,10 @@ func (p *PbsScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string) 
 				// Ranks with no node count: one chunk per rank, placed as the site's default place says.
 				if ranks := rs.GetNtasks(); ranks > 1 {
 					if rs.Gpu != nil && rs.Gpu.Count > 0 {
-						return "", fmt.Errorf("PBS GPU jobs need a node count (%d ranks, no nodes)", ranks)
+						return nil, fmt.Errorf("PBS GPU jobs need a node count (%d ranks, no nodes)", ranks)
 					}
 					cpuPerTask := max(rs.CpusPerTask, 1)
-					fmt.Fprintf(writer, "#PBS -l select=%s\n", pbsSelectChunkBody(ranks, cpuPerTask, 1, rs.GetMemPerTaskMB(), rs.SelectExtra))
+					d.add("-l select=%s", pbsSelectChunkBody(ranks, cpuPerTask, 1, rs.GetMemPerTaskMB(), rs.SelectExtra))
 				} else {
 					// Single task (Ntasks=0 or 1): default to select=1.
 					cpuPerTask := rs.CpusPerTask
@@ -735,19 +700,19 @@ func (p *PbsScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string) 
 					if rs.SelectExtra != "" {
 						selectParts = append(selectParts, rs.SelectExtra)
 					}
-					fmt.Fprintf(writer, "#PBS -l %s\n", strings.Join(selectParts, ":"))
+					d.add("-l %s", strings.Join(selectParts, ":"))
 				}
 			}
 		}
 
 		if rs.Time > 0 {
-			fmt.Fprintf(writer, "#PBS -l walltime=%s\n", units.FormatHMS(rs.Time))
+			d.add("-l walltime=%s", units.FormatHMS(rs.Time))
 		}
 		hasPlace := slices.ContainsFunc(specs.RemainingFlags, func(flag string) bool {
 			return strings.HasPrefix(flag, "-l ") && strings.Contains(flag, "place=")
 		})
 		if rs.Exclusive && !hasPlace {
-			fmt.Fprintln(writer, "#PBS -l place=excl")
+			d.add("-l place=excl")
 		}
 	}
 
@@ -763,73 +728,18 @@ func (p *PbsScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string) 
 		if ctrl.EmailOnFail {
 			mailOpts += "a"
 		}
-		fmt.Fprintf(writer, "#PBS -m %s\n", mailOpts)
+		d.add("-m %s", mailOpts)
 	}
 	if ctrl.MailUser != "" {
-		fmt.Fprintf(writer, "#PBS -M %s\n", ctrl.MailUser)
+		d.add("-M %s", ctrl.MailUser)
 	}
 
 	// Array directive
-	if jobSpec.Array != nil {
-		arr := jobSpec.Array
-		r := fmt.Sprintf("1-%d", arr.Count)
-		if arr.Limit > 0 {
-			r += fmt.Sprintf("%%%d", arr.Limit)
-		}
-		fmt.Fprintf(writer, "#PBS -J %s\n", r)
+	if job.Array != nil {
+		d.add("-J %s", arrayRange(job.Array))
 	}
 
-	fmt.Fprintln(writer, "")
-
-	// PBS has no directive for the working directory, and a job starts in the home directory.
-	if specs.Control.WorkDir != "" {
-		fmt.Fprintf(writer, "cd %s || exit 1\n\n", utils.ShellQuote(specs.Control.WorkDir))
-	}
-
-	if specs.Spec != nil {
-		writeResourceExports(writer, specs.Spec, jobenv.PBS.Job)
-	}
-	writeLoginNodeExport(writer)
-
-	// Array job: extract input line, set ARRAY_ARGS, and redirect output
-	var arrayRows []HeaderRow
-	if jobSpec.Array != nil {
-		writeArrayBlock(writer, "$PBS_ARRAY_INDEX",
-			jobSpec.Array.InputFile, outputDir, safeJobName(jobSpec.Name),
-			jobSpec.Array.Count, arraySeparateOutput)
-		arrayRows = []HeaderRow{
-			{"Array Job ID", "$PBS_JOBID"},
-			{"Array Index", "$PBS_ARRAY_INDEX"},
-			{"Array File", arrayFileRef},
-			{"Array Args", "$ARRAY_ARGS"},
-		}
-	}
-
-	// Print job information at start
-	writeJobHeader(writer, "$PBS_JOBID", specs, units.FormatTimeDetail, jobSpec.Metadata, arrayRows)
-	fmt.Fprintln(writer, "")
-
-	// Write the command and capture exit code
-	fmt.Fprintln(writer, jobSpec.Command)
-	fmt.Fprintln(writer, "_EXIT_CODE=$?")
-
-	// Print completion info
-	fmt.Fprintln(writer, "")
-	writeJobFooter(writer, "$PBS_JOBID")
-
-	// Self-delete the script after execution (unless in debug mode or KeepScript)
-	if !utils.DebugMode && !jobSpec.KeepScript {
-		fmt.Fprintf(writer, "rm -f %s\n", utils.ShellWord(scriptPath))
-	}
-
-	// Exit with command's exit code
-	fmt.Fprintln(writer, "exit $_EXIT_CODE")
-
-	if err := writeScriptFile(scriptPath, writer.Bytes(), jobSpec.UniqueName); err != nil {
-		return "", NewScriptCreationError(jobSpec.Name, scriptPath, err)
-	}
-
-	return scriptPath, nil
+	return d, nil
 }
 
 // pbsSelectChunkBody builds the body of a single PBS select chunk (without the "select=" prefix).

@@ -227,6 +227,8 @@ Both sides.
 
 - `kinds` is the one list of schedulers, in search order. A new scheduler is a row in it.
   - `jobenv` keeps its own list, since it may import no other package. A test holds the two together.
+- One function writes every job script, and a row supplies only what its scheduler does differently.
+  - A fix to the shared text reaches the schedulers that nobody here can run.
 
 ## Settings
 

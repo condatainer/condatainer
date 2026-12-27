@@ -12,8 +12,6 @@ import (
 	"time"
 
 	"github.com/condatainer/condatainer/internal/scheduler/jobenv"
-	"github.com/condatainer/condatainer/internal/utils"
-	"github.com/condatainer/condatainer/internal/utils/units"
 )
 
 // HTCondorScheduler implements the Scheduler interface for HTCondor
@@ -389,196 +387,112 @@ func htcondorFullEnv(flags []string) []string {
 	return append(rest, full)
 }
 
-// CreateScriptWithSpec generates an HTCondor submit description file and wrapper script
+// CreateScriptWithSpec writes the job script and the submit file that names it, and returns the submit file's path.
 func (h *HTCondorScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string) (string, error) {
-	specs := jobSpec.Specs
+	return writeJobScript(kindOf(SchedulerHTCondor), jobSpec, outputDir)
+}
 
-	if err := checkJobLines(jobSpec, outputDir); err != nil {
-		return "", err
+// htcondorSpec is what an HTCondor job exports: always one rank on one node, with the memory of that rank.
+func htcondorSpec(rs *ResourceSpec) *ResourceSpec {
+	one := &ResourceSpec{Nodes: 1, TasksPerNode: 1}
+	if rs != nil {
+		one.CpusPerTask = rs.CpusPerTask
+		one.MemPerNodeMB = rs.GetMemPerTaskMB()
 	}
+	return one
+}
 
-	// Create output directory if specified
-	if outputDir != "" {
-		if err := utils.MkdirAllShared(outputDir); err != nil {
-			return "", NewScriptCreationError(jobSpec.Name, outputDir, err)
-		}
-	}
-
-	// Generate safe name for files
-	name := "job"
-	if jobSpec.Name != "" {
-		name = safeJobName(jobSpec.Name)
-	}
-
-	// Set log path based on job name; only override if caller requests it or script has no output set
-	// Capture before override: separate output when stderr is explicitly set to a different path
-	arraySeparateOutput := jobSpec.Array != nil && specs.Control.Stderr != "" && specs.Control.Stderr != specs.Control.Stdout
-	if jobSpec.Array != nil {
-		// Array job: the wrapper script redirects each task's output
-		specs.Control.Stdout = ""
-		specs.Control.Stderr = ""
-	} else if jobSpec.Name != "" && (jobSpec.OverrideOutput || specs.Control.Stdout == "") {
-		specs.Control.Stdout = filepath.Join(outputDir, fmt.Sprintf("%s.log", name))
-	}
-	if specs.Control.Stderr == "" && specs.Control.Stdout != "" {
-		specs.Control.Stderr = specs.Control.Stdout
-	}
-
-	// === Create wrapper bash script ===
-	shPath := filepath.Join(outputDir, fmt.Sprintf("%s.sh", name))
-	subPath := filepath.Join(outputDir, fmt.Sprintf("%s.sub", name))
-	shWriter := &bytes.Buffer{}
-	fmt.Fprintln(shWriter, "#!/bin/bash")
-	fmt.Fprintln(shWriter, "")
-
-	// HTCondor is always single-node; synthesize a ResourceSpec with Nodes=1,
-	// TasksPerNode=1, and copy CpusPerTask/MemPerNodeMB from the actual spec if available.
-	htcRS := &ResourceSpec{Nodes: 1, TasksPerNode: 1}
-	if specs.Spec != nil {
-		htcRS.CpusPerTask = specs.Spec.CpusPerTask
-		htcRS.MemPerNodeMB = specs.Spec.GetMemPerTaskMB()
-	}
-
-	// The nested "condatainer run <bash_script>" cannot re-read HTCondor specs (they live in the
-	// .sub file, not the bash script), so the script exports them.
-	writeResourceExports(shWriter, htcRS, jobenv.HTCondor.Job)
-	writeLoginNodeExport(shWriter)
-
-	// Array job: extract input line, set ARRAY_ARGS, and redirect output. ProcId is 0-based.
-	var arrayRows []HeaderRow
-	if jobSpec.Array != nil {
-		writeArrayBlock(shWriter, "$(("+jobAdExpr("ProcId")+" + 1))",
-			jobSpec.Array.InputFile, outputDir, name,
-			jobSpec.Array.Count, arraySeparateOutput)
-		arrayRows = []HeaderRow{
-			{"Array Index", jobAdExpr("ProcId")},
-			{"Array File", arrayFileRef},
-			{"Array Args", "$ARRAY_ARGS"},
-		}
-	}
-
-	// Print job information at start
-	writeJobHeader(shWriter, jobAdLabelExpr, specs, units.FormatTimeDetail, jobSpec.Metadata, arrayRows)
-	fmt.Fprintln(shWriter, "")
-
-	// Write the command and capture exit code
-	fmt.Fprintln(shWriter, jobSpec.Command)
-	fmt.Fprintln(shWriter, "_EXIT_CODE=$?")
-
-	// Print completion info
-	fmt.Fprintln(shWriter, "")
-	writeJobFooter(shWriter, jobAdLabelExpr)
-
-	// Every task of an array reads the one script, so no task may remove it.
-	if !utils.DebugMode && !jobSpec.KeepScript && jobSpec.Array == nil {
-		fmt.Fprintf(shWriter, "\n# Self-dispose\nrm -f %s\n", utils.ShellWords([]string{shPath, subPath}))
-	}
-	fmt.Fprintln(shWriter, "exit $_EXIT_CODE")
-
-	// === Create HTCondor submit file ===
-	subWriter := &bytes.Buffer{}
+// htcondorSubmitFile is the submit file of a job that runs script.
+func htcondorSubmitFile(job *JobSpec, script string) []byte {
+	specs := job.Specs
+	w := &bytes.Buffer{}
 
 	// Write submit file header
-	fmt.Fprintln(subWriter, "# HTCondor Submit File")
-	fmt.Fprintln(subWriter, "universe = vanilla")
-	fmt.Fprintf(subWriter, "executable = %s\n", shPath)
-	fmt.Fprintln(subWriter, "transfer_executable = false")
+	fmt.Fprintln(w, "# HTCondor Submit File")
+	fmt.Fprintln(w, "universe = vanilla")
+	fmt.Fprintf(w, "executable = %s\n", script)
+	fmt.Fprintln(w, "transfer_executable = false")
 	if specs.Control.WorkDir != "" {
-		fmt.Fprintf(subWriter, "initialdir = %s\n", specs.Control.WorkDir)
+		fmt.Fprintf(w, "initialdir = %s\n", specs.Control.WorkDir)
 	}
-	fmt.Fprintln(subWriter, "")
+	fmt.Fprintln(w, "")
 
 	// Write unrecognized flags (RemainingFlags only contains flags not parsed into typed fields)
 	for _, flag := range htcondorFullEnv(specs.RemainingFlags) {
-		fmt.Fprintf(subWriter, "%s\n", flag)
+		fmt.Fprintf(w, "%s\n", flag)
 	}
 
 	// Write resource specifications
 	if specs.Control.JobName != "" {
-		fmt.Fprintf(subWriter, "+JobName = \"%s\"\n", specs.Control.JobName)
+		fmt.Fprintf(w, "+JobName = \"%s\"\n", specs.Control.JobName)
 	}
 	if specs.Control.Partition != "" {
-		fmt.Fprintf(subWriter, "accounting_group = %s\n", specs.Control.Partition)
+		fmt.Fprintf(w, "accounting_group = %s\n", specs.Control.Partition)
 	}
 	if nodes := specs.Control.ExcludedNodes(); len(nodes) > 0 {
 		clauses := make([]string, len(nodes))
 		for i, n := range nodes {
 			clauses[i] = fmt.Sprintf("(Machine != %q)", n)
 		}
-		fmt.Fprintf(subWriter, "requirements = %s\n", strings.Join(clauses, " && "))
+		fmt.Fprintf(w, "requirements = %s\n", strings.Join(clauses, " && "))
 	}
 
 	// Output/error/log
-	if jobSpec.Array != nil {
-		// Array job: silence scheduler output; exec redirect in the wrapper handles per-task logs
-		fmt.Fprintln(subWriter, "output = /dev/null")
-		fmt.Fprintln(subWriter, "error = /dev/null")
-	} else {
-		if specs.Control.Stdout != "" {
-			fmt.Fprintf(subWriter, "output = %s\n", specs.Control.AbsStdout())
-		}
-		if specs.Control.Stderr != "" {
-			fmt.Fprintf(subWriter, "error = %s\n", specs.Control.AbsStderr())
-		}
+	if specs.Control.Stdout != "" {
+		fmt.Fprintf(w, "output = %s\n", specs.Control.AbsStdout())
 	}
-	condorLogPath := filepath.Join(outputDir, fmt.Sprintf("%s.condor.log", name))
-	fmt.Fprintf(subWriter, "log = %s\n", condorLogPath)
+	if specs.Control.Stderr != "" {
+		fmt.Fprintf(w, "error = %s\n", specs.Control.AbsStderr())
+	}
+	fmt.Fprintf(w, "log = %s.condor.log\n", strings.TrimSuffix(script, ".sh"))
 
 	// Resource directives -- only when Spec is available
 	if specs.Spec != nil {
 		if specs.Spec.CpusPerTask > 0 {
-			fmt.Fprintf(subWriter, "request_cpus = %d\n", specs.Spec.CpusPerTask)
+			fmt.Fprintf(w, "request_cpus = %d\n", specs.Spec.CpusPerTask)
 		}
 		// The one rank's memory, whether the spec gave it per node or per CPU.
 		if mem := specs.Spec.GetMemPerTaskMB(); mem > 0 {
-			fmt.Fprintf(subWriter, "request_memory = %d\n", mem)
+			fmt.Fprintf(w, "request_memory = %d\n", mem)
 		}
 		if specs.Spec.Gpu != nil && specs.Spec.Gpu.Count > 0 {
-			fmt.Fprintf(subWriter, "request_gpus = %d\n", specs.Spec.Gpu.Count)
+			fmt.Fprintf(w, "request_gpus = %d\n", specs.Spec.Gpu.Count)
 		}
 		if specs.Spec.Time > 0 {
 			secs := int64(specs.Spec.Time.Seconds())
-			fmt.Fprintf(subWriter, "+MaxRuntime = %d\n", secs)
+			fmt.Fprintf(w, "+MaxRuntime = %d\n", secs)
 		}
 	}
 
 	// Email notifications
 	if specs.Control.EmailOnBegin || specs.Control.EmailOnEnd || specs.Control.EmailOnFail {
 		if specs.Control.EmailOnBegin && specs.Control.EmailOnEnd && specs.Control.EmailOnFail {
-			fmt.Fprintln(subWriter, "notification = Always")
+			fmt.Fprintln(w, "notification = Always")
 		} else if specs.Control.EmailOnEnd {
-			fmt.Fprintln(subWriter, "notification = Complete")
+			fmt.Fprintln(w, "notification = Complete")
 		} else if specs.Control.EmailOnFail {
-			fmt.Fprintln(subWriter, "notification = Error")
+			fmt.Fprintln(w, "notification = Error")
 		}
 	} else {
-		fmt.Fprintln(subWriter, "notification = Never")
+		fmt.Fprintln(w, "notification = Never")
 	}
 	if specs.Control.MailUser != "" {
-		fmt.Fprintf(subWriter, "notify_user = %s\n", specs.Control.MailUser)
+		fmt.Fprintf(w, "notify_user = %s\n", specs.Control.MailUser)
 	}
 
 	// Queue directive
-	fmt.Fprintln(subWriter, "")
-	if jobSpec.Array != nil {
-		if jobSpec.Array.Limit > 0 {
+	fmt.Fprintln(w, "")
+	if job.Array != nil {
+		if job.Array.Limit > 0 {
 			// At most this many jobs of the cluster are in the queue at once.
-			fmt.Fprintf(subWriter, "max_materialize = %d\n", jobSpec.Array.Limit)
+			fmt.Fprintf(w, "max_materialize = %d\n", job.Array.Limit)
 		}
-		fmt.Fprintf(subWriter, "queue %d\n", jobSpec.Array.Count)
+		fmt.Fprintf(w, "queue %d\n", job.Array.Count)
 	} else {
-		fmt.Fprintln(subWriter, "queue")
+		fmt.Fprintln(w, "queue")
 	}
 
-	if err := writeScriptFile(shPath, shWriter.Bytes(), jobSpec.UniqueName); err != nil {
-		return "", NewScriptCreationError(jobSpec.Name, shPath, err)
-	}
-	if err := writeJobFile(subPath, subWriter.Bytes(), jobSpec.UniqueName); err != nil {
-		os.Remove(shPath) // the name is not this job's: the next one takes it whole
-		return "", NewScriptCreationError(jobSpec.Name, subPath, err)
-	}
-
-	return subPath, nil
+	return w.Bytes()
 }
 
 // Submit submits an HTCondor job. Any dependency is refused: see kinds.

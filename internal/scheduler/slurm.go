@@ -1,7 +1,6 @@
 package scheduler
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -15,7 +14,6 @@ import (
 
 	"github.com/condatainer/condatainer/internal/scheduler/jobenv"
 	"github.com/condatainer/condatainer/internal/settings"
-	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/condatainer/condatainer/internal/utils/units"
 )
 
@@ -527,70 +525,37 @@ func (s *SlurmScheduler) parseResourceSpec(directives []string) (*ResourceSpec, 
 	return rs, unconsumed, nil
 }
 
-// CreateScriptWithSpec generates a SLURM batch script
-// Returns the script path or any critical error.
+// CreateScriptWithSpec writes the SLURM job script and returns its path.
 func (s *SlurmScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string) (string, error) {
-	specs := jobSpec.Specs
+	return writeJobScript(kindOf(SchedulerSLURM), jobSpec, outputDir)
+}
 
-	if err := checkJobLines(jobSpec, outputDir); err != nil {
-		return "", err
-	}
-
-	// Create output directory if specified (scripts still live in outputDir)
-	if outputDir != "" {
-		if err := utils.MkdirAllShared(outputDir); err != nil {
-			return "", NewScriptCreationError(jobSpec.Name, outputDir, err)
-		}
-	}
-
-	// Set log path based on job name; only override if caller requests it or script has no output set
-	// Capture before override: separate output when stderr is explicitly set to a different path
-	arraySeparateOutput := jobSpec.Array != nil && specs.Control.Stderr != "" && specs.Control.Stderr != specs.Control.Stdout
-	if jobSpec.Array != nil {
-		// Array job: silence scheduler output; exec redirect in script body handles per-task logs
-		specs.Control.Stdout = "/dev/null"
-		specs.Control.Stderr = "/dev/null"
-	} else if jobSpec.Name != "" && (jobSpec.OverrideOutput || specs.Control.Stdout == "") {
-		specs.Control.Stdout = filepath.Join(outputDir, fmt.Sprintf("%s.log", safeJobName(jobSpec.Name)))
-	}
-	if specs.Control.Stderr == "" && specs.Control.Stdout != "" {
-		specs.Control.Stderr = specs.Control.Stdout
-	}
-
-	// Generate script filename
-	scriptName := "job.sbatch"
-	if jobSpec.Name != "" {
-		scriptName = fmt.Sprintf("%s.sbatch", safeJobName(jobSpec.Name))
-	}
-
-	scriptPath := filepath.Join(outputDir, scriptName)
-
-	writer := &bytes.Buffer{}
-
-	// Write shebang
-	fmt.Fprintln(writer, "#!/bin/bash")
+// slurmDirectives are the #SBATCH lines of a job, without the prefix.
+func slurmDirectives(job *JobSpec) ([]string, error) {
+	specs := job.Specs
+	var d directiveLines
 
 	// Write the directives not consumed by Spec or Control, with
 	// the environment directive replaced by one that copies everything.
 	kept, export := slurmFullEnv(specs.RemainingFlags)
 	for _, flag := range kept {
-		fmt.Fprintf(writer, "#SBATCH %s\n", flag)
+		d.add("%s", flag)
 	}
-	fmt.Fprintf(writer, "#SBATCH %s\n", export)
+	d.add("%s", export)
 
 	// Write RuntimeConfig directives
 	ctrl := specs.Control
 	if ctrl.JobName != "" {
-		fmt.Fprintf(writer, "#SBATCH --job-name=%s\n", ctrl.JobName)
+		d.add("--job-name=%s", ctrl.JobName)
 	}
 	if ctrl.WorkDir != "" {
-		fmt.Fprintf(writer, "#SBATCH --chdir=%s\n", directivePath(ctrl.WorkDir))
+		d.add("--chdir=%s", directivePath(ctrl.WorkDir))
 	}
 	if ctrl.Stdout != "" {
-		fmt.Fprintf(writer, "#SBATCH --output=%s\n", directivePath(ctrl.AbsStdout()))
+		d.add("--output=%s", directivePath(ctrl.AbsStdout()))
 	}
 	if ctrl.Stderr != "" {
-		fmt.Fprintf(writer, "#SBATCH --error=%s\n", directivePath(ctrl.AbsStderr()))
+		d.add("--error=%s", directivePath(ctrl.AbsStderr()))
 	}
 	if (ctrl.EmailOnBegin || ctrl.EmailOnEnd || ctrl.EmailOnFail) && !hasFlag(specs.RemainingFlags, "--mail-type") {
 		var mailTypes []string
@@ -603,19 +568,19 @@ func (s *SlurmScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string
 		if ctrl.EmailOnFail {
 			mailTypes = append(mailTypes, "FAIL")
 		}
-		fmt.Fprintf(writer, "#SBATCH --mail-type=%s\n", strings.Join(mailTypes, ","))
+		d.add("--mail-type=%s", strings.Join(mailTypes, ","))
 	}
 	if ctrl.MailUser != "" {
-		fmt.Fprintf(writer, "#SBATCH --mail-user=%s\n", ctrl.MailUser)
+		d.add("--mail-user=%s", ctrl.MailUser)
 	}
 	if ctrl.Partition != "" {
-		fmt.Fprintf(writer, "#SBATCH --partition=%s\n", ctrl.Partition)
+		d.add("--partition=%s", ctrl.Partition)
 	}
 	if ctrl.Account != "" {
-		fmt.Fprintf(writer, "#SBATCH --account=%s\n", ctrl.Account)
+		d.add("--account=%s", ctrl.Account)
 	}
 	if nodes := ctrl.ExcludedNodes(); len(nodes) > 0 {
-		fmt.Fprintf(writer, "#SBATCH --exclude=%s\n", strings.Join(nodes, ","))
+		d.add("--exclude=%s", strings.Join(nodes, ","))
 	}
 
 	// Write ResourceSpec directives (only when the resources parsed)
@@ -624,15 +589,15 @@ func (s *SlurmScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string
 
 		if !rs.IsMPI() {
 			// Pure OpenMP: pin to 1 node and 1 task so --mem is unambiguous.
-			fmt.Fprintf(writer, "#SBATCH --nodes=1\n")
-			fmt.Fprintf(writer, "#SBATCH --ntasks=1\n")
+			d.add("--nodes=1")
+			d.add("--ntasks=1")
 			if rs.CpusPerTask > 0 {
-				fmt.Fprintf(writer, "#SBATCH --cpus-per-task=%d\n", rs.CpusPerTask)
+				d.add("--cpus-per-task=%d", rs.CpusPerTask)
 			}
 		} else {
-			fmt.Fprintf(writer, "#SBATCH --ntasks=%d\n", rs.GetNtasks())
+			d.add("--ntasks=%d", rs.GetNtasks())
 			if rs.Nodes > 0 {
-				fmt.Fprintf(writer, "#SBATCH --nodes=%d\n", rs.Nodes)
+				d.add("--nodes=%d", rs.Nodes)
 			}
 			// Calculate and enforce TasksPerNode when both Nodes and Ntasks are set
 			tasksPerNode := rs.TasksPerNode
@@ -641,95 +606,41 @@ func (s *SlurmScheduler) CreateScriptWithSpec(jobSpec *JobSpec, outputDir string
 				tasksPerNode = (rs.GetNtasks() + rs.Nodes - 1) / rs.Nodes
 			}
 			if tasksPerNode > 0 {
-				fmt.Fprintf(writer, "#SBATCH --ntasks-per-node=%d\n", tasksPerNode)
+				d.add("--ntasks-per-node=%d", tasksPerNode)
 			}
 			if rs.CpusPerTask > 0 {
-				fmt.Fprintf(writer, "#SBATCH --cpus-per-task=%d\n", rs.CpusPerTask)
+				d.add("--cpus-per-task=%d", rs.CpusPerTask)
 			}
 		}
 
 		if emitMem.Get() {
 			if rs.MemPerCpuMB > 0 {
-				fmt.Fprintf(writer, "#SBATCH --mem-per-cpu=%dmb\n", rs.MemPerCpuMB)
+				d.add("--mem-per-cpu=%dmb", rs.MemPerCpuMB)
 			} else if rs.MemPerNodeMB > 0 {
-				fmt.Fprintf(writer, "#SBATCH --mem=%dmb\n", rs.MemPerNodeMB)
+				d.add("--mem=%dmb", rs.MemPerNodeMB)
 			}
 		}
 		if rs.Time > 0 {
-			fmt.Fprintf(writer, "#SBATCH --time=%s\n", formatSlurmTimeSpec(rs.Time))
+			d.add("--time=%s", formatSlurmTimeSpec(rs.Time))
 		}
 		if rs.Gpu != nil && rs.Gpu.Count > 0 {
 			if rs.Gpu.Type != "" && rs.Gpu.Type != "gpu" {
-				fmt.Fprintf(writer, "#SBATCH --gpus-per-node=%s:%d\n", rs.Gpu.Type, rs.Gpu.Count)
+				d.add("--gpus-per-node=%s:%d", rs.Gpu.Type, rs.Gpu.Count)
 			} else {
-				fmt.Fprintf(writer, "#SBATCH --gpus-per-node=%d\n", rs.Gpu.Count)
+				d.add("--gpus-per-node=%d", rs.Gpu.Count)
 			}
 		}
 		if rs.Exclusive {
-			fmt.Fprintln(writer, "#SBATCH --exclusive")
+			d.add("--exclusive")
 		}
 	}
 
 	// Array directive
-	if jobSpec.Array != nil {
-		arr := jobSpec.Array
-		r := fmt.Sprintf("1-%d", arr.Count)
-		if arr.Limit > 0 {
-			r += fmt.Sprintf("%%%d", arr.Limit)
-		}
-		fmt.Fprintf(writer, "#SBATCH --array=%s\n", r)
+	if job.Array != nil {
+		d.add("--array=%s", arrayRange(job.Array))
 	}
 
-	fmt.Fprintln(writer, "")
-
-	if specs.Spec != nil {
-		writeResourceExports(writer, specs.Spec, jobenv.Slurm.Job)
-	}
-	writeLoginNodeExport(writer)
-
-	// Array job: extract input line, set ARRAY_ARGS, and redirect output
-	var arrayRows []HeaderRow
-	if jobSpec.Array != nil {
-		writeArrayBlock(writer, "$SLURM_ARRAY_TASK_ID",
-			jobSpec.Array.InputFile, outputDir, safeJobName(jobSpec.Name),
-			jobSpec.Array.Count, arraySeparateOutput)
-		arrayRows = []HeaderRow{
-			{"Array Job ID", "$SLURM_ARRAY_JOB_ID"},
-			{"Array Index", "$SLURM_ARRAY_TASK_ID"},
-			{"Array File", arrayFileRef},
-			{"Array Args", "$ARRAY_ARGS"},
-		}
-	}
-
-	// Print job information at start
-	jobIDVar := "$SLURM_JOB_ID"
-	if jobSpec.Array != nil {
-		jobIDVar = "$SLURM_ARRAY_JOB_ID"
-	}
-	writeJobHeader(writer, jobIDVar, specs, units.FormatTimeDetail, jobSpec.Metadata, arrayRows)
-	fmt.Fprintln(writer, "")
-
-	// Write the command and capture exit code
-	fmt.Fprintln(writer, jobSpec.Command)
-	fmt.Fprintln(writer, "_EXIT_CODE=$?")
-
-	// Print completion info
-	fmt.Fprintln(writer, "")
-	writeJobFooter(writer, jobIDVar)
-
-	// Self-dispose: remove this script file (unless in debug mode or KeepScript)
-	if !utils.DebugMode && !jobSpec.KeepScript {
-		fmt.Fprintf(writer, "rm -f %s\n", utils.ShellWord(scriptPath))
-	}
-
-	// Exit with command's exit code
-	fmt.Fprintln(writer, "exit $_EXIT_CODE")
-
-	if err := writeScriptFile(scriptPath, writer.Bytes(), jobSpec.UniqueName); err != nil {
-		return "", NewScriptCreationError(jobSpec.Name, scriptPath, err)
-	}
-
-	return scriptPath, nil
+	return d, nil
 }
 
 // buildSlurmDepFlag returns the --dependency flag string for sbatch, or "" if deps is empty.

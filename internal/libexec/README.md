@@ -54,6 +54,7 @@ The self-provisioned toolchain: one directory holding micromamba and the Apptain
 - A package already at the version to install is left alone, and `--force` reinstalls it.
   - A release is named by its Apptainer version alone, so the bundle also compares the archive's sha256, recorded in `MANIFEST.json`.
   - A rebuilt archive of the same version is installed. A bundle with no recorded archive is kept on its version.
+  - A bundle that misses a file is installed again, so a plain update repairs it.
 - A failed update leaves the previous manifest. Running it again repairs the install. `.prev/` is not a rollback: nothing reads it back.
 - **Micromamba.** The standalone release for this platform is downloaded and checked beside `bin/micromamba`, then renamed over it.
 - **Release lookups.** The GitHub API limits a request with no login by address.

@@ -82,8 +82,8 @@ func bundleArch() (string, error) {
 
 // installBundle downloads the bundle for this architecture, checks it and
 // installs it into target. version is empty for the newest release, or a full or partial version.
-//   - An installed bundle is kept unless force is set, when it has the release's Apptainer version and the same archive.
-//     A bundle installed with no recorded archive is kept on its version alone.
+//   - An installed bundle is kept unless force is set, when it has every file, the release's Apptainer version and the same archive.
+//     A bundle installed with no recorded archive is kept without comparing archives.
 //   - The archive is checked against its published sha256 before anything is unpacked.
 //   - It is unpacked into target/.staging and checked against the version floors before any installed file changes.
 //   - Files of the previous bundle that the new one lacks are removed, and every other file in target is left alone.
@@ -122,7 +122,7 @@ func installBundle(ctx context.Context, target, version string, force bool) erro
 	if err != nil {
 		return err
 	}
-	if !force && previous.Apptainer == apptainerVersion && (previous.Archive == "" || previous.Archive == digest) {
+	if !force && previous.Apptainer == apptainerVersion && (previous.Archive == "" || previous.Archive == digest) && complete(target, previous) {
 		if err := CheckFloor(ctx, filepath.Join(target, "bin", "apptainer"), "apptainer"); errors.Is(err, ErrUnsupportedLibc) {
 			return err
 		}
@@ -164,6 +164,16 @@ func installBundle(ctx context.Context, target, version string, force bool) erro
 	}
 	utils.PrintMessage("Installed apptainer %s.", apptainerVersion)
 	return nil
+}
+
+// complete reports whether every file that m lists is in target.
+func complete(target string, m manifest) bool {
+	for name := range m.Files {
+		if _, err := os.Lstat(filepath.Join(target, filepath.FromSlash(name))); err != nil {
+			return false
+		}
+	}
+	return true
 }
 
 // assetURL returns the download URL of the release asset called name, or "".

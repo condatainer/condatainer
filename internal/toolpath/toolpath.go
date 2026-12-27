@@ -101,10 +101,13 @@ func floorProblem(name, path string) string {
 	kind := "floor:" + name
 	reason, ok := cacheGet(kind, path)
 	if !ok {
-		if err := libexec.CheckFloor(context.Background(), path, name); err != nil {
+		err := libexec.CheckFloor(context.Background(), path, name)
+		if err != nil {
 			reason = err.Error()
 		}
-		cachePut(kind, path, reason)
+		if err == nil || errors.Is(err, libexec.ErrBelowFloor) {
+			cachePut(kind, path, reason)
+		}
 	}
 	floors.Store(path, reason)
 	return reason
@@ -147,8 +150,8 @@ func toolDirOf(bin string) string {
 					dir = filepath.Join(strings.TrimSpace(v), filepath.Base(path), "bin")
 				}
 			}
+			cachePut("bundled", path, dir)
 		}
-		cachePut("bundled", path, dir)
 	}
 	bundled.Store(path, dir)
 	return dir

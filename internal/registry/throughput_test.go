@@ -138,3 +138,18 @@ func TestNilThroughputGuardIsANoOp(t *testing.T) {
 		t.Errorf("a push with no guard was blocked: %v", err)
 	}
 }
+
+// The wait after a rate limit says nothing about the link, so it is not measured as upload time.
+func TestThroughputGuardIgnoresARateLimitWait(t *testing.T) {
+	const wait = 300 * time.Millisecond
+	policy := newTestPolicy()
+	policy.sleep = func(context.Context, time.Duration) error { time.Sleep(wait); return nil }
+	ctx := withRetryPolicy(t.Context(), policy.retryPolicy)
+	ctx = withThroughputGuard(ctx, &throughputGuard{budget: wait / 2})
+	path := writeArtifact(t, t.TempDir(), "sample.sqf", "abcdefghij")
+	blobs := &flakyBlobs{memoryBlobs: newMemoryBlobs(), refusals: 1}
+
+	if _, err := pushArtifactLayers(ctx, blobs, path, MediaTypeOverlayBlob, 4); err != nil {
+		t.Errorf("a push that waited out a rate limit was refused: %v", err)
+	}
+}

@@ -79,7 +79,6 @@ func pushArtifactLayers(ctx context.Context, blobs blobPusher, path, mediaType s
 			return nil, fmt.Errorf("cannot upload part %d of %d of %s: %w", i+1, count, name, err)
 		}
 
-		started := time.Now()
 		desc, present, err := pushRange(ctx, blobs, f, offset, bytes,
 			name+fmt.Sprintf(chunkSuffix, i), mediaType, probe, i+1, count)
 		if err != nil {
@@ -91,11 +90,6 @@ func pushArtifactLayers(ctx context.Context, blobs blobPusher, path, mediaType s
 				logging.FromContext(ctx).Warn(fmt.Sprintf("Upload cancelled after %d of %s", i, utils.Count(count, "part")))
 			}
 			return nil, fmt.Errorf("cannot upload part %d of %d of %s: %w", i+1, count, name, err)
-		}
-		if !present {
-			// Only what was actually transferred. A layer the registry already
-			// had returns at once and would otherwise read as infinite bandwidth.
-			guard.observe(bytes, time.Since(started))
 		}
 		if i == 0 {
 			probe = present
@@ -157,7 +151,13 @@ func pushRange(ctx context.Context, blobs blobPusher, f *os.File, offset, size i
 				}
 				reader = progress
 			}
-			if err := blobs.Push(ctx, desc, reader); err != nil && !errors.Is(err, errdef.ErrAlreadyExists) {
+			started := time.Now()
+			switch err := blobs.Push(ctx, desc, reader); {
+			case err == nil:
+				// Only an upload that went through is measured, without the
+				// digest pass or the wait after a refused attempt.
+				throughputGuardFrom(ctx).observe(size, time.Since(started))
+			case !errors.Is(err, errdef.ErrAlreadyExists):
 				return err
 			}
 			if progress != nil {

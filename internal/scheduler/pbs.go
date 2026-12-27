@@ -809,6 +809,21 @@ func (p *PbsScheduler) openDependencies(ctx context.Context, deps []Dependency) 
 	return open, nil
 }
 
+// pbsLimitedArray matches an array directive of tasks 1 to N with a limit, the form of --array-limit.
+var pbsLimitedArray = regexp.MustCompile(`(?m)^#PBS (-J 1-(?:[2-9]|[1-9][0-9]+)%[1-9][0-9]*)$`)
+
+// limitedPbsArray returns the array option of a job script that has a limit, or "".
+func limitedPbsArray(scriptPath string) string {
+	data, err := os.ReadFile(scriptPath)
+	if err != nil {
+		return ""
+	}
+	if m := pbsLimitedArray.FindSubmatch(data); m != nil {
+		return string(m[1])
+	}
+	return ""
+}
+
 // Submit submits a job with qsub and returns its ID.
 func (p *PbsScheduler) Submit(ctx context.Context, scriptPath string, deps []Dependency) (string, error) {
 	if err := CheckDependencies(SchedulerPBS, deps); err != nil {
@@ -828,9 +843,11 @@ func (p *PbsScheduler) Submit(ctx context.Context, scriptPath string, deps []Dep
 	// Execute qsub
 	output, err := runCommand(ctx, "PBS", "submit", p.qsubBin, args...)
 	if err != nil {
-		// Every range written is valid, so what an older PBS refuses in it is the %limit.
+		// The range is valid without its %limit, so the limit is what this PBS refuses.
 		if strings.Contains(string(output), "illegal -J value") {
-			return "", fmt.Errorf("%w: this PBS is too old for it; submit without --array-limit", ErrArrayLimitUnsupported)
+			if limited := limitedPbsArray(scriptPath); limited != "" {
+				return "", fmt.Errorf("%w: qsub refused %q", ErrArrayLimitUnsupported, limited)
+			}
 		}
 		return "", NewSubmissionError("PBS", filepath.Base(scriptPath), string(output), err)
 	}

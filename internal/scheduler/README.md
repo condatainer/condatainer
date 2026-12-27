@@ -355,7 +355,8 @@ Both sides.
 ## Arrays
 
 - PBS Pro 19.0.0 refuses a limit, `-J 1-5%2`, and OpenPBS 23.06.06 takes and obeys it. The first version with it is not known.
-  - The version is not checked. `qsub` refuses with `illegal -J value`, and the error says to submit without the limit.
+  - The version is not checked. `qsub` refuses with `illegal -J value`, and the error names the limit.
+  - `qsub` says the same for a wrong range, so the limit is named only when the range is right without it. Any other refusal is shown in PBS's words.
   - The limit is never dropped, since the user set it to protect something.
 - Both refuse a range of one task, `-J 1-1`. An `--array` file of one line is submitted as a plain job.
 - `PBS_JOBID` is the ID of the task, `7[2].server`. `PBS_ARRAY_ID` is the array's, `7[].server`, the ID `qsub` printed.
@@ -434,7 +435,6 @@ Both sides.
 - An array keeps its `.sh` and `.sub`, since every task reads the one script and none knows it is the last.
 - The limit of an array is `max_materialize`, the jobs of a cluster in the queue at once. It needs no setup by the site, as `concurrency_limits` would.
 - A dependency is not supported, since that would need DAGMan.
-
 - An array was run with a limit and without one. The limit held, every task ran, and a task that ended first left the script for the rest.
 
 ## Jobs and cancel

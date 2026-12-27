@@ -137,13 +137,22 @@ func TestPbsArrayRange(t *testing.T) {
 	}
 }
 
-func TestPbsTooOldForAnArrayLimit(t *testing.T) {
-	qsub := filepath.Join(t.TempDir(), "qsub")
+// qsub says the same for any -J it refuses, so the limit is named only when the script has one.
+func TestPbsRefusesAnArray(t *testing.T) {
+	dir := t.TempDir()
+	qsub, script := filepath.Join(dir, "qsub"), filepath.Join(dir, "j.pbs")
 	if err := os.WriteFile(qsub, []byte("#!/bin/sh\necho 'qsub: illegal -J value' >&2\nexit 2\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := NewPbsScheduler(qsub).Submit(context.Background(), "j.pbs", nil); !errors.Is(err, ErrArrayLimitUnsupported) {
-		t.Errorf("err = %v, want ErrArrayLimitUnsupported", err)
+	for line, limit := range map[string]bool{"-J 1-5%2": true, "-J 1-12%3": true, "-J 5-1": false, "-J 5-1%2": false, "-J 1-1%2": false} {
+		if err := os.WriteFile(script, []byte("#!/bin/bash\n#PBS "+line+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_, err := NewPbsScheduler(qsub).Submit(context.Background(), script, nil)
+		var refused *SubmissionError
+		if errors.Is(err, ErrArrayLimitUnsupported) != limit || errors.As(err, &refused) == limit {
+			t.Errorf("%s: err = %v, want the limit named: %v", line, err, limit)
+		}
 	}
 }
 

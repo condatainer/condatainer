@@ -52,6 +52,13 @@ func runProjectIgnore(cmd *cobra.Command, args []string, remove, list bool) erro
 	if err != nil {
 		return err
 	}
+	if !list {
+		held, err := lock.Hold(cmd.Context(), root)
+		if err != nil {
+			return err
+		}
+		defer held.Close() //nolint:errcheck
+	}
 	stored, err := lock.ReadIgnoreList(root)
 	if err != nil {
 		return err

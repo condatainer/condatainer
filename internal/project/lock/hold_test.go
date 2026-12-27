@@ -53,9 +53,10 @@ func TestAWaitingWriterCanBeInterrupted(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer held.Close()
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	ctx, cancel := context.WithCancel(t.Context())
+	time.AfterFunc(20*time.Millisecond, cancel)
 	defer cancel()
-	if _, _, err := LoadForWrite(ctx, root); !errors.Is(err, context.DeadlineExceeded) {
+	if _, _, err := LoadForWrite(ctx, root); !errors.Is(err, context.Canceled) {
 		t.Errorf("err = %v, want the context's", err)
 	}
 }

@@ -33,7 +33,7 @@
 
 ## Changing the lock
 
-- A command that changes the lock holds a file lock from before it reads `lock.json` until it has published.
+- A command that changes `lock.json` or `ignore` holds a file lock from before it reads the file until it has written it.
   - Two commands that each read first would publish over one another's pins, and pruning would delete an entry the other had written and not yet pinned.
 - A second command waits. Scripts pin several overlays in parallel, and a refusal would make each one retry.
 - `registry push` holds it for one recorded location at a time. An upload can take hours.

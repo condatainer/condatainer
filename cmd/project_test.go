@@ -299,7 +299,7 @@ func TestCommandsThatChangeTheLockWait(t *testing.T) {
 	root := newProject(t)
 	for _, args := range [][]string{
 		{"lock"}, {"pin", "star/2.7.11b"}, {"unpin", "star/2.7.11b"}, {"set-match", "identity"},
-		{"registry", "set", "ghcr.io/lab/project"}, {"registry", "unset"},
+		{"registry", "set", "ghcr.io/lab/project"}, {"registry", "unset"}, {"ignore", "old.sh"},
 	} {
 		_, held, err := lock.LoadForWrite(t.Context(), root)
 		if err != nil {

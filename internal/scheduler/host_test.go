@@ -54,6 +54,39 @@ func TestKindInsideJob(t *testing.T) {
 	}
 }
 
+// The job's scheduler is read from its variables, so a container and a node without a scheduler command know it.
+func TestJobKind(t *testing.T) {
+	ClearActiveScheduler()
+	t.Cleanup(ClearActiveScheduler)
+	clearJobEnvVars(t)
+	if k, id := JobKind(), CurrentJobID(); k != nil || id != "" {
+		t.Errorf("outside a job: %v, %q", k, id)
+	}
+	for typ, want := range map[SchedulerType]string{SchedulerSLURM: "7", SchedulerPBS: "7.srv", SchedulerLSF: "7", SchedulerHTCondor: "42"} {
+		clearJobEnvVars(t)
+		value := want
+		if typ == SchedulerHTCondor {
+			value = writeJobAd(t)
+		}
+		t.Setenv(KindOf(typ).env.Job, value)
+		if k, id := JobKind(), CurrentJobID(); k != KindOf(typ) || id != want {
+			t.Errorf("in a job of %s: %v, %q; want %q", typ, k, id, want)
+		}
+	}
+
+	t.Setenv("SLURM_JOB_ID", "7")
+	t.Setenv("PBS_JOBID", "8.srv")
+	SetActiveScheduler(newPbsClient("/x/qsub"))
+	if id := CurrentJobID(); id != "8.srv" {
+		t.Errorf("CurrentJobID = %q; want the active scheduler's", id)
+	}
+	clearJobEnvVars(t)
+	t.Setenv("SLURM_JOB_ID", "7")
+	if id := CurrentJobID(); id != "7" {
+		t.Errorf("CurrentJobID = %q; want the job's, not the active scheduler's", id)
+	}
+}
+
 func TestFindSearchesPathInOrder(t *testing.T) {
 	withHost(t, "condor_submit")
 	if s, err := Find(); err != nil || s.Kind().Type != SchedulerHTCondor {

@@ -139,9 +139,10 @@ Both sides.
   - Each is exported under its short name and as `CNT_<name>`. `OMP_NUM_THREADS` is not one of them.
   - A job with no parsed spec exports nothing.
   - One `unset` line of every name and its `CNT_` copy comes first, so a layout variable the submitting shell had, and this job leaves out, does not survive.
+- Which scheduler can be used and which scheduler's job this is are two questions. `Find` answers the first from the commands on `PATH`, `JobKind` the second from the job's variables.
+  - A container in a job, and a compute node at some sites, have no scheduler command. The job's ID and resources are still needed there: a build job knows its own lock by the ID.
 - `CurrentJobResources` reads the CPUs, the memory and the GPUs. The rank count is `CNT_NRANK` first, then the scheduler's variables.
-  - It reads the `CNT_` copies first, so a user's own `NCPU` cannot change what is read. Only then does it ask the active scheduler.
-  - A container in a job has no scheduler binary and so no active scheduler. It reads the variables of the scheduler whose job variables are set.
+  - It reads the `CNT_` copies first, so a user's own `NCPU` cannot change what is read. Only then does it read the scheduler's own variables.
   - The exports describe the job as submitted. `CNT_JOB_ID` records which job that is, as the value of the scheduler's variable that every job has.
   - A job that a script inside another job submits by hand inherits the other job's exports. They are not read, since `CNT_JOB_ID` differs. Its shell still holds them under the short names until a run sets its own.
   - An `srun` or `mpiexec` step inherits them too, and a step with another shape reads the job's values.

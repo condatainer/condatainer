@@ -430,17 +430,30 @@ func ResolveResourceSpec(jobResources *ResourceSpec, scriptSpecs *ScriptSpecs) *
 	return ResolveResourceSpecFrom(GetSpecDefaults(), jobResources, scriptSpecs)
 }
 
-// CurrentJobID returns the job ID of the currently running scheduler job,
-// or "" if not inside a scheduler job or no scheduler is configured.
+// JobKind is the scheduler whose job this process runs in, or nil outside a job.
+//   - It is read from the job's variables, so it is known in a container and on a node that have no scheduler command.
+//   - The active scheduler comes first when the variables of several are set.
+func JobKind() *Kind {
+	if s := ActiveScheduler(); s != nil && s.Kind().InsideJob() {
+		return s.Kind()
+	}
+	for _, k := range kinds {
+		if k.InsideJob() {
+			return k
+		}
+	}
+	return nil
+}
+
+// CurrentJobID is the ID of the job this process runs in, the one Submit returned, or "" outside a job.
 func CurrentJobID() string {
-	if s := ActiveScheduler(); s != nil {
-		return s.Kind().JobID()
+	if k := JobKind(); k != nil {
+		return k.JobID()
 	}
 	return ""
 }
 
-// IsInsideJob checks if we're currently running inside a scheduler job.
-// This is useful to avoid nested job submission.
+// IsInsideJob reports whether this process runs in a job of any scheduler.
 func IsInsideJob() bool {
 	for _, s := range jobenv.Schedulers {
 		if _, ok := os.LookupEnv(s.Job); ok {

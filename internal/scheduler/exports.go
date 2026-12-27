@@ -149,26 +149,15 @@ func exportedInt(name string) *int {
 
 // CurrentJobResources returns the CPUs, memory and GPUs of the job CondaTainer runs in, or nil outside a job.
 //   - The CNT_ variables a CondaTainer job script exports come first, whichever scheduler ran the job, when they are this job's.
-//   - Otherwise the active scheduler's own variables are read, or those of the scheduler whose job variables are set.
+//   - Otherwise the variables of the scheduler whose job this is are read.
 //   - Ntasks is the rank count the scheduler reports, 0 when it does not say.
 func CurrentJobResources() *ResourceSpec {
 	if res := resourcesFromExports(); res != nil {
 		res.Ntasks = jobRankCount()
 		return res
 	}
-	if sched := ActiveScheduler(); sched != nil {
-		return sched.Kind().Resources()
-	}
-	return jobEnvResources()
-}
-
-// jobEnvResources reads the resources from the variables of the scheduler whose job this is, for a process that has no active scheduler.
-//   - A container in a job has no scheduler binary, and the job's variables are still in its environment.
-func jobEnvResources() *ResourceSpec {
-	for _, k := range kinds {
-		if _, ok := os.LookupEnv(k.env.Job); ok {
-			return k.Resources()
-		}
+	if k := JobKind(); k != nil {
+		return k.Resources()
 	}
 	return nil
 }

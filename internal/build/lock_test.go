@@ -15,7 +15,6 @@ import (
 // lockScheduler is a SLURM that answers for the jobs it is told about and submits job "77". Nothing else of it is reached.
 type lockScheduler struct {
 	scheduler.Client
-	current   string
 	jobs      map[string]scheduler.JobState
 	submitErr error
 	atSubmit  func()
@@ -23,10 +22,7 @@ type lockScheduler struct {
 }
 
 func (s *lockScheduler) Kind() *scheduler.Kind {
-	k := *scheduler.KindOf(scheduler.SchedulerSLURM)
-	k.JobID = func() string { return s.current }
-	k.Resources = func() *scheduler.ResourceSpec { return nil }
-	return &k
+	return scheduler.KindOf(scheduler.SchedulerSLURM)
 }
 
 func (s *lockScheduler) States(_ context.Context, ids []string) (map[string]scheduler.JobState, error) {
@@ -236,19 +232,26 @@ func TestSubmissionLocksTheTarget(t *testing.T) {
 	}
 }
 
-// A local build holds a lock of its own, and a job takes over the one it was submitted under.
+// A local build holds a lock of its own, and a job takes over the one it was submitted under, also on a node with no scheduler command.
 func TestABuildHoldsTheLock(t *testing.T) {
 	for name, tc := range map[string]struct {
 		job       string
+		noCommand bool
 		submitted *BuildLockInfo
 		runner    string
 	}{
-		"local": {runner: "local"},
-		"a job": {job: "77", submitted: &BuildLockInfo{Runner: "SLURM", JobID: "77"}, runner: "SLURM"},
+		"local":                 {runner: "local"},
+		"a job":                 {job: "77", submitted: &BuildLockInfo{Runner: "SLURM", JobID: "77"}, runner: "SLURM"},
+		"a job, without sbatch": {job: "77", noCommand: true, submitted: &BuildLockInfo{Runner: "SLURM", JobID: "77"}, runner: "SLURM"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			sched := &lockScheduler{current: tc.job, jobs: map[string]scheduler.JobState{"77": scheduler.JobRunning}}
-			useScheduler(t, sched)
+			if tc.job != "" {
+				t.Setenv("SLURM_JOB_ID", tc.job)
+			}
+			useScheduler(t, &lockScheduler{jobs: map[string]scheduler.JobState{"77": scheduler.JobRunning}})
+			if tc.noCommand {
+				scheduler.ClearActiveScheduler()
+			}
 			imagesDir, target := lockTarget(t)
 			if tc.submitted != nil {
 				leaveLock(t, target, *tc.submitted, false)

@@ -245,13 +245,13 @@ func (bg *BuildGraph) waitsForJob(obj *BuildObject, jobs map[string]bool) bool {
 func (bg *BuildGraph) dependencyPlan(obj *BuildObject) (map[string]plannedDep, bool) {
 	planned := make(map[string]plannedDep)
 	for _, raw := range obj.Dependencies() {
-		requested, constrained := raw, raw
+		requested := raw
 		if !module.IsPathDep(raw) {
 			parsed, err := module.ParseDep(raw)
 			if err != nil {
 				continue
 			}
-			requested, constrained = parsed.NameVersion(), parsed.String()
+			requested = parsed.NameVersion()
 		}
 		if depObj, inGraph := bg.graph[bg.nodeName(raw)]; inGraph && !bg.installedAlready(depObj) {
 			dep, ok := depObj.plannedAs()
@@ -261,7 +261,11 @@ func (bg *BuildGraph) dependencyPlan(obj *BuildObject) (map[string]plannedDep, b
 			planned[requested] = dep
 			continue
 		}
-		if _, _, err := readDependencyManifest(constrained); err != nil {
+		paths, err := dependencyOverlays([]string{raw})
+		if err != nil || paths[0] == "" {
+			return nil, false
+		}
+		if _, err := meta.ReadManifest(paths[0]); err != nil {
 			return nil, false
 		}
 	}

@@ -35,7 +35,9 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
   - A root was resolved from what a person typed, so it is not listed again.
   - A moving version is fine here: a data recipe's `#DEP:` is build history and never enters the equivalence key, and each artifact records the release it mounted.
   - `min=` or `max=` on a data dependency is refused when the plan resolves it. A data name's last part is a label, and the text cannot tell `grch38/genome/gencode` from `ubuntu24/r/4.6.1`.
-- The dependency edge in the keys is read from the image that was mounted, so it never records a tool that did not run.
+- The dependency edge in the keys is read from the image that is mounted, so it never records a tool that did not run.
+  - The keys and the capsule are taken before the recipe runs, since another process may replace a dependency during a long build.
+  - A dependency that cannot be read stops the build. One with no manifest is recorded as unrecorded.
 - A build's `#DEP:` is a `name/version`, never a path. A running script's may be either.
   - A running script mounts what it names and records nothing.
   - A build's declaration becomes an edge in an artifact that must mean the same thing on another machine, and a path is neither resolvable there nor a key anything can regenerate.

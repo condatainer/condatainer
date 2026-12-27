@@ -1,48 +1,39 @@
 package build
 
 import (
+	"errors"
 	"fmt"
+	"path/filepath"
 
 	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/module"
-	"github.com/condatainer/condatainer/internal/runtime/container"
+	"github.com/condatainer/condatainer/internal/utils"
 )
 
-// dependencyOverlays resolves each build dependency to the overlay providing it, to mount while the recipe runs.
+// dependencyOverlays finds the overlay that provides each build dependency, or "" for one that is not installed.
+//   - A name is the nearest copy of the installed release. A path is taken as a path.
 func dependencyOverlays(dependencies []string) ([]string, error) {
-	if len(dependencies) == 0 {
-		return nil, nil
-	}
-
-	releases := make([]string, len(dependencies))
-	for i, dep := range dependencies {
-		releases[i] = installedRelease(dep)
-	}
-	paths, err := releasePaths(releases)
-	if err != nil {
-		return nil, fmt.Errorf("failed to resolve dependency paths: %w", err)
-	}
-	return paths, nil
-}
-
-// releasePaths finds the installed overlay of each exact release, the nearest copy. A path is taken as a path.
-func releasePaths(releases []string) ([]string, error) {
 	scan, err := image.ScanOverlays(image.ScanOptions{})
 	if err != nil {
 		return nil, err
 	}
 	installed := image.FirstPaths(scan)
-	paths := make([]string, len(releases))
-	for i, release := range releases {
-		if path, ok := installed[module.Normalize(release)]; ok && !module.IsPathDep(release) {
-			paths[i] = path
+	paths := make([]string, len(dependencies))
+	for i, dep := range dependencies {
+		if !module.IsPathDep(dep) {
+			paths[i] = installed[module.Normalize(installedRelease(dep))]
 			continue
 		}
-		resolved, err := container.ResolveOverlayPaths([]string{release})
+		path, err := filepath.Abs(dep)
 		if err != nil {
 			return nil, err
 		}
-		paths[i] = resolved[0]
+		if err := utils.CheckFile(path); errors.Is(err, utils.ErrFileNotFound) {
+			continue
+		} else if err != nil {
+			return nil, fmt.Errorf("dependency %s %w", path, err)
+		}
+		paths[i] = path
 	}
 	return paths, nil
 }

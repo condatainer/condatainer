@@ -166,9 +166,10 @@ type BuildObject struct {
 	// What the build learned once its sources and dependencies were known.
 	keys         meta.Keys
 	dependencies []meta.Dependency
-	// depImagePaths is the image each recorded edge's keys were read from, so
-	// the capsule is composed from the same file rather than from a second
-	// name resolution that could land elsewhere.
+	// depOverlays is the image of each dependency, in their order, "" for one not
+	// installed. The recipe runs with these, and depImagePaths holds them by the
+	// name each recorded edge has.
+	depOverlays        []string
 	depImagePaths      map[string]string
 	provenanceComplete *bool
 	buildTools         meta.BuildTools

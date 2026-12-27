@@ -13,6 +13,7 @@ package capsule
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -138,14 +139,22 @@ func composeOne(dest string, dep Dep, open func(Dep) (string, func(), error)) (c
 
 	// The dependency's own closure, copied across rather than re-derived.
 	inherited, err := os.ReadDir(filepath.Join(source, DirName))
-	if err == nil {
-		for _, sub := range inherited {
-			if !sub.IsDir() {
-				continue
-			}
-			if err := copyTree(filepath.Join(source, DirName, sub.Name()), filepath.Join(dest, sub.Name())); err != nil {
-				return false, err
-			}
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return false, fmt.Errorf("cannot read provenance from %s: %w", dep.Name, err)
+	}
+	held := make(map[string]bool, len(inherited))
+	for _, sub := range inherited {
+		if !sub.IsDir() {
+			continue
+		}
+		if err := copyTree(filepath.Join(source, DirName, sub.Name()), filepath.Join(dest, sub.Name())); err != nil {
+			return false, err
+		}
+		held[sub.Name()] = true
+	}
+	for _, below := range record.Manifest.Dependencies {
+		if !below.Identity.Empty() && !held[EntryName(below.Name, below.Identity.Digest())] {
+			return false, fmt.Errorf("%w: %s holds no records of its dependency %s", ErrInvalid, dep.Name, below.Name)
 		}
 	}
 

@@ -121,7 +121,7 @@ What CondaTainer embeds in an image: what it says it is, what loading it does to
 - It is composed, not traversed: a capsule is the union of each direct dependency's sources and that dependency's own capsule.
   - Completeness is inductive. If every dependency's capsule is complete, the union is.
   - Cycles cannot occur, since a dependency image existed before the artifact that mounts it.
-  - `Validate` still rejects a self-reference. A capsule read from elsewhere is not trusted.
+  - A dependency that holds no records of a recorded dependency of its own, or whose records cannot be read, stops the build.
   - There is no catalog access and no network at build time.
 - `provenance_complete` is inherited. One unrecorded dependency below makes everything above it incomplete.
 - The closure is shallow. Only data has dependencies, so it is a chain through data with apps and OS as leaves.

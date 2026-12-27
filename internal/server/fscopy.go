@@ -141,6 +141,10 @@ func copyFileEntry(ctx context.Context, src, dst string, info os.FileInfo, prese
 			return rerr
 		}
 	}
+	// A network disk may report a full quota only here.
+	if err := out.Close(); err != nil {
+		return err
+	}
 	if preserveTimes {
 		os.Chtimes(dst, info.ModTime(), info.ModTime()) //nolint:errcheck
 	}

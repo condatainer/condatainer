@@ -447,6 +447,7 @@ func rebuild(ctx context.Context, root string, entry *lock.Entry, step Step, mat
 			Sources:     entry.Sources,
 			Deps:        deps,
 			Output:      output,
+			Label:       shownAt(root, step),
 			Answers:     opts.Answers[step.Artifact],
 			CondaSource: condaSource,
 			// Empty for an os/def rebuild (never read) and for the base pin's
@@ -497,6 +498,7 @@ func rebuild(ctx context.Context, root string, entry *lock.Entry, step Step, mat
 			return nil, fail("%v", err)
 		}
 		result.Path = path
+		log.Info(shownAt(root, step)+" installed", "kind", "success")
 		return result, nil
 	}
 
@@ -508,7 +510,20 @@ func rebuild(ctx context.Context, root string, entry *lock.Entry, step Step, mat
 	if candidate.Identity != entry.Identity {
 		result.Found = candidate.Identity
 	}
+	where := " installed"
+	if result.Layout != store.LayoutFlat {
+		where = " installed in the store"
+	}
+	log.Info(step.Name+where+config.LayerNote(result.Path), "kind", "success")
 	return result, nil
+}
+
+// shownAt is what messages call a step: its project path from the working directory, else its name.
+func shownAt(root string, step Step) string {
+	if step.Destination == "" {
+		return step.Name
+	}
+	return utils.WorkingPath(filepath.Join(root, filepath.FromSlash(step.Destination)))
 }
 
 // payloadDrifted reports whether a rebuilt artifact's payload key differs from

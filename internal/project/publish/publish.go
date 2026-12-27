@@ -182,7 +182,7 @@ func Run(ctx context.Context, root string, plan *Plan, opts Options) (*Report, e
 			report.Failures = append(report.Failures, Failure{step, step.Reason})
 			continue
 		case Served, Present:
-			if err := record(root, step); err != nil {
+			if err := record(ctx, root, step); err != nil {
 				report.Failures = append(report.Failures, Failure{step, err.Error()})
 				continue
 			}
@@ -229,7 +229,7 @@ func Run(ctx context.Context, root string, plan *Plan, opts Options) (*Report, e
 			Repository:     strings.TrimRight(registry.TrimBaseScheme(plan.Repository), "/"),
 			ManifestDigest: desc.Digest.String(),
 		}
-		if err := record(root, step); err != nil {
+		if err := record(ctx, root, step); err != nil {
 			report.Failures = append(report.Failures, Failure{step, err.Error()})
 			continue
 		}
@@ -242,16 +242,16 @@ func Run(ctx context.Context, root string, plan *Plan, opts Options) (*Report, e
 	return report, nil
 }
 
-// record appends one artifact's location to the lock, atomically, reloading
-// first so a concurrent writer's pins are not lost.
-func record(root string, step Step) error {
+// record adds one artifact's location to the lock as it stands on disk.
+func record(ctx context.Context, root string, step Step) error {
 	if step.Remote == nil {
 		return nil
 	}
-	current, err := lock.Load(root)
+	current, held, err := lock.LoadForWrite(ctx, root)
 	if err != nil {
 		return err
 	}
+	defer held.Close() //nolint:errcheck
 	if err := current.AddRemote(step.Artifact, *step.Remote); err != nil {
 		return err
 	}

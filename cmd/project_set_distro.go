@@ -45,7 +45,7 @@ func newProjectSelectDistroCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			current, err := lock.Load(root)
+			before, err := lock.Load(root)
 			if err != nil {
 				return err
 			}
@@ -57,10 +57,15 @@ func newProjectSelectDistroCmd() *cobra.Command {
 			if err := lock.CheckDistro(root, target, identity, lock.PinOptions{}); err != nil {
 				return err
 			}
-			standing := &project.Standing{Root: root, Lock: current}
+			standing := &project.Standing{Root: root, Lock: before}
 			if err := confirmDistroChange(cmd.Context(), cmd.ErrOrStderr(), standing.SelectedDistro(), target); err != nil {
 				return err
 			}
+			current, held, err := lock.LoadForWrite(cmd.Context(), root)
+			if err != nil {
+				return err
+			}
+			defer held.Close() //nolint:errcheck
 			var pinned *lock.Pinned
 			if useDefault {
 				pinned, err = lock.UseDefaultDistro(root, current, config.ResolvedDefaultDistro(), lock.PinOptions{})

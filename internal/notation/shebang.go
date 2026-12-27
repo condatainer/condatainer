@@ -3,6 +3,7 @@ package notation
 import (
 	"bytes"
 	"errors"
+	"io"
 	"os"
 	"strings"
 )
@@ -46,7 +47,7 @@ func CheckShebang(script []byte) error {
 	return ErrShebang
 }
 
-// CheckShebangFile applies CheckShebang to the head of a file.
+// CheckShebangFile applies CheckShebang to the head of a file. A file that cannot be read gives that error, not ErrShebang.
 func CheckShebangFile(file string) error {
 	f, err := os.Open(file)
 	if err != nil {
@@ -54,6 +55,9 @@ func CheckShebangFile(file string) error {
 	}
 	defer f.Close()
 	head := make([]byte, 512)
-	n, _ := f.Read(head)
+	n, err := f.Read(head)
+	if err != nil && err != io.EOF {
+		return err
+	}
 	return CheckShebang(head[:n])
 }

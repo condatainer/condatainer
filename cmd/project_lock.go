@@ -87,6 +87,9 @@ func reportLockState(cmd *cobra.Command, result *orchestrate.LockResult, jsonOut
 			utils.PrintMessage("  %s → %s", utils.StyleName(request.Key), utils.StyleWarning("cannot be pinned"))
 		}
 	}
+	for _, key := range result.Repaired {
+		utils.PrintMessage("Copied the files of %s into cnt-lock/ again", utils.StyleName(key))
+	}
 	if len(result.Dropped) > 0 {
 		utils.PrintMessage("Dropped %s no script declares:", utils.Count(len(result.Dropped), "pin"))
 		for _, pin := range result.Dropped {
@@ -120,7 +123,7 @@ func reportLockState(cmd *cobra.Command, result *orchestrate.LockResult, jsonOut
 	for _, reason := range result.NotBuiltHere {
 		utils.PrintWarning("%s", reason)
 	}
-	printChangedFiles(result.ChangedFiles)
+	printChangedFiles(result.Root, result.ChangedFiles)
 	printUnpublishedNote(l, pinned)
 	printWritableOverlays(result.WritableOverlays)
 	printUnpinnedHelperOverlays(result.UnpinnedHelperOverlays)

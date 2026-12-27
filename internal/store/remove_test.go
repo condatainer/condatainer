@@ -94,6 +94,7 @@ func TestDeletionIgnoresACachedVerification(t *testing.T) {
 	if entry, err := FindEntry("star/2.7", query(idA), []string{root}); err != nil || entry.Path != path || entry.Invalid == "" {
 		t.Errorf("entry = %+v, %v, want it invalid", entry, err)
 	}
+	opts.Apply = true
 	report, err = GC(opts)
 	if err != nil || len(report.Collectable) != 0 || len(report.Retained) != 1 || !report.Retained[0].Invalid {
 		t.Errorf("report = %+v, %v, want it retained as invalid", report, err)
@@ -132,6 +133,24 @@ func TestEntryRemoveRefusesAProtectedEntry(t *testing.T) {
 	}
 	if _, err := os.Stat(path); err != nil {
 		t.Errorf("a protected entry was removed: %v", err)
+	}
+}
+
+// A folder this user cannot write is refused by the check too, not only by the removal.
+func TestEntryRemoveRefusesAReadOnlyFolder(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores the mode of a folder")
+	}
+	path := storeEntry(t, t.TempDir(), "star--2.7@aaaaaaaaaaaa.sqf", 8)
+	if err := os.Chmod(filepath.Dir(path), 0o555); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(filepath.Dir(path), 0o755) //nolint:errcheck
+	entry := Entry{Candidate: Candidate{Path: path}}
+	for _, err := range []error{entry.CheckRemovable(), entry.Remove()} {
+		if !errors.Is(err, ErrFolderReadOnly) {
+			t.Errorf("err = %v, want ErrFolderReadOnly", err)
+		}
 	}
 }
 

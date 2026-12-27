@@ -57,6 +57,9 @@ type Verified struct {
 	// entry outside it is unreferenced and may be pruned.
 	Reachable map[string]bool
 
+	// incomplete reports that a pin or an edge leads to records that are not here or do not verify, so Reachable stops short.
+	incomplete bool
+
 	// set is what was read from disk, so a later check can add entries to it without reading the rest again.
 	set *entrySet
 }
@@ -199,6 +202,8 @@ func check(set *entrySet, l *Lock) (*Verified, []Problem) {
 	var edgeProblems []Problem
 	out.Reachable, edgeProblems = reach(out.Entries, out.Roots)
 	problems = append(problems, edgeProblems...)
+	out.incomplete = len(edgeProblems) > 0 ||
+		slices.ContainsFunc(out.Roots, func(root string) bool { return out.Entries[root] == nil })
 
 	// Every architecture the lock covers needs an answer for every pin.
 	for _, arch := range l.Archs {
@@ -262,6 +267,12 @@ func reach(entries map[string]*Entry, roots []string) (map[string]bool, []Proble
 		walk(artifact)
 	}
 	return reachable, problems
+}
+
+// whole reports whether the records of artifact and of everything it was built from are here and verify.
+func (v *Verified) whole(artifact string) bool {
+	_, problems := reach(v.Entries, []string{artifact})
+	return v.Entries[artifact] != nil && len(problems) == 0
 }
 
 // Gap is a pin with no artifact for an architecture.

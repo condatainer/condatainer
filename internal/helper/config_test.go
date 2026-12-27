@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -112,5 +113,23 @@ func TestApplySavedDefaultsWithNothingSavedChangesNothing(t *testing.T) {
 	var opts RunOptions
 	if used := ApplySavedDefaults(helperscript.Header{}, nil, &opts); len(used) != 0 || opts.Resources != nil || opts.Params != nil {
 		t.Errorf("used = %v, opts = %+v; want no change", used, opts)
+	}
+}
+
+// Settings saved at the same moment are all kept.
+func TestSettingsSavedAtOnceAreAllKept(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	keys := []string{"account", "partition", "slot.r", "param.port"}
+	var wg sync.WaitGroup
+	for _, key := range keys {
+		wg.Go(func() {
+			if err := SetHelperConfigKey("igv", key, "x"); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	if cfg, err := LoadHelperConfig("igv"); err != nil || len(cfg) != len(keys) {
+		t.Errorf("saved %v, %v; want %v", cfg, err, keys)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/condatainer/condatainer/internal/artifact/compare"
 	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/image/producer"
 )
@@ -208,6 +209,41 @@ func TestGCApplyDeletesAndReportsWhatItFreed(t *testing.T) {
 	}
 }
 
+// An entry that a deletion was to take and could not is marked, with the reason and what it is.
+func TestGCMarksAFailedDeletion(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores the mode of a folder")
+	}
+	root := t.TempDir()
+	path := storeEntry(t, root, "star--2.7@abc.sqf.local-1"+producer.PreparedSuffix, 64)
+	report, err := GC(GCOptions{Dirs: []string{root}, now: later()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Dir(path)
+	if err := os.Chmod(dir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(dir, 0o755) //nolint:errcheck
+	report, err = GC(GCOptions{Dirs: []string{root}, Apply: true, After: report})
+	if err != nil || len(report.Collectable) != 0 || len(report.Retained) != 1 {
+		t.Fatalf("report = %+v, %v, want the entry kept", report, err)
+	}
+	if kept := report.Retained[0]; !kept.Failed || kept.Root != root || kept.Reason != ErrFolderReadOnly.Error() {
+		t.Errorf("kept = %+v", kept)
+	}
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// An entry the report did not list is kept without being a failure.
+	storeEntry(t, root, "star--2.7@def.sqf.local-1"+producer.PreparedSuffix, 64)
+	report, err = GC(GCOptions{Dirs: []string{root}, Apply: true})
+	if err != nil || len(report.Retained) != 2 || report.Retained[0].Failed || report.Retained[1].Failed {
+		t.Errorf("report = %+v, %v, want two kept for their age", report, err)
+	}
+}
+
 // Deleting across every writable tier by omission is the one thing --apply may
 // not do, and it is refused before anything is opened.
 func TestGCApplyRefusesAnUnscopedRun(t *testing.T) {
@@ -236,6 +272,24 @@ func TestGCSortsBySizeDescending(t *testing.T) {
 	}
 	if report.Collectable[0].Size < report.Collectable[1].Size {
 		t.Errorf("sorted ascending: %d then %d", report.Collectable[0].Size, report.Collectable[1].Size)
+	}
+}
+
+// Only builds and their partial files are entries. A lock or a stray file is not listed, at any age.
+func TestGCListsOnlyEntries(t *testing.T) {
+	root := t.TempDir()
+	storeEntry(t, root, "notes.txt", 8)
+	storeEntry(t, root, "star.sqsh", 8)
+	storeEntry(t, root, "star--2.7@aaaaaaaaaaaa.sqf"+filepath.Ext(producer.Path("x")), 8)
+	broken := storeEntry(t, root, "star.sqf", 8)
+	for _, now := range []time.Time{time.Now(), later()} {
+		report, err := GC(GCOptions{Dirs: []string{root}, now: now})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(report.Collectable) != 0 || len(report.Retained) != 1 || report.Retained[0].Path != broken {
+			t.Errorf("report = %+v, want only the .sqf", report)
+		}
 	}
 }
 
@@ -320,6 +374,51 @@ func TestAgeOfClampsClockSkewToZero(t *testing.T) {
 
 	if age, _ := ageOf(info, now); age != 0 {
 		t.Fatalf("age = %s, want 0 for a timestamp ahead of the clock", age)
+	}
+}
+
+// Verifying an entry reads it, and that read is not a use: neither the report nor
+// the deletion after it keeps the entry for it. A change after the report does.
+func TestGCIgnoresItsOwnReads(t *testing.T) {
+	old := readArtifact
+	defer func() { readArtifact = old }()
+	identity, reads := strings.Repeat("a", 64), 0
+	readArtifact = func(path string) (compare.Artifact, error) {
+		reads++
+		if _, err := os.ReadFile(path); err != nil {
+			return compare.Artifact{}, err
+		}
+		return transactionArtifact("star/2.7", identity), nil
+	}
+	for _, changed := range []bool{false, true} {
+		root := t.TempDir()
+		path := storeEntry(t, root, "star--2.7@aaaaaaaaaaaa.sqf", 1024)
+		opts := GCOptions{Dirs: []string{root}, Grace: 200 * time.Millisecond}
+		time.Sleep(300 * time.Millisecond)
+
+		reads = 0
+		report, err := GC(opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if reads != 1 {
+			t.Errorf("the report read the entry %d times, want only the scan's", reads)
+		}
+		if _, ok := collected(report)[path]; !ok {
+			t.Fatalf("the report kept the entry: %s", retained(report)[path])
+		}
+		if changed {
+			if err := os.WriteFile(path, make([]byte, 2048), 0o664); err != nil {
+				t.Fatal(err)
+			}
+		}
+		opts.Apply, opts.After = true, report
+		if report, err = GC(opts); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := collected(report)[path]; ok == changed {
+			t.Errorf("changed=%v: deleted=%v, kept for %q", changed, ok, retained(report)[path])
+		}
 	}
 }
 

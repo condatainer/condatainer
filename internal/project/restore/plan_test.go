@@ -679,6 +679,47 @@ func TestComputeRefusesToOverwriteAProjectPath(t *testing.T) {
 	}
 }
 
+// A symlink or a folder at a project path is never replaced, so the plan says so before anything is built.
+func TestComputeSkipsAProjectPathThatIsNotAFile(t *testing.T) {
+	for want, place := range map[string]func(at string) error{
+		"a broken symlink is there; remove it first": func(at string) error { return os.Symlink("elsewhere.sqf", at) },
+		"a folder is there; remove it first":         func(at string) error { return os.Mkdir(at, 0o755) },
+	} {
+		root := projectRoot(t)
+		app := newArtifact(t, "tool/1.0", "echo tool\n")
+		l := lock.New()
+		l.Pins[lock.PathPrefix+"tool.sqf"] = pinOf(vendor(t, root, app, "echo tool\n"))
+		if err := place(filepath.Join(root, "tool.sqf")); err != nil {
+			t.Fatal(err)
+		}
+		plan := Compute(root, l, Options{lookup: nothingInstalled, Replace: true})
+		if got := plan.Steps[0].Problems; len(got) != 1 || got[0] != want {
+			t.Errorf("problems = %q, want %q", got, want)
+		}
+	}
+}
+
+// A write-protected file is never replaced, so the plan says so before anything is built, and --replace is not offered.
+func TestComputeSkipsAWriteProtectedProjectPath(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores the write bit")
+	}
+	root := projectRoot(t)
+	app := newArtifact(t, "tool/1.0", "echo tool\n")
+	l := lock.New()
+	l.Pins[lock.PathPrefix+"tool.sqf"] = pinOf(vendor(t, root, app, "echo tool\n"))
+	if err := os.WriteFile(filepath.Join(root, "tool.sqf"), []byte("another"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	for _, replace := range []bool{false, true} {
+		plan := Compute(root, l, Options{lookup: nothingInstalled, Replace: replace})
+		want := "a write-protected file is there"
+		if got := plan.Steps[0].Problems; len(got) != 1 || got[0] != want {
+			t.Errorf("replace %v: problems = %q, want %q", replace, got, want)
+		}
+	}
+}
+
 // Nothing is being replaced when the path already holds the locked artifact.
 func TestComputeReportsNoReplacementWhenAdopting(t *testing.T) {
 	root := projectRoot(t)

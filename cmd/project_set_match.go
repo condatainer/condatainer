@@ -37,10 +37,11 @@ The choice is saved in the lock.`,
 			if err != nil {
 				return err
 			}
-			current, err := lock.Load(root)
+			current, held, err := lock.LoadForWrite(cmd.Context(), root)
 			if err != nil {
 				return err
 			}
+			defer held.Close() //nolint:errcheck
 			current.Match = mode
 			accepted := "Only the pinned builds are accepted"
 			if mode == lock.MatchEquivalence {

@@ -127,17 +127,14 @@ func TestLookupAtReportsAnAbsentPath(t *testing.T) {
 	}
 }
 
-// A symlink is not a regular file. The declared path is where restore writes the
-// artifact, so following a link there would read something the project does not
-// own.
-func TestLookupAtRefusesASymlink(t *testing.T) {
-	path, manifest := packArtifact(t, "combined.sqf", "testdata/combined/1.0", "#TYPE:app\necho one\n")
+// A symlink to the pinned build answers its pin, wherever the overlay is.
+func TestLookupAtFollowsASymlink(t *testing.T) {
+	built, manifest := packArtifact(t, "x.sqf", "testdata/new/1.0", "echo new\n")
 	link := filepath.Join(t.TempDir(), "link.sqf")
-	if err := os.Symlink(path, link); err != nil {
+	if err := os.Symlink(built, link); err != nil {
 		t.Fatal(err)
 	}
-
-	if _, ok := LookupAt(link, manifest.Name, manifest.Keys, MatchIdentity); ok {
-		t.Error("a symlink should not resolve")
+	if got, ok := LookupAt(link, manifest.Name, manifest.Keys, MatchIdentity); !ok || got.Path != link {
+		t.Errorf("LookupAt = %+v, %v, want the link", got, ok)
 	}
 }

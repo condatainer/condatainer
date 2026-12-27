@@ -13,7 +13,6 @@ import (
 
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/config"
-	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/image/producer"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/condatainer/condatainer/internal/utils/units"
@@ -68,6 +67,8 @@ type Retained struct {
 	Basis Basis         `json:"basis,omitempty"`
 	// Invalid marks an entry that could not be verified, so no grace frees it.
 	Invalid bool `json:"invalid,omitempty"`
+	// Failed marks an entry a deletion was to take and did not.
+	Failed bool `json:"failed,omitempty"`
 }
 
 // GCReport is one pass over the selected stores.
@@ -80,6 +81,10 @@ type GCReport struct {
 	Retained    []Retained    `json:"retained,omitempty"`
 	// Reclaimable is the total size of Collectable, whether or not it was freed.
 	Reclaimable int64 `json:"reclaimable"`
+
+	// seen holds each file as it was before this pass read any, and at is when.
+	seen map[string]os.FileInfo
+	at   time.Time
 }
 
 // GCOptions selects the stores and the retention rule.
@@ -92,13 +97,18 @@ type GCOptions struct {
 	Grace time.Duration
 	// Apply deletes rather than reporting. It refuses an empty Dirs.
 	Apply bool
+	// After is the report that was shown for this deletion. Ages are taken from it,
+	// since making it read the entries, which may have refreshed their access times.
+	After *GCReport
 	// now is injected for tests.
 	now time.Time
 }
 
 // GC reports what could be reclaimed from the selected stores, and with Apply set, reclaims it.
 //   - Report and apply are one traversal, so the lock taken to judge an entry is still held when it is unlinked.
-//   - A separate apply run repeats the judgement. The report it was shown may be hours old.
+//   - A separate apply run repeats the judgement, except the ages, which come from the report in After.
+//   - Files are stat'd before the scan reads any, or that read would count as a use.
+//   - Only a deletion reads the file again. A report that did would refresh the access time the next run judges.
 //   - Every uncertainty retains: an entry that cannot be opened, locked, stat'd or validated stays.
 func GC(opts GCOptions) (*GCReport, error) {
 	if opts.Apply && len(opts.Dirs) == 0 {
@@ -108,16 +118,22 @@ func GC(opts GCOptions) (*GCReport, error) {
 	if grace <= 0 {
 		grace = GCGrace()
 	}
-	now := opts.now
-	if now.IsZero() {
-		now = time.Now()
-	}
 	dirs := opts.Dirs
 	if len(dirs) == 0 {
 		dirs = writableRoots()
 	}
 
-	report := &GCReport{Dirs: dirs, Grace: grace, Applied: opts.Apply}
+	now, seen := opts.now, map[string]os.FileInfo(nil)
+	if opts.After != nil {
+		now, seen = opts.After.at, opts.After.seen
+	} else {
+		if now.IsZero() {
+			now = time.Now()
+		}
+		seen = statStores(dirs)
+	}
+
+	report := &GCReport{Dirs: dirs, Grace: grace, Applied: opts.Apply, seen: seen, at: now}
 	verified, invalid := scanByPath(dirs)
 	for _, root := range dirs {
 		storeDir := filepath.Join(root, DirName)
@@ -129,18 +145,29 @@ func GC(opts GCOptions) (*GCReport, error) {
 			continue
 		}
 		for _, entry := range entries {
-			if entry.IsDir() {
+			// A lock, or a file someone left there, is not an entry.
+			if entry.IsDir() || filepath.Ext(entry.Name()) != ".sqf" && !strings.HasSuffix(entry.Name(), producer.PreparedSuffix) {
 				continue
 			}
 			path := filepath.Join(storeDir, entry.Name())
-			collectable, retained := judge(path, root, verified, invalid, grace, now)
+			collectable, retained := judge(path, root, seen[path], verified, invalid, grace, now)
 			if retained != nil {
+				retained.Failed = opts.After != nil && opts.After.collects(path)
 				report.Retained = append(report.Retained, *retained)
 				continue
 			}
 			if opts.Apply {
+				failed := Retained{Path: path, Root: root, Name: collectable.Name, Identity: collectable.Identity, Size: collectable.Size, Failed: true}
+				if !collectable.Staging {
+					if failed.Reason = reread(path, root); failed.Reason != "" {
+						failed.Invalid = true
+						report.Retained = append(report.Retained, failed)
+						continue
+					}
+				}
 				if err := removeLocked(path); err != nil {
-					report.Retained = append(report.Retained, Retained{Path: path, Reason: err.Error()})
+					failed.Reason = "cannot be deleted: " + utils.WithoutPath(err).Error()
+					report.Retained = append(report.Retained, failed)
 					continue
 				}
 				collectable.Removed = true
@@ -156,11 +183,16 @@ func GC(opts GCOptions) (*GCReport, error) {
 	return report, nil
 }
 
+// collects reports whether the report lists path as deletable.
+func (r *GCReport) collects(path string) bool {
+	return slices.ContainsFunc(r.Collectable, func(entry Collectable) bool { return entry.Path == path })
+}
+
 // judge decides one file's fate, returning exactly one of the two.
+//   - before is the file as it was before this client read it, or nil. It gives the age while the file is unchanged.
 //   - An entry the scan could not verify is kept whatever its age. It is a repair job, not garbage.
-//   - An entry about to be collectable is read again from its file, last, since that is the only costly check.
 //   - The lock is the only check that can say "a container is using this" or "someone pinned this".
-func judge(path, root string, verified map[string]Candidate, invalid map[string]string, grace time.Duration, now time.Time) (*Collectable, *Retained) {
+func judge(path, root string, before os.FileInfo, verified map[string]Candidate, invalid map[string]string, grace time.Duration, now time.Time) (*Collectable, *Retained) {
 	info, err := os.Lstat(path)
 	if err != nil {
 		return nil, &Retained{Path: path, Reason: err.Error()}
@@ -180,7 +212,10 @@ func judge(path, root string, verified map[string]Candidate, invalid map[string]
 	keep := func(reason string) *Retained {
 		return &Retained{Path: path, Reason: reason, Root: root, Name: candidate.Name, Identity: candidate.Identity, Size: info.Size()}
 	}
-	age, basis := ageOf(info, now)
+	if before == nil || !unchanged(before, info) {
+		before = info
+	}
+	age, basis := ageOf(before, now)
 	if age < window {
 		kept := keep(fmt.Sprintf("%s is %s old, within the %s grace", basis, units.FormatDuration(age), units.FormatDuration(window)))
 		kept.Age, kept.Basis = age, basis
@@ -190,16 +225,8 @@ func judge(path, root string, verified map[string]Candidate, invalid map[string]
 		return nil, &Retained{Path: path, Reason: "not a store entry"}
 	}
 
-	lock, err := image.AcquireLock(path, true)
-	if err != nil {
+	if err := checkRemovable(path); err != nil {
 		return nil, keep(err.Error())
-	}
-	lock.Close() //nolint:errcheck
-
-	if !staging {
-		if reason := reread(path, root); reason != "" {
-			return nil, &Retained{Path: path, Reason: reason, Invalid: true}
-		}
 	}
 
 	return &Collectable{
@@ -222,6 +249,28 @@ func reread(path, root string) string {
 		return report.Issues[0].Error
 	}
 	return ""
+}
+
+// statStores stats every file in the stores of dirs, by path.
+func statStores(dirs []string) map[string]os.FileInfo {
+	seen := map[string]os.FileInfo{}
+	for _, root := range dirs {
+		entries, _ := os.ReadDir(filepath.Join(root, DirName))
+		for _, entry := range entries {
+			if info, err := entry.Info(); err == nil {
+				seen[filepath.Join(root, DirName, entry.Name())] = info
+			}
+		}
+	}
+	return seen
+}
+
+// unchanged reports whether two stats of a path show one file that was not written, moved or replaced between them.
+// Its access time may differ.
+func unchanged(a, b os.FileInfo) bool {
+	sa, okA := a.Sys().(*syscall.Stat_t)
+	sb, okB := b.Sys().(*syscall.Stat_t)
+	return okA && okB && os.SameFile(a, b) && sa.Mtim == sb.Mtim && sa.Ctim == sb.Ctim
 }
 
 // ageOf is how long ago the file last mattered, from the newest of atime, mtime and ctime.

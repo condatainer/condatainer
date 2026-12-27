@@ -89,6 +89,19 @@ func TestNewLockedObjectBuildsFromTheVendoredRecipe(t *testing.T) {
 	}
 }
 
+// Output is a staging path, so messages use the label the caller gives.
+func TestNewLockedObjectIsCalledByItsLabel(t *testing.T) {
+	spec := lockedSpec(t, lockedRecipe)
+	spec.Label = "overlays/star.sqf"
+	object, err := NewLockedObject(context.Background(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := object.Label(); got != spec.Label {
+		t.Errorf("label = %q, want %q", got, spec.Label)
+	}
+}
+
 // The recipe reaches the image byte for byte, which is what lets its identity be
 // regenerated from the checkout.
 func TestNewLockedObjectEmbedsTheRecipeVerbatim(t *testing.T) {

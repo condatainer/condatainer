@@ -417,7 +417,7 @@ condatainer project set-distro --default   # Go back to default_distro
 
 ### A Changed File
 
-When the lock records a file, the file at that path must be the recorded overlay, or an accepted copy of it. If it is not, `project lock` and `project status` warn and keep the pin. Run `project pin <file>` to record the file as it is now. For `env.sqf`, see [Keep the Environment Reproducible](#keep-the-environment-reproducible).
+When the lock records a file, the file at that path must be the recorded overlay, or an accepted copy of it. If it is not, `project lock` and `project status` warn and keep the pin. Run `project pin <file>` to record the file as it is now. The path can also be a symlink to the overlay. `project restore` never replaces a symlink, so remove a wrong one first. For `env.sqf`, see [Keep the Environment Reproducible](#keep-the-environment-reproducible).
 
 ### Keep the Environment Reproducible
 
@@ -596,7 +596,7 @@ However, when restoring a project, a dependency might share the same package nam
 
 - **Plain Name Slot:** When you run `condatainer project restore`, it installs the pinned overlay under its standard name (e.g., `samtools/1.22`) as long as that name is free.
 - **The Store (Side-by-Side Coexistence):** If another build already occupies that plain name, `restore` places the pinned build into [the store](layers.md#the-store) (`store/name@identity`).
-- **Garbage Collection:** Periodic store cleanups (`condatainer store gc`) evaluate file access times and grace periods. If an overlay in the store is removed, running `condatainer project restore` will re-download or rebuild it.
+- **Garbage Collection:** When you run `condatainer store gc -l <layer>`, it deletes store overlays that were not used for the [grace period](layers.md#cleaning-up-unused-builds-garbage-collection), also those a project pins. Running `condatainer project restore` downloads or rebuilds them.
 
 To see which builds your project pins, and where the installed builds are:
 

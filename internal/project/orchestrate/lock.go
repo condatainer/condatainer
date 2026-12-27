@@ -9,6 +9,9 @@ package orchestrate
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"strings"
 
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/config"
@@ -29,7 +32,9 @@ type LockResult struct {
 	Current *lock.Lock
 	Pinned  []*lock.Pinned
 	Failed  []error
-	Scanned *lock.ScanResult
+	// Repaired are the pins whose records were written again.
+	Repaired []string
+	Scanned  *lock.ScanResult
 	// Verified is the verification of Current as the run left it. The caller reports from it instead of verifying again.
 	Verified *lock.Verified
 	// Upstream maps a vendored artifact to the repository recordUpstream
@@ -63,19 +68,24 @@ type DroppedPin struct {
 }
 
 // Lock creates or updates root's lock from its #DEP: declarations: scan,
-// reconcile, pin, derive the base, and report.
+// reconcile, repair, pin, derive the base, and report.
 func Lock(ctx context.Context, root string, opts LockOptions) (*LockResult, error) {
-	current, err := lock.Load(root)
+	current, held, err := lock.LoadForWrite(ctx, root)
 	if err != nil {
 		return nil, err
 	}
+	defer held.Close() //nolint:errcheck
 	scanned, err := lock.Scan(root, lock.ScanOptions{})
 	if err != nil {
+		return nil, err
+	}
+	if err := refuseUnread(scanned); err != nil {
 		return nil, err
 	}
 	current.AddArch(meta.NativeArch())
 	dropped := stalePins(root, current, scanned)
 	unpinned := lock.Reconcile(root, current, scanned)
+	repaired, failed := lock.Repair(root, current, lock.PinOptions{})
 	if err := lock.Publish(root, current); err != nil {
 		return nil, err
 	}
@@ -83,7 +93,8 @@ func Lock(ctx context.Context, root string, opts LockOptions) (*LockResult, erro
 	// Pinning is what makes this a lock rather than a scan: a declaration
 	// names what is needed, and the lock has to say which exact build
 	// answers it.
-	pinned, failed := lock.PinAll(root, current, unpinned, lock.PinOptions{})
+	pinned, notPinned := lock.PinAll(root, current, unpinned, lock.PinOptions{})
+	failed = append(failed, notPinned...)
 	upstream := map[string]string{}
 	for _, p := range pinned {
 		for artifact, remote := range RecordUpstream(ctx, root, current, p) {
@@ -131,13 +142,28 @@ func Lock(ctx context.Context, root string, opts LockOptions) (*LockResult, erro
 	}
 
 	return &LockResult{
-		Root: root, Current: current, Pinned: pinned, Failed: failed, Scanned: scanned, Verified: verified,
+		Root: root, Current: current, Pinned: pinned, Failed: failed, Repaired: repaired, Scanned: scanned, Verified: verified,
 		Upstream: upstream, UnpublishedFrozenEnv: unpublished,
 		ChangedFiles:           project.ChangedFiles(root, current, verified),
 		WritableOverlays:       writable,
 		UnpinnedHelperOverlays: unpinnedOverlays, ManualPinUsage: usage,
 		NotBuiltHere: notBuiltHere, Dropped: dropped,
 	}, nil
+}
+
+// refuseUnread is the refusal to lock a project with files that cannot be read, or nil when there are none.
+func refuseUnread(scanned *lock.ScanResult) error {
+	unread := scanned.Unread()
+	if len(unread) == 0 {
+		return nil
+	}
+	var out strings.Builder
+	out.WriteString("the lock was not changed, because these files may be scripts and cannot be read:")
+	for _, f := range unread {
+		fmt.Fprintf(&out, "\n  %s: %s", f.Script, strings.TrimPrefix(f.Reason, "cannot be read: "))
+	}
+	out.WriteString("\nto leave a file out: `condatainer project ignore <path>`")
+	return errors.New(out.String())
 }
 
 // stalePins are the pins of l that no script declares, with the build each names.

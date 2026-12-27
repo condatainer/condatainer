@@ -16,6 +16,7 @@ import (
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/report"
+	"github.com/condatainer/condatainer/internal/store"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/spf13/cobra"
 )
@@ -31,7 +32,6 @@ var (
 	errLayerWithFiles   = errors.New("--layer is for installed overlays, not files")
 	errNoInstalledMatch = errors.New("no installed overlays match")
 	errSeveralLayers    = errors.New("installed in several layers; choose one with --layer")
-	errFolderReadOnly   = errors.New("its folder is not writable")
 )
 
 var removeCmd = &cobra.Command{
@@ -435,7 +435,7 @@ func keptReason(path string, err error) string {
 // holds the file. It returns why it was kept, or "" when it was removed.
 func removeOne(it removalItem, preview bool) (string, error) {
 	if !utils.CanWriteToDir(filepath.Dir(it.path)) {
-		return report.KeptProtected, errFolderReadOnly
+		return report.KeptProtected, store.ErrFolderReadOnly
 	}
 	lock, err := image.AcquireLock(it.path, true)
 	switch {

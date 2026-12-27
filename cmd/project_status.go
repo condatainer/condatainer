@@ -69,7 +69,7 @@ func newProjectStatusCmd() *cobra.Command {
 				}
 			}
 			printScanFindings(status.Findings)
-			printChangedFiles(status.ChangedFiles)
+			printChangedFiles(status.Root, status.ChangedFiles)
 			printWritableOverlays(status.WritableOverlays)
 			printUnpinnedHelperOverlays(status.UnpinnedHelperOverlays)
 			printManualPinUsage(status.ManualPinUsage)

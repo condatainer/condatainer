@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -11,111 +10,12 @@ import (
 
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/config"
-	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/report"
 	"github.com/condatainer/condatainer/internal/store"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/condatainer/condatainer/internal/utils/units"
 	"github.com/spf13/cobra"
 )
-
-func newStoreRemoveCmd() *cobra.Command {
-	var identity, layer string
-	var dryRun, asJSON bool
-	cmd := &cobra.Command{
-		Use:     "remove [flags] -l <layer> <name>@<identity>",
-		Aliases: []string{"rm"},
-		Short:   "Remove one store entry from a layer",
-		Long: `Delete one build from a layer's store, chosen by name and identity.
-
-- Only store entries. Use ` + "`condatainer remove`" + ` for a plain-name overlay.
-- It fails while a container is using the entry.
-- A write-protected overlay is never removed.
-- It asks before removing an entry that cannot be verified. -y answers yes.`,
-		Example: `  condatainer store remove star/2.7.11b@9f2c1ab -l user
-  condatainer store remove star/2.7.11b --identity 9f2c1ab -l cnt-root`,
-		Args:         cobra.ExactArgs(1),
-		SilenceUsage: true,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			name, query, err := splitStoreAddress(args[0], identity)
-			if err != nil {
-				return err
-			}
-			dirs, err := requiredLayerDirs(layer)
-			if err != nil {
-				return err
-			}
-			return runStoreRemove(cmd, name, query, dirs, dryRun, asJSON)
-		},
-	}
-	cmd.Flags().StringVar(&identity, "identity", "", "Complete identity or unambiguous digest prefix")
-	storeLayerFlag(cmd, &layer, "Required layer")
-	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Show which entry would be removed, without removing")
-	jsonFlag(cmd.Flags(), &asJSON)
-	return cmd
-}
-
-// runStoreRemove removes the entry an address names in the directories of a layer, or with dryRun only checks
-// that it could be: its lock is free and it is not write-protected.
-//   - An entry that cannot be verified is removed only after a yes. With asJSON and no -y it is only reported.
-//   - An entry that is found and cannot be removed is kept, with the reason, and ends the command with its error after the document is printed.
-func runStoreRemove(cmd *cobra.Command, name string, query store.IdentityQuery, dirs []string, dryRun, asJSON bool) error {
-	entry, err := store.FindEntry(name, query, dirs)
-	if err != nil {
-		return inLayer(dirs, err)
-	}
-	if entry.Invalid != "" {
-		dryRun = dryRun || previewOnly(asJSON)
-		if !asJSON {
-			utils.PrintWarning("%s cannot be verified: %s", entry.Path, entry.Invalid)
-		}
-	}
-	err = entry.CheckRemovable()
-	if err == nil && !dryRun {
-		if entry.Invalid != "" && !utils.ShouldAnswerYes() &&
-			!utils.Confirm(cmd.Context(), os.Stderr, "Remove it? Cannot be undone. [y/N]: ") {
-			return nil
-		}
-		err = entry.Remove()
-	}
-	rec := storedRecord(entry.Candidate)
-	var removed []report.Removed
-	var kept []report.Kept
-	if err != nil {
-		reason := report.KeptFailed
-		switch {
-		case errors.Is(err, image.ErrInUse):
-			reason = report.KeptInUse
-		case errors.Is(err, image.ErrProtected):
-			reason = report.KeptProtected
-		}
-		kept = append(kept, report.Kept{Overlay: rec.Overlay, Location: rec.Location, Reason: reason, Error: err.Error()})
-	} else {
-		removed = append(removed, report.Removed{Overlay: rec.Overlay, Location: rec.Location})
-	}
-
-	switch {
-	case asJSON:
-		if werr := writeRemovalDoc(cmd.OutOrStdout(), dryRun, removed, kept); werr != nil {
-			return werr
-		}
-	case err != nil:
-	case dryRun:
-		utils.PrintMessage("Would remove %s from the store%s.", entryLabel(entry), config.LayerNote(entry.Path))
-		utils.PrintMessage("Dry run: nothing was removed.")
-	default:
-		utils.PrintSuccess("Removed %s from the store%s.", entryLabel(entry), config.LayerNote(entry.Path))
-	}
-	return err
-}
-
-// entryLabel is an entry's address, or its path when it could not be verified and has none.
-func entryLabel(entry store.Entry) string {
-	if entry.Invalid != "" {
-		return entry.Path
-	}
-	return utils.StyleName(storeAddress(entry.Candidate))
-}
 
 func newStoreGCCmd() *cobra.Command {
 	var (
@@ -131,14 +31,18 @@ func newStoreGCCmd() *cobra.Command {
 - An entry can be deleted once it was not read or changed for the grace period.
 - One in use, write-protected or that cannot be verified is always kept.
 - To delete one that cannot be verified, use ` + "`store remove`" + `.
-- If every row says "last changed", the file system keeps no access times.
-- Deleting requires -l. It asks first, and -y answers yes.`,
+
+- Without -l it covers every layer you can write to, and deletes nothing.
+- With -l it asks before it deletes. -y answers yes.`,
 		Example: `  condatainer store gc
   condatainer store gc -l user --grace 60
   condatainer store gc -l user -y`,
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if cmd.Flags().Changed("grace") && graceDay < 1 {
+				return fmt.Errorf("--grace %d: must be at least 1", graceDay)
+			}
 			dirs, err := storeLayerDirs(layer)
 			if err != nil {
 				return err
@@ -156,7 +60,10 @@ func newStoreGCCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				return writeCollection(cmd.OutOrStdout(), collected)
+				if err := writeCollection(cmd.OutOrStdout(), collected); err != nil {
+					return err
+				}
+				return notDeleted(collected)
 			}
 			found, err := store.GC(opts)
 			if err != nil {
@@ -174,20 +81,41 @@ func newStoreGCCmd() *cobra.Command {
 				fmt.Sprintf("Remove %s? Cannot be undone. [y/N]: ", utils.Count(len(found.Collectable), "entry"))) {
 				return nil
 			}
-			opts.Apply = true
+			opts.Apply, opts.After = true, found
 			removed, err := store.GC(opts)
 			if err != nil {
 				return err
 			}
-			utils.PrintSuccess("Removed %s, %s freed%s.",
-				utils.Count(len(removed.Collectable), "entry"), units.FormatSize(removed.Reclaimable), config.LayerNote(collectablePaths(removed)...))
-			return nil
+			for _, entry := range removed.Retained {
+				if entry.Failed {
+					utils.PrintWarning("Kept %s: %s", gcLabel(entry.Name, entry.Identity, entry.Path), keptCause(entry))
+				}
+			}
+			if len(removed.Collectable) > 0 {
+				utils.PrintSuccess("Removed %s, %s freed%s.",
+					utils.Count(len(removed.Collectable), "entry"), units.FormatSize(removed.Reclaimable), config.LayerNote(collectablePaths(removed)...))
+			}
+			return notDeleted(removed)
 		},
 	}
-	cmd.Flags().IntVar(&graceDay, "grace", 0, "Keep entries younger than N days (0: store_gc_grace)")
+	cmd.Flags().IntVar(&graceDay, "grace", 0, "Days an unused entry is kept (default: store_gc_grace)")
 	storeLayerFlag(cmd, &layer, "Limit to a layer")
 	jsonFlag(cmd.Flags(), &jsonOut)
 	return cmd
+}
+
+// notDeleted is the error of a deletion that left entries it was to take, or nil.
+func notDeleted(collected *store.GCReport) error {
+	failed := 0
+	for _, entry := range collected.Retained {
+		if entry.Failed {
+			failed++
+		}
+	}
+	if failed == 0 {
+		return nil
+	}
+	return fmt.Errorf("%d of %s not deleted", failed, utils.Count(failed+len(collected.Collectable), "entry"))
 }
 
 // printGCReport lists the entries by images directory, each with what happens to

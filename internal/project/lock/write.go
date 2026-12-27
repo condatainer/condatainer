@@ -1,6 +1,7 @@
 package lock
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -111,6 +112,7 @@ func publish(root string, l *Lock, verified *Verified) (*Verified, error) {
 //
 //   - Reachability is the closure, recomputed from the published file, not the pin set.
 //   - An entry that fails to verify is left alone: an unreadable entry cannot be shown unreachable.
+//   - Nothing is removed while the records of a pin are missing or damaged, since what they led to looks unreachable.
 func Prune(root string, l *Lock) error {
 	verified, _ := Verify(root, l)
 	_, err := verified.prune(root)
@@ -120,6 +122,9 @@ func Prune(root string, l *Lock) error {
 // prune removes the readable entries v does not reach, and returns v without them.
 //   - An entry on disk that v did not read is left alone.
 func (v *Verified) prune(root string) (*Verified, error) {
+	if v.incomplete {
+		return v, nil
+	}
 	present, err := listEntryDirs(root)
 	if err != nil {
 		return v, err
@@ -192,9 +197,20 @@ func checkSameArch(final, relative string, files map[string][]byte) error {
 		ErrArchConflict, relative, have.Platform.Arch, want.Platform.Arch)
 }
 
+// holds reports whether the directory at dir has each of files as given.
+func holds(dir string, files map[string][]byte) bool {
+	for name, want := range files {
+		if got, err := readBounded(filepath.Join(dir, name)); err != nil || !bytes.Equal(got, want) {
+			return false
+		}
+	}
+	return true
+}
+
 // StageEntry copies a prepared artifact directory into cnt-lock/provenance/ under
 // its final name, atomically: it is built as a sibling and renamed into place. An
-// existing entry is left as it is, since one (name, identity) has one set of records.
+// existing entry is left as it is, since one (name, identity) has one set of records,
+// unless it does not verify: it is then replaced.
 func StageEntry(root, entryName string, files map[string][]byte) (string, error) {
 	if entryName != filepath.Base(entryName) || entryName == "." || entryName == ".." {
 		return "", fmt.Errorf("%w: lock entry %q is not a plain name", ErrInvalid, entryName)
@@ -205,7 +221,15 @@ func StageEntry(root, entryName string, files map[string][]byte) (string, error)
 	}
 	final := filepath.Join(Dir(root), relative)
 	if _, err := os.Stat(final); err == nil {
-		return relative, checkSameArch(final, relative, files)
+		if err := checkSameArch(final, relative, files); err != nil {
+			return relative, err
+		}
+		if holds(final, files) {
+			return relative, nil
+		}
+		if entry, _ := readEntry(Dir(root), relative); entry != nil {
+			return relative, nil
+		}
 	}
 	if err := utils.MkdirAllShared(ProvenancePath(root)); err != nil {
 		return "", err
@@ -237,12 +261,18 @@ func StageEntry(root, entryName string, files map[string][]byte) (string, error)
 		}
 	}
 
+	// Moved aside, not deleted first, so the entry is never half there.
+	damaged := filepath.Join(ProvenancePath(root), stagingName("damaged"))
+	if err := os.Rename(final, damaged); err == nil {
+		defer os.RemoveAll(damaged) //nolint:errcheck
+	}
 	if err := os.Rename(staging, final); err != nil {
 		// A concurrent writer producing the same (name, identity) wins; its
 		// bytes are ours by construction.
 		if _, statErr := os.Stat(final); statErr == nil {
 			return relative, nil
 		}
+		_ = os.Rename(damaged, final)
 		return "", fmt.Errorf("cannot publish %s: %w", entryName, err)
 	}
 	utils.ShareWithParentGroup(final)

@@ -1,8 +1,8 @@
 package helper
 
 import (
-	"bufio"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -47,12 +47,11 @@ func SetHelperConfigKey(name, key, value string) error {
 	if err != nil {
 		return err
 	}
-	cfg, err := LoadHelperConfig(name)
-	if err != nil {
-		cfg = map[string]string{}
-	}
-	cfg[key] = value
-	return SaveHelperConfig(name, cfg)
+	_, err = UpdateHelperConfig(name, func(cfg map[string]string) error {
+		cfg[key] = value
+		return nil
+	})
+	return err
 }
 
 // RemoveHelperConfigKey deletes key from the per-helper config and keeps the others.
@@ -66,8 +65,13 @@ func RemoveHelperConfigKey(name, key string) (bool, error) {
 	if _, ok := cfg[key]; !ok {
 		return false, nil
 	}
-	delete(cfg, key)
-	return true, SaveHelperConfig(name, cfg)
+	found := false
+	_, err = UpdateHelperConfig(name, func(cfg map[string]string) error {
+		_, found = cfg[key]
+		delete(cfg, key)
+		return nil
+	})
+	return found && err == nil, err
 }
 
 // NotFound is the refusal of a helper that is not installed.
@@ -252,19 +256,21 @@ func LoadHelperConfig(name string) (map[string]string, error) {
 	if path == "" {
 		return map[string]string{}, nil
 	}
-	f, err := os.Open(path)
+	data, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return map[string]string{}, nil
 		}
 		return nil, fmt.Errorf("opening helper config: %w", err)
 	}
-	defer f.Close()
+	return parseHelperConfig(data), nil
+}
 
+// parseHelperConfig reads KEY=value lines, and skips comments and blank lines.
+func parseHelperConfig(data []byte) map[string]string {
 	cfg := make(map[string]string)
-	scanner := bufio.NewScanner(f)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
+	for line := range strings.Lines(string(data)) {
+		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
@@ -273,28 +279,31 @@ func LoadHelperConfig(name string) (map[string]string, error) {
 			cfg[strings.TrimSpace(k)] = strings.TrimSpace(v)
 		}
 	}
-	return cfg, scanner.Err()
+	return cfg
 }
 
-// SaveHelperConfig writes KEY=value pairs to the per-helper config file.
-func SaveHelperConfig(name string, cfg map[string]string) error {
+// UpdateHelperConfig applies change to a helper's saved config and returns the result.
+//   - The settings are written as KEY=value lines, sorted by key.
+//   - An error from change writes nothing.
+func UpdateHelperConfig(name string, change func(cfg map[string]string) error) (map[string]string, error) {
 	path := helperConfigPath(name)
 	if path == "" {
-		return fmt.Errorf("cannot determine helper config path")
+		return nil, fmt.Errorf("cannot determine helper config path")
 	}
-	dir := filepath.Dir(path)
-	if err := utils.MkdirAllShared(dir); err != nil {
-		return err
+	if err := utils.MkdirAllShared(filepath.Dir(path)); err != nil {
+		return nil, err
 	}
-	f, err := utils.CreateFileWritable(path)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	for k, v := range cfg {
-		if _, err := fmt.Fprintf(f, "%s=%s\n", k, v); err != nil {
-			return err
+	var cfg map[string]string
+	err := utils.UpdateFile(path, utils.PermFile, func(old []byte) ([]byte, error) {
+		cfg = parseHelperConfig(old)
+		if err := change(cfg); err != nil {
+			return nil, err
 		}
-	}
-	return nil
+		var out strings.Builder
+		for _, k := range slices.Sorted(maps.Keys(cfg)) {
+			fmt.Fprintf(&out, "%s=%s\n", k, cfg[k])
+		}
+		return []byte(out.String()), nil
+	})
+	return cfg, err
 }

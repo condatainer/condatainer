@@ -10,11 +10,15 @@ import (
 	artifactcache "github.com/condatainer/condatainer/internal/artifact/cache"
 	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/module"
+	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // ErrNotStored reports an artifact that resolved to a flat install rather than
 // a store entry.
 var ErrNotStored = errors.New("overlay is not a store entry")
+
+// ErrFolderReadOnly reports an overlay that cannot be deleted because its folder cannot be written.
+var ErrFolderReadOnly = errors.New("its folder is not writable")
 
 // Entry is one store entry an address names.
 type Entry struct {
@@ -87,24 +91,33 @@ func (q IdentityQuery) matchesPrefix(prefix string) bool {
 // Remove deletes the entry, lock and protection permitting.
 //   - ErrInUse: a container is running.
 //   - ErrProtected: the identity was pinned by clearing its write bit.
+//   - ErrFolderReadOnly: the folder does not let this user delete.
 func (e Entry) Remove() error { return removeLocked(e.Path) }
 
-// CheckRemovable reports the error Remove would return, by taking and releasing
-// the entry's exclusive lock. Nothing is deleted.
-func (e Entry) CheckRemovable() error {
-	lock, err := image.AcquireLock(e.Path, true)
+// CheckRemovable reports the error Remove would return. Nothing is deleted.
+func (e Entry) CheckRemovable() error { return checkRemovable(e.Path) }
+
+// checkRemovable checks the folder, then takes and releases the file's exclusive lock.
+func checkRemovable(path string) error {
+	lock, err := lockForRemoval(path)
 	if err != nil {
 		return err
 	}
-	lock.Close() //nolint:errcheck
-	return nil
+	return lock.Close()
+}
+
+func lockForRemoval(path string) (*image.Lock, error) {
+	if !utils.CanWriteToDir(filepath.Dir(path)) {
+		return nil, ErrFolderReadOnly
+	}
+	return image.AcquireLock(path, true)
 }
 
 // removeLocked unlinks one artifact under its exclusive inode lock and forgets it from the artifact cache.
 //   - The lock is released after the unlink and before the cache update.
 //   - That is the only order that cannot leave a cached record for a live file.
 func removeLocked(path string) error {
-	lock, err := image.AcquireLock(path, true)
+	lock, err := lockForRemoval(path)
 	if err != nil {
 		return err
 	}

@@ -30,10 +30,11 @@ func newProjectRegistrySetCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			l, err := lock.Load(root)
+			l, held, err := lock.LoadForWrite(cmd.Context(), root)
 			if err != nil {
 				return err
 			}
+			defer held.Close() //nolint:errcheck
 			destination, err := coord.NormalizeRepository(args[0])
 			if err != nil {
 				return err

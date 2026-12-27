@@ -116,7 +116,7 @@ const (
 // scriptsInDir lists the scripts in dir and its subdirectories: the files whose first line is an interpreter line.
 //   - A dot-directory is left out. So is a symlinked directory, with a note, since it can loop or lead far away.
 //   - A build recipe is left out with a note, since a recipe often sits beside the overlay it builds.
-//   - A subdirectory that cannot be read and a broken link are left out with a warning.
+//   - A file or a subdirectory that cannot be read and a broken link are left out with a warning.
 func scriptsInDir(ctx context.Context, dir string) ([]string, error) {
 	// WalkDir does not enter a root that is a symlink.
 	root, err := filepath.EvalSymlinks(dir)
@@ -155,7 +155,13 @@ func scriptsInDir(ctx context.Context, dir string) ([]string, error) {
 			utils.PrintNote("Skipping %s: a linked directory", path)
 			return nil
 		}
-		if !info.Mode().IsRegular() || notation.CheckShebangFile(path) != nil {
+		if !info.Mode().IsRegular() {
+			return nil
+		}
+		if err := notation.CheckShebangFile(path); err != nil {
+			if !errors.Is(err, notation.ErrShebang) {
+				utils.PrintWarning("Skipping %s: %v", path, errors.Unwrap(err))
+			}
 			return nil
 		}
 		if err := requireNotBuildRecipe(path); err != nil {

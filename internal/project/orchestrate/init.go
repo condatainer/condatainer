@@ -19,10 +19,11 @@ func Init(ctx context.Context, root string) (*lock.Pinned, error) {
 	if err := lock.EnsureIgnore(root); err != nil {
 		return nil, err
 	}
-	current, err := lock.Load(root)
+	current, held, err := lock.LoadForWrite(ctx, root)
 	if err != nil {
 		return nil, err
 	}
+	defer held.Close() //nolint:errcheck
 	pinned, err := lock.DeriveBase(root, current, config.ResolvedDefaultDistro(), lock.PinOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("project created without a base: %w", err)

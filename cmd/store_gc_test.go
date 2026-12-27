@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -48,6 +49,31 @@ func TestWriteCollection(t *testing.T) {
 		if e := entries[0]; e.Name != "old/1" || e.Age != 7200 || e.Basis != "ctime" || e.Size != 1024 || e.Layout != store.LayoutStored {
 			t.Errorf("entry = %+v", e)
 		}
+	}
+}
+
+// A grace of less than a day is refused, not read as the default.
+func TestStoreGCRefusesGraceBelowOne(t *testing.T) {
+	for _, days := range []string{"0", "-3"} {
+		cmd := newStoreGCCmd()
+		cmd.SetArgs([]string{"--grace=" + days})
+		cmd.SetErr(io.Discard)
+		if err := cmd.Execute(); err == nil || err.Error() != "--grace "+days+": must be at least 1" {
+			t.Errorf("--grace %s: err = %v", days, err)
+		}
+	}
+}
+
+// A deletion that left an entry it was to take is an error that counts it. One kept for its age is not.
+func TestNotDeleted(t *testing.T) {
+	young := store.Retained{Path: "/images/store/young.sqf"}
+	if err := notDeleted(&store.GCReport{Collectable: make([]store.Collectable, 2), Retained: []store.Retained{young}}); err != nil {
+		t.Errorf("nothing failed: %v", err)
+	}
+	failed := store.Retained{Path: "/images/store/old.sqf", Failed: true}
+	err := notDeleted(&store.GCReport{Collectable: make([]store.Collectable, 2), Retained: []store.Retained{young, failed}})
+	if err == nil || err.Error() != "1 of 3 entries not deleted" {
+		t.Errorf("err = %v", err)
 	}
 }
 

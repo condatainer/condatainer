@@ -16,15 +16,16 @@ func newProjectRegistryUnsetCmd() *cobra.Command {
 - Published overlays stay, and ` + "`project restore`" + ` can still download them.`,
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
-		RunE: func(_ *cobra.Command, _ []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			root, err := projectRoot(true)
 			if err != nil {
 				return err
 			}
-			l, err := lock.Load(root)
+			l, held, err := lock.LoadForWrite(cmd.Context(), root)
 			if err != nil {
 				return err
 			}
+			defer held.Close() //nolint:errcheck
 			if l.OCI.Empty() {
 				utils.PrintMessage("No registry was recorded.")
 				return nil

@@ -14,7 +14,8 @@
 - Unknown fields are rejected. A lock from a newer build may mean something this one would drop on the next write.
 - One entry directory is one artifact's records: `manifest.json` plus the sources it names.
 - It is the same directory an image carries at `/.cnt/provenance/`, read by the same code. Two readers could drift into a lock that verifies against an image that does not.
-- `.helper-history/` is the one gitignored exception. It is machine-local recency, and a checkout restamps mtimes.
+- `.helper-history/` and `.lock/` are the gitignored exceptions.
+- `.helper-history/` is machine-local recency, and a checkout restamps mtimes.
 
 ## Reading older and newer locks
 
@@ -29,6 +30,17 @@
 - A command verifies once and hands the result to what it reports from. `project lock` returns it in its result, and `project status` passes it to its two checks.
   - `Standing` keeps no verification. The dashboard server and the helper UI hold one across lock edits, and a kept result would answer from before an edit.
 - The selected distro is read from the base pin's own entry, not from a verification of the lock. It is asked for on every `list`, `avail` and `run` line of work, so its cost must not grow with the lock.
+
+## Changing the lock
+
+- A command that changes `lock.json` or `ignore` holds a file lock from before it reads the file until it has written it.
+  - Two commands that each read first would publish over one another's pins, and pruning would delete an entry the other had written and not yet pinned.
+- A second command waits. Scripts pin several overlays in parallel, and a refusal would make each one retry.
+- `registry push` holds it for one recorded location at a time. An upload can take hours.
+- `set-distro` asks before it holds the lock, so an unanswered question stops nobody.
+- The file is in `cnt-lock/.lock/`, which git ignores, and is never deleted. A writer waiting on a deleted file would hold a lock nobody else sees.
+- `cnt-lock/` is opened again once the lock is held. NFS keeps a folder's contents cached, so a `lock.json` another machine has just created would look absent.
+- Reading takes no lock, so a run works from a read-only checkout.
 
 ## Architectures
 
@@ -70,6 +82,8 @@
   - It is applied after the `.gitignore` files and has no `!` line.
   - A file `.gitignore` ignores is not part of the project. A lock that recorded it would make no sense, so bringing it back is an edit of `.gitignore`.
 - `run`, `create --needed-by` and `project lock` decide membership with the same rules (`IsMember`). A run and a lock cannot disagree about which scripts a project owns.
+- A file that cannot be read may be a script, so `project lock` refuses. Skipping it would drop the pins only that script declares.
+  - `project status` and `project validate` report it and call no pin stale, since it may declare any of them.
 - `project ignore` stores each line anchored at the root, so a line means the same from any directory.
   - It skips a path `.gitignore` already covers, since that file is already out of the project.
   - A typed path is read from the current directory, because it is naturally typed there.
@@ -241,6 +255,9 @@
 - When a pin and a dependency share a name at different identities, the pin keeps the bare name. The flat name answers `exec -o`, `list` and other checkouts, so it belongs to what someone asked for.
 - The restore directory is under the stable writable tmp root, not `CNT_TMPDIR`. Several conda environments exceed node-local scratch, and a job sweep must not remove it mid-restore.
 - A destination that already holds something not matching the lock is recorded as a replacement in the plan.
+- A write-protected file is skipped in the plan too. One in use is refused only when it is replaced, since it can be free by then.
+- A symlink to the pinned build is adopted. Its identity is read from the overlay, so where the file is kept does not matter.
+- Any other symlink, or a folder, is skipped even with `--replace`. Replacing what a link points at would write outside the checkout, and a rebuild can take hours before it would be refused.
 - Replacing is right, since a restore exists to make the checkout match the lock. Replacing silently is not.
 - Two paths pinning one artifact are two steps.
 - What builds over an artifact pinned only by path uses the file at that path. It is the locked build, so no second one is made.
@@ -371,6 +388,10 @@ A pin answers for its own keys. A build dependency only has to leave its depende
 - Publish marshals, writes a sibling, renames, then prunes. A failure before the rename leaves the old lock authoritative.
 - Remotes are reconciled before marshalling, so the written bytes never name an artifact the closure no longer reaches.
 - A re-pin at a new identity leaves the old directory until Publish prunes it.
-- An artifact directory is staged as a dotted sibling and renamed in. An existing entry is never rewritten, since one name and identity has one set of records.
+- An artifact directory is staged as a dotted sibling and renamed in. An existing entry that verifies is never rewritten, since one name and identity has one set of records.
 - Dotted names are invisible to the listing, so a write in progress is not a validation problem.
 - Prune leaves unreadable entries alone. Deleting on a read error would turn a corrupt file into data loss.
+- Prune removes nothing while a pin's records are missing or damaged. What they led to cannot be told from an orphan.
+- `project lock` never moves a pin because its records are broken. The pin still names one build, and another build of the name is a choice only `project pin` makes.
+  - It writes the records again when that build is installed here, and otherwise fails and keeps the pin.
+  - A broken pin does not refuse the others. One damaged file would stop the whole project from being locked.

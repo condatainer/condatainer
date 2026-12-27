@@ -134,7 +134,7 @@ func IgnoredByGit(root, rel string) (bool, error) {
 	return false, nil
 }
 
-// ScriptsMatching lists the project's scripts that one ignore line would leave out, whatever the lock ignore list holds now.
+// ScriptsMatching lists the project's scripts that one ignore line would leave out, whatever the lock ignore list holds now. A file that cannot be read counts as one.
 func ScriptsMatching(root, line string) ([]string, error) {
 	m, err := newMembers(root, nil)
 	if err != nil {
@@ -143,15 +143,18 @@ func ScriptsMatching(root, line string) ([]string, error) {
 	m.extra = parseIgnore(nil)
 	pattern := parseIgnore([]byte(line))
 	var scripts []string
-	err = walkScripts(root, m, func(_, rel string) error {
+	match := func(rel string) {
 		parts := strings.Split(rel, "/")
 		for i := range parts {
 			if pattern.Match(strings.Join(parts[:i+1], "/"), i < len(parts)-1) == ignoreYes {
 				scripts = append(scripts, rel)
-				return nil
+				return
 			}
 		}
+	}
+	err = walkScripts(root, m, func(_, rel string) error {
+		match(rel)
 		return nil
-	}, nil)
+	}, nil, func(rel string, _ error) { match(rel) })
 	return scripts, err
 }

@@ -128,7 +128,7 @@ func unpinnedRequests(l *lock.Lock, verified *lock.Verified, scanned *lock.ScanR
 
 // ChangedFiles lists the root-relative files that are there and are not what the lock pins at their path, sorted.
 //   - A file is accepted as a run accepts it, under the lock's match mode.
-//   - A missing file is not listed.
+//   - A missing file is not listed. A symlink or a folder in its place is.
 //   - verified is the verification of l the caller already made.
 func ChangedFiles(root string, l *lock.Lock, verified *lock.Verified) []string {
 	var out []string
@@ -146,7 +146,7 @@ func ChangedFiles(root string, l *lock.Lock, verified *lock.Verified) []string {
 			continue
 		}
 		at := filepath.Join(root, filepath.FromSlash(rel))
-		if !utils.FileExists(at) {
+		if !utils.FileExists(at) && Obstacle(at) == "" {
 			continue
 		}
 		keys := meta.Keys{Identity: entry.Identity, Equiv: entry.Equiv}

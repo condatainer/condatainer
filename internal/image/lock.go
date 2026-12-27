@@ -75,6 +75,15 @@ func openFailure(path string, err error, write bool) error {
 	return fmt.Errorf("can't open %s: %w", styled, err)
 }
 
+// CheckWritable is the error AcquireLock gives an image the caller cannot write. It takes no lock, so an image in use passes.
+func CheckWritable(path string) error {
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return openFailure(path, err, true)
+	}
+	return f.Close()
+}
+
 // unwritableReason says why path cannot be opened for writing.
 //   - With no write bit at all, it is pinned, and chmod +w undoes that.
 //   - Otherwise it belongs to someone else, whose chmod it is not the caller's to run.

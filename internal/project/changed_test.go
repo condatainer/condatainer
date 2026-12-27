@@ -59,6 +59,28 @@ func TestAChangedPinnedFile(t *testing.T) {
 	if got := refusal(); strings.Contains(got, "project pin") || !strings.Contains(got, "to bring back the pinned file") {
 		t.Errorf("unpinnable file: %s", got)
 	}
+
+	link := func(to string) {
+		if err := os.Remove(filepath.Join(root, "x.sqf")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(to, filepath.Join(root, "x.sqf")); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// A restore does not replace a symlink, so it is not offered. The build behind it can be pinned.
+	link(built)
+	if got := refusal(); !strings.Contains(got, "differs from the pinned") || !strings.Contains(got, "project pin") || strings.Contains(got, "project restore") {
+		t.Errorf("symlink to another build: %s", got)
+	}
+	link("gone.sqf")
+	if got := ChangedFiles(root, l, verifiedOf(l, root)); !slices.Equal(got, []string{"x.sqf"}) {
+		t.Errorf("changed = %v, want the broken symlink", got)
+	}
+	if got := refusal(); !strings.Contains(got, "a broken symlink is there") || strings.Contains(got, "condatainer") {
+		t.Errorf("broken symlink: %s", got)
+	}
 }
 
 // verifiedOf is the verification of l a command would pass to ChangedFiles.

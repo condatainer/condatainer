@@ -254,6 +254,44 @@ func TestPromoteRefusesAProtectedIncumbent(t *testing.T) {
 	}
 }
 
+// A file that holds the name and is not a build has no address in the store, so the promotion is refused
+// with what is wrong with it, before anything moves.
+func TestPromoteRefusesANameHeldByNoBuild(t *testing.T) {
+	broken := func(path string) error { return os.WriteFile(path, []byte("junk"), 0o664) }
+	link := func(path string) error { return os.Symlink("/elsewhere.sqf", path) }
+	for name, tc := range map[string]struct {
+		hold func(string) error
+		near bool // the file is in a nearer directory of the layer
+		says string
+	}{
+		"broken":         {broken, false, "cannot be verified: not an artifact"},
+		"link":           {link, false, "is a symbolic link"},
+		"broken, nearer": {broken, true, "cannot be verified: not an artifact"},
+	} {
+		near, far := t.TempDir(), t.TempDir()
+		f := newFixture(t)
+		entry := f.stored(far, "star/2.7", idB)
+		root := far
+		if tc.near {
+			root = near
+		}
+		held := filepath.Join(root, "star--2.7.sqf")
+		if err := tc.hold(held); err != nil {
+			t.Fatal(err)
+		}
+		dirs := []string{near, far}
+		_, err := promote("star/2.7", query(idB), dirs, dirs, f.read)
+		if !errors.Is(err, ErrNameHeld) || !strings.Contains(err.Error(), held+" "+tc.says) {
+			t.Errorf("%s: err = %v", name, err)
+		}
+		for _, path := range []string{entry, held} {
+			if _, err := os.Lstat(path); err != nil {
+				t.Errorf("%s: a refused promotion moved a file: %v", name, err)
+			}
+		}
+	}
+}
+
 // The interrupted state — both artifacts in store/, the bare name free — is
 // what a crash between the two renames leaves, and re-running repairs it.
 func TestPromoteRepairsAnInterruptedSwap(t *testing.T) {

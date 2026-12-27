@@ -33,7 +33,7 @@ func TestHelperConfigKnowsWhatTabOffers(t *testing.T) {
 func TestHelperConfigRemove(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	saved := map[string]string{"cpu": "4", "mem": "8G", "slot.gone": "r/4.4"}
-	if err := helper.SaveHelperConfig("igv", saved); err != nil {
+	if _, err := helper.UpdateHelperConfig("igv", func(cfg map[string]string) error { maps.Copy(cfg, saved); return nil }); err != nil {
 		t.Fatal(err)
 	}
 	if keys, _ := completeHelperConfig(helperConfigCmd, []string{"igv", "remove"}, ""); !slices.Equal(keys, []string{"cpu", "mem", "slot.gone"}) {

@@ -151,13 +151,31 @@ func newestOf(tool string, dirs []string) (store.Candidate, bool) {
 	return found[tool+"/"+version], true
 }
 
+// Obstacle names what is at a project path when it is neither a file nor nothing, such as "a symlink", else "".
+//   - A restore never replaces one.
+func Obstacle(path string) string {
+	info, err := os.Lstat(path)
+	switch {
+	case err != nil || info.Mode().IsRegular():
+		return ""
+	case info.Mode()&os.ModeSymlink != 0 && !utils.FileExists(path):
+		return "a broken symlink"
+	case info.Mode()&os.ModeSymlink != 0:
+		return "a symlink"
+	case info.IsDir():
+		return "a folder"
+	}
+	return "a special file"
+}
+
 // LookupAt reports whether the artifact a project path declares is there and
 // satisfies the match mode.
 //
 //   - The path is the whole lookup. The artifact is project-owned, so a copy in an images root is not a substitute.
+//   - A symlink is followed, since the keys are read from the overlay itself.
 //   - The filename is an address, never a name: the name comes from the script's #TARGET:, so decoding the filename would reject valid artifacts.
 func LookupAt(path, name string, keys meta.Keys, match Match) (store.Candidate, bool) {
-	info, err := os.Lstat(path)
+	info, err := os.Stat(path)
 	if err != nil || !info.Mode().IsRegular() {
 		return store.Candidate{}, false
 	}
@@ -245,6 +263,8 @@ type Unresolved struct {
 	Unrestorable bool
 	// Changed is the root-relative file that is there and is not what its pin records.
 	Changed string
+	// Obstructed is set when what is there is not a file, which `project restore` does not replace.
+	Obstructed bool
 	// Pinnable is set when `project pin` takes the changed file.
 	Pinnable bool
 	// Type is the request's type=.
@@ -439,10 +459,19 @@ func Resolve(ctx context.Context, root string, l *lock.Lock, requests []lock.Req
 		} else {
 			candidate, ok = resolve(entry.Manifest.Name, keys, match, opts.SearchDirs)
 		}
+		if !ok && request.Kind == lock.KindPath {
+			if there := Obstacle(at); there != "" && !utils.FileExists(at) {
+				refused(Unresolved{Request: request.Key, Pin: matchedKey, Obstructed: true,
+					Changed: strings.TrimPrefix(matchedKey, lock.PathPrefix), Unrestorable: unrestorable,
+					Reason: there + " is there, not the pinned file"})
+				continue
+			}
+		}
 		if !ok && request.Kind == lock.KindPath && utils.FileExists(at) {
 			refused(Unresolved{Request: request.Key, Pin: matchedKey,
 				Changed: strings.TrimPrefix(matchedKey, lock.PathPrefix), Unrestorable: unrestorable,
-				Pinnable: lock.PinnableFile(at),
+				Obstructed: Obstacle(at) != "",
+				Pinnable:   lock.PinnableFile(at),
 				Reason: fmt.Sprintf("the file differs from the pinned %s at %s",
 					entry.Manifest.Name, short(entry.Identity.Digest())) +
 					UnusableNote(entry.Manifest.Name, at, opts.SearchDirs)})

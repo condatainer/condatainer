@@ -3,6 +3,7 @@
 package credential
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -233,15 +234,13 @@ func update(f File, kind Kind, key string, change func(*entry)) error {
 	if err := ensureDir(f); err != nil {
 		return err
 	}
-	doc, err := read(f.Path)
-	if err != nil {
-		return err
-	}
-	section := doc.section(kind, true)
-	e := section[key]
-	change(&e)
-	section[key] = e
-	return write(f.Path, doc)
+	return rewrite(f.Path, func(doc *document) error {
+		section := doc.section(kind, true)
+		e := section[key]
+		change(&e)
+		section[key] = e
+		return nil
+	})
 }
 
 // LookupSourceRegistry finds the registry token stored with the source at base,
@@ -266,16 +265,22 @@ func LookupSourceRegistry(files []File, base string) (Found, bool) {
 
 // Remove deletes the kind credential under key from f, or reports ErrNotStored.
 func Remove(f File, kind Kind, key string) error {
+	missing := fmt.Errorf("%w for %s in the %s layer", ErrNotStored, key, f.Layer)
 	doc, err := read(f.Path)
 	if err != nil {
 		return err
 	}
-	section := doc.section(kind, false)
-	if _, ok := section[key]; !ok {
-		return fmt.Errorf("%w for %s in the %s layer", ErrNotStored, key, f.Layer)
+	if _, ok := doc.section(kind, false)[key]; !ok {
+		return missing
 	}
-	delete(section, key)
-	return write(f.Path, doc)
+	return rewrite(f.Path, func(doc *document) error {
+		section := doc.section(kind, false)
+		if _, ok := section[key]; !ok {
+			return missing
+		}
+		delete(section, key)
+		return nil
+	})
 }
 
 // Stored is one saved credential. The secret is never read into it.
@@ -353,37 +358,38 @@ func read(path string) (document, error) {
 	if err != nil {
 		return document{}, fmt.Errorf("cannot read %s: %w", path, err)
 	}
+	return parse(path, data)
+}
+
+// parse decodes the content of the credential file at path. Empty content holds nothing.
+func parse(path string, data []byte) (document, error) {
 	var doc document
+	if len(bytes.TrimSpace(data)) == 0 {
+		return doc, nil
+	}
 	if err := json.Unmarshal(data, &doc); err != nil {
 		return document{}, fmt.Errorf("cannot parse %s: %w", path, err)
 	}
 	return doc, nil
 }
 
-// write replaces path atomically with mode 0600, adding group read-write when
-// the directory is group-writable, so a shared layer's members can read it.
-func write(path string, doc document) error {
-	data, err := json.MarshalIndent(doc, "", "  ")
-	if err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".credentials-*")
-	if err != nil {
-		return fmt.Errorf("cannot write %s: %w", path, err)
-	}
-	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(append(data, '\n')); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp.Name(), path); err != nil {
-		return err
-	}
-	utils.ShareWithParentGroup(path)
-	return nil
+// rewrite applies change to the credential file at path.
+//   - The file is left with mode 0600, plus group read-write when the directory is group-writable, so a shared layer's members can read it.
+func rewrite(path string, change func(*document) error) error {
+	return utils.UpdateFile(path, utils.PermPrivate, func(old []byte) ([]byte, error) {
+		doc, err := parse(path, old)
+		if err != nil {
+			return nil, err
+		}
+		if err := change(&doc); err != nil {
+			return nil, err
+		}
+		data, err := json.MarshalIndent(doc, "", "  ")
+		if err != nil {
+			return nil, err
+		}
+		return append(data, '\n'), nil
+	})
 }
 
 // ensureDir creates the user layer's directory private, and refuses a shared

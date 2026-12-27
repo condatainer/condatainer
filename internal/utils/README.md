@@ -31,6 +31,17 @@
 - A write lock opens `O_RDWR`, because an exclusive `fcntl` lock needs a writable descriptor. An image with its write bit cleared is therefore protected.
 - A shared lock opens `O_RDONLY`, so a protected image can still be read.
 
+## Changing a file
+
+- `UpdateFile` is for a small file that a command reads, changes and writes whole, such as saved logins.
+- It locks the file itself, not a lock file beside it. A lock file in an environment overlay would end up in its snapshot.
+- It replaces the file instead of writing over it. A crash or a full quota then leaves the old content whole.
+- A lock belongs to the inode, and a replace gives the name a new one. The name is therefore checked again after the lock is held.
+- The replace is the holder's last step, so whoever locks the new file reads it complete.
+- An empty file is a file without content yet. Its readers must accept one.
+- The wait is bounded, since the holder may be on another host.
+- Several files that change together need one lock file of their own instead.
+
 ## Header blocks
 
 - A line after the block is ignored and warned about, never silently dropped. One warning names all of a file's ignored lines.

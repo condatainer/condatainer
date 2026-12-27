@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/artifact/capsule"
@@ -289,5 +290,32 @@ func TestBuildAt(t *testing.T) {
 	}
 	if config.LayerNote(installed) == "" {
 		t.Error("the images directory is in no layer")
+	}
+}
+
+// Every command that changes the lock waits for another that is changing it.
+// set-distro first needs an installed base.
+func TestCommandsThatChangeTheLockWait(t *testing.T) {
+	root := newProject(t)
+	for _, args := range [][]string{
+		{"lock"}, {"pin", "star/2.7.11b"}, {"unpin", "star/2.7.11b"}, {"set-match", "identity"},
+		{"registry", "set", "ghcr.io/lab/project"}, {"registry", "unset"}, {"ignore", "old.sh"},
+	} {
+		_, held, err := lock.LoadForWrite(t.Context(), root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			run(t, append([]string{"project"}, args...)...) //nolint:errcheck
+		}()
+		select {
+		case <-done:
+			t.Errorf("project %s did not wait", strings.Join(args, " "))
+		case <-time.After(150 * time.Millisecond):
+		}
+		held.Close()
+		<-done
 	}
 }

@@ -122,3 +122,26 @@ func TestProjectLockKeepsAnExistingBase(t *testing.T) {
 		t.Errorf("the base changed: %#v", got)
 	}
 }
+
+// Skipping a script that cannot be read would drop the pins only it declares.
+func TestProjectLockRefusesAFileItCannotRead(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every file")
+	}
+	root := newProject(t)
+	writeScript(t, root, "run.sh", "#DEP: star/2.7.11b\nrun\n")
+	l := lock.New()
+	l.Pins["star/2.7.11b"] = pinOf(vendorArtifact(t, root, "star/2.7.11b", "echo star\n"))
+	if err := lock.Publish(root, l); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(root, "run.sh"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run(t, "project", "lock"); err == nil || !strings.Contains(err.Error(), "run.sh: permission denied") {
+		t.Errorf("err = %v, want the file named", err)
+	}
+	if after, err := lock.Load(root); err != nil || len(after.Pins) != 1 {
+		t.Errorf("pins = %v, %v, want the lock unchanged", after, err)
+	}
+}

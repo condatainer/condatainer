@@ -45,13 +45,19 @@ func parsePins(data []byte) []string {
 	return pins
 }
 
+// AddPin adds spec to the file at path, in place of the pin its package has.
 func AddPin(path, spec string) error {
 	name, err := matchSpecPackage(spec)
 	if err != nil {
 		return err
 	}
-	return updatePins(path, func(pins []string) ([]string, error) {
-		return append(withoutPin(pins, name), strings.TrimSpace(spec)), nil
+	spec = strings.TrimSpace(spec)
+	return updatePins(path, func(lines []string) ([]string, error) {
+		at := slices.IndexFunc(lines, func(line string) bool { return pins(line, name) })
+		if at < 0 {
+			return append(lines, spec), nil
+		}
+		return slices.Insert(withoutPin(lines, name), at, spec), nil
 	})
 }
 
@@ -89,33 +95,40 @@ func RemovePin(path, packageName string) error {
 	if err != nil {
 		return err
 	}
-	return updatePins(path, func(pins []string) ([]string, error) {
-		updated := withoutPin(pins, name)
-		if len(updated) == len(pins) {
+	return updatePins(path, func(lines []string) ([]string, error) {
+		updated := withoutPin(lines, name)
+		if len(updated) == len(lines) {
 			return nil, fmt.Errorf("package %q is not pinned", name)
 		}
 		return updated, nil
 	})
 }
 
-// withoutPin returns pins without those of the package name.
-func withoutPin(pins []string, name string) []string {
-	return slices.DeleteFunc(slices.Clone(pins), func(pin string) bool {
-		pinName, err := matchSpecPackage(pin)
-		return err == nil && pinName == name
-	})
+// pins reports whether a line of a pinned file pins the package name. A comment pins nothing.
+func pins(line, name string) bool {
+	pinned, err := matchSpecPackage(line)
+	return err == nil && pinned == name
 }
 
-// updatePins applies change to the pins in the file at path.
+// withoutPin returns lines without the pins of the package name.
+func withoutPin(lines []string, name string) []string {
+	return slices.DeleteFunc(slices.Clone(lines), func(line string) bool { return pins(line, name) })
+}
+
+// updatePins applies change to the lines of the file at path, comments and blank lines included.
 func updatePins(path string, change func([]string) ([]string, error)) error {
 	if err := utils.MkdirAllShared(filepath.Dir(path)); err != nil {
 		return err
 	}
 	return utils.UpdateFile(path, utils.PermFile, func(old []byte) ([]byte, error) {
-		pins, err := change(parsePins(old))
-		if err != nil || len(pins) == 0 {
+		var lines []string
+		for line := range strings.Lines(string(old)) {
+			lines = append(lines, strings.TrimRight(line, "\r\n"))
+		}
+		lines, err := change(lines)
+		if err != nil || len(lines) == 0 {
 			return nil, err
 		}
-		return []byte(strings.Join(pins, "\n") + "\n"), nil
+		return []byte(strings.Join(lines, "\n") + "\n"), nil
 	})
 }

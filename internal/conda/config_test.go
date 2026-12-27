@@ -29,6 +29,12 @@ func TestSetChannelsPreservesOtherConfig(t *testing.T) {
 	}
 }
 
+func TestParseChannelsTakesAnEmptyKeyAsNoChannels(t *testing.T) {
+	if got, err := ParseChannels([]byte("channels:\nssl_verify: true\n")); err != nil || len(got) != 0 {
+		t.Errorf("channels = %v, %v; want none", got, err)
+	}
+}
+
 func TestParseChannelsRejectsNonList(t *testing.T) {
 	if _, err := ParseChannels([]byte("channels: conda-forge\n")); err == nil {
 		t.Fatal("expected scalar channels to fail")

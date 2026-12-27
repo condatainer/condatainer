@@ -128,6 +128,8 @@ func projectChannels(args, defaultChannels []string) []string {
 			cliChannels = append(cliChannels, strings.TrimPrefix(args[i], "--channel="))
 		case strings.HasPrefix(args[i], "-c="):
 			cliChannels = append(cliChannels, strings.TrimPrefix(args[i], "-c="))
+		case strings.HasPrefix(args[i], "-c"):
+			cliChannels = append(cliChannels, strings.TrimPrefix(args[i], "-c"))
 		case args[i] == "-f" || args[i] == "--file":
 			if i+1 < len(args) {
 				i++
@@ -137,6 +139,8 @@ func projectChannels(args, defaultChannels []string) []string {
 			environmentFile = strings.TrimPrefix(args[i], "--file=")
 		case strings.HasPrefix(args[i], "-f="):
 			environmentFile = strings.TrimPrefix(args[i], "-f=")
+		case strings.HasPrefix(args[i], "-f"):
+			environmentFile = strings.TrimPrefix(args[i], "-f")
 		}
 	}
 

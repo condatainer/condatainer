@@ -435,6 +435,10 @@ Both sides.
 - No CPUs are read from an LSF job. Its slot count does not tell one rank with 4 CPUs from 4 ranks with one.
 - LSF documents no variable with a running job's memory, so a job gives none.
 
+## Arrays
+
+- The limit follows the index list: `-J "name[1-5]%2"`. Inside the brackets it is refused as a bad job name.
+
 ## Time
 
 - LSF `-W` takes minutes and `HH:MM`, so LSF and PBS have separate time parsers.
@@ -453,7 +457,8 @@ Both sides.
 
 ## Excluded nodes
 
-- A script's directive `-m` is read. An LSF `-m` cannot be merged with a list, so it stands over the config list.
+- A list is written as `-R "select[hname!='node']"`. `-m` has no form that leaves a host out: 10.1.0.15 refuses `all ~node`.
+- A script that names its hosts with `-m` is not narrowed by the config list. The job's own list still applies to it.
 
 ## Running inside a job
 

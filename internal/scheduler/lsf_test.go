@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -51,6 +52,18 @@ func TestLsfCreateScriptUsesOutputDir(t *testing.T) {
 	// Verify single-node enforcement via span
 	if !strings.Contains(string(content), `span[hosts=1]`) {
 		t.Errorf("Generated script does not contain span[hosts=1]\nScript:\n%s", string(content))
+	}
+}
+
+func TestLsfArrayLimitFollowsTheIndexList(t *testing.T) {
+	for limit, want := range map[int]string{0: `-J "a[1-5]"`, 2: `-J "a[1-5]%2"`} {
+		got, err := lsfDirectives(&JobSpec{
+			Specs: &ScriptSpecs{Control: RuntimeConfig{JobName: "a"}},
+			Array: &ArraySpec{Count: 5, Limit: limit},
+		})
+		if err != nil || !slices.Contains(got, want) {
+			t.Errorf("limit %d: %q, %v, want %s", limit, got, err, want)
+		}
 	}
 }
 
@@ -752,11 +765,11 @@ func TestLsfSpanHostsParsing(t *testing.T) {
 			wantCpusPerTask:  1, // pure MPI: single-threaded tasks
 		},
 		{
-			name: "span ptile=4 affinity[cores(8)]: MPI+OpenMP",
+			name: "span ptile=4 affinity[core(8)]: MPI+OpenMP",
 			lines: []string{
 				"#!/bin/bash",
 				"#BSUB -n 16",
-				`#BSUB -R "span[ptile=4] affinity[cores(8)]"`,
+				`#BSUB -R "span[ptile=4] affinity[core(8)]"`,
 			},
 			wantNodes:        4,
 			wantTasksPerNode: 4,
@@ -788,16 +801,16 @@ func TestLsfSpanHostsParsing(t *testing.T) {
 			wantCpusPerTask:  1, // pure MPI (no affinity)
 		},
 		{
-			name: "span hosts=1 affinity[cores(T)]: hybrid single-node",
+			name: "span hosts=1 affinity[core(T)]: hybrid single-node",
 			lines: []string{
 				"#!/bin/bash",
 				"#BSUB -n 4",
-				`#BSUB -R "span[hosts=1] affinity[cores(8)]"`,
+				`#BSUB -R "span[hosts=1] affinity[core(8)]"`,
 			},
 			wantNodes:        1,
 			wantTasksPerNode: 4, // 4 processes on 1 node
 			wantNtasks:       4, // -n 4 = 4 processes
-			wantCpusPerTask:  8, // affinity[cores(8)] = 8 cores per process
+			wantCpusPerTask:  8, // affinity[core(8)] = 8 cores per process
 		},
 		{
 			name: "span hosts=1 on separate -R line",
@@ -922,7 +935,7 @@ func TestLsfScriptGenerationNodesCpus(t *testing.T) {
 				Spec:           &ResourceSpec{Nodes: 4, TasksPerNode: 4, CpusPerTask: 8},
 				RemainingFlags: []string{},
 			},
-			wantSpan:  `span[ptile=4] affinity[cores(8)]`,
+			wantSpan:  `span[ptile=4] affinity[core(8)]`,
 			wantNcpus: "#BSUB -n 16",
 		},
 		{
@@ -967,7 +980,7 @@ func TestLsfScriptGenerationNodesCpus(t *testing.T) {
 				Spec:           &ResourceSpec{Ntasks: 14, CpusPerTask: 4},
 				RemainingFlags: []string{},
 			},
-			wantSpan:  "affinity[cores(4)]",
+			wantSpan:  "affinity[core(4)]",
 			wantNcpus: "#BSUB -n 14",
 		},
 	}
@@ -1126,14 +1139,14 @@ func TestLsfScriptGenerationMem(t *testing.T) {
 			name: "MemPerCpuMB only — hybrid MPI+OpenMP",
 			spec: &ResourceSpec{Nodes: 2, TasksPerNode: 4, CpusPerTask: 4, MemPerCpuMB: 1024},
 			// cpuPerSlot = CpusPerTask = 4; rusage_mem = 1024*4 = 4096
-			wantLine: `#BSUB -R "span[ptile=4] affinity[cores(4)] rusage[mem=4096MB]"`,
+			wantLine: `#BSUB -R "span[ptile=4] affinity[core(4)] rusage[mem=4096MB]"`,
 		},
 		{
 			name: "MemPerCpuMB — hybrid single-node (Ntasks=TasksPerNode=Nodes=1 forced via Nodes=1)",
 			// Nodes=1, TasksPerNode=4, CpusPerTask=8 → isMPI=true, TasksPerNode>0 → ptile path
 			spec: &ResourceSpec{Nodes: 1, TasksPerNode: 4, CpusPerTask: 8, MemPerCpuMB: 512},
 			// cpuPerSlot = 8; rusage_mem = 512*8 = 4096 MB per slot
-			wantLine: `#BSUB -R "span[ptile=4] affinity[cores(8)] rusage[mem=4096MB]"`,
+			wantLine: `#BSUB -R "span[ptile=4] affinity[core(8)] rusage[mem=4096MB]"`,
 		},
 	}
 
@@ -1252,11 +1265,11 @@ func TestLsfMemPerCpuRoundTrip(t *testing.T) {
 		},
 		{
 			name:   "Hybrid single-node: rusage per slot (=per process) round-trips",
-			script: "#!/bin/bash\n#BSUB -J rt_hybrid_sn\n#BSUB -n 4\n#BSUB -R \"span[hosts=1] affinity[cores(8)] rusage[mem=8192MB]\"\necho hello\n",
+			script: "#!/bin/bash\n#BSUB -J rt_hybrid_sn\n#BSUB -n 4\n#BSUB -R \"span[hosts=1] affinity[core(8)] rusage[mem=8192MB]\"\necho hello\n",
 			// parsed: singleNode+affinity(8) → Ntasks=4, TasksPerNode=4, CpusPerTask=8
 			//         MemPerCpuMB = 8192/8 = 1024 (per core)
 			// generated: isMPI=true, TasksPerNode=4 → span[ptile=4]; cpuPerSlot=8 → rusage[mem=8192MB]
-			wantLine: `#BSUB -R "span[ptile=4] affinity[cores(8)] rusage[mem=8192MB]"`,
+			wantLine: `#BSUB -R "span[ptile=4] affinity[core(8)] rusage[mem=8192MB]"`,
 		},
 		{
 			name:   "Pure MPI: rusage mem round-trips via MemPerCpuMB",
@@ -1267,10 +1280,10 @@ func TestLsfMemPerCpuRoundTrip(t *testing.T) {
 		},
 		{
 			name:   "Hybrid MPI+OpenMP: rusage mem round-trips via MemPerCpuMB",
-			script: "#!/bin/bash\n#BSUB -J rt_hybrid\n#BSUB -n 8\n#BSUB -R \"span[ptile=4] affinity[cores(4)] rusage[mem=4096MB]\"\necho hello\n",
+			script: "#!/bin/bash\n#BSUB -J rt_hybrid\n#BSUB -n 8\n#BSUB -R \"span[ptile=4] affinity[core(4)] rusage[mem=4096MB]\"\necho hello\n",
 			// parsed: MemPerCpuMB=4096/4=1024, CpusPerTask=4, TasksPerNode=4, Ntasks=8, Nodes=2
 			// generated: cpuPerSlot=4 → rusage_mem=1024*4=4096MB
-			wantLine: `#BSUB -R "span[ptile=4] affinity[cores(4)] rusage[mem=4096MB]"`,
+			wantLine: `#BSUB -R "span[ptile=4] affinity[core(4)] rusage[mem=4096MB]"`,
 		},
 	}
 

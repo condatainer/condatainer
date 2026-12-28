@@ -67,6 +67,10 @@ Run side.
   - A value from the submitting shell reaches the job, and the run in the job fills it only when it is unset.
   - A helper script that wants the same default writes `export OMP_NUM_THREADS=${OMP_NUM_THREADS:-$NCPU}` itself, since `NCPU` is exported to it.
 - A script with no resources runs with the defaults.
+- A run sets `CNT_RUN_TMPDIR`, in a job or not. No scheduler variable for a temporary directory is set at every site.
+  - The run sets it and not the job script, since the directory is only known on the compute node.
+  - It is worked out in every run. An inherited value could name a directory of the job that submitted this one.
+  - `TMPDIR` is left as the site set it. A site can use a `/tmp` in memory on purpose, so the script decides.
 - `exec` and `e` run a tool as it is, and set only `NCPU`, as a convenience.
   - They set it from the job's CPUs in a job with one rank, every time. A job with more than one rank gets none.
   - A shell opened in a job that no job script started, such as `salloc` or `srun --pty`, has no header exports, so it would have no `$NCPU` to use.

@@ -116,31 +116,44 @@ func GetBaseImage() (string, error) {
 		name, strings.Join(GetImageSearchPaths(), ", "))
 }
 
-// GetTmpDir returns the fast tmp directory for builds and node-local work, under the first of these that is set:
+// tmpRoots returns the directories for temporary files on this machine, leaving out the ones not set:
 //  1. CNT_TMPDIR
 //  2. the scheduler's node-local directory
 //  3. TMPDIR
 //  4. /tmp
-//
-// cnt-$USER is appended so users do not collide.
-func GetTmpDir() string {
-	user := os.Getenv("USER")
-	if user == "" {
-		user = "condatainer"
-	}
-	sub := "cnt-" + user
-
+func tmpRoots() []string {
 	vars := []string{"CNT_TMPDIR"}
 	for _, s := range jobenv.Schedulers {
 		vars = append(vars, s.TmpDir)
 	}
 	vars = append(vars, "TMPDIR")
+	var roots []string
 	for _, name := range vars {
 		if v := os.Getenv(name); v != "" {
-			return filepath.Join(v, sub)
+			roots = append(roots, v)
 		}
 	}
-	return filepath.Join("/tmp", sub)
+	return append(roots, "/tmp")
+}
+
+// GetRunTmpDir returns the first of tmpRoots that exists, for a script to write its temporary files to.
+//   - A job inherits the variables of the shell or job that submitted it, and those can name a directory of another node.
+func GetRunTmpDir() string {
+	for _, dir := range tmpRoots() {
+		if utils.DirExists(dir) {
+			return dir
+		}
+	}
+	return "/tmp"
+}
+
+// GetTmpDir returns the fast tmp directory for builds and node-local work: cnt-$USER under the first of tmpRoots, so users do not collide.
+func GetTmpDir() string {
+	user := os.Getenv("USER")
+	if user == "" {
+		user = "condatainer"
+	}
+	return filepath.Join(tmpRoots()[0], "cnt-"+user)
 }
 
 // EnsureTmpDir makes GetTmpDir private to the user and returns it.

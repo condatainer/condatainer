@@ -31,3 +31,27 @@ func TestGetTmpDirTakesTheFirstSetVariable(t *testing.T) {
 		t.Errorf("CNT_TMPDIR first: GetTmpDir() = %q", got)
 	}
 }
+
+// A directory that is not on this machine, as an inherited variable can name, is passed over.
+func TestGetRunTmpDirTakesTheFirstThatExists(t *testing.T) {
+	for _, s := range jobenv.Schedulers {
+		t.Setenv(s.TmpDir, "")
+	}
+	own, gone := t.TempDir(), filepath.Join(t.TempDir(), "gone")
+	for _, tc := range []struct{ name, cnt, slurm, tmp, want string }{
+		{"nothing set", "", "", "", "/tmp"},
+		{"the scheduler's before TMPDIR", "", own, "/", own},
+		{"CNT_TMPDIR first", own, "/", "/", own},
+		{"the scheduler's is gone", "", gone, own, own},
+		{"all are gone", gone, gone, gone, "/tmp"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("CNT_TMPDIR", tc.cnt)
+			t.Setenv(jobenv.Slurm.TmpDir, tc.slurm)
+			t.Setenv("TMPDIR", tc.tmp)
+			if got := GetRunTmpDir(); got != tc.want {
+				t.Errorf("GetRunTmpDir() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

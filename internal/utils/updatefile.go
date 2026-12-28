@@ -56,12 +56,14 @@ func RefreshDir(dir string) {
 // UpdateFile changes the content of the file at path, and keeps every change when several commands do so at once.
 //   - change gets the current content, empty for a new file, and returns the new one. It may run only while the file is held.
 //   - The file is replaced in one step, so a reader sees the old content or the new. A new file is empty until then.
-//   - An error from change, or content it leaves as it was, writes nothing and leaves no new file.
+//   - An error, or content that change leaves as it was, writes nothing and leaves no new file.
 //   - perm is for a new file. An existing one keeps the bits of its mode that perm has. Both are shared with the group as ShareWithParentGroup does.
-//   - A symlink is followed. A file held for longer than updateWait wraps ErrLockConflict.
+//   - A symlink is followed, and a target that is missing is created. A file held for longer than updateWait wraps ErrLockConflict.
 func UpdateFile(path string, perm os.FileMode, change func(old []byte) ([]byte, error)) error {
 	if target, err := filepath.EvalSymlinks(path); err == nil {
 		path = target
+	} else if path, err = FollowLinks(path); err != nil {
+		return err
 	}
 	held, created, err := lockCurrentFile(path, perm)
 	if err != nil {
@@ -84,7 +86,11 @@ func UpdateFile(path string, perm os.FileMode, change func(old []byte) ([]byte, 
 	if err != nil {
 		return err
 	}
-	return replaceFile(path, data, info.Mode().Perm()&perm)
+	err = replaceFile(path, data, info.Mode().Perm()&perm)
+	if err != nil && created {
+		os.Remove(path) //nolint:errcheck
+	}
+	return err
 }
 
 // lockCurrentFile opens the file at path, creating it when it is missing, and locks it for writing.

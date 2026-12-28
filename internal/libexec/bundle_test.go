@@ -272,18 +272,27 @@ func TestUpdateSkipsTheInstalledArchiveUnlessForced(t *testing.T) {
 	if _, err := os.Stat(extra); err != nil {
 		t.Errorf("a rebuilt archive of the same version was not installed: %v", err)
 	}
-	os.Remove(extra)
+	if err := os.WriteFile(extra, []byte("edited"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if err := Update(context.Background(), false, PackageApptainer); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(extra); !os.IsNotExist(err) {
-		t.Errorf("an unforced update reinstalled the same archive: %v", err)
+	if data, _ := os.ReadFile(extra); string(data) != "edited" {
+		t.Errorf("an unforced update reinstalled the same archive: %q", data)
 	}
 	if err := Update(context.Background(), true, PackageApptainer); err != nil {
 		t.Fatal(err)
 	}
+	if data, _ := os.ReadFile(extra); string(data) != "x" {
+		t.Errorf("a forced update did not reinstall: %q", data)
+	}
+	os.Remove(extra)
+	if err := Update(context.Background(), false, PackageApptainer); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := os.Stat(extra); err != nil {
-		t.Errorf("a forced update did not reinstall: %v", err)
+		t.Errorf("an unforced update did not put a missing file back: %v", err)
 	}
 }
 

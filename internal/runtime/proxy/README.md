@@ -111,7 +111,8 @@ SSH tunnel and proxy for HPC compute nodes, and the transports the dashboard use
 - The relay is this binary's hidden `_proxy_relay`, not an interpreter. A cluster cannot be assumed to provide Python.
 - Each frame ends with a newline, because `srun` holds input back until a newline or EOF.
 - Only loopback ports and Unix sockets are allowed, so a relay is no way to another host.
-- There is no flow control. A caller that stops reading without closing can stall the other connections on that relay.
+- Each connection has a window of 4 MiB in each direction, and the reader grants more as it passes data on.
+  - Both sides read one stream of frames for every connection, so neither may wait for a slow reader. A paused download would hold up every page of the helper.
 
 ## Exec liveness
 
@@ -122,7 +123,6 @@ SSH tunnel and proxy for HPC compute nodes, and the transports the dashboard use
 - A dial the node does not answer within 15 s kills the relay and fails with an error of its own.
   - The node's own dial gives up after 10 s, so 15 s never cuts a slow service short.
   - The error is not a context error. The reverse proxy takes a cancelled context for a client that left, and does not evict on it.
-- A relay that is stuck behind a caller that stopped reading answers no ping. It is replaced, which also ends the stall.
 
 ### srun
 

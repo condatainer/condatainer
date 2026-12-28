@@ -149,14 +149,10 @@ func gunzip(data []byte) ([]byte, error) {
 // ErrNotScript reports a downloaded helper whose first line is not an allowed interpreter line.
 var ErrNotScript = errors.New("not a script")
 
-// writeExecutable replaces the file at destPath with data and makes it executable.
+// writeExecutable replaces the file at destPath with data in one step and makes it executable.
 func writeExecutable(destPath string, data []byte) error {
-	out, err := utils.CreateFileWritable(destPath)
+	err := utils.UpdateFile(destPath, utils.PermExec, func([]byte) ([]byte, error) { return data, nil })
 	if err != nil {
-		return err
-	}
-	defer out.Close()
-	if _, err := out.Write(data); err != nil {
 		return err
 	}
 	return utils.MakeExecutable(destPath)

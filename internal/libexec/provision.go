@@ -258,8 +258,12 @@ func versionFlag(name string) string {
 	}
 }
 
+// ErrBelowFloor is a tool that ran and reported a version older than CondaTainer needs.
+var ErrBelowFloor = errors.New("version below the required one")
+
 // CheckFloor checks the binary at path against the minimum version CondaTainer
 // needs of the tool called name. A name with no floor passes.
+//   - ErrBelowFloor is about the tool. Any other error says it gave no version here.
 func CheckFloor(ctx context.Context, path, name string) error {
 	f, ok := floors[name]
 	if !ok {
@@ -278,7 +282,7 @@ func CheckFloor(ctx context.Context, path, name string) error {
 		return fmt.Errorf("could not parse %s's version from %q", name, strings.TrimSpace(string(out)))
 	}
 	if !meetsFloor(version, f.major, f.minor) {
-		return fmt.Errorf("%s %s is below the required %d.%d (%s)", name, version, f.major, f.minor, f.need)
+		return utils.Refuse(ErrBelowFloor, "%s %s is below the required %d.%d (%s)", name, version, f.major, f.minor, f.need)
 	}
 	return nil
 }

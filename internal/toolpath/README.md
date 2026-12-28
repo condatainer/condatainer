@@ -19,8 +19,8 @@ The one place that decides which binary runs for an external host tool. Nothing 
   - The provisioned copy comes first. It is required, so it wins even over a same-named binary on `PATH`.
   - Then every `PATH` entry.
   - Then the tools bundled with the `host_apptainer`, when one is set, read from `apptainer buildcfg` once per process.
-- `ResolveFor` finds a tool as one apptainer would: its own tool directory, then `PATH`, then the FHS directories. It never uses libexec's copy, since a host apptainer does not.
   - Then the FHS directories.
+- `ResolveFor` finds a tool as one apptainer would: its own tool directory, then `PATH`, then the FHS directories. It never uses libexec's copy, since a host apptainer does not.
 - A host `mksquashfs` or `unsquashfs` below squashfs-tools 4.4 is skipped, with the reason kept for the error. A good copy later in the order can still win.
 - Nothing is special-cased. A name libexec does not provide, such as `rsync`, is simply not found there and falls through.
 
@@ -29,6 +29,7 @@ The one place that decides which binary runs for an external host tool. Nothing 
 - Running host binaries (`apptainer buildcfg`, a tool's version flag) is remembered in a per-user `toolpath.json` in the personal cache directory.
 - Each entry records the size and mtime of the binary and is ignored when they differ.
   - An unloaded module, an upgrade, or another node's different binary just misses.
+- Only the answer of a binary that ran is stored. A failed run may be about the moment, such as a library whose module is not loaded.
 - There is no on-disk cache inside a container, where the same path can name a different binary than on the host.
 - Config is not used. A config file can be a group layer read on hosts with different modules.
 - The cache is never needed for correctness. Deleting it is harmless.

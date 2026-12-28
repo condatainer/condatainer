@@ -412,3 +412,33 @@ func TestHostApptainerResolvesABareName(t *testing.T) {
 		t.Errorf("HostApptainer = %q, want %q", got, path)
 	}
 }
+
+// A tool that could not run is asked again, so it is used once its library is there.
+func TestAFailedRunIsNotStored(t *testing.T) {
+	cache := filepath.Join(t.TempDir(), cacheFileName)
+	cachePath = func() string { return cache }
+	t.Cleanup(func() { cachePath = func() string { return "" }; resetMemoryCaches() })
+	defer func(f func(string) bool) { linksLibfuse3 = f }(linksLibfuse3)
+	linksLibfuse3 = func(string) bool { return true }
+
+	dir := t.TempDir()
+	const needsLibrary = `[ -n "$FAKE_LIBRARY" ] || exit 127; `
+	squash := writeScript(t, dir, "mksquashfs", needsLibrary+`echo "mksquashfs version 4.7.5"`)
+	apptainer := writeScript(t, dir, "apptainer", needsLibrary+`echo "LIBEXECDIR=/opt/libexec"`)
+	fuse2fs := writeScript(t, dir, "fuse2fs", needsLibrary+`echo "fuse2fs 1.47.1"`)
+
+	if floorProblem("mksquashfs", squash) == "" || toolDirOf(apptainer) != "" || Fuse2fsProblem(fuse2fs) != "" {
+		t.Fatal("a tool that cannot run gave an answer")
+	}
+	t.Setenv("FAKE_LIBRARY", "1")
+	resetMemoryCaches() // a new process
+	if got := floorProblem("mksquashfs", squash); got != "" {
+		t.Errorf("mksquashfs is still refused: %s", got)
+	}
+	if got := toolDirOf(apptainer); got != "/opt/libexec/apptainer/bin" {
+		t.Errorf("tool directory = %q", got)
+	}
+	if Fuse2fsProblem(fuse2fs) == "" {
+		t.Error("the fuse2fs that corrupts an image is not reported")
+	}
+}

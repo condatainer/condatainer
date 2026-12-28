@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -122,21 +124,47 @@ func TestAMissingWorkingDirectoryIsAnErrorThatNamesIt(t *testing.T) {
 	}
 }
 
+// A stop ends what the command started too, and the relay does not wait for it.
 func TestACommandStopsWhenTheClientGoes(t *testing.T) {
 	r := startRelay(t, "")
-	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	dir := t.TempDir()
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	c := Call{Sock: filepath.Join(r.Dir(), "sock"), Argv: []string{"sleep", "30"}, Cwd: t.TempDir(), Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{}}
-	if _, err := c.Run(ctx); err == nil {
-		t.Fatal("expected the call to end with the context")
+	c := Call{Sock: filepath.Join(r.Dir(), "sock"), Argv: []string{"sh", "-c", "sleep 30 & echo $! > pid.new; mv pid.new pid; wait"}, Cwd: dir, Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{}}
+	ended := make(chan error, 1)
+	go func() {
+		_, err := c.Run(ctx)
+		ended <- err
+	}()
+	var pid int
+	for range 250 {
+		if data, err := os.ReadFile(filepath.Join(dir, "pid")); err == nil {
+			pid, _ = strconv.Atoi(strings.TrimSpace(string(data)))
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
-	done := make(chan struct{})
-	go func() { r.Close(); close(done) }()
-	select {
-	case <-done:
-	case <-time.After(10 * time.Second):
-		t.Fatal("the relay still waits for the command after the client went")
+	if pid == 0 {
+		t.Fatal("the command did not start")
 	}
+	cancel()
+	if err := <-ended; err == nil {
+		t.Error("expected the call to end with the context")
+	}
+	start := time.Now()
+	r.Close()
+	if took := time.Since(start); took >= closeGrace {
+		t.Errorf("the relay waited %v for the command after the client went", took)
+	}
+	// A killed child can stay as a zombie until its new parent reaps it.
+	for range 100 {
+		stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+		if err != nil || strings.Contains(string(stat), ") Z ") {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Error("what the command started still runs")
 }
 
 func TestCloseRemovesTheDirectory(t *testing.T) {

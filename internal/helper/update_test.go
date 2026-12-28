@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -95,5 +96,34 @@ func TestAHelperThatCannotBeReadIsLeftOut(t *testing.T) {
 	got, err := readHelperIndex(t.Context(), cat, cat[0])
 	if _, ok := got["good"]; err != nil || len(got) != 1 || !ok {
 		t.Errorf("helpers = %v, %v; want good alone", got, err)
+	}
+}
+
+// A script that is replaced keeps its old content for whoever has it open, and one that is protected is refused.
+func TestWriteExecutableReplacesInOneStep(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "tool")
+	if err := writeExecutable(path, []byte("old script")); err != nil {
+		t.Fatal(err)
+	}
+	running, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer running.Close()
+	if err := writeExecutable(path, []byte("new")); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := io.ReadAll(running); string(data) != "old script" {
+		t.Errorf("the open script became %q", data)
+	}
+	data, _ := os.ReadFile(path)
+	if info, err := os.Stat(path); err != nil || string(data) != "new" || info.Mode().Perm()&0o100 == 0 {
+		t.Errorf("the script is %q, %v, %v", data, info.Mode(), err)
+	}
+	if err := os.Chmod(path, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeExecutable(path, []byte("newer")); os.Getuid() != 0 && err == nil {
+		t.Error("a protected script was replaced")
 	}
 }

@@ -115,9 +115,9 @@ type homes struct {
 
 // files lists the rc files for sh: the real home's, then the replacement home's.
 func (h homes) files(sh Shell) []string {
-	files := []string{RCFile(sh, h.real, os.Getenv("ZDOTDIR"))}
+	files := []string{RCFile(sh, h.real, os.Getenv("ZDOTDIR"), os.Getenv("XDG_CONFIG_HOME"))}
 	if h.replacement != "" {
-		files = append(files, RCFile(sh, h.replacement, ""))
+		files = append(files, RCFile(sh, h.replacement, "", ""))
 	}
 	return files
 }

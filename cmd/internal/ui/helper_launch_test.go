@@ -99,15 +99,15 @@ func TestPrintLaunchSpecShowsTheEnvProblem(t *testing.T) {
 	}
 }
 
-// Stdin is read through one shared reader, so the answers go in one pipe, a line each.
+// Stdin is read through one shared reader, so the answers go in one pipe, a line each. The last read finds it ended.
 func TestConfirmStartReadsTheAnswer(t *testing.T) {
 	r, w, _ := os.Pipe()
 	old := os.Stdin
 	os.Stdin = r
 	defer func() { os.Stdin = old }()
-	w.WriteString("\ny\nY\nn\nno\n")
+	w.WriteString("\ny\nYes\nn\nno\n")
 	w.Close()
-	for i, want := range []bool{true, true, true, false, false} {
+	for i, want := range []bool{true, true, true, false, false, false} {
 		if got, err := ConfirmStart(t.Context()); err != nil || got != want {
 			t.Errorf("answer %d: %v, %v; want %v", i, got, err, want)
 		}

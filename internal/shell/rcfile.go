@@ -30,32 +30,13 @@ type Change struct {
 	Warnings []string
 }
 
-// maxLinks bounds the symlinks followed to the file that holds the content.
-const maxLinks = 40
-
-// realPath follows path through any symlinks, including one whose target does not exist yet.
+// realPath is the file that path leads to through any symlinks, which may not exist yet.
 func realPath(path string) (string, error) {
-	for range maxLinks {
-		info, err := os.Lstat(path)
-		if err != nil {
-			if errors.Is(err, fs.ErrNotExist) {
-				return path, nil
-			}
-			return "", err
-		}
-		if info.Mode()&os.ModeSymlink == 0 {
-			return path, nil
-		}
-		target, err := os.Readlink(path)
-		if err != nil {
-			return "", err
-		}
-		if !filepath.IsAbs(target) {
-			target = filepath.Join(filepath.Dir(path), target)
-		}
-		path = target
+	real, err := utils.FollowLinks(path)
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", ErrNotWritable, err)
 	}
-	return "", fmt.Errorf("%w: too many symbolic links at %s", ErrNotWritable, path)
+	return real, nil
 }
 
 // span is a complete block: the line indices of its start and end markers.

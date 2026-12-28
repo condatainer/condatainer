@@ -57,16 +57,19 @@ func TestParseAndAlias(t *testing.T) {
 }
 
 func TestRCFile(t *testing.T) {
-	if got := RCFile(Zsh, "/h", "/z"); got != "/z/.zshrc" {
+	if got := RCFile(Zsh, "/h", "/z", ""); got != "/z/.zshrc" {
 		t.Errorf("zsh with ZDOTDIR = %q", got)
 	}
-	if got := RCFile(Zsh, "/h", ""); got != "/h/.zshrc" {
+	if got := RCFile(Zsh, "/h", "", "/x"); got != "/h/.zshrc" {
 		t.Errorf("zsh = %q", got)
 	}
-	if got := RCFile(Fish, "/h", "/z"); got != "/h/.config/fish/conf.d/condatainer.fish" {
+	if got := RCFile(Fish, "/h", "/z", ""); got != "/h/.config/fish/conf.d/condatainer.fish" {
 		t.Errorf("fish = %q", got)
 	}
-	if got := RCFile(Bash, "/h", "/z"); got != "/h/.bashrc" {
+	if got := RCFile(Fish, "/h", "/z", "/x"); got != "/x/fish/conf.d/condatainer.fish" {
+		t.Errorf("fish with XDG_CONFIG_HOME = %q", got)
+	}
+	if got := RCFile(Bash, "/h", "/z", ""); got != "/h/.bashrc" {
 		t.Errorf("bash = %q", got)
 	}
 }

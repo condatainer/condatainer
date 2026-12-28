@@ -197,15 +197,10 @@ func HomeRelative(path string) string {
 	return path
 }
 
-// ConfirmStart asks `Start? [Y/n]` and reports whether to start. An empty answer, y and Y start. Anything else does not.
+// ConfirmStart asks `Start? [Y/n]` and reports whether to start. An empty answer, y and yes start. Anything else does not, nor does ended input.
 func ConfirmStart(ctx context.Context) (bool, error) {
-	fmt.Print("Start? [Y/n] ")
-	line, err := utils.ReadLineContext(ctx)
-	if err != nil {
-		return false, err
-	}
-	line = strings.ToLower(strings.TrimSpace(line))
-	return line == "" || line == "y", nil
+	start := utils.ConfirmDefaultYes(ctx, os.Stdout, "Start? [Y/n] ")
+	return start, ctx.Err()
 }
 
 // SingletonRunning prints the link of the instance of a singleton helper that already runs, and returns the refusal.

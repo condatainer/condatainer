@@ -21,7 +21,6 @@ import (
 
 const (
 	execChunk        = 16384
-	execQueueLen     = 256
 	execReadyTimeout = 30 * time.Second
 	execStderrKeep   = 2048
 )
@@ -102,8 +101,19 @@ func DialViaExec(cmd []string) (DialFunc, func(), <-chan struct{}, error) {
 type execConn struct {
 	id  string
 	srv net.Conn
-	ack chan bool   // true: connected, false: refused
-	out chan []byte // node -> caller; closed by the read loop only
+	ack chan bool  // true: connected, false: refused
+	out *byteQueue // node -> caller
+	up  *window    // what the caller may still send to the node
+}
+
+// end finishes both directions once the node has closed the connection or the relay is gone.
+func (c *execConn) end() {
+	select {
+	case c.ack <- false:
+	default:
+	}
+	c.out.close()
+	c.up.close()
 }
 
 type execMux struct {
@@ -164,7 +174,7 @@ func (m *execMux) forget(c *execConn) {
 }
 
 // readLoop delivers frames from the node until the relay exits, then fails every
-// open connection. It is the only sender on, and closer of, each conn's out.
+// open connection. It never waits for a caller, so one that stops reading holds up no other.
 func (m *execMux) readLoop(cmd *exec.Cmd, r *bufio.Reader) {
 	var readyOnce sync.Once
 	for {
@@ -188,14 +198,12 @@ func (m *execMux) readLoop(cmd *exec.Cmd, r *bufio.Reader) {
 		case "A":
 			c.ack <- true
 		case "D":
-			c.out <- f.data
+			c.out.put(f.data)
+		case "W":
+			c.up.grant(f.arg)
 		case "C":
-			select {
-			case c.ack <- false:
-			default:
-			}
 			m.forget(c)
-			close(c.out)
+			c.end()
 		}
 	}
 	_ = cmd.Wait()
@@ -205,11 +213,7 @@ func (m *execMux) readLoop(cmd *exec.Cmd, r *bufio.Reader) {
 	m.conns = make(map[string]*execConn)
 	m.mu.Unlock()
 	for _, c := range open {
-		select {
-		case c.ack <- false:
-		default:
-		}
-		close(c.out)
+		c.end()
 	}
 }
 
@@ -251,7 +255,8 @@ func (m *execMux) dial(ctx context.Context, network, target string) (net.Conn, e
 		id:  strconv.FormatUint(m.next.Add(1), 10),
 		srv: srv,
 		ack: make(chan bool, 1),
-		out: make(chan []byte, execQueueLen),
+		out: newByteQueue(),
+		up:  newWindow(),
 	}
 	m.mu.Lock()
 	m.conns[c.id] = c
@@ -282,36 +287,21 @@ func (m *execMux) dial(ctx context.Context, network, target string) (net.Conn, e
 		m.kill()
 		return fail(errExecAckTimeout)
 	}
-	go c.writeLoop()
+	go m.downLoop(c)
 	go m.upLoop(c)
 	return cli, nil
 }
 
-// writeLoop copies node data to the caller, then closes the pipe once the node
+// downLoop copies node data to the caller, then closes the pipe once the node
 // has closed the connection.
-func (c *execConn) writeLoop() {
-	for b := range c.out {
-		if _, err := c.srv.Write(b); err != nil {
-			for range c.out { // caller is gone: discard until the node closes
-			}
-			break
-		}
-	}
+func (m *execMux) downLoop(c *execConn) {
+	copyOut(c.id, c.out, c.srv.Write, m.send)
 	c.srv.Close() //nolint:errcheck
 }
 
 // upLoop copies the caller's data to the node until the caller closes.
 func (m *execMux) upLoop(c *execConn) {
-	buf := make([]byte, execChunk)
-	for {
-		n, err := c.srv.Read(buf)
-		if n > 0 {
-			m.send(frame{op: "D", id: c.id, data: buf[:n]})
-		}
-		if err != nil {
-			break
-		}
-	}
+	copyIn(c.id, c.up, c.srv.Read, m.send)
 	m.send(frame{op: "C", id: c.id}) // the node answers "C" once the service closes
 }
 

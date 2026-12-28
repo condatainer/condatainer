@@ -2,9 +2,11 @@ package cmd
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"slices"
 	"strings"
+	"text/tabwriter"
 
 	"github.com/condatainer/condatainer/internal/project/lock"
 	"github.com/condatainer/condatainer/internal/utils"
@@ -38,7 +40,7 @@ func newProjectIgnoreCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&remove, "remove", false, "Remove the paths from the list")
-	cmd.Flags().BoolVar(&list, "list", false, "Print the list")
+	cmd.Flags().BoolVar(&list, "list", false, "List what is left out, and by which file")
 	cmd.MarkFlagsMutuallyExclusive("remove", "list")
 	return cmd
 }
@@ -64,12 +66,7 @@ func runProjectIgnore(cmd *cobra.Command, args []string, remove, list bool) erro
 		return err
 	}
 	if list {
-		for _, line := range stored {
-			if !strings.HasPrefix(line, "#") {
-				fmt.Fprintln(cmd.OutOrStdout(), line)
-			}
-		}
-		return nil
+		return writeIgnored(cmd.OutOrStdout(), root)
 	}
 
 	lines := make([]string, len(args))
@@ -82,6 +79,32 @@ func runProjectIgnore(cmd *cobra.Command, args []string, remove, list bool) erro
 		return removeIgnoreLines(root, stored, lines)
 	}
 	return addIgnoreLines(root, stored, lines)
+}
+
+// writeIgnored writes the table of what the ignore files leave out: a row for each of their lines, how much it matches and the file it is in.
+//   - A `.gitignore` line that matches one path is shown as that path.
+func writeIgnored(out io.Writer, root string) error {
+	rules, err := lock.ListIgnored(root, warnUnreadGitignore)
+	if err != nil {
+		return err
+	}
+	if len(rules) == 0 {
+		utils.PrintMessage("Nothing is left out.")
+		return nil
+	}
+	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "IGNORED\tMATCHES\tBY")
+	for _, rule := range rules {
+		what, by := strings.TrimPrefix(rule.Line, "/"), "project ignore"
+		if rule.Gitignore != "" {
+			by = rule.Gitignore
+			if rule.Matches == 1 {
+				what = rule.Path
+			}
+		}
+		fmt.Fprintf(tw, "%s\t%d\t%s\n", what, rule.Matches, by)
+	}
+	return tw.Flush()
 }
 
 // ignoredShown is how many of the scripts a new line leaves out are named.

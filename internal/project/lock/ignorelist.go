@@ -3,12 +3,15 @@ package lock
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
+	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
@@ -157,4 +160,95 @@ func ScriptsMatching(root, line string) ([]string, error) {
 		return nil
 	}, nil, func(rel string, _ error) { match(rel) })
 	return scripts, err
+}
+
+// IgnoreRule is a line of an ignore file and what it leaves out of the lock.
+type IgnoreRule struct {
+	// Line is the line as it is written.
+	Line string
+	// Gitignore is the `.gitignore` that holds it, relative to the root, or "" for the lock ignore list.
+	Gitignore string
+	// Matches counts the folders and scripts it leaves out. A folder counts as one, whatever is in it.
+	Matches int
+	// Path is the first of them, relative to the root. A folder ends in "/".
+	Path string
+}
+
+// ListIgnored lists the lines that leave something out of the lock, and every line of the lock ignore list.
+//   - They are in the order of the first path each one leaves out. A line that leaves out nothing is last.
+//   - An ignored folder is counted once and is not read.
+//   - An ignored file counts when it is a script, or a symlink the lock ignore list names.
+//   - A dot-directory and the lock directory are always left out, whatever the files say, so they do not count.
+//   - unread is told of a `.gitignore` that cannot be read, which then has no rules.
+func ListIgnored(root string, unread func(error)) ([]IgnoreRule, error) {
+	m, err := newMembers(root, nil)
+	if err != nil {
+		return nil, err
+	}
+	m.unread = unread
+	var found []*IgnoreRule
+	count := func(gitignore, line, rel string, isDir bool) {
+		i := slices.IndexFunc(found, func(r *IgnoreRule) bool { return r.Gitignore == gitignore && r.Line == line })
+		if i < 0 {
+			i = len(found)
+			found = append(found, &IgnoreRule{Line: line, Gitignore: gitignore, Path: rel})
+			if isDir {
+				found[i].Path += "/"
+			}
+		}
+		found[i].Matches++
+	}
+	err = filepath.WalkDir(root, func(file string, entry fs.DirEntry, err error) error {
+		if err != nil || file == root {
+			return err
+		}
+		rel, isDir := mustRel(root, file), entry.IsDir()
+		if isDir && (m.skip[entry.Name()] || strings.HasPrefix(entry.Name(), ".")) {
+			return filepath.SkipDir
+		}
+		gitignore, line, err := m.gitIgnoredBy(rel, isDir)
+		if err != nil {
+			return err
+		}
+		lines := []string{line}
+		if gitignore == "" {
+			lines = nil
+			for _, rule := range m.extra.matching(rel, isDir) {
+				lines = append(lines, rule.text)
+			}
+		}
+		if len(lines) == 0 {
+			return nil
+		}
+		link := entry.Type()&fs.ModeSymlink != 0 && gitignore == ""
+		if !isDir && !link && (!entry.Type().IsRegular() || !isScript(file)) {
+			return nil
+		}
+		for _, line := range lines {
+			count(gitignore, line, rel, isDir)
+		}
+		if isDir {
+			return filepath.SkipDir
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	rules := make([]IgnoreRule, 0, len(found))
+	for _, rule := range found {
+		rules = append(rules, *rule)
+	}
+	for _, line := range m.extra.rules {
+		if !slices.ContainsFunc(rules, func(r IgnoreRule) bool { return r.Gitignore == "" && r.Line == line.text }) {
+			rules = append(rules, IgnoreRule{Line: line.text})
+		}
+	}
+	return rules, nil
+}
+
+// isScript reports whether a file is a script. One that cannot be read may be, so it counts.
+func isScript(file string) bool {
+	script, err := notation.IsScriptFile(file)
+	return script || err != nil
 }

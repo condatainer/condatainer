@@ -88,6 +88,10 @@
   - It skips a path `.gitignore` already covers, since that file is already out of the project.
   - A typed path is read from the current directory, because it is naturally typed there.
   - It rewrites the file sorted, so the diff is the lines that changed.
+- `project ignore --list` covers the `.gitignore` files too. The question is whether a script is locked, whichever file decides.
+  - It has a row for each rule, with a count, so its length does not grow with the project.
+  - An ignored folder is counted once and is not read. A `node_modules/` costs nothing.
+  - A dot-directory and a symlink are left out by a fixed rule, not by a file, so they are not shown. A symlink that a line names is. `project status` reports the other symlinked scripts.
 - A script that is not a member is read as a script outside the project: its `#DEP:` are resolved, and nothing is pinned.
 - A `#SLOT:` pins its default and every `choices=` entry, open list or not. Listing an overlay says the project uses it, so a restored project must have it. An overlay the author does not list is not recorded.
   - A request only a slot names is `SlotOnly`. A run mounts a slot's overlay only when the slot binds it.

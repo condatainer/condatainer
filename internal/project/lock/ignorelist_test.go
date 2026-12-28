@@ -1,6 +1,7 @@
 package lock
 
 import (
+	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -47,5 +48,48 @@ func TestWriteIgnoreListSortsAndDeduplicates(t *testing.T) {
 	got, err := ReadIgnoreList(filepath.Clean(root))
 	if err != nil || !reflect.DeepEqual(got, []string{"# note", "/a", "/b"}) {
 		t.Errorf("list = %v, %v", got, err)
+	}
+}
+
+// Each rule counts what it leaves out. A folder hides what is in it, and a plain file is no script.
+func TestListIgnored(t *testing.T) {
+	root := t.TempDir()
+	const script = "#!/bin/bash\n"
+	for rel, body := range map[string]string{
+		".gitignore":        "venv/\n*.log\ntmp.sh\n",
+		"runs/.gitignore":   "scratch/\n!tmp.sh\n",
+		"cnt-lock/ignore":   "# old work\n/old\n/src/*.sh\n/src/a.*\n/link.sh\n/gone\n",
+		"venv/bin/x.sh":     script,
+		"run.log":           "text\n",
+		"tmp.sh":            script,
+		"runs/tmp.sh":       script,
+		"runs/scratch/y":    script,
+		"old/deep/z.sh":     script,
+		"src/a.sh":          script,
+		"src/b.sh":          script,
+		"src/keep.R":        "#!/usr/bin/env Rscript\n",
+		".hidden/inside.sh": script,
+	} {
+		write(t, root, rel, body)
+	}
+	if err := os.Symlink("src/a.sh", filepath.Join(root, "link.sh")); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ListIgnored(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []IgnoreRule{
+		{Line: "/link.sh", Matches: 1, Path: "link.sh"},
+		{Line: "/old", Matches: 1, Path: "old/"},
+		{Line: "scratch/", Gitignore: "runs/.gitignore", Matches: 1, Path: "runs/scratch/"},
+		{Line: "/src/*.sh", Matches: 2, Path: "src/a.sh"},
+		{Line: "/src/a.*", Matches: 1, Path: "src/a.sh"},
+		{Line: "tmp.sh", Gitignore: ".gitignore", Matches: 1, Path: "tmp.sh"},
+		{Line: "venv/", Gitignore: ".gitignore", Matches: 1, Path: "venv/"},
+		{Line: "/gone"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got  %+v\nwant %+v", got, want)
 	}
 }

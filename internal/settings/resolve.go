@@ -255,7 +255,7 @@ func (k *Key) noteUse(c candidate, res *Resolution) {
 		if c.source == SourceEnv {
 			msg = fmt.Sprintf("%s is deprecated%s; use %s", c.name, sinceText(c.via.DeprecatedIn), EnvName(k.Name))
 		}
-		warnOnce("alias|"+c.name, msg)
+		warnOnce("alias|"+c.via.Old+"|"+c.name, msg)
 	}
 	if d := k.opts.deprecated; d != nil && c.source != SourceFlag {
 		warnOnce("deprecated|"+k.Name, d.text(k.Name))
@@ -295,7 +295,7 @@ func (k *Key) parseVia(c candidate, text string) (string, error) {
 	return k.Parse(text)
 }
 
-// accept parses a candidate. A rejected value is warned about once per key and source.
+// accept parses a candidate, and refuses one that cannot be used in this process. A rejected value is warned about once per key and source.
 func (k *Key) accept(c candidate) (stored string, list []string, ok bool) {
 	var err error
 	if k.kind.list {
@@ -309,6 +309,11 @@ func (k *Key) accept(c candidate) (stored string, list []string, ok bool) {
 		stored = strings.Join(list, ",")
 	} else {
 		stored, err = k.parseVia(c, c.text)
+		if err == nil && k.kind.usable != nil {
+			if err = k.kind.usable(stored); err != nil {
+				err = fmt.Errorf("%s: %w", k.Name, err)
+			}
+		}
 	}
 	if err != nil {
 		warnOnce("bad|"+k.Name+"|"+c.name, fmt.Sprintf("%s (%s); ignoring it", err, c.name))

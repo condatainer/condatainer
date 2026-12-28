@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/condatainer/condatainer/internal/utils/units"
 )
 
@@ -20,6 +21,7 @@ type kind struct {
 	accepts func(k *Key) string
 	suggest func(k *Key) []string
 	show    func(stored string) string // optional; the stored text is shown when nil
+	usable  func(stored string) error  // optional; says why a valid value cannot be used in this process
 }
 
 func noSuggest(*Key) []string { return nil }
@@ -147,6 +149,10 @@ var pathKind = kind{
 	},
 	accepts: func(*Key) string { return "an absolute path, with $VARIABLES expanded when used" },
 	suggest: noSuggest,
+	usable: func(stored string) error {
+		_, err := utils.ExpandSet(stored, os.Getenv)
+		return err
+	},
 }
 
 var stringKind = kind{

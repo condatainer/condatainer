@@ -406,7 +406,7 @@ func GetCacheSearchPaths() []string {
 
 // SearchDir is a candidate directory for write operations.
 // Personal dirs (scratch, XDG user) are always created on first use via EnsureWritableDir.
-// Shared dirs (CNT_EXTRA_ROOT, root, extra_*_dirs): subdirs are created if the parent
+// Shared dirs (CNT_EXTRA_ROOT, root): subdirs are created if the parent
 // exists, but the parent itself is never auto-created.
 type SearchDir struct {
 	Path     string
@@ -534,7 +534,7 @@ func cacheWriteDirs() []SearchDir {
 // =============================================================================
 
 // GetWritableImagesDir returns the first writable images directory.
-//   - Shared dirs (CNT_EXTRA_ROOT, root) are probed only.
+//   - In a shared dir (CNT_EXTRA_ROOT, root) it is created when the root itself exists.
 //   - Personal dirs (scratch, user) are created on first use.
 func GetWritableImagesDir() (string, error) {
 	dirs := imageWriteDirs()
@@ -549,7 +549,7 @@ func GetWritableImagesDir() (string, error) {
 }
 
 // GetWritableHelperScriptsDir returns the first writable helper scripts directory.
-//   - Shared dirs (CNT_EXTRA_ROOT, root) are probed only.
+//   - In a shared dir (CNT_EXTRA_ROOT, root) it is created when the root itself exists.
 //   - Personal dirs (scratch, user) are created on first use.
 func GetWritableHelperScriptsDir() (string, error) {
 	dirs := helperWriteDirs()

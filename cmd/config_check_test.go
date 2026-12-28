@@ -59,6 +59,41 @@ sources:
 	}
 }
 
+// What a file holds and no command reads is a problem.
+func TestCheckReportsWhatIsNeverRead(t *testing.T) {
+	l := writeLayer(t, "config.yaml", "user", `build:
+  ncpu: 2
+  NCPU: 3
+bind: [/a]
+channels: 5
+build:
+  mem: 8g
+build.time: 1h
+bind: [/b]
+build.ncpu: 4
+sources:
+  - lab: /x
+  - site /y
+  - a: /a
+    b: /b
+`)
+	got := findingTexts(checkLayerFile(l))
+	want := `config.yaml:2 build.ncpu is already set on line 10, so this one is ignored
+config.yaml:3 build.ncpu is already set on line 2, so this one is ignored
+config.yaml:6 build is already set on line 1, so this one is ignored
+config.yaml:9 bind is already set on line 4, so this one is ignored
+config.yaml:13 a source is not written as ` + "`- name: path or URL`" + `
+config.yaml:14 a source is not written as ` + "`- name: path or URL`" + `
+config.yaml:5 channels holds a single value, not a list
+`
+	if got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+	if got := findingTexts(checkLayerFile(writeLayer(t, "config.yaml", "user", "sources: {lab: /x}\n"))); !strings.Contains(got, "sources is not a list") {
+		t.Errorf("sources as a mapping: %q", got)
+	}
+}
+
 func TestCheckReportsAValueAHigherLayerOverrides(t *testing.T) {
 	user := writeLayer(t, "user.yaml", "user", "build:\n  ncpu: 8\n")
 	site := writeLayer(t, "site.yaml", "cnt-root", "build:\n  ncpu: 4\n")

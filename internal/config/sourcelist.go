@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/condatainer/condatainer/internal/catalog"
+	"go.yaml.in/yaml/v3"
 )
 
 // ErrSourceNotFound reports a source name a layer's list does not hold.
@@ -27,6 +28,34 @@ func LayerSourceList(path string) []catalog.Spec {
 		return nil
 	}
 	return decodeSourceList(l.raw("sources"))
+}
+
+// SourceProblem is a part of a `sources` list that is not read.
+type SourceProblem struct {
+	Line    int
+	Message string
+}
+
+// SourceProblems returns what is wrong with the `sources` list of a layer.
+func (l *Layer) SourceProblems() []SourceProblem {
+	n := lookup(l.root, []string{"sources"})
+	if n == nil || n.Tag == "!!null" {
+		return nil
+	}
+	if n.Kind != yaml.SequenceNode {
+		return []SourceProblem{{n.Line, "sources is not a list of `- name: path or URL`"}}
+	}
+	var out []SourceProblem
+	for _, item := range n.Content {
+		e := deref(item)
+		if e.Kind == yaml.MappingNode && len(e.Content) == 2 {
+			if base := deref(e.Content[1]); base.Tag == "!!str" && base.Value != "" {
+				continue
+			}
+		}
+		out = append(out, SourceProblem{item.Line, "a source is not written as `- name: path or URL`"})
+	}
+	return out
 }
 
 // WriteLayerSourceList replaces the `sources` list of the config file at path,

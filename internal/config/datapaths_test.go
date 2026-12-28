@@ -3,7 +3,6 @@ package config
 import (
 	"os"
 	"path/filepath"
-	"slices"
 	"sync"
 	"testing"
 )
@@ -204,25 +203,6 @@ func TestPeekWritableDirCreatesNothing(t *testing.T) {
 	}
 	if got, err := GetWritableImagesDir(); err != nil || got != want {
 		t.Errorf("GetWritableImagesDir = %s, %v; want the peeked %s", got, err, want)
-	}
-}
-
-// Binds merge across layers, highest first and once each; CNT_CONFIG_BIND replaces them.
-func TestBindsMergeAcrossLayers(t *testing.T) {
-	previous := configLayers
-	t.Cleanup(func() { configLayers = previous })
-	configLayers = []*Layer{
-		layerFromYAML(t, "user", "bind: [/data, '/ref:/ref:ro']\n"),
-		layerFromYAML(t, "cnt-root", "bind: ['/ref:/ref:ro', /lab]\n"),
-	}
-
-	t.Setenv("CNT_CONFIG_BIND", "")
-	if got, want := layerBinds(), []string{"/data", "/ref:/ref:ro", "/lab"}; !slices.Equal(got, want) {
-		t.Errorf("layerBinds = %v, want %v", got, want)
-	}
-	t.Setenv("CNT_CONFIG_BIND", "/only | /x:/y")
-	if got, want := layerBinds(), []string{"/only", "/x:/y"}; !slices.Equal(got, want) {
-		t.Errorf("layerBinds with CNT_CONFIG_BIND = %v, want %v", got, want)
 	}
 }
 

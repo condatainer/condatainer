@@ -6,7 +6,10 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
+
+	"github.com/condatainer/condatainer/internal/catalog"
 )
 
 func layerFromYAML(t *testing.T, typ, text string) *Layer {
@@ -157,5 +160,82 @@ func TestAddMissingKeepsWhatIsSet(t *testing.T) {
 	}
 	if got := ReadConfigKey(path, "build.ncpu"); got != "9" {
 		t.Errorf("build.ncpu = %q, want the value that was set", got)
+	}
+}
+
+func TestSetKeepsAFileOfCommentsOnly(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("# lab config\n\n# build.ncpu: 8\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := UpdateConfigKey(path, "build.ncpu", 4); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(path); string(got) != "# lab config\n\n# build.ncpu: 8\n\nbuild:\n  ncpu: 4\n" {
+		t.Errorf("file =\n%s", got)
+	}
+}
+
+func TestListChangesKeepTheCommentsOfWhatStays(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	const start = "bind:\n  # raw data\n  - /data # ro\n  - /old # gone\nsources:\n  # ours\n  - lab: /lab/recipes/ # Bob\n"
+	if err := os.WriteFile(path, []byte(start), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := UpdateConfigKey(path, "bind", []string{"/new", "/data"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteLayerSourceList(path, append(LayerSourceList(path), catalog.Spec{Name: "site", Base: "/site"})); err != nil {
+		t.Fatal(err)
+	}
+	const want = "bind:\n  - /new\n  # raw data\n  - /data # ro\nsources:\n  # ours\n  - lab: /lab/recipes/ # Bob\n  - site: /site\n"
+	if got, _ := os.ReadFile(path); string(got) != want {
+		t.Errorf("file =\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestOverwriteShortensTheFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "f")
+	if err := os.WriteFile(path, []byte("a long text\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := overwrite(f, []byte("a long text\n"), []byte("short\n")); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(path); string(got) != "short\n" {
+		t.Errorf("file = %q", got)
+	}
+}
+
+// A file size limit makes the write fail part of the way, as a full quota does.
+func TestAFailedWriteLeavesTheFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	start := "# " + strings.Repeat("x", 6000) + "\nbuild:\n  ncpu: 2\n"
+	if err := os.WriteFile(path, []byte(start), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var old syscall.Rlimit
+	if err := syscall.Getrlimit(syscall.RLIMIT_FSIZE, &old); err != nil {
+		t.Fatal(err)
+	}
+	limit := old
+	limit.Cur = uint64(len(start))
+	if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &limit); err != nil {
+		t.Skip(err)
+	}
+	err := UpdateConfigKey(path, "scheduler.partition", "a-new-key-makes-the-file-longer")
+	if e := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &old); e != nil {
+		t.Fatal(e)
+	}
+	if err == nil {
+		t.Fatal("the write did not fail")
+	}
+	if got, _ := os.ReadFile(path); string(got) != start {
+		t.Errorf("the file changed: %d bytes, was %d", len(got), len(start))
 	}
 }

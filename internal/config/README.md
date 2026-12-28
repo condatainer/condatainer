@@ -26,8 +26,10 @@
 - A layer file is read and written through `yaml.v3` nodes, in `layer.go`.
   - A write edits the node in place, so comments and key order survive a `config set`.
   - It happens in the open file under an exclusive lock, never through a temporary file and a rename. A shared config is owned by one user and group-writable, and a rename would give it to whoever wrote last.
+  - The new text goes over the old one before the file is shortened. A reader takes no lock and must never see an empty file, and a write that fails must be undone.
   - A key is read nested or flat, case-insensitively, and a null value counts as unset.
   - A scalar is converted by the reader: a string `1` reads as a true boolean, and a list key written as a plain string splits on whitespace.
+  - A list where a single value belongs, or a number where a list belongs, counts as unset. The next layer or the default applies.
 - `config init` only adds what a file and the layers below it lack. The same file holds a group's sources and settings, so running it again must not cost any.
 - There is no `/etc` layer. On a cluster `/etc` is per node, so a value there would differ between the login node and a job.
 
@@ -100,6 +102,7 @@
 - The real home is saved in `CNT_REAL_HOME` and read back with `utils.RealHome`.
   - A job or a nested call inherits the replaced `HOME`, so `$HOME` no longer says where the config is.
   - Replacing again keeps the saved home.
+  - `$HOME` and `~` in the value are the real home, so a job resolves the same directory as the login node.
 - A container binds the real home read-only at its own path.
   - A user's symlink from the replacement home into the real home resolves inside it.
   - `CNT_REAL_HOME` passes into it, so a nested call finds the user's config and credentials there.

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -96,7 +97,7 @@ func parseRoot(data []byte) (doc, root *yaml.Node, err error) {
 	newMap := func() *yaml.Node { return &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"} }
 	if doc.Kind != yaml.DocumentNode || len(doc.Content) == 0 {
 		root = newMap()
-		return &yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{root}}, root, nil
+		return &yaml.Node{Kind: yaml.DocumentNode, HeadComment: comments(data), Content: []*yaml.Node{root}}, root, nil
 	}
 	root = deref(doc.Content[0])
 	if root.Kind == yaml.ScalarNode && root.Tag == "!!null" {
@@ -107,6 +108,17 @@ func parseRoot(data []byte) (doc, root *yaml.Node, err error) {
 		return nil, nil, errors.New("not a list of `key: value` settings")
 	}
 	return doc, root, nil
+}
+
+// comments returns the text of a file that holds comments only, which the YAML reader drops.
+func comments(data []byte) string {
+	var out []string
+	for line := range strings.Lines(string(data)) {
+		if line = strings.TrimSpace(line); line == "" || strings.HasPrefix(line, "#") {
+			out = append(out, line)
+		}
+	}
+	return strings.TrimSpace(strings.Join(out, "\n"))
 }
 
 func deref(n *yaml.Node) *yaml.Node {
@@ -176,13 +188,14 @@ func (l *Layer) Text(key string) (string, bool) {
 	return toString(v), ok
 }
 
-// List returns a list key. A plain string splits on whitespace.
+// List returns a list key. A plain string splits on whitespace. Any other value that is not a list is false.
 func (l *Layer) List(key string) ([]string, bool) {
-	v, ok := l.value(key)
-	if !ok {
-		return nil, false
+	v, _ := l.value(key)
+	switch v.(type) {
+	case []any, string:
+		return toStringSlice(v), true
 	}
-	return toStringSlice(v), true
+	return nil, false
 }
 
 // raw returns the decoded value of key as YAML produced it.
@@ -203,22 +216,49 @@ func (l *Layer) GetInt(key string) int { v, _ := l.value(key); return toInt(v) }
 // GetStringSlice returns key as a list. A plain string splits on whitespace.
 func (l *Layer) GetStringSlice(key string) []string { v, _ := l.value(key); return toStringSlice(v) }
 
-// Keys returns every dotted key set in the file, flattened to the leaves.
+// Keys returns every dotted key set in the file, flattened to the leaves. A repeat is left out.
 func (l *Layer) Keys() []string {
-	var out []string
+	keys, _ := l.scan()
+	return keys
+}
+
+// Repeat is a key or a section that is written again. Only the first one is read.
+type Repeat struct {
+	Key  string
+	Line int
+	Read int // the line of the one that is read
+}
+
+// Repeats returns every repeat in the file.
+func (l *Layer) Repeats() []Repeat {
+	_, repeats := l.scan()
+	return repeats
+}
+
+// scan walks the file and splits what lookup finds from what it never reaches.
+func (l *Layer) scan() (keys []string, repeats []Repeat) {
 	var walk func(m *yaml.Node, prefix string)
 	walk = func(m *yaml.Node, prefix string) {
 		for i := 0; i+1 < len(m.Content); i += 2 {
-			name := prefix + strings.ToLower(m.Content[i].Value)
-			if v := deref(m.Content[i+1]); v.Kind == yaml.MappingNode && len(v.Content) > 0 {
-				walk(v, name+".")
-			} else {
-				out = append(out, name)
+			at, name := m.Content[i], prefix+strings.ToLower(m.Content[i].Value)
+			if first := childIndex(m, at.Value) - 1; first != i {
+				repeats = append(repeats, Repeat{Key: name, Line: at.Line, Read: m.Content[first].Line})
+				continue
 			}
+			v := deref(m.Content[i+1])
+			if v.Kind == yaml.MappingNode && len(v.Content) > 0 {
+				walk(v, name+".")
+				continue
+			}
+			if read := lookup(l.root, splitKey(name)); read != nil && read != v {
+				repeats = append(repeats, Repeat{Key: name, Line: at.Line, Read: read.Line})
+				continue
+			}
+			keys = append(keys, name)
 		}
 	}
 	walk(deref(l.root), "")
-	return out
+	return keys, repeats
 }
 
 func toString(v any) string {
@@ -338,8 +378,7 @@ func setKeyNode(root *yaml.Node, key string, node *yaml.Node) error {
 	}
 	last := parts[len(parts)-1]
 	if idx := childIndex(m, last); idx >= 0 {
-		node.LineComment = m.Content[idx].LineComment
-		m.Content[idx] = node
+		replaceValue(m, idx, node)
 		return nil
 	}
 	m.Content = append(m.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: last}, node)
@@ -355,13 +394,46 @@ func replaceKey(m *yaml.Node, parts []string, node *yaml.Node) bool {
 			continue
 		}
 		if i == len(parts) {
-			node.LineComment = m.Content[idx].LineComment
-			m.Content[idx] = node
+			replaceValue(m, idx, node)
 			return true
 		}
 		if replaceKey(m.Content[idx], parts[i:], node) {
 			return true
 		}
+	}
+	return false
+}
+
+// replaceValue puts node in the place of the value at m.Content[idx], with the comments of the old one.
+//   - A list keeps its style, and every element that stays keeps its comments.
+func replaceValue(m *yaml.Node, idx int, node *yaml.Node) {
+	old := m.Content[idx]
+	node.LineComment = old.LineComment
+	if old.Kind == yaml.SequenceNode && node.Kind == yaml.SequenceNode && len(old.Content) > 0 {
+		node.HeadComment, node.FootComment, node.Style = old.HeadComment, old.FootComment, old.Style
+		left := slices.Clone(old.Content)
+		for i, item := range node.Content {
+			if j := slices.IndexFunc(left, func(n *yaml.Node) bool { return sameElement(n, item) }); j >= 0 {
+				node.Content[i] = left[j]
+				left = slices.Delete(left, j, j+1)
+			}
+		}
+	}
+	m.Content[idx] = node
+}
+
+// sameElement reports whether two list elements read as the same value.
+//   - A source counts as the same when its path differs only by a slash at the end.
+func sameElement(a, b *yaml.Node) bool {
+	a, b = deref(a), deref(b)
+	switch {
+	case a.Kind != b.Kind:
+		return false
+	case a.Kind == yaml.ScalarNode:
+		return a.Value == b.Value
+	case a.Kind == yaml.MappingNode && len(a.Content) == 2 && len(b.Content) == 2:
+		return a.Content[0].Value == b.Content[0].Value &&
+			strings.TrimRight(a.Content[1].Value, "/") == strings.TrimRight(b.Content[1].Value, "/")
 	}
 	return false
 }
@@ -433,12 +505,29 @@ func editLayerFile(path string, edit func(root *yaml.Node) error) error {
 	if err := enc.Close(); err != nil {
 		return err
 	}
-	if err := f.Truncate(0); err != nil {
-		return fmt.Errorf("failed to write config %s: %w", path, err)
-	}
-	if _, err := f.WriteAt(buf.Bytes(), 0); err != nil {
+	if err := overwrite(f, data, buf.Bytes()); err != nil {
 		return fmt.Errorf("failed to write config %s: %w", path, err)
 	}
 	utils.ShareWithParentGroup(path)
 	return nil
+}
+
+// overwrite replaces old, the content of f, with text.
+//   - The file is never empty in between, since other commands read it without a lock. A shorter text is filled up with blank lines, which are cut off last.
+//   - When the write fails, as with a full quota, old is put back.
+func overwrite(f *os.File, old, text []byte) error {
+	full := text
+	if missing := len(old) - len(text); missing > 0 {
+		full = append(slices.Clone(text), bytes.Repeat([]byte("\n"), missing)...)
+	}
+	_, err := f.WriteAt(full, 0)
+	if err == nil {
+		err = f.Sync() // NFS reports a full quota here
+	}
+	if err != nil {
+		f.WriteAt(old, 0)           //nolint:errcheck // the first error is the one to report
+		f.Truncate(int64(len(old))) //nolint:errcheck
+		return err
+	}
+	return f.Truncate(int64(len(text)))
 }

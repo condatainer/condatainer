@@ -49,6 +49,7 @@ var configCheckCmd = &cobra.Command{
 Problems, which make it exit 1:
 - A file that cannot be read.
 - A key or variable that does not exist, or was removed.
+- A key that is set twice in one file.
 - A value that its key does not accept, or that is wrong for this machine.
 
 Renamed and deprecated names are listed too. They still work.
@@ -140,6 +141,12 @@ func checkConfig(layers []*config.Layer, environ []string) []configFinding {
 func checkLayerFile(l *config.Layer) []configFinding {
 	var out []configFinding
 	at := func(key string) string { return fmt.Sprintf("%s:%d", l.Path, l.Line(key)) }
+	for _, r := range l.Repeats() {
+		out = append(out, configFinding{Where: fmt.Sprintf("%s:%d", l.Path, r.Line), Message: fmt.Sprintf("%s is already set on line %d, so this one is ignored", r.Key, r.Read), Problem: true})
+	}
+	for _, p := range l.SourceProblems() {
+		out = append(out, configFinding{Where: fmt.Sprintf("%s:%d", l.Path, p.Line), Message: p.Message, Problem: true})
+	}
 	for _, key := range l.Keys() {
 		if key == "sources" || strings.HasPrefix(key, "sources.") {
 			continue
@@ -172,7 +179,10 @@ func checkLayerFile(l *config.Layer) []configFinding {
 // checkValue parses the value a layer holds for k with the key's own rules, and returns the form that would be stored.
 func checkValue(k *settings.Key, l *config.Layer) (string, error) {
 	if k.IsList() {
-		list, _ := l.List(k.Name)
+		list, ok := l.List(k.Name)
+		if !ok && l.InConfig(k.Name) {
+			return "", fmt.Errorf("%s holds a single value, not a list", k.Name)
+		}
 		var stored []string
 		for _, e := range list {
 			s, err := k.Parse(e)

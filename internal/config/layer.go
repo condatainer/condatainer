@@ -188,13 +188,14 @@ func (l *Layer) Text(key string) (string, bool) {
 	return toString(v), ok
 }
 
-// List returns a list key. A plain string splits on whitespace.
+// List returns a list key. A plain string splits on whitespace. Any other value that is not a list is false.
 func (l *Layer) List(key string) ([]string, bool) {
-	v, ok := l.value(key)
-	if !ok {
-		return nil, false
+	v, _ := l.value(key)
+	switch v.(type) {
+	case []any, string:
+		return toStringSlice(v), true
 	}
-	return toStringSlice(v), true
+	return nil, false
 }
 
 // raw returns the decoded value of key as YAML produced it.
@@ -215,22 +216,49 @@ func (l *Layer) GetInt(key string) int { v, _ := l.value(key); return toInt(v) }
 // GetStringSlice returns key as a list. A plain string splits on whitespace.
 func (l *Layer) GetStringSlice(key string) []string { v, _ := l.value(key); return toStringSlice(v) }
 
-// Keys returns every dotted key set in the file, flattened to the leaves.
+// Keys returns every dotted key set in the file, flattened to the leaves. A repeat is left out.
 func (l *Layer) Keys() []string {
-	var out []string
+	keys, _ := l.scan()
+	return keys
+}
+
+// Repeat is a key or a section that is written again. Only the first one is read.
+type Repeat struct {
+	Key  string
+	Line int
+	Read int // the line of the one that is read
+}
+
+// Repeats returns every repeat in the file.
+func (l *Layer) Repeats() []Repeat {
+	_, repeats := l.scan()
+	return repeats
+}
+
+// scan walks the file and splits what lookup finds from what it never reaches.
+func (l *Layer) scan() (keys []string, repeats []Repeat) {
 	var walk func(m *yaml.Node, prefix string)
 	walk = func(m *yaml.Node, prefix string) {
 		for i := 0; i+1 < len(m.Content); i += 2 {
-			name := prefix + strings.ToLower(m.Content[i].Value)
-			if v := deref(m.Content[i+1]); v.Kind == yaml.MappingNode && len(v.Content) > 0 {
-				walk(v, name+".")
-			} else {
-				out = append(out, name)
+			at, name := m.Content[i], prefix+strings.ToLower(m.Content[i].Value)
+			if first := childIndex(m, at.Value) - 1; first != i {
+				repeats = append(repeats, Repeat{Key: name, Line: at.Line, Read: m.Content[first].Line})
+				continue
 			}
+			v := deref(m.Content[i+1])
+			if v.Kind == yaml.MappingNode && len(v.Content) > 0 {
+				walk(v, name+".")
+				continue
+			}
+			if read := lookup(l.root, splitKey(name)); read != nil && read != v {
+				repeats = append(repeats, Repeat{Key: name, Line: at.Line, Read: read.Line})
+				continue
+			}
+			keys = append(keys, name)
 		}
 	}
 	walk(deref(l.root), "")
-	return out
+	return keys, repeats
 }
 
 func toString(v any) string {

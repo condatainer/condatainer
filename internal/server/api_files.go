@@ -19,19 +19,31 @@ import (
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
-// fsErrorResponse writes err for path as a human-readable message with a
-// fitting status (403 permission, 404 missing, 400 otherwise).
+// fsErrorResponse writes err for path as a human-readable message with a fitting status.
 func fsErrorResponse(w http.ResponseWriter, path string, err error) {
+	text, status := fsErrorText(path, err)
+	http.Error(w, text, status)
+}
+
+// fsErrorText is the message for err on path and its status: 403 permission, 404 missing, 400 otherwise.
+func fsErrorText(path string, err error) (text string, status int) {
 	switch {
 	case os.IsPermission(err):
-		http.Error(w, "no permission to access "+path, http.StatusForbidden)
+		return "no permission to access " + path, http.StatusForbidden
 	case os.IsNotExist(err):
-		http.Error(w, path+" does not exist", http.StatusNotFound)
+		return path + " does not exist", http.StatusNotFound
 	case errors.Is(err, syscall.ENOTDIR):
-		http.Error(w, path+" is not a directory", http.StatusBadRequest)
-	default:
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		return path + " is not a directory", http.StatusBadRequest
 	}
+	return err.Error(), http.StatusBadRequest
+}
+
+// badFileName is the answer to a new name that is a path.
+const badFileName = "a name cannot contain / and cannot be . or .."
+
+// isFileName reports whether name is a bare file name.
+func isFileName(name string) bool {
+	return name != "" && name == filepath.Base(name) && name != "." && name != ".." && name != "/"
 }
 
 // maxFSEntries is the maximum number of directory entries returned per request.

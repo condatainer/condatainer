@@ -24,11 +24,11 @@ async function hmLoad(quiet) {
   }
   try {
     const r = await fetch('api/helpers/manager');
-    if (!r.ok) throw new Error(await r.text());
+    if (!r.ok) throw new Error(await refusal(r));
     _hm = await r.json();
   } catch (e) {
     _hm = null;
-    gid('hm-available-list').innerHTML = '<div class="modal-empty">' + escHtml(String(e)) + '</div>';
+    gid('hm-available-list').innerHTML = '<div class="modal-empty">' + escHtml(errText(e)) + '</div>';
     gid('hm-installed-list').innerHTML = '';
     return;
   }
@@ -158,8 +158,8 @@ async function hmPost(title, url, body) {
   let r;
   try {
     r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-  } catch (e) { showProgressError(title, String(e)); return; }
-  if (!r.ok) { showProgressError(title, (await r.text()) || String(r.status)); return; }
+  } catch (e) { showProgressError(title, errText(e)); return; }
+  if (!r.ok) { showProgressError(title, await refusal(r)); return; }
   const { id } = await r.json();
   openLogProgress(title, id, async () => {
     await hmLoad(true);
@@ -189,6 +189,17 @@ async function hmRemove(i) {
   hmPost('Removing ' + script.name, 'api/helpers/remove', { names: [script.name], layer: _hmLayerArg(layer) });
 }
 
+// hmKeptReason says why an upgrade leaves an added helper as it is.
+function hmKeptReason(p) {
+  switch (p.action) {
+    case 'edited':     return 'edited since it was added';
+    case 'dropped':    return 'no source offers it any more';
+    case 'unwritable': return 'you cannot write the ' + p.layer + ' layer';
+    case 'newer':      return 'the new copy needs CNT ' + p.needs;
+  }
+  return 'it cannot be read';
+}
+
 // hmUpgradeAll shows what an upgrade of every added helper would do, and asks before it does it.
 async function hmUpgradeAll() {
   let plan;
@@ -196,20 +207,20 @@ async function hmUpgradeAll() {
     const r = await fetch('api/helpers/upgrade', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dry_run: true }),
     });
-    if (!r.ok) throw new Error((await r.text()) || String(r.status));
+    if (!r.ok) throw new Error(await refusal(r));
     plan = (await r.json()).items;
-  } catch (e) { showProgressError('Upgrading helpers', String(e)); return; }
+  } catch (e) { showProgressError('Upgrading helpers', errText(e)); return; }
 
   const replace = plan.filter(p => p.action === 'replace');
-  const kept = plan.filter(p => p.action !== 'replace' && p.action !== 'current');
+  const kept = plan.filter(p => p.action !== 'replace' && p.action !== 'current')
+    .map(p => '  ' + p.name + ': ' + hmKeptReason(p)).join('\n');
   if (!replace.length) {
-    showProgressError('Upgrading helpers', 'Nothing to replace.');
+    showNotice('Nothing to replace.' + (kept ? '\n\nKept:\n' + kept : ''), 'Upgrade helpers');
     return;
   }
-  let msg = 'Replace ' + replace.length + ' helper(s)?\n' + replace.map(p => '  ' + p.name + '  (' + p.layer + ')').join('\n');
-  if (kept.length) {
-    msg += '\n\nKept: ' + kept.map(p => p.name + ' (' + (p.needs ? 'needs CNT ' + p.needs : p.action) + ')').join(', ');
-  }
+  let msg = 'Replace ' + (replace.length === 1 ? '1 helper' : replace.length + ' helpers') + '?\n' +
+    replace.map(p => '  ' + p.name + '  (' + p.layer + ')').join('\n');
+  if (kept) msg += '\n\nKept:\n' + kept;
   if (!(await askConfirm(msg, { title: 'Upgrade helpers', okLabel: 'Upgrade' }))) return;
   hmPost('Upgrading helpers', 'api/helpers/upgrade', {});
 }

@@ -715,12 +715,7 @@ func (s *srv) handleOverlayCreate(w http.ResponseWriter, r *http.Request) {
 
 	// Abort early if the target file already exists to prevent accidental overwrites.
 	if _, err := os.Stat(imgPath); err == nil {
-		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		w.WriteHeader(http.StatusConflict)
-		json.NewEncoder(w).Encode(map[string]string{ //nolint:errcheck
-			"error":  "file_exists",
-			"detail": imgPath + " already exists; delete or rename it first",
-		})
+		http.Error(w, imgPath+" already exists; delete or rename it first", http.StatusConflict)
 		return
 	}
 
@@ -730,7 +725,7 @@ func (s *srv) handleOverlayCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	sizeMB64, err := units.ParseSizeInput(sizeStr)
 	if err != nil {
-		http.Error(w, "invalid size: "+err.Error(), http.StatusBadRequest)
+		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	sizeMB := int(sizeMB64)
@@ -764,7 +759,7 @@ func (s *srv) handleOverlayCreate(w http.ResponseWriter, r *http.Request) {
 
 		fmt.Fprintf(bw, "Creating overlay at %s (%s)...\n", imgPath, sizeStr)
 		if err := utils.MkdirAllShared(filepath.Dir(imgPath)); err != nil {
-			broadcastDone(broker, fmt.Errorf("mkdir: %w", err))
+			broadcastDone(broker, err)
 			return
 		}
 		opts := &ext3.CreateOptions{

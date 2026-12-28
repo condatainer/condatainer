@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/condatainer/condatainer/internal/utils"
 )
@@ -29,8 +30,8 @@ func (s *srv) handleFSMkdir(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := strings.TrimSpace(req.Name)
-	if name == "" || name != filepath.Base(name) || name == "." || name == ".." {
-		http.Error(w, "name must be a plain file name, not a path", http.StatusBadRequest)
+	if !isFileName(name) {
+		http.Error(w, badFileName, http.StatusBadRequest)
 		return
 	}
 
@@ -40,7 +41,7 @@ func (s *srv) handleFSMkdir(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !info.IsDir() {
-		http.Error(w, "path is not a directory", http.StatusBadRequest)
+		fsErrorResponse(w, dir, syscall.ENOTDIR)
 		return
 	}
 

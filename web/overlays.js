@@ -62,8 +62,8 @@ async function deleteOverlay(path, name) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ path }),
     });
-  } catch (e) { showProgressError('Delete ' + name, String(e)); return; }
-  if (!r.ok) { showProgressError('Delete ' + name, await r.text()); return; }
+  } catch (e) { showProgressError('Delete ' + name, errText(e)); return; }
+  if (!r.ok) { showProgressError('Delete ' + name, await refusal(r)); return; }
   loadOverlays();
 }
 

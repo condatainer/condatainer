@@ -40,10 +40,25 @@ function showSignedOut() {
 // Every call to the server goes through here, so any 401 shows the sign-in line.
 const _fetch = window.fetch.bind(window);
 window.fetch = async (...args) => {
-  const res = await _fetch(...args);
+  let res;
+  try {
+    res = await _fetch(...args);
+  } catch (e) {
+    if (e.name === 'AbortError') throw e;
+    throw new Error('The dashboard server does not answer.');
+  }
   if (res.status === 401) showSignedOut();
   return res;
 };
+
+// errText is the text to show for a caught error.
+function errText(e) { return (e && e.message) || String(e); }
+
+// refusal is the text to show for an answer that is not ok: the reason the server gives, else the status.
+async function refusal(res) {
+  const text = await res.text().catch(() => '');
+  return text.trim() || 'Server error (' + res.status + ')';
+}
 
 // A node name up to its first dot, for display. An IPv4 address stays whole.
 function shortNode(node) {
@@ -485,6 +500,7 @@ function askConfirm(message, opts) {
   opts = opts || {};
   gid('confirm-modal-title').textContent = opts.title || 'Confirm';
   gid('confirm-modal-message').textContent = message;
+  gid('confirm-modal-cancel-btn').hidden = !!opts.notice;
   const okBtn = gid('confirm-modal-ok-btn');
   okBtn.textContent = opts.okLabel || 'OK';
   // opts.danger marks an action that stops or removes something.
@@ -492,6 +508,11 @@ function askConfirm(message, opts) {
   okBtn.classList.toggle('btn-primary', !opts.danger);
   gid('confirm-modal').classList.add('open');
   return new Promise(resolve => { _confirmResolve = resolve; });
+}
+
+// showNotice shows a message that asks nothing in the same dialog, with one button to close it.
+function showNotice(message, title) {
+  return askConfirm(message, { title, okLabel: 'Close', notice: true });
 }
 
 function resolveConfirmModal(ok) {

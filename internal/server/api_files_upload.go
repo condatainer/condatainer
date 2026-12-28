@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/condatainer/condatainer/internal/utils"
@@ -33,25 +34,25 @@ func resolveUploadTarget(destAbs, relPath string) (string, error) {
 	return target, nil
 }
 
-// resolveUploadDest validates the dest query param: it must resolve to an
-// existing directory. Returns its absolute path.
-func resolveUploadDest(r *http.Request) (string, error) {
+// uploadDest is the absolute path of the directory in the dest query param. When there is none it answers the request and ok is false.
+func uploadDest(w http.ResponseWriter, r *http.Request) (dir string, ok bool) {
 	dest := r.URL.Query().Get("dest")
 	if dest == "" {
-		return "", fmt.Errorf("dest is required")
+		http.Error(w, "dest is required", http.StatusBadRequest)
+		return "", false
 	}
 	abs, err := filepath.Abs(dest)
+	if err == nil {
+		var info os.FileInfo
+		if info, err = os.Stat(abs); err == nil && !info.IsDir() {
+			err = syscall.ENOTDIR
+		}
+	}
 	if err != nil {
-		return "", fmt.Errorf("invalid dest: %w", err)
+		fsErrorResponse(w, dest, err)
+		return "", false
 	}
-	info, err := os.Stat(abs)
-	if err != nil {
-		return "", fmt.Errorf("dest does not exist: %w", err)
-	}
-	if !info.IsDir() {
-		return "", fmt.Errorf("dest is not a directory")
-	}
-	return abs, nil
+	return abs, true
 }
 
 // handleFSUploadCheck serves POST /api/fs/upload/check?dest=... — given a
@@ -64,9 +65,8 @@ func (s *srv) handleFSUploadCheck(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	destAbs, err := resolveUploadDest(r)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	destAbs, ok := uploadDest(w, r)
+	if !ok {
 		return
 	}
 
@@ -105,9 +105,8 @@ func (s *srv) handleFSUpload(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	destAbs, err := resolveUploadDest(r)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	destAbs, ok := uploadDest(w, r)
+	if !ok {
 		return
 	}
 	overwrite := r.URL.Query().Get("overwrite") == "true"
@@ -133,7 +132,7 @@ func (s *srv) handleFSUpload(w http.ResponseWriter, r *http.Request) {
 		target, err := resolveUploadTarget(destAbs, relPath)
 		if err != nil {
 			part.Close()
-			http.Error(w, fmt.Sprintf("%s (partial upload: %d files already written)", err.Error(), len(written)), http.StatusBadRequest)
+			http.Error(w, fmt.Sprintf("%v; %s already uploaded", err, utils.Count(len(written), "file")), http.StatusBadRequest)
 			return
 		}
 
@@ -148,7 +147,7 @@ func (s *srv) handleFSUpload(w http.ResponseWriter, r *http.Request) {
 
 		if err := utils.MkdirAllShared(filepath.Dir(target)); err != nil {
 			part.Close()
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			fsErrorResponse(w, filepath.Dir(target), err)
 			return
 		}
 		err = saveUpload(target, part)

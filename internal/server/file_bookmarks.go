@@ -1,6 +1,7 @@
 package server
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -58,7 +59,8 @@ func addFileBookmark(path, label string) ([]fileBookmark, error) {
 		return nil, fmt.Errorf("invalid path: %w", err)
 	}
 	if _, err := os.Stat(abs); err != nil {
-		return nil, fmt.Errorf("path does not exist: %w", err)
+		text, _ := fsErrorText(abs, err)
+		return nil, errors.New(text)
 	}
 	if label == "" {
 		label = filepath.Base(abs)

@@ -625,7 +625,7 @@ async function saveHelperConfigModal() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data),
     });
-    if (!r.ok) { showProgressError('Saving defaults', await r.text()); return; }
+    if (!r.ok) { showProgressError('Saving defaults', await refusal(r)); return; }
     const reply = await r.json();
     _helperSavedConfig = reply.values || {};
     _helperSavedNums   = reply;
@@ -633,7 +633,7 @@ async function saveHelperConfigModal() {
     _applySlotPlaceholders();
     closeModal('hcfg-modal');
   } catch (e) {
-    showProgressError('Saving defaults', String(e));
+    showProgressError('Saving defaults', errText(e));
   }
 }
 
@@ -709,10 +709,10 @@ async function toggleHelperBookmark(name, e) {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ name })
         });
-    if (!r.ok) { showProgressError('Update bookmark', await r.text()); return; }
+    if (!r.ok) { showProgressError('Update bookmark', await refusal(r)); return; }
     helperBookmarks = new Set((await r.json()) || []);
   } catch (err) {
-    showProgressError('Update bookmark', String(err));
+    showProgressError('Update bookmark', errText(err));
     return;
   }
   renderHelperList(gid('h-search')?.value);
@@ -1248,8 +1248,7 @@ async function useSnapshotOverlay(path) {
       body: JSON.stringify(body),
     });
     if (!r.ok) {
-      const e = await r.json().catch(() => ({}));
-      showProgressError(title, e.detail || e.error || String(r.status));
+      showProgressError(title, await refusal(r));
       _opRunning = false;
       _applyStartLock();
       return;
@@ -1267,7 +1266,7 @@ async function useSnapshotOverlay(path) {
   } catch (e) {
     _opRunning = false;
     _applyStartLock();
-    showProgressError(title, String(e));
+    showProgressError(title, errText(e));
   }
 }
 
@@ -1335,8 +1334,7 @@ async function editOverlay() {
       body: JSON.stringify({ path, size, add_packages: addPkgs, remove_packages: removePkgs }),
     });
     if (!r.ok) {
-      const e = await r.json().catch(() => ({}));
-      showProgressError(title, e.detail || e.error || String(r.status));
+      showProgressError(title, await refusal(r));
       _opRunning = false;
       _applyStartLock();
       editBtn.disabled = false;
@@ -1359,7 +1357,7 @@ async function editOverlay() {
     _opRunning = false;
     _applyStartLock();
     editBtn.disabled = false;
-    showProgressError(title, String(e));
+    showProgressError(title, errText(e));
   }
 }
 
@@ -1701,8 +1699,7 @@ async function createOverlay() {
       body: JSON.stringify(body),
     });
     if (!r.ok) {
-      const e = await r.json().catch(() => ({}));
-      showProgressError(createTitle, e.detail || e.error || String(r.status));
+      showProgressError(createTitle, await refusal(r));
       _setBusy(false);
       return;
     }
@@ -1720,7 +1717,7 @@ async function createOverlay() {
     });
   } catch (e) {
     _setBusy(false);
-    showProgressError(createTitle, String(e));
+    showProgressError(createTitle, errText(e));
   }
 }
 
@@ -1777,9 +1774,7 @@ async function startHelper() {
 
     if (!r.ok) {
       // An error is the plain text of a refused value such as a walltime.
-      const raw = await r.text().catch(() => '');
-      const msg = raw.trim() || 'Server error (' + r.status + ')';
-      term.done(false, msg);
+      term.done(false, await refusal(r));
       return;
     }
 
@@ -1809,7 +1804,7 @@ async function startHelper() {
         setTimeout(() => navigate('jobs'), 500);
     }
   } catch (e) {
-    term.done(false, String(e));
+    term.done(false, errText(e));
   } finally {
     _opRunning = false;
     _startRunHelperName = '';
@@ -1912,12 +1907,15 @@ function _noProject() {
 
 async function createProject() {
   const cwd = gid('cfg-cwd')?.value || '';
-  const r = await fetch('api/project', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ cwd }),
-  });
-  if (!r.ok) { showProgressError('Creating project', await r.text()); return; }
+  let r;
+  try {
+    r = await fetch('api/project', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ cwd }),
+    });
+  } catch (e) { showProgressError('Creating project', errText(e)); return; }
+  if (!r.ok) { showProgressError('Creating project', await refusal(r)); return; }
   const { warning } = await r.json();
   if (warning) showProgressError('Creating project', warning);
   _projectKey = '';

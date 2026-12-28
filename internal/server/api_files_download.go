@@ -44,7 +44,7 @@ func (s *srv) handleFSDownload(w http.ResponseWriter, r *http.Request) {
 	}
 	// FIFOs/sockets/devices are not downloadable — opening one can block forever.
 	if !info.IsDir() && !info.Mode().IsRegular() {
-		http.Error(w, "not a regular file", http.StatusBadRequest)
+		http.Error(w, fmt.Sprintf("%q is not a regular file", filepath.Base(path)), http.StatusBadRequest)
 		return
 	}
 

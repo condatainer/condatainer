@@ -1,0 +1,262 @@
+---
+title: Scripts
+description: Name the overlays a script needs, set container options, and swap overlays with slots.
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+
+A command you type is gone tomorrow, but a script keeps the overlays it needs beside the code that uses them. This page covers what you can write at the top of a script about its overlays and its container. To ask for CPUs, memory and time, see [Scheduler](scheduler.mdx).
+
+## Write a script
+
+Name each overlay on a `#DEP:` line, then write the commands as if everything were installed:
+
+```bash title="quant.sh"
+#!/bin/bash
+#DEP: salmon/2.7.0
+#DEP: grch38/salmon/2.7.0/gencode47-k31
+
+salmon quant -i "$SALMON_INDEX_DIR" -l A \
+  -1 "$1".fq.gz -2 "$1".fq.gz -o quant/"$1"
+```
+
+`run` starts a container with those overlays and runs the script in it. What follows the script name is passed on to the script, so `$1` is `sample1` here:
+
+```bash
+condatainer run quant.sh sample1
+```
+
+A script that asks for resources, such as with `#NCPU:`, is submitted as a job. Any other script runs on the current machine.
+
+### Parts of a script
+
+Every script has the same three parts, in this order:
+
+1. **The first line** names the program that runs the script.
+2. **The header block** is the comment lines and blank lines that follow, up to the first line of code. CondaTainer and the scheduler read it.
+3. **The commands** do the work.
+
+The program does not have to be Bash:
+
+<Tabs syncKey="script">
+  <TabItem label="Bash">
+    ```bash title="version.sh"
+    #!/bin/bash
+    #DEP: salmon/2.7.0
+
+    #NCPU: 4
+
+    salmon --version
+    ```
+  </TabItem>
+  <TabItem label="Python">
+    ```python title="version.py"
+    #!/usr/bin/env python3
+    #DEP: salmon/2.7.0
+    #DEP: python/3.12.13
+
+    import subprocess
+    subprocess.run(["salmon", "--version"])
+    ```
+  </TabItem>
+  <TabItem label="R">
+    ```r title="version.R"
+    #!/usr/bin/env Rscript
+    #DEP: ubuntu24/r/4.4.3
+    #DEP: ubuntu24/r-build-essential
+
+    cat(R.version.string, "\n")
+    ```
+  </TabItem>
+</Tabs>
+
+- Use `#!/bin/bash` for bash, or `#!/usr/bin/env <program>` for another language, such as `python3` or `Rscript`.
+- To give the program options, put `-S` after `env`, as in `#!/usr/bin/env -S Rscript --vanilla`.
+- The program must exist inside the container, in the base image or in an overlay listed by `#DEP:`.
+- Keep all headers above the first command. Directives, such as `#SBATCH` and `#NCPU:`, after it are ignored, and a warning names them.
+- `#DESC:` is one line that describes the script. `--dry-run` shows it.
+
+The [Header Reference](../reference/headers.md#run-script) lists every header, its options and examples.
+
+## Install what a script needs
+
+A script needs the overlays of its `#DEP:` lines, and the default and every choice of its `#SLOT:` lines.
+
+Create the ones that are missing in one step:
+
+```bash
+condatainer create --needed-by quant.sh            # One script
+condatainer create --needed-by src/                # Every script in src/ and its subfolders
+condatainer create --needed-by --dry-run quant.sh  # Only show the plan
+```
+
+It lists what each script needs and what it will do, then asks first. Add `-y` to skip the question.
+
+In a folder, these are skipped:
+
+- Folders whose names start with a dot, such as `.git`.
+- Symbolic links to folders, such as `src/data -> /scratch/data`. To read that folder too, add it to the command: `create --needed-by src/ src/data`.
+- Build recipes.
+
+In a locked project, `create --needed-by` is refused. Run `condatainer project restore` to install the pinned overlays instead. See [Install the Overlays](project.mdx#install-the-overlays) and [Try the Example](project.mdx#try-the-example).
+
+## Name an overlay
+
+A `#DEP:` line takes an overlay as `-o` does: a name, or the path of an overlay file such as `/project/env.img`.
+
+An app or OS name can be shorter than its version, such as `samtools/1` or `r/4.6`. CondaTainer picks the newest installed version it matches, as in [Versions](overlays.md#versions). A data overlay such as `grch38/genome/gencode` is written in full.
+
+### Limit the version
+
+Sometimes a script works only with some releases. `min=` and `max=` choose among the installed overlays of an app by the version in their name, and both bounds are included. They never look inside an overlay, so they cannot check the version of the program it holds.
+
+```bash
+#DEP: samtools/1 min=1.10 max=1.25
+```
+
+- The line above takes samtools 1.10 through 1.25.x. `max=1.25` includes every release that starts with it, such as 1.25.3, and not 1.26. So `samtools max=1.22` can give 1.22.1. To get exactly 1.22, write `samtools/1.22`.
+- `samtools/1` stands for every 1.x release, so keep `min=` and `max=` within 1.x. Without a version in the name, the range can cross major versions: `samtools min=1.10 max=2` takes 1.10 through 2.x.
+- Only a name whose version starts with a digit counts, such as `samtools/1.22`. `run` takes the newest of those in range.
+
+### Pick the kind of overlay
+
+An app and an OS overlay can have similar names. A name is tried as written first, then with the `default_distro` added. With an app `r/4.4.3` installed, `#DEP: r/4.4.3` mounts that app, and the OS overlay `ubuntu24/r/4.4.3` is never reached. `type=` names the kind that may answer:
+
+```bash
+#DEP: r/4.4.3 type=os
+```
+
+- `type=` is `os`, `app` or `data`. An overlay of another kind is passed over, and the next place is tried.
+- Another kind never stands in for the one named.
+
+## Swap an overlay with a slot
+
+A `#DEP:` names one fixed overlay. To run the script with another index, you would have to edit it each time. A **slot** names a place that different overlays can fill, such as a reference index. The script reads the same variable whichever overlay fills the slot:
+
+```bash title="quant.sh"
+#!/bin/bash
+#DEP: salmon/2.7.0
+#SLOT: index default=grch38/salmon/2.7.0/gencode47-k31 env=SALMON_INDEX_DIR
+
+salmon quant -i "$SALMON_INDEX_DIR" -l A \
+  -1 "$1".fq.gz -2 "$1".fq.gz -o quant/"$1"
+```
+
+```bash
+condatainer run quant.sh sample1
+condatainer run --slot index=grch38/salmon/2.7.0/gencode47-decoy-k31 quant.sh sample1
+```
+
+- The word after `#SLOT:` is the slot name.
+- `default=` is the overlay used when `--slot` does not name the slot. A slot with no `default=` must be filled.
+- `--slot NAME=OVERLAY` fills one slot. The overlay is written as in a `#DEP:` line. Write one `--slot` for each slot.
+- A slot overlay is mounted where its `#SLOT:` line sits among the `#DEP:` lines, and a later line is on top of an earlier one. Write the `#SLOT:` after the `#DEP:` it must cover.
+
+### Check what the overlay provides
+
+`env=` lists the variables the overlay must export, and `bin=` lists the commands it must have. A command is a name, found in the overlay's `bin/`, or an absolute path:
+
+```bash
+#SLOT: index env=SALMON_INDEX_DIR
+#SLOT: trimmer bin=trim_galore
+#SLOT: base bin=/usr/bin/R type=os
+```
+
+A slot takes only an overlay that has them, so a wrong choice stops before the script starts.
+
+### Limit what a slot takes
+
+`choices=` lists the overlays the script supports. The list is closed: only those can fill the slot, and any other value is refused with the list of choices. End the list with `*` to also accept overlays that are not listed.
+
+```bash title="align.sh"
+#SLOT: gtf default=human \
+#   choices=human=grch38/gtf/gencode/47,\
+#           mouse=grcm39/gtf/gencode/M36
+```
+
+A `\` at the end of a header continues it on the next line, which starts with `#`. See [Wrapping a long line](../reference/headers.md#wrapping-a-long-line).
+
+For an open list, write `*` last: `choices=human=grch38/gtf/gencode/47,mouse=grcm39/gtf/gencode/M36,*`.
+
+A choice can have a **short name** before an `=`, such as `human`. A short name uses letters, digits and underscores, and starts with a letter. `default=` takes a short name too, and slots in a [group](#bind-several-slots-with-one-value) change together by their short names.
+
+Fill the slot on the command line in any of these ways:
+
+| You write | The slot takes |
+|---|---|
+| `--slot gtf=mouse` | The choice with that short name, `grcm39/gtf/gencode/M36`. |
+| `--slot gtf=grcm39/gtf/gencode/M36` | The choice by its full name. |
+| `--slot r=r/4.5` | The newest choice that starts with it. With `choices=r/4.6.1,r/4.5.3`, that is `r/4.5.3`. |
+| `--slot gtf=my/custom` | Refused, unless the list is open. |
+
+An app or OS overlay can be written with a shorter version, such as `r/4.5`. A data overlay is always written in full.
+
+`min=` and `max=` limit the release a slot takes, and `type=os`, `type=app` or `type=data` limits the kind of overlay, as on a `#DEP:`.
+
+### Bind several slots with one value
+
+When slots must change together, such as an annotation and its index, give them the same `group=`. One `--slot` value then fills all of them by short name:
+
+```bash title="align.sh"
+#SLOT: gtf group=species default=human \
+#   choices=human=grch38/gtf/gencode/47,\
+#           mouse=grcm39/gtf/gencode/M36
+#SLOT: star_index group=species default=human \
+#   choices=human=grch38/star/2.7.11b/gencode47-151,\
+#           mouse=grcm39/star/2.7.11b/gencodeM36-151
+```
+
+```bash
+condatainer run --slot species=mouse align.sh
+```
+
+- A slot in a group needs `choices=` with a short name on every choice. Every slot of the group lists the same short names.
+- The defaults are given for all slots of the group or for none, each with the same short name.
+- Give the group a name that no slot uses.
+- Fill the group by its own name, as `--slot species=mouse`, and do not also write one of its slots.
+- To use an overlay outside the choices, end that slot's `choices=` with `*` and write every slot of the group: `--slot gtf=my/custom --slot star_index=human`. Write all of them, not only some.
+
+To give the script different CPUs, memory or time for each overlay, see [Resources by overlay](scheduler.mdx#resources-by-overlay).
+
+## Set container options
+
+A script may also need a folder that is not visible in the container, or a writable overlay. These headers set the options of `condatainer run` inside the script, so you do not type them each time:
+
+```bash
+#!/bin/bash
+#DEP: bcftools/1.22
+#BIND: /data:/data
+
+bcftools view /data/input.vcf | head
+```
+
+| Header | Effect |
+|---|---|
+| `#BIND: HOST[:CONTAINER[:ro\|rw]]` | Make a host path available inside. Repeat the line for more. |
+| `#WRITABLE:` | Mount `.img` overlays as writable. |
+| `#FAKEROOT:` | Appear as root inside the container. |
+
+**`#WRITABLE:` and `#FAKEROOT:`:**
+
+- They are switches. Write the line with nothing after the colon, or as `true`, to turn the option on. Write `false`, or delete the line, to leave it off.
+- Only one process can write to an overlay, so use `#WRITABLE:` without [`--array`](scheduler.mdx#job-arrays) and with one rank.
+
+**`#BIND:`:**
+
+- The form is the same as `--bind`, including `ro`, `rw` and a link in the host path: see [Useful flags](overlays.md#useful-flags).
+- A `--bind` with the same container path replaces the line for that run.
+- A `$VAR` or `${VAR}` is filled from the environment of the machine where the container starts.
+- A variable that is not set, is empty, or holds a `:` or `,` stops the run, and the message names it.
+
+## A bad header
+
+`run` reads every header before it starts or submits anything, and reports all the problems of the script together:
+
+```text
+[CNT✗] Cannot parse bad.sh:
+bad.sh:3: #FOO: is not a run script header in CondaTainer <version>
+bad.sh:4: #MEM: no value is given
+bad.sh:5: #NCPU: "0" is not a positive whole number
+```
+
+Each line is the file, the line number, the header and what is wrong.

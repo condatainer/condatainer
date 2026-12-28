@@ -52,87 +52,13 @@ Here is an example of a script requesting 4 CPUs, 8 GB of memory, and 1 hour:
   </TabItem>
 </Tabs>
 
-When you execute `condatainer run`, CondaTainer parses these directives and headers.
+These lines go in the header block of a [script](scripts.mdx#parts-of-a-script), beside its `#DEP:` lines. When you execute `condatainer run`, CondaTainer parses these directives and headers.
 
 - A script with a scheduler directive or a job header, such as `#NCPU:`, is submitted as a job, and `run` prints the job ID.
 - A script with neither runs right away on the current machine. So does every script where there is no scheduler.
 - Inside a job or a container, the script runs right there. See [Submitting From Inside a Job](#submitting-from-inside-a-job) to submit a new job instead.
 
 **NOTE:** This page assumes jobs with one rank. If you are looking for MPI, check the [MPI](../advanced/mpi.mdx) page.
-
-## Script Layout
-
-A script starts with a first line that names the program that runs it. Next comes the header block, the comment lines that tell CondaTainer and the scheduler what the job needs. The commands follow.
-
-<Tabs syncKey="script">
-  <TabItem label="Bash">
-    ```bash title="count.sh"
-    #!/bin/bash
-    #DEP: samtools/1.22
-
-    #NCPU: 4
-
-    samtools --version
-    ```
-  </TabItem>
-  <TabItem label="Python">
-    ```python title="count.py"
-    #!/bin/env python3
-    #DEP: samtools/1.22
-    #DEP: python/3.12.13
-
-    import subprocess
-    subprocess.run(["samtools", "--version"])
-    ```
-  </TabItem>
-  <TabItem label="R">
-    ```r title="version.R"
-    #!/bin/env Rscript
-    #DEP: ubuntu24/r/4.4.3
-    #DEP: ubuntu24/r-build-essential
-
-    cat(R.version.string, "\n")
-    ```
-  </TabItem>
-</Tabs>
-
-- The first line is `#!/bin/bash`, or `#!/bin/env <program>` for another language, such as `python3` or `Rscript`. `#!/usr/bin/bash` and `#!/usr/bin/env` work too.
-- To give the program options, put `-S` after `env`, as in `#!/bin/env -S Rscript --vanilla`.
-- The program must exist inside the container, in the base image or in an overlay listed by `#DEP:`.
-- A `#SLOT:` line is a `#DEP:` whose overlay can change when the script runs. See [Swap an overlay with a slot](overlays.md#swap-an-overlay-with-a-slot).
-- The header block is the first line, the blank lines and the comment lines, up to the first line of code. Directives, such as `#SBATCH` and `#NCPU:`, after the first command are ignored, and a warning names them.
-- `#DESC:` is one line that describes the script. `--dry-run` shows it.
-- `run` reports every problem in the headers before anything starts. See [A bad header](overlays.md#a-bad-header).
-
-### Container Headers
-
-Just as you use `#DEP:` to define overlays, these headers set `condatainer run` options inside the script:
-
-```bash
-#!/bin/bash
-#DEP: bcftools/1.22
-#BIND: /data:/data
-
-bcftools view /data/input.vcf | head
-```
-
-| Header | Effect |
-|---|---|
-| `#BIND: HOST[:CONTAINER[:ro\|rw]]` | Make a host path available inside. Repeat the line for more. |
-| `#WRITABLE:` | Mount `.img` overlays as writable. |
-| `#FAKEROOT:` | Appear as root inside the container. |
-
-**`#WRITABLE:` and `#FAKEROOT:`:**
-
-- They are switches. Write the line with nothing after the colon, or as `true`, to turn the option on. Write `false`, or delete the line, to leave it off.
-- Only one process can write to an overlay, so use `#WRITABLE:` without [`--array`](#job-arrays) and with one rank.
-
-**`#BIND:`:**
-
-- The form is the same as `--bind`, including `ro`, `rw` and a link in the host path: see [Run](overlays.md#run).
-- A `--bind` with the same container path replaces the line for that run.
-- A `$VAR` or `${VAR}` is filled from the environment of the machine where the container starts.
-- A variable that is not set, is empty, or holds a `:` or `,` stops the run, and the message names it.
 
 ## Overriding Resources
 
@@ -475,7 +401,7 @@ condatainer run --submit --afterok "$JOB" step2.sh
 
 ## Resources by overlay
 
-A resource header can name a slot, so a script asks for more memory only when a larger overlay fills the slot. How to declare a slot and fill it with `--slot` is in [Swap an overlay with a slot](overlays.md#swap-an-overlay-with-a-slot).
+A resource header can name a slot, so a script asks for more memory only when a larger overlay fills the slot. How to declare a slot and fill it with `--slot` is in [Swap an overlay with a slot](scripts.mdx#swap-an-overlay-with-a-slot).
 
 ```bash title="align.sh"
 #!/bin/bash
@@ -516,7 +442,7 @@ Conditions:
 
 ### With a slot group
 
-Slots can share a [group](overlays.md#bind-several-slots-with-one-value), which one `--slot` value fills. A header can name the group:
+Slots can share a [group](scripts.mdx#bind-several-slots-with-one-value), which one `--slot` value fills. A header can name the group:
 
 ```bash title="align.sh"
 #SLOT: gtf group=species default=human \

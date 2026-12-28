@@ -172,7 +172,7 @@ For the scripts of a project, use project restore, not --needed-by.`,
   condatainer create -f environment.yml -p ./myenv
 
   # An app you download, and an input a recipe asks for
-  condatainer create --from app-1.2-linux-x64.tar.gz -n app/1.2
+  condatainer create -n app/1.2 --from app-1.2-linux-x64.tar.gz
   condatainer create --input crx=cellranger-9.0.1.tar.gz cellranger/9.0.1
 
   condatainer create --needed-by run.sh         # Install what a script declares

@@ -52,14 +52,20 @@ export default defineConfig({
 						{ label: 'Concept', slug: 'guides/concept' },
 						{ label: 'Module Overlay', slug: 'guides/overlays' },
 						{ label: 'Environment Overlay', slug: 'guides/environments' },
-						{ label: 'Identity and Equivalence', slug: 'guides/identity' },
+						{ label: 'Scripts', slug: 'guides/scripts' },
 						{ label: 'Scheduler', slug: 'guides/scheduler' },
-						{ label: 'Proxy', slug: 'guides/proxy' },
 						{ label: 'Helper', slug: 'guides/helper' },
-						{ label: 'Host Run', slug: 'guides/host-run' },
 						{ label: 'Project', slug: 'guides/project' },
+					],
+				},
+				{
+					label: 'More Topics',
+					items: [
+						{ label: 'Identity and Equivalence', slug: 'guides/identity' },
 						{ label: 'Layers and Store', slug: 'guides/layers' },
 						{ label: 'Configuration', slug: 'guides/config' },
+						{ label: 'Host Run', slug: 'guides/host-run' },
+						{ label: 'Proxy', slug: 'guides/proxy' },
 					],
 				},
 				{

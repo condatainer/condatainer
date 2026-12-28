@@ -271,7 +271,7 @@ What `lock` does with each way of writing a `#DEP:`:
 
 A script is **locked** when every line has its own pin under its full name. Reading the script then says which versions produced a result. So `lock` fills in no distro, picks no version for a shorter name, and never edits a script.
 
-- A script whose header is wrong is listed with its problems, and `lock` pins what it can read. See [A bad header](overlays.md#a-bad-header).
+- A script whose header is wrong is listed with its problems, and `lock` pins what it can read. See [A bad header](scripts.mdx#a-bad-header).
 - The `cnt-lock/` folder contains only text-based lockfiles and recipes that are safe to commit to Git.
 
 ### Publish to a Registry

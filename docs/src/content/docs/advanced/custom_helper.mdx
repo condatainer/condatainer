@@ -92,7 +92,7 @@ A helper's software usually comes from [module overlays](../guides/overlays.md),
 
 - The last `#DEP:` line is topmost in the mount stack.
 - A `#DEP:` names an overlay and takes no file path.
-- `min=`, `max=` and `type=` work as in a script: see [Limit the version](../guides/overlays.md#limit-the-version) and [Pick the kind of overlay](../guides/overlays.md#pick-the-kind-of-overlay).
+- `min=`, `max=` and `type=` work as in a script: see [Limit the version](../guides/scripts.mdx#limit-the-version) and [Pick the kind of overlay](../guides/scripts.mdx#pick-the-kind-of-overlay).
 - Missing overlays are made ready before the job is submitted, except [optional overlays](#optional-overlays). An overlay that a [project](../guides/project.mdx) pins is restored, that one alone. Any other is built.
 - When that restore or build runs as a scheduler job, the helper stops and says so. Start it again after the job finishes.
 

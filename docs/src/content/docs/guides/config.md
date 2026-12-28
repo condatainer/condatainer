@@ -60,7 +60,7 @@ condatainer config remove bind                                  # Remove the who
 - `append` and `prepend` add one value per command, and move a value that is already in the list.
 - Values from lower layers or the default are kept. After the `prepend` above, `channels` holds `nvidia` and the default channels.
 - `remove` takes one value at a time.
-- `--bind` on `exec`, `e` and `run` adds to the `bind` list for that command. A `bind` value has the same `HOST[:CONTAINER[:ro|rw]]` form as `--bind` (see [Run](overlays.md#run)).
+- `--bind` on `exec`, `e` and `run` adds to the `bind` list for that command. A `bind` value has the same `HOST[:CONTAINER[:ro|rw]]` form as `--bind` (see [Useful flags](overlays.md#useful-flags)).
 
 **How layers combine**
 

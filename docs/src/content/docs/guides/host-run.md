@@ -5,11 +5,11 @@ description: Run a command on the host from a container, such as scheduler comma
 
 `condatainer host-run` runs one command on the **host**, the node a container runs on, from a program inside that **container**. The output and the exit code come back.
 
-Use it when a program inside a container needs something only the host has: scheduler commands, such as `sbatch` and `squeue` on SLURM, or full user and group identity. A [helper](helper.mdx) such as code-server is the usual case, so a terminal in it can submit and check jobs.
+Use it when a program inside a container needs something only the host has: scheduler commands, such as `sbatch` and `squeue` on Slurm, or full user and group identity. A [helper](helper.mdx) such as code-server is the usual case, so a terminal in it can submit and check jobs.
 
 ```bash
-condatainer host-run squeue --me      # SLURM: your jobs
-condatainer host-run sbatch job.sh    # SLURM: submit a job
+condatainer host-run squeue --me      # Slurm: your jobs
+condatainer host-run sbatch job.sh    # Slurm: submit a job
 ```
 
 ## What It Does
@@ -24,7 +24,7 @@ uid=1000(alice) gid=1000 groups=1000,2119(alice),4020(lab)
 ```
 
 - The command starts in the directory you are in. That directory must exist on the host.
-- Its standard output and standard error come back on the same streams, so on SLURM `JOB=$(condatainer host-run sbatch --parsable job.sh)` captures the job ID alone.
+- Its standard output and standard error come back on the same streams, so on Slurm `JOB=$(condatainer host-run sbatch --parsable job.sh)` captures the job ID alone.
 - `host-run` exits with the command's exit code. A command that is not found exits `127`, and one that cannot be run exits `126`.
 - The command is run directly, not through a shell. For a pipe or a redirect, run a shell: `condatainer host-run bash -c 'ls | head -5'`.
 - It works only in a container that was started with `host-run` turned on, as described in [Where It Is Available](#where-it-is-available). Anywhere else, including on the host itself, it stops with an error.
@@ -60,7 +60,7 @@ condatainer config set host_run.launch none              # no container has it
 | a node name | that node, by host name or an alias from `~/.ssh/config` |
 
 ```bash
-condatainer host-run --on login sbatch job.sh     # SLURM: submit from the login node
+condatainer host-run --on login sbatch job.sh     # Slurm: submit from the login node
 condatainer config set host_run.on login          # make that the default
 ```
 
@@ -89,7 +89,7 @@ condatainer run --submit --afterok "$JOB" step2.sh
 A command reads nothing unless you send it standard input with `--stdin`:
 
 ```bash
-condatainer host-run --stdin sbatch < job.sh    # SLURM: read the job script from standard input
+condatainer host-run --stdin sbatch < job.sh    # Slurm: read the job script from standard input
 ```
 
 - `--stdin` sends up to 1 MiB. For more, write the data to a file on the shared file system and run the command on the file.

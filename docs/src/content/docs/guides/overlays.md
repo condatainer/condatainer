@@ -108,15 +108,18 @@ condatainer create cellranger/9.0.1
 # Create several, one overlay each
 condatainer create samtools/1.22 bwa
 
-# Create by template name
-$ condatainer i grch38/salmon-gencode-template
+# Create one from a template, by its full name
+condatainer create grch38/salmon/2.7.0/gencode47-k31
+```
+
+Given the name of a template, `create` asks for each value. Press Enter to take the default:
+
+```text
+$ condatainer create grch38/salmon-gencode-template
 Target: grch38/salmon/{{salmon_version}}/gencode{{gencode_version}}-k{{kmer_length}}
-  salmon_version [2.14.0, ..., 1.9.0] (default: 2.7.0): 
+  salmon_version [2.14.0, ..., 1.9.0] (default: 2.7.0):
   gencode_version [50, ..., 23] (default: 50): 47
   kmer_length [suggested: 31, or any value] (default: 31):
-
-# Create by filling the value
-condatainer create grch38/salmon/2.7.0/gencode47-k31
 ```
 
 When you run `create`, CondaTainer first searches for a recipe; if none is found, it falls back to looking for a Conda package.
@@ -347,7 +350,7 @@ It loads none of them when you name an environment overlay yourself, or with `-n
 - Repeat `--bind` for more paths. With no `CONTAINER`, the path appears inside at the same path as on the host.
 - `ro` mounts it read-only and `rw` read-write. `--bind /ref::ro` is short for `--bind /ref:/ref:ro`.
 - CondaTainer follows a link in the host path to its real path. With no `CONTAINER`, the path appears inside at the real path, and a `CONTAINER` you write is kept as written.
-- To protect files, bind link's real path read-only. `readlink -f` shows it.
+- To protect files, bind the link's real path read-only. `readlink -f` shows it.
 
 **`--env`:**
 
@@ -454,8 +457,12 @@ A slot takes only an overlay that has them.
 `choices=` lists the overlays the script supports. The list is closed: only those can fill the slot, and any other value is refused with the list of choices. End the list with `*` to also accept overlays that are not listed.
 
 ```bash title="align.sh"
-#SLOT: gtf default=human choices=human=grch38/gtf/gencode/47,mouse=grcm39/gtf/gencode/M36
+#SLOT: gtf default=human \
+#   choices=human=grch38/gtf/gencode/47,\
+#           mouse=grcm39/gtf/gencode/M36
 ```
+
+A `\` at the end of a header continues it on the next line, which starts with `#`. See [Wrapping a long line](../reference/headers.md#wrapping-a-long-line).
 
 For an open list, write `*` last: `choices=human=grch38/gtf/gencode/47,mouse=grcm39/gtf/gencode/M36,*`.
 
@@ -479,8 +486,12 @@ A tool or OS overlay can be written with a shorter version, such as `r/4.5`. A d
 When slots must change together, such as an annotation and its index, give them the same `group=`. One `--slot` value then fills all of them by short name:
 
 ```bash title="align.sh"
-#SLOT: gtf group=species default=human choices=human=grch38/gtf/gencode/47,mouse=grcm39/gtf/gencode/M36
-#SLOT: star_index group=species default=human choices=human=grch38/star/2.7.11b/gencode47-151,mouse=grcm39/star/2.7.11b/gencodeM36-151
+#SLOT: gtf group=species default=human \
+#   choices=human=grch38/gtf/gencode/47,\
+#           mouse=grcm39/gtf/gencode/M36
+#SLOT: star_index group=species default=human \
+#   choices=human=grch38/star/2.7.11b/gencode47-151,\
+#           mouse=grcm39/star/2.7.11b/gencodeM36-151
 ```
 
 ```bash

@@ -16,7 +16,7 @@ Most jobs need one machine and several threads. A Python, R or shell script that
 Some problems are too big for one node: they need more memory than any single node has, or they are still too slow with every core of one node. Such a program has to be spread over several nodes. Separate nodes cannot share memory, so the program runs as several copies that send messages to each other over the network.
 
 - **Node**: one physical machine of the cluster.
-- **Rank**: one running copy of the program. Each rank has its own memory and its own CPUs, and ranks can sit on different nodes. Slurm call a rank a **task**, as in `--ntasks-per-node`.
+- **Rank**: one running copy of the program. Each rank has its own memory and its own CPUs, and ranks can sit on different nodes. Slurm calls a rank a **task**, as in `--ntasks-per-node`.
 - **CPUs per rank**: the threads one rank can use.
 - **MPI** (Message Passing Interface): the standard way ranks send messages to each other. Only a program written for it can use several ranks, for example one that uses `mpi4py`.
 - **`mpiexec`**: the command that starts all the ranks of an MPI program.

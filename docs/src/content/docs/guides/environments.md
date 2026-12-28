@@ -20,7 +20,7 @@ To create a new writable environment overlay in current directory:
 ```bash
 condatainer overlay create                       # a default 10GiB env.img
 condatainer overlay create -s 20G                # with 20GiB
-condatainer overlay create -- python=3.12 numpy  # with pre-installs packages
+condatainer overlay create -- python=3.12 numpy  # with packages installed
 condatainer overlay create -f environment.yml    # using a Conda env file
 ```
 
@@ -77,7 +77,7 @@ mm pin add r-base                   # Keep r-base at its installed version
 
 ### Install R packages
 
-You can also use your writable environment to overwrite OS overlays files, like installing R packages:
+You can also use your writable environment to change the files of an OS overlay, such as when you install R packages:
 
 ```bash
 condatainer e r/4.4.3 r-build-essential env.img -- R
@@ -104,7 +104,7 @@ GOPATH=/ext3/go   ## Path where Go packages will be stored
 - A value can hold spaces. Put it in single or double quotes when it contains `##`, or starts or ends with a space.
 - Text after `##` is treated as a note and will be displayed when the container starts.
 - When you freeze the environment later, these variables are permanently baked into `env.sqf`.
-- `PATH` cannot be set this way. CondaTainer ignores `PATH` with warning. Put tools in the overlay's `bin/` instead.
+- `PATH` cannot be set this way. CondaTainer ignores a `PATH` line with a warning, and `overlay freeze` stops until you remove the line. Put tools in the overlay's `bin/` instead.
 
 ```bash
 # In container

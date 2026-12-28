@@ -61,8 +61,8 @@ func TestStackEnv(t *testing.T) {
 	}
 }
 
-// The .env that unfreeze writes reads back as the artifact's variables, whatever the values hold.
-func TestUnfrozenSidecarReadsBackTheSameVariables(t *testing.T) {
+// The .env that unfreeze writes reads back as the artifact's description and variables, whatever the values hold.
+func TestUnfrozenSidecarReadsBackTheSame(t *testing.T) {
 	env := []meta.EnvVar{
 		{Key: "PLAIN", Value: "{prefix}/data", Note: "reference"},
 		{Key: "HASHES", Value: "say ## hi"},
@@ -71,11 +71,14 @@ func TestUnfrozenSidecarReadsBackTheSameVariables(t *testing.T) {
 		{Key: "EMPTY", Value: ""},
 	}
 	img := filepath.Join(t.TempDir(), "env.img")
-	if err := writeSidecar(img, meta.Manifest{Name: "env"}, env); err != nil {
+	if err := writeSidecar(img, meta.Manifest{Name: "env", Description: "R packages\nfor airway"}, env); err != nil {
 		t.Fatal(err)
 	}
 	got, err := container.ReadEnvSidecarStrict(img)
 	if err != nil || !slices.Equal(got.Vars, env) {
 		t.Errorf("read back %+v, err %v, want %+v", got.Vars, err, env)
+	}
+	if want := "R packages for airway"; got.Description != want {
+		t.Errorf("description = %q, want %q", got.Description, want)
 	}
 }

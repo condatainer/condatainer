@@ -46,8 +46,8 @@ type Options struct {
 	Image string
 	// Target is the artifact to write.
 	Target string
-	// Description is optional prose for `info`. Nil keeps the one of Snapshot,
-	// and empty records none.
+	// Description is optional prose for `inspect`. Nil takes the #DESC: of the
+	// image's .env, else the one of Snapshot, and empty records none.
 	Description *string
 	// Base is the base .sqf an opaque translation resolves its directories
 	// against. Empty skips that translation.
@@ -100,6 +100,9 @@ func Freeze(ctx context.Context, opts Options) (_ Result, err error) {
 	if slices.ContainsFunc(env, func(v meta.EnvVar) bool { return v.Key == "PATH" }) {
 		return Result{}, fmt.Errorf("%s.env: %w", opts.Image, ErrSidecarPath)
 	}
+	if opts.Description == nil && sidecar.Description != "" {
+		opts.Description = &sidecar.Description
+	}
 	// The artifact replaces the snapshot beneath the .img, so it records what that one records too.
 	if opts.Snapshot != "" {
 		rt, err := meta.ReadRuntime(opts.Snapshot)
@@ -134,8 +137,8 @@ func Freeze(ctx context.Context, opts Options) (_ Result, err error) {
 	if err != nil {
 		return Result{}, err
 	}
-	// An .img with nothing in it still freezes over a snapshot when its .env changes the variables.
-	if len(entries) == 0 && !(opts.Snapshot != "" && len(sidecar.Vars)+len(sidecar.Unset) > 0) {
+	// An .img with nothing in it still freezes over a snapshot when its .env changes the variables or the description.
+	if len(entries) == 0 && !(opts.Snapshot != "" && (len(sidecar.Vars)+len(sidecar.Unset) > 0 || sidecar.Description != "")) {
 		return Result{}, fmt.Errorf("%w: %s", ErrEmptyOverlay, opts.Image)
 	}
 

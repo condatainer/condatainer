@@ -94,9 +94,9 @@ async function clearFinishedHistory() {
   if (!ok) return;
   try {
     const r = await fetch('api/helpers/finished', { method: 'DELETE' });
-    if (!r.ok) { showProgressError('Clear history', await r.text()); return; }
+    if (!r.ok) { showProgressError('Clear history', await refusal(r)); return; }
   } catch (e) {
-    showProgressError('Clear history', String(e));
+    showProgressError('Clear history', errText(e));
     return;
   }
   if (detailJobId && finished.some(h => h.id === detailJobId)) closeDetail();
@@ -133,7 +133,7 @@ async function removeHistoryEntry(ev, id, btn) {
   try {
     const r = await fetch('api/helpers/' + id + '/delete', { method: 'DELETE' });
     if (!r.ok) {
-      const msg = await r.text();
+      const msg = await refusal(r);
       btn.disabled = false;
       btn.innerHTML = iconSvg('delete');
       showProgressError('Remove entry', msg);
@@ -145,6 +145,6 @@ async function removeHistoryEntry(ev, id, btn) {
   } catch (e) {
     btn.disabled = false;
     btn.innerHTML = iconSvg('delete');
-    showProgressError('Remove entry', String(e));
+    showProgressError('Remove entry', errText(e));
   }
 }

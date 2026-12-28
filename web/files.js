@@ -381,10 +381,10 @@ async function _checkDownload(query, name) {
   }, 400);
   try {
     const r = await fetch('api/fs/download?' + query + '&check=1', { signal: ctl.signal });
-    if (!r.ok) { showProgressError('Download ' + name, await r.text()); return null; }
+    if (!r.ok) { showProgressError('Download ' + name, await refusal(r)); return null; }
     return await r.json();
   } catch (err) {
-    if (err.name !== 'AbortError') showProgressError('Download ' + name, String(err));
+    if (err.name !== 'AbortError') showProgressError('Download ' + name, errText(err));
     return null;
   } finally {
     clearTimeout(timer);
@@ -912,7 +912,7 @@ async function _runFileGroup(op, entries) {
       if (op.after) await op.after(e);
       succeeded.push(e);
     } catch (err) {
-      failures.push(e.name + ': ' + ((err && err.message) || err));
+      failures.push(e.name + ': ' + errText(err));
     }
     finished++;
     if (!one) pill.update(finished * 1000, n * 1000);
@@ -935,7 +935,7 @@ async function _fsRequest(url, method, body) {
     headers: { 'Content-Type': 'application/json' },
     body: body ? JSON.stringify(body) : undefined,
   });
-  if (!r.ok) throw new Error((await r.text()).trim());
+  if (!r.ok) throw new Error(await refusal(r));
   return r.json();
 }
 
@@ -1035,9 +1035,9 @@ async function doRename(path, newName) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ new_name: newName })
     });
-    if (!r.ok) { showProgressError('Rename ' + newName, await r.text()); return; }
+    if (!r.ok) { showProgressError('Rename ' + newName, await refusal(r)); return; }
   } catch (e) {
-    showProgressError('Rename ' + newName, String(e));
+    showProgressError('Rename ' + newName, errText(e));
     return;
   }
   await _dropDanglingBookmark(path);
@@ -1160,10 +1160,10 @@ gid('file-tree').addEventListener('drop', async e => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ paths: next.map(b => b.path) })
     });
-    if (!r.ok) throw new Error((await r.text()).trim());
+    if (!r.ok) throw new Error(await refusal(r));
     fileBookmarks = (await r.json()) || [];
   } catch (err) {
-    showProgressError('Reorder bookmarks', String(err.message || err));
+    showProgressError('Reorder bookmarks', errText(err));
     _bookmarksLoaded = false;
     await loadFileBookmarks(); // back to the saved order
     return;
@@ -1197,10 +1197,10 @@ async function toggleBookmark(path) {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ path })
         });
-    if (!r.ok) { showProgressError('Bookmark', await r.text()); return; }
+    if (!r.ok) { showProgressError('Bookmark', await refusal(r)); return; }
     fileBookmarks = (await r.json()) || [];
   } catch (e) {
-    showProgressError('Bookmark', String(e));
+    showProgressError('Bookmark', errText(e));
     return;
   }
   renderFileTree();
@@ -1362,13 +1362,13 @@ async function checkUploadConflicts() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ paths: _pendingUpload.map(p => p.relPath) })
     });
-    if (!r.ok) { showProgressError('Upload', await r.text()); _pendingUpload = null; _setUploadBusy(false); return; }
+    if (!r.ok) { showProgressError('Upload', await refusal(r)); _pendingUpload = null; _setUploadBusy(false); return; }
     const { conflicts } = await r.json();
     const skip = await resolveConflictsSequentially(conflicts || []);
     if (skip === null) { _pendingUpload = null; _setUploadBusy(false); return; } // cancelled
     doUpload(skip);
   } catch (e) {
-    showProgressError('Upload', String(e));
+    showProgressError('Upload', errText(e));
     _pendingUpload = null;
     _setUploadBusy(false);
   }
@@ -1447,10 +1447,10 @@ function doUpload(skipSet) {
       bar.done(true);
       navigateFiles(currentPath);
     } else {
-      bar.done(false, xhr.responseText || 'Upload failed');
+      bar.done(false, xhr.responseText.trim() || 'Server error (' + xhr.status + ')');
     }
   };
-  xhr.onerror = () => { _setUploadBusy(false); bar.done(false, 'Network error'); };
+  xhr.onerror = () => { _setUploadBusy(false); bar.done(false, 'The dashboard server does not answer.'); };
   xhr.onabort = () => { _setUploadBusy(false); bar.done(false, 'Cancelled'); navigateFiles(currentPath); };
   xhr.send(fd);
 }

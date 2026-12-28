@@ -43,8 +43,8 @@ func (s *srv) handleFSRename(w http.ResponseWriter, r *http.Request) {
 	}
 
 	newName := strings.TrimSpace(req.NewName)
-	if newName != "" && (newName != filepath.Base(newName) || newName == "." || newName == "..") {
-		http.Error(w, "new_name must be a plain file name, not a path", http.StatusBadRequest)
+	if newName != "" && !isFileName(newName) {
+		http.Error(w, badFileName, http.StatusBadRequest)
 		return
 	}
 
@@ -57,7 +57,7 @@ func (s *srv) handleFSRename(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if !info.IsDir() {
-			http.Error(w, "dest_dir is not a directory", http.StatusBadRequest)
+			fsErrorResponse(w, destDir, syscall.ENOTDIR)
 			return
 		}
 		// Reject moving a directory into itself or its own subtree — same

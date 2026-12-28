@@ -43,8 +43,8 @@ Without network access on that host, download two files elsewhere and copy them 
 
 | CPU | From [condatainer/libexec](https://github.com/condatainer/libexec/releases) | From [micromamba-releases](https://github.com/mamba-org/micromamba-releases/releases) |
 |---|---|---|
-| `x86_64` | `libexec-<libexec-version>-linux-x86_64.tar.gz` | `micromamba-linux-64` |
-| `aarch64` | `libexec-<libexec-version>-linux-aarch64.tar.gz` | `micromamba-linux-aarch64` |
+| `amd64` | `libexec-<libexec-version>-linux-x86_64.tar.gz` | `micromamba-linux-64` |
+| `arm64` | `libexec-<libexec-version>-linux-aarch64.tar.gz` | `micromamba-linux-aarch64` |
 
 Then put them in the version's folder:
 

@@ -497,7 +497,7 @@ func parsePbsResource(res string, rs *ResourceSpec) (used bool, err error) {
 func pbsDirectives(job *JobSpec) ([]string, error) {
 	specs := job.Specs
 	if len(specs.Control.ExcludedNodes()) > 0 {
-		return nil, fmt.Errorf("%w: PBS has no directive for it; clear scheduler.exclude_nodes and --exclude-nodes to submit", ErrExcludeNodesUnsupported)
+		return nil, fmt.Errorf("%w: PBS has no directive for it; exclude no node, and leave scheduler.exclude_nodes empty", ErrExcludeNodesUnsupported)
 	}
 	var d directiveLines
 

@@ -33,8 +33,8 @@ The script asks where to install (default `$SCRATCH/condatainer/`, else `$HOME/c
 
 ```bash
 condatainer search                 # List available recipes
-condatainer create salmon/1.10.2   # Install one
-condatainer exec -o salmon/1.10.2 salmon --version
+condatainer create salmon/2.7.0    # Create one
+condatainer exec -o salmon/2.7.0 salmon --version
 ```
 
 Declare what a script needs with `#DEP:` and its resources with `#SBATCH`, then install and run it ([Scheduler](https://docs.condatainer.org/guides/scheduler/)):
@@ -43,10 +43,10 @@ Declare what a script needs with `#DEP:` and its resources with `#SBATCH`, then 
 #!/bin/bash
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=30G
-#DEP:salmon/1.10.2
-#DEP:grch38/salmon/1.10.2/gencode47-k31
+#DEP: salmon/2.7.0
+#DEP: grch38/salmon/2.7.0/gencode47-k31
 
-salmon quant -i $SALMON_INDEX_DIR -l A -r reads.fq -p $NCPU -o quants
+salmon quant -i "$SALMON_INDEX_DIR" -l A -r reads.fq -p $NCPU -o quants
 ```
 
 ```bash
@@ -54,10 +54,18 @@ condatainer create --needed-by script.sh  # Install missing dependencies
 condatainer run script.sh                 # Submit it to the scheduler
 ```
 
-Run a web app on a compute node from the dashboard ([Helper](https://docs.condatainer.org/guides/helper/)):
+Run a web app such as *code-server* on a compute node, and open it in your browser ([Helper](https://docs.condatainer.org/guides/helper/)):
 
 ```bash
-# Start the dashboard on the login node, then add and start a helper in it
+condatainer helper add code-server     # Add the helper (once)
+condatainer helper run code-server     # Submit it as a job
+condatainer helper status code-server  # Show its link
+```
+
+Or add and start helpers from the web dashboard:
+
+```bash
+# Start the dashboard on the login node, and print its link
 condatainer server start
 ```
 

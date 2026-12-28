@@ -51,7 +51,7 @@ Sites differ in how they log users in and how a login name maps to a Unix accoun
   - It mounts the same home directories, state directories and CondaTainer install as the login nodes, at the same paths.
   - It is a submit host: a user can submit, list and cancel jobs there with the scheduler's own commands.
   - It has memory for one worker per active user.
-- **A way to reach the compute nodes**, as the user: passwordless SSH, the scheduler's exec into a job, or a direct connection. [`helper.connect`](../reference/config.md#helperconnect) chooses one. The default tries SSH, then the scheduler. Only Slurm has the exec, so on PBS, LSF and HTCondor a site needs SSH or a direct connection.
+- **A way to reach the compute nodes**, as the user: passwordless SSH, the scheduler's exec into a job, or a direct connection. [`helper.connect`](../reference/config.md#helperconnect) chooses one. The default tries SSH, then the scheduler. Only Slurm has the exec, so on PBS and LSF a site needs SSH or a direct connection.
 - **A DNS name and a certificate** for the front. One name is enough, with no wildcard.
 - **A login** the front can check, such as OIDC, SAML, LDAP or PAM, and a rule that maps the login name to the Unix account name.
 - **A local disk for the sockets**, such as `/run`. A Unix socket does not work on NFS.
@@ -207,7 +207,7 @@ A worker that exits on idle between the login check's test and the forwarded req
 
 This is the whole contract between a front and CondaTainer. A front that keeps it works with either starter.
 
-- Log the user in, and map the login to a Unix account. Refuse a login that maps to no account, to root, or to a user id below site's minimum.
+- Log the user in, and map the login to a Unix account. Refuse a login that maps to no account, to root, or to a user id below the site's minimum.
 - Forward each request to that user's socket and to no other.
 - Serve the worker at the root of one HTTPS address, with the front ending TLS. Send `X-Forwarded-Proto: https`.
 - Forward HTTP and WebSocket. Pass `Host` unchanged, and do not buffer event streams.

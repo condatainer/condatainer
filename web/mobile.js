@@ -494,10 +494,10 @@ async function _moveBookmark(i, by) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ paths: next.map(x => x.path) })
     });
-    if (!r.ok) throw new Error((await r.text()).trim());
+    if (!r.ok) throw new Error(await refusal(r));
     fileBookmarks = (await r.json()) || [];
   } catch (err) {
-    showProgressError('Reorder bookmarks', String(err.message || err));
+    showProgressError('Reorder bookmarks', errText(err));
     _bookmarksLoaded = false;
     await loadFileBookmarks();
     return;

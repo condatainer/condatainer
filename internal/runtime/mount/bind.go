@@ -260,8 +260,8 @@ func checkGroupValues(decls []Decl, given, groups map[string]string) error {
 		case groups[group] != "" && len(set) > 0:
 			return fmt.Errorf("group %q is written with its slot %s; write the group, or write every slot of it", group, strings.Join(set, ", "))
 		case groups[group] == "" && len(set) > 0 && len(unset) > 0:
-			return fmt.Errorf("slot %s is written but %s, in group %q, is not; write %s too, or write the group with --slot %s=%s",
-				strings.Join(set, ", "), strings.Join(unset, ", "), group, strings.Join(unset, ", "), group, strings.Join(slices.Sorted(maps.Keys(members[0].Aliases)), "|"))
+			return fmt.Errorf("slot %s is written but %s, in group %q, is not; write %s too, or give the group %s one value for all: %s",
+				strings.Join(set, ", "), strings.Join(unset, ", "), group, strings.Join(unset, ", "), group, strings.Join(slices.Sorted(maps.Keys(members[0].Aliases)), ", "))
 		}
 	}
 	return nil

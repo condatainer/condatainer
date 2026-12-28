@@ -63,7 +63,7 @@ func (s *srv) handleOverlayEdit(w http.ResponseWriter, r *http.Request) {
 		mb, err = units.ParseSizeInput(req.Size)
 		newSizeMB = int(mb)
 		if err != nil {
-			http.Error(w, "invalid size: "+err.Error(), http.StatusBadRequest)
+			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
 	}

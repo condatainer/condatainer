@@ -24,7 +24,7 @@ condatainer search samtools  # Find the Conda package samtools
 condatainer show samtools    # Show every version of samtools
 ```
 
-Recipes come from **[recipe sources](../advanced/custom_source.mdx)**. The public collection [cnt](https://github.com/condatainer/cnt) is always available by default. Research groups can also add its own custom recipe source.
+Recipes come from **[recipe sources](../advanced/custom_source.mdx)**. The public collection [cnt](https://github.com/condatainer/cnt) is always available by default. Research groups can also add their own recipe source.
 
 ## Create an overlay
 
@@ -51,7 +51,7 @@ When no matching version is installed, CondaTainer searches for the package in t
 
 ## Run with overlays
 
-`condatainer exec` starts a container with the overlays with `-o`, and runs a command in it:
+`condatainer exec` starts a container with the overlays given by `-o`, and runs a command in it:
 
 ```bash
 condatainer exec -o samtools/1.22 samtools --version

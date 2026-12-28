@@ -60,7 +60,7 @@ condatainer exec -o ./rpvg.sqf rpvg --help
 
 A data overlay packages reference files that tools read, such as reference genomes and aligner indices. 
 
-- By default, names consist of three or more components are data overlays (e.g., `myproj/gtf/47`). 
+- By default, an overlay whose name has three or more parts is a data overlay (e.g., `myproj/gtf/47`). 
 - Data overlays use `#ENV:` directives to define environment variables pointing to the files. In an `#ENV:` value, `{prefix}` is where the overlay is mounted, the same path as `$CNT_BUILD_PREFIX`.
 
 ```bash title="Download" tabs="data"
@@ -394,7 +394,7 @@ Files downloaded via `curl` or `wget` inside the script are not recorded. Declar
 
 ### Isolated Environment
 
-A script recipe runs in an isolated container. It does not see home folder, and `$HOME` is an empty folder. These environment variables are removed:
+A script recipe runs in an isolated container. It does not see your home folder, and `$HOME` is an empty folder. These environment variables are removed:
 
 - Names ending in `_TOKEN`, `_SECRET`, `_PASSWORD` or `_API_KEY`
 - Names starting with `AWS_`

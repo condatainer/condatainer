@@ -172,24 +172,18 @@ async function stopJob(id, btn) {
     btn.innerHTML = 'Stopping…';
     btn.disabled = true;
 
-    let ok = false;
+    const job = allJobs.find(x => x.id === id);
+    let failed = '';
     try {
       const r = await fetch('api/helpers/' + encodeURIComponent(id) + '/stop', { method: 'POST' });
-      ok = r.ok;
-    } catch {}
+      if (!r.ok) failed = await refusal(r);
+    } catch (e) { failed = errText(e); }
 
     _jobsHTML = null; // the button was changed by hand, so the list is built again
     await refreshJobs();
     if (detailJobId === id) closeDetail();
 
-    if (!ok) {
-      const card = gid('jcard-' + id);
-      const newBtn = card && card.querySelector('.btn-danger');
-      if (newBtn) {
-        newBtn.textContent = 'Stop failed';
-        setTimeout(() => { if (newBtn.textContent === 'Stop failed') newBtn.textContent = 'Stop'; }, 3000);
-      }
-    }
+    if (failed) showProgressError('Stop ' + (job ? job.name : id), failed);
   } else {
     btn.dataset.confirm = '1';
     btn.innerHTML = 'Confirm?';

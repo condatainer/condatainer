@@ -7,7 +7,7 @@ import ForwardDiagram from '../../../assets/helper.svg';
 import HelperStartDemo from '../../../components/HelperStartDemo.astro';
 import { Tabs, TabItem } from '@astrojs/starlight/components';
 
-Some tasks are much easier to perform in a graphical web application than a plain terminal: writing R code in *RStudio*, developing projects in *VS Code*, or checking alignments using *IGV*. However, running these apps on a HPC can be complicated: the app needs to run on a compute node, it needs the correct software environment, and you need a way to securely connect to it from your local browser.
+Some tasks are much easier to perform in a graphical web application than a plain terminal: writing R code in *RStudio*, developing projects in *VS Code*, or checking alignments using *IGV*. However, running these apps on an HPC cluster can be complicated: the app needs to run on a compute node, it needs the correct software environment, and you need a way to securely connect to it from your local browser.
 
 A **helper** automates the entire process for you. It packages the app as overlays, submits it to a compute node, and provides you with a direct link to open in your browser.
 
@@ -183,8 +183,8 @@ condatainer project pin ubuntu24/r/4.4.3
 A terminal inside a helper, such as the one in code-server, runs in a container, so scheduler commands like `sbatch` are not there. [`host-run`](host-run.md) runs them on the cluster instead:
 
 ```bash
-condatainer host-run squeue --me     # SLURM: your jobs
-condatainer host-run sbatch job.sh   # SLURM: submit a job
+condatainer host-run squeue --me     # Slurm: your jobs
+condatainer host-run sbatch job.sh   # Slurm: submit a job
 ```
 
 Helpers have `host-run` by default. A person, or a tool running in that terminal, can submit and check jobs with it.

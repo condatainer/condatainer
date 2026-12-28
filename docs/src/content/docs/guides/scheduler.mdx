@@ -6,7 +6,7 @@ description: Set resources, pass arguments, run arrays and chain jobs with conda
 import { Tabs, TabItem } from '@astrojs/starlight/components';
 import SchedulerDiagram from '../../../assets/scheduler.svg';
 
-The `condatainer run` command allows you to submit scripts as jobs to HPC cluster's scheduler. This guide covers how to request resources, pass arguments, execute job arrays over multiple inputs, and chain dependent jobs together.
+The `condatainer run` command allows you to submit scripts as jobs to your HPC cluster's scheduler. This guide covers how to request resources, pass arguments, execute job arrays over multiple inputs, and chain dependent jobs together.
 
 ## Understanding the Scheduler
 
@@ -480,7 +480,10 @@ A resource header can name a slot, so a script asks for more memory only when a 
 ```bash title="align.sh"
 #!/bin/bash
 #DEP: star/2.7.11b
-#SLOT: star_index default=human choices=human=grch38/star/2.7.11b/gencode47-151,mouse=grcm39/star/2.7.11b/gencodeM36-151 env=STAR_INDEX_DIR
+#SLOT: star_index default=human env=STAR_INDEX_DIR \
+#   choices=human=grch38/star/2.7.11b/gencode47-151,\
+#           mouse=grcm39/star/2.7.11b/gencodeM36-151
+
 #NCPU: 8
 #MEM: 40G
 #MEM: 32G slot.star_index=grcm39
@@ -495,7 +498,7 @@ The dry run prints the line each header used and why:
 
 ```text
 Conditions:
-  #MEM   32G  line 6, star_index matched grcm39
+  #MEM   32G  line 8, star_index matched grcm39
 ```
 
 `#NCPU:`, `#MEM:`, `#TIME:` and `#GPU:` take `slot.NAME=value` after the value, where `NAME` is a slot or a group the script declares. The slot is checked against its overlay name, not its short name, so with `mouse=grcm39/star/...` write `slot.star_index=grcm39`.
@@ -516,8 +519,12 @@ Conditions:
 Slots can share a [group](overlays.md#bind-several-slots-with-one-value), which one `--slot` value fills. A header can name the group:
 
 ```bash title="align.sh"
-#SLOT: gtf group=species default=human choices=human=grch38/gtf/gencode/47,mouse=grcm39/gtf/gencode/M36
-#SLOT: star_index group=species default=human choices=human=grch38/star/2.7.11b/gencode47-151,mouse=grcm39/star/2.7.11b/gencodeM36-151
+#SLOT: gtf group=species default=human \
+#   choices=human=grch38/gtf/gencode/47,\
+#           mouse=grcm39/gtf/gencode/M36
+#SLOT: star_index group=species default=human \
+#   choices=human=grch38/star/2.7.11b/gencode47-151,\
+#           mouse=grcm39/star/2.7.11b/gencodeM36-151
 #MEM: 40G
 #MEM: 32G slot.species=mouse
 ```

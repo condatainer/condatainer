@@ -1,6 +1,8 @@
 package cmd
 
 import (
+	"errors"
+	"fmt"
 	"os"
 
 	"github.com/condatainer/condatainer/internal/config"
@@ -26,7 +28,8 @@ var helperAddCmd = &cobra.Command{
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		refuseInsideJob(cmd)
-		return helper.Add(cmd.Context(), args, helperLayerFlag(cmd), helperForce, os.Stdout)
+		err := helper.Add(cmd.Context(), args, helperLayerFlag(cmd), helperForce, os.Stdout)
+		return withForceHint(err)
 	},
 }
 
@@ -34,4 +37,12 @@ func init() {
 	sourceFlag(helperAddCmd)
 	layerFlag(helperAddCmd, &helperLayer, "Layer to add to", " (default: the furthest writable layer)")
 	helperAddCmd.Flags().BoolVar(&helperForce, "force", false, "Replace a helper that is already there, even one you wrote or edited")
+}
+
+// withForceHint adds the flag that replaces a helper to an error that says one is there already.
+func withForceHint(err error) error {
+	if errors.Is(err, helper.ErrAlreadyAdded) || errors.Is(err, helper.ErrUnrecorded) {
+		return fmt.Errorf("%w\nUse --force to replace a helper that is already there", err)
+	}
+	return err
 }

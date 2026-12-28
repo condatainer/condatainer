@@ -157,13 +157,13 @@ func addOne(ctx context.Context, name string, entry RemoteScriptEntry, dir strin
 	}
 	_, added := rec.Lookup(dir, name)
 	if added && !force {
-		return fmt.Errorf("%w in %s; `condatainer helper upgrade` brings it up to date, and `--force` replaces it", ErrAlreadyAdded, dir)
+		return fmt.Errorf("%w in %s; `condatainer helper upgrade` brings it up to date", ErrAlreadyAdded, dir)
 	}
 	dest := filepath.Join(dir, name)
 	local, readErr := os.ReadFile(dest)
 	if readErr != nil || hashHex(local) != entry.SHA256 {
 		if readErr == nil && !added && !force {
-			return fmt.Errorf("%s was %w; `--force` replaces it", dest, ErrUnrecorded)
+			return fmt.Errorf("%s was %w, so it is left in place", dest, ErrUnrecorded)
 		}
 		data, err := fetchScript(ctx, entry)
 		if err != nil {

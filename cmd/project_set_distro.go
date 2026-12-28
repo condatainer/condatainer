@@ -21,9 +21,12 @@ func newProjectSelectDistroCmd() *cobra.Command {
 		Short: "Choose the distro this project uses as its base",
 		Long: `Choose the distro whose base image is this project's container root.
 
+Which image:
 - It overrides the configured default_distro for this project.
 - An identity picks one installed build. Without it, the first found is used.
 - --default removes the override and goes back to default_distro.
+
+What changes:
 - Changing from another distro asks first. Use --yes to skip the question.
 - Pinned overlays, environments and scripts are not changed.`,
 		Example: `  condatainer project set-distro ubuntu22

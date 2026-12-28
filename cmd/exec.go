@@ -41,10 +41,13 @@ Each -o takes one of these:
   samtools/1.22  An installed overlay; samtools takes the newest version
   ./env.img      An overlay file (.sqf, .img or .sif)
 
-- Flags go before the command. What follows the command belongs to it.
+Overlays:
 - .img overlays are read-only. -w makes them writable.
 - With no OS overlay, the container uses <default_distro>/base.
 - In a project, names use the versions the project pins.
+
+On the command line:
+- Flags go before the command. What follows the command belongs to it.
 - Other flags go to Apptainer. Write a value with =, as in --home=/custom.`,
 		Example: `  condatainer exec -o samtools/1.22 samtools view file.bam
   condatainer exec -o samtools/1.22 -o bcftools/1.22  # Start bash with both

@@ -158,10 +158,12 @@ Where the overlay goes:
 - -n sets the name. -p writes a file instead, such as ./env.sqf.
 - -f without -n or -p writes the overlay next to the file.
 
+When it is already installed:
 - An overlay installed in any layer is skipped. With -l, only that layer counts.
 - -u builds an installed overlay again, over the copy found first.
-- create exits 3 when it submitted build jobs to the scheduler.
-- For the scripts of a project, use project restore, not --needed-by.`,
+
+create exits 3 when it submitted build jobs to the scheduler.
+For the scripts of a project, use project restore, not --needed-by.`,
 	Example: `  condatainer create samtools/1.22
   condatainer create samtools --latest          # The newest, not an installed
   condatainer create --source lab star/2.7.11b  # Only from the source lab

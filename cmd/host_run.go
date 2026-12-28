@@ -22,14 +22,18 @@ var hostRunCmd = &cobra.Command{
 	Short: "Run a command on the host from a container",
 	Long: `Run a command on the host from a container.
 
-- The command runs on the host with your full user and group identity.
+How the command runs:
+- It has your full user and group identity on the host.
 - It starts in the current directory, which must exist on the host.
-- Its output and exit code come back.
-- --on login is the node the job was submitted from.
-- Without --stdin the command reads nothing.
+- It runs directly, not through a shell.
 
-The host_run.launch setting decides which containers have it.
-The command runs directly, not through a shell.`,
+Input and output:
+- Without --stdin the command reads nothing.
+- Its output and exit code come back.
+
+Where:
+- --on login is the node the job was submitted from.
+- The host_run.launch setting decides which containers have host-run.`,
 	Example: `  condatainer host-run squeue --me
   condatainer host-run --on login sbatch job.sh
   condatainer host-run --stdin sbatch < job.sh

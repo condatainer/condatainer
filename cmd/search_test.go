@@ -293,31 +293,42 @@ func TestSearchNamesTheCondaSearch(t *testing.T) {
 	}
 }
 
-// One plain name also lists the Conda package of that name, unless a recipe has the name or the search is narrowed.
+// One plain name also lists the Conda package of that name, unless a recipe has the name or the search leaves out apps or names a source.
 func TestSearchListsTheCondaPackageOfOneName(t *testing.T) {
 	writeRecipeSource(t)
 	stubCondaPackage(t, func(name string) ([]conda.CondaSearchResult, error) {
 		return []conda.CondaSearchResult{{Name: name, Channel: "lab", Versions: []string{"3"}}}, nil
 	})
+	source := searchCmd.Flags().Lookup("source")
+	t.Cleanup(func() { searchTypes, searchDesc, source.Changed = nil, false, false })
 	for _, tc := range []struct {
-		args []string
-		want bool
+		args   []string
+		types  []artifact.Type
+		desc   bool
+		source bool
+		want   bool
 	}{
-		{[]string{"zlib"}, true},
-		{[]string{"too"}, true},
-		{[]string{"tool"}, true},
-		{[]string{"other"}, false},
-		{[]string{"tool", "2"}, false},
-		{[]string{"oth*"}, false},
+		{args: []string{"zlib"}, want: true},
+		{args: []string{"too"}, want: true},
+		{args: []string{"tool"}, want: true},
+		{args: []string{"other"}},
+		{args: []string{"tool", "2"}},
+		{args: []string{"oth*"}},
+		{args: []string{"too"}, desc: true, want: true},
+		{args: []string{"too"}, types: []artifact.Type{artifact.TypeOS, artifact.TypeApp}, want: true},
+		{args: []string{"too"}, types: []artifact.Type{artifact.TypeData}},
+		{args: []string{"too"}, source: true},
 	} {
+		searchTypes, searchDesc, source.Changed = tc.types, tc.desc, tc.source
 		out, err := captureStdout(t, func() error { return runSearch(searchCmd, tc.args) })
 		if err != nil {
-			t.Fatalf("search %v: %v", tc.args, err)
+			t.Fatalf("search %+v: %v", tc, err)
 		}
 		if got := strings.Contains(out, "(lab)\n  - version:  3"); got != tc.want {
-			t.Errorf("search %v lists the package: %v, want %v\n%s", tc.args, got, tc.want, out)
+			t.Errorf("search %+v lists the package: %v, want %v\n%s", tc, got, tc.want, out)
 		}
 	}
+	searchTypes, searchDesc, source.Changed = nil, false, false
 	stubCondaPackage(t, func(string) ([]conda.CondaSearchResult, error) { return nil, errors.New("no answer") })
 	if out, err := captureStdout(t, func() error { return runSearch(searchCmd, []string{"too"}) }); err != nil || !strings.Contains(out, "tool-template") {
 		t.Errorf("a failed lookup hides the recipes: %v\n%s", err, out)

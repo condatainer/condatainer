@@ -39,12 +39,16 @@ var searchCmd = &cobra.Command{
 	Short:   "Search recipes and Conda packages",
 	Long: `List the recipes and the Conda package that overlays can be created from.
 
-- One plain name also finds the Conda package of exactly that name.
-- A recipe hides a later source's recipe and the Conda package of its name.
+Recipes:
 - A template also matches by the names it can build.
-- A search shows only the values it matches. A long list is shortened.
-- A search reads names only. --desc searches the descriptions too.
-- --conda takes one name, and lists Conda packages with a similar name.
+- Only the values that match are shown. A long list is shortened.
+- --desc searches the descriptions too, not only the names.
+- With the same name in two sources, only the first source's is listed.
+
+Conda packages:
+- One plain name also finds the package of exactly that name, an app.
+- It is not listed when a recipe has that name, since create uses the recipe.
+- --conda takes one name, and lists the packages with a similar name.
 
 ` + searchSyntaxHint,
 	Example: `  condatainer search                    # List all recipes
@@ -399,12 +403,15 @@ func searchRecipes(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-// oneCondaName reports whether the search was for one plain name and nothing else, which can be a Conda package.
+// oneCondaName reports whether the search was for one plain name that can be a Conda package. A package becomes an app and comes from no recipe source.
 func oneCondaName(cmd *cobra.Command, args []string) bool {
 	if len(args) != 1 || strings.Contains(args[0], "/") || module.CheckName(args[0], false) != nil {
 		return false
 	}
-	return !slices.ContainsFunc([]string{"desc", "type", "source"}, cmd.Flags().Changed)
+	if len(searchTypes) > 0 && !slices.Contains(searchTypes, artifact.TypeApp) {
+		return false
+	}
+	return !cmd.Flags().Changed("source")
 }
 
 // condaPackage finds the package of exactly that name in the configured channels, or nothing. Tests replace it.

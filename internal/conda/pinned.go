@@ -1,7 +1,6 @@
 package conda
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -63,7 +62,7 @@ func AddPin(path, spec string) error {
 
 // ResolvePin converts a bare package name to an exact installed-version pin.
 // An explicit MatchSpec is returned unchanged.
-func (e *Environment) ResolvePin(ctx context.Context, spec string) (string, error) {
+func (e *Environment) ResolvePin(spec string) (string, error) {
 	name, err := matchSpecPackage(spec)
 	if err != nil {
 		return "", err
@@ -71,15 +70,15 @@ func (e *Environment) ResolvePin(ctx context.Context, spec string) (string, erro
 	if strings.TrimSpace(spec) != name {
 		return strings.TrimSpace(spec), nil
 	}
-	version, err := e.InstalledVersion(ctx, name)
+	version, err := e.InstalledVersion(name)
 	if err != nil {
 		return "", err
 	}
 	return fmt.Sprintf("%s ==%s", name, version), nil
 }
 
-func (e *Environment) Pin(ctx context.Context, spec string) (string, error) {
-	resolved, err := e.ResolvePin(ctx, spec)
+func (e *Environment) Pin(spec string) (string, error) {
+	resolved, err := e.ResolvePin(spec)
 	if err != nil {
 		return "", err
 	}

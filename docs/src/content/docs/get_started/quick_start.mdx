@@ -1,172 +1,187 @@
 ---
 title: Quick Start
-description: Create software and data as overlays, run them, and run a script as a job.
+description: Create apps and data as overlays, run them, and run a script as a job.
 ---
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
 
-CondaTainer runs the commands inside a **container**: an isolated Linux system that brings its own software while still having access to host files. This software runs within the container.
+CondaTainer runs your commands inside a **container**: an isolated Linux system that brings its own software while still having access to host files. You build that container from **overlays**. Each overlay is a single file that holds an app, a data set, or a Conda environment, and you combine the ones you need.
 
-A CondaTainer container is built from **overlay** images. An overlay is a single file containing a specific tool, dataset, or Conda environment. You can combine overlays to create the exact container you need.
+This guide measures gene expression with Salmon, which needs two things: the app `salmon`, and an index of the human transcriptome. You find both, create an overlay for each, run them together, and then use them in a script that runs as a job.
 
-This guide will walk you through finding, creating, and running overlays, and submitting scripts as jobs.
+## Find apps and data
 
-## Find an overlay source
+Before you create an overlay, check that CondaTainer knows the app or data you want. It looks in two places, in this order:
 
-CondaTainer creates overlays from two primary sources:
+1. **[Recipes](../advanced/custom_recipe.mdx)**: Build instructions for apps and data that are not available through Conda, such as the Salmon index.
+2. **Conda packages**: Packages from configured Conda channels (defaults are `conda-forge` and `bioconda`). Most apps, such as `salmon`, come from here.
 
-- **Conda packages**: Packages from configured Conda channels (defaults are `conda-forge` and `bioconda`). Use `condatainer search <name>` to look up a package, or search on [anaconda.org](https://anaconda.org).
-- **[Recipes](../advanced/custom_recipe.mdx)**: Build instructions for software and data which are not available through Conda (e.g. genome index). Use `condatainer search` to list available recipes.
+`search` covers both, and `show` lists the versions you can choose from:
 
 ```bash
-condatainer search grch38    # List recipes with "grch38" in the name
-condatainer search samtools  # Find the Conda package samtools
-condatainer show samtools    # Show every version of samtools
+condatainer search salmon  # The Salmon indexes, and the Conda package
+condatainer show salmon    # Every version of the app
 ```
 
-Recipes come from **[recipe sources](../advanced/custom_source.mdx)**. The public collection [cnt](https://github.com/condatainer/cnt) is always available by default. Research groups can also add their own recipe source.
+The recipes themselves come from **[recipe sources](../advanced/custom_source.mdx)**. The public collection [cnt](https://github.com/condatainer/cnt) is always available by default. Research groups can also add their own recipe source.
 
 ## Create an overlay
 
-Create by name, with or without a version:
+Once you know the names, create the overlays. It is safest to use an index made by the same version of Salmon, so both names here say `2.7.0`:
 
 ```bash
-condatainer create samtools/1.22         # Exact version
-condatainer create openjdk/17            # A 17.x release
-condatainer create samtools              # An installed version, else the newest
-condatainer create code-server --latest  # The newest, even if one is installed
+condatainer create salmon/2.7.0
+condatainer create grch38/salmon/2.7.0/gencode47-k31
 ```
 
-If you leave out the version or give a partial one, CondaTainer first uses the newest matching version that is installed, and builds nothing. Add `--latest` to take the newest version instead.
+The second name reads from left to right: the human genome GRCh38, a Salmon 2.7.0 index, and the GENCODE 47 gene annotation with a k-mer length of 31.
 
-When no matching version is installed, CondaTainer searches for the package in this order:
+For an app, you can also leave out the version, or give only part of it:
 
-1. Search the **recipe sources** by name, and pick the newest version that matches.
-2. If no recipe is found, search the **Conda channels** by name, and pick the newest version that matches.
+```bash
+condatainer create salmon           # An installed version, else the newest
+condatainer create openjdk/17       # A 17.x release
+condatainer create salmon --latest  # The newest, even if one is installed
+```
 
-**Key Features:**
+Without a full version, CondaTainer first looks at what you already have. If an installed version matches, it uses the newest of those and builds nothing, unless you add `--latest`.
 
-- **Saves Inodes**: A cluster limits the number of files, and one Conda environment can hold 10k+; as an overlay, it counts as one.
-- **Scheduler Integration**: CondaTainer will automatically submit the heavy build recipe as a scheduler job.
+If none matches, it takes the newest matching version from the recipes, or else from Conda.
+
+Most overlays are built right away. A large one, such as the Salmon index, is submitted as a job instead, so it does not run on the login node. Either way you end up with one file, where a Conda environment can hold 10,000 or more. This matters on clusters that limit how many files you can keep.
 
 ## Run with overlays
 
-`condatainer exec` starts a container with the overlays given by `-o`, and runs a command in it:
+When the index job has finished, both overlays are installed, but `salmon` is not on your host's `PATH`, the list of folders where the shell looks for commands. It runs inside a container. `condatainer exec` starts one with the overlays given by `-o`, and runs a command in it:
 
 ```bash
-condatainer exec -o samtools/1.22 samtools --version
+condatainer exec -o salmon/2.7.0 salmon --version
 ```
 
-Leave out the command to get a Bash shell inside the container:
+Add a second `-o` to load the index as well. Leave out the command, and you get a Bash shell inside the container, where you can try several commands:
 
 ```bash
 # On host machine
-$ condatainer exec -o samtools/1.22 -o bcftools/1.22
+$ condatainer exec -o salmon/2.7.0 -o grch38/salmon/2.7.0/gencode47-k31
 
 # Inside the container shell
-> samtools --version
+> salmon --version
+> ls $SALMON_INDEX_DIR
 > exit
 ```
 
+You never need to know where the index is stored. A data overlay sets an **environment variable**, a named value that programs can read, and here `$SALMON_INDEX_DIR` holds the folder of the index.
+
 ## Run a script
 
-Add a `#DEP:` line for each overlay the script needs, beside its scheduler directives:
+Typing `-o` each time is fine for a quick test. For real work, write the overlays into the script itself, with one `#DEP:` line for each. They go at the top, beside the lines that ask the scheduler for CPUs, memory and time:
 
 <Tabs syncKey="scheduler">
-  <TabItem label="Slurm">
-    ```bash title="sort.sh"
-    #!/bin/bash
-    #SBATCH --cpus-per-task=4
-    #SBATCH --mem=8G
-    #SBATCH --time=1:00:00
-
-    #DEP: samtools/1.22
-
-    samtools sort -@ 4 -o sorted.bam input.bam
-    ```
-  </TabItem>
-  <TabItem label="PBS">
-    ```bash title="sort.sh"
-    #!/bin/bash
-    #PBS -l select=1:ncpus=4:mem=8gb
-    #PBS -l walltime=1:00:00
-
-    #DEP: samtools/1.22
-
-    samtools sort -@ 4 -o sorted.bam input.bam
-    ```
-  </TabItem>
-  <TabItem label="LSF">
-    ```bash title="sort.sh"
-    #!/bin/bash
-    #BSUB -n 4
-    #BSUB -R "span[hosts=1] rusage[mem=8192]"
-    #BSUB -W 1:00
-
-    #DEP: samtools/1.22
-
-    samtools sort -@ 4 -o sorted.bam input.bam
-    ```
-  </TabItem>
   <TabItem label="CondaTainer">
-    ```bash title="sort.sh"
+    ```bash title="quant.sh"
     #!/bin/bash
-    #NCPU: 4
+    #NCPU: 8
     #MEM: 8G
     #TIME: 1h
 
-    #DEP: samtools/1.22
+    #DEP: salmon/2.7.0
+    #DEP: grch38/salmon/2.7.0/gencode47-k31
 
-    samtools sort -@ 4 -o sorted.bam input.bam
+    salmon quant -i "$SALMON_INDEX_DIR" -l A -r reads.fq -p $NCPU -o quants
     ```
 
     These headers work on every supported scheduler. See [Scheduler](../guides/scheduler.mdx#important-resource-flags).
   </TabItem>
+  <TabItem label="Slurm">
+    ```bash title="quant.sh"
+    #!/bin/bash
+    #SBATCH --cpus-per-task=8
+    #SBATCH --mem=8G
+    #SBATCH --time=1:00:00
+
+    #DEP: salmon/2.7.0
+    #DEP: grch38/salmon/2.7.0/gencode47-k31
+
+    salmon quant -i "$SALMON_INDEX_DIR" -l A -r reads.fq -p $NCPU -o quants
+    ```
+  </TabItem>
+  <TabItem label="PBS">
+    ```bash title="quant.sh"
+    #!/bin/bash
+    #PBS -l select=1:ncpus=8:mem=8gb
+    #PBS -l walltime=1:00:00
+
+    #DEP: salmon/2.7.0
+    #DEP: grch38/salmon/2.7.0/gencode47-k31
+
+    salmon quant -i "$SALMON_INDEX_DIR" -l A -r reads.fq -p $NCPU -o quants
+    ```
+  </TabItem>
+  <TabItem label="LSF">
+    ```bash title="quant.sh"
+    #!/bin/bash
+    #BSUB -n 8
+    #BSUB -R "span[hosts=1] rusage[mem=8192]"
+    #BSUB -W 1:00
+
+    #DEP: salmon/2.7.0
+    #DEP: grch38/salmon/2.7.0/gencode47-k31
+
+    salmon quant -i "$SALMON_INDEX_DIR" -l A -r reads.fq -p $NCPU -o quants
+    ```
+  </TabItem>
 </Tabs>
 
-Before running the script, you can ensure all required overlays are built:
+`$NCPU` is the number of CPUs the script can use, so you write that number only once, at the top.
+
+The script now says everything it needs, and two commands do the rest. The first creates any overlay that is missing, and the second runs the script in a container with all of them:
 
 ```bash
-# Creates any missing overlays specified by #DEP:
-condatainer create --needed-by sort.sh
-
-# Starts the script inside a container with its required overlays
-condatainer run sort.sh
+condatainer create --needed-by quant.sh
+condatainer run quant.sh
 ```
 
-- `create --needed-by` creates missing `#DEP:` overlays. It lists what each script needs and what it will do, then asks first. Add `-y` to skip the question.
-- `run` executes the script inside a container loaded with those overlays.
-- With scheduler directives or headers such as `#NCPU:`, `run` submits the script as a job and returns. Without them, or on a machine with no scheduler, it runs right away.
+`create --needed-by` shows its plan and asks before it starts. Add `-y` to skip the question.
 
-### Scripts in Other Languages
+`run` submits the script as a job and returns, because the script asks for resources. A script without such lines runs right away, and so does any script on a machine with no scheduler.
 
-The first line of the script picks the program that runs it, as on any Linux system:
+### Scripts in other languages
 
-```python title="count.py"
-#!/bin/env python3
-#DEP: samtools/1.22
+`run` is not only for Bash. The first line of the script picks the program that runs it, as on any Linux system:
+
+```python title="version.py"
+#!/usr/bin/env python3
+#DEP: salmon/2.7.0
 #DEP: python/3.12.13
 
 import subprocess
-subprocess.run(["samtools", "--version"])
+subprocess.run(["salmon", "--version"])
 ```
 
-- Use `#!/bin/bash` for bash, or `#!/bin/env <program>` for another language, such as `python3` or `Rscript`.
-- To give the program options, put `-S` after `env`, as in `#!/bin/env -S Rscript --vanilla`.
+- Use `#!/bin/bash` for bash, or `#!/usr/bin/env <program>` for another language, such as `python3` or `Rscript`.
+- To give the program options, put `-S` after `env`, as in `#!/usr/bin/env -S Rscript --vanilla`.
 - The program must exist inside the container, in the base image or in an overlay listed by `#DEP:`.
 
 ## List and remove overlays
 
-`list` shows what is installed. `search` shows what you can create.
+Overlays add up over time. While `search` shows what you can create, `list` shows what is installed:
 
 ```bash
-condatainer list                 # everything installed, by directory
-condatainer list samtools        # names containing "samtools"
-condatainer list samtools 1.22   # names containing both
+condatainer list                 # Everything installed, by directory
+condatainer list salmon          # Names containing "salmon"
+condatainer list salmon grch38   # Names containing both
 ```
 
-Use `remove` to delete overlays you no longer need:
+When you no longer need one, remove it:
 
 ```bash
-condatainer remove samtools/1.22
+condatainer remove salmon/2.7.0
 ```
+
+## Next steps
+
+You can now find, create and run overlays. Where to go next depends on what you want to do:
+
+- [Environment Overlay](../guides/environments.md): keep your own set of packages in one file, and add to it at any time.
+- [Helper](../guides/helper.mdx): run web apps such as RStudio and VS Code on a compute node.
+- [Project](../guides/project.mdx): record the exact overlays of an analysis, so that it runs the same way again.

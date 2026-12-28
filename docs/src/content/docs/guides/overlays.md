@@ -397,7 +397,7 @@ condatainer exec --home=/custom -o salmon/2.7.0 salmon --version
 
 ### GPUs
 
-When the node has an NVIDIA or AMD GPU, `exec`, `e`, `run` and [helpers](helper.mdx) make it available inside the container automatically. To request GPUs from the scheduler, see [Important Resource Flags](scheduler.mdx#important-resource-flags).
+When the node has an NVIDIA or AMD GPU, `exec`, `e`, `run` and [helpers](helper.mdx) make it available inside the container automatically. To request GPUs from the scheduler, see [Common job settings](scheduler.mdx#common-job-settings).
 
 - To turn this off, run `condatainer config set autoload_gpu false` (see [Configuration](config.md)).
 - With it off, `run` and helpers still use the GPU when they request one with `-g` or a `#GPU:` line.

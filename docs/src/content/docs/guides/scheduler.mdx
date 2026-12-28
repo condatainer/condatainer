@@ -1,16 +1,16 @@
 ---
 title: Scheduler
-description: Set resources, pass arguments, run arrays and chain jobs with condatainer run.
+description: Submit scripts as jobs, change their resources, run them over many samples and chain them.
 ---
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
 import SchedulerDiagram from '../../../assets/scheduler.svg';
 
-The `condatainer run` command allows you to submit scripts as jobs to your HPC cluster's scheduler. This guide covers how to request resources, pass arguments, execute job arrays over multiple inputs, and chain dependent jobs together.
+`condatainer run` starts a [script](scripts.mdx) with its overlays. On a cluster, it also submits the script as a job. This page follows one script, `quant.sh`, from a single job to a job for every sample and a pipeline of several steps.
 
-## Understanding the Scheduler
+## How a cluster runs a job
 
-If you're new to high-performance computing (HPC), here's a quick overview of how a cluster works:
+If you are new to high-performance computing (HPC), these are the parts of a cluster:
 
 - **Login Node**: The shared machine you connect to initially. It's meant for lightweight tasks like submitting jobs and managing files, not for running heavy analysis.
 - **Compute Nodes**: The dedicated machines where your actual work runs.
@@ -20,68 +20,127 @@ If you're new to high-performance computing (HPC), here's a quick overview of ho
 
 <SchedulerDiagram />
 
-Here is an example of a script requesting 4 CPUs, 8 GB of memory, and 1 hour:
+## Submit a script
+
+Write what the script needs at the top, beside its `#DEP:` lines. This one asks for 8 CPUs, 8 GiB of memory and 1 hour. The CondaTainer headers work on every scheduler. The lines of your cluster's own scheduler work too:
 
 <Tabs syncKey="scheduler">
+  <TabItem label="CondaTainer">
+    ```bash title="quant.sh"
+    #!/bin/bash
+    #NCPU: 8
+    #MEM: 8G
+    #TIME: 1h
+
+    #DEP: salmon/2.7.0
+    #DEP: grch38/salmon/2.7.0/gencode47-k31
+
+    salmon quant -i "$SALMON_INDEX_DIR" -l A -p "$NCPU" \
+      -1 "$1"_R1.fq.gz -2 "$1"_R2.fq.gz -o quant/"$1"
+    ```
+  </TabItem>
   <TabItem label="Slurm">
-    ```bash
-    #SBATCH --cpus-per-task=4
+    ```bash title="quant.sh"
+    #!/bin/bash
+    #SBATCH --cpus-per-task=8
     #SBATCH --mem=8G
     #SBATCH --time=1:00:00
+
+    #DEP: salmon/2.7.0
+    #DEP: grch38/salmon/2.7.0/gencode47-k31
+
+    salmon quant -i "$SALMON_INDEX_DIR" -l A -p "$NCPU" \
+      -1 "$1"_R1.fq.gz -2 "$1"_R2.fq.gz -o quant/"$1"
     ```
   </TabItem>
   <TabItem label="PBS">
-    ```bash
-    #PBS -l select=1:ncpus=4:mem=8gb
+    ```bash title="quant.sh"
+    #!/bin/bash
+    #PBS -l select=1:ncpus=8:mem=8gb
     #PBS -l walltime=1:00:00
+
+    #DEP: salmon/2.7.0
+    #DEP: grch38/salmon/2.7.0/gencode47-k31
+
+    salmon quant -i "$SALMON_INDEX_DIR" -l A -p "$NCPU" \
+      -1 "$1"_R1.fq.gz -2 "$1"_R2.fq.gz -o quant/"$1"
     ```
   </TabItem>
   <TabItem label="LSF">
-    ```bash
-    #BSUB -n 4
-    #BSUB -R "span[hosts=1] rusage[mem=8192]"
+    ```bash title="quant.sh"
+    #!/bin/bash
+    #BSUB -n 8
+    #BSUB -R "span[hosts=1] rusage[mem=8GB]"
     #BSUB -W 1:00
-    ```
-  </TabItem>
-  <TabItem label="CondaTainer">
-    ```bash
-    #NCPU: 4
-    #MEM: 8G
-    #TIME: 1h
+
+    #DEP: salmon/2.7.0
+    #DEP: grch38/salmon/2.7.0/gencode47-k31
+
+    salmon quant -i "$SALMON_INDEX_DIR" -l A -p "$NCPU" \
+      -1 "$1"_R1.fq.gz -2 "$1"_R2.fq.gz -o quant/"$1"
     ```
   </TabItem>
 </Tabs>
 
-These lines go in the header block of a [script](scripts.mdx#parts-of-a-script), beside its `#DEP:` lines. When you execute `condatainer run`, CondaTainer parses these directives and headers.
-
-- A script with a scheduler directive or a job header, such as `#NCPU:`, is submitted as a job, and `run` prints the job ID.
-- A script with neither runs right away on the current machine. So does every script where there is no scheduler.
-- Inside a job or a container, the script runs right there. See [Submitting From Inside a Job](#submitting-from-inside-a-job) to submit a new job instead.
-
-**NOTE:** This page assumes jobs with one rank. If you are looking for MPI, check the [MPI](../advanced/mpi.mdx) page.
-
-## Overriding Resources
-
-While resources are typically defined inside the script via headers or directives, you can easily override them for a specific run using command-line flags:
+Then run it with the name of a sample. What follows the script name is passed on to the script, so `$1` is `sample1`:
 
 ```bash
-condatainer run -c 8 -m 32G -t 4h analysis.sh
-condatainer run -g a100:2 gpu_job.sh
+condatainer run quant.sh sample1
 ```
 
-- A flag replaces the value in the script for this run only.
-- A plain number for `-m` is in GiB, and for `-t` in hours: `-m 16 -t 12` asks for 16 GiB for 12 hours. [Memory and Time Values](#memory-and-time-values) lists every form.
-- A `#SBATCH`, `#PBS` or `#BSUB` line in the script keeps the scheduler's own meaning. In `#SBATCH --time=30:00`, Slurm reads 30 minutes.
-- The CPUs, memory and time that neither the script nor a flag sets come from the `scheduler.ncpu`, `scheduler.mem` and `scheduler.time` [settings](config.md).
-- Inside a job, it already has resources. `-c`, `-m`, `-t` and `-g` are ignored with a warning.
-- Flags that only a submitted job uses, such as `-o`, `-e`, `-t`, `-A` and `-p`, are ignored with a warning when no job is submitted.
-- `--exclude-nodes node1,node2` keeps the job off those nodes. PBS does not support it.
+The script asks for resources, so `run` submits it as a job and prints the job ID. To see whether the job is waiting or running, use your scheduler's own command: `squeue` on Slurm, `qstat` on PBS or `bjobs` on LSF.
 
-### Important Resource Flags
+- A script with no such line runs right away on the current machine. So does every script where there is no scheduler.
+- Inside a job, the script runs in that job. To submit a new one from there, see [Submit from inside a job](#submit-from-inside-a-job).
+- This page is about scripts that run as one process. For MPI, see [MPI](../advanced/mpi.mdx).
 
-Each scheduler uses different directive syntax, but `condatainer run` standardizes the command-line flags across all of them:
+### Use the resources in the script
+
+`$NCPU` in the script above is the number of CPUs the job got. When you change the number at the top, the command follows. `run` sets these variables:
+
+| Variable | Value |
+|---|---|
+| `$NCPU` | CPUs of the job |
+| `$MEM` | Memory of the job in MiB |
+| `$MEM_GB` | Memory of the job in whole GiB, rounded down |
+| `$OMP_NUM_THREADS` | The same as `$NCPU`, unless it was already set |
+| `$CNT_RUN_TMPDIR` | Directory for temporary files: the one your scheduler gives the job, else `$TMPDIR` or `/tmp` |
+
+They are set for a script that runs on the current machine too. There the CPUs and memory come from the script, the flags and the `scheduler.*` [settings](config.md).
+
+### Find the output
+
+A job starts in the directory you submit it from, with the environment variables of your shell. What the script prints goes to a log file there, named after the script and the time you submitted it:
+
+```text
+quant_20261225_141530.log
+```
+
+- `-o quant.log` or `#OUTPUT:` names the file instead. Its directory is created when it does not exist.
+- Errors go to the same file, unless `-e quant.err` or `#ERROR:` names another.
+
+## Common job settings
+
+Each setting has a line for the script and a `run` flag that replaces it. The flags are the same on every scheduler:
 
 <Tabs syncKey="scheduler">
+  <TabItem label="CondaTainer">
+    | Resource | Header | `run` flag |
+    |---|---|---|
+    | CPUs | `#NCPU: 4` | `-c 4` |
+    | Memory | `#MEM: 8G` | `-m 8G` |
+    | Time | `#TIME: 1h` | `-t 1h` |
+    | GPUs | `#GPU: a100:2` | `-g a100:2` |
+    | Partition | `#PARTITION: gpu` | `-p gpu` |
+    | Account | `#ACCOUNT: lab` | `-A lab` |
+    | Job name | `#NAME: quant` | `-n quant` |
+    | Stdout | `#OUTPUT: quant.log` | `-o quant.log` |
+    | Stderr | `#ERROR: quant.err` | `-e quant.err` |
+
+    - `#MEM:` and `#TIME:` take the forms in [Memory and Time Values](#memory-and-time-values): a bare `#MEM:` number is in GiB, and a bare `#TIME:` number is in hours.
+    - `#GPU:` takes a count (`2`), a type (`a100`) or both (`a100:2`). PBS ignores the type.
+    - A relative `#OUTPUT:` or `#ERROR:` path starts from the directory you submit from.
+  </TabItem>
   <TabItem label="Slurm">
     | Resource | Directive | `run` flag |
     |---|---|---|
@@ -112,7 +171,7 @@ Each scheduler uses different directive syntax, but `condatainer run` standardiz
     | Resource | Directive | `run` flag |
     |---|---|---|
     | CPUs | `#BSUB -n 4` | `-c 4` |
-    | Memory | `#BSUB -R "span[hosts=1] rusage[mem=8192]"` | `-m 8G` |
+    | Memory | `#BSUB -R "span[hosts=1] rusage[mem=8GB]"` | `-m 8G` |
     | Time | `#BSUB -W 1:00` | `-t 1h` |
     | GPUs | `#BSUB -gpu "num=2:gmodel=a100"` | `-g a100:2` |
     | Queue | `#BSUB -q gpu` | `-p gpu` |
@@ -123,42 +182,19 @@ Each scheduler uses different directive syntax, but `condatainer run` standardiz
 
     `span[hosts=1]` keeps all the cores on one node. Without it, LSF can spread them.
 
-    `rusage[mem=8192]` is the memory on each node, in MB. Some sites count it for each core instead, so 4 cores with 8 GB is `rusage[mem=2048]` there. `bparams -a | grep RESERVE_PER_TASK` prints `Y` at such a site.
-  </TabItem>
-  <TabItem label="CondaTainer">
-    | Resource | Header | `run` flag |
-    |---|---|---|
-    | CPUs | `#NCPU: 4` | `-c 4` |
-    | Memory | `#MEM: 8G` | `-m 8G` |
-    | Time | `#TIME: 1h` | `-t 1h` |
-    | GPUs | `#GPU: a100:2` | `-g a100:2` |
-    | Partition | `#PARTITION: gpu` | `-p gpu` |
-    | Account | `#ACCOUNT: lab` | `-A lab` |
-    | Job name | `#NAME: quant` | `-n quant` |
-    | Stdout | `#OUTPUT: quant.log` | `-o quant.log` |
-    | Stderr | `#ERROR: quant.err` | `-e quant.err` |
-
-    - `#MEM:` and `#TIME:` take the forms in [Memory and Time Values](#memory-and-time-values): a bare `#MEM:` number is in GiB, and a bare `#TIME:` number is in hours.
-    - `#GPU:` takes a count (`2`), a type (`a100`) or both (`a100:2`). PBS ignores the type.
-    - A relative `#OUTPUT:` or `#ERROR:` path starts from the directory you submit from.
-    - Write the headers in the comment lines at the top of the script. If this cluster's scheduler directives in the same script set resources, the `#NCPU:`, `#MEM:`, `#TIME:` and `#GPU:` headers are ignored, and a warning names their lines.
+    `rusage[mem=8GB]` is the memory on each node. Some sites count it for each core instead, so 4 cores with 8 GiB is `rusage[mem=2GB]` there. `bparams -a | grep RESERVE_PER_TASK` prints `Y` at such a site.
   </TabItem>
 </Tabs>
 
-:::note
-CondaTainer translates another scheduler's directives to this cluster's scheduler, such as `#SBATCH` lines on a PBS cluster. The partition and account are not translated.
+A script can have both scheduler lines and CondaTainer headers. The resources then come from the first of these that sets any:
 
-The resources of a script come from the first of these that sets one:
-
-1. This cluster's scheduler directives.
+1. The lines of this cluster's scheduler, such as `#SBATCH` on Slurm.
 2. The CondaTainer headers, such as `#NCPU:`.
-3. Another scheduler's directives.
+3. The lines of another scheduler, which CondaTainer translates. The partition and account are not translated.
 
-- A directive that sets no resource, such as `#SBATCH --qos=high` or `#SBATCH --nodelist=node1`, is passed to the job as written. The headers still give the resources.
-- The job name, the output and error paths, the partition and the account are read from both the directives and the headers. Set each in one place, either the directives or the headers.
-:::
+A scheduler line that sets no resource, such as `#SBATCH --qos=high`, is passed to the job as written, so you can use it beside the headers.
 
-### Memory and Time Values
+### Memory and time values
 
 `-m`, `-t`, the `#MEM:` and `#TIME:` headers, the `scheduler.mem` and `scheduler.time` settings, the Memory and Walltime fields of the dashboard, and an overlay's size (`-s`) all read a value the same way.
 
@@ -186,214 +222,106 @@ The resources of a script come from the first of these that sets one:
 | `4d12h`, `2h30m`, `90m`, `1.5h` | as written: `d` days, `h` hours, `m` minutes, `s` seconds |
 
 - The first number is always hours, so `30:00` is 30 hours.
+- A `#SBATCH`, `#PBS` or `#BSUB` line keeps the scheduler's own meaning. In `#SBATCH --time=30:00`, Slurm reads 30 minutes.
 
-## Standardized Environment Variables
+## Change resources for one run
 
-When your script runs through `condatainer run`, these variables hold its resources:
-
-| Variable | Value |
-|---|---|
-| `$NCPU` | CPUs allocated to the job |
-| `$MEM` | Memory of the job in MB |
-| `$MEM_GB` | Memory of the job in GB |
-| `$OMP_NUM_THREADS` | The same as `$NCPU` unless it was already set |
-
-- In a job they are the job's resources. Outside a job they come from the script, the flags and the settings above.
-- When the job does not report its memory, `$MEM` is the script's `#MEM` or the `scheduler.mem` setting with a warning.
+To try other resources without editing the script, give them as flags:
 
 ```bash
-samtools sort -@ "$NCPU" -o sorted.bam input.bam
+condatainer run -c 16 -m 32G -t 4h quant.sh sample1
 ```
 
-## Run Execution Options
+- A flag replaces the value in the script for this run only.
+- What neither the script nor a flag sets comes from the `scheduler.ncpu`, `scheduler.mem` and `scheduler.time` [settings](config.md): 1 CPU, 2 GiB and 2 hours, unless you or your site changed them.
+- `--exclude-nodes node1,node2` keeps the job off those nodes. PBS does not support it.
+- Inside a job, the job already has its resources, so these flags are ignored with a warning.
 
-You can control exactly how `condatainer run` behaves using the following flags:
+## Check a run
 
 ```bash
-# Show what would happen, without submitting or running anything
-condatainer run --dry-run analysis.sh
-
-# Run on the current machine, even if the script asks for a job
-condatainer run --no-submit analysis.sh
-
-# Print the wall time, CPU time and peak memory at the end
-condatainer run --usage analysis.sh
+condatainer run --dry-run quant.sh sample1    # Show what would happen, and start nothing
+condatainer run --no-submit quant.sh sample1  # Run on the current machine, not as a job
+condatainer run --usage quant.sh sample1      # Print the time, CPU time and peak memory at the end
 ```
 
-- `--dry-run` exits with code 1 when the run would not start, and says why.
-- For a submitted job, `--usage` prints at the end of the job's log. Use it to choose the CPUs and memory of the next run.
+- `--dry-run` shows the overlays, the resources and the arguments, and says why a run would not start.
+- With a job, `--usage` prints at the end of the log. To choose the memory of a job, see [Estimate job memory](#estimate-job-memory).
 
-Any values provided after the script name are passed directly into the script as positional arguments (`$1`, `$2`, etc.):
+## Job arrays
 
-```bash
-condatainer run sort.sh /data/raw/sample1.bam results/sample1/
-```
-
-## Where the Job Runs and Writes
-
-A job starts in the directory you submit it from, with the environment variables of your shell, such as those a loaded module sets.
-
-What the script prints goes to a log file in that directory, named after the script and the time you submitted it:
-
-```text
-quant_20261225_141530.log
-```
-
-- `-o quant.log` or `#OUTPUT:` names the file instead. Its directory is created when it does not exist.
-- Errors go to the same file, unless `-e quant.err` or `#ERROR:` names another.
-
-A [job array](#job-arrays) writes one file for each line of the input file. The name ends with the line number and the arguments of that line:
-
-```text
-quant_20261225_141530_1_sample1_condition_A.log
-quant_20261225_141530_2_sample2_condition_B.log
-```
-
-- Characters other than letters, numbers, `_` and `-` become `_` in the log name, and long lines are cut at 40 characters. Your script still gets the line as you wrote it.
-- With an array, `-o` chooses only the directory: `-o log/quant.log` puts these files in `log/`.
-- With `-e` or `#ERROR:`, each line writes a `.out` and a `.err` file instead of one `.log`.
-
-## Job Arrays
-
-A **job array** allows you to submit many similar jobs simultaneously. Each job in the array executes the same script but processes its own unique input. The scheduler manages them independently, allowing them to run concurrently across multiple compute nodes.
-
-Instead of writing complex array logic in your script, you can use the `--array` flag. CondaTainer reads an input text file where each line represents a single job, and the words on that line are passed as arguments to the script:
+To run the same script on many samples, use a **job array**: one command that submits a job for each sample. List the samples in a text file, one on each line:
 
 ```text title="samples.txt"
-sample1 condition_A
-sample2 condition_B
-sample3 condition_C
+sample1
+sample2
+sample3
 ```
 
-When submitted, this file spawns three separate jobs:
-
-| Job | Input Line | Argument `$1` | Argument `$2` |
-|---|---|---|---|
-| 1 | `sample1 condition_A` | `sample1` | `condition_A` |
-| 2 | `sample2 condition_B` | `sample2` | `condition_B` |
-| 3 | `sample3 condition_C` | `sample3` | `condition_C` |
-
-- Write one line per job, each with the same number of arguments. A quoted string counts as one.
-
-The script reads them as positional arguments `$1`, `$2`:
-
-<Tabs syncKey="scheduler">
-  <TabItem label="Slurm">
-    ```bash title="quant.sh"
-    #!/bin/bash
-    #SBATCH --cpus-per-task=4
-    #SBATCH --mem=8G
-    #SBATCH --time=1:00:00
-
-    #DEP: salmon/2.7.0
-    #DEP: grch38/salmon/2.7.0/gencode47-k31
-
-    # $1 is the sample, $2 the condition
-    salmon quant -i "$SALMON_INDEX_DIR" -p "$NCPU" -l A \
-      -r "reads/${1}.fq" -o "quants/${1}_${2}"
-    ```
-  </TabItem>
-  <TabItem label="PBS">
-    ```bash title="quant.sh"
-    #!/bin/bash
-    #PBS -l select=1:ncpus=4:mem=8gb
-    #PBS -l walltime=1:00:00
-
-    #DEP: salmon/2.7.0
-    #DEP: grch38/salmon/2.7.0/gencode47-k31
-
-    # $1 is the sample, $2 the condition
-    salmon quant -i "$SALMON_INDEX_DIR" -p "$NCPU" -l A \
-      -r "reads/${1}.fq" -o "quants/${1}_${2}"
-    ```
-  </TabItem>
-  <TabItem label="LSF">
-    ```bash title="quant.sh"
-    #!/bin/bash
-    #BSUB -n 4
-    #BSUB -R "span[hosts=1] rusage[mem=8192]"
-    #BSUB -W 1:00
-
-    #DEP: salmon/2.7.0
-    #DEP: grch38/salmon/2.7.0/gencode47-k31
-
-    # $1 is the sample, $2 the condition
-    salmon quant -i "$SALMON_INDEX_DIR" -p "$NCPU" -l A \
-      -r "reads/${1}.fq" -o "quants/${1}_${2}"
-    ```
-  </TabItem>
-  <TabItem label="CondaTainer">
-    ```bash title="quant.sh"
-    #!/bin/bash
-    #NCPU: 4
-    #MEM: 8G
-    #TIME: 1h
-
-    #DEP: salmon/2.7.0
-    #DEP: grch38/salmon/2.7.0/gencode47-k31
-
-    # $1 is the sample, $2 the condition
-    salmon quant -i "$SALMON_INDEX_DIR" -p "$NCPU" -l A \
-      -r "reads/${1}.fq" -o "quants/${1}_${2}"
-    ```
-  </TabItem>
-</Tabs>
-
-### Running Arrays
+Give the file to `--array`. The script does not change:
 
 ```bash
-# Submit the array
 condatainer run --array samples.txt quant.sh
+```
 
-# Limit the array so a maximum of 4 jobs run concurrently
+This submits three jobs. Each gets its own line of the file as arguments, so `$1` is `sample1` in the first job, `sample2` in the second, and `sample3` in the third.
+
+```bash
+# Run at most 4 jobs at the same time
 condatainer run --array samples.txt --array-limit 4 quant.sh
 
-# Preview the arguments for each job without submitting
+# Preview the arguments without submitting
 condatainer run --dry-run --array samples.txt quant.sh
 ```
 
-- Any manual positional arguments provided on the command line will be appended **after** the array's line arguments.
-- An array is submitted to a scheduler, so `--array` needs one. Inside a job, add `--submit`.
-- The script cannot contain its own array directive.
+- A line can hold several words, which become `$1`, `$2` and so on. Put a value with spaces in quotes. Every line needs the same number of values.
+- Arguments after the script name come after those of the line.
+- Leave out array lines of the scheduler, such as `#SBATCH --array`.
 
-## Job Chaining (Dependencies)
+Each job writes its own log, which ends with the line number and the text of the line:
 
-**Job chaining** allows you to configure a job so that it waits for a previous job to finish before starting. This feature enables you to build multi-step pipelines directly from bash scripts, without needing complex workflow engines like Nextflow or Snakemake.
-
-Because `run` strictly outputs the job ID to standard output, you can easily capture it in a variable and pass it to the next step:
-
-```bash
-JOB_ID=$(condatainer run step1.sh)
-condatainer run --afterok "$JOB_ID" step2.sh
+```text
+quant_20261225_141530_1_sample1.log
+quant_20261225_141530_2_sample2.log
 ```
 
-| Flag | Condition for the next job to start |
+- With an array, `-o` chooses only the directory: `-o log/quant.log` puts these files in `log/`.
+- With `-e` or `#ERROR:`, each job writes a `.out` and a `.err` file instead of one `.log`.
+
+## Job chaining
+
+A pipeline has steps that need the result of the step before. With **job chaining**, you submit all of them at once, and each job waits for the earlier one. `run` prints only the job ID on standard output, so you can keep it in a variable and give it to the next step:
+
+```bash
+TRIM=$(condatainer run trim.sh sample1)
+condatainer run --afterok "$TRIM" quant.sh sample1
+```
+
+| Flag | The job starts when the earlier jobs |
 |---|---|
-| `--afterok <ids>` | The previous jobs completed successfully without errors. |
-| `--afternotok <ids>` | The previous jobs failed. |
-| `--afterany <ids>` | The previous jobs finished, regardless of success or failure. |
+| `--afterok <ids>` | succeeded |
+| `--afternotok <ids>` | failed |
+| `--afterany <ids>` | ended, either way |
 
-- Give several IDs separated by colons, `--afterok 123:456`, or repeat the flag.
-- With an array, the next job waits for every job in the array.
-- On PBS, a previous job that PBS has no record of is refused. It may have ended already: check its log, then submit without the flag.
-- The next script must be submitted as a job too, so it needs a job line such as `#NCPU:`, or `--submit`. A script that would run right away is refused, since it cannot wait.
+- For several IDs, write colons between them, as in `--afterok 123:456`, or repeat the flag.
+- The waiting script must be a job too. Give it a resource line such as `#NCPU:`, or add `--submit`.
+- On PBS, an earlier job that has already ended may not be found. Check its log, then submit without the flag.
 
-For example, a pipeline over every sample in `samples.txt`: trim, align and quantify each, then one job that collects the results:
+This works with arrays, where the next step waits for every job of the array. Here every sample is trimmed and quantified, then one job collects the results:
 
 ```bash
 TRIM=$(condatainer run --array samples.txt trim.sh)
-ALIGN=$(condatainer run --array samples.txt --afterok "$TRIM" align.sh)
-QUANT=$(condatainer run --array samples.txt --afterok "$ALIGN" quant.sh)
+QUANT=$(condatainer run --array samples.txt --afterok "$TRIM" quant.sh)
 condatainer run --afterok "$QUANT" collect.sh samples.txt
 ```
 
-### Submitting From Inside a Job
+### Submit from inside a job
 
-A job that plans a pipeline can submit the steps after it. Inside a job, `condatainer run` runs its script in that job. `--submit` makes it submit a new job instead, even from inside the job's container:
+A job can submit the steps after it. Inside a job, `run` runs the script in that job, so add `--submit` to start a new one:
 
 ```bash
-JOB=$(condatainer run --submit step1.sh)
-condatainer run --submit --afterok "$JOB" step2.sh
+JOB=$(condatainer run --submit trim.sh sample1)
+condatainer run --submit --afterok "$JOB" quant.sh sample1
 ```
 
 - Inside a container, `--submit` goes through [`host-run`](host-run.md), so the job needs it. For jobs started by `condatainer run`, add `run` to the `host_run.launch` [setting](config.md).
@@ -401,64 +329,134 @@ condatainer run --submit --afterok "$JOB" step2.sh
 
 ## Resources by overlay
 
-A resource header can name a slot, so a script asks for more memory only when a larger overlay fills the slot. How to declare a slot and fill it with `--slot` is in [Swap an overlay with a slot](scripts.mdx#swap-an-overlay-with-a-slot).
+A larger overlay can need more memory. When the script takes its overlay from a [slot](scripts.mdx#swap-an-overlay-with-a-slot), a resource header can depend on what fills the slot.
 
-```bash title="align.sh"
+Salmon has such a case. Its decoy-aware index also holds the whole genome, so it needs more memory than the plain index:
+
+```bash title="quant.sh"
 #!/bin/bash
-#DEP: star/2.7.11b
-#SLOT: star_index default=human env=STAR_INDEX_DIR \
-#   choices=human=grch38/star/2.7.11b/gencode47-151,\
-#           mouse=grcm39/star/2.7.11b/gencodeM36-151
+#DEP: salmon/2.7.0
+#SLOT: index default=plain env=SALMON_INDEX_DIR \
+#   choices=plain=grch38/salmon/2.7.0/gencode47-k31,\
+#           decoy=grch38/salmon/2.7.0/gencode47-decoy-k31
 
 #NCPU: 8
-#MEM: 40G
-#MEM: 32G slot.star_index=grcm39
-#TIME: 4h
+#MEM: 8G
+#MEM: 24G slot.index=regex:decoy
+#TIME: 1h
+
+salmon quant -i "$SALMON_INDEX_DIR" -l A -p "$NCPU" \
+  -1 "$1"_R1.fq.gz -2 "$1"_R2.fq.gz -o quant/"$1"
 ```
+
+The second `#MEM:` line is used when the name of the overlay in the `index` slot contains `decoy`. The first one, with no slot, is used in every other case. Create the overlays, then let a dry run show which line is chosen and why:
 
 ```bash
-condatainer run --dry-run --slot star_index=mouse align.sh
+condatainer create --needed-by quant.sh
+condatainer run --dry-run --slot index=decoy quant.sh sample1
 ```
-
-The dry run prints the line each header used and why:
 
 ```text
 Conditions:
-  #MEM   32G  line 8, star_index matched grcm39
+  #MEM   24G  line 9, index matched regex:decoy
 ```
 
-`#NCPU:`, `#MEM:`, `#TIME:` and `#GPU:` take `slot.NAME=value` after the value, where `NAME` is a slot or a group the script declares. The slot is checked against its overlay name, not its short name, so with `mouse=grcm39/star/...` write `slot.star_index=grcm39`.
+`#NCPU:`, `#MEM:`, `#TIME:` and `#GPU:` take `slot.NAME=` after the value, in one of these forms:
 
-| Value | Matches |
+| Condition | Matches |
 |---|---|
-| `slot.star_index=grch38` | The overlay name, or the start of it by whole parts. `grch38/star/...` matches, `grch38_grcm39/star/...` does not. |
-| `slot.star_index=grch38,grcm39` | Any one entry of the list. |
-| `slot.star_index=regex:^grch38/` | A regular expression, used as written. It matches anywhere in the name unless it holds `^` or `$`. |
+| `slot.index=grch38` | An overlay name that starts with this part, such as `grch38/salmon/...`. The full name works too. |
+| `slot.index=grch38,grcm39` | Any one of the list. |
+| `slot.index=regex:decoy` | A regular expression, found anywhere in the overlay name. |
 
-- A header with several slots needs all of them to match. A slot left unbound matches nothing.
-- The first line that matches is used. The line with no slot is used when none does.
-- Add a line with no slot to cover every other case.
-- `-c`, `-m`, `-t` and `-g` replace the header they set, so that header needs no matching line. Use them with headers, not with `#SBATCH`, `#PBS` or `#BSUB` resource lines.
+- A slot is compared by the name of its overlay, not by the short name you give to `--slot`.
+- The first line that matches is used, so always add a line with no slot for the other cases.
+- A header with several slots needs all of them to match.
+- `-c`, `-m`, `-t` and `-g` still replace the header they set.
+- Use these conditions with the CondaTainer headers only, not beside `#SBATCH`, `#PBS` or `#BSUB` resource lines.
 
 ### With a slot group
 
-Slots can share a [group](scripts.mdx#bind-several-slots-with-one-value), which one `--slot` value fills. A header can name the group:
+When slots share a [group](scripts.mdx#bind-several-slots-with-one-value), a header can name the group. A group is compared by its short name:
 
-```bash title="align.sh"
-#SLOT: gtf group=species default=human \
+```bash title="quant.sh"
+#SLOT: index group=species default=human env=SALMON_INDEX_DIR \
+#   choices=human=grch38/salmon/2.7.0/gencode47-k31,\
+#           mouse=grcm39/salmon/2.7.0/gencodeM36-k31
+#SLOT: gtf group=species default=human env=ANNOTATION_GTF \
 #   choices=human=grch38/gtf/gencode/47,\
 #           mouse=grcm39/gtf/gencode/M36
-#SLOT: star_index group=species default=human \
-#   choices=human=grch38/star/2.7.11b/gencode47-151,\
-#           mouse=grcm39/star/2.7.11b/gencodeM36-151
-#MEM: 40G
-#MEM: 32G slot.species=mouse
+#MEM: 8G
+#MEM: 6G slot.species=mouse
 ```
 
 ```bash
-condatainer run --dry-run --slot species=mouse align.sh
+condatainer run --slot species=mouse quant.sh sample1
 ```
 
-- A group is checked against its short name, so write `slot.species=mouse`.
-- A group has a value only when all its slots are bound to choices with one short name.
-- When a slot of an open list (one ending in `*`) holds another overlay, as in `--slot gtf=my/custom --slot star_index=human`, a group condition matches nothing. Keep a line with no condition, or give `-m`.
+When you fill the slots of a group one by one, the group has no single value, and the line with no slot is used.
+
+## Estimate job memory
+
+A job that uses more memory than it asked for can be killed. A job that asks for far more than it needs can wait longer in the queue.
+
+For a script you run only once or twice, ask for plenty of memory and leave it at that. A closer number is worth finding for a pipeline you run often, or for a job array with many samples. Run the script once on real data with plenty of memory:
+
+```bash
+condatainer run -m 32G quant.sh sample1
+```
+
+When the job ends, ask the scheduler how much memory it used, with the job ID that `run` printed:
+
+<Tabs syncKey="scheduler">
+  <TabItem label="Slurm">
+    ```bash
+    sacct -j 123456 --units=G -o JobID,State,ReqMem,MaxRSS
+    ```
+
+    ```text
+    JobID             State     ReqMem     MaxRSS
+    ------------ ---------- ---------- ----------
+    123456        COMPLETED        32G
+    123456.batch  COMPLETED                19.14G
+    ```
+
+    `MaxRSS` on the `.batch` line is the most memory the job used.
+  </TabItem>
+  <TabItem label="PBS">
+    ```bash
+    qstat -xf 123456 | grep -E 'resources_used.mem|Resource_List.mem'
+    ```
+
+    ```text
+    resources_used.mem = 310944kb
+    Resource_List.mem = 1gb
+    ```
+
+    `resources_used.mem` is the most memory the job used, here about 304 MiB of the 1 GiB it asked for.
+
+    - When PBS says it is `not configured to maintain job history`, use `qstat -f` while the job is still running.
+    - PBS measures the memory from time to time, so a job of a few seconds can show `0kb`.
+  </TabItem>
+  <TabItem label="LSF">
+    ```bash
+    bjobs -l 123456 | grep "MAX MEM"
+    ```
+
+    ```text
+    MAX MEM: 309 Mbytes;  AVG MEM: 308 Mbytes; MEM Efficiency: 30.18%
+    ```
+
+    `MAX MEM` is the most memory the job used, here 309 MB of the 1 GB it asked for.
+
+    LSF lists a finished job for about an hour. After that, use `bhist -l` in the same way.
+  </TabItem>
+</Tabs>
+
+Ask for a little more than that. As an example, Salmon with the decoy-aware index used 19 GiB, so ask for `#MEM: 24G`.
+
+- Leave more room for a script that reads or writes large files. The system keeps such files in memory to read them again faster, and the scheduler can count them as memory of the job.
+- A job that used all the memory it asked for did not always need it, since these kept files fill the memory that is free. When the job succeeded, keep that number or try a little less.
+- `--usage` prints a `peak_mem` too. It is the largest single program, without the kept files, so use it only as a reference. For the same Salmon job it was 9 GiB.
+- Larger samples can need more memory, so test with one of your largest.
+- On some clusters `/tmp` is kept in memory, so temporary files there count too. `df -hT /tmp` in the job then shows `tmpfs`. Add `export TMPDIR="$CNT_RUN_TMPDIR"` to the script, or name a directory on disk when that is `/tmp` as well.

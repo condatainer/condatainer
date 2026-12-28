@@ -45,7 +45,7 @@ env.img is currently in use
 env.img is open for writing by another process
 ```
 
-An environment overlay can be open for writing in only one container at a time, and it cannot be opened for writing while read-only containers use it. Wait for the other container to exit, or stop it. See [Writable vs. Read-Only Modes](../guides/environments.md#writable-vs-read-only-modes).
+An environment overlay can be open for writing in only one container at a time, and it cannot be opened for writing while read-only containers use it. Wait for the other container to exit, or stop it. See [Writable and read-only](../guides/environments.md#writable-and-read-only).
 
 ### Find what holds it
 

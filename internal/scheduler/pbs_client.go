@@ -21,7 +21,7 @@ import (
 //
 // NOTE: Only PBS Pro/OpenPBS is supported; Torque is not in the plan.
 //
-// EXPERIMENTAL: PBS is not tested on real clusters and may have edge cases. Feedback welcome.
+// EXPERIMENTAL: PBS is tested on a small test cluster only and may have edge cases. Feedback welcome.
 type pbsClient struct {
 	qsubBin           string
 	qstatBin          string

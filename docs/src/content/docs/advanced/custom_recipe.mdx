@@ -386,7 +386,7 @@ Build scripts run under `bash -euo pipefail`, ensuring that any unexpected comma
 | `CNT_BUILD_TMPDIR` | Scratch directory, also assigned to `TMPDIR`. |
 | `CNT_BUILD_INPUT_<name>` | Absolute path to the read-only file fetched by `#INPUT: <name>`. Copy to `$CNT_BUILD_TMPDIR` before modifying. |
 | `CNT_BUILD_ACTIVATE_SCRIPT` | The file an app recipe appends its [activate script](#activate-script) to. |
-| `NCPU`, `MEM`, `MEM_GB` | Allocated CPU cores and memory. `MEM` is specified in megabytes. |
+| `NCPU`, `MEM`, `MEM_GB` | Allocated CPU cores and memory. `MEM` is in MiB, and `MEM_GB` in whole GiB, rounded down. |
 
 In a `.def`, `%post` has `CNT_BUILD_INPUT_<name>`, `CNT_BUILD_ACTIVATE_SCRIPT`, `NCPU`, `MEM` and `MEM_GB`. Each input is a copy inside the image being built.
 

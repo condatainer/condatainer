@@ -1,139 +1,304 @@
 ---
 title: Environment Overlay
-description: Keep an environment overlay, add packages and other software to it, and freeze it.
+description: Keep a writable environment, add packages to it, and freeze it into a snapshot to share.
 ---
 
-An environment overlay provides a writable workspace (`env.img`) where you can actively install Conda packages and other software.
+An environment overlay is for work in progress. It is a writable file, `env.img`, where you install Conda packages and other software while you explore.
 
-Once your environment is complete, you can "freeze" it into a read-only snapshot (`env.sqf`).
-
-If both files exist, they act as a **pair**: loading the `.img` automatically loads the underlying `.sqf` with it.
+When the environment is complete, you **freeze** it into a read-only **snapshot**, `env.sqf`. You can use the snapshot in many jobs at once and share it with your group.
 
 :::note
-If you already have a fixed list of Conda packages, use `condatainer create` directly. See [create overlay from Conda packages](overlays.md#from-a-group-of-conda-packages).
+If you already have a fixed list of Conda packages, use `condatainer create` directly. See [From a group of Conda packages](overlays.md#from-a-group-of-conda-packages).
 :::
 
 ## Create
 
-To create a new writable environment overlay in current directory:
+Go to your project folder and create the overlay with the packages you know you need:
 
 ```bash
-condatainer overlay create                       # a default 10GiB env.img
-condatainer overlay create -s 20G                # with 20GiB
-condatainer overlay create -- python=3.12 numpy  # with packages installed
-condatainer overlay create -f environment.yml    # using a Conda env file
+condatainer overlay create -- python=3.12 pandas
+```
+
+This makes `env.img` in the current directory, with room for 10 GiB. Inside the container, the Conda environment is always at `/cnt_env`, whatever the file is called, and its programs in `/cnt_env/bin` are on the `PATH`.
+
+You can also start from a Conda environment file, start empty, or choose the size:
+
+```bash
+condatainer overlay create -f environment.yml  # From a Conda environment file
+condatainer overlay create                     # Empty
+condatainer overlay create -s 20G              # Empty, with 20 GiB
 ```
 
 :::tip
-Reading and writing a writable layer is slower than host fast storage. If you know the packages beforehand, give them when you create it: `overlay create -- <packages>`.
+Installing many packages is faster when you create the overlay than inside a container later. If you know the packages, give them here.
 :::
 
-### Size and Files
+## Add packages
 
-```bash
-condatainer inspect env.img                         # Size, disk and inode usage, owner, packages
-condatainer overlay resize env.img -s 30G           # Grow or shrink
-condatainer overlay create big.img -s 40G -p large  # Few, large files
-condatainer overlay create tmp.img -s 20G --sparse  # Take disk space only as it fills
-```
+### Conda packages
 
-- `-s` takes a size such as `20G` or `512M`. A plain number is in GiB, and [Memory and Time Values](scheduler.mdx#memory-and-time-values) lists every form.
-- `--sparse` does not allocate the whole size in advance. The file takes disk space only as it fills.
-- `overlay resize` cannot make an overlay smaller than the files in it.
-- An overlay can hold a limited number of files. A file or directory uses one **inode**, and a larger overlay has more of them. `-p` picks, when you create the overlay, how many it gets for its size:
-
-| Profile | Use |
-|---|---|
-| `small` | Many small files, such as Conda and Python packages. |
-| `balanced` (default) | General use. |
-| `large` | Few large files, such as genomes and databases. |
-
-## Make Modifications
-
-### Add Conda packages
-
-To modify your environment, start an interactive shell. The `e` command automatically loads the `env.img` found in your current directory in writable mode:
+Open the environment with `e`. It finds the `env.img` in the current directory and starts a shell where you can change it:
 
 ```bash
 condatainer e
-# Shorthand for: condatainer exec -o env.img -w
 ```
 
-Inside the container, use `mm` to manage Conda packages:
+Inside the container, `mm` manages the Conda packages:
 
 ```bash
-mm install r-base=4.4 r-tidyverse   # Install new packages
-mm install cuda-nvcc -c nvidia      # Install from a specific channel
-mm install -f environment.yml       # Install the packages listed in a Conda env file
-mm search samtools                  # Look for a package and its versions
-mm list                             # List installed packages
-mm remove r-tidyverse               # Remove a package
-mm update --all                     # Update all installed packages
-mm pin add r-base                   # Keep r-base at its installed version
+mm install matplotlib seaborn   # Install packages
+mm install -f environment.yml   # Install the packages listed in a Conda environment file
+mm search samtools              # Look for a package and its versions
+mm list                         # List installed packages
+mm remove seaborn               # Remove a package
+mm update --all                 # Update all installed packages
+mm pin add python               # Keep python at its installed version
 ```
 
 - `mm` is short for `condatainer env`. In zsh and fish, it needs `condatainer shell init`, run once on the host.
-- The channels of the first install are saved for later ones. After that, `-c` counts for one install only. To keep a channel, add it with `mm channels append <channel>`.
+- `-c` installs from another channel, as in `mm install cuda-nvcc -c nvidia`. The channels of the first install are saved for later ones. After that, `-c` counts for one install only. To keep a channel, add it with `mm channels append <channel>`.
 
-### Install R packages
+Type `exit` when you are done. The packages stay in `env.img`.
 
-You can also use your writable environment to change the files of an OS overlay, such as when you install R packages:
+### Set environment variables
+
+Other tools, such as pip and R, may use packages from your home directory or install them there. Those packages are not part of the environment, so your code can work for you and fail for others. An environment variable tells each tool to use the overlay instead.
+
+Write the variables in a file named after the overlay, with `.env` added. They are set each time the overlay is opened:
+
+```bash title="env.img.env"
+#DESC: Python for the airway analysis
+
+# A comment, for people who read this file
+PYTHONNOUSERSITE=1
+
+# A note after ##, shown when the container starts
+NLTK_DATA=/cnt_env/share/nltk_data   ## Where NLTK keeps its data
+
+# A value with spaces
+JAVA_TOOL_OPTIONS=-Xms1g -Xmx8g
+
+# Quotes, when the value contains ## or starts or ends with a space
+PLOT_LABEL="batch ## 1"
+```
+
+- `#DESC:` describes the environment. `condatainer inspect env.img` shows it.
+- `PYTHONNOUSERSITE=1` keeps Python and pip away from the packages in your home directory.
+- When you freeze the overlay, its variables and description go into the snapshot. So use paths inside the environment, such as `/cnt_env/share`, which work on any cluster. For reference data, use a [data overlay](overlays.md).
+- `~` and `$HOME` are not expanded.
+- `PATH` cannot be set here. Put programs in `/cnt_env/bin` instead.
+
+To remove a variable after freezing, see [Remove a variable the snapshot sets](#remove-a-variable-the-snapshot-sets).
+
+The next sections give the line for each tool.
+
+### Python packages with pip
+
+Use `mm` first, and `pip` only for a package that Conda does not have. With `PYTHONNOUSERSITE=1` set as above, open the environment and install it:
+
+```bash
+mm install pip
+pip install <package>
+```
+
+### R packages
+
+How you install R packages depends on where R comes from.
+
+**R from Conda** (`r-base`): use `mm`, not `install.packages`. Conda then keeps the packages compatible with each other, and they are in the list that `overlay export` writes. Most CRAN packages are named `r-<name>`, and Bioconductor packages `bioconductor-<name>`:
+
+```bash
+mm install r-base=4.4 r-tidyverse bioconductor-deseq2
+mm pin add r-base=4.4   # Later installs keep R at 4.4.x
+```
+
+**R from an OS overlay** (`r/4.4.3`): use `install.packages` or `pak`. The packages go into `env.img`. Create the two OS overlays first, R itself and the tools that compile R packages:
+
+```bash
+condatainer create r/4.4.3 r-build-essential
+```
+
+If your home directory already has an R library (`~/R`), R uses it first. To keep the packages in `env.img`, add this line:
+
+```bash title="env.img.env"
+R_LIBS_USER=NULL   ## Do not use the R library in the home directory
+```
+
+Then open R with the environment and install packages:
 
 ```bash
 condatainer e r/4.4.3 r-build-essential env.img -- R
 ```
 
-This opens an interactive R terminal where you can install packages directly into the environment overlay:
+```r
+install.packages("pak")
+pak::pak("tidyverse")
+```
+
+:::tip
+To install CRAN packages without compiling them, run this in R first. It loads [`p3m-repos.R`](https://github.com/condatainer/cnt/blob/main/assets/helpers/rstudio-server/p3m-repos.R), which points R at prebuilt packages that fit your R version:
 
 ```r
-.libPaths() # Verify the package installation path
-# [1] "/opt/R/4.4.3/lib/R/library" (in the environment overlay)
-install.packages("pak")
-library(pak)
+source("https://raw.githubusercontent.com/condatainer/cnt/main/assets/helpers/rstudio-server/p3m-repos.R")
 ```
 
-### Set environment variables
+It lasts for one R session, so run it again when you install more packages later.
+:::
 
-Some software ecosystems rely on environment variables to determine where packages are installed (e.g., `GOPATH` for Go). You can permanently bind variables to your overlay by creating an `.env` file right next to it:
-
-```bash title="env.img.env"
-GOPATH=/ext3/go   ## Path where Go packages will be stored
-```
-
-- A value is plain text, so any path inside the container works. `$ENV_VAR` and `~` are not expanded.
-- A value can hold spaces. Put it in single or double quotes when it contains `##`, or starts or ends with a space.
-- Text after `##` is treated as a note and will be displayed when the container starts.
-- When you freeze the environment later, these variables are permanently baked into `env.sqf`.
-- `PATH` cannot be set this way. CondaTainer ignores a `PATH` line with a warning, and `overlay freeze` stops until you remove the line. Put tools in the overlay's `bin/` instead.
+To run an R script, load the same overlays:
 
 ```bash
-# In container
-go env GOPATH
-go install honnef.co/go/tools/cmd/staticcheck@latest
-go install golang.org/x/tools/cmd/deadcode@latest
+condatainer exec -o r/4.4.3 -o r-build-essential -o env.img Rscript src/script.R
 ```
 
-A quoted value keeps its `##` and its spaces:
+### Other languages
+
+For Go, Node.js and Rust, these lines keep what you install in `env.img`, and you can run the programs by name:
 
 ```bash title="env.img.env"
-GREETING=hello world
-MOTD="say ## hi"      ## This note is not part of the value
-PADDED=" two spaces around "
+GOPATH=/ext3/go              ## Go packages
+GOBIN=/cnt_env/bin           ## Programs from go install
+NPM_CONFIG_PREFIX=/cnt_env   ## Packages from npm install -g
+CARGO_INSTALL_ROOT=/cnt_env  ## Programs from cargo install
 ```
 
-## Writable vs. Read-Only Modes
+Julia and Perl from Conda already keep their packages in the environment.
 
-An `env.img` file can be opened in two different modes:
+## Run with it
 
-| Mode | Use Case | Commands |
+Give the environment to `exec` with `-o`, like any other overlay:
+
+```bash
+condatainer exec -o env.img python src/train.py
+```
+
+In a script, declare it with a `#DEP:` line:
+
+```bash title="src/train.sh"
+#!/bin/bash
+#DEP: env.img
+
+python src/train.py
+```
+
+```bash
+condatainer run src/train.sh
+```
+
+### Writable and read-only
+
+`e` opened the environment to change it. `exec` and `run` only read it, unless you add `-w`:
+
+| Mode | Who can use it | Commands |
 |---|---|---|
-| **Writable** | Exclusive access (only one container can use it at a time) | `e`, `exec -w`, `run -w` |
-| **Read-only** | Shared access (multiple containers at the same time) | `exec`, `run`, `e -r` |
+| **Writable** | One container at a time | `e`, `exec -w`, `run -w` |
+| **Read-only** | Many containers at the same time | `exec`, `run`, `e -r` |
 
-- If a container opens the overlay in writable mode, no other container can use it until the first one exits.
-- If the overlay is currently in use by read-only containers, it cannot be opened in writable mode.
+While one container has `env.img` open as writable, no other container can use it. It also cannot be opened as writable while read-only containers use it. So leave the `e` shell before you start your jobs, and wait for them to finish before you open it again.
 
-## Check and Repair
+## Freeze
+
+When the environment has what you need, freeze it:
+
+```bash
+condatainer overlay freeze env.img   # Creates env.sqf and removes env.img
+```
+
+The snapshot is compressed and read-only, and holds everything that was in `env.img`, not only the Conda packages. Use it the same way, by its new name:
+
+```bash
+condatainer exec -o env.sqf python src/train.py
+```
+
+In your scripts, change `#DEP: env.img` to `#DEP: env.sqf`.
+
+:::caution
+A snapshot cannot be rebuilt from a recipe, so keep a copy. You can also push it to a registry. See [Publish to a Registry](project.mdx#publish-to-a-registry).
+:::
+
+### Add packages after freezing
+
+To add packages to a frozen environment, create a new `env.img` beside the snapshot:
+
+```bash
+condatainer overlay create -- scikit-learn
+# ├── env.img  (writable, holds the new packages)
+# └── env.sqf  (read-only, holds the earlier packages)
+```
+
+The two files are now a **pair**. When you use `env.img`, `env.sqf` is loaded under it, so you see one environment with all the packages. A package that `env.sqf` already holds, such as Python, is not installed again.
+
+Work with the pair as before, with `condatainer e` and `mm`. Then freeze again, which merges both files into a new `env.sqf`:
+
+```bash
+condatainer overlay freeze env.img
+```
+
+### Share with your group
+
+A snapshot is the way to share an environment. One person maintains it, and everyone else uses the same file, read-only.
+
+The maintainer freezes the environment in a shared folder, and lets the group read it:
+
+```bash
+cd /shared/lab/rnaseq
+condatainer overlay freeze env.img
+chgrp mylab env.sqf
+chmod g+r env.sqf
+```
+
+Everyone can then use it by its path, in a command or in a script:
+
+```bash
+condatainer exec -o /shared/lab/rnaseq/env.sqf python src/train.py
+```
+
+```bash
+#DEP: /shared/lab/rnaseq/env.sqf
+```
+
+When someone needs a new package, the maintainer [adds it](#add-packages-after-freezing) and freezes again, so everyone gets the same update. `env.sqf` can be replaced only while no container is using it.
+
+Some helpers, such as RStudio Server, need a writable environment. To run one in the shared folder, see [Use a helper in a shared folder](#use-a-helper-in-a-shared-folder).
+
+### Export the Conda environment
+
+Freezing is the reliable way to keep an environment, because the snapshot holds the files themselves. `overlay export` writes only a list of the packages, for reading or for use with Conda elsewhere:
+
+```bash
+condatainer overlay export env.img                 # Print an environment.yml
+condatainer overlay export env.img -p env          # Write env.yml
+condatainer overlay export env.img --from-history  # Only the packages you asked for
+condatainer overlay export env.img -e              # The exact list of package files, for create -f
+```
+
+- Building from the list later can fail or give different packages, for example when a version is no longer available.
+- The list has the Conda packages, and `environment.yml` also has those from `pip`. Everything else is left out, such as R packages from `install.packages` and programs from Go, npm or cargo.
+
+## Maintain the overlay
+
+### Size and files
+
+```bash
+condatainer inspect env.img                         # Size, space and files used, owner, packages
+condatainer overlay resize env.img -s 30G           # Grow or shrink
+condatainer overlay create tmp.img -s 20G --sparse  # Take disk space only as it fills
+condatainer overlay create big.img -s 40G -p large  # For a few large files
+```
+
+- `-s` takes a size such as `20G` or `512M`. A plain number is in GiB, and [Memory and Time Values](scheduler.mdx#memory-and-time-values) lists every form.
+- `overlay resize` cannot make an overlay smaller than the files in it.
+- An overlay also has a limit on the number of files. Each file or directory uses one **inode**, and a larger overlay has more of them. `-p` sets how many it gets for its size when you create it:
+
+| Profile | Use |
+|---|---|
+| `small` | Many small files, such as Conda and Python packages. |
+| `balanced` (default) | General use. |
+| `large` | A few large files, such as genomes and databases. |
+
+### Check and repair
+
+An overlay is marked clean when its last container closes it properly. A job that is killed can leave it unmarked. Close every container that uses the overlay, then check it:
 
 ```bash
 condatainer overlay check env.img            # Check, and make safe repairs
@@ -141,177 +306,56 @@ condatainer overlay check env.img -f         # Check everything, even if it is m
 condatainer overlay check env.img --repair   # Repair every error, which can lose files
 ```
 
-- Close every container that uses the overlay first.
-- An overlay is marked clean when its last container closed it properly. The plain check trusts that mark.
-- Use `--repair` only when the check asks for it, and copy the overlay first.
+Use `--repair` only when the check asks for it, and copy the overlay first. See [Environment Overlay Issues](../troubleshooting/environment_overlay.md#not-shut-down-cleanly) for more.
 
-See [Environment Overlay Issues](../troubleshooting/environment_overlay.md#not-shut-down-cleanly) for an overlay that was not shut down cleanly.
+## Advanced
 
-## Run with it
+### Use a helper in a shared folder
 
-`exec` uses the environment read-only by default:
+A [helper](helper.mdx) that needs a writable environment opens an `.img` for itself, and only one container can do that at a time. So when several people run one in the same shared folder, each needs their own `.img`. Name it `env-$USER.img`:
 
 ```bash
-condatainer exec -o env.img python src/train.py
-condatainer exec -o r/4.4.3 -o r-build-essential -o env.img Rscript src/script.R
+cd /shared/lab/rnaseq
+condatainer overlay create --sparse env-$USER.img
 ```
 
-In a script run with `condatainer run`, declare it like any other overlay:
+A helper started in this folder uses your own file first, with the shared `env.sqf` under it. `condatainer e` does the same.
 
-```bash title="src/run_r.sh"
-#!/bin/bash
-#DEP: r/4.4.3
-#DEP: r-build-essential
-#DEP: env.img
+- Use it to work and to try packages. When the group needs one, ask the maintainer to add it to `env.sqf`.
+- Leave freezing to the maintainer. Freezing `env-$USER.img` replaces the shared `env.sqf`.
+- After `env.sqf` is updated, remove your file and create it again, because its packages were installed on top of the earlier snapshot.
 
-Rscript src/script.R
-```
+### Other ways to freeze
 
-Then execute it:
-
-```bash
-condatainer run src/run_r.sh
-```
-
-## Export the Conda Environment
-
-```bash
-condatainer overlay export env.img                 # environment.yml on standard output
-condatainer overlay export env.img -p env          # Write env.yml
-condatainer overlay export env.img --from-history  # Only the packages you asked for
-condatainer overlay export env.img -e              # Explicit spec, an exact list for create -f
-```
-
-:::caution[Conda packages only]
-The export lists Conda packages and nothing else. It does not include R packages installed with `install.packages`, files you copied in, or anything installed another way.
-
-If the environment holds anything other than Conda packages, [freeze](#freeze) it and push the `env.sqf` instead. See [Publish to a Registry](project.mdx#publish-to-a-registry).
-:::
-
-## Freeze
-
-Freezing packs the contents of `env.img` into an immutable, highly-compressed `env.sqf` snapshot.
-
-```bash
-condatainer overlay freeze env.img   # Creates env.sqf and removes env.img
-```
-
-- After freezing, commands like `e` will automatically use the new read-only file.
-- **Important:** An `env.sqf` cannot be rebuilt from a recipe, so keep a copy.
-
-To keep the old `env.img` instead of removing it, give `--backup` a path:
+To keep `env.img` instead of removing it, give `--backup` a path:
 
 ```bash
 condatainer overlay freeze env.img --backup backup/v1  # Keeps it as backup/v1.img
 ```
 
-- A path with no extension keeps the ending of the original. A missing folder is created.
-- If `env.img` sat on top of an older `env.sqf`, that snapshot is kept as `backup/v1.sqf`.
+If `env.img` was on top of an older `env.sqf`, that snapshot is kept too, as `backup/v1.sqf`.
 
-To write the snapshot somewhere else and leave `env.img` where it is, give a second path:
+To write the snapshot somewhere else and leave `env.img` where it is, give a second path in an existing folder:
 
 ```bash
 condatainer overlay freeze env.img snapshots/v1.sqf
 ```
 
-- The folder must exist.
-- A write-protected `env.img` is never removed or moved, so it can only be frozen this way.
-
-### Add packages after freezing
-
-To add packages afterwards, create a new `env.img` beside it:
-
-```bash
-condatainer overlay create   # Creates an empty env.img
-# ├── env.img  (writable, captures new changes)
-# └── env.sqf  (read-only, contains previous packages)
-```
-
-To install Conda packages in the same step, list them after `--`:
-
-```bash
-condatainer overlay create -- numpy   # env.img on top of env.sqf, with numpy
-```
-
-The install reads the packages in `env.sqf`, so a package already there, such as Python, is kept and not installed again. Only the new ones go into the `env.img`.
-
-The new `env.img` and the `env.sqf` snapshot now act as a pair:
-
-- Using the `.img` also loads the `.sqf` underneath.
-- Any new packages you install will land in the `.img`.
-
-For example, installing a new R package:
-
-```bash
-# Automatically loads the base env.sqf underneath env.img
-condatainer e r/4.4.3 r-build-essential env.img -- R --slave -e '
-pak::pak("tidyverse")
-library(tidyverse)
-'
-```
-
-When you are finished, freeze the environment again. CondaTainer will merge the new `.img` into the existing `.sqf`:
-
-```bash
-condatainer overlay freeze env.img
-```
+A write-protected `env.img` can only be frozen this way.
 
 ### Remove a variable the snapshot sets
 
-The snapshot can carry environment variables, and an `env.img` on top of it loads them too. To drop one, add an `unset` line to the `.env` next to the `.img`:
+An `env.img` on top of a snapshot loads the variables of the snapshot too. To drop one, add an `unset` line to the `.env` file of the `.img`:
 
 ```bash title="env.img.env"
 unset GOPATH
 ```
 
-- The variable is unset when using the `.img` with the snapshot. The `env.sqf` itself does not change.
-- When you freeze, the new `env.sqf` leaves the variable out.
+The variable is then unset when you use the pair, and the next freeze leaves it out of the new `env.sqf`.
 
-## Advanced
+### Fix ownership
 
-### Group Use
-
-When sharing a writable environment among multiple users, file ownership rules determine who can make changes.
-
-A writable `.img` overlay consists of two internal directories:
-- **`upper`**: All file changes (installations, edits, deletions) land here.
-- **`work`**: A scratch space used by the kernel to apply changes.
-
-**File Ownership:** The `upper` directory belongs to the User ID (UID) of the person who created it.
-- Normally, you retain your own UID inside the container, meaning you own the files you create.
-- If you use the `--fakeroot` flag, you appear as `root` (UID 0) inside the container. And the `upper`/`work` need to be owned by `root`
-- An overlay whose files are owned by `root` is opened with fakeroot automatically.
-- An overlay whose files are owned by another user ID will not open. Fix it with `overlay chown`. See [Fix Ownership](#fix-ownership).
-
-**Why `.sqf` is different:**
-When CondaTainer creates a read-only `.sqf` file, it stores every file internally as owned by `root` (UID 0 / GID 0). During running, Apptainer will call `squashfuse_ll`, which maps these files to the user running the container.
-
-**Best Practice for Sharing:**
-To safely share an environment with a team, freeze the base environment into a shared `env.sqf`, and let each member create their own personal `env-<user>.img` on top of it:
-
-```bash
-# 1. One person builds and freezes the base environment
-condatainer overlay freeze env.img
-
-# 2. Make the frozen snapshot readable by the group
-chgrp xxxlab env.sqf
-chmod g+r env.sqf
-
-# 3. Each team member creates their own writable layer
-condatainer overlay create env-$USER.img
-
-# 4. Starting the shell with user's img + shared sqf
-condatainer e
-```
-
-- Everyone shares the same base read-only software without ownership conflicts.
-- `env-<user>.img` will pair with `env.sqf`.
-- If `.img` is missing, `condatainer e` will load the shared `env.sqf`.
-- `condatainer e env.sqf` opens that snapshot alone, read-only.
-
-### Fix Ownership
-
-An environment overlay whose files are owned by another user ID will not open. `overlay chown` changes the owner without mounting:
+The files in an `.img` belong to the user who created it, and only that user can open it as writable. To use an `.img` that you got from someone else, make its files yours:
 
 ```bash
 condatainer overlay chown env.img                       # Everything owned by you
@@ -320,16 +364,15 @@ condatainer overlay chown env.img -u 1001 -g 1001       # A specific owner
 condatainer overlay chown env.img -p /cnt_env -p /data  # Only these paths inside the overlay
 ```
 
-### Make a Standalone Copy
+With `--fakeroot`, you appear as `root` inside the container, and the files must belong to `root`. An overlay whose files belong to `root` is opened with fakeroot automatically.
 
-To change a snapshot, add an `env.img` on top of it, as in [Add packages after freezing](#add-packages-after-freezing).
+### Make a standalone copy
 
-`overlay unfreeze` instead copies the whole snapshot into one writable `.img` that works without it:
+`overlay unfreeze` copies a whole snapshot into one writable `.img` that works without it:
 
 ```bash
 condatainer overlay unfreeze env.sqf dev.img
 ```
 
-- `env.sqf` does not change.
-- Give the copy a name other than `env.img`, because `env.img` would load `env.sqf` underneath it again.
+- Give the copy a name other than `env.img`, because `env.img` would load `env.sqf` under it again.
 - The variables in the snapshot are written to `dev.img.env`.

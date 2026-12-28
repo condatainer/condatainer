@@ -90,7 +90,7 @@ Typing `-o` each time is fine for a quick test. For real work, write the overlay
     salmon quant -i "$SALMON_INDEX_DIR" -l A -r reads.fq -p $NCPU -o quants
     ```
 
-    These headers work on every supported scheduler. See [Scheduler](../guides/scheduler.mdx#important-resource-flags).
+    These headers work on every supported scheduler. See [Scheduler](../guides/scheduler.mdx#common-job-settings).
   </TabItem>
   <TabItem label="Slurm">
     ```bash title="quant.sh"
@@ -121,7 +121,7 @@ Typing `-o` each time is fine for a quick test. For real work, write the overlay
     ```bash title="quant.sh"
     #!/bin/bash
     #BSUB -n 8
-    #BSUB -R "span[hosts=1] rusage[mem=8192]"
+    #BSUB -R "span[hosts=1] rusage[mem=8GB]"
     #BSUB -W 1:00
 
     #DEP: salmon/2.7.0

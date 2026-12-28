@@ -57,7 +57,7 @@ A job asks for ranks with scheduler directives in the script, where they are cal
     ```bash title="simulate.sh"
     #!/bin/bash
     #BSUB -n 8
-    #BSUB -R "span[ptile=4] affinity[core(2)] rusage[mem=8192]"
+    #BSUB -R "span[ptile=4] affinity[core(2)] rusage[mem=8GB]"
     #BSUB -W 1:00
 
     #DEP: env.img
@@ -67,7 +67,7 @@ A job asks for ranks with scheduler directives in the script, where they are cal
   </TabItem>
 </Tabs>
 
-Each version asks for 2 nodes with 4 ranks each, so 8 ranks in total. Every rank has 2 CPUs and 2 GB of memory.
+Each version asks for 2 nodes with 4 ranks each, so 8 ranks in total. Every rank has 2 CPUs and 2 GiB of memory.
 
 - A job with more than one rank is an MPI job.
 - `--writable` and `#WRITABLE:` are refused for it, since only one rank can write to an overlay at a time.
@@ -154,6 +154,6 @@ Each rank sees these variables:
 | `$NRANK_PER_NODE` | Ranks per node, when known |
 | `$NCPU` | CPUs per rank |
 | `$OMP_NUM_THREADS` | Threads per rank for OpenMP, the same as `$NCPU` unless it was already set |
-| `$MEM`, `$MEM_GB` | Memory per rank, in MB and in GB |
+| `$MEM`, `$MEM_GB` | Memory per rank, in MiB and in whole GiB, rounded down |
 
 `$NCPU` is the CPUs of one rank, not of the whole job. A rank that also uses threads should start `$NCPU` of them. OpenMP programs do this on their own through `$OMP_NUM_THREADS`.

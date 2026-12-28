@@ -275,7 +275,7 @@ func displayAxis(axis string, values []string, def string) {
 	fmt.Printf("  %s:\n%s\n", head, formatDescription(strings.Join(notation.FoldRanges(values), ", "), 4, terminalWidth()))
 }
 
-// displayBuildNeeds prints what a build needs: its dependencies, its resources and its questions.
+// displayBuildNeeds prints what a build needs: its dependencies, one per line, its resources and its questions.
 func displayBuildNeeds(rec *recipe.Recipe) {
 	var resources []string
 	res := rec.Resources
@@ -296,7 +296,11 @@ func displayBuildNeeds(rec *recipe.Recipe) {
 		return
 	}
 	fmt.Println(utils.StyleTitle("Build"))
-	showField("Depends on:", strings.Join(rec.Deps, ", "))
+	label := "Depends on:"
+	for _, dep := range rec.Deps {
+		showField(label, dep)
+		label = ""
+	}
 	showField("Resources:", strings.Join(resources, ", "))
 	for _, prompt := range prompts {
 		showField("Asks for:", strings.ReplaceAll(prompt, `\n`, " "))

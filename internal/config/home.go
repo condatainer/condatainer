@@ -47,19 +47,15 @@ func resolveHomeOverride(raw string) (string, error) {
 	if raw == "~" || strings.HasPrefix(raw, "~/") {
 		raw = "$HOME" + raw[1:]
 	}
-	var unset []string
-	dir := os.Expand(raw, func(name string) string {
-		v := os.Getenv(name)
+	dir, err := utils.ExpandSet(raw, func(name string) string {
 		if name == "HOME" {
-			v, _ = utils.RealHome()
+			home, _ := utils.RealHome()
+			return home
 		}
-		if v == "" {
-			unset = append(unset, "$"+name)
-		}
-		return v
+		return os.Getenv(name)
 	})
-	if len(unset) > 0 {
-		return "", fmt.Errorf("%s is not set", strings.Join(unset, ", "))
+	if err != nil {
+		return "", err
 	}
 	if !filepath.IsAbs(dir) {
 		return "", fmt.Errorf("%q is not an absolute path", dir)

@@ -50,6 +50,16 @@ func TestOldNameInAFileReadsAsTheNewKeyInItsOwnLayer(t *testing.T) {
 	}
 }
 
+func TestEveryOldNameInAFileIsReported(t *testing.T) {
+	got := warnings(t)
+	use(t, fakeLayer{name: "user", texts: map[string]string{"test.dep.old": "true", "test.dep.mem_mb": "512"}})
+	dNew.Get()
+	dMem.Get()
+	if len(*got) != 2 {
+		t.Errorf("warnings = %v, want one for each old name", *got)
+	}
+}
+
 func TestNewNameWinsOverTheOldOneInOneLayer(t *testing.T) {
 	warnings(t)
 	use(t, fakeLayer{name: "user", texts: map[string]string{"test.dep.old": "true", "test.dep.new": "false"}})

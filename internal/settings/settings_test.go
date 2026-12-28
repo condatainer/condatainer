@@ -201,6 +201,20 @@ func TestBadValueIsSkippedAndNextSourceApplies(t *testing.T) {
 	}
 }
 
+func TestAPathWithAnUnsetVariableIsSkipped(t *testing.T) {
+	t.Setenv("CNT_TEST_SCRATCH", "")
+	use(t,
+		fakeLayer{name: "user", texts: map[string]string{"test.path": "$CNT_TEST_SCRATCH/logs"}},
+		fakeLayer{name: "cnt-root", texts: map[string]string{"test.path": "/site/logs"}})
+	if res, _ := Resolve("test.path"); res.Value != "/site/logs" {
+		t.Errorf("%+v", res)
+	}
+	k, _ := Lookup("test.path")
+	if _, err := k.Parse("$CNT_TEST_SCRATCH/logs"); err != nil {
+		t.Errorf("such a value can still be stored: %v", err)
+	}
+}
+
 func TestListResolution(t *testing.T) {
 	use(t, fakeLayer{name: "user", lists: map[string][]string{"test.list": {"x", "y"}}})
 	if got := tList.Get(); !slices.Equal(got, []string{"x", "y"}) {

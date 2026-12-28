@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -14,7 +13,6 @@ import (
 	"github.com/condatainer/condatainer/internal/credential"
 	"github.com/condatainer/condatainer/internal/logging"
 	"github.com/condatainer/condatainer/internal/notation"
-	"github.com/condatainer/condatainer/internal/settings"
 )
 
 // defaultSource is the collection every resolution ends at. It is a default
@@ -63,28 +61,6 @@ func layerSources() []catalog.Spec {
 	out := make([]catalog.Spec, len(resolved))
 	for i, s := range resolved {
 		out[i] = s.Spec
-	}
-	return out
-}
-
-// layerBinds merges the `bind` key across every layer, highest priority first,
-// once each. CNT_CONFIG_BIND replaces the list and is "|"-separated.
-func layerBinds() []string {
-	var raw []string
-	if ev := os.Getenv(settings.EnvName("bind")); ev != "" {
-		raw = strings.Split(ev, "|")
-	} else {
-		for _, v := range loadedLayers() {
-			raw = append(raw, v.GetStringSlice("bind")...)
-		}
-	}
-	var out []string
-	seen := map[string]bool{}
-	for _, b := range raw {
-		if b = strings.TrimSpace(b); b != "" && !seen[b] {
-			seen[b] = true
-			out = append(out, b)
-		}
 	}
 	return out
 }
@@ -338,8 +314,7 @@ func RefreshCatalogCache() error {
 	return nil
 }
 
-// ResetCatalog drops the memoized catalog. Tests reconfigure sources between
-// cases; nothing in a command run needs it.
+// ResetCatalog drops the open catalog, so the next OpenCatalog uses the sources as they are then.
 func ResetCatalog() {
 	catalogMu.Lock()
 	defer catalogMu.Unlock()

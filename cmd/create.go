@@ -571,10 +571,11 @@ func resolveTemplateInteractively(ctx context.Context, info *recipe.Entry) (stri
 		}
 		defaultVal := defaults[key]
 
-		// A long list shows its two ends, in the order written.
-		shown := strings.Join(concrete, ", ")
-		if n := len(concrete); n > 8 {
-			shown = concrete[0] + ", ..., " + concrete[n-1]
+		// Whole numbers in a row are a range. A list still long shows its two ends, in the order written.
+		folded := notation.FoldRanges(concrete)
+		shown := strings.Join(folded, ", ")
+		if len(folded) > 8 {
+			shown = shortList(concrete)
 		}
 		var prompt string
 		switch {

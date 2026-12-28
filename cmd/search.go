@@ -17,6 +17,7 @@ import (
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/module"
+	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/report"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/condatainer/condatainer/internal/utils/choice"
@@ -497,7 +498,7 @@ const maxInlinePLValues = 5
 // with each placeholder's values and a variant count:
 //
 //	grch38/star-gencode  [data, 10 variants]
-//	    gencode_version: 49, ..., 22  (28 values)
+//	    gencode_version: 49..22
 //	    read_length:     151, 101, *
 func formatTemplateLine(pkg PackageInfo) string {
 	// Compute variant count as the Cartesian product of concrete (non-*) values.
@@ -565,7 +566,7 @@ func formatTemplateLine(pkg PackageInfo) string {
 
 // formatTemplateValues writes the values of one placeholder, from column indent on.
 //   - A list a search narrows is the values it matches, and how many of the list those are.
-//   - Any other long list is its two ends and how many it holds.
+//   - In any other list, whole numbers in a row are a range. One still long is its two ends and how many it holds.
 //   - The values are wrapped to the terminal.
 //   - A `*` always stays, since the template takes any value.
 func formatTemplateValues(pkg PackageInfo, key string, vals []string, indent int) string {
@@ -585,9 +586,13 @@ func formatTemplateValues(pkg PackageInfo, key string, vals []string, indent int
 	switch n := len(shown); {
 	case n > 0 && n < total:
 		count = fmt.Sprintf("(%d of %d)", n, total)
-	case n > maxInlinePLValues:
-		count = fmt.Sprintf("(%d values)", n)
-		shown = []string{shortList(shown)}
+	case n > 0:
+		folded := notation.FoldRanges(shown)
+		if len(folded) > maxInlinePLValues {
+			count = fmt.Sprintf("(%d values)", n)
+			folded = []string{shortList(shown)}
+		}
+		shown = folded
 	}
 	if open {
 		shown = append(shown, "*")

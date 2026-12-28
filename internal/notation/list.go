@@ -146,6 +146,34 @@ func expandRange(entry string, room int) ([]string, error) {
 	return out, nil
 }
 
+// FoldRanges writes each run of three or more whole numbers that count by one as `first..last`, and any other value as it is.
+func FoldRanges(values []string) []string {
+	number := func(i int) (int, bool) {
+		n, err := strconv.Atoi(values[i])
+		return n, err == nil && strconv.Itoa(n) == values[i]
+	}
+	var out []string
+	for i := 0; i < len(values); {
+		end, step := i, 0
+		for end+1 < len(values) {
+			a, okA := number(end)
+			b, okB := number(end + 1)
+			if !okA || !okB || (b-a != 1 && a-b != 1) || (step != 0 && b-a != step) {
+				break
+			}
+			step = b - a
+			end++
+		}
+		if end-i >= 2 {
+			out = append(out, values[i]+".."+values[end])
+		} else {
+			out = append(out, values[i:end+1]...)
+		}
+		i = end + 1
+	}
+	return out
+}
+
 // rangeEnd reads one end of the range entry.
 func rangeEnd(entry, end string) (int, error) {
 	n, err := strconv.Atoi(end)

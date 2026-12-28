@@ -122,7 +122,7 @@ func TestShowPrintsATemplateAndAVariant(t *testing.T) {
 		want, omit []string
 	}{
 		{"ref/idx-template",
-			[]string{"Name:          ref/idx-template", "Builds:        ref/idx/{{v}}/k{{k}}", "v (9), default 3:", "9, 8, 7, 6, 5, 4, 3, 2, 1", "k (1):", "31, *", "idx/{{v}}", "16 CPUs", "The link of {{v}}", "IDX={prefix}", "MIT", "src"}, nil},
+			[]string{"Name:          ref/idx-template", "Builds:        ref/idx/{{v}}/k{{k}}", "v (9), default 3:", "9..1", "k (1):", "31, *", "idx/{{v}}", "16 CPUs", "The link of {{v}}", "IDX={prefix}", "MIT", "src"}, nil},
 		{"ref/idx/3/k25",
 			[]string{"Name:          ref/idx-template", "Builds:        ref/idx/3/k25", "Index 3", "idx/3", "The link of 3"}, []string{"Values", "{{"}},
 		{"other/1.0", []string{"Name:          other/1.0", "no"}, []string{"Builds:", "Values", "Build", "Environment"}},

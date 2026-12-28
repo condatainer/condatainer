@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/artifact/meta"
@@ -170,53 +169,6 @@ func printChangedFiles(root string, files []string) {
 	}
 	if pinnable {
 		utils.PrintHint("Run `condatainer project pin <file>` to lock a file as it is now.")
-	}
-}
-
-// printUnpinnedHelperOverlays prints the overlays used by helpers but not
-// pinned, under a heading apart from the unpinned #DEP: list.
-func printUnpinnedHelperOverlays(names []string) {
-	if len(names) == 0 {
-		return
-	}
-	utils.PrintMessage("Overlays used by helpers but not pinned:")
-	for _, name := range names {
-		utils.PrintMessage("  %s", name)
-	}
-	utils.PrintHint("Run `condatainer project pin <name or file>` to pin one, if it should be locked.")
-}
-
-// printWritableOverlays lists the environment overlays helpers use, which no pin can cover.
-func printWritableOverlays(files []string) {
-	if len(files) == 0 {
-		return
-	}
-	utils.PrintMessage("Environment overlays used by helpers, not pinned until frozen:")
-	for _, file := range files {
-		utils.PrintMessage("  %s", file)
-	}
-}
-
-// printManualPinUsage prints, next to the manual pins report, which
-// helper(s) are recorded using each one — a fact, never a suggestion to
-// unpin. Shared between `project status` and `project lock`'s report.
-func printManualPinUsage(usage map[string][]string) {
-	if len(usage) == 0 {
-		return
-	}
-	keys := make([]string, 0, len(usage))
-	for key := range usage {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	utils.PrintMessage("Manual pin usage:")
-	for _, key := range keys {
-		names := usage[key]
-		if len(names) == 0 {
-			utils.PrintMessage("  %s: no recorded helper usage", key)
-			continue
-		}
-		utils.PrintMessage("  %s: used by %s", key, strings.Join(names, ", "))
 	}
 }
 

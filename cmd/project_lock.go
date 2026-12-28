@@ -125,9 +125,6 @@ func reportLockState(cmd *cobra.Command, result *orchestrate.LockResult, jsonOut
 	}
 	printChangedFiles(result.Root, result.ChangedFiles)
 	printUnpublishedNote(l, pinned)
-	printWritableOverlays(result.WritableOverlays)
-	printUnpinnedHelperOverlays(result.UnpinnedHelperOverlays)
-	printManualPinUsage(result.ManualPinUsage)
 	printSymlinks(scanned.SymlinkedScripts, scanned.SymlinkedDirs)
 	if len(failed) == 0 {
 		if len(scanned.Findings) > 0 {
@@ -180,16 +177,13 @@ func writeLock(cmd *cobra.Command, result *orchestrate.LockResult) error {
 func lockDoc(result *orchestrate.LockResult) *report.ProjectLock {
 	l, scanned := result.Current, result.Scanned
 	doc := &report.ProjectLock{
-		Root:                   result.Root,
-		Requests:               report.List[report.Declaration]{},
-		Findings:               findings(scanned.Findings),
-		ChangedFiles:           result.ChangedFiles,
-		WritableOverlays:       result.WritableOverlays,
-		UnpinnedHelperOverlays: result.UnpinnedHelperOverlays,
-		ManualPinUsage:         result.ManualPinUsage,
-		SymlinkedScripts:       scanned.SymlinkedScripts,
-		SymlinkedDirs:          scanned.SymlinkedDirs,
-		Problems:               problemList(errorStrings(result.Failed)),
+		Root:             result.Root,
+		Requests:         report.List[report.Declaration]{},
+		Findings:         findings(scanned.Findings),
+		ChangedFiles:     result.ChangedFiles,
+		SymlinkedScripts: scanned.SymlinkedScripts,
+		SymlinkedDirs:    scanned.SymlinkedDirs,
+		Problems:         problemList(errorStrings(result.Failed)),
 	}
 	for _, pin := range result.Dropped {
 		doc.Dropped = append(doc.Dropped, report.DroppedPin(pin))

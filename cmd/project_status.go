@@ -3,8 +3,12 @@ package cmd
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
+	"text/tabwriter"
 
 	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/project/lock"
@@ -13,7 +17,7 @@ import (
 )
 
 func newProjectStatusCmd() *cobra.Command {
-	var jsonOutput bool
+	var jsonOutput, helpers bool
 	cmd := &cobra.Command{
 		Use:   "status",
 		Short: "Show project state and what is not pinned",
@@ -23,10 +27,11 @@ func newProjectStatusCmd() *cobra.Command {
 - #DEP: and #SLOT: overlays that have no pin yet.
 - Pins no script declares, and header errors in the scripts.
 - Project files that differ from their pins.
+- Number of overlays helpers used that are not pinned. --helpers lists them.
 - Read-only. Use ` + "`condatainer project lock`" + ` to update the lock.`,
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
-		RunE: func(_ *cobra.Command, _ []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			root, err := projectRoot(false)
 			if errors.Is(err, lock.ErrNoProject) {
 				return printNoProjectStatus(jsonOutput)
@@ -42,6 +47,9 @@ func newProjectStatusCmd() *cobra.Command {
 				return printJSON(status)
 			}
 			utils.PrintMessage("Project: %s", status.Root)
+			if helpers {
+				return writeHelperOverlays(cmd.OutOrStdout(), status.HelperOverlays)
+			}
 			pins := utils.Count(status.PinCount, "pin")
 			if !status.NoBase && len(status.Problems)+len(status.Unpinned)+len(status.StalePins)+len(status.Findings)+len(status.ChangedFiles) == 0 {
 				pins += ". Every dependency is pinned."
@@ -70,15 +78,52 @@ func newProjectStatusCmd() *cobra.Command {
 			}
 			printScanFindings(status.Findings)
 			printChangedFiles(status.Root, status.ChangedFiles)
-			printWritableOverlays(status.WritableOverlays)
-			printUnpinnedHelperOverlays(status.UnpinnedHelperOverlays)
-			printManualPinUsage(status.ManualPinUsage)
+			printUnpinnedHelperCount(status.HelperOverlays)
 			printSymlinks(status.SymlinkedScripts, status.SymlinkedDirs)
 			return nil
 		},
 	}
+	cmd.Flags().BoolVar(&helpers, "helpers", false, "List the overlays helpers used here, and which are pinned")
 	jsonFlag(cmd.Flags(), &jsonOutput)
 	return cmd
+}
+
+// writeHelperOverlays writes the table of the overlays helpers used.
+func writeHelperOverlays(out io.Writer, overlays []project.HelperOverlay) error {
+	if len(overlays) == 0 {
+		utils.PrintMessage("No helper has used an overlay here that can be pinned.")
+		return nil
+	}
+	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "OVERLAY\tUSED BY\tPINNED")
+	for _, o := range overlays {
+		pinned := "no"
+		switch {
+		case o.Pinned:
+			pinned = "yes"
+		case o.Writable:
+			pinned = "no, freeze it first"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\n", strings.TrimPrefix(o.Overlay, lock.PathPrefix), strings.Join(o.Helpers, ", "), pinned)
+	}
+	return tw.Flush()
+}
+
+// printUnpinnedHelperCount prints how many overlays helpers used that are not pinned, or nothing when all are.
+func printUnpinnedHelperCount(overlays []project.HelperOverlay) {
+	n := 0
+	for _, o := range overlays {
+		if !o.Pinned {
+			n++
+		}
+	}
+	switch n {
+	case 0:
+	case 1:
+		utils.PrintMessage("1 overlay used by helpers is not pinned (--helpers lists it).")
+	default:
+		utils.PrintMessage("%d overlays used by helpers are not pinned (--helpers lists them).", n)
+	}
 }
 
 // printNoProjectStatus reports "no project" for `project status`, in

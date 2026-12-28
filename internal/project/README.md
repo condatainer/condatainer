@@ -120,8 +120,10 @@
   - It also scans the scripts, only to mark a pin that a `#SLOT:` alone names. The lock does not record why a pin exists, because a build rejects a lock field it does not know.
   - A failed scan marks nothing, and the listing still works.
 - Overlays a helper used but the project does not pin are reported apart from `#DEP:` findings. They are never written as pins.
-  - A name is suggested only when an overlay of exactly that name is installed. A short name says the version has no effect on the analysis.
-- No recorded helper usage is reported as a fact. It is never a suggestion to unpin: a helper that has not run since recording began looks the same as one that no longer needs the pin.
+  - `project status` prints only their number, since some stay unpinned on purpose. `--helpers` lists them all.
+  - `project lock` does not mention them. It answers for the scripts.
+  - A name is listed only when it is pinned, or an overlay of exactly that name is installed. A short name says the version has no effect on the analysis.
+- A manual pin no helper is recorded using is not reported. A helper that has not run since recording began looks the same as one that no longer needs the pin.
 
 ## The project's root
 

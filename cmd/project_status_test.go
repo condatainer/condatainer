@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/condatainer/condatainer/internal/helper/helperhistory"
 	"github.com/condatainer/condatainer/internal/project/lock"
 )
 
@@ -64,5 +65,28 @@ func TestProjectStatusWarnsOfDamagedRecords(t *testing.T) {
 	out, err := runConsole(t, "project", "status")
 	if err != nil || !strings.Contains(out, artifact) || strings.Contains(out, "Every dependency") {
 		t.Errorf("err = %v, status over damaged records:\n%s", err, out)
+	}
+}
+
+// Status counts the overlays helpers used that are not pinned, and --helpers lists every one of them.
+func TestProjectStatusHelpers(t *testing.T) {
+	root := newProject(t)
+	for _, name := range []string{"env.img", "ref.sqf"} {
+		if err := os.WriteFile(filepath.Join(root, name), nil, 0o664); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := helperhistory.RecordUsed(root, "jupyterlab", ".", nil, []string{"ref.sqf"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runConsole(t, "project", "status")
+	if err != nil || !strings.Contains(out, "2 overlays used by helpers are not pinned") || strings.Contains(out, "ref.sqf") {
+		t.Errorf("err = %v, status:\n%s", err, out)
+	}
+
+	listed, err := run(t, "project", "status", "--helpers")
+	want := "OVERLAY  USED BY     PINNED\nenv.img  jupyterlab  no, freeze it first\nref.sqf  jupyterlab  no\n"
+	if err != nil || listed != want {
+		t.Errorf("err = %v, got:\n%s\nwant:\n%s", err, listed, want)
 	}
 }

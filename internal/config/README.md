@@ -26,6 +26,7 @@
 - A layer file is read and written through `yaml.v3` nodes, in `layer.go`.
   - A write edits the node in place, so comments and key order survive a `config set`.
   - It happens in the open file under an exclusive lock, never through a temporary file and a rename. A shared config is owned by one user and group-writable, and a rename would give it to whoever wrote last.
+  - The new text goes over the old one before the file is shortened. A reader takes no lock and must never see an empty file, and a write that fails must be undone.
   - A key is read nested or flat, case-insensitively, and a null value counts as unset.
   - A scalar is converted by the reader: a string `1` reads as a true boolean, and a list key written as a plain string splits on whitespace.
 - `config init` only adds what a file and the layers below it lack. The same file holds a group's sources and settings, so running it again must not cost any.

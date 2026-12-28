@@ -69,3 +69,31 @@ func TestApplyHomeOverrideUnsetVariable(t *testing.T) {
 		t.Errorf("JobHome = %q, want empty", scheduler.JobHome)
 	}
 }
+
+// $HOME and ~ in the value are the user's own home, also in a job, where HOME is replaced already.
+func TestApplyHomeOverrideUnderTheRealHome(t *testing.T) {
+	for _, value := range []string{"$HOME/scratch/home", "~/scratch/home"} {
+		realHome := isolateHome(t)
+		settingstest.Override(t, "home_override", value)
+		want := filepath.Join(realHome, "scratch", "home")
+		for range 2 {
+			ApplyHomeOverride()
+			if got := os.Getenv("HOME"); got != want {
+				t.Errorf("%s: HOME = %q, want %q", value, got, want)
+			}
+		}
+	}
+}
+
+func TestHomeOverrideRefusesARelativePath(t *testing.T) {
+	isolateHome(t)
+	t.Setenv("CNT_TEST_RELATIVE", "rel")
+	if dir, err := resolveHomeOverride("$CNT_TEST_RELATIVE/home"); err == nil {
+		t.Errorf("a variable that holds a relative path resolved to %s", dir)
+	}
+	for _, value := range []string{"rel/home", "~other/home"} {
+		if err := validateHomeOverride(value); err == nil {
+			t.Errorf("%s was accepted", value)
+		}
+	}
+}

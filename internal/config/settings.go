@@ -13,6 +13,7 @@ var (
 
 	keyHomeOverride = settings.String("home_override",
 		settings.AllowEmpty(), settings.OmitEmpty(), settings.Order(2),
+		settings.Validate(validateHomeOverride), settings.Accepts("an absolute path; ~ and $HOME are your own home"),
 		settings.Help("Directory that replaces HOME in every command and job, for clusters whose home is read-only on compute nodes. $VARIABLES are expanded."))
 
 	keyMetadataCacheTTL = settings.Days("metadata_cache_ttl",

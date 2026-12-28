@@ -100,6 +100,7 @@
 - The real home is saved in `CNT_REAL_HOME` and read back with `utils.RealHome`.
   - A job or a nested call inherits the replaced `HOME`, so `$HOME` no longer says where the config is.
   - Replacing again keeps the saved home.
+  - `$HOME` and `~` in the value are the real home, so a job resolves the same directory as the login node.
 - A container binds the real home read-only at its own path.
   - A user's symlink from the replacement home into the real home resolves inside it.
   - `CNT_REAL_HOME` passes into it, so a nested call finds the user's config and credentials there.

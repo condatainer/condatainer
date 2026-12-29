@@ -2,7 +2,9 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +12,9 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/condatainer/condatainer/internal/conda"
+	"github.com/condatainer/condatainer/internal/config"
+	"github.com/condatainer/condatainer/internal/project/projecttest"
+	"github.com/condatainer/condatainer/internal/store"
 )
 
 func TestCondaOfKeepsPackagesAsAList(t *testing.T) {
@@ -70,5 +75,42 @@ func TestInspectRefusesWhatIsNoOverlay(t *testing.T) {
 		if err := runInspect(cmd, []string{arg}); err == nil || err.Error() != want {
 			t.Errorf("inspect %s: err = %v, want %q", arg, err, want)
 		}
+	}
+}
+
+// One build is named as `store list` prints it, and a file with an @ in its name is still a file.
+func TestInspectedFileTakesOneBuild(t *testing.T) {
+	images, err := config.GetWritableImagesDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	installed := filepath.Join(images, "env.sqf")
+	t.Cleanup(func() { os.Remove(installed) }) //nolint:errcheck
+	identity := projecttest.WriteEnv(t, installed, "one").Keys.Identity.SHA256
+	t.Chdir(t.TempDir())
+	file, err := filepath.Abs("env@0000.sqf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for arg, want := range map[string]string{
+		"env@" + identity[:12]: installed,
+		"env@0000.sqf":         file,
+	} {
+		if got, err := inspectedFile(context.Background(), arg); err != nil || got != want {
+			t.Errorf("%s: got %q, %v, want %q", arg, got, err, want)
+		}
+	}
+	other := "0"
+	if identity[0] == '0' {
+		other = "1"
+	}
+	if _, err := inspectedFile(context.Background(), "env@"+other); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("another identity: err = %v", err)
+	}
+	if _, err := inspectedFile(context.Background(), "env@"); err == nil || !strings.Contains(err.Error(), "no identity after the @") {
+		t.Errorf("no identity: err = %v", err)
 	}
 }

@@ -595,3 +595,14 @@ func hasDiff(diffs []Diff, want Diff) bool {
 	}
 	return false
 }
+
+// runtime.json may list the variables in another order than the manifest's model.
+func TestRuntimeEnvOrderDoesNotCount(t *testing.T) {
+	a := Artifact{
+		identity:   &key.Model{Env: []key.EnvValue{{Key: "ANNOTATION", Value: "a"}, {Key: "GENOME", Value: "g"}}},
+		runtimeEnv: []meta.EnvVar{{Key: "GENOME", Value: "g"}, {Key: "ANNOTATION", Value: "a"}},
+	}
+	if reason := a.runtimeAgrees(); reason != "" {
+		t.Errorf("runtimeAgrees() = %q, want agreement", reason)
+	}
+}

@@ -2,6 +2,7 @@ package build
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/artifact"
@@ -345,7 +346,7 @@ func (s Spec) Runtime() meta.Runtime {
 	}
 }
 
-// envFromRecipe converts a recipe's #ENV: declarations. Values keep {prefix}
+// envFromRecipe converts a recipe's #ENV: declarations, sorted by name as the keys sort them. Values keep {prefix}
 // intact, for the loader to substitute at mount time.
 func envFromRecipe(env []recipe.EnvVar) []meta.EnvVar {
 	var out []meta.EnvVar
@@ -356,6 +357,7 @@ func envFromRecipe(env []recipe.EnvVar) []meta.EnvVar {
 			Note:  e.Note,
 		})
 	}
+	slices.SortFunc(out, func(a, b meta.EnvVar) int { return strings.Compare(a.Key, b.Key) })
 	return out
 }
 

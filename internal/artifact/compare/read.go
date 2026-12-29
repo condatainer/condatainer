@@ -77,6 +77,7 @@ func (a Artifact) WithModel(model *key.Model) Artifact {
 
 // runtimeAgrees reports why runtime.json disagrees with the regenerated identity model, or "".
 //   - This is free integrity: runtime.json was never part of the hashed preimage, so an edited one cannot agree with the regenerated model.
+//   - The order of the variables does not count.
 //   - A Conda app has no env= lines and must therefore contribute no variables.
 //   - A snapshot is not checked: it records no variables to compare with.
 func (a Artifact) runtimeAgrees() string {
@@ -93,6 +94,9 @@ func (a Artifact) runtimeAgrees() string {
 	for _, e := range a.runtimeEnv {
 		live = append(live, meta.EnvVar{Key: e.Key, Value: e.Value}) // notes are not recorded
 	}
+	byKey := func(x, y meta.EnvVar) int { return strings.Compare(x.Key, y.Key) }
+	slices.SortStableFunc(live, byKey)
+	slices.SortStableFunc(recorded, byKey)
 	if slices.Equal(live, recorded) {
 		return ""
 	}
@@ -111,7 +115,7 @@ func differingKey(live, recorded []meta.EnvVar) string {
 			return e.Key
 		}
 	}
-	return recorded[0].Key // the same variables in another order
+	return recorded[0].Key // one list repeats a variable
 }
 
 // Read builds an Artifact from an image, in one archive extraction.

@@ -295,7 +295,7 @@ By default, an overlay is saved to the writable shared installation directory. O
 
 You can customize the destination using these flags:
 
-- **`-l <layer>`**: Explicitly choose the destination [layer](layers.md). Use `u` (or `user`) for your personal directory, and `e` (`extra-root`) or `r` (`cnt-root`) for a shared directory.
+- **`-l <layer>`**: Explicitly choose the destination [layer](layers.mdx). Use `u` (or `user`) for your personal directory, and `e` (`extra-root`) or `r` (`cnt-root`) for a shared directory.
 - **`-n <name>`**: Set the name of the overlay, such as `nvim` or `uv/0.14.0`. Use it as `exec -o nvim`.
 - **`-p <prefix>`**: Write the overlay as a specific file (e.g., `rnaseq.sqf`). To use it, refer to the overlay by its path (e.g., `exec -o ./rnaseq.sqf`).
 
@@ -433,8 +433,8 @@ condatainer inspect --validate salmon/2.7.0  # Also check the file for damage
 condatainer create -u salmon/2.7.0           # Rebuild an installed overlay
 ```
 
-- A [layer](layers.md) is a directory that holds overlays, such as your own or your group's.
-- `create -u` works on an overlay in use. See [Updating an Overlay](layers.md#updating-an-overlay).
+- A [layer](layers.mdx) is a directory that holds overlays, such as your own or your group's.
+- `create -u` works on an overlay in use. See [Update an overlay](layers.mdx#update-an-overlay).
 
 ### Remove an overlay
 

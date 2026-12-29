@@ -3,7 +3,7 @@ title: Configuration
 description: See and change CondaTainer settings, set lists of values, choose which layer to write, and override a setting with an environment variable.
 ---
 
-A **setting** is a named value that changes how CondaTainer behaves, such as `build.ncpu` (the CPUs a build job asks for) or `bind` (host directories added to every container). Settings are saved in **config files**, one per [layer](layers.md#layers). The [Configuration Reference](../reference/config.md) lists every setting, what it accepts and its default.
+A **setting** is a named value that changes how CondaTainer behaves, such as `build.ncpu` (the CPUs a build job asks for) or `bind` (host directories added to every container). Settings are saved in **config files**, one per [layer](layers.mdx#layers). The [Configuration Reference](../reference/config.md) lists every setting, what it accepts and its default.
 
 ## See and change a setting
 

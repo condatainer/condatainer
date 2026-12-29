@@ -20,6 +20,7 @@ description: Choose which scripts are locked, find out why an overlay is not pin
 | **Restore** | [Restore only some overlays](#only-some-overlays) |
 | | [Fix a file that differs from its pin](#a-file-that-differs-from-its-pin) |
 | | [Build instead of download](#build-instead-of-download) |
+| | [Install into your own layer](#choose-the-layer) |
 | | [Use a file you downloaded yourself](#use-a-file-you-downloaded) |
 
 A **pin** is the record of one exact build of an overlay, kept in the `cnt-lock/` folder.
@@ -127,7 +128,7 @@ condatainer project ignore --remove old_scripts/   # Read the folder again
 condatainer project list   # All pins
 ```
 
-Two builds of the same overlay, such as `salmon/2.7.0`, can be installed at once. One has the name, and the others are kept beside it in [the store](layers.md#the-store). To pin another one, find its code in the list of builds:
+Two builds of the same overlay, such as `salmon/2.7.0`, can be installed at once. One has the name, and the others are kept beside it in [the store](layers.mdx#several-builds-of-one-name). To pin another one, find its code in the list of builds:
 
 ```bash
 condatainer store list salmon/2.7.0                 # All installed builds
@@ -241,6 +242,17 @@ condatainer project restore --no-submit     # Build on this machine, not in a jo
 - An environment such as `env.sqf` is still downloaded, since it cannot be built again.
 - When `restore` submits build jobs, it ends with exit code 3. After the jobs finish, run it again.
 
+### Choose the layer
+
+A [layer](layers.mdx) is a folder of overlays that belongs to one person, a group or the whole site. To install the missing overlays into your own layer, not a shared one:
+
+```bash
+condatainer project restore -l user --dry-run   # Show which layer it installs into
+condatainer project restore -l user
+```
+
+An overlay that is already installed in any layer is used from there.
+
 ### Use a file you downloaded
 
 Some apps have to be downloaded by hand, for example after you accept a license. Give the file with `--input`, as in [Use your own file for an input](overlays.md#use-your-own-file-for-an-input):
@@ -262,6 +274,6 @@ With `identity`, `restore` brings back the exact build, and `run` stops if only 
 
 ## Where the overlays are kept
 
-`restore` installs overlays in the same place as `create`, not in the project folder, so your projects share them. That place is a [layer](layers.md): a folder of overlays that belongs to you, your group or the whole site. When another build of the same name is already there, the pinned one goes to [the store](layers.md#the-store) of that layer.
+`restore` installs overlays in the same [layer](layers.mdx) as `create`, not in the project folder, so your projects share them. When another build of the same name is already there, the pinned one goes to [the store](layers.mdx#several-builds-of-one-name) of that layer.
 
-[Cleaning the store](layers.md#cleaning-up-unused-builds-garbage-collection) can remove a pinned build that was not used for a while. `project restore` brings it back.
+[Cleaning the store](layers.mdx#delete-unused-builds) can remove a pinned build that was not used for a while. `project restore` brings it back.

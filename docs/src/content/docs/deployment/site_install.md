@@ -158,7 +158,7 @@ export CNT_EXTRA_ROOT=/shared/lab/condatainer
 
 ## Overlay Layer Resolution
 
-With a site install and optional group layers, CondaTainer organizes software into hierarchical [layers](../guides/layers.md):
+With a site install and optional group layers, CondaTainer organizes software into hierarchical [layers](../guides/layers.mdx):
 
 | Layer | Location | Managed By | Purpose |
 |---|---|---|---|

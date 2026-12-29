@@ -89,4 +89,4 @@ A frozen environment, `env.sqf`, has no recipe. Both keys are calculated from th
 
 - **Projects:** A [project](project.mdx) records the exact build of each overlay that your scripts use. By default, it also accepts an equivalent build. To accept only the exact one, see [Exact or equivalent builds](project-details.mdx#exact-or-equivalent-builds).
 - **Prebuilt overlays:** For a recipe, `create` first looks for an equivalent overlay to download, and builds one when there is none. To always build, add `--no-prebuilt`.
-- **The store:** Several builds of one name can be installed at once. One has the plain name, and the others are kept in [the store](layers.md#the-store) under their identity. `condatainer store list` shows them all.
+- **The store:** Several builds of one name can be installed at once. One has the plain name, and the others are kept in [the store](layers.mdx#several-builds-of-one-name) under their identity. `condatainer store list` shows them all.

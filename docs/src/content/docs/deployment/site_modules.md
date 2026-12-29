@@ -13,7 +13,7 @@ CondaTainer and its toolchain, called `libexec`, are installed side by side by v
 |---|---|---|
 | `/apps/condatainer/<version>/` | One per CondaTainer version | Contains `bin/condatainer`. |
 | `/apps/condatainer-libexec/<libexec-version>/` | One per toolchain version | Contains Apptainer, Micromamba and the other tools. |
-| `/shared/condatainer/` | Shared by all versions | Central [`cnt-root`](../guides/layers.md) storage and config. |
+| `/shared/condatainer/` | Shared by all versions | Central [`cnt-root`](../guides/layers.mdx) storage and config. |
 
 - Each CondaTainer version has a modulefile, which names the toolchain version it uses. Several can name the same one.
 - A version folder stays as it was installed. Another version gets its own folder, and its own modulefile.

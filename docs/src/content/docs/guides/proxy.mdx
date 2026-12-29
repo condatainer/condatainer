@@ -11,7 +11,7 @@ A **proxy** is a program that passes network traffic on. CondaTainer can start o
 
 :::note[Check the cluster's rules first]
 - Follow the cluster's policy on network access and on programs that run on the login node. If you are not sure, ask the support team.
-- Some clusters have a partition (a group of compute nodes) with internet access. If yours has one, run the job there, and you need no proxy.
+- On some clusters, the default partition (a group of compute nodes) has no internet access, but another one does, such as `debug`. If yours has one, run the job there, and you need no proxy.
 :::
 
 ## Per-job proxy

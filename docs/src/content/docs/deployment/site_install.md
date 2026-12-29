@@ -39,28 +39,7 @@ Do not set `-p /usr` or `-p /usr/local`. CondaTainer treats its installation dir
 
 These versions block user namespaces for programs with no AppArmor profile, so the Apptainer in the toolchain is refused. Check with `sysctl kernel.apparmor_restrict_unprivileged_userns`. A value of `1` means it is blocked.
 
-Allow that one Apptainer with a profile. As root, write the profile with the real path of the toolchain directory, then load it:
-
-```bash
-cat > /etc/apparmor.d/condatainer-apptainer <<'EOF'
-abi <abi/4.0>,
-include <tunables/global>
-
-profile condatainer-apptainer /opt/condatainer/libexec/{bin/apptainer,lib/apptainer/bin/starter} flags=(unconfined) {
-  userns,
-
-  include if exists <local/condatainer-apptainer>
-}
-EOF
-apparmor_parser -r /etc/apparmor.d/condatainer-apptainer
-```
-
-- Write the real path, with no symlinks. The error message names the path that was refused.
-- Do this on every node that runs containers.
-- The profile names paths, so `update --libexec` does not change it.
-- Keep `flags=(unconfined)`. Without it the profile confines the program, and it fails before it starts.
-- The profile allows user namespaces for that Apptainer and the programs it starts. Other programs stay restricted.
-- The other way is `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`. It lifts the restriction for every program on the machine.
+Allow that one Apptainer with an AppArmor profile, on every node that runs containers. See [Allow CondaTainer's Apptainer](../troubleshooting/running.md#allow-condatainers-apptainer) for the profile, and [Ubuntu 24.04 and later](../troubleshooting/running.md#ubuntu-2404-and-later) for the other ways.
 
 ## 2. Configure Cluster Defaults
 

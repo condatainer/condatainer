@@ -101,7 +101,7 @@ Try the dashboard here. In this demo, code-server is already added, and nothing 
   <TabItem label="History">
     The **History** tab lists your helpers, with the node, the folder and the time each one ended. **Rerun** fills the **Start** tab with the settings of that run, and you can change them before you click **Start**.
 
-    - `done` means that the app ended normally or that you stopped the helper.
+    - `done` means that the app ended normally, for example because its walltime was over, or that you stopped the helper.
     - `failed` means that the app stopped with an error or was killed, for example because it ran out of memory. Its job log says why.
     - **Clear finished** removes all finished helpers and their job logs.
     - The newest 100 finished runs are kept. [`helper.history_limit`](../reference/config.md#helperhistory_limit) changes the number.

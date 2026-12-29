@@ -33,6 +33,14 @@ Ephemeral container execution: the container setup pipeline plus Apptainer.
   - Python and R return to their prompt on it. Stopping the container would end the session.
 - An interrupt that did not come from the terminal stops the container, since it may have reached CondaTainer alone.
 - A termination signal always stops the container, as a scheduler sends it at the end of the walltime.
+- With no terminal, `exec`, `e` and `run` start the command under `_supervise`, the container's first process.
+  - The container closes when its first process ends, and a shell ends on SIGTERM without telling the program it started.
+  - It signals the whole process group and waits for it, so a program can save while its files and `env.img` are still mounted.
+  - The command needs a process group of its own for that. At a terminal, Ctrl-C would then not reach it, so it is not used there.
+  - A run in the background of a terminal counts as at one, since it may be brought to the foreground.
+  - It kills what is left after 25 seconds, and the container gets 30, the default `KillWait` of SLURM.
+  - The time between TERM and KILL is a site setting on every scheduler. A shorter one, such as the 10 seconds PBS defaults to, cuts a slow save off.
+  - An apptainer started as the first process of a container looks for its files in the wrong place. Under `_supervise` it is not the first.
 - The exit code is the command's own after any of these. A script must not go on as if a stopped command had finished.
 
 ## Logs

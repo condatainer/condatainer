@@ -145,7 +145,11 @@ func jobScriptText(k *Kind, job *JobSpec, dir, name string, separateLogs bool, f
 	}
 	writeJobHeader(w, jobID, specs, units.FormatTimeDetail, job.Metadata, arrayRows)
 
-	fmt.Fprintf(w, "\n%s\n_EXIT_CODE=$?\n\n", job.Command)
+	if job.HandlesStop {
+		fmt.Fprintf(w, "\n%s\n_EXIT_CODE=$?\n\n", job.Command)
+	} else {
+		fmt.Fprintf(w, "\n%s\n", stoppable(job.Command))
+	}
 	writeJobFooter(w, jobID)
 
 	// A scheduler that takes a submit file reads the script when each task starts, so no task of an array may remove it.
@@ -158,6 +162,28 @@ func jobScriptText(k *Kind, job *JobSpec, dir, name string, separateLogs bool, f
 	}
 	fmt.Fprintln(w, "exit $_EXIT_CODE")
 	return w.Bytes(), nil
+}
+
+// stoppable is the script lines that run a simple command, pass a stop on to it and set _EXIT_CODE once it has ended.
+//   - A shell runs a trap only between commands, so the command runs in the background and the shell waits.
+//   - The subshell becomes the command, so _CHILD is the command itself. Its lines also hold a here-document.
+//   - A stop that lands before _CHILD is set is passed on right after.
+//   - wait returns early for a signal, so it is repeated until the command is gone.
+func stoppable(command string) string {
+	return `_CHILD= _STOPPED=0
+trap '_STOPPED=1; [ -n "$_CHILD" ] && kill -TERM "$_CHILD" 2>/dev/null' TERM INT
+(
+exec ` + command + `
+) <&0 &
+_CHILD=$!
+[ $_STOPPED = 1 ] && kill -TERM "$_CHILD" 2>/dev/null
+while :; do
+  wait "$_CHILD"
+  _EXIT_CODE=$?
+  kill -0 "$_CHILD" 2>/dev/null || break
+done
+trap - TERM INT
+`
 }
 
 // arrayRange is the range of an array's tasks, such as "1-9", or "1-9%2" with at most 2 at once.

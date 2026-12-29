@@ -28,6 +28,12 @@ One interface over SLURM, PBS, LSF and HTCondor: submit, parse a script's direct
 - The part of a line with no field passes through, and the rest is read.
 - `RawFlags` keeps every original directive, one option each. Only what is not absorbed goes to `RemainingFlags`.
 
+## Stopping a job
+
+- SLURM sends SIGTERM to the job script alone, and kills the rest of the job as soon as the script ends.
+  - So the script passes the signal on and waits. `condatainer` can then unmount a writable image and remove its workspace.
+  - A helper's job has a trap of its own, since it also records how the run ended.
+
 ## Resource priority
 
 - The defaults are the `scheduler.ncpu`, `scheduler.mem` and `scheduler.time` settings.

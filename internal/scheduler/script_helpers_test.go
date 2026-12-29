@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -436,5 +437,54 @@ func TestWriteJobHeaderProxyStartShowsItsError(t *testing.T) {
 	}
 	if !strings.HasSuffix(line, " proxy start --via login1 || true") {
 		t.Errorf("proxy line = %q, want a start that keeps its stderr and never fails the job", line)
+	}
+}
+
+// startJobScript writes a SLURM job script for command and starts it.
+func startJobScript(t *testing.T, command string) (*exec.Cmd, *strings.Builder) {
+	t.Helper()
+	script, err := writeScript(SchedulerSLURM, &JobSpec{Name: "job", Command: command, Specs: &ScriptSpecs{}}, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := &strings.Builder{}
+	cmd := exec.Command("bash", script)
+	cmd.Stdout, cmd.Stderr = out, out
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	return cmd, out
+}
+
+// A cancel reaches the job script alone. Its command gets the signal, and the script ends after it, with its code.
+func TestJobScriptPassesAStopOn(t *testing.T) {
+	dir := t.TempDir()
+	command := `bash -c 'trap "sleep 0.3; : > $0/saved; exit 9" TERM; : > "$0/started"; while :; do sleep 0.05; done' ` + dir
+	job, out := startJobScript(t, command)
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if _, err := os.Stat(filepath.Join(dir, "started")); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the command did not start")
+		}
+	}
+	if err := job.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	_ = job.Wait()
+	if code := job.ProcessState.ExitCode(); code != 9 {
+		t.Errorf("exit code %d, want the command's 9:\n%s", code, out)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "saved")); err != nil {
+		t.Error("the script did not wait for its command")
+	}
+}
+
+func TestJobScriptCommandReadsItsHereDocument(t *testing.T) {
+	job, out := startJobScript(t, "bash -c 'read -r a; echo \"got $a\"; exit 4' << 'EOF_IN'\nit's $HOME\nEOF_IN")
+	_ = job.Wait()
+	if code := job.ProcessState.ExitCode(); code != 4 || !strings.Contains(out.String(), "got it's $HOME\n") {
+		t.Errorf("exit code %d, output:\n%s", code, out)
 	}
 }

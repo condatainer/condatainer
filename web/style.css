@@ -33,10 +33,10 @@
 }
 [data-theme="light"] {
   color-scheme: light;
-  --bg: #e6e8eb; --surface: #f0f1f3; --surface2: #dddfe3; --hover: #e4e6ea;
-  --border: #cdd0d6; --text: #1f2328; --muted: #5c646d; --field: var(--surface);
+  --bg: #fafbfc; --surface: #f6f7f9; --surface2: #e9ebef; --hover: #eef0f3;
+  --border: #d5d9e0; --text: #1f2328; --muted: #5c646d; --field: #fdfdfe;
   --accent: #0860c8; --accent-fill: #0860c8; --success: #17742f; --success-text: #146b2a; --warn: #a35a00;
-  --danger: #b93e44; --danger-text: #ad353b; --term-bg: #e6e8eb; --term-fg: #383a42;
+  --danger: #b93e44; --danger-text: #ad353b; --term-bg: #f4f6f8; --term-fg: #383a42;
 }
 
 /* ── Reset ──────────────────────────────── */

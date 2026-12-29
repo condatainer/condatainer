@@ -1,6 +1,8 @@
 package helper
 
 import (
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/condatainer/condatainer/internal/helper/helperhistory"
@@ -24,6 +26,7 @@ type ReuseOption struct {
 
 // ListReusable returns the combinations recorded for name at location that have something to apply, newest first.
 //   - Something to apply is added overlays, or slots the helper still declares.
+//   - Combinations that apply the same overlays and slots are one, with the newest time.
 func ListReusable(root, name, location string, decls []mount.Decl, distro string) ([]ReuseOption, error) {
 	used, err := helperhistory.ListUsed(root, name, location)
 	if err != nil {
@@ -33,6 +36,12 @@ func ListReusable(root, name, location string, decls []mount.Decl, distro string
 	for _, u := range used {
 		slots := FilterSlots(decls, u.Slots, distro)
 		if len(u.Overlays) == 0 && len(slots) == 0 {
+			continue
+		}
+		same := func(o ReuseOption) bool {
+			return slices.Equal(o.Overlays, u.Overlays) && maps.Equal(o.Slots, slots)
+		}
+		if slices.ContainsFunc(out, same) {
 			continue
 		}
 		overlays := u.Overlays

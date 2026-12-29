@@ -66,8 +66,15 @@ func (m *members) ignores(rel string, isDir bool) (bool, error) {
 	return ignored || m.extra.Match(rel, isDir) == ignoreYes, err
 }
 
-// gitIgnored applies the `.gitignore` of the path's directory and of each parent; the deepest file that has a verdict decides.
+// gitIgnored reports whether the `.gitignore` files ignore the path.
 func (m *members) gitIgnored(rel string, isDir bool) (bool, error) {
+	file, _, err := m.gitIgnoredBy(rel, isDir)
+	return file != "", err
+}
+
+// gitIgnoredBy returns the `.gitignore` that ignores the path, relative to the root, and its line, or "" when none does.
+//   - It applies the file of the path's directory and of each parent. The deepest one that has a verdict decides.
+func (m *members) gitIgnoredBy(rel string, isDir bool) (file, line string, err error) {
 	for dir := path.Dir(rel); ; dir = path.Dir(dir) {
 		if dir == "." {
 			dir = ""
@@ -75,13 +82,17 @@ func (m *members) gitIgnored(rel string, isDir bool) (bool, error) {
 		sub := strings.TrimPrefix(strings.TrimPrefix(rel, dir), "/")
 		rules, err := m.gitignore(dir)
 		if err != nil {
-			return false, err
+			return "", "", err
 		}
-		if verdict := rules.Match(sub, isDir); verdict != ignoreNone {
-			return verdict == ignoreYes, nil
+		if matched := rules.matching(sub, isDir); len(matched) > 0 {
+			last := matched[len(matched)-1]
+			if last.negate {
+				return "", "", nil
+			}
+			return path.Join(dir, ".gitignore"), last.text, nil
 		}
 		if dir == "" {
-			return false, nil
+			return "", "", nil
 		}
 	}
 }

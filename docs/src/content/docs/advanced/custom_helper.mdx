@@ -1,196 +1,225 @@
 ---
 title: Custom Helper
-description: Write a script that starts a web service as a helper.
+description: Write a script that starts a web app as a helper.
 ---
 
-A [helper](../guides/helper.mdx) is a script that launches a service (such as a web application) and reports when it is ready.
+A [helper](../guides/helper.mdx) is a script that starts an app with a web page, such as code-server or JupyterLab, and says when the page is ready.
 
-CondaTainer handles the rest: it finds a free port, mounts required overlays, submits the job, and establishes SSH tunnels, which lets the browser connect directly to the service.
+CondaTainer does the rest: it mounts the overlays, submits the job, picks a free port and connects your browser to the app.
 
-## Add a Helper
+## How a helper works
 
-Place the script in a helper scripts directory. Name the file without an extension:
+The script runs in a container on the compute node. It has two things to do:
 
-```bash
-condatainer helper path  # Show the helper scripts directories
-cp my-service "<the writable directory it shows>"
-condatainer helper list  # Verify my-service appears
-condatainer helper run my-service
+1. **Start the app**, and keep running until the app exits.
+2. **Report that the app is ready**, so that its link opens in the dashboard.
+
+How it does both depends on where the app listens for the browser:
+
+| The app listens on | Which apps | The script uses |
+|---|---|---|
+| A **port**, a number on the compute node | Almost every web app, such as JupyterLab | [`condatainer _helper ready`](#use-a-port-with-a-login) |
+| A **Unix socket**, a file on the compute node | Only apps with an option for it, such as code-server | [`condatainer _helper gate`](#use-a-socket) |
+
+Use a socket when the app has the option, because other users of the node cannot connect to it. Otherwise, use a port and turn on the app's login. [Choose how the app is reached](#choose-how-the-app-is-reached) explains why.
+
+When a helper is stopped or its walltime ends, the app is asked to exit and gets a short time to save its work.
+
+## Write a helper
+
+This helper runs code-server, a code editor for the browser that is built on the open-source part of VS Code. It can listen on a socket, so the script uses `gate`:
+
+```bash title="my-code-server"
+#!/bin/bash
+#DESC: code-server, a code editor in the browser
+
+#NCPU: 4
+#MEM: 16G
+#TIME: 12h
+
+#DEP: code-server
+
+condatainer _helper gate \
+    --url-path "?folder=$CNT_HELPER_CWD" \
+    -- \
+    code-server \
+    --disable-update-check \
+    --socket {socket} --socket-mode 600 \
+    --auth none \
+    "$CNT_HELPER_CWD"
 ```
 
-```bash title="my-service"
+| Part | What it does |
+|---|---|
+| `#!/bin/bash` | The first line. The helper is a Bash script. |
+| `#DESC:` | A one-line summary, shown in the dashboard. |
+| `#NCPU:`, `#MEM:`, `#TIME:` | The CPUs, memory and walltime to ask for. The user can change them at the start. |
+| `#DEP:` | An overlay to mount. This one has the app. |
+| `condatainer _helper gate` | Starts the app and reports when it is ready. The command of the app goes after `--`. |
+| `{socket}` | The path of the socket. `gate` chooses it and fills it in. |
+| `--url-path` | What to add to the link. Here, it tells code-server which folder to open. |
+| `$CNT_HELPER_CWD` | The working directory that the user chose. |
+
+The lines that start with `#KEY:` are **headers**. They go at the top of the script, before its first command. The [Header Reference](../reference/headers.md#helper) lists every header of a helper with all its options.
+
+For a script in another language, make the first line `#!/usr/bin/env <program>`, such as `#!/usr/bin/env python3`.
+
+### Add and start it
+
+Helpers are files in a `helper-scripts` directory. Find the one you can write to, and copy the script there:
+
+```bash
+condatainer helper path  # Show the directories
+mkdir -p <writable-directory>
+cp my-code-server <writable-directory>/
+condatainer helper list  # Check that my-code-server is there
+```
+
+Then open the [dashboard](../guides/helper.mdx#use-the-dashboard), select `my-code-server` on the **Start** tab and click **Start**. To start it from a terminal on the login node instead:
+
+```bash
+condatainer helper run my-code-server
+```
+
+- The name of the file is the name of the helper, so give it no extension.
+- A helper is one file. The job runs a copy of it, which cannot read files that sit next to the original.
+- A change to the file applies to the next start.
+
+To offer the helper to others, see [Share a helper](#share-a-helper).
+
+## Choose how the app is reached
+
+Other users can be on the same compute node, and all of them can connect to a port that an app opens there, even on `127.0.0.1`. An app with a terminal and no login would let them run commands in your account.
+
+A Unix socket avoids this, because CondaTainer puts it in a folder that only you can open. Not every app can use one. Look for an option such as `--socket` or `--unix-socket` in the `--help` of the app:
+
+| The app | What to do |
+|---|---|
+| Can listen on a socket | [Use a socket](#use-a-socket), with the app's login off. |
+| Has only a port, with a token or a password | [Use a port with a login](#use-a-port-with-a-login). |
+| Has only a port, and no login | Anyone on the node can use it. Run it only on a node that you do not share. |
+
+### Use a socket
+
+Put `condatainer _helper gate --` before the command of the app, and `{socket}` where the app takes the path of its socket:
+
+```bash
+condatainer _helper gate -- my-app --socket {socket}
+```
+
+- `{socket}` also works inside a longer argument, such as `--bind unix:{socket}`.
+- Make `gate` the last command of the script. It runs until the app exits, and an app that fails shows as `failed`.
+- Keep the app in the foreground: turn off an option that makes it a daemon.
+- For an app that reads the path from a configuration file, choose the path yourself with `--socket "$CNT_HELPER_TMPDIR/my-app.sock"`, and write the same path in that file.
+
+### Use a port with a login
+
+Start the app in the background on `$CNT_HELPER_PORT`, then report it with `condatainer _helper ready`. This helper runs JupyterLab with a new token each time:
+
+```bash title="my-jupyterlab"
 #!/bin/bash
-#DESC: My Custom Service
+#DESC: JupyterLab with your own packages
 
-#NCPU: 2
-#MEM: 8G
-#TIME: 4:00:00
+#NCPU: 4
+#MEM: 16G
+#TIME: 12h
 
-my-service \
-    --host "${CNT_HELPER_BIND_ADDR:-127.0.0.1}" \
-    --port "$CNT_HELPER_PORT" &
+#ENV_PACKAGE: python prompt='Python version'
+#ENV_PACKAGE: jupyterlab min=3
+
+# Jupyter reads its token from this variable
+export JUPYTER_TOKEN=$(python3 -c "import secrets; print(secrets.token_hex(16))")
+
+jupyter-lab \
+    --no-browser \
+    --ip="$CNT_HELPER_BIND_ADDR" \
+    --port="$CNT_HELPER_PORT" \
+    ${CNT_HELPER_BIND_ALL:+--ServerApp.allow_remote_access=True} &
 PID=$!
 
-condatainer _helper ready --port "$CNT_HELPER_PORT"
+# Put the token in the link
+export CNT_HELPER_URL_PATH="?token=$JUPYTER_TOKEN"
 
-wait $PID
+condatainer _helper ready --port "$CNT_HELPER_PORT" --pid "$PID" || exit 1
+
+wait "$PID"
 ```
 
-- The first line must be `#!/bin/bash`, `#!/usr/bin/bash`, or `#!/usr/bin/env <interpreter>`, such as `#!/usr/bin/env python3`. To give the interpreter options, put `-S` after `env`, as in `#!/usr/bin/env -S python3 -u`. The file needs no executable permission.
-- A helper is one file. CondaTainer copies the script when the job is submitted and runs the copy, so it cannot read files that sit beside it, and changing the file later does not affect a job already submitted.
-- Bind the application port to `$CNT_HELPER_PORT` and the address to `$CNT_HELPER_BIND_ADDR`. The address defaults to `127.0.0.1` and resolves to `0.0.0.0` only when `helper.connect` is configured to `direct`.
-- The helper job runs for as long as the script executes. Use `wait $PID` when supervising a background service process, or `sleep infinity` if no single process controls the lifecycle.
-- The run shows as failed when the script ends with an error. A script that ends with `wait $PID` ends as the app did.
-- Other users of the compute node can reach that port, so give the app a login or use a socket. See [Keep Other Users Out](#keep-other-users-out).
-- To distribute a helper across a team, see [Share Helpers](custom_source.mdx#share-helpers).
+- `ready` waits until the port accepts connections, for at most 60 seconds. `--wait 120` waits longer for a slow app.
+- With `--pid`, `ready` stops waiting and fails when the app exits.
+- `$CNT_HELPER_URL_PATH` is added to the link, as `--url-path` is. With the token in it, the user does not type the token.
+- `wait` keeps the job running until the app exits. Without it, the job ends right away.
+- Keep a token or password in a variable or a file, as above. Other users can see the arguments of a running command, such as `--url-path`.
+- `$CNT_HELPER_BIND_ADDR` is the address to listen on. It is `127.0.0.1`, or `0.0.0.0` when [`helper.connect`](../reference/config.md#helperconnect) is `direct`. `$CNT_HELPER_BIND_ALL` is set only for `direct`, and Jupyter needs an extra option then.
 
-## Headers
-
-Headers are written one per line as `#KEY: value`, in the comment lines at the top of the script, before its first command. The value ends at the first `##`, and the text after `##` is a comment. A single `#` belongs to the value.
-
-- A header below the first command is ignored, and CondaTainer prints a warning with the line.
-- A header that CondaTainer does not read for a helper is warned about and skipped, so a helper written for a newer CondaTainer can still start.
-- Some headers take **options**: `name=value` words after their first word, such as `optional=true`. A value with blanks is single-quoted, as in `desc='R version'`. A list is comma separated, with no blanks.
-- To continue a long header on the next line, see [Wrapping a long line](../reference/headers.md#wrapping-a-long-line).
-- The [Header Reference](../reference/headers.md#helper) lists every header of a helper, its options and examples.
-- A helper in a recipe source can keep its version lists current with `#AUTOUPDATE:`. See [Update Versions](custom_source.mdx#update-versions).
-
-### Resources
-
-| Header | Meaning |
-|---|---|
-| `#NCPU:` | CPUs, such as `4`. |
-| `#MEM:` | Memory, such as `16G`. A bare number is in GiB. Every form is in [Memory and Time Values](../guides/scheduler.mdx#memory-and-time-values). |
-| `#TIME:` | Walltime, such as `12:00:00`, `12h`. A bare number is in hours. Every form is in [Memory and Time Values](../guides/scheduler.mdx#memory-and-time-values). |
-| `#GPU:` | GPUs: a count such as `2`, a type such as `a100`, or both as `a100:2`. |
-
-These headers set default resource requests for the helper. They can be overwritten using `-c`, `-m`, `-t`, and `-g`.
-
-### Description
-
-The `#DESC:` header provides a one-line summary displayed by `condatainer helper avail`, `condatainer helper list --desc` and within the helper web dashboard.
-
-### Minimum Version
-
-Write `#MIN_VERSION:` first when the helper needs a newer CondaTainer than some users may have, with a release number such as `1.2.0`:
+For an app that is reached at an address of its own, such as a tunnel, report that link in place of the port:
 
 ```bash
-#MIN_VERSION: 1.2.0
+condatainer _helper ready --external-url "https://example.org/my-app"
 ```
 
-- An older CondaTainer shows `needs CNT 1.2.0` in `condatainer helper avail`, and keeps the copy already added when it upgrades.
-- [`condatainer source lint`](custom_source.mdx#check-a-source) reports a line that is missing or too low, and `--fix` writes it.
+## Choose the software
 
-### Module Overlays (Read-Only)
+An app can come from a read-only [module overlay](../guides/overlays.md), as code-server does, or from the user's own [environment overlay](../guides/environments.md), as JupyterLab does. Use an environment overlay when users install packages while they work.
 
-A helper's software usually comes from [module overlays](../guides/overlays.md), such as `igv/2.19.7`, `code-server` or the OS overlay `xfce4`. `#DEP:` lists them, one per line:
+### Module overlays
+
+`#DEP:` names an overlay to mount, one per line:
 
 ```bash
 #DEP: xfce4
+#DEP: turbovnc
 #DEP: igv/2.19 min=2.19.3
 ```
 
-- The last `#DEP:` line is topmost in the mount stack.
-- A `#DEP:` names an overlay and takes no file path.
-- `min=`, `max=` and `type=` work as in a script: see [Limit the version](../guides/overlays.md#limit-the-version) and [Pick the kind of overlay](../guides/overlays.md#pick-the-kind-of-overlay).
-- Missing overlays are made ready before the job is submitted, except [optional overlays](#optional-overlays). An overlay that a [project](../guides/project.mdx) pins is restored, that one alone. Any other is built.
-- When that restore or build runs as a scheduler job, the helper stops and says so. Start it again after the job finishes.
+- Without a full version, the newest installed one that matches is mounted.
+- A later line is mounted on top of the earlier ones.
+- `min=`, `max=` and `type=` work as in a script. See [Limit the version](../guides/scripts.mdx#limit-the-version) and [Pick the kind of overlay](../guides/scripts.mdx#pick-the-kind-of-overlay).
+- A missing overlay is installed before the helper starts. When that takes a job of its own, start the helper again after the job finishes.
+- In a [project](../guides/project.mdx), the overlays pinned there are used.
 
-#### Optional Overlays
+For an app that has no overlay yet, see [Create](../guides/overlays.md#create) or write a [build recipe](custom_recipe.mdx).
 
-Write `optional=true` after the name to mount an overlay only when it is installed:
+Add `optional=true` for an overlay that the helper can do without. It is mounted when it is installed, and skipped when it is not:
 
 ```bash
 #DEP: cloudcli
-#DEP: opencode1 optional=true
 #DEP: codex optional=true
 ```
 
-- An installed overlay is mounted. An optional line never builds or downloads anything.
-- When no installed overlay matches, the line is skipped and the helper still starts. The launch log names each optional overlay as mounted or skipped.
-- Optional overlays are mounted in the order the `#DEP:` lines are written, together with the required ones.
-- A site chooses which tools a helper offers by installing them.
-- The helper dashboard lists each optional overlay beside the required ones, tagged `optional`. One that is not installed shows `not installed` and is skipped at launch.
-- The option goes at the end of the line, as `optional=true` or `optional=false`.
+### Let the user choose an overlay
 
-#### Slots
-
-A `#SLOT:` line names a place that the user fills with an overlay when launching, such as a version of a tool:
+A **slot** is a place for an overlay that the user picks at the start, such as the version of a tool. The dashboard shows it as a menu:
 
 ```bash
-#SLOT: igv desc='IGV version' choices=igv/2.19.9,igv/2.19.8,igv/2.19.7 default=igv/2.19.9
-#SLOT: r desc='R version' choices=r/4.6.1,r/4.6.0,r/4.5.3
+#SLOT: igv desc='IGV version' choices=igv/2.19.9,igv/2.19.8 default=igv/2.19.9
 ```
+
+In a terminal, `--slot` fills it:
 
 ```bash
 condatainer helper run igv --slot igv=igv/2.19.8
-condatainer helper run rstudio-server --slot r=r/4.5
 ```
 
-The word after `#SLOT:` is the slot name. `--slot NAME=OVERLAY` fills it, once for each slot, and the dashboard form fills the same.
+- `igv`, the word after `#SLOT:`, is the name of the slot.
+- `choices=` is the menu. End it with `*` to accept other overlays too: `choices=igv/2.19.9,igv/2.19.8,*`.
+- `default=` is used when the user picks nothing. Without it, the user has to pick one.
+- `optional=true`, in place of `default=`, lets the slot stay empty.
+- The slot is mounted where its line is among the `#DEP:` lines.
 
-| Option | Meaning |
-|---|---|
-| `desc=` | A description that the form and `helper run -h` show beside the slot name. |
-| `choices=` | The overlays offered as the menu, each written in full, such as `r/4.6.1`. |
-| `default=` | The overlay used when the user fills nothing. |
-| `distro=` | The line is for one distro. See [A List for Each Distro](#a-list-for-each-distro). |
-| `optional=true` | The slot may stay empty, and then nothing is mounted. A slot cannot have both this and `default=`. |
-| `min=`, `max=`, `type=` | Limit the release and the kind of overlay a slot takes, as on a `#DEP:`. Every choice must be in range. |
-| `env=` | The variables the overlay must export. |
-| `bin=` | The commands it must have: a name such as `salmon`, in the overlay's `bin/`, or an absolute path such as `/usr/bin/R`. |
-
-- A slot with no `default=` and no `optional=true` must be filled when the helper starts.
-- Only the choices can fill the slot. End the list with `*` to let others in: `choices=igv/2.19.9,igv/2.19.8,*`.
-- A value that is not a choice takes the newest choice it admits. With the choices above, `--slot r=r/4.5` fills the slot with `r/4.5.3`.
-- A choice can have a short name before an `=`, as in `choices=human=grch38/genome/gencode,mouse=grcm39/genome/gencode`. `--slot genome=mouse` then stands for that overlay.
-- A slot overlay is mounted where its `#SLOT:` line sits among the `#DEP:` lines. A missing one is made ready before the job is submitted, except an optional slot, which is skipped.
-
-With no `choices=`, a slot offers no menu, and the user types an overlay name:
+Without `choices=`, the user types the name of an overlay. This slot takes any genome that sets `GENOME_FASTA`, and the script checks whether there is one:
 
 ```bash
-#SLOT: genome optional=true env=GENOME_FASTA
+#SLOT: genome optional=true env=GENOME_FASTA desc='Reference genome'
+
 igv ${GENOME_FASTA:+-g "$GENOME_FASTA"} &
 ```
 
-```bash
-condatainer helper run igv --slot genome=grch38/genome/gencode
-```
+A slot works as in a script, so [Swap an overlay with a slot](../guides/scripts.mdx#swap-an-overlay-with-a-slot) explains more, such as short names for the choices. For a tool whose versions differ between Ubuntu releases, see [Offer versions for each distro](custom_source.mdx#offer-versions-for-each-distro).
 
-##### A List for Each Distro
+### The user's own environment
 
-A distro is the Linux release of the OS overlay that the helper runs on, such as `ubuntu22` or `ubuntu24`. When the versions of a tool differ between distros, write one `#SLOT:` line for each distro:
-
-```bash
-#SLOT: r distro=ubuntu22 desc='R version' sort=down default=r/4.5.3 choices=r/4.5.3,r/4.4.3
-#SLOT: r distro=ubuntu24 desc='R version' sort=down default=r/4.6.1 choices=r/4.6.1,r/4.5.3
-```
-
-- The helper reads the line of the project's distro, or of `default_distro` from [config](../guides/config.md) outside a project.
-- Every line of the slot must have `distro=` and `choices=`.
-- Write each version without the distro. The user types it without the distro too, such as `--slot r=r/4.5.3`.
-- On a list that ends in `*`, a version that is not listed, such as `r/4.2.0`, also means the one of that distro. A name of another tool is taken as written.
-- On a distro with no line, the helper does not start. When every line of the slot has `optional=true`, the slot stays empty instead.
-- `source update` can fill each line from the recipes of its distro: see [Follow Other Recipes](custom_source.mdx#follow-other-recipes).
-
-#### Naming Module Overlays
-
-An **app**-overlay name can be abbreviated. It resolves using the same rules as `condatainer create` and `exec -o`:
-
-| Declared Name | Resolved Mount |
-|---|---|
-| `igv/2.19.7` | Exact version specified. |
-| `igv/2.19` | Newest installed matching 2.19.x. |
-| `code-server` | Newest installed version. |
-| `xfce4` | Matched under the default distribution root (e.g., `ubuntu24/xfce4`). |
-
-- Version matching evaluates whole dot-separated components: `openjdk/17` matches `17.0.18`, but will not match `170.1`.
-- CondaTainer checks locally installed overlays first. The newest installed match is mounted even if a newer remote recipe exists. Missing overlays are auto-created.
-- When running within a locked [Project](../guides/project.mdx), overlay names resolve to the project's pinned builds.
-
-### Environment Overlay (Writable)
-
-A writable [environment overlay](../guides/environments.md) is the user's own `env.img`, where they install Conda packages during the session. `#ENV_PACKAGE:` names a package it must hold, one per line:
+`#ENV_PACKAGE:` names a Conda package that the user's `env.img` must have, one per line:
 
 ```bash
 #ENV_PACKAGE: python prompt='Python version'
@@ -198,284 +227,166 @@ A writable [environment overlay](../guides/environments.md) is the user's own `e
 #ENV_PACKAGE: conda-forge::r-base prompt='R version' pin=true
 ```
 
-| Header | Meaning |
-|---|---|
-| `#ENV_PACKAGE:` | A Conda package the overlay must hold. The name may start with a channel, as in `conda-forge::r-base`, and takes no version. |
-| `#ENV_REQUIRED:` | The helper needs an environment overlay and lists no package. Write the line with nothing after the colon. |
-
 | Option | Meaning |
 |---|---|
-| `prompt='Question'` | The label of the version menu in the dashboard's **Create environment overlay** form. The menu lists the versions Conda has within `min=` and `max=`, newest first. |
-| `min=`, `max=` | The versions the script runs with, both included. `max=4` admits 4.x. |
-| `pin=true` | Pin the installed version after the overlay is created, so a later install does not move it. |
+| `prompt=` | Show a menu of versions when the dashboard creates the overlay. The text is the label of the menu. |
+| `min=`, `max=` | The versions that the script works with. `max=4` includes 4.2. |
+| `pin=true` | Pin the version when the dashboard creates the overlay, so that a later install does not change it. |
 
-- By default, the helper uses `env.img` under the current directory. Without one, the dashboard's **Create environment overlay** form creates it with the packages, and `helper run` lists the packages and stops.
-- An existing overlay is checked by package name, and by version only where `min=` or `max=` is written. When a package is missing or outside its range, `helper run` lists every package with its version and stops, so the user can install them.
-- `helper run -h` lists each package with its range, and marks `pin=true` as `pin recommended`. The pin is not checked.
-- The listed packages are a minimum: the user may install more packages.
-- A line with `#ENV_PACKAGE:` already requires an environment overlay, so it needs no `#ENV_REQUIRED:`.
-- Use it when users need to install packages during their interactive sessions. Use module overlays for a fixed tool.
+- The helper uses the `env.img` in the working directory, unless the user picks another one.
+- When there is none, the dashboard can create one with these packages.
+- When a package is missing or has the wrong version, the helper does not start, and `helper run` lists what each package needs.
+
+For a helper that needs an `env.img` but no package in it, write `#ENV_REQUIRED:` with nothing after it.
+
+## Settings the user can change
+
+### Resources
+
+```bash
+#NCPU: 4
+#MEM: 16G
+#TIME: 12h
+#GPU: 1
+```
+
+These are the values the helper starts with. The user changes them in the dashboard, or with `--cpu`, `--mem`, `--time` and `--gpu`. [Memory and time values](../guides/scheduler.mdx#memory-and-time-values) lists every form.
+
+The script reads the result from `$NCPU`, `$MEM` (in MiB) and `$MEM_GB`.
 
 ### Parameters
 
-`#PARAM:` declares a setting that users choose when launching the helper, such as an authentication method or a password:
+`#PARAM:` adds a setting of your own to the form in the dashboard:
 
 ```bash
-#PARAM: auth default=github values=github,microsoft desc='Authentication provider'
+#PARAM: auth export=AUTH default=github values=github,microsoft desc='Sign-in provider'
 #PARAM: password export=PASSWORD optional=true desc='Password (empty for none)'
 ```
 
-```bash
-condatainer helper run rstudio-server --param auth=microsoft --param password=secret
-```
+In a terminal, `--param` sets one:
 
-The word after `#PARAM:` is the name: letters, digits and underscores, starting with a letter. Upper and lower case are different names. `--param NAME=VALUE` sets one, once for each parameter, and the dashboard form sets the same.
+```bash
+condatainer helper run my-app --param auth=microsoft
+```
 
 | Option | Meaning |
 |---|---|
-| `desc=` | Required. A description that the form and `helper run -h` show beside the name. |
+| `desc=` | The text shown next to the setting. Every parameter needs one. |
+| `export=` | The variable that the script reads, such as `$AUTH`. Without it, the variable has the name of the parameter. |
+| `values=` | The values to choose from. Without it, the user types any text. |
 | `default=` | The value used when the user gives none. |
-| `values=` | A closed menu: only these values are taken. Without it, the parameter takes any text. |
-| `optional=true` | The parameter may stay empty. It cannot also have a `default=`. |
-| `export=` | The variable the script reads. Without it, the variable is the name as written, so `password` is `$password`. |
+| `optional=true` | The setting may stay empty. Without this and `default=`, the user has to give a value. |
 
-- A parameter with no `default=` and no `optional=true` needs a value when the helper starts.
-- An empty optional parameter is exported empty. `--param NAME=` gives an empty value, which only an `optional=true` parameter takes.
-- A version of an overlay is a [slot](#slots), and a Conda package version is an [`#ENV_PACKAGE:`](#environment-overlay-writable) with `prompt=`. A parameter is a setting.
+For `export=`, choose a variable that CondaTainer, the scheduler and Apptainer do not use, so none that starts with `CNT_`, `SLURM_` or `APPTAINER_`.
 
-Give `export=` a name that the helper's job does not already use. These are taken:
+## Other headers
 
-- CondaTainer's: `CNT_*`, and the resource variables `NCPU`, `MEM`, `MEM_GB`, `NNODE`, `NRANK` and `NRANK_PER_NODE`.
-- Slurm's: `SLURM_*`, `SBATCH_*`, `SALLOC_*` and `SRUN_*`.
-- PBS's: `PBS_*`.
-- LSF's: `LSB_*`.
-- Apptainer's: `APPTAINER_*`, `APPTAINERENV_*`, `SINGULARITY_*` and `SINGULARITYENV_*`.
+### Bind a folder
 
-Give each parameter its own variable.
-
-### Mounts and Instances
-
-| Header | Meaning |
-|---|---|
-| `#BIND:` | A host path made available inside the container: `host[:container[:ro\|rw]]`. `ro` is read-only. |
-| `#SINGLETON:` | Restricts the helper to at most one active running instance per user. Write the line alone or as `#SINGLETON: true` to turn it on. |
+`#BIND:` makes a folder of the cluster available in the container, as `host:container`:
 
 ```bash
+#BIND: /data/shared:/data:ro
 #BIND: $CNT_HELPER_STATE_DIR/vnc:$HOME/.vnc
 ```
 
-- With no `container`, the path appears inside at the same path as on the host.
-- A `$VAR` or `${VAR}` in a line is filled on the compute node. A variable that is not set or is empty stops the helper with a message.
-- When the job starts, the host paths must exist, except those under `$CNT_HELPER_STATE_DIR/` or `$CNT_HELPER_TMPDIR/`.
-- A `container` path is absolute.
+- `:ro` makes the folder read-only.
+- Without a container path, the folder keeps its own path.
+- A folder under `$CNT_HELPER_STATE_DIR` or `$CNT_HELPER_TMPDIR` is created for you. Any other folder must exist.
 
-### Link Path
+### Allow one run at a time
 
-A helper's page opens at its own address, `http://<id>.localhost:<port>/`. `#URL_MODE:` lets the page open at `http://localhost:<port>/h/<id>/` instead, on the dashboard's address. Every helper run then shares one address, so the browser keeps its saved settings and layouts across runs.
+Write `#SINGLETON:` with nothing after it when the app cannot run twice for the same user, for example because it keeps one database in the home directory.
 
-```bash
-#URL_MODE: strip
-```
+### Keep the browser's settings
 
-| Value | What the dashboard does | What the app needs |
-|---|---|---|
-| `subdomain` | Serves the app at its own address. This is the default, and needs no line. | Nothing. |
-| `strip` | Removes `/h/<id>` from each request before the app sees it. | Page links that are relative to the page, or an option that takes the path. |
-| `base` | Keeps `/h/<id>` in each request. | An option that takes `/h/<id>` as its base path. |
+Each run of a helper has an address of its own, `http://<id>.localhost:<port>/`. A browser stores settings by address, so an app that keeps its layout or theme there forgets them at the next start.
 
-- The script gets the path in `CNT_HELPER_BASE_PATH`, as `/h/<id>`, and gives it to an app that has an option for it:
+With `#URL_MODE:`, the app opens as `http://localhost:<port>/h/<id>/`, a path under the address of the dashboard. All runs then share that address, and the browser keeps the settings:
 
-  ```bash
-  jupyter-lab \
-      --port "$CNT_HELPER_PORT" \
-      ${CNT_HELPER_BASE_PATH:+--ServerApp.base_url="$CNT_HELPER_BASE_PATH/"} &
-  ```
-
-- The variable is unset when the helper is served at its own address, so the script must work without it.
-- An app that writes links starting with `/`, or redirects to an address with the host in it, does not work under a path. Leave it on `subdomain`.
-- Open the helper in a browser under both addresses before sharing it: the page, a reload on a deep link, and any terminal, upload or download it has.
-- `server.helper_url` chooses what a run gets, and the run keeps it. See [`server.helper_url`](../reference/config.md#serverhelper_url).
-
-## Environment Variables
-
-CondaTainer sets the following environment variables for the helper script:
-
-| Variable | Description |
+| Value | Use it when |
 |---|---|
-| `CNT_HELPER_PORT` | Allocated free TCP port on the compute node. The service binds to this port, unless it listens on a socket for [`_helper gate`](#_helper-gate). |
-| `CNT_HELPER_BIND_ADDR` | Network bind address: `127.0.0.1` (default), or `0.0.0.0` when `helper.connect` is set to `direct`. |
-| `CNT_HELPER_BIND_ALL` | Set to `1` when `helper.connect` is `direct`; unset otherwise. |
-| `CNT_HELPER_BASE_PATH` | `/h/<id>`, the path the helper is served under. Set only for a helper with `#URL_MODE: strip` or `base`, and only when the run is served under a path. See [Link Path](#link-path). |
-| `CNT_HELPER_STATE_DIR` | Dedicated run state directory on shared storage. Kept after the job ends, until the run is removed from the history. |
-| `CNT_HELPER_TMPDIR` | Node-local scratch directory that only the job's user can open, cleaned up when the job ends. |
-| `CNT_HELPER_CWD` | Working directory selected by the user. |
-| `CNT_HELPER_NAME` | Name of the helper script. |
-| `CNT_HELPER_ID` | Unique run identifier. |
-| `CNT_HELPER_JOB_ID` | Cluster scheduler job ID. |
-| `CNT_HELPER_WALLTIME_SECS` | Total job walltime limit in seconds. |
-| `NCPU` | CPUs of the job. |
-| `MEM` | Memory of the job in MB. |
-| `MEM_GB` | Memory of the job in GB. |
-| `<name>` | The name of each declared `#PARAM:`, or its `export=`. |
+| `#URL_MODE: strip` | The links in the app's pages are relative, so it works under any path. |
+| `#URL_MODE: base` | The app has an option for its base path, and expects that path in each request. |
 
-## Service Readiness and Reporting
-
-A helper script calls the commands below while it runs. Add `-h` to one to see all its flags.
-
-### `_helper ready`
-
-Reports that the service is ready on its port, so its link opens. Start the service in the background first:
+The script gets the path in `$CNT_HELPER_BASE_PATH`. For the JupyterLab example, add `#URL_MODE: base` to the headers and this option to the command:
 
 ```bash
-my-service --port "$CNT_HELPER_PORT" &
-PID=$!
-
-condatainer _helper ready --port "$CNT_HELPER_PORT" --pid "$PID"
-
-wait $PID
+    ${CNT_HELPER_BASE_PATH:+--ServerApp.base_url="$CNT_HELPER_BASE_PATH/"} \
 ```
 
-- It waits up to `--wait` seconds (default 60; `0` skips waiting) for the port to accept connections. After that, it warns and reports the service as ready anyway.
-- `--pid` is the process ID of the service. `ready` then fails when the service exits before its port opens.
-- `--url-path` adds a path or a query to the link, such as a login token: `--url-path "?token=$TOKEN"`.
-- `--external-url` is the link of a service that is reached at another address, such as a tunnel. Leave out `--port`.
+- The variable is not set when the run has its own address, so write the option as above. It is then left out.
+- Before you share the helper, open it in a browser and try a reload, a terminal, an upload and a download. An app that has links starting with `/` breaks under a path. Remove the line for such an app.
+- Users can turn this off with [`server.helper_url`](../reference/config.md#serverhelper_url).
 
-### `_helper gate`
+### Ask for a newer CondaTainer
 
-Starts a service that listens on a **Unix socket**, a file that programs on the same machine connect to in place of a port. It reports the service as ready and runs until the service exits. The command that starts the service goes after `--`:
+`#MIN_VERSION: 1.2.0` says that the helper needs CondaTainer 1.2.0 or newer. For a helper in a recipe source, `condatainer source lint --fix` writes the right number. See [Check a source](custom_source.mdx#check-a-source).
 
-```bash
-condatainer _helper gate -- my-service --socket {socket}
-```
+## Variables in the script
 
-- Write `{socket}` where the app takes the path of its socket. `_helper gate` picks a path in `$CNT_HELPER_TMPDIR` and fills it in. It also works inside an argument, such as `--bind unix:{socket}`.
-- `--socket <path>` names the socket yourself, for an app that reads the path from a configuration file. `{socket}` is then not filled in.
-- The dashboard connects to the socket, and the app opens from the dashboard as usual.
-- The script needs no `&` and no `wait`.
-- It exits with the exit code of the app, so an app that fails shows as failed.
-- The app must stay in the foreground. Turn off an option that makes it a daemon.
-- `--url-path` and `--wait` work as in [`_helper ready`](#_helper-ready).
-- When the dashboard cannot reach the socket, `_helper gate` opens `$CNT_HELPER_PORT` for it. With `helper.connect` set to `direct`, that port is open from the start. Either way, the port answers only the dashboard.
-- Look for an option such as `--socket` or `--unix-socket` in the app's `--help`.
+CondaTainer sets these for the script:
 
-### `_helper message`
+| Variable | Value |
+|---|---|
+| `CNT_HELPER_CWD` | The working directory that the user chose. |
+| `CNT_HELPER_PORT` | A free port on the compute node, for the app. |
+| `CNT_HELPER_BIND_ADDR` | The address for the app to listen on. |
+| `CNT_HELPER_BIND_ALL` | `1` when `helper.connect` is `direct`. Otherwise not set. |
+| `CNT_HELPER_BASE_PATH` | The path of the app, for [`#URL_MODE:`](#keep-the-browsers-settings). Otherwise not set. |
+| `CNT_HELPER_TMPDIR` | A private folder on the compute node, removed when the job ends. Put sockets and temporary files here. |
+| `CNT_HELPER_STATE_DIR` | The folder of this run on shared storage, with its log. It stays until the run is removed from the history. |
+| `CNT_HELPER_NAME` | The name of the helper. |
+| `CNT_HELPER_ID` | The ID of this run. |
+| `CNT_HELPER_JOB_ID` | The ID of the job. |
+| `CNT_HELPER_WALLTIME_SECS` | The walltime in seconds. |
+| `NCPU`, `MEM`, `MEM_GB` | The CPUs, the memory in MiB, and the memory in whole GiB. |
 
-Shows a message to the user, in the **Messages** tab of the run in the dashboard:
+## Other commands for the script
+
+Besides `gate` and `ready`, a script can call these. Add `-h` to any of them to see its options.
+
+**Show a message** in the **Messages** tab of the run:
 
 ```bash
 condatainer _helper message "Installing packages"
-condatainer _helper message --level warn "Disk space below 10%"
+condatainer _helper message --level warn "Less than 10% of the disk is free"
 ```
 
-- `helper run --wait` prints it too, until the service is ready.
-- Write the message as one quoted text. Text between backticks is shown as code.
-- `--level` is `info` (default), `warn` or `error`.
-
-### `_helper pick-port`
-
-Prints a free port of the compute node, for a service that needs a second one:
+**Get another free port**, for an app that needs two:
 
 ```bash
 PORT2=$(condatainer _helper pick-port)
 ```
 
-- The port is not reserved, so start what uses it right away.
-
-### `_helper config-set`
-
-Saves a default for the next runs of the helper, for a value that the first run works out, such as a generated name:
+**Save a value for the next runs**, such as a name that the first run made up. The helper needs a `#PARAM:` or `#SLOT:` with that name:
 
 ```bash
 condatainer _helper config-set param.machine_name "$NAME"
 ```
 
-- The key is `param.<name>`, `slot.<name>` or a run setting such as `cpu`.
-- The helper must declare the parameter or slot.
+## Find a problem
 
-### Keep Other Users Out
-
-A compute node is often shared. Every user on it can connect to a port an app opens there, even on `127.0.0.1`. An app with no login, such as an editor with a terminal, would let them run commands under the account of the helper's user.
-
-Only users who can open a socket file can connect to it, and only the user who started the helper can open a file in `$CNT_HELPER_TMPDIR`.
-
-| The app | What to do |
-|---|---|
-| Can listen on a socket | Turn its login off, and start it with [`_helper gate`](#_helper-gate) and `{socket}`. |
-| Only opens a port, and has a token or password | Turn that login on, and use [`_helper ready`](#_helper-ready). |
-| Only opens a port, and has no login | Other users of the node can use it. Run it only on a node that no other user shares. |
-
-## Example: Writable Environment (JupyterLab)
-
-This example sets up JupyterLab with a writable Conda environment and token authentication:
+In the dashboard, open the **History** tab, click the run, and look at **Messages** and **Job Log**. Everything the script prints is in the job log. In a terminal, the log is in the folder of the run:
 
 ```bash
-#!/bin/bash
-#DESC: Jupyter Lab
-
-#NCPU: 4
-#MEM: 16G
-#TIME: 12:00:00
-
-#ENV_PACKAGE: python prompt='Python version'
-#ENV_PACKAGE: jupyterlab min=3
-
-TOKEN=$(python3 -c "import secrets; print(secrets.token_hex(8))" 2>/dev/null \
-    || openssl rand -hex 8 2>/dev/null \
-    || echo "$(date +%s)$RANDOM")
-
-jupyter-lab \
-    --no-browser \
-    --ip="${CNT_HELPER_BIND_ADDR:-127.0.0.1}" \
-    --port "$CNT_HELPER_PORT" \
-    --IdentityProvider.token "$TOKEN" \
-    ${CNT_HELPER_BIND_ALL:+--ServerApp.allow_remote_access=True} &
-PID=$!
-
-condatainer _helper ready \
-    --port "$CNT_HELPER_PORT" \
-    --url-path "?token=$TOKEN"
-
-wait $PID
+ls ~/.local/state/condatainer/helper/                   # List the runs by ID
+tail -f ~/.local/state/condatainer/helper/<id>/job.log  # Follow the log of one
 ```
 
-- The dashboard's **Create environment overlay** form makes `env.img` with Python and JupyterLab, and offers a menu of Python versions.
-- Later runs reuse the existing `env.img`.
-- `${CNT_HELPER_BIND_ALL:+...}` enables remote access flags only when external direct networking is active.
+- Add `set -x` below the headers to print each command before it runs.
+- To see how far a slow start gets, add `condatainer _helper message` between the steps.
 
-## Example: Fixed Tool (code-server)
+[Helper Issues](../troubleshooting/helper.md) covers problems that are not in the script.
 
-This example runs code-server from a module overlay. It listens on a socket, so it needs no password:
+## Share a helper
+
+Put the script in the `helpers/` folder of a [recipe source](custom_source.mdx), a folder or a website that offers recipes and helpers. Others [add the source](custom_source.mdx#add-a-source) once, and then add the helper by its name:
 
 ```bash
-#!/bin/bash
-#DESC: code-server (Browser-based VS Code)
-
-#NCPU: 4
-#MEM: 16G
-#TIME: 12:00:00
-
-#DEP: code-server
-
-condatainer _helper gate \
-    --url-path "?folder=${CNT_HELPER_CWD}" \
-    -- \
-    code-server \
-    --disable-update-check \
-    --socket {socket} --socket-mode 600 \
-    --auth none \
-    "${CNT_HELPER_CWD:-.}"
+condatainer config source add <name> <folder-or-url> -l user  # Add the source
+condatainer helper avail                                      # List the helpers it offers
+condatainer helper add my-code-server                         # Add this one
 ```
 
-- Specifying `code-server` without a version mounts the newest installed version, or automatically builds it if missing. Tools not distributed via Conda can be defined using a [Custom Build Recipe](custom_recipe.mdx).
-- `--auth none` is safe here, because only the user who started the helper can open the socket. See [Keep Other Users Out](#keep-other-users-out).
-
-## Debugging Helpers
-
-```bash
-ls ~/.local/state/condatainer/helper/                   # Lists run directories
-tail -f ~/.local/state/condatainer/helper/<id>/job.log  # Streams job execution log
-```
-
-- State directories are stored under `$XDG_STATE_HOME/condatainer/helper/` (defaulting to `~/.local/state/condatainer/helper/`).
-- A state directory stays after the job ends, with its `job.log`. It is removed with the run: from the dashboard's **History** tab, or when the run is older than the newest [`helper.history_limit`](../reference/config.md#helperhistory_limit) ones.
-- Insert `condatainer _helper message` calls at key milestones to identify slow initialization steps.
+They can also add it from the dashboard, under **Manage** on the **Start** tab. When you change the script, `condatainer helper upgrade` gets them the new version. See [Share helpers](custom_source.mdx#share-helpers).

@@ -61,7 +61,7 @@ var scriptEnv = os.Environ()
 
 func init() {
 	helperGateCmd.Flags().StringVar(&helperGateSocket, "socket", "", "Unix socket the app listens on, in place of {socket}")
-	helperGateCmd.Flags().StringVar(&helperGateURLPath, "url-path", "", "Path or query to add to the link")
+	helperGateCmd.Flags().StringVar(&helperGateURLPath, "url-path", "", "Added to the link (default: $CNT_HELPER_URL_PATH)")
 	helperGateCmd.Flags().IntVar(&helperGateWait, "wait", 60, "Seconds to wait; 0 does not wait")
 	// The app's own flags are not the gate's, also without the --.
 	helperGateCmd.Flags().SetInterspersed(false)
@@ -246,7 +246,7 @@ func runHelperGate(ctx context.Context, command []string) error {
 		Node:        node,
 		WalltimeSec: walltimeSec,
 		JobID:       os.Getenv("CNT_HELPER_JOB_ID"),
-		URLPath:     helperGateURLPath,
+		URLPath:     linkPath(helperGateURLPath),
 		GateToken:   token,
 		Socket:      socket,
 		GatePort:    gatePort,

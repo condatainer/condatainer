@@ -136,21 +136,15 @@ type ProjectValidation struct {
 //   - Base is the root pinned for this machine.
 //   - A declaration with no Artifact was not pinned, and its reason is in Problems.
 //   - ChangedFiles are project files that differ from their pins.
-//   - WritableOverlays are writable overlays helpers use, which no pin can cover.
-//   - UnpinnedHelperOverlays are overlays helpers used that the project does not pin.
-//   - ManualPinUsage maps a manual pin to the helpers that use it.
 type ProjectLock struct {
 	Doc
-	Root                   string              `json:"root"`
-	Base                   string              `json:"base,omitempty"`
-	Requests               List[Declaration]   `json:"requests"`
-	Findings               List[Finding]       `json:"findings"`
-	Dropped                []DroppedPin        `json:"dropped,omitempty"`
-	ChangedFiles           []string            `json:"changed_files,omitempty"`
-	WritableOverlays       []string            `json:"writable_overlays,omitempty"`
-	UnpinnedHelperOverlays []string            `json:"unpinned_helper_overlays,omitempty"`
-	ManualPinUsage         map[string][]string `json:"manual_pin_usage,omitempty"`
-	SymlinkedScripts       []string            `json:"symlinked_scripts,omitempty"`
-	SymlinkedDirs          []string            `json:"symlinked_dirs,omitempty"`
-	Problems               List[Problem]       `json:"problems"`
+	Root             string            `json:"root"`
+	Base             string            `json:"base,omitempty"`
+	Requests         List[Declaration] `json:"requests"`
+	Findings         List[Finding]     `json:"findings"`
+	Dropped          []DroppedPin      `json:"dropped,omitempty"`
+	ChangedFiles     []string          `json:"changed_files,omitempty"`
+	SymlinkedScripts []string          `json:"symlinked_scripts,omitempty"`
+	SymlinkedDirs    []string          `json:"symlinked_dirs,omitempty"`
+	Problems         List[Problem]     `json:"problems"`
 }

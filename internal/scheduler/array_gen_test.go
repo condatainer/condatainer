@@ -75,7 +75,7 @@ func TestSlurmArrayJobScriptGeneration(t *testing.T) {
 	if strings.Contains(plain, "#SBATCH --array") {
 		t.Error("plain job should not contain --array directive")
 	}
-	if strings.Contains(plain, "/dev/null") {
+	if strings.Contains(plain, "--output=/dev/null") {
 		t.Error("plain job should not have /dev/null output")
 	}
 	if !strings.Contains(plain, "plainjob.log") {

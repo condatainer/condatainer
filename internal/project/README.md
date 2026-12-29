@@ -88,6 +88,13 @@
   - It skips a path `.gitignore` already covers, since that file is already out of the project.
   - A typed path is read from the current directory, because it is naturally typed there.
   - It rewrites the file sorted, so the diff is the lines that changed.
+- `project ignore --list` covers the `.gitignore` files too. The question is whether a script is locked, whichever file decides.
+  - It has a row for each rule, with a count, so its length does not grow with the project.
+  - An ignored folder is counted once and is not read. A `node_modules/` costs nothing.
+  - A dot-directory and a symlink are left out by a fixed rule, not by a file, so they are not shown. A symlink that a line names is. `project status` reports the other symlinked scripts.
+- `project status <path>` answers which scripts are locked. Plain `project status` prints no scripts, since a large project has many.
+  - A row is a folder directly under the path, so the length does not grow with the number of scripts. `--scripts` lists each one.
+  - An ignored script is not counted. Leaving it out was a choice, and counting it would make every such row look wrong.
 - A script that is not a member is read as a script outside the project: its `#DEP:` are resolved, and nothing is pinned.
 - A `#SLOT:` pins its default and every `choices=` entry, open list or not. Listing an overlay says the project uses it, so a restored project must have it. An overlay the author does not list is not recorded.
   - A request only a slot names is `SlotOnly`. A run mounts a slot's overlay only when the slot binds it.
@@ -120,8 +127,10 @@
   - It also scans the scripts, only to mark a pin that a `#SLOT:` alone names. The lock does not record why a pin exists, because a build rejects a lock field it does not know.
   - A failed scan marks nothing, and the listing still works.
 - Overlays a helper used but the project does not pin are reported apart from `#DEP:` findings. They are never written as pins.
-  - A name is suggested only when an overlay of exactly that name is installed. A short name says the version has no effect on the analysis.
-- No recorded helper usage is reported as a fact. It is never a suggestion to unpin: a helper that has not run since recording began looks the same as one that no longer needs the pin.
+  - `project status` prints only their number, since some stay unpinned on purpose. `--helpers` lists them all.
+  - `project lock` does not mention them. It answers for the scripts.
+  - A name is listed only when it is pinned, or an overlay of exactly that name is installed. A short name says the version has no effect on the analysis.
+- A manual pin no helper is recorded using is not reported. A helper that has not run since recording began looks the same as one that no longer needs the pin.
 
 ## The project's root
 
@@ -134,8 +143,10 @@
 - `project set-distro` takes `distro`, `distro@identity` or `distro identity`. Two builds of one base can be installed, and the first found is not a choice the user made.
   - Without an identity it takes the first found and lists the others.
 - `project set-distro` asks before the base moves to another distro, and `--yes` answers it.
-  - Overlays and environments are built per distro. Another glibc or system library can stop them from working.
-  - It only warns. Finding what depends on the distro would mean scanning the project.
+  - Environments are built per distro. Another glibc or system library can stop them from working.
+  - It only warns about them. Finding every environment would mean scanning the project.
+- `project set-distro` refuses while another pin names the old distro. Such an overlay is run as the root itself or mounted on it, so the project would mix two distros.
+  - The way out is to change the scripts and `lock`, or `unpin`. The new names then hold no pin of the old distro.
   - It changes the base alone. Pins, environments and scripts stay as written.
 - Reconcile never sweeps it, and the scan never produces it.
 - Restore runs it first. Nothing in the manifest graph points at it, since `os` carries no `#DEP:`, and every rebuild needs its path.
@@ -246,6 +257,7 @@
 
 - What asked for an artifact decides where it goes. Depth in the graph decides nothing.
 - A named pin is addressed by identity. Any readable images root satisfies it, and a new copy lands where the store's rule puts it.
+- `--layer` chooses where new copies land, never which copies count. A copy in another layer is the same build, and a second one would only take space.
 - A `path:` pin is a project output. It must exist at exactly the declared path.
 - A copy in an images root is not a substitute. Adopting one would report success while the path stays empty and the script fails at mount time.
 - A build dependency is a closure node no pin names. It is not installed.

@@ -2,6 +2,7 @@ package container
 
 import (
 	"bufio"
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -163,7 +164,7 @@ func imgContribution(imgPath string) (Contribution, *Diagnostic) {
 			Message: fmt.Sprintf("Unable to read overlay env %s.env: %v", imgPath, err),
 		}
 	}
-	c.Unset = sidecar.Unset
+	c.Description, c.Unset = sidecar.Description, sidecar.Unset
 	for _, v := range sidecar.Vars {
 		c.Configs[v.Key] = strings.ReplaceAll(v.Value, "{prefix}", EnvPrefix)
 		if v.Note != "" {
@@ -179,10 +180,11 @@ func imgContribution(imgPath string) (Contribution, *Diagnostic) {
 // ErrEnvLine is the kind of error for a .env with a line that is neither NAME=value, unset NAME, a comment nor blank.
 var ErrEnvLine = errors.New("not a valid .env line")
 
-// EnvSidecar is what a .env holds: the variables it sets, and the names it removes from the paired snapshot.
+// EnvSidecar is what a .env holds: the variables it sets, the names it removes from the paired snapshot, and the overlay's #DESC:.
 type EnvSidecar struct {
-	Vars  []meta.EnvVar
-	Unset []string
+	Vars        []meta.EnvVar
+	Unset       []string
+	Description string
 }
 
 // ReadEnvSidecar reads the .env beside a writable overlay, with {prefix} left intact: substituting it is the caller's job, since a frozen artifact keeps the token and resolves it at load time.
@@ -205,18 +207,18 @@ func ReadEnvSidecarStrict(imgPath string) (EnvSidecar, error) {
 
 func readEnvSidecar(imgPath string) (EnvSidecar, []error, error) {
 	var sidecar EnvSidecar
-	file, err := os.Open(imgPath + ".env")
+	text, err := os.ReadFile(imgPath + ".env")
 	if err != nil {
 		if os.IsNotExist(err) {
 			return sidecar, nil, nil
 		}
 		return sidecar, nil, err
 	}
-	defer file.Close()
 
-	var problems []error
+	description, problems := sidecarDescription(text)
+	sidecar.Description = description
 	setAt, unsetAt := map[string]int{}, map[string]int{}
-	scanner := bufio.NewScanner(file)
+	scanner := bufio.NewScanner(bytes.NewReader(text))
 	for number := 1; scanner.Scan(); number++ {
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" || strings.HasPrefix(line, "#") {
@@ -246,6 +248,29 @@ func readEnvSidecar(imgPath string) (EnvSidecar, []error, error) {
 		return EnvSidecar{}, nil, fmt.Errorf("%s.env: %w", imgPath, err)
 	}
 	return sidecar, problems, nil
+}
+
+// sidecarDescription returns the value of the one #DESC: line in the text of a .env. The line may stand anywhere in the file, and every other comment is skipped.
+func sidecarDescription(text []byte) (description string, problems []error) {
+	const key = "#DESC"
+	first := 0
+	for _, a := range append(notation.Scan(text), notation.Stray(text, key)...) {
+		if a.Key != key {
+			continue
+		}
+		if first > 0 {
+			problems = append(problems, notation.ErrorAt(key, a.Line, "it is written on line %d too, and takes one line", first))
+			continue
+		}
+		first = a.Line
+		value, err := notation.Text(a)
+		if err != nil {
+			problems = append(problems, err)
+			continue
+		}
+		description = value
+	}
+	return description, problems
 }
 
 // parseEnvLine reads one NAME=value line with its ## note, or an unset NAME line. unset is true for the second, and the name is then the Key.
@@ -379,16 +404,15 @@ func cleanOverlayPath(overlay string) string {
 func ResolveOverlayEnv(overlayPath string) (description string, configs, notes map[string]string, diagnostics []Diagnostic) {
 	path := cleanOverlayPath(overlayPath)
 	paths := []string{path}
+	contribution, _ := resolveImage(path)
+	description = contribution.Description
 	if utils.IsImg(path) {
 		if lookup := LookupSnapshot(path); lookup.Path != "" {
 			paths = []string{lookup.Path, path}
-			if rt, err := meta.ReadRuntime(lookup.Path); err == nil {
+			if rt, err := meta.ReadRuntime(lookup.Path); err == nil && description == "" {
 				description = rt.Description
 			}
 		}
-	} else {
-		contribution, _ := resolveImage(path)
-		description = contribution.Description
 	}
 
 	configs, notes, diagnostics = CollectOverlayEnv(paths)

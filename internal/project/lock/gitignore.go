@@ -26,6 +26,7 @@ type gitIgnore struct {
 
 type ignoreRule struct {
 	line    int
+	text    string
 	negate  bool
 	dirOnly bool
 	re      *regexp.Regexp
@@ -38,7 +39,7 @@ func parseIgnore(text []byte) *gitIgnore {
 	ig := &gitIgnore{}
 	for i, line := range bytes.Split(text, []byte("\n")) {
 		if rule, ok := parseIgnoreLine(strings.TrimSuffix(string(line), "\r")); ok {
-			rule.line = i + 1
+			rule.line, rule.text = i+1, trimIgnoreSpace(strings.TrimSuffix(string(line), "\r"))
 			ig.rules = append(ig.rules, rule)
 		}
 	}
@@ -49,19 +50,25 @@ func parseIgnore(text []byte) *gitIgnore {
 //   - The last matching pattern wins.
 //   - Only the path itself is tested. A caller that walks a tree skips an ignored directory, so nothing inside it is asked about.
 func (ig *gitIgnore) Match(rel string, isDir bool) ignoreMatch {
-	result := ignoreNone
+	matched := ig.matching(rel, isDir)
+	switch {
+	case len(matched) == 0:
+		return ignoreNone
+	case matched[len(matched)-1].negate:
+		return ignoreNo
+	}
+	return ignoreYes
+}
+
+// matching returns the rules that match the path, in file order.
+func (ig *gitIgnore) matching(rel string, isDir bool) []ignoreRule {
+	var matched []ignoreRule
 	for _, rule := range ig.rules {
-		if rule.dirOnly && !isDir {
-			continue
-		}
-		if rule.re.MatchString(rel) {
-			result = ignoreYes
-			if rule.negate {
-				result = ignoreNo
-			}
+		if (isDir || !rule.dirOnly) && rule.re.MatchString(rel) {
+			matched = append(matched, rule)
 		}
 	}
-	return result
+	return matched
 }
 
 // Negations lists the 1-based lines that hold a `!` pattern.

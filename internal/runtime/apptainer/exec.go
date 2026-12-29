@@ -74,13 +74,16 @@ func Exec(ctx context.Context, imagePath string, command []string, opts *ExecOpt
 //   - Otherwise a nested launch drops the inherited entries it passes itself, as nestedBindEnv says.
 func bindEnv(opts *ExecOptions) (set, unset []string) {
 	if opts.NoInheritedBinds {
-		return nil, slices.Clone(inheritedBindVars)
+		return nil, slices.Clone(droppedBindVars)
 	}
 	return nestedBindEnv(slices.Concat(opts.Bind, opts.DropBinds))
 }
 
 // inheritedBindVars are the variables apptainer reads binds from. A container's apptainer exports its binds under them.
 var inheritedBindVars = []string{"APPTAINER_BIND", "SINGULARITY_BIND", "APPTAINER_BINDPATH", "SINGULARITY_BINDPATH"}
+
+// droppedBindVars are the variables unset for a launch that takes no bind from the environment: the bind variables, and the ones --mount reads.
+var droppedBindVars = slices.Concat(inheritedBindVars, []string{"APPTAINER_MOUNT", "SINGULARITY_MOUNT"})
 
 // nestedBindEnv returns the bind variables of a nested launch with the entries already in binds removed.
 //   - A path in binds without a host is a path to drop: its inherited bind goes and nothing replaces it.

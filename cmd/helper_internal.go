@@ -1,8 +1,10 @@
 package cmd
 
 import (
+	"cmp"
 	"fmt"
 	"net"
+	"os"
 
 	"github.com/spf13/cobra"
 )
@@ -27,6 +29,11 @@ func init() {
 		helperJobCmd.AddCommand(c)
 	}
 	rootCmd.AddCommand(helperJobCmd)
+}
+
+// linkPath returns what to add to the link: the --url-path value, else $CNT_HELPER_URL_PATH.
+func linkPath(flag string) string {
+	return cmp.Or(flag, os.Getenv("CNT_HELPER_URL_PATH"))
 }
 
 func pickFreePort() (int, error) {

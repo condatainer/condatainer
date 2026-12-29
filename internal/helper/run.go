@@ -774,10 +774,11 @@ func generateWrapper(id, name, cwd, scriptPath, stateDir, account, partition str
 	}
 
 	jobSpec := &scheduler.JobSpec{
-		Name:       "cnt-h-" + name,
-		Command:    body,
-		Specs:      buildHelperScriptSpecs(name, cwd, account, partition, excludeNodes, spec),
-		KeepScript: true,
+		Name:        "cnt-h-" + name,
+		Command:     body,
+		HandlesStop: true,
+		Specs:       buildHelperScriptSpecs(name, cwd, account, partition, excludeNodes, spec),
+		KeepScript:  true,
 	}
 
 	scriptPath, err = scheduler.WriteJobScript(sched.Kind(), jobSpec, stateDir)

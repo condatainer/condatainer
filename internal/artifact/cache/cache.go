@@ -16,8 +16,8 @@ import (
 )
 
 const (
-	FileName      = "cnt-images-v2.json.gz"
-	schemaVersion = 2
+	FileName      = "cnt-images.json.gz"
+	schemaVersion = 1
 )
 
 // Fingerprint identifies one inode generation. Cache hits require every field
@@ -45,6 +45,7 @@ type Record struct {
 	Name         string          `json:"name,omitempty"`
 	Identity     Key             `json:"identity,omitempty"`
 	Equiv        Key             `json:"equiv,omitempty"`
+	Created      time.Time       `json:"created,omitzero"`
 	KeysVerified bool            `json:"keys_verified,omitempty"`
 }
 

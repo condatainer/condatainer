@@ -74,3 +74,26 @@ func TestProjectSetDistroChecksBeforeItAsks(t *testing.T) {
 		t.Errorf("the change was asked about:\n%s", out)
 	}
 }
+
+// The base cannot move away from a distro that another pin names.
+func TestProjectSetDistroKeepsThePinnedDistro(t *testing.T) {
+	root := newProject(t)
+	l := lock.New()
+	l.Pins[lock.BaseKey] = pinOf(vendorArtifact(t, root, "ubuntu24/base", "echo base\n"))
+	l.Pins["ubuntu24/r/4.4.3"] = pinOf(vendorArtifact(t, root, "ubuntu24/r/4.4.3", "echo r\n"))
+	l.Pins["salmon/2.7.0"] = pinOf(vendorArtifact(t, root, "salmon/2.7.0", "echo salmon\n"))
+	if err := lock.Publish(root, l); err != nil {
+		t.Fatal(err)
+	}
+	_, err := run(t, "project", "set-distro", "ubuntu22")
+	if !errors.Is(err, errDistroPinned) || !strings.Contains(err.Error(), "\n  ubuntu24/r/4.4.3") || strings.Contains(err.Error(), "salmon") {
+		t.Errorf("err = %v", err)
+	}
+	if err := checkDistroPins(l, "ubuntu24", "ubuntu24"); err != nil {
+		t.Errorf("another build of the same distro was refused: %v", err)
+	}
+	delete(l.Pins, "ubuntu24/r/4.4.3")
+	if err := checkDistroPins(l, "ubuntu24", "ubuntu22"); err != nil {
+		t.Errorf("a project with only apps was refused: %v", err)
+	}
+}

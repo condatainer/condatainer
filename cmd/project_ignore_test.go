@@ -23,8 +23,31 @@ func TestProjectIgnoreAnchorsPathsAtTheRoot(t *testing.T) {
 	if got, want := ignoreList(t, root), "/data\n/notebooks/\n/src/tmp/*.py\n"; got != want {
 		t.Errorf("list = %q, want %q", got, want)
 	}
-	if out, err := run(t, "project", "ignore", "--list"); err != nil || out != "/data\n/notebooks/\n/src/tmp/*.py\n" {
-		t.Errorf("--list = %q, %v", out, err)
+}
+
+// The list has a row for each rule that leaves something out, of .gitignore and of project ignore.
+func TestProjectIgnoreList(t *testing.T) {
+	root := newProject(t)
+	if out, err := runConsole(t, "project", "ignore", "--list"); err != nil || !strings.Contains(out, "Nothing is left out.") {
+		t.Errorf("err = %v, empty list:\n%s", err, out)
+	}
+	for _, file := range []string{"data/a.sh", "old/b.sh", "runs/1/tmp/x.sh", "runs/2/tmp/x.sh", "src/tmp/c.sh", "src/tmp/d.sh", "z/e.sh"} {
+		writeScript(t, root, file, "run\n")
+	}
+	writeScript(t, root, ".gitignore", "data/\n/runs/*/tmp/\n")
+	if _, err := run(t, "project", "ignore", "old/", "src/tmp/*.sh", "z/*.sh", "gone/"); err != nil {
+		t.Fatal(err)
+	}
+	out, err := run(t, "project", "ignore", "--list")
+	want := "IGNORED       MATCHES  BY\n" +
+		"data/         1        .gitignore\n" +
+		"old/          1        project ignore\n" +
+		"runs/*/tmp/   2        .gitignore\n" +
+		"src/tmp/*.sh  2        project ignore\n" +
+		"z/*.sh        1        project ignore\n" +
+		"gone/         0        project ignore\n"
+	if err != nil || out != want {
+		t.Errorf("err = %v, got:\n%s\nwant:\n%s", err, out, want)
 	}
 }
 

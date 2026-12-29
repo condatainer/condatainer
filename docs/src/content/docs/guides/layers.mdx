@@ -1,0 +1,191 @@
+---
+title: Layers and Store
+description: Which folders hold overlays, where a new one goes, and how to keep several builds of one name.
+---
+
+import { FileTree } from '@astrojs/starlight/components';
+import LayersDiagram from '../../../assets/layers.svg';
+
+CondaTainer can keep overlays in more than one folder: a personal one, one for a group, and one for the whole site. Each of these folders is called a **layer**. Overlays from every layer can be used together, so nobody has to build what is already there.
+
+Inside a layer, the **store** keeps extra builds of a name. See [Several builds of one name](#several-builds-of-one-name).
+
+## Layers
+
+Which layers there are depends on how CondaTainer was installed:
+
+<LayersDiagram />
+
+- **`cnt-root`** is the main install: the install folder, or `$CNT_ROOT`.
+- **`extra-root`** is the folder of a group that uses a [site install](../deployment/site_install.md): `$CNT_EXTRA_ROOT`.
+- **`user`** is a personal folder: `$SCRATCH/condatainer`. Without `$SCRATCH`, it is `~/.local/share/condatainer`. Overlays in that folder are also found when `$SCRATCH` is set.
+
+To see the layers of an install:
+
+```bash
+condatainer config paths
+```
+
+Under `Images`, each line is the overlay folder of a layer. `target` marks the one that new overlays go to.
+
+### Which copy is used
+
+The same overlay can be in several layers. CondaTainer uses the first one it finds, in this order: `user`, `extra-root`, `cnt-root`. A personal copy is used instead of a shared one, and only for the person who has it.
+
+### Where a new overlay goes
+
+`create` saves to the first layer with write access, in this order: `extra-root`, `cnt-root`, `user`. Shared layers come first, so one build serves the whole group.
+
+An overlay that is already in any layer is not built again.
+
+### Choose the layer
+
+To choose the layer, add `-l` with its name or its short form: `user` (`u`), `extra-root` (`e`) or `cnt-root` (`r`).
+
+```bash
+condatainer create -l user salmon/2.7.0   # Build a personal copy
+condatainer list -l extra-root            # List the overlays of the group
+condatainer remove -l user salmon/2.7.0   # Remove only the personal copy
+```
+
+With `-l`, `create` looks only in that layer, so a personal copy of a shared overlay can be built.
+
+Each layer also has its own settings. See [Choose the layer](config.md#choose-the-layer) in Configuration.
+
+## Update an overlay
+
+To build an installed overlay again, for example to get newer libraries:
+
+```bash
+condatainer create --update salmon/2.7.0
+```
+
+The new build replaces the old one in the same layer. Without write access to that layer, the new build goes where a new overlay would go. To choose the layer, add `-l`.
+
+You can update while jobs are using the overlay:
+
+| The old build is | What happens to it |
+|---|---|
+| Not in use | It is deleted. |
+| In use | It moves into the store, and running jobs keep using it. |
+
+- When the overlay is in use and the new build would be exactly the same, the update stops. There is nothing to replace.
+- To protect an overlay from updates and removal, make its file read-only with `chmod a-w`.
+
+To keep the old build in any case, see [Keep the old build](#keep-the-old-build).
+
+## Several builds of one name
+
+Two builds of `salmon/2.7.0` can differ, for example when Conda installed newer libraries for the second one. Each has its own [identity](identity.md), a code that names exactly that build.
+
+In each layer, one build is the **default**. The other builds are in the **store**, a folder beside it:
+
+<FileTree>
+
+- images/ the overlays of one layer
+  - {'salmon--2.7.0.sqf'} the default, `salmon/2.7.0`
+  - {'grch38--salmon--2.7.0--gencode47-k31.sqf'}
+  - store/ the other builds
+    - {'salmon--2.7.0@4c1f09d2ab37.sqf'} `salmon/2.7.0@4c1f09d2ab37`
+    - {'salmon--2.7.0@b81e6d20f3c5.sqf'} `salmon/2.7.0@b81e6d20f3c5`
+
+</FileTree>
+
+The name `salmon/2.7.0` means the default. To name a build in the store, add `@` and the start of its identity.
+
+These commands put a build in the store:
+
+- `create --store` puts the new build there.
+- `create --update` moves the old build there, when it is in use.
+- `store use` moves the old default there, when another build becomes the default.
+- `store add` copies an overlay file there.
+- `project restore` puts a build there, when another build is already the default.
+
+A [project](project.mdx) uses the exact builds it recorded, in the store or not.
+
+### List the builds
+
+```bash
+condatainer store list                # Every build, by layer
+condatainer store list salmon/2.7.0   # Only names that contain salmon/2.7.0
+```
+
+```text
+════════════════════ /shared/condatainer/images (cnt-root) ═════════════════════
+BUILD                                           EQUIV     CREATED
+grch38/salmon/2.7.0/gencode47-k31@786ce4b4d384  ee6f0aff  2026-10-02 14:55
+salmon/2.7.0@97ad81617e41                       21ebd057  2026-09-23 12:10
+salmon/2.7.0@b81e6d20f3c5  (store)              7d03c9ae  2026-12-27 16:18
+salmon/2.7.0@4c1f09d2ab37  (store)              21ebd057  2026-11-05 09:32
+```
+
+- No mark: the build that the name means.
+- `(store)`: a build in the store.
+- `(shadowed)`: the default of its layer, but a layer that is searched earlier has the same name.
+
+Two builds of one name with the same `EQUIV` value are [equivalent](identity.md): they can replace each other. Here, that is the default and `4c1f09d2ab37`.
+
+`CREATED` is when the build was made. The default comes first, then the builds in the store, newest first. To see everything about one build:
+
+```bash
+condatainer inspect salmon/2.7.0@b81e6d20f3c5
+```
+
+### Change the default
+
+```bash
+condatainer store use salmon/2.7.0@4c1f09d2ab37 -l cnt-root
+```
+
+- Give the layer that the build is in, as `store list` shows it.
+- The first characters of the identity are enough, when only one build starts with them.
+- The old default moves into the store, so you can change back.
+- In a shared layer, the default changes for everyone who uses it.
+
+### Keep the old build
+
+To try a new build before you use it, put it in the store first:
+
+```bash
+condatainer create --store -l cnt-root salmon/2.7.0     # The default does not change
+condatainer store list salmon/2.7.0                     # Find the identity of the new build
+condatainer store use salmon/2.7.0@<identity> -l cnt-root
+```
+
+### Other store commands
+
+```bash
+condatainer store path salmon/2.7.0@4c1f09d2ab37                 # Print where its file is
+condatainer store add ./salmon.sqf -l user                       # Copy a file you have into the store
+condatainer store validate                                       # Check the builds in the store
+condatainer store remove salmon/2.7.0@4c1f09d2ab37 -l cnt-root   # Delete one build
+```
+
+`store validate` checks the records in each file. To check every file inside as well, which is slower, add `--payload`.
+
+## Delete unused builds
+
+Old builds in the store take up space. `store gc` finds the ones that nobody has used for 30 days:
+
+```bash
+condatainer store gc                         # Only show what can be deleted
+condatainer store gc -l cnt-root             # Delete from this layer, after asking
+condatainer store gc -l cnt-root --grace 60  # Only those not used for 60 days
+```
+
+It deletes only from the store, never the default build of a name. It also keeps:
+
+- A build that is in use.
+- A build whose file you made read-only with `chmod a-w`.
+- A file that it cannot check. It shows a warning, and `condatainer store remove` deletes it.
+
+:::note[How it knows that a build is unused]
+`store gc` looks at the access time of the file, which is when it was last read. This is not always when the build was last used:
+
+- Other commands read the file too, such as `inspect`, `store validate`, and the first `store list` of each person. In a shared layer, an unused build can be kept much longer than 30 days.
+- Some file systems do not record access times. There, `store gc` counts from the last change to the file and shows `last changed`, so a build that is used every day can look unused. Protect the builds you need with `chmod a-w`.
+:::
+
+To change the 30 days, set `store_gc_grace` in the [configuration](config.md).
+
+A build that a project uses can be deleted too. To install it again, run `condatainer project restore` in the project.

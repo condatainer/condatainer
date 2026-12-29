@@ -28,6 +28,7 @@ func newProjectRestoreCmd() *cobra.Command {
 		noPrebuilt    bool
 		keepBuildDeps bool
 		replace       bool
+		layer         string
 		only          string
 		inputs        []string
 		usageFlag     bool
@@ -41,6 +42,7 @@ Name pins, as ` + "`project list`" + ` shows them, to restore only those.
 
 Where an overlay goes:
 - A named pin is installed under its name. A path pin goes to its own path.
+- -l chooses the layer for new ones. One installed in any layer is reused.
 - A path that already holds a different file is left unless --replace.
 
 How it is made:
@@ -51,6 +53,7 @@ How it is made:
 An overlay that cannot be restored is skipped, and the command then fails.`,
 		Example: `  condatainer project restore                   # Every pin
   condatainer project restore star/2.7.11b      # One pin and what it needs
+  condatainer project restore -l user           # Install into your own layer
   condatainer project restore --input crx=cellranger-9.0.1.tar.gz cellranger/9.0.1`,
 		Args:         cobra.ArbitraryArgs,
 		SilenceUsage: true,
@@ -75,6 +78,14 @@ An overlay that cannot be restored is skipped, and the command then fails.`,
 				SkipPrebuilt: noPrebuilt, KeepBuildDeps: keepBuildDeps,
 				Replace: replace, Pins: pins, Only: only, Inputs: overrides, SubmitJobs: scheduler.Enabled(), Usage: usageFlag,
 			}
+			if layer != "" {
+				if opts.Layer, err = config.ParseDataLayer(layer); err != nil {
+					return err
+				}
+				if opts.ImagesDir, err = config.GetWritableImagesDirIn(opts.Layer); err != nil {
+					return err
+				}
+			}
 			if build.CanAsk() {
 				opts.Ask = build.AskInputs
 			}
@@ -82,11 +93,11 @@ An overlay that cannot be restored is skipped, and the command then fails.`,
 			if dryRun {
 				plan := restore.Compute(root, current, opts)
 				restore.MarkJobs(cmd.Context(), root, plan, opts)
-				return reportPlan(cmd, plan, keepBuildDeps, jsonOutput)
+				return reportPlan(cmd, plan, restoreImagesDir(opts), keepBuildDeps, jsonOutput)
 			}
 			if !jsonOutput && !utils.QuietMode {
 				opts.Show = func(plan *restore.Plan) {
-					writeRestorePlan(cmd.OutOrStdout(), plan, restoreImagesDir(), keepBuildDeps)
+					writeRestorePlan(cmd.OutOrStdout(), plan, restoreImagesDir(opts), keepBuildDeps)
 				}
 			}
 			usage.Configure(usage.KindCreate, usageFlag)
@@ -112,6 +123,7 @@ An overlay that cannot be restored is skipped, and the command then fails.`,
 	cmd.Flags().StringArrayVar(&inputs, "input", nil, "Take an input from NAME=VALUE, a link or a file, and build from it (repeatable)")
 	cmd.Flags().BoolVar(&replace, "replace", false,
 		"Overwrite a project file that differs from its pin")
+	layerFlag(cmd, &layer, "Install new overlays into this layer", "")
 	// Set by the job a submitted rebuild runs, so it produces exactly what it
 	// was sent for. Nothing a person types.
 	cmd.Flags().StringVar(&only, "only", "", "Restore one recorded overlay and its dependencies")
@@ -138,7 +150,7 @@ func typedPins(root string, current *lock.Lock, args []string) ([]string, error)
 }
 
 // reportPlan prints a --dry-run plan and fails if it could not run.
-func reportPlan(cmd *cobra.Command, plan *restore.Plan, keepBuildDeps, jsonOutput bool) error {
+func reportPlan(cmd *cobra.Command, plan *restore.Plan, dir string, keepBuildDeps, jsonOutput bool) error {
 	switch {
 	case jsonOutput:
 		if err := writeRestore(cmd, plan, nil); err != nil {
@@ -149,7 +161,7 @@ func reportPlan(cmd *cobra.Command, plan *restore.Plan, keepBuildDeps, jsonOutpu
 			utils.PrintError("%s", problem)
 		}
 	default:
-		writeRestorePlan(cmd.OutOrStdout(), plan, restoreImagesDir(), keepBuildDeps)
+		writeRestorePlan(cmd.OutOrStdout(), plan, dir, keepBuildDeps)
 		fmt.Fprintln(cmd.OutOrStdout(), "Dry run: nothing was built, pulled or submitted.")
 	}
 	if !plan.Complete() {
@@ -159,7 +171,10 @@ func reportPlan(cmd *cobra.Command, plan *restore.Plan, keepBuildDeps, jsonOutpu
 }
 
 // restoreImagesDir is the images directory a restore installs a name pin into, or "".
-func restoreImagesDir() string {
+func restoreImagesDir(opts restore.Options) string {
+	if opts.ImagesDir != "" {
+		return opts.ImagesDir
+	}
 	dir, err := config.GetWritableImagesDir()
 	if err != nil {
 		return ""

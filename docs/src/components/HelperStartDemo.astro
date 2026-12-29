@@ -128,6 +128,17 @@
 			</div>
 		</div>
 	</div>
+
+	<div class="hsd-backdrop" data-confirm hidden>
+		<div class="hsd-modal" role="dialog" aria-label="Confirm">
+			<div class="hsd-modal-head" data-confirm-title></div>
+			<div class="hsd-question" data-confirm-message></div>
+			<div class="hsd-modal-foot">
+				<button type="button" class="hsd-btn" data-confirm-cancel>Cancel</button>
+				<button type="button" class="hsd-btn hsd-danger" data-confirm-ok></button>
+			</div>
+		</div>
+	</div>
 </div>
 
 <style is:global>
@@ -486,6 +497,10 @@
 	.hsd-modal-head {
 		font-size: 14px;
 		font-weight: 600;
+	}
+	.hsd-question {
+		font-size: 13px;
+		line-height: 1.5;
 	}
 	.hsd-modal-foot {
 		display: flex;
@@ -851,8 +866,8 @@
 
 	const ICON_COPY = '<svg viewBox="0 -960 960 960" aria-hidden="true"><path d="M360-240q-33 0-56.5-23.5T280-320v-480q0-33 23.5-56.5T360-880h360q33 0 56.5 23.5T800-800v480q0 33-23.5 56.5T720-240H360Zm0-80h360v-480H360v480ZM200-80q-33 0-56.5-23.5T120-160v-560h80v560h440v80H200Zm160-240v-480 480Z"/></svg>';
 	const ICON_CHECK = '<svg viewBox="0 -960 960 960" aria-hidden="true"><path d="M382-240 154-468l57-57 171 171 367-367 57 57-424 424Z"/></svg>';
-	const ICON_LINK = '<svg viewBox="0 -960 960 960" aria-hidden="true"><path d="M318-120q-82 0-140-58t-58-140q0-40 15-76t43-64l134-133 56 56-134 134q-17 17-25.5 38.5T200-318q0 49 34.5 83.5T318-200q23 0 45-8.5t39-25.5l133-134 57 57-134 133q-28 28-64 43t-76 15Zm79-220-57-57 223-223 57 57-223 223Zm251-28-56-57 134-133q17-17 25-38t8-44q0-50-34-85t-84-35q-23 0-44.5 8.5T558-726L425-592l-57-56 134-134q28-28 64-43t76-15q82 0 139.5 58T839-641q0 39-14.5 75T782-502L648-368Z"/></svg>';
 	const ICON_REPLAY = '<svg viewBox="0 -960 960 960" aria-hidden="true"><path d="M480-80q-75 0-140.5-28.5t-114-77q-48.5-48.5-77-114T120-440h80q0 117 81.5 198.5T480-160q117 0 198.5-81.5T760-440q0-117-81.5-198.5T480-720h-6l62 62-56 58-160-160 160-160 56 58-62 62h6q75 0 140.5 28.5t114 77q48.5 48.5 77 114T840-440q0 75-28.5 140.5t-77 114q-48.5 48.5-114 77T480-80Z"/></svg>';
+	const ICON_QUESTION = '<svg viewBox="0 -960 960 960" aria-hidden="true"><path d="M424-320q0-81 14.5-116.5T500-514q41-36 62.5-62.5T584-637q0-41-27.5-68T480-732q-51 0-77.5 31T365-638l-103-44q21-64 77-111t141-47q105 0 161.5 58.5T698-641q0 50-21.5 85.5T609-475q-49 47-59.5 71.5T539-320H424Zm56 240q-33 0-56.5-23.5T400-160q0-33 23.5-56.5T480-240q33 0 56.5 23.5T560-160q0 33-23.5 56.5T480-80Z" /></svg>';
 	const ICON_DELETE = '<svg viewBox="0 -960 960 960" aria-hidden="true"><path d="M280-120q-33 0-56.5-23.5T200-200v-520h-40v-80h200v-40h240v40h200v80h-40v520q0 33-23.5 56.5T680-120H280Zm400-600H280v520h400v-520ZM360-280h80v-360h-80v360Zm160 0h80v-360h-80v360ZM280-720v520-520Z"/></svg>';
 
 	const ACTIVE = ['pending', 'starting', 'running'];
@@ -870,6 +885,24 @@
 		button.title = title;
 		button.innerHTML = svg;
 		return button;
+	}
+
+	// onSecondClick runs action when the button is clicked twice within 3 seconds. The first click shows ask in place of its content.
+	function onSecondClick(button: HTMLButtonElement, ask: string, action: () => void) {
+		const content = button.innerHTML;
+		let timer = 0;
+		button.addEventListener('click', () => {
+			if (timer) {
+				clearTimeout(timer);
+				action();
+				return;
+			}
+			button.innerHTML = ask;
+			timer = window.setTimeout(() => {
+				timer = 0;
+				button.innerHTML = content;
+			}, 3000);
+		});
 	}
 
 	function stamp() {
@@ -1006,10 +1039,13 @@
 				if (managerTab === 'installed') {
 					const remove = iconButton(ICON_DELETE, 'hsd-btn hsd-flat hsd-flat-danger', 'Remove');
 					remove.addEventListener('click', () => {
-						installed.splice(installed.indexOf(offered.name), 1);
-						renderList();
-						renderManager();
-						renderHistory();
+						const message = `Remove helper "${offered.name}" from the user layer? A helper already running keeps its own copy.`;
+						askConfirm('Remove helper', message, 'Remove', () => {
+							installed.splice(installed.indexOf(offered.name), 1);
+							renderList();
+							renderManager();
+							renderHistory();
+						});
 					});
 					row.append(remove);
 				} else if (added) {
@@ -1041,6 +1077,22 @@
 				renderManager();
 			});
 		}
+		const confirmBox = q('[data-confirm]');
+		let confirmed = () => {};
+		// askConfirm opens the dialog, and runs action when its red button is clicked.
+		function askConfirm(title: string, message: string, label: string, action: () => void) {
+			q('[data-confirm-title]').textContent = title;
+			q('[data-confirm-message]').textContent = message;
+			q('[data-confirm-ok]').textContent = label;
+			confirmed = action;
+			confirmBox.hidden = false;
+		}
+		q('[data-confirm-cancel]').addEventListener('click', () => (confirmBox.hidden = true));
+		q('[data-confirm-ok]').addEventListener('click', () => {
+			confirmBox.hidden = true;
+			confirmed();
+		});
+
 		q('[data-manage]').addEventListener('click', openManager);
 		q('[data-hm-close]').addEventListener('click', () => (manager.hidden = true));
 
@@ -1119,7 +1171,7 @@
 					env.value = entry.overlay;
 					show('start');
 				});
-				remove.addEventListener('click', () => {
+				onSecondClick(remove, ICON_QUESTION, () => {
 					history.splice(history.indexOf(entry), 1);
 					renderHistory();
 				});
@@ -1137,20 +1189,22 @@
 		}
 
 		q('[data-clear-finished]').addEventListener('click', () => {
-			for (let i = history.length - 1; i >= 0; i--) if (!ACTIVE.includes(history[i].status)) history.splice(i, 1);
-			renderHistory();
+			const total = history.filter((entry) => !ACTIVE.includes(entry.status)).length;
+			if (total === 0) return;
+			const message = `Remove ${total} finished ${total === 1 ? 'entry' : 'entries'} from history? This cannot be undone.`;
+			askConfirm('Clear finished history', message, 'Clear', () => {
+				for (let i = history.length - 1; i >= 0; i--) if (!ACTIVE.includes(history[i].status)) history.splice(i, 1);
+				renderHistory();
+			});
 		});
 
 		function launch(name: string, cpus: string, mem: string, hours: number, gpu: string, overlay: string) {
 			const id = `${name}-${stamp()}-${next++}`;
-			const url = `http://${id}.localhost:13182/`;
-			const stable = `http://${name}.localhost:13182/`;
-			const firstOfName = ![...jobs.children].some((card) => (card as HTMLElement).dataset.name === name);
+			const url = `http://localhost:41237/h/${id}/`;
 				const entry: Entry = { name, status: 'pending', node: '—', cwd: '/home/you/project', ended: '—', cpus, mem, hours, gpu, overlay, timers: [] };
 			history.unshift(entry);
 
 			const card = el('div', 'hsd-card');
-			card.dataset.name = name;
 
 			const top = el('div', 'hsd-card-top');
 			const state = badge('pending');
@@ -1167,7 +1221,7 @@
 		const access = el('div', 'hsd-access');
 			const link = el('div', 'hsd-link');
 			link.title = url;
-			link.append(el('span', 'hsd-link-text', url), el('span', 'hsd-link-ext', '↗'));
+			link.append(el('span', 'hsd-link-text', url.replace('http://', '')), el('span', 'hsd-link-ext', '↗'));
 			const copy = iconButton(ICON_COPY, 'hsd-btn hsd-icon-btn', 'Copy URL');
 			copy.addEventListener('click', () => {
 				navigator.clipboard?.writeText(url).catch(() => {});
@@ -1175,7 +1229,6 @@
 				setTimeout(() => (copy.innerHTML = ICON_COPY), 1200);
 			});
 			access.append(link, copy);
-			if (firstOfName) access.append(iconButton(ICON_LINK, 'hsd-btn hsd-icon-btn', stable));
 			access.hidden = true;
 
 			const stop = el('button', 'hsd-btn hsd-danger hsd-stop', 'Stop') as HTMLButtonElement;
@@ -1208,7 +1261,7 @@
 					renderHistory();
 				}, 1800),
 			);
-			stop.addEventListener('click', () => {
+			onSecondClick(stop, 'Confirm?', () => {
 				entry.timers.forEach(clearTimeout);
 				entry.status = 'done';
 				entry.ended = 'just now';

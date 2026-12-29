@@ -90,7 +90,7 @@
 - The snapshot's own `.cnt` metadata is not carried. The new archive gets its own.
 - Its variables are carried, with the `.env`'s over them. A new `.img` has no `.env` that holds them.
   - They are written as `NAME=value` lines, a value quoted only when it holds `##`, has a blank at an end or starts with a quote. A read gives every value back.
-- Its description is kept unless one is given, for the same reason.
+- Its description is kept unless `-d` or the `.env`'s `#DESC:` gives one, for the same reason.
 - The manifest records `fuse-overlayfs`'s version with the other tools, since it decides the merged content.
 - The extra FUSE processes run in the same namespace as the mount, and are killed when the pack ends. Otherwise the namespace would never end.
 

@@ -300,8 +300,8 @@ func TestFreezingOverASnapshotDropsWhatTheEnvUnsets(t *testing.T) {
 	}
 }
 
-// A freeze over a snapshot keeps its description unless one is given, and an
-// empty one clears it.
+// A freeze over a snapshot keeps its description unless the .env or the caller
+// gives one. The caller's wins, and an empty one clears it.
 func TestFreezingOverASnapshotKeepsItsDescription(t *testing.T) {
 	requireSquashfs(t)
 	requireStacking(t)
@@ -309,10 +309,13 @@ func TestFreezingOverASnapshotKeepsItsDescription(t *testing.T) {
 
 	dir := artifactDir(t)
 	snapshot := filepath.Join(dir, "env.sqf")
-	freeze := func(file string, description *string, beneath string) string {
+	freeze := func(file, env string, description *string, beneath string) string {
 		t.Helper()
 		img := newImage(t, "cd upper\nmkdir cnt_env")
 		writeInto(t, img, "/upper/cnt_env", file, "x\n")
+		if err := os.WriteFile(img+".env", []byte(env), 0o644); err != nil {
+			t.Fatal(err)
+		}
 		target := filepath.Join(dir, file+".sqf")
 		if _, err := Freeze(context.Background(), Options{
 			Image: img, Target: target, CompressArgs: "-comp zstd", Description: description, Snapshot: beneath,
@@ -333,13 +336,16 @@ func TestFreezingOverASnapshotKeepsItsDescription(t *testing.T) {
 	}
 
 	first, none := "analysis", ""
-	if got := freeze("a", &first, ""); got != first {
+	if got := freeze("a", "#DESC: not this\n", &first, ""); got != first {
 		t.Fatalf("description = %q, want %q", got, first)
 	}
-	if got := freeze("b", nil, snapshot); got != first {
+	if got := freeze("b", "", nil, snapshot); got != first {
 		t.Errorf("description = %q, want the snapshot's %q", got, first)
 	}
-	if got := freeze("c", &none, snapshot); got != "" {
+	if got := freeze("c", "#DESC: from the .env\n", nil, snapshot); got != "from the .env" {
+		t.Errorf("description = %q, want the one of the .env", got)
+	}
+	if got := freeze("d", "", &none, snapshot); got != "" {
 		t.Errorf("description = %q, want none", got)
 	}
 }

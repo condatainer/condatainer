@@ -20,7 +20,7 @@ func writeShowSource(t *testing.T) {
 	t.Helper()
 	root := t.TempDir()
 	for path, content := range map[string]string{
-		"recipes/ref/idx-template": "#!/bin/bash\n#DESC: Index {{v}}\n#TYPE: data\n#LICENSE: MIT\n#TARGET: ref/idx/{{v}}/k{{k}}\n#PH: v values=9..1 default=3\n#PH: k values=31,*\n#DEP: idx/{{v}}\n#NCPU: 16\n#INPUT: f arch=noarch prompt='The link of {{v}}'\n#ENV: IDX value={prefix} desc='Index {{v}}'\necho $CNT_BUILD_PREFIX $CNT_BUILD_INPUT_f\n",
+		"recipes/ref/idx-template": "#!/bin/bash\n#DESC: Index {{v}}\n#TYPE: data\n#LICENSE: MIT\n#TARGET: ref/idx/{{v}}/k{{k}}\n#PH: v values=9..1 default=3\n#PH: k values=31,*\n#DEP: idx/{{v}}\n#DEP: other/1.0\n#NCPU: 16\n#INPUT: f arch=noarch prompt='The link of {{v}}'\n#ENV: IDX value={prefix} desc='Index {{v}}'\necho $CNT_BUILD_PREFIX $CNT_BUILD_INPUT_f\n",
 		"recipes/ref/alt-template": "#!/bin/bash\n#TYPE: data\n#TARGET: ref/alt/{{v}}\n#PH: v values=2,1\necho $CNT_BUILD_PREFIX\n",
 		"recipes/other/1.0":        "#!/bin/bash\necho $CNT_BUILD_PREFIX\n",
 		"recipes/other/2.0":        "#!/bin/bash\necho $CNT_BUILD_PREFIX\n",
@@ -122,9 +122,9 @@ func TestShowPrintsATemplateAndAVariant(t *testing.T) {
 		want, omit []string
 	}{
 		{"ref/idx-template",
-			[]string{"Name:          ref/idx-template", "Builds:        ref/idx/{{v}}/k{{k}}", "v (9), default 3:", "9, 8, 7, 6, 5, 4, 3, 2, 1", "k (1):", "31, *", "idx/{{v}}", "16 CPUs", "The link of {{v}}", "IDX={prefix}", "MIT", "src"}, nil},
+			[]string{"Name:          ref/idx-template", "Builds:        ref/idx/{{v}}/k{{k}}", "v (9), default 3:", "9..1", "k (1):", "31, *", "idx/{{v}}", "16 CPUs", "The link of {{v}}", "IDX={prefix}", "MIT", "src"}, nil},
 		{"ref/idx/3/k25",
-			[]string{"Name:          ref/idx-template", "Builds:        ref/idx/3/k25", "Index 3", "idx/3", "The link of 3"}, []string{"Values", "{{"}},
+			[]string{"Name:          ref/idx-template", "Builds:        ref/idx/3/k25", "Index 3", "Depends on:    idx/3\n                 other/1.0\n", "The link of 3"}, []string{"Values", "{{"}},
 		{"other/1.0", []string{"Name:          other/1.0", "no"}, []string{"Builds:", "Values", "Build", "Environment"}},
 	} {
 		out, err := captureStdout(t, func() error { return runShow(showCmd, []string{tc.name}) })

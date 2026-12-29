@@ -17,7 +17,7 @@ func TestBuildDropsInheritedBinds(t *testing.T) {
 	if err := os.WriteFile(script, []byte("#!/bin/sh\nenv\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range inheritedBindVars {
+	for _, name := range droppedBindVars {
 		t.Setenv(name, "/x")
 	}
 
@@ -31,7 +31,7 @@ func TestBuildDropsInheritedBinds(t *testing.T) {
 
 	build := run("build")
 	exec := run("exec")
-	for _, name := range inheritedBindVars {
+	for _, name := range droppedBindVars {
 		if strings.Contains(build, name+"=") {
 			t.Errorf("build kept %s", name)
 		}

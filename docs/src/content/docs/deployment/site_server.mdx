@@ -7,113 +7,53 @@ import RequestDiagram from '../../../assets/site_server_request.svg';
 import HelperDiagram from '../../../assets/site_server_helper.svg';
 import HelperDetailDiagram from '../../../assets/site_server_helper_detail.svg';
 
-A **site server** gives every user of a cluster the dashboard and [helpers](../guides/helper.mdx) at one web address, such as `https://cnt.example.org/`. A user opens the address, logs in with the site's login, and works.
+A **site server** gives every user of a cluster the dashboard and [helpers](../guides/helper.mdx) at one web address, such as `https://cnt.example.org/`. A user opens the address, signs in with the site's login, and starts apps such as code-server or RStudio as jobs.
 
-This page is for the administrator who runs it. It assumes a working [site install](site_install.md).
-
-:::note
-A user who only needs the dashboard for themselves does not need any of this. `condatainer server start` serves it on a port, and the [helper guide](../guides/helper.mdx) shows how to reach it.
-:::
+This page is for the administrator who sets it up. It needs a working [Site Install](site_install.md) or [Site Install with Modules](site_modules.mdx).
 
 ## How it fits together
 
-A site server has four pieces:
+A site server has four parts:
 
-- **Worker.** The dashboard server of one user, started with `condatainer server worker`. It runs as that user, so jobs, files and SSH all use the user's own rights.
-- **Front.** A web server, such as nginx or Apache. It ends HTTPS, logs the user in, and forwards each request to that user's worker.
-- **Login check.** The program the front asks about each request. It answers with the user's account name, or says there is no valid login.
-- **Starter.** Runs a worker as a user when none is running. It is systemd or a `sudo` rule.
+- **Worker.** The dashboard of one user. It runs as that user, so its jobs and files are the user's own.
+- **Front.** The web server that users reach. It handles HTTPS and passes each request to the worker of the user who sent it. This page uses nginx.
+- **Login check.** The program nginx asks who sent a request. This page uses oauth2-proxy, which works with an OIDC login.
+- **Starter.** It starts a user's worker when a request comes and none is running. This page uses systemd. [Without systemd](#without-systemd), `sudo` can do it.
 
-The front and the worker talk through a Unix socket, such as `/run/condatainer/alice/server.sock`. Only the front's account and `alice` can open it.
-
-Sites differ in how they log users in and how a login name maps to a Unix account. Any front that keeps the rules under [What a front must do](#what-a-front-must-do) works.
-
-### How a helper is reached
-
-<HelperDiagram />
-
-- The job is submitted by the worker as `alice`, so it is alice's job.
-- The web host never runs a helper. Only the worker and the tunnel touch it.
-- The address never names a node or a port. The worker finds both from `<id>`, and only among alice's own runs.
-- A helper job keeps running if its worker exits.
-
-### A helper in detail
-
-<HelperDetailDiagram />
-
-- The run's events are files in the user's state directory. The worker and the job are on different hosts, so both need the same shared disk.
-- A tunnel that drops is opened again. The wait is 30 seconds at first, and doubles after repeated failures, up to 5 minutes.
-- A new worker opens a tunnel for each running helper, from its ready event.
-
-## What the site needs
-
-- **One host** that browsers reach over HTTPS. It runs the front and every worker.
-  - It mounts the same home directories, state directories and CondaTainer install as the login nodes, at the same paths.
-  - It is a submit host: a user can submit, list and cancel jobs there with the scheduler's own commands.
-  - It has memory for one worker per active user.
-- **A way to reach the compute nodes**, as the user: passwordless SSH, the scheduler's exec into a job, or a direct connection. [`helper.connect`](../reference/config.md#helperconnect) chooses one. The default tries SSH, then the scheduler. Only Slurm has the exec, so on PBS and LSF a site needs SSH or a direct connection.
-- **A DNS name and a certificate** for the front. One name is enough, with no wildcard.
-- **A login** the front can check, such as OIDC, SAML, LDAP or PAM, and a rule that maps the login name to the Unix account name.
-- **A local disk for the sockets**, such as `/run`. A Unix socket does not work on NFS.
-
-A helper never runs on this host. Jobs go to the scheduler, and the worker reaches the helper on its compute node.
-
-## 1. Set the address and the idle time
-
-Set the address users open, with the installing account:
-
-```bash
-condatainer config set server.site_url https://cnt.example.org -l r
-```
-
-- `condatainer helper run` and `helper status`, typed on a login node, then print links to this address. Without the setting they start a server of the user's own on a port.
-- They still start one for a helper the site cannot open: one whose app cannot run under a path, or one that runs without a scheduler job.
-- A user who has started their own server with `condatainer server start` gets its links instead, on that login node.
-
-A worker with no request in flight and no running task exits after [`server.worker_idle`](../reference/config.md#serverworker_idle). The default is 30 minutes. `0` never exits. Set it in the site [configuration](../guides/config.md):
-
-```bash
-condatainer config set server.worker_idle 30m -l r
-```
-
-- An open dashboard tab counts as a request in flight. So does a helper tab whose app keeps a connection open, such as code-server.
-- A running helper job goes on after the worker exits, and the next page load starts a new worker.
-- A user's own configuration overrides this.
-
-A worker serves every helper under `/h/<id>/` on the site's address. It shows a helper whose app cannot run under a path as "Not supported", with its Start button disabled.
-
-## 2. Choose a starter
-
-**systemd socket activation**
-
-- systemd starts the worker on the first connection.
-- The front can only connect to sockets.
-- The first request waits on the socket until the worker is ready.
-- Each user needs one enabled unit, from a template.
-- The worker has its own cgroup, with limits and logs per user.
-- It needs systemd.
-
-**`sudo` launcher**
-
-- The login check starts the worker when none answers, with one fixed command as the user.
-- The first request waits in the login check until the socket answers.
-- It needs no setup per user, only one general rule.
-- The worker is in the front's cgroup, so restarting the front kills it and the limits are shared.
-- It works without systemd.
+nginx and the worker talk through a Unix socket, such as `/run/condatainer/alice/server.sock`. Only nginx and `alice` can open it.
 
 <RequestDiagram />
 
-systemd is the smaller trust surface and the better choice. Use `sudo` on a host without systemd.
+A helper is a job on a compute node, never a program on the web host. The worker submits the job as the user, then passes the helper's page on:
 
-Either way, a front that is taken over reaches every active user's worker, so keep the front small.
+<HelperDiagram />
 
-### systemd
+### Security
 
-systemd opens the socket itself and starts the worker when the first connection arrives. Two template units serve every user. `%i` is the user name.
+- A worker has the rights of its user and nothing more. No part of CondaTainer runs as root.
+- nginx and the login check decide who a request belongs to. Whoever controls one of them can act as any user of the site server, so run little else on this host.
+- The dashboard and all helpers of a user share one web address, so they share the browser's cookies and storage. A helper page that shows untrusted content can use the dashboard as that user.
+- The login cookie is removed before a request reaches the worker, so helpers never see it.
 
-`/etc/systemd/system/condatainer@.socket`:
+## Before you start
 
-```ini
+The site server needs one host that:
+
+- browsers reach over HTTPS, with a DNS name and a certificate. One name is enough, with no wildcard.
+- has the same home directories and CondaTainer install as the login nodes, at the same paths.
+- can submit, list and cancel jobs with the scheduler's own commands.
+- can reach the compute nodes as the user. Passwordless SSH works with every scheduler. On Slurm, CondaTainer can also connect through the scheduler. See [`helper.connect`](../reference/config.md#helperconnect).
+- has memory for one worker per active user, about 30 MiB each with the dashboard and a few helpers open. Installing packages into an `env.img` from the dashboard also runs here, and needs much more for a short time.
+
+The login must give a name that can be turned into the user's Unix account, such as `alice@example.org` for `alice`.
+
+Run the steps below as root on this host, unless a step says otherwise. They use `/opt/condatainer` as the install folder.
+
+## 1. Add the systemd units
+
+Two template units serve every user. `%i` stands for the user name.
+
+```ini title="/etc/systemd/system/condatainer@.socket"
 [Unit]
 Description=CondaTainer dashboard socket of %i
 
@@ -128,9 +68,7 @@ DirectoryMode=0755
 WantedBy=sockets.target
 ```
 
-`/etc/systemd/system/condatainer@.service`:
-
-```ini
+```ini title="/etc/systemd/system/condatainer@.service"
 [Unit]
 Description=CondaTainer dashboard of %i
 Requires=condatainer@%i.socket
@@ -139,103 +77,129 @@ After=condatainer@%i.socket
 [Service]
 User=%i
 Environment=CNT_ROOT=/opt/condatainer
-ExecStart=/opt/condatainer/bin/condatainer server worker
+ExecStart=/bin/bash -lc 'exec /opt/condatainer/bin/condatainer server worker'
 ```
 
-- `SocketGroup` is the front's group. `www-data` is the nginx account on Debian and Ubuntu.
-- `SocketMode=0660` lets `alice` and the front connect, and nobody else.
-- A unit has no login environment. Add `Environment=` lines for what the worker needs, such as the `PATH` that holds the scheduler's commands and the scheduler's variables.
-- To bound a worker, add `MemoryMax=`, `CPUQuota=` or `IOWeight=` to the service.
+- `SocketGroup` is the group nginx runs as. It is `www-data` on Debian and Ubuntu, and `nginx` on Red Hat and Rocky Linux.
+- `bash -lc` reads the login files, such as `/etc/profile.d/`, so the worker finds the scheduler's commands and variables such as `$SCRATCH`.
+- To limit each worker, add lines such as `MemoryMax=` and `CPUQuota=` to `[Service]`. Helper jobs are not affected. Leave room for Micromamba, which runs under the same limit when a user installs packages from the dashboard.
 
-Enable one socket per user. This loop enables it for every member of a group:
+With a modules install, use the folders of the modulefile in `[Service]` instead:
 
-```bash
-for u in $(getent group cnt-users | cut -d: -f4 | tr , ' '); do
-  systemctl enable --now "condatainer@$u.socket"
-done
+```ini
+Environment=CNT_ROOT=/shared/condatainer
+Environment=CNT_LIBEXEC=/apps/condatainer-libexec/<libexec-version>
+ExecStart=/bin/bash -lc 'exec /apps/condatainer/<version>/bin/condatainer server worker'
 ```
 
-A user with no enabled socket has no worker. `systemctl status condatainer@alice.service` shows the worker of `alice`, and `journalctl -u condatainer@alice.service` shows what it printed.
+## 2. Open a socket for each user
 
-### sudo
-
-The login check runs one command as the user, and the command starts the worker. The command is `condatainer server launch DIR`. It starts the worker as the user in the background unless one already answers, then returns when the socket answers.
-
-**1. A group of the users who may log in.**
+Only a user with an enabled socket can use the site server. Use a group that holds these users, or make one:
 
 ```bash
 groupadd cnt-users
 usermod -aG cnt-users alice
 ```
 
-**2. A sudoers rule.** In `/etc/sudoers.d/cnt`, check it with `visudo -c -f /etc/sudoers.d/cnt`:
-
-```
-# The front's account may run one command, as the members of cnt-users only.
-# always_set_home gives the worker the user's home, not the front's.
-Defaults:www-data always_set_home
-www-data ALL=(%cnt-users) NOPASSWD: /opt/condatainer/bin/condatainer server launch /run/condatainer
-```
-
-- `%cnt-users` is sudoers notation for the group `cnt-users`. In the position after `ALL=`, it lists the users the front may run as: the members of that group.
-- Root and system accounts are not members, so the front cannot run anything as them.
-- The rule names the whole command line. The front cannot run another command, or another folder, as any user.
-
-**3. The socket folders.** The worker runs as the user and cannot give a folder to the front's group, so root makes them:
+Then enable a socket for every member:
 
 ```bash
-install -d -o root -g root -m 0755 /run/condatainer
-install -d -o alice -g www-data -m 2750 /run/condatainer/alice
+systemctl daemon-reload
+for u in $(getent group cnt-users | cut -d: -f4 | tr , ' '); do
+  systemctl enable --now "condatainer@$u.socket"
+done
 ```
 
-- `/run/condatainer` is `root` with mode 0755, because the workers run as the users and the front is another account.
-- Each user's folder belongs to the user, with the front's group and mode 2750. The `2` is the setgid bit, so the socket inside takes the front's group and is opened to it.
-- Only the user names are visible in `/run/condatainer`.
-- `/run` is cleared at boot, so make the folders from a `tmpfiles.d` line or a start script.
-
-**4. The front runs the command.** For each request that has a valid login, the login check connects to that user's socket. If none answers, it runs this and waits for it to finish:
+For a new user later, enable that one socket. To remove a user, disable the socket and stop the worker:
 
 ```bash
-sudo -n -u alice /opt/condatainer/bin/condatainer server launch /run/condatainer
+systemctl enable --now condatainer@alice.socket   # Add alice
+
+systemctl disable --now condatainer@alice.socket  # Remove alice
+systemctl stop condatainer@alice.service
 ```
 
-If it fails, the login check must not answer 200. Launches that run together leave one worker.
+## 3. Set up the login check
 
-A worker that exits on idle between the login check's test and the forwarded request gives one error page. Reloading the page starts a new worker.
+Install [oauth2-proxy](https://oauth2-proxy.github.io/oauth2-proxy/) and register it with the site's login as an OIDC client. The callback address is `https://cnt.example.org/oauth2/callback`.
 
-## What a front must do
+A site with only LDAP or SAML can put [Keycloak](https://www.keycloak.org/) in front of it, which offers OIDC. If the login asks for a second factor, such as Duo, the site server is covered too.
 
-This is the whole contract between a front and CondaTainer. A front that keeps it works with either starter.
+```toml title="/etc/oauth2-proxy.cfg"
+provider = "oidc"
+oidc_issuer_url = "https://login.example.org"
+client_id = "<client-id>"
+client_secret = "<client-secret>"
+cookie_secret = "<cookie-secret>"
+redirect_url = "https://cnt.example.org/oauth2/callback"
+http_address = "127.0.0.1:4180"
+email_domains = [ "example.org" ]
+upstreams = [ "static://202" ]
+set_xauthrequest = true
+skip_provider_button = true
+scope = "openid email profile"
+```
 
-- Log the user in, and map the login to a Unix account. Refuse a login that maps to no account, to root, or to a user id below the site's minimum.
-- Forward each request to that user's socket and to no other.
-- Serve the worker at the root of one HTTPS address, with the front ending TLS. Send `X-Forwarded-Proto: https`.
-- Forward HTTP and WebSocket. Pass `Host` unchanged, and do not buffer event streams.
-- Remove what the front used to log the user in, such as its session cookie and any `Authorization` header, before it forwards. A helper app never sees them.
+- `openssl rand -base64 32 | tr -- '+/' '-_'` makes a cookie secret.
+- `set_xauthrequest` gives nginx the name of the user.
 
-Keep the front's secrets readable only by its own account (mode 0600).
+The file holds secrets, so only the account that runs oauth2-proxy may read it:
 
-### Example: nginx
+```bash
+useradd -r -s /usr/sbin/nologin oauth2-proxy
+chown oauth2-proxy /etc/oauth2-proxy.cfg
+chmod 600 /etc/oauth2-proxy.cfg
+```
 
-nginx asks the login check about each request with `auth_request`. The login check is the site's own, such as oauth2-proxy or a small program that wraps the site's login. It answers `200` with the Unix account name in an `X-Auth-User` header, or `401` for no valid login. With the `sudo` starter, it is also the program that runs the launch command.
+Run it as a service, with the path where oauth2-proxy is installed:
 
-```nginx
+```ini title="/etc/systemd/system/oauth2-proxy.service"
+[Unit]
+Description=oauth2-proxy
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=oauth2-proxy
+ExecStart=/usr/local/bin/oauth2-proxy --config /etc/oauth2-proxy.cfg
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```bash
+systemctl daemon-reload
+systemctl enable --now oauth2-proxy
+```
+
+## 4. Set up nginx
+
+Change the server name, the certificate and `example\.org`:
+
+```nginx title="/etc/nginx/conf.d/condatainer.conf"
 map $http_upgrade $connection_upgrade { default upgrade; '' close; }
 
-# Only a safe account name maps to a socket. Any other name goes to a path
-# with no socket, which answers 502.
-map $cnt_user $cnt_sock {
+# alice@example.org uses the socket of alice.
+# Any other name gets a path with no socket, which answers 502.
+map $cnt_login $cnt_sock {
     default /run/condatainer/none/server.sock;
-    "~^(?<u>[a-z_][a-z0-9_-]{0,31})$"  /run/condatainer/$u/server.sock;
+    "~^(?<u>[a-z_][a-z0-9_-]{0,31})@example\.org$"  /run/condatainer/$u/server.sock;
 }
 
-# Remove the front's session cookie. The worker and helper apps never see it.
-map $http_cookie $cnt_cookie {
+# Remove the login cookies. A large one is split into _oauth2_proxy_0, _1, ...
+# Each map removes one run of them. If any is left, no cookie is sent at all.
+map $http_cookie $ck1 {
     default $http_cookie;
-    "~^cnt_session=[^;]*$"                                    "";
-    "~^cnt_session=[^;]*;\s*(?<rest>.*)$"                     $rest;
-    "~^(?<head>.*?);\s*cnt_session=[^;]*$"                    $head;
-    "~^(?<head>.*?);\s*cnt_session=[^;]*;\s*(?<tail>.*)$"     "$head; $tail";
+    "~^(?<a1>(?:.*?;\s*)?)(?:_oauth2_proxy[^=;]*=[^;]*(?:;\s*|$))+(?<b1>.*)$"  $a1$b1;
+}
+map $ck1 $ck2 {
+    default $ck1;
+    "~^(?<a2>(?:.*?;\s*)?)(?:_oauth2_proxy[^=;]*=[^;]*(?:;\s*|$))+(?<b2>.*)$"  $a2$b2;
+}
+map $ck2 $cnt_cookie {
+    default $ck2;
+    "~(?:^|;\s*)_oauth2_proxy"  "";
 }
 
 server {
@@ -244,23 +208,41 @@ server {
     ssl_certificate     /etc/ssl/cnt/cert.pem;
     ssl_certificate_key /etc/ssl/cnt/key.pem;
     client_max_body_size 0;
+    large_client_header_buffers 4 32k;
 
-    # The site's login page, and the check nginx asks for each request.
-    location /_cnt-login/ {
-        proxy_pass http://127.0.0.1:4180/;
+    # Sign-in, callback and sign-out
+    location /oauth2/ {
+        proxy_pass http://127.0.0.1:4180;
         proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_buffer_size 32k;
+        proxy_buffers 8 32k;
     }
-    location = /_cnt-auth {
+
+    # The login check, for each request
+    location = /oauth2/auth {
         internal;
-        proxy_pass http://127.0.0.1:4180/auth;
+        proxy_pass http://127.0.0.1:4180;
         proxy_pass_request_body off;
         proxy_set_header Content-Length "";
-        proxy_set_header Cookie $http_cookie;
+        proxy_set_header Host $http_host;
+        proxy_buffer_size 32k;
+        proxy_buffers 8 32k;
     }
 
+    # No valid login: sign in, then come back to the same page
+    location @login {
+        rewrite ^ /oauth2/start? break;
+        proxy_pass http://127.0.0.1:4180;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Auth-Request-Redirect $request_uri;
+    }
+
+    # The user's worker
     location / {
-        auth_request     /_cnt-auth;
-        auth_request_set $cnt_user $upstream_http_x_auth_user;
+        auth_request     /oauth2/auth;
+        auth_request_set $cnt_login $upstream_http_x_auth_request_email;
         error_page 401 = @login;
 
         proxy_pass http://unix:$cnt_sock:$request_uri;
@@ -274,40 +256,180 @@ server {
         proxy_buffering off;
         proxy_read_timeout 1d;
     }
-
-    location @login {
-        return 302 /_cnt-login/login?rd=$uri;
-    }
 }
 ```
 
-Change `cnt_session`, the port of the login check and the paths to match the site's login check and certificate.
+- The account is the part of the email before `@example.org`. If users can change their email in the site's login, one user could take the account of another. Use a name that only the site can set.
+- If an email and an account name differ, add a line for that user to the `$cnt_sock` map:
 
-## Check it
+  ```nginx
+  "Alice.Smith@example.org"  /run/condatainer/alice/server.sock;
+  ```
 
-On the host, as a user who is not `alice` and not the front's account, `alice`'s socket must refuse:
+Check the file and load it:
 
 ```bash
-curl -sS --unix-socket /run/condatainer/alice/server.sock http://x/api/status
+nginx -t && systemctl enable nginx && systemctl reload-or-restart nginx
 ```
 
-This prints `Couldn't connect to server` and exits with status 7. Run as `alice`, or as the front's account, it prints the dashboard's status.
+### Allow nginx through SELinux
 
-Then open the site's address in a browser, log in, and open a helper.
+Red Hat and Rocky Linux use SELinux, which stops nginx from reaching oauth2-proxy and the workers. Save this as `cnt-nginx.cil`:
 
-## Operate it
+```text title="cnt-nginx.cil"
+; nginx may connect to the worker sockets that systemd opens
+(allow httpd_t initrc_t (unix_stream_socket (connectto)))
+```
 
-- **Idle workers exit by themselves.** An open dashboard or helper tab keeps its worker, and a running task does too. A tab that stays open all night keeps its worker all night.
-- **A stuck worker.** The dashboard cannot restart itself, so the administrator does it.
-  - systemd: `systemctl restart condatainer@alice.service`.
-  - `sudo`: `pkill -TERM -u alice -f 'condatainer server worker'`. The next page load starts a new worker.
-- **Logs.**
-  - systemd: `journalctl -u condatainer@alice.service`.
-  - `sudo`: the worker's log is `server-worker-<hostname>.log` in the user's state directory, `~/.local/state/condatainer/` by default. It says why a worker did not start.
-- **A reboot.** The front restarts, and workers start again on demand.
+Then allow the port of oauth2-proxy, the socket files and the connection:
 
-## Security notes
+```bash
+semanage port -a -t http_port_t -p tcp 4180
+setsebool -P httpd_can_network_relay 1
+semanage fcontext -a -t httpd_var_run_t '/var/run/condatainer(/.*)?'  # /var/run, not /run
+restorecon -RF /run/condatainer
+semodule -i cnt-nginx.cil
+```
 
-- Everything a worker does runs as its user, with that user's own rights.
-- The front sees every request. Whoever controls it can act as any user it forwards for, through that user's worker.
-- All helpers share the one address, so they share the browser's cookies and storage. A helper page that shows untrusted content can call the dashboard's API.
+Other services can have the type `initrc_t` too. nginx may then connect to their sockets as well, where the file permissions allow it.
+
+## 5. Check it
+
+The socket of `alice` opens for `alice`, and for no other user:
+
+```bash
+sudo -u alice curl -sS --unix-socket /run/condatainer/alice/server.sock http://x/api/status
+sudo -u nobody curl -sS --unix-socket /run/condatainer/alice/server.sock http://x/api/status
+```
+
+The first prints the status of the dashboard. The second fails with exit status 7.
+
+Then open the site's address in a browser, sign in, and start a helper.
+
+## 6. Set the address
+
+Use the account that maintains the CondaTainer install:
+
+```bash
+umask 022
+condatainer config set server.site_url https://cnt.example.org -l cnt-root
+```
+
+On a login node, `condatainer helper run` and `condatainer helper status` then print links to this address, and do not start a dashboard of the user's own.
+
+A few helpers cannot run under a shared address. The site server shows them as "Not supported", and users can still open them from a login node.
+
+## What to tell users
+
+The worker reads login files as Bash does, but not every line reaches it. A variable that CondaTainer needs, such as `CNT_EXTRA_ROOT` for the folder of a group, belongs in one of these places:
+
+| Set by | File |
+|---|---|
+| The site, for everyone | A file in `/etc/profile.d/` |
+| A user | `~/.bash_profile` if there is one, otherwise the top of `~/.bashrc` |
+
+The worker always starts with Bash, so it does not read `~/.zshrc`. Zsh users set the variable in `~/.bash_profile` too.
+
+On Ubuntu, `~/.bashrc` stops early when no terminal is open, so lines at its end are not seen. A change takes effect when the worker starts again.
+
+## Run it
+
+### Idle workers
+
+A worker exits after 30 minutes without use, and the next page load starts a new one. Helper jobs keep running. An open dashboard tab counts as use.
+
+[`server.worker_idle`](../reference/config.md#serverworker_idle) changes the time. Users can set their own:
+
+```bash
+condatainer config set server.worker_idle 1h -l cnt-root
+```
+
+### Logs and restarts
+
+```bash
+journalctl -u condatainer@alice.service        # What the worker printed
+systemctl restart condatainer@alice.service    # Restart a stuck worker
+```
+
+### One user gets a 502 page
+
+A login file that ends the shell, with `exit` or `exec zsh`, stops the worker from starting. systemd tries a few times, then closes the socket of that user. Once the file is fixed, open the socket again:
+
+```bash
+systemctl reset-failed condatainer@alice.service condatainer@alice.socket
+systemctl start condatainer@alice.socket
+```
+
+A user who wants Zsh in terminals can write `[ -t 1 ] && exec zsh`, which does not affect the worker.
+
+## Use another front or login check
+
+Another web server or login check works too, if together they do the following:
+
+- **Find the account.** Turn each login into a Unix account. Refuse root, system accounts and logins with no account.
+- **Keep users apart.** Pass a request only to the socket of the user who sent it.
+- **Use the whole address.** Serve the worker at the root of one HTTPS address, not under a path.
+- **Pass requests on in full.** Support WebSocket, keep `Host` unchanged, send `X-Forwarded-Proto: https`, and do not buffer responses.
+- **Remove the login.** Take out the login cookie and the `Authorization` header first.
+
+With nginx, a login check answers any 2xx status with the user's name in a header, or 401 for no login. In the file of step 4, change these to match it:
+
+- the `/oauth2/` paths and the port
+- the header in `auth_request_set`
+- the pattern in the `$cnt_sock` map. For a plain account name, remove `@example\.org`.
+- the cookie name in the three cookie maps
+- `@login`, so that it opens the sign-in page of that login
+
+## Without systemd
+
+On a host without systemd, the login check starts the worker with `sudo`. oauth2-proxy cannot do that, so the site needs a login check of its own. The parts below replace steps 1 to 3. For step 4, see [Use another front or login check](#use-another-front-or-login-check).
+
+**1. Add the launch script.** It is owned by root, with mode 0755:
+
+```bash title="/usr/local/libexec/cnt-launch"
+#!/bin/bash -l
+exec /opt/condatainer/bin/condatainer server launch /run/condatainer
+```
+
+With a modules install, add the `CNT_ROOT` and `CNT_LIBEXEC` lines with `export` before `exec`, and use the path of the version.
+
+**2. Allow the script in sudoers.** Check the file with `visudo -c -f /etc/sudoers.d/cnt`:
+
+```text title="/etc/sudoers.d/cnt"
+Defaults:www-data always_set_home
+www-data ALL=(%cnt-users) NOPASSWD: /usr/local/libexec/cnt-launch ""
+```
+
+- `www-data` is the account that runs the login check.
+- It can run this script only, as the members of `cnt-users` only. Make this group for the users who may sign in, and keep root and system accounts out of that group.
+- `""` means that the script takes no arguments.
+
+**3. Make a socket folder for each user.** `/run` is cleared at boot, so make them from a start script:
+
+```bash
+install -d -o root -g root -m 0755 /run/condatainer
+for u in $(getent group cnt-users | cut -d: -f4 | tr , ' '); do
+  install -d -o "$u" -g www-data -m 2750 "/run/condatainer/$u"
+done
+```
+
+**4. Start the worker from the login check.** For each request with a valid login, it tries the user's socket. If nothing answers, it runs this and waits for the end:
+
+```bash
+sudo -n -u alice /usr/local/libexec/cnt-launch
+```
+
+If the command fails, the login check must refuse the request.
+
+Workers started this way differ in two ways:
+
+- The log is `server-worker-<hostname>.log`, in `~/.local/state/condatainer/` of the user by default.
+- `pkill -TERM -u alice -f 'condatainer server worker'` stops a stuck worker. The next page load starts a new one.
+
+## A helper in detail
+
+<HelperDetailDiagram />
+
+- The job writes its events as files in the user's state directory, `~/.local/state/condatainer/` by default. The web host and the compute nodes must see the same files.
+- The page address holds only the ID of the run. The worker looks up the node and port, and only among the user's own runs.
+- When a connection to a helper drops, the worker opens it again. A new worker connects to all running helpers of the user.

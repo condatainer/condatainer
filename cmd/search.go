@@ -17,6 +17,7 @@ import (
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/module"
+	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/report"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/condatainer/condatainer/internal/utils/choice"
@@ -39,12 +40,16 @@ var searchCmd = &cobra.Command{
 	Short:   "Search recipes and Conda packages",
 	Long: `List the recipes and the Conda package that overlays can be created from.
 
-- One plain name also finds the Conda package of exactly that name.
-- A recipe hides a later source's recipe and the Conda package of its name.
+Recipes:
 - A template also matches by the names it can build.
-- A search shows only the values it matches. A long list is shortened.
-- A search reads names only. --desc searches the descriptions too.
-- --conda takes one name, and lists Conda packages with a similar name.
+- Only the values that match are shown. A long list is shortened.
+- --desc searches the descriptions too, not only the names.
+- With the same name in two sources, only the first source's is listed.
+
+Conda packages:
+- One plain name also finds the package of exactly that name, an app.
+- It is not listed when a recipe has that name, since create uses the recipe.
+- --conda takes one name, and lists the packages with a similar name.
 
 ` + searchSyntaxHint,
 	Example: `  condatainer search                    # List all recipes
@@ -399,12 +404,15 @@ func searchRecipes(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-// oneCondaName reports whether the search was for one plain name and nothing else, which can be a Conda package.
+// oneCondaName reports whether the search was for one plain name that can be a Conda package. A package becomes an app and comes from no recipe source.
 func oneCondaName(cmd *cobra.Command, args []string) bool {
 	if len(args) != 1 || strings.Contains(args[0], "/") || module.CheckName(args[0], false) != nil {
 		return false
 	}
-	return !slices.ContainsFunc([]string{"desc", "type", "source"}, cmd.Flags().Changed)
+	if len(searchTypes) > 0 && !slices.Contains(searchTypes, artifact.TypeApp) {
+		return false
+	}
+	return !cmd.Flags().Changed("source")
 }
 
 // condaPackage finds the package of exactly that name in the configured channels, or nothing. Tests replace it.
@@ -490,7 +498,7 @@ const maxInlinePLValues = 5
 // with each placeholder's values and a variant count:
 //
 //	grch38/star-gencode  [data, 10 variants]
-//	    gencode_version: 49, ..., 22  (28 values)
+//	    gencode_version: 49..22
 //	    read_length:     151, 101, *
 func formatTemplateLine(pkg PackageInfo) string {
 	// Compute variant count as the Cartesian product of concrete (non-*) values.
@@ -558,7 +566,7 @@ func formatTemplateLine(pkg PackageInfo) string {
 
 // formatTemplateValues writes the values of one placeholder, from column indent on.
 //   - A list a search narrows is the values it matches, and how many of the list those are.
-//   - Any other long list is its two ends and how many it holds.
+//   - In any other list, whole numbers in a row are a range. One still long is its two ends and how many it holds.
 //   - The values are wrapped to the terminal.
 //   - A `*` always stays, since the template takes any value.
 func formatTemplateValues(pkg PackageInfo, key string, vals []string, indent int) string {
@@ -578,9 +586,13 @@ func formatTemplateValues(pkg PackageInfo, key string, vals []string, indent int
 	switch n := len(shown); {
 	case n > 0 && n < total:
 		count = fmt.Sprintf("(%d of %d)", n, total)
-	case n > maxInlinePLValues:
-		count = fmt.Sprintf("(%d values)", n)
-		shown = []string{shortList(shown)}
+	case n > 0:
+		folded := notation.FoldRanges(shown)
+		if len(folded) > maxInlinePLValues {
+			count = fmt.Sprintf("(%d values)", n)
+			folded = []string{shortList(shown)}
+		}
+		shown = folded
 	}
 	if open {
 		shown = append(shown, "*")

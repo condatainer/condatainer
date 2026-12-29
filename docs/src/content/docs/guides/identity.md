@@ -1,99 +1,92 @@
 ---
 title: Identity and Equivalence
-description: Understand how CondaTainer tracks overlay provenance and determines when builds can be safely reused.
+description: Tell two builds of the same overlay apart, and know when one can replace the other.
 ---
 
-A **recipe** defines how to build an overlay: specifying the Conda packages to install or the shell script. However, running the same recipe at different times does not guarantee an identical result: Conda might resolve a newer build of a dependency, or an upstream server update a file.
+Two builds of `salmon/2.7.0` can differ. If you create it today and a colleague creates it next month, Conda may install newer libraries for it. Every overlay therefore has two keys, which are calculated when it is built:
 
-To balance exact and practical reproducibility, every overlay is assigned two fingerprints: **Identity** and **Equivalence**.
+- **Identity** names one exact build. Two overlays with the same identity were built from the same things.
+- **Equivalence** names a group of builds that can replace each other. They differ only in small ways that are unlikely to change a result.
 
-## The Core Concept
+CondaTainer uses the keys when it chooses an overlay for you. See [Where the keys are used](#where-the-keys-are-used).
 
-| Key | Question it answers | What it represents |
-|---|---|---|
-| **Identity** | *"What exact inputs produced this?"* | Strict provenance and exact build history. |
-| **Equivalence** | *"Can this stand in for that?"* | Functional compatibility, ignoring minor differences. |
-
-- **Identity** is strict and deterministic. If two overlays share the same identity, they were built from the exact same inputs (identical package files, input hashes, and scripts).
-- **Equivalence** focuses on practical reuse. It omits transient details that vary between builds but are unlikely to alter computational results (such as minor build iterations of an underlying dependency). Equivalence is a design judgment about the recipe, enabling CondaTainer to safely pull prebuilt overlays from registries or reuse an already-installed build.
-
-## Inspecting Keys
-
-You can inspect the keys assigned to any installed overlay using `condatainer inspect`:
+## See the keys
 
 ```bash
-condatainer inspect samtools/1.24
+condatainer inspect salmon/2.7.0
 ```
 
 ```text
 Keys
-  Overlay:       samtools/1.24
-  Identity:      conda-explicit-v1@sha256:4b53c176...
-  Equivalence:   conda-environment-v1@sha256:a0ee3b83...
+  Overlay:       salmon/2.7.0
+  Identity:      conda-explicit-v1@sha256:97ad81617e41...
+  Equivalence:   conda-environment-v1@sha256:21ebd057f50f...
 ```
 
-Each key consists of a **scheme** name and a **hash digest** (e.g., `conda-explicit-v1@sha256:...`). The scheme defines the specific rules and inputs used to compute the digest.
+- The part before `@` is the rule that the key was calculated with. The rule depends on the type of overlay.
+- Other commands show only the start of the identity, such as `salmon/2.7.0@97ad81617e41`.
+- An overlay built from a build script also has a `Payload` key, calculated from the files in it. `condatainer inspect --validate` uses it to find files that changed after the build.
 
-## How Keys Are Calculated
+The next sections show which changes give a new build another key, for each type of overlay.
 
-Different kinds of overlays derive their keys from different inputs:
+## Conda packages
 
-| Overlay Type | Identity (Strict) | Equivalence (Functional) |
+This is an overlay such as `salmon/2.7.0`, or one you build from a Conda file. Conda installs the package you ask for and the libraries it needs. All of them count, not only the one you asked for.
+
+| What changed | Identity | Equivalence |
 |---|---|---|
-| **Conda Packages** | The exact explicit URL/filename, version, build string, and channel for every package installed. | Package names and version constraints, ignoring specific build strings and hashes. |
-| **Build Recipes** | Script content (stripped of comments), checksums of all `#INPUT:` files, `#ENV:` variables, and template parameters. | Script content, `#ENV:` variables, and template parameters (omitting downloaded input file checksums). |
-| **Recipes with Dependencies** | Identity of the build recipe combined with the exact identities of all declared dependencies. | Equivalence of the build recipe combined with the semantic contributions of each dependency. |
-| **Singularity Definitions** | Comment-stripped definition, template parameters, checksums of all `#INPUT:` files, and the resolved upstream image digests. | Comment-stripped definition, and template parameters (omitting upstream image digests and input file checksums). |
-| **Frozen Environments** | Content digest of the overlay's filesystem. | Identical to the Identity digest. |
+| A library was rebuilt, with the same version | Changes | Same |
+| A package or library has another version | Changes | Changes |
+| The Conda channels | Changes | Changes |
 
-### Conda Overlays
+For example, `libgcc` 16.2.0 is a library of Salmon. A new build of `libgcc` 16.2.0 gives an equivalent overlay, and `libgcc` 16.3.0 does not.
 
-When building from Conda packages:
-- **Identity** corresponds to a fully resolved Conda explicit specification: the exact artifact URL, version, channel, and build hash of every package and dependency.
-- **Equivalence** captures only the requested package names and versions (e.g., `samtools=1.24`, `htslib=1.24`), omitting the underlying build hashes.
+## Data and apps from a recipe
 
-*Example:* If you build an overlay today and another next month, Conda may pick a newer sub-dependency build (e.g., a rebuilt `zlib`). The two overlays will have **different Identities**, but **identical Equivalence**.
+A recipe is a build script. Most data overlays, such as `grch38/salmon/2.7.0/gencode47-k31`, are built from one, and so are some apps.
 
-### Custom Build Recipes
-
-For overlays created from standalone scripts without dependencies (see [Custom Build Recipe](../advanced/custom_recipe.mdx)):
-- **Identity** hashes the normalized script (excluding comments), the exact cryptographic checksums of every downloaded input file (`#INPUT:`), environment variables (`#ENV:`), and template values.
-- **Equivalence** hashes the recipe definition and environment settings, but omits the downloaded file checksums.
-
-If an upstream provider re-packages a source archive without changing the contents or build recipe, the overlay's identity updates, but its equivalence remains stable.
-
-### Singularity / Apptainer Definitions
-
-For OS overlays built from an Apptainer or Singularity definition file (`.def`) or synthesized from an image URI (e.g., `docker://ubuntu:24.04`):
-- **Identity** (`definition-identity-v1`) hashes the comment-stripped definition content, template placeholders, the checksum of every `#INPUT:` file, and the resolved cryptographic digest of each upstream bootstrap image (`From:`). A definition with several `Bootstrap:` stages has one for each.
-- **Equivalence** (`definition-equiv-v1`) hashes the comment-stripped definition content and template placeholders, but omits the file checksums and image digests.
-
-*Example:* Rebuilding an OS overlay from `docker://ubuntu:24.04` after Canonical pushes an updated Ubuntu base image results in a different **Identity** (because the upstream container image digest changed), but retains the same **Equivalence** (because the definition file itself is identical). Definitions cannot have overlay dependencies.
-
-### Recipes with Dependencies
-
-Data overlays often depend on tools or other data. For example, a Salmon transcriptome index recipe may declare dependencies on `salmon/2.7.0` and a reference transcript set. 
-
-Dependencies affect the keys differently depending on their role:
-
-| Dependency Type | Contributes to Identity | Contributes to Equivalence |
+| What changed | Identity | Equivalence |
 |---|---|---|
-| **Data Overlay** | Full Identity | Full Equivalence |
-| **Primary Tool** (named in overlay name) | Full Identity | Tool name and version only |
-| **Build-time Helper Tool** | Full Identity | *Ignored* |
+| A comment in the recipe | Same | Same |
+| A command in the recipe | Changes | Changes |
+| A variable that the overlay sets (`#ENV:`) | Changes | Changes |
+| A file that the recipe downloads (`#INPUT:`) | Changes | Same |
+| The CPU type, such as `amd64` | Changes | Same |
 
-*Example:* In `grch38/salmon/2.7.0/gencode47-k31`:
-- `salmon/2.7.0` is a **primary tool** explicitly tied to the overlay. Changing Salmon to `2.8.0` alters both Identity and Equivalence.
-- A helper tool used purely during construction, such as `samtools` used to create a FASTA index (`faidx`) for reference data—is part of build history. Using a different build of `samtools` changes the overlay's **Identity**, but does **not** change its **Equivalence**.
+- Equivalence does not look at downloaded files. If the website replaces a file at the same address, the new build is still equivalent to the old one.
+- An overlay marked `noarch` works on every CPU type, so the CPU type is not part of its identity.
 
-### Frozen Environments (`env.sqf`)
+### Overlays used in the build
 
-A snapshot does not have an underlying recipe file to derive keys from. Instead, its Identity and Equivalence are identical and are computed directly from the cryptographic content digest of the overlay's filesystem itself.
+A data overlay is often built with other overlays. The index `grch38/salmon/2.7.0/gencode47-k31` is built with `salmon/2.7.0`, from the transcripts in `grch38/transcript/gencode/47`. Another build of any of them always changes the identity. For equivalence, it depends on what the overlay is:
 
-## Practical Applications
+| Overlay used in the build | Equivalence changes when |
+|---|---|
+| Data, such as the transcripts | It is replaced by one that is not equivalent |
+| An app in the name, such as `salmon/2.7.0` | Its version changes |
+| An app that is not in the name, such as `samtools` | Never |
 
-These keys govern how CondaTainer optimizes workflow execution:
+## OS overlays
 
-- **Prebuilt Downloads:** When running `condatainer create`, CondaTainer checks whether a remote registry hosts an overlay with an *equivalent* key. If found, it downloads the prebuilt `.sqf` instead of compiling it locally.
-- **Coexisting Builds:** Several builds of one name can be installed side by side. The default build has the plain name (e.g., `samtools/1.24`), and the others are kept in [the store](layers.md#the-store) under their identities. View them with `condatainer store list`.
-- **Project Portability:** A CondaTainer [project](project.mdx) pins the exact identities of all used overlays into `cnt-lock/`. During `condatainer project restore`, CondaTainer accepts equivalent builds by default for maximum convenience, or can enforce exactness when configured via `condatainer project set-match identity`.
+An OS overlay, such as `ubuntu24/base`, is built from an Apptainer definition file (`.def`) or from an image, such as `docker://ubuntu:24.04`.
+
+| What changed | Identity | Equivalence |
+|---|---|---|
+| A comment in the definition | Same | Same |
+| A command in the definition | Changes | Changes |
+| `ubuntu:24.04` now points to a newer image (another digest) | Changes | Same |
+| The definition starts from `ubuntu:26.04` instead | Changes | Changes |
+| A file that it downloads (`#INPUT:`) | Changes | Same |
+| The CPU type | Changes | Same |
+
+A tag such as `ubuntu:24.04` is a name that can point to a newer image later, for example after a security update. The digest is the fingerprint of the exact image.
+
+## Frozen environments
+
+A frozen environment, `env.sqf`, has no recipe. Both keys are calculated from the files in it, so they are always the same. When any file changes, both keys change, and no other build can replace it. Keep a copy of the file, or [push it to a registry](project.mdx#push-the-overlays).
+
+## Where the keys are used
+
+- **Projects:** A [project](project.mdx) records the exact build of each overlay that your scripts use. By default, it also accepts an equivalent build. To accept only the exact one, see [Exact or equivalent builds](project-details.mdx#exact-or-equivalent-builds).
+- **Prebuilt overlays:** For a recipe, `create` first looks for an equivalent overlay to download, and builds one when there is none. To always build, add `--no-prebuilt`.
+- **The store:** Several builds of one name can be installed at once. One has the plain name, and the others are kept in [the store](layers.mdx#several-builds-of-one-name) under their identity. `condatainer store list` shows them all.

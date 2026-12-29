@@ -42,8 +42,9 @@ const inspectHelp = `Show details about an installed overlay or an overlay file.
 - An overlay of Conda packages, or from a .def, is only checked for damage.`
 
 // inspectExample is the example block for 'inspect'.
-const inspectExample = `  condatainer inspect samtools/1.22  # An installed overlay
-  condatainer inspect env.img        # A file`
+const inspectExample = `  condatainer inspect samtools/1.22          # An installed overlay
+  condatainer inspect samtools/1.22@9f2c1ab  # One build, from store list
+  condatainer inspect env.img                # A file`
 
 var inspectCmd = &cobra.Command{
 	Use:               "inspect [flags] <overlay>",
@@ -64,10 +65,27 @@ func init() {
 
 var inspectJSON bool
 
+// inspectedFile is the file an argument of 'inspect' names: a file, an installed name, or one build as <name>@<identity>.
+//   - An overlay file may have an @ in its name, as a store entry does, so a path is never read as an address.
+func inspectedFile(ctx context.Context, arg string) (string, error) {
+	if !strings.Contains(arg, "@") || utils.IsOverlay(arg) || utils.IsSif(arg) || utils.FileExists(arg) || utils.DirExists(arg) {
+		return installedOverlayFile(ctx, arg)
+	}
+	if strings.HasSuffix(arg, "@") {
+		return "", fmt.Errorf("%s has no identity after the @", arg)
+	}
+	name, query, err := splitStoreAddress(arg, "")
+	if err != nil {
+		return "", err
+	}
+	candidate, _, err := store.ResolveIdentity(name, query, nil)
+	return candidate.Path, err
+}
+
 func runInspect(cmd *cobra.Command, args []string) error {
 	overlayArg := args[0]
 
-	overlayPath, err := installedOverlayFile(cmd.Context(), overlayArg)
+	overlayPath, err := inspectedFile(cmd.Context(), overlayArg)
 	if err != nil && module.Normalize(overlayArg) == config.BaseRecipeName() {
 		if base := config.FindBaseImage(); base != "" {
 			overlayPath, err = base, nil

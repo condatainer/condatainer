@@ -5,128 +5,119 @@ description: Understand how CondaTainer uses overlays to build reproducible cont
 
 import OverlayDiagram from '../../../assets/overlay.svg';
 
-A reproducible analysis relies on the same code with consistent software and reference data. CondaTainer achieves this by packing each tool, dataset, or Conda environment into a modular, reusable file called an **overlay**.
+In [Quick Start](../get_started/quick_start.mdx), you loaded an app and its index together, and both appeared in one container. This page explains how separate overlays become one system, and which one wins when two of them hold the same command.
 
-By combining these building blocks, you can quickly assemble exactly what you need.
+Keeping every app and data set in its own overlay has three benefits:
 
 - **Built once:** Every project can reuse the same overlay.
-- **Combined as needed:** List required overlays, and CondaTainer runs them together.
-- **Pinned:** Using the same names and versions guarantees identical software and data every time.
+- **Combined as needed:** List the overlays you need, and CondaTainer runs them together.
+- **Pinned:** A [project](project.mdx) records the exact overlays it used, so an analysis runs with the same ones again.
 
-## Overlays and Containers
+## From overlays to a container
 
-Your commands run inside a **container**: an isolated Linux system that brings its own software while still allowing access to your files. CondaTainer builds this container on the fly by stacking the overlays you specify.
+An overlay is a file, and there are two formats. Which one you use depends on whether the content still has to change:
 
-### Overlays are just files
-
-An overlay has two formats:
-
-| File | Layer Type | Use Case |
+| File | Can it change? | Used for |
 |---|---|---|
-| **`.sqf`** | Read-only & compressed | Immutable snapshots |
-| **`.img`** | Writable | Active workspaces for installing packages. |
+| **`.sqf`** | No, it is read-only and compressed | Apps, data, operating systems, and finished environments |
+| **`.img`** | Yes, it is writable | An environment you are still adding packages to |
 
 Once an `.sqf` is built, it never changes. To update it, you build a new one.
 
-In contrast, an `.img` can change; it is the layer you use when you need to keep adding packages.
-
-### Merging layers (OverlayFS)
-
-CondaTainer uses **overlay file system (overlayFS)** to merge multiple layers into one unified directory tree. For a program running inside the container, all the files appear together.
+When you run a command, CondaTainer stacks the overlays you name and merges them into one directory tree. This is done by the **overlay file system (OverlayFS)**, a feature of Linux. A program inside the container sees all the files together, and cannot tell which overlay a file came from.
 
 <OverlayDiagram />
 
-- **Stacking:** Each layer contains specific files (e.g., an operating system, a tool, a dataset).
-- **Masking:** If two layers contain a file at the exact same path, the layer higher up in the stack "wins" and hides the lower one.
-- **Immutability:** Lower layers are **read-only**. Any changes you make are saved only to the topmost **writable** layer (if one is present).
+If two overlays hold a file at the exact same path, the one higher in the stack hides the one below it. The read-only overlays themselves are never modified: your changes go to the `.img` at the top, when you load one as writable.
 
-Every layer of a container is one overlay.
+## Types of overlays
 
-## Types of Overlays
+What an overlay holds decides where it goes in that stack, and what it adds to the container. There are four types:
 
-CondaTainer categorizes overlays into four types, each serving a distinct purpose:
-
-| Kind | Purpose | File Format |
+| Type | Holds | File |
 |---|---|---|
-| **OS** | A base Linux system (e.g. Ubuntu) | `.sqf` |
-| **App** | Software (e.g. samtools)  | `.sqf` |
-| **Data** | Any data (a genome, an index) | `.sqf` |
-| **Environment** | A writable workspace for installing packages | `.img` |
+| **OS** | A base Linux system, such as Ubuntu | `.sqf` |
+| **App** | Software, such as `salmon` | `.sqf` |
+| **Data** | Any data, such as a genome or an index | `.sqf` |
+| **Environment** | Your own set of packages | `.img`, or `.sqf` once it is frozen |
 
-**OS overlays** provide the base Linux utilities and root filesystem that the container needs to run. You can stack them (e.g., adding an R OS overlay on top of an Ubuntu OS overlay). However, do not mix OS overlays built on different Linux distributions (e.g., Ubuntu 24.04 and 22.04), which can cause errors.
+Every container starts from an **OS overlay**, which provides the basic Linux programs. You can add more of them, such as one with R on top of Ubuntu. Keep to one Linux distribution, since mixing Ubuntu 24.04 and 22.04 can cause errors.
 
-**App overlays** have their `bin` directory automatically added to the container's `PATH`, meaning you can run their commands directly by name.
+On top of the system come the parts you work with. An **app overlay** puts its `bin` folder on the container's `PATH`, so you run its commands by name. A **data overlay** sets **environment variables** that point to its files, such as `$SALMON_INDEX_DIR`. To see which ones, run `condatainer inspect <overlay>`.
 
-**Data overlays** automatically set **environment variables** pointing to their contents. You can see these variables by running `condatainer inspect <overlay>`.
+These three types are together called **[module overlays](overlays.md)**. They are built once and stay as they are.
 
-OS, App and Data overlays are together called **[module overlays](overlays.md)**. They are all read-only.
+An **[environment overlay](environments.md)** is for work in progress. You install packages into it while you explore. When you are finished, you can **freeze** it into a read-only `.sqf`, called a **snapshot**.
 
-**[Environment overlays](environments.md)** are the only writable layers. Any new packages you install land here. Once you are finished experimenting, you can **freeze** an environment, converting its current state into an immutable `.sqf` **snapshot**.
+## Prefixes
 
-## Overlay Naming Convention
+Merging has one risk: a file could hide another one at the same path. CondaTainer avoids this by giving each overlay its own folder, called a **prefix**:
 
-An OS, App or Data overlay is referred to by name, such as `samtools/1.22`. The number of parts in the name sets its default kind:
+| Type | Prefix | Example |
+|---|---|---|
+| **OS** | None | Files start from `/`, the whole system |
+| **App** and **Data** | `/cnt/<name>` | Salmon 2.7.0 is in `/cnt/salmon/2.7.0/` |
+| **Environment** | `/cnt_env` | Always `/cnt_env`, whatever the file is called |
 
-| Kind | Name | Example |
+Because the name is part of the prefix, app and data overlays never hide each other's files. You can even load two versions of the same app.
+
+Environments all share `/cnt_env`, so a container holds one environment at a time. The exception is an `env.img` with its own snapshot `env.sqf`: they are two parts of the same environment, and load together.
+
+## Stacking order
+
+Prefixes keep files apart, but two apps can still have a command of the same name. Which one runs depends on the order of the stack. From bottom to top, it is:
+
+1. **Base OS overlay:** The first OS overlay you name. If you name none, it is the `base` overlay of your default distribution, such as `ubuntu24/base`.
+2. **Other OS overlays:** Any more that you named.
+3. **App and data overlays:** In the order you name them.
+4. **Environment overlay:** Always at the top, wherever you put it in the command.
+
+`PATH` follows the same order, so **the app you name last is found first**.
+
+For example, Trim Galore 0.6.11 runs Cutadapt, so its overlay holds both. Conda picks the newest Cutadapt that fits on the day you create the overlay, which is 5.2 here. If you need Cutadapt 5.0, name it after Trim Galore. Neither overlay has to be rebuilt:
+
+```bash
+# The Cutadapt in the Trim Galore overlay, 5.2 here
+condatainer exec -o trim-galore/0.6.11 which cutadapt
+# /cnt/trim-galore/0.6.11/bin/cutadapt
+
+# Cutadapt 5.0, named last
+condatainer exec -o trim-galore/0.6.11 -o cutadapt/5.0 which cutadapt
+# /cnt/cutadapt/5.0/bin/cutadapt
+```
+
+To see the whole order, print `PATH`. The overlay named last is at the front:
+
+```bash
+condatainer exec -o trim-galore/0.6.11 -o cutadapt/5.0 bash -c 'echo $PATH'
+# ...:/cnt/cutadapt/5.0/bin:/cnt/trim-galore/0.6.11/bin:/usr/local/...
+
+condatainer exec -o cutadapt/5.0 -o trim-galore/0.6.11 bash -c 'echo $PATH'
+# ...:/cnt/trim-galore/0.6.11/bin:/cnt/cutadapt/5.0/bin:/usr/local/...
+```
+
+To choose the Cutadapt version inside the overlay itself, create one overlay from both packages. `-n` gives it a name:
+
+```bash
+condatainer create -n trim-galore/0.6.11 trim-galore=0.6.11 cutadapt=5.2
+```
+
+## Overlay names
+
+The commands above call overlays by name. The number of parts in a name usually tells you the type:
+
+| Type | Name | Example |
 |---|---|---|
 | **OS** | `<distro>/<name>[/<version>]` | `ubuntu24/base`, `ubuntu24/r/4.4.3` |
-| **App** | `<name>/<version>` | `samtools/1.22` |
+| **App** | `<name>/<version>` | `salmon/2.7.0` |
 | **Data** | `<collection>/<datatype>/<version>` (three or more parts) | `grch38/salmon/2.7.0/gencode47-k31` |
 
 An environment overlay has no name. Give its file, such as `env.img`.
 
-- **Omit the distro of an OS overlay.** `default_distro` fills it in: with `ubuntu24`, `r-build-essential` means `ubuntu24/r-build-essential`.
-- **Omit the version of an app.** A missing or partial version picks the newest match: `samtools` or `openjdk/17`. Write a data name in full.
+You do not always have to write the full name:
 
-Valid separators are `/`, `--` and `=`. CondaTainer translates each to `/`, so `samtools=1.22` means `samtools/1.22`.
+- **OS:** You can leave out the distribution. With `default_distro` set to `ubuntu24`, `r-build-essential` means `ubuntu24/r-build-essential`.
+- **App:** You can leave out the version, or give part of it. `salmon` and `openjdk/17` take the newest match.
+- **Data:** Write the name in full.
 
-## Prefixes and Stacking Order
-
-To prevent file conflicts when combining multiple tools, CondaTainer isolates them using **prefixes**: dedicated directories where each overlay's files reside.
-
-### Prefixes
-
-| Kind | Prefix | Example |
-|---|---|---|
-| **OS** | None (Root) | Files start from `/` (the whole system) |
-| **App** / **Data** | `/cnt/<name>` | Samtools 1.24 lives at `/cnt/samtools/1.24/` |
-| **Environment** | `/cnt_env` | Always `/cnt_env`, regardless of the name |
-
-Because each app and data overlay has a unique prefix, stacking them never overwrites or hides the files of another. 
-
-All environments claim the `/cnt_env` prefix, so CondaTainer only allows one environment overlay at a time.
-
-### The Stack
-
-When you run a command, CondaTainer stacks the specified overlays from bottom to top in a specific order:
-
-1. **OS overlay (Base):** Sits at the very bottom as the container's root. If you don't specify one, CondaTainer uses `default_distro` from config (e.g., `ubuntu24/base`).
-2. **Additional OS overlays:** Placed directly above the base, if you named any.
-3. **App and Data overlays:** Stacked in the exact order you specify them on the command line.
-4. **Environment overlay:** Always placed at the very top (so it can be writable), regardless of where you put it in your command.
-
-### Which overlay wins? (PATH precedence)
-
-The order in which you specify app overlays determines their order in the container's `PATH`. **The overlay you name last comes first on `PATH`**, meaning its commands will override others. (`e` is short for `exec`).
-
-For example, Trim Galore 0.6.11 includes Cutadapt 5.2 (on 2026-10-07). If you need Cutadapt 5.0, you can simply stack `cutadapt/5.0` after `trim-galore`, without having to rebuild the overlays!
-
-```bash
-# Using the built-in Cutadapt 5.2
-condatainer e trim-galore/0.6.11 -- which cutadapt
-# /cnt/trim-galore/0.6.11/bin/cutadapt
-
-# Overriding with Cutadapt 5.0
-condatainer e trim-galore/0.6.11 cutadapt/5.0 -- which cutadapt
-# /cnt/cutadapt/5.0/bin/cutadapt
-```
-
-You can verify the `PATH` order yourself. Notice how `cutadapt/5.0` moves to the front when listed last:
-
-```bash
-condatainer e trim-galore/0.6.11 cutadapt/5.0 -- bash -c 'echo $PATH'
-# ...:/cnt/cutadapt/5.0/bin:/cnt/trim-galore/0.6.11/bin:/usr/local/...
-
-condatainer e cutadapt/5.0 trim-galore/0.6.11 -- bash -c 'echo $PATH'
-# ...:/cnt/trim-galore/0.6.11/bin:/cnt/cutadapt/5.0/bin:/usr/local/...
-```
+You can also write `--` or `=` in place of `/`, so `salmon=2.7.0` means `salmon/2.7.0`.

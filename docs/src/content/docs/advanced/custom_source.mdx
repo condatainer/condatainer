@@ -1,66 +1,87 @@
 ---
 title: Custom Recipe Source
-description: Serve custom build recipes from a local directory or remote URL, configure private access, and publish prebuilt overlays to a registry.
+description: Offer your own recipes and helpers to a group, from a shared folder or a website.
 ---
 
 import { FileTree } from '@astrojs/starlight/components';
 
-A **recipe source** is a structured collection of build recipes and helper scripts that `condatainer create` and `condatainer search` read. The default public source is `cnt`. Add a custom source to share scripts across a lab or to provide internal overlay collections.
+A **recipe source** is a folder of [recipes](custom_recipe.mdx) and [helpers](custom_helper.mdx) that others can use by name. `condatainer create` and `condatainer search` read every source that is added. The public source, `cnt`, is there from the start.
 
-For how to write individual recipe scripts, see [Custom Build Recipe](custom_recipe.mdx).
+Make a source of your own to build templates by name, or to share recipes with a group. It can be a folder on a shared disk, a GitHub repository or a website.
 
-## Lay Out a Source
+## Lay out a source
 
-A source is a directory containing recipe files under a `recipes/` folder, and optionally helper scripts under `helpers/`:
+Recipes go in `recipes/`, and helpers in `helpers/`:
 
 <FileTree>
 
-- lab-recipes/
-  - recipes/
-    - rpvg-template builds rpvg/1.0, rpvg/0.9, etc.
-    - myproj/
-      - gtf/
-        - 47 builds myproj/gtf/47 (data overlay)
-  - helpers/
-    - my-service a [helper script](custom_helper.mdx)
-  - source.json optional description and registry settings
-  - index/ needed when served over HTTP
+- recipes/
+  - cellranger-template Builds cellranger/10.0.0, cellranger/9.0.1, ...
+  - myproj/
+    - gtf/
+      - 47 Builds myproj/gtf/47
+    - salmon-template Builds myproj/salmon/gencode47-k31, ...
+- helpers/
+  - my-code-server A helper
+- source.json Optional [description and registry](#describe-the-source)
+- index/ Only for a source [served over HTTP](#serve-over-http)
 
 </FileTree>
 
-### Recipe Path and `#TARGET:`
+The recipes here are the ones from [Custom Build Recipe](custom_recipe.mdx).
 
-The **name** of an overlay is defined in one of two ways:
+- **A plain recipe** is named by its path: `recipes/myproj/gtf/47` builds `myproj/gtf/47`.
+- **A template** is named by its `#TARGET:` line, such as `cellranger/{{version}}`. Every placeholder on a `#PH:` line must be in it.
+- Each `#TARGET:` can be used once in a source.
 
-```bash title="recipes/myproj/gtf/47" tabs="name"
-#!/bin/bash
-#DESC: GENCODE release 47 annotation GTF
+## Add a source
 
-# ... build commands ...
+Give the source a name and the path of its folder, the one that holds `recipes/`:
+
+```bash
+condatainer config source add mygroup /shared/recipes -l user
 ```
 
-```bash title="recipes/rpvg-template" tabs="name"
-#!/bin/bash
-#DESC: Pangenome graph read alignment and inference tool {{version}}
-#TARGET: rpvg/{{version}}
-#PH: version values=1.0,0.9
+Then find its recipes and build them:
 
-# ... build commands ...
+```bash
+condatainer search --source mygroup           # What this source offers
+condatainer create myproj/gtf/47              # Build a recipe
+condatainer create cellranger-template        # Asks for the version
 ```
 
-- **A plain recipe** builds one overlay. Its relative path under `recipes/` defines its **name**: `recipes/myproj/gtf/47` builds `myproj/gtf/47`.
-- **A template** builds one overlay for each combination of placeholder values.
-  - `#PH:` declares the placeholders and their allowed values (e.g., `version values=1.0,0.9`).
-  - `#TARGET:` defines the target **name** pattern using `{{placeholder}}` substitutions (e.g., `rpvg/{{version}}`).
-  - **Creating from a template:**
-    - `condatainer create rpvg-template` asks for the value of each placeholder.
-    - Alternatively, give the filled target name directly (e.g., `condatainer create rpvg/1.0`).
-- Every placeholder declared in `#PH:` must appear in `#TARGET:`. No two recipes in a source may share the same `#TARGET:`.
-- An overlay with three or more name components (such as `myproj/gtf/47`) is automatically classified as a data overlay. Others are app overlays. `#TYPE:` sets the type explicitly.
+- `-l` chooses the [layer](../guides/config.md#choose-the-layer) that keeps the source: `user` is for you only. In a shared install, `-l cnt-root` adds it for everyone.
+- `add` warns about each recipe that it cannot read, with the file and the line. Until it is fixed, `create` stops with that error for its names.
+- To change the path of a source, run `add` again with the same name.
+- `condatainer config source remove mygroup` removes it.
 
-## Draft a Recipe
+### Search order and layers
 
-`source draft` writes a recipe for an app from its project page or npm package. It finds the Linux files of the latest release, looks inside them, and writes a template that downloads and unpacks them. Run it in the source's root folder:
+When two sources have a recipe of the same name, the first one is used. `source list` shows the order:
+
+```text
+$ condatainer config source list
+#  NAME     URL                                                     LAYER    ACCESS
+1  mygroup  /shared/recipes                                         user     private
+2  cnt      https://raw.githubusercontent.com/condatainer/cnt/main  default  public
+            registry ghcr.io/condatainer/cnt                                 anonymous
+```
+
+- The sources of the `user` layer come first, then `extra-root`, then `cnt-root`.
+- In one layer, they keep the order they were added in.
+- `cnt` is last.
+
+Change the order in a layer, or use one source for one command:
+
+```bash
+condatainer config source move mygroup --first           # Before the others in its layer
+condatainer config source move mygroup --before other    # Before one of them
+condatainer create --source mygroup myproj/gtf/47        # Only this source
+```
+
+## Draft a recipe
+
+`condatainer source draft` writes a recipe for an app from its project page or npm package. It finds the Linux files of the latest release, looks inside them, and writes a template that downloads and unpacks them. Run it in the source's root folder:
 
 ```text
 $ condatainer source draft https://github.com/BurntSushi/ripgrep
@@ -109,7 +130,7 @@ These flags change the draft:
 | `--asset` | The release file to use, by its file name. Needed when a release holds several programs. Repeat it to name one for each CPU. |
 | `--bin` | The programs to have as commands, as for [`create --from`](../guides/overlays.md#from-a-downloaded-app). |
 
-### Finish the Draft
+### Finish the draft
 
 A line that starts with `[CNT!]` is a warning. Check each one:
 
@@ -132,7 +153,7 @@ condatainer create ripgrep/16.0.0
 condatainer exec -o ripgrep/16.0.0 rg --version
 ```
 
-The draft lists only the newest version. `min=` in the [`#AUTOUPDATE:`](#update-versions) line is that version, so `source update` adds the releases that come after it. For older versions, lower `min=` and run the update:
+The draft lists only the newest version. `min=` in the [`#AUTOUPDATE:`](update_versions.mdx) line is that version, so `source update` adds the releases that come after it. For older versions, lower `min=` and run the update:
 
 ```bash
 condatainer source update recipes/ripgrep-template
@@ -140,7 +161,7 @@ condatainer source update recipes/ripgrep-template
 
 An older release may name its files differently. `source update` leaves out a version whose files are not at the recipe's links, and prints a warning.
 
-## Check a Source
+## Check a source
 
 Run these in the source's root folder:
 
@@ -156,430 +177,100 @@ condatainer source format .          # Lay them out
 - A path can also be a folder or one file. A file outside `recipes/` and `helpers/`, such as a run script, needs `--kind build`, `run` or `helper`.
 - `format` changes only the layout of the headers in recipes and helpers.
 
-## Update Versions
+To keep the lists of versions current, see [Update Source Versions](update_versions.mdx).
 
-A template lists the versions it builds, and a helper's `#SLOT:` lists the overlays to choose from. `source update` looks up new versions online and writes them into these lists.
+## Serve over HTTP
 
-An `#AUTOUPDATE:` header line says which list to update and where its versions come from:
+A folder works for everyone who can read it. For other machines, put the source on GitHub or another website.
 
-```bash title="recipes/code-server-template"
-#!/bin/bash
-#DESC: code-server {{version}}
-#TARGET: code-server/{{version}}
-#PH: version sort=down values=4.149.0,4.146.0
-#INPUT: pkg arch=amd64 url=https://github.com/coder/code-server/releases/download/v{{version}}/code-server-{{version}}-linux-amd64.tar.gz
-#AUTOUPDATE: ph.version source=github query=coder/code-server regex=@version
-
-# ... build commands ...
-```
-
-Run these in the source's root folder:
+A source on the web needs an **index**, a list of its recipes and helpers. Write it in the source's root folder, and upload it with the rest:
 
 ```bash
-condatainer source update --check .    # Check the lines, without going online
-condatainer source update --dry-run .  # Report what would change
-condatainer source update .            # Write the changes
+condatainer source index .
 ```
 
-- Each change is reported with its file and line.
-- A path can also be a folder or one file. A file outside `recipes/` and `helpers/` needs `--kind build` or `helper`.
-- For a source [served over HTTP](#serve-over-http), run `condatainer source index .` afterwards.
-
-### What to Update
-
-The first word after `#AUTOUPDATE:` is the target:
-
-| Target | Updates |
-|---|---|
-| `ph.<name>` | `values=` of a `#PH:` |
-| `slot.<name>` | `choices=` of a helper's `#SLOT:` |
-| `param.<name>` | `values=` of a helper's `#PARAM:` |
-| `dep.<name>.version` | The version in `#DEP: <name>/<version>` |
-| `dep.<name>.max` | `max=` of the `#DEP: <name>` line |
-
-```bash title="In a helper"
-#SLOT: igv sort=down choices=igv/2.19.9,igv/2.19.8 default=igv/2.19.9
-#AUTOUPDATE: slot.igv source=conda query=bioconda::igv update_default=true
-```
-
-```bash title="In a data recipe"
-#DEP: samtools/1.21
-#AUTOUPDATE: dep.samtools.version source=conda query=bioconda::samtools
-```
-
-- A list needs `sort=up` or `sort=down`, and new versions are placed in that order.
-- The choices of a slot must be versions of one tool.
-- A `#PH:` written once for each `arch=` cannot be updated. Edit it by hand.
-- A `dep` target takes the newest version. `dep.<name>.max` stays within the version on the `#DEP:` line: `samtools/1` gets a `max=` that starts with `1`.
-
-### Where Versions Come From
-
-| `source=` | `query=` | Versions |
-|---|---|---|
-| `conda` | `channel::name`, such as `bioconda::samtools` | A package on anaconda.org |
-| `pypi` | A project name | A project on PyPI |
-| `npm` | A package name | A package on npm |
-| `github` | `owner/repo` | The releases of a repository |
-| `git` | The URL of a repository | Its tags. Needs `git` installed. |
-| `docker` | An image, such as `library/ubuntu` or `ghcr.io/owner/image` | Its tags |
-| `listing` | The URL of a page | Every match of `regex=` in the page. `regex=` is required. |
-| `json` | The URL of a JSON file | The values at `path=`, such as `releases[].version` |
-| `xml` | The URL of an XML file | The elements at `path=`, such as `versioning/versions/version` |
-| `dep` | None | What [other recipes of the source](#follow-other-recipes) offer |
-
-- `github` skips pre-releases and drafts. For a repository that has tags and no releases, use `git`.
-- For Docker Hub, `filter=` limits the tags to names that contain one of the words, such as `filter=jammy,noble`.
-- GitHub limits how many requests can be sent without a login. Set the `GITHUB_TOKEN` environment variable for a higher limit.
-
-### Choose the Versions
-
-| Option | Meaning |
-|---|---|
-| `regex=` | Which names are versions: a built-in name below, or a [regular expression](https://github.com/google/re2/wiki/Syntax) whose first `(...)` group is the version. |
-| `min=`, `max=` | The oldest and newest version to list. `max=3.10` includes `3.10.5`. Listed versions outside the range are removed. |
-| `keep=` | How many versions to list, such as `keep=20`. The newest ones stay, and older ones are removed. |
-| `update_default=true` | Sets `default=` to the newest version in the list. |
-| `mode=latest` | For a source that gives only the current version: new ones are added, and old ones stay. |
-
-| Built-in `regex=` | Matches names such as |
-|---|---|
-| `@int` | `47` |
-| `@version` | `2.19`, `4.5.1`, `1.2.3.4` |
-| `@semver` | `4.5.1` |
-| `@semver-pre` | `4.5.1`, `5.0.0-rc.1` |
-
-A leading `v` is dropped, so `v4.5.1` is listed as `4.5.1`. Give a `regex=` with `github`, `git` and `docker`, where names such as `latest` are common.
-
-Use `keep=` for a tool that releases often, so its list stays short:
+Others then add the source by its URL, the one that holds `recipes/`:
 
 ```bash
-#AUTOUPDATE: ph.version source=github query=coder/code-server regex=@version keep=20
+# A GitHub repository, branch main
+condatainer config source add mygroup https://raw.githubusercontent.com/<owner>/<repo>/main -l user
+# Another website
+condatainer config source add mygroup https://recipes.example.org -l user
 ```
 
-### Follow Other Recipes
+- Run `source index` again after each change to a recipe or a helper.
+- A computer keeps a copy of the index for one day. To get a change sooner, run `condatainer update`. The setting [`metadata_cache_ttl`](../reference/config.md#metadata_cache_ttl) changes the time.
 
-`source=dep` fills a list with the versions that the source's own recipes build. Run the command in the source's root folder, so it can find those recipes.
+## Share helpers
 
-It fills the `values=` of a placeholder from the `#DEP:` lines that use it:
+Every file in `helpers/` is offered as a [helper](custom_helper.mdx). Users of the source list the helpers and add the ones they want:
 
 ```bash
-#PH: gencode_version sort=down values=47,46
-#DEP: grch38/transcript/gencode/{{gencode_version}}
-#AUTOUPDATE: ph.gencode_version source=dep
+condatainer helper avail                         # List what the sources offer
+condatainer helper add my-code-server            # Add one
+condatainer helper add my-code-server -l user    # Add it for one user only
+condatainer helper upgrade                       # Get the newer versions
 ```
 
-- With several `#DEP:` lines that use the placeholder, a version is listed when all of them offer it.
-- Write the name on the `#DEP:` line in full, such as `ubuntu24/r` for a recipe in `recipes/ubuntu24/`.
+- `add` copies the script. A change in the source reaches users when they run `upgrade`.
+- `upgrade` keeps a helper that its user has edited.
 
-It also fills the `choices=` of a helper's slot with the versions of the tool listed there:
+### Offer versions for each distro
 
-```bash title="In a helper"
-#SLOT: cytoscape sort=down choices=cytoscape/3.10.4 default=cytoscape/3.10.4
-#AUTOUPDATE: slot.cytoscape source=dep update_default=true
-```
-
-- Start `choices=` with at least one version that a recipe builds.
-- Write the name in full here too.
-
-A slot with [a line for each distro](custom_helper.mdx#a-list-for-each-distro) needs one `#AUTOUPDATE:` line for all of them:
-
-```bash title="In a helper"
-#SLOT: r distro=ubuntu22 sort=down default=r/4.5.3 choices=r/4.5.3
-#SLOT: r distro=ubuntu24 sort=down default=r/4.6.1 choices=r/4.6.1
-#AUTOUPDATE: slot.r source=dep update_default=true
-```
-
-- The `ubuntu22` line is filled from the recipes in `recipes/ubuntu22/`, and each other line from its own distro.
-- Such a slot is updated with `source=dep` only.
-- Add the line for a new distro by hand.
-- A distro line that cannot be updated is reported, and the others are updated. With `--strict`, the command also exits with status 1.
-
-### What Changes in a List
-
-- New versions are added.
-- A listed version that its source no longer has is removed, with a warning. When it was the default, the default moves to the next older version.
-- A new `#PH:` version is added only when the download links in the recipe that use it, such as the `#INPUT:` above, work.
-- If the recipe has [`#VAR:`](custom_recipe.mdx#var) lines, each new version needs one too. For example, a line with `ph.version=..3.10` does not apply to `3.11`. `source update` then shows an error and does not change the list. Add a `#VAR:` line for `3.11` and run the command again.
-
-A line is left as written, with an error, when the change looks like a mistake:
-
-| The change | How to proceed |
-|---|---|
-| Adds more than 10 versions at once, and more than the list holds | Check the new versions with `--dry-run --max-new 100`, then run with `--max-new 100`. A built-in `regex=` and `source=dep` have no limit. |
-| Removes more than 3 listed versions, or all of them | Check `query=` and `regex=`. If the versions really are gone, remove them by hand. With `source=dep`, only removing all of them is refused. |
-
-### Run It on a Schedule
-
-A job that runs on a schedule, such as in GitHub Actions, can keep a source current.
-
-- A line that fails is left as written, and the others are updated.
-- The command exits with status 1 when every line fails.
-- With `--strict`, it also exits with status 1 when any line fails or a listed version is gone. The other changes are still written.
-- In GitHub Actions, warnings and errors also show on the page of the run.
-
-## Add a Source
-
-To register a local directory as a recipe source, provide an alias name and its path:
+A distro is the Linux release of the OS overlay that a helper runs on, such as `ubuntu22` or `ubuntu24`. When the versions of a tool differ between distros, write one `#SLOT:` line for each:
 
 ```bash
-condatainer config source add lab /shared/lab/recipes
+#SLOT: r distro=ubuntu22 desc='R version' sort=down default=r/4.5.3 choices=r/4.5.3,r/4.4.3
+#SLOT: r distro=ubuntu24 desc='R version' sort=down default=r/4.6.1 choices=r/4.6.1,r/4.5.3
 ```
 
-CondaTainer checks that the directory has a `recipes/` folder, then saves the source. It warns about each recipe it cannot read, with the file and the line. Once it is added, search and build from it:
+- The helper uses the line of the project's distro. Outside a project, it uses the line of [`default_distro`](../reference/config.md#default_distro).
+- Every line of the slot needs `distro=` and `choices=`.
+- Write each version without the distro. The user types it the same way, as in `--slot r=r/4.5.3`.
+- On a distro that has no line, the helper does not start. When every line has `optional=true`, the slot stays empty instead.
+
+To fill the lines from the recipes of each distro, see [Follow other recipes](update_versions.mdx#follow-other-recipes).
+
+## Private sources
+
+A source can be for some people only:
+
+- **A folder:** give read access to the group, with the usual file permissions.
+- **A URL:** when it needs a token, `add` asks for it and saves it in the same layer as the source.
+
+If the source also names a private [registry](publish_overlays.mdx), `add` asks for a second token, for downloads from there. Leave it empty to skip it.
+
+In a script, give the tokens on standard input, one on each line:
 
 ```bash
-condatainer config source list
-condatainer search --source lab
-condatainer create --source lab rpvg/1.0
+printf '%s\n' "$RECIPE_TOKEN" "$REGISTRY_TOKEN" | \
+  condatainer config source add mygroup https://recipes.example.org -l user --token-stdin
 ```
 
-```text
-#  NAME  URL                      LAYER    ACCESS
-1  lab   /shared/lab/recipes      user     private
-2  cnt   https://raw.githubusercontent.com/condatainer/cnt/main   default  public
-```
+- The recipe token comes first. Without a registry, give only that one.
+- Everyone who can read a shared layer can use a token saved there. `add` asks before it saves one, and `-y` answers yes in a script.
+- `condatainer config source remove` also removes the tokens.
 
-- To change the path or URL of a source, run `add` again with the same name.
-- `--source <name>` limits searches or builds to that specific source. Repeat it to search multiple sources in the order given.
-- A recipe in a custom source with the same name as one in `cnt` takes precedence, because the first match is used.
-- A recipe that cannot be read is skipped until it is fixed. Its names are not built from another source or from Conda: `create`, and every overlay that needs it, stop with the recipe's error.
+## Describe the source
 
-## Search Order and Layers
+`source.json` in the root folder is optional. It says where the source comes from, and where its built overlays are:
 
-When resolving a recipe, CondaTainer searches sources in this order, and the first match wins:
-
-1. **[Layers](../guides/layers.md):** `user` layer first, then `extra-root`, then `cnt-root`.
-2. **Order within a layer:** The configured order in that layer's source list.
-3. **Default source:** `cnt` is searched last, unless explicitly reordered in a layer.
-
-Manage source ordering using these commands:
-
-```bash
-condatainer config source add lab /shared/lab/recipes --first  # Place first in its layer
-condatainer config source move lab --before site               # Reorder within the layer
-condatainer config source remove lab                           # Remove a source
-```
-
-The `-l` flag chooses the layer: `user`, `extra-root` for a shared lab group, or `cnt-root` for a site installation. See [Choose the layer](../guides/config.md#choose-the-layer) and [Group Install](../deployment/group_install.md).
-
-## Serve Over HTTP
-
-A directory source works when users share a cluster filesystem. To share recipes remotely, host the source directory on any web server or GitHub repository:
-
-```bash
-condatainer config source add lab https://recipes.example.org/lab
-```
-
-- The URL points to the root directory that contains `recipes/`.
-- A source served over HTTP requires an `index/` directory with `index/recipes.json.gz`. This index lists every recipe with what a lookup needs: its path, description, dependencies and placeholder values. `condatainer source index .` writes it, in the source's root folder. Run it again after a change to a recipe or a helper.
-  - Both index files are an object with `"schema_version": 1` and the entries under `"recipes"` (or `"helpers"` in `index/helpers.json.gz`). A file without the version is refused.
-- Remote indices are cached locally for `metadata_cache_ttl` days (1 day by default). Run `condatainer update` to refresh them immediately.
-- A source that serves helper scripts also needs `index/helpers.json.gz`. See [Share Helpers](#share-helpers).
-- `source index` also writes a plain `index/recipes.json` and `index/helpers.json`, for reading changes in the source's history. CondaTainer reads the `.gz` files.
-
-## Share Helpers
-
-A source can offer [helper scripts](custom_helper.mdx) beside its recipes. Put each script in `helpers/`.
-
-Users list what the configured sources offer, and add the helpers they want:
-
-```bash
-condatainer helper avail                     # List the helpers the sources offer
-condatainer helper add code-server           # Into the first writable layer
-condatainer helper add code-server -l user   # Into one layer
-condatainer helper upgrade                   # Bring added helpers up to date
-```
-
-- Every file directly in `helpers/` is offered, except names that start with a dot. `add` refuses a file whose first line is not an allowed interpreter line, listed in [Custom Helper](custom_helper.mdx#add-a-helper).
-- When two sources offer the same name, the earlier source in the [search order](#search-order-and-layers) wins.
-- `add` copies the script into a `helper-scripts/` directory and records it there. A name that is already added is refused, and `upgrade` replaces it with the newer version.
-- In `index/helpers.json.gz`, each entry has the `path` of the script and the `sha256` of its bytes, so a client can tell whether an added copy is current without downloading it. A `description`, taken from the script's `#DESC:`, is optional. An entry without `sha256` makes that source's helper index unreadable: it offers no helpers, and its recipes still work.
-- `condatainer helper path` prints the directories.
-
-## Private Sources
-
-A source can be restricted so only authorized users can access it:
-
-- **Filesystem directory:** Protected by standard filesystem permissions. Grant group read access to share it with a team.
-- **HTTP URL:** If the URL requires an authorization token, CondaTainer prompts for it interactively when adding the source. The token is saved in `credentials.json` within that layer.
-
-To add an authenticated source in automated scripts, pass the token on standard input:
-
-```bash
-printf '%s\n' "$RECIPE_TOKEN" | \
-  condatainer config source add lab https://recipes.example.org/lab --token-stdin
-```
-
-- If the source needed a token and its `source.json` declares a registry, `add` also asks for a registry token. With `--token-stdin`, each line answers one prompt: the recipe token first, then the registry token.
-- A token saved in a layer other than `user` is asked for only after you confirm the layer. With `--token-stdin`, add `-y` to confirm it.
-- `condatainer config source remove` removes the source and its saved tokens.
-
-## Describe the Source (`source.json`)
-
-An optional `source.json` file in the root directory describes the source and configures registry integration:
-
-```json
+```json title="source.json"
 {
   "schema_version": 1,
-  "source": "https://github.com/my-lab/recipes",
+  "source": "https://github.com/<owner>/<repo>",
   "default_distro": "ubuntu24",
   "oci": {
-    "registry": "ghcr.io/my-lab/recipes",
-    "audience": "restricted"
+    "registry": "ghcr.io/<owner>/<repo>",
+    "audience": "public"
   }
 }
 ```
 
-- `schema_version`: Required. The format version of this file, currently `1`. It changes only when an older CondaTainer would misread the file. A key CondaTainer does not know is ignored.
-- `source`: The recipe repository URL, recorded in the provenance metadata of every overlay built from this source.
-- `default_distro`: The default OS overlay that containers run on, built from the recipe `<default_distro>/base.def`. The first source in the search order that names one supplies the `default_distro` setting the first time a command needs it.
-- `oci.registry`: The repository, such as `ghcr.io/my-lab/cnt`, that stores prebuilt overlay images (`.sqf`). On Docker Hub it is `docker.io/<user>/<repo>`.
-- `oci.audience`: Either `public` or `restricted`. Sets what a push is permitted to publish there (see [What May Be Published](#what-may-be-published)).
-
-## Publish Prebuilt Overlays
-
-Building complex overlays from recipes can take time. Publish built overlays to a container registry so other users of the source download them instantly.
-
-1. Set `oci.registry` in `source.json`. Use `"audience": "restricted"` for a private registry. On Docker Hub, write it as `docker.io/<user>/<repo>`.
-2. [Log in](#log-in-to-a-registry) with a token that has write permissions.
-3. Build the overlay from the source and push it:
-
-```bash
-condatainer create --source lab rpvg/1.0
-condatainer registry push rpvg/1.0
-```
-
-Now, running `condatainer create --source lab rpvg/1.0` on another machine downloads the prebuilt overlay image directly. Use `--no-prebuilt` to force a local build from source instead.
-
-**Where a push goes**
-
-- The push automatically targets the registry in `source.json` of the source the overlay was built from. `--source <name>` names a source, and `--registry <repository>` names any repository.
-- A snapshot (a frozen environment packed with `overlay freeze`) belongs to its project. A push to a source's registry refuses it. Use [`project registry push`](../guides/project.mdx#publish-to-a-registry).
-
-**What a push does**
-
-- A push lists the tags it will write and asks before it uploads. In a script or a job there is no one to ask, so add `-y`.
-- If the overlay was built from another source's recipes, the push prints a warning. A GHCR package links to one code repository.
-- Newly published packages on GitHub Container Registry (GHCR) may default to private. To make one public, change package visibility to public in GitHub's settings.
-
-### Log In to a Registry
-
-```bash
-printf '%s\n' "$TOKEN" | condatainer registry login ghcr.io -u "$USER" --password-stdin
-# One repository only
-printf '%s\n' "$TOKEN" | condatainer registry login ghcr.io/my-lab/recipes -u "$USER" --password-stdin
-condatainer registry list            # List saved logins and source tokens
-condatainer registry logout ghcr.io  # Remove a saved login
-```
-
-- `-l` chooses the config layer that keeps the login: `user` (default), `extra-root` or `cnt-root`. Everyone who reads that layer finds it.
-- On GHCR, a token needs the `write:packages` scope to push and `read:packages` to download from a private package.
-
-A credential is looked up in this order:
-
-1. A login saved by `registry login`.
-2. A registry token saved when the source was added with `config source add`.
-3. `GITHUB_TOKEN`, for `ghcr.io` only.
-4. No credential.
-
-A download from a source tries that source's own token first, then the rest in the same order. If a credential is refused, a download moves on to the next one with a warning. A push never moves on, and names the credential that was refused.
-
-### Names and Tags
-
-All of a source's overlays go into the one repository set in `oci.registry`. A tag is a label that points at one published copy of an overlay.
-
-`registry push star/2.7.11b` writes these tags for the machine's architecture, here `amd64`:
-
-| Tag | Points at |
+| Key | Meaning |
 |---|---|
-| `star--2.7.11b__amd64` | The build the name installs. A pull by name takes it. |
-| `star--2.7.11b__9f2c1ab4d3e8__amd64` | This exact build, named by the first 12 characters of its identity. |
-| `star--2.7.11b__eq-e90d3b7714cf__amd64` | The newest of its *equivalent* builds, which differ only in ways that should not matter. `create` looks for this tag, so a recipe finds its prebuilt overlay. Only overlays built from a script or an Apptainer definition get it. |
-
-The architecture ends every tag: `amd64`, `arm64`, or `noarch` for an overlay that runs anywhere.
-
-```bash
-# List every tag
-condatainer registry tags --source lab
-# Print the digest, download nothing
-condatainer registry resolve star/2.7.11b --source lab
-# Install the build of that name, or one exact build
-condatainer registry pull star/2.7.11b --source lab
-condatainer registry pull star/2.7.11b@9f2c1ab --source lab
-# List the overlays that are not published yet
-condatainer registry missing --source lab --type os
-condatainer registry missing --source lab star/2.7.11b 'grch38/*'
-```
-
-`--source lab` uses the registry of the configured source `lab`. `--registry <repository>` takes any repository.
-
-**Pull an overlay**
-
-- A pull installs to the first layer you can write to, and replaces an overlay of that name there. `-p ./star.sqf` installs to a path instead.
-- A pull takes the machine's architecture, then `noarch`. `resolve --arch arm64` prints the digest for another architecture.
-- A snapshot has no name tag. Pull it by its identity, to a chosen path: `registry pull env@<identity> -p ./env.sqf`.
-
-**Push again**
-
-- Pushing a build that is already published uploads nothing. It writes the tags that are missing, so a push that stopped part way is finished by running it again.
-- Pushing a different build of the same name moves the name tag to it. The older build keeps its build tag.
-- Each architecture has its own tags. Pushing one never changes another.
-
-**Find what is not published**
-
-`registry missing` prints `name architecture` for each overlay the registry lacks a copy of.
-
-- A name is exact, or a quoted pattern with `*` and `?`.
-- `--type os,app` checks every recipe of those types, or narrows a pattern. For data overlays, give a name or a pattern.
-- `--arch amd64,arm64` checks other architectures.
-- An overlay counts as published when an equivalent build is. One that the source's `public` registry does not take is left out. See [What May Be Published](#what-may-be-published).
-
-### Remove Overlays
-
-A registry keeps every published build until it is removed. Three forms clean up a source's repository:
-
-```bash
-condatainer registry remove star/2.7.11b@9f2c1ab --source lab  # One build
-condatainer registry remove star/2.7.11b --source lab          # Every build of the name
-condatainer registry gc --source lab                           # Old builds
-```
-
-Each command lists what it will remove and asks first. In a script or a job, add `-y`.
-
-**What is removed**
-
-- `remove` takes one build, or every build of a name. `--arch` limits it to one architecture.
-- Removing the build a name installs moves the name to the newest build left.
-- `gc` keeps the build each name installs and the newest of each set of equivalent builds, and removes the rest. `gc star/2.7.11b` limits it to one name.
-- `gc --no-recipe` also removes every build of a name the source has no recipe for. It refreshes the source's recipe list first, and stops if the list cannot be read or is empty.
-
-**Projects**
-
-- A project that pins a removed build can no longer download it. `condatainer project restore --no-prebuilt <name>` rebuilds it from the recipe stored in the project. A snapshot cannot be rebuilt.
-- `remove` and `gc` need `--source`. A project's own registry is cleaned with [`project registry gc`](../guides/project.mdx#remove-old-overlays).
-
-**Permissions**
-
-- Removing needs a login that may delete: the `delete:packages` scope on GHCR, or an access token with Read, Write and Delete permission on Docker Hub.
-- GHCR keeps the last tagged version of a package. To remove it, delete the package in GitHub's package settings.
-
-### Registry Limits
-
-- GHCR limits how large one upload part may be and how fast requests may arrive. CondaTainer uploads a large overlay in several parts. When the registry asks it to slow down, it waits, and does not give up or build locally.
-- Docker Hub counts each pulled overlay against its [pull limit](https://docs.docker.com/docker-hub/usage/pulls/): 100 per 6 hours without a login, 200 with a free login.
-- A registry that does not allow deleting reports it when `remove` or `gc` runs. Remove in the registry's own console.
-
-### What May Be Published
-
-A push is checked against who can pull from the registry. A source declares it as `audience` in `source.json`: `public` (default) or `restricted`. For a repository named with `--registry`, `--audience` does the same. Neither changes who can see a package: set that on the registry's website.
-
-| Overlay | `public` | `restricted` |
-|---|---|---|
-| Recipe with `#REDISTRIBUTE: no` | Refused | Accepted |
-| Recipe with `#REDISTRIBUTE: yes` | Accepted | Accepted |
-| App recipe with no `#REDISTRIBUTE:` | Refused | Accepted |
-| Data, OS, Conda or frozen environment | Accepted | Accepted |
-
-- No flag overrides a refusal. Change the recipe's header, or push to a `restricted` registry.
-- `#LICENSE: MIT` records an SPDX license expression but is never used to decide anything.
-- To publish a project's overlays, see [Publish to a Registry](../guides/project.mdx#publish-to-a-registry).
+| `schema_version` | The version of this format, always `1`. Required. |
+| `source` | The website of the source. It is recorded in every overlay built from it. |
+| `default_distro` | The Linux system to use when the user has not set [`default_distro`](../reference/config.md#default_distro). The first source in the search order that has this key is used. |
+| `oci.registry` | The registry that holds prebuilt overlays. See [Publish Prebuilt Overlays](publish_overlays.mdx). |
+| `oci.audience` | Who can download from the registry: `public`, the default, or `restricted`. See [What can be published](publish_overlays.mdx#what-can-be-published). |

@@ -9,28 +9,44 @@ import { Tabs, TabItem } from '@astrojs/starlight/components';
 MPI support is experimental. Expect rough edges, and report problems on GitHub.
 :::
 
-## Understanding MPI
+## What MPI is
 
-Most jobs need one machine and several threads. A Python, R or shell script that is too slow can use more CPU cores of the same node, and [Scheduler](../guides/scheduler.mdx) covers that with `-c`.
+Most scripts need one node, and use more of its CPUs to run faster. [Scheduler](../guides/scheduler.mdx) covers those.
 
-Some problems are too big for one node: they need more memory than any single node has, or they are still too slow with every core of one node. Such a program has to be spread over several nodes. Separate nodes cannot share memory, so the program runs as several copies that send messages to each other over the network.
+Some problems are too big for one node: they need more memory than it has, or are too slow even with all its CPUs. Such a program runs as several copies on several nodes, and the copies send messages to each other over the network.
 
-- **Node**: one physical machine of the cluster.
-- **Rank**: one running copy of the program. Each rank has its own memory and its own CPUs, and ranks can sit on different nodes. Slurm calls a rank a **task**, as in `--ntasks-per-node`.
-- **CPUs per rank**: the threads one rank can use.
-- **MPI** (Message Passing Interface): the standard way ranks send messages to each other. Only a program written for it can use several ranks, for example one that uses `mpi4py`.
-- **`mpiexec`**: the command that starts all the ranks of an MPI program.
+- **MPI** (Message Passing Interface) is the standard way to send these messages. Only a program written for MPI can use it, such as a Python script with `mpi4py`.
+- A **rank** is one running copy of the program, with its own memory and CPUs. Slurm calls it a **task**.
+- **`mpiexec`** is the command that starts all the ranks.
 
-A job with 2 nodes, 4 ranks per node and 2 CPUs per rank runs on 2 machines, with 4 ranks on each, so 8 in total. Each rank can use up to 2 threads.
+`condatainer run` starts the ranks with the `mpiexec` of your cluster. Each rank runs in its own container, with an MPI from your overlay.
 
-## Request Ranks
+## Install MPI in an overlay
 
-A job asks for ranks with scheduler directives in the script, where they are called tasks. `condatainer run` has no flag for the number of ranks.
+The MPI in the overlay has to work with the one on the cluster. Load the cluster's MPI and look at its version:
+
+```bash
+module load openmpi/4.1.5
+mpiexec --version
+```
+
+Then install the same MPI, with the same major and minor version, in an [environment overlay](../guides/environments.md):
+
+```bash
+condatainer overlay create env.img -- mpi4py openmpi=4.1
+```
+
+- The package is `openmpi` for Open MPI, and `mpich` for MPICH.
+- For an environment that does not change, you can make a read-only overlay instead, with `condatainer create -p ./mpi mpi4py openmpi=4.1`. The script then uses `#DEP: mpi.sqf`. See [Module Overlay](../guides/overlays.md).
+
+## Write and submit the script
+
+The script asks for the ranks with your scheduler's own directives. This one prints a line from each rank:
 
 <Tabs syncKey="scheduler">
   <TabItem label="Slurm">
-    ```bash title="simulate.sh"
-    #!/bin/bash
+    ```python title="hello.py"
+    #!/usr/bin/env python
     #SBATCH --nodes=2
     #SBATCH --ntasks-per-node=4
     #SBATCH --cpus-per-task=2
@@ -39,49 +55,54 @@ A job asks for ranks with scheduler directives in the script, where they are cal
 
     #DEP: env.img
 
-    python simulate.py
+    from mpi4py import MPI
+
+    comm = MPI.COMM_WORLD
+    print(f"rank {comm.Get_rank()} of {comm.Get_size()} on {MPI.Get_processor_name()}")
     ```
   </TabItem>
   <TabItem label="PBS">
-    ```bash title="simulate.sh"
-    #!/bin/bash
+    ```python title="hello.py"
+    #!/usr/bin/env python
     #PBS -l select=2:ncpus=8:mpiprocs=4:mem=8gb
     #PBS -l walltime=1:00:00
 
     #DEP: env.img
 
-    python simulate.py
+    from mpi4py import MPI
+
+    comm = MPI.COMM_WORLD
+    print(f"rank {comm.Get_rank()} of {comm.Get_size()} on {MPI.Get_processor_name()}")
     ```
   </TabItem>
   <TabItem label="LSF">
-    ```bash title="simulate.sh"
-    #!/bin/bash
+    ```python title="hello.py"
+    #!/usr/bin/env python
     #BSUB -n 8
-    #BSUB -R "span[ptile=4] affinity[core(2)] rusage[mem=8192]"
+    #BSUB -R "span[ptile=4] affinity[core(2)] rusage[mem=8GB]"
     #BSUB -W 1:00
 
     #DEP: env.img
 
-    python simulate.py
+    from mpi4py import MPI
+
+    comm = MPI.COMM_WORLD
+    print(f"rank {comm.Get_rank()} of {comm.Get_size()} on {MPI.Get_processor_name()}")
     ```
   </TabItem>
 </Tabs>
 
-Each version asks for 2 nodes with 4 ranks each, so 8 ranks in total. Every rank has 2 CPUs and 2 GB of memory.
+Each version asks for 2 nodes with 4 ranks on each, so 8 ranks in total. Every rank gets 2 CPUs and 2 GiB of memory.
 
-- A job with more than one rank is an MPI job.
-- `--writable` and `#WRITABLE:` are refused for it, since only one rank can write to an overlay at a time.
-- Every rank gets the same number of CPUs and the same memory. A request that cannot be described that way, such as PBS chunks with different CPUs per rank, is refused.
-- A script whose directives CondaTainer cannot read is refused too. Submit it with the scheduler's own command instead.
-
-## MPI on the Host
-
-`condatainer run` starts the ranks with the host's `mpiexec`. Load your MPI module before you submit, so `mpiexec` is on your `PATH`:
+Load the cluster's MPI, check the script with a dry run, then submit it:
 
 ```bash
 module load openmpi/4.1.5
-condatainer run --dry-run simulate.sh
+condatainer run --dry-run hello.py
+condatainer run hello.py
 ```
+
+The dry run shows the ranks and the `mpiexec` that starts them:
 
 ```text
 Resource specs:
@@ -94,44 +115,7 @@ Resource specs:
   mpiexec:    /path/to/openmpi/4.1.5/bin/mpiexec
 ```
 
-- The dry run shows the ranks and the `mpiexec` it found.
-- If `mpiexec` is not on your `PATH`, the submission is refused with `needs mpiexec, which is not on PATH`.
-- The job runs `mpiexec -n 8 condatainer run simulate.sh`. Every rank starts its own container with the overlays from `#DEP:`, and runs the whole script.
-
-## MPI in the Container
-
-Each rank runs your script in its own container, and the MPI library inside it talks to the host's `mpiexec`. The two must be the **same MPI**, with the **same major and minor version**, so install the host's MPI into an [environment overlay](../guides/environments.md), an image file that holds a Conda environment:
-
-```bash
-module load openmpi/4.1.5  # The MPI you run with
-mpiexec --version          # The host's version, for example 4.1.5
-condatainer overlay create env.img -- mpi4py openmpi=4.1
-```
-
-- Match the host's major and minor version, such as `openmpi=4.1` for a host with 4.1.5.
-- Install `openmpi` for Open MPI and `mpich` for MPICH.
-
-`env.img` is writable, so you can add packages to it later. For an environment that never changes, build a read-only overlay from the same packages instead, and write `#DEP: mpi.sqf` in the script:
-
-```bash
-condatainer create -p ./mpi mpi4py openmpi=4.1
-```
-
-### Test the Setup
-
-Submit a small script with the directives from [Request Ranks](#request-ranks) and this body:
-
-```bash title="hello.sh"
-#!/bin/bash
-#DEP: env.img
-
-python - <<'EOF'
-from mpi4py import MPI
-
-comm = MPI.COMM_WORLD
-print(f"rank {comm.Get_rank()} of {comm.Get_size()} on {MPI.Get_processor_name()}")
-EOF
-```
+The output of the job has one line from each rank, in any order:
 
 ```text
 rank 0 of 8 on node01
@@ -139,21 +123,28 @@ rank 5 of 8 on node02
 ...
 ```
 
-- Each rank prints its own number out of the total, here 8.
-- If every line says `rank 0 of 1`, the MPI in the environment does not match the host's. Reinstall it with the host's major and minor version.
-- A cluster with InfiniBand or Omni-Path needs an MPI built to use it. If ranks on different nodes cannot connect, ask your cluster administrator which interconnect libraries to add to the environment.
+- `-c` and `-m` change the CPUs and the memory of **each rank**. The number of ranks comes from the directives only.
+- Inside a job, such as an interactive one, the script runs as one process. Add `--submit` to start a new job with all the ranks. See [Submit from inside a job](../guides/scheduler.mdx#submit-from-inside-a-job).
+- The ranks open `env.img` read-only, since only one container at a time can write to it. Install packages before you submit.
 
-## Variables in the Script
+## Get the rank in your program
 
-Each rank sees these variables:
+Take the rank and the number of ranks from MPI, as `hello.py` does with `Get_rank()` and `Get_size()`. In a program that does not use an MPI library, read the variables that `mpiexec` sets:
 
-| Variable | Value |
+| Value | Open MPI | MPICH |
+|---|---|---|
+| Rank | `$OMPI_COMM_WORLD_RANK` | `$PMI_RANK` |
+| Number of ranks | `$OMPI_COMM_WORLD_SIZE` | `$PMI_SIZE` |
+| Rank on its node | `$OMPI_COMM_WORLD_LOCAL_RANK` | `$MPI_LOCALRANKID` |
+
+`$NCPU` is the number of CPUs of one rank. A program that uses OpenMP starts that many threads in each rank, unless you set `$OMP_NUM_THREADS` yourself.
+
+## When it does not work
+
+| What you see | What to do |
 |---|---|
-| `$NRANK` | Total number of ranks |
-| `$NNODE` | Number of nodes |
-| `$NRANK_PER_NODE` | Ranks per node, when known |
-| `$NCPU` | CPUs per rank |
-| `$OMP_NUM_THREADS` | Threads per rank for OpenMP, the same as `$NCPU` unless it was already set |
-| `$MEM`, `$MEM_GB` | Memory per rank, in MB and in GB |
-
-`$NCPU` is the CPUs of one rank, not of the whole job. A rank that also uses threads should start `$NCPU` of them. OpenMP programs do this on their own through `$OMP_NUM_THREADS`.
+| `8 ranks need mpiexec, which is not on PATH` | Load the cluster's MPI module before you submit. |
+| Every line says `rank 0 of 1` | The overlay has a different MPI. Install the one that the cluster has. |
+| `unsupported PMI version` | The overlay has MPICH, but the cluster has Open MPI. Install `openmpi`. |
+| `different user namespaces` | A warning from Open MPI 4. The ranks still work, but messages between ranks on one node may be slower. |
+| Ranks on different nodes cannot connect | The MPI may lack support for your cluster's network, such as InfiniBand. Ask the administrators which libraries it needs. |

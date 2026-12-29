@@ -279,7 +279,7 @@ func dropMetadata(ctx context.Context, img string) error {
 	return ext3.Edit(ctx, img, "remove the metadata from", script.String())
 }
 
-// writeSidecar records what this overlay was unfrozen from.
+// writeSidecar records what this overlay was unfrozen from, with its description and variables.
 //   - A writable overlay carries no embedded metadata, so the sidecar is the only place this can live.
 //   - It is written as a comment: the sidecar's parser skips those, so provenance cannot be mistaken for an environment variable, and a person reading the file three months later still sees the answer.
 func writeSidecar(img string, m meta.Manifest, env []meta.EnvVar) error {
@@ -288,6 +288,10 @@ func writeSidecar(img string, m meta.Manifest, env []meta.EnvVar) error {
 		return nil // never overwrite an environment the user maintains
 	}
 	var b strings.Builder
+	if m.Description != "" {
+		// On one line, as a header takes.
+		fmt.Fprintf(&b, "#DESC: %s\n", strings.Join(strings.Fields(m.Description), " "))
+	}
 	fmt.Fprintf(&b, "# unfrozen from %s on %s\n", m.Name, time.Now().UTC().Format("2006-01-02"))
 
 	// The artifact's environment comes back out. A frozen artifact keeps its

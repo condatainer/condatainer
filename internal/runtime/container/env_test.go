@@ -76,6 +76,29 @@ func TestSidecarWarnsOfALineItCannotRead(t *testing.T) {
 	}
 }
 
+// One #DESC: line describes the overlay, wherever it stands. Other comments are skipped, and a second one is a problem.
+func TestSidecarReadsItsDescription(t *testing.T) {
+	img := filepath.Join(t.TempDir(), "env.img")
+	for _, c := range []struct {
+		text, want string
+		problems   int
+	}{
+		{"#DESC: R packages ## a note\n# TODO\n#NOTE: free text\nA=1\n", "R packages", 0},
+		{"A=1\n#DESC: below\n", "below", 0},
+		{"A=1\n", "", 0},
+		{"#DESC: one\nA=1\n#DESC: two\n", "one", 1},
+	} {
+		writeSidecar(t, img, c.text)
+		sidecar, problems, err := ReadEnvSidecar(img)
+		if err != nil || sidecar.Description != c.want || len(problems) != c.problems || len(sidecar.Vars) != 1 {
+			t.Errorf("%q: %+v, problems %v, err %v; want %q and %d problems", c.text, sidecar, problems, err, c.want, c.problems)
+		}
+		if description, _, _, _ := ResolveOverlayEnv(img); description != c.want {
+			t.Errorf("%q: ResolveOverlayEnv describes %q, want %q", c.text, description, c.want)
+		}
+	}
+}
+
 func writeSidecar(t *testing.T, img, text string) {
 	t.Helper()
 	if err := os.WriteFile(img+".env", []byte(text), 0o644); err != nil {

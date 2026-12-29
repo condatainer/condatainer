@@ -1,0 +1,159 @@
+---
+title: Group Install
+description: Install CondaTainer once in a shared folder, for a whole group.
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+
+A group installs CondaTainer once, in a folder that every member can reach. Each member runs one command to set up their shell, and the overlays in that folder serve the whole group.
+
+The machines must meet the [prerequisites](../get_started/installation.md#prerequisites) of a personal install.
+
+## Choose the type
+
+| | Trusted | Managed |
+|---|---|---|
+| Who adds and removes shared overlays | Every member | One person, the maintainer |
+| Where a member's own build goes | The shared folder | Their personal folder |
+| Who changes settings and updates | Every member | The maintainer |
+
+- **Trusted** suits a group that works closely together. One build by any member serves everyone.
+- **Managed** suits a group that wants one person to look after the shared overlays.
+
+## 1. Make the folder
+
+Pick a folder that the compute nodes can read and write, since jobs use the overlays in it and can also build them.
+
+<Tabs syncKey="group-type">
+  <TabItem label="Trusted">
+
+    The group can write to the folder. The `2` in `2775`, the setgid bit, makes everything created in it belong to the group.
+
+    ```bash
+    mkdir -p /path/to/group/condatainer
+    chgrp <group> /path/to/group/condatainer
+    chmod 2775 /path/to/group/condatainer
+    ```
+
+  </TabItem>
+  <TabItem label="Managed">
+
+    Only the maintainer can write to it.
+
+    ```bash
+    umask 022
+    mkdir -p /path/to/group/condatainer
+    chmod 755 /path/to/group/condatainer
+    ```
+
+    `umask 022` lets others read new files but not change them. It lasts until the shell is closed, so the maintainer runs it again in each new shell before a build, an update or a change of settings.
+
+  </TabItem>
+</Tabs>
+
+## 2. Run the installer
+
+In the same shell:
+
+```bash
+curl -fsSL https://install.condatainer.org | bash -s -- -p /path/to/group/condatainer
+```
+
+It downloads CondaTainer and the tools it needs into the folder, and makes a `config.yaml` with the settings of the group. It also offers to set up your shell. Say yes, then open a new terminal.
+
+## 3. Add members
+
+Send this command to each member. They run it once, from their own account:
+
+```bash
+/path/to/group/condatainer/bin/condatainer shell init
+```
+
+It puts `condatainer` on their `PATH`, loads tab completion, and defines `mm` in containers.
+
+To check, ask a member to open a new terminal and run:
+
+```bash
+condatainer config paths
+```
+
+Under `Images`, `target` marks the folder that their new overlays go to. It is the shared folder for the trusted type, and their personal folder for the managed type.
+
+## 4. Add shared overlays
+
+<Tabs syncKey="group-type">
+  <TabItem label="Trusted">
+
+    Any member can do this:
+
+    ```bash
+    condatainer create salmon/2.7.0
+    ```
+
+  </TabItem>
+  <TabItem label="Managed">
+
+    The maintainer does this:
+
+    ```bash
+    umask 022
+    condatainer create salmon/2.7.0
+    ```
+
+  </TabItem>
+</Tabs>
+
+A member's own copy of an overlay is used before the shared one, for that member only. See [Layers and Store](../guides/layers.mdx).
+
+## Update
+
+<Tabs syncKey="group-type">
+  <TabItem label="Trusted">
+
+    ```bash
+    condatainer self-update       # CondaTainer
+    condatainer update --libexec  # Apptainer and the other tools it downloads
+    ```
+
+  </TabItem>
+  <TabItem label="Managed">
+
+    ```bash
+    umask 022
+    condatainer self-update       # CondaTainer
+    condatainer update --libexec  # Apptainer and the other tools it downloads
+    ```
+
+  </TabItem>
+</Tabs>
+
+Both updates are safe while jobs are running. What is already running keeps the old version, and anything started later uses the new one. Two rare cases can fail:
+
+- **A member's command or job that starts at the moment the files are replaced** may fail. This takes about a second or less, and the same command works right after.
+- **A member's job that runs through two updates** may fail, because each update keeps only the version it replaces and deletes the one before. To avoid this, leave more time between two updates than the longest time limit for a job.
+
+## Protect the settings of a trusted install
+
+Members of a trusted install can also change its settings and update it. To keep that to the person who installed it, remove the group's write access to those parts:
+
+```bash
+cd /path/to/group/condatainer
+chmod g-w config.yaml
+chmod -R g-w bin libexec
+```
+
+- Members still build overlays into the shared folder.
+- A member's `condatainer config set` writes to their own [configuration](../guides/config.md) instead.
+
+## Share files written in a project directory
+
+CondaTainer makes the overlays it builds group-writable. Files that a member's own scripts and jobs write follow the member's `umask`, the default permissions a shell gives new files. A `umask` of `022`, common on clusters, lets the group read those files but not change them.
+
+To let the group write them, add this to each member's `~/.bashrc` or `~/.zshrc`, or to the top of a job script:
+
+```bash
+umask 002
+```
+
+- The setgid bit on a shared directory keeps new files in the group, and `umask 002` lets that group write them.
+- It applies to every file the shell creates afterwards, not only project files.

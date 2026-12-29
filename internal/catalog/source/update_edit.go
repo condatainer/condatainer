@@ -106,48 +106,16 @@ func (l list) write(entries []listed) string {
 		return c
 	})
 	var words []string
+	for _, e := range entries {
+		words = append(words, e.written)
+	}
 	if l.ranged {
-		words = ranges(entries)
-	} else {
-		for _, e := range entries {
-			words = append(words, e.written)
-		}
+		words = notation.FoldRanges(words)
 	}
 	if l.open {
 		words = append(words, "*")
 	}
 	return strings.Join(words, ",")
-}
-
-// ranges writes each run of three or more whole numbers that count by one as first..last.
-func ranges(entries []listed) []string {
-	number := func(i int) (int, bool) {
-		n, err := strconv.Atoi(entries[i].value)
-		return n, err == nil && strconv.Itoa(n) == entries[i].value
-	}
-	var out []string
-	for i := 0; i < len(entries); {
-		end := i
-		step := 0
-		for end+1 < len(entries) {
-			a, okA := number(end)
-			b, okB := number(end + 1)
-			if !okA || !okB || (b-a != 1 && a-b != 1) || (step != 0 && b-a != step) {
-				break
-			}
-			step = b - a
-			end++
-		}
-		if end-i >= 2 {
-			out = append(out, entries[i].value+".."+entries[end].value)
-		} else {
-			for _, e := range entries[i : end+1] {
-				out = append(out, e.written)
-			}
-		}
-		i = end + 1
-	}
-	return out
 }
 
 // listChange is how a list differs from what its source gives.

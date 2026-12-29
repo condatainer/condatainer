@@ -185,6 +185,8 @@ Runs the lifecycle of a helper service job: resolve params, check overlays, subm
 - `_helper ready` waits for the port to accept connections before writing `ready`, so `ready` means listening.
   - The wait has a timeout so a service that never binds cannot hang the script. It reports ready with a warning.
   - Port `0` with an external URL needs no local port and no tunnel.
+- `_helper ready` and `_helper gate` also read the link's path from `CNT_HELPER_URL_PATH`.
+  - A link can hold a token, and `ready` waits up to a minute with its arguments visible to every user of the node.
 - `_helper gate` is for an app that has no token login of its own. The app listens on a Unix socket.
   - The gate starts the app, since only a parent gets an exit code. A crash after `ready` is then recorded as a failure.
   - The dashboard goes to the socket. The gate opens a port only when the dashboard asks, since a port is open to every user of the node.

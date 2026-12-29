@@ -344,7 +344,7 @@ func (j *jobs) submitStep(ctx context.Context, root string, entry *lock.Entry, s
 			Destination: step.Destination, JobID: info.JobID, Queued: true}
 	}
 
-	reservation, adopted, err := reserve(root, entry, step)
+	reservation, adopted, err := reserve(root, entry, step, opts.ImagesDir)
 	if err != nil {
 		var producing *producer.ProducingError
 		if errors.As(err, &producing) {
@@ -472,6 +472,10 @@ func restoreCommand(root string, step Step, opts Options) string {
 	if opts.Replace {
 		cmd.WriteString(" --replace")
 	}
+	if opts.Layer != "" {
+		cmd.WriteString(" --layer ")
+		cmd.WriteString(utils.ShellQuote(string(opts.Layer)))
+	}
 	for _, flag := range usage.JobFlags(usage.KindCreate, opts.Usage) {
 		cmd.WriteString(" ")
 		cmd.WriteString(flag)
@@ -510,7 +514,7 @@ func (r *reservation) detach(info producer.Info) error {
 //
 // It returns an adopted result when an exact copy turned up between planning and
 // submission, which is a race worth winning rather than an error.
-func reserve(root string, entry *lock.Entry, step Step) (*reservation, *Result, error) {
+func reserve(root string, entry *lock.Entry, step Step, imagesDir string) (*reservation, *Result, error) {
 	if step.Destination != "" {
 		target := filepath.Join(root, filepath.FromSlash(step.Destination))
 		if err := utils.MkdirAllShared(filepath.Dir(target)); err != nil {
@@ -523,7 +527,7 @@ func reserve(root string, entry *lock.Entry, step Step) (*reservation, *Result, 
 		return &reservation{guard: guard, path: target}, nil, nil
 	}
 	tx, err := store.Begin(entry.Manifest.Name, entry.Identity,
-		store.BeginOptions{Equiv: entry.Equiv, StoreOnly: step.StoreOnly})
+		store.BeginOptions{ImagesDir: imagesDir, Equiv: entry.Equiv, StoreOnly: step.StoreOnly})
 	if err != nil {
 		return nil, nil, err
 	}

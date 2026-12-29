@@ -369,6 +369,41 @@ func packImage(t *testing.T, manifest meta.Manifest, recipe string, env ...meta.
 	return image
 }
 
+// A new overlay goes into the images directory chosen: under its name, or in the store beside a build that has the name.
+func TestInstallUsesTheChosenImagesDir(t *testing.T) {
+	const recipe = "echo star\n"
+	manifest := newArtifact(t, "star/2.7.11b", recipe)
+	root := projectRoot(t)
+	entry, err := lock.ReadEntry(root, vendor(t, root, manifest, recipe))
+	if err != nil {
+		t.Fatal(err)
+	}
+	built := packImage(t, entry.Manifest, recipe)
+	for _, storeOnly := range []bool{false, true} {
+		dir := t.TempDir()
+		want := dir
+		if storeOnly {
+			want = filepath.Join(dir, store.DirName)
+		}
+		step := Step{Name: "star/2.7.11b", StoreOnly: storeOnly}
+		held, _, err := reserve(root, entry, step, dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := filepath.Dir(held.path); got != want {
+			t.Errorf("store only %t: a job is to publish in %s, want %s", storeOnly, got, want)
+		}
+		held.release()
+		candidate, err := install(entry, step, dir, built)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := filepath.Dir(candidate.Path); got != want {
+			t.Errorf("store only %t: installed in %s, want %s", storeOnly, got, want)
+		}
+	}
+}
+
 // An image that yields no keys is still a file a restore would destroy.
 func TestAnImageWithNoKeysOccupiesItsPath(t *testing.T) {
 	const recipe = "echo tool\n"

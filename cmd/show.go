@@ -14,6 +14,7 @@ import (
 	"github.com/condatainer/condatainer/internal/conda"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/module"
+	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/spf13/cobra"
 )
@@ -264,17 +265,17 @@ func showField(label, value string) {
 	fmt.Printf("  %-14s %s\n", label, strings.TrimLeft(formatDescription(value, indent, terminalWidth()), " "))
 }
 
-// displayAxis prints every value of one placeholder, in the order of the recipe.
+// displayAxis prints every value of one placeholder, in the order of the recipe. Whole numbers in a row are a range.
 func displayAxis(axis string, values []string, def string) {
 	count := len(slices.DeleteFunc(slices.Clone(values), func(v string) bool { return v == "*" }))
 	head := fmt.Sprintf("%s (%d)", axis, count)
 	if def != "" {
 		head += ", default " + def
 	}
-	fmt.Printf("  %s:\n%s\n", head, formatDescription(strings.Join(values, ", "), 4, terminalWidth()))
+	fmt.Printf("  %s:\n%s\n", head, formatDescription(strings.Join(notation.FoldRanges(values), ", "), 4, terminalWidth()))
 }
 
-// displayBuildNeeds prints what a build needs: its dependencies, its resources and its questions.
+// displayBuildNeeds prints what a build needs: its dependencies, one per line, its resources and its questions.
 func displayBuildNeeds(rec *recipe.Recipe) {
 	var resources []string
 	res := rec.Resources
@@ -295,7 +296,11 @@ func displayBuildNeeds(rec *recipe.Recipe) {
 		return
 	}
 	fmt.Println(utils.StyleTitle("Build"))
-	showField("Depends on:", strings.Join(rec.Deps, ", "))
+	label := "Depends on:"
+	for _, dep := range rec.Deps {
+		showField(label, dep)
+		label = ""
+	}
 	showField("Resources:", strings.Join(resources, ", "))
 	for _, prompt := range prompts {
 		showField("Asks for:", strings.ReplaceAll(prompt, `\n`, " "))

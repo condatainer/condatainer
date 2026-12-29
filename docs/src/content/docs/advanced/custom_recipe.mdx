@@ -1,85 +1,157 @@
 ---
 title: Custom Build Recipe
-description: Write a shell script that builds a tool or data overlay.
+description: Write a recipe that builds an app, data or operating-system overlay.
 ---
 
-When no Conda channel or recipe source provides a tool or data set, write a **build recipe**. A build recipe is an executable shell script that installs software or creates data into `$CNT_BUILD_PREFIX`. CondaTainer executes the script inside a clean container and packages the resulting files into an overlay.
+A **build recipe** is a file with the steps that make an overlay. CondaTainer runs them in a clean container and packs the result into a `.sqf` file. There are three kinds:
 
-## App Recipe
+| Kind | Write a recipe when |
+|---|---|
+| [App](#app-recipe) | An app needs extra steps, or you offer it to others in several versions. |
+| [Data](#data-recipe) | You need a genome, an annotation or an index that no recipe has yet. |
+| [OS](#os-recipe) | You need system packages that Conda does not have. |
 
-An application overlay provides executable software tools. Download prebuilt programs and install them under `$CNT_BUILD_PREFIX/bin`.
+**An app from Conda needs no recipe**, and neither does one that only has to be unpacked. See [Module Overlay](../guides/overlays.md).
 
-Prefer downloading prebuilt binaries with `#INPUT:` lines rather than compiling code from source during the build.
+## App recipe
 
-For an app released on GitHub, GitLab, Codeberg, Gitea or npm, [`condatainer source draft`](custom_source.mdx#draft-a-recipe) writes a first version of the recipe.
+An app overlay holds a program and the files it needs. Its recipe is a Bash script that puts them into one folder, `$CNT_BUILD_PREFIX`.
 
-```bash title="Archive (tar.gz)" tabs="app"
+This one is for `orad`, the Illumina tool that reads `.ora` files. Unpacking it is not enough: its program has to be in `bin/`, and it finds its reference data through a variable.
+
+```bash title="orad.sh"
 #!/bin/bash
-#DESC: Pangenome graph read alignment and inference tool
-#TARGET: rpvg/1.0
-#INPUT: rpvg arch=amd64 url=https://github.com/jonassibbesen/rpvg/releases/download/v1.0/rpvg-v1.0_linux.tar.gz
+#DESC: Illumina ORA decompressor, reads .ora FASTQ files
+#URL: https://support.illumina.com/sequencing/sequencing_software/DRAGENORA/software-downloads.html
+#TARGET: orad/2.7.0
+#REDISTRIBUTE: no
+
+#INPUT: pkg arch=amd64 url=https://s3.amazonaws.com/webdata.illumina.com/downloads/software/dragen-decompression/orad.2.7.0.linux.tar.gz
+#ENV: ORA_REF_PATH value={prefix}/oradata desc='Reference data of the ORA decompressor'
+#TEST: orad --help
+
+# The archive holds the program orad and its reference data, oradata/
+tar -xf "$CNT_BUILD_INPUT_pkg" -C "$CNT_BUILD_PREFIX" --strip-components=1 --no-same-owner
 
 mkdir -p "$CNT_BUILD_PREFIX/bin"
-tar -xzf "$CNT_BUILD_INPUT_rpvg" -C "$CNT_BUILD_PREFIX/bin"
+mv "$CNT_BUILD_PREFIX/orad" "$CNT_BUILD_PREFIX/bin/"
 ```
 
-```bash title="Template (Multi-Version)" tabs="app"
-#!/bin/bash
-#DESC: Pangenome graph read alignment and inference tool {{version}}
-#TARGET: rpvg/{{version}}
-#PH: version values=1.0,0.9
-#INPUT: rpvg arch=amd64 url=https://github.com/jonassibbesen/rpvg/releases/download/v{{version}}/rpvg-v{{version}}_linux.tar.gz
-
-mkdir -p "$CNT_BUILD_PREFIX/bin"
-tar -xzf "$CNT_BUILD_INPUT_rpvg" -C "$CNT_BUILD_PREFIX/bin"
-```
-
-```bash title="Standalone Binary" tabs="app"
-#!/bin/bash
-#DESC: Command-line JSON processor
-#TARGET: jq/1.7.1
-#INPUT: jq arch=amd64 url=https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-linux-amd64
-#INPUT: jq arch=arm64 url=https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-linux-arm64
-
-mkdir -p "$CNT_BUILD_PREFIX/bin"
-install -m 755 "$CNT_BUILD_INPUT_jq" "$CNT_BUILD_PREFIX/bin/jq"
-```
-
-Build the recipe and test the resulting overlay:
+Build it and try it:
 
 ```bash
-condatainer create -f rpvg.sh -p ./rpvg
-condatainer exec -o ./rpvg.sqf rpvg --help
+condatainer create -f orad.sh
+condatainer exec -o ./orad.sqf orad --version
 ```
 
-- `#TARGET:` defines the overlay's name. At build and runtime, `$CNT_BUILD_PREFIX` expands to `/cnt/<name>`.
-- `#INPUT:` downloads a file before the script runs, and `#PH:` makes a template. Both are described under [Headers](#headers).
-- The application's `bin/` directory is automatically prepended to `PATH`.
+The overlay is written next to the recipe, as `orad.sqf`. A script uses it with `#DEP: ./orad.sqf`.
 
-## Data Recipe
+### Parts of an app recipe
 
-A data overlay packages reference files that tools read, such as reference genomes and aligner indices. 
+The lines at the top, such as `#TARGET:`, are [headers](#headers). They tell CondaTainer what the recipe makes and what it needs:
 
-- By default, an overlay whose name has three or more parts is a data overlay (e.g., `myproj/gtf/47`). 
-- Data overlays use `#ENV:` directives to define environment variables pointing to the files. In an `#ENV:` value, `{prefix}` is where the overlay is mounted, the same path as `$CNT_BUILD_PREFIX`.
+| Part | What it does |
+|---|---|
+| `#!/bin/bash` | The first line. The recipe is a Bash script. |
+| `#DESC:`, `#URL:` | A one-line summary, and the homepage. |
+| `#TARGET:` | The name and version of the overlay. |
+| `#REDISTRIBUTE: no` | The license does not let you share the overlay in public. |
+| `#INPUT:` | A file to download before the script runs. `pkg` is a name that you choose, and `arch=` is the kind of CPU the file is for. |
+| `#ENV:` | A variable that the overlay sets each time it is loaded. `{prefix}` stands for the folder of the overlay. |
+| `#TEST:` | A command that has to work after the build. |
 
-```bash title="Download" tabs="data"
+The commands below the headers install the app:
+
+- **Read the download** at `$CNT_BUILD_INPUT_pkg`. The end of this variable is the name in `#INPUT:`.
+- **Put everything into `$CNT_BUILD_PREFIX`.** It is `/cnt/orad/2.7.0` here, and the files keep this path when the overlay is loaded.
+- **Put the programs into `$CNT_BUILD_PREFIX/bin`.** This folder is added to `PATH`, the list of folders that the shell searches for commands.
+- **Look into the archive first**, with `tar -tf <file>`. `--strip-components=1` leaves out the top folder that most archives have, and `--no-same-owner` makes the files belong to you.
+
+The script stops at the first command that fails. [Inside the build](#inside-the-build) lists the other variables that it can use.
+
+### Offer several versions
+
+A **template** is one recipe for several versions. `#PH:` lists the values of a placeholder, and `{{version}}` stands for the chosen one:
+
+```bash title="recipes/cellranger-template"
 #!/bin/bash
-#DESC: GENCODE release 47 annotation GTF
+#DESC: 10x Genomics Cell Ranger {{version}}, single-cell gene expression analysis
+#TARGET: cellranger/{{version}}
+#REDISTRIBUTE: no
+
+#PH: version values=10.0.0,9.0.1,8.0.1
+#INPUT: crx arch=amd64 prompt='Paste the cellranger-{{version}}.tar.gz link from the 10x Genomics downloads page, or the path of the file'
+
+tar -xf "$CNT_BUILD_INPUT_crx" -C "$CNT_BUILD_PREFIX" --strip-components=1 --no-same-owner
+```
+
+A template works in a [recipe source](custom_source.mdx), a folder with a `recipes/` folder in it. After you [add the source](custom_source.mdx#add-a-source), build each version by its name:
+
+```bash
+condatainer create cellranger/9.0.1
+```
+
+- This recipe asks for its file, since each user gets a personal download link. See [Authenticated or expiring links](#authenticated-or-expiring-links).
+- For an app on GitHub, GitLab, Codeberg, Gitea or npm, [`condatainer source draft`](custom_source.mdx#draft-a-recipe) writes the template for you.
+
+## Data recipe
+
+A data overlay holds files that tools read, such as a genome, an annotation or an index. Its recipe is a Bash script that puts them into one folder, `$CNT_BUILD_PREFIX`. The overlay sets variables that point to the files, so scripts do not need their paths.
+
+This one downloads an annotation:
+
+```bash title="gtf.sh"
+#!/bin/bash
+#DESC: GENCODE 47 annotation GTF, GRCh38
 #TARGET: myproj/gtf/47
 #INPUT: gtf arch=noarch url=https://ftp.ebi.ac.uk/pub/databases/gencode/Gencode_human/release_47/gencode.v47.annotation.gtf.gz
-#ENV: ANNOTATION_GTF value={prefix}/annotation.gtf
+#ENV: ANNOTATION_GTF value={prefix}/annotation.gtf desc='GENCODE 47 annotation GTF, GRCh38'
 
 pigz -dc -p "$NCPU" "$CNT_BUILD_INPUT_gtf" > "$CNT_BUILD_PREFIX/annotation.gtf"
 ```
 
-```bash title="Build with Dependencies" tabs="data"
+Build it and look at the file:
+
+```bash
+condatainer create -f gtf.sh
+condatainer exec -o ./gtf.sqf bash -c 'head "$ANNOTATION_GTF"'
+```
+
+The overlay is written next to the recipe, as `gtf.sqf`. A script uses it with `#DEP: ./gtf.sqf`.
+
+### Parts of a data recipe
+
+The lines at the top, such as `#TARGET:`, are [headers](#headers). They tell CondaTainer what the recipe makes and what it needs:
+
+| Part | What it does |
+|---|---|
+| `#!/bin/bash` | The first line. The recipe is a Bash script. |
+| `#DESC:` | A one-line summary. |
+| `#TARGET:` | The name of the overlay. A name with three or more parts, such as `myproj/gtf/47`, makes a data overlay. For a shorter name, add `#TYPE: data`. |
+| `#INPUT:` | A file to download before the script runs. `gtf` is a name that you choose. `arch=noarch` means that the file is the same for every kind of CPU. |
+| `#ENV:` | The variable that points to the file. `{prefix}` stands for the folder of the overlay, and `desc=` says what the file is. |
+
+The commands below the headers make the files:
+
+- **Read the download** at `$CNT_BUILD_INPUT_gtf`. The end of this variable is the name in `#INPUT:`.
+- **Put the files into `$CNT_BUILD_PREFIX`.** It is `/cnt/myproj/gtf/47` here, and the files keep this path when the overlay is loaded.
+- **The overlay is already compressed**, so store the files in it uncompressed, unless a tool needs them compressed.
+- **Use `$NCPU`** for the number of CPUs.
+- **Name the variable by its content**, such as `ANNOTATION_GTF` or `GENOME_FASTA`, so scripts work with any version. See [`#ENV:`](#env) for more names.
+
+The script stops at the first command that fails. [Inside the build](#inside-the-build) lists the other variables that it can use.
+
+### Build an index with a tool
+
+An index needs a tool and a reference. `#DEP:` names the overlays that the build uses, and CondaTainer creates the missing ones first:
+
+```bash title="salmon-index.sh"
 #!/bin/bash
 #DESC: Salmon index for GRCh38 GENCODE 47
 #TARGET: myproj/salmon/gencode47-k31
 #DEP: salmon/2.7.0
 #DEP: grch38/transcript/gencode/47
-#ENV: SALMON_INDEX_DIR value={prefix}
+#ENV: SALMON_INDEX_DIR value={prefix} desc='Salmon index, GRCh38 GENCODE 47'
 
 #NCPU: 16
 #MEM: 24G
@@ -88,52 +160,96 @@ pigz -dc -p "$NCPU" "$CNT_BUILD_INPUT_gtf" > "$CNT_BUILD_PREFIX/annotation.gtf"
 salmon index -p "$NCPU" -t "$TRANSCRIPT_FASTA" -k 31 -i "$CNT_BUILD_PREFIX" --gencode
 ```
 
-- `#DEP:` declares the overlays the build needs. See [`#DEP:`](#dep).
-- `$TRANSCRIPT_FASTA` is set by the `grch38/transcript/gencode/47` overlay.
-- A resource header (`#NCPU:`, `#MEM:`, `#TIME:`) makes `condatainer create` submit the build as a scheduler job. Without a scheduler, it runs locally.
-- The headers work on any scheduler. A recipe may carry the scheduler's own directives instead (see [Scheduler](../guides/scheduler.mdx)).
+- The overlay `grch38/transcript/gencode/47` sets `$TRANSCRIPT_FASTA`. `condatainer inspect <name>` shows the variables of an overlay.
+- `#NCPU:`, `#MEM:` and `#TIME:` ask for resources, so `create` submits the build as a job. Without a scheduler, it runs on the current machine. The scheduler's own directives work too. See [Scheduler](../guides/scheduler.mdx).
+- A recipe that only downloads and unpacks files needs no resource headers.
 
-Build the recipe and inspect the exported environment variable:
+### Offer several data versions
 
-```bash
-condatainer create -f salmon-index.sh -p ./salmon-index
-condatainer exec -o ./salmon-index.sqf bash -c 'echo "$SALMON_INDEX_DIR"'
+A **template** is one recipe for several versions. `#PH:` lists the values of a placeholder, and `{{release}}` stands for the chosen one. Use one placeholder for each part of the name that changes:
+
+```bash title="recipes/myproj/salmon-template"
+#!/bin/bash
+#DESC: Salmon index for GRCh38 GENCODE {{release}}, k={{kmer}}
+#TARGET: myproj/salmon/gencode{{release}}-k{{kmer}}
+#PH: release values=45..47
+#PH: kmer values=31,21
+#DEP: salmon/2.7.0
+#DEP: grch38/transcript/gencode/{{release}}
+#ENV: SALMON_INDEX_DIR value={prefix} desc='Salmon index, GRCh38 GENCODE {{release}}'
+
+#NCPU: 16
+#MEM: 24G
+#TIME: 2h
+
+salmon index -p "$NCPU" -t "$TRANSCRIPT_FASTA" -k {{kmer}} -i "$CNT_BUILD_PREFIX" --gencode
 ```
 
-## OS Recipe (`.def`)
+A template works in a [recipe source](custom_source.mdx), a folder with a `recipes/` folder in it. After you [add the source](custom_source.mdx#add-a-source), build each version by its name:
 
-An OS overlay is a root filesystem: a Linux distribution plus added tools and libraries. Write it as an Apptainer/Singularity definition file instead of a shell script. A file that ends in `.def` is built as an OS overlay:
+```bash
+condatainer create myproj/salmon/gencode46-k21
+```
 
-```bash title="Definition" tabs="os"
+## OS recipe
+
+An OS overlay holds a Linux system, such as Ubuntu, with the tools and libraries that you add. Write one for packages that you install with `apt` or `dnf`, such as compilers and `-dev` libraries.
+
+Its recipe is an Apptainer [**definition file**](https://apptainer.org/docs/user/latest/definition_files.html), which ends in `.def`. It starts from an existing image, and lists the commands to run in it:
+
+```bash title="r-tools.def"
 #DESC: Ubuntu 24.04 with compilers for R packages
+#ENV: LC_ALL value=C.UTF-8
 
 Bootstrap: docker
 From: ubuntu:24.04
 
-%environment
-    export LC_ALL=C.UTF-8
-
 %post
     export DEBIAN_FRONTEND=noninteractive
     echo 'APT::Sandbox::User "root";' > /etc/apt/apt.conf.d/99-no-sandbox
-    apt-get update && apt-get install -y build-essential gfortran libssl-dev
-    apt-get clean && rm -rf /var/lib/apt/lists/*
-    rm -f /etc/apt/apt.conf.d/99-no-sandbox
+
+    apt-get update
+    apt-get install -y build-essential gfortran libssl-dev
+
+    apt-get clean
+    rm -rf /var/lib/apt/lists/* /etc/apt/apt.conf.d/99-no-sandbox
 ```
 
-```bash title="Template" tabs="os"
-#DESC: R {{version}} on Ubuntu 24.04
-#TARGET: ubuntu24/r/{{version}}
-#PH: version values=4.5.1,4.4.3
+Build it, then open a shell in it:
 
-Bootstrap: docker
-From: posit/r-base:{{version}}-noble
-
-%runscript
-    exec /usr/bin/R "$@"
+```bash
+condatainer create -f r-tools.def
+condatainer exec -o ./r-tools.sqf bash
 ```
 
-```bash title="Package with #INPUT" tabs="os"
+A script uses it with `#DEP: ./r-tools.sqf`.
+
+### Parts of a definition file
+
+| Part | What it does |
+|---|---|
+| `#DESC:` | A one-line summary. Lines like this at the top are CondaTainer's own [headers](#headers). |
+| `#ENV:` | A variable that the overlay sets each time it is loaded. See [Set variables](#set-variables). |
+| `Bootstrap: docker` | Takes the starting image from a Docker registry, such as Docker Hub. Apptainer has [other sources](https://apptainer.org/docs/user/latest/appendix.html#buildmodules). CondaTainer takes them too, except `library` and `shub`. |
+| `From:` | The image and its tag, such as `ubuntu:24.04` or `rockylinux:9`. |
+| [`%post`](https://apptainer.org/docs/user/latest/definition_files.html#post) | The commands that install the software. They run once, as root, when you build. |
+| [`%test`](https://apptainer.org/docs/user/latest/definition_files.html#test) | Commands that check the result. See [Test a `.def`](#test-a-def). |
+
+Indent the commands in a section, and leave a blank line between sections. Apptainer explains all of them in [Sections](https://apptainer.org/docs/user/latest/definition_files.html#sections), and gives [advice on writing a definition file](https://apptainer.org/docs/user/latest/definition_files.html#best-practices-for-writing-definition-files).
+
+### Install packages in `%post`
+
+- **Answer nothing.** The build has no one to answer questions. `-y` accepts the installation, and `DEBIAN_FRONTEND=noninteractive` turns off the other questions of `apt`.
+- **Keep the `APT::Sandbox` line** on Ubuntu and Debian. `apt` normally downloads as a user named `_apt`, and a build without real root cannot switch to it.
+- **Clean up at the end.** `apt-get clean` and removing the package lists make the overlay smaller.
+- **Install into the system**, such as `/usr/local` or `/opt`. `$HOME` is `/root` during the build, but your own home folder when you use the overlay, so a program does not find files that were put there.
+- **Use the CPUs you asked for**, as in `make -j "$NCPU"`. `#NCPU:`, `#MEM:` and `#TIME:` at the top of the file ask for resources, so `create` submits the build as a job. Without a scheduler, it runs on the current machine.
+
+### Add a file
+
+Use `#INPUT:` for a file to download, such as a `.deb` package. `%post` reads it at `$CNT_BUILD_INPUT_<name>`:
+
+```bash title="turbovnc.def"
 #DESC: TurboVNC 3.3.2 on Ubuntu 24.04
 #INPUT: deb arch=amd64 url=https://github.com/TurboVNC/turbovnc/releases/download/3.3.2/turbovnc_3.3.2_amd64.deb
 
@@ -143,34 +259,77 @@ From: ubuntu:24.04
 %post
     export DEBIAN_FRONTEND=noninteractive
     echo 'APT::Sandbox::User "root";' > /etc/apt/apt.conf.d/99-no-sandbox
-    apt-get update && apt-get install -y "$CNT_BUILD_INPUT_deb"
-    apt-get clean && rm -rf /var/lib/apt/lists/*
-    rm -f /etc/apt/apt.conf.d/99-no-sandbox
+
+    apt-get update
+    apt-get install -y "$CNT_BUILD_INPUT_deb"
+
+    apt-get clean
+    rm -rf /var/lib/apt/lists/* /etc/apt/apt.conf.d/99-no-sandbox
+
+    # The package installs its programs outside the usual folders
     echo 'export PATH="$PATH:/opt/TurboVNC/bin"' >> "$CNT_BUILD_ACTIVATE_SCRIPT"
 
 %test
-    set -e
     test -x /opt/TurboVNC/bin/vncserver
 ```
 
-Build it, and use it as the container's root:
+- The download is not kept in the overlay, so install it or copy it to its place.
+- The last command of `%post` adds a folder to `PATH` with an [activate script](#activate-script).
+- For a file of your own, use `prompt=` in place of `url=`, and give its path when you build. See [Authenticated or expiring links](#authenticated-or-expiring-links).
+
+### Set variables
+
+Use `#ENV:` for a variable with a fixed value, and an [activate script](#activate-script) for the rest, such as a folder to add to `PATH`:
 
 ```bash
-condatainer create -f r-tools.def -p ./r-tools
-condatainer exec -o ./r-tools.sqf bash
+#ENV: LC_ALL value=C.UTF-8
 ```
 
-- A `.def` always builds an OS overlay.
-- Its name is its path under `recipes/`, without `.def`: `recipes/ubuntu24/xfce4.def` builds `ubuntu24/xfce4`. A template names itself with `#TARGET:` and `#PH:`, as in [Recipe Path and `#TARGET:`](custom_source.mdx#recipe-path-and-target).
-- `Bootstrap:` and `From:` choose the image to start from. The exact upstream image used is recorded in the overlay.
-- A `.def` takes the [headers](#headers) except `#TYPE:`, `#DEP:` and `#TEST:`.
-- `#INPUT:` downloads a file for `%post` to read at `$CNT_BUILD_INPUT_<name>`. The download is removed from the finished image, so install it or copy what is needed. See [`#INPUT:`](#input).
-- A resource header (`#NCPU:`, `#MEM:`, `#TIME:`) submits the build as a scheduler job, as for a [data recipe](#data-recipe). `%post` reads the numbers, as in `make -j "$NCPU"`.
-- To add a folder to `PATH`, the list of folders the shell searches for commands, write an [activate script](#activate-script).
+```bash
+%post
+    echo 'export PATH="$PATH:/opt/TurboVNC/bin"' >> "$CNT_BUILD_ACTIVATE_SCRIPT"
+```
+
+**Do not use `%environment`**, the section that Apptainer has for this. Every OS overlay keeps it in the same file, so when you load several, the top one hides the others and their variables are lost.
+
+### Choose the starting image
+
+- **Use the same Linux as your other OS overlays**, such as Ubuntu 24.04. Mixing versions can cause errors.
+- **It needs `/bin/bash`**, which Ubuntu, Debian and Rocky Linux images have.
+- **It may lack common tools.** The `ubuntu:24.04` image has no `curl` or `git`. Install what you need, or load your overlay on top of the default one, which has them:
+
+  ```bash
+  condatainer exec -o ubuntu24/base -o ./r-tools.sqf bash
+  ```
+
+- **It may already have what you want.** Many projects publish their own images, and a recipe can start from one and add little or nothing.
+
+The overlay records the exact image that it was built from.
+
+### Offer several OS versions
+
+A **template** is one recipe for several versions. `#TARGET:` is the name of the overlay, `#PH:` lists the values of a placeholder, and `{{version}}` stands for the chosen one. This one makes an overlay for each version of R, from the images that Posit publishes:
+
+```bash title="recipes/ubuntu24/r-template.def"
+#DESC: R {{version}} on Ubuntu 24.04
+#TARGET: ubuntu24/r/{{version}}
+#PH: version values=4.5.1,4.4.3
+
+Bootstrap: docker
+From: posit/r-base:{{version}}-noble
+```
+
+A template works in a [recipe source](custom_source.mdx), a folder with a `recipes/` folder in it. After you [add the source](custom_source.mdx#add-a-source), build each version by its name:
+
+```bash
+condatainer create ubuntu24/r/4.5.1
+```
+
+In a source, a `.def` without `#TARGET:` is named by its path: `recipes/ubuntu24/xfce4.def` builds `ubuntu24/xfce4`.
 
 ### Test a `.def`
 
-Put the checks in a `%test` section, which runs at the end of every build:
+Commands in the `%test` section run at the end of the build:
 
 ```bash
 %test
@@ -179,39 +338,46 @@ Put the checks in a `%test` section, which runs at the end of every build:
     gfortran --version
 ```
 
-- Start with `set -e`, so the first command that fails stops the build. Without it, only the last command decides.
-- `%test` also sees the environment variables of the shell that runs the build.
+- Start with `set -e`, so the build stops at the first command that fails. Without it, only the last command counts.
+- `%test` also sees the environment variables of your shell.
+
+## Check a recipe
+
+`condatainer source lint` reads a recipe without building it, and shows each problem with its line:
+
+```bash
+condatainer source lint --kind build salmon-index.sh
+```
+
+A file in the `recipes/` folder of a source needs no `--kind build`.
 
 ## Headers
 
-Headers are directive lines written as `#KEY: value` at the top of the recipe. A value may be followed by `option=value` pairs, and an option's value is quoted when it holds spaces, as in `desc='Genome sequence'`. The value ends at the first `##`, and the text after `##` is a comment. A single `#` belongs to the value. To continue a long header on the next line, see [Wrapping a long line](../reference/headers.md#wrapping-a-long-line).
+A header is a line `#KEY: value` at the top of the recipe, before the first command. Some take options after the value, as `option=value`. Put quotes around an option with spaces, as in `desc='Genome sequence'`. Text after `##` is a comment.
 
-The [Header Reference](../reference/headers.md#build-recipe) lists every header of a build recipe, its options and examples.
+| Header | Meaning | App | Data | OS |
+|---|---|---|---|---|
+| `#DESC:` | A one-line summary, shown by `condatainer search`. | ✓ | ✓ | ✓ |
+| `#URL:` | The homepage. | ✓ | ✓ | ✓ |
+| `#LICENSE:` | The license, such as `MIT`. | ✓ | ✓ | ✓ |
+| `#REDISTRIBUTE:` | `no` keeps the overlay out of public registries. See [Publish Prebuilt Overlays](publish_overlays.mdx). | ✓ | ✓ | ✓ |
+| `#TARGET:` | The name of the overlay. In a recipe source, a recipe without it is named by its path. | ✓ | ✓ | ✓ |
+| `#TYPE:` | `app` or `data`, when the name does not say it. | ✓ | ✓ | |
+| `#NCPU:`, `#MEM:`, `#TIME:`, `#GPU:` | The resources of the build. See [Memory and time values](../guides/scheduler.mdx#memory-and-time-values). | ✓ | ✓ | ✓ |
+| [`#INPUT:`](#input) | A file to download before the build. | ✓ | ✓ | ✓ |
+| [`#ENV:`](#env) | A variable that the overlay sets. | ✓ | ✓ | ✓ |
+| [`#DEP:`](#dep) | An overlay that the build needs. | | ✓ | |
+| [`#TEST:`](#test) | A command that checks the finished build. | ✓ | ✓ | |
+| [`#PH:`](#ph) | A placeholder of a template, and its values. | ✓ | ✓ | ✓ |
+| [`#VAR:`](#var) | A value that depends on a placeholder. | ✓ | ✓ | ✓ |
+| [`#MIN_VERSION:`](#min_version) | The oldest CondaTainer that can read the recipe. | ✓ | ✓ | ✓ |
+| [`#AUTOUPDATE:`](update_versions.mdx) | Where to look for new versions. | ✓ | ✓ | ✓ |
 
-| Header | Meaning |
-|---|---|
-| `#DESC:` | One-line summary description, displayed in `condatainer search`. |
-| [`#MIN_VERSION:`](#min_version) | The oldest CondaTainer release that reads the recipe. |
-| `#URL:` | Homepage, recorded in the overlay metadata. |
-| `#TARGET:` | Overlay name. Recipe organized inside a [recipe source](custom_source.mdx) derives its name from the path unless `#TARGET:` specified. |
-| `#TYPE:` | Explicitly sets overlay type to `app` or `data`. |
-| `#LICENSE:` | SPDX license identifier (e.g., `MIT`), recorded in the overlay metadata. |
-| `#REDISTRIBUTE:` | `yes` or `no`: determines whether the overlay can be published to a public registry (see [Publish Prebuilt Overlays](custom_source.mdx#publish-prebuilt-overlays)). |
-| `#NCPU:`, `#MEM:`, `#TIME:`, `#GPU:` | Resources the build asks for, such as `16`, `24G`, `2h` and `a100:2`. A bare `#MEM:` number is in GiB, and a bare `#TIME:` number is in hours. Every form is in [Memory and Time Values](../guides/scheduler.mdx#memory-and-time-values). |
-| [`#INPUT:`](#input) | A file to fetch and verify before the build. |
-| [`#ENV:`](#env) | An environment variable the overlay sets when mounted. |
-| [`#PH:`](#ph) | A placeholder of a template, and the values it takes. |
-| [`#VAR:`](#var) | A value that follows a `#PH:` value. |
-| [`#DEP:`](#dep) | An overlay the build needs (data recipes only). |
-| [`#TEST:`](#test) | A shell command that checks the finished build. |
-| [`#AUTOUPDATE:`](custom_source.mdx#update-versions) | Where `source update` finds new versions for a list in the recipe. |
-
-- A header key is upper case, written straight after the `#`.
-- Headers are read from the comment lines at the top of the recipe, before its first command. A header below the first command, such as one inside a heredoc, is ignored.
+The [Header Reference](../reference/headers.md#build-recipe) lists every option, and shows how to [wrap a long line](../reference/headers.md#wrapping-a-long-line).
 
 ### `#INPUT:`
 
-`#INPUT:` names a file to download before the build. A script recipe reads it at `$CNT_BUILD_INPUT_<name>`, and a `.def` reads it there in `%post`. `<name>` is the word after `#INPUT:`: letters, digits and underscores, starting with a letter.
+`#INPUT:` names a file to download. The recipe reads it at `$CNT_BUILD_INPUT_<name>`, where `<name>` is the word after `#INPUT:`.
 
 ```bash
 #INPUT: tool arch=amd64 url=https://example.org/tool-linux-amd64
@@ -221,91 +387,97 @@ The [Header Reference](../reference/headers.md#build-recipe) lists every header 
 
 | Option | Meaning |
 |---|---|
-| `arch=` | Required. `noarch` for a file that is the same on every machine, or `amd64` or `arm64` for a file built for one kind of CPU. |
-| `url=` | An `http` or `https` link. |
-| `prompt='Question'` | Asks for the file when the build starts, in place of `url=`. A line has one of `url=` and `prompt=`. See [Authenticated or expiring links](#authenticated-or-expiring-links). |
+| `arch=` | Required. The kind of CPU the file is for: `amd64` (x86-64), `arm64`, or `noarch` for all. |
+| `url=` | The link. |
+| `prompt='Question'` | Asks for the file when the build starts, in place of `url=`. |
 
-The file keeps its name, so a tool that goes by the extension, such as `apt` with a `.deb`, can read it. The name is the last part of the link's path, before any `?`, or the name of the given file.
-
-An architecture is the kind of CPU a machine has, such as `amd64` (x86-64) or `arm64`. Where a recipe builds comes from its `#INPUT:` lines:
-
-- A recipe builds on the machines that have a line for every name. Above, that is `amd64` and `arm64`. With no `#INPUT:` line, it builds on any machine, and a `#PH:` written with `arch=` limits it to those machines.
-- Give a name one line for each architecture, or a single `noarch` line. When every line of an app or data recipe is `noarch`, the overlay's content is the same on any architecture.
-- A script that runs `micromamba` installs packages for the machine it runs on. Its overlay is for that machine, even when every line is `noarch`.
-- A `noarch` overlay built with other overlays records their identities, so a build on another architecture gets a different [identity](../guides/identity.md). To use one build everywhere, publish it and download the prebuilt.
+- Write one line for each CPU, or one `noarch` line. The recipe builds on a machine when every name has a line for it.
+- The file is read-only. Copy it to `$CNT_BUILD_TMPDIR` before you change it.
+- The file keeps its own name, such as `turbovnc_3.3.2_amd64.deb`, so tools that look at the ending can read it.
+- The overlay records the file and its checksum. A file that the script downloads with `curl` or `wget` is not recorded.
 
 #### Authenticated or expiring links
 
-Some software downloads require temporary and signed URLs tied to a user account (such as 10x Genomics Cell Ranger). Use `prompt=` followed by the question to ask:
+Some downloads need a personal link that expires, such as Cell Ranger. Use `prompt=` with the question to ask:
 
 ```bash
-#!/bin/bash
-#DESC: 10x Genomics single-cell RNA-seq pipeline
-#TARGET: cellranger/9.0.1
 #INPUT: crx arch=amd64 prompt='Paste the cellranger-9.0.1.tar.gz link from the 10x Genomics downloads page, or the path of the file'
-
-tar -xf "$CNT_BUILD_INPUT_crx" -C "$CNT_BUILD_PREFIX" --strip-components=1 --no-same-owner
 ```
 
-When `condatainer create` runs, it displays the prompt and takes one of two answers:
+The answer is a link, or the path of a file that is already downloaded. To give it without the question, use `--input`:
 
-- An `http` or `https` link. CondaTainer downloads the file.
-- The path of a file that is already downloaded. CondaTainer copies it.
+```bash
+condatainer create cellranger/9.0.1 --input crx=/path/to/cellranger-9.0.1.tar.gz
+```
 
-Either way, the recipe reads the file at `$CNT_BUILD_INPUT_crx`. A build submitted as a job reads the path on a compute node, so give a path the compute nodes can see.
+A build that runs as a job reads the path on a compute node, so the compute nodes have to see the file.
 
 ### `#ENV:`
 
-`#ENV:` sets an environment variable whenever the overlay is mounted. A data overlay uses it to point at its files.
+`#ENV:` sets a variable whenever the overlay is loaded.
 
 ```bash
-#ENV: STAR_INDEX_DIR value={prefix}/index desc='STAR index, GRCh38 GENCODE 47'
+#ENV: SALMON_INDEX_DIR value={prefix} desc='Salmon index, GRCh38 GENCODE 47'
 ```
 
 | Option | Meaning |
 |---|---|
-| `value=` | Required. The text the variable is set to. `{prefix}` is where the overlay is mounted, the same path as `$CNT_BUILD_PREFIX`. |
-| `desc=` | What the variable holds, shown by `condatainer inspect`. Write a self-contained note. |
+| `value=` | Required. The value. `{prefix}` stands for the folder of the overlay. |
+| `desc=` | What the variable holds, shown by `condatainer inspect`. |
 
-- The word after `#ENV:` is the variable name. Set each name once per recipe. CondaTainer builds `PATH` from the overlays, so put tools in the overlay's `bin/`.
+To add a folder to `PATH`, write an [activate script](#activate-script).
 
-Scripts use the variables that data overlays export, so name them by their content:
+Scripts use these variables, so name them by their content:
 
-| Pattern | Intended Content | Example |
+| Name | Content | Example |
 |---|---|---|
-| Standard name | A well-known kind of file | `GENOME_FASTA`, `ANNOTATION_GTF` |
-| `_GZ` suffix | File that remains compressed | `ANNOTATION_GTF_GZ` |
-| `<TOOL>_*_DIR` | Directory used as a whole | `STAR_INDEX_DIR` |
-| `<TOOL>_PREFIX` | Prefix used by the tool | `BOWTIE2_PREFIX` |
+| Standard name | A common kind of file | `GENOME_FASTA`, `ANNOTATION_GTF` |
+| Ends in `_GZ` | A file that stays compressed | `ANNOTATION_GTF_GZ` |
+| `<TOOL>_*_DIR` | A folder that a tool reads | `SALMON_INDEX_DIR` |
+| `<TOOL>_PREFIX` | The start of the file names that a tool reads | `BOWTIE2_PREFIX` |
 
-Prefix the name with the tool name when the data is specific to that tool.
+### `#DEP:`
+
+`#DEP:` names an overlay that a data build needs, such as the tool that makes an index. Write its name, not a path.
+
+`min=` and `max=` set the lowest and highest version. See [Limit the version](../guides/scripts.mdx#limit-the-version).
+
+### `#TEST:`
+
+`#TEST:` is a command that runs after the build script. When it fails, no overlay is made.
+
+```bash
+#TEST: orad --help
+#TEST: test -d "$ORA_REF_PATH"
+```
+
+- A test sees the overlay as users do, with its programs on `PATH` and its variables set.
+- Each line runs on its own, so a variable set in one test is not in the next.
+- An overlay that is downloaded prebuilt is not tested again.
 
 ### `#PH:`
 
-`#PH:` declares a placeholder of a template: a name and the values it takes. Every `{{name}}` in the recipe is replaced by the chosen value before the script runs.
+`#PH:` is a placeholder of a template: a name and its values. Every `{{name}}` in the file is replaced by the chosen value before the script runs.
 
 ```bash
-#PH: version values=1.0,0.9 default=1.0
-#PH: build values=47..49
+#PH: version values=1.1,1.0 default=1.1
+#PH: release values=45..47
 #PH: kmer values=21,31,*
 ```
 
 | Option | Meaning |
 |---|---|
-| `values=` | Required. The values the placeholder takes. A range such as `47..49` counts through the whole numbers, and a `*` at the end also accepts a value that is not listed. |
+| `values=` | Required. The values. `45..47` is every whole number from 45 to 47. A `*` at the end also accepts a value that is not listed. |
 | `default=` | One of the values. |
-| `sort=` | `up` or `down`: the order the values are written in. |
-| `arch=` | `amd64` or `arm64`: the list is for that kind of CPU. Write one line for each CPU the recipe builds on. |
+| `sort=` | `up` or `down`: the order of the list. |
+| `arch=` | `amd64` or `arm64`, when each CPU has its own list. Write one line for each. |
 
-- The word after `#PH:` is the name: letters, digits and underscores. `{prefix}` is the install location, so do not name a placeholder `prefix`.
-- Put every placeholder in `#TARGET:`, and declare each `{{name}}` written in a header with `#PH:` or [`#VAR:`](#var). See [Recipe Path and `#TARGET:`](custom_source.mdx#recipe-path-and-target).
-- Write a placeholder with two braces, `{{name}}`.
-- It is replaced as plain text everywhere in the file: in headers, comments and the script body.
-- Shell text stays as written, such as `${HOME}`, `${version}` and `{a,b}`.
+- Put every placeholder in `#TARGET:`, so each combination has its own name.
+- Two braces, `{{version}}`, are the placeholder. Shell text such as `${version}` stays as it is.
 
 ### `#VAR:`
 
-`#VAR:` is a value that follows a `#PH:` value. Use it when the chosen version decides something that is not part of the overlay's name, such as which Java to download.
+`#VAR:` is a value that depends on a placeholder but is not in the name of the overlay, such as the Java that a version needs:
 
 ```bash
 #PH: version values=3.11.0,3.10.5
@@ -314,99 +486,114 @@ Prefix the name with the tool name when the data is specific to that tool.
 #INPUT: jdk arch=amd64 url=https://api.adoptium.net/v3/binary/latest/{{java}}/ga/linux/x64/jdk/hotspot/normal/eclipse
 ```
 
-Here version `3.10.5` downloads Java 17, and `3.11.0` downloads Java 21.
-
-| Option | Meaning |
-|---|---|
-| `value=` | Required. What `{{name}}` is replaced by: letters, digits, `.`, `_`, `-` and `+`. |
-| `ph.<name>=` | The values of one `#PH:` that the line is for. A line without it is for every value. |
+Here version `3.10.5` downloads Java 17, and `3.11.0` downloads Java 21. `{{java}}` works in the script too.
 
 | Condition | The line is for |
 |---|---|
+| none | Every value |
 | `ph.version=3.10` | `3.10` and every `3.10.x` |
 | `ph.version=..3.10` | `3.10.x` and older |
 | `ph.version=3.11..` | `3.11` and newer |
 | `ph.version=3.11..3.12` | `3.11` to `3.12.x` |
 | `ph.variant=full,slim` | Either value |
 
-A range here compares versions, so `3.11..3.12` also covers `3.11.4`. In the `values=` of a `#PH:`, a range counts whole numbers.
-
-- The word after `#VAR:` is the name, which differs from every `#PH:` name.
-- Give every value in a `#PH:` list exactly one line for each name.
-- End the newest line at a version that has been checked, such as `3.11`. When `3.12` comes out, [`source update`](custom_source.mdx#what-changes-in-a-list) reports an error and leaves the list as it is, until a line for `3.12` is added or the condition is changed to `3.11..3.12`. An open range such as `3.11..` gives every later version the same value, unchecked.
-- With conditions on two placeholders, both must match.
-- Write `{{name}}` in the script, `#INPUT:`, `#ENV:` or `#TEST:`.
-- Quote a value that sits beside a shell operator, as in `"nodejs>={{node}}"`.
-
-### `#DEP:`
-
-`#DEP:` names an overlay the build needs, such as a tool that makes an index.
-
-| Option | Meaning |
-|---|---|
-| `min=`, `max=` | The lowest and highest version, both included, as in [Limit the version](../guides/overlays.md#limit-the-version). |
-
-- Only data recipes use `#DEP:`. Write a name, not a path.
-
-### `#TEST:`
-
-`#TEST:` is one shell command per line. Each runs after the build script, in the same container. The first one that fails stops the build, so no overlay is made.
-
-```bash
-#TEST: rpvg --help
-#TEST: test -x "$CNT_BUILD_PREFIX/bin/rpvg"
-```
-
-- A test sees the overlay as users get it: its `bin/` first on `PATH`, and its `#ENV:` variables set. For an app, its [activate scripts](#activate-script) have run too.
-- Each test runs in its own `bash`, so one test cannot change what the next sees.
-- A test reads the install location from `$CNT_BUILD_PREFIX`.
-- A prebuilt overlay that is downloaded is not tested again.
-- A `.def` is tested in [`%test`](#test-a-def).
+- Every value of the placeholder needs exactly one line.
+- With conditions on two placeholders, both have to match.
+- End the newest line at a version that you have checked, such as `3.11`. When `3.12` comes out, [`source update`](update_versions.mdx#what-changes-in-a-list) then tells you to add a line for it.
 
 ### `#MIN_VERSION:`
 
-Write `#MIN_VERSION:` first when a recipe needs a newer CondaTainer than some users may have, with a release number such as `1.2.0`:
+`#MIN_VERSION:` is the oldest CondaTainer that can read the recipe. Write it first:
 
 ```bash
 #MIN_VERSION: 1.2.0
 ```
 
-- An older CondaTainer lists the recipe in `condatainer search` with `needs CNT 1.2.0`. `create` takes an older version that works, or says which release it needs.
-- [`condatainer source lint`](custom_source.mdx#check-a-source) reports a line that is missing or too low, and `--fix` writes it.
+- For an older CondaTainer, `condatainer search` marks the recipe with `needs CNT 1.2.0`.
+- [`condatainer source lint --fix`](custom_source.mdx#check-a-source) writes the line when a recipe needs it.
 
-## Inside the Build
+## Inside the build
 
-Build scripts run under `bash -euo pipefail`, ensuring that any unexpected command failure halts execution immediately. The build environment of a script recipe provides the following variables:
+An app or data recipe runs with `bash -euo pipefail`, so it stops at the first command that fails, and at a variable that is not set. It has these variables:
 
-| Variable | Meaning |
+| Variable | Value |
 |---|---|
-| `CNT_BUILD_NAME` | The overlay's full name (e.g., `rpvg/1.0` or `myproj/gtf/47`). |
-| `CNT_BUILD_TYPE` | Overlay type: `app` or `data`. |
-| `CNT_BUILD_PREFIX` | Installation target directory (e.g., `/cnt/rpvg/1.0`). The recipe installs its files here, so it reads this variable. |
-| `CNT_BUILD_TMPDIR` | Scratch directory, also assigned to `TMPDIR`. |
-| `CNT_BUILD_INPUT_<name>` | Absolute path to the read-only file fetched by `#INPUT: <name>`. Copy to `$CNT_BUILD_TMPDIR` before modifying. |
-| `CNT_BUILD_ACTIVATE_SCRIPT` | The file an app recipe appends its [activate script](#activate-script) to. |
-| `NCPU`, `MEM`, `MEM_GB` | Allocated CPU cores and memory. `MEM` is specified in megabytes. |
+| `$CNT_BUILD_PREFIX` | The folder to put the files in. |
+| `$CNT_BUILD_INPUT_<name>` | The file of an `#INPUT:` line. |
+| `$CNT_BUILD_TMPDIR` | A folder for temporary files, deleted after the build. The recipe starts in it. |
+| `$CNT_BUILD_ACTIVATE_SCRIPT` | The [activate script](#activate-script) of an app. |
+| `$CNT_BUILD_NAME`, `$CNT_BUILD_TYPE` | The name of the overlay, and `app` or `data`. |
+| `$NCPU`, `$MEM`, `$MEM_GB` | The CPUs, and the memory in MiB and in whole GiB. |
 
-In a `.def`, `%post` has `CNT_BUILD_INPUT_<name>`, `CNT_BUILD_ACTIVATE_SCRIPT`, `NCPU`, `MEM` and `MEM_GB`. Each input is a copy inside the image being built.
+In a `.def`, `%post` has `$CNT_BUILD_INPUT_<name>`, `$CNT_BUILD_ACTIVATE_SCRIPT`, `$NCPU`, `$MEM` and `$MEM_GB`.
 
-Files downloaded via `curl` or `wget` inside the script are not recorded. Declare downloads using `#INPUT:` so CondaTainer can verify and record digests.
+### What the build cannot see
 
-### Isolated Environment
+An app or data recipe gives the same result for everyone, so it does not see your files:
 
-A script recipe runs in an isolated container. It does not see your home folder, and `$HOME` is an empty folder. These environment variables are removed:
-
-- Names ending in `_TOKEN`, `_SECRET`, `_PASSWORD` or `_API_KEY`
-- Names starting with `AWS_`
-- `SSH_AUTH_SOCK`
+- Your home folder and the current folder are not there. `$HOME` is an empty folder.
+- Variables that may hold a password are removed: names that end in `_TOKEN`, `_SECRET`, `_PASSWORD` or `_API_KEY`, names that start with `AWS_`, and `SSH_AUTH_SOCK`.
 
 Other variables, such as `LANG` and the proxy settings, are kept.
 
-The recipe starts in the build's scratch directory, `$CNT_BUILD_TMPDIR`. It is deleted when the build ends.
+### Use Conda in a recipe
 
-### Activate Script
+Some apps are not on Conda themselves, but need something that is, such as Java, Node.js or Python. A recipe can install it with `micromamba`, a small and fast version of Conda that is ready to use in every app and data build.
 
-An **activate script** is a shell file that runs each time the overlay is loaded. An app or `.def` recipe writes one by appending lines to `$CNT_BUILD_ACTIVATE_SCRIPT`, to do what `#ENV:` cannot, such as adding a folder to `PATH`:
+**Install into `$CNT_BUILD_PREFIX` itself** when users need the commands too. `cowsay`, which draws a cow in the terminal, is a Python app from PyPI:
+
+```bash title="cowsay.sh"
+#!/bin/bash
+#DESC: A cow that says something
+#TARGET: cowsay/6.1
+#TEST: cowsay -t hello
+
+micromamba create -y -q -p "$CNT_BUILD_PREFIX" -c conda-forge python=3.12 pip
+"$CNT_BUILD_PREFIX/bin/pip" install --no-cache-dir cowsay==6.1
+```
+
+- `-p` is the folder to install into, and `-c` is the Conda channel.
+- `cowsay`, `python` and `pip` are all in `bin/`, so they are all on `PATH`.
+- Write the version of each package. Without it, a later build can get a newer one.
+- The packages are for the CPU of the machine that builds.
+
+**Put it in a folder of its own** when only the app needs it. Cytoscape, for example, is a download that has no Java:
+
+```bash title="cytoscape.sh"
+#!/bin/bash
+#DESC: Cytoscape, a desktop app that draws networks
+#TARGET: cytoscape/3.10.4
+#INPUT: pkg arch=amd64 url=https://github.com/cytoscape/cytoscape/releases/download/3.10.4/cytoscape-unix-3.10.4.tar.gz
+#TEST: cytoscape --version
+
+app="$CNT_BUILD_PREFIX/lib/cytoscape"
+java="$CNT_BUILD_PREFIX/lib/java"
+mkdir -p "$app" "$CNT_BUILD_PREFIX/bin"
+
+# The app
+tar -xf "$CNT_BUILD_INPUT_pkg" -C "$app" --strip-components=1 --no-same-owner
+echo "-Xss5M" > "$app/Cytoscape.vmoptions"
+
+# Java 17 from Conda, in a folder of its own
+micromamba create -y -q -p "$java" -c conda-forge openjdk=17
+
+# The command that starts the app with this Java
+cat > "$CNT_BUILD_PREFIX/bin/cytoscape" <<END
+#!/bin/bash
+export JAVA_HOME="$java/lib/jvm"
+exec "$app/cytoscape.sh" "\$@"
+END
+chmod +x "$CNT_BUILD_PREFIX/bin/cytoscape"
+```
+
+- Only `cytoscape` is in `bin/`, so the Java of this app does not hide the one of another overlay.
+- `cytoscape` is a small script that sets `JAVA_HOME`, the variable that tells the app where its Java is, and then starts the app.
+- Cytoscape writes its settings file, `Cytoscape.vmoptions`, on the first start. An overlay is read-only, so the recipe writes the file during the build.
+- In a template, `#VAR:` can choose the Java or Python for each version of the app. See [`#VAR:`](#var).
+
+### Activate script
+
+An **activate script** runs each time the overlay is loaded. Use it for what `#ENV:` cannot do, such as adding a folder to `PATH`. An app or `.def` recipe adds lines to the file `$CNT_BUILD_ACTIVATE_SCRIPT`:
 
 ```bash title="App recipe"
 echo "export PATH=\"$CNT_BUILD_PREFIX/tool/bin:\$PATH\"" >> "$CNT_BUILD_ACTIVATE_SCRIPT"
@@ -416,29 +603,10 @@ echo "export PATH=\"$CNT_BUILD_PREFIX/tool/bin:\$PATH\"" >> "$CNT_BUILD_ACTIVATE
 echo 'export PATH="$PATH:/opt/TurboVNC/bin"' >> "$CNT_BUILD_ACTIVATE_SCRIPT"
 ```
 
-- Keep `$PATH` in the new value, so the folders already there stay.
-- When several overlays are loaded together, each one's script runs.
-- The `bin/` folders of apps and environments come before the folders an OS overlay adds.
-- An app's script is skipped with `--activation env` or `none` on `exec` and `e`. An OS overlay's script always runs.
-- In a `.def`, write plain `sh`.
-- In a `.def`, use it rather than `%environment` for a setting that has to hold when OS overlays are loaded together: only the top one's `%environment` applies.
+- Keep `$PATH` in the new value, so the other folders stay.
+- When several overlays are loaded, the script of each one runs.
+- In a `.def`, write plain `sh`, and use this file instead of `%environment`. See [Set variables](#set-variables).
 
-## Best Practices
+## Share a recipe
 
-- **Store files uncompressed in overlays:** SquashFS is compressed. Only keep files compressed when a tool specifically requires it.
-- **Omit resource headers for simple downloads:** Recipes that only download and unpack files do not need `#NCPU:`, `#MEM:` or `#TIME:`.
-- **Use dedicated names for data variants:** Name variations explicitly (e.g., `gtf/gencode-basic` and `gtf/gencode-comprehensive`) rather than generic placeholder values.
-
-## Check the Recipe
-
-`condatainer source lint` reads a recipe without building it, and reports each problem with its file and line:
-
-```bash
-condatainer source lint --kind build rpvg.sh
-```
-
-`--kind build` is needed for a file outside a `recipes/` folder.
-
-## Share the Recipe
-
-To share recipes across a team or cluster, organize them in a [recipe source](custom_source.mdx) so users can build them directly by name. To avoid rebuild, [publish prebuilt overlays](custom_source.mdx#publish-prebuilt-overlays) to a container registry.
+Put the recipe in a [recipe source](custom_source.mdx), so others can build it by name. To save them the build, [publish the overlay](publish_overlays.mdx) to a registry.

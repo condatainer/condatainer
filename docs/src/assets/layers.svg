@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 384" role="img" aria-labelledby="lz-title lz-desc" font-family="inherit">
+  <title id="lz-title">Where each kind of install keeps its overlays</title>
+  <desc id="lz-desc">Three shelves, one for each layer: user on top, extra-root in the middle and cnt-root at the bottom. Four kinds of install put folders on them. A personal install and a shared group install have only a cnt-root folder, and new overlays go there. A site install, or a read-only group install, has a locked cnt-root folder and a user folder, and new overlays go to user. A site install with a group folder has all three, and new overlays go to extra-root.</desc>
+  <style>
+    .lz-shelf { fill: var(--sl-color-gray-6, #f1f2f6); }
+    .lz-folder { fill: var(--sl-color-gray-5, #c3c6d0); stroke: var(--sl-color-gray-4, #8b8f9c); stroke-width: 1.5; stroke-linejoin: round; }
+    .lz-target { fill: var(--sl-color-accent-low, #dde4ff); stroke: var(--sl-color-accent, #4a63d6); stroke-width: 2; stroke-linejoin: round; }
+    .lz-tile { fill: var(--cnt-green, #4a8a33); }
+    .lz-new { fill: var(--sl-color-accent, #4a63d6); }
+    .lz-plus { stroke: var(--sl-color-accent-low, #dde4ff); stroke-width: 2; stroke-linecap: round; }
+    .lz-person { fill: var(--sl-color-gray-3, #5c606d); stroke: var(--sl-color-bg, #fff); stroke-width: 1.5; }
+    .lz-lock { fill: var(--sl-color-gray-3, #5c606d); }
+    .lz-shackle { fill: none; stroke: var(--sl-color-gray-3, #5c606d); stroke-width: 2; }
+    .lz-arrow { fill: none; stroke: var(--sl-color-accent, #4a63d6); stroke-width: 2; stroke-linejoin: round; }
+    .lz-head { fill: var(--sl-color-accent, #4a63d6); }
+    .lz-strong { fill: var(--sl-color-white, #14161c); font-size: 15px; font-weight: 600; }
+    .lz-mono { fill: var(--sl-color-white, #14161c); font-size: 14px; font-weight: 600; font-family: var(--sl-font-mono, monospace); }
+    .lz-small { fill: var(--sl-color-gray-3, #5c606d); font-size: 13px; }
+  </style>
+  <defs>
+    <marker id="lz-arrowhead" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" class="lz-head"/>
+    </marker>
+    <g id="lz-user"><path class="lz-person" d="M-13 30 V26 A13 12 0 0 1 13 26 V30 Z"/><circle class="lz-person" cx="0" cy="8" r="7.5"/></g>
+    <g id="lz-padlock"><path class="lz-shackle" d="M-5 0 V-4 A5 5 0 0 1 5 -4 V0"/><rect class="lz-lock" x="-8" y="0" width="16" height="12" rx="2"/></g>
+  </defs>
+
+  <!-- shelves -->
+  <rect class="lz-shelf" x="4" y="118" width="752" height="68" rx="8"/>
+  <text class="lz-mono" x="16" y="149">user</text>
+  <text class="lz-small" x="16" y="168">personal folder</text>
+  <rect class="lz-shelf" x="4" y="194" width="752" height="68" rx="8"/>
+  <text class="lz-mono" x="16" y="225">extra-root</text>
+  <text class="lz-small" x="16" y="244">group folder</text>
+  <rect class="lz-shelf" x="4" y="270" width="752" height="68" rx="8"/>
+  <text class="lz-mono" x="16" y="301">cnt-root</text>
+  <text class="lz-small" x="16" y="320">main install</text>
+
+  <!-- Personal -->
+  <text class="lz-strong" x="217" y="20" text-anchor="middle">Personal</text>
+  <text class="lz-small" x="217" y="38" text-anchor="middle">one person</text>
+  <use href="#lz-user" x="217" y="54"/>
+  <path class="lz-target" d="M171 280 H201 L208 288 H263 A4 4 0 0 1 267 292 V326 A4 4 0 0 1 263 330 H171 A4 4 0 0 1 167 326 V284 A4 4 0 0 1 171 280 Z"/>
+  <rect class="lz-tile" x="179" y="301" width="18" height="18" rx="3"/>
+  <rect class="lz-tile" x="205" y="301" width="18" height="18" rx="3"/>
+  <rect class="lz-new" x="231" y="301" width="18" height="18" rx="3"/><path class="lz-plus" d="M240 306 V314 M236 310 H244"/>
+  <path class="lz-arrow" d="M217 88 V285" marker-end="url(#lz-arrowhead)"/>
+
+  <!-- Shared group -->
+  <text class="lz-strong" x="371" y="20" text-anchor="middle">Shared group</text>
+  <text class="lz-small" x="371" y="38" text-anchor="middle">everyone can write</text>
+  <use href="#lz-user" x="351" y="52"/><use href="#lz-user" x="391" y="52"/>
+  <use href="#lz-user" x="371" y="54"/>
+  <path class="lz-target" d="M325 280 H355 L362 288 H417 A4 4 0 0 1 421 292 V326 A4 4 0 0 1 417 330 H325 A4 4 0 0 1 321 326 V284 A4 4 0 0 1 325 280 Z"/>
+  <rect class="lz-tile" x="333" y="301" width="18" height="18" rx="3"/>
+  <rect class="lz-tile" x="359" y="301" width="18" height="18" rx="3"/>
+  <rect class="lz-new" x="385" y="301" width="18" height="18" rx="3"/><path class="lz-plus" d="M394 306 V314 M390 310 H398"/>
+  <path class="lz-arrow" d="M371 88 V285" marker-end="url(#lz-arrowhead)"/>
+
+  <!-- Site -->
+  <text class="lz-strong" x="525" y="20" text-anchor="middle">Site</text>
+  <text class="lz-small" x="525" y="38" text-anchor="middle">or a read-only group</text>
+  <use href="#lz-user" x="525" y="54"/>
+  <path class="lz-target" d="M479 128 H509 L516 136 H571 A4 4 0 0 1 575 140 V174 A4 4 0 0 1 571 178 H479 A4 4 0 0 1 475 174 V132 A4 4 0 0 1 479 128 Z"/>
+  <rect class="lz-tile" x="487" y="149" width="18" height="18" rx="3"/>
+  <rect class="lz-new" x="513" y="149" width="18" height="18" rx="3"/><path class="lz-plus" d="M522 154 V162 M518 158 H526"/>
+  <path class="lz-folder" d="M479 280 H509 L516 288 H571 A4 4 0 0 1 575 292 V326 A4 4 0 0 1 571 330 H479 A4 4 0 0 1 475 326 V284 A4 4 0 0 1 479 280 Z"/>
+  <rect class="lz-tile" x="487" y="301" width="18" height="18" rx="3"/>
+  <rect class="lz-tile" x="513" y="301" width="18" height="18" rx="3"/>
+  <rect class="lz-tile" x="539" y="301" width="18" height="18" rx="3"/>
+  <use href="#lz-padlock" x="575" y="318"/>
+  <path class="lz-arrow" d="M525 88 V133" marker-end="url(#lz-arrowhead)"/>
+
+  <!-- Site + group -->
+  <text class="lz-strong" x="679" y="20" text-anchor="middle">Site + group</text>
+  <text class="lz-small" x="679" y="38" text-anchor="middle">with a group folder</text>
+  <use href="#lz-user" x="659" y="52"/><use href="#lz-user" x="699" y="52"/>
+  <use href="#lz-user" x="679" y="54"/>
+  <path class="lz-folder" d="M633 128 H663 L670 136 H725 A4 4 0 0 1 729 140 V174 A4 4 0 0 1 725 178 H633 A4 4 0 0 1 629 174 V132 A4 4 0 0 1 633 128 Z"/>
+  <rect class="lz-tile" x="641" y="149" width="18" height="18" rx="3"/>
+  <path class="lz-target" d="M633 204 H663 L670 212 H725 A4 4 0 0 1 729 216 V250 A4 4 0 0 1 725 254 H633 A4 4 0 0 1 629 250 V208 A4 4 0 0 1 633 204 Z"/>
+  <rect class="lz-tile" x="641" y="225" width="18" height="18" rx="3"/>
+  <rect class="lz-tile" x="667" y="225" width="18" height="18" rx="3"/>
+  <rect class="lz-new" x="693" y="225" width="18" height="18" rx="3"/><path class="lz-plus" d="M702 230 V238 M698 234 H706"/>
+  <path class="lz-folder" d="M633 280 H663 L670 288 H725 A4 4 0 0 1 729 292 V326 A4 4 0 0 1 725 330 H633 A4 4 0 0 1 629 326 V284 A4 4 0 0 1 633 280 Z"/>
+  <rect class="lz-tile" x="641" y="301" width="18" height="18" rx="3"/>
+  <rect class="lz-tile" x="667" y="301" width="18" height="18" rx="3"/>
+  <rect class="lz-tile" x="693" y="301" width="18" height="18" rx="3"/>
+  <use href="#lz-padlock" x="729" y="318"/>
+  <path class="lz-arrow" d="M715 76 H749 V234 H733" marker-end="url(#lz-arrowhead)"/>
+
+  <!-- legend -->
+  <rect class="lz-tile" x="12" y="356" width="18" height="18" rx="3"/>
+  <text class="lz-small" x="37" y="370">overlay</text>
+  <rect class="lz-new" x="112" y="356" width="18" height="18" rx="3"/><path class="lz-plus" d="M121 361 V369 M117 365 H125"/>
+  <text class="lz-small" x="137" y="370">new overlay</text>
+  <use href="#lz-padlock" x="250" y="361"/>
+  <text class="lz-small" x="266" y="370">read-only</text>
+  <text class="lz-small" x="752" y="370" text-anchor="end">The top shelf is searched first</text>
+</svg>

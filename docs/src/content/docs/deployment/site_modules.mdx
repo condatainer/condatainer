@@ -1,0 +1,152 @@
+---
+title: Site Install with Modules
+description: Offer CondaTainer to all users of a cluster as an Lmod or Environment Modules module.
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+
+On a cluster with **Lmod** or **Environment Modules**, CondaTainer can be a module. Users then run `module load condatainer`. For an install without modules, see [Site Install](site_install.md).
+
+The login and compute nodes must meet the [prerequisites](../get_started/installation.md#prerequisites) of a personal install.
+
+## What goes where
+
+Each version of CondaTainer has its own folder. So has each version of the **toolchain**, which is Apptainer with the tools it uses, and Micromamba. All versions share one folder for overlays and settings:
+
+| Folder | One for each | Holds |
+|---|---|---|
+| `/apps/condatainer/<version>/` | CondaTainer version | The `condatainer` command |
+| `/apps/condatainer-libexec/<libexec-version>/` | Toolchain version | Apptainer, Micromamba and the other tools |
+| `/shared/condatainer/` | Site | The shared overlays and the settings |
+
+- Each CondaTainer version has a modulefile, which names the toolchain version it uses. Several can name the same one.
+- A version folder stays as it was installed. Another version gets its own folder, and its own modulefile.
+- Users choose a version with `module load condatainer/<version>`. All versions use the same overlays.
+
+Use the account that maintains the cluster's software for all the steps below. Run this first, and again in each new shell:
+
+```bash
+umask 022
+```
+
+It lets users read the new files but not change them.
+
+## 1. Install a CondaTainer version
+
+Download the version into its own folder:
+
+```bash
+curl -fsSL https://install.condatainer.org | bash -s -- \
+  -p /apps/condatainer/<version> --version <version> --download-only
+```
+
+## 2. Install a toolchain version
+
+A toolchain is named by its Apptainer version, such as `1.6.1`. The [condatainer/libexec](https://github.com/condatainer/libexec/releases) releases list them.
+
+Download one into its own folder, from a host with network access:
+
+```bash
+CNT_LIBEXEC=/apps/condatainer-libexec/<libexec-version> \
+  /apps/condatainer/<version>/bin/condatainer update --libexec \
+  apptainer@<libexec-version> micromamba@<micromamba-version>
+```
+
+Without `@<micromamba-version>`, the newest micromamba is installed.
+
+Without network access on that host, download two files elsewhere and copy them over. Their names depend on the CPU:
+
+| CPU | From [condatainer/libexec](https://github.com/condatainer/libexec/releases) | From [micromamba-releases](https://github.com/mamba-org/micromamba-releases/releases) |
+|---|---|---|
+| `amd64` | `libexec-<libexec-version>-linux-x86_64.tar.gz` | `micromamba-linux-64` |
+| `arm64` | `libexec-<libexec-version>-linux-aarch64.tar.gz` | `micromamba-linux-aarch64` |
+
+Then put them in the version's folder:
+
+```bash
+mkdir -p /apps/condatainer-libexec/<libexec-version>
+tar -xzf <libexec-file> -C /apps/condatainer-libexec/<libexec-version>
+install -m 755 <micromamba-file> /apps/condatainer-libexec/<libexec-version>/bin/micromamba
+```
+
+**Ubuntu 24.04 and later** stop Apptainer from starting containers, unless an AppArmor profile allows it. Add the profile on every node that runs containers, with the toolchain's folder as the path. See [Allow CondaTainer's Apptainer](../troubleshooting/running.md#allow-condatainers-apptainer).
+
+## 3. Write the modulefile
+
+Write one modulefile for each CondaTainer version:
+
+<Tabs syncKey="modules">
+  <TabItem label="Lmod">
+
+    ```lua title="<modulepath>/condatainer/<version>.lua"
+    -- CondaTainer modulefile
+    local version = "<version>"
+    local libexec = "<libexec-version>"
+
+    prepend_path("PATH", pathJoin("/apps/condatainer", version, "bin"))
+    setenv("CNT_ROOT", "/shared/condatainer")
+    setenv("CNT_LIBEXEC", pathJoin("/apps/condatainer-libexec", libexec))
+    ```
+
+  </TabItem>
+  <TabItem label="Environment Modules">
+
+    ```tcl title="<modulepath>/condatainer/<version>"
+    #%Module1.0
+    ## CondaTainer modulefile
+    set version "<version>"
+    set libexec "<libexec-version>"
+
+    prepend-path PATH "/apps/condatainer/$version/bin"
+    setenv CNT_ROOT "/shared/condatainer"
+    setenv CNT_LIBEXEC "/apps/condatainer-libexec/$libexec"
+    ```
+
+  </TabItem>
+</Tabs>
+
+- `CNT_ROOT` is the folder for the shared overlays and the settings.
+- `CNT_LIBEXEC` is the toolchain that this version uses.
+
+## 4. Create the shared folder
+
+This is needed once, for all versions:
+
+```bash
+mkdir -p /shared/condatainer
+module load condatainer
+condatainer config init -l cnt-root
+```
+
+`config init` writes the settings of the site to `/shared/condatainer/config.yaml`, with the default Linux system for containers. It also shows the scheduler it finds.
+
+`condatainer config set <key> <value> -l cnt-root` changes a setting for everyone. See [Configuration](../guides/config.md).
+
+## 5. Add shared overlays
+
+What this account builds goes into the shared folder, where every user can use it:
+
+```bash
+condatainer create ubuntu24/base
+condatainer create salmon/2.7.0
+```
+
+To check, run this from an account that cannot write to the shared folder:
+
+```bash
+module load condatainer
+condatainer config paths
+condatainer list
+```
+
+`list` shows the shared overlays. Under `Images` in `config paths`, `target` marks the personal folder, where the user's own overlays go.
+
+A group can add a folder of its own on top. See [Let groups share their own folder](site_install.md#let-groups-share-their-own-folder).
+
+## Add tab completion
+
+For Bash, run this on every login node:
+
+```bash
+condatainer shell completion bash | sudo tee /etc/bash_completion.d/condatainer > /dev/null
+```

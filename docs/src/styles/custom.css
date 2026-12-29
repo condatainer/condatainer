@@ -149,6 +149,11 @@
 	background-color: hsl(var(--aside-hue), 35%, 13%);
 }
 
+/* Space after tabs shows where the content of the open tab ends. */
+starlight-tabs {
+	margin-bottom: 2.5rem;
+}
+
 /* Tabs in a code frame's header: see plugins/code-tabs/ */
 .code-tabs .code-tabs-tab {
 	background: none;

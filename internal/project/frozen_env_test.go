@@ -7,7 +7,6 @@ import (
 
 	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
-	"github.com/condatainer/condatainer/internal/helper/helperhistory"
 	"github.com/condatainer/condatainer/internal/project/lock"
 )
 
@@ -65,34 +64,5 @@ func TestFrozenEnvKeyNoneFound(t *testing.T) {
 	root := projectRoot(t)
 	if _, ok := frozenEnvKey(root, "."); ok {
 		t.Fatal("frozenEnvKey found something where nothing exists")
-	}
-}
-
-// usageIndex folds a location's frozen env.sqf into the aggregate right
-// alongside its recorded overlay, once some helper has a combination
-// recorded there — env.sqf's mere presence contributes nothing on its own,
-// since usageIndex only ever walks the locations recorded combinations
-// name.
-func TestUsageIndexIncludesFrozenEnvOnceAHelperHasRunThere(t *testing.T) {
-	requireSquashfsTools(t)
-	installOverlays(t, "build-essential")
-	root := projectRoot(t)
-	packEnvSqf(t, filepath.Join(root, "env.sqf"))
-	if err := helperhistory.RecordUsed(root, "rstudio-server", ".", nil, []string{"build-essential"}, nil); err != nil {
-		t.Fatal(err)
-	}
-
-	unpinned, err := UnpinnedHelperOverlays(root, lock.New())
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := map[string]bool{"build-essential": true, lock.PathPrefix + "env.sqf": true}
-	if len(unpinned) != len(want) {
-		t.Fatalf("unpinned = %v, want %v", unpinned, want)
-	}
-	for _, key := range unpinned {
-		if !want[key] {
-			t.Fatalf("unexpected key %q in %v", key, unpinned)
-		}
 	}
 }

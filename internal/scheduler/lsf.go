@@ -221,7 +221,7 @@ func parseLsfResources(directives []string) (*ResourceSpec, []string, error) {
 				rs.CpusPerTask = span.cores
 			} else {
 				// OpenMP single-node: slot = one core; -n N means N CPU slots (cores).
-				// 1 process uses all N cores; rusage[mem=X] is X per core (per slot).
+				// 1 process uses all N cores. The site decides whether rusage[mem=X] is for each core or for the host.
 				rs.Ntasks = 1
 				rs.TasksPerNode = 1
 				rs.CpusPerTask = rawN

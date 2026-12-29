@@ -1,7 +1,30 @@
 ---
 title: Helper Issues
-description: Fix a helper that cannot be reached, cannot install packages, fails on one node, cannot run scheduler commands, or cannot start.
+description: Fix a helper that failed, cannot be opened, cannot install packages, fails on one node, cannot run scheduler commands, or waits for a scheduler that does not work yet.
 ---
+
+This page is for [helpers](../guides/helper.mdx), the apps such as code-server and RStudio that you start from the dashboard.
+
+| What you see | Section |
+|---|---|
+| The helper shows `failed` | [A helper failed](#a-helper-failed) |
+| `cannot reach <node>` | [The dashboard cannot reach a helper](#the-dashboard-cannot-reach-a-helper) |
+| An extension or a package does not install | [A helper has no internet access](#a-helper-has-no-internet-access) |
+| Helpers fail on the same node | [A helper fails on one node](#a-helper-fails-on-one-node) |
+| `host-run is off in this container` | [A helper cannot run scheduler commands](#a-helper-cannot-run-scheduler-commands) |
+| No job starts at all | [The scheduler does not work yet](#the-scheduler-does-not-work-yet) |
+
+A change to a setting on this page applies to the next helper you start.
+
+## A helper failed
+
+A helper that shows `done` ended normally, for example because its walltime was over. One that shows `failed` had a problem, and the log says why. In the dashboard, open the **History** tab, click the helper, and look at **Messages** and **Job Log**.
+
+| The log says | What to do |
+|---|---|
+| Out of memory, `oom` or `Killed` | Click **Rerun**, and give it more memory. |
+| `timed out`, from code-server | The node's storage was too slow for the app to start. Start it again. If it happens again, [keep off that node](#a-helper-fails-on-one-node). |
+| `env.img is currently in use` | Another container has the environment open. See [In use](environment_overlay.md#in-use). |
 
 ## The dashboard cannot reach a helper
 
@@ -9,53 +32,47 @@ description: Fix a helper that cannot be reached, cannot install packages, fails
 cannot reach <node>: ...
 ```
 
-The helper job is running, but its page does not open, and the [dashboard](../guides/helper.mdx#web-dashboard) shows the message above. `<node>` is the compute node the helper runs on.
+The helper runs, but the dashboard on the login node cannot connect to `<node>`, the compute node it runs on. The rest of the message says what failed.
 
-Choose how the dashboard reaches the compute node with `helper.connect`:
-
-```bash
-condatainer config set helper.connect scheduler
-```
-
-| Value | What the dashboard does |
-|---|---|
-| `auto` (default) | Tries SSH, then the scheduler. |
-| `ssh` | Uses SSH only. The login node must be able to log in to the compute node without a password prompt. |
-| `scheduler` | Goes in through the scheduler's own command, with no SSH and no open port. Slurm only. The compute node must read the same `condatainer` binary at the same path. |
-| `direct` | Connects to `<node>:<port>`. The service listens on every network interface of the compute node, and the login node must be able to reach its ports. |
-
-- A helper reads the value when it starts. Start a new helper to apply a change.
-
-## A helper cannot install extensions or packages
-
-On some clusters the compute nodes have no internet access, so installing an extension in code-server or a package in RStudio fails inside the helper.
-
-Give helpers a proxy through the login node:
+By default, the dashboard tries SSH first, then the scheduler. The `helper.connect` [setting](../guides/config.md) chooses one way:
 
 ```bash
-condatainer config append scheduler.proxy_per_job helper
+condatainer config set helper.connect scheduler -l user
 ```
 
-- Start a new helper to apply the change.
-- The compute nodes need passwordless SSH back to the login node.
+| Value | How the dashboard connects | What it needs |
+|---|---|---|
+| `auto` (default) | SSH, then the scheduler | One of the two |
+| `ssh` | SSH only | SSH from the login node to the compute node, without a password |
+| `scheduler` | The scheduler's own command | Slurm, and CondaTainer in a folder that the compute node can read |
+| `direct` | Straight to the port of the app | A port on the compute node that the login node can reach |
 
-See [Proxy](../guides/proxy.mdx) for a shared proxy and for the other job kinds.
+With `direct`, the app's port is open to the whole network of the cluster, so use it only when the other ways fail.
+
+## A helper has no internet access
+
+On some clusters, the compute nodes that jobs normally go to have no internet access. Then code-server cannot install an extension, and RStudio cannot install a package.
+
+**Try another partition first.** A partition is a group of compute nodes, and on some clusters one of them, such as `debug`, has internet access. Your cluster's documentation says which. Write its name in the **Partition** field on the **Start** tab before you click **Start**. A `debug` partition often allows only short jobs, so use it to install what you need, then go back to the normal partition.
+
+**If no partition has internet access,** a [proxy](../guides/proxy.mdx) connects helpers through the login node. Check your cluster's policy on network access first, and ask the support team if you are not sure. Then turn it on:
+
+```bash
+condatainer config append scheduler.proxy_per_job helper -l user
+```
 
 ## A helper fails on one node
 
-A misconfigured node, or one with a very slow connection to storage, can make a helper unusable. code-server allows itself 10 seconds to start, and on a slow file system it exits with `timed out`.
-
-The **Jobs** and **History** tabs of the dashboard show the node a helper ran on. Keep jobs off it:
+One node can have a problem that the others do not, such as very slow storage. Keep your jobs off it:
 
 ```bash
-condatainer config append scheduler.exclude_nodes <node>
+condatainer config append scheduler.exclude_nodes <node> -l user
 ```
 
-- Use the **Node** value on the helper's detail page, as your scheduler spells it.
-- Start a new helper to apply the change.
-- The setting applies to every job CondaTainer submits.
-- To allow the node again: `condatainer config remove scheduler.exclude_nodes <node>`.
-- PBS does not support excluding nodes.
+- The **History** tab shows the node of each helper. Write the name as your scheduler does.
+- This applies to every job that CondaTainer submits, not only to helpers.
+- PBS cannot exclude a node, so leave this setting empty there.
+- When the node works again, remove it from the list: `condatainer config remove scheduler.exclude_nodes <node> -l user`.
 
 ## A helper cannot run scheduler commands
 
@@ -63,20 +80,24 @@ condatainer config append scheduler.exclude_nodes <node>
 host-run is off in this container; the setting host_run.launch says where it is on
 ```
 
-A terminal in a helper runs in a container, so scheduler commands such as `sbatch` are not there. [`host-run`](../guides/host-run.md) runs them on the cluster, and helpers have it by default.
+In a helper, scheduler commands go through [`host-run`](../guides/host-run.md). Helpers have it by default, so a setting has turned it off. Look at its value and where it comes from:
 
-- If you changed `host_run.launch`, check that `helper` is still in the list: `condatainer config get host_run.launch`.
-- `none` in any config layer turns it off for every container.
-- A helper reads the setting when it starts. Start a new helper to apply a change.
-- For other messages, see [If It Does Not Work](../guides/host-run.md#if-it-does-not-work).
+```bash
+condatainer config help host_run.launch
+```
+
+The list must contain `helper`, and `none` must not be in it. See [Turn it on for other containers](../guides/host-run.md#turn-it-on-for-other-containers).
 
 ## The scheduler does not work yet
 
-A site moving from a single powerful server to a cluster may install the scheduler on the server before it runs jobs. Helpers then fail to start. Turn off job submission to run them on the server itself:
+On a new cluster, the scheduler can be installed before it runs any jobs, so helpers wait or fail to start. Turn job submission off, and everything runs on the machine you are on, helpers too:
 
 ```bash
-condatainer config set scheduler.submit_job false
+condatainer config set scheduler.submit_job false -l user
 ```
 
-- Builds and `condatainer run` also run on this machine instead of submitting jobs.
-- When the scheduler works, turn it back on: `condatainer config set scheduler.submit_job true`.
+When the scheduler works, go back to it:
+
+```bash
+condatainer config remove scheduler.submit_job -l user
+```

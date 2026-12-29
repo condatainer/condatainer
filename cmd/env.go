@@ -354,7 +354,7 @@ func runEnvPinAdd(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	spec, err := env.Pin(cmd.Context(), args[0])
+	spec, err := env.Pin(args[0])
 	if err != nil {
 		return err
 	}

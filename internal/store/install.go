@@ -369,7 +369,7 @@ func InstallFile(name string, identity meta.KeyRef, source string, opts BeginOpt
 
 func candidateFromArtifact(path, root string, layout Layout, size int64, artifact compare.Artifact) Candidate {
 	return Candidate{Name: artifact.Name, Path: path, Root: root, Layout: layout, Size: size,
-		Identity: keyRef(artifact.IdentityScheme, artifact.Identity), Equiv: keyRef(artifact.EquivScheme, artifact.Equiv)}
+		Identity: keyRef(artifact.IdentityScheme, artifact.Identity), Equiv: keyRef(artifact.EquivScheme, artifact.Equiv), Created: artifact.Created}
 }
 
 func cacheArtifact(path string, artifact compare.Artifact, info os.FileInfo) {
@@ -377,5 +377,6 @@ func cacheArtifact(path string, artifact compare.Artifact, info os.FileInfo) {
 	artifactcache.Default().Merge(path, info, func(record *artifactcache.Record) {
 		record.Name, record.Identity, record.Equiv, record.KeysVerified = artifact.Name,
 			artifactcache.Key{Scheme: identity.Scheme, SHA256: identity.SHA256}, artifactcache.Key{Scheme: equiv.Scheme, SHA256: equiv.SHA256}, true
+		record.Created = artifact.Created
 	})
 }

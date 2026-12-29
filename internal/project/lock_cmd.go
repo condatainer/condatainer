@@ -10,6 +10,7 @@ import (
 
 	"github.com/condatainer/condatainer/internal/artifact/key"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
+	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/helper/helperhistory"
 	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/module"
@@ -37,12 +38,8 @@ type ProjectStatus struct {
 	Findings []lock.Finding `json:"findings,omitempty"`
 	// ChangedFiles are the project files that differ from their pins.
 	ChangedFiles []string `json:"changed_files,omitempty"`
-	// WritableOverlays are the writable overlays helpers use, which no pin can cover.
-	WritableOverlays []string `json:"writable_overlays,omitempty"`
-	// UnpinnedHelperOverlays and ManualPinUsage are the same two
-	// usageIndex-derived signals project/orchestrate.Lock returns.
-	UnpinnedHelperOverlays []string            `json:"unpinned_helper_overlays,omitempty"`
-	ManualPinUsage         map[string][]string `json:"manual_pin_usage,omitempty"`
+	// HelperOverlays are the overlays the project's helpers used.
+	HelperOverlays []HelperOverlay `json:"helper_overlays,omitempty"`
 	// SymlinkedScripts and SymlinkedDirs are the symlinks the scan skipped.
 	SymlinkedScripts []string `json:"symlinked_scripts,omitempty"`
 	SymlinkedDirs    []string `json:"symlinked_dirs,omitempty"`
@@ -73,15 +70,7 @@ func statusAt(root string, l *lock.Lock) (*ProjectStatus, error) {
 	if err != nil {
 		return nil, err
 	}
-	unpinnedOverlays, err := UnpinnedHelperOverlays(root, l)
-	if err != nil {
-		return nil, err
-	}
-	usage, err := ManualPinUsage(root, l)
-	if err != nil {
-		return nil, err
-	}
-	writable, err := WritableOverlays(root)
+	helperOverlays, err := HelperOverlays(root, l)
 	if err != nil {
 		return nil, err
 	}
@@ -92,21 +81,19 @@ func statusAt(root string, l *lock.Lock) (*ProjectStatus, error) {
 	}
 	_, based := l.Pins[lock.BaseKey]
 	return &ProjectStatus{
-		HasProject:             true,
-		Root:                   root,
-		PinCount:               len(l.Pins),
-		NoBase:                 !based,
-		Problems:               problems,
-		Unpinned:               unpinnedRequests(l, verified, scanned),
-		StalePins:              lock.StalePins(l, scanned),
-		Findings:               scanned.Findings,
-		ChangedFiles:           ChangedFiles(root, l, verified),
-		WritableOverlays:       writable,
-		UnpinnedHelperOverlays: unpinnedOverlays,
-		ManualPinUsage:         usage,
-		SymlinkedScripts:       scanned.SymlinkedScripts,
-		SymlinkedDirs:          scanned.SymlinkedDirs,
-		UnreadGitignores:       unread,
+		HasProject:       true,
+		Root:             root,
+		PinCount:         len(l.Pins),
+		NoBase:           !based,
+		Problems:         problems,
+		Unpinned:         unpinnedRequests(l, verified, scanned),
+		StalePins:        lock.StalePins(l, scanned),
+		Findings:         scanned.Findings,
+		ChangedFiles:     ChangedFiles(root, l, verified),
+		HelperOverlays:   helperOverlays,
+		SymlinkedScripts: scanned.SymlinkedScripts,
+		SymlinkedDirs:    scanned.SymlinkedDirs,
+		UnreadGitignores: unread,
 	}, nil
 }
 
@@ -172,55 +159,100 @@ func UnpublishedFrozenEnv(l *lock.Lock, pinned []*lock.Pinned) []string {
 	return out
 }
 
-// usageIndex maps each pin key a helper's recorded overlays would address to the sorted helper names that used it.
-//   - UnpinnedHelperOverlays and ManualPinUsage read it.
-//   - An overlay that can never be pinned contributes no key.
-func usageIndex(root string) (map[string][]string, error) {
+// HelperOverlay is an overlay the helpers of a project used.
+type HelperOverlay struct {
+	// Overlay is the pin key that covers it, or would.
+	Overlay string `json:"overlay"`
+	// Helpers are the names of the helpers that used it, sorted.
+	Helpers []string `json:"helpers"`
+	Pinned  bool     `json:"pinned"`
+	// Writable marks an environment .img, which no pin can cover until it is frozen.
+	Writable bool `json:"writable,omitempty"`
+}
+
+// HelperOverlays lists the overlays the shared history of root records for its helpers, sorted.
+//   - A name is listed when it is pinned, or when an overlay of exactly that name is installed. A short name says the version does not matter.
+//   - A name with no distro also means the overlay of the project's distro.
+//   - The environment of a folder a helper ran in is listed too, both its env.sqf and its .img.
+//   - An overlay outside the project is left out, since no pin can cover it.
+func HelperOverlays(root string, l *lock.Lock) ([]HelperOverlay, error) {
 	all, err := helperhistory.ListAll(root)
+	if err != nil || len(all) == 0 {
+		return nil, err
+	}
+	installed, err := image.ScanOverlays(image.ScanOptions{})
 	if err != nil {
 		return nil, err
 	}
-
-	sets := map[string]map[string]bool{} // pin key -> set of helper names
-	add := func(pinKey, helperName string) {
-		set := sets[pinKey]
-		if set == nil {
-			set = map[string]bool{}
-			sets[pinKey] = set
-		}
-		set[helperName] = true
+	distro := lock.BaseDistro(root, l.Pins[lock.BaseKey])
+	if distro == "" {
+		distro = config.ResolvedDefaultDistro()
 	}
 
+	used := map[string]map[string]bool{} // pin key -> set of helper names
+	add := func(pinKey, helperName string) {
+		if used[pinKey] == nil {
+			used[pinKey] = map[string]bool{}
+		}
+		used[pinKey][helperName] = true
+	}
+	writable := func(file, helperName string) {
+		if rel, ok := underRoot(root, file); ok && utils.IsImg(file) && utils.FileExists(file) {
+			add(lock.PathPrefix+rel, helperName)
+		}
+	}
 	for helperName, byLocation := range all {
 		for location, combos := range byLocation {
+			dir := filepath.Join(root, filepath.FromSlash(location))
+			writable(utils.FindEnvOverlay("", dir), helperName)
+			if pinKey, ok := frozenEnvKey(root, location); ok {
+				add(pinKey, helperName)
+			}
 			for _, combo := range combos {
+				for _, overlay := range combo.Overlays {
+					if file := withoutMode(overlay); !filepath.IsAbs(file) {
+						writable(filepath.Join(dir, file), helperName)
+					}
+				}
 				mounted := append(slices.Clone(combo.Required), combo.Overlays...)
 				mounted = slices.AppendSeq(mounted, maps.Values(combo.Slots))
 				for _, overlay := range mounted {
-					if pinKey, ok := classifyOverlay(overlay, location); ok {
+					pinKey, ok := classifyOverlay(overlay, location)
+					if ok && !strings.HasPrefix(pinKey, lock.PathPrefix) {
+						pinKey, ok = exactName(pinKey, distro, l, installed)
+					}
+					if ok {
 						add(pinKey, helperName)
 					}
 				}
 			}
-			// The frozen env.sqf autoloaded at this location, if any, is
-			// folded in for free — it isn't a fourth, special case, just
-			// another KindPath candidate once resolved to a path.
-			if pinKey, ok := frozenEnvKey(root, location); ok {
-				add(pinKey, helperName)
-			}
 		}
 	}
 
-	out := make(map[string][]string, len(sets))
-	for pinKey, set := range sets {
-		names := make([]string, 0, len(set))
-		for name := range set {
-			names = append(names, name)
-		}
-		sort.Strings(names)
-		out[pinKey] = names
+	out := make([]HelperOverlay, 0, len(used))
+	for _, pinKey := range slices.Sorted(maps.Keys(used)) {
+		_, pinned := l.Pins[pinKey]
+		out = append(out, HelperOverlay{
+			Overlay: pinKey, Helpers: slices.Sorted(maps.Keys(used[pinKey])),
+			Pinned: pinned, Writable: utils.IsImg(pinKey),
+		})
 	}
 	return out, nil
+}
+
+// exactName is the full name of the overlay a recorded name means: the name itself, else the name under distro.
+//   - It is false when neither is pinned nor installed under exactly that name.
+func exactName(name, distro string, l *lock.Lock, installed map[string][]string) (string, bool) {
+	dep, err := module.ParseDep(name)
+	if err != nil || dep.String() != dep.NameVersion() {
+		return "", false
+	}
+	for _, full := range []string{dep.NameVersion(), distro + "/" + dep.NameVersion()} {
+		if _, pinned := l.Pins[full]; pinned || len(installed[full]) > 0 {
+			return full, true
+		}
+	}
+	return "", false
 }
 
 // classifyOverlay computes overlay's pin key from the root-relative location it was
@@ -269,82 +301,4 @@ func underRoot(root, path string) (string, bool) {
 	}
 	rel = filepath.ToSlash(rel)
 	return rel, rel != ".." && !strings.HasPrefix(rel, "../")
-}
-
-// WritableOverlays lists the writable overlays under root that helpers use, sorted. One has no identity, so what it holds is not pinned until it is frozen.
-//   - It is the environment .img of a folder a helper ran in, and an .img a recorded run added.
-func WritableOverlays(root string) ([]string, error) {
-	all, err := helperhistory.ListAll(root)
-	if err != nil {
-		return nil, err
-	}
-	found := map[string]bool{}
-	add := func(path string) {
-		if rel, ok := underRoot(root, path); ok && utils.IsImg(path) && utils.FileExists(path) {
-			found[rel] = true
-		}
-	}
-	for _, byLocation := range all {
-		for location, combos := range byLocation {
-			dir := filepath.Join(root, filepath.FromSlash(location))
-			add(utils.FindEnvOverlay("", dir))
-			for _, combo := range combos {
-				for _, overlay := range combo.Overlays {
-					if file := withoutMode(overlay); !filepath.IsAbs(file) {
-						add(filepath.Join(dir, file))
-					}
-				}
-			}
-		}
-	}
-	return slices.Sorted(maps.Keys(found)), nil
-}
-
-// UnpinnedHelperOverlays is usageIndex's keys with no pin that could be pinned as they are — a suggestion, never a fallback.
-//   - A name is suggested only when an overlay of exactly that name is installed. A short name says the version does not matter.
-//   - It never writes a pin and never becomes a scan Finding.
-func UnpinnedHelperOverlays(root string, l *lock.Lock) ([]string, error) {
-	index, err := usageIndex(root)
-	if err != nil {
-		return nil, err
-	}
-	installed, err := image.ScanOverlays(image.ScanOptions{})
-	if err != nil {
-		return nil, err
-	}
-	var out []string
-	for pinKey := range index {
-		if _, pinned := l.Pins[pinKey]; pinned {
-			continue
-		}
-		if !strings.HasPrefix(pinKey, lock.PathPrefix) {
-			dep, err := module.ParseDep(pinKey)
-			if err != nil || dep.String() != dep.NameVersion() || len(installed[dep.NameVersion()]) == 0 {
-				continue
-			}
-		}
-		out = append(out, pinKey)
-	}
-	sort.Strings(out)
-	return out, nil
-}
-
-// ManualPinUsage reports, for every manual pin, which helpers have a
-// recorded combination using it — a fact, never a verdict. An absent (nil)
-// entry never means "unused," only "no recorded helper usage": a cold-start
-// or infrequently run helper looks the same either way, and only a person
-// weighing which helpers actually matter can tell those apart.
-func ManualPinUsage(root string, l *lock.Lock) (map[string][]string, error) {
-	index, err := usageIndex(root)
-	if err != nil {
-		return nil, err
-	}
-	out := make(map[string][]string, len(l.Pins))
-	for pinKey, entry := range l.Pins {
-		if !entry.Manual {
-			continue
-		}
-		out[pinKey] = index[pinKey]
-	}
-	return out, nil
 }

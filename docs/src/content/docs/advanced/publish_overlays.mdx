@@ -1,0 +1,145 @@
+---
+title: Publish Prebuilt Overlays
+description: Put built overlays in a registry, so others download them instead of building them.
+---
+
+A build can take hours. When a [recipe source](custom_source.mdx) has a **registry**, a server that stores overlays, one person builds an overlay and the others download it.
+
+`condatainer create` looks in the registry first, and builds only what is not there. Two common registries are GitHub's, `ghcr.io`, and Docker Hub, `docker.io`.
+
+## Publish an overlay
+
+This publishes `myproj/gtf/47`, from the source `mygroup`.
+
+1. Name the registry in the source's [`source.json`](custom_source.mdx#describe-the-source):
+
+   ```json title="source.json"
+   {
+     "schema_version": 1,
+     "oci": {
+       "registry": "ghcr.io/<owner>/<repo>",
+       "audience": "public"
+     }
+   }
+   ```
+
+   - On Docker Hub, the registry is `docker.io/<user>/<repo>`.
+   - `audience` says who can download from it. For a private registry, use `restricted`.
+
+2. [Log in](#log-in-to-a-registry) with a token that can write.
+
+3. Build the overlay and publish it:
+
+   ```bash
+   condatainer create myproj/gtf/47
+   condatainer registry push myproj/gtf/47
+   ```
+
+`push` lists what it will write and asks before it uploads. In a script or a job, add `-y`.
+
+On another machine with the source, the same `create myproj/gtf/47` now downloads the overlay. To build it there anyway, add `--no-prebuilt`.
+
+A new package on GitHub may be private. To let everyone download it, change its visibility in the package's settings on GitHub.
+
+## What can be published
+
+`audience` decides what the registry takes:
+
+| Overlay | `public` | `restricted` |
+|---|---|---|
+| Data or OS | Yes | Yes |
+| From Conda packages | Yes | Yes |
+| App from a recipe | Only with `#REDISTRIBUTE: yes` | Yes |
+| Any recipe with `#REDISTRIBUTE: no` | No | Yes |
+
+Many apps have a license that does not let you share them. Check the license, then add the line to the recipe and build the overlay again:
+
+```bash
+#REDISTRIBUTE: yes
+```
+
+`audience` does not change who can see the package. Set that on the registry's website.
+
+## Log in to a registry
+
+Give the token on standard input:
+
+```bash
+printf '%s\n' "$TOKEN" | condatainer registry login ghcr.io -u <user> --password-stdin
+condatainer registry list            # List the saved logins
+condatainer registry logout ghcr.io  # Remove one
+```
+
+The token needs these rights:
+
+| To | On GitHub | On Docker Hub |
+|---|---|---|
+| Download from a private registry | `read:packages` | Read |
+| Publish | `write:packages` | Read, Write |
+| [Remove](#remove-overlays) | `delete:packages` | Read, Write, Delete |
+
+- To log in to one repository only, write it in full: `registry login ghcr.io/<owner>/<repo>`.
+- The login is saved for you only. `-l` saves it in a shared [layer](../guides/config.md#choose-the-layer), where everyone who can read the layer can use it.
+
+### Which token is used
+
+- **To publish or remove:** your login. In a CI job, such as GitHub Actions, the `GITHUB_TOKEN` variable works for `ghcr.io` without a login.
+- **To download from a source:** the token saved [with the source](custom_source.mdx#private-sources), then your login, then `GITHUB_TOKEN`. When one is refused, the next is tried, with a warning.
+
+## Find and download overlays
+
+A registry can hold several builds of one name. Each build has an **identity**, a code such as `9f2c1ab4d3e8` that is different for every build:
+
+```bash
+condatainer registry tags --source mygroup                         # List everything
+condatainer registry pull myproj/gtf/47 --source mygroup           # The current build
+condatainer registry pull myproj/gtf/47@9f2c1ab --source mygroup   # One exact build
+condatainer registry resolve myproj/gtf/47 --source mygroup        # Print its digest only
+```
+
+- `pull` never builds. It installs the overlay, and replaces one of the same name in that [layer](../guides/layers.mdx).
+- `-p ./gtf.sqf` writes the overlay to a file instead.
+- `--registry ghcr.io/<owner>/<repo>` works in place of `--source`, without adding the source.
+
+### Read the tags
+
+A **tag** is a label on one published build. An overlay from a recipe gets three:
+
+| Tag | Names |
+|---|---|
+| `myproj--gtf--47__noarch` | The current build. `pull` takes it. |
+| `myproj--gtf--47__9f2c1ab4d3e8__noarch` | One exact build, by its identity. |
+| `myproj--gtf--47__eq-e90d3b7714cf__noarch` | The newest of its [equivalent](../guides/identity.md) builds. `create` looks for this one. |
+
+The last part is the kind of CPU: `amd64`, `arm64`, or `noarch` for files that work on all of them.
+
+Publish a new build of the same name, and the first tag moves to it. The older build stays, under its identity.
+
+### Find what is missing
+
+`registry missing` lists the overlays that the source has recipes for and the registry does not hold:
+
+```bash
+condatainer registry missing --source mygroup --type app      # Every app
+condatainer registry missing --source mygroup 'myproj/*'      # Names that match
+```
+
+- `--type` takes `app`, `os` or both. For data, give a name or a pattern in quotes.
+- `--arch amd64,arm64` checks for other kinds of CPU.
+
+## Remove overlays
+
+A registry keeps every build until you remove it:
+
+```bash
+condatainer registry remove myproj/gtf/47@9f2c1ab --source mygroup  # One build
+condatainer registry remove myproj/gtf/47 --source mygroup          # Every build of a name
+condatainer registry gc --source mygroup                            # Old builds of every name
+```
+
+Each command lists what it will remove and asks first.
+
+- `gc` keeps the current build of each name, and the newest of each set of equivalent builds.
+- `gc --no-recipe` also removes the names that the source has no recipe for.
+- After `remove` takes the current build, the name goes to the newest build left.
+- GitHub does not let you remove the last build of a package. Delete the package on its website.

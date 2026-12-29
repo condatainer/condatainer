@@ -1,13 +1,14 @@
 package conda
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -67,23 +68,6 @@ func (e *Environment) Run(ctx context.Context, streams IO, command ...string) er
 		return err
 	}
 	return nil
-}
-
-func (e *Environment) runOutput(ctx context.Context, command ...string) ([]byte, error) {
-	cmd := e.command(ctx, command...)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		if stderr.Len() > 0 {
-			return nil, fmt.Errorf("%s: %w", strings.TrimSpace(stderr.String()), err)
-		}
-		return nil, err
-	}
-	return out, nil
 }
 
 // Install lets Micromamba initialize a missing root or modify an existing one.
@@ -180,21 +164,18 @@ func deduplicate(values []string) []string {
 	return out
 }
 
-func (e *Environment) InstalledVersion(ctx context.Context, packageName string) (string, error) {
-	out, err := e.runOutput(ctx, "list", "--json")
-	if err != nil {
+// InstalledVersion returns the version of an installed package, read from the file names in conda-meta.
+func (e *Environment) InstalledVersion(packageName string) (string, error) {
+	entries, err := os.ReadDir(filepath.Join(e.Root, "conda-meta"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return "", err
 	}
-	var packages []struct {
-		Name    string `json:"name"`
-		Version string `json:"version"`
-	}
-	if err := json.Unmarshal(out, &packages); err != nil {
-		return "", fmt.Errorf("parse micromamba package list: %w", err)
-	}
-	for _, pkg := range packages {
-		if pkg.Name == packageName {
-			return pkg.Version, nil
+	for _, entry := range entries {
+		if !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		if name, version := parseCondaMetaFilename(entry.Name()); name == packageName {
+			return version, nil
 		}
 	}
 	return "", fmt.Errorf("package %q is not installed", packageName)

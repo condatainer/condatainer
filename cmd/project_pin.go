@@ -15,10 +15,13 @@ func newProjectPinCmd() *cobra.Command {
 		Short: "Pin one dependency to an exact overlay",
 		Long: `Pin one dependency to an exact overlay.
 
+What to pin:
 - name/version:    pin one installed overlay.
 - a project .sqf:  record the current identity of that file.
-- An identity is a full scheme@sha256:<hex> key, or an unambiguous prefix.
+
+Identity:
 - Give one to choose between installed builds of a name.
+- It is a full scheme@sha256:<hex> key, or an unambiguous prefix.
 - A project path takes none.`,
 		Example: `  # One installed build, chosen by identity
   condatainer project pin star/2.7.11b a31f902c12ab

@@ -21,6 +21,7 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/build"
 	"github.com/condatainer/condatainer/internal/build/recipe"
+	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/project/lock"
@@ -235,6 +236,10 @@ type Options struct {
 	Replace bool
 	// Usage asks for the usage line, and a submitted rebuild repeats it.
 	Usage bool
+	// Layer is the data layer that ImagesDir belongs to, when the user chose one. A submitted rebuild repeats it.
+	Layer config.DataLayer
+	// ImagesDir is where a new named overlay is installed. Empty means the first writable one.
+	ImagesDir string
 	// SearchDirs overrides the configured image roots.
 	SearchDirs []string
 	// HostArch is the architecture to plan for. Empty means this machine.

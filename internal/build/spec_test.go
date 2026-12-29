@@ -148,7 +148,7 @@ func TestEnvFromRecipeKeepsPrefixToken(t *testing.T) {
 	rec, err := recipe.Parse("samtools/1.23.1", strings.NewReader(
 		"#DESC:SAMtools\n"+
 			"#ENV: SAMTOOLS_DIR value={prefix} desc='install root'\n"+
-			"#ENV: PATH_EXTRA value={prefix}/bin\n",
+			"#ENV: SAMTOOLS_PATH value={prefix}/bin\n",
 	))
 	if err != nil {
 		t.Fatalf("recipe.Parse: %v", err)
@@ -203,7 +203,7 @@ func TestResolvedSpecRendersValidManifest(t *testing.T) {
 		"#DESC:SAMtools alignment toolkit",
 		"#URL:https://www.htslib.org/",
 		"#ENV: SAMTOOLS_DIR value={prefix} desc='install root'",
-		"#ENV: PATH_EXTRA value={prefix}/bin",
+		"#ENV: SAMTOOLS_PATH value={prefix}/bin",
 		"echo build",
 		"",
 	}, "\n")))
@@ -997,3 +997,11 @@ func TestManifestRedistributionRoundTrips(t *testing.T) {
 }
 
 func boolPtr(b bool) *bool { return &b }
+
+// The variables of a recipe are sorted by name, whatever order it declares them in.
+func TestEnvFromRecipeSortsByName(t *testing.T) {
+	env := envFromRecipe([]recipe.EnvVar{{Key: "GENOME"}, {Key: "ANNOTATION"}})
+	if len(env) != 2 || env[0].Key != "ANNOTATION" || env[1].Key != "GENOME" {
+		t.Errorf("env = %+v, want ANNOTATION before GENOME", env)
+	}
+}

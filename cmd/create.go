@@ -158,10 +158,12 @@ Where the overlay goes:
 - -n sets the name. -p writes a file instead, such as ./env.sqf.
 - -f without -n or -p writes the overlay next to the file.
 
+When it is already installed:
 - An overlay installed in any layer is skipped. With -l, only that layer counts.
 - -u builds an installed overlay again, over the copy found first.
-- create exits 3 when it submitted build jobs to the scheduler.
-- For the scripts of a project, use project restore, not --needed-by.`,
+
+create exits 3 when it submitted build jobs to the scheduler.
+For the scripts of a project, use project restore, not --needed-by.`,
 	Example: `  condatainer create samtools/1.22
   condatainer create samtools --latest          # The newest, not an installed
   condatainer create --source lab star/2.7.11b  # Only from the source lab
@@ -170,7 +172,7 @@ Where the overlay goes:
   condatainer create -f environment.yml -p ./myenv
 
   # An app you download, and an input a recipe asks for
-  condatainer create --from app-1.2-linux-x64.tar.gz -n app/1.2
+  condatainer create -n app/1.2 --from app-1.2-linux-x64.tar.gz
   condatainer create --input crx=cellranger-9.0.1.tar.gz cellranger/9.0.1
 
   condatainer create --needed-by run.sh         # Install what a script declares
@@ -569,10 +571,11 @@ func resolveTemplateInteractively(ctx context.Context, info *recipe.Entry) (stri
 		}
 		defaultVal := defaults[key]
 
-		// A long list shows its two ends, in the order written.
-		shown := strings.Join(concrete, ", ")
-		if n := len(concrete); n > 8 {
-			shown = concrete[0] + ", ..., " + concrete[n-1]
+		// Whole numbers in a row are a range. A list still long shows its two ends, in the order written.
+		folded := notation.FoldRanges(concrete)
+		shown := strings.Join(folded, ", ")
+		if len(folded) > 8 {
+			shown = shortList(concrete)
 		}
 		var prompt string
 		switch {

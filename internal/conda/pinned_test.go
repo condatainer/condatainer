@@ -2,6 +2,7 @@ package conda
 
 import (
 	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 )
@@ -60,5 +61,28 @@ func TestRemovePinUsesLiteralPackageName(t *testing.T) {
 	}
 	if err := RemovePin(path, "r.base"); err == nil {
 		t.Fatal("regex-like package name unexpectedly removed a different pin")
+	}
+}
+
+func TestPinOfABareNameTakesTheInstalledVersion(t *testing.T) {
+	env, _ := fakeEnvironment(t)
+	meta := filepath.Join(env.Root, "conda-meta")
+	if err := os.MkdirAll(meta, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"history", "r-base-4.4.3-h06db8f6_16.json", "r-base64enc-0.1_3-r44h1.json"} {
+		if err := os.WriteFile(filepath.Join(meta, name), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if got, err := env.Pin("r-base"); err != nil || got != "r-base ==4.4.3" {
+		t.Errorf("Pin(r-base) = %q, %v; want r-base ==4.4.3", got, err)
+	}
+	if got, err := env.Pin("r-base=4.4"); err != nil || got != "r-base=4.4" {
+		t.Errorf("Pin(r-base=4.4) = %q, %v; want it unchanged", got, err)
+	}
+	if _, err := env.Pin("python"); err == nil {
+		t.Error("Pin(python) = nil error for a package that is not installed")
 	}
 }

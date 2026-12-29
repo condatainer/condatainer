@@ -28,26 +28,16 @@ var (
 
 const overlayFreezeHelp = `Pack an environment overlay into a read-only snapshot, a .sqf file.
 
-- The environment is kept exactly as it is, not rebuilt.
-- The variables in env.img.env go into it. A line that sets PATH is refused.
-- The snapshot has no recipe behind it, so back it up or push it.
-- ` + "`overlay unfreeze`" + ` makes a standalone writable copy of it.
-- Compression follows build.compress_args, unless a flag sets it.
+- By default it writes env.sqf beside env.img, and removes env.img.
+- With an output path, env.img stays. A write-protected one needs this.
+- The variables and #DESC: in env.img.env go into the snapshot.
+- No recipe can rebuild a snapshot, so back it up or push it.
 
-Destination:
-- By default the snapshot is <name>.sqf beside the .img, which is removed.
-- An explicit destination leaves the .img where it is.
-- A write-protected .img is never removed or moved, so give a destination.
-
-Backup:
-- --backup moves the .img to the path instead of removing it.
-- A paired snapshot that the freeze replaces is kept as sibling .sqf.
-
-Per-user overlays:
-- Freezing env-<user>.img writes env.sqf, as a shared env.img does.
-- It replaces env.sqf, and is refused while that is in use or write-protected.
-- An .img with a snapshot beside it is frozen together with it.
-- The result keeps that snapshot's description and variables.`
+With an env.sqf already beside env.img:
+- Both are packed together, and the result replaces env.sqf by default.
+- Its variables and description stay, unless env.img.env changes them.
+- env-<user>.img replaces the shared env.sqf too.
+- Stop every container that uses env.sqf first.`
 
 var overlayFreezeCmd = &cobra.Command{
 	Use:   "freeze [flags] <overlay.img> [output.sqf]",
@@ -143,7 +133,7 @@ var overlayFreezeCmd = &cobra.Command{
 		// the artifact is the .img layered over that snapshot: self-contained
 		// whether it replaces the snapshot or goes to an explicit destination.
 		paired := container.LookupSnapshot(source).Path
-		// Unset keeps the paired snapshot's description, and -d "" records none.
+		// Unset takes the #DESC: of the .env, else the paired snapshot's, and -d "" records none.
 		var description *string
 		if cmd.Flags().Changed("desc") {
 			description = &freezeDescription
@@ -443,7 +433,7 @@ func reportFreeze(res freeze.Result, source string, removed bool, plan freezeBac
 
 func init() {
 	f := overlayFreezeCmd.Flags()
-	f.StringVarP(&freezeDescription, "desc", "d", "", "Description (default: the paired snapshot's)")
+	f.StringVarP(&freezeDescription, "desc", "d", "", "Description (default: #DESC:, else the snapshot's)")
 	settings.AddFlag(f, "build.block_size", "block-size", settings.Usage("SquashFS block size (default: build.block_size)"))
 	f.StringVar(&freezeBackup, "backup", "", "Rename the .img, and keep its snapshot, as `PATH`")
 	for _, opt := range build.CompressOptions {

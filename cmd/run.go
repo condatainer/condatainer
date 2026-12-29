@@ -1179,6 +1179,12 @@ func liveJobResourceEnvSettings() []string {
 	return scheduler.RunEnvVars(jobRes, false)
 }
 
+// runTmpDirSetting is CNT_RUN_TMPDIR, the directory for temporary files on the machine the script runs on.
+//   - It is set in every run, in a job or not, so a script reads one name on every scheduler.
+func runTmpDirSetting() string {
+	return "CNT_RUN_TMPDIR=" + config.GetRunTmpDir()
+}
+
 // localBinds orders the binds of a run that starts here, where a later one wins at a container path.
 //   - The script's directory and the project root come first, then the configured binds, then those of #BIND: and --bind.
 //   - An empty projectRoot is a run outside a project.
@@ -1220,7 +1226,7 @@ func runLocally(ctx context.Context, contentScript, projectRoot string, overlays
 		Overlays:     overlays,
 		Command:      command,
 		WritableImg:  runWritableImg,
-		EnvSettings:  append(resourceEnvSettings(specs), runEnvSettings...),
+		EnvSettings:  slices.Concat(resourceEnvSettings(specs), []string{runTmpDirSetting()}, runEnvSettings),
 		BindPaths:    bindPaths,
 		Fakeroot:     runFakeroot,
 		BaseImage:    runBaseImage,

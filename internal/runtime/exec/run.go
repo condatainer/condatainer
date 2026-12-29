@@ -162,15 +162,16 @@ func Prepare(ctx context.Context, options Options) (*Plan, error) {
 	}
 
 	opts := &apptainer.ExecOptions{
-		Bin:        bin,
-		Bind:       bind,
-		DropBinds:  dropBinds,
-		Overlay:    setupResult.OverlayArgs,
-		Env:        envList,
-		UnsetEnv:   unsetEnv,
-		Fakeroot:   fakeroot,
-		Additional: setupResult.ApptainerFlags,
-		StopGrace:  options.StopGrace,
+		Bin:              bin,
+		Bind:             bind,
+		DropBinds:        dropBinds,
+		NoInheritedBinds: options.Isolated,
+		Overlay:          setupResult.OverlayArgs,
+		Env:              envList,
+		UnsetEnv:         unsetEnv,
+		Fakeroot:         fakeroot,
+		Additional:       setupResult.ApptainerFlags,
+		StopGrace:        options.StopGrace,
 	}
 
 	return &Plan{

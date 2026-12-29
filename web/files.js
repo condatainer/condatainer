@@ -1605,9 +1605,11 @@ function fpSelectDir(path) {
     cb(path, newName || undefined);
     return;
   }
-  _setVal(fpTargetId, path);
   const e = gid(fpTargetId);
+  const changed = !!e && e.value !== path;
+  _setVal(fpTargetId, path);
   if (e) e.dispatchEvent(new Event('input'));
+  if (changed) e.dispatchEvent(new Event('change'));
   closeModal('fp-modal');
 }
 function fpSelect() { fpSelectDir(fpPath); }

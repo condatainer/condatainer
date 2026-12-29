@@ -654,11 +654,12 @@ function resetStartForm(helper) {
   _refreshGpuSuggestions();
   gid('cfg-no-project').checked = false;
   _setCwd('');
-  gid('cfg-cwd').dispatchEvent(new Event('input'));
+  gid('cfg-cwd').dispatchEvent(new Event('change'));
   _setVal('cfg-overlay', '');
   gid('cfg-overlay').dispatchEvent(new Event('input'));
   gid('cfg-no-submit').checked = false;
 
+  _setSlots({});
   _helperParamKeys.forEach(key => {
     const input = gid('hparam-' + key);
     if (!input) return;
@@ -788,7 +789,8 @@ function selectHelper(name, overrides) {
     });
   }
 
-  renderHelperSlots();
+  _recordedSlots = overrides?.slots || null;
+  _slotsLoad = renderHelperSlots();
 
   // Helper-specific params
   const params    = selectedHelper.params || [];
@@ -884,8 +886,10 @@ function selectHelper(name, overrides) {
   renderOverlayCreateForm();
 
   // When rerunning, apply saved cwd/overlay directly and skip auto-resolution.
+  // The folder sends no change event, which would replace the run's overlay.
   if (overrides) {
     gid('cfg-no-project').checked = !!overrides.noProject;
+    ++_envReq;
     _setCwd(overrides.cwd || '');
     let overlayPath = overrides.overlay || '';
     if (overlayPath && !overlayPath.startsWith('/')) {
@@ -894,6 +898,8 @@ function selectHelper(name, overrides) {
     _setVal('cfg-overlay', overlayPath);
     gid('cfg-overlay').dispatchEvent(new Event('input'));
     renderModuleChips();
+    checkProjectReuse();
+    _holdStart();
     return;
   }
 
@@ -909,17 +915,20 @@ function selectHelper(name, overrides) {
   }
 }
 
+let _envReq = 0;
+
 async function refreshEnvOverlayFromCWD() {
+  const req = ++_envReq;
   if (!selectedHelper) return;
-  if (gid('cfg-overlay').value) return; // don't overwrite a manually-set or rerun overlay
+  if (gid('cfg-overlay').value) return; // don't overwrite a chosen or rerun overlay
   const helperName = selectedHelper.name;
   const cwd = gid('cfg-cwd').value || '';
   const url = 'api/helpers/' + encodeURIComponent(helperName) +
     '/find-env?cwd=' + encodeURIComponent(cwd) + (_noProject() ? '&no_project=1' : '');
-  // The overlay may get set (e.g. by a rerun) or the cwd may change while the
+  // The overlay may get set (e.g. by a rerun) or the folder may change while the
   // fetch is in flight — a stale result must not overwrite the newer state.
   const stale = () => !selectedHelper || selectedHelper.name !== helperName ||
-    gid('cfg-overlay').value || (gid('cfg-cwd').value || '') !== cwd;
+    gid('cfg-overlay').value || req !== _envReq;
   try {
     const d = await fetch(url).then(r => r.json());
     if (stale()) return;
@@ -949,8 +958,29 @@ gid('cfg-overlay').addEventListener('input', function () {
   _applyStartDisabled();
 });
 
-gid('cfg-cwd').addEventListener('input', refreshEnvOverlayFromCWD);
-gid('cfg-cwd').addEventListener('input', checkProjectReuse);
+// The folder is read when the field is left or Enter is pressed, not while it is typed.
+// Another folder has its own env overlay, or none.
+gid('cfg-cwd').addEventListener('change', () => {
+  clearEnvOverlay();
+  renderModuleChips();
+  checkProjectReuse();
+  _holdStart(refreshEnvOverlayFromCWD());
+});
+
+let _folderChecking = false; // Start waits for what the folder holds
+let _holdReq = 0;
+
+// _holdStart keeps Start off until the project, the slots of its distro and the env lookup, when given, are in.
+async function _holdStart(envLookup) {
+  const req = ++_holdReq;
+  _folderChecking = true;
+  _applyStartDisabled();
+  await Promise.all([envLookup, _projectLoad]);
+  await _slotsLoad; // the project reply may redraw them
+  if (req !== _holdReq) return;
+  _folderChecking = false;
+  _applyStartDisabled();
+}
 
 /* ── Project shared-history reuse ────────── */
 // The web equivalent of the CLI's fresh-start reuse lookup: one helper, one
@@ -964,15 +994,17 @@ function _setReuseCombos(combos) {
   if (btn) btn.disabled = !combos.length;
 }
 
+let _reuseReq = 0;
+
 async function checkProjectReuse() {
+  const req = ++_reuseReq;
   if (!selectedHelper) {
     _setReuseCombos([]);
     return;
   }
   const helperName = selectedHelper.name;
   const cwd = gid('cfg-cwd').value || '';
-  const stale = () => !selectedHelper || selectedHelper.name !== helperName ||
-    (gid('cfg-cwd').value || '') !== cwd;
+  const stale = () => !selectedHelper || selectedHelper.name !== helperName || req !== _reuseReq;
   let combos = [];
   try {
     combos = await fetch('api/helpers/' + encodeURIComponent(helperName) +
@@ -1002,10 +1034,7 @@ async function applyReuseOverlays(i) {
   const combo = _reuseCombos[i];
   if (!combo) return;
   await ensureOverlaysLoaded();
-  Object.entries(combo.slots || {}).forEach(([k, v]) => {
-    const el = gid('hslot-' + k);
-    if (el) { el.value = v; el.dataset.value = v; el.classList.remove('combo-invalid'); }
-  });
+  _setSlots(combo.slots || {});
   selectedModules = [];
   selectedExternalOverlays = [];
   (combo.overlays || []).forEach(o => {
@@ -1055,19 +1084,52 @@ let _helperSlotNames = [];
 let _helperSlots     = []; // the /slots reply, which the Defaults modal reuses
 let _slotsDistro     = ''; // the distro the slots were asked for: a helper may list each distro its own overlays
 let _slotsReq        = 0;
+let _slotsLoad       = null; // the latest draw of the slots
 let _slotsBlocked    = false; // a required slot has no line for the distro
+let _slotsDrawn      = false; // the slots on screen are the ones for _slotsDistro
+let _recordedSlots   = null;  // a rerun's slots, held until the distro of its folder is known
 
 function _folderDistro() {
   return _projectInfo?.distro || '';
 }
 
-// renderHelperSlots draws the selected helper's slots. A redraw, for another distro, keeps what was typed.
+// _slotValue is overlay as slot s lists it, or '' when a closed list does not have it.
+// An overlay of the folder's distro is listed without the distro. One of another distro stays as written.
+function _slotValue(s, overlay) {
+  const options = s.options || [];
+  if (options.includes(overlay)) return overlay;
+  const prefix = _slotsDistro + '/';
+  const short  = _slotsDistro && overlay.startsWith(prefix) ? overlay.slice(prefix.length) : '';
+  if (short && options.includes(short)) return short;
+  return s.strict ? '' : overlay;
+}
+
+// _setSlots fills every slot from overlays, by slot name. A slot with none, or with one it does not take, is emptied.
+function _setSlots(overlays) {
+  _recordedSlots = null;
+  _helperSlots.forEach(s => {
+    const el = gid('hslot-' + s.name);
+    if (!el) return;
+    el.value = overlays[s.name] ? _slotValue(s, overlays[s.name]) : '';
+    el.dataset.value = el.value;
+  });
+  _applySlotPlaceholders();
+}
+
+// _fillRecordedSlots fills a rerun's slots once the project reply is in and the slots of its distro are drawn.
+function _fillRecordedSlots() {
+  if (!_recordedSlots || !_slotsDrawn || _projectDone !== _projectReq || _folderDistro() !== _slotsDistro) return;
+  _setSlots(_recordedSlots);
+}
+
+// renderHelperSlots draws the selected helper's slots. A redraw, for another distro, keeps a typed value the slot still takes.
 async function renderHelperSlots(redraw) {
   const wrap = gid('helper-slots-wrap');
   if (!wrap) return;
   const helperName = selectedHelper?.name;
   const req = ++_slotsReq;
   _slotsDistro = _folderDistro();
+  _slotsDrawn  = false;
   if (!redraw) {
     _helperSlotNames = [];
     _helperSlots     = [];
@@ -1115,11 +1177,13 @@ async function renderHelperSlots(redraw) {
   usable.forEach(s => {
     const el = gid('hslot-' + s.name);
     if (!el) return;
-    if (typed[s.name]) { el.value = typed[s.name]; el.dataset.value = typed[s.name]; }
+    if (typed[s.name]) el.value = _slotValue(s, typed[s.name]);
     const mark = () => el.classList.toggle('combo-invalid', !!el.dataset.required && !el.value.trim());
     initCombobox('hslot-' + s.name, s.options || [], !s.strict, mark);
   });
   _applySlotPlaceholders();
+  _slotsDrawn = true;
+  _fillRecordedSlots();
 }
 
 // _applySlotPlaceholders shows each slot's saved choice, else its default, as its placeholder.
@@ -1635,11 +1699,12 @@ function _applyStartDisabled() {
   if (!btn) return;
   const envMissing = !!selectedHelper?.env_required && !gid('cfg-overlay').value;
   const noHost = _needsHostName();
-  btn.disabled = _startBusy || _formOpen || _opRunning || envMissing || _slotsBlocked || noHost || _singletonRunning();
+  btn.disabled = _startBusy || _formOpen || _opRunning || envMissing || _slotsBlocked || _folderChecking || noHost || _singletonRunning();
   // A disabled button takes no pointer events, so the tooltip sits on its container.
   if (btn.parentElement) {
     btn.parentElement.title = noHost ? srvPathTitle
       : _singletonRunning() ? 'Only one ' + selectedHelper.name + ' runs at a time. Open it or stop it from the Jobs tab.'
+      : _folderChecking ? 'Checking the working directory…'
       : envMissing ? 'Choose an environment overlay to start.'
       : '';
   }
@@ -1850,6 +1915,8 @@ async function startHelper() {
 let _projectInfo = null;
 let _projectKey = '';
 let _projectReq = 0;
+let _projectDone = 0; // the request _projectInfo answers
+let _projectLoad = null; // the latest request
 
 function _requiredChip(name) {
   const r = (_projectInfo?.required || []).find(x => x.name === name);
@@ -1886,7 +1953,7 @@ function _syncProjectInfo(names, optional) {
   const key = cwd + '\n' + names.join('\n') + '\n--\n' + optional.join('\n') + '\n' + _noProject();
   if (key === _projectKey) return;
   _projectKey = key;
-  loadProjectInfo(cwd, names, optional);
+  _projectLoad = loadProjectInfo(cwd, names, optional);
 }
 
 async function loadProjectInfo(cwd, names, optional) {
@@ -1901,7 +1968,9 @@ async function loadProjectInfo(cwd, names, optional) {
   }
   if (req !== _projectReq) return;
   _projectInfo = info;
-  if (_folderDistro() !== _slotsDistro) renderHelperSlots(true);
+  _projectDone = req;
+  if (_folderDistro() !== _slotsDistro) _slotsLoad = renderHelperSlots(true);
+  _fillRecordedSlots();
   _renderProjectLine();
   _renderNoProject();
   renderModuleChips();
@@ -1955,7 +2024,6 @@ async function createProject() {
   checkProjectReuse();
 }
 
-gid('cfg-cwd').addEventListener('input', () => renderModuleChips());
 gid('cfg-no-project').addEventListener('change', () => renderModuleChips());
 ['input', 'change'].forEach(ev => gid('cfg-partition').addEventListener(ev, () => _refreshGpuSuggestions()));
 initCombobox('cfg-partition', _partitionOptions, true, null);

@@ -62,9 +62,9 @@ var restoreJobRules = map[string]string{
 	"only":      "the command builder sets it to the artifact the job is for",
 	"dry-run":   "a plan is shown and nothing is submitted",
 	"no-submit": "the job is the submission",
-	"usage":     jobRepeats,
-	"json":      "output format of this run",
-	"input":     "the job reads it on standard input",
+	"usage":     jobRepeats, "layer": jobRepeats,
+	"json":  "output format of this run",
+	"input": "the job reads it on standard input",
 }
 
 // stepAt identifies one restore step: a path pin is one step per path.

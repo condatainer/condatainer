@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/condatainer/condatainer/internal/artifact/meta"
+	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/project/lock"
 	"github.com/condatainer/condatainer/internal/project/restore"
 	"github.com/condatainer/condatainer/internal/report"
@@ -40,6 +41,34 @@ func TestProjectRestoreDryRunAcquiresNothing(t *testing.T) {
 	}
 	if after := lockBytes(t, root); after != before {
 		t.Error("a dry run rewrote the lock")
+	}
+}
+
+// The plan names the layer -l chooses.
+func TestProjectRestoreInstallsIntoTheLayerNamed(t *testing.T) {
+	root := newProject(t)
+	writeScript(t, root, "run.sh", "#DEP: star/2.7.11b\nrun\n")
+	l := lock.New()
+	l.Pins["star/2.7.11b"] = pinOf(vendorArtifact(t, root, "star/2.7.11b", "echo star\n"))
+	if err := lock.Publish(root, l); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{}, {"-l", "user"}} {
+		layer := config.LayerCntRoot
+		if len(args) > 0 {
+			layer = config.LayerUser
+		}
+		dir, err := config.GetWritableImagesDirIn(layer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := run(t, append([]string{"project", "restore", "--dry-run", "--no-prebuilt"}, args...)...)
+		if err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out)
+		}
+		if want := "To install: 1" + intoLayer(dir); !strings.Contains(out, want) {
+			t.Errorf("%v: no %q in\n%s", args, want, out)
+		}
 	}
 }
 

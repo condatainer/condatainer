@@ -257,6 +257,7 @@
 
 - What asked for an artifact decides where it goes. Depth in the graph decides nothing.
 - A named pin is addressed by identity. Any readable images root satisfies it, and a new copy lands where the store's rule puts it.
+- `--layer` chooses where new copies land, never which copies count. A copy in another layer is the same build, and a second one would only take space.
 - A `path:` pin is a project output. It must exist at exactly the declared path.
 - A copy in an images root is not a substitute. Adopting one would report success while the path stays empty and the script fails at mount time.
 - A build dependency is a closure node no pin names. It is not installed.

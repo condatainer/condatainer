@@ -24,7 +24,8 @@ var serverReadyCmd = &cobra.Command{
 - When the time is up, it warns and reports the app as ready anyway.
 - With --pid, it fails when the app exits before that.`,
 	Example: `  condatainer _helper ready --port "$CNT_HELPER_PORT" --pid "$PID"
-  condatainer _helper ready --port "$CNT_HELPER_PORT" --url-path "?token=$TOKEN"
+  condatainer _helper ready --port "$CNT_HELPER_PORT" --url-path "?folder=$CNT_HELPER_CWD"
+  CNT_HELPER_URL_PATH="?token=$TOKEN" condatainer _helper ready --port "$CNT_HELPER_PORT"
   condatainer _helper ready --external-url "https://example.org/my-app"`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		cmd.SilenceUsage = true
@@ -68,7 +69,7 @@ var serverReadyCmd = &cobra.Command{
 			Node:        node,
 			WalltimeSec: walltimeSec,
 			JobID:       jobID,
-			URLPath:     serverReadyURLPath,
+			URLPath:     linkPath(serverReadyURLPath),
 			ExternalURL: serverReadyExternalURL,
 		}
 		if err := helper.AppendEvent(id, ev); err != nil {
@@ -98,7 +99,7 @@ func init() {
 	serverReadyCmd.Flags().StringVar(&serverReadyID, "id", "", "Run id (default: $CNT_HELPER_ID)")
 	serverReadyCmd.Flags().IntVar(&serverReadyPort, "port", 0, "Port the app listens on")
 	serverReadyCmd.Flags().StringVar(&serverReadyNode, "node", "", "Node the app runs on (default: this one)")
-	serverReadyCmd.Flags().StringVar(&serverReadyURLPath, "url-path", "", "Path or query to add to the link")
+	serverReadyCmd.Flags().StringVar(&serverReadyURLPath, "url-path", "", "Added to the link (default: $CNT_HELPER_URL_PATH)")
 	serverReadyCmd.Flags().StringVar(&serverReadyExternalURL, "external-url", "", "Link of an app that is reached at another address")
 	serverReadyCmd.Flags().StringVar(&serverReadyJobID, "job-id", "", "Scheduler job id (default: $CNT_HELPER_JOB_ID)")
 	serverReadyCmd.Flags().IntVar(&serverReadyWait, "wait", 60, "Seconds to wait; 0 does not wait")

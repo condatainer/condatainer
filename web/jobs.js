@@ -453,6 +453,7 @@ async function rerunJob(jobOrId) {
     modules:   (job.overlays || []).map(p => allOverlays.find(o => o.name === p || o.path === p)).filter(Boolean),
     externals: (job.overlays || []).filter(p => !allOverlays.find(o => o.name === p || o.path === p)),
     params:  job.params  || {},
+    slots:   job.slots   || {},
   });
   navigate('start');
 }

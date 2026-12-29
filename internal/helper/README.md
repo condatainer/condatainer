@@ -257,6 +257,7 @@ Runs the lifecycle of a helper service job: resolve params, check overlays, subm
   - No parameter is stored. The history is the project's, shared and maybe committed, and a parameter changes nothing that is mounted.
   - A required `#DEP:` is recorded as declared, so a bare name still follows the latest.
 - A run with no added overlays and no slot has nothing to offer, so it is skipped.
+- Records that differ only in what is not offered are offered once. They stay apart on disk, since the project's signals read the required overlays.
 - Reuse is offered, never applied silently. The CLI offers the newest on a fresh start. The web UI has an "Overlay history" button, enabled only when there is something to reuse, that opens a list to choose from.
 - The same records feed the project's "used but not pinned" signals, slot overlays included.
 - It is a separate package, `internal/helper/helperhistory`, because `internal/project` reads it and `internal/helper` already imports `internal/project`.

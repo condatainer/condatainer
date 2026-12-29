@@ -4,7 +4,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
+	"github.com/condatainer/condatainer/internal/helper/helperhistory"
 	"github.com/condatainer/condatainer/internal/project/lock"
 )
 
@@ -26,6 +28,31 @@ func TestListReusableOffersSlotsTheHelperStillTakes(t *testing.T) {
 	closed := slotDecls(t, "#SLOT: genome choices=grcm39/genome/gencode desc=genome\n")
 	if got, _ := ListReusable(root, "igv", ".", closed, ""); len(got) != 0 {
 		t.Errorf("an overlay outside a closed list was offered: %+v", got)
+	}
+}
+
+// Two records that differ only in the required overlays apply the same thing, so they are offered once, as last used.
+func TestListReusableOffersEqualCombinationsOnce(t *testing.T) {
+	root := t.TempDir()
+	for _, required := range [][]string{{"base"}, {"base", "r-build-essential"}} {
+		if err := RecordUsed(root, "igv", ".", required, []string{"a/b/1"}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files, err := filepath.Glob(filepath.Join(helperhistory.Dir(root), "*.json"))
+	if err != nil || len(files) != 2 {
+		t.Fatalf("records = %v, %v", files, err)
+	}
+	newest := time.Now().Add(-time.Hour).Truncate(time.Second)
+	for i, file := range files {
+		at := newest.Add(-time.Duration(i) * time.Hour)
+		if err := os.Chtimes(file, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := ListReusable(root, "igv", ".", nil, "")
+	if err != nil || len(got) != 1 || !got[0].LastUsed.Equal(newest) {
+		t.Fatalf("ListReusable = %+v, %v; want one, last used %v", got, err, newest)
 	}
 }
 

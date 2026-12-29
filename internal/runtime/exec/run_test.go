@@ -89,3 +89,32 @@ func TestRunPreparedStopsTheContainerWhenALockFails(t *testing.T) {
 		t.Errorf("the container ran for %v after the lock failed", took)
 	}
 }
+
+// An isolated launch drops the binds the environment carries, and any other launch keeps them.
+func TestPrepareDropsInheritedBindsWhenIsolated(t *testing.T) {
+	base := filepath.Join(withImageDir(t), "ubuntu24--base.sqf")
+	if err := os.WriteFile(base, []byte("SQF"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	libexecDir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(libexecDir, "bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"apptainer", "micromamba"} {
+		if err := os.WriteFile(filepath.Join(libexecDir, "bin", name), []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("CNT_LIBEXEC", libexecDir)
+
+	for _, isolated := range []bool{true, false} {
+		plan, err := Prepare(context.Background(), Options{Isolated: isolated, Workdir: t.TempDir()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := plan.ExecOptions.NoInheritedBinds; got != isolated {
+			t.Errorf("isolated=%v: NoInheritedBinds = %v", isolated, got)
+		}
+		plan.Close()
+	}
+}

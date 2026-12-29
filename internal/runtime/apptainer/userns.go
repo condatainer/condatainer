@@ -96,7 +96,7 @@ func (b Bin) blocked() bool {
 	cmd := exec.CommandContext(ctx, b.Path, "exec", dir, "/bin/true")
 	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool {
 		key, _, _ := strings.Cut(kv, "=")
-		return slices.Contains(inheritedBindVars, key)
+		return slices.Contains(droppedBindVars, key)
 	})
 	out, _ := cmd.CombinedOutput()
 	return refusedOutput(string(out))
@@ -209,7 +209,7 @@ func (b Bin) runsCommand() (string, bool) {
 	cmd := exec.CommandContext(ctx, b.Path, args...)
 	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool {
 		key, _, _ := strings.Cut(kv, "=")
-		return slices.Contains(inheritedBindVars, key)
+		return slices.Contains(droppedBindVars, key)
 	})
 	out, err := cmd.CombinedOutput()
 	return strings.TrimSpace(string(out)), err == nil

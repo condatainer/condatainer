@@ -260,7 +260,7 @@ func runApptainerWithOutput(ctx context.Context, bin Bin, op string, imagePath s
 
 	// A build drops every inherited bind, so %post does not see the host's mounts.
 	if op == "build" {
-		unsetEnv = append(slices.Clone(unsetEnv), inheritedBindVars...)
+		unsetEnv = append(slices.Clone(unsetEnv), droppedBindVars...)
 	}
 
 	if len(unsetEnv) > 0 {

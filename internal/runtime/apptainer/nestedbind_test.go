@@ -56,7 +56,7 @@ func TestBindEnvWithNoInheritedBinds(t *testing.T) {
 	for _, inside := range []bool{true, false} {
 		insideContainer = func() bool { return inside }
 		set, unset := bindEnv(&ExecOptions{Bind: []string{"/usr"}, NoInheritedBinds: true})
-		if set != nil || !slices.Equal(unset, inheritedBindVars) {
+		if set != nil || !slices.Equal(unset, droppedBindVars) {
 			t.Errorf("inside=%v: set=%v unset=%v, want every bind variable unset", inside, set, unset)
 		}
 	}

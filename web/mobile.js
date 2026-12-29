@@ -658,7 +658,7 @@ _wrap('hmRender', orig => () => {
     if (_hmOfferState(offer) !== 'newer') return;
     const layer = gid('hm-layer').value || _hm.default_layer || '';
     row.querySelector('.modal-row-size').hidden = true;
-    row.appendChild(_button('btn btn-sm btn-primary m-upgrade', 'Upgrade', () =>
+    row.appendChild(_button('btn btn-sm btn-upgrade m-upgrade', 'Upgrade', () =>
       hmPost('Upgrading ' + offer.name, 'api/helpers/upgrade', { names: [offer.name], layer: _hmLayerArg(layer) })));
   });
   if (!isPhone()) return;

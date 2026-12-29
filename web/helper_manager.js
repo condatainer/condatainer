@@ -110,7 +110,7 @@ function hmRender() {
         '<span class="modal-row-size">' +
           (s.hidden_by ? '<span class="badge badge-grey" title="' + escHtml(s.hidden_by) + '">hidden</span>' : '') +
           _hmNeeds('newer needs', s.needs) + '</span>' +
-        (s.newer ? '<button class="btn btn-sm btn-primary" onclick="hmUpgrade(' + i + ')">Upgrade</button>' : '') +
+        (s.newer ? '<button class="btn btn-sm btn-upgrade" onclick="hmUpgrade(' + i + ')">Upgrade</button>' : '') +
         (s.added ? '<button class="btn btn-sm btn-flat btn-icon btn-icon-danger" title="Remove" onclick="hmRemove(' + i + ')">' + iconSvg('delete') + '</button>' : '') +
       '</div>';
     }
@@ -120,7 +120,7 @@ function hmRender() {
 
   const outdated = _hm.installed.reduce((n, g) => n + g.scripts.filter(s => s.newer).length, 0);
   gid('hm-tab-installed-btn').textContent = 'Installed' + (outdated ? ' (' + outdated + ' to upgrade)' : '');
-  gid('hm-upgrade-all').hidden = !outdated;
+  gid('hm-upgrade-all').hidden = !outdated || _hmTab !== 'installed';
 
   const layers = _hm.layers || [];
   if (!layers.includes(_hmLayer)) _hmLayer = '';

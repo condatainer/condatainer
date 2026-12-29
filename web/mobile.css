@@ -329,7 +329,8 @@ html.m-phone #hm-installed-list .m-hidden-copy .modal-row-name{color:var(--muted
 html.m-phone #hm-installed-list .m-hidden-copy .badge[title]{background:none;padding:0;font-family:var(--sans);font-weight:400;}
 /* Add and added share one column, and neither outweighs the helper's name. */
 html.m-phone #hm-available-list .modal-row>.btn{min-width:80px;min-height:40px;align-self:center;justify-content:center;}
-html.m-phone #hm-available-list .modal-row>.btn,html.m-phone #hm-installed-list .btn-primary,html.m-phone #hm-upgrade-all{min-width:80px;justify-content:center;background:none;color:var(--accent);border:1px solid var(--accent);}
+html.m-phone #hm-available-list .modal-row>.btn,html.m-phone #hm-installed-list .btn-upgrade,html.m-phone #hm-upgrade-all{min-width:80px;justify-content:center;background:none;color:var(--accent);border:1px solid var(--accent);}
+html.m-phone #hm-available-list .modal-row>.btn-upgrade,html.m-phone #hm-installed-list .btn-upgrade{background:color-mix(in srgb,var(--accent) 12%,transparent);}
 html.m-phone #hm-available-list .modal-row-size .badge-green{min-width:80px;justify-content:center;background:none;}
 html.m-phone #hm-available-list .modal-row-size .badge-grey{min-width:80px;justify-content:center;background:none;}
 

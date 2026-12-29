@@ -211,6 +211,9 @@ html.m-touch .field-input.mono::placeholder{font-size:16px;}
 .badge-red{color:var(--danger-text);}
 .badge-grey{color:var(--muted);}
 .badge-amber{color:var(--warn);}
+/* An upgrade is an outline in Add's blue: the same kind of action, told apart. */
+.btn-upgrade{background:transparent;color:var(--accent);border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent);}
+.btn-upgrade:hover{background:color-mix(in srgb,var(--accent) 10%,transparent);}
 
 /* ── Job cards ─────────────────────────── */
 #sec-settings>*{width:100%;max-width:580px;}

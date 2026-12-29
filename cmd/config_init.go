@@ -24,9 +24,6 @@ In a file that exists, only missing settings are added.
   condatainer config init -l cnt-root  # For everyone who uses this install`,
 	SilenceUsage: true,
 	Run: func(cmd *cobra.Command, args []string) {
-		if config.IsInsideContainer() {
-			ExitWithError("Cannot initialize config inside a container. Please run this command on the host system.")
-		}
 		path, layer, err := configInitTarget()
 		if err != nil {
 			ExitWithError("%v", err)
@@ -55,10 +52,13 @@ In a file that exists, only missing settings are added.
 		for _, key := range added {
 			utils.PrintMessage("Set %s = %s", key, found[key])
 		}
-		if sched, err := scheduler.Find(); err == nil {
-			utils.PrintMessage("Found %s: %s", sched.Kind().Type, sched.Bin())
-		} else {
-			utils.PrintMessage("No scheduler to submit jobs to: %v", err)
+		// The scheduler's command can be missing in a container on a host that has it.
+		if !config.IsInsideContainer() {
+			if sched, err := scheduler.Find(); err == nil {
+				utils.PrintMessage("Found %s: %s", sched.Kind().Type, sched.Bin())
+			} else {
+				utils.PrintMessage("No scheduler to submit jobs to: %v", err)
+			}
 		}
 		if distroErr != nil && config.DefaultDistro() == "" {
 			utils.PrintWarning("%v", distroErr)

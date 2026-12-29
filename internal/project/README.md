@@ -143,8 +143,10 @@
 - `project set-distro` takes `distro`, `distro@identity` or `distro identity`. Two builds of one base can be installed, and the first found is not a choice the user made.
   - Without an identity it takes the first found and lists the others.
 - `project set-distro` asks before the base moves to another distro, and `--yes` answers it.
-  - Overlays and environments are built per distro. Another glibc or system library can stop them from working.
-  - It only warns. Finding what depends on the distro would mean scanning the project.
+  - Environments are built per distro. Another glibc or system library can stop them from working.
+  - It only warns about them. Finding every environment would mean scanning the project.
+- `project set-distro` refuses while another pin names the old distro. Such an overlay is run as the root itself or mounted on it, so the project would mix two distros.
+  - The way out is to change the scripts and `lock`, or `unpin`. The new names then hold no pin of the old distro.
   - It changes the base alone. Pins, environments and scripts stay as written.
 - Reconcile never sweeps it, and the scan never produces it.
 - Restore runs it first. Nothing in the manifest graph points at it, since `os` carries no `#DEP:`, and every rebuild needs its path.

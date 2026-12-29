@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -28,7 +29,8 @@ Which image:
 
 What changes:
 - Changing from another distro asks first. Use --yes to skip the question.
-- Pinned overlays, environments and scripts are not changed.`,
+- Refused while other overlays of the old distro are pinned, such as R.
+- Environments and scripts are not changed.`,
 		Example: `  condatainer project set-distro ubuntu22
   condatainer project set-distro ubuntu22@b4f7d6e
   condatainer project set-distro ubuntu22 b4f7d6e
@@ -56,11 +58,14 @@ What changes:
 			if !useDefault {
 				target = distro
 			}
+			standing := &project.Standing{Root: root, Lock: before}
+			if err := checkDistroPins(before, standing.SelectedDistro(), target); err != nil {
+				return err
+			}
 			// Refused before the question, so no one agrees to a change that cannot be made.
 			if err := lock.CheckDistro(root, target, identity, lock.PinOptions{}); err != nil {
 				return err
 			}
-			standing := &project.Standing{Root: root, Lock: before}
 			if err := confirmDistroChange(cmd.Context(), cmd.ErrOrStderr(), standing.SelectedDistro(), target); err != nil {
 				return err
 			}
@@ -123,6 +128,27 @@ func parseDistroArgs(args []string) (distro, identity string, err error) {
 	return distro, identity, nil
 }
 
+// errDistroPinned is the refusal to move the base away from a distro that other pins still name.
+var errDistroPinned = errors.New("other overlays of the distro are pinned")
+
+// checkDistroPins refuses to move the base from one distro to another while the project pins other overlays of the first, and lists them.
+func checkDistroPins(l *lock.Lock, from, to string) error {
+	if from == "" || from == to {
+		return nil
+	}
+	var pinned strings.Builder
+	for _, key := range l.Requests() {
+		if strings.HasPrefix(key, from+"/") {
+			pinned.WriteString("\n  ")
+			pinned.WriteString(key)
+		}
+	}
+	if pinned.Len() == 0 {
+		return nil
+	}
+	return fmt.Errorf("the base stays on %s: %w%s", from, errDistroPinned, pinned.String())
+}
+
 // errDistroChangeDeclined is the refusal when the user does not confirm a change of distro.
 var errDistroChangeDeclined = fmt.Errorf("the distro was not changed")
 
@@ -134,7 +160,7 @@ func confirmDistroChange(ctx context.Context, w io.Writer, from, to string) erro
 		return nil
 	}
 	utils.PrintWarning("Changing the base from %s to %s.", from, to)
-	fmt.Fprintf(w, "  Overlays and environments built for %s may stop working.\n", from)
+	fmt.Fprintf(w, "  Environments built for %s may stop working.\n", from)
 	if utils.ShouldAnswerYes() || utils.Confirm(ctx, w, "Change the distro? [y/N]: ") {
 		return nil
 	}

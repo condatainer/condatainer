@@ -1489,10 +1489,14 @@ function initCombobox(id, options, isOpen, onChange) {
   input._comboReady = true;
 
   let shown = [];
+  let active = -1;     // the entry the arrow keys are on
+  let browsing = false; // the arrow keys move in the list as it is
   // renderList fills the list and reports whether it has anything to show, so an empty list stays closed.
   function renderList(filter) {
     const f = filter.toLowerCase();
     const { options, isOpen } = input._combo;
+    active = -1;
+    browsing = false;
     shown = options.map(o => typeof o === 'string' ? { value: o } : o)
       .filter(o => (o.value + ' ' + (o.hint || '')).toLowerCase().includes(f));
     if (!shown.length) {
@@ -1513,6 +1517,29 @@ function initCombobox(id, options, isOpen, onChange) {
       })
     );
     return true;
+  }
+
+  // mark highlights entry i and scrolls it into view.
+  function mark(i) {
+    active = i;
+    list.querySelectorAll('.combo-item[data-i]').forEach(el => {
+      const on = +el.dataset.i === i;
+      el.classList.toggle('active', on);
+      if (on) el.scrollIntoView({ block: 'nearest' });
+    });
+  }
+
+  // step moves the highlight by one and wraps at the ends. A list that is closed, or filtered by a value
+  // nobody is typing, first shows every option with the current value highlighted.
+  function step(by) {
+    if (!list.classList.contains('open') || !browsing) {
+      showList(renderList(''));
+      browsing = true;
+      const at = shown.findIndex(o => o.value === input.value);
+      if (at >= 0) { mark(at); return; }
+    }
+    if (!shown.length) return;
+    mark(active < 0 ? (by > 0 ? 0 : shown.length - 1) : (active + by + shown.length) % shown.length);
   }
 
   // A 'change' event, not 'input', tells the other field it was filled, so its own list does not open.
@@ -1556,6 +1583,7 @@ function initCombobox(id, options, isOpen, onChange) {
   input.addEventListener('input', () => {
     input.dataset.value = input.value;
     showList(renderList(input.value));
+    browsing = true;
     if (input._combo.onChange) input._combo.onChange();
   });
   input.addEventListener('blur', () => {
@@ -1569,8 +1597,13 @@ function initCombobox(id, options, isOpen, onChange) {
   });
   input.addEventListener('keydown', e => {
     if (e.key === 'Escape') { list.classList.remove('open'); input.blur(); }
-    if (e.key === 'Enter' && shown.length && list.querySelector('.combo-item[data-i]')) {
-      pick(shown[0]);
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      step(e.key === 'ArrowDown' ? 1 : -1);
+    }
+    if (e.key === 'Enter' && list.classList.contains('open') && shown.length) {
+      e.preventDefault();
+      pick(shown[Math.max(active, 0)]);
       list.classList.remove('open');
     }
   });

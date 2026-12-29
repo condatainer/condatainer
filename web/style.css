@@ -321,6 +321,8 @@ html.m-touch .field-input.mono::placeholder{font-size:16px;}
 .combo-hint{margin-left:auto;color:var(--muted);}
 .combo-dim{color:var(--muted);}
 .combo-item:hover{background:var(--hover);}
+.combo-item.active{background:color-mix(in srgb,var(--accent) 18%,var(--surface));}
+[data-theme="light"] .combo-item.active{background:color-mix(in srgb,var(--accent) 10%,var(--surface));}
 .combo-empty{color:var(--muted);cursor:default;}
 /* What needs the user's attention: a wrong or missing value, or an overlay that is
    not there. Its line is as thick as the one of a box being typed in. */

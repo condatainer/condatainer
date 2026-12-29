@@ -315,7 +315,7 @@ html.m-phone .h-item-name,html.m-phone .modal-row,html.m-phone .btn-sm{font-size
 /* The bar above the tabs: Defaults is its gear, so Start gets the room. */
 html.m-phone #helper-config-wrap .btn{width:48px;min-height:44px;padding:0;justify-content:center;font-size:0;}
 html.m-phone #helper-config-wrap .btn .icon{width:22px;height:22px;}
-html.m-phone #start-btn{justify-content:center;white-space:nowrap;}
+html.m-phone #start-btn{min-width:0;justify-content:center;white-space:nowrap;}
 
 /* A tap on a row chooses it. */
 html.m-phone .modal-row-sel .btn,html.m-touch .modal-row-sel .btn{display:none;}
@@ -356,6 +356,11 @@ html:not(.m-phone) #config-panel{container:form / inline-size;min-width:0;}
 @container form (max-width:499px){
   .field-row:has(#cfg-overlay){flex-wrap:wrap;}
   .field-row #cfg-overlay{flex:1 0 100%;}
+}
+/* A name sits above its box, which takes the form's width. */
+@container form (max-width:499px){
+  .field-grid{grid-template-columns:minmax(0,1fr);gap:4px;}
+  .field-grid .param-name{text-align:left;padding-top:8px;white-space:normal;overflow-wrap:anywhere;}
 }
 
 /* Narrow, the project switch and Overlay history take a row of their own. */

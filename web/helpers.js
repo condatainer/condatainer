@@ -1612,11 +1612,10 @@ function _applyStartDisabled() {
   }
 }
 
-// _startBtnHtml is the label of the Start button: the reason when the helper cannot be opened or runs already, else its name.
+// _startBtnHtml is the label of the Start button: the reason when the helper cannot be opened or runs already, else Start.
 function _startBtnHtml() {
-  if (_singletonRunning()) return iconSvg('play_arrow') + ' ' + escHtml(selectedHelper.name) + ' already running';
-  if (_needsHostName()) return iconSvg('play_arrow') + ' ' + escHtml(srvPathNote);
-  return iconSvg('play_arrow') + ' Start ' + escHtml(selectedHelper?.name || '');
+  const label = _singletonRunning() ? 'Already running' : _needsHostName() ? srvPathNote : 'Start';
+  return iconSvg('play_arrow') + ' ' + escHtml(label);
 }
 
 // A run that starts or ends changes whether a #SINGLETON: helper can start.

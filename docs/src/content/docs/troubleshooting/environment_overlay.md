@@ -62,7 +62,7 @@ squeue -u $USER   # Slurm
 scancel <job_id>
 ```
 
-A job you started with `condatainer helper run` is stopped with [`condatainer helper stop`](../guides/helper.mdx#command-line-interface).
+A job you started with `condatainer helper run` is stopped with [`condatainer helper stop`](../guides/helper.mdx#helper-commands).
 
 After a job is killed while it wrote to the overlay, [check it](#not-shut-down-cleanly) before the next use.
 

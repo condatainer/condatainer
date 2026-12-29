@@ -9,7 +9,7 @@ description: Fix a helper that cannot be reached, cannot install packages, fails
 cannot reach <node>: ...
 ```
 
-The helper job is running, but its page does not open, and the [dashboard](../guides/helper.mdx#web-dashboard) shows the message above. `<node>` is the compute node the helper runs on.
+The helper job is running, but its page does not open, and the [dashboard](../guides/helper.mdx#open-the-dashboard) shows the message above. `<node>` is the compute node the helper runs on.
 
 Choose how the dashboard reaches the compute node with `helper.connect`:
 

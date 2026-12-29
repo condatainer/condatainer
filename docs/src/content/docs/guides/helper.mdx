@@ -1,254 +1,212 @@
 ---
 title: Helper
-description: Run web apps such as RStudio and VS Code on a compute node and use them in your own browser.
+description: Run apps such as RStudio and VS Code on a compute node, and use the apps in your own browser.
 ---
 
 import ForwardDiagram from '../../../assets/helper.svg';
 import HelperStartDemo from '../../../components/HelperStartDemo.astro';
 import { Tabs, TabItem } from '@astrojs/starlight/components';
 
-Some tasks are much easier to perform in a graphical web application than a plain terminal: writing R code in *RStudio*, developing projects in *VS Code*, or checking alignments using *IGV*. However, running these apps on an HPC cluster can be complicated: the app needs to run on a compute node, it needs the correct software environment, and you need a way to securely connect to it from your local browser.
+Some work is easier in a graphical app than in a terminal: writing R code in *RStudio*, editing a project in *VS Code*, or looking at alignments in *IGV*. On a cluster, such an app has to run on a compute node, and your browser has to reach it there.
 
-A **helper** automates the entire process for you. It packages the app as overlays, submits it to a compute node, and provides you with a direct link to open in your browser.
+A **helper** does both. It starts the app as a [job](scheduler.mdx) on a compute node, with the overlays it needs, and gives you a link to open in your browser. Without a scheduler, the app runs on the current machine.
 
-- If you are on an HPC cluster, the helper submits the app as a [scheduler](scheduler.mdx) job so it runs on a compute node. If you don't have a scheduler, it runs the app locally.
-- Each helper names the needed overlays and allows writable environment overlay for new packages.
+You start and stop helpers in the **dashboard**, a web page that CondaTainer serves from the login node.
 
-## Server and SSH Port Forwarding
+:::note[One dashboard for a whole site]
+A site can run one dashboard for all its users. If yours does, open its address and go on to [Use the dashboard](#use-the-dashboard). Administrators can set one up: see [Site Server](../deployment/site_server.mdx).
+:::
 
-CondaTainer server provides a web dashboard for helper jobs and files management on the cluster. A helper opens at `http://localhost:<port>/h/<id>/`, or at `http://<id>.localhost:<port>/` when its app cannot run under a path. `<id>` names the run. Because this port is open on the remote login node, you must set up an SSH port forward from your local computer to access it. You only need to configure this once.
+## Open the dashboard
+
+The dashboard runs on the login node, on a port that is open only there. Your own computer reaches it through SSH, with a port forward:
 
 <ForwardDiagram />
 
+### 1. Choose a port
 
-To securely forward the port from your local computer to the cluster, use the `-L` flag when SSHing:
+You need one port number, and you keep the same number from then on. There are two ways to get one:
+
+- **Pick a number yourself:** any number between 10000 and 60000, such as `41237`.
+- **Let CondaTainer pick a free port:** log in to the cluster and run `condatainer server start`. The command prints a link, with the number after `localhost:`. Then log out.
+
+### 2. Connect with the port forward
+
+On your own computer, connect to the cluster with your number in both places:
 
 ```bash
-ssh -L 13182:localhost:13182 <your-cluster-address>
+ssh -L 41237:localhost:41237 <your-cluster-address>
 ```
 
-**Make it persistent (Recommended):**
-To avoid typing this every time, you can add a `LocalForward` rule to your local `~/.ssh/config` file:
+### 3. Start the dashboard
+
+In this same session, start the dashboard on that port:
+
+```bash
+condatainer server start -p 41237
+```
+
+```text
+[CNT✓] Server dashboard started:
+http://localhost:41237/?cnt_token=...
+```
+
+Open the printed link in your browser. The link carries a token, a private secret that keeps other users of the login node out. Your browser remembers the token, so later you can open `http://localhost:41237/` directly.
+
+- The port is remembered, so the next time you can leave out `-p`. When another user has the port, pick another number.
+- `condatainer server status` prints the link again.
+- The dashboard stops when you log out. Your helpers keep running. The next time, connect with the port forward again and start the dashboard in that session, whichever login node you are on.
+
+To save the port forward for every login, see [Save the SSH settings](#save-the-ssh-settings).
+
+## Use the dashboard
+
+Try the dashboard here. In this demo, code-server is already added, and nothing is submitted. The tabs below the demo explain each part:
+
+<HelperStartDemo />
+
+<Tabs>
+  <TabItem label="Add">
+    A new install has no helpers yet, so add one first:
+
+    1. On the **Start** tab, click **Manage** at the top right.
+    2. Under **Available**, click **Add** next to a helper, such as `code-server`.
+
+    The helper then shows on the **Start** tab. To remove a helper, open **Manage** again and click the bin icon under **Installed**.
+  </TabItem>
+  <TabItem label="Start">
+    1. Select the helper on the **Start** tab.
+    2. Set the CPUs, memory, walltime and GPUs. Memory is in GiB and walltime in hours. [Memory and time values](scheduler.mdx#memory-and-time-values) lists every form.
+    3. Set the **Working directory**, the folder the app opens in.
+    4. Choose an environment overlay if the helper needs one. See the **Environment** tab here.
+    5. Click **Start**.
+
+    The **Defaults** button saves the values you prefer for the selected helper, such as CPUs, memory and the R version. The next start begins with them.
+  </TabItem>
+  <TabItem label="Environment">
+    The packages you install in an app go to a writable [environment overlay](environments.md), such as `env.img`. The **Environment overlay (.img)** field on the **Start** tab says whether the helper needs one:
+
+    - `required`: the helper needs one for its packages, as RStudio Server and JupyterLab do. **Start** stays off until you select one.
+    - `optional`: the helper runs without one.
+
+    To make one, click **New**, set a path and a size, and click **Create & Use**. When the file already exists, the button says **Edit** instead, and lets you change its size and its packages.
+  </TabItem>
+  <TabItem label="Jobs">
+    The **Jobs** tab shows a card for every helper that is waiting or running. On the card, you can **Open** the app, **Copy** its link or **Stop** the helper.
+
+    - The link works in a browser that has opened the dashboard before.
+    - The app ends when its walltime is over, so save your work before that.
+    - A few helpers, such as CloudCLI, have a second link with the name of the helper, such as `cloudcli.localhost`. This link stays the same for every start, so the browser keeps your settings.
+  </TabItem>
+  <TabItem label="History">
+    The **History** tab lists your helpers, with the node, the folder and the time each one ended. **Rerun** fills the **Start** tab with the settings of that run, and you can change them before you click **Start**.
+
+    - `done` means that the app ended normally or that you stopped the helper.
+    - `failed` means that the app stopped with an error or was killed, for example because it ran out of memory. Its job log says why.
+    - **Clear finished** removes all finished helpers and their job logs.
+    - The newest 100 finished runs are kept. [`helper.history_limit`](../reference/config.md#helperhistory_limit) changes the number.
+  </TabItem>
+</Tabs>
+
+If a helper does not open, cannot install packages or fails on one node, see [Helper Issues](../troubleshooting/helper.md).
+
+## Work in a project
+
+When the working directory is in a [project](project.mdx), the helper uses the overlays that are pinned there. See [Run Scripts and Helpers](project.mdx#run-scripts-and-helpers).
+
+## Run cluster commands from a helper
+
+A terminal inside a helper runs in a container, so commands such as `sbatch` are not there. Put `condatainer host-run` before them:
+
+```bash
+condatainer host-run squeue --me
+condatainer host-run sbatch job.sh
+```
+
+See [Host Run](host-run.md) for the other uses of `host-run`.
+
+## Save the SSH settings
+
+These settings go on your own computer, not on the cluster. Add the port forward to `~/.ssh/config`:
 
 ```text
 Host hpc
     HostName hpc.university.edu
     User your_username
-    LocalForward 13182 localhost:13182
-```
-
-Now, simply typing `ssh hpc` will log you in and forward the port automatically. Because all helpers route through this single port, you can now visit `http://localhost:13182/` in your browser.
-
-**Keep the connection alive:**
-A quiet SSH session can be dropped by the network, and the forward goes with it. To prevent this, add to the end of your local `~/.ssh/config`:
-
-```text
-Host *
+    LocalForward 41237 localhost:41237
     ServerAliveInterval 60
     ServerAliveCountMax 3
 ```
 
-**Sign in with the printed link:**
-The dashboard asks for a token, a private secret that keeps other users of the login node out. `condatainer server start` prints a link that carries it. Open that link once in each browser, and the browser remembers it.
+Now `ssh hpc` logs you in and forwards the port. Start the dashboard there with `condatainer server start`. The last two lines keep a quiet connection from being dropped.
 
-- `condatainer server status` prints the link again.
-- A helper link copied from the dashboard works only in a browser that has already signed in. Open it from the dashboard first.
-- The token stays the same when the server restarts. It is replaced after `server.token_days` days (30 by default), or when you run `condatainer server start --rotate-token`. Open the printed link again after that.
+To log in without typing your password, make an SSH key and copy it to the cluster:
+
+```bash
+ssh-keygen -t ed25519   # Skip this if you have a key
+ssh-copy-id hpc
+```
+
+On Windows, copy the key in PowerShell instead:
+
+```powershell
+type $env:USERPROFILE\.ssh\id_ed25519.pub | ssh hpc "mkdir -p ~/.ssh && cat >> ~/.ssh/authorized_keys"
+```
+
+## Dashboard commands
+
+```bash
+condatainer server start --daemon        # Keep the dashboard running after you log out
+condatainer server start -p 41300        # Use this port from now on
+condatainer server restart               # Restart the dashboard on the same port
+condatainer server stop                  # Stop the dashboard
+condatainer server stop login2           # Stop the dashboard you left on another login node
+condatainer server start --rotate-token  # Replace the token
+```
+
+- These commands work on a login node.
+- `--daemon` suits a cluster with one login node. With several, your next login can reach another node, where that dashboard is not running.
+- The token is replaced after 30 days, which [`server.token_days`](../reference/config.md#servertoken_days) changes. Open the printed link again after that.
 - The token is in `~/.local/state/condatainer/server.token`. Keep it private.
 
-:::tip[Passwordless Login]
-To make connecting even smoother, you can set up SSH keys so you don't have to type your password every time.
+## Helper commands
 
-Generate an SSH key locally (if you don't have one):
-   ```bash
-   ssh-keygen -t ed25519
-   ```
-
-Copy the public key to the cluster:
-- **Mac/Linux:**
-  ```bash
-  ssh-copy-id hpc
-  ```
-- **Windows (PowerShell):**
-  ```powershell
-  type $env:USERPROFILE\.ssh\id_ed25519.pub | ssh hpc "mkdir -p ~/.ssh && cat >> ~/.ssh/authorized_keys"
-  ```
-:::
-
-After tunnel setup, you can start CondaTainer server using the command line:
+You can also start and stop helpers in a terminal on the login node, without the dashboard page:
 
 ```bash
-condatainer server start -p 13182  # Starts the server on a specific port
-condatainer server status          # Checks if it's running and displays the port
-condatainer server restart         # Stops the server and starts it on the same port
-condatainer server stop            # Stops the server
-condatainer server stop login2     # Stops the server you left on another login node
+condatainer helper add code-server     # Add the code-server helper
+condatainer helper run code-server     # Start code-server
+condatainer helper status              # Show the running helpers and their links
+condatainer helper stop code-server    # Stop code-server
 ```
 
-**Key Server Details:**
-- The port number is saved automatically after your first start.
-- `condatainer helper run` also starts the server when it is not running. On a cluster with a [site server](../deployment/site_server.mdx), it uses the site's dashboard instead.
-- By default, the server stops when you disconnect your SSH session (designed for multi-login-nodes clusters). If you want it to run continuously in the background, use the `--daemon` flag.
-- The server commands (`start`, `stop`, `restart`) are login node only (blocked on compute nodes and in container).
+- `helper run` shows the settings and asks before the helper starts.
+- `helper run` also starts the dashboard server when none is running, because the links go through its port. Connect with the [port forward](#2-connect-with-the-port-forward) to open them.
 
-## Web Dashboard
-
-The easiest way to manage your helper jobs is through the web dashboard. 
-
-In the demo below, code-server is already added. Click **Manage** to add another helper. Nothing is submitted in the demo.
-
-<HelperStartDemo />
-
-<Tabs>
-  <TabItem label="Manage">
-    Click **Manage** at the top right of the **Start** tab to add or remove helpers.
-
-    - **Add:** open the **Available** tab and click **Add**. The helper then shows on the **Start** tab.
-    - **Remove:** open the **Installed** tab and click the bin icon.
-
-    **NOTE:** A new install has no helpers added, so add one before you start it. In the demo above, code-server is already added.
-  </TabItem>
-  <TabItem label="Start">
-    The **Start** tab is where you launch new applications:
-
-    1. Select a helper application from the list.
-    2. Configure the requested resources (CPUs, memory, walltime, and GPUs). Memory is in GiB and walltime in hours; [Memory and Time Values](scheduler.mdx#memory-and-time-values) lists every form.
-    3. Select a writable environment overlay, plus any additional overlays you might need. See the **Env** tab.
-    4. Click **Start**.
-
-    The gear **Defaults** button saves the resources and options you prefer for the selected helper, such as CPUs, memory, time and the R version. The next launch of that helper starts from them.
-  </TabItem>
-  <TabItem label="Env">
-    The **Environment overlay (.img)** field on the **Start** tab holds the writable environment overlay, where packages are installed (see [Environment Overlay](environments.md)).
-
-    An empty field reads `optional` or `required`:
-
-    - `required`: the helper needs one for its packages. The field is red, and **Start** stays disabled until you select one.
-    - `optional`: the helper runs without one.
-
-    Click **New** to create an overlay on the fly. The **Create environment overlay** form takes a path (`env.img` by default), a size and extra packages. **Create & Use** puts the new overlay in the field.
-
-    When the file already exists and is writable, **New** becomes **Edit**. The form lets you change the size and add or remove packages. Click **Update** to apply them.
-  </TabItem>
-  <TabItem label="Jobs">
-    The **Jobs** tab displays active cards for every running or pending helper. From these cards, you can **Open** the app in a new tab, **Copy** the link, or **Stop** the job.
-
-    **Understanding the Links:**
-    - A helper that runs under a path opens at `localhost:<port>/h/<id>/`. Every run shares the dashboard's address, so the browser keeps your settings and layouts across sessions.
-    - A helper that cannot run under a path has two addresses. `<id>.localhost` goes to that specific job. `<helper-name>.localhost` goes to the running job of that type that was submitted first. (The `link` button next to `copy`)
-
-    **Why use the name link?** Browsers tie saved settings, layouts, and cookies to specific URLs. If you use a new `<id>.localhost` link every time you start such a helper, you will get a default-config workspace every time. By using the `<helper-name>.localhost` link, your address stays consistent across sessions. A helper under a path has no name link, since its address does not change.
-  </TabItem>
-  <TabItem label="History">
-    The **History** tab provides a log of your past sessions, detailing the app name, final state, compute node used, working directory, and finish time.
-
-    - **done**: the app ended normally, or you stopped it.
-    - **failed**: the app stopped with an error or was killed, for example because it ran out of memory. Its job log says why.
-
-    - **Rerun**: Fills the **Start** tab with the settings of that run. You can adjust them before launching.
-    - You can manually delete individual rows, or use **Clear finished** to remove all completed jobs. This also removes their job logs.
-    - The newest 100 finished runs are kept. [`helper.history_limit`](../reference/config.md#helperhistory_limit) changes the number.
-  </TabItem>
-</Tabs>
-
-## Helpers in a Project
-
-In a [project](project.mdx), a helper starts with the project's pins. `project lock` never pins a helper's overlays on its own, because only you know which of them change a result. The R version of an RStudio session does. The version of a viewer such as IGV hardly does.
-
-Start the helper in the project folder, then ask the project what it used:
+Write the options after the name of the helper:
 
 ```bash
-condatainer helper run rstudio-server -w . --slot r=r/4.4
-condatainer project status
+# Ask for 8 CPUs and 32 GiB of memory
+condatainer helper run rstudio-server --cpu 8 --mem 32G
+
+# Choose the R version, and the environment overlay for your packages
+condatainer helper run rstudio-server --slot r=r/4.4 -e env.img
+
+# Open the app in another folder
+condatainer helper run rstudio-server -w ~/analysis
 ```
 
-```text
-Overlays used by helpers but not pinned:
-  ubuntu24/r/4.4.3
-  igv/2.19.7
-```
-
-Pin the one that matters, the R version, and leave the viewer:
+Each helper has options of its own, such as the R version of RStudio Server. To list the options of a helper, add `-h` after its name:
 
 ```bash
-condatainer project pin ubuntu24/r/4.4.3
+condatainer helper run rstudio-server -h
 ```
 
-- On another machine, `project restore` brings back the pinned R, and the helper starts with the same one.
-- A pinned overlay that is missing is restored, and one that is not pinned, such as `igv/2.19.7`, is built. The helper stops when either needs a scheduler job. Start it again after the job has finished.
-- Nothing fails over an overlay that is not pinned. The list is a suggestion, and it stays on this machine, out of Git.
-
-## Run Scheduler Commands From a Helper
-
-A terminal inside a helper, such as the one in code-server, runs in a container, so scheduler commands like `sbatch` are not there. [`host-run`](host-run.md) runs them on the cluster instead:
+Other commands save your options, repeat an earlier run and keep helpers up to date:
 
 ```bash
-condatainer host-run squeue --me     # Slurm: your jobs
-condatainer host-run sbatch job.sh   # Slurm: submit a job
+condatainer helper config rstudio-server set cpu 8  # Use 8 CPUs from now on
+condatainer helper status rstudio-server            # List the finished runs, with a number for each
+condatainer helper run rstudio-server --rerun 1     # Start the newest finished run again
+condatainer helper upgrade                          # Update the helpers you added
 ```
-
-Helpers have `host-run` by default. A person, or a tool running in that terminal, can submit and check jobs with it.
-
-## Command Line Interface
-
-Everything you can do in the web dashboard can also be done directly from the terminal:
-
-```bash
-condatainer helper avail               # List the helpers the sources offer
-condatainer helper add code-server     # Add a helper
-condatainer helper list                # List the helpers you can start
-condatainer helper upgrade             # Bring added helpers up to date
-condatainer helper remove code-server  # Remove an added helper
-
-condatainer helper run code-server     # Submit a new code-server helper job
-condatainer helper run code-server -h  # View specific configuration options for code-server
-
-condatainer helper status              # List all currently running helpers
-condatainer helper status code-server  # Also list its finished runs
-condatainer helper stop                # Interactively stop a running helper
-condatainer helper stop code-server    # Stop the running code-server
-```
-
-**Adding Helpers:**
-- `add` takes one or more names, and `-l` chooses the directory by [layer](layers.md) (`user`, `cnt-root` or `extra-root`). It prints where it put them.
-- `upgrade` prints what it will replace and asks first. `-y` skips the question. It keeps a helper you edited, and tells you to use `add --force` to replace it.
-- `remove` lists what it will delete and asks first. It deletes only helpers that `add` installed.
-
-**Choosing Overlays and Options:**
-- `-h` after the helper name lists the run flags, then the helper's own slots and parameters.
-- A **slot** is a choice of overlay, such as the R version. `--slot r=r/4.4` binds the slot `r`. A value that is not one of the slot's choices takes the newest choice that fits, so `--slot r=r/4` picks the newest 4.x.
-- The versions a slot offers can differ by **distro**, the Linux release the helper runs on, such as `ubuntu24`. `-h` shows the list for yours.
-- A **parameter** is a setting the helper takes, such as a password. `--param name=value` sets it, once for each parameter.
-- `-e` names the writable environment overlay, or `-e -` for none. Without `-e`, an `env.img` in the working directory is used.
-- When a helper needs a writable environment overlay and finds none, it lists the packages it needs and stops. [Create one](environments.md#create) with those packages, then start the helper again.
-- `-o` adds a read-only overlay and can be repeated.
-- `-w` sets the working directory. A project there is used: see [Helpers in a Project](#helpers-in-a-project).
-
-**Execution Behavior:**
-- `helper run` first shows the settings it will use, and asks `Start? [Y/n]`. `-y` starts without asking.
-- It then submits the job and returns. Run `condatainer helper status <name>` to see its link once the application is ready.
-- `--no-submit` runs the helper on the current machine instead of submitting a job.
-- To block the terminal until the app is ready, append the `--wait` flag.
-- Pressing `Ctrl+C` while waiting only detaches your terminal from the monitor; **it does not stop the helper job**. Use `condatainer helper stop` to actually terminate the application.
-
-**Starting Again:**
-`helper status` with a name lists the finished runs of that helper, numbered from the newest. `--rerun` starts one of them again, with the same directory, resources, overlays and parameters:
-
-```bash
-condatainer helper status rstudio-server
-condatainer helper run rstudio-server --rerun 1          # As the last run did
-condatainer helper run rstudio-server --rerun 1 --cpu 8  # The same, with 8 CPUs
-```
-
-- When the last run failed, `helper status` also prints the path of its job log.
-
-**Saving Defaults:**
-The dashboard's gear **Defaults** button and the command line save the same per-helper defaults. A flag on the command line overrides a saved default for that run.
-
-```bash
-condatainer helper config rstudio-server list        # Saved values
-condatainer helper config rstudio-server set cpu 8   # Save a default
-condatainer helper config rstudio-server remove cpu  # Remove a saved default
-```
-
-If a helper does not open, cannot install packages or fails on one node, see [Helper Issues](../troubleshooting/helper.md).

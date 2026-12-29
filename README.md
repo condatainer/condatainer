@@ -27,7 +27,7 @@ curl -fsSL https://install.condatainer.org | bash
 
 The script asks where to install (default `$SCRATCH/condatainer/`, else `$HOME/condatainer/`) and whether to set up your shell. It also downloads Apptainer, Micromamba and the other tools CondaTainer needs.
 
-See [Installation](https://docs.condatainer.org/get_started/installation/) for details, [Group install](https://docs.condatainer.org/deployment/group_install/) to share one install in a lab, or [Site install](https://docs.condatainer.org/deployment/site_install/) for a whole cluster.
+See [Installation](https://docs.condatainer.org/get_started/installation/) for details, [Group Install](https://docs.condatainer.org/deployment/group_install/) to share one install in a group, or [Site Install](https://docs.condatainer.org/deployment/site_install/) for a whole cluster.
 
 ## Quick Start
 

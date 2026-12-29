@@ -72,7 +72,7 @@
   <path class="ss-local" d="M274 134 H468" marker-end="url(#ss-head-local)"/>
   <text class="ss-label" x="370" y="127" text-anchor="middle">2  check the login</text>
   <path class="ss-local" d="M466 166 H272" marker-end="url(#ss-head-local)"/>
-  <text class="ss-label" x="370" y="159" text-anchor="middle">3  200, account alice</text>
+  <text class="ss-label" x="370" y="159" text-anchor="middle">3  signed in as alice</text>
 
   <!-- no worker answers -->
   <rect class="ss-alt" x="190" y="186" width="695" height="182"/>

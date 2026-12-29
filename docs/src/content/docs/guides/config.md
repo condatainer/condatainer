@@ -67,7 +67,7 @@ condatainer config set scheduler.partition gpu -l user         # Only for you
 condatainer config get scheduler.partition -l cnt-root         # The value in one file
 ```
 
-Without `-l`, a change goes to the first of these files that exists: `user`, `extra-root`, `cnt-root`. In a [group install](../deployment/group_install.md) that you can write to, that can be the group's file, and the change is then for everyone. Give `-l user` to keep it to yourself.
+Without `-l`, a change goes to the first of these files that exists: `user`, `extra-root`, `cnt-root`. In a [group install](../deployment/group_install.mdx) that you can write to, that can be the group's file, and the change is then for everyone. Give `-l user` to keep it to yourself.
 
 To start a config file with the default Linux system in it, use `config init`:
 

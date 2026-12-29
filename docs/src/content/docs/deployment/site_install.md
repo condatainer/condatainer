@@ -1,172 +1,117 @@
 ---
 title: Site Install
-description: Install CondaTainer cluster-wide for all users from a central maintaining account, with support for group-level shared overlays.
+description: Install CondaTainer once for all users of a cluster.
 ---
 
-A **site install** provides CondaTainer cluster-wide to all users from a central maintaining account. In this model:
-- The site installation (`cnt-root`) is read-only for regular users.
-- Users read central overlays provided by the cluster and build personal overlays into their own accounts.
-- Research labs can layer their own shared group directories (`extra-root`) on top without needing cluster administrator privileges.
+In a **site install**, an administrator installs CondaTainer once for a whole cluster. Every user can use the shared overlays, and builds their own into a personal folder.
 
-## Prerequisites
+To offer CondaTainer as a module, with Lmod or Environment Modules, see [Site Install with Modules](site_modules.mdx) instead.
 
-Before installing CondaTainer cluster-wide, ensure that the compute and login nodes satisfy:
-- **A recent enough system:** RHEL 8, Ubuntu 20.04 or Debian 10, or newer, or another distribution as recent. The toolchain needs glibc 2.28 and Linux 4.18 or newer. Alpine and other musl systems are not supported.
-- **Unprivileged user namespaces:** Required by container runtimes for unprivileged execution. Ubuntu 24.04 and later blocks them by default, see [Ubuntu 24.04 and later](#ubuntu-2404-and-later).
-- **FUSE support:** The `/dev/fuse` device must be available with read/write permissions for unprivileged users.
+## Before you start
 
-## 1. Run the Site Installer
+- The login and compute nodes must meet the [prerequisites](../get_started/installation.md#prerequisites) of a personal install.
+- Pick a folder that all of these nodes can read. This page uses `/opt/condatainer`.
+- **Ubuntu 24.04 and later** stop Apptainer from starting containers, unless an AppArmor profile allows it. Add the profile on every node that runs containers. See [Allow CondaTainer's Apptainer](../troubleshooting/running.md#allow-condatainers-apptainer).
 
-Log in as the maintaining account (e.g., `condatainer-admin` or a dedicated software account) and install into a clean, dedicated directory:
+## 1. Run the installer
+
+Use an account that can write to the folder, such as the one that maintains the cluster's software:
 
 ```bash
-curl -fsSL https://install.condatainer.org | bash -s -- -p /opt/condatainer --no-shell -y
-chmod 644 /opt/condatainer/config.yaml   # Only if the umask is stricter than 022
+umask 022
+curl -fsSL https://install.condatainer.org | bash -s -- -p /opt/condatainer --no-shell
 ```
 
-With `--no-shell`, the installer leaves the shell of the maintaining account alone and:
-1. Creates `bin/` and downloads the `condatainer` binary.
-2. Creates the site [configuration](../guides/config.md) file, `/opt/condatainer/config.yaml`.
-3. Downloads the toolchain into `/opt/condatainer/libexec/` (including container runtime tools, fuse helpers, and `micromamba`).
+- `umask 022` lets users read new files but not change them. It lasts until the shell is closed, so run it again in each new shell before a build, an update or a change of settings.
+- `--no-shell` leaves the shell setup of this account alone. The next step makes the command available to everyone.
 
-The `chmod` keeps the configuration readable by everyone. It is needed only with a stricter umask.
+## 2. Make the command available
 
-:::note
-Do not set `-p /usr` or `-p /usr/local`. CondaTainer treats its installation directory as both a binary home and a shared overlay repository (`cnt-root`). Install into a dedicated directory like `/opt/condatainer` or `/shared/software/condatainer`.
-:::
-
-## Ubuntu 24.04 and later
-
-These versions block user namespaces for programs with no AppArmor profile, so the Apptainer in the toolchain is refused. Check with `sysctl kernel.apparmor_restrict_unprivileged_userns`. A value of `1` means it is blocked.
-
-Allow that one Apptainer with an AppArmor profile, on every node that runs containers. See [Allow CondaTainer's Apptainer](../troubleshooting/running.md#allow-condatainers-apptainer) for the profile, and [Ubuntu 24.04 and later](../troubleshooting/running.md#ubuntu-2404-and-later) for the other ways.
-
-## 2. Configure Cluster Defaults
-
-Global defaults for all users are stored in the installation directory's `config.yaml`.
-
-Inspect and set site-wide configurations using `-l cnt-root` (or `-l r`):
+On every login and compute node, link the command into a folder that is on every user's `PATH`, and add tab completion for Bash:
 
 ```bash
-# View active settings
-condatainer config list --origin
-
-# Example: Set the default distro cluster-wide
-condatainer config set default_distro ubuntu24 -l r
-
-# Example: Use the site Apptainer instead of the toolchain's
-condatainer config set host_apptainer /usr/bin/apptainer -l r
+sudo ln -s /opt/condatainer/bin/condatainer /usr/local/bin/condatainer
+condatainer shell completion bash | sudo tee /etc/bash_completion.d/condatainer > /dev/null
 ```
 
-If the cluster provides a curated Apptainer installation (or module), setting `host_apptainer` makes it run containers and build `.def` files in place of the unprivileged binary in `libexec/`. Unset, no Apptainer outside `libexec/` is used.
-
-- It must be Apptainer 1.4 or newer.
-- A build uses the fakeroot from `libexec/`, which runs in glibc images of any age.
-- A non-setuid Apptainer that ships its own fakeroot cannot take it, so its builds use the one in `libexec/` and print a warning.
-
-Individual users can override any site setting in their own `~/.config/condatainer/config.yaml`.
-
-## 3. Make the Command Reachable
-
-Provide the `condatainer` executable to all users using one of the following methods.
-
-*(If the cluster uses Environment Modules or Lmod, see [Site Install with Modules](site_modules.md) instead).*
-
-**Option A: Symlink into a shared `bin` directory** (Recommended)
-
-Link the executable into a location already on every user's default `PATH`:
-
-```bash
-ln -s /opt/condatainer/bin/condatainer /usr/local/bin/condatainer
-```
-
-CondaTainer resolves symlinks automatically, so it will continue using `/opt/condatainer` as its root install directory.
-
-**Option B: System-wide environment profile**
-
-Alternatively, export the `bin/` directory via a shared profile script:
+Or add the folder to the `PATH` of every user:
 
 ```bash title="/etc/profile.d/condatainer.sh"
 export PATH="/opt/condatainer/bin:$PATH"
 ```
 
-**Shell Completion**
+## 3. Change the settings for everyone
 
-To enable Bash tab-completion for all users, generate the completion script into the system completion directory:
+`-l cnt-root` writes to the settings of the site:
 
 ```bash
-condatainer shell completion bash > /etc/bash_completion.d/condatainer
+condatainer config set bind /data/shared -l cnt-root  # Open this folder in every container
+condatainer config list --origin                      # Every setting, and where it comes from
 ```
 
-## 4. Provide Shared Overlays
+Users can also have a [configuration](../guides/config.md) of their own. Their `bind` folders are added to those of the site. For most other settings, their own value is used instead.
 
-Overlays built by the maintaining account land in the central site directory (`cnt-root`), where every user can read and use them immediately:
+## 4. Add shared overlays
+
+What this account builds goes into the install folder, where every user can use it:
 
 ```bash
-# Provide standard base OS overlays
 condatainer create ubuntu24/base
-
-# Provide common high-use tools
-condatainer create samtools/1.22
-condatainer create bwa-mem2/2.2.1
+condatainer create salmon/2.7.0
 ```
 
-Because regular users do not have write access to `/opt/condatainer`, any overlays they create will automatically be stored in their personal directory or their lab's group directory.
-
-## Group Layers on Top
-
-Individual research groups or labs can add their own shared layer over the central site installation. This allows lab members to share datasets and tools without requiring administrator intervention.
-
-**1. Set up the group directory**
-
-The lab creates a shared directory owned by their POSIX group with the setgid bit enabled:
-
-```bash
-mkdir -p /shared/lab/condatainer
-chgrp mylab /shared/lab/condatainer
-chmod 2775 /shared/lab/condatainer   # setgid ensures new files belong to the group
-```
-
-**2. Configure member environments**
-
-Each lab member adds `CNT_EXTRA_ROOT` to their `~/.bashrc` or `~/.zshrc`:
-
-```bash
-export CNT_EXTRA_ROOT=/shared/lab/condatainer
-```
-
-## Overlay Layer Resolution
-
-With a site install and optional group layers, CondaTainer organizes software into hierarchical [layers](../guides/layers.mdx):
-
-| Layer | Location | Managed By | Purpose |
-|---|---|---|---|
-| **user** | `$SCRATCH/condatainer` when `$SCRATCH` is set and writable, else `~/.local/share/condatainer` | User | Personal private overlays. |
-| **extra-root** | `$CNT_EXTRA_ROOT` | Group / Lab | Shared team overlays and tools. |
-| **cnt-root** | Site installation directory | Admin | Cluster-wide tools and base OS images. |
-
-### How Layers Interact
-
-- **Lookup (Nearest first):**  
-  `user` → `extra-root` → `cnt-root`  
-  When executing a command (`condatainer exec`), CondaTainer checks layers nearest to the user first. A personal overlay in `user` can safely shadow a shared group or site overlay.
-
-- **Creation (Furthest first):**  
-  `extra-root` → `cnt-root` → `user`  
-  When building an overlay (`condatainer create`), CondaTainer automatically saves to the first writable layer in this order. If a user is part of a shared lab group (`extra-root`), new overlays land there so the entire team can reuse them.
-
-Inspect the active layer paths at any time:
+To check, run this from an account that cannot write to the install folder:
 
 ```bash
 condatainer config paths
+condatainer list
 ```
 
-## Maintenance and Updates
+`list` shows the shared overlays. Under `Images` in `config paths`, `target` marks the personal folder, where the user's own overlays go.
 
-The maintaining account can update CondaTainer and its underlying toolchain independently:
+## Let groups share their own folder
+
+A group can have a shared folder of its own on top of the site install. Its members then share overlays without asking the administrator. The group does this itself, so send these steps to groups that ask for it.
+
+One member makes the folder:
 
 ```bash
-condatainer self-update       # Update the condatainer CLI
-
-condatainer update --libexec  # Update the libexec toolchain
+mkdir -p /path/to/group/condatainer
+chgrp <group> /path/to/group/condatainer
+chmod 2775 /path/to/group/condatainer  # The group can write, and new files belong to it
 ```
+
+Each member adds this line to their `~/.bashrc` or `~/.zshrc`:
+
+```bash
+export CNT_EXTRA_ROOT=/path/to/group/condatainer
+```
+
+If the site has a [site server](site_server.mdx), see [What to tell users](site_server.mdx#what-to-tell-users) for where this line must go.
+
+New overlays of the members now go to the group's folder.
+
+## Where overlays go
+
+Each folder of overlays is called a layer:
+
+| Layer | Folder | Who can write |
+|---|---|---|
+| `user` | A personal folder | The user |
+| `extra-root` | The group's folder, if there is one | The members of the group |
+| `cnt-root` | The site install | The administrator |
+
+When an overlay is in several layers, the first one in the table is used. See [Layers and Store](../guides/layers.mdx) for more.
+
+## Update
+
+```bash
+umask 022
+condatainer self-update       # CondaTainer
+condatainer update --libexec  # Apptainer and the other tools it downloads
+```
+
+Both updates are safe while jobs are running. What is already running keeps the old version, and anything started later uses the new one. Two rare cases can fail:
+
+- **A user's command or job that starts at the moment the files are replaced** may fail. This takes about a second or less, and the same command works right after.
+- **A user's job that runs through two updates** may fail, because each update keeps only the version it replaces and deletes the one before. To avoid this, leave more time between two updates than the longest time limit for a job.

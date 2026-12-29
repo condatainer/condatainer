@@ -31,7 +31,7 @@ condatainer update --libexec
 ```
 
 :::note
-To install for a group or a whole cluster, see [Group install](../deployment/group_install.md) or [Site install](../deployment/site_install.md).
+To install for a group or a whole cluster, see [Group Install](../deployment/group_install.mdx) or [Site Install](../deployment/site_install.md).
 :::
 
 ## Verify
@@ -57,23 +57,17 @@ If you skipped the shell setup during the install, or changed shell, run it your
 - It writes a block marked `# >>> CONDATAINER >>>` to `~/.bashrc` or `~/.zshrc`, or the file `~/.config/fish/conf.d/condatainer.fish` (in `$XDG_CONFIG_HOME/fish/conf.d/` when that is set). Text outside the block is never changed.
 - If you use zsh or fish, it sets up bash as well, because containers open bash by default.
 
-## Use the host's Apptainer
-
-CondaTainer uses the Apptainer in `libexec`. To use the one your cluster provides instead:
-
-```bash
-module load apptainer/1.5
-condatainer config set host_apptainer "$(command -v apptainer)"
-```
-
-It must be Apptainer 1.4 or newer.
-
 ## Update
 
 ```bash
 condatainer self-update       # Update condatainer itself
 condatainer update --libexec  # Update Apptainer, Micromamba and the other tools
 ```
+
+Both updates are safe while jobs are running. What is already running keeps the old version, and anything started later uses the new one. Two rare cases can fail:
+
+- **A command or job that starts at the moment the files are replaced** may fail. This takes about a second or less, and the same command works right after.
+- **A job that runs through two updates** may fail, because each update keeps only the version it replaces and deletes the one before. Let long jobs finish before you update a second time.
 
 ## Uninstall
 

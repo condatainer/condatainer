@@ -198,6 +198,9 @@ html.m-touch .field-input.mono::placeholder{font-size:16px;}
 .btn-flat.btn-icon-danger:hover{color:var(--danger-text);}
 .btn-flat.btn-icon-danger:hover{background:color-mix(in srgb,var(--danger) 14%,transparent);border-color:color-mix(in srgb,var(--danger) 40%,transparent);}
 .btn[disabled]{opacity:.4;cursor:not-allowed;pointer-events:none;}
+#start-btn{min-width:160px;justify-content:center;}
+/* The play glyph has a wide blank left side, which would put the label off center. */
+#start-btn .icon:not(.spin){margin-left:-6px;}
 .btn-success{background:var(--success);color:#fff;border-color:var(--success);}
 .btn-success:hover{background:color-mix(in srgb,var(--success) 86%,#000);border-color:color-mix(in srgb,var(--success) 86%,#000);}
 

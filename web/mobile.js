@@ -227,14 +227,6 @@ _wrap('queueStartSelection', orig => (name, overrides) => { _showForm(true); ret
 
 function _set(el, text) { if (el.textContent !== text) el.textContent = text; }
 const _base = p => String(p).replace(/\/+$/, '').split('/').pop();
-// The header names the helper, so on a phone the button is short and the
-// reason it cannot start sits above it.
-_wrap('_startBtnHtml', orig => () => {
-  if (!isPhone()) return orig();
-  const label = _singletonRunning() ? 'Already running' : _needsHostName() ? srvPathNote : 'Start';
-  return iconSvg('play_arrow') + ' ' + escHtml(label);
-});
-
 function _buildStart() {
   const panel = gid('config-panel');
   const grid = panel.querySelector('.form-grid');

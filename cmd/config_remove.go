@@ -34,7 +34,7 @@ A removed setting then comes from a lower layer or its default.
 			if err != nil {
 				ExitWithError("%v", err)
 			}
-			list := config.ReadConfigSliceKey(configPath, key)
+			list, old := config.ReadConfigSliceKey(configPath, key), config.ReadConfigKey(configPath, key)
 			if !slices.Contains(config.ReadConfigAllKeys(configPath), strings.ToLower(key)) {
 				if _, ok := settings.Lookup(key); !ok {
 					refuseUnknownKey(key)
@@ -48,6 +48,9 @@ A removed setting then comes from a lower layer or its default.
 			if len(list) > 0 && isArrayKey(key) {
 				utils.PrintMessage("Removed %s from %s (%s layer)", strings.Join(list, ", "), key, utils.StyleName(layer))
 				return
+			}
+			if old != "" {
+				key += " = " + old
 			}
 			utils.PrintMessage("Removed %s (%s layer)", key, utils.StyleName(layer))
 			return

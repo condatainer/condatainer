@@ -79,7 +79,7 @@ A build goes into the store when:
 - You update an overlay while a container is using it. See [Updating an Overlay](#updating-an-overlay).
 - `condatainer project restore` needs a build whose plain name is already taken by another one.
 
-Commands that take a plain name, such as `condatainer exec -o samtools/1.22`, use the default build. A [project](project.mdx) pins one build by its identity. By default, it also accepts an equivalent build. See [Strictness and Matching](project.mdx#strictness-and-matching).
+Commands that take a plain name, such as `condatainer exec -o samtools/1.22`, use the default build. A [project](project.mdx) pins one build by its identity. By default, it also accepts an equivalent build. See [Exact or equivalent builds](project-details.mdx#exact-or-equivalent-builds).
 
 ### Managing Store Entries
 
@@ -104,7 +104,7 @@ The mark says which build it is:
 | `(store)` | A build in the store. |
 | `(shadowed)` | A plain-name build that a nearer layer overrides. |
 
-In an address, the first characters of the identity are enough, such as `star/2.7.11b@9f2c1ab`, as long as they match only one build.
+In an address, you can shorten the identity to its first characters, such as `star/2.7.11b@9f2c1ab`, as long as they match only one build.
 
 #### Store Commands
 

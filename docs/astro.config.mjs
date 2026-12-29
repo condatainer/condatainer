@@ -61,6 +61,7 @@ export default defineConfig({
 				{
 					label: 'More Topics',
 					items: [
+						{ label: 'Project Details', slug: 'guides/project-details' },
 						{ label: 'Identity and Equivalence', slug: 'guides/identity' },
 						{ label: 'Layers and Store', slug: 'guides/layers' },
 						{ label: 'Configuration', slug: 'guides/config' },

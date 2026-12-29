@@ -213,7 +213,7 @@ condatainer exec -o env.sqf python src/train.py
 In your scripts, change `#DEP: env.img` to `#DEP: env.sqf`.
 
 :::caution
-A snapshot cannot be rebuilt from a recipe, so keep a copy. You can also push it to a registry. See [Publish to a Registry](project.mdx#publish-to-a-registry).
+A snapshot cannot be rebuilt from a recipe, so keep a copy. You can also push it to a registry. See [Push the overlays](project.mdx#push-the-overlays).
 :::
 
 ### Add packages after freezing

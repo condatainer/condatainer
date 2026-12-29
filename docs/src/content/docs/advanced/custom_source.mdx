@@ -454,7 +454,7 @@ Now, running `condatainer create --source lab rpvg/1.0` on another machine downl
 **Where a push goes**
 
 - The push automatically targets the registry in `source.json` of the source the overlay was built from. `--source <name>` names a source, and `--registry <repository>` names any repository.
-- A snapshot (a frozen environment packed with `overlay freeze`) belongs to its project. A push to a source's registry refuses it. Use [`project registry push`](../guides/project.mdx#publish-to-a-registry).
+- A snapshot (a frozen environment packed with `overlay freeze`) belongs to its project. A push to a source's registry refuses it. Use [`project registry push`](../guides/project.mdx#push-the-overlays).
 
 **What a push does**
 
@@ -556,7 +556,7 @@ Each command lists what it will remove and asks first. In a script or a job, add
 **Projects**
 
 - A project that pins a removed build can no longer download it. `condatainer project restore --no-prebuilt <name>` rebuilds it from the recipe stored in the project. A snapshot cannot be rebuilt.
-- `remove` and `gc` need `--source`. A project's own registry is cleaned with [`project registry gc`](../guides/project.mdx#remove-old-overlays).
+- `remove` and `gc` need `--source`. A project's own registry is cleaned with [`project registry gc`](../guides/project-details.mdx#remove-old-overlays).
 
 **Permissions**
 
@@ -582,4 +582,4 @@ A push is checked against who can pull from the registry. A source declares it a
 
 - No flag overrides a refusal. Change the recipe's header, or push to a `restricted` registry.
 - `#LICENSE: MIT` records an SPDX license expression but is never used to decide anything.
-- To publish a project's overlays, see [Publish to a Registry](../guides/project.mdx#publish-to-a-registry).
+- To publish a project's overlays, see [Push the overlays](../guides/project.mdx#push-the-overlays).

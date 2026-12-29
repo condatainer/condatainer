@@ -1,0 +1,267 @@
+---
+title: Project Details
+description: Choose which scripts are locked, find out why an overlay is not pinned, and use the options for registries and restore.
+---
+
+[Project](project.mdx) shows the usual way: lock the overlays, push them, and restore them on another machine. This page is for when your project needs something else. Find your case and go to its section:
+
+| Topic | You want to |
+|---|---|
+| **Lock** | [See which scripts are locked](#which-scripts-are-locked) |
+| | [Check which scripts `lock` skips](#scripts-that-are-skipped) |
+| | [Keep a script out of the lock](#leave-a-script-out) |
+| | [Find out why an overlay is not pinned](#which-overlays-are-pinned) |
+| | [Pin another build of an overlay](#see-and-change-the-pins) |
+| | [Use another Linux version](#choose-the-base-image) |
+| | [Accept only the exact pinned builds](#exact-or-equivalent-builds) |
+| **Run** | [See which builds a script uses](#what-a-run-uses) |
+| **Push** | [Use a private registry](#public-or-private) |
+| | [Remove old overlays from the registry](#remove-old-overlays) |
+| **Restore** | [Restore only some overlays](#only-some-overlays) |
+| | [Fix a file that differs from its pin](#a-file-that-differs-from-its-pin) |
+| | [Build instead of download](#build-instead-of-download) |
+| | [Use a file you downloaded yourself](#use-a-file-you-downloaded) |
+
+A **pin** is the record of one exact build of an overlay, kept in the `cnt-lock/` folder.
+
+## Which scripts are locked
+
+`condatainer project lock` reads every script in the project folder and its subfolders, whatever the file is called. A script starts with `#!/bin/bash` or `#!/usr/bin/env <program>`, such as `#!/usr/bin/env Rscript`.
+
+A script is **locked** when every overlay it names is pinned. To see how many are locked in each folder:
+
+```bash
+condatainer project status .      # The current folder
+condatainer project status src/   # Another folder
+```
+
+```text
+FOLDER      SCRIPTS  LOCKED
+src/        3        3
+src/batch/  115      115
+src/star/   2        0
+```
+
+- `SCRIPTS` counts the scripts that name an overlay with `#DEP:` or `#SLOT:`. Skipped scripts are not counted.
+- The first row is the scripts directly in `src/`. The other rows count everything in that subfolder.
+
+When the two numbers differ, list the scripts to see why:
+
+```bash
+condatainer project status src/star/ --scripts   # Every script in the folder
+condatainer project status src/02_quant.sh       # One script
+```
+
+```text
+SCRIPT             STATUS
+src/star/align.sh  star/2.7.11b not pinned
+src/star/index.sh  star/2.7.11b not pinned
+```
+
+Run `condatainer project lock` to pin them.
+
+### Scripts that are skipped
+
+`lock` skips these scripts:
+
+- A script that `.gitignore` lists, or in a folder that it lists.
+- A script in a folder whose name starts with a dot, such as `.old/`.
+- A symbolic link to a script.
+- A script you [leave out](#leave-a-script-out) with `project ignore`.
+
+:::caution
+A skipped script runs **without the lock**. It uses the overlays that are installed, even when another script in the project has pinned the same names.
+:::
+
+To see what is skipped in your project, and by which list:
+
+```bash
+condatainer project ignore --list
+```
+
+```text
+IGNORED        MATCHES  BY
+data/          1        .gitignore
+old_scripts/   1        project ignore
+src/test_*.sh  5        project ignore
+tmp/           12       .gitignore
+```
+
+- Each line is a rule. `MATCHES` is how many folders or scripts it leaves out. A folder counts as one, and everything in it is skipped.
+- Folders whose names start with a dot are always skipped, so they are not listed. `condatainer project status` warns about symbolic links to scripts.
+- `run` shows `(script not locked)` when it starts a skipped script, and so does `run --dry-run`.
+
+### Leave a script out
+
+To keep a script in Git but out of the lock, such as an old version, use `project ignore`:
+
+```bash
+condatainer project ignore old_scripts/            # A folder
+condatainer project ignore 'tmp/*.py'              # Quote a wildcard
+condatainer project ignore --remove old_scripts/   # Read the folder again
+```
+
+- The list is the file `cnt-lock/ignore`. Commit it with the lock.
+- You can still run a script that is left out. It runs without the lock.
+
+## Which overlays are pinned
+
+`lock` pins an overlay when the script gives its **full name**: the whole version and, for an OS overlay, the distro too. Reading the script then tells you which versions made a result.
+
+| In the script | Pinned | What to write |
+|---|---|---|
+| `salmon/2.7.0` | Yes | |
+| `salmon/2` | No | The whole version: `salmon/2.7.0` |
+| `ubuntu24/r/4.4.3` | Yes | |
+| `r/4.4.3` | No | The distro too: `ubuntu24/r/4.4.3` |
+| `env.sqf`, a file in the project | Yes | |
+| `env.img`, a writable file | No | Freeze it, then use `env.sqf` |
+| `/shared/ref.sqf`, a file outside the project | No | Copy it into the project, and use that path |
+
+- For a [slot](scripts.mdx#swap-an-overlay-with-a-slot), `lock` pins the default and every choice, so `restore` brings them all.
+- For a file, `lock` looks beside the script first, then in the project folder.
+
+### See and change the pins
+
+```bash
+condatainer project list   # All pins
+```
+
+Two builds of the same overlay, such as `salmon/2.7.0`, can be installed at once. One has the name, and the others are kept beside it in [the store](layers.md#the-store). To pin another one, find its code in the list of builds:
+
+```bash
+condatainer store list salmon/2.7.0                 # All installed builds
+condatainer project pin salmon/2.7.0 97ad81617e41   # Pin this one
+```
+
+- `project list` marks a pin you made by hand as `manual`, and an overlay that only a slot names as `slot`.
+- `lock` never changes a pin that is still used, even when a newer build of that name is installed.
+
+## What a run uses
+
+In a project, `run`, `exec`, `e` and [helpers](helper.mdx) use the pinned build of an overlay. The exception is a [skipped script](#scripts-that-are-skipped). `--dry-run` shows what a script would use:
+
+```text
+salmon/2.7.0 → salmon/2.7.0@97ad81617e41
+salmon/2 → salmon/2.7.0@97ad81617e41  (not pinned)
+```
+
+`(not pinned)` marks a name that is not in `cnt-lock/`. The script still runs, but the name can mean another build later. There are two reasons:
+
+- You added the line after the last `lock`. Run `condatainer project lock` again.
+- It is not a full name, such as `salmon/2`. See [Which overlays are pinned](#which-overlays-are-pinned).
+
+| | A script | A helper |
+|---|---|---|
+| A pinned overlay is missing | It does not start. Run `project restore`. | It is restored. |
+| An overlay with no pin is missing | It does not start. Create the overlay, then run `project lock`. | It is built. |
+
+- To run without the lock once, add `--no-project`.
+- The project is the nearest one at or above your current folder. To use another, add `--project <folder>`.
+- A submitted job reads the lock when it starts. If you change the lock while the job waits, the job uses the changed one.
+- `lock` reads the `#DEP:` and `#SLOT:` lines of scripts. Pin an overlay that you name only in an `exec -o` command with `project pin`.
+
+## Choose the base image
+
+The base image is the Linux system your scripts run on, such as Ubuntu 24. `init` pins the one of your [`default_distro`](config.md). To use another in this project:
+
+```bash
+condatainer create ubuntu22/base           # Install the base image
+condatainer project set-distro ubuntu22    # Use it in this project
+condatainer project set-distro --default   # Go back to default_distro
+```
+
+Apps and data work on any base image, so you can change it at any time in a project that pins only those. Two things belong to one distro:
+
+- **Other [OS overlays](concept.mdx#overlay-names)**, such as `ubuntu24/r/4.4.3`. While one is pinned, `set-distro` does not change to another distro.
+- **Your environment**, `env.img` or `env.sqf`. The R packages in it use the system libraries of the distro, and may not load on another one. `set-distro` asks before it changes.
+
+If your project uses R or an environment, choose the distro before you install packages.
+
+## Registry details
+
+### Public or private
+
+By default, `push` treats the registry as public. An app built from a recipe is then refused, unless its recipe says that it may be shared. Conda packages are not affected. If only your group can read the registry, say so, and every overlay can be pushed:
+
+```bash
+condatainer project registry set ghcr.io/my-lab/rnaseq --audience restricted
+```
+
+`--audience` tells CondaTainer who can read the registry. It does not change the registry itself: make the package private on its website.
+
+### What is pushed
+
+```bash
+condatainer project registry push --dry-run   # Show what would be uploaded
+condatainer project registry push --all       # Also upload what is marked upstream
+```
+
+- `present` marks an overlay that is already in your registry.
+- `upstream` marks an overlay that `restore` can download from the registry of its [recipe source](../advanced/custom_source.mdx). To keep a copy of your own, use `--all`.
+- Only overlays for the CPU type of the current machine are uploaded. If you locked the project on two types, push from each.
+- Builds you pushed earlier stay in the registry, so an older Git commit can still be restored.
+
+### Remove old overlays
+
+```bash
+condatainer project registry gc                 # Remove what the lock no longer pins
+condatainer project registry gc --git-history   # Also keep what earlier commits pin
+```
+
+It lists what it will remove and asks first. An older commit can no longer download an overlay that was removed. Your [login](../advanced/custom_source.mdx#log-in-to-a-registry) needs permission to delete packages.
+
+## Restore options
+
+### Only some overlays
+
+Name the overlays as `project list` shows them. What they need comes with them:
+
+```bash
+condatainer project restore salmon/2.7.0
+condatainer project restore src/overlay/r-collect.sqf
+```
+
+### A file that differs from its pin
+
+When an overlay file in the project, such as `env.sqf`, is not the pinned one, a run stops before it starts. Choose which one is right:
+
+```bash
+condatainer project pin env.sqf                 # Keep the file you have
+condatainer project restore --replace env.sqf   # Bring back the pinned one
+```
+
+### Build instead of download
+
+```bash
+condatainer project restore --no-prebuilt   # Build again, for example without access to the registry
+condatainer project restore --no-submit     # Build on this machine, not in a job
+```
+
+- An environment such as `env.sqf` is still downloaded, since it cannot be built again.
+- When `restore` submits build jobs, it ends with exit code 3. After the jobs finish, run it again.
+
+### Use a file you downloaded
+
+Some apps have to be downloaded by hand, for example after you accept a license. Give the file with `--input`, as in [Use your own file for an input](overlays.md#use-your-own-file-for-an-input):
+
+```bash
+condatainer project restore --input crx=cellranger-9.0.1.tar.gz cellranger/9.0.1
+```
+
+## Exact or equivalent builds
+
+An **equivalent** build differs from the pinned one only in small ways that are unlikely to change a result. [Identity and Equivalence](identity.md) explains how the two are compared. By default, a project accepts it. To accept only the pinned build:
+
+```bash
+condatainer project set-match identity
+condatainer project set-match equivalence   # Back to the default
+```
+
+With `identity`, `restore` brings back the exact build, and `run` stops if only an equivalent one is installed. The choice is saved in `cnt-lock/`, so commit it.
+
+## Where the overlays are kept
+
+`restore` installs overlays in the same place as `create`, not in the project folder, so your projects share them. That place is a [layer](layers.md): a folder of overlays that belongs to you, your group or the whole site. When another build of the same name is already there, the pinned one goes to [the store](layers.md#the-store) of that layer.
+
+[Cleaning the store](layers.md#cleaning-up-unused-builds-garbage-collection) can remove a pinned build that was not used for a while. `project restore` brings it back.

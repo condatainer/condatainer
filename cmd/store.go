@@ -96,7 +96,7 @@ func storedRecordWith(c store.Candidate, read func(string) (meta.Runtime, error)
 		Location: plannedLocation(c.Path, true),
 		Keys:     &meta.Keys{Identity: c.Identity, Equiv: c.Equiv},
 	}
-	rec.Layout, rec.Size = c.Layout, c.Size
+	rec.Layout, rec.Size, rec.Created = c.Layout, c.Size, c.Created
 	if rt, err := read(c.Path); err == nil {
 		rec.Type, rec.Arch, rec.Runtime = rt.Type, rt.Platform.Arch, &rt
 	}

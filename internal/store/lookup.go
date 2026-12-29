@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	artifactcache "github.com/condatainer/condatainer/internal/artifact/cache"
 	"github.com/condatainer/condatainer/internal/artifact/compare"
@@ -41,6 +42,8 @@ type Candidate struct {
 	Size     int64       `json:"size"`
 	Identity meta.KeyRef `json:"identity"`
 	Equiv    meta.KeyRef `json:"equiv"`
+	// Created is when the build finished, zero when the overlay does not record it.
+	Created time.Time `json:"created,omitzero"`
 }
 
 // Issue is an inventory entry that could not be trusted.
@@ -223,7 +226,7 @@ func (r *Report) verify(path, root string, layout Layout, addressedName, prefix 
 			if cachedAddressValid(record.Name, identity, equiv, addressedName, prefix) {
 				r.Candidates = append(r.Candidates, Candidate{
 					Name: record.Name, Path: path, Root: root, Layout: layout,
-					Size: info.Size(), Identity: identity, Equiv: equiv,
+					Size: info.Size(), Identity: identity, Equiv: equiv, Created: record.Created,
 				})
 				return
 			}
@@ -258,13 +261,14 @@ func (r *Report) verify(path, root string, layout Layout, addressedName, prefix 
 	}
 	r.Candidates = append(r.Candidates, Candidate{
 		Name: artifact.Name, Path: path, Root: root, Layout: layout,
-		Size: info.Size(), Identity: identity, Equiv: equiv,
+		Size: info.Size(), Identity: identity, Equiv: equiv, Created: artifact.Created,
 	})
 	if cache != nil {
 		cache.Merge(path, info, func(record *artifactcache.Record) {
 			record.Name = artifact.Name
 			record.Identity = artifactcache.Key{Scheme: identity.Scheme, SHA256: identity.SHA256}
 			record.Equiv = artifactcache.Key{Scheme: equiv.Scheme, SHA256: equiv.SHA256}
+			record.Created = artifact.Created
 			record.KeysVerified = true
 		})
 	}

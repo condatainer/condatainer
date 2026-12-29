@@ -35,8 +35,9 @@ A mark after the address says which build it is:
   (store)     it is in the store
   (shadowed)  a nearer layer has the same plain name
 
-The equiv value is the start of the build's equivalence key.
+EQUIV is the start of the build's equivalence key.
 Builds of one name with the same key can replace each other.
+Those in the store are listed newest first.
 
 ` + searchSyntaxHint,
 		Example: `  condatainer store list
@@ -122,11 +123,11 @@ func resolvedNames() map[string]string {
 	return image.FirstPaths(overlays)
 }
 
-// printStoreReport lists builds grouped by images directory, as `list` does. A
-// row is the address, its mark and the start of the equivalence key.
+// printStoreReport lists builds grouped by images directory, as `list` does,
+// under one header line each. A row is the address, its mark, the start of the equivalence key and when it was made.
 //   - names is the path each installed name resolves to, which decides the mark.
 func printStoreReport(scanned store.Report, names map[string]string) {
-	width := 0
+	width := len(storeListHeader)
 	for _, candidate := range scanned.Candidates {
 		width = max(width, len(storeAddress(candidate)+storeMark(candidate, names[candidate.Name])))
 	}
@@ -138,6 +139,7 @@ func printStoreReport(scanned store.Report, names map[string]string) {
 			}
 			root = candidate.Root
 			fmt.Println(dirHeader(root))
+			fmt.Printf("%-*s  %-*s  %s\n", width, storeListHeader, equivShownChars, "EQUIV", "CREATED")
 		}
 		fmt.Println(storeRow(candidate, storeMark(candidate, names[candidate.Name]), width))
 	}
@@ -146,18 +148,25 @@ func printStoreReport(scanned store.Report, names map[string]string) {
 	}
 }
 
+// storeListHeader names the column of the addresses.
+const storeListHeader = "BUILD"
+
 // storeRow is one line of the listing, with the equivalence key after width
-// columns. Both keys are grey, so the name and the mark stand out.
+// columns and then the time of the build, when it is recorded. All but the name
+// and the mark are grey, so those two stand out.
 func storeRow(candidate store.Candidate, mark string, width int) string {
 	pad := strings.Repeat(" ", width-len(storeAddress(candidate)+mark))
 	equiv := candidate.Equiv.SHA256
-	return candidate.Name + utils.StyleDim("@"+shortDigest(candidate.Identity)) + mark + pad +
-		"  " + utils.StyleDim("equiv "+equiv[:min(len(equiv), equivShownChars)])
+	tail := equiv[:min(len(equiv), equivShownChars)]
+	if !candidate.Created.IsZero() {
+		tail += "  " + candidate.Created.Local().Format("2006-01-02 15:04")
+	}
+	return candidate.Name + utils.StyleDim("@"+shortDigest(candidate.Identity)) + mark + pad + "  " + utils.StyleDim(tail)
 }
 
 // sortStoreList orders a scan as `list` does: directories nearest first, as they
 // were scanned. In a directory it goes by name, the plain-name build of a name
-// before its store entries.
+// before its store entries, which go newest first.
 func sortStoreList(candidates []store.Candidate) {
 	rank := map[string]int{}
 	for _, candidate := range candidates {
@@ -170,6 +179,7 @@ func sortStoreList(candidates []store.Candidate) {
 			cmp.Compare(rank[a.Root], rank[b.Root]),
 			cmp.Compare(a.Name, b.Name),
 			cmp.Compare(a.Layout, b.Layout),
+			b.Created.Compare(a.Created),
 			cmp.Compare(a.Path, b.Path),
 		)
 	})

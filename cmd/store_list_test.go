@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/config"
@@ -63,18 +64,23 @@ func TestStoreRow(t *testing.T) {
 		Identity: meta.KeyRef{SHA256: strings.Repeat("a", 64)}, Equiv: meta.KeyRef{SHA256: strings.Repeat("e", 64)}}
 
 	color.NoColor = true
-	if got, want := storeRow(c, "  (store)", 32), "star/2.7@aaaaaaaaaaaa  (store)    equiv eeeeeeee"; got != want {
+	if got, want := storeRow(c, "  (store)", 32), "star/2.7@aaaaaaaaaaaa  (store)    eeeeeeee"; got != want {
 		t.Errorf("plain row = %q, want %q", got, want)
 	}
+	dated := c
+	dated.Created = time.Date(2026, 9, 23, 12, 0, 0, 0, time.Local)
+	if got, want := storeRow(dated, "", 23), "star/2.7@aaaaaaaaaaaa    eeeeeeee  2026-09-23 12:00"; got != want {
+		t.Errorf("dated row = %q, want %q", got, want)
+	}
 	color.NoColor = false
-	want := "star/2.7" + utils.StyleDim("@aaaaaaaaaaaa") + "  (store)    " + utils.StyleDim("equiv eeeeeeee")
+	want := "star/2.7" + utils.StyleDim("@aaaaaaaaaaaa") + "  (store)    " + utils.StyleDim("eeeeeeee")
 	if got := storeRow(c, "  (store)", 32); got != want {
 		t.Errorf("colored row = %q, want %q", got, want)
 	}
 }
 
 // A nearer directory comes first whatever its path, and the builds of a name stay
-// together with the plain-name one first.
+// together with the plain-name one first and the others newest first.
 func TestSortStoreList(t *testing.T) {
 	at := func(root, name string, layout store.Layout, path string) store.Candidate {
 		return store.Candidate{Root: root, Name: name, Layout: layout, Path: root + path}
@@ -83,9 +89,13 @@ func TestSortStoreList(t *testing.T) {
 		at("/z", "zlib/1", store.LayoutFlat, "/zlib--1.sqf"),
 		at("/a", "star/2", store.LayoutFlat, "/star--2.sqf"),
 		at("/a", "zlib/1", store.LayoutFlat, "/zlib--1.sqf"),
+		at("/a", "star/2", store.LayoutStored, "/store/star--2@a.sqf"),
 		at("/a", "star/2", store.LayoutStored, "/store/star--2@b.sqf"),
+		at("/a", "star/2", store.LayoutStored, "/store/star--2@c.sqf"),
 	}
-	want := []store.Candidate{got[0], got[1], got[3], got[2]}
+	got[4].Created = time.Date(2026, 9, 23, 0, 0, 0, 0, time.UTC)
+	got[5].Created = time.Date(2026, 12, 27, 0, 0, 0, 0, time.UTC)
+	want := []store.Candidate{got[0], got[1], got[5], got[4], got[3], got[2]}
 	sortStoreList(got)
 	if !slices.Equal(got, want) {
 		t.Errorf("order = %+v", got)

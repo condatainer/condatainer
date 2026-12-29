@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/artifact/key"
@@ -39,6 +40,8 @@ type Artifact struct {
 	EquivScheme    string
 	// Dependencies is the direct adjacency list, for naming which one moved.
 	Dependencies []meta.Dependency
+	// Created is when the build finished, zero when none is recorded. It is no part of a comparison.
+	Created time.Time
 
 	// runtimeEnv is what the image contributes at mount time.
 	runtimeEnv []meta.EnvVar
@@ -180,6 +183,7 @@ func fromDir(dir, imagePath string) (Artifact, error) {
 	}
 	artifact.Format = m.BuildType
 	artifact.Dependencies = m.Dependencies
+	artifact.Created = m.Build.Created
 
 	// Imported, or built without a complete source capture. Unverifiable rather
 	// than different: the question was not answered in the negative.

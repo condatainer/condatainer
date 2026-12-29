@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"time"
 
 	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
@@ -538,6 +539,8 @@ type Stored struct {
 	Location
 	Keys    *meta.Keys    `json:"keys,omitempty"`
 	Runtime *meta.Runtime `json:"runtime,omitempty"`
+	// Created is when the build finished.
+	Created time.Time `json:"created,omitzero"`
 }
 
 // Added is the document of adding an overlay file to the store. Added is false

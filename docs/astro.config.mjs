@@ -84,6 +84,8 @@ export default defineConfig({
 						{ label: 'Custom Build Recipe', slug: 'advanced/custom_recipe' },
 						{ label: 'Custom Helper', slug: 'advanced/custom_helper' },
 						{ label: 'Custom Recipe Source', slug: 'advanced/custom_source' },
+						{ label: 'Update Source Versions', slug: 'advanced/update_versions' },
+						{ label: 'Publish Prebuilt Overlays', slug: 'advanced/publish_overlays' },
 					],
 				},
 				{

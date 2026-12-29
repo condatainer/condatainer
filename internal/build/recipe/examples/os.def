@@ -5,6 +5,3 @@
 
 Bootstrap: docker
 From: posit/r-base:{{version}}-noble
-
-%runscript
-    exec /usr/bin/R "$@"

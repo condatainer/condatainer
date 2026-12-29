@@ -1,107 +1,76 @@
 ---
 title: Proxy
-description: Provide internet access to compute nodes through the login node.
+description: Give jobs on compute nodes internet access through the login node.
 ---
 
-import SharedDiagram from '../../../assets/proxy_shared.svg';
 import PerJobDiagram from '../../../assets/proxy_per_job.svg';
 
-On some HPC clusters, compute nodes are isolated from the public internet. Therefore, workflows that need network access, such as downloading reference data or running `pip install` during interactive exploration, will fail when executed as cluster jobs.
+On some clusters, compute nodes have no internet access. A job that downloads data, or a `pip install` in a helper, then fails.
 
-CondaTainer solves this with a **proxy**, a program that sends the network traffic of your jobs through the login node. One proxy can serve all your jobs, or a job can have its own.
+A **proxy** is a program that passes network traffic on. CondaTainer can start one in each job, which sends the traffic of the job through the login node.
 
 :::note[Check the cluster's rules first]
-- **Policy:** Follow the cluster's policy on network access and on programs that run on the login node. If you are not sure, ask the support team.
-- **Nodes with internet:** Some clusters have a partition (a group of compute nodes), such as `debug`, that can reach the internet. If yours has one, run the job there and you need no proxy.
+- Follow the cluster's policy on network access and on programs that run on the login node. If you are not sure, ask the support team.
+- Some clusters have a partition (a group of compute nodes) with internet access. If yours has one, run the job there, and you need no proxy.
 :::
 
-## Shared Proxy
+## Per-job proxy
 
-A shared proxy runs as a background service on the login node. Once started, it can route traffic for all running jobs.
-
-<SharedDiagram />
-
-```bash
-condatainer proxy start                # Starts the proxy on a free port
-condatainer proxy start -p 13200       # Starts the proxy on a specific port
-condatainer proxy start --host login2  # Starts the proxy on another login node
-condatainer proxy status               # Checks if the proxy is active and shows address
-condatainer proxy stop                 # Stops the proxy service
-```
-
-**Key details:**
-- Once started, the proxy remains active and serves any job you submit.
-- **Logout:** Some clusters end your processes when you log out. `condatainer proxy start` keeps the proxy running where it can, and prints a line when the proxy may stop at logout. In that case, use a [per-job proxy](#per-job-proxy) instead.
-- **A proxy that stopped:** `condatainer proxy status` shows the last event with its time and reason, such as a signal.
-
-**Prerequisites:**
-- **Network reachability:** The port on the login node must be accessible from the cluster's compute nodes.
-- **Passwordless SSH:** Passwordless SSH connection between nodes on the cluster.
-
-## Per-Job Proxy
-
-If you prefer an isolated proxy that only runs during the lifetime of a specific task, you can use a **per-job proxy**. The job starts the proxy on its own compute node, with an SSH tunnel to the login node. Both shut down when the job completes.
+The proxy runs on the node of the job, reaches the login node over SSH, and ends with the job:
 
 <PerJobDiagram />
 
-Choose which jobs get one with the `scheduler.proxy_per_job` [setting](config.md). It is empty by default, so no job gets a proxy.
+Choose which jobs get one with the `scheduler.proxy_per_job` [setting](config.md):
+
+```bash
+condatainer config append scheduler.proxy_per_job helper -l user   # One kind of job
+condatainer config append scheduler.proxy_per_job all -l user      # Every kind
+```
 
 | Value | Jobs that get a proxy |
 |---|---|
-| `create` | `condatainer create` and `condatainer project restore` |
-| `run` | `condatainer run` |
-| `helper` | `condatainer helper run` |
+| `helper` | `helper run` |
+| `run` | `run` |
+| `create` | `create` and `project restore` |
 | `all` | All of the above |
 
-```bash
-condatainer config append scheduler.proxy_per_job all   # every kind of job
-condatainer config append scheduler.proxy_per_job run   # one kind; repeat to add more
-```
+- The setting applies to jobs that you submit after it.
+- Compute nodes must be able to log in to the login node with SSH, without a password.
+- If the proxy cannot start or stops, the job's log says why.
 
-**Requirement:** Passwordless SSH connection from compute nodes back to the login node.
+In a job that has no proxy, such as an interactive one, start it yourself with `condatainer proxy start`.
 
-A per-job proxy that cannot start, that loses its connection, or that stops, says why in the job's log file.
+## Programs that use the proxy
 
-## Lost Connection
+In a job, `condatainer run`, `exec` and the helpers set the usual proxy variables, such as `http_proxy` and `https_proxy`. Programs in the container read them, including `pip`, `curl`, `wget` and `git`. CondaTainer's own downloads use the proxy too.
 
-A proxy that loses its SSH connection to the login node tries to reconnect 5 times over about two minutes.
-
-- **It reconnects:** the address and login stay the same, so running programs can use the proxy again without a restart. A download that was open when the connection was lost fails, so start it again.
-- **It does not:** the proxy stops. Run `condatainer proxy start` to start it again.
-
-### Restart a Per-Job Proxy
-
-Run `condatainer proxy start` inside the job, for example in a terminal of code-server or RStudio:
-
-```bash
-condatainer proxy start
-```
-
-- The proxy takes the same port and login as before, so programs that are already running can use it again.
-- If another program has taken that port, the proxy uses a new address and says so. Run `source <(condatainer proxy export)` in each terminal, and restart programs that still use the old address.
-- Inside a container the command goes through [`host-run`](host-run.md), so the container needs it. Helpers have it by default.
-
-## Login
-
-Other users on the same node or cluster can reach the proxy's port, so the proxy asks every program for a login before it opens a connection. This keeps your connection to yourself.
-
-- The login is part of the proxy address: `http://condatainer:<token>@host:port`.
-- Programs read the address from the proxy variables below, so you never type it.
-- `condatainer proxy url` and `condatainer proxy export` print it.
-- A shared proxy has a new login each time it starts. A job that kept the old address gets `407 Proxy Authentication Required`.
-
-## Using the Proxy in Commands
-
-Inside a job that has a proxy, CondaTainer sets the standard proxy variables when a command starts: `http_proxy`, `https_proxy`, `all_proxy`, `no_proxy` and their upper-case forms.
-
-- CondaTainer's own downloads use the proxy.
-- Tools in a container started by `condatainer run` and `condatainer exec` use it too, including `pip`, `curl`, `wget` and `git`.
-- If you set a proxy variable yourself, CondaTainer leaves all of them alone.
-
-To use a running proxy outside of CondaTainer, load the variables into your shell:
+For programs outside a container, load the variables into your shell:
 
 ```bash
 source <(condatainer proxy export)
 ```
 
-`proxy export` prints nothing when no proxy is active. In a job without one, run `condatainer proxy start` first.
+If you set one of these variables yourself, CondaTainer uses yours.
+
+## If the connection is lost
+
+A proxy that loses its connection to the login node tries to connect again, 5 times in about two minutes.
+
+- **It connects again:** programs can go on using the proxy. A download that was open has failed, so start it again.
+- **It does not:** the proxy stops.
+
+To start it again, run this inside the job, for example in a terminal of code-server or RStudio:
+
+```bash
+condatainer proxy start
+```
+
+- The proxy gets the same address as before, so programs that are open can use it again.
+- If another program has taken its port, the proxy gets a new address and says so. Then run `source <(condatainer proxy export)` in each terminal, and restart the programs that were open.
+- In a container, this goes through [`host-run`](host-run.md). Helpers have it by default.
+
+## Who can use the proxy
+
+Other people with a job on the same node can reach the proxy, so it asks for a login. Only your programs have it, since the login is part of the address in the proxy variables: `http://condatainer:<token>@<host>:<port>`.
+
+You never type the login. `condatainer proxy url` prints the full address for a program that needs it, so keep that output private.

@@ -39,7 +39,7 @@ condatainer config append scheduler.proxy_per_job helper
 - Start a new helper to apply the change.
 - The compute nodes need passwordless SSH back to the login node.
 
-See [Proxy](../guides/proxy.mdx) for a shared proxy and for the other job kinds.
+See [Proxy](../guides/proxy.mdx) for the other kinds of jobs.
 
 ## A helper fails on one node
 

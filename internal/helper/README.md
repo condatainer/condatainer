@@ -114,6 +114,13 @@ Runs the lifecycle of a helper service job: resolve params, check overlays, subm
 - The job script creates a host path under `$CNT_HELPER_STATE_DIR/` or `$CNT_HELPER_TMPDIR/`. Any other missing one stops the launch.
 - Nothing is created before submission, since the temp directory is usually local to the compute node.
 
+## Environment changes
+
+- A change to the `env.img` runs in the helper's job, so an install never loads the host that launches.
+- History leaves the change out, so a rerun starts on the overlay as it is.
+- A package the change names counts as installed when the launch is checked. Its version is not.
+- A launch is refused when a queued or running helper has the same `env.img`, since the job could not open it.
+
 ## Overlays
 
 - The `#DEP:` and `#SLOT:` lines are the overlays to load, one per line, in the order written. Required, optional and slot lines are mixed as written, and the last of a type is topmost and wins file conflicts.
@@ -159,15 +166,15 @@ Runs the lifecycle of a helper service job: resolve params, check overlays, subm
   - A headless process is signalled only when its command line names the run, since a process id is used again.
   - A run with no lock record is refused for its first minute, since a network disk shows a new file late. After that its wrapper is taken as gone.
   - A failed SLURM cancel is a stop only when the job is gone by `squeue`. If the controller does not answer, the run stays active and ends at its real end time.
-- The wrapper runs the container in the background and `wait`s, since bash defers a trap while a foreground command runs.
-- Its trap forwards TERM to `condatainer exec` and keeps waiting, so images are unmounted before `done` is recorded (exit code 130).
+- The wrapper runs each command in the background and `wait`s, since bash defers a trap while a foreground command runs.
+- Its trap forwards TERM to the command and keeps waiting, so images are unmounted before `done` is recorded (exit code 130).
 - Only 130 and 143 count as a stop. Another code above 128 is a failure: 137 is often a memory limit, and Apptainer gives 255 for a container it cannot start.
 - A run that ends with no exit code recorded is a failure, since its wrapper was killed. It is `done` when it never left the queue, its time was up or the user stopped it.
 - `--stop-grace` is `stopGraceSecs`, kept inside the scheduler's TERM-to-KILL delay.
   - Killing a writable image's `fuse2fs` mount leaves the image needing recovery.
   - Nothing in the wrapper kills the container before that delay expires.
 - Before the container is launched, an earlier trap records `done` and cleans up directly.
-- The forwarding trap is armed just before the launch. A stop that lands before the container has a pid is forwarded once it has one.
+- The forwarding trap is armed just before the first command. A stop that lands before a command has a pid is forwarded once it has one.
 
 ## Waiting
 

@@ -39,6 +39,8 @@ type RunPlan struct {
 	// Given is what history records: the values given, without the ones equal to their default.
 	Given        map[string]string
 	ContainerCmd string
+	// Steps are the commands the job runs before the helper.
+	Steps []string
 	// URLMode is how the run's link reaches the app, fixed at submit.
 	URLMode string
 }
@@ -114,10 +116,16 @@ func (e *ErrSingletonRunning) Error() string {
 // message.
 type ErrEnvInUse struct {
 	Path string
+	// Helper is the queued or running helper that has it, or nil.
+	Helper *HelperRun
 }
 
 func (e *ErrEnvInUse) Error() string {
-	return "environment overlay in use: " + e.Path
+	msg := "environment overlay in use: " + e.Path
+	if e.Helper != nil {
+		msg += " (helper " + e.Helper.ID + ")"
+	}
+	return msg
 }
 
 // How an #ENV_PACKAGE: package stands in an environment, as PackageStatus.State.
@@ -219,6 +227,18 @@ func PlanRun(ctx context.Context, opts RunOptions) (*RunPlan, error) {
 		cwd, _ = os.Getwd()
 	}
 
+	if opts.EnvChange != nil {
+		if err := opts.EnvChange.check(opts.EnvImg); err != nil {
+			return plan, err
+		}
+	}
+	// Refused before anything is prepared: the job could not open an overlay another helper writes.
+	if utils.IsImg(opts.EnvImg) {
+		if other := helperUsingEnv(opts.EnvImg); other != nil {
+			return plan, &ErrEnvInUse{Path: opts.EnvImg, Helper: other}
+		}
+	}
+
 	params, err := ResolveParams(h.Params, opts.Params)
 	plan.Params = params
 	var missingParam *ErrMissingParam
@@ -296,7 +316,7 @@ func PlanRun(ctx context.Context, opts RunOptions) (*RunPlan, error) {
 		return plan, envMissing(h, opts.EnvImg, cwd)
 	}
 
-	if err := CheckHelperPackages(h.Packages, opts.EnvImg); err != nil {
+	if err := opts.EnvChange.unmet(CheckHelperPackages(h.Packages, opts.EnvImg)); err != nil {
 		return plan, err
 	}
 
@@ -338,6 +358,12 @@ func PlanRun(ctx context.Context, opts RunOptions) (*RunPlan, error) {
 	if err != nil {
 		return plan, err
 	}
+
+	exe, err := os.Executable()
+	if err != nil {
+		return plan, fmt.Errorf("could not locate condatainer binary: %w", err)
+	}
+	plan.Steps = envSteps(exe, opts, h.Packages)
 
 	plan.Options = opts
 	plan.UserOverlays = userOverlays
@@ -385,7 +411,7 @@ func ExecutePlan(ctx context.Context, plan *RunPlan) (string, error) {
 	wrapperPath, err := generateWrapper(
 		helperID, plan.Options.ScriptName, cwd, plan.Options.ScriptPath, stateDir,
 		plan.Options.Account, plan.Options.Partition, plan.Options.ExcludeNodes,
-		plan.Spec.Time, exportedParams(plan.Header.Params, plan.Params), plan.Spec, plan.Scheduler, plan.ContainerCmd, plan.Options.ExtraBinds, plan.URLMode,
+		plan.Spec.Time, exportedParams(plan.Header.Params, plan.Params), plan.Spec, plan.Scheduler, plan.ContainerCmd, plan.Options.ExtraBinds, plan.URLMode, plan.Steps...,
 	)
 	if err != nil {
 		os.RemoveAll(stateDir)

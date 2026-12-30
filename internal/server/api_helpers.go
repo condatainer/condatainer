@@ -569,6 +569,29 @@ func (s *srv) handleHelperOverlay(w http.ResponseWriter, r *http.Request, name s
 	json.NewEncoder(w).Encode(map[string]string{"path": path}) //nolint:errcheck
 }
 
+// envChangeReq is what a start asks the job to do to its environment overlay.
+type envChangeReq struct {
+	Create   bool   `json:"create"`
+	Size     string `json:"size"`     // to create with, or to resize to; "" keeps the size
+	Packages string `json:"packages"` // space-separated
+}
+
+func (r envChangeReq) change() (*helper.EnvChange, error) {
+	c := &helper.EnvChange{Create: r.Create, Packages: strings.Fields(r.Packages)}
+	size := r.Size
+	if size == "" && r.Create {
+		size = ext3.DefaultSize
+	}
+	if size != "" {
+		mb, err := units.ParseSizeInput(size)
+		if err != nil {
+			return nil, err
+		}
+		c.SizeMB = int(mb)
+	}
+	return c, nil
+}
+
 // handleHelperStart serves POST /api/helpers/{name}/start — launches a new helper job.
 func (s *srv) handleHelperStart(w http.ResponseWriter, r *http.Request, name string) {
 	if r.Method != http.MethodPost {
@@ -585,6 +608,7 @@ func (s *srv) handleHelperStart(w http.ResponseWriter, r *http.Request, name str
 		Partition string            `json:"partition"`
 		CWD       string            `json:"cwd"`
 		Overlay   string            `json:"overlay"`
+		EnvChange *envChangeReq     `json:"env_change"`
 		Overlays  []string          `json:"overlays"`
 		Params    map[string]string `json:"params"`
 		Slots     map[string]string `json:"slots"`
@@ -642,6 +666,16 @@ func (s *srv) handleHelperStart(w http.ResponseWriter, r *http.Request, name str
 	}
 	if req.Overlay != "" {
 		opts.EnvImg = req.Overlay
+	}
+	if req.EnvChange != nil {
+		if req.Overlay == "" {
+			http.Error(w, "env_change needs an overlay", http.StatusBadRequest)
+			return
+		}
+		if opts.EnvChange, err = req.EnvChange.change(); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 	}
 
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -805,7 +839,11 @@ func planErrMsg(name string, err error) string {
 	}
 	var inUse *helper.ErrEnvInUse
 	if errors.As(err, &inUse) {
-		return "environment overlay " + filepath.Base(inUse.Path) + " is in use"
+		msg := "environment overlay " + filepath.Base(inUse.Path) + " is in use"
+		if inUse.Helper != nil {
+			msg += " by helper " + inUse.Helper.ID
+		}
+		return msg
 	}
 	return err.Error()
 }

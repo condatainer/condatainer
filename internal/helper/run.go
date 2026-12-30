@@ -44,6 +44,8 @@ type RunOptions struct {
 	ScriptName string
 	// Resources holds user-specified resource values (nil = use script/config defaults).
 	Resources *scheduler.ResourceSpec
+	// EnvChange is what the job does to EnvImg before the helper starts, or nil. History leaves it out, so a rerun does not repeat it.
+	EnvChange *EnvChange
 	// Container options
 	EnvImg   string   // writable overlay (.img)
 	Overlays []string // additional read-only overlays
@@ -455,9 +457,10 @@ func PackageRange(p helperscript.Package) string {
 // buildHelperCommandBody builds the bash body WriteJobScript places between its header and footer.
 //   - It sets the helper identity variables, redirects output into the state dir, picks a free port, runs the container command and writes the done file.
 //   - exe is this program's path. The script calls it by that path, since a job's PATH may lack condatainer or hold another version.
+//   - steps run in order before the container. One that fails or is stopped ends the run with its exit code.
 //   - The final `(exit $_cnt_exit)` carries the container's exit code to the `_EXIT_CODE=$?` line WriteJobScript appends.
 func buildHelperCommandBody(exe, id, name, cwd, stateDir string, walltime time.Duration,
-	params map[string]string, sched scheduler.Client, containerCmd string, binds []string, bindAll bool, urlMode string) string {
+	params map[string]string, sched scheduler.Client, containerCmd string, binds []string, bindAll bool, urlMode string, steps ...string) string {
 
 	jobIDExpr := "$$" // headless: shell PID
 	if sched != nil {
@@ -577,24 +580,33 @@ func buildHelperCommandBody(exe, id, name, cwd, stateDir string, walltime time.D
 		fmt.Fprintln(&sb, line)
 	}
 
-	// Run the helper inside the container in the background and wait on it: bash
-	// defers a trap while a foreground command runs, so a scheduler's SIGTERM
-	// would never reach it. The trap forwards TERM to the container and the loop
-	// keeps waiting, so the container exits (and unmounts its images) before the
-	// wrapper does. The trap is armed before the launch, and a TERM that lands
-	// before the container has a pid is forwarded right after it starts.
+	// Each command runs in the background and is waited on: bash defers a trap
+	// while a foreground command runs, so a scheduler's SIGTERM would never
+	// reach it. The trap forwards TERM to the command and the loop keeps waiting,
+	// so it exits (and a container unmounts its images) before the wrapper does.
+	// The trap is armed before the first one, and a TERM that lands before a
+	// command has a pid is forwarded right after it starts.
 	fmt.Fprintln(&sb, `_cnt_child=`)
 	fmt.Fprintln(&sb, `_cnt_stopped=0`)
 	fmt.Fprintln(&sb, `trap '_cnt_stopped=1; [ -n "$_cnt_child" ] && kill -TERM $_cnt_child 2>/dev/null' TERM INT`)
-	fmt.Fprintf(&sb, "%s &\n", containerCmd)
-	fmt.Fprintln(&sb, `_cnt_child=$!`)
-	fmt.Fprintln(&sb, `[ $_cnt_stopped = 1 ] && kill -TERM $_cnt_child 2>/dev/null`)
-	fmt.Fprintln(&sb, `while :; do`)
-	fmt.Fprintln(&sb, `  wait $_cnt_child`)
-	fmt.Fprintln(&sb, `  _cnt_exit=$?`)
-	fmt.Fprintln(&sb, `  kill -0 $_cnt_child 2>/dev/null || break`)
-	fmt.Fprintln(&sb, `done`)
-	fmt.Fprintln(&sb, `[ $_cnt_stopped = 1 ] && _cnt_exit=130`)
+	fmt.Fprintln(&sb, `_cnt_run() {`)
+	fmt.Fprintln(&sb, `  [ $_cnt_stopped = 1 ] && return 130`)
+	fmt.Fprintln(&sb, `  "$@" &`)
+	fmt.Fprintln(&sb, `  _cnt_child=$!`)
+	fmt.Fprintln(&sb, `  [ $_cnt_stopped = 1 ] && kill -TERM $_cnt_child 2>/dev/null`)
+	fmt.Fprintln(&sb, `  while :; do`)
+	fmt.Fprintln(&sb, `    wait $_cnt_child`)
+	fmt.Fprintln(&sb, `    _cnt_status=$?`)
+	fmt.Fprintln(&sb, `    kill -0 $_cnt_child 2>/dev/null || break`)
+	fmt.Fprintln(&sb, `  done`)
+	fmt.Fprintln(&sb, `  [ $_cnt_stopped = 1 ] && return 130`)
+	fmt.Fprintln(&sb, `  return $_cnt_status`)
+	fmt.Fprintln(&sb, `}`)
+	for _, step := range steps {
+		fmt.Fprintf(&sb, "_cnt_run %s && \\\n", step)
+	}
+	fmt.Fprintf(&sb, "_cnt_run %s\n", containerCmd)
+	fmt.Fprintln(&sb, `_cnt_exit=$?`)
 	fmt.Fprintln(&sb)
 
 	// Disarm the trap, kill the watchdog, then record done with the exit code.
@@ -745,13 +757,13 @@ func copyScript(scriptPath, stateDir string) error {
 //   - Otherwise it delegates to scheduler.WriteJobScript with the state dir as output dir.
 func generateWrapper(id, name, cwd, scriptPath, stateDir, account, partition string, excludeNodes []string, walltime time.Duration,
 	params map[string]string, spec *scheduler.ResourceSpec, sched scheduler.Client,
-	containerCmd string, binds []string, urlMode string) (string, error) {
+	containerCmd string, binds []string, urlMode string, steps ...string) (string, error) {
 
 	exe, err := os.Executable()
 	if err != nil {
 		return "", fmt.Errorf("could not locate condatainer binary: %w", err)
 	}
-	body := buildHelperCommandBody(exe, id, name, cwd, stateDir, walltime, params, sched, containerCmd, binds, Connect() == ConnectDirect, urlMode)
+	body := buildHelperCommandBody(exe, id, name, cwd, stateDir, walltime, params, sched, containerCmd, binds, Connect() == ConnectDirect, urlMode, steps...)
 
 	if err := utils.EnsurePrivateDir(stateDir); err != nil {
 		return "", fmt.Errorf("creating state dir: %w", err)

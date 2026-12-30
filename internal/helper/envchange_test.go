@@ -1,0 +1,116 @@
+package helper
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/condatainer/condatainer/internal/helper/helperscript"
+	"github.com/condatainer/condatainer/internal/runtime/container"
+)
+
+func TestEnvSteps(t *testing.T) {
+	pinned := []helperscript.Package{{Name: "r-base", Pin: true}}
+	for name, tc := range map[string]struct {
+		opts RunOptions
+		want []string
+	}{
+		"nothing": {RunOptions{EnvImg: "/w/env.img"}, nil},
+		"create with packages": {
+			RunOptions{EnvImg: "/w/env.img", EnvChange: &EnvChange{Create: true, SizeMB: 100, Packages: []string{"r-base>=4"}}},
+			[]string{"overlay create /w/env.img -s 100M -p small -- 'r-base>=4'", "exec -w -o /w/env.img -- bash -c 'mm pin add r-base'"},
+		},
+		"create outside the project": {
+			RunOptions{EnvImg: "/w/env.img", NoProject: true, EnvChange: &EnvChange{Create: true, SizeMB: 100, Packages: []string{"jq"}}},
+			[]string{"overlay create /w/env.img -s 100M -p small", "exec --no-project -w -o /w/env.img -- CNT env install -y jq", "exec --no-project -w -o /w/env.img -- bash -c 'mm pin add r-base'"},
+		},
+		"resize then add": {
+			RunOptions{EnvImg: "/w/env.img", EnvChange: &EnvChange{SizeMB: 200, Packages: []string{"jq"}}},
+			[]string{"overlay resize /w/env.img -s 200M", "exec -w -o /w/env.img -- CNT env install -y jq"},
+		},
+	} {
+		got := envSteps("cnt", tc.opts, pinned)
+		if len(got) != len(tc.want) {
+			t.Errorf("%s: %q", name, got)
+			continue
+		}
+		for i, want := range tc.want {
+			want = "cnt " + strings.Replace(want, "CNT", container.BoundExecPath, 1)
+			if got[i] != want {
+				t.Errorf("%s step %d = %q, want %q", name, i, got[i], want)
+			}
+		}
+	}
+}
+
+func TestEnvChangeCheck(t *testing.T) {
+	dir := t.TempDir()
+	there, absent := filepath.Join(dir, "env.img"), filepath.Join(dir, "new.img")
+	if err := os.WriteFile(there, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		change EnvChange
+		img    string
+		ok     bool
+	}{
+		"create":              {EnvChange{Create: true, SizeMB: 10}, absent, true},
+		"create over a file":  {EnvChange{Create: true, SizeMB: 10}, there, false},
+		"add":                 {EnvChange{Packages: []string{"conda-forge::jq=1.7"}}, there, true},
+		"add to nothing":      {EnvChange{Packages: []string{"jq"}}, absent, false},
+		"nothing to change":   {EnvChange{}, there, false},
+		"a flag as a package": {EnvChange{Packages: []string{"--force"}}, there, false},
+		"a snapshot":          {EnvChange{SizeMB: 10}, filepath.Join(dir, "env.sqf"), false},
+	} {
+		if err := tc.change.check(tc.img); (err == nil) != tc.ok {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+}
+
+func TestEnvChangeMeetsTheMissingPackages(t *testing.T) {
+	lacking := &ErrMissingPackages{Statuses: []PackageStatus{
+		{Package: helperscript.Package{Name: "r-base"}, State: PackageAbsent},
+		{Package: helperscript.Package{Name: "jq"}, State: PackageOK},
+	}}
+	if err := (&EnvChange{Packages: []string{"conda-forge::r-base=4"}}).unmet(lacking); err != nil {
+		t.Errorf("a planned package still counts as missing: %v", err)
+	}
+	for _, change := range []*EnvChange{nil, {Packages: []string{"jq"}}} {
+		if err := change.unmet(lacking); err == nil {
+			t.Errorf("%+v met a package it does not install", change)
+		}
+	}
+}
+
+// A step that fails ends the run with its exit code, and nothing after it runs.
+func TestAFailedStepKeepsTheHelperFromStarting(t *testing.T) {
+	dir := t.TempDir()
+	log := filepath.Join(dir, "log")
+	exe := filepath.Join(dir, "cnt")
+	script := "#!/bin/bash\ncase \"$1\" in\n_helper) [ $2 = pick-port ] && echo 1 || echo \"$*\" >> " + log + ";;\nfail) echo fail >> " + log + "; exit 7;;\n*) echo \"$1\" >> " + log + ";;\nesac\n"
+	if err := os.WriteFile(exe, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	state := filepath.Join(dir, "state")
+	if err := os.MkdirAll(state, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := buildHelperCommandBody(exe, "t-2", "t", dir, state, time.Hour, nil, nil, exe+" helper", nil, false, "",
+		exe+" first", exe+" fail", exe+" third")
+	cmd := exec.Command("bash", "-c", body)
+	cmd.Env = append(os.Environ(), "TMPDIR="+dir)
+	err := cmd.Run()
+
+	data, _ := os.ReadFile(log)
+	got := string(data)
+	if err == nil || cmd.ProcessState.ExitCode() != 7 {
+		t.Errorf("exit = %v", err)
+	}
+	if !strings.Contains(got, "first") || !strings.Contains(got, "done --exit-code 7") || strings.Contains(got, "third") || strings.Contains(got, "\nhelper") {
+		t.Errorf("events:\n%s", got)
+	}
+}

@@ -645,6 +645,8 @@ func helperRunRefusal(plan *helper.RunPlan, err error, serverPort int) error {
 		return errors.New(lines[len(lines)-1])
 	case errors.As(err, &singleton):
 		return ui.SingletonRunning(name, singleton.Existing, serverPort)
+	case errors.As(err, &inUse) && inUse.Helper != nil:
+		return fmt.Errorf("environment overlay %s is in use by helper %s", pathRelativeTo(cwd, inUse.Path), inUse.Helper.ID)
 	case errors.As(err, &inUse):
 		return fmt.Errorf("environment overlay %s is in use", pathRelativeTo(cwd, inUse.Path))
 	case errors.Is(err, helper.ErrNoWalltime):

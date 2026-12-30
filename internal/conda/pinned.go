@@ -13,8 +13,8 @@ import (
 
 var matchSpecName = regexp.MustCompile(`^(?:[^[:space:]]+::)?([A-Za-z0-9_.-]+)`)
 
-// matchSpecPackage returns the package name of a MatchSpec, without a channel before it: samtools for bioconda::samtools=1.21.
-func matchSpecPackage(spec string) (string, error) {
+// MatchSpecPackage returns the package name of a MatchSpec, without a channel before it: samtools for bioconda::samtools=1.21.
+func MatchSpecPackage(spec string) (string, error) {
 	m := matchSpecName.FindStringSubmatch(strings.TrimSpace(spec))
 	if len(m) != 2 {
 		return "", fmt.Errorf("invalid package %q", spec)
@@ -46,7 +46,7 @@ func parsePins(data []byte) []string {
 
 // AddPin adds spec to the file at path, in place of the pin its package has.
 func AddPin(path, spec string) error {
-	name, err := matchSpecPackage(spec)
+	name, err := MatchSpecPackage(spec)
 	if err != nil {
 		return err
 	}
@@ -63,7 +63,7 @@ func AddPin(path, spec string) error {
 // ResolvePin converts a bare package name to an exact installed-version pin.
 // An explicit MatchSpec is returned unchanged.
 func (e *Environment) ResolvePin(spec string) (string, error) {
-	name, err := matchSpecPackage(spec)
+	name, err := MatchSpecPackage(spec)
 	if err != nil {
 		return "", err
 	}
@@ -90,7 +90,7 @@ func (e *Environment) Unpin(packageName string) error {
 }
 
 func RemovePin(path, packageName string) error {
-	name, err := matchSpecPackage(packageName)
+	name, err := MatchSpecPackage(packageName)
 	if err != nil {
 		return err
 	}
@@ -105,7 +105,7 @@ func RemovePin(path, packageName string) error {
 
 // pins reports whether a line of a pinned file pins the package name. A comment pins nothing.
 func pins(line, name string) bool {
-	pinned, err := matchSpecPackage(line)
+	pinned, err := MatchSpecPackage(line)
 	return err == nil && pinned == name
 }
 

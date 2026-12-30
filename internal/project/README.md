@@ -238,6 +238,7 @@
 - A plain `restore` sends a build whose name is taken to the project, never to a shared `store/`, where nobody can tell which project uses it.
   - A project that cannot be written keeps none, so the build goes to the layer's `store/`. A checkout someone else owns still restores.
 - `cnt-lock/images/.gitignore` holds `*` and is not tracked, so a `git reset` keeps the builds.
+- `project store gc` goes by the lock, not by age. It keeps what a pin names or resolves to, and refuses a lock that pins nothing.
 - The distro a bare name expands under is one answer: the standing project's root, else the configured default.
 
 ## Where a relative path points

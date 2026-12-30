@@ -194,6 +194,17 @@ func TestRestoreCommandCarriesThePolicyThatDecidedThePlan(t *testing.T) {
 	}
 }
 
+func TestAJobPublishesWhereItWasReserved(t *testing.T) {
+	const root = "/projects/rna"
+	inProject := root + "/cnt-lock/images/store/star--2.7@abc.sqf"
+	if got := jobOptions(root, inProject, Options{}).Layer; got != config.LayerProject {
+		t.Errorf("reserved in the project: layer %q", got)
+	}
+	if got := jobOptions(root, "/data/images/star--2.7.sqf", Options{}).Layer; got != "" {
+		t.Errorf("reserved in a layer: layer %q", got)
+	}
+}
+
 func TestRestoreCommandOmitsUnsetPolicy(t *testing.T) {
 	cmd := restoreCommand("/projects/rna", Step{Artifact: "provenance/x"}, Options{})
 	for _, unwanted := range []string{"--no-prebuilt", "--keep-build-deps", "--replace", "--layer"} {

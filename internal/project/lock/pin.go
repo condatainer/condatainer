@@ -26,7 +26,7 @@ var ErrNoCandidate = errors.New("no overlay matches")
 
 // PinOptions tunes candidate discovery.
 type PinOptions struct {
-	// SearchDirs overrides the configured image roots.
+	// SearchDirs overrides where installed builds are looked up, which is SearchDirs of the project.
 	SearchDirs []string
 	// Type is the type the pinned overlay must have. Empty takes any, unless the request has a type=.
 	Type artifact.Type
@@ -57,6 +57,14 @@ type Pinned struct {
 	Manual bool
 	// Shadowed is the root-relative key of a file that also exists and answers the same declaration, which this pin did not take. Empty when the declaration has one reading.
 	Shadowed string
+}
+
+// within is o looking up installed builds for the project at root.
+func (o PinOptions) within(root string) PinOptions {
+	if o.SearchDirs == nil {
+		o.SearchDirs = SearchDirs(root)
+	}
+	return o
 }
 
 // Pin resolves one request to an exact local artifact and vendors its source
@@ -144,6 +152,7 @@ func CanonicalRequest(request string) (string, error) {
 // applies the flat-name rule and would refuse overlays/combined.sqf for not
 // being testdata--combined--1.0.sqf.
 func resolveCandidate(root, request, target string, opts PinOptions) (store.Candidate, error) {
+	opts = opts.within(root)
 	target = strings.TrimSpace(target)
 	if destination, isPath := strings.CutPrefix(request, PathPrefix); isPath {
 		if target != "" {
@@ -543,6 +552,7 @@ func applyWith(root string, l *Lock, key string, entry PinEntry, prior *Verified
 //   - identity picks one installed build. Empty takes the first found, and Others lists the rest.
 func pinBase(root string, l *Lock, distro, identity string, manual bool, opts PinOptions) (*Pinned, error) {
 	distro = strings.TrimSpace(distro)
+	opts = opts.within(root)
 	if distro == "" {
 		return nil, fmt.Errorf("%w: no distro to pin as this project's root", ErrInvalid)
 	}
@@ -783,6 +793,7 @@ func Repair(root string, l *Lock, opts PinOptions) (repaired []string, failed []
 // published on its own: an artifact that is not installed costs one report line,
 // and re-running after `create` finishes the job.
 func PinAll(root string, l *Lock, needPin []Request, opts PinOptions) (pinned []*Pinned, failed []error) {
+	opts = opts.within(root)
 	var verified *Verified
 	for _, request := range needPin {
 		var others []store.Candidate

@@ -26,6 +26,7 @@ import (
 	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/project/lock"
 	"github.com/condatainer/condatainer/internal/store"
+	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // Match is which of an artifact's two keys a restored copy has to agree with.
@@ -121,6 +122,8 @@ type Step struct {
 	Root string
 	// InJob reports a rebuild that a scheduler job runs, and Queued one whose job is already waited on. MarkJobs sets both.
 	InJob, Queued bool
+	// InProject reports a new build installed into the project, not into the layer of Options.ImagesDir.
+	InProject bool
 }
 
 // Label is what the step is called in a plan: its project path, else its name.
@@ -237,6 +240,7 @@ type Options struct {
 	// Usage asks for the usage line, and a submitted rebuild repeats it.
 	Usage bool
 	// Layer is the data layer that ImagesDir belongs to, when the user chose one. A submitted rebuild repeats it.
+	//   - With none, a build whose plain name is taken goes to the project, if it can be written.
 	Layer config.DataLayer
 	// ImagesDir is where a new named overlay is installed. Empty means the first writable one.
 	ImagesDir string
@@ -292,6 +296,39 @@ type lookupAtFunc = project.LookupAtFunc
 
 // lookupInputFunc finds a local artifact that may satisfy one dependency edge.
 type lookupInputFunc func(dep meta.Dependency, match Match, dirs []string) (store.Candidate, bool)
+
+// storeOptions is where the build step provides goes for the project at root.
+func (o Options) storeOptions(root string, step Step, equiv meta.KeyRef) store.BeginOptions {
+	return store.BeginOptions{ImagesDir: o.ImagesDir, Equiv: equiv, StoreOnly: step.StoreOnly,
+		ProjectDir: lock.ImagesPath(root), TakenToProject: o.takenToProject(root)}
+}
+
+// takenToProject reports whether a build whose plain name is taken goes to the project at root.
+func (o Options) takenToProject(root string) bool {
+	return o.Layer == "" && utils.CanWriteToExistingAncestor(filepath.Join(lock.ImagesPath(root), store.DirName))
+}
+
+// markProject records on steps which new builds are installed into the project.
+func markProject(root string, steps []Step, opts Options) {
+	project := lock.ImagesPath(root)
+	names := opts.SearchDirs
+	if names == nil {
+		names = config.GetImageSearchPaths()
+	}
+	if opts.ImagesDir != "" {
+		names = append([]string{opts.ImagesDir}, names...)
+	}
+	names = slices.DeleteFunc(slices.Clone(names), func(dir string) bool { return dir == project })
+	taken := opts.takenToProject(root)
+	for i, step := range steps {
+		installs := step.Action == ActionBuild || step.Action == ActionFetch
+		if !installs || step.Skipped() || step.Destination != "" || isTransient(step, opts) {
+			continue
+		}
+		steps[i].InProject = opts.Layer == config.LayerProject ||
+			taken && (step.StoreOnly || store.NameTaken(step.Name, names))
+	}
+}
 
 func (o Options) resolver() lookupFunc {
 	if o.lookup != nil {
@@ -363,6 +400,10 @@ func Compute(root string, l *lock.Lock, opts Options) *Plan {
 	verified = verified.Scope(selection)
 	plan.Base = selection.Artifacts[lock.BaseKey]
 	resolve, resolveAt, resolveInput := opts.resolver(), opts.pathResolver(), opts.inputResolver()
+	lookIn := opts.SearchDirs
+	if lookIn == nil {
+		lookIn = lock.SearchDirs(root)
+	}
 
 	// How each artifact is depended on, which decides what may stand in for it
 	// when it is only a build dependency.
@@ -408,13 +449,13 @@ func Compute(root string, l *lock.Lock, opts Options) *Plan {
 			// unchanged, which is what its edge's role states.
 			find := func() (store.Candidate, bool) {
 				if step.Direct {
-					return resolve(entry.Manifest.Name, keys, match, opts.SearchDirs)
+					return resolve(entry.Manifest.Name, keys, match, lookIn)
 				}
 				dep, ok := edges[artifact]
 				if !ok {
-					return resolve(entry.Manifest.Name, keys, match, opts.SearchDirs)
+					return resolve(entry.Manifest.Name, keys, match, lookIn)
 				}
-				return resolveInput(dep, match, opts.SearchDirs)
+				return resolveInput(dep, match, lookIn)
 			}
 			source = asRebuild(classify(step, keys, hostArch, opts, find), entry, plan.Base)
 			steps = append(steps, source)
@@ -464,6 +505,7 @@ func Compute(root string, l *lock.Lock, opts Options) *Plan {
 		plan.Problems = append(plan.Problems, problems...)
 		return plan
 	}
+	markProject(root, kept, opts)
 	plan.Steps = kept
 	return plan
 }

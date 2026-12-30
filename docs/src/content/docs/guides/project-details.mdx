@@ -3,6 +3,8 @@ title: Project Details
 description: Choose which scripts are locked, find out why an overlay is not pinned, and use the options for registries and restore.
 ---
 
+import RestoreDiagram from '../../../assets/project-restore.svg';
+
 [Project](project.mdx) shows the usual way: lock the overlays, push them, and restore them on another machine. This page is for when your project needs something else. Find your case and go to its section:
 
 | Topic | You want to |
@@ -20,7 +22,9 @@ description: Choose which scripts are locked, find out why an overlay is not pin
 | **Restore** | [Restore only some overlays](#only-some-overlays) |
 | | [Fix a file that differs from its pin](#a-file-that-differs-from-its-pin) |
 | | [Build instead of download](#build-instead-of-download) |
-| | [Install into your own layer](#choose-the-layer) |
+| | [Know where the overlays go](#where-restore-puts-overlays) |
+| | [Share them between projects](#share-between-projects) |
+| | [Keep them inside the project](#keep-it-in-the-project) |
 | | [Use a file you downloaded yourself](#use-a-file-you-downloaded) |
 
 A **pin** is the record of one exact build of an overlay, kept in the `cnt-lock/` folder.
@@ -212,6 +216,89 @@ condatainer project registry gc --git-history   # Also keep what earlier commits
 
 It lists what it will remove and asks first. An older commit can no longer download an overlay that was removed. Your [login](../advanced/publish_overlays.mdx#log-in-to-a-registry) needs permission to delete packages.
 
+## Where restore puts overlays
+
+`restore` downloads or builds only what is missing. A pinned build that is installed in any layer is used from there.
+
+A [layer](layers.mdx) is a folder of overlays. A project has one of its own, the **project layer**, in `cnt-lock/`:
+
+- Only this project uses it. Its `run`, `exec` and helpers look there first.
+- It keeps builds by [identity](identity.md), not by name, so they do not change what a name means elsewhere.
+- Deleting the project deletes it. Git ignores it.
+
+Here the lock pins three overlays:
+
+- `samtools` is not installed.
+- `salmon` has its pinned build in your user layer. Every command uses it from there, and copies nothing.
+- `star` has a different build in the shared layer.
+
+<RestoreDiagram />
+
+| You want | Command | Name is free | Another build has the name |
+|---|---|---|---|
+| The usual way | `project restore` | default layer | project layer |
+| To share between projects | `project restore -l <layer>` | that layer | [store](layers.mdx#several-builds-of-one-name) of that layer |
+| To keep it in this project | `project restore -l project` | project layer | project layer |
+
+To see where each one would go, add `--dry-run`. It also shows the layer of each one that is installed.
+
+### The usual way
+
+```bash
+condatainer project restore
+```
+
+A missing build takes its name in the default layer, which is where [`create` would put it](layers.mdx#where-a-new-overlay-goes). Other projects use it from there.
+
+If the name is already taken by a different build, in any layer, the pinned one goes into the project layer. Nothing that others use changes, and the shared store does not fill with builds of one project. If you cannot write `cnt-lock/`, as in a folder someone else owns, it goes into the store of the layer instead.
+
+### Share between projects
+
+Name a layer with `-l`: `user` (`u`) for your own projects, `extra-root` (`e`) or `cnt-root` (`r`) for a group.
+
+```bash
+condatainer project restore -l user
+```
+
+If the name is already taken by a different build, in any layer, the pinned one goes into the store of the layer you chose. So `restore` and `restore -l` differ only then, when `-l` names the default layer. Every project that pins it finds it there.
+
+### Keep it in the project
+
+```bash
+condatainer project restore -l project
+```
+
+Use this to repeat an analysis without adding anything to your other layers. Type it each time you restore.
+
+### What the project keeps
+
+```bash
+condatainer project store list                # Every build in the project layer
+condatainer project store gc                  # Remove what the lock does not pin
+condatainer project store gc --git-history    # Also keep what earlier commits pin
+```
+
+`gc` lists what it removes and asks first. A build with no registry recorded may be impossible to get back.
+
+A layer can remove a build that your project reuses, for example when a site drops old versions. To keep your own copy of the installed ones:
+
+```bash
+condatainer project store add                  # Every pinned overlay
+condatainer project store add samtools/1.22    # Only this one
+```
+
+It lists them with their sizes and asks first. When only an [equivalent](identity.md) build is installed, that one is copied.
+
+To share a build that the project already has, copy it into a layer. Give it as `list` shows it:
+
+```bash
+condatainer project store share star/2.7.11b@9f2c1ab -l user
+```
+
+### Builds in a shared store
+
+[Cleaning the store](layers.mdx#delete-unused-builds) of a layer can remove a pinned build that was not used for a while. `project restore` brings it back.
+
 ## Restore options
 
 ### Only some overlays
@@ -242,17 +329,6 @@ condatainer project restore --no-submit     # Build on this machine, not in a jo
 - An environment such as `env.sqf` is still downloaded, since it cannot be built again.
 - When `restore` submits build jobs, it ends with exit code 3. After the jobs finish, run it again.
 
-### Choose the layer
-
-A [layer](layers.mdx) is a folder of overlays that belongs to one person, a group or the whole site. To install the missing overlays into your own layer, not a shared one:
-
-```bash
-condatainer project restore -l user --dry-run   # Show which layer it installs into
-condatainer project restore -l user
-```
-
-An overlay that is already installed in any layer is used from there.
-
 ### Use a file you downloaded
 
 Some apps have to be downloaded by hand, for example after you accept a license. Give the file with `--input`, as in [Use your own file for an input](overlays.md#use-your-own-file-for-an-input):
@@ -271,9 +347,3 @@ condatainer project set-match equivalence   # Back to the default
 ```
 
 With `identity`, `restore` brings back the exact build, and `run` stops if only an equivalent one is installed. The choice is saved in `cnt-lock/`, so commit it.
-
-## Where the overlays are kept
-
-`restore` installs overlays in the same [layer](layers.mdx) as `create`, not in the project folder, so your projects share them. When another build of the same name is already there, the pinned one goes to [the store](layers.mdx#several-builds-of-one-name) of that layer.
-
-[Cleaning the store](layers.mdx#delete-unused-builds) can remove a pinned build that was not used for a while. `project restore` brings it back.

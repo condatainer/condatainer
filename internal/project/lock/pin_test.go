@@ -802,3 +802,11 @@ func TestBaseDistroIsEmptyWhenNoEntryReads(t *testing.T) {
 		t.Errorf("BaseDistro = %q, want empty for a pin with no artifact", got)
 	}
 }
+
+// Pinning looks in the project's own images directory before the configured roots.
+func TestPinOptionsSearchTheProject(t *testing.T) {
+	root := t.TempDir()
+	if got := (PinOptions{}).within(root).SearchDirs; len(got) == 0 || got[0] != ImagesPath(root) {
+		t.Errorf("search dirs = %v", got)
+	}
+}

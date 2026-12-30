@@ -34,6 +34,23 @@ type BeginOptions struct {
 	// name is still adopted: this decides where a new artifact is written, not
 	// what answers to the name.
 	StoreOnly bool
+	// ProjectDir is the images directory of the project the build is for, "" outside one.
+	//   - An exact copy there is adopted, and a plain file there holds no name.
+	//   - A build installed into it is filed in its store, and the directory is kept out of git.
+	ProjectDir string
+	// TakenToProject files a build that does not get its plain name in ProjectDir, not in ImagesDir.
+	TakenToProject bool
+}
+
+// NameTaken reports whether one of dirs has a plain file for name, or cannot be checked.
+func NameTaken(name string, dirs []string) bool {
+	flatName := image.EncodeArtifactName(module.Normalize(name)) + ".sqf"
+	for _, dir := range dirs {
+		if _, err := os.Lstat(filepath.Join(dir, flatName)); !os.IsNotExist(err) {
+			return true
+		}
+	}
+	return false
 }
 
 // Transaction owns one specific target producer lock and its prepared sibling.
@@ -75,7 +92,7 @@ func begin(name string, identity meta.KeyRef, opts BeginOptions, read artifactRe
 		if err != nil {
 			return nil, err
 		}
-	} else if !utils.CanWriteToDir(imagesDir) {
+	} else if imagesDir != opts.ProjectDir && !utils.CanWriteToDir(imagesDir) {
 		return nil, fmt.Errorf("images directory is not writable: %s", imagesDir)
 	}
 	dirs := opts.SearchDirs
@@ -85,6 +102,15 @@ func begin(name string, identity meta.KeyRef, opts BeginOptions, read artifactRe
 	if !slices.Contains(dirs, imagesDir) {
 		dirs = append([]string{imagesDir}, dirs...)
 	}
+	// The directories whose plain files hold names.
+	named := dirs
+	if opts.ProjectDir != "" {
+		named = slices.DeleteFunc(slices.Clone(dirs), func(dir string) bool { return dir == opts.ProjectDir })
+		if !slices.Contains(dirs, opts.ProjectDir) {
+			dirs = append([]string{opts.ProjectDir}, dirs...)
+		}
+	}
+	toProject := opts.ProjectDir != "" && imagesDir == opts.ProjectDir
 	tx := &Transaction{Name: name, Identity: identity, Equiv: opts.Equiv, read: read}
 	report := scan(ScanOptions{Dirs: dirs, Name: name}, read, nil)
 	if candidate, err := ResolveIdentityIn(name, IdentityQuery{Scheme: identity.Scheme, SHA256: identity.SHA256}, report); err == nil {
@@ -103,8 +129,8 @@ func begin(name string, identity meta.KeyRef, opts BeginOptions, read artifactRe
 	// `list`, and to every other project, so the same identity is not rebuilt
 	// once per checkout. The store is the conflict destination, not the default —
 	// and where a caller that has yielded the name sends this identity instead.
-	if !opts.StoreOnly {
-		reserved, err := reserveFlat(tx, name, identity, opts.Equiv, imagesDir, dirs, read)
+	if !opts.StoreOnly && !toProject {
+		reserved, err := reserveFlat(tx, name, identity, opts.Equiv, imagesDir, named, read)
 		if err != nil {
 			return nil, err
 		}
@@ -113,9 +139,17 @@ func begin(name string, identity meta.KeyRef, opts BeginOptions, read artifactRe
 		}
 	}
 
+	if opts.ProjectDir != "" && opts.TakenToProject {
+		imagesDir, toProject = opts.ProjectDir, true
+	}
 	storeDir := filepath.Join(imagesDir, DirName)
 	if err := utils.MkdirAllShared(storeDir); err != nil {
 		return nil, fmt.Errorf("cannot create store directory: %w", err)
+	}
+	if toProject {
+		if err := ignoreAll(imagesDir); err != nil {
+			return nil, fmt.Errorf("cannot keep %s out of git: %w", imagesDir, err)
+		}
 	}
 	for chars := DefaultPrefixChars; chars <= len(identity.SHA256); chars++ {
 		filename, err := Filename(name, identity, chars)
@@ -168,19 +202,28 @@ func begin(name string, identity meta.KeyRef, opts BeginOptions, read artifactRe
 	return nil, fmt.Errorf("%w: no filename remains for %s", ErrIdentityCollision, name)
 }
 
+// ignoreAll writes a .gitignore into dir that leaves out everything in it. One already there is kept.
+func ignoreAll(dir string) error {
+	file, err := os.OpenFile(filepath.Join(dir, ".gitignore"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, utils.PermFile)
+	if os.IsExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	_, err = file.WriteString("*\n")
+	return errors.Join(err, file.Close())
+}
+
 // reserveFlat claims the bare-name target when no readable root holds that name.
 //   - It reports whether it did. False means another identity holds the name, so the caller overflows to the store.
 //   - Occupancy is judged across every readable root, since a nearer flat copy would shadow a new install.
 //   - Anything found is a different identity, because the exact lookup over the same roots has already missed.
 func reserveFlat(tx *Transaction, name string, identity, equiv meta.KeyRef, imagesDir string, dirs []string, read artifactReader) (bool, error) {
-	flatName := image.EncodeArtifactName(name) + ".sqf"
-	for _, root := range dirs {
-		if _, err := os.Lstat(filepath.Join(root, flatName)); err == nil {
-			return false, nil
-		} else if !os.IsNotExist(err) {
-			return false, nil
-		}
+	if NameTaken(name, dirs) {
+		return false, nil
 	}
+	flatName := image.EncodeArtifactName(name) + ".sqf"
 
 	target := filepath.Join(imagesDir, flatName)
 	guard, err := producer.AcquireLocal(target)

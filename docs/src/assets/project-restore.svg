@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 324" role="img" aria-labelledby="pr-title pr-desc" font-family="inherit">
+  <title id="pr-title">Where project restore puts a missing overlay</title>
+  <desc id="pr-desc">The lock pins samtools, salmon and star. samtools is not installed. The pinned salmon is in the user layer, and every command uses it from there. The default layer holds another build of star. A plain restore installs samtools in the default layer under its name and star inside the project. restore -l user installs samtools in the user layer under its name and star in the store of the user layer. restore -l project installs both inside the project.</desc>
+  <style>
+    .pr-shelf { fill: var(--sl-color-gray-6, #f1f2f6); }
+    .pr-new { fill: var(--sl-color-accent-low, #dde4ff); stroke: var(--sl-color-accent, #4a63d6); stroke-width: 2; }
+    .pr-store { fill: var(--sl-color-accent-low, #dde4ff); stroke: var(--sl-color-accent, #4a63d6); stroke-width: 2; stroke-dasharray: 5 3; }
+    .pr-have { fill: #dcf2e0; stroke: #2f8a46; stroke-width: 2; }
+    :root[data-theme="dark"] .pr-have { fill: #163824; stroke: #4cae6c; }
+    .pr-old { fill: var(--sl-color-gray-5, #c3c6d0); stroke: var(--sl-color-gray-4, #8b8f9c); stroke-width: 1.5; }
+    .pr-new-text, .pr-store-text, .pr-have-text, .pr-old-text { fill: var(--sl-color-white, #14161c); font-size: 13px; font-family: var(--sl-font-mono, monospace); }
+    .pr-mono { fill: var(--sl-color-white, #14161c); font-size: 13px; font-weight: 600; font-family: var(--sl-font-mono, monospace); }
+    .pr-small { fill: var(--sl-color-gray-3, #5c606d); font-size: 12px; }
+  </style>
+
+  <!-- shelves -->
+  <rect class="pr-shelf" x="4" y="60" width="752" height="58" rx="8"/>
+  <text class="pr-mono" x="16" y="86">project</text>
+  <text class="pr-small" x="16" y="104">cnt-lock/</text>
+  <rect class="pr-shelf" x="4" y="126" width="752" height="90" rx="8"/>
+  <text class="pr-mono" x="16" y="152">user</text>
+  <text class="pr-small" x="16" y="170">your folder</text>
+  <rect class="pr-shelf" x="4" y="224" width="752" height="58" rx="8"/>
+  <text class="pr-mono" x="16" y="250">cnt-root</text>
+  <text class="pr-small" x="16" y="268">default here</text>
+
+  <!-- commands -->
+  <text class="pr-mono" x="272" y="24" text-anchor="middle">restore</text>
+  <text class="pr-small" x="272" y="44" text-anchor="middle">the default</text>
+  <text class="pr-mono" x="460" y="24" text-anchor="middle">restore -l user</text>
+  <text class="pr-small" x="460" y="44" text-anchor="middle">to share</text>
+  <text class="pr-mono" x="648" y="24" text-anchor="middle">restore -l project</text>
+  <text class="pr-small" x="648" y="44" text-anchor="middle">this project only</text>
+
+  <!-- restore -->
+  <rect class="pr-store" x="226" y="76" width="92" height="24" rx="4"/><text class="pr-store-text" x="272" y="92" text-anchor="middle">star</text>
+  <rect class="pr-new" x="178" y="240" width="92" height="24" rx="4"/><text class="pr-new-text" x="224" y="256" text-anchor="middle">samtools</text>
+  <rect class="pr-old" x="274" y="240" width="92" height="24" rx="4"/><text class="pr-old-text" x="320" y="256" text-anchor="middle">star</text>
+  <rect class="pr-have" x="226" y="176" width="92" height="24" rx="4"/><text class="pr-have-text" x="272" y="192" text-anchor="middle">salmon</text>
+
+  <!-- restore -l user -->
+  <rect class="pr-new" x="366" y="142" width="92" height="24" rx="4"/><text class="pr-new-text" x="412" y="158" text-anchor="middle">samtools</text>
+  <rect class="pr-store" x="462" y="142" width="92" height="24" rx="4"/><text class="pr-store-text" x="508" y="158" text-anchor="middle">star</text>
+  <rect class="pr-old" x="414" y="240" width="92" height="24" rx="4"/><text class="pr-old-text" x="460" y="256" text-anchor="middle">star</text>
+  <rect class="pr-have" x="414" y="176" width="92" height="24" rx="4"/><text class="pr-have-text" x="460" y="192" text-anchor="middle">salmon</text>
+
+  <!-- restore -l project -->
+  <rect class="pr-store" x="554" y="76" width="92" height="24" rx="4"/><text class="pr-store-text" x="600" y="92" text-anchor="middle">samtools</text>
+  <rect class="pr-store" x="650" y="76" width="92" height="24" rx="4"/><text class="pr-store-text" x="696" y="92" text-anchor="middle">star</text>
+  <rect class="pr-old" x="602" y="240" width="92" height="24" rx="4"/><text class="pr-old-text" x="648" y="256" text-anchor="middle">star</text>
+  <rect class="pr-have" x="602" y="176" width="92" height="24" rx="4"/><text class="pr-have-text" x="648" y="192" text-anchor="middle">salmon</text>
+
+  <!-- legend -->
+  <rect class="pr-new" x="12" y="296" width="18" height="18" rx="4"/>
+  <text class="pr-small" x="38" y="310">restored, under its name</text>
+  <rect class="pr-store" x="200" y="296" width="18" height="18" rx="4"/>
+  <text class="pr-small" x="226" y="310">restored, in store/</text>
+  <rect class="pr-have" x="356" y="296" width="18" height="18" rx="4"/>
+  <text class="pr-small" x="382" y="310">pinned build, reused</text>
+  <rect class="pr-old" x="530" y="296" width="18" height="18" rx="4"/>
+  <text class="pr-small" x="556" y="310">another build, already there</text>
+</svg>

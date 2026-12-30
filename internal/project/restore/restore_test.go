@@ -3,6 +3,7 @@ package restore
 import (
 	"context"
 	"errors"
+	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/image"
 	"os"
 	"os/exec"
@@ -369,7 +370,7 @@ func packImage(t *testing.T, manifest meta.Manifest, recipe string, env ...meta.
 	return image
 }
 
-// A new overlay goes into the images directory chosen: under its name, or in the store beside a build that has the name.
+// A new overlay goes into the chosen layer: under its name, or in its store beside a build that has the name. With no layer chosen, the latter goes to the project.
 func TestInstallUsesTheChosenImagesDir(t *testing.T) {
 	const recipe = "echo star\n"
 	manifest := newArtifact(t, "star/2.7.11b", recipe)
@@ -379,28 +380,80 @@ func TestInstallUsesTheChosenImagesDir(t *testing.T) {
 		t.Fatal(err)
 	}
 	built := packImage(t, entry.Manifest, recipe)
-	for _, storeOnly := range []bool{false, true} {
+	for _, tc := range []struct {
+		layer     config.DataLayer
+		storeOnly bool
+		in        string // "dir", "dir store" or "project store"
+	}{
+		{config.LayerUser, false, "dir"},
+		{config.LayerUser, true, "dir store"},
+		{"", false, "dir"},
+		{"", true, "project store"},
+	} {
 		dir := t.TempDir()
-		want := dir
-		if storeOnly {
-			want = filepath.Join(dir, store.DirName)
-		}
-		step := Step{Name: "star/2.7.11b", StoreOnly: storeOnly}
-		held, _, err := reserve(root, entry, step, dir)
+		want := map[string]string{"dir": dir, "dir store": filepath.Join(dir, store.DirName),
+			"project store": filepath.Join(lock.ImagesPath(root), store.DirName)}[tc.in]
+		step := Step{Name: "star/2.7.11b", StoreOnly: tc.storeOnly}
+		opts := Options{ImagesDir: dir, Layer: tc.layer}
+		held, _, err := reserve(root, entry, step, opts)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if got := filepath.Dir(held.path); got != want {
-			t.Errorf("store only %t: a job is to publish in %s, want %s", storeOnly, got, want)
+			t.Errorf("%+v: a job is to publish in %s, want %s", tc, got, want)
 		}
 		held.release()
-		candidate, err := install(entry, step, dir, built)
+		candidate, err := install(root, entry, step, opts, built)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if got := filepath.Dir(candidate.Path); got != want {
-			t.Errorf("store only %t: installed in %s, want %s", storeOnly, got, want)
+			t.Errorf("%+v: installed in %s, want %s", tc, got, want)
 		}
+	}
+}
+
+// A plan says which new builds are installed into the project.
+func TestMarkProject(t *testing.T) {
+	root, dir := projectRoot(t), t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "star--2.7.sqf"), nil, 0o664); err != nil {
+		t.Fatal(err)
+	}
+	steps := func() []Step {
+		return []Step{
+			{Name: "star/2.7", Action: ActionBuild, Direct: true},
+			{Name: "salmon/1.0", Action: ActionFetch, Direct: true},
+			{Name: "star/2.7", Action: ActionBuild, Direct: true, Destination: "env.sqf"},
+			{Name: "star/2.7", Action: ActionAdopt, Direct: true},
+		}
+	}
+	for layer, want := range map[config.DataLayer][]bool{
+		"":                  {true, false, false, false},
+		config.LayerUser:    {false, false, false, false},
+		config.LayerProject: {true, true, false, false},
+	} {
+		got := steps()
+		markProject(root, got, Options{Layer: layer, SearchDirs: []string{dir}})
+		for i := range got {
+			if got[i].InProject != want[i] {
+				t.Errorf("layer %q, step %d: InProject = %t, want %t", layer, i, got[i].InProject, want[i])
+			}
+		}
+	}
+
+	// A project that cannot be written keeps none.
+	if os.Geteuid() == 0 {
+		return
+	}
+	lockDir := lock.Dir(root)
+	if err := os.Chmod(lockDir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(lockDir, 0o775) }) //nolint:errcheck
+	got := steps()
+	markProject(root, got, Options{SearchDirs: []string{dir}})
+	if got[0].InProject || (Options{}).storeOptions(root, got[0], meta.KeyRef{}).TakenToProject {
+		t.Error("a read-only project was chosen")
 	}
 }
 

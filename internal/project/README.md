@@ -232,6 +232,15 @@
 
 - This package is the one entry from names to mounts, inside a project and out: `exec`, `run`, slots, the helper and the dashboard. With a lock a name answers to its pin, then live. Without one, live.
 - Live means what is installed, completed by `module.Complete`. It reads no recipe and builds nothing.
+- A pinned build is looked up in `cnt-lock/images/` first, then in the configured roots. A live name never looks there.
+- The folder is added by resolution, not to the image search paths, so `list`, `remove` and `store` leave it out.
+- The project holds builds in `store/` only. A plain file there takes no name.
+- A plain `restore` sends a build whose name is taken to the project, never to a shared `store/`, where nobody can tell which project uses it.
+  - A project that cannot be written keeps none, so the build goes to the layer's `store/`. A checkout someone else owns still restores.
+- `cnt-lock/images/.gitignore` holds `*` and is not tracked, so a `git reset` keeps the builds.
+- `project store add` copies what the pins resolve to here, an equivalent build too, since that is what runs use.
+- It leaves out path pins, already in the project, and build dependencies no pin names.
+- `project store gc` goes by the lock, not by age. It keeps what a pin names or resolves to, and refuses a lock that pins nothing.
 - The distro a bare name expands under is one answer: the standing project's root, else the configured default.
 
 ## Where a relative path points

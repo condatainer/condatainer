@@ -31,9 +31,18 @@ func Pinned(l *lock.Lock, repository string) map[string]bool {
 }
 
 // HistoricPinned adds what every earlier version of the lock records in repository.
+func HistoricPinned(ctx context.Context, root, repository string, pinned map[string]bool) error {
+	return EachHistoricLock(ctx, root, func(l *lock.Lock) {
+		for digest := range Pinned(l, repository) {
+			pinned[digest] = true
+		}
+	})
+}
+
+// EachHistoricLock calls visit with every earlier version of the lock.
 //   - It reads the lock at each commit of HEAD's history that changed it. Another branch's locks are not read.
 //   - A shallow checkout is refused, since the commits it lacks may have pinned more.
-func HistoricPinned(ctx context.Context, root, repository string, pinned map[string]bool) error {
+func EachHistoricLock(ctx context.Context, root string, visit func(*lock.Lock)) error {
 	out, err := git(ctx, root, "rev-parse", "--is-shallow-repository")
 	if err != nil {
 		return fmt.Errorf("cannot read the git history of %s: %w", root, err)
@@ -59,9 +68,7 @@ func HistoricPinned(ctx context.Context, root, repository string, pinned map[str
 		if err != nil {
 			return fmt.Errorf("the lock at commit %s cannot be read: %w", commit[:min(12, len(commit))], err)
 		}
-		for digest := range Pinned(l, repository) {
-			pinned[digest] = true
-		}
+		visit(l)
 	}
 	return nil
 }

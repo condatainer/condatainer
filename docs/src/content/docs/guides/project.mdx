@@ -271,12 +271,21 @@ condatainer project restore
 
 Then put the reads in `data/fastq/`, and submit the workflow with the same commands as [above](#upstream-the-scripts).
 
-- An overlay that is already installed is used as it is.
+**What `restore` does:**
+
 - An overlay in a registry is downloaded. Any other is built again from the recipe or package list in `cnt-lock/`.
 - A build that needs a lot of memory or time is submitted as a job. When the jobs are done, run `restore` again to finish.
 - To restore from a private package, each person logs in with a token that may read it.
 
-To restore only some overlays, or to build from a file you downloaded yourself, see [Restore options](project-details.mdx#restore-options).
+**Where the overlays go:**
+
+- A pinned build that is already installed in any layer is used from there.
+- A missing one goes into the default [layer](layers.mdx), so your other projects can use it.
+- If its name is already taken by another build, in any layer, it goes into the [project layer](project-details.mdx#where-restore-puts-overlays), in `cnt-lock/`.
+- `-l user`, `-l extra-root` or `-l cnt-root` installs into that layer, to share between projects.
+- `-l project` keeps every missing one in the project.
+
+See [Where restore puts overlays](project-details.mdx#where-restore-puts-overlays) for more. To restore only some overlays, or to build from a file you downloaded yourself, see [Restore options](project-details.mdx#restore-options).
 
 ## Update and push
 

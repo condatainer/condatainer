@@ -305,7 +305,7 @@ func (r *Resolution) Refusal() error {
 type ResolveOptions struct {
 	// Match is which key a local copy must agree with. Empty means the lock's.
 	Match Match
-	// SearchDirs overrides the configured image roots.
+	// SearchDirs overrides the image roots. Without it a pinned build is looked up in lock.SearchDirs of the project, and a live resolve in the configured roots.
 	SearchDirs []string
 	// LiveResolve mounts what is here for a request no pin answers, as outside a
 	// project: a name by what is installed, and a file that exists. A file that
@@ -369,6 +369,10 @@ func Resolve(ctx context.Context, root string, l *lock.Lock, requests []lock.Req
 	}
 	match = match.Normalize()
 	resolve, resolveAt := opts.resolver(), opts.pathResolver()
+	pinDirs := opts.SearchDirs
+	if pinDirs == nil {
+		pinDirs = lock.SearchDirs(root)
+	}
 	resolution := &Resolution{Root: root, verified: verified}
 	host := meta.NativeArch()
 
@@ -457,7 +461,7 @@ func Resolve(ctx context.Context, root string, l *lock.Lock, requests []lock.Req
 			at = filepath.Join(root, filepath.FromSlash(suffix))
 			candidate, ok = resolveAt(at, entry.Manifest.Name, keys, match)
 		} else {
-			candidate, ok = resolve(entry.Manifest.Name, keys, match, opts.SearchDirs)
+			candidate, ok = resolve(entry.Manifest.Name, keys, match, pinDirs)
 		}
 		if !ok && request.Kind == lock.KindPath {
 			if there := Obstacle(at); there != "" && !utils.FileExists(at) {
@@ -474,7 +478,7 @@ func Resolve(ctx context.Context, root string, l *lock.Lock, requests []lock.Req
 				Pinnable:   lock.PinnableFile(at),
 				Reason: fmt.Sprintf("the file differs from the pinned %s at %s",
 					entry.Manifest.Name, short(entry.Identity.Digest())) +
-					UnusableNote(entry.Manifest.Name, at, opts.SearchDirs)})
+					UnusableNote(entry.Manifest.Name, at, pinDirs)})
 			continue
 		}
 		if !ok {
@@ -492,7 +496,7 @@ func Resolve(ctx context.Context, root string, l *lock.Lock, requests []lock.Req
 			if request.Kind == lock.KindPath {
 				absent = "not found, "
 			}
-			unusable := UnusableNote(entry.Manifest.Name, at, opts.SearchDirs)
+			unusable := UnusableNote(entry.Manifest.Name, at, pinDirs)
 			refused(Unresolved{Request: request.Key, Pin: matchedKey, Missing: true, Note: note, Unusable: unusable,
 				Restorable: !unrestorable, Unrestorable: unrestorable,
 				Reason: absent + note + unusable})

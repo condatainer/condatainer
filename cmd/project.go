@@ -76,7 +76,7 @@ func init() {
 	projectCmd.AddCommand(newProjectInitCmd(), newProjectLockCmd(), newProjectStatusCmd(), newProjectPinCmd(), newProjectUnpinCmd(),
 		newProjectIgnoreCmd(),
 		newProjectSelectDistroCmd(), newProjectSelectMatchCmd(), newProjectListCmd(), newProjectValidateCmd(),
-		newProjectRestoreCmd(), newProjectRegistryCmd())
+		newProjectRestoreCmd(), newProjectStoreCmd(), newProjectRegistryCmd())
 }
 
 // projectRoot resolves the root a command acts on — the nearest project at or

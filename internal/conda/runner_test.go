@@ -2,11 +2,18 @@ package conda
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
+
+	"github.com/condatainer/condatainer/internal/procgroup"
 )
 
 // -cNAME and -fFILE, as Micromamba also takes them, count as their long forms.
@@ -41,6 +48,46 @@ func TestInstallCreatesFreshPrefixWithNoRCAndExplicitChannels(t *testing.T) {
 	}
 	if want := []string{"pytorch", "conda-forge", "bioconda"}; !reflect.DeepEqual(channels, want) {
 		t.Fatalf("channels = %v, want %v", channels, want)
+	}
+}
+
+// Micromamba rolls back on an interrupt only, and exits with 0 after it.
+func TestAStoppedInstallRollsBackAndFails(t *testing.T) {
+	old := procgroup.HasTerminal
+	t.Cleanup(func() { procgroup.HasTerminal = old })
+	for _, terminal := range []bool{true, false} {
+		procgroup.HasTerminal = func() bool { return terminal }
+		dir := t.TempDir()
+		started, rolledBack := filepath.Join(dir, "started"), filepath.Join(dir, "rolled-back")
+		script := fmt.Sprintf("#!/bin/bash\ntrap 'sleep 0.2; ps -o pgid= -p $$ > %s; exit 0' INT\n: > %s\nfor i in {1..200}; do sleep 0.05; done\n", rolledBack, started)
+		env := &Environment{Root: dir, Micromamba: filepath.Join(dir, "micromamba"), CondarcPath: filepath.Join(dir, ".condarc")}
+		if err := os.WriteFile(env.Micromamba, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		go func() {
+			for ctx.Err() == nil {
+				if _, err := os.Stat(started); err == nil {
+					cancel()
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		}()
+		err := env.Install(ctx, []string{"-y", "python"}, IO{})
+		cancel()
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("terminal %v: err = %v, want canceled", terminal, err)
+		}
+		group, err := os.ReadFile(rolledBack)
+		if err != nil {
+			t.Errorf("terminal %v: the rollback did not finish", terminal)
+		}
+		if same := strings.TrimSpace(string(group)) == strconv.Itoa(syscall.Getpgrp()); same != terminal {
+			t.Errorf("terminal %v: in this process's group = %v", terminal, same)
+		}
+		if _, err := os.Stat(env.CondarcPath); !os.IsNotExist(err) {
+			t.Errorf("terminal %v: a stopped install saved its channels", terminal)
+		}
 	}
 }
 

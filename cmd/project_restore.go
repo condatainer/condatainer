@@ -228,8 +228,12 @@ func writeRestorePlan(w io.Writer, plan *restore.Plan, dir string, keepBuildDeps
 			}
 			skipped = append(skipped, row)
 		case step.Action == restore.ActionAdopt:
+			// A path pin is named by where it is. Another one says which layer a run takes it from.
+			if step.Destination == "" && config.LayerOfPath(step.Path) != config.LayerUnknown {
+				row.action = layerLabel(step.Path)
+			}
 			if !step.Found.Empty() {
-				row.action = utils.StyleWarning(fmt.Sprintf("(equivalent, not %s)", identityPrefix(step.Identity.Digest())))
+				row.notes = []string{utils.StyleWarning(fmt.Sprintf("(equivalent, not %s)", identityPrefix(step.Identity.Digest())))}
 			}
 			installed = append(installed, row)
 		default:

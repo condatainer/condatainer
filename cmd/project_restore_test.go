@@ -422,3 +422,18 @@ func lockBytes(t *testing.T, root string) string {
 	}
 	return string(data)
 }
+
+// An installed row names the layer the overlay is in. A path pin and a path in no layer have none.
+func TestRestorePlanNamesTheLayerOfAnInstalledOverlay(t *testing.T) {
+	root := t.TempDir()
+	kept := filepath.Join(lock.ImagesPath(root), "store", "star--2.7.11b@9f2c1ab03e55.sqf")
+	var out strings.Builder
+	writeRestorePlan(&out, &restore.Plan{Root: root, Steps: []restore.Step{
+		{Artifact: "star", Name: "star/2.7.11b", Action: restore.ActionAdopt, Path: kept},
+		{Artifact: "sam", Name: "samtools/1.22", Action: restore.ActionAdopt, Path: filepath.Join(root, "sam.sqf")},
+	}}, "", false)
+	want := "Installed: 2\n  star/2.7.11b    project layer\n  samtools/1.22\n"
+	if out.String() != want {
+		t.Errorf("plan = %q, want %q", out.String(), want)
+	}
+}

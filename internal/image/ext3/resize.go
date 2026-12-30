@@ -16,6 +16,7 @@ import (
 //   - It holds the exclusive lock from the first check to the last step, and fails if the image is in use.
 //   - Flow: fsck, grow and allocate the file if growing, resize2fs to the exact target, shrink the file if shrinking, fsck, allocate.
 //   - Sizes are compared against the ext3 filesystem, not the container file's byte size, since the two can diverge.
+//   - Once resize2fs starts, a stop takes effect only after the resize is done.
 //   - sparse leaves the image sparse. Otherwise blocks are pre-allocated to the new size, as Create does.
 //   - Without fallocate only the part added by growing is filled with zeros, before resize2fs writes its tables there. A filesystem is never overwritten.
 //   - A file that cannot be allocated goes back to its old size.
@@ -106,7 +107,10 @@ func Resize(ctx context.Context, imagePath string, newSizeMB int, sparse bool) e
 	}
 	log.Debug(fmt.Sprintf("%s to %s", action, newSize))
 	sizeArg := fmt.Sprintf("%dM", newSizeMB)
-	if err := tool.RunCommand(ctx, action, absPath, "resize2fs", "-p", absPath, sizeArg); err != nil {
+	told := context.AfterFunc(ctx, func() { log.Warn("Stopping after the resize of " + name + " is done") })
+	defer told()
+	ctx = context.WithoutCancel(ctx)
+	if err := tool.RunCommandToEnd(ctx, action, absPath, "resize2fs", "-p", absPath, sizeArg); err != nil {
 		return err
 	}
 

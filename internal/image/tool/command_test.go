@@ -72,3 +72,17 @@ func ended(pid int) bool {
 	status, err := os.ReadFile(fmt.Sprintf("/proc/%d/status", pid))
 	return err != nil || strings.Contains(string(status), "\nState:\tZ")
 }
+
+// A tool run to its end is neither killed by an ended context nor by a signal of its own.
+func TestRunCommandToEndOutlivesAStop(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	done := filepath.Join(t.TempDir(), "done")
+	err := RunCommandToEnd(ctx, "test", "", "sh", "-c", `kill -TERM $$; kill -INT $$; : > "$0"`, done)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(done); err != nil {
+		t.Errorf("the tool did not finish: %v", err)
+	}
+}

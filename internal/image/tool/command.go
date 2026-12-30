@@ -49,11 +49,28 @@ func RunCommandBound(ctx context.Context, op, path, tool string, args ...string)
 	return run(ctx, true, op, path, tool, args)
 }
 
+// RunCommandToEnd is RunCommand for a tool that must finish once it starts: ending ctx does not kill it, and it ignores SIGINT, SIGTERM and SIGHUP.
+func RunCommandToEnd(ctx context.Context, op, path, tool string, args ...string) error {
+	cmd, err := toolpath.Command(context.WithoutCancel(ctx), tool, args...)
+	if err != nil {
+		return &Error{Op: op, Path: path, Tool: tool, BaseErr: err}
+	}
+	// A shell sets them ignored, which the tool it becomes keeps.
+	cmd.Args = append([]string{"sh", "-c", `trap '' INT TERM HUP; exec "$0" "$@"`, cmd.Path}, cmd.Args[1:]...)
+	cmd.Path = "/bin/sh"
+	return wait(ctx, cmd, false, op, path, tool)
+}
+
 func run(ctx context.Context, bound bool, op, path, tool string, args []string) error {
 	cmd, err := toolpath.Command(ctx, tool, args...)
 	if err != nil {
 		return &Error{Op: op, Path: path, Tool: tool, BaseErr: err}
 	}
+	return wait(ctx, cmd, bound, op, path, tool)
+}
+
+// wait runs cmd, streaming or buffering its output as RunCommand does.
+func wait(ctx context.Context, cmd *exec.Cmd, bound bool, op, path, tool string) error {
 
 	var errBuf bytes.Buffer
 	if w := logging.WriterFromCtx(ctx); w != nil {
@@ -65,7 +82,7 @@ func run(ctx context.Context, bound bool, op, path, tool string, args []string) 
 		cmd.Stderr = &errBuf
 	}
 
-	err = start(cmd, bound)
+	err := start(cmd, bound)
 	if err == nil {
 		err = cmd.Wait()
 	}

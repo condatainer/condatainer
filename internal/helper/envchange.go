@@ -72,6 +72,7 @@ func (c *EnvChange) unmet(err error) error {
 // envSteps are the shell lines that make the environment change of opts, which the job runs before the helper.
 //   - A new overlay has the pin=true packages of pkgs pinned.
 //   - With NoProject a new overlay is created empty and filled by exec, which can ignore the project.
+//   - The job may run again, so a create is skipped when the file is there, and its packages are installed into it instead.
 func envSteps(exe string, opts RunOptions, pkgs []helperscript.Package) []string {
 	c := opts.EnvChange
 	if c == nil {
@@ -93,10 +94,16 @@ func envSteps(exe string, opts RunOptions, pkgs []helperscript.Package) []string
 	switch {
 	case c.Create:
 		create := []string{"overlay", "create", img, "-s", size, "-p", "small"}
-		if len(c.Packages) > 0 && !opts.NoProject {
+		withPackages := len(c.Packages) > 0 && !opts.NoProject
+		if withPackages {
 			create = append(append(create, "--"), c.Packages...)
 		}
-		steps = append(steps, line(create...))
+		there := "[ -e " + utils.ShellWord(img) + " ]"
+		script := there + " || exec " + line(create...)
+		if withPackages {
+			script = "if " + there + "; then exec " + inside(add...) + "; else exec " + line(create...) + "; fi"
+		}
+		steps = append(steps, jobLine("sh", "-c", script))
 		if len(c.Packages) > 0 && opts.NoProject {
 			steps = append(steps, inside(add...))
 		}

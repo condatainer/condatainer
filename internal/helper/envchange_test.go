@@ -10,6 +10,7 @@ import (
 
 	"github.com/condatainer/condatainer/internal/helper/helperscript"
 	"github.com/condatainer/condatainer/internal/runtime/container"
+	"github.com/condatainer/condatainer/internal/utils"
 )
 
 func TestEnvSteps(t *testing.T) {
@@ -21,11 +22,11 @@ func TestEnvSteps(t *testing.T) {
 		"nothing": {RunOptions{EnvImg: "/w/env.img"}, nil},
 		"create with packages": {
 			RunOptions{EnvImg: "/w/env.img", EnvChange: &EnvChange{Create: true, SizeMB: 100, Packages: []string{"r-base>=4"}}},
-			[]string{"overlay create /w/env.img -s 100M -p small -- 'r-base>=4'", "exec -w -o /w/env.img -- bash -c 'mm pin add r-base'"},
+			[]string{`SH if [ -e /w/env.img ]; then exec CNTBIN exec -w -o /w/env.img -- CNT env install -y 'r-base>=4'; else exec CNTBIN overlay create /w/env.img -s 100M -p small -- 'r-base>=4'; fi`, "exec -w -o /w/env.img -- bash -c 'mm pin add r-base'"},
 		},
 		"create outside the project": {
 			RunOptions{EnvImg: "/w/env.img", NoProject: true, EnvChange: &EnvChange{Create: true, SizeMB: 100, Packages: []string{"jq"}}},
-			[]string{"overlay create /w/env.img -s 100M -p small", "exec --no-project -w -o /w/env.img -- CNT env install -y jq", "exec --no-project -w -o /w/env.img -- bash -c 'mm pin add r-base'"},
+			[]string{`SH [ -e /w/env.img ] || exec CNTBIN overlay create /w/env.img -s 100M -p small`, "exec --no-project -w -o /w/env.img -- CNT env install -y jq", "exec --no-project -w -o /w/env.img -- bash -c 'mm pin add r-base'"},
 		},
 		"resize then add": {
 			RunOptions{EnvImg: "/w/env.img", EnvChange: &EnvChange{SizeMB: 200, Packages: []string{"jq"}}},
@@ -38,7 +39,13 @@ func TestEnvSteps(t *testing.T) {
 			continue
 		}
 		for i, want := range tc.want {
-			want = "cnt " + strings.Replace(want, "CNT", container.BoundExecPath, 1)
+			script, isShell := strings.CutPrefix(want, "SH ")
+			if isShell {
+				script = strings.ReplaceAll(strings.Replace(script, "CNT env", container.BoundExecPath+" env", 1), "CNTBIN", "cnt")
+				want = "sh -c " + utils.ShellWord(script)
+			} else {
+				want = "cnt " + strings.Replace(want, "CNT", container.BoundExecPath, 1)
+			}
 			if got[i] != want {
 				t.Errorf("%s step %d = %q, want %q", name, i, got[i], want)
 			}
@@ -112,5 +119,35 @@ func TestAFailedStepKeepsTheHelperFromStarting(t *testing.T) {
 	}
 	if !strings.Contains(got, "first") || !strings.Contains(got, "done --exit-code 7") || strings.Contains(got, "third") || strings.Contains(got, "\nhelper") {
 		t.Errorf("events:\n%s", got)
+	}
+}
+
+// A job that runs again finds the overlay it created, and installs into it instead of creating over it.
+func TestEnvStepsCreateRunsTwice(t *testing.T) {
+	dir := t.TempDir()
+	calls, exe := filepath.Join(dir, "calls"), filepath.Join(dir, "cnt")
+	img := filepath.Join(dir, "my env.img")
+	fake := "#!/bin/sh\necho \"$1 $2\" >> " + utils.ShellWord(calls) + "\n[ \"$2\" != create ] || touch \"$3\"\n"
+	if err := os.WriteFile(exe, []byte(fake), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		change EnvChange
+		want   string
+	}{
+		{EnvChange{Create: true, SizeMB: 10, Packages: []string{"jq"}}, "overlay create\nexec -w\n"},
+		{EnvChange{Create: true, SizeMB: 10}, "overlay create\n"},
+	} {
+		os.Remove(img)
+		os.Remove(calls)
+		step := envSteps(exe, RunOptions{EnvImg: img, EnvChange: &tc.change}, nil)[0]
+		for range 2 {
+			if out, err := exec.Command("sh", "-c", step).CombinedOutput(); err != nil {
+				t.Fatalf("%s: %v: %s", step, err, out)
+			}
+		}
+		if got, err := os.ReadFile(calls); err != nil || string(got) != tc.want {
+			t.Errorf("packages %v: ran %q, err = %v, want %q", tc.change.Packages, got, err, tc.want)
+		}
 	}
 }

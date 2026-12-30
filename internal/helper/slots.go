@@ -23,10 +23,10 @@ type SlotMount struct {
 // ResolveSlots binds the helper's slots from values, written SLOT=OVERLAY, and resolves each to an overlay file.
 //   - A slot with no default and no value is a *mount.UnboundError.
 //   - The line of the distro is taken, and a closed list completes a value against its choices, preferring one the project pins, as mount.Bind does.
-//   - A missing overlay is built before the job starts, as for a required #DEP:. An optional slot is never built, and one whose overlay is not installed is skipped.
-//   - Each overlay is checked for the variables and commands its slot needs, and two slots may not export one variable differently.
+//   - A missing overlay is added to prep for the job to install, as for a required #DEP:. An optional slot is never built, and one whose overlay is not installed is skipped.
+//   - Each installed overlay is checked for the variables and commands its slot needs, and two slots may not export one variable differently.
 //   - The mounts come in the order the slots are declared. A slot left unbound or skipped mounts nothing.
-func ResolveSlots(ctx context.Context, cwd string, decls []mount.Decl, values []string, noProject bool) ([]SlotMount, error) {
+func ResolveSlots(ctx context.Context, cwd string, decls []mount.Decl, values []string, noProject bool, prep *Preparation) ([]SlotMount, error) {
 	if len(decls) == 0 && len(values) == 0 {
 		return nil, nil
 	}
@@ -52,12 +52,25 @@ func ResolveSlots(ctx context.Context, cwd string, decls []mount.Decl, values []
 	// An optional slot resolves from what is installed, with nothing built. The rest are built when missing, as a required #DEP: is.
 	logger := logging.FromContext(ctx)
 	paths := make([]string, len(bound))
+	standing, err := standingFor(cwd, noProject)
+	if err != nil {
+		return nil, err
+	}
 	var toBuild []int
 	var buildNames []string
 	for i, b := range bound {
 		if !b.Optional {
 			toBuild, buildNames = append(toBuild, i), append(buildNames, b.Request())
 			continue
+		}
+		// A pinned one absent here is restored, also for an optional slot.
+		if standing != nil {
+			if paths[i], err = prep.restorable(ctx, standing, cwd, b.Request()); err != nil {
+				return nil, err
+			}
+			if paths[i] != "" {
+				continue
+			}
 		}
 		found, err := ResolveOptionalOverlays(ctx, cwd, []string{b.Request()}, noProject)
 		if err != nil {
@@ -70,7 +83,7 @@ func ResolveSlots(ctx context.Context, cwd string, decls []mount.Decl, values []
 		logger.Info(fmt.Sprintf("slot %s: %s is not installed, skipped", b.Name, b.Requested), "kind", "note")
 	}
 	if len(toBuild) > 0 {
-		got, err := CheckRequiredOverlays(ctx, cwd, buildNames, noProject)
+		got, err := CheckRequiredOverlays(ctx, cwd, buildNames, noProject, prep)
 		if err != nil {
 			return nil, err
 		}
@@ -87,11 +100,14 @@ func ResolveSlots(ctx context.Context, cwd string, decls []mount.Decl, values []
 			continue
 		}
 		r := mount.Resolved{Binding: b, Path: paths[i]}
-		name, err := mount.Check(r)
-		if err != nil {
-			return nil, err
+		// One the job installs has no file to check yet, and is known by its name.
+		name := paths[i]
+		if utils.FileExists(paths[i]) {
+			if name, err = mount.Check(r); err != nil {
+				return nil, err
+			}
+			resolved = append(resolved, r)
 		}
-		resolved = append(resolved, r)
 		mounts = append(mounts, SlotMount{Binding: b, Name: name, Path: paths[i]})
 		mounted, mountedRequests = append(mounted, b), append(mountedRequests, requests[i])
 	}

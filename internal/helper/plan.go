@@ -39,6 +39,8 @@ type RunPlan struct {
 	// Given is what history records: the values given, without the ones equal to their default.
 	Given        map[string]string
 	ContainerCmd string
+	// Prepare is what the job installs before the helper.
+	Prepare Preparation
 	// Steps are the commands the job runs before the helper.
 	Steps []string
 	// URLMode is how the run's link reaches the app, fixed at submit.
@@ -180,11 +182,11 @@ func (e *ErrEnvMissing) Error() string {
 }
 
 // PlanRun validates and resolves opts into a RunPlan without any user I/O. The caller fills opts first: its flags, a rerun and the saved defaults.
-//   - It restores the missing pins and builds the missing names before it resolves them.
+//   - It installs nothing: the job restores the missing pins and creates the missing names. One the job may not install is an *ErrNotPreparable.
 //   - Returns typed errors (*ErrMissingValues, *ErrSingletonRunning, *ErrEnvInUse, *ErrEnvMissing, *ErrMissingPackages) so callers can react contextually.
 //   - Other errors are plain.
 //   - A relative environment overlay is read from opts.CWD, where the job reads it.
-//   - The checks run in this order: params and slots with no value, the pins, the env overlay and its packages, then the overlays that are built when missing.
+//   - The checks run in this order: params and slots with no value, the env overlay and its packages, then the overlays and the root.
 //   - A missing env overlay is found beside missing values, in *ErrMissingValues.Env.
 //   - On an error after the script is read, the plan comes back beside it with what was resolved so far: the options, the header, the resources and the parameters, and the slots that bound, which name no overlay yet.
 func PlanRun(ctx context.Context, opts RunOptions) (*RunPlan, error) {
@@ -282,13 +284,17 @@ func PlanRun(ctx context.Context, opts RunOptions) (*RunPlan, error) {
 		return plan, err
 	}
 
-	if err := RestorePins(ctx, h, opts); err != nil {
-		return plan, err
-	}
-
-	envMounts, err := envPins(ctx, opts.CWD, opts.EnvImg, opts.NoProject)
+	// A pinned env.sqf the job restores cannot be read now, so neither can its packages.
+	var prep Preparation
+	restoresEnv, err := prepareEnv(ctx, cwd, opts.EnvImg, opts.NoProject, &prep)
 	if err != nil {
 		return plan, err
+	}
+	var envMounts []project.Mount
+	if !restoresEnv {
+		if envMounts, err = envPins(ctx, opts.CWD, opts.EnvImg, opts.NoProject); err != nil {
+			return plan, err
+		}
 	}
 	for _, m := range envMounts {
 		noteUnpinned(ctx, m.Written, m)
@@ -316,18 +322,20 @@ func PlanRun(ctx context.Context, opts RunOptions) (*RunPlan, error) {
 		return plan, envMissing(h, opts.EnvImg, cwd)
 	}
 
-	if err := opts.EnvChange.unmet(CheckHelperPackages(h.Packages, opts.EnvImg)); err != nil {
-		return plan, err
+	if !restoresEnv {
+		if err := opts.EnvChange.unmet(CheckHelperPackages(h.Packages, opts.EnvImg)); err != nil {
+			return plan, err
+		}
 	}
 
 	opts.ExtraBinds = append(opts.ExtraBinds, h.Binds...)
 
 	userOverlays := opts.Overlays
-	namedOverlays, err := CheckRequiredOverlays(ctx, cwd, depDecls(h.Deps, false), opts.NoProject)
+	namedOverlays, err := CheckRequiredOverlays(ctx, cwd, depDecls(h.Deps, false), opts.NoProject, &prep)
 	if err != nil {
 		return plan, err
 	}
-	optional, err := ResolveOptionalOverlays(ctx, cwd, depDecls(h.Deps, true), opts.NoProject)
+	optional, err := prep.optionalOverlays(ctx, cwd, depDecls(h.Deps, true), opts.NoProject)
 	if err != nil {
 		return plan, err
 	}
@@ -338,7 +346,7 @@ func PlanRun(ctx context.Context, opts RunOptions) (*RunPlan, error) {
 		}
 		logger.Info("Optional overlay mounted", "overlay", o.Name, "path", o.Path)
 	}
-	slots, err := ResolveSlots(ctx, cwd, h.Slots, opts.Slots, opts.NoProject)
+	slots, err := ResolveSlots(ctx, cwd, h.Slots, opts.Slots, opts.NoProject, &prep)
 	if err != nil {
 		return plan, err
 	}
@@ -351,7 +359,11 @@ func PlanRun(ctx context.Context, opts RunOptions) (*RunPlan, error) {
 		return plan, ErrNoWalltime
 	}
 
-	if err := checkRoot(ctx, cwd, opts.NoProject); err != nil {
+	if err := prepareRoot(ctx, cwd, opts.NoProject, &prep); err != nil {
+		return plan, err
+	}
+	plan.Prepare = prep
+	if err := prep.check(ctx); err != nil {
 		return plan, err
 	}
 	containerCmd, err := buildCondatainerCmd(opts, plan.Spec)
@@ -363,7 +375,7 @@ func PlanRun(ctx context.Context, opts RunOptions) (*RunPlan, error) {
 	if err != nil {
 		return plan, fmt.Errorf("could not locate condatainer binary: %w", err)
 	}
-	plan.Steps = envSteps(exe, opts, h.Packages)
+	plan.Steps = append(prep.steps(exe, opts.NoProject), envSteps(exe, opts, h.Packages)...)
 
 	plan.Options = opts
 	plan.UserOverlays = userOverlays

@@ -44,8 +44,8 @@ Runs the lifecycle of a helper service job: resolve params, check overlays, subm
 
 ## Check order
 
-- Slots and parameters with no value are found before any overlay is restored or built, so a run that cannot start builds nothing.
-- `RestorePins` runs before the env check, and the env check before any overlay is built.
+- Slots and parameters with no value are found before any overlay is looked for.
+- The env check runs before any overlay is looked for.
 - `PlanRun` returns the plan resolved so far beside its error. The table is drawn from it.
 
 ## Saved config
@@ -128,14 +128,18 @@ Runs the lifecycle of a helper service job: resolve params, check overlays, subm
   - It matters between two `os` overlays: `dpkg` reads the status file of the topmost, so an `r` slot is written before `r-build-essential` to leave the packages that one installed visible.
 - Standing in a project, a name resolves as `exec -o` does, and a helper never adds a pin.
 - A name nothing installed answers is built as it is outside a project.
-- A pinned overlay or `env.sqf` that is not on this machine is restored before the launch, with what it depends on and the project's root.
+- The job installs what is missing, so a login node or a web server builds nothing.
+  - A data overlay, a build that runs as a job and one that asks for input refuse the launch, with the command to run first. A data overlay is slow even to download.
+  - No job chain builds them for the helper.
+  - The job's installs wait for another run that makes the same overlay.
+  - A slot's variables and commands are not checked for an overlay the job installs.
+- A pinned overlay or `env.sqf` that is not on this machine is restored by the job, with what it depends on and the project's root.
+  - The packages of an `env.img` over a missing `env.sqf` cannot be read, so they are not checked.
   - No version is picked again and the lock is not changed.
-  - One `project restore` supplies them all, run as `create` is for a missing name.
-  - It gets no input, since a launch asks nothing for it. A rebuild that asks is skipped, and the launch stops.
-  - A changed file, and a pin no restore can supply, stop the launch before anything is restored.
-  - No job chain starts the helper after a submitted rebuild.
-- A named overlay is a fixed requirement. It is built without a prompt.
-- A line with `min=` or `max=` takes the newest installed release in its range. Missing, the newest release a source offers in range is built, as `create --needed-by` builds one, a bare name under the distro.
+  - One `project restore` supplies them all.
+  - A changed file, and a pin no restore can supply, stop the launch.
+- A named overlay is a fixed requirement. It is installed without a prompt.
+- A line with `min=` or `max=` takes the newest installed release in its range. Missing, the newest release a source offers in range is installed, as `create --needed-by` picks one, a bare name under the distro.
 - A line with `type=` takes only an overlay of that type, and a missing one is built from a recipe of that type.
   - The `create` it starts runs at the launch's directory and carries `--no-project`, or it could expand a name under another distro than the one that looked for it.
 - An `optional=true` line is mounted when an installed overlay satisfies it, and skipped otherwise.

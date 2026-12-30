@@ -97,6 +97,16 @@ func PrintLaunchSpec(w io.Writer, plan *helper.RunPlan, problem error, saved []s
 		add("Overlay", strings.Join(overlays, ", "), "")
 	}
 
+	prepare := plan.Prepare
+	var installs []string
+	if prepare.Base != "" {
+		installs = append(installs, prepare.Base)
+	}
+	installs = append(append(installs, prepare.Pins...), prepare.Overlays...)
+	if len(installs) > 0 {
+		add("Job installs", strings.Join(installs, ", "), "")
+	}
+
 	var missing *helper.ErrMissingValues
 	errors.As(problem, &missing)
 	for _, d := range helper.SlotsAt(plan.Header.Slots, opts.CWD) {

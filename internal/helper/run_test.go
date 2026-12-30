@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/catalog"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/notation"
@@ -25,11 +26,11 @@ import (
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
-// checkAndInstallNamedOverlays resolves a bare, distro-unprefixed name
+// CheckRequiredOverlays resolves a bare, distro-unprefixed name
 // against what's already installed via catalog.SolveName, with no build and
 // no "condatainer create" subprocess when a local overlay already satisfies
 // it.
-func TestCheckAndInstallNamedOverlaysReusesInstalled(t *testing.T) {
+func TestCheckRequiredOverlaysReusesInstalled(t *testing.T) {
 	recipesRoot := t.TempDir()
 	write := func(rel, body string) {
 		p := filepath.Join(recipesRoot, filepath.FromSlash(rel))
@@ -61,13 +62,17 @@ func TestCheckAndInstallNamedOverlaysReusesInstalled(t *testing.T) {
 		config.ResetCatalog()
 	})
 
-	paths, err := checkAndInstallNamedOverlays(context.Background(), []string{"rstudio-server"}, "ubuntu24", t.TempDir(), false)
+	var prep Preparation
+	paths, err := CheckRequiredOverlays(context.Background(), t.TempDir(), []string{"rstudio-server"}, false, &prep)
 	if err != nil {
-		t.Fatalf("checkAndInstallNamedOverlays: %v", err)
+		t.Fatalf("CheckRequiredOverlays: %v", err)
 	}
 	want := filepath.Join(imagesDir, installedName)
 	if len(paths) != 1 || paths[0] != want {
 		t.Errorf("paths = %v, want [%s] — should reuse the installed overlay with no build", paths, want)
+	}
+	if len(prep.Overlays) != 0 {
+		t.Errorf("the job would create %v", prep.Overlays)
 	}
 }
 
@@ -450,13 +455,14 @@ func TestNewHelperRunRecordsNoProject(t *testing.T) {
 	}
 }
 
-// The create a launch starts carries the launch's --no-project, and the root check then reads no project.
+// The creates of the job carry the launch's --no-project, and the root is then found with no project read.
 func TestNoProjectReachesCreateAndTheRootCheck(t *testing.T) {
-	if got := createArgs([]string{"samtools/1.24"}, true); !slices.Equal(got, []string{"create", "--no-project", "samtools/1.24"}) {
-		t.Errorf("createArgs = %v", got)
-	}
-	if got := createArgs([]string{"samtools/1.24"}, false); !slices.Equal(got, []string{"create", "samtools/1.24"}) {
-		t.Errorf("createArgs = %v", got)
+	prep := Preparation{Base: "ubuntu24/base", Overlays: []string{"samtools/1.24"}}
+	for noProject, want := range map[bool]string{true: "create --wait --no-submit --no-project ", false: "create --wait --no-submit "} {
+		got := prep.steps("cnt", noProject)
+		if len(got) != 2 || got[0] != "cnt "+want+"ubuntu24/base" || got[1] != "cnt "+want+"samtools/1.24" {
+			t.Errorf("steps = %q", got)
+		}
 	}
 	root := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, "cnt-lock"), 0o755); err != nil {
@@ -465,11 +471,11 @@ func TestNoProjectReachesCreateAndTheRootCheck(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "cnt-lock", "lock.json"), []byte("{"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	read := checkRoot(context.Background(), root, false)
+	read := prepareRoot(context.Background(), root, false, &Preparation{})
 	if read == nil {
 		t.Fatal("a broken lock was not read")
 	}
-	if err := checkRoot(context.Background(), root, true); err != nil && err.Error() == read.Error() {
+	if err := prepareRoot(context.Background(), root, true, &Preparation{}); err != nil && err.Error() == read.Error() {
 		t.Errorf("--no-project read the project: %v", err)
 	}
 }
@@ -548,12 +554,32 @@ func TestAppendEventCreatesAPrivateFile(t *testing.T) {
 	}
 }
 
-// The helper restores the pins it needs as arguments, after --, so a key is never read as a flag.
-func TestRestoreArgsPassesKeysAfterTheSeparator(t *testing.T) {
-	got := restoreArgs("/proj", []string{"star/2.7.11b", "path:data/g.sqf", "-odd"})
-	want := []string{"project", "restore", "--project", "/proj", "--", "star/2.7.11b", "path:data/g.sqf", "-odd"}
+// The job restores pins it names after --, so a key is never read as a flag, and before it creates the other overlays.
+func TestPreparationRestoresPinsBeforeCreating(t *testing.T) {
+	prep := Preparation{Root: "/proj", Pins: []string{"star/2.7.11b", "path:data/g.sqf", "-odd"}, Overlays: []string{"jq"}}
+	got := prep.steps("cnt", false)
+	want := []string{"cnt project restore --project /proj --wait --no-submit -- star/2.7.11b path:data/g.sqf -odd", "cnt create --wait --no-submit jq"}
 	if !slices.Equal(got, want) {
-		t.Errorf("restoreArgs = %q, want %q", got, want)
+		t.Errorf("steps = %q, want %q", got, want)
+	}
+}
+
+// A data overlay, a job build and a build that asks are not for the job to install.
+func TestJobBlock(t *testing.T) {
+	for name, tc := range map[string]struct {
+		kind        artifact.Type
+		inJob, asks bool
+		blocked     bool
+	}{
+		"app":           {kind: artifact.TypeApp},
+		"os":            {kind: artifact.TypeOS},
+		"data":          {kind: artifact.TypeData, blocked: true},
+		"a job build":   {kind: artifact.TypeApp, inJob: true, blocked: true},
+		"one that asks": {kind: artifact.TypeApp, asks: true, blocked: true},
+	} {
+		if why := jobBlock(tc.kind, tc.inJob, tc.asks); (why != "") != tc.blocked {
+			t.Errorf("%s: %q", name, why)
+		}
 	}
 }
 

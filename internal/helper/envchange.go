@@ -78,13 +78,7 @@ func envSteps(exe string, opts RunOptions, pkgs []helperscript.Package) []string
 		return nil
 	}
 	img := filepath.Clean(opts.EnvImg)
-	line := func(args ...string) string {
-		words := []string{utils.ShellWord(exe)}
-		for _, a := range args {
-			words = append(words, utils.ShellWord(a))
-		}
-		return strings.Join(words, " ")
-	}
+	line := func(args ...string) string { return jobLine(exe, args...) }
 	inside := func(command ...string) string {
 		args := []string{"exec"}
 		if opts.NoProject {

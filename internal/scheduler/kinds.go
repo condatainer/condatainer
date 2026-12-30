@@ -25,12 +25,17 @@ type Kind struct {
 	MultiRank      bool // a job can have more than one rank
 	LogsIntoFolder bool // a log path that is a folder gets a file of the scheduler's own
 
-	parse        func(path string, lines []string) (*ScriptSpecs, error)
+	parse        func(path string, lines []string, h Host) (*ScriptSpecs, error)
 	parseOnly    string              // the only file extension parse reads, "" for every script
 	prefix       string              // starts its directives, "" when a script holds none
 	controlFlags map[string][]string // the directive flags that set each job control header
 	dependencies []string            // the Dependency types it can express
 	script       scriptParts         // what its job scripts add to the shared text
+}
+
+// Host is what a reader or a writer of directives knows of the scheduler here.
+type Host struct {
+	Bin string // the path of its submit command, "" when it is not this machine's scheduler
 }
 
 // InsideJob reports whether this process runs in a job of this scheduler.

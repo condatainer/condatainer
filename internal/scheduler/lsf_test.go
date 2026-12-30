@@ -22,12 +22,20 @@ func newTestLsfClient() *lsfClient {
 	}
 }
 
-// lsfSite sets how the site reads a plain rusage[mem=X] for the test: for each task, or for each host.
+// lsfSite makes this machine an LSF host whose bparams says what a plain rusage[mem=X] is for: each task, or each host.
 func lsfSite(t *testing.T, perTask bool) {
 	t.Helper()
-	old := lsfReservesPerTask
-	lsfReservesPerTask = func() bool { return perTask }
-	t.Cleanup(func() { lsfReservesPerTask = old })
+	answer := "N"
+	if perTask {
+		answer = "Y"
+	}
+	dir := t.TempDir()
+	for name, body := range map[string]string{"bsub": ":", "bparams": "echo '    RESOURCE_RESERVE_PER_TASK = " + answer + "'"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/bash\n"+body+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", dir)
 }
 
 // Test that scheduler uses outputDir for log files
@@ -68,7 +76,7 @@ func TestLsfArrayLimitFollowsTheIndexList(t *testing.T) {
 		got, err := lsfDirectives(&JobSpec{
 			Specs: &ScriptSpecs{Control: RuntimeConfig{JobName: "a"}},
 			Array: &ArraySpec{Count: 5, Limit: limit},
-		})
+		}, Host{})
 		if err != nil || !slices.Contains(got, want) {
 			t.Errorf("limit %d: %q, %v, want %s", limit, got, err, want)
 		}

@@ -166,7 +166,7 @@ func CurrentJobResources() *ResourceSpec {
 
 // resourcesFromExports reads the CNT_ variables back into a ResourceSpec.
 //   - CNT_NCPU marks them as present.
-//   - They are the CPUs, the memory and the GPUs.
+//   - They are the CPUs and the memory. The GPUs are not exported, so the job's own variables give them.
 func resourcesFromExports() *ResourceSpec {
 	cpus := exportedInt("NCPU")
 	if cpus == nil {
@@ -176,8 +176,10 @@ func resourcesFromExports() *ResourceSpec {
 	if mem := exportedInt64("MEM"); mem != nil {
 		res.MemPerNodeMB = *mem
 	}
-	if n := jobGpuCount(); n != nil && *n > 0 {
-		res.Gpu = &GpuSpec{Count: *n}
+	if k := JobKind(); k != nil {
+		if job := k.Resources(); job != nil {
+			res.Gpu = job.Gpu
+		}
 	}
 	return res
 }

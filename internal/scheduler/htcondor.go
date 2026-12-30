@@ -72,7 +72,7 @@ func jobAdInt(attrs ...string) (int64, bool) {
 // parseHTCondor reads a submit file, in its own key = value lines.
 //   - ScriptPath is the executable it names. A relative one is resolved against initialdir, else against the current directory.
 //   - A line that is neither read nor replaced goes to RemainingFlags, and so to the job.
-func parseHTCondor(path string, lines []string) (*ScriptSpecs, error) {
+func parseHTCondor(path string, lines []string, _ Host) (*ScriptSpecs, error) {
 	lines, queue := submitStatements(lines)
 	warnReplacedSubmitLines(path, lines, queue)
 	executable, initialDir := extractHTCondorHeader(lines)
@@ -469,7 +469,7 @@ func htcondorSubmitFile(job *JobSpec, script string) []byte {
 // htcondorJobResources reads what the slot gave the job from its job ad, $_CONDOR_JOB_AD.
 //   - HTCondor sets no variable with the request. The job ad holds it.
 //   - CpusProvisioned and MemoryProvisioned (MiB) are what the slot gave, which may be more than requested. RequestCpus and RequestMemory are read without them.
-//   - The GPUs are GpusProvisioned (jobGpuCount).
+//   - The GPUs are GpusProvisioned. HTCondor sets CUDA_VISIBLE_DEVICES=10000 in a job without GPUs, to hide them.
 //   - A vanilla job is one rank on one node, so Nodes and RanksPerNode are not set.
 //   - https://htcondor.readthedocs.io/en/latest/users-manual/env-of-job.html
 func htcondorJobResources() *ResourceSpec {
@@ -483,8 +483,8 @@ func htcondorJobResources() *ResourceSpec {
 	if n, ok := jobAdInt("MemoryProvisioned", "RequestMemory"); ok && n > 0 {
 		res.MemPerNodeMB = n
 	}
-	if n := jobGpuCount(); n != nil && *n > 0 {
-		res.Gpu = &GpuSpec{Count: *n}
+	if n, ok := jobAdInt("GpusProvisioned", "RequestGPUs"); ok && n > 0 {
+		res.Gpu = &GpuSpec{Count: int(n)}
 	}
 	return res
 }

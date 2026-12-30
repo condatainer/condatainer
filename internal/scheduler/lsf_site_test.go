@@ -19,7 +19,7 @@ func lsfLines(t *testing.T, lines ...string) ([]string, *ScriptSpecs) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := lsfDirectives(&JobSpec{Specs: specs})
+	got, err := lsfDirectives(&JobSpec{Specs: specs}, hostFor(lsfKind))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,6 +61,21 @@ func TestLsfMemoryIsInTheTermsOfTheSite(t *testing.T) {
 				t.Errorf("memory per node = %d, want %d", specs.Spec.GetMemPerNodeMB(), tc.perNode)
 			}
 		})
+	}
+}
+
+// The site is asked beside the submit command, and only on a machine that has LSF.
+func TestLsfSiteIsAskedOnItsOwnHost(t *testing.T) {
+	lsfSite(t, true)
+	h := hostFor(lsfKind)
+	if h.Bin == "" || !lsfReservesPerTask(h) {
+		t.Errorf("host %+v: the answer of its bparams is not read", h)
+	}
+	if other := hostFor(slurmKind); other.Bin != "" {
+		t.Errorf("Slurm has a submit command on an LSF host: %+v", other)
+	}
+	if lsfReservesPerTask(Host{}) {
+		t.Error("a machine without LSF reserves for each task")
 	}
 }
 

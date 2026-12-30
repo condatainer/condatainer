@@ -35,22 +35,25 @@ func lsfConf(key string) string {
 
 var lsfPerTaskRe = regexp.MustCompile(`(?m)^\s*RESOURCE_RESERVE_PER_TASK\s*=\s*[Yy]`)
 
-// lsfReservesPerTask is askLsfReservesPerTask, asked once. It is set in init, since the kinds findHost searches refer to it.
-var lsfReservesPerTask func() bool
+// lsfPerTask is what each bparams said, by its path.
+var lsfPerTask sync.Map
 
-func init() { lsfReservesPerTask = sync.OnceValue(askLsfReservesPerTask) }
-
-// askLsfReservesPerTask reports whether a plain rusage[mem=X] is X for each task at this site, not X for each host.
-// It is per host, the default of LSF, when the site cannot be asked.
-func askLsfReservesPerTask() bool {
-	h, err := findHost()
-	if err != nil || h.kind.Type != SchedulerLSF {
+// lsfReservesPerTask reports whether a plain rusage[mem=X] is X for each task at this site, not X for each host.
+//   - The site is asked once, with the bparams beside the submit command.
+//   - It is per host, the default of LSF, when the site cannot be asked.
+func lsfReservesPerTask(h Host) bool {
+	if h.Bin == "" {
 		return false
 	}
-	bin := siblingBin(h.bin, "bparams")
+	bin := siblingBin(h.Bin, "bparams")
 	if bin == "" {
 		return false
 	}
+	if perTask, ok := lsfPerTask.Load(bin); ok {
+		return perTask.(bool)
+	}
 	out, err := runCommand(context.Background(), "LSF", "query-parameters", bin, "-a")
-	return err == nil && lsfPerTaskRe.Match(out)
+	perTask := err == nil && lsfPerTaskRe.Match(out)
+	lsfPerTask.Store(bin, perTask)
+	return perTask
 }

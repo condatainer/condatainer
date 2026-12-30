@@ -20,7 +20,7 @@ import (
 //   - The IDs and the index are shell text that the job expands.
 type scriptParts struct {
 	ext        string                                   // the extension of the script
-	directives func(*JobSpec) ([]string, error)         // its directives without the prefix, nil when a script holds none
+	directives func(*JobSpec, Host) ([]string, error)   // its directives without the prefix, nil when a script holds none
 	submitFile func(job *JobSpec, script string) []byte // the .sub file that is submitted in place of the script, nil for none
 	exports    func(*ResourceSpec) *ResourceSpec        // the resources the script exports, nil for the job's own
 	setWorkDir bool                                     // the script changes into the working directory, since no directive does
@@ -106,7 +106,7 @@ func jobScriptText(k *Kind, job *JobSpec, dir, name string, separateLogs bool, f
 
 	fmt.Fprintln(w, "#!/bin/bash")
 	if parts.directives != nil {
-		lines, err := parts.directives(job)
+		lines, err := parts.directives(job, hostFor(k))
 		if err != nil {
 			return nil, err
 		}

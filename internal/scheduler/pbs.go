@@ -190,7 +190,7 @@ func parsePbsWalltime(value string) (time.Duration, error) {
 }
 
 // parsePbs reads the directives of a script.
-func parsePbs(scriptPath string, lines []string) (*ScriptSpecs, error) {
+func parsePbs(scriptPath string, lines []string, _ Host) (*ScriptSpecs, error) {
 	lines = headerLines(scriptPath, lines, pbsDirectiveLines)
 	return parseScript(scriptPath, lines, pbsDirectiveLines, parsePbsControl, parsePbsResources)
 }
@@ -494,7 +494,7 @@ func parsePbsResource(res string, rs *ResourceSpec) (used bool, err error) {
 }
 
 // pbsDirectives are the #PBS lines of a job, without the prefix.
-func pbsDirectives(job *JobSpec) ([]string, error) {
+func pbsDirectives(job *JobSpec, _ Host) ([]string, error) {
 	specs := job.Specs
 	if len(specs.Control.ExcludedNodes()) > 0 {
 		return nil, fmt.Errorf("%w: PBS has no directive for it; exclude no node, and leave scheduler.exclude_nodes empty", ErrExcludeNodesUnsupported)
@@ -772,8 +772,6 @@ func pbsJobResources() *ResourceSpec {
 		res.CpusPerRank = *v
 	}
 
-	if n := jobGpuCount(); n != nil && *n > 0 {
-		res.Gpu = &GpuSpec{Count: *n}
-	}
+	res.Gpu = cudaGpus()
 	return res
 }

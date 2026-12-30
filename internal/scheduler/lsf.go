@@ -43,9 +43,10 @@ var lsfKind = &Kind{
 }
 
 // parseLsf reads the directives of a script.
-func parseLsf(scriptPath string, lines []string) (*ScriptSpecs, error) {
+func parseLsf(scriptPath string, lines []string, h Host) (*ScriptSpecs, error) {
 	lines = headerLines(scriptPath, lines, lsfDirectiveLines)
-	return parseScript(scriptPath, lines, lsfDirectiveLines, parseLsfControl, parseLsfResources)
+	resources := func(directives []string) (*ResourceSpec, []string, error) { return parseLsfResources(directives, h) }
+	return parseScript(scriptPath, lines, lsfDirectiveLines, parseLsfControl, resources)
 }
 
 var lsfDirectiveRe = regexp.MustCompile(`^\s*#BSUB\s+(.+)$`)
@@ -122,9 +123,9 @@ type lsfSpanInfo struct {
 //   - X for each host is the memory per node. So is any X without -n, since the tasks are not known.
 //   - X for each task is divided over the CPUs of a task. A task is one CPU, or T with affinity[core(T)].
 //   - X for the job is divided over its nodes, or over its tasks when LSF chooses the nodes.
-func (span lsfSpanInfo) setMemory(rs *ResourceSpec, hasN bool) {
+func (span lsfSpanInfo) setMemory(rs *ResourceSpec, hasN bool, h Host) {
 	per := span.memPer
-	if per == "" && lsfReservesPerTask() {
+	if per == "" && lsfReservesPerTask(h) {
 		per = "task"
 	}
 	cpus := int64(max(span.cores, 1))
@@ -147,7 +148,7 @@ var lsfAffinityRe = regexp.MustCompile(`affinity\[core\((\d+)\)\]`)
 // parseLsfResources consumes resource fields from the directive list using a two-pass
 // approach so that -n semantics can be resolved after all -R span/affinity info is known.
 // Returns nil, all directives and the reason on any parse failure (unparsed).
-func parseLsfResources(directives []string) (*ResourceSpec, []string, error) {
+func parseLsfResources(directives []string, h Host) (*ResourceSpec, []string, error) {
 	defaults := GetSpecDefaults()
 	rs := &ResourceSpec{
 		CpusPerRank:  defaults.CpusPerRank,
@@ -252,7 +253,7 @@ func parseLsfResources(directives []string) (*ResourceSpec, []string, error) {
 		}
 	}
 	if span.memMB > 0 {
-		span.setMemory(rs, hasN)
+		span.setMemory(rs, hasN, h)
 	}
 
 	return rs, remaining, nil
@@ -472,7 +473,7 @@ func lsfArrayLimit(a *ArraySpec) string {
 }
 
 // lsfDirectives are the #BSUB lines of a job, without the prefix.
-func lsfDirectives(job *JobSpec) ([]string, error) {
+func lsfDirectives(job *JobSpec, h Host) ([]string, error) {
 	specs := job.Specs
 	var d directiveLines
 
@@ -574,7 +575,7 @@ func lsfDirectives(job *JobSpec) ([]string, error) {
 		}
 		memStr := ""
 		if memPerSlotMB > 0 {
-			memStr = fmt.Sprintf(" rusage[mem=%s]", lsfMemoryRequest(rs, isMPI, ranksPerNode, memPerSlotMB))
+			memStr = fmt.Sprintf(" rusage[mem=%s]", lsfMemoryRequest(rs, isMPI, ranksPerNode, memPerSlotMB, h))
 		}
 
 		switch {
@@ -651,13 +652,13 @@ func lsfDirectives(job *JobSpec) ([]string, error) {
 
 // lsfMemoryRequest is the value of rusage[mem=], in the terms of the site: for each task, or for each host.
 //   - Tasks that LSF spreads as it likes have no known number on a host, so theirs says /task.
-func lsfMemoryRequest(rs *ResourceSpec, isMPI bool, ranksPerNode int, perSlotMB int64) string {
+func lsfMemoryRequest(rs *ResourceSpec, isMPI bool, ranksPerNode int, perSlotMB int64, h Host) string {
 	slots := rs.CpusPerRank
 	if isMPI {
 		slots = ranksPerNode
 	}
 	switch {
-	case lsfReservesPerTask():
+	case lsfReservesPerTask(h):
 		return fmt.Sprintf("%dMB", perSlotMB)
 	case rs.MemPerCpuMB == 0:
 		return fmt.Sprintf("%dMB", rs.MemPerNodeMB)
@@ -745,10 +746,5 @@ func lsfJobResources() *ResourceSpec {
 	if _, ok := os.LookupEnv(jobenv.LSF.Job); !ok {
 		return nil
 	}
-	res := &ResourceSpec{}
-
-	if n := jobGpuCount(); n != nil && *n > 0 {
-		res.Gpu = &GpuSpec{Count: *n}
-	}
-	return res
+	return &ResourceSpec{Gpu: cudaGpus()}
 }

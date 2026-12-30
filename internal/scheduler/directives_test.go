@@ -11,7 +11,7 @@ import (
 func writtenDirectives(t *testing.T, s SchedulerType, lines ...string) (*ScriptSpecs, []string) {
 	t.Helper()
 	k := KindOf(s)
-	specs, err := k.parse("job.sh", append([]string{"#!/bin/bash"}, lines...))
+	specs, err := k.parse("job.sh", append([]string{"#!/bin/bash"}, lines...), hostFor(k))
 	if err != nil {
 		t.Fatalf("%q: %v", lines, err)
 	}

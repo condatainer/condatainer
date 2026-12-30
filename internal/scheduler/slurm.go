@@ -69,7 +69,7 @@ var slurmBlacklistedFlags = []string{
 }
 
 // parseSlurm reads the directives of a script.
-func parseSlurm(scriptPath string, lines []string) (*ScriptSpecs, error) {
+func parseSlurm(scriptPath string, lines []string, _ Host) (*ScriptSpecs, error) {
 	lines = headerLines(scriptPath, lines, slurmDirectiveLines)
 	return parseScript(scriptPath, lines, slurmDirectiveLines, parseSlurmControl, parseSlurmResources)
 }
@@ -457,7 +457,7 @@ func parseSlurmResources(directives []string) (*ResourceSpec, []string, error) {
 }
 
 // slurmDirectives are the #SBATCH lines of a job, without the prefix.
-func slurmDirectives(job *JobSpec) ([]string, error) {
+func slurmDirectives(job *JobSpec, _ Host) ([]string, error) {
 	specs := job.Specs
 	var d directiveLines
 
@@ -701,9 +701,7 @@ func slurmJobResources() *ResourceSpec {
 	} else if v := getEnvInt64("SLURM_MEM_PER_NODE"); v != nil {
 		res.MemPerNodeMB = *v
 	}
-	if n := jobGpuCount(); n != nil && *n > 0 {
-		res.Gpu = &GpuSpec{Count: *n}
-	}
+	res.Gpu = cudaGpus()
 	return res
 }
 

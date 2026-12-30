@@ -372,9 +372,9 @@ func jobTime(j JobInfo) string {
 		return limit
 	case j.State == JobRunning:
 		return units.FormatTimeTable(j.Elapsed) + "/" + limit
-	case ended(j.State) && j.Elapsed > 0:
+	case j.State.Ended() && j.Elapsed > 0:
 		return units.FormatTimeTable(j.Elapsed)
-	case ended(j.State):
+	case j.State.Ended():
 		return "-"
 	}
 	return limit

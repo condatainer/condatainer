@@ -104,6 +104,14 @@ func Find() (Client, error) {
 	return h.kind.open(h.bin), nil
 }
 
+// hostFor is this machine as a reader or a writer of k's directives sees it.
+func hostFor(k *Kind) Host {
+	if h, err := findHost(); err == nil && h.kind == k {
+		return Host{Bin: h.bin}
+	}
+	return Host{}
+}
+
 // Configured reports whether scheduler.bin names the scheduler, so it was not searched for on PATH.
 func Configured() bool { return keyBin.Get() != "" }
 

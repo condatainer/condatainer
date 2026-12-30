@@ -29,9 +29,6 @@ var sacctFields = []string{
 	"AllocTRES", "ReqTRES", "TotalCPU", "MaxRSS", "StdOut", "StdErr", "JobName",
 }
 
-// ended reports whether a job's state is final.
-func ended(s JobState) bool { return s == JobSuccess || s == JobFailed || s == JobCancelled }
-
 // unknownSlurmJob is what squeue prints for one ID the controller has no record of. With several IDs it leaves
 // out the ones it does not know and succeeds.
 const unknownSlurmJob = "Invalid job id specified"
@@ -141,7 +138,7 @@ func idsNeedingHistory(ids []string, queued []JobInfo) []string {
 			continue
 		}
 		for _, r := range rows {
-			if ended(r.State) || (r.IsTask() && r.ID != id) {
+			if r.State.Ended() || (r.IsTask() && r.ID != id) {
 				need = append(need, id)
 				break
 			}
@@ -177,7 +174,7 @@ func mergeLookup(ids []string, queued, history []JobInfo, historyErr error) []Jo
 		case !held:
 			at[h.ID] = len(all)
 			all = append(all, h)
-		case ended(all[i].State):
+		case all[i].State.Ended():
 			all[i].CpuTime, all[i].PeakMemMB, all[i].Source = h.CpuTime, h.PeakMemMB, SourceHistory
 		}
 	}

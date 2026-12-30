@@ -26,7 +26,10 @@ const (
 func (s JobState) Active() bool { return s == JobPending || s == JobRunning }
 
 // Gone reports whether the job will not run any more. A job in state JobUnknown is neither active nor gone.
-func (s JobState) Gone() bool { return s == JobNotFound || ended(s) }
+func (s JobState) Gone() bool { return s == JobNotFound || s.Ended() }
+
+// Ended reports whether the scheduler says how the job ended.
+func (s JobState) Ended() bool { return s == JobSuccess || s == JobFailed || s == JobCancelled }
 
 // StateOf is the state of one job, JobUnknown when the scheduler gave none.
 func StateOf(ctx context.Context, s Client, id string) (JobState, error) {

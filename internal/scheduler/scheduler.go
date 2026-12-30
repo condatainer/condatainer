@@ -509,7 +509,7 @@ func parseNativeScript(scriptPath string, lines []string, k *Kind) (*ParsedScrip
 	if !strings.HasSuffix(scriptPath, k.parseOnly) {
 		return nil, nil
 	}
-	specs, err := k.parse(scriptPath, lines)
+	specs, err := k.parse(scriptPath, lines, hostFor(k))
 	if err != nil {
 		return nil, err
 	}
@@ -545,38 +545,6 @@ func getEnvInt64(key string) *int64 {
 		return nil
 	}
 	return &n
-}
-
-// jobGpuCount is the number of GPUs of the job this process runs in, or nil when unknown.
-//   - An HTCondor job's count is GpusProvisioned in its job ad. HTCondor sets CUDA_VISIBLE_DEVICES=10000 in a job without GPUs, to hide them.
-//   - Any other job's count is the entries of CUDA_VISIBLE_DEVICES.
-func jobGpuCount() *int {
-	if _, ok := os.LookupEnv(jobenv.HTCondor.Job); ok {
-		if n, ok := jobAdInt("GpusProvisioned", "RequestGPUs"); ok {
-			count := int(n)
-			return &count
-		}
-		return nil
-	}
-	return getCudaDeviceCount()
-}
-
-// getCudaDeviceCount is the number of devices CUDA_VISIBLE_DEVICES names, or nil if it is unset or empty.
-// A negative index or "NoDevFiles" names no device and ends the list, as CUDA reads it.
-func getCudaDeviceCount() *int {
-	val := os.Getenv("CUDA_VISIBLE_DEVICES")
-	if val == "" {
-		return nil
-	}
-	count := 0
-	for _, device := range strings.Split(val, ",") {
-		device = strings.TrimSpace(device)
-		if device == "NoDevFiles" || strings.HasPrefix(device, "-") {
-			break
-		}
-		count++
-	}
-	return &count
 }
 
 // ReadScriptSpecsFor reads a script's scheduler specs, translating from whichever scheduler wrote it.

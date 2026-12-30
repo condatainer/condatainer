@@ -25,5 +25,6 @@ func readSpecs(t SchedulerType, path string) (*ScriptSpecs, error) {
 	if err != nil {
 		return nil, err
 	}
-	return KindOf(t).parse(path, lines)
+	k := KindOf(t)
+	return k.parse(path, lines, hostFor(k))
 }

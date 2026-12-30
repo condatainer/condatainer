@@ -242,6 +242,8 @@ Both sides.
 - What is known without a cluster is a `Kind`. What runs a scheduler command is a `Client`.
   - A script is read and written on a machine that has no scheduler, so neither may need a `Client`.
   - A `Client` exists only when its submit command was found, so no caller asks whether it is available.
+- A reader and a writer of directives get the submit command of this machine as a `Host`, and never look for it themselves.
+  - Only LSF needs it, to ask what a plain memory request means at the site.
 - A feature that only some schedulers have is an interface of its own (`JobLister`, `NodeExec`), not a method that fails on the others.
 - `cmd` asks a field of the `Kind`, such as `MultiRank`, and never compares a scheduler's name. A new scheduler then needs no edit there.
 - `kinds` is the one list of schedulers, in search order. A new scheduler is a `Kind` in it and two files: `<type>.go` for its directives, `<type>_client.go` for its commands.

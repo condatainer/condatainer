@@ -43,7 +43,7 @@ The site server needs one host that:
 - has the same home directories and CondaTainer install as the login nodes, at the same paths.
 - can submit, list and cancel jobs with the scheduler's own commands.
 - can reach the compute nodes as the user. Passwordless SSH works with every scheduler. On Slurm, CondaTainer can also connect through the scheduler. See [`helper.connect`](../reference/config.md#helperconnect).
-- has memory for one worker per active user, about 30 MiB each with the dashboard and a few helpers open. Installing packages into an `env.img` from the dashboard also runs here, and needs much more for a short time.
+- has memory for one worker per active user, about 30 MiB each with the dashboard and a few helpers open.
 
 The login must give a name that can be turned into the user's Unix account, such as `alice@example.org` for `alice`.
 
@@ -82,7 +82,7 @@ ExecStart=/bin/bash -lc 'exec /opt/condatainer/bin/condatainer server worker'
 
 - `SocketGroup` is the group nginx runs as. It is `www-data` on Debian and Ubuntu, and `nginx` on Red Hat and Rocky Linux.
 - `bash -lc` reads the login files, such as `/etc/profile.d/`, so the worker finds the scheduler's commands and variables such as `$SCRATCH`.
-- To limit each worker, add lines such as `MemoryMax=` and `CPUQuota=` to `[Service]`. Helper jobs are not affected. Leave room for Micromamba, which runs under the same limit when a user installs packages from the dashboard.
+- To limit each worker, add lines such as `MemoryMax=` and `CPUQuota=` to `[Service]`. Helper jobs are not affected.
 
 With a modules install, use the folders of the modulefile in `[Service]` instead:
 

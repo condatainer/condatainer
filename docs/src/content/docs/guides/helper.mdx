@@ -61,7 +61,7 @@ To save the port forward for every login, see [Save the SSH settings](#save-the-
 
 ## Use the dashboard
 
-Try the dashboard here. In this demo, code-server is already added, and nothing is submitted. The tabs below the demo explain each part:
+Try the dashboard here. In this demo, code-server and xfce4 are already added, and nothing is submitted. The tabs below the demo explain each part:
 
 <HelperStartDemo />
 
@@ -81,22 +81,31 @@ Try the dashboard here. In this demo, code-server is already added, and nothing 
     4. Choose an environment overlay if the helper needs one. See the **Environment** tab here.
     5. Click **Start**.
 
+    A helper can need overlays that are not installed yet. **Start** installs them inside the helper's job, before the app, and **Start will first** above the button lists them. Installs and environment changes use the helper's CPUs and memory, and count toward its walltime.
+
+    - An optional overlay that is not installed is skipped. Click **+** on it to install it too, and **×** to skip it again.
+    - Some overlays cannot be installed in the helper's job, such as data overlays. **Start** then shows the [`create`](overlays.md) command to run first.
+
     The **Defaults** button saves the values you prefer for the selected helper, such as CPUs, memory and the R version. The next start begins with them.
   </TabItem>
   <TabItem label="Environment">
     The packages you install in an app go to a writable [environment overlay](environments.md), such as `env.img`. The **Environment overlay (.img)** field on the **Start** tab says whether the helper needs one:
 
-    - `required`: the helper needs one for its packages, as RStudio Server and JupyterLab do. **Start** stays off until you select one.
+    - `required`: the helper needs one for its packages, as RStudio Server does. **Start** stays off until you select one.
     - `optional`: the helper runs without one.
 
-    To make one, click **New**, set a path and a size, and click **Create & Use**. When the file already exists, the button says **Edit** instead, and lets you change its size and its packages.
+    To make one, click **New**, set a path and a size, and click **Plan**. When the file already exists, the button says **Edit** instead, and lets you change its size and add packages.
+
+    **Plan** only notes the change, and **Start** carries it out in the helper's job. To drop it, click **Discard environment overlay change**. If a package cannot be installed, the helper does not start, and its job log says why.
+
+    To remove a package, run `mm remove` in a terminal that has the environment open, such as [`condatainer e`](environments.md).
   </TabItem>
   <TabItem label="Jobs">
     The **Jobs** tab shows a card for every helper that is waiting or running. On the card, you can **Open** the app, **Copy** its link or **Stop** the helper.
 
     - The link works in a browser that has opened the dashboard before.
     - The app ends when its walltime is over, so save your work before that.
-    - A few helpers, such as CloudCLI, have a second link with the name of the helper, such as `cloudcli.localhost`. This link stays the same for every start, so the browser keeps your settings.
+    - A few helpers have a second link named after the helper, ending in `.localhost`. This link stays the same for every start, so the browser keeps your settings.
   </TabItem>
   <TabItem label="History">
     The **History** tab lists your helpers, with the node, the folder and the time each one ended. **Rerun** fills the **Start** tab with the settings of that run, and you can change them before you click **Start**.
@@ -181,6 +190,7 @@ condatainer helper stop code-server    # Stop code-server
 ```
 
 - `helper run` shows the settings and asks before the helper starts.
+- `helper run` installs missing overlays inside the helper's job too. Install data overlays with `create` first.
 - `helper run` also starts the dashboard server when none is running, because the links go through its port. Connect with the [port forward](#2-connect-with-the-port-forward) to open them.
 
 Write the options after the name of the helper:

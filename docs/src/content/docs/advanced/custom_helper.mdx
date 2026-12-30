@@ -175,12 +175,17 @@ An app can come from a read-only [module overlay](../guides/overlays.md), as cod
 - Without a full version, the newest installed one that matches is mounted.
 - A later line is mounted on top of the earlier ones.
 - `min=`, `max=` and `type=` work as in a script. See [Limit the version](../guides/scripts.mdx#limit-the-version) and [Pick the kind of overlay](../guides/scripts.mdx#pick-the-kind-of-overlay).
-- A missing overlay is installed before the helper starts. When that takes a job of its own, start the helper again after the job finishes.
+- A missing overlay is installed inside the helper's job, before your script runs.
+- The helper's job cannot install these:
+  - data overlays
+  - overlays whose build is submitted as a [scheduler](../guides/scheduler.mdx) job
+  - overlays whose build asks a question
+- If possible, do not require them in a `#DEP:` or `#SLOT:` line, so that users can start without installing them first.
 - In a [project](../guides/project.mdx), the overlays pinned there are used.
 
 For an app that has no overlay yet, see [Create](../guides/overlays.md#create) or write a [build recipe](custom_recipe.mdx).
 
-Add `optional=true` for an overlay that the helper can do without. It is mounted when it is installed, and skipped when it is not:
+Add `optional=true` for an overlay that the helper can do without. It is mounted when it is installed, and skipped when it is not. In the dashboard, the user can also choose to install it:
 
 ```bash
 #DEP: cloudcli
@@ -231,7 +236,7 @@ A slot works as in a script, so [Swap an overlay with a slot](../guides/scripts.
 |---|---|
 | `prompt=` | Show a menu of versions when the dashboard creates the overlay. The text is the label of the menu. |
 | `min=`, `max=` | The versions that the script works with. `max=4` includes 4.2. |
-| `pin=true` | Pin the version when the dashboard creates the overlay, so that a later install does not change it. |
+| `pin=true` | Pin the version when a start from the dashboard installs it, so that a later install does not change it. |
 
 - The helper uses the `env.img` in the working directory, unless the user picks another one.
 - When there is none, the dashboard can create one with these packages.

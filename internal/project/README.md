@@ -232,6 +232,8 @@
 
 - This package is the one entry from names to mounts, inside a project and out: `exec`, `run`, slots, the helper and the dashboard. With a lock a name answers to its pin, then live. Without one, live.
 - Live means what is installed, completed by `module.Complete`. It reads no recipe and builds nothing.
+- A pinned build is looked up in `cnt-lock/images/` first, then in the configured roots. A live name never looks there.
+- The folder is added by resolution, not to the image search paths, so `list`, `remove` and `store` leave it out.
 - The distro a bare name expands under is one answer: the standing project's root, else the configured default.
 
 ## Where a relative path points

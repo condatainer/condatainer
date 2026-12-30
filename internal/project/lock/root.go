@@ -72,6 +72,9 @@ func FilePath(root string) string { return filepath.Join(Dir(root), FileName) }
 // ProvenancePath is the vendored artifact directory inside a project root.
 func ProvenancePath(root string) string { return filepath.Join(Dir(root), ProvenanceDir) }
 
+// ImagesPath is the images directory inside a project root, for the builds the project keeps itself.
+func ImagesPath(root string) string { return filepath.Join(Dir(root), "images") }
+
 // Load reads and validates a project's lock. A project with a cnt-lock/ but no
 // lock.json yet is an empty lock, not an error: `project lock` creates the
 // directory before it has anything to record. A command that changes the lock

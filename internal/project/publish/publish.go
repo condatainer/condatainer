@@ -281,10 +281,10 @@ func locate(root string, step Step) (string, error) {
 		}
 		return candidate.Path, nil
 	}
-	candidate, ok := project.LookupLocal(entry.Manifest.Name, entry.Manifest.Keys, project.MatchIdentity, nil)
+	candidate, ok := project.LookupLocal(entry.Manifest.Name, entry.Manifest.Keys, project.MatchIdentity, project.SearchDirs(root))
 	if !ok {
 		return "", fmt.Errorf("%s is not installed at %s; run `condatainer project set-match identity`, then `project restore`%s",
-			entry.Manifest.Name, entry.Identity.Digest(), project.UnusableNote(entry.Manifest.Name, "", nil))
+			entry.Manifest.Name, entry.Identity.Digest(), project.UnusableNote(entry.Manifest.Name, "", project.SearchDirs(root)))
 	}
 	return candidate.Path, nil
 }

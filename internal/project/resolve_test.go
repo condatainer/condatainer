@@ -494,6 +494,27 @@ func TestResolverFollowsTheUncachedOption(t *testing.T) {
 	}
 }
 
+// A pinned build is looked up in the project's own images directory before the configured roots.
+func TestResolveLooksForAPinInTheProjectFirst(t *testing.T) {
+	root := projectRoot(t)
+	relative, _ := vendor(t, root, "star/2.7.11b", "echo star\n")
+	current := &lock.Lock{Pins: map[string]lock.PinEntry{"star/2.7.11b": pinOf(relative)}}
+	requests := []lock.Request{{Key: "star/2.7.11b", Kind: lock.KindName}}
+
+	var searched []string
+	record := func(_ string, _ meta.Keys, _ Match, dirs []string) (store.Candidate, bool) {
+		searched = dirs
+		return store.Candidate{Path: "/images/star.sqf"}, true
+	}
+	if _, err := Resolve(context.Background(), root, current, requests, ResolveOptions{lookup: record}); err != nil {
+		t.Fatal(err)
+	}
+	want := append([]string{filepath.Join(root, lock.DirName, "images")}, config.GetImageSearchPaths()...)
+	if !reflect.DeepEqual(searched, want) {
+		t.Errorf("searched %v, want %v", searched, want)
+	}
+}
+
 // A line mounted from another line's pin is marked as borrowing it, and a line with its own pin is not.
 func TestResolveMarksABorrowedPin(t *testing.T) {
 	root := projectRoot(t)

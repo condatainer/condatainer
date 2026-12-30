@@ -13,6 +13,7 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact/compare"
 	"github.com/condatainer/condatainer/internal/artifact/key"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
+	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/logging"
 	"github.com/condatainer/condatainer/internal/module"
@@ -35,6 +36,11 @@ type LookupFunc func(name string, keys meta.Keys, match Match, dirs []string) (s
 
 // LookupAtFunc reports whether the artifact at one exact path satisfies keys.
 type LookupAtFunc func(path, name string, keys meta.Keys, match Match) (store.Candidate, bool)
+
+// SearchDirs are where a pinned build of the project at root is looked up: the project's own images directory, then the configured roots.
+func SearchDirs(root string) []string {
+	return slices.Concat([]string{lock.ImagesPath(root)}, config.GetImageSearchPaths())
+}
 
 // LookupLocal finds the locked artifact, or under MatchEquivalence something that can stand in for it.
 //   - The exact identity is tried first in both modes, so a caller can report which it got.
@@ -305,7 +311,7 @@ func (r *Resolution) Refusal() error {
 type ResolveOptions struct {
 	// Match is which key a local copy must agree with. Empty means the lock's.
 	Match Match
-	// SearchDirs overrides the configured image roots.
+	// SearchDirs overrides the image roots. Without it a pinned build is looked up in SearchDirs of the project, and a live resolve in the configured roots.
 	SearchDirs []string
 	// LiveResolve mounts what is here for a request no pin answers, as outside a
 	// project: a name by what is installed, and a file that exists. A file that
@@ -369,6 +375,10 @@ func Resolve(ctx context.Context, root string, l *lock.Lock, requests []lock.Req
 	}
 	match = match.Normalize()
 	resolve, resolveAt := opts.resolver(), opts.pathResolver()
+	pinDirs := opts.SearchDirs
+	if pinDirs == nil {
+		pinDirs = SearchDirs(root)
+	}
 	resolution := &Resolution{Root: root, verified: verified}
 	host := meta.NativeArch()
 
@@ -457,7 +467,7 @@ func Resolve(ctx context.Context, root string, l *lock.Lock, requests []lock.Req
 			at = filepath.Join(root, filepath.FromSlash(suffix))
 			candidate, ok = resolveAt(at, entry.Manifest.Name, keys, match)
 		} else {
-			candidate, ok = resolve(entry.Manifest.Name, keys, match, opts.SearchDirs)
+			candidate, ok = resolve(entry.Manifest.Name, keys, match, pinDirs)
 		}
 		if !ok && request.Kind == lock.KindPath {
 			if there := Obstacle(at); there != "" && !utils.FileExists(at) {
@@ -474,7 +484,7 @@ func Resolve(ctx context.Context, root string, l *lock.Lock, requests []lock.Req
 				Pinnable:   lock.PinnableFile(at),
 				Reason: fmt.Sprintf("the file differs from the pinned %s at %s",
 					entry.Manifest.Name, short(entry.Identity.Digest())) +
-					UnusableNote(entry.Manifest.Name, at, opts.SearchDirs)})
+					UnusableNote(entry.Manifest.Name, at, pinDirs)})
 			continue
 		}
 		if !ok {
@@ -492,7 +502,7 @@ func Resolve(ctx context.Context, root string, l *lock.Lock, requests []lock.Req
 			if request.Kind == lock.KindPath {
 				absent = "not found, "
 			}
-			unusable := UnusableNote(entry.Manifest.Name, at, opts.SearchDirs)
+			unusable := UnusableNote(entry.Manifest.Name, at, pinDirs)
 			refused(Unresolved{Request: request.Key, Pin: matchedKey, Missing: true, Note: note, Unusable: unusable,
 				Restorable: !unrestorable, Unrestorable: unrestorable,
 				Reason: absent + note + unusable})

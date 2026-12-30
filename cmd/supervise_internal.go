@@ -36,6 +36,7 @@ func init() {
 //   - When ctx ends, the whole group gets SIGTERM, since a shell passes none on to the programs it started.
 //   - It then returns once every process of the group has ended. What is left after grace is killed.
 //   - A command that ends by itself is not waited for further.
+//   - A program whose parent has gone is collected when it ends, so none stays a zombie.
 func supervise(ctx context.Context, command []string, grace time.Duration) error {
 	// A program that outlives its shell becomes a child of this process, which can then wait for it.
 	if err := procgroup.Adopt(); err != nil {
@@ -52,6 +53,7 @@ func supervise(ctx context.Context, command []string, grace time.Duration) error
 	if err != nil {
 		return fmt.Errorf("starting the command: %w", err)
 	}
+	defer procgroup.Collect(cmd.Process.Pid)()
 	app := &gateApp{cmd: cmd, exited: make(chan struct{})}
 	go func() {
 		_ = cmd.Wait() // the result is read from ProcessState

@@ -62,6 +62,15 @@ func TestSuperviseReturnsTheExitCode(t *testing.T) {
 	}
 }
 
+// The script waits for an orphan to leave the process table, which it does once its new parent collected it.
+func TestSuperviseCollectsAnOrphanAndKeepsTheExitCode(t *testing.T) {
+	script := `(sleep 0.2 & echo $! > "$1"); pid=$(cat "$1"); for i in {1..100}; do [ -e "/proc/$pid" ] || exit 7; sleep 0.05; done; exit 1`
+	err := supervise(context.Background(), []string{"bash", "-c", script, "bash", filepath.Join(t.TempDir(), "pid")}, time.Second)
+	if err != appExitError(7) {
+		t.Errorf("err = %v, want 7: 1 is an orphan left as a zombie", err)
+	}
+}
+
 // A shell exits with 127 for a command that it does not find, and scripts test for it.
 func TestSuperviseNamesAMissingCommand(t *testing.T) {
 	out, err := captureStderr(t, "_supervise", "cnt-no-such-command")

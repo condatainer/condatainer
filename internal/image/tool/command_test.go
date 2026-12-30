@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -27,25 +29,46 @@ func TestRunCommandBoundDiesWithParent(t *testing.T) {
 	if err := helper.Start(); err != nil {
 		t.Fatal(err)
 	}
+	kill := sync.OnceFunc(func() {
+		_ = helper.Process.Kill()
+		_ = helper.Wait()
+	})
+	t.Cleanup(kill)
 
-	var child string
-	for i := 0; i < 50 && child == ""; i++ {
+	pid := 0
+	for i := 0; i < 50 && pid == 0; i++ {
 		time.Sleep(50 * time.Millisecond)
-		out, _ := os.ReadFile(fmt.Sprintf("/proc/%d/task/%d/children", helper.Process.Pid, helper.Process.Pid))
-		child = strings.TrimSpace(string(out))
+		pid = childOf(helper.Process.Pid)
 	}
-	if child == "" {
+	if pid == 0 {
 		t.Skip("cannot see the helper's child")
 	}
-	pid, _ := strconv.Atoi(strings.Fields(child)[0])
 
-	helper.Process.Kill()
-	helper.Wait()
+	kill()
 	for i := 0; i < 50; i++ {
-		if _, err := os.Stat(fmt.Sprintf("/proc/%d", pid)); os.IsNotExist(err) {
+		if ended(pid) {
 			return
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
 	t.Fatalf("child %d outlived its parent", pid)
+}
+
+// childOf returns a child of the process pid, or 0. The kernel lists a child under the thread that started it.
+func childOf(pid int) int {
+	lists, _ := filepath.Glob(fmt.Sprintf("/proc/%d/task/*/children", pid))
+	for _, list := range lists {
+		data, _ := os.ReadFile(list)
+		if children := strings.Fields(string(data)); len(children) > 0 {
+			child, _ := strconv.Atoi(children[0])
+			return child
+		}
+	}
+	return 0
+}
+
+// ended reports whether the process pid has ended. It stays a zombie until its new parent collects it, which may be never.
+func ended(pid int) bool {
+	status, err := os.ReadFile(fmt.Sprintf("/proc/%d/status", pid))
+	return err != nil || strings.Contains(string(status), "\nState:\tZ")
 }

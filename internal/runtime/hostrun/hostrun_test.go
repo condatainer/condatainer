@@ -131,11 +131,13 @@ func TestAStoppedCommandCanCleanUp(t *testing.T) {
 	c := Call{Sock: filepath.Join(r.Dir(), "sock"), Argv: []string{"sh", "-c", "trap ': > cleaned; exit' TERM; : > started; while :; do sleep 0.05; done"}, Cwd: dir, Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{}}
 	ended := make(chan struct{})
 	go func() { _, _ = c.Run(t.Context()); close(ended) }()
-	for range 250 {
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
 		if _, err := os.Stat(filepath.Join(dir, "started")); err == nil {
 			break
 		}
-		time.Sleep(20 * time.Millisecond)
+		if time.Now().After(deadline) {
+			t.Fatal("the command did not start")
+		}
 	}
 	r.Close()
 	<-ended

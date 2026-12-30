@@ -36,6 +36,7 @@ Ephemeral container execution: the container setup pipeline plus Apptainer.
 - With no terminal, `exec`, `e` and `run` start the command under `_supervise`, the container's first process.
   - The container closes when its first process ends, and a shell ends on SIGTERM without telling the program it started.
   - It signals the whole process group and waits for it, so a program can save while its files and `env.img` are still mounted.
+  - It adopts programs whose parent has gone, since it can only wait for its own children. It must collect each one that ends, or a long session fills with zombies.
   - It has to be inside. A stop sent from the host to the whole group ends the shell too, and the container closes while the program still saves.
   - The command needs a process group of its own for that. At a terminal, Ctrl-C would then not reach it, so it is not used there.
   - A run in the background of a terminal counts as at one, since it may be brought to the foreground.
@@ -43,6 +44,8 @@ Ephemeral container execution: the container setup pipeline plus Apptainer.
   - The time between TERM and KILL is a site setting on every scheduler. A shorter one, such as the 10 seconds PBS defaults to, cuts a slow save off.
   - An apptainer started as the first process of a container looks for its files in the wrong place. Under `_supervise` it is not the first.
 - The exit code is the command's own after any of these. A script must not go on as if a stopped command had finished.
+- A CondaTainer that is killed with SIGKILL cannot stop its container, so the command keeps running. That is accepted: a scheduler ends what is left of a job.
+  - Outside a job, the command has to be stopped by hand.
 
 ## Logs
 

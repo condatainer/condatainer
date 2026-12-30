@@ -5,8 +5,10 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"os/signal"
 	"syscall"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/unix"
 )
@@ -51,6 +53,48 @@ func Run(cmd *exec.Cmd, grace time.Duration) error {
 // Adopt makes a program that outlives the one that started it a child of this process, which can then wait for it.
 func Adopt() error {
 	return unix.Prctl(unix.PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0)
+}
+
+// Collect waits for each child of this process that ends, until the returned function is called. An adopted program would stay a zombie without it.
+//   - The child except is left to the caller, which needs its exit code. It must have been started.
+//   - Any other child is taken from whoever waits for it, so start none meanwhile.
+func Collect(except int) (stop func()) {
+	ended := make(chan os.Signal, 1)
+	signal.Notify(ended, syscall.SIGCHLD)
+	quit, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			collectEnded(except)
+			select {
+			case <-ended:
+			case <-quit:
+				return
+			}
+		}
+	}()
+	return func() {
+		signal.Stop(ended)
+		close(quit)
+		<-done
+	}
+}
+
+// collectEnded waits for the children that have ended, up to the child except.
+func collectEnded(except int) {
+	for {
+		var info unix.Siginfo
+		err := unix.Waitid(unix.P_ALL, 0, &info, unix.WEXITED|unix.WNOHANG|unix.WNOWAIT, nil)
+		if errors.Is(err, syscall.EINTR) {
+			continue
+		}
+		// The kernel puts the PID after the four fields that Siginfo names. It is 0 when no child has ended.
+		pid := int((*[5]int32)(unsafe.Pointer(&info))[4])
+		if err != nil || pid == 0 || pid == except {
+			return
+		}
+		_, _ = syscall.Wait4(pid, nil, syscall.WNOHANG, nil)
+	}
 }
 
 // Stop sends SIGTERM to the process group of pid, and SIGKILL after grace unless the returned timer is stopped.

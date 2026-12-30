@@ -20,6 +20,7 @@ import (
 
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/libexec"
+	"github.com/condatainer/condatainer/internal/procgroup"
 	"github.com/condatainer/condatainer/internal/toolpath"
 	"github.com/condatainer/condatainer/internal/utils"
 )
@@ -247,8 +248,9 @@ const defaultStopGrace = 5 * time.Second
 //   - procEnv is extra KEY=VALUE settings for apptainer's own environment, on top of the parent's. This is how APPTAINERENV_* reaches the container.
 //   - unsetEnv names variables removed from the inherited environment before procEnv is applied.
 //   - stopGrace is how long apptainer gets after a cancel's SIGTERM before it is killed. Zero means defaultStopGrace.
+//   - stopAll runs apptainer as a build step, so a cancel also reaches what it started.
 //   - apptainer runs with -q unless debug mode is on, so its INFO lines are hidden and its warnings and errors still print.
-func runApptainerWithOutput(ctx context.Context, bin Bin, op string, imagePath string, capture bool, stdin io.Reader, stdout, stderr io.Writer, procEnv, unsetEnv []string, stopGrace time.Duration, args ...string) error {
+func runApptainerWithOutput(ctx context.Context, bin Bin, op string, imagePath string, capture bool, stdin io.Reader, stdout, stderr io.Writer, procEnv, unsetEnv []string, stopGrace time.Duration, stopAll bool, args ...string) error {
 	if !utils.DebugMode {
 		args = append([]string{"-q"}, args...)
 	}
@@ -320,7 +322,11 @@ func runApptainerWithOutput(ctx context.Context, bin Bin, op string, imagePath s
 		return cmd.Process.Signal(syscall.SIGTERM)
 	}
 
-	err := cmd.Run()
+	run := cmd.Run
+	if stopAll {
+		run = func() error { return procgroup.RunStep(cmd) }
+	}
+	err := run()
 	if cmd.ProcessState == nil && ctx.Err() != nil {
 		return ctx.Err() // cancelled before apptainer started
 	}

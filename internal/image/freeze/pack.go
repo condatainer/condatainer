@@ -15,6 +15,7 @@ import (
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/image/ext3"
 	"github.com/condatainer/condatainer/internal/logging"
+	"github.com/condatainer/condatainer/internal/procgroup"
 	execpkg "github.com/condatainer/condatainer/internal/runtime/exec"
 	"github.com/condatainer/condatainer/internal/toolpath"
 	"github.com/condatainer/condatainer/internal/utils"
@@ -191,7 +192,7 @@ func AppendMeta(ctx context.Context, opts PackOptions) error {
 	// Silent unless it fails.
 	var output bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &output, &output
-	if err := cmd.Run(); err != nil {
+	if err := procgroup.RunStep(cmd); err != nil {
 		if said := strings.TrimSpace(output.String()); said != "" {
 			return fmt.Errorf("append metadata to %s: %w: %s", opts.Target, err, said)
 		}

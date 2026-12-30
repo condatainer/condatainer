@@ -7,6 +7,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/condatainer/condatainer/internal/procgroup"
 	"github.com/condatainer/condatainer/internal/runtime/apptainer"
 	"github.com/condatainer/condatainer/internal/runtime/exec"
 	"golang.org/x/sys/unix"
@@ -19,7 +20,7 @@ import (
 func launchContainer(ctx context.Context, plan *exec.Plan) error {
 	ctx, stop := containerContext(ctx)
 	defer stop()
-	if !hasTerminal() {
+	if !procgroup.HasTerminal() {
 		plan.Supervise()
 	}
 	err := exec.RunPrepared(ctx, plan, exec.IO{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr})
@@ -63,17 +64,6 @@ func containerContext(parent context.Context) (context.Context, context.CancelFu
 		signal.Stop(signals)
 		cancel()
 	}
-}
-
-// hasTerminal reports whether this process has a terminal, also while it runs in the background there.
-//   - At one, the command stays in the group that a typed interrupt goes to, and it may be brought to the foreground later.
-func hasTerminal() bool {
-	tty, err := os.Open("/dev/tty")
-	if err != nil {
-		return false
-	}
-	_ = tty.Close()
-	return true
 }
 
 // inForeground reports whether this process is in the group its terminal sends a typed interrupt to. Tests replace it.

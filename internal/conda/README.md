@@ -23,6 +23,10 @@
 - With `/cnt_env/.condarc`, Micromamba runs with `--rc-file`. Without it, `--no-rc` during creation.
 - The first install uses explicit project channels, then saves them to `.condarc` after success.
 - User arguments are forwarded unchanged. Micromamba owns transaction locking.
+- A stop sends Micromamba SIGINT, the only signal it rolls back on. SIGTERM ends it at once and leaves a partial install.
+  - It exits with 0 after a rollback, so the cancelled context decides whether a command failed.
+  - It gets 20 seconds, less than the 25 that `_supervise` gives what runs in a container.
+  - With no terminal it has a process group of its own. A SIGTERM to the group of the command would end the rollback.
 
 ## Reactivation
 

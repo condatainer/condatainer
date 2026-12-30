@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/condatainer/condatainer/internal/artifact/meta"
@@ -26,6 +27,7 @@ import (
 	"github.com/condatainer/condatainer/internal/logging"
 	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/notation"
+	"github.com/condatainer/condatainer/internal/procgroup"
 	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/runtime/container"
 	"github.com/condatainer/condatainer/internal/runtime/hostrun"
@@ -368,7 +370,11 @@ func runRestore(ctx context.Context, root, cwd string, pins []string) error {
 	return fmt.Errorf("condatainer project restore failed: %w", err)
 }
 
+// selfStopGrace is how long this program run by runSelf has to stop the build it is in.
+const selfStopGrace = procgroup.StepGrace + 5*time.Second
+
 // runSelf runs this program with args at cwd, with no input, its output going where this launch logs.
+//   - When ctx ends it is told to stop, so it stops its own builds.
 //   - After it succeeds, the installed overlays are read again.
 func runSelf(ctx context.Context, cwd string, args []string) error {
 	cmd := exec.CommandContext(ctx, utils.SelfPath(), args...)
@@ -381,6 +387,8 @@ func runSelf(ctx context.Context, cwd string, args []string) error {
 	}
 	cmd.Stdout = cmdOut
 	cmd.Stderr = cmdOut
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	cmd.WaitDelay = selfStopGrace
 	if err := cmd.Run(); err != nil {
 		return err
 	}

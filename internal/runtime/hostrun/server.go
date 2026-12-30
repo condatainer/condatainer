@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/condatainer/condatainer/internal/config"
+	"github.com/condatainer/condatainer/internal/procgroup"
 	"github.com/condatainer/condatainer/internal/scheduler"
 	"github.com/condatainer/condatainer/internal/utils"
 )
@@ -122,8 +123,11 @@ func open(base, defaultOn string) (*Relay, error) {
 // Dir is the host directory that holds the socket, to bind into the container at ContainerDir.
 func (r *Relay) Dir() string { return r.dir }
 
-// closeGrace is how long Close waits for the commands it ended. A program that left its command's session can hold the output open for longer.
-const closeGrace = 2 * time.Second
+// commandGrace is how long a command has to end after a stop. A condatainer among them first stops the build it is in.
+const commandGrace = procgroup.StepGrace + 5*time.Second
+
+// closeGrace is how long Close waits for the commands it stopped. A program that left its command's session can hold the output open for longer.
+const closeGrace = commandGrace + 2*time.Second
 
 // Close stops the relay, ends the commands still running and removes its directory.
 func (r *Relay) Close() {
@@ -286,7 +290,7 @@ func (r *Relay) run(ctx context.Context, req request, stdin []byte, stdout, stde
 	var cmd *exec.Cmd
 	if tgt.node != "" {
 		args := append(slices.Clone(sshOptions()), "--", tgt.node, remoteScript(req.Cwd, tgt.loginEnv, req.Argv, req.Exe))
-		cmd = exec.Command(sshBin, args...)
+		cmd = exec.CommandContext(ctx, sshBin, args...)
 	} else {
 		if err := utils.CheckDir(req.Cwd); err != nil {
 			reason := err.Error()
@@ -296,7 +300,7 @@ func (r *Relay) run(ctx context.Context, req request, stdin []byte, stdout, stde
 			fmt.Fprintf(stderr, "host-run: the working directory %s %s on the host\n", req.Cwd, reason)
 			return 1
 		}
-		cmd = exec.Command(argv[0], argv[1:]...)
+		cmd = exec.CommandContext(ctx, argv[0], argv[1:]...)
 		cmd.Dir = req.Cwd
 		cmd.Env = os.Environ()
 		if tgt.loginEnv != "" {
@@ -307,21 +311,14 @@ func (r *Relay) run(ctx context.Context, req request, stdin []byte, stdout, stde
 		cmd.Stdin = bytes.NewReader(stdin)
 	}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
-	return exitCode(runSession(ctx, cmd), argv[0], stderr)
+	return exitCode(runSession(cmd), argv[0], stderr)
 }
 
-// runSession runs cmd in a session of its own, and kills everything in it when ctx ends.
+// runSession runs cmd in a session of its own, and stops everything in its process group when the context of cmd ends.
 //   - What the command left in the background is not touched once the command and its output have ended.
-func runSession(ctx context.Context, cmd *exec.Cmd) error {
+func runSession(cmd *exec.Cmd) error {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	stop := context.AfterFunc(ctx, func() {
-		syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) //nolint:errcheck — nothing is left to kill
-	})
-	defer stop()
-	return cmd.Wait()
+	return procgroup.Run(cmd, commandGrace)
 }
 
 // hostArgv is argv with a leading condatainer replaced by the executable the host runs: exe when this

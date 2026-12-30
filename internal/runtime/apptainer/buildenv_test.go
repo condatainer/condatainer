@@ -23,7 +23,7 @@ func TestBuildDropsInheritedBinds(t *testing.T) {
 
 	run := func(op string) string {
 		var out bytes.Buffer
-		if err := runApptainerWithOutput(context.Background(), Bin{Path: script}, op, "", false, nil, &out, nil, nil, nil, 0); err != nil {
+		if err := runApptainerWithOutput(context.Background(), Bin{Path: script}, op, "", false, nil, &out, nil, nil, nil, 0, false); err != nil {
 			t.Fatal(err)
 		}
 		return out.String()
@@ -82,7 +82,7 @@ func TestLaunchEnvironmentCarriesBinEnv(t *testing.T) {
 	t.Setenv("MARK", "inherited")
 	var out bytes.Buffer
 	bin := Bin{Path: script, Env: []string{"MARK=from-bin"}}
-	if err := runApptainerWithOutput(context.Background(), bin, "exec", "", false, nil, &out, nil, nil, nil, 0); err != nil {
+	if err := runApptainerWithOutput(context.Background(), bin, "exec", "", false, nil, &out, nil, nil, nil, 0, false); err != nil {
 		t.Fatal(err)
 	}
 	if got := strings.TrimSpace(out.String()); got != "from-bin" {

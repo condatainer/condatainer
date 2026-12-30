@@ -9,9 +9,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/condatainer/condatainer/internal/procgroup"
 	runtimeexec "github.com/condatainer/condatainer/internal/runtime/exec"
 	"github.com/spf13/cobra"
-	"golang.org/x/sys/unix"
 )
 
 var superviseCmd = &cobra.Command{
@@ -36,9 +36,10 @@ func init() {
 //   - When ctx ends, the whole group gets SIGTERM, since a shell passes none on to the programs it started.
 //   - It then returns once every process of the group has ended. What is left after grace is killed.
 //   - A command that ends by itself is not waited for further.
+//   - A program whose parent has gone is collected when it ends, so none stays a zombie.
 func supervise(ctx context.Context, command []string, grace time.Duration) error {
 	// A program that outlives its shell becomes a child of this process, which can then wait for it.
-	if err := unix.Prctl(unix.PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0); err != nil {
+	if err := procgroup.Adopt(); err != nil {
 		return fmt.Errorf("becoming the parent of the command's processes: %w", err)
 	}
 	cmd := exec.Command(command[0], command[1:]...)
@@ -52,7 +53,7 @@ func supervise(ctx context.Context, command []string, grace time.Duration) error
 	if err != nil {
 		return fmt.Errorf("starting the command: %w", err)
 	}
-	group := -cmd.Process.Pid
+	defer procgroup.Collect(cmd.Process.Pid)()
 	app := &gateApp{cmd: cmd, exited: make(chan struct{})}
 	go func() {
 		_ = cmd.Wait() // the result is read from ProcessState
@@ -64,13 +65,8 @@ func supervise(ctx context.Context, command []string, grace time.Duration) error
 		return app.result()
 	case <-ctx.Done():
 	}
-	_ = syscall.Kill(group, syscall.SIGTERM)
-	kill := time.AfterFunc(grace, func() { _ = syscall.Kill(group, syscall.SIGKILL) })
-	defer kill.Stop()
+	defer procgroup.Stop(cmd.Process.Pid, grace).Stop()
 	err = app.result()
-	for {
-		if _, waitErr := syscall.Wait4(group, nil, 0, nil); waitErr != nil && !errors.Is(waitErr, syscall.EINTR) {
-			return err // no process of the group is left
-		}
-	}
+	procgroup.Wait(cmd.Process.Pid)
+	return err
 }

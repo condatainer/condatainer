@@ -163,6 +163,11 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
 - A cancelled build is told once, for every step and every build inside it.
 - A prebuilt download tells it instead, since it knows how far it got.
 - A build is cancelled only when it was told to stop. A step that was killed is a failure: the kernel kills one that runs out of memory.
+- With no terminal, each step runs in a process group of its own, and a stop goes to the whole group.
+  - The shell of a step waits for its program before it acts on a stop. Stopping Apptainer alone would leave the program running.
+  - A step gets 5 seconds, since its work is thrown away.
+  - At a terminal it stays in the terminal's group, where Ctrl-C reaches every process. A signal sent to condatainer alone can leave a program running.
+  - A condatainer that is killed cannot stop its step. That is accepted: a scheduler ends what is left of a job, and one more process per step would be there for this alone.
 - `ErrBuildCancelled` is a `context.Canceled`, so a command that builds on the way, such as `exec` making a missing base, exits without a second line.
 
 ## Staging and packing

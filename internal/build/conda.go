@@ -307,6 +307,7 @@ func (b *BuildObject) condaExecOpts(bashScript string, extraBindPaths []string) 
 		WritableImg:    false,
 		Isolated:       true,
 		Workdir:        workdir,
+		StopAll:        true,
 		ApptainerFlags: []string{"--writable-tmpfs"},
 		PassThruStdin:  true,
 	}, nil
@@ -409,6 +410,7 @@ func (b *BuildObject) solveConda(ctx context.Context) ([]conda.Package, error) {
 		WritableImg:    false,
 		Isolated:       true,
 		Workdir:        workdir,
+		StopAll:        true,
 		ApptainerFlags: []string{"--writable-tmpfs"},
 		PassThruStdin:  false,
 	}

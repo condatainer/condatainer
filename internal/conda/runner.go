@@ -11,9 +11,15 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
+	"time"
 
+	"github.com/condatainer/condatainer/internal/procgroup"
 	"go.yaml.in/yaml/v3"
 )
+
+// rollbackGrace is how long a stopped Micromamba has to take back what it changed.
+const rollbackGrace = 20 * time.Second
 
 type IO struct {
 	Stdin  io.Reader
@@ -53,21 +59,26 @@ func (e *Environment) command(ctx context.Context, command ...string) *exec.Cmd 
 	commandArgs := append(configArgs, command...)
 	cmd := exec.CommandContext(ctx, e.Micromamba, commandArgs...)
 	cmd.Env = e.commandEnv()
+	// Only an interrupt makes Micromamba roll back. It dies at once on SIGTERM.
+	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
+	cmd.WaitDelay = rollbackGrace
+	// Outside this process's group, a SIGTERM to the group cannot cut the rollback off. At a terminal it stays, for a typed interrupt.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: !procgroup.HasTerminal()}
 	return cmd
 }
 
+// Run runs a Micromamba command on the environment.
+//   - When ctx ends, Micromamba is interrupted and rolls back, and the error is that of ctx. Micromamba itself exits with 0 then.
 func (e *Environment) Run(ctx context.Context, streams IO, command ...string) error {
 	cmd := e.command(ctx, command...)
 	cmd.Stdin = streams.Stdin
 	cmd.Stdout = streams.Stdout
 	cmd.Stderr = streams.Stderr
-	if err := cmd.Run(); err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		return err
+	err := cmd.Run()
+	if ctx.Err() != nil {
+		return ctx.Err()
 	}
-	return nil
+	return err
 }
 
 // Install lets Micromamba initialize a missing root or modify an existing one.

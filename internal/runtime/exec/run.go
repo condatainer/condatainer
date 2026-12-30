@@ -172,6 +172,7 @@ func Prepare(ctx context.Context, options Options) (*Plan, error) {
 		Fakeroot:         fakeroot,
 		Additional:       setupResult.ApptainerFlags,
 		StopGrace:        options.StopGrace,
+		StopAll:          options.StopAll,
 	}
 
 	return &Plan{

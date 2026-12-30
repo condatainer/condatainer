@@ -17,6 +17,7 @@ var Kind = &model.Kind{
 	Env:    jobenv.Slurm,
 
 	JobID:        func() string { return os.Getenv(jobenv.Slurm.JobID) },
+	ParseID:      parseSlurmJobID,
 	Resources:    slurmJobResources,
 	JobIDExpr:    "${" + jobenv.Slurm.JobID + "}",
 	NodeNameExpr: "${SLURMD_NODENAME}",

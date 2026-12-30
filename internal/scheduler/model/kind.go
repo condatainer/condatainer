@@ -18,10 +18,11 @@ type Kind struct {
 	Open   func(bin string) Client // runs the scheduler's commands, from the absolute path of Submit
 	Env    jobenv.Scheduler        // the variables of its jobs
 
-	JobID        func() string        // the ID of the job this process is in, the one Submit returned, or ""
-	Resources    func() *ResourceSpec // what the job this process is in was given, nil outside one. A field the scheduler does not report is 0
-	JobIDExpr    string               // shell text that expands to the job ID in a job
-	NodeNameExpr string               // shell text that expands to the name of the job's node, or to nothing
+	JobID        func() string                   // the ID of the job this process is in, the one Submit returned, or ""
+	Resources    func() *ResourceSpec            // what the job this process is in was given, nil outside one. A field the scheduler does not report is 0
+	ParseID      func(text string) (JobID, bool) // reads an ID as the scheduler prints it, false for any other text
+	JobIDExpr    string                          // shell text that expands to the job ID in a job
+	NodeNameExpr string                          // shell text that expands to the name of the job's node, or to nothing
 
 	MultiRank      bool // a job can have more than one rank
 	LogsIntoFolder bool // a log path that is a folder gets a file of the scheduler's own

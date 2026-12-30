@@ -110,9 +110,13 @@ type JobDependency struct {
 // that ended too, with their IDs, and UnknownIDs holds tasks whose state could not be read.
 type JobTasks struct {
 	Running      int          `json:"running"`
+	Suspended    int          `json:"suspended"`
 	Pending      int          `json:"pending"`
+	Held         int          `json:"held"`
 	RunningIDs   List[string] `json:"running_ids"`
+	SuspendedIDs List[string] `json:"suspended_ids"`
 	PendingIDs   List[string] `json:"pending_ids"`
+	HeldIDs      List[string] `json:"held_ids"`
 	Total        *int         `json:"total,omitempty"`
 	Success      *int         `json:"success,omitempty"`
 	Failed       *int         `json:"failed,omitempty"`
@@ -131,8 +135,8 @@ type JobUsage struct {
 }
 
 // Job is a job as the scheduler reports it.
-//   - ID is the form `jobs` takes. A task of an array is "<array>_<task>", with ArrayID and TaskID.
-//   - State is pending, running, success, failed, cancelled, notfound or unknown. Suspended marks a running job that is stopped.
+//   - ID is the form `jobs` takes. A task of an array has ArrayID, and TaskID, its index in the array.
+//   - State is pending, held, running, suspended, success, failed, cancelled, notfound or unknown.
 //   - Times are RFC 3339. StartTime is absent for a job that has not started, and EndTime for one that has not ended.
 //   - An array has Tasks, and no StartTime, EndTime, QueuedS or ElapsedS, since its tasks have their own.
 //   - TimeLimitS is absent when the job has no limit or the scheduler does not say. TimeUnlimited says there is none.
@@ -145,7 +149,6 @@ type Job struct {
 	ArrayID       string              `json:"array_id,omitempty"`
 	TaskID        string              `json:"task_id,omitempty"`
 	State         string              `json:"state"`
-	Suspended     bool                `json:"suspended,omitempty"`
 	Name          string              `json:"name"`
 	Partitions    List[string]        `json:"partitions"`
 	Reason        string              `json:"reason,omitempty"`

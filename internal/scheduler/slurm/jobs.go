@@ -14,11 +14,24 @@ import (
 	"github.com/condatainer/condatainer/internal/scheduler/model"
 )
 
-// slurmJobIDRe is a job ID `jobs` takes: a job, or one task of an array.
-var slurmJobIDRe = regexp.MustCompile(`^[0-9]+(_[0-9]+)?$`)
+var slurmJobIDRe = regexp.MustCompile(`^([0-9]+)(_[0-9]+)?$`)
 
-// IsJobID reports whether arg is a SLURM job ID, such as "245068" or the array task "245068_4".
-func (s *slurmClient) IsJobID(arg string) bool { return slurmJobIDRe.MatchString(arg) }
+// parseSlurmJobID reads the ID of a job or an array, "245068", or of a task, "245068_4".
+func parseSlurmJobID(text string) (model.JobID, bool) {
+	m := slurmJobIDRe.FindStringSubmatch(text)
+	switch {
+	case m == nil:
+		return model.JobID{}, false
+	case m[2] != "":
+		return model.JobID{Job: m[1], Task: text}, true
+	}
+	return model.JobID{Job: m[1]}, true
+}
+
+// slurmTaskID is the ID of the task of array with this index.
+func slurmTaskID(array, index string) model.JobID {
+	return model.JobID{Job: array, Task: array + "_" + index}
+}
 
 // squeueField is a squeue -O field and the width it is printed in.
 type squeueField struct {
@@ -162,16 +175,13 @@ func parseSqueueJobs(output string, fields []squeueField) ([]model.JobInfo, erro
 // jobFromSqueue builds a JobInfo from one squeue record.
 func jobFromSqueue(rec squeueRecord) model.JobInfo {
 	v := rec.value
-	j := model.JobInfo{ArrayID: v["ArrayJobID"], ID: v["ArrayJobID"], Name: v["Name"]}
+	j := model.JobInfo{ID: model.JobID{Job: v["ArrayJobID"]}, Name: v["Name"]}
 	if task := v["ArrayTaskID"]; task != "" && task != "N/A" {
-		j.TaskID = task
-		j.ID = j.ArrayID + "_" + task
-	} else {
-		j.ArrayID = ""
+		j.ID, j.ArrayIndex = slurmTaskID(v["ArrayJobID"], task), task
 	}
 
 	j.Source = model.SourceQueue
-	j.State, j.Suspended = slurmJobState(v["State"])
+	j.State = slurmJobState(v["State"], v["Reason"])
 	setEnd(&j, v["State"], v["exit_code"])
 	if reason := v["Reason"]; reason != "None" && reason != "(null)" {
 		j.Reason = reason
@@ -206,10 +216,10 @@ func jobFromSqueue(rec squeueRecord) model.JobInfo {
 
 	j.SubmitTime = parseSlurmTimestamp(v["SubmitTime"])
 	// A waiting job's start and a running job's end are the scheduler's estimates, not what happened.
-	if j.State != model.JobPending {
+	if !j.State.Waiting() {
 		j.StartTime = parseSlurmTimestamp(v["StartTime"])
 	}
-	if j.State != model.JobPending && j.State != model.JobRunning {
+	if !j.State.Active() {
 		j.EndTime = parseSlurmTimestamp(v["EndTime"])
 	}
 	if !rec.cut["STDOUT"] {
@@ -236,25 +246,29 @@ func jobFromSqueue(rec squeueRecord) model.JobInfo {
 // A state not listed is JobUnknown.
 var slurmJobStates = map[string]model.JobState{
 	"PENDING": model.JobPending, "CONFIGURING": model.JobPending, "STAGE_IN": model.JobPending,
-	"REQUEUED": model.JobPending, "REQUEUE_HOLD": model.JobPending, "RESV_DEL_HOLD": model.JobPending,
+	"REQUEUED": model.JobPending, "REQUEUE_HOLD": model.JobHeld, "RESV_DEL_HOLD": model.JobHeld,
 	"RUNNING": model.JobRunning, "COMPLETING": model.JobRunning, "STAGE_OUT": model.JobRunning,
-	"RESIZING": model.JobRunning, "SIGNALING": model.JobRunning, "SUSPENDED": model.JobRunning, "STOPPED": model.JobRunning,
+	"RESIZING": model.JobRunning, "SIGNALING": model.JobRunning, "SUSPENDED": model.JobSuspended, "STOPPED": model.JobSuspended,
 	"COMPLETED": model.JobSuccess,
 	"FAILED":    model.JobFailed, "TIMEOUT": model.JobFailed, "OUT_OF_MEMORY": model.JobFailed, "NODE_FAIL": model.JobFailed,
 	"BOOT_FAIL": model.JobFailed, "PREEMPTED": model.JobFailed, "DEADLINE": model.JobFailed, "SPECIAL_EXIT": model.JobFailed,
 	"CANCELLED": model.JobCancelled, "REVOKED": model.JobCancelled,
 }
 
-// slurmJobState reads a State field. A cancelled job reads "CANCELLED by 1000", so only the
-// first word counts.
-func slurmJobState(state string) (model.JobState, bool) {
+// slurmJobState reads a State field, and the Reason of a job that waits.
+//   - A cancelled job reads "CANCELLED by 1000", so only the first word of the state counts.
+//   - A held job is PENDING, and only its reason says held: "JobHeldUser", "job requeued in held state".
+func slurmJobState(state, reason string) model.JobState {
 	word, _, _ := strings.Cut(strings.TrimSpace(state), " ")
 	word = strings.ToUpper(word)
 	mapped, ok := slurmJobStates[word]
 	if !ok {
-		return model.JobUnknown, false
+		return model.JobUnknown
 	}
-	return mapped, word == "SUSPENDED" || word == "STOPPED"
+	if mapped == model.JobPending && strings.Contains(strings.ToLower(reason), "held") {
+		return model.JobHeld
+	}
+	return mapped
 }
 
 // parseSlurmTRES reads a tres-alloc field, such as "cpu=4,mem=400M,node=1,gres/gpu=1,gres/gpu:a100=1".

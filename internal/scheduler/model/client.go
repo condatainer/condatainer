@@ -14,18 +14,18 @@ type Client interface {
 	Version(ctx context.Context) string
 
 	// Submit submits a job script and returns the ID of the job. A dependency the scheduler cannot express is refused.
-	Submit(ctx context.Context, scriptPath string, deps []Dependency) (string, error)
+	Submit(ctx context.Context, scriptPath string, deps []Dependency) (JobID, error)
 
 	// States returns the state of each job the IDs name.
 	//   - JobNotFound says the scheduler answered and has no record of the job.
 	//   - An error means it did not answer for them all, so nothing is known.
-	States(ctx context.Context, ids []string) (map[string]JobState, error)
+	States(ctx context.Context, ids []JobID) (map[JobID]JobState, error)
 
 	// Cancel cancels the current user's jobs the IDs name and returns a result for each ID, in order.
 	//   - An ID that is an array cancels every task, and a task ID cancels that task.
 	//   - A failure of the call itself, as opposed to one ID, is an error.
 	//   - A job that is already gone may be a CancelError. The caller asks States.
-	Cancel(ctx context.Context, ids []string) ([]CancelResult, error)
+	Cancel(ctx context.Context, ids []JobID) ([]CancelResult, error)
 
 	// ClusterInfo asks the cluster once for its partitions, their limits and its GPUs.
 	//   - An error means nothing was learned, and says why. It is not remembered, so the next call asks again.
@@ -38,11 +38,9 @@ type Client interface {
 //   - LookupJobs returns the jobs the IDs name, also after they left the queue, one JobInfo per array task.
 //     An ID the scheduler has no record of is a JobInfo in state JobNotFound, and one it could not
 //     look up is JobUnknown.
-//   - IsJobID reports whether an argument of `jobs` is a job ID of this scheduler, and not a search term.
 type JobLister interface {
 	ListJobs(ctx context.Context, opts ListOptions) ([]JobInfo, error)
-	LookupJobs(ctx context.Context, ids []string) ([]JobInfo, error)
-	IsJobID(arg string) bool
+	LookupJobs(ctx context.Context, ids []JobID) ([]JobInfo, error)
 }
 
 // NodeExec is a Client that can run a process on the node of a running job.

@@ -452,7 +452,7 @@ func ExecutePlan(ctx context.Context, plan *RunPlan) (string, error) {
 			os.RemoveAll(stateDir)
 			return "", fmt.Errorf("job submission failed: %w", err)
 		}
-		run := newHelperRun(helperID, plan.Options.ScriptName, jobID, cwd, plan.Spec.Time,
+		run := newHelperRun(helperID, plan.Options.ScriptName, jobID.String(), cwd, plan.Spec.Time,
 			plan.Options, plan.UserOverlays, plan.Spec, plan.Given, "pending", string(plan.Scheduler.Kind().Type))
 		run.URLMode = plan.URLMode
 		run.Slots = plan.SlotNames()

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/condatainer/condatainer/internal/scheduler/model"
+	"github.com/condatainer/condatainer/internal/scheduler/schedulertest"
 )
 
 // withScancel adds a scancel to the fake directory that prints out and exits with rc.
@@ -26,7 +27,7 @@ func (f *fakeSlurm) withScancel(t *testing.T, out string, rc int) *fakeSlurm {
 
 func cancel(t *testing.T, f *fakeSlurm, ids ...string) ([]model.CancelResult, error) {
 	t.Helper()
-	return f.Cancel(context.Background(), ids)
+	return f.Cancel(context.Background(), schedulertest.JobIDs(t, Kind, ids...))
 }
 
 func TestSlurmCancelMakesOneCallForAllIDs(t *testing.T) {
@@ -38,7 +39,7 @@ func TestSlurmCancelMakesOneCallForAllIDs(t *testing.T) {
 	if f.count("scancel") != 1 || f.calls()[0] != fmt.Sprintf("scancel --user=%d 5 6 7_2", os.Getuid()) {
 		t.Errorf("calls = %v, want one scancel --user with every ID", f.calls())
 	}
-	for i, id := range []string{"5", "6", "7_2"} {
+	for i, id := range schedulertest.JobIDs(t, Kind, "5", "6", "7_2") {
 		if results[i] != (model.CancelResult{ID: id, Outcome: model.CancelSent}) {
 			t.Errorf("result %d = %+v, want %s sent", i, results[i], id)
 		}
@@ -51,7 +52,7 @@ func TestSlurmCancelReportsTheIDScancelRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []model.CancelResult{{ID: "5", Outcome: model.CancelSent, Message: ""}, {ID: "6", Outcome: model.CancelError, Message: "Invalid job id specified"}, {ID: "7", Outcome: model.CancelSent, Message: ""}}
+	want := []model.CancelResult{{ID: model.JobID{Job: "5"}, Outcome: model.CancelSent, Message: ""}, {ID: model.JobID{Job: "6"}, Outcome: model.CancelError, Message: "Invalid job id specified"}, {ID: model.JobID{Job: "7"}, Outcome: model.CancelSent, Message: ""}}
 	for i := range want {
 		if results[i] != want[i] {
 			t.Errorf("result %d = %+v, want %+v", i, results[i], want[i])

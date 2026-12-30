@@ -63,27 +63,40 @@ func (h *htcondorClient) Version(ctx context.Context) string {
 	return ""
 }
 
+var htcondorIDRe = regexp.MustCompile(`^([0-9]+)(\.[0-9]+)?$`)
+
+// parseHTCondorJobID reads the ID of a cluster, "123", or of one process in it, "123.4".
+func parseHTCondorJobID(text string) (model.JobID, bool) {
+	m := htcondorIDRe.FindStringSubmatch(text)
+	switch {
+	case m == nil:
+		return model.JobID{}, false
+	case m[2] != "":
+		return model.JobID{Job: m[1], Task: text}, true
+	}
+	return model.JobID{Job: m[1]}, true
+}
+
 // Submit submits an HTCondor job. Any dependency is refused, since its kind lists none.
-func (h *htcondorClient) Submit(ctx context.Context, scriptPath string, deps []model.Dependency) (string, error) {
+func (h *htcondorClient) Submit(ctx context.Context, scriptPath string, deps []model.Dependency) (model.JobID, error) {
 	if err := Kind.CheckDependencies(deps); err != nil {
-		return "", err
+		return model.JobID{}, err
 	}
 
 	// Execute condor_submit
 	output, err := command.Run(ctx, "HTCondor", "submit", h.condorSubmitBin, scriptPath)
 	if err != nil {
-		return "", model.NewSubmissionError("HTCondor", filepath.Base(scriptPath), string(output), err)
+		return model.JobID{}, model.NewSubmissionError("HTCondor", filepath.Base(scriptPath), string(output), err)
 	}
 
 	// Parse job ID (cluster ID) from output
 	// Example: "1 job(s) submitted to cluster 12345."
 	matches := h.jobIDRe.FindStringSubmatch(string(output))
 	if len(matches) < 2 {
-		return "", fmt.Errorf("%w: %s", model.ErrJobIDParseFailed, string(output))
+		return model.JobID{}, fmt.Errorf("%w: %s", model.ErrJobIDParseFailed, string(output))
 	}
 
-	jobID := matches[1]
-	return jobID, nil
+	return model.JobID{Job: matches[1]}, nil
 }
 
 // ClusterInfo retrieves HTCondor cluster configuration
@@ -238,7 +251,7 @@ func (h *htcondorClient) getConfigValue(ctx context.Context, param string) (stri
 }
 
 // States asks condor_q for the JobStatus attribute of each job. A failed condor_q is an error.
-func (h *htcondorClient) States(ctx context.Context, ids []string) (map[string]model.JobState, error) {
+func (h *htcondorClient) States(ctx context.Context, ids []model.JobID) (map[model.JobID]model.JobState, error) {
 	if h.condorQBin == "" {
 		return nil, model.NewClusterError("HTCondor", "job status", fmt.Errorf("condor_q not found"))
 	}
@@ -252,8 +265,8 @@ func (h *htcondorClient) States(ctx context.Context, ids []string) (map[string]m
 }
 
 // htcondorJobState reads the JobStatus lines that condor_q -af JobStatus prints, one per proc.
-//   - 1 (idle) and 5 (held) are pending, 2 (running), 6 (transferring output) and 7 (suspended) running, 3 (removed) cancelled, 4 (completed) success.
-//   - A cluster of several procs is running while one runs, else pending while one waits.
+//   - 1 is idle, 2 running, 3 removed, 4 completed, 5 held, 6 transferring output and 7 suspended.
+//   - A cluster of several procs has the state of an array.
 //   - condor_q prints no line for a job that has left the queue.
 func htcondorJobState(out string) model.JobState {
 	var procs model.ArrayTasks
@@ -262,10 +275,14 @@ func htcondorJobState(out string) model.JobState {
 		switch strings.TrimSpace(line) {
 		case "":
 			continue
-		case "1", "5":
+		case "1":
 			state = model.JobPending
-		case "2", "6", "7":
+		case "5":
+			state = model.JobHeld
+		case "2", "6":
 			state = model.JobRunning
+		case "7":
+			state = model.JobSuspended
 		case "3":
 			state = model.JobCancelled
 		case "4":
@@ -282,7 +299,7 @@ func htcondorJobState(out string) model.JobState {
 }
 
 // Cancel runs condor_rm for each job.
-func (h *htcondorClient) Cancel(ctx context.Context, ids []string) ([]model.CancelResult, error) {
+func (h *htcondorClient) Cancel(ctx context.Context, ids []model.JobID) ([]model.CancelResult, error) {
 	condorRmBin := command.Sibling(h.condorSubmitBin, "condor_rm")
 	if condorRmBin == "" {
 		return nil, model.NewClusterError("HTCondor", "cancel jobs", fmt.Errorf("condor_rm not found"))

@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/condatainer/condatainer/internal/logging"
-	"github.com/condatainer/condatainer/internal/scheduler/model"
 )
 
 // AwaitInterval is how often a held lock is looked at again. Tests shorten it.
@@ -37,7 +36,7 @@ func Await(ctx context.Context, path, target string) (waited bool, err error) {
 			return waited, fmt.Errorf("producer lock found at %s: %w", path, err)
 		}
 		held := &ProducingError{Target: target, Path: path, Info: info}
-		if state == model.JobPending {
+		if state.Waiting() {
 			return waited, held
 		}
 		if !waited {

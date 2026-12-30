@@ -933,7 +933,7 @@ func TestHTCondorSubmitRefusesDependencies(t *testing.T) {
 	if _, err := os.Stat(marker); err == nil {
 		t.Fatal("condor_submit ran for a job with a dependency")
 	}
-	if id, err := sched.Submit(t.Context(), "job.sub", nil); err != nil || id != "7" {
+	if id, err := sched.Submit(t.Context(), "job.sub", nil); err != nil || id.String() != "7" {
 		t.Fatalf("Submit without dependencies = %q, %v; want 7", id, err)
 	}
 }
@@ -1056,14 +1056,19 @@ func TestHTCondorArrayLogInWrapper(t *testing.T) {
 	}
 }
 
+func TestHTCondorJobIDs(t *testing.T) {
+	schedulertest.CheckJobIDs(t, Kind, "160", "160.2", "160.10", "", "abc", "160.", "160_2", "160.1.2")
+}
+
 func TestHTCondorJobState(t *testing.T) {
 	for out, want := range map[string]model.JobState{
 		"":          model.JobNotFound,
 		"1\n":       model.JobPending,
-		"5\n":       model.JobPending,
+		"5\n":       model.JobHeld,
 		"2\n":       model.JobRunning,
 		"6\n":       model.JobRunning,
-		"7\n":       model.JobRunning,
+		"7\n":       model.JobSuspended,
+		"5\n1\n":    model.JobPending,
 		"3\n":       model.JobCancelled,
 		"4\n":       model.JobSuccess,
 		"4\n1\n":    model.JobPending,

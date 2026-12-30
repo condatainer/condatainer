@@ -122,8 +122,8 @@ func TestCancelOnlyUnknownIDsCallsNothing(t *testing.T) {
 }
 
 func TestCancelRefusalIsReportedAndSetsTheExitStatus(t *testing.T) {
-	f := &fakeJobScheduler{jobs: fakeQueue(), cancel: func(ids []string) ([]model.CancelResult, error) {
-		return []model.CancelResult{{ID: "21", Outcome: model.CancelError, Message: "Access denied"}, {ID: "9", Outcome: model.CancelSent}}, nil
+	f := &fakeJobScheduler{jobs: fakeQueue(), cancel: func(ids []model.JobID) ([]model.CancelResult, error) {
+		return []model.CancelResult{{ID: model.JobID{Job: "21"}, Outcome: model.CancelError, Message: "Access denied"}, {ID: model.JobID{Job: "9"}, Outcome: model.CancelSent}}, nil
 	}}
 	out, err := runCancel(t, f, &cancelSetup{}, "21", "9")
 	if !errors.Is(err, errSomeNotCancelled) {
@@ -135,7 +135,7 @@ func TestCancelRefusalIsReportedAndSetsTheExitStatus(t *testing.T) {
 }
 
 func TestCancelFailedCallIsAnError(t *testing.T) {
-	f := &fakeJobScheduler{jobs: fakeQueue(), cancel: func([]string) ([]model.CancelResult, error) {
+	f := &fakeJobScheduler{jobs: fakeQueue(), cancel: func([]model.JobID) ([]model.CancelResult, error) {
 		return nil, errors.New("Unable to contact slurm controller")
 	}}
 	out, err := runCancel(t, f, &cancelSetup{}, "21")
@@ -242,8 +242,8 @@ func TestCancelJSONOfAByNamePreviewCancelsNothing(t *testing.T) {
 }
 
 func TestCancelJSONWithYesReportsEachJob(t *testing.T) {
-	f := &fakeJobScheduler{jobs: fakeQueue(), cancel: func(ids []string) ([]model.CancelResult, error) {
-		return []model.CancelResult{{ID: "21", Outcome: model.CancelSent}, {ID: "9", Outcome: model.CancelError, Message: "Access denied"}}, nil
+	f := &fakeJobScheduler{jobs: fakeQueue(), cancel: func(ids []model.JobID) ([]model.CancelResult, error) {
+		return []model.CancelResult{{ID: model.JobID{Job: "21"}, Outcome: model.CancelSent}, {ID: model.JobID{Job: "9"}, Outcome: model.CancelError, Message: "Access denied"}}, nil
 	}}
 	out, err := runCancel(t, f, &cancelSetup{yes: true}, "--json", "21", "9", "999")
 	if !errors.Is(err, errSomeNotCancelled) {

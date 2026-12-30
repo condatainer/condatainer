@@ -107,26 +107,39 @@ func buildLsfArgs(deps []model.Dependency) []string {
 	return args
 }
 
-func (l *lsfClient) Submit(ctx context.Context, scriptPath string, deps []model.Dependency) (string, error) {
+var lsfIDRe = regexp.MustCompile(`^([0-9]+)(\[[0-9]+\])?$`)
+
+// parseLsfJobID reads the ID of a job or an array, "123", or of a task, "123[4]".
+func parseLsfJobID(text string) (model.JobID, bool) {
+	m := lsfIDRe.FindStringSubmatch(text)
+	switch {
+	case m == nil:
+		return model.JobID{}, false
+	case m[2] != "":
+		return model.JobID{Job: m[1], Task: text}, true
+	}
+	return model.JobID{Job: m[1]}, true
+}
+
+func (l *lsfClient) Submit(ctx context.Context, scriptPath string, deps []model.Dependency) (model.JobID, error) {
 	if err := Kind.CheckDependencies(deps); err != nil {
-		return "", err
+		return model.JobID{}, err
 	}
 	// LSF reads the script from stdin, so bsub runs under a shell: bsub < script.lsf
 	words := append([]string{l.bsubBin}, buildLsfArgs(deps)...)
 	shellCmd := utils.ShellWords(words) + " < " + utils.ShellWord(scriptPath)
 	output, err := command.Run(ctx, "LSF", "submit", "bash", "-c", shellCmd)
 	if err != nil {
-		return "", model.NewSubmissionError("LSF", filepath.Base(scriptPath), string(output), err)
+		return model.JobID{}, model.NewSubmissionError("LSF", filepath.Base(scriptPath), string(output), err)
 	}
 
 	// Parse job ID from output like "Job <12345> is submitted to queue <normal>."
 	matches := l.jobIDRe.FindStringSubmatch(string(output))
 	if len(matches) < 2 {
-		return "", fmt.Errorf("%w: %s", model.ErrJobIDParseFailed, string(output))
+		return model.JobID{}, fmt.Errorf("%w: %s", model.ErrJobIDParseFailed, string(output))
 	}
 
-	jobID := matches[1]
-	return jobID, nil
+	return model.JobID{Job: matches[1]}, nil
 }
 
 // ClusterInfo retrieves cluster configuration (GPUs, limits)
@@ -370,7 +383,7 @@ func parseLsfHostMemoryMB(memStr string) (int64, error) {
 // States asks bjobs for the state of each job.
 //   - A job LSF has no record of is JobNotFound. bjobs says so in words, and its exit status can be 0.
 //   - Any other failure is an error, since it says nothing about the job.
-func (l *lsfClient) States(ctx context.Context, ids []string) (map[string]model.JobState, error) {
+func (l *lsfClient) States(ctx context.Context, ids []model.JobID) (map[model.JobID]model.JobState, error) {
 	if l.bjobsBin == "" {
 		return nil, model.NewClusterError("LSF", "job status", fmt.Errorf("bjobs not found"))
 	}
@@ -386,29 +399,36 @@ func (l *lsfClient) States(ctx context.Context, ids []string) (map[string]model.
 	})
 }
 
-// lsfJobState reads the STAT column of the first job bjobs lists.
+// lsfJobStates maps the STAT column of bjobs to the job state. A word not listed is JobUnknown.
+var lsfJobStates = map[string]model.JobState{
+	"PEND": model.JobPending, "WAIT": model.JobPending, "PSUSP": model.JobHeld,
+	"RUN": model.JobRunning, "UNKWN": model.JobRunning, "SSUSP": model.JobSuspended, "USUSP": model.JobSuspended,
+	"DONE": model.JobSuccess, "EXIT": model.JobFailed, "ZOMBI": model.JobFailed,
+}
+
+// lsfJobState reads the STAT column of the rows bjobs lists, one for each task of an array.
+// A line that does not start with a job number is no row of its own.
 func lsfJobState(out string) model.JobState {
-	for _, line := range strings.Split(out, "\n")[1:] { // the first line is the header
+	var tasks model.ArrayTasks
+	for _, line := range strings.Split(out, "\n") {
 		fields := strings.Fields(line)
-		if len(fields) < 3 {
+		if len(fields) < 3 || strings.Trim(fields[0], "0123456789") != "" {
 			continue
 		}
-		switch fields[2] {
-		case "PEND", "WAIT", "PSUSP":
-			return model.JobPending
-		case "RUN", "SSUSP", "USUSP", "UNKWN":
-			return model.JobRunning
-		case "DONE":
-			return model.JobSuccess
-		case "EXIT", "ZOMBI":
-			return model.JobFailed
+		state, ok := lsfJobStates[fields[2]]
+		if !ok {
+			state = model.JobUnknown
 		}
+		tasks.Add(model.JobInfo{State: state})
 	}
-	return model.JobUnknown
+	if tasks.Total() == 0 {
+		return model.JobUnknown
+	}
+	return tasks.State()
 }
 
 // Cancel runs bkill for each job.
-func (l *lsfClient) Cancel(ctx context.Context, ids []string) ([]model.CancelResult, error) {
+func (l *lsfClient) Cancel(ctx context.Context, ids []model.JobID) ([]model.CancelResult, error) {
 	bkillBin := command.Sibling(l.bsubBin, "bkill")
 	if bkillBin == "" {
 		return nil, model.NewClusterError("LSF", "cancel jobs", fmt.Errorf("bkill not found"))

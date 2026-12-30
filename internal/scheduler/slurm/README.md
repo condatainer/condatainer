@@ -55,6 +55,9 @@
 - `squeue` and `sacct` give different exit codes for a job the scheduler ended.
 - `scancel --me` is silent and exits 0 for a job of another user.
 - One malformed ID makes `scancel` cancel none of the call, so only found IDs are passed.
+- Slurm has no state for a held job. It is `PENDING`, and only the reason says held, so every call that reads a state reads the reason too.
+  - Measured on 23.11.4: `JobHeldUser`, `JobHeldAdmin`, and `job requeued in held state` after `scontrol requeuehold`.
+  - A suspended job is `SUSPENDED`. Only an admin can suspend one.
 - Measured on Slurm 25.11:
   - `scancel` exits 0 and prints nothing for an ID that never existed and for a job that has finished.
   - `scancel` with the controller unreachable exits 8 and prints `Unable to contact slurm controller (connect failure)`.
@@ -72,3 +75,10 @@
 ## Running inside a job
 
 - `srun --jobid J --overlap` runs a process on the job's node.
+
+## To verify
+
+What the code assumes and no run has shown. Check each on the real scheduler, then move the result to its section.
+
+- The states `REQUEUE_HOLD` and `RESV_DEL_HOLD` read as held, and `STOPPED` as suspended.
+- Any other reason with the word held in it reads as held.

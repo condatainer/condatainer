@@ -75,10 +75,10 @@ func lookupJobLister(doing string) (model.Client, model.JobLister, error) {
 var errMixedJobArgs = errors.New("give job IDs or search terms, not both")
 
 // splitJobArgs sorts the arguments into job IDs and search terms. Giving both is an error.
-func splitJobArgs(args []string, isID func(string) bool) (ids, terms []string, err error) {
+func splitJobArgs(args []string, parseID func(string) (model.JobID, bool)) (ids []model.JobID, terms []string, err error) {
 	for _, a := range args {
-		if isID(a) {
-			ids = append(ids, a)
+		if id, ok := parseID(a); ok {
+			ids = append(ids, id)
 		} else {
 			terms = append(terms, a)
 		}
@@ -92,7 +92,7 @@ func splitJobArgs(args []string, isID func(string) bool) (ids, terms []string, e
 // selectJobs keeps the jobs the arguments name, before arrays are folded.
 //   - An ID selects the job, and the tasks of an array of that ID.
 //   - Search terms match the job name as they match an overlay's, but an exact name does not hide the longer ones.
-func selectJobs(jobs []model.JobInfo, ids, terms []string) []model.JobInfo {
+func selectJobs(jobs []model.JobInfo, ids []model.JobID, terms []string) []model.JobInfo {
 	if len(ids) == 0 && len(terms) == 0 {
 		return jobs
 	}
@@ -105,7 +105,7 @@ func selectJobs(jobs []model.JobInfo, ids, terms []string) []model.JobInfo {
 	for _, j := range jobs {
 		var match bool
 		if len(ids) > 0 {
-			match = slices.Contains(ids, j.ID) || slices.Contains(ids, j.ArrayID)
+			match = slices.ContainsFunc(ids, func(id model.JobID) bool { return id.Covers(j.ID) })
 		} else {
 			match = query.Matches(j.Name)
 		}
@@ -118,10 +118,10 @@ func selectJobs(jobs []model.JobInfo, ids, terms []string) []model.JobInfo {
 
 // foldArrays folds the tasks of each array into one row, except the tasks an ID named on its own.
 // complete says the tasks are every task of the array, as a lookup by ID gives.
-func foldArrays(jobs []model.JobInfo, ids []string, complete bool) []model.JobInfo {
+func foldArrays(jobs []model.JobInfo, ids []model.JobID, complete bool) []model.JobInfo {
 	var alone, rest []model.JobInfo
 	for _, j := range jobs {
-		if j.IsTask() && slices.Contains(ids, j.ID) && !slices.Contains(ids, j.ArrayID) {
+		if j.IsTask() && slices.Contains(ids, j.ID) && !slices.Contains(ids, j.ID.Whole()) {
 			alone = append(alone, j)
 		} else {
 			rest = append(rest, j)
@@ -133,7 +133,7 @@ func foldArrays(jobs []model.JobInfo, ids []string, complete bool) []model.JobIn
 // jobRecord describes a job for the JSON document.
 func jobRecord(j model.JobInfo) report.Job {
 	rec := report.Job{
-		ID: j.ID, State: string(j.State), Suspended: j.Suspended, Name: j.Name,
+		ID: j.ID.String(), State: string(j.State), Name: j.Name,
 		Partitions: report.List[string](j.Partitions), Reason: j.Reason,
 		NodeList: report.List[string](j.NodeList), TimeUnlimited: j.TimeUnlimited,
 		TimeLimitS: int64(j.TimeLimit.Seconds()),
@@ -144,7 +144,7 @@ func jobRecord(j model.JobInfo) report.Job {
 		},
 	}
 	if j.IsTask() {
-		rec.ArrayID, rec.TaskID = j.ArrayID, j.TaskID
+		rec.ArrayID, rec.TaskID = j.ID.Job, j.ArrayIndex
 	}
 	for _, g := range j.Gpus {
 		rec.Resources.Gpus = append(rec.Resources.Gpus, report.JobGpu{Type: g.Type, Count: g.Count})
@@ -186,20 +186,29 @@ func jobRecord(j model.JobInfo) report.Job {
 	return rec
 }
 
+// idList is the IDs as the JSON lists them.
+func idList(ids []model.JobID) report.List[string] {
+	var list report.List[string]
+	for _, id := range ids {
+		list = append(list, id.String())
+	}
+	return list
+}
+
 // arrayTasksRecord is the tasks of an array. A record read from the queue lists only the tasks that wait or run.
 func arrayTasksRecord(j model.JobInfo) *report.JobTasks {
 	t := j.Tasks
 	rec := &report.JobTasks{
-		Running: len(t.Running), Pending: len(t.Pending),
-		RunningIDs: report.List[string](t.Running), PendingIDs: report.List[string](t.Pending),
+		Running: len(t.Running), Suspended: len(t.Suspended), Pending: len(t.Pending), Held: len(t.Held),
+		RunningIDs: idList(t.Running), SuspendedIDs: idList(t.Suspended), PendingIDs: idList(t.Pending), HeldIDs: idList(t.Held),
 	}
 	if j.Source != model.SourceHistory {
 		return rec
 	}
 	total, success, failed, cancelled := t.Total(), len(t.Success), len(t.Failed), len(t.Cancelled)
 	rec.Total, rec.Success, rec.Failed, rec.Cancelled = &total, &success, &failed, &cancelled
-	rec.SuccessIDs, rec.FailedIDs = report.List[string](t.Success), report.List[string](t.Failed)
-	rec.CancelledIDs, rec.UnknownIDs = report.List[string](t.Cancelled), report.List[string](t.Other)
+	rec.SuccessIDs, rec.FailedIDs = idList(t.Success), idList(t.Failed)
+	rec.CancelledIDs, rec.UnknownIDs = idList(t.Cancelled), idList(t.Other)
 	return rec
 }
 
@@ -211,7 +220,7 @@ func runSchedulerJobs(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return jobsFailure(cmd, sched, err)
 	}
-	ids, terms, err := splitJobArgs(args, lister.IsJobID)
+	ids, terms, err := splitJobArgs(args, sched.Kind().ParseID)
 	if err != nil {
 		return err
 	}
@@ -277,7 +286,7 @@ func missingJobs(jobs []model.JobInfo) error {
 	var ids []string
 	for _, j := range jobs {
 		if j.State == model.JobNotFound {
-			ids = append(ids, j.ID)
+			ids = append(ids, j.ID.String())
 		}
 	}
 	if len(ids) == 0 {

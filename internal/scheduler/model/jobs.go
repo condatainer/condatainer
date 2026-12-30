@@ -4,8 +4,6 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"sort"
-	"strconv"
 	"time"
 )
 
@@ -13,8 +11,10 @@ import (
 type JobState string
 
 const (
-	JobPending   JobState = "pending"   // waits to start, held jobs included
-	JobRunning   JobState = "running"   // runs or is ending, suspended jobs included
+	JobPending   JobState = "pending"   // waits to start, again when it ran before
+	JobHeld      JobState = "held"      // waits until a user or an admin releases it
+	JobRunning   JobState = "running"   // runs or is ending
+	JobSuspended JobState = "suspended" // started, and its processes are stopped until it is resumed
 	JobSuccess   JobState = "success"   // ended and did what it was asked
 	JobFailed    JobState = "failed"    // ended with an error, or the scheduler ended it
 	JobCancelled JobState = "cancelled" // a user or the scheduler withdrew it
@@ -22,8 +22,14 @@ const (
 	JobUnknown   JobState = "unknown"   // the scheduler reported a state that has no mapping
 )
 
-// Active reports whether the job waits or runs.
-func (s JobState) Active() bool { return s == JobPending || s == JobRunning }
+// Waiting reports whether the job has to start before it does anything more.
+func (s JobState) Waiting() bool { return s == JobPending || s == JobHeld }
+
+// Started reports whether the job is on a node, running or suspended.
+func (s JobState) Started() bool { return s == JobRunning || s == JobSuspended }
+
+// Active reports whether the job is in the queue or on a node.
+func (s JobState) Active() bool { return s.Waiting() || s.Started() }
 
 // Gone reports whether the job will not run any more. A job in state JobUnknown is neither active nor gone.
 func (s JobState) Gone() bool { return s == JobNotFound || s.Ended() }
@@ -31,9 +37,13 @@ func (s JobState) Gone() bool { return s == JobNotFound || s.Ended() }
 // Ended reports whether the scheduler says how the job ended.
 func (s JobState) Ended() bool { return s == JobSuccess || s == JobFailed || s == JobCancelled }
 
-// StateOf is the state of one job, JobUnknown when the scheduler gave none.
-func StateOf(ctx context.Context, s Client, id string) (JobState, error) {
-	states, err := s.States(ctx, []string{id})
+// StateOf is the state of the job whose ID is text, JobUnknown when the scheduler gave none.
+func StateOf(ctx context.Context, s Client, text string) (JobState, error) {
+	id, err := s.Kind().readID(text)
+	if err != nil {
+		return JobUnknown, err
+	}
+	states, err := s.States(ctx, []JobID{id})
 	if err != nil {
 		return JobUnknown, err
 	}
@@ -43,9 +53,13 @@ func StateOf(ctx context.Context, s Client, id string) (JobState, error) {
 	return JobUnknown, nil
 }
 
-// CancelOne cancels one job. A cancel the scheduler refused is an error with its message.
-func CancelOne(ctx context.Context, s Client, id string) error {
-	results, err := s.Cancel(ctx, []string{id})
+// CancelOne cancels the job whose ID is text. A cancel the scheduler refused is an error with its message.
+func CancelOne(ctx context.Context, s Client, text string) error {
+	id, err := s.Kind().readID(text)
+	if err != nil {
+		return err
+	}
+	results, err := s.Cancel(ctx, []JobID{id})
 	if err != nil {
 		return err
 	}
@@ -73,20 +87,22 @@ type JobDependency struct {
 	Failed    bool
 }
 
-// ArrayTasks lists the tasks of an array by what became of them, as task IDs.
+// ArrayTasks lists the tasks of an array by what became of them, by ID.
 // Other holds the tasks whose state could not be read.
 type ArrayTasks struct {
-	Running   []string
-	Pending   []string
-	Success   []string
-	Failed    []string
-	Cancelled []string
-	Other     []string
+	Running   []JobID
+	Suspended []JobID
+	Pending   []JobID
+	Held      []JobID
+	Success   []JobID
+	Failed    []JobID
+	Cancelled []JobID
+	Other     []JobID
 }
 
 // Total is how many tasks the array has.
 func (a ArrayTasks) Total() int {
-	return len(a.Running) + len(a.Pending) + len(a.Success) + len(a.Failed) + len(a.Cancelled) + len(a.Other)
+	return len(a.Running) + len(a.Suspended) + len(a.Pending) + len(a.Held) + len(a.Success) + len(a.Failed) + len(a.Cancelled) + len(a.Other)
 }
 
 // Why a job failed. A job the scheduler ended has one of these and no exit code, since the code it would
@@ -107,19 +123,17 @@ const (
 )
 
 // JobInfo is a job as the scheduler reports it. A figure the scheduler does not report is left zero.
-//   - ID is the form `jobs` takes as an argument. A task of an array is "<array>_<task>", with ArrayID and TaskID set.
-//   - An array is one JobInfo with ID and ArrayID the array's and Tasks set. Its Cpus, MemMB and
-//     TimeLimit are per task.
+//   - ArrayIndex is the index of a task in its array, "" for any other job.
+//   - An array is one JobInfo with the array's ID and Tasks set. Its Cpus, MemMB and TimeLimit are per task.
+//   - Reason is why the job waits, is held or is suspended, in the scheduler's words.
 //   - Cpus, MemMB and Gpus are the request while a job waits and the allocation once it runs.
 //     MemMB is the total over every node.
 //   - Elapsed is the time a job has run. TimeLimit is the longest it may run, or TimeUnlimited.
 type JobInfo struct {
-	ID         string
-	ArrayID    string
-	TaskID     string
+	ID         JobID
+	ArrayIndex string
 	Name       string
 	State      JobState
-	Suspended  bool
 	Reason     string
 	Partitions []string
 
@@ -160,7 +174,7 @@ type JobInfo struct {
 }
 
 // IsTask reports whether the job is one task of an array.
-func (j JobInfo) IsTask() bool { return j.TaskID != "" }
+func (j JobInfo) IsTask() bool { return j.ID.IsTask() }
 
 // IsArray reports whether the job is an array standing for its tasks.
 func (j JobInfo) IsArray() bool { return j.Tasks != nil }
@@ -182,7 +196,7 @@ const (
 
 // CancelResult is the outcome for one ID. Message is the scheduler's own, set for CancelError.
 type CancelResult struct {
-	ID      string
+	ID      JobID
 	Outcome CancelOutcome
 	Message string
 }
@@ -190,37 +204,37 @@ type CancelResult struct {
 // GroupArrayTasks folds the task rows of each array into one row that sorts its tasks by what became of them.
 //   - The row takes the first task's name and per-task figures, and the earliest submit time.
 //   - Its dependencies are those of the tasks that wait, each parent once.
-//   - Its state is running while a task runs, else pending while one waits, else failed when one failed,
-//     unknown when one could not be read, cancelled when one was, and success when all succeeded.
+//   - Its state is the first that a task has of running, suspended, pending, held, failed, unknown,
+//     cancelled and success.
 //   - complete says the rows hold every task. Then the row has the first task's start and, once every
 //     task has ended, the last task's end. A listing sees only the tasks still in the queue, so it has neither.
 //
 // A job that is not a task is kept as it is.
 func GroupArrayTasks(jobs []JobInfo, complete bool) []JobInfo {
 	var out []JobInfo
-	at := map[string]int{}
+	at := map[JobID]int{}
 	for _, j := range jobs {
 		if !j.IsTask() {
 			out = append(out, j)
 			continue
 		}
-		i, seen := at[j.ArrayID]
+		i, seen := at[j.ID.Whole()]
 		if !seen {
 			array := j
-			array.ID, array.TaskID = j.ArrayID, ""
+			array.ID, array.ArrayIndex = j.ID.Whole(), ""
 			array.Tasks = &ArrayTasks{}
 			array.NodeList, array.NodeCount = nil, 0
 			array.Elapsed, array.StartTime, array.EndTime = 0, time.Time{}, time.Time{}
 			array.Failure, array.ExitCode, array.ExitSignal, array.CpuTime, array.PeakMemMB = "", nil, nil, nil, 0
-			array.Suspended, array.Reason, array.DependsOn = false, "", nil
+			array.Reason, array.DependsOn = "", nil
 			array.Source = SourceQueue
-			at[j.ArrayID] = len(out)
+			at[j.ID.Whole()] = len(out)
 			out = append(out, array)
 			i = len(out) - 1
 		}
 		array := &out[i]
 		array.Tasks.Add(j)
-		if j.State == JobPending {
+		if j.State.Waiting() {
 			array.DependsOn = mergeDependencies(array.DependsOn, j.DependsOn)
 		}
 		if array.Name == "" {
@@ -244,11 +258,11 @@ func GroupArrayTasks(jobs []JobInfo, complete bool) []JobInfo {
 		if t == nil {
 			continue
 		}
-		for _, ids := range [][]string{t.Running, t.Pending, t.Success, t.Failed, t.Cancelled, t.Other} {
-			sortTaskIDs(ids)
+		for _, ids := range [][]JobID{t.Running, t.Suspended, t.Pending, t.Held, t.Success, t.Failed, t.Cancelled, t.Other} {
+			slices.SortStableFunc(ids, CompareJobIDs)
 		}
 		out[i].State = t.State()
-		if len(t.Running)+len(t.Pending) > 0 {
+		if out[i].State.Active() {
 			out[i].EndTime = time.Time{}
 		}
 	}
@@ -274,13 +288,17 @@ func mergeDependencies(have, more []JobDependency) []JobDependency {
 	return out
 }
 
-// add files a task under what became of it.
+// Add files a task under what became of it.
 func (a *ArrayTasks) Add(j JobInfo) {
 	switch j.State {
 	case JobRunning:
 		a.Running = append(a.Running, j.ID)
+	case JobSuspended:
+		a.Suspended = append(a.Suspended, j.ID)
 	case JobPending:
 		a.Pending = append(a.Pending, j.ID)
+	case JobHeld:
+		a.Held = append(a.Held, j.ID)
 	case JobSuccess:
 		a.Success = append(a.Success, j.ID)
 	case JobFailed:
@@ -292,13 +310,17 @@ func (a *ArrayTasks) Add(j JobInfo) {
 	}
 }
 
-// state is the state of an array from its tasks.
+// State is the state of an array from its tasks.
 func (a ArrayTasks) State() JobState {
 	switch {
 	case len(a.Running) > 0:
 		return JobRunning
+	case len(a.Suspended) > 0:
+		return JobSuspended
 	case len(a.Pending) > 0:
 		return JobPending
+	case len(a.Held) > 0:
+		return JobHeld
 	case len(a.Failed) > 0:
 		return JobFailed
 	case len(a.Other) > 0:
@@ -309,66 +331,7 @@ func (a ArrayTasks) State() JobState {
 	return JobSuccess
 }
 
-// SortJobs orders jobs by job ID, numbers first by value. The sort is stable.
+// SortJobs orders jobs by job ID. The sort is stable.
 func SortJobs(jobs []JobInfo) {
-	sort.SliceStable(jobs, func(a, b int) bool { return idLess(jobs[a].ID, jobs[b].ID) })
-}
-
-// CompareJobIDs orders two job IDs the way SortJobs does: by the number they start with, then by the rest.
-func CompareJobIDs(a, b string) int {
-	switch {
-	case idLess(a, b):
-		return -1
-	case idLess(b, a):
-		return 1
-	}
-	return 0
-}
-
-func sortTaskIDs(ids []string) {
-	sort.SliceStable(ids, func(a, b int) bool { return idLess(ids[a], ids[b]) })
-}
-
-// idLess compares job IDs by the number they start with, then by the rest as text.
-// "245068_4" follows "245068_3" and comes before "245068_10", and "9" comes before "10".
-func idLess(a, b string) bool {
-	na, ra := splitLeadingNumber(a)
-	nb, rb := splitLeadingNumber(b)
-	if na != nb {
-		return na < nb
-	}
-	ta, tb := splitTaskSuffix(ra), splitTaskSuffix(rb)
-	if ta != tb {
-		return ta < tb
-	}
-	return ra < rb
-}
-
-// splitLeadingNumber returns the digits an ID starts with as a number, and the rest.
-// An ID with no leading digits sorts after every number.
-func splitLeadingNumber(id string) (int64, string) {
-	end := 0
-	for end < len(id) && id[end] >= '0' && id[end] <= '9' {
-		end++
-	}
-	if end == 0 {
-		return 1<<62 - 1, id
-	}
-	n, err := strconv.ParseInt(id[:end], 10, 64)
-	if err != nil {
-		return 1<<62 - 1, id
-	}
-	return n, id[end:]
-}
-
-// splitTaskSuffix returns the number of a "_<task>" suffix, or -1 when the rest has none.
-func splitTaskSuffix(rest string) int64 {
-	if len(rest) < 2 || rest[0] != '_' {
-		return -1
-	}
-	n, err := strconv.ParseInt(rest[1:], 10, 64)
-	if err != nil {
-		return -1
-	}
-	return n
+	slices.SortStableFunc(jobs, func(a, b JobInfo) int { return CompareJobIDs(a.ID, b.ID) })
 }

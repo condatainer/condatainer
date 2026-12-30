@@ -115,26 +115,25 @@ func buildSlurmSubmitArgs(deps []model.Dependency, scriptPath string) []string {
 	return args
 }
 
-func (s *slurmClient) Submit(ctx context.Context, scriptPath string, deps []model.Dependency) (string, error) {
+func (s *slurmClient) Submit(ctx context.Context, scriptPath string, deps []model.Dependency) (model.JobID, error) {
 	if err := Kind.CheckDependencies(deps); err != nil {
-		return "", err
+		return model.JobID{}, err
 	}
 	args := buildSlurmSubmitArgs(deps, scriptPath)
 
 	// Execute sbatch
 	output, err := command.Run(ctx, "SLURM", "submit", s.sbatchBin, args...)
 	if err != nil {
-		return "", model.NewSubmissionError("SLURM", filepath.Base(scriptPath), string(output), err)
+		return model.JobID{}, model.NewSubmissionError("SLURM", filepath.Base(scriptPath), string(output), err)
 	}
 
 	// Parse job ID from output
 	matches := s.jobIDRe.FindStringSubmatch(string(output))
 	if len(matches) < 2 {
-		return "", fmt.Errorf("%w: %s", model.ErrJobIDParseFailed, string(output))
+		return model.JobID{}, fmt.Errorf("%w: %s", model.ErrJobIDParseFailed, string(output))
 	}
 
-	jobID := matches[1]
-	return jobID, nil
+	return model.JobID{Job: matches[1]}, nil
 }
 
 // ClusterInfo retrieves SLURM cluster configuration. A failed sinfo call is returned and not cached.

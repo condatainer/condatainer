@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/condatainer/condatainer/internal/scheduler/model"
+	"github.com/condatainer/condatainer/internal/scheduler/schedulertest"
 )
 
 // squeueLine builds a line the way squeue -O prints fields: each value padded to its width, then "|".
@@ -62,23 +63,15 @@ func TestSqueueFormatGivesEveryFieldAWidthAndABar(t *testing.T) {
 }
 
 func TestSlurmJobIDs(t *testing.T) {
-	s := &slurmClient{}
-	for id, want := range map[string]bool{
-		"245068": true, "245068_4": true, "": false, "abc": false, "245068_": false,
-		"245068_[1-3]": false, "12+1": false, "step04": false,
-	} {
-		if got := s.IsJobID(id); got != want {
-			t.Errorf("IsJobID(%q) = %v, want %v", id, got, want)
-		}
-	}
+	schedulertest.CheckJobIDs(t, Kind, "245068", "245068_4", "245068_10", "", "abc", "245068_", "245068_[1-3]", "12+1", "step04")
 }
 
 func TestSlurmJobStateMap(t *testing.T) {
 	tests := map[string]model.JobState{
 		"PENDING": model.JobPending, "CONFIGURING": model.JobPending, "STAGE_IN": model.JobPending, "REQUEUED": model.JobPending,
-		"REQUEUE_HOLD": model.JobPending, "RESV_DEL_HOLD": model.JobPending,
+		"REQUEUE_HOLD": model.JobHeld, "RESV_DEL_HOLD": model.JobHeld,
 		"RUNNING": model.JobRunning, "COMPLETING": model.JobRunning, "STAGE_OUT": model.JobRunning, "RESIZING": model.JobRunning,
-		"SIGNALING": model.JobRunning, "SUSPENDED": model.JobRunning, "STOPPED": model.JobRunning,
+		"SIGNALING": model.JobRunning, "SUSPENDED": model.JobSuspended, "STOPPED": model.JobSuspended,
 		"COMPLETED": model.JobSuccess,
 		"FAILED":    model.JobFailed, "TIMEOUT": model.JobFailed, "OUT_OF_MEMORY": model.JobFailed, "NODE_FAIL": model.JobFailed,
 		"BOOT_FAIL": model.JobFailed, "PREEMPTED": model.JobFailed, "DEADLINE": model.JobFailed, "SPECIAL_EXIT": model.JobFailed,
@@ -86,14 +79,30 @@ func TestSlurmJobStateMap(t *testing.T) {
 		"REQUEUE_FED": model.JobUnknown, "": model.JobUnknown,
 	}
 	for state, want := range tests {
-		if got, _ := slurmJobState(state); got != want {
+		if got := slurmJobState(state, "Priority"); got != want {
 			t.Errorf("state %q = %q, want %q", state, got, want)
 		}
 	}
-	for state, want := range map[string]bool{"SUSPENDED": true, "STOPPED": true, "RUNNING": false} {
-		if _, suspended := slurmJobState(state); suspended != want {
-			t.Errorf("state %q suspended = %v, want %v", state, suspended, want)
+	for reason, want := range map[string]model.JobState{
+		"JobHeldUser": model.JobHeld, "JobHeldAdmin": model.JobHeld, "job requeued in held state": model.JobHeld, "Dependency": model.JobPending,
+	} {
+		if got := slurmJobState("PENDING", reason); got != want {
+			t.Errorf("pending for %q = %q, want %q", reason, got, want)
 		}
+	}
+}
+
+// A held job may carry the time it started before it was requeued.
+func TestJobFromSqueueHeldAndSuspended(t *testing.T) {
+	row := func(state, reason string) model.JobInfo {
+		return jobFromSqueue(squeueRecord{value: map[string]string{"ArrayJobID": "5", "ArrayTaskID": "N/A", "State": state, "Reason": reason,
+			"StartTime": "2026-11-12T10:00:00", "EndTime": "2026-11-12T12:00:00"}, cut: map[string]bool{}})
+	}
+	if j := row("PENDING", "JobHeldUser"); j.State != model.JobHeld || j.Reason != "JobHeldUser" || !j.StartTime.IsZero() || !j.EndTime.IsZero() {
+		t.Errorf("held = %+v", j)
+	}
+	if j := row("SUSPENDED", "None"); j.State != model.JobSuspended || j.Reason != "" || j.StartTime.IsZero() || !j.EndTime.IsZero() {
+		t.Errorf("suspended = %+v", j)
 	}
 }
 
@@ -177,7 +186,7 @@ func TestJobFromSqueueRunning(t *testing.T) {
 		t.Fatalf("jobs = %+v, err = %v", jobs, err)
 	}
 	want := model.JobInfo{
-		ID: "245075", Name: "fold_model", State: model.JobRunning, Partitions: []string{"gpu"},
+		ID: model.JobID{Job: "245075"}, Name: "fold_model", State: model.JobRunning, Partitions: []string{"gpu"},
 		NodeList: []string{"gpu-node-02"}, NodeCount: 1, Cpus: 8, MemMB: 64 * 1024,
 		Gpus: []model.JobGpu{{Type: "h100", Count: 1}}, Elapsed: 3*time.Hour + 10*time.Minute + 5*time.Second, TimeLimit: 12 * time.Hour, Source: model.SourceQueue,
 	}
@@ -228,7 +237,7 @@ func TestJobFromSqueueArrayTask(t *testing.T) {
 	line := listLine(map[string]string{"ArrayJobID": "248550", "ArrayTaskID": "4", "State": "RUNNING"})
 	jobs, _ := parseSqueueJobs(line, squeueListFields)
 	j := jobs[0]
-	if j.ID != "248550_4" || j.ArrayID != "248550" || j.TaskID != "4" || !j.IsTask() {
+	if j.ID != (model.JobID{Job: "248550", Task: "248550_4"}) || j.ArrayIndex != "4" || !j.IsTask() {
 		t.Errorf("task = %+v, want ID 248550_4 of array 248550", j)
 	}
 }

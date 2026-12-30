@@ -8,20 +8,20 @@ import (
 )
 
 func task(array, id string, state JobState) JobInfo {
-	return JobInfo{ID: array + "_" + id, ArrayID: array, TaskID: id, Name: "count", State: state, Cpus: 4, NodeList: []string{"n1"}, NodeCount: 1}
+	return JobInfo{ID: JobID{Job: array, Task: array + "_" + id}, ArrayIndex: id, Name: "count", State: state, Cpus: 4, NodeList: []string{"n1"}, NodeCount: 1}
 }
 
 func TestGroupArrayTasks(t *testing.T) {
 	jobs := []JobInfo{
 		task("9", "3", JobPending), task("9", "10", JobRunning), task("9", "2", JobRunning), task("9", "4", JobPending),
-		{ID: "7", Name: "plain", State: JobRunning},
+		{ID: JobID{Job: "7"}, Name: "plain", State: JobRunning},
 	}
 	got := GroupArrayTasks(jobs, false)
 	if len(got) != 2 {
 		t.Fatalf("got %d rows, want the array and the plain job", len(got))
 	}
 	array := got[0]
-	if array.ID != "9" || array.ArrayID != "9" || array.IsTask() || !array.IsArray() {
+	if array.ID != (JobID{Job: "9"}) || array.IsTask() || !array.IsArray() {
 		t.Errorf("array row = %+v, want ID 9, an array and not a task", array)
 	}
 	if array.State != JobRunning || array.Cpus != 4 {
@@ -30,10 +30,10 @@ func TestGroupArrayTasks(t *testing.T) {
 	if array.NodeList != nil || array.NodeCount != 0 {
 		t.Errorf("an array has no node: %v, %d", array.NodeList, array.NodeCount)
 	}
-	if !slices.Equal(array.Tasks.Running, []string{"9_2", "9_10"}) || !slices.Equal(array.Tasks.Pending, []string{"9_3", "9_4"}) {
+	if !slices.Equal(array.Tasks.Running, []JobID{{"9", "9_2"}, {"9", "9_10"}}) || !slices.Equal(array.Tasks.Pending, []JobID{{"9", "9_3"}, {"9", "9_4"}}) {
 		t.Errorf("tasks = %+v, want the IDs in task order", array.Tasks)
 	}
-	if got[1].ID != "7" || got[1].IsArray() {
+	if got[1].ID != (JobID{Job: "7"}) || got[1].IsArray() {
 		t.Errorf("plain job = %+v, want it unchanged", got[1])
 	}
 }
@@ -76,11 +76,11 @@ func TestGroupArrayTasksAllPendingIsPending(t *testing.T) {
 }
 
 func TestSortJobsByNumber(t *testing.T) {
-	jobs := []JobInfo{{ID: "10"}, {ID: "9"}, {ID: "9_10"}, {ID: "9_2"}, {ID: "x1"}, {ID: "100"}}
+	jobs := []JobInfo{{ID: JobID{Job: "10"}}, {ID: JobID{Job: "9"}}, {ID: JobID{Job: "9", Task: "9_10"}}, {ID: JobID{Job: "9", Task: "9_2"}}, {ID: JobID{Job: "x1"}}, {ID: JobID{Job: "100"}}}
 	SortJobs(jobs)
 	var ids []string
 	for _, j := range jobs {
-		ids = append(ids, j.ID)
+		ids = append(ids, j.ID.String())
 	}
 	if want := []string{"9", "9_2", "9_10", "10", "100", "x1"}; !slices.Equal(ids, want) {
 		t.Errorf("order = %v, want %v", ids, want)
@@ -98,6 +98,10 @@ func TestArrayStateOfEndedTasks(t *testing.T) {
 		{"one cancelled", []JobState{JobSuccess, JobCancelled}, JobCancelled},
 		{"one could not be read", []JobState{JobSuccess, JobUnknown}, JobUnknown},
 		{"a task still pending", []JobState{JobFailed, JobPending}, JobPending},
+		{"a task held", []JobState{JobSuccess, JobHeld}, JobHeld},
+		{"a task that waits and one held", []JobState{JobHeld, JobPending}, JobPending},
+		{"a task suspended", []JobState{JobHeld, JobPending, JobSuspended}, JobSuspended},
+		{"a task running, one suspended", []JobState{JobSuspended, JobRunning}, JobRunning},
 		{"a task running", []JobState{JobFailed, JobPending, JobRunning}, JobRunning},
 	}
 	for _, tt := range tests {
@@ -140,14 +144,16 @@ func TestArrayTimesNeedEveryTask(t *testing.T) {
 	}
 }
 
-// Every caller that frees a lock or closes a run asks Gone, so an unknown state must be neither.
-func TestJobStateActiveAndGone(t *testing.T) {
-	for state, want := range map[JobState][2]bool{
-		JobPending: {true, false}, JobRunning: {true, false}, JobUnknown: {false, false}, "": {false, false},
-		JobSuccess: {false, true}, JobFailed: {false, true}, JobCancelled: {false, true}, JobNotFound: {false, true},
+// Every caller that frees a lock or closes a run asks Gone, so an unknown, a held and a suspended job are not.
+func TestJobStateSaysWaitingStartedOrGone(t *testing.T) {
+	for state, want := range map[JobState][3]bool{
+		JobPending: {true, false, false}, JobHeld: {true, false, false},
+		JobRunning: {false, true, false}, JobSuspended: {false, true, false},
+		JobUnknown: {}, "": {},
+		JobSuccess: {false, false, true}, JobFailed: {false, false, true}, JobCancelled: {false, false, true}, JobNotFound: {false, false, true},
 	} {
-		if got := [2]bool{state.Active(), state.Gone()}; got != want {
-			t.Errorf("%q: active, gone = %v, want %v", state, got, want)
+		if got := [3]bool{state.Waiting(), state.Started(), state.Gone()}; got != want || state.Active() != (want[0] || want[1]) {
+			t.Errorf("%q: waiting, started, gone = %v, want %v; active = %v", state, got, want, state.Active())
 		}
 	}
 }

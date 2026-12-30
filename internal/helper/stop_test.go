@@ -23,15 +23,15 @@ func (c cancelScheduler) Kind() *model.Kind {
 	return scheduler.KindOf(model.SchedulerSLURM)
 }
 
-func (c cancelScheduler) Cancel(_ context.Context, ids []string) ([]model.CancelResult, error) {
+func (c cancelScheduler) Cancel(_ context.Context, ids []model.JobID) ([]model.CancelResult, error) {
 	if c.err != nil {
 		return nil, c.err
 	}
 	return []model.CancelResult{{ID: ids[0], Outcome: model.CancelSent}}, nil
 }
 
-func (c cancelScheduler) States(_ context.Context, ids []string) (map[string]model.JobState, error) {
-	return map[string]model.JobState{ids[0]: c.state}, c.stateErr
+func (c cancelScheduler) States(_ context.Context, ids []model.JobID) (map[model.JobID]model.JobState, error) {
+	return map[model.JobID]model.JobState{ids[0]: c.state}, c.stateErr
 }
 
 func TestStopRunScheduled(t *testing.T) {

@@ -20,7 +20,7 @@ func at(h, m, s int) time.Time { return time.Date(2026, 11, 12, h, m, s, 0, time
 func TestJobDetailOfASuccessfulJob(t *testing.T) {
 	code, cpu := 0, 2*time.Hour+57*time.Minute
 	j := model.JobInfo{
-		ID: "248534", Name: "realign", State: model.JobSuccess, Partitions: []string{"large"}, ExitCode: &code,
+		ID: model.JobID{Job: "248534"}, Name: "realign", State: model.JobSuccess, Partitions: []string{"large"}, ExitCode: &code,
 		Cpus: 4, MemMB: 40 * 1024, NodeList: []string{"node02.example.org"}, NodeCount: 1,
 		TimeLimit: time.Hour, Elapsed: 48*time.Minute + 6*time.Second, CpuTime: &cpu, PeakMemMB: 11617,
 		SubmitTime: at(14, 52, 25), StartTime: at(14, 52, 25), EndTime: at(15, 40, 31),
@@ -48,7 +48,7 @@ func TestJobDetailOfASuccessfulJob(t *testing.T) {
 func TestJobDetailOfAFailedJobHasItsReasonAndNoExitCode(t *testing.T) {
 	cpu := 21*time.Hour + 12*time.Minute + 8*time.Second
 	j := model.JobInfo{
-		ID: "248600", Name: "align_sample", State: model.JobFailed, Failure: model.FailureOutOfMemory, Partitions: []string{"large"},
+		ID: model.JobID{Job: "248600"}, Name: "align_sample", State: model.JobFailed, Failure: model.FailureOutOfMemory, Partitions: []string{"large"},
 		Cpus: 8, MemMB: 80 * 1024, TimeLimit: 12 * time.Hour, Elapsed: 3*time.Hour + 2*time.Minute + 34*time.Second,
 		CpuTime: &cpu, PeakMemMB: 80700, SubmitTime: at(10, 27, 25), StartTime: at(10, 30, 2), EndTime: at(13, 32, 36),
 		Stdout: "/scratch/align_248600.out",
@@ -65,7 +65,7 @@ func TestJobDetailOfAFailedJobHasItsReasonAndNoExitCode(t *testing.T) {
 }
 
 func TestJobDetailOfAPendingJob(t *testing.T) {
-	j := model.JobInfo{ID: "245073", Name: "step05_count", State: model.JobPending, Partitions: []string{"large", "general"}, Reason: "Dependency",
+	j := model.JobInfo{ID: model.JobID{Job: "245073"}, Name: "step05_count", State: model.JobPending, Partitions: []string{"large", "general"}, Reason: "Dependency",
 		DependsOn: []model.JobDependency{{Type: "afterok", JobID: "245070"}}, Cpus: 4, MemMB: 16 * 1024, TimeLimit: 4 * time.Hour}
 	got := detailText(j)
 	for _, want := range []string{"  partitions  large, general\n", "  reason      Dependency\n", "  depends on  afterok:245070 unfulfilled\n"} {
@@ -82,10 +82,10 @@ func TestJobDetailOfAPendingJob(t *testing.T) {
 
 func TestJobDetailOfAnArray(t *testing.T) {
 	j := model.JobInfo{
-		ID: "248550", ArrayID: "248550", Name: "step05_count", State: model.JobFailed, Partitions: []string{"large"},
+		ID: model.JobID{Job: "248550"}, Name: "step05_count", State: model.JobFailed, Partitions: []string{"large"},
 		Cpus: 4, MemMB: 16 * 1024, TimeLimit: 4 * time.Hour,
 		SubmitTime: at(14, 58, 11), StartTime: at(15, 2, 11), EndTime: at(16, 41, 3), Stdout: "/scratch/count_%A_%a.out",
-		Tasks: &model.ArrayTasks{Success: []string{"248550_1", "248550_3", "248550_4", "248550_5", "248550_6", "248550_7", "248550_8", "248550_9"}, Failed: []string{"248550_2"}},
+		Tasks: &model.ArrayTasks{Success: []model.JobID{{Job: "248550", Task: "248550_1"}, {Job: "248550", Task: "248550_3"}, {Job: "248550", Task: "248550_4"}, {Job: "248550", Task: "248550_5"}, {Job: "248550", Task: "248550_6"}, {Job: "248550", Task: "248550_7"}, {Job: "248550", Task: "248550_8"}, {Job: "248550", Task: "248550_9"}}, Failed: []model.JobID{{Job: "248550", Task: "248550_2"}}},
 	}
 	want := `248550  failed  step05_count
   partitions   large
@@ -105,12 +105,12 @@ func TestJobDetailOfAnArray(t *testing.T) {
 }
 
 func TestJobDetailListsAtMostTenTasks(t *testing.T) {
-	var failed []string
+	var failed []model.JobID
 	for i := 1; i <= 14; i++ {
-		failed = append(failed, "9_"+string(rune('a'+i)))
+		failed = append(failed, model.JobID{Job: "9", Task: "9_" + string(rune('a'+i))})
 	}
-	got := detailText(model.JobInfo{ID: "9", State: model.JobFailed, Tasks: &model.ArrayTasks{Failed: failed}})
-	if !strings.Contains(got, "(+4 more)") || strings.Contains(got, failed[10]) {
+	got := detailText(model.JobInfo{ID: model.JobID{Job: "9"}, State: model.JobFailed, Tasks: &model.ArrayTasks{Failed: failed}})
+	if !strings.Contains(got, "(+4 more)") || strings.Contains(got, failed[10].String()) {
 		t.Errorf("detail:\n%s", got)
 	}
 }
@@ -142,21 +142,21 @@ func TestJobDetailLayout(t *testing.T) {
 }
 
 func TestJobDetailStderrOnlyWhenItDiffers(t *testing.T) {
-	same := detailText(model.JobInfo{ID: "1", Stdout: "/a.out", Stderr: "/a.out"})
-	other := detailText(model.JobInfo{ID: "1", Stdout: "/a.out", Stderr: "/a.err"})
+	same := detailText(model.JobInfo{ID: model.JobID{Job: "1"}, Stdout: "/a.out", Stderr: "/a.out"})
+	other := detailText(model.JobInfo{ID: model.JobID{Job: "1"}, Stdout: "/a.out", Stderr: "/a.err"})
 	if strings.Contains(same, "stderr") || !strings.Contains(other, "stderr") {
 		t.Errorf("same:\n%s\nother:\n%s", same, other)
 	}
 }
 
 func TestJobDetailOfAnIDNoSchedulerKnows(t *testing.T) {
-	if got := detailText(model.JobInfo{ID: "999", State: model.JobNotFound}); got != "999  notfound\n" {
+	if got := detailText(model.JobInfo{ID: model.JobID{Job: "999"}, State: model.JobNotFound}); got != "999  notfound\n" {
 		t.Errorf("got %q", got)
 	}
 }
 
 func TestDetailSaysThatALogPathIsMissing(t *testing.T) {
-	if text := detailText(model.JobInfo{ID: "6", State: model.JobSuccess, Source: model.SourceHistory}); !strings.Contains(text, "stdout  not available") {
+	if text := detailText(model.JobInfo{ID: model.JobID{Job: "6"}, State: model.JobSuccess, Source: model.SourceHistory}); !strings.Contains(text, "stdout  not available") {
 		t.Errorf("detail:\n%s", text)
 	}
 }

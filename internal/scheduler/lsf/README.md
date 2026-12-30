@@ -37,6 +37,8 @@
 ## Status
 
 - `bjobs` for a job LSF has no record of prints `Job <7> is not found` and exits 0, or 255 when it was asked for several. So the words are read, not the exit status.
+- `PSUSP` is a held job. `USUSP` is a job its user suspended with `bstop`. Measured on 10.1.0.15.
+- `bjobs` with the ID of an array has a row for each task, so all of them are read. The first one may have ended.
 - LSF forgets an ended job after `CLEAN_PERIOD`, one hour by default. It is then `notfound`.
 
 ## Cluster limits
@@ -60,5 +62,6 @@ What the code assumes and no run has shown. Check each on the real scheduler, th
 
 - GPUs: the rows of `lshosts -gpu -w` and a job with `-gpu`. Not checked on a real GPU cluster. The rows are read as in a sample IBM published.
 - The GPUs that `num=1/task` gives a job. The hosts tested have none.
+- `SSUSP`, a job LSF itself suspended, reads as suspended.
 - `bjobs` and `bkill` with the server unreachable. Record the exit code and the text.
 - A site with `LSB_JOB_MEMLIMIT` or `LSB_MEMLIMIT_ENFORCE`. Only the cgroup limit of `LSB_RESOURCE_ENFORCE` was seen to end a job.

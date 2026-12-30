@@ -3,7 +3,6 @@ package slurm
 import (
 	"context"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -14,6 +13,7 @@ import (
 	"time"
 
 	"github.com/condatainer/condatainer/internal/scheduler/model"
+	"github.com/condatainer/condatainer/internal/scheduler/schedulertest"
 )
 
 // fakeSlurm is a directory with a squeue and a sacct that print the given output and exit with the given status.
@@ -71,7 +71,7 @@ func sacctRow(values map[string]string) string {
 
 func lookup(t *testing.T, f *fakeSlurm, ids ...string) []model.JobInfo {
 	t.Helper()
-	jobs, err := f.LookupJobs(context.Background(), ids)
+	jobs, err := f.LookupJobs(context.Background(), schedulertest.JobIDs(t, Kind, ids...))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +84,7 @@ func TestLookupOfAWaitingOrRunningJobNeedsNoSacct(t *testing.T) {
 		lookupLine(map[string]string{"ArrayJobID": "7", "ArrayTaskID": "3", "State": "RUNNING"})
 	f := newFakeSlurm(t, out, 0, "", 0)
 	jobs := lookup(t, f, "5", "6", "7_3")
-	if len(jobs) != 3 || jobs[0].State != model.JobRunning || jobs[1].Reason != "Priority" || jobs[2].ID != "7_3" {
+	if len(jobs) != 3 || jobs[0].State != model.JobRunning || jobs[1].Reason != "Priority" || jobs[2].ID.String() != "7_3" {
 		t.Errorf("jobs = %+v", jobs)
 	}
 	if f.count("squeue") != 1 || f.count("sacct") != 0 {
@@ -207,14 +207,14 @@ func TestLookupChildOfAFailedParentIsCancelled(t *testing.T) {
 func TestLookupSqueueUnknownIDIsNotAnError(t *testing.T) {
 	f := newFakeSlurm(t, "slurm_load_jobs error: Invalid job id specified\n", 1, "", 0)
 	jobs := lookup(t, f, "999")
-	if len(jobs) != 1 || jobs[0].State != model.JobNotFound || jobs[0].ID != "999" {
+	if len(jobs) != 1 || jobs[0].State != model.JobNotFound || jobs[0].ID.String() != "999" {
 		t.Errorf("jobs = %+v, want the ID as notfound", jobs)
 	}
 }
 
 func TestLookupSqueueFailureIsAnError(t *testing.T) {
 	f := newFakeSlurm(t, "slurm_load_jobs error: Unable to contact slurm controller\n", 1, "", 0)
-	if _, err := f.LookupJobs(context.Background(), []string{"5"}); err == nil || !strings.Contains(err.Error(), "Unable to contact") {
+	if _, err := f.LookupJobs(context.Background(), schedulertest.JobIDs(t, Kind, "5")); err == nil || !strings.Contains(err.Error(), "Unable to contact") {
 		t.Errorf("err = %v, want squeue's message", err)
 	}
 	if f.count("sacct") != 0 {
@@ -265,12 +265,12 @@ func TestLookupArrayMergesTheTasksOfBothCalls(t *testing.T) {
 		t.Fatalf("got %d rows", len(array))
 	}
 	a := array[0]
-	if a.ID != "7" || a.State != model.JobRunning || a.Source != model.SourceHistory {
+	if a.ID.String() != "7" || a.State != model.JobRunning || a.Source != model.SourceHistory {
 		t.Errorf("array = %+v", a)
 	}
 	tk := a.Tasks
-	if tk.Total() != 9 || len(tk.Success) != 5 || !slices.Equal(tk.Failed, []string{"7_2"}) || !slices.Equal(tk.Cancelled, []string{"7_7"}) ||
-		!slices.Equal(tk.Running, []string{"7_8"}) || !slices.Equal(tk.Pending, []string{"7_9"}) {
+	if tk.Total() != 9 || len(tk.Success) != 5 || !slices.Equal(tk.Failed, []model.JobID{{Job: "7", Task: "7_2"}}) || !slices.Equal(tk.Cancelled, []model.JobID{{Job: "7", Task: "7_7"}}) ||
+		!slices.Equal(tk.Running, []model.JobID{{Job: "7", Task: "7_8"}}) || !slices.Equal(tk.Pending, []model.JobID{{Job: "7", Task: "7_9"}}) {
 		t.Errorf("tasks = %+v", tk)
 	}
 	if !a.EndTime.IsZero() {
@@ -287,7 +287,7 @@ func TestLookupArrayMergesTheTasksOfBothCalls(t *testing.T) {
 func TestLookupOfOneTaskKeepsTheTaskForm(t *testing.T) {
 	sacct := sacctRow(map[string]string{"JobID": "7_2", "State": "FAILED", "ExitCode": "1:0", "Start": "2026-11-12T10:00:00"})
 	j := lookup(t, newFakeSlurm(t, "", 0, sacct, 0), "7_2")[0]
-	if j.ID != "7_2" || j.ArrayID != "7" || j.TaskID != "2" || !j.IsTask() {
+	if j.ID != (model.JobID{Job: "7", Task: "7_2"}) || j.ArrayIndex != "2" || !j.IsTask() {
 		t.Errorf("job = %+v", j)
 	}
 }
@@ -359,11 +359,11 @@ func TestParseSlurmCPUTime(t *testing.T) {
 
 func TestIDsNeedingHistory(t *testing.T) {
 	queued := []model.JobInfo{
-		{ID: "1", State: model.JobRunning}, {ID: "2", State: model.JobSuccess},
-		{ID: "3_1", ArrayID: "3", TaskID: "1", State: model.JobRunning}, {ID: "4_2", ArrayID: "4", TaskID: "2", State: model.JobPending},
+		{ID: model.JobID{Job: "1"}, State: model.JobRunning}, {ID: model.JobID{Job: "2"}, State: model.JobSuccess},
+		{ID: model.JobID{Job: "3", Task: "3_1"}, ArrayIndex: "1", State: model.JobRunning}, {ID: model.JobID{Job: "4", Task: "4_2"}, ArrayIndex: "2", State: model.JobPending},
 	}
-	got := idsNeedingHistory([]string{"1", "2", "3", "4_2", "5"}, queued)
-	if want := []string{"2", "3", "5"}; !reflect.DeepEqual(got, want) {
+	got := idsNeedingHistory(schedulertest.JobIDs(t, Kind, "1", "2", "3", "4_2", "5"), queued)
+	if want := schedulertest.JobIDs(t, Kind, "2", "3", "5"); !reflect.DeepEqual(got, want) {
 		t.Errorf("need = %v, want %v: an ended job, an array and an unknown ID", got, want)
 	}
 }
@@ -396,16 +396,20 @@ func TestSlurmReleaseWithoutTheNewOptionsStillAnswers(t *testing.T) {
 func TestSlurmStatesAsksOnceWithoutUserFilters(t *testing.T) {
 	t.Setenv("SQUEUE_STATES", "RUNNING")
 	t.Setenv("SQUEUE_PARTITION", "elsewhere")
-	f := newFakeSlurm(t, "11|11|PENDING\n12|12|COMPLETING\n13|13|COMPLETED\n21|20|FAILED\n20|20|RUNNING\n", 0, "", 0)
-	got, err := f.States(context.Background(), []string{"11", "12", "13", "14", "20", "21"})
+	f := newFakeSlurm(t, "11|11|N/A|PENDING|Priority\n12|12|N/A|COMPLETING|None\n13|13|N/A|COMPLETED|None\n"+
+		"15|15|N/A|PENDING|JobHeldUser\n16|16|N/A|SUSPENDED|None\n21|20|1|FAILED|None\n20|20|2|RUNNING|None\n", 0, "", 0)
+	got, err := f.States(context.Background(), schedulertest.JobIDs(t, Kind, "11", "12", "13", "14", "15", "16", "20", "21", "20_1"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := map[string]model.JobState{
+		"15": model.JobHeld, "16": model.JobSuspended, "20_1": model.JobFailed,
 		"11": model.JobPending, "12": model.JobRunning, "13": model.JobSuccess, "14": model.JobNotFound, "20": model.JobRunning, "21": model.JobFailed,
 	}
-	if !maps.Equal(got, want) {
-		t.Errorf("states = %v, want %v", got, want)
+	for text, state := range want {
+		if id := schedulertest.JobIDs(t, Kind, text)[0]; got[id] != state {
+			t.Errorf("%s = %q, want %q", text, got[id], state)
+		}
 	}
 	if f.count("squeue") != 1 {
 		t.Errorf("calls = %v, want one squeue", f.calls())
@@ -416,9 +420,9 @@ func TestSlurmStatesAsksOnceWithoutUserFilters(t *testing.T) {
 }
 
 func TestSlurmStatesTellsAGoneJobFromNoAnswer(t *testing.T) {
-	ids := []string{"5"}
+	ids := schedulertest.JobIDs(t, Kind, "5")
 	gone := newFakeSlurm(t, "slurm_load_jobs error: Invalid job id specified\n", 1, "", 0)
-	if got, err := gone.States(context.Background(), ids); err != nil || got["5"] != model.JobNotFound {
+	if got, err := gone.States(context.Background(), ids); err != nil || got[ids[0]] != model.JobNotFound {
 		t.Errorf("an ID with no record: %v, %v", got, err)
 	}
 	down := newFakeSlurm(t, "slurm_load_jobs error: Unable to contact slurm controller (connect failure)\n", 1, "", 0)

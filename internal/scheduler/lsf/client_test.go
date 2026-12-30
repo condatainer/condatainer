@@ -109,13 +109,31 @@ func TestLsfQueryFailureReportsTheToolsMessage(t *testing.T) {
 
 func TestLsfJobState(t *testing.T) {
 	for stat, want := range map[string]model.JobState{
-		"PEND": model.JobPending, "PSUSP": model.JobPending, "RUN": model.JobRunning, "USUSP": model.JobRunning, "UNKWN": model.JobRunning,
+		"PEND": model.JobPending, "PSUSP": model.JobHeld, "RUN": model.JobRunning, "USUSP": model.JobSuspended, "SSUSP": model.JobSuspended, "UNKWN": model.JobRunning,
 		"DONE": model.JobSuccess, "EXIT": model.JobFailed, "OTHER": model.JobUnknown,
 	} {
 		if got := lsfJobState("JOBID USER STAT QUEUE\n12 me " + stat + " normal\n"); got != want {
 			t.Errorf("lsfJobState(%s) = %v, want %v", stat, got, want)
 		}
 	}
+}
+
+// An array has a row for each task, and its first one may have ended.
+func TestLsfArrayStateReadsEveryTask(t *testing.T) {
+	head := "LSF is down. Please wait ...\nJOBID USER STAT QUEUE FROM_HOST EXEC_HOST JOB_NAME\n"
+	for rows, want := range map[string]model.JobState{
+		"7 me DONE normal head head a[1]\n7 me RUN normal head head a[2]\n": model.JobRunning,
+		"7 me DONE normal head 4*n1\n                        4*n2 a[1]\n":   model.JobSuccess,
+		"": model.JobUnknown,
+	} {
+		if got := lsfJobState(head + rows); got != want {
+			t.Errorf("%q = %v, want %v", rows, got, want)
+		}
+	}
+}
+
+func TestLsfJobIDs(t *testing.T) {
+	schedulertest.CheckJobIDs(t, Kind, "647", "647[2]", "647[10]", "", "abc", "647[]", "647_2", "647.2", "647[1-3]")
 }
 
 func TestLsfToolFailureIsNoAnswer(t *testing.T) {

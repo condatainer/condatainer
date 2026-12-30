@@ -18,6 +18,7 @@ var Kind = &model.Kind{
 	Env:    jobenv.HTCondor,
 
 	JobID:        func() string { return jobAdValue("ClusterId") },
+	ParseID:      parseHTCondorJobID,
 	Resources:    htcondorJobResources,
 	JobIDExpr:    jobAdExpr("ClusterId"),
 	NodeNameExpr: `$(sed -n 's/^Machine = "\(.*\)"/\1/p' "$_CONDOR_MACHINE_AD" 2>/dev/null)`,

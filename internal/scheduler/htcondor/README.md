@@ -34,8 +34,15 @@
   - Between two tasks of an array with a limit it still prints a line, since the next task is in the queue before the last one leaves.
   - `condor_rm` exits 1 for a job that is gone, `Couldn't find/remove all jobs in cluster`, and with the schedd stopped, `Can't find address for schedd`. Only the text tells them apart.
   - `condor_status` exits 1 with its own message when the collector is stopped.
+  - `JobStatus` 5 is a held job. A job suspended with `condor_suspend` still shows 2, running, so it reads as running.
 
 ## Job variables
 
 - HTCondor sets no variable with the request. The reader takes `CpusProvisioned`, `MemoryProvisioned` and `GpusProvisioned` from the job ad, what the slot gave.
 - `CUDA_VISIBLE_DEVICES=10000` is set in a job without GPUs, to hide them. The GPU count is never read from that variable.
+
+## To verify
+
+What the code assumes and no run has shown. Check each on the real scheduler, then move the result to its section.
+
+- `JobStatus` 7 reads as suspended.

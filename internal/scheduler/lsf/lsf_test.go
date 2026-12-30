@@ -1663,7 +1663,7 @@ func TestLsfSubmitKeepsArgumentsWhole(t *testing.T) {
 	lsf := newTestLsfClient()
 	lsf.bsubBin = stub
 	id, err := lsf.Submit(t.Context(), script, []model.Dependency{{Type: model.DependencyAfterOK, JobIDs: []string{"1", "2"}}})
-	if err != nil || id != "42" {
+	if err != nil || id.String() != "42" {
 		t.Fatalf("Submit = %q, %v", id, err)
 	}
 	got, err := os.ReadFile(seen)

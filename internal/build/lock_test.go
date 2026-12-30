@@ -28,10 +28,10 @@ func (s *lockScheduler) Kind() *model.Kind {
 	return scheduler.KindOf(model.SchedulerSLURM)
 }
 
-func (s *lockScheduler) States(_ context.Context, ids []string) (map[string]model.JobState, error) {
-	states := map[string]model.JobState{}
+func (s *lockScheduler) States(_ context.Context, ids []model.JobID) (map[model.JobID]model.JobState, error) {
+	states := map[model.JobID]model.JobState{}
 	for _, id := range ids {
-		state, ok := s.jobs[id]
+		state, ok := s.jobs[id.String()]
 		if !ok {
 			return nil, errors.New("the controller did not answer")
 		}
@@ -40,12 +40,12 @@ func (s *lockScheduler) States(_ context.Context, ids []string) (map[string]mode
 	return states, nil
 }
 
-func (s *lockScheduler) Submit(context.Context, string, []model.Dependency) (string, error) {
+func (s *lockScheduler) Submit(context.Context, string, []model.Dependency) (model.JobID, error) {
 	s.submitted++
 	if s.atSubmit != nil {
 		s.atSubmit()
 	}
-	return "77", s.submitErr
+	return model.JobID{Job: "77"}, s.submitErr
 }
 
 func useScheduler(t *testing.T, s model.Client) {
@@ -114,11 +114,13 @@ func TestALiveLockIsNeverCleared(t *testing.T) {
 		"a submission in progress": {BuildLockInfo{Runner: "SLURM", Node: "cn009", PID: 31337}, true},
 		"a pending job":            {BuildLockInfo{Runner: "SLURM", JobID: "11"}, false},
 		"a running job":            {BuildLockInfo{Runner: "SLURM", JobID: "12"}, false},
+		"a held job":               {BuildLockInfo{Runner: "SLURM", JobID: "14"}, false},
+		"a suspended job":          {BuildLockInfo{Runner: "SLURM", JobID: "15"}, false},
 		"a job nobody answers for": {BuildLockInfo{Runner: "SLURM", JobID: "13"}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			sched := &lockScheduler{jobs: map[string]model.JobState{
-				"11": model.JobPending, "12": model.JobRunning,
+				"11": model.JobPending, "12": model.JobRunning, "14": model.JobHeld, "15": model.JobSuspended,
 			}}
 			useScheduler(t, sched)
 			imagesDir, target := lockTarget(t)

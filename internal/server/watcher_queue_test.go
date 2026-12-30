@@ -32,9 +32,12 @@ func TestWatcherKeepsAJobThatQueuedLongerThanItsWalltime(t *testing.T) {
 	}
 
 	check("queued", "pending")
-	w.schedResults <- schedResult{id: id, state: model.JobRunning}
+	w.schedResults <- schedResult{id: id, state: model.JobHeld}
 	w.applySchedResults()
-	check("the scheduler says it runs", "starting")
+	check("the scheduler holds it", "pending")
+	w.schedResults <- schedResult{id: id, state: model.JobSuspended}
+	w.applySchedResults()
+	check("the scheduler started it", "starting")
 	if err := helper.AppendEvent(id, helper.StateEvent{Type: "start", Node: "n1"}); err != nil {
 		t.Fatal(err)
 	}

@@ -560,7 +560,7 @@ func (bg *BuildGraph) submitJob(obj *BuildObject, depIDs []string) (string, erro
 	if len(depIDs) > 0 {
 		deps = []model.Dependency{{Type: model.DependencyAfterOK, JobIDs: depIDs}}
 	}
-	jobID, err := bg.scheduler.Submit(bg.ctx, scriptPath, deps)
+	submitted, err := bg.scheduler.Submit(bg.ctx, scriptPath, deps)
 	if err != nil {
 		os.Remove(lockPath) // release lock on submission failure
 		obj.Cleanup(true)   //nolint:errcheck
@@ -568,6 +568,7 @@ func (bg *BuildGraph) submitJob(obj *BuildObject, depIDs []string) (string, erro
 	}
 
 	// Update lock with the actual job ID now that we have it.
+	jobID := submitted.String()
 	pendingLock.JobID = jobID
 	_ = overwriteBuildLockFile(lockPath, pendingLock) // best-effort; we already hold the lock
 	submittedJobs.Store(obj.tgt.Lock, jobID)

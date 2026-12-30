@@ -3,7 +3,6 @@ package slurm
 import (
 	"context"
 	"fmt"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -41,7 +40,7 @@ const unknownSlurmJob = "Invalid job id specified"
 //   - The user's defaults for squeue are removed, since a filter among them would hide a live job.
 //   - An ID squeue does not return is JobNotFound.
 //   - The ID of an array has the state of its tasks together, and the ID of a task its own.
-func (s *slurmClient) States(ctx context.Context, ids []string) (map[string]model.JobState, error) {
+func (s *slurmClient) States(ctx context.Context, ids []model.JobID) (map[model.JobID]model.JobState, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -49,8 +48,11 @@ func (s *slurmClient) States(ctx context.Context, ids []string) (map[string]mode
 	if squeueBin == "" {
 		return nil, model.NewClusterError("SLURM", "job status", fmt.Errorf("squeue not found"))
 	}
-	out, err := command.RunEnv(ctx, slurmToolEnv("SQUEUE_", false), "SLURM", "job-status", squeueBin,
-		"-h", "-t", "all", "-j", strings.Join(ids, ","), "-o", "%A|%F|%T")
+	args := []string{"-h", "-t", "all", "-j", joinIDs(ids), "-o", "%A|%F|%K|%T|%r"}
+	if slices.ContainsFunc(ids, model.JobID.IsTask) {
+		args = append(args, "-r") // the tasks that wait are one row without it
+	}
+	out, err := command.RunEnv(ctx, slurmToolEnv("SQUEUE_", false), "SLURM", "job-status", squeueBin, args...)
 	if err != nil {
 		if _, ok := err.(*model.TimeoutError); ok {
 			return nil, err
@@ -63,26 +65,37 @@ func (s *slurmClient) States(ctx context.Context, ids []string) (map[string]mode
 	return parseSqueueStates(ids, string(out)), nil
 }
 
-// parseSqueueStates reads the "job|array|state" lines of States.
-func parseSqueueStates(ids []string, output string) map[string]model.JobState {
-	own := map[string]model.JobState{}
+// joinIDs is the IDs as one argument.
+func joinIDs(ids []model.JobID) string {
+	parts := make([]string, len(ids))
+	for i, id := range ids {
+		parts[i] = id.String()
+	}
+	return strings.Join(parts, ",")
+}
+
+// parseSqueueStates reads the "job|array|index|state|reason" lines of States.
+//   - The job is the ID that SLURM_JOB_ID has in a task, which is a number of its own.
+func parseSqueueStates(ids []model.JobID, output string) map[model.JobID]model.JobState {
+	own := map[model.JobID]model.JobState{}
 	arrays := map[string]*model.ArrayTasks{}
 	for _, line := range strings.Split(output, "\n") {
-		f := strings.Split(strings.TrimSpace(line), "|")
-		if len(f) != 3 {
+		f := strings.SplitN(strings.TrimSpace(line), "|", 5)
+		if len(f) != 5 {
 			continue
 		}
-		state, _ := slurmJobState(f[2])
-		own[f[0]] = state
+		state := slurmJobState(f[3], f[4])
+		own[model.JobID{Job: f[0]}] = state
+		own[slurmTaskID(f[1], f[2])] = state
 		if arrays[f[1]] == nil {
 			arrays[f[1]] = &model.ArrayTasks{}
 		}
-		arrays[f[1]].Add(model.JobInfo{ID: f[0], State: state})
+		arrays[f[1]].Add(model.JobInfo{State: state})
 	}
-	states := make(map[string]model.JobState, len(ids))
+	states := make(map[model.JobID]model.JobState, len(ids))
 	for _, id := range ids {
 		states[id] = model.JobNotFound
-		if tasks := arrays[id]; tasks != nil {
+		if tasks := arrays[id.Job]; tasks != nil && !id.IsTask() {
 			states[id] = tasks.State()
 		} else if state, ok := own[id]; ok {
 			states[id] = state
@@ -95,7 +108,7 @@ func parseSqueueStates(ids []string, output string) map[string]model.JobState {
 //   - One squeue -t all answers for every job the controller still holds, whatever its state.
 //   - One sacct answers for the IDs squeue did not return, for those it returned as ended, which
 //     squeue has no CPU time for, and for arrays, whose tasks that left the queue only it lists.
-func (s *slurmClient) LookupJobs(ctx context.Context, ids []string) ([]model.JobInfo, error) {
+func (s *slurmClient) LookupJobs(ctx context.Context, ids []model.JobID) ([]model.JobInfo, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -103,7 +116,7 @@ func (s *slurmClient) LookupJobs(ctx context.Context, ids []string) ([]model.Job
 	if squeueBin == "" {
 		return nil, model.NewClusterError("SLURM", "look up jobs", fmt.Errorf("squeue not found"))
 	}
-	args := []string{"--me", "-r", "-h", "-t", "all", "-j", strings.Join(ids, ","),
+	args := []string{"--me", "-r", "-h", "-t", "all", "-j", joinIDs(ids),
 		"-O", squeueFormat(squeueLookupFields)}
 	out, err := squeueExpanded(ctx, "look-up-jobs", squeueBin, args...)
 	if err != nil {
@@ -133,8 +146,8 @@ func (s *slurmClient) LookupJobs(ctx context.Context, ids []string) ([]model.Job
 
 // idsNeedingHistory is the requested IDs that squeue did not answer completely: those it did not return,
 // those it returned as ended, and arrays, whose earlier tasks may have left the queue.
-func idsNeedingHistory(ids []string, queued []model.JobInfo) []string {
-	var need []string
+func idsNeedingHistory(ids []model.JobID, queued []model.JobInfo) []model.JobID {
+	var need []model.JobID
 	for _, id := range ids {
 		rows := rowsOf(id, queued)
 		if len(rows) == 0 {
@@ -152,10 +165,10 @@ func idsNeedingHistory(ids []string, queued []model.JobInfo) []string {
 }
 
 // rowsOf is the jobs an ID names: the job itself, or the tasks of an array of that ID.
-func rowsOf(id string, jobs []model.JobInfo) []model.JobInfo {
+func rowsOf(id model.JobID, jobs []model.JobInfo) []model.JobInfo {
 	var rows []model.JobInfo
 	for _, j := range jobs {
-		if j.ID == id || j.ArrayID == id {
+		if id.Covers(j.ID) {
 			rows = append(rows, j)
 		}
 	}
@@ -166,9 +179,9 @@ func rowsOf(id string, jobs []model.JobInfo) []model.JobInfo {
 //   - squeue's row is kept for a job it holds. sacct adds the usage of one that ended.
 //   - A job only sacct knows comes from sacct.
 //   - An ID nobody knows is not found. When sacct failed it is unknown, except where accounting is off.
-func mergeLookup(ids []string, queued, history []model.JobInfo, historyErr error) []model.JobInfo {
+func mergeLookup(ids []model.JobID, queued, history []model.JobInfo, historyErr error) []model.JobInfo {
 	all := append([]model.JobInfo{}, queued...)
-	at := map[string]int{}
+	at := map[model.JobID]int{}
 	for i, j := range all {
 		at[j.ID] = i
 	}
@@ -184,7 +197,7 @@ func mergeLookup(ids []string, queued, history []model.JobInfo, historyErr error
 	}
 
 	var out []model.JobInfo
-	seen := map[string]bool{}
+	seen := map[model.JobID]bool{}
 	for _, id := range ids {
 		rows := rowsOf(id, all)
 		if len(rows) == 0 {
@@ -211,14 +224,14 @@ func lookupMiss(historyErr error) model.JobState {
 
 // sacctJobs reads the jobs named by ids from the accounting records with one sacct call.
 // A release that lacks --array or the log path fields is asked again without them, and tells no log path.
-func (s *slurmClient) sacctJobs(ctx context.Context, ids []string) ([]model.JobInfo, error) {
+func (s *slurmClient) sacctJobs(ctx context.Context, ids []model.JobID) ([]model.JobInfo, error) {
 	sacctBin := command.Sibling(s.sbatchBin, "sacct")
 	if sacctBin == "" {
 		return nil, model.NewClusterError("SLURM", "look up job history", fmt.Errorf("sacct not found"))
 	}
 	env := slurmToolEnv("SACCT_", true)
 	ask := func(fields []string, options ...string) ([]byte, error) {
-		args := append(options, "-n", "-P", "-j", strings.Join(ids, ","), "-o", strings.Join(fields, ","))
+		args := append(options, "-n", "-P", "-j", joinIDs(ids), "-o", strings.Join(fields, ","))
 		return command.RunEnv(ctx, env, "SLURM", "look-up-history", sacctBin, args...)
 	}
 	fields := sacctFields
@@ -235,8 +248,6 @@ func (s *slurmClient) sacctJobs(ctx context.Context, ids []string) ([]model.JobI
 	}
 	return parseSacctJobs(string(out), fields), nil
 }
-
-var slurmTaskIDRe = regexp.MustCompile(`^([0-9]+)_([0-9]+)$`)
 
 // parseSacctJobs reads sacct -P rows of fields into one JobInfo per job.
 //   - A job row has an ID with no ".". Its step rows follow it, and the highest MaxRSS of them is the peak memory.
@@ -267,8 +278,12 @@ func parseSacctJobs(output string, fields []string) []model.JobInfo {
 			}
 			continue
 		}
+		jobID, ok := parseSlurmJobID(id)
+		if !ok {
+			continue
+		}
 		at[id] = len(jobs)
-		jobs = append(jobs, jobFromSacct(row))
+		jobs = append(jobs, jobFromSacct(jobID, row))
 	}
 	for id, mb := range peak {
 		if i, ok := at[id]; ok {
@@ -279,13 +294,13 @@ func parseSacctJobs(output string, fields []string) []model.JobInfo {
 }
 
 // jobFromSacct builds a JobInfo from the job row of a sacct call.
-func jobFromSacct(row map[string]string) model.JobInfo {
-	j := model.JobInfo{ID: row["JobID"], Name: row["JobName"], Source: model.SourceHistory}
-	if m := slurmTaskIDRe.FindStringSubmatch(j.ID); m != nil {
-		j.ArrayID, j.TaskID = m[1], m[2]
+func jobFromSacct(id model.JobID, row map[string]string) model.JobInfo {
+	j := model.JobInfo{ID: id, Name: row["JobName"], Source: model.SourceHistory}
+	if id.IsTask() {
+		j.ArrayIndex = strings.TrimPrefix(id.Task, id.Job+"_")
 	}
 	state := row["State"]
-	j.State, j.Suspended = slurmJobState(state)
+	j.State = slurmJobState(state, "")
 	setEnd(&j, state, row["ExitCode"])
 
 	for _, p := range strings.Split(row["Partition"], ",") {

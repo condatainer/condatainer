@@ -83,6 +83,21 @@ func buildPbsDepFlag(deps []model.Dependency) string {
 	return fmt.Sprintf("-W depend=%s", strings.Join(parts, ","))
 }
 
+var pbsIDRe = regexp.MustCompile(`^([0-9]+)(?:\[([0-9]*)\])?(\.[A-Za-z0-9._-]+)?$`)
+
+// parsePbsJobID reads the ID of a job, "123.server", an array, "123[].server", or a task, "123[4].server".
+// The server may be left out.
+func parsePbsJobID(text string) (model.JobID, bool) {
+	m := pbsIDRe.FindStringSubmatch(text)
+	switch {
+	case m == nil:
+		return model.JobID{}, false
+	case m[2] != "":
+		return model.JobID{Job: m[1] + "[]" + m[3], Task: text}, true
+	}
+	return model.JobID{Job: text}, true
+}
+
 // pbsJobIDRe matches the line of qsub's output that is the job ID, such as "123.server" or "123[].server".
 // A site can print notes on lines around it.
 var pbsJobIDRe = regexp.MustCompile(`(?m)^[0-9]+(\[\])?(\.\S+)?[ \t\r]*$`)
@@ -130,13 +145,13 @@ func limitedPbsArray(scriptPath string) string {
 }
 
 // Submit submits a job with qsub and returns its ID.
-func (p *pbsClient) Submit(ctx context.Context, scriptPath string, deps []model.Dependency) (string, error) {
+func (p *pbsClient) Submit(ctx context.Context, scriptPath string, deps []model.Dependency) (model.JobID, error) {
 	if err := Kind.CheckDependencies(deps); err != nil {
-		return "", err
+		return model.JobID{}, err
 	}
 	deps, err := p.openDependencies(ctx, deps)
 	if err != nil {
-		return "", err
+		return model.JobID{}, err
 	}
 	args := []string{scriptPath}
 
@@ -151,15 +166,15 @@ func (p *pbsClient) Submit(ctx context.Context, scriptPath string, deps []model.
 		// The range is valid without its %limit, so the limit is what this PBS refuses.
 		if strings.Contains(string(output), "illegal -J value") {
 			if limited := limitedPbsArray(scriptPath); limited != "" {
-				return "", fmt.Errorf("%w: qsub refused %q", model.ErrArrayLimitUnsupported, limited)
+				return model.JobID{}, fmt.Errorf("%w: qsub refused %q", model.ErrArrayLimitUnsupported, limited)
 			}
 		}
-		return "", model.NewSubmissionError("PBS", filepath.Base(scriptPath), string(output), err)
+		return model.JobID{}, model.NewSubmissionError("PBS", filepath.Base(scriptPath), string(output), err)
 	}
 
-	jobID := strings.TrimSpace(pbsJobIDRe.FindString(string(output)))
-	if jobID == "" {
-		return "", fmt.Errorf("%w: %s", model.ErrJobIDParseFailed, string(output))
+	jobID, ok := parsePbsJobID(strings.TrimSpace(pbsJobIDRe.FindString(string(output))))
+	if !ok {
+		return model.JobID{}, fmt.Errorf("%w: %s", model.ErrJobIDParseFailed, string(output))
 	}
 
 	return jobID, nil
@@ -453,7 +468,7 @@ const (
 //   - A job the server does not know is JobNotFound.
 //   - An ended job is read from the job history.
 //   - Any other failure is an error, since it says nothing about the job.
-func (p *pbsClient) States(ctx context.Context, ids []string) (map[string]model.JobState, error) {
+func (p *pbsClient) States(ctx context.Context, ids []model.JobID) (map[model.JobID]model.JobState, error) {
 	if p.qstatBin == "" {
 		return nil, model.NewClusterError("PBS", "job status", fmt.Errorf("qstat not found"))
 	}
@@ -481,8 +496,12 @@ func pbsSaid(err error, out []byte, status int, words string) bool {
 // pbsSubstateDeleted is the substate of a job that ended because a user deleted it.
 const pbsSubstateDeleted = "91"
 
+// pbsSubstateHeld is the substate of a held job. A job that waits for another is H too, with a substate of its own.
+const pbsSubstateHeld = "20"
+
 // pbsJobState reads job_state from qstat -f. A finished job succeeded when its Exit_status is 0.
 //   - B is an array with a task that has started, and S a suspended job.
+//   - A task of a held array is Q, and only its substate says held.
 //   - F is a job that ended, and X a task that ended in an array that still runs.
 //   - A job without an Exit_status never ran: it was deleted while it waited, or its dependency could not be met.
 func pbsJobState(out string) model.JobState {
@@ -494,9 +513,14 @@ func pbsJobState(out string) model.JobState {
 	}
 	switch fields["job_state"] {
 	case "Q", "H", "W", "T":
+		if fields["substate"] == pbsSubstateHeld {
+			return model.JobHeld
+		}
 		return model.JobPending
-	case "R", "E", "B", "S":
+	case "R", "E", "B":
 		return model.JobRunning
+	case "S":
+		return model.JobSuspended
 	case "C", "F", "X":
 		switch {
 		case fields["substate"] == pbsSubstateDeleted || fields["Exit_status"] == "":
@@ -510,7 +534,7 @@ func pbsJobState(out string) model.JobState {
 }
 
 // Cancel runs qdel for each job.
-func (p *pbsClient) Cancel(ctx context.Context, ids []string) ([]model.CancelResult, error) {
+func (p *pbsClient) Cancel(ctx context.Context, ids []model.JobID) ([]model.CancelResult, error) {
 	qdelBin := command.Sibling(p.qsubBin, "qdel")
 	if qdelBin == "" {
 		return nil, model.NewClusterError("PBS", "cancel jobs", fmt.Errorf("qdel not found"))

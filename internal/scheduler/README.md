@@ -28,6 +28,20 @@ One interface over SLURM, PBS, LSF and HTCondor: submit, parse a script's direct
 - The part of a line with no field passes through, and the rest is read.
 - `RawFlags` keeps every original directive, one option each. Only what is not absorbed goes to `RemainingFlags`.
 
+## States of a job
+
+```text
+            hold/release
+              +----+
+submit --> PENDING ------> RUNNING <--> SUSPENDED
+              ^               |
+              +--- requeue ---+
+                              v
+                 success / failed / cancelled
+```
+
+- A pending job on hold is `held`. A release makes it `pending` again.
+
 ## Stopping a job
 
 - SLURM sends SIGTERM to the job script alone, and kills the rest of the job as soon as the script ends.
@@ -205,6 +219,12 @@ Both sides.
   - They reshape the output, and no option switches each of them off.
 - Output is read at fixed widths with a delimiter check, since a job name may hold the delimiter.
 - A state the map does not know is `unknown`, never a guess.
+- `held` and `suspended` are states, not notes on `pending` and `running`.
+  - Neither is over. A paused job that counted as over would lose its build lock.
+  - A build waits for a suspended job as for a running one. It does not wait for a held one, which starts only when somebody releases it.
+- An array has the first state one of its tasks has: running, suspended, pending, held, then how they ended.
+- A job ID keeps the scheduler's own text, for the job and for the task. Every scheduler writes a task differently, so only its package reads one.
+  - Text that is no ID of the scheduler, such as in a damaged lock, is an error and never `notfound`. That would free the lock.
 - An exit code is reported only when the job's own program ended it.
   - When the scheduler ended the job, the code is its kill, and its tools can disagree on it.
 - A job counts as gone only when the scheduler says so about that ID. A build lock is freed and a helper is closed on that answer.

@@ -303,7 +303,7 @@ type jobColumn struct {
 }
 
 var jobColumns = []jobColumn{
-	{header: "JOBID", cell: func(j model.JobInfo) string { return j.ID }},
+	{header: "JOBID", cell: func(j model.JobInfo) string { return j.ID.String() }},
 	{header: "NAME", minWidth: minFlexWidth, cell: func(j model.JobInfo) string { return j.Name }},
 	{header: "STATE", cell: func(j model.JobInfo) string { return string(j.State) }},
 	{header: "CPUS", right: true, cell: func(j model.JobInfo) string { return orDash(j.Cpus, strconv.Itoa(j.Cpus)) }},
@@ -334,7 +334,7 @@ func jobGpus(j model.JobInfo) string {
 	return strings.Join(parts, ",")
 }
 
-// jobTime is the limit of a job that waits, elapsed over limit for one that runs, and elapsed for one that ended.
+// jobTime is the limit of a job that waits, elapsed over limit for one that started, and elapsed for one that ended.
 // An array shows its per-task limit only. Every time is units.FormatTimeTable.
 func jobTime(j model.JobInfo) string {
 	limit := "-"
@@ -347,7 +347,7 @@ func jobTime(j model.JobInfo) string {
 	switch {
 	case j.IsArray():
 		return limit
-	case j.State == model.JobRunning:
+	case j.State.Started():
 		return units.FormatTimeTable(j.Elapsed) + "/" + limit
 	case j.State.Ended() && j.Elapsed > 0:
 		return units.FormatTimeTable(j.Elapsed)
@@ -398,9 +398,8 @@ func compactLayout(j model.JobInfo) string {
 	return strconv.Itoa(j.Ranks) + "r" + cpus
 }
 
-// jobReason is the one item that explains a row: the task counts of an array, that the job is suspended,
-// a parent that failed, a dependency that is not met, the scheduler's reason for a job that waits,
-// or why a job failed.
+// jobReason is the one item that explains a row: the task counts of an array, a parent that failed,
+// a dependency that is not met, the scheduler's reason for a job that waits or is suspended, or why a job failed.
 func jobReason(j model.JobInfo) string {
 	if j.IsArray() {
 		t := j.Tasks
@@ -408,7 +407,7 @@ func jobReason(j model.JobInfo) string {
 		for _, c := range []struct {
 			n    int
 			word string
-		}{{len(t.Running), "running"}, {len(t.Pending), "pending"}, {len(t.Success), "success"},
+		}{{len(t.Running), "running"}, {len(t.Suspended), "suspended"}, {len(t.Pending), "pending"}, {len(t.Held), "held"}, {len(t.Success), "success"},
 			{len(t.Failed), "failed"}, {len(t.Cancelled), "cancelled"}, {len(t.Other), "unknown"}} {
 			if c.n > 0 {
 				parts = append(parts, strconv.Itoa(c.n)+" "+c.word)
@@ -419,10 +418,7 @@ func jobReason(j model.JobInfo) string {
 		}
 		return strings.Join(parts, ", ")
 	}
-	if j.Suspended {
-		return "suspended"
-	}
-	if j.State == model.JobPending || j.State == model.JobCancelled {
+	if j.State.Waiting() || j.State == model.JobCancelled {
 		if note := failedDependency(j.DependsOn); note != "" {
 			return note
 		}
@@ -437,6 +433,8 @@ func jobReason(j model.JobInfo) string {
 		if note := waitingOn(j.DependsOn); note != "" {
 			return note
 		}
+		return j.Reason
+	case model.JobHeld, model.JobSuspended:
 		return j.Reason
 	}
 	return ""

@@ -16,6 +16,7 @@ var Kind = &model.Kind{
 	Env:    jobenv.LSF,
 
 	JobID:        func() string { return os.Getenv(jobenv.LSF.JobID) },
+	ParseID:      parseLsfJobID,
 	Resources:    lsfJobResources,
 	JobIDExpr:    "${" + jobenv.LSF.JobID + "}",
 	NodeNameExpr: "${LSB_HOSTS%% *}",

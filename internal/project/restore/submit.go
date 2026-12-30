@@ -457,8 +457,8 @@ func (j *jobs) launch(ctx context.Context, root string, entry *lock.Entry, step 
 		return "", fmt.Errorf("cannot submit: %w", err)
 	}
 	logging.FromContext(ctx).Info("Submitted scheduler job", "kind", "note",
-		"type", j.sched.Kind().Type, "jobID", jobID, "name", step.Name)
-	return jobID, nil
+		"type", j.sched.Kind().Type, "jobID", jobID.String(), "name", step.Name)
+	return jobID.String(), nil
 }
 
 // restoreCommand is what the job runs: the same restore, narrowed to one

@@ -50,7 +50,7 @@ Give IDs or search terms, not both:
 // cancelPick is a job the command picked, and what happened to it. Key is the ID passed to the scheduler.
 type cancelPick struct {
 	job     model.JobInfo
-	key     string
+	key     model.JobID
 	outcome model.CancelOutcome
 	message string
 }
@@ -63,7 +63,7 @@ func runSchedulerCancel(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return cancelFailure(cmd, sched, err)
 	}
-	ids, terms, err := splitJobArgs(args, lister.IsJobID)
+	ids, terms, err := splitJobArgs(args, sched.Kind().ParseID)
 	if err != nil {
 		return err
 	}
@@ -149,7 +149,7 @@ func runSchedulerCancel(cmd *cobra.Command, args []string) error {
 //   - Named IDs: an ID that is in the listing is sent as the user wrote it, and one that is not is not found
 //     and never sent.
 //   - Search terms: the jobs whose names match, an array as one job.
-func pickToCancel(listed []model.JobInfo, ids, terms []string) (picks []cancelPick, send []string) {
+func pickToCancel(listed []model.JobInfo, ids []model.JobID, terms []string) (picks []cancelPick, send []model.JobID) {
 	chosen := foldArrays(selectJobs(listed, ids, terms), ids, false)
 	model.SortJobs(chosen)
 	if len(ids) == 0 {
@@ -160,11 +160,11 @@ func pickToCancel(listed []model.JobInfo, ids, terms []string) (picks []cancelPi
 		return picks, send
 	}
 
-	for _, id := range slices.Compact(slices.Sorted(slices.Values(ids))) {
-		if array, _, isTask := strings.Cut(id, "_"); isTask && slices.Contains(ids, array) {
+	for _, id := range slices.Compact(slices.SortedFunc(slices.Values(ids), model.CompareJobIDs)) {
+		if id.IsTask() && slices.Contains(ids, id.Whole()) {
 			continue // cancelling the array cancels its task
 		}
-		if !slices.ContainsFunc(listed, func(j model.JobInfo) bool { return j.ID == id || j.ArrayID == id }) {
+		if !slices.ContainsFunc(listed, func(j model.JobInfo) bool { return id.Covers(j.ID) }) {
 			picks = append(picks, cancelPick{job: model.JobInfo{ID: id, State: model.JobNotFound}, key: id, outcome: model.CancelNotFound})
 			continue
 		}
@@ -173,7 +173,7 @@ func pickToCancel(listed []model.JobInfo, ids, terms []string) (picks []cancelPi
 	for _, j := range chosen {
 		key := j.ID
 		if !slices.Contains(ids, key) {
-			key = j.ArrayID
+			key = j.ID.Whole()
 		}
 		picks = append(picks, cancelPick{job: j, key: key})
 	}
@@ -194,9 +194,9 @@ func printCancelSummary(w io.Writer, picks []cancelPick) {
 	for _, p := range picks {
 		switch p.outcome {
 		case model.CancelSent:
-			sent = append(sent, p.key)
+			sent = append(sent, p.key.String())
 		case model.CancelNotFound:
-			missing = append(missing, p.key)
+			missing = append(missing, p.key.String())
 		case model.CancelError:
 			utils.PrintError("%s: %s", p.key, p.message)
 		}

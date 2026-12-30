@@ -1484,13 +1484,22 @@ func TestPbsQueryFailureReportsTheToolsMessage(t *testing.T) {
 	}
 }
 
+func TestPbsJobIDs(t *testing.T) {
+	schedulertest.CheckJobIDs(t, Kind, "8003[].head", "8003[2].head", "8003[10].head", "", "abc", "8003_2", "8003[1-3]", "8003.head/x")
+	schedulertest.CheckJobIDs(t, Kind, "8003[]", "8003[2]", "8003[10]")
+	if id := schedulertest.JobIDs(t, Kind, "123.srv")[0]; id.IsTask() || id.String() != "123.srv" {
+		t.Errorf("a plain job is %+v", id)
+	}
+}
+
 func TestPbsJobState(t *testing.T) {
 	pbs := func(state, extra string) string {
 		return "Job Id: 12.srv\n    Job_Name = a\n    job_state = " + state + "\n" + extra
 	}
 	for out, want := range map[string]model.JobState{
 		pbs("Q", ""): model.JobPending, pbs("H", ""): model.JobPending, pbs("R", ""): model.JobRunning, pbs("E", ""): model.JobRunning,
-		pbs("B", ""): model.JobRunning, pbs("S", ""): model.JobRunning,
+		pbs("B", ""): model.JobRunning, pbs("S", ""): model.JobSuspended,
+		pbs("H", "    substate = 20\n"): model.JobHeld, pbs("H", "    substate = 22\n"): model.JobPending, pbs("Q", "    substate = 20\n"): model.JobHeld,
 		pbs("F", "    Exit_status = 0\n"): model.JobSuccess, pbs("F", "    Exit_status = 271\n"): model.JobFailed, pbs("F", ""): model.JobCancelled,
 		pbs("F", "    substate = 93\n    Exit_status = 271\n"): model.JobFailed, pbs("F", "    substate = 91\n    Exit_status = 271\n"): model.JobCancelled,
 		pbs("X", "    substate = 92\n    Exit_status = 0\n"): model.JobSuccess, pbs("X", "    substate = 93\n    Exit_status = 1\n"): model.JobFailed,

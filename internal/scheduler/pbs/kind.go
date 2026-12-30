@@ -23,6 +23,7 @@ var Kind = &model.Kind{
 	Env:    jobenv.PBS,
 
 	JobID:        func() string { return os.Getenv(jobenv.PBS.JobID) },
+	ParseID:      parsePbsJobID,
 	Resources:    pbsJobResources,
 	JobIDExpr:    "${" + jobenv.PBS.JobID + "}",
 	NodeNameExpr: `$(head -n 1 "$PBS_NODEFILE" 2>/dev/null)`,

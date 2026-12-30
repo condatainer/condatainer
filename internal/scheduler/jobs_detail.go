@@ -21,9 +21,9 @@ const maxListedTasks = 10
 // unit suffix dropped. A fact that is not reported has no line,
 // except the log path of a job from the history.
 func WriteJobDetail(w io.Writer, j model.JobInfo) {
-	title := j.ID + "  " + string(j.State)
+	title := j.ID.String() + "  " + string(j.State)
 	if j.State == model.JobFailed {
-		title = j.ID + "  " + utils.StyleError(string(j.State))
+		title = j.ID.String() + "  " + utils.StyleError(string(j.State))
 	}
 	if j.Name != "" {
 		title += "  " + j.Name
@@ -50,9 +50,6 @@ func WriteJobDetail(w io.Writer, j model.JobInfo) {
 	}
 	if j.ExitSignal != nil {
 		add("exit signal", strconv.Itoa(*j.ExitSignal))
-	}
-	if j.Suspended {
-		add("suspended", "yes")
 	}
 	add("reason", j.Reason)
 	add("depends on", dependencyText(j.DependsOn))
@@ -181,15 +178,24 @@ func usageText(j model.JobInfo) string {
 	return strings.Join(parts, ", ")
 }
 
+// joinIDs is the IDs as "1_2, 1_3".
+func joinIDs(ids []model.JobID) string {
+	parts := make([]string, len(ids))
+	for i, id := range ids {
+		parts[i] = id.String()
+	}
+	return strings.Join(parts, ", ")
+}
+
 // taskLines are the lines of an array's tasks: the counts, then the IDs of the tasks in each state that
 // is not all of them, up to maxListedTasks of each.
 func taskLines(t *model.ArrayTasks) [][2]string {
 	var counts []string
 	groups := []struct {
 		word string
-		ids  []string
+		ids  []model.JobID
 	}{{"success", t.Success}, {"failed", t.Failed}, {"cancelled", t.Cancelled}, {"running", t.Running},
-		{"pending", t.Pending}, {"unknown", t.Other}}
+		{"suspended", t.Suspended}, {"pending", t.Pending}, {"held", t.Held}, {"unknown", t.Other}}
 	for _, g := range groups {
 		if len(g.ids) > 0 {
 			counts = append(counts, strconv.Itoa(len(g.ids))+" "+g.word)
@@ -206,7 +212,7 @@ func taskLines(t *model.ArrayTasks) [][2]string {
 			text = fmt.Sprintf(" (+%d more)", len(list)-maxListedTasks)
 			list = list[:maxListedTasks]
 		}
-		lines = append(lines, [2]string{g.word, strings.Join(list, ", ") + text})
+		lines = append(lines, [2]string{g.word, joinIDs(list) + text})
 	}
 	return lines
 }

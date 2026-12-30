@@ -66,6 +66,10 @@
   - `qstat -x` with no job history exits 0 and prints nothing on stdout, for a running job too. So `qstat -f` is asked first.
   - `qdel` uses the same codes and words for a job that is gone. A stopped server is exit 111 or 162, by version.
 - A job is taken as gone on the exit status and the words together, since a site can wrap `qstat`.
+- Measured on OpenPBS 23.06.06 and 22.05.11:
+  - `H` is a held job with `substate` 20, and a job that waits for another with 22. A job that is both has 22, and reads as pending.
+  - A task of a held array is `Q`, and only its `substate` 20 says held.
+  - `S` is a suspended job. Only an admin can suspend one.
 - `substate` 91 is a deleted job. Its `Exit_status` is 271, which PBS Pro 19.0.0 also gives a job over its time or memory.
 - A job that never ran has no `Exit_status`. One dropped since its dependency failed has `substate` 92, the same as a success.
 

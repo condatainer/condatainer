@@ -38,7 +38,7 @@ func TestPbsJobIDIsReadApartFromNotes(t *testing.T) {
 		"echo 'qsub: 2 nodes were added' >&2; echo 7.server; echo '3 credits left'": "7.server",
 	} {
 		id, err := (&pbsClient{qsubBin: schedulertest.FakeTool(t, said)}).Submit(context.Background(), "job.pbs", nil)
-		if err != nil || id != want {
+		if err != nil || id.String() != want {
 			t.Errorf("%s: id = %q, %v; want %q", said, id, err, want)
 		}
 	}

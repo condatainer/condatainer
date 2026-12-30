@@ -510,7 +510,7 @@ func (w *watcher) applySchedResult(r schedResult) {
 		return
 	}
 	switch {
-	case r.state == model.JobRunning:
+	case r.state.Started():
 		if inf.status == "pending" {
 			// Its start event may not be readable here yet. The walltime counts from now until it is.
 			st := &helper.StartState{Timestamp: time.Now()}

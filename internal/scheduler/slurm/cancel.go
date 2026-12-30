@@ -21,7 +21,7 @@ var scancelKillErrorRe = regexp.MustCompile(`Kill job error on job id (\S+?): (.
 //     so an ID is sent unless it has an error line.
 //   - The caller passes only IDs it found among the user's jobs. scancel is silent for a job of
 //     another user, so its silence says nothing about ownership.
-func (s *slurmClient) Cancel(ctx context.Context, ids []string) ([]model.CancelResult, error) {
+func (s *slurmClient) Cancel(ctx context.Context, ids []model.JobID) ([]model.CancelResult, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -29,7 +29,11 @@ func (s *slurmClient) Cancel(ctx context.Context, ids []string) ([]model.CancelR
 	if scancelBin == "" {
 		return nil, model.NewClusterError("SLURM", "cancel jobs", fmt.Errorf("scancel not found"))
 	}
-	out, err := command.RunEnv(ctx, slurmToolEnv("SCANCEL_", false), "SLURM", "cancel-jobs", scancelBin, append([]string{"--user=" + strconv.Itoa(os.Getuid())}, ids...)...)
+	args := []string{"--user=" + strconv.Itoa(os.Getuid())}
+	for _, id := range ids {
+		args = append(args, id.String())
+	}
+	out, err := command.RunEnv(ctx, slurmToolEnv("SCANCEL_", false), "SLURM", "cancel-jobs", scancelBin, args...)
 	if _, timedOut := err.(*model.TimeoutError); timedOut {
 		return nil, err
 	}
@@ -43,7 +47,7 @@ func (s *slurmClient) Cancel(ctx context.Context, ids []string) ([]model.CancelR
 	named := 0
 	for i, id := range ids {
 		results[i] = model.CancelResult{ID: id, Outcome: model.CancelSent}
-		if msg, bad := refused[id]; bad {
+		if msg, bad := refused[id.String()]; bad {
 			results[i] = model.CancelResult{ID: id, Outcome: model.CancelError, Message: msg}
 			named++
 		}

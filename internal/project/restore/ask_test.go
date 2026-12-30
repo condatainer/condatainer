@@ -222,8 +222,8 @@ func (runningScheduler) Kind() *model.Kind {
 	return &k
 }
 
-func (runningScheduler) States(_ context.Context, ids []string) (map[string]model.JobState, error) {
-	states := map[string]model.JobState{}
+func (runningScheduler) States(_ context.Context, ids []model.JobID) (map[model.JobID]model.JobState, error) {
+	states := map[model.JobID]model.JobState{}
 	for _, id := range ids {
 		states[id] = model.JobRunning
 	}

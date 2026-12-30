@@ -140,7 +140,28 @@ func (r *Report) Complete() bool {
 //   - Atomicity is per artifact, not across the project.
 //   - A later failure leaves earlier results in place; they are exact results someone can use, not a partial transaction to roll back, and re-running adopts them.
 //   - A step the plan skips does not stop the others, and the restore is incomplete.
+//   - With Options.Wait it waits for another run that holds where a step publishes, then plans again.
 func Run(ctx context.Context, root string, l *lock.Lock, opts Options) (*Report, error) {
+	if !opts.Wait {
+		return run(ctx, root, l, opts)
+	}
+	for {
+		if _, err := awaitHeld(ctx, root, l, opts); err != nil {
+			return &Report{Root: root}, err
+		}
+		report, runErr := run(ctx, root, l, opts)
+		if len(report.Failures) == 0 {
+			return report, runErr
+		}
+		// Another run may have claimed a step after the wait.
+		if waited, err := awaitHeld(ctx, root, l, opts); err != nil || !waited {
+			return report, runErr
+		}
+	}
+}
+
+// run is one pass of Run.
+func run(ctx context.Context, root string, l *lock.Lock, opts Options) (*Report, error) {
 	ctx = build.WithInputOverrides(ctx, opts.Inputs)
 	plan := Compute(root, l, opts)
 	opts.Verified = plan.verified

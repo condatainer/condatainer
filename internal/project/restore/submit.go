@@ -485,6 +485,9 @@ func restoreCommand(root string, step Step, opts Options) string {
 		cmd.WriteString(" --layer ")
 		cmd.WriteString(utils.ShellQuote(string(opts.Layer)))
 	}
+	if opts.Wait {
+		cmd.WriteString(" --wait")
+	}
 	for _, flag := range usage.JobFlags(usage.KindCreate, opts.Usage) {
 		cmd.WriteString(" ")
 		cmd.WriteString(flag)

@@ -214,7 +214,7 @@ func TestPlanningWritesAndRemovesNothing(t *testing.T) {
 		t.Errorf("a job would name the script %s", path)
 	}
 
-	if err := obj.createBuildLock(context.Background()); err != nil {
+	if _, err := obj.createBuildLock(context.Background()); err != nil {
 		t.Fatalf("createBuildLock: %v", err)
 	}
 	defer obj.Cleanup(false) //nolint:errcheck

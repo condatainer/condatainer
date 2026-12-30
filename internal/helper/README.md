@@ -44,8 +44,8 @@ Runs the lifecycle of a helper service job: resolve params, check overlays, subm
 
 ## Check order
 
-- Slots and parameters with no value are found before any overlay is restored or built, so a run that cannot start builds nothing.
-- `RestorePins` runs before the env check, and the env check before any overlay is built.
+- Slots and parameters with no value are found before any overlay is looked for.
+- The env check runs before any overlay is looked for.
 - `PlanRun` returns the plan resolved so far beside its error. The table is drawn from it.
 
 ## Saved config
@@ -114,6 +114,15 @@ Runs the lifecycle of a helper service job: resolve params, check overlays, subm
 - The job script creates a host path under `$CNT_HELPER_STATE_DIR/` or `$CNT_HELPER_TMPDIR/`. Any other missing one stops the launch.
 - Nothing is created before submission, since the temp directory is usually local to the compute node.
 
+## Environment changes
+
+- A change to the `env.img` runs in the helper's job, so an install never loads the host that launches.
+- History leaves the change out, so a rerun starts on the overlay as it is.
+- A scheduler can run a job again, so every step of a change can run twice.
+- Each overlay is its own `create`, so the job card can say which one is installing.
+- A package the change names counts as installed when the launch is checked. Its version is not.
+- A launch is refused when a queued or running helper has the same `env.img`, since the job could not open it.
+
 ## Overlays
 
 - The `#DEP:` and `#SLOT:` lines are the overlays to load, one per line, in the order written. Required, optional and slot lines are mixed as written, and the last of a type is topmost and wins file conflicts.
@@ -121,18 +130,22 @@ Runs the lifecycle of a helper service job: resolve params, check overlays, subm
   - It matters between two `os` overlays: `dpkg` reads the status file of the topmost, so an `r` slot is written before `r-build-essential` to leave the packages that one installed visible.
 - Standing in a project, a name resolves as `exec -o` does, and a helper never adds a pin.
 - A name nothing installed answers is built as it is outside a project.
-- A pinned overlay or `env.sqf` that is not on this machine is restored before the launch, with what it depends on and the project's root.
+- The job installs what is missing, so a login node or a web server builds nothing.
+  - A data overlay, a build that runs as a job and one that asks for input refuse the launch, with the command to run first. A data overlay is slow even to download.
+  - No job chain builds them for the helper.
+  - The job's installs wait for another run that makes the same overlay.
+  - A slot's variables and commands are not checked for an overlay the job installs.
+- A pinned overlay or `env.sqf` that is not on this machine is restored by the job, with what it depends on and the project's root.
+  - The packages of an `env.img` over a missing `env.sqf` cannot be read, so they are not checked.
   - No version is picked again and the lock is not changed.
-  - One `project restore` supplies them all, run as `create` is for a missing name.
-  - It gets no input, since a launch asks nothing for it. A rebuild that asks is skipped, and the launch stops.
-  - A changed file, and a pin no restore can supply, stop the launch before anything is restored.
-  - No job chain starts the helper after a submitted rebuild.
-- A named overlay is a fixed requirement. It is built without a prompt.
-- A line with `min=` or `max=` takes the newest installed release in its range. Missing, the newest release a source offers in range is built, as `create --needed-by` builds one, a bare name under the distro.
+  - One `project restore` supplies them all.
+  - A changed file, and a pin no restore can supply, stop the launch.
+- A named overlay is a fixed requirement. It is installed without a prompt.
+- A line with `min=` or `max=` takes the newest installed release in its range. Missing, the newest release a source offers in range is installed, as `create --needed-by` picks one, a bare name under the distro.
 - A line with `type=` takes only an overlay of that type, and a missing one is built from a recipe of that type.
   - The `create` it starts runs at the launch's directory and carries `--no-project`, or it could expand a name under another distro than the one that looked for it.
 - An `optional=true` line is mounted when an installed overlay satisfies it, and skipped otherwise.
-  - It never builds or pulls one the project does not pin, so a site decides what a helper offers by what it installs.
+  - It never builds or pulls one the project does not pin unless the launch names it, so a site decides what a helper offers by what it installs.
   - It resolves like a required name, including through a project's pins.
 - A `#SLOT:` is bound with `--slot SLOT=OVERLAY`, and its overlay mounts where its line is written among the `#DEP:` lines.
   - A slot with no default and no value refuses the launch.
@@ -159,15 +172,15 @@ Runs the lifecycle of a helper service job: resolve params, check overlays, subm
   - A headless process is signalled only when its command line names the run, since a process id is used again.
   - A run with no lock record is refused for its first minute, since a network disk shows a new file late. After that its wrapper is taken as gone.
   - A failed SLURM cancel is a stop only when the job is gone by `squeue`. If the controller does not answer, the run stays active and ends at its real end time.
-- The wrapper runs the container in the background and `wait`s, since bash defers a trap while a foreground command runs.
-- Its trap forwards TERM to `condatainer exec` and keeps waiting, so images are unmounted before `done` is recorded (exit code 130).
+- The wrapper runs each command in the background and `wait`s, since bash defers a trap while a foreground command runs.
+- Its trap forwards TERM to the command and keeps waiting, so images are unmounted before `done` is recorded (exit code 130).
 - Only 130 and 143 count as a stop. Another code above 128 is a failure: 137 is often a memory limit, and Apptainer gives 255 for a container it cannot start.
 - A run that ends with no exit code recorded is a failure, since its wrapper was killed. It is `done` when it never left the queue, its time was up or the user stopped it.
 - `--stop-grace` is `stopGraceSecs`, kept inside the scheduler's TERM-to-KILL delay.
   - Killing a writable image's `fuse2fs` mount leaves the image needing recovery.
   - Nothing in the wrapper kills the container before that delay expires.
 - Before the container is launched, an earlier trap records `done` and cleans up directly.
-- The forwarding trap is armed just before the launch. A stop that lands before the container has a pid is forwarded once it has one.
+- The forwarding trap is armed just before the first command. A stop that lands before a command has a pid is forwarded once it has one.
 
 ## Waiting
 

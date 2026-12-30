@@ -43,7 +43,7 @@
 					<div class="hsd-field">
 						<label class="hsd-label" for="hsd-env">Environment overlay <span class="hsd-note">(.img)</span></label>
 						<div class="hsd-row">
-							<input id="hsd-env" class="hsd-input" value="env.img" data-env />
+							<input id="hsd-env" class="hsd-input" data-env />
 							<button type="button" class="hsd-btn hsd-ghost" data-clear>Clear</button>
 							<button type="button" class="hsd-btn" data-new>New</button>
 						</div>
@@ -55,7 +55,16 @@
 							<label class="hsd-field"><span class="hsd-label">Size</span><input class="hsd-input" data-ov-size placeholder="10G" autocomplete="off" /></label>
 						</div>
 						<label class="hsd-field"><span class="hsd-label">Extra packages</span><input class="hsd-input" data-ov-pkgs placeholder="additional packages" autocomplete="off" /></label>
-						<div><button type="button" class="hsd-btn hsd-primary" data-ov-create>Create &amp; Use</button></div>
+						<div><button type="button" class="hsd-btn hsd-primary" data-ov-create>Plan</button></div>
+					</div>
+					<div class="hsd-field" data-deps-field>
+						<span class="hsd-label">Module overlays <span class="hsd-note">(.sqf)</span></span>
+						<div class="hsd-deps" data-deps></div>
+					</div>
+					<div class="hsd-create" data-plan hidden>
+						<div class="hsd-divider">Start will first</div>
+						<ul class="hsd-plan-list" data-plan-list></ul>
+						<div><button type="button" class="hsd-btn" data-plan-discard>Discard environment overlay change</button></div>
 					</div>
 					<div class="hsd-actions">
 						<button type="button" class="hsd-btn hsd-ghost hsd-text-icon" data-defaults title="Save default resources for this helper">
@@ -143,21 +152,21 @@
 
 <style is:global>
 	.hsd {
-		--bg: #eff1f5;
-		--surface: #f9fafb;
-		--surface2: #e5e8ee;
-		--hover: #eceff4;
-		--border: #dbe0e8;
+		--bg: #fafbfc;
+		--surface: #f6f7f9;
+		--surface2: #e9ebef;
+		--hover: #eef0f3;
+		--border: #d5d9e0;
 		--text: #1f2328;
-		--muted: #656d76;
-		--field: var(--surface);
-		--accent: #0969da;
-		--accent-fill: #0969da;
-		--success: #1a7f37;
-		--success-text: #1a7f37;
-		--warn: #9a6700;
-		--danger: #cf222e;
-		--danger-text: #cf222e;
+		--muted: #5c646d;
+		--field: #fdfdfe;
+		--accent: #0860c8;
+		--accent-fill: #0860c8;
+		--success: #17742f;
+		--success-text: #146b2a;
+		--warn: #a35a00;
+		--danger: #b93e44;
+		--danger-text: #ad353b;
 		--radius: 12px;
 		--radius-sm: 8px;
 		--card-shadow: 0 1px 3px rgba(16, 24, 40, 0.07);
@@ -178,17 +187,17 @@
 		overflow: hidden;
 	}
 	[data-theme='dark'] .hsd {
-		--bg: #0f1218;
-		--surface: #1a1f28;
-		--surface2: #242b37;
-		--hover: #2a3240;
-		--border: #2a3140;
+		--bg: #21252b;
+		--surface: #282c34;
+		--surface2: #323842;
+		--hover: #363c48;
+		--border: #3e4452;
 		--text: #c9d1d9;
 		--muted: #99a1ab;
 		--field: var(--bg);
 		--accent: #69a9f0;
 		--accent-fill: #3b72b5;
-		--success: #2ea043;
+		--success: #2b7d3f;
 		--success-text: #56c271;
 		--warn: #d29922;
 		--danger: #c0392b;
@@ -452,6 +461,51 @@
 		flex-direction: column;
 		gap: 10px;
 		padding: 10px 12px;
+	}
+	.hsd-deps {
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+	}
+	.hsd-chip {
+		align-items: center;
+		border: 1px solid var(--border);
+		border-radius: var(--radius-sm);
+		display: flex;
+		gap: 8px;
+		min-height: 32px;
+		padding: 4px 8px;
+	}
+	.hsd-chip-name {
+		flex: 1;
+	}
+	.hsd-chip-label {
+		color: var(--muted);
+		font-size: 12px;
+	}
+	.hsd-chip-missing {
+		border-color: color-mix(in srgb, var(--warn) 75%, transparent);
+	}
+	.hsd-chip-missing .hsd-chip-name + .hsd-chip-label {
+		color: var(--warn);
+		font-weight: 600;
+	}
+	.hsd .hsd-chip-btn {
+		font-size: 16px;
+		line-height: 1;
+		padding: 2px 6px;
+	}
+	.hsd .hsd-plan-list {
+		list-style: disc;
+		margin: 0;
+		padding-left: 18px;
+	}
+	.hsd .hsd-btn[data-plan-discard] {
+		background: var(--surface);
+		border-color: var(--border);
+	}
+	.hsd .hsd-btn[data-plan-discard]:hover {
+		background: var(--hover);
 	}
 	.hsd-create[hidden] {
 		display: none;
@@ -922,12 +976,36 @@
 		const env = q<HTMLInputElement>('[data-env]');
 		// The sources offer these. A helper is on the Start tab only after it is added; code-server starts added.
 		// envRequired: the helper cannot start without an environment overlay.
-		const OFFERED: { name: string; description: string; envRequired?: boolean }[] = [
-			{ name: 'code-server', description: 'Open-source VS Code' },
-			{ name: 'rstudio-server', description: 'RStudio Server', envRequired: true },
-			{ name: 'igv', description: 'Integrative Genomics Viewer' },
+		// deps: the overlays the helper mounts. missing: not installed on this demo's cluster.
+		type Dep = { name: string; optional?: boolean; missing?: boolean };
+		const OFFERED: { name: string; description: string; envRequired?: boolean; deps: Dep[] }[] = [
+			{ name: 'code-server', description: 'Open-source VS Code', deps: [{ name: 'code-server' }] },
+			{
+				name: 'xfce4',
+				description: 'XFCE4 desktop in your browser',
+				deps: [
+					{ name: 'base' },
+					{ name: 'xfce4' },
+					{ name: 'turbovnc', missing: true },
+					{ name: 'virtualgl', optional: true, missing: true },
+					{ name: 'cnt-vnc-viewer' },
+				],
+			},
+			{
+				name: 'rstudio-server',
+				description: 'RStudio Server',
+				envRequired: true,
+				deps: [{ name: 'base' }, { name: 'rstudio-server' }, { name: 'r-build-essential' }],
+			},
+			{
+				name: 'igv',
+				description: 'Integrative Genomics Viewer',
+				deps: [{ name: 'base' }, { name: 'xfce4' }, { name: 'turbovnc' }, { name: 'cnt-vnc-viewer' }],
+			},
 		];
-		const installed: string[] = ['code-server'];
+		const installed: string[] = ['code-server', 'xfce4'];
+		// The missing optional overlays picked to install.
+		const picked = new Set<string>();
 		let helper = '';
 		let next = 1;
 
@@ -979,7 +1057,57 @@
 		startButton.disabled = !helper || missing;
 		startButton.title = missing ? 'Choose an environment overlay to start.' : '';
 	}
-	env.addEventListener('input', refreshEnv);
+	// The planned overlay belongs to the path in the field.
+	let envLine = '';
+	const dropPlan = () => {
+		envLine = '';
+		renderPlan();
+	};
+	env.addEventListener('input', () => {
+		dropPlan();
+		refreshEnv();
+	});
+
+	function renderPlan() {
+		const deps = OFFERED.find((o) => o.name === helper)?.deps ?? [];
+		const lines = deps.filter((d) => d.missing && (!d.optional || picked.has(d.name))).map((d) => `Install ${d.name}`);
+		if (envLine) lines.push(envLine);
+		q('[data-plan-list]').replaceChildren(...lines.map((line) => el('li', '', line)));
+		q('[data-plan-discard]').hidden = !envLine;
+		q('[data-plan]').hidden = lines.length === 0;
+	}
+
+	// A missing optional overlay has a button that picks it, and takes the pick back.
+	function renderDeps() {
+		const deps = OFFERED.find((o) => o.name === helper)?.deps ?? [];
+		q('[data-deps-field]').hidden = deps.length === 0;
+		q('[data-deps]').replaceChildren(
+			...deps.map((dep) => {
+				const planned = picked.has(dep.name);
+				const chip = el('div', 'hsd-chip');
+				chip.append(el('span', 'hsd-chip-name', dep.name));
+				if (dep.missing) {
+					chip.append(el('span', 'hsd-chip-label', planned ? 'will install' : 'not installed'));
+					if (!planned) chip.classList.add('hsd-chip-missing');
+				}
+				if (dep.optional) chip.append(el('span', 'hsd-chip-label', 'optional'));
+				if (dep.optional && dep.missing) {
+					const title = planned ? 'Do not install' : 'Install before start';
+					const button = el('button', 'hsd-btn hsd-ghost hsd-chip-btn', planned ? '×' : '+') as HTMLButtonElement;
+					button.type = 'button';
+					button.title = title;
+					button.setAttribute('aria-label', `${title}: ${dep.name}`);
+					button.addEventListener('click', () => {
+						if (!picked.delete(dep.name)) picked.add(dep.name);
+						renderDeps();
+						renderPlan();
+					});
+					chip.append(button);
+				}
+				return chip;
+			}),
+		);
+	}
 
 	function select(name: string) {
 			helper = name;
@@ -987,6 +1115,8 @@
 				item.setAttribute('aria-checked', String(item.dataset.helper === name));
 			}
 			refreshEnv();
+			renderDeps();
+			renderPlan();
 			defaultsButton.disabled = !name;
 			refreshPlaceholders();
 		}
@@ -1009,6 +1139,8 @@
 				item.append(el('span', 'hsd-item-name', name), el('span', 'hsd-item-desc', OFFERED.find((o) => o.name === name)!.description));
 				item.addEventListener('click', () => {
 					for (const f of FIELDS) field(f).value = '';
+					envLine = '';
+					picked.clear();
 					select(name);
 				});
 				list.append(item);
@@ -1114,7 +1246,13 @@
 		});
 		renderList();
 
+		q('[data-plan-discard]').addEventListener('click', () => {
+			dropPlan();
+			env.value = '';
+			refreshEnv();
+		});
 		q('[data-clear]').addEventListener('click', () => {
+			dropPlan();
 			env.value = '';
 			refreshEnv();
 		});
@@ -1126,6 +1264,10 @@
 		q('[data-ov-create]').addEventListener('click', () => {
 			env.value = ovPath.value.trim() || 'env.img';
 			create.hidden = true;
+			const size = q<HTMLInputElement>('[data-ov-size]').value.trim() || '10G';
+			const pkgs = q<HTMLInputElement>('[data-ov-pkgs]').value.trim();
+			envLine = `Create ${env.value}, ${size}` + (pkgs ? `, with ${pkgs}` : '');
+			renderPlan();
 			refreshEnv();
 		});
 
@@ -1274,6 +1416,9 @@
 		q('[data-start]').addEventListener('click', () => {
 			const hours = Math.max(1, parseInt(valueOf('time'), 10) || 1);
 			launch(helper, valueOf('cpus'), valueOf('mem'), hours, valueOf('gpu'), env.value.trim());
+			picked.clear();
+			dropPlan();
+			renderDeps();
 			show('jobs');
 		});
 

@@ -305,6 +305,10 @@ html.m-touch .field-input.mono::placeholder{font-size:16px;}
 .ov-create{display:none;flex-direction:column;gap:8px;padding:10px 12px;background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius);margin-top:8px;}
 .ov-create .f-divider{margin-bottom:4px;}
 .ov-create.visible{display:flex;}
+.start-plan-list{margin:0;padding-left:18px;font-size:var(--fs);line-height:1.8;overflow-wrap:anywhere;}
+.start-plan-list span{display:inline-block;max-width:100%;}
+#start-plan-discard{background:var(--surface);border-color:var(--border);}
+#start-plan-discard:hover{background:var(--hover);}
 
 /* ── Helper param rows ───────────────────── */
 .param-grid{display:grid;grid-template-columns:max-content 1fr;gap:6px 10px;align-items:start;}
@@ -329,7 +333,7 @@ html.m-touch .field-input.mono::placeholder{font-size:16px;}
 .combo-empty{color:var(--muted);cursor:default;}
 /* What needs the user's attention: a wrong or missing value, or an overlay that is
    not there. Its line is as thick as the one of a box being typed in. */
-.field-input.combo-invalid,.module-chip.unresolved,.module-chip.skipped{--mark:color-mix(in srgb,var(--danger-text) 75%,transparent);border-color:var(--mark);box-shadow:inset 0 0 0 1px var(--mark);}
+.field-input.combo-invalid,.module-chip.skipped{--mark:color-mix(in srgb,var(--danger-text) 75%,transparent);border-color:var(--mark);box-shadow:inset 0 0 0 1px var(--mark);}
 .module-chip.skipped{--mark:color-mix(in srgb,var(--warn) 75%,transparent);}
 
 /* ── Progress stack ──────────────────────── */
@@ -565,7 +569,6 @@ th.file-actions-cell{width:112px;} /* fits the 3 buttons of a folder row (star, 
 /* A row the helper asks for is gray, since it cannot be removed. */
 .module-chip.required,.module-chip.optional{color:var(--muted);}
 .module-chip.skipped .module-chip-name + .module-chip-label{color:var(--warn);font-weight:600;}
-.module-chip.unresolved .module-chip-label{color:var(--danger-text);font-weight:600;}
 .project-line{display:flex;align-items:center;gap:8px;margin-top:6px;font-size:var(--fs);}
 .project-label{color:var(--muted);min-width:52px;}
 .project-path{flex:1;word-break:break-all;}

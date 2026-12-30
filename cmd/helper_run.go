@@ -29,9 +29,9 @@ var helperRunCmd = &cobra.Command{
 
 - It shows the settings and asks before it starts.
 - It returns once the job is submitted. ` + "`helper status <name>`" + ` shows the link.
-- The dashboard is started too, when it is not running.
 - ` + "`helper run <name> -h`" + ` lists the slots and parameters of a helper.
-- ` + "`helper config <name>`" + ` saves settings for every start.`,
+- ` + "`helper config <name>`" + ` saves settings for every start.
+- The job installs missing overlays. Data overlays you create first.`,
 	Example: `  condatainer helper run code-server
   condatainer helper run code-server -h
   condatainer helper run rstudio-server --cpu 8 --mem 32G
@@ -645,6 +645,8 @@ func helperRunRefusal(plan *helper.RunPlan, err error, serverPort int) error {
 		return errors.New(lines[len(lines)-1])
 	case errors.As(err, &singleton):
 		return ui.SingletonRunning(name, singleton.Existing, serverPort)
+	case errors.As(err, &inUse) && inUse.Helper != nil:
+		return fmt.Errorf("environment overlay %s is in use by helper %s", pathRelativeTo(cwd, inUse.Path), inUse.Helper.ID)
 	case errors.As(err, &inUse):
 		return fmt.Errorf("environment overlay %s is in use", pathRelativeTo(cwd, inUse.Path))
 	case errors.Is(err, helper.ErrNoWalltime):

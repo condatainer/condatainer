@@ -6,7 +6,6 @@ package helper
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -16,7 +15,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/condatainer/condatainer/internal/artifact/meta"
@@ -27,7 +25,6 @@ import (
 	"github.com/condatainer/condatainer/internal/logging"
 	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/notation"
-	"github.com/condatainer/condatainer/internal/procgroup"
 	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/runtime/container"
 	"github.com/condatainer/condatainer/internal/runtime/hostrun"
@@ -44,6 +41,10 @@ type RunOptions struct {
 	ScriptName string
 	// Resources holds user-specified resource values (nil = use script/config defaults).
 	Resources *scheduler.ResourceSpec
+	// EnvChange is what the job does to EnvImg before the helper starts, or nil. History leaves it out, so a rerun does not repeat it.
+	EnvChange *EnvChange
+	// InstallOptional names the optional #DEP: lines the job installs when missing.
+	InstallOptional []string
 	// Container options
 	EnvImg   string   // writable overlay (.img)
 	Overlays []string // additional read-only overlays
@@ -120,30 +121,6 @@ func resolveSpec(resources jobrequest.Resources, overrides *scheduler.ResourceSp
 	base.Override(&scheduler.ResourceSpec{CpusPerTask: r.CpusPerTask, MemPerNodeMB: r.MemPerNodeMB, Time: r.Time, Gpu: r.Gpu})
 	base.Override(overrides)
 	return &base
-}
-
-// checkRoot fails a launch whose container root is missing, so the error
-// surfaces here rather than in the job log on a compute node. The node's exec
-// takes the root from the project cwd stands in, else the default. With noProject it is the default.
-func checkRoot(ctx context.Context, cwd string, noProject bool) error {
-	var standing *project.Standing
-	if !noProject {
-		var err error
-		if standing, err = project.StandingAt(cwd); err != nil {
-			return err
-		}
-	}
-	if standing != nil {
-		root, err := standing.Base(ctx)
-		if err != nil {
-			return err
-		}
-		if root != "" {
-			return nil
-		}
-	}
-	_, err := config.GetBaseImage()
-	return err
 }
 
 // stopGraceSecs is how long the container gets to exit after the wrapper is
@@ -260,24 +237,14 @@ func checkOverlayIntegrity(ctx context.Context, imgPath string) error {
 	return err
 }
 
-// buildName is the module `condatainer create` builds for a missing #DEP: declaration.
-//   - One with a range or a type= builds the newest release a source or conda offers for it, a bare name under distro.
-//   - Any other is built as declared, as `create` resolves a name.
+// buildName is the module the job creates for a missing #DEP: declaration, as name/version.
+//   - It is the newest release a source or conda offers for it, a bare name under distro.
+//   - A channel-annotated name is returned as declared.
 func buildName(ctx context.Context, distro, decl string) (string, error) {
-	dep, err := module.ParseDep(decl)
-	if err != nil || !dep.Ranged() && dep.Type == "" {
+	if strings.Contains(decl, "::") {
 		return decl, nil
 	}
 	return build.OfferedRelease(ctx, distro, decl)
-}
-
-// createArgs is the command line that builds names for a launch, which carries --no-project when the launch does.
-func createArgs(names []string, noProject bool) []string {
-	args := []string{"create"}
-	if noProject {
-		args = append(args, "--no-project")
-	}
-	return append(args, names...)
 }
 
 // installedOverlays resolves each #DEP: declaration against what is installed and builds nothing.
@@ -298,108 +265,6 @@ func installedOverlays(ctx context.Context, decls []string, distro string) ([]st
 		}
 	}
 	return paths, nil
-}
-
-// checkAndInstallNamedOverlays makes sure each #DEP: declaration has an overlay and returns the resolved absolute paths, in order.
-//   - A declaration is first resolved against what is installed, with no network call.
-//   - Only one nothing installed answers is built, by one `condatainer create` of the release buildName names.
-//   - `create` also reports a name nothing could satisfy before any build starts.
-//   - distro is what a bare name expands under. `create` runs at cwd and ignores the project with noProject, so it expands a name under the same distro. No prompt is shown.
-func checkAndInstallNamedOverlays(ctx context.Context, decls []string, distro, cwd string, noProject bool) ([]string, error) {
-	logger := logging.FromContext(ctx)
-	paths, err := installedOverlays(ctx, decls, distro)
-	if err != nil {
-		return nil, err
-	}
-	var missing []int
-	for i, path := range paths {
-		if path == "" {
-			missing = append(missing, i)
-		}
-	}
-	if len(missing) == 0 {
-		return paths, nil
-	}
-
-	names := make([]string, len(missing))
-	for n, i := range missing {
-		if names[n], err = buildName(ctx, distro, decls[i]); err != nil {
-			return nil, fmt.Errorf("%s: %w", decls[i], err)
-		}
-	}
-	logger.Info("Required overlays not found, building now", "overlays", strings.Join(names, " "))
-	if err := runSelf(ctx, cwd, createArgs(names, noProject)); err != nil {
-		if jobsSubmitted(err) {
-			return nil, fmt.Errorf("%s submitted: %s; run the helper again once built",
-				utils.Count(len(names), "overlay build"), strings.Join(names, ", "))
-		}
-		return nil, fmt.Errorf("condatainer create %s failed: %w", strings.Join(names, " "), err)
-	}
-	built, err := project.ResolveInstalled(ctx, names, distro)
-	if err != nil {
-		return nil, err
-	}
-	var stillMissing []string
-	for n, i := range missing {
-		if built[n].Path == "" {
-			stillMissing = append(stillMissing, names[n])
-			continue
-		}
-		paths[i] = built[n].Path
-	}
-	if len(stillMissing) > 0 {
-		return nil, fmt.Errorf("not found after the build: %s", strings.Join(stillMissing, ", "))
-	}
-	return paths, nil
-}
-
-// restoreArgs is the command line that restores pins of the project at root.
-func restoreArgs(root string, pins []string) []string {
-	return append([]string{"project", "restore", "--project", root, "--"}, pins...)
-}
-
-// runRestore restores pins of the project at root with one `condatainer project restore`, run at cwd.
-func runRestore(ctx context.Context, root, cwd string, pins []string) error {
-	err := runSelf(ctx, cwd, restoreArgs(root, pins))
-	switch {
-	case err == nil:
-		return nil
-	case jobsSubmitted(err):
-		return errors.New("restore submitted; run the helper again when it finishes")
-	}
-	return fmt.Errorf("condatainer project restore failed: %w", err)
-}
-
-// selfStopGrace is how long this program run by runSelf has to stop the build it is in.
-const selfStopGrace = procgroup.StepGrace + 5*time.Second
-
-// runSelf runs this program with args at cwd, with no input, its output going where this launch logs.
-//   - When ctx ends it is told to stop, so it stops its own builds.
-//   - After it succeeds, the installed overlays are read again.
-func runSelf(ctx context.Context, cwd string, args []string) error {
-	cmd := exec.CommandContext(ctx, utils.SelfPath(), args...)
-	if utils.DirExists(cwd) {
-		cmd.Dir = cwd
-	}
-	cmdOut := logging.WriterFromCtx(ctx)
-	if cmdOut == nil {
-		cmdOut = os.Stdout
-	}
-	cmd.Stdout = cmdOut
-	cmd.Stderr = cmdOut
-	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
-	cmd.WaitDelay = selfStopGrace
-	if err := cmd.Run(); err != nil {
-		return err
-	}
-	container.InvalidateInstalledOverlaysCache()
-	return nil
-}
-
-// jobsSubmitted reports that the command left its work to scheduler jobs.
-func jobsSubmitted(err error) bool {
-	var exitErr *exec.ExitError
-	return errors.As(err, &exitErr) && exitErr.ExitCode() == config.ExitCodeJobsSubmitted
 }
 
 // checkPackages checks each #ENV_PACKAGE: package against envImg's conda environment, and returns *ErrMissingPackages, with every package and its status, when one is missing or outside its range.
@@ -455,9 +320,10 @@ func PackageRange(p helperscript.Package) string {
 // buildHelperCommandBody builds the bash body WriteJobScript places between its header and footer.
 //   - It sets the helper identity variables, redirects output into the state dir, picks a free port, runs the container command and writes the done file.
 //   - exe is this program's path. The script calls it by that path, since a job's PATH may lack condatainer or hold another version.
+//   - steps run in order before the container. One that fails or is stopped ends the run with its exit code.
 //   - The final `(exit $_cnt_exit)` carries the container's exit code to the `_EXIT_CODE=$?` line WriteJobScript appends.
 func buildHelperCommandBody(exe, id, name, cwd, stateDir string, walltime time.Duration,
-	params map[string]string, sched scheduler.Client, containerCmd string, binds []string, bindAll bool, urlMode string) string {
+	params map[string]string, sched scheduler.Client, containerCmd string, binds []string, bindAll bool, urlMode string, steps ...JobStep) string {
 
 	jobIDExpr := "$$" // headless: shell PID
 	if sched != nil {
@@ -577,24 +443,47 @@ func buildHelperCommandBody(exe, id, name, cwd, stateDir string, walltime time.D
 		fmt.Fprintln(&sb, line)
 	}
 
-	// Run the helper inside the container in the background and wait on it: bash
-	// defers a trap while a foreground command runs, so a scheduler's SIGTERM
-	// would never reach it. The trap forwards TERM to the container and the loop
-	// keeps waiting, so the container exits (and unmounts its images) before the
-	// wrapper does. The trap is armed before the launch, and a TERM that lands
-	// before the container has a pid is forwarded right after it starts.
+	// Each command runs in the background and is waited on: bash defers a trap
+	// while a foreground command runs, so a scheduler's SIGTERM would never
+	// reach it. The trap forwards TERM to the command and the loop keeps waiting,
+	// so it exits (and a container unmounts its images) before the wrapper does.
+	// The trap is armed before the first one, and a TERM that lands before a
+	// command has a pid is forwarded right after it starts.
 	fmt.Fprintln(&sb, `_cnt_child=`)
 	fmt.Fprintln(&sb, `_cnt_stopped=0`)
 	fmt.Fprintln(&sb, `trap '_cnt_stopped=1; [ -n "$_cnt_child" ] && kill -TERM $_cnt_child 2>/dev/null' TERM INT`)
-	fmt.Fprintf(&sb, "%s &\n", containerCmd)
-	fmt.Fprintln(&sb, `_cnt_child=$!`)
-	fmt.Fprintln(&sb, `[ $_cnt_stopped = 1 ] && kill -TERM $_cnt_child 2>/dev/null`)
-	fmt.Fprintln(&sb, `while :; do`)
-	fmt.Fprintln(&sb, `  wait $_cnt_child`)
-	fmt.Fprintln(&sb, `  _cnt_exit=$?`)
-	fmt.Fprintln(&sb, `  kill -0 $_cnt_child 2>/dev/null || break`)
-	fmt.Fprintln(&sb, `done`)
-	fmt.Fprintln(&sb, `[ $_cnt_stopped = 1 ] && _cnt_exit=130`)
+	fmt.Fprintln(&sb, `_cnt_run() {`)
+	fmt.Fprintln(&sb, `  [ $_cnt_stopped = 1 ] && return 130`)
+	fmt.Fprintln(&sb, `  "$@" &`)
+	fmt.Fprintln(&sb, `  _cnt_child=$!`)
+	fmt.Fprintln(&sb, `  [ $_cnt_stopped = 1 ] && kill -TERM $_cnt_child 2>/dev/null`)
+	fmt.Fprintln(&sb, `  while :; do`)
+	fmt.Fprintln(&sb, `    wait $_cnt_child`)
+	fmt.Fprintln(&sb, `    _cnt_status=$?`)
+	fmt.Fprintln(&sb, `    kill -0 $_cnt_child 2>/dev/null || break`)
+	fmt.Fprintln(&sb, `  done`)
+	fmt.Fprintln(&sb, `  [ $_cnt_stopped = 1 ] && return 130`)
+	fmt.Fprintln(&sb, `  return $_cnt_status`)
+	fmt.Fprintln(&sb, `}`)
+	// Each step says what it does on the job card, and a failed one names itself there. A message
+	// that cannot be written stops nothing. The last says the setup is over, as the card keeps it.
+	if len(steps) > 0 {
+		fmt.Fprintln(&sb, `_cnt_say() { "$_cnt_bin" _helper message "$@" || :; }`)
+		fmt.Fprintln(&sb, `_cnt_step() {`)
+		fmt.Fprintln(&sb, `  _cnt_doing=$1; shift`)
+		fmt.Fprintln(&sb, `  _cnt_say "$_cnt_doing"`)
+		fmt.Fprintln(&sb, `  _cnt_run "$@" && return 0`)
+		fmt.Fprintln(&sb, `  _cnt_failed=$?`)
+		fmt.Fprintln(&sb, `  [ $_cnt_stopped = 1 ] || _cnt_say --level error "$_cnt_doing failed. See Job Log."`)
+		fmt.Fprintln(&sb, `  return $_cnt_failed`)
+		fmt.Fprintln(&sb, `}`)
+		for _, step := range steps {
+			fmt.Fprintf(&sb, "_cnt_step %s %s && \\\n", utils.ShellWord(step.Doing), step.Line)
+		}
+		fmt.Fprintln(&sb, `_cnt_say 'Setup done, starting the helper' && \`)
+	}
+	fmt.Fprintf(&sb, "_cnt_run %s\n", containerCmd)
+	fmt.Fprintln(&sb, `_cnt_exit=$?`)
 	fmt.Fprintln(&sb)
 
 	// Disarm the trap, kill the watchdog, then record done with the exit code.
@@ -745,13 +634,13 @@ func copyScript(scriptPath, stateDir string) error {
 //   - Otherwise it delegates to scheduler.WriteJobScript with the state dir as output dir.
 func generateWrapper(id, name, cwd, scriptPath, stateDir, account, partition string, excludeNodes []string, walltime time.Duration,
 	params map[string]string, spec *scheduler.ResourceSpec, sched scheduler.Client,
-	containerCmd string, binds []string, urlMode string) (string, error) {
+	containerCmd string, binds []string, urlMode string, steps ...JobStep) (string, error) {
 
 	exe, err := os.Executable()
 	if err != nil {
 		return "", fmt.Errorf("could not locate condatainer binary: %w", err)
 	}
-	body := buildHelperCommandBody(exe, id, name, cwd, stateDir, walltime, params, sched, containerCmd, binds, Connect() == ConnectDirect, urlMode)
+	body := buildHelperCommandBody(exe, id, name, cwd, stateDir, walltime, params, sched, containerCmd, binds, Connect() == ConnectDirect, urlMode, steps...)
 
 	if err := utils.EnsurePrivateDir(stateDir); err != nil {
 		return "", fmt.Errorf("creating state dir: %w", err)

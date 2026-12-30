@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -23,6 +24,8 @@ type requiredResolution struct {
 	Name     string `json:"name"`
 	Resolved string `json:"resolved,omitempty"`
 	Ident    string `json:"ident,omitempty"`
+	// Restores is true for an optional name the project pins and this machine lacks, which a launch restores.
+	Restores bool `json:"restores,omitempty"`
 }
 
 type projectInfo struct {
@@ -83,7 +86,11 @@ func (s *srv) handleProjectInfo(w http.ResponseWriter, r *http.Request) {
 		info.Required = append(info.Required, resolveRequired(r, standing, cwd, info.Distro, name))
 	}
 	for _, name := range q["optional"] {
-		info.Optional = append(info.Optional, resolveRequired(r, standing, cwd, info.Distro, name))
+		out := resolveRequired(r, standing, cwd, info.Distro, name)
+		if out.Resolved == "" && standing != nil {
+			out.Restores = restores(r, standing, cwd, name)
+		}
+		info.Optional = append(info.Optional, out)
 	}
 	writeJSON(w, info)
 }
@@ -111,6 +118,12 @@ func resolveRequired(r *http.Request, standing *project.Standing, cwd, distro, n
 		out.Resolved = name // a file is named as written
 	}
 	return out
+}
+
+// restores reports that name has a pin absent here that a restore can supply.
+func restores(r *http.Request, standing *project.Standing, cwd, name string) bool {
+	pins, err := standing.Absent(r.Context(), cwd, []string{name}, "")
+	return err == nil && slices.ContainsFunc(pins, func(key string) bool { return key != lock.BaseKey })
 }
 
 // handleProjectCreate creates a project at cwd with no scan: cnt-lock/ plus

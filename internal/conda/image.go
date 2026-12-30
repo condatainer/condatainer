@@ -101,7 +101,7 @@ func parseCondaHistory(content string) *CondaInfo {
 				continue
 			}
 			for _, spec := range specs {
-				name, err := matchSpecPackage(spec)
+				name, err := MatchSpecPackage(spec)
 				if err != nil {
 					continue
 				}
@@ -119,7 +119,7 @@ func parseCondaHistory(content string) *CondaInfo {
 				continue
 			}
 			for _, spec := range specs {
-				if name, err := matchSpecPackage(spec); err == nil {
+				if name, err := MatchSpecPackage(spec); err == nil {
 					delete(specMap, name)
 				}
 			}

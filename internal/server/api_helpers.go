@@ -2,7 +2,6 @@ package server
 
 import (
 	"cmp"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,7 +16,6 @@ import (
 
 	"log/slog"
 
-	"github.com/condatainer/condatainer/internal/build"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/helper"
 	"github.com/condatainer/condatainer/internal/helper/helperscript"
@@ -27,7 +25,6 @@ import (
 	"github.com/condatainer/condatainer/internal/logging/weblog"
 	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/runtime/container"
-	cntexec "github.com/condatainer/condatainer/internal/runtime/exec"
 	"github.com/condatainer/condatainer/internal/runtime/mount"
 	"github.com/condatainer/condatainer/internal/scheduler"
 	"github.com/condatainer/condatainer/internal/utils"
@@ -199,12 +196,20 @@ func (s *srv) handleHelpersSub(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// handleEnvInfo serves GET /api/env/info?path=...: the size and explicitly installed conda specs of an existing .img overlay, read from conda-meta/history.
+// envPath is path as a launch at cwd reads it: a relative one is under cwd. An empty path stays empty.
+func envPath(path, cwd string) string {
+	if path == "" || filepath.IsAbs(path) {
+		return path
+	}
+	return filepath.Join(utils.ResolveWD(cwd), path)
+}
+
+// handleEnvInfo serves GET /api/env/info?path=...&cwd=...: the size and explicitly installed conda specs of an existing .img overlay, read from conda-meta/history.
 //   - container.PairedSize and container.PairedInfo read a .img with an autoloaded snapshot as the merged pair.
 //   - The size is the pair's combined size, and the specs come from both histories read as one log.
 //   - A thin .img would otherwise show a nearly empty history for a full environment.
 func (s *srv) handleEnvInfo(w http.ResponseWriter, r *http.Request) {
-	path := r.URL.Query().Get("path")
+	path := envPath(r.URL.Query().Get("path"), r.URL.Query().Get("cwd"))
 	if path == "" {
 		http.Error(w, "path required", http.StatusBadRequest)
 		return
@@ -227,10 +232,11 @@ func (s *srv) handleEnvInfo(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, resp)
 }
 
-// handleEnvCheck serves GET /api/env/check?path=...&name=...&cwd=...
+// handleEnvCheck serves GET /api/env/check?path=...&cwd=...
+//   - With no path it answers for the overlay found in cwd.
 func (s *srv) handleEnvCheck(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	path := q.Get("path")
+	path := envPath(q.Get("path"), q.Get("cwd"))
 	if path == "" {
 		path = helper.ResolveEnv(q.Get("cwd"))
 	}
@@ -569,6 +575,29 @@ func (s *srv) handleHelperOverlay(w http.ResponseWriter, r *http.Request, name s
 	json.NewEncoder(w).Encode(map[string]string{"path": path}) //nolint:errcheck
 }
 
+// envChangeReq is what a start asks the job to do to its environment overlay.
+type envChangeReq struct {
+	Create   bool   `json:"create"`
+	Size     string `json:"size"`     // to create with, or to resize to; "" keeps the size
+	Packages string `json:"packages"` // space-separated
+}
+
+func (r envChangeReq) change() (*helper.EnvChange, error) {
+	c := &helper.EnvChange{Create: r.Create, Packages: strings.Fields(r.Packages)}
+	size := r.Size
+	if size == "" && r.Create {
+		size = ext3.DefaultSize
+	}
+	if size != "" {
+		mb, err := units.ParseSizeInput(size)
+		if err != nil {
+			return nil, err
+		}
+		c.SizeMB = int(mb)
+	}
+	return c, nil
+}
+
 // handleHelperStart serves POST /api/helpers/{name}/start — launches a new helper job.
 func (s *srv) handleHelperStart(w http.ResponseWriter, r *http.Request, name string) {
 	if r.Method != http.MethodPost {
@@ -585,11 +614,14 @@ func (s *srv) handleHelperStart(w http.ResponseWriter, r *http.Request, name str
 		Partition string            `json:"partition"`
 		CWD       string            `json:"cwd"`
 		Overlay   string            `json:"overlay"`
+		EnvChange *envChangeReq     `json:"env_change"`
 		Overlays  []string          `json:"overlays"`
 		Params    map[string]string `json:"params"`
 		Slots     map[string]string `json:"slots"`
 		NoProject bool              `json:"no_project"`
 		NoSubmit  bool              `json:"no_submit"`
+		// InstallOptional are the missing optional overlays to install first.
+		InstallOptional []string `json:"install_optional"`
 	}
 	var req startReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -635,6 +667,8 @@ func (s *srv) handleHelperStart(w http.ResponseWriter, r *http.Request, name str
 		Params:     req.Params,
 		NoProject:  req.NoProject,
 		NoSubmit:   req.NoSubmit,
+
+		InstallOptional: req.InstallOptional,
 	}
 	if saved, err := helper.LoadHelperConfig(name); err == nil && len(saved) > 0 {
 		h, _ := helperscript.Read(scriptPath)
@@ -642,6 +676,16 @@ func (s *srv) handleHelperStart(w http.ResponseWriter, r *http.Request, name str
 	}
 	if req.Overlay != "" {
 		opts.EnvImg = req.Overlay
+	}
+	if req.EnvChange != nil {
+		if req.Overlay == "" {
+			http.Error(w, "env_change needs an overlay", http.StatusBadRequest)
+			return
+		}
+		if opts.EnvChange, err = req.EnvChange.change(); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 	}
 
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -677,121 +721,6 @@ func (s *srv) handleHelperStart(w http.ResponseWriter, r *http.Request, name str
 	fmt.Fprintf(w, "Submitted: %s\n", id)
 }
 
-// handleOverlayCreate serves POST /api/overlay/create.
-//   - It validates the request synchronously, then starts a background task and immediately returns {"id": "<taskID>"}.
-//   - The caller should open GET /api/tasks/<id>/stream to receive SSE progress events.
-func (s *srv) handleOverlayCreate(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "POST required", http.StatusMethodNotAllowed)
-		return
-	}
-
-	type createReq struct {
-		Name          string `json:"name"`
-		Size          string `json:"size"`
-		BasePackages  string `json:"base_packages"`
-		ExtraPackages string `json:"extra_packages"`
-		Helper        string `json:"helper"`
-		CWD           string `json:"cwd"`
-	}
-	var req createReq
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "bad request body", http.StatusBadRequest)
-		return
-	}
-	if req.Name == "" {
-		http.Error(w, "name required", http.StatusBadRequest)
-		return
-	}
-
-	imgPath := req.Name
-	if !filepath.IsAbs(imgPath) {
-		cwd := req.CWD
-		if cwd == "" {
-			cwd, _ = os.Getwd()
-		}
-		imgPath = filepath.Join(cwd, imgPath)
-	}
-
-	// Abort early if the target file already exists to prevent accidental overwrites.
-	if _, err := os.Stat(imgPath); err == nil {
-		http.Error(w, imgPath+" already exists; delete or rename it first", http.StatusConflict)
-		return
-	}
-
-	sizeStr := req.Size
-	if sizeStr == "" {
-		sizeStr = ext3.DefaultSize
-	}
-	sizeMB64, err := units.ParseSizeInput(sizeStr)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	sizeMB := int(sizeMB64)
-
-	allPkgs := strings.Fields(req.BasePackages)
-	if req.ExtraPackages != "" {
-		allPkgs = append(allPkgs, strings.Fields(req.ExtraPackages)...)
-	}
-	// A helper's pin=true packages are pinned once they are installed.
-	postInstall := ""
-	if req.Helper != "" {
-		if scriptPath, err := config.FindHelperScript(req.Helper); err == nil {
-			h, _ := helperscript.Read(scriptPath)
-			postInstall = helper.PinCommand(h.Packages)
-		}
-	}
-
-	// Create the background task and return its ID immediately.
-	taskID := fmt.Sprintf("overlay-%d", time.Now().UnixNano())
-	broker := newSSEBroker()
-	ctx, cancel := context.WithCancel(s.ctx)
-	s.tasks.Store(taskID, &taskEntry{broker: broker, cancel: cancel})
-	writeJSON(w, map[string]string{"id": taskID})
-
-	bw := &brokerWriter{broker}
-	ctx = logging.WithLogger(ctx, slog.New(weblog.New(bw)))
-	ctx = logging.WithWriter(ctx, bw)
-	go func() {
-		defer cancel()
-		defer s.scheduleTaskCleanup(taskID)
-
-		fmt.Fprintf(bw, "Creating overlay at %s (%s)...\n", imgPath, sizeStr)
-		if err := utils.MkdirAllShared(filepath.Dir(imgPath)); err != nil {
-			broadcastDone(broker, err)
-			return
-		}
-		opts := &ext3.CreateOptions{
-			Path:    imgPath,
-			SizeMB:  sizeMB,
-			Profile: ext3.ProfileSmall,
-		}
-		io := cntexec.IO{Stdout: bw, Stderr: bw}
-		if len(allPkgs) > 0 {
-			fmt.Fprintf(bw, "Installing packages: %s\n", cntexec.DescribeInitialCondaPackages(allPkgs))
-		} else {
-			fmt.Fprintln(bw, "Skipping conda initialization; no packages were requested")
-		}
-		if len(allPkgs) > 0 || postInstall != "" {
-			if _, err := build.ResolveBase(ctx); err != nil {
-				broadcastResult(broker, ctx, fmt.Errorf("create overlay: %w", err))
-				return
-			}
-		}
-		if err := cntexec.CreateCondaOverlay(ctx, opts, allPkgs, postInstall, false, io); err != nil {
-			broadcastResult(broker, ctx, fmt.Errorf("create overlay: %w", err))
-			return
-		}
-
-		container.InvalidateInstalledOverlaysCache()
-		fmt.Fprintf(bw, "Done. Overlay ready at: %s\n", imgPath)
-		// Signal completion with the result path so the client can populate cfg-image.
-		result, _ := json.Marshal(map[string]interface{}{"t": "done", "ok": true, "path": imgPath})
-		broker.publishFinal(result)
-	}()
-}
-
 // planErrMsg converts a PlanRun error into a human-readable string for the
 // streaming start terminal (used when headers are already committed).
 func planErrMsg(name string, err error) string {
@@ -805,7 +734,11 @@ func planErrMsg(name string, err error) string {
 	}
 	var inUse *helper.ErrEnvInUse
 	if errors.As(err, &inUse) {
-		return "environment overlay " + filepath.Base(inUse.Path) + " is in use"
+		msg := "environment overlay " + filepath.Base(inUse.Path) + " is in use"
+		if inUse.Helper != nil {
+			msg += " by helper " + inUse.Helper.ID
+		}
+		return msg
 	}
 	return err.Error()
 }

@@ -123,45 +123,6 @@ func CheckOverlays(ctx context.Context, cwd string, values []string, noProject b
 	return nil
 }
 
-// RestorePins restores what a launch needs that the project at its directory pins and this machine does not have.
-//   - It covers the #DEP: lines, optional ones too, the bound slots, the environment overlay and the root.
-//   - It runs one `condatainer project restore` for those pins, which gets no input. No version is picked and the lock stays as it is.
-//   - A pin no restore can supply, such as a changed file, refuses before anything is restored.
-//   - A restore that submits a job ends the launch. Nothing starts it afterwards.
-//   - Outside a project, or with NoProject, it does nothing.
-func RestorePins(ctx context.Context, h helperscript.Header, opts RunOptions) error {
-	if opts.NoProject {
-		return nil
-	}
-	cwd := utils.ResolveWD(opts.CWD)
-	standing, err := project.StandingAt(cwd)
-	if err != nil || standing == nil {
-		return err
-	}
-	names := append(depDecls(h.Deps, false), depDecls(h.Deps, true)...)
-	if len(h.Slots) > 0 || len(opts.Slots) > 0 {
-		distro, pinned, err := slotContext(cwd, false)
-		if err != nil {
-			return err
-		}
-		bindings, err := mount.Bind(h.Slots, opts.Slots, distro, pinned)
-		if err != nil {
-			return err
-		}
-		for _, b := range bindings {
-			if b.Bound() {
-				names = append(names, b.Request())
-			}
-		}
-	}
-	pins, err := standing.Absent(ctx, cwd, names, opts.EnvImg)
-	if err != nil || len(pins) == 0 {
-		return err
-	}
-	logging.FromContext(ctx).Info("Pinned overlays are missing, restoring now", "pins", strings.Join(pins, " "))
-	return runRestore(ctx, standing.Root, cwd, pins)
-}
-
 // CheckEnv inspects one overlay path: existence, lock status, type, size.
 //   - An empty path returns the zero EnvStatus.
 //   - The lock probe asks for what a mount would: exclusive for a writable .img, shared for a read-only .sqf.
@@ -213,57 +174,71 @@ func SingletonBlocked(h helperscript.Header, running []*HelperRun) bool {
 	return h.Singleton && len(running) > 0
 }
 
-// CheckRequiredOverlays resolves the required #DEP: declarations and returns their absolute paths, in order.
-//   - No dependency returns nil.
-//   - In a project a declaration resolves as `exec -o` does. A pinned artifact absent here names `project restore`.
-//   - Otherwise, or with noProject, one nothing installed answers is built with `condatainer create`.
+// CheckRequiredOverlays resolves the required #DEP: declarations and returns what the job mounts for each, in order. It installs nothing.
+//   - An installed one is its absolute path. In a project a declaration resolves as `exec -o` does.
+//   - A pinned one absent here is added to prep's pins, and one nothing installed answers to its overlays. Both are returned by name.
 //   - A helper never adds a pin.
-func CheckRequiredOverlays(ctx context.Context, cwd string, names []string, noProject bool) ([]string, error) {
+func CheckRequiredOverlays(ctx context.Context, cwd string, names []string, noProject bool, prep *Preparation) ([]string, error) {
 	if len(names) == 0 {
 		return nil, nil
 	}
 	logger := logging.FromContext(ctx)
-	if noProject {
-		logger.Info("Checking required overlays")
-		return checkAndInstallNamedOverlays(ctx, names, config.ResolvedDefaultDistro(), cwd, noProject)
-	}
-	standing, err := project.StandingAt(cwd)
+	standing, err := standingFor(cwd, noProject)
 	if err != nil {
 		return nil, err
 	}
+	out := make([]string, len(names))
+	var rest []int
+	var asked []string
+	distro := config.ResolvedDefaultDistro()
 	if standing == nil {
 		logger.Info("Checking required overlays")
-		return checkAndInstallNamedOverlays(ctx, names, config.ResolvedDefaultDistro(), cwd, noProject)
-	}
-	logger.Info("Checking required overlays", "project", standing.Root)
-	mounts, err := standing.ResolveNames(ctx, cwd, names)
-	if err != nil {
-		return nil, err
-	}
-	var missing []string
-	for i, mount := range mounts {
-		if mount.Path == "" {
-			missing = append(missing, names[i])
-		} else {
-			noteUnpinned(ctx, names[i], mount)
+		for i := range names {
+			rest = append(rest, i)
+		}
+		asked = names
+	} else {
+		logger.Info("Checking required overlays", "project", standing.Root)
+		distro = standing.DefaultDistro()
+		for i, name := range names {
+			if out[i], err = prep.restorable(ctx, standing, cwd, name); err != nil {
+				return nil, err
+			}
+			if out[i] == "" {
+				rest, asked = append(rest, i), append(asked, name)
+			}
 		}
 	}
-	built := map[string]string{}
-	if len(missing) > 0 {
-		paths, err := checkAndInstallNamedOverlays(ctx, missing, standing.DefaultDistro(), cwd, noProject)
+	if len(asked) == 0 {
+		return out, nil
+	}
+
+	var paths []string
+	if standing == nil {
+		if paths, err = installedOverlays(ctx, asked, distro); err != nil {
+			return nil, err
+		}
+	} else {
+		mounts, err := standing.ResolveNames(ctx, cwd, asked)
 		if err != nil {
 			return nil, err
 		}
-		for i, name := range missing {
-			built[name] = paths[i]
+		for k, mount := range mounts {
+			paths = append(paths, mount.Path)
+			if mount.Path != "" {
+				noteUnpinned(ctx, asked[k], mount)
+			}
 		}
 	}
-	out := make([]string, len(names))
-	for i, mount := range mounts {
-		out[i] = mount.Path
-		if mount.Path == "" {
-			out[i] = built[names[i]]
+	for k, i := range rest {
+		if out[i] = paths[k]; out[i] != "" {
+			continue
 		}
+		if out[i], err = buildName(ctx, distro, asked[k]); err != nil {
+			return nil, fmt.Errorf("%s: %w", asked[k], err)
+		}
+		logger.Info(out[i]+" is not installed", "kind", "note")
+		prep.addOverlay(out[i])
 	}
 	return out, nil
 }

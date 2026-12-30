@@ -215,6 +215,8 @@ func (p *Plan) Work() int {
 
 // Options tunes planning.
 type Options struct {
+	// Wait waits for another run that holds where a step publishes, where a restore otherwise fails that step.
+	Wait bool
 	// Match is which key a local copy has to agree with. Empty means the lock's.
 	Match Match
 	// Verified is a verification of the lock the caller already holds, which saves reading the directory again. Nil reads it.

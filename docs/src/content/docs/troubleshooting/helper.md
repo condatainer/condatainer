@@ -53,6 +53,8 @@ With `direct`, the app's port is open to the whole network of the cluster, so us
 
 On some clusters, the compute nodes that jobs normally go to have no internet access. Then code-server cannot install an extension, and RStudio cannot install a package.
 
+A helper's job also installs what the helper still lacks, so that step fails there too. Install the overlays and the packages on the login node first, with [`create`](../guides/overlays.md) and [`condatainer e`](../guides/environments.md), then start the helper.
+
 **Try another partition first.** A partition is a group of compute nodes, and on some clusters one of them, such as `debug`, has internet access. Your cluster's documentation says which. Write its name in the **Partition** field on the **Start** tab before you click **Start**. A `debug` partition often allows only short jobs, so use it to install what you need, then go back to the normal partition.
 
 **If no partition has internet access,** a [proxy](../guides/proxy.mdx) connects helpers through the login node. Check your cluster's policy on network access first, and ask the support team if you are not sure. Then turn it on:

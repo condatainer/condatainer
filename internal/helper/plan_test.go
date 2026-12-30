@@ -1,19 +1,30 @@
 package helper
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/condatainer/condatainer/internal/conda"
 	"github.com/condatainer/condatainer/internal/helper/helperscript"
 	"github.com/condatainer/condatainer/internal/logging"
 	"github.com/condatainer/condatainer/internal/runtime/mount"
 )
 
 // writePlanHelper writes a helper script whose header is lines, and returns its path.
+// condaLists makes conda's channels list versions for every package, for one test.
+func condaLists(t *testing.T, versions ...string) {
+	t.Helper()
+	old := conda.Versions
+	conda.Versions = func(context.Context, string) ([]string, error) { return versions, nil }
+	t.Cleanup(func() { conda.Versions = old })
+}
+
 func writePlanHelper(t *testing.T, lines string) string {
 	t.Helper()
 	script := filepath.Join(t.TempDir(), "demo")
@@ -157,5 +168,43 @@ func TestRecordRunWarnsWhenTheHistoryCannotBeWritten(t *testing.T) {
 	recordRun(ctx, &HelperRun{ID: "igv-1", JobID: "42"})
 	if !strings.Contains(out.String(), "level=WARN") || !strings.Contains(out.String(), "igv-1 (job 42)") {
 		t.Errorf("log = %q, want a warning that names the run and its job", out.String())
+	}
+}
+
+// A missing optional overlay is skipped, and one the launch names is installed by the job.
+func TestPlanRunInstallsANamedOptionalOverlay(t *testing.T) {
+	condaLists(t, "1")
+	script := writePlanHelper(t, "#DEP: never-built/1 optional=true\n")
+	for _, named := range []bool{false, true} {
+		opts := RunOptions{ScriptName: "demo", ScriptPath: script, CWD: t.TempDir(), NoSubmit: true}
+		if named {
+			opts.InstallOptional = []string{"never-built/1"}
+		}
+		plan, err := PlanRun(t.Context(), opts)
+		if !named {
+			if err != nil || len(plan.Prepare.Overlays) != 0 {
+				t.Errorf("unnamed: overlays = %v, err = %v, want nothing to install", plan.Prepare.Overlays, err)
+			}
+			continue
+		}
+		if err != nil || !slices.Contains(plan.Prepare.Overlays, "never-built/1") || !slices.ContainsFunc(plan.Steps, func(s JobStep) bool { return strings.Contains(s.Line, "never-built/1") }) {
+			t.Fatalf("named: overlays = %v, steps = %q, err = %v, want a step installing never-built/1", plan.Prepare.Overlays, plan.Steps, err)
+		}
+		if len(plan.Optional) != 1 || plan.Optional[0].Path != "never-built/1" {
+			t.Errorf("named: optional = %+v, want it mounted", plan.Optional)
+		}
+	}
+}
+
+// A missing #DEP: with no version is installed as the release conda lists, required and optional alike.
+func TestPlanRunNamesTheReleaseOfABareDependency(t *testing.T) {
+	condaLists(t, "1.2", "1.3")
+	script := writePlanHelper(t, "#DEP: cnt-test-need\n#DEP: cnt-test-extra optional=true\n")
+	plan, err := PlanRun(t.Context(), RunOptions{ScriptName: "demo", ScriptPath: script, CWD: t.TempDir(), NoSubmit: true, InstallOptional: []string{"cnt-test-extra"}})
+	if want := []string{"cnt-test-need/1.3", "cnt-test-extra/1.3"}; err != nil || !slices.Equal(plan.Prepare.Overlays, want) {
+		t.Fatalf("overlays = %v, err = %v, want %v", plan.Prepare.Overlays, err, want)
+	}
+	if len(plan.Optional) != 1 || plan.Optional[0].Path != "cnt-test-extra/1.3" {
+		t.Errorf("optional = %+v, want the release mounted", plan.Optional)
 	}
 }

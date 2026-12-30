@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -339,7 +340,21 @@ func PlanRun(ctx context.Context, opts RunOptions) (*RunPlan, error) {
 	if err != nil {
 		return plan, err
 	}
-	for _, o := range optional {
+	distro, _, err := slotContext(cwd, opts.NoProject)
+	if err != nil {
+		return plan, err
+	}
+	for i, o := range optional {
+		if o.Path == "" && slices.Contains(opts.InstallOptional, o.Name) {
+			name, err := buildName(ctx, distro, o.Name)
+			if err != nil {
+				return plan, fmt.Errorf("%s: %w", o.Name, err)
+			}
+			prep.addOverlay(name)
+			optional[i].Path = name
+			logger.Info("Optional overlay, installed by the job", "overlay", name)
+			continue
+		}
 		if o.Path == "" {
 			logger.Info("Optional overlay not installed, skipped", "overlay", o.Name)
 			continue

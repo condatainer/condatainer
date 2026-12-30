@@ -43,6 +43,8 @@ type RunOptions struct {
 	Resources *scheduler.ResourceSpec
 	// EnvChange is what the job does to EnvImg before the helper starts, or nil. History leaves it out, so a rerun does not repeat it.
 	EnvChange *EnvChange
+	// InstallOptional names the optional #DEP: lines the job installs when missing.
+	InstallOptional []string
 	// Container options
 	EnvImg   string   // writable overlay (.img)
 	Overlays []string // additional read-only overlays

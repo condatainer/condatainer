@@ -659,6 +659,7 @@ function resetStartForm(helper) {
   gid('cfg-overlay').dispatchEvent(new Event('input'));
   gid('cfg-no-submit').checked = false;
   _envPlan = null;
+  _installOptional.clear();
   renderStartPlan();
 
   _setSlots({});
@@ -884,6 +885,7 @@ function selectHelper(name, overrides) {
   // A planned change was made for the helper shown before. A planned overlay does not exist, so its path goes too.
   if (_envPlan?.create) gid('cfg-overlay').value = '';
   _envPlan = null;
+  _installOptional.clear();
   renderStartPlan();
 
   // Reset create form
@@ -972,6 +974,7 @@ gid('cfg-overlay').addEventListener('input', function () {
 // The folder is read when the field is left or Enter is pressed, not while it is typed.
 // Another folder has its own env overlay, or none.
 gid('cfg-cwd').addEventListener('change', () => {
+  _installOptional.clear();
   clearEnvOverlay();
   renderModuleChips();
   checkProjectReuse();
@@ -1345,7 +1348,11 @@ function discardEnvPlan() {
 function renderStartPlan() {
   const box = gid('start-plan');
   if (!box) return;
-  const lines = (_projectInfo?.required || []).filter(r => !r.resolved).map(r => 'Install ' + r.name);
+  const installs = [
+    ...(_projectInfo?.required || []).filter(r => !r.resolved),
+    ...(_projectInfo?.optional || []).filter(r => !r.resolved && (r.restores || _installOptional.has(r.name))),
+  ];
+  const lines = installs.map(r => 'Install ' + r.name);
   const p = _envPlan;
   if (p) {
     const name = p.path.split('/').pop();
@@ -1819,6 +1826,7 @@ async function startHelper() {
     partition: _rv('cfg-partition'),
     cwd:     gid('cfg-cwd').value || '',
     overlay: gid('cfg-overlay').value || '',
+    install_optional: [..._installOptional],
     env_change: _envPlan ? { create: _envPlan.create, size: _envPlan.size, packages: _envPlan.packages } : undefined,
     overlays: [...selectedModules.map(m => m.path), ...selectedExternalOverlays],
     params:  _collectParams(),
@@ -1903,14 +1911,30 @@ function _requiredChip(name) {
   return '<div class="module-chip required"><span class="module-chip-name">' + text + '</span></div>';
 }
 
+// The missing optional overlays to install before the helper runs, by name.
+const _installOptional = new Set();
+
+function toggleOptionalInstall(name) {
+  if (_startBusy || _opRunning) return;
+  if (!_installOptional.delete(name)) _installOptional.add(name);
+  renderModuleChips();
+}
+
 // An optional overlay is mounted when installed and skipped otherwise, so a name
-// nothing answers reads "not installed", not an error.
+// nothing answers reads "not installed", not an error. Its button plans the
+// install, and takes the plan back. A pinned one is installed without one.
 function _optionalChip(name) {
   const r = (_projectInfo?.optional || []).find(x => x.name === name);
   const tag = '<span class="module-chip-label">optional</span>';
   if (r && !r.resolved) {
-    return '<div class="module-chip optional skipped"><span class="module-chip-name">' + escHtml(name) + '</span>' +
-      '<span class="module-chip-label">not installed</span>' + tag + '</div>';
+    const planned = _installOptional.has(name);
+    const install = planned || r.restores;
+    const title = planned ? 'Do not install' : 'Install before start';
+    const button = r.restores ? '' :
+      '<button class="btn btn-ghost btn-sm btn-icon" title="' + title + '" aria-label="' + title + '" data-name="' + escHtml(name) + '"' +
+      ' onclick="toggleOptionalInstall(this.dataset.name)">' + iconSvg(planned ? 'close' : 'add_2') + '</button>';
+    return '<div class="module-chip optional' + (install ? '' : ' skipped') + '"><span class="module-chip-name">' + escHtml(name) + '</span>' +
+      '<span class="module-chip-label">' + (install ? 'will install' : 'not installed') + '</span>' + tag + button + '</div>';
   }
   const to = r ? r.resolved + (r.ident ? '@' + r.ident : '') : name;
   const text = to === name ? escHtml(name)
@@ -1944,7 +1968,6 @@ async function loadProjectInfo(cwd, names, optional) {
   _renderProjectLine();
   _renderNoProject();
   renderModuleChips();
-  renderStartPlan();
 }
 
 function _renderProjectLine() {
@@ -1995,7 +2018,10 @@ async function createProject() {
   checkProjectReuse();
 }
 
-gid('cfg-no-project').addEventListener('change', () => renderModuleChips());
+gid('cfg-no-project').addEventListener('change', () => {
+  _installOptional.clear();
+  renderModuleChips();
+});
 ['input', 'change'].forEach(ev => gid('cfg-partition').addEventListener(ev, () => _refreshGpuSuggestions()));
 initCombobox('cfg-partition', _partitionOptions, true, null);
 gid('cfg-partition').addEventListener('focus', retryPartitionOptions);
@@ -2032,6 +2058,7 @@ function renderModuleChips() {
   }).join('');
 
   list.innerHTML = requiredChips + userChips + extChips;
+  renderStartPlan();
 }
 
 function removeModule(i) {

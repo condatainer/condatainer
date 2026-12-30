@@ -143,7 +143,7 @@ Runs the lifecycle of a helper service job: resolve params, check overlays, subm
 - A line with `type=` takes only an overlay of that type, and a missing one is built from a recipe of that type.
   - The `create` it starts runs at the launch's directory and carries `--no-project`, or it could expand a name under another distro than the one that looked for it.
 - An `optional=true` line is mounted when an installed overlay satisfies it, and skipped otherwise.
-  - It never builds or pulls one the project does not pin, so a site decides what a helper offers by what it installs.
+  - It never builds or pulls one the project does not pin unless the launch names it, so a site decides what a helper offers by what it installs.
   - It resolves like a required name, including through a project's pins.
 - A `#SLOT:` is bound with `--slot SLOT=OVERLAY`, and its overlay mounts where its line is written among the `#DEP:` lines.
   - A slot with no default and no value refuses the launch.

@@ -10,9 +10,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/project/lock"
+	"github.com/condatainer/condatainer/internal/project/projecttest"
 	"github.com/condatainer/condatainer/internal/settings/settingstest"
 )
 
@@ -136,5 +138,31 @@ func TestProjectInfoNoProjectHidesTheProject(t *testing.T) {
 	}
 	if info := get(url.Values{"cwd": {t.TempDir()}}); info.HasProject {
 		t.Error("outside a project: has_project = true")
+	}
+}
+
+// A pinned overlay absent here is one a launch restores, and an unpinned name is not.
+func TestRestoresReportsAPinAbsentHere(t *testing.T) {
+	root := t.TempDir()
+	if err := lock.Publish(root, lock.New()); err != nil {
+		t.Fatal(err)
+	}
+	projecttest.PinEnv(t, root, "env.sqf", "one")
+	if err := os.Remove(filepath.Join(root, "env.sqf")); err != nil {
+		t.Fatal(err)
+	}
+	standing, err := project.StandingAt(root)
+	if err != nil || standing == nil {
+		t.Fatalf("StandingAt: standing = %v, err = %v", standing, err)
+	}
+	pinned, _ := standing.Lock.Pins["path:env.sqf"].For(meta.NativeArch())
+	standing.Lock.Remotes = map[string][]lock.Remote{pinned: {{Repository: "ghcr.io/lab/project"}}}
+	req := httptest.NewRequest(http.MethodGet, "/api/project", nil)
+
+	if !restores(req, standing, root, "env.sqf") {
+		t.Error("a pin with a remote, absent here, should restore")
+	}
+	if restores(req, standing, root, "not-pinned") {
+		t.Error("an unpinned name should not restore")
 	}
 }

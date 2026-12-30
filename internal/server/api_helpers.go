@@ -623,6 +623,8 @@ func (s *srv) handleHelperStart(w http.ResponseWriter, r *http.Request, name str
 		Slots     map[string]string `json:"slots"`
 		NoProject bool              `json:"no_project"`
 		NoSubmit  bool              `json:"no_submit"`
+		// InstallOptional are the missing optional overlays to install first.
+		InstallOptional []string `json:"install_optional"`
 	}
 	var req startReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -668,6 +670,8 @@ func (s *srv) handleHelperStart(w http.ResponseWriter, r *http.Request, name str
 		Params:     req.Params,
 		NoProject:  req.NoProject,
 		NoSubmit:   req.NoSubmit,
+
+		InstallOptional: req.InstallOptional,
 	}
 	if saved, err := helper.LoadHelperConfig(name); err == nil && len(saved) > 0 {
 		h, _ := helperscript.Read(scriptPath)

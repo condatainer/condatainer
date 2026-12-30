@@ -9,7 +9,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/condatainer/condatainer/internal/image/producer"
 	"github.com/condatainer/condatainer/internal/scheduler"
+	"time"
 )
 
 // lockScheduler is a SLURM that answers for the jobs it is told about and submits job "77". Nothing else of it is reached.
@@ -124,7 +126,7 @@ func TestALiveLockIsNeverCleared(t *testing.T) {
 			partial := leaveLock(t, target, tc.info, tc.held)
 			before := readFile(t, target+".lock")
 
-			if err := obj.createBuildLock(t.Context()); err == nil {
+			if _, err := obj.createBuildLock(t.Context()); err == nil {
 				t.Error("a local build took the lock")
 			}
 			bg := &BuildGraph{ctx: t.Context(), scheduler: sched}
@@ -177,7 +179,7 @@ func TestAnAbandonedLockIsReplaced(t *testing.T) {
 						t.Fatalf("submitJob: %v", err)
 					}
 				} else {
-					if err := obj.createBuildLock(t.Context()); err != nil {
+					if _, err := obj.createBuildLock(t.Context()); err != nil {
 						t.Fatalf("createBuildLock: %v", err)
 					}
 					defer obj.Cleanup(false) //nolint:errcheck
@@ -206,7 +208,7 @@ func TestSubmissionLocksTheTarget(t *testing.T) {
 			bg := &BuildGraph{ctx: t.Context(), scheduler: sched}
 
 			sched.atSubmit = func() {
-				if err := second.createBuildLock(t.Context()); err == nil {
+				if _, err := second.createBuildLock(t.Context()); err == nil {
 					t.Error("another build took the target during the submission")
 				}
 			}
@@ -258,7 +260,7 @@ func TestABuildHoldsTheLock(t *testing.T) {
 			}
 			obj, second := planTool(t, imagesDir), planTool(t, imagesDir)
 
-			if err := obj.createBuildLock(t.Context()); err != nil {
+			if _, err := obj.createBuildLock(t.Context()); err != nil {
 				t.Fatalf("createBuildLock: %v", err)
 			}
 			defer obj.Cleanup(false) //nolint:errcheck
@@ -267,7 +269,7 @@ func TestABuildHoldsTheLock(t *testing.T) {
 				t.Errorf("lock = %+v, %v", lock, err)
 			}
 			if tc.job == "" {
-				if err := second.createBuildLock(t.Context()); err == nil {
+				if _, err := second.createBuildLock(t.Context()); err == nil {
 					t.Error("a second build took a held target")
 				}
 			}
@@ -298,5 +300,36 @@ func TestAJobThisProcessSubmittedIsWaitedFor(t *testing.T) {
 	}
 	if got := later.jobIDs[again.NameVersion()]; got != "77" || sched.submitted != 1 {
 		t.Errorf("job = %q after %d submissions, want 77 after 1", got, sched.submitted)
+	}
+}
+
+// A waiting build takes the lock a running holder gives up, and skips what that holder installed.
+func TestAWaitingBuildFollowsTheHolder(t *testing.T) {
+	previous := producer.AwaitInterval
+	producer.AwaitInterval = time.Millisecond
+	t.Cleanup(func() { producer.AwaitInterval = previous })
+	for name, installs := range map[string]bool{"the holder failed": false, "the holder installed it": true} {
+		t.Run(name, func(t *testing.T) {
+			imagesDir, target := lockTarget(t)
+			holder, obj := planTool(t, imagesDir), planTool(t, imagesDir)
+			if _, err := holder.createBuildLock(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			time.AfterFunc(20*time.Millisecond, func() {
+				if installs {
+					os.WriteFile(target, []byte("overlay"), 0o644) //nolint:errcheck
+				}
+				holder.removeBuildLock()
+			})
+
+			skip, err := obj.createBuildLock(WithLockWait(t.Context()))
+			if err != nil || skip != installs {
+				t.Fatalf("skip = %v, err = %v; want skip %v", skip, err, installs)
+			}
+			if _, err := os.Stat(target + ".lock"); os.IsNotExist(err) != installs {
+				t.Errorf("lock present = %v", err == nil)
+			}
+			obj.removeBuildLock()
+		})
 	}
 }

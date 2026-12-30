@@ -91,7 +91,7 @@ func FromForeignRoot(ctx context.Context, targetPrefix, source, imagesDir string
 		description: applyOptions(opts).description,
 	}
 	base.overrideDescription()
-	if _, err := base.abandonedLock(); err != nil {
+	if err := base.refuseBusyLock(ctx); err != nil {
 		return nil, err
 	}
 	return base, nil
@@ -180,8 +180,8 @@ func (b *BuildObject) buildForeign(ctx context.Context) error {
 		b.Cleanup(err != nil) //nolint:errcheck
 		return err
 	}
-	if err := b.createBuildLock(ctx); err != nil {
-		b.Cleanup(true) //nolint:errcheck
+	if skip, err := b.createBuildLock(ctx); skip || err != nil {
+		b.Cleanup(err != nil) //nolint:errcheck
 		return err
 	}
 	defer b.removeBuildLock()

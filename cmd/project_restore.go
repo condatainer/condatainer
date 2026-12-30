@@ -34,6 +34,7 @@ func newProjectRestoreCmd() *cobra.Command {
 		only          string
 		inputs        []string
 		usageFlag     bool
+		wait          bool
 	)
 	cmd := &cobra.Command{
 		Use:   "restore [overlays...]",
@@ -82,6 +83,7 @@ An overlay that cannot be restored is skipped, and the command then fails.`,
 			opts := restore.Options{
 				SkipPrebuilt: noPrebuilt, KeepBuildDeps: keepBuildDeps,
 				Replace: replace, Pins: pins, Only: only, Inputs: overrides, SubmitJobs: scheduler.Enabled(), Usage: usageFlag,
+				Wait: wait,
 			}
 			switch {
 			case layer == string(config.LayerProject):
@@ -130,6 +132,7 @@ An overlay that cannot be restored is skipped, and the command then fails.`,
 	cmd.Flags().BoolVar(&keepBuildDeps, "keep-build-deps", false,
 		"Keep the build dependencies of a rebuild")
 	settings.AddSwitch(cmd.Flags(), "scheduler.submit_job", "no-submit", "false", settings.Usage("Disable job submission (rebuild locally)"))
+	cmd.Flags().BoolVar(&wait, "wait", false, "Wait while another run makes the same overlay")
 	cmd.Flags().BoolVar(&usageFlag, usage.Flag, false, "Print the wall time, CPU time and peak memory the restore used")
 	cmd.Flags().StringArrayVar(&inputs, "input", nil, "Take an input from NAME=VALUE, a link or a file, and build from it (repeatable)")
 	cmd.Flags().BoolVar(&replace, "replace", false,

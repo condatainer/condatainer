@@ -49,6 +49,7 @@ var (
 	createJSON       bool
 	createNeededBy   bool
 	createLatest     bool
+	createWait       bool
 
 	// createFlagSet is createCmd.Flags(), held here so createJobFlags does not refer to createCmd.
 	createFlagSet *pflag.FlagSet
@@ -67,6 +68,7 @@ var (
 		"block-size":      true,
 		"data-block-size": true, "always-submit": true, "no-submit": true, "store": true, "no-prebuilt": true,
 		"input": true,
+		"wait":  true,
 	}
 )
 
@@ -94,6 +96,7 @@ var createJobRules = map[string]string{
 	"latest":        "the job builds by target",
 	"no-project":    "the job builds by target",
 	"usage":         jobRepeats,
+	"wait":          jobRepeats,
 }
 
 // withInputOverrides puts the sources named for inputs into ctx: --input, and the lines --input - reads.
@@ -135,6 +138,9 @@ func createJobFlagsFor(layer string) []string {
 		flags = append(flags, "--layer", layer)
 	}
 	flags = append(flags, usage.JobFlags(usage.KindCreate, createUsage)...)
+	if createWait {
+		flags = append(flags, "--wait")
+	}
 	return append(flags, settings.ChangedFlags(createFlagSet,
 		"channels", "build.block_size", "build.data_block_size", "build.compress_args")...)
 }
@@ -227,6 +233,9 @@ For the scripts of a project, use project restore, not --needed-by.`,
 		// A dry run plans without asking a recipe's questions.
 		if createDryRun {
 			ctx = build.PlanOnly(ctx)
+		}
+		if createWait {
+			ctx = build.WithLockWait(ctx)
 		}
 		ctx, err := withInputOverrides(ctx)
 		if err != nil {
@@ -354,6 +363,7 @@ func init() {
 	f.StringArrayVarP(&createSources, "source", "s", nil,
 		"Use only this configured source, in flag order (repeatable)")
 	f.BoolVarP(&createUpdate, "update", "u", false, "Build overlays again, even if they are installed")
+	f.BoolVar(&createWait, "wait", false, "Wait while another run builds the same overlay")
 	f.BoolVar(&createStore, "store", false, "Build into the store, filed under its identity")
 	f.StringArrayVar(&createInputs, "input", nil, "Give a recipe its input as NAME=VALUE, a link or a file (repeatable)")
 	f.BoolVar(&createNoPrebuilt, "no-prebuilt", false, "Build from the recipe instead of pulling a prebuilt overlay")

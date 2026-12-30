@@ -63,6 +63,7 @@ var restoreJobRules = map[string]string{
 	"dry-run":   "a plan is shown and nothing is submitted",
 	"no-submit": "the job is the submission",
 	"usage":     jobRepeats, "layer": jobRepeats,
+	"wait":  jobRepeats,
 	"json":  "output format of this run",
 	"input": "the job reads it on standard input",
 }

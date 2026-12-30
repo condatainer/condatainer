@@ -517,18 +517,66 @@ func (b *BuildObject) clearStaleLock(ctx context.Context) error {
 }
 
 // createBuildLock starts a local build: it clears an abandoned lock, takes the lock and writes the recipe the build runs.
-func (b *BuildObject) createBuildLock(ctx context.Context) error {
-	if err := b.clearStaleLock(ctx); err != nil {
-		return err
+//   - With WithLockWait it first waits for a running holder. skip is then true when that holder installed the overlay.
+func (b *BuildObject) createBuildLock(ctx context.Context) (skip bool, err error) {
+	waited, err := b.takeBuildLock(ctx)
+	if err != nil {
+		return false, err
 	}
-	if err := b.claimBuildLock(); err != nil {
-		return err
+	if waited {
+		InvalidateInstalledOverlays()
+		if skip, err := checkShouldBuild(b); skip || err != nil {
+			b.removeBuildLock()
+			return skip, err
+		}
 	}
 	if err := b.writeSource(); err != nil {
 		b.removeBuildLock()
-		return err
+		return false, err
 	}
-	return nil
+	return false, nil
+}
+
+// takeBuildLock clears an abandoned lock and claims a new one, and reports whether it waited for another holder.
+func (b *BuildObject) takeBuildLock(ctx context.Context) (waited bool, err error) {
+	wait := waitsForLock(ctx)
+	// A holder that claims between the wait and the claim is waited for too, a few times over.
+	for attempt := 0; ; attempt++ {
+		if wait {
+			w, err := producer.Await(ctx, b.tgt.Lock, b.spec.Image.Name)
+			waited = waited || w
+			if err != nil {
+				return waited, err
+			}
+		}
+		if err = b.clearStaleLock(ctx); err == nil {
+			err = b.claimBuildLock()
+		}
+		if err == nil || !wait || attempt == 3 {
+			return waited, err
+		}
+	}
+}
+
+type lockWaitKey struct{}
+
+// WithLockWait makes a build under ctx wait while a running process holds its build lock, where it otherwise refuses.
+func WithLockWait(ctx context.Context) context.Context {
+	return context.WithValue(ctx, lockWaitKey{}, true)
+}
+
+func waitsForLock(ctx context.Context) bool {
+	wait, _ := ctx.Value(lockWaitKey{}).(bool)
+	return wait
+}
+
+// refuseBusyLock refuses a build whose lock another owner holds, unless the build waits for it.
+func (b *BuildObject) refuseBusyLock(ctx context.Context) error {
+	if waitsForLock(ctx) {
+		return nil
+	}
+	_, err := b.abandonedLock()
+	return err
 }
 
 // writeSource writes a catalog build's recipe into its workspace. A build from a file or a lock has its source already.
@@ -984,7 +1032,7 @@ func newBuildObject(ctx context.Context, nameVersion string, external bool, imag
 		return base, nil
 	}
 
-	if _, err := base.abandonedLock(); err != nil {
+	if err := base.refuseBusyLock(ctx); err != nil {
 		return nil, err
 	}
 
@@ -1209,7 +1257,7 @@ func FromExternalSource(ctx context.Context, targetPrefix, source string, isAppt
 		description: applyOptions(opts).description,
 	}
 
-	if _, err := base.abandonedLock(); err != nil {
+	if err := base.refuseBusyLock(ctx); err != nil {
 		return nil, err
 	}
 

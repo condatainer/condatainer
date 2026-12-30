@@ -30,6 +30,8 @@ type ExecOptions struct {
 	// StopGrace is how long apptainer gets to exit after a cancel's SIGTERM
 	// before it is killed. Zero keeps the default.
 	StopGrace time.Duration
+	// StopAll makes a cancel stop every process apptainer started, not apptainer alone. StopGrace then does not count.
+	StopAll bool
 }
 
 // Exec executes a command inside a container
@@ -66,7 +68,7 @@ func Exec(ctx context.Context, imagePath string, command []string, opts *ExecOpt
 	procEnv := append(envPrefixed(opts.Bin, opts.Env), setEnv...)
 	unsetEnv = append(slices.Clone(opts.UnsetEnv), unsetEnv...)
 
-	return runApptainerWithOutput(ctx, opts.Bin, "exec", imagePath, false, opts.Stdin, opts.Stdout, opts.Stderr, procEnv, unsetEnv, opts.StopGrace, args...)
+	return runApptainerWithOutput(ctx, opts.Bin, "exec", imagePath, false, opts.Stdin, opts.Stdout, opts.Stderr, procEnv, unsetEnv, opts.StopGrace, opts.StopAll, args...)
 }
 
 // bindEnv returns the bind variables a launch sets, and the ones it unsets.

@@ -60,7 +60,8 @@ The relay that lets a program in a container run a command on the host.
 - A command is run directly, never through a shell.
 - It runs in a session of its own, so a stop reaches its children. It has no terminal, so a program that asks a question there fails instead of waiting.
 - The working directory is the container's. A directory missing on the host is an error.
-- Closing the client stops the command and what it started. Over `ssh` that stops the local `ssh`, and the remote command may keep running.
+- Closing the client, or the container, stops the command and what it started: SIGTERM first, and SIGKILL after 10 seconds. A condatainer among them has a build in another process group, which only it can stop.
+- Over `ssh` that stops the local `ssh`, and the remote command may keep running.
 
 ## Protocol
 

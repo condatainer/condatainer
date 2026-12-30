@@ -49,6 +49,9 @@ type Options struct {
 	// told to stop; zero keeps the default.
 	StopGrace time.Duration
 
+	// StopAll makes a stop end every process of the container at once, for a launch whose work is thrown away.
+	StopAll bool
+
 	// PassThruStdin is retained for callers that track whether stdin is expected.
 	// Actual stdin is owned by IO.Stdin so internal execution never assumes a terminal.
 	PassThruStdin bool

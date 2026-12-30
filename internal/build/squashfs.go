@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/condatainer/condatainer/internal/logging"
+	"github.com/condatainer/condatainer/internal/procgroup"
 	execpkg "github.com/condatainer/condatainer/internal/runtime/exec"
 	"github.com/condatainer/condatainer/internal/toolpath"
 	"github.com/condatainer/condatainer/internal/utils"
@@ -139,11 +140,11 @@ func packSources(b *BuildObject, sourceDir, metaDir string) (sources []string, k
 }
 
 // runHostScript runs script with /bin/bash directly on the host, wiring the
-// caller's own IO — no container involved.
+// caller's own IO — no container involved. A cancel also stops what the script started.
 func runHostScript(ctx context.Context, script string, io execpkg.IO) error {
 	cmd := exec.CommandContext(ctx, "/bin/bash", "-c", script)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = io.Stdin, io.Stdout, io.Stderr
-	return cmd.Run()
+	return procgroup.RunStep(cmd)
 }
 
 // squashfsScript renders the mksquashfs invocation. mksquashfsBin is already resolved

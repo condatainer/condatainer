@@ -116,7 +116,7 @@ func TestExecOnTerminalIsSettledByProbe(t *testing.T) {
 	}
 	defer stderr.Close()
 	run := func() error {
-		return runApptainerWithOutput(context.Background(), bin, "exec", "image.sif", false, nil, nil, stderr, nil, nil, 0, "exec", "image.sif", "cmd")
+		return runApptainerWithOutput(context.Background(), bin, "exec", "image.sif", false, nil, nil, stderr, nil, nil, 0, false, "exec", "image.sif", "cmd")
 	}
 
 	appArmor(t, "1")

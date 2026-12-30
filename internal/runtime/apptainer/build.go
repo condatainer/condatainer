@@ -64,7 +64,7 @@ func Build(ctx context.Context, imagePath, defFile string, opts *BuildOptions) e
 	procEnv := buildEnv(opts)
 
 	// Stderr goes through a writer that is not a file, so a failed build keeps its output to read.
-	err := runApptainerWithOutput(ctx, opts.Bin, "build", imagePath, false, os.Stdin, os.Stdout, passthrough{os.Stderr}, procEnv, nil, 0, args...)
+	err := runApptainerWithOutput(ctx, opts.Bin, "build", imagePath, false, os.Stdin, os.Stdout, passthrough{os.Stderr}, procEnv, nil, 0, true, args...)
 	return explainFakeroot(err)
 }
 

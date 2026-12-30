@@ -305,7 +305,7 @@ func TestRunApptainerDropsUnsetEnv(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	if err := runApptainerWithOutput(context.Background(), bin, "exec", "", false, nil, &out, &out, nil, []string{"SSL_CERT_FILE"}, 0); err != nil {
+	if err := runApptainerWithOutput(context.Background(), bin, "exec", "", false, nil, &out, &out, nil, []string{"SSL_CERT_FILE"}, 0, false); err != nil {
 		t.Fatalf("runApptainerWithOutput: %v", err)
 	}
 	if strings.Contains(out.String(), "SSL_CERT_FILE=") {
@@ -339,7 +339,7 @@ func TestRunApptainerIsQuietUnlessDebug(t *testing.T) {
 	} {
 		utils.DebugMode = tc.debug
 		var out bytes.Buffer
-		if err := runApptainerWithOutput(context.Background(), bin, "exec", "", false, nil, &out, &out, nil, nil, 0, "exec", "image", "cmd"); err != nil {
+		if err := runApptainerWithOutput(context.Background(), bin, "exec", "", false, nil, &out, &out, nil, nil, 0, false, "exec", "image", "cmd"); err != nil {
 			t.Fatalf("runApptainerWithOutput: %v", err)
 		}
 		if got := strings.TrimSpace(out.String()); got != tc.want {

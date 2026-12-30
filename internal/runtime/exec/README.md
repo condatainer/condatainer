@@ -36,6 +36,7 @@ Ephemeral container execution: the container setup pipeline plus Apptainer.
 - With no terminal, `exec`, `e` and `run` start the command under `_supervise`, the container's first process.
   - The container closes when its first process ends, and a shell ends on SIGTERM without telling the program it started.
   - It signals the whole process group and waits for it, so a program can save while its files and `env.img` are still mounted.
+  - It has to be inside. A stop sent from the host to the whole group ends the shell too, and the container closes while the program still saves.
   - The command needs a process group of its own for that. At a terminal, Ctrl-C would then not reach it, so it is not used there.
   - A run in the background of a terminal counts as at one, since it may be brought to the foreground.
   - It kills what is left after 25 seconds, and the container gets 30, the default `KillWait` of SLURM.

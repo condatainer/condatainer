@@ -350,6 +350,7 @@ bash -euo pipefail %s || %s
 		WritableImg: false,
 		Isolated:    true,
 		Workdir:     workdir,
+		StopAll:     true,
 
 		// The recipe starts in the scratch, where a relative path is a documented place to write.
 		ApptainerFlags: []string{"--writable-tmpfs", "--pwd", ScratchPath},

@@ -32,6 +32,8 @@ Under `Images`, each line is the overlay folder of a layer. `target` marks the o
 
 The same overlay can be in several layers. CondaTainer uses the first one it finds, in this order: `user`, `extra-root`, `cnt-root`. A personal copy is used instead of a shared one, and only for the person who has it.
 
+A project can also keep builds that only it uses. `project restore` does so when the name is already taken, in any layer, by another build. See [Where restore puts overlays](project-details.mdx#where-restore-puts-overlays).
+
 ### Where a new overlay goes
 
 `create` saves to the first layer with write access, in this order: `extra-root`, `cnt-root`, `user`. Shared layers come first, so one build serves the whole group.
@@ -99,7 +101,7 @@ These commands put a build in the store:
 - `create --update` moves the old build there, when it is in use.
 - `store use` moves the old default there, when another build becomes the default.
 - `store add` copies an overlay file there.
-- `project restore` puts a build there, when another build is already the default.
+- `project restore -l <layer>` puts a build there, when the name is already taken in any layer.
 
 A [project](project.mdx) uses the exact builds it recorded, in the store or not.
 

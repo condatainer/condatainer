@@ -107,3 +107,19 @@ func TestOverlaysListSaysWhyDeleteIsBlocked(t *testing.T) {
 		}
 	})
 }
+
+// A relative path is checked under the working directory, not where the server runs.
+func TestEnvCheckReadsARelativePathFromCWD(t *testing.T) {
+	cwd := t.TempDir()
+	if err := os.WriteFile(filepath.Join(cwd, "x.img"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	(&srv{}).handleEnvCheck(rec, httptest.NewRequest(http.MethodGet, "/api/env/check?path=x.img&cwd="+cwd, nil))
+	var st struct {
+		Exists bool `json:"exists"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil || !st.Exists {
+		t.Errorf("body = %s, err = %v, want the file in cwd to exist", rec.Body, err)
+	}
+}

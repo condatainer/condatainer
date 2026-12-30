@@ -658,6 +658,8 @@ function resetStartForm(helper) {
   _setVal('cfg-overlay', '');
   gid('cfg-overlay').dispatchEvent(new Event('input'));
   gid('cfg-no-submit').checked = false;
+  _envPlan = null;
+  renderStartPlan();
 
   _setSlots({});
   _helperParamKeys.forEach(key => {
@@ -879,6 +881,11 @@ function selectHelper(name, overrides) {
       _renderHelperConfigWrap();
     }).catch(() => {});
 
+  // A planned change was made for the helper shown before. A planned overlay does not exist, so its path goes too.
+  if (_envPlan?.create) gid('cfg-overlay').value = '';
+  _envPlan = null;
+  renderStartPlan();
+
   // Reset create form
   gid('ov-create-form').classList.remove('visible');
   gid('ov-name').value = '';
@@ -946,6 +953,10 @@ function clearEnvOverlay() {
 }
 
 gid('cfg-overlay').addEventListener('input', function () {
+  if (_envPlan && this.value !== _envPlan.path) {
+    _envPlan = null;
+    renderStartPlan();
+  }
   const hasOverlay = !!this.value;
   gid('ov-clear-btn').disabled = !hasOverlay;
   _scheduleOvCheck(this.value.trim());
@@ -1235,6 +1246,11 @@ function _scheduleOvCheck(path) {
   _ovCheckTimer = setTimeout(() => _checkOverlayState(path), 300);
 }
 
+// A relative path is read from the working directory, as Start reads it.
+function _envQuery(path) {
+  return 'path=' + encodeURIComponent(path) + '&cwd=' + encodeURIComponent(gid('cfg-cwd').value || '');
+}
+
 async function _checkOverlayState(path) {
   const btn = gid('ov-new-btn');
   if (!path) {
@@ -1249,7 +1265,7 @@ async function _checkOverlayState(path) {
     return;
   }
   try {
-    const r = await fetch('api/env/check?path=' + encodeURIComponent(path));
+    const r = await fetch('api/env/check?' + _envQuery(path));
     if (!r.ok) return;
     const st = await r.json();
     _ovExists   = !!st.exists;
@@ -1290,48 +1306,64 @@ async function _checkOverlayState(path) {
   } catch (_) {}
 }
 
-// Bootstraps an empty overlay on top of the snapshot _checkOverlayState found
-// at path — no create form, no packages: the snapshot already decided what's
-// installed, so the overlay only needs to exist for it to autoload beneath it.
-async function useSnapshotOverlay(path) {
+// Plans an empty overlay on the snapshot _checkOverlayState found at path, with no
+// form and no packages: the snapshot already decides what is installed.
+function useSnapshotOverlay(path) {
   if (_startBusy || _opRunning) return;
-  const snapshotName = _ovSnapshot.split('/').pop();
-  const title = 'Creating overlay on ' + snapshotName;
-  const body = {
-    name:             path,
-    cwd:              gid('cfg-cwd').value.trim(),
-    base_packages:    '',
-    extra_packages:   '',
-  }; // size omitted — the server applies its own default
-  _opRunning = true;
-  _applyStartLock();
-  try {
-    const r = await fetch('api/overlay/create', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
-    if (!r.ok) {
-      showProgressError(title, await refusal(r));
-      _opRunning = false;
-      _applyStartLock();
-      return;
-    }
-    const { id } = await r.json();
-    openLogProgress(title, id, async msg => {
-      _opRunning = false;
-      _applyStartLock();
-      if (msg.ok && msg.path) {
-        _setVal('cfg-overlay', msg.path);
-        gid('cfg-overlay').dispatchEvent(new Event('input'));
-        await loadOverlays();
-      }
-    });
-  } catch (e) {
-    _opRunning = false;
-    _applyStartLock();
-    showProgressError(title, errText(e));
+  _setEnvPlan({ path, create: true, size: '', packages: '', snapshot: _ovSnapshot });
+}
+
+/* ── Planned environment change ──────────── */
+// What Start asks its job to do to the env overlay, or null. It belongs to the
+// path in the field and to the helper, and is dropped when either changes.
+//   - size is as typed, "" being the default of a new overlay or no resize.
+//   - A create keeps extra and versions, so New opens the form as it was left.
+let _envPlan = null;
+
+function _setEnvPlan(plan) {
+  _envPlan = plan;
+  if (plan && gid('cfg-overlay').value !== plan.path) {
+    _setVal('cfg-overlay', plan.path);
+    gid('cfg-overlay').dispatchEvent(new Event('input'));
   }
+  renderStartPlan();
+}
+
+function discardEnvPlan() {
+  if (_startBusy || _opRunning) return;
+  const created = _envPlan?.create;
+  _envPlan = null;
+  renderStartPlan();
+  // A planned overlay does not exist, so the field goes back to what the folder holds.
+  if (created) {
+    _setVal('cfg-overlay', '');
+    refreshEnvOverlayFromCWD();
+  }
+}
+
+// The preview lists what Start installs and changes before the helper runs.
+function renderStartPlan() {
+  const box = gid('start-plan');
+  if (!box) return;
+  const lines = (_projectInfo?.required || []).filter(r => !r.resolved).map(r => 'Install ' + r.name);
+  const p = _envPlan;
+  if (p) {
+    const name = p.path.split('/').pop();
+    if (p.create) {
+      // One step of the job, so one line.
+      lines.push('Create ' + name + ', ' + (p.size || gid('ov-size').placeholder) +
+        (p.snapshot ? ', on ' + p.snapshot.split('/').pop() : '') +
+        (p.packages ? ', with ' + p.packages : ''));
+    } else {
+      if (p.size) lines.push('Resize ' + name + ' to ' + p.size);
+      if (p.packages) lines.push('Add to ' + name + ': ' + p.packages);
+    }
+  }
+  // Each word is a span, so a line wraps between words and never inside a package such as r-base=4.4.
+  gid('start-plan-list').innerHTML = lines.map(l =>
+    '<li>' + l.split(/\s+/).map(w => '<span>' + escHtml(w) + '</span>').join(' ') + '</li>').join('');
+  gid('start-plan-discard').style.display = p ? '' : 'none';
+  box.classList.toggle('visible', lines.length > 0);
 }
 
 /* ── Overlay edit form ───────────────────── */
@@ -1351,14 +1383,19 @@ function toggleOverlayEdit() {
   const wasHidden = !form.classList.contains('visible');
   form.classList.toggle('visible');
   _setFormOpen(wasHidden);
-  if (wasHidden) _loadOverlayInfo();
+  if (wasHidden) {
+    const planned = _envPlan && !_envPlan.create ? _envPlan : null;
+    gid('ov-edit-size').value = planned?.size || '';
+    gid('ov-edit-add').value  = planned?.packages || '';
+    _loadOverlayInfo();
+  }
 }
 
 async function _loadOverlayInfo() {
   const path = gid('cfg-overlay').value.trim();
   if (!path) return;
   try {
-    const r = await fetch('api/env/info?path=' + encodeURIComponent(path));
+    const r = await fetch('api/env/info?' + _envQuery(path));
     if (!r.ok) return;
     const info = await r.json();
     const curSize = gid('ov-edit-cur-size');
@@ -1374,55 +1411,16 @@ async function _loadOverlayInfo() {
   } catch (_) {}
 }
 
-async function editOverlay() {
+// Plan reads the edit form and closes it. Nothing runs until Start.
+function planOverlayEdit() {
   if (_startBusy || _opRunning) return;
-  const path       = gid('cfg-overlay').value.trim();
-  const size       = gid('ov-edit-size').value.trim();
-  const addPkgs    = gid('ov-edit-add').value.trim();
-  const removePkgs = gid('ov-edit-remove').value.trim();
+  const path     = gid('cfg-overlay').value.trim();
+  const size     = gid('ov-edit-size').value.trim();
+  const packages = gid('ov-edit-add').value.trim();
   if (!path) return;
-  const title = 'Editing ' + path.split('/').pop();
-  if (!size && !addPkgs && !removePkgs) {
-    showProgressError(title, 'Nothing to change.');
-    return;
-  }
-
-  const editBtn = gid('ov-edit-btn');
-  editBtn.disabled = true;
-  _opRunning = true;
-  _applyStartLock();
-  try {
-    const r = await fetch('api/overlay/edit', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path, size, add_packages: addPkgs, remove_packages: removePkgs }),
-    });
-    if (!r.ok) {
-      showProgressError(title, await refusal(r));
-      _opRunning = false;
-      _applyStartLock();
-      editBtn.disabled = false;
-      return;
-    }
-    const { id } = await r.json();
-    openLogProgress(title, id, async msg => {
-      _opRunning = false;
-      _applyStartLock();
-      editBtn.disabled = false;
-      if (msg.ok) {
-        gid('ov-edit-size').value   = '';
-        gid('ov-edit-add').value    = '';
-        gid('ov-edit-remove').value = '';
-        gid('ov-edit-form').classList.remove('visible');
-        _setFormOpen(false);
-      }
-    });
-  } catch (e) {
-    _opRunning = false;
-    _applyStartLock();
-    editBtn.disabled = false;
-    showProgressError(title, errText(e));
-  }
+  gid('ov-edit-form').classList.remove('visible');
+  _setFormOpen(false);
+  _setEnvPlan(size || packages ? { path: gid('cfg-overlay').value, create: false, size, packages } : null);
 }
 
 function toggleOverlayCreate() {
@@ -1433,7 +1431,17 @@ function toggleOverlayCreate() {
   _setFormOpen(wasHidden);
   if (wasHidden) {
     const nameEl = gid('ov-name');
-    if (!nameEl.value.trim()) {
+    if (_envPlan?.create) {
+      nameEl.value = _envPlan.path;
+      gid('ov-size').value = _envPlan.size;
+      gid('ov-pkgs').value = _envPlan.extra || '';
+      Object.entries(_envPlan.versions || {}).forEach(([key, v]) => {
+        const el = gid('ovtok-' + key);
+        if (el) { el.value = v; el.dataset.value = v; }
+      });
+      gid('ov-create-btn').disabled = false;
+      updateOvPreview();
+    } else if (!nameEl.value.trim()) {
       nameEl.value = 'env.img';
       gid('ov-create-btn').disabled = false;
     }
@@ -1753,69 +1761,30 @@ function _applyStartLock() {
 }
 
 /* ── Create overlay ──────────────────────── */
-async function createOverlay() {
+// Plan reads the create form and closes it. Nothing runs until Start.
+function planOverlayCreate() {
   if (_startBusy || _opRunning) return;
-  const name = gid('ov-name').value || 'my-env.img';
-  const size  = gid('ov-size').value; // "" defers to the server's own default
+  const path = gid('ov-name').value.trim() || 'env.img';
 
   // A version asked must be one conda lists within the package's range.
+  const versions = {};
   for (const key of _ovTokenKeys) {
     const opts = _ovVersions[key] || [];
     const el = gid('ovtok-' + key);
     const v  = el ? el.value : '';
     if (v && opts.length && !opts.includes(v)) {
       el && el.classList.add('combo-invalid');
-      showProgressError('Creating ' + name, key + ': select a version from the list.');
+      showProgressError('Planning ' + path, key + ': select a version from the list.');
       return;
     }
+    versions[key] = v;
   }
 
-  const extraPkgs = gid('ov-pkgs').value;
-  const body = {
-    name,
-    size,
-    cwd:            gid('cfg-cwd').value.trim(),
-    base_packages:  _ovSpecs().join(' '),
-    extra_packages: extraPkgs,
-    helper:         selectedHelper?.name || '',
-  };
-
-  const createUseBtn = gid('ov-create-btn');
-  const _setBusy = busy => {
-    _opRunning = busy;
-    _applyStartLock();
-    if (createUseBtn) createUseBtn.disabled = busy;
-  };
-
-  const createTitle = 'Creating ' + name;
-  _setBusy(true);
-  try {
-    const r = await fetch('api/overlay/create', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
-    if (!r.ok) {
-      showProgressError(createTitle, await refusal(r));
-      _setBusy(false);
-      return;
-    }
-    const { id } = await r.json();
-    openLogProgress(createTitle, id, async msg => {
-      _setBusy(false);
-      if (msg.ok && msg.path) {
-        _setVal('cfg-overlay', msg.path);
-        gid('cfg-overlay').dispatchEvent(new Event('input'));
-        await loadOverlays();
-        // collapse create form
-        gid('ov-create-form').classList.remove('visible');
-        _setFormOpen(false);
-      }
-    });
-  } catch (e) {
-    _setBusy(false);
-    showProgressError(createTitle, errText(e));
-  }
+  const extra = gid('ov-pkgs').value.trim();
+  const packages = [..._ovSpecs(), extra].join(' ').trim();
+  gid('ov-create-form').classList.remove('visible');
+  _setFormOpen(false);
+  _setEnvPlan({ path, create: true, size: gid('ov-size').value.trim(), packages, extra, versions });
 }
 
 /* ── Start helper job ────────────────────── */
@@ -1850,6 +1819,7 @@ async function startHelper() {
     partition: _rv('cfg-partition'),
     cwd:     gid('cfg-cwd').value || '',
     overlay: gid('cfg-overlay').value || '',
+    env_change: _envPlan ? { create: _envPlan.create, size: _envPlan.size, packages: _envPlan.packages } : undefined,
     overlays: [...selectedModules.map(m => m.path), ...selectedExternalOverlays],
     params:  _collectParams(),
     slots:   _collectSlots(),
@@ -1924,8 +1894,8 @@ function _requiredChip(name) {
     return '<div class="module-chip required"><span class="module-chip-name">' + escHtml(name) + '</span></div>';
   }
   if (!r.resolved) {
-    return '<div class="module-chip unresolved"><span class="module-chip-name">' + escHtml(name) + '</span>' +
-      '<span class="module-chip-label">not resolved</span></div>';
+    return '<div class="module-chip required skipped"><span class="module-chip-name">' + escHtml(name) + '</span>' +
+      '<span class="module-chip-label">not installed</span></div>';
   }
   const to = r.resolved + (r.ident ? '@' + r.ident : '');
   const text = to === name ? escHtml(name)
@@ -1974,6 +1944,7 @@ async function loadProjectInfo(cwd, names, optional) {
   _renderProjectLine();
   _renderNoProject();
   renderModuleChips();
+  renderStartPlan();
 }
 
 function _renderProjectLine() {

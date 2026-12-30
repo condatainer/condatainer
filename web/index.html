@@ -170,15 +170,11 @@
                 <div id="ov-edit-pkg-list" style="font-size:var(--fs-sm);font-family:var(--mono);color:var(--muted);max-height:72px;overflow-y:auto;line-height:1.8;word-break:break-all;"></div>
               </div>
               <div class="field">
-                <label class="field-label">Remove packages</label>
-                <input class="field-input mono" id="ov-edit-remove" placeholder="space-separated package names">
-              </div>
-              <div class="field">
                 <label class="field-label">Add packages</label>
                 <input class="field-input mono" id="ov-edit-add" placeholder="space-separated package names">
               </div>
               <div>
-                <button class="btn btn-primary btn-sm" id="ov-edit-btn" onclick="editOverlay()">Update</button>
+                <button class="btn btn-primary btn-sm" id="ov-edit-btn" onclick="planOverlayEdit()">Plan</button>
               </div>
             </div>
             <div class="ov-create" id="ov-create-form">
@@ -203,7 +199,7 @@
                 <div id="ov-pkg-preview"></div>
               </div>
               <div>
-                <button class="btn btn-primary btn-sm" id="ov-create-btn" disabled onclick="createOverlay()">Create &amp; Use</button>
+                <button class="btn btn-primary btn-sm" id="ov-create-btn" disabled onclick="planOverlayCreate()">Plan</button>
               </div>
             </div>
           </div>
@@ -215,6 +211,11 @@
           <div class="field-grid">
             <div id="helper-slots-wrap"></div>
             <div id="helper-params-wrap"></div>
+          </div>
+          <div class="ov-create" id="start-plan">
+            <div class="f-divider">Start will first</div>
+            <ul class="start-plan-list" id="start-plan-list"></ul>
+            <div><button class="btn btn-sm" id="start-plan-discard" onclick="discardEnvPlan()">Discard environment overlay change</button></div>
           </div>
           <div class="form-actions">
             <div id="helper-config-wrap"></div>

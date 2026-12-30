@@ -199,12 +199,20 @@ func (s *srv) handleHelpersSub(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// handleEnvInfo serves GET /api/env/info?path=...: the size and explicitly installed conda specs of an existing .img overlay, read from conda-meta/history.
+// envPath is path as a launch at cwd reads it: a relative one is under cwd. An empty path stays empty.
+func envPath(path, cwd string) string {
+	if path == "" || filepath.IsAbs(path) {
+		return path
+	}
+	return filepath.Join(utils.ResolveWD(cwd), path)
+}
+
+// handleEnvInfo serves GET /api/env/info?path=...&cwd=...: the size and explicitly installed conda specs of an existing .img overlay, read from conda-meta/history.
 //   - container.PairedSize and container.PairedInfo read a .img with an autoloaded snapshot as the merged pair.
 //   - The size is the pair's combined size, and the specs come from both histories read as one log.
 //   - A thin .img would otherwise show a nearly empty history for a full environment.
 func (s *srv) handleEnvInfo(w http.ResponseWriter, r *http.Request) {
-	path := r.URL.Query().Get("path")
+	path := envPath(r.URL.Query().Get("path"), r.URL.Query().Get("cwd"))
 	if path == "" {
 		http.Error(w, "path required", http.StatusBadRequest)
 		return
@@ -227,10 +235,11 @@ func (s *srv) handleEnvInfo(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, resp)
 }
 
-// handleEnvCheck serves GET /api/env/check?path=...&name=...&cwd=...
+// handleEnvCheck serves GET /api/env/check?path=...&cwd=...
+//   - With no path it answers for the overlay found in cwd.
 func (s *srv) handleEnvCheck(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	path := q.Get("path")
+	path := envPath(q.Get("path"), q.Get("cwd"))
 	if path == "" {
 		path = helper.ResolveEnv(q.Get("cwd"))
 	}

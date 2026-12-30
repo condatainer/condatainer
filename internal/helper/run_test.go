@@ -460,7 +460,7 @@ func TestNoProjectReachesCreateAndTheRootCheck(t *testing.T) {
 	prep := Preparation{Base: "ubuntu24/base", Overlays: []string{"samtools/1.24"}}
 	for noProject, want := range map[bool]string{true: "create --wait --no-submit --no-project ", false: "create --wait --no-submit "} {
 		got := prep.steps("cnt", noProject)
-		if len(got) != 2 || got[0] != "cnt "+want+"ubuntu24/base" || got[1] != "cnt "+want+"samtools/1.24" {
+		if len(got) != 2 || got[0].Line != "cnt "+want+"ubuntu24/base" || got[1].Line != "cnt "+want+"samtools/1.24" {
 			t.Errorf("steps = %q", got)
 		}
 	}
@@ -554,11 +554,15 @@ func TestAppendEventCreatesAPrivateFile(t *testing.T) {
 	}
 }
 
-// The job restores pins it names after --, so a key is never read as a flag, and before it creates the other overlays.
-func TestPreparationRestoresPinsBeforeCreating(t *testing.T) {
-	prep := Preparation{Root: "/proj", Pins: []string{"star/2.7.11b", "path:data/g.sqf", "-odd"}, Overlays: []string{"jq"}}
+// The job restores pins it names after --, so a key is never read as a flag, and before it creates the other overlays one by one, saying which.
+func TestPreparationStepsInOrderAndNamed(t *testing.T) {
+	prep := Preparation{Root: "/proj", Pins: []string{"star/2.7.11b", "path:data/g.sqf", "-odd"}, Overlays: []string{"jq", "fd"}}
 	got := prep.steps("cnt", false)
-	want := []string{"cnt project restore --project /proj --wait --no-submit -- star/2.7.11b path:data/g.sqf -odd", "cnt create --wait --no-submit jq"}
+	want := []JobStep{
+		{"Restoring `star/2.7.11b`, `path:data/g.sqf`, `-odd`", "cnt project restore --project /proj --wait --no-submit -- star/2.7.11b path:data/g.sqf -odd"},
+		{"Installing `jq` (1 of 2)", "cnt create --wait --no-submit jq"},
+		{"Installing `fd` (2 of 2)", "cnt create --wait --no-submit fd"},
+	}
 	if !slices.Equal(got, want) {
 		t.Errorf("steps = %q, want %q", got, want)
 	}

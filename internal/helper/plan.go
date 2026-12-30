@@ -42,8 +42,8 @@ type RunPlan struct {
 	ContainerCmd string
 	// Prepare is what the job installs before the helper.
 	Prepare Preparation
-	// Steps are the commands the job runs before the helper.
-	Steps []string
+	// Steps are what the job runs before the helper.
+	Steps []JobStep
 	// URLMode is how the run's link reaches the app, fixed at submit.
 	URLMode string
 }

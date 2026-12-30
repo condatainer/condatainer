@@ -119,6 +119,7 @@ Runs the lifecycle of a helper service job: resolve params, check overlays, subm
 - A change to the `env.img` runs in the helper's job, so an install never loads the host that launches.
 - History leaves the change out, so a rerun starts on the overlay as it is.
 - A scheduler can run a job again, so every step of a change can run twice.
+- Each overlay is its own `create`, so the job card can say which one is installing.
 - A package the change names counts as installed when the launch is checked. Its version is not.
 - A launch is refused when a queued or running helper has the same `env.img`, since the job could not open it.
 

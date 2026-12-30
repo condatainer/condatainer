@@ -187,7 +187,7 @@ func TestPlanRunInstallsANamedOptionalOverlay(t *testing.T) {
 			}
 			continue
 		}
-		if err != nil || !slices.Contains(plan.Prepare.Overlays, "never-built/1") || !strings.Contains(strings.Join(plan.Steps, "\n"), "never-built/1") {
+		if err != nil || !slices.Contains(plan.Prepare.Overlays, "never-built/1") || !slices.ContainsFunc(plan.Steps, func(s JobStep) bool { return strings.Contains(s.Line, "never-built/1") }) {
 			t.Fatalf("named: overlays = %v, steps = %q, err = %v, want a step installing never-built/1", plan.Prepare.Overlays, plan.Steps, err)
 		}
 		if len(plan.Optional) != 1 || plan.Optional[0].Path != "never-built/1" {

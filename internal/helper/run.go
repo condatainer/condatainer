@@ -323,7 +323,7 @@ func PackageRange(p helperscript.Package) string {
 //   - steps run in order before the container. One that fails or is stopped ends the run with its exit code.
 //   - The final `(exit $_cnt_exit)` carries the container's exit code to the `_EXIT_CODE=$?` line WriteJobScript appends.
 func buildHelperCommandBody(exe, id, name, cwd, stateDir string, walltime time.Duration,
-	params map[string]string, sched scheduler.Client, containerCmd string, binds []string, bindAll bool, urlMode string, steps ...string) string {
+	params map[string]string, sched scheduler.Client, containerCmd string, binds []string, bindAll bool, urlMode string, steps ...JobStep) string {
 
 	jobIDExpr := "$$" // headless: shell PID
 	if sched != nil {
@@ -465,8 +465,22 @@ func buildHelperCommandBody(exe, id, name, cwd, stateDir string, walltime time.D
 	fmt.Fprintln(&sb, `  [ $_cnt_stopped = 1 ] && return 130`)
 	fmt.Fprintln(&sb, `  return $_cnt_status`)
 	fmt.Fprintln(&sb, `}`)
-	for _, step := range steps {
-		fmt.Fprintf(&sb, "_cnt_run %s && \\\n", step)
+	// Each step says what it does on the job card, and a failed one names itself there. A message
+	// that cannot be written stops nothing. The last says the setup is over, as the card keeps it.
+	if len(steps) > 0 {
+		fmt.Fprintln(&sb, `_cnt_say() { "$_cnt_bin" _helper message "$@" || :; }`)
+		fmt.Fprintln(&sb, `_cnt_step() {`)
+		fmt.Fprintln(&sb, `  _cnt_doing=$1; shift`)
+		fmt.Fprintln(&sb, `  _cnt_say "$_cnt_doing"`)
+		fmt.Fprintln(&sb, `  _cnt_run "$@" && return 0`)
+		fmt.Fprintln(&sb, `  _cnt_failed=$?`)
+		fmt.Fprintln(&sb, `  [ $_cnt_stopped = 1 ] || _cnt_say --level error "$_cnt_doing failed. See Job Log."`)
+		fmt.Fprintln(&sb, `  return $_cnt_failed`)
+		fmt.Fprintln(&sb, `}`)
+		for _, step := range steps {
+			fmt.Fprintf(&sb, "_cnt_step %s %s && \\\n", utils.ShellWord(step.Doing), step.Line)
+		}
+		fmt.Fprintln(&sb, `_cnt_say 'Setup done, starting the helper' && \`)
 	}
 	fmt.Fprintf(&sb, "_cnt_run %s\n", containerCmd)
 	fmt.Fprintln(&sb, `_cnt_exit=$?`)
@@ -620,7 +634,7 @@ func copyScript(scriptPath, stateDir string) error {
 //   - Otherwise it delegates to scheduler.WriteJobScript with the state dir as output dir.
 func generateWrapper(id, name, cwd, scriptPath, stateDir, account, partition string, excludeNodes []string, walltime time.Duration,
 	params map[string]string, spec *scheduler.ResourceSpec, sched scheduler.Client,
-	containerCmd string, binds []string, urlMode string, steps ...string) (string, error) {
+	containerCmd string, binds []string, urlMode string, steps ...JobStep) (string, error) {
 
 	exe, err := os.Executable()
 	if err != nil {

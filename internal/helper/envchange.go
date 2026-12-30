@@ -69,11 +69,11 @@ func (c *EnvChange) unmet(err error) error {
 	return nil
 }
 
-// envSteps are the shell lines that make the environment change of opts, which the job runs before the helper.
+// envSteps make the environment change of opts, which the job runs before the helper.
 //   - A new overlay has the pin=true packages of pkgs pinned.
 //   - With NoProject a new overlay is created empty and filled by exec, which can ignore the project.
 //   - The job may run again, so a create is skipped when the file is there, and its packages are installed into it instead.
-func envSteps(exe string, opts RunOptions, pkgs []helperscript.Package) []string {
+func envSteps(exe string, opts RunOptions, pkgs []helperscript.Package) []JobStep {
 	c := opts.EnvChange
 	if c == nil {
 		return nil
@@ -90,9 +90,15 @@ func envSteps(exe string, opts RunOptions, pkgs []helperscript.Package) []string
 	add := append([]string{container.BoundExecPath, "env", "install", "-y"}, c.Packages...)
 	size := fmt.Sprintf("%dM", c.SizeMB)
 
-	var steps []string
+	name := "`" + filepath.Base(img) + "`"
+	var steps []JobStep
+	step := func(doing, line string) { steps = append(steps, JobStep{doing, line}) }
 	switch {
 	case c.Create:
+		doing := "Creating " + name
+		if len(c.Packages) > 0 {
+			doing += " and installing packages"
+		}
 		create := []string{"overlay", "create", img, "-s", size, "-p", "small"}
 		withPackages := len(c.Packages) > 0 && !opts.NoProject
 		if withPackages {
@@ -103,19 +109,19 @@ func envSteps(exe string, opts RunOptions, pkgs []helperscript.Package) []string
 		if withPackages {
 			script = "if " + there + "; then exec " + inside(add...) + "; else exec " + line(create...) + "; fi"
 		}
-		steps = append(steps, jobLine("sh", "-c", script))
+		step(doing, jobLine("sh", "-c", script))
 		if len(c.Packages) > 0 && opts.NoProject {
-			steps = append(steps, inside(add...))
+			step("Installing packages into "+name, inside(add...))
 		}
 		if pin := PinCommand(pkgs); pin != "" {
-			steps = append(steps, inside("bash", "-c", pin))
+			step("Pinning packages in "+name, inside("bash", "-c", pin))
 		}
 	default:
 		if c.SizeMB > 0 {
-			steps = append(steps, line("overlay", "resize", img, "-s", size))
+			step("Resizing "+name, line("overlay", "resize", img, "-s", size))
 		}
 		if len(c.Packages) > 0 {
-			steps = append(steps, inside(add...))
+			step("Installing packages into "+name, inside(add...))
 		}
 	}
 	return steps

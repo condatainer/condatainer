@@ -259,26 +259,38 @@ func jobLine(exe string, args ...string) string {
 	return strings.Join(words, " ")
 }
 
-// steps are the shell lines that install what p holds, in order: the base image, the pins, then the overlays.
+// JobStep is one command the job runs before the helper.
+type JobStep struct {
+	// Doing is what the job card says while Line runs, and names the step when it fails. Text between backticks is shown as code.
+	Doing string
+	// Line is the shell line.
+	Line string
+}
+
+// steps install what p holds, in order: the base image, the pins, then each overlay.
 //   - Each waits for another run that installs the same overlay, and submits no job.
-func (p *Preparation) steps(exe string, noProject bool) []string {
-	create := func(names ...string) string {
+func (p *Preparation) steps(exe string, noProject bool) []JobStep {
+	var steps []JobStep
+	create := func(name, count string) {
 		args := []string{"create", "--wait", "--no-submit"}
 		if noProject {
 			args = append(args, "--no-project")
 		}
-		return jobLine(exe, append(args, names...)...)
+		steps = append(steps, JobStep{"Installing `" + name + "`" + count, jobLine(exe, append(args, name)...)})
 	}
-	var steps []string
 	if p.Base != "" {
-		steps = append(steps, create(p.Base))
+		create(p.Base, "")
 	}
 	if len(p.Pins) > 0 {
 		args := []string{"project", "restore", "--project", p.Root, "--wait", "--no-submit", "--"}
-		steps = append(steps, jobLine(exe, append(args, p.Pins...)...))
+		steps = append(steps, JobStep{"Restoring `" + strings.Join(p.Pins, "`, `") + "`", jobLine(exe, append(args, p.Pins...)...)})
 	}
-	if len(p.Overlays) > 0 {
-		steps = append(steps, create(p.Overlays...))
+	for i, name := range p.Overlays {
+		count := ""
+		if len(p.Overlays) > 1 {
+			count = fmt.Sprintf(" (%d of %d)", i+1, len(p.Overlays))
+		}
+		create(name, count)
 	}
 	return steps
 }

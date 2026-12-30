@@ -33,7 +33,10 @@ func TestEnvSteps(t *testing.T) {
 			[]string{"overlay resize /w/env.img -s 200M", "exec -w -o /w/env.img -- CNT env install -y jq"},
 		},
 	} {
-		got := envSteps("cnt", tc.opts, pinned)
+		var got []string
+		for _, step := range envSteps("cnt", tc.opts, pinned) {
+			got = append(got, step.Line)
+		}
 		if len(got) != len(tc.want) {
 			t.Errorf("%s: %q", name, got)
 			continue
@@ -93,7 +96,7 @@ func TestEnvChangeMeetsTheMissingPackages(t *testing.T) {
 	}
 }
 
-// A step that fails ends the run with its exit code, and nothing after it runs.
+// A step that fails ends the run with its exit code, names itself, and nothing after it runs.
 func TestAFailedStepKeepsTheHelperFromStarting(t *testing.T) {
 	dir := t.TempDir()
 	log := filepath.Join(dir, "log")
@@ -107,7 +110,7 @@ func TestAFailedStepKeepsTheHelperFromStarting(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := buildHelperCommandBody(exe, "t-2", "t", dir, state, time.Hour, nil, nil, exe+" helper", nil, false, "",
-		exe+" first", exe+" fail", exe+" third")
+		JobStep{"Doing the first", exe + " first"}, JobStep{"Installing `x`", exe + " fail"}, JobStep{"Doing the third", exe + " third"})
 	cmd := exec.Command("bash", "-c", body)
 	cmd.Env = append(os.Environ(), "TMPDIR="+dir)
 	err := cmd.Run()
@@ -119,6 +122,29 @@ func TestAFailedStepKeepsTheHelperFromStarting(t *testing.T) {
 	}
 	if !strings.Contains(got, "first") || !strings.Contains(got, "done --exit-code 7") || strings.Contains(got, "third") || strings.Contains(got, "\nhelper") {
 		t.Errorf("events:\n%s", got)
+	}
+	if !strings.Contains(got, "_helper message --level error Installing `x` failed. See Job Log.") || strings.Contains(got, "Setup done") {
+		t.Errorf("messages:\n%s", got)
+	}
+}
+
+// A message that cannot be written stops nothing.
+func TestAFailedMessageDoesNotStopTheHelper(t *testing.T) {
+	dir := t.TempDir()
+	log, exe := filepath.Join(dir, "log"), filepath.Join(dir, "cnt")
+	script := "#!/bin/bash\ncase \"$1 $2\" in\n\"_helper message\") exit 1;;\n\"_helper pick-port\") echo 1;;\n_helper*) ;;\n*) echo \"$1\" >> " + log + ";;\nesac\n"
+	if err := os.WriteFile(exe, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := buildHelperCommandBody(exe, "t-3", "t", dir, dir, time.Hour, nil, nil, exe+" helper", nil, false, "",
+		JobStep{"Doing the first", exe + " first"})
+	cmd := exec.Command("bash", "-c", body)
+	cmd.Env = append(os.Environ(), "TMPDIR="+dir)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if got, err := os.ReadFile(log); err != nil || string(got) != "first\nhelper\n" {
+		t.Errorf("ran %q, err = %v, want the step and the helper", got, err)
 	}
 }
 
@@ -140,7 +166,7 @@ func TestEnvStepsCreateRunsTwice(t *testing.T) {
 	} {
 		os.Remove(img)
 		os.Remove(calls)
-		step := envSteps(exe, RunOptions{EnvImg: img, EnvChange: &tc.change}, nil)[0]
+		step := envSteps(exe, RunOptions{EnvImg: img, EnvChange: &tc.change}, nil)[0].Line
 		for range 2 {
 			if out, err := exec.Command("sh", "-c", step).CombinedOutput(); err != nil {
 				t.Fatalf("%s: %v: %s", step, err, out)

@@ -16,10 +16,11 @@ They are in cnt-lock/images/, and only this project uses them.
 An overlay is installed there:
 - by ` + "`project restore -l project`" + `
 - by ` + "`project restore`" + `, when a different build already has its name
+- by ` + "`project store add`" + `, as a copy of an installed one
 
 ` + "`condatainer list`, `remove` and `store`" + ` leave them out.`,
 	}
-	cmd.AddCommand(newProjectStoreListCmd(), newProjectStoreShareCmd(), newProjectStoreGCCmd())
+	cmd.AddCommand(newProjectStoreListCmd(), newProjectStoreAddCmd(), newProjectStoreShareCmd(), newProjectStoreGCCmd())
 	return cmd
 }
 

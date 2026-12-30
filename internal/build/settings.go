@@ -159,7 +159,7 @@ func LogsDir() string { return keyLogsDir.Get() }
 
 // DefaultSpec is the resource request of a build job.
 func DefaultSpec() scheduler.ResourceSpec {
-	return scheduler.ResourceSpec{CpusPerTask: keyNcpu.Get(), MemPerNodeMB: keyMem.Get(), Time: keyTime.Get()}
+	return scheduler.ResourceSpec{CpusPerRank: keyNcpu.Get(), MemPerNodeMB: keyMem.Get(), Time: keyTime.Get()}
 }
 
 // DefaultLogsDir is where build and restore job logs land when build.logs_dir is not set: $SCRATCH/logs when SCRATCH is set, else $HOME/logs.

@@ -118,7 +118,7 @@ func ResolveHelperSpec(h helperscript.Header) *scheduler.ResourceSpec {
 func resolveSpec(resources jobrequest.Resources, overrides *scheduler.ResourceSpec) *scheduler.ResourceSpec {
 	base := scheduler.DefaultSpec()
 	r := scheduler.PlainResources(resources)
-	base.Override(&scheduler.ResourceSpec{CpusPerTask: r.CpusPerTask, MemPerNodeMB: r.MemPerNodeMB, Time: r.Time, Gpu: r.Gpu})
+	base.Override(&scheduler.ResourceSpec{CpusPerRank: r.CpusPerRank, MemPerNodeMB: r.MemPerNodeMB, Time: r.Time, Gpu: r.Gpu})
 	base.Override(overrides)
 	return &base
 }
@@ -803,7 +803,7 @@ func newHelperRun(id, name, jobID, cwd string, walltime time.Duration,
 		run.Account, run.Partition = opts.Account, opts.Partition
 	}
 	if spec != nil {
-		run.CPU = spec.CpusPerTask
+		run.CPU = spec.CpusPerRank
 		if mb := spec.GetMemPerNodeMB(); mb > 0 {
 			run.Mem = units.FormatSizeInput(mb)
 		}

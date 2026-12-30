@@ -713,13 +713,13 @@ func parseResourceFlags(fs *pflag.FlagSet) (resourceFlags, error) {
 //   - -m is memory per rank. With one rank that is the memory of the node, which is set as it is.
 //   - With more ranks it is per CPU, over the CPUs that -c gives, else the script's, else 1. That rounds up.
 func (f resourceFlags) override(script *scheduler.ResourceSpec) *scheduler.ResourceSpec {
-	rs := &scheduler.ResourceSpec{CpusPerTask: f.cpus, Time: f.time, Gpu: f.gpu}
+	rs := &scheduler.ResourceSpec{CpusPerRank: f.cpus, Time: f.time, Gpu: f.gpu}
 	switch {
 	case f.memMB == 0:
-	case script.GetNtasks() == 1:
+	case script.GetRanks() == 1:
 		rs.MemPerNodeMB = f.memMB
 	default:
-		cpus := int64(overrideCPUs(f.cpus, script.CpusPerTask))
+		cpus := int64(overrideCPUs(f.cpus, script.CpusPerRank))
 		rs.MemPerCpuMB = (f.memMB + cpus - 1) / cpus
 	}
 	return rs
@@ -889,7 +889,7 @@ func runRefusals(header runscript.Header, specs *scheduler.ScriptSpecs, arraySpe
 	if willSubmitRun(specs) {
 		reasons = append(reasons, logRefusals(specs)...)
 	}
-	if ranks := getNtasks(specs); ranks > 1 && willSubmitRun(specs) {
+	if ranks := getRanks(specs); ranks > 1 && willSubmitRun(specs) {
 		if k := scheduler.ActiveScheduler().Kind(); !k.MultiRank {
 			reasons = append(reasons, fmt.Sprintf("%s runs no job with more than one rank (%d ranks)", k.Type, ranks))
 		} else if _, ok := detectMpi(); !ok {
@@ -933,7 +933,7 @@ func writableRefusal(specs *scheduler.ScriptSpecs, arraySpec *scheduler.ArraySpe
 	if !runWritableImg {
 		return ""
 	}
-	switch ranks := getNtasks(specs); {
+	switch ranks := getRanks(specs); {
 	case arraySpec != nil:
 		return "--writable cannot be used with --array: subjobs run at the same time"
 	case ranks > 1:
@@ -1173,7 +1173,7 @@ func resourceEnvSettings(specs *scheduler.ScriptSpecs) []string {
 // Returns nil when not in a job or when the scheduler gives no resource value.
 func liveJobResourceEnvSettings() []string {
 	jobRes := scheduler.CurrentJobResources()
-	if jobRes == nil || (jobRes.CpusPerTask == 0 && jobRes.MemPerNodeMB == 0 && jobRes.MemPerCpuMB == 0) {
+	if jobRes == nil || (jobRes.CpusPerRank == 0 && jobRes.MemPerNodeMB == 0 && jobRes.MemPerCpuMB == 0) {
 		return nil
 	}
 	return scheduler.RunEnvVars(jobRes, false)
@@ -1383,7 +1383,7 @@ func printDryRunSummary(ctx context.Context, header runscript.Header, contentScr
 	} else if specs != nil && specs.Spec != nil {
 		rs := effectiveResourceSpec(specs)
 		fmt.Printf("%s\n", utils.StyleTitle("Resource specs:"))
-		ntasks := getNtasks(specs)
+		ntasks := getRanks(specs)
 		isMPI := ntasks > 1
 
 		if isMPI {
@@ -1392,26 +1392,26 @@ func printDryRunSummary(ctx context.Context, header runscript.Header, contentScr
 			if rs.Nodes > 0 {
 				fmt.Printf("  Nodes:      %d\n", rs.Nodes)
 			}
-			if rs.TasksPerNode > 0 {
-				fmt.Printf("  Ranks/Node: %d\n", rs.TasksPerNode)
+			if rs.RanksPerNode > 0 {
+				fmt.Printf("  Ranks/Node: %d\n", rs.RanksPerNode)
 			}
-			if rs.CpusPerTask > 1 {
+			if rs.CpusPerRank > 1 {
 				// Hybrid: also show per-rank thread count
-				fmt.Printf("  CPU/Rank:   %d\n", rs.CpusPerTask)
+				fmt.Printf("  CPU/Rank:   %d\n", rs.CpusPerRank)
 			}
 		} else {
 			// Pure OpenMP / single-rank
-			if rs.CpusPerTask > 0 {
-				fmt.Printf("  CPU:        %d\n", rs.CpusPerTask)
+			if rs.CpusPerRank > 0 {
+				fmt.Printf("  CPU:        %d\n", rs.CpusPerRank)
 			}
 		}
 
-		if memPerTaskMB := rs.GetMemPerTaskMB(); memPerTaskMB > 0 {
+		if memPerRankMB := rs.GetMemPerRankMB(); memPerRankMB > 0 {
 			memLabel := "Mem/Rank:  "
 			if !isMPI {
 				memLabel = "Mem:       "
 			}
-			fmt.Printf("  %s %s\n", memLabel, units.FormatSizeInput(memPerTaskMB))
+			fmt.Printf("  %s %s\n", memLabel, units.FormatSizeInput(memPerRankMB))
 			if warning := memoryGuessWarning(specs); warning != "" {
 				utils.PrintWarning("%s", warning)
 			}
@@ -1639,13 +1639,13 @@ func buildArraySpec() (*scheduler.ArraySpec, error) {
 	}, nil
 }
 
-// getNtasks returns the total number of MPI ranks using the priority chain:
+// getRanks returns the total number of MPI ranks using the priority chain:
 // JobResources > ScriptSpec > Defaults. (Skipped when the directives could not be parsed)
-func getNtasks(specs *scheduler.ScriptSpecs) int {
+func getRanks(specs *scheduler.ScriptSpecs) int {
 	if specs == nil || specs.Spec == nil {
 		return 1
 	}
-	return effectiveResourceSpec(specs).GetNtasks()
+	return effectiveResourceSpec(specs).GetRanks()
 }
 
 // detectMpi returns the full path of the first mpiexec on PATH that belongs to an MPI, and false when there is none.
@@ -1726,15 +1726,15 @@ func buildMpiRunCommand(contentScript string, containerFlags, scriptArgs []strin
 		}
 		runCmd += " " + strings.Join(quoted, " ")
 	}
-	if getNtasks(specs) <= 1 {
+	if getRanks(specs) <= 1 {
 		return runCmd, nil
 	}
 	mpiexecPath, ok := detectMpi()
 	if !ok {
-		return "", fmt.Errorf("%d ranks need mpiexec, which is not on PATH", getNtasks(specs))
+		return "", fmt.Errorf("%d ranks need mpiexec, which is not on PATH", getRanks(specs))
 	}
 	utils.PrintDebug("Detected mpiexec: %s", mpiexecPath)
-	return fmt.Sprintf("%s -n %d %s", utils.ShellWord(mpiexecPath), getNtasks(specs), runCmd), nil
+	return fmt.Sprintf("%s -n %d %s", utils.ShellWord(mpiexecPath), getRanks(specs), runCmd), nil
 }
 
 // maxRunNameSuffix is the last -N a run's file name takes before the submit fails.

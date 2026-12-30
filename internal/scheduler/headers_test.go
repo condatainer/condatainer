@@ -20,7 +20,7 @@ func TestPlainResources(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := PlainResources(h.Resources)
-	if r.CpusPerTask != 8 || r.MemPerNodeMB != 1536 || r.Time != 36*time.Hour || r.Gpu == nil || r.Gpu.Count != 2 {
+	if r.CpusPerRank != 8 || r.MemPerNodeMB != 1536 || r.Time != 36*time.Hour || r.Gpu == nil || r.Gpu.Count != 2 {
 		t.Errorf("resources = %+v", r)
 	}
 }
@@ -72,9 +72,9 @@ func TestScriptSourceOrder(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if specs.HasDirectives != tc.isJob || specs.Spec.CpusPerTask != tc.cpus || specs.Control.Partition != tc.part {
+			if specs.HasDirectives != tc.isJob || specs.Spec.CpusPerRank != tc.cpus || specs.Control.Partition != tc.part {
 				t.Errorf("job=%v cpus=%d partition=%q; want job=%v cpus=%d partition=%q",
-					specs.HasDirectives, specs.Spec.CpusPerTask, specs.Control.Partition, tc.isJob, tc.cpus, tc.part)
+					specs.HasDirectives, specs.Spec.CpusPerRank, specs.Control.Partition, tc.isJob, tc.cpus, tc.part)
 			}
 		})
 	}
@@ -87,7 +87,7 @@ func TestHeaderScriptSpecs(t *testing.T) {
 		t.Fatal(err)
 	}
 	s, c := specs.Spec, specs.Control
-	if s.CpusPerTask != 4 || s.MemPerNodeMB != 8192 || s.Time != 3*time.Hour || s.Gpu == nil || s.Gpu.Count != 2 || s.Nodes != 1 {
+	if s.CpusPerRank != 4 || s.MemPerNodeMB != 8192 || s.Time != 3*time.Hour || s.Gpu == nil || s.Gpu.Count != 2 || s.Nodes != 1 {
 		t.Errorf("spec = %+v", s)
 	}
 	if c.JobName != "align" || c.Stdout != "out.log" || c.Stderr != "err.log" || c.Account != "lab" {
@@ -110,7 +110,7 @@ func TestHeadersGiveResourcesBesideANonResourceDirective(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !specs.HasDirectives || specs.Spec == nil || specs.Spec.CpusPerTask != 8 || specs.Spec.MemPerNodeMB != 4096 {
+			if !specs.HasDirectives || specs.Spec == nil || specs.Spec.CpusPerRank != 8 || specs.Spec.MemPerNodeMB != 4096 {
 				t.Errorf("directives=%v spec=%+v, want the headers' 8 CPUs and 4G", specs.HasDirectives, specs.Spec)
 			}
 			if !slices.Contains(specs.RemainingFlags, tc.remaining) {
@@ -127,7 +127,7 @@ func TestNonResourceDirectiveAloneKeepsDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !specs.HasDirectives || specs.Spec == nil || specs.Spec.CpusPerTask != GetSpecDefaults().CpusPerTask {
+	if !specs.HasDirectives || specs.Spec == nil || specs.Spec.CpusPerRank != GetSpecDefaults().CpusPerRank {
 		t.Errorf("directives=%v spec=%+v, want the defaults", specs.HasDirectives, specs.Spec)
 	}
 }
@@ -139,8 +139,8 @@ func TestJobControlDirectiveDoesNotHideHeaders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if specs.Spec.CpusPerTask != 4 || specs.Control.JobName != "align" || specs.Control.MailUser != "a@b.org" {
-		t.Errorf("cpus=%d control=%+v, want 4 CPUs and the directives' name and mail", specs.Spec.CpusPerTask, specs.Control)
+	if specs.Spec.CpusPerRank != 4 || specs.Control.JobName != "align" || specs.Control.MailUser != "a@b.org" {
+		t.Errorf("cpus=%d control=%+v, want 4 CPUs and the directives' name and mail", specs.Spec.CpusPerRank, specs.Control)
 	}
 }
 
@@ -151,8 +151,8 @@ func TestResourceDirectiveBeatsResourceHeaders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if specs.Spec.CpusPerTask != 2 {
-		t.Errorf("cpus = %d, want the directive's 2", specs.Spec.CpusPerTask)
+	if specs.Spec.CpusPerRank != 2 {
+		t.Errorf("cpus = %d, want the directive's 2", specs.Spec.CpusPerRank)
 	}
 }
 

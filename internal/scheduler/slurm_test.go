@@ -234,7 +234,7 @@ func TestSlurmEmailScriptGeneration(t *testing.T) {
 				Command: "echo 'test'",
 				Specs: &ScriptSpecs{
 					Spec: &ResourceSpec{
-						CpusPerTask:  4,
+						CpusPerRank:  4,
 						MemPerNodeMB: 8000,
 						Time:         time.Hour,
 					},
@@ -385,7 +385,7 @@ func TestSlurmCreateScriptUsesOutputDir(t *testing.T) {
 		Specs: &ScriptSpecs{
 			RemainingFlags: []string{},
 			Spec: &ResourceSpec{
-				CpusPerTask: 1,
+				CpusPerRank: 1,
 			},
 		},
 	}
@@ -563,8 +563,8 @@ func TestSlurmResourceParsing(t *testing.T) {
 				t.Fatal("Spec is nil; want non-nil")
 			}
 
-			if specs.Spec.CpusPerTask != tt.wantCpus {
-				t.Errorf("CpusPerTask = %d; want %d", specs.Spec.CpusPerTask, tt.wantCpus)
+			if specs.Spec.CpusPerRank != tt.wantCpus {
+				t.Errorf("CpusPerRank = %d; want %d", specs.Spec.CpusPerRank, tt.wantCpus)
 			}
 			if tt.wantMemMB > 0 && specs.Spec.MemPerNodeMB != tt.wantMemMB {
 				t.Errorf("MemPerNodeMB = %d; want %d", specs.Spec.MemPerNodeMB, tt.wantMemMB)
@@ -599,8 +599,8 @@ func TestSlurmNtasksParsing(t *testing.T) {
 	tests := []struct {
 		name             string
 		lines            []string
-		wantNtasks       int
-		wantTasksPerNode int // -1 = don't check
+		wantRanks        int
+		wantRanksPerNode int // -1 = don't check
 		wantNodes        int
 		wantUnparsed     bool
 	}{
@@ -611,19 +611,19 @@ func TestSlurmNtasksParsing(t *testing.T) {
 				"#SBATCH --nodes=4",
 				"#SBATCH --ntasks=16",
 			},
-			wantNtasks:       16,
-			wantTasksPerNode: 4,
+			wantRanks:        16,
+			wantRanksPerNode: 4,
 			wantNodes:        4,
 		},
 		{
-			name: "--ntasks not divisible by --nodes: uses ceiling for TasksPerNode",
+			name: "--ntasks not divisible by --nodes: uses ceiling for RanksPerNode",
 			lines: []string{
 				"#!/bin/bash",
 				"#SBATCH --nodes=4",
 				"#SBATCH --ntasks=37",
 			},
-			wantNtasks:       37,
-			wantTasksPerNode: 10, // ceiling(37/4) = 10
+			wantRanks:        37,
+			wantRanksPerNode: 10, // ceiling(37/4) = 10
 			wantNodes:        4,
 			wantUnparsed:     false,
 		},
@@ -643,9 +643,9 @@ func TestSlurmNtasksParsing(t *testing.T) {
 				"#!/bin/bash",
 				"#SBATCH --ntasks=8",
 			},
-			// No --nodes: free distribution; TasksPerNode=0 (not constrained)
-			wantNtasks:       8,
-			wantTasksPerNode: 0,
+			// No --nodes: free distribution; RanksPerNode=0 (not constrained)
+			wantRanks:        8,
+			wantRanksPerNode: 0,
 		},
 		{
 			name: "--ntasks-per-node only (no --ntasks)",
@@ -654,8 +654,8 @@ func TestSlurmNtasksParsing(t *testing.T) {
 				"#SBATCH --nodes=4",
 				"#SBATCH --ntasks-per-node=8",
 			},
-			wantNtasks:       0, // not set via --ntasks
-			wantTasksPerNode: 8,
+			wantRanks:        0, // not set via --ntasks
+			wantRanksPerNode: 8,
 			wantNodes:        4,
 		},
 	}
@@ -684,14 +684,14 @@ func TestSlurmNtasksParsing(t *testing.T) {
 			if specs.Spec == nil {
 				t.Fatal("Spec is nil; want non-nil")
 			}
-			if tt.wantNtasks > 0 && specs.Spec.Ntasks != tt.wantNtasks {
-				t.Errorf("Ntasks = %d; want %d", specs.Spec.Ntasks, tt.wantNtasks)
+			if tt.wantRanks > 0 && specs.Spec.Ranks != tt.wantRanks {
+				t.Errorf("Ranks = %d; want %d", specs.Spec.Ranks, tt.wantRanks)
 			}
-			if tt.wantNtasks == 0 && specs.Spec.Ntasks != 0 {
-				t.Errorf("Ntasks = %d; want 0 (not set)", specs.Spec.Ntasks)
+			if tt.wantRanks == 0 && specs.Spec.Ranks != 0 {
+				t.Errorf("Ranks = %d; want 0 (not set)", specs.Spec.Ranks)
 			}
-			if tt.wantTasksPerNode >= 0 && specs.Spec.TasksPerNode != tt.wantTasksPerNode {
-				t.Errorf("TasksPerNode = %d; want %d", specs.Spec.TasksPerNode, tt.wantTasksPerNode)
+			if tt.wantRanksPerNode >= 0 && specs.Spec.RanksPerNode != tt.wantRanksPerNode {
+				t.Errorf("RanksPerNode = %d; want %d", specs.Spec.RanksPerNode, tt.wantRanksPerNode)
 			}
 			if tt.wantNodes > 0 && specs.Spec.Nodes != tt.wantNodes {
 				t.Errorf("Nodes = %d; want %d", specs.Spec.Nodes, tt.wantNodes)
@@ -749,8 +749,8 @@ echo "Running job"
 	if specs.Spec == nil {
 		t.Fatal("Spec is nil; want non-nil")
 	}
-	if specs.Spec.CpusPerTask != 4 {
-		t.Errorf("CpusPerTask = %d; want 4", specs.Spec.CpusPerTask)
+	if specs.Spec.CpusPerRank != 4 {
+		t.Errorf("CpusPerRank = %d; want 4", specs.Spec.CpusPerRank)
 	}
 	if specs.Spec.MemPerNodeMB != 8*1024 {
 		t.Errorf("MemPerNodeMB = %d; want %d", specs.Spec.MemPerNodeMB, 8*1024)
@@ -800,8 +800,8 @@ func TestSlurmJobResources(t *testing.T) {
 		if res == nil {
 			t.Fatal("expected non-nil")
 		}
-		if res.CpusPerTask != 16 {
-			t.Errorf("CpusPerTask = %d; want 16", res.CpusPerTask)
+		if res.CpusPerRank != 16 {
+			t.Errorf("CpusPerRank = %d; want 16", res.CpusPerRank)
 		}
 		if res.MemPerNodeMB != 8192 {
 			t.Errorf("MemPerNodeMB = %d; want 8192", res.MemPerNodeMB)
@@ -819,7 +819,7 @@ func TestSlurmJobResources(t *testing.T) {
 		t.Setenv("SLURM_MEM_PER_NODE", "16384")
 
 		res := KindOf(SchedulerSLURM).Resources()
-		if res == nil || res.MemPerCpuMB != 1024 || res.MemPerNodeMB != 0 || res.GetMemPerTaskMB() != 2048 {
+		if res == nil || res.MemPerCpuMB != 1024 || res.MemPerNodeMB != 0 || res.GetMemPerRankMB() != 2048 {
 			t.Errorf("res = %+v", res)
 		}
 	})
@@ -833,8 +833,8 @@ func TestSlurmJobResources(t *testing.T) {
 		if res == nil {
 			t.Fatal("expected non-nil")
 		}
-		if res.CpusPerTask != 4 {
-			t.Errorf("CpusPerTask = %d; want 4", res.CpusPerTask)
+		if res.CpusPerRank != 4 {
+			t.Errorf("CpusPerRank = %d; want 4", res.CpusPerRank)
 		}
 		if res.MemPerNodeMB != 0 {
 			t.Errorf("MemPerNodeMB should be 0 (not set), got %d", res.MemPerNodeMB)
@@ -854,8 +854,8 @@ func TestSlurmJobResources(t *testing.T) {
 		if res == nil {
 			t.Fatal("expected non-nil")
 		}
-		if res.CpusPerTask != 0 {
-			t.Errorf("CpusPerTask should be 0 for invalid value, got %d", res.CpusPerTask)
+		if res.CpusPerRank != 0 {
+			t.Errorf("CpusPerRank should be 0 for invalid value, got %d", res.CpusPerRank)
 		}
 		if res.MemPerNodeMB != 0 {
 			t.Errorf("MemPerNodeMB should be 0 for negative value, got %d", res.MemPerNodeMB)
@@ -869,7 +869,7 @@ func TestSlurmNodeTaskParsing(t *testing.T) {
 		name             string
 		lines            []string
 		wantNodes        int
-		wantTasksPerNode int
+		wantRanksPerNode int
 		wantCpus         int
 	}{
 		{
@@ -880,8 +880,8 @@ func TestSlurmNodeTaskParsing(t *testing.T) {
 				"#SBATCH --ntasks=16",
 				"#SBATCH --cpus-per-task=4",
 			},
-			// ntasks=16, nodes=4 => TasksPerNode = 16/4 = 4
-			wantNodes: 4, wantTasksPerNode: 4, wantCpus: 4,
+			// ntasks=16, nodes=4 => RanksPerNode = 16/4 = 4
+			wantNodes: 4, wantRanksPerNode: 4, wantCpus: 4,
 		},
 		{
 			name: "short flags",
@@ -891,8 +891,8 @@ func TestSlurmNodeTaskParsing(t *testing.T) {
 				"#SBATCH -n 12",
 				"#SBATCH -c 2",
 			},
-			// ntasks=12, nodes=3 => TasksPerNode = 12/3 = 4
-			wantNodes: 3, wantTasksPerNode: 4, wantCpus: 2,
+			// ntasks=12, nodes=3 => RanksPerNode = 12/3 = 4
+			wantNodes: 3, wantRanksPerNode: 4, wantCpus: 2,
 		},
 		{
 			name: "ntasks-per-node",
@@ -902,8 +902,8 @@ func TestSlurmNodeTaskParsing(t *testing.T) {
 				"#SBATCH --ntasks-per-node=8",
 				"#SBATCH --cpus-per-task=4",
 			},
-			// ntasks-per-node=8 => TasksPerNode = 8
-			wantNodes: 2, wantTasksPerNode: 8, wantCpus: 4,
+			// ntasks-per-node=8 => RanksPerNode = 8
+			wantNodes: 2, wantRanksPerNode: 8, wantCpus: 4,
 		},
 		{
 			name: "ntasks overrides ntasks-per-node",
@@ -914,7 +914,7 @@ func TestSlurmNodeTaskParsing(t *testing.T) {
 				"#SBATCH --ntasks-per-node=8",
 			},
 			// ntasks=10 overrides, nodes=2 => ntasks=10, explicit per-node preserved
-			wantNodes: 2, wantTasksPerNode: 8, wantCpus: 1,
+			wantNodes: 2, wantRanksPerNode: 8, wantCpus: 1,
 		},
 		{
 			name: "ntasks only",
@@ -922,8 +922,8 @@ func TestSlurmNodeTaskParsing(t *testing.T) {
 				"#!/bin/bash",
 				"#SBATCH --ntasks=8",
 			},
-			// ntasks=8, no --nodes: free distribution; TasksPerNode=0
-			wantNodes: 0, wantTasksPerNode: 0, wantCpus: 1,
+			// ntasks=8, no --nodes: free distribution; RanksPerNode=0
+			wantNodes: 0, wantRanksPerNode: 0, wantCpus: 1,
 		},
 		{
 			name: "defaults when no node/task flags",
@@ -932,7 +932,7 @@ func TestSlurmNodeTaskParsing(t *testing.T) {
 				"#SBATCH --mem=8G",
 			},
 			// defaults
-			wantNodes: 0, wantTasksPerNode: 0, wantCpus: 1,
+			wantNodes: 0, wantRanksPerNode: 0, wantCpus: 1,
 		},
 	}
 
@@ -950,11 +950,11 @@ func TestSlurmNodeTaskParsing(t *testing.T) {
 			if specs.Spec.Nodes != tt.wantNodes {
 				t.Errorf("Nodes = %d; want %d", specs.Spec.Nodes, tt.wantNodes)
 			}
-			if specs.Spec.TasksPerNode != tt.wantTasksPerNode {
-				t.Errorf("TasksPerNode = %d; want %d", specs.Spec.TasksPerNode, tt.wantTasksPerNode)
+			if specs.Spec.RanksPerNode != tt.wantRanksPerNode {
+				t.Errorf("RanksPerNode = %d; want %d", specs.Spec.RanksPerNode, tt.wantRanksPerNode)
 			}
-			if specs.Spec.CpusPerTask != tt.wantCpus {
-				t.Errorf("CpusPerTask = %d; want %d", specs.Spec.CpusPerTask, tt.wantCpus)
+			if specs.Spec.CpusPerRank != tt.wantCpus {
+				t.Errorf("CpusPerRank = %d; want %d", specs.Spec.CpusPerRank, tt.wantCpus)
 			}
 		})
 	}
@@ -968,8 +968,8 @@ func TestSlurmNodeTaskScriptGeneration(t *testing.T) {
 		Command: "echo hello",
 		Specs: &ScriptSpecs{
 			Spec: &ResourceSpec{
-				CpusPerTask:  4,
-				TasksPerNode: 4, // 16 total tasks / 4 nodes = 4 tasks per node
+				CpusPerRank:  4,
+				RanksPerNode: 4, // 16 total tasks / 4 nodes = 4 tasks per node
 				Nodes:        4,
 				MemPerNodeMB: 8192,
 				Time:         2 * time.Hour,
@@ -1007,7 +1007,7 @@ func TestSlurmNodeTaskScriptGeneration(t *testing.T) {
 func TestSlurmNodeTaskRoundTrip(t *testing.T) {
 
 	// Create a script with node/task directives
-	// nodes=4, ntasks=16 => TasksPerNode = 16/4 = 4
+	// nodes=4, ntasks=16 => RanksPerNode = 16/4 = 4
 	lines := []string{
 		"#!/bin/bash",
 		"#SBATCH --nodes=4",
@@ -1028,9 +1028,9 @@ func TestSlurmNodeTaskRoundTrip(t *testing.T) {
 	if specs.Spec == nil {
 		t.Fatal("Spec is nil; want non-nil")
 	}
-	if specs.Spec.Nodes != 4 || specs.Spec.TasksPerNode != 4 || specs.Spec.CpusPerTask != 4 {
-		t.Fatalf("parse mismatch: Nodes=%d TasksPerNode=%d CpusPerTask=%d",
-			specs.Spec.Nodes, specs.Spec.TasksPerNode, specs.Spec.CpusPerTask)
+	if specs.Spec.Nodes != 4 || specs.Spec.RanksPerNode != 4 || specs.Spec.CpusPerRank != 4 {
+		t.Fatalf("parse mismatch: Nodes=%d RanksPerNode=%d CpusPerRank=%d",
+			specs.Spec.Nodes, specs.Spec.RanksPerNode, specs.Spec.CpusPerRank)
 	}
 
 	// Generate
@@ -1056,11 +1056,11 @@ func TestSlurmNodeTaskRoundTrip(t *testing.T) {
 	if specs2.Spec.Nodes != 4 {
 		t.Errorf("round-trip Nodes = %d; want 4", specs2.Spec.Nodes)
 	}
-	if specs2.Spec.TasksPerNode != 4 {
-		t.Errorf("round-trip TasksPerNode = %d; want 4", specs2.Spec.TasksPerNode)
+	if specs2.Spec.RanksPerNode != 4 {
+		t.Errorf("round-trip RanksPerNode = %d; want 4", specs2.Spec.RanksPerNode)
 	}
-	if specs2.Spec.CpusPerTask != 4 {
-		t.Errorf("round-trip CpusPerTask = %d; want 4", specs2.Spec.CpusPerTask)
+	if specs2.Spec.CpusPerRank != 4 {
+		t.Errorf("round-trip CpusPerRank = %d; want 4", specs2.Spec.CpusPerRank)
 	}
 
 	// Check no duplicates
@@ -1103,8 +1103,8 @@ echo "hello"
 	if specs.Spec == nil {
 		t.Fatal("Spec is nil; want non-nil")
 	}
-	if specs.Spec.CpusPerTask != 8 {
-		t.Errorf("CpusPerTask = %d; want 8", specs.Spec.CpusPerTask)
+	if specs.Spec.CpusPerRank != 8 {
+		t.Errorf("CpusPerRank = %d; want 8", specs.Spec.CpusPerRank)
 	}
 	if specs.Spec.MemPerNodeMB != 16*1024 {
 		t.Errorf("MemPerNodeMB = %d; want %d", specs.Spec.MemPerNodeMB, 16*1024)
@@ -1195,7 +1195,7 @@ func TestCreateScriptSkipsMemWhenSlurmEmitMemDisabled(t *testing.T) {
 		Specs: &ScriptSpecs{
 			Spec: &ResourceSpec{
 				Nodes:        1,
-				CpusPerTask:  4,
+				CpusPerRank:  4,
 				MemPerNodeMB: 16384,
 				Time:         12 * time.Hour,
 			},

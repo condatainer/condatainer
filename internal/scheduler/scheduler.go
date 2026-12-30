@@ -99,10 +99,10 @@ func (l ResourceLimits) IsUp() bool { return l.State == "" || l.State == "up" }
 // A nil pointer means resource parsing failed.
 type ResourceSpec struct {
 	Nodes        int           // Number of nodes
-	Ntasks       int           // Total MPI tasks (0 = not set; use Nodes*TasksPerNode)
-	TasksPerNode int           // MPI ranks per node (0 = non-uniform distribution, e.g. multi-chunk PBS)
-	CpusPerTask  int           // CPU threads per task (OpenMP)
-	MemPerCpuMB  int64         // RAM per logical CPU in MB (SLURM --mem-per-cpu, LSF rusage[mem]÷CpusPerTask)
+	Ranks        int           // MPI ranks of the job (0 = not set; use Nodes*RanksPerNode)
+	RanksPerNode int           // MPI ranks per node (0 = non-uniform distribution, e.g. multi-chunk PBS)
+	CpusPerRank  int           // CPUs of one rank
+	MemPerCpuMB  int64         // RAM per logical CPU in MB (SLURM --mem-per-cpu, LSF rusage[mem]÷CpusPerRank)
 	MemPerNodeMB int64         // Total RAM per node in MB (SLURM --mem, PBS mem=)
 	Gpu          *GpuSpec      // GPU requirements (nil = no GPU; Count = per node)
 	Time         time.Duration // Job walltime limit
@@ -112,33 +112,33 @@ type ResourceSpec struct {
 	SelectExtra string
 }
 
-// IsMPI returns true if the job requests more than one MPI task.
+// IsMPI returns true if the job requests more than one MPI rank.
 func (rs *ResourceSpec) IsMPI() bool {
 	if rs == nil {
 		return false
 	}
-	return rs.GetNtasks() > 1
+	return rs.GetRanks() > 1
 }
 
-// IsOpenMP returns true if the job requests more than one CPU per task.
+// IsOpenMP returns true if the job requests more than one CPU per rank.
 func (rs *ResourceSpec) IsOpenMP() bool {
 	if rs == nil {
 		return false
 	}
-	return rs.CpusPerTask > 1
+	return rs.CpusPerRank > 1
 }
 
-// GetNtasks returns the effective total task count.
-// Prefers Ntasks if set; otherwise returns Nodes * TasksPerNode (minimum 1).
-func (rs *ResourceSpec) GetNtasks() int {
-	if rs.Ntasks > 0 {
-		return rs.Ntasks
+// GetRanks returns the effective number of ranks.
+// Prefers Ranks if set; otherwise returns Nodes * RanksPerNode (minimum 1).
+func (rs *ResourceSpec) GetRanks() int {
+	if rs.Ranks > 0 {
+		return rs.Ranks
 	}
 	n := rs.Nodes
 	if n <= 0 {
 		n = 1
 	}
-	t := rs.TasksPerNode
+	t := rs.RanksPerNode
 	if t <= 0 {
 		t = 1
 	}
@@ -146,32 +146,32 @@ func (rs *ResourceSpec) GetNtasks() int {
 }
 
 // GetMemPerNodeMB returns the effective memory per node in MB.
-//   - Checks MemPerCpuMB × CpusPerTask × TasksPerNode first (requires TasksPerNode > 0), then returns MemPerNodeMB directly.
+//   - Checks MemPerCpuMB × CpusPerRank × RanksPerNode first (requires RanksPerNode > 0), then returns MemPerNodeMB directly.
 //   - Returns 0 if neither is set or geometry is insufficient to derive a value.
 func (rs *ResourceSpec) GetMemPerNodeMB() int64 {
-	if rs.MemPerCpuMB > 0 && rs.TasksPerNode > 0 {
-		cpt := rs.CpusPerTask
+	if rs.MemPerCpuMB > 0 && rs.RanksPerNode > 0 {
+		cpt := rs.CpusPerRank
 		if cpt <= 0 {
 			cpt = 1
 		}
-		return rs.MemPerCpuMB * int64(cpt*rs.TasksPerNode)
+		return rs.MemPerCpuMB * int64(cpt*rs.RanksPerNode)
 	}
 	return rs.MemPerNodeMB
 }
 
-// GetMemPerTaskMB returns the effective memory per task in MB.
-//   - Checks MemPerCpuMB × CpusPerTask first, then MemPerNodeMB ÷ TasksPerNode (treats 0 as 1).
+// GetMemPerRankMB returns the effective memory per task in MB.
+//   - Checks MemPerCpuMB × CpusPerRank first, then MemPerNodeMB ÷ RanksPerNode (treats 0 as 1).
 //   - Returns 0 if no memory is specified.
-func (rs *ResourceSpec) GetMemPerTaskMB() int64 {
+func (rs *ResourceSpec) GetMemPerRankMB() int64 {
 	if rs.MemPerCpuMB > 0 {
-		cpt := rs.CpusPerTask
+		cpt := rs.CpusPerRank
 		if cpt <= 0 {
 			cpt = 1
 		}
 		return rs.MemPerCpuMB * int64(cpt)
 	}
 	if rs.MemPerNodeMB > 0 {
-		tpn := int64(rs.TasksPerNode)
+		tpn := int64(rs.RanksPerNode)
 		if tpn < 1 {
 			tpn = 1
 		}
@@ -288,12 +288,12 @@ func IsUnparsed(specs *ScriptSpecs) bool {
 	return specs != nil && specs.HasDirectives && specs.Spec == nil
 }
 
-// GetSpecDefaults returns the resources of one task for what a script does not set.
+// GetSpecDefaults returns the resources of one rank for what a script does not set.
 //   - They are the scheduler.ncpu, scheduler.mem and scheduler.time settings.
 //   - Every scheduler's parser starts from them, and so does a script with no resources.
 func GetSpecDefaults() ResourceSpec {
 	rs := DefaultSpec()
-	rs.Ntasks = 1
+	rs.Ranks = 1
 	return rs
 }
 
@@ -308,14 +308,14 @@ func (rs *ResourceSpec) Override(other *ResourceSpec) {
 	if other.Nodes > 0 {
 		rs.Nodes = other.Nodes
 	}
-	if other.Ntasks > 0 {
-		rs.Ntasks = other.Ntasks
+	if other.Ranks > 0 {
+		rs.Ranks = other.Ranks
 	}
-	if other.TasksPerNode > 0 {
-		rs.TasksPerNode = other.TasksPerNode
+	if other.RanksPerNode > 0 {
+		rs.RanksPerNode = other.RanksPerNode
 	}
-	if other.CpusPerTask > 0 {
-		rs.CpusPerTask = other.CpusPerTask
+	if other.CpusPerRank > 0 {
+		rs.CpusPerRank = other.CpusPerRank
 	}
 	if other.MemPerCpuMB > 0 {
 		rs.MemPerCpuMB = other.MemPerCpuMB

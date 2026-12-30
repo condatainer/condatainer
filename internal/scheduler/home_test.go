@@ -55,8 +55,8 @@ func TestCommandEnvRestoresRealHome(t *testing.T) {
 }
 
 func TestWriteJobHeaderNodeOnlyForSingleTask(t *testing.T) {
-	single := &ScriptSpecs{Spec: &ResourceSpec{Nodes: 1, TasksPerNode: 1, CpusPerTask: 2}}
-	mpi := &ScriptSpecs{Spec: &ResourceSpec{Nodes: 2, TasksPerNode: 4, CpusPerTask: 2}}
+	single := &ScriptSpecs{Spec: &ResourceSpec{Nodes: 1, RanksPerNode: 1, CpusPerRank: 2}}
+	mpi := &ScriptSpecs{Spec: &ResourceSpec{Nodes: 2, RanksPerNode: 4, CpusPerRank: 2}}
 	for _, c := range []struct {
 		name  string
 		specs *ScriptSpecs

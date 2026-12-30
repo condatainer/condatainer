@@ -13,7 +13,7 @@ func TestDefaultSpecAndTimeout(t *testing.T) {
 	settingstest.Override(t, "scheduler.time", "01:30:00")
 	settingstest.Override(t, "scheduler.timeout", "5")
 	spec := DefaultSpec()
-	if spec.CpusPerTask != 4 || spec.MemPerNodeMB != 8192 || spec.Time != 90*time.Minute {
+	if spec.CpusPerRank != 4 || spec.MemPerNodeMB != 8192 || spec.Time != 90*time.Minute {
 		t.Errorf("spec = %+v", spec)
 	}
 	if CommandTimeout() != 5*time.Second {

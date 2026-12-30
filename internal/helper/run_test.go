@@ -293,7 +293,7 @@ func TestHelperBodyRecordsTheNodeBeforeSettingUp(t *testing.T) {
 // A headless helper exports the resource variables of its spec, as a scheduler job script does.
 func TestGenerateWrapperHeadlessExportsResources(t *testing.T) {
 	stateDir := filepath.Join(t.TempDir(), "state")
-	spec := &scheduler.ResourceSpec{Nodes: 1, Ntasks: 1, TasksPerNode: 1, CpusPerTask: 4, MemPerNodeMB: 8192, Time: time.Hour}
+	spec := &scheduler.ResourceSpec{Nodes: 1, Ranks: 1, RanksPerNode: 1, CpusPerRank: 4, MemPerNodeMB: 8192, Time: time.Hour}
 	script := filepath.Join(t.TempDir(), "demo")
 	if err := os.WriteFile(script, []byte("#!/bin/bash\necho hi\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -336,7 +336,7 @@ func TestEveryRunFlagHasARoute(t *testing.T) {
 
 func TestRunFlagDescriptionsStartInOneColumn(t *testing.T) {
 	var out strings.Builder
-	PrintRunFlags(&out, &scheduler.ResourceSpec{CpusPerTask: 4, Time: 12 * time.Hour})
+	PrintRunFlags(&out, &scheduler.ResourceSpec{CpusPerRank: 4, Time: 12 * time.Hour})
 	row := regexp.MustCompile(`^(  (?:-\w, |    )--\S+(?: \S+)?   +)\S`)
 	column := 0
 	for _, line := range strings.Split(strings.TrimSpace(out.String()), "\n")[1:] {

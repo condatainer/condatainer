@@ -21,7 +21,7 @@ func TestPbsCreateScriptUsesOutputDir(t *testing.T) {
 		Specs: &ScriptSpecs{
 			RemainingFlags: []string{},
 			Spec: &ResourceSpec{
-				CpusPerTask: 1,
+				CpusPerRank: 1,
 			},
 		},
 	}
@@ -50,7 +50,7 @@ func TestPbsScriptChangesToTheWorkDir(t *testing.T) {
 		Command: "echo hi",
 		Specs: &ScriptSpecs{
 			Control: RuntimeConfig{WorkDir: workDir},
-			Spec:    &ResourceSpec{CpusPerTask: 1},
+			Spec:    &ResourceSpec{CpusPerRank: 1},
 		},
 	}
 	scriptPath, err := writeScript(SchedulerPBS, jobSpec, t.TempDir())
@@ -82,7 +82,7 @@ func TestPbsScriptMergesOneLog(t *testing.T) {
 				Command: "echo hi",
 				Specs: &ScriptSpecs{
 					Control: RuntimeConfig{WorkDir: t.TempDir(), Stdout: tc.stdout, Stderr: tc.stderr},
-					Spec:    &ResourceSpec{CpusPerTask: 1},
+					Spec:    &ResourceSpec{CpusPerRank: 1},
 				},
 			}
 			scriptPath, err := writeScript(SchedulerPBS, jobSpec, t.TempDir())
@@ -301,7 +301,7 @@ func TestPbsEmailScriptGeneration(t *testing.T) {
 						MailUser:     tt.mailUser,
 					},
 					Spec: &ResourceSpec{
-						CpusPerTask:  4,
+						CpusPerRank:  4,
 						MemPerNodeMB: 8000,
 						Time:         time.Hour,
 					},
@@ -384,8 +384,8 @@ echo "Running job"
 	if specs.Spec.Time != 2*time.Hour {
 		t.Errorf("Time = %v; want 2h", specs.Spec.Time)
 	}
-	if specs.Spec.CpusPerTask != 8 {
-		t.Errorf("CpusPerTask = %d; want 8", specs.Spec.CpusPerTask)
+	if specs.Spec.CpusPerRank != 8 {
+		t.Errorf("CpusPerRank = %d; want 8", specs.Spec.CpusPerRank)
 	}
 	if specs.Spec.MemPerNodeMB != 16*1024 {
 		t.Errorf("MemPerNodeMB = %d; want %d", specs.Spec.MemPerNodeMB, 16*1024)
@@ -432,7 +432,7 @@ func TestPbsResourceParsing(t *testing.T) {
 	tests := []struct {
 		name            string
 		lines           []string
-		wantCpusPerTask int
+		wantCpusPerRank int
 		wantMemMB       int64
 		wantTime        time.Duration
 		wantGpu         *GpuSpec
@@ -444,7 +444,7 @@ func TestPbsResourceParsing(t *testing.T) {
 				"#!/bin/bash",
 				"#PBS -l select=1:ncpus=4:mem=8gb",
 			},
-			wantCpusPerTask: 4,
+			wantCpusPerRank: 4,
 			wantMemMB:       8 * 1024,
 		},
 		{
@@ -453,7 +453,7 @@ func TestPbsResourceParsing(t *testing.T) {
 				"#!/bin/bash",
 				"#PBS -l walltime=02:30:00",
 			},
-			wantCpusPerTask: 1, // default
+			wantCpusPerRank: 1, // default
 			wantTime:        2*time.Hour + 30*time.Minute,
 		},
 		{
@@ -470,7 +470,7 @@ func TestPbsResourceParsing(t *testing.T) {
 				"#!/bin/bash",
 				"#PBS -l select=1:ncpus=4:mem=16gb:ngpus=2",
 			},
-			wantCpusPerTask: 4,
+			wantCpusPerRank: 4,
 			wantMemMB:       16 * 1024,
 			wantGpu:         &GpuSpec{Type: "gpu", Count: 2, Raw: "ngpus=2"},
 		},
@@ -491,7 +491,7 @@ func TestPbsResourceParsing(t *testing.T) {
 				"#PBS -l select=1:ncpus=16:mem=32gb",
 				"#PBS -l walltime=04:00:00",
 			},
-			wantCpusPerTask: 16,
+			wantCpusPerRank: 16,
 			wantMemMB:       32 * 1024,
 			wantTime:        4 * time.Hour,
 		},
@@ -505,7 +505,7 @@ func TestPbsResourceParsing(t *testing.T) {
 				"#PBS -m abe",
 				"#PBS -M user@example.com",
 			},
-			wantCpusPerTask: 8,
+			wantCpusPerRank: 8,
 			wantMemMB:       64 * 1024,
 			wantTime:        12 * time.Hour,
 			wantGpu:         &GpuSpec{Type: "gpu", Count: 4, Raw: "ngpus=4"},
@@ -516,7 +516,7 @@ func TestPbsResourceParsing(t *testing.T) {
 				"#!/bin/bash",
 				"#PBS -l select=1:ncpus=2:mem=4096mb",
 			},
-			wantCpusPerTask: 2,
+			wantCpusPerRank: 2,
 			wantMemMB:       4096,
 		},
 	}
@@ -546,8 +546,8 @@ func TestPbsResourceParsing(t *testing.T) {
 				t.Fatal("Spec is nil; want non-nil")
 			}
 
-			if specs.Spec.CpusPerTask != tt.wantCpusPerTask {
-				t.Errorf("CpusPerTask = %d; want %d", specs.Spec.CpusPerTask, tt.wantCpusPerTask)
+			if specs.Spec.CpusPerRank != tt.wantCpusPerRank {
+				t.Errorf("CpusPerRank = %d; want %d", specs.Spec.CpusPerRank, tt.wantCpusPerRank)
 			}
 			if tt.wantMemMB > 0 && specs.Spec.MemPerNodeMB != tt.wantMemMB {
 				t.Errorf("MemPerNodeMB = %d; want %d", specs.Spec.MemPerNodeMB, tt.wantMemMB)
@@ -624,8 +624,8 @@ echo "Running job"
 	if specs.Spec == nil {
 		t.Fatal("Spec is nil; want non-nil")
 	}
-	if specs.Spec.CpusPerTask != 4 {
-		t.Errorf("CpusPerTask = %d; want 4", specs.Spec.CpusPerTask)
+	if specs.Spec.CpusPerRank != 4 {
+		t.Errorf("CpusPerRank = %d; want 4", specs.Spec.CpusPerRank)
 	}
 	if specs.Spec.MemPerNodeMB != 8*1024 {
 		t.Errorf("MemPerNodeMB = %d; want %d", specs.Spec.MemPerNodeMB, 8*1024)
@@ -653,8 +653,8 @@ func TestPbsNodeTaskParsing(t *testing.T) {
 		name             string
 		lines            []string
 		wantNodes        int
-		wantTasksPerNode int
-		wantCpusPerTask  int
+		wantRanksPerNode int
+		wantCpusPerRank  int
 		wantUnparsed     bool
 	}{
 		{
@@ -664,8 +664,8 @@ func TestPbsNodeTaskParsing(t *testing.T) {
 				"#PBS -l select=4:ncpus=8:mpiprocs=2:mem=8gb",
 			},
 			wantNodes:        4,
-			wantTasksPerNode: 2,
-			wantCpusPerTask:  4, // ncpus(8) / mpiprocs(2) = 4 threads per task
+			wantRanksPerNode: 2,
+			wantCpusPerRank:  4, // ncpus(8) / mpiprocs(2) = 4 threads per task
 		},
 		{
 			name: "select without mpiprocs",
@@ -674,8 +674,8 @@ func TestPbsNodeTaskParsing(t *testing.T) {
 				"#PBS -l select=2:ncpus=4",
 			},
 			wantNodes:        2,
-			wantTasksPerNode: 1, // default, no mpiprocs
-			wantCpusPerTask:  4,
+			wantRanksPerNode: 1, // default, no mpiprocs
+			wantCpusPerRank:  4,
 		},
 		{
 			name: "nodes format",
@@ -692,8 +692,8 @@ func TestPbsNodeTaskParsing(t *testing.T) {
 				"#PBS -l select=1:ncpus=4:mem=16gb",
 			},
 			wantNodes:        1,
-			wantTasksPerNode: 1,
-			wantCpusPerTask:  4,
+			wantRanksPerNode: 1,
+			wantCpusPerRank:  4,
 		},
 		{
 			name: "defaults no resource directives",
@@ -702,8 +702,8 @@ func TestPbsNodeTaskParsing(t *testing.T) {
 				"#PBS -N testjob",
 			},
 			wantNodes:        1,
-			wantTasksPerNode: 0,
-			wantCpusPerTask:  1, // default
+			wantRanksPerNode: 0,
+			wantCpusPerRank:  1, // default
 		},
 		{
 			name: "select with mpiprocs and ngpus",
@@ -712,8 +712,8 @@ func TestPbsNodeTaskParsing(t *testing.T) {
 				"#PBS -l select=2:ncpus=16:mpiprocs=4:mem=32gb:ngpus=1",
 			},
 			wantNodes:        2,
-			wantTasksPerNode: 4,
-			wantCpusPerTask:  4, // ncpus(16) / mpiprocs(4) = 4 threads per task
+			wantRanksPerNode: 4,
+			wantCpusPerRank:  4, // ncpus(16) / mpiprocs(4) = 4 threads per task
 		},
 		{
 			name: "ncpus not divisible by mpiprocs: unparsed",
@@ -753,11 +753,11 @@ func TestPbsNodeTaskParsing(t *testing.T) {
 			if specs.Spec.Nodes != tt.wantNodes {
 				t.Errorf("Nodes = %d; want %d", specs.Spec.Nodes, tt.wantNodes)
 			}
-			if specs.Spec.TasksPerNode != tt.wantTasksPerNode {
-				t.Errorf("TasksPerNode = %d; want %d", specs.Spec.TasksPerNode, tt.wantTasksPerNode)
+			if specs.Spec.RanksPerNode != tt.wantRanksPerNode {
+				t.Errorf("RanksPerNode = %d; want %d", specs.Spec.RanksPerNode, tt.wantRanksPerNode)
 			}
-			if specs.Spec.CpusPerTask != tt.wantCpusPerTask {
-				t.Errorf("CpusPerTask = %d; want %d", specs.Spec.CpusPerTask, tt.wantCpusPerTask)
+			if specs.Spec.CpusPerRank != tt.wantCpusPerRank {
+				t.Errorf("CpusPerRank = %d; want %d", specs.Spec.CpusPerRank, tt.wantCpusPerRank)
 			}
 		})
 	}
@@ -767,11 +767,11 @@ func TestPbsMultiChunkParsing(t *testing.T) {
 	tests := []struct {
 		name             string
 		lines            []string
-		wantCpusPerTask  int
+		wantCpusPerRank  int
 		wantMemPerCpuMB  int64
 		wantNodes        int
-		wantNtasks       int
-		wantTasksPerNode int // Ceiling division for cross-scheduler translation
+		wantRanks        int
+		wantRanksPerNode int // Ceiling division for cross-scheduler translation
 		wantUnparsed     bool
 	}{
 		{
@@ -780,13 +780,13 @@ func TestPbsMultiChunkParsing(t *testing.T) {
 				"#!/bin/bash",
 				"#PBS -l select=2:ncpus=8:mpiprocs=2:mem=16gb+2:ncpus=8:mpiprocs=2:mem=16gb",
 			},
-			// CpusPerTask: 8/2=4; MemPerCpuMB: 16*1024/8=2048; Nodes: 2+2=4; Ntasks: 4+4=8
-			// TasksPerNode: (8+4-1)/4 = 2 (ceiling = exact for uniform)
-			wantCpusPerTask:  4,
+			// CpusPerRank: 8/2=4; MemPerCpuMB: 16*1024/8=2048; Nodes: 2+2=4; Ranks: 4+4=8
+			// RanksPerNode: (8+4-1)/4 = 2 (ceiling = exact for uniform)
+			wantCpusPerRank:  4,
 			wantMemPerCpuMB:  2048,
 			wantNodes:        4,
-			wantNtasks:       8,
-			wantTasksPerNode: 2,
+			wantRanks:        8,
+			wantRanksPerNode: 2,
 		},
 		{
 			name: "uniform mpiprocs no mem",
@@ -794,24 +794,24 @@ func TestPbsMultiChunkParsing(t *testing.T) {
 				"#!/bin/bash",
 				"#PBS -l select=2:ncpus=8:mpiprocs=2+2:ncpus=8:mpiprocs=2",
 			},
-			// TasksPerNode: (8+4-1)/4 = 2
-			wantCpusPerTask:  4,
+			// RanksPerNode: (8+4-1)/4 = 2
+			wantCpusPerRank:  4,
 			wantNodes:        4,
-			wantNtasks:       8,
-			wantTasksPerNode: 2,
+			wantRanks:        8,
+			wantRanksPerNode: 2,
 		},
 		{
-			name: "non-uniform mpiprocs same CpusPerTask no mem",
+			name: "non-uniform mpiprocs same CpusPerRank no mem",
 			lines: []string{
 				"#!/bin/bash",
 				"#PBS -l select=2:ncpus=4:mpiprocs=2+1:ncpus=8:mpiprocs=4",
 			},
-			// CpusPerTask: 4/2=2 and 8/4=2 (uniform); Nodes: 2+1=3; Ntasks: 4+4=8
-			// TasksPerNode: (8+3-1)/3 = 3 (ceiling, non-uniform)
-			wantCpusPerTask:  2,
+			// CpusPerRank: 4/2=2 and 8/4=2 (uniform); Nodes: 2+1=3; Ranks: 4+4=8
+			// RanksPerNode: (8+3-1)/3 = 3 (ceiling, non-uniform)
+			wantCpusPerRank:  2,
 			wantNodes:        3,
-			wantNtasks:       8,
-			wantTasksPerNode: 3,
+			wantRanks:        8,
+			wantRanksPerNode: 3,
 		},
 		{
 			name: "non-uniform mem per cpu: unparsed",
@@ -823,12 +823,12 @@ func TestPbsMultiChunkParsing(t *testing.T) {
 			wantUnparsed: true,
 		},
 		{
-			name: "non-uniform CpusPerTask: unparsed",
+			name: "non-uniform CpusPerRank: unparsed",
 			lines: []string{
 				"#!/bin/bash",
 				"#PBS -l select=1:ncpus=8:mpiprocs=2+1:ncpus=2:mpiprocs=1",
 			},
-			// CpusPerTask: 8/2=4 vs 2/1=2 (non-uniform) → unparsed
+			// CpusPerRank: 8/2=4 vs 2/1=2 (non-uniform) → unparsed
 			wantUnparsed: true,
 		},
 		{
@@ -846,12 +846,12 @@ func TestPbsMultiChunkParsing(t *testing.T) {
 				"#!/bin/bash",
 				"#PBS -l select=1:ncpus=8:mpiprocs=2+2:ncpus=8:mpiprocs=2+1:ncpus=8:mpiprocs=2",
 			},
-			// Nodes: 1+2+1=4; Ntasks: 2+4+2=8
-			// TasksPerNode: (8+4-1)/4 = 2 (ceiling = exact for uniform)
-			wantCpusPerTask:  4,
+			// Nodes: 1+2+1=4; Ranks: 2+4+2=8
+			// RanksPerNode: (8+4-1)/4 = 2 (ceiling = exact for uniform)
+			wantCpusPerRank:  4,
 			wantNodes:        4,
-			wantNtasks:       8,
-			wantTasksPerNode: 2,
+			wantRanks:        8,
+			wantRanksPerNode: 2,
 		},
 	}
 
@@ -880,8 +880,8 @@ func TestPbsMultiChunkParsing(t *testing.T) {
 				t.Fatal("Spec is nil; want non-nil")
 			}
 
-			if specs.Spec.CpusPerTask != tt.wantCpusPerTask {
-				t.Errorf("CpusPerTask = %d; want %d", specs.Spec.CpusPerTask, tt.wantCpusPerTask)
+			if specs.Spec.CpusPerRank != tt.wantCpusPerRank {
+				t.Errorf("CpusPerRank = %d; want %d", specs.Spec.CpusPerRank, tt.wantCpusPerRank)
 			}
 			if specs.Spec.MemPerCpuMB != tt.wantMemPerCpuMB {
 				t.Errorf("MemPerCpuMB = %d; want %d", specs.Spec.MemPerCpuMB, tt.wantMemPerCpuMB)
@@ -889,11 +889,11 @@ func TestPbsMultiChunkParsing(t *testing.T) {
 			if specs.Spec.Nodes != tt.wantNodes {
 				t.Errorf("Nodes = %d; want %d", specs.Spec.Nodes, tt.wantNodes)
 			}
-			if specs.Spec.Ntasks != tt.wantNtasks {
-				t.Errorf("Ntasks = %d; want %d", specs.Spec.Ntasks, tt.wantNtasks)
+			if specs.Spec.Ranks != tt.wantRanks {
+				t.Errorf("Ranks = %d; want %d", specs.Spec.Ranks, tt.wantRanks)
 			}
-			if specs.Spec.TasksPerNode != tt.wantTasksPerNode {
-				t.Errorf("TasksPerNode = %d; want %d (ceiling for cross-scheduler translation)", specs.Spec.TasksPerNode, tt.wantTasksPerNode)
+			if specs.Spec.RanksPerNode != tt.wantRanksPerNode {
+				t.Errorf("RanksPerNode = %d; want %d (ceiling for cross-scheduler translation)", specs.Spec.RanksPerNode, tt.wantRanksPerNode)
 			}
 		})
 	}
@@ -977,8 +977,8 @@ func TestPbsJobResources(t *testing.T) {
 		if res == nil {
 			t.Fatal("expected non-nil")
 		}
-		if res.CpusPerTask != 8 {
-			t.Errorf("CpusPerTask = %d; want 8", res.CpusPerTask)
+		if res.CpusPerRank != 8 {
+			t.Errorf("CpusPerRank = %d; want 8", res.CpusPerRank)
 		}
 		if res.Gpu == nil || res.Gpu.Count != 3 {
 			t.Errorf("Gpu.Count = %v; want 3", res.Gpu)
@@ -994,8 +994,8 @@ func TestPbsJobResources(t *testing.T) {
 		if res == nil {
 			t.Fatal("expected non-nil")
 		}
-		if res.CpusPerTask != 12 {
-			t.Errorf("CpusPerTask = %d; want 12", res.CpusPerTask)
+		if res.CpusPerRank != 12 {
+			t.Errorf("CpusPerRank = %d; want 12", res.CpusPerRank)
 		}
 	})
 
@@ -1008,8 +1008,8 @@ func TestPbsJobResources(t *testing.T) {
 		if res == nil {
 			t.Fatal("expected non-nil")
 		}
-		if res.CpusPerTask != 4 {
-			t.Errorf("CpusPerTask = %d; want 4", res.CpusPerTask)
+		if res.CpusPerRank != 4 {
+			t.Errorf("CpusPerRank = %d; want 4", res.CpusPerRank)
 		}
 		if res.MemPerNodeMB != 0 {
 			t.Errorf("MemPerNodeMB should be 0 (not set), got %d", res.MemPerNodeMB)
@@ -1029,8 +1029,8 @@ func TestPbsJobResources(t *testing.T) {
 		if res == nil {
 			t.Fatal("expected non-nil")
 		}
-		if res.CpusPerTask != 0 {
-			t.Errorf("CpusPerTask should be 0 for invalid value, got %d", res.CpusPerTask)
+		if res.CpusPerRank != 0 {
+			t.Errorf("CpusPerRank should be 0 for invalid value, got %d", res.CpusPerRank)
 		}
 		if res.MemPerNodeMB != 0 {
 			t.Errorf("MemPerNodeMB should be 0 for negative value, got %d", res.MemPerNodeMB)
@@ -1105,7 +1105,7 @@ func TestPbsOldStyleResourceUnparsed(t *testing.T) {
 }
 
 // TestPbsNonUniformMpiScriptGen tests the job script of non-uniform MPI distributions
-// where Ntasks % Nodes != 0. The scheduler should emit two select= chunks.
+// where Ranks % Nodes != 0. The scheduler should emit two select= chunks.
 func TestPbsNonUniformMpiScriptGen(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -1117,8 +1117,8 @@ func TestPbsNonUniformMpiScriptGen(t *testing.T) {
 			name: "non-uniform with MemPerNodeMB: two chunks same mem",
 			spec: &ResourceSpec{
 				Nodes:        4,
-				Ntasks:       14,
-				CpusPerTask:  2,
+				Ranks:        14,
+				CpusPerRank:  2,
 				MemPerNodeMB: 16384,
 			},
 			// ceil(14/4)=4 → 3 full nodes and one with 2 ranks
@@ -1128,8 +1128,8 @@ func TestPbsNonUniformMpiScriptGen(t *testing.T) {
 			name: "non-uniform with MemPerCpuMB: derived mem differs per chunk",
 			spec: &ResourceSpec{
 				Nodes:       4,
-				Ntasks:      14,
-				CpusPerTask: 2,
+				Ranks:       14,
+				CpusPerRank: 2,
 				MemPerCpuMB: 2048,
 			},
 			// full chunk: mem=2048*8=16384mb; remainder: mem=2048*4=8192mb
@@ -1139,8 +1139,8 @@ func TestPbsNonUniformMpiScriptGen(t *testing.T) {
 			name: "non-uniform no mem: two chunks without mem",
 			spec: &ResourceSpec{
 				Nodes:       4,
-				Ntasks:      14,
-				CpusPerTask: 2,
+				Ranks:       14,
+				CpusPerRank: 2,
 			},
 			wantSelect: "select=3:ncpus=8:mpiprocs=4:ompthreads=2+1:ncpus=4:mpiprocs=2:ompthreads=2",
 		},
@@ -1148,8 +1148,8 @@ func TestPbsNonUniformMpiScriptGen(t *testing.T) {
 			name: "the ranks of the remainder nodes add up: 9 ranks over 6 nodes",
 			spec: &ResourceSpec{
 				Nodes:       6,
-				Ntasks:      9,
-				CpusPerTask: 2,
+				Ranks:       9,
+				CpusPerRank: 2,
 			},
 			// 3 nodes of 2 ranks, then 3 nodes of 1 rank
 			wantSelect: "select=3:ncpus=4:mpiprocs=2:ompthreads=2+3:ncpus=2",
@@ -1158,8 +1158,8 @@ func TestPbsNonUniformMpiScriptGen(t *testing.T) {
 			name: "no node is left empty: 4 ranks over 3 nodes",
 			spec: &ResourceSpec{
 				Nodes:       3,
-				Ntasks:      4,
-				CpusPerTask: 1,
+				Ranks:       4,
+				CpusPerRank: 1,
 			},
 			wantSelect: "select=1:ncpus=2:mpiprocs=2:ompthreads=1+2:ncpus=1",
 		},
@@ -1167,29 +1167,29 @@ func TestPbsNonUniformMpiScriptGen(t *testing.T) {
 			name: "fewer ranks than nodes: only the nodes with a rank",
 			spec: &ResourceSpec{
 				Nodes:       4,
-				Ntasks:      3,
-				CpusPerTask: 1,
+				Ranks:       3,
+				CpusPerRank: 1,
 			},
 			wantSelect: "select=3:ncpus=1",
 		},
 		{
-			name: "uniform Ntasks divisible by Nodes: single chunk (inferred tasksPerNode)",
+			name: "uniform Ranks divisible by Nodes: single chunk (inferred ranksPerNode)",
 			spec: &ResourceSpec{
 				Nodes:        4,
-				Ntasks:       12,
-				CpusPerTask:  2,
+				Ranks:        12,
+				CpusPerRank:  2,
 				MemPerNodeMB: 8192,
 			},
-			// 12%4==0 → tasksPerNode=3 inferred
+			// 12%4==0 → ranksPerNode=3 inferred
 			// single chunk: select=4:ncpus=6:mpiprocs=3:ompthreads=2:mem=8192mb
 			wantSelect: "select=4:ncpus=6:mpiprocs=3:ompthreads=2:mem=8192mb",
 		},
 		{
-			name: "GPU with non-uniform Ntasks: error",
+			name: "GPU with non-uniform Ranks: error",
 			spec: &ResourceSpec{
 				Nodes:       4,
-				Ntasks:      14,
-				CpusPerTask: 2,
+				Ranks:       14,
+				CpusPerRank: 2,
 				Gpu:         &GpuSpec{Type: "gpu", Count: 1},
 			},
 			wantErr: true,
@@ -1241,10 +1241,10 @@ func TestPbsRanksWithoutNodes(t *testing.T) {
 		want string
 		err  bool
 	}{
-		{"memory of the node figure", ResourceSpec{Ntasks: 4, CpusPerTask: 1, MemPerNodeMB: 2048}, "#PBS -l select=4:ncpus=1:mem=2048mb\n", false},
-		{"memory per CPU", ResourceSpec{Ntasks: 4, CpusPerTask: 2, MemPerCpuMB: 1024}, "#PBS -l select=4:ncpus=2:mem=2048mb\n", false},
-		{"exclusive", ResourceSpec{Ntasks: 2, CpusPerTask: 1, Exclusive: true}, "#PBS -l select=2:ncpus=1\n#PBS -l place=excl\n", false},
-		{"GPU", ResourceSpec{Ntasks: 4, CpusPerTask: 1, Gpu: &GpuSpec{Type: "gpu", Count: 1}}, "", true},
+		{"memory of the node figure", ResourceSpec{Ranks: 4, CpusPerRank: 1, MemPerNodeMB: 2048}, "#PBS -l select=4:ncpus=1:mem=2048mb\n", false},
+		{"memory per CPU", ResourceSpec{Ranks: 4, CpusPerRank: 2, MemPerCpuMB: 1024}, "#PBS -l select=4:ncpus=2:mem=2048mb\n", false},
+		{"exclusive", ResourceSpec{Ranks: 2, CpusPerRank: 1, Exclusive: true}, "#PBS -l select=2:ncpus=1\n#PBS -l place=excl\n", false},
+		{"GPU", ResourceSpec{Ranks: 4, CpusPerRank: 1, Gpu: &GpuSpec{Type: "gpu", Count: 1}}, "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rs := tc.rs
@@ -1277,14 +1277,14 @@ func TestPbsMultiChunkMemory(t *testing.T) {
 		selectBody      string
 		wantUnparsed    bool
 		wantNodes       int
-		wantCpusPerTask int
+		wantCpusPerRank int
 		wantPerCpuMB    int64
 		wantPerNodeMB   int64
 	}{
-		{name: "same per node, different per CPU", selectBody: "3:ncpus=8:mpiprocs=4:mem=16384mb+1:ncpus=4:mpiprocs=2:mem=16384mb", wantNodes: 4, wantCpusPerTask: 2, wantPerNodeMB: 16384},
-		{name: "same per CPU, different per node", selectBody: "3:ncpus=8:mpiprocs=4:mem=16384mb+1:ncpus=4:mpiprocs=2:mem=8192mb", wantNodes: 4, wantCpusPerTask: 2, wantPerCpuMB: 2048},
-		{name: "identical chunks", selectBody: "2:ncpus=8:mpiprocs=2:mem=16gb+2:ncpus=8:mpiprocs=2:mem=16gb", wantNodes: 4, wantCpusPerTask: 4, wantPerCpuMB: 2048},
-		{name: "no memory", selectBody: "3:ncpus=8:mpiprocs=4+1:ncpus=4:mpiprocs=2", wantNodes: 4, wantCpusPerTask: 2},
+		{name: "same per node, different per CPU", selectBody: "3:ncpus=8:mpiprocs=4:mem=16384mb+1:ncpus=4:mpiprocs=2:mem=16384mb", wantNodes: 4, wantCpusPerRank: 2, wantPerNodeMB: 16384},
+		{name: "same per CPU, different per node", selectBody: "3:ncpus=8:mpiprocs=4:mem=16384mb+1:ncpus=4:mpiprocs=2:mem=8192mb", wantNodes: 4, wantCpusPerRank: 2, wantPerCpuMB: 2048},
+		{name: "identical chunks", selectBody: "2:ncpus=8:mpiprocs=2:mem=16gb+2:ncpus=8:mpiprocs=2:mem=16gb", wantNodes: 4, wantCpusPerRank: 4, wantPerCpuMB: 2048},
+		{name: "no memory", selectBody: "3:ncpus=8:mpiprocs=4+1:ncpus=4:mpiprocs=2", wantNodes: 4, wantCpusPerRank: 2},
 		{name: "different both ways", selectBody: "2:ncpus=8:mpiprocs=2:mem=16gb+2:ncpus=8:mpiprocs=2:mem=32gb", wantUnparsed: true},
 		{name: "memory in one chunk only", selectBody: "3:ncpus=8:mpiprocs=4:mem=16384mb+1:ncpus=4:mpiprocs=2", wantUnparsed: true},
 	}
@@ -1309,11 +1309,11 @@ func TestPbsMultiChunkMemory(t *testing.T) {
 			if got == nil {
 				t.Fatal("unparsed; want a parsed spec")
 			}
-			if got.Nodes != tt.wantNodes || got.CpusPerTask != tt.wantCpusPerTask ||
+			if got.Nodes != tt.wantNodes || got.CpusPerRank != tt.wantCpusPerRank ||
 				got.MemPerCpuMB != tt.wantPerCpuMB || got.MemPerNodeMB != tt.wantPerNodeMB {
-				t.Errorf("Nodes = %d, CpusPerTask = %d, MemPerCpuMB = %d, MemPerNodeMB = %d; want %d, %d, %d, %d",
-					got.Nodes, got.CpusPerTask, got.MemPerCpuMB, got.MemPerNodeMB,
-					tt.wantNodes, tt.wantCpusPerTask, tt.wantPerCpuMB, tt.wantPerNodeMB)
+				t.Errorf("Nodes = %d, CpusPerRank = %d, MemPerCpuMB = %d, MemPerNodeMB = %d; want %d, %d, %d, %d",
+					got.Nodes, got.CpusPerRank, got.MemPerCpuMB, got.MemPerNodeMB,
+					tt.wantNodes, tt.wantCpusPerRank, tt.wantPerCpuMB, tt.wantPerNodeMB)
 			}
 		})
 	}
@@ -1331,7 +1331,7 @@ func TestPbsUnevenSelectRoundTrip(t *testing.T) {
 	} {
 		t.Run(mem.name, func(t *testing.T) {
 			rs := mem.rs
-			rs.Nodes, rs.Ntasks, rs.CpusPerTask = 4, 14, 2
+			rs.Nodes, rs.Ranks, rs.CpusPerRank = 4, 14, 2
 			jobSpec := &JobSpec{
 				Name:    "uneven",
 				Command: "mpirun ./app",
@@ -1349,7 +1349,7 @@ func TestPbsUnevenSelectRoundTrip(t *testing.T) {
 			if got == nil {
 				t.Fatal("the generated select does not parse")
 			}
-			if got.Nodes != rs.Nodes || got.Ntasks != rs.Ntasks || got.CpusPerTask != rs.CpusPerTask ||
+			if got.Nodes != rs.Nodes || got.Ranks != rs.Ranks || got.CpusPerRank != rs.CpusPerRank ||
 				got.MemPerCpuMB != rs.MemPerCpuMB || got.MemPerNodeMB != rs.MemPerNodeMB {
 				t.Errorf("read back %+v; wrote %+v", got, rs)
 			}

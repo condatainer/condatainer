@@ -132,7 +132,7 @@ func (span lsfSpanInfo) setMemory(rs *ResourceSpec, hasN bool) {
 	case hasN && per == "task":
 		rs.MemPerCpuMB, rs.MemPerNodeMB = span.memMB/cpus, 0
 	case hasN && per == "job" && rs.Nodes == 0:
-		all := cpus * int64(max(rs.Ntasks, 1))
+		all := cpus * int64(max(rs.Ranks, 1))
 		rs.MemPerCpuMB, rs.MemPerNodeMB = (span.memMB+all-1)/all, 0
 	case hasN && per == "job":
 		rs.MemPerNodeMB = (span.memMB + int64(rs.Nodes) - 1) / int64(rs.Nodes)
@@ -150,8 +150,8 @@ var lsfAffinityRe = regexp.MustCompile(`affinity\[core\((\d+)\)\]`)
 func parseLsfResources(directives []string) (*ResourceSpec, []string, error) {
 	defaults := GetSpecDefaults()
 	rs := &ResourceSpec{
-		CpusPerTask:  defaults.CpusPerTask,
-		TasksPerNode: defaults.TasksPerNode,
+		CpusPerRank:  defaults.CpusPerRank,
+		RanksPerNode: defaults.RanksPerNode,
 		Nodes:        defaults.Nodes,
 		MemPerNodeMB: defaults.MemPerNodeMB,
 		Time:         defaults.Time,
@@ -216,38 +216,38 @@ func parseLsfResources(directives []string) (*ResourceSpec, []string, error) {
 			if span.cores > 0 {
 				// Hybrid single-node: -n is number of processes; affinity[core(T)] is CPUs per process.
 				// slot = one process = T cores; -n M → M processes × T cores on one node.
-				rs.Ntasks = rawN
-				rs.TasksPerNode = rawN
-				rs.CpusPerTask = span.cores
+				rs.Ranks = rawN
+				rs.RanksPerNode = rawN
+				rs.CpusPerRank = span.cores
 			} else {
 				// OpenMP single-node: slot = one core; -n N means N CPU slots (cores).
 				// 1 process uses all N cores. The site decides whether rusage[mem=X] is for each core or for the host.
-				rs.Ntasks = 1
-				rs.TasksPerNode = 1
-				rs.CpusPerTask = rawN
+				rs.Ranks = 1
+				rs.RanksPerNode = 1
+				rs.CpusPerRank = rawN
 			}
 		case span.ptile > 0:
-			// MPI (±OpenMP): -n is total tasks; ptile is tasks per node.
+			// MPI (±OpenMP): -n is the ranks; ptile is the ranks per node.
 			// Use ceiling division to calculate nodes when not evenly divisible.
-			rs.Ntasks = rawN
-			rs.TasksPerNode = span.ptile
+			rs.Ranks = rawN
+			rs.RanksPerNode = span.ptile
 			rs.Nodes = (rawN + span.ptile - 1) / span.ptile // ceiling division
 			if span.cores > 0 {
-				rs.CpusPerTask = span.cores // MPI+OpenMP: affinity sets thread count
+				rs.CpusPerRank = span.cores // MPI+OpenMP: affinity sets thread count
 			} else {
-				rs.CpusPerTask = 1 // pure MPI: single-threaded tasks
+				rs.CpusPerRank = 1 // pure MPI: single-threaded ranks
 			}
 		default:
-			// No span: -n is total tasks, free distribution (no ptile constraint).
-			// Nodes=0 and TasksPerNode=0 signal "unspecified" — generation omits span.
+			// No span: -n is the ranks, free distribution (no ptile constraint).
+			// Nodes=0 and RanksPerNode=0 signal "unspecified" — generation omits span.
 			// affinity[core(T)] without ptile → hybrid free-dist; otherwise pure MPI.
 			rs.Nodes = 0
-			rs.Ntasks = rawN
-			rs.TasksPerNode = 0
+			rs.Ranks = rawN
+			rs.RanksPerNode = 0
 			if span.cores > 0 {
-				rs.CpusPerTask = span.cores // affinity[core(T)] without ptile → hybrid
+				rs.CpusPerRank = span.cores // affinity[core(T)] without ptile → hybrid
 			} else {
-				rs.CpusPerTask = 1 // pure MPI
+				rs.CpusPerRank = 1 // pure MPI
 			}
 		}
 	}
@@ -533,72 +533,72 @@ func lsfDirectives(job *JobSpec) ([]string, error) {
 
 		// The memory of a slot, which is what -M limits.
 		// Ceiling-divide per-node MB by slotsPerNode to get per-slot MB.
-		// MPI jobs: slot = one rank (slotsPerNode = TasksPerNode).
-		// OpenMP / single-node / no-span: slot = one CPU (slotsPerNode = CpusPerTask).
-		// isMPI = GetNtasks() > 1 (uses Ntasks if set, else Nodes×TasksPerNode, min 1).
+		// MPI jobs: slot = one rank (slotsPerNode = RanksPerNode).
+		// OpenMP / single-node / no-span: slot = one CPU (slotsPerNode = CpusPerRank).
+		// isMPI = GetRanks() > 1 (uses Ranks if set, else Nodes×RanksPerNode, min 1).
 		// Three generation paths:
 		//   !isMPI                     → OpenMP: span[hosts=1]
-		//   isMPI && TasksPerNode > 0  → MPI/Hybrid with known ptile: span[ptile=M]
-		//   isMPI && TasksPerNode == 0 → free distribution: no span, just -n Ntasks
+		//   isMPI && RanksPerNode > 0  → MPI/Hybrid with known ptile: span[ptile=M]
+		//   isMPI && RanksPerNode == 0 → free distribution: no span, just -n Ranks
 		isMPI := rs.IsMPI()
-		// Calculate TasksPerNode when both Nodes and Ntasks are set but TasksPerNode is not
-		tasksPerNode := rs.TasksPerNode
-		if tasksPerNode == 0 && rs.Nodes > 0 && rs.GetNtasks() > 0 {
-			// Use ceiling to ensure all tasks fit
-			tasksPerNode = (rs.GetNtasks() + rs.Nodes - 1) / rs.Nodes
+		// Calculate RanksPerNode when both Nodes and Ranks are set but RanksPerNode is not
+		ranksPerNode := rs.RanksPerNode
+		if ranksPerNode == 0 && rs.Nodes > 0 && rs.GetRanks() > 0 {
+			// Use ceiling to ensure all ranks fit
+			ranksPerNode = (rs.GetRanks() + rs.Nodes - 1) / rs.Nodes
 		}
 
 		// Per-slot memory (MB) = MemPerCpuMB × affinity_cores.
-		// Hybrid uses affinity[core(CpusPerTask)]; all other cases affinity_cores = 1.
+		// Hybrid uses affinity[core(CpusPerRank)]; all other cases affinity_cores = 1.
 		var memPerSlotMB int64
 		if rs.MemPerCpuMB > 0 {
 			cpuPerSlot := 1
-			if isMPI && rs.CpusPerTask > 1 {
-				cpuPerSlot = rs.CpusPerTask
+			if isMPI && rs.CpusPerRank > 1 {
+				cpuPerSlot = rs.CpusPerRank
 			}
 			memPerSlotMB = rs.MemPerCpuMB * int64(cpuPerSlot)
 		} else if rs.MemPerNodeMB > 0 {
 			// Per-node → per-slot: divide by slotsPerNode.
-			// Use calculated tasksPerNode if available; otherwise fall back to slotsPerNode=1.
+			// Use calculated ranksPerNode if available; otherwise fall back to slotsPerNode=1.
 			slotsPerNode := 1
 			if isMPI {
-				if tasksPerNode > 0 {
-					slotsPerNode = tasksPerNode
+				if ranksPerNode > 0 {
+					slotsPerNode = ranksPerNode
 				}
 			} else {
-				if rs.CpusPerTask > 0 {
-					slotsPerNode = rs.CpusPerTask
+				if rs.CpusPerRank > 0 {
+					slotsPerNode = rs.CpusPerRank
 				}
 			}
 			memPerSlotMB = (rs.MemPerNodeMB + int64(slotsPerNode) - 1) / int64(slotsPerNode)
 		}
 		memStr := ""
 		if memPerSlotMB > 0 {
-			memStr = fmt.Sprintf(" rusage[mem=%s]", lsfMemoryRequest(rs, isMPI, tasksPerNode, memPerSlotMB))
+			memStr = fmt.Sprintf(" rusage[mem=%s]", lsfMemoryRequest(rs, isMPI, ranksPerNode, memPerSlotMB))
 		}
 
 		switch {
 		case !isMPI:
 			// OpenMP / single-node: -n = total CPUs; span[hosts=1]
-			if rs.CpusPerTask > 0 {
-				d.add("-n %d", rs.CpusPerTask)
+			if rs.CpusPerRank > 0 {
+				d.add("-n %d", rs.CpusPerRank)
 			}
 			d.add("-R \"span[hosts=1]%s\"", memStr)
-		case tasksPerNode > 0:
-			// MPI/Hybrid with known tasks-per-node: span[ptile=M]
-			d.add("-n %d", rs.GetNtasks())
-			if rs.CpusPerTask > 1 {
+		case ranksPerNode > 0:
+			// MPI/Hybrid with known ranks per node: span[ptile=M]
+			d.add("-n %d", rs.GetRanks())
+			if rs.CpusPerRank > 1 {
 				d.add("-R \"span[ptile=%d] affinity[core(%d)]%s\"",
-					tasksPerNode, rs.CpusPerTask, memStr)
+					ranksPerNode, rs.CpusPerRank, memStr)
 			} else {
-				d.add("-R \"span[ptile=%d]%s\"", tasksPerNode, memStr)
+				d.add("-R \"span[ptile=%d]%s\"", ranksPerNode, memStr)
 			}
 		default:
-			// MPI/Hybrid, free distribution: no Nodes specified, only Ntasks
-			d.add("-n %d", rs.GetNtasks())
+			// MPI/Hybrid, free distribution: no Nodes specified, only Ranks
+			d.add("-n %d", rs.GetRanks())
 			rStr := ""
-			if rs.CpusPerTask > 1 {
-				rStr = fmt.Sprintf("affinity[core(%d)]%s", rs.CpusPerTask, memStr)
+			if rs.CpusPerRank > 1 {
+				rStr = fmt.Sprintf("affinity[core(%d)]%s", rs.CpusPerRank, memStr)
 			} else {
 				rStr = strings.TrimSpace(memStr)
 			}
@@ -631,9 +631,9 @@ func lsfDirectives(job *JobSpec) ([]string, error) {
 			if enforcement != lsfMemEnforcementNone {
 				mBase := memPerSlotMB
 				if enforcement == lsfMemEnforcementPerJob {
-					totalSlots := int64(rs.GetNtasks())
+					totalSlots := int64(rs.GetRanks())
 					if !isMPI {
-						totalSlots = int64(rs.CpusPerTask)
+						totalSlots = int64(rs.CpusPerRank)
 					}
 					if totalSlots <= 0 {
 						totalSlots = 1
@@ -651,17 +651,17 @@ func lsfDirectives(job *JobSpec) ([]string, error) {
 
 // lsfMemoryRequest is the value of rusage[mem=], in the terms of the site: for each task, or for each host.
 //   - Tasks that LSF spreads as it likes have no known number on a host, so theirs says /task.
-func lsfMemoryRequest(rs *ResourceSpec, isMPI bool, tasksPerNode int, perSlotMB int64) string {
-	slots := rs.CpusPerTask
+func lsfMemoryRequest(rs *ResourceSpec, isMPI bool, ranksPerNode int, perSlotMB int64) string {
+	slots := rs.CpusPerRank
 	if isMPI {
-		slots = tasksPerNode
+		slots = ranksPerNode
 	}
 	switch {
 	case lsfReservesPerTask():
 		return fmt.Sprintf("%dMB", perSlotMB)
 	case rs.MemPerCpuMB == 0:
 		return fmt.Sprintf("%dMB", rs.MemPerNodeMB)
-	case isMPI && tasksPerNode == 0:
+	case isMPI && ranksPerNode == 0:
 		return fmt.Sprintf("%dMB/task", perSlotMB)
 	}
 	return fmt.Sprintf("%dMB", perSlotMB*int64(max(slots, 1)))
@@ -737,7 +737,7 @@ func formatLsfTime(d time.Duration) string {
 }
 
 // lsfJobResources reads the allocated resources from LSF environment variables.
-//   - CpusPerTask is not set. The slot count does not tell one rank with 4 CPUs from 4 ranks with one.
+//   - CpusPerRank is not set. The slot count does not tell one rank with 4 CPUs from 4 ranks with one.
 //   - LSF sets no variable with a running job's memory, so it is not set.
 //   - A job CondaTainer submitted also exports its geometry, which CurrentJobResources reads first.
 //   - https://www.ibm.com/docs/en/spectrum-lsf/10.1.0?topic=variables-environment-set-job-execution

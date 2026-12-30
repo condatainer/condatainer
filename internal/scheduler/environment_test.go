@@ -72,7 +72,7 @@ func TestSlurmSubmitRepeatsExportOnTheCommandLine(t *testing.T) {
 		Command: "echo hello",
 		Specs: &ScriptSpecs{
 			RemainingFlags: []string{"--export=NONE,FOO=bar"},
-			Spec:           &ResourceSpec{CpusPerTask: 1},
+			Spec:           &ResourceSpec{CpusPerRank: 1},
 		},
 	}
 	scriptPath, err := writeScript(SchedulerSLURM, jobSpec, t.TempDir())
@@ -102,7 +102,7 @@ func TestPbsScriptCarriesTheEnvironment(t *testing.T) {
 			jobSpec := &JobSpec{
 				Name:    "test/job",
 				Command: "echo hello",
-				Specs:   &ScriptSpecs{RemainingFlags: flags, Spec: &ResourceSpec{CpusPerTask: 1}},
+				Specs:   &ScriptSpecs{RemainingFlags: flags, Spec: &ResourceSpec{CpusPerRank: 1}},
 			}
 			scriptPath, err := writeScript(SchedulerPBS, jobSpec, t.TempDir())
 			if err != nil {

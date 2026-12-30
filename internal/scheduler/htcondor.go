@@ -247,8 +247,8 @@ func parseHTCondorResources(directives []string) (*ResourceSpec, []string, error
 	defaults := GetSpecDefaults()
 	rs := &ResourceSpec{
 		Nodes:        1, // HTCondor is inherently single-node
-		TasksPerNode: 1,
-		CpusPerTask:  defaults.CpusPerTask,
+		RanksPerNode: 1,
+		CpusPerRank:  defaults.CpusPerRank,
 		MemPerNodeMB: defaults.MemPerNodeMB,
 		Time:         defaults.Time,
 	}
@@ -272,7 +272,7 @@ func parseHTCondorResources(directives []string) (*ResourceSpec, []string, error
 			if err != nil {
 				return nil, directives, directiveError(flag, err)
 			}
-			rs.CpusPerTask = n
+			rs.CpusPerRank = n
 
 		case "request_memory":
 			mem, err := parseHTCondorMemory(value)
@@ -333,10 +333,10 @@ func htcondorFullEnv(flags []string) []string {
 
 // htcondorSpec is what an HTCondor job exports: always one rank on one node, with the memory of that rank.
 func htcondorSpec(rs *ResourceSpec) *ResourceSpec {
-	one := &ResourceSpec{Nodes: 1, TasksPerNode: 1}
+	one := &ResourceSpec{Nodes: 1, RanksPerNode: 1}
 	if rs != nil {
-		one.CpusPerTask = rs.CpusPerTask
-		one.MemPerNodeMB = rs.GetMemPerTaskMB()
+		one.CpusPerRank = rs.CpusPerRank
+		one.MemPerNodeMB = rs.GetMemPerRankMB()
 	}
 	return one
 }
@@ -413,11 +413,11 @@ func htcondorSubmitFile(job *JobSpec, script string) []byte {
 
 	// Resource directives -- only when Spec is available
 	if specs.Spec != nil {
-		if specs.Spec.CpusPerTask > 0 {
-			fmt.Fprintf(w, "request_cpus = %d\n", specs.Spec.CpusPerTask)
+		if specs.Spec.CpusPerRank > 0 {
+			fmt.Fprintf(w, "request_cpus = %d\n", specs.Spec.CpusPerRank)
 		}
 		// The one rank's memory, whether the spec gave it per node or per CPU.
-		if mem := specs.Spec.GetMemPerTaskMB(); mem > 0 {
+		if mem := specs.Spec.GetMemPerRankMB(); mem > 0 {
 			fmt.Fprintf(w, "request_memory = %d\n", mem)
 		}
 		if specs.Spec.Gpu != nil && specs.Spec.Gpu.Count > 0 {
@@ -470,7 +470,7 @@ func htcondorSubmitFile(job *JobSpec, script string) []byte {
 //   - HTCondor sets no variable with the request. The job ad holds it.
 //   - CpusProvisioned and MemoryProvisioned (MiB) are what the slot gave, which may be more than requested. RequestCpus and RequestMemory are read without them.
 //   - The GPUs are GpusProvisioned (jobGpuCount).
-//   - A vanilla job is one rank on one node, so Nodes and TasksPerNode are not set.
+//   - A vanilla job is one rank on one node, so Nodes and RanksPerNode are not set.
 //   - https://htcondor.readthedocs.io/en/latest/users-manual/env-of-job.html
 func htcondorJobResources() *ResourceSpec {
 	if _, ok := os.LookupEnv(jobenv.HTCondor.Job); !ok {
@@ -478,7 +478,7 @@ func htcondorJobResources() *ResourceSpec {
 	}
 	res := &ResourceSpec{}
 	if n, ok := jobAdInt("CpusProvisioned", "RequestCpus"); ok && n > 0 {
-		res.CpusPerTask = int(n)
+		res.CpusPerRank = int(n)
 	}
 	if n, ok := jobAdInt("MemoryProvisioned", "RequestMemory"); ok && n > 0 {
 		res.MemPerNodeMB = n

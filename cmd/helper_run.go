@@ -524,7 +524,7 @@ func resourceOverrides(f postScriptHelperFlags) (*scheduler.ResourceSpec, error)
 	}
 	overrides := &scheduler.ResourceSpec{}
 	if f.cpusSet {
-		overrides.CpusPerTask = f.cpus
+		overrides.CpusPerRank = f.cpus
 	}
 	if f.memSet {
 		mb, err := units.ParseSizeInput(f.mem)

@@ -166,5 +166,5 @@ func ProxyPerJob(kind string) bool {
 
 // DefaultSpec is the resource request for what a script does not set.
 func DefaultSpec() ResourceSpec {
-	return ResourceSpec{CpusPerTask: keyNcpu.Get(), MemPerNodeMB: keyMem.Get(), Time: keyTime.Get()}
+	return ResourceSpec{CpusPerRank: keyNcpu.Get(), MemPerNodeMB: keyMem.Get(), Time: keyTime.Get()}
 }

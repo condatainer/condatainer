@@ -20,7 +20,7 @@ func TestSlurmArrayJobScriptGeneration(t *testing.T) {
 		Name:    "testjob_20260226",
 		Command: "condatainer run myscript.sh",
 		Specs: &ScriptSpecs{
-			Spec:    &ResourceSpec{CpusPerTask: 4, MemPerNodeMB: 8192, Time: time.Hour, Nodes: 1, TasksPerNode: 1},
+			Spec:    &ResourceSpec{CpusPerRank: 4, MemPerNodeMB: 8192, Time: time.Hour, Nodes: 1, RanksPerNode: 1},
 			Control: RuntimeConfig{JobName: "testjob"},
 		},
 		Array: &ArraySpec{
@@ -62,7 +62,7 @@ func TestSlurmArrayJobScriptGeneration(t *testing.T) {
 		Name:    "plainjob",
 		Command: "condatainer run plain.sh",
 		Specs: &ScriptSpecs{
-			Spec:    &ResourceSpec{CpusPerTask: 2, MemPerNodeMB: 4096, Time: 30 * time.Minute, Nodes: 1, TasksPerNode: 1},
+			Spec:    &ResourceSpec{CpusPerRank: 2, MemPerNodeMB: 4096, Time: 30 * time.Minute, Nodes: 1, RanksPerNode: 1},
 			Control: RuntimeConfig{JobName: "plainjob"},
 		},
 	}
@@ -156,7 +156,7 @@ func TestPbsRefusesAnArray(t *testing.T) {
 
 func TestRefusedScriptLeavesNoFile(t *testing.T) {
 	dir := t.TempDir()
-	specs := &ScriptSpecs{Spec: &ResourceSpec{TasksPerNode: 2, Ntasks: 4, CpusPerTask: 1}}
+	specs := &ScriptSpecs{Spec: &ResourceSpec{RanksPerNode: 2, Ranks: 4, CpusPerRank: 1}}
 	if _, err := writeScript(SchedulerPBS, &JobSpec{Name: "j", Command: "true", Specs: specs}, dir); err == nil {
 		t.Fatal("ranks per node without a node count were accepted")
 	}

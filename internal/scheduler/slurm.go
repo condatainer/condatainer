@@ -171,7 +171,7 @@ func parseSlurmResources(directives []string) (*ResourceSpec, []string, error) {
 		hasNtasksPerNode bool
 		hasTotalNtasks   bool
 
-		cpusPerTask    int = defaults.CpusPerTask
+		cpusPerTask    int = defaults.CpusPerRank
 		hasCpusPerTask bool
 		cpusPerGpu     int
 		hasCpusPerGpu  bool
@@ -278,8 +278,8 @@ func parseSlurmResources(directives []string) (*ResourceSpec, []string, error) {
 
 	// ── Phase 2: Resolve in dependency order ─────────────────────────────────
 	rs := &ResourceSpec{
-		CpusPerTask:  defaults.CpusPerTask,
-		TasksPerNode: defaults.TasksPerNode,
+		CpusPerRank:  defaults.CpusPerRank,
+		RanksPerNode: defaults.RanksPerNode,
 		Nodes:        defaults.Nodes,
 		MemPerNodeMB: defaults.MemPerNodeMB,
 		Time:         defaults.Time,
@@ -343,31 +343,31 @@ func parseSlurmResources(directives []string) (*ResourceSpec, []string, error) {
 	}
 
 	// 3. Tasks
-	// We want to calculate explicitly how many Ntasks we have.
+	// We want to calculate explicitly how many Ranks we have.
 	if hasTotalNtasks {
-		rs.Ntasks = totalNtasks
+		rs.Ranks = totalNtasks
 		if hasNtasksPerNode {
-			rs.TasksPerNode = ntasksPerNode
+			rs.RanksPerNode = ntasksPerNode
 		} else if rs.Nodes > 0 {
 			if totalNtasks%rs.Nodes == 0 {
-				rs.TasksPerNode = totalNtasks / rs.Nodes
+				rs.RanksPerNode = totalNtasks / rs.Nodes
 			} else if rs.Gpu != nil || gpuPerTaskStr != "" {
 				return nil, directives, fmt.Errorf("--ntasks=%d not evenly divisible by --nodes=%d with GPU specs", totalNtasks, rs.Nodes)
 			} else {
 				// Non-divisible: use ceiling to ensure all tasks fit; this matches memory allocation logic.
-				rs.TasksPerNode = (totalNtasks + rs.Nodes - 1) / rs.Nodes
+				rs.RanksPerNode = (totalNtasks + rs.Nodes - 1) / rs.Nodes
 			}
 		} else {
-			rs.TasksPerNode = 0 // no node constraint: free distribution
+			rs.RanksPerNode = 0 // no node constraint: free distribution
 		}
 	} else if hasNtasksPerGpu {
 		if rs.Gpu != nil {
-			rs.Ntasks = ntasksPerGpu * (rs.Nodes * rs.Gpu.Count)
+			rs.Ranks = ntasksPerGpu * (rs.Nodes * rs.Gpu.Count)
 		} else {
 			return nil, directives, errors.New("--ntasks-per-gpu requires a GPU spec")
 		}
 	} else if hasNtasksPerNode {
-		rs.TasksPerNode = ntasksPerNode
+		rs.RanksPerNode = ntasksPerNode
 	}
 
 	// Back-calculate GPUs if --gpus-per-task was used
@@ -377,44 +377,44 @@ func parseSlurmResources(directives []string) (*ResourceSpec, []string, error) {
 			return nil, directives, fmt.Errorf("invalid --gpus-per-task value %q: %w", gpuPerTaskStr, err)
 		}
 		if rs.Nodes > 0 {
-			// e.g. nodes=2, total tasks=8 => tasksPerNode=4.
-			// gpusPerNode = gpusPerTask * tasksPerNode
-			tasksUsed := rs.TasksPerNode
-			if tasksUsed == 0 && rs.Ntasks > 0 {
-				tasksUsed = rs.Ntasks / rs.Nodes
+			// e.g. nodes=2, total tasks=8 => ranksPerNode=4.
+			// gpusPerNode = gpusPerTask * ranksPerNode
+			ranksUsed := rs.RanksPerNode
+			if ranksUsed == 0 && rs.Ranks > 0 {
+				ranksUsed = rs.Ranks / rs.Nodes
 			}
-			if tasksUsed == 0 {
-				tasksUsed = 1 // Safe fallback
+			if ranksUsed == 0 {
+				ranksUsed = 1 // Safe fallback
 			}
-			gpu.Count *= tasksUsed
+			gpu.Count *= ranksUsed
 		}
 		rs.Gpu = gpu
 	}
 
 	// 4. CPU (depends on task distribution or GPUs)
 	if hasCpusPerTask {
-		rs.CpusPerTask = cpusPerTask
+		rs.CpusPerRank = cpusPerTask
 	} else if hasCpusPerGpu {
 		if rs.Gpu == nil {
 			return nil, directives, errors.New("--cpus-per-gpu requires a GPU spec")
 		}
-		rs.CpusPerTask = cpusPerGpu * rs.Gpu.Count
+		rs.CpusPerRank = cpusPerGpu * rs.Gpu.Count
 		// If MPI tasks spread things out, we need to divide CPUs evenly among tasks
-		// on that node. If TasksPerNode is defined, we divide.
-		tasksUsed := rs.TasksPerNode
-		if tasksUsed == 0 && rs.Nodes > 0 && rs.Ntasks > 0 {
-			tasksUsed = rs.Ntasks / rs.Nodes
+		// on that node. If RanksPerNode is defined, we divide.
+		ranksUsed := rs.RanksPerNode
+		if ranksUsed == 0 && rs.Nodes > 0 && rs.Ranks > 0 {
+			ranksUsed = rs.Ranks / rs.Nodes
 		}
-		if tasksUsed > 0 {
-			rs.CpusPerTask /= tasksUsed
+		if ranksUsed > 0 {
+			rs.CpusPerRank /= ranksUsed
 		}
-		if rs.CpusPerTask < 1 {
-			rs.CpusPerTask = 1
+		if rs.CpusPerRank < 1 {
+			rs.CpusPerRank = 1
 		}
 	} else {
 		// New logic mandates fallback to 1 if not set
-		if rs.CpusPerTask <= 0 {
-			rs.CpusPerTask = 1
+		if rs.CpusPerRank <= 0 {
+			rs.CpusPerRank = 1
 		}
 	}
 
@@ -517,25 +517,25 @@ func slurmDirectives(job *JobSpec) ([]string, error) {
 			// Pure OpenMP: pin to 1 node and 1 task so --mem is unambiguous.
 			d.add("--nodes=1")
 			d.add("--ntasks=1")
-			if rs.CpusPerTask > 0 {
-				d.add("--cpus-per-task=%d", rs.CpusPerTask)
+			if rs.CpusPerRank > 0 {
+				d.add("--cpus-per-task=%d", rs.CpusPerRank)
 			}
 		} else {
-			d.add("--ntasks=%d", rs.GetNtasks())
+			d.add("--ntasks=%d", rs.GetRanks())
 			if rs.Nodes > 0 {
 				d.add("--nodes=%d", rs.Nodes)
 			}
-			// Calculate and enforce TasksPerNode when both Nodes and Ntasks are set
-			tasksPerNode := rs.TasksPerNode
-			if tasksPerNode == 0 && rs.Nodes > 0 && rs.GetNtasks() > 0 {
+			// Calculate and enforce RanksPerNode when both Nodes and Ranks are set
+			ranksPerNode := rs.RanksPerNode
+			if ranksPerNode == 0 && rs.Nodes > 0 && rs.GetRanks() > 0 {
 				// Use ceiling to ensure all tasks fit
-				tasksPerNode = (rs.GetNtasks() + rs.Nodes - 1) / rs.Nodes
+				ranksPerNode = (rs.GetRanks() + rs.Nodes - 1) / rs.Nodes
 			}
-			if tasksPerNode > 0 {
-				d.add("--ntasks-per-node=%d", tasksPerNode)
+			if ranksPerNode > 0 {
+				d.add("--ntasks-per-node=%d", ranksPerNode)
 			}
-			if rs.CpusPerTask > 0 {
-				d.add("--cpus-per-task=%d", rs.CpusPerTask)
+			if rs.CpusPerRank > 0 {
+				d.add("--cpus-per-task=%d", rs.CpusPerRank)
 			}
 		}
 
@@ -694,7 +694,7 @@ func slurmJobResources() *ResourceSpec {
 	}
 	res := &ResourceSpec{}
 	if v := getEnvInt("SLURM_CPUS_PER_TASK"); v != nil {
-		res.CpusPerTask = *v
+		res.CpusPerRank = *v
 	}
 	if v := getEnvInt64("SLURM_MEM_PER_CPU"); v != nil {
 		res.MemPerCpuMB = *v

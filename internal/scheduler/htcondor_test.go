@@ -195,8 +195,8 @@ func TestHTCondorEmailScriptGeneration(t *testing.T) {
 				Specs: &ScriptSpecs{
 					Spec: &ResourceSpec{
 						Nodes:        1,
-						TasksPerNode: 1,
-						CpusPerTask:  4,
+						RanksPerNode: 1,
+						CpusPerRank:  4,
 						MemPerNodeMB: 8000,
 						Time:         time.Hour,
 					},
@@ -349,7 +349,7 @@ func TestHTCondorCreateScriptUsesOutputDir(t *testing.T) {
 		Specs: &ScriptSpecs{
 			Spec: &ResourceSpec{
 				Nodes:       1,
-				CpusPerTask: 1,
+				CpusPerRank: 1,
 			},
 			RemainingFlags: []string{},
 		},
@@ -502,8 +502,8 @@ func TestHTCondorResourceParsing(t *testing.T) {
 				t.Fatalf("Failed to parse submit file: %v", err)
 			}
 
-			if specs.Spec.CpusPerTask != tt.wantCpus {
-				t.Errorf("Ncpus = %d; want %d", specs.Spec.CpusPerTask, tt.wantCpus)
+			if specs.Spec.CpusPerRank != tt.wantCpus {
+				t.Errorf("Ncpus = %d; want %d", specs.Spec.CpusPerRank, tt.wantCpus)
 			}
 			if specs.Spec.MemPerNodeMB != tt.wantMemMB {
 				t.Errorf("MemMB = %d; want %d", specs.Spec.MemPerNodeMB, tt.wantMemMB)
@@ -548,7 +548,7 @@ func TestHTCondorJobResources(t *testing.T) {
 		ad(t, "RequestCpus = 2\nRequestMemory = 1500\nCpusProvisioned = 2\nMemoryProvisioned = 1536\nGpusProvisioned = 2\nRequestGPUs = 2\n")
 		t.Setenv("CUDA_VISIBLE_DEVICES", "GPU-a,GPU-b")
 		res := KindOf(SchedulerHTCondor).Resources()
-		if res == nil || res.CpusPerTask != 2 || res.MemPerNodeMB != 1536 || res.Gpu == nil || res.Gpu.Count != 2 {
+		if res == nil || res.CpusPerRank != 2 || res.MemPerNodeMB != 1536 || res.Gpu == nil || res.Gpu.Count != 2 {
 			t.Errorf("res = %+v", res)
 		}
 	})
@@ -557,7 +557,7 @@ func TestHTCondorJobResources(t *testing.T) {
 		clearJobEnvVars(t)
 		ad(t, "RequestCpus = 4\nRequestMemory = 8192\n")
 		res := KindOf(SchedulerHTCondor).Resources()
-		if res == nil || res.CpusPerTask != 4 || res.MemPerNodeMB != 8192 || res.Gpu != nil {
+		if res == nil || res.CpusPerRank != 4 || res.MemPerNodeMB != 8192 || res.Gpu != nil {
 			t.Errorf("res = %+v", res)
 		}
 	})
@@ -565,7 +565,7 @@ func TestHTCondorJobResources(t *testing.T) {
 	t.Run("a memory expression is not a size", func(t *testing.T) {
 		clearJobEnvVars(t)
 		ad(t, "RequestCpus = 1\nRequestMemory = ifthenelse(MemoryUsage =!= undefined,MemoryUsage,128)\n")
-		if res := KindOf(SchedulerHTCondor).Resources(); res == nil || res.CpusPerTask != 1 || res.MemPerNodeMB != 0 {
+		if res := KindOf(SchedulerHTCondor).Resources(); res == nil || res.CpusPerRank != 1 || res.MemPerNodeMB != 0 {
 			t.Errorf("res = %+v", res)
 		}
 	})
@@ -604,8 +604,8 @@ func TestHTCondorSubmitFileFormat(t *testing.T) {
 		Specs: &ScriptSpecs{
 			Spec: &ResourceSpec{
 				Nodes:        1,
-				TasksPerNode: 1,
-				CpusPerTask:  8,
+				RanksPerNode: 1,
+				CpusPerRank:  8,
 				MemPerNodeMB: 16384,
 				Time:         2 * time.Hour,
 				Gpu:          &GpuSpec{Type: "gpu", Count: 2},
@@ -781,12 +781,12 @@ func TestHTCondorDefaultNodesTasks(t *testing.T) {
 				t.Fatalf("Failed to parse submit file: %v", err)
 			}
 
-			// HTCondor is inherently single-node, so Nodes and Ntasks should always be 1
+			// HTCondor is inherently single-node, so Nodes and Ranks should always be 1
 			if specs.Spec.Nodes != 1 {
 				t.Errorf("Nodes = %d; want 1", specs.Spec.Nodes)
 			}
-			if specs.Spec.TasksPerNode != 1 {
-				t.Errorf("Ntasks = %d; want 1", specs.Spec.TasksPerNode)
+			if specs.Spec.RanksPerNode != 1 {
+				t.Errorf("Ranks = %d; want 1", specs.Spec.RanksPerNode)
 			}
 		})
 	}
@@ -819,8 +819,8 @@ queue
 	if specs.ScriptPath != absPath("job.sh") {
 		t.Errorf("ScriptPath = %q; want %q", specs.ScriptPath, absPath("job.sh"))
 	}
-	if specs.Spec.CpusPerTask != 4 {
-		t.Errorf("Ncpus = %d; want 4", specs.Spec.CpusPerTask)
+	if specs.Spec.CpusPerRank != 4 {
+		t.Errorf("Ncpus = %d; want 4", specs.Spec.CpusPerRank)
 	}
 	if specs.Spec.MemPerNodeMB != 8192 {
 		t.Errorf("MemMB = %d; want 8192", specs.Spec.MemPerNodeMB)
@@ -881,8 +881,8 @@ request_cpus = 9
 	if err != nil {
 		t.Fatal(err)
 	}
-	if specs.Spec.CpusPerTask != 2 {
-		t.Errorf("CPUs = %d, want the 2 before the queue statement", specs.Spec.CpusPerTask)
+	if specs.Spec.CpusPerRank != 2 {
+		t.Errorf("CPUs = %d, want the 2 before the queue statement", specs.Spec.CpusPerRank)
 	}
 	specs.Control.ExcludeNodes = []string{"node7"}
 	specs.Spec.Time = time.Hour
@@ -992,7 +992,7 @@ func TestHTCondorWrapperJobID(t *testing.T) {
 	jobSpec := &JobSpec{
 		Name:    "idtest",
 		Command: "echo hi",
-		Specs:   &ScriptSpecs{Spec: &ResourceSpec{CpusPerTask: 1}, RemainingFlags: []string{}},
+		Specs:   &ScriptSpecs{Spec: &ResourceSpec{CpusPerRank: 1}, RemainingFlags: []string{}},
 		Array:   &ArraySpec{InputFile: "args.txt", Count: 2},
 	}
 	if _, err := writeScript(SchedulerHTCondor, jobSpec, dir); err != nil {
@@ -1016,7 +1016,7 @@ func TestHTCondorArrayLogInWrapper(t *testing.T) {
 	jobSpec := &JobSpec{
 		Name:    "arr",
 		Command: "echo hi",
-		Specs:   &ScriptSpecs{Spec: &ResourceSpec{CpusPerTask: 1}, RemainingFlags: []string{}},
+		Specs:   &ScriptSpecs{Spec: &ResourceSpec{CpusPerRank: 1}, RemainingFlags: []string{}},
 		Array:   &ArraySpec{InputFile: "/in/args.txt", Count: 3},
 	}
 	if _, err := writeScript(SchedulerHTCondor, jobSpec, dir); err != nil {
@@ -1110,7 +1110,7 @@ func TestHTCondorRequestsTheMemoryOfTheTask(t *testing.T) {
 	jobSpec := &JobSpec{
 		Name:    "permem",
 		Command: "true",
-		Specs:   &ScriptSpecs{Spec: &ResourceSpec{Nodes: 1, CpusPerTask: 4, MemPerCpuMB: 1024}},
+		Specs:   &ScriptSpecs{Spec: &ResourceSpec{Nodes: 1, CpusPerRank: 4, MemPerCpuMB: 1024}},
 	}
 	subPath, err := writeScript(SchedulerHTCondor, jobSpec, dir)
 	if err != nil {

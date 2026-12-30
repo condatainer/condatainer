@@ -14,7 +14,7 @@ import (
 
 // ResourceHeaders is what a script's resource headers ask for, from the lines chosen. A field a script does not set is zero or nil.
 type ResourceHeaders struct {
-	CpusPerTask  int
+	CpusPerRank  int
 	MemPerNodeMB int64
 	Time         time.Duration
 	Gpu          *GpuSpec
@@ -22,7 +22,7 @@ type ResourceHeaders struct {
 
 // resourcesOf converts the values a script's resource headers chose.
 func resourcesOf(c jobrequest.Chosen) ResourceHeaders {
-	r := ResourceHeaders{CpusPerTask: c.Ncpu, MemPerNodeMB: int64(c.Mem), Time: time.Duration(c.Time)}
+	r := ResourceHeaders{CpusPerRank: c.Ncpu, MemPerNodeMB: int64(c.Mem), Time: time.Duration(c.Time)}
 	if c.Gpu != nil {
 		r.Gpu = &GpuSpec{Type: c.Gpu.Type, Count: c.Gpu.Count}
 	}
@@ -79,8 +79,8 @@ func parseHeaderScript(path string, lines []string, host SchedulerType, h jobHea
 // headerSpec is the resource spec a script's resource headers ask for, on the defaults.
 func headerSpec(h ResourceHeaders) ResourceSpec {
 	spec := GetSpecDefaults()
-	spec.Nodes, spec.TasksPerNode = 1, 1
-	spec.Override(&ResourceSpec{CpusPerTask: h.CpusPerTask, MemPerNodeMB: h.MemPerNodeMB, Time: h.Time, Gpu: h.Gpu})
+	spec.Nodes, spec.RanksPerNode = 1, 1
+	spec.Override(&ResourceSpec{CpusPerRank: h.CpusPerRank, MemPerNodeMB: h.MemPerNodeMB, Time: h.Time, Gpu: h.Gpu})
 	return spec
 }
 

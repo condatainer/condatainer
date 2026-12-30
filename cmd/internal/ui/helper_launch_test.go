@@ -28,7 +28,7 @@ func launchPlan(t *testing.T, dir string) *helper.RunPlan {
 	return &helper.RunPlan{
 		Options: helper.RunOptions{ScriptName: "rstudio", CWD: dir},
 		Header:  h,
-		Spec:    &scheduler.ResourceSpec{CpusPerTask: 4, MemPerNodeMB: 16 * 1024, Time: 12 * time.Hour},
+		Spec:    &scheduler.ResourceSpec{CpusPerRank: 4, MemPerNodeMB: 16 * 1024, Time: 12 * time.Hour},
 	}
 }
 

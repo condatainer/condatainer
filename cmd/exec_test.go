@@ -43,7 +43,7 @@ func TestExecHostRunKind(t *testing.T) {
 
 // A shell opened in a one-task job gets NCPU and nothing else. Any other job, and no job, gets none.
 func TestJobCpuEnv(t *testing.T) {
-	allocation := &scheduler.ResourceSpec{CpusPerTask: 4, MemPerNodeMB: 16384}
+	allocation := &scheduler.ResourceSpec{CpusPerRank: 4, MemPerNodeMB: 16384}
 	for _, tc := range []struct {
 		name  string
 		job   bool

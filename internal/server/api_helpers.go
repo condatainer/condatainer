@@ -395,7 +395,7 @@ func (s *srv) handleHelperResources(w http.ResponseWriter, r *http.Request, name
 	if cpus > 0 || memStr != "" || timeStr != "" || gpuStr != "" {
 		overrides = &scheduler.ResourceSpec{}
 		if cpus > 0 {
-			overrides.CpusPerTask = cpus
+			overrides.CpusPerRank = cpus
 		}
 		if memStr != "" {
 			if mb, err := units.ParseSizeInput(memStr); err == nil {
@@ -425,7 +425,7 @@ func (s *srv) handleHelperResources(w http.ResponseWriter, r *http.Request, name
 	}
 	out := resp{}
 	if spec != nil {
-		out.CPU = spec.GetNtasks() * spec.CpusPerTask
+		out.CPU = spec.GetRanks() * spec.CpusPerRank
 		out.MemMB = spec.GetMemPerNodeMB()
 		out.WalltimeSecs = int64(spec.Time.Seconds())
 		out.GPU = helper.FormatGpuSpec(spec)
@@ -647,7 +647,7 @@ func (s *srv) handleHelperStart(w http.ResponseWriter, r *http.Request, name str
 	var startOverrides *scheduler.ResourceSpec
 	if req.CPU != "" || req.Mem != "" || req.Time != "" || req.GPU != "" {
 		startOverrides = &scheduler.ResourceSpec{}
-		startOverrides.CpusPerTask, _ = strconv.Atoi(req.CPU)
+		startOverrides.CpusPerRank, _ = strconv.Atoi(req.CPU)
 		startOverrides.MemPerNodeMB, _ = units.ParseSizeInput(req.Mem)
 		startOverrides.Time, _ = units.ParseTimeInput(req.Time)
 		if req.GPU != "" {

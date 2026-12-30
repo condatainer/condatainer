@@ -11,14 +11,14 @@ import (
 
 func TestSpecDefaultsInitialValues(t *testing.T) {
 	defaults := GetSpecDefaults()
-	if defaults.CpusPerTask != 1 {
-		t.Errorf("CpusPerTask = %d; want 1", defaults.CpusPerTask)
+	if defaults.CpusPerRank != 1 {
+		t.Errorf("CpusPerRank = %d; want 1", defaults.CpusPerRank)
 	}
 	if defaults.Nodes != 0 {
 		t.Errorf("Nodes = %d; want 0", defaults.Nodes)
 	}
-	if defaults.TasksPerNode != 0 {
-		t.Errorf("TasksPerNode = %d; want 0", defaults.TasksPerNode)
+	if defaults.RanksPerNode != 0 {
+		t.Errorf("RanksPerNode = %d; want 0", defaults.RanksPerNode)
 	}
 	if defaults.MemPerNodeMB != 2048 {
 		t.Errorf("MemPerNodeMB = %d; want 2048", defaults.MemPerNodeMB)
@@ -36,15 +36,15 @@ func TestOverrideMemoryReplacesTheOtherForm(t *testing.T) {
 		other ResourceSpec
 		want  int64 // MB per task
 	}{
-		{"per-node over per-CPU", ResourceSpec{CpusPerTask: 4, MemPerCpuMB: 1024}, ResourceSpec{MemPerNodeMB: 16384}, 16384},
-		{"per-CPU over per-node", ResourceSpec{CpusPerTask: 4, MemPerNodeMB: 16384}, ResourceSpec{MemPerCpuMB: 1024}, 4096},
-		{"per-node over per-node", ResourceSpec{CpusPerTask: 4, MemPerNodeMB: 2048}, ResourceSpec{MemPerNodeMB: 8192}, 8192},
-		{"no memory in other", ResourceSpec{CpusPerTask: 4, MemPerCpuMB: 1024}, ResourceSpec{CpusPerTask: 2}, 2048},
+		{"per-node over per-CPU", ResourceSpec{CpusPerRank: 4, MemPerCpuMB: 1024}, ResourceSpec{MemPerNodeMB: 16384}, 16384},
+		{"per-CPU over per-node", ResourceSpec{CpusPerRank: 4, MemPerNodeMB: 16384}, ResourceSpec{MemPerCpuMB: 1024}, 4096},
+		{"per-node over per-node", ResourceSpec{CpusPerRank: 4, MemPerNodeMB: 2048}, ResourceSpec{MemPerNodeMB: 8192}, 8192},
+		{"no memory in other", ResourceSpec{CpusPerRank: 4, MemPerCpuMB: 1024}, ResourceSpec{CpusPerRank: 2}, 2048},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rs := tc.base
 			rs.Override(&tc.other)
-			if got := rs.GetMemPerTaskMB(); got != tc.want {
+			if got := rs.GetMemPerRankMB(); got != tc.want {
 				t.Errorf("memory per task = %d MB, want %d", got, tc.want)
 			}
 		})
@@ -60,13 +60,13 @@ type shape struct {
 }
 
 var shapes = []shape{
-	{"serial", ResourceSpec{Nodes: 1, TasksPerNode: 1, CpusPerTask: 1}, 1, 1},
-	{"threaded", ResourceSpec{Nodes: 1, TasksPerNode: 1, CpusPerTask: 8}, 1, 1},
-	{"MPI on one node", ResourceSpec{Nodes: 1, Ntasks: 4, TasksPerNode: 4, CpusPerTask: 1}, 4, 1},
-	{"MPI on two nodes", ResourceSpec{Nodes: 2, Ntasks: 8, TasksPerNode: 4, CpusPerTask: 1}, 8, 2},
-	{"hybrid MPI and threads", ResourceSpec{Nodes: 2, Ntasks: 4, TasksPerNode: 2, CpusPerTask: 8}, 4, 2},
-	{"MPI with free placement", ResourceSpec{Ntasks: 6, CpusPerTask: 1}, 6, 1},
-	{"MPI over an uneven split", ResourceSpec{Nodes: 3, Ntasks: 10, TasksPerNode: 4, CpusPerTask: 1}, 10, 3},
+	{"serial", ResourceSpec{Nodes: 1, RanksPerNode: 1, CpusPerRank: 1}, 1, 1},
+	{"threaded", ResourceSpec{Nodes: 1, RanksPerNode: 1, CpusPerRank: 8}, 1, 1},
+	{"MPI on one node", ResourceSpec{Nodes: 1, Ranks: 4, RanksPerNode: 4, CpusPerRank: 1}, 4, 1},
+	{"MPI on two nodes", ResourceSpec{Nodes: 2, Ranks: 8, RanksPerNode: 4, CpusPerRank: 1}, 8, 2},
+	{"hybrid MPI and threads", ResourceSpec{Nodes: 2, Ranks: 4, RanksPerNode: 2, CpusPerRank: 8}, 4, 2},
+	{"MPI with free placement", ResourceSpec{Ranks: 6, CpusPerRank: 1}, 6, 1},
+	{"MPI over an uneven split", ResourceSpec{Nodes: 3, Ranks: 10, RanksPerNode: 4, CpusPerRank: 1}, 10, 3},
 }
 
 // memory is a way to ask for RAM, with what each rank gets on a shape.
@@ -81,12 +81,12 @@ var memories = []memory{
 	{
 		"per CPU",
 		func(rs *ResourceSpec) { rs.MemPerCpuMB = 1024 },
-		func(rs ResourceSpec) int64 { return 1024 * int64(rs.CpusPerTask) },
+		func(rs ResourceSpec) int64 { return 1024 * int64(rs.CpusPerRank) },
 	},
 	{
 		"per node",
 		func(rs *ResourceSpec) { rs.MemPerNodeMB = 16384 },
-		func(rs ResourceSpec) int64 { return 16384 / int64(max(rs.TasksPerNode, 1)) },
+		func(rs ResourceSpec) int64 { return 16384 / int64(max(rs.RanksPerNode, 1)) },
 	},
 }
 
@@ -104,16 +104,16 @@ func eachShape(t *testing.T, fn func(t *testing.T, s shape, m memory, rs Resourc
 // The ranks and the memory of a rank follow from the geometry, whichever way memory is asked for.
 func TestShapeAccessors(t *testing.T) {
 	eachShape(t, func(t *testing.T, s shape, m memory, rs ResourceSpec) {
-		if got := rs.GetNtasks(); got != s.ranks {
+		if got := rs.GetRanks(); got != s.ranks {
 			t.Errorf("ranks = %d, want %d", got, s.ranks)
 		}
 		if got, want := rs.IsMPI(), s.ranks > 1; got != want {
 			t.Errorf("IsMPI = %v, want %v", got, want)
 		}
-		if got, want := rs.IsOpenMP(), rs.CpusPerTask > 1; got != want {
+		if got, want := rs.IsOpenMP(), rs.CpusPerRank > 1; got != want {
 			t.Errorf("IsOpenMP = %v, want %v", got, want)
 		}
-		if got, want := rs.GetMemPerTaskMB(), m.perRank(rs); got != want {
+		if got, want := rs.GetMemPerRankMB(), m.perRank(rs); got != want {
 			t.Errorf("memory per rank = %d MB, want %d", got, want)
 		}
 	})
@@ -127,14 +127,14 @@ func TestShapeExportsRoundTrip(t *testing.T) {
 		if got == nil {
 			t.Fatal("no resources read back")
 		}
-		if got.CpusPerTask != rs.CpusPerTask {
-			t.Errorf("CPUs = %d, want %d", got.CpusPerTask, rs.CpusPerTask)
+		if got.CpusPerRank != rs.CpusPerRank {
+			t.Errorf("CPUs = %d, want %d", got.CpusPerRank, rs.CpusPerRank)
 		}
-		if g, w := got.GetMemPerTaskMB(), rs.GetMemPerTaskMB(); g != w {
+		if g, w := got.GetMemPerRankMB(), rs.GetMemPerRankMB(); g != w {
 			t.Errorf("memory per rank = %d MB, want %d", g, w)
 		}
-		if got.Nodes != 0 || got.Ntasks != 0 || got.TasksPerNode != 0 {
-			t.Errorf("read a layout, %d nodes, %d ranks, %d per node; want none", got.Nodes, got.Ntasks, got.TasksPerNode)
+		if got.Nodes != 0 || got.Ranks != 0 || got.RanksPerNode != 0 {
+			t.Errorf("read a layout, %d nodes, %d ranks, %d per node; want none", got.Nodes, got.Ranks, got.RanksPerNode)
 		}
 	})
 }
@@ -145,8 +145,8 @@ func TestShapeOverlayOfAJob(t *testing.T) {
 		name string
 		job  ResourceSpec
 	}{
-		{"serial job", ResourceSpec{Nodes: 1, Ntasks: 1, TasksPerNode: 1, CpusPerTask: 4, MemPerNodeMB: 16384}},
-		{"MPI job", ResourceSpec{Nodes: 2, Ntasks: 8, TasksPerNode: 4, CpusPerTask: 1, MemPerNodeMB: 32768}},
+		{"serial job", ResourceSpec{Nodes: 1, Ranks: 1, RanksPerNode: 1, CpusPerRank: 4, MemPerNodeMB: 16384}},
+		{"MPI job", ResourceSpec{Nodes: 2, Ranks: 8, RanksPerNode: 4, CpusPerRank: 1, MemPerNodeMB: 32768}},
 	}
 	for _, j := range jobs {
 		for _, s := range shapes {
@@ -156,11 +156,11 @@ func TestShapeOverlayOfAJob(t *testing.T) {
 				t.Run(j.name+"/script "+s.name+"/"+m.name, func(t *testing.T) {
 					job := j.job
 					got := ResolveResourceSpecFrom(ResourceSpec{}, &job, &ScriptSpecs{HasDirectives: true, Spec: &script})
-					if got.GetNtasks() != job.Ntasks || got.CpusPerTask != job.CpusPerTask || got.Nodes != job.Nodes {
+					if got.GetRanks() != job.Ranks || got.CpusPerRank != job.CpusPerRank || got.Nodes != job.Nodes {
 						t.Errorf("layout = %d ranks, %d CPUs, %d nodes; want the job's %d, %d, %d",
-							got.GetNtasks(), got.CpusPerTask, got.Nodes, job.Ntasks, job.CpusPerTask, job.Nodes)
+							got.GetRanks(), got.CpusPerRank, got.Nodes, job.Ranks, job.CpusPerRank, job.Nodes)
 					}
-					if g, w := got.GetMemPerTaskMB(), job.GetMemPerTaskMB(); g != w {
+					if g, w := got.GetMemPerRankMB(), job.GetMemPerRankMB(); g != w {
 						t.Errorf("memory per rank = %d MB, want the job's %d", g, w)
 					}
 				})
@@ -180,7 +180,7 @@ func TestShapeEnvIsPerRank(t *testing.T) {
 		want := map[string]string{
 			"NRANK": strconv.Itoa(s.ranks),
 			"NNODE": strconv.Itoa(s.nodes),
-			"NCPU":  strconv.Itoa(rs.CpusPerTask),
+			"NCPU":  strconv.Itoa(rs.CpusPerRank),
 		}
 		if perRank := m.perRank(rs); perRank > 0 {
 			want["MEM"] = strconv.FormatInt(perRank, 10)
@@ -228,8 +228,8 @@ func TestScriptsTakeMissingResourcesFromTheConfig(t *testing.T) {
 				t.Fatalf("HasDirectives = %v, Spec = %v", specs.HasDirectives, specs.Spec)
 			}
 			rs := specs.Spec
-			if rs.CpusPerTask != tc.cpus || rs.GetMemPerTaskMB() != tc.memMB || rs.Time != tc.time {
-				t.Errorf("got %d CPUs, %d MB, %v; want %d, %d, %v", rs.CpusPerTask, rs.GetMemPerTaskMB(), rs.Time, tc.cpus, tc.memMB, tc.time)
+			if rs.CpusPerRank != tc.cpus || rs.GetMemPerRankMB() != tc.memMB || rs.Time != tc.time {
+				t.Errorf("got %d CPUs, %d MB, %v; want %d, %d, %v", rs.CpusPerRank, rs.GetMemPerRankMB(), rs.Time, tc.cpus, tc.memMB, tc.time)
 			}
 		})
 	}

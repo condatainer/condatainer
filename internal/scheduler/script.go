@@ -260,7 +260,7 @@ func writeJobHeader(w io.Writer, jobIDVar string, specs *ScriptSpecs, formatTime
 	if specs != nil {
 		rs = specs.Spec
 	}
-	isMPI := rs != nil && rs.GetNtasks() > 1
+	isMPI := rs != nil && rs.GetRanks() > 1
 	if !isMPI {
 		fmt.Fprintln(w, "echo \"Node:       ${HOSTNAME:-$(hostname)}\"")
 	}
@@ -272,17 +272,17 @@ func writeJobHeader(w io.Writer, jobIDVar string, specs *ScriptSpecs, formatTime
 		cpuLabel, memLabel := "CPUs:      ", "Mem:       "
 		if isMPI {
 			fmt.Fprintf(w, "echo \"Nodes:      %d\"\n", nodes)
-			fmt.Fprintf(w, "echo \"Ranks:      %d\"\n", rs.GetNtasks())
-			if rs.TasksPerNode > 0 {
-				fmt.Fprintf(w, "echo \"Ranks/Node: %d\"\n", rs.TasksPerNode)
+			fmt.Fprintf(w, "echo \"Ranks:      %d\"\n", rs.GetRanks())
+			if rs.RanksPerNode > 0 {
+				fmt.Fprintf(w, "echo \"Ranks/Node: %d\"\n", rs.RanksPerNode)
 			}
 			cpuLabel, memLabel = "CPUs/Rank: ", "Mem/Rank:  "
 		}
-		if rs.CpusPerTask > 0 {
-			fmt.Fprintf(w, "echo \"%s %d\"\n", cpuLabel, rs.CpusPerTask)
+		if rs.CpusPerRank > 0 {
+			fmt.Fprintf(w, "echo \"%s %d\"\n", cpuLabel, rs.CpusPerRank)
 		}
-		if memPerTaskMB := rs.GetMemPerTaskMB(); memPerTaskMB > 0 {
-			fmt.Fprintf(w, "echo \"%s %s\"\n", memLabel, units.FormatSizeInput(memPerTaskMB))
+		if memPerRankMB := rs.GetMemPerRankMB(); memPerRankMB > 0 {
+			fmt.Fprintf(w, "echo \"%s %s\"\n", memLabel, units.FormatSizeInput(memPerRankMB))
 		}
 		if rs.Time > 0 && formatTime != nil {
 			fmt.Fprintf(w, "echo \"Time:       %s\"\n", formatTime(rs.Time))

@@ -346,8 +346,8 @@ func TestBuildEnvTakesTheJobAllocation(t *testing.T) {
 	t.Setenv("CNT_MEM", "16384")
 	t.Setenv("CNT_NRANK", "1")
 	for name, rs := range map[string]*scheduler.ResourceSpec{
-		"per-node memory": {CpusPerTask: 2, MemPerNodeMB: 3072},
-		"per-CPU memory":  {CpusPerTask: 2, MemPerCpuMB: 1024},
+		"per-node memory": {CpusPerRank: 2, MemPerNodeMB: 3072},
+		"per-CPU memory":  {CpusPerRank: 2, MemPerCpuMB: 1024},
 	} {
 		env := envMap(t, buildEnv(Spec{}, Options{ScriptSpecs: &scheduler.ScriptSpecs{HasDirectives: true, Spec: rs}}))
 		if env["NCPU"] != "4" || env["MEM"] != "16384" {

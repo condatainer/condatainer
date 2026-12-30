@@ -194,9 +194,9 @@ func ApplySavedDefaults(h helperscript.Header, saved map[string]string, opts *Ru
 	if res == nil {
 		res = &scheduler.ResourceSpec{}
 	}
-	if v := saved["cpu"]; v != "" && res.CpusPerTask == 0 {
+	if v := saved["cpu"]; v != "" && res.CpusPerRank == 0 {
 		if n, err := strconv.Atoi(v); err == nil && n > 0 {
-			res.CpusPerTask = n
+			res.CpusPerRank = n
 			fill("cpu")
 		}
 	}
@@ -218,7 +218,7 @@ func ApplySavedDefaults(h helperscript.Header, saved map[string]string, opts *Ru
 			fill("gpu")
 		}
 	}
-	if res.CpusPerTask != 0 || res.GetMemPerNodeMB() != 0 || res.Time != 0 || res.Gpu != nil {
+	if res.CpusPerRank != 0 || res.GetMemPerNodeMB() != 0 || res.Time != 0 || res.Gpu != nil {
 		opts.Resources = res
 	}
 	if v := saved["account"]; v != "" && opts.Account == "" {

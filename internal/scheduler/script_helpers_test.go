@@ -25,9 +25,9 @@ func TestResourceEnvVars(t *testing.T) {
 			name: "OpenMP: 1 task, 8 CPUs, 32GB per node",
 			rs: &ResourceSpec{
 				Nodes:        1,
-				Ntasks:       1,
-				TasksPerNode: 1,
-				CpusPerTask:  8,
+				Ranks:        1,
+				RanksPerNode: 1,
+				CpusPerRank:  8,
 				MemPerNodeMB: 32768,
 			},
 			wantVars: map[string]string{
@@ -43,9 +43,9 @@ func TestResourceEnvVars(t *testing.T) {
 			name: "MPI: 2 nodes, 16 tasks, 8 tasks/node, 1 CPU/task, 4GB per CPU",
 			rs: &ResourceSpec{
 				Nodes:        2,
-				Ntasks:       16,
-				TasksPerNode: 8,
-				CpusPerTask:  1,
+				Ranks:        16,
+				RanksPerNode: 8,
+				CpusPerRank:  1,
 				MemPerCpuMB:  4096,
 			},
 			wantVars: map[string]string{
@@ -61,9 +61,9 @@ func TestResourceEnvVars(t *testing.T) {
 			name: "Hybrid: 2 nodes, 8 tasks, 4 tasks/node, 4 CPUs/task, 64GB per node",
 			rs: &ResourceSpec{
 				Nodes:        2,
-				Ntasks:       8,
-				TasksPerNode: 4,
-				CpusPerTask:  4,
+				Ranks:        8,
+				RanksPerNode: 4,
+				CpusPerRank:  4,
 				MemPerNodeMB: 65536,
 			},
 			wantVars: map[string]string{
@@ -76,12 +76,12 @@ func TestResourceEnvVars(t *testing.T) {
 			},
 		},
 		{
-			name: "Manually-constructed spec with Nodes but no TasksPerNode",
+			name: "Manually-constructed spec with Nodes but no RanksPerNode",
 			rs: &ResourceSpec{
 				Nodes:        2, // Nodes specified
-				Ntasks:       7,
-				TasksPerNode: 0, // Free distribution (manual edge case; parsing would set this to 4)
-				CpusPerTask:  1,
+				Ranks:        7,
+				RanksPerNode: 0, // Free distribution (manual edge case; parsing would set this to 4)
+				CpusPerRank:  1,
 				MemPerCpuMB:  8192,
 			},
 			wantVars: map[string]string{
@@ -96,9 +96,9 @@ func TestResourceEnvVars(t *testing.T) {
 			name: "Free-Distribution MPI without Nodes: 7 tasks only, no node info, 1 CPU/task, 8GB per CPU",
 			rs: &ResourceSpec{
 				Nodes:        0, // Not set - no node info
-				Ntasks:       7,
-				TasksPerNode: 0, // Free distribution
-				CpusPerTask:  1,
+				Ranks:        7,
+				RanksPerNode: 0, // Free distribution
+				CpusPerRank:  1,
 				MemPerCpuMB:  8192,
 			},
 			wantVars: map[string]string{
@@ -113,9 +113,9 @@ func TestResourceEnvVars(t *testing.T) {
 			name: "OpenMP with MemPerCpuMB: Nodes=0, 1 task, 16 CPUs, 2GB per CPU",
 			rs: &ResourceSpec{
 				Nodes:        0, // Not set - single node implied
-				Ntasks:       1,
-				TasksPerNode: 1,
-				CpusPerTask:  16,
+				Ranks:        1,
+				RanksPerNode: 1,
+				CpusPerRank:  16,
 				MemPerCpuMB:  2048,
 			},
 			wantVars: map[string]string{
@@ -131,9 +131,9 @@ func TestResourceEnvVars(t *testing.T) {
 			name: "No memory specified",
 			rs: &ResourceSpec{
 				Nodes:        2,
-				Ntasks:       8,
-				TasksPerNode: 4,
-				CpusPerTask:  2,
+				Ranks:        8,
+				RanksPerNode: 4,
+				CpusPerRank:  2,
 			},
 			wantVars: map[string]string{
 				"NNODE":          "2",
@@ -152,11 +152,11 @@ func TestResourceEnvVars(t *testing.T) {
 			},
 		},
 		{
-			name: "Ntasks from topology: 2 nodes, 4 tasks/node (Ntasks not set)",
+			name: "Ranks from topology: 2 nodes, 4 tasks/node (Ranks not set)",
 			rs: &ResourceSpec{
 				Nodes:        2,
-				TasksPerNode: 4,
-				CpusPerTask:  2,
+				RanksPerNode: 4,
+				CpusPerRank:  2,
 			},
 			wantVars: map[string]string{
 				"NNODE":          "2",

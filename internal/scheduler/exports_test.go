@@ -10,7 +10,7 @@ import (
 
 // An 8-CPU node running 4 ranks of 2 CPUs: the shape the PBS finding was about.
 func hybridSpec() *ResourceSpec {
-	return &ResourceSpec{Nodes: 2, Ntasks: 8, TasksPerNode: 4, CpusPerTask: 2, MemPerNodeMB: 16384}
+	return &ResourceSpec{Nodes: 2, Ranks: 8, RanksPerNode: 4, CpusPerRank: 2, MemPerNodeMB: 16384}
 }
 
 func TestWriteResourceExports(t *testing.T) {
@@ -99,7 +99,7 @@ func TestHTCondorScriptExportsResourceVars(t *testing.T) {
 	jobSpec := &JobSpec{
 		Name:    "exports",
 		Command: "echo hi",
-		Specs:   &ScriptSpecs{Spec: &ResourceSpec{CpusPerTask: 3}, RemainingFlags: []string{}},
+		Specs:   &ScriptSpecs{Spec: &ResourceSpec{CpusPerRank: 3}, RemainingFlags: []string{}},
 	}
 	if _, err := writeScript(SchedulerHTCondor, jobSpec, dir); err != nil {
 		t.Fatalf("writeScript: %v", err)
@@ -261,10 +261,10 @@ func TestResourcesFromExports(t *testing.T) {
 		if res == nil {
 			t.Fatal("expected non-nil")
 		}
-		if res.CpusPerTask != 2 || res.Nodes != 0 || res.Ntasks != 0 || res.TasksPerNode != 0 {
+		if res.CpusPerRank != 2 || res.Nodes != 0 || res.Ranks != 0 || res.RanksPerNode != 0 {
 			t.Errorf("read %+v; want only 2 CPUs", res)
 		}
-		if got := res.GetMemPerTaskMB(); got != 4096 {
+		if got := res.GetMemPerRankMB(); got != 4096 {
 			t.Errorf("memory per rank = %d MB; want 4096", got)
 		}
 	})
@@ -275,15 +275,15 @@ func TestResourcesFromExports(t *testing.T) {
 		t.Setenv("NCPU", "64")
 		t.Setenv("MEM", "1")
 		res := resourcesFromExports()
-		if res.CpusPerTask != 2 || res.GetMemPerTaskMB() != 4096 {
-			t.Errorf("CpusPerTask = %d, memory = %d MB; want 2 and 4096", res.CpusPerTask, res.GetMemPerTaskMB())
+		if res.CpusPerRank != 2 || res.GetMemPerRankMB() != 4096 {
+			t.Errorf("CpusPerRank = %d, memory = %d MB; want 2 and 4096", res.CpusPerRank, res.GetMemPerRankMB())
 		}
 	})
 
 	t.Run("no memory", func(t *testing.T) {
-		setExports(t, &ResourceSpec{CpusPerTask: 4})
+		setExports(t, &ResourceSpec{CpusPerRank: 4})
 		res := resourcesFromExports()
-		if res.CpusPerTask != 4 || res.GetMemPerTaskMB() != 0 {
+		if res.CpusPerRank != 4 || res.GetMemPerRankMB() != 0 {
 			t.Errorf("res = %+v", res)
 		}
 	})
@@ -293,12 +293,12 @@ func TestResourcesFromExports(t *testing.T) {
 func TestExportsOfAnotherJobAreNotRead(t *testing.T) {
 	ClearActiveScheduler()
 	t.Cleanup(ClearActiveScheduler)
-	setExports(t, &ResourceSpec{Ntasks: 1, CpusPerTask: 2, MemPerNodeMB: 1024})
+	setExports(t, &ResourceSpec{Ranks: 1, CpusPerRank: 2, MemPerNodeMB: 1024})
 	t.Setenv("PBS_JOBID", "")
 	os.Unsetenv("PBS_JOBID")
 	t.Setenv("SLURM_JOB_ID", "2")
 	t.Setenv("SLURM_CPUS_PER_TASK", "16")
-	if res := CurrentJobResources(); res == nil || res.CpusPerTask != 16 {
+	if res := CurrentJobResources(); res == nil || res.CpusPerRank != 16 {
 		t.Errorf("CurrentJobResources = %+v; want this job's 16 CPUs", res)
 	}
 }
@@ -307,7 +307,7 @@ func TestCurrentJobResourcesPrefersExports(t *testing.T) {
 	setExports(t, hybridSpec())
 	t.Setenv("NCPUS", "8") // PBS's own value: the first chunk's CPUs
 	res := CurrentJobResources()
-	if res == nil || res.CpusPerTask != 2 {
+	if res == nil || res.CpusPerRank != 2 {
 		t.Fatalf("CurrentJobResources = %+v; want 2 CPUs per rank", res)
 	}
 }
@@ -346,7 +346,7 @@ func TestInMultiRankJob(t *testing.T) {
 // A script run in place gets its CPUs and memory, and no rank variable.
 func TestRunEnvVars(t *testing.T) {
 	clearJobEnvVars(t)
-	rs := &ResourceSpec{Nodes: 2, Ntasks: 8, TasksPerNode: 4, CpusPerTask: 2, MemPerNodeMB: 16384}
+	rs := &ResourceSpec{Nodes: 2, Ranks: 8, RanksPerNode: 4, CpusPerRank: 2, MemPerNodeMB: 16384}
 	got := map[string]string{}
 	for _, kv := range RunEnvVars(rs, false) {
 		k, v, _ := strings.Cut(kv, "=")
@@ -370,7 +370,7 @@ func TestRunEnvVars(t *testing.T) {
 
 // OMP_NUM_THREADS is a default: a value that is set stays, unless the caller forces it.
 func TestRunEnvVarsKeepsThreads(t *testing.T) {
-	rs := &ResourceSpec{CpusPerTask: 4}
+	rs := &ResourceSpec{CpusPerRank: 4}
 	threads := func(env []string) string {
 		for _, kv := range env {
 			if v, ok := strings.CutPrefix(kv, "OMP_NUM_THREADS="); ok {
@@ -425,7 +425,7 @@ func TestCurrentJobResourcesWithoutAnActiveScheduler(t *testing.T) {
 	t.Setenv("SLURM_CPUS_PER_TASK", "4")
 	t.Setenv("SLURM_MEM_PER_NODE", "8192")
 	res := CurrentJobResources()
-	if res == nil || res.CpusPerTask != 4 || res.MemPerNodeMB != 8192 {
+	if res == nil || res.CpusPerRank != 4 || res.MemPerNodeMB != 8192 {
 		t.Fatalf("got %+v, want 4 CPUs and 8192 MB from the SLURM variables", res)
 	}
 

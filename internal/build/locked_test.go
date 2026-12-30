@@ -77,7 +77,7 @@ func TestNewLockedObjectBuildsFromTheVendoredRecipe(t *testing.T) {
 	if got.Image.Prefix != meta.Prefix("star/2.7.11b", artifact.TypeApp) {
 		t.Errorf("prefix = %q", got.Image.Prefix)
 	}
-	if object.ScriptSpecs() == nil || object.ScriptSpecs().Spec.CpusPerTask != 4 {
+	if object.ScriptSpecs() == nil || object.ScriptSpecs().Spec.CpusPerRank != 4 {
 		t.Errorf("scheduler directives were not read: %#v", object.ScriptSpecs())
 	}
 

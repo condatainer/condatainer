@@ -126,8 +126,8 @@ const (
 func PrintRunFlags(w io.Writer, spec *scheduler.ResourceSpec) {
 	var cpus, mem, walltime string
 	if spec != nil {
-		if spec.CpusPerTask > 0 {
-			cpus = fmt.Sprint(spec.CpusPerTask)
+		if spec.CpusPerRank > 0 {
+			cpus = fmt.Sprint(spec.CpusPerRank)
 		}
 		if mb := spec.GetMemPerNodeMB(); mb > 0 {
 			mem = units.FormatSizeInput(mb)

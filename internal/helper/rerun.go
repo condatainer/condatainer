@@ -62,7 +62,7 @@ func ApplyHistoryRun(opts *RunOptions, r *HelperRun) {
 			opts.Resources = &scheduler.ResourceSpec{}
 		}
 		if r.CPU > 0 {
-			opts.Resources.CpusPerTask = r.CPU
+			opts.Resources.CpusPerRank = r.CPU
 		}
 		if r.Mem != "" {
 			if mb, err := units.ParseSizeInput(r.Mem); err == nil {

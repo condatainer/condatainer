@@ -694,12 +694,12 @@ func (b *BuildObject) removeOrphanedOutput(ctx context.Context, info BuildLockIn
 	}
 }
 
-// effectiveNcpus returns the effective total CPUs (CpusPerTask × TasksPerNode) for this build.
+// effectiveNcpus returns the effective total CPUs (CpusPerRank × RanksPerNode) for this build.
 func (b *BuildObject) effectiveNcpus() int {
 	rs := EffectiveResourceSpec(b.scriptSpecs)
-	cpus := rs.CpusPerTask
-	if rs.TasksPerNode > 1 {
-		cpus *= rs.TasksPerNode
+	cpus := rs.CpusPerRank
+	if rs.RanksPerNode > 1 {
+		cpus *= rs.RanksPerNode
 	}
 	return cpus
 }

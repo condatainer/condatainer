@@ -271,8 +271,8 @@ func parsePbsControl(directives []string) (RuntimeConfig, []string, error) {
 func parsePbsResources(directives []string) (*ResourceSpec, []string, error) {
 	defaults := GetSpecDefaults()
 	rs := &ResourceSpec{
-		CpusPerTask:  defaults.CpusPerTask,
-		TasksPerNode: defaults.TasksPerNode,
+		CpusPerRank:  defaults.CpusPerRank,
+		RanksPerNode: defaults.RanksPerNode,
 		Nodes:        defaults.Nodes,
 		MemPerNodeMB: defaults.MemPerNodeMB,
 		Time:         defaults.Time,
@@ -331,7 +331,7 @@ func parsePbsResourceList(resourceStr string, rs *ResourceSpec) (rest []string, 
 
 		// Handle select=N:ncpus=M:mpiprocs=P:mem=X[+N2:ncpus=M2:mpiprocs=P2:...] format
 		// The "+" separates chunk groups for heterogeneous jobs.
-		// Just need to make sure that PerTask resources are uniform across chunks; total Nodes and Ntasks can be aggregated.
+		// Just need to make sure that PerTask resources are uniform across chunks; total Nodes and Ranks can be aggregated.
 		if strings.HasPrefix(res, "select=") {
 			selectBody := strings.TrimPrefix(res, "select=")
 			chunkStrs := strings.Split(selectBody, "+")
@@ -351,7 +351,7 @@ func parsePbsResourceList(resourceStr string, rs *ResourceSpec) (rest []string, 
 
 			if len(chunks) > 1 {
 				// Multi-chunk select= ("+" groups for heterogeneous jobs).
-				// CpusPerTask must be uniform across all chunks. Memory must be uniform either per CPU
+				// CpusPerRank must be uniform across all chunks. Memory must be uniform either per CPU
 				// or per node, the two forms ResourceSpec holds. If so, aggregate node counts and fully
 				// populate ResourceSpec (parsed). If not, return a plain error to leave the script unparsed.
 				for _, chunk := range chunks {
@@ -363,8 +363,8 @@ func parsePbsResourceList(resourceStr string, rs *ResourceSpec) (rest []string, 
 				if chunks[0].ncpus%firstMPI != 0 {
 					return nil, fmt.Errorf("ncpus=%d not divisible by mpiprocs=%d in first chunk", chunks[0].ncpus, firstMPI)
 				}
-				firstCpusPerTask := chunks[0].ncpus / firstMPI
-				if err := checkOmpThreads(chunks[0], firstCpusPerTask); err != nil {
+				firstCpusPerRank := chunks[0].ncpus / firstMPI
+				if err := checkOmpThreads(chunks[0], firstCpusPerRank); err != nil {
 					return nil, err
 				}
 				memPerCpu := func(c pbsChunkSpec) int64 {
@@ -381,10 +381,10 @@ func parsePbsResourceList(resourceStr string, rs *ResourceSpec) (rest []string, 
 					if chunk.ncpus%nMPI != 0 {
 						return nil, fmt.Errorf("ncpus=%d not divisible by mpiprocs=%d in multi-chunk select", chunk.ncpus, nMPI)
 					}
-					if chunk.ncpus/nMPI != firstCpusPerTask {
-						return nil, fmt.Errorf("non-uniform CpusPerTask across + chunks (%d vs %d)", chunk.ncpus/nMPI, firstCpusPerTask)
+					if chunk.ncpus/nMPI != firstCpusPerRank {
+						return nil, fmt.Errorf("different CPUs per rank across + chunks (%d vs %d)", chunk.ncpus/nMPI, firstCpusPerRank)
 					}
-					if err := checkOmpThreads(chunk, firstCpusPerTask); err != nil {
+					if err := checkOmpThreads(chunk, firstCpusPerRank); err != nil {
 						return nil, err
 					}
 					if chunk.extra != chunks[0].extra {
@@ -396,22 +396,22 @@ func parsePbsResourceList(resourceStr string, rs *ResourceSpec) (rest []string, 
 				if !perCpuUniform && !perNodeUniform {
 					return nil, fmt.Errorf("memory across + chunks is neither the same per CPU nor the same per node")
 				}
-				// CpusPerTask and memory are uniform: aggregate and populate ResourceSpec.
+				// CpusPerRank and memory are uniform: aggregate and populate ResourceSpec.
 				totalNodes, totalTasks := 0, 0
 				for _, chunk := range chunks {
 					totalNodes += chunk.count
 					totalTasks += chunk.count * max(chunk.mpiprocs, 1)
 				}
 				rs.Nodes = totalNodes
-				rs.Ntasks = totalTasks
-				// Set TasksPerNode to ceiling for cross-scheduler translation consistency
+				rs.Ranks = totalTasks
+				// Set RanksPerNode to ceiling for cross-scheduler translation consistency
 				// (Generation will reconstruct the exact multi-chunk layout)
 				if totalNodes > 0 && totalTasks > 0 {
-					rs.TasksPerNode = (totalTasks + totalNodes - 1) / totalNodes // ceiling division
+					rs.RanksPerNode = (totalTasks + totalNodes - 1) / totalNodes // ceiling division
 				} else {
-					rs.TasksPerNode = 0
+					rs.RanksPerNode = 0
 				}
-				rs.CpusPerTask = firstCpusPerTask
+				rs.CpusPerRank = firstCpusPerRank
 				rs.SelectExtra = chunks[0].extra
 				if perCpuUniform {
 					rs.MemPerCpuMB = firstMemPerCpuMB
@@ -424,13 +424,13 @@ func parsePbsResourceList(resourceStr string, rs *ResourceSpec) (rest []string, 
 				// Single-chunk select=: fully populate ResourceSpec.
 				rs.Nodes = chunks[0].count
 				firstNTasks := max(chunks[0].mpiprocs, 1)
-				rs.TasksPerNode = firstNTasks
-				rs.Ntasks = rs.Nodes * firstNTasks
+				rs.RanksPerNode = firstNTasks
+				rs.Ranks = rs.Nodes * firstNTasks
 				if chunks[0].ncpus%firstNTasks != 0 {
 					return nil, fmt.Errorf("ncpus=%d not evenly divisible by mpiprocs=%d; resource directives not parsed", chunks[0].ncpus, firstNTasks)
 				}
-				rs.CpusPerTask = chunks[0].ncpus / firstNTasks
-				if err := checkOmpThreads(chunks[0], rs.CpusPerTask); err != nil {
+				rs.CpusPerRank = chunks[0].ncpus / firstNTasks
+				if err := checkOmpThreads(chunks[0], rs.CpusPerRank); err != nil {
 					return nil, err
 				}
 				rs.MemPerNodeMB = chunks[0].memMB
@@ -541,74 +541,74 @@ func pbsDirectives(job *JobSpec) ([]string, error) {
 	if specs.Spec != nil {
 		rs := specs.Spec
 
-		// Generate select= directive when node count or task distribution is specified.
-		if rs.TasksPerNode > 0 || rs.Nodes > 0 {
+		// Generate select= directive when node count or the ranks per node is specified.
+		if rs.RanksPerNode > 0 || rs.Nodes > 0 {
 			nodes := rs.Nodes
 			if nodes <= 0 {
 				// Nodes unspecified: safe to default to 1 for single-rank jobs.
 				// Multi-rank jobs need an explicit node count to distribute correctly.
 				if rs.IsMPI() {
-					return nil, fmt.Errorf("PBS needs a node count when ranks per node is set (%d ranks, no nodes)", rs.GetNtasks())
+					return nil, fmt.Errorf("PBS needs a node count when ranks per node is set (%d ranks, no nodes)", rs.GetRanks())
 				}
 				nodes = 1
 			}
-			cpuPerTask := rs.CpusPerTask
-			if cpuPerTask < 1 {
-				cpuPerTask = 1
+			cpusPerRank := rs.CpusPerRank
+			if cpusPerRank < 1 {
+				cpusPerRank = 1
 			}
-			// Infer tasksPerNode when Ntasks divides evenly into Nodes.
-			tasksPerNode := rs.TasksPerNode
-			if tasksPerNode <= 0 && rs.Ntasks > 0 && nodes > 0 && rs.Ntasks%nodes == 0 {
-				tasksPerNode = rs.Ntasks / nodes
+			// Infer ranksPerNode when Ranks divides evenly into Nodes.
+			ranksPerNode := rs.RanksPerNode
+			if ranksPerNode <= 0 && rs.Ranks > 0 && nodes > 0 && rs.Ranks%nodes == 0 {
+				ranksPerNode = rs.Ranks / nodes
 			}
 
-			// Non-uniform distribution: Ntasks explicitly set and not divisible by Nodes. Two chunks.
-			//   - Full nodes with ceil(Ntasks/Nodes) ranks, then one node with the rest, when they fill the nodes exactly.
+			// Non-uniform distribution: Ranks explicitly set and not divisible by Nodes. Two chunks.
+			//   - Full nodes with ceil(Ranks/Nodes) ranks, then one node with the rest, when they fill the nodes exactly.
 			//   - Otherwise the remainder nodes have one rank more than the others, and a node with no rank is left out.
-			if rs.Ntasks > 0 && nodes > 0 && rs.Ntasks%nodes != 0 {
+			if rs.Ranks > 0 && nodes > 0 && rs.Ranks%nodes != 0 {
 				if rs.Gpu != nil && rs.Gpu.Count > 0 {
-					return nil, fmt.Errorf("PBS GPU jobs need the same ranks on every node (%d ranks over %d nodes)", rs.Ntasks, nodes)
+					return nil, fmt.Errorf("PBS GPU jobs need the same ranks on every node (%d ranks over %d nodes)", rs.Ranks, nodes)
 				}
-				bigTasks := (rs.Ntasks + nodes - 1) / nodes
-				bigNodes := rs.Ntasks / bigTasks
-				smallTasks := rs.Ntasks % bigTasks
+				bigTasks := (rs.Ranks + nodes - 1) / nodes
+				bigNodes := rs.Ranks / bigTasks
+				smallTasks := rs.Ranks % bigTasks
 				smallNodes := nodes - bigNodes
 				if smallTasks == 0 || smallNodes != 1 {
-					smallTasks = rs.Ntasks / nodes
+					smallTasks = rs.Ranks / nodes
 					bigTasks = smallTasks + 1
-					bigNodes = rs.Ntasks % nodes
+					bigNodes = rs.Ranks % nodes
 					smallNodes = nodes - bigNodes
 				}
 				memFor := func(tasks int) int64 {
 					if rs.MemPerCpuMB > 0 {
-						return rs.MemPerCpuMB * int64(cpuPerTask*tasks)
+						return rs.MemPerCpuMB * int64(cpusPerRank*tasks)
 					}
 					return rs.MemPerNodeMB
 				}
-				chunks := pbsSelectChunkBody(bigNodes, cpuPerTask*bigTasks, bigTasks, memFor(bigTasks), rs.SelectExtra)
+				chunks := pbsSelectChunkBody(bigNodes, cpusPerRank*bigTasks, bigTasks, memFor(bigTasks), rs.SelectExtra)
 				if smallTasks > 0 {
-					chunks += "+" + pbsSelectChunkBody(smallNodes, cpuPerTask*smallTasks, smallTasks, memFor(smallTasks), rs.SelectExtra)
+					chunks += "+" + pbsSelectChunkBody(smallNodes, cpusPerRank*smallTasks, smallTasks, memFor(smallTasks), rs.SelectExtra)
 				}
 				d.add("-l select=%s", chunks)
 			} else {
 				// Uniform distribution: single-chunk select=.
-				if tasksPerNode <= 0 {
-					tasksPerNode = 1
+				if ranksPerNode <= 0 {
+					ranksPerNode = 1
 				}
-				// Compute mem per node using local tasksPerNode (may be inferred above).
+				// Compute mem per node using local ranksPerNode (may be inferred above).
 				var memMB int64
 				if rs.MemPerCpuMB > 0 {
-					memMB = rs.MemPerCpuMB * int64(cpuPerTask*tasksPerNode)
+					memMB = rs.MemPerCpuMB * int64(cpusPerRank*ranksPerNode)
 				} else if rs.MemPerNodeMB > 0 {
 					memMB = rs.MemPerNodeMB
 				}
 				// Generate resource specification: select=N:ncpus=M[:mpiprocs=P:ompthreads=C][:mem=Xmb][:ngpus=G][:extra]
 				selectParts := []string{fmt.Sprintf("select=%d", nodes)}
-				if rs.CpusPerTask > 0 || tasksPerNode > 1 {
-					selectParts = append(selectParts, fmt.Sprintf("ncpus=%d", cpuPerTask*tasksPerNode))
+				if rs.CpusPerRank > 0 || ranksPerNode > 1 {
+					selectParts = append(selectParts, fmt.Sprintf("ncpus=%d", cpusPerRank*ranksPerNode))
 				}
-				if tasksPerNode > 1 {
-					selectParts = append(selectParts, fmt.Sprintf("mpiprocs=%d", tasksPerNode), fmt.Sprintf("ompthreads=%d", cpuPerTask))
+				if ranksPerNode > 1 {
+					selectParts = append(selectParts, fmt.Sprintf("mpiprocs=%d", ranksPerNode), fmt.Sprintf("ompthreads=%d", cpusPerRank))
 				}
 				if memMB > 0 {
 					selectParts = append(selectParts, fmt.Sprintf("mem=%dmb", memMB))
@@ -622,8 +622,8 @@ func pbsDirectives(job *JobSpec) ([]string, error) {
 				d.add("-l %s", strings.Join(selectParts, ":"))
 			}
 		} else {
-			// TasksPerNode=0 and Nodes=0: either an unparsed multi-chunk job
-			// (non-uniform CpusPerTask/MemPerCpu across chunks), or a single-rank
+			// RanksPerNode=0 and Nodes=0: either an unparsed multi-chunk job
+			// (non-uniform CpusPerRank/MemPerCpu across chunks), or a single-rank
 			// job with no node specification.
 			// Unparsed: original -l select=...+... is in RemainingFlags (written above).
 			isMultiChunk := false
@@ -635,27 +635,27 @@ func pbsDirectives(job *JobSpec) ([]string, error) {
 			}
 			if !isMultiChunk {
 				// Ranks with no node count: one chunk per rank, placed as the site's default place says.
-				if ranks := rs.GetNtasks(); ranks > 1 {
+				if ranks := rs.GetRanks(); ranks > 1 {
 					if rs.Gpu != nil && rs.Gpu.Count > 0 {
 						return nil, fmt.Errorf("PBS GPU jobs need a node count (%d ranks, no nodes)", ranks)
 					}
-					cpuPerTask := max(rs.CpusPerTask, 1)
-					d.add("-l select=%s", pbsSelectChunkBody(ranks, cpuPerTask, 1, rs.GetMemPerTaskMB(), rs.SelectExtra))
+					cpusPerRank := max(rs.CpusPerRank, 1)
+					d.add("-l select=%s", pbsSelectChunkBody(ranks, cpusPerRank, 1, rs.GetMemPerRankMB(), rs.SelectExtra))
 				} else {
-					// Single task (Ntasks=0 or 1): default to select=1.
-					cpuPerTask := rs.CpusPerTask
-					if cpuPerTask < 1 {
-						cpuPerTask = 1
+					// One rank (Ranks=0 or 1): default to select=1.
+					cpusPerRank := rs.CpusPerRank
+					if cpusPerRank < 1 {
+						cpusPerRank = 1
 					}
 					var memMB int64
 					if rs.MemPerCpuMB > 0 {
-						memMB = rs.MemPerCpuMB * int64(cpuPerTask)
+						memMB = rs.MemPerCpuMB * int64(cpusPerRank)
 					} else if rs.MemPerNodeMB > 0 {
 						memMB = rs.MemPerNodeMB
 					}
 					selectParts := []string{"select=1"}
-					if cpuPerTask > 1 {
-						selectParts = append(selectParts, fmt.Sprintf("ncpus=%d", cpuPerTask))
+					if cpusPerRank > 1 {
+						selectParts = append(selectParts, fmt.Sprintf("ncpus=%d", cpusPerRank))
 					}
 					if memMB > 0 {
 						selectParts = append(selectParts, fmt.Sprintf("mem=%dmb", memMB))
@@ -769,7 +769,7 @@ func pbsJobResources() *ResourceSpec {
 	// A script CondaTainer generated exports the CPUs of one rank as NCPU, which CurrentJobResources reads first.
 	// https://help.altair.com/2024.1.0/PBS%20Professional/PBSUserGuide2024.1.pdf#page=119
 	if v := getEnvInt("NCPUS"); v != nil {
-		res.CpusPerTask = *v
+		res.CpusPerRank = *v
 	}
 
 	if n := jobGpuCount(); n != nil && *n > 0 {

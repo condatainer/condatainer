@@ -213,14 +213,14 @@ func osActivateScript(name string) string {
 // buildResources is what a build's resource variables describe. A build is one process, so NCPU is the CPUs of the whole build.
 func buildResources(specs *scheduler.ScriptSpecs) *scheduler.ResourceSpec {
 	effRS := EffectiveResourceSpec(specs)
-	cpus := effRS.CpusPerTask
-	if effRS.TasksPerNode > 1 {
-		cpus *= effRS.TasksPerNode
+	cpus := effRS.CpusPerRank
+	if effRS.RanksPerNode > 1 {
+		cpus *= effRS.RanksPerNode
 	}
 	return &scheduler.ResourceSpec{
 		Nodes:        1,
-		TasksPerNode: 1,
-		CpusPerTask:  cpus,
+		RanksPerNode: 1,
+		CpusPerRank:  cpus,
 		MemPerCpuMB:  effRS.MemPerCpuMB,
 		MemPerNodeMB: effRS.MemPerNodeMB,
 	}

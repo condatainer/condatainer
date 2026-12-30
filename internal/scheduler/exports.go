@@ -53,32 +53,32 @@ type resourceVar struct{ name, value string }
 //   - Scripts read the short names. CurrentJobResources reads the CNT_ copies.
 //   - Always set: NNODE, NRANK and NCPU (the CPUs of one rank), each as CNT_<name> too.
 //   - OMP_NUM_THREADS is not one of them. Only a run sets it, when it is unset (RunEnvVars).
-//   - NRANK_PER_NODE only when TasksPerNode is known.
+//   - NRANK_PER_NODE only when RanksPerNode is known.
 //   - MEM (MB per rank) and MEM_GB when memory is specified.
-//   - Parsing rounds TasksPerNode up when Nodes and Ntasks do not divide evenly. The script then enforces the layout memory assumed.
+//   - Parsing rounds RanksPerNode up when Nodes and Ranks do not divide evenly. The script then enforces the layout memory assumed.
 func ResourceEnvVars(rs *ResourceSpec) []string {
 	nodes := 1
 	cpusPerTask := 1
-	var tasksPerNode int // 0 = unknown / free-distribution
-	var directNtasks int // rs.Ntasks when explicitly set
+	var ranksPerNode int // 0 = unknown / free-distribution
+	var directNtasks int // rs.Ranks when explicitly set
 
 	if rs != nil {
 		if rs.Nodes > 0 {
 			nodes = rs.Nodes
 		}
-		if rs.TasksPerNode > 0 {
-			tasksPerNode = rs.TasksPerNode
+		if rs.RanksPerNode > 0 {
+			ranksPerNode = rs.RanksPerNode
 		}
-		if rs.CpusPerTask > 0 {
-			cpusPerTask = rs.CpusPerTask
+		if rs.CpusPerRank > 0 {
+			cpusPerTask = rs.CpusPerRank
 		}
-		directNtasks = rs.Ntasks
+		directNtasks = rs.Ranks
 	}
 
-	// Total rank count: prefer the directly set Ntasks; fall back to topology derivation.
+	// Total rank count: prefer the directly set Ranks; fall back to topology derivation.
 	ranks := directNtasks
 	if ranks <= 0 {
-		t := tasksPerNode
+		t := ranksPerNode
 		if t <= 0 {
 			t = 1
 		}
@@ -90,14 +90,14 @@ func ResourceEnvVars(rs *ResourceSpec) []string {
 		{"NRANK", strconv.Itoa(ranks)},
 		{"NCPU", strconv.Itoa(cpusPerTask)},
 	}
-	if tasksPerNode > 0 {
-		vars = append(vars, resourceVar{"NRANK_PER_NODE", strconv.Itoa(tasksPerNode)})
+	if ranksPerNode > 0 {
+		vars = append(vars, resourceVar{"NRANK_PER_NODE", strconv.Itoa(ranksPerNode)})
 	}
 	if rs != nil {
-		if memPerTaskMB := rs.GetMemPerTaskMB(); memPerTaskMB > 0 {
+		if memPerRankMB := rs.GetMemPerRankMB(); memPerRankMB > 0 {
 			vars = append(vars,
-				resourceVar{"MEM", strconv.FormatInt(memPerTaskMB, 10)},
-				resourceVar{"MEM_GB", strconv.FormatInt(memPerTaskMB/1024, 10)})
+				resourceVar{"MEM", strconv.FormatInt(memPerRankMB, 10)},
+				resourceVar{"MEM_GB", strconv.FormatInt(memPerRankMB/1024, 10)})
 		}
 	}
 
@@ -150,11 +150,11 @@ func exportedInt(name string) *int {
 // CurrentJobResources returns the CPUs, memory and GPUs of the job CondaTainer runs in, or nil outside a job.
 //   - The CNT_ variables a CondaTainer job script exports come first, whichever scheduler ran the job, when they are this job's.
 //   - Otherwise the variables of the scheduler whose job this is are read.
-//   - Ntasks is set only from CNT_NRANK. A scheduler's own rank and node counts are not read.
+//   - Ranks is set only from CNT_NRANK. A scheduler's own rank and node counts are not read.
 func CurrentJobResources() *ResourceSpec {
 	if res := resourcesFromExports(); res != nil {
 		if ranks := exportedInt("NRANK"); ranks != nil {
-			res.Ntasks = *ranks
+			res.Ranks = *ranks
 		}
 		return res
 	}
@@ -172,7 +172,7 @@ func resourcesFromExports() *ResourceSpec {
 	if cpus == nil {
 		return nil
 	}
-	res := &ResourceSpec{CpusPerTask: *cpus}
+	res := &ResourceSpec{CpusPerRank: *cpus}
 	if mem := exportedInt64("MEM"); mem != nil {
 		res.MemPerNodeMB = *mem
 	}
@@ -215,8 +215,8 @@ func RunEnvVars(rs *ResourceSpec, forceThreads bool) []string {
 	env := SizeEnvVars(rs)
 	if forceThreads || !ompThreadsSet() {
 		cpus := 1
-		if rs != nil && rs.CpusPerTask > 0 {
-			cpus = rs.CpusPerTask
+		if rs != nil && rs.CpusPerRank > 0 {
+			cpus = rs.CpusPerRank
 		}
 		env = append(env, "OMP_NUM_THREADS="+strconv.Itoa(cpus))
 	}

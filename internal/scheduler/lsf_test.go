@@ -39,7 +39,7 @@ func TestLsfCreateScriptUsesOutputDir(t *testing.T) {
 		Command: "echo 'hello'",
 		Specs: &ScriptSpecs{
 			RemainingFlags: []string{},
-			Spec:           &ResourceSpec{CpusPerTask: 1, Nodes: 1},
+			Spec:           &ResourceSpec{CpusPerRank: 1, Nodes: 1},
 		},
 	}
 
@@ -243,7 +243,7 @@ func TestLsfEmailScriptGeneration(t *testing.T) {
 						MailUser:     tt.mailUser,
 					},
 					Spec: &ResourceSpec{
-						CpusPerTask:  4,
+						CpusPerRank:  4,
 						MemPerNodeMB: 8000,
 						Time:         time.Hour,
 					},
@@ -338,12 +338,12 @@ echo "Running job"
 	if specs.Spec.Time != 2*time.Hour {
 		t.Errorf("Time = %v; want 2h", specs.Spec.Time)
 	}
-	// No span: -n 8 → MPI free-dist (Ntasks=8, CpusPerTask=1)
-	if specs.Spec.Ntasks != 8 {
-		t.Errorf("Ntasks = %d; want 8 (MPI free-dist)", specs.Spec.Ntasks)
+	// No span: -n 8 → MPI free-dist (Ranks=8, CpusPerRank=1)
+	if specs.Spec.Ranks != 8 {
+		t.Errorf("Ranks = %d; want 8 (MPI free-dist)", specs.Spec.Ranks)
 	}
-	if specs.Spec.CpusPerTask != 1 {
-		t.Errorf("CpusPerTask = %d; want 1 (MPI free-dist)", specs.Spec.CpusPerTask)
+	if specs.Spec.CpusPerRank != 1 {
+		t.Errorf("CpusPerRank = %d; want 1 (MPI free-dist)", specs.Spec.CpusPerRank)
 	}
 
 	// Generate a new script from the parsed specs
@@ -408,7 +408,7 @@ func TestLsfResourceParsing(t *testing.T) {
 				"#BSUB -M 8192",
 				"#BSUB -W 01:30",
 			},
-			// no-span: -n=4 → Ntasks=4 (MPI free-dist), CpusPerTask=1
+			// no-span: -n=4 → Ranks=4 (MPI free-dist), CpusPerRank=1
 			// -M passes through to RemainingFlags; no memory derived from it
 			wantNcpus: 1,
 			wantMemMB: 0,
@@ -420,7 +420,7 @@ func TestLsfResourceParsing(t *testing.T) {
 				"#!/bin/bash",
 				"#BSUB -n 16",
 			},
-			// no-span: -n=16 → Ntasks=16 (MPI free-dist), CpusPerTask=1
+			// no-span: -n=16 → Ranks=16 (MPI free-dist), CpusPerRank=1
 			wantNcpus: 1,
 		},
 		{
@@ -439,7 +439,7 @@ func TestLsfResourceParsing(t *testing.T) {
 				"#BSUB -n 8",
 				`#BSUB -gpu "num=2:type=a100"`,
 			},
-			// no-span: -n=8 → Ntasks=8 (MPI free-dist), CpusPerTask=1
+			// no-span: -n=8 → Ranks=8 (MPI free-dist), CpusPerRank=1
 			wantNcpus: 1,
 			wantGpu:   &GpuSpec{Type: "a100", Count: 2},
 		},
@@ -459,9 +459,9 @@ func TestLsfResourceParsing(t *testing.T) {
 				"#BSUB -n 4",
 				`#BSUB -R "rusage[mem=4096]"`,
 			},
-			// no-span: -n=4 → Ntasks=4 (MPI free-dist), CpusPerTask=1, MemPerCpuMB=4096MB
+			// no-span: -n=4 → Ranks=4 (MPI free-dist), CpusPerRank=1, MemPerCpuMB=4096MB
 			wantNcpus: 1,
-			wantMemMB: 0, // per-node undetermined without TasksPerNode; MemPerCpuMB=4096MB
+			wantMemMB: 0, // per-node undetermined without RanksPerNode; MemPerCpuMB=4096MB
 		},
 		{
 			name: "rusage ngpus_physical",
@@ -470,7 +470,7 @@ func TestLsfResourceParsing(t *testing.T) {
 				"#BSUB -n 8",
 				`#BSUB -R "rusage[ngpus_physical=2]"`,
 			},
-			// no-span: -n=8 → Ntasks=8 (MPI free-dist), CpusPerTask=1
+			// no-span: -n=8 → Ranks=8 (MPI free-dist), CpusPerRank=1
 			wantNcpus: 1,
 			wantGpu:   &GpuSpec{Type: "gpu", Count: 2},
 		},
@@ -487,7 +487,7 @@ func TestLsfResourceParsing(t *testing.T) {
 				"#BSUB -u user@example.com",
 				`#BSUB -gpu "num=4:type=v100"`,
 			},
-			// no-span: -n=32 → Ntasks=32 (MPI free-dist), CpusPerTask=1
+			// no-span: -n=32 → Ranks=32 (MPI free-dist), CpusPerRank=1
 			// -M passes through to RemainingFlags; no memory derived from it
 			wantNcpus: 1,
 			wantMemMB: 0,
@@ -533,8 +533,8 @@ func TestLsfResourceParsing(t *testing.T) {
 			if specs.Spec == nil {
 				t.Fatal("Spec is nil; want non-nil")
 			}
-			if specs.Spec.CpusPerTask != tt.wantNcpus {
-				t.Errorf("CpusPerTask = %d; want %d", specs.Spec.CpusPerTask, tt.wantNcpus)
+			if specs.Spec.CpusPerRank != tt.wantNcpus {
+				t.Errorf("CpusPerRank = %d; want %d", specs.Spec.CpusPerRank, tt.wantNcpus)
 			}
 			if tt.wantMemMB > 0 && specs.Spec.GetMemPerNodeMB() != tt.wantMemMB {
 				t.Errorf("GetMemPerNodeMB() = %d; want %d (MemPerCpuMB=%d MemPerNodeMB=%d)", specs.Spec.GetMemPerNodeMB(), tt.wantMemMB, specs.Spec.MemPerCpuMB, specs.Spec.MemPerNodeMB)
@@ -746,9 +746,9 @@ func TestLsfSpanHostsParsing(t *testing.T) {
 		wantUnparsed     bool // true = expect Spec == nil (unparsed)
 		wantNodes        int  // 0 = don't check
 		wantNodesZero    bool // true = assert Nodes == 0 (no-span: no span emitted)
-		wantTasksPerNode int  // 0 = don't check
-		wantNtasks       int  // 0 = don't check
-		wantCpusPerTask  int  // 0 = don't check
+		wantRanksPerNode int  // 0 = don't check
+		wantRanks        int  // 0 = don't check
+		wantCpusPerRank  int  // 0 = don't check
 	}{
 		{
 			name: "span hosts=1: single-node OpenMP",
@@ -758,9 +758,9 @@ func TestLsfSpanHostsParsing(t *testing.T) {
 				`#BSUB -R "span[hosts=1]"`,
 			},
 			wantNodes:        1,
-			wantTasksPerNode: 1,
-			wantNtasks:       1, // OpenMP: 1 MPI rank
-			wantCpusPerTask:  4,
+			wantRanksPerNode: 1,
+			wantRanks:        1, // OpenMP: 1 MPI rank
+			wantCpusPerRank:  4,
 		},
 		{
 			name: "span ptile=4: pure MPI, 16 total tasks → 4 nodes",
@@ -770,9 +770,9 @@ func TestLsfSpanHostsParsing(t *testing.T) {
 				`#BSUB -R "span[ptile=4]"`,
 			},
 			wantNodes:        4,
-			wantTasksPerNode: 4,
-			wantNtasks:       16,
-			wantCpusPerTask:  1, // pure MPI: single-threaded tasks
+			wantRanksPerNode: 4,
+			wantRanks:        16,
+			wantCpusPerRank:  1, // pure MPI: single-threaded tasks
 		},
 		{
 			name: "span ptile=4 affinity[core(8)]: MPI+OpenMP",
@@ -782,9 +782,9 @@ func TestLsfSpanHostsParsing(t *testing.T) {
 				`#BSUB -R "span[ptile=4] affinity[core(8)]"`,
 			},
 			wantNodes:        4,
-			wantTasksPerNode: 4,
-			wantNtasks:       16,
-			wantCpusPerTask:  8,
+			wantRanksPerNode: 4,
+			wantRanks:        16,
+			wantCpusPerRank:  8,
 		},
 		{
 			name: "span ptile non-divisible: uses ceiling for node count",
@@ -794,9 +794,9 @@ func TestLsfSpanHostsParsing(t *testing.T) {
 				`#BSUB -R "span[ptile=3]"`,
 			},
 			wantNodes:        4, // ceiling(10/3) = 4
-			wantTasksPerNode: 3,
-			wantNtasks:       10,
-			wantCpusPerTask:  1, // pure MPI (no affinity)
+			wantRanksPerNode: 3,
+			wantRanks:        10,
+			wantCpusPerRank:  1, // pure MPI (no affinity)
 		},
 		{
 			name: "span ptile with rusage",
@@ -806,9 +806,9 @@ func TestLsfSpanHostsParsing(t *testing.T) {
 				`#BSUB -R "span[ptile=4] rusage[mem=8192]"`,
 			},
 			wantNodes:        2,
-			wantTasksPerNode: 4,
-			wantNtasks:       8,
-			wantCpusPerTask:  1, // pure MPI (no affinity)
+			wantRanksPerNode: 4,
+			wantRanks:        8,
+			wantCpusPerRank:  1, // pure MPI (no affinity)
 		},
 		{
 			name: "span hosts=1 affinity[core(T)]: hybrid single-node",
@@ -818,9 +818,9 @@ func TestLsfSpanHostsParsing(t *testing.T) {
 				`#BSUB -R "span[hosts=1] affinity[core(8)]"`,
 			},
 			wantNodes:        1,
-			wantTasksPerNode: 4, // 4 processes on 1 node
-			wantNtasks:       4, // -n 4 = 4 processes
-			wantCpusPerTask:  8, // affinity[core(8)] = 8 cores per process
+			wantRanksPerNode: 4, // 4 processes on 1 node
+			wantRanks:        4, // -n 4 = 4 processes
+			wantCpusPerRank:  8, // affinity[core(8)] = 8 cores per process
 		},
 		{
 			name: "span hosts=1 on separate -R line",
@@ -831,9 +831,9 @@ func TestLsfSpanHostsParsing(t *testing.T) {
 				`#BSUB -R "rusage[mem=16384]"`,
 			},
 			wantNodes:        1,
-			wantTasksPerNode: 1,
-			wantNtasks:       1, // OpenMP: 1 MPI rank
-			wantCpusPerTask:  32,
+			wantRanksPerNode: 1,
+			wantRanks:        1, // OpenMP: 1 MPI rank
+			wantCpusPerRank:  32,
 		},
 		{
 			name: "span hosts>1 is ignored (warns): falls back to no-span MPI",
@@ -843,8 +843,8 @@ func TestLsfSpanHostsParsing(t *testing.T) {
 				`#BSUB -R "span[hosts=4]"`,
 			},
 			wantNodesZero:   true, // no-span: Nodes=0, free distribution
-			wantNtasks:      8,    // -n = total tasks
-			wantCpusPerTask: 1,    // pure MPI: one thread per task
+			wantRanks:       8,    // -n = total tasks
+			wantCpusPerRank: 1,    // pure MPI: one thread per task
 		},
 		{
 			name: "no span directive: free-distribution MPI",
@@ -854,8 +854,8 @@ func TestLsfSpanHostsParsing(t *testing.T) {
 				`#BSUB -R "rusage[mem=4096]"`,
 			},
 			wantNodesZero:   true, // no-span: Nodes=0, free distribution
-			wantNtasks:      16,   // -n = total tasks
-			wantCpusPerTask: 1,    // pure MPI: one thread per task
+			wantRanks:       16,   // -n = total tasks
+			wantCpusPerRank: 1,    // pure MPI: one thread per task
 		},
 		{
 			name: "no resource directives at all",
@@ -864,7 +864,7 @@ func TestLsfSpanHostsParsing(t *testing.T) {
 				"#BSUB -J testjob",
 			},
 			wantNodes:        0, // unparsed
-			wantTasksPerNode: 0, // unparsed
+			wantRanksPerNode: 0, // unparsed
 		},
 	}
 
@@ -901,14 +901,14 @@ func TestLsfSpanHostsParsing(t *testing.T) {
 					t.Errorf("Nodes = %d; want %d", specs.Spec.Nodes, tt.wantNodes)
 				}
 			}
-			if tt.wantTasksPerNode > 0 && specs.Spec.TasksPerNode != tt.wantTasksPerNode {
-				t.Errorf("TasksPerNode = %d; want %d", specs.Spec.TasksPerNode, tt.wantTasksPerNode)
+			if tt.wantRanksPerNode > 0 && specs.Spec.RanksPerNode != tt.wantRanksPerNode {
+				t.Errorf("RanksPerNode = %d; want %d", specs.Spec.RanksPerNode, tt.wantRanksPerNode)
 			}
-			if tt.wantNtasks > 0 && specs.Spec.Ntasks != tt.wantNtasks {
-				t.Errorf("Ntasks = %d; want %d", specs.Spec.Ntasks, tt.wantNtasks)
+			if tt.wantRanks > 0 && specs.Spec.Ranks != tt.wantRanks {
+				t.Errorf("Ranks = %d; want %d", specs.Spec.Ranks, tt.wantRanks)
 			}
-			if tt.wantCpusPerTask > 0 && specs.Spec.CpusPerTask != tt.wantCpusPerTask {
-				t.Errorf("CpusPerTask = %d; want %d", specs.Spec.CpusPerTask, tt.wantCpusPerTask)
+			if tt.wantCpusPerRank > 0 && specs.Spec.CpusPerRank != tt.wantCpusPerRank {
+				t.Errorf("CpusPerRank = %d; want %d", specs.Spec.CpusPerRank, tt.wantCpusPerRank)
 			}
 		})
 	}
@@ -924,7 +924,7 @@ func TestLsfScriptGenerationNodesCpus(t *testing.T) {
 		{
 			name: "single-node OpenMP",
 			specs: &ScriptSpecs{
-				Spec:           &ResourceSpec{CpusPerTask: 4, Nodes: 1, TasksPerNode: 1},
+				Spec:           &ResourceSpec{CpusPerRank: 4, Nodes: 1, RanksPerNode: 1},
 				RemainingFlags: []string{},
 			},
 			wantSpan:  `span[hosts=1]`,
@@ -933,7 +933,7 @@ func TestLsfScriptGenerationNodesCpus(t *testing.T) {
 		{
 			name: "pure MPI: 4 nodes × 8 tasks/node = 32 total",
 			specs: &ScriptSpecs{
-				Spec:           &ResourceSpec{Nodes: 4, TasksPerNode: 8, CpusPerTask: 1},
+				Spec:           &ResourceSpec{Nodes: 4, RanksPerNode: 8, CpusPerRank: 1},
 				RemainingFlags: []string{},
 			},
 			wantSpan:  `span[ptile=8]`,
@@ -942,16 +942,16 @@ func TestLsfScriptGenerationNodesCpus(t *testing.T) {
 		{
 			name: "MPI+OpenMP: 4 nodes × 4 tasks/node × 8 threads",
 			specs: &ScriptSpecs{
-				Spec:           &ResourceSpec{Nodes: 4, TasksPerNode: 4, CpusPerTask: 8},
+				Spec:           &ResourceSpec{Nodes: 4, RanksPerNode: 4, CpusPerRank: 8},
 				RemainingFlags: []string{},
 			},
 			wantSpan:  `span[ptile=4] affinity[core(8)]`,
 			wantNcpus: "#BSUB -n 16",
 		},
 		{
-			name: "explicit Ntasks used in -n output",
+			name: "explicit Ranks used in -n output",
 			specs: &ScriptSpecs{
-				Spec:           &ResourceSpec{Ntasks: 16, Nodes: 4, TasksPerNode: 4},
+				Spec:           &ResourceSpec{Ranks: 16, Nodes: 4, RanksPerNode: 4},
 				RemainingFlags: []string{},
 			},
 			wantSpan:  `span[ptile=4]`,
@@ -960,7 +960,7 @@ func TestLsfScriptGenerationNodesCpus(t *testing.T) {
 		{
 			name: "single-node from Ncpus field only",
 			specs: &ScriptSpecs{
-				Spec:           &ResourceSpec{CpusPerTask: 8, Nodes: 1},
+				Spec:           &ResourceSpec{CpusPerRank: 8, Nodes: 1},
 				RemainingFlags: []string{},
 			},
 			wantSpan:  `span[hosts=1]`,
@@ -969,25 +969,25 @@ func TestLsfScriptGenerationNodesCpus(t *testing.T) {
 		{
 			name: "rusage preserved alongside new span",
 			specs: &ScriptSpecs{
-				Spec:           &ResourceSpec{Nodes: 3, TasksPerNode: 4, CpusPerTask: 1},
+				Spec:           &ResourceSpec{Nodes: 3, RanksPerNode: 4, CpusPerRank: 1},
 				RemainingFlags: []string{`-R "rusage[mem=4096]"`},
 			},
 			wantSpan:  `span[ptile=4]`,
 			wantNcpus: "#BSUB -n 12",
 		},
 		{
-			name: "free-dist pure MPI: Ntasks set, TasksPerNode=0",
+			name: "free-dist pure MPI: Ranks set, RanksPerNode=0",
 			specs: &ScriptSpecs{
-				Spec:           &ResourceSpec{Ntasks: 14, CpusPerTask: 1},
+				Spec:           &ResourceSpec{Ranks: 14, CpusPerRank: 1},
 				RemainingFlags: []string{},
 			},
 			wantSpan:  "", // no span[ptile=] emitted
 			wantNcpus: "#BSUB -n 14",
 		},
 		{
-			name: "free-dist hybrid: Ntasks set, CpusPerTask>1, TasksPerNode=0",
+			name: "free-dist hybrid: Ranks set, CpusPerRank>1, RanksPerNode=0",
 			specs: &ScriptSpecs{
-				Spec:           &ResourceSpec{Ntasks: 14, CpusPerTask: 4},
+				Spec:           &ResourceSpec{Ranks: 14, CpusPerRank: 4},
 				RemainingFlags: []string{},
 			},
 			wantSpan:  "affinity[core(4)]",
@@ -1082,7 +1082,7 @@ func TestLsfScriptGenerationGpu(t *testing.T) {
 				Name:    "test_gpu",
 				Command: "echo 'test'",
 				Specs: &ScriptSpecs{
-					Spec:           &ResourceSpec{CpusPerTask: 4, Gpu: tt.gpu},
+					Spec:           &ResourceSpec{CpusPerRank: 4, Gpu: tt.gpu},
 					RemainingFlags: []string{},
 				},
 			}
@@ -1125,37 +1125,37 @@ func TestLsfScriptGenerationMem(t *testing.T) {
 	}{
 		{
 			name:       "no memory",
-			spec:       &ResourceSpec{Nodes: 1, CpusPerTask: 4},
+			spec:       &ResourceSpec{Nodes: 1, CpusPerRank: 4},
 			wantAbsent: "rusage[mem=",
 		},
 		{
 			name: "MemPerNodeMB only — OpenMP",
-			spec: &ResourceSpec{Nodes: 1, CpusPerTask: 8, MemPerNodeMB: 16384},
-			// slotsPerNode = CpusPerTask = 8; per-slot = 16384/8 = 2048
+			spec: &ResourceSpec{Nodes: 1, CpusPerRank: 8, MemPerNodeMB: 16384},
+			// slotsPerNode = CpusPerRank = 8; per-slot = 16384/8 = 2048
 			wantLine: `#BSUB -R "span[hosts=1] rusage[mem=2048MB]"`,
 		},
 		{
 			name: "MemPerCpuMB only — OpenMP (single node)",
-			spec: &ResourceSpec{Nodes: 1, CpusPerTask: 8, MemPerCpuMB: 2048},
+			spec: &ResourceSpec{Nodes: 1, CpusPerRank: 8, MemPerCpuMB: 2048},
 			// cpuPerSlot = 1 (not hybrid); rusage_mem = 2048
 			wantLine: `#BSUB -R "span[hosts=1] rusage[mem=2048MB]"`,
 		},
 		{
 			name: "MemPerCpuMB only — pure MPI",
-			spec: &ResourceSpec{Nodes: 2, TasksPerNode: 4, CpusPerTask: 1, MemPerCpuMB: 4096},
-			// cpuPerSlot = 1 (CpusPerTask <= 1); rusage_mem = 4096
+			spec: &ResourceSpec{Nodes: 2, RanksPerNode: 4, CpusPerRank: 1, MemPerCpuMB: 4096},
+			// cpuPerSlot = 1 (CpusPerRank <= 1); rusage_mem = 4096
 			wantLine: `#BSUB -R "span[ptile=4] rusage[mem=4096MB]"`,
 		},
 		{
 			name: "MemPerCpuMB only — hybrid MPI+OpenMP",
-			spec: &ResourceSpec{Nodes: 2, TasksPerNode: 4, CpusPerTask: 4, MemPerCpuMB: 1024},
-			// cpuPerSlot = CpusPerTask = 4; rusage_mem = 1024*4 = 4096
+			spec: &ResourceSpec{Nodes: 2, RanksPerNode: 4, CpusPerRank: 4, MemPerCpuMB: 1024},
+			// cpuPerSlot = CpusPerRank = 4; rusage_mem = 1024*4 = 4096
 			wantLine: `#BSUB -R "span[ptile=4] affinity[core(4)] rusage[mem=4096MB]"`,
 		},
 		{
-			name: "MemPerCpuMB — hybrid single-node (Ntasks=TasksPerNode=Nodes=1 forced via Nodes=1)",
-			// Nodes=1, TasksPerNode=4, CpusPerTask=8 → isMPI=true, TasksPerNode>0 → ptile path
-			spec: &ResourceSpec{Nodes: 1, TasksPerNode: 4, CpusPerTask: 8, MemPerCpuMB: 512},
+			name: "MemPerCpuMB — hybrid single-node (Ranks=RanksPerNode=Nodes=1 forced via Nodes=1)",
+			// Nodes=1, RanksPerNode=4, CpusPerRank=8 → isMPI=true, RanksPerNode>0 → ptile path
+			spec: &ResourceSpec{Nodes: 1, RanksPerNode: 4, CpusPerRank: 8, MemPerCpuMB: 512},
 			// cpuPerSlot = 8; rusage_mem = 512*8 = 4096 MB per slot
 			wantLine: `#BSUB -R "span[ptile=4] affinity[core(8)] rusage[mem=4096MB]"`,
 		},
@@ -1197,7 +1197,7 @@ func TestLsfScriptGenerationMem(t *testing.T) {
 func TestLsfScriptGenerationMemLimit(t *testing.T) {
 	// -M is emitted only when the site enforces memory,
 	// at 10% above the memory of a slot.
-	spec := &ResourceSpec{Nodes: 1, CpusPerTask: 4, MemPerCpuMB: 1000}
+	spec := &ResourceSpec{Nodes: 1, CpusPerRank: 4, MemPerCpuMB: 1000}
 	// per-slot = 1000 MB (OpenMP, cpuPerSlot=1); -M = ceil(1000*1.1) = 1100 MB
 
 	makeScript := func(t *testing.T) string {
@@ -1244,7 +1244,7 @@ func TestLsfScriptGenerationMemLimit(t *testing.T) {
 		t.Setenv("LSB_JOB_MEMLIMIT", "y")
 		t.Setenv("LSB_RESOURCE_ENFORCE", "")
 		script := makeScript(t)
-		// OpenMP: totalSlots = CpusPerTask = 4; mBase = 1000*4 = 4000; mLimit = ceil(4400) = 4400
+		// OpenMP: totalSlots = CpusPerRank = 4; mBase = 1000*4 = 4000; mLimit = ceil(4400) = 4400
 		if !strings.Contains(script, "#BSUB -M 4400MB") {
 			t.Errorf("expected '#BSUB -M 4400MB' (per-job total), got:\n%s", script)
 		}
@@ -1271,29 +1271,29 @@ func TestLsfMemPerCpuRoundTrip(t *testing.T) {
 		{
 			name:   "OpenMP: rusage mem round-trips via MemPerCpuMB",
 			script: "#!/bin/bash\n#BSUB -J rt_openmp\n#BSUB -n 8\n#BSUB -R \"span[hosts=1] rusage[mem=4096MB]\"\necho hello\n",
-			// parsed: singleNode+no-affinity → CpusPerTask=8, Ntasks=1; MemPerCpuMB=4096 (slot=core)
+			// parsed: singleNode+no-affinity → CpusPerRank=8, Ranks=1; MemPerCpuMB=4096 (slot=core)
 			// generated: cpuPerSlot=1 (isMPI=false) → rusage[mem=4096MB]
 			wantLine: `#BSUB -R "span[hosts=1] rusage[mem=4096MB]"`,
 		},
 		{
 			name:   "Hybrid single-node: rusage per slot (=per process) round-trips",
 			script: "#!/bin/bash\n#BSUB -J rt_hybrid_sn\n#BSUB -n 4\n#BSUB -R \"span[hosts=1] affinity[core(8)] rusage[mem=8192MB]\"\necho hello\n",
-			// parsed: singleNode+affinity(8) → Ntasks=4, TasksPerNode=4, CpusPerTask=8
+			// parsed: singleNode+affinity(8) → Ranks=4, RanksPerNode=4, CpusPerRank=8
 			//         MemPerCpuMB = 8192/8 = 1024 (per core)
-			// generated: isMPI=true, TasksPerNode=4 → span[ptile=4]; cpuPerSlot=8 → rusage[mem=8192MB]
+			// generated: isMPI=true, RanksPerNode=4 → span[ptile=4]; cpuPerSlot=8 → rusage[mem=8192MB]
 			wantLine: `#BSUB -R "span[ptile=4] affinity[core(8)] rusage[mem=8192MB]"`,
 		},
 		{
 			name:   "Pure MPI: rusage mem round-trips via MemPerCpuMB",
 			script: "#!/bin/bash\n#BSUB -J rt_mpi\n#BSUB -n 16\n#BSUB -R \"span[ptile=4] rusage[mem=2048MB]\"\necho hello\n",
-			// parsed: MemPerCpuMB=2048 (rusage/cpt=1), Ntasks=16, TasksPerNode=4, Nodes=4
+			// parsed: MemPerCpuMB=2048 (rusage/cpt=1), Ranks=16, RanksPerNode=4, Nodes=4
 			// generated: cpuPerSlot=1 → rusage[mem=2048MB]
 			wantLine: `#BSUB -R "span[ptile=4] rusage[mem=2048MB]"`,
 		},
 		{
 			name:   "Hybrid MPI+OpenMP: rusage mem round-trips via MemPerCpuMB",
 			script: "#!/bin/bash\n#BSUB -J rt_hybrid\n#BSUB -n 8\n#BSUB -R \"span[ptile=4] affinity[core(4)] rusage[mem=4096MB]\"\necho hello\n",
-			// parsed: MemPerCpuMB=4096/4=1024, CpusPerTask=4, TasksPerNode=4, Ntasks=8, Nodes=2
+			// parsed: MemPerCpuMB=4096/4=1024, CpusPerRank=4, RanksPerNode=4, Ranks=8, Nodes=2
 			// generated: cpuPerSlot=4 → rusage_mem=1024*4=4096MB
 			wantLine: `#BSUB -R "span[ptile=4] affinity[core(4)] rusage[mem=4096MB]"`,
 		},
@@ -1349,7 +1349,7 @@ func TestLsfScriptPreservesRusageWithSpan(t *testing.T) {
 		Name:    "test_job",
 		Command: "echo 'test'",
 		Specs: &ScriptSpecs{
-			Spec:           &ResourceSpec{TasksPerNode: 4, Nodes: 2},
+			Spec:           &ResourceSpec{RanksPerNode: 4, Nodes: 2},
 			RemainingFlags: []string{`-R "rusage[mem=4096]"`},
 		},
 	}
@@ -1401,11 +1401,11 @@ func TestLsfNodeTaskRoundTrip(t *testing.T) {
 	if specs.Spec.Nodes != 4 {
 		t.Fatalf("parse Nodes = %d; want 4", specs.Spec.Nodes)
 	}
-	if specs.Spec.TasksPerNode != 4 {
-		t.Fatalf("parse TasksPerNode = %d; want 4", specs.Spec.TasksPerNode)
+	if specs.Spec.RanksPerNode != 4 {
+		t.Fatalf("parse RanksPerNode = %d; want 4", specs.Spec.RanksPerNode)
 	}
-	if specs.Spec.Ntasks != 16 {
-		t.Fatalf("parse Ntasks = %d; want 16", specs.Spec.Ntasks)
+	if specs.Spec.Ranks != 16 {
+		t.Fatalf("parse Ranks = %d; want 16", specs.Spec.Ranks)
 	}
 
 	// Generate
@@ -1431,11 +1431,11 @@ func TestLsfNodeTaskRoundTrip(t *testing.T) {
 	if specs2.Spec.Nodes != 4 {
 		t.Errorf("round-trip Nodes = %d; want 4", specs2.Spec.Nodes)
 	}
-	if specs2.Spec.TasksPerNode != 4 {
-		t.Errorf("round-trip TasksPerNode = %d; want 4", specs2.Spec.TasksPerNode)
+	if specs2.Spec.RanksPerNode != 4 {
+		t.Errorf("round-trip RanksPerNode = %d; want 4", specs2.Spec.RanksPerNode)
 	}
-	if specs2.Spec.Ntasks != 16 {
-		t.Errorf("round-trip Ntasks = %d; want 16", specs2.Spec.Ntasks)
+	if specs2.Spec.Ranks != 16 {
+		t.Errorf("round-trip Ranks = %d; want 16", specs2.Spec.Ranks)
 	}
 
 	// Check no duplicates in generated script
@@ -1476,12 +1476,12 @@ echo "Running job"
 	if specs.Spec == nil {
 		t.Fatal("Spec is nil; want non-nil")
 	}
-	// No span: -n 4 → MPI free-dist (Ntasks=4, CpusPerTask=1)
-	if specs.Spec.Ntasks != 4 {
-		t.Errorf("Ntasks = %d; want 4 (MPI free-dist)", specs.Spec.Ntasks)
+	// No span: -n 4 → MPI free-dist (Ranks=4, CpusPerRank=1)
+	if specs.Spec.Ranks != 4 {
+		t.Errorf("Ranks = %d; want 4 (MPI free-dist)", specs.Spec.Ranks)
 	}
-	if specs.Spec.CpusPerTask != 1 {
-		t.Errorf("CpusPerTask = %d; want 1 (MPI free-dist)", specs.Spec.CpusPerTask)
+	if specs.Spec.CpusPerRank != 1 {
+		t.Errorf("CpusPerRank = %d; want 1 (MPI free-dist)", specs.Spec.CpusPerRank)
 	}
 	// -M passes through to RemainingFlags; no memory derived from it
 	if specs.Spec.MemPerCpuMB != 0 {
@@ -1522,7 +1522,7 @@ func TestLsfJobResources(t *testing.T) {
 		t.Setenv("CUDA_VISIBLE_DEVICES", "0")
 
 		res := KindOf(SchedulerLSF).Resources()
-		if res == nil || res.Ntasks != 0 || res.CpusPerTask != 0 || res.MemPerNodeMB != 0 || res.MemPerCpuMB != 0 {
+		if res == nil || res.Ranks != 0 || res.CpusPerRank != 0 || res.MemPerNodeMB != 0 || res.MemPerCpuMB != 0 {
 			t.Fatalf("res = %+v; want no CPUs, ranks or memory", res)
 		}
 		if res.Gpu == nil || res.Gpu.Count != 1 {

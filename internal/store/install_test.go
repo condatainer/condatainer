@@ -455,3 +455,49 @@ func TestBeginStoreOnlyStillAdoptsAnExactFlatCopy(t *testing.T) {
 		t.Errorf("adopted %q, want the exact flat copy %q", candidate.Path, flat)
 	}
 }
+
+// A file in the project's images directory takes no name. A build whose name is taken is filed in the project when asked, and one installed into the project always is, kept out of git.
+func TestBeginWithAProjectDirectory(t *testing.T) {
+	identity := strings.Repeat("d", 64)
+	read := func(string) (compare.Artifact, error) { return compare.Artifact{}, errors.New("not an artifact") }
+	for _, tc := range []struct {
+		name                            string
+		takenInLayer, takenToProject    bool
+		intoProject                     bool
+		wantInProject, wantFlatFilename bool
+	}{
+		{name: "free name", takenToProject: true, wantFlatFilename: true},
+		{name: "taken name", takenInLayer: true, takenToProject: true, wantInProject: true},
+		{name: "taken name in a chosen layer", takenInLayer: true},
+		{name: "into the project", intoProject: true, wantInProject: true},
+	} {
+		layer, project := t.TempDir(), filepath.Join(t.TempDir(), "images")
+		if tc.takenInLayer {
+			occupyFlat(t, layer, "star--2.7.sqf")
+		}
+		opts := BeginOptions{ImagesDir: layer, SearchDirs: []string{layer}, ProjectDir: project, TakenToProject: tc.takenToProject}
+		if tc.intoProject {
+			opts.ImagesDir = project
+		} else if !tc.takenInLayer {
+			if err := os.MkdirAll(project, 0o775); err != nil {
+				t.Fatal(err)
+			}
+			occupyFlat(t, project, "star--2.7.sqf")
+		}
+		tx, err := begin("star/2.7", meta.KeyRef{Scheme: "identity-v1", SHA256: identity}, opts, read)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		tx.Abort()
+		if got := filepath.Dir(tx.TargetPath) == filepath.Join(project, DirName); got != tc.wantInProject {
+			t.Errorf("%s: target %s, in the project = %t", tc.name, tx.TargetPath, got)
+		}
+		if got := tx.TargetPath == filepath.Join(layer, "star--2.7.sqf"); got != tc.wantFlatFilename {
+			t.Errorf("%s: target %s, plain name = %t", tc.name, tx.TargetPath, got)
+		}
+		ignore, err := os.ReadFile(filepath.Join(project, ".gitignore"))
+		if tc.wantInProject && string(ignore) != "*\n" {
+			t.Errorf("%s: .gitignore = %q, %v", tc.name, ignore, err)
+		}
+	}
+}

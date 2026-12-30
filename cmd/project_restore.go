@@ -17,7 +17,9 @@ import (
 	"github.com/condatainer/condatainer/internal/runtime/usage"
 	"github.com/condatainer/condatainer/internal/scheduler"
 	"github.com/condatainer/condatainer/internal/settings"
+	"github.com/condatainer/condatainer/internal/store"
 	"github.com/condatainer/condatainer/internal/utils"
+	"github.com/condatainer/condatainer/internal/utils/choice"
 	"github.com/spf13/cobra"
 )
 
@@ -42,6 +44,8 @@ Name pins, as ` + "`project list`" + ` shows them, to restore only those.
 
 Where an overlay goes:
 - A named pin is installed under its name. A path pin goes to its own path.
+- One whose name another build holds is kept in the project, in cnt-lock/.
+- If you cannot write cnt-lock/, it goes to the layer's store instead.
 - -l chooses the layer for new ones. One installed in any layer is reused.
 - A path that already holds a different file is left unless --replace.
 
@@ -54,6 +58,7 @@ An overlay that cannot be restored is skipped, and the command then fails.`,
 		Example: `  condatainer project restore                   # Every pin
   condatainer project restore star/2.7.11b      # One pin and what it needs
   condatainer project restore -l user           # Install into your own layer
+  condatainer project restore -l project        # Keep them in the project
   condatainer project restore --input crx=cellranger-9.0.1.tar.gz cellranger/9.0.1`,
 		Args:         cobra.ArbitraryArgs,
 		SilenceUsage: true,
@@ -78,7 +83,13 @@ An overlay that cannot be restored is skipped, and the command then fails.`,
 				SkipPrebuilt: noPrebuilt, KeepBuildDeps: keepBuildDeps,
 				Replace: replace, Pins: pins, Only: only, Inputs: overrides, SubmitJobs: scheduler.Enabled(), Usage: usageFlag,
 			}
-			if layer != "" {
+			switch {
+			case layer == string(config.LayerProject):
+				if !utils.CanWriteToExistingAncestor(filepath.Join(lock.ImagesPath(root), store.DirName)) {
+					return fmt.Errorf("images directory is not writable: %s", lock.ImagesPath(root))
+				}
+				opts.Layer, opts.ImagesDir = config.LayerProject, lock.ImagesPath(root)
+			case layer != "":
 				if opts.Layer, err = config.ParseDataLayer(layer); err != nil {
 					return err
 				}
@@ -123,13 +134,16 @@ An overlay that cannot be restored is skipped, and the command then fails.`,
 	cmd.Flags().StringArrayVar(&inputs, "input", nil, "Take an input from NAME=VALUE, a link or a file, and build from it (repeatable)")
 	cmd.Flags().BoolVar(&replace, "replace", false,
 		"Overwrite a project file that differs from its pin")
-	layerFlag(cmd, &layer, "Install new overlays into this layer", "")
+	choiceFlag(cmd, &layer, "layer", "l", restoreLayers, "Install new overlays into this layer", "")
 	// Set by the job a submitted rebuild runs, so it produces exactly what it
 	// was sent for. Nothing a person types.
 	cmd.Flags().StringVar(&only, "only", "", "Restore one recorded overlay and its dependencies")
 	_ = cmd.Flags().MarkHidden("only")
 	return cmd
 }
+
+// restoreLayers are the layers restore installs into: those of every command, and the project's own.
+var restoreLayers = append(slices.Clone(config.LayerChoices), choice.Option{Name: string(config.LayerProject), Short: "p"})
 
 // typedPins reads the overlays typed to restore as the pin keys the lock holds, each once.
 func typedPins(root string, current *lock.Lock, args []string) ([]string, error) {
@@ -203,7 +217,7 @@ func writeRestorePlan(w io.Writer, plan *restore.Plan, dir string, keepBuildDeps
 	}
 
 	var installed, install, skipped []planRow
-	byName := false
+	var into []string // per row of install, where it goes by name, else ""
 	for _, step := range plan.Steps {
 		row := planRow{name: restoreRowName(plan, step)}
 		switch {
@@ -231,19 +245,23 @@ func writeRestorePlan(w io.Writer, plan *restore.Plan, dir string, keepBuildDeps
 				row.action = "wait for its job"
 			}
 			row.notes = restoreNotes(step, dependents[step.Artifact], keepBuildDeps)
-			byName = byName || step.Destination == "" && (step.Direct || keepBuildDeps)
+			switch {
+			case step.Destination != "" || !step.Direct && !keepBuildDeps:
+				into = append(into, "")
+			case step.InProject:
+				into = append(into, lock.ImagesPath(plan.Root))
+			default:
+				into = append(into, dir)
+			}
 			install = append(install, row)
 		}
 	}
 
-	into := ""
-	if byName && dir != "" {
-		into = intoLayer(dir)
-	}
+	tail := nameLayers(install, into)
 	groups := []struct {
 		title, after string
 		rows         []planRow
-	}{{"Installed:", "", installed}, {"To install:", into, install}, {"Skipped:", "", skipped}}
+	}{{"Installed:", "", installed}, {"To install:", tail, install}, {"Skipped:", "", skipped}}
 	gap := ""
 	for _, group := range groups {
 		if len(group.rows) == 0 {

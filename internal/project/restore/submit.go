@@ -344,7 +344,7 @@ func (j *jobs) submitStep(ctx context.Context, root string, entry *lock.Entry, s
 			Destination: step.Destination, JobID: info.JobID, Queued: true}
 	}
 
-	reservation, adopted, err := reserve(root, entry, step, opts.ImagesDir)
+	reservation, adopted, err := reserve(root, entry, step, opts)
 	if err != nil {
 		var producing *producer.ProducingError
 		if errors.As(err, &producing) {
@@ -358,7 +358,7 @@ func (j *jobs) submitStep(ctx context.Context, root string, entry *lock.Entry, s
 		return nil, adopted, nil
 	}
 
-	jobID, err := j.launch(ctx, root, entry, step, depIDs, opts)
+	jobID, err := j.launch(ctx, root, entry, step, depIDs, jobOptions(root, reservation.path, opts))
 	if err != nil {
 		reservation.release()
 		return nil, nil, fail("%v", err)
@@ -380,6 +380,15 @@ func (j *jobs) submitStep(ctx context.Context, root string, entry *lock.Entry, s
 	j.ids[step.Artifact] = jobID
 	return &Submitted{Artifact: step.Artifact, Name: step.Name, Identity: step.Identity,
 		Destination: step.Destination, JobID: jobID, DependsOn: depIDs}, nil, nil
+}
+
+// jobOptions are the options the job that is to publish at path repeats.
+//   - One reserved in the project publishes there, though the name may be free again by the time it runs.
+func jobOptions(root, path string, opts Options) Options {
+	if opts.Layer == "" && filepath.Dir(filepath.Dir(path)) == lock.ImagesPath(root) {
+		opts.Layer = config.LayerProject
+	}
+	return opts
 }
 
 // launch generates and submits the batch job that re-enters restore for one artifact.
@@ -514,7 +523,7 @@ func (r *reservation) detach(info producer.Info) error {
 //
 // It returns an adopted result when an exact copy turned up between planning and
 // submission, which is a race worth winning rather than an error.
-func reserve(root string, entry *lock.Entry, step Step, imagesDir string) (*reservation, *Result, error) {
+func reserve(root string, entry *lock.Entry, step Step, opts Options) (*reservation, *Result, error) {
 	if step.Destination != "" {
 		target := filepath.Join(root, filepath.FromSlash(step.Destination))
 		if err := utils.MkdirAllShared(filepath.Dir(target)); err != nil {
@@ -526,8 +535,7 @@ func reserve(root string, entry *lock.Entry, step Step, imagesDir string) (*rese
 		}
 		return &reservation{guard: guard, path: target}, nil, nil
 	}
-	tx, err := store.Begin(entry.Manifest.Name, entry.Identity,
-		store.BeginOptions{ImagesDir: imagesDir, Equiv: entry.Equiv, StoreOnly: step.StoreOnly})
+	tx, err := store.Begin(entry.Manifest.Name, entry.Identity, opts.storeOptions(root, step, entry.Equiv))
 	if err != nil {
 		return nil, nil, err
 	}

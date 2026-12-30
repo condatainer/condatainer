@@ -5,6 +5,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+
+	"github.com/condatainer/condatainer/internal/config"
 )
 
 // ErrNoProject reports that no cnt-lock/ was found at or above a directory.
@@ -74,6 +77,11 @@ func ProvenancePath(root string) string { return filepath.Join(Dir(root), Proven
 
 // ImagesPath is the images directory inside a project root, for the builds the project keeps itself.
 func ImagesPath(root string) string { return filepath.Join(Dir(root), "images") }
+
+// SearchDirs are where a build for the project at root is looked up: the project's own images directory, then the configured roots.
+func SearchDirs(root string) []string {
+	return slices.Concat([]string{ImagesPath(root)}, config.GetImageSearchPaths())
+}
 
 // Load reads and validates a project's lock. A project with a cnt-lock/ but no
 // lock.json yet is an empty lock, not an error: `project lock` creates the

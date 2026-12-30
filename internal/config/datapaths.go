@@ -267,6 +267,7 @@ const (
 	LayerExtraRoot DataLayer = "extra-root" // $CNT_EXTRA_ROOT           (e)
 	LayerCntRoot   DataLayer = "cnt-root"   // $CNT_ROOT or <install-dir> (r)
 	LayerUser      DataLayer = "user"       // $SCRATCH, else XDG data dir (u)
+	LayerProject   DataLayer = "project"    // a project's own cnt-lock/images (p)
 	LayerUnknown   DataLayer = "unknown"    // not under any tier root
 )
 
@@ -295,6 +296,8 @@ func ClassifyDataDir(path string) DataLayer {
 		return root != "" && filepath.Clean(root) == parent
 	}
 	switch {
+	case filepath.Base(path) == "images" && filepath.Base(parent) == "cnt-lock":
+		return LayerProject
 	case match(GetExtraRootDir()):
 		return LayerExtraRoot
 	case match(GetRootDir()):

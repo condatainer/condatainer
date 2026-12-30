@@ -372,7 +372,7 @@ func execute(ctx context.Context, root string, verified *lock.Verified, step Ste
 		return result, nil
 	case ActionFetch:
 		usage.Worked()
-		return fetch(ctx, root, entry, step, match, opts.ImagesDir, result)
+		return fetch(ctx, root, entry, step, match, opts, result)
 	}
 	usage.Worked()
 	return rebuild(ctx, root, entry, step, match, available, baseArtifact, scratch, opts, result)
@@ -479,7 +479,7 @@ func rebuild(ctx context.Context, root string, entry *lock.Entry, step Step, mat
 		return nil, fail("cannot verify the rebuilt overlay: %v", err)
 	}
 	if verdict != compare.Exact && verdict != compare.Equivalent {
-		return nil, reject(ctx, step, transient, opts.ImagesDir, output, verdict, diffs)
+		return nil, reject(ctx, root, step, transient, opts, output, verdict, diffs)
 	}
 	result.Verdict = verdict
 	result.Outcome = OutcomeBuilt
@@ -502,7 +502,7 @@ func rebuild(ctx context.Context, root string, entry *lock.Entry, step Step, mat
 		return result, nil
 	}
 
-	candidate, err := install(entry, step, opts.ImagesDir, output)
+	candidate, err := install(root, entry, step, opts, output)
 	if err != nil {
 		return nil, fail("cannot install: %v", err)
 	}
@@ -651,7 +651,7 @@ func verify(entry *lock.Entry, path string, match Match) (compare.Verdict, []str
 //
 //   - A store-bound result is kept under its own true identity, so the remedy is `project pin`, not a manual rebuild.
 //   - A project destination has no such address, and a build dependency was never kept, so both are dropped with the staging directory.
-func reject(ctx context.Context, step Step, transient bool, imagesDir, output string,
+func reject(ctx context.Context, root string, step Step, transient bool, opts Options, output string,
 	verdict compare.Verdict, diffs []string) *Failure {
 
 	failure := &Failure{Artifact: step.Artifact, Name: step.Name, Diffs: diffs,
@@ -664,7 +664,7 @@ func reject(ctx context.Context, step Step, transient bool, imagesDir, output st
 		return failure
 	}
 	identity := produced.IdentityRef()
-	candidate, err := store.InstallFile(produced.Name, identity, output, store.BeginOptions{ImagesDir: imagesDir})
+	candidate, err := store.InstallFile(produced.Name, identity, output, opts.storeOptions(root, step, meta.KeyRef{}))
 	if err != nil {
 		logging.FromContext(ctx).Debug("could not keep the rejected rebuild", "name", step.Name, "err", err)
 		return failure
@@ -679,7 +679,7 @@ func reject(ctx context.Context, step Step, transient bool, imagesDir, output st
 //   - It never searches: every repository and digest came from the lock.
 //   - A location that no longer resolves is skipped.
 //   - Every location failing is an acquisition fault reporting what each said, not a silent build; `--no-prebuilt` asks for the build.
-func fetch(ctx context.Context, root string, entry *lock.Entry, step Step, match Match, imagesDir string, result *Result) (*Result, *Failure) {
+func fetch(ctx context.Context, root string, entry *lock.Entry, step Step, match Match, opts Options, result *Result) (*Result, *Failure) {
 	log := logging.FromContext(ctx)
 	fail := func(format string, args ...any) *Failure {
 		return &Failure{Artifact: step.Artifact, Name: step.Name, Reason: fmt.Sprintf(format, args...)}
@@ -688,7 +688,7 @@ func fetch(ctx context.Context, root string, entry *lock.Entry, step Step, match
 	var attempts []string
 	for _, remote := range step.Remotes {
 		where := remote.Repository + "@" + remote.ManifestDigest
-		path, err := fetchFrom(ctx, root, entry, step, match, imagesDir, remote)
+		path, err := fetchFrom(ctx, root, entry, step, match, opts, remote)
 		if err == nil {
 			log.Info("Fetched", "kind", "note", "name", step.Name, "from", where)
 			result.Outcome = OutcomeFetched
@@ -726,7 +726,7 @@ type fetched struct {
 // fetchFrom resolves one recorded location, checks it before spending the bytes, downloads it, and publishes it.
 //   - The identity is compared against the lock at the manifest, so a re-pointed digest is refused having transferred nothing.
 //   - The store transaction checks again after assembly, from the payload's regenerated keys.
-func fetchFrom(ctx context.Context, root string, entry *lock.Entry, step Step, match Match, imagesDir string, remote lock.Remote) (fetched, error) {
+func fetchFrom(ctx context.Context, root string, entry *lock.Entry, step Step, match Match, opts Options, remote lock.Remote) (fetched, error) {
 	base, repo, err := registry.SplitCoordinate(remote.Repository)
 	if err != nil {
 		return fetched{}, err
@@ -745,7 +745,7 @@ func fetchFrom(ctx context.Context, root string, entry *lock.Entry, step Step, m
 	if step.Destination != "" {
 		return fetchToDestination(ctx, root, entry, step, match, base, repo, desc, annotations)
 	}
-	return fetchToStore(ctx, entry, step, imagesDir, base, repo, desc, annotations)
+	return fetchToStore(ctx, root, entry, step, opts, base, repo, desc, annotations)
 }
 
 // acceptable reports whether the keys a published manifest advertises satisfy the lock under the active mode, before anything is downloaded.
@@ -779,11 +779,10 @@ func describeKey(k meta.KeyRef) string {
 //
 // Commit is what verifies the payload against the lock, from the bytes rather
 // than from what the registry claimed about them.
-func fetchToStore(ctx context.Context, entry *lock.Entry, step Step, imagesDir, base, repo string,
+func fetchToStore(ctx context.Context, root string, entry *lock.Entry, step Step, opts Options, base, repo string,
 	desc ocispec.Descriptor, annotations map[string]string) (fetched, error) {
 
-	tx, err := store.Begin(entry.Manifest.Name, entry.Identity,
-		store.BeginOptions{ImagesDir: imagesDir, Equiv: entry.Equiv, StoreOnly: step.StoreOnly})
+	tx, err := store.Begin(entry.Manifest.Name, entry.Identity, opts.storeOptions(root, step, entry.Equiv))
 	if err != nil {
 		return fetched{}, err
 	}
@@ -917,9 +916,8 @@ func copyFile(ctx context.Context, src, dst string) error {
 // install publishes a store-addressed artifact through the destination rule:
 // the flat name when it is free, the store when it is not — or when the plan
 // has already given that name to a pin.
-func install(entry *lock.Entry, step Step, imagesDir, output string) (store.Candidate, error) {
-	return store.InstallFile(entry.Manifest.Name, entry.Identity, output,
-		store.BeginOptions{ImagesDir: imagesDir, Equiv: entry.Equiv, StoreOnly: step.StoreOnly})
+func install(root string, entry *lock.Entry, step Step, opts Options, output string) (store.Candidate, error) {
+	return store.InstallFile(entry.Manifest.Name, entry.Identity, output, opts.storeOptions(root, step, entry.Equiv))
 }
 
 // placeAt publishes a project destination by rename, refusing to overwrite

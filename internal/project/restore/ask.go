@@ -128,7 +128,7 @@ func claim(root string, verified *lock.Verified, plan *Plan, opts *Options) {
 		if !asks[key] || transient[key] {
 			continue
 		}
-		held := claimable(root, verified.Entries[step.Artifact], step, opts.ImagesDir)
+		held := claimable(root, verified.Entries[step.Artifact], step, *opts)
 		if held == nil {
 			continue
 		}
@@ -152,8 +152,8 @@ func claim(root string, verified *lock.Verified, plan *Plan, opts *Options) {
 
 // claimable reports why where step's rebuild publishes cannot be claimed now, such as another producer's lock, or nil.
 //   - It keeps no claim of its own.
-func claimable(root string, entry *lock.Entry, step Step, imagesDir string) error {
-	claimed, _, err := reserve(root, entry, step, imagesDir)
+func claimable(root string, entry *lock.Entry, step Step, opts Options) error {
+	claimed, _, err := reserve(root, entry, step, opts)
 	if claimed != nil {
 		claimed.release()
 	}

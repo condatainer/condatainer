@@ -234,6 +234,10 @@
 - Live means what is installed, completed by `module.Complete`. It reads no recipe and builds nothing.
 - A pinned build is looked up in `cnt-lock/images/` first, then in the configured roots. A live name never looks there.
 - The folder is added by resolution, not to the image search paths, so `list`, `remove` and `store` leave it out.
+- The project holds builds in `store/` only. A plain file there takes no name.
+- A plain `restore` sends a build whose name is taken to the project, never to a shared `store/`, where nobody can tell which project uses it.
+  - A project that cannot be written keeps none, so the build goes to the layer's `store/`. A checkout someone else owns still restores.
+- `cnt-lock/images/.gitignore` holds `*` and is not tracked, so a `git reset` keeps the builds.
 - The distro a bare name expands under is one answer: the standing project's root, else the configured default.
 
 ## Where a relative path points

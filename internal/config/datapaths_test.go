@@ -243,3 +243,10 @@ func TestIsNonRootParent(t *testing.T) {
 		}
 	}
 }
+
+// A project's images directory is its own layer, wherever the project is.
+func TestClassifyDataDirNamesTheProjectLayer(t *testing.T) {
+	if got := LayerOfPath("/projects/rna/cnt-lock/images/store/star--2.7@abc.sqf"); got != LayerProject {
+		t.Errorf("layer = %q", got)
+	}
+}

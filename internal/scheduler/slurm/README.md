@@ -1,0 +1,64 @@
+# internal/scheduler/slurm
+
+## Directives
+
+- A SLURM directive that changes the CPUs, ranks or nodes a job gets, in a way the geometry cannot hold, leaves the script unparsed.
+  - A `--nodelist` longer than `--nodes` is one, since it raises the node count.
+- `--mem=0`, `--mem-per-cpu=0` and a time of zero or `UNLIMITED` mean all of it, which no figure can hold. They pass through, and the job then exports no `MEM`.
+- `--gpus=N` with no node count and one rank is N GPUs on one node, since one process uses the GPUs of its own node only.
+- Several GPU types in one request leave the script unparsed, since a job has one GPU type.
+
+## Job variables
+
+- `SLURM_CPUS_PER_TASK` is per rank.
+- Memory is read per CPU before per node. A job with `--mem-per-cpu` can also carry a `SLURM_MEM_PER_NODE` that is not CPUs times per-CPU memory.
+- A job reports memory only when the user asked for it with `--mem` or `--mem-per-cpu`.
+
+## Cluster limits
+
+- Partitions come from one grouped `sinfo -e` call, never `sinfo -N`.
+  - The node-based listing is orders of magnitude slower on a large cluster.
+  - `-e` keeps nodes of different memory in separate rows. Without it `sinfo` shows only the smallest, as `748G+`.
+- Idle nodes and CPUs come from `%F` and `%C` of the partition call, so they add no call.
+  - A node with any job counts as allocated, so idle nodes understate the room. Idle CPUs are shown too.
+  - Idle CPUs are those of nodes that take jobs. The total includes down and drained nodes.
+- Idle GPUs come from a second grouped `sinfo -e -O` call, since `GresUsed` exists only in `-O`.
+  - It covers only the partitions that have GPUs, and never uses `-N`.
+  - Each row carries the partition, CPUs, memory and GPUs, so it finds its node type without a node list.
+  - Only idle, mixed and allocated nodes count. State flags such as `-` and `*` are stripped first.
+  - Each partition counts its own nodes. One node is in many partitions, so figures are never added across them.
+  - A cut value or an unreadable line leaves the figure unreported, since a wrong figure is worse.
+  - A failed call leaves the figures unreported and does not fail the listing.
+- A call to `sinfo` runs without the user's defaults for that tool.
+
+## Jobs and cancel
+
+- A Slurm release that lacks an option is asked again without it. The release is not asked for, since a site can patch its tools.
+  - `squeue --expand-patterns`, and the `sacct` fields `StdOut` and `StdErr`, start in 24.05. Without them a queued job's log path keeps its `%j`, and an ended job has none.
+  - `sacct --array` starts in 23.02. Without it `sacct` joins the tasks that wait in one row, and `squeue` lists those.
+- `scancel` gets `--user` with the numeric ID. `scancel --me` starts in 22.05.
+- `scontrol` is not called. `squeue -t all` gives the same records.
+- `JobID` is the raw ID of each array element, so a task comes from `ArrayJobID` and `ArrayTaskID`.
+- Whether `tres-alloc` counts GPUs depends on the site.
+  - Where it does not, the request fields are read.
+- `sacct -X` zeroes `TotalCPU`, so `sacct` runs without it.
+- `squeue` and `sacct` give different exit codes for a job the scheduler ended.
+- `scancel --me` is silent and exits 0 for a job of another user.
+- One malformed ID makes `scancel` cancel none of the call, so only found IDs are passed.
+- Measured on Slurm 25.11:
+  - `scancel` exits 0 and prints nothing for an ID that never existed and for a job that has finished.
+  - `scancel` with the controller unreachable exits 8 and prints `Unable to contact slurm controller (connect failure)`.
+  - `squeue -j` exits 1 for an ID with no record, and prints `Invalid job id specified`. With the controller unreachable it exits 1 and prints `Unable to contact slurm controller (connect failure)`.
+  - Only the output text tells a gone job from an unreachable controller, for `squeue`.
+- Measured on Slurm 26.11:
+  - `squeue -j` with several IDs exits 0, prints the ones it knows and leaves out the others.
+  - `squeue` applies a user's `SQUEUE_STATES`, `SQUEUE_PARTITION` and `SQUEUE_USERS` to a call that names a job, and then prints nothing for a live one.
+
+## Excluded nodes
+
+- A script's directive `--exclude` is read.
+- A short name is refused when the node is registered by its full name.
+
+## Running inside a job
+
+- `srun --jobid J --overlap` runs a process on the job's node.

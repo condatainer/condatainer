@@ -13,7 +13,7 @@ import (
 	"syscall"
 
 	"github.com/condatainer/condatainer/internal/config"
-	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/jobenv"
 	"github.com/condatainer/condatainer/internal/server"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/spf13/cobra"
@@ -48,7 +48,7 @@ func requireLoginNode(cmd *cobra.Command) error {
 	switch {
 	case config.IsInsideContainer():
 		where = "a container"
-	case scheduler.IsInsideJob():
+	case jobenv.IsInsideJob():
 		where = "a scheduler job"
 	default:
 		return nil

@@ -8,7 +8,9 @@ import (
 	"time"
 
 	"github.com/condatainer/condatainer/internal/notation"
+	"github.com/condatainer/condatainer/internal/scheduler/directive"
 	"github.com/condatainer/condatainer/internal/scheduler/jobrequest"
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
@@ -17,14 +19,14 @@ type ResourceHeaders struct {
 	CpusPerRank  int
 	MemPerNodeMB int64
 	Time         time.Duration
-	Gpu          *GpuSpec
+	Gpu          *model.GpuSpec
 }
 
 // resourcesOf converts the values a script's resource headers chose.
 func resourcesOf(c jobrequest.Chosen) ResourceHeaders {
 	r := ResourceHeaders{CpusPerRank: c.Ncpu, MemPerNodeMB: int64(c.Mem), Time: time.Duration(c.Time)}
 	if c.Gpu != nil {
-		r.Gpu = &GpuSpec{Type: c.Gpu.Type, Count: c.Gpu.Count}
+		r.Gpu = &model.GpuSpec{Type: c.Gpu.Type, Count: c.Gpu.Count}
 	}
 	return r
 }
@@ -45,21 +47,21 @@ func PlainResources(r jobrequest.Resources) ResourceHeaders {
 //   - It returns nil when the script has no job header.
 //   - A header is written for no scheduler in particular, so the result carries the host's type and nothing is translated.
 //   - A submit description file has its own resource lines and is not read here.
-func parseHeaderScript(path string, lines []string, host SchedulerType, h jobHeaders) (*ParsedScript, error) {
+func parseHeaderScript(path string, lines []string, host model.SchedulerType, h jobHeaders) (*ParsedScript, error) {
 	if strings.HasSuffix(path, ".sub") || !h.request.Requests() {
 		return nil, nil
 	}
 	chosen, err := h.request.Resources.Choose(h.subjects)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %s: %w", ErrInvalidHeader, path, err)
+		return nil, fmt.Errorf("%w: %s: %w", model.ErrInvalidHeader, path, err)
 	}
 	c := h.request.Control
 	spec := headerSpec(resourcesOf(chosen))
 	return &ParsedScript{
-		Specs: &ScriptSpecs{
+		Specs: &model.ScriptSpecs{
 			ScriptPath: path,
 			Spec:       &spec,
-			Control: RuntimeConfig{
+			Control: model.RuntimeConfig{
 				JobName:   string(c.Name.Value),
 				Stdout:    string(c.Output.Text),
 				Stderr:    string(c.Error.Text),
@@ -77,10 +79,10 @@ func parseHeaderScript(path string, lines []string, host SchedulerType, h jobHea
 }
 
 // headerSpec is the resource spec a script's resource headers ask for, on the defaults.
-func headerSpec(h ResourceHeaders) ResourceSpec {
-	spec := GetSpecDefaults()
+func headerSpec(h ResourceHeaders) model.ResourceSpec {
+	spec := model.GetSpecDefaults()
 	spec.Nodes, spec.RanksPerNode = 1, 1
-	spec.Override(&ResourceSpec{CpusPerRank: h.CpusPerRank, MemPerNodeMB: h.MemPerNodeMB, Time: h.Time, Gpu: h.Gpu})
+	spec.Override(&model.ResourceSpec{CpusPerRank: h.CpusPerRank, MemPerNodeMB: h.MemPerNodeMB, Time: h.Time, Gpu: h.Gpu})
 	return spec
 }
 
@@ -146,7 +148,7 @@ func withHeaders(path string, lines []string, parsed *ParsedScript, err error, h
 	}
 	chosen, err := h.request.Resources.Choose(h.subjects)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %s: %w", ErrInvalidHeader, path, err)
+		return nil, fmt.Errorf("%w: %s: %w", model.ErrInvalidHeader, path, err)
 	}
 	if len(chosen.Lines) == 0 {
 		return parsed, nil
@@ -166,8 +168,8 @@ func nativeFlagText(parsed *ParsedScript, key string) string {
 		return "a native directive"
 	}
 	for _, flag := range parsed.Specs.RawFlags {
-		if flagMatches(flag, k.controlFlags[key]...) {
-			return k.prefix + " " + flag
+		if directive.Matches(flag, k.ControlFlags[key]...) {
+			return k.Prefix + " " + flag
 		}
 	}
 	return "a native directive"
@@ -194,7 +196,7 @@ func mergeJobControl(path string, parsed *ParsedScript, h jobrequest.Control) er
 		}
 		if *f.native != "" {
 			return fmt.Errorf("%w: %s: %s on line %d and %s both set the %s; keep one",
-				ErrInvalidHeader, path, f.key, f.line, nativeFlagText(parsed, f.key), f.what)
+				model.ErrInvalidHeader, path, f.key, f.line, nativeFlagText(parsed, f.key), f.what)
 		}
 		*f.native = f.header
 	}
@@ -207,7 +209,7 @@ func refuseConditionalBesideNative(path string, parsed *ParsedScript, written []
 	for _, w := range written {
 		if w.Conditional {
 			return fmt.Errorf("%w: %s: %s on line %d has a condition, but the %s directives set resources; move the resources into the headers",
-				ErrInvalidHeader, path, w.Key, w.Line, parsed.ScriptType)
+				model.ErrInvalidHeader, path, w.Key, w.Line, parsed.ScriptType)
 		}
 	}
 	return nil
@@ -231,12 +233,12 @@ func warnIgnoredResourceHeaders(path string, parsed *ParsedScript, written []job
 }
 
 // nativeLines maps each scheduler with a directive in the header block to the first line one is on.
-func nativeLines(lines []string) map[SchedulerType]int {
-	first := map[SchedulerType]int{}
+func nativeLines(lines []string) map[model.SchedulerType]int {
+	first := map[model.SchedulerType]int{}
 	for i, line := range lines[:notation.HeaderEnd(lines)] {
 		line = strings.TrimSpace(line)
 		for _, k := range kinds {
-			if k.prefix != "" && strings.HasPrefix(line, k.prefix) && first[k.Type] == 0 {
+			if k.Prefix != "" && strings.HasPrefix(line, k.Prefix) && first[k.Type] == 0 {
 				first[k.Type] = i + 1
 			}
 		}
@@ -251,6 +253,9 @@ func HasNativeDirectives(text []byte) bool {
 
 // headerSource names the #KEY: headers in a note.
 const headerSource = "#KEY: headers"
+
+// directivesOf names a scheduler's directives in a note.
+func directivesOf(k *model.Kind) string { return string(k.Type) + " directives" }
 
 var notedSources sync.Map
 
@@ -274,8 +279,8 @@ func noteIgnoredSources(path string, lines []string, parsed *ParsedScript, err e
 	first := nativeLines(lines)
 	var ignored []string
 	for _, k := range kinds {
-		if line := first[k.Type]; line > 0 && !slices.Contains(read, k.directives()) {
-			ignored = append(ignored, fmt.Sprintf("%s on line %d", k.directives(), line))
+		if line := first[k.Type]; line > 0 && !slices.Contains(read, directivesOf(k)) {
+			ignored = append(ignored, fmt.Sprintf("%s on line %d", directivesOf(k), line))
 		}
 	}
 	if len(ignored) > 0 {

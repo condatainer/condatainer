@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/jobscript"
 	"github.com/condatainer/condatainer/internal/settings/settingstest"
 	"github.com/condatainer/condatainer/internal/utils"
 )
@@ -20,8 +20,8 @@ func isolateHome(t *testing.T) (realHome string) {
 	t.Setenv("XDG_CACHE_HOME", "")
 	t.Setenv("XDG_STATE_HOME", "")
 	t.Setenv("XDG_DATA_HOME", "")
-	prev, prevJob := Global, scheduler.JobHome
-	t.Cleanup(func() { Global, scheduler.JobHome = prev, prevJob })
+	prev, prevJob := Global, jobscript.JobHome
+	t.Cleanup(func() { Global, jobscript.JobHome = prev, prevJob })
 	return realHome
 }
 
@@ -44,8 +44,8 @@ func TestApplyHomeOverride(t *testing.T) {
 	if len(GlobalDataPaths.ImagesDirs) != 0 {
 		t.Errorf("data paths were not reset: %v", GlobalDataPaths.ImagesDirs)
 	}
-	if scheduler.JobHome != override {
-		t.Errorf("JobHome = %q, want %q", scheduler.JobHome, override)
+	if jobscript.JobHome != override {
+		t.Errorf("JobHome = %q, want %q", jobscript.JobHome, override)
 	}
 	if want := filepath.Join(override, ".cache", "condatainer"); GetUserCacheDir() != want {
 		t.Errorf("cache dir = %q, want %q", GetUserCacheDir(), want)
@@ -65,8 +65,8 @@ func TestApplyHomeOverrideUnsetVariable(t *testing.T) {
 	if got := os.Getenv("HOME"); got != realHome {
 		t.Errorf("HOME = %q, want it left as %q", got, realHome)
 	}
-	if scheduler.JobHome != "" {
-		t.Errorf("JobHome = %q, want empty", scheduler.JobHome)
+	if jobscript.JobHome != "" {
+		t.Errorf("JobHome = %q, want empty", jobscript.JobHome)
 	}
 }
 

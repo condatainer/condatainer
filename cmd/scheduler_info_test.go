@@ -8,12 +8,13 @@ import (
 	"testing"
 
 	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 	"github.com/condatainer/condatainer/internal/settings/settingstest"
 	"github.com/condatainer/condatainer/internal/testenv"
 )
 
 // runInfo runs `scheduler info` against sched and returns what it printed.
-func runInfo(t *testing.T, sched scheduler.Client, asJSON bool) string {
+func runInfo(t *testing.T, sched model.Client, asJSON bool) string {
 	t.Helper()
 	scheduler.SetActiveScheduler(sched)
 	t.Cleanup(scheduler.ClearActiveScheduler)

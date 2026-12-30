@@ -5,20 +5,23 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/condatainer/condatainer/internal/scheduler/directive"
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 )
 
 // writtenDirectives reads a script with the given directives and returns those of the job script written for it, or nil when it does not parse.
-func writtenDirectives(t *testing.T, s SchedulerType, lines ...string) (*ScriptSpecs, []string) {
+func writtenDirectives(t *testing.T, s model.SchedulerType, lines ...string) (*model.ScriptSpecs, []string) {
 	t.Helper()
 	k := KindOf(s)
-	specs, err := k.parse("job.sh", append([]string{"#!/bin/bash"}, lines...), hostFor(k))
+	specs, err := k.Read("job.sh", append([]string{"#!/bin/bash"}, lines...), hostFor(k))
 	if err != nil {
 		t.Fatalf("%q: %v", lines, err)
 	}
 	if specs.Spec == nil {
 		return specs, nil
 	}
-	path, err := writeScript(s, &JobSpec{Name: "j", Command: "true", Specs: specs}, t.TempDir())
+	path, err := writeScript(s, &model.JobSpec{Name: "j", Command: "true", Specs: specs}, t.TempDir())
 	if err != nil {
 		t.Fatalf("%q: %v", lines, err)
 	}
@@ -28,46 +31,18 @@ func writtenDirectives(t *testing.T, s SchedulerType, lines ...string) (*ScriptS
 	}
 	var out []string
 	for line := range strings.Lines(string(text)) {
-		if rest, ok := strings.CutPrefix(line, k.prefix+" "); ok {
+		if rest, ok := strings.CutPrefix(line, k.Prefix+" "); ok {
 			out = append(out, strings.TrimSpace(rest))
 		}
 	}
 	return specs, out
 }
 
-func TestSplitDirective(t *testing.T) {
-	for in, want := range map[string][]string{
-		"-c8":                           {"-c 8"},
-		"-c\t8":                         {"-c 8"},
-		"-c=8":                          {"-c=8"},
-		"--mem   16G":                   {"--mem 16G"},
-		"-p gpu --mem=16G -c 8":         {"-p gpu", "--mem=16G", "-c 8"},
-		`--comment="a -c 8" -n2`:        {`--comment="a -c 8"`, "-n 2"},
-		`--output=a\\ -b`:               {`--output=a\\`, "-b"},
-		"--job-name=two words":          {"--job-name=two words"},
-		"--nice -5":                     {"--nice -5"},
-		"--requeue":                     {"--requeue"},
-		"hetjob":                        {"hetjob"},
-		"-H -c 4":                       {"-H", "-c 4"},
-		"--wrap='x --mem=1G' --time=10": {"--wrap='x --mem=1G'", "--time=10"},
-	} {
-		if got := splitDirective(in, slurmAttached); !slices.Equal(got, want) {
-			t.Errorf("splitDirective(%q) = %q, want %q", in, got, want)
-		}
-	}
-	if got := splitDirective("-lselect=1 -qwork", pbsAttached); !slices.Equal(got, []string{"-l select=1", "-q work"}) {
-		t.Errorf("PBS = %q", got)
-	}
-	if got := splitDirective(`-n8 -gpu "num=1" -W10`, lsfAttached); !slices.Equal(got, []string{"-n 8", `-gpu "num=1"`, "-W 10"}) {
-		t.Errorf("LSF = %q", got)
-	}
-}
-
 // Every way to write a resource reaches the job, and none is followed by a default that replaces it.
 func TestDirectiveFormsReachTheJob(t *testing.T) {
-	slurm, pbs, lsf := SchedulerSLURM, SchedulerPBS, SchedulerLSF
+	slurm, pbs, lsf := model.SchedulerSLURM, model.SchedulerPBS, model.SchedulerLSF
 	for _, tc := range []struct {
-		s     SchedulerType
+		s     model.SchedulerType
 		lines []string
 		want  []string
 		none  []string // no directive may start with these
@@ -109,7 +84,7 @@ func TestDirectiveFormsReachTheJob(t *testing.T) {
 
 // A line that only passes through does not hide the #KEY: headers, and one that is read in part does.
 func TestNativeResourcesOfAPartlyReadLine(t *testing.T) {
-	pbs := SchedulerPBS
+	pbs := model.SchedulerPBS
 	for line, want := range map[string]bool{"#PBS -l software=x": false, "#PBS -l software=x,walltime=1:00:00": true} {
 		if specs, _ := writtenDirectives(t, pbs, line); specs.NativeResources != want {
 			t.Errorf("%q: NativeResources = %v, want %v", line, specs.NativeResources, want)
@@ -119,14 +94,14 @@ func TestNativeResourcesOfAPartlyReadLine(t *testing.T) {
 
 func TestSlurmGpuRequestsThatDoNotParse(t *testing.T) {
 	for _, line := range []string{"#SBATCH --gpus=a100:1,t4:1", "#SBATCH --gres=gpu:a100:x", "#SBATCH --gpus-per-node=a100:2K"} {
-		if specs, _ := writtenDirectives(t, SchedulerSLURM, line); specs.Spec != nil {
+		if specs, _ := writtenDirectives(t, model.SchedulerSLURM, line); specs.Spec != nil {
 			t.Errorf("%q gives %+v, want no spec", line, specs.Spec.Gpu)
 		}
 	}
 }
 
 func TestScriptWithAVeryLongLine(t *testing.T) {
-	lines, err := scanLines(strings.NewReader("#!/bin/bash\r\n#SBATCH -c 2\nX=" + strings.Repeat("a", 1<<20) + "\n\nend"))
+	lines, err := directive.ScanLines(strings.NewReader("#!/bin/bash\r\n#SBATCH -c 2\nX=" + strings.Repeat("a", 1<<20) + "\n\nend"))
 	if err != nil {
 		t.Fatal(err)
 	}

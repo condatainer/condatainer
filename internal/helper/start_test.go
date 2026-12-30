@@ -10,6 +10,7 @@ import (
 
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 )
 
 func TestPollOnceStart(t *testing.T) {
@@ -134,7 +135,7 @@ func TestAQueuedRunOutlivesItsWalltime(t *testing.T) {
 		return len(runs) == 1
 	}
 
-	scheduler.SetActiveScheduler(cancelScheduler{state: scheduler.JobPending})
+	scheduler.SetActiveScheduler(cancelScheduler{state: model.JobPending})
 	add("queued")
 	if !alive("queued") {
 		t.Error("a job still in the queue was closed")
@@ -148,7 +149,7 @@ func TestAQueuedRunOutlivesItsWalltime(t *testing.T) {
 	if alive("expired") {
 		t.Error("a job past its walltime is still listed")
 	}
-	scheduler.SetActiveScheduler(cancelScheduler{state: scheduler.JobNotFound})
+	scheduler.SetActiveScheduler(cancelScheduler{state: model.JobNotFound})
 	add("cancelled")
 	if alive("cancelled") {
 		t.Error("a queued job the scheduler no longer has is still listed")

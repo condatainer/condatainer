@@ -19,7 +19,7 @@ import (
 	"github.com/condatainer/condatainer/internal/conda"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/runtime/container"
-	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 	"github.com/condatainer/condatainer/internal/settings/settingstest"
 	"github.com/condatainer/condatainer/internal/testenv"
 )
@@ -345,11 +345,11 @@ func TestBuildEnvTakesTheJobAllocation(t *testing.T) {
 	t.Setenv("CNT_NCPU", "4")
 	t.Setenv("CNT_MEM", "16384")
 	t.Setenv("CNT_NRANK", "1")
-	for name, rs := range map[string]*scheduler.ResourceSpec{
+	for name, rs := range map[string]*model.ResourceSpec{
 		"per-node memory": {CpusPerRank: 2, MemPerNodeMB: 3072},
 		"per-CPU memory":  {CpusPerRank: 2, MemPerCpuMB: 1024},
 	} {
-		env := envMap(t, buildEnv(Spec{}, Options{ScriptSpecs: &scheduler.ScriptSpecs{HasDirectives: true, Spec: rs}}))
+		env := envMap(t, buildEnv(Spec{}, Options{ScriptSpecs: &model.ScriptSpecs{HasDirectives: true, Spec: rs}}))
 		if env["NCPU"] != "4" || env["MEM"] != "16384" {
 			t.Errorf("%s: NCPU=%s MEM=%s, want the allocation's 4 and 16384", name, env["NCPU"], env["MEM"])
 		}

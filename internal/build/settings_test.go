@@ -3,7 +3,7 @@ package build
 import (
 	"testing"
 
-	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 	"github.com/condatainer/condatainer/internal/settings"
 )
 
@@ -16,8 +16,8 @@ func TestSetJobTarget(t *testing.T) {
 		}
 		t.Cleanup(restore)
 	}
-	recipe := func() *scheduler.ScriptSpecs {
-		s := &scheduler.ScriptSpecs{}
+	recipe := func() *model.ScriptSpecs {
+		s := &model.ScriptSpecs{}
 		s.Control.Partition, s.Control.Account = "recipe", "recipe"
 		return s
 	}
@@ -47,7 +47,7 @@ func TestSetJobName(t *testing.T) {
 		{"quant", "star/2.7.11b", "cnt-b-quant"},
 		{"cnt-b-quant", "star/2.7.11b", "cnt-b-quant"},
 	} {
-		s := &scheduler.ScriptSpecs{}
+		s := &model.ScriptSpecs{}
 		s.Control.JobName = tc.own
 		SetJobName(s, tc.nameVersion)
 		if s.Control.JobName != tc.want {

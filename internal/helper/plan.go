@@ -18,7 +18,7 @@ import (
 	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/runtime/container"
 	"github.com/condatainer/condatainer/internal/runtime/mount"
-	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
@@ -27,8 +27,8 @@ import (
 type RunPlan struct {
 	Options       RunOptions
 	Header        helperscript.Header
-	Spec          *scheduler.ResourceSpec
-	Scheduler     scheduler.Client
+	Spec          *model.ResourceSpec
+	Scheduler     model.Client
 	UserOverlays  []string
 	NamedOverlays []string
 	// Slots lists each bound #SLOT:, in the order declared, with the overlay it mounts.

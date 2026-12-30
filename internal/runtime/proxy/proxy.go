@@ -22,7 +22,8 @@ import (
 
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/nodeproc"
-	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/jobenv"
+	"github.com/condatainer/condatainer/internal/scheduler/jobscript"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
@@ -174,7 +175,7 @@ func ResolveViaHost(via string) (string, error) {
 	if via != "" {
 		return via, nil
 	}
-	if node := scheduler.LoginNode(); node != "" {
+	if node := jobscript.LoginNode(); node != "" {
 		return node, nil
 	}
 	return "", ErrNoLoginNode
@@ -258,7 +259,7 @@ var (
 //   - Result is cached after the first call.
 func GetJobProxy() (string, bool) {
 	jobProxyOnce.Do(func() {
-		if !scheduler.IsInsideJob() {
+		if !jobenv.IsInsideJob() {
 			return
 		}
 		if ps, ok := FindActiveProxy(); ok {

@@ -11,24 +11,25 @@ import (
 
 	"github.com/condatainer/condatainer/internal/image/producer"
 	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 	"time"
 )
 
 // lockScheduler is a SLURM that answers for the jobs it is told about and submits job "77". Nothing else of it is reached.
 type lockScheduler struct {
-	scheduler.Client
-	jobs      map[string]scheduler.JobState
+	model.Client
+	jobs      map[string]model.JobState
 	submitErr error
 	atSubmit  func()
 	submitted int
 }
 
-func (s *lockScheduler) Kind() *scheduler.Kind {
-	return scheduler.KindOf(scheduler.SchedulerSLURM)
+func (s *lockScheduler) Kind() *model.Kind {
+	return scheduler.KindOf(model.SchedulerSLURM)
 }
 
-func (s *lockScheduler) States(_ context.Context, ids []string) (map[string]scheduler.JobState, error) {
-	states := map[string]scheduler.JobState{}
+func (s *lockScheduler) States(_ context.Context, ids []string) (map[string]model.JobState, error) {
+	states := map[string]model.JobState{}
 	for _, id := range ids {
 		state, ok := s.jobs[id]
 		if !ok {
@@ -39,7 +40,7 @@ func (s *lockScheduler) States(_ context.Context, ids []string) (map[string]sche
 	return states, nil
 }
 
-func (s *lockScheduler) Submit(context.Context, string, []scheduler.Dependency) (string, error) {
+func (s *lockScheduler) Submit(context.Context, string, []model.Dependency) (string, error) {
 	s.submitted++
 	if s.atSubmit != nil {
 		s.atSubmit()
@@ -47,7 +48,7 @@ func (s *lockScheduler) Submit(context.Context, string, []scheduler.Dependency) 
 	return "77", s.submitErr
 }
 
-func useScheduler(t *testing.T, s scheduler.Client) {
+func useScheduler(t *testing.T, s model.Client) {
 	t.Helper()
 	previous := scheduler.ActiveScheduler()
 	scheduler.SetActiveScheduler(s)
@@ -116,8 +117,8 @@ func TestALiveLockIsNeverCleared(t *testing.T) {
 		"a job nobody answers for": {BuildLockInfo{Runner: "SLURM", JobID: "13"}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			sched := &lockScheduler{jobs: map[string]scheduler.JobState{
-				"11": scheduler.JobPending, "12": scheduler.JobRunning,
+			sched := &lockScheduler{jobs: map[string]model.JobState{
+				"11": model.JobPending, "12": model.JobRunning,
 			}}
 			useScheduler(t, sched)
 			imagesDir, target := lockTarget(t)
@@ -157,8 +158,8 @@ func TestAnAbandonedLockIsReplaced(t *testing.T) {
 	} {
 		for _, submits := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s, submits=%v", name, submits), func(t *testing.T) {
-				sched := &lockScheduler{jobs: map[string]scheduler.JobState{
-					"11": scheduler.JobSuccess, "12": scheduler.JobFailed,
+				sched := &lockScheduler{jobs: map[string]model.JobState{
+					"11": model.JobSuccess, "12": model.JobFailed,
 				}}
 				useScheduler(t, sched)
 				imagesDir, target := lockTarget(t)
@@ -201,7 +202,7 @@ func TestAnAbandonedLockIsReplaced(t *testing.T) {
 func TestSubmissionLocksTheTarget(t *testing.T) {
 	for name, refused := range map[string]error{"accepted": nil, "refused": errors.New("queue closed")} {
 		t.Run(name, func(t *testing.T) {
-			sched := &lockScheduler{submitErr: refused, jobs: map[string]scheduler.JobState{"77": scheduler.JobPending}}
+			sched := &lockScheduler{submitErr: refused, jobs: map[string]model.JobState{"77": model.JobPending}}
 			useScheduler(t, sched)
 			imagesDir, target := lockTarget(t)
 			obj, second := planTool(t, imagesDir), planTool(t, imagesDir)
@@ -250,7 +251,7 @@ func TestABuildHoldsTheLock(t *testing.T) {
 			if tc.job != "" {
 				t.Setenv("SLURM_JOB_ID", tc.job)
 			}
-			useScheduler(t, &lockScheduler{jobs: map[string]scheduler.JobState{"77": scheduler.JobRunning}})
+			useScheduler(t, &lockScheduler{jobs: map[string]model.JobState{"77": model.JobRunning}})
 			if tc.noCommand {
 				scheduler.ClearActiveScheduler()
 			}
@@ -284,7 +285,7 @@ func TestABuildHoldsTheLock(t *testing.T) {
 
 // A second plan of the same run waits for the job the first one submitted.
 func TestAJobThisProcessSubmittedIsWaitedFor(t *testing.T) {
-	sched := &lockScheduler{jobs: map[string]scheduler.JobState{"77": scheduler.JobPending}}
+	sched := &lockScheduler{jobs: map[string]model.JobState{"77": model.JobPending}}
 	useScheduler(t, sched)
 	imagesDir, _ := lockTarget(t)
 	bg := &BuildGraph{ctx: t.Context(), scheduler: sched}

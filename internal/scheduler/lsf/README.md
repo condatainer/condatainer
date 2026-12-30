@@ -1,0 +1,57 @@
+# internal/scheduler/lsf
+
+## Job variables
+
+- No CPUs are read from an LSF job. Its slot count does not tell one rank with 4 CPUs from 4 ranks with one.
+- LSF documents no variable with a running job's memory, so a job gives none. `LSB_CG_MEMLIMIT` is a limit, and only with `-M`.
+
+## Arrays
+
+- The limit follows the index list: `-J "name[1-5]%2"`. Inside the brackets it is refused as a bad job name.
+
+## Time
+
+- LSF `-W` takes minutes and `HH:MM`, so LSF and PBS have separate time parsers.
+- A time is rounded up to a minute. LSF ends a job of `-W 00:00` at once.
+
+## Memory
+
+- `rusage[mem=X]` is a reservation, and it is the memory source when parsing.
+- A plain X is for each host by default, and for each task where `lsb.params` has `RESOURCE_RESERVE_PER_TASK=Y`. Measured on 10.1.0.15.
+  - The site is asked with `bparams -a`, for reading a script and for writing one.
+  - The value is written plain, in the site's terms. 10.1.0.15 takes `/task` and `/host` and reserves as the site's setting says.
+  - Ranks without a `span` are the exception. Their number on a host is not known, so a per-host site gets `/task`.
+    - Where LSF does not act on `/task`, a host with several of these ranks reserves the memory of one.
+- `-M` is a limit, not a request. It is never read as memory.
+- `-M` is written only when the site enforces memory, which `lsf.conf` says and the environment of a user does not.
+  - The limit is 10% over the request.
+  - `-M` counts for each task, and the cgroup of a host holds the sum. `LSB_JOB_MEMLIMIT` makes it the whole job's.
+  - A script's own `-M` is kept. The computed one could come from the default memory, below what the script allows itself.
+
+## Status
+
+- `bjobs` for a job LSF has no record of prints `Job <7> is not found` and exits 0, or 255 when it was asked for several. So the words are read, not the exit status.
+- LSF forgets an ended job after `CLEAN_PERIOD`, one hour by default. It is then `notfound`.
+
+## Cluster limits
+
+- Hosts and GPUs come from `lshosts`, not `bhosts`.
+- The maximum time is the `RUNLIMIT` under a queue's maximum limits. Its default limits bind only a job that asks for no time.
+- `MEMLIMIT` is for a task and `TASKLIMIT` for a job, so neither is a queue's CPUs or memory per node.
+
+## Excluded nodes
+
+- A list is written as `-R "select[hname!='node']"`. `-m` has no form that leaves a host out: 10.1.0.15 refuses `all ~node`.
+- A script that names its hosts with `-m` is not narrowed by the config list. The job's own list still applies to it.
+
+## Running inside a job
+
+- `blaunch` works only inside an LSF job.
+
+## To verify
+
+What the code assumes and no run has shown. Check each on the real scheduler, then move the result to its section.
+
+- GPUs: the rows of `lshosts -gpu -w` and a job with `-gpu`. Not checked on a real GPU cluster. The rows are read as in a sample IBM published.
+- `bjobs` and `bkill` with the server unreachable. Record the exit code and the text.
+- A site with `LSB_JOB_MEMLIMIT` or `LSB_MEMLIMIT_ENFORCE`. Only the cgroup limit of `LSB_RESOURCE_ENFORCE` was seen to end a job.

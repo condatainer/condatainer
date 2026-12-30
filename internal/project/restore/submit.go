@@ -24,6 +24,8 @@ import (
 	"github.com/condatainer/condatainer/internal/runtime/usage"
 	"github.com/condatainer/condatainer/internal/scheduler"
 	"github.com/condatainer/condatainer/internal/scheduler/jobrequest"
+	"github.com/condatainer/condatainer/internal/scheduler/jobscript"
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 	"github.com/condatainer/condatainer/internal/store"
 	"github.com/condatainer/condatainer/internal/utils"
 )
@@ -48,13 +50,13 @@ type Submitted struct {
 // jobs is one restore's scheduler partition: which steps the scheduler runs,
 // which are produced inside somebody else's job, and the IDs to wait on.
 type jobs struct {
-	sched scheduler.Client
+	sched model.Client
 	// submit and deferred are keyed by stepKey, and record decisions made
 	// before any step ran.
 	submit   map[string]bool
 	deferred map[string]bool
 	// specs are the parsed directives per artifact, for the steps that have any.
-	specs map[string]*scheduler.ScriptSpecs
+	specs map[string]*model.ScriptSpecs
 	// ids map a submitted artifact to its job ID, filled as submissions land.
 	ids map[string]string
 	// answers are what the job of one step reads on its standard input, keyed by stepKey.
@@ -92,7 +94,7 @@ func planJobs(ctx context.Context, root string, verified *lock.Verified, plan *P
 	j := &jobs{
 		submit:   map[string]bool{},
 		deferred: map[string]bool{},
-		specs:    map[string]*scheduler.ScriptSpecs{},
+		specs:    map[string]*model.ScriptSpecs{},
 		ids:      map[string]string{},
 	}
 	log := logging.FromContext(ctx)
@@ -204,8 +206,8 @@ func jobLines(steps []Step, transient map[string]bool, lines func(Step) []string
 
 // callsForJob reports whether a rebuild of this type is a scheduler job by itself:
 // its recipe carries directives, or its kind is one build.always_submit names.
-func callsForJob(typ artifact.Type, specs *scheduler.ScriptSpecs) bool {
-	return scheduler.HasSchedulerSpecs(specs) ||
+func callsForJob(typ artifact.Type, specs *model.ScriptSpecs) bool {
+	return model.HasSchedulerSpecs(specs) ||
 		build.AlwaysSubmit(typ)
 }
 
@@ -312,7 +314,7 @@ func partition(steps []Step, needs, transient map[string]bool) (submit, deferred
 //   - It is parsed from the bytes the entry was verified with, so no file is read and messages name the overlay.
 //   - Nothing else about the build is set up, so this stays cheap enough to run over every step before the first one starts.
 //   - A Conda build has no recipe and never carries directives.
-func recipeSpecs(entry *lock.Entry) (*scheduler.ScriptSpecs, error) {
+func recipeSpecs(entry *lock.Entry) (*model.ScriptSpecs, error) {
 	text, ok := entry.Sources[meta.RecipeFileName]
 	if !ok {
 		return nil, nil
@@ -399,12 +401,12 @@ func (j *jobs) launch(ctx context.Context, root string, entry *lock.Entry, step 
 
 	// Copied because two project destinations selecting one artifact are two
 	// jobs off one parse, and each fills in its own control settings.
-	specs := &scheduler.ScriptSpecs{}
+	specs := &model.ScriptSpecs{}
 	if parsed := j.specs[step.Artifact]; parsed != nil {
 		copied := *parsed
 		specs = &copied
 	}
-	if scheduler.IsUnparsed(specs) {
+	if model.IsUnparsed(specs) {
 		return "", fmt.Errorf("the recipe has scheduler directives that cannot be read: %w", specs.SpecErr)
 	}
 	// The same chain a catalog build resolves: the build defaults, then the
@@ -420,7 +422,7 @@ func (j *jobs) launch(ctx context.Context, root string, entry *lock.Entry, step 
 	specs.Control.WorkDir = workdir
 	build.SetJobName(specs, entry.Manifest.Name)
 	if scheduler.ProxyPerJob(scheduler.ProxyCreate) {
-		specs.ProxyVia = scheduler.LoginNode()
+		specs.ProxyVia = jobscript.LoginNode()
 	}
 	build.SetJobTarget(specs)
 
@@ -430,13 +432,13 @@ func (j *jobs) launch(ctx context.Context, root string, entry *lock.Entry, step 
 	if step.Destination != "" {
 		jobName += "-" + strings.TrimSuffix(filepath.Base(step.Destination), ".sqf")
 	}
-	jobSpec := &scheduler.JobSpec{
+	jobSpec := &model.JobSpec{
 		Name:           jobName,
 		Command:        restoreCommand(root, step, opts) + build.JobInput(j.inputs[stepKey(step)], j.answers[stepKey(step)]),
 		Specs:          specs,
 		DepJobIDs:      depIDs,
 		OverrideOutput: true,
-		Metadata: []scheduler.HeaderRow{
+		Metadata: []model.HeaderRow{
 			{Name: "Target", Value: entry.Manifest.Name},
 			{Name: "Identity", Value: step.Identity.Digest()},
 			{Name: "Project", Value: root},
@@ -446,9 +448,9 @@ func (j *jobs) launch(ctx context.Context, root string, entry *lock.Entry, step 
 	if err != nil {
 		return "", fmt.Errorf("cannot create the batch script: %w", err)
 	}
-	var deps []scheduler.Dependency
+	var deps []model.Dependency
 	if len(depIDs) > 0 {
-		deps = []scheduler.Dependency{{Type: scheduler.DependencyAfterOK, JobIDs: depIDs}}
+		deps = []model.Dependency{{Type: model.DependencyAfterOK, JobIDs: depIDs}}
 	}
 	jobID, err := j.sched.Submit(ctx, scriptPath, deps)
 	if err != nil {

@@ -9,7 +9,7 @@ import (
 
 	"github.com/condatainer/condatainer/internal/helper/helperscript"
 	"github.com/condatainer/condatainer/internal/runtime/mount"
-	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/condatainer/condatainer/internal/utils/units"
 )
@@ -123,7 +123,7 @@ const (
 // PrintRunFlags prints the flags `helper run` accepts after the helper name, in one list for every help screen.
 //   - The descriptions start in one column, three spaces after the longest flag, as pflag prints them.
 //   - spec fills in the defaults of a helper. Nil prints the flags without them.
-func PrintRunFlags(w io.Writer, spec *scheduler.ResourceSpec) {
+func PrintRunFlags(w io.Writer, spec *model.ResourceSpec) {
 	var cpus, mem, walltime string
 	if spec != nil {
 		if spec.CpusPerRank > 0 {
@@ -170,10 +170,10 @@ func PrintRunFlags(w io.Writer, spec *scheduler.ResourceSpec) {
 
 // PrintHelperUsage prints a helper's --help: the run flags, then its slots and its parameters.
 //   - width is the terminal's, or 0 when output is not a terminal. A list of choices is never cut.
-func PrintHelperUsage(w io.Writer, scriptName string, h helperscript.Header, spec *scheduler.ResourceSpec, width int) {
+func PrintHelperUsage(w io.Writer, scriptName string, h helperscript.Header, spec *model.ResourceSpec, width int) {
 	fmt.Fprintf(w, "Usage: condatainer helper run %s [flags]\n\n", scriptName)
 	if spec == nil {
-		spec = &scheduler.ResourceSpec{}
+		spec = &model.ResourceSpec{}
 	}
 	PrintRunFlags(w, spec)
 	printSlots(w, h.Slots, width)

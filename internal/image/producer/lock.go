@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
@@ -342,17 +343,17 @@ func Read(path string) (Info, error) {
 // IsStale reports whether the producer recorded in the lock at path is definitely gone.
 //   - A scheduler job is asked of the scheduler. One that cannot be verified is treated as alive, with an explanatory error.
 //   - Anything else, a local holder or a submission still waiting for its job ID, is alive exactly while its fcntl lock is held.
-func IsStale(path string, info Info) (stale bool, status scheduler.JobState, err error) {
+func IsStale(path string, info Info) (stale bool, status model.JobState, err error) {
 	if info.Runner != "" && info.Runner != "local" && info.JobID != "" {
 		sched := scheduler.JobScheduler(info.Runner)
 		if sched == nil {
-			return false, scheduler.JobUnknown, fmt.Errorf("scheduler unavailable, cannot verify job %s", info.JobID)
+			return false, model.JobUnknown, fmt.Errorf("scheduler unavailable, cannot verify job %s", info.JobID)
 		}
-		st, err := scheduler.StateOf(context.Background(), sched, info.JobID)
+		st, err := model.StateOf(context.Background(), sched, info.JobID)
 		if err != nil {
-			return false, scheduler.JobUnknown, fmt.Errorf("cannot check job %s: %w", info.JobID, err)
+			return false, model.JobUnknown, fmt.Errorf("cannot check job %s: %w", info.JobID, err)
 		}
-		if st == scheduler.JobUnknown {
+		if st == model.JobUnknown {
 			return false, st, fmt.Errorf("cannot determine status of job %s", info.JobID)
 		}
 		return st.Gone(), st, nil
@@ -360,13 +361,13 @@ func IsStale(path string, info Info) (stale bool, status scheduler.JobState, err
 
 	held, err := isHeld(path)
 	if os.IsNotExist(err) {
-		return true, scheduler.JobUnknown, nil
+		return true, model.JobUnknown, nil
 	}
 	if err != nil {
-		return false, scheduler.JobUnknown, fmt.Errorf("cannot check producer lock %s: %w", path, err)
+		return false, model.JobUnknown, fmt.Errorf("cannot check producer lock %s: %w", path, err)
 	}
 	if held {
-		return false, scheduler.JobRunning, nil
+		return false, model.JobRunning, nil
 	}
-	return true, scheduler.JobUnknown, nil
+	return true, model.JobUnknown, nil
 }

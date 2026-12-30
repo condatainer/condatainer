@@ -6,18 +6,20 @@ import (
 
 	"github.com/condatainer/condatainer/internal/runtime/hostrun"
 	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/jobenv"
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 )
 
 // allocationStub is an active scheduler whose job has the given resources.
 type allocationStub struct {
 	slurmStub
-	res *scheduler.ResourceSpec
+	res *model.ResourceSpec
 }
 
 // Kind reports the resources only inside a job, as a real scheduler does.
-func (a allocationStub) Kind() *scheduler.Kind {
-	return slurmKind(func() *scheduler.ResourceSpec {
-		if !scheduler.IsInsideJob() {
+func (a allocationStub) Kind() *model.Kind {
+	return slurmKind(func() *model.ResourceSpec {
+		if !jobenv.IsInsideJob() {
 			return nil
 		}
 		return a.res
@@ -43,7 +45,7 @@ func TestExecHostRunKind(t *testing.T) {
 
 // A shell opened in a one-task job gets NCPU and nothing else. Any other job, and no job, gets none.
 func TestJobCpuEnv(t *testing.T) {
-	allocation := &scheduler.ResourceSpec{CpusPerRank: 4, MemPerNodeMB: 16384}
+	allocation := &model.ResourceSpec{CpusPerRank: 4, MemPerNodeMB: 16384}
 	for _, tc := range []struct {
 		name  string
 		job   bool

@@ -1,0 +1,262 @@
+package model
+
+import (
+	"path/filepath"
+	"time"
+
+	"github.com/condatainer/condatainer/internal/scheduler/jobrequest"
+)
+
+// GpuSpec holds GPU requirements parsed from scheduler directives.
+// Count is per node (not total). Total GPUs = Count * ResourceSpec.Nodes.
+type GpuSpec struct {
+	Type  string // GPU type/model (e.g., "h100", "a100", "v100")
+	Count int    // Number of GPUs per node
+	Raw   string // Raw GPU specification string from scheduler
+}
+
+// ResourceSpec holds compute geometry for a job.
+// A nil pointer means resource parsing failed.
+type ResourceSpec struct {
+	Nodes        int           // Number of nodes
+	Ranks        int           // MPI ranks of the job (0 = not set; use Nodes*RanksPerNode)
+	RanksPerNode int           // MPI ranks per node (0 = non-uniform distribution, e.g. multi-chunk PBS)
+	CpusPerRank  int           // CPUs of one rank
+	MemPerCpuMB  int64         // RAM per logical CPU in MB (SLURM --mem-per-cpu, LSF rusage[mem]÷CpusPerRank)
+	MemPerNodeMB int64         // Total RAM per node in MB (SLURM --mem, PBS mem=)
+	Gpu          *GpuSpec      // GPU requirements (nil = no GPU; Count = per node)
+	Time         time.Duration // Job walltime limit
+	Exclusive    bool          // Request exclusive node access (no other jobs on the same node)
+	// SelectExtra is the PBS select resources outside the spec, as written and joined by ":",
+	// such as "gpu_id=gpu0". Every chunk of the select carries them. Only PBS writes it.
+	SelectExtra string
+}
+
+// IsMPI returns true if the job requests more than one MPI rank.
+func (rs *ResourceSpec) IsMPI() bool {
+	if rs == nil {
+		return false
+	}
+	return rs.GetRanks() > 1
+}
+
+// IsOpenMP returns true if the job requests more than one CPU per rank.
+func (rs *ResourceSpec) IsOpenMP() bool {
+	if rs == nil {
+		return false
+	}
+	return rs.CpusPerRank > 1
+}
+
+// GetRanks returns the effective number of ranks.
+// Prefers Ranks if set; otherwise returns Nodes * RanksPerNode (minimum 1).
+func (rs *ResourceSpec) GetRanks() int {
+	if rs.Ranks > 0 {
+		return rs.Ranks
+	}
+	n := rs.Nodes
+	if n <= 0 {
+		n = 1
+	}
+	t := rs.RanksPerNode
+	if t <= 0 {
+		t = 1
+	}
+	return n * t
+}
+
+// GetMemPerNodeMB returns the effective memory per node in MB.
+//   - Checks MemPerCpuMB × CpusPerRank × RanksPerNode first (requires RanksPerNode > 0), then returns MemPerNodeMB directly.
+//   - Returns 0 if neither is set or geometry is insufficient to derive a value.
+func (rs *ResourceSpec) GetMemPerNodeMB() int64 {
+	if rs.MemPerCpuMB > 0 && rs.RanksPerNode > 0 {
+		cpt := rs.CpusPerRank
+		if cpt <= 0 {
+			cpt = 1
+		}
+		return rs.MemPerCpuMB * int64(cpt*rs.RanksPerNode)
+	}
+	return rs.MemPerNodeMB
+}
+
+// GetMemPerRankMB returns the effective memory per task in MB.
+//   - Checks MemPerCpuMB × CpusPerRank first, then MemPerNodeMB ÷ RanksPerNode (treats 0 as 1).
+//   - Returns 0 if no memory is specified.
+func (rs *ResourceSpec) GetMemPerRankMB() int64 {
+	if rs.MemPerCpuMB > 0 {
+		cpt := rs.CpusPerRank
+		if cpt <= 0 {
+			cpt = 1
+		}
+		return rs.MemPerCpuMB * int64(cpt)
+	}
+	if rs.MemPerNodeMB > 0 {
+		tpn := int64(rs.RanksPerNode)
+		if tpn < 1 {
+			tpn = 1
+		}
+		return rs.MemPerNodeMB / tpn
+	}
+	return 0
+}
+
+// RuntimeConfig holds job-level control settings (name, I/O paths, notifications).
+type RuntimeConfig struct {
+	JobName      string // Identifier for the job
+	WorkDir      string // Working directory for the job (e.g. initialdir in HTCondor, --chdir in SLURM)
+	Stdout       string // Standard output file path
+	Stderr       string // Standard error file path
+	EmailOnBegin bool   // Notification on job start
+	EmailOnEnd   bool   // Notification on job end
+	EmailOnFail  bool   // Notification on job failure/abort
+	MailUser     string // Target email/user for notifications (empty = submitting user)
+	Partition    string // Partition/queue to submit to (cleared on cross-scheduler translation)
+	Account      string // Billing/allocation account to submit under (cleared on cross-scheduler translation)
+	// ExcludeNodes is the nodes the job must not run on (cleared on cross-scheduler translation).
+	// Nil means unset, so scheduler.exclude_nodes applies. A non-nil empty list clears it.
+	ExcludeNodes []string
+}
+
+// ExcludedNodes returns the nodes the job is kept off: the job's own list when set, else
+// scheduler.exclude_nodes.
+func (rc *RuntimeConfig) ExcludedNodes() []string {
+	if rc.ExcludeNodes != nil {
+		return rc.ExcludeNodes
+	}
+	return ExcludeNodes()
+}
+
+// ScriptSpecs holds the full result of parsing a scheduler script.
+type ScriptSpecs struct {
+	ScriptPath    string        // Absolute path of the parsed script (for HTCondor .sub: the executable)
+	Spec          *ResourceSpec // Compute geometry (nil = resource parse failed)
+	SpecErr       error         // Why the resource parse failed (nil when Spec is set)
+	Control       RuntimeConfig // Job control settings
+	HasDirectives bool          // True if any scheduler directive (#SBATCH, #PBS, etc.) was found
+	// NativeResources is true when a native directive set a resource, or the resource directives did not parse.
+	// A script whose directives set none takes its resources from the #KEY: headers.
+	NativeResources bool
+	// Conditions says which line each header with conditional lines chose.
+	Conditions     []jobrequest.Condition
+	RawFlags       []string      // ALL original directives — immutable audit log
+	RemainingFlags []string      // Directives not absorbed by Spec or Control
+	ScriptType     SchedulerType // Scheduler type detected from script directives
+	// ProxyVia, when non-empty, causes writeJobHeader to emit
+	// "condatainer proxy start --via <host>" at the top of the job body.
+	// Set by callers when scheduler.proxy_per_job names their job kind.
+	ProxyVia string
+}
+
+// ResolvePath returns path resolved against WorkDir when the path is relative.
+//   - If WorkDir is empty, falls back to the process CWD via filepath.Abs.
+//   - Already-absolute or empty paths are returned unchanged.
+func (rc *RuntimeConfig) ResolvePath(path string) string {
+	if path == "" || filepath.IsAbs(path) {
+		return path
+	}
+	if rc.WorkDir != "" {
+		return filepath.Join(rc.WorkDir, path)
+	}
+	if abs, err := filepath.Abs(path); err == nil {
+		return abs
+	}
+	return path
+}
+
+// AbsStdout returns the absolute path for the Stdout file, resolved against WorkDir.
+func (rc *RuntimeConfig) AbsStdout() string { return rc.ResolvePath(rc.Stdout) }
+
+// AbsStderr returns the absolute path for the Stderr file, resolved against WorkDir.
+func (rc *RuntimeConfig) AbsStderr() string { return rc.ResolvePath(rc.Stderr) }
+
+// HasSchedulerSpecs returns true if ScriptSpecs contains meaningful scheduler directives.
+// This is used to determine if a script should be submitted to a scheduler,
+// rather than relying on RawFlags which may be cleared during cross-scheduler translation.
+func HasSchedulerSpecs(specs *ScriptSpecs) bool {
+	if specs == nil {
+		return false
+	}
+	// Check if any scheduler directive was found during parsing
+	return specs.HasDirectives
+}
+
+// IsUnparsed reports having directives but no valid resource spec.
+func IsUnparsed(specs *ScriptSpecs) bool {
+	return specs != nil && specs.HasDirectives && specs.Spec == nil
+}
+
+// GetSpecDefaults returns the resources of one rank for what a script does not set.
+//   - They are the scheduler.ncpu, scheduler.mem and scheduler.time settings.
+//   - Every scheduler's parser starts from them, and so does a script with no resources.
+func GetSpecDefaults() ResourceSpec {
+	rs := DefaultSpec()
+	rs.Ranks = 1
+	return rs
+}
+
+// Override updates rs in-place with non-zero/non-nil fields from other.
+//   - Fields in other that are zero/nil are skipped (rs retains its value).
+//   - Memory is one value, per CPU or per node. Whichever other sets replaces the one rs had.
+//   - Safe to call with a nil other.
+func (rs *ResourceSpec) Override(other *ResourceSpec) {
+	if other == nil {
+		return
+	}
+	if other.Nodes > 0 {
+		rs.Nodes = other.Nodes
+	}
+	if other.Ranks > 0 {
+		rs.Ranks = other.Ranks
+	}
+	if other.RanksPerNode > 0 {
+		rs.RanksPerNode = other.RanksPerNode
+	}
+	if other.CpusPerRank > 0 {
+		rs.CpusPerRank = other.CpusPerRank
+	}
+	if other.MemPerCpuMB > 0 {
+		rs.MemPerCpuMB = other.MemPerCpuMB
+		if other.MemPerNodeMB == 0 {
+			rs.MemPerNodeMB = 0 // clear default so MemPerCpuMB takes effect
+		}
+	}
+	if other.MemPerNodeMB > 0 {
+		rs.MemPerNodeMB = other.MemPerNodeMB
+		if other.MemPerCpuMB == 0 {
+			rs.MemPerCpuMB = 0 // the per-CPU value would win over the per-node one
+		}
+	}
+	if other.Gpu != nil {
+		rs.Gpu = other.Gpu
+	}
+	if other.Time > 0 {
+		rs.Time = other.Time
+	}
+	if other.Exclusive {
+		rs.Exclusive = other.Exclusive
+	}
+	if other.SelectExtra != "" {
+		rs.SelectExtra = other.SelectExtra
+	}
+}
+
+// ResolveResourceSpecFrom merges resources in priority order. The result is never nil.
+//   - defaults, then scriptSpecs.Spec when HasDirectives is true, then the non-zero fields of jobResources.
+//   - It tests HasDirectives, not Spec != nil. A script without directives gets Spec filled with scheduler defaults, which would replace the caller's.
+func ResolveResourceSpecFrom(defaults ResourceSpec, jobResources *ResourceSpec, scriptSpecs *ScriptSpecs) *ResourceSpec {
+	base := defaults
+	if scriptSpecs != nil && scriptSpecs.HasDirectives && scriptSpecs.Spec != nil {
+		base = *scriptSpecs.Spec
+	}
+	base.Override(jobResources)
+	return &base
+}
+
+// ResolveResourceSpec merges resources using the priority chain:
+//
+//	GetSpecDefaults() → scriptSpecs.Spec (when HasDirectives=true) → jobResources
+//
+// Always returns a non-nil *ResourceSpec.
+func ResolveResourceSpec(jobResources *ResourceSpec, scriptSpecs *ScriptSpecs) *ResourceSpec {
+	return ResolveResourceSpecFrom(GetSpecDefaults(), jobResources, scriptSpecs)
+}

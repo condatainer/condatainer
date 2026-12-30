@@ -24,7 +24,7 @@ import (
 	"github.com/condatainer/condatainer/internal/project/lock"
 	"github.com/condatainer/condatainer/internal/registry"
 	"github.com/condatainer/condatainer/internal/runtime/usage"
-	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/jobenv"
 	"github.com/condatainer/condatainer/internal/store"
 	"github.com/condatainer/condatainer/internal/utils"
 )
@@ -197,7 +197,7 @@ func run(ctx context.Context, root string, l *lock.Lock, opts Options) (*Report,
 			logging.FromContext(ctx).Warn("Skipping: " + problem)
 		}
 	}
-	if opts.SubmitJobs && scheduler.IsInsideJob() {
+	if opts.SubmitJobs && jobenv.IsInsideJob() {
 		logging.FromContext(ctx).Info("Already inside a scheduler job, restoring locally", "kind", "note")
 	}
 

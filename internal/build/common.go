@@ -22,6 +22,7 @@ import (
 	"github.com/condatainer/condatainer/internal/logging"
 	"github.com/condatainer/condatainer/internal/runtime/container"
 	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 	"github.com/condatainer/condatainer/internal/store"
 	"github.com/condatainer/condatainer/internal/utils"
 )
@@ -426,8 +427,8 @@ func hostname() string {
 // order:
 //
 //	DefaultSpec() → scriptSpecs.Spec (when HasDirectives=true) → scheduler job resources
-func EffectiveResourceSpec(specs *scheduler.ScriptSpecs) *scheduler.ResourceSpec {
-	return scheduler.ResolveResourceSpecFrom(DefaultSpec(), scheduler.CurrentJobResources(), specs)
+func EffectiveResourceSpec(specs *model.ScriptSpecs) *model.ResourceSpec {
+	return model.ResolveResourceSpecFrom(DefaultSpec(), scheduler.CurrentJobResources(), specs)
 }
 
 // acquireBuildLockFile creates the lock file, holds it and writes JSON metadata.
@@ -450,7 +451,7 @@ func readBuildLockFile(path string) (BuildLockInfo, error) {
 // isBuildLockStale returns whether the lock at path is stale, the job's current status, and any
 // uncertainty error. Returns (true, Unknown, nil) when definitely stale, (false, status, nil)
 // when definitely alive, or (false, Unknown, err) when the state cannot be verified.
-func isBuildLockStale(path string, info BuildLockInfo) (stale bool, status scheduler.JobState, err error) {
+func isBuildLockStale(path string, info BuildLockInfo) (stale bool, status model.JobState, err error) {
 	return producer.IsStale(path, info)
 }
 

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 )
 
 func TestSchedulerPartitionsCpuAndGpuExclude(t *testing.T) {
@@ -29,10 +30,10 @@ func TestSchedulerPartitionsCpuAndGpuExclude(t *testing.T) {
 }
 
 func TestPartitionRecord(t *testing.T) {
-	l := scheduler.ResourceLimits{
+	l := model.ResourceLimits{
 		Partition: "gpu", State: "up", MaxTime: 72 * time.Hour, MaxNodes: 4,
-		NodeTypes: []scheduler.NodeType{
-			{Nodes: 6, Cpus: 112, MemMB: 2048000, MemLowerBound: true, Gpus: []scheduler.NodeGpu{{Type: "h100", PerNode: 8}}},
+		NodeTypes: []model.NodeType{
+			{Nodes: 6, Cpus: 112, MemMB: 2048000, MemLowerBound: true, Gpus: []model.NodeGpu{{Type: "h100", PerNode: 8}}},
 		},
 	}
 	got := partitionRecord(l, nil)
@@ -46,15 +47,15 @@ func TestPartitionRecord(t *testing.T) {
 
 	// The nodes that are up are reported only when the scheduler gives them, and 0 is a figure.
 	zero := 0
-	withState := partitionRecord(scheduler.ResourceLimits{Partition: "s",
-		NodeTypes: []scheduler.NodeType{{Nodes: 4, NodesUp: &zero}, {Nodes: 2}}}, nil)
+	withState := partitionRecord(model.ResourceLimits{Partition: "s",
+		NodeTypes: []model.NodeType{{Nodes: 4, NodesUp: &zero}, {Nodes: 2}}}, nil)
 	if up := withState.NodeTypes[0].NodesUp; up == nil || *up != 0 || withState.NodeTypes[1].NodesUp != nil {
 		t.Errorf("nodes up = %+v", withState.NodeTypes)
 	}
 
 	// The idle figures are reported only when the scheduler gives them, and 0 is a figure.
-	idle := partitionRecord(scheduler.ResourceLimits{Partition: "i",
-		NodeTypes: []scheduler.NodeType{{Nodes: 4, NodesIdle: &zero, CpusIdle: &zero, CpusTotal: &zero}, {Nodes: 2}}}, nil)
+	idle := partitionRecord(model.ResourceLimits{Partition: "i",
+		NodeTypes: []model.NodeType{{Nodes: 4, NodesIdle: &zero, CpusIdle: &zero, CpusTotal: &zero}, {Nodes: 2}}}, nil)
 	first, second := idle.NodeTypes[0], idle.NodeTypes[1]
 	if first.NodesIdle == nil || first.CpusIdle == nil || first.CpusTotal == nil ||
 		second.NodesIdle != nil || second.CpusIdle != nil || second.CpusTotal != nil {
@@ -62,19 +63,19 @@ func TestPartitionRecord(t *testing.T) {
 	}
 
 	// The idle GPUs of a type are reported only when the scheduler gives them, and 0 is a figure.
-	gpus := partitionRecord(scheduler.ResourceLimits{Partition: "g", NodeTypes: []scheduler.NodeType{{Nodes: 2, Gpus: []scheduler.NodeGpu{
+	gpus := partitionRecord(model.ResourceLimits{Partition: "g", NodeTypes: []model.NodeType{{Nodes: 2, Gpus: []model.NodeGpu{
 		{Type: "h100", PerNode: 8, Idle: &zero}, {Type: "t4", PerNode: 2}}}}}, nil).NodeTypes[0].Gpus
 	if len(gpus) != 2 || gpus[0].Idle == nil || *gpus[0].Idle != 0 || gpus[1].Idle != nil {
 		t.Errorf("gpus = %+v", gpus)
 	}
 
-	if unlimited := partitionRecord(scheduler.ResourceLimits{Partition: "u", TimeUnlimited: true}, nil); !unlimited.TimeUnlimited || unlimited.MaxTimeS != 0 {
+	if unlimited := partitionRecord(model.ResourceLimits{Partition: "u", TimeUnlimited: true}, nil); !unlimited.TimeUnlimited || unlimited.MaxTimeS != 0 {
 		t.Errorf("unlimited partition = %+v", unlimited)
 	}
 
 	// A scheduler with no node types gives one, from the largest host and the partition's GPU types.
-	fallback := partitionRecord(scheduler.ResourceLimits{Partition: "q", MaxCpusPerNode: 32, MaxMemMBPerNode: 65536},
-		[]scheduler.GpuInfo{{Type: "v100", Total: 4}})
+	fallback := partitionRecord(model.ResourceLimits{Partition: "q", MaxCpusPerNode: 32, MaxMemMBPerNode: 65536},
+		[]model.GpuInfo{{Type: "v100", Total: 4}})
 	if len(fallback.NodeTypes) != 1 || fallback.NodeTypes[0].Cpus != 32 ||
 		len(fallback.NodeTypes[0].Gpus) != 1 || fallback.NodeTypes[0].Gpus[0].Type != "v100" || fallback.NodeTypes[0].Gpus[0].PerNode != 0 {
 		t.Errorf("fallback node types = %+v", fallback.NodeTypes)
@@ -82,14 +83,14 @@ func TestPartitionRecord(t *testing.T) {
 }
 
 func TestSelectPartitionsFiltersAndOrders(t *testing.T) {
-	info := &scheduler.ClusterInfo{
-		Limits: []scheduler.ResourceLimits{
+	info := &model.ClusterInfo{
+		Limits: []model.ResourceLimits{
 			{Partition: "old", State: "down"},
 			{Partition: "cpu", State: "up"},
-			{Partition: "gpu", State: "up", NodeTypes: []scheduler.NodeType{{Gpus: []scheduler.NodeGpu{{Type: "h100", PerNode: 8}}}}},
+			{Partition: "gpu", State: "up", NodeTypes: []model.NodeType{{Gpus: []model.NodeGpu{{Type: "h100", PerNode: 8}}}}},
 		},
 	}
-	names := func(ls []scheduler.ResourceLimits) string {
+	names := func(ls []model.ResourceLimits) string {
 		var s []string
 		for _, l := range ls {
 			s = append(s, l.Partition)
@@ -120,20 +121,20 @@ func TestSelectPartitionsFiltersAndOrders(t *testing.T) {
 
 // partitionLister is a scheduler that reports partitions.
 type partitionLister struct {
-	scheduler.Client
-	info *scheduler.ClusterInfo
+	model.Client
+	info *model.ClusterInfo
 }
 
-func (partitionLister) Kind() *scheduler.Kind          { return &scheduler.Kind{Type: "FAKE"} }
+func (partitionLister) Kind() *model.Kind              { return &model.Kind{Type: "FAKE"} }
 func (partitionLister) Bin() string                    { return "/fake/bin/fsub" }
 func (partitionLister) Version(context.Context) string { return "1.0" }
-func (p partitionLister) ClusterInfo(context.Context) (*scheduler.ClusterInfo, error) {
+func (p partitionLister) ClusterInfo(context.Context) (*model.ClusterInfo, error) {
 	return p.info, nil
 }
 
 // The JSON lists every partition with its state, so a script need not pass --all.
 func TestSchedulerPartitionsJSONListsPartitionsThatAreNotUp(t *testing.T) {
-	scheduler.SetActiveScheduler(partitionLister{info: &scheduler.ClusterInfo{Limits: []scheduler.ResourceLimits{
+	scheduler.SetActiveScheduler(partitionLister{info: &model.ClusterInfo{Limits: []model.ResourceLimits{
 		{Partition: "old", State: "down"}, {Partition: "cpu", State: "up"},
 	}}})
 	t.Cleanup(scheduler.ClearActiveScheduler)
@@ -164,8 +165,8 @@ func TestSchedulerPartitionsJSONListsPartitionsThatAreNotUp(t *testing.T) {
 // Listing partitions reads state and submits nothing, so it works inside a scheduled job.
 func TestSchedulerPartitionsWorkInsideAJob(t *testing.T) {
 	t.Setenv("SLURM_JOB_ID", "1")
-	scheduler.SetActiveScheduler(partitionLister{info: &scheduler.ClusterInfo{Limits: []scheduler.ResourceLimits{
-		{Partition: "gpu", State: "up", NodeTypes: []scheduler.NodeType{{Nodes: 2, Cpus: 8}}},
+	scheduler.SetActiveScheduler(partitionLister{info: &model.ClusterInfo{Limits: []model.ResourceLimits{
+		{Partition: "gpu", State: "up", NodeTypes: []model.NodeType{{Nodes: 2, Cpus: 8}}},
 	}}})
 	t.Cleanup(scheduler.ClearActiveScheduler)
 	schedulerPartitionsJSON = true
@@ -204,7 +205,7 @@ func TestSchedulerPartitionsWithNoSchedulerFails(t *testing.T) {
 		c.SetContext(context.Background())
 		var out bytes.Buffer
 		c.SetOut(&out)
-		if err := runSchedulerPartitions(c, nil); !errors.Is(err, scheduler.ErrSchedulerNotFound) {
+		if err := runSchedulerPartitions(c, nil); !errors.Is(err, model.ErrSchedulerNotFound) {
 			t.Errorf("--json %v: err = %v", schedulerPartitionsJSON, err)
 		}
 		if got := strings.Contains(out.String(), "not_found"); got != schedulerPartitionsJSON {

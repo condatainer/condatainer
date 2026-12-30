@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/helper/helperscript"
-	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 	"github.com/condatainer/condatainer/internal/utils/units"
 )
 
@@ -59,7 +59,7 @@ func ApplyHistoryRun(opts *RunOptions, r *HelperRun) {
 	}
 	if r.CPU > 0 || r.Mem != "" || r.WalltimeSecs > 0 || r.GPU != "" {
 		if opts.Resources == nil {
-			opts.Resources = &scheduler.ResourceSpec{}
+			opts.Resources = &model.ResourceSpec{}
 		}
 		if r.CPU > 0 {
 			opts.Resources.CpusPerRank = r.CPU
@@ -73,7 +73,7 @@ func ApplyHistoryRun(opts *RunOptions, r *HelperRun) {
 			opts.Resources.Time = r.Walltime()
 		}
 		if r.GPU != "" {
-			if gpu, err := scheduler.ParseGPU(r.GPU); err == nil {
+			if gpu, err := model.ParseGPU(r.GPU); err == nil {
 				opts.Resources.Gpu = gpu
 			}
 		}

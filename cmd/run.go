@@ -28,7 +28,10 @@ import (
 	"github.com/condatainer/condatainer/internal/runtime/runscript"
 	"github.com/condatainer/condatainer/internal/runtime/usage"
 	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/jobenv"
 	"github.com/condatainer/condatainer/internal/scheduler/jobrequest"
+	"github.com/condatainer/condatainer/internal/scheduler/jobscript"
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 	"github.com/condatainer/condatainer/internal/settings"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/condatainer/condatainer/internal/utils/units"
@@ -114,7 +117,7 @@ func typedRunFlags(fs *pflag.FlagSet, uses ...runFlagUse) []string {
 
 // ignoredRunFlags lists the typed flags that have no effect because no job is submitted.
 //   - A job keeps the resources it was given, so the resource flags are among them there.
-func ignoredRunFlags(fs *pflag.FlagSet, specs *scheduler.ScriptSpecs) []string {
+func ignoredRunFlags(fs *pflag.FlagSet, specs *model.ScriptSpecs) []string {
 	switch {
 	case willSubmitRun(specs):
 		return nil
@@ -125,7 +128,7 @@ func ignoredRunFlags(fs *pflag.FlagSet, specs *scheduler.ScriptSpecs) []string {
 }
 
 // warnIgnoredRunFlags says which typed flags have no effect because no job is submitted.
-func warnIgnoredRunFlags(fs *pflag.FlagSet, specs *scheduler.ScriptSpecs) {
+func warnIgnoredRunFlags(fs *pflag.FlagSet, specs *model.ScriptSpecs) {
 	if ignored := ignoredRunFlags(fs, specs); len(ignored) > 0 {
 		utils.PrintWarning("Ignored, since no job is submitted: %s", strings.Join(ignored, ", "))
 	}
@@ -365,7 +368,7 @@ func runScript(cmd *cobra.Command, args []string) error {
 		}
 		// CLI --exclude-nodes > script directive > scheduler.exclude_nodes.
 		if cmd.Flags().Changed("exclude-nodes") {
-			if err := scheduler.ValidateNodeNames(runExcludeNodes); err != nil {
+			if err := model.ValidateNodeNames(runExcludeNodes); err != nil {
 				return err
 			}
 			scriptSpecs.Control.ExcludeNodes = append([]string{}, runExcludeNodes...)
@@ -394,7 +397,7 @@ func runScript(cmd *cobra.Command, args []string) error {
 	// A dependency the scheduler cannot express is refused here, before any
 	// overlay is built or job submitted for this run.
 	if deps := runDependencies(); len(deps) > 0 && willSubmitRun(scriptSpecs) {
-		if err := scheduler.CheckDependencies(scheduler.ActiveScheduler().Kind().Type, deps); err != nil {
+		if err := scheduler.ActiveScheduler().Kind().CheckDependencies(deps); err != nil {
 			ExitWithError("%v", err)
 		}
 	}
@@ -512,7 +515,7 @@ func runScript(cmd *cobra.Command, args []string) error {
 
 	// 4. Submit if scheduler specs present and scheduler available
 	noScheduler := false
-	if scheduler.Enabled() && scheduler.HasSchedulerSpecs(scriptSpecs) {
+	if scheduler.Enabled() && model.HasSchedulerSpecs(scriptSpecs) {
 		sched := scheduler.ActiveScheduler()
 		if sched == nil {
 			noScheduler = true
@@ -520,7 +523,7 @@ func runScript(cmd *cobra.Command, args []string) error {
 			return submitRunJob(cmd.Context(), sched, originScriptPath, contentScript, scriptSpecs, runDependencies(), containerFlags, scriptArgs, arraySpec)
 		}
 	}
-	if scheduler.HasSchedulerSpecs(scriptSpecs) {
+	if model.HasSchedulerSpecs(scriptSpecs) {
 		scheduler.WarnUnusable()
 	}
 	if noScheduler {
@@ -531,18 +534,18 @@ func runScript(cmd *cobra.Command, args []string) error {
 
 // runDependencies returns the typed dependencies given by --afterok,
 // --afternotok and --afterany.
-func runDependencies() []scheduler.Dependency {
-	var deps []scheduler.Dependency
+func runDependencies() []model.Dependency {
+	var deps []model.Dependency
 	for _, flag := range []struct {
 		values  []string
 		depType string
 	}{
-		{runAfterOK, scheduler.DependencyAfterOK},
-		{runAfterNotOK, scheduler.DependencyAfterNotOK},
-		{runAfterAny, scheduler.DependencyAfterAny},
+		{runAfterOK, model.DependencyAfterOK},
+		{runAfterNotOK, model.DependencyAfterNotOK},
+		{runAfterAny, model.DependencyAfterAny},
 	} {
 		if ids := splitJobIDs(flag.values); len(ids) > 0 {
-			deps = append(deps, scheduler.Dependency{Type: flag.depType, JobIDs: ids})
+			deps = append(deps, model.Dependency{Type: flag.depType, JobIDs: ids})
 		}
 	}
 	return deps
@@ -584,7 +587,7 @@ var runInsideContainer = config.IsInsideContainer
 //   - A container does, since it has no scheduler.
 //   - A job does, unless --submit asks for a new job.
 func runsInPlace() bool {
-	return runInsideContainer() || (scheduler.IsInsideJob() && !runSubmit)
+	return runInsideContainer() || (jobenv.IsInsideJob() && !runSubmit)
 }
 
 // checkRunFlags refuses typed flags that conflict, or that lack the flag they belong to.
@@ -608,7 +611,7 @@ func checkSubmitFlag() error {
 	}
 	err := scheduler.CanSubmit()
 	if err == nil && scheduler.ActiveScheduler() == nil {
-		err = scheduler.ErrSchedulerNotFound
+		err = model.ErrSchedulerNotFound
 	}
 	if err != nil {
 		return fmt.Errorf("%w: %w", errSubmitNoScheduler, err)
@@ -618,14 +621,14 @@ func checkSubmitFlag() error {
 
 // submitDefaultSpecs gives a script that declares no resources the default job settings (scheduler.ncpu, scheduler.mem and scheduler.time), so --submit submits it as it would any job.
 //   - A script that declares resources is returned as it is.
-func submitDefaultSpecs(specs *scheduler.ScriptSpecs) *scheduler.ScriptSpecs {
-	if scheduler.HasSchedulerSpecs(specs) {
+func submitDefaultSpecs(specs *model.ScriptSpecs) *model.ScriptSpecs {
+	if model.HasSchedulerSpecs(specs) {
 		return specs
 	}
 	if specs == nil {
-		specs = &scheduler.ScriptSpecs{}
+		specs = &model.ScriptSpecs{}
 	}
-	rs := scheduler.GetSpecDefaults()
+	rs := model.GetSpecDefaults()
 	rs.Nodes = 1
 	specs.Spec = &rs
 	specs.HasDirectives = true
@@ -663,8 +666,8 @@ func flagArgv(fs *pflag.FlagSet, skip map[string]bool) []string {
 
 // willSubmitRun reports whether this run goes to a scheduler rather than running
 // locally, which is when a dependency has anything to apply to.
-func willSubmitRun(specs *scheduler.ScriptSpecs) bool {
-	return scheduler.Enabled() && scheduler.HasSchedulerSpecs(specs) &&
+func willSubmitRun(specs *model.ScriptSpecs) bool {
+	return scheduler.Enabled() && model.HasSchedulerSpecs(specs) &&
 		!runsInPlace() && scheduler.ActiveScheduler() != nil
 }
 
@@ -673,7 +676,7 @@ type resourceFlags struct {
 	cpus  int
 	memMB int64
 	time  time.Duration
-	gpu   *scheduler.GpuSpec
+	gpu   *model.GpuSpec
 }
 
 // parseResourceFlags reads and checks the resource flags that were typed, whether or not they have an effect.
@@ -700,7 +703,7 @@ func parseResourceFlags(fs *pflag.FlagSet) (resourceFlags, error) {
 		f.time = d
 	}
 	if runGPU != "" {
-		gpu, err := scheduler.ParseGPU(runGPU)
+		gpu, err := model.ParseGPU(runGPU)
 		if err != nil {
 			return f, fmt.Errorf("--gpu %q: %v", runGPU, err)
 		}
@@ -712,8 +715,8 @@ func parseResourceFlags(fs *pflag.FlagSet) (resourceFlags, error) {
 // override is the flags as a resource spec to lay over script.
 //   - -m is memory per rank. With one rank that is the memory of the node, which is set as it is.
 //   - With more ranks it is per CPU, over the CPUs that -c gives, else the script's, else 1. That rounds up.
-func (f resourceFlags) override(script *scheduler.ResourceSpec) *scheduler.ResourceSpec {
-	rs := &scheduler.ResourceSpec{CpusPerRank: f.cpus, Time: f.time, Gpu: f.gpu}
+func (f resourceFlags) override(script *model.ResourceSpec) *model.ResourceSpec {
+	rs := &model.ResourceSpec{CpusPerRank: f.cpus, Time: f.time, Gpu: f.gpu}
 	switch {
 	case f.memMB == 0:
 	case script.GetRanks() == 1:
@@ -728,7 +731,7 @@ func (f resourceFlags) override(script *scheduler.ResourceSpec) *scheduler.Resou
 // jobKeepsResources reports whether this run is in a job, which keeps the resources it was given.
 //   - -c, -m, -t and -g have no effect there. --submit starts a new job, which they apply to.
 func jobKeepsResources() bool {
-	return scheduler.IsInsideJob() && !runSubmit
+	return jobenv.IsInsideJob() && !runSubmit
 }
 
 // overrideCPUs is the CPU count that -m is divided over: -c, else the script's #NCPU, else 1.
@@ -745,7 +748,7 @@ func overrideCPUs(flag, script int) int {
 // useSubmitDir makes a job run where it was submitted from, and refuses a script that names another directory.
 //   - A local run and a submitted job then start in the same place.
 //   - The job script always names the directory, because PBS otherwise starts a job in $HOME.
-func useSubmitDir(script string, specs *scheduler.ScriptSpecs) error {
+func useSubmitDir(script string, specs *model.ScriptSpecs) error {
 	if specs.Control.WorkDir != "" {
 		return fmt.Errorf("%s sets a working directory; remove it and run from that directory", script)
 	}
@@ -771,9 +774,9 @@ func flagResourceHeaders() []string {
 //   - For SLURM/PBS/LSF: contentScript == scriptPath.
 //   - A job header the directives conflict with, or a conditional header no line answers, exits.
 //   - On another failure: prints a warning and returns (scriptPath, nil).
-func resolveScriptAndSpecs(scriptPath string, job jobrequest.Request, subjects jobrequest.Subjects) (string, *scheduler.ScriptSpecs) {
+func resolveScriptAndSpecs(scriptPath string, job jobrequest.Request, subjects jobrequest.Subjects) (string, *model.ScriptSpecs) {
 	specs, err := scheduler.ReadScriptSpecsFor(scriptPath, job, subjects)
-	if errors.Is(err, scheduler.ErrInvalidHeader) {
+	if errors.Is(err, model.ErrInvalidHeader) {
 		ExitWithError("%v", err)
 	}
 	if err != nil {
@@ -852,7 +855,7 @@ func startBinds(lines, flags []string) (binds, problems []string) {
 }
 
 // listedBinds is the binds a dry run lists: for a run that starts here as startBinds gives them, else each #BIND: line and --bind as written.
-func listedBinds(header runscript.Header, specs *scheduler.ScriptSpecs) []string {
+func listedBinds(header runscript.Header, specs *model.ScriptSpecs) []string {
 	if willSubmitRun(specs) {
 		return slices.Concat(header.Binds, runBindPaths)
 	}
@@ -864,19 +867,19 @@ func listedBinds(header runscript.Header, specs *scheduler.ScriptSpecs) []string
 //   - needsJob is the typed flags that are refused when no job is submitted.
 //   - The real run and the dry run both read it.
 //   - An HTCondor job is one slot on one machine, so a submit of more than one rank is refused there.
-func runRefusals(header runscript.Header, specs *scheduler.ScriptSpecs, arraySpec *scheduler.ArraySpec, needsJob []string) []string {
+func runRefusals(header runscript.Header, specs *model.ScriptSpecs, arraySpec *model.ArraySpec, needsJob []string) []string {
 	var reasons []string
 	// A submitted job fills in its #BIND: lines, since a variable may exist only on its node.
 	if !willSubmitRun(specs) {
 		_, reasons = startBinds(header.Binds, runBindPaths)
 	}
-	if scheduler.IsUnparsed(specs) {
+	if model.IsUnparsed(specs) {
 		reasons = append(reasons, fmt.Sprintf("the scheduler directives cannot be read: %v", specs.SpecErr))
 	}
 	if arraySpec != nil && len(arraySpec.BlankLines) > 0 {
 		reasons = append(reasons, fmt.Sprintf("the --array file has blank lines (line %s)", joinInts(arraySpec.BlankLines)))
 	}
-	if len(needsJob) > 0 && !scheduler.IsUnparsed(specs) && !willSubmitRun(specs) {
+	if len(needsJob) > 0 && !model.IsUnparsed(specs) && !willSubmitRun(specs) {
 		verb := "needs"
 		if len(needsJob) > 1 {
 			verb = "need"
@@ -901,7 +904,7 @@ func runRefusals(header runscript.Header, specs *scheduler.ScriptSpecs, arraySpe
 
 // logRefusals says which of a job's log paths is a folder.
 //   - A scheduler that writes a file of its own into it is not refused.
-func logRefusals(specs *scheduler.ScriptSpecs) []string {
+func logRefusals(specs *model.ScriptSpecs) []string {
 	if scheduler.ActiveScheduler().Kind().LogsIntoFolder {
 		return nil
 	}
@@ -929,7 +932,7 @@ func joinInts(numbers []int) string {
 // writableRefusal says why --writable cannot be used, or "" when it can.
 //   - Array subjobs and ranks run at the same time, and a writable overlay is locked to one of them.
 //   - A run in a job with more than one rank is one of those ranks.
-func writableRefusal(specs *scheduler.ScriptSpecs, arraySpec *scheduler.ArraySpec) string {
+func writableRefusal(specs *model.ScriptSpecs, arraySpec *model.ArraySpec) string {
 	if !runWritableImg {
 		return ""
 	}
@@ -995,7 +998,7 @@ func unresolvedOverlays(unresolved []project.Unresolved) (missing, others []stri
 // dryRunRefusals lists what would stop the real run before it starts, in the
 // order the run checks it: runRefusals, then the overlays.
 // A project run has already resolved its dependencies.
-func dryRunRefusals(ctx context.Context, script string, header runscript.Header, specs *scheduler.ScriptSpecs, arraySpec *scheduler.ArraySpec, projectRun *projectContext, needsJob []string) []string {
+func dryRunRefusals(ctx context.Context, script string, header runscript.Header, specs *model.ScriptSpecs, arraySpec *model.ArraySpec, projectRun *projectContext, needsJob []string) []string {
 	reasons := runRefusals(header, specs, arraySpec, needsJob)
 	slots, slotErr := planSlots(ctx, header, runSlots, script, projectRun != nil)
 	if projectRun != nil {
@@ -1131,8 +1134,8 @@ func depFiles(resolved []scriptDep) []string {
 //   - A run in place gets the allocation it runs in.
 //   - A job with more than one rank is not read. The script's own spec stands.
 //   - A submitted job is a new job, so the job that submits it does not apply.
-func effectiveResourceSpec(specs *scheduler.ScriptSpecs) *scheduler.ResourceSpec {
-	rs := scheduler.GetSpecDefaults()
+func effectiveResourceSpec(specs *model.ScriptSpecs) *model.ResourceSpec {
+	rs := model.GetSpecDefaults()
 	if specs != nil && specs.Spec != nil {
 		rs = *specs.Spec
 	}
@@ -1144,8 +1147,8 @@ func effectiveResourceSpec(specs *scheduler.ScriptSpecs) *scheduler.ResourceSpec
 
 // memoryGuessWarning is the warning for a run in a one-rank job whose memory the job does not report, or "".
 //   - MEM is then the script's #MEM or the scheduler.mem setting, which may not be what the job has.
-func memoryGuessWarning(specs *scheduler.ScriptSpecs) string {
-	if specs == nil || specs.Spec == nil || !scheduler.IsInsideJob() || !runsInPlace() || scheduler.InMultiRankJob() {
+func memoryGuessWarning(specs *model.ScriptSpecs) string {
+	if specs == nil || specs.Spec == nil || !jobenv.IsInsideJob() || !runsInPlace() || scheduler.InMultiRankJob() {
 		return ""
 	}
 	if job := scheduler.CurrentJobResources(); job != nil && (job.MemPerNodeMB > 0 || job.MemPerCpuMB > 0) {
@@ -1159,14 +1162,14 @@ func memoryGuessWarning(specs *scheduler.ScriptSpecs) string {
 //   - When the script's directives could not be parsed (Spec == nil) the live job's resources are used.
 //   - In a job they are the job's size, set every time, so NCPU always equals CNT_NCPU. Outside a job the script and the flags decide.
 //   - -c replaces an OMP_NUM_THREADS that is already set, except in a job, where -c has no effect.
-func resourceEnvSettings(specs *scheduler.ScriptSpecs) []string {
+func resourceEnvSettings(specs *model.ScriptSpecs) []string {
 	if scheduler.InMultiRankJob() {
 		return scheduler.MultiRankEnvVars()
 	}
 	if specs == nil || specs.Spec == nil {
 		return liveJobResourceEnvSettings()
 	}
-	return scheduler.RunEnvVars(effectiveResourceSpec(specs), runCPU > 0 && !scheduler.IsInsideJob())
+	return scheduler.RunEnvVars(effectiveResourceSpec(specs), runCPU > 0 && !jobenv.IsInsideJob())
 }
 
 // liveJobResourceEnvSettings returns the resource variables of the job this process runs in, for a run whose script directives did not parse.
@@ -1204,7 +1207,7 @@ func checkRunDirs(script string, projectRun *projectContext) error {
 }
 
 // runLocally executes the script in the container with the given overlays.
-func runLocally(ctx context.Context, contentScript, projectRoot string, overlays []string, specs *scheduler.ScriptSpecs, scriptArgs []string) error {
+func runLocally(ctx context.Context, contentScript, projectRoot string, overlays []string, specs *model.ScriptSpecs, scriptArgs []string) error {
 	usage.Configure(usage.KindRun, runUsage)
 	usage.Worked()
 	command, err := scriptCommand(contentScript, scriptArgs)
@@ -1348,7 +1351,7 @@ func dryDependencies(base dryLine, resolved []scriptDep) {
 }
 
 // printDryRunSummary prints what `condatainer run` would do without executing. starts is false when the run would be refused, and then no action is named.
-func printDryRunSummary(ctx context.Context, header runscript.Header, contentScript, originScript string, specs *scheduler.ScriptSpecs, scriptArgs []string, arraySpec *scheduler.ArraySpec, projectRun *projectContext, starts bool) {
+func printDryRunSummary(ctx context.Context, header runscript.Header, contentScript, originScript string, specs *model.ScriptSpecs, scriptArgs []string, arraySpec *model.ArraySpec, projectRun *projectContext, starts bool) {
 	fmt.Printf("Dry run: %s\n", specs.ScriptPath)
 
 	if header.Desc != "" {
@@ -1374,7 +1377,7 @@ func printDryRunSummary(ctx context.Context, header runscript.Header, contentScr
 	// Scheduler specs
 	if specs != nil && specs.Spec == nil && specs.HasDirectives {
 		hostType := scheduler.HostType()
-		if hostType != scheduler.SchedulerUnknown && specs.ScriptType != hostType {
+		if hostType != model.SchedulerUnknown && specs.ScriptType != hostType {
 			fmt.Printf("Resource specs: %s\n",
 				utils.StyleError(fmt.Sprintf("(not read: %s directives cannot be translated to %s)", specs.ScriptType, hostType)))
 		} else {
@@ -1491,11 +1494,11 @@ func printDryRunSummary(ctx context.Context, header runscript.Header, contentScr
 		return
 	}
 	// Action
-	if scheduler.IsInsideJob() && !runSubmit {
+	if jobenv.IsInsideJob() && !runSubmit {
 		fmt.Printf("Action: Would run locally (in job)\n")
 	} else if runInsideContainer() {
 		fmt.Printf("Action: Would run locally (in container)\n")
-	} else if scheduler.Enabled() && scheduler.HasSchedulerSpecs(specs) {
+	} else if scheduler.Enabled() && model.HasSchedulerSpecs(specs) {
 		sched := scheduler.ActiveScheduler()
 		if sched == nil {
 			fmt.Printf("Action: Would run locally (scheduler not available)\n")
@@ -1503,7 +1506,7 @@ func printDryRunSummary(ctx context.Context, header runscript.Header, contentScr
 			fmt.Printf("Action: Would submit to %s\n", sched.Kind().Type)
 		}
 	} else {
-		if scheduler.HasSchedulerSpecs(specs) {
+		if model.HasSchedulerSpecs(specs) {
 			scheduler.WarnUnusable()
 		}
 		fmt.Printf("Action: Would run locally\n")
@@ -1511,7 +1514,7 @@ func printDryRunSummary(ctx context.Context, header runscript.Header, contentScr
 }
 
 // printDryRunJob prints the settings of the job a run would submit: its name, logs, array, dependencies and mail.
-func printDryRunJob(originScript string, specs *scheduler.ScriptSpecs, arraySpec *scheduler.ArraySpec) {
+func printDryRunJob(originScript string, specs *model.ScriptSpecs, arraySpec *model.ArraySpec) {
 	fmt.Printf("%s\n", utils.StyleTitle("Job control:"))
 	scriptBase := strings.TrimSuffix(filepath.Base(originScript), filepath.Ext(originScript))
 	if specs.Control.JobName != "" {
@@ -1594,7 +1597,7 @@ func printDryRunJob(originScript string, specs *scheduler.ScriptSpecs, arraySpec
 // buildArraySpec reads and validates the array input file, returning an ArraySpec.
 //   - All non-empty lines must shell-split into the same number of tokens.
 //   - Returns nil when --array was not provided.
-func buildArraySpec() (*scheduler.ArraySpec, error) {
+func buildArraySpec() (*model.ArraySpec, error) {
 	if runArray == "" {
 		return nil, nil
 	}
@@ -1617,7 +1620,7 @@ func buildArraySpec() (*scheduler.ArraySpec, error) {
 			continue
 		}
 		count++
-		tokens := scheduler.SplitArrayLine(line)
+		tokens := jobscript.SplitArrayLine(line)
 		if expectedArgCount == -1 {
 			expectedArgCount, firstLine = len(tokens), lineNum+1
 			sampleArgs = tokens
@@ -1629,7 +1632,7 @@ func buildArraySpec() (*scheduler.ArraySpec, error) {
 	if count == 0 {
 		return nil, fmt.Errorf("--array: input file %q is empty", absFile)
 	}
-	return &scheduler.ArraySpec{
+	return &model.ArraySpec{
 		InputFile:  absFile,
 		Count:      count,
 		Limit:      runArrayLimit,
@@ -1641,7 +1644,7 @@ func buildArraySpec() (*scheduler.ArraySpec, error) {
 
 // getRanks returns the total number of MPI ranks using the priority chain:
 // JobResources > ScriptSpec > Defaults. (Skipped when the directives could not be parsed)
-func getRanks(specs *scheduler.ScriptSpecs) int {
+func getRanks(specs *model.ScriptSpecs) int {
 	if specs == nil || specs.Spec == nil {
 		return 1
 	}
@@ -1710,14 +1713,14 @@ func forwardedFlagArgs(fs *pflag.FlagSet) []string {
 //   - When ntasks > 1 it requires mpiexec in PATH and wraps the condatainer run invocation with the full mpiexec path so compute nodes don't need a matching PATH.
 //   - Returns an error when ntasks > 1 but mpiexec cannot be found.
 //   - The user is responsible for installing the same MPI version inside the container.
-func buildMpiRunCommand(contentScript string, containerFlags, scriptArgs []string, specs *scheduler.ScriptSpecs, prependArrayArgs bool) (string, error) {
+func buildMpiRunCommand(contentScript string, containerFlags, scriptArgs []string, specs *model.ScriptSpecs, prependArrayArgs bool) (string, error) {
 	runCmd := utils.SelfCommand() + " run"
 	if len(containerFlags) > 0 {
 		runCmd += " " + strings.Join(containerFlags, " ")
 	}
 	runCmd += " " + utils.ShellWord(contentScript)
 	if prependArrayArgs {
-		runCmd += " " + scheduler.ArrayArgs
+		runCmd += " " + jobscript.ArrayArgs
 	}
 	if len(scriptArgs) > 0 {
 		quoted := make([]string, len(scriptArgs))
@@ -1743,7 +1746,7 @@ const maxRunNameSuffix = 99
 // createRunJobScript writes a run's job script under base, else base-2, base-3, ..., whichever is free first.
 //   - A name is taken by creating its script, so two runs of one script in the same second never share one.
 //   - control is reset before each try, since writing a script sets its log paths from the name.
-func createRunJobScript(create func(name string) (string, error), base string, control *scheduler.RuntimeConfig) (path, name string, err error) {
+func createRunJobScript(create func(name string) (string, error), base string, control *model.RuntimeConfig) (path, name string, err error) {
 	saved := *control
 	name = base
 	for i := 2; ; i++ {
@@ -1759,7 +1762,7 @@ func createRunJobScript(create func(name string) (string, error), base string, c
 // detectNativeArrayDirective returns a non-empty string describing a native scheduler
 // array directive found in specs, or "" if none. Used to detect conflicts when the
 // --array CLI flag is also in use.
-func detectNativeArrayDirective(specs *scheduler.ScriptSpecs) string {
+func detectNativeArrayDirective(specs *model.ScriptSpecs) string {
 	if specs == nil {
 		return ""
 	}
@@ -1785,7 +1788,7 @@ func detectNativeArrayDirective(specs *scheduler.ScriptSpecs) string {
 // submitRunJob creates and submits a scheduler job to run the script.
 // contentScript is the bash script containing the #DEP and container headers — for HTCondor this is the
 // executable referenced in the .sub file, for other schedulers it equals scriptPath.
-func submitRunJob(ctx context.Context, sched scheduler.Client, originScriptPath, contentScript string, specs *scheduler.ScriptSpecs, deps []scheduler.Dependency, containerFlags, scriptArgs []string, arraySpec *scheduler.ArraySpec) error {
+func submitRunJob(ctx context.Context, sched model.Client, originScriptPath, contentScript string, specs *model.ScriptSpecs, deps []model.Dependency, containerFlags, scriptArgs []string, arraySpec *model.ArraySpec) error {
 	// Capture separate-output intent before WriteJobScript overrides Stdout/Stderr to /dev/null
 	arraySeparateOutput := separateLogs(specs)
 
@@ -1809,7 +1812,7 @@ func submitRunJob(ctx context.Context, sched scheduler.Client, originScriptPath,
 
 	// The proxy tunnels through the login node, which a job submitted from a job inherits. With none known, no proxy starts.
 	if scheduler.ProxyPerJob(scheduler.ProxyRun) {
-		specs.ProxyVia = scheduler.LoginNode()
+		specs.ProxyVia = jobscript.LoginNode()
 	}
 
 	// Generate names: short name for job, timestamped name for files
@@ -1830,7 +1833,7 @@ func submitRunJob(ctx context.Context, sched scheduler.Client, originScriptPath,
 		allDepIDs = append(allDepIDs, dep.JobIDs...)
 	}
 
-	jobSpec := &scheduler.JobSpec{
+	jobSpec := &model.JobSpec{
 		Command:    runCommand,
 		Specs:      specs,
 		DepJobIDs:  allDepIDs,
@@ -1886,7 +1889,7 @@ func submitRunJob(ctx context.Context, sched scheduler.Client, originScriptPath,
 }
 
 // runLogsDir is where a run job's logs go: the directory of its stdout, else the submit directory.
-func runLogsDir(specs *scheduler.ScriptSpecs) string {
+func runLogsDir(specs *model.ScriptSpecs) string {
 	if specs.Control.Stdout != "" {
 		return filepath.Dir(specs.Control.AbsStdout())
 	}
@@ -1894,7 +1897,7 @@ func runLogsDir(specs *scheduler.ScriptSpecs) string {
 }
 
 // separateLogs reports whether a job's stderr goes to a file of its own.
-func separateLogs(specs *scheduler.ScriptSpecs) bool {
+func separateLogs(specs *model.ScriptSpecs) bool {
 	return specs.Control.Stderr != "" && specs.Control.Stderr != specs.Control.Stdout
 }
 

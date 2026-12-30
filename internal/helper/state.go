@@ -19,6 +19,7 @@ import (
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/helper/helperscript"
 	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
@@ -800,6 +801,6 @@ func leftQueue(r *HelperRun) bool {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	state, err := scheduler.StateOf(ctx, sched, r.JobID)
+	state, err := model.StateOf(ctx, sched, r.JobID)
 	return err == nil && state.Gone()
 }

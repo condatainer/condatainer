@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 	"github.com/condatainer/condatainer/internal/settings"
 )
 
@@ -58,7 +58,7 @@ func validateOn(on string) error {
 
 // validateNode accepts a plain host name. A node is passed to ssh, so nothing it reads as an option is allowed.
 func validateNode(node string) error {
-	return scheduler.ValidateNodeNames([]string{node})
+	return model.ValidateNodeNames([]string{node})
 }
 
 // Enabled reports whether a launch of the given kind opens the relay. None anywhere in the list turns every launch off.

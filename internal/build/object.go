@@ -28,6 +28,7 @@ import (
 	"github.com/condatainer/condatainer/internal/runtime/apptainer"
 	"github.com/condatainer/condatainer/internal/scheduler"
 	"github.com/condatainer/condatainer/internal/scheduler/jobrequest"
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
@@ -57,7 +58,7 @@ const (
 )
 
 // ScriptSpecs mirrors the scheduler module's job spec metadata.
-type ScriptSpecs = scheduler.ScriptSpecs
+type ScriptSpecs = model.ScriptSpecs
 
 // BuildObject holds all state and implements all build operations.
 type BuildObject struct {
@@ -94,7 +95,7 @@ type BuildObject struct {
 	// a rebuild derives with those rather than with the current pair, so a
 	// scheme that shipped since does not make the result incomparable.
 	lockedKeys      meta.Keys
-	scriptSpecs     *scheduler.ScriptSpecs
+	scriptSpecs     *model.ScriptSpecs
 	condaChannelPkg string // channel-annotated package spec, e.g. "bioconda::star"; set when input uses "::" notation
 	// description is the one the user gave with WithDescription. It replaces any
 	// description the source declares.
@@ -399,7 +400,7 @@ func (b *BuildObject) RequiresScheduler() bool {
 
 // asksForJob reports whether the script or the image type asks for a job, whether or not one can be submitted.
 func (b *BuildObject) asksForJob() bool {
-	return scheduler.HasSchedulerSpecs(b.scriptSpecs) || AlwaysSubmit(b.spec.Image.Type)
+	return model.HasSchedulerSpecs(b.scriptSpecs) || AlwaysSubmit(b.spec.Image.Type)
 }
 
 // BuildLockInfo holds metadata stored inside a build lock file.
@@ -478,9 +479,9 @@ func (b *BuildObject) abandonedLock() (*BuildLockInfo, error) {
 
 	statusHint := ""
 	switch jobStatus {
-	case scheduler.JobPending:
+	case model.JobPending:
 		statusHint = fmt.Sprintf(" (job %s is pending in queue)", info.JobID)
-	case scheduler.JobRunning:
+	case model.JobRunning:
 		if info.JobID != "" {
 			statusHint = fmt.Sprintf(" (job %s is running)", info.JobID)
 		} else if info.PID != 0 {
@@ -924,7 +925,7 @@ func (b *BuildObject) resolveResourceSpec() error {
 
 	// Scheduler directives were found but resource parsing failed (unsupported flags).
 	// Build cannot proceed without a normalized resource spec.
-	if scheduler.IsUnparsed(specs) {
+	if model.IsUnparsed(specs) {
 		return fmt.Errorf("build script %s has scheduler directives that cannot be read: %w", name, specs.SpecErr)
 	}
 
@@ -936,7 +937,7 @@ func (b *BuildObject) resolveResourceSpec() error {
 // readScriptSpecs reads the build script's resources, and returns the name messages call it by.
 //   - A catalog recipe is read from memory, under its overlay name: its file is not written yet.
 //   - Its specs name no script, so its job log points at no file.
-func (b *BuildObject) readScriptSpecs() (string, *scheduler.ScriptSpecs, error) {
+func (b *BuildObject) readScriptSpecs() (string, *model.ScriptSpecs, error) {
 	if b.catalogRecipe == nil {
 		specs, err := scheduler.ReadScriptSpecsFor(b.buildSource, b.resources.Request(), jobrequest.Subjects{})
 		return b.buildSource, specs, err

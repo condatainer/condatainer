@@ -12,7 +12,7 @@ import (
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/helper/helperscript"
 	"github.com/condatainer/condatainer/internal/runtime/mount"
-	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/condatainer/condatainer/internal/utils/units"
 )
@@ -92,7 +92,7 @@ func NormalizeConfigValue(key, value string) (string, error) {
 		}
 		return strconv.Itoa(n), nil
 	case "gpu":
-		if _, err := scheduler.ParseGPU(value); err != nil {
+		if _, err := model.ParseGPU(value); err != nil {
 			return "", fmt.Errorf("gpu: %q is not a GPU request: use 1, a100 or a100:2", value)
 		}
 	case "mem":
@@ -192,7 +192,7 @@ func ApplySavedDefaults(h helperscript.Header, saved map[string]string, opts *Ru
 	fill := func(key string) { used = append(used, key) }
 	res := opts.Resources
 	if res == nil {
-		res = &scheduler.ResourceSpec{}
+		res = &model.ResourceSpec{}
 	}
 	if v := saved["cpu"]; v != "" && res.CpusPerRank == 0 {
 		if n, err := strconv.Atoi(v); err == nil && n > 0 {
@@ -213,7 +213,7 @@ func ApplySavedDefaults(h helperscript.Header, saved map[string]string, opts *Ru
 		}
 	}
 	if v := saved["gpu"]; v != "" && v != "(none)" && res.Gpu == nil {
-		if gpu, err := scheduler.ParseGPU(v); err == nil {
+		if gpu, err := model.ParseGPU(v); err == nil {
 			res.Gpu = gpu
 			fill("gpu")
 		}

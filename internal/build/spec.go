@@ -10,7 +10,8 @@ import (
 	"github.com/condatainer/condatainer/internal/build/recipe"
 	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/image/producer"
-	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/jobscript"
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 )
 
 // A build has four parts, split by lifetime — Spec, Options, Workspace, Target —
@@ -167,7 +168,7 @@ func (s SourceSpec) File() (SourceFile, bool) {
 // Options is what this invocation chose, as opposed to what the image is.
 type Options struct {
 	Update      bool
-	ScriptSpecs *scheduler.ScriptSpecs // resolved resource spec; never nil once built
+	ScriptSpecs *model.ScriptSpecs // resolved resource spec; never nil once built
 }
 
 // Workspace is where a build does its work. All of it is removed afterwards.
@@ -211,13 +212,13 @@ func osActivateScript(name string) string {
 }
 
 // buildResources is what a build's resource variables describe. A build is one process, so NCPU is the CPUs of the whole build.
-func buildResources(specs *scheduler.ScriptSpecs) *scheduler.ResourceSpec {
+func buildResources(specs *model.ScriptSpecs) *model.ResourceSpec {
 	effRS := EffectiveResourceSpec(specs)
 	cpus := effRS.CpusPerRank
 	if effRS.RanksPerNode > 1 {
 		cpus *= effRS.RanksPerNode
 	}
-	return &scheduler.ResourceSpec{
+	return &model.ResourceSpec{
 		Nodes:        1,
 		RanksPerNode: 1,
 		CpusPerRank:  cpus,
@@ -241,7 +242,7 @@ func buildEnv(spec Spec, opts Options) []string {
 
 	// CNT_BUILD_NAME is the complete name and there is no CNT_BUILD_VERSION: not every image
 	// has one version axis. A recipe that varies by version uses a #PH: instead.
-	env := scheduler.ResourceEnvVars(buildResources(opts.ScriptSpecs))
+	env := jobscript.ResourceEnvVars(buildResources(opts.ScriptSpecs))
 	if typ == artifact.TypeApp {
 		env = append(env, activateScriptVar+"="+stagedActivateScript)
 	}

@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 	"github.com/condatainer/condatainer/internal/settings/settingstest"
 )
 
@@ -12,7 +13,7 @@ func TestDefaultSpecAndTimeout(t *testing.T) {
 	settingstest.Override(t, "scheduler.mem", "8g")
 	settingstest.Override(t, "scheduler.time", "01:30:00")
 	settingstest.Override(t, "scheduler.timeout", "5")
-	spec := DefaultSpec()
+	spec := model.DefaultSpec()
 	if spec.CpusPerRank != 4 || spec.MemPerNodeMB != 8192 || spec.Time != 90*time.Minute {
 		t.Errorf("spec = %+v", spec)
 	}

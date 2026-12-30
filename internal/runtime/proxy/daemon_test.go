@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/jobscript"
 )
 
 // A failed login is reported as soon as ssh exits, with what ssh printed,
@@ -42,9 +42,9 @@ func TestResolveViaHost(t *testing.T) {
 		{name: "neither is known", wantErr: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv(scheduler.LoginNodeVar, tc.recorded)
+			t.Setenv(jobscript.LoginNodeVar, tc.recorded)
 			if tc.recorded == "" {
-				os.Unsetenv(scheduler.LoginNodeVar)
+				os.Unsetenv(jobscript.LoginNodeVar)
 			}
 			got, err := ResolveViaHost(tc.flag)
 			if (err != nil) != tc.wantErr || got != tc.want {

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/condatainer/condatainer/internal/utils/units"
 )
@@ -28,27 +29,18 @@ const (
 
 // PartitionNodeTypes is the node types of a partition. A scheduler that reports none has one,
 // built from the partition's largest host and the GPU types of the partition.
-func PartitionNodeTypes(l ResourceLimits, fallbackGpus []GpuInfo) []NodeType {
+func PartitionNodeTypes(l model.ResourceLimits, fallbackGpus []model.GpuInfo) []model.NodeType {
 	if len(l.NodeTypes) > 0 {
 		return l.NodeTypes
 	}
-	t := NodeType{
+	t := model.NodeType{
 		Nodes: l.Nodes, Cpus: l.MaxCpusPerNode, MemMB: l.MaxMemMBPerNode,
 		CpusLowerBound: l.CpusLowerBound, MemLowerBound: l.MemLowerBound,
 	}
 	for _, g := range fallbackGpus {
-		t.Gpus = append(t.Gpus, NodeGpu{Type: g.Type})
+		t.Gpus = append(t.Gpus, model.NodeGpu{Type: g.Type})
 	}
-	return []NodeType{t}
-}
-
-// gpuKey names a GPU set, so node types with the same GPUs compare equal.
-func gpuKey(gpus []NodeGpu) string {
-	parts := make([]string, len(gpus))
-	for i, g := range gpus {
-		parts[i] = g.Type + ":" + strconv.Itoa(g.PerNode)
-	}
-	return strings.Join(parts, ",")
+	return []model.NodeType{t}
 }
 
 // sameMemoryClass reports whether two node memory sizes differ by at most 10%.
@@ -60,31 +52,16 @@ func sameMemoryClass(a, b int64) bool {
 	return max(a, b)*10 <= min(a, b)*11
 }
 
-// addReported adds two counts a scheduler may not report. The sum is unreported when both are.
-func addReported(a, b *int) *int {
-	if a == nil && b == nil {
-		return nil
-	}
-	sum := 0
-	if a != nil {
-		sum += *a
-	}
-	if b != nil {
-		sum += *b
-	}
-	return &sum
-}
-
 // mergeMemoryClasses joins node types with the same CPUs and GPUs whose memory is within 10% of the
 // smallest of the joined type. The joined type takes that smallest size, marked as a lower bound
 // when the sizes differ. Types keep the order of their first appearance.
-func mergeMemoryClasses(types []NodeType) []NodeType {
-	var merged []NodeType
+func mergeMemoryClasses(types []model.NodeType) []model.NodeType {
+	var merged []model.NodeType
 	for _, t := range types {
 		j := -1
 		for i := range merged {
 			m := merged[i]
-			if m.Cpus == t.Cpus && gpuKey(m.Gpus) == gpuKey(t.Gpus) && sameMemoryClass(m.MemMB, t.MemMB) {
+			if m.Cpus == t.Cpus && model.GpuKey(m.Gpus) == model.GpuKey(t.Gpus) && sameMemoryClass(m.MemMB, t.MemMB) {
 				j = i
 				break
 			}
@@ -96,13 +73,13 @@ func mergeMemoryClasses(types []NodeType) []NodeType {
 		}
 		m := &merged[j]
 		for k := range m.Gpus {
-			m.Gpus[k].Idle = addReported(m.Gpus[k].Idle, t.Gpus[k].Idle)
+			m.Gpus[k].Idle = model.AddReported(m.Gpus[k].Idle, t.Gpus[k].Idle)
 		}
 		m.Nodes += t.Nodes
-		m.NodesUp = addReported(m.NodesUp, t.NodesUp)
-		m.NodesIdle = addReported(m.NodesIdle, t.NodesIdle)
-		m.CpusIdle = addReported(m.CpusIdle, t.CpusIdle)
-		m.CpusTotal = addReported(m.CpusTotal, t.CpusTotal)
+		m.NodesUp = model.AddReported(m.NodesUp, t.NodesUp)
+		m.NodesIdle = model.AddReported(m.NodesIdle, t.NodesIdle)
+		m.CpusIdle = model.AddReported(m.CpusIdle, t.CpusIdle)
+		m.CpusTotal = model.AddReported(m.CpusTotal, t.CpusTotal)
 		m.CpusLowerBound = m.CpusLowerBound || t.CpusLowerBound
 		m.MemLowerBound = m.MemLowerBound || t.MemLowerBound
 		switch {
@@ -121,7 +98,7 @@ func mergeMemoryClasses(types []NodeType) []NodeType {
 // The partition's name, state, time and node cap are on its first row only. The cap is "-" unless the scheduler reports one.
 // fallbackGpus are the GPU types of a partition whose scheduler reports no node types.
 // NODES is "idle/total" and IDLECPUS is "idle/total" where the scheduler reports the idle figures.
-func partitionRows(l ResourceLimits, fallbackGpus []GpuInfo) [][]string {
+func partitionRows(l model.ResourceLimits, fallbackGpus []model.GpuInfo) [][]string {
 	types := mergeMemoryClasses(PartitionNodeTypes(l, fallbackGpus))
 
 	name := PartitionName(l.Partition)
@@ -245,10 +222,10 @@ func writeTable(w io.Writer, header []string, rows [][]string, right map[int]boo
 }
 
 // anyIdleGpus reports whether the scheduler gave the idle GPUs of any GPU type in limits.
-func anyIdleGpus(limits []ResourceLimits, gpusByPartition map[string][]GpuInfo) bool {
+func anyIdleGpus(limits []model.ResourceLimits, gpusByPartition map[string][]model.GpuInfo) bool {
 	for _, l := range limits {
 		for _, t := range PartitionNodeTypes(l, gpusByPartition[PartitionName(l.Partition)]) {
-			if slices.ContainsFunc(t.Gpus, func(g NodeGpu) bool { return g.Idle != nil }) {
+			if slices.ContainsFunc(t.Gpus, func(g model.NodeGpu) bool { return g.Idle != nil }) {
 				return true
 			}
 		}
@@ -271,7 +248,7 @@ func PartitionName(name string) string {
 //   - MAXNODES is left out when no partition limits the nodes of a job.
 //   - IDLECPUS is left out when the scheduler reports no idle CPUs.
 //   - GPUS reads "GPUS (idle)" when the scheduler reports idle GPUs, and a GPU type then ends in its idle number.
-func WritePartitionTable(w io.Writer, limits []ResourceLimits, gpusByPartition map[string][]GpuInfo, avail bool) {
+func WritePartitionTable(w io.Writer, limits []model.ResourceLimits, gpusByPartition map[string][]model.GpuInfo, avail bool) {
 	var rows [][]string
 	style := map[[2]int]func(string) string{}
 	capped := false
@@ -322,16 +299,16 @@ type jobColumn struct {
 	header   string
 	right    bool
 	minWidth int
-	cell     func(JobInfo) string
+	cell     func(model.JobInfo) string
 }
 
 var jobColumns = []jobColumn{
-	{header: "JOBID", cell: func(j JobInfo) string { return j.ID }},
-	{header: "NAME", minWidth: minFlexWidth, cell: func(j JobInfo) string { return j.Name }},
-	{header: "STATE", cell: func(j JobInfo) string { return string(j.State) }},
-	{header: "CPUS", right: true, cell: func(j JobInfo) string { return orDash(j.Cpus, strconv.Itoa(j.Cpus)) }},
+	{header: "JOBID", cell: func(j model.JobInfo) string { return j.ID }},
+	{header: "NAME", minWidth: minFlexWidth, cell: func(j model.JobInfo) string { return j.Name }},
+	{header: "STATE", cell: func(j model.JobInfo) string { return string(j.State) }},
+	{header: "CPUS", right: true, cell: func(j model.JobInfo) string { return orDash(j.Cpus, strconv.Itoa(j.Cpus)) }},
 	{header: "GPUS", cell: jobGpus},
-	{header: "MEM", right: true, cell: func(j JobInfo) string { return orDash(int(j.MemMB), units.FormatMemoryTable(j.MemMB)) }},
+	{header: "MEM", right: true, cell: func(j model.JobInfo) string { return orDash(int(j.MemMB), units.FormatMemoryTable(j.MemMB)) }},
 	{header: "TIME", cell: jobTime},
 	{header: "NODE", minWidth: minNodeWidth, cell: jobNode},
 	{header: "NOTE", minWidth: minFlexWidth, cell: jobNote},
@@ -346,7 +323,7 @@ func orDash(n int, text string) string {
 }
 
 // jobGpus is the GPU types of a job as type:count, or "-".
-func jobGpus(j JobInfo) string {
+func jobGpus(j model.JobInfo) string {
 	parts := make([]string, len(j.Gpus))
 	for i, g := range j.Gpus {
 		parts[i] = g.Type + ":" + strconv.Itoa(g.Count)
@@ -359,7 +336,7 @@ func jobGpus(j JobInfo) string {
 
 // jobTime is the limit of a job that waits, elapsed over limit for one that runs, and elapsed for one that ended.
 // An array shows its per-task limit only. Every time is units.FormatTimeTable.
-func jobTime(j JobInfo) string {
+func jobTime(j model.JobInfo) string {
 	limit := "-"
 	switch {
 	case j.TimeUnlimited:
@@ -370,7 +347,7 @@ func jobTime(j JobInfo) string {
 	switch {
 	case j.IsArray():
 		return limit
-	case j.State == JobRunning:
+	case j.State == model.JobRunning:
 		return units.FormatTimeTable(j.Elapsed) + "/" + limit
 	case j.State.Ended() && j.Elapsed > 0:
 		return units.FormatTimeTable(j.Elapsed)
@@ -382,7 +359,7 @@ func jobTime(j JobInfo) string {
 
 // jobNode is the node a job runs on, cut at the first dot, or "N nodes" for a job on several.
 // It is "-" for a job that never had one, and for an array.
-func jobNode(j JobInfo) string {
+func jobNode(j model.JobInfo) string {
 	if j.IsArray() {
 		return "-"
 	}
@@ -397,7 +374,7 @@ func jobNode(j JobInfo) string {
 }
 
 // jobNote is the layout of a job of several ranks, then the item that explains the row.
-func jobNote(j JobInfo) string {
+func jobNote(j model.JobInfo) string {
 	layout, note := compactLayout(j), jobReason(j)
 	if layout != "" && note != "" {
 		return layout + ", " + note
@@ -407,7 +384,7 @@ func jobNote(j JobInfo) string {
 
 // compactLayout is "2n x 4r x 2c" for a job whose ranks per node the user fixed, and "8r x 2c" for one
 // whose ranks the scheduler places. A job of one rank, and an array, have none.
-func compactLayout(j JobInfo) string {
+func compactLayout(j model.JobInfo) string {
 	if j.IsArray() || j.Ranks <= 1 {
 		return ""
 	}
@@ -424,7 +401,7 @@ func compactLayout(j JobInfo) string {
 // jobReason is the one item that explains a row: the task counts of an array, that the job is suspended,
 // a parent that failed, a dependency that is not met, the scheduler's reason for a job that waits,
 // or why a job failed.
-func jobReason(j JobInfo) string {
+func jobReason(j model.JobInfo) string {
 	if j.IsArray() {
 		t := j.Tasks
 		var parts []string
@@ -445,18 +422,18 @@ func jobReason(j JobInfo) string {
 	if j.Suspended {
 		return "suspended"
 	}
-	if j.State == JobPending || j.State == JobCancelled {
+	if j.State == model.JobPending || j.State == model.JobCancelled {
 		if note := failedDependency(j.DependsOn); note != "" {
 			return note
 		}
 	}
 	switch j.State {
-	case JobFailed:
-		if j.Failure == FailureNonzeroExit && j.ExitCode != nil {
+	case model.JobFailed:
+		if j.Failure == model.FailureNonzeroExit && j.ExitCode != nil {
 			return "exit " + strconv.Itoa(*j.ExitCode)
 		}
 		return j.Failure
-	case JobPending:
+	case model.JobPending:
 		if note := waitingOn(j.DependsOn); note != "" {
 			return note
 		}
@@ -466,7 +443,7 @@ func jobReason(j JobInfo) string {
 }
 
 // failedDependency is "dep failed <id>" for the first parent that can never hold, or "".
-func failedDependency(deps []JobDependency) string {
+func failedDependency(deps []model.JobDependency) string {
 	for _, d := range deps {
 		if d.Failed {
 			return "dep failed " + d.JobID
@@ -477,11 +454,11 @@ func failedDependency(deps []JobDependency) string {
 
 // waitingOn is the parent that keeps a job waiting: "dep failed <id>" for one that can never hold,
 // else the first unmet one, as "after 5" or "after 5 +1" for several. It is "" when none is open.
-func waitingOn(deps []JobDependency) string {
+func waitingOn(deps []model.JobDependency) string {
 	if note := failedDependency(deps); note != "" {
 		return note
 	}
-	var open []JobDependency
+	var open []model.JobDependency
 	for _, d := range deps {
 		if !d.Satisfied {
 			open = append(open, d)
@@ -503,7 +480,7 @@ func waitingOn(deps []JobDependency) string {
 // dependencyWord is how a dependency rule reads in a note. A job that needs its parent to succeed
 // "waits after" it, and the other rules keep their own words.
 func dependencyWord(t string) string {
-	if t == DependencyAfterOK {
+	if t == model.DependencyAfterOK {
 		return "after"
 	}
 	return t
@@ -514,7 +491,7 @@ func dependencyWord(t string) string {
 //   - The table fits width. NAME, NODE and NOTE share what the other columns leave, and a longer value is cut.
 //   - A width of 0 means no limit, and nothing is cut.
 //   - A failed job's state is in red.
-func WriteJobTable(w io.Writer, jobs []JobInfo, width int) {
+func WriteJobTable(w io.Writer, jobs []model.JobInfo, width int) {
 	cols := make([]jobColumn, 0, len(jobColumns))
 	for _, c := range jobColumns {
 		if c.header == "GPUS" && !slicesAnyGpu(jobs) {
@@ -535,7 +512,7 @@ func WriteJobTable(w io.Writer, jobs []JobInfo, width int) {
 		rows[r] = make([]string, len(cols))
 		for i, c := range cols {
 			rows[r][i] = c.cell(j)
-			if c.header == "STATE" && j.State == JobFailed {
+			if c.header == "STATE" && j.State == model.JobFailed {
 				style[[2]int{r, i}] = utils.StyleError
 			}
 		}
@@ -550,7 +527,7 @@ func WriteJobTable(w io.Writer, jobs []JobInfo, width int) {
 	writeTable(w, header, rows, right, style)
 }
 
-func slicesAnyGpu(jobs []JobInfo) bool {
+func slicesAnyGpu(jobs []model.JobInfo) bool {
 	for _, j := range jobs {
 		if len(j.Gpus) > 0 {
 			return true

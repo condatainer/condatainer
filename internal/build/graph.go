@@ -16,6 +16,9 @@ import (
 	"github.com/condatainer/condatainer/internal/registry"
 	"github.com/condatainer/condatainer/internal/runtime/usage"
 	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/jobenv"
+	"github.com/condatainer/condatainer/internal/scheduler/jobscript"
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
@@ -29,7 +32,7 @@ type BuildGraph struct {
 	schedulerBuilds []*BuildObject          // Builds to submit via scheduler
 	jobIDs          map[string]string       // Job IDs for scheduler builds (name/version -> job ID)
 	resolved        map[string]string       // each #DEP: as written to the node the plan resolved it to
-	scheduler       scheduler.Client        // Active scheduler (SLURM, PBS, etc.)
+	scheduler       model.Client            // Active scheduler (SLURM, PBS, etc.)
 
 	// Config
 	ctx        context.Context
@@ -77,7 +80,7 @@ func NewBuildGraph(ctx context.Context, buildObjects []*BuildObject, imagesDir s
 
 	// Assign scheduler if job submission is enabled and we're not inside a job
 	if submitJobs {
-		if scheduler.IsInsideJob() {
+		if jobenv.IsInsideJob() {
 			log.Info("Already inside a scheduler job, all builds will run locally", "kind", "note")
 		} else if sched := scheduler.ActiveScheduler(); sched != nil {
 			bg.scheduler = sched
@@ -522,24 +525,24 @@ func (bg *BuildGraph) submitJob(obj *BuildObject, depIDs []string) (string, erro
 	specs := obj.ScriptSpecs()
 	if specs == nil {
 		effRS := EffectiveResourceSpec(nil)
-		specs = &scheduler.ScriptSpecs{Spec: effRS}
+		specs = &model.ScriptSpecs{Spec: effRS}
 	}
 	useSubmitDir(specs)
 	if scheduler.ProxyPerJob(scheduler.ProxyCreate) {
-		specs.ProxyVia = scheduler.LoginNode()
+		specs.ProxyVia = jobscript.LoginNode()
 	}
 
 	SetJobName(specs, obj.NameVersion())
 	SetJobTarget(specs)
 
 	// Create job specification
-	jobSpec := &scheduler.JobSpec{
+	jobSpec := &model.JobSpec{
 		Name:           obj.NameVersion(),
 		Command:        buildSchedulerCreateCommand(obj.jobTarget(), bg.jobFlagsFor(obj), bg.update, obj.StoreOverflow(), config.Global.SkipPrebuilt || obj.prebuilt.choice == prebuiltNone, obj.jobInput(bg.ctx)),
 		Specs:          specs,
 		DepJobIDs:      depIDs,
 		OverrideOutput: true,
-		Metadata: []scheduler.HeaderRow{
+		Metadata: []model.HeaderRow{
 			{Name: "Target", Value: obj.NameVersion()},
 			{Name: "Build Type", Value: obj.BuildType().String()},
 		},
@@ -553,9 +556,9 @@ func (bg *BuildGraph) submitJob(obj *BuildObject, depIDs []string) (string, erro
 	}
 
 	// Submit job (build chain always uses afterok)
-	var deps []scheduler.Dependency
+	var deps []model.Dependency
 	if len(depIDs) > 0 {
-		deps = []scheduler.Dependency{{Type: scheduler.DependencyAfterOK, JobIDs: depIDs}}
+		deps = []model.Dependency{{Type: model.DependencyAfterOK, JobIDs: depIDs}}
 	}
 	jobID, err := bg.scheduler.Submit(bg.ctx, scriptPath, deps)
 	if err != nil {
@@ -576,7 +579,7 @@ func (bg *BuildGraph) submitJob(obj *BuildObject, depIDs []string) (string, erro
 
 // useSubmitDir starts the job in the directory it was submitted from, unless the recipe names one.
 // A foreground build and a submitted one then start in the same place, whichever scheduler runs the job: PBS otherwise starts a job in $HOME.
-func useSubmitDir(specs *scheduler.ScriptSpecs) {
+func useSubmitDir(specs *model.ScriptSpecs) {
 	if specs.Control.WorkDir != "" {
 		return
 	}

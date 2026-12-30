@@ -7,43 +7,44 @@ import (
 	"time"
 
 	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 )
 
 // cancelScheduler is a SLURM that answers Cancel with err, and States with state and stateErr.
 // The embedded interface is nil, so a call to any other method fails the test loudly.
 type cancelScheduler struct {
-	scheduler.Client
+	model.Client
 	err      error
-	state    scheduler.JobState
+	state    model.JobState
 	stateErr error
 }
 
-func (c cancelScheduler) Kind() *scheduler.Kind {
-	return scheduler.KindOf(scheduler.SchedulerSLURM)
+func (c cancelScheduler) Kind() *model.Kind {
+	return scheduler.KindOf(model.SchedulerSLURM)
 }
 
-func (c cancelScheduler) Cancel(_ context.Context, ids []string) ([]scheduler.CancelResult, error) {
+func (c cancelScheduler) Cancel(_ context.Context, ids []string) ([]model.CancelResult, error) {
 	if c.err != nil {
 		return nil, c.err
 	}
-	return []scheduler.CancelResult{{ID: ids[0], Outcome: scheduler.CancelSent}}, nil
+	return []model.CancelResult{{ID: ids[0], Outcome: model.CancelSent}}, nil
 }
 
-func (c cancelScheduler) States(_ context.Context, ids []string) (map[string]scheduler.JobState, error) {
-	return map[string]scheduler.JobState{ids[0]: c.state}, c.stateErr
+func (c cancelScheduler) States(_ context.Context, ids []string) (map[string]model.JobState, error) {
+	return map[string]model.JobState{ids[0]: c.state}, c.stateErr
 }
 
 func TestStopRunScheduled(t *testing.T) {
 	t.Cleanup(func() { scheduler.SetActiveScheduler(nil) })
 	run := &HelperRun{ID: "demo-1", JobID: "42", Runner: "SLURM"}
-	timeout := &scheduler.TimeoutError{Scheduler: "SLURM", Operation: "cancel-job", Timeout: 30 * time.Second}
+	timeout := &model.TimeoutError{Scheduler: "SLURM", Operation: "cancel-job", Timeout: 30 * time.Second}
 
 	scheduler.SetActiveScheduler(cancelScheduler{})
 	if err := StopRun(context.Background(), run); err != nil {
 		t.Errorf("a cancelled job: %v; want nil", err)
 	}
 
-	scheduler.SetActiveScheduler(cancelScheduler{err: timeout, state: scheduler.JobUnknown})
+	scheduler.SetActiveScheduler(cancelScheduler{err: timeout, state: model.JobUnknown})
 	err := StopRun(context.Background(), run)
 	if !errors.Is(err, ErrCancelUnconfirmed) || !errors.Is(err, timeout) || !StopKeepsRun(err) {
 		t.Errorf("a timed-out cancel: %v; want unconfirmed, wrapping the timeout, run kept", err)
@@ -51,7 +52,7 @@ func TestStopRunScheduled(t *testing.T) {
 
 	// A failed cancel of a job the scheduler reports as gone is a stop.
 	failed := errors.New("scancel exited 1")
-	for _, gone := range []scheduler.JobState{scheduler.JobNotFound, scheduler.JobSuccess, scheduler.JobFailed, scheduler.JobCancelled} {
+	for _, gone := range []model.JobState{model.JobNotFound, model.JobSuccess, model.JobFailed, model.JobCancelled} {
 		scheduler.SetActiveScheduler(cancelScheduler{err: failed, state: gone})
 		if err := StopRun(context.Background(), run); err != nil {
 			t.Errorf("a failed cancel of a gone job (%v): %v; want nil", gone, err)
@@ -60,8 +61,8 @@ func TestStopRunScheduled(t *testing.T) {
 
 	// A failed cancel of a job still there, or one the scheduler cannot answer for, keeps the run.
 	for name, sched := range map[string]cancelScheduler{
-		"running":     {err: failed, state: scheduler.JobRunning},
-		"unknown":     {err: failed, state: scheduler.JobUnknown},
+		"running":     {err: failed, state: model.JobRunning},
+		"unknown":     {err: failed, state: model.JobUnknown},
 		"status fail": {err: failed, stateErr: errors.New("squeue failed")},
 	} {
 		scheduler.SetActiveScheduler(sched)

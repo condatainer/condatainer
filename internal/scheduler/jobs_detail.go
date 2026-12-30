@@ -8,6 +8,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/condatainer/condatainer/internal/utils/units"
 )
@@ -19,9 +20,9 @@ const maxListedTasks = 10
 // scheduler reported. A line's label is the JSON key of the fact, with "_" shown as a space and the
 // unit suffix dropped. A fact that is not reported has no line,
 // except the log path of a job from the history.
-func WriteJobDetail(w io.Writer, j JobInfo) {
+func WriteJobDetail(w io.Writer, j model.JobInfo) {
 	title := j.ID + "  " + string(j.State)
-	if j.State == JobFailed {
+	if j.State == model.JobFailed {
 		title = j.ID + "  " + utils.StyleError(string(j.State))
 	}
 	if j.Name != "" {
@@ -76,7 +77,7 @@ func WriteJobDetail(w io.Writer, j JobInfo) {
 	if !j.StartTime.IsZero() && !j.SubmitTime.IsZero() {
 		add("queued", units.FormatTimeDetail(j.StartTime.Sub(j.SubmitTime)))
 	}
-	if j.Stdout == "" && j.Source == SourceHistory {
+	if j.Stdout == "" && j.Source == model.SourceHistory {
 		add("stdout", "not available")
 	}
 	add("stdout", j.Stdout)
@@ -94,7 +95,7 @@ func WriteJobDetail(w io.Writer, j JobInfo) {
 }
 
 // dependencyText is the parents of a job as "afterok:245070 unfulfilled".
-func dependencyText(deps []JobDependency) string {
+func dependencyText(deps []model.JobDependency) string {
 	parts := make([]string, len(deps))
 	for i, d := range deps {
 		text := d.Type
@@ -115,7 +116,7 @@ func dependencyText(deps []JobDependency) string {
 }
 
 // resourcesText is "4 cpus, 40.0 GiB, 1 h100", with the layout of a job of several nodes or ranks after it.
-func resourcesText(j JobInfo) string {
+func resourcesText(j model.JobInfo) string {
 	var parts []string
 	if j.Cpus > 0 {
 		parts = append(parts, plural(j.Cpus, "cpu"))
@@ -135,7 +136,7 @@ func resourcesText(j JobInfo) string {
 
 // layoutText is the shape of a job of several ranks or nodes. The ranks per node are shown only when the
 // user fixed them: "2 nodes x 4 ranks x 2 cpus". Otherwise it is "8 ranks x 2 cpus on 2 nodes".
-func layoutText(j JobInfo) string {
+func layoutText(j model.JobInfo) string {
 	if j.Ranks <= 1 {
 		if j.NodeCount > 1 {
 			return plural(j.NodeCount, "node")
@@ -157,7 +158,7 @@ func layoutText(j JobInfo) string {
 }
 
 // uniformLayout reports whether every node of the job has the same number of ranks, because the user fixed it.
-func uniformLayout(j JobInfo) bool {
+func uniformLayout(j model.JobInfo) bool {
 	return j.RanksPerNode > 0 && j.NodeCount > 0 && j.Ranks == j.RanksPerNode*j.NodeCount
 }
 
@@ -169,7 +170,7 @@ func plural(n int, word string) string {
 }
 
 // usageText is "cpu time 02:57:00, peak mem 11.3 GiB", with what the scheduler did not report left out.
-func usageText(j JobInfo) string {
+func usageText(j model.JobInfo) string {
 	var parts []string
 	if j.CpuTime != nil {
 		parts = append(parts, "cpu time "+units.FormatTimeDetail(*j.CpuTime))
@@ -182,7 +183,7 @@ func usageText(j JobInfo) string {
 
 // taskLines are the lines of an array's tasks: the counts, then the IDs of the tasks in each state that
 // is not all of them, up to maxListedTasks of each.
-func taskLines(t *ArrayTasks) [][2]string {
+func taskLines(t *model.ArrayTasks) [][2]string {
 	var counts []string
 	groups := []struct {
 		word string

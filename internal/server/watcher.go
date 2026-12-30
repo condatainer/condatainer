@@ -12,6 +12,7 @@ import (
 	"github.com/condatainer/condatainer/internal/helper"
 	"github.com/condatainer/condatainer/internal/logging"
 	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 )
 
 // autoDoneBuffer is added to the estimated end before synthesizing a done file.
@@ -183,7 +184,7 @@ func (w *watcher) reconcileOnStart(ctx context.Context) {
 			continue
 		}
 		qCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		state, err := scheduler.StateOf(qCtx, sched, inf.jobID)
+		state, err := model.StateOf(qCtx, sched, inf.jobID)
 		cancel()
 		if err != nil {
 			continue // scheduler unavailable — conservative, don't mark done
@@ -434,7 +435,7 @@ func connectNode(id, recorded string) string {
 // schedResult is the scheduler's answer about one helper's job.
 type schedResult struct {
 	id    string
-	state scheduler.JobState
+	state model.JobState
 	err   error
 }
 
@@ -476,7 +477,7 @@ func (w *watcher) requestSchedulerStatus(id string, force bool) bool {
 	go func() {
 		ctx, cancel := context.WithTimeout(w.s.ctx, 30*time.Second)
 		defer cancel()
-		state, err := scheduler.StateOf(ctx, sched, jobID)
+		state, err := model.StateOf(ctx, sched, jobID)
 		select {
 		case w.schedResults <- schedResult{id: id, state: state, err: err}:
 		case <-w.s.ctx.Done():
@@ -509,7 +510,7 @@ func (w *watcher) applySchedResult(r schedResult) {
 		return
 	}
 	switch {
-	case r.state == scheduler.JobRunning:
+	case r.state == model.JobRunning:
 		if inf.status == "pending" {
 			// Its start event may not be readable here yet. The walltime counts from now until it is.
 			st := &helper.StartState{Timestamp: time.Now()}

@@ -13,48 +13,49 @@ import (
 	"time"
 
 	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 )
 
 // fakeJobScheduler lists the jobs it is given and knows no SLURM word. The embedded interface is nil,
 // so a call to any other method fails the test loudly.
 type fakeJobScheduler struct {
-	scheduler.Client
-	jobs   []scheduler.JobInfo
+	model.Client
+	jobs   []model.JobInfo
 	err    error
 	calls  int
 	full   bool
-	lookup func(ids []string) []scheduler.JobInfo
+	lookup func(ids []string) []model.JobInfo
 	looked [][]string
 
 	// cancel answers Cancel. The default sends every ID.
-	cancel    func(ids []string) ([]scheduler.CancelResult, error)
+	cancel    func(ids []string) ([]model.CancelResult, error)
 	cancelled [][]string
 }
 
-func (f *fakeJobScheduler) Cancel(_ context.Context, ids []string) ([]scheduler.CancelResult, error) {
+func (f *fakeJobScheduler) Cancel(_ context.Context, ids []string) ([]model.CancelResult, error) {
 	f.cancelled = append(f.cancelled, ids)
 	if f.cancel != nil {
 		return f.cancel(ids)
 	}
-	results := make([]scheduler.CancelResult, len(ids))
+	results := make([]model.CancelResult, len(ids))
 	for i, id := range ids {
-		results[i] = scheduler.CancelResult{ID: id, Outcome: scheduler.CancelSent}
+		results[i] = model.CancelResult{ID: id, Outcome: model.CancelSent}
 	}
 	return results, nil
 }
 
-func (f *fakeJobScheduler) Kind() *scheduler.Kind { return &scheduler.Kind{Type: "FAKE"} }
-func (f *fakeJobScheduler) Bin() string           { return "/fake/bin/fsub" }
+func (f *fakeJobScheduler) Kind() *model.Kind { return &model.Kind{Type: "FAKE"} }
+func (f *fakeJobScheduler) Bin() string       { return "/fake/bin/fsub" }
 func (f *fakeJobScheduler) IsJobID(arg string) bool {
 	return len(arg) > 0 && strings.Trim(arg, "0123456789_") == ""
 }
-func (f *fakeJobScheduler) ListJobs(_ context.Context, opts scheduler.ListOptions) ([]scheduler.JobInfo, error) {
+func (f *fakeJobScheduler) ListJobs(_ context.Context, opts model.ListOptions) ([]model.JobInfo, error) {
 	f.calls++
 	f.full = opts.Full
 	return f.jobs, f.err
 }
 
-func (f *fakeJobScheduler) LookupJobs(_ context.Context, ids []string) ([]scheduler.JobInfo, error) {
+func (f *fakeJobScheduler) LookupJobs(_ context.Context, ids []string) ([]model.JobInfo, error) {
 	f.calls++
 	f.looked = append(f.looked, ids)
 	if f.lookup == nil {
@@ -64,23 +65,23 @@ func (f *fakeJobScheduler) LookupJobs(_ context.Context, ids []string) ([]schedu
 }
 
 // notALister is a scheduler without job listing.
-type notALister struct{ scheduler.Client }
+type notALister struct{ model.Client }
 
-func (notALister) Kind() *scheduler.Kind { return scheduler.KindOf(scheduler.SchedulerPBS) }
+func (notALister) Kind() *model.Kind { return scheduler.KindOf(model.SchedulerPBS) }
 
-func fakeQueue() []scheduler.JobInfo {
-	task := func(id string, state scheduler.JobState) scheduler.JobInfo {
-		return scheduler.JobInfo{ID: "30_" + id, ArrayID: "30", TaskID: id, Name: "Count", State: state, Cpus: 4, MemMB: 16384, TimeLimit: time.Hour, Source: scheduler.SourceQueue}
+func fakeQueue() []model.JobInfo {
+	task := func(id string, state model.JobState) model.JobInfo {
+		return model.JobInfo{ID: "30_" + id, ArrayID: "30", TaskID: id, Name: "Count", State: state, Cpus: 4, MemMB: 16384, TimeLimit: time.Hour, Source: model.SourceQueue}
 	}
-	return []scheduler.JobInfo{
-		{ID: "21", Name: "align_sample", State: scheduler.JobRunning, Cpus: 8, MemMB: 65536, TimeLimit: 12 * time.Hour, NodeList: []string{"n1"}, NodeCount: 1, Source: scheduler.SourceQueue},
-		{ID: "9", Name: "Align_Index", State: scheduler.JobPending, Cpus: 2, MemMB: 4096, TimeLimit: time.Hour, Reason: "Priority", Source: scheduler.SourceQueue},
-		task("1", scheduler.JobRunning), task("2", scheduler.JobPending), task("3", scheduler.JobPending),
+	return []model.JobInfo{
+		{ID: "21", Name: "align_sample", State: model.JobRunning, Cpus: 8, MemMB: 65536, TimeLimit: 12 * time.Hour, NodeList: []string{"n1"}, NodeCount: 1, Source: model.SourceQueue},
+		{ID: "9", Name: "Align_Index", State: model.JobPending, Cpus: 2, MemMB: 4096, TimeLimit: time.Hour, Reason: "Priority", Source: model.SourceQueue},
+		task("1", model.JobRunning), task("2", model.JobPending), task("3", model.JobPending),
 	}
 }
 
 // runJobs runs `scheduler jobs` against sched and returns what it printed.
-func runJobs(t *testing.T, sched scheduler.Client, args ...string) (string, error) {
+func runJobs(t *testing.T, sched model.Client, args ...string) (string, error) {
 	t.Helper()
 	scheduler.SetActiveScheduler(sched)
 	t.Cleanup(scheduler.ClearActiveScheduler)
@@ -181,7 +182,7 @@ func TestJobsSearchTerms(t *testing.T) {
 // An empty answer leaves standard output empty and says so on standard error.
 func TestJobsWithNothingToShow(t *testing.T) {
 	for _, tt := range []struct {
-		jobs []scheduler.JobInfo
+		jobs []model.JobInfo
 		args []string
 		want string
 	}{
@@ -199,8 +200,8 @@ func TestJobsWithNothingToShow(t *testing.T) {
 }
 
 // lookupInQueue answers a lookup from fakeQueue, the way a scheduler that still holds every job would.
-func lookupInQueue(ids []string) []scheduler.JobInfo {
-	var rows []scheduler.JobInfo
+func lookupInQueue(ids []string) []model.JobInfo {
+	var rows []model.JobInfo
 	for _, id := range ids {
 		found := false
 		for _, j := range fakeQueue() {
@@ -210,7 +211,7 @@ func lookupInQueue(ids []string) []scheduler.JobInfo {
 			}
 		}
 		if !found {
-			rows = append(rows, scheduler.JobInfo{ID: id, State: scheduler.JobNotFound})
+			rows = append(rows, model.JobInfo{ID: id, State: model.JobNotFound})
 		}
 	}
 	return rows
@@ -274,7 +275,7 @@ func TestJobsNoTruncKeepsValuesWhole(t *testing.T) {
 	t.Cleanup(func() { jobsTableWidth = old })
 	name := "align_sample_with_a_very_long_name_that_cannot_fit_the_terminal"
 	queue := func() *fakeJobScheduler {
-		return &fakeJobScheduler{jobs: []scheduler.JobInfo{{ID: "21", Name: name, State: scheduler.JobRunning, Cpus: 8, MemMB: 65536, TimeLimit: time.Hour}}}
+		return &fakeJobScheduler{jobs: []model.JobInfo{{ID: "21", Name: name, State: model.JobRunning, Cpus: 8, MemMB: 65536, TimeLimit: time.Hour}}}
 	}
 
 	cut, err := runJobs(t, queue())
@@ -407,7 +408,7 @@ func TestJobsJSONRecords(t *testing.T) {
 	queue := fakeQueue()
 	queue[0].SubmitTime, queue[0].StartTime = submit, submit.Add(90*time.Second)
 	queue[0].Elapsed = 2 * time.Hour
-	queue[0].Gpus = []scheduler.JobGpu{{Type: "h100", Count: 1}}
+	queue[0].Gpus = []model.JobGpu{{Type: "h100", Count: 1}}
 	queue[0].Stdout, queue[0].Stderr = "/s/a.out", "/s/a.out"
 
 	out, err := runJobs(t, &fakeJobScheduler{jobs: queue}, "--json")
@@ -479,7 +480,7 @@ func TestJobsJSONTasksCarryTheirArray(t *testing.T) {
 }
 
 func TestJobsJSONUnlimitedAndLists(t *testing.T) {
-	q := []scheduler.JobInfo{{ID: "5", Name: "x", State: scheduler.JobPending, TimeUnlimited: true}}
+	q := []model.JobInfo{{ID: "5", Name: "x", State: model.JobPending, TimeUnlimited: true}}
 	out, _ := runJobs(t, &fakeJobScheduler{jobs: q}, "--json")
 	job := jsonJobs(t, out)[0]
 	if job["time_unlimited"] != true {
@@ -576,11 +577,11 @@ func TestJobsNotFoundIsShownAndFails(t *testing.T) {
 func TestJobsJSONOfALookupHasTheFinishedFields(t *testing.T) {
 	cpu := 3 * time.Hour
 	code, sig := 3, 9
-	f := &fakeJobScheduler{lookup: func(ids []string) []scheduler.JobInfo {
-		return []scheduler.JobInfo{
-			{ID: "5", Name: "a", State: scheduler.JobFailed, Failure: scheduler.FailureNonzeroExit, ExitCode: &code, ExitSignal: &sig,
-				CpuTime: &cpu, PeakMemMB: 2048, Source: scheduler.SourceHistory},
-			{ID: "6", State: scheduler.JobNotFound},
+	f := &fakeJobScheduler{lookup: func(ids []string) []model.JobInfo {
+		return []model.JobInfo{
+			{ID: "5", Name: "a", State: model.JobFailed, Failure: model.FailureNonzeroExit, ExitCode: &code, ExitSignal: &sig,
+				CpuTime: &cpu, PeakMemMB: 2048, Source: model.SourceHistory},
+			{ID: "6", State: model.JobNotFound},
 		}
 	}}
 	out, err := runJobs(t, f, "--json", "5", "6")
@@ -607,15 +608,15 @@ func TestJobsJSONOfALookupHasTheFinishedFields(t *testing.T) {
 }
 
 func TestJobsJSONOfAnArrayLookupHasEveryTask(t *testing.T) {
-	task := func(id string, state scheduler.JobState) scheduler.JobInfo {
-		return scheduler.JobInfo{ID: "7_" + id, ArrayID: "7", TaskID: id, Name: "count", State: state, Source: scheduler.SourceHistory,
+	task := func(id string, state model.JobState) model.JobInfo {
+		return model.JobInfo{ID: "7_" + id, ArrayID: "7", TaskID: id, Name: "count", State: state, Source: model.SourceHistory,
 			SubmitTime: time.Date(2026, 11, 12, 10, 0, 0, 0, time.UTC)}
 	}
-	t1, t2 := task("1", scheduler.JobSuccess), task("2", scheduler.JobFailed)
+	t1, t2 := task("1", model.JobSuccess), task("2", model.JobFailed)
 	t1.StartTime, t1.EndTime = t1.SubmitTime.Add(time.Minute), t1.SubmitTime.Add(10*time.Minute)
 	t2.StartTime, t2.EndTime = t1.SubmitTime.Add(2*time.Minute), t1.SubmitTime.Add(20*time.Minute)
-	f := &fakeJobScheduler{lookup: func([]string) []scheduler.JobInfo {
-		return []scheduler.JobInfo{t1, t2, task("3", scheduler.JobCancelled)}
+	f := &fakeJobScheduler{lookup: func([]string) []model.JobInfo {
+		return []model.JobInfo{t1, t2, task("3", model.JobCancelled)}
 	}}
 	out, _ := runJobs(t, f, "--json", "7")
 	array := jsonJobs(t, out)[0]
@@ -636,9 +637,9 @@ func TestJobsJSONOfAnArrayLookupHasEveryTask(t *testing.T) {
 }
 
 func TestJobsJSONLayoutHasRanksPerNodeOnlyWhenFixed(t *testing.T) {
-	f := &fakeJobScheduler{jobs: []scheduler.JobInfo{
-		{ID: "1", Name: "a", State: scheduler.JobRunning, NodeCount: 2, Ranks: 4, RanksPerNode: 2, CpusPerRank: 2},
-		{ID: "2", Name: "b", State: scheduler.JobRunning, NodeCount: 2, Ranks: 4, CpusPerRank: 2},
+	f := &fakeJobScheduler{jobs: []model.JobInfo{
+		{ID: "1", Name: "a", State: model.JobRunning, NodeCount: 2, Ranks: 4, RanksPerNode: 2, CpusPerRank: 2},
+		{ID: "2", Name: "b", State: model.JobRunning, NodeCount: 2, Ranks: 4, CpusPerRank: 2},
 	}}
 	out, err := runJobs(t, f, "--json")
 	if err != nil {

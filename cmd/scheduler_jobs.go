@@ -10,6 +10,7 @@ import (
 
 	"github.com/condatainer/condatainer/internal/report"
 	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/spf13/cobra"
 )
@@ -59,12 +60,12 @@ In a cell:
 
 // lookupJobLister finds the scheduler that lists jobs, for a command that is doing something. A scheduler that
 // was found but cannot list is returned with the error, and none found is nil.
-func lookupJobLister(doing string) (scheduler.Client, scheduler.JobLister, error) {
+func lookupJobLister(doing string) (model.Client, model.JobLister, error) {
 	sched, err := lookupQueryScheduler()
 	if err != nil {
 		return nil, nil, err
 	}
-	lister, ok := sched.(scheduler.JobLister)
+	lister, ok := sched.(model.JobLister)
 	if !ok {
 		return sched, nil, fmt.Errorf("%s is not supported on %s", doing, sched.Kind().Type)
 	}
@@ -91,7 +92,7 @@ func splitJobArgs(args []string, isID func(string) bool) (ids, terms []string, e
 // selectJobs keeps the jobs the arguments name, before arrays are folded.
 //   - An ID selects the job, and the tasks of an array of that ID.
 //   - Search terms match the job name as they match an overlay's, but an exact name does not hide the longer ones.
-func selectJobs(jobs []scheduler.JobInfo, ids, terms []string) []scheduler.JobInfo {
+func selectJobs(jobs []model.JobInfo, ids, terms []string) []model.JobInfo {
 	if len(ids) == 0 && len(terms) == 0 {
 		return jobs
 	}
@@ -100,7 +101,7 @@ func selectJobs(jobs []scheduler.JobInfo, ids, terms []string) []scheduler.JobIn
 		lower[i] = strings.ToLower(t)
 	}
 	query := NewSearchQuery(lower, nil)
-	var kept []scheduler.JobInfo
+	var kept []model.JobInfo
 	for _, j := range jobs {
 		var match bool
 		if len(ids) > 0 {
@@ -117,8 +118,8 @@ func selectJobs(jobs []scheduler.JobInfo, ids, terms []string) []scheduler.JobIn
 
 // foldArrays folds the tasks of each array into one row, except the tasks an ID named on its own.
 // complete says the tasks are every task of the array, as a lookup by ID gives.
-func foldArrays(jobs []scheduler.JobInfo, ids []string, complete bool) []scheduler.JobInfo {
-	var alone, rest []scheduler.JobInfo
+func foldArrays(jobs []model.JobInfo, ids []string, complete bool) []model.JobInfo {
+	var alone, rest []model.JobInfo
 	for _, j := range jobs {
 		if j.IsTask() && slices.Contains(ids, j.ID) && !slices.Contains(ids, j.ArrayID) {
 			alone = append(alone, j)
@@ -126,11 +127,11 @@ func foldArrays(jobs []scheduler.JobInfo, ids []string, complete bool) []schedul
 			rest = append(rest, j)
 		}
 	}
-	return append(scheduler.GroupArrayTasks(rest, complete), alone...)
+	return append(model.GroupArrayTasks(rest, complete), alone...)
 }
 
 // jobRecord describes a job for the JSON document.
-func jobRecord(j scheduler.JobInfo) report.Job {
+func jobRecord(j model.JobInfo) report.Job {
 	rec := report.Job{
 		ID: j.ID, State: string(j.State), Suspended: j.Suspended, Name: j.Name,
 		Partitions: report.List[string](j.Partitions), Reason: j.Reason,
@@ -186,13 +187,13 @@ func jobRecord(j scheduler.JobInfo) report.Job {
 }
 
 // arrayTasksRecord is the tasks of an array. A record read from the queue lists only the tasks that wait or run.
-func arrayTasksRecord(j scheduler.JobInfo) *report.JobTasks {
+func arrayTasksRecord(j model.JobInfo) *report.JobTasks {
 	t := j.Tasks
 	rec := &report.JobTasks{
 		Running: len(t.Running), Pending: len(t.Pending),
 		RunningIDs: report.List[string](t.Running), PendingIDs: report.List[string](t.Pending),
 	}
-	if j.Source != scheduler.SourceHistory {
+	if j.Source != model.SourceHistory {
 		return rec
 	}
 	total, success, failed, cancelled := t.Total(), len(t.Success), len(t.Failed), len(t.Cancelled)
@@ -215,11 +216,11 @@ func runSchedulerJobs(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	var jobs []scheduler.JobInfo
+	var jobs []model.JobInfo
 	if len(ids) > 0 {
 		jobs, err = lister.LookupJobs(cmd.Context(), ids)
 	} else {
-		jobs, err = lister.ListJobs(cmd.Context(), scheduler.ListOptions{Full: schedulerJobsJSON || schedulerJobsDetail})
+		jobs, err = lister.ListJobs(cmd.Context(), model.ListOptions{Full: schedulerJobsJSON || schedulerJobsDetail})
 		jobs = selectJobs(jobs, nil, terms)
 	}
 	if err != nil {
@@ -228,7 +229,7 @@ func runSchedulerJobs(cmd *cobra.Command, args []string) error {
 	if !schedulerJobsTasks {
 		jobs = foldArrays(jobs, ids, len(ids) > 0)
 	}
-	scheduler.SortJobs(jobs)
+	model.SortJobs(jobs)
 
 	out := cmd.OutOrStdout()
 	switch {
@@ -272,10 +273,10 @@ func noJobs(terms []string) string {
 }
 
 // missingJobs is an error that names the IDs the scheduler has no record of, or nil.
-func missingJobs(jobs []scheduler.JobInfo) error {
+func missingJobs(jobs []model.JobInfo) error {
 	var ids []string
 	for _, j := range jobs {
-		if j.State == scheduler.JobNotFound {
+		if j.State == model.JobNotFound {
 			ids = append(ids, j.ID)
 		}
 	}
@@ -286,7 +287,7 @@ func missingJobs(jobs []scheduler.JobInfo) error {
 }
 
 // jobsFailure reports a call that could not list jobs. A nil sched is none found.
-func jobsFailure(cmd *cobra.Command, sched scheduler.Client, err error) error {
+func jobsFailure(cmd *cobra.Command, sched model.Client, err error) error {
 	return writeFailure(schedulerJobsJSON, err, func() error {
 		return report.Write(cmd.OutOrStdout(), &report.Jobs{Scheduler: schedulerRecord(sched, ""), Jobs: report.List[report.Job]{}, Problems: problemList([]string{err.Error()})})
 	})

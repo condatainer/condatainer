@@ -14,6 +14,7 @@ import (
 	"github.com/condatainer/condatainer/internal/image/producer"
 	"github.com/condatainer/condatainer/internal/project/lock"
 	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 )
 
 // askingArtifact vendors an artifact whose recipe asks for one source.
@@ -213,18 +214,18 @@ func TestMarkJobsMarksARebuildWithDirectives(t *testing.T) {
 }
 
 // runningScheduler is an installed scheduler outside any job, where every job asked about is running. Nothing else of it is reached.
-type runningScheduler struct{ scheduler.Client }
+type runningScheduler struct{ model.Client }
 
-func (runningScheduler) Kind() *scheduler.Kind {
-	k := *scheduler.KindOf(scheduler.SchedulerSLURM)
+func (runningScheduler) Kind() *model.Kind {
+	k := *scheduler.KindOf(model.SchedulerSLURM)
 	k.JobID = func() string { return "" }
 	return &k
 }
 
-func (runningScheduler) States(_ context.Context, ids []string) (map[string]scheduler.JobState, error) {
-	states := map[string]scheduler.JobState{}
+func (runningScheduler) States(_ context.Context, ids []string) (map[string]model.JobState, error) {
+	states := map[string]model.JobState{}
 	for _, id := range ids {
-		states[id] = scheduler.JobRunning
+		states[id] = model.JobRunning
 	}
 	return states, nil
 }

@@ -9,7 +9,7 @@ One interface over SLURM, PBS, LSF and HTCondor: submit, parse a script's direct
     - A job ran in a container on OpenPBS only, since the PBS Pro image has a glibc older than Apptainer needs.
     - MPI ran on OpenPBS, with MPICH and with Open MPI built for PBS, on one machine and across two.
   - LSF 10.1.0.15 (Community Edition 10.2.0.15) was run in two docker containers: submit, arrays, dependencies, status, partitions, chained builds and ranks across two machines.
-- What belongs to one scheduler is in its own section at the end: Slurm, PBS, LSF and HTCondor.
+- What belongs to one scheduler is in the README of its package: `slurm`, `pbs`, `lsf` and `htcondor`.
 
 ## Directives
 
@@ -237,6 +237,22 @@ Both sides.
 - `NodeExec` runs a process on a running job's node, for the dashboard's scheduler connect mode.
 - Only SLURM has it, since no other scheduler has a command verified to work from outside the job.
 
+## Packages
+
+```text
+scheduler               the host, the settings, who reads a script, tables
+  |-- slurm pbs lsf htcondor
+  |      |-- directive   the option lines of a script
+  |      \-- command     the commands of a scheduler
+  \-- jobscript          the script of a job
+all of them import model: Kind, Client, jobs, resources, errors
+```
+
+- A scheduler's package never imports another scheduler's, so nothing of one leaks into another.
+- `model` runs no command and imports no scheduler.
+- `jobscript` is below `scheduler`, so a scheduler's own tests can write a whole job script without an import cycle.
+- `jobenv` and `jobrequest` import none of these. Packages that `scheduler` depends on use them too.
+
 ## Schedulers
 
 - What is known without a cluster is a `Kind`. What runs a scheduler command is a `Client`.
@@ -246,14 +262,15 @@ Both sides.
   - Only LSF needs it, to ask what a plain memory request means at the site.
 - A feature that only some schedulers have is an interface of its own (`JobLister`, `NodeExec`), not a method that fails on the others.
 - `cmd` asks a field of the `Kind`, such as `MultiRank`, and never compares a scheduler's name. A new scheduler then needs no edit there.
-- `kinds` is the one list of schedulers, in search order. A new scheduler is a `Kind` in it and two files: `<type>.go` for its directives, `<type>_client.go` for its commands.
+- `kinds` is the one list of schedulers, in search order. A new scheduler is a package with a `Kind`, and one line in that list.
+  - `bsub` is looked for before `qsub`, since LSF ships both.
   - `jobenv` keeps its own list, since it may import no other package. A test holds the two together.
 - One function writes every job script, and a row supplies only what its scheduler does differently.
   - A fix to the shared text reaches the schedulers that nobody here can run.
 
 ## Settings
 
-- The `scheduler.*` keys are declared in `settings.go`, and a key for one scheduler type in that scheduler's file (`scheduler.slurm.emit_mem` in `slurm.go`).
+- The `scheduler.*` keys are declared here, the defaults of a job in `model`, and a key for one scheduler in its package (`scheduler.slurm.emit_mem`).
   - Removing a scheduler removes its keys with it.
 - Whether jobs are submitted is `CanSubmit()`, not a key. It needs `scheduler.submit_job` on and a scheduler that can be run.
   - It is computed on every call, so `--no-submit` and a test override both reach it.
@@ -268,281 +285,7 @@ Both sides.
   - `config init` does not write it. Two clusters can share a home and have different schedulers.
   - A `scheduler.bin` of another scheduler is refused, since either setting could be the wrong one.
 
-## Whose `qsub` it is
-
-- PBS, LSF, Torque and Grid Engine each have a `qsub`. Only PBS Pro's and OpenPBS's reads `#PBS` directives as they are written here.
-- `bsub` is looked for before `qsub`, since LSF ships both.
-- `pbs_rstat` beside `qsub` says PBS. Every open PBS release from 14.1.0 to 23.06.06 has it, also in its client package.
-- `qconf` beside it says Grid Engine. `SGE_ROOT` does not, since Debian's package does not set it.
-- Any other `qsub` is run with `--version`, and only `pbs_version` in the answer is PBS. The exit code says nothing, since Torque exits 0.
-- Nothing is saved between commands. The files are found faster than a cache is read, and a cache goes wrong when a site changes its scheduler.
-
-| `qsub --version` of | prints | exit |
-|---|---|---|
-| OpenPBS 23.06.06, PBS Pro 19.0.0 | `pbs_version = 23.06.06` | 0 |
-| Torque 4.2.10 | `Version: 4.2.10` and a commit | 0 |
-| LSF 10.1.0.15 | `No command is specified.` | 255 |
-| Grid Engine, Debian 12 | `invalid option argument "--version"` | 2 |
-
 ## Scheduler commands
 
 - A command stopped at `scheduler.timeout` may be a site's wrapper script. Its child is left to end by itself.
   - Killing the whole process group needs a group of its own, and then Ctrl-C in a terminal no longer reaches the command.
-
-# Slurm
-
-## Directives
-
-- A SLURM directive that changes the CPUs, ranks or nodes a job gets, in a way the geometry cannot hold, leaves the script unparsed.
-  - A `--nodelist` longer than `--nodes` is one, since it raises the node count.
-- `--mem=0`, `--mem-per-cpu=0` and a time of zero or `UNLIMITED` mean all of it, which no figure can hold. They pass through, and the job then exports no `MEM`.
-- `--gpus=N` with no node count and one rank is N GPUs on one node, since one process uses the GPUs of its own node only.
-- Several GPU types in one request leave the script unparsed, since a job has one GPU type.
-
-## Job variables
-
-- `SLURM_CPUS_PER_TASK` is per rank.
-- Memory is read per CPU before per node. A job with `--mem-per-cpu` can also carry a `SLURM_MEM_PER_NODE` that is not CPUs times per-CPU memory.
-- A job reports memory only when the user asked for it with `--mem` or `--mem-per-cpu`.
-
-## Cluster limits
-
-- Partitions come from one grouped `sinfo -e` call, never `sinfo -N`.
-  - The node-based listing is orders of magnitude slower on a large cluster.
-  - `-e` keeps nodes of different memory in separate rows. Without it `sinfo` shows only the smallest, as `748G+`.
-- Idle nodes and CPUs come from `%F` and `%C` of the partition call, so they add no call.
-  - A node with any job counts as allocated, so idle nodes understate the room. Idle CPUs are shown too.
-  - Idle CPUs are those of nodes that take jobs. The total includes down and drained nodes.
-- Idle GPUs come from a second grouped `sinfo -e -O` call, since `GresUsed` exists only in `-O`.
-  - It covers only the partitions that have GPUs, and never uses `-N`.
-  - Each row carries the partition, CPUs, memory and GPUs, so it finds its node type without a node list.
-  - Only idle, mixed and allocated nodes count. State flags such as `-` and `*` are stripped first.
-  - Each partition counts its own nodes. One node is in many partitions, so figures are never added across them.
-  - A cut value or an unreadable line leaves the figure unreported, since a wrong figure is worse.
-  - A failed call leaves the figures unreported and does not fail the listing.
-- A call to `sinfo` runs without the user's defaults for that tool.
-
-## Jobs and cancel
-
-- A Slurm release that lacks an option is asked again without it. The release is not asked for, since a site can patch its tools.
-  - `squeue --expand-patterns`, and the `sacct` fields `StdOut` and `StdErr`, start in 24.05. Without them a queued job's log path keeps its `%j`, and an ended job has none.
-  - `sacct --array` starts in 23.02. Without it `sacct` joins the tasks that wait in one row, and `squeue` lists those.
-- `scancel` gets `--user` with the numeric ID. `scancel --me` starts in 22.05.
-- `scontrol` is not called. `squeue -t all` gives the same records.
-- `JobID` is the raw ID of each array element, so a task comes from `ArrayJobID` and `ArrayTaskID`.
-- Whether `tres-alloc` counts GPUs depends on the site.
-  - Where it does not, the request fields are read.
-- `sacct -X` zeroes `TotalCPU`, so `sacct` runs without it.
-- `squeue` and `sacct` give different exit codes for a job the scheduler ended.
-- `scancel --me` is silent and exits 0 for a job of another user.
-- One malformed ID makes `scancel` cancel none of the call, so only found IDs are passed.
-- Measured on Slurm 25.11:
-  - `scancel` exits 0 and prints nothing for an ID that never existed and for a job that has finished.
-  - `scancel` with the controller unreachable exits 8 and prints `Unable to contact slurm controller (connect failure)`.
-  - `squeue -j` exits 1 for an ID with no record, and prints `Invalid job id specified`. With the controller unreachable it exits 1 and prints `Unable to contact slurm controller (connect failure)`.
-  - Only the output text tells a gone job from an unreachable controller, for `squeue`.
-- Measured on Slurm 26.11:
-  - `squeue -j` with several IDs exits 0, prints the ones it knows and leaves out the others.
-  - `squeue` applies a user's `SQUEUE_STATES`, `SQUEUE_PARTITION` and `SQUEUE_USERS` to a call that names a job, and then prints nothing for a live one.
-
-## Excluded nodes
-
-- A script's directive `--exclude` is read.
-- A short name is refused when the node is registered by its full name.
-
-## Running inside a job
-
-- `srun --jobid J --overlap` runs a process on the job's node.
-
-# PBS
-
-- PBS means PBS Pro or OpenPBS. Torque is not supported.
-
-## Job variables
-
-- PBS has no per-rank variable. `NCPUS` and `OMP_NUM_THREADS` are both the first chunk's `ompthreads`, else its `ncpus`, which counts every rank on the node.
-  - `NCPUS` is not the exported name, since one name would mean two things.
-  - The reader takes `NCPUS`. It is right for one rank per chunk, such as an interactive allocation, and for a chunk that sets `ompthreads`.
-  - A run finds `OMP_NUM_THREADS` already set, so it adds nothing.
-- PBS Pro sets `PBS_TASKNUM=1` in every job, so it is not read.
-- A shell opened with `ssh` on a node of an MPI job is not supported.
-- PBS documents no variable with a running job's memory, so a job gives none.
-
-## Select, time and log
-
-- Ranks with no node count are one chunk per rank, with no `place`, so the site's default decides. PBS Pro's own default is `free`. The memory of each chunk is the memory of one rank.
-- Ranks that do not divide over the nodes are two chunks.
-  - Full nodes take the rounded-up count and one node takes the rest, when that fills the nodes exactly.
-  - Otherwise the remainder nodes take one rank more than the others, as SLURM's block layout does.
-  - A node left with no rank is dropped.
-- A select count is chunks, and a chunk is taken from one vnode. The writer sets no `place=scatter`, so `NNODE` is the chunk count, which a host shared by two chunks makes too high.
-- One log for both streams is `-o` with `-j oe`, never `-o` and `-e` on one path, since PBS copies one stream over the other.
-- PBS Pro has no working directory directive, so the job script changes into it. `#PBS -d` is TORQUE's, and `qsub` rejects it.
-- A select with several `+` chunks is accepted only when it is consistent. Otherwise it is rejected: no spec is built, and `run` refuses to submit the script.
-  - CPUs per rank are the same in every chunk, and `ncpus` divides by `mpiprocs`.
-  - Memory is the same per CPU in every chunk, or the same per node in every chunk, or absent from all of them. Memory in some chunks only is rejected.
-- A select resource outside `ncpus`, `mpiprocs`, `ompthreads`, `mem` and `ngpus` is kept as written, in the same order, and written into every chunk.
-  - Site resources such as `gpu_id` or a GPU model mean nothing to another scheduler, so only PBS writes them.
-  - Chunks that differ in them, or a part that is not `key=value`, leave the script unparsed.
-- `ompthreads` is the CPUs per rank, written in every chunk with more than one rank.
-  - A read value that differs has no field in the spec, so the script is unparsed.
-  - A script that wants other thread counts sets `OMP_NUM_THREADS` in its body.
-- A PBS time is `[[HH:]MM:]SS`, so a bare number is seconds and `1:30` is a minute and a half.
-
-## MPI
-
-- PBS ships its own `mpiexec` and adds its directory to every `PATH`. It only starts another `mpiexec`, and a job without one fails.
-  - So it is not taken as the host's MPI, and the real one is called directly.
-
-## Arrays
-
-- PBS Pro 19.0.0 refuses a limit, `-J 1-5%2`, and OpenPBS 23.06.06 takes and obeys it. The first version with it is not known.
-  - The version is not checked. `qsub` refuses with `illegal -J value`, and the error names the limit.
-  - `qsub` says the same for a wrong range, so the limit is named only when the range is right without it. Any other refusal is shown in PBS's words.
-  - The limit is never dropped, since the user set it to protect something.
-- Both refuse a range of one task, `-J 1-1`. An `--array` file of one line is submitted as a plain job.
-- `PBS_JOBID` is the ID of the task, `7[2].server`. `PBS_ARRAY_ID` is the array's, `7[].server`, the ID `qsub` printed.
-
-## Dependencies
-
-- `qsub` exits 0 for a job that waits for an ended one, so its answer says nothing.
-  - With no job history, both versions drop the new job without a message.
-  - With history, PBS Pro 19.0.0 holds it for ever, even when the first job succeeded. OpenPBS 23.06.06 runs it.
-- So the state of each job is read before `qsub`. A dependency that is already met is not written, and one that can never be met is refused.
-- An ID with no record is refused, `afterany` included. The job may have ended, or the ID may be wrong.
-- A job that ends between the check and `qsub` is still lost with no history. Nothing in PBS closes that gap.
-
-## Jobs and cancel
-
-- Measured on PBS Pro 19.0.0 and OpenPBS 23.06.06:
-  - `qstat -f` exits 153 with `Unknown Job Id` for an ID with no record. With no job history, that is every ended job.
-  - It exits 35 with `Job has finished` for an ended job in the history. `qstat -x -f` then has its `Exit_status`.
-  - It exits 255 with `cannot connect to server` when the server is stopped.
-  - `qstat -x` with no job history exits 0 and prints nothing on stdout, for a running job too. So `qstat -f` is asked first.
-  - `qdel` uses the same codes and words for a job that is gone. A stopped server is exit 111 or 162, by version.
-- A job is taken as gone on the exit status and the words together, since a site can wrap `qstat`.
-- `substate` 91 is a deleted job. Its `Exit_status` is 271, which PBS Pro 19.0.0 also gives a job over its time or memory.
-- A job that never ran has no `Exit_status`. One dropped since its dependency failed has `substate` 92, the same as a success.
-
-## Queues
-
-- Nodes are read with `pbsnodes -av`. With `-a`, the vnodes of a host are one record that has `<various>` where they differ.
-- The vnodes of a host add up, since one chunk of a job can span them.
-- The queues, the nodes and the server are read as JSON, one call each, at the same time. `qstat` of OpenPBS 23.06.06 takes 0.2 seconds whatever it reads.
-- A queue's own `resources_max` replaces the server's, even when it is the larger one.
-- `resources_max.ncpus` and `.mem` are for one job, so they are not read as the size of a node.
-- A site ties a queue to nodes by `queue` on the node, or by a resource of its own in the queue's `default_chunk`.
-- A queue that only some users, groups or hosts may use is shown as any other. Whether this user is one of them is the server's to say.
-- A node with no `queue` serves every queue that has no node of its own, and one that names a queue serves only that queue. Jobs were run in both cases.
-- A queue that is not enabled refuses jobs, and one that is not started takes them and runs none. Both are down for `partitions`.
-
-## Excluded nodes
-
-- PBS has no directive for it, so a PBS submit with any list set is refused.
-
-# LSF
-
-## Job variables
-
-- No CPUs are read from an LSF job. Its slot count does not tell one rank with 4 CPUs from 4 ranks with one.
-- LSF documents no variable with a running job's memory, so a job gives none. `LSB_CG_MEMLIMIT` is a limit, and only with `-M`.
-
-## Arrays
-
-- The limit follows the index list: `-J "name[1-5]%2"`. Inside the brackets it is refused as a bad job name.
-
-## Time
-
-- LSF `-W` takes minutes and `HH:MM`, so LSF and PBS have separate time parsers.
-- A time is rounded up to a minute. LSF ends a job of `-W 00:00` at once.
-
-## Memory
-
-- `rusage[mem=X]` is a reservation, and it is the memory source when parsing.
-- A plain X is for each host by default, and for each task where `lsb.params` has `RESOURCE_RESERVE_PER_TASK=Y`. Measured on 10.1.0.15.
-  - The site is asked with `bparams -a`, for reading a script and for writing one.
-  - The value is written plain, in the site's terms. 10.1.0.15 takes `/task` and `/host` and reserves as the site's setting says.
-  - Ranks without a `span` are the exception. Their number on a host is not known, so a per-host site gets `/task`.
-    - Where LSF does not act on `/task`, a host with several of these ranks reserves the memory of one.
-- `-M` is a limit, not a request. It is never read as memory.
-- `-M` is written only when the site enforces memory, which `lsf.conf` says and the environment of a user does not.
-  - The limit is 10% over the request.
-  - `-M` counts for each task, and the cgroup of a host holds the sum. `LSB_JOB_MEMLIMIT` makes it the whole job's.
-  - A script's own `-M` is kept. The computed one could come from the default memory, below what the script allows itself.
-
-## Status
-
-- `bjobs` for a job LSF has no record of prints `Job <7> is not found` and exits 0, or 255 when it was asked for several. So the words are read, not the exit status.
-- LSF forgets an ended job after `CLEAN_PERIOD`, one hour by default. It is then `notfound`.
-
-## Cluster limits
-
-- Hosts and GPUs come from `lshosts`, not `bhosts`.
-- The maximum time is the `RUNLIMIT` under a queue's maximum limits. Its default limits bind only a job that asks for no time.
-- `MEMLIMIT` is for a task and `TASKLIMIT` for a job, so neither is a queue's CPUs or memory per node.
-
-## Excluded nodes
-
-- A list is written as `-R "select[hname!='node']"`. `-m` has no form that leaves a host out: 10.1.0.15 refuses `all ~node`.
-- A script that names its hosts with `-m` is not narrowed by the config list. The job's own list still applies to it.
-
-## Running inside a job
-
-- `blaunch` works only inside an LSF job.
-
-# HTCondor
-
-## Submit
-
-- A submit of more than one rank is refused.
-  - A vanilla job is one HTCondor slot on one machine, and MPI across machines needs the parallel universe.
-  - MPI inside one container needs nothing from CondaTainer: the script asks for one large job and runs its own `mpiexec`.
-- A job asks for the memory of its one rank, whether the spec gave it per node or per CPU.
-- Every line of a user's submit file reaches the job, but those that describe the user's own executable.
-  - Sites give meaning to names of their own, such as `+JobFlavour`, so no list of keys can be complete.
-  - A dropped line that would have an effect gets a warning. `queue` is one, since a run is one job.
-  - The user's `requirements` and `periodic_remove` are joined with CondaTainer's, since the last line of a key wins.
-- A job over its memory is held with code 34, and `periodic_remove` then ends it. It would stay in the queue and keep its build lock.
-  - Memory is enforced only where the site has cgroups for it.
-- The time limit is written as `periodic_remove`. HTCondor itself ignores `+MaxRuntime`, which stays for the sites that read it.
-  - `allowed_execute_duration` holds a job instead. It would stay in the queue and keep its build lock.
-  - HTCondor checks about once a minute, so a job can run that much longer.
-- The job script is read when the job starts, so a shared job file name would run another job's script.
-- A job has no account. Its `accounting_group` is a fairshare group, so it fills the partition and the account stays unset.
-- An array keeps its `.sh` and `.sub`, since every task reads the one script and none knows it is the last.
-- The limit of an array is `max_materialize`, the jobs of a cluster in the queue at once. It needs no setup by the site, as `concurrency_limits` would.
-- A dependency is not supported, since that would need DAGMan.
-- An array was run with a limit and without one. The limit held, every task ran, and a task that ended first left the script for the rest.
-
-## Machines
-
-- `condor_status` is asked for every slot but the dynamic ones. `-compact` prints one slot for a machine that is cut in fixed slots.
-
-## Jobs and cancel
-
-- Measured on HTCondor 26.0.3:
-  - `condor_q -af JobStatus` exits 0 and prints nothing for a job that has left the queue, and for an ID that never existed.
-  - With the schedd stopped or not answering it exits 1, so no output with exit 0 is a job that is gone.
-  - Between two tasks of an array with a limit it still prints a line, since the next task is in the queue before the last one leaves.
-  - `condor_rm` exits 1 for a job that is gone, `Couldn't find/remove all jobs in cluster`, and with the schedd stopped, `Can't find address for schedd`. Only the text tells them apart.
-  - `condor_status` exits 1 with its own message when the collector is stopped.
-
-## Job variables
-
-- HTCondor sets no variable with the request. The reader takes `CpusProvisioned`, `MemoryProvisioned` and `GpusProvisioned` from the job ad, what the slot gave.
-- `CUDA_VISIBLE_DEVICES=10000` is set in a job without GPUs, to hide them. The GPU count is never read from that variable.
-
-# To verify
-
-What the code assumes and no run has shown. Check each on the real scheduler, then move the result to that scheduler's section.
-
-## PBS
-
-- Where `qsub` prints a site's note for a job it accepts. A server hook cannot print one, so it needs a site with a wrapper or a `qsub` plugin.
-- The first PBS version that takes `-J 1-5%2`.
-
-## LSF
-
-- GPUs: the rows of `lshosts -gpu -w` and a job with `-gpu`. Not checked on a real GPU cluster. The rows are read as in a sample IBM published.
-- `bjobs` and `bkill` with the server unreachable. Record the exit code and the text.
-- A site with `LSB_JOB_MEMLIMIT` or `LSB_MEMLIMIT_ENFORCE`. Only the cgroup limit of `LSB_RESOURCE_ENFORCE` was seen to end a job.

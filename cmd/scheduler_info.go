@@ -6,6 +6,7 @@ import (
 
 	"github.com/condatainer/condatainer/internal/report"
 	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/spf13/cobra"
 )
@@ -54,7 +55,7 @@ func runSchedulerInfo(cmd *cobra.Command, args []string) error {
 	fmt.Fprintln(out, "Scheduler Information:")
 	if err != nil {
 		reason := ""
-		if err != scheduler.ErrSchedulerNotFound { // a bare one says no more than "Not found"
+		if err != model.ErrSchedulerNotFound { // a bare one says no more than "Not found"
 			reason = " (" + err.Error() + ")"
 		}
 		fmt.Fprintf(out, "  Status:    %s%s\n", utils.StyleError("Not found"), reason)

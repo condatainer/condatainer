@@ -11,8 +11,8 @@ Every scheduler behaves differently. A claim about one is true only after it ran
   - PBS, LSF and HTCondor need their own system. Without one, the behavior stays unverified.
 - Do not stand in a mock scheduler or a guess for a run. A job submission needs the user's approval first.
 - A change for one scheduler leaves the others as they are. Do not copy a fix across because the code looks alike.
-- Code written without a run on the scheduler is listed in README.md under "To verify". Add to the list when writing such code.
-- A fact that was measured goes in that scheduler's section of README.md, with the version it was measured on. Take it off "To verify".
+- Code written without a run on the scheduler is listed in that scheduler's README.md under "To verify". Add to the list when writing such code.
+- A fact that was measured goes in the README.md of that scheduler's package, with the version it was measured on. Take it off "To verify".
 
 ## Testing
 

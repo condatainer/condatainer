@@ -9,12 +9,15 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/condatainer/condatainer/internal/scheduler/jobenv"
+	"github.com/condatainer/condatainer/internal/scheduler/jobscript"
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // host is the scheduler of this machine: its type and the absolute path of its submit command.
 type host struct {
-	kind *Kind
+	kind *model.Kind
 	bin  string
 }
 
@@ -30,28 +33,28 @@ func findHost() (*host, error) {
 	case k == nil:
 		return searchPathOnce()
 	}
-	if _, err := exec.LookPath(k.submit); err != nil {
-		return nil, fmt.Errorf("%w: %s is not on PATH", ErrSchedulerNotFound, k.submit)
+	if _, err := exec.LookPath(k.Submit); err != nil {
+		return nil, fmt.Errorf("%w: %s is not on PATH", model.ErrSchedulerNotFound, k.Submit)
 	}
-	return hostOf(k.submit, k)
+	return hostOf(k.Submit, k)
 }
 
 // hostOf is the scheduler of a submit command. A plain name is looked up on PATH.
 // A command of the scheduler that scheduler.type names, set, is taken without a check. With a nil set it must not be another scheduler's.
-func hostOf(bin string, set *Kind) (*host, error) {
+func hostOf(bin string, set *model.Kind) (*host, error) {
 	k := kindOfBin(bin)
 	path, err := exec.LookPath(bin)
 	switch {
 	case k != nil && set != nil && k != set:
-		return nil, fmt.Errorf("%w: %s is not %s", ErrSchedulerType, bin, set.submit)
+		return nil, fmt.Errorf("%w: %s is not %s", model.ErrSchedulerType, bin, set.Submit)
 	case k == nil || err != nil:
-		return nil, fmt.Errorf("%w: %s", ErrSchedulerBin, bin)
+		return nil, fmt.Errorf("%w: %s", model.ErrSchedulerBin, bin)
 	}
 	if path, err = filepath.Abs(path); err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrSchedulerBin, err)
+		return nil, fmt.Errorf("%w: %w", model.ErrSchedulerBin, err)
 	}
-	if k.refuse != nil && set == nil {
-		if err := k.refuse(path); err != nil {
+	if k.Refuse != nil && set == nil {
+		if err := k.Refuse(path); err != nil {
 			return nil, err
 		}
 	}
@@ -81,12 +84,12 @@ func searchPathOnce() (*host, error) {
 // searchPath looks for each scheduler's submit command on PATH.
 // One that is refused is passed over, and its reason is returned when no other is found.
 func searchPath() (*host, error) {
-	err := ErrSchedulerNotFound
+	err := model.ErrSchedulerNotFound
 	for _, k := range kinds {
-		if _, lookErr := exec.LookPath(k.submit); lookErr != nil {
+		if _, lookErr := exec.LookPath(k.Submit); lookErr != nil {
 			continue
 		}
-		h, hostErr := hostOf(k.submit, nil)
+		h, hostErr := hostOf(k.Submit, nil)
 		if hostErr == nil {
 			return h, nil
 		}
@@ -96,32 +99,32 @@ func searchPath() (*host, error) {
 }
 
 // Find opens the scheduler of this machine, whether or not jobs are submitted to it.
-func Find() (Client, error) {
+func Find() (model.Client, error) {
 	h, err := findHost()
 	if err != nil {
 		return nil, err
 	}
-	return h.kind.open(h.bin), nil
+	return h.kind.Open(h.bin), nil
 }
 
 // hostFor is this machine as a reader or a writer of k's directives sees it.
-func hostFor(k *Kind) Host {
+func hostFor(k *model.Kind) model.Host {
 	if h, err := findHost(); err == nil && h.kind == k {
-		return Host{Bin: h.bin}
+		return model.Host{Bin: h.bin}
 	}
-	return Host{}
+	return model.Host{}
 }
 
 // Configured reports whether scheduler.bin names the scheduler, so it was not searched for on PATH.
 func Configured() bool { return keyBin.Get() != "" }
 
 // Features are the things CondaTainer does with a scheduler beyond submitting to it, in the words of the commands.
-func Features(s Client) []string {
+func Features(s model.Client) []string {
 	features := []string{"partitions"}
-	if _, ok := s.(JobLister); ok {
+	if _, ok := s.(model.JobLister); ok {
 		features = append(features, "jobs", "cancel")
 	}
-	if len(s.Kind().dependencies) > 0 {
+	if len(s.Kind().Dependencies) > 0 {
 		features = append(features, "dependencies")
 	}
 	return features
@@ -131,7 +134,7 @@ func Features(s Client) []string {
 // Being inside a job is not a reason, since a command may submit from there.
 func CanSubmit() error {
 	if !keySubmitJob.Get() {
-		return ErrSubmitOff
+		return model.ErrSubmitOff
 	}
 	_, err := findHost()
 	return err
@@ -142,7 +145,7 @@ func Enabled() bool { return CanSubmit() == nil }
 
 // HostType is the type of this machine's scheduler, which a script is translated for.
 //   - The active scheduler, else the one scheduler.type or scheduler.bin names, also when its command is not here, else the one on PATH.
-func HostType() SchedulerType {
+func HostType() model.SchedulerType {
 	if s := ActiveScheduler(); s != nil {
 		return s.Kind().Type
 	}
@@ -155,14 +158,14 @@ func HostType() SchedulerType {
 	if h, err := searchPathOnce(); err == nil {
 		return h.kind.Type
 	}
-	return SchedulerUnknown
+	return model.SchedulerUnknown
 }
 
 // JobScheduler returns the scheduler to ask about a job of a type, or nil when this host has none of that type.
 //   - An empty type is any scheduler.
 //   - With submission off none is active, and asking about a job submits nothing.
-func JobScheduler(jobType string) Client {
-	is := func(s Client) bool { return jobType == "" || strings.EqualFold(string(s.Kind().Type), jobType) }
+func JobScheduler(jobType string) model.Client {
+	is := func(s model.Client) bool { return jobType == "" || strings.EqualFold(string(s.Kind().Type), jobType) }
 	if s := ActiveScheduler(); s != nil && is(s) {
 		return s
 	}
@@ -173,11 +176,11 @@ func JobScheduler(jobType string) Client {
 }
 
 // Init finds the scheduler of this machine and makes it the active one.
-func Init() (SchedulerType, error) {
+func Init() (model.SchedulerType, error) {
 	s, err := Find()
 	if err != nil {
 		ClearActiveScheduler()
-		return SchedulerUnknown, err
+		return model.SchedulerUnknown, err
 	}
 	SetActiveScheduler(s)
 	return s.Kind().Type, nil
@@ -189,9 +192,16 @@ var warnedUnusable sync.Once
 //   - Submission turned off and no scheduler at all are normal, and so is a missing host path inside a job.
 func WarnUnusable() {
 	err := CanSubmit()
-	unusable := errors.Is(err, ErrSchedulerBin) || errors.Is(err, ErrSchedulerType) || errors.Is(err, ErrSchedulerUnsupported)
-	if IsInsideJob() || !unusable {
+	unusable := errors.Is(err, model.ErrSchedulerBin) || errors.Is(err, model.ErrSchedulerType) || errors.Is(err, model.ErrSchedulerUnsupported)
+	if jobenv.IsInsideJob() || !unusable {
 		return
 	}
 	warnedUnusable.Do(func() { utils.PrintWarning("No job is submitted: %v", err) })
+}
+
+// WriteJobScript writes the script of a job for the scheduler k into dir, and returns the path to submit.
+//   - It sets the job's Stdout and Stderr to the paths the job logs to, /dev/null for an array.
+//   - Nothing is written when the job is refused.
+func WriteJobScript(k *model.Kind, job *model.JobSpec, dir string) (string, error) {
+	return jobscript.Write(k, hostFor(k), job, dir)
 }

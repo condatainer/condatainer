@@ -27,6 +27,7 @@ import (
 	"github.com/condatainer/condatainer/internal/runtime/container"
 	"github.com/condatainer/condatainer/internal/runtime/mount"
 	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/condatainer/condatainer/internal/utils/units"
 )
@@ -388,12 +389,12 @@ func (s *srv) handleHelperResources(w http.ResponseWriter, r *http.Request, name
 			cpus = n
 		}
 	}
-	var overrides *scheduler.ResourceSpec
+	var overrides *model.ResourceSpec
 	memStr := q.Get("mem")
 	timeStr := q.Get("time")
 	gpuStr := q.Get("gpu")
 	if cpus > 0 || memStr != "" || timeStr != "" || gpuStr != "" {
-		overrides = &scheduler.ResourceSpec{}
+		overrides = &model.ResourceSpec{}
 		if cpus > 0 {
 			overrides.CpusPerRank = cpus
 		}
@@ -408,7 +409,7 @@ func (s *srv) handleHelperResources(w http.ResponseWriter, r *http.Request, name
 			}
 		}
 		if gpuStr != "" {
-			if gpu, err := scheduler.ParseGPU(gpuStr); err == nil {
+			if gpu, err := model.ParseGPU(gpuStr); err == nil {
 				overrides.Gpu = gpu
 			}
 		}
@@ -644,14 +645,14 @@ func (s *srv) handleHelperStart(w http.ResponseWriter, r *http.Request, name str
 			return
 		}
 	}
-	var startOverrides *scheduler.ResourceSpec
+	var startOverrides *model.ResourceSpec
 	if req.CPU != "" || req.Mem != "" || req.Time != "" || req.GPU != "" {
-		startOverrides = &scheduler.ResourceSpec{}
+		startOverrides = &model.ResourceSpec{}
 		startOverrides.CpusPerRank, _ = strconv.Atoi(req.CPU)
 		startOverrides.MemPerNodeMB, _ = units.ParseSizeInput(req.Mem)
 		startOverrides.Time, _ = units.ParseTimeInput(req.Time)
 		if req.GPU != "" {
-			startOverrides.Gpu, _ = scheduler.ParseGPU(req.GPU)
+			startOverrides.Gpu, _ = model.ParseGPU(req.GPU)
 		}
 	}
 

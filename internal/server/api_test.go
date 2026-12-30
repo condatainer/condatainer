@@ -17,7 +17,7 @@ import (
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/helper"
 	"github.com/condatainer/condatainer/internal/helper/helperscript"
-	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 	"github.com/condatainer/condatainer/internal/settings/settingstest"
 )
 
@@ -236,14 +236,14 @@ func TestHelperListNeverCarriesTheToken(t *testing.T) {
 }
 
 func TestGpuOptionsOf(t *testing.T) {
-	info := &scheduler.ClusterInfo{
-		Limits: []scheduler.ResourceLimits{{Partition: "compute", Default: true}, {Partition: "gpu"}, {Partition: "gpu-long"}},
-		AvailableGpus: []scheduler.GpuInfo{
+	info := &model.ClusterInfo{
+		Limits: []model.ResourceLimits{{Partition: "compute", Default: true}, {Partition: "gpu"}, {Partition: "gpu-long"}},
+		AvailableGpus: []model.GpuInfo{
 			{Type: "h100", Partition: "gpu"}, {Type: "a100", Partition: "gpu-long"},
 			{Type: "a100", Partition: "gpu"}, {Type: "gpu", Partition: "gpu"}, {Type: "a100", Partition: "gpu"},
 		},
 	}
-	got := gpuOptionsOf(info, scheduler.SchedulerSLURM)
+	got := gpuOptionsOf(info, model.SchedulerSLURM)
 	want := gpuOptions{DefaultPartition: "compute", GPUs: []gpuOption{
 		{"a100", "gpu"}, {"a100", "gpu-long"}, {"h100", "gpu"},
 	}}
@@ -252,14 +252,14 @@ func TestGpuOptionsOf(t *testing.T) {
 	}
 
 	plain := gpuOptions{GPUs: []gpuOption{{Type: "a100"}, {Type: "h100"}}}
-	if got := gpuOptionsOf(info, scheduler.SchedulerLSF); !reflect.DeepEqual(got, plain) {
+	if got := gpuOptionsOf(info, model.SchedulerLSF); !reflect.DeepEqual(got, plain) {
 		t.Errorf("LSF = %+v, want plain types", got)
 	}
 	info.Limits[0].Default = false
-	if got := gpuOptionsOf(info, scheduler.SchedulerSLURM); !reflect.DeepEqual(got, plain) {
+	if got := gpuOptionsOf(info, model.SchedulerSLURM); !reflect.DeepEqual(got, plain) {
 		t.Errorf("Slurm with no default partition = %+v, want plain types", got)
 	}
-	if got := gpuOptionsOf(&scheduler.ClusterInfo{}, scheduler.SchedulerSLURM); got.GPUs == nil {
+	if got := gpuOptionsOf(&model.ClusterInfo{}, model.SchedulerSLURM); got.GPUs == nil {
 		t.Error("no GPUs must be an empty list, not null")
 	}
 }

@@ -4,7 +4,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 )
 
 func TestUseSubmitDir(t *testing.T) {
@@ -14,7 +14,7 @@ func TestUseSubmitDir(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	specs := &scheduler.ScriptSpecs{}
+	specs := &model.ScriptSpecs{}
 	if err := useSubmitDir("run.sh", specs); err != nil {
 		t.Fatal(err)
 	}
@@ -22,7 +22,7 @@ func TestUseSubmitDir(t *testing.T) {
 		t.Errorf("WorkDir = %q, want the submission directory %q", specs.Control.WorkDir, cwd)
 	}
 
-	specs = &scheduler.ScriptSpecs{}
+	specs = &model.ScriptSpecs{}
 	specs.Control.WorkDir = "/data/run"
 	if err := useSubmitDir("run.sh", specs); err == nil {
 		t.Error("a script that sets its own working directory was accepted")

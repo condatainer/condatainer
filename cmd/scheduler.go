@@ -9,6 +9,8 @@ import (
 	"github.com/condatainer/condatainer/internal/report"
 	"github.com/condatainer/condatainer/internal/runtime/hostrun"
 	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/jobenv"
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 )
@@ -72,7 +74,7 @@ func noScheduler(err error) error {
 
 // lookupQueryScheduler finds the scheduler for a command that only reads. It also works inside a scheduled
 // job, since reading state submits nothing.
-func lookupQueryScheduler() (scheduler.Client, error) {
+func lookupQueryScheduler() (model.Client, error) {
 	if sched := scheduler.ActiveScheduler(); sched != nil {
 		return sched, nil
 	}
@@ -85,10 +87,10 @@ func lookupQueryScheduler() (scheduler.Client, error) {
 
 // schedulerStatus is what can be done with a scheduler that was found.
 func schedulerStatus() report.SchedulerStatus {
-	if errors.Is(scheduler.CanSubmit(), scheduler.ErrSubmitOff) {
+	if errors.Is(scheduler.CanSubmit(), model.ErrSubmitOff) {
 		return report.SchedulerSubmitOff
 	}
-	if scheduler.IsInsideJob() {
+	if jobenv.IsInsideJob() {
 		return report.SchedulerInsideJob
 	}
 	return report.SchedulerAvailable
@@ -96,7 +98,7 @@ func schedulerStatus() report.SchedulerStatus {
 
 // schedulerRecord describes the scheduler for the JSON documents. A nil sched is no scheduler found.
 // The version is a call of its own, so a document that does not read it passes "".
-func schedulerRecord(sched scheduler.Client, version string) *report.Scheduler {
+func schedulerRecord(sched model.Client, version string) *report.Scheduler {
 	if sched == nil {
 		return &report.Scheduler{Status: report.SchedulerNotFound}
 	}

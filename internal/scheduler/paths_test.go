@@ -6,16 +6,18 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 )
 
 // A path that a directive line would split or cut is quoted, and reads back as it was.
 func TestJobScriptPathsReadBack(t *testing.T) {
-	for _, sched := range []SchedulerType{SchedulerSLURM, SchedulerPBS, SchedulerLSF} {
+	for _, sched := range []model.SchedulerType{model.SchedulerSLURM, model.SchedulerPBS, model.SchedulerLSF} {
 		work := filepath.Join(t.TempDir(), `a b#c"d'e\\f`)
 		log := filepath.Join(work, "t.log")
-		path, err := writeScript(sched, &JobSpec{
+		path, err := writeScript(sched, &model.JobSpec{
 			Name: "t", Command: "true",
-			Specs: &ScriptSpecs{Control: RuntimeConfig{WorkDir: work, Stdout: log}},
+			Specs: &model.ScriptSpecs{Control: model.RuntimeConfig{WorkDir: work, Stdout: log}},
 		}, t.TempDir())
 		if err != nil {
 			t.Fatal(err)
@@ -27,28 +29,20 @@ func TestJobScriptPathsReadBack(t *testing.T) {
 		if got.Control.Stdout != log {
 			t.Errorf("%s: Stdout = %q, want %q", sched, got.Control.Stdout, log)
 		}
-		if sched != SchedulerPBS && got.Control.WorkDir != work {
+		if sched != model.SchedulerPBS && got.Control.WorkDir != work {
 			t.Errorf("%s: WorkDir = %q, want %q", sched, got.Control.WorkDir, work)
 		}
 	}
 }
 
-func TestDirectivePathLeavesAPlainPath(t *testing.T) {
-	for _, path := range []string{"/a/b-c_d.log", "/logs/%j.log"} {
-		if got := directivePath(path); got != path {
-			t.Errorf("directivePath(%q) = %q", path, got)
-		}
-	}
-}
-
 func TestJobScriptRefusesAControlCharacter(t *testing.T) {
-	for _, sched := range []SchedulerType{SchedulerSLURM, SchedulerPBS, SchedulerLSF, SchedulerHTCondor} {
+	for _, sched := range []model.SchedulerType{model.SchedulerSLURM, model.SchedulerPBS, model.SchedulerLSF, model.SchedulerHTCondor} {
 		out := t.TempDir()
-		_, err := writeScript(sched, &JobSpec{
+		_, err := writeScript(sched, &model.JobSpec{
 			Name: "t", Command: "true",
-			Specs: &ScriptSpecs{Control: RuntimeConfig{WorkDir: "/a\ntouch PWNED"}},
+			Specs: &model.ScriptSpecs{Control: model.RuntimeConfig{WorkDir: "/a\ntouch PWNED"}},
 		}, out)
-		if !errors.Is(err, ErrControlChar) {
+		if !errors.Is(err, model.ErrControlChar) {
 			t.Errorf("%s: err = %v, want ErrControlChar", sched, err)
 		}
 		if entries, _ := os.ReadDir(out); len(entries) > 0 || strings.Contains(out, "PWNED") {

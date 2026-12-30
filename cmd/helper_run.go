@@ -15,7 +15,7 @@ import (
 	"github.com/condatainer/condatainer/internal/helper"
 	"github.com/condatainer/condatainer/internal/helper/helperscript"
 	"github.com/condatainer/condatainer/internal/runtime/apptainer"
-	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 	"github.com/condatainer/condatainer/internal/settings"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/condatainer/condatainer/internal/utils/units"
@@ -218,7 +218,7 @@ func parsePostScriptHelperFlags(args []string) (postScriptHelperFlags, []string,
 					return flags, nil, err
 				}
 				names := splitNodeFlag(v)
-				if err := scheduler.ValidateNodeNames(names); err != nil {
+				if err := model.ValidateNodeNames(names); err != nil {
 					return flags, nil, fmt.Errorf("flag %s: %w", name, err)
 				}
 				flags.excludeSet = true
@@ -518,11 +518,11 @@ func askToStart(ctx context.Context) (bool, error) {
 }
 
 // resourceOverrides is the resources the flags set, or nil when they set none.
-func resourceOverrides(f postScriptHelperFlags) (*scheduler.ResourceSpec, error) {
+func resourceOverrides(f postScriptHelperFlags) (*model.ResourceSpec, error) {
 	if !f.cpusSet && !f.memSet && !f.timeSet && !f.gpuSet {
 		return nil, nil
 	}
-	overrides := &scheduler.ResourceSpec{}
+	overrides := &model.ResourceSpec{}
 	if f.cpusSet {
 		overrides.CpusPerRank = f.cpus
 	}
@@ -541,7 +541,7 @@ func resourceOverrides(f postScriptHelperFlags) (*scheduler.ResourceSpec, error)
 		overrides.Time = d
 	}
 	if f.gpuSet {
-		gpu, err := scheduler.ParseGPU(f.gpu)
+		gpu, err := model.ParseGPU(f.gpu)
 		if err != nil {
 			return nil, fmt.Errorf("invalid --gpu value %q: %w", f.gpu, err)
 		}
@@ -553,10 +553,10 @@ func resourceOverrides(f postScriptHelperFlags) (*scheduler.ResourceSpec, error)
 // applyRunFlags lays the flags given over opts, so a flag wins over a value a rerun set.
 //   - A resource flag sets that resource only. -o replaces the overlays. A --slot or --param replaces the one of its name.
 //   - -e - clears the env overlay.
-func applyRunFlags(opts *helper.RunOptions, f postScriptHelperFlags, overrides *scheduler.ResourceSpec, cwd string, params map[string]string) {
+func applyRunFlags(opts *helper.RunOptions, f postScriptHelperFlags, overrides *model.ResourceSpec, cwd string, params map[string]string) {
 	if overrides != nil {
 		if opts.Resources == nil {
-			opts.Resources = &scheduler.ResourceSpec{}
+			opts.Resources = &model.ResourceSpec{}
 		}
 		opts.Resources.Override(overrides)
 	}

@@ -10,7 +10,10 @@ import (
 	"time"
 
 	"github.com/condatainer/condatainer/internal/notation"
+	"github.com/condatainer/condatainer/internal/scheduler/directive"
+	"github.com/condatainer/condatainer/internal/scheduler/htcondor"
 	"github.com/condatainer/condatainer/internal/scheduler/jobrequest"
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 )
 
 // Resource headers with one line each are taken as written, a bare size as GiB and a bare time as hours.
@@ -40,7 +43,7 @@ func withHost(t *testing.T, binaries ...string) {
 	t.Setenv("PATH", dir)
 }
 
-func readHeaderScript(t *testing.T, text string) (*ScriptSpecs, error) {
+func readHeaderScript(t *testing.T, text string) (*model.ScriptSpecs, error) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "job.sh")
 	if err := os.WriteFile(path, []byte(text), 0o755); err != nil {
@@ -127,7 +130,7 @@ func TestNonResourceDirectiveAloneKeepsDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !specs.HasDirectives || specs.Spec == nil || specs.Spec.CpusPerRank != GetSpecDefaults().CpusPerRank {
+	if !specs.HasDirectives || specs.Spec == nil || specs.Spec.CpusPerRank != model.GetSpecDefaults().CpusPerRank {
 		t.Errorf("directives=%v spec=%+v, want the defaults", specs.HasDirectives, specs.Spec)
 	}
 }
@@ -172,7 +175,7 @@ func TestJobControlComesFromBothSources(t *testing.T) {
 func TestJobControlNamedTwiceIsRefused(t *testing.T) {
 	withHost(t, "sbatch")
 	_, err := readHeaderScript(t, "#!/bin/bash\n#SBATCH --partition=short\n#NCPU: 4\n#PARTITION: long\n")
-	if !errors.Is(err, ErrInvalidHeader) || !strings.Contains(err.Error(), "#PARTITION on line 4") ||
+	if !errors.Is(err, model.ErrInvalidHeader) || !strings.Contains(err.Error(), "#PARTITION on line 4") ||
 		!strings.Contains(err.Error(), "#SBATCH --partition=short") {
 		t.Fatalf("err = %v, want both lines named", err)
 	}
@@ -185,7 +188,7 @@ func TestUnparsedDirectivesStayUnparsedWithHeaders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !IsUnparsed(specs) {
+	if !model.IsUnparsed(specs) {
 		t.Errorf("spec = %+v, want the directives left unparsed", specs.Spec)
 	}
 }
@@ -235,16 +238,16 @@ func TestRunHeadersChooseByTheBoundSlots(t *testing.T) {
 func TestConditionalHeaderBesideNativeResourcesIsRefused(t *testing.T) {
 	text := "#!/bin/bash\n#SBATCH --mem=8G\n#MEM: 56G slot.genome=grch38\n"
 	path := writeJob(t, text)
-	lines, err := readFileLines(path)
+	lines, err := directive.ReadLines(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	parsed, err := parseNativeScript(path, lines, KindOf(SchedulerSLURM))
+	parsed, err := parseNativeScript(path, lines, KindOf(model.SchedulerSLURM))
 	if err != nil || parsed == nil {
 		t.Fatalf("native parse = %v, %v", parsed, err)
 	}
 	_, err = withHeaders(path, lines, parsed, nil, runHeaders(t, text, map[string]string{"genome": "grch38"}))
-	if !errors.Is(err, ErrInvalidHeader) || !strings.Contains(err.Error(), "#MEM on line 3") ||
+	if !errors.Is(err, model.ErrInvalidHeader) || !strings.Contains(err.Error(), "#MEM on line 3") ||
 		!strings.Contains(err.Error(), "move the resources into the headers") {
 		t.Fatalf("err = %v", err)
 	}
@@ -261,5 +264,16 @@ func TestHasNativeDirectives(t *testing.T) {
 		if got := HasNativeDirectives([]byte(text)); got != want {
 			t.Errorf("%q: %v, want %v", text, got, want)
 		}
+	}
+}
+
+// A shell script has "key = value" lines too, so only a .sub file is read as a submit file.
+func TestHTCondorReadsOnlySubmitFiles(t *testing.T) {
+	lines := []string{"request_cpus = 4", "queue"}
+	if parsed, err := parseNativeScript("job.sh", lines, htcondor.Kind); err != nil || parsed != nil {
+		t.Errorf("job.sh: %+v, %v; want nothing read", parsed, err)
+	}
+	if parsed, err := parseNativeScript("job.sub", lines, htcondor.Kind); err != nil || parsed == nil {
+		t.Errorf("job.sub: %+v, %v; want it read", parsed, err)
 	}
 }

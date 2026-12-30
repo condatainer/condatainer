@@ -21,7 +21,7 @@ import (
 	"github.com/condatainer/condatainer/internal/project/lock"
 	"github.com/condatainer/condatainer/internal/project/projecttest"
 	"github.com/condatainer/condatainer/internal/runtime/mount"
-	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 	"github.com/condatainer/condatainer/internal/settings/settingstest"
 	"github.com/condatainer/condatainer/internal/utils"
 )
@@ -293,7 +293,7 @@ func TestHelperBodyRecordsTheNodeBeforeSettingUp(t *testing.T) {
 // A headless helper exports the resource variables of its spec, as a scheduler job script does.
 func TestGenerateWrapperHeadlessExportsResources(t *testing.T) {
 	stateDir := filepath.Join(t.TempDir(), "state")
-	spec := &scheduler.ResourceSpec{Nodes: 1, Ranks: 1, RanksPerNode: 1, CpusPerRank: 4, MemPerNodeMB: 8192, Time: time.Hour}
+	spec := &model.ResourceSpec{Nodes: 1, Ranks: 1, RanksPerNode: 1, CpusPerRank: 4, MemPerNodeMB: 8192, Time: time.Hour}
 	script := filepath.Join(t.TempDir(), "demo")
 	if err := os.WriteFile(script, []byte("#!/bin/bash\necho hi\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -336,7 +336,7 @@ func TestEveryRunFlagHasARoute(t *testing.T) {
 
 func TestRunFlagDescriptionsStartInOneColumn(t *testing.T) {
 	var out strings.Builder
-	PrintRunFlags(&out, &scheduler.ResourceSpec{CpusPerRank: 4, Time: 12 * time.Hour})
+	PrintRunFlags(&out, &model.ResourceSpec{CpusPerRank: 4, Time: 12 * time.Hour})
 	row := regexp.MustCompile(`^(  (?:-\w, |    )--\S+(?: \S+)?   +)\S`)
 	column := 0
 	for _, line := range strings.Split(strings.TrimSpace(out.String()), "\n")[1:] {
@@ -389,7 +389,7 @@ func TestRunPassesLoadGPUToExecWhenAGPUIsRequested(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, count := range []int{0, 1} {
-		spec := &scheduler.ResourceSpec{Gpu: &scheduler.GpuSpec{Count: count}}
+		spec := &model.ResourceSpec{Gpu: &model.GpuSpec{Count: count}}
 		cmd, err := buildCondatainerCmd(RunOptions{ScriptPath: script}, spec)
 		if err != nil {
 			t.Fatal(err)
@@ -413,7 +413,7 @@ func TestRunUsesACopyOfTheScript(t *testing.T) {
 	}
 
 	stateDir := filepath.Join(t.TempDir(), "state")
-	if _, err := generateWrapper("demo-1", "demo", t.TempDir(), script, stateDir, "", "", nil, time.Hour, nil, &scheduler.ResourceSpec{}, nil, "true", nil, ""); err != nil {
+	if _, err := generateWrapper("demo-1", "demo", t.TempDir(), script, stateDir, "", "", nil, time.Hour, nil, &model.ResourceSpec{}, nil, "true", nil, ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(script, []byte("#!/bin/bash\necho v2\n"), 0o644); err != nil {
@@ -427,7 +427,7 @@ func TestRunUsesACopyOfTheScript(t *testing.T) {
 	if err := os.WriteFile(script, []byte("#!/bin/sh\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := generateWrapper("demo-2", "demo", t.TempDir(), script, filepath.Join(t.TempDir(), "s2"), "", "", nil, time.Hour, nil, &scheduler.ResourceSpec{}, nil, "true", nil, ""); !errors.Is(err, notation.ErrShebang) {
+	if _, err := generateWrapper("demo-2", "demo", t.TempDir(), script, filepath.Join(t.TempDir(), "s2"), "", "", nil, time.Hour, nil, &model.ResourceSpec{}, nil, "true", nil, ""); !errors.Is(err, notation.ErrShebang) {
 		t.Errorf("a script with an unsupported interpreter line: %v", err)
 	}
 }

@@ -1,121 +1,22 @@
 package server
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
-	"time"
-
-	"log/slog"
 
 	"github.com/condatainer/condatainer/internal/artifact"
 	artifactcache "github.com/condatainer/condatainer/internal/artifact/cache"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/image"
-	"github.com/condatainer/condatainer/internal/image/ext3"
-	"github.com/condatainer/condatainer/internal/logging"
-	"github.com/condatainer/condatainer/internal/logging/weblog"
 	"github.com/condatainer/condatainer/internal/runtime/container"
-	cntexec "github.com/condatainer/condatainer/internal/runtime/exec"
 	"github.com/condatainer/condatainer/internal/utils"
-	"github.com/condatainer/condatainer/internal/utils/units"
 )
-
-// handleOverlayEdit serves POST /api/overlay/edit — resize, remove, or add packages
-// on an existing writable .img image. Returns a task ID immediately; progress is
-// streamed via GET /api/tasks/{id}/stream.
-func (s *srv) handleOverlayEdit(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "POST required", http.StatusMethodNotAllowed)
-		return
-	}
-	type editReq struct {
-		Path           string `json:"path"`
-		Size           string `json:"size"`            // new size e.g. "30G"; empty = no resize
-		AddPackages    string `json:"add_packages"`    // space-separated
-		RemovePackages string `json:"remove_packages"` // space-separated
-	}
-	var req editReq
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "bad request body", http.StatusBadRequest)
-		return
-	}
-	if req.Path == "" {
-		http.Error(w, "path required", http.StatusBadRequest)
-		return
-	}
-	if !utils.IsImg(req.Path) {
-		http.Error(w, "only writable .img overlays can be edited", http.StatusBadRequest)
-		return
-	}
-
-	var newSizeMB int
-	if req.Size != "" {
-		var err error
-		var mb int64
-		mb, err = units.ParseSizeInput(req.Size)
-		newSizeMB = int(mb)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-	}
-
-	addPkgs := strings.Fields(req.AddPackages)
-	removePkgs := strings.Fields(req.RemovePackages)
-	if newSizeMB == 0 && len(addPkgs) == 0 && len(removePkgs) == 0 {
-		http.Error(w, "nothing to do: specify size, add_packages, or remove_packages", http.StatusBadRequest)
-		return
-	}
-
-	taskID := fmt.Sprintf("edit-%d", time.Now().UnixNano())
-	broker := newSSEBroker()
-	ctx, cancel := context.WithCancel(s.ctx)
-	s.tasks.Store(taskID, &taskEntry{broker: broker, cancel: cancel})
-	writeJSON(w, map[string]string{"id": taskID})
-
-	bw := &brokerWriter{broker}
-	ctx = logging.WithLogger(ctx, slog.New(weblog.New(bw)))
-	ctx = logging.WithWriter(ctx, bw)
-	io := cntexec.IO{Stdout: bw, Stderr: bw}
-
-	go func() {
-		defer cancel()
-		defer s.scheduleTaskCleanup(taskID)
-
-		if newSizeMB > 0 {
-			fmt.Fprintf(bw, "Resizing %s to %s...\n", req.Path, req.Size)
-			if err := ext3.Resize(ctx, req.Path, newSizeMB, false); err != nil {
-				broadcastResult(broker, ctx, fmt.Errorf("resize: %w", err))
-				return
-			}
-		}
-		if len(removePkgs) > 0 {
-			fmt.Fprintf(bw, "Removing packages: %s\n", strings.Join(removePkgs, " "))
-			if err := cntexec.RemovePackages(ctx, req.Path, removePkgs, false, io); err != nil {
-				broadcastResult(broker, ctx, fmt.Errorf("remove packages: %w", err))
-				return
-			}
-		}
-		if len(addPkgs) > 0 {
-			fmt.Fprintf(bw, "Installing packages: %s\n", strings.Join(addPkgs, " "))
-			if err := cntexec.InstallPackages(ctx, req.Path, addPkgs, false, io); err != nil {
-				broadcastResult(broker, ctx, fmt.Errorf("add packages: %w", err))
-				return
-			}
-		}
-		fmt.Fprintf(bw, "Done.\n")
-		result, _ := json.Marshal(map[string]interface{}{"t": "done", "ok": true, "path": req.Path})
-		broker.publishFinal(result)
-	}()
-}
 
 // handleRemove serves POST /api/remove — deletes an installed .sqf module overlay and its .env sidecar (mirrors `condatainer remove`).
 //   - The path must be one of the currently installed overlays.

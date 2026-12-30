@@ -2,7 +2,6 @@ package server
 
 import (
 	"cmp"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,7 +16,6 @@ import (
 
 	"log/slog"
 
-	"github.com/condatainer/condatainer/internal/build"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/helper"
 	"github.com/condatainer/condatainer/internal/helper/helperscript"
@@ -27,7 +25,6 @@ import (
 	"github.com/condatainer/condatainer/internal/logging/weblog"
 	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/runtime/container"
-	cntexec "github.com/condatainer/condatainer/internal/runtime/exec"
 	"github.com/condatainer/condatainer/internal/runtime/mount"
 	"github.com/condatainer/condatainer/internal/scheduler"
 	"github.com/condatainer/condatainer/internal/utils"
@@ -722,121 +719,6 @@ func (s *srv) handleHelperStart(w http.ResponseWriter, r *http.Request, name str
 	}
 	notifyJobsChanged()
 	fmt.Fprintf(w, "Submitted: %s\n", id)
-}
-
-// handleOverlayCreate serves POST /api/overlay/create.
-//   - It validates the request synchronously, then starts a background task and immediately returns {"id": "<taskID>"}.
-//   - The caller should open GET /api/tasks/<id>/stream to receive SSE progress events.
-func (s *srv) handleOverlayCreate(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "POST required", http.StatusMethodNotAllowed)
-		return
-	}
-
-	type createReq struct {
-		Name          string `json:"name"`
-		Size          string `json:"size"`
-		BasePackages  string `json:"base_packages"`
-		ExtraPackages string `json:"extra_packages"`
-		Helper        string `json:"helper"`
-		CWD           string `json:"cwd"`
-	}
-	var req createReq
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "bad request body", http.StatusBadRequest)
-		return
-	}
-	if req.Name == "" {
-		http.Error(w, "name required", http.StatusBadRequest)
-		return
-	}
-
-	imgPath := req.Name
-	if !filepath.IsAbs(imgPath) {
-		cwd := req.CWD
-		if cwd == "" {
-			cwd, _ = os.Getwd()
-		}
-		imgPath = filepath.Join(cwd, imgPath)
-	}
-
-	// Abort early if the target file already exists to prevent accidental overwrites.
-	if _, err := os.Stat(imgPath); err == nil {
-		http.Error(w, imgPath+" already exists; delete or rename it first", http.StatusConflict)
-		return
-	}
-
-	sizeStr := req.Size
-	if sizeStr == "" {
-		sizeStr = ext3.DefaultSize
-	}
-	sizeMB64, err := units.ParseSizeInput(sizeStr)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	sizeMB := int(sizeMB64)
-
-	allPkgs := strings.Fields(req.BasePackages)
-	if req.ExtraPackages != "" {
-		allPkgs = append(allPkgs, strings.Fields(req.ExtraPackages)...)
-	}
-	// A helper's pin=true packages are pinned once they are installed.
-	postInstall := ""
-	if req.Helper != "" {
-		if scriptPath, err := config.FindHelperScript(req.Helper); err == nil {
-			h, _ := helperscript.Read(scriptPath)
-			postInstall = helper.PinCommand(h.Packages)
-		}
-	}
-
-	// Create the background task and return its ID immediately.
-	taskID := fmt.Sprintf("overlay-%d", time.Now().UnixNano())
-	broker := newSSEBroker()
-	ctx, cancel := context.WithCancel(s.ctx)
-	s.tasks.Store(taskID, &taskEntry{broker: broker, cancel: cancel})
-	writeJSON(w, map[string]string{"id": taskID})
-
-	bw := &brokerWriter{broker}
-	ctx = logging.WithLogger(ctx, slog.New(weblog.New(bw)))
-	ctx = logging.WithWriter(ctx, bw)
-	go func() {
-		defer cancel()
-		defer s.scheduleTaskCleanup(taskID)
-
-		fmt.Fprintf(bw, "Creating overlay at %s (%s)...\n", imgPath, sizeStr)
-		if err := utils.MkdirAllShared(filepath.Dir(imgPath)); err != nil {
-			broadcastDone(broker, err)
-			return
-		}
-		opts := &ext3.CreateOptions{
-			Path:    imgPath,
-			SizeMB:  sizeMB,
-			Profile: ext3.ProfileSmall,
-		}
-		io := cntexec.IO{Stdout: bw, Stderr: bw}
-		if len(allPkgs) > 0 {
-			fmt.Fprintf(bw, "Installing packages: %s\n", cntexec.DescribeInitialCondaPackages(allPkgs))
-		} else {
-			fmt.Fprintln(bw, "Skipping conda initialization; no packages were requested")
-		}
-		if len(allPkgs) > 0 || postInstall != "" {
-			if _, err := build.ResolveBase(ctx); err != nil {
-				broadcastResult(broker, ctx, fmt.Errorf("create overlay: %w", err))
-				return
-			}
-		}
-		if err := cntexec.CreateCondaOverlay(ctx, opts, allPkgs, postInstall, false, io); err != nil {
-			broadcastResult(broker, ctx, fmt.Errorf("create overlay: %w", err))
-			return
-		}
-
-		container.InvalidateInstalledOverlaysCache()
-		fmt.Fprintf(bw, "Done. Overlay ready at: %s\n", imgPath)
-		// Signal completion with the result path so the client can populate cfg-image.
-		result, _ := json.Marshal(map[string]interface{}{"t": "done", "ok": true, "path": imgPath})
-		broker.publishFinal(result)
-	}()
 }
 
 // planErrMsg converts a PlanRun error into a human-readable string for the

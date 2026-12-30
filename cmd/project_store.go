@@ -19,7 +19,7 @@ An overlay is installed there:
 
 ` + "`condatainer list`, `remove` and `store`" + ` leave them out.`,
 	}
-	cmd.AddCommand(newProjectStoreListCmd(), newProjectStoreGCCmd())
+	cmd.AddCommand(newProjectStoreListCmd(), newProjectStoreShareCmd(), newProjectStoreGCCmd())
 	return cmd
 }
 

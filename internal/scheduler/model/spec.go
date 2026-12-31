@@ -1,6 +1,8 @@
 package model
 
 import (
+	"errors"
+	"fmt"
 	"path/filepath"
 	"time"
 
@@ -38,9 +40,67 @@ type ResourceSpec struct {
 	Gpu          *GpuSpec      // GPU requirements (nil = no GPU)
 	Time         time.Duration // Job walltime limit
 	Exclusive    bool          // Request exclusive node access (no other jobs on the same node)
+	Given        Layout        // Which part of the layout the script itself gives
 	// SelectExtra is the PBS select resources outside the spec, as written and joined by ":",
 	// such as "gpu_id=gpu0". Every chunk of the select carries them. Only PBS writes it.
 	SelectExtra string
+}
+
+// Layout says which numbers a script gives. A parser works out the others from them.
+type Layout struct {
+	Nodes        bool
+	RanksPerNode bool
+}
+
+// Reasons SetLayout refuses a number of ranks or nodes.
+var (
+	ErrRanksPerNode   = errors.New("the script sets ranks per node; give both --nrank and --nnode")
+	ErrRanksFromNodes = errors.New("the ranks of the script follow from its nodes; give both --nrank and --nnode")
+	ErrTooManyNodes   = errors.New("more nodes than ranks")
+)
+
+// SetLayout replaces the number of ranks, of nodes, or both, and spreads the ranks evenly. 0 keeps what the script gives.
+//   - One number alone is refused when the script gives ranks per node, since the script then says nothing about which of the others stays.
+//   - Ranks with no node count, here or in the script, are placed by the scheduler.
+func (rs *ResourceSpec) SetLayout(ranks, nodes int) error {
+	if ranks == 0 && nodes == 0 {
+		return nil
+	}
+	if ranks == 0 || nodes == 0 {
+		if rs.Given.RanksPerNode {
+			return ErrRanksPerNode
+		}
+		if ranks == 0 && rs.Ranks == 0 && rs.Nodes > 1 {
+			return ErrRanksFromNodes
+		}
+	}
+	if ranks == 0 {
+		ranks = rs.GetRanks()
+	}
+	if nodes == 0 && rs.Given.Nodes {
+		nodes = rs.Nodes
+	}
+	rs.Spread(ranks, nodes)
+	return rs.CheckNodes()
+}
+
+// CheckNodes refuses more nodes than ranks.
+func (rs *ResourceSpec) CheckNodes() error {
+	if ranks := rs.GetRanks(); rs.Nodes > ranks {
+		return fmt.Errorf("%w (%d and %d)", ErrTooManyNodes, rs.Nodes, ranks)
+	}
+	return nil
+}
+
+// Spread sets the layout to ranks over nodes, evenly. nodes is 0 when the scheduler chooses them.
+func (rs *ResourceSpec) Spread(ranks, nodes int) {
+	if ranks == 1 {
+		nodes = max(nodes, 1)
+	}
+	rs.Ranks, rs.Nodes, rs.RanksPerNode = ranks, nodes, 0
+	if nodes > 0 {
+		rs.RanksPerNode = (ranks + nodes - 1) / nodes
+	}
 }
 
 // GpusPerNode returns the GPUs of each node. ok is false when the nodes get different numbers, or are not known before the job starts.

@@ -213,7 +213,7 @@ func writeJobFile(path string, data []byte, unique bool) error {
 //   - With JobHome set it first replaces HOME, saving the current one in CNT_REAL_HOME.
 //   - jobIDVar is the shell expression for the job ID.
 //   - Resource lines print only when specs.Spec is set, and specs.ScriptPath when present.
-//   - A job with one rank prints its node name. An MPI job does not, since the script runs on one of its nodes only.
+//   - A job with one rank prints its node name. An MPI job does not, since the script runs on one of its nodes only. It prints the number of nodes when specs has one.
 //   - formatTime renders rs.Time for a person to read, as the footer does. nil skips that line.
 //   - Names, paths and metadata values print as written. The job's shell reads jobIDVar and the values of expanded.
 func writeJobHeader(w io.Writer, jobIDVar string, specs *model.ScriptSpecs, formatTime func(time.Duration) string, metadata, expanded []model.HeaderRow) {
@@ -248,17 +248,12 @@ func writeJobHeader(w io.Writer, jobIDVar string, specs *model.ScriptSpecs, form
 		fmt.Fprintln(w, "echo \"Node:       ${HOSTNAME:-$(hostname)}\"")
 	}
 	if rs != nil {
-		nodes := rs.Nodes
-		if nodes <= 0 {
-			nodes = 1
-		}
 		cpuLabel, memLabel := "CPUs:      ", "Mem:       "
 		if isMPI {
-			fmt.Fprintf(w, "echo \"Nodes:      %d\"\n", nodes)
-			fmt.Fprintf(w, "echo \"Ranks:      %d\"\n", rs.GetRanks())
-			if rs.RanksPerNode > 0 {
-				fmt.Fprintf(w, "echo \"Ranks/Node: %d\"\n", rs.RanksPerNode)
+			if rs.Nodes > 0 {
+				fmt.Fprintf(w, "echo \"Nodes:      %d\"\n", rs.Nodes)
 			}
+			fmt.Fprintf(w, "echo \"Ranks:      %d\"\n", rs.GetRanks())
 			cpuLabel, memLabel = "CPUs/Rank: ", "Mem/Rank:  "
 		}
 		if rs.CpusPerRank > 0 {

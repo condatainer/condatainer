@@ -185,6 +185,7 @@ func parseLsfResources(directives []string, h model.Host) (*model.ResourceSpec, 
 		case span.singleNode:
 			rs.Nodes = 1
 			if span.cores > 0 {
+				rs.Given.Nodes = true
 				// Hybrid single-node: -n is number of processes; affinity[core(T)] is CPUs per process.
 				// slot = one process = T cores; -n M → M processes × T cores on one node.
 				rs.Ranks = rawN
@@ -202,6 +203,7 @@ func parseLsfResources(directives []string, h model.Host) (*model.ResourceSpec, 
 			// Use ceiling division to calculate nodes when not evenly divisible.
 			rs.Ranks = rawN
 			rs.RanksPerNode = span.ptile
+			rs.Given.RanksPerNode = true
 			rs.Nodes = (rawN + span.ptile - 1) / span.ptile // ceiling division
 			if span.cores > 0 {
 				rs.CpusPerRank = span.cores // MPI+OpenMP: affinity sets thread count

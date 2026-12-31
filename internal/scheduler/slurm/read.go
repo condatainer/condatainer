@@ -255,6 +255,7 @@ func parseSlurmResources(directives []string) (*model.ResourceSpec, []string, er
 
 	// 1. Nodes
 	rs.Nodes = nodes
+	rs.Given.Nodes = nodes > 0
 	if hasNodelist {
 		// A node list longer than --nodes raises the node count, and a file of names has none to count.
 		if n, ok := slurmNodelistCount(nodelist); !ok || n > max(rs.Nodes, 1) {
@@ -341,6 +342,7 @@ func parseSlurmResources(directives []string) (*model.ResourceSpec, []string, er
 	} else if hasNtasksPerNode {
 		rs.RanksPerNode = ntasksPerNode
 	}
+	rs.Given.RanksPerNode = hasNtasksPerNode || hasNtasksPerGpu
 	if gpuOfAllNodes && rs.IsMPI() {
 		rs.Gpu.Count, rs.Gpu.Per = rs.Gpu.Count*rs.Nodes, model.GpuPerJob
 	}

@@ -1,6 +1,7 @@
 package model
 
 import (
+	"errors"
 	"testing"
 	"time"
 )
@@ -45,6 +46,54 @@ func TestOverrideMemoryReplacesTheOtherForm(t *testing.T) {
 				t.Errorf("memory per rank = %d MB, want %d", got, tc.want)
 			}
 		})
+	}
+}
+
+// The memory of a rank stays the same when the ranks or the CPUs change. Memory given per node is shared by more ranks.
+func TestSetLayout(t *testing.T) {
+	free := ResourceSpec{Ranks: 8, MemPerRankMB: 1000}
+	onNodes := ResourceSpec{Ranks: 8, Nodes: 2, RanksPerNode: 4, MemPerNodeMB: 4000, Given: Layout{Nodes: true}}
+	perNode := ResourceSpec{Nodes: 2, RanksPerNode: 4, Given: Layout{Nodes: true, RanksPerNode: true}}
+	nodesOnly := ResourceSpec{Nodes: 2, Given: Layout{Nodes: true}}
+	oneRank := ResourceSpec{Ranks: 1, Nodes: 1, RanksPerNode: 1}
+	for _, tc := range []struct {
+		name         string
+		script       ResourceSpec
+		ranks, nodes int
+		want         [3]int // ranks, nodes, ranks per node
+		err          error
+	}{
+		{"ranks on the same nodes", onNodes, 16, 0, [3]int{16, 2, 8}, nil},
+		{"the same ranks on more nodes", onNodes, 0, 4, [3]int{8, 4, 2}, nil},
+		{"uneven", onNodes, 7, 0, [3]int{7, 2, 4}, nil},
+		{"more ranks, placed freely", free, 16, 0, [3]int{16, 0, 0}, nil},
+		{"ranks that were free, on nodes", free, 0, 4, [3]int{8, 4, 2}, nil},
+		{"ranks per node, only ranks", perNode, 16, 0, [3]int{}, ErrRanksPerNode},
+		{"ranks per node, only nodes", perNode, 0, 4, [3]int{}, ErrRanksPerNode},
+		{"ranks per node, both", perNode, 16, 4, [3]int{16, 4, 4}, nil},
+		{"nodes only, ranks", nodesOnly, 16, 0, [3]int{16, 2, 8}, nil},
+		{"nodes only, nodes", nodesOnly, 0, 4, [3]int{}, ErrRanksFromNodes},
+		{"one rank, ranks", oneRank, 16, 0, [3]int{16, 0, 0}, nil},
+		{"one rank, nodes", oneRank, 0, 4, [3]int{}, ErrTooManyNodes},
+		{"back to one rank", free, 1, 0, [3]int{1, 1, 1}, nil},
+		{"no flag", perNode, 0, 0, [3]int{0, 2, 4}, nil},
+	} {
+		rs := tc.script
+		err := rs.SetLayout(tc.ranks, tc.nodes)
+		if !errors.Is(err, tc.err) {
+			t.Errorf("%s: err = %v, want %v", tc.name, err, tc.err)
+			continue
+		}
+		if got := [3]int{rs.Ranks, rs.Nodes, rs.RanksPerNode}; err == nil && got != tc.want {
+			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	free.CpusPerRank = 3
+	if err := free.SetLayout(16, 0); err != nil || free.GetMemPerRankMB() != 1000 || free.CpuShareMB() != 334 {
+		t.Errorf("a rank has %d MB, asked as %d for each CPU, want 1000 and 334", free.GetMemPerRankMB(), free.CpuShareMB())
+	}
+	if err := onNodes.SetLayout(16, 0); err != nil || onNodes.GetMemPerRankMB() != 500 {
+		t.Errorf("16 ranks have %d MB each of 4000 for each of 2 nodes, want 500", onNodes.GetMemPerRankMB())
 	}
 }
 

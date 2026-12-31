@@ -434,6 +434,23 @@ func TestParseResourceFlags(t *testing.T) {
 	}
 }
 
+// --nrank and --nnode change the ranks and the nodes of a script, and -c, -m and -g the size of each rank.
+func TestRankFlags(t *testing.T) {
+	headers := &model.ScriptSpecs{HasDirectives: true, Spec: &model.ResourceSpec{Ranks: 1, Nodes: 2, RanksPerNode: 1, CpusPerRank: 2, MemPerRankMB: 4096, Given: model.Layout{Nodes: true}}}
+	if err := (resourceFlags{}).applyLayout(headers); !errors.Is(err, model.ErrTooManyNodes) {
+		t.Errorf("a #NNODE: 2 with no ranks: err = %v, want %v", err, model.ErrTooManyNodes)
+	}
+	f := resourceFlags{ranks: 8, cpus: 4, gpu: &model.GpuSpec{Count: 1, Per: model.GpuPerRank}}
+	if err := f.applyLayout(headers); err != nil {
+		t.Fatal(err)
+	}
+	headers.Spec.Override(f.override())
+	rs := headers.Spec
+	if gpus, _ := rs.GpusPerNode(); rs.Ranks != 8 || rs.Nodes != 2 || rs.GetMemPerRankMB() != 4096 || gpus != 4 {
+		t.Errorf("--nrank 8 -c 4 -g 1: %+v with %d GPUs on a node, want 8 ranks on 2 nodes, 4096 MB each, 4 GPUs", rs, gpus)
+	}
+}
+
 // The memory of a one-rank script is the request, whichever way the script gave its own.
 func TestMemoryFlagReplacesTheScriptsMemory(t *testing.T) {
 	for name, script := range map[string]*model.ResourceSpec{

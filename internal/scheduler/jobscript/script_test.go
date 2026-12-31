@@ -58,18 +58,22 @@ func TestWriteJobHeaderReplacesHome(t *testing.T) {
 	}
 }
 
-func TestWriteJobHeaderNodeOnlyForSingleTask(t *testing.T) {
+func TestWriteJobHeaderNodeLines(t *testing.T) {
 	single := &model.ScriptSpecs{Spec: &model.ResourceSpec{Nodes: 1, RanksPerNode: 1, CpusPerRank: 2}}
 	mpi := &model.ScriptSpecs{Spec: &model.ResourceSpec{Nodes: 2, RanksPerNode: 4, CpusPerRank: 2}}
+	free := &model.ScriptSpecs{Spec: &model.ResourceSpec{Ranks: 8, CpusPerRank: 2}} // the scheduler chooses the nodes
 	for _, c := range []struct {
-		name  string
-		specs *model.ScriptSpecs
-		want  bool
-	}{{"single task", single, true}, {"no resource spec", nil, true}, {"mpi", mpi, false}} {
+		name        string
+		specs       *model.ScriptSpecs
+		node, nodes bool
+	}{{"single task", single, true, false}, {"no resource spec", nil, true, false}, {"mpi", mpi, false, true}, {"mpi with no node count", free, false, false}} {
 		var out bytes.Buffer
 		writeJobHeader(&out, "$ID", c.specs, nil, nil, nil)
-		if got := strings.Contains(out.String(), "Node:       "); got != c.want {
-			t.Errorf("%s: node line = %v, want %v\n%s", c.name, got, c.want, out.String())
+		if got := strings.Contains(out.String(), "Node:       "); got != c.node {
+			t.Errorf("%s: node line = %v, want %v\n%s", c.name, got, c.node, out.String())
+		}
+		if got := strings.Contains(out.String(), "Nodes:      "); got != c.nodes {
+			t.Errorf("%s: nodes line = %v, want %v\n%s", c.name, got, c.nodes, out.String())
 		}
 	}
 }

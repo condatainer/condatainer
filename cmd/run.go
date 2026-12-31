@@ -57,6 +57,8 @@ var (
 	runMem          string
 	runTime         string
 	runGPU          string
+	runRanks        int
+	runNodes        int
 	runAccount      string
 	runPartition    string
 	runExcludeNodes []string
@@ -98,6 +100,8 @@ var runFlagUses = map[string]runFlagUse{
 
 	"output": runFlagJobOnly, "error": runFlagJobOnly, "name": runFlagJobOnly, "time": runFlagJobOnly,
 	"account": runFlagJobOnly, "partition": runFlagJobOnly, "exclude-nodes": runFlagJobOnly, "array-limit": runFlagJobOnly,
+
+	"nrank": runFlagJobOnly, "nnode": runFlagJobOnly,
 
 	"cpu": runFlagResource, "mem": runFlagResource, "gpu": runFlagResource,
 
@@ -170,6 +174,8 @@ Container headers:
   #FAKEROOT:              Run with fakeroot privileges
 
 Job headers:
+  #NRANK: 8               MPI ranks; CPUs, memory and GPUs are per rank
+  #NNODE: 2               Nodes to spread the ranks over
   #NCPU: 4                CPUs
   #MEM: 16G               Memory; a bare number is GiB
   #TIME: 2h               Walltime; a bare number is hours
@@ -221,6 +227,8 @@ func init() {
 	runCmd.Flags().StringVarP(&runMem, "mem", "m", "", "Override memory (per rank in an MPI job); a bare number is GiB")
 	runCmd.Flags().StringVarP(&runTime, "time", "t", "", "Override walltime; a bare number is hours")
 	runCmd.Flags().StringVarP(&runGPU, "gpu", "g", "", "Override GPUs (per rank in an MPI job), e.g. 1, a100:2, a100")
+	runCmd.Flags().IntVar(&runRanks, "nrank", 0, "Override the MPI ranks of the job")
+	runCmd.Flags().IntVar(&runNodes, "nnode", 0, "Override the nodes the ranks are spread over")
 	runCmd.Flags().StringVarP(&runAccount, "account", "A", "", "Override billing/allocation account")
 	runCmd.Flags().StringVarP(&runPartition, "partition", "p", "", "Override partition/queue")
 	runCmd.Flags().StringSliceVar(&runExcludeNodes, "exclude-nodes", nil, "Override the excluded nodes (comma-separated; empty for none)")
@@ -378,8 +386,13 @@ func runScript(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	// CLI -c/-m/-t/-g resource overrides (highest priority, only when spec is parsed)
+	// CLI resource overrides (highest priority, only when spec is parsed). The ranks come first, since -m and -g are for each.
 	if scriptSpecs != nil && scriptSpecs.Spec != nil && !jobKeepsResources() {
+		if willSubmitRun(scriptSpecs) {
+			if err := resFlags.applyLayout(scriptSpecs); err != nil {
+				ExitWithError("%v", err)
+			}
+		}
 		scriptSpecs.Spec.Override(resFlags.override())
 	}
 
@@ -671,8 +684,10 @@ func willSubmitRun(specs *model.ScriptSpecs) bool {
 		!runsInPlace() && scheduler.ActiveScheduler() != nil
 }
 
-// resourceFlags are the typed values of -c, -m, -t and -g. A flag that was not typed is zero.
+// resourceFlags are the typed values of --nrank, --nnode, -c, -m, -t and -g. A flag that was not typed is zero.
 type resourceFlags struct {
+	ranks int
+	nodes int
 	cpus  int
 	memMB int64
 	time  time.Duration
@@ -687,6 +702,18 @@ func parseResourceFlags(fs *pflag.FlagSet) (resourceFlags, error) {
 			return f, fmt.Errorf("--cpu %d: must be at least 1", runCPU)
 		}
 		f.cpus = runCPU
+	}
+	if fs.Changed("nrank") {
+		if runRanks < 1 {
+			return f, fmt.Errorf("--nrank %d: must be at least 1", runRanks)
+		}
+		f.ranks = runRanks
+	}
+	if fs.Changed("nnode") {
+		if runNodes < 1 {
+			return f, fmt.Errorf("--nnode %d: must be at least 1", runNodes)
+		}
+		f.nodes = runNodes
 	}
 	if runMem != "" {
 		mb, err := units.ParseSizeInput(runMem)
@@ -713,6 +740,15 @@ func parseResourceFlags(fs *pflag.FlagSet) (resourceFlags, error) {
 	return f, nil
 }
 
+// applyLayout lays --nrank and --nnode over the script's ranks and nodes.
+//   - The #NNODE: of a script is checked here, since --nrank can give it the ranks it needs.
+func (f resourceFlags) applyLayout(specs *model.ScriptSpecs) error {
+	if err := specs.Spec.SetLayout(f.ranks, f.nodes); err != nil || specs.NativeResources {
+		return err
+	}
+	return specs.Spec.CheckNodes()
+}
+
 // override is -c, -m, -t and -g as a resource spec to lay over the script's. The CPUs, the memory and the GPUs are for one rank.
 func (f resourceFlags) override() *model.ResourceSpec {
 	return &model.ResourceSpec{CpusPerRank: f.cpus, MemPerRankMB: f.memMB, Time: f.time, Gpu: f.gpu}
@@ -737,10 +773,10 @@ func useSubmitDir(script string, specs *model.ScriptSpecs) error {
 	return nil
 }
 
-// flagResourceHeaders lists the resource headers that -c, -m, -t and -g already set.
+// flagResourceHeaders lists the resource headers that a flag already sets.
 func flagResourceHeaders() []string {
 	var keys []string
-	for header, set := range map[string]bool{"#NCPU": runCPU > 0, "#MEM": runMem != "", "#TIME": runTime != "", "#GPU": runGPU != ""} {
+	for header, set := range map[string]bool{"#NRANK": runRanks > 0, "#NNODE": runNodes > 0, "#NCPU": runCPU > 0, "#MEM": runMem != "", "#TIME": runTime != "", "#GPU": runGPU != ""} {
 		if set {
 			keys = append(keys, header)
 		}
@@ -1373,9 +1409,6 @@ func printDryRunSummary(ctx context.Context, header runscript.Header, contentScr
 			fmt.Printf("  MPI Ranks:  %d\n", ntasks)
 			if rs.Nodes > 0 {
 				fmt.Printf("  Nodes:      %d\n", rs.Nodes)
-			}
-			if rs.RanksPerNode > 0 {
-				fmt.Printf("  Ranks/Node: %d\n", rs.RanksPerNode)
 			}
 			if rs.CpusPerRank > 1 {
 				// Hybrid: also show per-rank thread count

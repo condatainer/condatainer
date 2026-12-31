@@ -369,6 +369,7 @@ func parsePbsResourceList(resourceStr string, rs *model.ResourceSpec) (rest []st
 					rs.Gpu = &model.GpuSpec{Type: "gpu", Count: chunks[0].ngpus}
 				}
 			}
+			rs.Given.RanksPerNode = rs.IsMPI()
 			continue
 		}
 

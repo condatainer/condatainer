@@ -33,15 +33,17 @@ func (l SlotLine[T]) conditional() bool { return len(l.Slots) > 0 }
 
 // RunResources is the part of a run script's header that says what the job needs. A header may be written on several lines, each with its own conditions.
 type RunResources struct {
-	Ncpu []SlotLine[CPUs]           `key:"#NCPU" doc:"The CPUs the job asks for, such as '16'."`
-	Mem  []SlotLine[units.Size]     `key:"#MEM" doc:"The memory the job asks for, such as '24G'. A bare number is in GiB."`
-	Time []SlotLine[units.Duration] `key:"#TIME" doc:"The time limit of the job, such as '2h'. A bare number is in hours."`
-	Gpu  []SlotLine[GPU]            `key:"#GPU" doc:"The GPUs the job asks for: a count, a type, or both as 'a100:2'."`
+	Nrank []SlotLine[Count]          `key:"#NRANK" doc:"The MPI ranks of the job, such as '8'. Without it, the job has one."`
+	Nnode []SlotLine[Count]          `key:"#NNODE" doc:"The nodes the ranks are spread over evenly, such as '2'. Without it, the scheduler places the ranks."`
+	Ncpu  []SlotLine[Count]          `key:"#NCPU" doc:"The CPUs the job asks for, for each rank, such as '16'."`
+	Mem   []SlotLine[units.Size]     `key:"#MEM" doc:"The memory the job asks for, for each rank, such as '24G'. A bare number is in GiB."`
+	Time  []SlotLine[units.Duration] `key:"#TIME" doc:"The time limit of the job, such as '2h'. A bare number is in hours."`
+	Gpu   []SlotLine[GPU]            `key:"#GPU" doc:"The GPUs the job asks for, for each rank: a count, a type, or both as 'a100:2'."`
 }
 
 // Resources is the part of a recipe's or a helper's header that says what the job needs: one line each, and no condition.
 type Resources struct {
-	Ncpu Line[CPUs]           `key:"#NCPU" doc:"The CPUs the job asks for, such as '16'."`
+	Ncpu Line[Count]          `key:"#NCPU" doc:"The CPUs the job asks for, such as '16'."`
 	Mem  Line[units.Size]     `key:"#MEM" doc:"The memory the job asks for, such as '24G'. A bare number is in GiB."`
 	Time Line[units.Duration] `key:"#TIME" doc:"The time limit of the job, such as '2h'. A bare number is in hours."`
 	Gpu  Line[GPU]            `key:"#GPU" doc:"The GPUs the job asks for: a count, a type, or both as 'a100:2'."`
@@ -100,6 +102,8 @@ type Written struct {
 // Written lists every resource line, in the order of the file.
 func (r RunResources) Written() []Written {
 	var out []Written
+	out = appendWritten(out, "#NRANK", r.Nrank)
+	out = appendWritten(out, "#NNODE", r.Nnode)
 	out = appendWritten(out, "#NCPU", r.Ncpu)
 	out = appendWritten(out, "#MEM", r.Mem)
 	out = appendWritten(out, "#TIME", r.Time)

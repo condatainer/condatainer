@@ -63,7 +63,7 @@ Run side.
   - The only read of ranks is their count, as a yes or no, from `CNT_JOB_NRANK`.
   - A job started without CondaTainer has no `CNT_JOB_NRANK` and counts as one rank. Its size is the user's to read from the scheduler's own variables.
   - Only an unset `OMP_NUM_THREADS` is filled, from the CPUs of one rank.
-- `-c`, `-m`, `-t` and `-g` have no effect in a job, since the allocation is fixed.
+- `-c`, `-m`, `-t`, `-g`, `--nrank` and `--nnode` have no effect in a job, since the allocation is fixed.
   - They warn and never fail, so one wrapper command works on a laptop and in a job.
   - A flag is checked even when it has no effect, so a typo fails the same way everywhere.
 - Outside a job the flags change the variables the script sees.
@@ -106,12 +106,22 @@ Both sides.
 
 ## Resource headers
 
-- `#NCPU:`, `#MEM:`, `#TIME:` and `#GPU:` ask for resources without naming a scheduler. `scheduler/jobrequest` holds their grammar and the line choice.
+- `#NRANK:`, `#NNODE:`, `#NCPU:`, `#MEM:`, `#TIME:` and `#GPU:` ask for resources without naming a scheduler. `scheduler/jobrequest` holds their grammar and the line choice.
 - The headers come decoded by the reader of the script's kind, a run script's with the slots bound by the caller. The scheduler never reads them again from the file, so a run and its dry run read one model.
   - A conditional header chooses its line only when the headers are the source of the resources.
   - A script whose directives set resources refuses a conditional header, since ignoring it would hide the condition.
 - Only the scheduler knows the directive prefixes. The dashboard asks it whether a recipe's text holds one.
 - A helper's resource headers come decoded as `jobrequest.Resources`, one line each. `PlainResources` turns them into the defaults its flags and the dashboard override, since a helper submits no script with them.
+
+## Ranks and nodes
+
+- `#NRANK:` is the ranks of the job, and `#NNODE:` the nodes they are spread over. The CPUs, the memory and the GPUs are for one rank.
+  - What a rank gets then does not depend on where it runs, so ranks without `#NNODE:` are placed by the scheduler.
+  - There is no header and no flag for ranks per node, since even spreading decides it. A script's own directive keeps its number: 4, 4 and 1 ranks on 3 nodes cannot be worked out from 9 and 3.
+- The spec keeps memory and GPUs in the form that was asked for. Each writer turns them into the form its scheduler takes.
+- `--nrank` and `--nnode` go together on a script that gives ranks per node. With one alone, the script does not say whether the total or the number per node stays.
+  - What a script gives per node stays per node.
+- Only a run script reads the two headers. A build and a helper are one rank.
 
 ## Which source a script is read from
 

@@ -28,6 +28,72 @@ func TestPlainResources(t *testing.T) {
 	}
 }
 
+// The headers of an MPI script give the ranks and the nodes, and the size of one rank.
+func TestRankHeaders(t *testing.T) {
+	withHost(t)
+	for name, tc := range map[string]struct {
+		text string
+		want model.ResourceSpec
+	}{
+		"spread over nodes": {"#NRANK: 7\n#NNODE: 2\n#MEM: 4G\n#GPU: 1\n", model.ResourceSpec{Ranks: 7, Nodes: 2, RanksPerNode: 4, MemPerRankMB: 4096}},
+		"placed freely":     {"#NRANK: 8\n", model.ResourceSpec{Ranks: 8, MemPerRankMB: 2048}},
+		"one rank":          {"#NCPU: 1\n#MEM: 4G\n", model.ResourceSpec{Ranks: 1, Nodes: 1, RanksPerNode: 1, MemPerRankMB: 4096}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			specs, err := readHeaderScript(t, "#!/bin/bash\n"+tc.text)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := *specs.Spec
+			if got.Ranks != tc.want.Ranks || got.Nodes != tc.want.Nodes || got.RanksPerNode != tc.want.RanksPerNode || got.MemPerRankMB != tc.want.MemPerRankMB || got.MemPerNodeMB != 0 {
+				t.Errorf("got %+v, want %+v", got, tc.want)
+			}
+			if got.Gpu != nil && got.Gpu.Per != model.GpuPerRank {
+				t.Errorf("the GPUs are not for each rank: %+v", got.Gpu)
+			}
+		})
+	}
+}
+
+// Every scheduler asks for the memory and the GPUs of each rank, however the ranks fall on the nodes.
+func TestPerRankRequests(t *testing.T) {
+	rs := func(ranks, nodes int) *model.ResourceSpec {
+		rs := &model.ResourceSpec{CpusPerRank: 2, MemPerRankMB: 1000, Gpu: &model.GpuSpec{Count: 1, Per: model.GpuPerRank}}
+		rs.Spread(ranks, nodes)
+		return rs
+	}
+	for _, tc := range []struct {
+		sched        model.SchedulerType
+		ranks, nodes int
+		want         []string
+	}{
+		{model.SchedulerSLURM, 8, 2, []string{"--nodes=2", "--ntasks-per-node=4", "--mem-per-cpu=500mb", "--gpus-per-node=4"}},
+		{model.SchedulerSLURM, 7, 2, []string{"--nodes=2", "--ntasks-per-node=4", "--gpus-per-task=1"}},
+		{model.SchedulerSLURM, 8, 0, []string{"--ntasks=8", "--mem-per-cpu=500mb", "--gpus-per-task=1"}},
+		{model.SchedulerPBS, 8, 2, []string{"select=2:ncpus=8:mpiprocs=4:ompthreads=2:mem=4000mb:ngpus=4"}},
+		{model.SchedulerPBS, 7, 2, []string{"select=1:ncpus=8:mpiprocs=4:ompthreads=2:mem=4000mb:ngpus=4+1:ncpus=6:mpiprocs=3:ompthreads=2:mem=3000mb:ngpus=3"}},
+		{model.SchedulerPBS, 8, 0, []string{"select=8:ncpus=2:mem=1000mb:ngpus=1"}},
+		{model.SchedulerLSF, 8, 2, []string{"span[ptile=4] affinity[core(2)] rusage[mem=4000MB]", `-gpu "num=4"`}},
+		{model.SchedulerLSF, 7, 2, []string{"span[ptile=4]", `-gpu "num=1/task"`}},
+		{model.SchedulerLSF, 8, 0, []string{"-n 8", "rusage[mem=1000MB/task]", `-gpu "num=1/task"`}},
+	} {
+		path, err := writeScript(tc.sched, &model.JobSpec{Name: "j", Command: "true", Specs: &model.ScriptSpecs{Spec: rs(tc.ranks, tc.nodes)}}, t.TempDir())
+		if err != nil {
+			t.Errorf("%s, %d ranks on %d nodes: %v", tc.sched, tc.ranks, tc.nodes, err)
+			continue
+		}
+		body, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range tc.want {
+			if !strings.Contains(string(body), want) {
+				t.Errorf("%s, %d ranks on %d nodes: no %q in\n%s", tc.sched, tc.ranks, tc.nodes, want, body)
+			}
+		}
+	}
+}
+
 // withHost makes HostType find the named scheduler binaries, and no others. A qsub is PBS's, with pbs_rstat beside it.
 func withHost(t *testing.T, binaries ...string) {
 	t.Helper()

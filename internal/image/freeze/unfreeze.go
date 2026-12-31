@@ -215,7 +215,7 @@ func archiveSize(ctx context.Context, sqf string) (sizeMB, entries int, err erro
 }
 
 // buildImage creates the ext3 image with the artifact mounted as its payload.
-//   - The file is made first, allocated unless Sparse, and mke2fs must not discard what was reserved.
+//   - The file is made first, allocated unless Sparse, and mke2fs must not discard what was reserved. What it gives back is reserved again.
 //   - The inode count comes from the payload, not mke2fs's one-per-16KB ratio, which a conda prefix exhausts with space to spare.
 //   - squashfuse reports the owner's uid and gid, so mke2fs records them. The skeleton directories belong to the caller.
 //   - An owner other than the caller's is applied afterward with ChownRecursively.
@@ -247,6 +247,12 @@ func buildImage(ctx context.Context, opts UnfreezeOptions, artifact, target, sta
 	if err := MountedRun(ctx, mounts, []string{artifact, stage, target}, script, execpkg.IOFromContext(ctx)); err != nil {
 		os.Remove(target)
 		return fmt.Errorf("build %s: %w", target, err)
+	}
+	if !opts.Sparse {
+		if err := ext3.ReserveAgain(target); err != nil {
+			os.Remove(target)
+			return err
+		}
 	}
 	if opts.UID == os.Getuid() && opts.GID == os.Getgid() {
 		return nil

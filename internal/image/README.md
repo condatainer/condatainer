@@ -69,6 +69,11 @@ File operations on overlay images: create, resize, chown, check, lock, read a pa
   - NFS before 4.2 has no `fallocate`. Zeros are written instead, and creating takes longer.
   - Zeros go only where no data exists: a new file, or the part a resize adds. A formatted image is never overwritten.
   - A resize allocates before `resize2fs`, which writes its tables into the added part.
+- Space is reserved again after `mke2fs`, and after `resize2fs` when growing.
+  - To zero a table, both ask for `ZERO_RANGE`, then for `PUNCH_HOLE`, then write zeros.
+  - A filesystem with `PUNCH_HOLE` and no `ZERO_RANGE`, such as tmpfs, gives the punched space back. `-E nodiscard` does not stop it.
+  - This pass is `fallocate` only. The filesystem is there by then, and zeros would destroy it.
+  - Without room for it, a new image fails and is removed. A grown one is kept with a warning, since it is already sound at its new size.
 
 ## External tools
 

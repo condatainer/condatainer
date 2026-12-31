@@ -1,6 +1,7 @@
 package ext3
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -110,64 +111,71 @@ func allocatedBytes(t *testing.T, path string) int64 {
 	return st.Blocks * 512
 }
 
-func TestNonSparseImageStaysAllocatedAfterFormatting(t *testing.T) {
+func TestCreateReservesTheImageUnlessSparse(t *testing.T) {
 	stage := newStage(t)
-	probe, err := os.Create(filepath.Join(t.TempDir(), "probe"))
+	const sizeMB = 128
+	for kind, create := range map[string]func(*CreateOptions) error{
+		"pack":   func(o *CreateOptions) error { return Pack(context.Background(), stage, o) },
+		"direct": func(o *CreateOptions) error { return CreateDirectly(context.Background(), o) },
+	} {
+		for _, sparse := range []bool{false, true} {
+			opts := packOpts(filepath.Join(t.TempDir(), "env.img"), sizeMB)
+			opts.Sparse = sparse
+			if err := create(opts); err != nil {
+				t.Fatalf("%s, sparse %v: %v", kind, sparse, err)
+			}
+			if got := allocatedBytes(t, opts.Path); (got < sizeMB<<20) != sparse {
+				t.Errorf("%s, sparse %v: %d bytes on disk of %d", kind, sparse, got, sizeMB<<20)
+			}
+		}
+	}
+}
+
+func TestAllocateWritesZerosAfterTheDataWithoutFallocate(t *testing.T) {
+	swapFallocate(t, syscall.EOPNOTSUPP)
+	path := filepath.Join(t.TempDir(), "env.img")
+	data := bytes.Repeat([]byte("x"), 1<<20)
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(path, 8<<20); err != nil {
+		t.Fatal(err)
+	}
+	if err := AllocateOverlay(context.Background(), path, 8, int64(len(data))); err != nil {
+		t.Fatal(err)
+	}
+	if got := allocatedBytes(t, path); got < 8<<20 {
+		t.Errorf("%d bytes on disk, want %d", got, 8<<20)
+	}
+	got, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer probe.Close()
-	canReserve := syscall.Fallocate(int(probe.Fd()), 0, 0, 1<<20) == nil
-	// mke2fs zeroes with zero-range and falls back to punching holes, which
-	// frees the space the image reserved.
-	const zeroRange = 0x10
-	if err := syscall.Fallocate(int(probe.Fd()), zeroRange, 0, 1<<20); err == syscall.EOPNOTSUPP {
-		t.Skip("temp directory filesystem cannot zero a range, so mke2fs punches holes")
-	}
-
-	// A filesystem without fallocate gets zeros instead.
-	for name, hook := range map[string]func(int, uint32, int64, int64) error{
-		"fallocate": fallocate,
-		"zeros":     func(int, uint32, int64, int64) error { return syscall.EOPNOTSUPP },
-	} {
-		if name == "fallocate" && !canReserve {
-			continue
-		}
-		old := fallocate
-		fallocate = hook
-		const sizeMB = 64
-		dir := t.TempDir()
-		for kind, create := range map[string]func(*CreateOptions) error{
-			"pack":   func(o *CreateOptions) error { return Pack(context.Background(), stage, o) },
-			"direct": func(o *CreateOptions) error { return CreateDirectly(context.Background(), o) },
-		} {
-			opts := packOpts(filepath.Join(dir, kind+".img"), sizeMB)
-			opts.Sparse = false
-			if err := create(opts); err != nil {
-				t.Fatalf("%s/%s: %v", name, kind, err)
-			}
-			if got := allocatedBytes(t, opts.Path); got < sizeMB<<20 {
-				t.Errorf("%s/%s: %d bytes allocated, want %d", name, kind, got, sizeMB<<20)
-			}
-		}
-		fallocate = old
+	if !bytes.Equal(got, append(data, make([]byte, 7<<20)...)) {
+		t.Error("the file is not its data followed by zeros")
 	}
 }
 
 func TestCreateFailsAndLeavesNothingWhenSpaceCannotBeReserved(t *testing.T) {
-	if _, err := exec.LookPath("mke2fs"); err != nil {
-		t.Skip("mke2fs not available")
-	}
-	old := fallocate
-	fallocate = func(int, uint32, int64, int64) error { return syscall.ENOSPC }
-	defer func() { fallocate = old }()
-
-	opts := packOpts(filepath.Join(t.TempDir(), "env.img"), 64)
-	opts.Sparse = false
-	if err := CreateDirectly(context.Background(), opts); !errors.Is(err, syscall.ENOSPC) {
-		t.Fatalf("got %v, want ENOSPC", err)
-	}
-	if _, err := os.Stat(opts.Path); !os.IsNotExist(err) {
-		t.Fatalf("image left behind: %v", err)
+	stage := newStage(t)
+	for when, refuse := range map[string]func(*testing.T){
+		"before mke2fs": func(t *testing.T) { swapFallocate(t, syscall.ENOSPC) },
+		"after mke2fs":  failSecondFallocate,
+	} {
+		for kind, create := range map[string]func(*CreateOptions) error{
+			"pack":   func(o *CreateOptions) error { return Pack(context.Background(), stage, o) },
+			"direct": func(o *CreateOptions) error { return CreateDirectly(context.Background(), o) },
+		} {
+			refuse(t)
+			dir := t.TempDir()
+			opts := packOpts(filepath.Join(dir, "env.img"), 64)
+			opts.Sparse = false
+			if err := create(opts); !errors.Is(err, syscall.ENOSPC) {
+				t.Errorf("%s, %s: got %v, want ENOSPC", kind, when, err)
+			}
+			if left, err := os.ReadDir(dir); err != nil || len(left) > 0 {
+				t.Errorf("%s, %s: left behind %v, %v", kind, when, left, err)
+			}
+		}
 	}
 }

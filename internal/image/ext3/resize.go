@@ -19,8 +19,8 @@ import (
 //   - Once resize2fs starts, a stop takes effect only after the resize is done.
 //   - sparse leaves the image sparse. Otherwise blocks are pre-allocated to the new size, as Create does.
 //   - Without fallocate only the part added by growing is filled with zeros, before resize2fs writes its tables there. A filesystem is never overwritten.
-//   - A file that cannot be allocated goes back to its old size.
-//   - Space that resize2fs gives back while growing is reserved again. A failure there is a warning, since the image is grown and sound.
+//   - A file that cannot be allocated for growing goes back to its old size.
+//   - Space that resize2fs gives back while growing is reserved again. Once the image has its new size, a failure to reserve is a warning, since the image is sound.
 //   - Growing always leaves a hole (os.Truncate), so without allocation a write can hit ENOSPC while the filesystem reports space free.
 //   - Allocation runs in both directions and on a no-op resize. fallocate is idempotent, so it costs nothing on an allocated image.
 func Resize(ctx context.Context, imagePath string, newSizeMB int, sparse bool) error {
@@ -128,12 +128,14 @@ func Resize(ctx context.Context, imagePath string, newSizeMB int, sparse bool) e
 
 	// The whole file is filesystem now, so nothing may be zeroed.
 	if !sparse {
+		var err error
 		if newSizeBytes > currentFileBytes {
-			if err := ReserveAgain(absPath); err != nil {
-				log.Warn(fmt.Sprintf("Could not %v. The image is sound, but a write in it can fail when the disk is full", err))
-			}
-		} else if err := AllocateOverlay(ctx, absPath, newSizeMB, newSizeBytes); err != nil {
-			return err
+			err = ReserveAgain(absPath)
+		} else {
+			err = AllocateOverlay(ctx, absPath, newSizeMB, newSizeBytes)
+		}
+		if err != nil {
+			log.Warn(fmt.Sprintf("Could not %v. The image is sound, but a write in it can fail when the disk is full", err))
 		}
 	}
 

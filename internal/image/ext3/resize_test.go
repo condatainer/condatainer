@@ -109,6 +109,25 @@ func TestResizeKeepsAGrownImageItCannotReserveAgain(t *testing.T) {
 	}
 }
 
+func TestResizeKeepsAShrunkImageItCannotReserve(t *testing.T) {
+	path := blankImage(t)
+	swapFallocate(t, syscall.ENOSPC)
+	var log bytes.Buffer
+	ctx := logging.WithLogger(context.Background(), slog.New(slog.NewTextHandler(&log, nil)))
+	if err := Resize(ctx, path, 8, false); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(log.String(), "level=WARN") || !strings.Contains(log.String(), syscall.ENOSPC.Error()) {
+		t.Errorf("no warning about the space:\n%s", log.String())
+	}
+	if info, err := os.Stat(path); err != nil || info.Size() != 8<<20 {
+		t.Errorf("the file is %v, %v; want 8 MiB", info.Size(), err)
+	}
+	if out, err := exec.Command("e2fsck", "-f", "-n", path).CombinedOutput(); err != nil {
+		t.Errorf("the image is damaged: %v\n%s", err, out)
+	}
+}
+
 func TestResizeLeavesAnImageItCannotAllocate(t *testing.T) {
 	path := blankImage(t)
 	swapFallocate(t, syscall.ENOSPC)

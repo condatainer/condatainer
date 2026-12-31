@@ -18,9 +18,7 @@ var schedulerInfoCmd = &cobra.Command{
 	Short:        "Show the job scheduler of this system",
 	Long: `Show the job scheduler that CondaTainer submits jobs to.
 
-It is the one set in scheduler.type or scheduler.bin, or the first one found
-on PATH.
-
+- scheduler.type or scheduler.bin sets it. Otherwise the first on PATH is used.
 - Status is whether a job can be submitted from here.
 - Supports is what else CondaTainer can do with this type of scheduler.
 - dependencies is a job that waits for another, as with run --afterok.

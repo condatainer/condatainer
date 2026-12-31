@@ -31,8 +31,10 @@ Which versions a line lists:
 A line that fails is left as written, and the others go on.
 Set GITHUB_TOKEN for a higher GitHub request limit.
 
-Exits 1 when every line fails. --strict also exits 1 when a line fails or a
-listed version is gone from its source.`,
+Exit status:
+- Exits 1 when every line fails.
+- With --strict, exits 1 when any line fails.
+- With --strict, exits 1 when a listed version is gone from its source.`,
 	Example: `  condatainer source update --dry-run .
   condatainer source update .
   condatainer source update recipes/star

@@ -190,6 +190,7 @@ When it is submitted:
 - A script with a job header or a scheduler directive is submitted as a job.
 - In a job or a container, or with no scheduler, it runs right away.
 - --submit always submits a job, and needs a scheduler.
+- An HTCondor submit file (.sub) can take the place of the script.
 
 Resources come from the first of these that sets one:
   1. The directives of this cluster's scheduler, such as #SBATCH.

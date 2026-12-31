@@ -46,6 +46,7 @@ Columns:
 
 In a cell:
 - A - is not reported. In TIME, inf is no limit.
+- The state held means that you or an admin has to release the job.
 - The state notfound means that the scheduler has no record of the ID.
 
 ` + searchSyntaxHint,

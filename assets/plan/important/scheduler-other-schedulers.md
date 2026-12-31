@@ -1,7 +1,7 @@
 # SLURM is settled, other schedulers next
 
 Status: SLURM is done and checked on two real clusters. The other schedulers are open.
-The feature is not promoted. It is under testing, and the user docs do not mention it.
+The user docs show `jobs`, `cancel` and `partitions`, with PBS, LSF and HTCondor marked experimental.
 PBS, LSF and HTCondor have `jobs`, job lookup and `cancel`, checked in containers.
 PBS and HTCondor were run in Docker containers with `run` jobs. Helper jobs were not run there.
 LSF 10.1.0.15 was run in Docker containers with `run` and `create` jobs.
@@ -172,7 +172,7 @@ Every line stays under 100 columns, so a terminal shows it without wrapping.
    - Add a fake of the scheduler's tools to test arguments, environment and call count.
 5. Where the user allows, run the built binary on a login node.
    - Use an isolated `CNT_ROOT` and home. Remove it afterward.
-6. Keep the user docs out until the feature is promoted.
+6. Update the user docs, the scheduler guide and the scheduler details page.
    - The generated CLI reference already lists the commands from their help.
 
 ## Shared code that still knows SLURM
@@ -368,7 +368,7 @@ Open:
 3. Implement `JobLister`, and one call for many IDs in `States` and `Cancel`.
    - Test on fixed output from the probe, on fakes of its tools, and on the shared fake lister.
 4. Update the README decisions and the help only for what that scheduler does differently.
-5. Write the user docs only when the feature is promoted. See the next section.
+5. Add what differs to the scheduler details page of the user docs.
 
 Do not build a scheduler from documentation alone.
 SLURM showed three things a reading did not:

@@ -8,13 +8,17 @@ import SchedulerDiagram from '../../../assets/scheduler.svg';
 
 `condatainer run` starts a [script](scripts.mdx) with its overlays. On a cluster, it also submits the script as a job. This page follows one script, `quant.sh`, from a single job to a job for every sample and a pipeline of several steps.
 
+:::note
+Slurm is the primary scheduler. PBS, LSF and HTCondor are experimental: they were tested on small test clusters only. Please report problems on [GitHub](https://github.com/condatainer/condatainer/issues).
+:::
+
 ## How a cluster runs a job
 
 If you are new to high-performance computing (HPC), these are the parts of a cluster:
 
 - **Login Node**: The shared machine you connect to initially. It's meant for lightweight tasks like submitting jobs and managing files, not for running heavy analysis.
 - **Compute Nodes**: The dedicated machines where your actual work runs.
-- **Scheduler**: The software (like Slurm, PBS, or LSF) that manages the compute nodes, deciding when and where each job should run based on available resources.
+- **Scheduler**: The software (like Slurm, PBS, LSF or HTCondor) that manages the compute nodes, deciding when and where each job should run based on available resources.
 - **Job**: A script packaged with a specific set of required resources. You submit the job, the scheduler queues it, and it begins executing once the resources are free.
 - **Directives**: Instructions that tell the scheduler what resources your job needs, commonly as special script comments.
 
@@ -80,6 +84,20 @@ Write what the script needs at the top, beside its `#DEP:` lines. This one asks 
       -1 "$1"_R1.fq.gz -2 "$1"_R2.fq.gz -o quant/"$1"
     ```
   </TabItem>
+  <TabItem label="HTCondor">
+    The script in the CondaTainer tab works on HTCondor as it is. [HTCondor](../schedulers/htcondor.md#job-settings) shows the header for each line of a submit file. If you already have a submit file, which is the `.sub` file that `condor_submit` takes, you can use that instead:
+
+    ```text title="quant.sub"
+    executable     = quant.sh
+    request_cpus   = 8
+    request_memory = 8GB
+    +MaxRuntime    = 3600
+    queue
+    ```
+
+    - `quant.sh` is the script in the CondaTainer tab, without its `#NCPU:`, `#MEM:` and `#TIME:` lines. The resources come from `quant.sub`, and the `#DEP:` lines from the script.
+    - Give `run` the submit file in place of the script: `condatainer run quant.sub sample1`.
+  </TabItem>
 </Tabs>
 
 Then run it with the name of a sample. What follows the script name is passed on to the script, so `$1` is `sample1`:
@@ -88,11 +106,11 @@ Then run it with the name of a sample. What follows the script name is passed on
 condatainer run quant.sh sample1
 ```
 
-The script asks for resources, so `run` submits it as a job and prints the job ID. To see whether the job is waiting or running, use your scheduler's own command: `squeue` on Slurm, `qstat` on PBS or `bjobs` on LSF.
+The script asks for resources, so `run` submits it as a job and prints the job ID. To see whether the job is waiting or running, see [See your jobs](#see-your-jobs).
 
 - A script with no such line runs right away on the current machine. So does every script where there is no scheduler.
 - Inside a job, the script runs in that job. To submit a new one from there, see [Submit from inside a job](#submit-from-inside-a-job).
-- This page is about scripts that run as one process. For MPI, see [MPI](../advanced/mpi.mdx).
+- This page is about scripts that run as one process. For MPI, see [MPI](../schedulers/mpi.mdx).
 
 ### Use the resources in the script
 
@@ -106,7 +124,7 @@ The script asks for resources, so `run` submits it as a job and prints the job I
 | `$OMP_NUM_THREADS` | The same as `$NCPU`, unless it was already set |
 | `$CNT_RUN_TMPDIR` | Directory for temporary files: the one your scheduler gives the job, else `$TMPDIR` or `/tmp` |
 
-They are set for a script that runs on the current machine too. There the CPUs and memory come from the script, the flags and the `scheduler.*` [settings](config.md).
+They are set for a script that runs on the current machine too. There the CPUs and memory come from the script, the flags and the `scheduler.*` [settings](config.md). In an MPI job, `$NCPU` and `$MEM` are for one process. See [MPI](../schedulers/mpi.mdx#choose-the-ranks-and-their-resources).
 
 ### Find the output
 
@@ -119,72 +137,56 @@ quant_20261225_141530.log
 - `-o quant.log` or `#OUTPUT:` names the file instead. Its directory is created when it does not exist.
 - Errors go to the same file, unless `-e quant.err` or `#ERROR:` names another.
 
+## See your jobs
+
+These commands are the same on every scheduler:
+
+```bash
+condatainer scheduler jobs          # Your waiting and running jobs
+condatainer scheduler jobs 1234     # One job in full, also after it ended
+condatainer scheduler cancel 1234   # End a job
+```
+
+```text
+JOBID  NAME   STATE    CPUS    MEM  TIME               NODE    NOTE
+1234   quant  running     8  8192M  00:12:04/01:00:00  node02
+1235   quant  pending     8  8192M  01:00:00           -
+```
+
+- `TIME` is the time used and the limit. `NOTE` says why a job waits or failed, when the scheduler tells. See [Job Issues](../troubleshooting/jobs.md) for what to do.
+- A part of the job name works in place of the ID. `condatainer scheduler cancel quant` shows the jobs it found and asks before it ends them.
+- Your scheduler's own commands, such as `squeue`, `qstat`, `bjobs` or `condor_q`, show these jobs too.
+
+A cluster groups its nodes into **partitions**, which some schedulers call queues. To see which ones there are, and what a node of each has:
+
+```bash
+condatainer scheduler partitions
+condatainer scheduler partitions --gpu   # Only those with GPUs
+```
+
+Pick one with `-p`, as in `condatainer run -p gpu quant.sh sample1`.
+
 ## Common job settings
 
-Each setting has a line for the script and a `run` flag that replaces it. The flags are the same on every scheduler:
+Each setting has a header for the script and a `run` flag that replaces it. They are the same on every scheduler:
 
-<Tabs syncKey="scheduler">
-  <TabItem label="CondaTainer">
-    | Resource | Header | `run` flag |
-    |---|---|---|
-    | CPUs | `#NCPU: 4` | `-c 4` |
-    | Memory | `#MEM: 8G` | `-m 8G` |
-    | Time | `#TIME: 1h` | `-t 1h` |
-    | GPUs | `#GPU: a100:2` | `-g a100:2` |
-    | Partition | `#PARTITION: gpu` | `-p gpu` |
-    | Account | `#ACCOUNT: lab` | `-A lab` |
-    | Job name | `#NAME: quant` | `-n quant` |
-    | Stdout | `#OUTPUT: quant.log` | `-o quant.log` |
-    | Stderr | `#ERROR: quant.err` | `-e quant.err` |
+| Resource | Header | `run` flag |
+|---|---|---|
+| CPUs | `#NCPU: 4` | `-c 4` |
+| Memory | `#MEM: 8G` | `-m 8G` |
+| Time | `#TIME: 1h` | `-t 1h` |
+| GPUs | `#GPU: a100:2` | `-g a100:2` |
+| Partition | `#PARTITION: gpu` | `-p gpu` |
+| Account | `#ACCOUNT: lab` | `-A lab` |
+| Job name | `#NAME: quant` | `-n quant` |
+| Stdout | `#OUTPUT: quant.log` | `-o quant.log` |
+| Stderr | `#ERROR: quant.err` | `-e quant.err` |
 
-    - `#MEM:` and `#TIME:` take the forms in [Memory and Time Values](#memory-and-time-values): a bare `#MEM:` number is in GiB, and a bare `#TIME:` number is in hours.
-    - `#GPU:` takes a count (`2`), a type (`a100`) or both (`a100:2`). PBS ignores the type.
-    - A relative `#OUTPUT:` or `#ERROR:` path starts from the directory you submit from.
-  </TabItem>
-  <TabItem label="Slurm">
-    | Resource | Directive | `run` flag |
-    |---|---|---|
-    | CPUs | `#SBATCH --cpus-per-task=4` | `-c 4` |
-    | Memory | `#SBATCH --mem=8G` | `-m 8G` |
-    | Time | `#SBATCH --time=1:00:00` | `-t 1h` |
-    | GPUs | `#SBATCH --gpus-per-node=a100:2` | `-g a100:2` |
-    | Partition | `#SBATCH --partition=gpu` | `-p gpu` |
-    | Account | `#SBATCH --account=lab` | `-A lab` |
-    | Job name | `#SBATCH --job-name=quant` | `-n quant` |
-    | Stdout | `#SBATCH --output=quant.log` | `-o quant.log` |
-    | Stderr | `#SBATCH --error=quant.err` | `-e quant.err` |
-  </TabItem>
-  <TabItem label="PBS">
-    | Resource | Directive | `run` flag |
-    |---|---|---|
-    | CPUs, memory, GPUs | `#PBS -l select=1:ncpus=4:mem=8gb:ngpus=2` | `-c 4`, `-m 8G`, `-g 2` |
-    | Time | `#PBS -l walltime=1:00:00` | `-t 1h` |
-    | Queue | `#PBS -q gpu` | `-p gpu` |
-    | Account | `#PBS -A lab` | `-A lab` |
-    | Job name | `#PBS -N quant` | `-n quant` |
-    | Stdout | `#PBS -o quant.log` | `-o quant.log` |
-    | Stderr | `#PBS -e quant.err` | `-e quant.err` |
+- `#MEM:` and `#TIME:` take the forms in [Memory and Time Values](#memory-and-time-values): a bare `#MEM:` number is in GiB, and a bare `#TIME:` number is in hours.
+- `#GPU:` takes a count (`2`), a type (`a100`) or both (`a100:2`). [PBS](../schedulers/pbs.md#ask-for-a-gpu-type) and [HTCondor](../schedulers/htcondor.md#ask-for-a-gpu-type) ignore the type.
+- A relative `#OUTPUT:` or `#ERROR:` path starts from the directory you submit from.
 
-    CondaTainer sends PBS only the GPU count, so a GPU model in `-g` is ignored. A `select` resource that CondaTainer does not recognize, such as `gpu_id=gpu0`, is kept.
-  </TabItem>
-  <TabItem label="LSF">
-    | Resource | Directive | `run` flag |
-    |---|---|---|
-    | CPUs | `#BSUB -n 4` | `-c 4` |
-    | Memory | `#BSUB -R "span[hosts=1] rusage[mem=8GB]"` | `-m 8G` |
-    | Time | `#BSUB -W 1:00` | `-t 1h` |
-    | GPUs | `#BSUB -gpu "num=2:gmodel=a100"` | `-g a100:2` |
-    | Queue | `#BSUB -q gpu` | `-p gpu` |
-    | Project | `#BSUB -P lab` | `-A lab` |
-    | Job name | `#BSUB -J quant` | `-n quant` |
-    | Stdout | `#BSUB -o quant.log` | `-o quant.log` |
-    | Stderr | `#BSUB -e quant.err` | `-e quant.err` |
-
-    `span[hosts=1]` keeps all the cores on one node. Without it, LSF can spread them.
-
-    `rusage[mem=8GB]` is the memory on each node. Some sites count it for each core instead, so 4 cores with 8 GiB is `rusage[mem=2GB]` there. `bparams -a | grep RESERVE_PER_TASK` prints `Y` at such a site.
-  </TabItem>
-</Tabs>
+To write these settings in the lines of your own scheduler, see [Slurm](../schedulers/slurm.md), [PBS](../schedulers/pbs.md), [LSF](../schedulers/lsf.md) or [HTCondor](../schedulers/htcondor.md). Each page also lists the few lines that CondaTainer cannot read.
 
 A script can have both scheduler lines and CondaTainer headers. The resources then come from the first of these that sets any:
 
@@ -306,6 +308,7 @@ condatainer run --afterok "$TRIM" quant.sh sample1
 - For several IDs, write colons between them, as in `--afterok 123:456`, or repeat the flag.
 - The waiting script must be a job too. Give it a resource line such as `#NCPU:`, or add `--submit`.
 - On PBS, an earlier job that has already ended may not be found. Check its log, then submit without the flag.
+- HTCondor does not support these flags. Submit the next step when the one before has finished.
 
 This works with arrays, where the next step waits for every job of the array. Here every sample is trimmed and quantified, then one job collects the results:
 
@@ -325,7 +328,7 @@ condatainer run --submit --afterok "$JOB" quant.sh sample1
 ```
 
 - Inside a container, `--submit` goes through [`host-run`](host-run.md), so the job needs it. For jobs started by `condatainer run`, add `run` to the `host_run.launch` [setting](config.md).
-- `--submit-on` picks the node the job is submitted from: `localhost`, `login` or a node name.
+- Some clusters do not accept a job from a compute node, and `run` then shows the scheduler's message. Submit all the steps on the login node, as in [Job chaining](#job-chaining). This is common on [PBS](../schedulers/pbs.md#write-and-submit-a-script) and [HTCondor](../schedulers/htcondor.md#write-and-submit-a-script).
 
 ## Resources by overlay
 
@@ -406,52 +409,21 @@ For a script you run only once or twice, ask for plenty of memory and leave it a
 condatainer run -m 32G quant.sh sample1
 ```
 
-When the job ends, ask the scheduler how much memory it used, with the job ID that `run` printed:
+When the job ends, see how much memory it used, with the job ID that `run` printed:
 
-<Tabs syncKey="scheduler">
-  <TabItem label="Slurm">
-    ```bash
-    sacct -j 123456 --units=G -o JobID,State,ReqMem,MaxRSS
-    ```
+```bash
+condatainer scheduler jobs 123456
+```
 
-    ```text
-    JobID             State     ReqMem     MaxRSS
-    ------------ ---------- ---------- ----------
-    123456        COMPLETED        32G
-    123456.batch  COMPLETED                19.14G
-    ```
+```text
+123456  success  quant
+  exit code    0
+  resources    8 cpus, 32.0 GiB
+  usage        cpu time 00:41:20, peak mem 19.1 GiB
+  ...
+```
 
-    `MaxRSS` on the `.batch` line is the most memory the job used.
-  </TabItem>
-  <TabItem label="PBS">
-    ```bash
-    qstat -xf 123456 | grep -E 'resources_used.mem|Resource_List.mem'
-    ```
-
-    ```text
-    resources_used.mem = 310944kb
-    Resource_List.mem = 1gb
-    ```
-
-    `resources_used.mem` is the most memory the job used, here about 304 MiB of the 1 GiB it asked for.
-
-    - When PBS says it is `not configured to maintain job history`, use `qstat -f` while the job is still running.
-    - PBS measures the memory from time to time, so a job of a few seconds can show `0kb`.
-  </TabItem>
-  <TabItem label="LSF">
-    ```bash
-    bjobs -l 123456 | grep "MAX MEM"
-    ```
-
-    ```text
-    MAX MEM: 309 Mbytes;  AVG MEM: 308 Mbytes; MEM Efficiency: 30.18%
-    ```
-
-    `MAX MEM` is the most memory the job used, here 309 MB of the 1 GB it asked for.
-
-    LSF lists a finished job for about an hour. After that, use `bhist -l` in the same way.
-  </TabItem>
-</Tabs>
+`peak mem` is the most memory the job used. Look soon after the job ends, since some clusters forget a finished job quickly. The scheduler measures the memory from time to time, so a job of a few seconds can show none.
 
 Ask for a little more than that. As an example, Salmon with the decoy-aware index used 19 GiB, so ask for `#MEM: 24G`.
 

@@ -6,7 +6,7 @@ description: Run a script as several cooperating MPI processes across one or mor
 import { Tabs, TabItem } from '@astrojs/starlight/components';
 
 :::caution[Experimental]
-MPI support is experimental. Expect rough edges, and report problems on GitHub.
+MPI support is experimental. Expect rough edges, and please report problems on [GitHub](https://github.com/condatainer/condatainer/issues).
 :::
 
 ## What MPI is
@@ -41,9 +41,26 @@ condatainer overlay create env.img -- mpi4py openmpi=4.1
 
 ## Write and submit the script
 
-The script asks for the ranks with your scheduler's own directives. This one prints a line from each rank:
+The script says how many ranks to start, and on how many nodes. This one prints a line from each rank. The CondaTainer headers work on every scheduler, except [HTCondor](htcondor.md#mpi), where a job runs on one machine. The lines of your cluster's own scheduler work too:
 
 <Tabs syncKey="scheduler">
+  <TabItem label="CondaTainer">
+    ```python title="hello.py"
+    #!/usr/bin/env python
+    #NRANK: 8
+    #NNODE: 2
+    #NCPU: 2
+    #MEM: 2G
+    #TIME: 1h
+
+    #DEP: env.img
+
+    from mpi4py import MPI
+
+    comm = MPI.COMM_WORLD
+    print(f"rank {comm.Get_rank()} of {comm.Get_size()} on {MPI.Get_processor_name()}")
+    ```
+  </TabItem>
   <TabItem label="Slurm">
     ```python title="hello.py"
     #!/usr/bin/env python
@@ -108,7 +125,6 @@ The dry run shows the ranks and the `mpiexec` that starts them:
 Resource specs:
   MPI Ranks:  8
   Nodes:      2
-  Ranks/Node: 4
   CPU/Rank:   2
   Mem/Rank:   2G
   Time:       01:00:00
@@ -123,9 +139,56 @@ rank 5 of 8 on node02
 ...
 ```
 
-- `-c` and `-m` change the CPUs and the memory of **each rank**. The number of ranks comes from the directives only.
 - Inside a job, such as an interactive one, the script runs as one process. Add `--submit` to start a new job with all the ranks. See [Submit from inside a job](../guides/scheduler.mdx#submit-from-inside-a-job).
 - The ranks open `env.img` read-only, since only one container at a time can write to it. Install packages before you submit.
+
+### Check that every node is used
+
+Look at the node names in the output of `hello.py`. With 2 nodes, you should see two of them.
+
+`mpiexec` has to learn from the scheduler which nodes the job has. If it was built without support for your scheduler, it can start every rank on the first node. The job still succeeds, but the other nodes sit idle.
+
+For Open MPI 4, list the schedulers it supports:
+
+```bash
+ompi_info | grep -E "MCA (plm|ras)"
+```
+
+Look for `slurm` on Slurm, `tm` on PBS, and `lsf` on LSF. If yours is missing, load another MPI module or ask the administrators for one that supports it.
+
+On LSF, you can also give Open MPI 4 the nodes yourself. See [Open MPI without LSF support](lsf.md#open-mpi-without-lsf-support).
+
+## Choose the ranks and their resources
+
+`#NRANK:` is the number of ranks in the whole job. The other headers say what **each rank** gets, so 8 ranks with `#MEM: 2G` use 16 GiB in total. A `run` flag replaces a header for one run:
+
+| Resource | Header | `run` flag |
+|---|---|---|
+| Ranks in the job | `#NRANK: 8` | `--nrank 8` |
+| Nodes to spread them over | `#NNODE: 2` | `--nnode 2` |
+| CPUs of each rank | `#NCPU: 2` | `-c 2` |
+| Memory of each rank | `#MEM: 2G` | `-m 2G` |
+| GPUs of each rank | `#GPU: 1` | `-g 1` |
+
+For example, to run `hello.py` with 16 ranks on 4 nodes:
+
+```bash
+condatainer run --nrank 16 --nnode 4 hello.py
+```
+
+- `-c`, `-m` and `-g` are for each rank in a script with scheduler lines too.
+- When the scheduler lines set the ranks on each node, as in the Slurm, PBS and LSF examples above, give `--nrank` and `--nnode` together.
+- `$NCPU` and `$MEM` in the script are the CPUs and the memory (in MiB) of one rank.
+
+### Where the ranks run
+
+**With `#NNODE:` or `--nnode`, CondaTainer spreads the ranks evenly over the nodes.** For example, 7 ranks on 2 nodes are 4 and 3, never 6 and 1.
+
+Without a number of nodes, the scheduler puts the ranks wherever there is room, and some nodes can get more than others.
+
+On PBS, two groups of ranks can still land on the same node. [MPI on PBS](pbs.md#mpi) has the line that keeps them apart.
+
+To write both choices, and the memory of the ranks, in the lines of your scheduler, see [Slurm](slurm.md#mpi), [PBS](pbs.md#mpi) or [LSF](lsf.md#mpi).
 
 ## Get the rank in your program
 
@@ -137,14 +200,18 @@ Take the rank and the number of ranks from MPI, as `hello.py` does with `Get_ran
 | Number of ranks | `$OMPI_COMM_WORLD_SIZE` | `$PMI_SIZE` |
 | Rank on its node | `$OMPI_COMM_WORLD_LOCAL_RANK` | `$MPI_LOCALRANKID` |
 
-`$NCPU` is the number of CPUs of one rank. A program that uses OpenMP starts that many threads in each rank, unless you set `$OMP_NUM_THREADS` yourself.
+A program that uses OpenMP starts `$NCPU` threads in each rank, unless you set `$OMP_NUM_THREADS` yourself.
 
 ## When it does not work
 
 | What you see | What to do |
 |---|---|
 | `8 ranks need mpiexec, which is not on PATH` | Load the cluster's MPI module before you submit. |
+| `the script sets ranks per node; give both --nrank and --nnode` | Add the other flag, as in `--nrank 16 --nnode 4`. |
+| `only the last chunk may have fewer` | Give every chunk of the PBS `select` the same `mpiprocs`. Only the last one may have fewer. See [When a script is refused](pbs.md#when-a-script-is-refused). |
+| `--ntasks-per-socket=2 is not supported` | Remove the Slurm options that place ranks on sockets or cores. See [When a script is refused](slurm.md#when-a-script-is-refused). |
 | Every line says `rank 0 of 1` | The overlay has a different MPI. Install the one that the cluster has. |
 | `unsupported PMI version` | The overlay has MPICH, but the cluster has Open MPI. Install `openmpi`. |
 | `different user namespaces` | A warning from Open MPI 4. The ranks still work, but messages between ranks on one node may be slower. |
+| Every rank is on the same node | `mpiexec` may not support your scheduler. See [Check that every node is used](#check-that-every-node-is-used). |
 | Ranks on different nodes cannot connect | The MPI may lack support for your cluster's network, such as InfiniBand. Ask the administrators which libraries it needs. |

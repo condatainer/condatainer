@@ -15,7 +15,7 @@
 - **Scheduler Native**: Works with HPC schedulers such as Slurm.
 
 > [!NOTE]
-> *Slurm* is the primary scheduler, used on real clusters. *PBS* and *LSF* are experimental: tested on small Docker clusters only. Bug reports are welcome!
+> *Slurm* is the primary scheduler, used on real clusters. *PBS*, *LSF* and *HTCondor* are experimental: tested on small Docker clusters only. [Bug reports](https://github.com/condatainer/condatainer/issues) are welcome!
 >
 > Torque and SGE are currently not supported.
 

@@ -4,7 +4,7 @@ One interface over SLURM, PBS, LSF and HTCondor: submit, parse a script's direct
 
 - What was run on a real system:
   - SLURM is the tested target, run on a cluster.
-  - HTCondor 26.0.3 was run end to end in a docker container: submit, arrays, status, job listing, cancel, partitions and the variables a job gets.
+  - HTCondor 26.0.3 was run end to end in a docker container: submit, arrays, chained builds, status, job listing, cancel, partitions and the variables a job gets.
   - PBS Pro 19.0.0 and OpenPBS 23.06.06 were run in docker containers: submit, arrays, dependencies, status, job listing, cancel, partitions and the variables a job gets.
     - A job ran in a container on OpenPBS only, since the PBS Pro image has a glibc older than Apptainer needs.
     - MPI ran on OpenPBS, with MPICH and with Open MPI built for PBS, on one machine and across two.
@@ -275,6 +275,8 @@ Both sides.
 - A dependency names a job that exists, by its ID. A graph is a group of jobs known before any of them is submitted.
   - A graph is internal. No command takes one, so `run` submits one job, and `--afterok` stays a dependency.
 - `create` and `project restore` hand over a graph, so neither knows how a scheduler links its jobs.
+- A scheduler with no dependency can take the linked jobs of a graph in one call, as HTCondor does. They then share one ID.
+  - Their scripts are all written first, so one that cannot be written leaves out what waits for it.
 - Each ID is reported as soon as its job is taken, since a target's lock must name the job before the next one is submitted.
 - A job script is written right before its own submission. One that is never submitted then leaves no file.
 - `Submit` refuses a dependency the scheduler cannot express instead of dropping or downgrading it.

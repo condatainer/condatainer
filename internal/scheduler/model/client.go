@@ -43,6 +43,12 @@ type JobLister interface {
 	LookupJobs(ctx context.Context, ids []JobID) ([]JobInfo, error)
 }
 
+// GraphSubmitter is a Client that submits jobs that wait for each other in one call, for a scheduler that has no dependency on a job that exists.
+type GraphSubmitter interface {
+	// SubmitGraph submits jobs, each after the ones it waits for, and returns the one ID that stands for all of them.
+	SubmitGraph(ctx context.Context, jobs []WrittenNode) (JobID, error)
+}
+
 // NodeExec is a Client that can run a process on the node of a running job.
 type NodeExec interface {
 	// JobExecCommand is the command that runs a process there, with its stdin and stdout attached to the caller.

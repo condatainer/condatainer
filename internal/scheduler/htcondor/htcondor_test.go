@@ -970,6 +970,19 @@ func TestHTCondorCurrentJobID(t *testing.T) {
 		}
 	})
 
+	// The lock of a build in a DAG has the ID of the DAG.
+	t.Run("ID of its DAG", func(t *testing.T) {
+		path := writeJobAd(t)
+		ad, _ := os.ReadFile(path)
+		if err := os.WriteFile(path, append(ad, "CntDagJob = 41\nDAGManJobId = 41\n"...), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("_CONDOR_JOB_AD", path)
+		if got := k.JobID(); got != "41" {
+			t.Errorf("JobID = %q; want 41", got)
+		}
+	})
+
 	t.Run("attribute missing", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), ".job.ad")
 		if err := os.WriteFile(path, []byte("RequestCpus = 4\n"), 0o644); err != nil {

@@ -2,6 +2,7 @@
 package htcondor
 
 import (
+	"cmp"
 	"os"
 	"strconv"
 	"strings"
@@ -10,14 +11,14 @@ import (
 	"github.com/condatainer/condatainer/internal/scheduler/model"
 )
 
-// Kind is what is known of HTCondor. A dependency needs DAGMan, which is out of scope, so none is listed.
+// Kind is what is known of HTCondor. No dependency is listed, since a DAG cannot wait for a job that is submitted already.
 var Kind = &model.Kind{
 	Type:   model.SchedulerHTCondor,
 	Submit: "condor_submit",
 	Open:   func(bin string) model.Client { return newHTCondorClient(bin) },
 	Env:    jobenv.HTCondor,
 
-	JobID:        func() string { return jobAdValue("ClusterId") },
+	JobID:        func() string { return cmp.Or(jobAdValue(dagJobAttr), jobAdValue("ClusterId")) },
 	ParseID:      parseHTCondorJobID,
 	Resources:    htcondorJobResources,
 	JobIDExpr:    jobAdExpr("ClusterId"),

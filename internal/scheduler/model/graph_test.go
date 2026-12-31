@@ -126,3 +126,68 @@ type subClient struct{ graphClient }
 func (c *subClient) Kind() *Kind {
 	return &Kind{Script: ScriptParts{Ext: ".sh", SubmitFile: func(*JobSpec, string) []byte { return nil }}}
 }
+
+// dagClient takes the jobs that wait for each other in one call, as job 90.
+type dagClient struct {
+	graphClient
+	refuseAll bool
+}
+
+func (c *dagClient) SubmitGraph(_ context.Context, jobs []WrittenNode) (JobID, error) {
+	if c.refuseAll {
+		return JobID{}, errors.New("refused")
+	}
+	for _, job := range jobs {
+		c.calls = append(c.calls, fmt.Sprintf("graph %s %v", job.Script, job.After))
+	}
+	return JobID{Job: "90"}, nil
+}
+
+func TestSubmitGraphGivesLinkedNodesToAGraphSubmitter(t *testing.T) {
+	stop := errors.New("stop")
+	for name, tc := range map[string]struct {
+		refuseAll, stop bool
+		afterJobs       []string // jobs submitted earlier that b waits for
+		calls, report   []string
+	}{
+		"all taken": {
+			calls:  []string{"graph a.sh []", "graph b.sh [a]", "d.sh []"},
+			report: []string{"a 90", "b 90", "d 3"},
+		},
+		"the graph refused": {
+			refuseAll: true,
+			calls:     []string{"d.sh []"},
+			report:    []string{"a refused", "b refused", "d 1"},
+		},
+		"one after an earlier job": {
+			afterJobs: []string{"7"},
+			calls:     []string{"graph a.sh []", "d.sh []"},
+			report:    []string{"b refused", "a 90", "d 2"},
+		},
+		"one after an earlier job, the caller stops": {
+			afterJobs: []string{"7"}, stop: true,
+			report: []string{"b refused"},
+		},
+	} {
+		c := &dagClient{refuseAll: tc.refuseAll}
+		var report []string
+		err := SubmitGraph(t.Context(), c, Graph{Jobs: []Node{
+			{Name: "d", Script: script("d.sh")},
+			{Name: "a", Script: script("a.sh")},
+			{Name: "b", Script: script("b.sh"), After: []string{"a"}, AfterJobs: tc.afterJobs},
+		}}, func(n Node, id JobID, err error) error {
+			if err != nil {
+				report = append(report, n.Name+" refused")
+				if tc.stop {
+					return stop
+				}
+				return nil
+			}
+			report = append(report, n.Name+" "+id.String())
+			return nil
+		})
+		if errors.Is(err, stop) != tc.stop || !reflect.DeepEqual(c.calls, tc.calls) || !reflect.DeepEqual(report, tc.report) {
+			t.Errorf("%s: %v\ncalls  %q\nreport %q", name, err, c.calls, report)
+		}
+	}
+}

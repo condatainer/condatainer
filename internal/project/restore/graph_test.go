@@ -22,6 +22,7 @@ type chainScheduler struct {
 	model.Client
 	refuse string
 	calls  []string
+	after  int // added to the numbers of its jobs, which start at 101
 }
 
 func (s *chainScheduler) Kind() *model.Kind { return scheduler.KindOf(model.SchedulerSLURM) }
@@ -32,7 +33,7 @@ func (s *chainScheduler) Submit(_ context.Context, script string, deps []model.D
 		return model.JobID{}, errors.New("queue closed")
 	}
 	s.calls = append(s.calls, fmt.Sprintf("%s %v", name[:strings.Index(name, "_")], deps))
-	return model.JobID{Job: fmt.Sprint(100 + len(s.calls))}, nil
+	return model.JobID{Job: fmt.Sprint(100 + s.after + len(s.calls))}, nil
 }
 
 func (s *chainScheduler) States(_ context.Context, ids []model.JobID) (map[model.JobID]model.JobState, error) {
@@ -57,9 +58,11 @@ func TestRunSubmitsItsJobsAsOneGraph(t *testing.T) {
 
 	previous := scheduler.ActiveScheduler()
 	t.Cleanup(func() { scheduler.SetActiveScheduler(previous) })
+	runs := 0
 	restore := func(refuse string) (*Report, []string) {
 		t.Helper()
-		sched := &chainScheduler{refuse: refuse}
+		sched := &chainScheduler{refuse: refuse, after: 100 * runs}
+		runs++
 		scheduler.SetActiveScheduler(sched)
 		report, _ := Run(context.Background(), root, l, Options{lookup: nothingInstalled, SubmitJobs: true})
 		return report, sched.calls
@@ -82,11 +85,11 @@ func TestRunSubmitsItsJobsAsOneGraph(t *testing.T) {
 	}
 
 	report, calls = restore("")
-	if !reflect.DeepEqual(calls, []string{"index--1.0 [{afterok [101]}]"}) || len(report.Submitted) != 3 {
+	if !reflect.DeepEqual(calls, []string{"index--1.0 [{afterok [201]}]"}) || len(report.Submitted) != 3 {
 		t.Errorf("submitted %q, want the index behind the queued tool", calls)
 	}
 	for _, s := range report.Submitted {
-		if s.Name == "index/1.0" && !reflect.DeepEqual(s.DependsOn, []string{"101"}) || s.Queued != (s.Name != "index/1.0") {
+		if s.Name == "index/1.0" && !reflect.DeepEqual(s.DependsOn, []string{"201"}) || s.Queued != (s.Name != "index/1.0") {
 			t.Errorf("submitted = %#v", s)
 		}
 	}

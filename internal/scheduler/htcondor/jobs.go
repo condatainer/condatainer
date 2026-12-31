@@ -20,6 +20,7 @@ import (
 type jobAd struct {
 	Cluster      adNumber `json:"ClusterId"`
 	Proc         adNumber `json:"ProcId"`
+	Universe     adNumber `json:"JobUniverse"`
 	Procs        adNumber `json:"TotalSubmitProcs"`
 	NextProc     adNumber `json:"JobMaterializeNextProcId"`
 	Owner        adText   `json:"Owner"`
@@ -57,7 +58,7 @@ type jobAd struct {
 }
 
 // jobAdAttributes is the names that the tools are asked for. A whole ad holds the job's environment.
-const jobAdAttributes = "ClusterId,ProcId,TotalSubmitProcs,JobMaterializeNextProcId,Owner,JobName,Cmd,JobStatus,HoldReasonCode," +
+const jobAdAttributes = "ClusterId,ProcId,JobUniverse,TotalSubmitProcs,JobMaterializeNextProcId,Owner,JobName,Cmd,JobStatus,HoldReasonCode," +
 	"LastHoldReasonCode,HoldReason,RemoveReason,ExitCode,ExitBySignal,ExitSignal,RequestCpus,RequestMemory,RequestGPUs," +
 	"CpusProvisioned,MemoryProvisioned,GPUsProvisioned,RemoteHost,LastRemoteHost,QDate,JobCurrentStartDate,CompletionDate," +
 	"EnteredCurrentStatus,ServerTime,RemoteUserCpu,RemoteSysCpu,RemoteWallClockTime,ResidentSetSize,MaxRuntime,Out,Err,Iwd"
@@ -96,7 +97,7 @@ func (t *adText) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// askAds runs condor_q or condor_history for the given IDs. A job they have no record of gives no ad and no message.
+// askAds runs condor_q or condor_history for the given IDs, or for the jobs its options pick. A job they have no record of gives no ad and no message.
 func askAds(ctx context.Context, what, bin string, ids []string) ([]jobAd, error) {
 	if bin == "" {
 		return nil, model.NewClusterError("HTCondor", what, fmt.Errorf("condor_q or condor_history not found"))
@@ -161,6 +162,7 @@ var historyGap = 2 * time.Second
 //   - One condor_history answers for the other IDs, and for arrays, whose ended tasks are only there.
 //   - An ID that neither has is looked up in the history once more after historyGap.
 //   - When the history cannot be read, an ID that is not in the queue is JobUnknown.
+//   - The jobs of a DAG follow it, those DAGMan has submitted so far.
 func (h *htcondorClient) LookupJobs(ctx context.Context, ids []model.JobID) ([]model.JobInfo, error) {
 	if len(ids) == 0 {
 		return nil, nil
@@ -206,6 +208,17 @@ func (h *htcondorClient) LookupJobs(ctx context.Context, ids []model.JobID) ([]m
 		}
 		ask(again)
 	}
+	for _, dag := range ads {
+		if dag.Universe.int() != universeScheduler || !slices.Contains(ids, model.JobID{Job: strconv.Itoa(dag.Cluster.int())}) {
+			continue
+		}
+		for _, j := range h.dagJobs(ctx, dag) {
+			if !slices.ContainsFunc(jobs, func(have model.JobInfo) bool { return have.ID == j.ID }) {
+				jobs = append(jobs, j)
+			}
+			ids = append(ids, j.ID)
+		}
+	}
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
@@ -224,6 +237,26 @@ func (h *htcondorClient) LookupJobs(ctx context.Context, ids []model.JobID) ([]m
 		}
 		return missing
 	}), nil
+}
+
+// universeScheduler is the JobUniverse of a job that runs on the submit host, as DAGMan does.
+const universeScheduler = 7
+
+// dagJobs is the jobs of a DAG in the queue and the history, by ID. What cannot be read is left out.
+// The history is read back to the submission of the DAG, not to its start.
+func (h *htcondorClient) dagJobs(ctx context.Context, dag jobAd) []model.JobInfo {
+	inDag := []string{"-constraint", fmt.Sprintf("DAGManJobId == %d", dag.Cluster.int())}
+	since := append(slices.Clone(inDag), "-since", fmt.Sprintf("EnteredCurrentStatus < %d", dag.Submitted.date().Unix()))
+	ads, _ := askAds(ctx, "dag-jobs", h.condorQBin, inDag)
+	past, _ := askAds(ctx, "dag-history", command.Sibling(h.condorSubmitBin, "condor_history"), since)
+	var jobs []model.JobInfo
+	for _, j := range jobsFromAds(append(ads, past...)) {
+		if !slices.ContainsFunc(jobs, func(have model.JobInfo) bool { return have.ID == j.ID }) {
+			jobs = append(jobs, j)
+		}
+	}
+	slices.SortFunc(jobs, func(a, b model.JobInfo) int { return model.CompareJobIDs(a.ID, b.ID) })
+	return jobs
 }
 
 // The values of JobStatus.

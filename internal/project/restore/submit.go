@@ -92,11 +92,12 @@ func (j *jobs) inJob(artifact string) bool { return j.ids[artifact] != "" || j.n
 // waitFor is the job IDs a step must run after: those of the dependencies this
 // restore submitted, plus any it found already queued from an earlier one. A
 // dependency already installed, or produced inside this step's own job, is
-// nothing to wait on.
+// nothing to wait on. Neither is one that shares the step's job ID, as the jobs
+// of one HTCondor DAG do.
 func (j *jobs) waitFor(step Step) []string {
 	var ids []string
 	for _, dependency := range step.needs() {
-		if id, ok := j.ids[dependency]; ok && id != "" {
+		if id, ok := j.ids[dependency]; ok && id != "" && id != j.ids[step.Artifact] {
 			ids = append(ids, id)
 		}
 	}

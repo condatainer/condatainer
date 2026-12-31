@@ -26,8 +26,27 @@
 - A job has no account. Its `accounting_group` is a fairshare group, so it fills the partition and the account stays unset.
 - An array keeps its `.sh` and `.sub`, since every task reads the one script and none knows it is the last.
 - The limit of an array is `max_materialize`, the jobs of a cluster in the queue at once. It needs no setup by the site, as `concurrency_limits` would.
-- A dependency is not supported, since that would need DAGMan.
+- A dependency on a job that exists is refused, since HTCondor has none and a DAG cannot wait for a job outside it.
 - An array was run with a limit and without one. The limit held, every task ran, and a task that ended first left the script for the rest.
+
+## Jobs that wait for each other
+
+- The jobs of a graph that are linked go to DAGMan as one DAG. A job that waits for nothing and has nothing waiting for it is a plain job.
+- One ID stands for the whole DAG, since DAGMan submits a job only once its parents ended. Every build's lock has that ID.
+  - Each job carries it as `CntDagJob`, to know its own lock. `DAGManJobId` is also set in a job of a DAG the user wrote.
+  - The lock of a build that was killed looks active until the rest of the DAG ends. A build that fails removes its own.
+- A node that waits for a job submitted earlier is refused before anything is submitted. `create --needed-by` and `project restore` can meet one.
+- `condor_submit_dag` takes a DAG in `/tmp`, and DAGMan then ends at once, since `DAGMAN_USE_STRICT` makes a log there an error. So it is refused here.
+- `-UseDagDir` lets the DAG name its files by relative paths. A path with a space cannot be written in one.
+- `-append 'getenv = True'` passes the shell's variables on. DAGMan gets few of them by default, and its jobs inherit from it.
+  - `-import_env` passes them too, but writes them all, tokens included, into a file that everyone can read.
+  - A variable whose value holds `;` is empty in a job of a DAG. A plain job gets it.
+- `-AutoRescue 0`, since a retry is a new graph of what is still missing.
+- DAGMan looks at its jobs every 5 seconds, so about 10 seconds pass between a parent's end and its child's start.
+- A DAG leaves its folder of 8 files beside the job logs, and one more when it failed. `.dagman.out` says why.
+- `jobs` on the ID of a DAG also asks for its jobs with `DAGManJobId`. `-since` ends the search of the history at the DAG's submission.
+- Measured on 9.0, 10.0, 23.0, 24.0 and 26.0, with a DAG that ends well, one with a failed parent and one that is cancelled.
+  - Real builds ran on 10.0 to 26.0. The container of 9.0 has a glibc older than Apptainer needs.
 
 ## Machines
 
@@ -70,4 +89,5 @@ What the code assumes and no run has shown. Check each on the real scheduler, th
 
 - `JobStatus` 7 reads as suspended.
 - `GPUsProvisioned` is shown as the GPUs of a job. No job with real GPUs was run.
+- A site that limits or forbids DAGMan on its submit host.
 - A site with several submit hosts. The queue and the history are those of one of them.

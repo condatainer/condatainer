@@ -92,14 +92,16 @@ func (h *htcondorClient) Submit(ctx context.Context, scriptPath string, deps []m
 		return model.JobID{}, model.NewSubmissionError("HTCondor", filepath.Base(scriptPath), string(output), err)
 	}
 
-	// Parse job ID (cluster ID) from output
-	// Example: "1 job(s) submitted to cluster 12345."
+	return h.submittedID(ctx, output, htcondorUsualRe)
+}
+
+// submittedID reads the ID from what a submit command printed, "1 job(s) submitted to cluster 12345.", and shows the lines that usual does not match.
+func (h *htcondorClient) submittedID(ctx context.Context, output []byte, usual *regexp.Regexp) (model.JobID, error) {
 	matches := h.jobIDRe.FindStringSubmatch(string(output))
 	if len(matches) < 2 {
 		return model.JobID{}, model.JobIDUnknown(output)
 	}
-	command.ShowSiteText(ctx, output, htcondorUsualRe)
-
+	command.ShowSiteText(ctx, output, usual)
 	return model.JobID{Job: matches[1]}, nil
 }
 
